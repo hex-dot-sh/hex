@@ -3296,6 +3296,72 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
   `README.md`, `docs/roadmap.md` serta bagian milestone di `CLAUDE.md`
   diperbarui.
 
+### Perbaikan di luar fase
+
+Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
+
+- [x] **R18: closure yang mengubah `let mut` lolos lewat stdlib**
+  (reference §5, D10). Ditemukan 2026-11-28 dengan sekitar 330 program
+  uji kecil terhadap pengecekan tipe.
+  - **Bug:** `Array.push`, `Array.unshift`, `Map.set`, `Channel.send` dan
+    `Shared.make` menerima closure yang mengubah variabel `let mut`,
+    padahal mereka menyimpannya. Closure itu bisa keluar dari fungsi
+    pemilik variabelnya, atau dikirim ke task lain dan mengubah
+    variabelnya dari sana. Fungsi buatan pengguna yang meneruskan
+    parameternya ke salah satu fungsi itu juga dianggap tidak menyimpan.
+  - **Sebab:** `escape.rs` menandai stdlib dengan tangan, dan parameter
+    yang tidak ditandai dianggap menjalankan closure di tempat.
+  - **Perbaikan:** parameter stdlib yang bertipe variabel tipe saja
+    (`'a`) menerima apa pun sebagai nilai, jadi closure yang diberikan
+    kepadanya dianggap disimpan (`Resolution::value_params`, dibaca dari
+    tipe deklarasinya). Parameter bertipe `array<'a>` atau `string`
+    tidak bisa diberi closure, jadi tidak ikut; daftar "disimpan" untuk
+    `hex doc` tidak berubah.
+  - **Tanda yang kurang**, dari memeriksa 60 fungsi stdlib berparameter
+    fungsi yang tidak bertanda: `Net.serve` dan `Tls.serve`
+    (`@onTask(0)`, handler-nya jalan di task per koneksi) dan
+    `Sql.Pool.make` (`@stores(0)`). Sisanya memang menjalankan closure
+    di tempat.
+- [x] **R19: `Array.sort` segfault kalau comparator mengubah array yang
+  sama** (reference §5).
+  - **Bug:** `xs->Array.sort((a, b) => { xs->Array.push(0); ... })`
+    membuat SIGSEGV; `pop` dan `sort` di dalam comparator juga. `xs = []`
+    di dalam comparator ditimpa hasil sort, dan satu objek bocor.
+  - **Sebab:** `sort` diturunkan menjadi `toSorted` atas nilai variabel
+    itu, yang dipinjam selama panggilan; comparator yang mengubah
+    variabelnya mengubah atau membebaskan array yang sedang dibaca.
+  - **Perbaikan:** aturan saat compile, bukan di runtime. Selama fungsi
+    stdlib `@inout` bekerja pada sebuah variabel, closure yang
+    dijalankannya tidak boleh mengubah variabel itu (boleh membacanya,
+    dan boleh mengubah variabel lain): "`xs` cannot be changed while
+    `Array.sort` is changing it". `Array.sort` satu-satunya fungsi
+    `@inout` yang menerima closure. Variabel diukur dari akarnya, jadi
+    `st.items->Array.sort(...)` juga menolak `st.count = ...` di dalam
+    comparator.
+
+  Test kedua perbaikan: snapshot
+  `closures_the_stdlib_keeps_or_runs_while_it_changes_a_variable`
+  (`hex-types`), dengan bagian yang tetap diizinkan. Spec: reference §5.
+  `cargo fmt` dan `cargo clippy --all-targets` bersih. `cargo test
+  --no-fail-fast`: 1009 lolos dan 4 gagal (`tls_clients_check_certificates`
+  dan tiga test `package.rs`), karena sesi lain sedang mengubah
+  `lib/hex/Http.hex` di checkout yang sama saat suite berjalan (error
+  parse di file itu); keempatnya lolos saat diulang sendiri. Tidak ada
+  snapshot lama yang berubah. Perubahannya hanya di pengecekan tipe dan
+  tanda di stdlib, jadi guard benchmark dan cek Linux tidak dijalankan.
+- [ ] **Belum diperbaiki, dari pencarian yang sama:**
+  - tail call lewat `||` dan `&&` tidak jalan di build debug: contoh
+    `isEven`/`isOdd` di reference §4 kena stack overflow pada n =
+    5.000.001, dan lolos dengan `--release` (`tail()` di `lower.rs`
+    hanya mengenal `if`, `switch` dan blok);
+  - `Shared.update` di dalam `update` cell yang sama macet selamanya;
+  - tipe yang tidak `pub` bocor lewat fungsi `pub`: file lain bisa
+    membaca field-nya dan membuat nilai baru dengan spread;
+  - `impl Ord` buatan sendiri tanpa `impl Eq`: `a <= b` dan `a >= b`
+    benar sementara `a == b` salah;
+  - `result` yang dibuang sebagai pernyataan tidak diperingatkan;
+  - `Some(())` dicetak `Some()`.
+
 ## Urutan dan ketergantungan
 
 - **Mulai setelah M5.** F6 butuh `Sql`, driver, dan `Date` (T131–T135,

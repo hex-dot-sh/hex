@@ -737,6 +737,119 @@ fn closure_parameters() {
 }
 
 #[test]
+fn closures_the_stdlib_keeps_or_runs_while_it_changes_a_variable() {
+    // §5: a closure may change a `let mut` variable only when it runs on
+    // the spot. A stdlib parameter that is not typed as a function takes
+    // the closure as a value (`Array.push`, `Map.set`, `Channel.send`,
+    // `Shared.make`), so that closure is kept, and so is a parameter a
+    // function of the program hands to one. And while `Array.sort` works
+    // on a variable, its comparator cannot change that variable.
+    // `Sql.Pool.make` keeps the function that opens a connection, and
+    // `Net.serve` runs its handler on a task for each connection. What
+    // stays allowed is at the end.
+    insta::assert_snapshot!(dump(
+        r#"let pushed = () => {
+  let mut n = 0
+  let mut fs = []
+  fs->Array.push(() => { n = n + 1 })
+  fs->Array.unshift(() => { n = n + 2 })
+  fs
+}
+
+let mapped = () => {
+  let mut n = 0
+  let mut m = Map.make()
+  m->Map.set("k", () => { n = n + 1 })
+  m
+}
+
+let sent = () => {
+  let mut n = 0
+  let (tx, rx) = Channel.bounded(1)
+  tx->Channel.send(() => { n = n + 1 })
+  rx
+}
+
+let shared = () => {
+  let mut n = 0
+  Shared.make(() => { n = n + 1 })
+}
+
+let keep = f => {
+  let mut fs = []
+  fs->Array.push(f)
+  fs
+}
+
+let throughMine = () => {
+  let mut n = 0
+  keep(() => { n = n + 1 })
+}
+
+let sorted = () => {
+  let mut xs = [3, 1, 2]
+  xs->Array.sort((a, b) => {
+    xs->Array.push(0)
+    compare(a, b)
+  })
+  xs->Array.sort((a, b) => {
+    xs = []
+    compare(a, b)
+  })
+  xs->Array.sort((a, b) => {
+    [a]->Array.forEach(x => xs->Array.push(x))
+    compare(a, b)
+  })
+  xs
+}
+
+type state = {mut items: array<int>, mut count: int}
+
+let sortedField = () => {
+  let mut st = {items: [2, 1], count: 0}
+  st.items->Array.sort((a, b) => {
+    st.count = st.count + 1
+    compare(a, b)
+  })
+  st
+}
+
+let pooled = () => {
+  let mut opened = 0
+  Sql.Pool.make(~max=2, () => {
+    opened = opened + 1
+    Ok(opened)
+  })
+}
+
+let served = () => {
+  let mut hits = 0
+  Net.serve(_ => {
+    hits = hits + 1
+    let done: result<unit, string> = Ok()
+    done
+  }, ~port=7000)
+}
+
+let allowed = () => {
+  let mut total = 0
+  let mut calls = 0
+  let mut xs = [3, 1, 2]
+  xs->Array.forEach(x => total = total + x)
+  xs->Array.sort((a, b) => {
+    calls = calls + 1
+    compare(a + xs[0], b + xs[0])
+  })
+  xs->Array.forEach(x => xs->Array.push(x))
+  let mut fs = []
+  fs->Array.push(() => total)
+  (total, calls, xs, fs)
+}
+"#
+    ));
+}
+
+#[test]
 fn closures_changing_let_mut() {
     insta::assert_snapshot!(keeps(
         "let ok = (items: array<int>) => {\n  let mut total = 0\n  \

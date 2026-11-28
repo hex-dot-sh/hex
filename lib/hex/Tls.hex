@@ -175,6 +175,7 @@ pub let fromFiles = (cert: string, key: string): result<context, tlsError> => {
 let served = Tls.serve(handler, ~port=8443, ~context=context)
 ```
 */
+@onTask(0)
 pub let serve = (
   handler: socket => result<unit, 'e>,
   ~port: int,

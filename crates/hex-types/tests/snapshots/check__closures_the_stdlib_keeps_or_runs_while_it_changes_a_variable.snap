@@ -1,0 +1,152 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let pushed = () => {\n  let mut n = 0\n  let mut fs = []\n  fs->Array.push(() => { n = n + 1 })\n  fs->Array.unshift(() => { n = n + 2 })\n  fs\n}\n\nlet mapped = () => {\n  let mut n = 0\n  let mut m = Map.make()\n  m->Map.set(\"k\", () => { n = n + 1 })\n  m\n}\n\nlet sent = () => {\n  let mut n = 0\n  let (tx, rx) = Channel.bounded(1)\n  tx->Channel.send(() => { n = n + 1 })\n  rx\n}\n\nlet shared = () => {\n  let mut n = 0\n  Shared.make(() => { n = n + 1 })\n}\n\nlet keep = f => {\n  let mut fs = []\n  fs->Array.push(f)\n  fs\n}\n\nlet throughMine = () => {\n  let mut n = 0\n  keep(() => { n = n + 1 })\n}\n\nlet sorted = () => {\n  let mut xs = [3, 1, 2]\n  xs->Array.sort((a, b) => {\n    xs->Array.push(0)\n    compare(a, b)\n  })\n  xs->Array.sort((a, b) => {\n    xs = []\n    compare(a, b)\n  })\n  xs->Array.sort((a, b) => {\n    [a]->Array.forEach(x => xs->Array.push(x))\n    compare(a, b)\n  })\n  xs\n}\n\ntype state = {mut items: array<int>, mut count: int}\n\nlet sortedField = () => {\n  let mut st = {items: [2, 1], count: 0}\n  st.items->Array.sort((a, b) => {\n    st.count = st.count + 1\n    compare(a, b)\n  })\n  st\n}\n\nlet pooled = () => {\n  let mut opened = 0\n  Sql.Pool.make(~max=2, () => {\n    opened = opened + 1\n    Ok(opened)\n  })\n}\n\nlet served = () => {\n  let mut hits = 0\n  Net.serve(_ => {\n    hits = hits + 1\n    let done: result<unit, string> = Ok()\n    done\n  }, ~port=7000)\n}\n\nlet allowed = () => {\n  let mut total = 0\n  let mut calls = 0\n  let mut xs = [3, 1, 2]\n  xs->Array.forEach(x => total = total + x)\n  xs->Array.sort((a, b) => {\n    calls = calls + 1\n    compare(a + xs[0], b + xs[0])\n  })\n  xs->Array.forEach(x => xs->Array.push(x))\n  let mut fs = []\n  fs->Array.push(() => total)\n  (total, calls, xs, fs)\n}\n\"#)"
+---
+pushed: () => array<() => unit>
+mapped: () => Map.t<string, () => unit>
+sent: () => Channel.receiver<() => unit>
+shared: () => Shared.t<() => unit>
+keep: 'a => array<'a>
+throughMine: () => array<() => unit>
+sorted: () => array<int>
+sortedField: () => state
+pooled: () => Sql.pool<int>
+served: () => result<unit, Net.netError>
+allowed: () => (int, int, array<int>, array<() => int>)
+
+error: `Array.push` takes this closure as a value, which may be called later
+ --> test.hex:4:26
+  |
+2 |   let mut n = 0
+  |           - declared outside the closure
+...
+4 |   fs->Array.push(() => { n = n + 1 })
+  |       ---------- the closure is passed here
+  |                          ^ so it cannot change `n` here
+  |
+  = help: only a closure passed straight to a function that runs it on the spot, such as `Array.forEach`, may change `n`; a closure that is kept, or sent to another task, cannot. Have the closure return the new value, or keep data that many tasks change in `Shared`
+
+error: `Array.unshift` takes this closure as a value, which may be called later
+ --> test.hex:5:29
+  |
+2 |   let mut n = 0
+  |           - declared outside the closure
+...
+5 |   fs->Array.unshift(() => { n = n + 2 })
+  |       ------------- the closure is passed here
+  |                             ^ so it cannot change `n` here
+  |
+  = help: only a closure passed straight to a function that runs it on the spot, such as `Array.forEach`, may change `n`; a closure that is kept, or sent to another task, cannot. Have the closure return the new value, or keep data that many tasks change in `Shared`
+
+error: `Map.set` takes this closure as a value, which may be called later
+  --> test.hex:12:27
+   |
+10 |   let mut n = 0
+   |           - declared outside the closure
+...
+12 |   m->Map.set("k", () => { n = n + 1 })
+   |      ------- the closure is passed here
+   |                           ^ so it cannot change `n` here
+   |
+   = help: only a closure passed straight to a function that runs it on the spot, such as `Array.forEach`, may change `n`; a closure that is kept, or sent to another task, cannot. Have the closure return the new value, or keep data that many tasks change in `Shared`
+
+error: `Channel.send` takes this closure as a value, which may be called later
+  --> test.hex:19:28
+   |
+17 |   let mut n = 0
+   |           - declared outside the closure
+...
+19 |   tx->Channel.send(() => { n = n + 1 })
+   |       ------------ the closure is passed here
+   |                            ^ so it cannot change `n` here
+   |
+   = help: only a closure passed straight to a function that runs it on the spot, such as `Array.forEach`, may change `n`; a closure that is kept, or sent to another task, cannot. Have the closure return the new value, or keep data that many tasks change in `Shared`
+
+error: `Shared.make` takes this closure as a value, which may be called later
+  --> test.hex:25:23
+   |
+24 |   let mut n = 0
+   |           - declared outside the closure
+25 |   Shared.make(() => { n = n + 1 })
+   |   ----------- the closure is passed here
+   |                       ^ so it cannot change `n` here
+   |
+   = help: only a closure passed straight to a function that runs it on the spot, such as `Array.forEach`, may change `n`; a closure that is kept, or sent to another task, cannot. Have the closure return the new value, or keep data that many tasks change in `Shared`
+
+error: `keep` may keep this closure and call it after this function returns
+  --> test.hex:36:16
+   |
+30 |   fs->Array.push(f)
+   |                  - `keep` keeps `f` here
+...
+35 |   let mut n = 0
+   |           - declared outside the closure
+36 |   keep(() => { n = n + 1 })
+   |   ---- the closure is passed here
+   |                ^ so it cannot change `n` here
+   |
+   = help: change `n` outside the closure, or have the closure return the new value
+
+error: `xs` cannot be changed while `Array.sort` is changing it
+  --> test.hex:42:5
+   |
+41 |   xs->Array.sort((a, b) => {
+   |       ---------- `Array.sort` works on `xs` until it returns
+42 |     xs->Array.push(0)
+   |     ^^ changed here
+   |
+   = help: change `xs` before or after the call; a closure that `Array.sort` runs may read `xs`, and change other variables
+
+error: `xs` cannot be changed while `Array.sort` is changing it
+  --> test.hex:46:5
+   |
+45 |   xs->Array.sort((a, b) => {
+   |       ---------- `Array.sort` works on `xs` until it returns
+46 |     xs = []
+   |     ^^ changed here
+   |
+   = help: change `xs` before or after the call; a closure that `Array.sort` runs may read `xs`, and change other variables
+
+error: `xs` cannot be changed while `Array.sort` is changing it
+  --> test.hex:50:29
+   |
+49 |   xs->Array.sort((a, b) => {
+   |       ---------- `Array.sort` works on `xs` until it returns
+50 |     [a]->Array.forEach(x => xs->Array.push(x))
+   |                             ^^ changed here
+   |
+   = help: change `xs` before or after the call; a closure that `Array.sort` runs may read `xs`, and change other variables
+
+error: `st` cannot be changed while `Array.sort` is changing it
+  --> test.hex:61:5
+   |
+60 |   st.items->Array.sort((a, b) => {
+   |             ---------- `Array.sort` works on `st` until it returns
+61 |     st.count = st.count + 1
+   |     ^^ changed here
+   |
+   = help: change `st` before or after the call; a closure that `Array.sort` runs may read `st`, and change other variables
+
+error: `Sql.Pool.make` stores this closure and may call it after this function returns
+  --> test.hex:70:5
+   |
+68 |   let mut opened = 0
+   |           ------ declared outside the closure
+69 |   Sql.Pool.make(~max=2, () => {
+   |   ------------- the closure is passed here
+70 |     opened = opened + 1
+   |     ^^^^^^ so it cannot change `opened` here
+   |
+   = help: keep data that many requests change in `Shared`
+
+error: `Net.serve` runs this closure on another task
+  --> test.hex:78:5
+   |
+76 |   let mut hits = 0
+   |           ---- declared outside the closure
+77 |   Net.serve(_ => {
+   |   --------- the closure is passed here
+78 |     hits = hits + 1
+   |     ^^^^ so it cannot change `hits` here
+   |
+   = help: a `let mut` variable cannot cross tasks; return the result instead of changing `hits`, or keep data that many tasks change in `Shared`

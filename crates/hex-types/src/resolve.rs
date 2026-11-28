@@ -323,6 +323,12 @@ pub struct Resolution {
     pub closure_marks: HashMap<DefId, Vec<(usize, ClosureMark)>>,
     /// The same for closures passed by label: `@stores(onError)` (T74).
     pub label_marks: HashMap<DefId, Vec<(String, ClosureMark)>>,
+    /// The parameters of stdlib functions typed as a type variable alone,
+    /// by index and by label: what they are given is a value to them,
+    /// which they may keep, as `Array.push` keeps its element and
+    /// `Channel.send` hands its value to another task. A closure passed to
+    /// one is kept.
+    pub value_params: HashMap<DefId, (Vec<usize>, Vec<String>)>,
     /// The closure parameter of a stdlib function whose closure gives back
     /// the last value of its `mut` parameter, by index (D56).
     pub gives_back: HashMap<DefId, usize>,
@@ -2627,9 +2633,13 @@ impl<'a> Resolver<'a> {
             }
             ItemKind::LetRec(bindings) => {
                 self.let_rec(bindings, top_level);
+                let stdlib = self.res.stdlib_files.contains(&self.file);
                 for binding in bindings {
                     if let Some(&id) = self.res.bindings.get(&binding.name.span) {
                         self.note_doc(id, item.doc);
+                        if stdlib {
+                            self.value_params(id, None, Some(&binding.value));
+                        }
                     }
                 }
             }
@@ -3030,6 +3040,13 @@ impl<'a> Resolver<'a> {
     /// The internal attributes of a stdlib declaration: `@inout(0)`,
     /// `@stores(2)`, `@onTask(0, 1)`, `@givesBack(1)` (see [`crate::stdlib`]).
     fn stdlib_marks(&mut self, item: &Item, id: DefId) {
+        match &item.kind {
+            ItemKind::LetDecl { annotation, .. } => self.value_params(id, Some(annotation), None),
+            ItemKind::Let(binding) => {
+                self.value_params(id, binding.annotation.as_ref(), Some(&binding.value))
+            }
+            _ => {}
+        }
         for decorator in &item.decorators {
             let [name] = decorator.name.segments.as_slice() else {
                 continue;
@@ -3074,6 +3091,54 @@ impl<'a> Resolver<'a> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Records the parameters of the stdlib function `id` that take what
+    /// they are given as a value (see [`Resolution::value_params`]): those
+    /// typed as a type variable alone, as the element of `let push:
+    /// (array<'a>, 'a) => unit`. Only such a parameter can be given a
+    /// closure without being typed as a function; one typed `array<'a>` or
+    /// `string` cannot. The types are read from the declaration, or from
+    /// the annotations of the parameters.
+    fn value_params(&mut self, id: DefId, annotation: Option<&TypeExpr>, value: Option<&Expr>) {
+        fn is_value(ty: &TypeExpr) -> bool {
+            matches!(ty.kind, TypeExprKind::Var(_))
+        }
+        let mut positional = Vec::new();
+        let mut labels = Vec::new();
+        match (value.map(|v| &v.kind), annotation.map(|a| &a.kind)) {
+            (Some(ExprKind::Function(function)), _) => {
+                let mut index = 0;
+                for param in &function.params {
+                    match &param.kind {
+                        ParamKind::Positional { annotation, .. } => {
+                            if annotation.as_ref().is_some_and(is_value) {
+                                positional.push(index);
+                            }
+                            index += 1;
+                        }
+                        ParamKind::Labeled {
+                            label, annotation, ..
+                        } => {
+                            if annotation.as_ref().is_some_and(is_value) {
+                                labels.push(label.text.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            (_, Some(TypeExprKind::Function { params, .. })) => {
+                positional.extend(
+                    (params.iter().enumerate())
+                        .filter(|(_, ty)| is_value(ty))
+                        .map(|(index, _)| index),
+                );
+            }
+            _ => {}
+        }
+        if !positional.is_empty() || !labels.is_empty() {
+            self.res.value_params.insert(id, (positional, labels));
         }
     }
 

@@ -295,6 +295,7 @@ pub module Pool = {
   Sql.Pool.connect(pool) == Ok(1)
   ```
   */
+  @stores(0)
   pub let make = (~max: int, connect: () => result<'c, sqlError>): pool<'c> => {
     if max < 1 {
       panic(`Sql.Pool.make: ~max is ${max}; a pool needs at least 1`)

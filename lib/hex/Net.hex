@@ -141,6 +141,7 @@ let echo = socket => {
 let served = Net.serve(echo, ~port=7000)
 ```
 */
+@onTask(0)
 pub let serve = (
   handler: socket => result<unit, 'e>,
   ~port: int,

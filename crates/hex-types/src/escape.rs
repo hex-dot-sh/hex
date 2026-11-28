@@ -57,6 +57,7 @@ pub fn analyze(module: &SourceModule, res: &Resolution) -> Closures {
         registering: true,
         changed: false,
         reported: HashSet::new(),
+        held: Vec::new(),
         diagnostics: Vec::new(),
     };
     // The first walk finds every named function, so calls to one defined
@@ -121,6 +122,9 @@ enum Reason {
     Stores(String, Span),
     /// A stdlib function marked [`ClosureMark::OnTask`].
     Task(String, Span),
+    /// A stdlib function whose parameter is typed as a type variable: it
+    /// takes the closure as a value, and may keep it.
+    Value(String, Span),
     /// A function of this module whose parameter keeps it.
     Keeps {
         callee: String,
@@ -195,6 +199,9 @@ enum Callee {
         span: Span,
         marks: Vec<(usize, ClosureMark)>,
         labels: Vec<(String, ClosureMark)>,
+        /// The parameters typed as a type variable alone, by index and by
+        /// label (see [`Resolution::value_params`]).
+        values: (Vec<usize>, Vec<String>),
     },
     Opaque {
         name: String,
@@ -220,6 +227,10 @@ struct Walker<'a> {
     changed: bool,
     /// Each closure and variable already reported.
     reported: HashSet<(Span, DefId)>,
+    /// The variables a stdlib function is changing in place while the
+    /// current expression runs, with the function's name and where it is
+    /// called: `xs` inside the comparator of `xs->Array.sort(...)`.
+    held: Vec<(DefId, String, Span)>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -471,12 +482,13 @@ impl Walker<'_> {
         if !matches!(callee.kind, ExprKind::Constructor(_)) {
             self.expr(callee, Usage::Called);
         }
-        let positional = piped
+        let positional: Vec<&Expr> = piped
             .into_iter()
             .chain(args.iter().filter_map(|arg| match &arg.kind {
                 ArgKind::Positional(value) => Some(value),
                 _ => None,
-            }));
+            }))
+            .collect();
         // The arguments a stdlib function changes in place (D9), which a
         // closure may change only as it may assign them.
         let inout = match &callee.kind {
@@ -489,17 +501,34 @@ impl Walker<'_> {
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
-        for (index, value) in positional.enumerate() {
+        // While the function works on those variables, a closure it runs
+        // cannot change them too: the comparator of `xs->Array.sort(...)`
+        // would pull the array from under the sort.
+        let outer = self.held.len();
+        if let Callee::Stdlib { name, span, .. } = &kind {
+            let held: Vec<DefId> = (positional.iter().enumerate())
+                .filter(|(index, _)| inout.contains(index))
+                .filter_map(|(_, place)| self.root_variable(place))
+                .collect();
+            for id in held {
+                self.held.push((id, name.clone(), *span));
+            }
+        }
+        let working = self.held.split_off(outer);
+        for (index, value) in positional.into_iter().enumerate() {
             if inout.contains(&index) {
                 self.assign(value);
                 continue;
             }
+            self.held.extend(working.iter().cloned());
             let runs = match partial {
                 Some(span) => Runs::Later(Reason::Partial(span)),
                 None => self.runs(&kind, Target::Positional(index)),
             };
             self.expr(value, Usage::Passed(runs));
+            self.held.truncate(outer);
         }
+        self.held.extend(working);
         for arg in args {
             let ArgKind::Labeled { label, value } = &arg.kind else {
                 continue;
@@ -522,6 +551,19 @@ impl Walker<'_> {
                 }
             }
         }
+        self.held.truncate(outer);
+    }
+
+    /// The variable at the root of a place: `st` of `st.items[0]`.
+    fn root_variable(&self, place: &Expr) -> Option<DefId> {
+        let mut root = place;
+        while let ExprKind::Field { value, .. } | ExprKind::Index { value, .. } = &root.kind {
+            root = value;
+        }
+        match &root.kind {
+            ExprKind::Var(path) => self.local(path),
+            _ => None,
+        }
     }
 
     fn callee(&self, callee: &Expr) -> Callee {
@@ -543,11 +585,13 @@ impl Walker<'_> {
             return if self.res.stdlib_files.contains(&def.file) {
                 let marks = self.res.closure_marks.get(&id).cloned().unwrap_or_default();
                 let labels = self.res.label_marks.get(&id).cloned().unwrap_or_default();
+                let values = self.res.value_params.get(&id).cloned().unwrap_or_default();
                 Callee::Stdlib {
                     name,
                     span,
                     marks,
                     labels,
+                    values,
                 }
             } else if self.params.contains_key(&id) {
                 Callee::Named { id, name, span }
@@ -575,6 +619,7 @@ impl Walker<'_> {
                     span,
                     marks,
                     labels: Vec::new(),
+                    values: Default::default(),
                 }
             }
             _ => Callee::Unknown,
@@ -615,6 +660,7 @@ impl Walker<'_> {
                 span,
                 marks,
                 labels,
+                values,
             } => {
                 let mark = match target {
                     Target::Positional(index) => {
@@ -624,9 +670,17 @@ impl Walker<'_> {
                         labels.iter().find(|(l, _)| l == label).map(|(_, m)| *m)
                     }
                 };
+                // A parameter typed as a type variable takes the closure
+                // as a value: `Array.push` keeps it, and `Channel.send`
+                // may hand it to another task.
+                let value = match target {
+                    Target::Positional(index) => values.0.contains(&index),
+                    Target::Labeled(label) => values.1.iter().any(|l| l == label),
+                };
                 match mark {
                     Some(ClosureMark::Stores) => Runs::Later(Reason::Stores(name.clone(), *span)),
                     Some(ClosureMark::OnTask) => Runs::Later(Reason::Task(name.clone(), *span)),
+                    None if value => Runs::Later(Reason::Value(name.clone(), *span)),
                     None => Runs::Here,
                 }
             }
@@ -716,6 +770,26 @@ impl Walker<'_> {
         {
             return;
         }
+        if let Some((_, callee, at)) = self.held.iter().find(|(held, ..)| *held == id) {
+            let name = &self.res.def(id).name;
+            let diagnostic = Diagnostic::error(
+                format!("`{name}` cannot be changed while `{callee}` is changing it"),
+                root.span,
+            )
+            .with_label("changed here")
+            .with_secondary(
+                *at,
+                format!("`{callee}` works on `{name}` until it returns"),
+            )
+            .with_help(format!(
+                "change `{name}` before or after the call; a closure that `{callee}` runs \
+                 may read `{name}`, and change other variables"
+            ));
+            if self.reported.insert((root.span, id)) {
+                self.diagnostics.push(diagnostic);
+            }
+            return;
+        }
         let Some(closure) = self.crossed(id) else {
             return;
         };
@@ -802,6 +876,15 @@ fn changed_in_closure(
             format!("`{callee}` stores this closure and may call it after this function returns"),
             Some((*at, "the closure is passed here".to_string())),
             "keep data that many requests change in `Shared`".to_string(),
+        ),
+        Reason::Value(callee, at) => (
+            format!("`{callee}` takes this closure as a value, which may be called later"),
+            Some((*at, "the closure is passed here".to_string())),
+            format!(
+                "{on_the_spot}; a closure that is kept, or sent to another task, cannot. \
+                 Have the closure return the new value, or keep data that many tasks \
+                 change in `Shared`"
+            ),
         ),
         Reason::Task(callee, at)
         | Reason::Keeps {
