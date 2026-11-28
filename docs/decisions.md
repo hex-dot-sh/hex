@@ -112,6 +112,8 @@ Masih di sini (2026-11-14):
 | D200 | diputuskan | bentuk server WebSocket `Http.WebSocket` dan `Htmx.Ws` (T214 selesai): `upgrade` dengan `~origins` (sama-asal bawaan) dan `~maxMessage`, `receive` memberi `option`, `send` dibuang sesudah berakhir, pembaca di latar dengan ping, `talk` di memori untuk test, `Htmx.Ws.message`/`read`, SHA-1 di runtime; semua sesuai usulan |
 | D201 | diputuskan | rincian `hex/turso` yang tidak dijawab D198 (T247): `hex db` membuka file Turso dengan modenya sendiri (file baru MVCC), URL seperti SQLite, kunci `snapshot.json` `"sqlite"`; driver Postgres juga mengingat konflik untuk `~retries`; semua sesuai usulan |
 | D202 | diputuskan | `hex/turso`: satu program per file Turso di kedua mode (Turso 0.8.4 mengunci file per proses), dengan error yang jelas; sesuai usulan (a) |
+| D203 | terbuka | urutan evaluasi kiri ke kanan, nilai `let mut` diambil saat dibaca, indeks `place` sebelum `value` (B1, B3); usulan (a) sudah dibuat, menunggu konfirmasi dan kalimat reference §3 |
+| D204 | terbuka | batas `for` dibaca sekali (B2); usulan (a) sudah dibuat, menunggu konfirmasi dan kalimat reference §6 |
 
 ---
 
@@ -7894,3 +7896,59 @@ Masih di sini (2026-11-14):
   ditambah nanti kalau dibutuhkan, dan `Sqlite` tetap ada untuk itu.
 - **Dipilih (Damaera, 2026-11-28):** (a), seperti usulan.
 - **Status:** diputuskan (Damaera, 2026-11-28); T247 selesai
+
+## [2026-11-28] D203. Urutan evaluasi, dan kapan `let mut` dibaca (B1, B3)
+- **Konteks:** reference §3 dan §4 tidak menyebut urutan evaluasi
+  operan, argumen, field, elemen dan bagian `a[i] = v`; §4 hanya bilang
+  "`let` tidak pernah berubah". Putaran kedua pencarian bug (B1, B3,
+  `docs/plan-m6.md`) menemukan bahwa pembacaan variabel `let mut` adalah
+  variabelnya sendiri, bukan nilainya: `let y = { x }` lalu `x = 5`
+  membuat `y` 5, `pair(x, { x = 5; x })` memberi `(5, 5)`, `y + { y =
+  10; y }` memberi 20. Dan `xs[i] = { i = 2; 5 }` menghitung nilai dulu,
+  baru indeksnya, sehingga menulis `xs[2]`.
+- **Opsi:**
+  - (a) Kiri ke kanan, dan nilai operan diambil saat operan itu
+    dievaluasi (seperti JavaScript dan ReScript ke JS): argumen
+    panggilan (dengan nilai sebelum `->` sebagai argumen pertama),
+    kedua sisi operator, tuple, field record menurut urutan tulisan,
+    elemen array, bagian template, guard sesudah pola. Untuk `place =
+    value`: indeks (dan field) di `place` dulu, lalu `value`, lalu
+    tulis; variabel di akar `place` adalah yang ditulis, dengan nilainya
+    saat ditulis. Fungsi in-place (`xs[i]->Array.push(v)`) sama: tempat
+    adalah argumen pertama, jadi indeksnya dihitung sebelum `v`.
+  - (b) Seperti (a), tetapi `place = value` menghitung `value` dulu
+    (seperti sebelumnya, dan seperti OCaml untuk `a.(i) <- v` dalam
+    praktik).
+  - (c) Urutan tidak ditentukan (seperti OCaml dan C); hanya B1 yang
+    diperbaiki.
+- **Usulan:** (a): satu aturan yang mudah dijelaskan, cocok dengan nama
+  dan perilaku JS yang dipakai stdlib (D92), dan program tidak berubah
+  arti antara debug dan `--release`. Biayanya kecil: salinan hanya
+  tersisa di tempat yang memang ditulis sebelum nilainya dipakai
+  (`lower/copies.rs`); program lain menghasilkan IR yang sama persis
+  dengan sebelumnya. Kalimat untuk reference §3: "Operands, arguments,
+  fields and elements are evaluated left to right, and a variable read
+  gives its value at that point. In `place = value`, the indexes in
+  `place` are evaluated before `value`."
+- **Status:** terbuka; (a) sudah dibuat untuk B1 dan B3, menunggu
+  konfirmasi Damaera (dan kalimat reference §3)
+
+## [2026-11-28] D204. Batas `for` dibaca sekali (B2)
+- **Konteks:** reference §6 (`for i in 0 to 9`) tidak bilang kapan
+  batasnya dievaluasi. Komentar `range_loop` di lowering bilang "the
+  bounds are read once", tetapi batas yang berupa variabel `let mut`
+  dibaca lagi setiap putaran: badan loop yang menaikkan `hi` membuat
+  build debug berhenti terlalu cepat dan `--release` tidak pernah
+  berhenti (B2).
+- **Opsi:**
+  - (a) Kedua batas dievaluasi sekali, sebelum putaran pertama (seperti
+    OCaml dan ReScript, yang menyimpan batas di variabel sendiri);
+    mengubah variabel batas di badan loop tidak mengubah jumlah putaran.
+  - (b) Batas akhir dievaluasi setiap putaran (seperti `for` C/JS
+    dengan kondisi).
+- **Usulan:** (a): sesuai komentar lowering dan T197 (loop dipotong
+  menjadi chunk dengan batas yang tetap), dan jumlah putaran loop `for`
+  diketahui saat loop mulai. Kalimat untuk reference §6: "The bounds of
+  `for i in a to b` are evaluated once, before the first round."
+- **Status:** terbuka; (a) sudah dibuat untuk B2, menunggu konfirmasi
+  Damaera (dan kalimat reference §6)

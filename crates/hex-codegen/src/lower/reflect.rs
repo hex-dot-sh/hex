@@ -112,7 +112,7 @@ impl Lowerer<'_> {
             TextForm::Texts => builder.texts_of(&ty, at),
             TextForm::Constructor => builder.constructor_index(&ty, at),
         }
-        let (vars, body) = (builder.vars, builder.body);
+        let (vars, body) = builder.into_parts();
         let target = &mut self.program.functions[func.0 as usize];
         target.vars = vars;
         target.body = body;
@@ -145,7 +145,7 @@ impl Lowerer<'_> {
         let mut builder = Builder::new(self, name, HashMap::new());
         builder.vars = vec![if read { Ty::Obj } else { stored }];
         builder.enum_function(read, &ty, at);
-        let (vars, body) = (builder.vars, builder.body);
+        let (vars, body) = builder.into_parts();
         let target = &mut self.program.functions[func.0 as usize];
         target.vars = vars;
         target.body = body;

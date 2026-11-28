@@ -166,7 +166,7 @@ impl Lowerer<'_> {
                 builder.leave(Stmt::Return(result));
             }
         }
-        let (vars, body) = (builder.vars, builder.body);
+        let (vars, body) = builder.into_parts();
         let target = &mut self.program.functions[func.0 as usize];
         target.vars = vars;
         target.body = body;

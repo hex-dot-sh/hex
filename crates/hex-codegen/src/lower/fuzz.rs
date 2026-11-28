@@ -265,7 +265,7 @@ impl Lowerer<'_> {
         }
         let done = b.let_(Ty::Unit, Value::Call(target, args));
         b.leave(Stmt::Return(done));
-        let (vars, body) = (b.vars, b.body);
+        let (vars, body) = b.into_parts();
         let f = &mut self.program.functions[func.0 as usize];
         f.vars = vars;
         f.body = body;

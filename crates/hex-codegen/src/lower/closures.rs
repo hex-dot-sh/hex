@@ -486,7 +486,7 @@ impl Builder<'_, '_> {
         }
         inner.cover_body(&function.body);
         inner.tail(&function.body);
-        let (vars, body) = (inner.vars, inner.body);
+        let (vars, body) = inner.into_parts();
         let target = &mut self.cx.program.functions[code.0 as usize];
         target.params = params;
         target.vars = vars;
@@ -565,6 +565,8 @@ impl Builder<'_, '_> {
         if let Some(&var) = self.locals.get(&id) {
             return if self.boxes.contains(&id) {
                 self.read_box(var, id)
+            } else if self.mutable(id) {
+                self.read_mut(var)
             } else {
                 var
             };

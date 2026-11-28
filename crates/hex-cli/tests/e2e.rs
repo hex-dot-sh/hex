@@ -1459,6 +1459,293 @@ fn tail_calls_on_the_right_of_or_and_and() {
 }
 
 #[test]
+fn a_let_keeps_what_a_let_mut_held() {
+    // B1 (D203): `let` never changes (section 4), also when its value is a
+    // block, an `if` or a `switch` that ends with a `let mut` variable. A
+    // read of the variable used to be the variable itself, so `y` became 5
+    // and `ys` grew with `xs`.
+    let run = run(
+        "let-keeps-value",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut x = 1
+  let y = { x }
+  x = 5
+  Console.log(`${y} ${x}`)
+  let mut xs = [1, 2]
+  let ys = { xs }
+  xs->Array.push(3)
+  Console.log(`${ys} ${xs}`)
+  let mut s = "a"
+  let t = if x > 0 { s } else { "z" }
+  s = "b"
+  Console.log(`${t} ${s}`)
+  let mut k = 1
+  let got = switch k {
+  | n => {
+      k = 7
+      n
+    }
+  }
+  Console.log(`${got} ${k}`)
+  let mut n = 3
+  let mut total = 0
+  while n > 0 {
+    let m = { n }
+    n = n - 1
+    total = total + m
+  }
+  Console.log(total)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "1 5\n[1, 2] [1, 2, 3]\na b\n1 7\n6\n");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn the_bounds_of_a_for_are_read_once() {
+    // B2 (D204): `for i in 0 to hi` reads `hi` before the first round. It
+    // was read again each round: a body that raised `hi` stopped early in a
+    // debug build and never stopped with `--release` (the `break` here
+    // only keeps a wrong build from running for good).
+    let run = run(
+        "for-bounds-once",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut hi = 3
+  let mut rounds = 0
+  for _ in 0 to hi {
+    hi = hi + 1
+    rounds = rounds + 1
+    if rounds > 100 {
+      break
+    }
+  }
+  Console.log(`${rounds} ${hi}`)
+  let mut lo = 0
+  let mut down = []
+  for i in 3 downto lo {
+    lo = lo - 1
+    down->Array.push(i)
+    if down->Array.length > 100 {
+      break
+    }
+  }
+  Console.log(down)
+  let mut from = 0
+  let mut seen = []
+  for i in from to 2 {
+    from = 10
+    seen->Array.push(i)
+  }
+  Console.log(seen)
+  let mut xs = [1, 2, 3]
+  for x in xs {
+    xs->Array.push(x * 10)
+  }
+  Console.log(xs)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "4 7\n[3, 2, 1, 0]\n[0, 1, 2]\n[1, 2, 3, 10, 20, 30]\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn operands_are_read_left_to_right() {
+    // B3 (D203): an operand's value is taken when it is evaluated, left to
+    // right, so a later operand that writes the variable does not change
+    // it: arguments, both sides of an operator, tuples, records, arrays,
+    // a pipe, a guard. In `xs[i] = value` the index comes before the
+    // value. Each read used to see the last write.
+    let run = run(
+        "operands-in-order",
+        r#"type point = {x: int, y: int}
+
+let pair = (a: 'a, b: 'a): ('a, 'a) => (a, b)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut a = 1
+  let called = pair(a, {
+    a = 5
+    a
+  })
+  let mut b = 1
+  let sum = b + {
+    b = 10
+    b
+  }
+  let mut j = 0
+  let less = j < {
+    j = 1
+    j
+  }
+  Console.log(`${called} ${sum} ${less}`)
+  let mut c = 1
+  let tuple = (c, {
+    c = 2
+    c
+  })
+  let mut d = 1
+  let p = {x: d, y: {
+    d = 2
+    d
+  }}
+  let mut e = 1
+  let arr = [e, {
+    e = 2
+    e
+  }]
+  let mut q = 1
+  let piped = q->pair({
+    q = 3
+    q
+  })
+  Console.log(`${tuple} ${p} ${arr} ${piped}`)
+  let mut g = 1
+  let guarded = switch g {
+  | n if n == {
+      g = 9
+      1
+    } => `one ${n} ${g}`
+  | n => `other ${n}`
+  }
+  Console.log(guarded)
+  let mut i = 0
+  let mut zs = [0, 0, 0]
+  zs[i] = {
+    i = 2
+    5
+  }
+  let mut k = 0
+  let mut ys = [10, 20, 30]
+  ys[k] = {
+    k = 2
+    ys[k]
+  }
+  Console.log(`${zs} ${i} ${ys} ${k}`)
+  let mut name = "ada"
+  let names = pair(name, {
+    name = `${name}!`
+    name
+  })
+  let mut w = [1]
+  let arrays = (w, {
+    w->Array.push(2)
+    w
+  })
+  Console.log(`${names} ${arrays}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "(1, 5) 11 true\n\
+         (1, 2) {x: 1, y: 2} [1, 2] (1, 3)\n\
+         one 1 9\n\
+         [5, 0, 0] 2 [30, 20, 30] 2\n\
+         (\"ada\", \"ada!\") ([1], [1, 2])\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn kept_reads_of_let_mut_objects_count_their_references() {
+    // B1–B3: a read of a `let mut` that a later write could change keeps a
+    // reference of its own, so copy-on-write copies before the write, and
+    // the leak check finds every object released once: a variant changed
+    // in its own `switch`, a record and its `mut` field, a nested array, a
+    // `mut` parameter, a string grown in a loop.
+    let run = run(
+        "kept-reads-count",
+        r#"type state = Idle | Busy(string) | Done(array<int>)
+
+type user = {name: string, mut tags: array<string>}
+
+let grow = (mut v: array<int>, n: int): array<int> => {
+  let before = v
+  for i in 1 to n {
+    v->Array.push(i)
+  }
+  let after = { v }
+  v->Array.push(99)
+  Console.log(`${before} ${after}`)
+  v
+}
+
+let pair = (a: 'a, b: 'a): ('a, 'a) => (a, b)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut s = Busy("a")
+  let mut log = []
+  for i in 0 to 5 {
+    let seen = switch s {
+    | Idle => {
+        s = Busy(`b${i}`)
+        "idle"
+      }
+    | Busy(name) => {
+        s = if i > 3 { Done([i]) } else { Idle }
+        name
+      }
+    | Done(xs) => {
+        s = Idle
+        `${xs}`
+      }
+    }
+    log->Array.push(seen)
+  }
+  Console.log(log)
+  let mut u = {name: "bo", tags: ["x"]}
+  let old = { u }
+  u.tags->Array.push("y")
+  let both = pair(u, {
+    u.tags = []
+    u
+  })
+  Console.log(`${old} ${u} ${both}`)
+  Console.log(grow([0], 2))
+  let mut text = ""
+  for i in 0 to 3 {
+    let before = { text }
+    text = `${text}${i}`
+    if before == text {
+      Console.log("same")
+    }
+  }
+  Console.log(text)
+  let mut grid = [[1], [2]]
+  let rows = { grid }
+  grid[0]->Array.push(5)
+  Console.log(`${rows} ${grid}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "[\"a\", \"idle\", \"b1\", \"idle\", \"b3\", \"[4]\"]\n\
+         {name: \"bo\", tags: [\"x\"]} {name: \"bo\", tags: []} \
+         ({name: \"bo\", tags: [\"x\", \"y\"]}, {name: \"bo\", tags: []})\n\
+         [0] [0, 1, 2]\n[0, 1, 2, 99]\n0123\n[[1], [2]] [[1, 5], [2]]\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn fib_runs() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m1");
     let dir = workdir("fib");

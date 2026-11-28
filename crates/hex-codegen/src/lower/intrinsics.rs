@@ -1072,7 +1072,7 @@ impl Builder<'_, '_> {
                         inner.leave(Stmt::Unreachable);
                     }
                 }
-                let (vars, body) = (inner.vars, inner.body);
+                let (vars, body) = inner.into_parts();
                 let target = &mut self.cx.program.functions[code.0 as usize];
                 target.params = params;
                 target.vars = vars;

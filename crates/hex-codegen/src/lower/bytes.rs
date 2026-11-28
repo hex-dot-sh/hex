@@ -57,6 +57,7 @@ impl Builder<'_, '_> {
         flags: i64,
         span: Span,
     ) -> VarId {
+        let site = self.place(place);
         let offset = self.expr(offset);
         let value = self.expr(value);
         let width = self.let_(
@@ -77,7 +78,7 @@ impl Builder<'_, '_> {
             bits: 64,
             signed: true,
         });
-        self.modify(place, &mut |s, buf, _| {
+        self.modify(place, site, &mut |s, buf, _| {
             s.make_bytes_unique(buf);
             let args = vec![buf, offset, width, flags, value];
             let written = s.let_(
@@ -114,6 +115,7 @@ impl Builder<'_, '_> {
     /// `Bytes.push(place, byte)`. Panics at the call when `byte` is
     /// outside 0 to 255.
     pub(super) fn push_byte(&mut self, place: &Expr, value: &Expr, span: Span) -> VarId {
+        let site = self.place(place);
         let value = self.expr(value);
         let args = vec![value];
         let ok = self.let_(Ty::Bool, Value::Runtime("hex_byte_ok", args.clone()));
@@ -128,7 +130,7 @@ impl Builder<'_, '_> {
             then: Vec::new(),
             else_: refused,
         });
-        self.modify(place, &mut |s, buf, _| {
+        self.modify(place, site, &mut |s, buf, _| {
             s.make_bytes_unique(buf);
             s.let_(Ty::Unit, Value::Runtime("hex_bytes_push", vec![buf, value]));
         });
@@ -137,8 +139,9 @@ impl Builder<'_, '_> {
 
     /// `Bytes.append(place, bytes)`.
     pub(super) fn append_bytes(&mut self, place: &Expr, value: &Expr) -> VarId {
+        let site = self.place(place);
         let value = self.expr(value);
-        self.modify(place, &mut |s, buf, _| {
+        self.modify(place, site, &mut |s, buf, _| {
             s.make_bytes_unique(buf);
             s.let_(
                 Ty::Unit,

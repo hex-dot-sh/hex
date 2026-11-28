@@ -31,6 +31,7 @@ mod bytes;
 mod calls;
 mod closures;
 mod collections;
+mod copies;
 mod derive;
 mod errors;
 mod flags;
@@ -406,7 +407,7 @@ impl<'a> Lowerer<'a> {
             let params = builder.params(function, &param_types);
             builder.cover_body(&function.body);
             builder.tail(&function.body);
-            let (vars, body) = (builder.vars, builder.body);
+            let (vars, body) = builder.into_parts();
             let target = &mut self.program.functions[func.0 as usize];
             target.params = params;
             target.vars = vars;
@@ -788,7 +789,7 @@ impl<'a> Lowerer<'a> {
         let args = (0..param_tys.len() as u32).map(VarId).collect();
         let result = b.let_(ret_ty, Value::CallClosure(closure, args));
         b.leave(Stmt::Return(result));
-        let (vars, body) = (b.vars, b.body);
+        let (vars, body) = b.into_parts();
         let target = &mut self.program.functions[func.0 as usize];
         target.vars = vars;
         target.body = body;
@@ -936,10 +937,17 @@ struct Builder<'a, 'b> {
     /// The source file of the code being lowered, where its `opaque` types
     /// are their representation (D29); none for generated functions.
     file: Option<u32>,
+    /// Each copy a read of a `let mut` variable set, with the variable
+    /// (see `copies`).
+    copies: Vec<(VarId, VarId)>,
 }
 
 /// A variable whose object has a known shape, as [`Stmt::Shape`] tells it.
 type Shape = (VarId, Vec<Ty>);
+
+/// A place to assign or change in place: the variable at its root, and the
+/// steps from it, as [`Builder::place`] finds them.
+type Place = (VarId, Vec<(Step, Type)>);
 
 impl<'a, 'b> Builder<'a, 'b> {
     /// A builder for the body of the function `name`, with the type
@@ -963,7 +971,24 @@ impl<'a, 'b> Builder<'a, 'b> {
             counted: true,
             bare: false,
             file: None,
+            copies: Vec::new(),
         }
+    }
+
+    /// The function's variables and statements, without the copies of
+    /// `let mut` variables nothing needs (see `copies`).
+    fn into_parts(mut self) -> (Vec<Ty>, Vec<Stmt>) {
+        copies::settle(&mut self.vars, &mut self.body, &self.copies);
+        (self.vars, self.body)
+    }
+
+    /// The value of the `let mut` variable `var` here: a copy, which later
+    /// writes of `var` do not change (B1–B3).
+    fn read_mut(&mut self, var: VarId) -> VarId {
+        let copy = self.var(self.vars[var.0 as usize]);
+        self.push(Stmt::Assign(copy, var));
+        self.copies.push((copy, var));
+        copy
     }
 
     /// The operation `member` of the `impl` of `trait_name` for `ty`, as
@@ -1334,8 +1359,10 @@ impl<'a, 'b> Builder<'a, 'b> {
                 self.return_(value)
             }
             ExprKind::Assign { target, value } => {
+                // The indexes of the place, then the value (D203).
+                let place = self.place(target);
                 let value = self.expr(value);
-                self.assign(target, value);
+                self.assign(place, value);
                 self.unit()
             }
             ExprKind::Switch { value, arms } => self.switch(expr, value, arms, false),
@@ -1413,8 +1440,8 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// reference, then changed in place. A part taken out of its parent is
     /// put back at the end, so it is still the only reference while it is
     /// changed.
-    fn assign(&mut self, target: &Expr, value: VarId) {
-        let Some((root, mut steps)) = self.place(target) else {
+    fn assign(&mut self, place: Option<Place>, value: VarId) {
+        let Some((root, mut steps)) = place else {
             return;
         };
         let Some((last, ty)) = steps.pop() else {
@@ -1485,8 +1512,15 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// Runs `change` on the value at the place `target`, as an inout
     /// argument (D9): the parts on the way are taken out as in `assign`,
     /// and `change` gets the variable holding the value, and its type.
-    fn modify(&mut self, target: &Expr, change: &mut dyn FnMut(&mut Self, VarId, &Type)) {
-        let Some((root, steps)) = self.place(target) else {
+    /// `place` is [`Self::place`] of `target`, computed before the other
+    /// arguments, as the first argument is (D203).
+    fn modify(
+        &mut self,
+        target: &Expr,
+        place: Option<Place>,
+        change: &mut dyn FnMut(&mut Self, VarId, &Type),
+    ) {
+        let Some((root, steps)) = place else {
             return;
         };
         self.check_place(root, &steps, None);
@@ -1499,7 +1533,7 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// The variable at the root of the place `target`, such as `u` in
     /// `u.tags[i]`, and the steps from it, each with the type of the value
     /// it starts from. The indexes are computed here, left to right.
-    fn place(&mut self, target: &Expr) -> Option<(VarId, Vec<(Step, Type)>)> {
+    fn place(&mut self, target: &Expr) -> Option<Place> {
         let mut parts = Vec::new();
         let mut root = target;
         while let ExprKind::Field { value, .. } | ExprKind::Index { value, .. } = &root.kind {

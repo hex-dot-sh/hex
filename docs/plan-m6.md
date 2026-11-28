@@ -3965,6 +3965,22 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
     - **B3:** operan dibaca sesudah operan berikutnya jalan: `pair(x, {
       x = 5; x })` memberi `(5, 5)`, `y + { y = 10; y }` memberi 20;
       juga guard `switch` dan `xs[i] = { i = 2; 5 }`.
+    - [x] **Selesai (2026-11-28; D203, D204 menunggu konfirmasi).**
+      Pembacaan `let mut` yang tidak di dalam box memberi salinan `t =
+      x` (`read_mut`), dan `lower/copies.rs` membuang salinan yang tidak
+      perlu sebelum inlining dan penghitungan: aliran maju di IR
+      terstruktur mencari pembacaan `t` sesudah sebuah pernyataan yang
+      mungkin menulis `x`; salinan lain diganti `x` dan nomor variabel
+      dirapatkan lagi. IR program contoh dan benchmark (`examples/`,
+      `bench/`, termasuk stdlib) sama persis dengan sebelumnya, kecuali
+      urutan baru `xs[i] = v`: tempat (indeks) dihitung sebelum nilai,
+      juga untuk fungsi in-place seperti `Array.push` (D203). Batas
+      `for` jadi salinan yang tetap (D204). Test e2e
+      `a_let_keeps_what_a_let_mut_held`,
+      `the_bounds_of_a_for_are_read_once`,
+      `operands_are_read_left_to_right` dan
+      `kept_reads_of_let_mut_objects_count_their_references` (kedua
+      backend, cek kebocoran), dan test unit di `copies.rs`.
   - **B6: `String.padStart`/`padEnd` dengan panjang raksasa
     menghentikan seluruh proses** (`memory allocation ... failed`,
     SIGABRT), bukan panic "out of memory" yang ditangkap `Task.isolate`

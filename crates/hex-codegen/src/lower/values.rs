@@ -132,7 +132,7 @@ impl<'a> Lowerer<'a> {
         }
         let unit = b.unit();
         b.leave(Stmt::Return(unit));
-        let (vars, body) = (b.vars, b.body);
+        let (vars, body) = b.into_parts();
         let target = &mut self.program.functions[func.0 as usize];
         target.vars = vars;
         target.body = body;
@@ -159,7 +159,7 @@ impl Lowerer<'_> {
         let mut b = Builder::new(self, "hex_release_globals".to_string(), HashMap::new());
         let unit = b.unit();
         b.leave(Stmt::Return(unit));
-        let (vars, body) = (b.vars, b.body);
+        let (vars, body) = b.into_parts();
         let target = &mut self.program.functions[func.0 as usize];
         target.vars = vars;
         target.body = body;

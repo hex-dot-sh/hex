@@ -141,7 +141,7 @@ impl Lowerer<'_> {
             let mut builder = Builder::new(self, name, HashMap::new());
             builder.vars = vec![I64, I64];
             builder.query_texts(&texts, 0, texts.len());
-            let (vars, body) = (builder.vars, builder.body);
+            let (vars, body) = builder.into_parts();
             let target = &mut self.program.functions[func.0 as usize];
             target.vars = vars;
             target.body = body;
@@ -525,7 +525,7 @@ impl Lowerer<'_> {
         let value = builder.read_by_position(ty, &mut next, "", at);
         let ok = builder.construct_fields(0, vec![value]);
         builder.leave(Stmt::Return(ok));
-        let (vars, body) = (builder.vars, builder.body);
+        let (vars, body) = builder.into_parts();
         let target = &mut self.program.functions[func.0 as usize];
         target.vars = vars;
         target.body = body;

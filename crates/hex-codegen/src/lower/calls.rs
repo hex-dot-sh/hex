@@ -323,7 +323,7 @@ impl Builder<'_, '_> {
         inner.leave(Stmt::Return(result));
         let mut all = vec![env];
         all.extend(canonical(&open).into_iter().map(|i| taken[i]));
-        let (vars, body) = (inner.vars, inner.body);
+        let (vars, body) = inner.into_parts();
         let function = &mut self.cx.program.functions[code.0 as usize];
         function.params = all;
         function.vars = vars;

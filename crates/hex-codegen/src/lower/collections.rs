@@ -165,6 +165,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> VarId {
         let map_ty = self.helper_map(module, place);
+        let site = self.place(place);
         let mut params = vec![map_ty.clone()];
         let mut computed = Vec::new();
         for arg in args {
@@ -177,7 +178,7 @@ impl Builder<'_, '_> {
                 .unsupported(&format!("`{module}.{helper}`"), "T58", span);
             return self.unit();
         };
-        self.modify(place, &mut |s, var, _| {
+        self.modify(place, site, &mut |s, var, _| {
             let mut call = vec![var];
             call.extend(computed.iter().copied());
             let updated = s.let_(Ty::Obj, Value::Call(func, call));
@@ -198,6 +199,7 @@ impl Builder<'_, '_> {
     ) -> VarId {
         let map_ty = self.helper_map(module, place);
         let arg_ty = self.type_at(arg.span);
+        let site = self.place(place);
         let arg = self.expr(arg);
         let concrete = fun(
             vec![map_ty.clone(), arg_ty],
@@ -211,7 +213,7 @@ impl Builder<'_, '_> {
                 .unsupported(&format!("`{module}.{helper}`"), "T58", span);
             return flag;
         };
-        self.modify(place, &mut |s, var, _| {
+        self.modify(place, site, &mut |s, var, _| {
             let pair = s.let_(Ty::Obj, Value::Call(func, vec![var, arg]));
             // `Field` keeps its own reference, so dropping the pair leaves
             // the collection alive for the caller.

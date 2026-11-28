@@ -249,8 +249,9 @@ impl Builder<'_, '_> {
     /// `Array.push(place, value)`: the place's array, made unique, gets
     /// one more element (D9).
     pub(super) fn push_element(&mut self, place: &Expr, value: &Expr) -> VarId {
+        let site = self.place(place);
         let value = self.expr(value);
-        self.modify(place, &mut |s, array, _| {
+        self.modify(place, site, &mut |s, array, _| {
             s.make_array_unique(array);
             let index = s.let_(I64, Value::Runtime("hex_array_push_slot", vec![array]));
             if s.vars[value.0 as usize] != Ty::Unit {
@@ -274,8 +275,9 @@ impl Builder<'_, '_> {
             ("pop", [place]) => self.take_element(place, true, ret, span),
             ("shift", [place]) => self.take_element(place, false, ret, span),
             ("unshift", [place, value]) => {
+                let site = self.place(place);
                 let value = self.expr(value);
-                self.modify(place, &mut |s, array, _| {
+                self.modify(place, site, &mut |s, array, _| {
                     s.make_array_unique(array);
                     let slot = Value::Runtime("hex_array_unshift_slot", vec![array]);
                     let index = s.let_(I64, slot);
@@ -310,7 +312,8 @@ impl Builder<'_, '_> {
             return got;
         };
         let at = self.cx.loc(span);
-        self.modify(place, &mut |s, array, _| {
+        let site = self.place(place);
+        self.modify(place, site, &mut |s, array, _| {
             s.make_array_unique(array);
             let index = if last {
                 let n = s.let_(I64, Value::Length(array));
@@ -341,6 +344,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> VarId {
         let array_ty = self.type_at(place.span);
+        let site = self.place(place);
         let mut params = vec![Param::positional(array_ty.clone())];
         let mut computed = Vec::new();
         for arg in args {
@@ -353,7 +357,7 @@ impl Builder<'_, '_> {
                 .unsupported(&format!("`{module}.{helper}`"), "T152", span);
             return self.unit();
         };
-        self.modify(place, &mut |s, var, _| {
+        self.modify(place, site, &mut |s, var, _| {
             let mut call = vec![var];
             call.extend(computed.iter().copied());
             let updated = s.let_(Ty::Obj, Value::Call(func, call));

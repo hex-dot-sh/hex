@@ -115,7 +115,7 @@ impl Lowerer<'_> {
             Role::ToSql => builder.write_row(ty, at),
             Role::FromSql => builder.read_row(ty, at),
         }
-        let (vars, body) = (builder.vars, builder.body);
+        let (vars, body) = builder.into_parts();
         let target = &mut self.program.functions[func.0 as usize];
         target.vars = vars;
         target.body = body;

@@ -126,7 +126,7 @@ impl Lowerer<'_> {
             vec![Ty::Obj, Ty::Obj]
         };
         builder.derive(kind, &ty, at);
-        let (vars, body) = (builder.vars, builder.body);
+        let (vars, body) = builder.into_parts();
         let target = &mut self.program.functions[func.0 as usize];
         target.vars = vars;
         target.body = body;
@@ -199,7 +199,7 @@ impl Lowerer<'_> {
             Derive::Eq => result,
         };
         builder.leave(Stmt::Return(result));
-        let (vars, body) = (builder.vars, builder.body);
+        let (vars, body) = builder.into_parts();
         let target = &mut self.program.functions[func.0 as usize];
         target.vars = vars;
         target.body = body;

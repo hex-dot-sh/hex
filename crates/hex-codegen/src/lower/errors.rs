@@ -118,7 +118,7 @@ impl Lowerer<'_> {
         });
         b.let_(Ty::Unit, Value::Call(release, Vec::new()));
         b.leave(Stmt::Return(status));
-        let (vars, body) = (b.vars, b.body);
+        let (vars, body) = b.into_parts();
         let target = &mut self.program.functions[func.0 as usize];
         target.params = vec![args];
         target.vars = vars;
@@ -373,7 +373,7 @@ impl Lowerer<'_> {
         let status = b.let_(I32, Value::Runtime("hex_test_main", Vec::new()));
         b.let_(Ty::Unit, Value::Call(release, Vec::new()));
         b.leave(Stmt::Return(status));
-        let (vars, body) = (b.vars, b.body);
+        let (vars, body) = b.into_parts();
         let target = &mut self.program.functions[func.0 as usize];
         target.params = vec![args];
         target.vars = vars;

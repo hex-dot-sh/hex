@@ -675,7 +675,7 @@ impl Cx<'_> {
 }
 
 /// Calls `f` with every statement in `stmts`, nested ones too.
-fn each_stmt(stmts: &[Stmt], f: &mut impl FnMut(&Stmt)) {
+pub(crate) fn each_stmt(stmts: &[Stmt], f: &mut impl FnMut(&Stmt)) {
     for stmt in stmts {
         f(stmt);
         match stmt {
@@ -730,7 +730,7 @@ fn leave(stmts: &mut Vec<Stmt>, result: VarId, label: u32) {
 
 /// Gives every variable in `stmts` the name `var` has for it, and adds
 /// `labels` to every block label.
-fn rename(stmts: &mut [Stmt], var: &impl Fn(VarId) -> VarId, labels: u32) {
+pub(crate) fn rename(stmts: &mut [Stmt], var: &impl Fn(VarId) -> VarId, labels: u32) {
     for stmt in stmts {
         rename_own(stmt, var, labels);
         match stmt {
@@ -836,7 +836,7 @@ fn rename_value(value: &mut Value, var: &impl Fn(VarId) -> VarId) {
 
 /// Calls `f` with each variable `stmt` reads, itself, not the statements
 /// in it.
-fn reads(stmt: &Stmt, f: &mut impl FnMut(VarId)) {
+pub(crate) fn reads(stmt: &Stmt, f: &mut impl FnMut(VarId)) {
     match stmt {
         Stmt::Let(_, value) => value.uses().into_iter().for_each(|(v, _)| f(v)),
         Stmt::Inc(v)
