@@ -1,0 +1,56 @@
+// WebSockets (bench/ws, after T214): `/echo` sends each message back, and
+// `/room` sends each message to every connection in the room, through a
+// channel of each connection's own, as stdlib §5 has a handler do.
+
+let echo = (conn: Http.WebSocket.conn): unit => {
+  let mut going = true
+  while going {
+    switch Http.WebSocket.receive(conn) {
+    | Some(message) => Http.WebSocket.send(conn, message)
+    | None => going = false
+    }
+  }
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.get(0)->Option.getOr("8080")->Int.parse->Option.getOr(8080)
+  let ids = Shared.make(0)
+  let room: Shared.t<array<(int, Channel.sender<Http.WebSocket.message>)>> =
+    Shared.make([])
+  let join = (conn: Http.WebSocket.conn): unit => {
+    let id = Shared.update(ids, n => n + 1)
+    let (tx, rx) = Channel.bounded(16)
+    let _ = Shared.update(room, r => Array.concat(r, [(id, tx)]))
+    let _ = Task.both(
+      // What the room says, passed on.
+      () => {
+        let mut going = true
+        while going {
+          switch Channel.receive(rx) {
+          | Some(message) => Http.WebSocket.send(conn, message)
+          | None => going = false
+          }
+        }
+      },
+      () => {
+        let mut going = true
+        while going {
+          switch Http.WebSocket.receive(conn) {
+          | Some(message) =>
+            for (_, member) in Shared.get(room) {
+              let _ = member->Channel.trySend(message)
+            }
+          | None => going = false
+          }
+        }
+        let _ = Shared.update(room, r => r->Array.filter(((other, _)) => other != id))
+      },
+    )
+  }
+  let app: Http.router<string> =
+    Http.router()
+    ->Http.get("/echo", req => Ok(Http.WebSocket.upgrade(req, echo)))
+    ->Http.get("/room", req => Ok(Http.WebSocket.upgrade(req, join)))
+  Http.serve(app, ~port)->Error.context("serving")?
+  Ok()
+}

@@ -12145,6 +12145,24 @@ fn server_sent_events_over_the_wire() {
     assert!(!stopped.stderr.contains("panic"), "{}", stopped.stderr);
 }
 
+/// How many descriptors the process `pid` has open.
+fn open_files(pid: u32) -> usize {
+    if let Ok(entries) = std::fs::read_dir(format!("/proc/{pid}/fd")) {
+        return entries.count();
+    }
+    let out = Command::new("lsof")
+        .args(["-n", "-P", "-F", "f", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| {
+            l.strip_prefix('f')
+                .is_some_and(|f| f.parse::<u32>().is_ok())
+        })
+        .count()
+}
+
 /// The memory the process `pid` holds, in KB.
 fn resident(pid: u32) -> u64 {
     let out = Command::new("ps")
@@ -12703,10 +12721,27 @@ fn websockets_over_the_wire() {
 
     // A client that goes away without a close.
     let held = || body(&served.get("GET", "/held/count"));
+    // A connection the server closes lingers a moment (`Conn::close`, a
+    // failed WebSocket's drain): the count is taken once it holds still.
+    let settled = || {
+        let mut last = open_files(served.child.id());
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(1200));
+            let now = open_files(served.child.id());
+            if now == last {
+                break;
+            }
+            last = now;
+        }
+        last
+    };
+    let before = settled();
     let mut gone = WsClient::open(port, "/held", "");
     gone.send(1, b"hi");
     assert_eq!(gone.receive(), Some((1, b"hi".to_vec())));
     assert_eq!(held(), "1");
+    // One descriptor per WebSocket, as the limit of connections counts.
+    assert_eq!(settled(), before + 1);
     drop(gone);
     assert!(eventually(|| held() == "0"), "{}", held());
 

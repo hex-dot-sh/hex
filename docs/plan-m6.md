@@ -2500,6 +2500,15 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
     penerus dalam pola siaran tidak berhenti sendiri: handler mengeluarkan
     sender-nya dari daftar saat `receive` memberi `None` (seperti di
     test), dan spec §5 menuliskannya.
+  - **Sesudahnya (2026-11-29):** tiap WebSocket ternyata memegang dua
+    descriptor (salinan `F_DUPFD_CLOEXEC`), sementara batas koneksi D120
+    menghitung satu; kini descriptor itu sendiri diserahkan
+    (`Conn::taken`), dan `websockets_over_the_wire` memeriksanya.
+    `bench/ws/run.sh` (baru) membandingkan Hex dengan Go, Rust, Node dan
+    Bun untuk echo, 10.000 koneksi diam dan siaran ke 1.000 anggota; angka
+    dan sebabnya di `docs/bench/m6.md` ("WebSocket"). Hex 8% di bawah Go
+    untuk echo, setara untuk siaran, dan memakai sekitar 134 KB per
+    koneksi (Go 26, Node 7, Bun 2).
 - [ ] **T215: Form dan JSON lengkap** (D135):
   - `Http.Request.formData` mengembalikan juga field file dari
     `multipart/form-data`: nama, `filename`, `contentType`, dan

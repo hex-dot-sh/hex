@@ -1,0 +1,16 @@
+# WebSockets in Rust (bench/ws). Not part of the compiler's workspace.
+# tokio-tungstenite is Rust's usual WebSocket server on tokio.
+[package]
+name = "hex-bench-ws"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "ws"
+path = "src/main.rs"
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync"] }
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }

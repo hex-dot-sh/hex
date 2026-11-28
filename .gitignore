@@ -18,3 +18,4 @@ editors/vscode/out
 /bench/db/rust/target
 /bench/db/ocaml/_build
 /bench/db/ocaml/_opam
+/bench/ws/node/node_modules

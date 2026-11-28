@@ -1,0 +1,8 @@
+{
+  "name": "bench-ws-node",
+  "private": true,
+  "description": "bench/ws/run.sh: Node's WebSocket server (Bun's is built in)",
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

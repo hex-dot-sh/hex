@@ -38,7 +38,7 @@ pub mod websocket;
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::os::fd::FromRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -263,11 +263,16 @@ impl Stream for Chunks<'_> {
             self.failed = true;
             return None;
         }
-        // The socket goes on as a copy of its descriptor, registered
-        // again; the server's own stops being reported, and closes when
-        // the request is done.
-        let stream = websocket::duplicate(&self.conn.stream)?;
+        // The WebSocket takes the descriptor itself over and registers it
+        // again: the server stops having it reported now, and lets go of
+        // its own `TcpStream` without closing it once the request is done
+        // (`Conn::taken`). One descriptor per connection, as the limit of
+        // connections counts them (D120).
         let _ = crate::reactor::deregister_source(&mut self.conn.stream);
+        // SAFETY: the descriptor stays open: `connection` forgets the
+        // server's stream once it sees `taken`, so only this one closes it.
+        let stream = unsafe { TcpStream::from_raw_fd(self.conn.stream.as_raw_fd()) };
+        self.conn.taken = true;
         self.upgraded = true;
         let taken = websocket::Taken {
             stream,
@@ -520,6 +525,9 @@ struct Conn {
     buf: Vec<u8>,
     /// The TLS connection over `stream`, for HTTPS.
     tls: Option<Box<rustls::Connection>>,
+    /// A WebSocket owns `stream`'s descriptor now (T214): it must not be
+    /// closed with the connection.
+    taken: bool,
 }
 
 /// Waits as a TLS step asks, until `deadline`.
@@ -703,6 +711,7 @@ fn connection(
         registration,
         buf: Vec::new(),
         tls,
+        taken: false,
     };
     // The TLS handshake and the head of the first request come within the
     // header time from the start (D120, R10); later requests within the
@@ -739,6 +748,7 @@ fn connection(
                 registration,
                 buf,
                 tls,
+                taken: _,
             } = conn;
             if let Some(tls) = tls {
                 h2::serve(stream, registration, *tls, buf, state, limits, handler);
@@ -762,7 +772,14 @@ fn connection(
                 }
                 return;
             }
-            Err(None) => return,
+            Err(None) => {
+                if conn.taken {
+                    // The WebSocket closes the descriptor.
+                    let Conn { stream, .. } = conn;
+                    std::mem::forget(stream);
+                }
+                return;
+            }
         }
     }
 }

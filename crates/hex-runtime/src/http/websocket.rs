@@ -5,9 +5,9 @@
 //!   `101` answer's headers, with the `sec-websocket-accept` that
 //!   [`hex_ws_accept_key`] makes with SHA-1 and base64 (D200 (f)). The
 //!   server then hands the connection over ([`super::Stream::upgrade`]):
-//!   its socket (a duplicate of the descriptor, registered again, the
-//!   first one left alone), its TLS state, and any bytes the client sent
-//!   after its request.
+//!   its descriptor, registered again (the server forgets its own handle
+//!   to it without closing it), its TLS state, and any bytes the client
+//!   sent after its request.
 //! - **Reading:** one task (`Http.hex` starts it beside the handler) reads
 //!   frames with [`hex_ws_read`], whether or not the handler reads: pings
 //!   are answered, a close is answered, and messages are given whole,
@@ -29,7 +29,6 @@
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
@@ -951,20 +950,6 @@ pub unsafe extern "C" fn hex_ws_close(ws: *const Header, code: i64, reason: *con
 pub unsafe extern "C" fn hex_ws_finish(ws: *const Header) {
     let ws = unsafe { inner_of::<Ws>(ws) };
     ws.end();
-}
-
-/// Takes the descriptor of `stream` again, as a socket of its own: the
-/// connection's first one stays with the server, which no longer uses it.
-pub(crate) fn duplicate(stream: &TcpStream) -> Option<TcpStream> {
-    // SAFETY: a plain call on a descriptor the stream owns; the copy is
-    // owned by the stream made from it.
-    unsafe {
-        let fd = libc::fcntl(stream.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0);
-        if fd < 0 {
-            return None;
-        }
-        Some(TcpStream::from_raw_fd(fd))
-    }
 }
 
 #[cfg(test)]
