@@ -1,0 +1,31 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "keeps(\"let counted = (req: Http.request): Http.response => {\\n  let mut seen = 0\\n  \\\n         Http.WebSocket.upgrade(req, conn => {\\n    seen = seen + 1\\n    \\\n         Http.WebSocket.send(conn, Http.WebSocket.Text(`${seen}`))\\n  })\\n}\\n\\\n         let talked = (res: Http.response): int => {\\n  let mut got = 0\\n  \\\n         Http.WebSocket.talk(res, conn => {\\n    got = got + 1\\n    \\\n         Http.WebSocket.receive(conn)\\n  })\\n  got\\n}\\n\\\n         let echoes = (req: Http.request): Http.response =>\\n  \\\n         Http.WebSocket.upgrade(req, conn => {\\n    let mut going = true\\n    \\\n         while going {\\n      switch Http.WebSocket.receive(conn) {\\n      \\\n         | Some(m) => Http.WebSocket.send(conn, m)\\n      | None => going = false\\n      }\\n    }\\n  })\\n\")"
+---
+counted(req: here)
+talked(res: here)
+echoes(req: here)
+
+error: `Http.WebSocket.upgrade` runs this closure on another task
+ --> test.hex:4:5
+  |
+2 |   let mut seen = 0
+  |           ---- declared outside the closure
+3 |   Http.WebSocket.upgrade(req, conn => {
+  |   ---------------------- the closure is passed here
+4 |     seen = seen + 1
+  |     ^^^^ so it cannot change `seen` here
+  |
+  = help: a `let mut` variable cannot cross tasks; return the result instead of changing `seen`, or keep data that many tasks change in `Shared`
+
+error: `Http.WebSocket.talk` runs this closure on another task
+  --> test.hex:11:5
+   |
+ 9 |   let mut got = 0
+   |           --- declared outside the closure
+10 |   Http.WebSocket.talk(res, conn => {
+   |   ------------------- the closure is passed here
+11 |     got = got + 1
+   |     ^^^ so it cannot change `got` here
+   |
+   = help: a `let mut` variable cannot cross tasks; return the result instead of changing `got`, or keep data that many tasks change in `Shared`

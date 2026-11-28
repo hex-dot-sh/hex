@@ -5522,6 +5522,12 @@ impl Served {
             .status()
             .unwrap();
         assert!(killed.success());
+        self.ended()
+    }
+
+    /// Waits for the server to end, as a signal sent already ends it, and
+    /// gives how it ended.
+    fn ended(self) -> Run {
         let output = self.child.wait_with_output().unwrap();
         let _ = std::fs::remove_dir_all(&self.dir);
         let (stdout, stderr) = text(&output);
@@ -11872,6 +11878,656 @@ fn a_thousand_event_streams() {
     let stopped = served.stop();
     assert_eq!(stopped.status, 0, "{}", stopped.stderr);
     assert!(!stopped.stderr.contains("leak"), "{}", stopped.stderr);
+}
+
+#[test]
+fn http_websockets() {
+    // T214 (stdlib §5, D135, D200): `Http.WebSocket.upgrade` answers a
+    // handshake with `101` and a `sec-websocket-accept` made with SHA-1
+    // and base64, refuses what is no handshake (400), another version
+    // (426) and another site's page (403, unless in `~origins`); `talk`
+    // runs a handler with a client in memory; `Htmx.Ws` writes the page
+    // and the messages `hx-ws` swaps in, and reads what `hx-ws:send`
+    // sends; and every panic of the API.
+    let run = run(
+        "httpwebsockets",
+        r##"open Html
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/") Home
+  | @Http.Route.get("/echo") Echo
+  | @Http.Route.get("/small") Small
+  | @Http.Route.get("/partner") Partner
+  | @Http.Route.get("/broken") Broken
+  | @Http.Route.get("/todos") Todos
+
+let panics = (f: () => 'a) =>
+  switch Task.isolate(f) {
+  | Ok(_) => Console.log("  no panic")
+  | Error(p) => Console.log(`  ${p.message}`)
+  }
+
+let show = (m: option<Http.WebSocket.message>): string =>
+  switch m {
+  | Some(Http.WebSocket.Text(s)) => `text ${Json.print(Json.string(s))}`
+  | Some(Http.WebSocket.Bytes(b)) => `bytes ${Bytes.toHex(b)}`
+  | None => "none"
+  }
+
+let echo = (conn: Http.WebSocket.conn): unit => {
+  let mut going = true
+  while going {
+    switch Http.WebSocket.receive(conn) {
+    | Some(m) => Http.WebSocket.send(conn, m)
+    | None => going = false
+    }
+  }
+}
+
+let headers = (res: Http.response) =>
+  for (n, v) in Http.Headers.entries(res.headers) { Console.log(`  ${n}: ${v}`) }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let handle = (req: Http.request, route: route) =>
+    switch route {
+    | Home =>
+      Ok(
+        Http.html(
+          body(
+            [],
+            [
+              Htmx.script(),
+              Htmx.Ws.script(),
+              ul([Attr.id("items")], []),
+              div(
+                [Htmx.Ws.connect(Todos)],
+                [form([Htmx.Ws.send()], [input([Attr.name("title")])])],
+              ),
+            ],
+          ),
+        ),
+      )
+    | Echo => Ok(Http.WebSocket.upgrade(req, echo))
+    | Small => Ok(Http.WebSocket.upgrade(req, echo, ~maxMessage=8))
+    | Partner => Ok(Http.WebSocket.upgrade(req, echo, ~origins=["https://partner.example"]))
+    | Broken =>
+      Ok(Http.WebSocket.upgrade(req, conn => {
+        let _ = Http.WebSocket.receive(conn)
+        panic("the handler broke")
+      }))
+    | Todos =>
+      Ok(Http.WebSocket.upgrade(req, conn => {
+        let mut going = true
+        while going {
+          switch Http.WebSocket.receive(conn) {
+          | Some(m) =>
+            switch Htmx.Ws.read(m) {
+            | Some(sent) => {
+              let title = sent.values
+              ->Array.find(((name, _)) => name == "title")
+              ->Option.map(((_, v)) => Json.print(v))
+              ->Option.getOr("?")
+              let from = Http.Headers.get(sent.headers, "hx-current-url")->Option.getOr("?")
+              let item = li([], [text(`${title} from ${from}`)])
+              Http.WebSocket.send(
+                conn,
+                Htmx.Ws.message(item, ~target=Htmx.Id("items"), ~swap=Htmx.BeforeEnd, ~select=Htmx.Css.Li),
+              )
+            }
+            | None => Http.WebSocket.send(conn, Http.WebSocket.Text(Html.toString(p([], [text("what?")]))))
+            }
+          | None => going = false
+          }
+        }
+      }))
+    }
+  let app = Http.router()->Http.routes(handle)
+
+  Console.log("the page:")
+  Console.log(Http.test(app, Http.Request.get("/"))->Http.Response.text)
+
+  Console.log("a handshake (RFC 6455's key):")
+  let key = [("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")]
+  let res = Http.test(app, Http.WebSocket.request("/echo", ~headers=key))
+  Console.log(`  ${res.status}, body ${Json.print(Json.string(Http.Response.text(res)))}`)
+  headers(res)
+
+  Console.log("refused:")
+  let status = (req: Http.request) => {
+    let res = Http.test(app, req)
+    Console.log(`  ${res.status} ${Http.Response.text(res)} ${Http.Headers.get(res.headers, "sec-websocket-version")}`)
+  }
+  status(Http.Request.get("/echo"))
+  status(Http.WebSocket.request("/echo", ~headers=[("sec-websocket-key", "c2hvcnQ=")]))
+  status(Http.WebSocket.request("/echo", ~headers=[("upgrade", "h2c")]))
+  status(Http.WebSocket.request("/echo", ~headers=[("connection", "keep-alive")]))
+  status(Http.WebSocket.request("/echo", ~headers=[("sec-websocket-version", "8")]))
+  status(Http.WebSocket.request("/echo", ~origin="https://evil.example"))
+  status(Http.WebSocket.request("/echo", ~origin="null"))
+  status(Http.WebSocket.request("/echo", ~origin="https://partner.example"))
+  Console.log("let in:")
+  status(Http.WebSocket.request("/echo", ~origin="http://localhost"))
+  status(Http.WebSocket.request("/echo", ~origin="https://LOCALHOST:443"))
+  status(Http.WebSocket.request("/echo", ~headers=[("Connection", "keep-alive, Upgrade"), ("Upgrade", "WebSocket")]))
+  status(Http.WebSocket.request("/partner", ~origin="https://partner.example"))
+
+  Console.log("an echo:")
+  let got = Http.WebSocket.talk(Http.test(app, Http.WebSocket.request("/echo")), conn => {
+    Http.WebSocket.send(conn, Http.WebSocket.Text("h\u{e9}llo"))
+    Http.WebSocket.send(conn, Http.WebSocket.Bytes(Bytes.fromHex("00ff")->Result.getOr(Bytes.alloc(0))))
+    let big = String.repeat("x", 100000)
+    Http.WebSocket.send(conn, Http.WebSocket.Text(big))
+    let first = Http.WebSocket.receive(conn)
+    let second = Http.WebSocket.receive(conn)
+    let third = Http.WebSocket.receive(conn) == Some(Http.WebSocket.Text(big))
+    [show(first), show(second), `big back whole: ${third}`]
+  })
+  got->Array.forEach(line => Console.log(`  ${line}`))
+
+  Console.log("too large closes both ends:")
+  let got = Http.WebSocket.talk(Http.test(app, Http.WebSocket.request("/small")), conn => {
+    Http.WebSocket.send(conn, Http.WebSocket.Text("8 bytes!"))
+    let fits = Http.WebSocket.receive(conn)
+    Http.WebSocket.send(conn, Http.WebSocket.Text("9 bytes!!"))
+    [show(fits), show(Http.WebSocket.receive(conn))]
+  })
+  got->Array.forEach(line => Console.log(`  ${line}`))
+
+  Console.log("hx-ws:")
+  let sent = `{"title":"milk","n":[1,2],"headers":{"HX-Request":"true","HX-Current-URL":"http://localhost/"}}`
+  let got = Http.WebSocket.talk(Http.test(app, Http.WebSocket.request("/todos")), conn => {
+    Http.WebSocket.send(conn, Http.WebSocket.Text(sent))
+    Http.WebSocket.send(conn, Http.WebSocket.Text("[1]"))
+    [show(Http.WebSocket.receive(conn)), show(Http.WebSocket.receive(conn))]
+  })
+  got->Array.forEach(line => Console.log(`  ${line}`))
+  let read = Htmx.Ws.read(Http.WebSocket.Text(`{ "a" : "x\\ny\\u00e9\\ud83d\\ude00" , "b":{"c":[true,null]}, "headers": {"x": 1, "y": "z"} }`))
+  switch read {
+  | Some(r) => {
+    for (n, v) in r.values { Console.log(`  ${n} = ${Json.print(v)}`) }
+    for (n, v) in Http.Headers.entries(r.headers) { Console.log(`  header ${n}: ${v}`) }
+  }
+  | None => Console.log("  none")
+  }
+  Console.log(`  ${Htmx.Ws.read(Http.WebSocket.Bytes(Bytes.alloc(2)))} ${Htmx.Ws.read(Http.WebSocket.Text("{"))}`)
+  Console.log(`  ${show(Some(Htmx.Ws.message(text("<&>"), ~select=Htmx.Css.And([Htmx.Css.Li, Htmx.Css.Class("new")]))))}`)
+
+  Console.log("panics:")
+  panics(() => Http.WebSocket.talk(Http.test(app, Http.WebSocket.request("/broken")), conn => {
+    Http.WebSocket.send(conn, Http.WebSocket.Text("x"))
+    Http.WebSocket.receive(conn)
+  }))
+  panics(() => Http.WebSocket.talk(Http.test(app, Http.Request.get("/echo")), conn => Http.WebSocket.receive(conn)))
+  panics(() => Http.WebSocket.upgrade(Http.WebSocket.request("/echo"), echo, ~maxMessage=0))
+  let closing = (code: int, reason: string) =>
+    panics(() => Http.WebSocket.talk(Http.test(app, Http.WebSocket.request("/echo")), conn => {
+      Http.WebSocket.close(conn, ~code, ~reason)
+    }))
+  closing(1005, "")
+  closing(999, "")
+  closing(2000, "")
+  closing(5000, "")
+  closing(1000, String.repeat("\u{e9}", 62))
+  closing(4999, "fine")
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+/// A WebSocket client for [`websockets_over_the_wire`]: frames masked, as
+/// RFC 6455 has a client send them.
+struct WsClient {
+    stream: std::net::TcpStream,
+    /// The head of the server's answer.
+    head: String,
+}
+
+impl WsClient {
+    fn open(port: u16, path: &str, headers: &str) -> WsClient {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let request = format!(
+            "GET {path} HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nupgrade: websocket\r\n\
+             connection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+             sec-websocket-version: 13\r\n{headers}\r\n"
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            match stream.read(&mut byte) {
+                Ok(1) => head.push(byte[0]),
+                _ => break,
+            }
+        }
+        WsClient {
+            stream,
+            head: String::from_utf8_lossy(&head).into_owned(),
+        }
+    }
+
+    fn frame(&mut self, first: u8, payload: &[u8], masked: bool) {
+        use std::io::Write;
+        let mask = [0x37u8, 0xfa, 0x21, 0x3d];
+        let bit = if masked { 0x80 } else { 0 };
+        let mut out = vec![first];
+        match payload.len() {
+            n if n < 126 => out.push(bit | n as u8),
+            n if n <= 0xffff => {
+                out.push(bit | 126);
+                out.extend_from_slice(&(n as u16).to_be_bytes());
+            }
+            n => {
+                out.push(bit | 127);
+                out.extend_from_slice(&(n as u64).to_be_bytes());
+            }
+        }
+        if masked {
+            out.extend_from_slice(&mask);
+            out.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i & 3]));
+        } else {
+            out.extend_from_slice(payload);
+        }
+        // A server that fails the connection may close before all of it.
+        let _ = self.stream.write_all(&out);
+    }
+
+    fn send(&mut self, opcode: u8, payload: &[u8]) {
+        self.frame(0x80 | opcode, payload, true);
+    }
+
+    /// The next frame: its opcode and payload, or `None` at the end.
+    fn receive(&mut self) -> Option<(u8, Vec<u8>)> {
+        use std::io::Read;
+        let mut two = [0u8; 2];
+        self.stream.read_exact(&mut two).ok()?;
+        let length = match two[1] & 0x7f {
+            126 => {
+                let mut n = [0u8; 2];
+                self.stream.read_exact(&mut n).ok()?;
+                u16::from_be_bytes(n) as usize
+            }
+            127 => {
+                let mut n = [0u8; 8];
+                self.stream.read_exact(&mut n).ok()?;
+                u64::from_be_bytes(n) as usize
+            }
+            n => n as usize,
+        };
+        let mut payload = vec![0u8; length];
+        self.stream.read_exact(&mut payload).ok()?;
+        Some((two[0] & 0x0f, payload))
+    }
+
+    /// The code of the close frame that comes next.
+    fn closed(&mut self) -> Option<u16> {
+        match self.receive()? {
+            (8, payload) if payload.len() >= 2 => {
+                Some(u16::from_be_bytes([payload[0], payload[1]]))
+            }
+            other => panic!("not a close: {other:?}"),
+        }
+    }
+
+    /// Whether the server has closed the connection.
+    fn ended(&mut self) -> bool {
+        use std::io::Read;
+        let mut rest = Vec::new();
+        matches!(self.stream.read_to_end(&mut rest), Ok(0))
+    }
+}
+
+/// The server of [`websockets_over_the_wire`]: an echo, one with a small
+/// limit, one for another site, one that counts its connections, one that
+/// panics, one that closes with a code of its own, and a chat room whose
+/// connections pass what each says to the others through channels.
+const WS_SERVER: &str = r##"let echo = (conn: Http.WebSocket.conn): unit => {
+  let mut going = true
+  while going {
+    switch Http.WebSocket.receive(conn) {
+    | Some(m) => Http.WebSocket.send(conn, m)
+    | None => going = false
+    }
+  }
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let held = Shared.make(0)
+  let ids = Shared.make(0)
+  let room: Shared.t<array<(int, Channel.sender<string>)>> = Shared.make([])
+  let app = Http.router()
+    ->Http.get("/echo", req => Ok(Http.WebSocket.upgrade(req, echo, ~maxMessage=2097152)))
+    ->Http.get("/small", req => Ok(Http.WebSocket.upgrade(req, echo, ~maxMessage=16)))
+    ->Http.get("/partner", req =>
+      Ok(Http.WebSocket.upgrade(req, echo, ~origins=["https://partner.example"]))
+    )
+    ->Http.get("/held", req => Ok(Http.WebSocket.upgrade(req, conn => {
+      let _ = Shared.update(held, n => n + 1)
+      echo(conn)
+      let _ = Shared.update(held, n => n - 1)
+    })))
+    ->Http.get("/held/count", _ => Ok(Http.text(`${Shared.get(held)}`)))
+    ->Http.get("/broken", req => Ok(Http.WebSocket.upgrade(req, conn => {
+      let _ = Http.WebSocket.receive(conn)
+      panic("the handler broke")
+    })))
+    ->Http.get("/bye", req => Ok(Http.WebSocket.upgrade(req, conn => {
+      Http.WebSocket.close(conn, ~code=4001, ~reason="done")
+    })))
+    ->Http.get("/chat", req => Ok(Http.WebSocket.upgrade(req, conn => {
+      let id = Shared.update(ids, n => n + 1)
+      let (tx, rx) = Channel.bounded(16)
+      let _ = Shared.update(room, r => Array.concat(r, [(id, tx)]))
+      let _ = Task.both(
+        // What the others say, passed on.
+        () => {
+          let mut going = true
+          while going {
+            switch Channel.receive(rx) {
+            | Some(line) => Http.WebSocket.send(conn, Http.WebSocket.Text(line))
+            | None => going = false
+            }
+          }
+        },
+        () => {
+          let mut going = true
+          while going {
+            switch Http.WebSocket.receive(conn) {
+            | Some(Http.WebSocket.Text(line)) => {
+              let said = `${id}: ${line}`
+              let _ = Shared.update(room, r =>
+                r->Array.filter(((_, t)) => t->Channel.trySend(said) != Error(Channel.Closed))
+              )
+            }
+            | Some(_) => ()
+            | None => going = false
+            }
+          }
+          // Leaving: the channel ends once its sender is out of the room.
+          let _ = Shared.update(room, r => r->Array.filter(((other, _)) => other != id))
+        },
+      )
+    })))
+    ->Http.get("/room", _ => Ok(Http.text(`${Array.length(Shared.get(room))}`)))
+  Console.log("listening")
+  Http.serve(app, ~port)?
+  Console.log("stopped")
+  Ok()
+}
+"##;
+
+#[test]
+fn websockets_over_the_wire() {
+    // T214 (stdlib §5, D135, D200): `Http.serve` hands a connection
+    // answered with `101` to its handler: an echo of text, bytes,
+    // fragments and a large message, pings answered, the client's close
+    // answered and the connection closed; refused origins; a message too
+    // large (1009), an unmasked frame (1002) and text that is not UTF-8
+    // (1007); a client that goes away without a close; a chat room through
+    // channels; a handler that panics (1011, logged); a close with a code
+    // of its own; and a shutdown, which closes each WebSocket with 1001.
+    let served = Served::start("wswire", WS_SERVER);
+    let port = served.port;
+    let body = |answer: &str| answer.split_once("\n\n").map_or("", |(_, b)| b).to_string();
+
+    // The handshake, then an echo.
+    let mut ws = WsClient::open(port, "/echo", "");
+    assert!(
+        ws.head.starts_with("HTTP/1.1 101 Switching Protocols\r\n"),
+        "{}",
+        ws.head
+    );
+    for header in [
+        "upgrade: websocket\r\n",
+        "connection: Upgrade\r\n",
+        "sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n",
+    ] {
+        assert!(ws.head.contains(header), "{}", ws.head);
+    }
+    ws.send(1, "héllo".as_bytes());
+    assert_eq!(ws.receive(), Some((1, "héllo".as_bytes().to_vec())));
+    ws.send(2, &[0, 1, 255]);
+    assert_eq!(ws.receive(), Some((2, vec![0, 1, 255])));
+    ws.send(9, b"are you there");
+    assert_eq!(ws.receive(), Some((10, b"are you there".to_vec())));
+    // Fragments, with a ping between them.
+    ws.frame(0x01, b"frag", true);
+    ws.send(9, b"p");
+    ws.frame(0x00, b"men", true);
+    ws.frame(0x80, b"ts", true);
+    assert_eq!(ws.receive(), Some((10, b"p".to_vec())));
+    assert_eq!(ws.receive(), Some((1, b"fragments".to_vec())));
+    // A large message, in three fragments.
+    let large: Vec<u8> = (0..1_500_000u32).map(|i| (i % 251) as u8).collect();
+    ws.frame(0x02, &large[..500_000], true);
+    ws.frame(0x00, &large[500_000..1_000_000], true);
+    ws.frame(0x80, &large[1_000_000..], true);
+    assert_eq!(ws.receive(), Some((2, large)));
+    // The client's close is answered with its code, then the server closes.
+    ws.send(8, b"\x03\xe8bye");
+    assert_eq!(ws.closed(), Some(1000));
+    assert!(ws.ended());
+
+    // Origins.
+    let evil = WsClient::open(port, "/echo", "origin: https://evil.example\r\n");
+    assert!(
+        evil.head.starts_with("HTTP/1.1 403 Forbidden\r\n"),
+        "{}",
+        evil.head
+    );
+    let own = WsClient::open(
+        port,
+        "/echo",
+        &format!("origin: http://127.0.0.1:{port}\r\n"),
+    );
+    assert!(own.head.starts_with("HTTP/1.1 101 "), "{}", own.head);
+    let partner = WsClient::open(port, "/partner", "origin: https://partner.example\r\n");
+    assert!(
+        partner.head.starts_with("HTTP/1.1 101 "),
+        "{}",
+        partner.head
+    );
+    drop((own, partner));
+
+    // No handshake, another version, HTTP/1.0.
+    let plain = served.get("GET", "/echo");
+    assert!(plain.starts_with("HTTP/1.1 400 Bad Request\n"), "{plain}");
+    let eight = served.send(
+        "GET /echo HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: upgrade\r\n\
+         sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 8\r\n\
+         connection: close\r\n\r\n",
+    );
+    assert!(
+        eight.starts_with("HTTP/1.1 426 Upgrade Required\n"),
+        "{eight}"
+    );
+    assert!(eight.contains("sec-websocket-version: 13\n"), "{eight}");
+    let ten = served.send(
+        "GET /echo HTTP/1.0\r\nhost: x\r\nupgrade: websocket\r\nconnection: upgrade\r\n\
+         sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n",
+    );
+    assert!(ten.starts_with("HTTP/1.1 400 Bad Request\n"), "{ten}");
+    assert_eq!(body(&ten), "bad request: a WebSocket needs HTTP/1.1");
+
+    // What fails the connection, with its code.
+    let mut small = WsClient::open(port, "/small", "");
+    small.send(1, b"just sixteen.:-)");
+    assert_eq!(small.receive(), Some((1, b"just sixteen.:-)".to_vec())));
+    small.send(1, b"seventeen bytes!!");
+    assert_eq!(small.closed(), Some(1009));
+    assert!(small.ended());
+    let mut bare = WsClient::open(port, "/echo", "");
+    bare.frame(0x81, b"unmasked", false);
+    assert_eq!(bare.closed(), Some(1002));
+    let mut bad = WsClient::open(port, "/echo", "");
+    bad.send(1, b"caf\xe9");
+    assert_eq!(bad.closed(), Some(1007));
+
+    // A client that goes away without a close.
+    let held = || body(&served.get("GET", "/held/count"));
+    let mut gone = WsClient::open(port, "/held", "");
+    gone.send(1, b"hi");
+    assert_eq!(gone.receive(), Some((1, b"hi".to_vec())));
+    assert_eq!(held(), "1");
+    drop(gone);
+    assert!(eventually(|| held() == "0"), "{}", held());
+
+    // A chat room: each connection passes on what the others say.
+    let room = || body(&served.get("GET", "/room"));
+    let mut ada = WsClient::open(port, "/chat", "");
+    let mut bob = WsClient::open(port, "/chat", "");
+    assert!(eventually(|| room() == "2"), "{}", room());
+    ada.send(1, b"hi");
+    assert_eq!(ada.receive(), Some((1, b"1: hi".to_vec())));
+    assert_eq!(bob.receive(), Some((1, b"1: hi".to_vec())));
+    bob.send(1, b"yo");
+    assert_eq!(ada.receive(), Some((1, b"2: yo".to_vec())));
+    assert_eq!(bob.receive(), Some((1, b"2: yo".to_vec())));
+    drop(ada);
+    assert!(eventually(|| room() == "1"), "{}", room());
+    bob.send(8, b"\x03\xe8");
+    assert_eq!(bob.closed(), Some(1000));
+    assert!(eventually(|| room() == "0"), "{}", room());
+
+    // A handler that panics, and one that closes with its own code.
+    let mut broken = WsClient::open(port, "/broken", "");
+    broken.send(1, b"x");
+    assert_eq!(broken.closed(), Some(1011));
+    let mut bye = WsClient::open(port, "/bye", "");
+    match bye.receive() {
+        Some((8, payload)) => assert_eq!(payload, b"\x0f\xa1done"),
+        other => panic!("{other:?}"),
+    }
+
+    // A shutdown closes each WebSocket with 1001.
+    let mut last = WsClient::open(port, "/held", "");
+    last.send(1, b"still here");
+    assert_eq!(last.receive(), Some((1, b"still here".to_vec())));
+    let killed = Command::new("kill")
+        .arg("-TERM")
+        .arg(served.child.id().to_string())
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    assert_eq!(last.closed(), Some(1001));
+    last.send(8, b"\x03\xe9");
+    assert!(last.ended());
+    let stopped = served.ended();
+    assert_eq!(stopped.status, 0, "{}", stopped.stderr);
+    assert!(stopped.stdout.ends_with("stopped\n"), "{}", stopped.stdout);
+    assert!(!stopped.stderr.contains("leak"), "{}", stopped.stderr);
+    let log = request_log(&stopped.stderr);
+    assert!(
+        log.contains(
+            "level=ERROR msg=\"websocket panicked\" method=GET path=/broken panic=\"the handler broke\""
+        ),
+        "{log}"
+    );
+}
+
+#[test]
+fn websockets_over_tls() {
+    // T214 (D200): `Http.serve(~tls)` hands a connection to a WebSocket
+    // with its TLS state, which reads and writes frames as a plain one
+    // does: an echo, a ping, and the client's close, after which the
+    // server ends TLS and the connection.
+    let dir = tls_dir();
+    let served = Served::start_with(
+        "wsstls",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
+  let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
+  let app = Http.router()->Http.get("/echo", req => Ok(Http.WebSocket.upgrade(req, conn => {
+    let mut going = true
+    while going {
+      switch Http.WebSocket.receive(conn) {
+      | Some(m) => Http.WebSocket.send(conn, m)
+      | None => going = false
+      }
+    }
+  })))
+  Console.log("listening")
+  Http.serve(app, ~port, ~tls)?
+  Console.log("stopped")
+  Ok()
+}
+"#,
+        &[("HEX_TLS_DIR", dir.as_str())],
+    );
+    let run = run(
+        "wssclient",
+        r#"// Reads until `got` holds `n` bytes, or the connection ends.
+let atLeast = (s: Tls.socket, got: bytes, n: int): result<bytes, Tls.tlsError> => {
+  let mut all = got
+  let mut going = Bytes.length(all) < n
+  while going {
+    switch s->Tls.Socket.read? {
+    | Some(part) => {
+      all->Bytes.append(part)
+      going = Bytes.length(all) < n
+    }
+    | None => going = false
+    }
+  }
+  Ok(all)
+}
+
+// Sends a frame (masked with a key of zeros, so the payload is as it is)
+// and gives the hex of the `n` bytes that come back.
+let exchange = (s: Tls.socket, frame: string, n: int): result<string, Tls.tlsError> => {
+  s->Tls.Socket.write(Bytes.fromHex(frame)->Result.getOr(Bytes.alloc(0)))?
+  Ok(atLeast(s, Bytes.alloc(0), n)?->Bytes.toHex)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let ca = Fs.readText(`${args[1]}/ca.pem`)?
+  let s = Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["http/1.1"])?
+  let crlf = "\u{d}\n"
+  let lines = [
+    "GET /echo HTTP/1.1", "host: localhost", "origin: https://localhost", "upgrade: websocket",
+    "connection: Upgrade", "sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==", "sec-websocket-version: 13",
+  ]
+  s->Tls.Socket.write(Bytes.fromString(`${lines->Array.join(crlf)}${crlf}${crlf}`))?
+  let mut head = ""
+  while !(head->String.includes(`${crlf}${crlf}`)) {
+    switch s->Tls.Socket.read? {
+    | Some(part) => head = `${head}${part->Bytes.toString->Result.getOr("?")}`
+    | None => head = `${head}${crlf}${crlf}`
+    }
+  }
+  Console.log(head->String.split(crlf)[0])
+  Console.log(head->String.includes("sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="))
+  Console.log(exchange(s, "818600000000736563757265", 8)?)
+  Console.log(exchange(s, "89810000000070", 3)?)
+  Console.log(exchange(s, "88820000000003e8", 4)?)
+  Console.log(s->Tls.Socket.read?)
+  Ok()
+}
+"#,
+        &[&served.port.to_string(), &dir],
+    );
+    let server = served.stop();
+    assert_eq!(
+        run.stdout,
+        "HTTP/1.1 101 Switching Protocols\ntrue\n8106736563757265\n8a0170\n880203e8\nNone\n",
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(server.stdout, "listening\nstopped\n", "{}", server.stderr);
+    assert_eq!(server.status, 0, "{}", server.stderr);
+    assert!(!server.stderr.contains("leak"), "{}", server.stderr);
 }
 
 #[test]

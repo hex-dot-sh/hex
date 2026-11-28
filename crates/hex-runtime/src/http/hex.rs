@@ -68,7 +68,7 @@ fn text(s: &str) -> *mut Header {
 /// # Safety
 ///
 /// `s` must be a live string.
-unsafe fn str_of<V: crate::string::Value>(s: &V) -> &str {
+pub(crate) unsafe fn str_of<V: crate::string::Value>(s: &V) -> &str {
     // SAFETY: a string's bytes are UTF-8.
     unsafe { std::str::from_utf8_unchecked(bytes(s)) }
 }
@@ -176,6 +176,16 @@ pub unsafe extern "C" fn hex_http_form(raw: *mut Header, field: i64) -> *mut Hea
 #[no_mangle]
 pub extern "C" fn hex_http_streamable() -> bool {
     super::stream_slot().is_some()
+}
+
+/// Whether the request's connection can become a WebSocket
+/// (`Http.WebSocket.upgrade`, T214): HTTP/1.1, not under `Http.test` or
+/// HTTP/2, and nothing of the answer sent yet.
+#[no_mangle]
+pub extern "C" fn hex_http_upgradable() -> bool {
+    super::stream_slot()
+        .and_then(|slot| slot.with(|stream| stream.upgradable()))
+        .unwrap_or(false)
 }
 
 /// Writes the answer's head of `status` and the headers `names[i]:

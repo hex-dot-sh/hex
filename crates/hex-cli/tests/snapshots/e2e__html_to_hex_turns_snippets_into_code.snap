@@ -159,6 +159,10 @@ let view = div(
         ),
       ],
     ),
+    div(
+      [Attr.custom("hx-ws:connect", "/chat")],
+      [form([Htmx.Ws.send()], [input([name("text")])])],
+    ),
     nav(
       [
         Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Is(Htmx.Live.Data("open")))),

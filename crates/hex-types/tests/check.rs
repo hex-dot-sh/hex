@@ -2417,6 +2417,27 @@ fn stream_feeds_run_on_a_task() {
 }
 
 #[test]
+fn websocket_handlers_run_on_a_task() {
+    // T214 (D200): the handler of `Http.WebSocket.upgrade` runs on the
+    // connection's task once the answer has gone out, and the peer of
+    // `Http.WebSocket.talk` on a task beside it, so neither may change a
+    // `let mut` of the code around it; a handler that only uses its own
+    // variables is fine.
+    insta::assert_snapshot!(keeps(
+        "let counted = (req: Http.request): Http.response => {\n  let mut seen = 0\n  \
+         Http.WebSocket.upgrade(req, conn => {\n    seen = seen + 1\n    \
+         Http.WebSocket.send(conn, Http.WebSocket.Text(`${seen}`))\n  })\n}\n\
+         let talked = (res: Http.response): int => {\n  let mut got = 0\n  \
+         Http.WebSocket.talk(res, conn => {\n    got = got + 1\n    \
+         Http.WebSocket.receive(conn)\n  })\n  got\n}\n\
+         let echoes = (req: Http.request): Http.response =>\n  \
+         Http.WebSocket.upgrade(req, conn => {\n    let mut going = true\n    \
+         while going {\n      switch Http.WebSocket.receive(conn) {\n      \
+         | Some(m) => Http.WebSocket.send(conn, m)\n      | None => going = false\n      }\n    }\n  })\n"
+    ));
+}
+
+#[test]
 fn error_types_that_moved_to_their_modules() {
     // `fsError`, `flagError` and `httpError` were names of every file, with
     // their constructors; they are in `Fs`, `Flag` and `Http` now. The old

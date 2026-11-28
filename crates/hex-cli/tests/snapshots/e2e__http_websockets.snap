@@ -1,0 +1,51 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+assertion_line: 12073
+expression: run.stdout
+---
+the page:
+<body><script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.2" integrity="sha384-6NzMyCdh08UZ4b4M17SJJKQLdDijx4z2IqqKLKD0Q/PzCFQLpFuk3konY0WgqbTy" crossorigin="anonymous" defer></script><script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.2/dist/ext/hx-ws.min.js" integrity="sha384-2tSPS3KRjSfVAfeezL83qT+eILsULmjCHck8f3M58TINQlXkjmyOGSPi6Dp3PT9w" crossorigin="anonymous" defer></script><ul id="items"></ul><div hx-ws:connect="/todos"><form hx-ws:send=""><input name="title"></form></div></body>
+a handshake (RFC 6455's key):
+  101, body ""
+  connection: Upgrade
+  sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
+  upgrade: websocket
+refused:
+  400 bad request: not a WebSocket handshake None
+  400 bad request: not a WebSocket handshake None
+  400 bad request: not a WebSocket handshake None
+  400 bad request: not a WebSocket handshake None
+  426 upgrade required: WebSocket version 13 Some("13")
+  403 forbidden: this origin may not open a WebSocket here None
+  403 forbidden: this origin may not open a WebSocket here None
+  403 forbidden: this origin may not open a WebSocket here None
+let in:
+  101  None
+  101  None
+  101  None
+  101  None
+an echo:
+  text "héllo"
+  bytes 00ff
+  big back whole: true
+too large closes both ends:
+  text "8 bytes!"
+  none
+hx-ws:
+  text "{\"content\":\"<li>\\\"milk\\\" from http://localhost/</li>\",\"target\":\"#items\",\"swap\":\"beforeend\",\"select\":\"li\"}"
+  text "<p>what?</p>"
+  a = "x\nyé😀"
+  b = {"c":[true,null]}
+  header y: z
+  None None
+  text "{\"content\":\"&lt;&amp;&gt;\",\"select\":\"li.new\"}"
+panics:
+  the handler broke
+  Http.WebSocket.talk: the answer is a 400, not a WebSocket's 101; give it what Http.test answers for Http.WebSocket.request on a route that calls Http.WebSocket.upgrade
+  Http.WebSocket.upgrade: ~maxMessage is 0; give the largest message in bytes, 1 or more
+  Http.WebSocket.close: 1005 is not a close code an endpoint sends; give 1000 to 1003, 1007 to 1014, or 3000 to 4999 for your own
+  Http.WebSocket.close: 999 is not a close code an endpoint sends; give 1000 to 1003, 1007 to 1014, or 3000 to 4999 for your own
+  Http.WebSocket.close: 2000 is not a close code an endpoint sends; give 1000 to 1003, 1007 to 1014, or 3000 to 4999 for your own
+  Http.WebSocket.close: 5000 is not a close code an endpoint sends; give 1000 to 1003, 1007 to 1014, or 3000 to 4999 for your own
+  Http.WebSocket.close: the reason is 124 bytes, and a close frame holds 123; give a shorter one
+  no panic

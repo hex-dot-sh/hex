@@ -1,0 +1,20 @@
+// The server Autobahn's fuzzing client tests (T214, scripts/autobahn.sh):
+// every message back as it came, on any path, up to 16 MB, the largest
+// message of Autobahn's section 9.
+let echo = (conn: Http.WebSocket.conn): unit => {
+  let mut going = true
+  while going {
+    switch Http.WebSocket.receive(conn) {
+    | Some(message) => Http.WebSocket.send(conn, message)
+    | None => going = false
+    }
+  }
+}
+
+pub let main = (args: array<string>): result<unit, Http.httpError> => {
+  let port = args[0]->Int.parse->Option.getOr(9001)
+  let app = Http.router()
+    ->Http.get("/", req => Ok(Http.WebSocket.upgrade(req, echo, ~maxMessage=16777216)))
+  Console.log(`listening on ${port}`)
+  Http.serve(app, ~port)
+}

@@ -109,6 +109,7 @@ Masih di sini (2026-11-14):
 | D197 | diputuskan | bentuk `Http.Cookie` (T212 selesai): `Http.Cookie.key` dan `keyFromEnv` (`HEX_COOKIE_KEY`, koma = rotasi), nilai bertanda tangan `exp.nilai.tanda` dengan konteks, `sign` dan `unsign` publik, `getSigned` memberi `option`, `sameSite = Lax | Strict | CrossSite`, panic untuk kesalahan pemrogram |
 | D198 | diputuskan | `hex/turso` di samping `Sqlite` untuk tulis bersamaan (MVCC, `BEGIN CONCURRENT`); rincian T246 selesai: turso 0.8.4 tanpa fitur, io blocking, `~mvcc=false` untuk WAL, konflik `SQLITE_BUSY_SNAPSHOT` dan `Sql.isConflict`, `~retries`; dikerjakan di T247; replikasi M8 |
 | D199 | diputuskan | bentuk body streaming, `Http.sse` dan multipart (T213 selesai): `~feed` opsional yang dijalankan dan dibatalkan server, `Body.Stream(Http.Body.stream)`, event SSE sebagai record, part multipart sebagai `response`, pembaca `~count` di `Http.test`; semua sesuai usulan |
+| D200 | diputuskan | bentuk server WebSocket `Http.WebSocket` dan `Htmx.Ws` (T214 selesai): `upgrade` dengan `~origins` (sama-asal bawaan) dan `~maxMessage`, `receive` memberi `option`, `send` dibuang sesudah berakhir, pembaca di latar dengan ping, `talk` di memori untuk test, `Htmx.Ws.message`/`read`, SHA-1 di runtime; semua sesuai usulan |
 
 ---
 
@@ -7702,3 +7703,118 @@ Masih di sini (2026-11-14):
     `~feed`.
 - **Keputusan (Damaera, 2026-11-28):** (a)–(d) sesuai usulan.
 - **Status:** diputuskan (Damaera, 2026-11-28)
+
+## [2026-11-28] D200. Server WebSocket `Http.WebSocket` dan `Htmx.Ws` (T214)
+- **Konteks:** stdlib §5: "`Http.WebSocket.upgrade(req, handler)` in a
+  route turns the connection into a WebSocket (HTTP/1.1). The handler gets
+  a connection with `receive`, `send` for text and bytes, and
+  `close(code)`; pings are answered for it. Each connection is a task, and
+  a `Channel` carries what one connection says to the others." Plan T214
+  menambah batas ukuran pesan, pesan fragmen, pembantu bertipe untuk
+  pesan `hx-ws` (JSON `{content, target, swap, select}`, target bertipe
+  menurut D194), handshake lewat crypto (SHA-1 dan base64), `Origin` yang
+  ditolak, dan test dengan klien uji dan Autobahn. §5 juga menulis
+  "`Htmx.Ws` comes with the WebSocket server". Bentuk tiap fungsi, apa
+  yang terjadi saat koneksi berakhir, kebijakan `Origin`, cara mengujinya
+  di `Http.test`, dan SHA-1 tidak disebut.
+- **Yang dibaca (2026-11-28):** `hx-ws.js` dan `htmx.js` htmx 4.0.2 (npm,
+  `dist`). `hx-ws:connect="/url"` membuka socket saat `load` (atau
+  `hx-trigger`), `hx-ws:send` mengirim JSON `{...nilai form dan hx-vals,
+  headers: {HX-Request, HX-Source, HX-Target, HX-Current-URL, ...}}` (nilai
+  ganda menjadi array, `hx-vals` tetap bertipe JSON). Pesan masuk berupa
+  teks: JSON dengan `content` di-swap (dengan `target`, `swap`, `select`
+  dari JSON atau dari atribut elemen `connect`), JSON tanpa `content` hanya
+  menjadi event, dan teks yang bukan JSON di-swap utuh sebagai HTML.
+  `target` dibaca seperti `hx-target` (selector htmx, relatif ke elemen
+  `connect`), `select` dengan `querySelectorAll`. htmx menyambung lagi
+  hanya untuk kode tutup 1001, 1005, 1006, 1011–1014, dan menutup dengan
+  1000 saat halaman ditinggalkan. RFC 6455 dan contoh server lain
+  (Gorilla, `ws` Node, Bun) untuk handshake, `Origin`, batas dan ping.
+- **Pertanyaan dan usulan:**
+  - **(a) Bentuk koneksi.** Usulan:
+    - `Http.WebSocket.message = Text(string) | Bytes(bytes)`;
+    - `Http.WebSocket.upgrade(req, handler, ~origins=?, ~maxMessage=?)`
+      memberi `response`: 101 dengan `upgrade`, `connection` dan
+      `sec-websocket-accept` untuk handshake yang benar; 400 untuk request
+      yang bukan handshake (bukan `GET`, tanpa `upgrade: websocket`,
+      `connection: upgrade` atau kunci 16 byte), 426 dengan
+      `sec-websocket-version: 13` untuk versi lain, 403 untuk `Origin` yang
+      ditolak (b). `handler: conn => unit` jalan di task koneksi itu,
+      tanpa arena request (sesi bisa berjam-jam), sesudah 101 terkirim;
+    - `receive(conn): option<message>` memberi pesan berikutnya, utuh
+      (fragmen sudah disambung), atau `None` sekali koneksi berakhir:
+      klien menutup, koneksi putus, `close` sudah dipanggil, pesan
+      melewati batas, atau server shutdown;
+    - `send(conn, message): unit`; sesudah koneksi berakhir pesan dibuang,
+      seperti `Channel.send` tanpa penerima (D49): yang berakhir dilihat
+      dari `receive`. Beberapa task boleh mengirim ke satu koneksi; tiap
+      pesan terkirim utuh;
+    - `close(conn, ~code=1000, ~reason="")` mengirim frame tutup dan
+      menunggu balasan klien sebentar (5 detik); kode di luar 1000–1003,
+      1007–1014 dan 3000–4999, atau alasan lebih dari 123 byte, panic.
+      Handler yang kembali menutup dengan 1000; handler yang panic tercatat
+      di `Log` ("websocket panicked") dan menutup dengan 1011.
+  - **(b) `Origin`** (pembajakan WebSocket lintas situs: browser mengirim
+    cookie ke socket dari halaman mana pun). Opsi:
+    - (A) bawaan sama-asal: tanpa `Origin` (klien bukan browser) diterima;
+      dengan `Origin`, diterima kalau host dan port-nya sama dengan `Host`
+      request, seperti `CheckOrigin` bawaan Gorilla. `~origins=["https://
+      app.example.com"]` menerima asal itu juga (persis, tanpa wildcard);
+    - (B) semua asal diterima kecuali `~origins` diberi (cara `ws` Node);
+    - (C) `~origins` wajib.
+    Usulan: (A), aman tanpa konfigurasi dan tetap jalan untuk klien
+    non-browser.
+  - **(c) Pembacaan di latar, ping dan batas.** Usulan:
+    - server selalu membaca frame di task kecil di samping handler, juga
+      saat handler tidak memanggil `receive`: ping dibalas pong, tutup
+      dibalas, dan pesan menunggu di antrean 16 pesan (penuh = berhenti
+      membaca, jadi TCP yang menahan klien);
+    - sesudah 30 detik tanpa frame dari klien server mengirim ping, dan
+      sesudah 60 detik tanpa frame sama sekali koneksi dianggap putus
+      (`receive` memberi `None`); tetap, belum bisa diatur;
+    - `~maxMessage` bawaan 1 MB, seperti body request (D48): pesan atau
+      frame yang lebih besar ditutup dengan 1009; teks yang bukan UTF-8
+      dengan 1007; pelanggaran protokol (frame tanpa mask, opcode tak
+      dikenal, kontrol terfragmen) dengan 1002;
+    - shutdown server mengirim 1001 ke tiap koneksi (htmx menyambung lagi
+      ke proses baru), `receive` memberi `None`, lalu handler punya masa
+      tenggang yang sama (10 detik) sebelum dibatalkan;
+    - belum ada: `permessage-deflate`, subprotocol
+      (`Sec-WebSocket-Protocol` diabaikan), WebSocket lewat HTTP/2 (RFC
+      8441). Request HTTP/2 tidak membawa `upgrade`, jadi mendapat 400.
+  - **(d) Jawaban dan test.** `Http.Body.t` mendapat varian keempat
+    `Upgrade(Http.WebSocket.session)` (opaque; `Http.Response.text` dan
+    `bytes` memberi kosong), bukan menumpang di `Stream`. Untuk test:
+    `Http.WebSocket.request(path, ~origin=?, ~headers=?)` membuat request
+    handshake untuk `Http.test`, dan `Http.WebSocket.talk(res, peer)`
+    menjalankan handler melawan klien di memori: `peer: conn => 'a` jalan
+    di task ini dengan `send`, `receive` dan `close` yang sama; begitu
+    `peer` kembali koneksi ditutup (1000), handler mendapat `None`, dan
+    `talk` memberi hasil `peer` sesudah handler selesai. Handler yang
+    panic membuat `talk` panic dengan pesannya, seperti
+    `Http.Sse.events`; jawaban yang bukan 101 juga panic.
+  - **(e) `Htmx.Ws`.** Usulan:
+    - halaman: `Htmx.Ws.script()`, `connect(route)` (`hx-ws:connect`,
+      panic untuk route yang bukan `GET`) dan `send()` (`hx-ws:send`,
+      pemicunya lewat `Htmx.trigger` seperti biasa);
+    - server: `Htmx.Ws.message(page, ~target=?, ~swap=?, ~select=?):
+      Http.WebSocket.message` memberi `Text` JSON `{content, target, swap,
+      select}` (field yang tidak diberi tidak ditulis), dengan
+      `Htmx.target`, `Htmx.swap` dan `Htmx.Css.t` yang ditulis seperti
+      atributnya;
+    - pesan dari halaman: `Htmx.Ws.read(message): option<Htmx.Ws.incoming>`
+      dengan `incoming = {values: array<(string, Json.t)>, headers:
+      Http.headers}` (`None` untuk `Bytes` atau teks yang bukan objek JSON).
+  - **(f) SHA-1 untuk handshake.** Opsi:
+    - (A) runtime menghitung `sec-websocket-accept` dengan SHA-1 dari
+      `ring` (crate yang sama dengan `Crypto`) dan base64; `Crypto` tidak
+      mendapat `sha1` publik, karena SHA-1 hanya untuk protokol lama;
+    - (B) `Crypto.sha1` publik (seperti Node), dan `Http.WebSocket`
+      memakainya dengan `Bytes.toBase64`.
+    Usulan: (A).
+- **Keputusan (Damaera, 2026-11-28):** (a)–(f) sesuai usulan: (b) (A)
+  sama-asal bawaan, (f) (A) SHA-1 di runtime tanpa `Crypto.sha1` publik.
+- **Status:** diputuskan (Damaera, 2026-11-28); T214 selesai. Satu
+  penyimpangan nama: jawaban `101` membawa `Body.Upgrade(Http.Body.upgrade)`,
+  bukan `Http.WebSocket.session`, karena `Body` ditulis di atas
+  `Http.WebSocket` dan tidak bisa menyebutnya (seperti `Body.stream`).

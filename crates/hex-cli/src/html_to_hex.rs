@@ -24,9 +24,10 @@
 //!   checked against `lib/hex` by a test.
 //! - **Extensions (T211):** `hx-sse:close`, `hx-multipart:close`,
 //!   `hx-preload`, `hx-targets`, `hx-pending`, `hx-history`, `hx-head`,
-//!   `hx-live` and the swaps `upsert` and `download` become the functions
-//!   of `Htmx.Sse` and the other modules; `hx-sse:connect` and
-//!   `hx-multipart:connect` name a route, and stay `Attr.custom`.
+//!   `hx-live`, `hx-ws:send` (T214) and the swaps `upsert` and `download`
+//!   become the functions of `Htmx.Sse` and the other modules;
+//!   `hx-sse:connect`, `hx-multipart:connect` and `hx-ws:connect` name a
+//!   route, and stay `Attr.custom`.
 //! - **`hx-live` (T244):** a binding (`:text`, `:hidden`, `:.class`, or
 //!   `hx-live:` for `:`) and an action (`hx-on:<event>="toggle(...)"` or
 //!   `take(...)`) written the way `Htmx.Live` writes it become `Htmx.Live`
@@ -818,6 +819,7 @@ const HTMX_FIXED: &[(&str, &str, &str)] = &[
     ("head", "merge", "Head.merge"),
     ("head", "append", "Head.append"),
     ("head", "re-eval", "Head.reEval"),
+    ("ws:send", "", "Ws.send"),
 ];
 
 /// `hx-preload` events with a constructor of `Htmx.Preload.event`; any
@@ -858,6 +860,12 @@ const HTMX_NOT_CONVERTED: &[&str] = &[
     "Pending.script",
     "Upsert.script",
     "Live.script",
+    // T214: the WebSocket's tag and connection, and its messages, which
+    // are no attributes.
+    "Ws.script",
+    "Ws.connect",
+    "Ws.message",
+    "Ws.read",
 ];
 
 /// The `hx-live` bindings (`:text`, `:hidden`, `:.class`, also
@@ -898,7 +906,11 @@ fn htmx(name: &str, value: Option<&str>) -> Option<String> {
     if name == "preload" {
         return preload(value.unwrap_or("").trim());
     }
-    let value = value?;
+    // `hx-ws:send` is read for being there, as `<form hx-ws:send>`.
+    let value = match (name, value) {
+        ("ws:send", None) => "",
+        (_, value) => value?,
+    };
     let trimmed = value.trim();
     let flag = |text: &str| match text {
         "true" => Some("true"),

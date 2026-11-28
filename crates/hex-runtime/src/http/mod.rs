@@ -25,12 +25,16 @@
 //! - **HTTP/2** (T126, D84): a connection whose handshake chose `h2` is
 //!   served by [`h2::serve`], each stream on a task of its own, with the
 //!   same handler and limits.
+//! - **WebSockets** (T214, D200): an HTTP/1.1 request answered with `101`
+//!   hands its connection over to [`websocket`] while its handler runs;
+//!   the connection then closes.
 
 pub mod client;
 pub mod form;
 pub(crate) mod h2;
 pub mod hex;
 pub mod parse;
+pub mod websocket;
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -121,6 +125,18 @@ pub trait Stream {
     fn write(&mut self, status: u16, headers: &[(String, String)], part: &[u8]) -> bool;
     /// Ends the body; gives whether it all went out.
     fn finish(&mut self) -> bool;
+    /// Whether the connection can become a WebSocket: HTTP/1.1 before any
+    /// of the answer went out (T214).
+    fn upgradable(&self) -> bool {
+        false
+    }
+    /// Writes `head`, a `101` answer, then hands the connection over for a
+    /// WebSocket, with where the server keeps its WebSockets and whether
+    /// it is shutting down; `None` when it cannot, or the head did not go
+    /// out. The server closes the connection once the handler returns.
+    fn upgrade(&mut self, _head: &[u8]) -> Option<(websocket::Taken, Arc<websocket::Open>, bool)> {
+        None
+    }
 }
 
 /// The stream of the request running, which [`stream_slot`] finds: a
@@ -167,6 +183,10 @@ struct Chunks<'a> {
     /// Whether the server is shutting down, which closes the connection
     /// after this answer, as of when its head is written.
     stopping: &'a AtomicBool,
+    /// The server's WebSockets, for one this request makes.
+    websockets: &'a Arc<websocket::Open>,
+    /// The connection became a WebSocket.
+    upgraded: bool,
     write_time: Duration,
     head_only: bool,
     keep: bool,
@@ -226,6 +246,37 @@ impl Stream for Chunks<'_> {
         }
         !self.failed
     }
+
+    fn upgradable(&self) -> bool {
+        !self.started && !self.failed && !self.finished && !self.head_only
+    }
+
+    fn upgrade(&mut self, head: &[u8]) -> Option<(websocket::Taken, Arc<websocket::Open>, bool)> {
+        if !self.upgradable() {
+            return None;
+        }
+        self.started = true;
+        self.finished = true;
+        self.keep = false;
+        let deadline = Instant::now() + self.write_time;
+        if self.conn.write_all(head, deadline).is_err() {
+            self.failed = true;
+            return None;
+        }
+        // The socket goes on as a copy of its descriptor, registered
+        // again; the server's own stops being reported, and closes when
+        // the request is done.
+        let stream = websocket::duplicate(&self.conn.stream)?;
+        let _ = crate::reactor::deregister_source(&mut self.conn.stream);
+        self.upgraded = true;
+        let taken = websocket::Taken {
+            stream,
+            tls: self.conn.tls.take(),
+            buf: std::mem::take(&mut self.conn.buf),
+        };
+        let stopping = self.stopping.load(Ordering::Acquire);
+        Some((taken, self.websockets.clone(), stopping))
+    }
 }
 
 /// A bound server, not yet serving.
@@ -250,6 +301,8 @@ struct State {
     stopping: AtomicBool,
     /// Connections with a request in progress.
     busy: AtomicUsize,
+    /// The connections that became WebSockets (T214).
+    websockets: Arc<websocket::Open>,
 }
 
 impl Shutdown {
@@ -260,6 +313,8 @@ impl Shutdown {
         }
         self.0.accept.cancel();
         self.0.idle.cancel();
+        // WebSockets close with 1001, so their clients reconnect elsewhere.
+        self.0.websockets.going_away();
     }
 
     pub fn is_stopping(&self) -> bool {
@@ -317,6 +372,7 @@ pub fn bind(port: u16) -> io::Result<Server> {
         work: Cancel::default(),
         stopping: AtomicBool::new(false),
         busy: AtomicUsize::new(0),
+        websockets: Arc::default(),
     });
     Ok(Server {
         listener,
@@ -792,6 +848,8 @@ fn request(
         let mut chunks = Chunks {
             conn: &mut *conn,
             stopping: &state.stopping,
+            websockets: &state.websockets,
+            upgraded: false,
             write_time: limits.write_time,
             head_only,
             keep: head.keep_alive,
@@ -801,6 +859,10 @@ fn request(
             finished: false,
         };
         let answer = with_stream(handler, request, &mut chunks);
+        if chunks.upgraded {
+            // A WebSocket, which has ended: the connection closes.
+            return Err(None);
+        }
         if chunks.started {
             // Written as it went: a body that did not end is cut off by
             // closing the connection.
@@ -934,6 +996,7 @@ fn reason(status: u16) -> &'static str {
         413 => "Content Too Large",
         415 => "Unsupported Media Type",
         422 => "Unprocessable Content",
+        426 => "Upgrade Required",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",

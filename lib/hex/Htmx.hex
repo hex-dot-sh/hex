@@ -1434,6 +1434,269 @@ pub module Multipart = {
     Attr.custom("hx-multipart:close", eventName(event, "Htmx.Multipart.close"))
 }
 
+// Reading what `hx-ws:send` sends (T214, D200 (e)). `Json.t` has no
+// readers outside `Json`, so a text that `Json.parse` has checked is cut
+// here into its members: each name decoded, each value kept as its JSON
+// text for `Json.parse`.
+
+let jsonSpace = (c: char): bool =>
+  c == ' ' || c == '\n' || c == '\t' || Char.codePoint(c) == 13
+
+let jsonSkip = (cs: array<char>, at: int): int => {
+  let mut i = at
+  while i < Array.length(cs) && jsonSpace(cs[i]) { i = i + 1 }
+  i
+}
+
+// Just after the string whose opening quote is at `at`.
+let jsonStringEnd = (cs: array<char>, at: int): int => {
+  let mut i = at + 1
+  while i < Array.length(cs) && cs[i] != '"' {
+    i = if cs[i] == '\\' { i + 2 } else { i + 1 }
+  }
+  i + 1
+}
+
+// Just after the value that starts at `at`.
+let jsonValueEnd = (cs: array<char>, at: int): int => {
+  let n = Array.length(cs)
+  let mut i = at
+  let mut depth = 0
+  let mut done = false
+  while !done && i < n {
+    let c = cs[i]
+    if c == '"' {
+      i = jsonStringEnd(cs, i)
+      done = depth == 0
+    } else if c == '{' || c == '[' {
+      depth = depth + 1
+      i = i + 1
+    } else if c == '}' || c == ']' {
+      if depth == 0 {
+        done = true
+      } else {
+        depth = depth - 1
+        i = i + 1
+        done = depth == 0
+      }
+    } else if depth == 0 && (c == ',' || jsonSpace(c)) {
+      done = true
+    } else {
+      i = i + 1
+    }
+  }
+  i
+}
+
+// The value of four hex digits at `at`.
+let jsonHex = (cs: array<char>, at: int): int => {
+  let mut value = 0
+  for i in at to at + 3 {
+    let code = Char.codePoint(cs[i])
+    let digit = if code >= 97 {
+      code - 87
+    } else if code >= 65 {
+      code - 55
+    } else {
+      code - 48
+    }
+    value = value * 16 + digit
+  }
+  value
+}
+
+// The text of the string whose characters, escapes and all, run from
+// `from` to just before `until`.
+let jsonText = (cs: array<char>, from: int, until: int): string => {
+  let mut out = []
+  let mut i = from
+  while i < until {
+    let c = cs[i]
+    if c != '\\' {
+      out->Array.push(`${c}`)
+      i = i + 1
+    } else if cs[i + 1] == 'u' {
+      let high = jsonHex(cs, i + 2)
+      let paired = high >= 55296 && high <= 56319 && i + 11 < until
+      let code = if paired {
+        65536 + (high - 55296) * 1024 + (jsonHex(cs, i + 8) - 56320)
+      } else {
+        high
+      }
+      out->Array.push(String.fromCodePoint(code)->Option.getOr("\u{fffd}"))
+      i = i + if paired { 12 } else { 6 }
+    } else {
+      out->Array.push(
+        switch cs[i + 1] {
+        | 'n' => "\n"
+        | 't' => "\t"
+        | 'r' => "\u{d}"
+        | 'b' => "\u{8}"
+        | 'f' => "\u{c}"
+        | other => `${other}`
+        },
+      )
+      i = i + 2
+    }
+  }
+  out->Array.join("")
+}
+
+// The characters from `from` to just before `until`, as a string.
+let jsonPiece = (cs: array<char>, from: int, until: int): string =>
+  cs->Array.slice(from, until)->Array.map(c => `${c}`)->Array.join("")
+
+// The members of the JSON object `text`, names decoded and values as JSON
+// text; `None` when `text` is not a JSON object.
+let jsonMembers = (text: string): option<array<(string, string)>> => {
+  switch Json.parse(text) {
+  | Error(_) => return None
+  | Ok(_) => ()
+  }
+  let cs = String.chars(text)
+  let n = Array.length(cs)
+  let mut i = jsonSkip(cs, 0)
+  if i >= n || cs[i] != '{' { return None }
+  i = jsonSkip(cs, i + 1)
+  let mut out = []
+  while i < n && cs[i] == '"' {
+    let nameEnd = jsonStringEnd(cs, i)
+    let name = jsonText(cs, i + 1, nameEnd - 1)
+    let start = jsonSkip(cs, jsonSkip(cs, nameEnd) + 1)
+    let end = jsonValueEnd(cs, start)
+    out->Array.push((name, jsonPiece(cs, start, end)))
+    i = jsonSkip(cs, end)
+    if i < n && cs[i] == ',' { i = jsonSkip(cs, i + 1) }
+  }
+  Some(out)
+}
+
+/**
+WebSockets (`hx-ws`). `connect` opens a WebSocket to a route that answers with `Http.WebSocket.upgrade`, on load unless `Htmx.trigger` says when, and keeps it open: htmx opens it again after the codes 1001, 1005, 1006 and 1011 to 1014, and not after 1000. An element with `send` sends its form's values over it as JSON, which the server reads with `read`. What the server sends is swapped in: a page whole into the target of the `connect` element (`Http.WebSocket.Text(Html.toString(page))`), or a `message` with a target, a swap and a select of its own.
+*/
+pub module Ws = {
+  /**
+  `script()` returns the `script` tag of the extension, from jsDelivr with its `integrity` hash, to put after `Htmx.script()`.
+
+  ## Examples
+
+  ```hex
+  let tag = Htmx.Ws.script()->Html.toString
+  tag->String.includes("htmx.org@4.0.2/dist/ext/hx-ws.min.js") == true
+  ```
+  */
+  pub let script = (): Html.t =>
+    extensionScript(
+      "hx-ws",
+      "sha384-2tSPS3KRjSfVAfeezL83qT+eILsULmjCHck8f3M58TINQlXkjmyOGSPi6Dp3PT9w",
+    )
+
+  /**
+  `connect(route)` returns a WebSocket to `route` that stays open (`hx-ws:connect`), opened on load unless `Htmx.trigger` says when; the elements inside send over it with `send`. `route` is a `GET` route, as every WebSocket handshake is one; panics on another.
+
+  ## Examples
+
+  ```hex ignore
+  // with `@Http.Route.get("/chat") Chat`
+  Htmx.Ws.connect(Chat) == Attr.custom("hx-ws:connect", "/chat")
+  ```
+  */
+  pub let connect = (route: 'r): Attr.t where 'r: Http.Route =>
+    Attr.custom("hx-ws:connect", getPath(route, "Htmx.Ws.connect"))
+
+  /**
+  `send()` makes the element send over the WebSocket of the `connect` element around it (`hx-ws:send`): a form when it is submitted, an `input`, `select` or `textarea` when it changes, any other element when it is clicked, unless `Htmx.trigger` says when. What goes is a JSON object of the values of the element's form, the element's own name and value, and `Htmx.vals`, with the headers htmx sends with a request; `read` reads it.
+
+  ## Examples
+
+  ```hex
+  Htmx.Ws.send() == Attr.custom("hx-ws:send", "")
+  ```
+  */
+  pub let send = (): Attr.t => Attr.custom("hx-ws:send", "")
+
+  /**
+  What an element with `send` sent: its values by name, in order (several values of one name, as checked boxes, come as a JSON array, and `Htmx.vals` keep their JSON types), and the headers htmx sends with a request (`hx-request`, `hx-source`, `hx-target`, `hx-current-url`, ...), lowercased.
+  */
+  pub type incoming = {values: array<(string, Json.t)>, headers: Http.headers}
+
+  /**
+  `message(page, ~target=?, ~swap=?, ~select=?)` returns a message that htmx swaps in, the JSON `{content, target, swap, select}` of `hx-ws`: `page` goes into `target` (the target of the `connect` element unless given, read as `Htmx.target` reads it from there) with `swap`, and `select` keeps only the elements it matches. A field that is not given is not written. A page sent as it is, `Http.WebSocket.Text(Html.toString(page))`, is swapped in the same way, with the attributes of the `connect` element.
+
+  ## Examples
+
+  ```hex
+  let note = Html.p([], [Html.text("saved")])
+  let m = Htmx.Ws.message(note, ~target=Htmx.Id("status"), ~swap=Htmx.BeforeEnd)
+  m == Http.WebSocket.Text(`{"content":"<p>saved</p>","target":"#status","swap":"beforeend"}`)
+  Htmx.Ws.message(note) == Http.WebSocket.Text(`{"content":"<p>saved</p>"}`)
+  ```
+  */
+  pub let message = (
+    page: Html.t,
+    ~target: option<target>=?,
+    ~swap: option<swap>=?,
+    ~select: option<Css.t>=?,
+  ): Http.WebSocket.message => {
+    let mut fields = [("content", Json.string(Html.toString(page)))]
+    switch target {
+    | Some(t) => fields->Array.push(("target", Json.string(targetText(t, "Htmx.Ws.message"))))
+    | None => ()
+    }
+    switch swap {
+    | Some(s) => fields->Array.push(("swap", Json.string(swapText(s))))
+    | None => ()
+    }
+    switch select {
+    | Some(s) => fields->Array.push(("select", Json.string(Css.alone(s, "Htmx.Ws.message"))))
+    | None => ()
+    }
+    Http.WebSocket.Text(Json.print(Json.object(fields)))
+  }
+
+  /**
+  `read(message)` returns what an element with `send` sent, or `None` for bytes or for a text that is not a JSON object. A header whose value is not text is left out.
+
+  ## Examples
+
+  ```hex
+  let sent = `{"title":"milk","done":["a","b"],"n":2,"headers":{"HX-Request":"true","HX-Target":"list"}}`
+  let read = Htmx.Ws.read(Http.WebSocket.Text(sent))
+  read->Option.map(r => r.values) == Some([
+    ("title", Json.string("milk")),
+    ("done", Json.array(["a", "b"], Json.string)),
+    ("n", Json.int(2)),
+  ])
+  read->Option.flatMap(r => Http.Headers.get(r.headers, "hx-target")) == Some("list")
+  Htmx.Ws.read(Http.WebSocket.Text("<p>hi</p>")) == None
+  ```
+  */
+  pub let read = (m: Http.WebSocket.message): option<incoming> =>
+    switch m {
+    | Http.WebSocket.Bytes(_) => None
+    | Http.WebSocket.Text(text) =>
+      jsonMembers(text)->Option.map(members => {
+        let mut values = []
+        let mut headers = []
+        for (name, raw) in members {
+          if name == "headers" {
+            for (header, value) in jsonMembers(raw)->Option.getOr([]) {
+              let cs = String.chars(value)
+              let n = Array.length(cs)
+              if n >= 2 && cs[0] == '"' { headers->Array.push((header, jsonText(cs, 1, n - 1))) }
+            }
+          } else {
+            switch Json.parse(raw) {
+            | Ok(json) => values->Array.push((name, json))
+            | Error(_) => ()
+            }
+          }
+        }
+        {values, headers: Http.Headers.fromArray(headers)}
+      })
+    }
+}
+
 /**
 Loading ahead (`hx-preload`): a `GET` request is sent when the pointer comes near, and its answer is used if the request itself comes within the timeout (5 s unless told). Only `GET` requests are loaded ahead. With the extension, links that `Htmx.boost` loads are loaded ahead on their own.
 */

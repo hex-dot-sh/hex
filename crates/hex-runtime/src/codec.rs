@@ -267,7 +267,7 @@ pub unsafe extern "C" fn hex_bytes_decode(object: *const Header, kind: i64) -> *
 const STANDARD: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const URL_SAFE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-fn to_base64(raw: &[u8], url: bool, omit_padding: bool) -> String {
+pub(crate) fn to_base64(raw: &[u8], url: bool, omit_padding: bool) -> String {
     let table = if url { URL_SAFE } else { STANDARD };
     let mut out = String::with_capacity(raw.len().div_ceil(3) * 4);
     for chunk in raw.chunks(3) {

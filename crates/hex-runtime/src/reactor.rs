@@ -314,6 +314,13 @@ pub fn register(source: &mut impl Source, interest: Interest) -> io::Result<Regi
     Ok(Registration { token, ready })
 }
 
+/// Stops reporting `source` while its registration stays, so the token is
+/// not used again before the registration goes: the connection a WebSocket
+/// takes a copy of (T214).
+pub fn deregister_source(source: &mut impl Source) -> io::Result<()> {
+    reactor().registry.deregister(source)
+}
+
 fn forget(token: usize) {
     let reactor = reactor();
     if let Some(slot) = lock(&reactor.sources).get_mut(token) {

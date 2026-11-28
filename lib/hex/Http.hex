@@ -19,6 +19,11 @@
 // `hex-runtime/src/http/client.rs` sends each request and reads its
 // answer. One `response` type serves the server, the client and
 // `Http.withMock` (D100).
+//
+// WebSockets (`Http.WebSocket`, T214, D200): a route answers a handshake
+// with `upgrade`, whose `101` carries the handler; `reply` hands the
+// connection to `hex-runtime/src/http/websocket.rs`, which reads and
+// writes frames, and runs the handler beside a task that reads.
 
 /**
 What goes wrong in `Http`: the server's errors, then those of `Http.fetch`.
@@ -46,6 +51,27 @@ order they came.
 */
 pub opaque type headers = HeaderList(array<(string, string)>)
 
+// A WebSocket's connection in the runtime (T214, D200), never built or
+// read in Hex; `hex-runtime/src/http/websocket.rs` reads and writes it.
+type wsSocket = WsSocket(() => unit)
+
+// A message as it travels inside: `Http.WebSocket.message` comes later in
+// this file than the body that needs it.
+type wsFrame = WsText(string) | WsBytes(bytes)
+
+// A channel's sender in a cell, which closing empties: the channel ends
+// once no task holds the sender.
+type wsCell = Shared.t<option<Channel.sender<wsFrame>>>
+
+// Where a connection's messages go: to the client, through the runtime, or,
+// under `Http.WebSocket.talk`, to the other end in memory (`ahead`), whose
+// messages come through `back`; a message larger than `limit` (when it is
+// not negative) closes both.
+type wsOut = Wire(wsSocket) | Memory({ahead: wsCell, back: wsCell, limit: int})
+
+// One end of a WebSocket: the messages that came, and where to send.
+type wsConn = {incoming: Channel.receiver<wsFrame>, out: wsOut}
+
 /** The body of an answer: `Body.t`. */
 pub module Body = {
   /**
@@ -59,12 +85,18 @@ pub module Body = {
   }
 
   /**
+  A connection that becomes a WebSocket (`Http.WebSocket.upgrade`, D200): the handler that runs on it once the `101` answer has gone out, and the largest message it takes.
+  */
+  pub opaque type upgrade = {start: wsConn => unit, maxMessage: int}
+
+  /**
   An answer's body: its bytes, a page the server renders straight into the
   connection as it sends it (`Http.html`), or a stream. Read it with
   `Http.Response.bytes`, `text` or `json`, which render a page and read a
-  stream to its end, or with `Http.Response.parts`.
+  stream to its end, or with `Http.Response.parts`. A WebSocket's `101`
+  answer (`Upgrade`) has no bytes; `Http.WebSocket.talk` runs it in a test.
   */
-  pub type t = Full(bytes) | Html(Html.t) | Stream(stream)
+  pub type t = Full(bytes) | Html(Html.t) | Stream(stream) | Upgrade(upgrade)
 }
 
 /**
@@ -168,6 +200,7 @@ let bodyBytes = (body: Body.t): bytes =>
     })
     Bytes.concat(parts)
   }
+  | Body.Upgrade(_) => Bytes.alloc(0)
   }
 
 let lower = (name: string): string => name->String.toLowerCase
@@ -271,6 +304,23 @@ let formRaw: (raw, int) => array<string>
 let streamable: () => bool
 let streamWrite: (int, array<string>, array<string>, bytes) => bool
 let streamEnd: () => bool
+// WebSockets (T214, D200): whether the request's connection can become
+// one, the `sec-websocket-accept` of a key, and the connection the `101`
+// answer with these headers makes; then its next message (bytes, with
+// `wsStatus()` 0 for text, 1 for bytes, 2 once it has ended, 3 when the
+// task was cancelled), sending, closing with a code, and its end.
+let upgradable: () => bool
+let wsAcceptKey: string => string
+let wsAccept: (array<string>, array<string>, int) => wsSocket
+let wsRead: wsSocket => bytes
+let wsStatus: () => int
+let wsSendText: (wsSocket, string) => unit
+let wsSendBytes: (wsSocket, bytes) => unit
+let wsClose: (wsSocket, int, string) => unit
+let wsFinish: wsSocket => unit
+// Whether the running task was cancelled, and unwinding it then.
+let cancelled: () => bool
+let stop: () => unit
 // A raw request with no connection: method, target and body.
 let rawNew: (string, string, string, array<string>, array<string>) => raw
 let setStatus: (raw, int) => unit
@@ -976,11 +1026,11 @@ let compressible = (res: response): bool => {
   ->Array.some(v => lower(v)->String.includes("no-transform"))
   let types = valuesOf(res.headers, "content-type")
   // A stream is sent as it comes, each part at once; compressing it would
-  // hold parts back.
+  // hold parts back. A WebSocket's answer has no body.
   let large = switch res.body {
   | Body.Full(data) => Bytes.length(data) >= 1024
   | Body.Html(_) => true
-  | Body.Stream(_) => false
+  | Body.Stream(_) | Body.Upgrade(_) => false
   }
   res.status >= 200
     && res.status != 204
@@ -1057,9 +1107,84 @@ let devPage = (res: response): response =>
   | _ => res
   }
 
+// Reads `incoming` until it ends, so that whatever sends to it is never
+// left waiting for room.
+let wsDrain = (incoming: Channel.receiver<wsFrame>): unit => {
+  let mut more = true
+  while more {
+    switch Channel.receive(incoming) {
+    | Some(_) => ()
+    | None => more = false
+    }
+  }
+}
+
+// Runs the handler of a connection that became a WebSocket (D200) on tasks
+// with no arena, as a stream's parts are read: a session may last hours.
+// One task reads frames whether or not the handler reads, so pings and the
+// client's close are answered, and puts messages in a queue of 16 (full,
+// it stops reading, and TCP holds the client back); the queue ends once
+// the connection has. The sender sits in a cell the reader empties, so it
+// lets go of it when it stops. A handler that returns closes with 1000,
+// one that panics is logged and closes with 1011; then what still comes is
+// read and dropped until the client's close, and the connection ends.
+let wsRun = (
+  sock: wsSocket,
+  start: wsConn => unit,
+  method: string,
+  path: string,
+): unit => {
+  let (tx, rx) = Channel.bounded(16)
+  let cell = Shared.make(Some(tx))
+  let link = {incoming: rx, out: Wire(sock)}
+  let _ = Task.both(
+    () => {
+      let sender = Shared.get(cell)
+      let _ = Shared.update(cell, _ => None)
+      switch sender {
+      | Some(tx) => {
+        let mut more = true
+        while more {
+          let data = wsRead(sock)
+          switch wsStatus() {
+          | 0 => tx->Channel.send(WsText(lossy(data)))
+          | 1 => tx->Channel.send(WsBytes(data))
+          | 3 => stop()
+          | _ => more = false
+          }
+        }
+      }
+      | None => ()
+      }
+    },
+    () => {
+      switch Task.isolate(() => start(link)) {
+      | Ok(_) => wsClose(sock, 1000, "")
+      | Error(failure) => {
+        Log.error(
+          "websocket panicked",
+          ~fields=[("method", method), ("path", path), ("panic", failure.message)],
+        )
+        wsClose(sock, 1011, "")
+      }
+      }
+      wsDrain(link.incoming)
+    },
+  )
+  wsFinish(sock)
+}
+
 // Sends `res` for `raw`, compressed with `encoding`; for a `HEAD`
 // request (`head`), a stream sends its head only, and its feeds never run.
-let reply = (raw: raw, res: response, encoding: option<encoding>, head: bool): unit => {
+// A WebSocket's `101` takes the connection over and runs its handler; where
+// the connection cannot switch (HTTP/1.0, HTTP/2), the answer is a 400.
+let reply = (
+  raw: raw,
+  req: request,
+  res: response,
+  encoding: option<encoding>,
+  head: bool,
+): unit => {
   let res = devPage(res)
   let res = switch encoding {
   | Some(e) => encoded(res, e)
@@ -1097,6 +1222,17 @@ let reply = (raw: raw, res: response, encoding: option<encoding>, head: bool): u
     }
     }
     let _ = streamEnd()
+  }
+  | Body.Upgrade(u) if upgradable() => {
+    let names = pairs->Array.map(((n, _)) => n)
+    let values = pairs->Array.map(((_, v)) => v)
+    let sock = wsAccept(names, values, u.maxMessage)
+    wsRun(sock, u.start, req.method, req.path)
+  }
+  | Body.Upgrade(_) => {
+    setStatus(raw, 400)
+    addHeader(raw, "content-type", "text/plain; charset=utf-8")
+    setBody(raw, Bytes.fromString("bad request: a WebSocket needs HTTP/1.1"))
   }
   | body => {
     setStatus(raw, res.status)
@@ -1167,9 +1303,9 @@ pub let serve = (
     let res = handle(req)
     let head = req.method == "HEAD"
     if compress && compressible(res) {
-      reply(raw, varied(res), wantedEncoding(req), head)
+      reply(raw, req, varied(res), wantedEncoding(req), head)
     } else {
-      reply(raw, res, None, head)
+      reply(raw, req, res, None, head)
     }
   }
   let status = switch tls {
@@ -1216,8 +1352,6 @@ let fetchRaw: (string, string, strings, strings, bytes, int) => answer
 let deadlineRaw: Duration.t => int
 let fetchStatus: () => int
 let fetchProblem: () => string
-let cancelled: () => bool
-let stop: () => unit
 let answerStatus: answer => int
 let answerReason: answer => string
 let answerHeaders: (answer, bool) => array<string>
@@ -3022,6 +3156,341 @@ pub let multipart = (ch: Channel.receiver<response>, ~feed: option<() => unit>=?
     ("x-accel-buffering", "no"),
   ]
   streamed(200, headers, parts, feeds)
+}
+
+// Whether `value`, a list of tokens split by commas as `connection` and
+// `upgrade` are, holds `token`, in any case.
+let hasToken = (value: string, token: string): bool =>
+  value->String.split(",")->Array.some(t => lower(String.trim(t)) == token)
+
+// `host`, the `Host` of a request, without the port a URL of `scheme`
+// leaves out: `example.com:80` is `example.com` for `http:`.
+let hostOf = (host: string, scheme: string): string => {
+  let port = switch scheme {
+  | "http:" => ":80"
+  | "https:" => ":443"
+  | _ => ""
+  }
+  if port != "" && host->String.endsWith(port) {
+    host->String.slice(0, String.length(host) - String.length(port))
+  } else {
+    host
+  }
+}
+
+// Whether a page of `origin` may open a WebSocket here (D200 (b)): a client
+// that sends no `Origin` is no browser; a browser's must be this server's
+// own (scheme aside, the host and port of `Host`), or one of `origins`.
+let originAllowed = (req: request, origins: array<string>): bool =>
+  switch headerOf(req, "origin") {
+  | None => true
+  | Some(given) => {
+    let origin = lower(String.trim(given))
+    if origins->Array.some(o => lower(String.trim(o)) == origin) {
+      true
+    } else {
+      let host = lower(String.trim(headerOf(req, "host")->Option.getOr("")))
+      switch Url.parse(origin) {
+      | Ok(u) => host != "" && Url.host(u) == hostOf(host, Url.protocol(u))
+      | Error(_) => false
+      }
+    }
+  }
+  }
+
+/** WebSockets (D200): `upgrade` in a route, then `receive`, `send` and `close` on the connection; `request` and `talk` try one in a test. */
+pub module WebSocket = {
+  /** A message, text or bytes, as a browser's `WebSocket` sends it with `send(string)` or `send(ArrayBuffer)`. */
+  pub type message = Text(string) | Bytes(bytes)
+
+  /** A WebSocket connection: what the handler of `upgrade` gets, and the peer of `talk`. */
+  pub opaque type conn = {link: wsConn}
+
+  // A message as it travels inside, and back.
+  let frameOf = (m: message): wsFrame =>
+    switch m {
+    | Text(s) => WsText(s)
+    | Bytes(b) => WsBytes(b)
+    }
+
+  let messageOf = (f: wsFrame): message =>
+    switch f {
+    | WsText(s) => Text(s)
+    | WsBytes(b) => Bytes(b)
+    }
+
+  // Ends both directions of a connection in memory: each channel ends once
+  // the sender in its cell is let go.
+  let shut = (ahead: wsCell, back: wsCell): unit => {
+    let _ = Shared.update(ahead, _ => None)
+    let _ = Shared.update(back, _ => None)
+  }
+
+  /**
+  `upgrade(req, handler, ~origins=?, ~maxMessage=?)` answers a WebSocket handshake with `101 Switching Protocols`, after which the server runs `handler` on the connection, on a task of its own, for as long as it takes. The connection closes with 1000 when `handler` returns, and with 1011 when it panics, which is logged. Pings are answered and the client's close is answered while `handler` runs, whether it reads or not; messages wait in a queue of 16.
+
+  A request that is no handshake (not a `GET`, without `upgrade: websocket`, `connection: upgrade` or a key of 16 bytes) gets a 400; another version than 13 a 426 with `sec-websocket-version: 13`. A browser sends its page's `Origin`: one that is not this server's own (the host and port of `Host`) and not in `~origins` (exact, as `https://app.example.com`) gets a 403, so a page elsewhere cannot use the visitor's cookies here; a client with no `Origin` is no browser, and is let in. A message or frame larger than `~maxMessage` bytes (1 MB unless given) closes the connection with 1009. Only HTTP/1.1 switches: over HTTP/2 or HTTP/1.0 the answer is a 400. Panics when `~maxMessage` is less than 1.
+
+  ## Examples
+
+  ```hex
+  let echo = (conn: Http.WebSocket.conn): unit => {
+    let mut going = true
+    while going {
+      switch Http.WebSocket.receive(conn) {
+      | Some(message) => Http.WebSocket.send(conn, message)
+      | None => going = false
+      }
+    }
+  }
+  let app = Http.router()->Http.get("/ws", req => Ok(Http.WebSocket.upgrade(req, echo)))
+  Http.test(app, Http.WebSocket.request("/ws")).status == 101
+  Http.test(app, Http.Request.get("/ws")).status == 400
+  let elsewhere = Http.WebSocket.request("/ws", ~origin="https://evil.example")
+  Http.test(app, elsewhere).status == 403
+  ```
+  */
+  @onTask(1)
+  pub let upgrade = (
+    req: request,
+    handler: conn => unit,
+    ~origins: array<string>=[],
+    ~maxMessage: int=1048576,
+  ): response => {
+    if maxMessage < 1 {
+      panic(
+        `Http.WebSocket.upgrade: ~maxMessage is ${maxMessage}; give the largest message in bytes, 1 or more`,
+      )
+    }
+    let header = (name: string): string => String.trim(headerOf(req, name)->Option.getOr(""))
+    let key = header("sec-websocket-key")
+    let keyed = switch Bytes.fromBase64(key) {
+    | Ok(b) => Bytes.length(b) == 16
+    | Error(_) => false
+    }
+    let handshake = req.method == "GET"
+      && hasToken(header("upgrade"), "websocket")
+      && hasToken(header("connection"), "upgrade")
+      && keyed
+    if !handshake {
+      text("bad request: not a WebSocket handshake", ~status=400)
+    } else if header("sec-websocket-version") != "13" {
+      let res = text("upgrade required: WebSocket version 13", ~status=426)
+      {...res, headers: headersAppended(res.headers, "sec-websocket-version", "13")}
+    } else if !originAllowed(req, origins) {
+      text("forbidden: this origin may not open a WebSocket here", ~status=403)
+    } else {
+      {
+        status: 101,
+        statusText: "",
+        headers: headersOf([
+          ("upgrade", "websocket"),
+          ("connection", "Upgrade"),
+          ("sec-websocket-accept", wsAcceptKey(key)),
+        ]),
+        body: Body.Upgrade({start: link => handler({link: link}), maxMessage}),
+        url: "",
+        redirected: false,
+      }
+    }
+  }
+
+  /**
+  `receive(conn)` returns the next message, whole (a message sent in fragments is joined), or `None` once the connection has ended: the client closed it or went away, `close` was called, a message was too large, or the server is shutting down. It waits for a message.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/ws", req => Ok(Http.WebSocket.upgrade(req, conn => {
+    switch Http.WebSocket.receive(conn) {
+    | Some(Http.WebSocket.Text(name)) => Http.WebSocket.send(conn, Http.WebSocket.Text(`hi ${name}`))
+    | _ => ()
+    }
+  })))
+  let res = Http.test(app, Http.WebSocket.request("/ws"))
+  let replies = Http.WebSocket.talk(res, conn => {
+    Http.WebSocket.send(conn, Http.WebSocket.Text("Ada"))
+    (Http.WebSocket.receive(conn), Http.WebSocket.receive(conn))
+  })
+  replies == (Some(Http.WebSocket.Text("hi Ada")), None)
+  ```
+  */
+  pub let receive = (c: conn): option<message> =>
+    Channel.receive(c.link.incoming)->Option.map(messageOf)
+
+  /**
+  `send(conn, message)` sends a message, whole. Several tasks may send on one connection, as a task that passes on what a `Channel` brings while the handler reads; each message goes out whole. Once the connection has ended the message is dropped, as `Channel.send` drops one nobody receives: `receive` tells that it ended.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/ws", req => Ok(Http.WebSocket.upgrade(req, conn => {
+    Http.WebSocket.send(conn, Http.WebSocket.Text("hello"))
+    Http.WebSocket.send(conn, Http.WebSocket.Bytes(Bytes.fromString("raw")))
+  })))
+  let res = Http.test(app, Http.WebSocket.request("/ws"))
+  let got = Http.WebSocket.talk(res, conn => {
+    let first = Http.WebSocket.receive(conn)
+    [first, Http.WebSocket.receive(conn)]
+  })
+  got == [Some(Http.WebSocket.Text("hello")), Some(Http.WebSocket.Bytes(Bytes.fromString("raw")))]
+  ```
+  */
+  pub let send = (c: conn, m: message): unit =>
+    switch c.link.out {
+    | Wire(sock) => {
+      switch m {
+      | Text(s) => wsSendText(sock, s)
+      | Bytes(b) => wsSendBytes(sock, b)
+      }
+      if cancelled() { stop() }
+    }
+    | Memory({ahead, back, limit}) => {
+      let size = switch m {
+      | Text(s) => Bytes.length(Bytes.fromString(s))
+      | Bytes(b) => Bytes.length(b)
+      }
+      if limit >= 0 && size > limit {
+        shut(ahead, back)
+      } else {
+        switch Shared.get(ahead) {
+        | Some(tx) => tx->Channel.send(frameOf(m))
+        | None => ()
+        }
+      }
+    }
+    }
+
+  /**
+  `close(conn, ~code=?, ~reason=?)` closes the connection with `code` (1000 unless given) and `reason`, then `receive` gives `None`; the server waits a few seconds for the client's own close before it ends the connection. A second close does nothing. htmx reconnects after 1001 and 1011 to 1014, and not after 1000. Panics on a code other than 1000 to 1003, 1007 to 1014 and 3000 to 4999, or a reason longer than 123 bytes.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/ws", req => Ok(Http.WebSocket.upgrade(req, conn => {
+    Http.WebSocket.close(conn, ~code=4000, ~reason="bye")
+  })))
+  let res = Http.test(app, Http.WebSocket.request("/ws"))
+  Http.WebSocket.talk(res, conn => Http.WebSocket.receive(conn)) == None
+  ```
+  */
+  pub let close = (c: conn, ~code: int=1000, ~reason: string=""): unit => {
+    let allowed = (code >= 1000 && code <= 1003)
+      || (code >= 1007 && code <= 1014)
+      || (code >= 3000 && code <= 4999)
+    if !allowed {
+      panic(
+        `Http.WebSocket.close: ${code} is not a close code an endpoint sends; give 1000 to 1003, 1007 to 1014, or 3000 to 4999 for your own`,
+      )
+    }
+    let size = Bytes.length(Bytes.fromString(reason))
+    if size > 123 {
+      panic(
+        `Http.WebSocket.close: the reason is ${size} bytes, and a close frame holds 123; give a shorter one`,
+      )
+    }
+    switch c.link.out {
+    | Wire(sock) => {
+      wsClose(sock, code, reason)
+      if cancelled() { stop() }
+    }
+    | Memory({ahead, back, limit: _}) => shut(ahead, back)
+    }
+  }
+
+  /**
+  `request(path, ~origin=?, ~headers=?)` returns a WebSocket handshake for `path`, as a browser on this server's own page sends it, to give `Http.test`: `GET` with `host: localhost`, `upgrade`, `connection`, a random key and version 13, and `origin` when given. `~headers` are sent too, and take the place of these when they have the same name.
+
+  ## Examples
+
+  ```hex
+  let req = Http.WebSocket.request("/ws", ~origin="http://localhost")
+  let headers = Http.Request.headers(req)
+  Http.Headers.get(headers, "upgrade") == Some("websocket")
+  Http.Headers.get(headers, "origin") == Some("http://localhost")
+  ```
+  */
+  pub let request = (
+    path: string,
+    ~origin: option<string>=?,
+    ~headers: option<array<(string, string)>>=?,
+  ): request => {
+    let given = headers->Option.getOr([])
+    let mut all = [
+      ("host", "localhost"),
+      ("upgrade", "websocket"),
+      ("connection", "Upgrade"),
+      ("sec-websocket-key", Crypto.randomBytes(16)->Bytes.toBase64),
+      ("sec-websocket-version", "13"),
+    ]
+    switch origin {
+    | Some(o) => all->Array.push(("origin", o))
+    | None => ()
+    }
+    let named = (name: string): bool =>
+      given->Array.some(((n, _)) => lower(n) == name)
+    made("GET", path, "", Some(Array.concat(given, all->Array.filter(((n, _)) => !named(n)))))
+  }
+
+  /**
+  `talk(res, peer)` runs the WebSocket of `res`, the `101` answer `Http.test` gives for `Http.WebSocket.request`, with `peer` as its client, in memory: `peer` sends and receives on its own connection with the same functions, and the handler runs beside it. Once `peer` returns, its connection closes, so the handler's `receive` gives `None`; `talk` returns what `peer` returned once the handler is done too. A message larger than the handler's `~maxMessage` closes both ends. Panics with the handler's message when it panicked, and when `res` is not a WebSocket's answer.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/ws", req => Ok(Http.WebSocket.upgrade(req, conn => {
+    switch Http.WebSocket.receive(conn) {
+    | Some(message) => Http.WebSocket.send(conn, message)
+    | None => ()
+    }
+  })))
+  let res = Http.test(app, Http.WebSocket.request("/ws"))
+  let back = Http.WebSocket.talk(res, conn => {
+    Http.WebSocket.send(conn, Http.WebSocket.Text("ping"))
+    Http.WebSocket.receive(conn)
+  })
+  back == Some(Http.WebSocket.Text("ping"))
+  ```
+  */
+  @onTask(1)
+  pub let talk = (res: response, peer: conn => 'a): 'a => {
+    let u = switch res.body {
+    | Body.Upgrade(u) => u
+    | _ =>
+      panic(
+        `Http.WebSocket.talk: the answer is a ${res.status}, not a WebSocket's 101; give it what Http.test answers for Http.WebSocket.request on a route that calls Http.WebSocket.upgrade`,
+      )
+    }
+    let (toServer, fromPeer) = Channel.bounded(16)
+    let (toPeer, fromServer) = Channel.bounded(16)
+    let up = Shared.make(Some(toServer))
+    let down = Shared.make(Some(toPeer))
+    let serverOut = Memory({ahead: down, back: up, limit: -1})
+    let server = {incoming: fromPeer, out: serverOut}
+    let clientOut = Memory({ahead: up, back: down, limit: u.maxMessage})
+    let client = {incoming: fromServer, out: clientOut}
+    let (value, failure) = Task.both(
+      () => {
+        let value = peer({link: client})
+        shut(up, down)
+        wsDrain(client.incoming)
+        value
+      },
+      () => {
+        let ran = Task.isolate(() => u.start(server))
+        shut(down, up)
+        wsDrain(server.incoming)
+        switch ran {
+        | Ok(_) => None
+        | Error({message}) => Some(message)
+        }
+      },
+    )
+    switch failure {
+    | Some(message) => panic(message)
+    | None => value
+    }
+  }
 }
 
 /** Middleware that comes with `Http`: `logger`. */

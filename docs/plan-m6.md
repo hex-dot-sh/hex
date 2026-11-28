@@ -2381,7 +2381,7 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
     stream bisa saja diakhiri di awal shutdown supaya klien segera
     menyambung ke proses baru; belum diputuskan. SSE lewat HTTP/2
     memakai jalur `Stream` yang sama tetapi tidak diuji lewat jaringan.
-- [ ] **T214: Server WebSocket** (D135): `Http.WebSocket.upgrade(req,
+- [x] **T214: Server WebSocket** (D135): `Http.WebSocket.upgrade(req,
   handler)` di dalam `Http.serve` (HTTP/1.1; HTTP/2 tidak mendukung
   upgrade), dengan `conn` yang punya `receive` dan `send` untuk teks dan
   byte, `ping` dan `pong` otomatis, `close(code)`, batas ukuran pesan,
@@ -2391,6 +2391,115 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   lewat `crypto` (SHA-1 dan base64). Test: percakapan echo dengan klien
   uji, `Origin` yang ditolak, pesan besar, dan koneksi yang diputus
   tiba-tiba. Hasilnya diuji dengan Autobahn (subset) di Docker.
+
+  Catatan hasil (2026-11-28):
+  - **Sumber:** D135 dan D200, yang ditanyakan lalu diputuskan Damaera
+    (2026-11-28), semuanya sesuai usulan: (b) sama-asal bawaan, (f) SHA-1
+    di runtime tanpa `Crypto.sha1` publik. Dibaca 2026-11-28: spec stdlib
+    §5, `lib/hex/Http.hex` (`Http.stream`/`~feed` dari T213),
+    `crates/hex-runtime/src/http/` dan `conns.rs`, `Channel`/`Task`
+    (T193), `hx-ws.js` dan `htmx.js` htmx 4.0.2 dari npm (bentuk pesan
+    masuk dan keluar, cara `target` dibaca, kode tutup yang membuat htmx
+    menyambung lagi), dan RFC 6455.
+  - **`Http.WebSocket`** (di `lib/hex/Http.hex`): `message = Text |
+    Bytes`, `upgrade(req, handler, ~origins, ~maxMessage)` (101 dengan
+    `sec-websocket-accept`; 400 untuk yang bukan handshake, 426 dengan
+    `sec-websocket-version: 13` untuk versi lain, 403 untuk `Origin`
+    asing; `@onTask(1)`, jadi handler tidak boleh mengubah `let mut`),
+    `receive` (`option`), `send` (dibuang sesudah koneksi berakhir, D49),
+    `close(~code, ~reason)` (kode dan alasan yang salah panic), dan untuk
+    test `request(path, ~origin, ~headers)` serta `talk(res, peer)`
+    (klien di memori: dua channel dengan sender di sel `Shared`, yang
+    dikosongkan saat satu ujung selesai atau pesan melewati
+    `~maxMessage`). Satu penyimpangan kecil dari teks D200: jawaban `101`
+    membawa `Body.Upgrade(Http.Body.upgrade)`, bukan
+    `Http.WebSocket.session`, karena tipe di `Body` tidak bisa menyebut
+    modul yang ditulis lebih bawah di file yang sama (seperti
+    `Body.stream`).
+  - **Server:** `reply` menulis 101 lewat `wsAccept`, lalu `wsRun`
+    menjalankan handler dan task pembaca dengan `Task.both`, di task
+    tanpa arena (seperti `readStream` T213). Pembaca mengisi antrean 16
+    pesan; sesudah handler selesai, sisa antrean dibaca dan dibuang
+    sampai tutup dari klien, supaya pembaca tidak pernah tertahan. Handler
+    yang panic tercatat sebagai "websocket panicked" (method, path, panic)
+    dan ditutup dengan 1011. Lewat HTTP/1.0 atau HTTP/2 (`upgradable()`
+    salah) jawabannya 400 "a WebSocket needs HTTP/1.1".
+  - **Runtime** (`hex-runtime/src/http/websocket.rs`, baru): codec frame
+    (mask, panjang 7/16/64 bit, bit RSV dan opcode cadangan, kontrol
+    pendek dan tidak terfragmen), penyambungan fragmen dengan UTF-8 yang
+    dicek per fragmen, kode tutup (yang diterima 1000–1003, 1007–1014,
+    3000–4999), gerbang tulis yang sadar task (satu penulis, yang lain
+    parkir dan bisa dibatalkan), ping sesudah 30 detik sepi dan putus
+    sesudah 60 detik, tutup yang menunggu balasan 5 detik, dan koneksi
+    yang digagalkan (1002, 1007, 1009) membaca dan membuang sisa kiriman
+    klien sebentar supaya frame tutupnya tidak hilang oleh RST.
+    `Stream::upgrade` (hanya `Chunks`, HTTP/1.1) menulis 101, menyalin
+    descriptor (`F_DUPFD_CLOEXEC`), mencabut descriptor lama dari reactor
+    (`reactor::deregister_source`), dan memindahkan state TLS serta byte
+    yang sudah dibaca; `request()` lalu menutup koneksi HTTP tanpa
+    menyentuh socket. Shutdown mengirim 1001 ke tiap WebSocket server itu
+    (`websocket::Open`). `reason(426)` kini "Upgrade Required".
+    `sec-websocket-accept` dengan `ring` (SHA-1) dan base64 `codec`.
+  - **`Htmx.Ws`** (di `lib/hex/Htmx.hex`): `script()` (sha384 dari
+    `hx-ws.min.js` 4.0.2), `connect(route)` (route `GET`), `send()`,
+    `message(page, ~target, ~swap, ~select)` (JSON `{content, target,
+    swap, select}` dengan `targetText`, `swapText` dan `Css.alone`), dan
+    `read(message)` memberi `{values, headers}`. `Json.t` tidak punya
+    pembaca di luar `Json`, jadi `read` memotong objek JSON yang sudah
+    dicek `Json.parse` dengan pemindai kecil di `Htmx.hex` (nama dan isi
+    header di-decode, nilai dibaca lagi dengan `Json.parse`), tanpa API
+    `Json` baru. `html-to-hex` menulis `hx-ws:send` sebagai
+    `Htmx.Ws.send()`; `hx-ws:connect` tetap `Attr.custom` seperti
+    `hx-sse:connect`.
+  - **Test:** e2e `http_websockets` (snapshot: halaman, handshake dengan
+    kunci RFC 6455, semua penolakan dan yang diterima, echo dan pesan
+    100 KB lewat `talk`, pesan melewati batas, pertukaran `hx-ws`,
+    `Htmx.Ws.read`, semua panic), `websockets_over_the_wire` (server
+    sungguhan dengan klien uji Rust: echo teks, byte, fragmen dengan ping
+    di tengah, pesan 1,5 MB dalam tiga fragmen, tutup dari klien, `Origin`
+    asing/sendiri/`~origins`, 400, 426, HTTP/1.0, 1009, 1002, 1007, klien
+    yang putus tiba-tiba, ruang obrolan dua klien lewat `Channel`, handler
+    yang panic (1011 dan log), tutup 4001, shutdown dengan 1001;
+    `HEX_LEAK_CHECK` bersih), `websockets_over_tls` (wss: echo, ping,
+    tutup), test checker `websocket_handlers_run_on_a_task` (snapshot
+    error untuk handler dan peer yang mengubah `let mut`), unit test codec
+    di `websocket.rs`, dan contoh doc tiap fungsi publik baru lewat `hex
+    test -std` (10). Test lewat jaringan diulang 15 kali dengan 1, 2 dan
+    8 worker tanpa gagal.
+  - **Autobahn** (`scripts/autobahn.sh`, baru, dengan
+    `scripts/autobahn/echo.hex` dan `fuzzingclient.json`; image
+    `crossbario/autobahn-testsuite`): bagian 1–7, 9 dan 10 (12 dan 13
+    adalah `permessage-deflate`, yang tidak ditawarkan). `scripts/autobahn.sh
+    --linux` (server echo di image `hex-linux:arm64` dengan volume
+    bersama, satu jaringan Docker dengan Autobahn): 301 kasus dalam satu
+    jalan, 289 OK, 9 NON-STRICT (3.2, 3.3, 4.1.3, 4.1.4, 4.2.3, 4.2.4,
+    5.15, 6.4.3, 6.4.4), 3 INFORMATIONAL (7.1.6, 7.13.1, 7.13.2), tidak ada
+    yang FAILED. Server di macOS lewat `host.docker.internal` memberi hasil
+    yang sama untuk kasus yang sempat jalan, tapi dua kali jalannya
+    berhenti di koneksi yang tidak tersambung dari image x86-64 yang
+    diemulasi (6.22.22, lalu 6.21.4), sementara server tetap melayani;
+    12.000 handshake bersamaan dari klien lokal tidak pernah macet. Karena
+    itu `--linux` yang dipakai.
+  - **Verifikasi:** `bench/check.sh --stats-only` tanpa regresi. A/B
+    langsung `bench/http` (`--release`, 64 koneksi, 5 detik dengan 2
+    detik pemanasan, lima kali bergantian, median; HEAD dibangun di
+    salinan `git archive` dengan target sendiri, dan dijalankan sesudah
+    `cargo test` sesi lain selesai): plaintext 148.449 (HEAD) lawan
+    148.501 req/s, JSON 149.990 lawan 148.488 req/s, di dalam derau
+    (sebaran tiap sisi sekitar 5%); binary `bench-hex` 58 KB lebih besar,
+    karena `reply` kini menyebut jalur WebSocket. `scripts/linux.sh
+    --quick` di arm64 lolos (1026 test, dengan `CARGO_BUILD_JOBS=2` dan
+    volume bersama). `cargo test --workspace` penuh di macOS lolos (1027
+    test); `cargo fmt` dan `cargo clippy --workspace --all-targets`
+    bersih.
+  - **Belum:** perilaku NON-STRICT di atas (pesan yang sudah diterima
+    sebelum frame salah tidak di-echo lagi, karena pembaca di latar
+    menggagalkan koneksi lebih dulu; UTF-8 salah dalam satu frame yang
+    datang sepotong-sepotong baru ketahuan saat frame utuh), tanpa
+    `permessage-deflate`, subprotocol dan WebSocket lewat HTTP/2. Task
+    penerus dalam pola siaran tidak berhenti sendiri: handler mengeluarkan
+    sender-nya dari daftar saat `receive` memberi `None` (seperti di
+    test), dan spec §5 menuliskannya.
 - [ ] **T215: Form dan JSON lengkap** (D135):
   - `Http.Request.formData` mengembalikan juga field file dari
     `multipart/form-data`: nama, `filename`, `contentType`, dan

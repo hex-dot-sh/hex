@@ -31,6 +31,7 @@
     <a href="/c" hx-get="/c" hx-preload="touchend" hx-swap="download" hx-pending="#sending">C</a>
     <output hx-live="this.textContent = data.count" hx-multipart:close="end"></output>
   </aside>
+  <div hx-ws:connect="/chat"><form hx-ws:send><input name="text"></form></div>
   <nav :hidden="(data.open ?? false) === false" data-open>
     <button class="tab" hx-on:click="take('.active', '.tab')" :.active="aria.selected">One</button>
     <button hx-on:click="toggle('data-view', 'grid', 'list')" hx-target=".alert-box" hx-indicator="#a b" :text="q('#cart').data.count">Two</button>
