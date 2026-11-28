@@ -2712,7 +2712,7 @@ fn only_a_program_that_names_sqlite_holds_it() {
     // T226 (D140 point 2, D147): SQLite is in the runtime, and the linker
     // leaves it out of a program that does not call it. A program that
     // only names `Postgres` carries no SQLite; one that names `Sqlite`
-    // does. The header of a database file stands for SQLite's code.
+    // does. A message of SQLite's stands for its code.
     runtime();
     let root = TempDir::new("sqlite-linked");
     let holds_sqlite = |name: &str, body: &str| {
@@ -2740,7 +2740,10 @@ fn only_a_program_that_names_sqlite_holds_it() {
             String::from_utf8_lossy(&built.stderr)
         );
         let binary = std::fs::read(app.join(name)).unwrap();
-        let needle = b"SQLite format 3";
+        // A message of SQLite's query planner, which Turso has not: its
+        // code has "SQLite format 3" too, and a debug build on Linux keeps
+        // some of Turso's data in every program (D198 P8).
+        let needle = b"automatic index on";
         binary.windows(needle.len()).any(|w| w == needle)
     };
     assert!(!holds_sqlite("plain", "Console.log(\"hello\")"));
@@ -2752,6 +2755,429 @@ fn only_a_program_that_names_sqlite_holds_it() {
         "lite",
         "Console.log(Sqlite.connect(\"sqlite::memory:\")->Result.isOk)"
     ));
+}
+
+/// Builds the package `app` in `root` from `main`, with `files` beside it,
+/// and runs it with `args`; gives its output, after it succeeded without a
+/// leak.
+fn run_app_with(root: &Path, main: &str, files: &[(&str, &str)], args: &[String]) -> String {
+    let app = root.join("app");
+    let mut all = vec![("src/main.hex", main)];
+    all.extend_from_slice(files);
+    write_pkg(&app, "app", "", &all);
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .args(args)
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    String::from_utf8_lossy(&ran.stdout).into_owned()
+}
+
+#[test]
+fn turso_driver_runs_statements() {
+    // T247 (D198): the program of `sqlite_driver_runs_statements` on
+    // Turso, in MVCC mode and in WAL mode, gives what it gives on SQLite:
+    // the same values, errors and codes (a missing argument is still
+    // SQLITE_RANGE, and a file that cannot be made SQLITE_CANTOPEN), and
+    // eight tasks writing one file with statements outside a transaction,
+    // each waiting for the others.
+    runtime();
+    for mvcc in [true, false] {
+        let root = TempDir::new(&format!("turso-{mvcc}"));
+        let open = format!(
+            "module Lite = {{\n  pub let connect = (url: string): result<Turso.t, Sql.sqlError> =>\n    \
+             Turso.connect(url, ~mvcc={mvcc})\n}}\n\n"
+        );
+        let main = format!(
+            "{open}{}",
+            SQLITE_APP.replace("Sqlite.connect(", "Lite.connect(")
+        );
+        let app = root.path().join("app");
+        write_pkg(&app, "app", "", &[("src/main.hex", &main)]);
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let file = root.path().join("hits.db");
+        let ran = Command::new(app.join("app"))
+            .env("HEX_LEAK_CHECK", "1")
+            .env("TEST_DB", format!("file:{}", file.display()))
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            SQLITE_OUT,
+            "mvcc {mvcc}"
+        );
+        // The file keeps its mode: byte 18 of the header is 255 in MVCC
+        // mode, and 2 in WAL mode, which `sqlite3` reads.
+        let header = std::fs::read(&file).unwrap();
+        assert_eq!(header[18], if mvcc { 255 } else { 2 });
+    }
+}
+
+const TURSO_TASKS: &str = r#"// Tasks that each run `times` transactions, each of which inserts a row
+// and waits a moment before it commits: how many transactions were open
+// at once at most, and how many rows there are.
+let together = (db: Sql.t<'d>, tasks: int, times: int): result<(int, int), Sql.sqlError> => {
+  db->Sql.executeMultiple("drop table if exists rows; create table rows (task integer, n integer)")?
+  let inside = Shared.make(0)
+  let most = Shared.make(0)
+  let errors = Shared.make(0)
+  Task.scope(s => {
+    for t in 1 to tasks {
+      s->Task.spawn(() => {
+        for n in 1 to times {
+          let done = db->Sql.transaction(tx => {
+            let now = inside->Shared.update(k => k + 1)
+            let _ = most->Shared.update(m => Math.max(m, now))
+            let _ = tx->Sql.execute("insert into rows values (?, ?)", [Sql.Int(t), Sql.Int(n)])?
+            Task.sleep(~ms=2)
+            let _ = inside->Shared.update(k => k - 1)
+            Ok()
+          })
+          switch done {
+          | Ok(Ok()) => ()
+          | other => {
+            Console.log(other)
+            let _ = errors->Shared.update(k => k + 1)
+          }
+          }
+        }
+      })
+    }
+  })
+  let rs = db->Sql.execute("select count(*) as n from rows", [])?
+  let rows = switch rs->Sql.get(0, "n") {
+  | Some(Sql.Int(n)) => n
+  | _ => -1
+  }
+  Console.log(`${tasks} tasks: ${rows} rows, ${errors->Shared.get} errors, together ${most->Shared.get > 1}`)
+  Ok((rows, most->Shared.get))
+}
+
+// `tasks` tasks that add 1 to one row `times` times each, each time in a
+// transaction that reads the row and writes it: with `retries`, those
+// that conflict run again.
+let counter = (db: Sql.t<'d>, tasks: int, times: int, retries: int): result<unit, Sql.sqlError> => {
+  db->Sql.executeMultiple("drop table if exists c; create table c (id integer primary key, n integer not null)")?
+  let _ = db->Sql.execute("insert into c values (1, 0)", [])?
+  let lost = Shared.make(0)
+  Task.scope(s => {
+    for _ in 1 to tasks {
+      s->Task.spawn(() => {
+        for _ in 1 to times {
+          let done = db->Sql.transaction(tx => {
+            let rs = tx->Sql.execute("select n from c where id = 1", [])?
+            let n = switch rs->Sql.get(0, "n") {
+            | Some(Sql.Int(n)) => n
+            | _ => -1
+            }
+            let _ = tx->Sql.execute("update c set n = ? where id = 1", [Sql.Int(n + 1)])?
+            Ok()
+          }, ~retries)
+          switch done {
+          | Ok(Ok()) => ()
+          | Error(e) if Sql.isConflict(e) => { let _ = lost->Shared.update(k => k + 1) }
+          | other => Console.log(other)
+          }
+        }
+      })
+    }
+  })
+  let rs = db->Sql.execute("select n from c", [])?
+  let n = switch rs->Sql.get(0, "n") {
+  | Some(Sql.Int(n)) => n
+  | _ => -1
+  }
+  // Each transaction either added 1 or was lost to a conflict.
+  let all = tasks * times
+  Console.log(
+    if retries > 0 { `counter: ${n}` } else { `adds up: ${n + lost->Shared.get == all}` },
+  )
+  Ok()
+}
+
+let code = (r: result<'a, Sql.sqlError>): string =>
+  switch r {
+  | Ok(_) => "ok"
+  | Error(Sql.Database({code})) => code
+  | Error(e) => `${e}`
+  }
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let db = Turso.connect(`file:${args[0]}/mvcc.db`)?
+  let _ = together(db, 8, 10)?
+  let _ = together(db, 32, 5)?
+  // Two transactions that change one row: the second to write it
+  // conflicts, and so is refused its next statements; its function gives
+  // `Error`, and `transaction` gives the conflict.
+  db->Sql.executeMultiple("create table one (id integer primary key, n integer)")?
+  let _ = db->Sql.execute("insert into one values (1, 0)", [])?
+  let (first, finishFirst) = db.begin()?
+  let _ = first->Sql.execute("update one set n = 1 where id = 1", [])?
+  let second = db->Sql.transaction(tx => {
+    let wrote = tx->Sql.execute("update one set n = 2 where id = 1", [])
+    Console.log(`second: ${code(wrote)}, conflict ${wrote->Result.mapError(Sql.isConflict) == Error(true)}`)
+    Console.log(`then: ${code(tx->Sql.execute("select 1", []))}`)
+    Error("gave up")
+  })
+  Console.log(`transaction: ${code(second)}`)
+  Console.log(`first: ${code(finishFirst(true))}`)
+  Console.log(db->Sql.execute("select n from one", [])?.rows)
+  // Without `~retries` the transactions that conflict are lost; with
+  // them, every one counts.
+  counter(db, 8, 100, 0)?
+  counter(db, 8, 100, 1000)?
+  Sql.close(db)
+  // In WAL mode a transaction waits for the one that writes: none is
+  // open at once, and none conflicts.
+  let wal = Turso.connect(`file:${args[0]}/wal.db`, ~mvcc=false)?
+  let _ = together(wal, 8, 10)?
+  counter(wal, 8, 100, 0)?
+  counter(wal, 4, 50, 1)?
+  Sql.close(wal)
+  Console.log(Turso.connect("file:x.db?cache=shared"))
+  Ok()
+}
+"#;
+
+#[test]
+fn turso_transactions_write_at_once() {
+    // T247 (D198 P4–P6): in MVCC mode tasks keep transactions open at once
+    // and write without errors (8 and 32 tasks, `BEGIN CONCURRENT`); two
+    // that change one row conflict with SQLITE_BUSY_SNAPSHOT, which
+    // `Sql.isConflict` tells, and the transaction that got it gives it;
+    // a counter that 8 tasks add to 100 times each loses updates to
+    // conflicts without `~retries`, and reaches 800 with them. In WAL mode
+    // transactions take turns, and the counter reaches 800 without
+    // retries.
+    runtime();
+    let root = TempDir::new("turso-tasks");
+    let ran = run_app_with(
+        root.path(),
+        TURSO_TASKS,
+        &[],
+        &[root.path().display().to_string()],
+    );
+    assert_eq!(
+        ran,
+        "8 tasks: 80 rows, 0 errors, together true
+32 tasks: 160 rows, 0 errors, together true
+second: SQLITE_BUSY_SNAPSHOT, conflict true
+then: SQLITE_BUSY_SNAPSHOT
+transaction: SQLITE_BUSY_SNAPSHOT
+first: ok
+[[Int(1)]]
+adds up: true
+counter: 800
+8 tasks: 80 rows, 0 errors, together false
+adds up: true
+counter: 200
+Error(\"file:x.db?cache=shared\" asks for `cache=shared`, which Turso does not take; its URL \
+takes `?mode=ro` alone)
+"
+    );
+}
+
+#[test]
+fn turso_and_sqlite_write_the_same_rows() {
+    // T247 (D198 P7): `Query` on a `Turso.t` writes SQLite's SQL. The
+    // cases of `query_cases/` run on Turso and on SQLite in one program,
+    // and give the same lines as on SQLite alone.
+    runtime();
+    let root = TempDir::new("turso-query");
+    let main = "let both = (
+  name: string,
+  case: (Turso.t) => result<array<string>, Sql.sqlError>,
+  lite: (Sqlite.t) => result<array<string>, Sql.sqlError>,
+): result<unit, Sql.sqlError> => {
+  let a = case(Turso.connect(\"sqlite::memory:\")?)?
+  let b = lite(Sqlite.connect(\"sqlite::memory:\")?)?
+  if a != b {
+    Console.log(`${name} on SQLite: ${b}`)
+  }
+  for line in a { Console.log(line) }
+  Ok()
+}
+
+pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
+  both(\"crud\", Crud.crud, Crud.crud)?
+  both(\"limited\", Limited.limited, Limited.limited)?
+  both(\"keys\", Keys.keys, Keys.keys)?
+  both(\"joins\", Joins.joins, Joins.joins)
+}
+";
+    let ran = run_app_with(
+        root.path(),
+        main,
+        &[
+            ("src/crud.hex", include_str!("query_cases/crud.hex")),
+            ("src/limited.hex", include_str!("query_cases/limited.hex")),
+            ("src/keys.hex", include_str!("query_cases/keys.hex")),
+            ("src/joins.hex", include_str!("query_cases/joins.hex")),
+        ],
+        &[],
+    );
+    let expected = [
+        include_str!("query_cases/crud.expected"),
+        include_str!("query_cases/limited.expected"),
+        include_str!("query_cases/keys.expected"),
+        include_str!("query_cases/joins.expected"),
+    ]
+    .concat();
+    assert_eq!(ran, expected);
+}
+
+#[test]
+fn only_a_program_that_names_turso_holds_it() {
+    // T247 (D198 P8): Turso is in the runtime, and the linker leaves its
+    // code out of a program that does not call it, as SQLite's. The text
+    // by which the driver tells a conflict stands for that code.
+    runtime();
+    let root = TempDir::new("turso-linked");
+    let holds_turso = |name: &str, body: &str| {
+        let app = root.path().join(name);
+        write_pkg(
+            &app,
+            name,
+            "",
+            &[(
+                "src/main.hex",
+                &format!(
+                    "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+                     {body}\n  Ok()\n}}\n"
+                ),
+            )],
+        );
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let binary = std::fs::read(app.join(name)).unwrap();
+        let needle = b"Write-write conflict";
+        binary.windows(needle.len()).any(|w| w == needle)
+    };
+    assert!(!holds_turso("plain", "Console.log(\"hello\")"));
+    assert!(!holds_turso(
+        "lite",
+        "Console.log(Sqlite.connect(\"sqlite::memory:\")->Result.isOk)"
+    ));
+    assert!(holds_turso(
+        "turso",
+        "Console.log(Turso.connect(\"sqlite::memory:\")->Result.isOk)"
+    ));
+}
+
+#[test]
+fn postgres_conflicts_run_again() {
+    // T247 (D201 (c)): the Postgres driver remembers a conflict (`40001`)
+    // a transaction got, refuses its next statements as Postgres does, and
+    // `finish` gives it, so `Sql.transaction` gives it whatever the
+    // transaction's function made of it, and `~retries` runs it again: a
+    // counter that 8 tasks add to 50 times each in `repeatable read`
+    // reaches 400. It runs when `HEX_TEST_POSTGRES` is the URL of a
+    // server, as `scripts/postgres.sh` sets it.
+    let Ok(url) = std::env::var("HEX_TEST_POSTGRES") else {
+        eprintln!("skipped: set HEX_TEST_POSTGRES, or run scripts/postgres.sh");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("postgres-conflicts");
+    let main = r#"let code = (r: result<'a, Sql.sqlError>): string =>
+  switch r {
+  | Ok(_) => "ok"
+  | Error(Sql.Database({code})) => code
+  | Error(e) => `${e}`
+  }
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let db = Postgres.connect(`${args[0]}?max=10`)?
+  db->Sql.executeMultiple("drop table if exists c; create table c (id int primary key, n int not null); insert into c values (1, 0)")?
+  let serial = "set transaction isolation level repeatable read"
+  // A transaction whose snapshot is older than another's update.
+  let (first, finishFirst) = db.begin()?
+  let _ = first->Sql.executeMultiple(serial)?
+  let _ = first->Sql.execute("select n from c", [])?
+  let _ = db->Sql.execute("update c set n = 5 where id = 1", [])?
+  let lost = first->Sql.execute("update c set n = n + 1 where id = 1", [])
+  Console.log(`${code(lost)} ${lost->Result.mapError(Sql.isConflict) == Error(true)}`)
+  Console.log(code(first->Sql.execute("select 1", [])))
+  Console.log(code(finishFirst(false)))
+  // The transaction's function makes the conflict its own error; the
+  // transaction gives the conflict.
+  let gave = db->Sql.transaction(tx => {
+    let _ = tx->Sql.executeMultiple(serial)
+    let _ = tx->Sql.execute("select n from c", [])
+    let _ = db->Sql.execute("update c set n = 6 where id = 1", [])
+    switch tx->Sql.execute("update c set n = n + 1 where id = 1", []) {
+    | Ok(_) => Ok()
+    | Error(_) => Error("mine")
+    }
+  })
+  Console.log(code(gave))
+  Task.scope(s => {
+    for _ in 1 to 8 {
+      s->Task.spawn(() => {
+        for _ in 1 to 50 {
+          let done = db->Sql.transaction(tx => {
+            tx->Sql.executeMultiple(serial)?
+            let rs = tx->Sql.execute("select n from c where id = 1", [])?
+            let n = switch rs->Sql.get(0, "n") {
+            | Some(Sql.Int(n)) => n
+            | _ => -1
+            }
+            let _ = tx->Sql.execute("update c set n = $1 where id = 1", [Sql.Int(n + 1)])?
+            Ok()
+          }, ~retries=1000)
+          switch done {
+          | Ok(Ok()) => ()
+          | other => Console.log(other)
+          }
+        }
+      })
+    }
+  })
+  Console.log(db->Sql.execute("select n from c", [])?.rows)
+  Sql.close(db)
+  Ok()
+}
+"#;
+    let ran = run_app_with(root.path(), main, &[], &[url]);
+    assert_eq!(ran, "40001 true\n40001\n40001\n40001\n[[Int(406)]]\n");
 }
 
 const POSTGRES_APP: &str = r##"@deriving(Sql)

@@ -773,6 +773,7 @@ These choices keep the reference complete, and each can change before v0.1 is fr
 | Test discovery | Name prefixes such as test and bench, as in Go | @test decorators |
 | Imports | None; a module is found by its name, in the package, in hex.toml, then among the built-in modules | An import in every file, as in Go and Node |
 | Database choice | In code: the driver opens the database, and its type carries the dialect | A list of drivers or dialects in hex.toml |
+| SQLite engines | SQLite itself in `Sqlite`, and Turso (SQLite written again in Rust, in beta) as `Turso` beside it, for transactions that write at once | Turso under `Sqlite`, or Turso as a package |
 | Functors | Left out of v0.1 | OCaml-style functors |
 | Polymorphic variants | Left out of v0.1 | ReScript-style #tags |
 | Record extension | Type spread copies fields into a new nominal type; no subtyping | Structural subtyping, as in TypeScript extends |

@@ -24,6 +24,9 @@ use crate::types::{TyCon, Type};
 pub enum SchemaDialect {
     Postgres,
     Sqlite,
+    /// `Turso.schema` (T247): SQLite's SQL, migrations and snapshot, on
+    /// Turso (D201).
+    Turso,
 }
 
 impl SchemaDialect {
@@ -32,7 +35,13 @@ impl SchemaDialect {
         match self {
             SchemaDialect::Postgres => "Postgres",
             SchemaDialect::Sqlite => "SQLite",
+            SchemaDialect::Turso => "Turso",
         }
+    }
+
+    /// Whether its SQL is SQLite's: `Sqlite.schema` and `Turso.schema`.
+    pub fn is_sqlite(self) -> bool {
+        matches!(self, SchemaDialect::Sqlite | SchemaDialect::Turso)
     }
 }
 
@@ -233,12 +242,15 @@ impl Checker<'_> {
         }
     }
 
-    /// Whether `callee` is `Postgres.schema` or `Sqlite.schema`, and which.
+    /// Whether `callee` is `Postgres.schema`, `Sqlite.schema` or
+    /// `Turso.schema`, and which.
     pub(super) fn schema_function(&self, callee: &Expr) -> Option<SchemaDialect> {
         if self.is_stdlib(callee, "Postgres", "schema") {
             Some(SchemaDialect::Postgres)
         } else if self.is_stdlib(callee, "Sqlite", "schema") {
             Some(SchemaDialect::Sqlite)
+        } else if self.is_stdlib(callee, "Turso", "schema") {
+            Some(SchemaDialect::Turso)
         } else {
             None
         }
@@ -269,6 +281,7 @@ impl Checker<'_> {
         let function = match dialect {
             SchemaDialect::Postgres => "Postgres.schema",
             SchemaDialect::Sqlite => "Sqlite.schema",
+            SchemaDialect::Turso => "Turso.schema",
         };
         let example = format!("pub let schema = {function}(\"main\", [users, orders])");
         if self.top_let != Some(span) {
@@ -474,7 +487,7 @@ impl Checker<'_> {
             let inner = shown
                 .strip_prefix("Query.schema<")?
                 .strip_suffix(".dialect>")?;
-            ["Postgres", "Sqlite"]
+            ["Postgres", "Sqlite", "Turso"]
                 .contains(&inner)
                 .then(|| inner.to_string())
         };

@@ -182,7 +182,35 @@ pub(package) let transactionWith = (
 }
 
 /**
-`transaction(db, f)` runs `f` with a database inside a transaction on one connection: committed when `f` gives `Ok`, rolled back when it gives `Error` or panics (the panic goes on).
+`isConflict(e)` tells whether `e` is a conflict between transactions that run at once, which the transaction that got it may run again: `SQLITE_BUSY_SNAPSHOT` in Turso (D198), and a serialization failure (`40001`) or a deadlock (`40P01`) in Postgres. `Sql.transaction(~retries)` runs again on it.
+
+## Examples
+
+```hex
+let lost = Sql.Database({code: "SQLITE_BUSY_SNAPSHOT", message: "Write-write conflict"})
+Sql.isConflict(lost) == true
+Sql.isConflict(Sql.Database({code: "40001", message: "could not serialize"})) == true
+Sql.isConflict(Sql.Database({code: "23505", message: "duplicate"})) == false
+```
+*/
+pub let isConflict = (e: sqlError): bool =>
+  switch e {
+  | Database({code}) =>
+    code == "SQLITE_BUSY_SNAPSHOT" || code == "40001" || code == "40P01"
+  | _ => false
+  }
+
+// Whether a transaction ended in a conflict, for `~retries`.
+let conflicted = (r: result<'a, sqlError>): bool =>
+  switch r {
+  | Error(e) => isConflict(e)
+  | Ok(_) => false
+  }
+
+/**
+`transaction(db, f, ~retries=0)` runs `f` with a database inside a transaction on one connection: committed when `f` gives `Ok`, rolled back when it gives `Error` or panics (the panic goes on).
+
+A transaction that ends in a conflict with another (`Sql.isConflict`), as two in Turso that change one row, gives `Error` with it, whatever `f` gave. With `~retries`, `f` then runs again in a new transaction, up to `retries` times, after a short sleep that grows each time. So `f` may run more than once: what it does outside the database, such as sending a mail, is not undone, and is done again.
 
 ## Examples
 
@@ -200,11 +228,36 @@ switch Sqlite.connect("sqlite::memory:") {
 | Error(_) => false
 }
 ```
+
+```hex
+switch Turso.connect("sqlite::memory:") {
+| Ok(db) => {
+  let _ = Sql.executeMultiple(db, "create table hits (n integer)")
+  let _ = Sql.execute(db, "insert into hits values (0)", [])
+  let bump = "update hits set n = n + 1"
+  let done = Sql.transaction(db, tx => Sql.execute(tx, bump, []), ~retries=5)
+  done->Result.isOk == true
+}
+| Error(_) => false
+}
+```
 */
 pub let transaction = (
   db: t<'d>,
   f: t<'d> => result<'a, 'e>,
-): result<result<'a, 'e>, sqlError> => transactionWith(db.begin, f)
+  ~retries: int=0,
+): result<result<'a, 'e>, sqlError> => {
+  let mut left = retries
+  let mut wait = 1
+  let mut outcome = transactionWith(db.begin, f)
+  while left > 0 && conflicted(outcome) {
+    Task.sleep(~ms=wait)
+    wait = Math.min(wait * 2, 50)
+    left = left - 1
+    outcome = transactionWith(db.begin, f)
+  }
+  outcome
+}
 
 /**
 `batch(db, statements)` runs `statements` in order in one transaction, as Turso's `batch`: all of them, or none when one fails.

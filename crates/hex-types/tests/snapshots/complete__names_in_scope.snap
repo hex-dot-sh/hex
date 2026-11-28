@@ -7,5 +7,6 @@ Time (module): built-in module `hex/time`
 Timeout (constructor): taskError
 Tls (module): built-in module `hex/tls`
 Toml (module): built-in module `hex/toml`
+Turso (module): built-in module `hex/turso`
 tally (variable): int
 total (variable): int

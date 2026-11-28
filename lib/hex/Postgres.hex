@@ -986,11 +986,35 @@ let brokenBy = (r: result<'a, Sql.sqlError>): bool =>
   | _ => false
   }
 
+// A statement of a transaction, unless a conflict (`40001`, `40P01`)
+// ended it: Postgres refuses the statements after one, and `finish` gives
+// it, so that `Sql.transaction(~retries)` sees it whatever the
+// transaction's function made of it (D201).
+let inside = (
+  lost: Shared.t<option<Sql.sqlError>>,
+  ran: () => result<'a, Sql.sqlError>,
+): result<'a, Sql.sqlError> =>
+  switch lost->Shared.get {
+  | Some(e) => Error(e)
+  | None =>
+    switch ran() {
+    | Error(e) if Sql.isConflict(e) => {
+      let _ = lost->Shared.update(_ => Some(e))
+      Error(e)
+    }
+    | other => other
+    }
+  }
+
 // The database of one transaction's connection.
-let inTransaction = (conn: Connection.t): t => {
+let inTransaction = (
+  conn: Connection.t,
+  lost: Shared.t<option<Sql.sqlError>>,
+): t => {
   dialect: "postgres",
-  execute: (sql, args, named) => run(conn, sql, args, named),
-  executeMultiple: sql => Connection.simple(conn, sql),
+  execute: (sql, args, named) =>
+    inside(lost, () => run(conn, sql, args, named)),
+  executeMultiple: sql => inside(lost, () => Connection.simple(conn, sql)),
   begin: () =>
     Error(
       Sql.Database(
@@ -1023,15 +1047,21 @@ let database = (pool: Sql.pool<Connection.t>, shut: Shared.t<bool>): t => {
     let started = Connection.simple(conn, "BEGIN")
     switch started {
     | Ok() => {
+      let lost = Shared.make(None)
       let finish = (commit: bool): result<unit, Sql.sqlError> => {
+        let conflict = lost->Shared.get
+        let commit = commit && conflict == None
         let ended = Connection.simple(
           conn,
           if commit { "COMMIT" } else { "ROLLBACK" },
         )
         pool->Sql.Pool.release(conn, ~broken=brokenBy(ended))
-        ended
+        switch conflict {
+        | Some(e) => Error(e)
+        | None => ended
+        }
       }
-      Ok((inTransaction(conn), finish))
+      Ok((inTransaction(conn, lost), finish))
     }
     | Error(e) => {
       pool->Sql.Pool.release(conn, ~broken=brokenBy(started))

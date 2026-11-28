@@ -227,7 +227,7 @@ fn code_name(code: i32) -> String {
 
 /// The file of a URL: `file:app.db`, `sqlite:app.db`, `file:///tmp/a.db`,
 /// or `:memory:` after either scheme, as Turso's client takes them.
-fn path_of(url: &str) -> Result<String, Failure> {
+pub(crate) fn path_of(url: &str) -> Result<String, Failure> {
     let rest = match url.find(':') {
         Some(at) => &url[at + 1..],
         None => url,
@@ -421,7 +421,7 @@ fn read(value: ValueRef<'_>) -> Value {
 
 /// Whether `sql` starts with `INSERT` or `REPLACE`, after spaces and
 /// comments.
-fn inserts(sql: &str) -> bool {
+pub(crate) fn inserts(sql: &str) -> bool {
     let mut rest = sql.trim_start();
     loop {
         if let Some(after) = rest.strip_prefix("--") {
@@ -441,7 +441,7 @@ fn inserts(sql: &str) -> bool {
 }
 
 /// `1 argument`, `2 arguments`; `1 was`, `2 were`.
-fn counted(n: usize, word: &str) -> String {
+pub(crate) fn counted(n: usize, word: &str) -> String {
     match (n, word) {
         (1, _) => format!("1 {word}"),
         (_, "was") => format!("{n} were"),
