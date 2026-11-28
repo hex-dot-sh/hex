@@ -1395,6 +1395,28 @@ fn tail_calls_never_grow_the_stack() {
 }
 
 #[test]
+fn tail_calls_on_the_right_of_or_and_and() {
+    // R20: the right side of `||` and `&&` is a tail position too, as in
+    // the reference's own `isEven` and `isOdd` (section 4). A build
+    // without `--release` overflowed the stack here.
+    let short = run(
+        "tail-or-and",
+        "let rec isEven = (n: int): bool => n == 0 || isOdd(n - 1)\n\
+         and isOdd = (n: int): bool => n != 0 && isEven(n - 1)\n\
+         let rec any = (n: int): bool => n == 0 || any(n - 1)\n\
+         let rec all = (n: int): bool => n > 0 && (n == 1 || all(n - 1))\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(isEven(10000000))\n  \
+         Console.log(isEven(10000001))\n  \
+         Console.log(any(10000000))\n  \
+         Console.log(all(10000000))\n  Ok()\n}\n",
+        &[],
+    );
+    assert_eq!(short.stdout, "true\nfalse\ntrue\ntrue\n");
+    assert_eq!(short.status, 0);
+}
+
+#[test]
 fn fib_runs() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m1");
     let dir = workdir("fib");

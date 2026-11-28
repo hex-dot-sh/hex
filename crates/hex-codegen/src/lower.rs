@@ -1048,9 +1048,33 @@ impl<'a, 'b> Builder<'a, 'b> {
     }
 
     /// An expression whose value the function returns: a call here is a
-    /// tail call, also in the branches of an `if` (§5).
+    /// tail call, also in the branches of an `if` or a `switch`, and on
+    /// the right of `&&` and `||` (§5).
     fn tail(&mut self, expr: &Expr) {
         match &expr.kind {
+            // `a && b` returns `b` when `a` is true, and `a || b` when it is
+            // false: `n == 0 || isOdd(n - 1)` calls `isOdd` last (§4).
+            ExprKind::Binary {
+                op: op @ (BinaryOp::And | BinaryOp::Or),
+                lhs,
+                rhs,
+                ..
+            } => {
+                let and = *op == BinaryOp::And;
+                let cond = self.expr(lhs);
+                let (decided, _) = self.nested(|s| {
+                    let value = s.let_(Ty::Bool, Value::Const(Const::Bool(!and)));
+                    s.return_(value);
+                });
+                let (other, _) = self.nested(|s| s.tail(rhs));
+                let (then, else_) = if and {
+                    (other, decided)
+                } else {
+                    (decided, other)
+                };
+                self.push(Stmt::If { cond, then, else_ });
+                self.dead = true;
+            }
             ExprKind::If {
                 cond,
                 then_block,

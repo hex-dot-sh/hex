@@ -3444,11 +3444,30 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
   parse di file itu); keempatnya lolos saat diulang sendiri. Tidak ada
   snapshot lama yang berubah. Perubahannya hanya di pengecekan tipe dan
   tanda di stdlib, jadi guard benchmark dan cek Linux tidak dijalankan.
+- [x] **R20: tail call di sebelah kanan `||` dan `&&`** (reference §4
+  dan §5), dari pencarian yang sama.
+  - **Bug:** contoh `isEven`/`isOdd` di reference §4 sendiri
+    (`n == 0 || isOdd(n - 1)`) kena stack overflow pada n = 5.000.001 di
+    build tanpa `--release`. Dengan `--release` lolos, karena LLVM
+    menjadikannya tail call sendiri.
+  - **Sebab:** `tail()` di `lower.rs` hanya mengenal `if`, `switch` dan
+    blok, jadi panggilan di kanan `||` dan `&&` diturunkan sebagai
+    panggilan biasa yang hasilnya lalu dikembalikan.
+  - **Perbaikan:** di posisi tail, `a || b` diturunkan sebagai `if a {
+    true } else { b }` dan `a && b` sebagai `if a { b } else { false }`,
+    dengan `b` di posisi tail. Dikerjakan di worktree kedua
+    (`claude/r20-tail-calls`), sejajar dengan T213 dan T246.
+
+  Test: `tail_calls_on_the_right_of_or_and_and` (e2e, sepuluh juta
+  panggilan, juga `&&` berisi `||`). `cargo fmt` dan `cargo clippy --all-targets`
+  bersih. `cargo test --no-fail-fast` di worktree: 1013 lolos dan 1
+  gagal, `tls_clients_check_certificates`, yang lolos saat dijalankan
+  sendiri dan juga gagal sekali di suite penuh R18 (goyah di bawah
+  beban, belum ditelusuri). `bench/check.sh --stats-only` tanpa regresi.
+  Linux arm64 `--quick` (CARGO_BUILD_JOBS=2): 1013 lolos; percobaan
+  pertama gagal sebelum mulai karena dua build image Docker bertabrakan
+  dengan cek Linux sesi lain (`unable to lease content`).
 - [ ] **Belum diperbaiki, dari pencarian yang sama:**
-  - tail call lewat `||` dan `&&` tidak jalan di build debug: contoh
-    `isEven`/`isOdd` di reference §4 kena stack overflow pada n =
-    5.000.001, dan lolos dengan `--release` (`tail()` di `lower.rs`
-    hanya mengenal `if`, `switch` dan blok);
   - `Shared.update` di dalam `update` cell yang sama macet selamanya;
   - tipe yang tidak `pub` bocor lewat fungsi `pub`: file lain bisa
     membaca field-nya dan membuat nilai baru dengan spread;
