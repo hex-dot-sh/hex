@@ -2266,7 +2266,7 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
     `hex test -std`. Runtime Rust dan codegen tidak tersentuh, jadi
     `bench/check.sh --stats-only` dan `scripts/linux.sh --quick` tidak
     dijalankan.
-- [ ] **T213: Body streaming dan SSE** (D135, D134, sesudah T193):
+- [x] **T213: Body streaming dan SSE** (D135, D134, sesudah T193):
   - `Body.Stream(Channel<bytes>)` untuk body apa pun, dengan `Http.stream(
     ~status, ~headers, ch)`; `Body.Html` tetap;
   - `Http.sse(ch: Channel<Http.Sse.event>)` dengan `event`, `data`
@@ -2286,6 +2286,101 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   putus di tengah, keepalive, dan 1000 koneksi SSE bersamaan dengan memori yang tidak
   tumbuh. Karena menyentuh runtime (`conns`, `http/hex`), `bench/check.sh`
   dijalankan.
+
+  Catatan hasil (2026-11-28):
+  - **Sumber:** D135, D193 (a) dan D199, yang ditanyakan lalu diputuskan
+    Damaera (2026-11-28), semuanya sesuai usulan. Dibaca 2026-11-28: spec
+    stdlib §5, `lib/hex/Http.hex`, `Channel.hex` dan `Task.hex` (T193),
+    `crates/hex-runtime/src/http/` (`Stream` dan `Chunks` dari T129, juga
+    HTTP/2), `scope.rs`, dan `hx-sse.js` serta `hx-multipart.js` htmx 4.0.2
+    dari npm (yang dikirim kembali saat menyambung, header per part).
+  - **Task pengisi (D199 (a)):** handler tidak bisa memulai task yang
+    hidup lebih lama darinya, jadi `Http.stream(ch, ~status, ~headers,
+    ~feed)`, `Http.sse(ch, ~feed, ~keepAlive)` dan `Http.multipart(ch,
+    ~feed)` menerima `~feed` (`@onTask(feed)`, jadi closure-nya tidak
+    boleh mengubah `let mut`): server menjalankannya di task sendiri
+    selama jawaban ditulis dan membatalkannya begitu jawaban selesai
+    (channel habis, klien pergi, shutdown), di titik tunggu berikutnya.
+    Tanpa `~feed`, pengirimnya pubsub di `main`, yang melupakan subscriber
+    saat `trySend` memberi `Closed`.
+  - **`Body.Stream(Http.Body.stream)`:** tipe buram dengan receiver byte
+    dan feed, masing-masing di sel `Shared` yang diambil oleh task yang
+    menjalankannya. Kalau respons tetap memegang feed, sender yang
+    ditangkap closure-nya membuat channel tidak pernah habis. Sesudah
+    semua feed berhenti, sel dikosongkan, juga sel feed yang task-nya
+    dibatalkan sebelum mulai: tanpa itu, feed yang panic membatalkan
+    saudaranya sebelum mulai, dan pembacanya menunggu selamanya (race
+    yang muncul sekali dari belasan jalan test, kini 80 jalan dengan 1, 2
+    dan 8 worker tanpa macet).
+  - **Membaca (`readStream`):** satu jalan untuk server dan test. Part
+    dibaca di task sendiri tanpa arena (arena request hidup selama
+    request, yang untuk stream bisa berjam-jam), dan feed jalan di
+    `Task.isolate` + `Task.scope` bersama task penghenti yang panic dengan
+    pesan internal saat jawaban selesai, sehingga feed dibatalkan. Feed
+    yang panic membuat pembaca panic dengan pesannya: di server requestnya
+    tercatat "request panicked" dan koneksinya diputus tanpa chunk akhir,
+    di test `Http.Sse.events` dan yang lain panic.
+  - **`Http.serve`:** kepala ditulis segera (sebelum part pertama, jadi
+    `EventSource` sudah terbuka), lalu tiap part lewat `streamWrite` (T129:
+    chunked di HTTP/1.1, frame DATA di HTTP/2); part yang gagal ditulis
+    berarti klien pergi. `HEAD` hanya kepala, tanpa menjalankan feed;
+    HTTP/1.0 menerima stream utuh dengan `content-length` sesudah habis.
+    Stream tidak pernah dikompresi (`compressible` memberi `false`).
+  - **SSE:** `Http.Sse.event = {event, data, id, retry}`, `message`,
+    `html`, `lastEventId(req)` dan `events(res, ~count)`. Task pipa di
+    dalam `Http.sse` mengubah event jadi byte (`event:`, `id:`, `retry:`
+    dalam ms, satu `data:` per baris untuk `\n`, `\r\n` dan `\r`), dan
+    `Task.timeout(~keepAlive)` di sekitar `Channel.receive` mengirim
+    `: keepalive` (bawaan 15 detik). Header `text/event-stream`,
+    `cache-control: no-cache`, `x-accel-buffering: no`. Nama event atau id
+    dengan baris baru, id dengan NUL dan `retry` negatif panic, di
+    `message`/`html` dan juga saat dikirim (record bisa dibuat langsung).
+  - **Multipart:** part adalah `Http.response` (status tidak dikirim), jadi
+    `Htmx.Response.retarget` dan yang lain berlaku per part;
+    `Http.Multipart.part(res, ~id)` menulis `HX-Part-ID`, `lastPartId(req)`
+    membaca `HX-Last-Part-ID`, dan `parts(res, ~count)` mengurai (dengan
+    atau tanpa `content-length`). `multipart/mixed; boundary=hex-<24 hex>`
+    dari `Crypto.randomBytes`, `content-length` per part, `--boundary--` di
+    akhir; header part dengan baris baru panic. `multipart/parallel`
+    tidak.
+  - **`Http.Response.parts(res, ~count)`:** potongan byte apa adanya,
+    keepalive juga; body yang utuh adalah satu part.
+  - **Runtime:** server HTTP kini mengabaikan SIGPIPE di `bind`, seperti
+    `Net`, klien `Http` dan `Process` sejak lama. Tanpanya, menulis ke
+    klien yang sudah menutup koneksi menghentikan seluruh server tanpa
+    pesan: dulu jarang (jawaban kecil terkirim sebelum klien pergi),
+    dengan stream terjadi tiap kali klien pergi. Tidak ada perubahan lain
+    di runtime atau codegen.
+  - **Test:** e2e `http_streams_events_and_parts` (snapshot lewat
+    `Http.test`: halaman `Htmx.Sse.connect`/`Htmx.Multipart.connect`,
+    event dan part, byte di kabel, `Last-Event-ID` dan `HX-Last-Part-ID`,
+    keepalive, klien yang pergi dan feed yang berhenti, penerbit yang
+    mendapat `Closed`, feed yang panic, semua panic),
+    `server_sent_events_over_the_wire` (server sungguhan: kepala sebelum
+    event, chunked, `Last-Event-ID`, klien yang pergi, keepalive, pubsub
+    3 lalu 1 lalu 0 subscriber, `HEAD`, HTTP/1.0, multipart), dan
+    `a_thousand_event_streams` (1000 stream SSE bersamaan, tiga putaran;
+    RSS server sesudah tiap putaran 38,8, 40,9 dan 41,8 MB; 8 putaran dicoba sekali dan
+    mendatar di sekitar 43,8 MB; `HEX_LEAK_CHECK` bersih); test checker
+    `stream_feeds_run_on_a_task` (snapshot error untuk `~feed` yang
+    mengubah `let mut`); contoh doc tiap fungsi publik baru lewat `hex test
+    -std`.
+  - **Verifikasi:** `bench/check.sh --stats-only` tanpa regresi. A/B
+    langsung `bench/http` (`--release`, 64 koneksi, 5 detik, lima kali
+    bergantian, median; mesin tidak sepi, load 5): plaintext 171.420
+    (HEAD) lawan 172.462 req/s, JSON 170.664 lawan 171.948 req/s, di
+    dalam derau. `scripts/linux.sh --quick` di arm64 lolos (1016 test,
+    dengan `CARGO_BUILD_JOBS=2` dan volume bersama); langkah `docker
+    build` macet di `load metadata` Docker Hub, jadi dijalankan dengan
+    salinan skrip yang memakai image `hex-linux:arm64` lokal (dibuat
+    2026-11-27, sesudah perubahan terakhir Dockerfile). `cargo test
+    --workspace` penuh di macOS lolos (1017 test).
+  - **Belum:** shutdown memperlakukan stream yang masih terbuka seperti
+    request lain: menunggu masa tenggang 10 detik, lalu membatalkannya
+    dengan log ERROR "request cancelled". Sesuai spec sekarang, tetapi
+    stream bisa saja diakhiri di awal shutdown supaya klien segera
+    menyambung ke proses baru; belum diputuskan. SSE lewat HTTP/2
+    memakai jalur `Stream` yang sama tetapi tidak diuji lewat jaringan.
 - [ ] **T214: Server WebSocket** (D135): `Http.WebSocket.upgrade(req,
   handler)` di dalam `Http.serve` (HTTP/1.1; HTTP/2 tidak mendukung
   upgrade), dengan `conn` yang punya `receive` dan `send` untuk teks dan

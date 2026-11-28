@@ -2400,6 +2400,23 @@ fn router_types_and_kept_closures() {
 }
 
 #[test]
+fn stream_feeds_run_on_a_task() {
+    // T213 (D199): the `~feed` of `Http.stream`, `Http.sse` and
+    // `Http.multipart` runs on a task of its own while the answer is
+    // written, so it may not change a `let mut` of the handler; a feed
+    // that only sends is fine.
+    insta::assert_snapshot!(keeps(
+        "let counted = (_req: Http.request): Http.response => {\n  let mut sent = 0\n  \
+         let (tx, rx) = Channel.bounded(1)\n  \
+         let res = Http.sse(rx, ~feed=() => {\n    sent = sent + 1\n    \
+         tx->Channel.send(Http.Sse.message(`${sent}`))\n  })\n  res\n}\n\
+         let sends = (_req: Http.request): Http.response => {\n  \
+         let (tx, rx) = Channel.bounded(1)\n  \
+         Http.multipart(rx, ~feed=() => tx->Channel.send(Http.text(\"hi\")))\n}\n"
+    ));
+}
+
+#[test]
 fn error_types_that_moved_to_their_modules() {
     // `fsError`, `flagError` and `httpError` were names of every file, with
     // their constructors; they are in `Fs`, `Flag` and `Http` now. The old

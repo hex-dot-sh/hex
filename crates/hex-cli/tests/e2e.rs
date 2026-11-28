@@ -11261,6 +11261,598 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn http_streams_events_and_parts() {
+    // T213 (stdlib §5, D135, D193, D199): `Http.stream` answers with the
+    // bytes a channel gives, `Http.sse` with server-sent events and
+    // `Http.multipart` with the parts htmx 4's `hx-multipart` swaps in,
+    // each fed by a function the server runs beside the answer. Through
+    // `Http.test`: the events and parts as a browser reads them, the
+    // bytes on the wire, `Last-Event-ID` and `HX-Last-Part-ID` to go on
+    // where a client was, keepalive comments, a client that goes away (the
+    // feed is cancelled, and a publisher's `trySend` gives `Closed`), a
+    // feed that panics, and every panic of the API.
+    let run = run(
+        "httpstreams",
+        r##"open Html
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/") Home
+  | @Http.Route.get("/clock") Clock
+  | @Http.Route.get("/feed") Feed
+  | @Http.Route.get("/raw") Raw
+  | @Http.Route.get("/quiet") Quiet
+  | @Http.Route.get("/broken") Broken
+  | @Http.Route.get("/ticks") Ticks
+  | @Http.Route.get("/news") News
+  | @Http.Route.get("/bad") Bad
+
+let panics = (f: () => 'a) =>
+  switch Task.isolate(f) {
+  | Ok(_) => Console.log("no panic")
+  | Error(p) => Console.log(p.message)
+  }
+
+// Bytes as a JSON string, so line ends show.
+let shown = (b: bytes): string => Json.print(Json.string(Bytes.toString(b)->Result.getOr("?")))
+
+let showEvent = (e: Http.Sse.event) =>
+  Console.log(`  id=${e.id} event=${e.event} retry=${e.retry} data=${Json.print(Json.string(e.data))}`)
+
+let showPart = (res: Http.response) => {
+  let headers = res.headers->Http.Headers.entries->Array.map(((n, v)) => `${n}: ${v}`)
+  Console.log(`  ${headers->Array.join(" | ")} || ${res->Http.Response.text}`)
+}
+
+let get = (path: string, ~headers: array<(string, string)>=[]) =>
+  Http.Request.get(path, ~headers)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let ticks = Shared.make(0)
+  let subscribers: Shared.t<array<Channel.sender<Http.Sse.event>>> = Shared.make([])
+  let handle = (req: Http.request, route: route) =>
+    switch route {
+    | Home =>
+      Ok(
+        Http.html(
+          body(
+            [],
+            [
+              div([Htmx.Sse.connect(Clock), Htmx.Sse.close("done")], []),
+              div([Htmx.Multipart.connect(Feed)], []),
+            ],
+          ),
+        ),
+      )
+    | Clock => {
+      let from = Http.Sse.lastEventId(req)->Option.flatMap(Int.parse(_))->Option.getOr(0)
+      let (tx, rx) = Channel.bounded(2)
+      Ok(Http.sse(rx, ~feed=() => {
+        for i in from + 1 to from + 3 {
+          tx->Channel.send(Http.Sse.html(p([], [text(`tick ${i}`)]), ~id=`${i}`))
+        }
+        tx->Channel.send(Http.Sse.message("two\nlines\u{d}\nthree", ~event="note", ~retry=Duration.seconds(3)))
+        tx->Channel.send(Http.Sse.message("", ~event="done"))
+      }))
+    }
+    | Feed => {
+      let from = Http.Multipart.lastPartId(req)->Option.flatMap(Int.parse(_))->Option.getOr(0)
+      let (tx, rx) = Channel.bounded(2)
+      Ok(Http.multipart(rx, ~feed=() => {
+        for i in from + 1 to from + 2 {
+          let part = Http.html(li([], [text(`item ${i}`)]))->Htmx.Response.retarget(Htmx.Id("list"))
+          tx->Channel.send(Http.Multipart.part(part, ~id=`${i}`))
+        }
+        tx->Channel.send(Http.html(text("caf\u{e9}"))->Htmx.Response.trigger("loaded"))
+      }))
+    }
+    | Raw => {
+      let (tx, rx) = Channel.bounded(1)
+      Ok(Http.stream(rx, ~status=201, ~headers=[("Content-Type", "text/plain")], ~feed=() => {
+        for word in ["one", "", "two"] { tx->Channel.send(Bytes.fromString(word)) }
+      }))
+    }
+    | Quiet => {
+      let (tx, rx) = Channel.bounded(1)
+      Ok(Http.sse(rx, ~keepAlive=Duration.milliseconds(20), ~feed=() => {
+        Task.sleep(~ms=150)
+        tx->Channel.send(Http.Sse.message("late"))
+      }))
+    }
+    | Broken => {
+      let (tx, rx) = Channel.bounded(1)
+      Ok(Http.sse(rx, ~feed=() => {
+        tx->Channel.send(Http.Sse.message("first"))
+        panic("the feed broke")
+      }))
+    }
+    | Ticks => {
+      let (tx, rx) = Channel.bounded(1)
+      Ok(Http.sse(rx, ~feed=() => {
+        while true {
+          let n = Shared.update(ticks, n => n + 1)
+          tx->Channel.send(Http.Sse.message(`${n}`))
+        }
+      }))
+    }
+    | News => {
+      let (tx, rx) = Channel.bounded(4)
+      let _ = Shared.update(subscribers, s => Array.concat(s, [tx]))
+      Ok(Http.sse(rx))
+    }
+    | Bad => {
+      let (tx, rx) = Channel.bounded(1)
+      Ok(Http.sse(rx, ~feed=() => {
+        tx->Channel.send({event: Some("a\nb"), data: "x", id: None, retry: None})
+      }))
+    }
+    }
+  let app = Http.router()->Http.routes(handle)
+
+  Console.log("the page:")
+  Console.log(Http.test(app, get("/"))->Http.Response.text)
+
+  Console.log("events:")
+  let res = Http.test(app, get("/clock"))
+  for (n, v) in Http.Headers.entries(res.headers) { Console.log(`  ${n}: ${v}`) }
+  Http.Sse.events(res, ~count=10)->Array.forEach(showEvent)
+  Console.log("after Last-Event-ID: 41, two of them:")
+  Http.Sse.events(Http.test(app, get("/clock", ~headers=[("Last-Event-ID", "41")])), ~count=2)
+  ->Array.forEach(showEvent)
+  Console.log("on the wire:")
+  Http.Response.parts(Http.test(app, get("/clock")), ~count=10)
+  ->Array.forEach(part => Console.log(`  ${shown(part)}`))
+
+  Console.log("parts:")
+  let res = Http.test(app, get("/feed"))
+  let contentType = Http.Headers.get(res.headers, "content-type")->Option.getOr("")
+  Console.log(`  multipart/mixed: ${contentType->String.startsWith("multipart/mixed; boundary=hex-")}`)
+  Http.Multipart.parts(res, ~count=10)->Array.forEach(showPart)
+  Console.log("after HX-Last-Part-ID: 7, one of them:")
+  Http.Multipart.parts(Http.test(app, get("/feed", ~headers=[("HX-Last-Part-ID", "7")])), ~count=1)
+  ->Array.forEach(showPart)
+  Console.log("on the wire:")
+  let res = Http.test(app, get("/feed"))
+  let boundary = Http.Headers.get(res.headers, "content-type")->Option.getOr("")->String.split("boundary=")[1]
+  Http.Response.parts(res, ~count=10)
+  ->Array.forEach(part => Console.log(`  ${shown(part)->String.replaceAll(boundary, "BOUNDARY")}`))
+
+  Console.log("bytes:")
+  let res = Http.test(app, get("/raw"))
+  Console.log(`  ${res.status} ${Http.Headers.get(res.headers, "content-type")}`)
+  Console.log(`  ${Http.Response.parts(res, ~count=10)->Array.map(shown)}`)
+  Console.log(`  ${Http.Response.text(Http.test(app, get("/raw")))}`)
+  let (_, nothing) = Channel.bounded(1)
+  Console.log(`  ${Http.Headers.get(Http.stream(nothing).headers, "content-type")}`)
+
+  Console.log("keepalive:")
+  Console.log(`  ${Http.Response.parts(Http.test(app, get("/quiet")), ~count=2)->Array.map(shown)}`)
+  Console.log(`  events: ${Http.Sse.events(Http.test(app, get("/quiet")), ~count=1)->Array.map(e => e.data)}`)
+
+  Console.log("a client that goes away:")
+  let got = Http.Sse.events(Http.test(app, get("/ticks")), ~count=3)
+  Console.log(`  got ${got->Array.map(e => e.data)}`)
+  let sent = Shared.get(ticks)
+  Task.sleep(~ms=100)
+  // Besides the three read, a few wait in the channels on the way.
+  Console.log(`  the feed stopped: ${Shared.get(ticks) == sent && sent <= 10}`)
+
+  Console.log("a publisher learns the client went away:")
+  let closed = Task.scope(s => {
+    let (seen, saw) = Channel.bounded(1)
+    s->Task.spawn(() => {
+      let mut going = true
+      while going {
+        let _ = Shared.update(subscribers, subs =>
+          subs->Array.filter(tx =>
+            switch tx->Channel.trySend(Http.Sse.message("news")) {
+            | Error(Channel.Closed) => {
+              going = false
+              false
+            }
+            | _ => true
+            }
+          )
+        )
+        Task.sleep(~ms=5)
+      }
+      seen->Channel.send(true)
+    })
+    let got = Http.Sse.events(Http.test(app, get("/news")), ~count=2)
+    Console.log(`  got ${got->Array.map(e => e.data)}`)
+    switch Task.timeout(~ms=5000, () => saw->Channel.receive) {
+    | Ok(Some(c)) => c
+    | _ => false
+    }
+  })
+  Console.log(`  trySend gave Closed: ${closed}, subscribers left: ${Array.length(Shared.get(subscribers))}`)
+
+  Console.log("a feed that panics:")
+  panics(() => Http.Sse.events(Http.test(app, get("/broken")), ~count=5))
+  panics(() => Http.Sse.events(Http.test(app, get("/bad")), ~count=5))
+
+  Console.log("panics:")
+  panics(() => Http.Sse.message("x", ~event="a\nb"))
+  panics(() => Http.Sse.message("x", ~id="1\u{d}"))
+  panics(() => Http.Sse.message("x", ~id="a\u{0}b"))
+  panics(() => Http.Sse.message("x", ~retry=Duration.milliseconds(-5)))
+  panics(() => Http.Sse.html(text("x"), ~event="x\ny"))
+  panics(() => Http.Multipart.part(Http.html(text("x")), ~id="1\n2"))
+  panics(() => Http.Multipart.parts(Http.text("x"), ~count=1))
+  panics(() => {
+    let (tx, rx) = Channel.bounded(1)
+    let res = Http.multipart(rx, ~feed=() => {
+      tx->Channel.send({...Http.html(text("x")), headers: Http.Headers.fromArray([("x-a", "1\n2")])})
+    })
+    Http.Multipart.parts(res, ~count=1)
+  })
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+/// The server of [`server_sent_events_over_the_wire`] and
+/// [`a_thousand_event_streams`]: events as they come, a stream that never
+/// ends, one that stays quiet, a publisher with subscribers, and parts.
+const EVENT_SERVER: &str = r##"open Html
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let keepAlive = Duration.milliseconds(50)
+  let ticks = Shared.make(0)
+  let subscribers: Shared.t<array<Channel.sender<Http.Sse.event>>> = Shared.make([])
+  let serving = Shared.make(true)
+  let app = Http.router()
+    ->Http.get("/events", req => {
+      let from = Http.Sse.lastEventId(req)->Option.flatMap(Int.parse(_))->Option.getOr(0)
+      let (tx, rx) = Channel.bounded(1)
+      Ok(Http.sse(rx, ~feed=() => {
+        for i in from + 1 to from + 3 {
+          Task.sleep(~ms=100)
+          tx->Channel.send(Http.Sse.html(p([], [text(`tick ${i}`)]), ~id=`${i}`))
+        }
+      }))
+    })
+    ->Http.get("/ticks", _ => {
+      let (tx, rx) = Channel.bounded(1)
+      Ok(Http.sse(rx, ~feed=() => {
+        while true {
+          let n = Shared.update(ticks, n => n + 1)
+          tx->Channel.send(Http.Sse.message(`${n}`))
+          Task.sleep(~ms=10)
+        }
+      }))
+    })
+    ->Http.get("/ticked", _ => Ok(Http.text(`${Shared.get(ticks)}`)))
+    ->Http.get("/quiet", _ => {
+      let (tx, rx) = Channel.bounded(1)
+      Ok(Http.sse(rx, ~keepAlive, ~feed=() => {
+        Task.sleep(~ms=600000)
+        tx->Channel.send(Http.Sse.message("never"))
+      }))
+    })
+    ->Http.get("/news", _ => {
+      let (tx, rx) = Channel.bounded(4)
+      let _ = Shared.update(subscribers, s => Array.concat(s, [tx]))
+      Ok(Http.sse(rx, ~keepAlive))
+    })
+    ->Http.get("/subscribers", _ => Ok(Http.text(`${Array.length(Shared.get(subscribers))}`)))
+    ->Http.get("/parts", req => {
+      let from = Http.Multipart.lastPartId(req)->Option.flatMap(Int.parse(_))->Option.getOr(0)
+      let (tx, rx) = Channel.bounded(1)
+      Ok(Http.multipart(rx, ~feed=() => {
+        for i in from + 1 to from + 2 {
+          Task.sleep(~ms=50)
+          tx->Channel.send(Http.Multipart.part(Http.html(li([], [text(`item ${i}`)])), ~id=`${i}`))
+        }
+      }))
+    })
+  Console.log("listening")
+  let served = Task.scope(s => {
+    // The publisher: one event to every subscriber now and then; one
+    // that is gone is forgotten, one that is behind misses it.
+    s->Task.spawn(() => {
+      let mut n = 0
+      while Shared.get(serving) {
+        n = n + 1
+        let message = Http.Sse.message(`news ${n}`)
+        let _ = Shared.update(subscribers, subs =>
+          subs->Array.filter(tx => tx->Channel.trySend(message) != Error(Channel.Closed))
+        )
+        Task.sleep(~ms=20)
+      }
+    })
+    let served = Http.serve(app, ~port)
+    let _ = Shared.update(serving, _ => false)
+    served
+  })
+  served?
+  Console.log("stopped")
+  Ok()
+}
+"##;
+
+/// A connection that reads an answer as it comes.
+struct Reading {
+    stream: std::net::TcpStream,
+    got: Vec<u8>,
+}
+
+impl Reading {
+    fn open(port: u16, request: &str) -> Reading {
+        use std::io::Write;
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        // Long, for emulated x86-64 under load.
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        Reading {
+            stream,
+            got: Vec::new(),
+        }
+    }
+
+    fn get(port: u16, path: &str) -> Reading {
+        Reading::open(port, &format!("GET {path} HTTP/1.1\r\nhost: x\r\n\r\n"))
+    }
+
+    /// What came so far, as text.
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.got).into_owned()
+    }
+
+    /// Reads until what came holds `needle` `times` times; false at the
+    /// end of the stream or after the read timeout.
+    fn until(&mut self, needle: &str, times: usize) -> bool {
+        use std::io::Read;
+        let mut chunk = [0u8; 4096];
+        while self.text().matches(needle).count() < times {
+            match self.stream.read(&mut chunk) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Ok(0) | Err(_) => return false,
+                Ok(n) => self.got.extend_from_slice(&chunk[..n]),
+            }
+        }
+        true
+    }
+
+    /// Reads to the end of the stream.
+    fn rest(&mut self) -> String {
+        use std::io::Read;
+        let _ = self.stream.read_to_end(&mut self.got);
+        self.text()
+    }
+}
+
+/// The body of a chunked answer: its chunks, joined.
+fn unchunked(body: &str) -> String {
+    let mut out = String::new();
+    let mut rest = body;
+    while let Some((size, after)) = rest.split_once("\r\n") {
+        let Ok(size) = usize::from_str_radix(size, 16) else {
+            break;
+        };
+        if size == 0 || after.len() < size + 2 {
+            break;
+        }
+        out.push_str(&after[..size]);
+        rest = &after[size + 2..];
+    }
+    out
+}
+
+/// Waits until `check` holds, for up to 20 s.
+fn eventually(mut check: impl FnMut() -> bool) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(20) {
+        if check() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+#[test]
+fn server_sent_events_over_the_wire() {
+    // T213 (stdlib §5, D135, D199): `Http.serve` writes the head of an
+    // event stream at once and each event as it comes, with chunked
+    // transfer; `Last-Event-ID` goes on where a client was; a client that
+    // goes away is noticed at the next write, and the feed is cancelled;
+    // a quiet stream sends keepalive comments; a publisher forgets a
+    // subscriber that is gone, as `trySend` gives `Closed`; `HEAD` gets the
+    // head alone, HTTP/1.0 the stream whole once it ends; and
+    // `Http.multipart` sends `multipart/mixed` parts as they come.
+    let served = Served::start("ssewire", EVENT_SERVER);
+    let port = served.port;
+    let body = |answer: &str| answer.split_once("\n\n").map_or("", |(_, b)| b).to_string();
+
+    // Events as they come: the head first, then each event.
+    let mut events = Reading::get(port, "/events");
+    assert!(events.until("\r\n\r\n", 1), "{}", events.text());
+    let first = events.text();
+    assert!(first.starts_with("HTTP/1.1 200 OK\r\n"), "{first}");
+    for header in [
+        "content-type: text/event-stream\r\n",
+        "cache-control: no-cache\r\n",
+        "x-accel-buffering: no\r\n",
+        "transfer-encoding: chunked\r\n",
+    ] {
+        assert!(first.contains(header), "{first}");
+    }
+    assert!(
+        !first.contains("tick 3"),
+        "the events came with the head: {first}"
+    );
+    let all = events.rest();
+    let (_, chunks) = all.split_once("\r\n\r\n").unwrap();
+    assert_eq!(
+        unchunked(chunks),
+        "id: 1\ndata: <p>tick 1</p>\n\nid: 2\ndata: <p>tick 2</p>\n\nid: 3\ndata: <p>tick 3</p>\n\n"
+    );
+    assert!(chunks.ends_with("0\r\n\r\n"), "{chunks:?}");
+
+    // Going on from `Last-Event-ID`.
+    let again = Reading::open(
+        port,
+        "GET /events HTTP/1.1\r\nhost: x\r\nlast-event-id: 41\r\nconnection: close\r\n\r\n",
+    )
+    .rest();
+    assert!(
+        again.contains("id: 42\n") && again.contains("id: 44\n"),
+        "{again}"
+    );
+    assert!(!again.contains("id: 41\n"), "{again}");
+
+    // A client that goes away: the feed stops ticking.
+    let mut ticking = Reading::get(port, "/ticks");
+    assert!(ticking.until("data: ", 5), "{}", ticking.text());
+    drop(ticking);
+    let ticked = || body(&served.get("GET", "/ticked")).parse::<u64>().unwrap();
+    let mut last = ticked();
+    let stopped = eventually(|| {
+        std::thread::sleep(Duration::from_millis(200));
+        let now = ticked();
+        let same = now == last;
+        last = now;
+        same
+    });
+    assert!(stopped, "the feed kept ticking: {last}");
+
+    // Keepalive comments on a quiet stream, then away.
+    let mut quiet = Reading::get(port, "/quiet");
+    assert!(quiet.until(": keepalive\n\n", 2), "{}", quiet.text());
+    assert!(!quiet.text().contains("data:"), "{}", quiet.text());
+    drop(quiet);
+
+    // A publisher forgets the subscribers that are gone.
+    let subscribers = || body(&served.get("GET", "/subscribers"));
+    let mut readers: Vec<Reading> = (0..3).map(|_| Reading::get(port, "/news")).collect();
+    for reader in &mut readers {
+        assert!(reader.until("data: news", 1), "{}", reader.text());
+    }
+    assert_eq!(subscribers(), "3");
+    readers.truncate(1);
+    assert!(eventually(|| subscribers() == "1"), "{}", subscribers());
+    assert!(readers[0].until("data: news", 3), "{}", readers[0].text());
+    readers.clear();
+    assert!(eventually(|| subscribers() == "0"), "{}", subscribers());
+
+    // `HEAD`: the head alone, at once.
+    let head = served.get("HEAD", "/quiet");
+    assert!(head.starts_with("HTTP/1.1 200 OK\n"), "{head}");
+    assert!(head.contains("content-type: text/event-stream\n"), "{head}");
+    assert!(head.ends_with("\n\n"), "{head:?}");
+
+    // HTTP/1.0, which has no chunks: the stream whole once it ends.
+    let old = served.send("GET /events HTTP/1.0\r\nhost: x\r\n\r\n");
+    assert!(old.contains("content-length: 81\n"), "{old}");
+    assert!(old.ends_with("id: 3\ndata: <p>tick 3</p>\n\n"), "{old}");
+
+    // Parts, as `hx-multipart` reads them, from `HX-Last-Part-ID` on.
+    let parts = Reading::open(
+        port,
+        "GET /parts HTTP/1.1\r\nhost: x\r\nhx-last-part-id: 4\r\nconnection: close\r\n\r\n",
+    )
+    .rest();
+    let (head, chunks) = parts.split_once("\r\n\r\n").unwrap();
+    let boundary = head
+        .split("boundary=")
+        .nth(1)
+        .and_then(|rest| rest.split("\r\n").next())
+        .unwrap();
+    assert!(
+        head.contains(&format!(
+            "content-type: multipart/mixed; boundary={boundary}\r\n"
+        )),
+        "{head}"
+    );
+    assert_eq!(
+        unchunked(chunks).replace(boundary, "B"),
+        "--B\r\ncontent-type: text/html; charset=utf-8\r\nhx-part-id: 5\r\ncontent-length: 15\r\n\r\n\
+         <li>item 5</li>\r\n\
+         --B\r\ncontent-type: text/html; charset=utf-8\r\nhx-part-id: 6\r\ncontent-length: 15\r\n\r\n\
+         <li>item 6</li>\r\n\
+         --B--\r\n"
+    );
+
+    let stopped = served.stop();
+    assert_eq!(stopped.status, 0, "{}", stopped.stderr);
+    assert_eq!(stopped.stdout, "listening\nstopped\n");
+    assert!(!stopped.stderr.contains("leak"), "{}", stopped.stderr);
+    assert!(!stopped.stderr.contains("panic"), "{}", stopped.stderr);
+}
+
+/// The memory the process `pid` holds, in KB.
+fn resident(pid: u32) -> u64 {
+    let out = Command::new("ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+}
+
+#[test]
+fn a_thousand_event_streams() {
+    // T213 (D199): 1000 event streams at once, three times over, each
+    // getting the publisher's events; once they are gone the publisher has
+    // forgotten them, and the server holds no more memory after the third
+    // round than after the first.
+    const STREAMS: usize = 1000;
+    // Room for the streams on both ends: the server inherits the limit.
+    // SAFETY: plain calls with a struct they fill or read.
+    unsafe {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit);
+        let wanted = (4 * STREAMS) as libc::rlim_t;
+        if limit.rlim_cur < wanted {
+            limit.rlim_cur = wanted.min(limit.rlim_max);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+        }
+    }
+    let served = Served::start(
+        "ssethousand",
+        &EVENT_SERVER.replace("milliseconds(50)", "milliseconds(1000)"),
+    );
+    let port = served.port;
+    let pid = served.child.id();
+    let subscribers = || {
+        let answer = served.get("GET", "/subscribers");
+        answer.split_once("\n\n").map_or("", |(_, b)| b).to_string()
+    };
+    let mut after = Vec::new();
+    for _ in 0..3 {
+        let mut readers: Vec<Reading> = (0..STREAMS).map(|_| Reading::get(port, "/news")).collect();
+        for reader in &mut readers {
+            assert!(reader.until("data: news", 1), "{}", reader.text());
+        }
+        assert_eq!(subscribers(), STREAMS.to_string());
+        readers.clear();
+        assert!(eventually(|| subscribers() == "0"), "{}", subscribers());
+        // The connections' tasks end after their last write fails.
+        std::thread::sleep(Duration::from_millis(500));
+        after.push(resident(pid));
+    }
+    // A round leaves nothing behind: the third ends where the first did,
+    // give or take what the allocator keeps.
+    assert!(
+        after[2] <= after[0] + after[0] / 5 + 4096,
+        "resident KB after each round: {after:?}"
+    );
+    let stopped = served.stop();
+    assert_eq!(stopped.status, 0, "{}", stopped.stderr);
+    assert!(!stopped.stderr.contains("leak"), "{}", stopped.stderr);
+}
+
+#[test]
 fn htmx_css_selectors() {
     // T245 (stdlib §5, D194, D195): `Htmx` takes no CSS selector as a
     // string. `Htmx.Css` is the typed selector: elements as constructors,

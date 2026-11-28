@@ -49,11 +49,22 @@ pub opaque type headers = HeaderList(array<(string, string)>)
 /** The body of an answer: `Body.t`. */
 pub module Body = {
   /**
-  An answer's body: its bytes, or a page the server renders straight into the
-  connection as it sends it (`Http.html`). Read it with `Http.Response.bytes`,
-  `text` or `json`, which render a page.
+  A body sent as it is made (`Http.stream`, `Http.sse`, `Http.multipart`):
+  the parts a channel gives, and the function that feeds it, which runs on
+  a task of its own while the answer is written (D199).
   */
-  pub type t = Full(bytes) | Html(Html.t)
+  pub opaque type stream = {
+    parts: Channel.receiver<bytes>,
+    feeds: array<Shared.t<option<() => unit>>>,
+  }
+
+  /**
+  An answer's body: its bytes, a page the server renders straight into the
+  connection as it sends it (`Http.html`), or a stream. Read it with
+  `Http.Response.bytes`, `text` or `json`, which render a page and read a
+  stream to its end, or with `Http.Response.parts`.
+  */
+  pub type t = Full(bytes) | Html(Html.t) | Stream(stream)
 }
 
 /**
@@ -70,11 +81,93 @@ pub type response = {
   redirected: bool,
 }
 
-// The bytes of a body, a page rendered.
+// The message a stream's feeds are stopped with once its answer has ended:
+// no bug, so never shown.
+let feedStopped = "Http: the answer has ended"
+
+// Reads the parts of `s` as a client does (D199), while its feeds run on
+// tasks of their own: `step` gets what it made of the parts so far and the
+// next one, and says whether to read on. Once it says no, or the parts
+// end, the feeds are cancelled, at their next wait, and waited for; what
+// `step` made last is returned. A feed that panicked panics here too,
+// with its message, once the parts it sent are read.
+//
+// The reading runs on a task of its own, with no arena: a request's arena
+// lasts as long as the request, which for a stream may be hours. Each feed
+// is taken out of its cell by the task that runs it, so a feed that
+// returns lets go of its sender, and the parts end; so does every feed
+// once they have all stopped, including one that never started.
+let readStream = (s: Body.stream, start: 'a, step: ('a, bytes) => ('a, bool)): 'a => {
+  let read = (): 'a => {
+    let mut made = start
+    let mut more = true
+    while more {
+      switch Channel.receive(s.parts) {
+      | Some(part) => {
+        let (next, again) = step(made, part)
+        made = next
+        more = again
+      }
+      | None => more = false
+      }
+    }
+    made
+  }
+  let (stop, stopped) = Channel.bounded(1)
+  let (made, failure) = Task.both(
+    () => {
+      let made = read()
+      stop->Channel.send(())
+      made
+    },
+    () => {
+      let ended = Task.isolate(() => Task.scope(inner => {
+        for cell in s.feeds {
+          inner->Task.spawn(() => {
+            let feed = Shared.get(cell)
+            let _ = Shared.update(cell, _ => None)
+            switch feed {
+            | Some(f) => f()
+            | None => ()
+            }
+          })
+        }
+        // Panics once the answer has ended, which cancels the feeds.
+        inner->Task.spawn(() => {
+          let _ = Channel.receive(stopped)
+          panic(feedStopped)
+        })
+      }))
+      // A feed whose task was cancelled before it started is still in
+      // its cell, with its sender: let go of it, so the parts end.
+      for cell in s.feeds {
+        let _ = Shared.update(cell, _ => None)
+      }
+      switch ended {
+      | Error({message}) if message != feedStopped => Some(message)
+      | _ => None
+      }
+    },
+  )
+  switch failure {
+  | Some(message) => panic(message)
+  | None => made
+  }
+}
+
+// The bytes of a body, a page rendered and a stream read to its end.
 let bodyBytes = (body: Body.t): bytes =>
   switch body {
   | Body.Full(data) => data
   | Body.Html(page) => Bytes.fromString(Html.toString(page))
+  | Body.Stream(s) => {
+    let parts = readStream(s, [], (parts, part) => {
+      let mut all = parts
+      all->Array.push(part)
+      (all, true)
+    })
+    Bytes.concat(parts)
+  }
   }
 
 let lower = (name: string): string => name->String.toLowerCase
@@ -882,9 +975,12 @@ let compressible = (res: response): bool => {
   let noTransform = controls
   ->Array.some(v => lower(v)->String.includes("no-transform"))
   let types = valuesOf(res.headers, "content-type")
+  // A stream is sent as it comes, each part at once; compressing it would
+  // hold parts back.
   let large = switch res.body {
   | Body.Full(data) => Bytes.length(data) >= 1024
   | Body.Html(_) => true
+  | Body.Stream(_) => false
   }
   res.status >= 200
     && res.status != 204
@@ -961,7 +1057,9 @@ let devPage = (res: response): response =>
   | _ => res
   }
 
-let reply = (raw: raw, res: response, encoding: option<encoding>): unit => {
+// Sends `res` for `raw`, compressed with `encoding`; for a `HEAD`
+// request (`head`), a stream sends its head only, and its feeds never run.
+let reply = (raw: raw, res: response, encoding: option<encoding>, head: bool): unit => {
   let res = devPage(res)
   let res = switch encoding {
   | Some(e) => encoded(res, e)
@@ -969,6 +1067,17 @@ let reply = (raw: raw, res: response, encoding: option<encoding>): unit => {
   }
   let pairs = pairsOf(res.headers)
   switch res.body {
+  | Body.Stream(s) if streamable() => {
+    let names = pairs->Array.map(((n, _)) => n)
+    let values = pairs->Array.map(((_, v)) => v)
+    // The head goes out at once, before the first part: a browser's
+    // `EventSource` is open from then on.
+    if streamWrite(res.status, names, values, Bytes.alloc(0)) && !head {
+      // A part that does not go out is a client that went away.
+      readStream(s, (), ((), part) => ((), streamWrite(res.status, names, values, part)))
+    }
+    let _ = streamEnd()
+  }
   | Body.Html(page) if streamable() => {
     let names = pairs->Array.map(((n, _)) => n)
     let values = pairs->Array.map(((_, v)) => v)
@@ -992,7 +1101,12 @@ let reply = (raw: raw, res: response, encoding: option<encoding>): unit => {
   | body => {
     setStatus(raw, res.status)
     for (name, value) in pairs { addHeader(raw, name, value) }
-    let data = bodyBytes(body)
+    // To HTTP/1.0, which has no chunks, a stream is sent whole once it
+    // ends; to a `HEAD` request, not at all.
+    let data = switch body {
+    | Body.Stream(_) if head => Bytes.alloc(0)
+    | _ => bodyBytes(body)
+    }
     setBody(raw, switch encoding {
     | Some(Brotli) => Compress.brotliCompress(data, ~quality=4)
     | Some(Gzip) => Compress.gzip(data)
@@ -1051,10 +1165,11 @@ pub let serve = (
   let respond = (raw: raw): unit => {
     let req = {raw, method: rawMethod(raw), path: rawPath(raw), params: []}
     let res = handle(req)
+    let head = req.method == "HEAD"
     if compress && compressible(res) {
-      reply(raw, varied(res), wantedEncoding(req))
+      reply(raw, varied(res), wantedEncoding(req), head)
     } else {
-      reply(raw, res, None)
+      reply(raw, res, None, head)
     }
   }
   let status = switch tls {
@@ -1612,6 +1727,36 @@ pub module Response = {
   ```
   */
   pub let bytes = (res: response): bytes => bodyBytes(res.body)
+
+  /**
+  `parts(res, ~count)` reads a stream's body as a client would (`Http.stream`, `Http.sse`, `Http.multipart`): the first `count` parts, as they were sent, keepalive comments too, or fewer if the stream ends first. Then it goes away, as a client that closes the connection: the channel closes and the function that feeds it is cancelled. A body known in full is one part, a page too. Empty parts, which send nothing, are left out.
+
+  ## Examples
+
+  ```hex
+  let (tx, rx) = Channel.bounded(1)
+  let res = Http.stream(rx, ~feed=() => {
+    tx->Channel.send(Bytes.fromString("a"))
+    tx->Channel.send(Bytes.fromString("b"))
+    tx->Channel.send(Bytes.fromString("c"))
+  })
+  Http.Response.parts(res, ~count=2) == [Bytes.fromString("a"), Bytes.fromString("b")]
+  Http.Response.parts(Http.text("hi"), ~count=5) == [Bytes.fromString("hi")]
+  ```
+  */
+  pub let parts = (res: response, ~count: int): array<bytes> =>
+    if count < 1 {
+      []
+    } else {
+      switch res.body {
+      | Body.Stream(s) =>
+        readStream(s, [], (got, part) => {
+          let got = if Bytes.length(part) == 0 { got } else { Array.concat(got, [part]) }
+          (got, Array.length(got) < count)
+        })
+      | body => [bodyBytes(body)]
+      }
+    }
 }
 
 /** HTTP headers, as JS's `Headers`: `fromArray`, `get`, `has`, `entries`, `append`, `set` and `delete`. */
@@ -2333,6 +2478,551 @@ pub module Cookie = {
     )
 }
 
+
+// A stream of `parts`, with the feeds that run beside it (D199).
+let streamed = (
+  status: int,
+  headers: array<(string, string)>,
+  parts: Channel.receiver<bytes>,
+  feeds: array<() => unit>,
+): response => {
+  status,
+  statusText: "",
+  headers: headersOf(headers),
+  body: Body.Stream({parts, feeds: feeds->Array.map(f => Shared.make(Some(f)))}),
+  url: "",
+  redirected: false,
+}
+
+/**
+`stream(ch, ~status=?, ~headers=?, ~feed=?)` answers with the bytes the channel `ch` gives, each part sent as it comes, until the channel ends (D199). `~feed` runs on a task of its own while the answer is written, and usually sends to `ch`; once the answer has ended, because the channel ended or the client went away, it is cancelled at its next wait (`Channel.send`, `Channel.receive`, `Task.sleep`). Without `~feed`, what sends to `ch` runs elsewhere, as a publisher started around `Http.serve`; it learns that a client went away from `Channel.trySend`, which gives `Error(Closed)`. A client that goes away is noticed at the next part the server writes. The content type is `application/octet-stream` unless `~headers` gives one, and a stream is never compressed. To `HEAD`, only the head is sent, and `~feed` does not run.
+
+## Examples
+
+```hex
+let (tx, rx) = Channel.bounded(4)
+let res = Http.stream(rx, ~headers=[("content-type", "text/plain")], ~feed=() => {
+  tx->Channel.send(Bytes.fromString("one "))
+  tx->Channel.send(Bytes.fromString("two"))
+})
+Http.Response.text(res) == "one two"
+```
+*/
+@onTask(feed)
+pub let stream = (
+  ch: Channel.receiver<bytes>,
+  ~status: option<int>=?,
+  ~headers: option<array<(string, string)>>=?,
+  ~feed: option<() => unit>=?,
+): response => {
+  let given = headers->Option.getOr([])
+  let typed = given->Array.some(((name, _)) => lower(name) == "content-type")
+  let headers = if typed {
+    given
+  } else {
+    Array.concat(given, [("content-type", "application/octet-stream")])
+  }
+  let feeds = switch feed {
+  | Some(f) => [f]
+  | None => []
+  }
+  streamed(status->Option.getOr(200), headers, ch, feeds)
+}
+
+// The text of a request's header, the first of its name.
+let headerOf = (req: request, name: string): option<string> =>
+  Headers.get(Request.headers(req), name)
+
+// Whether `text` holds a line break, which would end a line of a stream's
+// framing early.
+let breaksLine = (text: string): bool =>
+  text->String.includes("\n") || text->String.includes("\u{d}")
+
+/** Server-sent events (D199): what `Http.sse` sends, and reading them back in a test. */
+pub module Sse = {
+  /**
+  One event: `data` is what htmx swaps in (several lines are sent as several `data:` lines), `event` its name (a named event becomes a DOM event instead), `id` what the client sends back as `Last-Event-ID` when it reconnects, and `retry` how long it waits before it does.
+  */
+  pub type event = {
+    event: option<string>,
+    data: string,
+    id: option<string>,
+    retry: option<Duration.t>,
+  }
+
+  // Panics for what cannot be sent: a name or an id that would end the
+  // event early, an id with NUL, which browsers ignore, and a negative
+  // retry.
+  let check = (e: event, caller: string): unit => {
+    switch e.event {
+    | Some(name) if breaksLine(name) =>
+      panic(
+        `${caller}: the event name ${Json.print(Json.string(name))} has a line break, which would end the event early; give a name on one line`,
+      )
+    | _ => ()
+    }
+    switch e.id {
+    | Some(id) if breaksLine(id) =>
+      panic(
+        `${caller}: the id ${Json.print(Json.string(id))} has a line break, which would end the event early; give an id on one line`,
+      )
+    | Some(id) if id->String.includes("\u{0}") =>
+      panic(
+        `${caller}: the id ${Json.print(Json.string(id))} has a NUL character, and a browser ignores such an id; leave it out`,
+      )
+    | _ => ()
+    }
+    switch e.retry {
+    | Some(d) if Duration.nanoseconds(d) < 0 =>
+      panic(`${caller}: retry is ${d}; it cannot be negative`)
+    | _ => ()
+    }
+  }
+
+  /**
+  `message(data, ~event=?, ~id=?, ~retry=?)` returns an event. A name or an id with a line break, an id with a NUL character, and a negative `retry` panic.
+
+  ## Examples
+
+  ```hex
+  let e = Http.Sse.message("hi", ~event="ping", ~id="7")
+  e.data == "hi"
+  e.event == Some("ping")
+  e.retry == None
+  ```
+  */
+  pub let message = (
+    data: string,
+    ~event: option<string>=?,
+    ~id: option<string>=?,
+    ~retry: option<Duration.t>=?,
+  ): event => {
+    let e = {event, data, id, retry}
+    check(e, "Http.Sse.message")
+    e
+  }
+
+  /**
+  `html(page, ~event=?, ~id=?)` returns an event whose data is the page rendered, for htmx to swap in.
+
+  ## Examples
+
+  ```hex
+  Http.Sse.html(Html.p([], [Html.text("new")])).data == "<p>new</p>"
+  ```
+  */
+  pub let html = (page: Html.t, ~event: option<string>=?, ~id: option<string>=?): event => {
+    let e = {event, data: Html.toString(page), id, retry: None}
+    check(e, "Http.Sse.html")
+    e
+  }
+
+  /**
+  `lastEventId(req)` returns the `Last-Event-ID` a client sends when it reconnects: the `id` of the last event it got, so the stream can go on from there.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/e", req => {
+    Ok(Http.text(Http.Sse.lastEventId(req)->Option.getOr("none")))
+  })
+  let again = Http.Request.get("/e", ~headers=[("Last-Event-ID", "41")])
+  Http.test(app, again)->Http.Response.text == "41"
+  Http.test(app, Http.Request.get("/e"))->Http.Response.text == "none"
+  ```
+  */
+  pub let lastEventId = (req: request): option<string> => headerOf(req, "last-event-id")
+
+  // The lines of `text`, at `\u{d}\n`, `\u{d}` or `\n`.
+  let lines = (text: string): array<string> =>
+    text->String.replaceAll("\u{d}\n", "\n")->String.replaceAll("\u{d}", "\n")->String.split("\n")
+
+  // An event on the wire.
+  let encode = (e: event): bytes => {
+    check(e, "Http.sse")
+    let mut out = ""
+    switch e.event {
+    | Some(name) => out = `${out}event: ${name}\n`
+    | None => ()
+    }
+    switch e.id {
+    | Some(id) => out = `${out}id: ${id}\n`
+    | None => ()
+    }
+    switch e.retry {
+    | Some(d) => out = `${out}retry: ${Duration.nanoseconds(d) / 1000000}\n`
+    | None => ()
+    }
+    for line in lines(e.data) {
+      out = `${out}data: ${line}\n`
+    }
+    Bytes.fromString(`${out}\n`)
+  }
+
+  // The comment sent when no event came for a while.
+  pub(package) let keepAlive = Bytes.fromString(": keepalive\n\n")
+
+  // The event of one block of lines, if it has a field; comments alone
+  // make none.
+  let parse = (block: string): option<event> => {
+    let mut e = {event: None, data: "", id: None, retry: None}
+    let mut data: array<string> = []
+    let mut any = false
+    for line in block->String.split("\n") {
+      if line != "" && !line->String.startsWith(":") {
+        let (field, value) = switch line->String.indexOf(":") {
+        | Some(at) => {
+          let value = line->String.slice(at + 1, String.length(line))
+          let value = if value->String.startsWith(" ") {
+            value->String.slice(1, String.length(value))
+          } else {
+            value
+          }
+          (line->String.slice(0, at), value)
+        }
+        | None => (line, "")
+        }
+        any = true
+        switch field {
+        | "data" => data = Array.concat(data, [value])
+        | "event" => e = {...e, event: Some(value)}
+        | "id" => e = {...e, id: Some(value)}
+        | "retry" =>
+          switch Int.parse(value) {
+          | Some(ms) => e = {...e, retry: Some(Duration.milliseconds(ms))}
+          | None => ()
+          }
+        | _ => ()
+        }
+      }
+    }
+    if any { Some({...e, data: data->Array.join("\n")}) } else { None }
+  }
+
+  /**
+  `events(res, ~count)` reads the events of an answer of `Http.sse` as a browser would: the first `count`, or fewer if the stream ends first, then it goes away, as `Http.Response.parts` does. Keepalive comments are skipped.
+
+  ## Examples
+
+  ```hex
+  let (tx, rx) = Channel.bounded(4)
+  let app = Http.router()->Http.get("/e", _ => Ok(Http.sse(rx, ~feed=() => {
+    tx->Channel.send(Http.Sse.message("one", ~id="1"))
+    tx->Channel.send(Http.Sse.message("two\nlines", ~event="note"))
+  })))
+  let got = Http.Sse.events(Http.test(app, Http.Request.get("/e")), ~count=2)
+  got->Array.map(e => e.data) == ["one", "two\nlines"]
+  got->Array.map(e => e.id) == [Some("1"), None]
+  ```
+  */
+  pub let events = (res: response, ~count: int): array<event> => {
+    let found = (text: string, events: array<event>): (string, array<event>) => {
+      let mut rest = text
+      let mut events = events
+      let mut more = true
+      while more && Array.length(events) < count {
+        switch rest->String.indexOf("\n\n") {
+        | Some(at) => {
+          switch parse(rest->String.slice(0, at)) {
+          | Some(e) => events = Array.concat(events, [e])
+          | None => ()
+          }
+          rest = rest->String.slice(at + 2, String.length(rest))
+        }
+        | None => more = false
+        }
+      }
+      (rest, events)
+    }
+    if count < 1 {
+      []
+    } else {
+      switch res.body {
+      | Body.Stream(s) => {
+        let (_, events) = readStream(s, ("", []), ((text, events), part) => {
+          let text = `${text}${lossy(part)}`->String.replaceAll("\u{d}\n", "\n")
+          let (rest, events) = found(text, events)
+          ((rest, events), Array.length(events) < count)
+        })
+        events
+      }
+      | body => {
+        let (_, events) = found(lossy(bodyBytes(body))->String.replaceAll("\u{d}\n", "\n"), [])
+        events
+      }
+      }
+    }
+  }
+}
+
+/**
+`sse(ch, ~feed=?, ~keepAlive=?)` answers with the server-sent events the channel `ch` gives (`text/event-stream`, D199), each sent as it comes, as `Http.stream` sends bytes; `~feed` runs and is cancelled as there. When no event came for `~keepAlive` (15 seconds unless given), a comment is sent, which keeps proxies from closing the connection and finds a client that went away. The answer has `cache-control: no-cache` and `x-accel-buffering: no`, so no proxy holds events back. htmx 4 swaps in each event without a name (`Htmx.Sse.connect` on the page) and reconnects with `Last-Event-ID` (`Http.Sse.lastEventId`).
+
+## Examples
+
+```hex
+let (tx, rx) = Channel.bounded(1)
+let res = Http.sse(rx, ~keepAlive=Duration.milliseconds(10), ~feed=() => {
+  Task.sleep(~ms=200)
+  tx->Channel.send(Http.Sse.message("late"))
+})
+Http.Response.parts(res, ~count=1) == [Bytes.fromString(": keepalive\n\n")]
+Http.Sse.events(Http.sse(rx), ~count=1) == []
+```
+*/
+@onTask(feed)
+pub let sse = (
+  ch: Channel.receiver<Sse.event>,
+  ~feed: option<() => unit>=?,
+  ~keepAlive: Duration.t=Duration.seconds(15),
+): response => {
+  let (tx, parts) = Channel.bounded(1)
+  let ms = Math.max(1, Duration.nanoseconds(keepAlive) / 1000000)
+  // From events to their bytes, with a comment where none came in time.
+  let pipe = () => {
+    let mut going = true
+    while going {
+      switch Task.timeout(~ms, () => Channel.receive(ch)) {
+      | Ok(Some(e)) => tx->Channel.send(Sse.encode(e))
+      | Ok(None) => going = false
+      | Error(_) => tx->Channel.send(Sse.keepAlive)
+      }
+    }
+  }
+  let feeds = switch feed {
+  | Some(f) => [f, pipe]
+  | None => [pipe]
+  }
+  let headers = [
+    ("content-type", "text/event-stream"),
+    ("cache-control", "no-cache"),
+    ("x-accel-buffering", "no"),
+  ]
+  streamed(200, headers, parts, feeds)
+}
+
+/** Parts of a `multipart/mixed` answer, for htmx 4's `hx-multipart` (D199). */
+pub module Multipart = {
+  /**
+  `part(res, ~id)` returns the part with the id htmx sends back as `HX-Last-Part-ID` when it reconnects (`HX-Part-ID`), once the part is swapped in. An id with a line break panics.
+
+  ## Examples
+
+  ```hex
+  let p = Http.Multipart.part(Http.html(Html.text("hi")), ~id="3")
+  Http.Headers.get(p.headers, "hx-part-id") == Some("3")
+  ```
+  */
+  pub let part = (res: response, ~id: string): response => {
+    if breaksLine(id) {
+      panic(
+        `Http.Multipart.part: the id ${Json.print(Json.string(id))} has a line break, which would end the part's header early; give an id on one line`,
+      )
+    }
+    {...res, headers: headersSet(res.headers, "hx-part-id", id)}
+  }
+
+  /**
+  `lastPartId(req)` returns the `HX-Last-Part-ID` htmx sends when it reconnects: the id of the last part it swapped in.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/m", req => {
+    Ok(Http.text(Http.Multipart.lastPartId(req)->Option.getOr("none")))
+  })
+  let again = Http.Request.get("/m", ~headers=[("HX-Last-Part-ID", "9")])
+  Http.test(app, again)->Http.Response.text == "9"
+  ```
+  */
+  pub let lastPartId = (req: request): option<string> => headerOf(req, "hx-last-part-id")
+
+  // A part on the wire: its delimiter, its headers with its length, and
+  // its body.
+  pub(package) let encode = (boundary: string, res: response): bytes => {
+    let body = bodyBytes(res.body)
+    let mut head = `--${boundary}\u{d}\n`
+    for (name, value) in pairsOf(res.headers) {
+      if breaksLine(name) || breaksLine(value) {
+        panic(
+          `Http.multipart: the header ${Json.print(Json.string(name))} of a part has a line break, which would end its headers early`,
+        )
+      }
+      if name != "content-length" {
+        head = `${head}${name}: ${value}\u{d}\n`
+      }
+    }
+    head = `${head}content-length: ${Bytes.length(body)}\u{d}\n\u{d}\n`
+    Bytes.concat([Bytes.fromString(head), body, Bytes.fromString("\u{d}\n")])
+  }
+
+  // The boundary of a `multipart/*` content type, if it has one.
+  let boundaryOf = (contentType: string): option<string> => {
+    let mut found = None
+    for piece in contentType->String.split(";") {
+      let piece = String.trim(piece)
+      if lower(piece)->String.startsWith("boundary=") {
+        let value = piece->String.slice(9, String.length(piece))
+        let n = String.length(value)
+        found = if n >= 2 && value->String.startsWith("\"") && value->String.endsWith("\"") {
+          Some(value->String.slice(1, n - 1))
+        } else {
+          Some(value)
+        }
+      }
+    }
+    found
+  }
+
+  // The parts at the start of `buffer`, added to `got` up to `count`, and
+  // what is left; `ended` once the closing delimiter is read.
+  let split = (
+    buffer: bytes,
+    boundary: string,
+    got: array<response>,
+    count: int,
+  ): (bytes, array<response>, bool) => {
+    let delimiter = Bytes.fromString(`--${boundary}`)
+    let after = Bytes.length(delimiter)
+    let mut rest = buffer
+    let mut got = got
+    let mut ended = false
+    let mut more = true
+    while more && !ended && Array.length(got) < count {
+      if Bytes.length(rest) < after + 2 {
+        more = false
+      } else if Bytes.slice(rest, after, after + 2) == Bytes.fromString("--") {
+        ended = true
+      } else {
+        switch Bytes.indexOf(rest, Bytes.fromString("\u{d}\n\u{d}\n")) {
+        | None => more = false
+        | Some(at) => {
+          let pairs = lossy(Bytes.slice(rest, after + 2, at))
+          ->String.split("\u{d}\n")
+          ->Array.filterMap(line =>
+            switch line->String.indexOf(":") {
+            | Some(i) => {
+              let name = lower(String.trim(line->String.slice(0, i)))
+              Some((name, String.trim(line->String.slice(i + 1, String.length(line)))))
+            }
+            | None => None
+            }
+          )
+          let start = at + 4
+          let length = pairs
+          ->Array.find(((name, _)) => name == "content-length")
+          ->Option.flatMap(((_, value)) => Int.parse(value))
+          let bodyEnd = switch length {
+          | Some(n) => start + n
+          | None =>
+            switch Bytes.indexOf(
+              Bytes.slice(rest, start, Bytes.length(rest)),
+              Bytes.fromString(`\u{d}\n--${boundary}`),
+            ) {
+            | Some(i) => start + i
+            | None => -1
+            }
+          }
+          if bodyEnd < 0 || Bytes.length(rest) < bodyEnd + 2 {
+            more = false
+          } else {
+            let headers = pairs->Array.filter(((name, _)) => name != "content-length")
+            let part = {
+              status: 200,
+              statusText: "",
+              headers: HeaderList(headers),
+              body: Body.Full(Bytes.slice(rest, start, bodyEnd)),
+              url: "",
+              redirected: false,
+            }
+            got = Array.concat(got, [part])
+            rest = Bytes.slice(rest, bodyEnd + 2, Bytes.length(rest))
+          }
+        }
+        }
+      }
+    }
+    (rest, got, ended)
+  }
+
+  /**
+  `parts(res, ~count)` reads the parts of an answer of `Http.multipart` as htmx would: the first `count`, or fewer if the stream ends first, each as an answer with its headers and body, then it goes away, as `Http.Response.parts` does.
+
+  ## Examples
+
+  ```hex
+  let (tx, rx) = Channel.bounded(2)
+  let res = Http.multipart(rx, ~feed=() => {
+    tx->Channel.send(Http.Multipart.part(Http.html(Html.text("a")), ~id="1"))
+    tx->Channel.send(Http.html(Html.text("b")))
+  })
+  let got = Http.Multipart.parts(res, ~count=5)
+  got->Array.map(Http.Response.text) == ["a", "b"]
+  Http.Headers.get(got[0].headers, "hx-part-id") == Some("1")
+  ```
+  */
+  pub let parts = (res: response, ~count: int): array<response> => {
+    let contentType = Headers.get(res.headers, "content-type")->Option.getOr("")
+    let boundary = switch boundaryOf(contentType) {
+    | Some(b) if lower(contentType)->String.startsWith("multipart/") => b
+    | _ =>
+      panic(
+        `Http.Multipart.parts: the answer is not multipart/mixed with a boundary; its content type is ${Json.print(Json.string(contentType))}`,
+      )
+    }
+    if count < 1 {
+      []
+    } else {
+      switch res.body {
+      | Body.Stream(s) => {
+        let (_, got, _) = readStream(s, (Bytes.alloc(0), [], false), ((buffer, got, _), part) => {
+          let (rest, got, ended) = split(Bytes.concat([buffer, part]), boundary, got, count)
+          ((rest, got, ended), !ended && Array.length(got) < count)
+        })
+        got
+      }
+      | body => {
+        let (_, got, _) = split(bodyBytes(body), boundary, [], count)
+        got
+      }
+      }
+    }
+  }
+}
+
+/**
+`multipart(ch, ~feed=?)` answers with the parts the channel `ch` gives, as `multipart/mixed` (D199), each sent as it comes, as `Http.stream` sends bytes; `~feed` runs and is cancelled as there. Each part is an answer whose status is not sent: its headers and body, so `Htmx.Response.retarget`, `reswap` and `trigger` work on a part as on an answer, and `Http.Multipart.part(res, ~id)` gives it the id htmx sends back when it reconnects (`Http.Multipart.lastPartId`). htmx 4 swaps in each part as it comes (`Htmx.Multipart.connect` on the page). A header of a part with a line break panics.
+
+## Examples
+
+```hex
+let (tx, rx) = Channel.bounded(1)
+let res = Http.multipart(rx, ~feed=() => tx->Channel.send(Http.html(Html.text("hi"))))
+Http.Headers.get(res.headers, "content-type")->Option.getOr("")->String.startsWith("multipart/mixed; boundary=")
+Http.Multipart.parts(res, ~count=1)->Array.map(Http.Response.text) == ["hi"]
+```
+*/
+@onTask(feed)
+pub let multipart = (ch: Channel.receiver<response>, ~feed: option<() => unit>=?): response => {
+  let boundary = `hex-${Bytes.toHex(Crypto.randomBytes(12))}`
+  let (tx, parts) = Channel.bounded(1)
+  let pipe = () => {
+    for res in ch {
+      tx->Channel.send(Multipart.encode(boundary, res))
+    }
+    tx->Channel.send(Bytes.fromString(`--${boundary}--\u{d}\n`))
+  }
+  let feeds = switch feed {
+  | Some(f) => [f, pipe]
+  | None => [pipe]
+  }
+  let headers = [
+    ("content-type", `multipart/mixed; boundary=${boundary}`),
+    ("cache-control", "no-cache"),
+    ("x-accel-buffering", "no"),
+  ]
+  streamed(200, headers, parts, feeds)
+}
 
 /** Middleware that comes with `Http`: `logger`. */
 pub module Middleware = {

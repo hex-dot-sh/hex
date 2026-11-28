@@ -301,6 +301,10 @@ pub(crate) fn listen_any(port: u16) -> io::Result<TcpListener> {
 
 /// Listens on `port` on every address (D59.3); 0 picks a free port.
 pub fn bind(port: u16) -> io::Result<Server> {
+    // A client that goes away while its answer is written, as one reading
+    // an event stream does, gives `EPIPE`; it must not end the server
+    // (T213).
+    crate::net::ignore_sigpipe();
     let listener = match listen_v6(port) {
         Ok(listener) => listener,
         Err(_) => TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))?,

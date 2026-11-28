@@ -1,0 +1,19 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "keeps(\"let counted = (_req: Http.request): Http.response => {\\n  let mut sent = 0\\n  \\\n         let (tx, rx) = Channel.bounded(1)\\n  \\\n         let res = Http.sse(rx, ~feed=() => {\\n    sent = sent + 1\\n    \\\n         tx->Channel.send(Http.Sse.message(`${sent}`))\\n  })\\n  res\\n}\\n\\\n         let sends = (_req: Http.request): Http.response => {\\n  \\\n         let (tx, rx) = Channel.bounded(1)\\n  \\\n         Http.multipart(rx, ~feed=() => tx->Channel.send(Http.text(\\\"hi\\\")))\\n}\\n\")"
+---
+counted(_req: here)
+sends(_req: here)
+
+error: `Http.sse` runs this closure on another task
+ --> test.hex:5:5
+  |
+2 |   let mut sent = 0
+  |           ---- declared outside the closure
+...
+4 |   let res = Http.sse(rx, ~feed=() => {
+  |             -------- the closure is passed here
+5 |     sent = sent + 1
+  |     ^^^^ so it cannot change `sent` here
+  |
+  = help: a `let mut` variable cannot cross tasks; return the result instead of changing `sent`, or keep data that many tasks change in `Shared`

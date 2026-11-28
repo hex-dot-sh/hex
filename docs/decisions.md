@@ -107,6 +107,7 @@ Masih di sini (2026-11-14):
 | D195 | diputuskan | bentuk selector CSS bertipe di `Htmx` (T245 selesai): `Htmx.Css.t` (tag HTML sebagai variant datar seperti `Css.Form`, `Custom`, `Class`, `Id`, `Attribute`, `AttributeIs`, `And`, `Descendant`, `Child`, `Any`), pseudo-class nanti, `Matches` menggantikan `Selector`, escape heksadesimal |
 | D196 | diputuskan | rincian `hex dev` me-reload browser (T178 selesai): `hex dev` melayani SSE di port acak 127.0.0.1 dan memberi alamatnya lewat `HEX_DEV_RELOAD`; skrip disuntikkan di pohon `Html.t` sebagai anak terakhir `body` oleh `Http.reply`; runtime Rust tidak disentuh |
 | D197 | diputuskan | bentuk `Http.Cookie` (T212 selesai): `Http.Cookie.key` dan `keyFromEnv` (`HEX_COOKIE_KEY`, koma = rotasi), nilai bertanda tangan `exp.nilai.tanda` dengan konteks, `sign` dan `unsign` publik, `getSigned` memberi `option`, `sameSite = Lax | Strict | CrossSite`, panic untuk kesalahan pemrogram |
+| D199 | diputuskan | bentuk body streaming, `Http.sse` dan multipart (T213 selesai): `~feed` opsional yang dijalankan dan dibatalkan server, `Body.Stream(Http.Body.stream)`, event SSE sebagai record, part multipart sebagai `response`, pembaca `~count` di `Http.test`; semua sesuai usulan |
 
 ---
 
@@ -7371,3 +7372,91 @@ Masih di sini (2026-11-14):
     `turso::sync` bisa dipakai tanpa Turso Cloud.
 - **Status:** diputuskan (Damaera, 2026-11-28): modul `hex/turso`;
   rinciannya menunggu T246
+
+## [2026-11-28] D199. Body streaming, `Http.sse` dan multipart (T213)
+- **Konteks:** stdlib §5 menulis `Http.stream(~status, ~headers, ch)` yang
+  menjawab dengan isi `Channel<bytes>`, `Http.sse(ch)` dengan event
+  (`event`, `data`, `id`, `retry`) dan komentar sebagai keepalive,
+  `Last-Event-ID` dari request, dan "when the client goes away the channel
+  closes, and the task that feeds it stops"; body adalah `Full(bytes)`,
+  `Html(Html.t)` atau `Stream(channel)`. Plan T213 menambah `HX-Part-ID`
+  per part dan `HX-Last-Part-ID` untuk `hx-multipart` (D193 (a)), dan
+  `Http.test` yang membaca potongan SSE dan part multipart. Yang tidak
+  dijawab spec dan plan:
+  - **Task pengisi.** Concurrency Hex terstruktur: task dari
+    `Task.scope` selesai sebelum scope-nya kembali, dan tidak ada task
+    lepas. Handler mengembalikan `response`, lalu server menulisnya; jadi
+    handler tidak bisa memulai task yang mengisi channel selama jawaban
+    ditulis. Yang sudah bisa hanya pubsub: task penerbit dimulai di
+    `main` di sekitar `Http.serve`, handler mendaftarkan `sender` baru ke
+    penerbit (`Shared`), dan penerbit melupakannya saat `trySend` memberi
+    `Closed`. Stream per request (progres satu pekerjaan, hasil query
+    yang dikirim sedikit-sedikit) tidak bisa ditulis.
+  - **Bentuk event SSE dan part multipart**, dan nama pembaca
+    `Last-Event-ID`/`HX-Last-Part-ID`.
+  - **`Http.test`:** jawaban stream baru jalan kalau ada yang membaca, dan
+    stream SSE biasanya tidak pernah selesai, jadi `Http.Response.text`
+    saja tidak cukup untuk test.
+- **Yang dibaca:** `hx-sse.js` dan `hx-multipart.js` htmx 4.0.2 (npm,
+  `dist/ext`). `hx-sse` mengirim `Last-Event-ID` saat menyambung lagi,
+  menerima `retry` (ms) sebagai jeda sambung, men-swap event tanpa nama
+  dan menjadikan event bernama event DOM (`hx:release` dan
+  `hx-sse:close`). `hx-multipart` membaca `multipart/mixed` (berurutan)
+  dan `multipart/parallel`; tiap part punya header sendiri: `HX-Part-ID`
+  (dicatat sebagai `lastPartId` sesudah part itu di-swap, dikirim lagi
+  sebagai `HX-Last-Part-ID`), `HX-Target`, `HX-Swap`, `HX-Select`,
+  `HX-Retarget`, `HX-Reswap`, `HX-Reselect`, dan header `HX-*` lain
+  sebagai aksi (`HX-Trigger`, `HX-Refresh`, ...). Parser-nya menerima part
+  dengan atau tanpa `Content-Length`.
+- **Pertanyaan dan opsi:**
+  - **(a) Task pengisi per request.**
+    - (A) `Http.stream(rx, ~status, ~headers, ~feed=?)` dan
+      `Http.sse(rx, ~feed=?, ~keepAlive=?)`: `rx` adalah
+      `Channel.receiver` seperti spec; `~feed: () => unit` (opsional)
+      dijalankan server di task sendiri, di samping penulisan jawaban,
+      dan dibatalkan saat jawaban selesai (klien putus, channel habis,
+      shutdown), jadi berhenti di titik tunggu berikutnya (`send`,
+      `receive`, `sleep`). Tanpa `~feed`, pengirimnya ada di tempat lain
+      (pubsub), yang berhenti mengirim saat `trySend` memberi `Closed`;
+    - (B) bentuk callback, seperti `streamSSE` Hono: `Http.sse(tx => ...)`,
+      server membuat channel dan menjalankan fungsinya; pubsub
+      mendaftarkan `tx` dari dalam fungsi itu. Spec diubah;
+    - (C) hanya `receiver` seperti spec sekarang; stream per request
+      menunggu task lepas atau `Http.Request.spawn` di tugas lain.
+    Usulan: (A). Bentuk spec tetap, pubsub dan stream per request
+    sama-sama bisa, dan pembatalan task pengisi diurus server.
+    Akibatnya `Body.Stream` membawa receiver dan `~feed`-nya:
+    `Body.Stream(Http.Body.stream)`, tipe opaque, bukan `Channel` telanjang.
+  - **(b) Event SSE.** Usulan: `Http.Sse.event` adalah record `{event:
+    option<string>, data: string, id: option<string>, retry:
+    option<Duration.t>}`, dibuat dengan `Http.Sse.message(data, ~event=?,
+    ~id=?, ~retry=?)` atau `Http.Sse.html(page, ~event=?, ~id=?)` (yang
+    di-swap htmx). `data` dengan beberapa baris (`\n`, `\r\n`, `\r`)
+    ditulis sebagai beberapa baris `data:`. Nama event atau id dengan
+    baris baru, dan id dengan NUL, panic (akan memotong event, atau
+    diabaikan browser). Keepalive: komentar `:` tiap `~keepAlive`
+    (default 15 detik) saat tidak ada event; klien yang putus ketahuan
+    pada tulisan berikutnya, event atau keepalive. Header `content-type:
+    text/event-stream`, `cache-control: no-cache` dan
+    `x-accel-buffering: no`; stream tidak dikompresi.
+    `Http.Sse.lastEventId(req): option<string>`.
+  - **(c) Multipart.** Usulan: `Http.multipart(rx, ~feed=?)` dengan
+    `rx: Channel.receiver<response>`: tiap part adalah `Http.response`
+    (status diabaikan; header dan body-nya, `Http.html` untuk HTML),
+    jadi `Htmx.Response.retarget`, `reswap`, `trigger` dan seterusnya
+    berlaku juga per part. `Http.Multipart.part(res, ~id)` menulis
+    `HX-Part-ID`; `Http.Multipart.lastPartId(req)` membaca
+    `HX-Last-Part-ID`. `multipart/mixed` dengan boundary acak, tiap part
+    dengan `Content-Length`. `multipart/parallel` tidak sekarang.
+  - **(d) Membaca di `Http.test`.** Usulan:
+    `Http.Response.parts(res, ~count)` memberi potongan byte apa adanya
+    (termasuk komentar keepalive), `Http.Sse.events(res, ~count)` event
+    yang sudah diurai, dan `Http.Multipart.parts(res, ~count)` part
+    sebagai `response`. Ketiganya menjalankan `~feed`, membaca sampai
+    `count` atau sampai stream habis, lalu memutus seperti klien yang
+    pergi (channel ditutup, `~feed` dibatalkan). `Http.Response.bytes`
+    dan `text` membaca sampai habis, jadi tidak selesai untuk stream yang
+    tidak berakhir. Jawaban untuk `HEAD` hanya kepala, tanpa menjalankan
+    `~feed`.
+- **Keputusan (Damaera, 2026-11-28):** (a)–(d) sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-11-28)

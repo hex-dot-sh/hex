@@ -1,0 +1,62 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+the page:
+<body><div hx-sse:connect="/clock" hx-sse:close="done"></div><div hx-multipart:connect="/feed"></div></body>
+events:
+  cache-control: no-cache
+  content-type: text/event-stream
+  x-accel-buffering: no
+  id=Some("1") event=None retry=None data="<p>tick 1</p>"
+  id=Some("2") event=None retry=None data="<p>tick 2</p>"
+  id=Some("3") event=None retry=None data="<p>tick 3</p>"
+  id=None event=Some("note") retry=Some(3s) data="two\nlines\nthree"
+  id=None event=Some("done") retry=None data=""
+after Last-Event-ID: 41, two of them:
+  id=Some("42") event=None retry=None data="<p>tick 42</p>"
+  id=Some("43") event=None retry=None data="<p>tick 43</p>"
+on the wire:
+  "id: 1\ndata: <p>tick 1</p>\n\n"
+  "id: 2\ndata: <p>tick 2</p>\n\n"
+  "id: 3\ndata: <p>tick 3</p>\n\n"
+  "event: note\nretry: 3000\ndata: two\ndata: lines\ndata: three\n\n"
+  "event: done\ndata: \n\n"
+parts:
+  multipart/mixed: true
+  content-type: text/html; charset=utf-8 | hx-part-id: 1 | hx-retarget: #list || <li>item 1</li>
+  content-type: text/html; charset=utf-8 | hx-part-id: 2 | hx-retarget: #list || <li>item 2</li>
+  content-type: text/html; charset=utf-8 | hx-trigger: loaded || café
+after HX-Last-Part-ID: 7, one of them:
+  content-type: text/html; charset=utf-8 | hx-part-id: 8 | hx-retarget: #list || <li>item 8</li>
+on the wire:
+  "--BOUNDARY\r\ncontent-type: text/html; charset=utf-8\r\nhx-retarget: #list\r\nhx-part-id: 1\r\ncontent-length: 15\r\n\r\n<li>item 1</li>\r\n"
+  "--BOUNDARY\r\ncontent-type: text/html; charset=utf-8\r\nhx-retarget: #list\r\nhx-part-id: 2\r\ncontent-length: 15\r\n\r\n<li>item 2</li>\r\n"
+  "--BOUNDARY\r\ncontent-type: text/html; charset=utf-8\r\nhx-trigger: loaded\r\ncontent-length: 5\r\n\r\ncafé\r\n"
+  "--BOUNDARY--\r\n"
+bytes:
+  201 Some("text/plain")
+  ["\"one\"", "\"two\""]
+  onetwo
+  Some("application/octet-stream")
+keepalive:
+  ["\": keepalive\\n\\n\"", "\": keepalive\\n\\n\""]
+  events: ["late"]
+a client that goes away:
+  got ["1", "2", "3"]
+  the feed stopped: true
+a publisher learns the client went away:
+  got ["news", "news"]
+  trySend gave Closed: true, subscribers left: 0
+a feed that panics:
+the feed broke
+Http.sse: the event name "a\nb" has a line break, which would end the event early; give a name on one line
+panics:
+Http.Sse.message: the event name "a\nb" has a line break, which would end the event early; give a name on one line
+Http.Sse.message: the id "1\r" has a line break, which would end the event early; give an id on one line
+Http.Sse.message: the id "a\u0000b" has a NUL character, and a browser ignores such an id; leave it out
+Http.Sse.message: retry is -5ms; it cannot be negative
+Http.Sse.html: the event name "x\ny" has a line break, which would end the event early; give a name on one line
+Http.Multipart.part: the id "1\n2" has a line break, which would end the part's header early; give an id on one line
+Http.Multipart.parts: the answer is not multipart/mixed with a boundary; its content type is "text/plain; charset=utf-8"
+Http.multipart: the header "x-a" of a part has a line break, which would end its headers early
