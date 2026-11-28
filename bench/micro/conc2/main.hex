@@ -1,0 +1,72 @@
+// Task.both in a loop: what a handler that asks two things at once pays.
+// And Shared.modify of a map of a given size, one task (no contention).
+let both = (n: int): int => {
+  let mut total = 0
+  for i in 0 to n - 1 {
+    let (a, b) = Task.both(() => i % 3, () => i % 5)
+    total = total + a + b
+  }
+  total
+}
+
+let one = (n: int): int => {
+  let mut total = 0
+  for i in 0 to n - 1 {
+    Task.scope(s => s->Task.spawn(() => ()))
+    total = total + i % 3
+  }
+  total
+}
+
+let timeoutOk = (n: int): int => {
+  let mut total = 0
+  for i in 0 to n - 1 {
+    switch Task.timeout(~ms=1000, () => i % 3) {
+    | Ok(v) => total = total + v
+    | Error(_) => ()
+    }
+  }
+  total
+}
+
+let sharedMap = (n: int, size: int): int => {
+  let mut m = Map.make()
+  for i in 0 to size - 1 { m->Map.set(i, i) }
+  let state = Shared.make(m)
+  for i in 0 to n - 1 {
+    let _ = state->Shared.modify((mut m) => m->Map.set(i % size, i))
+  }
+  Map.size(state->Shared.get)
+}
+
+let sharedArr = (n: int, size: int): int => {
+  let state = Shared.make(Array.make(size, 0))
+  for i in 0 to n - 1 {
+    let _ = state->Shared.modify((mut xs) => xs[i % size] = i)
+  }
+  Array.length(state->Shared.get)
+}
+
+let localMap = (n: int, size: int): int => {
+  let mut m = Map.make()
+  for i in 0 to size - 1 { m->Map.set(i, i) }
+  for i in 0 to n - 1 { m->Map.set(i % size, i) }
+  Map.size(m)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mode = args->Array.get(0)->Option.getOr("both")
+  let n = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1000)
+  let size = args->Array.get(2)->Option.flatMap(t => Int.parse(t))->Option.getOr(1000)
+  let r = switch mode {
+  | "both" => both(n)
+  | "one" => one(n)
+  | "timeoutOk" => timeoutOk(n)
+  | "sharedMap" => sharedMap(n, size)
+  | "sharedArr" => sharedArr(n, size)
+  | "localMap" => localMap(n, size)
+  | _ => -1
+  }
+  Console.log(r)
+  Ok()
+}

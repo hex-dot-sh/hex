@@ -1,0 +1,15 @@
+hex decode 50                instr=  5459.9M  peak=   11.1MB  wall=0.32s  allocated=9887647 bytes=477782036 inc=5978850 dec=15866498 
+go  decode 50                instr=  5453.2M  peak=   11.6MB  wall=0.30s
+node decode 50               instr=  1865.7M  peak=   37.7MB  wall=0.10s
+hex encode 50                instr=  2582.1M  peak=   10.0MB  wall=0.14s  allocated=3959548 bytes=214009876 inc=306000 dec=4265549 
+go  encode 50                instr=  1198.0M  peak=   12.4MB  wall=0.05s
+node encode 50               instr=  1315.0M  peak=   21.9MB  wall=0.08s
+hex both 50                  instr=  7954.4M  peak=   14.2MB  wall=0.53s  allocated=13754848 bytes=686595476 inc=6644100 dec=20398949 
+go  both 50                  instr=  6580.8M  peak=   15.2MB  wall=0.48s
+node both 50                 instr=  2825.6M  peak=   41.3MB  wall=0.49s
+hex parse 50                 instr=  3198.3M  peak=   10.2MB  wall=0.59s  allocated=4987297 bytes=229813236 inc=6050 dec=4993348 
+go  parse 50                 instr=  6608.6M  peak=   16.6MB  wall=0.54s
+node parse 50                instr=  1876.6M  peak=   37.9MB  wall=0.35s
+hex print 50                 instr=  1420.9M  peak=   10.8MB  wall=0.14s  allocated=3959497 bytes=181886036 inc=306000 dec=4265498 
+go  print 50                 instr=  6515.0M  peak=   15.9MB  wall=0.50s
+node print 50                instr=  1314.7M  peak=   21.8MB  wall=0.08s

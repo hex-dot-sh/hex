@@ -1,0 +1,45 @@
+hex push 1000000             instr=   861.3M  peak=   20.2MB  wall=0.05s  allocated=13 bytes=784 inc=0 dec=13 
+go  push 1000000             instr=   405.2M  peak=   34.6MB  wall=0.08s
+node push 1000000            instr=  1221.7M  peak=  124.0MB  wall=0.13s
+hex chain 1000000            instr=  3388.8M  peak=  115.2MB  wall=0.32s  allocated=44 bytes=2770 inc=20 dec=64 
+go  chain 1000000            instr=  1150.9M  peak=   66.0MB  wall=0.20s
+node chain 1000000           instr=  9571.6M  peak=  204.0MB  wall=0.74s
+hex forEach 1000000          instr=   708.4M  peak=   18.1MB  wall=0.07s  allocated=4 bytes=209 inc=50 dec=54 
+go  forEach 1000000          instr=   821.6M  peak=   23.5MB  wall=0.06s
+node forEach 1000000         instr=  7437.7M  peak=   48.7MB  wall=0.43s
+hex forIn 1000000            instr=   709.7M  peak=   18.1MB  wall=0.04s  allocated=4 bytes=209 inc=50 dec=54 
+go  forIn 1000000            instr=   830.2M  peak=   27.3MB  wall=0.04s
+node forIn 1000000           instr=  2221.1M  peak=   78.6MB  wall=0.10s
+hex index 1000000            instr=  4699.2M  peak=    9.9MB  wall=0.30s  allocated=4 bytes=208 inc=0 dec=4 
+go  index 1000000            instr=  1676.3M  peak=   10.8MB  wall=0.08s
+node index 1000000           instr=  4098.3M  peak=   20.4MB  wall=0.19s
+hex sortInt 1000000          instr=  3019.6M  peak=   19.0MB  wall=0.21s  allocated=24 bytes=1488 inc=18716120 dec=18716144 
+go  sortInt 1000000          instr=  2868.4M  peak=   22.0MB  wall=0.24s
+node sortInt 1000000         instr=  3558.8M  peak=   65.0MB  wall=0.24s
+hex sortInPlace 1000000      instr=  3013.3M  peak=   18.9MB  wall=0.19s  allocated=25 bytes=1531 inc=18716121 dec=18716146 
+go  sortInPlace 1000000      instr=  2860.3M  peak=   21.4MB  wall=0.22s
+node sortInPlace 1000000     instr=  3548.8M  peak=   64.8MB  wall=0.22s
+hex sortStr 300000           instr=  1841.9M  peak=   30.1MB  wall=0.14s  allocated=300024 bytes=18001488 inc=21399400 dec=21699424 
+go  sortStr 300000           instr=  1308.3M  peak=   15.5MB  wall=0.10s
+node sortStr 300000          instr=  2008.3M  peak=   54.4MB  wall=0.15s
+hex sortRec 500000           instr=  2965.6M  peak=   85.3MB  wall=0.30s  allocated=1000024 bytes=58001488 inc=36076065 dec=37076089 
+go  sortRec 500000           instr=  2121.4M  peak=   27.9MB  wall=0.14s
+node sortRec 500000          instr=  2490.4M  peak=  107.4MB  wall=0.15s
+hex concat 1000000           instr=  3389.0M  peak=   42.5MB  wall=0.18s  allocated=25 bytes=1552 inc=0 dec=25 
+go  concat 1000000           instr=   277.7M  peak=   62.3MB  wall=0.02s
+node concat 1000000          instr=   964.9M  peak=  195.0MB  wall=0.10s
+hex includes 300000          instr=  5026.3M  peak=    2.5MB  wall=0.27s  allocated=200085 bytes=8003448 inc=1 dec=200086 
+go  includes 300000          instr=  3230.7M  peak=    2.5MB  wall=0.14s
+node includes 300000         instr=  2537.6M  peak=   12.3MB  wall=0.11s
+hex includesStr 300000       instr=  1932.2M  peak=    2.3MB  wall=0.13s  allocated=300104 bytes=12006311 inc=1 dec=300105 
+go  includesStr 300000       instr=   593.8M  peak=    2.5MB  wall=0.03s
+node includesStr 300000      instr=  1332.1M  peak=   12.3MB  wall=0.07s
+hex grid 1000                instr=  3168.6M  peak=   10.1MB  wall=0.17s  allocated=1004 bytes=64208 inc=20000000 dec=20001004 
+go  grid 1000                instr=   371.5M  peak=   11.3MB  wall=0.01s
+node grid 1000               instr=  1134.5M  peak=   30.5MB  wall=0.06s
+hex slice 2000000            instr= 17603.2M  peak=    2.3MB  wall=0.89s  allocated=2000003 bytes=128000168 inc=0 dec=2000003 
+go  slice 2000000            instr=  2343.3M  peak=   10.8MB  wall=0.15s
+node slice 2000000           instr=  1838.0M  peak=   14.4MB  wall=0.11s
+hex find 200000              instr=  5008.8M  peak=    2.3MB  wall=0.24s  allocated=1004 bytes=56209 inc=200400000 dec=200401004 
+go  find 200000              instr=   932.7M  peak=    2.6MB  wall=0.07s
+node find 200000             instr=  2566.0M  peak=   13.3MB  wall=0.10s

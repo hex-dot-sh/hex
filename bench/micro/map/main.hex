@@ -1,0 +1,144 @@
+// Map and Set microbenchmarks. main <mode> <n>
+let intInsert = (n: int): int => {
+  let mut m = Map.make()
+  for i in 0 to n - 1 { m->Map.set(i * 7, i) }
+  Map.size(m)
+}
+
+let intLookup = (n: int): int => {
+  let mut m = Map.make()
+  for i in 0 to n - 1 { m->Map.set(i * 7, i) }
+  let mut total = 0
+  for round in 0 to 4 {
+    for i in 0 to n - 1 {
+      switch m->Map.get(i * 7 + round % 2) {
+      | Some(v) => total = total + v % 3
+      | None => total = total + 1
+      }
+    }
+  }
+  total
+}
+
+let intHas = (n: int): int => {
+  let mut m = Map.make()
+  for i in 0 to n - 1 { m->Map.set(i * 7, i) }
+  let mut total = 0
+  for round in 0 to 4 {
+    for i in 0 to n - 1 {
+      if m->Map.has(i * 7 + round % 2) { total = total + 1 }
+    }
+  }
+  total
+}
+
+let intDelete = (n: int): int => {
+  let mut m = Map.make()
+  for i in 0 to n - 1 { m->Map.set(i, i) }
+  let mut removed = 0
+  for i in 0 to n - 1 {
+    if i % 2 == 0 && m->Map.delete(i) { removed = removed + 1 }
+  }
+  removed + Map.size(m)
+}
+
+let counter = (n: int): int => {
+  let mut m = Map.make()
+  for i in 0 to n - 1 {
+    let k = (i * 7919) % 1000
+    m->Map.set(k, m->Map.get(k)->Option.getOr(0) + 1)
+  }
+  m->Map.get(7)->Option.getOr(0) + Map.size(m)
+}
+
+let keysOf = (n: int): array<string> => Array.fromInitializer(n, i => `key-${i * 31}`)
+
+let strInsert = (n: int): int => {
+  let keys = keysOf(n)
+  let mut m = Map.make()
+  for i in 0 to n - 1 { m->Map.set(keys[i], i) }
+  Map.size(m)
+}
+
+let strLookup = (n: int): int => {
+  let keys = keysOf(n)
+  let mut m = Map.make()
+  for i in 0 to n - 1 { m->Map.set(keys[i], i) }
+  let mut total = 0
+  for _ in 0 to 4 {
+    for i in 0 to n - 1 {
+      switch m->Map.get(keys[i]) {
+      | Some(v) => total = total + v % 3
+      | None => total = total + 1
+      }
+    }
+  }
+  total
+}
+
+let strCounter = (n: int): int => {
+  let keys = keysOf(1000)
+  let mut m = Map.make()
+  for i in 0 to n - 1 {
+    let k = keys[(i * 7919) % 1000]
+    m->Map.set(k, m->Map.get(k)->Option.getOr(0) + 1)
+  }
+  m->Map.get("key-217")->Option.getOr(0) + Map.size(m)
+}
+
+let iterate = (n: int): int => {
+  let mut m = Map.make()
+  for i in 0 to n - 1 { m->Map.set(i, i * 2) }
+  let mut total = 0
+  for _ in 0 to 9 {
+    for (k, v) in m->Map.entries { total = total + (k + v) % 5 }
+  }
+  total
+}
+
+let forEach = (n: int): int => {
+  let mut m = Map.make()
+  for i in 0 to n - 1 { m->Map.set(i, i * 2) }
+  let mut total = 0
+  for _ in 0 to 9 { m->Map.forEach((v, k) => total = total + (k + v) % 5) }
+  total
+}
+
+let setAdd = (n: int): int => {
+  let mut s = Set.make()
+  for i in 0 to n - 1 { s->Set.add(i * 3) }
+  let mut total = 0
+  for i in 0 to n - 1 { if s->Set.has(i) { total = total + 1 } }
+  total + Set.size(s)
+}
+
+let setStr = (n: int): int => {
+  let keys = keysOf(n)
+  let mut s = Set.make()
+  for i in 0 to n - 1 { s->Set.add(keys[i]) }
+  let mut total = 0
+  for i in 0 to n - 1 { if s->Set.has(keys[(i * 3) % n]) { total = total + 1 } }
+  total + Set.size(s)
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mode = args->Array.get(0)->Option.getOr("intInsert")
+  let n = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1000)
+  let r = switch mode {
+  | "intInsert" => intInsert(n)
+  | "intLookup" => intLookup(n)
+  | "intHas" => intHas(n)
+  | "intDelete" => intDelete(n)
+  | "counter" => counter(n)
+  | "strInsert" => strInsert(n)
+  | "strLookup" => strLookup(n)
+  | "strCounter" => strCounter(n)
+  | "iterate" => iterate(n)
+  | "forEach" => forEach(n)
+  | "setAdd" => setAdd(n)
+  | "setStr" => setStr(n)
+  | _ => -1
+  }
+  Console.log(r)
+  Ok()
+}

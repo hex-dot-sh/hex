@@ -1,0 +1,129 @@
+// Diagnostics 3: arrays of records through the stdlib's higher-order
+// functions. n = number of passes over 1000 records; reported per element.
+type user = {id: int, name: string, score: int}
+
+let users = (): array<user> => Array.fromInitializer(1000, i => {id: i, name: "user name here", score: i * 2})
+
+let find = (n: int): int => {
+  let xs = users()
+  let mut total = 0
+  for _ in 0 to n - 1 {
+    switch xs->Array.find(u => u.id == 999) {
+    | Some(u) => total = total + u.score
+    | None => ()
+    }
+  }
+  total
+}
+
+let findLoop = (n: int): int => {
+  let xs = users()
+  let mut total = 0
+  for _ in 0 to n - 1 {
+    for u in xs {
+      if u.id == 999 {
+        total = total + u.score
+        break
+      }
+    }
+  }
+  total
+}
+
+let some = (n: int): int => {
+  let xs = users()
+  let mut total = 0
+  for _ in 0 to n - 1 {
+    if xs->Array.some(u => u.id == 999) { total = total + 1 }
+  }
+  total
+}
+
+let findIndex = (n: int): int => {
+  let xs = users()
+  let mut total = 0
+  for _ in 0 to n - 1 {
+    total = total + xs->Array.findIndex(u => u.id == 999)->Option.getOr(0)
+  }
+  total
+}
+
+let reduce = (n: int): int => {
+  let xs = users()
+  let mut total = 0
+  for _ in 0 to n - 1 { total = total + xs->Array.reduce(0, (acc, u) => acc + u.score) }
+  total
+}
+
+let forEach = (n: int): int => {
+  let xs = users()
+  let mut total = 0
+  for _ in 0 to n - 1 { xs->Array.forEach(u => total = total + u.score) }
+  total
+}
+
+let mapField = (n: int): int => {
+  let xs = users()
+  let mut total = 0
+  for _ in 0 to n - 1 { total = total + Array.length(xs->Array.map(u => u.score)) }
+  total
+}
+
+let filter = (n: int): int => {
+  let xs = users()
+  let mut total = 0
+  for _ in 0 to n - 1 { total = total + Array.length(xs->Array.filter(u => u.score % 4 == 0)) }
+  total
+}
+
+let mapRecord = (n: int): int => {
+  let xs = users()
+  let mut total = 0
+  for _ in 0 to n - 1 { total = total + Array.length(xs->Array.map(u => {...u, score: u.score + 1})) }
+  total
+}
+
+let names = (n: int): int => {
+  let xs = users()
+  let mut total = 0
+  for _ in 0 to n - 1 { total = total + String.length(xs->Array.map(u => u.name)->Array.join(",")) }
+  total
+}
+
+let counts = (n: int): int => {
+  let mut counts = Array.make(16, 0)
+  let idx = Array.fromInitializer(1000, i => i % 16)
+  for _ in 0 to n - 1 { idx->Array.forEach(k => counts[k] = counts[k] + 1) }
+  counts[3]
+}
+
+let countsLoop = (n: int): int => {
+  let mut counts = Array.make(16, 0)
+  let idx = Array.fromInitializer(1000, i => i % 16)
+  for _ in 0 to n - 1 {
+    for k in idx { counts[k] = counts[k] + 1 }
+  }
+  counts[3]
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mode = args->Array.get(0)->Option.getOr("find")
+  let n = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1000)
+  let r = switch mode {
+  | "find" => find(n)
+  | "findLoop" => findLoop(n)
+  | "some" => some(n)
+  | "findIndex" => findIndex(n)
+  | "reduce" => reduce(n)
+  | "forEach" => forEach(n)
+  | "mapField" => mapField(n)
+  | "filter" => filter(n)
+  | "mapRecord" => mapRecord(n)
+  | "names" => names(n)
+  | "counts" => counts(n)
+  | "countsLoop" => countsLoop(n)
+  | _ => -1
+  }
+  Console.log(r)
+  Ok()
+}

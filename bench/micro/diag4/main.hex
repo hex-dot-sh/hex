@@ -1,0 +1,22 @@
+// Which closures does Shared.update turn into one atomic addition?
+let work = (i: int): int => (i * 31 + 7) % 1000
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mode = args->Array.get(0)->Option.getOr("one")
+  let n = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1000)
+  let total = Shared.make(0)
+  for i in 0 to n - 1 {
+    switch mode {
+    | "one" => { let _ = total->Shared.update(t => t + 1) }
+    | "var" => { let _ = total->Shared.update(t => t + i) }
+    | "call" => { let _ = total->Shared.update(t => t + work(i)) }
+    | "let" => {
+        let w = work(i)
+        let _ = total->Shared.update(t => t + w)
+      }
+    | _ => { let _ = total->Shared.update(t => t * 1 + 1) }
+    }
+  }
+  Console.log(total->Shared.get)
+  Ok()
+}

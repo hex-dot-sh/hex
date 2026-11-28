@@ -1,0 +1,68 @@
+hex interp 100000            instr= 12032.6M  peak=    2.7MB  wall=0.97s  allocated=108636 bytes=6769240 inc=0 dec=108636 
+go  interp 100000            instr=  9008.1M  peak=    2.9MB  wall=0.67s
+node interp 100000           instr= 35953.2M  peak=   15.9MB  wall=3.32s
+hex rewrite 5000             instr= 12551.6M  peak=    3.1MB  wall=0.81s  allocated=28308636 bytes=1251249240 inc=72565000 dec=100873636 
+go  rewrite 5000             instr= 12831.0M  peak=   10.1MB  wall=0.69s
+node rewrite 5000            instr=  8825.7M  peak=   49.3MB  wall=0.45s
+hex results 20000000         instr= 11716.0M  peak=    2.3MB  wall=0.78s  allocated=60000004 bytes=2400000186 inc=1 dec=60000005 
+go  results 20000000         instr=  1907.1M  peak=    2.7MB  wall=0.09s
+node results 20000000        instr=  1657.4M  peak=   14.8MB  wall=0.09s
+hex options 20000000         instr=  1588.3M  peak=    2.2MB  wall=0.10s  allocated=4 bytes=184 inc=1 dec=25000005 
+go  options 20000000         instr=   420.1M  peak=    2.5MB  wall=0.02s
+node options 20000000        instr=  1042.0M  peak=   12.5MB  wall=0.07s
+hex closureCall 50000000     instr=  3567.6M  peak=    2.2MB  wall=0.20s  allocated=9 bytes=435 inc=50000002 dec=50000011 
+go  closureCall 50000000     instr=  1528.9M  peak=    2.6MB  wall=0.25s
+node closureCall 50000000    instr=  6051.4M  peak=   12.8MB  wall=0.42s
+hex partial 20000000         instr=   469.8M  peak=    2.2MB  wall=0.11s  allocated=3 bytes=144 inc=1 dec=4 
+go  partial 20000000         instr=   703.4M  peak=    2.7MB  wall=0.10s
+node partial 20000000        instr=  3041.9M  peak=   14.2MB  wall=0.16s
+hex composed 50000000        instr=  7452.8M  peak=    2.3MB  wall=0.31s  allocated=8 bytes=363 inc=150000002 dec=150000010 
+go  composed 50000000        instr=  1470.3M  peak=    2.5MB  wall=0.06s
+node composed 50000000       instr= 10378.3M  peak=   14.0MB  wall=0.46s
+hex generic 20000            instr=  1698.9M  peak=    2.4MB  wall=0.14s  allocated=22007 bytes=1065400 inc=320000 dec=342007 
+go  generic 20000            instr=  1649.6M  peak=    2.5MB  wall=0.11s
+node generic 20000           instr=   250.3M  peak=   12.2MB  wall=0.02s
+hex interp 100000            instr= 11994.6M  peak=    2.8MB  wall=0.95s  allocated=108636 bytes=6769240 inc=0 dec=108636 
+go  interp 100000            instr=  9003.1M  peak=    3.2MB  wall=0.67s
+node interp 100000           instr= 35861.1M  peak=   15.8MB  wall=2.70s
+rust+chk interp 100000       instr=  9398.8M  peak=    1.3MB  wall=0.66s
+rust interp 100000           instr=  9246.5M  peak=    1.3MB  wall=0.68s
+hex intLoop 100000000        instr=  2614.4M  peak=    2.3MB  wall=0.40s  allocated=4 bytes=191 inc=1 dec=5 
+go  intLoop 100000000        instr=  3137.1M  peak=    2.8MB  wall=0.40s
+node intLoop 100000000       instr=  4080.3M  peak=   13.5MB  wall=0.45s
+rust+chk intLoop 100000000   instr=  2318.3M  peak=    1.0MB  wall=0.37s
+rust intLoop 100000000       instr=  2317.1M  peak=    1.0MB  wall=0.36s
+hex intWrap 100000000        instr=  2213.6M  peak=    2.3MB  wall=0.38s  allocated=4 bytes=191 inc=1 dec=5 
+go  intWrap 100000000        instr=  3121.0M  peak=    2.5MB  wall=0.36s
+node intWrap 100000000       instr=  4082.6M  peak=   14.2MB  wall=0.44s
+rust+chk intWrap 100000000   instr=  2315.9M  peak=    1.0MB  wall=0.37s
+rust intWrap 100000000       instr=  2316.3M  peak=    1.0MB  wall=0.37s
+hex sumArr 5000000           instr=  4845.4M  peak=   40.4MB  wall=0.30s  allocated=4 bytes=212 inc=0 dec=4 
+go  sumArr 5000000           instr=  3098.7M  peak=   41.3MB  wall=0.15s
+node sumArr 5000000          instr=  9819.4M  peak=   54.8MB  wall=0.53s
+rust+chk sumArr 5000000      instr=  4567.7M  peak=   39.2MB  wall=0.27s
+rust sumArr 5000000          instr=   556.8M  peak=   39.2MB  wall=0.10s
+hex floatLoop 200000000      instr=  4419.2M  peak=    2.3MB  wall=1.59s  allocated=5 bytes=226 inc=2 dec=7 
+go  floatLoop 200000000      instr=  4633.6M  peak=    2.6MB  wall=1.13s
+node floatLoop 200000000     instr=  5945.3M  peak=   14.0MB  wall=1.68s
+rust+chk floatLoop 200000000 instr=  3673.7M  peak=    1.0MB  wall=1.58s
+rust floatLoop 200000000     instr=  3623.5M  peak=    1.0MB  wall=1.50s
+hex mathLoop 20000000        instr=  2587.6M  peak=    2.3MB  wall=0.13s  allocated=6 bytes=266 inc=2 dec=8 
+go  mathLoop 20000000        instr=  3350.2M  peak=    2.5MB  wall=0.12s
+node mathLoop 20000000       instr=  8033.1M  peak=   14.1MB  wall=0.34s
+rust+chk mathLoop 20000000   instr=  1834.9M  peak=    1.0MB  wall=0.08s
+rust mathLoop 20000000       instr=  1834.9M  peak=    1.0MB  wall=0.09s
+hex fib 38                   instr=  2599.0M  peak=    2.2MB  wall=0.20s  allocated=3 bytes=144 inc=0 dec=3 
+go  fib 38                   instr=  1980.6M  peak=    2.5MB  wall=0.11s
+node fib 38                  instr=  6834.0M  peak=   12.4MB  wall=0.28s
+rust+chk fib 38              instr=  1469.8M  peak=    1.0MB  wall=0.13s
+rust fib 38                  instr=  1177.3M  peak=    1.0MB  wall=0.11s
+hex collatz 1000000          instr=  1860.8M  peak=    2.2MB  wall=0.21s  allocated=2 bytes=104 inc=0 dec=2 
+go  collatz 1000000          instr=   949.9M  peak=    2.5MB  wall=0.17s
+node collatz 1000000         instr= 18182.0M  peak=   12.2MB  wall=1.48s
+rust+chk collatz 1000000     instr=  1209.5M  peak=    1.0MB  wall=0.18s
+rust collatz 1000000         instr=   946.7M  peak=    1.0MB  wall=0.11s
+hex wide 20000000            instr=  4546.7M  peak=    2.2MB  wall=0.30s  allocated=4 bytes=185 inc=1 dec=6 
+go  wide 20000000            instr= 48198.9M  peak=    9.4MB  wall=2.50s
+rust+chk wide 20000000       instr=   907.6M  peak=    1.0MB  wall=0.15s
+rust wide 20000000           instr=  3148.0M  peak=    1.0MB  wall=0.31s

@@ -1,0 +1,36 @@
+hex intInsert 1000000        instr=  1543.3M  peak=  108.9MB  wall=0.28s  allocated=1000044 bytes=48002769 inc=5936021 dec=6936065 
+go  intInsert 1000000        instr=   635.2M  peak=   46.8MB  wall=0.06s
+node intInsert 1000000       instr=   569.1M  peak=   74.8MB  wall=0.11s
+hex intLookup 1000000        instr=  3706.3M  peak=   99.0MB  wall=1.34s  allocated=9000044 bytes=408002769 inc=5936021 dec=14936065 
+go  intLookup 1000000        instr=  1240.7M  peak=   51.5MB  wall=0.49s
+node intLookup 1000000       instr=  1128.8M  peak=   75.2MB  wall=1.06s
+hex intHas 1000000           instr=  3198.9M  peak=   91.2MB  wall=1.45s  allocated=6000043 bytes=288002728 inc=5936020 dec=11936063 
+go  intHas 1000000           instr=  1213.6M  peak=   51.0MB  wall=0.40s
+node intHas 1000000          instr=  1002.1M  peak=   75.1MB  wall=0.69s
+hex intDelete 1000000        instr=  1948.2M  peak=  105.2MB  wall=0.52s  allocated=2000044 bytes=96002769 inc=7436021 dec=9436065 
+go  intDelete 1000000        instr=   809.6M  peak=   49.0MB  wall=0.17s
+node intDelete 1000000       instr=   681.7M  peak=   74.7MB  wall=0.23s
+hex counter 5000000          instr=  6153.9M  peak=    2.4MB  wall=0.35s  allocated=19998025 bytes=919913536 inc=10003864 dec=30001889 
+go  counter 5000000          instr=   662.6M  peak=    2.6MB  wall=0.04s
+node counter 5000000         instr=  2253.3M  peak=   13.4MB  wall=0.29s
+hex strInsert 500000         instr=  1439.9M  peak=   87.3MB  wall=0.48s  allocated=1500043 bytes=78002705 inc=3702019 dec=5202062 
+go  strInsert 500000         instr=  1172.8M  peak=   59.4MB  wall=0.11s
+node strInsert 500000        instr=  1368.9M  peak=   73.7MB  wall=0.61s
+hex strLookup 500000         instr=  2899.9M  peak=   83.2MB  wall=1.67s  allocated=6500043 bytes=298002705 inc=3702019 dec=10202062 
+go  strLookup 500000         instr=  1501.1M  peak=   58.4MB  wall=0.62s
+node strLookup 500000        instr=  1814.2M  peak=   73.6MB  wall=0.26s
+hex strCounter 5000000       instr=  6585.4M  peak=    2.6MB  wall=0.50s  allocated=20000027 bytes=920021642 inc=10005297 dec=30005324 
+go  strCounter 5000000       instr=   987.0M  peak=    2.6MB  wall=0.08s
+node strCounter 5000000      instr=  2917.1M  peak=   13.6MB  wall=0.39s
+hex iterate 1000000          instr=  6520.7M  peak=  144.5MB  wall=0.56s  allocated=11000064 bytes=528004048 inc=25936020 dec=36936084 
+go  iterate 1000000          instr=  1858.4M  peak=   46.3MB  wall=0.15s
+node iterate 1000000         instr=  1984.5M  peak=  141.8MB  wall=0.23s
+hex forEach 1000000          instr=  2988.5M  peak=  110.1MB  wall=0.33s  allocated=1000054 bytes=48003408 inc=15936020 dec=16936074 
+go  forEach 1000000          instr=  1865.3M  peak=   48.0MB  wall=0.14s
+node forEach 1000000         instr=  1899.7M  peak=   74.9MB  wall=0.13s
+hex setAdd 1000000           instr=  1912.4M  peak=  109.0MB  wall=0.31s  allocated=3000043 bytes=136002728 inc=4936020 dec=7936063 
+go  setAdd 1000000           instr=   719.5M  peak=   46.0MB  wall=0.10s
+node setAdd 1000000          instr=   646.6M  peak=   59.1MB  wall=0.19s
+hex setStr 500000            instr=  1490.8M  peak=   87.1MB  wall=0.26s  allocated=2000042 bytes=98002664 inc=3702018 dec=5702060 
+go  setStr 500000            instr=  1112.3M  peak=   59.9MB  wall=0.13s
+node setStr 500000           instr=  1420.1M  peak=   67.5MB  wall=0.17s

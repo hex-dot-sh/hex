@@ -2614,6 +2614,142 @@ di mesin yang tenang, Linux penuh di arm64 dan x86-64).
   `Shared` dan arena, dan `hex-ffi`. `bench/check.sh --stats-only`, A/B
   pada benchmark T229 dan binary trees, dan Linux arm64 `--quick`.
 
+### F5b. Performa, dari pengukuran mikro (2026-11-28)
+
+Ditambahkan 2026-11-28 atas permintaan Damaera, dari survei sekitar 95
+program ukur kecil terhadap Go dan Node (sebagian Rust). Sumber dan
+hasil mentahnya ada di `bench/micro/` (lihat README di sana).
+
+- **Cara ukur:** instruksi (`/usr/bin/time -l`, terkecil dari dua run)
+  dan hitungan `HEX_STATS`, compiler 5cb4cd9, `--release`, macOS arm64,
+  di mesin yang sibuk; rasio sudah dikurangi biaya hello world tiap
+  bahasa. Linux, HTTP ujung ke ujung dan database tidak diukur.
+- **Kepastian:** biaya per operasi terukur. Sebabnya dibaca dari kode
+  dan disassembly, belum diuji A/B. Setiap "perkiraan" di bawah adalah
+  taksiran; tugasnya dimulai dengan A/B kecil yang membuktikannya.
+- **Yang sudah baik (0,7–1,5x Go), jadi tidak dikejar:** loop integer
+  dan float (cek overflow 18%), variant dan pattern matching, generik,
+  `sort`, membaca array, interpolasi dan `join`, `Map` berkunci string.
+- **Urutan usulan:** T248 sebelum T230, karena menyentuh kode array yang
+  sama dan lebih murah; T249 sebelum T253, karena `Map` paling banyak
+  mendapat untung darinya; T250 sebelum T251.
+- Setiap tugas: A/B instruksi pada program `bench/micro` yang disebut,
+  `bench/check.sh --stats-only`, dan Linux arm64 `--quick`; suite
+  benchmark penuh di akhir fase.
+
+- [ ] **T248: Tulis ke array dan `push` tanpa panggilan runtime.**
+  - **Terukur:** `xs[i] = v` 55 instruksi (baca 3,5), `push` 85,
+    `ps[i].y = v` 106, `g[y][x] = v` 159. `arr/index` 2,8x Go,
+    `arr/grid` 8,9x, `cow/arrRec` 8,8x, `cow/closure` 13x, `arr/concat`
+    13x, `arr/slice` 7,6x, `arr/chain` 3,0x.
+  - **Sebab:** `make_array_unique` (`lower/arrays.rs`) mengeluarkan
+    `hex_array_is_unique` sebagai panggilan runtime; backend LLVM hanya
+    meng-inline `hex_is_unique`. Panggilan itu lalu mencari task yang
+    berjalan untuk tanda arena. `push` menambah `hex_array_push_slot`.
+    `Array.slice`, `concat`, `map` dan `filter` di `lib/core/Array.hex`
+    adalah loop `push`.
+  - **Usulan:** cek unik array di-inline seperti `is_unique`; jalur
+    cepat `push` (`len < cap`) di-inline; cek diangkat keluar dari loop
+    yang hanya menulis variabel yang sama; `slice` dan `concat` menjadi
+    `memcpy` di runtime.
+  - **Perkiraan:** tulis 55 → sekitar 8, `push` 85 → sekitar 12.
+- [ ] **T249: Nilai kecil yang dikembalikan fungsi tanpa alokasi**
+  (lanjutan D132).
+  - **Terukur:** fungsi yang tidak di-inline dan mengembalikan `(int,
+    int)`, record dua field, `Some(int)` atau `Ok(int)` mengalokasi
+    sekali per panggilan. `lang/results` (tiga `?` berturut) 6,2x Go
+    dengan 3 alokasi per iterasi; `map/counter` 9,5x dengan 4 alokasi;
+    `Int.parse`, `Map.get`, `Array.indexOf` dan `Channel.receive` satu
+    alokasi per panggilan.
+  - **Sebab:** `Some` dari angka, `Ok(x)` dan tuple adalah objek saat
+    melewati `return`; analisis yang menaruhnya di stack hanya berlaku
+    di dalam satu fungsi.
+  - **Usulan:** agregat kecil dikembalikan lewat register atau slot
+    stack pemanggil; `option<skalar>` dan `result` sebagai tag dan isi.
+    **Keputusan dulu,** seperti T201 dan T202: tata letaknya ditulis
+    dan ditanyakan sebelum kode.
+- [ ] **T250: Stack task didaur ulang.**
+  - **Terukur:** satu spawn dan join 102 ribu instruksi dan 5 syscall,
+    25x Go; `Task.both` 195 ribu, 27x; `Task.map` atas sejuta item 31x.
+    78% sampel ada di pemetaan stack (`munmap`, page fault pertama,
+    `mprotect`, `mmap`).
+  - **Sebab:** `Stack::new` (`task.rs`) memetakan 4 MB, membuang dua
+    potongan dan memasang halaman penjaga untuk setiap task; tidak ada
+    yang dipakai ulang. HTTP/2 membuat satu task per request, HTTP/1
+    per koneksi.
+  - **Usulan:** daftar stack bebas per worker.
+- [ ] **T251: Membangunkan task tanpa antrian global, dan kunci
+  `Shared` yang tidak selalu serah-terima.**
+  - **Terukur:** `conc/pingPong` 9,4x Go (14x waktu), `conc/sharedRec`
+    42x; 66% sampel di `__psynch_mutexwait`.
+  - **Sebab:** `Waker::wake` selalu lewat `sched::requeue` ke antrian
+    global, dan `queued_one` mengambil mutex `sleep` global lalu
+    memberi sinyal. Kunci `Shared` adalah serah-terima FIFO murni:
+    setiap update yang berebut parkir dan mengalokasi guard serta
+    `Arc<Waiter>`.
+  - **Usulan:** task yang dibangunkan oleh worker masuk deque lokal
+    worker itu (satu slot LIFO, seperti `runnext` di Go); `Shared.update`
+    mencoba sebentar sebelum mengantre. D130 (worker tidak berputar saat
+    menganggur) tetap.
+  - **Ikut di sini:** `Shared.update(t => t + f(i))` pada `int` memakai
+    jalur kunci (634 instruksi), sedangkan `t => t + w` atomik (125).
+- [ ] **T252: `Map.update`, dan tulis ke map di dalam `Shared` tanpa
+  menyalin seluruhnya.**
+  - **Terukur:** group-by (`get`, `push`, `set`) kuadratik: 200 ribu
+    item ke 100 kunci 43x Go, 199.900 salinan array (`cow/mapOfArrays`).
+    `Shared.modify(Map.set)` 4,2 ribu instruksi pada 10 entri, 142 ribu
+    pada 1.000, 1,4 juta pada 10.000; delapan task pada map 1.000 entri
+    210x Go.
+  - **Sebab:** map masih memegang array saat `push`, jadi tiap `push`
+    menyalin; salinan map di `Shared` adalah seluruh `slots` dan
+    `entries`.
+  - **Usulan:** `Map.update(m, key, f)` yang mengubah nilainya di
+    tempat (nama dan bentuknya mengikuti D92; **ditanyakan dulu,**
+    karena JS tidak punya padanannya). Untuk `Shared`: entri
+    dipotong-potong supaya satu tulis menyalin satu potong, atau tipe
+    map bersama; ini juga keputusan.
+- [ ] **T253: Faktor tetap `Map` dan `Set` berkunci angka,** sesudah
+  T249.
+  - **Terukur:** sisip 2,5x Go, cari 3,0x, hapus 2,4x, iterasi
+    `Map.entries` 3,5x; memori 109 MB terhadap 47 MB untuk sejuta entri.
+  - **Sebab** (`lib/core/Map.hex`): tiap entri objek sendiri di balik
+    `array<option<entry>>`; `locate` mengembalikan tuple; `hash % n`
+    adalah pembagian; `Map.entries` membuat tuple per entri.
+  - **Usulan:** masker pangkat dua; iterasi tanpa membangun `entries`;
+    entri datar (bersama T230).
+- [ ] **T254: Empat fungsi runtime.**
+  - `Int.toString`: 1.866 instruksi, 4,4x Go. `hex_int_format`
+    (`num.rs`) membagi `u128` per digit. Usulan: jalur 64-bit dengan
+    buffer di stack.
+  - `Int.parse`: 652 instruksi dan 1 alokasi, 4,4x Go. Teksnya dibaca
+    dua kali (`parsesAs`, lalu `parsedAs`). Usulan: satu panggilan
+    runtime.
+  - `String.indexOf` dalam 1 KB: 4,5x Go. `str::find` tanpa SIMD.
+    Usulan: `memchr::memmem` (`memchr` sudah ada di `Cargo.lock`).
+  - `String.slice`: 3,2x Node. Dua panggilan runtime dan satu alokasi.
+- [ ] **T255: `@deriving(Json)` tanpa kerja per field yang sia-sia.**
+  - **Terukur** (dokumen 642 KB): decode 109 juta instruksi dan 198
+    ribu alokasi, setara `encoding/json` Go dan 3,4x Node; encode 2,2x
+    Go. Pembacaan bertipe mengalokasi sekitar 98 ribu objek untuk hasil
+    yang sekitar 10 ribu.
+  - **Sebab** (`lib/core/Json.hex`): `fieldAt` membangun path error
+    untuk tiap field walaupun sukses; `lookup` mencari tiap kunci secara
+    linear; tiap `Ok` adalah objek (T249).
+  - **Usulan:** path dibangun hanya saat error; satu lintasan atas
+    field objek. Membaca dan menulis tanpa pohon `Json.t` adalah langkah
+    sesudahnya, dengan keputusan sendiri.
+- **Di bawah garis, tanpa tugas:** panggilan closure (1 inc/dec per
+  panggilan; tiga closure bersarang 5,1x Go), `Array.find` pada record
+  (2 inc/dec per elemen), `Html.toString` (2,8x Go), `while` (4,6
+  instruksi lebih per iterasi daripada `for`), dan start program (29
+  juta instruksi; Go 18 juta).
+- **Dari survei yang sama, bukan performa:**
+  - `docs/spec/overview.md` ("Data layout") menulis `Map` dan `Set`
+    sebagai B-tree; reference §7 dan kodenya tabel hash berurutan
+    sisip. Belum dibetulkan; perlu dipastikan mana yang dimaksud.
+  - Baris yang diawali `-` menyambung baris sebelumnya (`while ... { }`
+    lalu `-1`); reference §3 hanya menjanjikan sebaliknya untuk `|`.
+
 ### F6. SQL bertipe (D102)
 
 **Selesai; cek penuh akhir fase lolos (2026-11-26):** Linux penuh di

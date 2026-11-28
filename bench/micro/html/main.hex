@@ -1,0 +1,37 @@
+// Html: build and render a page with a table of `rows` rows. main <rounds> <rows>
+type product = {id: int, name: string, price: float, stock: int}
+
+let products = (n: int): array<product> =>
+  Array.fromInitializer(n, i => {
+    id: i,
+    name: if i % 10 == 0 { `Widget <${i}> & co` } else { `Widget number ${i}` },
+    price: 9.99 + Int.toFloat(i),
+    stock: i % 17,
+  })
+
+let page = (items: array<product>): Html.t =>
+  Html.html([], [
+    Html.head([], [Html.title([], [Html.text("Products")])]),
+    Html.body([Attr.class("page")], [
+      Html.h1([], [Html.text("Products")]),
+      Html.table([Attr.class("table striped")], [
+        Html.tbody([], items->Array.map(p =>
+          Html.tr([Attr.id(`row-${p.id}`), Attr.class(if p.stock == 0 { "out" } else { "in" })], [
+            Html.td([], [Html.a([Attr.href(`/products/${p.id}`)], [Html.text(p.name)])]),
+            Html.td([Attr.class("num")], [Html.text(`${p.price}`)]),
+            Html.td([Attr.class("num")], [Html.text(`${p.stock}`)]),
+          ])
+        )),
+      ]),
+    ]),
+  ])
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let rounds = args->Array.get(0)->Option.flatMap(t => Int.parse(t))->Option.getOr(1)
+  let rows = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(100)
+  let items = products(rows)
+  let mut total = 0
+  for _ in 1 to rounds { total = total + String.length(page(items)->Html.toString) }
+  Console.log(total)
+  Ok()
+}

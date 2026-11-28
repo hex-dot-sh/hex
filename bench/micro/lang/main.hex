@@ -1,0 +1,257 @@
+// Variants, option/result, closures, generics, numbers. main <mode> <n>
+type rec expr =
+  | Num(int)
+  | Var(int)
+  | Add(expr, expr)
+  | Mul(expr, expr)
+  | Neg(expr)
+  | If(expr, expr, expr)
+
+let rec build = (depth: int, seed: int): expr =>
+  if depth == 0 {
+    if seed % 2 == 0 { Num(seed % 10) } else { Var(seed % 4) }
+  } else {
+    switch seed % 4 {
+    | 0 => Add(build(depth - 1, seed * 3 + 1), build(depth - 1, seed * 5 + 2))
+    | 1 => Mul(build(depth - 1, seed * 7 + 3), build(depth - 1, seed + 1))
+    | 2 => Neg(build(depth - 1, seed * 3 + 2))
+    | _ => If(build(depth - 1, seed + 3), build(depth - 1, seed * 2 + 1), build(depth - 1, seed * 3))
+    }
+  }
+
+let rec eval = (e: expr, env: array<int>): int =>
+  switch e {
+  | Num(n) => n
+  | Var(i) => env[i]
+  | Add(a, b) => (eval(a, env) + eval(b, env)) % 1000003
+  | Mul(a, b) => eval(a, env) * eval(b, env) % 1000003
+  | Neg(a) => 0 - eval(a, env)
+  | If(c, a, b) => if eval(c, env) % 2 == 0 { eval(a, env) } else { eval(b, env) }
+  }
+
+let interp = (n: int): int => {
+  let e = build(16, 7)
+  let mut total = 0
+  for i in 0 to n - 1 { total = total + eval(e, [i, i + 1, i + 2, i + 3]) % 1000 }
+  total
+}
+
+// a tree rebuilt by a pass (allocation + matching)
+let rec simplify = (e: expr): expr =>
+  switch e {
+  | Add(Num(0), b) => simplify(b)
+  | Mul(Num(1), b) => simplify(b)
+  | Add(a, b) => Add(simplify(a), simplify(b))
+  | Mul(a, b) => Mul(simplify(a), simplify(b))
+  | Neg(Neg(a)) => simplify(a)
+  | Neg(a) => Neg(simplify(a))
+  | If(c, a, b) => If(simplify(c), simplify(a), simplify(b))
+  | other => other
+  }
+
+let rec size = (e: expr): int =>
+  switch e {
+  | Num(_) | Var(_) => 1
+  | Add(a, b) | Mul(a, b) => 1 + size(a) + size(b)
+  | Neg(a) => 1 + size(a)
+  | If(c, a, b) => 1 + size(c) + size(a) + size(b)
+  }
+
+let rewrite = (n: int): int => {
+  let e = build(16, 7)
+  let mut total = 0
+  for _ in 0 to n - 1 { total = total + size(simplify(e)) }
+  total
+}
+
+// option and result with ?
+type parseError = Empty | TooBig(int)
+
+let checked = (x: int): result<int, parseError> =>
+  if x < 0 { Error(Empty) } else if x > 1000000000 { Error(TooBig(x)) } else { Ok(x) }
+
+let step = (x: int): result<int, parseError> => {
+  let a = checked(x)?
+  let b = checked(a + 1)?
+  let c = checked(b * 2)?
+  Ok(c % 1000)
+}
+
+let results = (n: int): int => {
+  let mut total = 0
+  for i in 0 to n - 1 {
+    switch step(i) {
+    | Ok(v) => total = total + v
+    | Error(_) => total = total - 1
+    }
+  }
+  total
+}
+
+let half = (x: int): option<int> => if x % 2 == 0 { Some(x / 2) } else { None }
+
+let options = (n: int): int => {
+  let mut total = 0
+  for i in 0 to n - 1 {
+    total = total + half(i)->Option.map(x => x + 1)->Option.flatMap(x => half(x))->Option.getOr(0) % 7
+  }
+  total
+}
+
+// closures
+let makeAdder = (k: int): (int => int) => x => x + k
+
+let closureCall = (n: int): int => {
+  let fs = [makeAdder(1), makeAdder(2), makeAdder(3), x => x * 2 % 1000]
+  let mut total = 0
+  for i in 0 to n - 1 {
+    let f = fs[i % 4]
+    total = f(total) % 1000003
+  }
+  total
+}
+
+let add3 = (a: int, b: int, c: int): int => a + b * 2 + c * 3
+
+let partial = (n: int): int => {
+  let mut total = 0
+  for i in 0 to n - 1 {
+    let f = add3(i % 5, ...)
+    total = (total + f(i % 7, 3)) % 1000003
+  }
+  total
+}
+
+let compose = (f: 'a => 'b, g: 'b => 'c): ('a => 'c) => x => g(f(x))
+
+let composed = (n: int): int => {
+  let f = compose(compose(x => x + 1, x => x * 3), x => x % 1000)
+  let mut total = 0
+  for i in 0 to n - 1 { total = total + f(i) }
+  total
+}
+
+// one generic function at several types
+let largest = (xs: array<'a>, fallback: 'a): 'a where 'a: Ord => {
+  let mut best = fallback
+  for x in xs { if x > best { best = x } }
+  best
+}
+
+let generic = (n: int): int => {
+  let ints = Array.fromInitializer(1000, i => i * 7919 % 1009)
+  let floats = Array.fromInitializer(1000, i => Int.toFloat(i * 7919 % 1009) / 3.0)
+  let strs = Array.fromInitializer(1000, i => `s${i * 7919 % 1009}`)
+  let pairs = Array.fromInitializer(1000, i => (i * 7919 % 13, i % 17))
+  let mut total = 0
+  for _ in 0 to n - 1 {
+    total = total + largest(ints, 0)
+    if largest(floats, 0.0) > 300.0 { total = total + 1 }
+    total = total + String.length(largest(strs, ""))
+    let (a, b) = largest(pairs, (0, 0))
+    total = total + a + b
+  }
+  total
+}
+
+// numbers
+let intLoop = (n: int): int => {
+  let mut a = 1
+  let mut b = 0
+  for i in 0 to n - 1 {
+    a = (a * 31 + i) % 1000003
+    b = b + a / 3 - i % 5
+  }
+  a + b
+}
+
+let intWrap = (n: int): int => {
+  let mut a = 1
+  let mut b = 0
+  for i in 0 to n - 1 {
+    a = (a *% 31 +% i) % 1000003
+    b = b +% a / 3 -% i % 5
+  }
+  a + b
+}
+
+let sumArr = (n: int): int => {
+  let xs = Array.fromInitializer(n, i => i % 1000)
+  let mut total = 0
+  for _ in 0 to 99 {
+    for i in 0 to n - 1 { total = total + xs[i] }
+  }
+  total
+}
+
+let floatLoop = (n: int): int => {
+  let mut x = 0.0
+  let mut v = 1.0
+  for i in 0 to n - 1 {
+    let a = 0.0 - x * 0.5 - v * 0.01
+    v = v + a * 0.001
+    x = x + v * 0.001 + Int.toFloat(i % 3) * 0.000001
+  }
+  Float.toInt(x * 1000000.0)->Option.getOr(0)
+}
+
+let mathLoop = (n: int): int => {
+  let mut acc = 0.0
+  for i in 0 to n - 1 {
+    let t = Int.toFloat(i) * 0.001
+    acc = acc + Math.sqrt(t) + Math.sin(t) * Math.cos(t)
+  }
+  Float.toInt(acc)->Option.getOr(0)
+}
+
+let wide = (n: int): int => {
+  let mut a = 1i128
+  let mut b = 0i128
+  for i in 0 to n - 1 {
+    a = (a * 1000003i128 + I128.fromInt(i)) % 1000000000000000000000007i128
+    b = b + a / 3i128
+  }
+  I128.toInt(b % 1000000007i128)->Option.getOr(0)
+}
+
+let rec fib = (n: int): int => if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+
+let collatz = (n: int): int => {
+  let mut longest = 0
+  for start in 1 to n {
+    let mut x = start
+    let mut steps = 0
+    while x != 1 {
+      x = if x % 2 == 0 { x / 2 } else { 3 * x + 1 }
+      steps = steps + 1
+    }
+    if steps > longest { longest = steps }
+  }
+  longest
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mode = args->Array.get(0)->Option.getOr("interp")
+  let n = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1000)
+  let r = switch mode {
+  | "interp" => interp(n)
+  | "rewrite" => rewrite(n)
+  | "results" => results(n)
+  | "options" => options(n)
+  | "closureCall" => closureCall(n)
+  | "partial" => partial(n)
+  | "composed" => composed(n)
+  | "generic" => generic(n)
+  | "intLoop" => intLoop(n)
+  | "intWrap" => intWrap(n)
+  | "sumArr" => sumArr(n)
+  | "floatLoop" => floatLoop(n)
+  | "mathLoop" => mathLoop(n)
+  | "wide" => wide(n)
+  | "fib" => fib(n)
+  | "collatz" => collatz(n)
+  | _ => -1
+  }
+  Console.log(r)
+  Ok()
+}

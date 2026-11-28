@@ -1,0 +1,120 @@
+// Diagnostics 2: aggregates returned from functions that are not inlined.
+type hit = {slot: int, index: int}
+
+// like Map.locate: a loop, several returns, a tuple result
+let locateTuple = (xs: array<int>, key: int): (int, int) => {
+  let n = Array.length(xs)
+  if n == 0 { return (-1, -1) }
+  let mut i = key % n
+  let mut steps = 0
+  while steps < n {
+    let at = xs[i]
+    if at == -1 { return (i, -1) }
+    if at == key { return (i, at) }
+    i = i + 1
+    if i == n { i = 0 }
+    steps = steps + 1
+  }
+  (-1, -1)
+}
+
+let locateRecord = (xs: array<int>, key: int): hit => {
+  let n = Array.length(xs)
+  if n == 0 { return {slot: -1, index: -1} }
+  let mut i = key % n
+  let mut steps = 0
+  while steps < n {
+    let at = xs[i]
+    if at == -1 { return {slot: i, index: -1} }
+    if at == key { return {slot: i, index: at} }
+    i = i + 1
+    if i == n { i = 0 }
+    steps = steps + 1
+  }
+  {slot: -1, index: -1}
+}
+
+let locateInt = (xs: array<int>, key: int): int => {
+  let n = Array.length(xs)
+  if n == 0 { return -1 }
+  let mut i = key % n
+  let mut steps = 0
+  while steps < n {
+    let at = xs[i]
+    if at == -1 { return -1 }
+    if at == key { return at }
+    i = i + 1
+    if i == n { i = 0 }
+    steps = steps + 1
+  }
+  return -1
+}
+
+let locateOption = (xs: array<int>, key: int): option<int> => {
+  let n = Array.length(xs)
+  if n == 0 { return None }
+  let mut i = key % n
+  let mut steps = 0
+  while steps < n {
+    let at = xs[i]
+    if at == -1 { return None }
+    if at == key { return Some(at) }
+    i = i + 1
+    if i == n { i = 0 }
+    steps = steps + 1
+  }
+  None
+}
+
+let locateResult = (xs: array<int>, key: int): result<int, string> => {
+  let n = Array.length(xs)
+  if n == 0 { return Error("empty") }
+  let mut i = key % n
+  let mut steps = 0
+  while steps < n {
+    let at = xs[i]
+    if at == -1 { return Error("absent") }
+    if at == key { return Ok(at) }
+    i = i + 1
+    if i == n { i = 0 }
+    steps = steps + 1
+  }
+  Error("full")
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mode = args->Array.get(0)->Option.getOr("tuple")
+  let n = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1000)
+  let xs = Array.fromInitializer(1024, i => if i % 4 == 3 { -1 } else { i })
+  let mut total = 0
+  for i in 0 to n - 1 {
+    let key = i % 1024
+    switch mode {
+    | "tuple" => {
+        let (slot, index) = locateTuple(xs, key)
+        total = total + slot + index
+      }
+    | "tupleWild" => {
+        let (_, index) = locateTuple(xs, key)
+        total = total + index
+      }
+    | "record" => {
+        let h = locateRecord(xs, key)
+        total = total + h.slot + h.index
+      }
+    | "int" => total = total + locateInt(xs, key)
+    | "option" =>
+      switch locateOption(xs, key) {
+      | Some(v) => total = total + v
+      | None => ()
+      }
+    | _ =>
+      switch locateResult(xs, key) {
+      | Ok(v) => total = total + v
+      | Error(_) => ()
+      }
+    }
+  }
+  Console.log(total)
+  Ok()
+}

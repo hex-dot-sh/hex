@@ -1,0 +1,31 @@
+// Group-by into Map<int, array<int>>: get+push+set, and the delete-first workaround.
+let plain = (n: int, keys: int): int => {
+  let mut m: Map.t<int, array<int>> = Map.make()
+  for i in 0 to n - 1 {
+    let k = i % keys
+    let mut xs = m->Map.get(k)->Option.getOr([])
+    xs->Array.push(i)
+    m->Map.set(k, xs)
+  }
+  Array.length(m->Map.get(7)->Option.getOr([]))
+}
+
+let deleteFirst = (n: int, keys: int): int => {
+  let mut m: Map.t<int, array<int>> = Map.make()
+  for i in 0 to n - 1 {
+    let k = i % keys
+    let mut xs = m->Map.get(k)->Option.getOr([])
+    let _ = m->Map.delete(k)
+    xs->Array.push(i)
+    m->Map.set(k, xs)
+  }
+  Array.length(m->Map.get(7)->Option.getOr([]))
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mode = args->Array.get(0)->Option.getOr("plain")
+  let n = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1000)
+  let keys = args->Array.get(2)->Option.flatMap(t => Int.parse(t))->Option.getOr(100)
+  Console.log(if mode == "plain" { plain(n, keys) } else { deleteFirst(n, keys) })
+  Ok()
+}

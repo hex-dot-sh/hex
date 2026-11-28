@@ -1,0 +1,135 @@
+// String microbenchmarks. main <mode> <n>
+let interp = (n: int): int => {
+  let mut total = 0
+  for i in 0 to n - 1 {
+    let s = `user-${i}:${i * 2}`
+    total = total + String.length(s)
+  }
+  total
+}
+
+let pieces = (n: int): array<string> => {
+  let mut xs = []
+  for i in 0 to n - 1 { xs->Array.push(`item${i}`) }
+  xs
+}
+
+let join = (n: int): int => {
+  let xs = pieces(n)
+  let mut total = 0
+  for _ in 1 to 10 { total = total + String.length(xs->Array.join(",")) }
+  total
+}
+
+let split = (n: int): int => {
+  let text = pieces(n)->Array.join(",")
+  let mut total = 0
+  for _ in 1 to 10 { total = total + Array.length(text->String.split(",")) }
+  total
+}
+
+let slice = (n: int): int => {
+  let text = "the quick brown fox jumps over the lazy dog, again and again and again"
+  let mut total = 0
+  for i in 0 to n - 1 {
+    let a = i % 20
+    let s = text->String.slice(a, a + 5 + i % 30)
+    total = total + String.length(s)
+  }
+  total
+}
+
+let indexOf = (n: int): int => {
+  let text = `${String.repeat("abcdefghij", 100)}needle${String.repeat("xyz", 10)}`
+  let mut total = 0
+  for i in 0 to n - 1 {
+    let needle = if i % 2 == 0 { "needle" } else { "zzzz" }
+    total = total + text->String.indexOf(needle)->Option.getOr(-1)
+  }
+  total
+}
+
+let cmp = (n: int): int => {
+  let xs = pieces(1000)
+  let mut total = 0
+  for i in 0 to n - 1 {
+    let a = xs[i % 1000]
+    let b = xs[(i * 7 + 1) % 1000]
+    if a == b { total = total + 1 }
+    if a < b { total = total + 2 }
+  }
+  total
+}
+
+let build = (n: int): int => {
+  let mut acc = ""
+  for i in 0 to n - 1 { acc = `${acc}row ${i};` }
+  String.length(acc)
+}
+
+let buildJoin = (n: int): int => {
+  let mut parts = []
+  for i in 0 to n - 1 { parts->Array.push(`row ${i};`) }
+  String.length(parts->Array.join(""))
+}
+
+let upper = (n: int): int => {
+  let mut total = 0
+  for i in 0 to n - 1 {
+    let s = `Hello World ${i % 10}`->String.toUpperCase
+    if s->String.startsWith("HELLO") { total = total + String.length(s->String.trim) }
+  }
+  total
+}
+
+let replace = (n: int): int => {
+  let text = "a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p"
+  let mut total = 0
+  for _ in 0 to n - 1 { total = total + String.length(text->String.replaceAll("-", "+")) }
+  total
+}
+
+let chars = (n: int): int => {
+  let text = String.repeat("hello, world ", 100)
+  let mut total = 0
+  for _ in 0 to n - 1 {
+    for c in text->String.chars { if c == 'o' { total = total + 1 } }
+  }
+  total
+}
+
+let toStr = (n: int): int => {
+  let mut total = 0
+  for i in 0 to n - 1 { total = total + String.length(Int.toString(i * 7919)) }
+  total
+}
+
+let parse = (n: int): int => {
+  let xs = Array.fromInitializer(1000, i => Int.toString(i * 7919))
+  let mut total = 0
+  for i in 0 to n - 1 { total = total + Int.parse(xs[i % 1000])->Option.getOr(0) }
+  total
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mode = args->Array.get(0)->Option.getOr("interp")
+  let n = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1000)
+  let r = switch mode {
+  | "interp" => interp(n)
+  | "join" => join(n)
+  | "split" => split(n)
+  | "slice" => slice(n)
+  | "indexOf" => indexOf(n)
+  | "cmp" => cmp(n)
+  | "build" => build(n)
+  | "buildJoin" => buildJoin(n)
+  | "upper" => upper(n)
+  | "replace" => replace(n)
+  | "chars" => chars(n)
+  | "toStr" => toStr(n)
+  | "parse" => parse(n)
+  | _ => -1
+  }
+  Console.log(r)
+  Ok()
+}

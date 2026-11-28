@@ -1,0 +1,33 @@
+hex field 20000000           instr=   632.2M  peak=    2.3MB  wall=0.07s  allocated=4 bytes=184 inc=1 dec=6 
+go  field 20000000           instr=   220.9M  peak=    2.6MB  wall=0.03s
+node field 20000000          instr=   855.0M  peak=   12.1MB  wall=0.35s
+hex spread 20000000          instr=   792.4M  peak=    2.3MB  wall=0.07s  allocated=4 bytes=184 inc=1 dec=20000006 
+go  spread 20000000          instr=   220.2M  peak=    2.7MB  wall=0.02s
+node spread 20000000         instr=  4228.6M  peak=   14.0MB  wall=1.90s
+hex arrRec 20000000          instr=  3056.8M  peak=    2.3MB  wall=0.25s  allocated=1004 bytes=56208 inc=40000002 dec=40001006 
+go  arrRec 20000000          instr=   360.7M  peak=    2.5MB  wall=0.03s
+node arrRec 20000000         instr=   940.9M  peak=   12.4MB  wall=0.07s
+hex arrRecSpread 10000000    instr=  3533.5M  peak=    2.8MB  wall=0.33s  allocated=10001005 bytes=560056252 inc=10000003 dec=20001008 
+go  arrRecSpread 10000000    instr=   189.2M  peak=    2.5MB  wall=0.01s
+node arrRecSpread 10000000   instr=  3038.8M  peak=   25.0MB  wall=0.69s
+hex nested 20000000          instr=  4156.0M  peak=    2.4MB  wall=0.33s  allocated=2005 bytes=120248 inc=60000001 dec=60002007 
+go  nested 20000000          instr=   500.8M  peak=    2.5MB  wall=0.05s
+node nested 20000000         instr=  1050.1M  peak=   12.3MB  wall=0.10s
+hex nestedPush 5000000       instr=  1409.4M  peak=   71.9MB  wall=0.15s  allocated=204 bytes=12210 inc=15000002 dec=15000207 
+go  nestedPush 5000000       instr=  4492.8M  peak=  146.1MB  wall=0.24s
+node nestedPush 5000000      instr=   957.7M  peak=  159.2MB  wall=0.18s
+hex passReturn 20000000      instr=  1470.9M  peak=    3.0MB  wall=0.13s  allocated=5 bytes=250 inc=2 dec=7 
+go  passReturn 20000000      instr=   760.9M  peak=    3.3MB  wall=0.03s
+node passReturn 20000000     instr=   806.6M  peak=   13.3MB  wall=0.09s
+hex passRead 20000000        instr=   370.7M  peak=    3.0MB  wall=0.03s  allocated=6 bytes=288 inc=2 dec=8 
+go  passRead 20000000        instr=   884.1M  peak=    3.5MB  wall=0.08s
+node passRead 20000000       instr=  1007.1M  peak=   13.4MB  wall=0.15s
+hex closure 20000000         instr=  2757.9M  peak=    2.3MB  wall=0.32s  allocated=6 bytes=312 inc=40020002 dec=40020008 
+go  closure 20000000         instr=   224.9M  peak=    2.7MB  wall=0.03s
+node closure 20000000        instr=  1911.4M  peak=   13.8MB  wall=0.39s
+hex snapshot 100000          instr=  2234.4M  peak=    2.6MB  wall=3.86s  allocated=100004 bytes=6400208 inc=100001 dec=200005 
+go  snapshot 100000          instr=  6717.2M  peak=   79.1MB  wall=2.90s
+node snapshot 100000         instr=  2206.1M  peak=   46.5MB  wall=1.86s
+hex mapOfArrays 200000       instr=  1525.3M  peak=   12.0MB  wall=0.54s  allocated=1000320 bytes=54417219 inc=400554 dec=1400874 
+go  mapOfArrays 200000       instr=    53.1M  peak=    7.3MB  wall=0.00s
+node mapOfArrays 200000      instr=   318.0M  peak=   20.2MB  wall=0.07s

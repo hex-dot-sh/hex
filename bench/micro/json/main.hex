@@ -1,0 +1,84 @@
+// JSON: @deriving(Json) decode and encode of a realistic document.
+// main <mode> <rounds>   (modes: decode, encode, both, parse, print)
+@deriving(Json)
+type address = {street: string, city: string, zip: string, country: string}
+
+@deriving(Json)
+type line = {sku: string, title: string, quantity: int, unitPrice: float, tags: array<string>}
+
+@deriving(Json)
+type status = Pending | Paid | Shipped | Cancelled
+
+@deriving(Json)
+type order = {
+  id: int,
+  customer: string,
+  email: string,
+  status: status,
+  address: address,
+  lines: array<line>,
+  note: option<string>,
+  total: float,
+  paid: bool,
+}
+
+@deriving(Json)
+type page = {orders: array<order>, next: option<string>, count: int}
+
+let makeOrder = (i: int): order => {
+  id: 100000 + i,
+  customer: `Customer Number ${i}`,
+  email: `customer${i}@example.com`,
+  status: switch i % 4 {
+  | 0 => Pending
+  | 1 => Paid
+  | 2 => Shipped
+  | _ => Cancelled
+  },
+  address: {street: `${i} Long Street Name`, city: "Springfield", zip: `${10000 + i}`, country: "ID"},
+  lines: Array.fromInitializer(1 + i % 5, k => {
+    sku: `SKU-${i}-${k}`,
+    title: "A fairly ordinary product title",
+    quantity: 1 + k,
+    unitPrice: 9.99 + Int.toFloat(k),
+    tags: ["new", "sale", "featured item"],
+  }),
+  note: if i % 3 == 0 { Some("leave at the door, please") } else { None },
+  total: 123.45 + Int.toFloat(i),
+  paid: i % 2 == 0,
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mode = args->Array.get(0)->Option.getOr("both")
+  let rounds = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1)
+  let doc = {orders: Array.fromInitializer(1000, i => makeOrder(i)), next: Some("/orders?page=2"), count: 1000}
+  let text = Json.print(pageToJson(doc))
+  if mode == "write" {
+    Fs.writeText("doc.json", text)->Error.context("writing")?
+    return Ok()
+  }
+  let mut total = 0
+  for _ in 1 to rounds {
+    switch mode {
+    | "decode" => {
+        let p = Json.parse(text)->Error.context("parse")?->pageFromJson->Error.context("decode")?
+        total = total + Array.length(p.orders) + p.count
+      }
+    | "encode" => total = total + String.length(Json.print(pageToJson(doc)))
+    | "parse" => {
+        let j = Json.parse(text)->Error.context("parse")?
+        total = total + (if j == Json.null { 0 } else { 1 })
+      }
+    | "print" => {
+        let j = pageToJson(doc)
+        total = total + (if j == Json.null { 0 } else { 1 })
+      }
+    | _ => {
+        let p = Json.parse(text)->Error.context("parse")?->pageFromJson->Error.context("decode")?
+        total = total + String.length(Json.print(pageToJson(p)))
+      }
+    }
+  }
+  Console.log(total)
+  Ok()
+}

@@ -1,0 +1,39 @@
+hex interp 2000000           instr=  1716.5M  peak=    2.2MB  wall=0.08s  allocated=2000003 bytes=140000144 inc=0 dec=2000003 
+go  interp 2000000           instr=  3276.2M  peak=    9.3MB  wall=0.21s
+node interp 2000000          instr=  1336.0M  peak=   30.5MB  wall=0.07s
+hex join 300000              instr=   425.4M  peak=   30.6MB  wall=0.03s  allocated=300014 bytes=49889418 inc=0 dec=300014 
+go  join 300000              instr=   839.8M  peak=   33.2MB  wall=0.04s
+node join 300000             instr=  1695.1M  peak=   97.3MB  wall=0.13s
+hex split 300000             instr=  1694.2M  peak=   34.9MB  wall=0.10s  allocated=3290014 bytes=145689729 inc=0 dec=3290014 
+go  split 300000             instr=   884.2M  peak=   30.4MB  wall=0.05s
+node split 300000            instr=  2177.2M  peak=  114.6MB  wall=0.22s
+hex slice 5000000            instr=  2040.7M  peak=    2.3MB  wall=0.12s  allocated=4500002 bytes=238500006 inc=0 dec=4500002 
+go  slice 5000000            instr=    79.1M  peak=    2.4MB  wall=0.00s
+node slice 5000000           instr=   883.0M  peak=   14.3MB  wall=0.05s
+hex indexOf 1000000          instr=  3546.2M  peak=    2.3MB  wall=0.21s  allocated=6 bytes=2440 inc=0 dec=500006 
+go  indexOf 1000000          instr=   793.0M  peak=    2.6MB  wall=0.07s
+node indexOf 1000000         instr=  1192.8M  peak=   12.2MB  wall=0.08s
+hex cmp 10000000             instr=  1279.1M  peak=    2.5MB  wall=0.10s  allocated=1004 bytes=60208 inc=1 dec=1005 
+go  cmp 10000000             instr=  1130.8M  peak=    2.8MB  wall=0.06s
+node cmp 10000000            instr=  2319.4M  peak=   12.4MB  wall=0.17s
+hex build 20000              instr=    39.1M  peak=    3.2MB  wall=0.00s  allocated=23 bytes=730392 inc=0 dec=23 
+go  build 20000              instr=  1212.1M  peak=   13.2MB  wall=0.12s
+node build 20000             instr=   291.7M  peak=   16.1MB  wall=0.03s
+hex buildJoin 1000000        instr=   847.4M  peak=   91.3MB  wall=0.07s  allocated=1000006 bytes=71889171 inc=1 dec=1000007 
+go  buildJoin 1000000        instr=   445.3M  peak=   32.4MB  wall=0.04s
+node buildJoin 1000000       instr=  1952.2M  peak=  160.2MB  wall=0.13s
+hex upper 2000000            instr=  3804.0M  peak=    2.2MB  wall=0.22s  allocated=6000003 bytes=284000144 inc=0 dec=6000003 
+go  upper 2000000            instr=  2329.7M  peak=    8.0MB  wall=0.15s
+node upper 2000000           instr=  2732.5M  peak=   14.6MB  wall=0.14s
+hex replace 2000000          instr=  1802.9M  peak=    2.3MB  wall=0.11s  allocated=2000003 bytes=126000144 inc=0 dec=2000003 
+go  replace 2000000          instr=  5795.8M  peak=    8.3MB  wall=0.39s
+node replace 2000000         instr= 15417.2M  peak=   14.1MB  wall=0.88s
+hex chars 2000               instr=    91.9M  peak=    2.3MB  wall=0.01s  allocated=2003 bytes=129436 inc=0 dec=2003 
+go  chars 2000               instr=    42.0M  peak=    2.5MB  wall=0.00s
+node chars 2000              instr=   453.2M  peak=   14.1MB  wall=0.12s
+hex toStr 5000000            instr=  9329.7M  peak=    2.3MB  wall=0.50s  allocated=4998740 bytes=213547931 inc=0 dec=4998740 
+go  toStr 5000000            instr=  2145.9M  peak=    8.6MB  wall=0.14s
+node toStr 5000000           instr=  6364.5M  peak=   58.0MB  wall=0.34s
+hex parse 10000000           instr=  6517.7M  peak=    2.5MB  wall=0.52s  allocated=10000005 bytes=400000254 inc=1 dec=10000006 
+go  parse 10000000           instr=  1496.2M  peak=    2.6MB  wall=0.09s
+node parse 10000000          instr=  5717.3M  peak=   12.5MB  wall=0.39s

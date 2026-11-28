@@ -1,0 +1,4 @@
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log("hello")
+  Ok()
+}

@@ -1,0 +1,164 @@
+// Concurrency microbenchmarks. main <mode> <n>
+let work = (i: int): int => (i * 31 + 7) % 1000
+
+// spawn n tasks in batches of 1000 and join each batch
+let spawn = (n: int): int => {
+  let total = Shared.make(0)
+  for batch in 0 to n / 1000 - 1 {
+    Task.scope(s => {
+      for i in 0 to 999 {
+        s->Task.spawn(() => {
+          let _ = total->Shared.update(t => t + work(batch + i))
+        })
+      }
+    })
+  }
+  total->Shared.get
+}
+
+// Task.map over an array
+let taskMap = (n: int): int => {
+  let xs = Array.fromInitializer(1000, i => i)
+  let mut total = 0
+  for _ in 0 to n / 1000 - 1 {
+    let ys = xs->Task.map(x => work(x))
+    total = total + ys->Array.reduce(0, (a, b) => a + b)
+  }
+  total
+}
+
+// two tasks, a message there and back, n times
+let pingPong = (n: int): int => {
+  let (pingTx, pingRx) = Channel.bounded(1)
+  let (pongTx, pongRx) = Channel.bounded(1)
+  let total = Shared.make(0)
+  Task.scope(s => {
+    s->Task.spawn(() => {
+      for x in pingRx { pongTx->Channel.send(x + 1) }
+    })
+    s->Task.spawn(() => {
+      let mut acc = 0
+      for i in 0 to n - 1 {
+        pingTx->Channel.send(i)
+        switch pongRx->Channel.receive {
+        | Some(v) => acc = acc + v % 3
+        | None => ()
+        }
+      }
+      let _ = total->Shared.update(t => t + acc)
+    })
+  })
+  total->Shared.get
+}
+
+// one producer, one consumer, a buffered channel
+let pipe = (n: int): int => {
+  let (tx, rx) = Channel.bounded(1024)
+  let total = Shared.make(0)
+  Task.scope(s => {
+    s->Task.spawn(() => for i in 0 to n - 1 { tx->Channel.send(i) })
+    s->Task.spawn(() => {
+      let mut acc = 0
+      for x in rx { acc = acc + x % 3 }
+      let _ = total->Shared.update(t => t + acc)
+    })
+  })
+  total->Shared.get
+}
+
+// 8 tasks updating one Shared int
+let sharedInt = (n: int): int => {
+  let total = Shared.make(0)
+  Task.scope(s => {
+    for _ in 0 to 7 {
+      s->Task.spawn(() => {
+        for _ in 0 to n / 8 - 1 {
+          let _ = total->Shared.update(t => t + 1)
+        }
+      })
+    }
+  })
+  total->Shared.get
+}
+
+// one task, no contention
+let sharedOne = (n: int): int => {
+  let total = Shared.make(0)
+  for _ in 0 to n - 1 {
+    let _ = total->Shared.update(t => t + 1)
+  }
+  total->Shared.get
+}
+
+type counters = {mut hits: int, mut misses: int, name: string}
+
+// 8 tasks updating one Shared record
+let sharedRec = (n: int): int => {
+  let state = Shared.make({hits: 0, misses: 0, name: "counters"})
+  Task.scope(s => {
+    for w in 0 to 7 {
+      s->Task.spawn(() => {
+        for i in 0 to n / 8 - 1 {
+          let _ = state->Shared.update(c =>
+            if (i + w) % 2 == 0 { {...c, hits: c.hits + 1} } else { {...c, misses: c.misses + 1} })
+        }
+      })
+    }
+  })
+  let c = state->Shared.get
+  c.hits + c.misses
+}
+
+// 8 tasks updating one Shared map (a session store)
+let sharedMap = (n: int): int => {
+  let state: Shared.t<Map.t<int, int>> = Shared.make(Map.make())
+  Task.scope(s => {
+    for w in 0 to 7 {
+      s->Task.spawn(() => {
+        for i in 0 to n / 8 - 1 {
+          let _ = state->Shared.modify((mut m) => m->Map.set((i * 8 + w) % 1000, i))
+        }
+      })
+    }
+  })
+  Map.size(state->Shared.get)
+}
+
+// 8 tasks reading one Shared map
+let sharedRead = (n: int): int => {
+  let mut m = Map.make()
+  for i in 0 to 999 { m->Map.set(i, i * 2) }
+  let state = Shared.make(m)
+  let total = Shared.make(0)
+  Task.scope(s => {
+    for w in 0 to 7 {
+      s->Task.spawn(() => {
+        let mut acc = 0
+        for i in 0 to n / 8 - 1 {
+          acc = acc + state->Shared.get->Map.get((i + w) % 1000)->Option.getOr(0) % 3
+        }
+        let _ = total->Shared.update(t => t + acc)
+      })
+    }
+  })
+  total->Shared.get
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mode = args->Array.get(0)->Option.getOr("spawn")
+  let n = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1000)
+  let r = switch mode {
+  | "spawn" => spawn(n)
+  | "taskMap" => taskMap(n)
+  | "pingPong" => pingPong(n)
+  | "pipe" => pipe(n)
+  | "sharedInt" => sharedInt(n)
+  | "sharedOne" => sharedOne(n)
+  | "sharedRec" => sharedRec(n)
+  | "sharedMap" => sharedMap(n)
+  | "sharedRead" => sharedRead(n)
+  | _ => -1
+  }
+  Console.log(r)
+  Ok()
+}

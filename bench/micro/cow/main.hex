@@ -1,0 +1,148 @@
+// Copy-on-write microbenchmarks. main <mode> <n>
+type point = {mut x: int, mut y: int, label: string}
+type item = {id: int, mut count: int, mut tags: array<string>}
+type state = {mut items: array<item>, mut total: int, name: string}
+
+// a record field updated in a loop
+let field = (n: int): int => {
+  let mut p = {x: 0, y: 0, label: "origin point"}
+  for i in 0 to n - 1 {
+    p.x = p.x + i % 3
+    p.y = p.y + 1
+  }
+  p.x + p.y
+}
+
+// the same through spread
+let spread = (n: int): int => {
+  let mut p = {x: 0, y: 0, label: "origin point"}
+  for i in 0 to n - 1 { p = {...p, x: p.x + i % 3, y: p.y + 1} }
+  p.x + p.y
+}
+
+// an array of records, one field updated in place
+let arrRec = (n: int): int => {
+  let mut ps = Array.fromInitializer(1000, i => {x: i, y: 0, label: "p"})
+  for i in 0 to n - 1 {
+    let k = i % 1000
+    ps[k].y = ps[k].y + 1
+  }
+  ps[7].y + ps[999].y
+}
+
+// the same with a whole-element replace
+let arrRecSpread = (n: int): int => {
+  let mut ps = Array.fromInitializer(1000, i => {x: i, y: 0, label: "p"})
+  for i in 0 to n - 1 {
+    let k = i % 1000
+    ps[k] = {...ps[k], y: ps[k].y + 1}
+  }
+  ps[7].y + ps[999].y
+}
+
+// nested: st.items[i].count = ...
+let nested = (n: int): int => {
+  let mut st = {
+    items: Array.fromInitializer(1000, i => {id: i, count: 0, tags: []}),
+    total: 0,
+    name: "state",
+  }
+  for i in 0 to n - 1 {
+    let k = i % 1000
+    st.items[k].count = st.items[k].count + 1
+    st.total = st.total + 1
+  }
+  st.items[7].count + st.total
+}
+
+// nested push: st.items[i].tags->Array.push
+let nestedPush = (n: int): int => {
+  let mut st = {
+    items: Array.fromInitializer(100, i => {id: i, count: 0, tags: []}),
+    total: 0,
+    name: "state",
+  }
+  for i in 0 to n - 1 {
+    let k = i % 100
+    st.items[k].tags->Array.push("t")
+  }
+  Array.length(st.items[7].tags)
+}
+
+// passing and returning a large array: the callee changes it
+let bump = (mut xs: array<int>, i: int): array<int> => {
+  xs[i] = xs[i] + 1
+  xs
+}
+
+let passReturn = (n: int): int => {
+  let mut xs = Array.make(100000, 0)
+  for i in 0 to n - 1 { xs = bump(xs, i % 100000) }
+  xs[5] + xs[99999]
+}
+
+// the callee only reads
+let peek = (xs: array<int>, i: int): int => xs[i]
+
+let passRead = (n: int): int => {
+  let xs = Array.fromInitializer(100000, i => i)
+  let mut total = 0
+  for i in 0 to n - 1 { total = total + peek(xs, i % 100000) % 3 }
+  total
+}
+
+// a let mut array changed by a closure that runs on the spot
+let closure = (n: int): int => {
+  let mut counts = Array.make(16, 0)
+  let idx = Array.fromInitializer(1000, i => i % 16)
+  for _ in 0 to n / 1000 - 1 {
+    idx->Array.forEach(k => counts[k] = counts[k] + 1)
+  }
+  counts[3] + counts[15]
+}
+
+// a snapshot kept while the original changes: one copy is called for
+let snapshot = (n: int): int => {
+  let mut xs = Array.make(10000, 1)
+  let mut total = 0
+  for i in 0 to n - 1 {
+    let before = xs
+    xs[i % 10000] = i
+    total = total + before[i % 10000] % 2
+  }
+  total + xs[0]
+}
+
+// map values updated in place: m[k] = m[k] + 1 with an array value
+let mapOfArrays = (n: int): int => {
+  let mut m: Map.t<int, array<int>> = Map.make()
+  for k in 0 to 99 { m->Map.set(k, []) }
+  for i in 0 to n - 1 {
+    let k = i % 100
+    let mut xs = m->Map.get(k)->Option.getOr([])
+    xs->Array.push(i)
+    m->Map.set(k, xs)
+  }
+  Array.length(m->Map.get(7)->Option.getOr([]))
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mode = args->Array.get(0)->Option.getOr("field")
+  let n = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1000)
+  let r = switch mode {
+  | "field" => field(n)
+  | "spread" => spread(n)
+  | "arrRec" => arrRec(n)
+  | "arrRecSpread" => arrRecSpread(n)
+  | "nested" => nested(n)
+  | "nestedPush" => nestedPush(n)
+  | "passReturn" => passReturn(n)
+  | "passRead" => passRead(n)
+  | "closure" => closure(n)
+  | "snapshot" => snapshot(n)
+  | "mapOfArrays" => mapOfArrays(n)
+  | _ => -1
+  }
+  Console.log(r)
+  Ok()
+}

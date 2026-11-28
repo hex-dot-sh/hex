@@ -1,0 +1,18 @@
+hex spawn 1000000          instr= 93640.9M  wall=8.28 user=3.59 sys=19.05 peak=32.236MB  allocated=3002004 inc=3001000 dec=6003004 atomic_inc=2001000 shared=2000001 
+go  spawn 1000000          instr=  2606.9M  wall=0.21 user=0.53 sys=0.11 peak=12.594MB
+hex taskMap 1000000        instr= 82128.2M  wall=6.81 user=2.62 sys=13.76 peak=35.814MB  allocated=2006004 inc=2001000 dec=4007004 atomic_inc=999000 shared=1001000 
+go  taskMap 1000000        instr=  2668.5M  wall=0.19 user=0.46 sys=0.11 peak=11.641MB
+hex pingPong 1000000       instr= 30359.9M  wall=4.61 user=1.92 sys=9.40 peak=2.5786MB  allocated=2000016 inc=4 dec=2000020 atomic_inc=1 shared=9 
+go  pingPong 1000000       instr=  3256.1M  wall=0.32 user=0.30 sys=0.12 peak=2.7192MB
+hex pipe 5000000           instr=  4255.8M  wall=0.42 user=0.27 sys=0.27 peak=2.5629MB  allocated=5000012 inc=3 dec=5000015 atomic_inc=1 shared=7 
+go  pipe 5000000           instr=  2511.7M  wall=0.15 user=0.15 sys=0.07 peak=2.6566MB
+hex sharedInt 8000000      instr=   504.0M  wall=1.65 user=11.52 sys=0.03 peak=2.4379MB  allocated=22 inc=18 dec=40 atomic_inc=9 shared=17 
+go  sharedInt 8000000      instr=   147.6M  wall=0.17 user=1.23 sys=0.00 peak=3.1879MB
+hex sharedOne 8000000      instr=   283.7M  wall=0.04 user=0.04 sys=0.00 peak=2.2035MB  allocated=4 inc=1 dec=5 atomic_inc=0 shared=1 
+go  sharedOne 8000000      instr=   115.2M  wall=0.01 user=0.01 sys=0.00 peak=2.5785MB
+hex sharedRec 4000000      instr= 81453.5M  wall=10.38 user=4.27 sys=21.52 peak=2.8754MB  allocated=8000023 inc=12000020 dec=20000043 atomic_inc=8000010 shared=4000018 
+go  sharedRec 4000000      instr=  1945.1M  wall=0.34 user=0.98 sys=0.31 peak=3.0942MB
+hex sharedMap 2000000      instr=320469.8M  wall=17.66 user=16.65 sys=5.47 peak=6.1567MB  allocated=10000025 inc=2013501952 dec=2025501977 atomic_inc=2009501924 shared=6001020 
+go  sharedMap 2000000      instr=  1544.3M  wall=0.25 user=0.59 sys=0.20 peak=3.2036MB
+hex sharedRead 8000000     instr=  4604.1M  wall=1.11 user=7.25 sys=0.08 peak=2.8442MB  allocated=16001044 inc=8005891 dec=24006935 atomic_inc=8000017 shared=1021 
+go  sharedRead 8000000     instr=  1297.1M  wall=0.59 user=4.05 sys=0.03 peak=3.3755MB
