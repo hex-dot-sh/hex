@@ -7301,3 +7301,73 @@ Masih di sini (2026-11-14):
   tidak bisa digeser), dan `Duration.nanoseconds` (`pub(package)`) dipakai
   untuk `~maxAge`. `Crypto.equal` sudah waktu-konstan, jadi dipakai langsung.
 - **Status:** diputuskan (Damaera, 2026-11-28)
+
+## [2026-11-28] D198. Turso sebagai engine SQLite kedua, untuk tulis bersamaan
+- **Konteks:** Turso (tulis ulang SQLite dalam Rust, crate `turso`) punya
+  tulis bersamaan lewat MVCC dan `BEGIN CONCURRENT`. Statusnya preview
+  atau beta (Turso Cloud: early preview sejak 2026-08-03). `Sqlite` di
+  Hex memakai SQLite C lewat `rusqlite` (D147), yang hanya punya satu
+  penulis: di Hex penulis mengantre, tidak gagal. Tulis bersamaan tidak
+  bisa dinyalakan di SQLite C; mengambilnya berarti memakai engine Turso.
+- **Diputuskan (Damaera, 2026-11-28):** Turso masuk walaupun masih beta.
+  Tujuan sesudahnya: database yang direplikasi, satu master dan beberapa
+  replica baca, seperti rqlite atau dqlite tetapi di atas Turso.
+- **Yang masih terbuka, bentuk masuknya:**
+  - (a) **Modul bawaan baru `hex/turso`,** di samping `Sqlite`:
+    `Turso.connect(url)`, `Turso.t = Sql.t<Turso.dialect>`. `Sqlite`
+    tetap SQLite C. Sesuai D136 (driver resmi adalah bawaan) dan D140
+    (driver dipilih di kode). Crate `turso` menjadi dependency
+    `hex-runtime`, jadi ukuran binary yang tidak memakainya diukur dulu,
+    seperti D147.
+  - (b) Engine di bawah `Sqlite` diganti Turso. Semua program SQLite
+    lalu berjalan di engine beta, dengan fitur SQLite yang belum ada di
+    sana.
+  - (c) Paket di luar compiler, lewat `[native]` dan `hex-ffi`
+    (`Turso.Driver.connect`). Versinya bebas dari rilis compiler, tetapi
+    scope `hex/` sudah tertutup (D136) dan `packages/` sudah dihapus
+    (T226), jadi belum ada tempat resminya.
+  - **Usulan:** (a), ditandai eksperimental di dokumennya.
+  - **Dipilih (Damaera, 2026-11-28):** (a), modul `hex/turso`.
+    Tugasnya T246 (percobaan dan rincian) dan T247 di fase F6b
+    `docs/plan-m6.md`.
+- **Yang diputuskan di T246, sebelum kode:**
+  - konflik: transaksi bersamaan yang mengubah data yang sama membuat
+    salah satunya gagal dan harus diulang. Bentuknya di `Sql` (kode di
+    `Sql.Database`, atau konstruktor `sqlError` baru) dan apakah ada
+    pembantu yang mengulang (`~retries`);
+  - dialek `Query` (F6, sudah selesai): SQL-nya sama dengan SQLite,
+    tipe tandanya berbeda, jadi `Query` harus mengenal `Turso.dialect`;
+  - io: API Turso tidak memblokir, jadi mungkin bisa berjalan di
+    scheduler Hex tanpa pool blocking. Diperiksa di tugasnya;
+  - kapan: tugas sendiri dengan nomor baru di `docs/plan-m6.md`;
+    urutannya terhadap F4 yang sedang berjalan ditanyakan.
+- **Replikasi** (satu master, replica baca) bukan bagian keputusan ini
+  dan belum punya tugas. Diarahkan ke M8 (Damaera, 2026-11-28, "mungkin");
+  modul `hex/turso` sendiri tetap di M6 (F6b). Catatan awalnya:
+  - satu master dengan replica baca adalah replikasi primary-replica
+    (seperti streaming replication Postgres, LiteFS, embedded replica
+    libSQL), bukan Raft seperti rqlite dan dqlite. Raft memberi
+    pemilihan master otomatis dan tulis yang baru sah sesudah mayoritas
+    menyimpannya; primary-replica jauh lebih sederhana;
+  - log replikasi tetap satu urutan, jadi tulis bersamaan menolong di
+    master saat banyak transaksi terbuka sekaligus, bukan menaikkan
+    batas commit per detik;
+  - Turso punya `turso::sync` dan pencatatan perubahan (CDC); keduanya
+    diperiksa dulu sebelum menulis replikasi sendiri.
+  - **Bentuk yang dituju (Damaera, 2026-11-28):** seperti LiteFS, di
+    atas Turso. Satu node menulis, banyak replica baca, dan setiap node
+    tetap memakai pustaka Turso langsung untuk query: baca dijawab dari
+    file lokal, tanpa lewat jaringan. Ini model embedded replica.
+  - Yang mengikuti dari bentuk itu, untuk diputuskan nanti:
+    - letak replikasinya: di bawah pustaka (lapisan io atau WAL Turso,
+      tanpa FUSE seperti LiteFS), atau di sampingnya (perubahan baris
+      lewat CDC yang diterapkan replica);
+    - tulis dari node replica: ditolak, atau diteruskan ke penulis;
+    - "baca tulisanku sendiri": replica menunggu sampai posisi log
+      tertentu sebelum menjawab;
+    - siapa yang menjadi penulis, dan cara menggantinya.
+  - T246 mencatat yang relevan saat memeriksa crate-nya: lapisan io yang
+    bisa diganti, apa yang ada di disk dalam mode MVCC, CDC, dan apakah
+    `turso::sync` bisa dipakai tanpa Turso Cloud.
+- **Status:** diputuskan (Damaera, 2026-11-28): modul `hex/turso`;
+  rinciannya menunggu T246

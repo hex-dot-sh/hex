@@ -3139,6 +3139,56 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
     regresi; Linux arm64 `scripts/linux.sh --quick` (CARGO_BUILD_JOBS=2)
     lolos.
 
+### F6b. Turso sebagai engine SQLite kedua (D198)
+
+Ditambahkan 2026-11-28 atas permintaan Damaera: Turso (tulis ulang SQLite
+dalam Rust) masuk sebagai modul bawaan `hex/turso` di samping `Sqlite`,
+walaupun masih beta, karena tulis bersamaannya (MVCC, `BEGIN
+CONCURRENT`). `Sqlite` tetap SQLite C. Replikasi (satu master, replica
+baca) bukan bagian fase ini; lihat "Belum di M6".
+
+- [ ] **T246: Percobaan dan rincian `hex/turso`** (D198), sebelum kode,
+  seperti T201 dan T226:
+  - **Versi dan fitur crate `turso`:** saat ditulis yang terbaru
+    0.9.0-pre.6 (pra-rilis). Dipilih antara rilis stabil terakhir dan
+    pra-rilis. Fitur bawaannya `mimalloc`, `fts` dan `simd`; `mimalloc`
+    diperiksa terhadap allocator runtime sendiri (T90), dan `sync`
+    (tokio, hyper) tidak dinyalakan.
+  - **Ukuran:** hello world dan program `Sqlite` dengan dan tanpa crate
+    itu di `hex-runtime`, di macOS dan `--target aarch64-linux`; arsip
+    runtime dan waktu build runtime. Program yang tidak menyebut `Turso`
+    tidak boleh membawanya (cara ukur D147).
+  - **Io:** apakah panggilannya dijalankan di pool blocking seperti
+    `Sqlite` (`#[export(blocking)]`), atau bisa di scheduler Hex karena
+    API-nya tidak memblokir.
+  - **Tulis bersamaan:** cara menyalakan MVCC, `BEGIN CONCURRENT`, dan
+    bentuk error konflik; percobaan kecil N task menulis satu file.
+  - **Yang belum ada di Turso:** program test `Sqlite` yang ada
+    (`sqlite_driver_runs_statements`) dijalankan terhadap Turso, dan
+    selisihnya didaftar.
+  - Hasilnya ditulis sebagai rincian D198 (versi, io, bentuk konflik di
+    `Sql`, pembantu yang mengulang transaksi atau tidak, `Query`), dan
+    ditanyakan sebelum T247.
+
+  Tidak ada kode yang di-commit selain percobaan yang dibuang lagi.
+- [ ] **T247: `hex/turso`** (D198), sesudah T246:
+  - `lib/hex/Turso.hex`: `dialect`, `t = Sql.t<dialect>`,
+    `Turso.connect(url)`; nilai dan error seperti `Sqlite`;
+  - transaksi biasa lewat `Sql.transaction`, dan transaksi bersamaan
+    dengan konflik dalam bentuk yang diputuskan di T246;
+  - `Query` mengenal `Turso.dialect` dengan SQL dialek SQLite, dan
+    `Turso.schema` di samping `Sqlite.schema` (D140 rincian 6);
+  - kodenya di `hex-runtime`, di-link hanya kalau `Turso` disebut;
+  - spec: stdlib §6 (tabel modul, bagian Databases, tanda
+    eksperimental) dan reference §14.
+
+  Test: test driver `Sqlite` yang berlaku, terhadap Turso; N task
+  menulis bersamaan tanpa saling menunggu; konflik dan pengulangannya;
+  `Query` pada `Turso.t`; `Turso` dan `Sqlite` di satu program; binary
+  tanpa `Turso` tidak membawanya. `bench/check.sh --stats-only`, A/B
+  tulis di `bench/db` (yang sekarang hanya `SELECT`), dan Linux arm64
+  `--quick`.
+
 ### F7. Paket (D110, D111, D139)
 
 - [ ] **T187: Manifest dan lock workspace** (D110):
@@ -3302,6 +3352,11 @@ dikerjakan sesudah T226, karena memakai `Sql.t<'d>`.
   bertipe, penyimpanan objek S3. Migrasi database sudah ada (T183).
 - **SQL:** MySQL (`hex/mysql`), `Query.filter` satu ke banyak di dalam
   `map` (D102), dan `lateral` join.
+- **Replikasi di atas Turso (D198):** satu penulis dan beberapa replica
+  baca, seperti LiteFS, dengan pustaka Turso dipakai langsung di setiap
+  node. Diarahkan ke M8 (Damaera, 2026-11-28, belum pasti). Belum punya
+  keputusan dan tugas; `turso::sync` dan pencatatan perubahan (CDC)
+  Turso diperiksa dulu sebelum menulis sendiri.
 - **Platform:** Windows, x86-64 dan arm64 (D113).
 - **Setelah v0.1:** WebSocket, HTTP/3, `select`, `dyn`, associated
   types, dan mode embedded (overview, Non-goals).
