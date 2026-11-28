@@ -3843,6 +3843,57 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
   goyah di Linux arm64: "a client that goes away: the feed stopped"
   kadang `false`.
 
+- [ ] **Ditemukan di putaran kedua (2026-11-28), belum diperbaiki.**
+  Sekitar 620 program uji pada build 5cb4cd9, debug dan `--release`,
+  di area yang belum tersentuh putaran pertama. Tidak ada segfault,
+  kebocoran atau bug keamanan memori. Tujuh yang pertama dijalankan
+  ulang dan terbukti; B4 dan B5 dari laporan saja.
+  - **B1–B3, satu akar: variabel `let mut` dibaca terlambat** (hasil
+    salah, kedua build). `ExprKind::Var` di `lower.rs` memberi VarId
+    variabelnya sendiri, bukan salinan nilainya; hanya `let b = a` yang
+    dikhususkan.
+    - **B1:** `let y = { x }` lalu `x = 5` membuat `y` ikut 5; begitu
+      juga array (`ys` ikut berubah sesudah `xs->Array.push`). Melanggar
+      "`let` tidak pernah berubah" (§4).
+    - **B2:** `for i in 0 to hi` membaca `hi` tiap putaran. Kalau badan
+      loop mengubah `hi`: debug berhenti terlalu cepat, `--release`
+      berputar tanpa henti.
+    - **B3:** operan dibaca sesudah operan berikutnya jalan: `pair(x, {
+      x = 5; x })` memberi `(5, 5)`, `y + { y = 10; y }` memberi 20;
+      juga guard `switch` dan `xs[i] = { i = 2; 5 }`.
+  - **B6: `String.padStart`/`padEnd` dengan panjang raksasa
+    menghentikan seluruh proses** (`memory allocation ... failed`,
+    SIGABRT), bukan panic "out of memory" yang ditangkap `Task.isolate`
+    seperti `Array.make` dan `String.repeat`. `hex_string_pad`
+    (`string.rs`) mengumpulkan ke `String` Rust. Terkait:
+    `Array.make(Int.maxValue, ())` macet.
+  - **B4: compiler kena stack overflow pada rantai datar yang panjang**
+    (`1 + 1 + ...` 2.000 suku di biner debug, `else if` 1.600): parser
+    membatasi kedalaman bersarang (`MAX_DEPTH`), tetapi rantai kiri
+    dibangun berulang dan pass sesudahnya rekursif.
+  - **B5: waktu compile tumbuh lebih cepat dari linear:** literal array
+    4.000 int 15 detik; `switch` 500 lengan int 18 detik, 1.000 lengan
+    lebih dari 60 detik; `switch` 400 string 10 detik.
+  - **B7: trait berparameter tipe:** method yang tidak menyebut
+    parameternya tidak bisa dipanggil (`trait Sized<'a>` dengan `size:
+    self => int`: "mismatched types").
+  - **B8: `for` atas `Map` dan `Set` ditolak,** padahal reference §6
+    dan §8 menyebut map bisa di-iterasi. `Map.entries` jalan.
+  - **B9: `@deriving(Json)` menolak semua tipe angka selain `int` dan
+    `float`,** padahal tabel reference §8 menyebut angka lain dan
+    `i128`/`u128` sebagai string.
+  - **B10: `hex fmt` menolak file dengan komentar di dalam `${ }`**
+    ("formatting would lose a comment").
+  - **B11, kecil:** pesan panic `Int.shiftLeft(1, 64)` berbunyi "a int"
+    dan "64 - 1" yang tidak dihitung; fungsi generik lokal beranotasi
+    (`let id = (x: 'a): 'a => x` di dalam fungsi) tidak bisa dipakai.
+  - **Pertanyaan yang spec belum jawab** (tidak dihitung bug):
+    `Some(None)` dan NaN di JSON, cara meneruskan `option` ke argumen
+    `=?`, tipe fungsi berlabel, backtick dan `${` literal di dalam
+    template, `String.slice(3, 3)` di tengah karakter, kunci yang
+    diganti `Map.set`, `Task.timeout` dengan `~ms=0`, dan deadlock
+    channel yang macet diam-diam.
+
 ## Urutan dan ketergantungan
 
 - **Mulai setelah M5.** F6 butuh `Sql`, driver, dan `Date` (T131–T135,
