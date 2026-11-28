@@ -7,7 +7,9 @@
 # It starts its own container, `hex-postgres-test`, on port 55432, with
 # TLS on (the image's self-signed certificate), runs
 # `postgres_driver_runs_statements`, the queries of `Query` against
-# arrays (`postgres_queries_give_what_arrays_give`, T180), the rows that
+# arrays (`postgres_queries_give_what_arrays_give`, T180), conflicts that
+# `Sql.transaction(~retries)` runs again (`postgres_conflicts_run_again`,
+# T247), the rows that
 # `Query` writes on PostgreSQL and SQLite in one program
 # (`postgres_and_sqlite_write_the_same_rows`, T182), joins and queries
 # built while the program runs (`postgres_and_sqlite_join_the_same_rows`,
@@ -62,6 +64,9 @@ cd "$root"
 export HEX_TEST_POSTGRES="postgres://postgres:secret@localhost:$port/postgres"
 cargo test -p hex-cli --test package postgres_driver -- --nocapture
 cargo test -p hex-cli --test package postgres_queries -- --nocapture
+# Conflicts a transaction gets, given by `Sql.transaction` and run again
+# with `~retries` (T247, D201).
+cargo test -p hex-cli --test package postgres_conflicts -- --nocapture
 # The same rows written on PostgreSQL and SQLite in one program (T182),
 # joined and built while the program runs (T181), written after
 # `sortBy`, `take` and `skip` (T240), and by another key than the primary

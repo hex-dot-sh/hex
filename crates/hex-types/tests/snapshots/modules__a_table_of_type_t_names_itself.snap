@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"let rows = OrderLines.t\\nlet posts = Blog.Post.t\\n\",\n&[(\"orderLines.hex\",\n\"@deriving(Query.Table)\\npub type t = {@primary id: int}\\n\",),\n(\"blog.hex\",\n\"pub module Post = {\\n  @deriving(Query.Table)\\n  pub type t = {@primary id: int}\\n}\\n\",),],)"
 ---
-loaded: [core/prelude.hex, core/Option.hex, core/Array.hex, core/Task.hex, core/Channel.hex, core/integer.hex, core/Result.hex, hex/Sql.hex, core/Char.hex, core/String.hex, hex/Date.hex, hex/Query.hex, orderLines.hex, blog.hex]
+loaded: [core/prelude.hex, core/Option.hex, core/Array.hex, core/Task.hex, core/Math.hex, core/Channel.hex, core/integer.hex, core/Result.hex, hex/Sql.hex, core/Char.hex, core/String.hex, hex/Date.hex, hex/Query.hex, orderLines.hex, blog.hex]
 rows: Query.query<OrderLines.t>
 posts: Query.query<Blog.t>
 

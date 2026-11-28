@@ -2814,6 +2814,31 @@ let any = (db: Sql.t<'d>) => db->Query.migrate(schema)
 }
 
 #[test]
+fn turso_is_a_driver_of_its_own() {
+    // T247 (D198 P5–P7): `Turso.t` has a dialect of its own, so it is no
+    // `Sqlite.t`, and its schema migrates only a `Turso.t`; `~mvcc` and
+    // `~retries` are labelled; `Turso.Driver` is the module itself.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Query.Table)
+@name("projects")
+type project = {@primary id: int, title: string}
+let schema = Turso.schema("tenant", [projects])
+
+let opened = (): result<unit, Sql.sqlError> => {
+  let db = Turso.connect("sqlite:app.db")?
+  let wal = Turso.connect("sqlite:wal.db", ~mvcc=false)?
+  let n = Sql.transaction(db, tx => Sql.execute(tx, "select 1", []), ~retries=3)?
+  let lost = Sql.isConflict(Sql.Connection("refused"))
+  db->Query.migrate(schema)
+}
+let lite = (db: Sqlite.t) => db->Query.migrate(schema)
+let same = (db: Turso.t): Sqlite.t => db
+let old = Turso.Driver.connect("sqlite:app.db")
+"#
+    ));
+}
+
+#[test]
 fn reference_cycles_of_d186() {
     // T183 (D186): `@references` names a table declared below it in the
     // same file, and each cycle of references between tables needs an

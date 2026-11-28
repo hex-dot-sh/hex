@@ -3301,7 +3301,7 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
     bawaan dengan `~mvcc=false` untuk WAL.
 
   Tidak ada kode yang di-commit selain percobaan yang dibuang lagi.
-- [ ] **T247: `hex/turso`** (D198, rincian T246: P1–P8 di D198), sesudah
+- [x] **T247: `hex/turso`** (D198, rincian T246: P1–P8 di D198), sesudah
   T246:
   - `crates/hex-runtime`: dependency `turso = { version = "=0.8.4",
     default-features = false }` dan `turso.rs` dengan `#[export(blocking)]`
@@ -3353,6 +3353,110 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
   (yang sekarang hanya `SELECT`) dengan `Sqlite` dan `Turso`, dan Linux
   arm64 `--quick`. Ukuran hello dan program `Sqlite` diukur lagi
   (D198: hello Linux 1.471.888 byte).
+
+  Catatan hasil (2026-11-28, macOS arm64; keputusan baru D201 dan D202):
+  - **Driver** `crates/hex-runtime/src/turso.rs` (crate `turso` =0.8.4
+    tanpa fitur bawaan): `#[export(blocking)]` dengan `block_on` kecil
+    (`Pending` dipoll lagi: `Statement::step` sudah menjalankan io-nya);
+    nilai, jawaban dan error memakai tipe `sqlite.rs`. Placeholder
+    dihitung sendiri seperti SQLite menomorinya (`?`, `?N`, `:a`, `@a`,
+    `$a`; tanda kutip dan komentar dilewati), jadi argumen kurang tetap
+    `SQLITE_RANGE`; argumen bernama yang tidak dipakai dibuang. Kode
+    lanjutan dari teks (`_UNIQUE`, `_NOTNULL`, `_FOREIGNKEY`, `_CHECK`;
+    kunci primer `integer` tetap `_UNIQUE`, SQLite memberi `_PRIMARYKEY`),
+    awalan "Parse error: " dibuang supaya pesannya sama dengan SQLite,
+    `IoError` saat membuka menjadi `SQLITE_CANTOPEN`.
+  - **Koneksi:** tiap panggilan meminjam koneksi yang menganggur atau
+    membuka yang baru, dan paling banyak 8 disimpan. Tidak ada batas yang
+    ditunggu: dengan batas 8 seperti `Sqlite`, 32 task yang tidur di dalam
+    transaksi macet, karena semua worker (dan 16 cadangan) menunggu
+    koneksi di dalam panggilan blocking sementara task pemegang koneksi
+    butuh worker. Mode WAL tetap punya antrean penulis dan `WRITE_WAIT`
+    seperti `Sqlite` (batas yang sama berlaku di sana).
+  - **MVCC:** `begin` = `BEGIN CONCURRENT`; transaksi yang mendapat
+    konflik (`SQLITE_BUSY_SNAPSHOT`, juga saat `COMMIT`) diingat, statement
+    sesudahnya ditolak dengan konflik itu, dan `finish` memberikannya.
+    Dicoba: `BEGIN IMMEDIATE` (`beginMigration`) di mode MVCC saling
+    menunggu dengan migration lain tetapi tidak menahan `BEGIN CONCURRENT`
+    (dicatat di D201; stdlib §6).
+  - **Race di turso 0.8.4** (ditemukan di cek Linux): dua koneksi yang
+    memulai transaksi pertama database baru bersamaan bisa sama-sama
+    membuat page 1, dan yang kedua panic (`! self.db_initialized()` di
+    `Pager::allocate_page1`: `maybe_allocate_page1` memeriksa lalu
+    mengunci). Enam task yang me-migrate database `:memory:` baru
+    memicunya di Linux, tidak di macOS. `turso_open` kini menjalankan
+    `BEGIN IMMEDIATE; COMMIT` di koneksi pertama sebelum ada koneksi lain;
+    unit test `a_new_database_written_at_once` (8 thread, 1.000 database
+    baru) panic di Linux tanpa itu dan lolos dengannya.
+  - **`Sql.isConflict`** dan **`Sql.transaction(db, f, ~retries=0)`**
+    (tidur 1, 2, 4 ... sampai 50 ms); driver Postgres juga mengingat
+    `40001`/`40P01` (D201 (c)).
+  - **Compiler:** `Turso.dialect` menulis SQL SQLite
+    (`hex-codegen/src/lower/query.rs`), `SchemaDialect::Turso` dan
+    `Turso.schema` (`check/schema.rs`), `Turso.Driver` (`resolve.rs`),
+    `hex/Turso.hex` (`stdlib.rs`), sembilan simbol di `intrinsics.rs`.
+  - **`hex db`** (D201): URL `sqlite:`/`file:`, runner Turso di
+    `target/db/turso/`, mode dari file (`app.db-log` atau byte 18 = 255:
+    MVCC; file baru: MVCC) lewat `HEX_DB_MVCC`; `snapshot.json` memakai
+    `"dialect": "sqlite"`.
+  - **Satu program per file** (D202, ditemukan di sini): Turso 0.8.4
+    mengunci file per proses di kedua mode; program kedua mendapat
+    `Sql.Connection("cannot open ...: another program has it open; Turso
+    lets one program open a file at a time")`.
+  - **Test:** `turso_driver_runs_statements` (program
+    `sqlite_driver_runs_statements` terhadap Turso, MVCC dan WAL, keluaran
+    sama persis; header file 255 dan 2); `turso_transactions_write_at_once`
+    (8 dan 32 task dengan transaksi terbuka bersamaan tanpa error,
+    konflik dua transaksi, penghitung 8 x 100 = 800 dengan `~retries`,
+    WAL bergiliran, URL dengan `?cache=shared` ditolak);
+    `turso_and_sqlite_write_the_same_rows` (keempat kasus `query_cases`
+    di `Turso` dan `Sqlite` dalam satu program);
+    `only_a_program_that_names_turso_holds_it`;
+    `postgres_conflicts_run_again` (dengan `HEX_TEST_POSTGRES`);
+    `migrations_run_on_turso` dan `a_program_migrates_turso_databases`
+    di `tests/db.rs`; unit test driver (`a_conflict_is_told_by_its_text`
+    mengunci teks konflik, placeholder, konflik mengakhiri transaksi,
+    foreign key); snapshot `turso_is_a_driver_of_its_own`; contoh doc
+    `Turso.connect`, `Sql.isConflict` dan `Sql.transaction(~retries)`.
+    Snapshot `names_in_scope` (ada `Turso`) dan
+    `a_table_of_type_t_names_itself` (`Sql.hex` kini memuat `core/Math`)
+    diterima.
+  - **Ukuran** (byte; runtime `--release`; D198 di kurung):
+    `libhex_runtime.a` macOS 73.999.912 (73.921.184), aarch64-linux
+    104.284.384 (104.242.192); hello macOS 869.528 debug dan 851.912
+    `--release` (869.488, 851.856), aarch64-linux 1.472.720 (1.471.888);
+    program `Sqlite` macOS 2.906.072 dan 2.904.936 (2.906.400,
+    2.905.184), aarch64-linux 3.267.040 (3.268.320); program `Turso`
+    yang sama: macOS 19.378.104 dan 19.377.064, aarch64-linux
+    15.562.832.
+  - **A/B tulis** (`bench/db/write.sh` baru dengan `bench/db/hex-write`,
+    tanpa Docker; satu file, transaksi per tulisan, median 3 putaran x
+    3 s, mesin tidak tenang, load 7 sampai 10; transaksi per detik):
+    8 worker, `insert`: `Sqlite` (WAL) 16.973, `Turso` WAL 20.500,
+    `Turso` MVCC 44.528; `update` (baca lalu tulis satu dari 10.000
+    baris, `~retries`): 21.165, 14.583 dan 37.216. Satu worker,
+    `insert`: 12.513, 13.017 dan 18.928; `update`: 21.739, 14.644 dan
+    16.800. MVCC memakai CPU jauh lebih banyak (8 worker: 6 s user dan
+    12 s sys lawan 0,4 dan 1,9 untuk `Sqlite`) dan RSS sampai 129 MB
+    (`Sqlite` 11 MB). Kedua engine `synchronous` FULL. Catatan sampingan:
+    `Sqlite.connect` membiarkan jurnal `delete` bawaan SQLite; dengan itu
+    `insert` 8 worker hanya 4.964.
+  - **Cek:** `cargo fmt`, `cargo clippy --workspace --all-targets`
+    bersih; `cargo test --workspace --no-fail-fast`: 1029 lolos, 2
+    dilewati, dan 2 snapshot yang berubah karena tugas ini (lihat di atas)
+    diterima lalu lolos; `scripts/postgres.sh` (PostgreSQL 17) lolos
+    semua, termasuk `postgres_conflicts_run_again` dan `tests/db.rs`;
+    `bench/check.sh --stats-only` tanpa regresi; Linux arm64
+    `scripts/linux.sh --quick` (`CARGO_BUILD_JOBS=2`) lolos: 1031 lolos,
+    2 dilewati. Dua run pertama gagal karena hal yang kini diperbaiki: (1)
+    volume target bersama memakai `hex-types` hasil build checkout T214
+    (mtime sumber worktree ini lebih tua), jadi sumber di-`touch` dulu,
+    dan sesudahnya crate workspace di volume dibersihkan (`cargo clean
+    -p`) supaya run berikutnya membangun dari sumbernya sendiri; (2)
+    `only_a_program_that_names_sqlite_holds_it` mencari "SQLite format 3",
+    yang ada juga di data Turso yang ikut program debug di Linux (D198
+    P8): kini mencari "automatic index on" (khas SQLite C); (3) race di
+    atas.
 
 ### F7. Paket (D110, D111, D139)
 

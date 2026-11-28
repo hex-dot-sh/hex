@@ -107,8 +107,10 @@ Masih di sini (2026-11-14):
 | D195 | diputuskan | bentuk selector CSS bertipe di `Htmx` (T245 selesai): `Htmx.Css.t` (tag HTML sebagai variant datar seperti `Css.Form`, `Custom`, `Class`, `Id`, `Attribute`, `AttributeIs`, `And`, `Descendant`, `Child`, `Any`), pseudo-class nanti, `Matches` menggantikan `Selector`, escape heksadesimal |
 | D196 | diputuskan | rincian `hex dev` me-reload browser (T178 selesai): `hex dev` melayani SSE di port acak 127.0.0.1 dan memberi alamatnya lewat `HEX_DEV_RELOAD`; skrip disuntikkan di pohon `Html.t` sebagai anak terakhir `body` oleh `Http.reply`; runtime Rust tidak disentuh |
 | D197 | diputuskan | bentuk `Http.Cookie` (T212 selesai): `Http.Cookie.key` dan `keyFromEnv` (`HEX_COOKIE_KEY`, koma = rotasi), nilai bertanda tangan `exp.nilai.tanda` dengan konteks, `sign` dan `unsign` publik, `getSigned` memberi `option`, `sameSite = Lax | Strict | CrossSite`, panic untuk kesalahan pemrogram |
-| D198 | diputuskan | `hex/turso` di samping `Sqlite` untuk tulis bersamaan (MVCC, `BEGIN CONCURRENT`); rincian T246 selesai: turso 0.8.4 tanpa fitur, io blocking, `~mvcc=false` untuk WAL, konflik `SQLITE_BUSY_SNAPSHOT` dan `Sql.isConflict`, `~retries`; dikerjakan di T247; replikasi M8 |
+| D198 | diputuskan | `hex/turso` di samping `Sqlite` untuk tulis bersamaan (MVCC, `BEGIN CONCURRENT`); rincian T246 selesai: turso 0.8.4 tanpa fitur, io blocking, `~mvcc=false` untuk WAL, konflik `SQLITE_BUSY_SNAPSHOT` dan `Sql.isConflict`, `~retries`; T247 selesai (tambahan D201, D202); replikasi M8 |
 | D199 | diputuskan | bentuk body streaming, `Http.sse` dan multipart (T213 selesai): `~feed` opsional yang dijalankan dan dibatalkan server, `Body.Stream(Http.Body.stream)`, event SSE sebagai record, part multipart sebagai `response`, pembaca `~count` di `Http.test`; semua sesuai usulan |
+| D201 | diputuskan | rincian `hex/turso` yang tidak dijawab D198 (T247): `hex db` membuka file Turso dengan modenya sendiri (file baru MVCC), URL seperti SQLite, kunci `snapshot.json` `"sqlite"`; driver Postgres juga mengingat konflik untuk `~retries`; semua sesuai usulan |
+| D202 | diputuskan | `hex/turso`: satu program per file Turso di kedua mode (Turso 0.8.4 mengunci file per proses), dengan error yang jelas; sesuai usulan (a) |
 
 ---
 
@@ -7613,7 +7615,7 @@ Masih di sini (2026-11-14):
   MVCC bawaan dengan `~mvcc=false`, konflik sebagai
   `SQLITE_BUSY_SNAPSHOT` dan `Sql.isConflict`, `Sql.transaction(~retries)`,
   `Turso.dialect`, ukuran Linux diterima) diputuskan di T246 (selesai);
-  dikerjakan di T247
+  dikerjakan di T247 (selesai 2026-11-28; tambahan D201 dan D202)
 
 ## [2026-11-28] D199. Body streaming, `Http.sse` dan multipart (T213)
 - **Konteks:** stdlib §5 menulis `Http.stream(~status, ~headers, ch)` yang
@@ -7702,3 +7704,77 @@ Masih di sini (2026-11-14):
     `~feed`.
 - **Keputusan (Damaera, 2026-11-28):** (a)–(d) sesuai usulan.
 - **Status:** diputuskan (Damaera, 2026-11-28)
+
+## [2026-11-28] D201. `hex db` untuk `Turso.schema`, dan `~retries` di Postgres (T247)
+- **Konteks:** T247 menambah `Turso.schema` di samping `Sqlite.schema`
+  (D198 P7), dan test `hex db` di `crates/hex-cli/tests/db.rs` dijalankan
+  terhadap Turso. D198 tidak menjawab tiga hal:
+  - **(a) URL dan mode file di `hex db`.** Runner `hex db` dibangun per
+    dialek di `target/db/<dialek>/` dan membuka database dengan
+    `DRIVER.connect(url)`. `Turso.connect(url)` menyalakan MVCC, jadi
+    `hex db migrate` mengubah file mode WAL (program dengan
+    `~mvcc=false`) menjadi MVCC, yang tidak terbaca `sqlite3` sampai
+    program membuka dengan `~mvcc=false` lagi. Mode file terbaca dari
+    header (byte 18 dan 19: 2 untuk WAL, 255 untuk MVCC; dicoba di T247).
+    - (1) URL seperti SQLite (`sqlite:`, `file:`); runner Turso di
+      `target/db/turso/`; `hex db` membaca header dan membuka file dengan
+      modenya sendiri, file baru dengan MVCC seperti `Turso.connect`
+      (lewat variabel lingkungan ke runner, tanpa API publik baru);
+    - (2) sama, tetapi runner selalu `Turso.connect(url)` (file menjadi
+      MVCC);
+    - (3) flag `--wal` di `hex db`, dan tanpa itu MVCC.
+    - **Usulan:** (1).
+  - **(b) Kunci `dialect` di `snapshot.json`.** SQL-nya sama dengan SQLite
+    (`db.dialect` = `"sqlite"`, D198 P7). (1) `"sqlite"`: skema yang
+    berpindah dari `Sqlite.schema` ke `Turso.schema` memakai migration dan
+    snapshot yang sama; (2) `"turso"`: berpindah berarti skema bernama
+    baru, seperti antara Postgres dan SQLite. **Usulan:** (1).
+  - **(c) `~retries` di Postgres.** `Sql.transaction(db, f, ~retries)`
+    hanya melihat konflik di `Error` terluar. Driver Turso mengingat
+    konflik dan `finish` mengembalikannya (D198 P6), tetapi driver
+    Postgres tidak: konflik `40001` atau `40P01` yang diterima `f` di
+    tengah transaksi menjadi `Error` milik `f` (tipe `'e`), dan tidak
+    diulang. (1) driver Postgres juga mengingatnya (beberapa baris di
+    `lib/hex/Postgres.hex`: `finish` memberi konflik itu), jadi
+    `~retries` sama di kedua driver; test-nya hanya jalan dengan
+    `HEX_TEST_POSTGRES`; (2) di Postgres hanya konflik saat `COMMIT` yang
+    diulang, dan dokumen mengatakannya. **Usulan:** (1).
+- **Catatan percobaan T247** (bukan pertanyaan): di mode MVCC, `BEGIN
+  IMMEDIATE` (dipakai `beginMigration`) saling menunggu dengan `BEGIN
+  IMMEDIATE` lain lewat `busy_timeout`, tetapi tidak menahan transaksi
+  `BEGIN CONCURRENT`: yang commit selama migration berjalan bisa gagal
+  dengan konflik, juga saat `COMMIT` (bukan hanya saat menulis), dan
+  diulang oleh `~retries`.
+- **Dipilih (Damaera, 2026-11-28):** (a) (1), (b) (1) dan (c) (1), semuanya
+  seperti usulan.
+- **Status:** diputuskan (Damaera, 2026-11-28); T247 selesai
+
+## [2026-11-28] D202. Satu proses per file Turso (T247)
+- **Konteks:** ditemukan di T247, tidak dicoba di T246. Turso 0.8.4
+  mengunci file database untuk proses yang membukanya: program kedua
+  (atau `hex db migrate` saat program berjalan) gagal dengan "Locking
+  error: Failed locking file '...'. File is locked by another process",
+  di mode MVCC dan WAL. Di dalam satu proses, beberapa `Turso.connect`
+  ke satu file berjalan. `Builder::experimental_multiprocess_wal(true)`
+  membolehkan beberapa proses, hanya di mode WAL ("MVCC does not support
+  multiprocess access"). `Sqlite` (SQLite C) membolehkan beberapa proses.
+  Test T228 `clients` (dua program me-migrate satu database bersamaan)
+  dan dokumen D190 ("programs, tasks and `hex db migrate` running at
+  once") menganggap beberapa proses.
+- **Opsi:**
+  - (a) Satu program per file Turso, di kedua mode. Error-nya jelas:
+    `Sql.Connection("cannot open app.db: another program has it open;
+    Turso lets one program open a file at a time")`; dokumen `Turso` dan
+    `Query.migrate` mengatakannya; test `clients` untuk Turso tanpa
+    bagian "dua program bersamaan".
+  - (b) Seperti (a) di mode MVCC, dan mode WAL menyalakan
+    `experimental_multiprocess_wal` supaya beberapa program berbagi satu
+    file seperti SQLite. Fitur eksperimental di engine beta; berpindah
+    mode file (MVCC ke WAL) dengan flag itu perlu dicoba dulu.
+  - (c) Tunda: `Turso` tetap seperti sekarang (pesan error crate apa
+    adanya) dan dicatat untuk nanti.
+- **Usulan:** (a): satu perilaku untuk kedua mode, tanpa flag
+  eksperimental lagi di atas engine beta; WAL dengan banyak proses bisa
+  ditambah nanti kalau dibutuhkan, dan `Sqlite` tetap ada untuk itu.
+- **Dipilih (Damaera, 2026-11-28):** (a), seperti usulan.
+- **Status:** diputuskan (Damaera, 2026-11-28); T247 selesai

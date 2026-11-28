@@ -1849,7 +1849,7 @@ impl<'a> Resolver<'a> {
                 self.report(diagnostic);
                 return None;
             }
-            if matches!(built_in, Some("Postgres" | "Sqlite")) && text == "Driver" {
+            if matches!(built_in, Some("Postgres" | "Sqlite" | "Turso")) && text == "Driver" {
                 // The fix drops `.Driver`.
                 let start = path.last().map_or(name.span.start, |m| m.span.end);
                 let diagnostic = diagnostic
