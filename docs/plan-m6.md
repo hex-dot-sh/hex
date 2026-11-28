@@ -3782,14 +3782,66 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
   Linux arm64 `--quick` (CARGO_BUILD_JOBS=2): 1013 lolos; percobaan
   pertama gagal sebelum mulai karena dua build image Docker bertabrakan
   dengan cek Linux sesi lain (`unable to lease content`).
-- [ ] **Belum diperbaiki, dari pencarian yang sama:**
-  - `Shared.update` di dalam `update` cell yang sama macet selamanya;
-  - tipe yang tidak `pub` bocor lewat fungsi `pub`: file lain bisa
-    membaca field-nya dan membuat nilai baru dengan spread;
-  - `impl Ord` buatan sendiri tanpa `impl Eq`: `a <= b` dan `a >= b`
-    benar sementara `a == b` salah;
-  - `result` yang dibuang sebagai pernyataan tidak diperingatkan;
-  - `Some(())` dicetak `Some()`.
+- [x] **R21: `Shared.update` di dalam `update` cell yang sama macet**
+  (reference §12). Diputuskan Damaera 2026-11-28: panic dengan pesan.
+  - **Bug:** `update` atau `modify` sebuah cell di dalam `update` atau
+    `modify` cell yang sama menunggu kuncinya sendiri selamanya.
+  - **Perbaikan:** kunci cell mencatat pemegangnya (task, atau thread di
+    luar scheduler). `hex_shared_lock` yang menemukan task-nya sendiri
+    sebagai pemegang tidak menunggu; stdlib lalu menanyakan
+    `hex_shared_reentered` dan panic dari kode Hex, supaya panic-nya
+    lewat jalur biasa: `Task.isolate` menangkapnya, dan guard luar
+    melepas kuncinya. Pesannya: "Shared.update is already running on
+    this value in this task: ...". Cell lain di dalam sebuah update, dan
+    banyak task pada satu cell, tidak berubah.
+
+  Test: `shared_update_inside_its_own_update_panics` (e2e).
+- [x] **R22: item `pub` yang tipenya menyebut tipe privat** (reference
+  §9). Diputuskan Damaera 2026-11-28: error di deklarasi.
+  - **Bug:** fungsi `pub` yang mengembalikan tipe yang tidak `pub`
+    membuat file lain bisa membaca field-nya dan membuat nilai baru
+    dengan spread; hanya menyebut nama tipenya yang ditolak.
+  - **Perbaikan:** `Checker::exposed`, sesudah tiap file dicek: fungsi,
+    nilai atau tipe yang terlihat di luar filenya (`pub` atau
+    `pub(package)`, dihitung bersama modul di sekelilingnya) tidak boleh
+    bertipe, berfield atau berisi tipe yang terlihat lebih sempit. Tipe
+    hasil inferensi ikut dicek. `pub opaque` menyembunyikan isinya, jadi
+    boleh; `main` dikecualikan, karena hanya dipanggil runtime dan tipe
+    error-nya wajar privat.
+  - **Batasan:** tipe `pub` di dalam modul yang privat masih dianggap
+    `pub`.
+
+  Test: snapshot `an_item_seen_outside_its_file_names_no_private_type`
+  (`hex-types`). Stdlib tidak melanggar aturan ini di satu tempat pun.
+
+  Verifikasi R21 dan R22: `cargo fmt` dan `cargo clippy --all-targets`
+  bersih. `cargo test --no-fail-fast` di worktree: 1019 lolos, 1 gagal,
+  yaitu snapshot IR `shared_additions_and_modify`, yang memang berubah
+  (panggilan `Shared.again()` sesudah `lock`) dan diterima.
+  `bench/check.sh --stats-only` tanpa regresi. Linux arm64
+  (CARGO_BUILD_JOBS=2): 1019 lolos pada run tanpa `--release` ulang.
+  Sebelum itu cek `--quick` berhenti di `http_streams_events_and_parts`
+  (T213), yang goyah di Linux juga tanpa perubahan ini: gagal 2 dari 4
+  kali sendirian pada `main`, di baris "the feed stopped".
+- [x] **Ditinjau dan tidak diubah, dari pencarian yang sama:**
+  - **`impl Ord` sendiri tanpa `impl Eq`** (`a <= b` dan `a >= b` benar,
+    `a == b` salah): itu D78, yang sengaja mengizinkan `impl Ord` saja
+    untuk mengurutkan menurut nama. Aturan ketat sempat ditulis, lalu
+    dibatalkan (Damaera, 2026-11-28: tetap D78), karena
+    `Array.toSorted(compare)` ikut menjadi error. Akibatnya sekarang
+    tertulis di reference §8.
+  - **`result` yang dibuang:** bukan bug. Sudah error sejak D11
+    ("unused `result`"); program uji saya memakai `Int.parse`, yang
+    mengembalikan `option`.
+  - **`Some(())` dicetak `Some()`:** sengaja, seperti `Ok()` ditulis di
+    kode (`derive.rs`).
+- [ ] **Belum ditelusuri:** `tls_clients_check_certificates` gagal di
+  suite penuh dan lolos sendirian (tiga kali pada 2026-11-28).
+  Kemungkinan sama dengan catatan F6: sambungan ke port lokal yang
+  tertutup memberi `EINVAL`, bukan `ECONNREFUSED`, di mesin ini.
+- [ ] **Belum ditelusuri:** `http_streams_events_and_parts` (T213)
+  goyah di Linux arm64: "a client that goes away: the feed stopped"
+  kadang `false`.
 
 ## Urutan dan ketergantungan
 

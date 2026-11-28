@@ -913,6 +913,10 @@ impl Builder<'_, '_> {
             (("Channel", "status"), []) => {
                 self.let_(I64, Value::Runtime("hex_channel_status", Vec::new()))
             }
+            // Whether the lock just asked for is the task's own (R21).
+            (("Shared", "reentered"), []) => {
+                self.let_(Ty::Bool, Value::Runtime("hex_shared_reentered", Vec::new()))
+            }
             // The closure of `Shared.modify`, which the compiler made give
             // back its parameter (D56): the same object.
             (("Shared", "givesBack"), [closure]) => *closure,

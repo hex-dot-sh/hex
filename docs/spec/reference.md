@@ -291,7 +291,7 @@ type appError = Database(dbError) | Network(Http.httpError)
 | `From<'a>` | Error conversion used by `?` | `@deriving(From)`, or `impl` |
 | `Http.Route` | Routing, links and htmx attributes from a value | `@deriving(Http.Route)` |
 
-- **Overriding:** an `impl` of an automatic trait replaces the structural one, for example to compare users by id only.
+- **Overriding:** an `impl` of an automatic trait replaces the structural one, for example to compare users by id only. A type with its own `Eq` needs its own `Ord` and `Hash` too before it is ordered or used as a key. A type with only its own `Ord`, to sort by name for example, keeps the structural `==`: two values may then be neither less nor greater than each other and still not be equal.
 - **Opting out:** `@noShow` prints a type as `<hidden>`, useful for secrets; `@noEq` removes equality, ordering and hashing.
 - **Coherence:** a program has at most one implementation of a trait for a type, and an `impl` must live in the trait's module or the type's module.
 - **Left out of v0.1:** associated types, trait objects (`dyn`) and specialization.

@@ -48,6 +48,15 @@ let put: (guard, 'a) => unit
 // then does (T69).
 let cancelled: () => bool
 let stop: () => unit
+// Whether the `lock` just made was refused because this task holds the
+// cell's lock already: an `update` or `modify` inside its own (R21).
+let reentered: () => bool
+let again = (): unit =>
+  if reentered() {
+    panic(
+      "Shared.update is already running on this value in this task: an update or modify inside its own would wait for itself; use the value its function is given",
+    )
+  }
 // The closure given to `modify`: the compiler has it give back its
 // parameter's last value with its result (D56).
 let givesBack: ('a => 'b) => 'a => ('b, 'a)
@@ -65,6 +74,7 @@ Shared.get(s) == 2
 */
 pub let update = (s: t<'a>, f: 'a => 'a): 'a => {
   let held = lock(s)
+  again()
   if cancelled() { stop() }
   let value = f(get(s))
   held->put(value)
@@ -89,6 +99,7 @@ Shared.get(s) == [1, 2]
 pub let modify = (s: t<'a>, f: 'a => 'b): 'b => {
   let change = givesBack(f)
   let held = lock(s)
+  again()
   if cancelled() { stop() }
   let (result, value) = change(get(s))
   held->put(value)

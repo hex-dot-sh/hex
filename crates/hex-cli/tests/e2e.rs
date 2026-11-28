@@ -1395,6 +1395,48 @@ fn tail_calls_never_grow_the_stack() {
 }
 
 #[test]
+fn shared_update_inside_its_own_update_panics() {
+    // R21: an `update` or `modify` of a cell inside one of the same cell
+    // waited for itself for good. It panics now, a panic `Task.isolate`
+    // takes, and the cell's lock is free again afterwards. Another cell
+    // inside an update, and many tasks on one cell, work as before.
+    let run = run(
+        "shared-reentered",
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let cell = Shared.make(1)\n  \
+         let other = Shared.make(10)\n  \
+         Console.log(cell->Shared.update(a => a + other->Shared.update(b => b + 1)))\n  \
+         Task.scope(s => {\n    \
+         for _ in 1 to 50 {\n      \
+         s->Task.spawn(() => {\n        \
+         let _ = cell->Shared.update(a => a + 1)\n      \
+         })\n    \
+         }\n  \
+         })\n  \
+         Console.log(cell->Shared.get)\n  \
+         let inside = Task.isolate(() => cell->Shared.update(a => {\n    \
+         let _ = cell->Shared.update(b => b + 10)\n    \
+         a + 1\n  \
+         }))\n  \
+         switch inside {\n  \
+         | Ok(n) => Console.log(n)\n  \
+         | Error(f) => Console.log(f.message->String.startsWith(\"Shared.update is already running\"))\n  \
+         }\n  \
+         Console.log(cell->Shared.update(a => a + 1))\n  \
+         let again = Task.isolate(() => cell->Shared.modify((mut a) => {\n    \
+         let _ = cell->Shared.update(b => b + 10)\n    \
+         a\n  \
+         }))\n  \
+         Console.log(again->Result.isOk)\n  \
+         Console.log(cell->Shared.get)\n  \
+         Ok()\n}\n",
+        &[],
+    );
+    assert_eq!(run.stdout, "12\n62\ntrue\n63\nfalse\n63\n");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn tail_calls_on_the_right_of_or_and_and() {
     // R20: the right side of `||` and `&&` is a tail position too, as in
     // the reference's own `isEven` and `isOdd` (section 4). A build

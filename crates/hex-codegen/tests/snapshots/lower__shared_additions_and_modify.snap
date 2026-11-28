@@ -3,6 +3,7 @@ source: crates/hex-codegen/tests/lower.rs
 expression: "ir(\"type state = {mut count: int}\\n\\\n         let hits = Shared.make(0)\\n\\\n         pub let main = (_args: array<string>): result<unit, string> => {\\n  \\\n         let _ = hits->Shared.update(n => n + 1)\\n  \\\n         let s = Shared.make({count: 0})\\n  \\\n         let _ = s->Shared.modify((mut v) => {\\n    \\\n         if v.count > 9 { return false }\\n    \\\n         v.count = v.count + 1\\n    \\\n         true\\n  })\\n  \\\n         Ok()\\n}\\n\")"
 ---
 str0 = "error: "
+str1 = "Shared.update is already running on this value in this task: an update or modify inside its own would wait for itself; use the value its function is given"
 g0: obj = Main.hits
 
 fn Main.main(v0: borrowed obj) -> obj {
@@ -85,52 +86,56 @@ fn Main.main.closure@4:31(v0: obj, v1: i64) -> i64 {
 
 fn Shared.update<int>(v0: borrowed obj, v1: obj) -> i64 {
   v2: obj = runtime hex_shared_lock(v0)
-  v3: bool = runtime hex_task_cancelled()
-  if v3 {
+  on panic dec v1, v2
+  v3: unit = call Shared.again()
+  v4: bool = runtime hex_task_cancelled()
+  if v4 {
     dec v1
     dec v2
     unwind
   } else {
-    v6: unit = ()
-    v4 = v6
+    v7: unit = ()
+    v5 = v7
   }
-  v7: i64 = runtime hex_shared_get_word(v0)
+  v8: i64 = runtime hex_shared_get_word(v0)
   on panic dec v2
-  v8: i64 = call closure v1(v7)
-  v9: unit = runtime hex_shared_put_word(v2, v8)
+  v9: i64 = call closure v1(v8)
+  v10: unit = runtime hex_shared_put_word(v2, v9)
   dec v2
-  return v8
+  return v9
 }
 
 fn Shared.modify<state, bool>(v0: borrowed obj, v1: obj) -> bool {
   v2: obj = runtime hex_shared_lock(v0)
-  v3: bool = runtime hex_task_cancelled()
-  if v3 {
+  on panic dec v1, v2
+  v3: unit = call Shared.again()
+  v4: bool = runtime hex_task_cancelled()
+  if v4 {
     dec v1
     dec v2
     unwind
   } else {
-    v6: unit = ()
-    v4 = v6
+    v7: unit = ()
+    v5 = v7
   }
-  v7: obj = runtime hex_shared_get_object(v0)
+  v8: obj = runtime hex_shared_get_object(v0)
   on panic dec v2
-  v8: obj = call closure v1(v7)
-  v9: bool = field v8.0
-  v10: obj = peek v8.1
-  v16: bool = runtime hex_is_unique(v8)
-  if v16 {
-    free v8
+  v9: obj = call closure v1(v8)
+  v10: bool = field v9.0
+  v11: obj = peek v9.1
+  v17: bool = runtime hex_is_unique(v9)
+  if v17 {
+    free v9
   } else {
-    inc v10
-    dec v8
+    inc v11
+    dec v9
   }
-  v11 = v9
   v12 = v10
-  v14: unit = runtime hex_shared_put_object(v2, v12)
+  v13 = v11
+  v15: unit = runtime hex_shared_put_object(v2, v13)
   dec v2
-  dec v12
-  return v11
+  dec v13
+  return v12
 }
 
 fn Main.main.closure@6:28(v0: obj, v1: obj) -> obj {
@@ -189,4 +194,16 @@ extern fn drop(bool, obj)(v0: obj, v1: u64) -> unit {
   }
   v2: unit = ()
   return v2
+}
+
+fn Shared.again() -> unit {
+  v0: bool = runtime hex_shared_reentered()
+  if v0 {
+    v1: obj = str1
+    on panic dec v1
+    panic v1 at 56:5
+  } else {
+    v4: unit = ()
+    return v4
+  }
 }

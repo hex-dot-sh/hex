@@ -272,10 +272,12 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         checker.file = loaded.id;
         checker.subst.transparent.clear();
         checker.items(&loaded.module.items);
+        checker.exposed(&loaded.module.items, Visibility::Public);
     }
     checker.file = 0;
     checker.subst.transparent.clear();
     checker.items(&module.items);
+    checker.exposed(&module.items, Visibility::Public);
     checker.read_lambdas(module);
     let closures = escape::analyze(module, res);
     let mut checked = checker.finish();
@@ -805,6 +807,167 @@ impl Checker<'_> {
             .iter()
             .find(|file| file.id == self.file)
             .is_some_and(|file| crate::native::package_of(file.file.text()).is_some())
+    }
+
+    /// Reports each item seen outside its file whose type names a type
+    /// that is not (§9, R22): a `pub` function that returns a private
+    /// record would hand out its fields, and a `pub` record with a field
+    /// of a private type would too. `outer` is what the modules around
+    /// `items` allow; an `opaque` type hides what it is made of.
+    fn exposed(&mut self, items: &[Item], outer: Visibility) {
+        fn rank(v: Visibility) -> u8 {
+            match v {
+                Visibility::Private => 0,
+                Visibility::Package => 1,
+                Visibility::Public => 2,
+            }
+        }
+        for item in items {
+            let seen = if rank(item.visibility) < rank(outer) {
+                item.visibility
+            } else {
+                outer
+            };
+            if let ItemKind::Module { items, .. } = &item.kind {
+                self.exposed(items, seen);
+                continue;
+            }
+            if seen == Visibility::Private {
+                continue;
+            }
+            let mut names: Vec<(&Name, Vec<Type>)> = Vec::new();
+            match &item.kind {
+                ItemKind::Let(binding) => {
+                    if let PatternKind::Var(name) = &binding.pattern.kind {
+                        names.push((name, Vec::new()));
+                    }
+                }
+                ItemKind::LetRec(bindings) => {
+                    names.extend(bindings.iter().map(|b| (&b.name, Vec::new())));
+                }
+                ItemKind::LetDecl { name, .. } => names.push((name, Vec::new())),
+                ItemKind::Type(type_item) if !type_item.opaque => {
+                    names.extend(type_item.defs.iter().map(|def| (&def.name, Vec::new())));
+                }
+                _ => {}
+            }
+            for (name, types) in &mut names {
+                let Some(&id) = self.res.bindings.get(&name.span) else {
+                    continue;
+                };
+                if let Some(scheme) = self.out.def_types.get(&id) {
+                    types.push(scheme.ty.clone());
+                }
+                match self.out.types.get(&id).map(|decl| &decl.body) {
+                    Some(DeclBody::Alias(ty)) => types.push(ty.clone()),
+                    Some(DeclBody::Record(fields)) => {
+                        types.extend(fields.iter().map(|field| field.ty.clone()));
+                    }
+                    Some(DeclBody::Variant(ctors)) => {
+                        for ctor in ctors {
+                            match &ctor.payload {
+                                CtorPayload::Tuple(payload) => {
+                                    types.extend(payload.iter().cloned())
+                                }
+                                CtorPayload::Record => {
+                                    if let Some(DeclBody::Record(fields)) =
+                                        self.out.types.get(&ctor.id).map(|decl| &decl.body)
+                                    {
+                                        types.extend(fields.iter().map(|field| field.ty.clone()));
+                                    }
+                                }
+                                CtorPayload::None => {}
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
+            for (name, types) in names {
+                // The runtime calls `main`, no other file does: its error
+                // type may stay in its file.
+                if name.text == "main" && matches!(item.kind, ItemKind::Let(_)) {
+                    continue;
+                }
+                let mut hidden: Option<DefId> = None;
+                for ty in &types {
+                    let ty = self.subst.resolve(ty);
+                    self.less_visible(&ty, rank(seen), &mut hidden);
+                }
+                let Some(hidden) = hidden else {
+                    continue;
+                };
+                let private = self.res.def(hidden);
+                let (marker, reach) = match seen {
+                    Visibility::Public => ("pub", "other packages"),
+                    _ => ("pub(package)", "other files"),
+                };
+                let (text, hides) = (&name.text, &private.name);
+                let wider = if private.visibility == Visibility::Private {
+                    "private to this file"
+                } else {
+                    "seen in this package only"
+                };
+                let mut diagnostic = Diagnostic::error(
+                    format!(
+                        "`{text}` is `{marker}`, but its type names `{hides}`, which is {wider}"
+                    ),
+                    name.span,
+                )
+                .with_label(format!("{reach} would get a `{hides}` they cannot name"))
+                .with_help(format!(
+                    "mark `{hides}` as `{marker}` too, or as `{marker} opaque` to keep what it \
+                     is made of to this file; or take `{marker}` off `{text}`"
+                ));
+                if let Some(at) = private.span {
+                    if private.file == self.file {
+                        diagnostic =
+                            diagnostic.with_secondary(at, format!("`{hides}` is declared here"));
+                    }
+                }
+                self.report(diagnostic);
+            }
+        }
+    }
+
+    /// The first type named in `ty` that is seen less widely than `seen`,
+    /// among the types of this file's package.
+    fn less_visible(&self, ty: &Type, seen: u8, found: &mut Option<DefId>) {
+        if found.is_some() {
+            return;
+        }
+        match ty {
+            Type::Con(con, args) => {
+                if let TyCon::Named(id) = con {
+                    let def = self.res.def(*id);
+                    let rank = match def.visibility {
+                        Visibility::Private => 0,
+                        Visibility::Package => 1,
+                        Visibility::Public => 2,
+                    };
+                    // A type variable of a declaration is a definition too.
+                    if rank < seen && matches!(def.kind, DefKind::Type) && def.span.is_some() {
+                        *found = Some(*id);
+                        return;
+                    }
+                }
+                for arg in args {
+                    self.less_visible(arg, seen, found);
+                }
+            }
+            Type::Tuple(elements) => {
+                for element in elements {
+                    self.less_visible(element, seen, found);
+                }
+            }
+            Type::Fun(params, ret) => {
+                for param in params {
+                    self.less_visible(&param.ty, seen, found);
+                }
+                self.less_visible(ret, seen, found);
+            }
+            Type::Var(_) | Type::Error => {}
+        }
     }
 
     /// The module and name of the stdlib type `ty`, such as `("Shared",

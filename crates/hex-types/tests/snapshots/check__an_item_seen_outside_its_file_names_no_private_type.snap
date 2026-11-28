@@ -1,0 +1,125 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type hidden = {n: int}\npub(package) type inner = {m: int}\npub type shown = {k: int}\n\npub let leak = (): hidden => {n: 1}\npub let take = (h: hidden): int => h.n\npub let inferred = () => {n: 2}\npub let many = (): array<option<hidden>> => []\npub(package) let near = (): hidden => {n: 3}\npub let wide = (): inner => {m: 1}\npub type holder = {item: hidden}\npub type either = Left(hidden) | Right({value: inner})\npub type alias = array<hidden>\n\npub opaque type sealed = {item: hidden}\npub let seal = (): sealed => {item: {n: 4}}\npub let fine = (): shown => {k: 1}\npub(package) let alsoFine = (): inner => {m: 2}\nlet own = (): hidden => {n: 5}\n\nmodule Private = {\n  pub let make = (): hidden => {n: 6}\n}\n\npub module Open = {\n  pub let make = (): hidden => {n: 7}\n}\n\ntype failure = Broken(string)\npub let main = (_args: array<string>): result<unit, failure> => Ok()\n\"#)"
+---
+leak: () => hidden
+take: hidden => int
+inferred: () => hidden
+many: () => array<option<hidden>>
+near: () => hidden
+wide: () => inner
+seal: () => sealed
+fine: () => shown
+alsoFine: () => inner
+own: () => hidden
+main: array<string> => result<unit, failure>
+
+error: `leak` is `pub`, but its type names `hidden`, which is private to this file
+ --> test.hex:5:9
+  |
+1 | type hidden = {n: int}
+  |      ------ `hidden` is declared here
+...
+5 | pub let leak = (): hidden => {n: 1}
+  |         ^^^^ other packages would get a `hidden` they cannot name
+  |
+  = help: mark `hidden` as `pub` too, or as `pub opaque` to keep what it is made of to this file; or take `pub` off `leak`
+
+error: `take` is `pub`, but its type names `hidden`, which is private to this file
+ --> test.hex:6:9
+  |
+1 | type hidden = {n: int}
+  |      ------ `hidden` is declared here
+...
+6 | pub let take = (h: hidden): int => h.n
+  |         ^^^^ other packages would get a `hidden` they cannot name
+  |
+  = help: mark `hidden` as `pub` too, or as `pub opaque` to keep what it is made of to this file; or take `pub` off `take`
+
+error: `inferred` is `pub`, but its type names `hidden`, which is private to this file
+ --> test.hex:7:9
+  |
+1 | type hidden = {n: int}
+  |      ------ `hidden` is declared here
+...
+7 | pub let inferred = () => {n: 2}
+  |         ^^^^^^^^ other packages would get a `hidden` they cannot name
+  |
+  = help: mark `hidden` as `pub` too, or as `pub opaque` to keep what it is made of to this file; or take `pub` off `inferred`
+
+error: `many` is `pub`, but its type names `hidden`, which is private to this file
+ --> test.hex:8:9
+  |
+1 | type hidden = {n: int}
+  |      ------ `hidden` is declared here
+...
+8 | pub let many = (): array<option<hidden>> => []
+  |         ^^^^ other packages would get a `hidden` they cannot name
+  |
+  = help: mark `hidden` as `pub` too, or as `pub opaque` to keep what it is made of to this file; or take `pub` off `many`
+
+error: `near` is `pub(package)`, but its type names `hidden`, which is private to this file
+ --> test.hex:9:18
+  |
+1 | type hidden = {n: int}
+  |      ------ `hidden` is declared here
+...
+9 | pub(package) let near = (): hidden => {n: 3}
+  |                  ^^^^ other files would get a `hidden` they cannot name
+  |
+  = help: mark `hidden` as `pub(package)` too, or as `pub(package) opaque` to keep what it is made of to this file; or take `pub(package)` off `near`
+
+error: `wide` is `pub`, but its type names `inner`, which is seen in this package only
+  --> test.hex:10:9
+   |
+ 2 | pub(package) type inner = {m: int}
+   |                   ----- `inner` is declared here
+...
+10 | pub let wide = (): inner => {m: 1}
+   |         ^^^^ other packages would get a `inner` they cannot name
+   |
+   = help: mark `inner` as `pub` too, or as `pub opaque` to keep what it is made of to this file; or take `pub` off `wide`
+
+error: `holder` is `pub`, but its type names `hidden`, which is private to this file
+  --> test.hex:11:10
+   |
+ 1 | type hidden = {n: int}
+   |      ------ `hidden` is declared here
+...
+11 | pub type holder = {item: hidden}
+   |          ^^^^^^ other packages would get a `hidden` they cannot name
+   |
+   = help: mark `hidden` as `pub` too, or as `pub opaque` to keep what it is made of to this file; or take `pub` off `holder`
+
+error: `either` is `pub`, but its type names `hidden`, which is private to this file
+  --> test.hex:12:10
+   |
+ 1 | type hidden = {n: int}
+   |      ------ `hidden` is declared here
+...
+12 | pub type either = Left(hidden) | Right({value: inner})
+   |          ^^^^^^ other packages would get a `hidden` they cannot name
+   |
+   = help: mark `hidden` as `pub` too, or as `pub opaque` to keep what it is made of to this file; or take `pub` off `either`
+
+error: `alias` is `pub`, but its type names `hidden`, which is private to this file
+  --> test.hex:13:10
+   |
+ 1 | type hidden = {n: int}
+   |      ------ `hidden` is declared here
+...
+13 | pub type alias = array<hidden>
+   |          ^^^^^ other packages would get a `hidden` they cannot name
+   |
+   = help: mark `hidden` as `pub` too, or as `pub opaque` to keep what it is made of to this file; or take `pub` off `alias`
+
+error: `make` is `pub`, but its type names `hidden`, which is private to this file
+  --> test.hex:26:11
+   |
+ 1 | type hidden = {n: int}
+   |      ------ `hidden` is declared here
+...
+26 |   pub let make = (): hidden => {n: 7}
+   |           ^^^^ other packages would get a `hidden` they cannot name
+   |
+   = help: mark `hidden` as `pub` too, or as `pub opaque` to keep what it is made of to this file; or take `pub` off `make`

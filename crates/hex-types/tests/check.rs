@@ -850,6 +850,48 @@ let allowed = () => {
 }
 
 #[test]
+fn an_item_seen_outside_its_file_names_no_private_type() {
+    // §9 (R22): a `pub` or `pub(package)` function, value or type whose
+    // type names a type that is seen less widely would hand that type's
+    // fields to files that cannot name it. `pub opaque` hides what a type
+    // is made of, a private item may use anything, and so may an item of a
+    // private module. `main` is called by the runtime only.
+    insta::assert_snapshot!(dump(
+        r#"type hidden = {n: int}
+pub(package) type inner = {m: int}
+pub type shown = {k: int}
+
+pub let leak = (): hidden => {n: 1}
+pub let take = (h: hidden): int => h.n
+pub let inferred = () => {n: 2}
+pub let many = (): array<option<hidden>> => []
+pub(package) let near = (): hidden => {n: 3}
+pub let wide = (): inner => {m: 1}
+pub type holder = {item: hidden}
+pub type either = Left(hidden) | Right({value: inner})
+pub type alias = array<hidden>
+
+pub opaque type sealed = {item: hidden}
+pub let seal = (): sealed => {item: {n: 4}}
+pub let fine = (): shown => {k: 1}
+pub(package) let alsoFine = (): inner => {m: 2}
+let own = (): hidden => {n: 5}
+
+module Private = {
+  pub let make = (): hidden => {n: 6}
+}
+
+pub module Open = {
+  pub let make = (): hidden => {n: 7}
+}
+
+type failure = Broken(string)
+pub let main = (_args: array<string>): result<unit, failure> => Ok()
+"#
+    ));
+}
+
+#[test]
 fn closures_changing_let_mut() {
     insta::assert_snapshot!(keeps(
         "let ok = (items: array<int>) => {\n  let mut total = 0\n  \

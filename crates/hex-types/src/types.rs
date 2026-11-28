@@ -970,6 +970,8 @@ impl Subst {
     /// declared type `ty` has one for (T101), giving the others. Each
     /// `impl` is instantiated, so its bounds apply to the parts of `ty`.
     /// A type with its own `Eq` has no structural `Ord` or `Hash` (D78).
+    /// One with only its own `Ord` keeps the structural `Eq`, on purpose:
+    /// it sorts by name and still compares every field.
     fn through_impls(
         &mut self,
         ty: &Type,

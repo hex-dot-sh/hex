@@ -61,6 +61,9 @@ const _: () = assert!(std::mem::align_of::<Cell>() <= ALIGN);
 #[derive(Default)]
 struct Queue {
     held: bool,
+    /// Who holds it, so that an update inside its own update is a panic
+    /// and not a task that waits for itself for good (R21).
+    holder: Option<Owner>,
     /// The tasks waiting for it, first come first served.
     waiting: VecDeque<Arc<Waiter>>,
 }
@@ -69,6 +72,23 @@ struct Waiter {
     /// Set, with the queue locked, when the lock is handed to this task.
     granted: AtomicBool,
     waker: Option<Waker>,
+    owner: Owner,
+}
+
+/// What runs an update: a task, or a thread that is not a scheduler's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    Task(Waker),
+    Thread(std::thread::ThreadId),
+}
+
+impl Owner {
+    fn current() -> Owner {
+        match Waker::current() {
+            Some(waker) => Owner::Task(waker),
+            None => Owner::Thread(std::thread::current().id()),
+        }
+    }
 }
 
 /// What `update` and `modify` hold while their `f` runs.
@@ -334,15 +354,25 @@ fn change(cell: &Cell, op: impl Fn(i64) -> Option<i64>) -> i64 {
 /// Takes the cell's lock, parking until it is handed over; gives `false`
 /// if the task was cancelled first.
 fn acquire(cell: &Cell) -> bool {
+    let owner = Owner::current();
     let waiter = {
         let mut queue = cell.queue();
         if !queue.held {
             queue.held = true;
+            queue.holder = Some(owner);
             return true;
+        }
+        if queue.holder == Some(owner) {
+            // This task holds the lock already: it would wait for itself
+            // for good. The stdlib asks `hex_shared_reentered` next, and
+            // panics (R21).
+            REENTERED.with(|flag| flag.set(true));
+            return false;
         }
         let waiter = Arc::new(Waiter {
             granted: AtomicBool::new(false),
             waker: Waker::current(),
+            owner,
         });
         queue.waiting.push_back(waiter.clone());
         waiter
@@ -371,6 +401,20 @@ fn acquire(cell: &Cell) -> bool {
     false
 }
 
+thread_local! {
+    /// Set by an `acquire` that found its own task holding the lock, until
+    /// the stdlib asks.
+    static REENTERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the `hex_shared_lock` this thread just made was refused
+/// because its task already holds the cell's lock: an `update` or `modify`
+/// inside its own. Asked once, right after the lock.
+#[no_mangle]
+pub extern "C" fn hex_shared_reentered() -> bool {
+    REENTERED.with(|flag| flag.replace(false))
+}
+
 /// Marks the cell as updating and waits for the additions in progress.
 fn begin_update(cell: &Cell) {
     cell.state.fetch_or(UPDATING, Ordering::AcqRel);
@@ -388,12 +432,16 @@ fn unlock_queue(cell: &Cell) {
     let mut queue = cell.queue();
     match queue.waiting.pop_front() {
         Some(next) => {
+            queue.holder = Some(next.owner);
             next.granted.store(true, Ordering::Release);
             if let Some(waker) = next.waker {
                 waker.wake();
             }
         }
-        None => queue.held = false,
+        None => {
+            queue.held = false;
+            queue.holder = None;
+        }
     }
 }
 
