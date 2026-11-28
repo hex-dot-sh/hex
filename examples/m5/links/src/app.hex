@@ -1,7 +1,7 @@
 // The answers to the routes of `Routes`: the page of links, and the
 // form that saves one.
 
-pub type config = {db: Sqlite.t, secret: bytes}
+pub type config = {db: Sqlite.t, key: Http.Cookie.key}
 
 pub type appError = BadRequest(string) | Forbidden | Database(Sql.sqlError)
 
@@ -17,52 +17,28 @@ let toResponse = (e: appError): Http.response =>
   }
   }
 
-// The value of the cookie `name`, if the request has it.
-let cookie = (req: Http.request, name: string): option<string> => {
-  let start = `${name}=`
-  req
-  ->Http.Request.headers
-  ->Http.Headers.get("cookie")
-  ->Option.flatMap(
-    all =>
-      all
-      ->String.split("; ")
-      ->Array.find(pair => pair->String.startsWith(start)),
-  )
-  ->Option.map(
-    pair => pair->String.slice(String.length(start), String.length(pair)),
-  )
-}
-
 // The page comes with a session, which the form sends back.
 let home = (config: config): result<Http.response, appError> => {
   let links = Store.all(config.db)->Result.mapError(e => Database(e))?
-  let token = Session.issue(
-    config.secret,
-    "guest",
-    ~now=Date.now(),
-    ~seconds=12 * 3600,
+  Ok(
+    Http.html(Pages.home(links))
+    ->Http.Cookie.setSigned(
+      config.key,
+      "session",
+      "guest",
+      ~maxAge=Duration.seconds(12 * 3600),
+      ~sameSite=Http.Cookie.Strict,
+      ~secure=true,
+    ),
   )
-  let headers = Http.Headers.fromArray(
-    [
-      ("content-type", "text/html; charset=utf-8"),
-      (
-        "set-cookie",
-        `session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/`,
-      ),
-    ],
-  )
-  Ok({...Http.html(Pages.home(links)), headers})
 }
 
 let addLink = (
   config: config,
   req: Http.request,
 ): result<Http.response, appError> => {
-  let token = cookie(req, "session")->Option.okOr(Forbidden)?
   let _ =
-    Session.check(config.secret, token, ~now=Date.now())
-    ->Option.okOr(Forbidden)?
+    Http.Cookie.getSigned(req, config.key, "session")->Option.okOr(Forbidden)?
   let form =
     req->Http.Request.formData->Result.mapError(e => BadRequest(`${e}`))?
   let text =

@@ -2213,7 +2213,7 @@ Yang M5 sudah punya (diperiksa 2026-11-20): `Http.json`, `Request.json`,
 `formData` untuk `urlencoded` dan field teks `multipart`, body streaming
 untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
 
-- [ ] **T212: `Http.Cookie`** (D135): baca header `cookie` jadi peta,
+- [x] **T212: `Http.Cookie`** (D135): baca header `cookie` jadi peta,
   `Http.Cookie.set(res, name, value, ~maxAge, ~path, ~domain, ~sameSite,
   ~secure, ~httpOnly)` dan `delete`, dengan bawaan aman (`HttpOnly`,
   `SameSite=Lax`). Cookie bertanda tangan lewat `Crypto` (HMAC) dengan
@@ -2221,6 +2221,51 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   memakainya menggantikan kode tangan. Test: snapshot header
   `set-cookie`, nilai yang dirusak, kunci yang diganti, dan beberapa
   cookie dalam satu respons.
+
+  Catatan hasil (2026-11-28):
+  - **Sumber:** D135 (b) dan D197, yang ditanyakan lalu diputuskan
+    Damaera (2026-11-28), semuanya sesuai usulan: kunci buram dengan
+    `keyFromEnv` dan rotasi, nilai `exp.nilai.tanda` dengan konteks,
+    `getSigned` memberi `option`, `sameSite = Lax | Strict | CrossSite`,
+    panic untuk kesalahan pemrogram. Dibaca 2026-11-28: spec stdlib §5,
+    `lib/hex/Http.hex`, `Crypto.hex` (`hmacSha256`, `equal` waktu
+    konstan), `Env.hex`, `Url.hex` (`encodeURIComponent`) dan
+    `examples/m5/links`.
+  - **`Http.Cookie`** (di `lib/hex/Http.hex`, tanpa menyentuh runtime):
+    `all` (peta, nilai di-decode, yang pertama menang, kutip dibuka) dan
+    `get`; `set`, `setSigned` dan `delete` mengembalikan `response` dengan
+    satu `set-cookie` per cookie (nama, path dan domain yang sama
+    mengganti header yang lebih dulu); `getSigned` memberi `option` dan
+    `None` untuk cookie yang hilang, diubah, kunci lain, nama lain atau
+    kedaluwarsa. Nilai ditulis dengan `Url.encodeURIComponent`, jadi tidak
+    pernah salah; `~maxAge` bertipe `Duration` (detik penuh, lewat
+    `Duration.nanoseconds`).
+  - **Kunci:** `key(secret, ~previous=[])` (32 byte atau lebih, kalau
+    tidak `Error(WeakKey)`) dan `keyFromEnv(~name="HEX_COOKIE_KEY")`
+    (`Error(MissingKey)` kalau kosong; beberapa kunci dipisah koma, yang
+    pertama menandatangani dan semuanya memeriksa). Untuk T217 dan T232:
+    `sign(key, ~context, text)` dan `unsign` memberi `text.mac` (HMAC-SHA-256
+    atas konteks, newline dan teks, base64url, dibandingkan dengan
+    `Crypto.equal`; hanya satu ejaan tanda yang diterima) dengan konteks
+    sendiri (`cookie/<nama>` untuk cookie, `component/...` nanti).
+  - **Tambahan kecil dari D197:** `delete` menerima `~secure` (nama
+    `__Host-` dan `__Secure-` tidak bisa dihapus tanpanya), dan
+    `setSigned` serta `getSigned` menerima `~now` (milidetik, untuk test).
+  - **`examples/m5/links`:** `home` memanggil `Http.Cookie.setSigned(...,
+    "session", "guest", ~maxAge=12 jam, ~sameSite=Strict, ~secure=true)`
+    dan `addLink` `getSigned`; kunci dari `LINKS_COOKIE_KEY`, atau acak
+    untuk tiap jalannya server kalau tidak ada. `Session` dan testnya
+    dihapus (kedaluwarsanya kini di tanda tangan cookie), `report` dan
+    README memakai `setSigned`/`getSigned`, dan `app.test.hex` menguji
+    cookie yang diubah.
+  - **Hasil:** `hex test` di `links` 7 test; `./links report` sama persis
+    dengan Cranelift dan `--release` (LLVM). Test e2e baru `http_cookies`
+    (snapshot header, nilai yang dirusak, kunci yang diganti, kunci lama
+    diterima, kedaluwarsa, cookie dipindah ke nama lain, beberapa cookie
+    dalam satu respons, semua panic) dan contoh doc tiap fungsi lewat
+    `hex test -std`. Runtime Rust dan codegen tidak tersentuh, jadi
+    `bench/check.sh --stats-only` dan `scripts/linux.sh --quick` tidak
+    dijalankan.
 - [ ] **T213: Body streaming dan SSE** (D135, D134, sesudah T193):
   - `Body.Stream(Channel<bytes>)` untuk body apa pun, dengan `Http.stream(
     ~status, ~headers, ch)`; `Body.Html` tetap;

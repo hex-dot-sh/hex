@@ -106,6 +106,7 @@ Masih di sini (2026-11-14):
 | D194 | diputuskan | rincian `Htmx.Live` (T244 selesai): pilihan T244 diterima; selector CSS bertipe menggantikan semua string selector di `Htmx` (`Selector(string)` dari D193 (f) dibatalkan), dan `Find` di `at` lewat `q("... in this")`, di T245 |
 | D195 | diputuskan | bentuk selector CSS bertipe di `Htmx` (T245 selesai): `Htmx.Css.t` (tag HTML sebagai variant datar seperti `Css.Form`, `Custom`, `Class`, `Id`, `Attribute`, `AttributeIs`, `And`, `Descendant`, `Child`, `Any`), pseudo-class nanti, `Matches` menggantikan `Selector`, escape heksadesimal |
 | D196 | diputuskan | rincian `hex dev` me-reload browser (T178 selesai): `hex dev` melayani SSE di port acak 127.0.0.1 dan memberi alamatnya lewat `HEX_DEV_RELOAD`; skrip disuntikkan di pohon `Html.t` sebagai anak terakhir `body` oleh `Http.reply`; runtime Rust tidak disentuh |
+| D197 | diputuskan | bentuk `Http.Cookie` (T212 selesai): `Http.Cookie.key` dan `keyFromEnv` (`HEX_COOKIE_KEY`, koma = rotasi), nilai bertanda tangan `exp.nilai.tanda` dengan konteks, `sign` dan `unsign` publik, `getSigned` memberi `option`, `sameSite = Lax | Strict | CrossSite`, panic untuk kesalahan pemrogram |
 
 ---
 
@@ -7195,3 +7196,108 @@ Masih di sini (2026-11-14):
   peringatan. Pemeriksaan di browser sungguhan (panel browser Claude,
   `localhost` ke `127.0.0.1` lintas origin) lolos.
 - **Status:** diputuskan (Damaera, 2026-11-27); T178 selesai
+
+## [2026-11-27] D197. Bentuk `Http.Cookie` dan cookie bertanda tangan (T212)
+- **Konteks:** D135 (b) memutuskan hanya cookie bertanda tangan, tanpa helper
+  session. Spec `stdlib.md` §5 hanya berkata: `Http.Cookie` membaca cookie
+  request dan memasangnya di respons (`Http.Cookie.set(res, name, value,
+  ~maxAge, ~path, ~sameSite, ...)`, `Http.Cookie.delete`), `HttpOnly` dan
+  `SameSite=Lax` kalau tidak diminta lain; cookie bertanda tangan membawa
+  HMAC dengan kunci dari lingkungan, dan nilai yang berubah ditolak. Plan
+  T212 menambahkan `~domain`, `~secure`, `~httpOnly`. Yang tidak dijawab:
+  - Yang ada di kode (diperiksa 2026-11-27): `response` adalah record dan
+    `headers` buram dengan `set-cookie` yang tetap satu per nilai di
+    `Headers.entries`; `Crypto.hmacSha256`, `Crypto.equal` (waktu
+    konstan), `Bytes.toBase64(~alphabet=Base64Url, ~omitPadding=true)`,
+    `Url.encodeURIComponent` dan `decodeURIComponent`, `Env.get` dan
+    `Env.withVars` (untuk test), `Duration`.
+  - `examples/m5/links` sekarang membaca cookie dengan `String.split` dan
+    menandatangani token dengan `Session` buatan sendiri (nilai + waktu
+    kedaluwarsa + HMAC), dengan kunci acak per proses (`Crypto.randomBytes`).
+  - T217 (CSRF) dan T232 (`model` komponen) memakai kunci yang sama, jadi
+    kunci dan tanda tangannya harus bisa dipakai tanpa cookie.
+- **Yang perlu diputuskan:**
+  - **(a) Kunci, `Env`, dan kunci lama.**
+    - (A) Tipe buram `Http.Cookie.key`. `Http.Cookie.key(secret: bytes,
+      ~previous: array<bytes>=[]): result<key, cookieError>` (kunci kurang
+      dari 32 byte adalah `Error(WeakKey)`), dan `Http.Cookie.keyFromEnv(
+      ~name="HEX_COOKIE_KEY"): result<key, cookieError>`: teks variabel
+      dibaca sebagai byte UTF-8; boleh beberapa kunci dipisah koma, yang
+      pertama menandatangani dan semuanya memeriksa (rotasi: kunci baru di
+      depan, yang lama di belakang, dibuang kalau cookie lama sudah
+      kedaluwarsa). Variabel tidak ada adalah `Error(MissingKey(name))`;
+      program yang memakai `?` di `main` berhenti saat start dengan pesan
+      yang menyebut nama variabelnya, sedangkan test memakai `key(...)`
+      atau `Env.withVars`.
+    - (B) Sama, tetapi `keyFromEnv` panic saat variabel tidak ada atau
+      lemah (gagal di start, tanpa `?`), dan tanpa rotasi: satu kunci.
+    - (C) Tanpa tipe kunci: setiap fungsi menerima `~key: bytes` dan
+      pemanggil membaca `Env` sendiri (seperti `Session` di links);
+      paling sedikit kode, tetapi tiap pemakai (T217, T232) menulis
+      ulang pemeriksaan panjang dan rotasi.
+  - **(b) Format nilai bertanda tangan.**
+    - (A) `exp.nilai.tanda`: `nilai` di-encode seperti cookie biasa (tanpa
+      `;`, spasi, koma; titik boleh), `tanda` adalah HMAC-SHA-256 base64url
+      tanpa padding atas `konteks`, newline dan `exp.nilai`, dengan konteks
+      `cookie/<nama>` (cookie yang dipindah ke nama lain ditolak). `exp`
+      adalah detik Unix kedaluwarsa dari `~maxAge`, atau kosong bila tidak
+      ada `~maxAge`. Cookie yang lewat `exp` ditolak di server, bukan
+      hanya oleh browser (`getSigned(~now=?)` untuk test), jadi cookie
+      lama yang dicuri tidak berlaku selamanya. Ini yang dulu dikerjakan
+      `Session`, sehingga `Session` di links dihapus.
+    - (B) `nilai.tanda` saja, tanpa kedaluwarsa di dalamnya (hanya
+      `Max-Age` di browser); aplikasi yang butuh kedaluwarsa menaruhnya di
+      nilainya, dan `Session` di links tetap.
+    - Untuk T217 dan T232: `Http.Cookie.sign(key, ~context, text): string`
+      dan `unsign(key, ~context, text): option<string>` publik (konteks
+      lain, mis. `component/<nama>`, supaya tanda satu pemakaian tidak
+      berlaku di yang lain), dan `getSigned` serta `setSigned` dibuat
+      dari keduanya.
+  - **(c) Nama dan tipe fungsi** (gaya JS, D92: yang di JS `undefined`
+    menjadi `option`):
+    - (A) `Http.Cookie.all(req): Map<string, string>` (nilai di-decode,
+      nama yang sama: yang pertama), `get(req, name): option<string>`,
+      `getSigned(req, key, name): option<string>` (hilang, diubah,
+      kunci lain, atau kedaluwarsa semuanya `None`; tidak ada alasan yang
+      bocor), `set(res, name, value, ~maxAge=?, ~path="/", ~domain=?,
+      ~sameSite=Lax, ~secure=false, ~httpOnly=true): response` (nilai
+      lewat `Url.encodeURIComponent`, seperti paket `cookie`), `setSigned(
+      res, key, name, value, ...sama)` dan `delete(res, name, ~path="/",
+      ~domain=?): response` (`Max-Age=0` dan `Expires` di masa lalu).
+      `~maxAge` bertipe `Duration.t` (di JS: detik di `cookie`, milidetik
+      di Express). Memasang nama, path dan domain yang sama dua kali di
+      satu respons mengganti header yang lebih dulu; nama beda
+      ditambahkan, satu header `set-cookie` untuk tiap cookie.
+    - (B) Sama, tetapi `getSigned` memberi `result<string, cookieError>`
+      dengan `Missing`, `BadSignature`, `Expired`, supaya log bisa
+      membedakan.
+  - **(d) `~sameSite` dan validasi.**
+    - (A) `type sameSite = Lax | Strict | CrossSite` (`CrossSite` untuk
+      `SameSite=None`; `None` bentrok dengan `option`). Kesalahan
+      pemrogram adalah panic, seperti nama di `Htmx`: nama bukan token
+      RFC 6265, `CrossSite` tanpa `~secure=true`, awalan `__Host-` tanpa
+      `~secure=true`, `Path=/` dan tanpa `~domain` (juga `__Secure-`
+      tanpa `~secure`), `~maxAge` negatif, `;`, koma, spasi atau
+      karakter kontrol di `~path` dan `~domain`. Nilai tidak pernah salah
+      karena di-encode. `~secure` bawaannya `false` (spec: hanya
+      `HttpOnly` dan `SameSite=Lax` yang bawaan; `Secure` di HTTP biasa
+      membuat browser membuang cookie-nya); contoh dan T218 menyalakannya.
+    - (B) Sama, tetapi `~secure=true` bawaannya (Chrome dan Firefox
+      menerimanya di `localhost`, Safari tidak), dan kembaliannya
+      `result<response, cookieError>` bukan panic.
+- **Usulan:** (a) A, (b) A, (c) A, (d) A. Contoh `links` memakai `keyFromEnv`
+  lewat `LINKS_COOKIE_KEY` (nama dipilih contohnya), dan jatuh ke kunci
+  acak per proses kalau variabelnya tidak ada, seperti sekarang. Tidak ada
+  perubahan runtime Rust, jadi `bench/check.sh` dan `scripts/linux.sh`
+  tidak dijalankan. Test: snapshot header `set-cookie`, nilai yang
+  dirusak, kunci yang diganti, kunci lama masih diterima, kedaluwarsa,
+  cookie dipindah ke nama lain, beberapa cookie dalam satu respons,
+  semua panic validasi, dan contoh doc tiap fungsi.
+- **Keputusan (Damaera, 2026-11-28):** sesuai usulan: (a) A, (b) A, (c) A, (d) A.
+- **Dikerjakan di T212 (2026-11-28):** sesuai keputusan. Tambahan kecil:
+  `delete` menerima `~secure` (nama `__Host-` dan `__Secure-` tidak bisa
+  dihapus tanpanya), `setSigned` dan `getSigned` menerima `~now` untuk test,
+  `sign` panic bila konteksnya berisi newline (supaya konteks dan teks
+  tidak bisa digeser), dan `Duration.nanoseconds` (`pub(package)`) dipakai
+  untuk `~maxAge`. `Crypto.equal` sudah waktu-konstan, jadi dipakai langsung.
+- **Status:** diputuskan (Damaera, 2026-11-28)

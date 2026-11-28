@@ -2,7 +2,8 @@
 //
 //   links report     saves three links in memory and prints them by host
 //   links <port>     serves the page; over TLS, with HTTP/2, when LINKS_TLS
-//                    names a folder with server.pem and server-key.pem
+//                    names a folder with server.pem and server-key.pem; the
+//                    session cookie is signed with LINKS_COOKIE_KEY
 
 let report = (): result<unit, Error.t> => {
   let db =
@@ -22,21 +23,51 @@ let report = (): result<unit, Error.t> => {
     Console.log(`${host}: ${found->Array.map(l => l.title)->Array.join(", ")}`)
   }
   Console.log(links->Array.map(l => l.url)->Array.at(1))
-  let secret = Bytes.fromString("not a secret")
+  let secret = Bytes.fromString("a secret of 32 bytes, not for use")
+  let key = Http.Cookie.key(secret)->Error.context("making the key")?
   let now = Date.getTime(at)
-  let token = Session.issue(secret, "ann", ~now, ~seconds=3600)
-  Console.log(token)
-  Console.log(Session.check(secret, token, ~now))
-  Console.log(Session.check(secret, token, ~now=now + 3600 * 1000))
-  Console.log(Session.check(Bytes.fromString("another"), token, ~now))
+  let session = Http.text("")
+  ->Http.Cookie.setSigned(
+    key,
+    "session",
+    "ann",
+    ~maxAge=Duration.seconds(3600),
+    ~now,
+  )
+  let header = session.headers->Http.Headers.get("set-cookie")->Option.getOr("")
+  Console.log(header)
+  let back = Http.Request.get(
+    "/",
+    ~headers=[("cookie", header->String.split(";")[0])],
+  )
+  Console.log(Http.Cookie.getSigned(back, key, "session", ~now))
+  Console.log(
+    Http.Cookie.getSigned(back, key, "session", ~now=now + 3600 * 1000),
+  )
+  let another =
+    Http.Cookie.key(Bytes.fromString("another secret of 32 bytes, too!"))
+    ->Error.context("making the key")?
+  Console.log(Http.Cookie.getSigned(back, another, "session", ~now))
   db->Sql.close
   Ok()
 }
 
+// The key that signs the session cookie: the one in LINKS_COOKIE_KEY
+// (several, separated by commas, while it is being changed), or a new one
+// for each run, which logs everyone out when the server restarts.
+let signingKey = (): result<Http.Cookie.key, Error.t> =>
+  switch Http.Cookie.keyFromEnv(~name="LINKS_COOKIE_KEY") {
+  | Ok(key) => Ok(key)
+  | Error(Http.Cookie.MissingKey(_)) =>
+    Http.Cookie.key(Crypto.randomBytes(32))->Error.context("making the key")
+  | Error(e) => Error.fail(`reading LINKS_COOKIE_KEY: ${e}`)
+  }
+
 let serve = (port: int): result<unit, Error.t> => {
   let url = Env.get("LINKS_DB")->Option.getOr("sqlite:links.db")
   let db = Store.connect(url)->Error.context(`opening ${url}`)?
-  let app = App.routes({db, secret: Crypto.randomBytes(32)})
+  let key = signingKey()?
+  let app = App.routes({db, key})
   Console.log(`listening on :${port}`)
   switch Env.get("LINKS_TLS") {
   | Some(dir) => {

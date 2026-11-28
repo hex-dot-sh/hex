@@ -1737,6 +1737,603 @@ pub module Headers = {
   pub let delete: (headers, string) => unit
 }
 
+/**
+Cookies (T212, D197): reading a request's, setting a response's, and
+cookies signed with a key. Names are `all`, `get`, `getSigned`, `set`,
+`setSigned`, `delete`, and `key`, `keyFromEnv`, `sign` and `unsign` for the
+key.
+*/
+pub module Cookie = {
+  /**
+  What the browser may do with a cookie on a request that comes from another
+  site: `Lax` sends it with a click on a link, `Strict` never, and
+  `CrossSite` (`SameSite=None`, which needs `~secure=true`) always.
+  */
+  pub type sameSite = Lax | Strict | CrossSite
+
+  /**
+  Why a key was refused: `WeakKey` with the length it had, or `MissingKey`
+  with the name of the environment variable that is not set. Show is the
+  message.
+  */
+  pub type cookieError = WeakKey(int) | MissingKey(string)
+
+  /**
+  `message(e)` returns the message for the error.
+
+  ## Examples
+
+  ```hex
+  Http.Cookie.message(Http.Cookie.WeakKey(5))->String.includes("5") == true
+  let missing = Http.Cookie.MissingKey("HEX_COOKIE_KEY")
+  Http.Cookie.message(missing)->String.includes("HEX_COOKIE_KEY") == true
+  ```
+  */
+  pub let message = (e: cookieError): string =>
+    switch e {
+    | WeakKey(n) =>
+      `a cookie key is 32 bytes at least, not ${n}: use a random text, as the output of Crypto.randomBytes(32)->Bytes.toHex`
+    | MissingKey(name) =>
+      `the environment variable ${name} is not set, or empty: it holds the key that signs cookies, 32 bytes at least (keys that came before it may follow, after commas)`
+    }
+
+  impl Show for cookieError = {
+    let show = e => message(e)
+  }
+
+  /**
+  A key that signs cookies (`key`, `keyFromEnv`): the key of the moment, and
+  after it the keys that came before it, which still open what they signed.
+  */
+  pub opaque type key = Key(array<bytes>)
+
+  let minKey = 32
+
+  /**
+  `key(secret, ~previous=?)` returns the key made from `secret`, or `WeakKey`
+  when it, or one of the `previous` secrets, is shorter than 32 bytes. What a
+  key signs is signed with `secret`; what `secret` or any of `previous` signed
+  is accepted, so a key is changed by making the new one the `secret` and the
+  old one a `previous` until the cookies it signed have expired.
+
+  ## Examples
+
+  ```hex
+  let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
+  Http.Cookie.key(secret)->Result.isOk == true
+  Http.Cookie.key(Bytes.fromString("short"))->Result.isError == true
+  Http.Cookie.key(secret, ~previous=[Bytes.alloc(3)])->Result.isError == true
+  ```
+  */
+  pub let key = (
+    secret: bytes,
+    ~previous: array<bytes>=[],
+  ): result<key, cookieError> => {
+    let all = Array.concat([secret], previous)
+    for k in all {
+      if Bytes.length(k) < minKey { return Error(WeakKey(Bytes.length(k))) }
+    }
+    Ok(Key(all))
+  }
+
+  /**
+  `keyFromEnv(~name=?)` returns the key in the environment variable `name`
+  (`HEX_COOKIE_KEY` unless told otherwise): its text, read as bytes. Keys
+  separated by commas are the key of the moment first, then those before it
+  (see `key`). `MissingKey` when it is not set or empty, `WeakKey` when a
+  key is too short. A server that gives this to `?` in `main` stops when it
+  starts, naming the variable.
+
+  ## Examples
+
+  ```hex
+  let text = "0123456789abcdef0123456789abcdef"
+  Env.withVars([("HEX_COOKIE_KEY", text)], () => Http.Cookie.keyFromEnv())->Result.isOk == true
+  Env.withVars([], () => Http.Cookie.keyFromEnv(~name="OTHER"))->Result.isError == true
+  ```
+  */
+  pub let keyFromEnv = (
+    ~name: string="HEX_COOKIE_KEY",
+  ): result<key, cookieError> =>
+    switch Env.get(name) {
+    | None => Error(MissingKey(name))
+    | Some(text) => {
+      let keys =
+        text
+        ->String.split(",")
+        ->Array.map(String.trim)
+        ->Array.filter(k => String.length(k) > 0)
+        ->Array.map(Bytes.fromString(_))
+      if Array.length(keys) == 0 {
+        Error(MissingKey(name))
+      } else {
+        key(keys[0], ~previous=Array.slice(keys, 1, Array.length(keys)))
+      }
+    }
+    }
+
+  let b64 = (data: bytes): string =>
+    data->Bytes.toBase64(~alphabet=Bytes.Base64Url, ~omitPadding=true)
+
+  // The HMAC of `text` for what it is signed for.
+  let macOf = (secret: bytes, context: string, text: string): bytes =>
+    Crypto.hmacSha256(secret, Bytes.fromString(`${context}\n${text}`))
+
+  let checkContext = (caller: string, context: string): unit =>
+    if context->String.includes("\n") {
+      panic(`${caller}: the context has a newline in it`)
+    }
+
+  /**
+  `sign(k, ~context, text)` returns `text`, a dot, and its HMAC-SHA-256 under
+  `k` in base64url: `text.mac`. The context says what the text is signed
+  for (a cookie signs with `cookie/` and its name), and goes into the HMAC
+  without being kept, so `unsign` needs the same: a text signed for one use
+  is no good for another. Panics when the context has a newline.
+
+  ## Examples
+
+  ```hex
+  let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
+  let Ok(k) = Http.Cookie.key(secret) else { return }
+  let signed = Http.Cookie.sign(k, ~context="demo", "hello")
+  signed->String.startsWith("hello.") == true
+  Http.Cookie.unsign(k, ~context="demo", signed) == Some("hello")
+  Http.Cookie.unsign(k, ~context="other", signed) == None
+  ```
+  */
+  pub let sign = (k: key, ~context: string, text: string): string => {
+    checkContext("Http.Cookie.sign", context)
+    switch k {
+    | Key(keys) => `${text}.${b64(macOf(keys[0], context, text))}`
+    }
+  }
+
+  /**
+  `unsign(k, ~context, signed)` returns the text of `signed` (made by `sign`)
+  when `k`, or a key before it, signed it for `context`, and `None` when the
+  text was changed, was signed by another key or for another context, or is
+  not a signed text at all. The HMACs are compared in constant time. Panics
+  when the context has a newline.
+
+  ## Examples
+
+  ```hex
+  let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
+  let Ok(k) = Http.Cookie.key(secret) else { return }
+  let signed = Http.Cookie.sign(k, ~context="demo", "hello")
+  let changed = signed->String.replace("hello", "hellp")
+  Http.Cookie.unsign(k, ~context="demo", changed) == None
+  Http.Cookie.unsign(k, ~context="demo", "no dot") == None
+  ```
+  */
+  pub let unsign = (k: key, ~context: string, signed: string): option<string> => {
+    checkContext("Http.Cookie.unsign", context)
+    switch signed->String.lastIndexOf(".") {
+    | None => None
+    | Some(dot) => {
+      let text = signed->String.slice(0, dot)
+      let mac = signed->String.slice(dot + 1, String.length(signed))
+      switch Bytes.fromBase64(mac, ~alphabet=Bytes.Base64Url) {
+      | Error(_) => None
+      | Ok(given) =>
+        // Only the one spelling `sign` writes counts.
+        if b64(given) != mac {
+          None
+        } else {
+          let keys = switch k {
+          | Key(keys) => keys
+          }
+          if keys->Array.some(
+            secret => Crypto.equal(given, macOf(secret, context, text)),
+          ) {
+            Some(text)
+          } else {
+            None
+          }
+        }
+      }
+    }
+    }
+  }
+
+  // Whether a name's character is one of a token's (RFC 6265, RFC 9110).
+  let isTokenCode = (n: int): bool =>
+    (n >= 48 && n <= 57) ||
+    (n >= 65 && n <= 90) ||
+    (n >= 97 && n <= 122) ||
+    [33, 35, 36, 37, 38, 39, 42, 43, 45, 46, 94, 95, 96, 124, 126]->Array.includes(n)
+
+  let isToken = (name: string): bool =>
+    String.length(name) > 0 &&
+    name->String.chars->Array.every(c => isTokenCode(Char.codePoint(c)))
+
+  // Whether `text` has no control character and none of `bad`.
+  let isPlain = (text: string, bad: string): bool =>
+    text
+    ->String.chars
+    ->Array.every(
+      c => {
+        let n = Char.codePoint(c)
+        n >= 32 && n != 127 && !(bad->String.includes(`${c}`))
+      },
+    )
+
+  let checkName = (caller: string, name: string): unit =>
+    if !isToken(name) {
+      panic(
+        `${caller}: "${name}" is not a cookie name: a name is not empty and has no space, no control character and none of ( ) < > @ , ; : / [ ] ? = a quote or a backslash`,
+      )
+    }
+
+  // The value of a cookie, as the browser sent it: only the bytes that
+  // `Url.encodeURIComponent` leaves are fit for a cookie.
+  let decoded = (text: string): string =>
+    switch Url.decodeURIComponent(text) {
+    | Ok(value) => value
+    | Error(_) => text
+    }
+
+  // The cookies of a request as they came: the first of a name wins, a
+  // value in quotes loses them.
+  let rawAll = (req: request): Map.t<string, string> => {
+    let mut found = Map.make()
+    let header = valuesOf(Request.headers(req), "cookie")->Array.join("; ")
+    for pair in header->String.split(";") {
+      switch pair->String.indexOf("=") {
+      | None => ()
+      | Some(i) => {
+        let name = pair->String.slice(0, i)->String.trim
+        let value =
+          pair->String.slice(i + 1, String.length(pair))->String.trim
+        let unquoted =
+          if String.length(value) >= 2 &&
+          value->String.startsWith("\"") &&
+          value->String.endsWith("\"") {
+            value->String.slice(1, String.length(value) - 1)
+          } else {
+            value
+          }
+        if String.length(name) > 0 && !Map.has(found, name) {
+          found->Map.set(name, unquoted)
+        }
+      }
+      }
+    }
+    found
+  }
+
+  /**
+  `all(req)` returns the cookies of the request, by name, read from its
+  `cookie` headers; a value is decoded as `decodeURIComponent` does, and when
+  a name comes twice the first one counts. A request with no cookies has an
+  empty map.
+
+  ## Examples
+
+  ```hex
+  let headers = [("cookie", "theme=dark; q=a%20b; theme=light")]
+  let all = Http.Cookie.all(Http.Request.get("/", ~headers=headers))
+  Map.get(all, "theme") == Some("dark")
+  Map.get(all, "q") == Some("a b")
+  Map.size(Http.Cookie.all(Http.Request.get("/"))) == 0
+  ```
+  */
+  pub let all = (req: request): Map.t<string, string> => {
+    let mut out = Map.make()
+    for (name, value) in Map.entries(rawAll(req)) {
+      out->Map.set(name, decoded(value))
+    }
+    out
+  }
+
+  /**
+  `get(req, name)` returns the value of the cookie `name`, or `None` when the
+  request has none.
+
+  ## Examples
+
+  ```hex
+  let req = Http.Request.get("/", ~headers=[("cookie", "a=1; b=2")])
+  Http.Cookie.get(req, "b") == Some("2")
+  Http.Cookie.get(req, "c") == None
+  ```
+  */
+  pub let get = (req: request, name: string): option<string> =>
+    Map.get(all(req), name)
+
+  // What makes two `set-cookie` the same cookie for a browser: its name,
+  // domain and path, as `render` writes them.
+  let identity = (header: string): string => {
+    let parts = header->String.split("; ")
+    let name = switch parts[0]->String.indexOf("=") {
+    | Some(i) => parts[0]->String.slice(0, i)
+    | None => parts[0]
+    }
+    let attribute = (label: string): string =>
+      switch parts->Array.find(p => p->String.startsWith(label)) {
+      | Some(p) => String.toLowerCase(p)
+      | None => ""
+      }
+    `${name}\n${attribute("Domain=")}\n${attribute("Path=")}`
+  }
+
+  // The `set-cookie` header for a cookie, after the checks that panic.
+  let render = (
+    caller: string,
+    name: string,
+    value: string,
+    ~maxAge: option<Duration.t>,
+    ~path: string,
+    ~domain: option<string>,
+    ~sameSite: sameSite,
+    ~secure: bool,
+    ~httpOnly: bool,
+    ~expired: bool,
+  ): string => {
+    checkName(caller, name)
+    let lowered = String.toLowerCase(name)
+    if lowered->String.startsWith("__host-") {
+      if !secure || path != "/" || Option.isSome(domain) {
+        panic(
+          `${caller}: "${name}" starts with __Host-, so the cookie needs ~secure=true, ~path="/" and no ~domain`,
+        )
+      }
+    } else if lowered->String.startsWith("__secure-") && !secure {
+      panic(`${caller}: "${name}" starts with __Secure-, so the cookie needs ~secure=true`)
+    }
+    if sameSite == CrossSite && !secure {
+      panic(`${caller}: SameSite=None (CrossSite) needs ~secure=true`)
+    }
+    if !isPlain(path, ";") || String.length(path) == 0 {
+      panic(`${caller}: ~path "${path}" is empty or has a ";" or a control character`)
+    }
+    let mut parts = [`${name}=${value}`]
+    switch maxAge {
+    | Some(d) => {
+      let seconds = Duration.nanoseconds(d) / 1000000000
+      if Duration.nanoseconds(d) < 0 {
+        panic(`${caller}: ~maxAge is negative: ${d}`)
+      }
+      parts->Array.push(`Max-Age=${seconds}`)
+    }
+    | None => ()
+    }
+    switch domain {
+    | Some(d) => {
+      if String.length(d) == 0 || !isPlain(d, "; ,") {
+        panic(`${caller}: ~domain "${d}" is empty or has a space, a "," or a ";" or a control character`)
+      }
+      parts->Array.push(`Domain=${d}`)
+    }
+    | None => ()
+    }
+    parts->Array.push(`Path=${path}`)
+    if expired { parts->Array.push("Expires=Thu, 01 Jan 1970 00:00:00 GMT") }
+    if httpOnly { parts->Array.push("HttpOnly") }
+    if secure { parts->Array.push("Secure") }
+    parts->Array.push(
+      switch sameSite {
+      | Lax => "SameSite=Lax"
+      | Strict => "SameSite=Strict"
+      | CrossSite => "SameSite=None"
+      },
+    )
+    parts->Array.join("; ")
+  }
+
+  // `res` with one more `set-cookie`, in place of the one it has for the
+  // same name, domain and path.
+  let added = (res: response, header: string): response => {
+    let same = identity(header)
+    let kept =
+      pairsOf(res.headers)->Array.filter(
+        ((n, v)) => !(n == "set-cookie" && identity(v) == same),
+      )
+    {...res, headers: HeaderList(Array.concat(kept, [("set-cookie", header)]))}
+  }
+
+  /**
+  `set(res, name, value, ~maxAge=?, ~path="/", ~domain=?, ~sameSite=Lax,
+  ~secure=false, ~httpOnly=true)` returns `res` with a `set-cookie` header
+  for the cookie. The value is written as `encodeURIComponent` does, so any
+  text will do and `get` gives it back. The cookie is `HttpOnly` (no script
+  reads it) and `SameSite=Lax` unless told otherwise; `~secure=true` keeps it
+  to HTTPS, which a browser needs for `CrossSite`. `~maxAge` is a `Duration`,
+  whole seconds. Each cookie is a header of its own, and setting a name again
+  with the same `~path` and `~domain` replaces the earlier header. Panics for
+  what a browser would drop: a name that is not a token, `CrossSite` or a
+  `__Host-` or `__Secure-` name without `~secure=true`, a `__Host-` name
+  with a `~domain` or a `~path` other than `/`, a negative `~maxAge`, and a
+  `~path` or `~domain` with `;` or a control character.
+
+  ## Examples
+
+  ```hex
+  let res = Http.text("ok")->Http.Cookie.set("theme", "dark", ~maxAge=Duration.seconds(60))
+  Http.Headers.get(res.headers, "set-cookie") == Some("theme=dark; Max-Age=60; Path=/; HttpOnly; SameSite=Lax")
+  let two = res->Http.Cookie.set("q", "a b", ~secure=true, ~sameSite=Http.Cookie.Strict)
+  Http.Headers.entries(two.headers)->Array.length == 3
+  ```
+  */
+  pub let set = (
+    res: response,
+    name: string,
+    value: string,
+    ~maxAge: option<Duration.t>=?,
+    ~path: string="/",
+    ~domain: option<string>=?,
+    ~sameSite: sameSite=Lax,
+    ~secure: bool=false,
+    ~httpOnly: bool=true,
+  ): response =>
+    added(
+      res,
+      render(
+        "Http.Cookie.set",
+        name,
+        Url.encodeURIComponent(value),
+        ~maxAge,
+        ~path,
+        ~domain,
+        ~sameSite,
+        ~secure,
+        ~httpOnly,
+        ~expired=false,
+      ),
+    )
+
+  /**
+  `delete(res, name, ~path="/", ~domain=?, ~secure=false)` returns `res` with
+  a `set-cookie` that makes the browser drop the cookie: empty, `Max-Age=0`
+  and an `Expires` in 1970. `~path` and `~domain` must be those the cookie was
+  set with, and a `__Host-` or `__Secure-` name needs `~secure=true`, as in
+  `set`.
+
+  ## Examples
+
+  ```hex
+  let res = Http.text("bye")->Http.Cookie.delete("theme")
+  Http.Headers.get(res.headers, "set-cookie")->Option.getOr("")->String.includes("Max-Age=0") == true
+  ```
+  */
+  pub let delete = (
+    res: response,
+    name: string,
+    ~path: string="/",
+    ~domain: option<string>=?,
+    ~secure: bool=false,
+  ): response =>
+    added(
+      res,
+      render(
+        "Http.Cookie.delete",
+        name,
+        "",
+        ~maxAge=Some(Duration.seconds(0)),
+        ~path,
+        ~domain,
+        ~sameSite=Lax,
+        ~secure,
+        ~httpOnly=true,
+        ~expired=true,
+      ),
+    )
+
+  // What a signed cookie is signed for: its name.
+  let contextOf = (name: string): string => `cookie/${name}`
+
+  /**
+  `setSigned(res, k, name, value, ~maxAge=?, ~path="/", ~domain=?,
+  ~sameSite=Lax, ~secure=false, ~httpOnly=true, ~now=?)` is `set` for a
+  cookie `getSigned` can trust: its value is `exp.value.mac`, where `exp` is
+  the second the cookie ends (from `~maxAge`, empty without one) and `mac`
+  the HMAC of the name, `exp` and the value under `k`. `~now` is the time in
+  milliseconds, as `Date.now()`, to count `~maxAge` from, for tests.
+
+  ## Examples
+
+  ```hex
+  let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
+  let Ok(k) = Http.Cookie.key(secret) else { return }
+  let res = Http.text("hi")->Http.Cookie.setSigned(k, "user", "ann", ~maxAge=Duration.seconds(60), ~now=1000000)
+  let header = Http.Headers.get(res.headers, "set-cookie")->Option.getOr("")
+  header->String.startsWith("user=1060.ann.") == true
+  header->String.includes("; Max-Age=60; Path=/; HttpOnly; SameSite=Lax") == true
+  ```
+  */
+  pub let setSigned = (
+    res: response,
+    k: key,
+    name: string,
+    value: string,
+    ~maxAge: option<Duration.t>=?,
+    ~path: string="/",
+    ~domain: option<string>=?,
+    ~sameSite: sameSite=Lax,
+    ~secure: bool=false,
+    ~httpOnly: bool=true,
+    ~now: option<int>=?,
+  ): response => {
+    checkName("Http.Cookie.setSigned", name)
+    let expires = switch maxAge {
+    | Some(d) =>
+      `${now->Option.getOr(Date.now()) / 1000 + Duration.nanoseconds(d) / 1000000000}`
+    | None => ""
+    }
+    let signed = sign(
+      k,
+      ~context=contextOf(name),
+      `${expires}.${Url.encodeURIComponent(value)}`,
+    )
+    added(
+      res,
+      render(
+        "Http.Cookie.setSigned",
+        name,
+        signed,
+        ~maxAge,
+        ~path,
+        ~domain,
+        ~sameSite,
+        ~secure,
+        ~httpOnly,
+        ~expired=false,
+      ),
+    )
+  }
+
+  /**
+  `getSigned(req, k, name, ~now=?)` returns the value of the cookie `name`
+  that `setSigned` made, or `None` when the request has no such cookie, its
+  value was changed, `k` (or a key before it) did not sign it, it was signed
+  for another name, or it has expired. Nothing tells which of these it was.
+  `~now` is the time in milliseconds, as `Date.now()`, for tests.
+
+  ## Examples
+
+  ```hex
+  let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
+  let Ok(k) = Http.Cookie.key(secret) else { return }
+  let res = Http.text("hi")->Http.Cookie.setSigned(k, "user", "ann", ~maxAge=Duration.seconds(60), ~now=1000000)
+  let header = Http.Headers.get(res.headers, "set-cookie")->Option.getOr("")
+  let pair = header->String.split(";")
+  let req = Http.Request.get("/", ~headers=[("cookie", pair[0])])
+  Http.Cookie.getSigned(req, k, "user", ~now=1000000) == Some("ann")
+  Http.Cookie.getSigned(req, k, "user", ~now=1060000) == None
+  Http.Cookie.getSigned(req, k, "other", ~now=1000000) == None
+  ```
+  */
+  pub let getSigned = (
+    req: request,
+    k: key,
+    name: string,
+    ~now: option<int>=?,
+  ): option<string> =>
+    Map.get(rawAll(req), name)
+    ->Option.flatMap(raw => unsign(k, ~context=contextOf(name), raw))
+    ->Option.flatMap(
+      text =>
+        switch text->String.indexOf(".") {
+        | None => None
+        | Some(dot) => {
+          let expires = text->String.slice(0, dot)
+          let value = text->String.slice(dot + 1, String.length(text))
+          let live = if expires == "" {
+            true
+          } else {
+            switch Int.parse(expires) {
+            | Some(s) => s * 1000 > now->Option.getOr(Date.now())
+            | None => false
+            }
+          }
+          if live { Some(decoded(value)) } else { None }
+        }
+        },
+    )
+}
+
+
 /** Middleware that comes with `Http`: `logger`. */
 pub module Middleware = {
   /**

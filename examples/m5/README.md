@@ -17,9 +17,11 @@ dengan form untuk menambah tautan. Ia memakai:
   test yang memakai Docker (`src/store.hex`, `src/store.test.hex`);
 - `Http.fetch` ke halaman yang ditautkan untuk membaca judulnya, dengan
   `Http.withMock` di test (`src/titles.hex`);
-- `Crypto` untuk token sesi (HMAC-SHA256, dibandingkan dengan
-  `Crypto.equal`), `Bytes` untuk base64url, dan `Url` untuk membaca
-  tautan (`src/session.hex`);
+- `Http.Cookie` untuk sesi: cookie bertanda tangan (`setSigned` dan
+  `getSigned`, HMAC-SHA256 dengan kunci dari `LINKS_COOKIE_KEY`, atau
+  kunci acak untuk tiap jalannya server kalau variabelnya tidak ada),
+  `HttpOnly`, `Secure` dan `SameSite=Strict`, yang kedaluwarsanya dicek
+  server (`src/app.hex`), dan `Url` untuk membaca tautan;
 - test dengan `bench` dan `fuzz`, dan `hex prof`;
 - stdlib dengan nama JS dan Node: `Map`, `Array.toSorted`, `Date`.
 
@@ -40,17 +42,21 @@ mencetak:
 example.com: An example
 hex.sh: Blog, Overview
 Some("https://example.com/a%20path?q=1#top")
-MTc5NTA3ODgwMDAwMC5hbm4.D6ZqTqoNIBe8bAD7R82dtdr3c6S2869g4vIkjWCqey4
-Some({user: "ann", expires: 1795078800000})
+session=1795078800.ann.twHTKIktOIuvPxEZYKIlxT_pNQew9ii0Q39-J-xBAhI; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax
+Some("ann")
 None
 None
 ```
 
-Tiga baris terakhir: token sesi yang masih berlaku, yang sudah lewat
-waktunya, dan yang ditandatangani dengan kunci lain.
+Empat baris terakhir: header `set-cookie` dari `Http.Cookie.setSigned`, lalu
+isinya dibaca kembali: yang masih berlaku, yang sudah lewat waktunya, dan
+yang diperiksa dengan kunci lain.
 
 Server-nya, lewat TLS dan HTTP/2 kalau `LINKS_TLS` menunjuk folder yang
-berisi `server.pem` dan `server-key.pem`:
+berisi `server.pem` dan `server-key.pem`. Cookie sesi ditandatangani dengan
+kunci di `LINKS_COOKIE_KEY` (32 byte atau lebih; beberapa kunci dipisah
+koma, yang pertama menandatangani dan semuanya memeriksa, untuk mengganti
+kunci):
 
 ```bash
 LINKS_TLS=../../../crates/hex-cli/tests/tls ./links 8443

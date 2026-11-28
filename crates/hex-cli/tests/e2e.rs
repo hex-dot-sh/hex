@@ -7770,8 +7770,8 @@ fn m4_acceptance_shelf() {
 const M5_REPORT: &str = "example.com: An example
 hex.sh: Blog, Overview
 Some(\"https://example.com/a%20path?q=1#top\")
-MTc5NTA3ODgwMDAwMC5hbm4.D6ZqTqoNIBe8bAD7R82dtdr3c6S2869g4vIkjWCqey4
-Some({user: \"ann\", expires: 1795078800000})
+session=1795078800.ann.twHTKIktOIuvPxEZYKIlxT_pNQew9ii0Q39-J-xBAhI; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax
+Some(\"ann\")
 None
 None
 ";
@@ -7890,12 +7890,12 @@ fn m5_acceptance_links() {
     let tested = hex(&["test"]);
     let (stdout, stderr) = text(&tested);
     assert!(tested.status.success(), "{stdout}{stderr}");
-    assert!(stdout.contains("10 tests"), "{stdout}");
+    assert!(stdout.contains("7 tests"), "{stdout}");
     let benched = hex(&["test", "-bench", ".", "-benchtime", "20x"]);
     let (stdout, stderr) = text(&benched);
     assert!(benched.status.success(), "{stdout}{stderr}");
     assert!(stdout.contains("benchRenderThePage"), "{stdout}");
-    assert!(stdout.contains("10 tests, 1 benchmark"), "{stdout}");
+    assert!(stdout.contains("7 tests, 1 benchmark"), "{stdout}");
     let fuzzed = hex(&["test", "-fuzz", "fuzzATitleComesBack", "-fuzztime", "500x"]);
     let (stdout, stderr) = text(&fuzzed);
     assert!(fuzzed.status.success(), "{stdout}{stderr}");
@@ -11090,6 +11090,167 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   panics(() => show(Htmx.target(Htmx.Matches(Htmx.Css.Class("a b")))))
   panics(() => show(Htmx.target(Htmx.Closest(Htmx.Css.Id("a\nb")))))
   panics(() => Htmx.Response.retarget(Http.text("x"), Htmx.Matches(Htmx.Css.Any([]))))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn http_cookies() {
+    // T212 (stdlib §5, D135, D197): `Http.Cookie` reads a request's
+    // cookies and sets them on a response, `HttpOnly` and `SameSite=Lax`
+    // unless told otherwise; a signed cookie is `exp.value.mac`, an HMAC
+    // of its name under a key (`Http.Cookie.key`), which refuses a value
+    // that was changed, a cookie moved to another name, another key and a
+    // cookie that has expired, and takes a key before the current one.
+    let run = run(
+        "httpcookies",
+        r##"let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
+let other = Bytes.fromString("fedcba9876543210fedcba9876543210")
+
+let headersOf = (res: Http.response) =>
+  res.headers->Http.Headers.entries->Array.filter(((n, _)) => n == "set-cookie")->Array.map(((_, v)) => v)
+
+let show = (res: Http.response) =>
+  for line in headersOf(res) { Console.log(`  ${line}`) }
+
+let panics = (f: () => 'a) =>
+  switch Task.isolate(f) {
+  | Ok(_) => Console.log("no panic")
+  | Error(p) => Console.log(p.message)
+  }
+
+// The request a browser sends back for the cookies a response set.
+let back = (res: Http.response): Http.request => {
+  let pairs = headersOf(res)->Array.map(h => h->String.split(";")[0])
+  Http.Request.get("/", ~headers=[("cookie", pairs->Array.join("; "))])
+}
+
+let key = (raw: bytes) =>
+  switch Http.Cookie.key(raw) {
+  | Ok(k) => k
+  | Error(e) => panic(Http.Cookie.message(e))
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let res = Http.text("ok")
+  Console.log("-- set")
+  show(res->Http.Cookie.set("theme", "dark"))
+  show(res->Http.Cookie.set("id", "7", ~maxAge=Duration.seconds(3600), ~path="/app", ~domain="hex.sh", ~sameSite=Http.Cookie.Strict, ~secure=true))
+  show(res->Http.Cookie.set("t", "x", ~httpOnly=false, ~sameSite=Http.Cookie.CrossSite, ~secure=true))
+  show(res->Http.Cookie.set("__Host-sid", "s", ~secure=true))
+  show(res->Http.Cookie.set("q", "a b; c=d, é\"\\"))
+  show(res->Http.Cookie.set("m", "x", ~maxAge=Duration.milliseconds(1999)))
+  Console.log("-- several cookies in one response")
+  let many =
+    res
+    ->Http.Cookie.set("a", "1")
+    ->Http.Cookie.set("b", "2")
+    ->Http.Cookie.set("a", "3")
+    ->Http.Cookie.set("a", "4", ~path="/x")
+    ->Http.Cookie.delete("b")
+    ->Http.Cookie.delete("c", ~path="/x", ~domain="hex.sh")
+  show(many)
+  Console.log(many.headers->Http.Headers.get("content-type"))
+  Console.log("-- read")
+  let req = Http.Request.get("/", ~headers=[("cookie", "theme=dark; q=a%20b%3B; theme=light; bad; =x; quoted=\"hi\"; broken=%zz"), ("cookie", "late=1")])
+  let all = Http.Cookie.all(req)
+  Console.log(all->Map.entries)
+  Console.log(Http.Cookie.get(req, "q"))
+  Console.log(Http.Cookie.get(req, "none"))
+  Console.log(Http.Cookie.get(Http.Request.get("/"), "theme"))
+  Console.log("-- signed")
+  let k = key(secret)
+  let signed = res->Http.Cookie.setSigned(k, "user", "ann", ~now=1000000)
+  show(signed)
+  Console.log(Http.Cookie.getSigned(back(signed), k, "user"))
+  let timed = res->Http.Cookie.setSigned(k, "user", "a.n n;é", ~maxAge=Duration.seconds(60), ~now=1000000)
+  show(timed)
+  Console.log(Http.Cookie.getSigned(back(timed), k, "user", ~now=1000000))
+  Console.log(Http.Cookie.getSigned(back(timed), k, "user", ~now=1059999))
+  Console.log(Http.Cookie.getSigned(back(timed), k, "user", ~now=1060000))
+  Console.log("-- altered")
+  let line = headersOf(signed)[0]->String.split(";")[0]
+  let tamper = (cookie: string) => Http.Request.get("/", ~headers=[("cookie", cookie)])
+  Console.log(Http.Cookie.getSigned(tamper(line->String.replace("ann", "bob")), k, "user"))
+  Console.log(Http.Cookie.getSigned(tamper(line->String.replace("user=", "user=1.")), k, "user"))
+  let lastDot = line->String.lastIndexOf(".")->Option.getOr(0)
+  let cut = line->String.slice(0, lastDot + 5)
+  Console.log(Http.Cookie.getSigned(tamper(cut), k, "user"))
+  let last = String.slice(line, String.length(line) - 1, String.length(line))
+  let swapped = if last == "A" { "B" } else { "A" }
+  let flipped = String.slice(line, 0, String.length(line) - 1)
+  Console.log(Http.Cookie.getSigned(tamper(`${flipped}${swapped}`), k, "user"))
+  Console.log(Http.Cookie.getSigned(tamper("user=garbage"), k, "user"))
+  Console.log(Http.Cookie.getSigned(tamper("user=a.b.c"), k, "user"))
+  Console.log(Http.Cookie.getSigned(tamper("user=."), k, "user"))
+  Console.log(Http.Cookie.getSigned(tamper(""), k, "user"))
+  Console.log("-- another key, and a key before")
+  let changed = key(other)
+  Console.log(Http.Cookie.getSigned(back(signed), changed, "user"))
+  let Ok(rotated) = Http.Cookie.key(other, ~previous=[secret]) else { return Ok() }
+  Console.log(Http.Cookie.getSigned(back(signed), rotated, "user"))
+  let renewed = res->Http.Cookie.setSigned(rotated, "user", "ann", ~now=1000000)
+  Console.log(Http.Cookie.getSigned(back(renewed), rotated, "user"))
+  Console.log(Http.Cookie.getSigned(back(renewed), k, "user"))
+  Console.log(Http.Cookie.getSigned(back(renewed), changed, "user"))
+  Console.log("-- another name")
+  let moved = Http.Request.get("/", ~headers=[("cookie", line->String.replace("user=", "admin="))])
+  Console.log(Http.Cookie.getSigned(moved, k, "admin"))
+  Console.log("-- sign and unsign")
+  let text = Http.Cookie.sign(k, ~context="component/counter", "{\"n\":1}")
+  Console.log(text)
+  Console.log(Http.Cookie.unsign(k, ~context="component/counter", text))
+  Console.log(Http.Cookie.unsign(k, ~context="component/other", text))
+  Console.log(Http.Cookie.unsign(changed, ~context="component/counter", text))
+  Console.log(Http.Cookie.unsign(rotated, ~context="component/counter", text))
+  Console.log(Http.Cookie.unsign(k, ~context="component/counter", "{\"n\":2}." ))
+  Console.log("-- keys")
+  let text = "0123456789abcdef0123456789abcdef"
+  let fromEnv = (vars: array<(string, string)>) =>
+    Env.withVars(vars, () => Http.Cookie.keyFromEnv())
+  let said = (r: result<Http.Cookie.key, Http.Cookie.cookieError>) =>
+    switch r {
+    | Ok(_) => "ok"
+    | Error(e) => `${e}`
+    }
+  Console.log(said(fromEnv([])))
+  Console.log(said(fromEnv([("HEX_COOKIE_KEY", "")])))
+  Console.log(said(fromEnv([("HEX_COOKIE_KEY", " , ")])))
+  Console.log(said(fromEnv([("HEX_COOKIE_KEY", "short")])))
+  Console.log(said(fromEnv([("HEX_COOKIE_KEY", text)])))
+  Console.log(said(fromEnv([("HEX_COOKIE_KEY", `${text}, fedcba9876543210fedcba9876543210`)])))
+  Console.log(said(fromEnv([("HEX_COOKIE_KEY", `${text},short`)])))
+  Console.log(said(Env.withVars([("LINKS_KEY", text)], () => Http.Cookie.keyFromEnv(~name="LINKS_KEY"))))
+  Console.log(said(Env.withVars([], () => Http.Cookie.keyFromEnv(~name="LINKS_KEY"))))
+  let envKey = Env.withVars([("HEX_COOKIE_KEY", `fedcba9876543210fedcba9876543210,${text}`)], () => Http.Cookie.keyFromEnv())
+  let Ok(fromList) = envKey else { return Ok() }
+  Console.log(Http.Cookie.getSigned(back(signed), fromList, "user"))
+  Console.log(said(Http.Cookie.key(Bytes.alloc(31))))
+  Console.log("-- panics")
+  panics(() => res->Http.Cookie.set("", "x"))
+  panics(() => res->Http.Cookie.set("a b", "x"))
+  panics(() => res->Http.Cookie.set("a;b", "x"))
+  panics(() => res->Http.Cookie.set("é", "x"))
+  panics(() => res->Http.Cookie.set("a", "x", ~sameSite=Http.Cookie.CrossSite))
+  panics(() => res->Http.Cookie.set("__Host-a", "x"))
+  panics(() => res->Http.Cookie.set("__Host-a", "x", ~secure=true, ~path="/a"))
+  panics(() => res->Http.Cookie.set("__host-a", "x", ~secure=true, ~domain="hex.sh"))
+  panics(() => res->Http.Cookie.set("__Secure-a", "x"))
+  panics(() => res->Http.Cookie.set("a", "x", ~maxAge=Duration.seconds(-1)))
+  panics(() => res->Http.Cookie.set("a", "x", ~path="/a;b"))
+  panics(() => res->Http.Cookie.set("a", "x", ~path=""))
+  panics(() => res->Http.Cookie.set("a", "x", ~path="/a\u{d}\nset-cookie: b=1"))
+  panics(() => res->Http.Cookie.set("a", "x", ~domain="hex.sh; Path=/x"))
+  panics(() => res->Http.Cookie.set("a", "x", ~domain=""))
+  panics(() => res->Http.Cookie.delete("__Host-a"))
+  panics(() => res->Http.Cookie.setSigned(k, "a b", "x"))
+  panics(() => Http.Cookie.sign(k, ~context="a\nb", "x"))
+  panics(() => Http.Cookie.unsign(k, ~context="a\nb", "x.y"))
   Ok()
 }
 "##,

@@ -4,7 +4,9 @@ let docs = "url=https%3A%2F%2Fhex.sh%2Fdocs"
 // The router with no socket (`Http.test`), on a database in memory.
 let testThePageAndItsForm = (): result<unit, Sql.sqlError> => {
   let db = Store.connect("sqlite::memory:")?
-  let app = routes({db, secret: Bytes.fromString("test secret")})
+  let secret = Bytes.fromString("a test secret of 32 bytes or more")
+  let Ok(key) = Http.Cookie.key(secret) else { return Ok() }
+  let app = routes({db, key})
   let home = Http.test(app, Http.Request.get("/"))
   Test.equal(home.status, 200)
   Test.equal(
@@ -31,6 +33,25 @@ let testThePageAndItsForm = (): result<unit, Sql.sqlError> => {
     ->Option.getOr("")
     ->String.split(";")
   let signed = Array.concat(form, [("cookie", cookie[0])])
+  // The session is a cookie that only the server reads, kept to HTTPS and
+  // to this site, and signed: a changed one is no session.
+  let header = home.headers->Http.Headers.get("set-cookie")->Option.getOr("")
+  Test.equal(header->String.startsWith("session="), true)
+  Test.equal(
+    header->String.includes("; HttpOnly; Secure; SameSite=Strict"),
+    true,
+  )
+  let changed = Array.concat(
+    form,
+    [("cookie", cookie[0]->String.replace("guest", "admin"))],
+  )
+  Test.equal(
+    Http.test(
+      app,
+      Http.Request.post("/links", ~body=docs, ~headers=changed),
+    ).status,
+    403,
+  )
   let (saved, sent) = Http.withMock(
     [("https://hex.sh/docs", Http.text("<title>Hex docs</title>"))],
     () =>

@@ -1,0 +1,86 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+-- set
+  theme=dark; Path=/; HttpOnly; SameSite=Lax
+  id=7; Max-Age=3600; Domain=hex.sh; Path=/app; HttpOnly; Secure; SameSite=Strict
+  t=x; Path=/; Secure; SameSite=None
+  __Host-sid=s; Path=/; HttpOnly; Secure; SameSite=Lax
+  q=a%20b%3B%20c%3Dd%2C%20%C3%A9%22%5C; Path=/; HttpOnly; SameSite=Lax
+  m=x; Max-Age=1; Path=/; HttpOnly; SameSite=Lax
+-- several cookies in one response
+  a=3; Path=/; HttpOnly; SameSite=Lax
+  a=4; Path=/x; HttpOnly; SameSite=Lax
+  b=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax
+  c=; Max-Age=0; Domain=hex.sh; Path=/x; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax
+Some("text/plain; charset=utf-8")
+-- read
+[("theme", "dark"), ("q", "a b;"), ("quoted", "hi"), ("broken", "%zz"), ("late", "1")]
+Some("a b;")
+None
+None
+-- signed
+  user=.ann.Jx1ERYaroJ4tsRun7oINQewmSDQi7KtGZgae9HshLis; Path=/; HttpOnly; SameSite=Lax
+Some("ann")
+  user=1060.a.n%20n%3B%C3%A9.pK_0MH8zrXtlMTB0Ylj4LzZujcZThAHDdDLnpd5WRxo; Max-Age=60; Path=/; HttpOnly; SameSite=Lax
+Some("a.n n;é")
+Some("a.n n;é")
+None
+-- altered
+None
+None
+None
+None
+None
+None
+None
+None
+-- another key, and a key before
+None
+Some("ann")
+Some("ann")
+None
+Some("ann")
+-- another name
+None
+-- sign and unsign
+{"n":1}.gmZZwnC3Oz_pie1oEIstkfAn4SBX1lBEqTTduI3gHNU
+Some("{\"n\":1}")
+None
+None
+Some("{\"n\":1}")
+None
+-- keys
+the environment variable HEX_COOKIE_KEY is not set, or empty: it holds the key that signs cookies, 32 bytes at least (keys that came before it may follow, after commas)
+the environment variable HEX_COOKIE_KEY is not set, or empty: it holds the key that signs cookies, 32 bytes at least (keys that came before it may follow, after commas)
+the environment variable HEX_COOKIE_KEY is not set, or empty: it holds the key that signs cookies, 32 bytes at least (keys that came before it may follow, after commas)
+a cookie key is 32 bytes at least, not 5: use a random text, as the output of Crypto.randomBytes(32)->Bytes.toHex
+ok
+ok
+a cookie key is 32 bytes at least, not 5: use a random text, as the output of Crypto.randomBytes(32)->Bytes.toHex
+ok
+the environment variable LINKS_KEY is not set, or empty: it holds the key that signs cookies, 32 bytes at least (keys that came before it may follow, after commas)
+Some("ann")
+a cookie key is 32 bytes at least, not 31: use a random text, as the output of Crypto.randomBytes(32)->Bytes.toHex
+-- panics
+Http.Cookie.set: "" is not a cookie name: a name is not empty and has no space, no control character and none of ( ) < > @ , ; : / [ ] ? = a quote or a backslash
+Http.Cookie.set: "a b" is not a cookie name: a name is not empty and has no space, no control character and none of ( ) < > @ , ; : / [ ] ? = a quote or a backslash
+Http.Cookie.set: "a;b" is not a cookie name: a name is not empty and has no space, no control character and none of ( ) < > @ , ; : / [ ] ? = a quote or a backslash
+Http.Cookie.set: "é" is not a cookie name: a name is not empty and has no space, no control character and none of ( ) < > @ , ; : / [ ] ? = a quote or a backslash
+Http.Cookie.set: SameSite=None (CrossSite) needs ~secure=true
+Http.Cookie.set: "__Host-a" starts with __Host-, so the cookie needs ~secure=true, ~path="/" and no ~domain
+Http.Cookie.set: "__Host-a" starts with __Host-, so the cookie needs ~secure=true, ~path="/" and no ~domain
+Http.Cookie.set: "__host-a" starts with __Host-, so the cookie needs ~secure=true, ~path="/" and no ~domain
+Http.Cookie.set: "__Secure-a" starts with __Secure-, so the cookie needs ~secure=true
+Http.Cookie.set: ~maxAge is negative: -1s
+Http.Cookie.set: ~path "/a;b" is empty or has a ";" or a control character
+Http.Cookie.set: ~path "" is empty or has a ";" or a control character
+Http.Cookie.set: ~path "/a
+set-cookie: b=1" is empty or has a ";" or a control character
+Http.Cookie.set: ~domain "hex.sh; Path=/x" is empty or has a space, a "," or a ";" or a control character
+Http.Cookie.set: ~domain "" is empty or has a space, a "," or a ";" or a control character
+Http.Cookie.delete: "__Host-a" starts with __Host-, so the cookie needs ~secure=true, ~path="/" and no ~domain
+Http.Cookie.setSigned: "a b" is not a cookie name: a name is not empty and has no space, no control character and none of ( ) < > @ , ; : / [ ] ? = a quote or a backslash
+Http.Cookie.sign: the context has a newline in it
+Http.Cookie.unsign: the context has a newline in it
