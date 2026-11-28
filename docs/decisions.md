@@ -107,6 +107,7 @@ Masih di sini (2026-11-14):
 | D195 | diputuskan | bentuk selector CSS bertipe di `Htmx` (T245 selesai): `Htmx.Css.t` (tag HTML sebagai variant datar seperti `Css.Form`, `Custom`, `Class`, `Id`, `Attribute`, `AttributeIs`, `And`, `Descendant`, `Child`, `Any`), pseudo-class nanti, `Matches` menggantikan `Selector`, escape heksadesimal |
 | D196 | diputuskan | rincian `hex dev` me-reload browser (T178 selesai): `hex dev` melayani SSE di port acak 127.0.0.1 dan memberi alamatnya lewat `HEX_DEV_RELOAD`; skrip disuntikkan di pohon `Html.t` sebagai anak terakhir `body` oleh `Http.reply`; runtime Rust tidak disentuh |
 | D197 | diputuskan | bentuk `Http.Cookie` (T212 selesai): `Http.Cookie.key` dan `keyFromEnv` (`HEX_COOKIE_KEY`, koma = rotasi), nilai bertanda tangan `exp.nilai.tanda` dengan konteks, `sign` dan `unsign` publik, `getSigned` memberi `option`, `sameSite = Lax | Strict | CrossSite`, panic untuk kesalahan pemrogram |
+| D198 | diputuskan | `hex/turso` di samping `Sqlite` untuk tulis bersamaan (MVCC, `BEGIN CONCURRENT`); rincian T246 selesai: turso 0.8.4 tanpa fitur, io blocking, `~mvcc=false` untuk WAL, konflik `SQLITE_BUSY_SNAPSHOT` dan `Sql.isConflict`, `~retries`; dikerjakan di T247; replikasi M8 |
 
 ---
 
@@ -7341,6 +7342,204 @@ Masih di sini (2026-11-14):
     scheduler Hex tanpa pool blocking. Diperiksa di tugasnya;
   - kapan: tugas sendiri dengan nomor baru di `docs/plan-m6.md`;
     urutannya terhadap F4 yang sedang berjalan ditanyakan.
+- **Hasil percobaan T246 (2026-11-28):** macOS arm64. Program kecil di luar
+  repo yang memakai crate `turso`, dan satu `turso.rs` sementara di
+  `hex-runtime` yang dibuang lagi; tidak ada kode yang di-commit.
+  - **Versi.** Rilis stabil terakhir 0.8.4, pra-rilis terakhir 0.9.0-pre.6
+    (keduanya 2026-11-20; 0.8.3 diunduh 226 ribu kali, 0.9.0-pre.2 tiga
+    ribu). Yang dipakai Hex berperilaku sama di keduanya: MVCC, `BEGIN
+    CONCURRENT`, bentuk error dan hasil test di bawah. Bedanya: 0.9
+    menaruh `sync` di balik fitur (0.8.4 selalu menyertakan
+    `turso_sync_sdk_kit`), menambah fitur `simd` dan crate `turso_sqlite`,
+    dan `Params::Named` memakai `Cow<'static, str>` (0.8.4: `String`).
+  - **Fitur.** Bawaan 0.8.4: `mimalloc` dan `fts`; 0.9 menambah `simd`.
+    `mimalloc` menjadikan mimalloc allocator global seluruh runtime;
+    runtime sudah memakai mimalloc untuk objek Hex lewat `libmimalloc-sys`
+    (T90) dan Rust-nya sendiri memakai allocator sistem; fitur itu tidak
+    mengubah ukuran. `fts` (tantivy): +18,7 MB arsip macOS dan +222 KB di
+    tiap binary Linux. `simd` (simsimd, fungsi jarak vektor): +0,2 MB
+    arsip. `sync` (tokio, hyper, rustls) tidak dinyalakan.
+  - **Ukuran** (byte; runtime `--release`, `CARGO_BUILD_JOBS=4`; program
+    `examples/m1/hello.hex` dan satu program yang hanya membuka
+    `Sqlite.connect("sqlite::memory:")` dan menjalankan `select 1`;
+    "minimal" adalah `default-features = false`; program tidak
+    menyebut `Turso`, jadi semua angka Turso adalah harga yang dibawa
+    program yang tidak memakainya):
+
+    | | tanpa Turso | 0.8.4 minimal | 0.9.0-pre.6 minimal | 0.9.0-pre.6 bawaan |
+    |---|---|---|---|---|
+    | hello, macOS, debug | 868.128 | 869.488 | 872.384 | 870.832 |
+    | hello, macOS, `--release` | 850.464 | 851.856 | 854.752 | 853.184 |
+    | hello, `--target aarch64-linux` | 835.344 | 1.471.888 | 1.562.576 | 1.784.720 |
+    | program `Sqlite`, macOS, debug | 2.903.488 | 2.906.400 | 2.909.280 | 2.907.936 |
+    | program `Sqlite`, macOS, `--release` | 2.902.288 | 2.905.184 | 2.908.096 | 2.906.736 |
+    | program `Sqlite`, aarch64-linux | 2.632.416 | 3.268.320 | 3.359.072 | 3.581.024 |
+    | `libhex_runtime.a`, macOS | 39.096.088 | 73.921.184 | 77.648.216 | 96.611.688 |
+    | `libhex_runtime.a`, aarch64-linux | 52.161.946 | 104.242.192 | 110.092.280 | 136.235.024 |
+    | build runtime macOS, dingin | | 89 s | 116 s | 167 s |
+    | build runtime aarch64-linux, dingin | 44 s | 82 s | 99 s | 158 s |
+
+    Sesudah build pertama crate-nya tersimpan: 20 s untuk runtime saja.
+    Unduhan: 172 crate baru di `Cargo.lock` (213 menjadi 385), 17,4 MB
+    (`turso_core` sendiri 2,8 MB; `fts` menambah tantivy, sekitar 3 MB).
+  - **Yang dibawa program yang tidak memakai Turso.** Kodenya tidak:
+    `.text` hello Linux 465.220 byte tanpa Turso dan 465.572 dengannya,
+    dan di macOS hanya naik 1,4 sampai 4 KB (`-dead_strip`). Kenaikan di
+    Linux seluruhnya `.gcc_except_table` (213 KB menjadi 935 KB): data
+    tabel pengecualian yang tidak pernah dijalankan. Sebabnya, sejauh yang
+    terlihat: `hex-runtime` satu codegen unit (T83) memakai instansiasi
+    generik (`RawVec::grow_one`, `Arc::drop_slow`) yang ada di objek
+    `turso_core`, linker mengambil objek itu, dan tiap objek punya satu
+    section tabel pengecualian yang tidak bisa dipotong `--gc-sections`.
+    Driver di crate sendiri (`hex-turso`) mencobanya: +610 KB, bukan +727
+    KB, jadi bukan obat.
+  - **Io.** API crate `turso` memakai `Future`, tetapi io bawaannya
+    (`UnixIO`, juga di Linux; `io_uring` hanya lewat
+    `Builder::with_io(IoBackend::IoUring)`) membaca, menulis dan `fsync`
+    langsung di dalam `poll`: 205 panggilan (setup dan 200 `insert`) tidak
+    sekali pun mengembalikan `Pending`. Jadi panggilannya memblokir
+    thread-nya selama io, seperti `rusqlite`, dan scheduler Hex tidak
+    punya apa-apa untuk ditunggu. `#[export(blocking)]` dengan `block_on`
+    kecil (waker yang membangunkan thread) menjalankan semuanya.
+  - **Tulis bersamaan.** `PRAGMA journal_mode = 'mvcc'` (tidak ada flag di
+    `Builder`); tersimpan di header file, `connect` berikutnya langsung
+    MVCC, dan `PRAGMA journal_mode = 'wal'` mengembalikannya tanpa
+    kehilangan baris. Transaksi bersamaan: `BEGIN CONCURRENT`
+    (`turso::transaction::TransactionBehavior::Concurrent`). Mode bawaan
+    adalah WAL.
+    - 8 thread kali 50 transaksi `insert` pada satu tabel: 400 dari 400
+      berhasil tanpa satu error, 4,6 sampai 10 ms dengan `BEGIN
+      CONCURRENT`, 59 sampai 107 ms dengan `BEGIN` di mode WAL
+      (`busy_timeout` 10 s); 32 thread: 13,6 ms dan 185 ms.
+    - Konflik ketahuan saat menulis, bukan saat commit: `UPDATE` pada baris
+      yang diubah transaksi lain (belum commit, atau commit sesudah
+      snapshot kita) gagal seketika dengan `turso::Error::Error("Write-write
+      conflict")`, varian umum yang hanya bisa dikenali lewat teksnya.
+      Mesinnya membatalkan transaksinya sendiri: `COMMIT` dan `ROLLBACK`
+      sesudahnya menjawab "no transaction is active". Snapshot yang basi
+      saat commit datang sebagai `Error::BusySnapshot` (juga untuk
+      `CommitDependencyAborted`). `insert` ke baris berbeda tidak
+      pernah bentrok.
+    - Penghitung 8 thread kali 100 kenaikan pada satu baris, tiap kali satu
+      transaksi `BEGIN CONCURRENT` yang diulang saat konflik: hasil 800
+      tepat, 4.804 pengulangan, 53 ms.
+    - `BEGIN` biasa di mode MVCC dan penulis kedua, tanpa `busy_timeout`:
+      `Error::Busy("database is locked")` seketika. Pernyataan tunggal di luar transaksi (autocommit)
+      pada 8 thread yang mengubah baris yang sama: tanpa `busy_timeout`
+      688 dari 800 gagal dengan `Busy`; dengan `busy_timeout` 5 s semua 800
+      berhasil, bergiliran. Pernyataan tunggal tidak pernah memberi konflik.
+    - Pembaca tetap melihat snapshot-nya sesudah transaksi lain commit.
+      DDL di dalam `BEGIN CONCURRENT` jalan.
+  - **Test `Sqlite` terhadap Turso.** `lib/hex/Sqlite.hex` tidak diubah;
+    `sqlite.rs` diganti sementara dengan driver Turso yang memakai ekspor
+    dan tipe yang sama (kumpulan koneksi sederhana, `busy_timeout` 5 s,
+    `foreign_keys = ON`). `sqlite_driver_runs_statements` (CRUD, nama
+    argumen, kode error, `batch`, `transaction`, delapan task menulis satu
+    file, 400 baris) sama dengan keluaran yang dituju kecuali dua baris, di
+    mode WAL dan MVCC:
+    - argumen kurang: `select ?` tanpa argumen mengembalikan `NULL`, bukan
+      `SQLITE_RANGE`. `turso::Statement` tidak punya `parameters_count`;
+      `turso_sdk_kit::rsapi::TursoStatement` punya;
+    - file di folder yang tidak ada: pesannya "I/O error (open): entity not
+      found" tanpa `SQLITE_CANTOPEN` (`Error::IoError(kind, op)`; kodenya
+      bisa diturunkan dari `kind`).
+    Selisih lain yang ditemukan: kode error hanya kategori
+    (`Constraint`, `Error`, `Busy`, ...), tanpa kode lanjutan; driver
+    menurunkan `SQLITE_CONSTRAINT_UNIQUE`, `_NOTNULL`, `_FOREIGNKEY`,
+    `_CHECK` dari teks pesannya. `WITHOUT ROWID` dan `VACUUM` menjawab
+    "experimental" kecuali dinyalakan lewat `Builder::experimental_*`;
+    `PRAGMA foreign_keys` mati di awal seperti SQLite, dan kalau
+    dinyalakan, `references`, `on delete cascade`, dan `PRAGMA
+    foreign_key_check` bekerja (migration `beginMigration` bisa dibuat);
+    trigger, `STRICT`, view, `ALTER TABLE ADD COLUMN`, index,
+    `RETURNING`, JSON jalan (`sqlite_version()` 3.50.4). `:memory:`
+    dipakai bersama semua koneksi satu `Database` (di SQLite C tiap
+    koneksi database sendiri), jadi tidak perlu batas satu koneksi. File
+    mode WAL terbaca `sqlite3` 3.51; file mode MVCC tidak ("file is not a
+    database"). Tidak diuji: Linux (`scripts/linux.sh`) dan test lain
+    `Sqlite` di `crates/hex-cli/tests/db.rs`; itu bagian T247.
+  - **Yang diajukan:**
+    - (P1) **Versi dan fitur.** (a) 0.8.4, `=0.8.4`, `default-features =
+      false`; (b) 0.9.0-pre.6, sama; (c) 0.9.0-pre.6 dengan fitur
+      bawaan. **Usulan:** (a): rilis bertanda stabil dan yang dipakai
+      banyak orang, 90 KB lebih kecil di hello Linux dan 3,7 MB di
+      arsip, tanpa `simd`; naik ke 0.9 nanti hanya mengganti satu nomor
+      dan satu baris `Params::Named`.
+    - (P2) **Crate yang dipakai driver.** (a) `turso` (API yang didukung
+      Turso), dengan penghitung placeholder sendiri (`?`, `?N`, `:n`,
+      `@n`, `$n`; tanda kutip dan komentar dilewati) untuk
+      `SQLITE_RANGE`; (b) `turso_sdk_kit::rsapi` langsung: tanpa
+      `Future` dan `block_on`, ada `parameters_count`, tetapi lapisan
+      yang dimaksudkan untuk binding bahasa lain dan lebih sedikit
+      dokumentasinya. **Usulan:** (a).
+    - (P3) **Io.** (a) `#[export(blocking)]` dan `block_on` kecil, seperti
+      `Sqlite`; (b) di scheduler Hex dengan `IO` buatan sendiri lewat
+      `Builder::with_io_impl` (pekerjaan besar, untuk M8 kalau replikasi
+      memerlukannya). **Usulan:** (a).
+    - (P4) **Mode.** (a) `Turso.connect(url)` menyalakan MVCC; `begin` =
+      `BEGIN CONCURRENT`; pernyataan di luar transaksi menunggu lewat
+      `busy_timeout` 5 s; (b) seperti (a) dengan `~mvcc=false` untuk mode
+      WAL (file terbaca `sqlite3`; `begin` = `BEGIN IMMEDIATE` dan
+      perlu antrean penulis seperti `Sqlite`); (c) MVCC hanya kalau
+      diminta. **Usulan:** (a): tanpa MVCC `Turso` tidak punya alasan ada,
+      dan satu mode berarti satu perilaku untuk diuji; file lama mode WAL
+      beralih ke MVCC (bisa dikembalikan dengan pragma, tetapi tidak
+      terbaca `sqlite3` selama MVCC), dan itu ditulis di dokumennya.
+    - (P5) **Bentuk konflik di `Sql`.** (a) tanpa konstruktor baru:
+      `Sql.Database({code: "SQLITE_BUSY_SNAPSHOT", message})` untuk
+      konflik tulis dan snapshot basi, ditambah `Sql.isConflict(e):
+      bool` (juga `40001` dan `40P01` Postgres); (b) konstruktor baru
+      `Sql.Conflict(string)`. **Usulan:** (a): (b) membuat setiap
+      `switch` atas `sqlError` di program pengguna tidak lengkap, dan
+      `isConflict` sekaligus memberi Postgres pembantu yang sama.
+      Pengenalan konflik tulis memakai teks "Write-write conflict" (varian
+      umum di crate); satu test menguncinya, supaya pembaruan crate yang
+      mengubah teksnya gagal di test.
+    - (P6) **Pengulangan.** (a) `Sql.transaction(db, f, ~retries=0)`: kalau
+      transaksi berakhir dengan konflik, `f` dijalankan lagi di transaksi
+      baru, paling banyak `retries` kali, dengan tidur pendek yang
+      membesar; supaya terlihat walau `f` memberi `Error` (mesin sudah
+      membatalkan transaksinya), `finish` di driver Turso mengembalikan
+      konflik itu, dan `transaction` memberi `Error(Database(...))`
+      terluar; `f` bisa jalan beberapa kali, jadi efek di luar transaksi
+      tidak ikut diulang; (b) fungsi terpisah (`Sql.retry`), `transaction`
+      tidak berubah; (c) tanpa pembantu, dokumen menunjukkan
+      lingkarannya. **Usulan:** (a), bawaan 0: tanpa `~retries`
+      perilaku hari ini tidak berubah.
+    - (P7) **`Query` dan dialek.** (a) `Turso.dialect` sendiri
+      (`Turso.t = Sql.t<dialect>`), `db.dialect` tetap `"sqlite"` supaya
+      SQL yang dibuat sama, dan `Turso.schema` di samping
+      `Sqlite.schema`; compiler mengenalinya di tempat yang sekarang
+      menyebut `Sqlite` (`hex-codegen/src/lower/query.rs`,
+      `hex-types/src/check/schema.rs`, `resolve.rs`, `stdlib.rs`,
+      `hex-cli/src/db.rs`); (b) `Turso.t = Sqlite.t`: tidak ada yang
+      diubah di compiler, tetapi `Sqlite.schema` dan `Query.migrate` tidak
+      membedakan keduanya. **Usulan:** (a), seperti catatan D198.
+    - (P8) **Ukuran di Linux.** (a) diterima: +0,6 sampai 0,7 MB di tiap
+      binary Linux, termasuk yang tidak menyebut `Turso` (hello 0,84 menjadi
+      1,47 MB), dan tidak ada di macOS; ditulis di dokumen; (b) `Turso`
+      di pustaka statis sendiri yang di-link hanya kalau terjangkau (D147
+      (b)): aturan link baru di `hex build`, `hex test` dan `hex dev`;
+      (c) diterima dulu, dan di T247 dicoba satu jam mengecilkannya
+      (misalnya codegen unit `turso_core` lebih banyak) sebelum memilih
+      (b). **Usulan:** (a): isinya data yang tidak pernah dijalankan,
+      dan (b) tambahan besar untuk 0,6 MB.
+  - **Dipilih (Damaera, 2026-11-28):** P1 (a), P2 (a), P3 (a), P5 (a), P6
+    (a), P7 (a) dan P8 (a), semuanya seperti usulan. **P4: (b)**, bukan
+    usulan (a): MVCC bawaan, dan `Turso.connect(url, ~mvcc=false)` untuk
+    mode WAL. Akibatnya untuk T247:
+    - `connect` menerima `~mvcc` (bawaan `true`); di mode WAL file
+      terbaca `sqlite3` dan `begin` = `BEGIN IMMEDIATE`, dengan antrean
+      penulis dan `WRITE_WAIT` seperti `Sqlite` (di WAL, `busy_timeout`
+      memberi 59 sampai 185 ms untuk 400 sampai 1.600 transaksi, tetapi
+      pernyataan menunggu dengan polling; antrean memberi urutan dan batas
+      waktu yang sama dengan `Sqlite`);
+    - konflik (P5, P6) hanya muncul di mode MVCC; di mode WAL `begin`
+      menunggu, tidak gagal, dan `~retries` tidak berbuat apa-apa;
+    - tes dua mode: test driver `Sqlite` yang berlaku dijalankan
+      terhadap keduanya;
+    - `Sql.isConflict` dan `~retries` ada di `Sql` (bukan di `Turso`),
+      dan dipakai juga oleh Postgres (`40001`, `40P01`).
 - **Replikasi** (satu master, replica baca) bukan bagian keputusan ini
   dan belum punya tugas. Diarahkan ke M8 (Damaera, 2026-11-28, "mungkin");
   modul `hex/turso` sendiri tetap di M6 (F6b). Catatan awalnya:
@@ -7369,5 +7568,48 @@ Masih di sini (2026-11-14):
   - T246 mencatat yang relevan saat memeriksa crate-nya: lapisan io yang
     bisa diganti, apa yang ada di disk dalam mode MVCC, CDC, dan apakah
     `turso::sync` bisa dipakai tanpa Turso Cloud.
+  - **Catatan T246 untuk M8** (0.9.0-pre.6; 0.8.4 sama dalam hal ini):
+    - **Lapisan io yang bisa diganti.** `Builder::with_io_impl(Arc<dyn
+      turso_core::IO>)` menerima io buatan sendiri (`IO` dan `File`:
+      `open_file`, `step`, `pwrite`, `sync`, ...), `Builder::with_io`
+      memilih `IoBackend::{Default, Memory, Syscall, IoUring, IOCP,
+      Other(nama vfs)}`; `experimental_multiprocess_wal` untuk beberapa
+      proses pada satu file (file mode WAL punya `.db-shm` 32 KB). Jadi replikasi di bawah pustaka
+      (membungkus io, tanpa FUSE seperti LiteFS) tersedia lewat API
+      publik; yang terlihat dari bungkus itu adalah penulisan page dan
+      `fsync`, bukan transaksi.
+    - **Di disk dalam mode MVCC.** Tiga file: `app.db` (b-tree, berubah
+      hanya saat checkpoint), `app.db-log` (log logis) dan `app.db-wal`
+      (0 byte). `app.db-log` berisi header 56 byte lalu satu frame untuk
+      tiap transaksi yang commit: header 24 byte (magic, ukuran,
+      jumlah operasi, `commit_ts`), operasi tingkat baris, trailer, dengan
+      CRC dan pilihan enkripsi; checkpoint menyalin ke `app.db` lalu
+      memotongnya menjadi 0 (ambang bawaan 4.120.000 byte,
+      `DEFAULT_LOG_CHECKPOINT_THRESHOLD`); saat dibuka lagi, isinya
+      dimainkan ulang. Satuan di log itu adalah baris per transaksi, bukan
+      page, jadi lebih dekat ke yang dikirim master ke replica;
+      `mvcc/portable_logical.rs` menyandikannya ulang untuk sync
+      (tanpa tabel `sqlite_*`, `__turso_internal_*`, `turso_sync_*`
+      dan `turso_cdc`).
+    - **CDC.** `PRAGMA capture_data_changes_conn('full')` (juga `id`,
+      `before`, `after`), per koneksi, menulis ke tabel `turso_cdc`: `change_id`,
+      `change_time`, `change_txn_id`, `change_type` (1 insert, 0 update, -1
+      delete, 2 commit), `table_name`, `id`, `before`, `after`, `updates`
+      (rekaman biner). Dicoba: `insert`, `update`, `delete` masing-masing
+      satu baris, ditambah baris commit. Hanya koneksi yang menyalakannya
+      yang tercatat, jadi semua koneksi penulis harus menyalakannya.
+    - **`turso::sync`.** Fitur `sync` (hyper, tokio, rustls); klien untuk
+      protokol HTTP (`/pull-updates`, push) dengan `remote_url` yang boleh
+      kosong (dibaca dari metadata). Tidak terikat Turso Cloud di kodenya:
+      test-nya menjalankan server lokal `tursodb --sync-server <alamat>
+      [--sync-dir <folder>]` dari CLI Turso, yang bukan crate di crates.io
+      (tidak ada di `cargo search`). Jadi tanpa Cloud bisa, tetapi
+      dengan server yang harus dijalankan dan dibawa sendiri, klien yang
+      menarik tokio dan hyper (yang dihindari runtime), dan model tarik/dorong
+      ke satu hub, bukan master yang mendorong log ke replica.
 - **Status:** diputuskan (Damaera, 2026-11-28): modul `hex/turso`;
-  rinciannya menunggu T246
+  rinciannya (P1–P8: versi 0.8.4 tanpa fitur, crate `turso`, io blocking,
+  MVCC bawaan dengan `~mvcc=false`, konflik sebagai
+  `SQLITE_BUSY_SNAPSHOT` dan `Sql.isConflict`, `Sql.transaction(~retries)`,
+  `Turso.dialect`, ukuran Linux diterima) diputuskan di T246 (selesai);
+  dikerjakan di T247
