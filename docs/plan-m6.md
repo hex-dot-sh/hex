@@ -2654,6 +2654,13 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   `hx-live` tanpa `unsafe-eval`) ditinjau bersamanya (D193 (c)).
   Test: `Http.test` per middleware, urutan beberapa middleware, dan
   CSRF yang menolak form tanpa token.
+
+  Catatan dari situs dokumentasi (D213, diputuskan Damaera 2026-11-29):
+  `Http.notFound(r, handler)`, jawaban untuk request yang tidak cocok
+  dengan route mana pun, lewat middleware seperti route lain, dan
+  `~notFound="404.html"` di `Http.prerender` yang menulis jawaban itu.
+  Belum punya nomor tugas: ditambahkan di fase ini, di sini atau sebagai
+  tugas sendiri, dengan stdlib §5 ditulis di tugas yang sama.
 - [ ] **T233: Server tanpa encoder kalau `~compress` bawaan** (D160
   opsi b): compiler mengkhususkan `Http.serve` saat `~compress`
   dibiarkan pada nilai bawaannya (argumen bawaan yang konstan), jadi

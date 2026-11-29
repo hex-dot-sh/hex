@@ -524,7 +524,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   `hex` dari PATH atau dari `HEX`: `hex doc --json` di paket situs,
   `hex build`, lalu `--build`) menulis `dist/` dari checkout bersih. Build
   juga menulis `404.html` dari halaman "Not found" situs, dengan `Fs`
-  sendiri (D213 (a), kalau disetujui). Test e2e: kedua backend di macOS dan
+  sendiri (D213 (a)). Test e2e: kedua backend di macOS dan
   Linux; snapshot daftar file; build kedua tidak mengubah satu byte pun;
   isi tiap file sama dengan jawaban server untuk alamatnya. `README.md`
   paket situs, satu baris di `README.md` repo, dan `docs/roadmap.md`
@@ -542,7 +542,7 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
 | DOC0 | `hex --version` hanya `hex 0.0.1`, tanpa commit; `hex` yang di-symlink tidak menemukan runtime-nya | DOC0 (diakali dengan `VERSION` dan salinan); belum diusulkan sebagai perubahan |
 | DOC2 | pulldown-cmark tidak punya autolink GFM | D212 (h), diputuskan |
 | DOC7 | record satu field tidak bisa ditulis singkat: `{name, age}` adalah record, tetapi `{name}` adalah blok, dan pesannya ("expected `Std`, found `string`") tidak menyarankan `{name: name}`; spec tidak menyebut field singkat sama sekali | B12 di `docs/plan-m6.md` ("Perbaikan di luar fase") |
-| DOC7 | tidak ada halaman 404 sendiri: router menjawab teks `not found`, dan `Http.prerender` hanya menulis jawaban 200, jadi tidak bisa menulis `404.html` | D213 (terbuka) |
+| DOC7 | tidak ada halaman 404 sendiri: router menjawab teks `not found`, dan `Http.prerender` hanya menulis jawaban 200, jadi tidak bisa menulis `404.html` | D213 (diputuskan): situs menulis `404.html` sendiri di DOC14; `Http.notFound` untuk M6, catatan di T217 |
 | DOC7 | route string `/:name` menang atas route bertipe, jadi cara `examples/site/src/public.hex` tidak bisa dipakai di samping route bertipe | catatan di T216 (`Http.static`), `docs/plan-m6.md` |
 
 ## Urutan dan ketergantungan

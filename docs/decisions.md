@@ -121,7 +121,7 @@ Masih di sini (2026-11-14):
 | D210 | diputuskan | situs dokumentasi Hex dibuat dengan Hex (`docs/plan-docs.md`): referensi bahasa dan stdlib, Markdown lewat modul `Markdown` (D192), `hex doc --json` (D211), berbahasa Inggris; paket di `docs/site/`, pewarna sintaks ditulis di Hex, `search.json` dengan skrip kecil, bagian spec yang sementara tampil apa adanya; host (e) ditunda; DOC1 selesai, DOC2–DOC15 belum |
 | D211 | diputuskan | `hex doc --json`: `target/doc/doc.json` saja, signature sebagai teks dengan rentang tautan, `version: 1` dan boleh berubah sebelum v0.1, modul yang sama dengan HTML; HTML `hex doc` ikut merender Markdown (DOC6); DOC5 dan DOC6 belum dikerjakan |
 | D212 | diputuskan | bentuk `Markdown.t` (DOC2 selesai, DOC3 dan DOC4 belum): dua variant `block`/`inline` dan `t = array<block>`, `tight` di list, tanpa posisi, footnote di tempatnya dan dikumpulkan `toHtml`, definisi tautan tidak disimpan, `SoftBreak`, id judul saat `parse`, autolink GFM tidak dibaca, URL berbahaya dikosongkan tanpa `~allowHtml`; spec ditulis sesuai usulan |
-| D213 | terbuka | halaman 404 sendiri: router hanya menjawab teks `not found`, dan `Http.prerender` tidak bisa menulis `404.html` (temuan DOC7); usul: situs docs menulis `404.html` sendiri sekarang, `Http.notFound` diputuskan terpisah |
+| D213 | diputuskan | halaman 404 sendiri (temuan DOC7): situs docs menulis `404.html` sendiri dengan `Fs` (DOC14, belum); `Http.notFound(r, handler)` dan `~notFound` di `Http.prerender` untuk fase server web M6, di dekat T217, belum punya nomor tugas dan spec |
 
 ---
 
@@ -8524,4 +8524,11 @@ Masih di sini (2026-11-14):
   menunggu apa pun), dan (b) sebagai usulan untuk fase server web M6, di
   dekat T217 (middleware), karena server sungguhan juga butuh halaman 404
   di dalam layout-nya. (c) menambah API yang hanya menjawab separuhnya.
-- **Status:** terbuka (menunggu Damaera); tidak menahan tugas DOC mana pun
+- **Keputusan (Damaera, 2026-11-29):** sesuai usulan. (a) untuk situs
+  dokumentasi sekarang: build menulis `404.html` sendiri (DOC14). (b)
+  untuk M6: `Http.notFound(r, handler)` di router dan `~notFound` di
+  `Http.prerender`, di fase server web dekat T217. Nomor tugasnya
+  diberikan di rencana M6 oleh sesi yang mengerjakan fase itu, dan
+  stdlib §5 ditulis di tugas itu; catatannya ada di bawah T217.
+- **Status:** diputuskan (Damaera, 2026-11-29); (a) menunggu DOC14, (b)
+  belum punya nomor tugas di `docs/plan-m6.md`
