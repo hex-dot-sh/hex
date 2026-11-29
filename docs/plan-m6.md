@@ -2685,7 +2685,9 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
   - **Sebab:** `Stack::new` (`task.rs`) memetakan 4 MB, membuang dua
     potongan dan memasang halaman penjaga untuk setiap task; tidak ada
     yang dipakai ulang. HTTP/2 membuat satu task per request, HTTP/1
-    per koneksi.
+    per koneksi. `Sql.transaction` juga membuat satu task per transaksi
+    (`Task.isolate`, 99 ribu instruksi): itu sisa selisih Turso lewat Hex
+    dengan Rust langsung (T247, tambahan 2026-11-29).
   - **Usulan:** daftar stack bebas per worker.
 - [ ] **T251: Membangunkan task tanpa antrian global, dan kunci
   `Shared` yang tidak selalu serah-terima.**
@@ -3711,6 +3713,27 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
     yang ada juga di data Turso yang ikut program debug di Linux (D198
     P8): kini mencari "automatic index on" (khas SQLite C); (3) race di
     atas.
+
+  Tambahan (2026-11-29, Turso lewat Hex dibanding Rust langsung): beban
+  `bench/db/hex-write` yang sama ditulis di Rust atas crate `turso`
+  (satu koneksi per thread, argumen positional), bergantian per putaran,
+  median 3 x 3 s. MVCC dengan 8 worker: Hex 54.201 transaksi `insert`/s,
+  Rust 68.523 (79%), CPU hampir sama; `update` 76%; satu worker 67-78%.
+  WAL dengan 8 worker tidak sebanding: Rust memakai `busy_timeout` saja
+  dan menghabiskan sekitar 10 core berputar, Hex mengantre dengan
+  sekitar 1 core. Instruksi per transaksi (satu worker, `time -l`): Hex
+  360 ribu untuk `insert` dan 420 ribu untuk `update`, Rust 240 dan 264
+  ribu. Driver kini mengikat argumen positional sebagai positional
+  (sebelumnya lewat nama `?N`), memakai satu waker per thread, dan
+  menjalankan statement tanpa kolom dengan `execute`, tanpa `Rows`: Hex
+  menjadi 323 dan 373 ribu (-10%); throughput tidak berubah di luar
+  noise. Sisa selisih sekitar 83 ribu instruksi adalah `Task.isolate` di
+  `Sql.transaction`, yang membuat satu task per transaksi: 99 ribu
+  instruksi per panggilan, diukur sendiri. Itu urusan T250 (stack task
+  didaur ulang), dan berlaku juga untuk `Sqlite` dan `Postgres`. Cek:
+  unit test `turso` (macOS dan Linux arm64), test `package` (`turso`,
+  `sqlite`) dan `tests/db.rs` lolos, `cargo clippy` bersih,
+  `bench/check.sh --stats-only` tanpa regresi.
 
 ### F7. Paket (D110, D111, D139)
 
