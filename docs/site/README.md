@@ -48,6 +48,20 @@ memberi file `public/` lewat `src/public.hex` sampai ada `Http.static`
 ## Test
 
 ```bash
-hex test                                  # Http.test dan Fs.withMemory
+hex doc --json                            # menulis target/doc/doc.json
+hex test                                  # Http.test, Fs.withMemory, pewarna
 cargo test -p hex-cli --test docs_site    # build dengan kedua backend
 ```
+
+`hex test` membaca dua hal dari luar `src/`: `../spec/*.md` dan
+`target/doc/doc.json` (`hex doc --json`); kalau salah satunya tidak ada,
+test gagal dengan path-nya, tidak dilewati. Test e2e menyiapkan keduanya
+di salinan paket.
+
+## Pewarna kode
+
+`src/highlight.hex` (DOC10) memecah kode Hex menjadi token yang
+gabungannya persis sumbernya; `Highlight.forLanguage(language, code)`
+memberi `<span class="tok-...">` untuk pagar `hex`, `hex ignore` dan
+`rescript`, dan teks polos untuk yang lain. Warnanya di `public/style.css`.
+Halaman memakainya sejak DOC8 dan DOC9.

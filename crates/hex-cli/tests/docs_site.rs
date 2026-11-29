@@ -107,9 +107,13 @@ fn docs_site_builds() {
     // DOC7: `docs/site` as written. `docs --build` writes a page for each
     // route and `public/` beside them, the same with Cranelift and with
     // LLVM, and a second build over the first changes nothing.
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/site");
-    let dir = workdir("site");
-    copy_tree(&source, &dir);
+    // The package sits in `site/` beside a copy of `spec/`, as in the
+    // repository, because its tests read `../spec/*.md` (DOC10).
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+    let root = workdir("site");
+    let dir = root.join("site");
+    copy_tree(&docs.join("site"), &dir);
+    copy_tree(&docs.join("spec"), &root.join("spec"));
 
     let files = built_files(&dir, false, "www");
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
@@ -141,7 +145,15 @@ fn docs_site_builds() {
         assert_eq!(release, files);
     }
 
-    // The package's own tests pass.
+    // The package's own tests pass. Some read `target/doc/doc.json`, so it
+    // is written first, and the others read the spec files copied beside the
+    // package: the highlighter must keep whole every code block of both.
+    let doc = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["doc", "--json"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(doc.status.success(), "{}", text(&doc).1);
     let tested = Command::new(env!("CARGO_BIN_EXE_hex"))
         .arg("test")
         .current_dir(&dir)
@@ -150,5 +162,7 @@ fn docs_site_builds() {
     let (stdout, stderr) = text(&tested);
     assert!(tested.status.success(), "{stdout}{stderr}");
     assert!(stdout.contains(" tests"), "{stdout}");
-    let _ = std::fs::remove_dir_all(&dir);
+    assert!(stdout.contains("rescript blocks checked"), "{stdout}");
+    assert!(stdout.contains(" hex blocks ("), "{stdout}");
+    let _ = std::fs::remove_dir_all(&root);
 }

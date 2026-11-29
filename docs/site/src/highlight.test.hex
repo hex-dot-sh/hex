@@ -1,0 +1,346 @@
+// The colouring of code: what it cuts out of one example of every kind, that
+// the pieces are always the text they came from (for every code block of
+// the spec and of the doc comments), and that code left open is not an
+// error. The files outside the package are read from where `Options`
+// looks for them, and a missing file fails the test, with its path.
+
+// `doc.json` as `hex doc --json` writes it; only what the tests read is
+// declared, and the keys that are not declared are ignored.
+@deriving(Json)
+type docItem = {name: string, doc: option<string>}
+
+@deriving(Json)
+type docModule = {
+  @Json.key("module") name: string,
+  doc: option<string>,
+  items: array<docItem>,
+}
+
+@deriving(Json)
+type docFile = {version: int, modules: array<docModule>}
+
+let texts = (tokens: array<token>): string =>
+  tokens->Array.map(token => token.text)->Array.join("")
+
+let pairs = (code: string): array<(kind, string)> =>
+  tokens(code)->Array.map(token => (token.kind, token.text))
+
+// The text of a file, or a failed test that says which file and what to do.
+let read = (path: string, hint: string): string =>
+  switch Fs.readText(path) {
+  | Ok(text) => text
+  | Error(_) => {
+    Test.fatal(`cannot read ${path}: ${hint}`)
+    ""
+  }
+  }
+
+// The code blocks of a Markdown text, each with its language (what follows
+// the three backticks) and its lines. A fence is a line that starts with
+// the three backticks, and a block ends at a line that is only them.
+let blocks = (markdown: string): array<(string, string)> => {
+  let mut found = []
+  let mut language = ""
+  let mut lines: array<string> = []
+  let mut inside = false
+  for line in markdown->String.split("\n") {
+    let trimmed = String.trim(line)
+    if inside {
+      if trimmed == "```" {
+        found->Array.push((language, lines->Array.join("\n")))
+        inside = false
+      } else {
+        lines->Array.push(line)
+      }
+    } else if trimmed->String.startsWith("```") {
+      language = trimmed->String.slice(3, String.length(trimmed))->String.trim
+      lines = []
+      inside = true
+    }
+  }
+  found
+}
+
+let sample = [
+  "/** Doc. */",
+  "pub let f = (x: 'a): int => {",
+  "  // note",
+  "  let s = \"a\\\"b\"",
+  "  let t = `n=${x + 1} ${`in${y}`}!`",
+  "  let c = '\\n'",
+  "  let u = 0xffu32 + 1_000 + 2.5e-3 + 1.5f32",
+  "  /* a /* b */ c */",
+  "  @deriving(Json) Some",
+  "}",
+]
+->Array.join("\n")
+
+let testEveryKindOfTokenIsCutOut = () => {
+  Test.equal(
+    pairs(sample),
+    [
+      (DocComment, "/** Doc. */"),
+      (Plain, "\n"),
+      (Keyword, "pub"),
+      (Plain, " "),
+      (Keyword, "let"),
+      (Plain, " f = (x: "),
+      (TypeVar, "'a"),
+      (Plain, "): int => {\n  "),
+      (Comment, "// note"),
+      (Plain, "\n  "),
+      (Keyword, "let"),
+      (Plain, " s = "),
+      (StringLit, "\"a\\\"b\""),
+      (Plain, "\n  "),
+      (Keyword, "let"),
+      (Plain, " t = "),
+      (TemplateLit, "`n="),
+      (Interp, "${"),
+      (Plain, "x + "),
+      (Number, "1"),
+      (Interp, "}"),
+      (TemplateLit, " "),
+      (Interp, "${"),
+      (TemplateLit, "`in"),
+      (Interp, "${"),
+      (Plain, "y"),
+      (Interp, "}"),
+      (TemplateLit, "`"),
+      (Interp, "}"),
+      (TemplateLit, "!`"),
+      (Plain, "\n  "),
+      (Keyword, "let"),
+      (Plain, " c = "),
+      (CharLit, "'\\n'"),
+      (Plain, "\n  "),
+      (Keyword, "let"),
+      (Plain, " u = "),
+      (Number, "0xffu32"),
+      (Plain, " + "),
+      (Number, "1_000"),
+      (Plain, " + "),
+      (Number, "2.5e-3"),
+      (Plain, " + "),
+      (Number, "1.5f32"),
+      (Plain, "\n  "),
+      (Comment, "/* a /* b */ c */"),
+      (Plain, "\n  "),
+      (Attribute, "@deriving"),
+      (Plain, "("),
+      (UpperName, "Json"),
+      (Plain, ") "),
+      (UpperName, "Some"),
+      (Plain, "\n}"),
+    ],
+  )
+  Test.equal(texts(tokens(sample)), sample)
+  Ok()
+}
+
+let testTheKindsWithOddEdges = () => {
+  // A type variable is not a character, and `'\''` and `'\u{1F600}'` are.
+  Test.equal(
+    pairs("'a 'b' '\\'' '\\u{1F600}' 'é'"),
+    [
+      (TypeVar, "'a"),
+      (Plain, " "),
+      (CharLit, "'b'"),
+      (Plain, " "),
+      (CharLit, "'\\''"),
+      (Plain, " "),
+      (CharLit, "'\\u{1F600}'"),
+      (Plain, " "),
+      (CharLit, "'é'"),
+    ],
+  )
+  // `/**/` is an empty comment, not a doc comment; `/***` documents a file.
+  Test.equal(pairs("/**/"), [(Comment, "/**/")])
+  Test.equal(pairs("/*** file */"), [(DocComment, "/*** file */")])
+  // A name is not a keyword for starting with one, and a number ends where
+  // its ending does.
+  Test.equal(pairs("letter"), [(Plain, "letter")])
+  Test.equal(pairs("x1"), [(Plain, "x1")])
+  Test.equal(
+    pairs("0b1010 0o17 1e9 7i32 255u8"),
+    [
+      (Number, "0b1010"),
+      (Plain, " "),
+      (Number, "0o17"),
+      (Plain, " "),
+      (Number, "1e9"),
+      (Plain, " "),
+      (Number, "7i32"),
+      (Plain, " "),
+      (Number, "255u8"),
+    ],
+  )
+  // Braces inside `${ }` are counted, so a record there does not close it.
+  Test.equal(
+    pairs("`${{a: 1}.a}`"),
+    [
+      (TemplateLit, "`"),
+      (Interp, "${"),
+      (Plain, "{a: "),
+      (Number, "1"),
+      (Plain, "}.a"),
+      (Interp, "}"),
+      (TemplateLit, "`"),
+    ],
+  )
+  // Non-ASCII text is cut at the right bytes.
+  Test.equal(
+    pairs("\"héj\" // ö"),
+    [(StringLit, "\"héj\""), (Plain, " "), (Comment, "// ö")],
+  )
+  Test.equal(pairs(""), [])
+  Ok()
+}
+
+let testCodeThatIsNotCompleteIsOneToken = () => {
+  Test.equal(
+    pairs("let s = \"open"),
+    [(Keyword, "let"), (Plain, " s = "), (StringLit, "\"open")],
+  )
+  Test.equal(
+    pairs("a /* open /* b */ c"),
+    [(Plain, "a "), (Comment, "/* open /* b */ c")],
+  )
+  Test.equal(pairs("a `open"), [(Plain, "a "), (TemplateLit, "`open")])
+  Test.equal(pairs("`open \\"), [(TemplateLit, "`open \\")])
+  // A `${` with no `}`: the rest of the code, from the `${`, is one token.
+  Test.equal(
+    pairs("let t = `a${x + 1"),
+    [
+      (Keyword, "let"),
+      (Plain, " t = "),
+      (TemplateLit, "`a"),
+      (TemplateLit, "${x + 1"),
+    ],
+  )
+  Test.equal(
+    pairs("`a${`b${c}`+ 1"),
+    [(TemplateLit, "`a"), (TemplateLit, "${`b${c}`+ 1")],
+  )
+  // A `}` or a character that starts nothing is plain, and a lone quote
+  // or backslash too.
+  Test.equal(pairs("} ' \\ @ $"), [(Plain, "} ' \\ @ $")])
+  Test.equal(pairs("'"), [(Plain, "'")])
+  Test.equal(pairs("'\\"), [(Plain, "'\\")])
+  Test.equal(texts(tokens("'\\u{1F600")), "'\\u{1F600")
+  Test.equal(pairs("0x"), [(Number, "0x")])
+  // Every prefix of the example is cut without a panic, and is still its
+  // text.
+  let chars = String.chars(sample)
+  let mut upTo = 0
+  while upTo <= Array.length(chars) {
+    let prefix =
+      chars->Array.slice(0, upTo)->Array.map(c => `${c}`)->Array.join("")
+    Test.equal(texts(tokens(prefix)), prefix)
+    upTo = upTo + 1
+  }
+  Ok()
+}
+
+let testHtmlHasASpanForEveryTokenThatIsNotPlain = () => {
+  Test.equal(
+    toHtml("let n = 1 // <b>")->Html.toString,
+    `<span class="tok-keyword">let</span> n = <span class="tok-number">1</span> <span class="tok-comment">// &lt;b&gt;</span>`,
+  )
+  Test.equal(
+    toHtml("\"<script>\"")->Html.toString,
+    `<span class="tok-string">"&lt;script&gt;"</span>`,
+  )
+  Ok()
+}
+
+let testOnlyHexAndRescriptAreColoured = () => {
+  let code = "let n = 1"
+  let coloured = toHtml(code)->Html.toString
+  Test.equal(forLanguage("hex", code)->Html.toString, coloured)
+  Test.equal(forLanguage("hex ignore", code)->Html.toString, coloured)
+  Test.equal(forLanguage("rescript", code)->Html.toString, coloured)
+  Test.equal(forLanguage("rescript ", code)->Html.toString, coloured)
+  Test.equal(forLanguage("rust", code)->Html.toString, code)
+  Test.equal(forLanguage("toml", code)->Html.toString, code)
+  Test.equal(forLanguage("sql", code)->Html.toString, code)
+  Test.equal(forLanguage("", code)->Html.toString, code)
+  Test.equal(forLanguage("rust", "a < b")->Html.toString, "a &lt; b")
+  Ok()
+}
+
+// The text of every token together is the text of the code.
+let testTheBlocksOfTheSpecAreKeptWhole = () => {
+  let opts = Options.defaults()
+  let mut total = 0
+  let mut coloured = 0
+  for file in ["overview", "reference", "stdlib"] {
+    let path = `${opts.specDir}/${file}.md`
+    let found = blocks(read(path, "run the tests in docs/site/"))
+    let mut checked = 0
+    for (language, code) in found {
+      if language == "rescript" {
+        let cut = tokens(code)
+        Test.equal(texts(cut), code)
+        coloured =
+          coloured + Array.length(cut->Array.filter(t => t.kind != Plain))
+        checked = checked + 1
+      }
+    }
+    Console.log(`${path}: ${checked} rescript blocks of ${Array.length(found)}`)
+    if checked == 0 { Test.fatal(`no rescript block in ${path}`) }
+    total = total + checked
+  }
+  Console.log(
+    `spec: ${total} rescript blocks checked, ${coloured} tokens coloured`,
+  )
+  // A tokenizer that made everything `Plain` would keep the text too.
+  if coloured < 100 {
+    Test.fatal(`only ${coloured} tokens of the spec are coloured`)
+  }
+  Ok()
+}
+
+// Every example in the doc comments of `doc.json`, which `hex doc --json`
+// writes: the module's and each item's.
+let testTheExamplesOfTheDocCommentsAreKeptWhole = () => {
+  let path = Options.defaults().docJson
+  let text = read(path, "run `hex doc --json` in docs/site/")
+  let file = switch Json.parse(text) {
+  | Error(e) => {
+    Test.fatal(`${path} is not JSON: ${e}`)
+    {version: 0, modules: []}
+  }
+  | Ok(json) =>
+    switch docFileFromJson(json) {
+    | Error(e) => {
+      Test.fatal(`${path} is not the doc.json of D211: ${e}`)
+      {version: 0, modules: []}
+    }
+    | Ok(file) => file
+    }
+  }
+  Test.equal(file.version, 1)
+  // The doc comments of the modules and of their items.
+  let mut docs: array<string> = []
+  for m in file.modules {
+    docs->Array.push(m.doc->Option.getOr(""))
+    for item in m.items { docs->Array.push(item.doc->Option.getOr("")) }
+  }
+  let mut checked = 0
+  let mut bytes = 0
+  for markdown in docs {
+    for (language, code) in blocks(markdown) {
+      if isHex(language) {
+        Test.equal(texts(tokens(code)), code)
+        checked = checked + 1
+        bytes = bytes + String.length(code)
+      }
+    }
+  }
+  Console.log(
+    `doc.json: ${checked} hex blocks (${bytes} bytes) in ${Array.length(docs)} doc comments of ${Array.length(file.modules)} modules`,
+  )
+  if checked == 0 { Test.fatal(`no hex block in the doc comments of ${path}`) }
+  Ok()
+}
