@@ -1259,6 +1259,7 @@ impl Checker<'_> {
         }
         self.type_vars.clear();
         self.derived_impl_heads(items);
+        self.json_impl_heads(items);
         if items
             .iter()
             .any(|item| matches!(item.kind, ItemKind::Impl { .. }))

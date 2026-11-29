@@ -10,15 +10,98 @@
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, Span};
 
-use super::Checker;
+use super::{Checker, ImplRecord};
 use crate::resolve::{DefId, Derive, Ns};
-use crate::types::{CtorPayload, DeclBody, FieldType, JsonDefault, JsonField, Param, Scheme};
+use crate::types::{
+    CtorPayload, DeclBody, FieldType, ImplHead, JsonDefault, JsonField, Param, Scheme,
+};
 use crate::{TyCon, Type};
 
 /// The names `@Json.case` accepts.
 const CASES: [&str; 3] = ["snake_case", "camelCase", "kebab-case"];
 
 impl Checker<'_> {
+    /// Before the items of a file are checked: the `impl Json.Codec` of
+    /// each type of `items` with `@deriving(Json)` (D207), whose operations
+    /// are the `toJson` and `fromJson` the resolver declared for it, so
+    /// that `Http.Request.jsonAs` and `Http.json` find them.
+    pub(super) fn json_impl_heads(&mut self, items: &[Item]) {
+        for item in items {
+            let ItemKind::Type(type_item) = &item.kind else {
+                continue;
+            };
+            let Some((module, span)) = self
+                .res
+                .derives(&item.decorators)
+                .into_iter()
+                .find(|(_, d, _)| *d == Derive::Json)
+                .map(|(id, _, span)| (id, span))
+            else {
+                continue;
+            };
+            let Some(trait_id) = self
+                .res
+                .modules
+                .get(&module)
+                .and_then(|m| m.get(Ns::Module, "Codec"))
+            else {
+                continue;
+            };
+            let Some(sig) = self.out.traits.get(&trait_id).cloned() else {
+                continue;
+            };
+            for def in &type_item.defs {
+                let Some(&id) = self.res.bindings.get(&def.name.span) else {
+                    continue;
+                };
+                let for_type = Type::Con(TyCon::Named(id), Vec::new());
+                if let Some(hand) = (self.out.impls.iter())
+                    .find(|i| i.trait_def == trait_id && i.for_type == for_type)
+                    .map(|i| i.span)
+                {
+                    self.report(
+                        Diagnostic::error(
+                            format!(
+                                "`Json.Codec` is both derived and implemented by hand for `{}`",
+                                def.name.text
+                            ),
+                            hand,
+                        )
+                        .with_label("implemented by hand here")
+                        .with_secondary(span, "and derived here")
+                        .with_help("remove `Json` from `@deriving(...)`, or remove this `impl`"),
+                    );
+                    continue;
+                }
+                let mut members = Vec::new();
+                for (member, _) in &sig.members {
+                    let writes = self.res.def(*member).name == "toJson";
+                    let found = self
+                        .res
+                        .json_values
+                        .iter()
+                        .find(|(_, (at, w))| *at == def.name.span && *w == writes)
+                        .map(|(f, _)| *f);
+                    if let Some(function) = found {
+                        members.push((*member, function));
+                    }
+                }
+                self.subst.impls.push(ImplHead {
+                    trait_def: trait_id,
+                    scheme: Scheme::mono(for_type.clone()),
+                    args: Vec::new(),
+                });
+                self.out.impls.push(ImplRecord {
+                    trait_def: trait_id,
+                    for_type,
+                    args: Vec::new(),
+                    members,
+                    span,
+                });
+            }
+        }
+    }
+
     /// Checks the type item `type_item`, which has `@deriving(Json)`.
     pub(super) fn derive_json(&mut self, item: &Item, type_item: &TypeItem) {
         let Some((json, error)) = self.json_types() else {

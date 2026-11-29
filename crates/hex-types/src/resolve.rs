@@ -126,6 +126,9 @@ pub(crate) const MOVED_ERRORS: &[(&str, &str, &[&str])] = &[
             "InvalidUrl",
             "InvalidResponse",
             "InvalidForm",
+            "UnsupportedMediaType",
+            "TooManyFiles",
+            "JsonBody",
         ],
     ),
 ];

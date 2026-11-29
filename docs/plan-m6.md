@@ -2519,7 +2519,7 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
     Instruksi sama dengan sebelumnya (A/B kedua backend dalam ±0,7%),
     echo dan room setara; rinciannya di `docs/bench/m6.md` ("Memori per
     WebSocket"). Go 26, Rust 131, Node 7, Bun 1 KB.
-- [ ] **T215: Form dan JSON lengkap** (D135):
+- [x] **T215: Form dan JSON lengkap** (D135, D205, D206, D207):
   - `Http.Request.formData` mengembalikan juga field file dari
     `multipart/form-data`: nama, `filename`, `contentType`, dan
     isinya, dengan batas ukuran dan jumlah (`~maxBytes`), dan body yang
@@ -2534,6 +2534,99 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   Test: snapshot error per field, upload satu dan banyak file, file
   melewati batas, dan `hx-encoding="multipart/form-data"` serta
   `json-enc` dari htmx dalam satu halaman contoh.
+
+  Selesai (2026-11-29):
+  - **Body multipart dibaca saat diminta (D206):** `parse::head`
+    menandai body `multipart/form-data` HTTP/1.1 sebagai `streamed` dan
+    tidak memakai batas 1 MB untuknya; `request` di `mod.rs` tidak
+    membacanya sebelum handler, dan `Chunks` (HTTP/1.1) serta `Chunks`
+    `h2.rs` (stream yang belum berakhir) memberi potongannya lewat
+    `Stream::read_body` (`BodyStop::TimedOut`/`Closed`), dengan
+    `100 Continue` dikirim saat pertama dibaca, waktu body 30 detik sejak
+    itu, dan window HTTP/2 dilepas sebanyak yang dibaca. Sisa yang tidak
+    dibaca handler dibaca dan dibuang sampai 1 MB (`Chunks::drain`); lebih
+    dari itu, atau klien yang masih menunggu `100 Continue`, menutup
+    koneksi. Body lain tetap dibaca lebih dulu sampai 1 MB, dan HTTP/1.0
+    juga.
+  - **Parser bertahap:** `http/form.rs` ditulis ulang: `Multipart`
+    diberi potongan dan memberi `Event` (`Part`, `Data`, `End`, `Done`),
+    paling banyak 1000 part dan kepala part 16 KB, nama file tanpa folder
+    dari klien, part tanpa nama field dilewati. `hex.rs` membungkusnya
+    sebagai pembaca form untuk Hex (`formOpen`, `formNext`, ...), dari
+    body di memori (`Http.test`) atau dari koneksi, dan menyimpan file
+    sementara serta status penolakan di request.
+  - **`Form` (D205):** `Form.file = {name, filename, contentType, size,
+    contents}` dengan `contents` opaque; `getFile`, `getAllFiles`,
+    `files`, `bytes`, `text`, `saveTo` (menyalin), `makeFile`,
+    `appendFile` dan `append`; `has` melihat file juga. `formData(req,
+    ~maxBytes=10 MB, ~maxFiles=10)`: file sampai 64 KB di memori, lebih
+    besar ditulis selagi datang ke `TMPDIR` (atau `/tmp`) sebagai
+    `hex-upload-<32 hex>` lewat `Fs.openPrivate` (`pub(package)`, mode
+    runtime baru `PRIVATE`: file baru 0600, gagal kalau sudah ada), dan
+    dihapus `Http.serve`/`Http.test` sesudah jawaban ditulis. Field teks
+    bersama paling besar 1 MB. `Http.Request.post`, `patch` dan `query`
+    menerima `~form` (multipart dengan boundary acak kalau ada file,
+    urlencoded kalau tidak). `rawNew` menerima `bytes`.
+  - **Error dan status:** varian baru `UnsupportedMediaType(string)`,
+    `TooManyFiles(int)` dan `JsonBody(Json.decodeError)`; `formData`
+    untuk content-type lain kini `UnsupportedMediaType`, bukan
+    `InvalidForm`. Router tanpa `~onError` menjawab penolakan 413/415
+    sendiri (dicatat `WARN`), dan `Http.errorStatus(e)` memberi status
+    tiap error. `Request.bytes`, `text` dan `json` membaca body multipart
+    utuh sampai 1 MB, dan panic untuk yang lebih besar atau yang sudah
+    dibaca `formData`.
+  - **JSON (D207):** trait `Json.Codec` (`toJson`, `fromJson`) di
+    `lib/core/Json.hex`, dengan `impl` untuk `Json.t`; `@deriving(Json)`
+    mendaftarkan `impl`-nya di `check/json.rs` (`json_impl_heads`,
+    anggotanya fungsi turunan yang sudah ada, jadi codegen tidak
+    berubah). `Http.Request.jsonAs(req, ~maxBytes=1 MB)` untuk
+    `application/json` dan `application/*+json`; `Http.json` menerima
+    `Json.Codec` apa pun.
+  - **htmx:** htmx 4.0.2 tidak punya `json-enc`; halaman contoh menulis
+    JSON di `htmx:before:request` (di `htmx:config:request` body masih
+    akan diubah htmx menjadi `URLSearchParams`). Halaman yang sama
+    (`hx-encoding="multipart/form-data"` dan form JSON) dicoba di browser
+    dengan htmx 4.0.2 dari CDN: upload dua file dan JSON, juga error per
+    field (`expected bool at $.rush`).
+  - **Test:** e2e `forms_and_json_in_http_test` (snapshot: error per
+    field, `Http.json` dari tipe turunan, upload satu dan banyak file
+    lewat `~form` di folder memori dengan file sementara yang ada selama
+    handler dan hilang sesudahnya, `~maxFiles`, `~maxBytes`, 413/415 dan
+    log tanpa `~onError`), `forms_and_json_over_the_wire` (halaman contoh
+    di snapshot; upload 3 MB sesudah `100 Continue`, tiga file chunked,
+    `saveTo`, batas, 415, form rusak, `bytes` di atas 1 MB, body yang
+    tidak dibaca dan koneksi berikutnya, JSON dengan error per field;
+    `TMPDIR` kosong di akhir), `forms_are_read_as_the_handler_asks`
+    (HTTP/2), unit test parser di `form.rs` (potongan 1 sampai 1000 byte),
+    `private_files_are_new_and_their_owners_only`, dan contoh doc tiap
+    fungsi baru. `html_pages_stream_and_forms_read` dan
+    `html_and_forms_in_http_test` mengikuti 415.
+  - **Verifikasi:** `cargo test --workspace` penuh di macOS: 1272 lolos dan
+    3 gagal, lalu diperbaiki atau diulang: daftar konstruktor `httpError`
+    di `resolve.rs` (`MOVED_ERRORS`) ditambah tiga varian baru, dan
+    `fetch_over_https` (server "never listened" dalam 30 detik, di kedua
+    mode, saat load average sekitar 30 dari sesi lain) lolos sendiri di
+    debug dan `HEX_E2E_RELEASE`, lalu seluruh e2e diulang: 224 lolos.
+    `hex test -std`: 1049 contoh lolos. `cargo fmt` dan `cargo clippy
+    --workspace --all-targets` bersih. `bench/check.sh --stats-only` tanpa
+    regresi. A/B langsung `bench/http` (`--release`, 64 koneksi, 5 detik
+    dengan 2 detik pemanasan, bergantian, median; HEAD dibangun dari
+    `git archive` dengan target sendiri), di mesin yang sibuk (load average
+    sekitar 35): JSON 84.933 (HEAD) lawan 84.650 req/s dalam lima putaran;
+    plaintext 104.175 lawan 85.114 dalam lima putaran, lalu 70.860 lawan
+    75.679 dalam delapan putaran dengan urutan dibalik; sebaran tiap sisi
+    40.000–112.000, jadi tidak ada beda yang terukur. Di jalur itu yang
+    bertambah hanya pemeriksaan `content-type` di `parse::head`, `drain`
+    tanpa body tertunda, dan satu panggilan `temps` per request.
+    `scripts/linux.sh --quick` di arm64 lolos (1050 test, `CARGO_BUILD_JOBS=2`,
+    volume bersama); `docker build` macet di `load metadata` (Docker Hub),
+    jadi dijalankan salinan skrip dengan image lokal `hex-linux:arm64`
+    (2026-11-28, lebih baru dari `linux.Dockerfile`), seperti T213. Program
+    `Http.test` contoh (`--release`, LLVM) memberi keluaran yang sama dengan
+    Cranelift.
+  - **Belum:** form ke record (D135), `Http.fetch` dengan form berisi
+    file, multipart lewat HTTP/1.0, dan `Htmx` tanpa atribut bertipe
+    untuk `hx-encoding` (dipakai `Attr.custom`).
 - [ ] **T216: File statis dan `Mime`** (D135): `Http.static(dir, ~prefix,
   ~cacheControl)` dengan `ETag` dan `If-None-Match`, `Last-Modified`,
   `Range` untuk satu rentang, `Content-Type` dari modul `Mime`

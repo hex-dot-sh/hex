@@ -27,7 +27,12 @@
 
 /**
 What goes wrong in `Http`: the server's errors, then those of `Http.fetch`.
-Show is the ordinary variant text.
+Show is the ordinary variant text. Reading a body: `InvalidJson` and
+`JsonBody` (a body that is not JSON, or not of the type asked for, with
+the path of the field that is wrong), `InvalidForm`, `BodyTooLarge` and
+`TooManyFiles` (with the limit), and `UnsupportedMediaType` (with the
+`content-type` the request had). `Http.errorStatus` gives the status
+each one is answered with.
 */
 pub type httpError =
   | InvalidJson(string)
@@ -44,6 +49,9 @@ pub type httpError =
   | InvalidUrl(string)
   | InvalidResponse(string)
   | InvalidForm(string)
+  | UnsupportedMediaType(string)
+  | TooManyFiles(int)
+  | JsonBody(Json.decodeError)
 
 /**
 HTTP headers, as JS's `Headers` (`Http.Headers`): names lowercased, in the
@@ -308,9 +316,29 @@ let rawQuery: raw => string
 let rawBody: raw => string
 let rawBodyBytes: raw => bytes
 let rawHeaders: (raw, bool) => array<string>
-// The fields of the request's form, as `hex-runtime/src/http/form.rs`
-// reads them: names (0), values (1), or why it is no form (2).
-let formRaw: (raw, int) => array<string>
+// Reading a form as it arrives (T215, D205, D206), with
+// `hex-runtime/src/http/form.rs`: a reader of the request's body, at most
+// so many bytes; its next event (0 the end, 1 a part, 2 a piece of it, 3
+// its end, 4 a failure); the part's field name (0), file name (1) and
+// content type (2), or the failure's message (3); whether the part is a
+// file; the piece; and the failure (1 not a form, 2 too large, 3 not
+// valid, 4 timed out, 5 the client went away).
+type formReader = FormReader(() => unit)
+let formOpen: (raw, int) => formReader
+let formNext: formReader => int
+let formText: (formReader, int) => string
+let formIsFile: formReader => bool
+let formPiece: formReader => bytes
+let formFailure: formReader => int
+// A form's body the server left unread, read whole for `bytes` and
+// `text`, at most so many bytes: 0 done, 1 too large, 2 unreadable, 3
+// read by a form already.
+let bodyLoad: (raw, int) => int
+// The temporary files of a request: one more kept, or with "" all of
+// them, forgotten.
+let temps: (raw, string) => array<string>
+// The status a refused body asks for (413, 415), recorded; 0 reads it.
+let refusal: (raw, int) => int
 // Writing an answer as it is made (T129, D104).
 let streamable: () => bool
 let streamWrite: (int, array<string>, array<string>, bytes) => bool
@@ -336,7 +364,7 @@ let wsLater: (raw, () => unit) => unit
 let cancelled: () => bool
 let stop: () => unit
 // A raw request with no connection: method, target and body.
-let rawNew: (string, string, string, array<string>, array<string>) => raw
+let rawNew: (string, string, bytes, array<string>, array<string>) => raw
 let setStatus: (raw, int) => unit
 let addHeader: (raw, string, string) => unit
 let setBody: (raw, bytes) => unit
@@ -383,7 +411,7 @@ pub let text = (body: string, ~status: option<int>=?): response =>
   )
 
 /**
-`json(body, ~status=?)` returns a JSON answer, printed compactly.
+`json(body, ~status=?)` returns a JSON answer, printed compactly: a `Json.t`, or a value of a type with `@deriving(Json)` (any `Json.Codec`, D207).
 
 ## Examples
 
@@ -391,12 +419,23 @@ pub let text = (body: string, ~status: option<int>=?): response =>
 Http.json(Json.int(1))->Http.Response.text == "1"
 Http.json(Json.null, ~status=202).status == 202
 ```
+
+```hex ignore
+@deriving(Json)
+type todo = {title: string, done: bool}
+
+let milk = Http.json({title: "Milk", done: false})
+milk->Http.Response.text == "{\"title\":\"Milk\",\"done\":false}"
+```
 */
-pub let json = (body: Json.t, ~status: option<int>=?): response =>
+pub let json = (
+  body: 'a,
+  ~status: option<int>=?,
+): response where 'a: Json.Codec =>
   made(
     status->Option.getOr(200),
     [("content-type", "application/json")],
-    Bytes.fromString(Json.print(body)),
+    Bytes.fromString(Json.print(Json.Codec.toJson(body))),
   )
 
 /**
@@ -428,6 +467,27 @@ pub let html = (page: Html.t, ~status: option<int>=?): response => {
   url: "",
   redirected: false,
 }
+
+/**
+`errorStatus(e)` returns the status an error of reading a request is answered with (D206): 415 for `UnsupportedMediaType`, 413 for `BodyTooLarge` and `TooManyFiles`, 400 for `InvalidJson`, `JsonBody` and `InvalidForm`, 408 for `ReadTimeout`, and 500 for the others. A router without `~onError` answers a body that `formData` or `jsonAs` refused with 415 or 413 itself; one with `~onError` can use this.
+
+## Examples
+
+```hex
+Http.errorStatus(Http.UnsupportedMediaType("text/plain")) == 415
+Http.errorStatus(Http.BodyTooLarge(1024)) == 413
+Http.errorStatus(Http.InvalidForm("no boundary")) == 400
+Http.errorStatus(Http.TimedOut) == 500
+```
+*/
+pub let errorStatus = (e: httpError): int =>
+  switch e {
+  | UnsupportedMediaType(_) => 415
+  | BodyTooLarge(_) | TooManyFiles(_) => 413
+  | InvalidJson(_) | JsonBody(_) | InvalidForm(_) => 400
+  | ReadTimeout => 408
+  | _ => 500
+  }
 
 // The body as JSON, or `InvalidJson` with what is wrong with it.
 let parseJson = (text: string): result<Json.t, httpError> =>
@@ -886,9 +946,42 @@ let before = (a: array<segment>, b: array<segment>): bool => {
   result
 }
 
+// Where an upload's temporary file goes (D205): the system's folder for
+// them, under a name no other request has.
+let tempPath = (): string => {
+  let dir = switch Env.get("TMPDIR") {
+  | Some(dir) if dir != "" => dir
+  | _ => "/tmp"
+  }
+  Path.join([dir, `hex-upload-${Bytes.toHex(Crypto.randomBytes(16))}`])
+}
+
+// Removes the temporary files of a request's form, once its answer is
+// written (D205).
+let removeTemps = (raw: raw): unit => {
+  for path in temps(raw, "") {
+    let _ = Fs.remove(path)
+  }
+}
+
 let unmapped = (r: router<'e>, req: request, e: 'e): response where 'e: Show =>
   switch r.onError {
   | Some(toResponse) => toResponse(e)
+  | None if refusal(req.raw, 0) != 0 => {
+    // A body `formData` or `jsonAs` refused (D206): 413 or 415.
+    let status = refusal(req.raw, 0)
+    Log.warn(
+      "request refused",
+      ~fields=[
+        ("method", req.method),
+        ("path", req.path),
+        ("status", `${status}`),
+        ("error", `${e}`),
+      ],
+    )
+    let why = if status == 415 { "unsupported media type" } else { "payload too large" }
+    text(why, ~status=status)
+  }
   | None => {
     Log.error(
       "request failed",
@@ -1282,7 +1375,9 @@ Http.test(app, Http.Request.get("/none")).status == 404
 */
 pub let test = (app: router<'e>, req: request): response where 'e: Show => {
   let handle = pipeline(app)
-  switch Task.isolate(() => handle(req)) {
+  let answered = Task.isolate(() => handle(req))
+  removeTemps(req.raw)
+  switch answered {
   | Ok(res) => res
   | Error(failure) => {
     Log.error(
@@ -1324,6 +1419,7 @@ pub let serve = (
     } else {
       reply(raw, req, res, None, head)
     }
+    removeTemps(raw)
   }
   let status = switch tls {
   | Some(context) => serveTlsRaw(port, context, respond)
@@ -1653,10 +1749,10 @@ pub let withMock = (
 }
 
 // A request with no connection, for `Http.test` (T77), with its headers.
-let made = (
+let madeBytes = (
   method: string,
   target: string,
-  body: string,
+  body: bytes,
   headers: option<array<(string, string)>>,
 ): request => {
   let pairs = headers->Option.getOr([])
@@ -1670,8 +1766,117 @@ let made = (
   {raw, method, path: rawPath(raw), params: []}
 }
 
+// The same, with a body of text.
+let made = (
+  method: string,
+  target: string,
+  body: string,
+  headers: option<array<(string, string)>>,
+): request => madeBytes(method, target, Bytes.fromString(body), headers)
+
+// A body refused with `status` (413 or 415): recorded on the request, so
+// that a router without `~onError` answers with it (D206).
+let refused = (
+  req: request,
+  status: int,
+  e: httpError,
+): result<'a, httpError> => {
+  let _ = refusal(req.raw, status)
+  Error(e)
+}
+
+// The media type of a `content-type`, lowercased, without parameters.
+let mediaType = (contentType: string): string =>
+  contentType->String.split(";")->Array.at(0)->Option.getOr("")->String.trim->String.toLowerCase
+
+// The largest a form's text fields may be together, and the largest
+// file kept in memory (D205).
+let textLimit = 1048576
+let inMemory = 65536
+
+// A form as a body for `Http.test` (D205): `multipart/form-data` with a
+// boundary of its own when it has files, else urlencoded, with its type.
+let formBody = (form: Form.t): (bytes, string) => {
+  if Array.length(Form.files(form)) == 0 {
+    let pairs = Form.entries(form)->Array.map(((n, v)) => {
+      let name = Url.encodeURIComponent(n)->String.replaceAll("%20", "+")
+      let value = Url.encodeURIComponent(v)->String.replaceAll("%20", "+")
+      `${name}=${value}`
+    })
+    return (Bytes.fromString(pairs->Array.join("&")), "application/x-www-form-urlencoded")
+  }
+  // As a browser writes a name (WHATWG): `"`, CR and LF escaped.
+  let quoted = (text: string): string =>
+    text
+    ->String.replaceAll("\"", "%22")
+    ->String.replaceAll("\u{d}", "%0D")
+    ->String.replaceAll("\n", "%0A")
+  let boundary = `----hex${Bytes.toHex(Crypto.randomBytes(12))}`
+  let mut parts = []
+  for (name, value) in Form.entries(form) {
+    parts->Array.push(
+      Bytes.fromString(
+        `--${boundary}\u{d}\ncontent-disposition: form-data; name="${quoted(name)}"\u{d}\n\u{d}\n${value}\u{d}\n`,
+      ),
+    )
+  }
+  for file in Form.files(form) {
+    let contents = switch Form.bytes(file) {
+    | Ok(contents) => contents
+    | Error(e) => panic(`Http.Request: cannot read the file ${file.filename} of the form: ${e}`)
+    }
+    parts->Array.push(
+      Bytes.fromString(
+        `--${boundary}\u{d}\ncontent-disposition: form-data; name="${quoted(file.name)}"; filename="${quoted(file.filename)}"\u{d}\ncontent-type: ${file.contentType}\u{d}\n\u{d}\n`,
+      ),
+    )
+    parts->Array.push(contents)
+    parts->Array.push(Bytes.fromString("\u{d}\n"))
+  }
+  parts->Array.push(Bytes.fromString(`--${boundary}--\u{d}\n`))
+  (Bytes.concat(parts), `multipart/form-data; boundary=${boundary}`)
+}
+
+// A request for `Http.test` with `~body` or `~form`, not both; a form's
+// content type unless `~headers` give one.
+let madeWith = (
+  method: string,
+  caller: string,
+  target: string,
+  body: option<string>,
+  form: option<Form.t>,
+  headers: option<array<(string, string)>>,
+): request =>
+  switch (body, form) {
+  | (Some(_), Some(_)) =>
+    panic(`Http.Request.${caller}: give ~body or ~form, not both`)
+  | (_, Some(form)) => {
+    let (bytes, contentType) = formBody(form)
+    let given = headers->Option.getOr([])
+    let typed = given->Array.some(((n, _)) => n->String.toLowerCase == "content-type")
+    let all = if typed { given } else { Array.concat(given, [("content-type", contentType)]) }
+    madeBytes(method, target, bytes, Some(all))
+  }
+  | (body, None) => made(method, target, body->Option.getOr(""), headers)
+  }
+
 /** Reading a request, and making one for `Http.test`. */
 pub module Request = {
+  // A form's body that the server left for the handler (T215) is read
+  // whole first, up to the server's limit of 1 MB.
+  let loaded = (req: request, caller: string): unit =>
+    switch bodyLoad(req.raw, 1048576) {
+    | 1 =>
+      panic(
+        `Http.Request.${caller}: the body is a multipart form larger than 1 MB; read it with Http.Request.formData, which reads it as it arrives, up to ~maxBytes`,
+      )
+    | 3 =>
+      panic(
+        `Http.Request.${caller}: Http.Request.formData read this multipart body as it arrived, so it is gone; read the form or the body, not both`,
+      )
+    | _ => ()
+    }
+
   /**
   `json(req)` returns the request's body as JSON, or `InvalidJson`.
 
@@ -1685,8 +1890,10 @@ pub module Request = {
   Http.test(app, Http.Request.post("/j", ~body="["))->Http.Response.text == "no"
   ```
   */
-  pub let json = (req: request): result<Json.t, httpError> =>
+  pub let json = (req: request): result<Json.t, httpError> => {
+    loaded(req, "json")
     parseJson(rawBody(req.raw))
+  }
 
   /**
   `bytes(req)` returns the request's body.
@@ -1700,7 +1907,10 @@ pub module Request = {
   Http.test(app, Http.Request.post("/b", ~body="abc"))->Http.Response.text == "3"
   ```
   */
-  pub let bytes = (req: request): bytes => rawBodyBytes(req.raw)
+  pub let bytes = (req: request): bytes => {
+    loaded(req, "bytes")
+    rawBodyBytes(req.raw)
+  }
 
   /**
   `text(req)` returns the request's body as text; bytes that are not UTF-8 read as U+FFFD.
@@ -1712,7 +1922,10 @@ pub module Request = {
   Http.test(app, Http.Request.post("/t", ~body="hi"))->Http.Response.text == "hi"
   ```
   */
-  pub let text = (req: request): string => rawBody(req.raw)
+  pub let text = (req: request): string => {
+    loaded(req, "text")
+    rawBody(req.raw)
+  }
 
   /**
   `headers(req)` returns the request's headers, names lowercased.
@@ -1732,25 +1945,196 @@ pub module Request = {
     HeaderList(Array.zip(rawHeaders(req.raw, true), rawHeaders(req.raw, false)))
 
   /**
-  `formData(req)` returns the fields of the request's form, as JS's `request.formData()`: an `application/x-www-form-urlencoded` body, or the text fields of a `multipart/form-data` one. `InvalidForm` for another content-type or a malformed body.
+  `formData(req, ~maxBytes=10 MB, ~maxFiles=10)` returns the request's form, as JS's `request.formData()`: the fields of an `application/x-www-form-urlencoded` body, or the text fields and files of a `multipart/form-data` one (`Form.getFile`, D205). A multipart body is read as it arrives, while the handler runs, so it may be larger than the server's 1 MB (D206); it is read once. A file of 64 KB or less is kept in memory, a larger one is written to a temporary file (0600, in `TMPDIR` or `/tmp`) that the server removes once the answer is written: `Form.saveTo` keeps it.
+
+  Errors: `UnsupportedMediaType` for another content type, `BodyTooLarge(maxBytes)` for a body larger than `~maxBytes`, or text fields over 1 MB together, `TooManyFiles(maxFiles)` for more files, `InvalidForm` for a malformed body (or more than 1000 parts), `ReadTimeout` and `ConnectionClosed` when the body does not come. A router without `~onError` answers the first three with 415 or 413 (`Http.errorStatus`).
 
   ## Examples
 
   ```hex
-  let app = Http.router()->Http.post("/f", req => {
-    let form = Http.Request.formData(req)
-    Ok(Http.text(form->Result.map(f => Form.get(f, "a")->Option.getOr("-"))->Result.getOr("bad")))
+  let answer = (e: Http.httpError) => Http.text(`${e}`, ~status=Http.errorStatus(e))
+  let app = Http.router(~onError=answer)->Http.post("/f", req => {
+    let form = req->Http.Request.formData?
+    let doc = form->Form.getFile("doc")->Option.map(f => `${f.filename} ${f.size}`)
+    Ok(Http.text(`${Form.get(form, "a")->Option.getOr("-")} ${doc->Option.getOr("-")}`))
   })
-  let headers = [("content-type", "application/x-www-form-urlencoded")]
-  Http.test(app, Http.Request.post("/f", ~body="a=1&b=2", ~headers=headers))->Http.Response.text == "1"
+  let file = Form.makeFile("doc", Bytes.fromString("hello"), ~filename="a.txt")
+  let form = Form.fromEntries([("a", "1")])->Form.appendFile(file)
+  Http.test(app, Http.Request.post("/f", ~form=form))->Http.Response.text == "1 a.txt 5"
+  let json = Http.Request.post("/f", ~body="{}", ~headers=[("content-type", "application/json")])
+  Http.test(app, json).status == 415
   ```
   */
-  pub let formData = (req: request): result<Form.t, httpError> =>
-    switch formRaw(req.raw, 2)->Array.at(0) {
-    | Some(problem) => Error(InvalidForm(problem))
-    | None =>
-      Ok(Form.fromEntries(Array.zip(formRaw(req.raw, 0), formRaw(req.raw, 1))))
+  pub let formData = (
+    req: request,
+    ~maxBytes: int=10485760,
+    ~maxFiles: int=10,
+  ): result<Form.t, httpError> => {
+    let reader = formOpen(req.raw, maxBytes)
+    let mut form = Form.fromEntries([])
+    let mut files = 0
+    let mut texts = 0
+    // The part being read: its pieces in memory, or its temporary file.
+    let mut name = ""
+    let mut isFile = false
+    let mut filename = ""
+    let mut contentType = ""
+    let mut size = 0
+    let mut pieces: array<bytes> = []
+    let mut disk: option<(string, Fs.file)> = None
+    let mut reading = true
+    while reading {
+      switch formNext(reader) {
+      | 0 => reading = false
+      | 1 => {
+        name = formText(reader, 0)
+        isFile = formIsFile(reader)
+        filename = formText(reader, 1)
+        contentType = formText(reader, 2)
+        size = 0
+        pieces = []
+        disk = None
+        if isFile {
+          files = files + 1
+          if files > maxFiles {
+            return refused(req, 413, TooManyFiles(maxFiles))
+          }
+        }
+      }
+      | 2 => {
+        let piece = formPiece(reader)
+        size = size + Bytes.length(piece)
+        if !isFile {
+          texts = texts + Bytes.length(piece)
+          if texts > textLimit {
+            return refused(req, 413, BodyTooLarge(textLimit))
+          }
+          pieces->Array.push(piece)
+        } else {
+          switch disk {
+          | Some((_, file)) =>
+            switch File.writeBytes(file, piece) {
+            | Ok() => ()
+            | Error(e) => return Error(Io(`${e}`))
+            }
+          | None => {
+            pieces->Array.push(piece)
+            if size > inMemory {
+              let path = tempPath()
+              let _ = temps(req.raw, path)
+              let file = switch Fs.openPrivate(path) {
+              | Ok(file) => file
+              | Error(e) => return Error(Io(`${e}`))
+              }
+              switch File.writeBytes(file, Bytes.concat(pieces)) {
+              | Ok() => ()
+              | Error(e) => return Error(Io(`${e}`))
+              }
+              pieces = []
+              disk = Some((path, file))
+            }
+          }
+          }
+        }
+      }
+      | 3 => {
+        if isFile {
+          let file = switch disk {
+          | Some((path, _)) =>
+            Form.stored(name, filename, contentType, size, path)
+          | None =>
+            Form.makeFile(
+              name,
+              Bytes.concat(pieces),
+              ~filename,
+              ~contentType,
+            )
+          }
+          form = form->Form.appendFile(file)
+        } else {
+          form = form->Form.append(name, lossy(Bytes.concat(pieces)))
+        }
+        pieces = []
+        // Closes the temporary file.
+        disk = None
+      }
+      | _ =>
+        return switch formFailure(reader) {
+        | 1 => refused(req, 415, UnsupportedMediaType(formText(reader, 3)))
+        | 2 => refused(req, 413, BodyTooLarge(maxBytes))
+        | 4 => Error(ReadTimeout)
+        | 5 => Error(ConnectionClosed)
+        | _ => Error(InvalidForm(formText(reader, 3)))
+        }
+      }
     }
+    Ok(form)
+  }
+
+  /**
+  `jsonAs(req, ~maxBytes=1 MB)` reads the request's JSON body into a type with `@deriving(Json)` (any `Json.Codec`, D207), named by the type the result is given: `let todo: Todo.t = req->Http.Request.jsonAs?`. The body must be sent as `application/json` (or another `application/...+json`).
+
+  Errors: `UnsupportedMediaType` for another content type, `BodyTooLarge(maxBytes)` for a larger body, and `JsonBody` for a body that is not JSON, or not of the type: its `Json.decodeError` has the path of the field that is wrong (`$.items[2].id`). A router without `~onError` answers the first two with 415 or 413 (`Http.errorStatus`).
+
+  ## Examples
+
+  ```hex
+  let answer = (e: Http.httpError) => Http.text(`${e}`, ~status=Http.errorStatus(e))
+  let app = Http.router(~onError=answer)->Http.post("/j", req => {
+    let json: Json.t = req->Http.Request.jsonAs?
+    Ok(Http.json(json, ~status=201))
+  })
+  let headers = [("content-type", "application/json")]
+  let good = Http.Request.post("/j", ~body="[1]", ~headers=headers)
+  Http.test(app, good)->Http.Response.text == "[1]"
+  let bad: result<Json.t, Http.httpError> =
+    Http.Request.jsonAs(Http.Request.post("/j", ~body="[", ~headers=headers))
+  Result.isError(bad) == true
+  Http.test(app, Http.Request.post("/j", ~body="[1]")).status == 415
+  ```
+
+  ```hex ignore
+  @deriving(Json)
+  type todo = {title: string, done: bool}
+
+  let app = Http.router()->Http.post("/todos", req => {
+    let todo: todo = req->Http.Request.jsonAs?
+    Ok(Http.json(todo, ~status=201))
+  })
+  let req = Http.Request.post("/todos", ~body="{\"title\":1}", ~headers=headers)
+  let read: result<todo, Http.httpError> = Http.Request.jsonAs(req)
+  `${read}` == "Error(JsonBody(expected string at $.title, found number))"
+  ```
+  */
+  pub let jsonAs = (
+    req: request,
+    ~maxBytes: int=1048576,
+  ): result<'a, httpError> where 'a: Json.Codec => {
+    let given = rawHeaders(req.raw, true)
+    let mut contentType = ""
+    for i in 0 to Array.length(given) - 1 {
+      if given[i] == "content-type" && contentType == "" {
+        contentType = rawHeaders(req.raw, false)[i]
+      }
+    }
+    let media = mediaType(contentType)
+    let suffixed = media->String.startsWith("application/") && media->String.endsWith("+json")
+    if media != "application/json" && !suffixed {
+      return refused(req, 415, UnsupportedMediaType(contentType))
+    }
+    let body = bytes(req)
+    if Bytes.length(body) > maxBytes {
+      return refused(req, 413, BodyTooLarge(maxBytes))
+    }
+    switch Json.parse(lossy(body)) {
+    | Error(e) => Error(JsonBody(e))
+    | Ok(json) =>
+      switch Json.Codec.fromJson(json) {
+      | Ok(value) => Ok(value)
+      | Error(e) => Error(JsonBody(e))
+      }
+    }
+  }
 
   /**
   `get(target, ~headers=?)` returns a `GET` request for `Http.test`: the target is a path, with its query if any, and `headers` are the request's.
@@ -1767,7 +2151,7 @@ pub module Request = {
     ~headers: option<array<(string, string)>>=?,
   ): request => made("GET", target, "", headers)
   /**
-  `post(target, ~body=?, ~headers=?)` returns a `POST` request for `Http.test`.
+  `post(target, ~body=?, ~form=?, ~headers=?)` returns a `POST` request for `Http.test`. A `~form` is sent as a browser sends it: `multipart/form-data` when it has files (`Form.appendFile`), `application/x-www-form-urlencoded` otherwise, with its `content-type` unless `~headers` give one; `~body` and `~form` together panic.
 
   ## Examples
 
@@ -1779,10 +2163,11 @@ pub module Request = {
   pub let post = (
     target: string,
     ~body: option<string>=?,
+    ~form: option<Form.t>=?,
     ~headers: option<array<(string, string)>>=?,
-  ): request => made("POST", target, body->Option.getOr(""), headers)
+  ): request => madeWith("POST", "post", target, body, form, headers)
   /**
-  `patch(target, ~body=?, ~headers=?)` returns a `PATCH` request for `Http.test`.
+  `patch(target, ~body=?, ~form=?, ~headers=?)` returns a `PATCH` request for `Http.test`, with a body or a form as `post`.
 
   ## Examples
 
@@ -1794,8 +2179,9 @@ pub module Request = {
   pub let patch = (
     target: string,
     ~body: option<string>=?,
+    ~form: option<Form.t>=?,
     ~headers: option<array<(string, string)>>=?,
-  ): request => made("PATCH", target, body->Option.getOr(""), headers)
+  ): request => madeWith("PATCH", "patch", target, body, form, headers)
   /**
   `delete(target, ~headers=?)` returns a `DELETE` request for `Http.test`.
 
@@ -1811,7 +2197,7 @@ pub module Request = {
     ~headers: option<array<(string, string)>>=?,
   ): request => made("DELETE", target, "", headers)
   /**
-  `query(target, ~body=?, ~headers=?)` returns a `QUERY` request for `Http.test`: a read whose question is in the body. It is named for its method, as `get` and `post` are; it does not read the query string of a request.
+  `query(target, ~body=?, ~form=?, ~headers=?)` returns a `QUERY` request for `Http.test`: a read whose question is in the body, or in a form as `post` sends one. It is named for its method, as `get` and `post` are; it does not read the query string of a request.
 
   ## Examples
 
@@ -1823,8 +2209,9 @@ pub module Request = {
   pub let query = (
     target: string,
     ~body: option<string>=?,
+    ~form: option<Form.t>=?,
     ~headers: option<array<(string, string)>>=?,
-  ): request => made("QUERY", target, body->Option.getOr(""), headers)
+  ): request => madeWith("QUERY", "query", target, body, form, headers)
 }
 
 /** Reading an answer: `ok`, `text`, `json` and `bytes`. */

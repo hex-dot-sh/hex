@@ -402,6 +402,42 @@ pub let parse = (source: string): result<t, decodeError> => {
   }
 }
 
+/**
+A type that has a JSON form: `@deriving(Json)` implements it with the
+type's `toJson` and `fromJson`, and `Json.t` is its own form. A function
+that takes any such type, as `Http.json` and `Http.Request.jsonAs` do, is
+written `where 'a: Json.Codec` (D207).
+
+## Examples
+
+```hex
+Json.print(Json.Codec.toJson(Json.int(1))) == "1"
+Json.Codec.fromJson(Json.int(1)) == Ok(Json.int(1))
+```
+
+```hex ignore
+@deriving(Json)
+type todo = {title: string, done: bool}
+
+let write = (value: 'a): string where 'a: Json.Codec =>
+  Json.print(Json.Codec.toJson(value))
+write({title: "Milk", done: false}) == "{\"title\":\"Milk\",\"done\":false}"
+let read: result<todo, Json.decodeError> = Json.Codec.fromJson(Json.object([]))
+read == Error(Json.MissingField({path: "$", field: "title"}))
+```
+*/
+pub trait Codec = {
+  /** `toJson(value)` returns the JSON form of `value`. */
+  let toJson: self => t
+  /** `fromJson(json)` reads `json` into the type, or says which field is wrong. */
+  let fromJson: t => result<self, decodeError>
+}
+
+impl Codec for t = {
+  let toJson = (json: t): t => json
+  let fromJson = (json: t): result<t, decodeError> => Ok(json)
+}
+
 // Show of `decodeError` (D48).
 let errorText = (error: decodeError): string =>
   switch error {

@@ -26,6 +26,10 @@ const READ: i64 = 0;
 const WRITE: i64 = 1;
 const APPEND: i64 = 2;
 const READ_WRITE: i64 = 3;
+/// A new file only its owner may read and write (0600), for writing, as
+/// Go's `os.CreateTemp`: an upload's temporary file (T215, D205). It
+/// fails when the file is there already.
+const PRIVATE: i64 = 4;
 
 /// Where `File.seek` counts from, as `lib/hex/File.hex` numbers
 /// `File.seekFrom`.
@@ -112,6 +116,10 @@ pub fn file_open(path: &str, mode: i64) -> Result<OpenFile, Failure> {
         WRITE => options.write(true).create(true).truncate(true),
         APPEND => options.append(true).create(true),
         READ_WRITE => options.read(true).write(true),
+        PRIVATE => {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.write(true).create_new(true).mode(0o600)
+        }
         _ => options.read(true),
     };
     let opened = {
@@ -134,6 +142,12 @@ fn open_in_memory(path: String, mode: i64, memory: Arc<Memory>) -> Result<OpenFi
         let name = key(&path);
         match mode {
             WRITE => {
+                files.insert(name, Vec::new());
+            }
+            PRIVATE if files.contains_key(&name) => {
+                return Err(failure(&path, &ErrorKind::AlreadyExists.into()));
+            }
+            PRIVATE => {
                 files.insert(name, Vec::new());
             }
             APPEND => {
@@ -339,6 +353,25 @@ mod tests {
         assert_eq!(read_all(&rw), b"ello there!");
         drop(rw);
         assert_eq!(std::fs::read(&path).unwrap(), b"Jello there!");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn private_files_are_new_and_their_owners_only() {
+        // T215 (D205): an upload's temporary file.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = dir("private");
+        let path = dir.join("upload");
+        let p = path.to_str().unwrap();
+        let f = file_open(p, PRIVATE).unwrap();
+        file_write(&f, b"secret").unwrap();
+        assert_eq!(file_read(&f, 1).err().unwrap().code, OTHER);
+        drop(f);
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(std::fs::read(&path).unwrap(), b"secret");
+        // Never a file that is there already.
+        assert!(file_open(p, PRIVATE).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

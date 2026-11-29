@@ -1,0 +1,15 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: page
+---
+<!DOCTYPE html><html><head><title>Uploads</title><script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.2" integrity="sha384-6NzMyCdh08UZ4b4M17SJJKQLdDijx4z2IqqKLKD0Q/PzCFQLpFuk3konY0WgqbTy" crossorigin="anonymous" defer></script><script>document.addEventListener("htmx:before:request", (e) => {
+  const ctx = e.detail.ctx;
+  if (!ctx.sourceElement.closest("[data-json]")) return;
+  const value = (v) => { try { return JSON.parse(v); } catch { return v; } };
+  const out = {};
+  for (const [k, v] of ctx.request.body) out[k] = value(v);
+  out.items = [{id: 1, name: String(out.item ?? "")}];
+  delete out.item;
+  ctx.request.body = JSON.stringify(out);
+  ctx.request.headers["Content-Type"] = "application/json";
+});</script></head><body><form hx-post="/upload" hx-encoding="multipart/form-data" hx-target="#uploaded"><input type="text" name="title"><input type="file" name="docs" multiple=""><button id="send">Upload</button></form><div id="uploaded"></div><form hx-post="/orders" data-json="" hx-target="#ordered"><input type="text" name="customer"><input type="text" name="rush"><input type="text" name="item"><button id="order">Order</button></form><div id="ordered"></div></body></html>

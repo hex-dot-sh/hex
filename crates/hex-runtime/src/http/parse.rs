@@ -55,6 +55,10 @@ pub struct Head {
     pub keep_alive: bool,
     /// `Expect: 100-continue`.
     pub expect_continue: bool,
+    /// A `multipart/form-data` body of HTTP/1.1, left for the handler to
+    /// read with `Http.Request.formData` (T215, D206): it is not read
+    /// before the handler runs, and the server's limit does not apply.
+    pub streamed: bool,
 }
 
 /// The most headers a request may have.
@@ -92,7 +96,14 @@ pub fn head(buf: &[u8], limits: &Limits) -> Result<Option<(Head, usize)>, Reject
             )
         })
         .collect();
-    let framing = framing(&headers, minor, limits)?;
+    let form = minor == 1 && super::form::is_form_data(&headers);
+    let limit = if form {
+        u64::MAX
+    } else {
+        limits.body_bytes as u64
+    };
+    let framing = framing(&headers, minor, limit)?;
+    let streamed = form && framing != Framing::Length(0);
     // HTTP/1.1 needs exactly one `Host` (RFC 9112 §3.2), as Go checks.
     let hosts = headers.iter().filter(|(name, _)| name == "host").count();
     if (minor == 1 && hosts != 1) || hosts > 1 {
@@ -121,11 +132,12 @@ pub fn head(buf: &[u8], limits: &Limits) -> Result<Option<(Head, usize)>, Reject
         framing,
         keep_alive,
         expect_continue,
+        streamed,
     };
     Ok(Some((head, used)))
 }
 
-fn framing(headers: &[(String, String)], minor: u8, limits: &Limits) -> Result<Framing, Reject> {
+fn framing(headers: &[(String, String)], minor: u8, limit: u64) -> Result<Framing, Reject> {
     let codings: Vec<String> = headers
         .iter()
         .filter(|(name, _)| name == "transfer-encoding")
@@ -156,7 +168,7 @@ fn framing(headers: &[(String, String)], minor: u8, limits: &Limits) -> Result<F
         return Err(Reject::Bad);
     }
     let length: u64 = first.parse().map_err(|_| Reject::TooLarge)?;
-    if length > limits.body_bytes as u64 {
+    if length > limit {
         return Err(Reject::TooLarge);
     }
     Ok(Framing::Length(length as usize))

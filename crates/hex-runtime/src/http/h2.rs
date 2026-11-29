@@ -488,12 +488,26 @@ fn respond_to(
     limits: &Limits,
     handler: &Handler,
 ) {
-    let (head, mut body) = request.into_parts();
+    let (head, body) = request.into_parts();
     let head_only = head.method == http::Method::HEAD;
     let limit = limits.body_bytes;
+    // A multipart form is read by the handler, as it asks (T215, D206).
+    let form = head
+        .headers
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| super::form::media_type(v) == "multipart/form-data");
+    let (mut body, unread) = if form && !body.is_end_stream() {
+        (None, Some(body))
+    } else {
+        (Some(body), None)
+    };
     let read = block_on(
         async move {
             let mut data = Vec::new();
+            let Some(body) = body.as_mut() else {
+                return Ok(Some(data));
+            };
             while let Some(chunk) = body.data().await {
                 let chunk = chunk?;
                 let _ = body.flow_control().release_capacity(chunk.len());
@@ -549,6 +563,7 @@ fn respond_to(
             .map_or_else(|| "/".to_string(), |p| p.as_str().to_string()),
         headers,
         body,
+        streamed: unread.is_some(),
     };
     let mut chunks = Chunks {
         parts: parts.clone(),
@@ -557,6 +572,9 @@ fn respond_to(
         bodiless: false,
         failed: false,
         finished: false,
+        unread,
+        body_time: limits.body_time,
+        body_deadline: None,
     };
     let response = super::with_stream(handler, request, &mut chunks);
     if crate::scope::cancelled() {
@@ -634,9 +652,43 @@ struct Chunks {
     bodiless: bool,
     failed: bool,
     finished: bool,
+    /// The body the handler has not read yet (T215): the stream's, whose
+    /// window is given back as the handler reads it, so a form nobody
+    /// reads costs nothing. It is dropped with the stream's task.
+    unread: Option<h2::RecvStream>,
+    body_time: std::time::Duration,
+    body_deadline: Option<Instant>,
 }
 
 impl super::Stream for Chunks {
+    fn read_body(&mut self) -> Result<Option<Vec<u8>>, super::BodyStop> {
+        let Some(stream) = self.unread.as_mut() else {
+            return Ok(None);
+        };
+        let deadline = *self
+            .body_deadline
+            .get_or_insert_with(|| Instant::now() + self.body_time);
+        let read = block_on(stream.data(), Some(deadline));
+        match read {
+            Run::Done(Some(Ok(piece))) => {
+                let _ = stream.flow_control().release_capacity(piece.len());
+                Ok(Some(piece.to_vec()))
+            }
+            Run::Done(None) => {
+                self.unread = None;
+                Ok(None)
+            }
+            Run::TimedOut => {
+                self.unread = None;
+                Err(super::BodyStop::TimedOut)
+            }
+            Run::Done(Some(Err(_))) | Run::Cancelled => {
+                self.unread = None;
+                Err(super::BodyStop::Closed)
+            }
+        }
+    }
+
     fn write(&mut self, status: u16, headers: &[(String, String)], part: &[u8]) -> bool {
         if self.failed || self.finished {
             return false;
@@ -1318,6 +1370,62 @@ mod tests {
             assert!(head.body.is_empty());
             assert!(head.headers.iter().any(|(n, _)| n == "content-length"));
             // The connection is still good after all of it.
+            let again = client
+                .exchange(&ask(port, "GET", "/again", b""))
+                .ok()
+                .unwrap();
+            assert_eq!(again.status, 200);
+        });
+    }
+
+    #[test]
+    fn forms_are_read_as_the_handler_asks() {
+        // T215 (D206): a multipart body is not read before the handler, so
+        // it may be larger than the limit; the handler reads it through
+        // the stream, and one it leaves unread does not hold the
+        // connection up.
+        let handler: Handler = Arc::new(|request: Request| {
+            let mut read = 0;
+            if request.target == "/read" {
+                let slot = super::super::stream_slot().unwrap();
+                while let Some(Ok(Some(piece))) = slot.with(|s| s.read_body()) {
+                    read += piece.len();
+                }
+            }
+            Response {
+                status: 200,
+                headers: Vec::new(),
+                body: format!(
+                    "streamed={} body={} read={read}",
+                    request.streamed,
+                    request.body.len()
+                )
+                .into_bytes(),
+            }
+        });
+        serve(handler, |port, _| {
+            let client = connect(port);
+            let form = |target: &'static str, body: &'static [u8]| {
+                let mut ask = ask(port, "POST", target, body);
+                ask.headers.push((
+                    "content-type".to_string(),
+                    "multipart/form-data; boundary=b".to_string(),
+                ));
+                String::from_utf8(client.exchange(&ask).ok().unwrap().body).unwrap()
+            };
+            let big: &'static [u8] = Box::leak(vec![b'f'; 3 * 1024 * 1024].into_boxed_slice());
+            assert_eq!(
+                form("/read", big),
+                format!("streamed=true body=0 read={}", 3 * 1024 * 1024)
+            );
+            assert_eq!(form("/skip", big), "streamed=true body=0 read=0");
+            assert_eq!(form("/read", b""), "streamed=false body=0 read=0");
+            // Another body over the limit is still refused before.
+            let refused = client
+                .exchange(&ask(port, "POST", "/read", big))
+                .ok()
+                .unwrap();
+            assert_eq!(refused.status, 413);
             let again = client
                 .exchange(&ask(port, "GET", "/again", b""))
                 .ok()
