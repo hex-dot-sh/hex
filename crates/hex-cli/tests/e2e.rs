@@ -5154,6 +5154,60 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn stacks_of_finished_tasks_are_used_again() {
+    // T250: a finished task's stack goes to the next task, whatever way
+    // the first one ended: returned, panicked, overflowed its stack, or
+    // cancelled by a timeout; on one worker or moving between workers.
+    // Far more tasks than are kept, so stacks go to every thread's list
+    // and to the shared one, and come back from both.
+    let source = r#"let rec deep = (n: int): int => if n == 0 { 0 } else { 1 + deep(n - 1) }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut ok = 0
+  let mut panicked = 0
+  let mut overflowed = 0
+  let mut timedOut = 0
+  let mut mapped = 0
+  for i in 0 to 199 {
+    switch Task.isolate(() => deep(1000) + i) {
+    | Ok(n) => ok = ok + n - 1000 - i + 1
+    | Error(_) => ()
+    }
+    switch Task.isolate(() => if i >= 0 { panic("boom") } else { i }) {
+    | Ok(_) => ()
+    | Error(p) => if p.message == "boom" { panicked = panicked + 1 }
+    }
+    if i % 4 == 0 {
+      switch Task.isolate(() => deep(100000000)) {
+      | Ok(_) => ()
+      | Error(p) => if p.message == "stack overflow" { overflowed = overflowed + 1 }
+      }
+    }
+    if i % 10 == 0 {
+      switch Task.timeout(~ms=1, () => {
+        Task.sleep(~ms=1000)
+        i
+      }) {
+      | Ok(_) => ()
+      | Error(Timeout) => timedOut = timedOut + 1
+      }
+    }
+    let ys = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+      ->Task.map(x => deep(x * 50) - x * 50 + 1)
+    mapped = mapped + ys->Array.reduce(0, (a, b) => a + b)
+  }
+  Console.log([ok, panicked, overflowed, timedOut, mapped])
+  Ok()
+}
+"#;
+    for (label, run, _) in run_each("stackreuse", source, &[&[]]) {
+        assert_eq!(run.stdout, "[200, 200, 50, 20, 4000]\n", "{label}");
+        assert_eq!(run.stderr, "", "{label}");
+        assert_eq!(run.status, 0, "{label}");
+    }
+}
+
+#[test]
 fn cancelled_tasks_stop_and_release_what_they_hold() {
     // T69 (D49): a cancelled task stops at its next suspension point, a
     // budget point or a sleep, and unwinds without a message, releasing

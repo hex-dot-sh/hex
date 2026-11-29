@@ -2687,7 +2687,7 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     stack pemanggil; `option<skalar>` dan `result` sebagai tag dan isi.
     **Keputusan dulu,** seperti T201 dan T202: tata letaknya ditulis
     dan ditanyakan sebelum kode.
-- [ ] **T250: Stack task didaur ulang.**
+- [x] **T250: Stack task didaur ulang.**
   - **Terukur:** satu spawn dan join 102 ribu instruksi dan 5 syscall,
     25x Go; `Task.both` 195 ribu, 27x; `Task.map` atas sejuta item 31x.
     78% sampel ada di pemetaan stack (`munmap`, page fault pertama,
@@ -2699,6 +2699,65 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     (`Task.isolate`, 99 ribu instruksi): itu sisa selisih Turso lewat Hex
     dengan Rust langsung (T247, tambahan 2026-11-29).
   - **Usulan:** daftar stack bebas per worker.
+  - **Catatan hasil (2026-11-29, macOS arm64, Apple M3 Pro; keputusan
+    D208; di atas tata letak stack 345ce03, header di akhir region):**
+    `Stack::new` (`task.rs`) mengambil region stack task yang sudah
+    selesai sebelum memetakan yang baru, dan `Drop` menyimpannya: setiap
+    thread sampai 8 stack (`KEPT_HERE`) apa adanya, tanpa syscall dan
+    tanpa page fault baru; sesudah itu daftar bersama sampai 64
+    (`KEPT_SHARED`), untuk worker yang task-nya selesai di worker lain
+    (yang menerima koneksi, misalnya). Stack yang masuk daftar bersama
+    diganti halaman baru dari lantainya sampai 64 KB terakhir region
+    (`KEPT_TOP`, satu `mmap` `MAP_FIXED`; halaman header dan puncak stack
+    tetap), jadi stack yang pernah dalam tidak menahan memori; sisanya
+    di-`munmap` seperti dulu. Penjaga di bawah lantai tidak disentuh, dan
+    header ditulis ulang untuk setiap task (`failure`, `scope`, `arena`
+    dan `entry` dari task sebelumnya tidak terbawa); isi stack lama
+    tidak terbaca karena kode Hex tidak membaca slot yang belum ditulis.
+    Instruksi per operasi (`time -l`, terkecil dari 3, dikurangi run
+    dengan n = 0), sebelum → sesudah, dengan satu worker
+    (`HEX_WORKERS=1`, angka yang stabil) dan dengan 8 worker:
+
+    | Program | 1 worker | 8 worker |
+    | --- | --- | --- |
+    | spawn+join (`conc2 one`) | 50.819 → 6.815 | 90.198 → 56.847 |
+    | `Task.both` (`conc2 both`) | 99.591 → 11.276 | 162.692 → 97.133 |
+    | `Task.map`, per item (`conc taskMap`) | 49.870 → 48.427 | 66.314 → 23.332 |
+    | `Task.isolate(() => i)` | 51.280 → 7.366 | 88.599 → 44.487 |
+
+    Dengan 8 worker hitungannya bergantung pada beban mesin, karena
+    worker lain dibangunkan dan tidur lagi: pada mesin yang lebih tenang,
+    sebelum tata letak 345ce03, spawn+join 97.458 → 26.119, `Task.both`
+    193.973 → 32.659, `Task.isolate` 95.471 → 37.837, `Task.map` 82.257 →
+    30.700; binary yang sama memberi 26 ribu lalu 61 ribu pada dua waktu
+    berbeda. Sisa itu adalah membangunkan worker lewat antrian global dan
+    mutex `sleep`: T251. `Task.map` atas 1.000 item menjalankan 1.000
+    task sekaligus, lebih dari yang disimpan, jadi dengan satu worker
+    sebagian besar stacknya masih dipetakan baru; Damaera memilih batas
+    kecil ini (D208 (a)) daripada menahan 32-48 MB sesudah ledakan task.
+    `bench/db/write.sh` (`hex-write`, sebelum dan sesudah bergiliran,
+    median 3 x 3 s), instruksi per transaksi dengan satu worker: `Sqlite`
+    `insert` 281.172 → 240.631, `update` 294.419 → 249.565; `Turso`
+    (MVCC) `insert` 347.710 → 302.335, `update` 390.077 → 348.368.
+    Transaksi per detik dengan satu worker: `Sqlite` `insert` 27.201 →
+    31.477, `update` 27.140 → 30.882; `Turso` `insert` 24.266 → 28.782,
+    `update` 21.870 → 25.606. Dengan 8 worker `Turso` `insert` 56.992 →
+    60.159 dan `update` 53.932 → 57.377; `Sqlite` (satu penulis, `fsync`
+    tiap transaksi) berayun 14-36 ribu per run, median 5 run sama dalam
+    noise. Instruksi per transaksi dengan 8 worker turun 37-53 ribu di
+    keempatnya.
+    Test: `a_finished_tasks_stack_is_used_again_with_a_fresh_header`,
+    `kept_stacks_are_bounded`, dan `overflow_hits_the_guard_page` kini
+    juga pada stack yang disimpan thread itu dan yang dari daftar
+    bersama (`tests/task.rs`); e2e `stacks_of_finished_tasks_are_used_again`
+    (400 `Task.isolate` yang selesai, panic, dan stack overflow, 20
+    `Task.timeout` yang dibatalkan, dan `Task.map` yang pindah worker,
+    kedua backend, 1 dan semua worker, cek bocor). `cargo test
+    --workspace --no-fail-fast` lolos (1.058 test, e2e `--release`
+    termasuk; satu run sebelumnya gagal sekali di `fetch_like_whatwg` di
+    bawah beban, yang lolos sendiri dan di run penuh berikutnya); `cargo
+    clippy` bersih; `bench/check.sh --stats-only` tanpa regresi; Linux
+    arm64 `--quick` lolos (1.057 test).
 - [ ] **T251: Membangunkan task tanpa antrian global, dan kunci
   `Shared` yang tidak selalu serah-terima.**
   - **Terukur:** `conc/pingPong` 9,4x Go (14x waktu), `conc/sharedRec`

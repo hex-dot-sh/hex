@@ -5,11 +5,12 @@
 use std::cell::{Cell, RefCell};
 use std::hint::black_box;
 use std::process::Command;
+use std::ptr;
 use std::rc::Rc;
 
 use hex_runtime::task::{
-    header_field, header_of, hex_preempt, spawn, yield_now, Local, Stack, BUDGET, BUDGET_AT,
-    HEADER_SIZE, STACK_ALIGN, STACK_FLOOR, STACK_SIZE,
+    header_field, header_of, hex_preempt, kept_stacks, spawn, yield_now, Local, Stack, TaskHeader,
+    BUDGET, BUDGET_AT, HEADER_SIZE, KEPT_HERE, KEPT_SHARED, STACK_ALIGN, STACK_FLOOR, STACK_SIZE,
 };
 
 #[test]
@@ -217,35 +218,134 @@ fn endless(n: u64) -> u64 {
     endless(n + 1) + frame[0]
 }
 
-/// Run by [`overflow_hits_the_guard_page`] in a child process.
+/// The header of the task running this.
+fn own_header() -> *mut TaskHeader {
+    let marker = 0u8;
+    header_of(&marker as *const u8 as usize)
+}
+
+/// Run by [`overflow_hits_the_guard_page`] in a child process: the task
+/// overflows a fresh stack, a stack this thread kept, or one kept for
+/// every thread (T250), as `HEX_OVERFLOW_CHILD` says.
 #[test]
 #[ignore]
 fn overflow_child() {
-    if std::env::var_os("HEX_OVERFLOW_CHILD").is_none() {
+    let Ok(stack) = std::env::var("HEX_OVERFLOW_CHILD") else {
         return;
-    }
+    };
+    // The region the overflowing task should get; the stacks held so it
+    // gets that one.
+    let mut held = Vec::new();
+    let region = match stack.as_str() {
+        "fresh" => None,
+        "here" => {
+            let mut local = Local::new();
+            let header = Rc::new(Cell::new(0));
+            let out = header.clone();
+            local.spawn(move || out.set(own_header() as usize)).unwrap();
+            local.run();
+            Some(header.get())
+        }
+        _ => {
+            // One more than this thread keeps: the last goes to the
+            // shared list, and the next stack after this thread's comes
+            // from there.
+            let stacks: Vec<Stack> = (0..=KEPT_HERE).map(|_| Stack::new().unwrap()).collect();
+            let last = stacks[KEPT_HERE].header() as usize;
+            drop(stacks);
+            assert_eq!(kept_stacks(), (KEPT_HERE, 1));
+            held.extend((0..KEPT_HERE).map(|_| Stack::new().unwrap()));
+            Some(last)
+        }
+    };
     let mut local = Local::new();
     local
-        .spawn(|| {
+        .spawn(move || {
+            if let Some(region) = region {
+                assert_eq!(own_header() as usize, region, "a kept stack");
+            }
             black_box(endless(0));
         })
         .unwrap();
     local.run();
+    drop(held);
 }
 
 #[test]
 fn overflow_hits_the_guard_page() {
     use std::os::unix::process::ExitStatusExt;
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "overflow_child", "--ignored", "--nocapture"])
-        .env("HEX_OVERFLOW_CHILD", "1")
-        .output()
+    for stack in ["fresh", "here", "shared"] {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "overflow_child", "--ignored", "--nocapture"])
+            .env("HEX_OVERFLOW_CHILD", stack)
+            .output()
+            .unwrap();
+        let signal = output.status.signal();
+        assert!(
+            signal == Some(libc::SIGSEGV) || signal == Some(libc::SIGBUS),
+            "the child should die on the guard page of a {stack} stack, got {:?}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn a_finished_tasks_stack_is_used_again_with_a_fresh_header() {
+    // T250: the next task on this thread takes the region of the one that
+    // finished, with no system call, and finds its header as a new
+    // task's, not as the last one left it.
+    let first = Rc::new(Cell::new(0));
+    let mut local = Local::new();
+    let out = first.clone();
+    local
+        .spawn(move || {
+            let header = own_header();
+            out.set(header as usize);
+            // SAFETY: this task's own header; nothing reads these fields
+            // before the task ends.
+            unsafe {
+                (*header).budget = 3;
+                (*header).entry = 1;
+                (*header).failure = ptr::dangling_mut();
+                (*header).scope = ptr::dangling();
+                (*header).arena = ptr::dangling_mut();
+                (*header).arena_tag = 7;
+            }
+        })
         .unwrap();
-    let signal = output.status.signal();
-    assert!(
-        signal == Some(libc::SIGSEGV) || signal == Some(libc::SIGBUS),
-        "the child should die on the guard page, got {:?}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
+    local.run();
+    let second = Rc::new(Cell::new(None));
+    let out = second.clone();
+    local
+        .spawn(move || {
+            let header = own_header();
+            // SAFETY: this task's own header.
+            let fresh = unsafe {
+                (*header).entry == 0
+                    && (*header).failure.is_null()
+                    && (*header).scope.is_null()
+                    && (*header).arena.is_null()
+                    && (*header).arena_tag == 0
+                    && (*header).budget > BUDGET - 100
+            };
+            out.set(Some((header as usize, fresh)));
+        })
+        .unwrap();
+    local.run();
+    assert_eq!(second.get(), Some((first.get(), true)));
+}
+
+#[test]
+fn kept_stacks_are_bounded() {
+    // T250: however many tasks end at once, a thread keeps at most
+    // KEPT_HERE stacks and every thread together KEPT_SHARED more; the
+    // rest go back to the system.
+    let stacks: Vec<Stack> = (0..KEPT_HERE + KEPT_SHARED + 20)
+        .map(|_| Stack::new().unwrap())
+        .collect();
+    drop(stacks);
+    let (here, shared) = kept_stacks();
+    assert_eq!(here, KEPT_HERE);
+    assert!(shared <= KEPT_SHARED, "{shared} kept for every thread");
 }
