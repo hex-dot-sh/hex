@@ -1,7 +1,7 @@
 # Rencana dokumentasi: situs Hex yang dibuat dengan Hex
 
-**Status: disetujui (Damaera, 2026-11-29); sedang dikerjakan, mulai dari
-gelombang 0 (DOC0 dan DOC2).** Cakupan dan keputusannya dipilih hari itu
+**Status: disetujui (Damaera, 2026-11-29); sedang dikerjakan. Gelombang
+0 (DOC0 dan DOC2) selesai hari itu; DOC3 menunggu D212.** Cakupan dan keputusannya dipilih hari itu
 juga (D192, D210, D211; DOC1 selesai). Rencana ini terpisah dari
 milestone:
 ia tidak menambah syarat selesai M6 atau M7, tugasnya berawalan `DOC`
@@ -204,7 +204,9 @@ Rinciannya, dijawab di DOC1 (Damaera, 2026-11-29, semua sesuai usulan):
 | D210 (c) | `search.json` dari build dan satu skrip kecil di `public/`; halaman indeks untuk yang tanpa JavaScript | DOC12 |
 | D210 (d) | Bagian spec yang sementara (reference §14, stdlib §9) tampil apa adanya | DOC8, DOC13 |
 
-Masih terbuka: hanya D210 (e), host, yang ditunda Damaera sampai DOC15.
+Masih terbuka: D210 (e), host, yang ditunda Damaera sampai DOC15; dan
+D212, bentuk `Markdown.t` yang ditulis DOC2 di stdlib §6 sebagai usulan
+(sepuluh pilihan, (a)–(j)), yang menahan DOC3.
 
 ## Arsitektur
 
@@ -253,7 +255,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   dan D211 kini "diputuskan"; di D210 hanya (e), host, yang masih
   ditunda. Tidak ada kode dan tidak ada test yang dijalankan.
 
-- [ ] **DOC0: `hex` terpasang di mesin ini** (diminta Damaera,
+- [x] **DOC0: `hex` terpasang di mesin ini** (diminta Damaera,
   2026-11-29, supaya tugas situs tidak mem-build dari Rust terus):
   - `scripts/install.sh` menjalankan `cargo build --release` untuk `hex`
     dan runtime-nya, lalu menyalin `hex` dan `libhex_runtime.a` ke
@@ -291,14 +293,65 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   HEAD`. Tidak termasuk: installer untuk mesin lain, `hex --version`
   dengan commit (perubahan compiler, diusulkan terpisah), dan Linux.
 
+  Catatan hasil (2026-11-29, sesi Sonnet; commit `5327195`):
+  - **Terpasang** di `~/.hex/bin` dari commit `55f0f0c`: pohon bersih
+    saat itu, build inkremental 36 detik. `VERSION` berisi `commit <sha>`
+    dan `date <UTC>`.
+  - **Skrip** seperti di atas, ditambah dua hal: pohon dan HEAD diperiksa
+    lagi sesudah build, dan tidak ada yang dipasang kalau berubah selama
+    build; dan `HEX_INSTALL_DIR` menimpa tujuan, untuk mencoba skripnya.
+    Build-nya `cargo build --release -p hex-cli -p hex-runtime`. Runtime
+    disalin sebelum `hex`.
+  - **Dicek:** penolakan di klon sekali pakai dengan dua file diubah
+    (exit 1, kedua file disebut, tujuan tidak dibuat); dari luar repo
+    dengan `~/.hex/bin` di depan PATH: `hex build` dan `hex build
+    --release` untuk `examples/m1/hello.hex`, lalu `hex build`, `hex test`
+    (4 test) dan `hex doc` di salinan `examples/site/`. Sesi perencana
+    mengulang satu build paket kecil dengan `hex` terpasang, dan
+    memastikan `crates/`, `lib/` dan `Cargo.*` tidak berubah antara
+    `55f0f0c` dan commit DOC2.
+  - **Belum:** baris PATH di `~/.zshrc` (milik Damaera; `hex` yang diketik
+    masih paket bun sampai itu ditambah, jadi sesi memanggil
+    `~/.hex/bin/hex` atau mengatur PATH sendiri). Tidak dicoba: paket
+    `[native]`, Linux, dan memasang ulang selagi `hex` dipakai proses
+    lain.
+
 ### F1. Modul `Markdown` (D192)
 
-- [ ] **DOC2: Spec `Markdown`.** Stdlib §6 mendapat `Markdown` (tabel
+- [x] **DOC2: Spec `Markdown`.** Stdlib §6 mendapat `Markdown` (tabel
   modul, dan satu bagian pendek: `parse`, konstruktor `Markdown.t` untuk
   setiap blok dan inline, `toHtml` dengan `~allowHtml`, `slug`, dialek,
   dan id judul), §8 dan `docs/roadmap.md` ("Setelahnya") disesuaikan.
-  Tidak
-  ada kode. Cek: test korpus spec tetap lolos.
+  Tidak ada kode. Cek: test korpus spec tetap lolos.
+
+  Catatan hasil (2026-11-29): stdlib §6 mendapat baris `Markdown`
+  (`hex/markdown`) di tabel modul dan bagian "Markdown" sesudah
+  "Command-line flags": `Markdown.parse`, tipe `Markdown.t` (dua variant
+  `block` dan `inline`, record `item`, `cell`, `align`, dan
+  `t = array<block>`), dialek, isi tiap blok dan inline, `toHtml` dengan
+  `~allowHtml`, aturan id judul dan `Markdown.slug`. §8 tidak menyebut
+  Markdown, jadi tidak diubah. `docs/roadmap.md` ("Setelahnya"): rencana
+  docs tidak lagi "draf", dan baris `Markdown` menyebut spec-nya. Bentuk
+  `Markdown.t` dicocokkan dengan pulldown-cmark 0.13.6 (versi terbaru di
+  docs.rs hari itu): setiap `Event` dan `Tag` dari ekstensi yang dipilih
+  D192 punya tempat (`TaskListMarker` menjadi `checked` di item,
+  `List(Option<u64>)` menjadi `start`, `Table(Vec<Alignment>)` menjadi
+  `align`, `TableHead` menjadi `head`, `FootnoteReference` dan
+  `FootnoteDefinition` menjadi simpul sendiri, `Html`/`InlineHtml`
+  menjadi `HtmlBlock`/`InlineHtml`); yang di luar D192 (math, metadata,
+  definition list, sub/superscript, wikilink, alert `ENABLE_GFM`, heading
+  attributes) disebut tidak dibaca. Nama dibandingkan dengan mdast
+  (`heading.depth`, `list.start`/`spread`, `listItem.checked`,
+  `code.lang`/`meta`, `table.align`, `delete`, `footnoteDefinition`),
+  dari ingatan, tidak diambil dari situsnya. Ditemukan: pulldown-cmark
+  tidak punya autolink GFM (URL tanpa `< >`); spec menulisnya sebagai
+  tidak dibaca dan menanyakannya (D212 (h)). Sepuluh pilihan rancangan
+  yang tidak dijawab D192 ditulis di spec sesuai usulan dan ditanyakan
+  sebagai D212 di bawah. Test: `cargo test -p hex-syntax --test corpus`
+  lolos (2 test). Tidak ada kode.
+  Commit `32641b0`. Diperiksa sesi perencana: diff hanya menyentuh
+  `docs/spec/stdlib.md` dan `docs/roadmap.md`, dan test korpus lolos
+  saat dijalankan ulang.
 - [ ] **DOC3: `Markdown.parse` dan `Markdown.t`** (sesudah DOC2):
   - crate `pulldown-cmark` di `hex-runtime` (disetujui D192 poin 2),
     dengan ekstensi GFM dari D192 poin 3; program yang tidak memanggil

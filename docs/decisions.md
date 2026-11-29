@@ -120,6 +120,7 @@ Masih di sini (2026-11-14):
 | D209 | diputuskan | JSON untuk semua tipe angka (B9 selesai): `u64` di atas `Int.maxValue` lewat kasus tersembunyi `Json.t`, error `WrongType` dengan rentang dan angkanya, `f32` dengan teks terpendek, `@Json.string` untuk semua angka dan `@Json.default` dengan literal berakhiran; di reference §8; sesuai usulan |
 | D210 | diputuskan | situs dokumentasi Hex dibuat dengan Hex (`docs/plan-docs.md`): referensi bahasa dan stdlib, Markdown lewat modul `Markdown` (D192), `hex doc --json` (D211), berbahasa Inggris; paket di `docs/site/`, pewarna sintaks ditulis di Hex, `search.json` dengan skrip kecil, bagian spec yang sementara tampil apa adanya; host (e) ditunda; DOC1 selesai, DOC2–DOC15 belum |
 | D211 | diputuskan | `hex doc --json`: `target/doc/doc.json` saja, signature sebagai teks dengan rentang tautan, `version: 1` dan boleh berubah sebelum v0.1, modul yang sama dengan HTML; HTML `hex doc` ikut merender Markdown (DOC6); DOC5 dan DOC6 belum dikerjakan |
+| D212 | terbuka | bentuk `Markdown.t` (DOC2): dua variant `block`/`inline` dan `t = array<block>`, `tight` di list, tanpa posisi, footnote di tempatnya dan dikumpulkan `toHtml`, definisi tautan tidak disimpan, `SoftBreak`, id judul saat `parse`, autolink GFM tidak dibaca, URL berbahaya dikosongkan tanpa `~allowHtml`; spec ditulis sesuai usulan |
 
 ---
 
@@ -8355,3 +8356,136 @@ Masih di sini (2026-11-14):
   - **(e)** (A): HTML `hex doc` ikut merender Markdown, sebagai DOC6.
 - **Status:** diputuskan (Damaera, 2026-11-29); DOC5 dan DOC6 belum
   dikerjakan
+
+## [2026-11-29] D212. Bentuk `Markdown.t` (DOC2)
+- **Konteks:** D192 (a) memutuskan `Markdown.t` adalah variant terbuka
+  (bisa di-`switch`), dibuat dari event pulldown-cmark, dengan nama dan isi
+  konstruktornya ditulis di spec di DOC2. Bentuk ini sulit diubah sesudah
+  dipakai, jadi DOC2 menulis usulan di stdlib §6 ("Markdown") dan setiap
+  pilihan yang tidak dijawab D192 ditanyakan di sini. Yang dibaca
+  (2026-11-29): dokumentasi pulldown-cmark 0.13.6 di docs.rs (`Event`:
+  13 varian; `Tag`: 23 varian; `CodeBlockKind`, `LinkType`, `Alignment`,
+  `BlockQuoteKind`, `Options`; `Parser::reference_definitions` dan
+  `into_offset_iter`), dan mdast sebagai pembanding nama. Yang dibutuhkan
+  situs (D192, "Yang dibutuhkan situs"): blok kode dengan bahasa dan info
+  string, judul dengan tingkat dan id, tautan dan gambar dengan tujuan dan
+  judul, tabel dengan perataan, daftar bernomor dengan angka awal, task
+  list, footnote, HTML mentah sebagai simpul sendiri. Usulan yang ditulis
+  di spec:
+
+  ```rescript
+  type align = Left | Center | Right
+  type rec block =
+    | Paragraph(array<inline>)
+    | Heading({level: int, id: string, children: array<inline>})
+    | BlockQuote(array<block>)
+    | List({start: option<int>, tight: bool, items: array<item>})
+    | CodeBlock({lang: option<string>, info: string, text: string})
+    | Table({align: array<option<align>>, head: array<cell>, rows: array<array<cell>>})
+    | FootnoteDefinition({label: string, children: array<block>})
+    | HtmlBlock(string)
+    | Rule
+  and inline =
+    | Text(string) | Code(string)
+    | Emphasis(array<inline>) | Strong(array<inline>) | Strikethrough(array<inline>)
+    | Link({url: string, title: option<string>, children: array<inline>})
+    | Image({url: string, title: option<string>, alt: string})
+    | FootnoteReference(string) | InlineHtml(string) | SoftBreak | HardBreak
+  and item = {checked: option<bool>, children: array<block>}
+  and cell = array<inline>
+  type t = array<block>
+  ```
+
+- **Pertanyaan:**
+  - **(a) Satu tipe atau dua, dan apa `t`.** Opsi: (A) dua variant,
+    `block` dan `inline`, dan `t = array<block>`: judul tidak bisa berisi
+    paragraf, `switch` atas blok tidak perlu cabang inline, dan sepotong
+    dokumen (satu bab, satu blok `[b]`) adalah dokumen juga, jadi
+    `toHtml` jalan untuknya; (B) satu variant `t` untuk semuanya, seperti
+    `Html.t` dan mdast, dengan `Document(array<t>)`: lebih sedikit tipe,
+    tetapi bentuk yang salah (paragraf di dalam tautan) bisa dibuat dan
+    setiap `switch` butuh `_`; (C) dua variant dan `t` sebuah record
+    `{blocks: array<block>}`, yang memberi tempat untuk definisi tautan
+    atau footnote nanti, tetapi bab yang dipotong harus dibungkus lagi.
+    D192 (a) menyebut "`Markdown.t` variant terbuka"; di (A) `t` adalah
+    nama untuk array, dan variant-nya `block` dan `inline`, keduanya
+    terbuka. Usulan: (A).
+  - **(b) Daftar rapat dan longgar.** pulldown-cmark tidak memberi tanda
+    rapat; di daftar rapat teks item datang tanpa `Paragraph`. Opsi: (A)
+    `tight: bool` di `List`, dan teks item selalu `Paragraph` (seperti
+    `spread` di mdast; CommonMark menentukan longgar per daftar); (B)
+    seperti event-nya: blok baru `Plain(array<inline>)` untuk teks item
+    rapat, seperti pandoc; (C) tanpa tanda, selalu longgar (HTML-nya
+    berbeda dari CommonMark). Usulan: (A).
+  - **(c) Posisi di sumber.** pulldown-cmark memberinya lewat
+    `into_offset_iter`. Opsi: (A) tidak ada sekarang; nanti bisa jadi
+    field opsional (`line?: int`) yang tidak perlu ditulis kode yang
+    membuat blok, jadi tidak memecah apa pun; (B) `line` di setiap blok
+    sekarang (pesan DOC11 bisa menyebut baris, tetapi blok buatan tangan
+    harus mengisinya); (C) fungsi kedua yang memberi posisi. Usulan: (A);
+    pesan DOC11 menyebut halaman, teks tautan dan tujuannya, tanpa baris.
+  - **(d) Footnote.** Opsi: (A) definisi sebagai blok
+    `FootnoteDefinition` di tempat ditulis dan referensi sebagai inline
+    `FootnoteReference(label)`, seperti event dan mdast; `toHtml`
+    mengumpulkannya di akhir cara GitHub (bernomor menurut referensi
+    pertama, dengan tautan balik, yang tidak dirujuk dibuang); (B)
+    `parse` memindahkan definisi ke field record `t` (butuh (a)(C)); (C)
+    seperti (A), tetapi `toHtml` merendernya di tempat, seperti
+    `push_html` pulldown-cmark. Usulan: (A). Akibatnya: merender blok
+    satu per satu (`toHtml([b])`) kehilangan penomoran; spec
+    menyebutnya.
+  - **(e) Definisi tautan** (`[hex]: https://hex.sh`). pulldown-cmark
+    tidak memberi event untuknya, hanya `reference_definitions()`. Opsi:
+    (A) tidak disimpan: tautan yang memakainya sudah membawa `url` dan
+    `title`; (B) blok `Definition({label, url, title})` seperti mdast,
+    supaya definisi yang tidak terpakai bisa dicek; (C) field record di
+    `t`. Usulan: (A).
+  - **(f) Soft break.** Opsi: (A) simpul `SoftBreak`, `toHtml` menulis
+    baris baru (seperti event-nya; render sendiri bisa memilih spasi atau
+    `<br>`); (B) digabung ke `Text` sebagai `"\n"`, seperti mdast; (C)
+    digabung sebagai spasi. Usulan: (A).
+  - **(g) Kapan id judul dihitung.** D192 (c): `toHtml` memberi id cara
+    GitHub. Opsi: (A) `parse` menghitungnya untuk seluruh teks dan
+    menyimpannya di `Heading.id`; `toHtml` menulisnya. Bab yang dipotong
+    memakai id yang sama dengan file utuhnya (sama dengan tampilan GitHub
+    atas file itu), dan daftar isi serta pengecek tautan membacanya
+    langsung; (B) `toHtml` menghitungnya per panggilan, `Heading` tanpa
+    `id`: unik hanya di dalam satu panggilan, jadi render per blok bisa
+    kembar. Usulan: (A). Blok buatan tangan menulis `id` sendiri
+    (kosong berarti tanpa atribut `id`).
+  - **(h) Autolink GFM tanpa `< >`.** D192 poin 3 memilih "autolink"
+    dari GFM, tetapi pulldown-cmark 0.13.6 tidak punya ekstensi autolink
+    GFM (tidak ada flag `ENABLE_*` untuknya): `www.hex.sh` dan
+    `https://hex.sh` tanpa `< >` tetap teks; autolink CommonMark
+    (`<https://hex.sh>`) jalan. Opsi: (A) hanya autolink CommonMark, dan
+    spec menyebutnya (ketiga file spec tidak punya URL telanjang di luar
+    blok kode); (B) DOC3 mencari URL di event `Text` sendiri menurut
+    aturan GFM (`www.`, `http(s)://`, email; tanda baca di ujung), dengan
+    test dari spec GFM; (C) crate lain (comrak), yang mengubah D192 poin
+    2. Usulan: (A), dan (B) jadi usulan terpisah kalau dibutuhkan.
+  - **(i) URL berbahaya tanpa `~allowHtml`.** Meng-escape HTML mentah
+    (D192 (b)) belum membuat teks tak tepercaya aman:
+    `[x](javascript:alert(1))` tetap tautan yang menjalankan skrip. Opsi:
+    (A) tanpa `~allowHtml`, tujuan `javascript:`, `vbscript:`, `file:`
+    dan `data:` selain gambar PNG, GIF, JPEG dan WebP menjadi `href` atau
+    `src` kosong, seperti mode aman cmark-gfm; dengan `~allowHtml=true`
+    lolos apa adanya; (B) tidak disaring, dan spec memperingatkan; (C)
+    selalu disaring. Usulan: (A). `Markdown.t` sendiri tetap memuat
+    tujuan aslinya.
+  - **(j) Rincian kecil** (usulan seperti di spec): `lang` dan `title`
+    sebagai `option<string>`, bukan `""` (pulldown-cmark memberi `""`
+    untuk judul yang tidak ada); `info` utuh di samping `lang`; `alt`
+    gambar sebagai teks polos, bukan `array<inline>` (seperti mdast; HTML
+    hanya memakai teksnya); perataan kolom `option<align>`, karena
+    `Alignment::None` bertabrakan dengan `None` milik `option`; `checked`
+    di record `item`, bukan event sendiri; nama `BlockQuote`, `CodeBlock`,
+    `HtmlBlock`/`InlineHtml` dan `Rule` mengikuti pulldown-cmark, dan
+    tidak ada nama yang sama di `block` dan `inline`; penanda daftar
+    (`-`, `*`, `.`, `)`) tidak disimpan karena pulldown-cmark tidak
+    memberinya; sel tabel di HTML memakai atribut `align`, seperti
+    keluaran spec GFM, bukan `style`.
+- **Usulan:** (a)(A), (b)(A), (c)(A), (d)(A), (e)(A), (f)(A), (g)(A),
+  (h)(A), (i)(A), dan (j) seperti di spec. Spec stdlib §6 sudah ditulis
+  dengan usulan ini; kalau ada yang dijawab lain, bagian itu dan
+  contohnya diubah sebelum DOC3.
+- **Status:** terbuka; DOC2 selesai dengan usulan, DOC3 menunggu jawaban
