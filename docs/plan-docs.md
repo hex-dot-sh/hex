@@ -1,9 +1,9 @@
 # Rencana dokumentasi: situs Hex yang dibuat dengan Hex
 
-**Status: draf (2026-11-29). Cakupan dan semua keputusannya dipilih
-Damaera hari itu (D192, D210, D211; DOC1 selesai); rincian tugasnya belum
-ditinjau, dan belum ada tugas lain yang dimulai.** Rencana ini terpisah
-dari milestone:
+**Status: disetujui (Damaera, 2026-11-29); sedang dikerjakan, mulai dari
+gelombang 0 (DOC0 dan DOC2).** Cakupan dan keputusannya dipilih hari itu
+juga (D192, D210, D211; DOC1 selesai). Rencana ini terpisah dari
+milestone:
 ia tidak menambah syarat selesai M6 atau M7, tugasnya berawalan `DOC`
 supaya tidak bertabrakan dengan deret `T...`, dan boleh dikerjakan
 sejajar dengan milestone yang sedang berjalan. Rencana milestone ada di
@@ -487,7 +487,10 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   (DOC7, DOC14) ditulis di file sendiri,
   `crates/hex-cli/tests/docs_site.rs`, bukan di `e2e.rs` yang juga
   disentuh DOC5 dan sesi M6. Catatan hasil ditulis dengan alat Edit di
-  bawah tugas masing-masing.
+  bawah tugas masing-masing. Kalau dua sesi berjalan sekaligus, mereka
+  tidak menyunting `docs/plan-docs.md` dan `docs/decisions.md`: catatan
+  hasil dan usulan keputusan ditulis ke folder catatan bersama, dan sesi
+  perencana memindahkannya.
 - **Dari M6:** tidak ada tugas M6 yang ditunggu. T216 (`Http.static`)
   menggantikan route `public/` kalau sudah selesai. T185 (dokumentasi di
   penutup M6) terbantu DOC6.
