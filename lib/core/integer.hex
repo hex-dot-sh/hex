@@ -1,7 +1,7 @@
 // The template of the integer modules (T149, D92): `Int` and `I8` to
-// `U128`. The compiler writes one module from it for each type, with
-// `{M}` the module, `{t}` the type, `{z}` and `{o}` its zero and one,
-// `{min}` and `{max}` its range and `{bits}` its width. A line that starts
+// `U128`, one module per type, with `{M}` the module, `{t}` the type and
+// `{an}` its article, `{z}` and `{o}` its zero and one, `{min}` and `{max}`
+// its range, `{bits}` its width and `{last}` one less. A line that starts
 // with a marker is kept only for some types:
 //
 //   #signed, #unsigned          by sign
@@ -283,10 +283,10 @@ pub let bitNot: {t} => {t}
 let shiftedLeft: ({t}, int) => {t}
 let shiftedRight: ({t}, int) => {t}
 
-// A shift of 0 to `{bits} - 1` places.
+// A shift of 0 to `{last}` places.
 let placesOf = (places: int): int =>
   if places < 0 || places >= {bits} {
-    panic(`cannot shift a {t} by ${places} places; use 0 to {bits} - 1`)
+    panic(`cannot shift {an} {t} by ${places} places; use 0 to {last}`)
   } else {
     places
   }

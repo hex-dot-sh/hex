@@ -1,0 +1,37 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let outer = (x: 'a): ('a, int) => {\\n  \\\n         let pair = (y: 'b): ('a, 'b) => (x, y)\\n  \\\n         let id = (z: 'b): 'b => z\\n  \\\n         let twice = (v: 'c): string where 'c: Show => `${v}${v}`\\n  \\\n         let rec size = (xs: array<'d>, n: int): int => if n >= xs->Array.length { n } else { size(xs, n + 1) }\\n  \\\n         let (a, _) = pair(1)\\n  \\\n         let (_, s) = pair(\\\"s\\\")\\n  \\\n         (a, id(1) + String.length(id(s)) + String.length(twice(2)) + size([1.5], 0) + size([s], 0))\\n\\\n         }\\n\\\n         let enclosing = (x: 'a): 'a => {\\n  let keep = (y: 'a): 'a => y\\n  keep(1)\\n}\\n\\\n         let computed = (): int => 3\\n\\\n         let notAFunction = (): int => {\\n  let y: 'b = computed()\\n  y\\n}\\n\")"
+---
+outer: 'a => ('a, int)
+enclosing: 'a => 'a
+computed: () => int
+notAFunction: () => int
+
+error: mismatched types
+  --> test.hex:12:8
+   |
+12 |   keep(1)
+   |   ---- the parameter's type comes from here
+   |        ^ expected `'a`, found `int`
+   |
+   = help: `'a` stands for any type the caller chooses, so the code cannot assume it is `int`; write `int` instead of `'a` if only `int` is meant
+
+error: mismatched types
+  --> test.hex:16:15
+   |
+16 |   let y: 'b = computed()
+   |          -- expected because of this annotation
+   |               ^^^^^^^^^^ expected `'b`, found `int`
+   |
+   = help: `'b` stands for any type the caller chooses, so the code cannot assume it is `int`; write `int` instead of `'b` if only `int` is meant
+
+error: mismatched types
+  --> test.hex:17:3
+   |
+15 | let notAFunction = (): int => {
+   |                        --- the return type is declared here
+...
+17 |   y
+   |   ^ expected `int`, found `'b`
+   |
+   = help: `'b` stands for any type the caller chooses, so the code cannot assume it is `int`; write `int` instead of `'b` if only `int` is meant

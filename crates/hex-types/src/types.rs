@@ -1146,6 +1146,24 @@ impl Subst {
         let mut vars = Vec::new();
         collect_vars(&ty, &mut vars);
         vars.retain(|var| self.vars[var.0 as usize].level > self.level);
+        // A trait's parameter that only a declared trait mentions, as `'a`
+        // in `size: self => int` of `trait Sized<'a>`, is a parameter too:
+        // the `impl` found for each use decides it (B7).
+        let mut i = 0;
+        while i < vars.len() {
+            for (_, args) in self.declared(vars[i]).to_vec() {
+                let mut more = Vec::new();
+                for arg in &args {
+                    collect_vars(&self.resolve(arg), &mut more);
+                }
+                for var in more {
+                    if self.vars[var.0 as usize].level > self.level && !vars.contains(&var) {
+                        vars.push(var);
+                    }
+                }
+            }
+            i += 1;
+        }
         let bounds = vars
             .iter()
             .map(|var| (*var, self.traits(*var)))

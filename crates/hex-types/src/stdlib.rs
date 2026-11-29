@@ -370,6 +370,9 @@ fn integer_module_from(template: &str, ty: &IntegerType) -> String {
             ("{min}", format!("{min}{}", ty.suffix)),
             ("{max}", format!("{max}{}", ty.suffix)),
             ("{bits}", ty.bits.to_string()),
+            ("{last}", (ty.bits - 1).to_string()),
+            // "an int", "an i8", but "a u8".
+            ("{an}", if ty.signed { "an" } else { "a" }.to_string()),
             ("{2}", format!("2{}", ty.suffix)),
             ("{3}", format!("3{}", ty.suffix)),
             ("{7}", format!("7{}", ty.suffix)),
@@ -679,7 +682,8 @@ mod integer_tests {
             let text = integer_module(ty);
             assert_eq!(text.lines().count(), lines, "{}", ty.module);
             for placeholder in [
-                "{M}", "{t}", "{z}", "{o}", "{min}", "{max}", "{bits}", "{2}", "{3}", "{7}",
+                "{M}", "{t}", "{an}", "{z}", "{o}", "{min}", "{max}", "{bits}", "{last}", "{2}",
+                "{3}", "{7}",
             ] {
                 assert!(
                     !text.contains(placeholder),

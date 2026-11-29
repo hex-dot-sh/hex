@@ -377,6 +377,106 @@ fn calls_through_traits_run() {
 }
 
 #[test]
+fn trait_parameters_an_impl_decides_run() {
+    // B7: operations that leave out a parameter of their trait (`size` of
+    // `Sized<'a>`, `count` of `Pair<'k, 'v>`) run with the `impl` of the
+    // value's type: called directly, through `where`, an inferred bound and
+    // a function value, for a generic `impl` too.
+    let run = run(
+        "traitparams",
+        r#"trait Sized<'a> = {
+  let size: self => int
+  let first: self => option<'a>
+}
+
+trait Pair<'k, 'v> = {
+  let count: self => int
+  let key: self => 'k
+}
+
+type bag = {items: array<string>}
+type box<'t> = {value: 't}
+
+impl Sized<string> for bag = {
+  let size = b => b.items->Array.length
+  let first = b => b.items->Array.at(0)
+}
+
+impl Sized<'t> for box<'t> = {
+  let size = _ => 1
+  let first = b => Some(b.value)
+}
+
+impl Sized<int> for array<int> = {
+  let size = xs => xs->Array.length * 10
+  let first = xs => xs->Array.at(0)
+}
+
+impl Pair<string, float> for bag = {
+  let count = b => b.items->Array.length + 100
+  let key = b => b.items->Array.join("+")
+}
+
+let total = (x: 'a): int where 'a: Sized => x->Sized.size + x->Sized.size
+let inferred = x => Sized.size(x) * 3
+let sizes = (xs: array<'a>): array<int> where 'a: Sized => xs->Array.map(Sized.size)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let b = {items: ["x", "y"]}
+  Console.log((b->Sized.size, [1, 2, 3]->Sized.size, b->Sized.first))
+  Console.log((total(b), inferred(b), total({value: 3.5}), inferred({value: "s"})))
+  Console.log((sizes([b, b]), [{value: 1}, {value: 2}]->Array.map(Sized.size)))
+  Console.log((b->Pair.count, b->Pair.key, {value: [1]}->Sized.first))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "(2, 30, Some(\"x\"))\n(4, 6, 2, 3)\n([2, 2], [1, 1])\n(102, \"x+y\", Some([1]))\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn annotated_local_functions_are_generic() {
+    // B11, D220: a local function with its own type variables runs for
+    // every type it is given: with `where`, `let rec`, an enclosing
+    // function's variable beside its own, and as a function value.
+    let run = run(
+        "localgeneric",
+        r#"let outer = (x: 'a): ('a, string) => {
+  let pair = (y: 'b): ('a, 'b) => (x, y)
+  let twice = (v: 'b): string where 'b: Show => `${v}${v}`
+  let rec count = (xs: array<'c>, n: int): int =>
+    if n >= xs->Array.length { n } else { count(xs, n + 1) }
+  let wrap = (v: 'b): option<'b> => Some(v)
+  let (a, _) = pair(1)
+  let (_, s) = pair("s")
+  let text = `${twice(1)} ${twice("ab")} ${count([1, 2], 0)} ${count(["a"], 0)} ${s}`
+  (a, `${text} ${[1, 2]->Array.map(wrap)} ${wrap(2.5)}`)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(outer(true))
+  let id = (x: 'z): 'z => x
+  Console.log(([id(1), id(2)]->Array.map(id), id("s"), id([1.5])))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "(true, \"11 abab 2 1 s [Some(1), Some(2)] Some(2.5)\")\n([1, 2], \"s\", [1.5])\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn a_changed_impl_is_built_again() {
     // T100 with the cache of T95: a rebuild after an `impl` changed runs
     // the new code.
@@ -446,6 +546,9 @@ fn integer_modules_for_every_width() {
     let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
   switch args->Array.get(0) {
   | Some("shift") => Console.log(Int.shiftLeft(1, 64))
+  | Some("shiftI8") => Console.log(I8.shiftRight(1i8, -1))
+  | Some("shiftU8") => Console.log(U8.shiftLeft(1u8, 8))
+  | Some("shiftU128") => Console.log(U128.shiftRight(1u128, 200))
   | Some("radix") => Console.log(Int.toString(5, ~radix=37))
   | Some("pow") => Console.log(Int.pow(2, -1))
   | Some("abs") => Console.log(I8.abs(I8.minValue))
@@ -455,8 +558,16 @@ fn integer_modules_for_every_width() {
   Ok()
 }
 "#;
+    let mut shifts = String::new();
     for (arg, message) in [
-        ("shift", "cannot shift a int by 64 places; use 0 to 64 - 1"),
+        // "an int", and the last place counted (B11).
+        ("shift", "cannot shift an int by 64 places; use 0 to 63"),
+        ("shiftI8", "cannot shift an i8 by -1 places; use 0 to 7"),
+        ("shiftU8", "cannot shift a u8 by 8 places; use 0 to 7"),
+        (
+            "shiftU128",
+            "cannot shift a u128 by 200 places; use 0 to 127",
+        ),
         ("radix", "radix 37 is outside 2..36"),
         ("pow", "negative exponent -1"),
         ("abs", "integer overflow"),
@@ -465,7 +576,11 @@ fn integer_modules_for_every_width() {
         let failed = self::run("integerpanics", source, &[arg]);
         assert_eq!(failed.status, 101, "{arg}: {}", failed.stderr);
         assert!(failed.stderr.contains(message), "{arg}: {}", failed.stderr);
+        if arg.starts_with("shift") {
+            shifts.push_str(&failed.stderr);
+        }
     }
+    insta::assert_snapshot!(shifts);
 }
 
 #[test]

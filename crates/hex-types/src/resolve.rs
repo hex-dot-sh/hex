@@ -365,6 +365,9 @@ pub struct Resolution {
     /// type (D150 tier 3, T179): `users` and `userInsert` of
     /// `@deriving(Query.Table)`, which the checker gives their types.
     pub derived_names: HashMap<DefId, DerivedName>,
+    /// The type variables first named in the annotations of a local
+    /// `let`, which are that `let`'s own and generic with it (D220).
+    pub local_type_vars: HashSet<DefId>,
     /// The test functions of `.test.hex` files, in order, for `hex test`
     /// (stdlib §7, T76): top-level functions named `test...`.
     pub tests: Vec<DefId>,
@@ -3651,6 +3654,22 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Resolves a local `let` (D220): a type variable its annotations name
+    /// first is its own, and goes out of scope after it; one an enclosing
+    /// annotation named is the enclosing one's.
+    fn local_type_vars(&mut self, resolve: impl FnOnce(&mut Self)) {
+        let known = match &self.type_vars {
+            TypeVars::Declared(vars) | TypeVars::Implicit(vars) => vars.len(),
+        };
+        resolve(self);
+        if let TypeVars::Implicit(vars) = &mut self.type_vars {
+            let own: Vec<(String, DefId)> = vars.drain(known.min(vars.len())..).collect();
+            self.res
+                .local_type_vars
+                .extend(own.into_iter().map(|(_, id)| id));
+        }
+    }
+
     fn block(&mut self, stmts: &[Stmt]) {
         self.scopes.push(Scope::default());
         for stmt in stmts {
@@ -3681,8 +3700,10 @@ impl<'a> Resolver<'a> {
         }
         for stmt in stmts {
             match &stmt.kind {
-                StmtKind::Let(binding) => self.let_binding(binding, false, None),
-                StmtKind::LetRec(bindings) => self.let_rec(bindings, false),
+                StmtKind::Let(binding) => {
+                    self.local_type_vars(|r| r.let_binding(binding, false, None))
+                }
+                StmtKind::LetRec(bindings) => self.local_type_vars(|r| r.let_rec(bindings, false)),
                 StmtKind::Open(path) => self.open(path, false),
                 StmtKind::Expr(e) => self.expr(e),
             }

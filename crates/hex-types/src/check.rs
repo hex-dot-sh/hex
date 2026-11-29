@@ -740,14 +740,26 @@ impl Checker<'_> {
                         "`@deriving({trait_name})` goes above a type of your own; give a value \
                          of one"
                     )
-                } else if matches!(self.subst.shallow(&ty), Type::Con(TyCon::Named(_), _)) {
-                    format!(
-                        "write `impl {trait_name} for {name} = {{ ... }}` next to `{trait_name}` \
-                         or to the type"
-                    )
                 } else {
+                    // A trait with parameters gets a place for them (B7).
+                    let has_params = self
+                        .res
+                        .traits
+                        .get(&missing)
+                        .is_some_and(|info| !info.params.is_empty());
+                    let head = if has_params {
+                        format!("{trait_name}<...>")
+                    } else {
+                        trait_name.clone()
+                    };
+                    let place = if matches!(self.subst.shallow(&ty), Type::Con(TyCon::Named(_), _))
+                    {
+                        " or to the type"
+                    } else {
+                        ""
+                    };
                     format!(
-                        "write `impl {trait_name} for {name} = {{ ... }}` next to `{trait_name}`"
+                        "write `impl {head} for {name} = {{ ... }}` next to `{trait_name}`{place}"
                     )
                 };
                 self.report(diagnostic.with_help(help));
@@ -5090,7 +5102,14 @@ impl Checker<'_> {
         if let Some(var) = self.type_vars.get(&id) {
             return var.clone();
         }
-        let var = self.subst.fresh_rigid(&self.res.def(id).name, ITEM_LEVEL);
+        // One of a local `let` is made inside it, so that the `let` is
+        // generic in it (D220).
+        let level = if self.res.local_type_vars.contains(&id) {
+            self.subst.level()
+        } else {
+            ITEM_LEVEL
+        };
+        let var = self.subst.fresh_rigid(&self.res.def(id).name, level);
         self.type_vars.insert(id, var.clone());
         var
     }

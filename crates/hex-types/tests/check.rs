@@ -1337,6 +1337,52 @@ fn calls_through_traits_errors() {
 }
 
 #[test]
+fn trait_parameters_only_an_impl_decides() {
+    // B7: an operation whose type leaves out a trait parameter, as `size`
+    // of `Sized<'a>`, is called like any other: the `impl` found for the
+    // type decides the parameter, also through `where`, an inferred bound
+    // and a function value. A type with no `impl` is still an error.
+    insta::assert_snapshot!(dump(
+        "trait Sized<'a> = {\n  let size: self => int\n  let first: self => option<'a>\n}\n\
+         type bag = {items: array<string>}\n\
+         type box<'t> = {value: 't}\n\
+         impl Sized<string> for bag = {\n  let size = b => b.items->Array.length\n  \
+         let first = b => b.items->Array.at(0)\n}\n\
+         impl Sized<'t> for box<'t> = {\n  let size = _ => 1\n  let first = b => Some(b.value)\n}\n\
+         let direct = (b: bag) => (b->Sized.size, Sized.size({value: 1.5}))\n\
+         let bounded = (x: 'a): int where 'a: Sized => x->Sized.size\n\
+         let inferred = x => Sized.size(x) + 1\n\
+         let mapped = (bs: array<bag>) => bs->Array.map(Sized.size)\n\
+         let firstOf = (b: bag) => (bounded(b), inferred({value: \"s\"}), b->Sized.first)\n\
+         let noImpl = () => \"text\"->Sized.size\n\
+         let noBound = (x: 'a): int => Sized.size(x)\n"
+    ));
+}
+
+#[test]
+fn local_lets_are_generic_in_their_own_type_variables() {
+    // B11, D220: a type variable a local `let` names first is that `let`'s
+    // own, so the local function is generic in it, also with `where` and
+    // `let rec`, and a later `let` may reuse the name. One an enclosing
+    // annotation names stays the enclosing one's, and a local `let` that
+    // is not a function gets no generic type.
+    insta::assert_snapshot!(dump(
+        "let outer = (x: 'a): ('a, int) => {\n  \
+         let pair = (y: 'b): ('a, 'b) => (x, y)\n  \
+         let id = (z: 'b): 'b => z\n  \
+         let twice = (v: 'c): string where 'c: Show => `${v}${v}`\n  \
+         let rec size = (xs: array<'d>, n: int): int => if n >= xs->Array.length { n } else { size(xs, n + 1) }\n  \
+         let (a, _) = pair(1)\n  \
+         let (_, s) = pair(\"s\")\n  \
+         (a, id(1) + String.length(id(s)) + String.length(twice(2)) + size([1.5], 0) + size([s], 0))\n\
+         }\n\
+         let enclosing = (x: 'a): 'a => {\n  let keep = (y: 'a): 'a => y\n  keep(1)\n}\n\
+         let computed = (): int => 3\n\
+         let notAFunction = (): int => {\n  let y: 'b = computed()\n  y\n}\n"
+    ));
+}
+
+#[test]
 fn integer_modules_have_one_shape() {
     // T149 (D92): every integer module is written from one template; the
     // conversions to and from `int` are total or an `option` by width, and

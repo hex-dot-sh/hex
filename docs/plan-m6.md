@@ -4244,6 +4244,20 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
   - **B7: trait berparameter tipe:** method yang tidak menyebut
     parameternya tidak bisa dipanggil (`trait Sized<'a>` dengan `size:
     self => int`: "mismatched types").
+    - [x] **Selesai (2026-11-29).** `Subst::generalize` hanya mengambil
+      variabel dari tipe operasinya, jadi `'a` yang hanya disebut trait
+      yang dideklarasikan untuk `self` (`self: Sized<'a>`) tetap satu
+      variabel kaku untuk semua pemakaian, dan `impl Sized<string>` tidak
+      cocok dengannya. Kini variabel di argumen trait yang dideklarasikan
+      ikut digeneralisasi, jadi tiap pemakaian mendapat `'a` baru yang
+      ditentukan `impl` tipe nilainya. Ini juga berlaku untuk `where 'a:
+      Sized` dan batas yang disimpulkan. Monomorphization tidak perlu
+      diubah: impl dipilih dari tipe `self`. Saran di error "does not
+      implement" menulis `impl Sized<...> for string` untuk trait
+      berparameter. Test `trait_parameters_only_an_impl_decides`
+      (checker) dan e2e `trait_parameters_an_impl_decides_run` (kedua
+      backend: impl biasa, generik `box<'t>`, `array<int>`, trait dua
+      parameter, `where`, batas yang disimpulkan, operasi sebagai nilai).
   - **B8: `for` atas `Map` dan `Set` ditolak,** padahal reference §6
     dan §8 menyebut map bisa di-iterasi. `Map.entries` jalan.
     - [x] **Selesai (2026-11-29).** `lib/core/Map.hex` dan `Set.hex`
@@ -4281,6 +4295,28 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
   - **B11, kecil:** pesan panic `Int.shiftLeft(1, 64)` berbunyi "a int"
     dan "64 - 1" yang tidak dihitung; fungsi generik lokal beranotasi
     (`let id = (x: 'a): 'a => x` di dalam fungsi) tidak bisa dipakai.
+    - [x] **Pesan shift selesai (2026-11-29).** Template
+      `lib/core/integer.hex` punya `{an}` ("an" untuk tipe bertanda, "a"
+      untuk `u8`–`u128`) dan `{last}` (lebar dikurangi satu), jadi
+      `shiftLeft`/`shiftRight` semua tipe bilangan bulat panic "cannot
+      shift an int by 64 places; use 0 to 63". Snapshot e2e di
+      `integer_modules_for_every_width` (`Int`, `I8`, `U8`, `U128`, kedua
+      backend).
+    - [x] **Fungsi generik lokal beranotasi selesai (2026-11-29; D220
+      diputuskan (A), Damaera 2026-11-29).** `let` lokal tanpa anotasi
+      sudah generik (D21 butir 8); yang beranotasi gagal karena resolver
+      membuat `'a` milik seluruh binding tingkat atas (D5). Kini variabel
+      yang pertama disebut di anotasi `let` lokal (atau `let rec`) milik
+      `let` itu (`Resolution::local_type_vars`), keluar dari cakupan
+      sesudahnya, dan checker membuatnya pada level `let`-nya, jadi
+      `generalize` mengambilnya. Nama yang sudah disebut anotasi luar
+      tetap milik luar. Kalimatnya masuk reference §5. Seperti `let` lokal
+      tanpa anotasi, fungsi generik lokal yang memakai `let mut` masih
+      ditolak ("cannot be compiled yet"). Test
+      `local_lets_are_generic_in_their_own_type_variables` (checker) dan
+      e2e `annotated_local_functions_are_generic` (kedua backend: `where`,
+      `let rec`, variabel luar di samping variabel sendiri, nama yang
+      dipakai ulang, operasi sebagai nilai).
   - **Pertanyaan yang spec belum jawab** (tidak dihitung bug):
     `Some(None)` dan NaN di JSON, cara meneruskan `option` ke argumen
     `=?`, tipe fungsi berlabel, backtick dan `${` literal di dalam

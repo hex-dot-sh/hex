@@ -124,6 +124,7 @@ Masih di sini (2026-11-14):
 | D213 | diputuskan | halaman 404 sendiri (temuan DOC7): situs docs menulis `404.html` sendiri dengan `Fs` (DOC14, belum); `Http.notFound(r, handler)` dan `~notFound` di `Http.prerender` untuk fase server web M6, di dekat T217, belum punya nomor tugas dan spec |
 | D214 | diputuskan | kehabisan memori mengakhiri program (`panic: out of memory`, status 101), seperti Go; fungsi stdlib menolak panjang mustahil dengan panic yang bisa ditangkap (B6 selesai); sesuai usulan (A) |
 | D215 | terbuka | contoh di situs dokumentasi yang bisa dijalankan pembaca (playground): server ber-sandbox, WASM di browser, atau hanya tanda "dijalankan saat build"; diputuskan bersama host (D210 (e)), tidak menahan DOC mana pun |
+| D220 | diputuskan | variabel tipe yang pertama disebut di anotasi `let` lokal milik `let` itu dan generik bersamanya; yang sudah disebut anotasi luar tetap milik luar (B11 selesai); sesuai usulan (A) |
 
 ---
 
@@ -8613,3 +8614,59 @@ Masih di sini (2026-11-14):
   lanjutan sesudah DOC14, diputuskan bersama host di DOC15; (c) tidak.
 - **Status:** terbuka (menunggu Damaera; dicatat atas permintaannya,
   2026-11-29); tidak menahan tugas DOC mana pun
+
+## [2026-11-29] D220. Variabel tipe di anotasi `let` lokal (B11)
+- **Konteks:** B11: fungsi generik lokal beranotasi tidak bisa dipakai.
+  ```rescript
+  let outer = (x: 'a): ('a, int) => {
+    let h = (z: 'b): 'b => z
+    (x, h(1) + String.length(h("ab")))
+  }
+  ```
+  memberi "expected `'b`, found `int`". Generalisasi `let` lokal sendiri
+  sudah jalan: D21 butir 8 menggeneralisasi setiap `let` yang nilainya
+  fungsi, konstruktor atau literal, tanpa membedakan tingkat atas dan
+  lokal, jadi `let id = x => x` di dalam fungsi bisa dipakai untuk `int`
+  dan `string` sekaligus. Yang menahan adalah cakupan variabel di
+  anotasi: D5 (A) berbunyi "`'a` berlaku untuk seluruh binding `let`",
+  dan resolver membacanya sebagai binding tingkat atas
+  (`TypeVars::Implicit`, satu per item, `resolve.rs`). Jadi `'b` milik
+  `outer`, kaku sepanjang `outer`, dan tidak pernah digeneralisasi
+  bersama `h`. Akibatnya `'b` yang hanya muncul di anotasi lokal tidak
+  berguna: `outer` tidak menyebutnya, jadi tidak ada yang bisa
+  memilihnya. Reference §4 dan §5 tidak menyebut cakupan ini.
+- **Bahasa lain:** OCaml sama dengan Hex sekarang (`'b` milik definisi
+  tingkat atas, jadi contoh di atas ditolak). Haskell tanpa
+  `ScopedTypeVariables` memberi setiap signature variabelnya sendiri.
+  Rust dan TypeScript menulis parameter generik fungsi dalam secara
+  eksplisit (`fn h<T>`, `<T>(z: T) => z`), dan Rust melarang fungsi dalam
+  memakai generik fungsi luar.
+- **Opsi:**
+  - (A) **Variabel baru milik `let` terdekat:** nama yang belum disebut
+    anotasi `let` yang melingkupinya menjadi variabel `let` lokal itu,
+    kaku di dalamnya (D5 tetap) dan digeneralisasi bersamanya menurut D21
+    butir 8. Nama yang sudah disebut anotasi luar tetap variabel luar,
+    seperti sekarang (`let g = (y: 'a): 'a => y` di dalam `outer` memakai
+    `'a` milik `outer`). Contoh di atas jalan. Kalau nilai `let` lokal itu
+    bukan fungsi, konstruktor atau literal, variabelnya tidak bisa
+    digeneralisasi, dan error yang sama dengan `let` tingkat atas
+    (`not_generic`, "this binding cannot be generic over `'b`") berlaku.
+  - (B) **Tetap seperti OCaml:** `'b` milik seluruh binding tingkat atas.
+    Fungsi lokal yang generik hanya bisa ditulis tanpa anotasi. Yang
+    diperbaiki hanya pesannya: `'b` di anotasi lokal yang tidak disebut
+    binding luar diberi error sendiri yang menyarankan menghapus
+    anotasinya.
+- **Usulan:** (A). Itu yang diharapkan pembaca TypeScript dan Rust
+  (fungsi dalam beranotasi bisa generik), tidak mengubah arti program
+  yang sekarang sah (variabel yang disebut anotasi luar tetap milik
+  luar), dan yang sekarang ditolak memang tidak berguna. Kerjanya: resolver
+  membuka lapisan `TypeVars` baru untuk anotasi `let` lokal (nama yang
+  ditemukan di lapisan luar tetap milik luar), dan checker membuat
+  variabel kaku untuk lapisan itu pada level `let`-nya, bukan
+  `ITEM_LEVEL`, supaya `generalize` mengambilnya. Reference §4 mendapat
+  satu kalimat tentang cakupan ini.
+- **Keputusan:** (A) Generik lokal (Damaera, 2026-11-29). Variabel tipe
+  yang pertama disebut di anotasi `let` lokal milik `let` itu dan
+  digeneralisasi bersamanya; nama yang sudah dipakai anotasi luar tetap
+  milik luar. Reference §5 mendapat butir "Type variables".
+- **Status:** diputuskan (Damaera, 2026-11-29); B11 selesai

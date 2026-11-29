@@ -1,0 +1,29 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"trait Sized<'a> = {\\n  let size: self => int\\n  let first: self => option<'a>\\n}\\n\\\n         type bag = {items: array<string>}\\n\\\n         type box<'t> = {value: 't}\\n\\\n         impl Sized<string> for bag = {\\n  let size = b => b.items->Array.length\\n  \\\n         let first = b => b.items->Array.at(0)\\n}\\n\\\n         impl Sized<'t> for box<'t> = {\\n  let size = _ => 1\\n  let first = b => Some(b.value)\\n}\\n\\\n         let direct = (b: bag) => (b->Sized.size, Sized.size({value: 1.5}))\\n\\\n         let bounded = (x: 'a): int where 'a: Sized => x->Sized.size\\n\\\n         let inferred = x => Sized.size(x) + 1\\n\\\n         let mapped = (bs: array<bag>) => bs->Array.map(Sized.size)\\n\\\n         let firstOf = (b: bag) => (bounded(b), inferred({value: \\\"s\\\"}), b->Sized.first)\\n\\\n         let noImpl = () => \\\"text\\\"->Sized.size\\n\\\n         let noBound = (x: 'a): int => Sized.size(x)\\n\")"
+---
+direct: bag => (int, int)
+bounded: 'a => int where 'a: Sized
+inferred: 'a => int where 'a: Sized
+mapped: array<bag> => array<int>
+firstOf: bag => (int, int, option<string>)
+noImpl: () => int
+noBound: 'a => int
+
+error: `string` does not implement `Sized`
+  --> test.hex:20:20
+   |
+20 | let noImpl = () => "text"->Sized.size
+   |                    ^^^^^^ expected a type that implements `Sized`, found `string`
+   |                            ---------- the parameter's type comes from here
+   |
+   = help: write `impl Sized<...> for string = { ... }` next to `Sized`
+
+error: `'a` might not implement `Sized`
+  --> test.hex:21:42
+   |
+21 | let noBound = (x: 'a): int => Sized.size(x)
+   |                               ---------- the parameter's type comes from here
+   |                                          ^ expected a type that implements `Sized`, found `'a`
+   |
+   = help: add `where 'a: Sized` to the function's signature
