@@ -118,15 +118,144 @@ pub struct Stack {
     base: *mut u8,
 }
 
+/// The stacks of finished tasks a thread keeps for its next ones (T250,
+/// D208): as they were left, so taking one makes no system call and
+/// touches no new page.
+pub const KEPT_HERE: usize = 8;
+
+/// The stacks kept for every thread, once a thread keeps [`KEPT_HERE`]: a
+/// worker whose tasks finish on other workers, such as one that accepts
+/// connections, takes its stacks from here. Each loses all but the top
+/// [`KEPT_TOP`] bytes of its region first, so these hold little memory
+/// however deep their tasks went.
+pub const KEPT_SHARED: usize = 64;
+
+/// What a stack kept for every thread still holds: the end of its region,
+/// with the header and the top of the stack, where most tasks stay. A
+/// multiple of every page size.
+pub const KEPT_TOP: usize = 64 << 10;
+
+/// The region of a finished task's stack, kept for another task: its
+/// guard still in place, its header and its stack as they were left.
+/// Unmapped when dropped.
+struct Kept(usize);
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        // SAFETY: a region `Stack::new` mapped; no task runs on it.
+        unsafe { libc::munmap(self.0 as *mut libc::c_void, STACK_ALIGN) };
+    }
+}
+
+thread_local! {
+    static KEPT: RefCell<Vec<Kept>> = const { RefCell::new(Vec::new()) };
+}
+
+static SHARED_KEPT: std::sync::Mutex<Vec<Kept>> = std::sync::Mutex::new(Vec::new());
+
+/// How many stacks are kept: by this thread, and for every thread.
+pub fn kept_stacks() -> (usize, usize) {
+    let here = KEPT.try_with(|kept| kept.borrow().len()).unwrap_or(0);
+    (here, shared_kept().len())
+}
+
+fn shared_kept() -> std::sync::MutexGuard<'static, Vec<Kept>> {
+    SHARED_KEPT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A kept region: this thread's own, or one kept for every thread.
+fn take_kept() -> Option<Kept> {
+    let here = KEPT
+        .try_with(|kept| kept.try_borrow_mut().ok()?.pop())
+        .ok()
+        .flatten();
+    here.or_else(|| shared_kept().pop())
+}
+
+/// Keeps the region of a stack whose task finished, or unmaps it when
+/// enough are kept.
+fn keep(region: Kept) {
+    let region = match KEPT.try_with(|kept| match kept.try_borrow_mut() {
+        Ok(mut kept) if kept.len() < KEPT_HERE => {
+            kept.push(region);
+            None
+        }
+        _ => Some(region),
+    }) {
+        Ok(None) => return,
+        Ok(Some(region)) => region,
+        // The thread is ending; the closure dropped the region.
+        Err(_) => return,
+    };
+    if shared_kept().len() >= KEPT_SHARED {
+        return;
+    }
+    // Fresh pages in place of the stack below the region's last
+    // KEPT_TOP bytes: the memory a deep task touched goes back to the
+    // system; the guard below and the page with the header stay.
+    let low = region.0 + STACK_FLOOR;
+    let high = region.0 + STACK_ALIGN - KEPT_TOP;
+    // SAFETY: whole pages of the region's stack, above the guard and below
+    // the header; no task runs on them.
+    let fresh = unsafe {
+        libc::mmap(
+            low as *mut libc::c_void,
+            high - low,
+            libc::PROT_READ | libc::PROT_WRITE,
+            map_flags() | libc::MAP_FIXED,
+            -1,
+            0,
+        )
+    };
+    if fresh == libc::MAP_FAILED {
+        return;
+    }
+    let mut shared = shared_kept();
+    if shared.len() < KEPT_SHARED {
+        shared.push(region);
+    }
+}
+
+fn map_flags() -> libc::c_int {
+    // MAP_NORESERVE: Linux would otherwise count the whole megabyte
+    // against overcommit for every task, though few pages are used.
+    #[cfg(target_os = "linux")]
+    return libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE;
+    #[cfg(not(target_os = "linux"))]
+    return libc::MAP_PRIVATE | libc::MAP_ANON;
+}
+
 impl Stack {
-    /// Reserves a region with [`STACK_SIZE`] bytes of stack and header.
+    /// Reserves a region with [`STACK_SIZE`] bytes of stack and header:
+    /// the region of a finished task's stack when one is kept (T250), or
+    /// a fresh one. Its header starts afresh either way.
     pub fn new() -> io::Result<Stack> {
-        // MAP_NORESERVE: Linux would otherwise count the whole megabyte
-        // against overcommit for every task, though few pages are used.
-        #[cfg(target_os = "linux")]
-        let flags = libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE;
-        #[cfg(not(target_os = "linux"))]
-        let flags = libc::MAP_PRIVATE | libc::MAP_ANON;
+        let stack = match take_kept() {
+            Some(region) => {
+                let base = region.0 as *mut u8;
+                std::mem::forget(region);
+                Stack { base }
+            }
+            None => Stack::map()?,
+        };
+        // SAFETY: the header is at the end of the region, readable and
+        // writable.
+        unsafe {
+            stack.header().write(TaskHeader {
+                budget: BUDGET,
+                entry: 0,
+                failure: ptr::null_mut(),
+                scope: ptr::null(),
+                arena: ptr::null_mut(),
+                arena_tag: 0,
+            })
+        };
+        Ok(stack)
+    }
+
+    /// Maps a fresh region with its guard.
+    fn map() -> io::Result<Stack> {
+        let flags = map_flags();
         // Twice the alignment, so an aligned region fits inside; the rest is
         // given back below.
         let reserved = 2 * STACK_ALIGN;
@@ -167,18 +296,6 @@ impl Stack {
         if guarded != 0 {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: the header is at the end of the region, readable and
-        // writable.
-        unsafe {
-            stack.header().write(TaskHeader {
-                budget: BUDGET,
-                entry: 0,
-                failure: ptr::null_mut(),
-                scope: ptr::null(),
-                arena: ptr::null_mut(),
-                arena_tag: 0,
-            })
-        };
         Ok(stack)
     }
 
@@ -208,8 +325,8 @@ impl Stack {
 
 impl Drop for Stack {
     fn drop(&mut self) {
-        // SAFETY: the region `new` kept; no task runs on it any more.
-        unsafe { libc::munmap(self.base.cast(), STACK_ALIGN) };
+        // The region `new` kept; no task runs on it any more.
+        keep(Kept(self.base as usize));
     }
 }
 
