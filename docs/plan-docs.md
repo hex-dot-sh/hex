@@ -1,8 +1,8 @@
 # Rencana dokumentasi: situs Hex yang dibuat dengan Hex
 
 **Status: disetujui (Damaera, 2026-11-29); sedang dikerjakan. Gelombang
-0 (DOC0 dan DOC2) selesai hari itu; berikutnya gelombang 1 (DOC5 dan
-DOC7).** Cakupan dan keputusannya dipilih hari itu
+0 (DOC0, DOC2) dan 1 (DOC5, DOC7) selesai hari itu; berikutnya gelombang
+2 (DOC3 dan DOC10).** Cakupan dan keputusannya dipilih hari itu
 juga (D192, D210, D211; DOC1 selesai). Rencana ini terpisah dari
 milestone:
 ia tidak menambah syarat selesai M6 atau M7, tugasnya berawalan `DOC`
@@ -385,7 +385,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 
 ### F2. `hex doc --json` (D211)
 
-- [ ] **DOC5: `hex doc --json`.** Penulis kedua di
+- [x] **DOC5: `hex doc --json`.** Penulis kedua di
   `crates/hex-cli/src/doc.rs` di atas `pages()`: letak dan isi menurut
   D211 (a)–(d). Overview ("Tools") mendapat satu baris, dan
   `hex help doc` menyebut bentuknya.
@@ -395,6 +395,44 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   program Hex dengan `@deriving(Json)`; jumlah modul dan item sama dengan
   halaman HTML; snapshot HTML yang ada tidak berubah; argumen yang tidak
   dikenal tetap error dengan usage.
+
+  Catatan hasil (2026-11-29, sesi Sonnet; commit `9221bec`):
+  - **`hex doc --json`** menulis `target/doc/doc.json` dan tidak menulis
+    HTML. Datanya dari `pages()` yang sama dengan HTML. `linkify`
+    dipecah: `link_spans` menghitung rentang untuk keduanya. Penulis
+    JSON kecil ditulis di `doc.rs` tanpa crate baru, supaya urutan kunci
+    tetap seperti D211.
+  - **Bentuknya:** `{"version": 1, "package", "modules"}`; tiap modul
+    `group`, `module`, `origin`, `hidden`, `doc`, `examples`, `items`;
+    tiap item `name`, `kind`, `signature`, `links`, `doc`, `examples`.
+    Kunci selalu ada; yang kosong `null` atau `[]`.
+  - **Rincian yang tidak dijawab D211** (dipilih sesi itu, tidak
+    mengubah bentuk file): `origin` adalah `null` atau `{"kind":
+    "builtin" | "core" | "tests", "path"}`; `links` berisi `start`,
+    `end`, `group`, `module`, `item`, dengan `start` dan `end` dalam
+    **byte**, persis yang dipakai `String.slice`; `--json` tidak
+    membersihkan `target/doc/`, sedangkan `hex doc` biasa menghapus
+    `doc.json`.
+  - **Untuk DOC9:** kunci `module` dan `end` dibaca di Hex dengan
+    `@Json.key("module") moduleName` dan `@Json.key("end") stop`
+    (sebagai nama field polos belum dicoba). `doc` tiap item masih
+    memuat `## Examples` dari komentarnya; `examples` hanya berisi
+    contoh dari file `.test.hex`, dan hanya untuk paket sendiri. Paket
+    kecil ditambah std: 65 modul, 1.453 item, 1.427 tautan, sekitar 800
+    KB.
+  - **Test:** snapshot paket dan dependency utuh, dan satu modul std
+    (`Env`); setiap tautan memotong `Modul.item` dari signature-nya dan
+    menunjuk item yang ada; jumlah modul dan item sama dengan halaman
+    HTML (65 dan 65); program Hex dengan `@deriving(Json)` membaca file
+    itu dan angkanya cocok dengan hitungan di Rust; argumen lain tetap
+    usage error; snapshot HTML lama tidak berubah. `cargo test
+    --workspace`: 1.074 lolos; fmt dan clippy bersih. Sesi perencana
+    mengulang kelima test `hex_doc*` dan `docs_site_builds`: lolos.
+  - **Tidak dites:** gagal tulis ke `target/doc`, dan signature dengan
+    karakter di luar ASCII (tidak ada di stdlib).
+  - **`hex` dipasang ulang** sesudahnya (`scripts/install.sh`, commit
+    `ee7a088`, 40 detik), dan `hex doc --json` dicoba dengan `hex`
+    terpasang di satu paket kecil di luar repo.
 - [ ] **DOC6: `hex doc` merender Markdown** (D211 (e); sesudah DOC3,
   tidak menahan situs): doc comment di halaman HTML dirender dengan
   `pulldown-cmark` dari Rust, dengan HTML mentah di-escape; contoh di
