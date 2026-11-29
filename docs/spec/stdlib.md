@@ -336,6 +336,7 @@ The remaining modules handle formats, cryptography, databases and the pieces eve
 | `Json` | core | Parse and print, a `Json.t` value type, typed conversion via `@deriving(Json)`, which implements the trait `Json.Codec` (`toJson` and `fromJson`) for functions that take any such type (D207) |
 | `Toml` | `hex/toml` | TOML 1.1: `Toml.parse` and `Toml.stringify` over an opaque `Toml.t` value, as `Json`, built with `string`, `int`, `float`, `bool`, `datetime`, `array` and `table` and read with `get` and `asString`, `asInt`, `asFloat`, `asBool`, `asDatetime`, `asArray` and `asTable`; a date or time keeps its text; keys keep their order (D159) |
 | `Regex` | `hex/regex` | Like JS `RegExp`, with RE2 semantics: linear time, and a pattern with a backreference or lookaround is an `Error` that says why. `Regex.make(pattern, ~ignoreCase=?, ~multiline=?, ~dotAll=?)`, then `test` and `exec` (with named groups) on the regex, and `match`, `matchAll`, `replace`, `replaceAll` and `split` on the text. One match or all is chosen by the function, not a `g` flag, and matching is always by character, as JS's `u` (D158) |
+| `Markdown` | `hex/markdown` | CommonMark with GitHub's tables, strikethrough, task lists and footnotes, read by pulldown-cmark: `Markdown.parse` gives a `Markdown.t`, an array of blocks to `switch` on, and `Markdown.toHtml` an `Html.t`, with raw HTML escaped unless `~allowHtml=true` and GitHub's ids on headings, also given by `Markdown.slug` (D192; see Markdown below) |
 | `Compress` | `hex/compress` | Like Node `zlib`: `gzip`, `gunzip`, `deflate`, `inflate`, `deflateRaw`, `inflateRaw`, `brotliCompress` and `brotliDecompress` on `bytes`, with `~level`, `~quality` and `~maxOutputLength`; `createGzip` and the others give a stream for a body sent as it is made (`Compressor.write`, `flush` and `end`; `Decompressor.write` and `end`). Errors are `InvalidData`, `UnexpectedEnd` and `TooLarge` (D160) |
 | `Crypto` | `hex/crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `unseal`, Ed25519 `sign` and `verify`, constant-time `equal` (D95, D97) |
 | `Flag` | `hex/flag` | Command-line parsing into a record via `@deriving(Flag)` |
@@ -372,6 +373,79 @@ pub let main = args => {
 - **Attributes:** `@Flag.short("p")` adds `-p`, `@Flag.name("listen")` renames the flag, `@Flag.help("...")` describes it, and `@Flag.rest` collects the arguments that are not flags into an `array<string>`; without it they are an error.
 - **Errors:** `Flag.flagError` shows as a sentence, such as `unknown flag --prot; did you mean --port?`.
 - **Help:** `-h` and `--help` give `Error(Flag.Help(text))`, with a usage line and one line per flag with its type, help and default. A `main` that returns it, directly or as a cause, prints the text to standard output and exits with 0.
+
+### Markdown
+
+`Markdown.parse(text)` reads a text into a `Markdown.t`, and `Markdown.toHtml(doc, ~allowHtml=false)` renders one as `Html.t` (D192). Every text is Markdown, so `parse` cannot fail. A document is not opaque, as `Json.t` and `Toml.t` are: it is an array of blocks, which a program reads with `switch`, cuts into parts, changes, or builds by hand, and any part of a document is a document too.
+
+```rescript
+// hex/markdown
+type align = Left | Center | Right
+
+type rec block =
+  | Paragraph(array<inline>)
+  | Heading({level: int, id: string, children: array<inline>})
+  | BlockQuote(array<block>)
+  | List({start: option<int>, tight: bool, items: array<item>})
+  | CodeBlock({lang: option<string>, info: string, text: string})
+  | Table({align: array<option<align>>, head: array<cell>, rows: array<array<cell>>})
+  | FootnoteDefinition({label: string, children: array<block>})
+  | HtmlBlock(string)
+  | Rule
+
+and inline =
+  | Text(string)
+  | Code(string)
+  | Emphasis(array<inline>)
+  | Strong(array<inline>)
+  | Strikethrough(array<inline>)
+  | Link({url: string, title: option<string>, children: array<inline>})
+  | Image({url: string, title: option<string>, alt: string})
+  | FootnoteReference(string)
+  | InlineHtml(string)
+  | SoftBreak
+  | HardBreak
+
+and item = {checked: option<bool>, children: array<block>}
+
+and cell = array<inline>
+
+type t = array<block>
+```
+
+```rescript
+let doc = Markdown.parse(Fs.readText("docs/spec/stdlib.md")?)
+
+// The table of contents: each `##` heading, with the id toHtml gives it
+let toc = doc->Array.filterMap(b =>
+  switch b {
+  | Heading({level: 2, id, children}) => Some((id, children))
+  | _ => None
+  })
+
+// Hex code drawn by the program, every other block as usual
+let page = doc->Array.map(b =>
+  switch b {
+  | CodeBlock({lang: Some("hex"), text}) => highlight(text)
+  | other => Markdown.toHtml([other])
+  })->Html.fragment
+```
+
+- **Dialect (D192):** CommonMark as pulldown-cmark reads it, with GitHub's tables, strikethrough (`~a~` and `~~a~~`), task lists and footnotes. Autolinks are CommonMark's, written `<https://hex.sh>` or `<ana@hex.sh>`; a bare `www.hex.sh` or `https://hex.sh` stays text, because pulldown-cmark has no GitHub autolinks. Math, heading attributes (`{#id}`), front matter, definition lists, sub- and superscript, wiki links, alerts (`> [!NOTE]` is a plain quote) and smart punctuation are not read.
+- **Blocks:**
+  - `Heading` is ATX (`##`) or setext (underlined), `level` 1 to 6; `id` is its GitHub id (below), given when the document is parsed.
+  - `List`: `start` is the first number of an ordered list (`Some(3)` for `3.`), `None` for a bullet list. `tight` is CommonMark's tight list, whose items toHtml writes without `<p>`; an item's text is a `Paragraph` either way. The marker (`-`, `*`, `+`, `.` or `)`) is not kept. An item's `checked` is `Some(false)` for `[ ]`, `Some(true)` for `[x]`, and `None` when it is not a task.
+  - `CodeBlock`: `info` is the whole info string after a fence (`"hex ignore"`), empty for an indented block; `lang` is its first word (`Some("hex")`); `text` is the code as written, each line ending in `\n`.
+  - `Table`: `align` has one entry per column, `None` where the delimiter row has no colon; `head` is the header row, and every row of `rows` has as many cells as `head` (a missing cell is empty, an extra one dropped, as GitHub does).
+  - `FootnoteDefinition` stands where it was written, `label` as in `[^label]:`; `HtmlBlock` holds the HTML lines with their line breaks; `Rule` is a thematic break (`---`).
+  - A link reference definition (`[hex]: https://hex.sh`) is no block: each link that uses it carries its `url` and `title`.
+- **Inlines:** `Text` has backslash escapes and entities decoded (`&amp;` is `&`), and adjacent text is one `Text`. `Code` is a code span, trimmed as CommonMark says. `Link` and `Image` have the destination as written, decoded but not percent-encoded, with `mailto:` before an email autolink, and `title` `None` when there is none; `alt` is the plain text of an image's description. `FootnoteReference` is the label of `[^label]`, `InlineHtml` one tag or comment as written, `SoftBreak` a line break inside a paragraph, and `HardBreak` one after two spaces or a backslash.
+- **`Markdown.toHtml`** writes what CommonMark's and GFM's reference renderers write, plus:
+  - each heading's `id` (none when it is empty), `class="language-<lang>"` on the `code` of a block with a `lang`, `align` on table cells, and a disabled `<input type="checkbox">` at the start of a task item;
+  - footnotes as GitHub writes them: each reference is a numbered `<sup>` link, and the definitions follow the document in a `<section class="footnotes">`, in the order of their first reference, each with a link back; a definition that nothing refers to is left out. Rendering a document block by block, as above, loses that numbering;
+  - raw HTML (`HtmlBlock`, `InlineHtml`) is escaped and shows as text, and a link or image whose destination is `javascript:`, `vbscript:`, `file:` or a `data:` other than a PNG, GIF, JPEG or WebP image gets an empty `href` or `src`. With `~allowHtml=true`, for trusted text, both pass unchanged. Sanitizing HTML is a separate proposal (D135 (d)).
+- **Heading ids (D192 (c)):** `Markdown.slug(text)` gives the id GitHub would, as its `github-slugger` does: lower case, every character that is not a letter, a digit, a space, `-` or `_` dropped, and each space a `-`, so `Markdown.slug("6. Data, security and tooling")` is `"6-data-security-and-tooling"`. A heading's id is the slug of its text without the markup (the text of its `Text` and `Code`, and the `alt` of an image). Ids are unique within the text given to `parse`: a later heading with the same slug gets `-1`, the next `-2`, skipping an id already taken, so a part cut from a document keeps the ids it has in the whole.
+- **Not here:** writing a `Markdown.t` back as Markdown text, and the place in the source of each block. Places can come later as an optional field, which code that builds a block need not write.
 
 ### Databases
 
