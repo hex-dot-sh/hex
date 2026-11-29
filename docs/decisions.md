@@ -112,8 +112,8 @@ Masih di sini (2026-11-14):
 | D200 | diputuskan | bentuk server WebSocket `Http.WebSocket` dan `Htmx.Ws` (T214 selesai): `upgrade` dengan `~origins` (sama-asal bawaan) dan `~maxMessage`, `receive` memberi `option`, `send` dibuang sesudah berakhir, pembaca di latar dengan ping, `talk` di memori untuk test, `Htmx.Ws.message`/`read`, SHA-1 di runtime; semua sesuai usulan |
 | D201 | diputuskan | rincian `hex/turso` yang tidak dijawab D198 (T247): `hex db` membuka file Turso dengan modenya sendiri (file baru MVCC), URL seperti SQLite, kunci `snapshot.json` `"sqlite"`; driver Postgres juga mengingat konflik untuk `~retries`; semua sesuai usulan |
 | D202 | diputuskan | `hex/turso`: satu program per file Turso di kedua mode (Turso 0.8.4 mengunci file per proses), dengan error yang jelas; sesuai usulan (a) |
-| D203 | terbuka | urutan evaluasi kiri ke kanan, nilai `let mut` diambil saat dibaca, indeks `place` sebelum `value` (B1, B3); usulan (a) sudah dibuat, menunggu konfirmasi dan kalimat reference §3 |
-| D204 | terbuka | batas `for` dibaca sekali (B2); usulan (a) sudah dibuat, menunggu konfirmasi dan kalimat reference §6 |
+| D203 | diputuskan | urutan evaluasi kiri ke kanan, nilai `let mut` diambil saat dibaca, indeks `place` sebelum `value` (B1 dan B3 selesai), di reference §3; sesuai usulan (a) |
+| D204 | diputuskan | batas `for` dibaca sekali, sebelum putaran pertama (B2 selesai), di reference §6; sesuai usulan (a) |
 
 ---
 
@@ -7930,8 +7930,9 @@ Masih di sini (2026-11-14):
   fields and elements are evaluated left to right, and a variable read
   gives its value at that point. In `place = value`, the indexes in
   `place` are evaluated before `value`."
-- **Status:** terbuka; (a) sudah dibuat untuk B1 dan B3, menunggu
-  konfirmasi Damaera (dan kalimat reference §3)
+- **Dipilih (Damaera, 2026-11-29):** (a), seperti usulan; kalimatnya
+  masuk reference §3.
+- **Status:** diputuskan (Damaera, 2026-11-29); B1 dan B3 selesai
 
 ## [2026-11-28] D204. Batas `for` dibaca sekali (B2)
 - **Konteks:** reference §6 (`for i in 0 to 9`) tidak bilang kapan
@@ -7950,5 +7951,6 @@ Masih di sini (2026-11-14):
   menjadi chunk dengan batas yang tetap), dan jumlah putaran loop `for`
   diketahui saat loop mulai. Kalimat untuk reference §6: "The bounds of
   `for i in a to b` are evaluated once, before the first round."
-- **Status:** terbuka; (a) sudah dibuat untuk B2, menunggu konfirmasi
-  Damaera (dan kalimat reference §6)
+- **Dipilih (Damaera, 2026-11-29):** (a), seperti usulan; kalimatnya
+  masuk reference §6.
+- **Status:** diputuskan (Damaera, 2026-11-29); B2 selesai

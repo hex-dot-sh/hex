@@ -60,6 +60,7 @@ Operators are trait methods (section 8): `+` works on every type that implements
 | 8 | `=` | Right | Assign to a `let mut` variable, or to a `mut` field or an index through one |
 
 - Level 1 forms chain strictly left to right, so `x->f(a)?` applies `?` to the whole call. Comparisons do not chain: `a < b < c` is a syntax error.
+- Operands, arguments, fields and elements are evaluated left to right, and a variable read gives its value at that point. In `place = value`, the indexes in `place` are evaluated before `value` (D203).
 - There is no reference equality. `==` always compares structure, and functions cannot be compared.
 - `=` assigns to a `let mut` variable, or to a field or index through one; names bound with plain `let` are never reassigned (section 4).
 - v0.1 has no user-defined operators, but implementing `Num` gives the arithmetic operators new types. There is no concatenation operator: build strings with interpolation (`` `${a}${b}` ``) or `Array.join`, and join arrays with `Array.concat`.
@@ -213,7 +214,7 @@ for (key, count) in counts->Map.entries { Console.log(`${key}: ${count}`) }  // 
 while Time.now() < deadline { poll() }
 ```
 
-The name after `for` can be any pattern that always matches, such as a tuple or a record. Loops have type `unit`, and `break` and `continue` work in all of them. A loop usually updates `let mut` variables, does io or sends on channels.
+The name after `for` can be any pattern that always matches, such as a tuple or a record. The bounds of `for i in a to b` are evaluated once, before the first round (D204). Loops have type `unit`, and `break` and `continue` work in all of them. A loop usually updates `let mut` variables, does io or sends on channels.
 
 ## 7. Data types
 
