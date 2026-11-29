@@ -1,0 +1,18 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+typed put: 200 content-type: text/plain; charset=utf-8 => [saved 7: seven]
+typed put form: 200 content-type: text/plain; charset=utf-8 => [saved 8: a=1+2]
+typed get: 200 content-type: text/plain; charset=utf-8 => [item 7]
+typed head: 200 content-type: text/plain; charset=utf-8 => []
+typed put bad id: 404 content-type: text/plain; charset=utf-8 => [not found]
+string put: 201 content-type: text/plain; charset=utf-8 => [put a: text]
+string get: 200 content-type: application/json => ["a"]
+string head: 200 content-type: application/json => []
+put where post: 405 allow: POST | content-type: text/plain; charset=utf-8 => [method not allowed]
+head where post: 405 allow: POST | content-type: text/plain; charset=utf-8 => []
+head missing: 404 content-type: text/plain; charset=utf-8 => []
+static get: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 11 | content-type: text/plain; charset=utf-8 | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => [hello world]
+static head: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 11 | content-type: text/plain; charset=utf-8 | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => []
+Http.put: the route PUT /a/:y is already in the router, as /a/:x

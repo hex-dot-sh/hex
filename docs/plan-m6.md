@@ -2688,12 +2688,23 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   `docs/site/` mengakalinya dengan satu route per file. `Http.static`
   dengan `~prefix="/"` perlu meneruskan ke route lain kalau file-nya
   tidak ada, dan itu perlu test.
-- [ ] **T237: `Http.Request.put` dan `head`** (D176): pembuat request
+- [x] **T237: `Http.Request.put` dan `head`** (D176): pembuat request
   untuk `Http.test` seperti `Http.Request.get`, `post`, `patch` dan
   `delete`, supaya route `PUT` dan jawaban `HEAD` bisa dicoba. Test:
   `Http.test` untuk route bertipe `@Http.Route.put`, route string `PUT`,
   dan `HEAD` yang menjawab dengan route `GET` tanpa body; contoh doc.
-- [ ] **T217: Middleware dasar** (D135): `Middleware.recover` (panic di
+
+  Dikerjakan (2026-11-29, D235 (h)): route string `Http.put` belum ada,
+  jadi ditambahkan bersama `Http.Request.put(target, ~body, ~form,
+  ~headers)` dan `Http.Request.head(target, ~headers)`; `Http.test`
+  memberi jawaban `HEAD` dengan status dan header route `GET` dan body
+  kosong, seperti server. `Http.Request.options` (D236 (d)) ditambahkan
+  di T217. Test: e2e `put_and_head_in_http_test` (snapshot: route
+  bertipe `PUT` dengan body dan form, route string `PUT`, `HEAD` ke route
+  bertipe, route string, berkas `Http.static` dengan `content-length`,
+  405 dan 404, `Http.put` dua kali panic) dan contoh doc `Http.put`,
+  `Request.put`, `Request.head`.
+- [x] **T217: Middleware dasar** (D135): `Middleware.recover` (panic di
   handler menjadi 500 tanpa mematikan server, dan tercatat di `Log`),
   `requestId`, `cors`, `csrf` (token dalam cookie dari T212, dicek di
   `POST`, `PUT`, `PATCH` dan `DELETE`, dan `Origin` harus cocok), dan `rateLimit` (per kunci, di memori).
@@ -2708,6 +2719,58 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   `~notFound="404.html"` di `Http.prerender` yang menulis jawaban itu.
   Belum punya nomor tugas: ditambahkan di fase ini, di sini atau sebagai
   tugas sendiri, dengan stdlib §5 ditulis di tugas yang sama.
+
+  Dikerjakan (2026-11-29, D235–D239; `Http.notFound` di tugas ini):
+  - **Bentuk (D235):** `logger`, `recover` dan `requestId` adalah nilai
+    middleware; `cors`, `csrf` dan `rateLimit` fungsi yang memberinya.
+    `request` mendapat field tersembunyi `locals`; handler membaca
+    `Http.Request.id(req)` (`option`) dan `Http.Request.csrfToken(req)`
+    (panic tanpa `csrf`). `recover` menjalankan sisanya di
+    `Task.isolate`, jadi middleware di luarnya melihat 500 itu; `logger`
+    dan `recover` mencatat `id` kalau `requestId` lebih luar. Static
+    sudah di dalam `route`, jadi ikut dibungkus middleware; tidak ada
+    header CSP, jadi `hx-csp` (D193 (c)) tidak ditinjau.
+  - **`cors` (D236):** `~origins` wajib (`["*"]` untuk semua), preflight
+    dijawab 204 di middleware, header yang diminta dipantulkan kalau
+    `~headers` kosong, `Vary` digabung dengan yang sudah ada.
+  - **`csrf` (D237):** signed double-submit cookie (`csrf`, HttpOnly,
+    Lax), token di-mask tiap panggilan (64 byte base64url, 86
+    karakter), `Origin` sama-asal atau `~origins` (`null` ditolak),
+    token dari header atau field urlencoded; multipart lewat header;
+    403 dengan `WARN csrf refused` dan alasannya.
+  - **`rateLimit` (D238):** `~key` wajib, jendela tetap sejak middleware
+    dibuat, `ratelimit-*` dan 429 dengan `retry-after`, 100.000 kunci
+    per jendela lalu 429.
+  - **`notFound` (D239):** `Http.notFound(r, handler)` di router
+    (field `notFound`), lewat middleware dan `~onError`; `Http.prerender(...,
+    ~notFound="404.html")` meminta `GET /404.html` ke router tanpa route
+    dan static; varian baru `prerenderError.NotFoundStatus`.
+  - **Test:** e2e `middleware_in_http_test` (snapshot: `recover` di dua
+    urutan dan tanpa, `requestId` dengan id yang diterima dan ditolak,
+    urutan tiga middleware, `cors` biasa/preflight/asal lain/`*`/
+    credentials/panic, `csrf` lewat form, header, token kedua, token
+    diubah, tanpa cookie, kunci lain, tiap method, `QUERY`, asal
+    sendiri/terdaftar/lain/`null`, multipart dengan dan tanpa header,
+    nama cookie, `rateLimit` dengan header dan jendela berikutnya,
+    `notFound` sesudah static, `HEAD`, `POST`, 405, `~onError`, redirect,
+    panic, dan `prerender ~notFound` dengan semua error-nya);
+    `middleware_over_the_wire` (server sungguhan: upload multipart 300 KB
+    lewat `csrf` di task `Task.isolate` milik `recover`, panic lalu
+    request berikutnya di koneksi yang sama, 300 kunci `rateLimit` dua
+    putaran dengan hitungan yang bertahan, preflight, `notFound`, cek
+    leak); contoh doc tiap fungsi baru.
+  - **Verifikasi:** `cargo test --workspace` penuh di macOS: 1099 lolos (e2e
+    248), sesudah snapshot hover `Http.Middleware` di `hex-types` (`ide`)
+    mengikuti doc barunya; `hex test -std`: contoh doc `Http` lolos; tiga
+    test e2e baru juga dengan `HEX_E2E_RELEASE` (LLVM). `cargo fmt` dan
+    `cargo clippy --workspace --all-targets` bersih. Runtime dan codegen
+    tidak tersentuh (hanya `lib/hex/Http.hex`), jadi `bench/check.sh
+    --stats-only`, A/B HTTP dan cek Linux tidak dijalankan;
+    `each_request_allocates_in_an_arena` lolos dengan field `locals` baru.
+  - **Belum:** alamat klien (`Http.Request.remoteAddress`) sebagai kunci
+    bawaan `rateLimit`, token CSRF di form multipart tanpa JavaScript,
+    header CSP dan `hx-csp`, dan `Http.Request.method`/`path` publik
+    (handler `notFound` belum bisa membaca path-nya).
 - [ ] **T233: Server tanpa encoder kalau `~compress` bawaan** (D160
   opsi b): compiler mengkhususkan `Http.serve` saat `~compress`
   dibiarkan pada nilai bawaannya (argumen bawaan yang konstan), jadi

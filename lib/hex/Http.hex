@@ -2,8 +2,9 @@
 // match a method and a path; `:name` segments match any one segment, and
 // `param` gives them, percent-decoded. A static segment wins over a
 // `:param`, then the route registered first; the same route twice panics
-// as it is added. A path no route matches is a 404, and one that only
-// other methods match a 405 with `allow` (D48). `HEAD` runs the `GET`
+// as it is added. A path no route matches is a 404 (or the answer of
+// `Http.notFound`, D239), and one that only other methods match a 405
+// with `allow` (D48). `HEAD` runs the `GET`
 // route. Typed routes (`Http.routes`, T172) are tried when no route
 // written as a string takes the request. Middleware runs in the order it
 // was added, around everything.
@@ -278,6 +279,58 @@ pub opaque type request = {
   method: string,
   path: string,
   params: array<(string, string)>,
+  // What middleware gives the handler (D235): `id` from `requestId`,
+  // `csrf` from `csrf`.
+  locals: array<(string, string)>,
+}
+
+// A CSRF token as a page carries it (D237): 32 random bytes, then the
+// token's 32 bytes each XOR the byte under it, in base64url, so that it
+// differs in every answer and compression does not give it away (BREACH).
+let maskToken = (token: string): string => {
+  let raw = switch Bytes.fromBase64(token, ~alphabet=Bytes.Base64Url) {
+  | Ok(raw) => raw
+  | Error(_) => Bytes.alloc(0)
+  }
+  let pad = Crypto.randomBytes(Bytes.length(raw))
+  let mut masked = Bytes.withCapacity(2 * Bytes.length(raw))
+  masked->Bytes.append(pad)
+  for i in 0 to Bytes.length(raw) - 1 {
+    let a = raw->Bytes.get(i)->Option.getOr(0)
+    let b = pad->Bytes.get(i)->Option.getOr(0)
+    masked->Bytes.push(Int.bitXor(a, b))
+  }
+  masked->Bytes.toBase64(~alphabet=Bytes.Base64Url, ~omitPadding=true)
+}
+
+// The token a masked one carries, or `None` when it is not one: 64 bytes
+// in base64url.
+let unmaskToken = (masked: string): option<bytes> =>
+  switch Bytes.fromBase64(masked, ~alphabet=Bytes.Base64Url) {
+  | Ok(raw) if Bytes.length(raw) == 64 => {
+    let mut token = Bytes.withCapacity(32)
+    for i in 0 to 31 {
+      let a = raw->Bytes.get(i)->Option.getOr(0)
+      let b = raw->Bytes.get(i + 32)->Option.getOr(0)
+      token->Bytes.push(Int.bitXor(a, b))
+    }
+    Some(token)
+  }
+  | _ => None
+  }
+
+// A value a middleware gave the request.
+let localOf = (req: request, name: string): option<string> =>
+  switch req.locals->Array.find(((n, _)) => n == name) {
+  | Some((_, value)) => Some(value)
+  | None => None
+  }
+
+// The request with one more value for the handler, in place of one of
+// the same name.
+let withLocal = (req: request, name: string, value: string): request => {
+  ...req,
+  locals: Array.concat(req.locals->Array.filter(((n, _)) => n != name), [(name, value)]),
 }
 
 /**
@@ -312,6 +365,7 @@ pub opaque type router<'e> = {
   routes: array<route<'e>>,
   typed: array<typed<'e>>,
   statics: array<staticDir>,
+  notFound: option<request => result<response, 'e>>,
   middleware: array<middleware>,
   onError: option<'e => response>,
 }
@@ -518,6 +572,7 @@ pub let router = (~onError: option<'e => response>=?): router<'e> => {
   routes: [],
   typed: [],
   statics: [],
+  notFound: None,
   middleware: [],
   onError,
 }
@@ -576,6 +631,7 @@ let adder = (method: string): string =>
   switch method {
   | "GET" => "Http.get"
   | "POST" => "Http.post"
+  | "PUT" => "Http.put"
   | "PATCH" => "Http.patch"
   | "QUERY" => "Http.query"
   | _ => "Http.delete"
@@ -639,6 +695,23 @@ pub let post = (
   pattern: string,
   handler: request => result<response, 'e>,
 ): router<'e> => add(r, "POST", pattern, handler)
+
+/**
+`put(r, pattern, handler)` adds a route for `PUT`.
+
+## Examples
+
+```hex
+let app = Http.router()->Http.put("/n", req => Ok(Http.text(Http.Request.text(req))))
+Http.test(app, Http.Request.put("/n", ~body="new"))->Http.Response.text == "new"
+```
+*/
+@stores(2)
+pub let put = (
+  r: router<'e>,
+  pattern: string,
+  handler: request => result<response, 'e>,
+): router<'e> => add(r, "PUT", pattern, handler)
 
 /**
 `patch(r, pattern, handler)` adds a route for `PATCH`.
@@ -893,6 +966,32 @@ pub let use = (r: router<'e>, m: middleware): router<'e> => {
 }
 
 /**
+`notFound(r, handler)` sets the answer for a request that no route takes: no file of `Http.static`, no route written as a string and no typed route has its path (a path that other methods take is still a 405). It goes through the middleware as a route does, `Error` goes to `~onError`, and its status is the one `handler` gives, so give a page `~status=404`. `Http.prerender(app, ~notFound="404.html")` writes it. Panics when the router has one already.
+
+## Examples
+
+```hex
+let app = Http.router()
+  ->Http.get("/", _ => Ok(Http.text("home")))
+  ->Http.notFound(_ => Ok(Http.html(Html.p([], [Html.text("No such page")]), ~status=404)))
+let res = Http.test(app, Http.Request.get("/gone"))
+res.status == 404
+Http.Response.text(res) == "<p>No such page</p>"
+Http.test(app, Http.Request.post("/")).status == 405
+```
+*/
+@stores(1)
+pub let notFound = (
+  r: router<'e>,
+  handler: request => result<response, 'e>,
+): router<'e> => {
+  if Option.isSome(r.notFound) {
+    panic("Http.notFound: the router has an answer for paths no route takes already; give it once")
+  }
+  {...r, notFound: Some(handler)}
+}
+
+/**
 `param(req, name)` returns the value of the route's `:name` segment, percent-decoded. Panics when the route has no such segment.
 
 ## Examples
@@ -1050,7 +1149,15 @@ let route = (r: router<'e>, req: request): response where 'e: Show => {
       }
     }
     if Array.length(allowed) == 0 {
-      text("not found", ~status=404)
+      // No route takes the path (D239): the router's own answer.
+      switch r.notFound {
+      | Some(handler) =>
+        switch handler(req) {
+        | Ok(res) => res
+        | Error(e) => unmapped(r, req, e)
+        }
+      | None => text("not found", ~status=404)
+      }
     } else {
       let res = text("method not allowed", ~status=405)
       {
@@ -1387,7 +1494,7 @@ let reply = (
 }
 
 /**
-`test(app, req)` returns the answer `app` gives `req`, as the server would give it, with no socket: through the middleware, and a panic logged and turned into a 500.
+`test(app, req)` returns the answer `app` gives `req`, as the server would give it, with no socket: through the middleware, a panic logged and turned into a 500, and the body of an answer to `HEAD` left out.
 
 ## Examples
 
@@ -1402,6 +1509,8 @@ pub let test = (app: router<'e>, req: request): response where 'e: Show => {
   let answered = Task.isolate(() => handle(req))
   removeTemps(req.raw)
   switch answered {
+  // To `HEAD` the server sends the head alone (T237).
+  | Ok(res) if req.method == "HEAD" => {...res, body: Body.Full(Bytes.alloc(0))}
   | Ok(res) => res
   | Error(failure) => {
     Log.error(
@@ -1435,7 +1544,7 @@ pub let serve = (
 ): result<unit, httpError> where 'e: Show => {
   let handle = pipeline(app)
   let respond = (raw: raw): unit => {
-    let req = {raw, method: rawMethod(raw), path: rawPath(raw), params: []}
+    let req = {raw, method: rawMethod(raw), path: rawPath(raw), params: [], locals: []}
     let res = handle(req)
     let head = req.method == "HEAD"
     if compress && compressible(res) {
@@ -1787,7 +1896,7 @@ let madeBytes = (
     pairs->Array.map(((n, _)) => n),
     pairs->Array.map(((_, v)) => v),
   )
-  {raw, method, path: rawPath(raw), params: []}
+  {raw, method, path: rawPath(raw), params: [], locals: []}
 }
 
 // The same, with a body of text.
@@ -1967,6 +2076,47 @@ pub module Request = {
   */
   pub let headers = (req: request): headers =>
     HeaderList(Array.zip(rawHeaders(req.raw, true), rawHeaders(req.raw, false)))
+
+  /**
+  `id(req)` returns the id `Http.Middleware.requestId` gave the request: the `x-request-id` it came with, or a new UUID. `None` when the router has no `requestId`, or it runs inside this middleware.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()
+    ->Http.use(Http.Middleware.requestId)
+    ->Http.get("/", req => Ok(Http.text(Http.Request.id(req)->Option.getOr("none"))))
+  let req = Http.Request.get("/", ~headers=[("x-request-id", "abc-1")])
+  Http.test(app, req)->Http.Response.text == "abc-1"
+  Http.test(Http.router()->Http.get("/", _ => Ok(Http.text(""))), req).status == 200
+  ```
+  */
+  pub let id = (req: request): option<string> => localOf(req, "id")
+
+  /**
+  `csrfToken(req)` returns the CSRF token for a form or an htmx request that this page sends back (D237): put it in `<input type="hidden" name="_csrf">`, or send it as the header `x-csrf-token`. It is different at each call, masked with random bytes so that a compressed page does not give it away, and each one is accepted. Panics when the router has no `Http.Middleware.csrf`.
+
+  ## Examples
+
+  ```hex
+  let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
+  let Ok(k) = Http.Cookie.key(secret) else { return }
+  let app = Http.router()
+    ->Http.use(Http.Middleware.csrf(k))
+    ->Http.get("/", req => Ok(Http.text(Http.Request.csrfToken(req))))
+  let res = Http.test(app, Http.Request.get("/"))
+  String.length(Http.Response.text(res)) == 86
+  Http.Headers.has(res.headers, "set-cookie") == true
+  ```
+  */
+  pub let csrfToken = (req: request): string =>
+    switch localOf(req, "csrf") {
+    | Some(token) => maskToken(token)
+    | None =>
+      panic(
+        "Http.Request.csrfToken: the router has no CSRF middleware around this handler; add ->Http.use(Http.Middleware.csrf(key))",
+      )
+    }
 
   /**
   `formData(req, ~maxBytes=10 MB, ~maxFiles=10)` returns the request's form, as JS's `request.formData()`: the fields of an `application/x-www-form-urlencoded` body, or the text fields and files of a `multipart/form-data` one (`Form.getFile`, D205). A multipart body is read as it arrives, while the handler runs, so it may be larger than the server's 1 MB (D206); it is read once. A file of 64 KB or less is kept in memory, a larger one is written to a temporary file (0600, in `TMPDIR` or `/tmp`) that the server removes once the answer is written: `Form.saveTo` keeps it.
@@ -2191,6 +2341,22 @@ pub module Request = {
     ~headers: option<array<(string, string)>>=?,
   ): request => madeWith("POST", "post", target, body, form, headers)
   /**
+  `put(target, ~body=?, ~form=?, ~headers=?)` returns a `PUT` request for `Http.test`, with a body or a form as `post`.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.put("/t", req => Ok(Http.text(Http.Request.text(req))))
+  Http.test(app, Http.Request.put("/t", ~body="hi"))->Http.Response.text == "hi"
+  ```
+  */
+  pub let put = (
+    target: string,
+    ~body: option<string>=?,
+    ~form: option<Form.t>=?,
+    ~headers: option<array<(string, string)>>=?,
+  ): request => madeWith("PUT", "put", target, body, form, headers)
+  /**
   `patch(target, ~body=?, ~form=?, ~headers=?)` returns a `PATCH` request for `Http.test`, with a body or a form as `post`.
 
   ## Examples
@@ -2206,6 +2372,42 @@ pub module Request = {
     ~form: option<Form.t>=?,
     ~headers: option<array<(string, string)>>=?,
   ): request => madeWith("PATCH", "patch", target, body, form, headers)
+  /**
+  `head(target, ~headers=?)` returns a `HEAD` request for `Http.test`. The router answers it with the route for `GET`, and `Http.test` gives that answer with its status and headers and an empty body, as the server sends it.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.get("/hi", _ => Ok(Http.text("hello")))
+  let res = Http.test(app, Http.Request.head("/hi"))
+  res.status == 200
+  Http.Response.text(res) == ""
+  Http.Headers.get(res.headers, "content-type") == Some("text/plain; charset=utf-8")
+  ```
+  */
+  pub let head = (
+    target: string,
+    ~headers: option<array<(string, string)>>=?,
+  ): request => made("HEAD", target, "", headers)
+  /**
+  `options(target, ~headers=?)` returns an `OPTIONS` request for `Http.test`, as a browser sends one before a request of another origin that it must ask about (a preflight, which `Http.Middleware.cors` answers).
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()
+    ->Http.use(Http.Middleware.cors(~origins=["https://app.example.com"]))
+    ->Http.put("/t", _ => Ok(Http.noContent()))
+  let asked = [("origin", "https://app.example.com"), ("access-control-request-method", "PUT")]
+  let res = Http.test(app, Http.Request.options("/t", ~headers=asked))
+  res.status == 204
+  Http.Headers.has(res.headers, "access-control-allow-methods") == true
+  ```
+  */
+  pub let options = (
+    target: string,
+    ~headers: option<array<(string, string)>>=?,
+  ): request => made("OPTIONS", target, "", headers)
   /**
   `delete(target, ~headers=?)` returns a `DELETE` request for `Http.test`.
 
@@ -4362,10 +4564,71 @@ pub let static = (
   {...r, statics: Array.concat(r.statics, [{prefix: base, answer}])}
 }
 
-/** Middleware that comes with `Http`: `logger`. */
+// The fields of a log line about a request: its method and path, the id
+// `requestId` gave it, then `more`.
+let logFields = (req: request, more: array<(string, string)>): array<(string, string)> => {
+  let base = [("method", req.method), ("path", req.path)]
+  let named = switch localOf(req, "id") {
+  | Some(id) => Array.concat(base, [("id", id)])
+  | None => base
+  }
+  Array.concat(named, more)
+}
+
+// The headers with `names` in `vary`, each once.
+let withVary = (h: headers, names: array<string>): headers => {
+  let mut have = []
+  for value in valuesOf(h, "vary") {
+    for item in value->String.split(",") {
+      let name = String.trim(item)
+      if name != "" && have->Array.find(n => lower(n) == lower(name)) == None {
+        have->Array.push(name)
+      }
+    }
+  }
+  if have->Array.some(n => n == "*") { return h }
+  for name in names {
+    if have->Array.find(n => lower(n) == lower(name)) == None { have->Array.push(name) }
+  }
+  headersSet(h, "vary", have->Array.join(", "))
+}
+
+// An id a client or a proxy sent that is safe to use (D235 (d)): 1 to 200
+// visible ASCII characters.
+let usableId = (text: string): bool => {
+  let b = Bytes.fromString(text)
+  let n = Bytes.length(b)
+  if n < 1 || n > 200 { return false }
+  for i in 0 to n - 1 {
+    let c = b->Bytes.get(i)->Option.getOr(0)
+    if c < 33 || c > 126 { return false }
+  }
+  true
+}
+
+// The CSRF token a request sent (D237 (c)): the header, or the field of an
+// urlencoded body, which the server has in memory, so reading it here
+// leaves it for the handler.
+let sentToken = (req: request, header: string, field: string): option<string> =>
+  switch headerOf(req, header) {
+  | Some(token) => Some(String.trim(token))
+  | None => {
+    let contentType = headerOf(req, "content-type")->Option.getOr("")
+    if mediaType(contentType) != "application/x-www-form-urlencoded" { return None }
+    Url.SearchParams.fromString(Request.text(req))->Url.SearchParams.get(field)
+  }
+  }
+
+// The keys a `rateLimit` counts in one window (D238 (d)), and the table
+// that counts them: the start of the window, the count of each key, and
+// whether the table filling up was logged in this window.
+let rateKeys = 100000
+type rateTable = {mut start: int, mut counts: Map.t<string, int>, mut warned: bool}
+
+/** Middleware that comes with `Http`: `logger`, `recover`, `requestId`, `cors`, `csrf` and `rateLimit`. Each runs around those added after it (`Http.use`), so the order suggested is `logger`, `requestId`, `recover`, `cors`, `rateLimit`, `csrf`. They see the files of `Http.static` and the answer of `Http.notFound` as they see the routes'. */
 pub module Middleware = {
   /**
-  `logger(req, next)` logs each request when its answer is ready: `msg=request method=GET path=/todos status=200 duration=1.24ms`.
+  `logger(req, next)` logs each request when its answer is ready: `msg=request method=GET path=/todos status=200 duration=1.24ms`, with the `id` of `requestId` when that runs before it.
 
   ## Examples
 
@@ -4378,27 +4641,325 @@ pub module Middleware = {
     let res = next(req)
     Log.info(
       "request",
-      ~fields=[
-        ("method", req.method),
-        ("path", req.path),
-        ("status", `${res.status}`),
-        ("duration", `${Time.since(started)}`),
-      ],
+      ~fields=logFields(
+        req,
+        [("status", `${res.status}`), ("duration", `${Time.since(started)}`)],
+      ),
     )
     res
+  }
+
+  /**
+  `recover(req, next)` turns a panic in what runs inside it (the handler, and middleware added after it) into a plain 500, `internal server error`, and the log line `msg="request panicked"` with the method, the path, the `id` of `requestId` and the panic. The server does the same for a panic anywhere; with `recover`, the middleware added before it sees that 500 and adds its headers, and the logger logs it. A panic in a stream's `~feed` or a WebSocket's handler comes after the answer, and is logged where it happens.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()
+    ->Http.use(Http.Middleware.requestId)
+    ->Http.use(Http.Middleware.recover)
+    ->Http.get("/boom", _ => panic("boom"))
+  let (res, logged) = Log.collect(() => Http.test(app, Http.Request.get("/boom")))
+  res.status == 500
+  logged[0].msg == "request panicked"
+  Http.Response.text(res) == "internal server error"
+  Http.Headers.has(res.headers, "x-request-id") == true
+  ```
+  */
+  pub let recover = (req: request, next: request => response): response =>
+    switch Task.isolate(() => next(req)) {
+    | Ok(res) => res
+    | Error(failure) => {
+      Log.error("request panicked", ~fields=logFields(req, [("panic", failure.message)]))
+      text("internal server error", ~status=500)
+    }
+    }
+
+  /**
+  `requestId(req, next)` gives each request an id: the `x-request-id` it came with (from a proxy, say) when that is 1 to 200 visible ASCII characters, else a new UUID. The answer carries it in `x-request-id`, `Http.Request.id` reads it, and `logger` and `recover` log it when they run inside this middleware.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()
+    ->Http.use(Http.Middleware.requestId)
+    ->Http.get("/", req => Ok(Http.text(Http.Request.id(req)->Option.getOr(""))))
+  let given = Http.test(app, Http.Request.get("/", ~headers=[("x-request-id", "r-7")]))
+  Http.Headers.get(given.headers, "x-request-id") == Some("r-7")
+  Http.Response.text(given) == "r-7"
+  let made = Http.test(app, Http.Request.get("/", ~headers=[("x-request-id", "no spaces")]))
+  String.length(Http.Response.text(made)) == 36
+  ```
+  */
+  pub let requestId = (req: request, next: request => response): response => {
+    let id = switch headerOf(req, "x-request-id") {
+    | Some(given) if usableId(given) => given
+    | _ => Crypto.uuid()
+    }
+    let res = next(withLocal(req, "id", id))
+    {...res, headers: headersSet(res.headers, "x-request-id", id)}
+  }
+
+  /**
+  `cors(~origins, ~methods=?, ~headers=?, ~exposeHeaders=?, ~credentials=false, ~maxAge=?)` lets pages of `origins` call this server from a browser (D236). `origins` are written exactly, as `https://app.example.com`, or `["*"]` for any page. A preflight (`OPTIONS` with `Origin` and `Access-Control-Request-Method`) is answered here with 204: the `methods` (`GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE` unless given), the `headers` (those the browser asks for, unless given), `~maxAge` and `~credentials`. Another answer to a page of `origins` gets `access-control-allow-origin`, with `access-control-allow-credentials` and `access-control-expose-headers` when asked. A page of another origin gets no such header, so its browser keeps the answer from it; nothing is refused here. Panics for an empty `origins`, and for `["*"]` with `~credentials=true`, which browsers refuse.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()
+    ->Http.use(Http.Middleware.cors(~origins=["https://app.example.com"]))
+    ->Http.get("/data", _ => Ok(Http.text("data")))
+  let page = [("origin", "https://app.example.com")]
+  let res = Http.test(app, Http.Request.get("/data", ~headers=page))
+  Http.Headers.get(res.headers, "access-control-allow-origin") == Some("https://app.example.com")
+  let other = Http.test(app, Http.Request.get("/data", ~headers=[("origin", "https://evil.example")]))
+  Http.Headers.has(other.headers, "access-control-allow-origin") == false
+  ```
+  */
+  pub let cors = (
+    ~origins: array<string>,
+    ~methods: array<string>=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+    ~headers: array<string>=[],
+    ~exposeHeaders: array<string>=[],
+    ~credentials: bool=false,
+    ~maxAge: option<Duration.t>=?,
+  ): middleware => {
+    if Array.length(origins) == 0 {
+      panic(
+        "Http.Middleware.cors: ~origins is empty, so no page may call; list the origins, as [\"https://app.example.com\"], or give [\"*\"]",
+      )
+    }
+    let any = origins->Array.some(o => String.trim(o) == "*")
+    if any && credentials {
+      panic(
+        "Http.Middleware.cors: browsers refuse ~origins=[\"*\"] with ~credentials=true; list the origins that may send cookies",
+      )
+    }
+    let allowed = origins->Array.map(o => lower(String.trim(o)))
+    (req: request, next: request => response): response =>
+      switch headerOf(req, "origin") {
+      | None => next(req)
+      | Some(given) => {
+        let origin = String.trim(given)
+        let ok = any || allowed->Array.some(o => o == lower(origin))
+        let allowOrigin = if any { "*" } else { origin }
+        let asked = headerOf(req, "access-control-request-method")
+        if req.method == "OPTIONS" && Option.isSome(asked) {
+          // A preflight never reaches the routes.
+          let mut pairs = []
+          if ok {
+            pairs->Array.push(("access-control-allow-origin", allowOrigin))
+            pairs->Array.push(("access-control-allow-methods", methods->Array.join(", ")))
+            let names = if Array.length(headers) > 0 {
+              headers->Array.join(", ")
+            } else {
+              headerOf(req, "access-control-request-headers")->Option.getOr("")
+            }
+            if names != "" { pairs->Array.push(("access-control-allow-headers", names)) }
+            switch maxAge {
+            | Some(d) =>
+              pairs->Array.push(("access-control-max-age", `${Duration.nanoseconds(d) / 1000000000}`))
+            | None => ()
+            }
+            if credentials { pairs->Array.push(("access-control-allow-credentials", "true")) }
+          }
+          return {
+            ...noContent(),
+            headers: withVary(
+              HeaderList(pairs),
+              ["Origin", "Access-Control-Request-Method", "Access-Control-Request-Headers"],
+            ),
+          }
+        }
+        let res = next(req)
+        if !ok { return res }
+        let mut h = headersSet(res.headers, "access-control-allow-origin", allowOrigin)
+        if !any { h = withVary(h, ["Origin"]) }
+        if credentials { h = headersSet(h, "access-control-allow-credentials", "true") }
+        if Array.length(exposeHeaders) > 0 {
+          h = headersSet(h, "access-control-expose-headers", exposeHeaders->Array.join(", "))
+        }
+        {...res, headers: h}
+      }
+      }
+  }
+
+  /**
+  `csrf(k, ~origins=[], ~cookie="csrf", ~field="_csrf", ~header="x-csrf-token", ~secure=false)` refuses a `POST`, `PUT`, `PATCH` or `DELETE` that a page elsewhere made a visitor's browser send (D237). A request without the cookie gets a random token in the cookie `cookie`, signed with `k` (`Http.Cookie.setSigned`, `HttpOnly`, `SameSite=Lax`), and `Http.Request.csrfToken` gives the handler the token to put in its form or send from htmx. A request of those methods is refused with 403, and the log line `msg="csrf refused"` with the reason, when its `Origin` is there and is neither this server's own (the host and port of `Host`) nor one of `origins`, or when the token it sends in the header `header` or the field `field` of an urlencoded form does not match the cookie. A multipart form is read once, by the handler, so it sends the token in the header (htmx's `hx-headers`). `GET`, `HEAD`, `OPTIONS` and `QUERY` only read, and are not checked.
+
+  ## Examples
+
+  ```hex
+  let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
+  let Ok(k) = Http.Cookie.key(secret) else { return }
+  let app = Http.router()
+    ->Http.use(Http.Middleware.csrf(k))
+    ->Http.get("/form", req => Ok(Http.text(Http.Request.csrfToken(req))))
+    ->Http.post("/save", _ => Ok(Http.text("saved")))
+  let page = Http.test(app, Http.Request.get("/form"))
+  let cookie = Http.Headers.get(page.headers, "set-cookie")->Option.getOr("")->String.split(";")
+  let token = Http.Response.text(page)
+  let form = Form.fromEntries([("_csrf", token), ("title", "milk")])
+  let sent = Http.Request.post("/save", ~form=form, ~headers=[("cookie", cookie[0])])
+  Http.test(app, sent)->Http.Response.text == "saved"
+  let forged = Http.Request.post("/save", ~form=Form.fromEntries([("title", "x")]), ~headers=[("cookie", cookie[0])])
+  let (refused, _) = Log.collect(() => Http.test(app, forged))
+  refused.status == 403
+  ```
+  */
+  pub let csrf = (
+    k: Cookie.key,
+    ~origins: array<string>=[],
+    ~cookie: string="csrf",
+    ~field: string="_csrf",
+    ~header: string="x-csrf-token",
+    ~secure: bool=false,
+  ): middleware => {
+    // A name a browser would drop panics here, not at the first request.
+    let _ = Cookie.setSigned(noContent(), k, cookie, "", ~secure)
+    (req: request, next: request => response): response => {
+      let token = switch Cookie.getSigned(req, k, cookie) {
+      | Some(t) =>
+        switch Bytes.fromBase64(t, ~alphabet=Bytes.Base64Url) {
+        | Ok(raw) if Bytes.length(raw) == 32 => Some((t, raw))
+        | _ => None
+        }
+      | None => None
+      }
+      if ["POST", "PUT", "PATCH", "DELETE"]->Array.some(m => m == req.method) {
+        let why = if !originAllowed(req, origins) {
+          "origin"
+        } else {
+          switch (token, sentToken(req, header, field)) {
+          | (None, _) => "no cookie"
+          | (_, None) => "no token"
+          | (Some((_, raw)), Some(sent)) =>
+            switch unmaskToken(sent) {
+            | Some(given) if Crypto.equal(given, raw) => ""
+            | _ => "bad token"
+            }
+          }
+        }
+        if why != "" {
+          Log.warn("csrf refused", ~fields=logFields(req, [("reason", why)]))
+          return text("forbidden: CSRF check failed", ~status=403)
+        }
+      }
+      switch token {
+      | Some((t, _)) => next(withLocal(req, "csrf", t))
+      | None => {
+        let t = Crypto.randomBytes(32)->Bytes.toBase64(~alphabet=Bytes.Base64Url, ~omitPadding=true)
+        let res = next(withLocal(req, "csrf", t))
+        Cookie.setSigned(res, k, cookie, t, ~secure)
+      }
+      }
+    }
+  }
+
+  /**
+  `rateLimit(~limit, ~window, ~key)` lets each key, which `key` gives for a request (a client's address from `x-forwarded-for` behind a proxy, an API key), make `limit` requests in each `window`, counted in memory (D238). Windows follow each other from the moment the middleware is made, and each starts with no counts. Every answer carries `ratelimit-limit`, `ratelimit-remaining` and `ratelimit-reset` (seconds); past the limit the answer is 429, `too many requests`, with `retry-after`, the handler does not run, and the log line `msg="rate limited"` comes once for each key in a window. At most 100,000 keys are counted in a window; a new key after that is refused as if over its limit. Panics when `limit` is less than 1 or `window` shorter than a second.
+
+  ## Examples
+
+  ```hex
+  let byUser = (req: Http.request) =>
+    Http.Request.headers(req)->Http.Headers.get("x-user")->Option.getOr("")
+  let limit = Http.Middleware.rateLimit(
+    ~limit=2,
+    ~window=Duration.seconds(60),
+    ~key=byUser,
+  )
+  let app = Http.router()->Http.use(limit)->Http.get("/", _ => Ok(Http.text("hi")))
+  let ann = Http.Request.get("/", ~headers=[("x-user", "ann")])
+  Http.test(app, ann).status == 200
+  let second = Http.test(app, ann)
+  Http.Headers.get(second.headers, "ratelimit-remaining") == Some("0")
+  // The log line it writes, kept from the output.
+  let (third, _) = Log.collect(() => Http.test(app, ann))
+  third.status == 429
+  Http.test(app, Http.Request.get("/", ~headers=[("x-user", "bob")])).status == 200
+  ```
+  */
+  pub let rateLimit = (
+    ~limit: int,
+    ~window: Duration.t,
+    ~key: request => string,
+  ): middleware => {
+    let ms = Duration.nanoseconds(window) / 1000000
+    if limit < 1 {
+      panic(`Http.Middleware.rateLimit: ~limit is ${limit}; let at least 1 request through in a window`)
+    }
+    if ms < 1000 {
+      panic("Http.Middleware.rateLimit: ~window is shorter than a second; give one of a second or more")
+    }
+    let table = Shared.make({start: Date.now(), counts: Map.make(), warned: false})
+    (req: request, next: request => response): response => {
+      let name = key(req)
+      let now = Date.now()
+      // The count of this key with this request (0 for a key the full
+      // table cannot take), when its window ends, and what to log.
+      let (count, ends, full) = table->Shared.modify((mut t) => {
+        if now - t.start >= ms {
+          t.start = t.start + (now - t.start) / ms * ms
+          t.counts = Map.make()
+          t.warned = false
+        }
+        let ends = t.start + ms
+        switch t.counts->Map.get(name) {
+        | Some(n) => {
+          t.counts->Map.set(name, n + 1)
+          (n + 1, ends, false)
+        }
+        | None if Map.size(t.counts) >= rateKeys => {
+          let first = !t.warned
+          t.warned = true
+          (0, ends, first)
+        }
+        | None => {
+          t.counts->Map.set(name, 1)
+          (1, ends, false)
+        }
+        }
+      })
+      let reset = (ends - now + 999) / 1000
+      let over = count == 0 || count > limit
+      if full {
+        Log.warn(
+          "rate limit table full",
+          ~fields=logFields(req, [("keys", `${rateKeys}`)]),
+        )
+      } else if count == limit + 1 {
+        // Not the key, which may be a secret, such as an API key.
+        Log.warn("rate limited", ~fields=logFields(req, []))
+      }
+      let res = if over {
+        let refused = text("too many requests", ~status=429)
+        {...refused, headers: headersSet(refused.headers, "retry-after", `${reset}`)}
+      } else {
+        next(req)
+      }
+      let remaining = if over { 0 } else { limit - count }
+      let h = res.headers
+        ->headersSet("ratelimit-limit", `${limit}`)
+        ->headersSet("ratelimit-remaining", `${remaining}`)
+        ->headersSet("ratelimit-reset", `${reset}`)
+      {...res, headers: h}
+    }
   }
 }
 
 /**
 Why `Http.prerender` stopped, with the `path` of the page it was on:
 `InvalidPath` for a path that cannot be a file name, `BadStatus` for an
-answer other than 200, `SameFile` for two paths that would write the same
-file, and `Write` for a folder or file that could not be written. Show is a
-sentence that says what to change.
+answer other than 200, `NotFoundStatus` for an answer of `Http.notFound`
+other than 404 (with the file of `~notFound`), `SameFile` for two paths
+that would write the same file, and `Write` for a folder or file that could
+not be written. Show is a sentence that says what to change.
 */
 pub type prerenderError =
   | InvalidPath({path: string, reason: string})
   | BadStatus({path: string, status: int})
+  | NotFoundStatus({file: string, status: int})
   | SameFile({path: string, other: string, file: string})
   | Write({path: string, file: string, error: Fs.fsError})
 
@@ -4406,6 +4967,8 @@ impl Show for prerenderError = {
   let show = e =>
     switch e {
     | InvalidPath({path, reason}) => `cannot prerender "${path}": ${reason}`
+    | NotFoundStatus({file, status}) =>
+      `cannot prerender ~notFound="${file}": Http.notFound answered ${status}; give its page ~status=404`
     | BadStatus({path, status: 404}) =>
       `cannot prerender "${path}": no route answers GET ${path} (404); add the route, or take the path out of ~paths`
     | BadStatus({path, status: 405}) =>
@@ -4487,6 +5050,8 @@ let prerenderFile = (
 /**
 `prerender(app, ~paths, ~outDir)` writes what `app` answers for each of `paths` into the folder `outDir`, made if it is not there: the router that `Http.serve` runs gives a static site. Each path is asked as `Http.test` asks, with a `GET`, through the middleware. `/` is written to `index.html`, `/about` to `about/index.html` (so is `/about/`), and a path whose last name has an extension, such as `/feed.xml`, as it is. A page with a name that varies, `/posts/:slug`, is listed with one path for each value, as `generateStaticParams` does. An answer other than 200 stops the build with a `BadStatus` that names the path; files already written stay, and nothing in `outDir` is removed, so `Fs.remove` it first for a clean build. Files such as images and fonts are put there with `Fs.copy`. It works inside `Fs.withMemory`.
 
+`~notFound="404.html"` also writes the answer of `Http.notFound` to that file in `outDir`, where a static host looks for the page of an address it does not have. It is asked as `GET /404.html` through the middleware, with the routes and `Http.static` folders left out, so that `Http.notFound` answers it whatever the routes are; an answer other than 404 is a `NotFoundStatus`, and a router without `Http.notFound` writes its plain `not found`.
+
 ## Examples
 
 ```hex
@@ -4505,14 +5070,32 @@ let (lost, _) = Fs.withMemory(Map.make(), () => {
   Http.prerender(app, ~paths=["/gone"], ~outDir="dist")
 })
 lost == Error(Http.BadStatus({path: "/gone", status: 404}))
+let site = app->Http.notFound(_ => Ok(Http.text("no such page", ~status=404)))
+let (made, pages) = Fs.withMemory(Map.make(), () => {
+  Http.prerender(site, ~paths=["/"], ~outDir="dist", ~notFound="404.html")
+})
+made == Ok()
+pages->Map.get("dist/404.html") == Some("no such page")
 ```
 */
 pub let prerender = (
   app: router<'e>,
   ~paths: array<string>,
   ~outDir: string,
+  ~notFound: option<string>=?,
 ): result<unit, prerenderError> where 'e: Show => {
   let mut written = Map.make()
+  let put = (path: string, file: string, res: response): result<unit, prerenderError> => {
+    let folder = Path.dirname(file)
+    switch Fs.mkdir(folder, ~recursive=true) {
+    | Error(error) => return Error(Write({path, file: folder, error}))
+    | Ok(_) => ()
+    }
+    switch Fs.writeBytes(file, bodyBytes(res.body)) {
+    | Error(error) => Error(Write({path, file, error}))
+    | Ok(_) => Ok()
+    }
+  }
   for path in paths {
     let file = prerenderFile(outDir, path)?
     switch written->Map.get(file) {
@@ -4521,15 +5104,29 @@ pub let prerender = (
     }
     let res = test(app, made("GET", path, "", None))
     if res.status != 200 { return Error(BadStatus({path, status: res.status})) }
-    let folder = Path.dirname(file)
-    switch Fs.mkdir(folder, ~recursive=true) {
-    | Error(error) => return Error(Write({path, file: folder, error}))
-    | Ok(_) => ()
+    put(path, file, res)?
+  }
+  // The answer for paths no route takes (D239), asked of the same router
+  // with no files and no routes, so that only `Http.notFound` answers it.
+  switch notFound {
+  | None => ()
+  | Some(name) => {
+    let path = `/${name}`
+    let file = switch fileSegments(path) {
+    | Error(reason) => return Error(InvalidPath({path, reason}))
+    | Ok((names, trailing)) if trailing || Array.length(names) == 0 =>
+      return Error(InvalidPath({path, reason: "~notFound names a file, as \"404.html\", not a folder"}))
+    | Ok((names, _)) => Path.join(Array.concat([outDir], names))
     }
-    switch Fs.writeBytes(file, bodyBytes(res.body)) {
-    | Error(error) => return Error(Write({path, file, error}))
-    | Ok(_) => ()
+    switch written->Map.get(file) {
+    | Some(other) => return Error(SameFile({path, other, file}))
+    | None => ()
     }
+    let bare = {...app, routes: [], typed: [], statics: []}
+    let res = test(bare, made("GET", path, "", None))
+    if res.status != 404 { return Error(NotFoundStatus({file: name, status: res.status})) }
+    put(path, file, res)?
+  }
   }
   Ok()
 }
