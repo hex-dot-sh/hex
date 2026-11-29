@@ -110,6 +110,10 @@ butuh LLVM 19 (di macOS: `brew install llvm@19`; lokasinya diatur di
 `.cargo/config.toml`). `hex` tanpa LLVM bisa dibangun dengan
 `cargo build -p hex-cli --no-default-features`.
 
+`scripts/install.sh` (dari checkout yang bersih) mem-build `--release` dan
+memasang `hex` dan runtime-nya ke `~/.hex/bin`, commit-nya di `VERSION`;
+taruh baris `export PATH` yang dicetaknya di `~/.zshrc`.
+
 ```bash
 ./target/debug/hex build examples/m1/hello.hex   # menulis ./hello
 ./hello
