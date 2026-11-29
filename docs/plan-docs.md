@@ -1,0 +1,376 @@
+# Rencana dokumentasi: situs Hex yang dibuat dengan Hex
+
+**Status: draf (2026-11-29). Cakupannya dipilih Damaera hari itu (D210);
+rincian tugasnya belum ditinjau.** Rencana ini terpisah dari milestone:
+ia tidak menambah syarat selesai M6 atau M7, tugasnya berawalan `DOC`
+supaya tidak bertabrakan dengan deret `T...`, dan boleh dikerjakan
+sejajar dengan milestone yang sedang berjalan. Rencana milestone ada di
+`docs/plan-m6.md`.
+
+Gagasannya: dokumentasi Hex dibuat oleh program Hex. Satu paket Hex
+membaca spec (Markdown) dan dokumentasi stdlib (doc comment), merendernya
+dengan `Html`, dan menulis situs statis lewat `Http.prerender`. Router
+yang sama melayaninya saat menulis, dengan `hex dev`.
+
+Sumber:
+
+- `CLAUDE.md` (spec adalah sumber kebenaran; fitur baru lewat keputusan);
+- `docs/spec/overview.md`, `reference.md` dan `stdlib.md`: isi referensi
+  bahasa, dan reference §1 (doc comment adalah Markdown);
+- `lib/core/*.hex` dan `lib/hex/*.hex`: doc comment setiap item `pub`
+  (T191, T192, D103, D114);
+- `crates/hex-cli/src/doc.rs`: `hex doc`;
+- `examples/site/`: contoh situs dari satu router (T205, D123, D164);
+- D192 (`Markdown`), D210 (cakupan rencana ini) dan D211
+  (`hex doc --json`).
+
+## Titik awal (diperiksa 2026-11-29, dengan `hex` dari working tree)
+
+Jawaban singkat untuk "sudah bisa bikin docs Hex dari Hex?": **kerangkanya
+sudah, isinya belum.** Situs statis dengan route bertipe bisa dibuat hari
+ini; yang belum ada adalah pembaca Markdown, dan semua isi (spec dan doc
+comment) adalah Markdown.
+
+Yang sudah ada:
+
+| Bahan | Bukti |
+| --- | --- |
+| Situs statis dari satu router | `Http.prerender` (T205) dan `examples/site/`. Program percobaan di luar repo (tiga file, sekitar 60 baris) menulis `index.html`, `spec/overview/index.html` dan `spec/reference/index.html` |
+| Tautan antarhalaman yang dicek saat compile | route bertipe (T172): `@deriving(Http.Route)`, `Http.routes` dengan `switch` yang lengkap, dan `Http.href(Routes.Spec({name: "overview"}))` memberi `/spec/overview` |
+| Membaca sumber dari disk | `Fs.readText`, `Fs.readDir`, `Fs.copy`, `Fs.mkdir` (T204), `Path` (T155) |
+| Menulis sambil melihat hasilnya | `hex dev` me-reload browser (T178, D196) |
+| Dokumentasi stdlib | setiap item `pub` punya `/** */`, dan setiap `pub let` punya contoh; 846 contoh dijalankan `hex test -std` (T192, D114), dijaga test `every_pub_item_of_the_library_is_documented` |
+| Referensi API sebagai HTML | `hex doc` menulis 61 halaman std ke `target/doc/std/`, dengan signature yang bertautan ke tipenya |
+| JSON bertipe | `@deriving(Json)` dan `Json.parse`, untuk membaca keluaran `hex doc --json` |
+
+Yang belum ada, dan di mana ia dikerjakan:
+
+| Celah | Keadaan | Di rencana ini |
+| --- | --- | --- |
+| Membaca Markdown | tidak ada modul; program percobaan hanya bisa menaruh file spec di dalam `<pre>`. D192 memutuskan modul `Markdown` (pulldown-cmark), dulu "setelah M6" | DOC2–DOC4 (D192, dimajukan D210) |
+| `hex doc` menampilkan Markdown mentah | doc comment di-escape ke `<div class="doc">` dengan `white-space: pre-wrap`: backtick, `## Examples` dan pagar kode tampil apa adanya (`doc.rs`, `page_html`) | DOC6 (D211 (e)) |
+| Data `hex doc` untuk program | hanya HTML; `Page` dan `DocItem` di `doc.rs` belum punya penulis lain | DOC5 (D211) |
+| Sorot sintaks | hanya grammar TextMate untuk editor (`editors/vscode/syntaxes/hex.tmLanguage.json`) | DOC10 (D210 (b)) |
+| Pencarian | tidak ada | DOC12 (D210 (c)) |
+| Tautan di dalam teks | route bertipe hanya menjaga tautan yang ditulis di kode; tautan dan `#anchor` di dalam Markdown, dan parameter `string` seperti nama bab, tidak dicek | DOC11 |
+| File statis saat melayani | `Http.static` dan `Mime` belum selesai (T216, M6). Tidak perlu untuk build statis; untuk `serve`, `examples/site/src/public.hex` memakai route kecil | DOC7 memakai cara `examples/site` sampai T216 |
+| Contoh di spec sebagai test | blok `rescript` di spec hanya di-parse (`crates/hex-syntax/tests/corpus.rs`); tidak dicek tipenya dan tidak dijalankan. Contoh doc comment sudah dijalankan | tidak termasuk (lihat akhir) |
+| Spec yang bertentangan | overview ("Data layout") menulis `Map` dan `Set` sebagai B-tree; reference §7 dan stdlib §3 tabel hash berurutan sisip (dicatat di `docs/plan-m6.md`, F5b) | DOC13 |
+
+Yang patut diketahui tetapi tidak menghalangi: `Html.toString` sekitar
+2,8x Go dan `Array.slice`/`concat` lambat (F5b di `docs/plan-m6.md`);
+untuk seratusan halaman statis itu tidak terasa. Dari bug di "Perbaikan
+di luar fase" rencana M6 yang bisa mengenai kode situs, B1–B3 selesai,
+dan B8 (`for` atas `Map`) serta B9 selesai di working tree tetapi belum
+di-commit hari ini. Yang masih terbuka: B10 (`hex fmt` menolak komentar
+di dalam `${ }`), dan B4 serta B5 (rantai datar dan literal array yang
+sangat panjang memberatkan compiler), yang hanya terasa kalau isi ditulis
+sebagai kode `Html` yang besar; rencana ini tidak melakukannya.
+
+## Kapan selesai
+
+Rencana ini selesai kalau:
+
+- **`Markdown`** ada sebagai modul bawaan, dengan spec, doc comment dan
+  contohnya (D192);
+- **`hex doc --json`** menulis data yang sama dengan halaman HTML-nya
+  (D211);
+- **situs** adalah satu paket Hex di repo ini, dan satu perintah menulis
+  `dist/` dari checkout bersih, berisi:
+  - referensi bahasa: setiap bab `##` dari `overview.md`, `reference.md`
+    dan `stdlib.md`, dirender dari file itu sendiri, tanpa salinan;
+  - referensi stdlib: satu halaman per modul `lib/core` dan `lib/hex`,
+    dengan setiap item `pub`, signature-nya, deskripsi dan contohnya;
+- kode Hex di halaman **disorot**, setiap tautan di dalam situs **dicek
+  saat build** (build gagal dan menyebut halaman serta tujuannya), dan
+  situs bisa **dicari**;
+- router yang sama melayani situs untuk `hex dev`;
+- satu test e2e di repo menjaganya: build dengan kedua backend di macOS
+  dan Linux, dan build kedua tidak mengubah satu byte pun.
+
+Host dan deploy tidak termasuk syarat selesai (D210 poin 5); DOC15
+menunggu keputusannya.
+
+## Cara kerja
+
+Aturan `CLAUDE.md` berlaku, ditambah:
+
+- **Spec satu salinan.** Situs membaca `docs/spec/*.md` saat build.
+  Tidak ada isi spec yang disalin ke kode situs. Kalau halaman tampak
+  salah karena spec-nya, yang dibetulkan spec (lewat keputusan kalau
+  maknanya berubah), bukan situs.
+- **Dogfooding yang jujur.** Situs ditulis dengan apa yang dipakai
+  pengguna: `Html`, route bertipe, `Http.prerender`, `Json`, `Fs`. Kalau
+  ada yang kurang di bahasa atau stdlib, itu dicatat di
+  `docs/decisions.md` dan ditanyakan; tidak ditambal diam-diam di stdlib
+  dan tidak diakali di situs tanpa catatan. Bug yang ditemukan dicatat di
+  "Perbaikan di luar fase" milestone yang berjalan.
+- **Yang menyentuh compiler, runtime atau stdlib** (DOC3–DOC6) mengikuti
+  aturan verifikasi milestone: test yang tersentuh selama bekerja,
+  `cargo test` penuh sekali sebelum commit, dan untuk DOC3 (runtime)
+  `bench/check.sh --stats-only` serta cek Linux arm64 `--quick`.
+  `lib/*.hex` tertanam di `hex`, jadi `hex-cli` dibangun ulang sebelum
+  mencoba.
+- **Yang hanya menyentuh paket situs** (DOC7–DOC12) diuji dengan
+  `hex test` di paket itu (`Http.test`, `Fs.withMemory`) dan test e2e
+  situs; `cargo test` penuh cukup sekali per tugas.
+- **Checkout bersama.** Sesi milestone bekerja di repo yang sama: commit
+  hanya path sendiri, dan DOC3 (yang menambah crate dan menyentuh
+  `hex-runtime`) tidak dikerjakan bersamaan dengan tugas runtime lain.
+
+## Keputusan
+
+Sudah diputuskan (Damaera, 2026-11-29; lihat `docs/decisions.md`):
+
+| Keputusan | Isi | Tugas |
+| --- | --- | --- |
+| D210 (1) | Isi situs: referensi bahasa (overview, reference) dan referensi stdlib (stdlib.md dan doc comment). Tanpa panduan dan halaman contoh | DOC8, DOC9 |
+| D210 (2), D192 | Sumbernya Markdown yang ada, dirender modul bawaan `Markdown` (pulldown-cmark, CommonMark + GFM, `Markdown.parse` dan `Markdown.toHtml`), yang dimajukan dari "setelah M6" | DOC2–DOC4 |
+| D210 (3), D211 | `hex doc --json`, dan situs merender datanya di Hex | DOC5, DOC9 |
+| D210 (4) | Situs berbahasa Inggris | semua |
+| D210 (5) | Host diputuskan nanti; rencana berhenti di `dist/` | DOC15 |
+
+Masih terbuka. Draf ini memakai usulannya; DOC1 menjawabnya, dan tugas di
+kolom terakhir tidak dimulai sebelum itu:
+
+| Keputusan | Pertanyaan | Usulan | Menahan |
+| --- | --- | --- | --- |
+| D192 (a) | Bentuk `Markdown.t`: opaque, atau variant terbuka | variant terbuka; situs butuh blok kode, judul dan tautan | DOC3, DOC4 |
+| D192 (b) | HTML mentah di dalam Markdown | di-escape, `~allowHtml=true` untuk teks tepercaya | DOC4 |
+| D192 (c) | Id judul | `toHtml` memberi id cara GitHub, dan `Markdown.slug` dibuka | DOC4, DOC8 |
+| D211 (a)–(d) | Letak, isi, stabilitas dan cakupan `doc.json` | `target/doc/doc.json`, `version: 1`, boleh berubah sebelum v0.1 | DOC5 |
+| D211 (e) | Apakah HTML `hex doc` ikut merender Markdown | ya, tugas kecil tersendiri | DOC6 |
+| D210 (a) | Letak paket situs | `docs/site/` | DOC7 |
+| D210 (b) | Sorot sintaks | pewarna kecil di Hex di paket situs, tanpa JavaScript | DOC10 |
+| D210 (c) | Pencarian | `search.json` dari build dan satu skrip kecil | DOC12 |
+| D210 (d) | Bagian spec yang sementara (reference §14, stdlib §9) | tampil apa adanya | DOC8 |
+| D210 (e) | Host | ditunda | DOC15 |
+
+## Arsitektur
+
+```text
+docs/spec/*.md ──────────────┐
+                             ├─ Markdown.parse ─ Markdown.t ─┐
+lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
+               target/doc/doc.json ─ @deriving(Json) ────────┤
+                                                             ▼
+                              docs/site/ (paket Hex):  halaman Html.t
+                              route bertipe ─ Http.router ─┬─ Http.serve     (hex dev)
+                                                           └─ Http.prerender ─ dist/
+```
+
+- **`Markdown`** (`lib/hex/Markdown.hex`, runtime Rust di belakangnya,
+  seperti `Toml` dan `Regex`): `parse` memberi `Markdown.t`, `toHtml`
+  memberi `Html.t`. Situs menjalani `Markdown.t` sendiri untuk tiga hal:
+  memecah satu file menjadi halaman per bab, mengganti render blok kode
+  dengan pewarnanya, dan mengumpulkan judul serta tautan.
+- **`hex doc --json`** memakai pengumpul yang sama dengan penulis HTML di
+  `doc.rs`; hanya penulisnya yang baru.
+- **Paket situs** (`docs/site/`, D210 (a)), dengan susunan
+  `examples/site/`: `routes.hex` (route bertipe), `pages.hex` dan
+  `layout.hex` (`Html`), `spec.hex` (membaca dan memecah spec),
+  `api.hex` (membaca `doc.json`), `highlight.hex`, `links.hex`,
+  `search.hex`, `main.hex` (`Flag`: `serve` atau `--build`), dan
+  `public/` untuk CSS dan skrip pencarian.
+- **Alamat:** `/` (beranda), `/overview/`, `/reference/<bab>/`,
+  `/stdlib/<bab>/` (prosa `stdlib.md`), `/std/` (daftar modul) dan
+  `/std/<Modul>/` dengan `#item`. Bentuk pastinya ditetapkan di DOC7,
+  sebagai konstruktor `Routes.t`.
+
+## Tugas
+
+### F0. Keputusan
+
+- [ ] **DOC1: Rincian yang terbuka dijawab.** D192 (a)–(c), D211
+  (a)–(e) dan D210 (a)–(d), sekali tanya dengan usulannya. Tidak ada
+  kode. Cek: status ketiga entri di `docs/decisions.md` dan tabel di
+  atas diperbarui; tugas yang bentuknya berubah karena jawabannya
+  (terutama DOC3 dan DOC4 kalau `Markdown.t` opaque) ditulis ulang di
+  sini.
+
+### F1. Modul `Markdown` (D192)
+
+- [ ] **DOC2: Spec `Markdown`.** Stdlib §6 mendapat `Markdown` (tabel
+  modul, dan satu bagian pendek: `parse`, `toHtml`, dialek, HTML mentah,
+  id judul), §8 dan `docs/roadmap.md` ("Setelahnya") disesuaikan. Tidak
+  ada kode. Cek: test korpus spec tetap lolos.
+- [ ] **DOC3: `Markdown.parse` dan `Markdown.t`** (sesudah DOC2):
+  - crate `pulldown-cmark` di `hex-runtime` (disetujui D192 poin 2),
+    dengan ekstensi GFM dari D192 poin 3; program yang tidak memanggil
+    `Markdown` tidak membawanya;
+  - `lib/hex/Markdown.hex`: `Markdown.t` menurut D192 (a), dibuat dari
+    event pulldown-cmark;
+  - `parse` tidak gagal: setiap teks adalah Markdown yang sah.
+
+  Test: snapshot `Markdown.t` untuk satu dokumen per jenis blok dan
+  inline; ketiga file spec di-parse dan jumlah judul, tabel dan blok
+  kodenya cocok dengan hitungan `grep`; teks kosong, sangat panjang dan
+  bersarang dalam; kedua backend dan cek kebocoran; ukuran binary
+  program tanpa `Markdown` tidak berubah; doc comment dan contoh untuk
+  setiap item `pub` (test penjaga T192).
+- [ ] **DOC4: `Markdown.toHtml`** (sesudah DOC3): `Markdown.t` menjadi
+  `Html.t`, ditulis di Hex di atas variant-nya, jadi pengguna bisa
+  menulis render sendiri untuk satu jenis blok dan memakai yang bawaan
+  untuk sisanya. HTML mentah menurut D192 (b), id judul menurut D192
+  (c).
+
+  Test: contoh dari spec CommonMark dan tabel GFM dibandingkan dengan
+  `Html.toString(toHtml(parse(x)))` sesudah dinormalkan, dan yang tidak
+  cocok didaftar satu per satu dengan alasannya; teks dengan `<script>`
+  tetap ter-escape; id judul yang kembar; contoh doc.
+
+### F2. `hex doc --json` (D211)
+
+- [ ] **DOC5: `hex doc --json`.** Penulis kedua di
+  `crates/hex-cli/src/doc.rs` di atas `pages()`: letak dan isi menurut
+  D211 (a)–(d). Overview ("Tools") mendapat satu baris, dan
+  `hex help doc` menyebut bentuknya.
+
+  Test: snapshot `doc.json` untuk paket kecil dengan dependency (paket
+  yang dipakai test `hex doc` sekarang); JSON-nya dibaca kembali oleh
+  program Hex dengan `@deriving(Json)`; jumlah modul dan item sama dengan
+  halaman HTML; snapshot HTML yang ada tidak berubah; argumen yang tidak
+  dikenal tetap error dengan usage.
+- [ ] **DOC6: `hex doc` merender Markdown** (D211 (e); sesudah DOC3,
+  tidak menahan situs): doc comment di halaman HTML dirender dengan
+  `pulldown-cmark` dari Rust, dengan HTML mentah di-escape; contoh di
+  bawah `## Examples` menjadi `<pre>`. Menutup syarat T185 bahwa
+  `hex doc` "terbaca utuh". Test: snapshot halaman dengan kode sebaris,
+  daftar, tabel dan contoh; doc comment berisi `<b>` tetap ter-escape.
+
+### F3. Kerangka dan isi situs
+
+- [ ] **DOC7: Paket situs** (D210 (a); tidak menunggu F1 dan F2):
+  - `docs/site/` dengan `hex.toml`, `Routes.t` dengan
+    `@deriving(Http.Route)`, layout (navigasi, daftar isi di samping,
+    `lang="en"`), `public/style.css`, dan `main` yang memilih `serve`
+    atau `--build [--out-dir dist]` lewat `Flag`, seperti
+    `examples/site/`;
+  - letak spec dan `doc.json` lewat flag, dengan bawaan yang benar kalau
+    dijalankan dari `docs/site/`;
+  - halaman berisi teks sementara; isi masuk di DOC8 dan DOC9;
+  - file `public/` dilayani route kecil seperti `examples/site`, diganti
+    `Http.static` saat T216 selesai.
+
+  Test: `Http.test` untuk setiap konstruktor `Routes.t` dan untuk 404;
+  build di `Fs.withMemory` dengan snapshot daftar file; test e2e
+  `docs_site_builds` di `crates/hex-cli/tests/` (kedua backend).
+- [ ] **DOC8: Halaman referensi bahasa** (sesudah DOC4 dan DOC7; D210
+  (d)): `overview.md`, `reference.md` dan `stdlib.md` dibaca saat build
+  dan saat dilayani, dipecah menjadi satu halaman per judul `##`, dengan
+  daftar isi dari `###`, tautan bab sebelum dan sesudah, dan id judul
+  dari D192 (c). Nama bab di alamat dihitung dari judulnya. Tabel boleh
+  digulir ke samping di layar sempit.
+
+  Test: setiap `##` dari ketiga file punya halaman (dibandingkan dengan
+  daftar judul yang dibaca langsung dari file); dua judul yang memberi
+  alamat sama adalah error build yang menyebut keduanya; snapshot satu
+  bab pendek; file spec yang hilang memberi error yang menyebut path-nya
+  dan flag untuk mengubahnya.
+- [ ] **DOC9: Halaman referensi stdlib** (sesudah DOC4, DOC5 dan DOC7):
+  `doc.json` dibaca dengan `@deriving(Json)`; `/std/` mendaftar modul
+  dalam dua kelompok (inti, dan bawaan `hex/...` dengan path-nya); tiap
+  modul satu halaman dengan dokumen modulnya, lalu setiap item:
+  signature bertautan ke tipe yang disebutnya, deskripsi dari Markdown,
+  dan contohnya. Nama `Modul.item` di dalam backtick yang ada di
+  `doc.json` menjadi tautan, juga di halaman referensi bahasa.
+
+  Test: jumlah halaman modul dan jumlah item sama dengan `doc.json`;
+  setiap tautan signature menunjuk id yang ada; `doc.json` dengan
+  `version` lain ditolak dengan pesan yang menyarankan `hex doc --json`
+  ulang; snapshot satu modul kecil (`Option`).
+
+### F4. Sorot, tautan, pencarian
+
+- [ ] **DOC10: Sorot sintaks Hex** (D210 (b); sesudah DOC7):
+  `highlight.hex` memecah kode menjadi komentar (termasuk `/* */`
+  bersarang), string dan template dengan `${ }`, angka dengan
+  akhirannya, kata kunci (reference §1), nama berhuruf besar, dan
+  sisanya; keluarannya `<span>` berkelas, warnanya di CSS. Dipakai untuk
+  pagar `hex`, `hex ignore` dan `rescript`; bahasa lain tampil polos.
+
+  Test: snapshot token untuk satu contoh yang memuat setiap jenis;
+  untuk setiap blok kode di spec dan setiap contoh di `doc.json`,
+  gabungan teks tokennya sama persis dengan sumbernya; kode yang tidak
+  lengkap (string tidak ditutup) tidak membuat build gagal.
+- [ ] **DOC11: Tautan dicek saat build** (sesudah DOC8 dan DOC9):
+  - tautan yang ditulis di kode situs selalu lewat `Http.href`;
+  - saat build, setiap `href` di dalam situs (dari Markdown, dari
+    signature, dari daftar isi) dicocokkan dengan daftar halaman dan id
+    yang benar-benar ditulis; yang tidak ada menghentikan build dengan
+    pesan yang menyebut halaman asal, teks tautan dan tujuannya;
+  - tautan ke luar tidak diambil, hanya didaftar.
+
+  Test: paket uji dengan satu tautan halaman yang salah dan satu
+  `#anchor` yang salah, snapshot pesannya; situs sungguhan lolos.
+- [ ] **DOC12: Pencarian** (D210 (c); sesudah DOC8 dan DOC9): build
+  menulis `search.json` dengan `Json` (modul, item, signature, kalimat
+  pertama deskripsi, judul bab dengan alamatnya), dan satu skrip di
+  `public/` mencarinya di browser. Tanpa JavaScript, `/std/all/`
+  mendaftar semua item menurut abjad.
+
+  Test: `search.json` punya satu entri per item `pub` dan per judul;
+  setiap alamat di dalamnya lolos pengecekan DOC11; snapshot untuk paket
+  uji kecil. Skripnya dicoba dengan tangan di browser, dan itu dicatat
+  di catatan hasil.
+
+### F5. Penutup
+
+- [ ] **DOC13: Spec dibaca ulang sebelum terbit.** Ketiga file dibaca
+  sebagai halaman yang sudah jadi. Setiap pertentangan dicatat sebagai
+  keputusan (pertanyaan, opsi, usulan) dan ditanyakan; yang sudah
+  diketahui: `Map` dan `Set` di overview ("Data layout", B-tree) lawan
+  reference §7 dan stdlib §3 (tabel hash berurutan sisip). Salah ketik
+  dan tautan dibetulkan langsung di spec. Cek: daftar temuan di catatan
+  hasil, masing-masing dengan nomor keputusan atau commit-nya.
+- [ ] **DOC14: Penerimaan.** Satu perintah (`scripts/docs.sh`:
+  `hex doc --json` di paket situs, `hex build`, lalu `--build`) menulis
+  `dist/` dari checkout bersih. Test e2e: kedua backend di macOS dan
+  Linux; snapshot daftar file; build kedua tidak mengubah satu byte pun;
+  isi tiap file sama dengan jawaban server untuk alamatnya. `README.md`
+  paket situs, satu baris di `README.md` repo, dan `docs/roadmap.md`
+  diperbarui.
+- [ ] **DOC15: Host dan deploy** (D210 (e), ditunda): keputusan dulu,
+  lalu tugasnya ditulis di sini.
+
+## Urutan dan ketergantungan
+
+- **DOC1 dulu.** Semua keputusan yang terbuka dijawab sekali; DOC3–DOC6,
+  DOC8, DOC10 dan DOC12 bergantung pada jawabannya.
+- **DOC7 boleh langsung,** sejajar dengan F1 dan F2: semua yang
+  dipakainya sudah ada (T172, T178, T204, T205). Yang ditunggunya hanya
+  D210 (a), letak paket.
+- **F1 berurutan:** DOC2, DOC3, DOC4. DOC3 menambah crate dan menyentuh
+  `hex-runtime` serta `Cargo.lock`, jadi tidak bersamaan dengan tugas
+  runtime milestone.
+- **DOC5 tidak bergantung pada F1.** DOC6 menunggu DOC3 (crate-nya), dan
+  tidak ditunggu siapa pun.
+- **DOC8** menunggu DOC4 dan DOC7; **DOC9** menunggu DOC4, DOC5 dan
+  DOC7. Keduanya menyentuh layout yang sama, jadi satu per satu.
+- **F4** sesudah isi ada: DOC10 bisa mulai sesudah DOC7 dan dipasang
+  sesudah DOC8; DOC11 dan DOC12 sesudah DOC8 dan DOC9.
+- **Dari M6:** tidak ada tugas M6 yang ditunggu. T216 (`Http.static`)
+  menggantikan route `public/` kalau sudah selesai. T185 (dokumentasi di
+  penutup M6) terbantu DOC6.
+- **Risiko terbesar** ada di DOC3: memetakan event pulldown-cmark ke
+  nilai Hex bersarang, dan bentuk `Markdown.t` yang nanti sulit diubah.
+  Sesudah itu DOC4, yang kecocokannya dengan CommonMark bergantung pada
+  render yang ditulis sendiri.
+
+## Tidak termasuk
+
+- **Panduan, tutorial dan halaman contoh** (tidak dipilih di D210 poin
+  1). Kalau nanti diinginkan: tulisannya Markdown di `docs/`, dan
+  alurnya sama dengan DOC8.
+- **Terjemahan Indonesia** (D210 poin 4).
+- **Host, domain dan deploy** sampai D210 (e) dijawab.
+- **Dokumentasi berversi,** playground di browser, dan blog.
+- **Dokumentasi paket pihak ketiga** di situs ini; `hex doc` tetap
+  jalannya, dan DOC6 memperbaikinya.
+- **Mengecek tipe atau menjalankan blok kode di spec.** Sekarang hanya
+  di-parse (`corpus.rs`). Ini celah yang nyata untuk halaman referensi
+  bahasa, tetapi menyentuh cara spec ditulis (blok yang sengaja tidak
+  lengkap), jadi butuh keputusan sendiri.
+- **Mengubah isi spec** di luar DOC13.
+- **`Http.static` dan `Mime`** (T216, M6) dan perbaikan performa
+  `Html.toString` (F5b, M6): tetap di rencana M6.

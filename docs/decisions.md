@@ -101,7 +101,7 @@ Masih di sini (2026-11-14):
 | D189 | diputuskan | rincian skema dan `hex db` (T183): `snapshot.json`, rename dan data yang hilang tanpa terminal (`--allow-loss`), riwayat, `push`, pelari Hex; T183 dan T242 selesai |
 | D190 | diputuskan | rincian `Query.migrate` (T228): migration di nilai skema, kunci per dialek, `Sql.t.beginMigration`, error `HEX_MIGRATION`; T228 selesai |
 | D191 | diputuskan | rincian `Htmx` untuk htmx 4 (T210 dan T243 selesai): `hx-query` dan `Htmx.script()` (CDN, tanpa salinan bawaan); `include_`; (d)–(f) sesuai usulan |
-| D192 | terbuka | modul `Markdown` setelah M6: pulldown-cmark, CommonMark + GFM, ada `Markdown.t`; bentuk `Markdown.t` dan HTML mentah belum diputuskan |
+| D192 | terbuka | modul `Markdown`: pulldown-cmark, CommonMark + GFM, ada `Markdown.t`; dimajukan ke rencana docs (D210, DOC2–DOC4), tidak lagi menunggu M6; bentuk `Markdown.t`, HTML mentah dan id judul belum diputuskan |
 | D193 | diputuskan | rincian ekstensi htmx 4 (T211 selesai): sisi server SSE/multipart di T213; `Htmx.Live` bertipe dan `Selector(string)` di T244; (c)–(e) sesuai usulan |
 | D194 | diputuskan | rincian `Htmx.Live` (T244 selesai): pilihan T244 diterima; selector CSS bertipe menggantikan semua string selector di `Htmx` (`Selector(string)` dari D193 (f) dibatalkan), dan `Find` di `at` lewat `q("... in this")`, di T245 |
 | D195 | diputuskan | bentuk selector CSS bertipe di `Htmx` (T245 selesai): `Htmx.Css.t` (tag HTML sebagai variant datar seperti `Css.Form`, `Custom`, `Class`, `Id`, `Attribute`, `AttributeIs`, `And`, `Descendant`, `Child`, `Any`), pseudo-class nanti, `Matches` menggantikan `Selector`, escape heksadesimal |
@@ -117,6 +117,8 @@ Masih di sini (2026-11-14):
 | D205 | diputuskan | field file di `Form` (T215 selesai): `Form.file` dengan `contents` opaque, `~maxBytes=10 MB`/`~maxFiles=10`, 64 KB di memori, file sementara 0600 di `TMPDIR` dihapus sesudah jawaban, `~form` untuk `Http.test`; sesuai usulan |
 | D206 | diputuskan | body multipart dibaca saat `formData` meminta (T215 selesai), sisa sampai 1 MB dibuang; 413/415 tanpa `~onError` dan `Http.errorStatus`; sesuai usulan |
 | D207 | diputuskan | trait `Json.Codec` dari `@deriving(Json)` (T215 selesai), `jsonAs`/`Http.json`, error `JsonBody`; htmx 4 tanpa `json-enc`: halaman menulis JSON di `htmx:before:request`; sesuai usulan |
+| D210 | diputuskan | situs dokumentasi Hex dibuat dengan Hex (`docs/plan-docs.md`): referensi bahasa dan stdlib, Markdown lewat modul `Markdown` (D192), `hex doc --json` (D211), berbahasa Inggris, host nanti; (a)–(d) terbuka: letak paket, sorot sintaks, pencarian, bagian spec yang sementara |
+| D211 | terbuka | `hex doc --json`: arahnya diputuskan (D210); letak file, isi, stabilitas dan Markdown di HTML `hex doc` belum |
 
 ---
 
@@ -6700,8 +6702,30 @@ Masih di sini (2026-11-14):
   - **(b) HTML mentah di dalam Markdown.** Usulan: di-escape secara bawaan,
     dan lolos apa adanya hanya dengan `~allowHtml=true` untuk teks
     tepercaya; sanitasi HTML tetap usulan terpisah (D135 (d)).
-- **Status:** terbuka ((a) dan (b) menunggu Damaera; tidak ada tugas
-  sebelum M6 selesai)
+- **Diubah (Damaera, 2026-11-29, D210):** modul ini dimajukan. Ia
+  dikerjakan sebagai tugas rencana dokumentasi (`docs/plan-docs.md`,
+  DOC2–DOC4), dengan situs dokumentasi sebagai pemakai pertamanya, dan
+  tidak lagi menunggu M6 selesai (poin 1 diganti). Ia tetap bukan tugas
+  M6 (D135 (d)). Poin 2–4 tidak berubah.
+- **Yang dibutuhkan situs dari (a) dan (b)** (diperiksa 2026-11-29):
+  - blok kode dengan nama bahasanya, untuk disorot sendiri (D210 (b));
+    judul, untuk daftar isi, id dan pemecahan satu file menjadi halaman
+    per bab; tautan, untuk dicek saat build. Ketiganya butuh isi
+    `Markdown.t` yang bisa dibaca, jadi mendukung usulan (a): variant
+    terbuka;
+  - tabel GFM: ketiga file spec punya 303 baris tabel;
+  - spec dan doc comment `lib/` tidak berisi HTML mentah, tautan,
+    footnote atau task list, jadi usulan (b) (di-escape) cukup.
+- **Pertanyaan baru:**
+  - **(c) Id judul.** Situs butuh `id` di setiap judul untuk tautan
+    `#...`. Opsi: (A) `Markdown.toHtml` memberi id cara GitHub (huruf
+    kecil, spasi menjadi `-`, yang kembar diberi `-1`, `-2`); (B)
+    `toHtml` tidak memberi id, dan pengguna menulis render judulnya
+    sendiri dari variant; (C) `~headingIds=true` yang bawaannya mati.
+    Usulan: (A), karena tautan ke judul hampir selalu dibutuhkan, dan
+    `Markdown.slug(text)` dibuka supaya daftar isi memakai id yang sama.
+- **Status:** terbuka ((a), (b) dan (c) menunggu Damaera; DOC3 dan DOC4
+  menunggu ketiganya)
 
 ## [2026-11-27] D193. Rincian ekstensi htmx 4 (T211)
 - **Konteks:** D134 memilih ekstensi inti untuk `Htmx` (`hx-sse`, `hx-ws`,
@@ -8154,3 +8178,108 @@ Masih di sini (2026-11-14):
   hilang (dicoba di browser). Halaman contoh menulisnya di
   `htmx:before:request`, tepat sebelum `fetch`.
 - **Status:** diputuskan (Damaera, 2026-11-28); T215 selesai
+
+## [2026-11-29] D210. Situs dokumentasi Hex, dibuat dengan Hex (`docs/plan-docs.md`)
+- **Konteks:** Damaera (2026-11-29): "ini kita sudah bisa bikin docs hex,
+  dari hex ga ya? bikin plan docs, terpisah dari milestone?" Yang diperiksa
+  hari itu, dengan `hex` dari working tree:
+  - **Sudah bisa:** situs statis dari satu router. Program percobaan di
+    luar repo (tiga file, sekitar 60 baris) menulis tiga halaman lewat
+    `Http.prerender` (T205), dengan route bertipe (`@deriving(Http.Route)`
+    dan `Http.href`, T172) dan isi yang dibaca dari `docs/spec/*.md` dengan
+    `Fs.readText`. `hex dev` me-reload browser (T178). Doc comment
+    stdlib lengkap dan contohnya dijalankan (T192, D114: 846 contoh).
+  - **Belum bisa:** Markdown. Spec dan doc comment semuanya Markdown
+    (reference §1), dan tidak ada yang membacanya: program percobaan hanya
+    bisa menaruh file spec di dalam `<pre>`, dan `hex doc` menampilkan
+    doc comment mentah, dengan backtick dan pagar kodenya
+    (`crates/hex-cli/src/doc.rs`, `.doc { white-space: pre-wrap }`).
+  - **Belum ada juga:** keluaran `hex doc` yang bisa dibaca program (hanya
+    HTML, D211); sorot sintaks di luar editor
+    (`editors/vscode/syntaxes/hex.tmLanguage.json`); pencarian; pengecekan
+    tautan di dalam teks; `Http.static` dan `Mime` (T216, belum selesai;
+    hanya perlu untuk melayani, bukan untuk build statis); dan blok kode
+    di spec hanya di-parse (`crates/hex-syntax/tests/corpus.rs`), tidak
+    dicek tipenya atau dijalankan.
+- **Diputuskan (Damaera, 2026-11-29),** lewat lima pertanyaan dengan
+  usulan:
+  1. **Isi:** referensi bahasa (`docs/spec/overview.md` dan
+     `reference.md`) dan referensi stdlib (`docs/spec/stdlib.md` dan doc
+     comment `lib/core` serta `lib/hex`). Panduan atau tutorial dan
+     halaman contoh tidak dipilih, jadi tidak ada di rencana ini.
+  2. **Sumber:** Markdown yang ada, dirender oleh modul bawaan `Markdown`,
+     yang dimajukan dari "setelah M6" (D192 diubah). Spec tetap satu
+     salinan dan tetap sumber kebenaran; situs hanya menampilkannya.
+  3. **`hex doc`:** flag baru `hex doc --json`, dan situs merender datanya
+     di Hex dengan layout-nya sendiri (D211).
+  4. **Bahasa situs:** Inggris, seperti semua sumbernya.
+  5. **Host:** diputuskan nanti. Rencana berhenti di folder `dist/` yang
+     bisa dilayani host statis mana pun.
+  6. Rencananya terpisah dari milestone, dengan tugas berawalan `DOC`.
+- **Masih terbuka** (usulannya dipakai di draf rencana sampai dijawab):
+  - **(a) Letak paket situs.** Opsi: (A) `docs/site/`, di samping
+    `docs/spec/` yang dibacanya; (B) `site/` di root repo; (C)
+    `examples/docs/`, di samping `examples/site/`. Usulan: (A). Ia bukan
+    contoh untuk pengguna, dan isinya milik `docs/`.
+  - **(b) Sorot sintaks.** Opsi: (A) pewarna kecil yang ditulis di Hex di
+    paket situs (komentar, string, angka, kata kunci, nama berhuruf
+    besar), keluarannya `<span class="...">`, tanpa JavaScript; (B) token
+    dari lexer compiler lewat `hex doc --json`, yang hanya menjangkau
+    contoh di doc comment, bukan blok di spec; (C) pustaka JavaScript di
+    browser dengan grammar TextMate yang sudah ada; (D) tanpa sorot.
+    Usulan: (A): statis, satu jalur untuk blok spec (`rescript`) dan
+    contoh (`hex`), dan tidak menambah apa pun ke stdlib. Blok `rust`,
+    `toml` dan `sql` tampil polos.
+  - **(c) Pencarian.** Opsi: (A) build menulis `search.json` (nama modul,
+    item, signature, kalimat pertama, judul bab) dan satu skrip kecil
+    tulisan tangan di `public/` mencarinya di browser; (B) alat luar
+    seperti Pagefind; (C) tanpa pencarian. Usulan: (A), di fase terakhir;
+    situs tetap utuh tanpa JavaScript lewat halaman indeks semua item.
+  - **(d) Bagian spec yang sementara.** Reference §14 ("Provisional
+    decisions"), stdlib §9 ("Open questions") dan baris nama di overview
+    ("Keep both, or adjust?") adalah catatan kerja. Opsi: (A) tampil apa
+    adanya; (B) disembunyikan lewat daftar bab di paket situs. Usulan:
+    (A), supaya situs tidak punya daftar pengecualian terhadap spec.
+  - **(e) Host** (ditunda Damaera): host statis, atau binary situs
+    sendiri dengan `Http.serve` (butuh T216 dan TLS atau proxy).
+- **Status:** diputuskan (Damaera, 2026-11-29: 1–6); (a)–(d) terbuka
+  dengan usulan dan dijawab di DOC1, (e) ditunda sampai DOC15
+
+## [2026-11-29] D211. `hex doc --json`
+- **Konteks:** overview ("Tools") hanya berkata `hex doc` adalah
+  "Documentation generated from pub items and doc comments". Sekarang ia
+  menulis satu halaman HTML per modul ke `target/doc/` (paket ini,
+  dependency-nya dan `std`: 61 halaman std), dengan signature yang
+  bertautan, doc comment sebagai teks mentah, dan contoh `example...` dari
+  file test. D210 poin 3 memilih flag `--json` supaya situs dokumentasi
+  merender data yang sama di Hex. Data itu sudah terkumpul di satu tempat
+  (`Page` dan `DocItem` di `crates/hex-cli/src/doc.rs`); yang belum ada
+  hanya penulisnya. Bentuknya tidak disebut spec.
+- **Pertanyaan dan usulan:**
+  - **(a) Ke mana ditulis.** (A) `target/doc/doc.json`, satu file, dan
+    HTML tidak ditulis saat `--json`; (B) ke stdout. Usulan: (A),
+    seperti `hex doc` biasa yang mencetak `wrote target/doc/index.html`.
+  - **(b) Isinya.** Usulan: `{"version": 1, "package": ..., "modules":
+    [...]}`. Tiap modul: `group` (nama paket, nama dependency, atau
+    `std`), `module`, `origin` (`core`, `builtin` dengan `path` seperti
+    `hex/http`, `tests`, atau tidak ada), `hidden`, `doc`, `examples` dan
+    `items`. Tiap item: `name` (juga anchor-nya), `kind` (`let`, `type`,
+    `trait`, `module`), `signature` sebagai teks, `links` (rentang di
+    dalam signature dengan modul dan item yang ditunjuknya, yaitu yang
+    sekarang dihitung `linkify`), `doc` (Markdown, tanpa penanda `/**`)
+    dan `examples`. Item di dalam trait dan modul bersarang ditulis
+    seperti di HTML sekarang.
+  - **(c) Stabilitas.** (A) dijanjikan ke pengguna dan ditulis di spec;
+    (B) satu baris di overview dan bentuknya di `hex help doc`, dengan
+    `version`, dan boleh berubah sebelum v0.1. Usulan: (B).
+  - **(d) Modul yang ditulis.** Sama dengan HTML: paket ini, dependency
+    dan `std`. Situs memakai grup `std` saja. `hex doc` tetap butuh
+    `hex.toml`; paket situs sendiri memenuhinya.
+  - **(e) Markdown di HTML `hex doc`.** Sesudah `pulldown-cmark` masuk
+    lewat D192, `hex doc` biasa bisa merender doc comment dengannya, di
+    Rust. Opsi: (A) ya, sebagai tugas kecil tersendiri (DOC6) yang tidak
+    menghalangi situs; (B) tidak, `hex doc` dibiarkan sampai ada
+    kebutuhan. Usulan: (A): T185 meminta `hex doc` "terbaca utuh", dan
+    paket pengguna tidak punya situs sendiri.
+- **Status:** arahnya diputuskan (Damaera, 2026-11-29, D210 poin 3);
+  rincian (a)–(e) terbuka, dijawab di DOC1; DOC5 dan DOC6 menunggunya
