@@ -113,9 +113,13 @@ Aturan `CLAUDE.md` berlaku, ditambah:
   `bench/check.sh --stats-only` serta cek Linux arm64 `--quick`.
   `lib/*.hex` tertanam di `hex`, jadi `hex-cli` dibangun ulang sebelum
   mencoba.
-- **Yang hanya menyentuh paket situs** (DOC7–DOC12) diuji dengan
-  `hex test` di paket itu (`Http.test`, `Fs.withMemory`) dan test e2e
-  situs; `cargo test` penuh cukup sekali per tugas.
+- **Yang hanya menyentuh paket situs** (DOC7–DOC12) memakai `hex` yang
+  terpasang di `~/.hex/bin` (DOC0), bukan `target/debug/hex`: `hex
+  build`, `hex test` (`Http.test`, `Fs.withMemory`) dan `hex dev` di
+  paket itu tidak mem-build apa pun dari Rust. Sesi mencocokkan
+  `~/.hex/bin/VERSION` dengan commit yang dibutuhkannya lebih dulu.
+  Hanya test e2e situs yang lewat `cargo`; `cargo test` penuh cukup
+  sekali per tugas.
 - **Checkout bersama.** Sesi milestone bekerja di repo yang sama: commit
   hanya path sendiri, dan DOC3 (yang menambah crate dan menyentuh
   `hex-runtime`) tidak dikerjakan bersamaan dengan tugas runtime lain.
@@ -144,6 +148,7 @@ dengan Fable.
 
 | Tugas | Model | Alasan | Yang ditiru |
 | --- | --- | --- | --- |
+| DOC0 | Sonnet | satu skrip pendek dan satu build | `scripts/linux.sh`, README ("Mulai") |
 | DOC2 | Opus | bentuk `Markdown.t` sulit diubah sesudah dipakai | stdlib §6 (`Toml`, `Regex`), D192 |
 | DOC3 | Opus | runtime Rust, nilai Hex bersarang dari Rust, risiko terbesar | `Toml` dan `Regex` di `lib/hex` dan `hex-runtime` |
 | DOC4 | Sonnet | Hex di atas variant yang sudah ada; gerbangnya contoh CommonMark | `lib/hex/Html.hex` |
@@ -247,6 +252,44 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   Damaera sesuai usulan, jadi tidak ada tugas yang ditulis ulang. D192
   dan D211 kini "diputuskan"; di D210 hanya (e), host, yang masih
   ditunda. Tidak ada kode dan tidak ada test yang dijalankan.
+
+- [ ] **DOC0: `hex` terpasang di mesin ini** (diminta Damaera,
+  2026-11-29, supaya tugas situs tidak mem-build dari Rust terus):
+  - `scripts/install.sh` menjalankan `cargo build --release` untuk `hex`
+    dan runtime-nya, lalu menyalin `hex` dan `libhex_runtime.a` ke
+    `~/.hex/bin/` (folder yang sama dengan `~/.hex/cache` di reference
+    §13), lewat nama sementara lalu `mv`, supaya sesi yang sedang memakai
+    `hex` tidak mendapat file setengah tersalin;
+  - **harus bersih** (pilihan Damaera): skrip menolak kalau `crates/`,
+    `lib/`, `Cargo.toml` atau `Cargo.lock` punya perubahan yang belum
+    di-commit, dan menyebut file-nya. Commit dan tanggalnya ditulis ke
+    `~/.hex/bin/VERSION`, karena `hex --version` hanya berkata
+    `hex 0.0.1`;
+  - **`~/.hex/bin` di depan PATH** (pilihan Damaera). Skrip tidak
+    mengubah shell config: ia mencetak baris `export PATH=...` untuk
+    `~/.zshrc`, dan memperingatkan kalau `hex` di PATH bukan yang baru
+    dipasang;
+  - `README.md` ("Mulai") mendapat tiga baris.
+
+  Yang ditemukan saat memeriksa (2026-11-29):
+  - `hex` di PATH sekarang program lain: paket npm kanban yang dipasang
+    lewat bun (`~/.bun/bin/hex`), dan `~/.bun/bin` ada di depan
+    `~/.local/bin`. Ia tidak dihapus; `~/.hex/bin` menutupinya.
+  - Symlink tidak cukup: `hex` mencari `libhex_runtime.a` di samping
+    `current_exe()`, yang di macOS adalah letak symlink-nya (dicoba:
+    "cannot find `libhex_runtime.a`"). Jadi kedua file disalin.
+  - Stdlib tertanam di `hex`, jadi yang terpasang adalah potret satu
+    commit. Sesudah tugas yang mengubah `lib/` atau `crates/` dan
+    dibutuhkan situs (DOC3–DOC6), skrip dijalankan lagi.
+  - Paket `[native]` mencari `hex-ffi` lewat path repo yang tertanam saat
+    build, jadi hanya jalan selama repo ini ada di tempatnya.
+
+  Cek, dari folder di luar repo dengan `~/.hex/bin` di depan PATH:
+  `hex build` dan `hex build --release` untuk satu program kecil, dan
+  `hex build`, `hex test` serta `hex doc` di salinan `examples/site/`;
+  skrip menolak pohon yang kotor; `VERSION` cocok dengan `git rev-parse
+  HEAD`. Tidak termasuk: installer untuk mesin lain, `hex --version`
+  dengan commit (perubahan compiler, diusulkan terpisah), dan Linux.
 
 ### F1. Modul `Markdown` (D192)
 
@@ -387,9 +430,9 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   reference §7 dan stdlib §3 (tabel hash berurutan sisip). Salah ketik
   dan tautan dibetulkan langsung di spec. Cek: daftar temuan di catatan
   hasil, masing-masing dengan nomor keputusan atau commit-nya.
-- [ ] **DOC14: Penerimaan.** Satu perintah (`scripts/docs.sh`:
-  `hex doc --json` di paket situs, `hex build`, lalu `--build`) menulis
-  `dist/` dari checkout bersih. Test e2e: kedua backend di macOS dan
+- [ ] **DOC14: Penerimaan.** Satu perintah (`scripts/docs.sh`, dengan
+  `hex` dari PATH atau dari `HEX`: `hex doc --json` di paket situs,
+  `hex build`, lalu `--build`) menulis `dist/` dari checkout bersih. Test e2e: kedua backend di macOS dan
   Linux; snapshot daftar file; build kedua tidak mengubah satu byte pun;
   isi tiap file sama dengan jawaban server untuk alamatnya. `README.md`
   paket situs, satu baris di `README.md` repo, dan `docs/roadmap.md`
@@ -401,8 +444,10 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 
 - **DOC1 selesai,** jadi tidak ada tugas yang masih menunggu keputusan
   selain DOC15.
-- **DOC7 boleh langsung,** sejajar dengan F1 dan F2: semua yang
-  dipakainya sudah ada (T172, T178, T204, T205).
+- **DOC0 dulu,** sebelum tugas yang menyentuh paket situs (DOC7–DOC12
+  dan DOC14).
+- **DOC7 boleh langsung sesudah DOC0,** sejajar dengan F1 dan F2: semua
+  yang dipakainya sudah ada (T172, T178, T204, T205).
 - **F1 berurutan:** DOC2, DOC3, DOC4. DOC3 menambah crate dan menyentuh
   `hex-runtime` serta `Cargo.lock`, jadi tidak bersamaan dengan tugas
   runtime milestone.
@@ -423,14 +468,20 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 
   | Gelombang | Sejajar | Catatan |
   | --- | --- | --- |
-  | 1 | DOC2 dan DOC7 | DOC2 hanya menyentuh spec, tanpa build |
-  | 2 | DOC3 dan DOC5 | DOC3 menambah crate (`Cargo.lock`, `hex-runtime`, `lib/`); DOC5 hanya `hex-cli`, dan salah satunya di worktree |
-  | 3 | DOC4 dan DOC6 | `lib/hex/Markdown.hex` lawan `doc.rs` |
-  | 4 | DOC8 dan DOC10 | DOC10 hanya `highlight.hex` dan test-nya; dipasang ke halaman sesudah DOC8 |
-  | 5 | DOC9 dan DOC13 | DOC13 hanya membaca dan menyentuh spec |
+  | 0 | DOC0 dan DOC2 | DOC2 hanya menyentuh spec, tanpa build |
+  | 1 | DOC5 dan DOC7 | `hex-cli` lawan `docs/site/`; DOC7 memakai `hex` terpasang |
+  | 2 | DOC3 dan DOC10 | DOC3 menambah crate (`Cargo.lock`, `hex-runtime`, `lib/`); DOC10 hanya `highlight.hex` dan test-nya, dengan `hex` terpasang |
+  | 3 | DOC4 dan DOC6 | `lib/hex/Markdown.hex` lawan `doc.rs`; sesudahnya `scripts/install.sh` lagi |
+  | 4 | DOC8 dan DOC13 | DOC13 hanya membaca dan menyentuh spec |
+  | 5 | DOC9 | menyentuh layout yang sama dengan DOC8 |
   | 6 | DOC11 | DOC12 memakai pengecekannya |
   | 7 | DOC12 | |
   | 8 | DOC14 | |
+
+  Dengan `hex` terpasang (DOC0), sesi yang hanya menyentuh paket situs
+  tidak terkena `lib/` yang sedang diubah sesi lain: ia memakai potret
+  commit terakhir yang dipasang, dan hanya test e2e-nya yang lewat
+  `cargo`.
 
   Supaya gelombang 1 dan 2 tidak bertemu di satu file, test e2e situs
   (DOC7, DOC14) ditulis di file sendiri,
