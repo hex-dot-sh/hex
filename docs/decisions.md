@@ -128,6 +128,7 @@ Masih di sini (2026-11-14):
 | D222 | diputuskan | bentuk `Http.static` (T216): static dicoba sebelum route dan jatuh ke route kalau berkas tidak ada, `~cacheControl` bawaan, bentuk ETag, folder dan `index.html`, dotfile, 404 untuk semua yang ditolak, `If-Range`, varian `.br`/`.gz` |
 | D223 | diputuskan | metadata berkas untuk `Http.static` (T216): `Fs.stat` dan `Fs.realPath` publik atau `pub(package)`, perilaku di `Fs.withMemory`, symlink keluar |
 | D224 | diputuskan | modul `Mime` (T216): `option<string>` untuk jenis yang tidak dikenal, tabel bawaan, charset ditambah `Http.static`, letak `lib/hex/Mime.hex` |
+| D225 | terbuka | `tight` di `Markdown.List` untuk daftar yang itemnya tanpa teks langsung (temuan DOC3): pulldown-cmark tidak memberi tandanya; usul: dibiarkan dan spec menyebutnya; HTML tidak berubah |
 
 ---
 
@@ -8815,3 +8816,30 @@ Masih di sini (2026-11-14):
 - **Dikerjakan di T216 (2026-11-29):** sesuai keputusan; tabel ditulis
   sebagai `switch`, bukan array di tingkat modul, karena array itu dibangun
   saat program yang menyebut `Http` mulai.
+
+## [2026-11-29] D225. `tight` untuk daftar yang itemnya tanpa teks langsung (temuan DOC3)
+- **Konteks:** stdlib §6 ("Markdown", D212 (b)): "`tight` is CommonMark's
+  tight list, whose items toHtml writes without `<p>`". pulldown-cmark
+  0.13.6 tidak memberi tanda rapat (`Tag::List(Option<u64>)`, dengan TODO
+  di sumbernya); yang terlihat hanya bahwa paragraf item daftar rapat
+  dibuang. Jadi DOC3 (`crates/hex-runtime/src/markdown.rs`, commit
+  `6143ea5`) menghitung `tight` sebagai "tidak ada item yang memegang
+  `Paragraph` langsung". Itu sama dengan CommonMark untuk setiap daftar
+  yang itemnya punya teks. Bedanya hanya pada daftar yang semua itemnya
+  berisi quote, blok kode, daftar lain atau kosong, dan dipisah baris
+  kosong (`- > a`, baris kosong, `- > b`): CommonMark menyebutnya
+  longgar, di sini `tight` adalah `true`. HTML-nya sama persis, karena
+  tidak ada `<p>` yang ditulis atau dibuang; hanya program yang membaca
+  `tight` yang bisa melihat bedanya.
+- **Opsi:**
+  - (A) Dibiarkan, dan spec menyebutnya: `tight` adalah `true` kalau tidak
+    ada item yang memegang paragraf teksnya sendiri, yaitu daftar rapat
+    CommonMark untuk setiap daftar yang itemnya punya teks.
+  - (B) Dihitung dari posisi di sumber (`into_offset_iter`: baris kosong
+    di antara item atau di antara blok anak item). Lebih banyak kode dan
+    lebih rapuh.
+  - (C) Menunggu pulldown-cmark memberi tandanya.
+- **Usulan:** (A).
+- **Status:** terbuka (menunggu Damaera); tidak menahan DOC4, karena
+  HTML-nya tidak berubah; kalau (A), satu kalimat di stdlib §6 ikut di
+  DOC4

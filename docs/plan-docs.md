@@ -1,8 +1,8 @@
 # Rencana dokumentasi: situs Hex yang dibuat dengan Hex
 
 **Status: disetujui (Damaera, 2026-11-29); sedang dikerjakan. Gelombang
-0 (DOC0, DOC2) dan 1 (DOC5, DOC7) selesai hari itu; berikutnya gelombang
-2 (DOC3 dan DOC10).** Cakupan dan keputusannya dipilih hari itu
+0 (DOC0, DOC2), 1 (DOC5, DOC7) dan 2 (DOC3, DOC10) selesai hari itu;
+berikutnya gelombang 3 (DOC4 dan DOC6).** Cakupan dan keputusannya dipilih hari itu
 juga (D192, D210, D211; DOC1 selesai). Rencana ini terpisah dari
 milestone:
 ia tidak menambah syarat selesai M6 atau M7, tugasnya berawalan `DOC`
@@ -359,7 +359,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   Commit `32641b0`. Diperiksa sesi perencana: diff hanya menyentuh
   `docs/spec/stdlib.md` dan `docs/roadmap.md`, dan test korpus lolos
   saat dijalankan ulang.
-- [ ] **DOC3: `Markdown.parse` dan `Markdown.t`** (sesudah DOC2):
+- [x] **DOC3: `Markdown.parse` dan `Markdown.t`** (sesudah DOC2):
   - crate `pulldown-cmark` di `hex-runtime` (disetujui D192 poin 2),
     dengan ekstensi GFM dari D192 poin 3; program yang tidak memanggil
     `Markdown` tidak membawanya;
@@ -374,6 +374,47 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   bersarang dalam; kedua backend dan cek kebocoran; ukuran binary
   program tanpa `Markdown` tidak berubah; doc comment dan contoh untuk
   setiap item `pub` (test penjaga T192).
+
+  Catatan hasil (2026-11-29): crate `pulldown-cmark` 0.13.6 di
+  `hex-runtime` tanpa fitur bawaan (tanpa `html`, `getopts` dan binary-nya;
+  hanya `unicase` yang ikut masuk `Cargo.lock`), dengan tabel,
+  strikethrough, task list dan footnote (`ENABLE_FOOTNOTES`, gaya GFM).
+  `crates/hex-runtime/src/markdown.rs` membaca event-nya dan memberi larik
+  `step` datar; `lib/hex/Markdown.hex` berisi tipe `align`, `block`,
+  `inline`, `item`, `cell`, `t` persis seperti stdlib §6, `parse` yang
+  melipat `step` menjadi pohon dengan tumpukan sendiri, dan `slug`.
+  Didaftarkan di `hex-types/src/stdlib.rs` (modul bawaan) dan
+  `hex-codegen/src/lower/intrinsics.rs` (`parseRaw`, `slugRaw`). Program
+  tanpa `Markdown` sama persis ukurannya (853.624 byte, `--release` dengan
+  runtime release). Test: 8 unit test di `markdown.rs`, 5 test e2e
+  `markdown_*` (Cranelift dan `HEX_E2E_RELEASE=1`), 3 contoh doc.
+  `cargo test` penuh, fmt, clippy, `bench/check.sh --stats-only` (tanpa
+  regresi) dan cek Linux arm64 `--quick` lolos; satu test di luar tugas
+  ini (`websockets_over_tls`, hanya di putaran release) gagal sekali di
+  run penuh dan lolos saat dijalankan ulang sendirian. Commit `6143ea5`.
+  - **Cara menyeberang:** datar, seperti `Toml`. Rust berjalan lurus di
+    atas event dan memberi larik `step` (24 kasus, lewat `hex-ffi`, tanpa
+    `unsafe`); `Markdown.hex` melipatnya menjadi pohon dengan tumpukan di
+    larik. Jadi tidak ada rekursi sedalam dokumen: `>` 100.000 kali dan
+    daftar 3.000 tingkat terbaca tanpa overflow.
+  - **Yang dikerjakan Rust:** teks bersebelahan digabung, teks item
+    daftar rapat dibungkus `Paragraph` lagi, `checked`, `mailto:`, `lang`
+    dari `info`, `alt` gambar sebagai teks polos, dan id judul.
+  - **`Markdown.slug` ikut di sini,** bukan di DOC4, karena id judul
+    dihitung saat `parse` (D212 (g)).
+  - **Angka:** ketiga file spec dan README cocok dengan penghitung baris
+    di test (overview 16 judul, 4 tabel, 4 blok kode; reference 20, 14,
+    30; stdlib 18, 10, 17); 2,9 MB di-parse dalam sekitar 0,25 detik
+    (build debug); `hello` tanpa `Markdown` tetap 853.624 byte, dan
+    program yang memanggil `Markdown.parse` 1.287.944 byte, jadi sekitar
+    434 KB hanya di program yang memakainya.
+  - **Tidak dites:** kecocokan dengan test spec CommonMark dan GFM (itu
+    DOC4, lewat `toHtml`); `slug` terhadap `github-slugger` hanya lewat
+    contoh; Linux amd64 (akhir fase).
+  - **Satu pertanyaan, D225:** `tight` untuk daftar yang itemnya tanpa
+    teks langsung. Tidak mengubah HTML, jadi tidak menahan DOC4.
+  - Diperiksa sesi perencana: test `markdown_*` dan unit test runtime
+    diulang, lalu `hex` dipasang ulang.
 - [ ] **DOC4: `Markdown.toHtml`** (sesudah DOC3): `Markdown.t` menjadi
   `Html.t`, ditulis di Hex di atas variant-nya, jadi pengguna bisa
   menulis render sendiri untuk satu jenis blok dan memakai yang bawaan
@@ -499,6 +540,10 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   dari D192 (c). Nama bab di alamat dihitung dari judulnya. Tabel boleh
   digulir ke samping di layar sempit.
 
+
+  Ditambah 2026-11-29: T216 (`Http.static` dan `Mime`) selesai di M6
+  (`6bf203a`), jadi di tugas ini `src/public.hex` (satu route per file)
+  diganti `Http.static`, dan pewarna dari DOC10 dipasang ke blok kode.
   Test: setiap `##` dari ketiga file punya halaman (dibandingkan dengan
   daftar judul yang dibaca langsung dari file); dua judul yang memberi
   alamat sama adalah error build yang menyebut keduanya; snapshot satu
@@ -519,7 +564,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 
 ### F4. Sorot, tautan, pencarian
 
-- [ ] **DOC10: Sorot sintaks Hex** (D210 (b); sesudah DOC7):
+- [x] **DOC10: Sorot sintaks Hex** (D210 (b); sesudah DOC7):
   `highlight.hex` memecah kode menjadi komentar (termasuk `/* */`
   bersarang), string dan template dengan `${ }`, angka dengan
   akhirannya, kata kunci (reference §1), nama berhuruf besar, dan
@@ -530,6 +575,31 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   untuk setiap blok kode di spec dan setiap contoh di `doc.json`,
   gabungan teks tokennya sama persis dengan sumbernya; kode yang tidak
   lengkap (string tidak ditutup) tidak membuat build gagal.
+
+  Catatan hasil (2026-11-29, sesi Sonnet; commit `2f3463b`):
+  - **`docs/site/src/highlight.hex`:** `Highlight.tokens(code)` memberi
+    `{kind, text}`, `Highlight.toHtml(code)` memberi `<span
+    class="tok-...">`, dan `Highlight.forLanguage(language, code)`
+    menyorot `hex`, `hex ignore` dan `rescript`, yang lain polos. Tanpa
+    `<pre>`: pembungkusnya urusan DOC8 dan DOC9. Belum dipasang ke
+    halaman.
+  - **Jenis token:** `Comment`, `DocComment`, `StringLit`, `TemplateLit`,
+    `Interp` (`${` dan `}`; isinya kode lagi), `CharLit`, `Number`,
+    `Keyword` (29 kata reference §1), `UpperName`, dan dua yang tidak
+    diminta rencana: `TypeVar` (`'a`, supaya beda dari char) dan
+    `Attribute` (`@deriving`). Tipe bawaan tidak diwarnai. Warna sebagai
+    variabel CSS, terang dan gelap, kontrasnya dihitung, tidak dilihat.
+  - **Test:** `hex test` di paket kini 19 test. Teks utuh untuk 41 blok
+    `rescript` di spec (overview 4, reference 23, stdlib 14) dan 1.218
+    blok `hex` di doc comment `doc.json`; test gagal kalau tidak ada blok
+    atau kalau hampir tidak ada token berwarna. `docs_site_builds`
+    sekarang menyalin spec, menjalankan `hex doc --json` lalu `hex test`,
+    dan memeriksa bahwa kedua pemeriksaan itu benar-benar jalan.
+  - **Akibatnya:** `hex test` di `docs/site/` butuh `hex doc --json`
+    lebih dulu, dan gagal dengan pesan yang menyebut path-nya kalau
+    belum.
+  - **Tidak dites:** warna di browser, dan halaman dengan kode tersorot
+    (belum ada).
 - [ ] **DOC11: Tautan dicek saat build** (sesudah DOC8 dan DOC9):
   - tautan yang ditulis di kode situs selalu lewat `Http.href`;
   - saat build, setiap `href` di dalam situs (dari Markdown, dari
@@ -596,6 +666,11 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
 | DOC2 | pulldown-cmark tidak punya autolink GFM | D212 (h), diputuskan |
 | DOC7 | record satu field tidak bisa ditulis singkat: `{name, age}` adalah record, tetapi `{name}` adalah blok, dan pesannya ("expected `Std`, found `string`") tidak menyarankan `{name: name}`; spec tidak menyebut field singkat sama sekali | B12 di `docs/plan-m6.md` ("Perbaikan di luar fase") |
 | DOC7 | tidak ada halaman 404 sendiri: router menjawab teks `not found`, dan `Http.prerender` hanya menulis jawaban 200, jadi tidak bisa menulis `404.html` | D213 (diputuskan): situs menulis `404.html` sendiri di DOC14; `Http.notFound` untuk M6, catatan di T217 |
+| DOC3 | pulldown-cmark tidak memberi tanda daftar rapat, jadi `tight` dihitung dari ada tidaknya paragraf di item | D225 (terbuka) |
+| DOC3 | `hex-ffi` tidak menyeberangkan `bool`, dan `open` tidak bisa menjadi nama field (kata kunci; pesannya jelas) | catatan DOC3; tidak perlu tindakan |
+| DOC10 | file `.test.hex` adalah modul yang sama dengan file yang dites (`Highlight.tokens` ditolak di sana), tetapi contoh di doc comment ditulis seperti dari luar (`Highlight.Keyword`): dua aturan untuk nama yang sama, dan spec tidak menyebut keduanya berdampingan | di sini; diusulkan satu kalimat di stdlib §7 saat DOC13 |
+| DOC10 | pembantu yang mengubah `let mut` di luar dirinya tidak bisa menjadi closure bernama (reference §5), jadi tokenizer ditulis sebagai fungsi murni; sesuai spec, ongkosnya terasa | di sini; tidak perlu tindakan |
+| DOC10 | `hex test` mencetak `Console.log` dari test yang lolos, tanpa `-v` | di sini; perlu dicek terhadap stdlib §7 saat DOC13 |
 | DOC7 | route string `/:name` menang atas route bertipe, jadi cara `examples/site/src/public.hex` tidak bisa dipakai di samping route bertipe | catatan di T216 (`Http.static`), `docs/plan-m6.md` |
 
 ## Urutan dan ketergantungan
