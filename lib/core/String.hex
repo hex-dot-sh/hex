@@ -201,8 +201,18 @@ pub let repeat = (text: string, count: int): string => {
 
 let padded: (string, int, string, bool) => string
 
+let padTo = (text: string, length: int, pad: string, atStart: bool): string => {
+  // As in `repeat`: at most 4 bytes a character, so a result this long
+  // or shorter can be sized; one longer panics here, where `Task.isolate`
+  // catches it (B6).
+  if length > 2305843009213693952 && pad != "" {
+    panic(`pad length ${length} makes a string too long`)
+  }
+  padded(text, length, pad, atStart)
+}
+
 /**
-`padStart(text, length, pad)` returns `text` with `pad` repeated before it, cut to fit, until it is `length` characters long. It is unchanged when it is that long already, or `pad` is empty.
+`padStart(text, length, pad)` returns `text` with `pad` repeated before it, cut to fit, until it is `length` characters long. It is unchanged when it is that long already, or `pad` is empty, and panics for a result too long to be a string, where JS throws.
 
 ## Examples
 
@@ -211,7 +221,7 @@ let padded: (string, int, string, bool) => string
 "1234"->String.padStart(3, "0") == "1234"
 ```
 */
-pub let padStart = (text: string, length: int, pad: string): string => padded(text, length, pad, true)
+pub let padStart = (text: string, length: int, pad: string): string => padTo(text, length, pad, true)
 /**
 `padEnd(text, length, pad)` is `padStart` with the pad after the text.
 
@@ -221,7 +231,7 @@ pub let padStart = (text: string, length: int, pad: string): string => padded(te
 "ab"->String.padEnd(4, ".") == "ab.."
 ```
 */
-pub let padEnd = (text: string, length: int, pad: string): string => padded(text, length, pad, false)
+pub let padEnd = (text: string, length: int, pad: string): string => padTo(text, length, pad, false)
 
 /**
 `fromCodePoint(n)` returns the one-character text with this code point, or `None` for a surrogate or a number outside 0 to 0x10FFFF, where JS throws.

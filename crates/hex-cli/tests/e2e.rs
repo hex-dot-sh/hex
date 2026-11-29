@@ -15056,6 +15056,66 @@ fn sizes_too_big_are_out_of_memory_not_corruption() {
 }
 
 #[test]
+fn pads_too_long_panic_and_sizes_too_big_are_out_of_memory() {
+    // B6: `padStart` and `padEnd` collected into a Rust `String`, which
+    // aborted the process when it could not be allocated. A length past
+    // what a string can be sized for panics as `String.repeat` does, so
+    // `Task.isolate` catches it; an empty pad leaves the text as it is,
+    // as in JS.
+    let caught = run(
+        "padbig",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  switch Task.isolate(() => "7"->String.padStart(Int.maxValue, "0")) {
+  | Ok(s) => Console.log(String.length(s))
+  | Error(p) => Console.log(`isolated: ${p.message}`)
+  }
+  switch Task.isolate(() => "ab"->String.padEnd(4611686018427387904, "é")) {
+  | Ok(s) => Console.log(String.length(s))
+  | Error(p) => Console.log(`isolated: ${p.message}`)
+  }
+  Console.log("ab"->String.padEnd(Int.maxValue, ""))
+  Console.log("7"->String.padStart(3, "0"))
+  Console.log("ab"->String.padEnd(7, "éx€"))
+  Console.log("ab"->String.padStart(12, "0123456789"))
+  Console.log("a-b--c"->String.replaceAll("-", "<->"))
+  Console.log("héllo"->String.replaceAll("", "|"))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(caught.stderr, "");
+    assert_eq!(
+        caught.stdout,
+        "isolated: pad length 9223372036854775807 makes a string too long\n\
+         isolated: pad length 4611686018427387904 makes a string too long\n\
+         ab\n007\nabéx€éx\n0123456789ab\na<->b<-><->c\n|h|é|l|l|o|\n"
+    );
+    assert_eq!(caught.status, 0);
+    // Sizes that can be counted but not allocated are out of memory,
+    // which ends the program as `Array.make` does (D211), rather than a
+    // Rust allocation that aborts it: a pad of 2^61 two-byte characters,
+    // and random or derived bytes as many as an int holds.
+    for call in [
+        r#"String.length("é"->String.padEnd(2305843009213693952, "é"))"#,
+        "Bytes.length(Crypto.randomBytes(Int.maxValue))",
+        r#"Bytes.length(Crypto.pbkdf2Sha256(Bytes.fromString("pw"), Bytes.fromString("salt"), ~iterations=1, ~length=Int.maxValue))"#,
+    ] {
+        let run = run(
+            "oom",
+            &format!(
+                "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+                 Console.log({call})\n  Ok()\n}}\n"
+            ),
+            &[],
+        );
+        assert_eq!(run.stderr, "panic: out of memory\n", "{call}");
+        assert_eq!(run.status, 101, "{call}");
+        assert_eq!(run.stdout, "");
+    }
+}
+
+#[test]
 fn many_short_tasks_that_sleep_and_read_files() {
     // R8: a task woken by a blocking job (`Fs`) or a timer
     // (`Task.sleep`) may see it is done, go on and end before the job or

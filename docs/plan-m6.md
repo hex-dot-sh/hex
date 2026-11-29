@@ -4181,6 +4181,45 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
     seperti `Array.make` dan `String.repeat`. `hex_string_pad`
     (`string.rs`) mengumpulkan ke `String` Rust. Terkait:
     `Array.make(Int.maxValue, ())` macet.
+    - [x] **Selesai (2026-11-29; D211 menunggu keputusan).**
+      `hex_string_pad` menghitung ukuran hasil dulu (`pad` utuh sekian
+      kali, lalu potongannya, dengan `checked_*`) dan menulisnya ke satu
+      string (`build`). `padStart`/`padEnd` panic "pad length N makes a
+      string too long" di atas 2^61 karakter (kalau `pad` tidak kosong),
+      seperti `String.repeat`, jadi `Task.isolate` menangkapnya. Ukuran
+      di bawah itu yang tidak bisa dialokasikan menjadi `panic: out of
+      memory` dengan status 101, seperti `Array.make(2^60, "x")`, bukan
+      lagi SIGABRT (134). Ternyata OOM dari runtime belum pernah bisa
+      ditangkap `Task.isolate`, juga untuk `Array.make`; itu D211.
+    - **Akar yang sama, ikut diperbaiki:** `String.replaceAll` dengan
+      pengganti yang lebih panjang dari polanya (hasilnya bisa jauh
+      lebih besar dari input) tumbuh dengan `try_reserve`; pengganti yang
+      tidak lebih panjang tetap lewat `str::replace`, yang hasilnya tidak
+      lebih besar dari input dan punya jalur cepat untuk satu byte.
+      `Crypto.randomBytes(n)` dan `pbkdf2Sha256(~length)` membuat `bytes`
+      dulu (mimalloc) dan mengisinya di tempat, bukan `vec![0; n]`.
+    - **Ditinjau, tidak diubah:** `replace`, `toUpperCase`/`toLowerCase`,
+      `split`, `Array.join`, base64/hex: ukurannya kelipatan kecil dari
+      input yang sudah ada di memori. Sisa: `Regex.replace`/`replaceAll`
+      (`regex.rs`) masih membangun `String` Rust, dengan pengganti
+      `$1`, jadi hasil raksasa masih abort; perbaikannya sama dengan
+      `replaceAll` (`try_reserve`).
+    - **`Array.make(Int.maxValue, ())` bukan akar yang sama.** Elemen
+      `unit` berukuran nol, jadi `withCapacity` tidak butuh memori dan
+      `make` menjalankan `push` 2^63 kali; 10^8 kali sudah sekitar 1
+      detik. Tidak macet di runtime: `Task.timeout` menghentikannya. JS
+      menolak panjang array di atas 2^32 − 1 (RangeError); batas seperti
+      itu perlu keputusan sendiri, belum dibuat.
+    - **Kecepatan** (A/B release, instruksi): `replaceAll("-", "+")` 2
+      juta kali 1.804M → 1.807M; escape HTML (`&` dan `<`) 1 juta kali
+      5.473M → 4.920M (ruang untuk satu pengganti sejak awal);
+      `padStart(2, "0")` 2 juta kali 731M → 474M; `padEnd(40, "-=")`
+      8.532M → 2.186M.
+    - **Test:** e2e
+      `pads_too_long_panic_and_sizes_too_big_are_out_of_memory` (kedua
+      backend), unit
+      `pads_and_replacements_are_sized_before_they_are_written` dan
+      `random_bytes_and_keys_are_made_where_they_are_filled`.
   - **B4: compiler kena stack overflow pada rantai datar yang panjang**
     (`1 + 1 + ...` 2.000 suku di biner debug, `else if` 1.600): parser
     membatasi kedalaman bersarang (`MAX_DEPTH`), tetapi rantai kiri
