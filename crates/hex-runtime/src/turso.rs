@@ -37,9 +37,12 @@ use turso::{Builder, Connection};
 
 use crate::sqlite::{counted, inserts, path_of, Answer, Failure, Value};
 
-/// Arguments as the crate binds them, each by its placeholder (`?1`,
-/// `:name`).
-type Params = Vec<(String, turso::Value)>;
+/// Arguments as the crate binds them: by position, or, when a named one is
+/// used, each by its placeholder (`?1`, `:name`).
+enum Params {
+    Positional(Vec<turso::Value>),
+    Named(Vec<(String, turso::Value)>),
+}
 
 /// Runs `future` on this thread to its end. The default io of `turso` does
 /// its work inside `poll`, so a `Pending` comes after the io it waited
@@ -52,8 +55,12 @@ fn block_on<F: Future>(future: F) -> F::Output {
             self.0.unpark();
         }
     }
+    thread_local! {
+        /// This thread's waker, made once rather than for every call.
+        static WAKER: Waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+    }
     let mut future = std::pin::pin!(future);
-    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+    let waker = WAKER.with(Waker::clone);
     let mut cx = Context::from_waker(&waker);
     let mut pending = 0u32;
     loop {
@@ -399,20 +406,25 @@ fn bound(
             ),
         });
     }
-    let mut params = Vec::new();
-    for (i, value) in args.into_iter().enumerate().take(wanted) {
-        params.push((format!("?{}", i + 1), stored(value)));
-    }
+    let positional = args.into_iter().take(wanted).map(stored);
+    let mut used = Vec::new();
     for (name, value) in names.iter().zip(named) {
         let at = [":", "@", "$"]
             .iter()
             .map(|sigil| format!("{sigil}{name}"))
             .find(|p| written.contains(p));
         if let Some(at) = at {
-            params.push((at, stored(value)));
+            used.push((at, stored(value)));
         }
     }
-    Ok(params)
+    if used.is_empty() {
+        return Ok(Params::Positional(positional.collect()));
+    }
+    let mut params: Vec<_> = (positional.enumerate())
+        .map(|(i, value)| (format!("?{}", i + 1), value))
+        .collect();
+    params.append(&mut used);
+    Ok(Params::Named(params))
 }
 
 fn run(connection: &Connection, sql: &str, params: Params) -> Result<Answer, Failure> {
@@ -420,16 +432,27 @@ fn run(connection: &Connection, sql: &str, params: Params) -> Result<Answer, Fai
         let mut statement = connection.prepare_cached(sql).await?;
         let columns = statement.column_names();
         let width = columns.len();
-        let mut found = statement.query(params).await?;
         let mut rows = Vec::new();
-        while let Some(row) = found.next().await? {
-            let mut values = Vec::with_capacity(width);
-            for i in 0..width {
-                values.push(read(row.get_value(i)?));
+        if width == 0 {
+            // A statement that gives no rows, as most writes: run to the
+            // end without reading rows.
+            match params {
+                Params::Positional(p) => statement.execute(p).await?,
+                Params::Named(p) => statement.execute(p).await?,
+            };
+        } else {
+            let mut found = match params {
+                Params::Positional(p) => statement.query(p).await?,
+                Params::Named(p) => statement.query(p).await?,
+            };
+            while let Some(row) = found.next().await? {
+                let mut values = Vec::with_capacity(width);
+                for i in 0..width {
+                    values.push(read(row.get_value(i)?));
+                }
+                rows.push(values);
             }
-            rows.push(values);
         }
-        drop(found);
         let changed = statement.n_change() as i64;
         let inserted = (changed > 0 && inserts(sql)).then(|| connection.last_insert_rowid());
         Ok(Answer {
@@ -710,7 +733,11 @@ pub fn turso_tx_execute_multiple(tx: &Transaction, sql: String) -> Result<i64, F
 /// The references of a migration that name no row, as `PRAGMA
 /// foreign_key_check` finds them.
 fn broken_references(connection: &Connection) -> Result<Vec<String>, Failure> {
-    let answer = run(connection, "PRAGMA foreign_key_check", Vec::new())?;
+    let answer = run(
+        connection,
+        "PRAGMA foreign_key_check",
+        Params::Positional(Vec::new()),
+    )?;
     Ok((answer.rows.iter())
         .map(|row| {
             let text = |i: usize| match row.get(i) {
