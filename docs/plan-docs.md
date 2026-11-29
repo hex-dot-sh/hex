@@ -239,10 +239,10 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   `api.hex` (membaca `doc.json`), `highlight.hex`, `links.hex`,
   `search.hex`, `main.hex` (`Flag`: `serve` atau `--build`), dan
   `public/` untuk CSS dan skrip pencarian.
-- **Alamat:** `/` (beranda), `/overview/`, `/reference/<bab>/`,
-  `/stdlib/<bab>/` (prosa `stdlib.md`), `/std/` (daftar modul) dan
-  `/std/<Modul>/` dengan `#item`. Bentuk pastinya ditetapkan di DOC7,
-  sebagai konstruktor `Routes.t`.
+- **Alamat** (ditetapkan DOC7 sebagai konstruktor `Routes.t`): `/`
+  (beranda), `/overview`, `/reference/<bab>`, `/stdlib/<bab>` (prosa
+  `stdlib.md`), `/std` (daftar modul) dan `/std/<Modul>` dengan
+  `#item`.
 
 ## Tugas
 
@@ -404,7 +404,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 
 ### F3. Kerangka dan isi situs
 
-- [ ] **DOC7: Paket situs** (D210 (a); tidak menunggu F1 dan F2):
+- [x] **DOC7: Paket situs** (D210 (a); tidak menunggu F1 dan F2):
   - `docs/site/` dengan `hex.toml`, `Routes.t` dengan
     `@deriving(Http.Route)`, layout (navigasi, daftar isi di samping,
     `lang="en"`), `public/style.css`, dan `main` yang memilih `serve`
@@ -420,6 +420,38 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   build di `Fs.withMemory` dengan snapshot daftar file; test e2e
   `docs_site_builds` di file sendiri, `crates/hex-cli/tests/docs_site.rs`
   (kedua backend).
+
+  Catatan hasil (2026-11-29, sesi Sonnet; commit `f4497e4`):
+  - **Paket `docs` di `docs/site/`:** `routes.hex`, `toc.hex`,
+    `layout.hex`, `pages.hex`, `app.hex`, `public.hex`, `site.hex`,
+    `options.hex` (`@deriving(Flag)`), `sources.hex`, `main.hex`,
+    `public/style.css` dan `README.md`. `.gitignore` mendapat
+    `/docs/site/docs` dan `/docs/site/dist`.
+  - **`Routes.t` seperti usulan:** `Home` (`/`), `Overview`
+    (`/overview`), `Reference({chapter})`, `Stdlib({chapter})`,
+    `StdIndex` (`/std`) dan `Std({name})`. Alamat tanpa garis miring
+    penutup; di disk tetap `overview/index.html`.
+  - **Untuk DOC8 dan DOC9:** daftar bab dan modul masih sementara di
+    `src/toc.hex`, dan `App.paths()` dibuat darinya; yang tidak ada di
+    daftar menjawab 404 di dalam kerangka. `App.routes(sources)` sudah
+    menerima `Sources.t` (`specDir`, `docJson`) tetapi belum
+    memakainya. Navigasi atas menaut ke bab pertama `Toc` dan panik
+    kalau daftarnya kosong. `Layout.page(~title, ~side, children)`:
+    daftar isi `###` belum ada, tempatnya di `aside` yang sama.
+  - **`public/` satu route per file,** dibaca saat router dibuat, bukan
+    `/:name` seperti `examples/site`: route string menang atas route
+    bertipe, jadi `/:name` akan menjawab `/overview` dengan 404. File
+    yang ditambah saat server jalan baru muncul sesudah restart.
+  - **Test:** `hex test` di paket, 9 test (tiap konstruktor, alamat
+    `Http.href`, kerangka, 404 dan 405, build di `Fs.withMemory` dengan
+    11 file, halaman build sama dengan yang dilayani, route `public/`
+    di samping route bertipe, flag); `cargo test -p hex-cli --test
+    docs_site` dengan kedua backend, build kedua tanpa perubahan byte.
+    Sesi perencana mengulang `hex test` dengan `hex` terpasang (9
+    lolos); test e2e-nya diulang sesudah DOC5 selesai.
+  - **Tidak dites:** `serve` lewat soket sungguhan, tampilan CSS di
+    browser, dan Linux.
+  - Tiga temuan tentang bahasa dan stdlib ada di "Temuan dogfooding".
 - [ ] **DOC8: Halaman referensi bahasa** (sesudah DOC4 dan DOC7; D210
   (d)): `overview.md`, `reference.md` dan `stdlib.md` dibaca saat build
   dan saat dilayani, dipecah menjadi satu halaman per judul `##`, dengan
@@ -490,13 +522,28 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   hasil, masing-masing dengan nomor keputusan atau commit-nya.
 - [ ] **DOC14: Penerimaan.** Satu perintah (`scripts/docs.sh`, dengan
   `hex` dari PATH atau dari `HEX`: `hex doc --json` di paket situs,
-  `hex build`, lalu `--build`) menulis `dist/` dari checkout bersih. Test e2e: kedua backend di macOS dan
+  `hex build`, lalu `--build`) menulis `dist/` dari checkout bersih. Build
+  juga menulis `404.html` dari halaman "Not found" situs, dengan `Fs`
+  sendiri (D213 (a), kalau disetujui). Test e2e: kedua backend di macOS dan
   Linux; snapshot daftar file; build kedua tidak mengubah satu byte pun;
   isi tiap file sama dengan jawaban server untuk alamatnya. `README.md`
   paket situs, satu baris di `README.md` repo, dan `docs/roadmap.md`
   diperbarui.
 - [ ] **DOC15: Host dan deploy** (D210 (e), ditunda): keputusan dulu,
   lalu tugasnya ditulis di sini.
+
+## Temuan dogfooding
+
+Yang ditemukan tentang bahasa, stdlib dan alat saat membuat situs. Tiap
+temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
+
+| Dari | Temuan | Dicatat di |
+| --- | --- | --- |
+| DOC0 | `hex --version` hanya `hex 0.0.1`, tanpa commit; `hex` yang di-symlink tidak menemukan runtime-nya | DOC0 (diakali dengan `VERSION` dan salinan); belum diusulkan sebagai perubahan |
+| DOC2 | pulldown-cmark tidak punya autolink GFM | D212 (h), diputuskan |
+| DOC7 | record satu field tidak bisa ditulis singkat: `{name, age}` adalah record, tetapi `{name}` adalah blok, dan pesannya ("expected `Std`, found `string`") tidak menyarankan `{name: name}`; spec tidak menyebut field singkat sama sekali | B12 di `docs/plan-m6.md` ("Perbaikan di luar fase") |
+| DOC7 | tidak ada halaman 404 sendiri: router menjawab teks `not found`, dan `Http.prerender` hanya menulis jawaban 200, jadi tidak bisa menulis `404.html` | D213 (terbuka) |
+| DOC7 | route string `/:name` menang atas route bertipe, jadi cara `examples/site/src/public.hex` tidak bisa dipakai di samping route bertipe | catatan di T216 (`Http.static`), `docs/plan-m6.md` |
 
 ## Urutan dan ketergantungan
 

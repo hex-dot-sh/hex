@@ -2634,6 +2634,13 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   atau gzip yang sudah dikompres lebih dulu (T159), dan penolakan
   `..` serta symlink keluar. Tidak melayani salinan `htmx.js` bawaan
   (dibatalkan D191). Test: snapshot header, rentang, 304, dan path berbahaya.
+
+  Catatan dari situs dokumentasi (DOC7, 2026-11-29): route string
+  menang atas route bertipe, jadi route `/:name` untuk file statis
+  menjawab `/overview` dengan 404 sebelum route bertipe dicoba. Paket
+  `docs/site/` mengakalinya dengan satu route per file. `Http.static`
+  dengan `~prefix="/"` perlu meneruskan ke route lain kalau file-nya
+  tidak ada, dan itu perlu test.
 - [ ] **T237: `Http.Request.put` dan `head`** (D176): pembuat request
   untuk `Http.test` seperti `Http.Request.get`, `post`, `patch` dan
   `delete`, supaya route `PUT` dan jawaban `HEAD` bisa dicoba. Test:
@@ -4234,6 +4241,20 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
     template, `String.slice(3, 3)` di tengah karakter, kunci yang
     diganti `Map.set`, `Task.timeout` dengan `~ms=0`, dan deadlock
     channel yang macet diam-diam.
+
+- [ ] **Ditemukan saat membuat situs dokumentasi (DOC7 di
+  `docs/plan-docs.md`, 2026-11-29), belum diperbaiki.** Dicoba ulang
+  dengan `hex` dari commit 55f0f0c.
+  - **B12: record satu field tidak bisa ditulis singkat.** `{name, age}`
+    dibaca sebagai record dengan field singkat, tetapi `{name}` dibaca
+    sebagai blok berisi `name`. Jadi `let a: r = {name}` gagal dengan
+    "expected `r`, found `string`", dan `Std({name})` dengan "expected
+    `Std`, found `string`" (yang juga menyebut konstruktor sebagai
+    tipe). Di pattern, `{name}` jalan. Reference §7 tidak menyebut field
+    singkat sama sekali, jadi ada dua hal: keputusan (apakah field
+    singkat masuk spec, dan apa arti `{name}`), dan paling sedikit pesan
+    error yang menyarankan `{name: name}` kalau blok berisi satu nama
+    ditemukan di tempat record dengan field itu diharapkan.
 
 ## Urutan dan ketergantungan
 

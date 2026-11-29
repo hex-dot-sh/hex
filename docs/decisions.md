@@ -121,6 +121,7 @@ Masih di sini (2026-11-14):
 | D210 | diputuskan | situs dokumentasi Hex dibuat dengan Hex (`docs/plan-docs.md`): referensi bahasa dan stdlib, Markdown lewat modul `Markdown` (D192), `hex doc --json` (D211), berbahasa Inggris; paket di `docs/site/`, pewarna sintaks ditulis di Hex, `search.json` dengan skrip kecil, bagian spec yang sementara tampil apa adanya; host (e) ditunda; DOC1 selesai, DOC2–DOC15 belum |
 | D211 | diputuskan | `hex doc --json`: `target/doc/doc.json` saja, signature sebagai teks dengan rentang tautan, `version: 1` dan boleh berubah sebelum v0.1, modul yang sama dengan HTML; HTML `hex doc` ikut merender Markdown (DOC6); DOC5 dan DOC6 belum dikerjakan |
 | D212 | diputuskan | bentuk `Markdown.t` (DOC2 selesai, DOC3 dan DOC4 belum): dua variant `block`/`inline` dan `t = array<block>`, `tight` di list, tanpa posisi, footnote di tempatnya dan dikumpulkan `toHtml`, definisi tautan tidak disimpan, `SoftBreak`, id judul saat `parse`, autolink GFM tidak dibaca, URL berbahaya dikosongkan tanpa `~allowHtml`; spec ditulis sesuai usulan |
+| D213 | terbuka | halaman 404 sendiri: router hanya menjawab teks `not found`, dan `Http.prerender` tidak bisa menulis `404.html` (temuan DOC7); usul: situs docs menulis `404.html` sendiri sekarang, `Http.notFound` diputuskan terpisah |
 
 ---
 
@@ -8495,3 +8496,32 @@ Masih di sini (2026-11-14):
   dan (b)–(g) serta (j) seperti di spec. Stdlib §6 tidak perlu diubah.
 - **Status:** diputuskan (Damaera, 2026-11-29); DOC2 selesai, DOC3 dan
   DOC4 belum dikerjakan
+
+## [2026-11-29] D213. Halaman 404 sendiri, di server dan di `Http.prerender` (temuan DOC7)
+- **Konteks:** ditemukan saat membuat paket situs dokumentasi
+  (`docs/site/`, DOC7 di `docs/plan-docs.md`). Stdlib §5 tidak menyebut
+  apa jawaban router untuk alamat yang tidak cocok dengan route mana pun.
+  Sekarang `Http.router` menjawab 404 dengan teks polos `not found`, dan
+  tidak ada cara menggantinya (`Http.notFound` atau route cadangan tidak
+  ada). Handler route bertipe bisa menjawab 404 dengan halamannya sendiri
+  (`Http.html(page, ~status=404)`), tetapi hanya untuk alamat yang cocok
+  dengan sebuah route, misalnya `/std/TidakAda`. `Http.prerender`
+  menolak jawaban selain 200 (`BadStatus`, D164), jadi tidak bisa menulis
+  `404.html`, file yang dicari host statis untuk alamat yang tidak ada.
+- **Opsi:**
+  - (a) Tidak ada perubahan stdlib. Program yang butuh `404.html`
+    menulisnya sendiri sesudah `Http.prerender`:
+    `Fs.writeText(Path.join([outDir, "404.html"]),
+    Html.toString(Pages.notFound()))`. Server tetap menjawab teks polos
+    untuk alamat di luar route.
+  - (b) `Http.notFound(r, handler)` di router: jawaban untuk request yang
+    tidak cocok dengan route mana pun, lewat middleware seperti route
+    lain. `Http.prerender` mendapat `~notFound="404.html"` yang menulis
+    jawaban itu (status 404 diterima hanya di sana).
+  - (c) Hanya di `Http.prerender`: `~notFound: option<Html.t>`, tanpa
+    mengubah router.
+- **Usulan:** (a) untuk situs dokumentasi sekarang (masuk DOC14, tanpa
+  menunggu apa pun), dan (b) sebagai usulan untuk fase server web M6, di
+  dekat T217 (middleware), karena server sungguhan juga butuh halaman 404
+  di dalam layout-nya. (c) menambah API yang hanya menjawab separuhnya.
+- **Status:** terbuka (menunggu Damaera); tidak menahan tugas DOC mana pun
