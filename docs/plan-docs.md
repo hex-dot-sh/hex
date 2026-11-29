@@ -120,6 +120,58 @@ Aturan `CLAUDE.md` berlaku, ditambah:
   hanya path sendiri, dan DOC3 (yang menambah crate dan menyentuh
   `hex-runtime`) tidak dikerjakan bersamaan dengan tugas runtime lain.
 
+## Siapa yang mengerjakan
+
+Diminta Damaera (2026-11-29): rencananya dulu, lalu pengerjaannya di
+sesi baru atau subagent dengan model yang lebih murah, bukan semuanya
+dengan Fable.
+
+- **Satu tugas, satu sesi baru,** satu per satu (checkout bersama, dan
+  worktree memenuhi disk). Sesi itu memakai model di tabel di bawah,
+  menulis catatan hasil di bawah tugasnya, dan commit path-nya sendiri.
+- **Subagent** hanya untuk pencarian dan pembacaan di dalam satu sesi
+  (model termurah), bukan untuk menulis kode tugas.
+- **Model termahal hanya untuk merancang:** rencana ini, keputusan, dan
+  tinjauan akhir sebuah tugas dari diff dan catatan hasilnya. Ia tidak
+  mengulang pekerjaannya.
+- **Hex bahasa baru:** tidak ada model yang pernah melihatnya, dan model
+  yang lebih murah lebih sering salah menebak sintaks atau stdlib. Yang
+  menahannya: brief menunjuk contoh yang sudah jalan untuk ditiru,
+  compiler dan test menjadi gerbang, dan sesi berhenti lalu bertanya
+  kalau spec tidak menjawab. Tugas naik satu tingkat model kalau dua kali
+  gagal di gerbang yang sama.
+
+| Tugas | Model | Alasan | Yang ditiru |
+| --- | --- | --- | --- |
+| DOC2 | Opus | bentuk `Markdown.t` sulit diubah sesudah dipakai | stdlib §6 (`Toml`, `Regex`), D192 |
+| DOC3 | Opus | runtime Rust, nilai Hex bersarang dari Rust, risiko terbesar | `Toml` dan `Regex` di `lib/hex` dan `hex-runtime` |
+| DOC4 | Sonnet | Hex di atas variant yang sudah ada; gerbangnya contoh CommonMark | `lib/hex/Html.hex` |
+| DOC5 | Sonnet | penulis kedua di atas data yang sudah terkumpul | `page_html` di `doc.rs`, test `hex_doc_writes_pages_for_the_package_deps_and_std` |
+| DOC6 | Sonnet | kecil, di satu file | `doc.rs` |
+| DOC7 | Sonnet | menyalin susunan yang sudah jalan | `examples/site/` dan test e2e-nya |
+| DOC8 | Sonnet | sesudah DOC4 dan DOC7 ada | `examples/site/src/pages.hex` |
+| DOC9 | Sonnet | sesudah DOC5 ada; bentuk JSON-nya sudah tetap | contoh `@deriving(Json)` di `lib/core/Json.hex` |
+| DOC10 | Sonnet | tokenizer kecil dengan test sifat (teks utuh) | reference §1, `hex.tmLanguage.json` |
+| DOC11 | Sonnet | menjalani pohon yang sudah ada | `Http.prerender` di `lib/hex/Http.hex` |
+| DOC12 | Sonnet | indeks JSON dan satu skrip kecil | DOC9 |
+| DOC13 | Opus | menilai pertentangan di spec, bukan menulis kode | `docs/decisions.md` |
+| DOC14 | Sonnet | merangkai yang sudah ada | `site_example_builds_and_serves` |
+
+Brief untuk sesi baru cukup pendek, karena tugasnya sudah tertulis di
+sini:
+
+```text
+Kerjakan DOC<n> dari docs/plan-docs.md, dan hanya itu. Baca dulu
+CLAUDE.md, bagian "Cara kerja" rencana itu, tugasnya, keputusan yang
+disebutnya di docs/decisions.md, dan file di kolom "Yang ditiru".
+Selesai berarti: test yang disebut tugasnya ada dan lolos, cargo test
+penuh sekali, cargo fmt dan clippy bersih, catatan hasil ditulis di
+bawah tugasnya, kotaknya dicentang, dan path milikmu di-commit dengan
+menyebut namanya (sesi lain bekerja di checkout yang sama). Kalau spec
+atau keputusan tidak menjawab sesuatu, catat di docs/decisions.md
+(pertanyaan, opsi, usulan) dan berhenti untuk bertanya.
+```
+
 ## Keputusan
 
 Cakupannya (Damaera, 2026-11-29; lihat `docs/decisions.md`):
