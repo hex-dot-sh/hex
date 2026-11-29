@@ -1,0 +1,113 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: "&raw[..first_std]"
+---
+{
+  "version": 1,
+  "package": "guide",
+  "modules": [
+    {
+      "group": "guide",
+      "module": "Greet",
+      "origin": null,
+      "hidden": false,
+      "doc": "Greetings and colors.",
+      "examples": [],
+      "items": [
+        {
+          "name": "hello",
+          "kind": "let",
+          "signature": "let hello: string => string",
+          "links": [],
+          "doc": "`hello(name)` greets someone by name.\n\n## Examples\n\n```hex\nhello(\"Hex\") == \"hi Hex\"\n```",
+          "examples": [
+            "let exampleHello = () => {\n  Console.log(hello(\"Hex\"))\n  // Output: hi Hex\n}"
+          ]
+        },
+        {
+          "name": "color",
+          "kind": "type",
+          "signature": "type color =\n  | Red\n  | Blue",
+          "links": [],
+          "doc": "A color.",
+          "examples": []
+        },
+        {
+          "name": "paint",
+          "kind": "let",
+          "signature": "let paint: Greet.color => Greet.color",
+          "links": [
+            {"start": 11, "end": 22, "group": "guide", "module": "Greet", "item": "color"},
+            {"start": 26, "end": 37, "group": "guide", "module": "Greet", "item": "color"}
+          ],
+          "doc": "Gives the same color back.",
+          "examples": []
+        },
+        {
+          "name": "plain",
+          "kind": "let",
+          "signature": "let plain: int",
+          "links": [],
+          "doc": null,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "group": "guide",
+      "module": "Main",
+      "origin": null,
+      "hidden": false,
+      "doc": null,
+      "examples": [],
+      "items": [
+        {
+          "name": "main",
+          "kind": "let",
+          "signature": "let main: array<string> => result<unit, Error.t>",
+          "links": [
+            {"start": 40, "end": 47, "group": "std", "module": "Error", "item": "t"}
+          ],
+          "doc": null,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "group": "Side",
+      "module": "Side.Main",
+      "origin": null,
+      "hidden": false,
+      "doc": null,
+      "examples": [],
+      "items": [
+        {
+          "name": "main",
+          "kind": "let",
+          "signature": "let main: array<string> => result<unit, Error.t>",
+          "links": [
+            {"start": 40, "end": 47, "group": "std", "module": "Error", "item": "t"}
+          ],
+          "doc": null,
+          "examples": []
+        }
+      ]
+    },
+    {
+      "group": "Side",
+      "module": "Side.Note",
+      "origin": null,
+      "hidden": false,
+      "doc": null,
+      "examples": [],
+      "items": [
+        {
+          "name": "shout",
+          "kind": "let",
+          "signature": "let shout: string => string",
+          "links": [],
+          "doc": "A short note.",
+          "examples": []
+        }
+      ]
+    },

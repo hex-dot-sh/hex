@@ -4,6 +4,9 @@
 //! Each module is one page in `target/doc/`, with the signature, the
 //! `/** */` comment, and any `example...` from the module's `.test.hex`. A name in a
 //! signature links to the type it names.
+//!
+//! `hex doc --json` writes the same modules and items as one file,
+//! `target/doc/doc.json`, for programs to read (D211, DOC5).
 
 use std::collections::HashMap;
 use std::fs;
@@ -24,32 +27,50 @@ use crate::build;
 use crate::cli::{self, FAILED};
 use crate::package::{self, Package};
 
-const USAGE: &str = "hex doc";
+const USAGE: &str = "hex doc [--json]";
 
 pub const HELP: &str = "\
 hex doc - write HTML documentation
 
-Usage: hex doc
+Usage: hex doc [--json]
 
 In a directory that has `hex.toml`, writes one HTML page per module to
 `target/doc/`: this package, its dependencies, and `std`. A page lists each
 `pub` item with its signature, its `/** */` comment, and an `example...`
 from the module's `.test.hex` (`exampleSplit` belongs to `split`).
+
+--json  Write `target/doc/doc.json` instead, for programs to read, and no
+        HTML. The same modules and items, in this shape (`version` is 1
+        and may change before v0.1):
+
+  {\"version\": 1, \"package\": name, \"modules\": [module]}
+  module: group (the package, a dependency, or `std`), module, origin
+    (null, or {kind: \"core\" | \"builtin\" | \"tests\", path} where `path` is
+    `hex/http` for builtin and null otherwise), hidden, doc (Markdown or
+    null), examples (array of source text), items
+  item: name (also its anchor), kind (`let`, `type`, `trait` or
+    `module`), signature (text), links, doc, examples
+  link: start and end (byte offsets into `signature`, as `String.slice`
+    counts them), group, module, item: the item the name points to
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
     if cli::wants_help(args) {
         return cli::help(HELP);
     }
-    if let Some(arg) = args.first() {
-        return cli::usage_error("doc", &format!("unknown argument `{arg}`"), USAGE);
+    let mut json = false;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => json = true,
+            _ => return cli::usage_error("doc", &format!("unknown argument `{arg}`"), USAGE),
+        }
     }
     let pkg = match package::load(Path::new(".")) {
         Ok(Some(pkg)) => pkg,
         Ok(None) => return cli::usage_error("doc", "run it in a directory with `hex.toml`", USAGE),
         Err(status) => return ExitCode::from(status),
     };
-    match write(&pkg) {
+    match write(&pkg, json) {
         Ok(index) => {
             println!("wrote {index}");
             ExitCode::SUCCESS
@@ -58,7 +79,7 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-fn write(pkg: &Package) -> Result<String, u8> {
+fn write(pkg: &Package, json: bool) -> Result<String, u8> {
     let src = pkg
         .main
         .parent()
@@ -119,6 +140,27 @@ fn write(pkg: &Package) -> Result<String, u8> {
     );
     let pages = pages(&res, &checked, &pkg.name, &pkg.mounts.deps, &mut loader);
     let out = PathBuf::from("target/doc");
+    if json {
+        // Only the one file: the HTML of an earlier `hex doc` stays.
+        let path = out.join("doc.json");
+        fs::create_dir_all(&out).map_err(|e| {
+            eprintln!(
+                "hex: cannot create `{}`: {}",
+                out.display(),
+                cli::io_text(&e)
+            );
+            FAILED
+        })?;
+        fs::write(&path, json_text(&pkg.name, &pages)).map_err(|e| {
+            eprintln!(
+                "hex: cannot write `{}`: {}",
+                path.display(),
+                cli::io_text(&e)
+            );
+            FAILED
+        })?;
+        return Ok(path.display().to_string());
+    }
     if out.exists() {
         fs::remove_dir_all(&out).map_err(|e| {
             eprintln!(
@@ -183,6 +225,8 @@ struct Page {
 
 struct DocItem {
     anchor: String,
+    /// `let`, `type`, `trait` or `module`.
+    kind: &'static str,
     signature: String,
     doc: Option<String>,
     examples: Vec<String>,
@@ -306,6 +350,14 @@ fn render_members(
             format!("{prefix}.{}", def.name)
         };
         let signature = signature(res, checked, id);
+        let kind = match def.kind {
+            hex_types::DefKind::Value { .. } => "let",
+            hex_types::DefKind::Type => "type",
+            hex_types::DefKind::Trait => "trait",
+            hex_types::DefKind::Module => "module",
+            // Not listed: only values, types, traits and modules are.
+            hex_types::DefKind::Constructor | hex_types::DefKind::TypeVar => "let",
+        };
         let doc = def
             .span
             .and_then(|span| find_item(items, span))
@@ -323,6 +375,7 @@ fn render_members(
             hex_types::DefKind::Module | hex_types::DefKind::Trait => {
                 out.push(DocItem {
                     anchor,
+                    kind,
                     signature,
                     doc,
                     examples: own_examples,
@@ -338,6 +391,7 @@ fn render_members(
             }
             _ => out.push(DocItem {
                 anchor,
+                kind,
                 signature,
                 doc,
                 examples: own_examples,
@@ -597,6 +651,7 @@ fn page_html(package: &str, page: &Page, pages: &[Page]) -> String {
 
 struct Link {
     group: String,
+    module: String,
     file: String,
     anchor: String,
 }
@@ -626,6 +681,7 @@ fn link_map(pages: &[Page], group: &str) -> HashMap<String, Link> {
                 key,
                 Link {
                     group: page.group.clone(),
+                    module: page.module.clone(),
                     file: page.file.clone(),
                     anchor: item.anchor.clone(),
                 },
@@ -636,46 +692,197 @@ fn link_map(pages: &[Page], group: &str) -> HashMap<String, Link> {
 }
 
 fn linkify(text: &str, group: &str, file: &str, links: &HashMap<String, Link>) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for (start, end, key) in link_spans(text, links) {
+        out.push_str(&escape(&text[at..start]));
+        let link = &links[key];
+        let href = if link.group == group && link.file == file {
+            format!("#{}", escape(&link.anchor))
+        } else {
+            format!(
+                "../{}/{}#{}",
+                escape(&link.group),
+                escape(&link.file),
+                escape(&link.anchor)
+            )
+        };
+        out.push_str(&format!("<a href=\"{href}\">{}</a>", escape(key)));
+        at = end;
+    }
+    out.push_str(&escape(&text[at..]));
+    out
+}
+
+/// The names in `text` that `links` knows, as byte ranges (`String.slice`
+/// counts bytes) with the key of each, in order and not overlapping. The
+/// longest key wins where two start at one place.
+fn link_spans<'a>(text: &str, links: &'a HashMap<String, Link>) -> Vec<(usize, usize, &'a str)> {
     let mut keys: Vec<&str> = links.keys().map(String::as_str).collect();
     keys.sort_by_key(|key| std::cmp::Reverse(key.len()));
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let rest: String = chars[i..].iter().collect();
+    let mut spans = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        let rest = &text[at..];
         let found = keys.iter().find_map(|key| {
             if !rest.starts_with(key) {
                 return None;
             }
-            let end = i + key.chars().count();
-            let before_ok = i == 0 || !is_name(chars[i - 1]);
-            let after_ok = end >= chars.len() || !is_name(chars[end]);
+            let end = at + key.len();
+            let before_ok = text[..at].chars().next_back().is_none_or(|c| !is_name(c));
+            let after_ok = text[end..].chars().next().is_none_or(|c| !is_name(c));
             (before_ok && after_ok).then_some((*key, end))
         });
         if let Some((key, end)) = found {
-            let link = &links[key];
-            let href = if link.group == group && link.file == file {
-                format!("#{}", escape(&link.anchor))
-            } else {
-                format!(
-                    "../{}/{}#{}",
-                    escape(&link.group),
-                    escape(&link.file),
-                    escape(&link.anchor)
-                )
-            };
-            out.push_str(&format!("<a href=\"{href}\">{}</a>", escape(key)));
-            i = end;
+            spans.push((at, end, key));
+            at = end;
         } else {
-            out.push_str(&escape(&chars[i].to_string()));
-            i += 1;
+            at += rest.chars().next().map_or(1, char::len_utf8);
         }
     }
-    out
+    spans
 }
 
 fn is_name(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '.'
+}
+
+/// A JSON value whose objects keep the order they are built in, so that
+/// `doc.json` is the same text every time.
+enum Json {
+    Null,
+    Bool(bool),
+    Int(usize),
+    Str(String),
+    Array(Vec<Json>),
+    Object(Vec<(&'static str, Json)>),
+}
+
+impl Json {
+    fn text(value: &Option<String>) -> Json {
+        value.clone().map_or(Json::Null, Json::Str)
+    }
+
+    fn strings(values: &[String]) -> Json {
+        Json::Array(values.iter().cloned().map(Json::Str).collect())
+    }
+
+    fn scalar(&self) -> bool {
+        !matches!(self, Json::Array(_) | Json::Object(_))
+    }
+
+    fn write(&self, out: &mut String, indent: usize) {
+        match self {
+            Json::Null => out.push_str("null"),
+            Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Json::Int(n) => out.push_str(&n.to_string()),
+            Json::Str(text) => out.push_str(&serde_json::to_string(text).unwrap()),
+            Json::Array(values) if values.is_empty() => out.push_str("[]"),
+            Json::Array(values) => {
+                out.push_str("[\n");
+                for (i, value) in values.iter().enumerate() {
+                    out.push_str(&"  ".repeat(indent + 1));
+                    value.write(out, indent + 1);
+                    out.push_str(if i + 1 < values.len() { ",\n" } else { "\n" });
+                }
+                out.push_str(&"  ".repeat(indent));
+                out.push(']');
+            }
+            // An object of plain values is one line.
+            Json::Object(fields) if fields.iter().all(|(_, value)| value.scalar()) => {
+                out.push('{');
+                for (i, (key, value)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    out.push_str(&format!("\"{key}\": "));
+                    value.write(out, indent);
+                }
+                out.push('}');
+            }
+            Json::Object(fields) => {
+                out.push_str("{\n");
+                for (i, (key, value)) in fields.iter().enumerate() {
+                    out.push_str(&"  ".repeat(indent + 1));
+                    out.push_str(&format!("\"{key}\": "));
+                    value.write(out, indent + 1);
+                    out.push_str(if i + 1 < fields.len() { ",\n" } else { "\n" });
+                }
+                out.push_str(&"  ".repeat(indent));
+                out.push('}');
+            }
+        }
+    }
+}
+
+/// `doc.json` (D211): the modules and items `pages` holds, as the HTML
+/// shows them.
+fn json_text(package: &str, pages: &[Page]) -> String {
+    let modules: Vec<Json> = pages
+        .iter()
+        .map(|page| {
+            let links = link_map(pages, &page.group);
+            let origin = match &page.shipped {
+                Some(ModuleOrigin::BuiltIn { path, .. }) => Json::Object(vec![
+                    ("kind", Json::Str("builtin".to_string())),
+                    ("path", Json::Str(path.clone())),
+                ]),
+                Some(ModuleOrigin::Core) => Json::Object(vec![
+                    ("kind", Json::Str("core".to_string())),
+                    ("path", Json::Null),
+                ]),
+                Some(ModuleOrigin::Tests) => Json::Object(vec![
+                    ("kind", Json::Str("tests".to_string())),
+                    ("path", Json::Null),
+                ]),
+                _ => Json::Null,
+            };
+            let items: Vec<Json> = page
+                .items
+                .iter()
+                .map(|item| {
+                    let spans = link_spans(&item.signature, &links);
+                    let spans = spans.into_iter().map(|(start, end, key)| {
+                        let link = &links[key];
+                        Json::Object(vec![
+                            ("start", Json::Int(start)),
+                            ("end", Json::Int(end)),
+                            ("group", Json::Str(link.group.clone())),
+                            ("module", Json::Str(link.module.clone())),
+                            ("item", Json::Str(link.anchor.clone())),
+                        ])
+                    });
+                    let doc = item.doc.clone().filter(|doc| !doc.is_empty());
+                    Json::Object(vec![
+                        ("name", Json::Str(item.anchor.clone())),
+                        ("kind", Json::Str(item.kind.to_string())),
+                        ("signature", Json::Str(item.signature.clone())),
+                        ("links", Json::Array(spans.collect())),
+                        ("doc", Json::text(&doc)),
+                        ("examples", Json::strings(&item.examples)),
+                    ])
+                })
+                .collect();
+            Json::Object(vec![
+                ("group", Json::Str(page.group.clone())),
+                ("module", Json::Str(page.module.clone())),
+                ("origin", origin),
+                ("hidden", Json::Bool(page.hidden)),
+                ("doc", Json::text(&page.doc)),
+                ("examples", Json::strings(&page.examples)),
+                ("items", Json::Array(items)),
+            ])
+        })
+        .collect();
+    let mut out = String::new();
+    Json::Object(vec![
+        ("version", Json::Int(1)),
+        ("package", Json::Str(package.to_string())),
+        ("modules", Json::Array(modules)),
+    ])
+    .write(&mut out, 0);
+    out.push('\n');
+    out
 }
 
 fn escape(text: &str) -> String {

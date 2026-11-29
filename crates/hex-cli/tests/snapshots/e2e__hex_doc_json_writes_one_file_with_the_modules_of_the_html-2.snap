@@ -1,0 +1,41 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: "serde_json::to_string_pretty(env).unwrap()"
+---
+{
+  "doc": null,
+  "examples": [],
+  "group": "std",
+  "hidden": false,
+  "items": [
+    {
+      "doc": "`cwd()` returns the working directory of the process, as Node's `process.cwd()` does: an absolute path with no trailing `/` (except the root itself). When the directory was removed and cannot be read, it returns `/`.\n\n## Examples\n\n```hex\nEnv.cwd()->String.startsWith(\"/\") == true\n```",
+      "examples": [],
+      "kind": "let",
+      "links": [],
+      "name": "cwd",
+      "signature": "let cwd: () => string"
+    },
+    {
+      "doc": "`get(name)` returns the value of the environment variable `name`, or `None` when it is not set, where Node's `process.env[name]` gives `undefined`. A value that is not UTF-8 is read with U+FFFD in its place.\n\n## Examples\n\n```hex\nEnv.get(\"HEX_THIS_VARIABLE_IS_NOT_SET\") == None\nEnv.get(\"PATH\")->Option.isSome == true\n```",
+      "examples": [],
+      "kind": "let",
+      "links": [],
+      "name": "get",
+      "signature": "let get: string => option<string>"
+    },
+    {
+      "doc": "`withVars(vars, f)` runs `f` with `vars`, each a name and its value, as\nthe only environment variables, for tests: in `f` and the tasks it\nstarts, `get` sees those and no others; the last value for a name wins.\nNo other task sees them, and `cwd` and the programs `Process` runs keep\nthe real ones. It returns what `f` returns.\n\n## Examples\n\n```hex\nlet vars = [(\"HEX_MODE\", \"test\")]\nEnv.withVars(vars, () => Env.get(\"HEX_MODE\")) == Some(\"test\")\nEnv.withVars(vars, () => Env.get(\"PATH\")) == None\nEnv.get(\"HEX_MODE\") == None\n```",
+      "examples": [],
+      "kind": "let",
+      "links": [],
+      "name": "withVars",
+      "signature": "let withVars: (array<(string, string)>, () => 'a) => 'a"
+    }
+  ],
+  "module": "Env",
+  "origin": {
+    "kind": "builtin",
+    "path": "hex/env"
+  }
+}

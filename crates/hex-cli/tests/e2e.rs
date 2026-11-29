@@ -7330,13 +7330,11 @@ fn hex_test_runs_tests_at_the_same_time() {
     );
 }
 
-#[test]
-fn hex_doc_writes_pages_for_the_package_deps_and_std() {
-    // T113 (D75): `hex doc` writes one HTML page per module to `target/doc`,
-    // for this package, a path dependency, and `std`. A `pub` item shows
-    // its signature, its `/** */` comment, and the `example...` that names it.
-    // The `/*** */` at the top of a file is shown under the module's name (D103).
-    let dir = workdir("hexdoc");
+/// The package of `hex doc`'s tests: `guide`, with a path dependency
+/// `side`, a module with a doc comment, an example and a type that a
+/// signature names, and one without a doc comment.
+fn guide_package(name: &str) -> PathBuf {
+    let dir = workdir(name);
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::create_dir_all(dir.join("side/src")).unwrap();
     std::fs::write(
@@ -7388,6 +7386,16 @@ fn hex_doc_writes_pages_for_the_package_deps_and_std() {
         "/** A short note. */\npub let shout = (text: string): string => text\n",
     )
     .unwrap();
+    dir
+}
+
+#[test]
+fn hex_doc_writes_pages_for_the_package_deps_and_std() {
+    // T113 (D75): `hex doc` writes one HTML page per module to `target/doc`,
+    // for this package, a path dependency, and `std`. A `pub` item shows
+    // its signature, its `/** */` comment, and the `example...` that names it.
+    // The `/*** */` at the top of a file is shown under the module's name (D103).
+    let dir = guide_package("hexdoc");
     let output = Command::new(env!("CARGO_BIN_EXE_hex"))
         .arg("doc")
         .current_dir(&dir)
@@ -7404,6 +7412,290 @@ fn hex_doc_writes_pages_for_the_package_deps_and_std() {
     insta::assert_snapshot!(greet);
     insta::assert_snapshot!(note);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn hex_doc_in(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("doc")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+/// `target/doc/doc.json` of `hex doc --json` in `dir`, as text.
+fn doc_json_text(dir: &Path) -> String {
+    let output = hex_doc_in(dir, &["--json"]);
+    let (stdout, stderr) = text(&output);
+    assert_eq!(stderr, "", "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    assert_eq!(stdout, "wrote target/doc/doc.json\n");
+    std::fs::read_to_string(dir.join("target/doc/doc.json")).unwrap()
+}
+
+#[test]
+fn hex_doc_json_writes_one_file_with_the_modules_of_the_html() {
+    // DOC5 (D211): `hex doc --json` writes `target/doc/doc.json` and no
+    // HTML, the same text on every run. Its modules and items are those of
+    // the HTML pages of the same package, and every link is a byte range
+    // of its signature that names the item it points to.
+    let dir = guide_package("hexdoc-json");
+    let raw = doc_json_text(&dir);
+    assert_eq!(doc_json_text(&dir), raw, "the file differs between runs");
+    let listed: Vec<String> = std::fs::read_dir(dir.join("target/doc"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(listed, ["doc.json"], "no HTML is written");
+
+    // The package and its dependency, in full: the modules before those
+    // of `std`, which is too large to keep in a snapshot (61 modules).
+    // For `std`, the number of modules and one small module.
+    let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(json["version"], 1);
+    assert_eq!(json["package"], "guide");
+    let modules = json["modules"].as_array().unwrap();
+    let first_std = raw.find("    {\n      \"group\": \"std\"").unwrap();
+    insta::assert_snapshot!(&raw[..first_std]);
+    let std_modules: Vec<&serde_json::Value> =
+        modules.iter().filter(|m| m["group"] == "std").collect();
+    assert_eq!(std_modules.len(), modules.len() - 4);
+    let env = std_modules.iter().find(|m| m["module"] == "Env").unwrap();
+    insta::assert_snapshot!(serde_json::to_string_pretty(env).unwrap());
+
+    // Where a module comes from.
+    let origin = |module: &str| {
+        let found = std_modules.iter().find(|m| m["module"] == module);
+        found.unwrap()["origin"].to_string()
+    };
+    assert_eq!(origin("Http"), r#"{"kind":"builtin","path":"hex/http"}"#);
+    assert_eq!(origin("Map"), r#"{"kind":"core","path":null}"#);
+    assert_eq!(origin("Test"), r#"{"kind":"tests","path":null}"#);
+    assert!(modules[0]["origin"].is_null());
+
+    // Every link: a range that `String.slice` takes, over the name of an
+    // item that is in the file.
+    let item_of = |group: &str, module: &str, name: &str| {
+        modules
+            .iter()
+            .filter(|m| m["group"] == group && m["module"] == module)
+            .flat_map(|m| m["items"].as_array().unwrap())
+            .any(|item| item["name"] == name)
+    };
+    let mut links = 0;
+    for module in modules {
+        for item in module["items"].as_array().unwrap() {
+            assert!(
+                ["let", "type", "trait", "module"].contains(&item["kind"].as_str().unwrap()),
+                "{item}"
+            );
+            let signature = item["signature"].as_str().unwrap();
+            let mut end_before = 0;
+            for link in item["links"].as_array().unwrap() {
+                let (start, end) = (
+                    link["start"].as_u64().unwrap(),
+                    link["end"].as_u64().unwrap(),
+                );
+                let (start, end) = (start as usize, end as usize);
+                assert!(end_before <= start, "links overlap in {signature:?}");
+                end_before = end;
+                let (group, target) = (link["group"].as_str().unwrap(), link["module"].as_str());
+                let (target, name) = (target.unwrap(), link["item"].as_str().unwrap());
+                assert_eq!(
+                    signature.get(start..end),
+                    Some(&*format!("{target}.{name}"))
+                );
+                assert!(item_of(group, target, name), "{link} is not in the file");
+                links += 1;
+            }
+        }
+    }
+    assert!(links > 100, "only {links} links in the standard library");
+
+    // The pages `hex doc` writes for the same package: one for each
+    // module, with a heading for each item. `hex doc` clears `target/doc`
+    // first, `doc.json` too.
+    let output = hex_doc_in(&dir, &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output).1);
+    assert!(!dir.join("target/doc/doc.json").exists());
+    let mut pages = 0;
+    for module in modules {
+        let file = format!("{}.html", module["module"].as_str().unwrap());
+        let group = module["group"].as_str().unwrap();
+        let html = std::fs::read_to_string(dir.join("target/doc").join(group).join(file)).unwrap();
+        let items = module["items"].as_array().unwrap().len();
+        assert_eq!(html.matches("<h2 id=\"").count(), items, "{module}");
+        pages += 1;
+    }
+    let html_files: usize = std::fs::read_dir(dir.join("target/doc"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .map(|path| std::fs::read_dir(path).unwrap().count())
+        .sum();
+    assert_eq!(html_files, pages, "a page that doc.json has no module for");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hex_doc_json_is_read_by_a_hex_program() {
+    // DOC5: `doc.json` is what `@deriving(Json)` reads back. The reader
+    // counts what the file holds and cuts each signature at its links
+    // with `String.slice`, which counts bytes as the file does.
+    let dir = guide_package("hexdoc-json-read");
+    let raw = doc_json_text(&dir);
+    let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let modules = json["modules"].as_array().unwrap();
+    let items: usize = modules
+        .iter()
+        .map(|m| m["items"].as_array().unwrap().len())
+        .sum();
+    let links: usize = modules
+        .iter()
+        .flat_map(|m| m["items"].as_array().unwrap())
+        .map(|item| item["links"].as_array().unwrap().len())
+        .sum();
+    let source = r#"@deriving(Json)
+type origin = {kind: string, path: option<string>}
+
+@deriving(Json)
+type link = {
+  start: int,
+  @Json.key("end") stop: int,
+  group: string,
+  @Json.key("module") moduleName: string,
+  item: string,
+}
+
+@deriving(Json)
+type item = {
+  name: string,
+  kind: string,
+  signature: string,
+  links: array<link>,
+  doc: option<string>,
+  examples: array<string>,
+}
+
+@deriving(Json)
+type docModule = {
+  group: string,
+  @Json.key("module") name: string,
+  origin: option<origin>,
+  hidden: bool,
+  doc: option<string>,
+  examples: array<string>,
+  items: array<item>,
+}
+
+@deriving(Json)
+type docFile = {version: int, package: string, modules: array<docModule>}
+
+let check = (file: docFile): string => {
+  let mut items = 0
+  let mut links = 0
+  let mut cut = 0
+  let mut examples = 0
+  for m in file.modules {
+    for item in m.items {
+      items = items + 1
+      examples = examples + Array.length(item.examples)
+      for l in item.links {
+        links = links + 1
+        if String.slice(item.signature, l.start, l.stop) == `${l.moduleName}.${l.item}` {
+          cut = cut + 1
+        }
+      }
+    }
+  }
+  `v${file.version} ${file.package}: ${Array.length(file.modules)} modules, ${items} items, ${links} links, ${cut} cut right, ${examples} item examples`
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let text = Fs.readText(Array.get(args, 0)->Option.getOr("doc.json"))?
+  switch Json.parse(text) {
+  | Error(e) => Console.log(e)
+  | Ok(json) =>
+    switch docFileFromJson(json) {
+    | Error(e) => Console.log(e)
+    | Ok(file) => {
+      Console.log(check(file))
+      for m in file.modules {
+        if m.group != "std" {
+          Console.log(`${m.group} ${m.name} ${Array.length(m.items)} ${m.doc}`)
+        }
+      }
+    }
+    }
+  }
+  Ok()
+}
+"#;
+    let examples: usize = modules
+        .iter()
+        .flat_map(|m| m["items"].as_array().unwrap())
+        .map(|item| item["examples"].as_array().unwrap().len())
+        .sum();
+    let file = dir.join("reader.hex");
+    std::fs::write(&file, source).unwrap();
+    let json_path = dir.join("target/doc/doc.json");
+    let run = run_file(&dir, &file, &[json_path.to_str().unwrap()]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    let counts = format!(
+        "v1 guide: {} modules, {items} items, {links} links, {links} cut right, \
+         {examples} item examples",
+        modules.len()
+    );
+    let mut lines = run.stdout.lines();
+    assert_eq!(lines.next(), Some(counts.as_str()), "{}", run.stdout);
+    let rest: Vec<&str> = lines.collect();
+    assert_eq!(
+        rest,
+        [
+            "guide Greet 4 Some(\"Greetings and colors.\")",
+            "guide Main 1 None",
+            "Side Side.Main 1 None",
+            "Side Side.Note 1 None",
+        ],
+        "{}",
+        run.stdout
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hex_doc_json_takes_no_other_argument() {
+    // DOC5: `--json` is the one flag; any other argument is a usage error
+    // that writes nothing, and `--help` shows the shape of the file.
+    let dir = guide_package("hexdoc-json-args");
+    for args in [&["--nope"][..], &["--json", "--nope"], &["extra"]] {
+        let output = hex_doc_in(&dir, args);
+        let (stdout, stderr) = text(&output);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {stderr}");
+        assert_eq!(stdout, "");
+        let bad = args.iter().find(|arg| **arg != "--json").unwrap();
+        assert_eq!(
+            stderr,
+            format!(
+                "hex doc: unknown argument `{bad}`\nusage: hex doc [--json]\n\
+                 run `hex doc --help` for more\n"
+            ),
+        );
+        assert!(!dir.join("target").exists());
+    }
+    let help = text(&hex_doc_in(&dir, &["--help"])).0;
+    assert!(help.contains("Usage: hex doc [--json]"), "{help}");
+    assert!(help.contains("target/doc/doc.json"), "{help}");
+    assert!(help.contains("`version` is 1"), "{help}");
+    // It still wants a `hex.toml`.
+    let bare = workdir("hexdoc-json-bare");
+    let output = hex_doc_in(&bare, &["--json"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output)
+        .1
+        .contains("run it in a directory with `hex.toml`"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&bare);
 }
 
 #[test]
