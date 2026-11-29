@@ -4,7 +4,10 @@
 //	-mode echo  -c 64 -d 5s -w 2s -size 32   messages per second and the
 //	                                          round trip's p50 and p99
 //	-mode idle  -n 10000 -pid PID            connections held open, and
-//	                                          the server's resident memory
+//	                                          the server's memory (KB): its
+//	                                          footprint on macOS, which
+//	                                          counts compressed pages too,
+//	                                          and its RSS elsewhere
 //	-mode room  -n 1000 -k 200               one message to n members at a
 //	                                          time: deliveries per second
 //	                                          and the fan-out's p50 and p99
@@ -22,6 +25,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -147,6 +151,20 @@ func percentile(d []time.Duration, p float64) time.Duration {
 func ms(d time.Duration) string { return fmt.Sprintf("%.2fms", float64(d.Microseconds())/1000) }
 
 func resident(pid int) int {
+	// macOS compresses pages a process has not touched for a while, and
+	// RSS leaves them out: held connections would seem to cost less the
+	// longer they wait.
+	if runtime.GOOS == "darwin" {
+		out, err := exec.Command("footprint", "-p", strconv.Itoa(pid), "-f", "bytes", "--noCategories").Output()
+		if err == nil {
+			for _, line := range strings.Split(string(out), "\n") {
+				if v, ok := strings.CutPrefix(strings.TrimSpace(line), "phys_footprint: "); ok {
+					n, _ := strconv.Atoi(strings.TrimSuffix(v, " B"))
+					return n / 1024
+				}
+			}
+		}
+	}
 	out, err := exec.Command("ps", "-o", "rss=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
 		return 0

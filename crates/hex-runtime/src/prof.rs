@@ -575,7 +575,7 @@ fn record_event(kind: Kind, count: f64, bytes: f64) {
     let Some(header) = crate::unwind::current_header() else {
         return;
     };
-    let base = header as usize;
+    let base = crate::task::region_of(header as usize);
     let mut frames = [0usize; MAX_FRAMES];
     // SAFETY: the running task's stack, which is mapped.
     let n = unsafe {

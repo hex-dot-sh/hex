@@ -796,18 +796,26 @@ impl<'ctx> Emit<'_, 'ctx> {
         Ok(())
     }
 
-    /// The header of the running task: its region starts at its stack's
-    /// alignment (T63).
+    /// The header of the running task, at the end of its region, which
+    /// is aligned to `STACK_ALIGN` (T63): back from the region's last byte,
+    /// so a load of a field takes one instruction.
     fn header(&self) -> Result<PointerValue<'ctx>> {
         let address = self.frame_address()?;
-        let mask = !(task::STACK_ALIGN as u64 - 1);
-        let header = self
+        let last = self
             .builder
-            .build_and(address, self.i64(mask), "")
+            .build_or(address, self.i64(task::STACK_ALIGN as u64 - 1), "")
             .map_err(err)?;
-        self.builder
-            .build_int_to_ptr(header, self.gen.ptr(), "header")
-            .map_err(err)
+        let last = self
+            .builder
+            .build_int_to_ptr(last, self.gen.ptr(), "")
+            .map_err(err)?;
+        let back = self.i64(task::header_field(0) as i64 as u64);
+        // SAFETY: the header lies inside the region, below its last byte.
+        unsafe {
+            self.builder
+                .build_gep(self.gen.context.i8_type(), last, &[back], "header")
+                .map_err(err)
+        }
     }
 
     fn frame_address(&self) -> Result<IntValue<'ctx>> {

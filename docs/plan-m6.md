@@ -2509,6 +2509,16 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
     dan sebabnya di `docs/bench/m6.md` ("WebSocket"). Hex 8% di bawah Go
     untuk echo, setara untuk siaran, dan memakai sekitar 134 KB per
     koneksi (Go 26, Node 7, Bun 2).
+  - **Memori (2026-11-29):** diukur dengan footprint (RSS di macOS tidak
+    menghitung halaman terkompres), satu WebSocket diam memakai 186,9 KB;
+    kini 56,3 KB (Linux arm64 40,3 KB). Buffer baca 16 KB satu per thread,
+    bukan di stack task; tiga task, bukan empat (handler di `Task.isolate`
+    langsung di task koneksi); header task di ujung wilayahnya, sehingga
+    task yang tidak dalam memegang satu halaman (untuk semua task); dan
+    sesi jalan sesudah arena request dibebaskan (`hex_http_later`).
+    Instruksi sama dengan sebelumnya (A/B kedua backend dalam ±0,7%),
+    echo dan room setara; rinciannya di `docs/bench/m6.md` ("Memori per
+    WebSocket"). Go 26, Rust 131, Node 7, Bun 1 KB.
 - [ ] **T215: Form dan JSON lengkap** (D135):
   - `Http.Request.formData` mengembalikan juga field file dari
     `multipart/form-data`: nama, `filename`, `contentType`, dan

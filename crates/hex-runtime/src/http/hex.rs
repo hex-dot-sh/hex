@@ -28,6 +28,33 @@ struct Inner {
     status: u16,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    /// What runs on the connection's task once the request is done and
+    /// its arena freed (T214): a WebSocket's session, which may last hours.
+    later: Option<Later>,
+}
+
+/// A closure `() => unit` and the compiler's function that calls it, held
+/// until it runs.
+struct Later {
+    closure: *mut Header,
+    call: Entry,
+}
+
+impl Later {
+    /// Runs the closure; false when it panicked or was cancelled.
+    fn run(self) -> bool {
+        let Later { closure, call } = self;
+        std::mem::forget(self);
+        // SAFETY: the call takes over the reference this held.
+        unsafe { enter(call, closure as usize, 0) }.is_some()
+    }
+}
+
+impl Drop for Later {
+    fn drop(&mut self) {
+        // SAFETY: the reference this holds, to a closure that never ran.
+        unsafe { hex_dec(self.closure) };
+    }
 }
 
 unsafe extern "C" fn drop_raw(object: *mut Header, mode: u64) {
@@ -43,6 +70,7 @@ fn new_raw(request: Request) -> *mut Header {
         status: 500,
         headers: Vec::new(),
         body: Vec::new(),
+        later: None,
     })));
     // SAFETY: the size of a `Raw`, whose drop function is `drop_raw`.
     unsafe {
@@ -176,6 +204,26 @@ pub unsafe extern "C" fn hex_http_form(raw: *mut Header, field: i64) -> *mut Hea
 #[no_mangle]
 pub extern "C" fn hex_http_streamable() -> bool {
     super::stream_slot().is_some()
+}
+
+/// `Http` after a WebSocket's `101` (T214): keeps `closure` to run, through
+/// `call`, on this connection's task once the request is done and its arena
+/// freed, so a session that lasts hours does not hold the request's memory.
+///
+/// # Safety
+///
+/// `raw` must be a live raw request, `closure` a live closure `() => unit`
+/// and `call` the compiler's function that calls one.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_later(raw: *mut Header, closure: *mut Header, call: u64) {
+    // SAFETY: the compiler gives the address of a function of `Entry`'s
+    // convention.
+    let call = unsafe { std::mem::transmute::<u64, Entry>(call) };
+    // SAFETY: a live closure, borrowed; the copy is a reference of its own.
+    let closure = unsafe { crate::arena::out_of_arenas(closure) };
+    let later = Later { closure, call };
+    // SAFETY: a live raw request.
+    unsafe { with(raw, |inner| inner.later = Some(later)) };
 }
 
 /// Whether the request's connection can become a WebSocket
@@ -469,19 +517,25 @@ fn run(closure: Closure, request: Request) -> Response {
         hex_inc(raw);
         enter(call, closure as usize, raw as usize)
     };
-    let (answer, method, target) = unsafe {
+    let (answer, method, target, later) = unsafe {
         with(raw, |inner| {
+            let later = inner.later.take();
             let answer = Response {
                 status: inner.status,
                 headers: std::mem::take(&mut inner.headers),
                 body: std::mem::take(&mut inner.body),
             };
             if finished.is_some() {
-                return (answer, String::new(), String::new());
+                return (answer, String::new(), String::new(), later);
             }
             // What the log says of a request that failed.
             let request = &inner.request;
-            (answer, request.method.clone(), request.target.clone())
+            (
+                answer,
+                request.method.clone(),
+                request.target.clone(),
+                later,
+            )
         })
     };
     unsafe { hex_dec(raw) };
@@ -489,6 +543,13 @@ fn run(closure: Closure, request: Request) -> Response {
         // SAFETY: the arena entered above, the innermost: the request's
         // code has returned or unwound.
         unsafe { crate::arena::leave(arena) };
+    }
+    if let Some(later) = later {
+        // A WebSocket's session logs its own panics; one cancelled by a
+        // shutdown has nothing to say.
+        if !later.run() {
+            let _ = take_failure();
+        }
     }
     if finished.is_some() {
         return answer;

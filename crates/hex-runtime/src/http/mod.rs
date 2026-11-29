@@ -544,17 +544,48 @@ fn wait_tls(registration: &Registration, readable: bool, deadline: Instant) -> R
     }
 }
 
+/// The size of a read from a socket.
+const READ_SIZE: usize = 16 * 1024;
+
+thread_local! {
+    /// What a socket is read into before its bytes are appended where
+    /// they are wanted: one per thread rather than an array on the task's
+    /// stack, whose pages would stay in memory for as long as the task
+    /// waits, hours for a WebSocket.
+    static READ_BUFFER: std::cell::RefCell<Vec<u8>> =
+        std::cell::RefCell::new(vec![0; READ_SIZE]);
+}
+
+/// Runs `read` with this thread's read buffer. `read` must not wait (no
+/// other task may run on this thread meanwhile): it reads what is there
+/// and appends it before it returns.
+pub(crate) fn with_read_buffer<R>(read: impl FnOnce(&mut [u8]) -> R) -> R {
+    let mut read = Some(read);
+    let done = READ_BUFFER.with(|buffer| match buffer.try_borrow_mut() {
+        Ok(mut buffer) => Some((read.take().expect("read once"))(&mut buffer)),
+        Err(_) => None,
+    });
+    match done {
+        Some(done) => done,
+        None => (read.take().expect("read once"))(&mut vec![0; READ_SIZE]),
+    }
+}
+
 impl Conn {
     /// Reads more into `buf`, waiting until `deadline`.
     fn fill(&mut self, deadline: Instant) -> Result<usize, Stop> {
-        let mut chunk = [0u8; 16 * 1024];
+        let (stream, buf) = (&self.stream, &mut self.buf);
         if let Some(tls) = self.tls.as_mut() {
             loop {
-                match crate::tls::read(tls, &self.stream, &mut chunk) {
-                    crate::tls::Step::Ready(n) => {
-                        self.buf.extend_from_slice(&chunk[..n]);
-                        return Ok(n);
+                let step = with_read_buffer(|chunk| {
+                    let step = crate::tls::read(tls, stream, chunk);
+                    if let crate::tls::Step::Ready(n) = step {
+                        buf.extend_from_slice(&chunk[..n]);
                     }
+                    step
+                });
+                match step {
+                    crate::tls::Step::Ready(n) => return Ok(n),
                     crate::tls::Step::Wait(readable) => {
                         wait_tls(&self.registration, readable, deadline)?
                     }
@@ -564,12 +595,16 @@ impl Conn {
             }
         }
         loop {
-            match self.stream.read(&mut chunk) {
-                Ok(0) => return Err(Stop::Closed),
-                Ok(n) => {
-                    self.buf.extend_from_slice(&chunk[..n]);
-                    return Ok(n);
+            let read = with_read_buffer(|chunk| {
+                let read = (&*stream).read(chunk);
+                if let Ok(n) = read {
+                    buf.extend_from_slice(&chunk[..n]);
                 }
+                read
+            });
+            match read {
+                Ok(0) => return Err(Stop::Closed),
+                Ok(n) => return Ok(n),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     match self.registration.wait_readable_until(deadline) {
                         Wait::Ready => {}

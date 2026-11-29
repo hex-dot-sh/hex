@@ -726,6 +726,16 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_http_mock_run", vec![*mock, *closure, call]),
                 )
             }
+            // A WebSocket's session (T214): the runtime runs the closure
+            // once the request is done and its arena freed.
+            (("Http", "wsLater"), [raw, closure]) => {
+                let call = self.cx.closure_caller(false);
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    Ty::Unit,
+                    Value::Runtime("hex_http_later", vec![*raw, *closure, call]),
+                )
+            }
             // `Crypto.withSeed` (T121): the same, with a seeded generator.
             (("Crypto", "seededRun"), [seeded, closure]) => {
                 let call = self.cx.closure_caller(false);

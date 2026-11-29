@@ -183,18 +183,22 @@ impl Transport {
 
     /// Reads more into `buf`; 0 at the end of the stream.
     fn fill(&mut self, deadline: Option<Instant>) -> Result<usize, ()> {
-        let mut chunk = [0u8; 16 * 1024];
         let Some(mut stream) = self.socket.stream.as_ref() else {
             set_last(OTHER, "read EBADF".to_string());
             return Err(());
         };
         loop {
             if let Some(tls) = self.tls.as_mut() {
-                match crate::tls::read(tls, stream, &mut chunk) {
-                    Step::Ready(n) => {
-                        self.buf.extend_from_slice(&chunk[..n]);
-                        return Ok(n);
+                let buf = &mut self.buf;
+                let step = super::with_read_buffer(|chunk| {
+                    let step = crate::tls::read(tls, stream, chunk);
+                    if let Step::Ready(n) = step {
+                        buf.extend_from_slice(&chunk[..n]);
                     }
+                    step
+                });
+                match step {
+                    Step::Ready(n) => return Ok(n),
                     Step::End => return Ok(0),
                     Step::Wait(readable) => self.wait(readable, deadline)?,
                     Step::Failed(problem) => {
@@ -204,11 +208,16 @@ impl Transport {
                 }
                 continue;
             }
-            match stream.read(&mut chunk) {
-                Ok(n) => {
-                    self.buf.extend_from_slice(&chunk[..n]);
-                    return Ok(n);
+            let buf = &mut self.buf;
+            let read = super::with_read_buffer(|chunk| {
+                let read = stream.read(chunk);
+                if let Ok(n) = read {
+                    buf.extend_from_slice(&chunk[..n]);
                 }
+                read
+            });
+            match read {
+                Ok(n) => return Ok(n),
                 Err(e) if e.kind() == ErrorKind::WouldBlock => self.wait(true, deadline)?,
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) => {

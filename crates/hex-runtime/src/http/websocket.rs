@@ -544,18 +544,18 @@ impl Ws {
         let Some(stream) = &self.stream else {
             return Err(Stop::Closed);
         };
-        let mut chunk = [0u8; 16 * 1024];
         if let Some(tls) = &self.tls {
             loop {
-                let step = {
+                let step = super::with_read_buffer(|chunk| {
                     let mut tls = tls.lock().unwrap_or_else(|e| e.into_inner());
-                    crate::tls::read(&mut tls, stream, &mut chunk)
-                };
-                match step {
-                    crate::tls::Step::Ready(n) => {
+                    let step = crate::tls::read(&mut tls, stream, chunk);
+                    if let crate::tls::Step::Ready(n) = step {
                         buf.extend_from_slice(&chunk[..n]);
-                        return Ok(());
                     }
+                    step
+                });
+                match step {
+                    crate::tls::Step::Ready(_) => return Ok(()),
                     crate::tls::Step::Wait(true) => self.wait(true, deadline)?,
                     crate::tls::Step::Wait(false) => {
                         // Only the gate's holder waits to write.
@@ -571,12 +571,16 @@ impl Ws {
             }
         }
         loop {
-            match (&*stream).read(&mut chunk) {
-                Ok(0) => return Err(Stop::Closed),
-                Ok(n) => {
+            let read = super::with_read_buffer(|chunk| {
+                let read = (&*stream).read(chunk);
+                if let Ok(n) = read {
                     buf.extend_from_slice(&chunk[..n]);
-                    return Ok(());
                 }
+                read
+            });
+            match read {
+                Ok(0) => return Err(Stop::Closed),
+                Ok(_) => return Ok(()),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => self.wait(true, deadline)?,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(_) => return Err(Stop::Closed),

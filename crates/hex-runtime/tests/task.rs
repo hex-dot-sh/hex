@@ -1,6 +1,6 @@
 //! Task stacks and switching (T62): tasks take turns on one thread, keep
 //! their registers and stack across a switch, and a stack overflow hits the
-//! guard page.
+//! guard.
 
 use std::cell::{Cell, RefCell};
 use std::hint::black_box;
@@ -8,15 +8,15 @@ use std::process::Command;
 use std::rc::Rc;
 
 use hex_runtime::task::{
-    header_of, hex_preempt, spawn, yield_now, Local, Stack, BUDGET, STACK_ALIGN, STACK_FLOOR,
-    STACK_SIZE,
+    header_field, header_of, hex_preempt, spawn, yield_now, Local, Stack, BUDGET, BUDGET_AT,
+    HEADER_SIZE, STACK_ALIGN, STACK_FLOOR, STACK_SIZE,
 };
 
 #[test]
-fn stack_has_a_guard_page_below_one_megabyte() {
-    let stack = Stack::new(STACK_SIZE).unwrap();
-    assert_eq!(stack.size(), STACK_SIZE);
-    assert_eq!(stack.top() as usize - stack.limit() as usize, STACK_SIZE);
+fn stack_has_a_guard_below_one_megabyte() {
+    let stack = Stack::new().unwrap();
+    assert_eq!(stack.size(), STACK_SIZE - HEADER_SIZE);
+    assert_eq!(stack.top() as usize - stack.limit() as usize, stack.size());
     // SAFETY: the lowest and highest usable bytes.
     unsafe {
         stack.limit().write(1);
@@ -29,12 +29,29 @@ fn stack_has_a_guard_page_below_one_megabyte() {
 fn the_region_is_aligned_so_code_finds_its_header() {
     // Compiled code finds the header and the stack's floor from its stack
     // pointer alone (D30, D46, T63).
-    let stack = Stack::new(STACK_SIZE).unwrap();
+    let stack = Stack::new().unwrap();
     assert_eq!(stack.limit() as usize % STACK_ALIGN, STACK_FLOOR);
     assert_eq!(header_of(stack.top() as usize - 1), stack.header());
     assert_eq!(header_of(stack.limit() as usize), stack.header());
     // SAFETY: the header of a live stack.
     assert_eq!(unsafe { (*stack.header()).budget }, BUDGET);
+    // What compiled code reads: the region's last byte, then back.
+    let last = (stack.limit() as usize) | (STACK_ALIGN - 1);
+    let budget = (last as isize + header_field(BUDGET_AT) as isize) as usize;
+    assert_eq!(budget, stack.header() as usize + BUDGET_AT);
+}
+
+#[test]
+fn the_header_shares_a_page_with_the_top_of_the_stack() {
+    // A task that never goes deep holds one page: a server keeps a few
+    // tasks for each connection that waits.
+    let stack = Stack::new().unwrap();
+    let page = 4096;
+    assert_eq!(stack.top(), stack.header().cast());
+    assert_eq!(
+        (stack.top() as usize - 1) / page,
+        (stack.header() as usize + HEADER_SIZE - 1) / page
+    );
 }
 
 #[test]

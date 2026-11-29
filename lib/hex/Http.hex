@@ -329,6 +329,9 @@ let wsSendText: (wsSocket, string) => unit
 let wsSendBytes: (wsSocket, bytes) => unit
 let wsClose: (wsSocket, int, string) => unit
 let wsFinish: wsSocket => unit
+// Runs the closure on the request's task once the request is done and its
+// arena freed: a WebSocket's session (D200).
+let wsLater: (raw, () => unit) => unit
 // Whether the running task was cancelled, and unwinding it then.
 let cancelled: () => bool
 let stop: () => unit
@@ -1130,15 +1133,19 @@ let wsDrain = (incoming: Channel.receiver<wsFrame>): unit => {
   }
 }
 
-// Runs the handler of a connection that became a WebSocket (D200) on tasks
-// with no arena, as a stream's parts are read: a session may last hours.
-// One task reads frames whether or not the handler reads, so pings and the
-// client's close are answered, and puts messages in a queue of 16 (full,
-// it stops reading, and TCP holds the client back); the queue ends once
-// the connection has. The sender sits in a cell the reader empties, so it
-// lets go of it when it stops. A handler that returns closes with 1000,
-// one that panics is logged and closes with 1011; then what still comes is
-// read and dropped until the client's close, and the connection ends.
+// Runs the handler of a connection that became a WebSocket (D200), on its
+// connection's task once the request's arena is freed (`wsLater`), and on
+// tasks with no arena: a session may last hours. One task reads frames
+// whether or not the handler reads, so pings and the client's close are
+// answered, and puts messages in a queue of 16 (full, it stops reading,
+// and TCP holds the client back); the queue ends once the connection has.
+// The sender sits in a cell the reader empties, so it lets go of it when
+// it stops. The handler runs on the task of `Task.isolate`, which the
+// connection's task waits for: three tasks in all, each holding a page or
+// so for as long as the session lasts. A handler that returns closes with
+// 1000, one that panics is logged and closes with 1011; then what still
+// comes is read and dropped until the client's close, and the connection
+// ends.
 let wsRun = (
   sock: wsSocket,
   start: wsConn => unit,
@@ -1148,8 +1155,8 @@ let wsRun = (
   let (tx, rx) = Channel.bounded(16)
   let cell = Shared.make(Some(tx))
   let link = {incoming: rx, out: Wire(sock)}
-  let _ = Task.both(
-    () => {
+  Task.scope(s => {
+    s->Task.spawn(() => {
       let sender = Shared.get(cell)
       let _ = Shared.update(cell, _ => None)
       switch sender {
@@ -1167,21 +1174,19 @@ let wsRun = (
       }
       | None => ()
       }
-    },
-    () => {
-      switch Task.isolate(() => start(link)) {
-      | Ok(_) => wsClose(sock, 1000, "")
-      | Error(failure) => {
-        Log.error(
-          "websocket panicked",
-          ~fields=[("method", method), ("path", path), ("panic", failure.message)],
-        )
-        wsClose(sock, 1011, "")
-      }
-      }
-      wsDrain(link.incoming)
-    },
-  )
+    })
+    switch Task.isolate(() => start(link)) {
+    | Ok(_) => wsClose(sock, 1000, "")
+    | Error(failure) => {
+      Log.error(
+        "websocket panicked",
+        ~fields=[("method", method), ("path", path), ("panic", failure.message)],
+      )
+      wsClose(sock, 1011, "")
+    }
+    }
+    wsDrain(link.incoming)
+  })
   wsFinish(sock)
 }
 
@@ -1238,7 +1243,8 @@ let reply = (
     let names = pairs->Array.map(((n, _)) => n)
     let values = pairs->Array.map(((_, v)) => v)
     let sock = wsAccept(names, values, u.maxMessage)
-    wsRun(sock, u.start, req.method, req.path)
+    let (method, path) = (req.method, req.path)
+    wsLater(raw, () => wsRun(sock, u.start, method, path))
   }
   | Body.Upgrade(_) => {
     setStatus(raw, 400)

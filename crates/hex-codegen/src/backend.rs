@@ -953,10 +953,10 @@ impl Emit<'_, '_> {
         let pointer = self.backend.pointer();
         let flags = MemFlagsData::trusted();
         let sp = b.ins().get_stack_pointer(pointer);
-        let header = b.ins().band_imm_s(sp, !(task::STACK_ALIGN as i64 - 1));
+        let last = b.ins().bor_imm_u(sp, (task::STACK_ALIGN - 1) as i64);
         let tag = b
             .ins()
-            .load(types::I64, flags, header, task::ARENA_TAG as i32);
+            .load(types::I64, flags, last, task::header_field(task::ARENA_TAG));
         let (heap, arena, join) = (b.create_block(), b.create_block(), b.create_block());
         b.append_block_param(join, pointer);
         b.ins().brif(tag, arena, &[], heap, &[]);
@@ -1043,13 +1043,14 @@ impl Emit<'_, '_> {
         let pointer = self.backend.pointer();
         let flags = MemFlagsData::trusted();
         let sp = b.ins().get_stack_pointer(pointer);
-        let header = b.ins().band_imm_s(sp, !(task::STACK_ALIGN as i64 - 1));
-        let budget = b.ins().load(types::I64, flags, header, 0);
+        let last = b.ins().bor_imm_u(sp, (task::STACK_ALIGN - 1) as i64);
+        let at = task::header_field(task::BUDGET_AT);
+        let budget = b.ins().load(types::I64, flags, last, at);
         let left = match rounds {
             Some(rounds) => b.ins().isub(budget, rounds),
             None => b.ins().iadd_imm_s(budget, -1),
         };
-        b.ins().store(flags, left, header, 0);
+        b.ins().store(flags, left, last, at);
         let spent = b.ins().icmp_imm_s(IntCC::SignedLessThan, left, 0);
         let (preempt, next) = (b.create_block(), b.create_block());
         b.ins().brif(spent, preempt, &[], next, &[]);
@@ -1472,10 +1473,10 @@ impl Emit<'_, '_> {
                 // Without an arena, a count of 1 is enough.
                 b.switch_to_block(alone);
                 let sp = b.ins().get_stack_pointer(pointer);
-                let header = b.ins().band_imm_s(sp, !(task::STACK_ALIGN as i64 - 1));
-                let current = b
-                    .ins()
-                    .load(types::I64, flags, header, task::ARENA_TAG as i32);
+                let last = b.ins().bor_imm_u(sp, (task::STACK_ALIGN - 1) as i64);
+                let current =
+                    b.ins()
+                        .load(types::I64, flags, last, task::header_field(task::ARENA_TAG));
                 let tagged = b.create_block();
                 b.ins()
                     .brif(current, tagged, &[], join, &[BlockArg::Value(one)]);

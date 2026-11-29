@@ -1,13 +1,15 @@
 //! Task stacks and switching between tasks (reference §12, D43, T62).
 //!
 //! Each task runs on its own stack: 1 MB of virtual memory with a guard
-//! page below it, so the system backs only the pages the task touches and
+//! below it, so the system backs only the pages the task touches and
 //! running off the end faults instead of writing over other memory. The
-//! stack sits in a region aligned to [`STACK_ALIGN`] that starts with the
+//! stack sits in a region aligned to [`STACK_ALIGN`] that ends with the
 //! task's [`TaskHeader`], so compiled code finds both from its stack
 //! pointer: every function checks it still has [`RED_ZONE`] bytes (D46),
 //! and every function entry and loop round counts down the task's budget
-//! (D30).
+//! (D30). The stack grows down from just below the header, so a task that
+//! never goes deep holds a single page, header and frames together: a
+//! server holds a few tasks for each connection that waits.
 //!
 //! Switching saves the callee-saved registers on the current stack, stores
 //! the stack pointer, and loads the other task's (`hex_switch`, written in
@@ -30,17 +32,21 @@ use std::sync::atomic::{AtomicU8, Ordering};
 pub const STACK_SIZE: usize = 1 << 20;
 
 /// Every task's region starts at a multiple of this, so compiled code finds
-/// the region from its stack pointer alone (`sp & !(STACK_ALIGN - 1)`),
-/// with no thread-local state, on whatever thread runs the task (T63).
+/// the region from its stack pointer alone (`sp | (STACK_ALIGN - 1)` is its
+/// last byte), with no thread-local state, on whatever thread runs the task
+/// (T63).
 pub const STACK_ALIGN: usize = 2 << 20;
 
-/// The region, from its start: the [`TaskHeader`], a guard page, then the
-/// stack. Each part is 64 KB, a multiple of every page size Hex runs on, so
-/// the compiler can use these offsets as constants.
-pub const HEADER_SPACE: usize = 64 << 10;
-pub const GUARD_SIZE: usize = 64 << 10;
+/// The region, from its end: [`STACK_SIZE`] bytes that hold the
+/// [`TaskHeader`] in their last `HEADER_SIZE` bytes and the stack below it,
+/// then a guard down to the region's start. The offsets are constants the
+/// compiler uses; the floor stays a multiple of 64 KB, so the check at
+/// each function's entry compares with an immediate (D46).
+pub const HEADER_SIZE: usize = 64;
+/// Where the header is, from the start of its region.
+pub const HEADER_AT: usize = STACK_ALIGN - HEADER_SIZE;
 /// The lowest usable byte of a stack, from the start of its region.
-pub const STACK_FLOOR: usize = HEADER_SPACE + GUARD_SIZE;
+pub const STACK_FLOOR: usize = STACK_ALIGN - STACK_SIZE;
 
 /// The room a function may still need when it starts (D46): its frame,
 /// the frame of a small function it calls that has no check of its own
@@ -81,29 +87,40 @@ pub struct TaskHeader {
     pub arena_tag: u64,
 }
 
+const _: () = assert!(std::mem::size_of::<TaskHeader>() <= HEADER_SIZE);
+
+/// Where [`TaskHeader::budget`] is, which compiled code reads and writes.
+pub const BUDGET_AT: usize = std::mem::offset_of!(TaskHeader, budget);
 /// Where [`TaskHeader::arena_tag`] is, which compiled code reads.
 pub const ARENA_TAG: usize = std::mem::offset_of!(TaskHeader, arena_tag);
 
-/// The header of the task whose stack holds `address`.
-pub fn header_of(address: usize) -> *mut TaskHeader {
-    (address & !(STACK_ALIGN - 1)) as *mut TaskHeader
+/// Where compiled code finds the field of the header at `offset` (such as
+/// [`ARENA_TAG`]): from the region's last byte, `sp | (STACK_ALIGN - 1)`,
+/// as one instruction takes it.
+pub const fn header_field(offset: usize) -> i32 {
+    offset as i32 - (HEADER_SIZE as i32 - 1)
 }
 
-/// A task's region: the header, a guard page that may not be read or
-/// written, and `size` usable bytes of stack above it.
+/// The start of the region of the task whose stack holds `address`.
+pub fn region_of(address: usize) -> usize {
+    address & !(STACK_ALIGN - 1)
+}
+
+/// The header of the task whose stack holds `address`.
+pub fn header_of(address: usize) -> *mut TaskHeader {
+    (region_of(address) + HEADER_AT) as *mut TaskHeader
+}
+
+/// A task's region: a guard that may not be read or written, then the
+/// usable bytes of stack, then the header: [`STACK_SIZE`] bytes for both.
 pub struct Stack {
     /// The start of the region, a multiple of [`STACK_ALIGN`].
     base: *mut u8,
-    size: usize,
 }
 
 impl Stack {
-    /// Reserves a region with `size` bytes of stack, at most
-    /// `STACK_ALIGN - STACK_FLOOR`, rounded up to whole pages.
-    pub fn new(size: usize) -> io::Result<Stack> {
-        let page = page_size();
-        let size = size.div_ceil(page) * page;
-        assert!(size <= STACK_ALIGN - STACK_FLOOR, "a stack fits its region");
+    /// Reserves a region with [`STACK_SIZE`] bytes of stack and header.
+    pub fn new() -> io::Result<Stack> {
         // MAP_NORESERVE: Linux would otherwise count the whole megabyte
         // against overcommit for every task, though few pages are used.
         #[cfg(target_os = "linux")]
@@ -142,20 +159,15 @@ impl Stack {
         }
         let stack = Stack {
             base: base as *mut u8,
-            size,
         };
-        // SAFETY: the guard page lies inside the region kept above.
-        let guarded = unsafe {
-            libc::mprotect(
-                (base + HEADER_SPACE) as *mut libc::c_void,
-                GUARD_SIZE,
-                libc::PROT_NONE,
-            )
-        };
+        // SAFETY: the guard, everything below the floor, lies inside the
+        // region kept above; the floor is a multiple of every page size.
+        let guarded =
+            unsafe { libc::mprotect(base as *mut libc::c_void, STACK_FLOOR, libc::PROT_NONE) };
         if guarded != 0 {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: the header is at the start of the region, readable and
+        // SAFETY: the header is at the end of the region, readable and
         // writable.
         unsafe {
             stack.header().write(TaskHeader {
@@ -170,18 +182,19 @@ impl Stack {
         Ok(stack)
     }
 
-    /// The header at the start of the region.
+    /// The header at the end of the region.
     pub fn header(&self) -> *mut TaskHeader {
-        self.base.cast()
-    }
-
-    /// One past the highest usable byte: stacks grow down from here.
-    pub fn top(&self) -> *mut u8 {
         // SAFETY: inside the region.
-        unsafe { self.limit().add(self.size) }
+        unsafe { self.base.add(HEADER_AT).cast() }
     }
 
-    /// The lowest usable byte, just above the guard page.
+    /// One past the highest usable byte, where the header starts: stacks
+    /// grow down from here.
+    pub fn top(&self) -> *mut u8 {
+        self.header().cast()
+    }
+
+    /// The lowest usable byte, just above the guard.
     pub fn limit(&self) -> *mut u8 {
         // SAFETY: inside the region.
         unsafe { self.base.add(STACK_FLOOR) }
@@ -189,7 +202,7 @@ impl Stack {
 
     /// The usable bytes.
     pub fn size(&self) -> usize {
-        self.size
+        STACK_SIZE - HEADER_SIZE
     }
 }
 
@@ -198,12 +211,6 @@ impl Drop for Stack {
         // SAFETY: the region `new` kept; no task runs on it any more.
         unsafe { libc::munmap(self.base.cast(), STACK_ALIGN) };
     }
-}
-
-fn page_size() -> usize {
-    // SAFETY: sysconf has no preconditions.
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    usize::try_from(page).unwrap_or(4096)
 }
 
 /// The entry of a task: called once with its argument, on its own stack.
@@ -462,7 +469,7 @@ pub(crate) unsafe fn resume(task: &mut Task) -> u8 {
         scheduler: &mut scheduler,
         task,
     }));
-    let profiled = crate::prof::enter_task(task.stack.header() as usize);
+    let profiled = crate::prof::enter_task(region_of(task.stack.header() as usize));
     // SAFETY: `task.sp` was prepared or saved on `task.stack`, which lives
     // in `task` for the whole switch; `scheduler` stays alive until the
     // task switches back to it.
@@ -514,7 +521,7 @@ pub(crate) fn new_task(
     work: Box<dyn FnOnce()>,
     runtime: *const crate::sched::Shared,
 ) -> io::Result<Box<Task>> {
-    let stack = Stack::new(STACK_SIZE)?;
+    let stack = Stack::new()?;
     let mut task = Box::new(Task {
         stack,
         sp: ptr::null_mut(),
