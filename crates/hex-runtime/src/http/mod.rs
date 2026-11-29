@@ -211,6 +211,11 @@ struct Chunks<'a> {
     started: bool,
     /// The status had no body, so no chunks either.
     bodiless: bool,
+    /// The `content-length` the handler gave a stream (T216: a static
+    /// file known in full): the body then goes out as it is, with no
+    /// chunks, and a body of another length cuts the connection off.
+    length: Option<usize>,
+    sent: usize,
     failed: bool,
     finished: bool,
     /// The body the handler has not read yet (T215).
@@ -270,8 +275,13 @@ impl Stream for Chunks<'_> {
         if !self.started {
             self.started = true;
             self.bodiless = bodiless(status);
+            self.length = headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .and_then(|(_, value)| value.trim().parse().ok())
+                .filter(|_| !self.bodiless);
             self.keep = self.keep && !self.stopping.load(Ordering::Acquire);
-            match head_of(status, headers, self.keep, None) {
+            match head_of(status, headers, self.keep, self.length) {
                 Some(head) => out.extend_from_slice(head.as_bytes()),
                 None => {
                     // A head that could split the answer: a plain 500.
@@ -286,9 +296,15 @@ impl Stream for Chunks<'_> {
             }
         }
         if !self.head_only && !bodiless(status) && !part.is_empty() {
-            out.extend_from_slice(format!("{:x}\r\n", part.len()).as_bytes());
-            out.extend_from_slice(part);
-            out.extend_from_slice(b"\r\n");
+            if let Some(n) = self.length {
+                let part = &part[..part.len().min(n.saturating_sub(self.sent))];
+                self.sent += part.len();
+                out.extend_from_slice(part);
+            } else {
+                out.extend_from_slice(format!("{:x}\r\n", part.len()).as_bytes());
+                out.extend_from_slice(part);
+                out.extend_from_slice(b"\r\n");
+            }
         }
         let deadline = Instant::now() + self.write_time;
         if self.conn.write_all(&out, deadline).is_err() {
@@ -303,9 +319,17 @@ impl Stream for Chunks<'_> {
         }
         self.finished = true;
         if !self.head_only && !self.bodiless {
-            let deadline = Instant::now() + self.write_time;
-            if self.conn.write_all(b"0\r\n\r\n", deadline).is_err() {
-                self.failed = true;
+            if let Some(n) = self.length {
+                // Fewer bytes than it said: the client would wait for the
+                // rest, so the connection closes.
+                if self.sent != n {
+                    self.failed = true;
+                }
+            } else {
+                let deadline = Instant::now() + self.write_time;
+                if self.conn.write_all(b"0\r\n\r\n", deadline).is_err() {
+                    self.failed = true;
+                }
             }
         }
         !self.failed
@@ -1057,6 +1081,8 @@ fn request(
             keep: head.keep_alive,
             started: false,
             bodiless: false,
+            length: None,
+            sent: 0,
             failed: false,
             finished: false,
             unread,
@@ -1185,6 +1211,7 @@ fn reason(status: u16) -> &'static str {
         201 => "Created",
         202 => "Accepted",
         204 => "No Content",
+        206 => "Partial Content",
         301 => "Moved Permanently",
         302 => "Found",
         303 => "See Other",
@@ -1201,6 +1228,7 @@ fn reason(status: u16) -> &'static str {
         410 => "Gone",
         413 => "Content Too Large",
         415 => "Unsupported Media Type",
+        416 => "Range Not Satisfiable",
         422 => "Unprocessable Content",
         426 => "Upgrade Required",
         429 => "Too Many Requests",

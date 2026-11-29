@@ -131,6 +131,8 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     // `Fs` folders (T204): `dir.rs`, with `hex-ffi`.
     ("Fs", "mkdirRaw", "hex_export_hex_runtime_fsMkdir"),
     ("Fs", "readDirRaw", "hex_export_hex_runtime_fsReadDir"),
+    ("Fs", "statRaw", "hex_export_hex_runtime_fsStat"),
+    ("Fs", "realPathRaw", "hex_export_hex_runtime_fsRealPath"),
     ("Fs", "removeRaw", "hex_export_hex_runtime_fsRemove"),
     ("Fs", "copyRaw", "hex_export_hex_runtime_fsCopy"),
     // `Process` (T161): `process.rs`, with `hex-ffi`.

@@ -696,7 +696,13 @@ impl super::Stream for Chunks {
         let respond = lock(&self.parts).respond.take();
         if let Some(mut respond) = respond {
             self.bodiless = matches!(status, 204 | 304);
-            let Some(head) = head_of(status, headers, None) else {
+            // A `content-length` the handler gave a stream (a static
+            // file known in full, T216) is sent as it is.
+            let declared = headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .and_then(|(_, value)| value.trim().parse().ok());
+            let Some(head) = head_of(status, headers, declared) else {
                 // A head that could split the answer: a plain 500.
                 lock(&self.parts).respond = Some(respond);
                 answer(

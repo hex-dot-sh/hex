@@ -84,6 +84,76 @@ pub fn fs_read_dir(path: &str) -> Result<Vec<Entry>, Failure> {
     }))
 }
 
+/// What `Fs.stat` gives (T216, D223): the size in bytes, the time of the
+/// last change in milliseconds since the epoch, and whether it is a folder
+/// (1) or not (0).
+#[record]
+#[derive(Debug, PartialEq)]
+pub struct Stat {
+    pub size: i64,
+    pub modified: i64,
+    pub dir: i64,
+}
+
+/// The size, time of change and kind of `path`, following symlinks. A file
+/// of `Fs.withMemory` has a time of 0 (D223).
+#[export]
+pub fn fs_stat(path: &str) -> Result<Stat, Failure> {
+    if let Some(memory) = crate::scope::context::<Memory>() {
+        let tree = memory.lock();
+        let k = key(path);
+        return done(match tree.files.get(&k) {
+            Some(content) => Ok(Stat {
+                size: content.len() as i64,
+                modified: 0,
+                dir: 0,
+            }),
+            None if tree.is_dir(&k) => Ok(Stat {
+                size: 0,
+                modified: 0,
+                dir: 1,
+            }),
+            None => Err(missing(&k)),
+        });
+    }
+    let path = path.to_string();
+    done(blocking(move || {
+        let meta = std::fs::metadata(&path).map_err(at(Path::new(&path)))?;
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as i64);
+        Ok(Stat {
+            size: meta.len() as i64,
+            modified,
+            dir: i64::from(meta.is_dir()),
+        })
+    }))
+}
+
+/// `path` with every symlink and `.` and `..` resolved, which must be
+/// there. Under `Fs.withMemory` there are no symlinks: the path as the
+/// memory file system names it.
+#[export]
+pub fn fs_real_path(path: &str) -> Result<String, Failure> {
+    if let Some(memory) = crate::scope::context::<Memory>() {
+        let tree = memory.lock();
+        let k = key(path);
+        return done(if tree.files.contains_key(&k) || tree.is_dir(&k) {
+            Ok(k)
+        } else {
+            Err(missing(&k))
+        });
+    }
+    let path = path.to_string();
+    done(blocking(move || {
+        std::fs::canonicalize(&path)
+            .map(|p| p.to_string_lossy().into_owned())
+            .map_err(at(Path::new(&path)))
+    }))
+}
+
 /// Removes the file or symlink at `path`, or the folder with what is in
 /// it when `recursive`.
 #[export]

@@ -142,6 +142,14 @@ module Native = {
   pub type entry = {name: string, dir: int}
 }
 
+// What `statRaw` gives: the size, the time of the last change in
+// milliseconds since the epoch, and 1 for a folder.
+module NativeStat = {
+  pub type stat = {size: int, modified: int, dir: int}
+}
+
+let statRaw: string => result<NativeStat.stat, nativeFailure>
+let realPathRaw: string => result<string, nativeFailure>
 let mkdirRaw: (string, int) => result<int, nativeFailure>
 let readDirRaw: string => result<array<Native.entry>, nativeFailure>
 let removeRaw: (string, int) => result<int, nativeFailure>
@@ -275,6 +283,23 @@ pub let readDir = (path: string): result<array<entry>, fsError> => {
   }
   finish(readDirRaw(path))->Result.map(es => es->Array.map(named))
 }
+
+// The size in bytes, the time of the last change (milliseconds since the
+// epoch; 0 for a file of `Fs.withMemory`) and whether `path` is a folder,
+// following symlinks (T216, D223). Package-private: `Http.static` reads it.
+pub(package) type metadata = {size: int, modified: int, isDir: bool}
+
+pub(package) let stat = (path: string): result<metadata, fsError> =>
+  finish(statRaw(path))->Result.map(s => {
+    size: s.size,
+    modified: s.modified,
+    isDir: s.dir == 1,
+  })
+
+// `path` with symlinks, `.` and `..` resolved; it must be there (T216,
+// D223). Under `Fs.withMemory` it is the path as the memory names it.
+pub(package) let realPath = (path: string): result<string, fsError> =>
+  finish(realPathRaw(path))
 
 /**
 `remove(path, ~recursive=?)` removes the file at `path`, as Node's

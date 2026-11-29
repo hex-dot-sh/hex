@@ -2627,13 +2627,60 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   - **Belum:** form ke record (D135), `Http.fetch` dengan form berisi
     file, multipart lewat HTTP/1.0, dan `Htmx` tanpa atribut bertipe
     untuk `hx-encoding` (dipakai `Attr.custom`).
-- [ ] **T216: File statis dan `Mime`** (D135): `Http.static(dir, ~prefix,
+- [x] **T216: File statis dan `Mime`** (D135, D222–D224): `Http.static(dir, ~prefix,
   ~cacheControl)` dengan `ETag` dan `If-None-Match`, `Last-Modified`,
   `Range` untuk satu rentang, `Content-Type` dari modul `Mime`
   (`Mime.fromPath` dan `Mime.extension`, tabel kecil bawaan), brotli
   atau gzip yang sudah dikompres lebih dulu (T159), dan penolakan
   `..` serta symlink keluar. Tidak melayani salinan `htmx.js` bawaan
   (dibatalkan D191). Test: snapshot header, rentang, 304, dan path berbahaya.
+
+  Dikerjakan (2026-11-29; D222–D224 diputuskan Damaera, semua usulan):
+  - **`Http.static(r, dir, ~prefix="/", ~cacheControl="no-cache")`**
+    (`lib/hex/Http.hex`): dicoba sebelum route untuk `GET`/`HEAD`
+    (`router.statics`, field baru) dan jatuh ke route kalau berkas
+    tidak ada, jadi `~prefix="/"` dan route `/:name` jalan bersama
+    (catatan DOC7 di bawah); beberapa folder menurut urutan, prefix
+    sama atau tanpa `/` panic. ETag kuat `"<ukuran hex>-<mtime ms
+    hex>"` (+`-br`/`-gz`), `Last-Modified`, `If-None-Match` (lemah,
+    daftar, `*`) lalu `If-Modified-Since`, satu `Range` (`a-b`, `a-`,
+    `-n`; 206, 416 dengan `Content-Range: bytes */n`; banyak rentang,
+    unit lain dan header rusak: 200 penuh), `If-Range` (tag kuat atau
+    tanggal), `Accept-Ranges`. `index.html` untuk folder tanpa
+    pengalihan. Segmen berawal titik, kosong, atau berisi `/`, `\`,
+    NUL, U+FFFD, dan berkas yang `realPath`-nya di luar `realPath(dir)`
+    (symlink, loop) ditolak: tanpa 403, request jalan ke route (404).
+    Varian `.br`/`.gz` selama tidak lebih tua dari berkas aslinya,
+    menurut bobot `Accept-Encoding` (`encodingWeights`, dipecah dari
+    `wantedEncoding`), dan `Vary: Accept-Encoding` untuk berkas yang
+    punya varian. `compressible` menolak 206.
+  - **Berkas besar:** sampai 1 MB dibaca utuh; di atasnya, dan setiap
+    `HEAD`, lewat `Http.stream` dari `Fs.openFile` + `File.seek`/`read`
+    64 KB. Agar panjangnya diketahui, runtime kini memakai
+    `content-length` yang diberikan handler pada stream (HTTP/1.1:
+    tanpa chunk, dan koneksi ditutup kalau isinya lain panjang; HTTP/2:
+    header-nya dikirim), dan `HEAD` ke stream membawa panjang itu.
+    `reason` menambah 206 dan 416.
+  - **`Fs`:** `Fs.stat` (ukuran, mtime ms, folder atau bukan) dan
+    `Fs.realPath`, `pub(package)` (D223 (b)), dua fungsi Rust di
+    `dir.rs` (`fs_stat`, `fs_real_path`); di `Fs.withMemory` mtime 0
+    dan tanpa symlink.
+  - **`Mime`** (`lib/hex/Mime.hex`, terdaftar di `stdlib.rs` dan
+    `resolve.rs`): `fromPath` dan `extension` memberi `option<string>`,
+    tabel 38 baris; `Http.static` menambah `charset=utf-8` untuk teks,
+    JSON dan XML.
+  - **Test:** e2e `static_files_in_http_test` (snapshot: header, 304
+    dari tag dan tanggal, tiap bentuk `Range`, `If-Range`, pilihan
+    varian, folder, 15 path berbahaya, prefix, berkas 1,5 MB, panic,
+    `Mime`), `static_files_over_the_wire` (disk, `~compress=true`:
+    tanggal dari mtime, varian lama tidak dikirim, symlink keluar,
+    folder keluar dan loop tidak dilayani, berkas 3 MB dengan panjang
+    diketahui dan permintaan berikutnya di koneksi yang sama, rentang
+    di tengah, `HEAD`), doc example `Http.static`, `Mime.fromPath`,
+    `Mime.extension`.
+  - **Belum:** `Http.Request.head` untuk `Http.test` (T237; `HEAD`
+    hanya diuji lewat soket), `multipart/byteranges`, daftar isi folder,
+    dan `Cache-Control` per berkas.
 
   Catatan dari situs dokumentasi (DOC7, 2026-11-29): route string
   menang atas route bertipe, jadi route `/:name` untuk file statis
