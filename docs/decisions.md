@@ -122,6 +122,7 @@ Masih di sini (2026-11-14):
 | D211 | diputuskan | `hex doc --json`: `target/doc/doc.json` saja, signature sebagai teks dengan rentang tautan, `version: 1` dan boleh berubah sebelum v0.1, modul yang sama dengan HTML; HTML `hex doc` ikut merender Markdown (DOC6); DOC5 dan DOC6 belum dikerjakan |
 | D212 | diputuskan | bentuk `Markdown.t` (DOC2 selesai, DOC3 dan DOC4 belum): dua variant `block`/`inline` dan `t = array<block>`, `tight` di list, tanpa posisi, footnote di tempatnya dan dikumpulkan `toHtml`, definisi tautan tidak disimpan, `SoftBreak`, id judul saat `parse`, autolink GFM tidak dibaca, URL berbahaya dikosongkan tanpa `~allowHtml`; spec ditulis sesuai usulan |
 | D213 | diputuskan | halaman 404 sendiri (temuan DOC7): situs docs menulis `404.html` sendiri dengan `Fs` (DOC14, belum); `Http.notFound(r, handler)` dan `~notFound` di `Http.prerender` untuk fase server web M6, di dekat T217, belum punya nomor tugas dan spec |
+| D214 | diputuskan | kehabisan memori mengakhiri program (`panic: out of memory`, status 101), seperti Go; fungsi stdlib menolak panjang mustahil dengan panic yang bisa ditangkap (B6 selesai); sesuai usulan (A) |
 
 ---
 
@@ -8532,3 +8533,43 @@ Masih di sini (2026-11-14):
   stdlib §5 ditulis di tugas itu; catatannya ada di bawah T217.
 - **Status:** diputuskan (Damaera, 2026-11-29); (a) menunggu DOC14, (b)
   belum punya nomor tugas di `docs/plan-m6.md`
+
+## [2026-11-29] D214. Kehabisan memori: seluruh program, atau task-nya saja (B6)
+- **Konteks:** spec tidak menyebut kehabisan memori. Reference §11
+  bilang bug membuat task-nya panic, dan `Task.isolate` mengubah panic
+  menjadi `Error`. Tetapi runtime memanggil `panic_message("out of
+  memory")`, yang menulis pesan lalu keluar dengan status 101 dari mana
+  pun, juga di dalam `Task.isolate`: `Array.make(2^60, "x")`,
+  `Bytes.alloc`, string besar (R7). Yang tertangkap hanya cek di Hex
+  sebelum alokasi: `String.repeat`, dan sejak B6 `padStart`/`padEnd`,
+  panic "makes a string too long" untuk hasil di atas 2^61 karakter, yang
+  tidak bisa diberi ukuran. Ukuran yang bisa dihitung tetapi tidak bisa
+  dialokasikan (`"é"->String.padEnd(2^61, "é")`,
+  `Crypto.randomBytes(Int.maxValue)`) mengakhiri program. B6 mengganti
+  abort (SIGABRT, status 134) dengan jalur itu; tugas B6 mengira OOM
+  runtime sudah bisa ditangkap `Task.isolate`, padahal belum di mana pun.
+- **Opsi:**
+  - (A) Seperti sekarang: kehabisan memori mengakhiri program dengan
+    `panic: out of memory` dan status 101, seperti `fatal error: out of
+    memory` di Go dan abort di Rust. Fungsi stdlib yang menerima panjang
+    memeriksa di Hex panjang yang mustahil (di atas 2^61 karakter), dan
+    itu panic biasa yang bisa ditangkap.
+  - (B) Kehabisan memori hanya menghentikan task-nya: alokasi di runtime
+    mencatat panic (`panic::record`), dan kode hasil compile memeriksa
+    dan unwind sesudah setiap panggilan runtime yang mengalokasikan.
+    Perubahan codegen di kedua backend, satu cek lagi sesudah tiap
+    alokasi di jalur cepat, dan unwind sendiri bisa butuh memori saat
+    memori habis.
+  - (C) Di antara keduanya: hanya fungsi stdlib dengan panjang dari
+    pengguna (`Array.make`, `Array.withCapacity`, `Bytes.alloc`,
+    `String.repeat`, `padStart`/`padEnd`, `Crypto.randomBytes`,
+    `Crypto.pbkdf2Sha256`) yang mencoba alokasi dan, kalau gagal, memberi
+    panic yang bisa ditangkap (runtime memberi null, Hex memanggil
+    `panic`). Alokasi lain tetap seperti (A).
+- **Usulan:** (A) untuk sekarang, dan (C) kalau muncul kebutuhan nyata.
+  Panjang yang datang dari klien sebaiknya dibatasi oleh programnya
+  sendiri, seperti `~maxBytes` di `Http`.
+- **Catatan nomor:** ditulis sebagai D211 di branch B6, bersamaan dengan
+  D211 `hex doc --json` di `main`; dinomori ulang D214 saat merge.
+- **Keputusan (Damaera, 2026-11-29):** (A), sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-11-29); B6 selesai

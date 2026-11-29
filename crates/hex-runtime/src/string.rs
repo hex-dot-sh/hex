@@ -730,7 +730,38 @@ pub unsafe extern "C" fn hex_string_replace_all(
     pattern: *const Header,
     with: *const Header,
 ) -> *mut Header {
-    string(&text(&object).replace(text(&pattern), text(&with)))
+    let (whole, pattern, with) = (text(&object), text(&pattern), bytes(&with));
+    if !pattern.is_empty() && with.len() <= pattern.len() {
+        // No longer than `object`, which is in memory already; and
+        // `str::replace` has a fast path for one byte in place of another.
+        return string(&whole.replace(pattern, std::str::from_utf8_unchecked(with)));
+    }
+    // A longer result can be far larger than the strings it comes from,
+    // and the `String` of `str::replace` aborts the process when it cannot
+    // grow (B6): it grows here with `try_reserve`, and a size too big to
+    // allocate is out of memory. An empty pattern matches at every
+    // character boundary, ends included. It starts with room for one
+    // replacement, which is what escaping text usually needs.
+    let mut out = Vec::new();
+    put(&mut out, &[], whole.len().saturating_add(with.len()));
+    let mut last = 0;
+    for (start, _) in whole.match_indices(pattern) {
+        put(&mut out, &whole.as_bytes()[last..start], with.len());
+        out.extend_from_slice(with);
+        last = start + pattern.len();
+    }
+    put(&mut out, &whole.as_bytes()[last..], 0);
+    string_of(&out)
+}
+
+/// Appends `part` to `out`, with room for `more` bytes after it, as `Vec`
+/// grows but with `out of memory` where `Vec` would abort the process.
+fn put(out: &mut Vec<u8>, part: &[u8], more: usize) {
+    let need = part.len().saturating_add(more);
+    if out.capacity() - out.len() < need && out.try_reserve(need).is_err() {
+        crate::panic::panic_message("out of memory", None)
+    }
+    out.extend_from_slice(part);
 }
 
 /// `String.toUpperCase`: Unicode's full mapping, so `"ß"` gives `"SS"`.
@@ -795,12 +826,37 @@ pub unsafe extern "C" fn hex_string_pad(
     if have >= length || pad.is_empty() {
         return string(whole);
     }
-    let fill: String = pad.chars().cycle().take((length - have) as usize).collect();
-    if at_start {
-        string(&format!("{fill}{whole}"))
-    } else {
-        string(&format!("{whole}{fill}"))
-    }
+    // The fill is `pad` whole `times`, then its first `rest` characters,
+    // sized before anything is made (B6): a length too big to allocate is
+    // `out of memory` (D214), as for `String.repeat`, where collecting
+    // into a Rust `String` aborted the process.
+    let want = (length - have) as u64;
+    let chars = pad.chars().count() as u64;
+    let (times, rest) = (want / chars, (want % chars) as usize);
+    let cut = pad.char_indices().nth(rest).map_or(pad.len(), |(at, _)| at);
+    let Some(total) = (pad.len() as u64)
+        .checked_mul(times)
+        .and_then(|fill| fill.checked_add((cut + whole.len()) as u64))
+        .and_then(|total| usize::try_from(total).ok())
+    else {
+        crate::panic::panic_message("out of memory", None)
+    };
+    build(total, |mut at| {
+        let mut put = |part: &[u8]| {
+            std::ptr::copy_nonoverlapping(part.as_ptr(), at, part.len());
+            at = at.add(part.len());
+        };
+        if !at_start {
+            put(whole.as_bytes());
+        }
+        for _ in 0..times {
+            put(pad.as_bytes());
+        }
+        put(&pad.as_bytes()[..cut]);
+        if at_start {
+            put(whole.as_bytes());
+        }
+    })
 }
 
 /// The bytes of the string in `value`, which the caller keeps alive: in
@@ -1000,6 +1056,76 @@ mod tests {
             hex_dec(x);
             hex_dec(ab);
             for object in [s, comma, empty, he] {
+                hex_dec(object);
+            }
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn pads_and_replacements_are_sized_before_they_are_written() {
+        // B6: the result is sized first, then written into one string,
+        // so the bytes written must be the size exactly: a pad cut after
+        // characters of 1, 2 and 3 bytes, short results in the value and
+        // long ones in an object, and replacements that remove, grow, and
+        // match at both ends.
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let ab = string("ab");
+            let pad = string("éx€");
+            let dash = string("-");
+            let empty = string("");
+            let long = string("a long text, past seven bytes");
+            let with = string("<->");
+            let cases = [
+                (hex_string_pad(ab, 7, pad, true), "éx€éxab".to_string()),
+                (hex_string_pad(ab, 7, pad, false), "abéx€éx".to_string()),
+                (hex_string_pad(ab, 3, pad, false), "abé".to_string()),
+                (hex_string_pad(ab, 5, pad, true), "éx€ab".to_string()),
+                (
+                    hex_string_pad(ab, 20, pad, true),
+                    format!("{}ab", "éx€".repeat(6)),
+                ),
+                (hex_string_pad(ab, 9, dash, false), "ab-------".to_string()),
+                (
+                    hex_string_pad(long, 31, dash, true),
+                    "--a long text, past seven bytes".to_string(),
+                ),
+                (hex_string_pad(ab, i64::MIN, pad, true), "ab".to_string()),
+                (
+                    hex_string_replace_all(long, ab, with),
+                    "a long text, past seven bytes".to_string(),
+                ),
+                (
+                    hex_string_replace_all(long, string("a"), empty),
+                    " long text, pst seven bytes".to_string(),
+                ),
+                (
+                    hex_string_replace_all(long, string(" "), with),
+                    "a<->long<->text,<->past<->seven<->bytes".to_string(),
+                ),
+                (
+                    hex_string_replace_all(dash, dash, long),
+                    "a long text, past seven bytes".to_string(),
+                ),
+                (
+                    hex_string_replace_all(string("--a--"), dash, with),
+                    "<-><->a<-><->".to_string(),
+                ),
+                (
+                    hex_string_replace_all(empty, empty, with),
+                    "<->".to_string(),
+                ),
+                (
+                    hex_string_replace_all(pad, empty, dash),
+                    "-é-x-€-".to_string(),
+                ),
+            ];
+            for (made, expected) in cases {
+                assert_eq!(owned(made), expected);
+            }
+            for object in [ab, pad, dash, empty, long, with] {
                 hex_dec(object);
             }
         }

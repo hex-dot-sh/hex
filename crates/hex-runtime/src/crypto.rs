@@ -97,6 +97,23 @@ unsafe fn content<'a>(object: *const Header) -> &'a [u8] {
     unsafe { bytes(object) }
 }
 
+/// `n` bytes, not fewer than none, that `write` fills where they are: a
+/// `bytes` made first (B6), so a length too big to allocate is `out of
+/// memory` (D214), where a Rust `Vec` of it aborted the process.
+unsafe fn made(n: i64, write: impl FnOnce(&mut [u8])) -> *mut Header {
+    let len = n.max(0) as u64;
+    unsafe {
+        let object = crate::bytes::owning(len, len);
+        if len > 0 {
+            write(std::slice::from_raw_parts_mut(
+                crate::bytes::data(object),
+                len as usize,
+            ));
+        }
+        object
+    }
+}
+
 unsafe fn give(content: &[u8]) -> *mut Header {
     unsafe { filled(content) }
 }
@@ -152,27 +169,23 @@ pub unsafe extern "C" fn hex_crypto_pbkdf2(
 ) -> *mut Header {
     let iterations = std::num::NonZeroU32::new(iterations.clamp(1, u32::MAX.into()) as u32)
         .unwrap_or(std::num::NonZeroU32::MIN);
-    let mut out = vec![0u8; length.max(0) as usize];
-    if !out.is_empty() {
-        unsafe {
+    unsafe {
+        made(length, |out| {
             pbkdf2::derive(
                 pbkdf2::PBKDF2_HMAC_SHA256,
                 iterations,
                 content(salt),
                 content(password),
-                &mut out,
-            );
-        }
+                out,
+            )
+        })
     }
-    unsafe { give(&out) }
 }
 
 /// `n` random bytes; `n` is not negative.
 #[no_mangle]
 pub extern "C" fn hex_crypto_random_bytes(n: i64) -> *mut Header {
-    let mut out = vec![0u8; n.max(0) as usize];
-    fill(&mut out);
-    unsafe { give(&out) }
+    unsafe { made(n, fill) }
 }
 
 /// A random integer from `min` up to `max`, not included, each as likely;
@@ -519,6 +532,39 @@ mod tests {
             let sig = hex_crypto_sign(seed, other);
             assert!(!hex_crypto_verify(public, empty, sig));
             for object in [seed, public, empty, other, sig] {
+                hex_dec(object);
+            }
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn random_bytes_and_keys_are_made_where_they_are_filled() {
+        // B6: the `bytes` is made first and filled where it is, so a
+        // length too big is out of memory rather than a Rust `Vec` that
+        // aborts. A length below 1 is none.
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            for n in [i64::MIN, -1, 0] {
+                let none = hex_crypto_random_bytes(n);
+                assert!(content(none).is_empty());
+                hex_dec(none);
+            }
+            let some = hex_crypto_random_bytes(100);
+            assert_eq!(content(some).len(), 100);
+            hex_dec(some);
+            let password = of(b"passwd");
+            let salt = of(b"salt");
+            let none = hex_crypto_pbkdf2(password, salt, 1, 0);
+            assert!(content(none).is_empty());
+            // RFC 7914, section 11, longer than the digest.
+            assert_eq!(
+                hex(hex_crypto_pbkdf2(password, salt, 1, 64)),
+                "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc\
+                 49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783"
+            );
+            for object in [none, password, salt] {
                 hex_dec(object);
             }
         }
