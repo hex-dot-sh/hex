@@ -1,0 +1,17 @@
+// The two ways out of the router: the files of a build, and the server.
+
+/** Writes the pages into `outDir`, then `public/` beside them. */
+pub let build = (sources: Sources.t, outDir: string): result<unit, Error.t> => {
+  Http.prerender(App.routes(sources), ~paths=App.paths(), ~outDir)
+  ->Error.context("building the pages")?
+  Fs.copy("public", outDir)->Error.context("copying public/")?
+  Ok()
+}
+
+/** Serves the pages, and the files of `public/`, on `port`. */
+pub let serve = (sources: Sources.t, port: int): result<unit, Error.t> => {
+  let app = App.routes(sources)->Public.serve("public")
+  Console.log(`listening on :${port}`)
+  Http.serve(app, ~port)->Error.context("serving")?
+  Ok()
+}

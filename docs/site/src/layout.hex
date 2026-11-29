@@ -1,0 +1,82 @@
+// The frame of every page: the language, the top navigation, the side
+// column (the chapters of the section, or the contents of the page) and
+// `main`. Every link goes through `Http.href`.
+
+open Html
+
+pub let routeLink = (label: string, route: Routes.t) =>
+  a([href(Http.href(route))], [text(label)])
+
+let sideLinks = (side: array<(string, Routes.t)>) =>
+  switch side {
+  | [] => fragment([])
+  | _ =>
+    aside(
+      [aria("label", "In this section")],
+      [
+        nav(
+          [],
+          [
+            ul(
+              [],
+              side
+              ->Array.map(
+                ((label, route)) => li([], [routeLink(label, route)]),
+              ),
+            ),
+          ],
+        ),
+      ],
+    )
+  }
+
+/** A page: its `title`, the `side` links of its section, and its content. */
+pub let page = (
+  ~title: string,
+  ~side: array<(string, Routes.t)>,
+  children: array<Html.t>,
+): Html.t =>
+  html(
+    [lang("en")],
+    [
+      head(
+        [],
+        [
+          meta([charset("utf-8")]),
+          meta(
+            [name("viewport"), content("width=device-width, initial-scale=1")],
+          ),
+          Html.title([], [text(`${title} | Hex`)]),
+          link([rel("stylesheet"), href(Public.stylesheet)]),
+        ],
+      ),
+      body(
+        [],
+        [
+          header(
+            [],
+            [
+              nav(
+                [aria("label", "Site")],
+                [
+                  routeLink("Hex", Routes.Home),
+                  routeLink("Overview", Routes.Overview),
+                  routeLink(
+                    "Language",
+                    Routes.Reference({chapter: Toc.reference()[0].slug}),
+                  ),
+                  routeLink(
+                    "Library text",
+                    Routes.Stdlib({chapter: Toc.stdlib()[0].slug}),
+                  ),
+                  routeLink("Modules", Routes.StdIndex),
+                ],
+              ),
+            ],
+          ),
+          div([class("page")], [sideLinks(side), main([], children)]),
+          footer([], [text("Written in Hex.")]),
+        ],
+      ),
+    ],
+  )

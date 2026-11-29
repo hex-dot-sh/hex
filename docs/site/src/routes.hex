@@ -1,0 +1,14 @@
+// The addresses of the site, written once for the router and for every link
+// (D109, D143): `Http.routes` answers them with one `switch`, and a page
+// links to one with `Http.href(Routes.Std({name: "Array"}))`, so a link to a
+// route that does not exist does not compile.
+
+/** The routes of the documentation site. */
+@deriving(Http.Route)
+pub type t =
+  | @Http.Route.get("/") Home
+  | @Http.Route.get("/overview") Overview
+  | @Http.Route.get("/reference/:chapter") Reference({chapter: string})
+  | @Http.Route.get("/stdlib/:chapter") Stdlib({chapter: string})
+  | @Http.Route.get("/std") StdIndex
+  | @Http.Route.get("/std/:name") Std({name: string})

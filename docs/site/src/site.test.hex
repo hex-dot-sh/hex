@@ -1,0 +1,170 @@
+// The router with no socket (`Http.test`), and a build in memory
+// (`Fs.withMemory`), so no test touches the disk.
+
+let public = Map.fromEntries([("public/style.css", "body {}")])
+
+let sources: Sources.t = {specDir: "../spec", docJson: "target/doc/doc.json"}
+
+let get = (path: string) =>
+  Http.test(App.routes(sources), Http.Request.get(path))
+
+// A route answers 200, with `expected` in its page.
+let expectPage = (route: Routes.t, expected: string) => {
+  let answer = get(Http.href(route))
+  Test.equal(answer.status, 200)
+  Test.equal(answer->Http.Response.text->String.includes(expected), true)
+}
+
+let testEveryRouteAnswers = () => {
+  expectPage(Routes.Home, "<h1>Hex</h1>")
+  expectPage(Routes.Overview, "<h1>Overview</h1>")
+  expectPage(Routes.Reference({chapter: "types"}), "<h1>Types</h1>")
+  expectPage(Routes.Stdlib({chapter: "conventions"}), "<h1>Conventions</h1>")
+  expectPage(Routes.StdIndex, "<h1>Modules</h1>")
+  expectPage(Routes.Std({name: "Array"}), "<h1>Array</h1>")
+  Ok()
+}
+
+let testTheAddressesAreTheOnesInThePlan = () => {
+  Test.equal(Http.href(Routes.Home), "/")
+  Test.equal(Http.href(Routes.Overview), "/overview")
+  Test.equal(
+    Http.href(Routes.Reference({chapter: "types"})),
+    "/reference/types",
+  )
+  Test.equal(Http.href(Routes.Stdlib({chapter: "modules"})), "/stdlib/modules")
+  Test.equal(Http.href(Routes.StdIndex), "/std")
+  Test.equal(Http.href(Routes.Std({name: "Array"})), "/std/Array")
+  Ok()
+}
+
+let testAPageHasTheFrame = () => {
+  let page = get("/")->Http.Response.text
+  Test.equal(page->String.includes(`<html lang="en">`), true)
+  Test.equal(page->String.includes(`<a href="/std">Modules</a>`), true)
+  Test.equal(page->String.includes("<main>"), true)
+  // The side column lists the chapters of the section.
+  let chapter = get("/reference/types")->Http.Response.text
+  Test.equal(
+    chapter->String.includes(`<aside aria-label="In this section">`),
+    true,
+  )
+  Test.equal(
+    chapter->String.includes(`<a href="/reference/lexical-structure">`),
+    true,
+  )
+  Ok()
+}
+
+let testWhatIsNotThereIs404 = () => {
+  Test.equal(get("/nothing").status, 404)
+  Test.equal(get("/reference").status, 404)
+  Test.equal(get("/reference/nothing").status, 404)
+  Test.equal(get("/stdlib/nothing").status, 404)
+  Test.equal(get("/std/Nothing").status, 404)
+  // A page of the site that is not there says so in the frame.
+  Test.equal(
+    get("/reference/nothing")
+    ->Http.Response.text
+    ->String.includes("<h1>Not found</h1>"),
+    true,
+  )
+  Test.equal(
+    Http.test(App.routes(sources), Http.Request.post("/overview")).status,
+    405,
+  )
+  Ok()
+}
+
+let testTheBuildWritesEveryPage = () => {
+  let (built, files) = Fs.withMemory(public, () => Site.build(sources, "dist"))
+  Test.equal(built->Result.isOk, true)
+  Test.equal(
+    Map.keys(files),
+    [
+      "dist/index.html",
+      "dist/overview/index.html",
+      "dist/reference/lexical-structure/index.html",
+      "dist/reference/types/index.html",
+      "dist/std/Array/index.html",
+      "dist/std/Http/index.html",
+      "dist/std/index.html",
+      "dist/stdlib/conventions/index.html",
+      "dist/stdlib/modules/index.html",
+      "dist/style.css",
+      "public/style.css",
+    ],
+  )
+  Test.equal(Map.get(files, "dist/style.css"), Some("body {}"))
+  Ok()
+}
+
+let testABuildOfTheServedPagesIsTheSame = () => {
+  let (_, files) = Fs.withMemory(public, () => Site.build(sources, "dist"))
+  let served = get("/std")->Http.Response.text
+  Test.equal(Map.get(files, "dist/std/index.html"), Some(served))
+  Ok()
+}
+
+let testTheServerAnswersThePublicFiles = () => {
+  let files = Map.fromEntries(
+    [("public/style.css", "body {}"), ("public/js/search.js", "run()")],
+  )
+  let (answers, _) = Fs.withMemory(files, () => {
+    let app = App.routes(sources)->Public.serve("public")
+    (
+      Http.test(app, Http.Request.get("/style.css")),
+      Http.test(app, Http.Request.get("/js/search.js")),
+      Http.test(app, Http.Request.get("/overview")),
+      Http.test(app, Http.Request.get("/public/style.css")),
+    )
+  })
+  let (css, js, overview, outside) = answers
+  Test.equal(css->Http.Response.text, "body {}")
+  Test.equal(
+    css.headers->Http.Headers.get("content-type"),
+    Some("text/css; charset=utf-8"),
+  )
+  Test.equal(js->Http.Response.text, "run()")
+  // The typed routes are still answered by their own handler.
+  Test.equal(overview.status, 200)
+  Test.equal(
+    overview->Http.Response.text->String.includes("<h1>Overview</h1>"),
+    true,
+  )
+  Test.equal(outside.status, 404)
+  Ok()
+}
+
+let testTheFlagsHaveTheirDefaults = () => {
+  let got = Options.parse([])
+  Test.equal(got->Result.isOk, true)
+  let opts = got->Result.getOr(Options.defaults())
+  Test.equal(opts.build, false)
+  Test.equal(opts.port, 8080)
+  Test.equal(opts.outDir, "dist")
+  Test.equal(opts.specDir, "../spec")
+  Test.equal(opts.docJson, "target/doc/doc.json")
+  Ok()
+}
+
+let testTheFlagsAreRead = () => {
+  let got = Options.parse(
+    [
+      "--build",
+      "--out-dir",
+      "www",
+      "--spec-dir",
+      "spec",
+      "--doc-json",
+      "d.json",
+    ],
+  )
+  let opts = got->Result.getOr(Options.defaults())
+  Test.equal(opts.build, true)
+  Test.equal(opts.outDir, "www")
+  Test.equal(opts.specDir, "spec")
+  Test.equal(opts.docJson, "d.json")
+  Test.equal(Options.parse(["--nothing"])->Result.isError, true)
+  Ok()
+}

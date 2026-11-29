@@ -1,0 +1,121 @@
+// The pages, as plain functions that give `Html.t`. The text is a stand-in:
+// the language pages are read from the spec (DOC8), the module pages from
+// `hex doc --json` (DOC9).
+
+open Html
+
+let chapterLinks = (
+  chapters: array<Toc.chapter>,
+  route: string => Routes.t,
+): array<(string, Routes.t)> =>
+  chapters->Array.map(c => (c.title, route(c.slug)))
+
+let referenceSide = () =>
+  chapterLinks(Toc.reference(), slug => Routes.Reference({chapter: slug}))
+
+let stdlibSide = () =>
+  chapterLinks(Toc.stdlib(), slug => Routes.Stdlib({chapter: slug}))
+
+pub let home = () =>
+  Layout.page(
+    ~title="Home",
+    ~side=[],
+    [
+      h1([], [text("Hex")]),
+      p(
+        [],
+        [text("Documentation for the Hex language and its standard library.")],
+      ),
+      ul(
+        [],
+        [
+          li([], [Layout.routeLink("Overview", Routes.Overview)]),
+          li(
+            [],
+            [
+              Layout.routeLink(
+                "Language reference",
+                Routes.Reference({chapter: Toc.reference()[0].slug}),
+              ),
+            ],
+          ),
+          li(
+            [],
+            [Layout.routeLink("Standard library modules", Routes.StdIndex)],
+          ),
+        ],
+      ),
+    ],
+  )
+
+pub let overview = () =>
+  Layout.page(
+    ~title="Overview",
+    ~side=[],
+    [
+      h1([], [text("Overview")]),
+      p([], [text("The text of the overview is not here yet.")]),
+    ],
+  )
+
+pub let reference = (chapter: Toc.chapter) =>
+  Layout.page(
+    ~title=chapter.title,
+    ~side=referenceSide(),
+    [
+      h1([], [text(chapter.title)]),
+      p([], [text("The text of this chapter is not here yet.")]),
+    ],
+  )
+
+pub let stdlib = (chapter: Toc.chapter) =>
+  Layout.page(
+    ~title=chapter.title,
+    ~side=stdlibSide(),
+    [
+      h1([], [text(chapter.title)]),
+      p([], [text("The text of this chapter is not here yet.")]),
+    ],
+  )
+
+pub let stdIndex = () =>
+  Layout.page(
+    ~title="Modules",
+    ~side=[],
+    [
+      h1([], [text("Modules")]),
+      ul(
+        [],
+        Toc.modules()
+        ->Array.map(
+          name => li([], [Layout.routeLink(name, Routes.Std({name: name}))]),
+        ),
+      ),
+    ],
+  )
+
+pub let std = (name: string) =>
+  Layout.page(
+    ~title=name,
+    ~side=Toc.modules()->Array.map(m => (m, Routes.Std({name: m}))),
+    [
+      h1([], [text(name)]),
+      p([], [text("The items of this module are not here yet.")]),
+    ],
+  )
+
+pub let notFound = () =>
+  Layout.page(
+    ~title="Not found",
+    ~side=[],
+    [
+      h1([], [text("Not found")]),
+      p(
+        [],
+        [
+          text("There is no such page. "),
+          Layout.routeLink("Go to the start.", Routes.Home),
+        ],
+      ),
+    ],
+  )

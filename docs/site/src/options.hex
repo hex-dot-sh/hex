@@ -1,0 +1,30 @@
+// The command line:
+//
+//   docs                        serves the site on :8080
+//   docs --port 3000
+//   docs --build                writes it to dist/
+//   docs --build --out-dir www
+//   docs --spec-dir ../spec --doc-json target/doc/doc.json
+
+/** The flags. `specDir` and `docJson` are where the pages read from. */
+@deriving(Flag)
+pub type options = {
+  build: bool,
+  port: int,
+  outDir: string,
+  specDir: string,
+  docJson: string,
+}
+
+// The defaults are right from `docs/site/`, after `hex doc --json` has been
+// run from the repository's root or from here.
+pub let defaults = (): options => {
+  build: false,
+  port: 8080,
+  outDir: "dist",
+  specDir: "../spec",
+  docJson: "target/doc/doc.json",
+}
+
+pub let parse = (args: array<string>): result<options, Flag.flagError> =>
+  Flag.parse(args, ~defaults=defaults())

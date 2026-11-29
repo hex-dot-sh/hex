@@ -1,0 +1,16 @@
+// The documentation site of Hex, served or built from one router:
+//
+//   docs                        serves it on :8080
+//   docs --build                writes it to dist/
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let opts = Options.parse(args)->Error.context("reading the arguments")?
+  let sources: Sources.t = {specDir: opts.specDir, docJson: opts.docJson}
+  if opts.build {
+    Site.build(sources, opts.outDir)?
+    Console.log(`wrote ${opts.outDir}/`)
+    Ok()
+  } else {
+    Site.serve(sources, opts.port)
+  }
+}

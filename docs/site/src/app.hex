@@ -1,0 +1,48 @@
+// The routes, answered once for the server and for the build. `Http.serve`
+// runs them, and `Http.prerender` writes what they answer.
+
+let page = (html: Html.t): result<Http.response, string> => Ok(Http.html(html))
+
+let notFound = (): result<Http.response, string> =>
+  Ok(Http.html(Pages.notFound(), ~status=404))
+
+pub let routes = (_sources: Sources.t): Http.router<string> => {
+  let handle = (_req: Http.request, route: Routes.t) =>
+    switch route {
+    | Routes.Home => page(Pages.home())
+    | Routes.Overview => page(Pages.overview())
+    | Routes.Reference({chapter}) =>
+      switch Toc.find(Toc.reference(), chapter) {
+      | Some(found) => page(Pages.reference(found))
+      | None => notFound()
+      }
+    | Routes.Stdlib({chapter}) =>
+      switch Toc.find(Toc.stdlib(), chapter) {
+      | Some(found) => page(Pages.stdlib(found))
+      | None => notFound()
+      }
+    | Routes.StdIndex => page(Pages.stdIndex())
+    | Routes.Std({name: name}) =>
+      if Toc.modules()->Array.includes(name) {
+        page(Pages.std(name))
+      } else {
+        notFound()
+      }
+    }
+  Http.router()->Http.routes(handle)
+}
+
+/** Every page the build writes, as the address of its route. */
+pub let paths = (): array<string> => {
+  let routes: array<Routes.t> = Array.concat(
+    [Routes.Home, Routes.Overview, Routes.StdIndex],
+    Array.concat(
+      Toc.reference()->Array.map(c => Routes.Reference({chapter: c.slug})),
+      Array.concat(
+        Toc.stdlib()->Array.map(c => Routes.Stdlib({chapter: c.slug})),
+        Toc.modules()->Array.map(name => Routes.Std({name: name})),
+      ),
+    ),
+  )
+  routes->Array.map(route => Http.href(route))
+}

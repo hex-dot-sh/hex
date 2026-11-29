@@ -1,0 +1,5 @@
+// Where the pages read from. The pages here do not read anything yet: the
+// language pages will read the spec files in `specDir` (DOC8), and the
+// module pages the file `docJson` that `hex doc --json` writes (DOC9).
+
+pub type t = {specDir: string, docJson: string}
