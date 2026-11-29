@@ -28,6 +28,14 @@ struct Inner {
     status: u16,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    /// A body read as it arrived (T215) has been read, by a form or whole.
+    taken: bool,
+    /// The temporary files of the request's form, removed once its answer
+    /// is written (D205).
+    temps: Vec<String>,
+    /// The status a body refused by `formData` or `jsonAs` asks for: 413
+    /// or 415, 0 when none (D206).
+    refusal: u16,
 }
 
 unsafe extern "C" fn drop_raw(object: *mut Header, mode: u64) {
@@ -43,6 +51,9 @@ fn new_raw(request: Request) -> *mut Header {
         status: 500,
         headers: Vec::new(),
         body: Vec::new(),
+        taken: false,
+        temps: Vec::new(),
+        refusal: 0,
     })));
     // SAFETY: the size of a `Raw`, whose drop function is `drop_raw`.
     unsafe {
@@ -74,11 +85,11 @@ pub(crate) unsafe fn str_of<V: crate::string::Value>(s: &V) -> &str {
 }
 
 /// A raw request with no connection, for `Http.test` (T77), with the
-/// headers `names[i]: values[i]` (T129).
+/// headers `names[i]: values[i]` (T129) and a body of bytes (T215).
 ///
 /// # Safety
 ///
-/// The arguments must be live strings and arrays of strings.
+/// The arguments must be live strings, bytes and arrays of strings.
 #[no_mangle]
 pub unsafe extern "C" fn hex_http_raw_new(
     method: *const Header,
@@ -100,7 +111,8 @@ pub unsafe extern "C" fn hex_http_raw_new(
                     )
                 })
                 .collect(),
-            body: bytes(&body).to_vec(),
+            body: crate::bytes::bytes(body).to_vec(),
+            streamed: false,
         }
     };
     new_raw(request)
@@ -142,31 +154,386 @@ pub unsafe extern "C" fn hex_http_request_headers(raw: *mut Header, names: bool)
     }
 }
 
-/// The fields of the request's form (`Http.Request.formData`): their names
-/// (`field` 0) or values (1), or, for 2, why the body is not a form, in
-/// an array of one, empty when it is.
+/// Why a form or a body cannot be read (T215): the numbers
+/// `formFailure` gives `Http.hex`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Failure {
+    /// Not a form: `UnsupportedMediaType`, 415.
+    Unsupported = 1,
+    /// Larger than the limit: `BodyTooLarge`, 413.
+    TooLarge = 2,
+    /// Not a valid form: `InvalidForm`.
+    Invalid = 3,
+    TimedOut = 4,
+    Closed = 5,
+}
+
+/// Where a form reader gets the body.
+enum Source {
+    /// Read before the handler ran, or made for `Http.test`.
+    Memory { body: Vec<u8>, at: usize },
+    /// A multipart body read from the connection as the reader asks.
+    Stream,
+}
+
+enum Kind {
+    /// An urlencoded form, read whole.
+    Fields(std::collections::VecDeque<Event>),
+    Multipart(Multipart),
+}
+
+/// `Http.Request.formData` reading a form (T215, D205, D206): the events
+/// of [`super::form`] one at a time, with the part, piece or failure of
+/// the latest.
+struct FormReader {
+    source: Source,
+    kind: Option<Kind>,
+    /// Bytes of the body read so far, and the most it may have.
+    read: usize,
+    max: usize,
+    name: String,
+    file: Option<(String, String)>,
+    piece: Vec<u8>,
+    failure: Option<(Failure, String)>,
+}
+
+/// How much of a body in memory a reader takes at a time, as a
+/// connection would give it.
+const PIECE: usize = 64 * 1024;
+
+use super::form::{Event, Multipart};
+
+impl FormReader {
+    fn failed(failure: Failure, message: String) -> FormReader {
+        FormReader {
+            source: Source::Memory {
+                body: Vec::new(),
+                at: 0,
+            },
+            kind: None,
+            read: 0,
+            max: 0,
+            name: String::new(),
+            file: None,
+            piece: Vec::new(),
+            failure: Some((failure, message)),
+        }
+    }
+
+    /// The next event: 0 the end of the form, 1 a part, 2 a piece of it,
+    /// 3 its end, 4 a failure.
+    fn next(&mut self) -> i64 {
+        loop {
+            if self.failure.is_some() {
+                return 4;
+            }
+            let event = match self.kind.as_mut() {
+                Some(Kind::Fields(events)) => Ok(events.pop_front()),
+                Some(Kind::Multipart(reader)) => reader.next_event(),
+                None => Ok(Some(Event::Done)),
+            };
+            match event {
+                Ok(Some(Event::Done)) => return 0,
+                Ok(Some(Event::Part { name, file })) => {
+                    self.name = name;
+                    self.file = file;
+                    return 1;
+                }
+                Ok(Some(Event::Data(piece))) => {
+                    self.piece = piece;
+                    return 2;
+                }
+                Ok(Some(Event::End)) => return 3,
+                Ok(None) => self.pull(),
+                Err(message) => self.failure = Some((Failure::Invalid, message)),
+            }
+        }
+    }
+
+    /// Gives the multipart reader the next piece of the body, or its end.
+    fn pull(&mut self) {
+        let piece = match &mut self.source {
+            Source::Memory { body, at } => {
+                let end = (*at + PIECE).min(body.len());
+                let piece = body[*at..end].to_vec();
+                *at = end;
+                Ok((!piece.is_empty()).then_some(piece))
+            }
+            Source::Stream => match super::stream_slot() {
+                Some(slot) => slot
+                    .with(|stream| stream.read_body())
+                    .unwrap_or(Err(super::BodyStop::Closed)),
+                None => Err(super::BodyStop::Closed),
+            },
+        };
+        let Some(Kind::Multipart(reader)) = self.kind.as_mut() else {
+            return;
+        };
+        match piece {
+            Ok(Some(piece)) => {
+                self.read += piece.len();
+                if self.read > self.max {
+                    self.failure = Some((Failure::TooLarge, String::new()));
+                } else {
+                    reader.push(&piece);
+                }
+            }
+            Ok(None) => reader.end(),
+            Err(super::BodyStop::TimedOut) => {
+                self.failure = Some((Failure::TimedOut, String::new()));
+            }
+            Err(super::BodyStop::Closed) => {
+                self.failure = Some((Failure::Closed, String::new()));
+            }
+        }
+    }
+}
+
+unsafe extern "C" fn drop_form(object: *mut Header, mode: u64) {
+    unsafe { crate::net::release::<Mutex<FormReader>>(object, mode) };
+}
+
+/// The `content-type` of a request, or "".
+fn content_type(request: &Request) -> &str {
+    request
+        .headers
+        .iter()
+        .find(|(n, _)| n == "content-type")
+        .map_or("", |(_, v)| v.as_str())
+}
+
+/// Starts reading the request's form (`Http.Request.formData`), with a
+/// body of at most `max` bytes.
 ///
 /// # Safety
 ///
 /// `raw` must be a live raw request.
 #[no_mangle]
-pub unsafe extern "C" fn hex_http_form(raw: *mut Header, field: i64) -> *mut Header {
+pub unsafe extern "C" fn hex_http_form_open(raw: *mut Header, max: i64) -> *mut Header {
+    let max = usize::try_from(max).unwrap_or(0);
+    let reader = unsafe {
+        with(raw, |inner| {
+            let ct = content_type(&inner.request).to_string();
+            let media = super::form::media_type(&ct);
+            match media.as_str() {
+                "application/x-www-form-urlencoded" => {
+                    let body = &inner.request.body;
+                    if body.len() > max {
+                        return FormReader::failed(Failure::TooLarge, String::new());
+                    }
+                    let mut events = std::collections::VecDeque::new();
+                    for (name, value) in super::form::urlencoded(body) {
+                        events.push_back(Event::Part { name, file: None });
+                        if !value.is_empty() {
+                            events.push_back(Event::Data(value.into_bytes()));
+                        }
+                        events.push_back(Event::End);
+                    }
+                    events.push_back(Event::Done);
+                    FormReader {
+                        kind: Some(Kind::Fields(events)),
+                        failure: None,
+                        ..FormReader::failed(Failure::Invalid, String::new())
+                    }
+                }
+                "multipart/form-data" => {
+                    let reader = match Multipart::new(&ct) {
+                        Ok(reader) => reader,
+                        Err(message) => return FormReader::failed(Failure::Invalid, message),
+                    };
+                    let source = if inner.request.streamed {
+                        if inner.taken {
+                            return FormReader::failed(
+                                Failure::Invalid,
+                                "the form was read already: a multipart body is read once, \
+                                 as it arrives"
+                                    .to_string(),
+                            );
+                        }
+                        inner.taken = true;
+                        Source::Stream
+                    } else {
+                        if inner.request.body.len() > max {
+                            return FormReader::failed(Failure::TooLarge, String::new());
+                        }
+                        Source::Memory {
+                            body: inner.request.body.clone(),
+                            at: 0,
+                        }
+                    };
+                    FormReader {
+                        source,
+                        kind: Some(Kind::Multipart(reader)),
+                        read: 0,
+                        max,
+                        name: String::new(),
+                        file: None,
+                        piece: Vec::new(),
+                        failure: None,
+                    }
+                }
+                _ => FormReader::failed(Failure::Unsupported, ct),
+            }
+        })
+    };
+    crate::net::handle(Arc::new(Mutex::new(reader)), drop_form)
+}
+
+/// # Safety
+///
+/// `reader` must be a live form reader.
+unsafe fn form<T>(reader: *const Header, f: impl FnOnce(&mut FormReader) -> T) -> T {
+    let reader = unsafe { crate::net::inner_of::<Mutex<FormReader>>(reader) };
+    let mut guard = reader.lock().unwrap_or_else(|e| e.into_inner());
+    f(&mut guard)
+}
+
+/// The next event of a form reader (see [`FormReader::next`]).
+///
+/// # Safety
+///
+/// `reader` must be a live form reader.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_form_next(reader: *const Header) -> i64 {
+    unsafe { form(reader, FormReader::next) }
+}
+
+/// The latest part's field name (0), file name (1) or content type (2),
+/// or the failure's message (3).
+///
+/// # Safety
+///
+/// `reader` must be a live form reader.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_form_text(reader: *const Header, which: i64) -> *mut Header {
+    unsafe {
+        form(reader, |r| match which {
+            0 => text(&r.name),
+            1 => text(r.file.as_ref().map_or("", |(f, _)| f)),
+            2 => text(r.file.as_ref().map_or("", |(_, t)| t)),
+            _ => text(r.failure.as_ref().map_or("", |(_, m)| m)),
+        })
+    }
+}
+
+/// Whether the latest part is a file.
+///
+/// # Safety
+///
+/// `reader` must be a live form reader.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_form_is_file(reader: *const Header) -> bool {
+    unsafe { form(reader, |r| r.file.is_some()) }
+}
+
+/// The latest piece of a part's contents.
+///
+/// # Safety
+///
+/// `reader` must be a live form reader.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_form_piece(reader: *const Header) -> *mut Header {
+    unsafe {
+        form(reader, |r| {
+            let piece = std::mem::take(&mut r.piece);
+            crate::bytes::hex_bytes_new(piece.as_ptr(), piece.len() as u64)
+        })
+    }
+}
+
+/// What the failure of a form reader was (see [`Failure`]), 0 for none.
+///
+/// # Safety
+///
+/// `reader` must be a live form reader.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_form_failure(reader: *const Header) -> i64 {
+    unsafe { form(reader, |r| r.failure.as_ref().map_or(0, |(f, _)| *f as i64)) }
+}
+
+/// Reads a body the server left for the handler (T215) whole, so
+/// `Http.Request.bytes` and `text` can give it: 0 once it is in the
+/// request, 1 when it is larger than `max` bytes, 2 when it cannot be
+/// read, 3 when a form read it already.
+///
+/// # Safety
+///
+/// `raw` must be a live raw request.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_body_load(raw: *mut Header, max: i64) -> i64 {
+    let max = usize::try_from(max).unwrap_or(0);
     unsafe {
         with(raw, |inner| {
-            let content_type = inner
-                .request
-                .headers
-                .iter()
-                .find(|(n, _)| n == "content-type")
-                .map_or("", |(_, v)| v.as_str());
-            let parsed = super::form::fields(content_type, &inner.request.body);
-            let items: Vec<*mut Header> = match (parsed, field) {
-                (Ok(fields), 0) => fields.iter().map(|(n, _)| text(n)).collect(),
-                (Ok(fields), 1) => fields.iter().map(|(_, v)| text(v)).collect(),
-                (Err(problem), 2) => vec![text(&problem)],
-                _ => Vec::new(),
+            if !inner.request.streamed {
+                return 0;
+            }
+            if inner.taken {
+                return 3;
+            }
+            inner.taken = true;
+            inner.request.streamed = false;
+            let Some(slot) = super::stream_slot() else {
+                return 2;
             };
-            crate::array::of_objects(&items)
+            let mut body = Vec::new();
+            loop {
+                match slot.with(|stream| stream.read_body()) {
+                    Some(Ok(Some(piece))) => {
+                        body.extend_from_slice(&piece);
+                        if body.len() > max {
+                            return 1;
+                        }
+                    }
+                    Some(Ok(None)) => break,
+                    _ => return 2,
+                }
+            }
+            inner.request.body = body;
+            0
+        })
+    }
+}
+
+/// Keeps `path`, a temporary file of the request's form, to be removed
+/// once its answer is written; or with `path` "", gives the paths kept so
+/// far and forgets them (D205).
+///
+/// # Safety
+///
+/// `raw` must be a live raw request, `path` a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_temps(raw: *mut Header, path: *const Header) -> *mut Header {
+    unsafe {
+        let path = str_of(&path).to_string();
+        with(raw, |inner| {
+            if path.is_empty() {
+                let items: Vec<*mut Header> = std::mem::take(&mut inner.temps)
+                    .iter()
+                    .map(|p| text(p))
+                    .collect();
+                crate::array::of_objects(&items)
+            } else {
+                inner.temps.push(path);
+                crate::array::of_objects(&[])
+            }
+        })
+    }
+}
+
+/// Records the status a refused body asks for (413 or 415), or with 0,
+/// gives the one recorded (D206).
+///
+/// # Safety
+///
+/// `raw` must be a live raw request.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_refusal(raw: *mut Header, status: i64) -> i64 {
+    unsafe {
+        with(raw, |inner| {
+            if status != 0 {
+                inner.refusal = u16::try_from(status).unwrap_or(0);
+            }
+            i64::from(inner.refusal)
         })
     }
 }

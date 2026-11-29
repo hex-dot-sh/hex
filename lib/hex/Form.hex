@@ -1,11 +1,40 @@
-// Form (stdlib §5, T129, D104): the fields of a form, as JS's `FormData`,
-// which `Http.Request.formData` reads from a request.
+// Form (stdlib §5, T129, D104, T215, D205): the fields of a form, as
+// JS's `FormData`, which `Http.Request.formData` reads from a request: its
+// text fields, and the files of a `multipart/form-data` one. The text
+// functions (`get`, `getAll`, `entries`, `keys`, `values`) see only text
+// fields; `getFile`, `getAllFiles` and `files` see the files.
 
 /**
-A form's fields: names and values, in order; a name can come more than
-once.
+Where a file's contents are: in memory, or in a temporary file that the
+server removes once the request's answer is written (D205). `formData`
+keeps a file of 64 KB or less in memory. `Form.bytes`, `Form.text` and
+`Form.saveTo` read both.
 */
-pub opaque type t = Fields(array<(string, string)>)
+pub opaque type contents = Memory(bytes) | Disk(string)
+
+/**
+A file sent in a form: the field's `name`, the `filename` the client gave
+(without the folders some clients send, empty when the field was left
+empty), its `contentType` (`application/octet-stream` when the client
+gave none), its `size` in bytes, and where its contents are. Read it with
+`Form.bytes` or `Form.text`, and keep it with `Form.saveTo`.
+*/
+pub type file = {
+  name: string,
+  filename: string,
+  contentType: string,
+  size: int,
+  contents: contents,
+}
+
+/**
+A form's fields: names and values, in order, and its files; a name can
+come more than once.
+*/
+pub opaque type t = {fields: array<(string, string)>, uploads: array<file>}
+
+// Text that is not UTF-8 reads as U+FFFD (`Http.lossy`).
+let lossy: bytes => string
 
 /**
 `fromEntries(pairs)` returns a form with these fields, as `new FormData()` and `append`.
@@ -17,11 +46,168 @@ let f = Form.fromEntries([("a", "1"), ("b", "2"), ("a", "3")])
 Form.entries(f) == [("a", "1"), ("b", "2"), ("a", "3")]
 ```
 */
-pub let fromEntries = (pairs: array<(string, string)>): t => Fields(pairs)
+pub let fromEntries = (pairs: array<(string, string)>): t => {
+  fields: pairs,
+  uploads: [],
+}
 
-let fields = (f: t): array<(string, string)> =>
-  switch f {
-  | Fields(pairs) => pairs
+let fields = (f: t): array<(string, string)> => f.fields
+
+/**
+`append(f, name, value)` returns the form with one more text field, as `formData.append(name, value)`.
+
+## Examples
+
+```hex
+let f = Form.fromEntries([("a", "1")])->Form.append("a", "2")
+Form.getAll(f, "a") == ["1", "2"]
+```
+*/
+pub let append = (f: t, name: string, value: string): t => {
+  let mut pairs = f.fields
+  pairs->Array.push((name, value))
+  {...f, fields: pairs}
+}
+
+/**
+`makeFile(name, contents, ~filename, ~contentType="application/octet-stream")` returns a file for the field `name`, kept in memory, as JS's `new File([contents], filename)`.
+
+## Examples
+
+```hex
+let file = Form.makeFile("doc", Bytes.fromString("hi"), ~filename="a.txt", ~contentType="text/plain")
+file.size == 2
+file.filename == "a.txt"
+```
+*/
+pub let makeFile = (
+  name: string,
+  contents: bytes,
+  ~filename: string,
+  ~contentType: string="application/octet-stream",
+): file => {
+  name,
+  filename,
+  contentType,
+  size: Bytes.length(contents),
+  contents: Memory(contents),
+}
+
+// A file whose contents are in the temporary file at `path`, which
+// `Http.Request.formData` wrote.
+pub(package) let stored = (
+  name: string,
+  filename: string,
+  contentType: string,
+  size: int,
+  path: string,
+): file => {name, filename, contentType, size, contents: Disk(path)}
+
+/**
+`appendFile(f, file)` returns the form with one more file, as `formData.append(name, file)`. `Http.Request.post(target, ~form)` sends such a form to `Http.test` as `multipart/form-data`.
+
+## Examples
+
+```hex
+let file = Form.makeFile("doc", Bytes.fromString("hi"), ~filename="a.txt")
+let f = Form.fromEntries([])->Form.appendFile(file)
+Array.length(Form.files(f)) == 1
+```
+*/
+pub let appendFile = (f: t, file: file): t => {
+  let mut uploads = f.uploads
+  uploads->Array.push(file)
+  {...f, uploads}
+}
+
+/**
+`getFile(f, name)` returns the first file of the field `name`, or `None`.
+
+## Examples
+
+```hex
+let file = Form.makeFile("doc", Bytes.fromString("hi"), ~filename="a.txt")
+let f = Form.fromEntries([("doc", "text")])->Form.appendFile(file)
+Form.getFile(f, "doc")->Option.map(d => d.filename) == Some("a.txt")
+Form.get(f, "doc") == Some("text")
+Form.getFile(f, "other") == None
+```
+*/
+pub let getFile = (f: t, name: string): option<file> =>
+  f.uploads->Array.find(file => file.name == name)
+
+/**
+`getAllFiles(f, name)` returns every file of the field `name`, in order: a field with `multiple` sends several.
+
+## Examples
+
+```hex
+let one = Form.makeFile("docs", Bytes.fromString("1"), ~filename="1.txt")
+let two = Form.makeFile("docs", Bytes.fromString("2"), ~filename="2.txt")
+let f = Form.fromEntries([])->Form.appendFile(one)->Form.appendFile(two)
+Form.getAllFiles(f, "docs")->Array.map(d => d.filename) == ["1.txt", "2.txt"]
+```
+*/
+pub let getAllFiles = (f: t, name: string): array<file> =>
+  f.uploads->Array.filter(file => file.name == name)
+
+/**
+`files(f)` returns every file of the form, in order.
+
+## Examples
+
+```hex
+let f = Form.fromEntries([("a", "1")])
+Form.files(f) == []
+```
+*/
+pub let files = (f: t): array<file> => f.uploads
+
+/**
+`bytes(file)` returns the file's contents, from memory or from its temporary file.
+
+## Examples
+
+```hex
+let file = Form.makeFile("doc", Bytes.fromString("hi"), ~filename="a.txt")
+Form.bytes(file) == Ok(Bytes.fromString("hi"))
+```
+*/
+pub let bytes = (file: file): result<bytes, Fs.fsError> =>
+  switch file.contents {
+  | Memory(contents) => Ok(contents)
+  | Disk(path) => Fs.readBytes(path)
+  }
+
+/**
+`text(file)` returns the file's contents as text; bytes that are not UTF-8 read as U+FFFD, as `file.text()` in JS.
+
+## Examples
+
+```hex
+let file = Form.makeFile("doc", Bytes.fromString("hi"), ~filename="a.txt")
+Form.text(file) == Ok("hi")
+```
+*/
+pub let text = (file: file): result<string, Fs.fsError> =>
+  bytes(file)->Result.map(lossy)
+
+/**
+`saveTo(file, path)` writes the file's contents to `path`, made or replaced. A temporary file is removed once the request's answer is written, so a handler keeps an upload by saving it.
+
+## Examples
+
+```hex
+let file = Form.makeFile("doc", Bytes.fromString("hi"), ~filename="a.txt")
+let (saved, after) = Fs.withMemory(Map.make(), () => Form.saveTo(file, "kept.txt"))
+saved == Ok()
+Map.get(after, "kept.txt") == Some("hi")
+```
+*/
+pub let saveTo = (file: file, path: string): result<unit, Fs.fsError> =>
+  switch file.contents {
+  | Memory(contents) => Fs.writeBytes(path, contents)
+  | Disk(from) => Fs.copy(from, path)
   }
 
 /**
@@ -53,7 +239,7 @@ pub let getAll = (f: t, name: string): array<string> =>
   fields(f)->Array.filter(((n, _)) => n == name)->Array.map(((_, v)) => v)
 
 /**
-`has(f, name)` returns whether `name` has a value.
+`has(f, name)` returns whether `name` has a value: a text field or a file.
 
 ## Examples
 
@@ -63,11 +249,13 @@ Form.has(f, "b") == true
 Form.has(f, "c") == false
 ```
 */
-pub let has = (f: t, name: string): bool =>
-  fields(f)->Array.some(((n, _)) => n == name)
+pub let has = (f: t, name: string): bool => {
+  let text = fields(f)->Array.some(((n, _)) => n == name)
+  text || f.uploads->Array.some(file => file.name == name)
+}
 
 /**
-`entries(f)` returns the fields, in order.
+`entries(f)` returns the text fields, in order.
 
 ## Examples
 
@@ -79,7 +267,7 @@ Form.entries(f)->Array.length == 3
 pub let entries = (f: t): array<(string, string)> => fields(f)
 
 /**
-`keys(f)` returns the names of the fields, in order.
+`keys(f)` returns the names of the text fields, in order.
 
 ## Examples
 
@@ -91,7 +279,7 @@ Form.keys(f) == ["a", "b", "a"]
 pub let keys = (f: t): array<string> => fields(f)->Array.map(((n, _)) => n)
 
 /**
-`values(f)` returns the values of the fields, in order.
+`values(f)` returns the values of the text fields, in order.
 
 ## Examples
 

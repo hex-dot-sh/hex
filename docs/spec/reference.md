@@ -290,6 +290,7 @@ type appError = Database(dbError) | Network(Http.httpError)
 | `Iterable<'a>` | `for x in ...` | Collections, ranges, channels; other types by `impl` |
 | `From<'a>` | Error conversion used by `?` | `@deriving(From)`, or `impl` |
 | `Http.Route` | Routing, links and htmx attributes from a value | `@deriving(Http.Route)` |
+| `Json.Codec` | A value's JSON form, both ways | `@deriving(Json)`; `Json.t` itself |
 
 - **Overriding:** an `impl` of an automatic trait replaces the structural one, for example to compare users by id only. A type with its own `Eq` needs its own `Ord` and `Hash` too before it is ordered or used as a key. A type with only its own `Ord`, to sort by name for example, keeps the structural `==`: two values may then be neither less nor greater than each other and still not be equal.
 - **Opting out:** `@noShow` prints a type as `<hidden>`, useful for secrets; `@noEq` removes equality, ordering and hashing.
@@ -313,7 +314,7 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 
 | Annotation | Compiler writes |
 | --- | --- |
-| `@deriving(Json)` | `toJson` and `fromJson` (`createFromJson` and so on for types other than `t`) |
+| `@deriving(Json)` | `toJson` and `fromJson` (`createFromJson` and so on for types other than `t`), and the trait `Json.Codec` with both, so `Http.json` and `Http.Request.jsonAs` take the type (D207) |
 | `@deriving(From)` | `From` implementations for each wrapped error, so `?` converts errors |
 | `@deriving(Flag)` | A command-line parser for a record (`--port 8080`) |
 | `@deriving(Sql)` | Conversion between database rows and a record |

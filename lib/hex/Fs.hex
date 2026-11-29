@@ -347,6 +347,12 @@ pub let openFile = (path: string, ~mode: mode=Read): result<file, fsError> => {
   finish(fileOpen(path, code))->Result.map(native => {path, native})
 }
 
+// A new file that only its owner may read and write (0600), which fails
+// when the file is there already: `Http.Request.formData` writes an
+// upload's temporary file with it (T215, D205).
+pub(package) let openPrivate = (path: string): result<file, fsError> =>
+  finish(fileOpen(path, 4))->Result.map(native => {path, native})
+
 // What `File` calls; see there.
 pub(package) let readFrom = (f: file, n: int): result<bytes, fsError> =>
   finish(fileRead(f.native, n))

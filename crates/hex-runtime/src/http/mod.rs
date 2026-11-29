@@ -90,6 +90,19 @@ pub struct Request {
     /// Names lowercased, in order.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// The body was not read before the handler: a `multipart/form-data`
+    /// one, which the handler reads through [`Stream::read_body`] (T215,
+    /// D206). `body` is empty then.
+    pub streamed: bool,
+}
+
+/// Why the rest of a body cannot be read (T215).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyStop {
+    /// It did not come within the body's time.
+    TimedOut,
+    /// The client went away, or sent a body that is not well framed.
+    Closed,
 }
 
 /// An answer.
@@ -136,6 +149,11 @@ pub trait Stream {
     /// out. The server closes the connection once the handler returns.
     fn upgrade(&mut self, _head: &[u8]) -> Option<(websocket::Taken, Arc<websocket::Open>, bool)> {
         None
+    }
+    /// The next piece of a body the server left for the handler (T215,
+    /// D206), `Ok(None)` at its end, or when there is none.
+    fn read_body(&mut self) -> Result<Option<Vec<u8>>, BodyStop> {
+        Ok(None)
     }
 }
 
@@ -195,6 +213,52 @@ struct Chunks<'a> {
     bodiless: bool,
     failed: bool,
     finished: bool,
+    /// The body the handler has not read yet (T215).
+    unread: Option<Unread>,
+}
+
+/// A request body the server left for the handler to read (T215, D206).
+struct Unread {
+    left: Left,
+    /// `Expect: 100-continue` was asked and not answered yet: the client
+    /// waits for it before it sends the body.
+    continue_needed: bool,
+    /// When the body must have arrived: the body's time from the first
+    /// read.
+    deadline: Option<Instant>,
+    limits: Limits,
+}
+
+enum Left {
+    Length(usize),
+    Chunked(Chunked),
+}
+
+impl Chunks<'_> {
+    /// Reads and drops what is left of the body the handler did not read,
+    /// up to `max` bytes, so the connection can serve its next request;
+    /// gives whether it could. A client still waiting for `100 Continue`
+    /// sent none of it, and the connection closes instead.
+    fn drain(&mut self, max: usize) -> bool {
+        if self.unread.as_ref().is_some_and(|u| u.continue_needed) {
+            self.unread = None;
+            return false;
+        }
+        let mut dropped = 0;
+        loop {
+            match self.read_body() {
+                Ok(Some(piece)) => {
+                    dropped += piece.len();
+                    if dropped > max {
+                        self.unread = None;
+                        return false;
+                    }
+                }
+                Ok(None) => return true,
+                Err(_) => return false,
+            }
+        }
+    }
 }
 
 impl Stream for Chunks<'_> {
@@ -276,6 +340,77 @@ impl Stream for Chunks<'_> {
         };
         let stopping = self.stopping.load(Ordering::Acquire);
         Some((taken, self.websockets.clone(), stopping))
+    }
+
+    fn read_body(&mut self) -> Result<Option<Vec<u8>>, BodyStop> {
+        let Some(unread) = self.unread.as_mut() else {
+            return Ok(None);
+        };
+        let fail = |chunks: &mut Self, stop: BodyStop| {
+            chunks.unread = None;
+            chunks.keep = false;
+            Err(stop)
+        };
+        if unread.continue_needed {
+            unread.continue_needed = false;
+            // Once the answer has begun, the client has its answer.
+            if !self.started {
+                let deadline = Instant::now() + self.write_time;
+                if self
+                    .conn
+                    .write_all(b"HTTP/1.1 100 Continue\r\n\r\n", deadline)
+                    .is_err()
+                {
+                    return fail(self, BodyStop::Closed);
+                }
+            }
+        }
+        let unread = self.unread.as_mut().expect("still unread");
+        let deadline = *unread
+            .deadline
+            .get_or_insert_with(|| Instant::now() + unread.limits.body_time);
+        let stop = |stop: Stop| match stop {
+            Stop::TimedOut => BodyStop::TimedOut,
+            _ => BodyStop::Closed,
+        };
+        match &mut unread.left {
+            Left::Length(left) => {
+                if *left == 0 {
+                    self.unread = None;
+                    return Ok(None);
+                }
+                if self.conn.buf.is_empty() {
+                    if let Err(e) = self.conn.fill(deadline) {
+                        return fail(self, stop(e));
+                    }
+                }
+                let n = (*left).min(self.conn.buf.len());
+                *left -= n;
+                let piece: Vec<u8> = self.conn.buf.drain(..n).collect();
+                if *left == 0 {
+                    self.unread = None;
+                }
+                Ok(Some(piece))
+            }
+            Left::Chunked(chunked) => loop {
+                let mut piece = Vec::new();
+                let fed = chunked.feed(&self.conn.buf, &mut piece, &unread.limits);
+                let Ok((used, done)) = fed else {
+                    return fail(self, BodyStop::Closed);
+                };
+                self.conn.buf.drain(..used);
+                if done {
+                    self.unread = None;
+                    return Ok((!piece.is_empty()).then_some(piece));
+                }
+                if !piece.is_empty() {
+                    return Ok(Some(piece));
+                }
+                if let Err(e) = self.conn.fill(deadline) {
+                    return fail(self, stop(e));
+                }
+            },
+        }
     }
 }
 
@@ -805,12 +940,26 @@ fn request(
             Framing::Length(n) => n > conn.buf.len(),
             Framing::Chunked => true,
         };
-    if continue_needed {
+    // A multipart form is read by the handler, as it asks (T215).
+    let unread = head.streamed.then(|| Unread {
+        left: match head.framing {
+            Framing::Length(n) => Left::Length(n),
+            Framing::Chunked => Left::Chunked(Chunked::default()),
+        },
+        continue_needed,
+        deadline: None,
+        limits: Limits {
+            body_bytes: usize::MAX,
+            ..limits.clone()
+        },
+    });
+    if continue_needed && unread.is_none() {
         let write_deadline = Instant::now() + limits.write_time;
         conn.write_all(b"HTTP/1.1 100 Continue\r\n\r\n", write_deadline)
             .map_err(|_| None)?;
     }
     let body = match head.framing {
+        _ if unread.is_some() => Vec::new(),
         Framing::Length(n) => {
             while conn.buf.len() < n {
                 conn.fill(deadline).map_err(timed_out)?;
@@ -842,9 +991,10 @@ fn request(
         target: head.target,
         headers: head.headers,
         body,
+        streamed: unread.is_some(),
     };
     // HTTP/1.0 has no chunked transfer: its answers are whole.
-    let answer = if head.minor >= 1 {
+    let (answer, drained) = if head.minor >= 1 {
         let mut chunks = Chunks {
             conn: &mut *conn,
             stopping: &state.stopping,
@@ -857,23 +1007,27 @@ fn request(
             bodiless: false,
             failed: false,
             finished: false,
+            unread,
         };
         let answer = with_stream(handler, request, &mut chunks);
         if chunks.upgraded {
             // A WebSocket, which has ended: the connection closes.
             return Err(None);
         }
+        // What the handler left of a form is read and dropped first, so
+        // the next request starts where it should.
+        let drained = chunks.keep && chunks.drain(limits.body_bytes);
         if chunks.started {
             // Written as it went: a body that did not end is cut off by
             // closing the connection.
-            return Ok(chunks.keep && chunks.finished && !chunks.failed);
+            return Ok(chunks.keep && chunks.finished && !chunks.failed && drained);
         }
-        answer
+        (answer, drained)
     } else {
-        handler(request)
+        (handler(request), true)
     };
     // A shutdown that began while the handler ran closes the connection.
-    let keep = head.keep_alive && !state.stopping.load(Ordering::Acquire);
+    let keep = head.keep_alive && drained && !state.stopping.load(Ordering::Acquire);
     let (bytes, body) = rendered(&answer, head_only, keep);
     let deadline = Instant::now() + limits.write_time;
     conn.write_both(&bytes, body, deadline).map_err(|_| None)?;

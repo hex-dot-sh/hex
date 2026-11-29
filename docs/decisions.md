@@ -112,6 +112,9 @@ Masih di sini (2026-11-14):
 | D200 | diputuskan | bentuk server WebSocket `Http.WebSocket` dan `Htmx.Ws` (T214 selesai): `upgrade` dengan `~origins` (sama-asal bawaan) dan `~maxMessage`, `receive` memberi `option`, `send` dibuang sesudah berakhir, pembaca di latar dengan ping, `talk` di memori untuk test, `Htmx.Ws.message`/`read`, SHA-1 di runtime; semua sesuai usulan |
 | D201 | diputuskan | rincian `hex/turso` yang tidak dijawab D198 (T247): `hex db` membuka file Turso dengan modenya sendiri (file baru MVCC), URL seperti SQLite, kunci `snapshot.json` `"sqlite"`; driver Postgres juga mengingat konflik untuk `~retries`; semua sesuai usulan |
 | D202 | diputuskan | `hex/turso`: satu program per file Turso di kedua mode (Turso 0.8.4 mengunci file per proses), dengan error yang jelas; sesuai usulan (a) |
+| D205 | diputuskan | field file di `Form` (T215 selesai): `Form.file` dengan `contents` opaque, `~maxBytes=10 MB`/`~maxFiles=10`, 64 KB di memori, file sementara 0600 di `TMPDIR` dihapus sesudah jawaban, `~form` untuk `Http.test`; sesuai usulan |
+| D206 | diputuskan | body multipart dibaca saat `formData` meminta (T215 selesai), sisa sampai 1 MB dibuang; 413/415 tanpa `~onError` dan `Http.errorStatus`; sesuai usulan |
+| D207 | diputuskan | trait `Json.Codec` dari `@deriving(Json)` (T215 selesai), `jsonAs`/`Http.json`, error `JsonBody`; htmx 4 tanpa `json-enc`: halaman menulis JSON di `htmx:before:request`; sesuai usulan |
 
 ---
 
@@ -7894,3 +7897,200 @@ Masih di sini (2026-11-14):
   ditambah nanti kalau dibutuhkan, dan `Sqlite` tetap ada untuk itu.
 - **Dipilih (Damaera, 2026-11-28):** (a), seperti usulan.
 - **Status:** diputuskan (Damaera, 2026-11-28); T247 selesai
+
+## [2026-11-28] D205. Field file di `Form`: tipenya, batasnya, file sementara, dan request untuk test (T215)
+- **Konteks:** stdlib §5 ("Forms and JSON"): `formData` memberi field
+  teks dan, dari `multipart/form-data`, file (nama, `filename`,
+  `contentType`, isi) sampai `~maxBytes`. Plan T215 menambah batas ukuran
+  dan jumlah, dan body besar yang ditulis ke file sementara lewat `Fs`
+  (T160 `Fs.openFile`). Sekarang `Form.t` adalah `Fields(array<(string,
+  string)>)`, hanya teks; `http/form.rs` melewati part yang punya
+  `filename`. `Fs` dan `Env` tidak punya direktori sementara, `Fs` tidak
+  punya `rename`, dan `Http.Request.post` hanya menerima body `string`
+  (tidak bisa membawa file biner ke `Http.test`). Bentuk API-nya tidak
+  ditulis spec.
+- **(a) Tipe file.**
+  - (A) Record `Form.file = {name: string, filename: string,
+    contentType: string, size: int, contents: Form.contents}`, dengan
+    `contents` opaque (di memori atau di file sementara). Dibaca dengan
+    `Form.bytes(file)` dan `Form.text(file)` (`result<_, Fs.fsError>`),
+    dipindah ke tempat tetap dengan `Form.saveTo(file, path)`. Di form:
+    `Form.file(f, name)` (`option`, yang pertama), `Form.files(f, name)`
+    dan `Form.allFiles(f)`. `get`, `getAll`, `entries`, `keys` dan
+    `values` tetap hanya field teks, jadi kode yang ada tidak berubah.
+  - (B) Seperti `FormData` JS: `get` memberi `option<Form.value>` dengan
+    `value = Text(string) | File(file)`. Semua pemakai `Form.get` berubah.
+  - (C) File selalu di disk: `{name, filename, contentType, size,
+    path}`, dibaca pengguna dengan `Fs`.
+  - **Usulan:** (A).
+- **(b) Batas.** `formData(req, ~maxBytes=10 MB, ~maxFiles=10)`:
+  `~maxBytes` untuk seluruh body (urlencoded atau multipart), `~maxFiles`
+  untuk jumlah part file. Tetap (bukan argumen): paling banyak 1000 part
+  (seperti Go), kepala satu part paling besar 16 KB, dan field teks
+  bersama-sama paling besar 1 MB (disimpan di memori). Melewati ukuran
+  memberi `Error(BodyTooLarge(batas))`, melewati jumlah file
+  `Error(TooManyFiles(batas))` (varian baru); keduanya 413 (D206 (b)).
+  - **Usulan:** seperti itu.
+- **(c) Memori atau file sementara.** File sampai 64 KB tetap di memori;
+  yang lebih besar ditulis ke file sementara selagi dibaca, lewat
+  `Fs.openFile` dan `File.writeBytes`, jadi di bawah `Fs.withMemory`
+  (test) ia masuk folder memori. `Form.bytes` dan `Form.text` membaca
+  keduanya sama.
+  - **Usulan:** seperti itu (64 KB, sama untuk HTTP/1.1, HTTP/2 dan
+    `Http.test`).
+- **(d) Letak dan nama.** `Env.get("TMPDIR")`, atau `/tmp` kalau tidak
+  ada, file `hex-upload-<32 hex acak dari Crypto.randomBytes>`.
+  - **Usulan:** seperti itu.
+- **(e) Kapan dihapus.**
+  - (A) Server menghapus file sementara milik request sesudah handler
+    kembali dan jawabannya selesai ditulis (`Http.serve`, `Http.test`),
+    seperti `MultipartForm.RemoveAll` Go dan PHP. File yang mau disimpan
+    dipindah dengan `Form.saveTo` di dalam handler (`Fs.copy` lalu
+    `Fs.remove`, karena tidak ada `rename`). `~feed` dari `Http.stream`
+    yang membaca upload sesudah handler kembali sudah tidak menemukannya:
+    dokumen mengatakannya.
+  - (B) Dihapus saat `Form.t` terakhir dilepas (reference counting).
+    Butuh destruktor untuk nilai Hex, yang belum ada.
+  - (C) Tidak dihapus otomatis; tugas pengguna.
+  - **Usulan:** (A). Proses yang mati di tengah meninggalkan file di
+    folder sementara, seperti Go.
+- **(f) Request dengan file untuk `Http.test`.** `Form.appendFile(f,
+  name, contents: bytes, ~filename, ~contentType="application/octet-stream")`
+  (seperti `formData.append(name, blob, filename)` JS) dan
+  `Form.append(f, name, value)`, lalu `Http.Request.post(target,
+  ~form=f)` (juga `patch` dan `query`): body `multipart/form-data` dengan
+  boundary acak kalau form punya file, `application/x-www-form-urlencoded`
+  kalau tidak, dan `content-type`-nya kalau `~headers` tidak memberinya.
+  `~body` dan `~form` bersama-sama panic.
+  - **Usulan:** seperti itu. `Http.fetch(~body=Form(...))` tetap
+    `Url.searchParams`; form dengan file untuk klien nanti.
+- **Keputusan (Damaera, 2026-11-28):** semua sesuai usulan.
+- **Catatan T215:** pembaca file di form bernama `Form.getFile`,
+  `Form.getAllFiles` dan `Form.files` (seperti `get`/`getAll`), karena
+  `Form.file` sudah nama tipenya; `Form.makeFile` membuat file di memori
+  untuk `appendFile`. `Form.saveTo` menyalin (`Fs.copy`, atau
+  `Fs.writeBytes` untuk file di memori) dan tidak menghapus: file
+  sementaranya dihapus server bersama yang lain sesudah jawaban, jadi
+  hasilnya sama dengan (e)(A). File sementara dibuat dengan mode baru
+  `Fs.openPrivate` (`pub(package)`): 0600, dan gagal kalau namanya sudah
+  ada.
+- **Status:** diputuskan (Damaera, 2026-11-28); T215 selesai
+
+## [2026-11-28] D206. Membaca body yang besar, dan bagaimana 413 dan 415 sampai ke klien (T215)
+- **Konteks:** server membaca seluruh body sebelum handler jalan, dengan
+  batas 1 MB yang tetap (`Limits::default()`, tidak bisa diatur dari Hex),
+  di HTTP/1.1 (`mod.rs`) dan HTTP/2 (`h2.rs`); body di atas 1 MB dijawab
+  413 tanpa memanggil handler. Jadi `~maxBytes` di atas 1 MB, dan file
+  sementara, hanya ada artinya kalau body dibaca selagi handler jalan.
+  Error handler tanpa `~onError` dicatat dan menjadi 500, dan `'e`
+  generik, jadi router tidak bisa tahu bahwa error itu `httpError` dari
+  body. Spec: "A body of the wrong content type is answered with 415, one
+  too large with 413."
+- **(a) Cara membaca.**
+  - (A) Body `multipart/form-data` tidak dibaca lebih dulu: handler
+    jalan, dan `formData` membacanya potong demi potong dari koneksi
+    (HTTP/1.1 dari socket di task koneksi, lewat `Stream` seperti T213 dan
+    T214; HTTP/2 dari stream-nya, window dilepas sebanyak yang dibaca)
+    sampai `~maxBytes`, file besar langsung ke file sementara. Parser
+    multipart di `form.rs` menjadi bertahap (diberi potongan, memberi
+    kejadian). Body lain tetap dibaca lebih dulu sampai 1 MB seperti
+    sekarang, jadi jalur plaintext dan JSON tidak berubah. `Expect:
+    100-continue` untuk multipart dijawab saat `formData` mulai membaca.
+    Sisa body multipart yang tidak dibaca handler dibuang sesudah
+    jawaban: dibaca dan dibuang sampai 1 MB, lebih dari itu koneksi
+    ditutup (`connection: close`; HTTP/2: `RST_STREAM`). `Request.bytes`,
+    `text` dan `json` pada body multipart yang belum dibaca membacanya
+    utuh sampai 1 MB; yang lebih besar panic dengan pesan yang menyuruh
+    memakai `formData` (route upload yang membaca body mentah adalah
+    kesalahan pemrogram).
+  - (B) Semua body dibaca saat diminta, seperti Node, Go dan Bun:
+    `bytes`, `text` dan `json` juga diberi `~maxBytes` dan memberi
+    `result`. Lebih rapi, tetapi mengubah API yang ada dan jalur request
+    yang diukur benchmark.
+  - (C) Tetap dibaca lebih dulu, dengan `Http.serve(~maxBody=1 MB)` yang
+    bisa dinaikkan (untuk semua route); body di atas 1 MB ditulis runtime
+    Rust ke file sementara selagi dibaca (bukan lewat `Fs`), dan
+    `formData` membaca part dari file itu. `~maxBytes` hanya bisa
+    menurunkan batas server. Lebih kecil, tetapi setiap route menerima
+    body sebesar itu begitu satu route menerima upload.
+  - (D) Semua tetap di memori dengan batas 1 MB; tanpa file sementara
+    (plan diubah).
+  - **Usulan:** (A).
+- **(b) 413 dan 415 ke klien.** Varian baru `UnsupportedMediaType(string)`
+  (content-type yang datang). `formData` untuk content-type yang bukan
+  form memberi itu, bukan lagi `InvalidForm` (perubahan kecil).
+  - (A) Request mengingat penolakan body: `formData` atau `jsonAs` yang
+    gagal karena ukuran, jumlah file atau content-type mencatatnya di
+    request. Kalau handler lalu memberi `Error` dan router tidak punya
+    `~onError`, jawabannya 413 atau 415 (teks polos seperti penolakan
+    server lain, dan dicatat di log sebagai `warn`, bukan 500). Dengan
+    `~onError` pengguna memetakan sendiri, dibantu
+    `Http.errorStatus(e: httpError): int` (400 untuk `InvalidJson`,
+    `InvalidForm` dan error decode JSON; 413 untuk `BodyTooLarge` dan
+    `TooManyFiles`; 415 untuk `UnsupportedMediaType`; 500 lainnya).
+  - (B) Hanya `Http.errorStatus`; tanpa `~onError` tetap 500, dan spec
+    diubah.
+  - (C) `formData` dan `jsonAs` tidak memberi `Error` untuk ukuran dan
+    content-type: handler dihentikan dan server menjawab 413 atau 415
+    langsung, seperti `Plug.Parsers` Phoenix. Handler tidak bisa menulis
+    pesan HTML sendiri untuk htmx ("file terlalu besar").
+  - **Usulan:** (A).
+- **Keputusan (Damaera, 2026-11-28):** semua sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-11-28); T215 selesai
+
+## [2026-11-28] D207. `jsonAs` dan `Http.json` untuk tipe `@deriving(Json)`, dan `json-enc` di htmx 4 (T215)
+- **Konteks:** `@deriving(Json)` memberi fungsi modul `toJson` dan
+  `fromJson` (`createFromJson` untuk tipe lain), bukan trait, jadi fungsi
+  generik `jsonAs<'a>(req)` tidak bisa menemukan `fromJson` milik `'a`.
+  Hex tidak punya argumen tipe eksplisit di panggilan, jadi `'a` datang
+  dari anotasi. `Http.json` sekarang menerima `Json.t`. `Json.decodeError`
+  sudah membawa path (`$.items[2].id`). htmx 4.0.2 tidak punya ekstensi
+  `json-enc` (`dist/ext` di npm: compat, alpine, indicator, csp, download,
+  head, history-cache, live, multipart, pending, preload, prompt, ptag,
+  sse, targets, upsert, ws); `htmx-ext-json-enc` 2.0.3 memakai API htmx 2
+  (`defineExtension`, `encodeParameters`, xhr) dan tidak jalan di htmx 4.
+  htmx 4 memicu `htmx:config:request` dengan `ctx.request.body`
+  (`FormData`) dan `ctx.request.headers` sebelum `fetch`, jadi mengirim
+  JSON cukup beberapa baris di event itu. htmx 4 memakai
+  `multipart/form-data` kalau `hx-encoding` atau `enctype` form-nya
+  begitu, dan urlencoded kalau tidak.
+- **(a) Cara menemukan decoder.**
+  - (A) Trait `Json.Codec = { let toJson: self => Json.t; let fromJson:
+    Json.t => result<self, Json.decodeError> }`, yang diimplementasikan
+    `@deriving(Json)` untuk tiap tipenya (fungsi modul yang ada tetap),
+    dan `impl Json.Codec for Json.t` (identitas). `Http.Request.jsonAs(req,
+    ~maxBytes=1 MB): result<'a, httpError> where 'a: Json.Codec`, dipakai
+    `let todo: Todo.t = req->Http.Request.jsonAs?`; `Http.json(value: 'a,
+    ~status) where 'a: Json.Codec`, jadi `Http.json(Json.int(1))` tetap
+    jalan dan `Http.json(todo)` juga. Butuh perubahan di `hex-types`
+    (impl dari derive `Json`, seperti `derived_impl_heads` untuk lapisan
+    refleksi), dan mungkin sedikit di codegen.
+  - (B) Fungsinya diberikan: `Http.Request.jsonAs(req, Todo.fromJson)`;
+    `Http.json` tetap `Json.t` (`Http.json(Todo.toJson(todo))`). Tanpa
+    compiler, tetapi `<'a>` dari plan hilang dan `Http.json` tidak
+    berubah.
+  - **Usulan:** (A).
+- **(b) Error `jsonAs`.** `Error(JsonBody(Json.decodeError))` (varian
+  baru), terstruktur, jadi handler bisa menunjuk field di form; Show-nya
+  teks `Json` (`missing field "title" at $`). Sintaks yang salah juga
+  lewat varian ini (`Syntax`). `UnsupportedMediaType(contentType)` kalau
+  content-type bukan `application/json` atau `application/*+json` (juga
+  kalau tidak ada), `BodyTooLarge` di atas `~maxBytes`. `Request.json`
+  tetap `InvalidJson(string)`. Status (D206 (b)): 400.
+  - **Usulan:** seperti itu.
+- **(c) `json-enc` di halaman contoh.**
+  - (A) Halaman contoh menulis skripnya sendiri (event
+    `htmx:config:request` untuk form ber-atribut `data-json`:
+    `JSON.stringify(Object.fromEntries(body))` dan `Content-Type:
+    application/json`) dengan `Html.script` mentah; tanpa API baru.
+  - (B) Modul kecil `Htmx.JsonEnc` (`script()` dan atribut `form()`),
+    seperti `Htmx.Ws`. API baru di luar spec.
+  - (C) `htmx-2-compat` dengan `htmx-ext-json-enc`: tidak jalan (dicek).
+  - **Usulan:** (A) untuk T215; (B) dicatat sebagai kemungkinan.
+- **Keputusan (Damaera, 2026-11-28):** semua sesuai usulan.
+- **Catatan T215:** opsi (c)(A) menyebut `htmx:config:request`, tetapi
+  htmx 4.0.2 mengubah body form yang bukan multipart menjadi
+  `URLSearchParams` sesudah event itu, jadi JSON yang ditulis di sana
+  hilang (dicoba di browser). Halaman contoh menulisnya di
+  `htmx:before:request`, tepat sebelum `fetch`.
+- **Status:** diputuskan (Damaera, 2026-11-28); T215 selesai

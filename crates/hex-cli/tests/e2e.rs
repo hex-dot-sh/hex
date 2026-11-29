@@ -12888,7 +12888,8 @@ fn html_pages_stream_and_forms_read() {
     // connection in parts with chunked transfer, so a large page starts
     // arriving long before it is all written; HTTP/1.0 and `HEAD` get the
     // page whole or no body. `Http.Request.formData` reads urlencoded and
-    // multipart forms, and refuses other bodies with `InvalidForm`.
+    // multipart forms, and refuses other bodies with `UnsupportedMediaType`
+    // (T215).
     let served = Served::start(
         "htmlstream",
         r#"open Html
@@ -13042,8 +13043,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     );
     assert_eq!(
         body(form("application/json", "{}")),
-        "InvalidForm(\"content-type application/json is not a form: a form is \
-         application/x-www-form-urlencoded or multipart/form-data\")"
+        "UnsupportedMediaType(\"application/json\")"
     );
     let server = served.stop();
     assert_eq!(server.stdout, "listening\nstopped\n", "{}", server.stderr);
@@ -13075,7 +13075,8 @@ let testPages = () => {
   let req = Http.Request.post("/hi", ~body="x", ~headers=[("X-Id", "7")])
   Test.equal(req->Http.Request.headers->Http.Headers.get("x-id"), Some("7"))
   Test.equal(req->Http.Request.bytes->Bytes.length, 1)
-  Test.equal(Http.test(app(), Http.Request.post("/hi", ~body="name=Bo")).status, 500)
+  // No content type: 415 (T215, D206).
+  Test.equal(Http.test(app(), Http.Request.post("/hi", ~body="name=Bo")).status, 415)
 }
 "#;
     let run = hex_test(
@@ -13092,6 +13093,565 @@ let testPages = () => {
     );
     assert_eq!(run.status, 0, "{}{}", run.stdout, run.stderr);
     assert!(run.stdout.contains("--- PASS: testPages"), "{}", run.stdout);
+}
+
+#[test]
+fn forms_and_json_in_http_test() {
+    // T215 (stdlib §5, D205–D207): `Http.Request.jsonAs` reads a body into
+    // a type with `@deriving(Json)` and its error names the field that is
+    // wrong; `Http.json` writes one. `formData` gives the files of a form
+    // that `Http.Request.post(~form)` sends, one and many, keeps a file
+    // over 64 KB in a temporary file (in the memory folder here) and
+    // removes it once the answer is written; `~maxFiles` and `~maxBytes`
+    // refuse with 413, another content type with 415, and a router
+    // without `~onError` answers those itself.
+    let run = run(
+        "formsjson",
+        r##"@deriving(Json)
+type kind = Book | Pen
+
+@deriving(Json)
+type item = {id: int, kind: kind}
+
+@deriving(Json)
+type order = {customer: string, rush: bool, items: array<item>, note?: string}
+
+let headers = [("content-type", "application/json")]
+
+let read = (body: string): string => {
+  let req = Http.Request.post("/orders", ~body=body, ~headers=headers)
+  let got: result<order, Http.httpError> = Http.Request.jsonAs(req)
+  `${got}`
+}
+
+// The temporary files in the memory folder, by their names' start.
+let uploads = (): int =>
+  switch Fs.readDir("/uploads") {
+  | Ok(entries) => entries->Array.filter(e => e.name->String.startsWith("hex-upload-"))->Array.length
+  | Error(_) => 0
+  }
+
+let describe = (file: Form.file): string => {
+  let text = file->Form.bytes->Result.map(b => Bytes.length(b))
+  `${file.name}=${file.filename}/${file.contentType}/${file.size}/${text}`
+}
+
+let upload = (req: Http.request): result<Http.response, Http.httpError> => {
+  let form = req->Http.Request.formData(~maxBytes=300000, ~maxFiles=3)?
+  let files = form->Form.files->Array.map(describe)->Array.join(" ")
+  let saved = switch form->Form.getFile("big") {
+  | Some(f) => `${Form.saveTo(f, "kept.bin")}`
+  | None => "-"
+  }
+  Ok(Http.text(`title=${form->Form.get("title")} files=[${files}] temp=${uploads()} saved=${saved}`))
+}
+
+let answer = (e: Http.httpError) => Http.text(`${e}`, ~status=Http.errorStatus(e))
+
+let file = (name: string, size: int, filename: string): Form.file =>
+  Form.makeFile(name, Bytes.alloc(size), ~filename=filename, ~contentType="application/x-test")
+
+let show = (res: Http.response): string => `${res.status} ${res->Http.Response.text}`
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  // Errors per field.
+  Console.log(read("{\"customer\":\"Ana\",\"rush\":true,\"items\":[{\"id\":1,\"kind\":\"Book\"}]}"))
+  Console.log(read("{\"rush\":true,\"items\":[]}"))
+  Console.log(read("{\"customer\":7,\"rush\":true,\"items\":[]}"))
+  Console.log(read("{\"customer\":\"Ana\",\"rush\":\"yes\",\"items\":[]}"))
+  Console.log(read("{\"customer\":\"Ana\",\"rush\":true,\"items\":[{\"id\":1,\"kind\":\"Book\"},{\"id\":\"2\",\"kind\":\"Pen\"}]}"))
+  Console.log(read("{\"customer\":\"Ana\",\"rush\":true,\"items\":[{\"id\":1,\"kind\":\"Cup\"}]}"))
+  Console.log(read("{\"customer\":\"Ana\",\"rush\":true,\"items\":[{\"id\":1}]}"))
+  Console.log(read("{\"customer\":\"Ana\",\"rush\":true,\"items\":{}}"))
+  Console.log(read("{\"customer\":"))
+  Console.log(read("[]"))
+  Console.log(Http.json({customer: "Ana", rush: false, items: [{id: 1, kind: Pen}]})->Http.Response.text)
+  let app =
+    Http.router(~onError=answer)
+    ->Http.post("/upload", upload)
+    ->Http.post("/orders", req => {
+      let o: order = req->Http.Request.jsonAs(~maxBytes=200)?
+      Ok(Http.json(o, ~status=201))
+    })
+  let post = (form: Form.t) => Http.test(app, Http.Request.post("/upload", ~form=form))
+  let (shown, after) = Env.withVars([("TMPDIR", "/uploads")], () => Fs.withMemory(Map.make(), () => {
+    let one = Form.fromEntries([("title", "One")])->Form.appendFile(file("doc", 10, "a.txt"))
+    let many =
+      Form.fromEntries([("title", "Many")])
+      ->Form.appendFile(file("docs", 1, "1.bin"))
+      ->Form.appendFile(file("docs", 2, "2.bin"))
+      ->Form.appendFile(file("big", 100000, "../../etc/big.bin"))
+    let four = many->Form.appendFile(file("docs", 3, "3.bin"))
+    let tooLarge = Form.fromEntries([])->Form.appendFile(file("big", 300001, "x.bin"))
+    let empty = Form.fromEntries([])->Form.appendFile(file("doc", 0, ""))
+    [
+      show(post(one)),
+      show(post(many)),
+      show(post(four)),
+      show(post(tooLarge)),
+      show(post(empty)),
+      show(post(Form.fromEntries([("a", "1"), ("b", "x y&z")]))),
+    ]
+  }))
+  for line in shown {
+    Console.log(line)
+  }
+  Console.log(`after: ${after->Map.keys}`)
+  let long = Http.Request.post("/orders", ~body=`{"customer":"${String.repeat("a", 300)}"}`, ~headers=headers)
+  Console.log(show(Http.test(app, long)))
+  Console.log(show(Http.test(app, Http.Request.post("/orders", ~body="{}"))))
+  Console.log(show(Http.test(app, Http.Request.post("/upload", ~body="{}", ~headers=headers))))
+  // Without `~onError`: 413 and 415 all the same.
+  let plain =
+    Http.router()
+    ->Http.post("/upload", req => {
+      let form = req->Http.Request.formData(~maxBytes=10)?
+      Ok(Http.text(`${Array.length(Form.files(form))}`))
+    })
+    ->Http.post("/orders", req => {
+      let o: order = req->Http.Request.jsonAs?
+      Ok(Http.text(o.customer))
+    })
+  Console.log(show(Http.test(plain, Http.Request.post("/upload", ~form=Form.fromEntries([("a", "0123456789")])))))
+  Console.log(show(Http.test(plain, Http.Request.post("/orders", ~body="{}"))))
+  Console.log(show(Http.test(plain, Http.Request.post("/orders", ~body="{}", ~headers=headers))))
+  Console.log(show(Http.test(plain, Http.Request.post("/orders", ~body="{}", ~headers=[("content-type", "application/vnd.api+json; charset=utf-8")]))))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(format!("{}\n{}", run.stdout, request_log(&run.stderr)));
+}
+
+/// The answer to `request` on a new connection to `port`, which the
+/// request closes, without its `date`.
+fn exchange(port: u16, request: &[u8]) -> String {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    stream.write_all(request).unwrap();
+    let mut answer = Vec::new();
+    let _ = stream.read_to_end(&mut answer);
+    answer_text(&answer)
+}
+
+/// An answer as text, without its `date`, lines ending in `\n`, and its
+/// body unchunked when it was sent in chunks.
+fn answer_text(answer: &[u8]) -> String {
+    let text = String::from_utf8_lossy(answer).into_owned();
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return text;
+    };
+    let head: Vec<&str> = head
+        .split("\r\n")
+        .filter(|line| !line.starts_with("date: "))
+        .collect();
+    let mut out = String::new();
+    if head.contains(&"transfer-encoding: chunked") {
+        let mut rest = body;
+        while let Some((size, after)) = rest.split_once("\r\n") {
+            let size = usize::from_str_radix(size, 16).unwrap();
+            if size == 0 {
+                break;
+            }
+            out.push_str(&after[..size]);
+            rest = &after[size + 2..];
+        }
+    } else {
+        out.push_str(body);
+    }
+    format!("{}\n\n{out}", head.join("\n"))
+}
+
+/// A part of a form for [`multipart`]: its name, for a file its file
+/// name and type, and its contents.
+type Part<'a> = (&'a str, Option<(&'a str, &'a str)>, &'a [u8]);
+
+/// A `multipart/form-data` body of `parts`, with boundary `XyZ`.
+fn multipart(parts: &[Part]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (name, file, contents) in parts {
+        body.extend_from_slice(b"--XyZ\r\ncontent-disposition: form-data; name=\"");
+        body.extend_from_slice(name.as_bytes());
+        body.push(b'"');
+        if let Some((filename, kind)) = file {
+            body.extend_from_slice(
+                format!("; filename=\"{filename}\"\r\ncontent-type: {kind}").as_bytes(),
+            );
+        }
+        body.extend_from_slice(b"\r\n\r\n");
+        body.extend_from_slice(contents);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(b"--XyZ--\r\n");
+    body
+}
+
+/// A `POST` of `body` with `content-type`, closing the connection.
+fn posted(path: &str, content_type: &str, body: &[u8]) -> Vec<u8> {
+    let mut request = format!(
+        "POST {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-type: {content_type}\r\n\
+         content-length: {}\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    request.extend_from_slice(body);
+    request
+}
+
+#[test]
+fn forms_and_json_over_the_wire() {
+    // T215 (D205, D206, D207): a multipart form is read as it arrives,
+    // while the handler runs, so an upload may be larger than the
+    // server's 1 MB; a file over 64 KB goes to a temporary file in
+    // `TMPDIR` that is gone once the answer is written; `Form.saveTo`
+    // keeps it. `Expect: 100-continue` is answered when the form is read,
+    // chunked bodies work, a body the handler leaves unread is dropped so
+    // the connection serves its next request, and the limits answer 413
+    // and 415. JSON bodies, as the page's script sends them, read into a
+    // type with an error per field. The page is the htmx example: a form
+    // with `hx-encoding="multipart/form-data"` and one sent as JSON.
+    let dir = workdir("uploads-tmp");
+    let tmp = dir.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let kept = dir.join("kept.bin");
+    let served = Served::start_with(
+        "uploads",
+        r##"open Html
+
+@deriving(Json)
+type item = {id: int, name: string}
+
+@deriving(Json)
+type order = {customer: string, rush: bool, items: array<item>, note?: string}
+
+@deriving(Http.Route)
+type route =
+  | @get("/") Home
+  | @post("/upload") Upload
+  | @post("/orders") AddOrder
+
+// The page's own script: a form marked `data-json` is sent as JSON, as
+// htmx 2's json-enc did; htmx 4 has no such extension (D207 c). A value
+// that reads as JSON (a number, `true`) is sent as one.
+let jsonForms = [
+  "document.addEventListener(\"htmx:before:request\", (e) => {",
+  "  const ctx = e.detail.ctx;",
+  "  if (!ctx.sourceElement.closest(\"[data-json]\")) return;",
+  "  const value = (v) => { try { return JSON.parse(v); } catch { return v; } };",
+  "  const out = {};",
+  "  for (const [k, v] of ctx.request.body) out[k] = value(v);",
+  "  out.items = [{id: 1, name: String(out.item ?? \"\")}];",
+  "  delete out.item;",
+  "  ctx.request.body = JSON.stringify(out);",
+  "  ctx.request.headers[\"Content-Type\"] = \"application/json\";",
+  "});",
+]->Array.join("\n")
+
+let page = (): Html.t =>
+  html([], [
+    head([], [Html.title([], [text("Uploads")]), Htmx.script(), script([], [raw(jsonForms)])]),
+    body([], [
+      form(
+        [Htmx.request(Upload), Attr.custom("hx-encoding", "multipart/form-data"), Htmx.target(Htmx.Id("uploaded"))],
+        [
+          input([type_("text"), name("title")]),
+          input([type_("file"), name("docs"), Attr.custom("multiple", "")]),
+          button([id("send")], [text("Upload")]),
+        ],
+      ),
+      div([id("uploaded")], []),
+      form(
+        [Htmx.request(AddOrder), Attr.custom("data-json", ""), Htmx.target(Htmx.Id("ordered"))],
+        [
+          input([type_("text"), name("customer")]),
+          input([type_("text"), name("rush")]),
+          input([type_("text"), name("item")]),
+          button([id("order")], [text("Order")]),
+        ],
+      ),
+      div([id("ordered")], []),
+    ]),
+  ])
+
+let tempFiles = (): int => {
+  let dir = Env.get("TMPDIR")->Option.getOr("/tmp")
+  switch Fs.readDir(dir) {
+  | Ok(entries) => entries->Array.filter(e => e.name->String.startsWith("hex-upload-"))->Array.length
+  | Error(_) => -1
+  }
+}
+
+let describe = (file: Form.file): string => {
+  let read = file->Form.bytes->Result.map(Bytes.length)
+  `${file.name}: ${file.filename} (${file.contentType}, ${file.size} bytes, read ${read})`
+}
+
+let answer = (e: Http.httpError): Http.response => {
+  let status = Http.errorStatus(e)
+  Http.html(p([class("error")], [text(`${status}: ${e}`)]), ~status=status)
+}
+
+let handle = (req: Http.request, r: route): result<Http.response, Http.httpError> =>
+  switch r {
+  | Home => Ok(Http.html(page()))
+  | Upload => {
+    let form = req->Http.Request.formData(~maxBytes=8388608, ~maxFiles=3)?
+    let title = form->Form.get("title")->Option.getOr("-")
+    let files = form->Form.files->Array.map(f => li([], [text(describe(f))]))
+    let kept = switch form->Form.getFile("docs") {
+    | Some(f) if Env.get("KEEP")->Option.isSome =>
+      switch Form.saveTo(f, Env.get("KEEP")->Option.getOr("")) {
+      | Ok() => "saved"
+      | Error(e) => `${e}`
+      }
+    | _ => "-"
+    }
+    Ok(Http.html(div([], [p([], [text(`${title}; temp files now: ${tempFiles()}; kept: ${kept}`)]), ul([], files)])))
+  }
+  | AddOrder => {
+    let o: order = req->Http.Request.jsonAs?
+    let names = o.items->Array.map(i => `${i.id}:${i.name}`)->Array.join(",")
+    Ok(Http.html(p([], [text(`${o.customer} rush=${o.rush} items=${names} note=${o.note}`)]), ~status=201))
+  }
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let app =
+    Http.router(~onError=answer)
+    ->Http.post("/raw", req => Ok(Http.text(`raw ${Bytes.length(Http.Request.bytes(req))}`)))
+    ->Http.post("/ignore", _ => Ok(Http.text("ignored")))
+    ->Http.routes(handle)
+  Console.log("listening")
+  Http.serve(app, ~port=port)?
+  Console.log("stopped")
+  Ok()
+}
+"##,
+        &[
+            ("TMPDIR", tmp.to_str().unwrap()),
+            ("KEEP", kept.to_str().unwrap()),
+        ],
+    );
+    let port = served.port;
+    let body = |answer: &str| answer.split_once("\n\n").map_or("", |(_, b)| b).to_string();
+    let temps = || std::fs::read_dir(&tmp).unwrap().count();
+    // The page.
+    // HTTP/1.0, which gets the page whole.
+    let page = body(&served.send("GET / HTTP/1.0\r\nhost: x\r\n\r\n"));
+    insta::assert_snapshot!("forms_and_json_over_the_wire_page", page);
+    // 3 MB, past the server's limit, after `100 Continue`.
+    let big: Vec<u8> = (0..3_000_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let form = multipart(&[
+        ("title", None, b"Report"),
+        (
+            "docs",
+            Some(("C:\\docs\\big.bin", "application/x-big")),
+            &big,
+        ),
+    ]);
+    {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        stream
+            .write_all(
+                format!(
+                    "POST /upload HTTP/1.1\r\nhost: x\r\nconnection: close\r\nexpect: 100-continue\r\n\
+                     content-type: multipart/form-data; boundary=XyZ\r\ncontent-length: {}\r\n\r\n",
+                    form.len()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let mut interim = [0u8; 25];
+        stream.read_exact(&mut interim).unwrap();
+        assert_eq!(&interim, b"HTTP/1.1 100 Continue\r\n\r\n");
+        stream.write_all(&form).unwrap();
+        let mut answer = Vec::new();
+        let _ = stream.read_to_end(&mut answer);
+        let answer = answer_text(&answer);
+        assert!(answer.starts_with("HTTP/1.1 200 OK\n"), "{answer}");
+        assert!(
+            answer.ends_with(
+                "<div><p>Report; temp files now: 1; kept: saved</p><ul><li>docs: big.bin \
+                 (application/x-big, 3000000 bytes, read Ok(3000000))</li></ul></div>"
+            ),
+            "{answer}"
+        );
+    }
+    assert_eq!(std::fs::read(&kept).unwrap(), big);
+    assert_eq!(temps(), 0);
+    // Several files, one of a field that has `multiple`, sent chunked.
+    let mid = vec![b'm'; 100_000];
+    let form = multipart(&[
+        ("title", None, b"Three"),
+        ("docs", Some(("a.txt", "text/plain")), b"hello"),
+        ("docs", Some(("mid.bin", "application/octet-stream")), &mid),
+        ("docs", Some(("", "application/octet-stream")), b""),
+    ]);
+    let mut chunked = b"POST /upload HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\
+        transfer-encoding: chunked\r\ncontent-type: multipart/form-data; boundary=XyZ\r\n\r\n"
+        .to_vec();
+    for piece in form.chunks(7_000) {
+        chunked.extend_from_slice(format!("{:x}\r\n", piece.len()).as_bytes());
+        chunked.extend_from_slice(piece);
+        chunked.extend_from_slice(b"\r\n");
+    }
+    chunked.extend_from_slice(b"0\r\n\r\n");
+    assert_eq!(
+        body(&exchange(port, &chunked)),
+        "<div><p>Three; temp files now: 1; kept: saved</p><ul>\
+         <li>docs: a.txt (text/plain, 5 bytes, read Ok(5))</li>\
+         <li>docs: mid.bin (application/octet-stream, 100000 bytes, read Ok(100000))</li>\
+         <li>docs:  (application/octet-stream, 0 bytes, read Ok(0))</li></ul></div>"
+    );
+    assert_eq!(std::fs::read(&kept).unwrap(), b"hello");
+    assert_eq!(temps(), 0);
+    // The limits, and what is no form.
+    let four = multipart(&[
+        ("docs", Some(("1", "a/b")), b"1"),
+        ("docs", Some(("2", "a/b")), b"2"),
+        ("docs", Some(("3", "a/b")), b"3"),
+        ("docs", Some(("4", "a/b")), b"4"),
+    ]);
+    let refused = exchange(
+        port,
+        &posted("/upload", "multipart/form-data; boundary=XyZ", &four),
+    );
+    assert!(
+        refused.starts_with("HTTP/1.1 413 Content Too Large\n"),
+        "{refused}"
+    );
+    assert_eq!(
+        body(&refused),
+        "<p class=\"error\">413: TooManyFiles(3)</p>"
+    );
+    let huge = multipart(&[("docs", Some(("huge", "a/b")), &vec![0u8; 9_000_000])]);
+    let refused = exchange(
+        port,
+        &posted("/upload", "multipart/form-data; boundary=XyZ", &huge),
+    );
+    assert_eq!(
+        body(&refused),
+        "<p class=\"error\">413: BodyTooLarge(8388608)</p>"
+    );
+    let refused = exchange(port, &posted("/upload", "application/json", b"{}"));
+    assert!(
+        refused.starts_with("HTTP/1.1 415 Unsupported Media Type\n"),
+        "{refused}"
+    );
+    assert_eq!(
+        body(&refused),
+        "<p class=\"error\">415: UnsupportedMediaType(\"application/json\")</p>"
+    );
+    let broken = exchange(
+        port,
+        &posted("/upload", "multipart/form-data; boundary=XyZ", b"no"),
+    );
+    assert_eq!(
+        body(&broken),
+        "<p class=\"error\">400: InvalidForm(\"the multipart form has no part\")</p>"
+    );
+    assert_eq!(temps(), 0);
+    // A form's body read whole, and one larger than 1 MB, which is a
+    // panic: such a body is read with `formData`.
+    let small = multipart(&[("docs", Some(("a", "a/b")), b"abc")]);
+    let raw = exchange(
+        port,
+        &posted("/raw", "multipart/form-data; boundary=XyZ", &small),
+    );
+    assert_eq!(body(&raw), format!("raw {}", small.len()));
+    // 1.5 MB: the server reads 1 MB, then drops the rest, up to 1 MB.
+    let large = form_of(&big[..1_500_000]);
+    let raw = exchange(
+        port,
+        &posted("/raw", "multipart/form-data; boundary=XyZ", &large),
+    );
+    assert!(raw.starts_with("HTTP/1.1 500 "), "{raw}");
+    // A body the handler does not read is dropped, and the connection
+    // serves the next request; one the client has not sent, as it waits
+    // for `100 Continue`, closes the connection instead.
+    let unread = multipart(&[("docs", Some(("mid", "a/b")), &mid)]);
+    let mut two = format!(
+        "POST /ignore HTTP/1.1\r\nhost: x\r\ncontent-type: multipart/form-data; boundary=XyZ\r\n\
+         content-length: {}\r\n\r\n",
+        unread.len()
+    )
+    .into_bytes();
+    two.extend_from_slice(&unread);
+    two.extend_from_slice(b"GET /missing HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n");
+    let both = exchange(port, &two);
+    assert!(
+        both.contains("\n\nignoredHTTP/1.1 404 Not Found\r\n"),
+        "{both}"
+    );
+    let waiting = exchange(
+        port,
+        format!(
+            "POST /ignore HTTP/1.1\r\nhost: x\r\nexpect: 100-continue\r\n\
+             content-type: multipart/form-data; boundary=XyZ\r\ncontent-length: {}\r\n\r\n",
+            unread.len()
+        )
+        .as_bytes(),
+    );
+    assert!(waiting.contains("connection: close\n"), "{waiting}");
+    assert!(waiting.ends_with("\n\nignored"), "{waiting}");
+    // JSON, as the page's script sends it.
+    let json = |_: &str, path: &str, sent: &str| {
+        let answer = exchange(port, &posted(path, "application/json", sent.as_bytes()));
+        (answer[9..12].parse::<u16>().unwrap(), body(&answer))
+    };
+    let (status, text) = json(
+        "POST",
+        "/orders",
+        r#"{"customer":"Ana","rush":true,"items":[{"id":1,"name":"tea"}]}"#,
+    );
+    assert_eq!(
+        (status, text.as_str()),
+        (201, "<p>Ana rush=true items=1:tea note=None</p>")
+    );
+    let (status, text) = json(
+        "POST",
+        "/orders",
+        r#"{"customer":"Ana","rush":"soon","items":[]}"#,
+    );
+    assert_eq!(
+        (status, text.as_str()),
+        (
+            400,
+            "<p class=\"error\">400: JsonBody(expected bool at $.rush, found string)</p>"
+        )
+    );
+    let (status, text) = json(
+        "POST",
+        "/orders",
+        r#"{"customer":"Ana","rush":true,"items":[{"id":"1","name":"tea"}]}"#,
+    );
+    assert_eq!(
+        (status, text.as_str()),
+        (
+            400,
+            "<p class=\"error\">400: JsonBody(expected int at $.items[0].id, found string)</p>"
+        )
+    );
+    let server = served.stop();
+    assert_eq!(server.stdout, "listening\nstopped\n", "{}", server.stderr);
+    assert_eq!(server.status, 0, "{}", server.stderr);
+    assert_eq!(temps(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A form with one file of `contents`.
+fn form_of(contents: &[u8]) -> Vec<u8> {
+    multipart(&[("docs", Some(("f", "a/b")), contents)])
 }
 
 #[test]
