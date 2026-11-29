@@ -359,3 +359,9 @@ let showPairs = (xs: array<('k, 'v)>): string where 'k: Show, 'v: Show =>
 // `Map.fromEntries([(1, "a")])`, in insertion order (D48).
 let text = (map: t<'k, 'v>): string where 'k: Show, 'v: Show =>
   `Map.fromEntries(${showPairs(entries(map))})`
+
+// `for (key, value) in map` walks the pairs in insertion order, of the map
+// as it was when the loop started, as `for ... in map->Map.entries` does.
+impl Iterable<('k, 'v)> for t<'k, 'v> = {
+  let toArray = (map: t<'k, 'v>): array<('k, 'v)> => entries(map)
+}

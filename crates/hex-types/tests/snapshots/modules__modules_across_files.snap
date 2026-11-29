@@ -1,8 +1,9 @@
 ---
 source: crates/hex-types/tests/modules.rs
+assertion_line: 78
 expression: "program(\"open Geometry\\n\\\n         let p = Vec.add({x: 1.0, y: 0.0}, {x: 0.0, y: 2.0})\\n\\\n         let q: Geometry.point = Geometry.Vec.double(p)\\n\\\n         let i = Geometry.makeId(1)->Geometry.next\\n\\\n         let label = Geometry.show(i)\\n\\\n         let near = close(1.0, 1.0)\\n\\\n         let first = Http.port\\n\\\n         let total = Math.pi\\n\\\n         let json = (User.toJson, User.fromJson, User.createFromJson)\\n\",\n&[(\"geometry.hex\", GEOMETRY),\n(\"user.hex\",\n\"@deriving(Json)\\npub type t = {name: string}\\n\\\n                 @deriving(Json)\\npub type create = {name: string}\\n\",),\n(\"net/Http.hex\", \"pub let port = 8080\\n\"),\n(\"unused.hex\", \"let broken: int = \\\"never read\\\"\\n\"),],)"
 ---
-loaded: [core/prelude.hex, geometry.hex, net/Http.hex, core/Math.hex, core/Array.hex, core/Char.hex, core/Option.hex, core/String.hex, core/integer.hex, core/float.hex, core/Map.hex, core/Bytes.hex, core/Result.hex, core/Json.hex, user.hex]
+loaded: [core/prelude.hex, geometry.hex, net/Http.hex, core/Math.hex, core/Array.hex, core/Char.hex, core/Option.hex, core/String.hex, core/integer.hex, core/integer.hex, core/float.hex, core/Map.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/float.hex, core/integer.hex, core/integer.hex, core/Bytes.hex, core/Result.hex, core/Json.hex, user.hex]
 p: Geometry.point
 q: Geometry.point
 i: Geometry.id

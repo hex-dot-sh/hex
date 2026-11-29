@@ -117,6 +117,7 @@ Masih di sini (2026-11-14):
 | D205 | diputuskan | field file di `Form` (T215 selesai): `Form.file` dengan `contents` opaque, `~maxBytes=10 MB`/`~maxFiles=10`, 64 KB di memori, file sementara 0600 di `TMPDIR` dihapus sesudah jawaban, `~form` untuk `Http.test`; sesuai usulan |
 | D206 | diputuskan | body multipart dibaca saat `formData` meminta (T215 selesai), sisa sampai 1 MB dibuang; 413/415 tanpa `~onError` dan `Http.errorStatus`; sesuai usulan |
 | D207 | diputuskan | trait `Json.Codec` dari `@deriving(Json)` (T215 selesai), `jsonAs`/`Http.json`, error `JsonBody`; htmx 4 tanpa `json-enc`: halaman menulis JSON di `htmx:before:request`; sesuai usulan |
+| D209 | diputuskan | JSON untuk semua tipe angka (B9 selesai): `u64` di atas `Int.maxValue` lewat kasus tersembunyi `Json.t`, error `WrongType` dengan rentang dan angkanya, `f32` dengan teks terpendek, `@Json.string` untuk semua angka dan `@Json.default` dengan literal berakhiran; di reference §8; sesuai usulan |
 | D210 | diputuskan | situs dokumentasi Hex dibuat dengan Hex (`docs/plan-docs.md`): referensi bahasa dan stdlib, Markdown lewat modul `Markdown` (D192), `hex doc --json` (D211), berbahasa Inggris; paket di `docs/site/`, pewarna sintaks ditulis di Hex, `search.json` dengan skrip kecil, bagian spec yang sementara tampil apa adanya; host (e) ditunda; DOC1 selesai, DOC2–DOC15 belum |
 | D211 | diputuskan | `hex doc --json`: `target/doc/doc.json` saja, signature sebagai teks dengan rentang tautan, `version: 1` dan boleh berubah sebelum v0.1, modul yang sama dengan HTML; HTML `hex doc` ikut merender Markdown (DOC6); DOC5 dan DOC6 belum dikerjakan |
 
@@ -8186,6 +8187,51 @@ Masih di sini (2026-11-14):
   hilang (dicoba di browser). Halaman contoh menulisnya di
   `htmx:before:request`, tepat sebelum `fetch`.
 - **Status:** diputuskan (Damaera, 2026-11-28); T215 selesai
+
+## [2026-11-29] D209. JSON untuk tipe angka selain `int` dan `float` (B9)
+- **Konteks:** tabel reference §8: "`int`, `float` and other numbers:
+  number; `i128` and `u128` as strings; NaN and infinity as `null`".
+  `Json.t` menyimpan bilangan bulat sebagai `Integer(int)` (64 bit
+  bertanda), dan bilangan bulat yang tidak muat `int` dibaca sebagai
+  `float` (D48, juga `visit_u64` di runtime). `i8`–`i64` dan `u8`–`u32`
+  muat di `int`, jadi tepat. `u64` di atas `Int.maxValue` (2^63 - 1)
+  tidak: spec tidak bilang bagaimana.
+- **(a) `u64` di atas 2^63 - 1, opsi:**
+  - (A) **`Json.t` mendapat kasus tersembunyi** untuk bilangan bulat
+    2^63 sampai 2^64 - 1. `Json.parse` (di Hex dan di runtime) membuatnya
+    sebagai ganti `float`, `Json.print` menulis angkanya, reader `float`
+    menerimanya sebagai float. `Json.t` opaque, jadi tidak ada API publik
+    yang berubah; `u64` bolak-balik tepat (seperti `serde_json`, yang
+    punya `u64` sendiri).
+  - (B) Ditulis sebagai `float`: `U64.maxValue` menjadi
+    `18446744073709552000`, yang di luar rentang `u64` saat dibaca;
+    tidak bolak-balik.
+  - (C) `u64` selalu string, seperti `i128`; bertentangan dengan tabel.
+  - **Usulan:** (A).
+- **(b) Error decode untuk angka di luar rentang atau pecahan.**
+  `decodeError` tidak punya varian untuk itu.
+  - (A) `WrongType` dengan rentangnya di `expected` dan angkanya di
+    `found`: `expected u8 (0 to 255) at $.age, found 300`, dan `found
+    1.5` untuk pecahan; bukan angka tetap `found string`. `i128`/`u128`
+    dari string yang bukan angka: `expected an i128 in a string at $.id,
+    found string`, seperti `@Json.string` sekarang.
+  - (B) Varian baru `OutOfRange({path, expected, found})`: API publik
+    berubah, `switch` pengguna atas `decodeError` tidak lengkap lagi.
+  - **Usulan:** (A).
+- **(c) `f32`.** Ditulis sebagai teks terpendek `f32`-nya (`0.1f32`
+  menjadi `0.1`, bukan `0.10000000149011612`), NaN dan tak hingga
+  `null` seperti `float`. Angka di luar rentang `f32` (`1e39`): (A)
+  error seperti (b) (`expected f32 at $.x, found 1e39`), atau (B)
+  menjadi tak hingga seperti `as f32` di Rust.
+  - **Usulan:** (A).
+- **(d) Atribut.** `@Json.string` untuk semua angka (di `i128`/`u128`
+  tidak mengubah apa pun), dan `@Json.default` menerima literal tipe
+  field dengan akhirannya (`@Json.default(0u8)`), karena literal tanpa
+  akhiran adalah `int` (§2).
+  - **Usulan:** seperti itu.
+- **Keputusan (Damaera, 2026-11-29):** semua sesuai usulan: (a)(A),
+  (b)(A), (c)(A) dan (d).
+- **Status:** diputuskan (Damaera, 2026-11-29); B9 selesai
 
 ## [2026-11-29] D210. Situs dokumentasi Hex, dibuat dengan Hex (`docs/plan-docs.md`)
 - **Konteks:** Damaera (2026-11-29): "ini kita sudah bisa bikin docs hex,

@@ -1,0 +1,7 @@
+---
+source: crates/hex-types/tests/check.rs
+assertion_line: 2965
+expression: "dump(\"@deriving(Json)\\n\\\n         type nums = {a: i8, b: i16, c: i32, d: i64, e: i128, f: u8, g: u16, h: u32, i: u64, \\\n         j: u128, k: f32, l: array<u16>, m?: i64, n: option<f32>, @Json.string o: u32, \\\n         @Json.string p: f32, @Json.default(-1i8) q: i8, @Json.default(2.5f32) r: f32, \\\n         @Json.default(255u8) s: u8}\\n\\\n         let write = numsToJson\\n\\\n         let read = numsFromJson\\n\")"
+---
+write: nums => Json.t
+read: Json.t => result<nums, Json.decodeError>

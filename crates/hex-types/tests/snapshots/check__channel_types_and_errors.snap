@@ -1,5 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
+assertion_line: 2397
 expression: "dump(\"type pipe = {tx: Channel.sender<string>}\\n\\\n         let make = () => Channel.bounded(10)\\n\\\n         let produce = (tx: Channel.sender<string>) => tx->Channel.send(\\\"hi\\\")\\n\\\n         let consume = (rx: Channel.receiver<(int, string)>) => {\\n  \\\n         let mut total = 0\\n  for (n, _) in rx { total = total + n }\\n  total\\n}\\n\\\n         let wrong = (tx: Channel.sender<int>) => tx->Channel.send(\\\"no\\\")\\n\\\n         let same = (a: Channel.receiver<int>) => a == a\\n\\\n         let inRecord = (p: pipe) => p == p\\n\\\n         let overSender = (tx: Channel.sender<int>) => for x in tx { Console.log(x) }\\n\")"
 ---
 make: () => (Channel.sender<'a>, Channel.receiver<'a>)
@@ -41,4 +42,4 @@ error: `for` cannot loop over this value
 12 | let overSender = (tx: Channel.sender<int>) => for x in tx { Console.log(x) }
    |                                                        ^^ this is `Channel.sender<int>`
    |
-   = help: `for` loops over an array, a range such as `0 to 9`, the receiver of a channel, or a type with `impl Iterable`
+   = help: `for` loops over an array, a `Map`, a `Set`, a range such as `0 to 9`, the receiver of a channel, or a type with `impl Iterable`

@@ -339,6 +339,9 @@ impl Checker<'_> {
                 "an optional field is already `None` when its key is missing",
                 "remove `@Json.default`, or make the field required",
             )),
+            // An integer literal out of its type's range, as `300u8`, gets
+            // the error such a literal gets anywhere else (§2).
+            "default" if out_of_range(decorator).is_some() => out_of_range(decorator),
             "default" => match default_arg(decorator, &field.ty) {
                 Some(value) => {
                     json.default = Some(value);
@@ -346,16 +349,31 @@ impl Checker<'_> {
                 }
                 None => {
                     let [shown] = self.show(&[&field.ty]).try_into().expect("one");
+                    // A number other than `int` and `float` needs its suffix.
+                    let help = match &field.ty {
+                        Type::Con(TyCon::Int | TyCon::Float, _) | Type::Con(TyCon::Named(_), _) => {
+                            "write a literal such as `@Json.default(false)` or `@Json.default(0)`"
+                                .to_string()
+                        }
+                        Type::Con(con, _) if con.is_integer() => {
+                            format!("write the literal with its suffix, as in `@Json.default(0{shown})`")
+                        }
+                        Type::Con(con, _) if con.is_float() => {
+                            format!("write the literal with its suffix, as in `@Json.default(0.0{shown})`")
+                        }
+                        _ => "write a literal such as `@Json.default(false)` or `@Json.default(0)`"
+                            .to_string(),
+                    };
                     Some(fail(
                         "`@Json.default` needs a literal of the field's type",
                         &format!("expected one `{shown}` literal"),
-                        "write a literal such as `@Json.default(false)` or `@Json.default(0)`",
+                        &help,
                     ))
                 }
             },
             "string" if !is_number(&field.ty) => Some(fail(
                 "`@Json.string` is for a number field",
-                &format!("`{}` is not an `int` or a `float`", field.name),
+                &format!("`{}` is not a number", field.name),
                 "remove it; only numbers are sent as strings",
             )),
             "string" => {
@@ -390,11 +408,7 @@ impl Checker<'_> {
                 let name = self.res.def(*id).name.clone();
                 format!("add `@deriving(Json)` above `type {name}`")
             }
-            Type::Con(con, _) if is_other_number(*con) => {
-                "`@deriving(Json)` reads `int` and `float` numbers in M2 (D55); use one of those"
-                    .to_string()
-            }
-            _ => "use `int`, `float`, `bool`, `string`, `option`, `array`, `Json.t`, or a type \
+            _ => "use a number, `bool`, `string`, `option`, `array`, `Json.t`, or a type \
                   with `@deriving(Json)`"
                 .to_string(),
         };
@@ -409,7 +423,9 @@ impl Checker<'_> {
     /// The part of `ty` that has no JSON form, if any.
     fn json_problem(&self, ty: &Type) -> Option<Type> {
         match ty {
-            Type::Con(TyCon::Int | TyCon::Float | TyCon::Bool | TyCon::String, _) => None,
+            Type::Con(TyCon::Bool | TyCon::String, _) => None,
+            // Every number (B9, D209).
+            Type::Con(con, _) if con.is_integer() || con.is_float() => None,
             Type::Con(TyCon::Option | TyCon::Array, args) => {
                 args.iter().find_map(|arg| self.json_problem(arg))
             }
@@ -436,6 +452,25 @@ pub(super) fn string_arg(decorator: &Decorator) -> Option<String> {
     }
 }
 
+/// The error for the argument of `@Json.default` when it is an integer
+/// literal outside the range of its type.
+fn out_of_range(decorator: &Decorator) -> Option<Diagnostic> {
+    let [arg] = decorator.args.as_deref()? else {
+        return None;
+    };
+    let (negative, literal) = match &arg.kind {
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => (true, &operand.kind),
+        other => (false, other),
+    };
+    let ExprKind::Int { digits, suffix } = literal else {
+        return None;
+    };
+    crate::literal::check_int(digits, *suffix, negative, arg.span)
+}
+
 /// The only argument of `@Json.default`, a literal of type `ty`.
 fn default_arg(decorator: &Decorator, ty: &Type) -> Option<JsonDefault> {
     let [arg] = decorator.args.as_deref()? else {
@@ -450,30 +485,27 @@ fn default_arg(decorator: &Decorator, ty: &Type) -> Option<JsonDefault> {
     };
     let sign = if negative { -1.0 } else { 1.0 };
     match (literal, ty) {
-        (
-            ExprKind::Int {
-                digits,
-                suffix: None,
-            },
-            Type::Con(TyCon::Int, _),
-        ) => {
-            let value: i128 = digits.replace('_', "").parse().ok()?;
-            let value = if negative { -value } else { value };
-            i64::try_from(value)
-                .ok()
-                .map(|v| JsonDefault::Int(v.into()))
+        // A literal of the field's number type, with its suffix (§2): `0`
+        // for an `int`, `0u8` for a `u8` (D209).
+        (ExprKind::Int { digits, suffix }, Type::Con(con, _))
+            if con.is_integer() && suffix.map_or("int", |s| s.as_str()) == con.name() =>
+        {
+            let magnitude = crate::literal::int_magnitude(digits)??;
+            if crate::literal::check_int(digits, *suffix, negative, arg.span).is_some() {
+                return None;
+            }
+            let value = i128::try_from(magnitude).ok()?;
+            Some(JsonDefault::Int(if negative { -value } else { value }))
         }
-        (
-            ExprKind::Float {
-                digits,
-                suffix: None,
-            },
-            Type::Con(TyCon::Float, _),
-        ) => digits
-            .replace('_', "")
-            .parse::<f64>()
-            .ok()
-            .map(|v| JsonDefault::Float(sign * v)),
+        (ExprKind::Float { digits, suffix }, Type::Con(con, _))
+            if con.is_float() && suffix.map_or("float", |s| s.as_str()) == con.name() =>
+        {
+            digits
+                .replace('_', "")
+                .parse::<f64>()
+                .ok()
+                .map(|v| JsonDefault::Float(sign * v))
+        }
         (ExprKind::Bool(value), Type::Con(TyCon::Bool, _)) if !negative => {
             Some(JsonDefault::Bool(*value))
         }
@@ -484,17 +516,9 @@ fn default_arg(decorator: &Decorator, ty: &Type) -> Option<JsonDefault> {
     }
 }
 
-/// Whether `ty` is `int` or `float`, the types `@Json.string` sends as text.
+/// Whether `ty` is a number, which `@Json.string` sends as text.
 fn is_number(ty: &Type) -> bool {
-    matches!(ty, Type::Con(TyCon::Int | TyCon::Float, _))
-}
-
-fn is_other_number(con: TyCon) -> bool {
-    use TyCon::*;
-    matches!(
-        con,
-        I8 | I16 | I32 | I64 | I128 | U8 | U16 | U32 | U64 | U128 | F32
-    )
+    matches!(ty, Type::Con(con, _) if con.is_integer() || con.is_float())
 }
 
 /// `name` in the case of `@Json.case`. Field names are camelCase.

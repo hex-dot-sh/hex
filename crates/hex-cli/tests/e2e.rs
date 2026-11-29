@@ -1560,6 +1560,252 @@ fn the_bounds_of_a_for_are_read_once() {
 }
 
 #[test]
+fn for_walks_maps_and_sets() {
+    // B8: `for` over a `Map` gives its `(key, value)` pairs and over a
+    // `Set` its values, in insertion order, through their `impl Iterable`.
+    // The loop walks the map as it was when it started: a body that sets
+    // and deletes keys of a `let mut` map changes the map, not the rounds.
+    // Empty ones run no round; the leak check covers the copies.
+    let run = run(
+        "for-maps-sets",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut ages = Map.fromEntries([("ana", 30), ("bo", 25), ("cy", 41)])
+  ages->Map.delete("bo")
+  ages->Map.set("bo", 26)
+  let mut total = 0
+  for (name, age) in ages {
+    Console.log(`${name} ${age}`)
+    total = total + age
+  }
+  Console.log(total)
+  for pair in ages {
+    let (name, _) = pair
+    ages->Map.set(`${name}2`, 0)
+    ages->Map.delete("cy")
+  }
+  Console.log(ages)
+  let mut seen = Set.fromArray(["b", "a", "b", "c"])
+  for x in seen {
+    seen->Set.add(`${x}${x}`)
+    if x == "a" {
+      continue
+    }
+    Console.log(x)
+  }
+  Console.log(seen)
+  let empty: Map.t<string, array<int>> = Map.make()
+  for (k, _) in empty {
+    Console.log(k)
+  }
+  let none: Set.t<string> = Set.make()
+  for x in none {
+    Console.log(x)
+  }
+  let nested = Map.fromEntries([(1, [1, 2]), (2, [3])])
+  let mut found = None
+  for (k, xs) in nested {
+    if xs->Array.length == 1 {
+      found = Some(k)
+      break
+    }
+  }
+  Console.log(found)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "ana 30\ncy 41\nbo 26\n97\n\
+         Map.fromEntries([(\"ana\", 30), (\"bo\", 26), (\"ana2\", 0), (\"cy2\", 0), (\"bo2\", 0)])\n\
+         b\nc\nSet.fromArray([\"b\", \"a\", \"c\", \"bb\", \"aa\", \"cc\"])\nSome(2)\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn json_numbers_of_every_type() {
+    // B9 (D209): `@deriving(Json)` writes and reads every number type, at
+    // the ends of its range: those that fit in an `int` as numbers, a
+    // `u64` too, exactly above `Int.maxValue`, `i128` and `u128` as
+    // strings, an `f32` by its shortest text. A
+    // number outside the range, with a fraction, or of the wrong kind is
+    // an error naming the type, its range and the path. `Json.Codec`,
+    // which the derive implements, takes the same form.
+    let run = run(
+        "json-numbers",
+        r#"@deriving(Json)
+type nums = {
+  a: i8,
+  b: i16,
+  c: i32,
+  d: i64,
+  e: u8,
+  f: u16,
+  g: u32,
+  h: i128,
+  i: u128,
+  j: f32,
+  @Json.string k: u8,
+  @Json.default(7u16) l: u16,
+  m?: i8,
+  n: array<u32>,
+  o: option<f32>,
+  @Json.string p: f32,
+  q: u64,
+  @Json.string r: u64,
+}
+
+let read = (text: string) =>
+  switch Json.parse(text) {
+  | Ok(json) =>
+    switch numsFromJson(json) {
+    | Ok(v) => Console.log(Json.print(numsToJson(v)))
+    | Error(e) => Console.log(e)
+    }
+  | Error(e) => Console.log(e)
+  }
+
+let codec = (value: 'a): result<'a, Json.decodeError> where 'a: Json.Codec =>
+  Json.Codec.fromJson(Json.Codec.toJson(value))
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let lo = {
+    a: I8.minValue,
+    b: I16.minValue,
+    c: I32.minValue,
+    d: I64.minValue,
+    e: 0u8,
+    f: 0u16,
+    g: 0u32,
+    h: I128.minValue,
+    i: 0u128,
+    j: 0.1f32,
+    k: 0u8,
+    l: 1u16,
+    m: -1i8,
+    n: [],
+    o: Some(-1.5e-45f32),
+    p: 1.0e-7f32,
+    q: 0u64,
+    r: 0u64,
+  }
+  // Its shortest text reads back as another `f32` through a `float`.
+  let odd = {...lo, j: F32.parse("7.038531e-26")->Option.getOr(0.0f32)}
+  let hi = {
+    a: I8.maxValue,
+    b: I16.maxValue,
+    c: I32.maxValue,
+    d: I64.maxValue,
+    e: U8.maxValue,
+    f: U16.maxValue,
+    g: U32.maxValue,
+    h: I128.maxValue,
+    i: U128.maxValue,
+    j: 3.4028235e38f32,
+    k: 255u8,
+    l: 2u16,
+    n: [U32.maxValue, 1u32],
+    o: None,
+    p: -0.3f32,
+    q: U64.maxValue,
+    r: U64.maxValue,
+  }
+  for v in [lo, hi, odd] {
+    let text = Json.print(numsToJson(v))
+    Console.log(text)
+    let back = Json.parse(text)->Result.flatMap(numsFromJson)
+    Console.log(back == Ok(v) && codec(v) == Ok(v))
+  }
+  // Above `Int.maxValue`, which a `u64` holds and an `int` does not.
+  let mid = {...lo, q: 9223372036854775808u64, r: 9223372036854775807u64}
+  Console.log(Json.print(numsToJson(mid)))
+  Console.log(Json.parse(Json.print(numsToJson(mid)))->Result.flatMap(numsFromJson) == Ok(mid))
+  let rest = `"h":"1","i":"1","j":1,"k":"1","n":[],"o":null,"p":"1","q":1,"r":"1"`
+  let ints = (a: string, d: string, e: string) =>
+    `{"a":${a},"b":1,"c":1,"d":${d},"e":${e},"f":1,"g":1,${rest}}`
+  read(ints("1", "1", "1"))
+  read(ints("128", "1", "1"))
+  read(ints("-129", "1", "1"))
+  read(ints("1.5", "1", "1"))
+  read(ints("\"1\"", "1", "1"))
+  read(ints("1", "1e19", "1"))
+  read(ints("1", "-9223372036854775809", "1"))
+  read(ints("1", "1", "-1"))
+  read(ints("1", "1", "256"))
+  let others = `"a":1,"b":1,"c":1,"d":1,"e":1,"f":1,"g":1`
+  read(`{${others},"h":"x","i":"1","j":1,"k":"1","n":[],"o":null,"p":"1","q":1,"r":"1"}`)
+  read(`{${others},"h":1,"i":"1","j":1,"k":"1","n":[],"o":null,"p":"1","q":1,"r":"1"}`)
+  read(`{${others},"h":"1","i":"-1","j":1,"k":"1","n":[],"o":null,"p":"1","q":1,"r":"1"}`)
+  read(`{${others},"h":"1","i":"1","j":1e39,"k":"1","n":[],"o":null,"p":"1","q":1,"r":"1"}`)
+  read(`{${others},"h":"1","i":"1","j":1,"k":"256","n":[],"o":null,"p":"1","q":1,"r":"1"}`)
+  read(`{${others},"h":"1","i":"1","j":1,"k":1,"n":[],"o":null,"p":"1","q":1,"r":"1"}`)
+  read(`{${others},"h":"1","i":"1","j":1,"k":"1","n":[1,4294967296],"o":null,"p":"1","q":1,"r":"1"}`)
+  read(`{${others},"h":"1","i":"1","j":1,"k":"1","n":[],"o":true,"p":"1","q":1,"r":"1"}`)
+  read(`{${others},"h":"1","i":"1","j":1,"k":"1","n":[],"o":null,"p":"x","q":1,"r":"1"}`)
+  let tail = `"h":"1","i":"1","j":1,"k":"1","n":[],"o":null,"p":"1"`
+  read(`{${others},${tail},"q":18446744073709551616,"r":"1"}`)
+  read(`{${others},${tail},"q":-1,"r":"1"}`)
+  read(`{${others},${tail},"q":1,"r":"18446744073709551616"}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    let lo = "{\"a\":-128,\"b\":-32768,\"c\":-2147483648,\"d\":-9223372036854775808,\
+              \"e\":0,\"f\":0,\"g\":0,\"h\":\"-170141183460469231731687303715884105728\",\
+              \"i\":\"0\",\"j\":0.1,\"k\":\"0\",\"l\":1,\"m\":-1,\"n\":[],\"o\":-1e-45,\
+              \"p\":\"1e-7\",\"q\":0,\"r\":\"0\"}";
+    let hi = "{\"a\":127,\"b\":32767,\"c\":2147483647,\"d\":9223372036854775807,\
+              \"e\":255,\"f\":65535,\"g\":4294967295,\
+              \"h\":\"170141183460469231731687303715884105727\",\
+              \"i\":\"340282366920938463463374607431768211455\",\"j\":3.4028235e38,\
+              \"k\":\"255\",\"l\":2,\"n\":[4294967295,1],\"o\":null,\"p\":\"-0.3\",\
+              \"q\":18446744073709551615,\"r\":\"18446744073709551615\"}";
+    let read = "{\"a\":1,\"b\":1,\"c\":1,\"d\":1,\"e\":1,\"f\":1,\"g\":1,\"h\":\"1\",\
+                \"i\":\"1\",\"j\":1.0,\"k\":\"1\",\"l\":7,\"n\":[],\"o\":null,\"p\":\"1.0\",\
+                \"q\":1,\"r\":\"1\"}";
+    let errors = [
+        "expected i8 (-128 to 127) at $.a, found 128",
+        "expected i8 (-128 to 127) at $.a, found -129",
+        "expected i8 (-128 to 127) at $.a, found 1.5",
+        "expected i8 (-128 to 127) at $.a, found string",
+        "expected i64 at $.d, found 1e19",
+        "expected i64 at $.d, found -9.223372036854776e18",
+        "expected u8 (0 to 255) at $.e, found -1",
+        "expected u8 (0 to 255) at $.e, found 256",
+        "expected an i128 in a string at $.h, found string",
+        "expected an i128 in a string at $.h, found number",
+        "expected a u128 in a string at $.i, found string",
+        "expected f32 at $.j, found 1e39",
+        "expected a u8 (0 to 255) in a string at $.k, found string",
+        "expected a u8 (0 to 255) in a string at $.k, found number",
+        "expected u32 (0 to 4294967295) at $.n[1], found 4294967296",
+        "expected f32 at $.o, found bool",
+        "expected an f32 in a string at $.p, found string",
+        "expected u64 at $.q, found 1.8446744073709552e19",
+        "expected u64 at $.q, found -1",
+        "expected a u64 in a string at $.r, found string",
+    ];
+    let odd = lo.replace("\"j\":0.1", "\"j\":7.038530691851209e-26");
+    let mid = lo.replace(
+        "\"q\":0,\"r\":\"0\"",
+        "\"q\":9223372036854775808,\"r\":\"9223372036854775807\"",
+    );
+    assert_eq!(
+        run.stdout,
+        format!(
+            "{lo}\ntrue\n{hi}\ntrue\n{odd}\ntrue\n{mid}\ntrue\n{read}\n{}\n",
+            errors.join("\n")
+        )
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn operands_are_read_left_to_right() {
     // B3 (D203): an operand's value is taken when it is evaluated, left to
     // right, so a later operand that writes the variable does not change
@@ -4264,7 +4510,7 @@ ok {"a":7,"b":{}}
 ok "xé😀 é/\b\f\r\t"
 ok [1,2]
 ok 9223372036854775807
-ok 9.223372036854776e18
+ok 9223372036854775808
 ok -0.0015
 error invalid JSON at line 1, column 2: expected a string key
 error invalid JSON at line 1, column 7: expected value

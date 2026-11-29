@@ -4193,9 +4193,36 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
     self => int`: "mismatched types").
   - **B8: `for` atas `Map` dan `Set` ditolak,** padahal reference §6
     dan §8 menyebut map bisa di-iterasi. `Map.entries` jalan.
+    - [x] **Selesai (2026-11-29).** `lib/core/Map.hex` dan `Set.hex`
+      punya `impl Iterable` (D77): `Map` memberi pasangan `(key, value)`
+      dan `Set` nilainya, dalam urutan sisip, seperti JS `for...of` dan
+      `Iter.fromMap`/`fromSet` (D92, D157); checker dan lowering tidak
+      perlu jalur baru. Seperti array, koleksinya dijalani sebagaimana
+      saat loop mulai, jadi badan yang mengubah `let mut m` tidak
+      mengubah putarannya; kalimatnya masuk reference §6. Test
+      `for_over_maps_and_sets` (checker) dan e2e
+      `for_walks_maps_and_sets` (kedua backend, map dan set kosong,
+      badan yang menambah dan menghapus kunci, `break`, `continue`).
   - **B9: `@deriving(Json)` menolak semua tipe angka selain `int` dan
     `float`,** padahal tabel reference §8 menyebut angka lain dan
     `i128`/`u128` sebagai string.
+    - [x] **Selesai (2026-11-29; D209).** Checker menerima semua tipe
+      angka; lowering memanggil writer dan reader per tipe di
+      `core/Json.hex` (`u8`, `u8Text`, `u8At`, `u8TextAt`, ...). Yang muat
+      di `int` menjadi `Integer`; `u64` di atas `Int.maxValue` lewat kasus
+      tersembunyi `Unsigned(u64)` di `node`, yang juga dibuat `Json.parse`
+      (di Hex dan di runtime, `visit_u64`) sebagai ganti `float`, jadi
+      `u64` bolak-balik tepat; `i128`/`u128` string; `f32` dengan teks
+      terpendeknya (dua nilai, +-7.038531e-26, yang tidak kembali lewat
+      `float` ditulis tepat; dicek untuk semua `f32`). Error decode:
+      `WrongType` dengan rentang dan angkanya (`expected u8 (0 to 255) at
+      $.age, found 300`). `@Json.string` untuk semua angka,
+      `@Json.default` dengan literal berakhiran (`0u8`; `300u8` mendapat
+      error rentang literal). Test `json_numbers` dan
+      `json_deriving_errors` (checker), e2e `json_numbers_of_every_type`
+      (kedua backend: batas min/max, `Json.Codec`, setiap error), test
+      runtime untuk `Unsigned`. Program yang memakai `Json` kini memuat
+      modul `I8`–`U128` dan `F32`.
   - **B10: `hex fmt` menolak file dengan komentar di dalam `${ }`**
     ("formatting would lose a comment").
   - **B11, kecil:** pesan panic `Int.shiftLeft(1, 64)` berbunyi "a int"

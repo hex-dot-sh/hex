@@ -217,3 +217,9 @@ let showElems = (xs: array<'a>): string where 'a: Show => `${xs}`
 // `Set.fromArray([1, 2])`, in insertion order.
 let text = (set: t<'a>): string where 'a: Show =>
   `Set.fromArray(${showElems(values(set))})`
+
+// `for value in set` walks the values in insertion order, of the set as it
+// was when the loop started.
+impl Iterable<'a> for t<'a> = {
+  let toArray = (set: t<'a>): array<'a> => values(set)
+}

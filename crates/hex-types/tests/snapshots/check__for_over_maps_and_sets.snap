@@ -1,0 +1,24 @@
+---
+source: crates/hex-types/tests/check.rs
+assertion_line: 2951
+expression: "dump(\"let keys = (m: Map.t<string, int>) => {\\n  let mut out = []\\n  for (k, _) in m { out->Array.push(k) }\\n  out\\n}\\n\\\n         let total = (m: Map.t<string, int>) => {\\n  let mut n = 0\\n  for pair in m {\\n    let (_, v) = pair\\n    n = n + v\\n  }\\n  n\\n}\\n\\\n         let first = (s: Set.t<float>) => {\\n  for x in s { return Some(x) }\\n  None\\n}\\n\\\n         let wrong = (s: Set.t<string>) => {\\n  for x in s { let _: int = x }\\n}\\n\\\n         let alsoWrong = (m: Map.t<string, int>) => {\\n  for (k, v) in m { let _: string = v }\\n}\\n\")"
+---
+keys: Map.t<string, int> => array<string>
+total: Map.t<string, int> => int
+first: Set.t<float> => option<float>
+wrong: Set.t<string> => unit
+alsoWrong: Map.t<string, int> => unit
+
+error: mismatched types
+  --> test.hex:19:29
+   |
+19 |   for x in s { let _: int = x }
+   |                       --- expected because of this annotation
+   |                             ^ expected `int`, found `string`
+
+error: mismatched types
+  --> test.hex:22:37
+   |
+22 |   for (k, v) in m { let _: string = v }
+   |                            ------ expected because of this annotation
+   |                                     ^ expected `string`, found `int`

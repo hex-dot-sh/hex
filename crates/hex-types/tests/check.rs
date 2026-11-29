@@ -1183,7 +1183,8 @@ fn json_deriving_errors() {
          @deriving(Json)\n@Json.case(\"shout\")\n\
          type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, \
          @Json.default(\"x\") d: int, @Json.default(1) o?: int, @Json.string w: string, \
-         @Json.nope q: int, @Json.key(1) k: int}\n\
+         @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, \
+         @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}\n\
          @deriving(Json)\ntype same = {a: int, @Json.key(\"a\") b: int}\n\
          @deriving(Json)\ntype box<'a> = {value: 'a}\n\
          @deriving(Json)\ntype id = int\n\
@@ -2941,5 +2942,33 @@ type d = {@primary id: int, @references(c) cId: int}
 type later = {@primary id: int, @references(plain) p: int, @references(missing) m: int}
 type plain = {id: int}
 "#
+    ));
+}
+
+// B8: `for` loops over a `Map` (its `(key, value)` pairs) and a `Set` (its
+// values), through their `impl Iterable`; the element types are inferred.
+#[test]
+fn for_over_maps_and_sets() {
+    insta::assert_snapshot!(dump(
+        "let keys = (m: Map.t<string, int>) => {\n  let mut out = []\n  for (k, _) in m { out->Array.push(k) }\n  out\n}\n\
+         let total = (m: Map.t<string, int>) => {\n  let mut n = 0\n  for pair in m {\n    let (_, v) = pair\n    n = n + v\n  }\n  n\n}\n\
+         let first = (s: Set.t<float>) => {\n  for x in s { return Some(x) }\n  None\n}\n\
+         let wrong = (s: Set.t<string>) => {\n  for x in s { let _: int = x }\n}\n\
+         let alsoWrong = (m: Map.t<string, int>) => {\n  for (k, v) in m { let _: string = v }\n}\n"
+    ));
+}
+
+// B9 (D209): every number type has a JSON form; `@Json.string` takes any
+// of them, and `@Json.default` a literal with the field's suffix.
+#[test]
+fn json_numbers() {
+    insta::assert_snapshot!(dump(
+        "@deriving(Json)\n\
+         type nums = {a: i8, b: i16, c: i32, d: i64, e: i128, f: u8, g: u16, h: u32, i: u64, \
+         j: u128, k: f32, l: array<u16>, m?: i64, n: option<f32>, @Json.string o: u32, \
+         @Json.string p: f32, @Json.default(-1i8) q: i8, @Json.default(2.5f32) r: f32, \
+         @Json.default(255u8) s: u8}\n\
+         let write = numsToJson\n\
+         let read = numsFromJson\n"
     ));
 }

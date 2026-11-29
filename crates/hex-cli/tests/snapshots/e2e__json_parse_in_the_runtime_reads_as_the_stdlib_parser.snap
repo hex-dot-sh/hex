@@ -1,5 +1,6 @@
 ---
 source: crates/hex-cli/tests/e2e.rs
+assertion_line: 4813
 expression: run.stdout
 ---
 ok false {"a":{"b":1}}
@@ -14,7 +15,7 @@ ok false 0.0015
 ok false 10
 ok false -5
 ok false 9223372036854775807
-ok false 9.223372036854776e18
+ok false 9223372036854775808
 ok false -9223372036854775808
 ok false -9.223372036854776e18
 ok false 1.8446744073709552e19

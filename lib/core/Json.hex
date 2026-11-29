@@ -10,6 +10,9 @@ type rec node =
   | Text(string)
   | List(array<node>)
   | Fields(array<(string, node)>)
+  // A whole number above `Int.maxValue` that fits in a `u64`, so a `u64`
+  // reads back exactly (D209). Only `parse` and a `u64`'s writer make one.
+  | Unsigned(u64)
 
 /** A JSON value. Make one with `null`, `bool`, `int`, `float`, `string`, `array` and `object`, or read one with `parse`. */
 pub opaque type t = node
@@ -168,7 +171,8 @@ let digits = (cs: array<char>, at: int): result<int, problem> => {
 }
 
 // `-`, then `0` or digits without a leading zero, then an optional
-// fraction and exponent. Without both it is an `int` when it fits (D48).
+// fraction and exponent. Without both it is an `int` when it fits (D48),
+// and `Unsigned` when it fits a `u64` instead (D209).
 let number = (cs: array<char>, at: int): result<(node, int), problem> => {
   let n = Array.length(cs)
   let mut i = at
@@ -193,7 +197,11 @@ let number = (cs: array<char>, at: int): result<(node, int), problem> => {
   let text = piece(cs, at, i)
   if whole {
     let Some(value) = Int.parse(text) else {
-      return Ok((Number(Float.parse(text)->Option.getOr(0.0)), i))
+      // Above `Int.maxValue` but a `u64` (D209).
+      return switch U64.parse(text) {
+      | Some(big) => Ok((Unsigned(big), i))
+      | None => Ok((Number(Float.parse(text)->Option.getOr(0.0)), i))
+      }
     }
     return Ok((Integer(value), i))
   }
@@ -489,6 +497,43 @@ let optional = (value: option<'a>, f: 'a => t): t =>
 let intText = (value: int): t => Text(`${value}`)
 let floatText = (value: float): t => Text(`${value}`)
 
+// The other number types (B9, D209): those that fit in an `int` are an
+// `Integer`, `i128` and `u128` are digits in a string, and an `f32` is the
+// `float` its shortest text names, so `0.1f32` writes `0.1`. That `float`
+// reads back as the same `f32` for all but two values (+-7.038531e-26,
+// where rounding twice differs), which write their exact `float`.
+let i8 = (value: i8): t => Integer(I8.toInt(value))
+let i8Text = (value: i8): t => Text(`${value}`)
+let i16 = (value: i16): t => Integer(I16.toInt(value))
+let i16Text = (value: i16): t => Text(`${value}`)
+let i32 = (value: i32): t => Integer(I32.toInt(value))
+let i32Text = (value: i32): t => Text(`${value}`)
+let i64 = (value: i64): t => Integer(I64.toInt(value))
+let i64Text = (value: i64): t => Text(`${value}`)
+let u8 = (value: u8): t => Integer(U8.toInt(value))
+let u8Text = (value: u8): t => Text(`${value}`)
+let u16 = (value: u16): t => Integer(U16.toInt(value))
+let u16Text = (value: u16): t => Text(`${value}`)
+let u32 = (value: u32): t => Integer(U32.toInt(value))
+let u32Text = (value: u32): t => Text(`${value}`)
+let u64 = (value: u64): t =>
+  switch U64.toInt(value) {
+  | Some(n) => Integer(n)
+  | None => Unsigned(value)
+  }
+let u64Text = (value: u64): t => Text(`${value}`)
+let i128 = (value: i128): t => Text(`${value}`)
+let u128 = (value: u128): t => Text(`${value}`)
+let f32 = (value: f32): t => {
+  if !F32.isFinite(value) { return Null }
+  let exact = F32.toFloat(value)
+  switch Float.parse(`${value}`) {
+  | Some(short) if F32.fromFloat(short) == value => Number(short)
+  | _ => Number(exact)
+  }
+}
+let f32Text = (value: f32): t => Text(`${value}`)
+
 // A constructor with a payload: `{"tag": "Failed", "value": ...}`.
 let tagged = (tag: string, value: t): t => Fields([("tag", Text(tag)), ("value", value)])
 
@@ -507,7 +552,7 @@ let kind = (json: node): string =>
   switch json {
   | Null => "null"
   | Boolean(_) => "bool"
-  | Integer(_) | Number(_) => "number"
+  | Integer(_) | Number(_) | Unsigned(_) => "number"
   | Text(_) => "string"
   | List(_) => "array"
   | Fields(_) => "object"
@@ -583,6 +628,7 @@ let floatAt = (json: t, path: string): result<float, decodeError> =>
   switch json {
   | Integer(value) => Ok(Int.toFloat(value))
   | Number(value) => Ok(value)
+  | Unsigned(value) => Ok(Float.parse(`${value}`)->Option.getOr(0.0))
   | other => Error(wrong(path, "float", other))
   }
 
@@ -619,6 +665,127 @@ let floatTextAt = (json: t, path: string): result<float, decodeError> =>
     }
   | other => Error(wrong(path, "a float in a string", other))
   }
+
+// Readers of the other number types (B9, D209). `expected` names the
+// type and its range: a number outside it, or with a fraction, is
+// `WrongType` with the number as written (`expected u8 (0 to 255) at
+// $.age, found 300`).
+let wholeAt = (
+  json: t,
+  path: string,
+  expected: string,
+  from: int => option<'a>,
+): result<'a, decodeError> =>
+  switch json {
+  | Integer(value) =>
+    switch from(value) {
+    | Some(x) => Ok(x)
+    | None => Error(WrongType({path, expected, found: printNode(json)}))
+    }
+  | Number(_) | Unsigned(_) =>
+    Error(WrongType({path, expected, found: printNode(json)}))
+  | other => Error(wrong(path, expected, other))
+  }
+
+// A number in a string: `@Json.string`, and `i128` and `u128` always.
+let parsedAt = (
+  json: t,
+  path: string,
+  expected: string,
+  from: string => option<'a>,
+): result<'a, decodeError> =>
+  switch json {
+  | Text(text) =>
+    switch from(text) {
+    | Some(x) => Ok(x)
+    | None => Error(WrongType({path, expected, found: "string"}))
+    }
+  | other => Error(wrong(path, expected, other))
+  }
+
+let i8At = (json: t, path: string): result<i8, decodeError> =>
+  wholeAt(json, path, "i8 (-128 to 127)", x => I8.fromInt(x))
+let i8TextAt = (json: t, path: string): result<i8, decodeError> =>
+  parsedAt(
+    json,
+    path,
+    "an i8 (-128 to 127) in a string",
+    text => I8.parse(text),
+  )
+let i16At = (json: t, path: string): result<i16, decodeError> =>
+  wholeAt(json, path, "i16 (-32768 to 32767)", x => I16.fromInt(x))
+let i16TextAt = (json: t, path: string): result<i16, decodeError> =>
+  parsedAt(
+    json,
+    path,
+    "an i16 (-32768 to 32767) in a string",
+    text => I16.parse(text),
+  )
+let i32At = (json: t, path: string): result<i32, decodeError> =>
+  wholeAt(json, path, "i32 (-2147483648 to 2147483647)", x => I32.fromInt(x))
+let i32TextAt = (json: t, path: string): result<i32, decodeError> =>
+  parsedAt(
+    json,
+    path,
+    "an i32 (-2147483648 to 2147483647) in a string",
+    text => I32.parse(text),
+  )
+let i64At = (json: t, path: string): result<i64, decodeError> =>
+  wholeAt(json, path, "i64", x => Some(I64.fromInt(x)))
+let i64TextAt = (json: t, path: string): result<i64, decodeError> =>
+  parsedAt(json, path, "an i64 in a string", text => I64.parse(text))
+let u8At = (json: t, path: string): result<u8, decodeError> =>
+  wholeAt(json, path, "u8 (0 to 255)", x => U8.fromInt(x))
+let u8TextAt = (json: t, path: string): result<u8, decodeError> =>
+  parsedAt(json, path, "a u8 (0 to 255) in a string", text => U8.parse(text))
+let u16At = (json: t, path: string): result<u16, decodeError> =>
+  wholeAt(json, path, "u16 (0 to 65535)", x => U16.fromInt(x))
+let u16TextAt = (json: t, path: string): result<u16, decodeError> =>
+  parsedAt(
+    json,
+    path,
+    "a u16 (0 to 65535) in a string",
+    text => U16.parse(text),
+  )
+let u32At = (json: t, path: string): result<u32, decodeError> =>
+  wholeAt(json, path, "u32 (0 to 4294967295)", x => U32.fromInt(x))
+let u32TextAt = (json: t, path: string): result<u32, decodeError> =>
+  parsedAt(
+    json,
+    path,
+    "a u32 (0 to 4294967295) in a string",
+    text => U32.parse(text),
+  )
+let u64At = (json: t, path: string): result<u64, decodeError> =>
+  switch json {
+  | Unsigned(value) => Ok(value)
+  | other => wholeAt(other, path, "u64", x => U64.fromInt(x))
+  }
+let u64TextAt = (json: t, path: string): result<u64, decodeError> =>
+  parsedAt(json, path, "a u64 in a string", text => U64.parse(text))
+let i128At = (json: t, path: string): result<i128, decodeError> =>
+  parsedAt(json, path, "an i128 in a string", text => I128.parse(text))
+let u128At = (json: t, path: string): result<u128, decodeError> =>
+  parsedAt(json, path, "a u128 in a string", text => U128.parse(text))
+
+// The `f32` nearest the number; one beyond the range of `f32` is an error.
+let f32At = (json: t, path: string): result<f32, decodeError> =>
+  switch json {
+  | Integer(value) => Ok(F32.fromFloat(Int.toFloat(value)))
+  | Unsigned(value) =>
+    Ok(F32.fromFloat(Float.parse(`${value}`)->Option.getOr(0.0)))
+  | Number(value) => {
+      let x = F32.fromFloat(value)
+      if F32.isFinite(x) {
+        Ok(x)
+      } else {
+        Error(WrongType({path, expected: "f32", found: printNode(json)}))
+      }
+    }
+  | other => Error(wrong(path, "f32", other))
+  }
+let f32TextAt = (json: t, path: string): result<f32, decodeError> =>
+  parsedAt(json, path, "an f32 in a string", text => F32.parse(text))
 
 let optionAt = (
   json: t,

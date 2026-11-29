@@ -214,7 +214,7 @@ for (key, count) in counts->Map.entries { Console.log(`${key}: ${count}`) }  // 
 while Time.now() < deadline { poll() }
 ```
 
-The name after `for` can be any pattern that always matches, such as a tuple or a record. The bounds of `for i in a to b` are evaluated once, before the first round (D204). Loops have type `unit`, and `break` and `continue` work in all of them. A loop usually updates `let mut` variables, does io or sends on channels.
+The name after `for` can be any pattern that always matches, such as a tuple or a record. The bounds of `for i in a to b` are evaluated once, before the first round (D204). A `Map` gives its `(key, value)` pairs and a `Set` its values, in insertion order, as `Map.entries` and `Set.values` do; like an array, the collection is walked as it was when the loop started, so a body that changes it through `let mut` does not change the rounds. Loops have type `unit`, and `break` and `continue` work in all of them. A loop usually updates `let mut` variables, does io or sends on channels.
 
 ## 7. Data types
 
@@ -334,7 +334,7 @@ On a type with derives, and on its constructors and fields, an attribute may als
 
 | Hex type | JSON |
 | --- | --- |
-| `int`, `float` and other numbers | number; `i128` and `u128` as strings; NaN and infinity as `null` |
+| `int`, `float` and other numbers | number, a `u64` exactly up to its largest; `i128` and `u128` as strings; NaN and infinity as `null`; an `f32` by its shortest text (`0.1f32` is `0.1`) |
 | `string` | string |
 | `bool` | `true` or `false` |
 | `option` | The value, or `null` for `None` |
@@ -358,8 +358,9 @@ type user = {
 ```
 
 - `@Json.case` renames every key of a type: `"snake_case"`, `"camelCase"` or `"kebab-case"`.
-- `@Json.key(name)` renames one field; `@Json.skip` leaves an optional field out; `@Json.default(value)` fills a missing key.
-- `@Json.string` sends a number as a string, for 64-bit ids read by JavaScript clients, which lose precision above 2^53.
+- `@Json.key(name)` renames one field; `@Json.skip` leaves an optional field out; `@Json.default(value)` fills a missing key, with a literal of the field's type (`@Json.default(0u8)` for a `u8`, D209).
+- `@Json.string` sends a number as a string, for 64-bit ids read by JavaScript clients, which lose precision above 2^53. It works on every number type.
+- A number outside its type's range, a fraction for an integer type, or a number beyond the range of `f32` does not decode: the error names the type, its range and the number, as in `expected u8 (0 to 255) at $.age, found 300` (D209).
 
 `@deriving(Sql)` (D115) works on a record: `userToSql(user)` gives its fields as named arguments for `:name` placeholders (`array<(string, Sql.value)>`), and `Sql.rows` reads each row of a result into the record. A column holds `int`, `float`, `string`, `bool`, `bytes`, an `option` of one of them (NULL is `None`), or a variant without payloads (the constructor's name as text); any other field is a compile error. Columns are named like the fields; `@Sql.case("snake_case")` renames all of a type's columns and `@Sql.column(name)` one. A missing column, or a value of another type, is `Sql.Decode`, naming the column.
 

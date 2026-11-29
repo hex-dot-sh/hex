@@ -34,6 +34,9 @@ const I32: Ty = Ty::Int {
 enum Form {
     Int,
     Float,
+    /// Another number type, by its name (B9, D209): `i8` to `u128` and
+    /// `f32`. `core/Json.hex` has its writer and reader under that name.
+    Number(&'static str),
     Bool,
     String,
     /// A `Json.t`, as it is.
@@ -99,6 +102,7 @@ impl Lowerer<'_> {
         Some(match ty {
             Type::Con(TyCon::Int, _) => Form::Int,
             Type::Con(TyCon::Float, _) => Form::Float,
+            Type::Con(con, _) if con.is_integer() || con.is_float() => Form::Number(con.name()),
             Type::Con(TyCon::Bool, _) => Form::Bool,
             Type::Con(TyCon::String, _) => Form::String,
             Type::Con(TyCon::Option, args) => Form::Option(args.first()?.clone()),
@@ -185,6 +189,7 @@ impl Builder<'_, '_> {
         let result = match form {
             Form::Int => self.json_call(if text { "intText" } else { "int" }, &[value], at),
             Form::Float => self.json_call(if text { "floatText" } else { "float" }, &[value], at),
+            Form::Number(name) => self.json_call(&number_codec(name, text, ""), &[value], at),
             Form::Bool => self.json_call("bool", &[value], at),
             Form::String => self.json_call("string", &[value], at),
             Form::Json => value,
@@ -333,6 +338,9 @@ impl Builder<'_, '_> {
                 &[json, path],
                 at,
             ),
+            Form::Number(name) => {
+                self.json_call(&number_codec(name, text, "At"), &[json, path], at)
+            }
             Form::Bool => self.json_call("boolAt", &[json, path], at),
             Form::String => self.json_call("textAt", &[json, path], at),
             Form::Json => self.json_call("anyAt", &[json, path], at),
@@ -445,7 +453,7 @@ impl Builder<'_, '_> {
                 self.json_generic("maybeAt", concrete, &[members, key, path, f], at)
             } else if let Some(default) = config.and_then(|c| c.default.as_ref()) {
                 let f = self.reader_closure(&field.ty, text, at);
-                let fallback = self.json_default(default);
+                let fallback = self.json_default(default, &field.ty, at);
                 let concrete = fun(
                     vec![
                         Type::Error,
@@ -574,10 +582,17 @@ impl Builder<'_, '_> {
         self.field(result, place, stored)
     }
 
-    fn json_default(&mut self, default: &JsonDefault) -> VarId {
+    /// The value of `@Json.default` for a field of type `ty`.
+    fn json_default(&mut self, default: &JsonDefault, ty: &Type, at: Span) -> VarId {
         match default {
-            JsonDefault::Int(n) => self.let_(I64, Value::Const(Const::Int(*n))),
-            JsonDefault::Float(x) => self.let_(Ty::F64, Value::Const(Const::Float(*x))),
+            JsonDefault::Int(n) => {
+                let stored = self.cx.ty(ty, at);
+                self.let_(stored, Value::Const(Const::Int(*n)))
+            }
+            JsonDefault::Float(x) => {
+                let stored = self.cx.ty(ty, at);
+                self.let_(stored, Value::Const(Const::Float(*x)))
+            }
             JsonDefault::Bool(b) => self.let_(Ty::Bool, Value::Const(Const::Bool(*b))),
             JsonDefault::String(s) => self.text_const(s),
         }
@@ -666,4 +681,12 @@ fn inner_of(ty: &Type) -> Type {
         Type::Con(TyCon::Option, args) if !args.is_empty() => args[0].clone(),
         other => other.clone(),
     }
+}
+
+/// The function of `core/Json.hex` that writes (`role` "") or reads
+/// (`role` "At") the number type `name`; `text` is `@Json.string`. An
+/// `i128` or `u128` is always a string, so it has only the one form.
+fn number_codec(name: &str, text: bool, role: &str) -> String {
+    let text = text && !matches!(name, "i128" | "u128");
+    format!("{name}{}{role}", if text { "Text" } else { "" })
 }

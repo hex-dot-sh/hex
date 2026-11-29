@@ -4,8 +4,9 @@
 //!
 //! A value is the compiler's object for a constructor of the stdlib's
 //! `node`, in the order declared: `Null`, `Boolean(bool)`, `Integer(int)`,
-//! `Number(float)`, `Text(string)`, `List(array<node>)` and
-//! `Fields(array<(string, node)>)`: a tag after the header, then the field.
+//! `Number(float)`, `Text(string)`, `List(array<node>)`,
+//! `Fields(array<(string, node)>)` and `Unsigned(u64)`: a tag after the
+//! header, then the field.
 //! A member is a tuple of the key and the value.
 //!
 //! `Json.parse` (T97, D76) builds those objects here, with `sonic-rs`,
@@ -14,7 +15,8 @@
 //! of a `node` with one object field and of a member, as it would use
 //! them. When `sonic-rs` refuses the text, the stdlib's parser reads it
 //! again for the error D48 describes, which is why the rules here follow
-//! that parser's: `int` when the number is whole and fits, a key seen twice
+//! that parser's: `int` when the number is whole and fits, `Unsigned` when
+//! it is whole and fits a `u64` but not an `int` (D209), a key seen twice
 //! keeps its first place and its last value, and at most 128 levels.
 
 use std::cell::Cell;
@@ -110,6 +112,7 @@ pub unsafe extern "C" fn hex_json_print(json: *const Header) -> *mut Header {
                 out.extend_from_slice(text);
             }
             2 => out.extend_from_slice(field::<i64>(value, 0).to_string().as_bytes()),
+            7 => out.extend_from_slice(field::<u64>(value, 0).to_string().as_bytes()),
             3 => {
                 // NaN and infinities have no JSON form (reference §8).
                 let x = field::<f64>(value, 0);
@@ -195,6 +198,7 @@ const NUMBER: u64 = 3;
 const TEXT: u64 = 4;
 const LIST: u64 = 5;
 const FIELDS: u64 = 6;
+const UNSIGNED: u64 = 7;
 
 /// A reference this parse owns, released if the parse fails.
 struct Owned(*mut Header);
@@ -302,10 +306,11 @@ impl<'de> Visitor<'de> for Value {
     }
 
     fn visit_u64<E>(self, value: u64) -> Result<Owned, E> {
-        // Whole, but not an `int`: a `float`, as `Int.parse` fails (D48).
+        // Whole, but not an `int`: `Unsigned`, as the stdlib's parser
+        // makes when `Int.parse` fails and `U64.parse` does not (D209).
         Ok(match i64::try_from(value) {
             Ok(value) => object(INTEGER, &[value as u64], None),
-            Err(_) => object(NUMBER, &[(value as f64).to_bits()], None),
+            Err(_) => object(UNSIGNED, &[value], None),
         })
     }
 
@@ -519,10 +524,19 @@ mod tests {
             parsed(text).as_deref(),
             Some(r#"{"a":[1,-2,3.5,true,false,null,"xé"],"b":{},"c":[]}"#)
         );
-        // Whole numbers past `int` are `float`s, as `Int.parse` fails.
+        // Whole numbers past `int` are `Unsigned` while they fit a `u64`
+        // (D209), and `float`s past that, as `Int.parse` and `U64.parse`
+        // fail.
         assert_eq!(
-            parsed("[9223372036854775807, 9223372036854775808]").as_deref(),
-            Some("[9223372036854775807,9.223372036854776e18]")
+            parsed(
+                "[9223372036854775807, 9223372036854775808, 18446744073709551615, \
+                 18446744073709551616]"
+            )
+            .as_deref(),
+            Some(
+                "[9223372036854775807,9223372036854775808,18446744073709551615,\
+                 1.8446744073709552e19]"
+            )
         );
     }
 

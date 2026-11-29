@@ -4281,7 +4281,8 @@ impl Checker<'_> {
     }
 
     /// `for x in 0 to 9` over integers (D20), or `for x in xs` over an
-    /// array, the only `Iterable` in M1.
+    /// array, a channel's receiver, or a type with `impl Iterable`, as
+    /// `Map` and `Set` have (B8).
     fn for_loop(&mut self, pattern: &Pattern, iter: &ForIter, body: &Expr) -> Type {
         let element = match iter {
             ForIter::Range { start, end, down } => {
@@ -4345,8 +4346,9 @@ impl Checker<'_> {
                                      ... }}` next to the type, giving its elements as an array"
                                 )
                             }
-                            _ => "`for` loops over an array, a range such as `0 to 9`, the \
-                                  receiver of a channel, or a type with `impl Iterable`"
+                            _ => "`for` loops over an array, a `Map`, a `Set`, a range such \
+                                  as `0 to 9`, the receiver of a channel, or a type with \
+                                  `impl Iterable`"
                                 .to_string(),
                         };
                         self.report(

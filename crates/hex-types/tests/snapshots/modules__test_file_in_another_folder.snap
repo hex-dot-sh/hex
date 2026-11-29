@@ -1,8 +1,9 @@
 ---
 source: crates/hex-types/tests/modules.rs
+assertion_line: 298
 expression: "tests(&[(\"db/store.hex\", store), (\"checks/Store.test.hex\", checks)],\n&[\"Store\"])"
 ---
-loaded: [core/prelude.hex, hex/Test.hex, core/Array.hex, core/Error.hex, core/Console.hex, hex/Bench.hex, db/store.hex, checks/Store.test.hex, core/Char.hex, core/Option.hex, core/String.hex, core/integer.hex, core/Math.hex, core/float.hex, core/Map.hex, core/Bytes.hex, core/Result.hex, core/Json.hex, hex/Fuzz.hex]
+loaded: [core/prelude.hex, hex/Test.hex, core/Array.hex, core/Error.hex, core/Console.hex, hex/Bench.hex, db/store.hex, checks/Store.test.hex, core/Char.hex, core/Option.hex, core/String.hex, core/integer.hex, core/integer.hex, core/Math.hex, core/float.hex, core/Map.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/float.hex, core/integer.hex, core/integer.hex, core/Bytes.hex, core/Result.hex, core/Json.hex, hex/Fuzz.hex]
 tests: [testRows]
 examples: [exampleSize]
 benchmarks: [benchRows]
