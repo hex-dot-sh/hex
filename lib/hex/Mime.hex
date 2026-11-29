@@ -1,0 +1,147 @@
+// Mime: content types by file name (stdlib §3, T216, D224), written in
+// Hex. A small table in the code (no file, and no data built at start); pure.
+
+// The type of an extension, in lowercase. A `switch`, not a table in an
+// array: a table would be built when the program starts, for every program
+// that names `Http`.
+let typeOf = (ext: string): option<string> =>
+  switch ext {
+  | "html" => Some("text/html")
+  | "htm" => Some("text/html")
+  | "css" => Some("text/css")
+  | "js" => Some("text/javascript")
+  | "mjs" => Some("text/javascript")
+  | "json" => Some("application/json")
+  | "map" => Some("application/json")
+  | "txt" => Some("text/plain")
+  | "md" => Some("text/markdown")
+  | "csv" => Some("text/csv")
+  | "xml" => Some("application/xml")
+  | "webmanifest" => Some("application/manifest+json")
+  | "rss" => Some("application/rss+xml")
+  | "atom" => Some("application/atom+xml")
+  | "yaml" => Some("application/yaml")
+  | "yml" => Some("application/yaml")
+  | "toml" => Some("application/toml")
+  | "svg" => Some("image/svg+xml")
+  | "ico" => Some("image/x-icon")
+  | "png" => Some("image/png")
+  | "jpg" => Some("image/jpeg")
+  | "jpeg" => Some("image/jpeg")
+  | "gif" => Some("image/gif")
+  | "webp" => Some("image/webp")
+  | "avif" => Some("image/avif")
+  | "bmp" => Some("image/bmp")
+  | "woff" => Some("font/woff")
+  | "woff2" => Some("font/woff2")
+  | "ttf" => Some("font/ttf")
+  | "otf" => Some("font/otf")
+  | "eot" => Some("application/vnd.ms-fontobject")
+  | "wasm" => Some("application/wasm")
+  | "pdf" => Some("application/pdf")
+  | "zip" => Some("application/zip")
+  | "gz" => Some("application/gzip")
+  | "br" => Some("application/x-brotli")
+  | "tar" => Some("application/x-tar")
+  | "mp3" => Some("audio/mpeg")
+  | "wav" => Some("audio/wav")
+  | "ogg" => Some("audio/ogg")
+  | "mp4" => Some("video/mp4")
+  | "webm" => Some("video/webm")
+  | _ => None
+  }
+
+// The extension that names a type, in lowercase; for a type that two
+// extensions name (`jpg` and `jpeg`), the first.
+let extensionFor = (mime: string): option<string> =>
+  switch mime {
+  | "text/html" => Some("html")
+  | "text/css" => Some("css")
+  | "text/javascript" => Some("js")
+  | "application/json" => Some("json")
+  | "text/plain" => Some("txt")
+  | "text/markdown" => Some("md")
+  | "text/csv" => Some("csv")
+  | "application/xml" => Some("xml")
+  | "application/manifest+json" => Some("webmanifest")
+  | "application/rss+xml" => Some("rss")
+  | "application/atom+xml" => Some("atom")
+  | "application/yaml" => Some("yaml")
+  | "application/toml" => Some("toml")
+  | "image/svg+xml" => Some("svg")
+  | "image/x-icon" => Some("ico")
+  | "image/png" => Some("png")
+  | "image/jpeg" => Some("jpg")
+  | "image/gif" => Some("gif")
+  | "image/webp" => Some("webp")
+  | "image/avif" => Some("avif")
+  | "image/bmp" => Some("bmp")
+  | "font/woff" => Some("woff")
+  | "font/woff2" => Some("woff2")
+  | "font/ttf" => Some("ttf")
+  | "font/otf" => Some("otf")
+  | "application/vnd.ms-fontobject" => Some("eot")
+  | "application/wasm" => Some("wasm")
+  | "application/pdf" => Some("pdf")
+  | "application/zip" => Some("zip")
+  | "application/gzip" => Some("gz")
+  | "application/x-brotli" => Some("br")
+  | "application/x-tar" => Some("tar")
+  | "audio/mpeg" => Some("mp3")
+  | "audio/wav" => Some("wav")
+  | "audio/ogg" => Some("ogg")
+  | "video/mp4" => Some("mp4")
+  | "video/webm" => Some("webm")
+  | _ => None
+  }
+
+// The text after the last `.` of the last part of `path`, lowercased, or
+// "" when that part has no `.` (a name that only starts with one, such as
+// `.gitignore`, has none).
+let extOf = (path: string): string => {
+  let from = path->String.lastIndexOf("/")->Option.map(i => i + 1)->Option.getOr(0)
+  let name = path->String.slice(from, String.length(path))
+  switch name->String.lastIndexOf(".") {
+  | Some(i) if i > 0 => name->String.slice(i + 1, String.length(name))->String.toLowerCase
+  | _ => ""
+  }
+}
+
+/**
+`fromPath(path)` returns the content type of the file `path` names, by its last extension, in any case: `Some("text/html")` for `index.HTML`, `None` for an extension the table does not have, or none. The type has no parameters, as `text/html` with no `charset`; `Http.static` adds that. The table is small: web files, images, fonts, archives, audio and video.
+
+## Examples
+
+```hex
+Mime.fromPath("public/index.html") == Some("text/html")
+Mime.fromPath("/a/b/Logo.PNG") == Some("image/png")
+Mime.fromPath("app.js.map") == Some("application/json")
+Mime.fromPath("README") == None
+Mime.fromPath(".gitignore") == None
+Mime.fromPath("data.unknown") == None
+```
+*/
+pub let fromPath = (path: string): option<string> => {
+  let ext = extOf(path)
+  if ext == "" { None } else { typeOf(ext) }
+}
+
+/**
+`extension(mime)` returns the extension, without its `.`, that names the content type `mime`, or `None` when the table does not have it. Parameters (`; charset=utf-8`) and case are ignored.
+
+## Examples
+
+```hex
+Mime.extension("image/jpeg") == Some("jpg")
+Mime.extension("Text/HTML; charset=utf-8") == Some("html")
+Mime.extension("application/x-nothing") == None
+```
+*/
+pub let extension = (mime: string): option<string> => {
+  let essence = switch mime->String.indexOf(";") {
+  | Some(i) => mime->String.slice(0, i)
+  | None => mime
+  }
+  let wanted = essence->String.trim->String.toLowerCase
+  extensionFor(wanted)
+}

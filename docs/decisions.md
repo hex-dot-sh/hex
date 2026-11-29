@@ -125,6 +125,9 @@ Masih di sini (2026-11-14):
 | D214 | diputuskan | kehabisan memori mengakhiri program (`panic: out of memory`, status 101), seperti Go; fungsi stdlib menolak panjang mustahil dengan panic yang bisa ditangkap (B6 selesai); sesuai usulan (A) |
 | D215 | terbuka | contoh di situs dokumentasi yang bisa dijalankan pembaca (playground): server ber-sandbox, WASM di browser, atau hanya tanda "dijalankan saat build"; diputuskan bersama host (D210 (e)), tidak menahan DOC mana pun |
 | D220 | diputuskan | variabel tipe yang pertama disebut di anotasi `let` lokal milik `let` itu dan generik bersamanya; yang sudah disebut anotasi luar tetap milik luar (B11 selesai); sesuai usulan (A) |
+| D222 | diputuskan | bentuk `Http.static` (T216): static dicoba sebelum route dan jatuh ke route kalau berkas tidak ada, `~cacheControl` bawaan, bentuk ETag, folder dan `index.html`, dotfile, 404 untuk semua yang ditolak, `If-Range`, varian `.br`/`.gz` |
+| D223 | diputuskan | metadata berkas untuk `Http.static` (T216): `Fs.stat` dan `Fs.realPath` publik atau `pub(package)`, perilaku di `Fs.withMemory`, symlink keluar |
+| D224 | diputuskan | modul `Mime` (T216): `option<string>` untuk jenis yang tidak dikenal, tabel bawaan, charset ditambah `Http.static`, letak `lib/hex/Mime.hex` |
 
 ---
 
@@ -8670,3 +8673,145 @@ Masih di sini (2026-11-14):
   digeneralisasi bersamanya; nama yang sudah dipakai anotasi luar tetap
   milik luar. Reference §5 mendapat butir "Type variables".
 - **Status:** diputuskan (Damaera, 2026-11-29); B11 selesai
+
+## [2026-11-29] D222. Bentuk `Http.static` (T216)
+- **Konteks:** stdlib §5 hanya berkata: `Http.static(dir, ~prefix,
+  ~cacheControl)` melayani folder dengan `ETag`, `Last-Modified`, satu
+  `Range` dan berkas yang sudah dikompres bila klien mau; path yang
+  keluar dari folder ditolak; tidak ada yang dilayani kalau route tidak
+  menyebutnya. Catatan DOC7 di T216: route string menang atas route
+  bertipe, jadi `/:name` menjawab `/style.css` dengan 404 sebelum berkas
+  statis dicoba, dan `~prefix="/"` harus jatuh ke route lain kalau berkas
+  tidak ada. Yang belum ditentukan:
+- **(a) Urutan dengan route.** (1) Static dicoba **lebih dulu** untuk
+  `GET`/`HEAD`: berkas ada, dilayani; tidak ada, request jalan ke route
+  seperti biasa (middleware tetap membungkus keduanya). Beberapa
+  `Http.static` dicoba menurut urutan ditambahkan. (2) Static hanya
+  dicoba kalau tidak ada route yang cocok; `/:name` lalu menelan
+  `/style.css`. Biaya (1): satu `stat` per `GET`, juga untuk route
+  dinamis, hanya di router yang memanggil `Http.static`.
+- **(b) `~cacheControl`.** `string`, nilai bawaan (1) `"no-cache"` (boleh
+  disimpan, selalu dicek ke server lewat ETag; aman untuk berkas tanpa
+  sidik), atau (2) tanpa header (tebakan heuristik browser dari
+  `Last-Modified`), atau (3) `"public, max-age=0"` seperti Express.
+  Pengguna aset bersidik menulis `~cacheControl="public,
+  max-age=31536000, immutable"`. Tanpa cara memberi nilai berbeda per
+  berkas di T216 (dua `Http.static` dengan prefix berbeda cukup).
+- **(c) Bentuk ETag.** (1) Kuat, dari ukuran dan waktu ubah:
+  `"<ukuran hex>-<mtime ms hex>"`, ditambah `-br`/`-gz` untuk varian
+  terkompres; murah, tanpa membaca isi; berubah kalau berkas ditulis
+  ulang dengan isi sama. (2) Hash isi (SHA-256, dipotong): stabil di
+  antara deploy, tetapi seluruh berkas dibaca per request atau disimpan
+  di memori (cache yang harus dibatalkan). (3) Lemah `W/"..."`. Usulan
+  (1).
+- **(d) Folder.** Path berakhir `/` (atau `/` sendiri) melayani
+  `index.html` di folder itu bila ada; `/docs` tanpa garis miring untuk
+  folder yang punya `index.html` juga melayani `docs/index.html` tanpa
+  pengalihan (sama seperti `Http.prerender` menulis `about/index.html`
+  untuk `/about`, D123); folder tanpa `index.html`, tanpa daftar isi:
+  jatuh ke route lain (404). Pilihan lain: 301 ke `/docs/`
+  (link relatif benar, satu round trip lebih).
+- **(e) Yang ditolak.** Segmen `..` (juga `%2e%2e`, `%2f`, `\`, NUL, UTF-8
+  rusak), segmen berawal titik (`.git`, `.env`; pilihan lain: hanya `..`),
+  dan symlink yang titik akhirnya keluar dari `dir` (`realPath` di luar
+  `realPath(dir)`): (1) **404 untuk semuanya dan jatuh ke route lain**,
+  tidak membocorkan apa yang ada; (2) 403 untuk traversal dan symlink
+  keluar, 400 untuk percent-encoding rusak, 404 untuk yang lain (seperti
+  `serve-static`); dengan (2) `~prefix="/"` tidak bisa jatuh ke route
+  lain untuk path itu. Usulan (1).
+- **(f) Rincian dari RFC 9110 yang ikut tanpa menambah fitur:**
+  `Accept-Ranges: bytes` selalu; `If-None-Match` (cocok lemah, daftar,
+  `*`) dan `If-Modified-Since` (dilewati bila `If-None-Match` ada)
+  menjawab 304 dengan `ETag`, `Last-Modified`, `Cache-Control`, `Vary`;
+  `If-Range` (ETag atau tanggal; tidak cocok: 200 penuh); `Range: bytes=a-b`,
+  `a-`, `-n` untuk satu rentang: 206 dengan `Content-Range`; rentang
+  di luar ukuran: 416 dengan `Content-Range: bytes */ukuran`; lebih dari
+  satu rentang atau satuan lain: 200 penuh (RFC membolehkan, D199 tidak
+  punya `multipart/byteranges`); `HEAD` memberi header yang sama tanpa
+  body; selain `GET` dan `HEAD`: jatuh ke route (405 dari router).
+  Berkas kecil (sampai 1 MB) dibaca utuh, yang lebih besar dikirim
+  sebagai `Body.Stream` dari `Fs.openFile` + `File.seek`/`File.read`
+  per 64 KB.
+- **(g) Varian terkompres (T159).** Untuk `app.js`, bila `app.js.br`
+  (atau `.gz`) ada, **lebih baru atau sama dengan** berkas asli, dan
+  `Accept-Encoding` menerimanya (`br` lebih dulu dari `gzip`, `q=0`
+  menolak), kirim isinya apa adanya dengan `Content-Encoding`,
+  `Content-Type` dari berkas asli, `Vary: Accept-Encoding`, ukuran dan
+  Range dari varian itu. `Vary: Accept-Encoding` juga pada jawaban
+  tanpa kompresi bila ada varian. Tanpa varian, berkas tidak
+  dikompres di sini (`Http.serve ~compress=true` yang melakukannya,
+  D160, dan ia melewati jawaban yang sudah punya `content-encoding`).
+  Berkas `.br`/`.gz` yang diminta langsung dilayani sebagai berkas biasa.
+- **(h) `~prefix`.** `string`, bawaan `"/"`, harus diawali `/` (panic
+  kalau tidak, seperti route); `/assets` dan `/assets/` sama; query string
+  tidak ikut dibaca; dua `Http.static` dengan prefix yang sama panic.
+- **Usulan:** (a) 1, (b) 1, (c) 1, (d) tanpa pengalihan, (e) 1 dengan
+  dotfile ditolak, (f), (g) dan (h) seperti ditulis.
+- **Status:** diputuskan (Damaera, 2026-11-29: semua usulan)
+- **Dikerjakan di T216 (2026-11-29):** sesuai keputusan. Tambahan kecil:
+  `Http.stream` yang diberi `content-length` mengirim isinya apa adanya
+  (HTTP/1.1 tanpa chunk, HTTP/2 dengan header-nya), supaya `HEAD` dan
+  unduhan berkas besar membawa panjangnya; `reason` memuat 206 dan 416.
+
+## [2026-11-29] D223. Metadata berkas untuk `Http.static` (T216)
+- **Konteks:** stdlib §3 menyebut `Fs` punya "metadata", tetapi `Fs`
+  sekarang tidak punya `stat`, `realPath` atau `exists`; `Http.static`
+  butuh ukuran dan waktu ubah (ETag, `Last-Modified`, `Content-Length`,
+  `Range`), apakah path berkas atau folder, dan jalur sebenarnya
+  tanpa symlink (menolak symlink keluar).
+- **Opsi:**
+  - (a) **Publik, kecil:** `Fs.stat(path): result<Fs.stat, fsError>`
+    dengan `{size: int, modified: Date.t atau ms int, isFile, isDir,
+    isSymlink}` (mengikuti symlink; `lstat` belum), dan
+    `Fs.realPath(path): result<string, fsError>`. Dengan test, contoh
+    doc, dan bagian di stdlib §3. Dibutuhkan juga pengguna lain.
+  - (b) **`pub(package)`:** dua fungsi itu ada di `Fs.hex` hanya untuk
+    `Http`, tanpa spec baru; API publik menunggu tugas Fs sendiri.
+  - (c) Tanpa primitif baru: `Fs.readDir` pada folder induk untuk ada/
+    tidaknya, `File.seek(End)` untuk ukuran; tidak ada waktu ubah dan
+    tidak ada cara memeriksa symlink, jadi `Last-Modified` dan penolakan
+    symlink tidak bisa dipenuhi. Tidak dianjurkan.
+- **Di dalam (a) dan (b):** (1) di `Fs.withMemory` `stat` memberi ukuran
+  dari isi, `modified` tetap pada epoch 0 (jadi `Last-Modified:
+  Thu, 01 Jan 1970 00:00:00 GMT` dan ETag tetap, test snapshot stabil),
+  `realPath` memberi path ternormalisasi, tanpa symlink; (2) tidak
+  didukung, `Http.static` hanya untuk disk. Usulan (1): `Http.test`
+  dengan berkas di memori memberi test tanpa disk.
+- **Runtime:** satu fungsi Rust (`hex_fs_stat`) dan satu (`hex_fs_realpath`)
+  di `crates/hex-runtime/src/fs.rs`, bentuk seperti `readDirRaw`
+  (`result<..., nativeFailure>`, I/O blocking seperti `readBytesRaw`).
+- **Usulan:** (b) sekarang, dengan (1): tidak ada API publik baru tanpa
+  spec; (a) kalau Damaera mau `Fs.stat` ikut T216.
+- **Status:** diputuskan (Damaera, 2026-11-29: semua usulan)
+- **Dikerjakan di T216 (2026-11-29):** sesuai keputusan (b) dengan (1).
+
+## [2026-11-29] D224. Modul `Mime` (T216)
+- **Konteks:** stdlib §3: `Mime` (`hex/mime`) memberi jenis isi menurut
+  nama berkas: `Mime.fromPath`, `Mime.extension`; murni.
+  D92: yang di JS `undefined`/`null` menjadi `option`.
+- **(a) Bentuk.** `Mime.fromPath(path: string): option<string>`: jenis
+  menurut ekstensi terakhir, huruf besar-kecil tidak dibedakan,
+  `None` untuk yang tidak dikenal (`Http.static` memakai
+  `application/octet-stream`); `Mime.extension(mime: string):
+  option<string>`: ekstensi pertama tanpa titik (`"image/jpeg"` ->
+  `Some("jpg")`), parameter (`; charset=utf-8`) dan huruf besar
+  diabaikan. Pilihan lain: `fromPath` memberi string dan
+  `application/octet-stream` bila tidak dikenal.
+- **(b) Tabel bawaan**, sekitar 50 entri, dalam kode Hex (tanpa berkas
+  data): html/htm, css, js/mjs, json, map, txt, md, csv, xml, svg,
+  webmanifest, ico, png, jpg/jpeg, gif, webp, avif, bmp, woff, woff2, ttf,
+  otf, eot, wasm, pdf, zip, gz, br, tar, mp3, wav, ogg, mp4, webm, yaml/yml,
+  toml, rss, atom. Tabel dari pengguna (`Mime.fromPath(path, ~extra=...)`)
+  tidak ada di T216.
+- **(c) Charset.** `Mime` memberi jenis tanpa parameter (`text/html`).
+  `Http.static` menambah `; charset=utf-8` untuk `text/*`,
+  `application/json`, `application/javascript`, `image/svg+xml` dan
+  `application/xml` (seperti `Http.text` dan `Http.html`).
+- **(d) Letak.** `lib/hex/Mime.hex` (modul bawaan `hex/mime`, D136, dipakai
+  dengan namanya: `Mime`), bukan `lib/core`, karena hanya `Http` dan
+  program yang menulis berkas yang memakainya; `Http` memanggilnya.
+- **Usulan:** (a) `option<string>`, (b), (c) dan (d) seperti ditulis.
+- **Status:** diputuskan (Damaera, 2026-11-29: semua usulan)
+- **Dikerjakan di T216 (2026-11-29):** sesuai keputusan; tabel ditulis
+  sebagai `switch`, bukan array di tingkat modul, karena array itu dibangun
+  saat program yang menyebut `Http` mulai.

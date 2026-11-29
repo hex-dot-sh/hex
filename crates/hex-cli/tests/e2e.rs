@@ -18049,3 +18049,432 @@ fn markdown_is_left_out_of_programs_that_do_not_name_it() {
     assert!(!holds(&without), "{} bytes", without.len());
     assert!(holds(&with), "{} bytes", with.len());
 }
+
+#[test]
+fn static_files_in_http_test() {
+    // T216 (stdlib §5, D222, D223, D224): `Http.static` under
+    // `Fs.withMemory` (time of change 0, so the tags and dates are fixed):
+    // the headers of an answer, `If-None-Match` and `If-Modified-Since`
+    // (the tag first), one range of each form, several ranges, a range
+    // past the end, `If-Range`, the compressed file chosen by
+    // `Accept-Encoding`, a folder's `index.html`, the paths that are
+    // never served (they go on to the routes), prefixes, and a file over
+    // 1 MB, which is a stream with its length known. And `Mime`.
+    let run = run(
+        "staticmem",
+        r##"let show = (res: Http.response): string => {
+  let heads = Http.Headers.entries(res.headers)->Array.map(((n, v)) => `${n}: ${v}`)->Array.join(" | ")
+  let body = Http.Response.text(res)
+  `${res.status} ${heads} => ${body}`
+}
+
+let headersOf = (pairs: array<(string, string)>) => pairs
+
+let get = (app: Http.router<string>, path: string, headers: array<(string, string)>): Http.response =>
+  Http.test(app, Http.Request.get(path, ~headers=headers))
+
+let tagOf = (res: Http.response): string => Http.Headers.get(res.headers, "etag")->Option.getOr("")
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let big = String.repeat("0123456789", 150000)
+  let files = Map.fromEntries([
+    ("public/index.html", "<p>home</p>"),
+    ("public/hello.txt", "hello world"),
+    ("public/data.bin", "0123456789"),
+    ("public/app.js", "console.log(1)"),
+    ("public/app.js.br", "BROTLI"),
+    ("public/app.js.gz", "GZIP"),
+    ("public/only.css", "a{}"),
+    ("public/only.css.gz", "GZ"),
+    ("public/.env", "SECRET"),
+    ("public/docs/index.html", "<p>docs</p>"),
+    ("public/sub/page.html", "<p>page</p>"),
+    ("public/no-ext", "x"),
+    ("public/big.bin", big),
+    ("public/empty.txt", ""),
+    ("secret.txt", "outside"),
+  ])
+  let app = Http.router()
+    ->Http.static("public")
+    ->Http.get("/:name", req => Ok(Http.text(`route ${Http.param(req, "name")}`)))
+    ->Http.post("/hello.txt", _ => Ok(Http.text("posted")))
+  let (_, _) = Fs.withMemory(files, () => {
+    let say = (label: string, res: Http.response) => Console.log(`${label}: ${show(res)}`)
+    let hello = get(app, "/hello.txt", [])
+    say("hello", hello)
+    let tag = tagOf(hello)
+    say("none-match hit", get(app, "/hello.txt", [("If-None-Match", tag)]))
+    say("none-match list", get(app, "/hello.txt", [("If-None-Match", `"x", W/${tag}`)]))
+    say("none-match star", get(app, "/hello.txt", [("If-None-Match", "*")]))
+    say("none-match miss", get(app, "/hello.txt", [("If-None-Match", "\"zzz\"")]))
+    say("since equal", get(app, "/hello.txt", [("If-Modified-Since", "Thu, 01 Jan 1970 00:00:00 GMT")]))
+    say("since later", get(app, "/hello.txt", [("If-Modified-Since", "Fri, 02 Jan 1970 00:00:00 GMT")]))
+    say("since earlier", get(app, "/hello.txt", [("If-Modified-Since", "Wed, 31 Dec 1969 23:59:59 GMT")]))
+    say("since garbage", get(app, "/hello.txt", [("If-Modified-Since", "yesterday")]))
+    say("tag wins over date", get(app, "/hello.txt", [("If-None-Match", "\"zzz\""), ("If-Modified-Since", "Fri, 02 Jan 1970 00:00:00 GMT")]))
+    for range in ["bytes=2-5", "bytes=7-", "bytes=-3", "bytes=-100", "bytes=0-0", "bytes=4-99", "bytes=10-", "bytes=100-200", "bytes=-0", "bytes=0-3,6-8", "bytes=5-2", "items=1-2", "bytes=a-b", "bytes=", "bytes=+1-2"] {
+      say(`range ${range}`, get(app, "/data.bin", [("Range", range)]))
+    }
+    say("empty file", get(app, "/empty.txt", []))
+    say("empty file range", get(app, "/empty.txt", [("Range", "bytes=0-1")]))
+    say("empty file suffix", get(app, "/empty.txt", [("Range", "bytes=-1")]))
+    let dataTag = tagOf(get(app, "/data.bin", []))
+    say("if-range tag", get(app, "/data.bin", [("Range", "bytes=0-1"), ("If-Range", dataTag)]))
+    say("if-range other tag", get(app, "/data.bin", [("Range", "bytes=0-1"), ("If-Range", "\"other\"")]))
+    say("if-range weak", get(app, "/data.bin", [("Range", "bytes=0-1"), ("If-Range", `W/${dataTag}`)]))
+    say("if-range date", get(app, "/data.bin", [("Range", "bytes=0-1"), ("If-Range", "Thu, 01 Jan 1970 00:00:00 GMT")]))
+    say("if-range other date", get(app, "/data.bin", [("Range", "bytes=0-1"), ("If-Range", "Fri, 02 Jan 1970 00:00:00 GMT")]))
+    for encoding in ["br", "gzip", "gzip, br", "gzip;q=1, br;q=0.5", "br;q=0, gzip", "*", "identity", "br;q=0, gzip;q=0"] {
+      say(`encoding ${encoding}`, get(app, "/app.js", [("Accept-Encoding", encoding)]))
+    }
+    say("encoding none", get(app, "/app.js", []))
+    say("gz only, asks br", get(app, "/only.css", [("Accept-Encoding", "br, gzip")]))
+    say("no variant", get(app, "/hello.txt", [("Accept-Encoding", "br")]))
+    say("variant range", get(app, "/app.js", [("Accept-Encoding", "br"), ("Range", "bytes=1-2")]))
+    let brTag = tagOf(get(app, "/app.js", [("Accept-Encoding", "br")]))
+    say("variant 304", get(app, "/app.js", [("Accept-Encoding", "br"), ("If-None-Match", brTag)]))
+    say("other variant tag", get(app, "/app.js", [("Accept-Encoding", "gzip"), ("If-None-Match", brTag)]))
+    say("index", get(app, "/", []))
+    say("folder", get(app, "/docs", []))
+    say("folder slash", get(app, "/docs/", []))
+    say("folder no index", get(app, "/sub", []))
+    say("nested", get(app, "/sub/page.html", []))
+    say("no extension", get(app, "/no-ext", []))
+    say("query ignored", get(app, "/hello.txt?v=1", []))
+    say("encoded name", get(app, "/hello%2Etxt", []))
+    // No route here, so what is not served shows as the 404.
+    let plain = Http.router()->Http.static("public")
+    for path in ["/.env", "/%2eenv", "/..%2fsecret.txt", "/%2e%2e/secret.txt", "/sub/%2e%2e/%2e%2e/secret.txt", "/sub/../hello.txt", "/sub/./page.html", "/sub%2fpage.html", "/sub%5cpage.html", "/hello.txt%00", "/%00", "//hello.txt", "/sub//page.html", "/%ff.txt", "/.git/config"] {
+      say(`never ${path}`, get(plain, path, []))
+    }
+    say("post falls through", Http.test(app, Http.Request.post("/data.bin", ~body="x")))
+    say("post route", Http.test(app, Http.Request.post("/hello.txt", ~body="x")))
+    say("missing file", get(app, "/nothing.txt", []))
+    let big = get(app, "/big.bin", [])
+    let all = Http.Response.text(big)
+    Console.log(`big: ${big.status} ${Http.Headers.get(big.headers, "content-length")} ${String.length(all)} ${all == String.repeat("0123456789", 150000)}`)
+    let part = get(app, "/big.bin", [("Range", "bytes=1000003-1000012")])
+    Console.log(`big part: ${show(part)}`)
+    let tail = get(app, "/big.bin", [("Range", "bytes=-5")])
+    Console.log(`big tail: ${show(tail)}`)
+    Console.log(`big past: ${show(get(app, "/big.bin", [("Range", "bytes=1500000-")]))}`)
+  })
+  // Prefixes, a second folder, `cacheControl`.
+  let prefixed = Http.router()
+    ->Http.static("public", ~prefix="/assets/", ~cacheControl="public, max-age=60")
+    ->Http.static("other", ~prefix="/")
+    ->Http.get("/assets", _ => Ok(Http.text("assets route")))
+  let more = Map.fromEntries([("public/a.css", "a{}"), ("other/b.txt", "bee"), ("other/index.html", "other home")])
+  let (_, _) = Fs.withMemory(more, () => {
+    let say = (label: string, res: Http.response) => Console.log(`${label}: ${show(res)}`)
+    say("prefix file", get(prefixed, "/assets/a.css", []))
+    say("prefix root", get(prefixed, "/assets", []))
+    say("prefix other", get(prefixed, "/assets/b.txt", []))
+    say("second folder", get(prefixed, "/b.txt", []))
+    say("second index", get(prefixed, "/", []))
+    say("like prefix", get(prefixed, "/assetsx", []))
+  })
+  // No folder, panics.
+  let (_, _) = Fs.withMemory(Map.make(), () => {
+    Console.log(`no folder: ${show(get(Http.router()->Http.static("nowhere"), "/x", []))}`)
+  })
+  let again = Task.isolate(() => Http.router()->Http.static("a", ~prefix="/p")->Http.static("b", ~prefix="/p/"))
+  switch again {
+  | Error(e) => Console.log(e.message)
+  | Ok(_) => ()
+  }
+  let bad = Task.isolate(() => Http.router()->Http.static("a", ~prefix="x"))
+  switch bad {
+  | Error(e) => Console.log(e.message)
+  | Ok(_) => ()
+  }
+  // `Mime`.
+  Console.log(`${Mime.fromPath("a/b/Style.CSS")} ${Mime.fromPath("x.tar.gz")} ${Mime.fromPath("Makefile")} ${Mime.fromPath("dir.d/file")} ${Mime.fromPath("a.")} ${Mime.fromPath(".hidden.png")} ${Mime.fromPath(".png")}`)
+  Console.log(`${Mime.extension("text/html")} ${Mime.extension("IMAGE/JPEG; q=1")} ${Mime.extension("application/octet-stream")} ${Mime.extension("")}`)
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}{}", run.stdout, run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+/// The answer to each request in `requests`, sent at once on one
+/// connection to `port` (the last one closes it): the head of each, as
+/// text without its `date`, and its body, cut by its `content-length` or
+/// unchunked.
+fn pipelined(port: u16, requests: &str) -> Vec<(String, Vec<u8>)> {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    stream.write_all(requests.as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    let _ = stream.read_to_end(&mut raw);
+    let mut answers = Vec::new();
+    let mut rest = &raw[..];
+    while !rest.is_empty() {
+        let end = rest
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("an answer with no end of head");
+        let head = String::from_utf8_lossy(&rest[..end]).into_owned();
+        rest = &rest[end + 4..];
+        let lines: Vec<&str> = head.split("\r\n").collect();
+        let status = lines[0];
+        let head_only = status.starts_with("HTTP/1.1 304") || status.starts_with("HTTP/1.1 416");
+        let length: Option<usize> = lines
+            .iter()
+            .find_map(|l| l.strip_prefix("content-length: "))
+            .map(|n| n.parse().unwrap());
+        let body = if lines.contains(&"transfer-encoding: chunked") {
+            let mut body = Vec::new();
+            loop {
+                let line = rest.windows(2).position(|w| w == b"\r\n").unwrap();
+                let size =
+                    usize::from_str_radix(std::str::from_utf8(&rest[..line]).unwrap(), 16).unwrap();
+                rest = &rest[line + 2..];
+                if size == 0 {
+                    rest = &rest[2..];
+                    break;
+                }
+                body.extend_from_slice(&rest[..size]);
+                rest = &rest[size + 2..];
+            }
+            body
+        } else if head_only && length.is_none() {
+            Vec::new()
+        } else {
+            // A `HEAD` answer has a length and no body: the caller names
+            // it by sending nothing after, so what follows is the next head.
+            let n = length.unwrap_or(0).min(if requests_head_only(&lines) {
+                0
+            } else {
+                usize::MAX
+            });
+            let (body, after) = rest.split_at(n.min(rest.len()));
+            rest = after;
+            body.to_vec()
+        };
+        let head = lines
+            .into_iter()
+            .filter(|l| !l.starts_with("date: "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        answers.push((head, body));
+    }
+    answers
+}
+
+/// Whether the answer is to a `HEAD`: its head says `x-test-head`, which
+/// no server sends, so the test marks it by the path asked (the caller
+/// asks for `/head/...`, a route that answers with that header).
+fn requests_head_only(lines: &[&str]) -> bool {
+    lines.contains(&"x-test-head: 1")
+}
+
+#[test]
+fn static_files_over_the_wire() {
+    // T216 (stdlib §5, D222, D223): `Http.static` on the disk, over HTTP/1.1
+    // with `~compress=true`. The tag and date come from the file's size and
+    // time of change; the compressed file is sent as it is, the stale one is
+    // not; a symlink that leaves the folder, a folder of one, and a loop are
+    // not served, one that stays is; a file of 3 MB goes out with its length
+    // known, a `HEAD` gets the length and no body, a range of it comes whole,
+    // and the connection serves the next request after each; a range is
+    // not compressed, and a text file is, with the tag made weak.
+    use std::time::{Duration as Age, SystemTime};
+    let dir = workdir("staticwire-files");
+    let site = dir.join("site");
+    let outside = dir.join("outside");
+    std::fs::create_dir_all(site.join("docs")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("secret.txt"), "outside secret").unwrap();
+    let hello = "hello ".repeat(300);
+    std::fs::write(site.join("hello.txt"), &hello).unwrap();
+    std::fs::write(site.join("docs/index.html"), "<h1>docs</h1>").unwrap();
+    std::fs::write(site.join("app.js"), "console.log(1)").unwrap();
+    std::fs::write(site.join("app.js.br"), "BROTLI-BYTES").unwrap();
+    std::fs::write(site.join("app.js.gz"), "STALE-GZIP").unwrap();
+    let big: Vec<u8> = (0..3_145_728u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(site.join("big.bin"), &big).unwrap();
+    // 6 Nov 1994 08:49:37 GMT, the date of RFC 9110's examples.
+    let then = SystemTime::UNIX_EPOCH + Age::from_secs(784_111_777);
+    let touch = |path: std::path::PathBuf, time: SystemTime| {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(time).unwrap();
+    };
+    touch(site.join("app.js"), then);
+    touch(site.join("app.js.br"), then);
+    touch(site.join("app.js.gz"), then - Age::from_secs(100));
+    touch(site.join("hello.txt"), then);
+    for name in ["big.bin", "docs/index.html"] {
+        touch(site.join(name), then);
+    }
+    std::os::unix::fs::symlink("../outside/secret.txt", site.join("leak.txt")).unwrap();
+    std::os::unix::fs::symlink("../outside", site.join("leakdir")).unwrap();
+    std::os::unix::fs::symlink("hello.txt", site.join("inside.txt")).unwrap();
+    std::os::unix::fs::symlink("loop", site.join("loop")).unwrap();
+    // A symlink to the site itself is the site.
+    std::os::unix::fs::symlink("..", site.join("docs/up")).unwrap();
+    let served = Served::start_with(
+        "staticwire",
+        r##"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let app =
+    Http.router()
+    ->Http.static(Env.get("SITE")->Option.getOr("site"))
+    ->Http.get("/route", _ => Ok(Http.text("route")))
+  Console.log("listening")
+  Http.serve(app, ~port=port, ~compress=true)?
+  Console.log("stopped")
+  Ok()
+}
+"##,
+        &[("SITE", site.to_str().unwrap())],
+    );
+    let port = served.port;
+    let get = |path: &str, headers: &str| {
+        format!("GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n{headers}\r\n")
+    };
+    let one = |path: &str, headers: &str| {
+        let mut answers = pipelined(port, &get(path, headers));
+        assert_eq!(answers.len(), 1);
+        answers.remove(0)
+    };
+    let mut report = String::new();
+    let mut note = |label: &str, answer: &(String, Vec<u8>), body: &str| {
+        report.push_str(&format!("== {label}\n{}\n{body}\n", answer.0));
+    };
+
+    let text = one("/hello.txt", "");
+    note("text", &text, "-");
+    assert!(text.1 == hello.as_bytes(), "{}", text.0);
+    let tag = text
+        .0
+        .lines()
+        .find_map(|l| l.strip_prefix("etag: "))
+        .unwrap()
+        .to_string();
+    let zipped = one("/hello.txt", "accept-encoding: gzip\r\n");
+    note("text compressed by the server", &zipped, "-");
+    assert!(zipped.0.contains("content-encoding: gzip"));
+    assert!(zipped.1.len() < hello.len());
+    let partial = one(
+        "/hello.txt",
+        "accept-encoding: gzip\r\nrange: bytes=6-10\r\n",
+    );
+    note(
+        "range of text, not compressed",
+        &partial,
+        &String::from_utf8_lossy(&partial.1),
+    );
+    let cached = one("/hello.txt", &format!("if-none-match: {tag}\r\n"));
+    note("304 from the tag", &cached, "-");
+    assert!(cached.1.is_empty());
+    let dated = one(
+        "/hello.txt",
+        "if-modified-since: Sun, 06 Nov 1994 08:49:37 GMT\r\n",
+    );
+    note("304 from the date", &dated, "-");
+    let script = one("/app.js", "accept-encoding: br, gzip\r\n");
+    note(
+        "compressed beforehand",
+        &script,
+        &String::from_utf8_lossy(&script.1),
+    );
+    assert!(script.1 == b"BROTLI-BYTES", "{}", script.0);
+    let stale = one("/app.js", "accept-encoding: gzip\r\n");
+    note(
+        "stale gzip is not sent",
+        &stale,
+        &String::from_utf8_lossy(&stale.1),
+    );
+    assert!(stale.1 == b"console.log(1)", "{}", stale.0);
+    let folder = one("/docs", "");
+    note("folder", &folder, &String::from_utf8_lossy(&folder.1));
+    let inside = one("/inside.txt", "");
+    assert!(inside.1 == hello.as_bytes(), "{}", inside.0);
+    let up = one("/docs/up/docs/index.html", "");
+    assert!(up.0.starts_with("HTTP/1.1 200"), "{}", up.0);
+    for path in [
+        "/leak.txt",
+        "/leakdir/secret.txt",
+        "/loop",
+        "/%2e%2e/outside/secret.txt",
+        "/docs/..%2f..%2foutside%2fsecret.txt",
+    ] {
+        let refused = one(path, "");
+        note(
+            &format!("not served {path}"),
+            &refused,
+            &String::from_utf8_lossy(&refused.1),
+        );
+        assert!(
+            refused.0.starts_with("HTTP/1.1 404"),
+            "{path}: {}",
+            refused.0
+        );
+        assert!(!String::from_utf8_lossy(&refused.1).contains("outside secret"));
+    }
+    let route = one("/route", "");
+    assert!(route.1 == b"route", "{}", route.0);
+
+    // 3 MB: length known, not chunked, and the next request on the same
+    // connection is served after it.
+    let answers = pipelined(
+        port,
+        &format!(
+            "{}{}{}",
+            "GET /big.bin HTTP/1.1\r\nhost: x\r\n\r\n",
+            "GET /big.bin HTTP/1.1\r\nhost: x\r\nrange: bytes=1000000-1000999\r\n\r\n",
+            get("/hello.txt", "range: bytes=0-5\r\n"),
+        ),
+    );
+    assert_eq!(answers.len(), 3);
+    note("3 MB", &(answers[0].0.clone(), vec![]), "-");
+    assert!(
+        answers[0].0.contains("content-length: 3145728"),
+        "{}",
+        answers[0].0
+    );
+    assert!(!answers[0].0.contains("transfer-encoding"));
+    assert!(answers[0].1 == big, "3 MB body differs");
+    note("3 MB range", &(answers[1].0.clone(), vec![]), "-");
+    assert!(answers[1].0.starts_with("HTTP/1.1 206"), "{}", answers[1].0);
+    assert!(
+        answers[1].1 == big[1_000_000..1_001_000],
+        "range body differs"
+    );
+    assert!(answers[2].1 == b"hello ", "{}", answers[2].0);
+    // `HEAD`: the length, and no body.
+    let head = {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        stream
+            .write_all(
+                b"HEAD /big.bin HTTP/1.1\r\nhost: x\r\n\r\nHEAD /hello.txt HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n",
+            )
+            .unwrap();
+        let mut raw = Vec::new();
+        let _ = stream.read_to_end(&mut raw);
+        String::from_utf8_lossy(&raw)
+            .split("\r\n")
+            .filter(|l| !l.starts_with("date: "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    report.push_str(&format!("== HEAD\n{head}\n"));
+    assert!(head.contains("content-length: 3145728"), "{head}");
+    assert!(head.contains("content-length: 1800"), "{head}");
+    insta::assert_snapshot!(report);
+    let ended = served.stop();
+    assert_eq!(ended.status, 0, "{}", ended.stderr);
+    assert_eq!(ended.stdout, "listening\nstopped\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}

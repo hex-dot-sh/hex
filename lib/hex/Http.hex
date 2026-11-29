@@ -295,6 +295,11 @@ type route<'e> = {
   handler: request => result<response, 'e>,
 }
 
+// A folder `Http.static` serves (T216, D222): the prefix it answers under,
+// without a `/` at its end (empty for `/`), and the answer for a request,
+// or `None` when it has no such file, which goes on to the routes.
+type staticDir = {prefix: string, answer: request => option<response>}
+
 // The routes `Http.routes` adds (T172): the answer of its handler when
 // its type reads the request, and whether it reads the request.
 type typed<'e> = {
@@ -306,6 +311,7 @@ type typed<'e> = {
 pub opaque type router<'e> = {
   routes: array<route<'e>>,
   typed: array<typed<'e>>,
+  statics: array<staticDir>,
   middleware: array<middleware>,
   onError: option<'e => response>,
 }
@@ -511,6 +517,7 @@ Http.test(app, Http.Request.get("/none")).status == 404
 pub let router = (~onError: option<'e => response>=?): router<'e> => {
   routes: [],
   typed: [],
+  statics: [],
   middleware: [],
   onError,
 }
@@ -995,6 +1002,15 @@ let unmapped = (r: router<'e>, req: request, e: 'e): response where 'e: Show =>
 let route = (r: router<'e>, req: request): response where 'e: Show => {
   let parts = split(req.path)->Array.map(decode)
   let wanted = if req.method == "HEAD" { "GET" } else { req.method }
+  // A folder from `Http.static` answers first, when it has the file (D222).
+  if wanted == "GET" {
+    for dir in r.statics {
+      switch dir.answer(req) {
+      | Some(res) => return res
+      | None => ()
+      }
+    }
+  }
   let mut best: option<(route<'e>, array<(string, string)>)> = None
   let mut allowed = []
   for candidate in r.routes {
@@ -1067,7 +1083,9 @@ let pipeline = (r: router<'e>): (request => response) where 'e: Show => {
 // a tie; `*` stands for both. `None` when it takes neither.
 type encoding = Brotli | Gzip
 
-let wantedEncoding = (req: request): option<encoding> => {
+// The weights `accept-encoding` gives brotli and gzip, `*` taken in: 0.0
+// for one it refuses or does not name.
+let encodingWeights = (req: request): (float, float) => {
   let mut br = -1.0
   let mut gzip = -1.0
   let mut any = -1.0
@@ -1096,6 +1114,11 @@ let wantedEncoding = (req: request): option<encoding> => {
   }
   let brQ = if br < 0.0 { any } else { br }
   let gzipQ = if gzip < 0.0 { any } else { gzip }
+  (if brQ < 0.0 { 0.0 } else { brQ }, if gzipQ < 0.0 { 0.0 } else { gzipQ })
+}
+
+let wantedEncoding = (req: request): option<encoding> => {
+  let (brQ, gzipQ) = encodingWeights(req)
   if brQ > 0.0 && brQ >= gzipQ {
     Some(Brotli)
   } else if gzipQ > 0.0 {
@@ -1141,6 +1164,7 @@ let compressible = (res: response): bool => {
   }
   res.status >= 200
     && res.status != 204
+    && res.status != 206
     && res.status != 304
     && !noTransform
     && valuesOf(res.headers, "content-encoding") == []
@@ -3033,7 +3057,7 @@ let streamed = (
 }
 
 /**
-`stream(ch, ~status=?, ~headers=?, ~feed=?)` answers with the bytes the channel `ch` gives, each part sent as it comes, until the channel ends (D199). `~feed` runs on a task of its own while the answer is written, and usually sends to `ch`; once the answer has ended, because the channel ended or the client went away, it is cancelled at its next wait (`Channel.send`, `Channel.receive`, `Task.sleep`). Without `~feed`, what sends to `ch` runs elsewhere, as a publisher started around `Http.serve`; it learns that a client went away from `Channel.trySend`, which gives `Error(Closed)`. A client that goes away is noticed at the next part the server writes. The content type is `application/octet-stream` unless `~headers` gives one, and a stream is never compressed. To `HEAD`, only the head is sent, and `~feed` does not run.
+`stream(ch, ~status=?, ~headers=?, ~feed=?)` answers with the bytes the channel `ch` gives, each part sent as it comes, until the channel ends (D199). `~feed` runs on a task of its own while the answer is written, and usually sends to `ch`; once the answer has ended, because the channel ended or the client went away, it is cancelled at its next wait (`Channel.send`, `Channel.receive`, `Task.sleep`). Without `~feed`, what sends to `ch` runs elsewhere, as a publisher started around `Http.serve`; it learns that a client went away from `Channel.trySend`, which gives `Error(Closed)`. A client that goes away is noticed at the next part the server writes. The content type is `application/octet-stream` unless `~headers` gives one, and a stream is never compressed. A `content-length` in `~headers` is the length of the body, which then goes out as it is, not in chunks (`Http.static` sends a large file so); a body of another length ends the connection. To `HEAD`, only the head is sent, and `~feed` does not run.
 
 ## Examples
 
@@ -3895,6 +3919,447 @@ pub module WebSocket = {
     | None => value
     }
   }
+}
+
+// Static files (T216, D222, D223, D224).
+
+// An answer with a body in memory (`made` names a request's maker by here).
+let staticAnswerOf = (
+  status: int,
+  headers: array<(string, string)>,
+  body: bytes,
+): response => {
+  status,
+  statusText: "",
+  headers: headersOf(headers),
+  body: Body.Full(body),
+  url: "",
+  redirected: false,
+}
+
+// Names of days and months by number, in `switch`es: an array at the top
+// of the file would be built when any program that names `Http` starts.
+let httpDay = (n: int): string =>
+  switch n {
+  | 0 => "Sun"
+  | 1 => "Mon"
+  | 2 => "Tue"
+  | 3 => "Wed"
+  | 4 => "Thu"
+  | 5 => "Fri"
+  | _ => "Sat"
+  }
+
+let httpMonth = (n: int): string =>
+  switch n {
+  | 0 => "Jan"
+  | 1 => "Feb"
+  | 2 => "Mar"
+  | 3 => "Apr"
+  | 4 => "May"
+  | 5 => "Jun"
+  | 6 => "Jul"
+  | 7 => "Aug"
+  | 8 => "Sep"
+  | 9 => "Oct"
+  | 10 => "Nov"
+  | _ => "Dec"
+  }
+
+let twoDigits = (n: int): string => Int.toString(n)->String.padStart(2, "0")
+
+// A time as `Last-Modified` writes it (RFC 9110 §5.6.7).
+let httpDate = (ms: int): string => {
+  let d = Date.fromTime(ms)
+  let day = `${httpDay(Date.getUTCDay(d))}, ${twoDigits(Date.getUTCDate(d))}`
+  let date = `${httpMonth(Date.getUTCMonth(d))} ${Date.getUTCFullYear(d)}`
+  let clock = `${twoDigits(Date.getUTCHours(d))}:${twoDigits(Date.getUTCMinutes(d))}:${twoDigits(Date.getUTCSeconds(d))}`
+  `${day} ${date} ${clock} GMT`
+}
+
+// A number written in digits alone (no sign, no spaces), or `None`.
+let digitsOf = (text: string): option<int> =>
+  if text == "" || text->String.chars->Array.some(c => !Char.isDigit(c)) {
+    None
+  } else {
+    Int.parse(text)
+  }
+
+// The milliseconds of a date in the form `httpDate` writes, `None` for
+// another form (the two older ones of RFC 9110 are not read).
+let parseHttpDate = (text: string): option<int> => {
+  let parts = text->String.trim->String.split(" ")
+  if Array.length(parts) != 6 || parts[5] != "GMT" { return None }
+  let clock = parts[4]->String.split(":")
+  if Array.length(clock) != 3 { return None }
+  let Some(day) = digitsOf(parts[1]) else { return None }
+  let Some(year) = digitsOf(parts[3]) else { return None }
+  let Some(hours) = digitsOf(clock[0]) else { return None }
+  let Some(minutes) = digitsOf(clock[1]) else { return None }
+  let Some(seconds) = digitsOf(clock[2]) else { return None }
+  let mut month = -1
+  for i in 0 to 11 {
+    if httpMonth(i) == parts[2] { month = i }
+  }
+  if month < 0 { return None }
+  let date = Date.utc(year, month, ~day=day, ~hours=hours, ~minutes=minutes, ~seconds=seconds)
+  Some(Date.getTime(date))
+}
+
+// What a request's `Range` asks of a file of `size` bytes.
+type rangeAsked = WholeFile | Span(int, int) | Unsatisfiable
+
+// One `bytes=` range (RFC 9110 §14.2). Several ranges, another unit and
+// a malformed header are answered with the whole file, which the RFC
+// allows; a range that starts past the end is unsatisfiable.
+let parseRange = (header: string, size: int): rangeAsked => {
+  let value = String.trim(header)
+  if !value->String.startsWith("bytes=") { return WholeFile }
+  let spec = value->String.slice(6, String.length(value))->String.trim
+  if spec->String.includes(",") { return WholeFile }
+  let Some(dash) = spec->String.indexOf("-") else { return WholeFile }
+  let first = spec->String.slice(0, dash)->String.trim
+  let last = spec->String.slice(dash + 1, String.length(spec))->String.trim
+  if first == "" {
+    let Some(n) = digitsOf(last) else { return WholeFile }
+    if n == 0 || size == 0 { return Unsatisfiable }
+    Span(if n > size { 0 } else { size - n }, size - 1)
+  } else {
+    let Some(start) = digitsOf(first) else { return WholeFile }
+    if last == "" {
+      if start >= size { Unsatisfiable } else { Span(start, size - 1) }
+    } else {
+      let Some(stop) = digitsOf(last) else { return WholeFile }
+      if stop < start {
+        WholeFile
+      } else if start >= size {
+        Unsatisfiable
+      } else {
+        Span(start, if stop >= size { size - 1 } else { stop })
+      }
+    }
+  }
+}
+
+// Whether `If-None-Match` names `tag` (a strong one), by the weak
+// comparison RFC 9110 §13.1.2 gives it: `*`, or a list with `tag`, each
+// with a `W/` or not.
+let noneMatch = (header: string, tag: string): bool => {
+  if String.trim(header) == "*" { return true }
+  header->String.split(",")->Array.some(item => {
+    let item = String.trim(item)
+    let item = if item->String.startsWith("W/") { item->String.slice(2, String.length(item)) } else { item }
+    item == tag
+  })
+}
+
+// A segment of a path that is never served (D222): empty ones inside, or
+// one that starts with a dot (`..`, `.git`), or holds what a file name
+// cannot (a `/` or `\` the client wrote as `%2f`, a NUL, bytes that were
+// not UTF-8).
+let unsafeSegment = (s: string): bool =>
+  s == ""
+    || s->String.startsWith(".")
+    || s->String.includes("/")
+    || s->String.includes("\\")
+    || s->String.includes("\u{0}")
+    || s->String.includes("\u{fffd}")
+
+// The segments of the path under the prefix, decoded, or `None` when one
+// may not be served. A path that ends in `/` has no empty last one.
+let staticSegments = (rest: string): option<array<string>> => {
+  if rest == "" || rest == "/" { return Some([]) }
+  let parts = split(rest)->Array.map(decode)
+  let count = Array.length(parts)
+  let mut segments = []
+  for i in 0 to count - 1 {
+    if i == count - 1 && parts[i] == "" {
+      ()
+    } else if unsafeSegment(parts[i]) {
+      return None
+    } else {
+      segments->Array.push(parts[i])
+    }
+  }
+  Some(segments)
+}
+
+// Whether `real`, a path with its symlinks resolved, is `root` or below it.
+let within = (root: string, real: string): bool =>
+  if real == root {
+    true
+  } else if root == "" {
+    !real->String.startsWith("/") && real != ".." && !real->String.startsWith("../")
+  } else if root->String.endsWith("/") {
+    real->String.startsWith(root)
+  } else {
+    real->String.startsWith(`${root}/`)
+  }
+
+// The metadata of the file at `path` if it is a file and, with symlinks
+// resolved, inside `root` (the folder's own real path).
+let staticFile = (root: string, path: string): option<Fs.metadata> =>
+  switch Fs.stat(path) {
+  | Ok(info) if !info.isDir =>
+    switch Fs.realPath(path) {
+    | Ok(real) if within(root, real) => Some(info)
+    | _ => None
+    }
+  | _ => None
+  }
+
+// A file known in full is read at once up to this size, and sent from the
+// disk as it is read above it.
+let staticWhole = 1048576
+let staticPart = 65536
+
+// The bytes `count` of the file at `path` from `first`, as a stream: it
+// opens the file on its task, and sends 64 KB at a time.
+let staticStream = (
+  path: string,
+  first: int,
+  count: int,
+  status: int,
+  headers: array<(string, string)>,
+): response => {
+  let (tx, rx) = Channel.bounded(4)
+  let feed = () => {
+    switch Fs.openFile(path) {
+    | Error(_) => ()
+    | Ok(file) =>
+      switch File.seek(file, first) {
+      | Error(_) => ()
+      | Ok(_) => {
+        let mut left = count
+        let mut more = true
+        while more && left > 0 {
+          let want = if left > staticPart { staticPart } else { left }
+          switch File.read(file, want) {
+          | Ok(part) if Bytes.length(part) > 0 => {
+            tx->Channel.send(part)
+            left = left - Bytes.length(part)
+          }
+          | _ => more = false
+          }
+        }
+      }
+      }
+    }
+  }
+  stream(rx, ~status=status, ~headers=headers, ~feed=feed)
+}
+
+// The `content-type` of a file: its type from `Mime`, with a charset for
+// text (D224), `application/octet-stream` for an extension it lacks.
+let staticType = (path: string): string => {
+  let mime = Mime.fromPath(path)->Option.getOr("application/octet-stream")
+  let text = mime->String.startsWith("text/")
+    || mime == "application/json"
+    || mime == "application/xml"
+    || mime->String.endsWith("+xml")
+    || mime->String.endsWith("+json")
+  if text { `${mime}; charset=utf-8` } else { mime }
+}
+
+// The answer of `Http.static` for `req`, where `rest` is its path under the prefix.
+let staticAnswer = (
+  dir: string,
+  cacheControl: string,
+  rest: string,
+  req: request,
+): option<response> => {
+  let Some(segments) = staticSegments(rest) else { return None }
+  let Ok(root) = Fs.realPath(dir) else { return None }
+  let base = Path.join(Array.concat([dir], segments))
+  // A folder is its `index.html`.
+  let found = switch Fs.stat(base) {
+  | Ok(info) if info.isDir => {
+    let index = Path.join([base, "index.html"])
+    switch staticFile(root, index) {
+    | Some(info) => Some((index, info))
+    | None => None
+    }
+  }
+  | _ =>
+    switch staticFile(root, base) {
+    | Some(info) => Some((base, info))
+    | None => None
+    }
+  }
+  let Some((path, original)) = found else { return None }
+  // The file compressed beforehand, when it is as new as the file (D222).
+  let variant = (suffix: string): option<(string, Fs.metadata)> => {
+    let name = `${path}.${suffix}`
+    switch staticFile(root, name) {
+    | Some(info) if info.modified >= original.modified => Some((name, info))
+    | _ => None
+    }
+  }
+  let br = variant("br")
+  let gz = variant("gz")
+  let (brWeight, gzipWeight) = encodingWeights(req)
+  let wantsBr = brWeight > 0.0 && br != None
+  let wantsGz = gzipWeight > 0.0 && gz != None
+  let (served, file, encoding, suffix) = if wantsBr && (!wantsGz || brWeight >= gzipWeight) {
+    let Some((name, info)) = br else { return None }
+    (name, info, Some("br"), "-br")
+  } else if wantsGz {
+    let Some((name, info)) = gz else { return None }
+    (name, info, Some("gzip"), "-gz")
+  } else {
+    (path, original, None, "")
+  }
+  let size = file.size
+  let tag = `"${Int.toString(size, ~radix=16)}-${Int.toString(file.modified, ~radix=16)}${suffix}"`
+  let modified = httpDate(file.modified)
+  let mut shared = [("etag", tag), ("last-modified", modified)]
+  if cacheControl != "" { shared->Array.push(("cache-control", cacheControl)) }
+  if br != None || gz != None { shared->Array.push(("vary", "Accept-Encoding")) }
+  let ask = (name: string): option<string> => headerOf(req, name)
+  // A validator the client sent (RFC 9110 §13.2.2): the tag when there
+  // is one, the date otherwise.
+  let unchanged = switch ask("if-none-match") {
+  | Some(header) => noneMatch(header, tag)
+  | None =>
+    switch ask("if-modified-since")->Option.flatMap(parseHttpDate) {
+    | Some(since) => file.modified / 1000 * 1000 <= since
+    | None => false
+    }
+  }
+  if unchanged { return Some(staticAnswerOf(304, shared, Bytes.alloc(0))) }
+  let mut headers = Array.concat(
+    [("content-type", staticType(path)), ("accept-ranges", "bytes")],
+    shared,
+  )
+  switch encoding {
+  | Some(name) => headers->Array.push(("content-encoding", name))
+  | None => ()
+  }
+  // `If-Range`: the range holds only for the file the client has (§13.1.5).
+  let rangeHolds = switch ask("if-range") {
+  | None => true
+  | Some(value) => {
+    let value = String.trim(value)
+    if value->String.startsWith("\"") {
+      value == tag
+    } else {
+      parseHttpDate(value) == Some(file.modified / 1000 * 1000)
+    }
+  }
+  }
+  let asked = switch ask("range") {
+  | Some(header) if rangeHolds => parseRange(header, size)
+  | _ => WholeFile
+  }
+  switch asked {
+  | Unsatisfiable => Some(staticAnswerOf(
+    416,
+    [("content-range", `bytes */${size}`), ("accept-ranges", "bytes")],
+    Bytes.alloc(0),
+  ))
+  | _ => {
+    let (status, first, count) = switch asked {
+    | Span(first, last) => {
+      headers->Array.push(("content-range", `bytes ${first}-${last}/${size}`))
+      (206, first, last - first + 1)
+    }
+    | _ => (200, 0, size)
+    }
+    headers->Array.push(("content-length", `${count}`))
+    // A `HEAD` is answered from the head alone, however large the file.
+    if size > staticWhole || req.method == "HEAD" {
+      Some(staticStream(served, first, count, status, headers))
+    } else {
+      switch Fs.readBytes(served) {
+      | Ok(data) if Bytes.length(data) == size =>
+        Some(staticAnswerOf(status, headers, Bytes.slice(data, first, first + count)))
+      | _ => None
+      }
+    }
+  }
+  }
+}
+
+/**
+`static(r, dir, ~prefix="/", ~cacheControl="no-cache")` serves the files of the folder `dir` for a `GET` or `HEAD` under `~prefix`: `/style.css` is `dir/style.css`, and with `~prefix="/assets"`, `/assets/style.css` is the same file. It is tried before the routes, and a path with no file in it goes on to them as if it were not there (so `~prefix="/"` and a route `/:name` both work); several folders are tried in the order they were added. A `/` path, or one of a folder, is the `index.html` in it, with no redirect.
+
+An answer has `Content-Type` from `Mime.fromPath` (`charset=utf-8` for text, `application/octet-stream` when the extension is not known), `Content-Length`, `Accept-Ranges: bytes`, `ETag` (the size and time of change, strong), `Last-Modified` and `Cache-Control` (`~cacheControl`; `""` sends none). `If-None-Match`, or without it `If-Modified-Since`, gives `304`. One `Range` (`a-b`, `a-`, `-n`) gives `206` with `Content-Range`, unless an `If-Range` names another file; a range past the end gives `416`, and several ranges, or a header that is not one, the whole file. A file of up to 1 MB is read at once; a larger one, and a `HEAD`, are sent from the disk 64 KB at a time, with the `Content-Length` known.
+
+A file `app.js.br` or `app.js.gz` beside `app.js`, as new as it, is sent as it is, with `Content-Encoding`, when `Accept-Encoding` takes it (brotli first on a tie); `Vary: Accept-Encoding` is on every answer for a file that has one. Other files are not compressed here: `Http.serve(app, ~compress=true)` does it for text of 1 KB or more, not for a range.
+
+A path is never served when a segment of it starts with a dot (`.git`, `..`, also written `%2e%2e`), holds a `/`, `\` or NUL (`%2f`), or is empty, or when the file, with its symlinks resolved, is outside `dir`. These get no 403: the request goes on, and a 404 is what a router gives. A `dir` that is not there serves nothing. The copy of `htmx.js` is no part of this (D191): put the file you use in `dir`. A second folder with the same `~prefix` panics, and so does a prefix that does not start with `/`. Inside `Fs.withMemory`, the files are those in memory, and their time of change is 0.
+
+## Examples
+
+```hex
+let files = Map.fromEntries([("public/hello.txt", "hello"), ("public/index.html", "<p>hi</p>")])
+let app = Http.router()
+  ->Http.static("public")
+  ->Http.get("/:name", req => Ok(Http.text(`page ${Http.param(req, "name")}`)))
+let (answers, _) = Fs.withMemory(files, () => {
+  let file = Http.test(app, Http.Request.get("/hello.txt"))
+  let index = Http.test(app, Http.Request.get("/"))
+  let page = Http.test(app, Http.Request.get("/about"))
+  let hidden = Http.test(app, Http.Request.get("/%2e%2e/secret"))
+  (
+    Http.Response.text(file),
+    Http.Headers.get(file.headers, "content-type"),
+    Http.Response.text(index),
+    Http.Response.text(page),
+    hidden.status,
+  )
+})
+answers == (
+  "hello",
+  Some("text/plain; charset=utf-8"),
+  "<p>hi</p>",
+  "page about",
+  404,
+)
+```
+
+```hex
+let files = Map.fromEntries([("public/app.css", "body {}")])
+let app = Http.router()->Http.static("public", ~prefix="/assets", ~cacheControl="public, max-age=3600")
+let (got, _) = Fs.withMemory(files, () => {
+  let whole = Http.test(app, Http.Request.get("/assets/app.css"))
+  let tag = Http.Headers.get(whole.headers, "etag")->Option.getOr("")
+  let again = Http.test(app, Http.Request.get("/assets/app.css", ~headers=[("If-None-Match", tag)]))
+  let part = Http.test(app, Http.Request.get("/assets/app.css", ~headers=[("Range", "bytes=0-3")]))
+  let past = Http.test(app, Http.Request.get("/assets/app.css", ~headers=[("Range", "bytes=50-")]))
+  let statuses = (whole.status, again.status, part.status)
+  (statuses, Http.Response.text(part), past.status)
+})
+got == ((200, 304, 206), "body", 416)
+```
+*/
+pub let static = (
+  r: router<'e>,
+  dir: string,
+  ~prefix: string="/",
+  ~cacheControl: string="no-cache",
+): router<'e> => {
+  if !prefix->String.startsWith("/") {
+    panic(`Http.static: the prefix "${prefix}" must start with "/"`)
+  }
+  let mut base = prefix
+  while base->String.endsWith("/") {
+    base = base->String.slice(0, String.length(base) - 1)
+  }
+  if r.statics->Array.some(s => s.prefix == base) {
+    panic(`Http.static: the prefix "${prefix}" already serves a folder`)
+  }
+  let answer = (req: request): option<response> => {
+    let path = req.path
+    if base == "" {
+      staticAnswer(dir, cacheControl, path, req)
+    } else if path == base || path->String.startsWith(`${base}/`) {
+      staticAnswer(dir, cacheControl, path->String.slice(String.length(base), String.length(path)), req)
+    } else {
+      None
+    }
+  }
+  {...r, statics: Array.concat(r.statics, [{prefix: base, answer}])}
 }
 
 /** Middleware that comes with `Http`: `logger`. */

@@ -1,0 +1,151 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: report
+---
+== text
+HTTP/1.1 200 OK
+content-type: text/plain; charset=utf-8
+accept-ranges: bytes
+etag: "708-b690b434e8"
+last-modified: Sun, 06 Nov 1994 08:49:37 GMT
+cache-control: no-cache
+vary: Accept-Encoding
+content-length: 1800
+connection: close
+-
+== text compressed by the server
+HTTP/1.1 200 OK
+content-type: text/plain; charset=utf-8
+accept-ranges: bytes
+etag: W/"708-b690b434e8"
+last-modified: Sun, 06 Nov 1994 08:49:37 GMT
+cache-control: no-cache
+vary: Accept-Encoding
+content-encoding: gzip
+content-length: 45
+connection: close
+-
+== range of text, not compressed
+HTTP/1.1 206 Partial Content
+content-type: text/plain; charset=utf-8
+accept-ranges: bytes
+etag: "708-b690b434e8"
+last-modified: Sun, 06 Nov 1994 08:49:37 GMT
+cache-control: no-cache
+content-range: bytes 6-10/1800
+content-length: 5
+connection: close
+hello
+== 304 from the tag
+HTTP/1.1 304 Not Modified
+etag: "708-b690b434e8"
+last-modified: Sun, 06 Nov 1994 08:49:37 GMT
+cache-control: no-cache
+connection: close
+-
+== 304 from the date
+HTTP/1.1 304 Not Modified
+etag: "708-b690b434e8"
+last-modified: Sun, 06 Nov 1994 08:49:37 GMT
+cache-control: no-cache
+connection: close
+-
+== compressed beforehand
+HTTP/1.1 200 OK
+content-type: text/javascript; charset=utf-8
+accept-ranges: bytes
+etag: "c-b690b434e8-br"
+last-modified: Sun, 06 Nov 1994 08:49:37 GMT
+cache-control: no-cache
+vary: Accept-Encoding
+content-encoding: br
+content-length: 12
+connection: close
+BROTLI-BYTES
+== stale gzip is not sent
+HTTP/1.1 200 OK
+content-type: text/javascript; charset=utf-8
+accept-ranges: bytes
+etag: "e-b690b434e8"
+last-modified: Sun, 06 Nov 1994 08:49:37 GMT
+cache-control: no-cache
+vary: Accept-Encoding
+content-length: 14
+connection: close
+console.log(1)
+== folder
+HTTP/1.1 200 OK
+content-type: text/html; charset=utf-8
+accept-ranges: bytes
+etag: "d-b690b434e8"
+last-modified: Sun, 06 Nov 1994 08:49:37 GMT
+cache-control: no-cache
+content-length: 13
+connection: close
+<h1>docs</h1>
+== not served /leak.txt
+HTTP/1.1 404 Not Found
+content-type: text/plain; charset=utf-8
+content-length: 9
+connection: close
+not found
+== not served /leakdir/secret.txt
+HTTP/1.1 404 Not Found
+content-type: text/plain; charset=utf-8
+content-length: 9
+connection: close
+not found
+== not served /loop
+HTTP/1.1 404 Not Found
+content-type: text/plain; charset=utf-8
+content-length: 9
+connection: close
+not found
+== not served /%2e%2e/outside/secret.txt
+HTTP/1.1 404 Not Found
+content-type: text/plain; charset=utf-8
+content-length: 9
+connection: close
+not found
+== not served /docs/..%2f..%2foutside%2fsecret.txt
+HTTP/1.1 404 Not Found
+content-type: text/plain; charset=utf-8
+content-length: 9
+connection: close
+not found
+== 3 MB
+HTTP/1.1 200 OK
+content-type: application/octet-stream
+accept-ranges: bytes
+etag: "300000-b690b434e8"
+last-modified: Sun, 06 Nov 1994 08:49:37 GMT
+cache-control: no-cache
+content-length: 3145728
+-
+== 3 MB range
+HTTP/1.1 206 Partial Content
+content-type: application/octet-stream
+accept-ranges: bytes
+etag: "300000-b690b434e8"
+last-modified: Sun, 06 Nov 1994 08:49:37 GMT
+cache-control: no-cache
+content-range: bytes 1000000-1000999/3145728
+content-length: 1000
+-
+== HEAD
+HTTP/1.1 200 OK
+content-type: application/octet-stream
+accept-ranges: bytes
+etag: "300000-b690b434e8"
+last-modified: Sun, 06 Nov 1994 08:49:37 GMT
+cache-control: no-cache
+content-length: 3145728
+
+HTTP/1.1 200 OK
+content-type: text/plain; charset=utf-8
+accept-ranges: bytes
+etag: "708-b690b434e8"
+last-modified: Sun, 06 Nov 1994 08:49:37 GMT
+cache-control: no-cache
+content-length: 1800
+connection: close

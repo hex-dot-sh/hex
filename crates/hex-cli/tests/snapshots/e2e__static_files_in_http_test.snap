@@ -1,0 +1,92 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+hello: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 11 | content-type: text/plain; charset=utf-8 | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => hello world
+none-match hit: 304 cache-control: no-cache | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 
+none-match list: 304 cache-control: no-cache | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 
+none-match star: 304 cache-control: no-cache | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 
+none-match miss: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 11 | content-type: text/plain; charset=utf-8 | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => hello world
+since equal: 304 cache-control: no-cache | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 
+since later: 304 cache-control: no-cache | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 
+since earlier: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 11 | content-type: text/plain; charset=utf-8 | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => hello world
+since garbage: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 11 | content-type: text/plain; charset=utf-8 | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => hello world
+tag wins over date: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 11 | content-type: text/plain; charset=utf-8 | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => hello world
+range bytes=2-5: 206 accept-ranges: bytes | cache-control: no-cache | content-length: 4 | content-range: bytes 2-5/10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 2345
+range bytes=7-: 206 accept-ranges: bytes | cache-control: no-cache | content-length: 3 | content-range: bytes 7-9/10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 789
+range bytes=-3: 206 accept-ranges: bytes | cache-control: no-cache | content-length: 3 | content-range: bytes 7-9/10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 789
+range bytes=-100: 206 accept-ranges: bytes | cache-control: no-cache | content-length: 10 | content-range: bytes 0-9/10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 0123456789
+range bytes=0-0: 206 accept-ranges: bytes | cache-control: no-cache | content-length: 1 | content-range: bytes 0-0/10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 0
+range bytes=4-99: 206 accept-ranges: bytes | cache-control: no-cache | content-length: 6 | content-range: bytes 4-9/10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 456789
+range bytes=10-: 416 accept-ranges: bytes | content-range: bytes */10 => 
+range bytes=100-200: 416 accept-ranges: bytes | content-range: bytes */10 => 
+range bytes=-0: 416 accept-ranges: bytes | content-range: bytes */10 => 
+range bytes=0-3,6-8: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 0123456789
+range bytes=5-2: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 0123456789
+range items=1-2: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 0123456789
+range bytes=a-b: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 0123456789
+range bytes=: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 0123456789
+range bytes=+1-2: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 0123456789
+empty file: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 0 | content-type: text/plain; charset=utf-8 | etag: "0-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 
+empty file range: 416 accept-ranges: bytes | content-range: bytes */0 => 
+empty file suffix: 416 accept-ranges: bytes | content-range: bytes */0 => 
+if-range tag: 206 accept-ranges: bytes | cache-control: no-cache | content-length: 2 | content-range: bytes 0-1/10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 01
+if-range other tag: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 0123456789
+if-range weak: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 0123456789
+if-range date: 206 accept-ranges: bytes | cache-control: no-cache | content-length: 2 | content-range: bytes 0-1/10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 01
+if-range other date: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 10 | content-type: application/octet-stream | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 0123456789
+encoding br: 200 accept-ranges: bytes | cache-control: no-cache | content-encoding: br | content-length: 6 | content-type: text/javascript; charset=utf-8 | etag: "6-0-br" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT | vary: Accept-Encoding => BROTLI
+encoding gzip: 200 accept-ranges: bytes | cache-control: no-cache | content-encoding: gzip | content-length: 4 | content-type: text/javascript; charset=utf-8 | etag: "4-0-gz" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT | vary: Accept-Encoding => GZIP
+encoding gzip, br: 200 accept-ranges: bytes | cache-control: no-cache | content-encoding: br | content-length: 6 | content-type: text/javascript; charset=utf-8 | etag: "6-0-br" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT | vary: Accept-Encoding => BROTLI
+encoding gzip;q=1, br;q=0.5: 200 accept-ranges: bytes | cache-control: no-cache | content-encoding: gzip | content-length: 4 | content-type: text/javascript; charset=utf-8 | etag: "4-0-gz" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT | vary: Accept-Encoding => GZIP
+encoding br;q=0, gzip: 200 accept-ranges: bytes | cache-control: no-cache | content-encoding: gzip | content-length: 4 | content-type: text/javascript; charset=utf-8 | etag: "4-0-gz" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT | vary: Accept-Encoding => GZIP
+encoding *: 200 accept-ranges: bytes | cache-control: no-cache | content-encoding: br | content-length: 6 | content-type: text/javascript; charset=utf-8 | etag: "6-0-br" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT | vary: Accept-Encoding => BROTLI
+encoding identity: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 14 | content-type: text/javascript; charset=utf-8 | etag: "e-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT | vary: Accept-Encoding => console.log(1)
+encoding br;q=0, gzip;q=0: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 14 | content-type: text/javascript; charset=utf-8 | etag: "e-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT | vary: Accept-Encoding => console.log(1)
+encoding none: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 14 | content-type: text/javascript; charset=utf-8 | etag: "e-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT | vary: Accept-Encoding => console.log(1)
+gz only, asks br: 200 accept-ranges: bytes | cache-control: no-cache | content-encoding: gzip | content-length: 2 | content-type: text/css; charset=utf-8 | etag: "2-0-gz" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT | vary: Accept-Encoding => GZ
+no variant: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 11 | content-type: text/plain; charset=utf-8 | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => hello world
+variant range: 206 accept-ranges: bytes | cache-control: no-cache | content-encoding: br | content-length: 2 | content-range: bytes 1-2/6 | content-type: text/javascript; charset=utf-8 | etag: "6-0-br" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT | vary: Accept-Encoding => RO
+variant 304: 304 cache-control: no-cache | etag: "6-0-br" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT | vary: Accept-Encoding => 
+other variant tag: 200 accept-ranges: bytes | cache-control: no-cache | content-encoding: gzip | content-length: 4 | content-type: text/javascript; charset=utf-8 | etag: "4-0-gz" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT | vary: Accept-Encoding => GZIP
+index: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 11 | content-type: text/html; charset=utf-8 | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => <p>home</p>
+folder: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 11 | content-type: text/html; charset=utf-8 | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => <p>docs</p>
+folder slash: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 11 | content-type: text/html; charset=utf-8 | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => <p>docs</p>
+folder no index: 200 content-type: text/plain; charset=utf-8 => route sub
+nested: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 11 | content-type: text/html; charset=utf-8 | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => <p>page</p>
+no extension: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 1 | content-type: application/octet-stream | etag: "1-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => x
+query ignored: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 11 | content-type: text/plain; charset=utf-8 | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => hello world
+encoded name: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 11 | content-type: text/plain; charset=utf-8 | etag: "b-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => hello world
+never /.env: 404 content-type: text/plain; charset=utf-8 => not found
+never /%2eenv: 404 content-type: text/plain; charset=utf-8 => not found
+never /..%2fsecret.txt: 404 content-type: text/plain; charset=utf-8 => not found
+never /%2e%2e/secret.txt: 404 content-type: text/plain; charset=utf-8 => not found
+never /sub/%2e%2e/%2e%2e/secret.txt: 404 content-type: text/plain; charset=utf-8 => not found
+never /sub/../hello.txt: 404 content-type: text/plain; charset=utf-8 => not found
+never /sub/./page.html: 404 content-type: text/plain; charset=utf-8 => not found
+never /sub%2fpage.html: 404 content-type: text/plain; charset=utf-8 => not found
+never /sub%5cpage.html: 404 content-type: text/plain; charset=utf-8 => not found
+never /hello.txt%00: 404 content-type: text/plain; charset=utf-8 => not found
+never /%00: 404 content-type: text/plain; charset=utf-8 => not found
+never //hello.txt: 404 content-type: text/plain; charset=utf-8 => not found
+never /sub//page.html: 404 content-type: text/plain; charset=utf-8 => not found
+never /%ff.txt: 404 content-type: text/plain; charset=utf-8 => not found
+never /.git/config: 404 content-type: text/plain; charset=utf-8 => not found
+post falls through: 405 allow: GET | content-type: text/plain; charset=utf-8 => method not allowed
+post route: 200 content-type: text/plain; charset=utf-8 => posted
+missing file: 200 content-type: text/plain; charset=utf-8 => route nothing.txt
+big: 200 Some("1500000") 1500000 true
+big part: 206 accept-ranges: bytes | cache-control: no-cache | content-length: 10 | content-range: bytes 1000003-1000012/1500000 | content-type: application/octet-stream | etag: "16e360-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 3456789012
+big tail: 206 accept-ranges: bytes | cache-control: no-cache | content-length: 5 | content-range: bytes 1499995-1499999/1500000 | content-type: application/octet-stream | etag: "16e360-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => 56789
+big past: 416 accept-ranges: bytes | content-range: bytes */1500000 => 
+prefix file: 200 accept-ranges: bytes | cache-control: public, max-age=60 | content-length: 3 | content-type: text/css; charset=utf-8 | etag: "3-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => a{}
+prefix root: 200 content-type: text/plain; charset=utf-8 => assets route
+prefix other: 404 content-type: text/plain; charset=utf-8 => not found
+second folder: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 3 | content-type: text/plain; charset=utf-8 | etag: "3-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => bee
+second index: 200 accept-ranges: bytes | cache-control: no-cache | content-length: 10 | content-type: text/html; charset=utf-8 | etag: "a-0" | last-modified: Thu, 01 Jan 1970 00:00:00 GMT => other home
+like prefix: 404 content-type: text/plain; charset=utf-8 => not found
+no folder: 404 content-type: text/plain; charset=utf-8 => not found
+Http.static: the prefix "/p/" already serves a folder
+Http.static: the prefix "x" must start with "/"
+Some("text/css") Some("application/gzip") None None None Some("image/png") None
+Some("html") Some("jpg") None None
