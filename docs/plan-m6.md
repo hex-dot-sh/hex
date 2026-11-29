@@ -2972,6 +2972,13 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
   - **Usulan:** path dibangun hanya saat error; satu lintasan atas
     field objek. Membaca dan menulis tanpa pohon `Json.t` adalah langkah
     sesudahnya, dengan keputusan sendiri.
+- [ ] **T256: Literal array konstan sebagai data statis** (D241, sisa
+  B5): `--release` (LLVM) makan sekitar 2 ms per elemen literal (4.000
+  int: 9 detik), linear. Literal yang semua elemennya konstan ditulis
+  sebagai tabel di data statis dan disalin ke array baru, di kedua
+  backend. Test: waktu compile `--release` literal 4.000 int dalam
+  hitungan detik, isi dan RC array yang sama dengan sekarang, dan
+  `bench/check.sh --stats-only` tanpa selisih.
 - **Di bawah garis, tanpa tugas:** panggilan closure (1 inc/dec per
   panggilan; tiga closure bersarang 5,1x Go), `Array.find` pada record
   (2 inc/dec per elemen), `Html.toString` (2,8x Go), `while` (4,6

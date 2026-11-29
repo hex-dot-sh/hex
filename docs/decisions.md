@@ -129,6 +129,9 @@ Masih di sini (2026-11-14):
 | D223 | diputuskan | metadata berkas untuk `Http.static` (T216): `Fs.stat` dan `Fs.realPath` publik atau `pub(package)`, perilaku di `Fs.withMemory`, symlink keluar |
 | D224 | diputuskan | modul `Mime` (T216): `option<string>` untuk jenis yang tidak dikenal, tabel bawaan, charset ditambah `Http.static`, letak `lib/hex/Mime.hex` |
 | D225 | terbuka | `tight` di `Markdown.List` untuk daftar yang itemnya tanpa teks langsung (temuan DOC3): pulldown-cmark tidak memberi tandanya; usul: dibiarkan dan spec menyebutnya; HTML tidak berubah |
+| D240 | diputuskan | rantai datar yang panjang (B4): perintah `hex` jalan di thread berstack 1 GiB (256 lalu 64 MiB kalau gagal); tanpa batas panjang rantai di parser; sesuai usulan (A) |
+| D241 | diputuskan | waktu compile (B5): hidup-matinya blok dihitung sekali (`Flow::of`), literal array di atas 64 elemen dibuat array dulu; tabel konstan statis untuk LLVM menjadi T256 |
+| D242 | diputuskan | `hex fmt` dan komentar di dalam `${ }` (B10): komentar di samping ekspresi tetap di tempatnya, ekspresi berkomentar disalin apa adanya |
 
 ---
 
@@ -8879,7 +8882,9 @@ Masih di sini (2026-11-14):
   di thread bernama `hex` dengan `STACK` 1 GiB. Test e2e
   `long_flat_chains_build_and_run` (kedua backend): 10.000 suku `+`, 10.000
   `else if`, dan 3.000 untuk `||`, `&&` dan `->`.
-- **Status:** (A) dikerjakan, menunggu konfirmasi Damaera (apakah (B) juga)
+- **Keputusan (Damaera, 2026-11-30):** (A) saja, sesuai usulan; tanpa batas
+  panjang rantai di parser.
+- **Status:** diputuskan; B4 selesai
 
 ## [2026-11-29] D241. Waktu compile tumbuh dengan ukuran program (B5)
 - **Konteks:** literal array 4.000 int butuh 15 detik, `switch` 500 lengan
@@ -8921,8 +8926,10 @@ Masih di sini (2026-11-14):
   ribu pernyataan (50.000 suku `+`: 23 detik). (c) Himpunan hidup masih
   `BTreeSet`; fungsi dengan puluhan ribu variabel yang hidup bersamaan
   (bukan literal) masih kuadratik.
-- **Status:** dikerjakan di B5 (2026-11-29); menunggu konfirmasi Damaera
-  untuk (a) sebagai tugas sendiri
+- **Keputusan (Damaera, 2026-11-30):** diterima seperti dikerjakan; (a),
+  tabel konstan sebagai data statis di kedua backend, menjadi tugas
+  sendiri: T256 di `docs/plan-m6.md` (F5b).
+- **Status:** diputuskan; B5 selesai
 
 ## [2026-11-29] D242. Komentar di dalam `${ }` pada `hex fmt` (B10)
 - **Konteks:** `hex fmt` menolak `` `a ${x /* c */} b` `` dengan
@@ -8944,4 +8951,5 @@ Masih di sini (2026-11-14):
 - **Usulan:** seperti yang dikerjakan; satu-satunya alternatif adalah
   menata ulang ekspresi itu juga, dengan komentar di tempat yang dipilih
   formatter, yang bisa memindahkannya.
-- **Status:** dikerjakan di B10 (2026-11-29); menunggu konfirmasi Damaera
+- **Keputusan (Damaera, 2026-11-30):** diterima seperti dikerjakan.
+- **Status:** diputuskan; B10 selesai
