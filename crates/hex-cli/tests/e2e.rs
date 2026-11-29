@@ -18478,3 +18478,526 @@ fn static_files_over_the_wire() {
     assert_eq!(ended.stdout, "listening\nstopped\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn put_and_head_in_http_test() {
+    // T237 (D176, D235 (h)): `Http.Request.put` reaches a typed
+    // `@Http.Route.put` and a string route of `Http.put`; `Http.Request.head`
+    // is answered by the `GET` route, with its status and headers and no
+    // body, also for a file of `Http.static` and a path no route takes.
+    let run = run(
+        "puthead",
+        r##"@deriving(Http.Route)
+type route =
+  | @Http.Route.put("/items/:id") SaveItem({id: int})
+  | @Http.Route.get("/items/:id") ShowItem({id: int})
+
+let show = (res: Http.response): string => {
+  let heads = Http.Headers.entries(res.headers)->Array.map(((n, v)) => `${n}: ${v}`)->Array.join(" | ")
+  `${res.status} ${heads} => [${Http.Response.text(res)}]`
+}
+
+let handle = (req: Http.request, r: route): result<Http.response, string> =>
+  switch r {
+  | SaveItem({id}) => Ok(Http.text(`saved ${id}: ${Http.Request.text(req)}`))
+  | ShowItem({id}) => Ok(Http.text(`item ${id}`))
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let app = Http.router()
+    ->Http.static("public")
+    ->Http.put("/notes/:name", req => Ok(Http.text(`put ${Http.param(req, "name")}: ${Http.Request.text(req)}`, ~status=201)))
+    ->Http.get("/notes/:name", req => Ok(Http.json(Json.string(Http.param(req, "name")))))
+    ->Http.post("/only-post", _ => Ok(Http.text("posted")))
+    ->Http.routes(handle)
+  let files = Map.fromEntries([("public/hello.txt", "hello world")])
+  let (_, _) = Fs.withMemory(files, () => {
+    let say = (label: string, res: Http.response) => Console.log(`${label}: ${show(res)}`)
+    say("typed put", Http.test(app, Http.Request.put("/items/7", ~body="seven")))
+    say("typed put form", Http.test(app, Http.Request.put("/items/8", ~form=Form.fromEntries([("a", "1 2")]))))
+    say("typed get", Http.test(app, Http.Request.get("/items/7")))
+    say("typed head", Http.test(app, Http.Request.head("/items/7")))
+    say("typed put bad id", Http.test(app, Http.Request.put("/items/x", ~body="")))
+    say("string put", Http.test(app, Http.Request.put("/notes/a", ~body="text", ~headers=[("x-a", "1")])))
+    say("string get", Http.test(app, Http.Request.get("/notes/a")))
+    say("string head", Http.test(app, Http.Request.head("/notes/a")))
+    say("put where post", Http.test(app, Http.Request.put("/only-post")))
+    say("head where post", Http.test(app, Http.Request.head("/only-post")))
+    say("head missing", Http.test(app, Http.Request.head("/nothing/here")))
+    say("static get", Http.test(app, Http.Request.get("/hello.txt")))
+    say("static head", Http.test(app, Http.Request.head("/hello.txt")))
+  })
+  let twice = Task.isolate(() => Http.router()->Http.put("/a/:x", _ => Ok(Http.noContent()))->Http.put("/a/:y", _ => Ok(Http.noContent())))
+  switch twice {
+  | Error(e) => Console.log(e.message)
+  | Ok(_) => ()
+  }
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}{}", run.stdout, run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn middleware_in_http_test() {
+    // T217 (stdlib §5, D235–D239): each middleware of `Http.Middleware`
+    // through `Http.test`, their order, `Http.notFound` through them, and
+    // `Http.prerender` with `~notFound`. Random ids and tokens are shown
+    // by their length or by whether they match.
+    let run = run(
+        "middleware",
+        r##"let show = (res: Http.response): string => {
+  let heads = Http.Headers.entries(res.headers)
+    ->Array.filter(((n, _)) => n != "x-request-id" && n != "set-cookie")
+    ->Array.map(((n, v)) => `${n}: ${v}`)
+    ->Array.join(" | ")
+  `${res.status} ${heads} => [${Http.Response.text(res)}]`
+}
+
+let logs = (entries: array<Log.entry>): string =>
+  entries
+  ->Array.map(e => {
+    let fields = e.fields
+      ->Array.filter(((n, _)) => n != "duration" && n != "id")
+      ->Array.map(((n, v)) => `${n}=${v}`)
+      ->Array.join(" ")
+    `${e.level} ${e.msg} ${fields}`
+  })
+  ->Array.join("; ")
+
+let say = (label: string, f: () => Http.response) => {
+  let (res, entries) = Log.collect(f)
+  let logged = if Array.length(entries) == 0 { "" } else { ` {${logs(entries)}}` }
+  Console.log(`${label}: ${show(res)}${logged}`)
+}
+
+let panics = (label: string, f: () => 'a) =>
+  switch Task.isolate(f) {
+  | Error(e) => Console.log(`${label}: panic: ${e.message}`)
+  | Ok(_) => Console.log(`${label}: no panic`)
+  }
+
+let cookieOf = (res: Http.response): string =>
+  Http.Headers.get(res.headers, "set-cookie")->Option.getOr("")->String.split(";")->Array.at(0)->Option.getOr("")
+
+let byUser = (req: Http.request) =>
+  Http.Request.headers(req)->Http.Headers.get("x-user")->Option.getOr("anon")
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  // recover and requestId, in both orders, with the logger.
+  let boom = Http.router()
+    ->Http.use(Http.Middleware.logger)
+    ->Http.use(Http.Middleware.requestId)
+    ->Http.use(Http.Middleware.recover)
+    ->Http.get("/boom", _ => panic("boom"))
+    ->Http.get("/id", req => Ok(Http.text(Http.Request.id(req)->Option.getOr("none"))))
+  say("recover", () => Http.test(boom, Http.Request.get("/boom")))
+  let (res, entries) = Log.collect(() => Http.test(boom, Http.Request.get("/boom")))
+  let id = Http.Headers.get(res.headers, "x-request-id")->Option.getOr("")
+  // The logger runs outside `requestId` here, so only `recover` has the id.
+  let logged = entries->Array.filter(e => e.level == "ERROR")->Array.every(e => e.fields->Array.some(((n, v)) => n == "id" && v == id))
+  Console.log(`recover id: ${String.length(id)} logged with it: ${logged}`)
+  say("id given", () => Http.test(boom, Http.Request.get("/id", ~headers=[("x-request-id", "abc.123_X")])))
+  let given = Http.test(boom, Http.Request.get("/id", ~headers=[("x-request-id", "abc.123_X")]))
+  Console.log(`id header: ${Http.Headers.get(given.headers, "x-request-id")}`)
+  for bad in ["", "has space", String.repeat("a", 201), "é", "tab\tin"] {
+    let res = Http.test(boom, Http.Request.get("/id", ~headers=[("x-request-id", bad)]))
+    let made = Http.Response.text(res)
+    Console.log(`id refused ${String.length(bad)}: ${String.length(made)} ${made != bad} ${Http.Headers.get(res.headers, "x-request-id") == Some(made)}`)
+  }
+  Console.log(`id ${String.length(Http.Response.text(Http.test(boom, Http.Request.get("/id", ~headers=[("x-request-id", String.repeat("a", 200))]))))}`)
+  // recover outermost: the logger inside it sees no answer, the 500 still comes.
+  let outer = Http.router()
+    ->Http.use(Http.Middleware.recover)
+    ->Http.use((req, next) => {
+      let res = next(req)
+      {...res, headers: Http.Headers.fromArray([("x-inner", "seen")])}
+    })
+    ->Http.get("/boom", _ => panic("deep"))
+  say("recover outermost", () => Http.test(outer, Http.Request.get("/boom")))
+  // Without recover, the 500 of Http.test, with no header from the middleware.
+  let bare = Http.router()->Http.use(Http.Middleware.requestId)->Http.get("/boom", _ => panic("bare"))
+  let res = Http.test(bare, Http.Request.get("/boom"))
+  Console.log(`no recover: ${show(res)} id: ${Http.Headers.has(res.headers, "x-request-id")}`)
+  // Order: the first added is outermost.
+  let mark = (name: string): Http.middleware => (req, next) => {
+    let res = next(req)
+    Http.text(`${name}(${Http.Response.text(res)})`, ~status=res.status)
+  }
+  let ordered = Http.router()->Http.use(mark("a"))->Http.use(mark("b"))->Http.use(mark("c"))
+    ->Http.get("/", _ => Ok(Http.text("route")))
+  say("order", () => Http.test(ordered, Http.Request.get("/")))
+  say("order 404", () => Http.test(ordered, Http.Request.get("/none")))
+
+  // cors.
+  let api = Http.router()
+    ->Http.use(Http.Middleware.cors(~origins=["https://app.example.com", "HTTP://Other.Example:8080"], ~exposeHeaders=["x-total"]))
+    ->Http.get("/data", _ => Ok(Http.text("data")))
+    ->Http.post("/data", _ => Ok(Http.text("posted")))
+  let app = [("origin", "https://app.example.com")]
+  say("cors allowed", () => Http.test(api, Http.Request.get("/data", ~headers=app)))
+  say("cors case", () => Http.test(api, Http.Request.get("/data", ~headers=[("origin", "http://other.example:8080")])))
+  say("cors other", () => Http.test(api, Http.Request.get("/data", ~headers=[("origin", "https://evil.example")])))
+  say("cors no origin", () => Http.test(api, Http.Request.get("/data")))
+  let asks = [("access-control-request-method", "POST"), ("access-control-request-headers", "content-type, hx-request")]
+  say("cors preflight", () => Http.test(api, Http.Request.options("/data", ~headers=Array.concat(app, asks))))
+  say("cors preflight other", () => Http.test(api, Http.Request.options("/data", ~headers=Array.concat([("origin", "https://evil.example")], asks))))
+  say("cors preflight unknown path", () => Http.test(api, Http.Request.options("/nowhere", ~headers=Array.concat(app, asks))))
+  say("cors options not preflight", () => Http.test(api, Http.Request.options("/data", ~headers=app)))
+  say("cors post", () => Http.test(api, Http.Request.post("/data", ~headers=app)))
+  let wide = Http.router()
+    ->Http.use(Http.Middleware.cors(~origins=["*"], ~methods=["GET", "PUT"], ~headers=["content-type", "hx-request"], ~maxAge=Duration.seconds(600)))
+    ->Http.get("/data", _ => Ok(Http.text("data")))
+  say("cors any", () => Http.test(wide, Http.Request.get("/data", ~headers=[("origin", "https://x.example")])))
+  say("cors any preflight", () => Http.test(wide, Http.Request.options("/data", ~headers=[("origin", "https://x.example"), ("access-control-request-method", "PUT"), ("access-control-request-headers", "x-other")])))
+  let cred = Http.router()
+    ->Http.use(Http.Middleware.cors(~origins=["https://app.example.com"], ~credentials=true))
+    ->Http.get("/data", _ => Ok(Http.text("data")))
+  say("cors credentials", () => Http.test(cred, Http.Request.get("/data", ~headers=app)))
+  say("cors credentials preflight", () => Http.test(cred, Http.Request.options("/data", ~headers=Array.concat(app, [("access-control-request-method", "GET")]))))
+  panics("cors empty", () => Http.Middleware.cors(~origins=[]))
+  panics("cors any credentials", () => Http.Middleware.cors(~origins=["*"], ~credentials=true))
+
+  // csrf.
+  let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
+  let Ok(k) = Http.Cookie.key(secret) else { return Ok() }
+  let Ok(other) = Http.Cookie.key(Bytes.fromString("fedcba9876543210fedcba9876543210")) else { return Ok() }
+  let site = Http.router()
+    ->Http.use(Http.Middleware.csrf(k, ~origins=["https://admin.example.com"]))
+    ->Http.get("/form", req => Ok(Http.text(Http.Request.csrfToken(req))))
+    ->Http.post("/save", req => {
+      let form = Http.Request.formData(req)
+      let title = switch form {
+      | Ok(f) => Form.get(f, "title")->Option.getOr("-")
+      | Error(e) => `${e}`
+      }
+      Ok(Http.text(`saved ${title}`))
+    })
+    ->Http.put("/save", _ => Ok(Http.text("put")))
+    ->Http.patch("/save", _ => Ok(Http.text("patched")))
+    ->Http.delete("/save", _ => Ok(Http.text("deleted")))
+    ->Http.query("/save", _ => Ok(Http.text("queried")))
+  let page = Http.test(site, Http.Request.get("/form"))
+  let setCookie = Http.Headers.get(page.headers, "set-cookie")->Option.getOr("")
+  let parts = setCookie->String.split("; ")
+  Console.log(`csrf cookie: ${parts->Array.slice(1, Array.length(parts))->Array.join("; ")} name ${parts[0]->String.startsWith("csrf=")}`)
+  let cookie = cookieOf(page)
+  let token = Http.Response.text(page)
+  let again = Http.test(site, Http.Request.get("/form", ~headers=[("cookie", cookie)]))
+  Console.log(`csrf token: ${String.length(token)} new each time: ${Http.Response.text(again) != token} cookie kept: ${!Http.Headers.has(again.headers, "set-cookie")}`)
+  let withCookie = [("cookie", cookie)]
+  let form = (pairs: array<(string, string)>) => Form.fromEntries(pairs)
+  say("csrf form", () => Http.test(site, Http.Request.post("/save", ~form=form([("_csrf", token), ("title", "milk")]), ~headers=withCookie)))
+  say("csrf second token", () => Http.test(site, Http.Request.post("/save", ~form=form([("_csrf", Http.Response.text(again)), ("title", "eggs")]), ~headers=withCookie)))
+  say("csrf no token", () => Http.test(site, Http.Request.post("/save", ~form=form([("title", "milk")]), ~headers=withCookie)))
+  say("csrf bad token", () => Http.test(site, Http.Request.post("/save", ~form=form([("_csrf", "x"), ("title", "milk")]), ~headers=withCookie)))
+  // A character in the middle: the last one also carries unused bits.
+  let middle = if token->String.slice(40, 41) == "A" { "B" } else { "A" }
+  let tampered = `${token->String.slice(0, 40)}${middle}${token->String.slice(41, 86)}`
+  say("csrf changed token", () => Http.test(site, Http.Request.post("/save", ~form=form([("_csrf", tampered)]), ~headers=withCookie)))
+  say("csrf no cookie", () => Http.test(site, Http.Request.post("/save", ~form=form([("_csrf", token)]))))
+  let foreign = Http.test(Http.router()->Http.use(Http.Middleware.csrf(other))->Http.get("/form", _ => Ok(Http.text(""))), Http.Request.get("/form"))
+  say("csrf cookie of another key", () => Http.test(site, Http.Request.post("/save", ~form=form([("_csrf", token)]), ~headers=[("cookie", cookieOf(foreign))])))
+  say("csrf header", () => Http.test(site, Http.Request.put("/save", ~headers=[("cookie", cookie), ("x-csrf-token", token)])))
+  say("csrf patch no token", () => Http.test(site, Http.Request.patch("/save", ~headers=withCookie)))
+  say("csrf delete header", () => Http.test(site, Http.Request.delete("/save", ~headers=[("cookie", cookie), ("x-csrf-token", token)])))
+  say("csrf delete no token", () => Http.test(site, Http.Request.delete("/save", ~headers=withCookie)))
+  say("csrf query", () => Http.test(site, Http.Request.query("/save", ~headers=withCookie)))
+  let read = Http.test(site, Http.Request.get("/form", ~headers=withCookie))
+  Console.log(`csrf get: ${read.status} ${String.length(Http.Response.text(read))}`)
+  let own = [("cookie", cookie), ("x-csrf-token", token), ("host", "shop.example.com")]
+  say("csrf own origin", () => Http.test(site, Http.Request.put("/save", ~headers=Array.concat(own, [("origin", "https://shop.example.com")]))))
+  say("csrf listed origin", () => Http.test(site, Http.Request.put("/save", ~headers=Array.concat(own, [("origin", "https://admin.example.com")]))))
+  say("csrf other origin", () => Http.test(site, Http.Request.put("/save", ~headers=Array.concat(own, [("origin", "https://evil.example")]))))
+  say("csrf null origin", () => Http.test(site, Http.Request.put("/save", ~headers=Array.concat(own, [("origin", "null")]))))
+  let file = Form.makeFile("doc", Bytes.fromString("hello"), ~filename="a.txt")
+  let multipart = form([("_csrf", token), ("title", "upload")])->Form.appendFile(file)
+  say("csrf multipart field only", () => Http.test(site, Http.Request.post("/save", ~form=multipart, ~headers=withCookie)))
+  say("csrf multipart header", () => Http.test(site, Http.Request.post("/save", ~form=multipart, ~headers=[("cookie", cookie), ("x-csrf-token", token)])))
+  let plain = Http.router()->Http.get("/", req => Ok(Http.text(Http.Request.csrfToken(req))))
+  say("csrf token without middleware", () => Http.test(plain, Http.Request.get("/")))
+  panics("csrf bad cookie name", () => Http.Middleware.csrf(k, ~cookie="bad name"))
+  panics("csrf __Host- without secure", () => Http.Middleware.csrf(k, ~cookie="__Host-csrf"))
+  let custom = Http.router()
+    ->Http.use(Http.Middleware.csrf(k, ~cookie="__Host-csrf", ~field="token", ~header="x-token", ~secure=true))
+    ->Http.get("/form", req => Ok(Http.text(Http.Request.csrfToken(req))))
+    ->Http.post("/save", _ => Ok(Http.text("saved")))
+  let page = Http.test(custom, Http.Request.get("/form"))
+  let c = cookieOf(page)
+  Console.log(`csrf custom cookie: ${c->String.startsWith("__Host-csrf=")} ${Http.Headers.get(page.headers, "set-cookie")->Option.getOr("")->String.includes("Secure")}`)
+  say("csrf custom field", () => Http.test(custom, Http.Request.post("/save", ~form=form([("token", Http.Response.text(page))]), ~headers=[("cookie", c)])))
+  say("csrf custom header", () => Http.test(custom, Http.Request.post("/save", ~headers=[("cookie", c), ("x-token", Http.Response.text(page))])))
+
+  // rateLimit.
+  let limited = Http.router()
+    ->Http.use(Http.Middleware.rateLimit(~limit=2, ~window=Duration.seconds(600), ~key=byUser))
+    ->Http.get("/", _ => Ok(Http.text("hi")))
+  let ann = Http.Request.get("/", ~headers=[("x-user", "ann")])
+  for i in 1 to 4 {
+    let (res, entries) = Log.collect(() => Http.test(limited, ann))
+    let reset = Http.Headers.get(res.headers, "ratelimit-reset")->Option.flatMap(Int.parse(_))->Option.getOr(-1)
+    let retry = Http.Headers.get(res.headers, "retry-after")
+    Console.log(`rate ann ${i}: ${res.status} limit ${Http.Headers.get(res.headers, "ratelimit-limit")} remaining ${Http.Headers.get(res.headers, "ratelimit-remaining")} reset ok ${reset > 590 && reset <= 600} retry ${retry->Option.isSome} ${Http.Response.text(res)} {${logs(entries)}}`)
+  }
+  let bob = Http.test(limited, Http.Request.get("/", ~headers=[("x-user", "bob")]))
+  Console.log(`rate bob: ${bob.status} ${Http.Headers.get(bob.headers, "ratelimit-remaining")}`)
+  let quick = Http.router()
+    ->Http.use(Http.Middleware.rateLimit(~limit=1, ~window=Duration.seconds(1), ~key=byUser))
+    ->Http.get("/", _ => Ok(Http.text("hi")))
+  Console.log(`rate window: ${Http.test(quick, ann).status} ${Http.test(quick, ann).status}`)
+  Task.sleep(~ms=1100)
+  Console.log(`rate next window: ${Http.test(quick, ann).status}`)
+  panics("rate limit 0", () => Http.Middleware.rateLimit(~limit=0, ~window=Duration.seconds(1), ~key=byUser))
+  panics("rate window short", () => Http.Middleware.rateLimit(~limit=1, ~window=Duration.milliseconds(500), ~key=byUser))
+
+  // notFound, through the middleware, after Http.static, with ~onError.
+  let files = Map.fromEntries([("public/hello.txt", "hello")])
+  let pages = Http.router(~onError=(e: string) => Http.text(`error ${e}`, ~status=500))
+    ->Http.use(Http.Middleware.requestId)
+    ->Http.use(mark("mw"))
+    ->Http.static("public")
+    ->Http.get("/", _ => Ok(Http.text("home")))
+    ->Http.post("/only-post", _ => Ok(Http.text("posted")))
+    ->Http.notFound(req => {
+      if Http.Request.headers(req)->Http.Headers.has("x-fail") { return Error("lost") }
+      Ok(Http.html(Html.p([], [Html.text("No such page")]), ~status=404))
+    })
+  let (_, _) = Fs.withMemory(files, () => {
+    say("notFound", () => Http.test(pages, Http.Request.get("/missing")))
+    let res = Http.test(pages, Http.Request.get("/missing"))
+    Console.log(`notFound id: ${Http.Headers.has(res.headers, "x-request-id")}`)
+    say("notFound static", () => Http.test(pages, Http.Request.get("/hello.txt")))
+    say("notFound static missing", () => Http.test(pages, Http.Request.get("/nothing.txt")))
+    say("notFound head", () => Http.test(pages, Http.Request.head("/missing")))
+    say("notFound post", () => Http.test(pages, Http.Request.post("/missing")))
+    say("notFound 405 stays", () => Http.test(pages, Http.Request.get("/only-post")))
+    say("notFound error", () => Http.test(pages, Http.Request.get("/missing", ~headers=[("x-fail", "1")])))
+  })
+  let moved = Http.router()->Http.notFound(_ => Ok({...Http.text("", ~status=301), headers: Http.Headers.fromArray([("location", "/")])}))
+  say("notFound redirect", () => Http.test(moved, Http.Request.get("/old")))
+  panics("notFound twice", () => Http.router()->Http.notFound(_ => Ok(Http.noContent()))->Http.notFound(_ => Ok(Http.noContent())))
+
+  // prerender with ~notFound.
+  let static = Http.router()
+    ->Http.use(mark("mw"))
+    ->Http.get("/", _ => Ok(Http.text("home")))
+    ->Http.get("/:name", req => Ok(Http.text(`page ${Http.param(req, "name")}`)))
+    ->Http.notFound(_ => Ok(Http.text("missing page", ~status=404)))
+  let (built, out) = Fs.withMemory(Map.make(), () => Http.prerender(static, ~paths=["/", "/about"], ~outDir="dist", ~notFound="404.html"))
+  Console.log(`prerender: ${built} ${out->Map.entries}`)
+  let (nested, out) = Fs.withMemory(Map.make(), () => Http.prerender(static, ~paths=[], ~outDir="dist", ~notFound="errors/404.html"))
+  Console.log(`prerender nested: ${nested} ${out->Map.entries}`)
+  let plainSite = Http.router()->Http.get("/", _ => Ok(Http.text("home")))
+  let (noHandler, out) = Fs.withMemory(Map.make(), () => Http.prerender(plainSite, ~paths=["/"], ~outDir="dist", ~notFound="404.html"))
+  Console.log(`prerender without notFound: ${noHandler} ${out->Map.entries}`)
+  let wrong = plainSite->Http.notFound(_ => Ok(Http.text("oops")))
+  let (status, _) = Fs.withMemory(Map.make(), () => Http.prerender(wrong, ~paths=[], ~outDir="dist", ~notFound="404.html"))
+  Console.log(`prerender 200: ${status}`)
+  switch status {
+  | Error(e) => Console.log(`${e}`)
+  | Ok(_) => ()
+  }
+  for name in ["../404.html", "", "errors/", "a//b.html"] {
+    let (bad, _) = Fs.withMemory(Map.make(), () => Http.prerender(static, ~paths=[], ~outDir="dist", ~notFound=name))
+    Console.log(`prerender ${name}: ${bad}`)
+  }
+  let (same, _) = Fs.withMemory(Map.make(), () => Http.prerender(static, ~paths=["/404.html"], ~outDir="dist", ~notFound="404.html"))
+  Console.log(`prerender same file: ${same}`)
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}{}", run.stdout, run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn middleware_over_the_wire() {
+    // T217 (D235–D239): the middleware of `Http.Middleware` in a real
+    // server: `recover` runs the rest on a task of its own, so a large
+    // multipart upload read as it arrives, through `csrf`, still works
+    // there; a panic is a 500 with the headers of the middleware outside
+    // `recover`, and the server goes on; the keys `rateLimit` keeps come
+    // from requests whose arenas are freed, and are still counted; a
+    // preflight; `Http.notFound`. The leak check runs at the end.
+    let served = Served::start(
+        "mwwire",
+        r##"let byKey = (req: Http.request) =>
+  Http.Request.headers(req)->Http.Headers.get("x-key")->Option.getOr("anon")
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let Ok(k) = Http.Cookie.key(Bytes.fromString("0123456789abcdef0123456789abcdef")) else { return Ok() }
+  let app = Http.router()
+    ->Http.use(Http.Middleware.logger)
+    ->Http.use(Http.Middleware.requestId)
+    ->Http.use(Http.Middleware.recover)
+    ->Http.use(Http.Middleware.cors(~origins=["https://app.example.com"]))
+    ->Http.use(Http.Middleware.rateLimit(~limit=1000, ~window=Duration.seconds(600), ~key=byKey))
+    ->Http.use(Http.Middleware.csrf(k))
+    ->Http.get("/form", req => Ok(Http.text(Http.Request.csrfToken(req))))
+    ->Http.post("/save", req => {
+      let form = req->Http.Request.formData?
+      Ok(Http.text(`saved ${Form.get(form, "title")->Option.getOr("-")}`))
+    })
+    ->Http.post("/upload", req => {
+      let form = req->Http.Request.formData?
+      let sizes = Form.files(form)->Array.map(f => `${f.filename}=${f.size}`)->Array.join(",")
+      Ok(Http.text(`${Form.get(form, "title")->Option.getOr("-")} ${sizes}`))
+    })
+    ->Http.get("/boom", _ => panic("boom"))
+    ->Http.get("/hi", _ => Ok(Http.text("hi")))
+    ->Http.notFound(_ => Ok(Http.text("custom 404", ~status=404)))
+  Console.log("listening")
+  Http.serve(app, ~port=port)?
+  Console.log("stopped")
+  Ok()
+}
+"##,
+    );
+    let port = served.port;
+    let one = |request: &str| {
+        let mut answers = pipelined(port, request);
+        assert_eq!(answers.len(), 1, "{request}");
+        answers.remove(0)
+    };
+    let header = |head: &str, name: &str| -> String {
+        head.lines()
+            .find_map(|l| l.strip_prefix(&format!("{name}: ")))
+            .unwrap_or("")
+            .to_string()
+    };
+
+    // The token and its cookie.
+    let page = one("GET /form HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n");
+    assert!(page.0.starts_with("HTTP/1.1 200"), "{}", page.0);
+    let cookie = header(&page.0, "set-cookie");
+    let cookie = cookie.split(';').next().unwrap().to_string();
+    let token = String::from_utf8(page.1.clone()).unwrap();
+    assert_eq!(token.len(), 86);
+    assert_eq!(header(&page.0, "x-request-id").len(), 36);
+
+    // An urlencoded form with the token, and one without.
+    let body = format!("title=milk&_csrf={token}");
+    let saved = one(&format!(
+        "POST /save HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncookie: {cookie}\r\ncontent-type: application/x-www-form-urlencoded\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len()
+    ));
+    assert_eq!(saved.1, b"saved milk", "{}", saved.0);
+    let forged = one(&format!(
+        "POST /save HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncookie: {cookie}\r\norigin: http://x\r\ncontent-type: application/x-www-form-urlencoded\r\ncontent-length: 10\r\n\r\ntitle=milk"
+    ));
+    assert!(forged.0.starts_with("HTTP/1.1 403"), "{}", forged.0);
+    let elsewhere = one(&format!(
+        "POST /save HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncookie: {cookie}\r\norigin: https://evil.example\r\nx-csrf-token: {token}\r\ncontent-length: 0\r\n\r\n"
+    ));
+    assert!(elsewhere.0.starts_with("HTTP/1.1 403"), "{}", elsewhere.0);
+
+    // A multipart upload of 300 KB, written to a temporary file as it
+    // arrives, on the task `recover` runs it on.
+    let file: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    let boundary = "----hexwire";
+    let mut upload = Vec::new();
+    upload.extend_from_slice(format!("--{boundary}\r\ncontent-disposition: form-data; name=\"title\"\r\n\r\ndoc\r\n--{boundary}\r\ncontent-disposition: form-data; name=\"f\"; filename=\"a.bin\"\r\ncontent-type: application/octet-stream\r\n\r\n").as_bytes());
+    upload.extend_from_slice(&file);
+    upload.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let mut request = format!(
+        "POST /upload HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncookie: {cookie}\r\nx-csrf-token: {token}\r\ncontent-type: multipart/form-data; boundary={boundary}\r\ncontent-length: {}\r\n\r\n",
+        upload.len()
+    )
+    .into_bytes();
+    request.extend_from_slice(&upload);
+    let uploaded = {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        stream.write_all(&request).unwrap();
+        let mut raw = Vec::new();
+        let _ = stream.read_to_end(&mut raw);
+        String::from_utf8_lossy(&raw).to_string()
+    };
+    assert!(uploaded.starts_with("HTTP/1.1 200"), "{uploaded}");
+    assert!(uploaded.ends_with("doc a.bin=300000"), "{uploaded}");
+
+    // A panic: a 500 that `requestId` outside `recover` still marks, and
+    // the next request on the same connection is answered.
+    let answers = pipelined(
+        port,
+        "GET /boom HTTP/1.1\r\nhost: x\r\nx-request-id: wire-1\r\n\r\nGET /hi HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n",
+    );
+    assert_eq!(answers.len(), 2);
+    assert!(answers[0].0.starts_with("HTTP/1.1 500"), "{}", answers[0].0);
+    assert_eq!(header(&answers[0].0, "x-request-id"), "wire-1");
+    assert_eq!(answers[1].1, b"hi");
+
+    // 300 keys, twice, on one connection: the second round finds the
+    // counts of the first.
+    let mut requests = String::new();
+    for round in 0..2 {
+        for i in 0..300 {
+            let close = if round == 1 && i == 299 {
+                "connection: close\r\n"
+            } else {
+                ""
+            };
+            requests.push_str(&format!(
+                "GET /hi HTTP/1.1\r\nhost: x\r\nx-key: key-{i}-{}\r\n{close}\r\n",
+                "k".repeat(i % 40)
+            ));
+        }
+    }
+    let answers = pipelined(port, &requests);
+    assert_eq!(answers.len(), 600);
+    for (n, answer) in answers.iter().enumerate() {
+        let want = if n < 300 { "999" } else { "998" };
+        assert_eq!(
+            header(&answer.0, "ratelimit-remaining"),
+            want,
+            "{n}: {}",
+            answer.0
+        );
+    }
+
+    // A preflight, and a path no route takes.
+    let preflight = one("OPTIONS /save HTTP/1.1\r\nhost: x\r\nconnection: close\r\norigin: https://app.example.com\r\naccess-control-request-method: POST\r\n\r\n");
+    assert!(preflight.0.starts_with("HTTP/1.1 204"), "{}", preflight.0);
+    assert_eq!(
+        header(&preflight.0, "access-control-allow-origin"),
+        "https://app.example.com"
+    );
+    let missing = one("GET /nowhere HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n");
+    assert!(missing.0.starts_with("HTTP/1.1 404"), "{}", missing.0);
+    assert_eq!(missing.1, b"custom 404");
+    assert_eq!(header(&missing.0, "x-request-id").len(), 36);
+
+    let ended = served.stop();
+    assert_eq!(ended.status, 0, "{}", ended.stderr);
+    assert_eq!(ended.stdout, "listening\nstopped\n");
+    assert!(
+        ended
+            .stderr
+            .contains("msg=\"request panicked\" method=GET path=/boom id=wire-1 panic=boom"),
+        "{}",
+        ended.stderr
+    );
+    assert!(
+        ended
+            .stderr
+            .contains("msg=request method=GET path=/boom status=500"),
+        "{}",
+        ended.stderr
+    );
+    assert!(
+        ended
+            .stderr
+            .contains("msg=\"csrf refused\" method=POST path=/save"),
+        "{}",
+        ended.stderr
+    );
+}

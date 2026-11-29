@@ -1,0 +1,89 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+recover: 500 content-type: text/plain; charset=utf-8 => [internal server error] {ERROR request panicked method=GET path=/boom panic=boom; INFO request method=GET path=/boom status=500}
+recover id: 36 logged with it: true
+id given: 200 content-type: text/plain; charset=utf-8 => [abc.123_X] {INFO request method=GET path=/id status=200}
+id header: Some("abc.123_X")
+id refused 0: 36 true true
+id refused 9: 36 true true
+id refused 201: 36 true true
+id refused 2: 36 true true
+id refused 6: 36 true true
+id 200
+recover outermost: 500 content-type: text/plain; charset=utf-8 => [internal server error] {ERROR request panicked method=GET path=/boom panic=deep}
+no recover: 500 content-type: text/plain; charset=utf-8 => [internal server error] id: false
+order: 200 content-type: text/plain; charset=utf-8 => [a(b(c(route)))]
+order 404: 404 content-type: text/plain; charset=utf-8 => [a(b(c(not found)))]
+cors allowed: 200 access-control-allow-origin: https://app.example.com | access-control-expose-headers: x-total | content-type: text/plain; charset=utf-8 | vary: Origin => [data]
+cors case: 200 access-control-allow-origin: http://other.example:8080 | access-control-expose-headers: x-total | content-type: text/plain; charset=utf-8 | vary: Origin => [data]
+cors other: 200 content-type: text/plain; charset=utf-8 => [data]
+cors no origin: 200 content-type: text/plain; charset=utf-8 => [data]
+cors preflight: 204 access-control-allow-headers: content-type, hx-request | access-control-allow-methods: GET, HEAD, POST, PUT, PATCH, DELETE | access-control-allow-origin: https://app.example.com | vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers => []
+cors preflight other: 204 vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers => []
+cors preflight unknown path: 204 access-control-allow-headers: content-type, hx-request | access-control-allow-methods: GET, HEAD, POST, PUT, PATCH, DELETE | access-control-allow-origin: https://app.example.com | vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers => []
+cors options not preflight: 405 access-control-allow-origin: https://app.example.com | access-control-expose-headers: x-total | allow: GET, POST | content-type: text/plain; charset=utf-8 | vary: Origin => [method not allowed]
+cors post: 200 access-control-allow-origin: https://app.example.com | access-control-expose-headers: x-total | content-type: text/plain; charset=utf-8 | vary: Origin => [posted]
+cors any: 200 access-control-allow-origin: * | content-type: text/plain; charset=utf-8 => [data]
+cors any preflight: 204 access-control-allow-headers: content-type, hx-request | access-control-allow-methods: GET, PUT | access-control-allow-origin: * | access-control-max-age: 600 | vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers => []
+cors credentials: 200 access-control-allow-credentials: true | access-control-allow-origin: https://app.example.com | content-type: text/plain; charset=utf-8 | vary: Origin => [data]
+cors credentials preflight: 204 access-control-allow-credentials: true | access-control-allow-methods: GET, HEAD, POST, PUT, PATCH, DELETE | access-control-allow-origin: https://app.example.com | vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers => []
+cors empty: panic: Http.Middleware.cors: ~origins is empty, so no page may call; list the origins, as ["https://app.example.com"], or give ["*"]
+cors any credentials: panic: Http.Middleware.cors: browsers refuse ~origins=["*"] with ~credentials=true; list the origins that may send cookies
+csrf cookie: Path=/; HttpOnly; SameSite=Lax name true
+csrf token: 86 new each time: true cookie kept: true
+csrf form: 200 content-type: text/plain; charset=utf-8 => [saved milk]
+csrf second token: 200 content-type: text/plain; charset=utf-8 => [saved eggs]
+csrf no token: 403 content-type: text/plain; charset=utf-8 => [forbidden: CSRF check failed] {WARN csrf refused method=POST path=/save reason=no token}
+csrf bad token: 403 content-type: text/plain; charset=utf-8 => [forbidden: CSRF check failed] {WARN csrf refused method=POST path=/save reason=bad token}
+csrf changed token: 403 content-type: text/plain; charset=utf-8 => [forbidden: CSRF check failed] {WARN csrf refused method=POST path=/save reason=bad token}
+csrf no cookie: 403 content-type: text/plain; charset=utf-8 => [forbidden: CSRF check failed] {WARN csrf refused method=POST path=/save reason=no cookie}
+csrf cookie of another key: 403 content-type: text/plain; charset=utf-8 => [forbidden: CSRF check failed] {WARN csrf refused method=POST path=/save reason=no cookie}
+csrf header: 200 content-type: text/plain; charset=utf-8 => [put]
+csrf patch no token: 403 content-type: text/plain; charset=utf-8 => [forbidden: CSRF check failed] {WARN csrf refused method=PATCH path=/save reason=no token}
+csrf delete header: 200 content-type: text/plain; charset=utf-8 => [deleted]
+csrf delete no token: 403 content-type: text/plain; charset=utf-8 => [forbidden: CSRF check failed] {WARN csrf refused method=DELETE path=/save reason=no token}
+csrf query: 200 content-type: text/plain; charset=utf-8 => [queried]
+csrf get: 200 86
+csrf own origin: 200 content-type: text/plain; charset=utf-8 => [put]
+csrf listed origin: 200 content-type: text/plain; charset=utf-8 => [put]
+csrf other origin: 403 content-type: text/plain; charset=utf-8 => [forbidden: CSRF check failed] {WARN csrf refused method=PUT path=/save reason=origin}
+csrf null origin: 403 content-type: text/plain; charset=utf-8 => [forbidden: CSRF check failed] {WARN csrf refused method=PUT path=/save reason=origin}
+csrf multipart field only: 403 content-type: text/plain; charset=utf-8 => [forbidden: CSRF check failed] {WARN csrf refused method=POST path=/save reason=no token}
+csrf multipart header: 200 content-type: text/plain; charset=utf-8 => [saved upload]
+csrf token without middleware: 500 content-type: text/plain; charset=utf-8 => [internal server error] {ERROR request panicked method=GET path=/ panic=Http.Request.csrfToken: the router has no CSRF middleware around this handler; add ->Http.use(Http.Middleware.csrf(key))}
+csrf bad cookie name: panic: Http.Cookie.setSigned: "bad name" is not a cookie name: a name is not empty and has no space, no control character and none of ( ) < > @ , ; : / [ ] ? = a quote or a backslash
+csrf __Host- without secure: panic: Http.Cookie.setSigned: "__Host-csrf" starts with __Host-, so the cookie needs ~secure=true, ~path="/" and no ~domain
+csrf custom cookie: true true
+csrf custom field: 200 content-type: text/plain; charset=utf-8 => [saved]
+csrf custom header: 200 content-type: text/plain; charset=utf-8 => [saved]
+rate ann 1: 200 limit Some("2") remaining Some("1") reset ok true retry false hi {}
+rate ann 2: 200 limit Some("2") remaining Some("0") reset ok true retry false hi {}
+rate ann 3: 429 limit Some("2") remaining Some("0") reset ok true retry true too many requests {WARN rate limited method=GET path=/}
+rate ann 4: 429 limit Some("2") remaining Some("0") reset ok true retry true too many requests {}
+rate bob: 200 Some("1")
+rate window: 200 429
+rate next window: 200
+rate limit 0: panic: Http.Middleware.rateLimit: ~limit is 0; let at least 1 request through in a window
+rate window short: panic: Http.Middleware.rateLimit: ~window is shorter than a second; give one of a second or more
+notFound: 404 content-type: text/plain; charset=utf-8 => [mw(<p>No such page</p>)]
+notFound id: true
+notFound static: 200 content-type: text/plain; charset=utf-8 => [mw(hello)]
+notFound static missing: 404 content-type: text/plain; charset=utf-8 => [mw(<p>No such page</p>)]
+notFound head: 404 content-type: text/plain; charset=utf-8 => []
+notFound post: 404 content-type: text/plain; charset=utf-8 => [mw(<p>No such page</p>)]
+notFound 405 stays: 405 content-type: text/plain; charset=utf-8 => [mw(method not allowed)]
+notFound error: 500 content-type: text/plain; charset=utf-8 => [mw(error lost)]
+notFound redirect: 301 location: / => []
+notFound twice: panic: Http.notFound: the router has an answer for paths no route takes already; give it once
+prerender: Ok() [("dist/404.html", "mw(missing page)"), ("dist/about/index.html", "mw(page about)"), ("dist/index.html", "mw(home)")]
+prerender nested: Ok() [("dist/errors/404.html", "mw(missing page)")]
+prerender without notFound: Ok() [("dist/404.html", "not found"), ("dist/index.html", "home")]
+prerender 200: Error(cannot prerender ~notFound="404.html": Http.notFound answered 200; give its page ~status=404)
+cannot prerender ~notFound="404.html": Http.notFound answered 200; give its page ~status=404
+prerender ../404.html: Error(cannot prerender "/../404.html": ".." would leave ~outDir or repeat a folder; write the path without it)
+prerender : Error(cannot prerender "/": ~notFound names a file, as "404.html", not a folder)
+prerender errors/: Error(cannot prerender "/errors/": ~notFound names a file, as "404.html", not a folder)
+prerender a//b.html: Error(cannot prerender "/a//b.html": it has an empty segment ("//"); write the path with one "/" between names)
+prerender same file: Error(cannot prerender "/404.html": it would write dist/404.html, which "/404.html" already wrote; list only one of them)

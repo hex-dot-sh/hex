@@ -121,13 +121,18 @@ Masih di sini (2026-11-14):
 | D210 | diputuskan | situs dokumentasi Hex dibuat dengan Hex (`docs/plan-docs.md`): referensi bahasa dan stdlib, Markdown lewat modul `Markdown` (D192), `hex doc --json` (D211), berbahasa Inggris; paket di `docs/site/`, pewarna sintaks ditulis di Hex, `search.json` dengan skrip kecil, bagian spec yang sementara tampil apa adanya; host (e) ditunda; DOC1 selesai, DOC2–DOC15 belum |
 | D211 | diputuskan | `hex doc --json`: `target/doc/doc.json` saja, signature sebagai teks dengan rentang tautan, `version: 1` dan boleh berubah sebelum v0.1, modul yang sama dengan HTML; HTML `hex doc` ikut merender Markdown (DOC6); DOC5 dan DOC6 belum dikerjakan |
 | D212 | diputuskan | bentuk `Markdown.t` (DOC2 selesai, DOC3 dan DOC4 belum): dua variant `block`/`inline` dan `t = array<block>`, `tight` di list, tanpa posisi, footnote di tempatnya dan dikumpulkan `toHtml`, definisi tautan tidak disimpan, `SoftBreak`, id judul saat `parse`, autolink GFM tidak dibaca, URL berbahaya dikosongkan tanpa `~allowHtml`; spec ditulis sesuai usulan |
-| D213 | diputuskan | halaman 404 sendiri (temuan DOC7): situs docs menulis `404.html` sendiri dengan `Fs` (DOC14, belum); `Http.notFound(r, handler)` dan `~notFound` di `Http.prerender` untuk fase server web M6, di dekat T217, belum punya nomor tugas dan spec |
+| D213 | diputuskan | halaman 404 sendiri (temuan DOC7): situs docs menulis `404.html` sendiri dengan `Fs` (DOC14, belum); `Http.notFound(r, handler)` dan `~notFound` di `Http.prerender` selesai di T217 (D239), stdlib §5 ditulis |
 | D214 | diputuskan | kehabisan memori mengakhiri program (`panic: out of memory`, status 101), seperti Go; fungsi stdlib menolak panjang mustahil dengan panic yang bisa ditangkap (B6 selesai); sesuai usulan (A) |
 | D215 | terbuka | contoh di situs dokumentasi yang bisa dijalankan pembaca (playground): server ber-sandbox, WASM di browser, atau hanya tanda "dijalankan saat build"; diputuskan bersama host (D210 (e)), tidak menahan DOC mana pun |
 | D220 | diputuskan | variabel tipe yang pertama disebut di anotasi `let` lokal milik `let` itu dan generik bersamanya; yang sudah disebut anotasi luar tetap milik luar (B11 selesai); sesuai usulan (A) |
 | D222 | diputuskan | bentuk `Http.static` (T216): static dicoba sebelum route dan jatuh ke route kalau berkas tidak ada, `~cacheControl` bawaan, bentuk ETag, folder dan `index.html`, dotfile, 404 untuk semua yang ditolak, `If-Range`, varian `.br`/`.gz` |
 | D223 | diputuskan | metadata berkas untuk `Http.static` (T216): `Fs.stat` dan `Fs.realPath` publik atau `pub(package)`, perilaku di `Fs.withMemory`, symlink keluar |
 | D224 | diputuskan | modul `Mime` (T216): `option<string>` untuk jenis yang tidak dikenal, tabel bawaan, charset ditambah `Http.static`, letak `lib/hex/Mime.hex` |
+| D235 | diputuskan | bentuk middleware bawaan (T217 dan T237 selesai): nilai atau fungsi, field tersembunyi `locals` dengan `Http.Request.id` dan `csrfToken`, `recover` lewat `Task.isolate`, `requestId` dari `x-request-id` atau UUID, urutan yang disarankan, static ikut dibungkus, tanpa CSP; `Http.put`, `Http.Request.put`/`head` (T237) |
+| D236 | diputuskan | `Http.Middleware.cors` (T217 selesai), `Http.Request.options`: `~origins` wajib, preflight dijawab 204, header dipantulkan bawaan, `*` dengan credentials panic |
+| D237 | diputuskan | `Http.Middleware.csrf` (T217 selesai): signed double-submit cookie, token di-mask, `Origin` sama-asal atau `~origins`, token dari header atau field urlencoded (multipart lewat header), 403 |
+| D238 | diputuskan | `Http.Middleware.rateLimit` (T217 selesai): `~key` wajib, jendela tetap di memori, header `RateLimit-*`, 429 dengan `Retry-After`, 100.000 kunci per jendela lalu gagal tertutup |
+| D239 | diputuskan | `Http.notFound` dan `~notFound` di `Http.prerender` (T217 selesai, D213 (b)); `NotFoundStatus`: status dari handler, 405 tetap, prerender meminta lewat router tanpa route, harus 404 |
 
 ---
 
@@ -8537,7 +8542,7 @@ Masih di sini (2026-11-14):
   diberikan di rencana M6 oleh sesi yang mengerjakan fase itu, dan
   stdlib §5 ditulis di tugas itu; catatannya ada di bawah T217.
 - **Status:** diputuskan (Damaera, 2026-11-29); (a) menunggu DOC14, (b)
-  belum punya nomor tugas di `docs/plan-m6.md`
+  dikerjakan di T217 (rinciannya D239)
 
 ## [2026-11-29] D214. Kehabisan memori: seluruh program, atau task-nya saja (B6)
 - **Konteks:** spec tidak menyebut kehabisan memori. Reference §11
@@ -8815,3 +8820,203 @@ Masih di sini (2026-11-14):
 - **Dikerjakan di T216 (2026-11-29):** sesuai keputusan; tabel ditulis
   sebagai `switch`, bukan array di tingkat modul, karena array itu dibangun
   saat program yang menyebut `Http` mulai.
+
+## [2026-11-29] D235. Bentuk middleware bawaan, nilai dari middleware ke handler, `recover` dan `requestId` (T217, T237)
+- **Konteks:** stdlib §5 hanya menyebut nama: `Http.Middleware.logger`,
+  `recover` ("a handler's panic becomes a 500 and a log line"),
+  `requestId`, `cors`, `csrf` dan `rateLimit`. Tipe `middleware` sudah
+  ada: `(request, request => response) => response`, dan `Http.use`
+  memasangnya, yang pertama ditambahkan paling luar. Yang tidak ditulis
+  spec: bentuk tiap middleware (nilai atau fungsi yang memberi
+  middleware), bagaimana handler membaca nilai yang dibuat middleware
+  (id request, token CSRF), dan apa beda `recover` dengan 500 yang
+  sudah dibuat server dan `Http.test` untuk setiap panic.
+- **(a) Bentuk.** Yang tanpa pilihan adalah nilai, seperti `logger`:
+  `Http.Middleware.recover` dan `requestId`. Yang punya pilihan adalah
+  fungsi yang memberi middleware: `cors(~origins, ...)`, `csrf(key,
+  ...)`, `rateLimit(~limit, ~window, ~key)` (D236–D238).
+- **(b) Nilai ke handler.** `request` (opaque) mendapat satu field
+  tersembunyi `locals: array<(string, string)>`; middleware meneruskan
+  `{...req, locals}` ke `next`. Pembacanya publik dan bertipe, di modul
+  `Request`: `Http.Request.id(req): option<string>` (`None` tanpa
+  `requestId`) dan `Http.Request.csrfToken(req): string` (panic dengan
+  pesan "add `Http.Middleware.csrf(key)` to the router" tanpa `csrf`,
+  seperti `Http.param`). Opsi lain: (b2) `requestId` menulis
+  `x-request-id` ke header request, jadi `Http.Request.headers`
+  menunjukkannya (perlu header tambahan di sisi Hex atau runtime), dan
+  token CSRF tetap lewat pembaca; (b3) peta `Http.Request.local(req,
+  name)` yang umum, seperti `res.locals` di Express (tanpa tipe dan
+  nama yang bisa salah ketik).
+- **(c) `recover`.** Menjalankan `next` di `Task.isolate`; panic menjadi
+  `500` teks `internal server error`, dicatat `ERROR request panicked`
+  dengan `method`, `path`, `panic` (dan `id` kalau ada), seperti yang
+  dilakukan server sekarang. Bedanya: middleware di luar `recover`
+  melihat jawaban 500 itu (logger mencatat status 500, `requestId` dan
+  `cors` menambah header-nya), dan panic di middleware yang ditambahkan
+  sesudahnya ikut tertangkap. Panic di luar `recover` tetap ditangani
+  server seperti sekarang. Panic di `~feed` stream atau di handler
+  WebSocket terjadi sesudah jawaban dikembalikan, jadi tidak lewat
+  `recover` (tetap dicatat seperti D199/D200).
+- **(d) `requestId`.** Memakai `x-request-id` dari request kalau ada dan
+  berisi 1–200 karakter ASCII yang terlihat (0x21–0x7E, seperti Rails
+  yang membersihkannya), kalau tidak membuat `Crypto.uuid()`. Id
+  dikembalikan di header jawaban `x-request-id` dan dibaca handler
+  dengan `Http.Request.id`. `logger` dan `recover` menambah field
+  `id=...` kalau `requestId` dipasang lebih dulu (lebih luar). Tanpa
+  pilihan nama header.
+- **(e) Urutan yang disarankan** di doc dan stdlib §5:
+  `logger`, `requestId`, `recover`, `cors`, `rateLimit`, `csrf`, lalu
+  route. Tidak ada urutan yang dipaksa.
+- **(f) Interaksi dengan `Http.static` (D222).** Static sudah dicoba di
+  dalam `route`, yang dibungkus middleware, jadi middleware membungkus
+  jawaban static juga (logger mencatatnya, `rateLimit` menghitungnya;
+  `csrf` tidak mengubahnya karena static hanya `GET`/`HEAD`). Ini
+  ditulis di stdlib §5, bukan diubah.
+- **(g) CSP.** Tidak ada middleware yang menambah header
+  `Content-Security-Policy`, jadi tinjauan `hx-csp` (D193 (c)) tidak
+  terpicu di T217 dan tetap terbuka untuk tugas yang menambah CSP.
+- **(h) `Http.put` (T237).** `@Http.Route.put` ada, tetapi route string
+  `Http.put(r, pattern, handler)` belum, padahal test T237 meminta
+  route string `PUT`. Usulan: tambahkan `Http.put` (seperti
+  `Http.patch`) bersama `Http.Request.put(target, ~body, ~form,
+  ~headers)` dan `Http.Request.head(target, ~headers)`. `Http.test`
+  untuk `HEAD` memberi jawaban route `GET` dengan body kosong, status
+  dan header tetap (seperti server, yang tidak mengirim body).
+- **Usulan:** (a), (b), (c), (d), (e), (f), (g), (h) seperti ditulis.
+- **Keputusan (Damaera, 2026-11-29):** semua usulan, seperti ditulis.
+- **Status:** diputuskan (Damaera, 2026-11-29); dikerjakan di T217/T237
+
+## [2026-11-29] D236. `Http.Middleware.cors` (T217)
+- **Konteks:** stdlib §5 hanya menyebut `cors`.
+- **(a) Bentuk.** `cors(~origins: array<string>, ~methods=["GET",
+  "HEAD", "POST", "PUT", "PATCH", "DELETE"], ~headers=[],
+  ~exposeHeaders=[], ~credentials=false, ~maxAge: option<Duration.t>=?)`.
+  `~origins` wajib (tanpa bawaan `*`): asal persis seperti
+  `https://app.example.com` (huruf besar-kecil tidak dibedakan), atau
+  `["*"]` untuk semua. `["*"]` dengan `~credentials=true` panic saat
+  dibuat (browser menolaknya), dengan saran menulis daftar asalnya.
+- **(b) Preflight** (`OPTIONS` dengan `Origin` dan
+  `Access-Control-Request-Method`) dijawab middleware dengan `204` dan
+  tidak sampai ke route: `Access-Control-Allow-Origin`,
+  `-Allow-Methods`, `-Allow-Headers` (`~headers`, atau kalau kosong
+  isi `Access-Control-Request-Headers` dipantulkan, seperti paket
+  `cors` Node), `-Max-Age` kalau diberikan, `-Allow-Credentials: true`
+  kalau diminta, dan `Vary: Origin, Access-Control-Request-Method,
+  Access-Control-Request-Headers`. Asal yang tidak diizinkan tetap
+  dapat `204`, tanpa header `Access-Control-*`, jadi browser menolak.
+- **(c) Request biasa** dengan `Origin` yang diizinkan: jawaban route
+  mendapat `Access-Control-Allow-Origin` (asal itu sendiri, atau `*`),
+  `Vary: Origin` (kecuali `*`), `-Allow-Credentials` dan
+  `-Expose-Headers` kalau diberikan. Tanpa `Origin`, atau asal lain:
+  jawaban tidak diubah. Request tidak pernah ditolak oleh `cors`; yang
+  menolak adalah browser (CSRF urusan `csrf`).
+- **(d) `Http.Request.options(target, ~headers)`** untuk `Http.test`,
+  seperti `head` (T237): tanpa itu preflight tidak bisa dicoba tanpa
+  soket.
+- **Usulan:** (a), (b), (c), (d).
+- **Keputusan (Damaera, 2026-11-29):** semua usulan, seperti ditulis.
+- **Status:** diputuskan (Damaera, 2026-11-29); dikerjakan di T217/T237
+
+## [2026-11-29] D237. `Http.Middleware.csrf` (T217)
+- **Konteks:** plan T217: token dalam cookie bertanda tangan dari T212,
+  dicek di `POST`, `PUT`, `PATCH` dan `DELETE`, dan `Origin` harus cocok.
+  Spec tidak menyebut nama cookie dan field, dari mana token dibaca,
+  jawaban penolakan, dan body multipart (dibaca sekali, D206).
+- **(a) Bentuk.** `csrf(key: Http.Cookie.key, ~origins=[],
+  ~cookie="csrf", ~field="_csrf", ~header="x-csrf-token",
+  ~secure=false)`: pola "signed double-submit cookie" OWASP. Token acak
+  32 byte disimpan dengan `Http.Cookie.setSigned` (HttpOnly,
+  `SameSite=Lax`, tanpa `maxAge`, `~secure` diteruskan) di jawaban
+  request yang belum punya cookie sah; yang sudah punya memakai token
+  itu.
+- **(b) Token untuk halaman.** `Http.Request.csrfToken(req)` (D235 (b))
+  memberi token yang di-*mask* setiap kali dipanggil (32 byte acak lalu
+  token XOR byte itu, base64url), seperti Rails dan gorilla/csrf, supaya
+  token di halaman yang dikompres (`~compress=true`) tidak bisa ditebak
+  lewat BREACH. Halaman menaruhnya di `<input type="hidden"
+  name="_csrf">`, atau htmx mengirimnya di `hx-headers` sebagai
+  `x-csrf-token`.
+- **(c) Pemeriksaan** di `POST`, `PUT`, `PATCH`, `DELETE` (bukan `GET`,
+  `HEAD`, `OPTIONS`, `QUERY`, yang hanya membaca):
+  1. `Origin`, kalau ada, harus asal server sendiri (host dan port
+     `Host`, seperti `originAllowed` WebSocket, D200) atau ada di
+     `~origins`; `Origin: null` ditolak. Tanpa `Origin` (klien bukan
+     browser, atau browser lama) hanya token yang diperiksa.
+  2. Token dari header `~header`, atau dari field `~field` body
+     `application/x-www-form-urlencoded` (sudah ada di memori, dibaca
+     tanpa menghabiskannya), harus cocok dengan cookie (dibandingkan
+     dengan `Crypto.equal`). Body `multipart/form-data` dibaca
+     sekali, saat handler meminta (D206), jadi token untuk form dengan
+     file dikirim di header (htmx `hx-headers`); form multipart HTML
+     tanpa JavaScript belum didukung. Opsi lain: middleware membaca
+     form multipart dan menyimpannya untuk `formData` handler (batas
+     `~maxBytes` handler jadi tidak berlaku), atau membaca token juga
+     dari query string `?_csrf=` (tercatat di log dan `Referer`).
+- **(d) Penolakan:** `403` teks `forbidden: CSRF check failed`, dicatat
+  `WARN csrf refused` dengan `method`, `path` dan alasannya (`origin`,
+  `missing token`, `bad token`); handler tidak dijalankan. Tanpa pilihan
+  halaman sendiri (bisa dibungkus middleware lain yang melihat 403).
+- **Usulan:** (a), (b), (c) dengan header untuk multipart, (d).
+- **Keputusan (Damaera, 2026-11-29):** semua usulan, seperti ditulis.
+- **Status:** diputuskan (Damaera, 2026-11-29); dikerjakan di T217/T237
+
+## [2026-11-29] D238. `Http.Middleware.rateLimit` (T217)
+- **Konteks:** plan T217: "per kunci, di memori". Spec tidak menyebut
+  algoritma, kunci bawaan, header, dan perilaku saat memori penuh.
+  Runtime tidak memberi alamat klien ke Hex (tidak ada
+  `remoteAddress`), jadi kunci per IP tidak bisa jadi bawaan tanpa
+  mengubah runtime.
+- **(a) Bentuk.** `rateLimit(~limit: int, ~window: Duration.t, ~key:
+  request => string)`. `~key` wajib, seperti `keyGenerator`
+  hono-rate-limiter: misalnya `x-forwarded-for` di belakang proxy, atau
+  kunci API. `~limit` < 1 atau `~window` kurang dari 1 detik panic.
+  Opsi lain: tambah `Http.Request.remoteAddress` di runtime (tugas
+  sendiri) dan jadikan itu bawaan `~key`.
+- **(b) Algoritma:** jendela tetap (fixed window) yang berurutan sejak
+  middleware dibuat, seperti MemoryStore express-rate-limit (bukan
+  sejajar jam, supaya test tidak bergantung pada jam): hitungan per kunci
+  dalam `Shared.t<Map>` milik middleware itu; saat jendela berganti
+  seluruh peta dikosongkan, jadi memori terbatas pada kunci dalam satu
+  jendela.
+- **(c) Header** (draft IETF `RateLimit` versi 6, seperti
+  `standardHeaders: 'draft-6'`): `RateLimit-Limit`, `RateLimit-Remaining`,
+  `RateLimit-Reset` (detik) di setiap jawaban; lewat batas: `429` teks
+  `too many requests` dengan `Retry-After` (detik), handler tidak
+  dijalankan, dicatat `WARN rate limited` sekali per kunci per jendela
+  (tanpa kuncinya, yang bisa rahasia seperti kunci API).
+- **(d) Saat penuh:** paling banyak 100.000 kunci per jendela; kunci baru
+  sesudahnya diperlakukan seperti lewat batas (`429`), dengan satu
+  `WARN` per jendela, supaya kunci yang dibuat penyerang tidak
+  menghabiskan memori. Opsi lain: kunci baru dibiarkan lewat tanpa
+  dihitung (gagal terbuka).
+- **Usulan:** (a) dengan `~key` wajib, (b), (c), (d) gagal tertutup.
+- **Keputusan (Damaera, 2026-11-29):** semua usulan, seperti ditulis.
+- **Status:** diputuskan (Damaera, 2026-11-29); dikerjakan di T217/T237
+
+## [2026-11-29] D239. `Http.notFound` dan `~notFound` di `Http.prerender` (T217, D213 (b))
+- **Konteks:** D213 (b) memutuskan `Http.notFound(r, handler)` (jawaban
+  untuk request yang tidak cocok dengan route mana pun, lewat
+  middleware) dan `~notFound="404.html"` di `Http.prerender`. Rinciannya
+  belum.
+- **(a) Router.** `notFound(r, handler: request => result<response,
+  'e>)`: dipakai saat tidak ada static, route string, atau route bertipe
+  yang cocok dan tidak ada method lain yang cocok (405 tetap 405).
+  `Error` lewat `~onError` seperti route. Status adalah yang diberikan
+  handler (doc menyarankan `Http.html(page, ~status=404)`; handler boleh
+  mengalihkan alamat lama dengan 301). `HEAD` ke alamat yang tidak ada
+  memakai handler yang sama, tanpa body. `notFound` dua kali panic,
+  seperti route yang sama dua kali. Static yang jatuh (D222) sampai ke
+  `notFound` seperti request lain.
+- **(b) `Http.prerender(app, ~paths, ~outDir, ~notFound=?)`:**
+  `~notFound` adalah nama berkas di `~outDir` (`"404.html"`). Prerender
+  meminta `GET /404.html` lewat middleware ke router yang sama tanpa
+  static dan route, jadi yang menjawab selalu `notFound` (route
+  `/:name` tidak bisa menangkapnya). Jawabannya harus `404`, kalau
+  tidak varian baru `NotFoundStatus({file, status})` (pesan `BadStatus`
+  bilang "prerender writes only what answers 200", yang salah di sini). Router tanpa
+  `Http.notFound` menulis teks `not found` bawaan. Nama yang tidak bisa
+  jadi berkas memberi `InvalidPath`, dan nama yang sama dengan berkas
+  sebuah path memberi `SameFile`.
+- **Usulan:** (a), (b).
+- **Keputusan (Damaera, 2026-11-29):** semua usulan, seperti ditulis.
+- **Status:** diputuskan (Damaera, 2026-11-29); dikerjakan di T217/T237

@@ -56,7 +56,7 @@ first
   refs: 0
 second
   hover: module Middleware
-  doc: Middleware that comes with `Http`: `logger`.
+  doc: Middleware that comes with `Http`: `logger`, `recover`, `requestId`, `cors`, `csrf` and `rateLimit`. Each runs around those added after it (`Http.use`), so the order suggested is `logger`, `requestId`, `recover`, `cors`, `rateLimit`, `csrf`. They see the files of `Http.static` and the answer of `Http.notFound` as they see the routes'.
   def: hex/Http.hex, at `Middleware`
   refs: 2
 fromTemplate
