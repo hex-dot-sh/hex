@@ -1,0 +1,244 @@
+// Markdown (stdlib §6, DOC3, D192, D212): CommonMark with GitHub's
+// tables, strikethrough, task lists and footnotes, read by the runtime
+// (`crates/hex-runtime/src/markdown.rs`, over the `pulldown-cmark`
+// crate). A document crosses the boundary as a flat array of `step`s in
+// the order of the text: a container is its opening step, its children,
+// then `End`; a leaf is one step. `parse` folds them into `t` with a
+// stack of open containers, so a deep document needs no deep recursion.
+
+/**
+The alignment of a table's column, from the colons of its delimiter row:
+`:--` is `Left`, `:-:` is `Center` and `--:` is `Right`. A column without
+a colon has none.
+*/
+pub type align = Left | Center | Right
+
+/**
+The blocks and inlines of a document (stdlib §6, D212). A `block` is a
+paragraph, a heading (`level` 1 to 6 and its GitHub `id`), a quote, a
+list (`start` is the first number of an ordered list, and `tight` says
+whether its items are written without `<p>`), a code block (`lang` is the
+first word of `info`), a table (`align` for each column, `head` and the
+`rows`, each as long as `head`), a footnote definition, raw HTML lines, or
+a rule. An `inline` is text, a code span, emphasis, strong, strikethrough,
+a link, an image (with the plain text of its description as `alt`), a
+footnote reference, an HTML tag, or a soft or hard line break. An `item`
+of a list is a task when `checked` is `Some`; its text is a `Paragraph`
+whether the list is tight or not. A `cell` is the inlines of a table's
+cell.
+*/
+pub type rec block =
+  | Paragraph(array<inline>)
+  | Heading({level: int, id: string, children: array<inline>})
+  | BlockQuote(array<block>)
+  | List({start: option<int>, tight: bool, items: array<item>})
+  | CodeBlock({lang: option<string>, info: string, text: string})
+  | Table({
+      align: array<option<align>>,
+      head: array<cell>,
+      rows: array<array<cell>>,
+    })
+  | FootnoteDefinition({label: string, children: array<block>})
+  | HtmlBlock(string)
+  | Rule
+
+and inline =
+  | Text(string)
+  | Code(string)
+  | Emphasis(array<inline>)
+  | Strong(array<inline>)
+  | Strikethrough(array<inline>)
+  | Link({url: string, title: option<string>, children: array<inline>})
+  | Image({url: string, title: option<string>, alt: string})
+  | FootnoteReference(string)
+  | InlineHtml(string)
+  | SoftBreak
+  | HardBreak
+
+and item = {checked: option<bool>, children: array<block>}
+
+and cell = array<inline>
+
+/**
+A document: its blocks, in the order of the text. Any part of a document
+is a document too, and one can be written by hand.
+*/
+pub type t = array<block>
+
+// What crosses the boundary (see the top of this file), in the order of
+// `Step` in the runtime. Every case has a payload; a bool is 1 or 0.
+type step =
+  | Para(int)
+  | Head(int, string)
+  | Quote(int)
+  | Items(int, int)
+  | Entry(int)
+  | Fence(string, string, string)
+  | Grid(array<int>)
+  | TableRow(int)
+  | TableCell(int)
+  | Note(string)
+  | Raw(string)
+  | Line(int)
+  | Plain(string)
+  | Span(string)
+  | Em(int)
+  | Bold(int)
+  | Strike(int)
+  | Anchor(string, string)
+  | Picture(string, string, string)
+  | NoteRef(string)
+  | Tag(string)
+  | Soft(int)
+  | Hard(int)
+  | End(int)
+
+let parseRaw: string => array<step>
+let slugRaw: string => string
+
+// A container `parse` has opened: its step, and the children read so far.
+// A table keeps its header's cells in `cells`, and a row its own.
+type frame = {
+  opener: step,
+  mut blocks: array<block>,
+  mut inlines: array<inline>,
+  mut items: array<item>,
+  mut cells: array<cell>,
+  mut rows: array<array<cell>>,
+}
+
+let opened = (s: step): frame =>
+  {opener: s, blocks: [], inlines: [], items: [], cells: [], rows: []}
+
+// `""` stands for no title or no language.
+let given = (s: string): option<string> => if s == "" { None } else { Some(s) }
+
+let aligned = (n: int): option<align> =>
+  switch n {
+  | 1 => Some(Left)
+  | 2 => Some(Center)
+  | 3 => Some(Right)
+  | _ => None
+  }
+
+/**
+`parse(text)` reads `text` as Markdown: CommonMark, with GitHub's
+tables, strikethrough, task lists and footnotes. Every text is Markdown,
+so it cannot fail. Each heading gets the id GitHub gives it, unique within
+`text`: a later heading with the same `slug` gets `-1`, the next `-2`.
+
+## Examples
+
+```hex
+let doc = Markdown.parse("# Hi\n\nSome *text*.\n")
+let hi = [Markdown.Text("Hi")]
+let some = Markdown.Paragraph([
+  Markdown.Text("Some "),
+  Markdown.Emphasis([Markdown.Text("text")]),
+  Markdown.Text("."),
+])
+doc == [Markdown.Heading({level: 1, id: "hi", children: hi}), some]
+Markdown.parse("") == []
+```
+
+```hex
+let ids = Markdown.parse("# A\n## A\n")->Array.filterMap(b =>
+  switch b {
+  | Markdown.Heading({id}) => Some(id)
+  | _ => None
+  })
+ids == ["a", "a-1"]
+```
+*/
+pub let parse = (text: string): t => {
+  let mut frames = [opened(End(0))]
+  for s in parseRaw(text) {
+    let top = Array.length(frames) - 1
+    switch s {
+    | Fence(lang, info, code) =>
+      frames[top].blocks->Array.push(
+        CodeBlock({lang: given(lang), info, text: code}),
+      )
+    | Raw(html) => frames[top].blocks->Array.push(HtmlBlock(html))
+    | Line(_) => frames[top].blocks->Array.push(Rule)
+    | Plain(x) => frames[top].inlines->Array.push(Text(x))
+    | Span(x) => frames[top].inlines->Array.push(Code(x))
+    | Picture(url, title, alt) =>
+      frames[top].inlines->Array.push(Image({url, title: given(title), alt}))
+    | NoteRef(label) => frames[top].inlines->Array.push(FootnoteReference(label))
+    | Tag(html) => frames[top].inlines->Array.push(InlineHtml(html))
+    | Soft(_) => frames[top].inlines->Array.push(SoftBreak)
+    | Hard(_) => frames[top].inlines->Array.push(HardBreak)
+    | End(_) =>
+      if top > 0 {
+        switch frames->Array.pop {
+        | None => ()
+        | Some(f) => {
+            let up = top - 1
+            switch f.opener {
+            | Para(_) => frames[up].blocks->Array.push(Paragraph(f.inlines))
+            | Head(level, id) =>
+              frames[up].blocks->Array.push(
+                Heading({level, id, children: f.inlines}),
+              )
+            | Quote(_) => frames[up].blocks->Array.push(BlockQuote(f.blocks))
+            | Items(start, tight) => {
+                let first = if start < 0 { None } else { Some(start) }
+                frames[up].blocks->Array.push(
+                  List({start: first, tight: tight == 1, items: f.items}),
+                )
+              }
+            | Entry(task) => {
+                let checked = if task < 0 { None } else { Some(task == 1) }
+                frames[up].items->Array.push({checked, children: f.blocks})
+              }
+            | Grid(columns) =>
+              frames[up].blocks->Array.push(
+                Table({
+                  align: columns->Array.map(aligned),
+                  head: f.cells,
+                  rows: f.rows,
+                }),
+              )
+            | TableRow(1) => frames[up].cells = f.cells
+            | TableRow(_) => frames[up].rows->Array.push(f.cells)
+            | TableCell(_) => frames[up].cells->Array.push(f.inlines)
+            | Note(label) =>
+              frames[up].blocks->Array.push(
+                FootnoteDefinition({label, children: f.blocks}),
+              )
+            | Em(_) => frames[up].inlines->Array.push(Emphasis(f.inlines))
+            | Bold(_) => frames[up].inlines->Array.push(Strong(f.inlines))
+            | Strike(_) =>
+              frames[up].inlines->Array.push(Strikethrough(f.inlines))
+            | Anchor(url, title) =>
+              frames[up].inlines->Array.push(
+                Link({url, title: given(title), children: f.inlines}),
+              )
+            | _ => ()
+            }
+          }
+        }
+      }
+    | _ => frames->Array.push(opened(s))
+    }
+  }
+  frames[0].blocks
+}
+
+/**
+`slug(text)` returns the id GitHub gives a heading whose text is `text`,
+as its `github-slugger` does: lower case, every character that is not a
+letter, a digit, a space, `-` or `_` dropped, and each space a `-`.
+`parse` gives each heading the slug of its text without the markup, with
+`-1`, `-2` after one taken before.
+
+## Examples
+
+```hex
+Markdown.slug("6. Data, security and tooling") == "6-data-security-and-tooling"
+Markdown.slug("Hello, World!") == "hello-world"
+Markdown.slug("`Markdown.t` and *you*") == "markdownt-and-you"
+```
+*/
+pub let slug = (text: string): string => slugRaw(text)

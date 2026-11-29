@@ -92,6 +92,13 @@ const RUNTIME: &[(&str, &str, &str)] = &[
         "hex_export_hex_runtime_tomlStringify",
     ),
     ("Toml", "datetimeRaw", "hex_export_hex_runtime_tomlDatetime"),
+    // `Markdown` (DOC3): `markdown.rs` of the runtime, also with `hex-ffi`.
+    (
+        "Markdown",
+        "parseRaw",
+        "hex_export_hex_runtime_markdownParse",
+    ),
+    ("Markdown", "slugRaw", "hex_export_hex_runtime_markdownSlug"),
     // `Compress` (T159): `compress.rs` of the runtime, also with `hex-ffi`.
     (
         "Compress",

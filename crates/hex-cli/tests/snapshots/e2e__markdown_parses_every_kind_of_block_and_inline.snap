@@ -1,0 +1,17 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+assertion_line: 17767
+expression: run.stdout
+---
+Heading({level: 1, id: "setext-heading", children: [Text("Setext heading")]})
+Heading({level: 2, id: "atx-heading-with-code", children: [Text("ATX "), Emphasis([Text("heading")]), Text(" with "), Code("code")]})
+Paragraph([Text("A paragraph with "), Emphasis([Text("emphasis")]), Text(", "), Strong([Text("strong")]), Text(", "), Strikethrough([Text("struck")]), Text(" and "), Strikethrough([Text("struck")]), Text(", "), Code("a `code` span"), Text(","), SoftBreak, Text("a "), Link({url: "https://hex.sh", title: Some("Hex"), children: [Text("link")]}), Text(", a "), Link({url: "https://hex.sh", title: Some("Hex site"), children: [Text("reference")]}), Text(", an "), Image({url: "cat.png", title: Some("Cat"), alt: "image alt"}), Text(","), SoftBreak, Text("autolinks "), Link({url: "https://hex.sh", title: None, children: [Text("https://hex.sh")]}), Text(" and "), Link({url: "mailto:ana@hex.sh", title: None, children: [Text("ana@hex.sh")]}), Text(", a bare https://hex.sh, a footnote"), FootnoteReference("note"), Text(","), SoftBreak, InlineHtml("<span class=\"x\">"), Text("inline HTML"), InlineHtml("</span>"), Text(", entities & © # and escapes * _ `."), HardBreak, Text("After two spaces"), HardBreak, Text("and a backslash.")])
+BlockQuote([Paragraph([Text("A quote")]), BlockQuote([Paragraph([Text("nested")])])])
+List({start: None, tight: true, items: [{checked: None, children: [Paragraph([Text("tight")])]}, {checked: Some(false), children: [Paragraph([Text("open task")])]}, {checked: Some(true), children: [Paragraph([Text("done task")]), List({start: None, tight: true, items: [{checked: None, children: [Paragraph([Text("nested")])]}]})]}]})
+List({start: Some(3), tight: false, items: [{checked: None, children: [Paragraph([Text("loose"), SoftBreak, Text("and long")])]}, {checked: None, children: [Paragraph([Text("list")])]}]})
+CodeBlock({lang: Some("hex"), info: "hex ignore", text: "let a = 1\n"})
+CodeBlock({lang: None, info: "", text: "indented code\n"})
+Table({align: [Some(Left), Some(Center), Some(Right), None], head: [[Text("left")], [Text("center")], [Text("right")], [Text("none")]], rows: [[[Text("a")], [Strong([Text("b")])], [Text("c")], [Text("d")]], [[Text("short")], [], [], []], [[Text("one")], [Text("two")], [Text("three")], [Text("four")]]]})
+FootnoteDefinition({label: "note", children: [Paragraph([Text("The footnote, with "), Emphasis([Text("emphasis")]), Text(".")])]})
+HtmlBlock("<div>\nan HTML block\n</div>\n")
+Rule

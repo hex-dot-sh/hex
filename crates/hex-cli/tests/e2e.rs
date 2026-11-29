@@ -17690,3 +17690,362 @@ fn queries_give_what_arrays_give() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A Markdown document with every case of `Markdown.block` and
+/// `Markdown.inline` (DOC3).
+const MARKDOWN_EVERY_CASE: &str = r##"Setext heading
+==============
+
+## ATX *heading* with `code`
+
+A paragraph with *emphasis*, **strong**, ~~struck~~ and ~struck~, `` a `code` span ``,
+a [link](https://hex.sh "Hex"), a [reference][hex], an ![image *alt*](cat.png 'Cat'),
+autolinks <https://hex.sh> and <ana@hex.sh>, a bare https://hex.sh, a footnote[^note],
+<span class="x">inline HTML</span>, entities &amp; &copy; &#35; and escapes \* \_ \`.  
+After two spaces\
+and a backslash.
+
+> A quote
+>
+> > nested
+
+- tight
+- [ ] open task
+- [x] done task
+  - nested
+
+3. loose
+   and long
+
+4. list
+
+```hex ignore
+let a = 1
+```
+
+    indented code
+
+| left | center | right | none |
+|:-----|:------:|------:|------|
+| a | **b** | c | d |
+| short |
+| one | two | three | four | five |
+
+[^note]: The footnote, with *emphasis*.
+
+<div>
+an HTML block
+</div>
+
+***
+
+[hex]: https://hex.sh "Hex site"
+"##;
+
+#[test]
+fn markdown_parses_every_kind_of_block_and_inline() {
+    // DOC3 (stdlib §6, D192, D212): each case of `Markdown.t` from one
+    // document: setext and ATX headings, tight and loose lists, task
+    // items, a table with each alignment and rows padded and cut to the
+    // header, a footnote, raw HTML, soft and hard breaks, autolinks,
+    // entities and escapes. No leak, with Cranelift and with LLVM.
+    let dir = workdir("mdcases");
+    std::fs::write(dir.join("doc.md"), MARKDOWN_EVERY_CASE).unwrap();
+    let file = dir.join("mdcases.hex");
+    std::fs::write(
+        &file,
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let doc = Markdown.parse(Fs.readText(args[0])?)
+  for block in doc {
+    Console.log(`${block}`)
+  }
+  Ok(())
+}
+"#,
+    )
+    .unwrap();
+    let doc = dir.join("doc.md").to_string_lossy().into_owned();
+    let run = run_file(&dir, &file, &[&doc]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stderr, "");
+    for case in [
+        "Paragraph(",
+        "Heading(",
+        "BlockQuote(",
+        "List(",
+        "CodeBlock(",
+        "Table(",
+        "FootnoteDefinition(",
+        "HtmlBlock(",
+        "Rule",
+        "Text(",
+        "Code(",
+        "Emphasis(",
+        "Strong(",
+        "Strikethrough(",
+        "Link(",
+        "Image(",
+        "FootnoteReference(",
+        "InlineHtml(",
+        "SoftBreak",
+        "HardBreak",
+        "Some(Left)",
+        "Some(Center)",
+        "Some(Right)",
+        "checked: Some(true)",
+        "checked: Some(false)",
+        "tight: true",
+        "tight: false",
+        "start: Some(3)",
+    ] {
+        assert!(run.stdout.contains(case), "{case} in\n{}", run.stdout);
+    }
+    insta::assert_snapshot!(run.stdout);
+}
+
+/// Headings, tables and code blocks of a Markdown file, counted line by
+/// line without a parser: an ATX heading (`#` to `######`), a delimiter
+/// row of a table, and an opening fence; nothing inside a fence counts.
+fn markdown_counts(text: &str) -> (usize, usize, usize) {
+    let (mut headings, mut tables, mut fences) = (0, 0, 0);
+    let mut fence: Option<String> = None;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let run: String = trimmed
+            .chars()
+            .take_while(|&c| c == '`' || c == '~')
+            .collect();
+        if let Some(open) = &fence {
+            if run.len() >= open.len() && run.starts_with(&open[..1]) && trimmed == run {
+                fence = None;
+            }
+            continue;
+        }
+        if run.len() >= 3 && run.chars().all(|c| c == run.chars().next().unwrap()) {
+            fence = Some(run);
+            fences += 1;
+        } else if line.starts_with('#') {
+            let hashes = line.chars().take_while(|&c| c == '#').count();
+            if hashes <= 6 && line[hashes..].starts_with(' ') {
+                headings += 1;
+            }
+        } else if trimmed.starts_with('|')
+            && trimmed.contains("---")
+            && trimmed.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
+        {
+            tables += 1;
+        }
+    }
+    (headings, tables, fences)
+}
+
+#[test]
+fn markdown_reads_the_spec_files() {
+    // DOC3: each file of `docs/spec` has as many headings, tables and
+    // code blocks in `Markdown.t` (at any depth) as a count of its lines
+    // finds; a `#` inside a code block is no heading.
+    let spec = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/spec");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&spec)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "md"))
+        .collect();
+    files.sort();
+    assert!(files.len() >= 3, "{files:?}");
+    let mut want = String::new();
+    for path in &files {
+        let (h, t, c) = markdown_counts(&std::fs::read_to_string(path).unwrap());
+        assert!(h > 0, "{}", path.display());
+        want.push_str(&format!("{h} {t} {c}\n"));
+    }
+    let names: Vec<String> = files
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let args: Vec<&str> = names.iter().map(String::as_str).collect();
+    let run = run(
+        "mdspec",
+        r#"type counts = {headings: int, tables: int, code: int}
+
+let rec count = (blocks: array<Markdown.block>, n: counts): counts => {
+  let mut c = n
+  for b in blocks {
+    c = switch b {
+    | Markdown.Heading(_) => {...c, headings: c.headings + 1}
+    | Markdown.Table(_) => {...c, tables: c.tables + 1}
+    | Markdown.CodeBlock(_) => {...c, code: c.code + 1}
+    | Markdown.BlockQuote(inner) => count(inner, c)
+    | Markdown.FootnoteDefinition({children}) => count(children, c)
+    | Markdown.List({items}) => {
+        let mut d = c
+        for item in items { d = count(item.children, d) }
+        d
+      }
+    | _ => c
+    }
+  }
+  c
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  for path in args {
+    let doc = Markdown.parse(Fs.readText(path)?)
+    let c = count(doc, {headings: 0, tables: 0, code: 0})
+    Console.log(`${c.headings} ${c.tables} ${c.code}`)
+  }
+  Ok(())
+}
+"#,
+        &args,
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, want);
+}
+
+#[test]
+fn markdown_reads_empty_long_and_deep_text() {
+    // DOC3: an empty text is no block; a long one (some 3 MB) and one
+    // nested 100,000 deep (quotes, emphasis, links, brackets) or 3,000
+    // deep (lists) are read without a stack overflow, a panic or a leak,
+    // on a task's stack of 1 MB.
+    let run = run(
+        "mddeep",
+        r#"let quoteDepth = (doc: Markdown.t): int => {
+  let mut n = 0
+  let mut level = doc
+  let mut going = true
+  while going {
+    switch level->Array.at(0) {
+    | Some(Markdown.BlockQuote(inner)) => {
+        n = n + 1
+        level = inner
+      }
+    | _ => going = false
+    }
+  }
+  n
+}
+
+let listDepth = (doc: Markdown.t): int => {
+  let mut n = 0
+  let mut level = doc
+  let mut going = true
+  while going {
+    switch level->Array.at(0) {
+    | Some(Markdown.List({items})) =>
+      switch items->Array.at(0) {
+      | Some(item) => {
+          n = n + 1
+          level = item.children->Array.slice(1, Array.length(item.children))
+        }
+      | None => going = false
+      }
+    | _ => going = false
+    }
+  }
+  n
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(`${Markdown.parse("") == []} ${Markdown.parse("\n \n") == []}`)
+  let line = "Some *text* with a [link](x) and `code`.\n\n"
+  let long = Markdown.parse(String.repeat(line, 70000))
+  Console.log(`${Array.length(long)}`)
+  let deep = 100000
+  let quotes = Markdown.parse(`${String.repeat(">", deep)} x`)
+  Console.log(`${quoteDepth(quotes)}`)
+  let stars = String.repeat("*", deep)
+  Console.log(`${Array.length(Markdown.parse(`${stars}x${stars}`))}`)
+  let links = `${String.repeat("[", deep)}x${String.repeat("](y)", deep)}`
+  Console.log(`${Array.length(Markdown.parse(links))}`)
+  Console.log(`${Array.length(Markdown.parse(String.repeat("[", deep)))}`)
+  let mut lines = []
+  let mut i = 0
+  while i < 3000 {
+    lines->Array.push(`${String.repeat(" ", i * 2)}- x\n`)
+    i = i + 1
+  }
+  Console.log(`${listDepth(Markdown.parse(lines->Array.join("")))}`)
+  Ok(())
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "true true\n70000\n100000\n1\n1\n1\n3000\n");
+}
+
+#[test]
+fn markdown_slugs_and_heading_ids() {
+    // DOC3 (stdlib §6, D192 (c), D212 (g)): `Markdown.slug` as GitHub's
+    // `github-slugger`, and heading ids unique within one text, the
+    // `-1`, `-2` skipping an id already taken.
+    let run = run(
+        "mdslug",
+        r##"let rec idsIn = (blocks: array<Markdown.block>): array<string> =>
+  blocks->Array.flatMap(b =>
+    switch b {
+    | Markdown.Heading({id}) => [id]
+    | Markdown.BlockQuote(inner) => idsIn(inner)
+    | Markdown.FootnoteDefinition({children}) => idsIn(children)
+    | Markdown.List({items}) => items->Array.flatMap(i => idsIn(i.children))
+    | _ => []
+    })
+
+let ids = (text: string): array<string> => idsIn(Markdown.parse(text))
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Markdown.slug("6. Data, security and tooling"))
+  Console.log(Markdown.slug("Hello, World!"))
+  Console.log(Markdown.slug("  Two  spaces  "))
+  Console.log(Markdown.slug("Ünïcode Ω and émoji 🎉 stay_or-go"))
+  Console.log(Markdown.slug(""))
+  let twins = "# Intro\n## Intro\n### Intro-1\n# Intro\n# `Markdown.t` *type*\n# ![Logo](x.png)\nSetext\n---\n"
+  Console.log(`${ids(twins)}`)
+  let nested = "# a\n> # a\n- # a\n\n[^n]: # a\n\nx[^n]\n"
+  Console.log(`${ids(nested)}`)
+  Ok(())
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "6-data-security-and-tooling\nhello-world\n--two--spaces--\n\
+         ünïcode-ω-and-émoji--stay_or-go\n\n\
+         [\"intro\", \"intro-1\", \"intro-1-1\", \"intro-2\", \"markdownt-type\", \"logo\", \"setext\"]\n\
+         [\"a\", \"a-1\", \"a-2\", \"a-3\"]\n"
+    );
+}
+
+#[test]
+fn markdown_is_left_out_of_programs_that_do_not_name_it() {
+    // DOC3 (D192 point 2): `pulldown-cmark` is in the runtime, but a
+    // program that does not call `Markdown` does not carry it; its table
+    // of entities marks where it is.
+    let marker = b"CounterClockwiseContourIntegral";
+    let holds = |bytes: &[u8]| bytes.windows(marker.len()).any(|w| w == marker);
+    let built = |name: &str, source: &str| {
+        let dir = workdir(name);
+        let file = dir.join(format!("{name}.hex"));
+        std::fs::write(&file, source).unwrap();
+        let out = hex_build(&dir, &file);
+        assert!(out.status.success(), "{}", text(&out).1);
+        let bytes = std::fs::read(dir.join(name)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        bytes
+    };
+    let without = built(
+        "mdwithout",
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(\"hi\")\n  Ok(())\n}\n",
+    );
+    let with = built(
+        "mdwith",
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(`${Markdown.parse(\"hi\")}`)\n  Ok(())\n}\n",
+    );
+    assert!(!holds(&without), "{} bytes", without.len());
+    assert!(holds(&with), "{} bytes", with.len());
+}

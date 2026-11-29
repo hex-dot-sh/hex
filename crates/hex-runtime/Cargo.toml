@@ -56,6 +56,11 @@ regex = "1.13"
 # `Toml` (T158, D107): TOML 1.1, read and written by the `toml` crate,
 # keeping the order of keys.
 toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse", "display", "preserve_order"] }
+# `Markdown` (DOC3, D192, D212): CommonMark with GitHub's tables,
+# strikethrough, task lists and footnotes. Without its default features:
+# no HTML writer (`Markdown.toHtml` is written in Hex) and no binary. A
+# program that does not name `Markdown` calls none of it.
+pulldown-cmark = { version = "0.13.6", default-features = false }
 # `Compress` (T159, D107): gzip, deflate and raw deflate over flate2's
 # miniz_oxide backend, and brotli; both pure Rust.
 flate2 = "1.1"
