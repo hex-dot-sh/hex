@@ -1,7 +1,9 @@
 # Rencana dokumentasi: situs Hex yang dibuat dengan Hex
 
-**Status: draf (2026-11-29). Cakupannya dipilih Damaera hari itu (D210);
-rincian tugasnya belum ditinjau.** Rencana ini terpisah dari milestone:
+**Status: draf (2026-11-29). Cakupan dan semua keputusannya dipilih
+Damaera hari itu (D192, D210, D211; DOC1 selesai); rincian tugasnya belum
+ditinjau, dan belum ada tugas lain yang dimulai.** Rencana ini terpisah
+dari milestone:
 ia tidak menambah syarat selesai M6 atau M7, tugasnya berawalan `DOC`
 supaya tidak bertabrakan dengan deret `T...`, dan boleh dikerjakan
 sejajar dengan milestone yang sedang berjalan. Rencana milestone ada di
@@ -120,7 +122,7 @@ Aturan `CLAUDE.md` berlaku, ditambah:
 
 ## Keputusan
 
-Sudah diputuskan (Damaera, 2026-11-29; lihat `docs/decisions.md`):
+Cakupannya (Damaera, 2026-11-29; lihat `docs/decisions.md`):
 
 | Keputusan | Isi | Tugas |
 | --- | --- | --- |
@@ -130,21 +132,21 @@ Sudah diputuskan (Damaera, 2026-11-29; lihat `docs/decisions.md`):
 | D210 (4) | Situs berbahasa Inggris | semua |
 | D210 (5) | Host diputuskan nanti; rencana berhenti di `dist/` | DOC15 |
 
-Masih terbuka. Draf ini memakai usulannya; DOC1 menjawabnya, dan tugas di
-kolom terakhir tidak dimulai sebelum itu:
+Rinciannya, dijawab di DOC1 (Damaera, 2026-11-29, semua sesuai usulan):
 
-| Keputusan | Pertanyaan | Usulan | Menahan |
-| --- | --- | --- | --- |
-| D192 (a) | Bentuk `Markdown.t`: opaque, atau variant terbuka | variant terbuka; situs butuh blok kode, judul dan tautan | DOC3, DOC4 |
-| D192 (b) | HTML mentah di dalam Markdown | di-escape, `~allowHtml=true` untuk teks tepercaya | DOC4 |
-| D192 (c) | Id judul | `toHtml` memberi id cara GitHub, dan `Markdown.slug` dibuka | DOC4, DOC8 |
-| D211 (a)–(d) | Letak, isi, stabilitas dan cakupan `doc.json` | `target/doc/doc.json`, `version: 1`, boleh berubah sebelum v0.1 | DOC5 |
-| D211 (e) | Apakah HTML `hex doc` ikut merender Markdown | ya, tugas kecil tersendiri | DOC6 |
-| D210 (a) | Letak paket situs | `docs/site/` | DOC7 |
-| D210 (b) | Sorot sintaks | pewarna kecil di Hex di paket situs, tanpa JavaScript | DOC10 |
-| D210 (c) | Pencarian | `search.json` dari build dan satu skrip kecil | DOC12 |
-| D210 (d) | Bagian spec yang sementara (reference §14, stdlib §9) | tampil apa adanya | DOC8 |
-| D210 (e) | Host | ditunda | DOC15 |
+| Keputusan | Isi | Tugas |
+| --- | --- | --- |
+| D192 (a) | `Markdown.t` adalah variant terbuka, dibuat dari event pulldown-cmark; konstruktornya ditulis di spec lebih dulu | DOC2, DOC3 |
+| D192 (b) | HTML mentah di-escape; lolos hanya dengan `~allowHtml=true` | DOC4 |
+| D192 (c) | `Markdown.toHtml` memberi id judul cara GitHub, dan `Markdown.slug` dibuka | DOC4, DOC8 |
+| D211 (a)–(d) | `hex doc --json` menulis `target/doc/doc.json` saja; `signature` sebagai teks dengan `links` berupa rentang; `version: 1`, boleh berubah sebelum v0.1; modul yang sama dengan HTML | DOC5 |
+| D211 (e) | HTML `hex doc` ikut merender Markdown, di Rust | DOC6 |
+| D210 (a) | Paket situs di `docs/site/` | DOC7 |
+| D210 (b) | Pewarna sintaks kecil yang ditulis di Hex di paket situs, tanpa JavaScript | DOC10 |
+| D210 (c) | `search.json` dari build dan satu skrip kecil di `public/`; halaman indeks untuk yang tanpa JavaScript | DOC12 |
+| D210 (d) | Bagian spec yang sementara (reference §14, stdlib §9) tampil apa adanya | DOC8, DOC13 |
+
+Masih terbuka: hanya D210 (e), host, yang ditunda Damaera sampai DOC15.
 
 ## Arsitektur
 
@@ -181,24 +183,32 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 
 ### F0. Keputusan
 
-- [ ] **DOC1: Rincian yang terbuka dijawab.** D192 (a)–(c), D211
+- [x] **DOC1: Rincian yang terbuka dijawab.** D192 (a)–(c), D211
   (a)–(e) dan D210 (a)–(d), sekali tanya dengan usulannya. Tidak ada
   kode. Cek: status ketiga entri di `docs/decisions.md` dan tabel di
   atas diperbarui; tugas yang bentuknya berubah karena jawabannya
   (terutama DOC3 dan DOC4 kalau `Markdown.t` opaque) ditulis ulang di
   sini.
 
+  Catatan hasil (2026-11-29): dua belas pertanyaan, semuanya dijawab
+  Damaera sesuai usulan, jadi tidak ada tugas yang ditulis ulang. D192
+  dan D211 kini "diputuskan"; di D210 hanya (e), host, yang masih
+  ditunda. Tidak ada kode dan tidak ada test yang dijalankan.
+
 ### F1. Modul `Markdown` (D192)
 
 - [ ] **DOC2: Spec `Markdown`.** Stdlib §6 mendapat `Markdown` (tabel
-  modul, dan satu bagian pendek: `parse`, `toHtml`, dialek, HTML mentah,
-  id judul), §8 dan `docs/roadmap.md` ("Setelahnya") disesuaikan. Tidak
+  modul, dan satu bagian pendek: `parse`, konstruktor `Markdown.t` untuk
+  setiap blok dan inline, `toHtml` dengan `~allowHtml`, `slug`, dialek,
+  dan id judul), §8 dan `docs/roadmap.md` ("Setelahnya") disesuaikan.
+  Tidak
   ada kode. Cek: test korpus spec tetap lolos.
 - [ ] **DOC3: `Markdown.parse` dan `Markdown.t`** (sesudah DOC2):
   - crate `pulldown-cmark` di `hex-runtime` (disetujui D192 poin 2),
     dengan ekstensi GFM dari D192 poin 3; program yang tidak memanggil
     `Markdown` tidak membawanya;
-  - `lib/hex/Markdown.hex`: `Markdown.t` menurut D192 (a), dibuat dari
+  - `lib/hex/Markdown.hex`: `Markdown.t` sebagai variant terbuka (D192
+    (a)), dengan konstruktor yang ditulis spec di DOC2, dibuat dari
     event pulldown-cmark;
   - `parse` tidak gagal: setiap teks adalah Markdown yang sah.
 
@@ -335,11 +345,10 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 
 ## Urutan dan ketergantungan
 
-- **DOC1 dulu.** Semua keputusan yang terbuka dijawab sekali; DOC3–DOC6,
-  DOC8, DOC10 dan DOC12 bergantung pada jawabannya.
+- **DOC1 selesai,** jadi tidak ada tugas yang masih menunggu keputusan
+  selain DOC15.
 - **DOC7 boleh langsung,** sejajar dengan F1 dan F2: semua yang
-  dipakainya sudah ada (T172, T178, T204, T205). Yang ditunggunya hanya
-  D210 (a), letak paket.
+  dipakainya sudah ada (T172, T178, T204, T205).
 - **F1 berurutan:** DOC2, DOC3, DOC4. DOC3 menambah crate dan menyentuh
   `hex-runtime` serta `Cargo.lock`, jadi tidak bersamaan dengan tugas
   runtime milestone.

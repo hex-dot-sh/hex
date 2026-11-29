@@ -101,7 +101,7 @@ Masih di sini (2026-11-14):
 | D189 | diputuskan | rincian skema dan `hex db` (T183): `snapshot.json`, rename dan data yang hilang tanpa terminal (`--allow-loss`), riwayat, `push`, pelari Hex; T183 dan T242 selesai |
 | D190 | diputuskan | rincian `Query.migrate` (T228): migration di nilai skema, kunci per dialek, `Sql.t.beginMigration`, error `HEX_MIGRATION`; T228 selesai |
 | D191 | diputuskan | rincian `Htmx` untuk htmx 4 (T210 dan T243 selesai): `hx-query` dan `Htmx.script()` (CDN, tanpa salinan bawaan); `include_`; (d)–(f) sesuai usulan |
-| D192 | terbuka | modul `Markdown`: pulldown-cmark, CommonMark + GFM, ada `Markdown.t`; dimajukan ke rencana docs (D210, DOC2–DOC4), tidak lagi menunggu M6; bentuk `Markdown.t`, HTML mentah dan id judul belum diputuskan |
+| D192 | diputuskan | modul `Markdown`: pulldown-cmark, CommonMark + GFM; dimajukan ke rencana docs (D210, DOC2–DOC4), tidak lagi menunggu M6; `Markdown.t` variant terbuka, HTML mentah di-escape kecuali `~allowHtml=true`, id judul cara GitHub dengan `Markdown.slug`; DOC2–DOC4 belum dikerjakan |
 | D193 | diputuskan | rincian ekstensi htmx 4 (T211 selesai): sisi server SSE/multipart di T213; `Htmx.Live` bertipe dan `Selector(string)` di T244; (c)–(e) sesuai usulan |
 | D194 | diputuskan | rincian `Htmx.Live` (T244 selesai): pilihan T244 diterima; selector CSS bertipe menggantikan semua string selector di `Htmx` (`Selector(string)` dari D193 (f) dibatalkan), dan `Find` di `at` lewat `q("... in this")`, di T245 |
 | D195 | diputuskan | bentuk selector CSS bertipe di `Htmx` (T245 selesai): `Htmx.Css.t` (tag HTML sebagai variant datar seperti `Css.Form`, `Custom`, `Class`, `Id`, `Attribute`, `AttributeIs`, `And`, `Descendant`, `Child`, `Any`), pseudo-class nanti, `Matches` menggantikan `Selector`, escape heksadesimal |
@@ -117,8 +117,8 @@ Masih di sini (2026-11-14):
 | D205 | diputuskan | field file di `Form` (T215 selesai): `Form.file` dengan `contents` opaque, `~maxBytes=10 MB`/`~maxFiles=10`, 64 KB di memori, file sementara 0600 di `TMPDIR` dihapus sesudah jawaban, `~form` untuk `Http.test`; sesuai usulan |
 | D206 | diputuskan | body multipart dibaca saat `formData` meminta (T215 selesai), sisa sampai 1 MB dibuang; 413/415 tanpa `~onError` dan `Http.errorStatus`; sesuai usulan |
 | D207 | diputuskan | trait `Json.Codec` dari `@deriving(Json)` (T215 selesai), `jsonAs`/`Http.json`, error `JsonBody`; htmx 4 tanpa `json-enc`: halaman menulis JSON di `htmx:before:request`; sesuai usulan |
-| D210 | diputuskan | situs dokumentasi Hex dibuat dengan Hex (`docs/plan-docs.md`): referensi bahasa dan stdlib, Markdown lewat modul `Markdown` (D192), `hex doc --json` (D211), berbahasa Inggris, host nanti; (a)–(d) terbuka: letak paket, sorot sintaks, pencarian, bagian spec yang sementara |
-| D211 | terbuka | `hex doc --json`: arahnya diputuskan (D210); letak file, isi, stabilitas dan Markdown di HTML `hex doc` belum |
+| D210 | diputuskan | situs dokumentasi Hex dibuat dengan Hex (`docs/plan-docs.md`): referensi bahasa dan stdlib, Markdown lewat modul `Markdown` (D192), `hex doc --json` (D211), berbahasa Inggris; paket di `docs/site/`, pewarna sintaks ditulis di Hex, `search.json` dengan skrip kecil, bagian spec yang sementara tampil apa adanya; host (e) ditunda; DOC1 selesai, DOC2–DOC15 belum |
+| D211 | diputuskan | `hex doc --json`: `target/doc/doc.json` saja, signature sebagai teks dengan rentang tautan, `version: 1` dan boleh berubah sebelum v0.1, modul yang sama dengan HTML; HTML `hex doc` ikut merender Markdown (DOC6); DOC5 dan DOC6 belum dikerjakan |
 
 ---
 
@@ -6724,8 +6724,16 @@ Masih di sini (2026-11-14):
     sendiri dari variant; (C) `~headingIds=true` yang bawaannya mati.
     Usulan: (A), karena tautan ke judul hampir selalu dibutuhkan, dan
     `Markdown.slug(text)` dibuka supaya daftar isi memakai id yang sama.
-- **Status:** terbuka ((a), (b) dan (c) menunggu Damaera; DOC3 dan DOC4
-  menunggu ketiganya)
+- **Keputusan (Damaera, 2026-11-29, DOC1):** semua sesuai usulan:
+  - **(a)** `Markdown.t` adalah variant terbuka, dibuat dari event
+    pulldown-cmark. Nama dan isi tiap konstruktornya ditulis di spec di
+    DOC2, sebelum kodenya.
+  - **(b)** HTML mentah di-escape secara bawaan, dan lolos apa adanya
+    hanya dengan `~allowHtml=true`.
+  - **(c)** `Markdown.toHtml` memberi id cara GitHub di setiap judul
+    (opsi A), dan `Markdown.slug(text)` dibuka.
+- **Status:** diputuskan (Damaera, 2026-11-26 dan 2026-11-29); DOC2–DOC4
+  belum dikerjakan
 
 ## [2026-11-27] D193. Rincian ekstensi htmx 4 (T211)
 - **Konteks:** D134 memilih ekstensi inti untuk `Htmx` (`hx-sse`, `hx-ws`,
@@ -8242,8 +8250,17 @@ Masih di sini (2026-11-14):
     (A), supaya situs tidak punya daftar pengecualian terhadap spec.
   - **(e) Host** (ditunda Damaera): host statis, atau binary situs
     sendiri dengan `Http.serve` (butuh T216 dan TLS atau proxy).
-- **Status:** diputuskan (Damaera, 2026-11-29: 1–6); (a)–(d) terbuka
-  dengan usulan dan dijawab di DOC1, (e) ditunda sampai DOC15
+- **Keputusan (Damaera, 2026-11-29, DOC1):** (a)–(d) sesuai usulan:
+  - **(a)** paket situs di `docs/site/`;
+  - **(b)** pewarna kecil yang ditulis di Hex di paket situs, tanpa
+    JavaScript; blok `rust`, `toml` dan `sql` tampil polos;
+  - **(c)** `search.json` dari build dan satu skrip kecil tulisan tangan
+    di `public/`, di fase terakhir, dengan halaman indeks semua item
+    untuk yang tanpa JavaScript;
+  - **(d)** bagian spec yang sementara tampil apa adanya; yang tidak
+    pantas tampil dibetulkan di spec-nya (DOC13).
+- **Status:** diputuskan (Damaera, 2026-11-29: 1–6 dan (a)–(d)); (e)
+  ditunda sampai DOC15; DOC2–DOC15 belum dikerjakan
 
 ## [2026-11-29] D211. `hex doc --json`
 - **Konteks:** overview ("Tools") hanya berkata `hex doc` adalah
@@ -8281,5 +8298,14 @@ Masih di sini (2026-11-14):
     menghalangi situs; (B) tidak, `hex doc` dibiarkan sampai ada
     kebutuhan. Usulan: (A): T185 meminta `hex doc` "terbaca utuh", dan
     paket pengguna tidak punya situs sendiri.
-- **Status:** arahnya diputuskan (Damaera, 2026-11-29, D210 poin 3);
-  rincian (a)–(e) terbuka, dijawab di DOC1; DOC5 dan DOC6 menunggunya
+- **Keputusan (Damaera, 2026-11-29, DOC1):** semua sesuai usulan:
+  - **(a)** `target/doc/doc.json`, satu file; HTML tidak ditulis saat
+    `--json`;
+  - **(b)** isi seperti usulan: `signature` sebagai teks dengan `links`
+    berupa rentang, bukan tipe sebagai pohon JSON;
+  - **(c)** (B): satu baris di overview, bentuknya di `hex help doc`,
+    `version: 1`, boleh berubah sebelum v0.1;
+  - **(d)** modul yang sama dengan HTML, tanpa flag pemilih;
+  - **(e)** (A): HTML `hex doc` ikut merender Markdown, sebagai DOC6.
+- **Status:** diputuskan (Damaera, 2026-11-29); DOC5 dan DOC6 belum
+  dikerjakan
