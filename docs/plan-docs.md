@@ -1,7 +1,8 @@
 # Rencana dokumentasi: situs Hex yang dibuat dengan Hex
 
 **Status: disetujui (Damaera, 2026-11-29); sedang dikerjakan. Gelombang
-0 (DOC0 dan DOC2) selesai hari itu; DOC3 menunggu D212.** Cakupan dan keputusannya dipilih hari itu
+0 (DOC0 dan DOC2) selesai hari itu; berikutnya gelombang 1 (DOC5 dan
+DOC7).** Cakupan dan keputusannya dipilih hari itu
 juga (D192, D210, D211; DOC1 selesai). Rencana ini terpisah dari
 milestone:
 ia tidak menambah syarat selesai M6 atau M7, tugasnya berawalan `DOC`
@@ -204,9 +205,13 @@ Rinciannya, dijawab di DOC1 (Damaera, 2026-11-29, semua sesuai usulan):
 | D210 (c) | `search.json` dari build dan satu skrip kecil di `public/`; halaman indeks untuk yang tanpa JavaScript | DOC12 |
 | D210 (d) | Bagian spec yang sementara (reference §14, stdlib §9) tampil apa adanya | DOC8, DOC13 |
 
-Masih terbuka: D210 (e), host, yang ditunda Damaera sampai DOC15; dan
-D212, bentuk `Markdown.t` yang ditulis DOC2 di stdlib §6 sebagai usulan
-(sepuluh pilihan, (a)–(j)), yang menahan DOC3.
+D212, bentuk `Markdown.t` yang ditulis DOC2 di stdlib §6, diputuskan
+Damaera sesuai usulan (2026-11-29): dua variant `block` dan `inline`
+dengan `t = array<block>`, hanya autolink CommonMark, dan tujuan
+berbahaya dikosongkan tanpa `~allowHtml`. DOC3 dan DOC4 mengikuti spec
+itu.
+
+Masih terbuka: hanya D210 (e), host, yang ditunda Damaera sampai DOC15.
 
 ## Arsitektur
 

@@ -120,7 +120,7 @@ Masih di sini (2026-11-14):
 | D209 | diputuskan | JSON untuk semua tipe angka (B9 selesai): `u64` di atas `Int.maxValue` lewat kasus tersembunyi `Json.t`, error `WrongType` dengan rentang dan angkanya, `f32` dengan teks terpendek, `@Json.string` untuk semua angka dan `@Json.default` dengan literal berakhiran; di reference §8; sesuai usulan |
 | D210 | diputuskan | situs dokumentasi Hex dibuat dengan Hex (`docs/plan-docs.md`): referensi bahasa dan stdlib, Markdown lewat modul `Markdown` (D192), `hex doc --json` (D211), berbahasa Inggris; paket di `docs/site/`, pewarna sintaks ditulis di Hex, `search.json` dengan skrip kecil, bagian spec yang sementara tampil apa adanya; host (e) ditunda; DOC1 selesai, DOC2–DOC15 belum |
 | D211 | diputuskan | `hex doc --json`: `target/doc/doc.json` saja, signature sebagai teks dengan rentang tautan, `version: 1` dan boleh berubah sebelum v0.1, modul yang sama dengan HTML; HTML `hex doc` ikut merender Markdown (DOC6); DOC5 dan DOC6 belum dikerjakan |
-| D212 | terbuka | bentuk `Markdown.t` (DOC2): dua variant `block`/`inline` dan `t = array<block>`, `tight` di list, tanpa posisi, footnote di tempatnya dan dikumpulkan `toHtml`, definisi tautan tidak disimpan, `SoftBreak`, id judul saat `parse`, autolink GFM tidak dibaca, URL berbahaya dikosongkan tanpa `~allowHtml`; spec ditulis sesuai usulan |
+| D212 | diputuskan | bentuk `Markdown.t` (DOC2 selesai, DOC3 dan DOC4 belum): dua variant `block`/`inline` dan `t = array<block>`, `tight` di list, tanpa posisi, footnote di tempatnya dan dikumpulkan `toHtml`, definisi tautan tidak disimpan, `SoftBreak`, id judul saat `parse`, autolink GFM tidak dibaca, URL berbahaya dikosongkan tanpa `~allowHtml`; spec ditulis sesuai usulan |
 
 ---
 
@@ -8488,4 +8488,10 @@ Masih di sini (2026-11-14):
   (h)(A), (i)(A), dan (j) seperti di spec. Spec stdlib §6 sudah ditulis
   dengan usulan ini; kalau ada yang dijawab lain, bagian itu dan
   contohnya diubah sebelum DOC3.
-- **Status:** terbuka; DOC2 selesai dengan usulan, DOC3 menunggu jawaban
+- **Keputusan (Damaera, 2026-11-29):** semua sesuai usulan: (a)(A) dua
+  variant dan `t = array<block>`; (h)(A) hanya autolink CommonMark, jadi
+  "autolink" di D192 poin 3 berarti `<https://hex.sh>`, dan autolink GFM
+  tidak dibaca; (i)(A) tujuan berbahaya dikosongkan tanpa `~allowHtml`;
+  dan (b)–(g) serta (j) seperti di spec. Stdlib §6 tidak perlu diubah.
+- **Status:** diputuskan (Damaera, 2026-11-29); DOC2 selesai, DOC3 dan
+  DOC4 belum dikerjakan
