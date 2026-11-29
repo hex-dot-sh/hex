@@ -211,7 +211,9 @@ dengan `t = array<block>`, hanya autolink CommonMark, dan tujuan
 berbahaya dikosongkan tanpa `~allowHtml`. DOC3 dan DOC4 mengikuti spec
 itu.
 
-Masih terbuka: hanya D210 (e), host, yang ditunda Damaera sampai DOC15.
+Masih terbuka: D210 (e), host, yang ditunda Damaera sampai DOC15; dan
+D215, contoh yang bisa dijalankan pembaca (DOC16), yang diputuskan
+bersama host dan tidak menahan tugas lain.
 
 ## Arsitektur
 
@@ -570,6 +572,19 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 - [ ] **DOC15: Host dan deploy** (D210 (e), ditunda): keputusan dulu,
   lalu tugasnya ditulis di sini.
 
+### F6. Sesudah penerimaan: contoh yang bisa dijalankan (D215, terbuka)
+
+Bukan syarat selesai rencana ini. Diminta Damaera (2026-11-29): Rust dan
+Go punya contoh yang bisa dijalankan dari dokumentasinya, lewat server
+playground.
+
+- [ ] **DOC16: Playground** (D215; sesudah DOC14, dan bersama DOC15
+  karena bergantung pada host): keputusan dulu (tanda saja, server
+  ber-sandbox, atau tidak), lalu tugasnya ditulis di sini. Kalau server:
+  endpoint di Hex yang mem-build dan menjalankan contoh di dalam
+  sandbox, tombol "Run" di tiap contoh, dan batas waktu, memori serta
+  jaringan dengan test-nya.
+
 ## Temuan dogfooding
 
 Yang ditemukan tentang bahasa, stdlib dan alat saat membuat situs. Tiap
@@ -649,7 +664,8 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
   alurnya sama dengan DOC8.
 - **Terjemahan Indonesia** (D210 poin 4).
 - **Host, domain dan deploy** sampai D210 (e) dijawab.
-- **Dokumentasi berversi,** playground di browser, dan blog.
+- **Dokumentasi berversi** dan blog. Playground bukan syarat selesai;
+  ia dicatat sebagai D215 dan DOC16, sesudah penerimaan.
 - **Dokumentasi paket pihak ketiga** di situs ini; `hex doc` tetap
   jalannya, dan DOC6 memperbaikinya.
 - **Mengecek tipe atau menjalankan blok kode di spec.** Sekarang hanya

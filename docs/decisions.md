@@ -123,6 +123,7 @@ Masih di sini (2026-11-14):
 | D212 | diputuskan | bentuk `Markdown.t` (DOC2 selesai, DOC3 dan DOC4 belum): dua variant `block`/`inline` dan `t = array<block>`, `tight` di list, tanpa posisi, footnote di tempatnya dan dikumpulkan `toHtml`, definisi tautan tidak disimpan, `SoftBreak`, id judul saat `parse`, autolink GFM tidak dibaca, URL berbahaya dikosongkan tanpa `~allowHtml`; spec ditulis sesuai usulan |
 | D213 | diputuskan | halaman 404 sendiri (temuan DOC7): situs docs menulis `404.html` sendiri dengan `Fs` (DOC14, belum); `Http.notFound(r, handler)` dan `~notFound` di `Http.prerender` untuk fase server web M6, di dekat T217, belum punya nomor tugas dan spec |
 | D214 | diputuskan | kehabisan memori mengakhiri program (`panic: out of memory`, status 101), seperti Go; fungsi stdlib menolak panjang mustahil dengan panic yang bisa ditangkap (B6 selesai); sesuai usulan (A) |
+| D215 | terbuka | contoh di situs dokumentasi yang bisa dijalankan pembaca (playground): server ber-sandbox, WASM di browser, atau hanya tanda "dijalankan saat build"; diputuskan bersama host (D210 (e)), tidak menahan DOC mana pun |
 
 ---
 
@@ -8573,3 +8574,42 @@ Masih di sini (2026-11-14):
   D211 `hex doc --json` di `main`; dinomori ulang D214 saat merge.
 - **Keputusan (Damaera, 2026-11-29):** (A), sesuai usulan.
 - **Status:** diputuskan (Damaera, 2026-11-29); B6 selesai
+
+## [2026-11-29] D215. Contoh yang bisa dijalankan dari situs dokumentasi (playground)
+- **Konteks:** Damaera (2026-11-29): "enaknya docs nya bisa di run". Rust
+  dan Go punya ini: contoh di dokumentasi std Rust membuka Rust
+  Playground, dan fungsi `Example` di pkg.go.dev bisa diedit dan
+  dijalankan; keduanya mengompilasi di server yang di-sandbox, bukan di
+  browser. Elixir tidak: HexDocs statis, contohnya dijalankan sebagai
+  doctest, dan sebagian panduan dibuka di Livebook milik pembaca. (Ini
+  dari pengetahuan sesi perencana, tidak dicek ulang ke situsnya hari
+  itu.) Hex sekarang setara Elixir: contoh di doc comment dijalankan
+  `hex test` (D114), tetapi tidak dari halaman. Rencana dokumentasi
+  menaruh playground di "Tidak termasuk", dan situsnya statis (D210 poin
+  5).
+- **Opsi:**
+  - (a) **Tanda saja:** tiap contoh yang dijalankan `hex test` diberi
+    tanda di halaman ("checked when the docs are built"); yang berpagar
+    `hex ignore` tidak. Tanpa server, masuk DOC9.
+  - (b) **Server playground:** endpoint yang menerima kode, menjalankan
+    `hex build` lalu binary-nya, dan mengembalikan keluaran serta pesan
+    error. Servernya bisa ditulis di Hex (`Http.serve`, `Process.run`).
+    Yang berat adalah sandbox untuk kode sembarang dari internet:
+    isolasi (container atau VM kecil), batas waktu, memori, proses dan
+    jaringan, serta batas permintaan per alamat. Situs tidak lagi statis
+    murni, jadi bergantung pada host (D210 (e)). Tombol "Run" di tiap
+    contoh, dan hasilnya tampil di bawahnya.
+  - (c) **Di browser lewat WASM:** compiler dan program jalan di
+    browser. Hex tidak punya jalurnya: island WASM dibatalkan (D133), dan
+    compiler sendiri harus bisa jalan di browser. Jauh lebih besar dari
+    seluruh rencana dokumentasi.
+  - (d) **Tautan keluar:** tombol yang menyalin contoh sebagai satu file
+    siap `hex build`, tanpa menjalankannya.
+- **Pertanyaan di dalam (b),** kalau dipilih: sandbox apa dan di mesin
+  siapa; apakah contoh boleh memakai `Fs`, `Net` dan `Process`; berapa
+  batasnya; dan apakah modul bawaan yang butuh layanan (`Postgres`)
+  dimatikan.
+- **Usulan:** (a) sekarang, karena benar dan murah; (b) sebagai fase
+  lanjutan sesudah DOC14, diputuskan bersama host di DOC15; (c) tidak.
+- **Status:** terbuka (menunggu Damaera; dicatat atas permintaannya,
+  2026-11-29); tidak menahan tugas DOC mana pun
