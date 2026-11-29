@@ -51,6 +51,7 @@ a publisher learns the client went away:
 a feed that panics:
 the feed broke
 Http.sse: the event name "a\nb" has a line break, which would end the event early; give a name on one line
+the feed broke as it let go
 panics:
 Http.Sse.message: the event name "a\nb" has a line break, which would end the event early; give a name on one line
 Http.Sse.message: the id "1\r" has a line break, which would end the event early; give an id on one line

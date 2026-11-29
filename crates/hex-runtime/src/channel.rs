@@ -6,7 +6,9 @@
 //! references to the same object, so when the last reference to the
 //! sender is released (D31) the channel is closed, and the receivers get
 //! what is left, then the end. When the receiver is released, sending
-//! drops the value (D49).
+//! drops the value (D49); a cancelled task that sends there stops, as it
+//! would at a wait, so a loop that sends to a client gone away cannot run
+//! on until its budget is spent (`Http.stream`'s `~feed`, D199).
 //!
 //! The queue holds words, as a `Shared` cell does: the bits of a number,
 //! a `bool` or a `char`, or an object, which is shared (D41) as it is sent,
@@ -309,7 +311,10 @@ pub extern "C" fn hex_channel_status() -> i64 {
 }
 
 /// Puts `word`, which the caller hands over, in the channel; gives whether
-/// the task was cancelled. A value no receiver can take is released.
+/// the task was cancelled. A value no receiver can take is released, and
+/// the task stops there if it was cancelled: such a send never waits, so
+/// without the check a loop of sends would only notice at its next
+/// preemption point.
 fn send(channel: &Channel, word: u64) -> bool {
     let release = |word: u64| {
         if channel.objects {
@@ -323,7 +328,7 @@ fn send(channel: &Channel, word: u64) -> bool {
             if state.receivers == 0 {
                 drop(state);
                 release(word);
-                return false;
+                return crate::scope::cancelled();
             }
             if state.items.len() < state.room {
                 state.items.push_back(word);
@@ -510,6 +515,29 @@ mod tests {
             assert!(!hex_channel_send_object(tx, other));
             hex_dec(tx);
         }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn a_cancelled_task_stops_at_a_send_no_one_takes() {
+        // A send with no receiver left drops its value without waiting;
+        // in a cancelled task it gives `true` too, so `Channel.send`
+        // unwinds there. Not cancelled, the task goes on (D49).
+        let _lock = test_lock();
+        let live = live_objects();
+        crate::sched::run(1, || unsafe {
+            let tx = hex_channel_open(1, false);
+            hex_dec(hex_channel_receiver(tx));
+            assert!(!hex_channel_send_word(tx, 1));
+            let scope = crate::scope::Cancel::default();
+            scope.run(|| {
+                assert!(!hex_channel_send_word(tx, 2));
+                scope.cancel();
+                assert!(hex_channel_send_word(tx, 3));
+            });
+            hex_dec(tx);
+        })
+        .unwrap();
         assert_eq!(live_objects(), live);
     }
 

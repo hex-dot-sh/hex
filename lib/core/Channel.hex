@@ -23,8 +23,8 @@ pub opaque type receiver<'a> = end<'a>
 let make: int => sender<'a>
 // The receiver of the sender's channel.
 let receiverOf: sender<'a> => receiver<'a>
-// Sends the value; gives whether the task was cancelled while it waited
-// for room.
+// Sends the value; gives whether the task was cancelled, while it waited
+// for room or before a send that no receiver takes.
 let put: (sender<'a>, 'a) => bool
 // The next value, waiting while the channel is empty and a sender is
 // left. How it went is `status()`, read right after: 0 for a value, 1

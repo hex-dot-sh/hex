@@ -11791,7 +11791,9 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(`  got ${got->Array.map(e => e.data)}`)
   let sent = Shared.get(ticks)
   Task.sleep(~ms=100)
-  // Besides the three read, a few wait in the channels on the way.
+  // Besides the three read, a few wait in the channels on the way. The
+  // feed is stopped at a send even once the channel's receiver is gone,
+  // which drops the value without waiting.
   Console.log(`  the feed stopped: ${Shared.get(ticks) == sent && sent <= 10}`)
 
   Console.log("a publisher learns the client went away:")
@@ -11827,6 +11829,18 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log("a feed that panics:")
   panics(() => Http.Sse.events(Http.test(app, get("/broken")), ~count=5))
   panics(() => Http.Sse.events(Http.test(app, get("/bad")), ~count=5))
+  // A feed lets go of its sender as it unwinds, before its task has
+  // finished: the parts end and the reading stops the feeds while this
+  // one still lets go of the rest, and the panic is still the feed's.
+  panics(() => {
+    let (tx, rx) = Channel.bounded(1)
+    let held = Array.fromInitializer(100000, i => `held ${i}`)
+    let res = Http.stream(rx, ~feed=() => {
+      tx->Channel.send(Bytes.fromString("one"))
+      if Array.length(held) > 0 { panic("the feed broke as it let go") }
+    })
+    Http.Response.parts(res, ~count=5)
+  })
 
   Console.log("panics:")
   panics(() => Http.Sse.message("x", ~event="a\nb"))

@@ -129,6 +129,15 @@ let feedStopped = "Http: the answer has ended"
 // is taken out of its cell by the task that runs it, so a feed that
 // returns lets go of its sender, and the parts end; so does every feed
 // once they have all stopped, including one that never started.
+//
+// The feeds run in a scope of their own, inside the one whose other task
+// cancels them once the reading is done: a scope keeps the first panic
+// that a task of it finished with, and a feed that panics lets go of its
+// sender as it unwinds, before its task has finished. So the parts can end
+// and the stopper panic first; in one scope that hid the feed's message.
+// Only a feed's panic fails the inner scope, and the closure that waits
+// for it unwinds with that panic, which the outer scope takes over the
+// stopper's.
 let readStream = (s: Body.stream, start: 'a, step: ('a, bytes) => ('a, bool)): 'a => {
   let read = (): 'a => {
     let mut made = start
@@ -153,21 +162,23 @@ let readStream = (s: Body.stream, start: 'a, step: ('a, bytes) => ('a, bool)): '
       made
     },
     () => {
-      let ended = Task.isolate(() => Task.scope(inner => {
-        for cell in s.feeds {
-          inner->Task.spawn(() => {
-            let feed = Shared.get(cell)
-            let _ = Shared.update(cell, _ => None)
-            switch feed {
-            | Some(f) => f()
-            | None => ()
-            }
-          })
-        }
+      let ended = Task.isolate(() => Task.scope(outer => {
         // Panics once the answer has ended, which cancels the feeds.
-        inner->Task.spawn(() => {
+        outer->Task.spawn(() => {
           let _ = Channel.receive(stopped)
           panic(feedStopped)
+        })
+        Task.scope(inner => {
+          for cell in s.feeds {
+            inner->Task.spawn(() => {
+              let feed = Shared.get(cell)
+              let _ = Shared.update(cell, _ => None)
+              switch feed {
+              | Some(f) => f()
+              | None => ()
+              }
+            })
+          }
         })
       }))
       // A feed whose task was cancelled before it started is still in
