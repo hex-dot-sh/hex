@@ -126,7 +126,8 @@ Diminta Damaera (2026-11-29): rencananya dulu, lalu pengerjaannya di
 sesi baru atau subagent dengan model yang lebih murah, bukan semuanya
 dengan Fable.
 
-- **Satu tugas, satu sesi baru,** satu per satu (checkout bersama, dan
+- **Satu tugas, satu sesi baru,** paling banyak dua sekaligus menurut
+  gelombang di "Urutan dan ketergantungan" (checkout bersama, dan
   worktree memenuhi disk). Sesi itu memakai model di tabel di bawah,
   menulis catatan hasil di bawah tugasnya, dan commit path-nya sendiri.
 - **Subagent** hanya untuk pencarian dan pembacaan di dalam satu sesi
@@ -316,7 +317,8 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 
   Test: `Http.test` untuk setiap konstruktor `Routes.t` dan untuk 404;
   build di `Fs.withMemory` dengan snapshot daftar file; test e2e
-  `docs_site_builds` di `crates/hex-cli/tests/` (kedua backend).
+  `docs_site_builds` di file sendiri, `crates/hex-cli/tests/docs_site.rs`
+  (kedua backend).
 - [ ] **DOC8: Halaman referensi bahasa** (sesudah DOC4 dan DOC7; D210
   (d)): `overview.md`, `reference.md` dan `stdlib.md` dibaca saat build
   dan saat dilayani, dipecah menjadi satu halaman per judul `##`, dengan
@@ -410,6 +412,31 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   DOC7. Keduanya menyentuh layout yang sama, jadi satu per satu.
 - **F4** sesudah isi ada: DOC10 bisa mulai sesudah DOC7 dan dipasang
   sesudah DOC8; DOC11 dan DOC12 sesudah DOC8 dan DOC9.
+- **Yang bisa sejajar** (ditanyakan Damaera, 2026-11-29). Menurut
+  ketergantungan ada tiga jalur di awal: `Markdown` (DOC2, DOC3, DOC4),
+  `hex doc` (DOC5, lalu DOC6) dan paket situs (DOC7). Yang membatasi
+  bukan ketergantungan, melainkan checkout: sesi M6 sudah menulis di
+  sini, `cargo` mengunci `target/`, `lib/` tertanam di `hex` (file yang
+  setengah jadi menggagalkan test sesi lain), dan worktree paling banyak
+  satu karena disk. Jadi paling banyak **dua sesi DOC sekaligus,** dan
+  hanya kalau path-nya tidak beririsan:
+
+  | Gelombang | Sejajar | Catatan |
+  | --- | --- | --- |
+  | 1 | DOC2 dan DOC7 | DOC2 hanya menyentuh spec, tanpa build |
+  | 2 | DOC3 dan DOC5 | DOC3 menambah crate (`Cargo.lock`, `hex-runtime`, `lib/`); DOC5 hanya `hex-cli`, dan salah satunya di worktree |
+  | 3 | DOC4 dan DOC6 | `lib/hex/Markdown.hex` lawan `doc.rs` |
+  | 4 | DOC8 dan DOC10 | DOC10 hanya `highlight.hex` dan test-nya; dipasang ke halaman sesudah DOC8 |
+  | 5 | DOC9 dan DOC13 | DOC13 hanya membaca dan menyentuh spec |
+  | 6 | DOC11 | DOC12 memakai pengecekannya |
+  | 7 | DOC12 | |
+  | 8 | DOC14 | |
+
+  Supaya gelombang 1 dan 2 tidak bertemu di satu file, test e2e situs
+  (DOC7, DOC14) ditulis di file sendiri,
+  `crates/hex-cli/tests/docs_site.rs`, bukan di `e2e.rs` yang juga
+  disentuh DOC5 dan sesi M6. Catatan hasil ditulis dengan alat Edit di
+  bawah tugas masing-masing.
 - **Dari M6:** tidak ada tugas M6 yang ditunggu. T216 (`Http.static`)
   menggantikan route `public/` kalau sudah selesai. T185 (dokumentasi di
   penutup M6) terbantu DOC6.
