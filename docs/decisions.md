@@ -8843,3 +8843,105 @@ Masih di sini (2026-11-14):
 - **Status:** terbuka (menunggu Damaera); tidak menahan DOC4, karena
   HTML-nya tidak berubah; kalau (A), satu kalimat di stdlib §6 ikut di
   DOC4
+
+## [2026-11-29] D240. Rantai datar yang panjang di compiler (B4)
+- **Konteks:** `1 + 1 + ...` dengan 2.000 suku dan `else if` 1.600 kali
+  membuat `hex build` di build debug kena stack overflow. Parser
+  membatasi *kedalaman bersarang* (`MAX_DEPTH`, D2), tetapi rantai
+  `a + b + c`, `if .. else if ..` dan `x->f->g` dibangun berulang di
+  parser dan menjadi pohon yang sedalam panjangnya; pass sesudahnya
+  (resolve, types, lower, rc, escape, codegen, `hex fmt`, penghancuran
+  pohon) rekursif per tingkat. Spec tidak menyebut batas panjang rantai.
+  Diukur di build debug `hex`: sekitar 4 KB stack per suku `+` dan 8 KB
+  per `else if`.
+- **Opsi:**
+  - (A) Perintah `hex` jalan di thread dengan stack 1 GiB (hanya
+    dicadangkan; halaman terpakai kalau passnya sampai di sana), dicoba
+    lagi dengan 256 MiB dan 64 MiB kalau thread tidak bisa dibuat. Sampai
+    sekitar 250.000 suku `+` dan 130.000 `else if` jalan di build debug
+    (jauh lebih banyak di build release), dan semua pass, `hex fmt` dan
+    `hex lsp` ikut tanpa diubah. Rantai lebih panjang dari itu masih
+    crash.
+  - (B) Seperti (A), ditambah batas panjang rantai di parser (misalnya
+    100.000 suku) dengan error yang menunjuk baris dan menyarankan `let`
+    untuk membaginya, supaya masukan sebesar apa pun tidak membuat
+    compiler crash. Perlu menghitung rantai di setiap tempat parser
+    membangunnya (operator biner, `else if`, `->`, `.`, `[]`, `?`), dan
+    menambah error baru untuk pengguna.
+  - (C) Pass yang memproses rantai dibuat iteratif. Tidak dipilih: rantai
+    muncul di sepuluh pass dan di AST, IR dan penghancurannya; stack
+    besar memberi hasil yang sama untuk semuanya.
+- **Usulan:** (A), seperti yang sudah dikerjakan. 10.000 suku sudah
+  jauh di atas kode nyata (dan build-nya makan beberapa detik: Cranelift
+  tidak linear untuk satu fungsi raksasa; itu soal lain). (B) kalau
+  Damaera mau compiler tidak pernah crash pada masukan apa pun.
+- **Dikerjakan di B4 (2026-11-29):** (A): `main.rs` menjalankan perintah
+  di thread bernama `hex` dengan `STACK` 1 GiB. Test e2e
+  `long_flat_chains_build_and_run` (kedua backend): 10.000 suku `+`, 10.000
+  `else if`, dan 3.000 untuk `||`, `&&` dan `->`.
+- **Status:** (A) dikerjakan, menunggu konfirmasi Damaera (apakah (B) juga)
+
+## [2026-11-29] D241. Waktu compile tumbuh dengan ukuran program (B5)
+- **Konteks:** literal array 4.000 int butuh 15 detik, `switch` 500 lengan
+  int 18 detik, 1.000 lengan lebih dari 60 detik, `switch` 400 string 10
+  detik (build debug `hex`; hasil yang sama dengan `--release`, yang
+  paling lama di LLVM). Profil (`sample`) menunjuk satu tempat:
+  `rc.rs`, pass yang menghitung hidup-matinya variabel. Dua sumber:
+  1. **Rantai `else if` (juga `switch`, yang diturunkan menjadi rantai
+     itu).** `live_before` untuk sebuah `if` menghitung ulang seluruh
+     isi cabangnya, dan tiap pass yang berjalan di blok (menyisipkan
+     `inc`/`dec`, `reuse`, `lend_reads`, `escape`) menghitung hidupnya
+     sendiri di setiap tingkat sebelum masuk ke tingkat berikutnya, jadi
+     rantai sedalam N makan N² langkah.
+  2. **Literal array.** `[a, b, c]` membuat semua elemennya dulu, baru
+     arraynya, jadi setiap pernyataan di dalamnya punya N variabel hidup:
+     N² untuk himpunan hidupnya, dan untuk elemen objek setiap pernyataan
+     yang bisa panic menulis `OnPanic` dengan N entri (N² ukuran IR).
+- **Pilihan yang diambil (tidak mengubah arti program, jadi tanpa opsi
+  untuk pengguna):**
+  - `Flow` (`rc.rs`): hidup-matinya satu blok dan semua blok di
+    dalamnya dihitung sekali (`Flow::of`), dan `insert_block`,
+    `reuse_block`, `each_after` (`lend_reads`) dan `in_loops`
+    (`escape.rs`) membacanya, bukan menghitung ulang. Hasilnya sama
+    persis dengan yang dihitung ulang tiap tingkat.
+  - Literal array dengan lebih dari 64 elemen tidak membuat semua
+    elemennya dulu. Kalau semuanya konstan (literal, `-literal`, tuple
+    literal): arraynya dulu (`hex_array_new`), lalu tiap elemen dibuat di
+    tempat disimpan; konstanta tidak mengubah dan tidak membaca apa pun,
+    jadi kapan ia dibuat tidak terlihat. Kalau ada yang bukan konstan:
+    `hex_array_with_capacity`, lalu tiap elemen dibuat dan didorong
+    (`hex_array_push_slot`) segera. Kalau sebuah elemen panic, array yang
+    separuh jadi dilepas dengan elemen yang sudah ada saja. Satu-satunya
+    yang terlihat: arraynya dialokasikan sebelum elemennya dihitung, bukan
+    sesudahnya. Literal sampai 64 elemen tidak berubah (IR sama persis).
+- **Tidak diubah:** (a) LLVM `--release` makan sekitar 2 ms per elemen
+  literal (4.000 int: 9 detik), linear; tabel konstan sebagai data statis
+  yang disalin akan membuangnya, tetapi itu fitur codegen di kedua
+  backend. (b) Cranelift tidak linear untuk satu fungsi dengan puluhan
+  ribu pernyataan (50.000 suku `+`: 23 detik). (c) Himpunan hidup masih
+  `BTreeSet`; fungsi dengan puluhan ribu variabel yang hidup bersamaan
+  (bukan literal) masih kuadratik.
+- **Status:** dikerjakan di B5 (2026-11-29); menunggu konfirmasi Damaera
+  untuk (a) sebagai tugas sendiri
+
+## [2026-11-29] D242. Komentar di dalam `${ }` pada `hex fmt` (B10)
+- **Konteks:** `hex fmt` menolak `` `a ${x /* c */} b` `` dengan
+  "formatting would lose a comment". Isi `${ }` ditulis di satu baris
+  (interpolasi tidak boleh melewati baris), tetapi teks antar-ekspresi
+  disalin apa adanya sambil komentarnya tetap tercatat sebagai belum
+  ditulis, jadi komentar itu ditulis lagi di tempat lain; dan ekspresi
+  yang memuat komentar di dalamnya diberi tata letak yang menaruh
+  komentar di baris sendiri, yang tidak bisa ada di `${ }`.
+- **Pilihan yang diambil:**
+  - Komentar `/* ... */` di samping ekspresi (sebelum atau sesudahnya)
+    tetap di tempatnya, dengan satu spasi di antaranya dan ekspresinya:
+    `` `${x /* c */}` ``, `` `${/* d */ x}` ``; spasi lain di dalam
+    `${ }` hilang seperti sebelumnya.
+  - Ekspresi yang memuat komentar di dalamnya (`${x + /* c */ 1}`)
+    disalin apa adanya, tidak ditata ulang, karena tata letaknya akan
+    memecah baris.
+  - Komentar `//` tidak mungkin ada di dalam `${ }`.
+- **Usulan:** seperti yang dikerjakan; satu-satunya alternatif adalah
+  menata ulang ekspresi itu juga, dengan komentar di tempat yang dipilih
+  formatter, yang bisa memindahkannya.
+- **Status:** dikerjakan di B10 (2026-11-29); menunggu konfirmasi Damaera

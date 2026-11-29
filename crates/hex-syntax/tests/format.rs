@@ -200,6 +200,23 @@ let main = () => {
 "#));
 }
 
+/// B10 (D242): a `/* ... */` inside the `${ }` of a template is kept, once,
+/// beside the expression it stood next to.
+#[test]
+fn comments_inside_a_template_stay() {
+    let formatted = fmt(r#"let a = `a ${  x /* c */  } b ${ /* d */  y  } c ${z}`
+let b = `${/* first */ x + /* inside */ 1 /* last */} and ${f(x /* arg */, 2)}`
+let c = `${x/* tight */} ${/* tight */x}`
+let d = `no comment here: ${  n  }, and /* not a comment */ ${ m }`
+let main = () => {
+  let s = `total ${ n /* items */ }` // after the template
+  s
+}
+"#);
+    insta::assert_snapshot!(formatted);
+    idempotent("template comments", &formatted);
+}
+
 #[test]
 fn closures_hug_the_last_argument() {
     insta::assert_snapshot!(fmt(r#"let main = () => {

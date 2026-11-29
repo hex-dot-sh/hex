@@ -84,6 +84,69 @@ pub fn format(file: &SourceFile) -> Result<String, FormatError> {
     Ok(out)
 }
 
+/// The text of a template between two of its expressions, or before the
+/// first, or after the last, with the `/* ... */` comments in it at the
+/// places `comments` give. What is inside the `${ }` is tidied: the spaces
+/// go, except one before each comment that stands after an expression and
+/// one between a comment and the expression after it. `first` is whether
+/// the text starts the template, `before_expr` whether an expression
+/// comes after it.
+fn template_text(
+    chunk: &str,
+    comments: &[(usize, usize)],
+    first: bool,
+    before_expr: bool,
+) -> String {
+    let comment_at = |at: usize| comments.iter().find(|(start, _)| *start == at);
+    let comment_ending = |at: usize| comments.iter().find(|(_, end)| *end == at);
+    let mut out = String::new();
+    // The end of the last expression: its comments, then the `}`.
+    let mut from = 0;
+    if !first {
+        let mut at = 0;
+        loop {
+            let rest = &chunk[at..];
+            let skipped = rest.len() - rest.trim_start().len();
+            at += skipped;
+            match comment_at(at) {
+                Some((start, end)) => {
+                    out.push(' ');
+                    out.push_str(&chunk[*start..*end]);
+                    at = *end;
+                }
+                None => break,
+            }
+        }
+        // What is left starts with the `}`.
+        from = at;
+    }
+    // The start of the next expression: the `${`, then its comments.
+    let mut to = chunk.len();
+    let mut leading: Vec<&str> = Vec::new();
+    if before_expr {
+        let mut at = chunk.len();
+        loop {
+            at = chunk[..at].trim_end().len();
+            match comment_ending(at) {
+                Some((start, end)) if *start >= from => {
+                    leading.push(&chunk[*start..*end]);
+                    at = *start;
+                }
+                _ => break,
+            }
+        }
+        // What is left ends with the `${`.
+        to = at.max(from);
+    }
+    out.push_str(&chunk[from..to]);
+    leading.reverse();
+    out.push_str(&leading.join(" "));
+    if !leading.is_empty() {
+        out.push(' ');
+    }
+    out
+}
+
 /// How tightly an expression binds: it needs parentheses where less is
 /// needed (reference §3).
 const POSTFIX: u8 = 7;
@@ -903,7 +966,8 @@ impl Formatter<'_> {
     }
 
     /// A template, with its text as written and its expressions formatted
-    /// on one line: `` `total: ${n + 1}` ``.
+    /// on one line: `` `total: ${n + 1}` ``. A `/* ... */` next to an
+    /// expression, inside the `${ }`, stays where it is (D242).
     fn template(&mut self, span: Span, parts: &[TemplatePart]) -> String {
         let source = self.file.slice(span);
         let (Some(first), Some(last)) = (source.find('`'), source.rfind('`')) else {
@@ -918,22 +982,38 @@ impl Formatter<'_> {
                 continue;
             };
             let chunk = self.slice(from, e.span.start).to_string();
-            let chunk = if from == start {
-                &chunk[..]
+            let comments = self.take_comments(from, e.span.start);
+            out.push_str(&template_text(&chunk, &comments, from == start, true));
+            // An expression with a comment inside it is kept as written:
+            // its layout would put the comment on a line of its own, which
+            // the `${ }` of a template cannot have.
+            if (self.comments.get(self.next)).is_some_and(|c| c.span.start < e.span.end) {
+                out.push_str(self.slice(e.span.start, e.span.end));
+                self.take_comments(e.span.start, e.span.end);
             } else {
-                chunk.trim_start()
-            };
-            out.push_str(chunk.trim_end());
-            out.push_str(&self.flat(e));
+                out.push_str(&self.flat(e));
+            }
             from = e.span.end;
         }
         let chunk = self.slice(from, end).to_string();
-        out.push_str(if from == start {
-            &chunk
-        } else {
-            chunk.trim_start()
-        });
+        let comments = self.take_comments(from, end);
+        out.push_str(&template_text(&chunk, &comments, from == start, false));
         out
+    }
+
+    /// Takes the comments between `from` and `limit` from the ones still
+    /// to print, because the text that holds them is copied as it is. Where
+    /// each is, in that text.
+    fn take_comments(&mut self, from: u32, limit: u32) -> Vec<(usize, usize)> {
+        let mut taken = Vec::new();
+        while let Some(c) = self.comments.get(self.next) {
+            if c.span.end > limit {
+                break;
+            }
+            taken.push(((c.span.start - from) as usize, (c.span.end - from) as usize));
+            self.next += 1;
+        }
+        taken
     }
 
     fn args(&mut self, args: &[Arg], end: u32) -> Doc {

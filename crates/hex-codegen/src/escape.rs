@@ -45,7 +45,7 @@ use std::collections::HashSet;
 use hex_runtime::object::HEADER_SIZE;
 
 use crate::ir::{Alloc, FuncId, Function, Program, Stmt, Ty, Value, VarId};
-use crate::rc::{each_block, live_before, loop_head, uses, Live, Modes, Target};
+use crate::rc::{each_block, uses, Flow, Inside, Live, Modes};
 
 /// The largest object put on the stack, header included, in bytes.
 pub const MAX_OBJECT: u32 = 256;
@@ -305,10 +305,10 @@ fn place(function: &mut Function, modes: &Modes, stays: &Stays) -> Live {
         return Live::new();
     }
     let mut reused = HashSet::new();
+    let flow = Flow::of(&function.body, &Live::new(), &[]);
     in_loops(
         &function.body,
-        &Live::new(),
-        &[],
+        &flow,
         false,
         &families,
         &candidates,
@@ -334,47 +334,35 @@ fn place(function: &mut Function, modes: &Modes, stays: &Stays) -> Live {
 /// before, in the same slot, would still be in use.
 fn in_loops(
     stmts: &[Stmt],
-    out: &Live,
-    loops: &[Target],
+    flow: &Flow,
     looped: bool,
     families: &Families,
     sites: &HashSet<VarId>,
     reused: &mut HashSet<VarId>,
 ) {
-    let mut before = vec![out.clone(); stmts.len() + 1];
-    for i in (0..stmts.len()).rev() {
-        before[i] = live_before(&stmts[i], &before[i + 1], loops);
-    }
     for (i, stmt) in stmts.iter().enumerate() {
-        let after = &before[i + 1];
-        match stmt {
-            Stmt::Let(x, Value::Construct { .. }) if looped && sites.contains(x) => {
+        match (stmt, &flow.inside[i]) {
+            (Stmt::Let(x, Value::Construct { .. }), _) if looped && sites.contains(x) => {
                 let family = families.root(*x);
-                if before[i].iter().any(|v| families.root(*v) == family) {
+                if flow.before[i].iter().any(|v| families.root(*v) == family) {
                     reused.insert(*x);
                 }
             }
-            Stmt::If { then, else_, .. } => {
-                in_loops(then, after, loops, looped, families, sites, reused);
-                in_loops(else_, after, loops, looped, families, sites, reused);
+            (Stmt::If { then, else_, .. }, Inside::If { then: t, else_: e }) => {
+                in_loops(then, t, looped, families, sites, reused);
+                in_loops(else_, e, looped, families, sites, reused);
             }
-            Stmt::Block { label, body } => {
-                let mut nested = loops.to_vec();
-                nested.push(Target::Block {
-                    label: *label,
-                    exit: after.clone(),
-                });
-                in_loops(body, after, &nested, looped, families, sites, reused);
+            (Stmt::Block { body, .. }, Inside::Block(b)) => {
+                in_loops(body, b, looped, families, sites, reused);
             }
-            Stmt::Loop { body, step, .. } => {
-                let (head, next) = loop_head(body, step, after, loops);
-                let mut nested = loops.to_vec();
-                nested.push(Target::Loop {
-                    exit: after.clone(),
-                    next: next.clone(),
-                });
-                in_loops(body, &next, &nested, true, families, sites, reused);
-                in_loops(step, &head, &nested, true, families, sites, reused);
+            (
+                Stmt::Loop { body, step, .. },
+                Inside::Loop {
+                    body: b, step: s, ..
+                },
+            ) => {
+                in_loops(body, b, true, families, sites, reused);
+                in_loops(step, s, true, families, sites, reused);
             }
             _ => {}
         }

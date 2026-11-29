@@ -2107,6 +2107,166 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn long_flat_chains_build_and_run() {
+    // B4 (D240): a chain is as deep in the syntax tree as it is long, and
+    // the passes walk it recursively. 2,000 terms of `1 + 1 + ...` or 1,600
+    // of `else if` overflowed the stack of a debug build of `hex`; the
+    // command runs on a thread with room for much more than 10,000.
+    let terms: usize = 10_000;
+    let shorter: usize = 3_000;
+    let sum = vec!["1"; terms].join(" + ");
+    let mut pick = String::from("if n == 0 { 0 }");
+    for i in 1..terms {
+        pick.push_str(&format!(" else if n == {i} {{ {i} }}"));
+    }
+    pick.push_str(" else { -1 }");
+    let any = (0..shorter)
+        .map(|i| format!("n == {}", 10_001 + i))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    let all = vec!["n >= 0"; shorter].join(" && ");
+    let piped = "->inc".repeat(shorter);
+    let run = run(
+        "long-chains",
+        &format!(
+            r#"let inc = (x: int): int => x + 1
+let sum = (): int => {sum}
+let pick = (n: int): int => {pick}
+let any = (n: int): bool => {any}
+let all = (n: int): bool => {all}
+let piped = (n: int): int => n{piped}
+pub let main = (args: array<string>): result<unit, Error.t> => {{
+  let n = args->Array.length
+  Console.log(`sum ${{sum()}}`)
+  Console.log(`pick ${{pick(n)}}`)
+  Console.log(`any ${{any(n)}} all ${{all(n)}}`)
+  Console.log(`piped ${{piped(n)}}`)
+  Ok()
+}}
+"#
+        ),
+        &["a", "b", "c"],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "sum 10000\npick 3\nany false all true\npiped 3003\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn compile_time_grows_with_the_size_of_the_program() {
+    // B5 (D241): liveness was worked out again below each statement for
+    // every level of an `else if` chain, and a literal held all its
+    // elements live at once, so a `switch` of 1,000 arms took more than a
+    // minute and an array of 4,000 ints 15 seconds. Each of these takes a
+    // few seconds at most; the limit is for a quadratic cost to fail, not
+    // for a slow machine to.
+    let ints = |arms: usize| {
+        let mut s = String::from("let f = (n: int): int => switch n {\n");
+        for i in 0..arms {
+            s.push_str(&format!("  | {i} => {}\n", i * 2));
+        }
+        s.push_str("  | _ => -1\n}\n");
+        s
+    };
+    let strings = |arms: usize| {
+        let mut s = String::from("let g = (n: string): int => switch n {\n");
+        for i in 0..arms {
+            s.push_str(&format!("  | \"k{i}\" => {i}\n"));
+        }
+        s.push_str("  | _ => -1\n}\n");
+        s
+    };
+    let table = |len: usize| {
+        let items = (0..len).map(|i| (i * 3).to_string()).collect::<Vec<_>>();
+        format!("let table = [{}]\n", items.join(", "))
+    };
+    let made = |len: usize| {
+        let items = (0..len).map(|i| format!("name({i})")).collect::<Vec<_>>();
+        format!(
+            "let name = (i: int): string => `n${{i}}`\nlet names = [{}]\n",
+            items.join(", ")
+        )
+    };
+    let cases = [
+        ("ints", format!("{}\n", ints(1_000)), "f(500)", "1000"),
+        (
+            "strings",
+            format!("{}\n", strings(1_000)),
+            "g(\"k77\")",
+            "77",
+        ),
+        ("table", table(4_000), "table[3999]", "11997"),
+        ("made", made(2_000), "names[1999]->String.length", "5"),
+    ];
+    for (name, definitions, call, expected) in cases {
+        let dir = workdir(&format!("grows-{name}"));
+        let file = dir.join(format!("grows-{name}.hex"));
+        let source = format!(
+            "{definitions}pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+             Console.log(`${{{call}}}`)\n  Ok()\n}}\n"
+        );
+        std::fs::write(&file, source).unwrap();
+        let started = Instant::now();
+        let built = hex_build(&dir, &file);
+        let took = started.elapsed();
+        let (_, stderr) = text(&built);
+        assert!(
+            built.status.success(),
+            "{name}: hex build failed:\n{stderr}"
+        );
+        assert!(
+            took < Duration::from_secs(60),
+            "{name}: {} took {took:?} to build",
+            build_name()
+        );
+        let output = Command::new(dir.join(format!("grows-{name}")))
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .expect("the program runs");
+        assert_eq!(text(&output).0, format!("{expected}\n"), "{name}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_long_literal_released_what_it_had_made_when_an_element_panics() {
+    // B5 (D241): a literal of many elements that are not constants is
+    // built element by element, so the elements made before a panic are
+    // the array's to release, and the leak check finds nothing left.
+    let items = (0..200)
+        .map(|i| format!("name({i})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let run = run(
+        "long-literal-panic",
+        &format!(
+            r#"let name = (i: int): string => if i == 150 {{ panic("at 150") }} else {{ `n${{i}}` }}
+pub let main = (_args: array<string>): result<unit, Error.t> => {{
+  switch Task.isolate(() => [{items}]) {{
+  | Ok(names) => Console.log(names->Array.length)
+  | Error(p) => Console.log(`panicked: ${{p.message}}`)
+  }}
+  let ok = [{ok}]
+  Console.log(`${{ok->Array.length}} ${{ok[0]}} ${{ok[199]}}`)
+  Ok()
+}}
+"#,
+            ok = (0..200)
+                .map(|i| format!("name({})", i % 100))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.stdout, "panicked: at 150\n200 n0 n99\n");
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn fib_runs() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m1");
     let dir = workdir("fib");

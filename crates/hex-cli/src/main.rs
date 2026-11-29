@@ -48,8 +48,36 @@ Exit status: 0 when it worked, 1 for errors in the program or a build or
 format that failed, 2 for a wrong command line.
 ";
 
+/// The stack of the thread that runs a command, in bytes: the compiler
+/// passes walk a syntax tree and an IR recursively, so a long chain
+/// (`1 + 1 + ...`, `else if`) is as deep as it is long (D240). The memory
+/// is only reserved; a page is used when a pass reaches it.
+const STACK: usize = 1 << 30;
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // A thread that cannot get the stack (a limit on address space) is
+    // tried again with less, and the last try runs here.
+    for stack in [STACK, STACK / 4, STACK / 16] {
+        let args = &args;
+        let ran = std::thread::scope(|scope| {
+            let thread = std::thread::Builder::new()
+                .name("hex".to_string())
+                .stack_size(stack)
+                .spawn_scoped(scope, move || run(args));
+            thread.map(|t| {
+                t.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+        });
+        if let Ok(code) = ran {
+            return code;
+        }
+    }
+    run(&args)
+}
+
+fn run(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
         Some("--version") | Some("-V") => {
             println!("hex {}", env!("CARGO_PKG_VERSION"));

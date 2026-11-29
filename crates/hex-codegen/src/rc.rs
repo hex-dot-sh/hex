@@ -94,6 +94,13 @@ use crate::ir::{object_slots, Alloc, Conv, FuncId, Function, Program, Stmt, Ty, 
 
 pub(crate) type Live = BTreeSet<VarId>;
 
+#[cfg(test)]
+thread_local! {
+    /// How many statements [`live_before`] has looked at, to test that the
+    /// passes do not look at a statement again for each level it is in.
+    static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Where a jump goes, with the variables live there: `break` and
 /// `continue` in a loop, `exit` from a block.
 #[derive(Clone)]
@@ -372,6 +379,7 @@ fn lend_reads(body: &[Stmt], vars: &[Ty], modes: &Modes, borrowed: &mut Live) {
             changed.extend(changes(stmt));
         }
     });
+    let flow = Flow::of(body, &Live::new(), &[]);
     let mut lent: BTreeMap<VarId, VarId> = (reads.iter())
         .filter(|(y, x)| {
             is_obj(y)
@@ -419,7 +427,7 @@ fn lend_reads(body: &[Stmt], vars: &[Ty], modes: &Modes, borrowed: &mut Live) {
             .filter(|y| borrowed.contains(&owner(y)))
             .copied()
             .collect();
-        each_after(body, &Live::new(), &[], &mut |stmt, after| {
+        each_after(body, &flow, &mut |stmt, after| {
             let used = uses_lent(stmt, modes, &lent);
             let set = match stmt {
                 Stmt::Let(x, _) | Stmt::Assign(x, _) => Some(*x),
@@ -493,44 +501,26 @@ fn uses_lent(stmt: &Stmt, modes: &Modes, lent: &BTreeMap<VarId, VarId>) -> Vec<(
 }
 
 /// Calls `f` with each statement of `stmts`, in every block, and what is
-/// live after it, when `out` is live after `stmts`: for a jump, what is
-/// live where it goes.
-fn each_after(stmts: &[Stmt], out: &Live, loops: &[Target], f: &mut impl FnMut(&Stmt, &Live)) {
-    let mut after = vec![Live::new(); stmts.len()];
-    let mut live = out.clone();
-    for (i, stmt) in stmts.iter().enumerate().rev() {
-        after[i] = match stmt {
-            Stmt::Return(_) | Stmt::Panic(..) | Stmt::Unwind | Stmt::Unreachable => Live::new(),
-            Stmt::Break | Stmt::Continue | Stmt::Exit(_) => target(stmt, loops),
-            _ => live.clone(),
-        };
-        live = live_before(stmt, &after[i], loops);
-    }
-    for (stmt, after) in stmts.iter().zip(&after) {
-        f(stmt, after);
-        match stmt {
-            Stmt::If { then, else_, .. } => {
-                each_after(then, after, loops, f);
-                each_after(else_, after, loops, f);
+/// live after it, as `flow` has it: for a jump, what is live where it
+/// goes.
+fn each_after(stmts: &[Stmt], flow: &Flow, f: &mut impl FnMut(&Stmt, &Live)) {
+    for (i, stmt) in stmts.iter().enumerate() {
+        f(stmt, &flow.after[i]);
+        match (stmt, &flow.inside[i]) {
+            (Stmt::If { then, else_, .. }, Inside::If { then: t, else_: e }) => {
+                each_after(then, t, f);
+                each_after(else_, e, f);
             }
-            Stmt::Loop { body, step, .. } => {
-                let (head, next) = loop_head(body, step, after, loops);
-                let mut nested = loops.to_vec();
-                nested.push(Target::Loop {
-                    exit: after.clone(),
-                    next: next.clone(),
-                });
-                each_after(body, &next, &nested, f);
-                each_after(step, &head, &nested, f);
+            (
+                Stmt::Loop { body, step, .. },
+                Inside::Loop {
+                    body: b, step: s, ..
+                },
+            ) => {
+                each_after(body, b, f);
+                each_after(step, s, f);
             }
-            Stmt::Block { label, body } => {
-                let mut nested = loops.to_vec();
-                nested.push(Target::Block {
-                    label: *label,
-                    exit: after.clone(),
-                });
-                each_after(body, after, &nested, f);
-            }
+            (Stmt::Block { body, .. }, Inside::Block(b)) => each_after(body, b, f),
             _ => {}
         }
     }
@@ -646,14 +636,15 @@ pub fn insert(function: &mut Function, modes: &Modes) {
         borrowed: &borrowed,
         immortal: &immortal,
     };
-    let live = live_in(&body, &Live::new(), &[]);
+    let flow = Flow::of(&body, &Live::new(), &[]);
+    let live = &flow.before[0];
     let mut out: Vec<Stmt> = function
         .params
         .iter()
         .filter(|p| cx.owns(p) && !live.contains(p))
         .map(|p| Stmt::Dec(*p))
         .collect();
-    out.extend(insert_block(&body, &Live::new(), &[], &cx));
+    out.extend(insert_block(&body, &flow, &cx));
     let owned: Vec<VarId> = function
         .params
         .iter()
@@ -678,34 +669,23 @@ type Shapes = BTreeMap<VarId, Vec<Ty>>;
 pub fn reuse(function: &mut Function) {
     let kept = crate::escape::place_local(function);
     let body = std::mem::take(&mut function.body);
-    function.body = reuse_block(
-        body,
-        &Live::new(),
-        &[],
-        &Shapes::new(),
-        None,
-        &kept,
-        &mut function.vars,
-    );
+    let flow = Flow::of(&body, &Live::new(), &[]);
+    function.body = reuse_block(body, &flow, &Shapes::new(), None, &kept, &mut function.vars);
 }
 
-/// [`reuse`] in `stmts`, after which `out` is live; `inside` is, in a
-/// loop, the variables it sets, the only ones it may reset: one set before
-/// the loop would be reset again in each round.
+/// [`reuse`] in `stmts`, whose liveness is `flow`, worked out before any
+/// of them changed; `inside` is, in a loop, the variables it sets, the
+/// only ones it may reset: one set before the loop would be reset again in
+/// each round.
 fn reuse_block(
     mut stmts: Vec<Stmt>,
-    out: &Live,
-    loops: &[Target],
+    flow: &Flow,
     shapes: &Shapes,
     inside: Option<&Live>,
     kept: &Live,
     vars: &mut Vec<Ty>,
 ) -> Vec<Stmt> {
-    // What is live before each statement, and after the last.
-    let mut before = vec![out.clone(); stmts.len() + 1];
-    for i in (0..stmts.len()).rev() {
-        before[i] = live_before(&stmts[i], &before[i + 1], loops);
-    }
+    let before = &flow.before;
     let mut shapes = shapes.clone();
     let mut result = Vec::new();
     for i in 0..stmts.len() {
@@ -722,7 +702,6 @@ fn reuse_block(
             }
             shapes.remove(&x);
         }
-        let after = &before[i + 1];
         let stmt = std::mem::replace(&mut stmts[i], Stmt::Unreachable);
         result.push(match stmt {
             Stmt::Shape(x, fields) => {
@@ -744,19 +723,20 @@ fn reuse_block(
                         }
                     }
                 }
+                let Inside::If { then: t, else_: e } = &flow.inside[i] else {
+                    unreachable!("the flow of an `if` has its branches")
+                };
                 Stmt::If {
                     cond,
-                    then: reuse_block(then, after, loops, &shapes, inside, kept, vars),
-                    else_: reuse_block(else_, after, loops, &shared, inside, kept, vars),
+                    then: reuse_block(then, t, &shapes, inside, kept, vars),
+                    else_: reuse_block(else_, e, &shared, inside, kept, vars),
                 }
             }
             Stmt::Block { label, body } => {
-                let mut nested = loops.to_vec();
-                nested.push(Target::Block {
-                    label,
-                    exit: after.clone(),
-                });
-                let body = reuse_block(body, after, &nested, &shapes, inside, kept, vars);
+                let Inside::Block(b) = &flow.inside[i] else {
+                    unreachable!("the flow of a block has its body")
+                };
+                let body = reuse_block(body, b, &shapes, inside, kept, vars);
                 Stmt::Block { label, body }
             }
             Stmt::Loop {
@@ -765,12 +745,12 @@ fn reuse_block(
                 held,
                 charge,
             } => {
-                let (head, next) = loop_head(&body, &step, after, loops);
-                let mut nested = loops.to_vec();
-                nested.push(Target::Loop {
-                    exit: after.clone(),
-                    next: next.clone(),
-                });
+                let Inside::Loop {
+                    body: b, step: st, ..
+                } = &flow.inside[i]
+                else {
+                    unreachable!("the flow of a loop has its parts")
+                };
                 let mut set = Live::new();
                 let mut collect = |stmts: &[Stmt]| {
                     for stmt in stmts {
@@ -784,8 +764,8 @@ fn reuse_block(
                 // Only what the loop sets may be reset in it, and that has
                 // no shape yet at its start.
                 let none = Shapes::new();
-                let body = reuse_block(body, &next, &nested, &none, Some(&set), kept, vars);
-                let step = reuse_block(step, &head, &nested, &none, Some(&set), kept, vars);
+                let body = reuse_block(body, b, &none, Some(&set), kept, vars);
+                let step = reuse_block(step, st, &none, Some(&set), kept, vars);
                 shapes.retain(|x, _| !set.contains(x));
                 Stmt::Loop {
                     body,
@@ -1125,6 +1105,105 @@ fn uses_in(stmt: &Stmt, modes: &Modes, borrowed: &Live) -> Vec<(VarId, bool)> {
     }
 }
 
+/// What is live around each statement of a list, and of every list inside
+/// them, worked out once: the passes that walk the statements ask it
+/// instead of working out what is live below each statement again, which
+/// took as long as the statements it holds, once for each level of an
+/// `else if` chain.
+pub(crate) struct Flow {
+    /// What is live before each statement, and after the last.
+    pub(crate) before: Vec<Live>,
+    /// What is live after each statement: for a jump, where it goes, and
+    /// for what never goes on, nothing.
+    pub(crate) after: Vec<Live>,
+    /// The flow of what is inside each statement.
+    pub(crate) inside: Vec<Inside>,
+}
+
+/// The flow of the lists inside one statement.
+pub(crate) enum Inside {
+    Plain,
+    If {
+        then: Flow,
+        else_: Flow,
+    },
+    /// `head` is live at the start of the loop.
+    Loop {
+        head: Live,
+        body: Flow,
+        step: Flow,
+    },
+    Block(Flow),
+}
+
+impl Flow {
+    /// The flow of `stmts`, when `out` is live after them; `loops` is
+    /// where the jumps in them go.
+    pub(crate) fn of(stmts: &[Stmt], out: &Live, loops: &[Target]) -> Flow {
+        let mut before = vec![Live::new(); stmts.len() + 1];
+        before[stmts.len()] = out.clone();
+        let mut after = vec![Live::new(); stmts.len()];
+        let mut inside = Vec::new();
+        inside.resize_with(stmts.len(), || Inside::Plain);
+        for (i, stmt) in stmts.iter().enumerate().rev() {
+            after[i] = match stmt {
+                Stmt::Return(_) | Stmt::Panic(..) | Stmt::Unwind | Stmt::Unreachable => Live::new(),
+                Stmt::Break | Stmt::Continue | Stmt::Exit(_) => target(stmt, loops),
+                _ => before[i + 1].clone(),
+            };
+            let (live, parts) = match stmt {
+                Stmt::If { then, else_, .. } => {
+                    let t = Flow::of(then, &after[i], loops);
+                    let e = Flow::of(else_, &after[i], loops);
+                    let mut live = t.before[0].clone();
+                    live.extend(e.before[0].iter().copied());
+                    (live, Inside::If { then: t, else_: e })
+                }
+                Stmt::Loop { body, step, .. } => {
+                    let (head, next) = loop_head(body, step, &after[i], loops);
+                    let mut nested = loops.to_vec();
+                    nested.push(Target::Loop {
+                        exit: after[i].clone(),
+                        next: next.clone(),
+                    });
+                    let b = Flow::of(body, &next, &nested);
+                    let s = Flow::of(step, &head, &nested);
+                    (
+                        head.clone(),
+                        Inside::Loop {
+                            head,
+                            body: b,
+                            step: s,
+                        },
+                    )
+                }
+                Stmt::Block { label, body } => {
+                    let mut nested = loops.to_vec();
+                    nested.push(Target::Block {
+                        label: *label,
+                        exit: after[i].clone(),
+                    });
+                    let b = Flow::of(body, &after[i], &nested);
+                    (b.before[0].clone(), Inside::Block(b))
+                }
+                _ => {
+                    before[i] = live_before(stmt, &after[i], loops);
+                    continue;
+                }
+            };
+            let mut live = live;
+            live.extend(uses(stmt, &Modes::default()).into_iter().map(|(v, _)| v));
+            before[i] = live;
+            inside[i] = parts;
+        }
+        Flow {
+            before,
+            after,
+            inside,
+        }
+    }
+}
+
 /// The variables live before `stmts`, when `out` are live after them.
 fn live_in(stmts: &[Stmt], out: &Live, loops: &[Target]) -> Live {
     let mut live = out.clone();
@@ -1135,6 +1214,8 @@ fn live_in(stmts: &[Stmt], out: &Live, loops: &[Target]) -> Live {
 }
 
 pub(crate) fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
+    #[cfg(test)]
+    VISITS.with(|visits| visits.set(visits.get() + 1));
     let mut live = after.clone();
     match stmt {
         Stmt::Let(x, _) | Stmt::Assign(x, _) => {
@@ -1199,58 +1280,49 @@ pub(crate) fn loop_head(
     }
 }
 
-fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], cx: &Cx) -> Vec<Stmt> {
-    // What is live after each statement: for a jump, what is live where
-    // it goes, not after it in this block.
-    let mut after = vec![Live::new(); stmts.len()];
-    let mut live = out.clone();
-    for (i, stmt) in stmts.iter().enumerate().rev() {
-        after[i] = match stmt {
-            Stmt::Return(_) | Stmt::Panic(..) | Stmt::Unwind | Stmt::Unreachable => Live::new(),
-            Stmt::Break | Stmt::Continue | Stmt::Exit(_) => target(stmt, loops),
-            _ => live.clone(),
-        };
-        live = live_before(stmt, &after[i], loops);
-    }
-
+fn insert_block(stmts: &[Stmt], flow: &Flow, cx: &Cx) -> Vec<Stmt> {
     let mut body = Vec::new();
     for (i, stmt) in stmts.iter().enumerate() {
-        let after = &after[i];
-        match stmt {
-            Stmt::If { cond, then, else_ } => {
-                let before = live_before(stmt, after, loops);
-                let branch = |stmts: &[Stmt]| {
-                    let start = live_in(stmts, after, loops);
+        // What is live after the statement: for a jump, what is live where
+        // it goes, not after it in this block.
+        let after = &flow.after[i];
+        match (stmt, &flow.inside[i]) {
+            (Stmt::If { cond, then, else_ }, Inside::If { then: t, else_: e }) => {
+                let before = &flow.before[i];
+                let branch = |stmts: &[Stmt], flow: &Flow| {
+                    let start = &flow.before[0];
                     let mut out: Vec<Stmt> = before
                         .iter()
                         .filter(|v| cx.owns(v) && !start.contains(v) && *v != cond)
                         .map(|v| Stmt::Dec(*v))
                         .collect();
-                    out.extend(insert_block(stmts, after, loops, cx));
+                    out.extend(insert_block(stmts, flow, cx));
                     out
                 };
                 body.push(Stmt::If {
                     cond: *cond,
-                    then: branch(then),
-                    else_: branch(else_),
+                    then: branch(then, t),
+                    else_: branch(else_, e),
                 });
                 continue;
             }
-            Stmt::Loop {
-                body: inner,
-                step,
-                charge,
-                ..
-            } => {
-                let (head, next) = loop_head(inner, step, after, loops);
-                let mut nested = loops.to_vec();
-                nested.push(Target::Loop {
-                    exit: after.clone(),
-                    next: next.clone(),
-                });
+            (
+                Stmt::Loop {
+                    body: inner,
+                    step,
+                    charge,
+                    ..
+                },
+                Inside::Loop {
+                    head,
+                    body: b,
+                    step: s,
+                    ..
+                },
+            ) => {
                 body.push(Stmt::Loop {
-                    body: insert_block(inner, &next, &nested, cx),
-                    step: insert_block(step, &head, &nested, cx),
+                    body: insert_block(inner, b, cx),
+                    step: insert_block(step, s, cx),
                     // What each round starts with, released if the task is
                     // cancelled at its budget point.
                     held: head.iter().filter(|v| cx.owns(v)).copied().collect(),
@@ -1258,15 +1330,10 @@ fn insert_block(stmts: &[Stmt], out: &Live, loops: &[Target], cx: &Cx) -> Vec<St
                 });
                 continue;
             }
-            Stmt::Block { label, body: inner } => {
-                let mut nested = loops.to_vec();
-                nested.push(Target::Block {
-                    label: *label,
-                    exit: after.clone(),
-                });
+            (Stmt::Block { label, body: inner }, Inside::Block(b)) => {
                 body.push(Stmt::Block {
                     label: *label,
-                    body: insert_block(inner, after, &nested, cx),
+                    body: insert_block(inner, b, cx),
                 });
                 continue;
             }
@@ -2141,5 +2208,36 @@ mod tests {
           return v8
         }
         ");
+    }
+
+    /// B5 (D241): what is live was worked out below each statement again
+    /// for every level of an `else if` chain, so a chain of N levels took
+    /// N² steps: a `switch` of 1,000 arms more than a minute.
+    #[test]
+    fn an_else_if_chain_is_looked_at_a_few_times_not_once_per_level() {
+        let v = VarId;
+        let levels: usize = 400;
+        let mut body = vec![Stmt::Return(v(1))];
+        for _ in 0..levels {
+            body = vec![Stmt::If {
+                cond: v(0),
+                then: vec![
+                    Stmt::Let(v(1), Value::Const(Const::Bool(true))),
+                    Stmt::Return(v(1)),
+                ],
+                else_: body,
+            }];
+        }
+        let mut f = function(vec![v(0)], vec![Ty::Bool, Ty::Bool], body);
+        VISITS.with(|visits| visits.set(0));
+        insert(&mut f, &Modes::default());
+        let visits = VISITS.with(|visits| visits.get());
+        // Each statement a few times, for the passes that work out what is
+        // live: far under the 80,000 and more of one look per level.
+        let statements = 3 * levels;
+        assert!(
+            visits < 8 * statements,
+            "{visits} looks at {statements} statements"
+        );
     }
 }

@@ -4285,9 +4285,45 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
     (`1 + 1 + ...` 2.000 suku di biner debug, `else if` 1.600): parser
     membatasi kedalaman bersarang (`MAX_DEPTH`), tetapi rantai kiri
     dibangun berulang dan pass sesudahnya rekursif.
+    - [x] **Selesai (2026-11-29; D240 menunggu konfirmasi).** Perintah
+      `hex` jalan di thread dengan stack 1 GiB (`main.rs`; dicoba lagi
+      dengan 256 dan 64 MiB kalau thread tidak bisa dibuat), jadi semua
+      pass, `hex fmt` dan `hex lsp` ikut tanpa diubah. Diukur di build
+      debug: sekitar 4 KB stack per suku `+` dan 8 KB per `else if`,
+      jadi sekitar 250.000 dan 130.000 suku muat. 10.000 suku `+` dan 10.000
+      `else if` build dan jalan (juga 50.000 suku `+`, 23 detik di
+      backend). Tidak ada batas panjang rantai; (B) di D240 menambahnya.
+      Test e2e `long_flat_chains_build_and_run` (kedua backend: `+`,
+      `else if`, `||`, `&&`, `->`).
   - **B5: waktu compile tumbuh lebih cepat dari linear:** literal array
     4.000 int 15 detik; `switch` 500 lengan int 18 detik, 1.000 lengan
     lebih dari 60 detik; `switch` 400 string 10 detik.
+    - [x] **Selesai (2026-11-29; D241).** Profil (`sample`) menunjuk
+      `rc.rs`: hidup-matinya variabel dihitung ulang di bawah tiap
+      tingkat rantai `else if` (yang juga `switch`), oleh setiap pass yang
+      jalan di blok, dan literal array menahan semua elemennya hidup
+      sekaligus. `Flow::of` menghitung satu blok dan blok di dalamnya
+      sekali, dan `insert_block`, `reuse_block`, `each_after` dan
+      `in_loops` (`escape.rs`) membacanya; literal dengan lebih dari 64
+      elemen dibangun dengan arraynya dulu (konstanta dibuat di tempat
+      disimpan, yang lain didorong satu per satu). Build debug `hex`,
+      sebelum dan sesudah: `switch` 500 lengan 12,3 s → 0,7 s, 1.000
+      lengan lebih dari 60 s → 1,2 s; `switch` 400 string 7,2 s → 0,6 s;
+      array 4.000 int 13,2 s → 0,7 s; array 1.000 hasil panggilan 45 s →
+      0,7 s (2.000: 222 s → 1,5 s); `else if` 1.600 21,6 s → 0,7 s. Build
+      release `hex` (`switch` 1.000 lengan): 7,4 s → 0,3 s. `--release`
+      (LLVM): array 4.000 int tetap 7 sampai 9 s (linear, sekitar 2 ms
+      per elemen), tidak diubah. IR dan kode contoh dan benchmark sama
+      persis dengan HEAD (44 berkas hasil build dibandingkan byte per
+      byte); `bench/check.sh --stats-only` tanpa selisih. Waktu
+      CPU, mesin yang sibuk. Test unit
+      `an_else_if_chain_is_looked_at_a_few_times_not_once_per_level`
+      (hitungan pekerjaan, bukan waktu), e2e
+      `compile_time_grows_with_the_size_of_the_program` dan
+      `a_long_literal_released_what_it_had_made_when_an_element_panics`
+      (kedua backend). Tidak diubah (D241): LLVM sekitar 2 ms per elemen
+      literal (linear), Cranelift untuk satu fungsi dengan puluhan ribu
+      pernyataan, dan himpunan hidup yang besar di luar literal.
   - **B7: trait berparameter tipe:** method yang tidak menyebut
     parameternya tidak bisa dipanggil (`trait Sized<'a>` dengan `size:
     self => int`: "mismatched types").
@@ -4339,6 +4375,14 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
       modul `I8`–`U128` dan `F32`.
   - **B10: `hex fmt` menolak file dengan komentar di dalam `${ }`**
     ("formatting would lose a comment").
+    - [x] **Selesai (2026-11-29; D242 menunggu konfirmasi).** Teks antara
+      dua ekspresi template disalin apa adanya dengan komentarnya, tetapi
+      komentar itu tetap tercatat belum ditulis dan keluar lagi di tempat
+      lain. Kini komentar yang disalin diambil dari yang belum ditulis;
+      `/* ... */` di samping ekspresi tetap di tempatnya dengan satu
+      spasi (`${x /* c */}`, `${/* d */ x}`), dan ekspresi yang memuat
+      komentar di dalamnya disalin apa adanya, karena tata letaknya akan
+      memecah baris. Snapshot `comments_inside_a_template_stay`.
   - **B11, kecil:** pesan panic `Int.shiftLeft(1, 64)` berbunyi "a int"
     dan "64 - 1" yang tidak dihitung; fungsi generik lokal beranotasi
     (`let id = (x: 'a): 'a => x` di dalam fungsi) tidak bisa dipakai.

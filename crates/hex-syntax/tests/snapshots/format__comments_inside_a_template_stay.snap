@@ -1,0 +1,12 @@
+---
+source: crates/hex-syntax/tests/format.rs
+expression: formatted
+---
+let a = `a ${x /* c */} b ${/* d */ y} c ${z}`
+let b = `${/* first */ x + /* inside */ 1 /* last */} and ${f(x /* arg */, 2)}`
+let c = `${x /* tight */} ${/* tight */ x}`
+let d = `no comment here: ${n}, and /* not a comment */ ${m}`
+let main = () => {
+  let s = `total ${n /* items */}` // after the template
+  s
+}

@@ -8,7 +8,7 @@
 //! place (see `Builder::assign`), which copies it first unless it owns its
 //! buffer and nothing else refers to it.
 
-use hex_syntax::ast::{Expr, Pattern};
+use hex_syntax::ast::{Expr, ExprKind, Pattern, UnaryOp};
 use hex_syntax::Span;
 use hex_types::types::Param;
 use hex_types::{TyCon, Type};
@@ -16,6 +16,10 @@ use hex_types::{TyCon, Type};
 use super::{Builder, Lowerer};
 use crate::backend::element_size;
 use crate::ir::{ArithOp, Charge, CmpOp, Const, Stmt, Ty, Value, VarId};
+
+/// How many elements a literal may have before it is made with the array
+/// first and its elements as they are stored.
+const LONG: usize = 64;
 
 pub(super) const I64: Ty = Ty::Int {
     bits: 64,
@@ -43,6 +47,17 @@ impl Builder<'_, '_> {
         let ty = self.type_at(expr.span);
         let element = self.cx.element_type(&ty).unwrap_or(Type::Error);
         let stored = self.cx.ty(&element, expr.span);
+        // A long literal does not make all its elements before the array,
+        // which would keep as many variables live at once, each statement
+        // of it as long as the literal to count, and each that can panic
+        // list them all to release (D241).
+        if elements.len() > LONG && stored != Ty::Unit {
+            return if elements.iter().all(is_constant) {
+                self.array_of_constants(elements, stored)
+            } else {
+                self.array_one_by_one(elements, stored)
+            };
+        }
         let values: Vec<VarId> = elements.iter().map(|e| self.expr(e)).collect();
         let len = self.let_(U64, Value::Const(Const::Int(values.len() as i128)));
         let size = element_size(stored);
@@ -57,6 +72,48 @@ impl Builder<'_, '_> {
                 let index = self.let_(I64, Value::Const(Const::Int(i as i128)));
                 self.push(Stmt::StoreElement(array, index, value));
             }
+        }
+        array
+    }
+
+    /// `[1, 2, 3]` of a long list of constants: the array first, then each
+    /// element made where it is stored. They change nothing and read
+    /// nothing, so when each is made cannot be seen; see
+    /// [`Builder::array`].
+    fn array_of_constants(&mut self, elements: &[Expr], stored: Ty) -> VarId {
+        let len = self.let_(U64, Value::Const(Const::Int(elements.len() as i128)));
+        let size = element_size(stored);
+        let size = self.let_(U64, Value::Const(Const::Int(size.into())));
+        let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(stored == Ty::Obj)));
+        let array = self.let_(
+            Ty::Obj,
+            Value::Runtime("hex_array_new", vec![len, size, objects]),
+        );
+        for (i, element) in elements.iter().enumerate() {
+            let value = self.expr(element);
+            let index = self.let_(I64, Value::Const(Const::Int(i as i128)));
+            self.push(Stmt::StoreElement(array, index, value));
+        }
+        array
+    }
+
+    /// `[a, b, c]` of a long list with elements that are not constants:
+    /// the array first, empty with room for all, then each element pushed
+    /// as soon as it is made. If one panics, the array that is half made
+    /// is released with the elements it has; see [`Builder::array`].
+    fn array_one_by_one(&mut self, elements: &[Expr], stored: Ty) -> VarId {
+        let cap = self.let_(I64, Value::Const(Const::Int(elements.len() as i128)));
+        let size = element_size(stored);
+        let size = self.let_(U64, Value::Const(Const::Int(size.into())));
+        let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(stored == Ty::Obj)));
+        let array = self.let_(
+            Ty::Obj,
+            Value::Runtime("hex_array_with_capacity", vec![cap, size, objects]),
+        );
+        for element in elements {
+            let value = self.expr(element);
+            let slot = self.let_(I64, Value::Runtime("hex_array_push_slot", vec![array]));
+            self.push(Stmt::StoreElement(array, slot, value));
         }
         array
     }
@@ -413,3 +470,22 @@ pub(super) const HTTP_INOUT: &[(&str, &str)] = &[
     ("set", "headersSet"),
     ("delete", "headersDeleted"),
 ];
+
+/// Whether `expr` is a literal, or a tuple of them: it is made the same
+/// wherever it is, with nothing read or changed and nothing that can fail.
+fn is_constant(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Int { .. }
+        | ExprKind::Float { .. }
+        | ExprKind::String(_)
+        | ExprKind::Char(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Unit => true,
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => matches!(operand.kind, ExprKind::Int { .. } | ExprKind::Float { .. }),
+        ExprKind::Tuple(elements) => elements.iter().all(is_constant),
+        _ => false,
+    }
+}
