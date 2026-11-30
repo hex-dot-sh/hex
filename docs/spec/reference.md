@@ -293,6 +293,7 @@ type appError = Database(dbError) | Network(Http.httpError)
 | `From<'a>` | Error conversion used by `?` | `@deriving(From)`, or `impl` |
 | `Http.Route` | Routing, links and htmx attributes from a value | `@deriving(Http.Route)` |
 | `Json.Codec` | A value's JSON form, both ways | `@deriving(Json)`; `Json.t` itself |
+| `Query.Table` | A record as a table that `Query` reads and writes | `@deriving(Query.Table)` |
 
 - **Overriding:** an `impl` of an automatic trait replaces the structural one, for example to compare users by id only. A type with its own `Eq` needs its own `Ord` and `Hash` too before it is ordered or used as a key. A type with only its own `Ord`, to sort by name for example, keeps the structural `==`: two values may then be neither less nor greater than each other and still not be equal.
 - **Opting out:** `@noShow` prints a type as `<hidden>`, useful for secrets; `@noEq` removes equality, ordering and hashing.
@@ -775,7 +776,7 @@ These choices keep the reference complete, and each can change before v0.1 is fr
 | Visibility keyword | `pub` | `public` |
 | Program arguments | Parameter of `main` | Read through `Env.args()` |
 | Test discovery | Name prefixes such as test and bench, as in Go | @test decorators |
-| Imports | None; a module is found by its name, in the package, in hex.toml, then among the built-in modules | An import in every file, as in Go and Node |
+| Imports | None; a module is found by its name, in the package, in hex.toml, among the built-in modules, then among the core modules | An import in every file, as in Go and Node |
 | Database choice | In code: the driver opens the database, and its type carries the dialect | A list of drivers or dialects in hex.toml |
 | SQLite engines | SQLite itself in `Sqlite`, and Turso (SQLite written again in Rust, in beta) as `Turso` beside it, for transactions that write at once | Turso under `Sqlite`, or Turso as a package |
 | Functors | Left out of v0.1 | OCaml-style functors |

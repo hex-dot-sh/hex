@@ -15,7 +15,7 @@ Modules and APIs: Standard library
 - Runtime faster than Go and within 1.5x of Rust on service workloads (see Performance plan).
 - Memory safety and data-race freedom by default, with no tracing GC.
 - Types inferred and ownership handled automatically; no lifetime or ownership annotations.
-- Incremental debug builds within 2x of Go's compile times.
+- Incremental debug builds no slower than Go's.
 - Single static binaries with one-command cross-compilation.
 
 ### Non-goals for v1
@@ -62,7 +62,7 @@ let total = shapes => shapes->Array.map(area)->Float.sum
 
 ### Types
 
-- Hindley-Milner inference, with visibility declared inline: `pub` exports a binding, type or module, and everything else is private to its file. `pub opaque type` exports a type but hides its representation.
+- Hindley-Milner inference, with visibility declared inline: `pub` exports a binding, type or module, and everything else is private to its file unless marked `pub(package)`, which shares it with the rest of the package. `pub opaque type` exports a type but hides its representation.
 - Records, variants and exhaustive pattern matching; polymorphic variants are left out of v0.1.
 - Nested modules for namespacing; functors are left out of v0.1.
 - Small Rust-style traits for operators, equality, hashing and printing, so one `+` works on both `int` and `float`.
