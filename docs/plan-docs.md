@@ -727,7 +727,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     dari `Pages.itemIds`; `search.json` harus memakai id, bukan nama.
     Setiap halaman modul menaut ke 62 modul lain di kolom samping.
   - **Tidak dites:** Linux, lebar ponsel, mode terang.
-- [ ] **DOC11: Tautan dicek saat build** (sesudah DOC8 dan DOC9):
+- [x] **DOC11: Tautan dicek saat build** (sesudah DOC8 dan DOC9):
   - tautan relatif ke file spec lain di dalam teks spec
     (`[Language reference](reference.md)` di overview, D249 (d)) ditulis
     ulang ke alamat halamannya; sampai itu dibuat, dua tautan di
@@ -741,6 +741,40 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 
   Test: paket uji dengan satu tautan halaman yang salah dan satu
   `#anchor` yang salah, snapshot pesannya; situs sungguhan lolos.
+  Catatan hasil (2026-11-30, sesi Sonnet; commit `9b3d24f`):
+  - **Situs sungguhan lolos:** 99 halaman, 8.807 tautan di dalam situs
+    dicek, 0 ke luar, 0 rusak, 0 id ganda. Build mencetaknya sebagai
+    baris kedua sesudah `wrote dist/`.
+  - **`src/linkcheck.hex`:** `Site.build` merender semua halaman,
+    mengecek setiap `href` dan `src` terhadap halaman yang akan ditulis,
+    file `public/` dan `id` di halaman tujuan, dan baru menulis kalau
+    semuanya cocok. Yang ditulis adalah teks yang sudah dicek, jadi tidak
+    ada render kedua. Semua tautan rusak dilaporkan sekaligus (50
+    pertama), dengan halaman asal, teks dan tujuan. Alamat relatif,
+    alamat kosong, `about:invalid` dan id ganda juga dihitung rusak.
+  - **`src/speclinks.hex`:** tautan `.md` di spec ditulis ulang ke
+    alamat halaman, juga `#id` yang judulnya di bab lain dari file yang
+    sama; file `.md` lain atau id yang tidak ada adalah error build. Dua
+    tautan di `/overview/overview` kini `/reference` dan `/stdlib`.
+  - **`Html.t` tidak bisa dijalani dari luar stdlib** (tipe opaque), jadi
+    pengecek memindai teks hasil `Html.toString`, yang teratur karena
+    semua teks dan nilai di-escape. Situs tidak memakai `Html.raw`.
+  - **Waktu build:** 0,14 detik menjadi 0,20 detik.
+  - **Test:** `hex test` di paket kini 63 test (pemindai, pengecek, situs
+    kecil dengan lima tautan rusak dan file golden pesannya, situs
+    sungguhan). `docs_site_builds` memeriksa baris ringkas dan dua build
+    yang harus gagal. Sepuluh mutasi dicoba di salinan paket; semuanya
+    tertangkap.
+  - **Diperiksa sesi perencana:** `hex test` (63 lolos) dan build diulang
+    dengan `hex` terpasang; salinan spec dengan satu tautan ke id yang
+    tidak ada menghentikan build dengan pesan yang menyebut file, bab,
+    teks dan tujuannya, tanpa menulis folder keluaran. Tautan spec dicek
+    lebih dulu, jadi tautan halaman yang rusak di spec yang sama baru
+    dilaporkan sesudah yang pertama dibetulkan.
+  - **Tidak dites:** Linux, dan server dengan spec yang tautannya rusak.
+  - **Untuk DOC12 dan DOC14:** `Site.build` kini memberi
+    `result<Linkcheck.summary, Error.t>`; test e2e mengharapkan tepat dua
+    baris stdout; `404.html` harus ikut dirender dan dicek.
 - [ ] **DOC12: Pencarian** (D210 (c); sesudah DOC8 dan DOC9): build
   menulis `search.json` dengan `Json` (modul, item, signature, kalimat
   pertama deskripsi, judul bab dengan alamatnya), dan satu skrip di
@@ -890,6 +924,8 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
 | DOC4 | `toHtml` merekursi per blok bersarang: sekitar 1.800 tingkat jalan, 2.000 berakhir dengan panic stack overflow yang bersih | D243 (g) |
 | DOC8 | closure yang ditulis langsung sebagai argumen boleh mengubah `let mut` di luarnya | sesuai reference §5 (fungsi yang tidak menyimpan closure-nya); bukan celah |
 | DOC8 | template string tidak boleh melintasi baris, dan tidak ada `+` untuk string; pesannya jelas | di sini; tidak perlu tindakan |
+| DOC11 | `Html.t` opaque dan tidak punya cara membacanya dari luar stdlib, jadi alat di atas `Html` (pengecek tautan, test struktur) harus merender lalu memindai teks | di sini; diusulkan ke M6 sebagai fungsi baca (`Html.links` atau penjalan pohon), belum jadi keputusan |
+| DOC11 | test sebuah modul yang dipakai `Site` tidak bisa memanggil `Site`, karena file test adalah modul yang sama (siklus); jalan keluarnya modul test tanpa file sumber | di sini; sesuai D245 (a), tidak perlu tindakan |
 | DOC9 | hanya `Option` dan `Result` yang punya dokumen modul `/*** */`; 61 modul lain memakai `//` di kepala file, jadi `/std` hampir tanpa deskripsi modul | DOC20 |
 | DOC9 | satu nama untuk dua item (tipe dan nilai) memberi `id` ganda di halaman HTML `hex doc`, dan `doc.json` tidak membedakannya | DOC19 |
 | DOC9 | file test bernama `time.test.hex` adalah modul `Time` paket itu, jadi `Time.now()` di dalamnya ditolak dengan "cannot find value `now`", tanpa menyebut sebabnya | di sini; pesan error diusulkan ke M6 bersama B12 |
