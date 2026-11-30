@@ -4516,6 +4516,19 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
     `requestId`. Yang diputuskan: urutan tetap, dan `logger` membaca id
     yang dibuat `requestId` di dalamnya (dari header jawaban
     `x-request-id`).
+  - **B15: `Attr.safeUrl` bisa dilewati dengan karakter kontrol di
+    depan alamat** (temuan DOC18, 2026-11-30). `safeUrl`
+    (`lib/hex/Attr.hex`) memakai `String.trim` lalu membuang tab, LF dan
+    CR sebelum mencari `javascript:`. Browser membuang semua karakter
+    kontrol C0 dan spasi di depan alamat (parser URL WHATWG), dan
+    `String.trim` tidak membuang karakter kontrol. Jadi
+    `Attr.href("\u{1}javascript:alert(1)")` ditulis apa adanya (dicoba
+    dengan `hex` c37c2e5), dan browser menjalankannya sebagai
+    `javascript:` (`new URL` di Node memberi `javascript:`). Yang
+    diperlukan: sebelum membandingkan, buang karakter sampai spasi di
+    depan, seperti `blocked` di `lib/hex/Markdown.hex`, dengan test
+    untuk `\u{1}`, `\u{0}` dan spasi di depan dan untuk tab di dalam
+    skema. Daftar skemanya sendiri pertanyaan lain (D250).
 
 ## Urutan dan ketergantungan
 

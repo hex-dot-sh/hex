@@ -144,6 +144,7 @@ Masih di sini (2026-11-14):
 | D247 | diputuskan | pertentangan kecil antarbagian spec (DOC13): target kecepatan compile, urutan `logger`/`requestId`, tempat pencarian nama modul, `pub(package)`, `Query.Table` di tabel trait; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17); `logger` membaca id (B14 di rencana M6) |
 | D248 | diputuskan | field singkat di record: `{name}` adalah blok (B12), dan spec memakai field singkat tanpa mendefinisikannya; usul: tetap blok seperti ReScript, ditulis di reference §7, pesan error menyarankan `{name: name}`; sesuai usulan (Damaera, 2026-11-30); belum: reference §7 (DOC17); pesan error (B12 di rencana M6) |
 | D249 | diputuskan | catatan kerja di spec yang terbit (D210 (d)): kotak centang dan pertanyaan yang sudah dijawab di overview, "provisional" di reference §14, kata "tab", nomor keputusan di teks, baris tanggal; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17) |
+| D250 | terbuka | daftar skema yang ditolak berbeda: `Attr.href` hanya `javascript:` dan `vbscript:`, `Markdown.toHtml` dan `hex doc` juga `file:` dan `data:` selain gambar (DOC18, lanjutan D243 (f)); usul: tetap berbeda dengan sengaja, kalimat stdlib §6 dipersempit, dan lubang normalisasi di `Attr.safeUrl` ditutup (B15) |
 
 ---
 
@@ -9218,7 +9219,9 @@ Masih di sini (2026-11-14):
   yang dibuat; (f)(B), tujuan berbahaya menjadi `about:invalid` seperti
   `Attr.href`, yang menggantikan "`href` kosong" di D212 (i); (g)(A).
 - **Status:** diputuskan (Damaera, 2026-11-30); (f) dibuat di DOC18
-  (`toHtml` dan penulis HTML `hex doc`), kalimat di stdlib §6 di DOC17
+  (`toHtml` dan penulis HTML `hex doc`), kalimat di stdlib §6 di DOC17;
+  (f) selesai di c37c2e5, dan daftar skemanya yang masih berbeda dari
+  `Attr.safeUrl` ditanyakan di D250
 
 ## [2026-11-30] D244. Kalimat spec yang tidak benar tentang keadaan sekarang (DOC13)
 - **Konteks:** DOC13 membaca ulang ketiga file spec sebelum terbit. Enam
@@ -9465,3 +9468,45 @@ Masih di sini (2026-11-14):
   (`/overview/open-questions`, `/reference/14-design-choices`); situs
   belum terbit.
 - **Status:** diputuskan (Damaera, 2026-11-30); spec di DOC17
+
+## [2026-11-30] D250. Daftar skema yang ditolak: `Attr.href` lawan `Markdown.toHtml` (DOC18, lanjutan D243 (f))
+- **Konteks:** D243 (f) menyamakan nilainya: tujuan berbahaya menjadi
+  `about:invalid` di `Markdown.toHtml`, di HTML `hex doc` dan di
+  `Attr.href` (DOC18, c37c2e5). Daftar skemanya tetap berbeda, dan
+  D243 (f) tidak memutuskan itu (opsi (C)-nya tidak dipilih):
+  - `Attr.safeUrl` (`lib/hex/Attr.hex`, dipakai `href`, `src`, `action`,
+    `formaction`, `poster`, `cite`) menolak `javascript:` dan
+    `vbscript:` saja.
+  - `Markdown.toHtml` dan `hex doc` (stdlib §6, D212 (i), meniru
+    markdown-it) juga menolak `file:` dan `data:` selain gambar PNG,
+    GIF, JPEG dan WebP.
+  - Dicoba dengan `hex` terpasang (c37c2e5): `file:///etc/passwd`,
+    `data:text/html;base64,...` dan `data:image/svg+xml,...` ditulis apa
+    adanya oleh `Attr.href` dan menjadi `about:invalid` di `toHtml`.
+  - Stdlib §6 berkata "gets `about:invalid` as its `href` or `src`, as
+    `Attr.href` does", yang bisa dibaca seolah daftarnya sama.
+  - Terpisah dari pertanyaan ini, cara `Attr.safeUrl` membaca skema
+    punya lubang (karakter kontrol di depan alamat lolos, B15 di rencana
+    M6). Itu bug dan dibetulkan apa pun jawaban di sini.
+- **Opsi:**
+  - **(A)** Tetap berbeda, dengan sengaja. `Attr` dipakai kode
+    pengembang dan hanya menolak skema yang menjalankan skrip di halaman
+    itu; `toHtml` membaca teks orang lain dan lebih ketat. Stdlib §5
+    dan §6 masing-masing menyebut daftarnya, dan "as `Attr.href` does"
+    diganti supaya hanya berarti nilainya.
+  - **(B)** `Attr.safeUrl` memakai daftar §6: satu fungsi, satu daftar.
+    Mengubah `Attr.href`/`src`/`action`/`formaction`/`poster`/`cite`:
+    `data:image/svg+xml` di `<img src>` dan `data:text/csv` di tautan
+    unduhan menjadi `about:invalid`, dan pengembang yang membutuhkannya
+    memakai `Attr.custom`. Perlu test `Attr` baru dan stdlib §5.
+  - **(C)** `toHtml` memakai daftar `Attr` yang lebih pendek. Melemahkan
+    §6 untuk teks dari pengguna.
+- **Usulan:** (A). `file:` tidak bisa dibuka dari halaman web, dan
+  `data:text/html` tidak berjalan di origin halaman (navigasi ke `data:`
+  diblokir browser, dan di `iframe` origin-nya terpisah), jadi (B) tidak
+  menutup serangan yang nyata tetapi mematahkan pemakaian `data:` yang
+  wajar di kode pengembang. Daftar ketat di `toHtml` tetap, karena di
+  sana penulisnya orang lain dan D212 (i) mengikuti markdown-it. Sesi
+  DOC18 mengusulkan (B), dengan alasan D243 (f) berkata "satu
+  kebijakan"; yang disatukan D243 (f) adalah nilainya.
+- **Status:** terbuka

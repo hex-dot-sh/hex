@@ -2,9 +2,8 @@
 
 **Status: disetujui (Damaera, 2026-11-29); sedang dikerjakan. Gelombang
 0 (DOC0, DOC2), 1 (DOC5, DOC7) dan 2 (DOC3, DOC10) selesai hari itu,
-gelombang 3 (DOC4, DOC6) dan 4 (DOC8, DOC13) pada 2026-11-30; berikutnya
-gelombang 6 (DOC11, dan DOC18 yang kecil); gelombang 5 (DOC9, DOC17)
-selesai 2026-11-30.** Cakupan dan keputusannya dipilih hari itu
+gelombang 3 (DOC4, DOC6), 4 (DOC8, DOC13), 5 (DOC9, DOC17) dan 6 (DOC11,
+DOC18) pada 2026-11-30; berikutnya gelombang 7 (DOC12).** Cakupan dan keputusannya dipilih hari itu
 juga (D192, D210, D211; DOC1 selesai). Rencana ini terpisah dari
 milestone:
 ia tidak menambah syarat selesai M6 atau M7, tugasnya berawalan `DOC`
@@ -874,11 +873,37 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     file test dan file biasa dicoba dengan `hex` terpasang, dan
     `hex test` serta build situs lolos dengan spec baru.
 
-- [ ] **DOC18: Tujuan berbahaya menjadi `about:invalid`** (D243 (f);
+- [x] **DOC18: Tujuan berbahaya menjadi `about:invalid`** (D243 (f);
   kecil, sesudah DOC17 menulis kalimatnya): `Markdown.toHtml` dan penulis
   HTML `hex doc` memakai kebijakan yang sama dengan `Attr.href`, sebagai
   ganti `href` kosong. Test `markdown_html` dan `hex_doc*` disesuaikan,
   lalu `scripts/install.sh`.
+  - Selesai 2026-11-30 (c37c2e5; sesi Sonnet). `destination` di
+    `lib/hex/Markdown.hex` dan `safe_url` di `crates/hex-cli/src/doc.rs`
+    mengembalikan `about:invalid`; dengan `~allowHtml=true` tujuan tetap
+    lolos apa adanya. Doc comment dan contoh `toHtml` ikut, test-nya
+    berganti nama (`..._invalidates_dangerous_urls`), dan satu baris
+    snapshot `hex_doc_renders_doc_comments_as_markdown` berubah. Suite
+    CommonMark/GFM tetap 691 dari 692. `cargo test` penuh 1114 lolos
+    (sesi itu), fmt dan clippy bersih.
+  - Ditemukan: hasilnya sekarang sama, tetapi daftar skemanya tidak.
+    `Attr.safeUrl` hanya menolak `javascript:` dan `vbscript:`;
+    `toHtml` dan `hex doc` juga menolak `file:` dan `data:` selain empat
+    jenis gambar. Jadi kalimat stdlib §6 "as `Attr.href` does" benar
+    untuk nilainya saja. Ditanyakan sebagai D250.
+  - Ditemukan saat memeriksa (sesi perencana): `Attr.safeUrl` bisa
+    dilewati. `Attr.href("\u{1}javascript:alert(1)")` ditulis apa
+    adanya, sedangkan browser membuang karakter kontrol dan spasi di
+    depan alamat (parser URL WHATWG; dicoba dengan `new URL` di Node:
+    `javascript:`). `toHtml` tidak kena, karena membuang semua karakter
+    sampai spasi sebelum membandingkan. Dicatat sebagai B15 di rencana
+    M6.
+  - Diperiksa sesi perencana: diff dibaca; `markdown_html` (9) dan
+    `e2e hex_doc` (6) dijalankan ulang; `hex` dipasang ulang dari
+    c37c2e5; di `docs/site/` `hex doc --json`, `hex test` (63) dan build
+    lolos dengan `hex` baru (99 halaman, 8.808 tautan; satu lebih banyak
+    karena doc `toHtml` kini menyebut `Attr.href`); tujuh alamat dicoba
+    lewat `Attr.href` dan `Markdown.toHtml` dengan program kecil.
 
 - [ ] **DOC19: Id unik untuk item bernama sama di `hex doc`** (temuan
   DOC9; kecil): `doc.rs` menghitung id tiap item sekali (nama polos
@@ -917,7 +942,7 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
 | DOC2 | pulldown-cmark tidak punya autolink GFM | D212 (h), diputuskan |
 | DOC7 | record satu field tidak bisa ditulis singkat: `{name, age}` adalah record, tetapi `{name}` adalah blok, dan pesannya ("expected `Std`, found `string`") tidak menyarankan `{name: name}`; spec tidak menyebut field singkat sama sekali | B12 di `docs/plan-m6.md` ("Perbaikan di luar fase"); D248 |
 | DOC7 | tidak ada halaman 404 sendiri: router menjawab teks `not found`, dan `Http.prerender` hanya menulis jawaban 200, jadi tidak bisa menulis `404.html` | D213 (diputuskan): situs menulis `404.html` sendiri di DOC14; `Http.notFound` untuk M6, catatan di T217 |
-| DOC3 | pulldown-cmark tidak memberi tanda daftar rapat, jadi `tight` dihitung dari ada tidaknya paragraf di item | D225 (terbuka) |
+| DOC3 | pulldown-cmark tidak memberi tanda daftar rapat, jadi `tight` dihitung dari ada tidaknya paragraf di item | D225 (diputuskan: dibiarkan) |
 | DOC3 | `hex-ffi` tidak menyeberangkan `bool`, dan `open` tidak bisa menjadi nama field (kata kunci; pesannya jelas) | catatan DOC3; tidak perlu tindakan |
 | DOC4 | konstruktor modul lain tidak terlihat tanpa `open` atau awalan, juga saat tipe yang di-`switch` sudah diketahui (contoh di stdlib §6 gagal karenanya) | contoh di spec dibetulkan; sama dengan `Routes.Home` di DOC7; tidak diusulkan sebagai perubahan |
 | DOC4 | `Attr.href` mengubah `javascript:` menjadi `about:invalid`, sedangkan stdlib §6 meminta `href` kosong di `Markdown.toHtml`: dua kebijakan untuk hal yang sama | D243 (f) |
@@ -933,6 +958,8 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
 | DOC10 | pembantu yang mengubah `let mut` di luar dirinya tidak bisa menjadi closure bernama (reference §5), jadi tokenizer ditulis sebagai fungsi murni; sesuai spec, ongkosnya terasa | di sini; tidak perlu tindakan |
 | DOC10 | `hex test` mencetak `Console.log` dari test yang lolos, tanpa `-v`, padahal `hex help test` berkata hanya kegagalan yang dicetak | D245 (b) |
 | DOC7 | route string `/:name` menang atas route bertipe, jadi cara `examples/site/src/public.hex` tidak bisa dipakai di samping route bertipe | catatan di T216 (`Http.static`), `docs/plan-m6.md` |
+| DOC18 | `Attr.href` dan `Markdown.toHtml` menolak daftar skema yang berbeda (`file:` dan `data:` lolos di `Attr`) | D250 (terbuka) |
+| DOC18 | `Attr.safeUrl` bisa dilewati dengan karakter kontrol di depan alamat: `"\u{1}javascript:..."` ditulis apa adanya, dan browser membacanya sebagai `javascript:` | B15, `docs/plan-m6.md` |
 
 ## Urutan dan ketergantungan
 
@@ -968,7 +995,7 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
   | 3 | DOC4 dan DOC6 | `lib/hex/Markdown.hex` lawan `doc.rs`; sesudahnya `scripts/install.sh` lagi |
   | 4 | DOC8 dan DOC13 | DOC13 hanya membaca dan menyentuh spec |
   | 5 | DOC9 dan DOC17 | DOC9 menyentuh layout yang sama dengan DOC8; DOC17 hanya menyentuh `docs/spec/`, lalu DOC18 |
-  | 6 | DOC11 | DOC12 memakai pengecekannya |
+  | 6 | DOC11 dan DOC18 | DOC12 memakai pengecekan DOC11; DOC18 kecil, di `lib/` dan `hex-cli`, lalu `scripts/install.sh` |
   | 7 | DOC12 | |
   | 8 | DOC14 | |
 
