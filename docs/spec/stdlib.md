@@ -569,7 +569,7 @@ Testing follows Go: test files sit beside the code, functions are found by name,
 | `fuzz` | Any typed parameters | A fuzz target, with `-fuzz`; inputs are generated from the parameter types |
 | `example` | `() => unit`, ending in `// Output:` | A checked example, also shown by `hex doc` |
 
-- **Files:** `Strings.test.hex` holds the tests of the module `Strings`, by its name: it sits beside `Strings.hex` by convention, sees its private items, and is left out of builds (D136).
+- **Files:** `Strings.test.hex` holds the tests of the module `Strings`, by its name: it sits beside `Strings.hex` by convention, sees its private items, and is left out of builds (D136). It writes the module's items with or without the module's name (`split` or `Strings.split`).
 - **Examples in doc comments** (D114): each `hex` fence under `## Examples` in the doc comment of a `pub` item is run by `hex test`. Every line that is a `bool` expression must be `true`, and a failure points at the line in the comment. An example sees only `pub` items, as code outside the module does: it is code in another file, and names them with the module's name (`Strings.split`). A fence marked `hex ignore` is not run, for an example that needs a network or a file. This holds for your packages as for the standard library.
 - **Subtests:** `Test.run(name, f)` gives each table case its own name and result.
 - **Checks:** `Test.equal` prints a diff on mismatch; `Test.error` records a failure and continues, while `Test.fatal` stops the test.
