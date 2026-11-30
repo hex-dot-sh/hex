@@ -12,7 +12,12 @@ body { font: 16px/1.5 sans-serif; max-width: 46rem; margin: 2rem auto; padding: 
 pre, code, h2 { font-family: ui-monospace, monospace; }
 h2 { font-size: 1rem; font-weight: 600; white-space: pre-wrap; }
 pre { background: #f4f4f4; padding: 0.75rem; overflow: auto; }
-.doc { white-space: pre-wrap; }
+.doc h3, .doc h4, .doc h5, .doc h6 { font-size: 1rem; margin: 1rem 0 0.25rem; }
+.doc :not(pre) > code { background: #f4f4f4; padding: 0 0.25em; }
+.doc table { border-collapse: collapse; }
+.doc th, .doc td { border: 1px solid #ccc; padding: 0.25rem 0.5rem; }
+.doc blockquote { margin-left: 0; padding-left: 1rem; border-left: 3px solid #ccc; }
+.doc .raw { font-family: ui-monospace, monospace; white-space: pre-wrap; }
 a { color: #0645ad; }
 </style>
 </head>
@@ -20,6 +25,8 @@ a { color: #0645ad; }
 <p><a href="../index.html">guide</a> / Side</p>
 <h1>Side.Note</h1>
 <h2 id="shout">let shout: string =&gt; string</h2>
-<div class="doc">A short note.</div>
+<div class="doc">
+<p>A short note.</p>
+</div>
 </body>
 </html>

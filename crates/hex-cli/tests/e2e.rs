@@ -8498,6 +8498,162 @@ fn test_cover_flags() {
     );
 }
 
+/// A package whose doc comments use what Markdown has (DOC6): inline code,
+/// emphasis, lists, a table, a link, `## Examples` with a `hex` fence, a
+/// task list, a footnote, a comment with raw HTML in it, and items with
+/// no comment or an empty one.
+fn markdown_package(name: &str) -> PathBuf {
+    let dir = workdir(name);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("hex.toml"),
+        "[package]\nname = \"notes\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/text.hex"),
+        r#"/***
+# About this module
+
+Text helpers: *emphasis*, **strong**, ~~gone~~ and `code`.
+*/
+
+/**
+`shout(text)` upper-cases a text. It is *loud*, **very** loud, and ~~quiet~~.
+
+- the first point, with `inline code`
+- the second point, with a [link](https://example.com/hex "The Hex site")
+
+3. the third step
+4. the fourth step
+
+| name  | size |
+|:------|-----:|
+| `a`   |    1 |
+| `b`   |   22 |
+
+## Examples
+
+```hex
+shout("hex") == "HEX"
+```
+
+    indented code, without a language
+
+> A quote.
+
+---
+
+Line one,
+line two.
+*/
+pub let shout = (text: string): string => text
+
+/**
+Raw HTML shows as text: <b>bold</b> and <script>alert(1)</script> inline.
+
+<script>alert("block")</script>
+
+[bad](javascript:alert(2)) and ![an *image*](pic.png) and <https://example.com>.
+
+- [x] done
+- [ ] to do
+
+A note.[^1]
+
+[^1]: The note.
+*/
+pub let raw = 1
+
+/** */
+pub let empty = 2
+
+/**
+
+*/
+pub let blank = 3
+
+pub let plain = 4
+"#,
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn hex_doc_renders_doc_comments_as_markdown() {
+    // DOC6 (D211 (e)): the doc comment of a module and of an item is
+    // Markdown on the page: code, emphasis, lists, a table, a link, the
+    // `hex` fence under `## Examples`. A heading of a comment is two
+    // levels lower than written, under the `h1` of the module and the
+    // `h2` of an item. Raw HTML is text. `hex doc --json` still has the
+    // Markdown as written.
+    let dir = markdown_package("hexdoc-markdown");
+    let output = hex_doc_in(&dir, &[]);
+    let (stdout, stderr) = text(&output);
+    assert_eq!(stderr, "", "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    let page = std::fs::read_to_string(dir.join("target/doc/notes/Text.html")).unwrap();
+    insta::assert_snapshot!(page);
+    // Nothing of the comments gets through as HTML, only as text.
+    for tag in ["<b>", "<script", "href=\"javascript"] {
+        assert!(!page.contains(tag), "{tag} is in the page");
+    }
+    assert!(page.contains("&lt;b&gt;bold&lt;/b&gt;"));
+    assert!(page.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    // Only the `doc` of an item that shows something has a `<div>`: the
+    // module, `shout` and `raw`.
+    assert_eq!(page.matches("<div class=\"doc\">").count(), 3, "{page}");
+
+    // The same package as JSON: the comments are the text written.
+    let raw = doc_json_text(&dir);
+    let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let modules = json["modules"].as_array().unwrap();
+    let module = modules
+        .iter()
+        .find(|module| module["group"] == "notes" && module["module"] == "Text")
+        .unwrap();
+    let module_doc = module["doc"].as_str().unwrap();
+    assert!(
+        module_doc.starts_with("# About this module\n"),
+        "{module_doc}"
+    );
+    assert!(
+        module_doc.contains("*emphasis*, **strong**"),
+        "{module_doc}"
+    );
+    let items = module["items"].as_array().unwrap();
+    let doc_of = |name: &str| {
+        let item = items.iter().find(|item| item["name"] == name).unwrap();
+        item["doc"].clone()
+    };
+    let shout = doc_of("shout");
+    let shout = shout.as_str().unwrap();
+    assert!(shout.starts_with("`shout(text)` upper-cases"), "{shout}");
+    assert!(
+        shout.contains("## Examples\n\n```hex\nshout(\"hex\")"),
+        "{shout}"
+    );
+    assert!(shout.contains("| `a`   |    1 |"), "{shout}");
+    let raw_doc = doc_of("raw");
+    let raw_doc = raw_doc.as_str().unwrap();
+    assert!(raw_doc.contains("<b>bold</b> and <script>alert(1)</script>"));
+    let written = module.to_string();
+    assert!(
+        !written.contains("<p>") && !written.contains("<h4>") && !written.contains("<code>"),
+        "the comments of `Text` are not HTML in the JSON: {written}"
+    );
+    // An empty comment is no comment in the JSON, as before.
+    assert_eq!(doc_of("empty"), serde_json::Value::Null);
+    assert_eq!(doc_of("plain"), serde_json::Value::Null);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn hex_doc_says_what_a_shipped_module_is() {
     // The page of a built-in module shows its path under its name, and a

@@ -12,22 +12,28 @@ body { font: 16px/1.5 sans-serif; max-width: 46rem; margin: 2rem auto; padding: 
 pre, code, h2 { font-family: ui-monospace, monospace; }
 h2 { font-size: 1rem; font-weight: 600; white-space: pre-wrap; }
 pre { background: #f4f4f4; padding: 0.75rem; overflow: auto; }
-.doc { white-space: pre-wrap; }
+.doc h3, .doc h4, .doc h5, .doc h6 { font-size: 1rem; margin: 1rem 0 0.25rem; }
+.doc :not(pre) > code { background: #f4f4f4; padding: 0 0.25em; }
+.doc table { border-collapse: collapse; }
+.doc th, .doc td { border: 1px solid #ccc; padding: 0.25rem 0.5rem; }
+.doc blockquote { margin-left: 0; padding-left: 1rem; border-left: 3px solid #ccc; }
+.doc .raw { font-family: ui-monospace, monospace; white-space: pre-wrap; }
 a { color: #0645ad; }
 </style>
 </head>
 <body>
 <p><a href="../index.html">guide</a> / guide</p>
 <h1>Greet</h1>
-<div class="doc">Greetings and colors.</div>
+<div class="doc">
+<p>Greetings and colors.</p>
+</div>
 <h2 id="hello">let hello: string =&gt; string</h2>
-<div class="doc">`hello(name)` greets someone by name.
-
-## Examples
-
-```hex
-hello(&quot;Hex&quot;) == &quot;hi Hex&quot;
-```</div>
+<div class="doc">
+<p><code>hello(name)</code> greets someone by name.</p>
+<h4>Examples</h4>
+<pre><code class="language-hex">hello(&quot;Hex&quot;) == &quot;hi Hex&quot;
+</code></pre>
+</div>
 <pre class="example">let exampleHello = () =&gt; {
   Console.log(hello(&quot;Hex&quot;))
   // Output: hi Hex
@@ -35,9 +41,13 @@ hello(&quot;Hex&quot;) == &quot;hi Hex&quot;
 <h2 id="color">type color =
   | Red
   | Blue</h2>
-<div class="doc">A color.</div>
+<div class="doc">
+<p>A color.</p>
+</div>
 <h2 id="paint">let paint: <a href="#color">Greet.color</a> =&gt; <a href="#color">Greet.color</a></h2>
-<div class="doc">Gives the same color back.</div>
+<div class="doc">
+<p>Gives the same color back.</p>
+</div>
 <h2 id="plain">let plain: int</h2>
 </body>
 </html>

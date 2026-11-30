@@ -3,7 +3,8 @@
 //!
 //! Each module is one page in `target/doc/`, with the signature, the
 //! `/** */` comment, and any `example...` from the module's `.test.hex`. A name in a
-//! signature links to the type it names.
+//! signature links to the type it names. A comment is Markdown (reference
+//! §1) and is shown as such (D211 (e), DOC6).
 //!
 //! `hex doc --json` writes the same modules and items as one file,
 //! `target/doc/doc.json`, for programs to read (D211, DOC5).
@@ -22,6 +23,7 @@ use hex_types::{
     check, doc_examples, resolve_modules, Checked, DefId, Loader, Modules, PackageLoader,
     Resolution,
 };
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 
 use crate::build;
 use crate::cli::{self, FAILED};
@@ -619,9 +621,7 @@ fn page_html(package: &str, page: &Page, pages: &[Page]) -> String {
         out.push_str(&shipped);
     }
     if let Some(doc) = &page.doc {
-        out.push_str("<div class=\"doc\">");
-        out.push_str(&escape(doc));
-        out.push_str("</div>\n");
+        push_doc(&mut out, doc, "module");
     }
     for source in &page.examples {
         out.push_str("<pre class=\"example\">");
@@ -633,11 +633,7 @@ fn page_html(package: &str, page: &Page, pages: &[Page]) -> String {
         out.push_str(&linkify(&item.signature, &page.group, &page.file, &links));
         out.push_str("</h2>\n");
         if let Some(doc) = &item.doc {
-            if !doc.is_empty() {
-                out.push_str("<div class=\"doc\">");
-                out.push_str(&escape(doc));
-                out.push_str("</div>\n");
-            }
+            push_doc(&mut out, doc, &item.anchor);
         }
         for source in &item.examples {
             out.push_str("<pre class=\"example\">");
@@ -885,6 +881,221 @@ fn json_text(package: &str, pages: &[Page]) -> String {
     out
 }
 
+/// The dialect of `Markdown` in the runtime (stdlib §6): CommonMark with
+/// tables, strikethrough, task lists and footnotes.
+fn markdown_options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_FOOTNOTES
+}
+
+/// Adds the `<div class="doc">` of a comment to `out`, or nothing when the
+/// comment shows nothing. `scope` keeps the footnote ids of one comment
+/// apart from those of the others on the page.
+fn push_doc(out: &mut String, doc: &str, scope: &str) {
+    let html = markdown_html(doc, scope);
+    if html.is_empty() {
+        return;
+    }
+    out.push_str("<div class=\"doc\">\n");
+    out.push_str(&html);
+    out.push_str("</div>\n");
+}
+
+/// The HTML of a doc comment, which is Markdown. The page has its own
+/// `h1` (the module) and `h2` (each item), so a heading of the comment is
+/// two levels lower than it is written (`## Examples` is an `h4`; `h6`
+/// is as low as HTML goes). Raw HTML is escaped, and so is a link whose
+/// destination could run a script, as `Markdown.toHtml` does by default.
+fn markdown_html(doc: &str, scope: &str) -> String {
+    let mut out = String::new();
+    // The alignment of each column of the table being written, and which
+    // column the next cell is.
+    let mut aligns: Vec<Alignment> = Vec::new();
+    let mut column = 0;
+    let mut in_head = false;
+    // Inside an image the text is its `alt` and no tag is written.
+    let mut in_image = false;
+    for event in Parser::new_ext(doc, markdown_options()) {
+        match event {
+            Event::Start(_) if in_image => {}
+            Event::End(end) if in_image && end != TagEnd::Image => {}
+            Event::Start(Tag::Paragraph) => out.push_str("<p>"),
+            Event::Start(Tag::Heading { level, .. }) => {
+                out.push_str(&format!("<h{}>", (level as usize + 2).min(6)));
+            }
+            Event::Start(Tag::BlockQuote(_)) => out.push_str("<blockquote>\n"),
+            Event::Start(Tag::CodeBlock(kind)) => {
+                let lang = match &kind {
+                    CodeBlockKind::Fenced(info) => info.split_whitespace().next().unwrap_or(""),
+                    CodeBlockKind::Indented => "",
+                };
+                if lang.is_empty() {
+                    out.push_str("<pre><code>");
+                } else {
+                    out.push_str(&format!("<pre><code class=\"language-{}\">", escape(lang)));
+                }
+            }
+            Event::Start(Tag::HtmlBlock) => out.push_str("<p class=\"raw\">"),
+            Event::Start(Tag::List(None)) => out.push_str("<ul>\n"),
+            Event::Start(Tag::List(Some(1))) => out.push_str("<ol>\n"),
+            Event::Start(Tag::List(Some(first))) => {
+                out.push_str(&format!("<ol start=\"{first}\">\n"));
+            }
+            Event::Start(Tag::Item) => out.push_str("<li>"),
+            Event::Start(Tag::FootnoteDefinition(label)) => {
+                out.push_str(&format!(
+                    "<div class=\"footnote\" id=\"{}\"><sup>{}</sup>\n",
+                    footnote_id(scope, &label),
+                    escape(&label)
+                ));
+            }
+            Event::Start(Tag::Table(columns)) => {
+                aligns = columns;
+                out.push_str("<table>\n");
+            }
+            Event::Start(Tag::TableHead) => {
+                in_head = true;
+                column = 0;
+                out.push_str("<thead><tr>");
+            }
+            Event::Start(Tag::TableRow) => {
+                column = 0;
+                out.push_str("<tr>");
+            }
+            Event::Start(Tag::TableCell) => {
+                let name = if in_head { "th" } else { "td" };
+                let align = match aligns.get(column) {
+                    Some(Alignment::Left) => " style=\"text-align: left\"",
+                    Some(Alignment::Center) => " style=\"text-align: center\"",
+                    Some(Alignment::Right) => " style=\"text-align: right\"",
+                    _ => "",
+                };
+                out.push_str(&format!("<{name}{align}>"));
+            }
+            Event::Start(Tag::Emphasis) => out.push_str("<em>"),
+            Event::Start(Tag::Strong) => out.push_str("<strong>"),
+            Event::Start(Tag::Strikethrough) => out.push_str("<del>"),
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                title,
+                ..
+            }) => {
+                let dest = if link_type == LinkType::Email {
+                    format!("mailto:{dest_url}")
+                } else {
+                    dest_url.to_string()
+                };
+                out.push_str(&format!("<a href=\"{}\"", safe_url(&dest)));
+                if !title.is_empty() {
+                    out.push_str(&format!(" title=\"{}\"", escape(&title)));
+                }
+                out.push('>');
+            }
+            Event::Start(Tag::Image {
+                dest_url, title, ..
+            }) => {
+                in_image = true;
+                out.push_str(&format!("<img src=\"{}\"", safe_url(&dest_url)));
+                if !title.is_empty() {
+                    out.push_str(&format!(" title=\"{}\"", escape(&title)));
+                }
+                out.push_str(" alt=\"");
+            }
+            Event::Start(_) => {}
+            Event::End(TagEnd::Paragraph) => out.push_str("</p>\n"),
+            Event::End(TagEnd::Heading(level)) => {
+                out.push_str(&format!("</h{}>\n", (level as usize + 2).min(6)));
+            }
+            Event::End(TagEnd::BlockQuote(_)) => out.push_str("</blockquote>\n"),
+            Event::End(TagEnd::CodeBlock) => out.push_str("</code></pre>\n"),
+            Event::End(TagEnd::HtmlBlock) => {
+                out.truncate(out.trim_end_matches('\n').len());
+                out.push_str("</p>\n");
+            }
+            Event::End(TagEnd::List(ordered)) => {
+                out.push_str(if ordered { "</ol>\n" } else { "</ul>\n" });
+            }
+            Event::End(TagEnd::Item) => out.push_str("</li>\n"),
+            Event::End(TagEnd::FootnoteDefinition) => out.push_str("</div>\n"),
+            Event::End(TagEnd::Table) => out.push_str("</tbody></table>\n"),
+            Event::End(TagEnd::TableHead) => {
+                in_head = false;
+                out.push_str("</tr></thead>\n<tbody>\n");
+            }
+            Event::End(TagEnd::TableRow) => out.push_str("</tr>\n"),
+            Event::End(TagEnd::TableCell) => {
+                column += 1;
+                out.push_str(if in_head { "</th>" } else { "</td>" });
+            }
+            Event::End(TagEnd::Emphasis) => out.push_str("</em>"),
+            Event::End(TagEnd::Strong) => out.push_str("</strong>"),
+            Event::End(TagEnd::Strikethrough) => out.push_str("</del>"),
+            Event::End(TagEnd::Link) => out.push_str("</a>"),
+            Event::End(TagEnd::Image) => {
+                in_image = false;
+                out.push_str("\">");
+            }
+            Event::End(_) => {}
+            // Raw HTML, in a block or inline, is text.
+            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
+                out.push_str(&escape(&text));
+            }
+            Event::Code(text) if in_image => out.push_str(&escape(&text)),
+            Event::Code(text) => out.push_str(&format!("<code>{}</code>", escape(&text))),
+            Event::SoftBreak if in_image => out.push(' '),
+            Event::SoftBreak => out.push('\n'),
+            Event::HardBreak => out.push_str("<br>\n"),
+            Event::Rule => out.push_str("<hr>\n"),
+            Event::FootnoteReference(label) => {
+                out.push_str(&format!(
+                    "<sup class=\"footnote\"><a href=\"#{}\">{}</a></sup>",
+                    footnote_id(scope, &label),
+                    escape(&label)
+                ));
+            }
+            Event::TaskListMarker(checked) => {
+                let state = if checked { " checked" } else { "" };
+                out.push_str(&format!("<input type=\"checkbox\" disabled{state}> "));
+            }
+            // Math, and the rest of what the options above leave off.
+            _ => {}
+        }
+    }
+    out
+}
+
+fn footnote_id(scope: &str, label: &str) -> String {
+    format!("fn-{}-{}", escape(scope), escape(label))
+}
+
+/// A destination as an attribute value: empty when it could run a script
+/// or read a file of the reader, as in `Markdown.toHtml`: `javascript:`,
+/// `vbscript:`, `file:`, and a `data:` that is not a PNG, GIF, JPEG or WebP
+/// image.
+fn safe_url(url: &str) -> String {
+    // Browsers ignore whitespace and control characters inside a scheme.
+    let compact: String = url
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .flat_map(char::to_lowercase)
+        .collect();
+    let image = ["png", "gif", "jpeg", "webp"]
+        .iter()
+        .any(|kind| compact.starts_with(&format!("data:image/{kind}")));
+    let unsafe_scheme = compact.starts_with("javascript:")
+        || compact.starts_with("vbscript:")
+        || compact.starts_with("file:")
+        || (compact.starts_with("data:") && !image);
+    if unsafe_scheme {
+        String::new()
+    } else {
+        escape(url)
+    }
+}
+
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -898,7 +1109,12 @@ body { font: 16px/1.5 sans-serif; max-width: 46rem; margin: 2rem auto; padding: 
 pre, code, h2 { font-family: ui-monospace, monospace; }
 h2 { font-size: 1rem; font-weight: 600; white-space: pre-wrap; }
 pre { background: #f4f4f4; padding: 0.75rem; overflow: auto; }
-.doc { white-space: pre-wrap; }
+.doc h3, .doc h4, .doc h5, .doc h6 { font-size: 1rem; margin: 1rem 0 0.25rem; }
+.doc :not(pre) > code { background: #f4f4f4; padding: 0 0.25em; }
+.doc table { border-collapse: collapse; }
+.doc th, .doc td { border: 1px solid #ccc; padding: 0.25rem 0.5rem; }
+.doc blockquote { margin-left: 0; padding-left: 1rem; border-left: 3px solid #ccc; }
+.doc .raw { font-family: ui-monospace, monospace; white-space: pre-wrap; }
 a { color: #0645ad; }
 </style>
 ";

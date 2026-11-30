@@ -12,7 +12,12 @@ body { font: 16px/1.5 sans-serif; max-width: 46rem; margin: 2rem auto; padding: 
 pre, code, h2 { font-family: ui-monospace, monospace; }
 h2 { font-size: 1rem; font-weight: 600; white-space: pre-wrap; }
 pre { background: #f4f4f4; padding: 0.75rem; overflow: auto; }
-.doc { white-space: pre-wrap; }
+.doc h3, .doc h4, .doc h5, .doc h6 { font-size: 1rem; margin: 1rem 0 0.25rem; }
+.doc :not(pre) > code { background: #f4f4f4; padding: 0 0.25em; }
+.doc table { border-collapse: collapse; }
+.doc th, .doc td { border: 1px solid #ccc; padding: 0.25rem 0.5rem; }
+.doc blockquote { margin-left: 0; padding-left: 1rem; border-left: 3px solid #ccc; }
+.doc .raw { font-family: ui-monospace, monospace; white-space: pre-wrap; }
 a { color: #0645ad; }
 </style>
 </head>
@@ -21,36 +26,33 @@ a { color: #0645ad; }
 <h1>Env</h1>
 <p class="origin">Built-in module <code>hex/env</code></p>
 <h2 id="cwd">let cwd: () =&gt; string</h2>
-<div class="doc">`cwd()` returns the working directory of the process, as Node's `process.cwd()` does: an absolute path with no trailing `/` (except the root itself). When the directory was removed and cannot be read, it returns `/`.
-
-## Examples
-
-```hex
-Env.cwd()-&gt;String.startsWith(&quot;/&quot;) == true
-```</div>
+<div class="doc">
+<p><code>cwd()</code> returns the working directory of the process, as Node's <code>process.cwd()</code> does: an absolute path with no trailing <code>/</code> (except the root itself). When the directory was removed and cannot be read, it returns <code>/</code>.</p>
+<h4>Examples</h4>
+<pre><code class="language-hex">Env.cwd()-&gt;String.startsWith(&quot;/&quot;) == true
+</code></pre>
+</div>
 <h2 id="get">let get: string =&gt; option&lt;string&gt;</h2>
-<div class="doc">`get(name)` returns the value of the environment variable `name`, or `None` when it is not set, where Node's `process.env[name]` gives `undefined`. A value that is not UTF-8 is read with U+FFFD in its place.
-
-## Examples
-
-```hex
-Env.get(&quot;HEX_THIS_VARIABLE_IS_NOT_SET&quot;) == None
+<div class="doc">
+<p><code>get(name)</code> returns the value of the environment variable <code>name</code>, or <code>None</code> when it is not set, where Node's <code>process.env[name]</code> gives <code>undefined</code>. A value that is not UTF-8 is read with U+FFFD in its place.</p>
+<h4>Examples</h4>
+<pre><code class="language-hex">Env.get(&quot;HEX_THIS_VARIABLE_IS_NOT_SET&quot;) == None
 Env.get(&quot;PATH&quot;)-&gt;Option.isSome == true
-```</div>
+</code></pre>
+</div>
 <h2 id="withVars">let withVars: (array&lt;(string, string)&gt;, () =&gt; 'a) =&gt; 'a</h2>
-<div class="doc">`withVars(vars, f)` runs `f` with `vars`, each a name and its value, as
-the only environment variables, for tests: in `f` and the tasks it
-starts, `get` sees those and no others; the last value for a name wins.
-No other task sees them, and `cwd` and the programs `Process` runs keep
-the real ones. It returns what `f` returns.
-
-## Examples
-
-```hex
-let vars = [(&quot;HEX_MODE&quot;, &quot;test&quot;)]
+<div class="doc">
+<p><code>withVars(vars, f)</code> runs <code>f</code> with <code>vars</code>, each a name and its value, as
+the only environment variables, for tests: in <code>f</code> and the tasks it
+starts, <code>get</code> sees those and no others; the last value for a name wins.
+No other task sees them, and <code>cwd</code> and the programs <code>Process</code> runs keep
+the real ones. It returns what <code>f</code> returns.</p>
+<h4>Examples</h4>
+<pre><code class="language-hex">let vars = [(&quot;HEX_MODE&quot;, &quot;test&quot;)]
 Env.withVars(vars, () =&gt; Env.get(&quot;HEX_MODE&quot;)) == Some(&quot;test&quot;)
 Env.withVars(vars, () =&gt; Env.get(&quot;PATH&quot;)) == None
 Env.get(&quot;HEX_MODE&quot;) == None
-```</div>
+</code></pre>
+</div>
 </body>
 </html>
