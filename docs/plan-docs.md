@@ -1,8 +1,9 @@
 # Rencana dokumentasi: situs Hex yang dibuat dengan Hex
 
 **Status: disetujui (Damaera, 2026-11-29); sedang dikerjakan. Gelombang
-0 (DOC0, DOC2), 1 (DOC5, DOC7) dan 2 (DOC3, DOC10) selesai hari itu;
-berikutnya gelombang 3 (DOC4 dan DOC6).** Cakupan dan keputusannya dipilih hari itu
+0 (DOC0, DOC2), 1 (DOC5, DOC7) dan 2 (DOC3, DOC10) selesai hari itu,
+gelombang 3 (DOC4, DOC6) pada 2026-11-30; berikutnya gelombang 4 (DOC8
+dan DOC13).** Cakupan dan keputusannya dipilih hari itu
 juga (D192, D210, D211; DOC1 selesai). Rencana ini terpisah dari
 milestone:
 ia tidak menambah syarat selesai M6 atau M7, tugasnya berawalan `DOC`
@@ -415,7 +416,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     teks langsung. Tidak mengubah HTML, jadi tidak menahan DOC4.
   - Diperiksa sesi perencana: test `markdown_*` dan unit test runtime
     diulang, lalu `hex` dipasang ulang.
-- [ ] **DOC4: `Markdown.toHtml`** (sesudah DOC3): `Markdown.t` menjadi
+- [x] **DOC4: `Markdown.toHtml`** (sesudah DOC3): `Markdown.t` menjadi
   `Html.t`, ditulis di Hex di atas variant-nya, jadi pengguna bisa
   menulis render sendiri untuk satu jenis blok dan memakai yang bawaan
   untuk sisanya. HTML mentah menurut D192 (b), id judul menurut D192
@@ -425,6 +426,37 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   `Html.toString(toHtml(parse(x)))` sesudah dinormalkan, dan yang tidak
   cocok didaftar satu per satu dengan alasannya; teks dengan `<script>`
   tetap ter-escape; id judul yang kembar; contoh doc.
+
+  Catatan hasil (2026-11-30, sesi Sonnet; commit `e89dbb4`):
+  - **`Markdown.toHtml(doc, ~allowHtml=false)`** di akhir
+    `lib/hex/Markdown.hex`, ditulis di Hex, tanpa perubahan runtime,
+    `Cargo.*` atau snapshot lain.
+  - **Kecocokan:** 691 dari 692 contoh di suite `pulldown-cmark` 0.13.6:
+    652 dari 652 CommonMark, tabel GFM 8 dari 9, coretan 3 dari 3, task
+    list 2 dari 2, footnote 26 dari 26 (dibandingkan isinya, karena
+    bentuk kita cara GitHub, bukan cara pulldown-cmark). Contohnya
+    dibaca dari sumber crate di registry cargo lewat `cargo metadata
+    --offline`: tidak ada yang diunduh atau disalin ke repo.
+  - **Satu ketidakcocokan,** di `crates/hex-cli/tests/markdown_html.mismatches`:
+    tabel tanpa baris tidak mendapat `<tbody>` kosong, seperti spec GFM.
+    Test gagal untuk ketidakcocokan di luar daftar, dan untuk entri
+    daftar yang ternyata cocok.
+  - **Normalisasi** sebelum membandingkan ditulis di komentar test, dan
+    satu test menjaga agar ia tidak terlalu longgar.
+  - **Test lain** di `crates/hex-cli/tests/markdown_html.rs`: HTML mentah
+    dan tujuan berbahaya (13 teks, dengan dan tanpa `~allowHtml`), id
+    judul kembar, kotak centang, perataan tabel, footnote (urutan, dua
+    referensi, yang tidak dirujuk), dokumen buatan tangan, dua snapshot
+    dokumen "setiap jenis", dan contoh di spec §6 yang di-compile. Kedua
+    backend, dengan cek kebocoran. `cargo test --workspace` lolos.
+  - **Contoh di spec §6 tidak bisa di-compile apa adanya:** ia menulis
+    `Heading(...)` tanpa `Markdown.`. Dibetulkan sesi perencana dengan
+    `open Markdown` di contoh itu.
+  - **Tujuh rincian yang tidak dijawab spec** dipilih yang terdekat
+    dengan renderer rujukan, dan dicatat sebagai D243.
+  - **Tidak dites:** Linux, dokumen besar (waktu `toHtml` untuk 2,9 MB
+    belum diukur), dan kedalaman di atas sekitar 1.800 blok bersarang
+    (D243 (g)).
 
 ### F2. `hex doc --json` (D211)
 
@@ -476,12 +508,33 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   - **`hex` dipasang ulang** sesudahnya (`scripts/install.sh`, commit
     `ee7a088`, 40 detik), dan `hex doc --json` dicoba dengan `hex`
     terpasang di satu paket kecil di luar repo.
-- [ ] **DOC6: `hex doc` merender Markdown** (D211 (e); sesudah DOC3,
+- [x] **DOC6: `hex doc` merender Markdown** (D211 (e); sesudah DOC3,
   tidak menahan situs): doc comment di halaman HTML dirender dengan
   `pulldown-cmark` dari Rust, dengan HTML mentah di-escape; contoh di
   bawah `## Examples` menjadi `<pre>`. Menutup syarat T185 bahwa
   `hex doc` "terbaca utuh". Test: snapshot halaman dengan kode sebaris,
   daftar, tabel dan contoh; doc comment berisi `<b>` tetap ter-escape.
+
+  Catatan hasil (2026-11-30, sesi Sonnet; commit `300ec6d`):
+  - **Penulis HTML kecil** di `doc.rs` di atas event `pulldown-cmark`
+    (tanpa fitur `html`, jadi tanpa crate baru dan tanpa penyatuan fitur
+    dengan runtime), dengan dialek yang sama dengan modul `Markdown`.
+    `Cargo.lock` hanya bertambah satu baris.
+  - **Pilihan:** judul di dalam doc turun dua tingkat (`## Examples`
+    menjadi `h4`) dan tanpa `id`; HTML mentah tampil sebagai teks;
+    tujuan berbahaya dikosongkan seperti `Markdown.toHtml`; footnote
+    ditulis di tempatnya.
+  - **Ukuran:** `hello` dengan `--release` 852.680 byte sebelum dan
+    sesudah, sama byte demi byte.
+  - **Test:** `hex_doc_renders_doc_comments_as_markdown` dengan snapshot,
+    dan `hex doc --json` dari paket yang sama tetap Markdown mentah. Tiga
+    snapshot HTML lama berubah hanya di `STYLE` dan isi `<div
+    class="doc">`. `cargo test --workspace`: 1.105 lolos.
+  - **Halaman std sungguhan:** 65 halaman, 1.388 blok doc; pemindaian
+    tidak menemukan Markdown mentah yang tersisa, dan `Array.html`
+    dilihat di browser (mode terang).
+  - **Tidak dikerjakan:** tautan otomatis dari `Modul.item` di dalam teks
+    doc (hanya signature yang bertautan), dan mode gelap.
 
 ### F3. Kerangka dan isi situs
 
@@ -634,7 +687,9 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   `hex` dari PATH atau dari `HEX`: `hex doc --json` di paket situs,
   `hex build`, lalu `--build`) menulis `dist/` dari checkout bersih. Build
   juga menulis `404.html` dari halaman "Not found" situs, dengan `Fs`
-  sendiri (D213 (a)). Test e2e: kedua backend di macOS dan
+  sendiri (D213 (a)). Sejak 2026-11-30 `Http.notFound` ada di M6 (D239,
+  `470d220`); kalau `Http.prerender` di sana bisa menulis jawaban itu,
+  DOC14 memakainya sebagai ganti `Fs`. Test e2e: kedua backend di macOS dan
   Linux; snapshot daftar file; build kedua tidak mengubah satu byte pun;
   isi tiap file sama dengan jawaban server untuk alamatnya. `README.md`
   paket situs, satu baris di `README.md` repo, dan `docs/roadmap.md`
@@ -668,6 +723,9 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
 | DOC7 | tidak ada halaman 404 sendiri: router menjawab teks `not found`, dan `Http.prerender` hanya menulis jawaban 200, jadi tidak bisa menulis `404.html` | D213 (diputuskan): situs menulis `404.html` sendiri di DOC14; `Http.notFound` untuk M6, catatan di T217 |
 | DOC3 | pulldown-cmark tidak memberi tanda daftar rapat, jadi `tight` dihitung dari ada tidaknya paragraf di item | D225 (terbuka) |
 | DOC3 | `hex-ffi` tidak menyeberangkan `bool`, dan `open` tidak bisa menjadi nama field (kata kunci; pesannya jelas) | catatan DOC3; tidak perlu tindakan |
+| DOC4 | konstruktor modul lain tidak terlihat tanpa `open` atau awalan, juga saat tipe yang di-`switch` sudah diketahui (contoh di stdlib §6 gagal karenanya) | contoh di spec dibetulkan; sama dengan `Routes.Home` di DOC7; tidak diusulkan sebagai perubahan |
+| DOC4 | `Attr.href` mengubah `javascript:` menjadi `about:invalid`, sedangkan stdlib §6 meminta `href` kosong di `Markdown.toHtml`: dua kebijakan untuk hal yang sama | D243 (f) |
+| DOC4 | `toHtml` merekursi per blok bersarang: sekitar 1.800 tingkat jalan, 2.000 berakhir dengan panic stack overflow yang bersih | D243 (g) |
 | DOC10 | file `.test.hex` adalah modul yang sama dengan file yang dites (`Highlight.tokens` ditolak di sana), tetapi contoh di doc comment ditulis seperti dari luar (`Highlight.Keyword`): dua aturan untuk nama yang sama, dan spec tidak menyebut keduanya berdampingan | di sini; diusulkan satu kalimat di stdlib §7 saat DOC13 |
 | DOC10 | pembantu yang mengubah `let mut` di luar dirinya tidak bisa menjadi closure bernama (reference §5), jadi tokenizer ditulis sebagai fungsi murni; sesuai spec, ongkosnya terasa | di sini; tidak perlu tindakan |
 | DOC10 | `hex test` mencetak `Console.log` dari test yang lolos, tanpa `-v` | di sini; perlu dicek terhadap stdlib §7 saat DOC13 |

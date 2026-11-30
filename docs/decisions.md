@@ -137,6 +137,7 @@ Masih di sini (2026-11-14):
 | D240 | diputuskan | rantai datar yang panjang (B4): perintah `hex` jalan di thread berstack 1 GiB (256 lalu 64 MiB kalau gagal); tanpa batas panjang rantai di parser; sesuai usulan (A) |
 | D241 | diputuskan | waktu compile (B5): hidup-matinya blok dihitung sekali (`Flow::of`), literal array di atas 64 elemen dibuat array dulu; tabel konstan statis untuk LLVM menjadi T256 |
 | D242 | diputuskan | `hex fmt` dan komentar di dalam `${ }` (B10): komentar di samping ekspresi tetap di tempatnya, ekspresi berkomentar disalin apa adanya |
+| D243 | terbuka | rincian `Markdown.toHtml` yang tidak dijawab stdlib §6 (DOC4): blok HTML ter-escape di dalam `<p>`, id footnote `fn-`/`fnref-`, referensi tanpa definisi sebagai teks, tabel tanpa baris tanpa `<tbody>`, tanpa kelas task list, `href` kosong lawan `about:invalid` milik `Attr.href`, dan kedalaman rekursi; dibuat sesuai usulan |
 
 ---
 
@@ -9158,3 +9159,54 @@ Masih di sini (2026-11-14):
   formatter, yang bisa memindahkannya.
 - **Keputusan (Damaera, 2026-11-30):** diterima seperti dikerjakan.
 - **Status:** diputuskan; B10 selesai
+
+## [2026-11-30] D243. Rincian `Markdown.toHtml` yang tidak dijawab stdlib §6 (DOC4)
+- **Konteks:** stdlib §6 ("Markdown") berkata `toHtml` menulis apa yang
+  ditulis renderer rujukan CommonMark dan GFM, ditambah beberapa hal (id
+  judul, kelas bahasa, footnote cara GitHub, HTML mentah dan tujuan
+  berbahaya). DOC4 (`lib/hex/Markdown.hex`, commit `e89dbb4`) menemukan
+  tujuh hal yang tidak dijawab kalimat itu, memilih yang terdekat dengan
+  renderer rujukan, dan menanyakannya. HTML-nya cocok dengan 691 dari 692
+  contoh suite pulldown-cmark, termasuk semua 652 contoh CommonMark.
+- **Pertanyaan, dengan yang sekarang dibuat:**
+  - **(a) `HtmlBlock` tanpa `~allowHtml`.** Spec: "escaped and shows as
+    text". Dibuat: `<p>` berisi teks ter-escape, baris barunya tetap,
+    seperti markdown-it dengan `html: false`. Opsi lain: teks tanpa
+    elemen, atau `<pre>`.
+  - **(b) Id footnote.** Dibuat seperti cmark-gfm: `fn-<label>` dan
+    `fnref-<label>`. GitHub.com menambah awalan `user-content-`. Id ini
+    bisa bertabrakan dengan judul yang slug-nya `fn-...`. Opsi lain:
+    awalan lewat argumen.
+  - **(c) Referensi footnote tanpa definisi** di dokumen buatan tangan
+    (dari `parse` tidak pernah terjadi). Dibuat: ditulis `[^label]`
+    sebagai teks, seperti cmark-gfm.
+  - **(d) Tabel tanpa baris.** Dibuat: tanpa `<tbody>`, seperti spec GFM
+    dan cmark-gfm; pulldown-cmark menulis `<tbody></tbody>` kosong. Ini
+    satu-satunya ketidakcocokan di daftar test.
+  - **(e) Kelas task list.** GitHub.com menambah `task-list-item` dan
+    `contains-task-list` lewat pasca-proses; cmark-gfm tidak. Dibuat:
+    tidak ditulis.
+  - **(f) `href` kosong lawan `about:invalid`.** Stdlib §6 (D212 (i))
+    meminta tujuan berbahaya menjadi `href` atau `src` kosong.
+    `Attr.href` di stdlib yang sama mengubah `javascript:` menjadi
+    `about:invalid` (`Attr.safeUrl`). Jadi ada dua kebijakan untuk hal
+    yang sama, dan `toHtml` memakai `Attr.custom` supaya mengikuti spec
+    §6. Opsi: (A) dibiarkan berbeda, karena §6 meniru cmark-gfm; (B)
+    `toHtml` memakai `about:invalid` juga, dan §6 diubah; (C)
+    `Attr.safeUrl` memakai daftar skema yang sama dengan §6, hasilnya
+    tetap berbeda.
+  - **(g) Kedalaman.** `parse` tidak merekursi (DOC3), tetapi `toHtml`
+    merekursi satu tingkat per blok bersarang: sekitar 1.800 tingkat
+    jalan, 2.000 berakhir dengan panic stack overflow yang bersih (task
+    berhenti, status 101). Opsi: (A) dibiarkan, dan spec menyebutnya; (B)
+    `toHtml` ditulis ulang dengan tumpukan sendiri, jauh lebih rumit
+    terutama untuk footnote; (C) `parse` membatasi kedalaman.
+- **Usulan:** (a)–(e) seperti yang dibuat, masing-masing satu kalimat di
+  stdlib §6. (f)(B): satu kebijakan di seluruh stdlib lebih mudah
+  dijelaskan, dan `about:invalid` tidak memuat ulang halaman saat diklik
+  seperti `href=""`; ini mengubah D212 (i), jadi perlu jawaban Damaera.
+  (g)(A): teks yang bersarang 1.800 tingkat bukan dokumen, dan panic-nya
+  hanya menghentikan task yang merender; untuk teks dari pengguna, spec
+  menyarankan menjalankan `toHtml` di task sendiri.
+- **Status:** terbuka (menunggu Damaera); tidak menahan DOC8 dan DOC9,
+  yang hanya merender spec dan doc comment

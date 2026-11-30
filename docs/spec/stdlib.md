@@ -426,6 +426,8 @@ type t = array<block>
 ```
 
 ```rescript
+open Markdown
+
 let doc = Markdown.parse(Fs.readText("docs/spec/stdlib.md")?)
 
 // The table of contents: each `##` heading, with the id toHtml gives it
