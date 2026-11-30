@@ -1,0 +1,55 @@
+// Names in backticks that are in the library become links (DOC9): `Option`
+// is the page of the module, and `Array.map` its item. It walks a
+// `Markdown.t` and changes only inline code, so a code block is left as it
+// is, a name that the library does not have is not a link, a link that was
+// written stays the one it was (no link in a link), and a heading, which
+// is also what the contents beside the page show, stays plain.
+
+let rec inlines = (
+  api: Api.t,
+  parts: array<Markdown.inline>,
+): array<Markdown.inline> => parts->Array.map(part =>
+  switch part {
+  | Markdown.Code(text) =>
+    switch Links.named(api, text) {
+    | Some(url) => Markdown.Link({url: url, title: None, children: [part]})
+    | None => part
+    }
+  | Markdown.Emphasis(children) => Markdown.Emphasis(inlines(api, children))
+  | Markdown.Strong(children) => Markdown.Strong(inlines(api, children))
+  | Markdown.Strikethrough(children) =>
+    Markdown.Strikethrough(inlines(api, children))
+  | other => other
+  })
+
+let cells = (api: Api.t, row: array<Markdown.cell>): array<Markdown.cell> =>
+  row->Array.map(cell => inlines(api, cell))
+
+/** `doc` with the names of the library in its inline code made links. */
+pub let rec blocks = (api: Api.t, doc: Markdown.t): Markdown.t =>
+  doc->Array.map(block =>
+    switch block {
+    | Markdown.Paragraph(parts) => Markdown.Paragraph(inlines(api, parts))
+    | Markdown.BlockQuote(children) =>
+      Markdown.BlockQuote(blocks(api, children))
+    | Markdown.List({start: start, tight: tight, items: items}) =>
+      Markdown.List(
+        {start: start, tight: tight, items: items->Array.map(item => {
+          ...item,
+          children: blocks(api, item.children),
+        })},
+      )
+    | Markdown.Table({align: align, head: head, rows: rows}) =>
+      Markdown.Table(
+        {
+          align: align,
+          head: cells(api, head),
+          rows: rows->Array.map(row => cells(api, row)),
+        },
+      )
+    | Markdown.FootnoteDefinition({label: label, children: children}) =>
+      Markdown.FootnoteDefinition(
+        {label: label, children: blocks(api, children)},
+      )
+    | other => other
+    })

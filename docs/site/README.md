@@ -1,8 +1,8 @@
 # Situs dokumentasi Hex: `docs`
 
 Paket Hex yang menjadi situs dokumentasi Hex (`docs/plan-docs.md`, D210):
-referensi bahasa dari `docs/spec/*.md` (DOC8) dan, nanti, referensi stdlib
-dari doc comment (DOC9, sekarang halaman sementara). Alamatnya:
+referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
+`target/doc/doc.json`, yang ditulis `hex doc --json` (DOC9). Alamatnya:
 
 | Alamat | Route |
 | --- | --- |
@@ -13,8 +13,8 @@ dari doc comment (DOC9, sekarang halaman sementara). Alamatnya:
 | `/reference/:chapter` | `Routes.ReferenceChapter({chapter})` |
 | `/stdlib` | `Routes.Stdlib` (prosa `stdlib.md`) |
 | `/stdlib/:chapter` | `Routes.StdlibChapter({chapter})` |
-| `/std` | `Routes.StdIndex` (daftar modul, sementara) |
-| `/std/:name` | `Routes.Std({name})` (satu modul, sementara) |
+| `/std` | `Routes.StdIndex` (daftar modul: inti, bawaan, file test) |
+| `/std/:name` | `Routes.Std({name})` (satu modul, `#item` untuk itemnya) |
 
 `:chapter` adalah `Markdown.slug` dari judul `##`-nya (`## 8. Traits` menjadi
 `/reference/8-traits`); tidak ada daftar bab yang ditulis tangan. Dua judul
@@ -39,6 +39,20 @@ pesan yang menyebut keduanya. Semua tautan di kode lewat `Http.href(Routes....)`
   perubahan pada spec terlihat dengan memuat ulang halaman, tanpa build.
   **Saat build**, tiap file dibaca sekali (`Spec.loadAll`) dan router
   memakai buku yang sudah terbaca.
+- `src/api.hex` membaca `doc.json` dengan `@deriving(Json)` (`Api.load`):
+  hanya grup `std` yang tampil (modul paket situs sendiri diabaikan), `version`
+  selain 1 ditolak, dan file yang hilang memberi pesan dengan path-nya dan
+  `hex doc --json`. Server membacanya di tiap request (sekitar 7 md untuk
+  800 KB), build sekali. `Pages.std` menggambar satu modul: dokumennya, lalu
+  tiap item dengan `id` = namanya (satu tipe dan satu nilai bernama sama:
+  tipenya mendapat nama itu, yang lain `nama-2`), signature dengan tautan dari
+  `links` (rentang byte, `String.slice`), dan doc-nya; judul di dalam doc
+  (`## Examples`) turun jadi `h3` tanpa id.
+- `src/autolink.hex` mengubah nama di dalam backtick yang ada di `doc.json`
+  (`Option`, `Array.map`, `Attr.Standard.id`) menjadi tautan, di halaman modul
+  dan di halaman bahasa; bukan di blok kode, bukan di judul, bukan di dalam
+  tautan, dan bukan `Ok`, `Error`, `Some`, `None` yang berdiri sendiri (itu
+  konstruktor).
 - `public/` dilayani `Http.static` saat `serve`; build menyalinnya. Path
   tanpa file di `public/` diteruskan ke route bertipe.
 
@@ -57,8 +71,9 @@ hex build
 ./docs --build --out-dir www
 ```
 
-Dua flag lagi menunjuk sumber isi (`--doc-json` belum dibaca halamannya;
-itu DOC9):
+Dua flag menunjuk sumber isi; `hex doc --json` harus sudah dijalankan di
+`docs/site/` (atau `--doc-json` menunjuk file lain), karena build dan halaman
+membacanya:
 
 ```bash
 ./docs --spec-dir ../spec --doc-json target/doc/doc.json

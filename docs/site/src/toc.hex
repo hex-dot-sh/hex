@@ -1,7 +1,0 @@
-// What the site lists until the pages read it from their source. The
-// chapters of the three spec files are read from the files (`Spec`, DOC8);
-// the modules will be read from `hex doc --json` (DOC9), and this list
-// stands in for them, so every route has a page to answer with.
-
-/** The modules of the standard library, by name. */
-pub let modules = (): array<string> => ["Array", "Http"]

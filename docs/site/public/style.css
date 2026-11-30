@@ -51,7 +51,7 @@ header nav a:first-child { font-weight: 700; }
   padding: 1rem;
 }
 aside { border-bottom: 1px solid var(--line); padding-bottom: 0.5rem; font-size: 0.9rem; }
-aside ul { list-style: none; margin: 0; padding: 0; }
+aside ul { list-style: none; margin: 0; padding: 0; max-height: 14rem; overflow-y: auto; }
 aside li { margin: 0.25rem 0; }
 aside [aria-current="page"] { color: var(--fg); font-weight: 600; text-decoration: none; }
 aside.contents::before {
@@ -86,10 +86,14 @@ footer { color: var(--muted); padding: 1rem; text-align: center; }
   .page > aside:not(.contents) { grid-column: 1; grid-row: 1 / span 2; border-bottom: 0; border-right: 1px solid var(--line); padding-right: 1rem; }
   .page > aside.contents { grid-column: 2; grid-row: 1; }
   .page > main { grid-column: 2; grid-row: 2; }
+  /* The list of modules stays in view while a long page is read. */
+  .page > aside:not(.contents) { position: sticky; top: 1rem; align-self: start; }
+  .page > aside:not(.contents) ul { max-height: calc(100vh - 4rem); }
 }
 @media (min-width: 72rem) {
   .page { grid-template-columns: 15rem minmax(0, 1fr) 13rem; }
   .page > aside.contents { grid-column: 3; grid-row: 1 / span 2; border-bottom: 0; position: sticky; top: 1rem; align-self: start; }
+  .page > aside.contents ul { max-height: calc(100vh - 4rem); }
   .page > main { grid-column: 2; grid-row: 1; }
   .page > aside:not(.contents) { grid-row: 1; }
 }
@@ -103,3 +107,13 @@ footer { color: var(--muted); padding: 1rem; text-align: center; }
 .tok-upper { color: var(--tok-upper); }
 .tok-typevar { color: var(--tok-typevar); }
 .tok-attr { color: var(--tok-attr); }
+/* The modules of the library (DOC9). */
+.modules ul { padding-left: 1.25rem; }
+.modules li { margin: 0.2rem 0; }
+.modules .path, .modules .count { color: var(--muted); font-size: 0.85em; margin-left: 0.4rem; }
+.modules .summary { display: block; color: var(--muted); font-size: 0.9em; }
+section.item { margin-top: 2rem; padding-top: 0.5rem; border-top: 1px solid var(--line); }
+section.item h2 { margin: 0.5rem 0; font-size: 1.15rem; }
+section.item h3 { font-size: 1rem; margin: 1rem 0 0.25rem; }
+main pre.signature { margin: 0.5rem 0; white-space: pre; max-height: 28rem; }
+.origin { color: var(--muted); }

@@ -1,7 +1,8 @@
-//! The documentation site (`docs/site/`, DOC7, DOC8): the package builds with
+//! The documentation site (`docs/site/`, DOC7-DOC9): the package builds with
 //! both backends, `docs --build` writes the same files with each (a page for
-//! every `##` of the three spec files), a second build changes nothing, and
-//! the package's own `hex test` passes.
+//! every `##` of the three spec files and for every module of `std` in
+//! `target/doc/doc.json`), a second build changes nothing, and the package's
+//! own `hex test` passes.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -105,17 +106,27 @@ fn built_files(dir: &Path, release: bool, out: &str) -> Vec<(String, String)> {
 
 #[test]
 fn docs_site_builds() {
-    // DOC7, DOC8: `docs/site` as written. `docs --build` reads the spec
-    // files and writes a page for each book and chapter, the pages of the
-    // modules and `public/` beside them, the same with Cranelift and with
-    // LLVM, and a second build over the first changes nothing.
+    // DOC7-DOC9: `docs/site` as written. `docs --build` reads the spec
+    // files and `target/doc/doc.json` and writes a page for each book and
+    // chapter, a page for each module of `std`, and `public/` beside them,
+    // the same with Cranelift and with LLVM, and a second build over the
+    // first changes nothing.
     // The package sits in `site/` beside a copy of `spec/`, as in the
-    // repository, because it reads `../spec/*.md` (DOC8, DOC10).
+    // repository, because it reads `../spec/*.md` (DOC8, DOC10); and
+    // `hex doc --json` is run in the copy first, because the build reads
+    // what it wrote (DOC9). The `hex` of this tree writes it, so the pages
+    // are those of the `std` this tree has.
     let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
     let root = workdir("site");
     let dir = root.join("site");
     copy_tree(&docs.join("site"), &dir);
     copy_tree(&docs.join("spec"), &root.join("spec"));
+    let doc = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["doc", "--json"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(doc.status.success(), "{}", text(&doc).1);
 
     let files = built_files(&dir, false, "www");
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
@@ -156,6 +167,43 @@ fn docs_site_builds() {
         assert_eq!(pages, chapters, "{book}: a page for each `##` of {file}");
         assert!(names.contains(&format!("{book}/index.html").as_str()));
     }
+    // A page for each module of the group `std` of `doc.json`, and none for
+    // the modules of the package itself, which the file holds too (DOC9).
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("target/doc/doc.json")).unwrap())
+            .unwrap();
+    let modules = json["modules"].as_array().unwrap();
+    let in_group = |group_is_std: bool| -> Vec<&str> {
+        modules
+            .iter()
+            .filter(|m| (m["group"] == "std") == group_is_std)
+            .map(|m| m["module"].as_str().unwrap())
+            .collect()
+    };
+    let (std_modules, own_modules) = (in_group(true), in_group(false));
+    let std_pages: Vec<&str> = names
+        .iter()
+        .filter_map(|name| name.strip_prefix("std/")?.strip_suffix("/index.html"))
+        .collect();
+    assert!(std_modules.len() > 40, "{std_modules:?}");
+    assert!(!own_modules.is_empty());
+    assert_eq!(std_pages.len(), std_modules.len());
+    for module in &std_modules {
+        assert!(std_pages.contains(module), "no page for {module}");
+    }
+    for module in own_modules {
+        assert!(
+            std_modules.contains(&module) || !std_pages.contains(&module),
+            "a page for {module}, a module of the package"
+        );
+    }
+    assert!(names.contains(&"std/index.html"));
+    let option = files
+        .iter()
+        .find(|(name, _)| name == "std/Option/index.html")
+        .map(|(_, body)| body)
+        .expect("a page for `Option`");
+    assert!(option.contains("<h2 id=\"map\">"), "{option}");
     let traits = files
         .iter()
         .find(|(name, _)| name == "reference/8-traits/index.html")
@@ -181,15 +229,9 @@ fn docs_site_builds() {
         assert_eq!(release, files);
     }
 
-    // The package's own tests pass. Some read `target/doc/doc.json`, so it
-    // is written first, and the others read the spec files copied beside the
-    // package: the highlighter must keep whole every code block of both.
-    let doc = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .args(["doc", "--json"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    assert!(doc.status.success(), "{}", text(&doc).1);
+    // The package's own tests pass. Some read `target/doc/doc.json`, written
+    // above, and the others read the spec files copied beside the package:
+    // the highlighter must keep whole every code block of both.
     let tested = Command::new(env!("CARGO_BIN_EXE_hex"))
         .arg("test")
         .current_dir(&dir)

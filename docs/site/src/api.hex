@@ -1,0 +1,134 @@
+// The standard library as `hex doc --json` writes it (DOC5, D211): the
+// file `target/doc/doc.json`, read with `@deriving(Json)`. Only the group
+// `std` is shown; the modules of the site's own package that the file holds
+// are not part of the reference. `version` 1 is the only one read: a file of
+// another version is refused with the command that writes a current one.
+
+/** Where a shipped module comes from: `builtin`, `core` or `tests`. */
+@deriving(Json)
+pub type origin = {kind: string, path: option<string>}
+
+/**
+A name in a signature that is a link: the bytes `start` to `stop` of the
+signature (what `String.slice` cuts) name the item `item` of the module
+`moduleName`, in the group `group`.
+*/
+@deriving(Json)
+pub type link = {
+  start: int,
+  @Json.key("end") stop: int,
+  group: string,
+  @Json.key("module") moduleName: string,
+  item: string,
+}
+
+/** A `pub` item: its `signature` as text, the `links` in it, and its `doc`. */
+@deriving(Json)
+pub type item = {
+  name: string,
+  kind: string,
+  signature: string,
+  links: array<link>,
+  doc: option<string>,
+  examples: array<string>,
+}
+
+/** A module and its items, in the order of the file they come from. */
+@deriving(Json)
+pub type docModule = {
+  group: string,
+  @Json.key("module") name: string,
+  origin: option<origin>,
+  hidden: bool,
+  doc: option<string>,
+  examples: array<string>,
+  items: array<item>,
+}
+
+/** The whole file. */
+@deriving(Json)
+pub type docFile = {version: int, package: string, modules: array<docModule>}
+
+/**
+The standard library, as the site shows it: the modules of the group `std`
+by name, in the order of the file, with the names that can be linked to.
+`known` holds `Module` and `Module.item` for each module and each item.
+*/
+pub type t = {
+  modules: array<docModule>,
+  byName: Map.t<string, docModule>,
+  known: Set.t<string>,
+}
+
+/** Where the library comes from: the file at each call, or one read already. */
+pub type loader = () => result<t, string>
+
+/** The version of `doc.json` that this reader understands. */
+pub let version = 1
+
+let again = "run \"hex doc --json\" in this package again"
+
+/** The library that the modules of the group `std` of `file` make. */
+pub let make = (file: docFile): t => {
+  let modules = file.modules->Array.filter(m => m.group == "std")
+  let mut byName = Map.make()
+  let mut known = Set.make()
+  for m in modules {
+    byName->Map.set(m.name, m)
+    known->Set.add(m.name)
+    for item in m.items { known->Set.add(`${m.name}.${item.name}`) }
+  }
+  {modules: modules, byName: byName, known: known}
+}
+
+/**
+Reads `text` as the `doc.json` that was written to `path` (which is only for
+the message of an error): a text that is not that file, or has another
+`version`, is an error that says what to do.
+*/
+pub let parse = (path: string, text: string): result<t, string> =>
+  switch Json.parse(text) {
+  | Error(e) => Error(`${path} is not JSON (${e}); ${again}`)
+  | Ok(json) =>
+    switch docFileFromJson(json) {
+    | Error(e) =>
+      Error(
+        `${path} is not the file \"hex doc --json\" writes (${e}); ${again}`,
+      )
+    | Ok(file) =>
+      if file.version != version {
+        Error(
+          `${path} has version ${file.version} and this site reads version ${version}; ${again}`,
+        )
+      } else {
+        Ok(make(file))
+      }
+    }
+  }
+
+let reason = (why: Fs.fsError): string =>
+  switch why {
+  | Fs.NotFound(_) => "no such file"
+  | Fs.PermissionDenied(_) => "permission denied"
+  | Fs.Other(problem) => problem
+  }
+
+/** Reads and parses `path`. */
+pub let load = (path: string): result<t, string> =>
+  switch Fs.readText(path) {
+  | Ok(text) => parse(path, text)
+  | Error(why) =>
+    Error(
+      `cannot read ${path} (${reason(why)}); \"hex doc --json\" writes it, and --doc-json names it; ${again}`,
+    )
+  }
+
+/** The library read from `path` at each call. */
+pub let reader = (path: string): loader => () => load(path)
+
+/** `api` as a loader that reads nothing. */
+pub let loaded = (api: t): loader => () => Ok(api)
+
+/** The module called `name`, if the library has one. */
+pub let find = (api: t, name: string): option<docModule> =>
+  api.byName->Map.get(name)

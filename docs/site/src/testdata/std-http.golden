@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Http | Hex</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+<nav aria-label="Site">
+<a href="/">Hex</a>
+<a href="/overview">Overview</a>
+<a href="/reference">Language</a>
+<a href="/stdlib">Library text</a>
+<a href="/std">Modules</a>
+</nav>
+</header>
+<div class="page">
+<aside aria-label="In this section">
+<nav>
+<ul>
+<li>
+<a href="/std">All modules</a>
+</li>
+<li>
+<a href="/std/Array">Array</a>
+</li>
+<li>
+<a href="/std/Error">Error</a>
+</li>
+<li>
+<a href="/std/Http" aria-current="page">Http</a>
+</li>
+<li>
+<a href="/std/Option">Option</a>
+</li>
+<li>
+<a href="/std/Test">Test</a>
+</li>
+</ul>
+</nav>
+</aside>
+<aside class="contents" aria-label="On this page">
+<nav>
+<ul>
+<li>
+<a href="#response">response</a>
+</li>
+<li>
+<a href="#headers">headers</a>
+</li>
+<li>
+<a href="#Cookie">Cookie</a>
+</li>
+<li>
+<a href="#Cookie.key">Cookie.key (type)</a>
+</li>
+<li>
+<a href="#Cookie.key-2">Cookie.key (let)</a>
+</li>
+<li>
+<a href="#fetch">fetch</a>
+</li>
+</ul>
+</nav>
+</aside>
+<main>
+<h1>Http</h1>
+<p class="origin">Built-in module, used by its name. Its path is <code>hex/http</code>.</p>
+<section class="item">
+<h2 id="response">
+<code>response</code>
+</h2>
+<pre class="signature">
+<code>type response = { status: int, headers: <a href="/std/Http#headers">Http.headers</a> }</code>
+</pre>
+<div class="doc">
+<p>What <a href="/std/Http#fetch">
+<code>Http.fetch</code>
+</a> gets back.</p>
+</div>
+</section>
+<section class="item">
+<h2 id="headers">
+<code>headers</code>
+</h2>
+<pre class="signature">
+<code>opaque type headers</code>
+</pre>
+</section>
+<section class="item">
+<h2 id="Cookie">
+<code>Cookie</code>
+</h2>
+<pre class="signature">
+<code>module Cookie</code>
+</pre>
+<div class="doc">
+<p>Cookies: <code>Cookie.key</code> signs them.</p>
+</div>
+</section>
+<section class="item">
+<h2 id="Cookie.key">
+<code>Cookie.key</code>
+</h2>
+<pre class="signature">
+<code>opaque type key</code>
+</pre>
+</section>
+<section class="item">
+<h2 id="Cookie.key-2">
+<code>Cookie.key</code>
+</h2>
+<pre class="signature">
+<code>let key: bytes =&gt; <a href="/std/Http#Cookie.key">Http.Cookie.key</a>
+</code>
+</pre>
+<div class="doc">
+<p>Makes a key.</p>
+</div>
+</section>
+<section class="item">
+<h2 id="fetch">
+<code>fetch</code>
+</h2>
+<pre class="signature">
+<code>let fetch: string =&gt; result&lt;<a href="/std/Http#response">Http.response</a>, Http.httpError&gt;</code>
+</pre>
+<div class="doc">
+<p>Sends a request; see <a href="/std/Http#Cookie.key">
+<code>Http.Cookie.key</code>
+</a>.</p>
+</div>
+</section>
+</main>
+</div>
+<footer>Written in Hex.</footer>
+</body>
+</html>

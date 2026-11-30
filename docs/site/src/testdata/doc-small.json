@@ -1,0 +1,208 @@
+{
+ "version": 1,
+ "package": "docs",
+ "modules": [
+  {
+   "group": "docs",
+   "module": "Site",
+   "origin": null,
+   "hidden": false,
+   "doc": "The site.",
+   "examples": [],
+   "items": [
+    {
+     "name": "page",
+     "kind": "let",
+     "signature": "let page: string => string",
+     "links": [],
+     "doc": "Not part of the standard library.",
+     "examples": []
+    }
+   ]
+  },
+  {
+   "group": "std",
+   "module": "Array",
+   "origin": {
+    "kind": "core",
+    "path": null
+   },
+   "hidden": false,
+   "doc": null,
+   "examples": [],
+   "items": [
+    {
+     "name": "length",
+     "kind": "let",
+     "signature": "let length: array<'a> => int",
+     "links": [],
+     "doc": "The number of elements.",
+     "examples": []
+    }
+   ]
+  },
+  {
+   "group": "std",
+   "module": "Error",
+   "origin": {
+    "kind": "core",
+    "path": null
+   },
+   "hidden": false,
+   "doc": null,
+   "examples": [],
+   "items": [
+    {
+     "name": "context",
+     "kind": "let",
+     "signature": "let context: ('a, string) => 'a",
+     "links": [],
+     "doc": "Adds `Error.make` to a failure.",
+     "examples": []
+    }
+   ]
+  },
+  {
+   "group": "std",
+   "module": "Http",
+   "origin": {
+    "kind": "builtin",
+    "path": "hex/http"
+   },
+   "hidden": false,
+   "doc": null,
+   "examples": [],
+   "items": [
+    {
+     "name": "response",
+     "kind": "type",
+     "signature": "type response = { status: int, headers: Http.headers }",
+     "links": [
+      {
+       "start": 40,
+       "end": 52,
+       "group": "std",
+       "module": "Http",
+       "item": "headers"
+      }
+     ],
+     "doc": "What `Http.fetch` gets back.",
+     "examples": []
+    },
+    {
+     "name": "headers",
+     "kind": "type",
+     "signature": "opaque type headers",
+     "links": [],
+     "doc": null,
+     "examples": []
+    },
+    {
+     "name": "Cookie",
+     "kind": "module",
+     "signature": "module Cookie",
+     "links": [],
+     "doc": "Cookies: `Cookie.key` signs them.",
+     "examples": []
+    },
+    {
+     "name": "Cookie.key",
+     "kind": "type",
+     "signature": "opaque type key",
+     "links": [],
+     "doc": null,
+     "examples": []
+    },
+    {
+     "name": "Cookie.key",
+     "kind": "let",
+     "signature": "let key: bytes => Http.Cookie.key",
+     "links": [
+      {
+       "start": 18,
+       "end": 33,
+       "group": "std",
+       "module": "Http",
+       "item": "Cookie.key"
+      }
+     ],
+     "doc": "Makes a key.",
+     "examples": []
+    },
+    {
+     "name": "fetch",
+     "kind": "let",
+     "signature": "let fetch: string => result<Http.response, Http.httpError>",
+     "links": [
+      {
+       "start": 28,
+       "end": 41,
+       "group": "std",
+       "module": "Http",
+       "item": "response"
+      },
+      {
+       "start": 43,
+       "end": 57,
+       "group": "std",
+       "module": "Http",
+       "item": "httpError"
+      }
+     ],
+     "doc": "Sends a request; see `Http.Cookie.key`.",
+     "examples": []
+    }
+   ]
+  },
+  {
+   "group": "std",
+   "module": "Option",
+   "origin": {
+    "kind": "core",
+    "path": null
+   },
+   "hidden": false,
+   "doc": "Functions on options. They keep the code short.\n\n## Examples\n\n```hex\nSome(1)->Option.map(x => x + 1) == Some(2)\n```",
+   "examples": [],
+   "items": [
+    {
+     "name": "map",
+     "kind": "let",
+     "signature": "let map: (option<'a>, 'a => 'b) => option<'b>",
+     "links": [],
+     "doc": "`map(o, f)` changes the value in `o`; `Option.getOr` takes it out, and `Array.length` counts. `Option` is the module, `Error` is a constructor, `Option.nothing` is nothing, and a name in a code block is not a link.\n\n## Examples\n\n```hex\nSome(1)->Option.map(x => x + 1) == Some(2)\n```",
+     "examples": []
+    },
+    {
+     "name": "getOr",
+     "kind": "let",
+     "signature": "let getOr: (option<'a>, 'a) => 'a",
+     "links": [],
+     "doc": "`getOr(o, d)` returns the value of `o`, or `d`.",
+     "examples": []
+    }
+   ]
+  },
+  {
+   "group": "std",
+   "module": "Test",
+   "origin": {
+    "kind": "tests",
+    "path": null
+   },
+   "hidden": false,
+   "doc": "Checks for test files.",
+   "examples": [],
+   "items": [
+    {
+     "name": "equal",
+     "kind": "let",
+     "signature": "let equal: ('a, 'a) => unit",
+     "links": [],
+     "doc": "Checks that two values are equal.",
+     "examples": []
+    }
+   ]
+  }
+ ]
+}

@@ -2,17 +2,22 @@
 
 /**
 Writes the pages into `outDir`, then `public/` beside them. Each spec file
-is read once, and a file that cannot be read, or two chapters with one
-address, stop the build before anything is written.
+and `doc.json` are read once, and a file that cannot be read, a `doc.json` of
+another version, or two chapters with one address, stop the build before
+anything is written.
 */
 pub let build = (sources: Sources.t, outDir: string): result<unit, Error.t> => {
   let books = switch Spec.loadAll(sources.specDir) {
   | Ok(books) => books
   | Error(message) => return Error(Error.make(message))
   }
+  let api = switch Api.load(sources.docJson) {
+  | Ok(api) => api
+  | Error(message) => return Error(Error.make(message))
+  }
   Http.prerender(
-    App.routes(sources, Spec.loaded(books)),
-    ~paths=App.paths(books),
+    App.routes(sources, Spec.loaded(books), Api.loaded(api)),
+    ~paths=App.paths(books, api),
     ~outDir,
   )
   ->Error.context("building the pages")?
@@ -23,10 +28,11 @@ pub let build = (sources: Sources.t, outDir: string): result<unit, Error.t> => {
 /**
 The router of the server: the files of `public/` first, as `Http.static`
 gives them (a path with no file goes on to the routes), and the spec files
-read again at each request.
+and `doc.json` read again at each request.
 */
 pub let router = (sources: Sources.t): Http.router<string> =>
-  App.routes(sources, Spec.reader(sources.specDir))->Http.static("public")
+  App.routes(sources, Spec.reader(sources.specDir), Api.reader(sources.docJson))
+  ->Http.static("public")
 
 /** Serves the pages, and the files of `public/`, on `port`. */
 pub let serve = (sources: Sources.t, port: int): result<unit, Error.t> => {

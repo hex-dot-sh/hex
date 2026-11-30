@@ -66,25 +66,47 @@ let smallStdlib = lines(
     "## 1. Principles",
     "",
     "Six rules.",
+    "",
+    "See `Option.map` and `Http`, not `Nothing.here`, and `Error`.",
+    "",
+    "| Module | Items |",
+    "| --- | --- |",
+    "| `Array` | `Array.length` |",
   ],
 )
 
-let public = Map.fromEntries([("public/style.css", "body {}")])
+// The small `doc.json`: three core modules, one built-in one, one of test
+// files (`Array`, `Error`, `Option`, `Http` and `Test`), and `Site`, a module of the package
+// itself that the pages must not show. It is a file of the package, as
+// `hex doc --json` would write it, with one nested module whose type and
+// value share a name (`Http.Cookie.key`) and signatures with links.
+let smallDoc = (): string =>
+  switch Fs.readText("src/testdata/doc-small.json") {
+  | Ok(text) => text
+  | Error(_) => {
+    Test.fatal(
+      "cannot read src/testdata/doc-small.json: run the tests from docs/site/",
+    )
+    ""
+  }
+  }
 
-let smallFiles = Map.fromEntries(
-  [
-    ("public/style.css", "body {}"),
-    ("spec/overview.md", smallOverview),
-    ("spec/reference.md", smallReference),
-    ("spec/stdlib.md", smallStdlib),
-  ],
-)
+let smallFiles = (): Map.t<string, string> =>
+  Map.fromEntries(
+    [
+      ("public/style.css", "body {}"),
+      ("spec/overview.md", smallOverview),
+      ("spec/reference.md", smallReference),
+      ("spec/stdlib.md", smallStdlib),
+      ("target/doc/doc.json", smallDoc()),
+    ],
+  )
 
 let sources: Sources.t = {specDir: "spec", docJson: "target/doc/doc.json"}
 
 // The small spec, read where `Fs.withMemory` has put it.
 let withSmallSpec = (f: Http.router<string> => 'a): 'a => {
-  let (got, _) = Fs.withMemory(smallFiles, () => f(Site.router(sources)))
+  let (got, _) = Fs.withMemory(smallFiles(), () => f(Site.router(sources)))
   got
 }
 
@@ -92,7 +114,8 @@ let withSmallSpec = (f: Http.router<string> => 'a): 'a => {
 // the router: nothing is read from a file.
 let loadedRouter = (specDir: string): Http.router<string> =>
   switch Spec.loadAll(specDir) {
-  | Ok(books) => App.routes(sources, Spec.loaded(books))
+  | Ok(books) =>
+    App.routes(sources, Spec.loaded(books), Api.reader(sources.docJson))
   | Error(message) => {
     Test.fatal(message)
     Http.router()
@@ -283,7 +306,7 @@ let testWhatIsNotThereIs404 = () => {
 
 let testTheBuildWritesEveryPage = () => {
   let (built, files) = Fs.withMemory(
-    smallFiles,
+    smallFiles(),
     () => Site.build(sources, "dist"),
   )
   Test.equal(built->Result.isOk, true)
@@ -298,7 +321,10 @@ let testTheBuildWritesEveryPage = () => {
       "dist/reference/2-types/index.html",
       "dist/reference/index.html",
       "dist/std/Array/index.html",
+      "dist/std/Error/index.html",
       "dist/std/Http/index.html",
+      "dist/std/Option/index.html",
+      "dist/std/Test/index.html",
       "dist/std/index.html",
       "dist/stdlib/1-principles/index.html",
       "dist/stdlib/index.html",
@@ -307,6 +333,7 @@ let testTheBuildWritesEveryPage = () => {
       "spec/overview.md",
       "spec/reference.md",
       "spec/stdlib.md",
+      "target/doc/doc.json",
     ],
   )
   Test.equal(Map.get(files, "dist/style.css"), Some("body {}"))
@@ -316,7 +343,10 @@ let testTheBuildWritesEveryPage = () => {
 // Two chapters as the files the build writes, one tag to a line: a short one,
 // and one with contents, coloured and plain code, and a table.
 let testTheBuildOfAShortChapter = () => {
-  let (_, files) = Fs.withMemory(smallFiles, () => Site.build(sources, "dist"))
+  let (_, files) = Fs.withMemory(
+    smallFiles(),
+    () => Site.build(sources, "dist"),
+  )
   let golden = (name: string, file: string) => {
     let page = Map.get(files, file)->Option.getOr("")
     Test.golden(name, String.replaceAll(page, "><", ">\n<"))
@@ -330,7 +360,10 @@ let testTheBuildOfAShortChapter = () => {
 }
 
 let testABuildOfTheServedPagesIsTheSame = () => {
-  let (_, files) = Fs.withMemory(smallFiles, () => Site.build(sources, "dist"))
+  let (_, files) = Fs.withMemory(
+    smallFiles(),
+    () => Site.build(sources, "dist"),
+  )
   withSmallSpec(app => {
     let served = ask(app, Routes.StdlibChapter({chapter: "1-principles"}))
     Test.equal(
@@ -344,7 +377,7 @@ let testABuildOfTheServedPagesIsTheSame = () => {
 // The books read once are the pages of the build: with no file to read, the
 // router answers all the same.
 let testABookThatWasReadNeedsNoFile = () => {
-  let (books, _) = Fs.withMemory(smallFiles, () => Spec.loadAll("spec"))
+  let (books, _) = Fs.withMemory(smallFiles(), () => Spec.loadAll("spec"))
   let books = books
   ->Result.getOr(
     {
@@ -371,7 +404,15 @@ let testABookThatWasReadNeedsNoFile = () => {
       },
     },
   )
-  let app = App.routes(sources, Spec.loaded(books))
+  let (api, _) = Fs.withMemory(smallFiles(), () => Api.load(sources.docJson))
+  let api = switch api {
+  | Ok(api) => api
+  | Error(message) => {
+    Test.fatal(message)
+    Api.make({version: 1, package: "", modules: []})
+  }
+  }
+  let app = App.routes(sources, Spec.loaded(books), Api.loaded(api))
   let (answer, _) = Fs.withMemory(
     Map.make(),
     () => ask(app, Routes.ReferenceChapter({chapter: "2-types"})),
@@ -382,16 +423,18 @@ let testABookThatWasReadNeedsNoFile = () => {
     true,
   )
   Test.equal(
-    App.paths(books)->Array.includes("/reference/1-lexical-structure"),
+    App.paths(books, api)->Array.includes("/reference/1-lexical-structure"),
     true,
   )
+  Test.equal(App.paths(books, api)->Array.includes("/std/Option"), true)
+  Test.equal(App.paths(books, api)->Array.includes("/std/Site"), false)
   Ok()
 }
 
 // A server reads the file at each request: a change to the spec shows at the
 // next one, with no new build.
 let testTheServerShowsAChangeToTheSpec = () => {
-  let (got, _) = Fs.withMemory(smallFiles, () => {
+  let (got, _) = Fs.withMemory(smallFiles(), () => {
     let app = Site.router(sources)
     let before = ask(app, Routes.OverviewChapter({chapter: "first"}))
     ->Http.Response.text
@@ -433,6 +476,7 @@ let testTheServerAnswersThePublicFiles = () => {
       ("spec/overview.md", smallOverview),
       ("spec/reference.md", smallReference),
       ("spec/stdlib.md", smallStdlib),
+      ("target/doc/doc.json", smallDoc()),
     ],
   )
   let (answers, _) = Fs.withMemory(files, () => {
@@ -492,6 +536,7 @@ let testTwoHeadingsWithOneAddressStopTheBuild = () => {
       ("spec/overview.md", smallOverview),
       ("spec/reference.md", twins),
       ("spec/stdlib.md", smallStdlib),
+      ("target/doc/doc.json", smallDoc()),
     ],
   )
   let (built, written) = Fs.withMemory(files, () => Site.build(sources, "dist"))
@@ -528,6 +573,7 @@ let testAMissingSpecFileNamesItsPathAndTheFlag = () => {
       ("public/style.css", "body {}"),
       ("spec/overview.md", smallOverview),
       ("spec/stdlib.md", smallStdlib),
+      ("target/doc/doc.json", smallDoc()),
     ],
   )
   let (built, _) = Fs.withMemory(files, () => Site.build(sources, "dist"))
@@ -722,5 +768,735 @@ let testTheFlagsAreRead = () => {
   Test.equal(opts.specDir, "spec")
   Test.equal(opts.docJson, "d.json")
   Test.equal(Options.parse(["--nothing"])->Result.isError, true)
+  Ok()
+}
+
+// ---- The library: `doc.json` (DOC9) -------------------------------------
+
+let smallApi = (): Api.t => {
+  let (read, _) = Fs.withMemory(smallFiles(), () => Api.load(sources.docJson))
+  switch read {
+  | Ok(api) => api
+  | Error(message) => {
+    Test.fatal(message)
+    Api.make({version: 1, package: "", modules: []})
+  }
+  }
+}
+
+let testTheSmallFileIsRead = () => {
+  let api = smallApi()
+  // The module of the package is left out, and the order is the file's.
+  Test.equal(
+    api.modules->Array.map(m => m.name),
+    ["Array", "Error", "Http", "Option", "Test"],
+  )
+  Test.equal(Api.find(api, "Site")->Option.isNone, true)
+  Test.equal(
+    Api.find(api, "Http")->Option.map(m => Array.length(m.items)),
+    Some(6),
+  )
+  Test.equal(api.known->Set.has("Option"), true)
+  Test.equal(api.known->Set.has("Http.Cookie.key"), true)
+  Test.equal(api.known->Set.has("Site"), false)
+  Test.equal(api.known->Set.has("Site.page"), false)
+  Test.equal(api.known->Set.has("Option.nothing"), false)
+  Ok()
+}
+
+let testAFileOfAnotherVersionIsRefused = () => {
+  let other = String.replace(smallDoc(), "\"version\": 1", "\"version\": 2")
+  switch Api.parse("target/doc/doc.json", other) {
+  | Ok(_) => Test.fatal("version 2 was read")
+  | Error(message) => {
+    Test.equal(message->String.includes("target/doc/doc.json"), true)
+    Test.equal(message->String.includes("version 2"), true)
+    Test.equal(message->String.includes("version 1"), true)
+    Test.equal(message->String.includes("hex doc --json"), true)
+  }
+  }
+  // What is not that file at all says the same.
+  for (text, why) in [
+    ("{", "is not JSON"),
+    ("{\"version\": 1}", "is not the file"),
+  ] {
+    switch Api.parse("d.json", text) {
+    | Ok(_) => Test.fatal(`${text} was read`)
+    | Error(message) => {
+      Test.equal(message->String.includes("d.json"), true)
+      Test.equal(message->String.includes(why), true)
+      Test.equal(message->String.includes("hex doc --json"), true)
+    }
+    }
+  }
+  Ok()
+}
+
+let testAMissingFileNamesItsPathAndTheCommand = () => {
+  let (read, _) = Fs.withMemory(Map.make(), () => Api.load("here/doc.json"))
+  switch read {
+  | Ok(_) => Test.fatal("a file that is not there was read")
+  | Error(message) => {
+    Test.equal(message->String.includes("here/doc.json"), true)
+    Test.equal(message->String.includes("no such file"), true)
+    Test.equal(message->String.includes("hex doc --json"), true)
+    Test.equal(message->String.includes("--doc-json"), true)
+  }
+  }
+  Ok()
+}
+
+// A build stops before it writes anything, and a server says why on the page.
+let testABadDocJsonStopsTheBuild = () => {
+  let mutate = (name: string, change: string => string) => {
+    let files = Map.fromEntries(
+      [
+        ("public/style.css", "body {}"),
+        ("spec/overview.md", smallOverview),
+        ("spec/reference.md", smallReference),
+        ("spec/stdlib.md", smallStdlib),
+        ("target/doc/doc.json", change(smallDoc())),
+      ],
+    )
+    let (built, written) = Fs.withMemory(
+      files,
+      () => Site.build(sources, "dist"),
+    )
+    let message = failure(built)
+    Test.equal(message->String.includes(name), true)
+    Test.equal(message->String.includes("hex doc --json"), true)
+    Test.equal(
+      Map.keys(written)->Array.some(file => String.startsWith(file, "dist")),
+      false,
+    )
+    let (served, _) = Fs.withMemory(
+      files,
+      () => (
+        Http.test(Site.router(sources), Http.Request.get("/std/Option")),
+        Http.test(Site.router(sources), Http.Request.get("/std")),
+        Http.test(Site.router(sources), Http.Request.get("/reference/2-types")),
+      ),
+    )
+    let (module_, index, chapter) = served
+    for answer in [module_, index, chapter] {
+      Test.equal(answer.status, 500)
+      Test.equal(answer->Http.Response.text->String.includes(name), true)
+    }
+  }
+  mutate(
+    "version 2",
+    text => String.replace(text, "\"version\": 1", "\"version\": 2"),
+  )
+  mutate("is not JSON", text => String.slice(text, 0, 40))
+  Ok()
+}
+
+let testAMissingDocJsonStopsTheBuild = () => {
+  let files = Map.fromEntries(
+    [
+      ("public/style.css", "body {}"),
+      ("spec/overview.md", smallOverview),
+      ("spec/reference.md", smallReference),
+      ("spec/stdlib.md", smallStdlib),
+    ],
+  )
+  let (built, written) = Fs.withMemory(files, () => Site.build(sources, "dist"))
+  let message = failure(built)
+  Test.equal(message->String.includes("target/doc/doc.json"), true)
+  Test.equal(message->String.includes("hex doc --json"), true)
+  Test.equal(
+    Map.keys(written)->Array.some(file => String.startsWith(file, "dist")),
+    false,
+  )
+  Ok()
+}
+
+let testTheModulesAreListedInGroups = () => {
+  withSmallSpec(app => {
+    let page = ask(app, Routes.StdIndex)->Http.Response.text
+    let core = String.indexOf(page, "<h2>Core modules</h2>")->Option.getOr(-1)
+    let builtin = String.indexOf(page, "<h2>Built-in modules</h2>")
+    ->Option.getOr(-1)
+    let tests = String.indexOf(page, "<h2>Modules of test files</h2>")
+    ->Option.getOr(-1)
+    Test.equal(0 < core && core < builtin && builtin < tests, true)
+    let at = (name: string) =>
+      String.indexOf(page, `<a href="/std/${name}">${name}</a>`)
+      ->Option.getOr(-1)
+    // Each module is in its own group.
+    Test.equal(at("Array") > core && at("Array") < builtin, true)
+    Test.equal(at("Option") > core && at("Option") < builtin, true)
+    Test.equal(at("Error") > core && at("Error") < builtin, true)
+    Test.equal(at("Http") > builtin && at("Http") < tests, true)
+    Test.equal(at("Test") > tests, true)
+    // The path of a built-in module, and the first sentence of a doc.
+    Test.equal(page->String.includes("<code>hex/http</code>"), true)
+    Test.equal(page->String.includes("Functions on options."), true)
+    Test.equal(page->String.includes("They keep the code short."), false)
+    Test.equal(page->String.includes("Checks for test files."), true)
+    Test.equal(page->String.includes("4 items"), false)
+    Test.equal(page->String.includes("6 items"), true)
+    // The module of the package is not in the library.
+    Test.equal(page->String.includes("/std/Site"), false)
+    Test.equal(page->String.includes("5 modules of the standard library"), true)
+  })
+  Ok()
+}
+
+let testAModulePageHasItsDocAndItsItems = () => {
+  withSmallSpec(app => {
+    let page = ask(app, Routes.Std({name: "Option"}))->Http.Response.text
+    Test.equal(page->String.includes("<title>Option | Hex</title>"), true)
+    Test.equal(page->String.includes("<h1>Option</h1>"), true)
+    Test.equal(
+      page
+      ->String.includes(
+        `<p class="origin">Core module, in scope in every file.</p>`,
+      ),
+      true,
+    )
+    Test.equal(
+      page->String.includes("Functions on options. They keep the code short."),
+      true,
+    )
+    // The items, with the name for an id.
+    Test.equal(
+      page->String.includes(`<h2 id="map"><code>map</code></h2>`),
+      true,
+    )
+    Test.equal(
+      page->String.includes(`<h2 id="getOr"><code>getOr</code></h2>`),
+      true,
+    )
+    Test.equal(
+      page
+      ->String.includes(
+        `<pre class="signature"><code>let map: (option&lt;'a&gt;, 'a =&gt; 'b) =&gt; option&lt;'b&gt;</code></pre>`,
+      ),
+      true,
+    )
+    // A heading in a doc goes under the name of its item, and has no id.
+    Test.equal(page->String.includes("<h3>Examples</h3>"), true)
+    Test.equal(page->String.includes("<h2>Examples</h2>"), false)
+    Test.equal(page->String.includes(`id="examples"`), false)
+    // Code in a doc is coloured.
+    Test.equal(
+      page->String.includes(`<span class="tok-upper">Option</span>.map(`),
+      true,
+    )
+    // The items are the contents of the page, and the modules its side.
+    Test.equal(
+      page
+      ->String.includes(`<aside class="contents" aria-label="On this page">`),
+      true,
+    )
+    Test.equal(page->String.includes(`<a href="#map">map</a>`), true)
+    Test.equal(page->String.includes(`<a href="#getOr">getOr</a>`), true)
+    Test.equal(
+      page
+      ->String.includes(`<a href="/std/Option" aria-current="page">Option</a>`),
+      true,
+    )
+    Test.equal(page->String.includes(`<a href="/std/Array">Array</a>`), true)
+    Test.equal(page->String.includes(`<a href="/std">All modules</a>`), true)
+    // What a module is.
+    let http = ask(app, Routes.Std({name: "Http"}))->Http.Response.text
+    Test.equal(
+      http
+      ->String.includes(
+        `<p class="origin">Built-in module, used by its name. Its path is <code>hex/http</code>.</p>`,
+      ),
+      true,
+    )
+    let test = ask(app, Routes.Std({name: "Test"}))->Http.Response.text
+    Test.equal(test->String.includes("Module of test files only."), true)
+  })
+  Ok()
+}
+
+let testASignatureLinksTheTypesItNames = () => {
+  withSmallSpec(app => {
+    let http = ask(app, Routes.Std({name: "Http"}))->Http.Response.text
+    Test.equal(
+      http
+      ->String.includes(
+        `<pre class="signature"><code>type response = { status: int, headers: <a href="/std/Http#headers">Http.headers</a> }</code></pre>`,
+      ),
+      true,
+    )
+    // A link to what the library does not have is not drawn: the text is
+    // the same.
+    Test.equal(
+      http
+      ->String.includes(
+        `<pre class="signature"><code>let fetch: string =&gt; result&lt;<a href="/std/Http#response">Http.response</a>, Http.httpError&gt;</code></pre>`,
+      ),
+      true,
+    )
+  })
+  Ok()
+}
+
+let letItem = (name: string, kind: string): Api.item => {
+  name: name,
+  kind: kind,
+  signature: "",
+  links: [],
+  doc: None,
+  examples: [],
+}
+
+let testTwoItemsOfOneNameHaveTwoIds = () => {
+  // The type keeps the name, since a name in a signature is a type; the
+  // others are numbered in the order of the file.
+  Test.equal(
+    Pages.itemIds(
+      [
+        letItem("a", "let"),
+        letItem("a", "let"),
+        letItem("a", "type"),
+        letItem("b", "let"),
+      ],
+    ),
+    ["a-2", "a-3", "a", "b"],
+  )
+  Test.equal(
+    Pages.itemIds([letItem("key", "type"), letItem("key", "let")]),
+    ["key", "key-2"],
+  )
+  Test.equal(
+    Pages.itemIds([letItem("x", "let"), letItem("x", "let")]),
+    ["x", "x-2"],
+  )
+  Test.equal(Pages.itemIds([]), [])
+  Ok()
+}
+
+let testNestedItemsAreShownAndLinked = () => {
+  withSmallSpec(app => {
+    let http = ask(app, Routes.Std({name: "Http"}))->Http.Response.text
+    Test.equal(
+      http->String.includes(`<h2 id="Cookie"><code>Cookie</code></h2>`),
+      true,
+    )
+    // A type and a value of one name: two items, two ids.
+    Test.equal(
+      http->String.includes(`<h2 id="Cookie.key"><code>Cookie.key</code></h2>`),
+      true,
+    )
+    Test.equal(
+      http
+      ->String.includes(`<h2 id="Cookie.key-2"><code>Cookie.key</code></h2>`),
+      true,
+    )
+    Test.equal(
+      http
+      ->String.includes(
+        `<pre class="signature"><code>let key: bytes =&gt; <a href="/std/Http#Cookie.key">Http.Cookie.key</a></code></pre>`,
+      ),
+      true,
+    )
+    // The contents say which is which.
+    Test.equal(
+      http->String.includes(`<a href="#Cookie.key">Cookie.key (type)</a>`),
+      true,
+    )
+    Test.equal(
+      http->String.includes(`<a href="#Cookie.key-2">Cookie.key (let)</a>`),
+      true,
+    )
+    Test.equal(http->String.includes(`<a href="#fetch">fetch</a>`), true)
+    // A link to a nested item, from a doc.
+    Test.equal(
+      http
+      ->String.includes(
+        `<a href="/std/Http#Cookie.key"><code>Http.Cookie.key</code></a>`,
+      ),
+      true,
+    )
+  })
+  Ok()
+}
+
+let testNamesInBackticksAreLinksWhenTheLibraryHasThem = () => {
+  withSmallSpec(app => {
+    let option = ask(app, Routes.Std({name: "Option"}))->Http.Response.text
+    Test.equal(
+      option
+      ->String.includes(
+        `<a href="/std/Option#getOr"><code>Option.getOr</code></a>`,
+      ),
+      true,
+    )
+    Test.equal(
+      option
+      ->String.includes(
+        `<a href="/std/Array#length"><code>Array.length</code></a>`,
+      ),
+      true,
+    )
+    Test.equal(
+      option->String.includes(`<a href="/std/Option"><code>Option</code></a>`),
+      true,
+    )
+    // Not in the library: no link. A bare `Error` is a constructor.
+    Test.equal(option->String.includes("<code>Error</code>"), true)
+    Test.equal(option->String.includes(`<a href="/std/Error"><code>`), false)
+    Test.equal(option->String.includes("<code>Option.nothing</code>"), true)
+    Test.equal(option->String.includes(`href="/std/Option#nothing"`), false)
+    // A name in a block of code is not a link.
+    Test.equal(
+      option
+      ->String.includes(
+        `<span class="tok-upper">Option</span>.map(x =&gt; x + `,
+      ),
+      true,
+    )
+    Test.equal(option->String.includes(`<code class="language-hex"><a`), false)
+    // The doc of an item of another module links too, and so does `Error.context`
+    // for what is written `Error.make` (not there: no link).
+    let error = ask(app, Routes.Std({name: "Error"}))->Http.Response.text
+    Test.equal(error->String.includes("<code>Error.make</code>"), true)
+    // And the pages of the language: prose and table cells.
+    let page = ask(app, Routes.StdlibChapter({chapter: "1-principles"}))
+    ->Http.Response.text
+    Test.equal(
+      page
+      ->String.includes(
+        `<a href="/std/Option#map"><code>Option.map</code></a>`,
+      ),
+      true,
+    )
+    Test.equal(
+      page->String.includes(`<a href="/std/Http"><code>Http</code></a>`),
+      true,
+    )
+    Test.equal(page->String.includes("<code>Nothing.here</code>"), true)
+    Test.equal(page->String.includes(`<a href="/std/Error"><code>`), false)
+    Test.equal(
+      page
+      ->String.includes(`<td><a href="/std/Array"><code>Array</code></a></td>`),
+      true,
+    )
+    Test.equal(
+      page
+      ->String.includes(
+        `<td><a href="/std/Array#length"><code>Array.length</code></a></td>`,
+      ),
+      true,
+    )
+  })
+  Ok()
+}
+
+let testAnAddressOutsideTheLibraryIsNotAPage = () => {
+  withSmallSpec(app => {
+    let get = (path: string) => Http.test(app, Http.Request.get(path))
+    Test.equal(get("/std/Site").status, 404)
+    Test.equal(get("/std/option").status, 404)
+    Test.equal(get("/std/Option/map").status, 404)
+    let missing = get("/std/Nothing")
+    Test.equal(missing.status, 404)
+    // Said in the frame of the site.
+    Test.equal(
+      missing->Http.Response.text->String.includes("<h1>Not found</h1>"),
+      true,
+    )
+    Test.equal(missing->Http.Response.text->String.includes("<header>"), true)
+  })
+  Ok()
+}
+
+let testTheBuildWritesAGoldenModulePage = () => {
+  let (_, files) = Fs.withMemory(
+    smallFiles(),
+    () => Site.build(sources, "dist"),
+  )
+  let golden = (name: string, file: string) => {
+    let page = Map.get(files, file)->Option.getOr("")
+    Test.golden(name, String.replaceAll(page, "><", ">\n<"))
+  }
+  golden("std-option", "dist/std/Option/index.html")
+  golden("std-http", "dist/std/Http/index.html")
+  Ok()
+}
+
+// ---- The library: the real `doc.json` ------------------------------------
+
+// The group and the name of each module, read by a type of this file and not
+// by `Api`, so that what `Api` leaves out is counted by something else.
+@deriving(Json)
+type rawModule = {group: string, @Json.key("module") name: string}
+
+@deriving(Json)
+type rawFile = {version: int, modules: array<rawModule>}
+
+let rawModules = (): array<rawModule> => {
+  let path = Options.defaults().docJson
+  switch Fs.readText(path) {
+  | Error(_) => {
+    Test.fatal(
+      `cannot read ${path}: run \"hex doc --json\" in docs/site/ first`,
+    )
+    []
+  }
+  | Ok(text) =>
+    switch Json.parse(text) {
+    | Error(e) => {
+      Test.fatal(`${path} is not JSON: ${e}`)
+      []
+    }
+    | Ok(json) =>
+      switch rawFileFromJson(json) {
+      | Ok(file) => file.modules
+      | Error(e) => {
+        Test.fatal(`${path} is not doc.json: ${e}`)
+        []
+      }
+      }
+    }
+  }
+}
+
+let realApi = (): Api.t =>
+  switch Api.load(Options.defaults().docJson) {
+  | Ok(api) => api
+  | Error(message) => {
+    Test.fatal(message)
+    Api.make({version: 1, package: "", modules: []})
+  }
+  }
+
+// The text between the tags of some HTML: what a reader of the page sees,
+// still escaped.
+let untag = (html: string): string =>
+  String.split(html, "<")
+  ->Array.mapWithIndex((part, i) =>
+    if i == 0 {
+      part
+    } else {
+      switch String.indexOf(part, ">") {
+      | Some(j) => String.slice(part, j + 1, String.length(part))
+      | None => part
+      }
+    })
+  ->Array.join("")
+
+// What each `marker` is followed by, up to the next `"`.
+let valuesAfter = (html: string, marker: string): array<string> => {
+  let parts = String.split(html, marker)
+  parts
+  ->Array.slice(1, Array.length(parts))
+  ->Array.map(part => String.split(part, "\"")->Array.get(0)->Option.getOr(""))
+}
+
+let testEveryModuleOfTheFileHasAPage = () => {
+  let raw = rawModules()
+  let std = raw->Array.filter(m => m.group == "std")
+  let api = realApi()
+  Test.equal(Array.length(std) > 40, true)
+  Test.equal(Array.length(api.modules), Array.length(std))
+  let app = loadedRouter("../spec")
+  for m in std {
+    let answer = ask(app, Routes.Std({name: m.name}))
+    Test.equal(answer.status, 200)
+    Test.equal(
+      answer->Http.Response.text->String.includes(`<h1>${m.name}</h1>`),
+      true,
+    )
+  }
+  // The build writes one page for each of them, and the list lists them.
+  switch Spec.loadAll("../spec") {
+  | Error(message) => Test.fatal(message)
+  | Ok(books) => {
+    let pages = App.paths(books, api)
+    ->Array.filter(path => String.startsWith(path, "/std/"))
+    Test.equal(Array.length(pages), Array.length(std))
+  }
+  }
+  let index = ask(app, Routes.StdIndex)->Http.Response.text
+  for m in std {
+    Test.equal(
+      index->String.includes(`<a href="/std/${m.name}">${m.name}</a>`),
+      true,
+    )
+  }
+  // A module of another group is not a page, and is not in the list.
+  let others = raw
+  ->Array.filter(
+    m => m.group != "std" && !std->Array.some(s => s.name == m.name),
+  )
+  Test.equal(Array.length(others) > 0, true)
+  for m in others {
+    Test.equal(ask(app, Routes.Std({name: m.name})).status, 404)
+    Test.equal(index->String.includes(`<a href="/std/${m.name}">`), false)
+  }
+  Ok()
+}
+
+let testEveryItemHasItsIdAndItsSignature = () => {
+  let app = loadedRouter("../spec")
+  let api = realApi()
+  let mut items = 0
+  let mut linked = 0
+  for m in api.modules {
+    let page = ask(app, Routes.Std({name: m.name}))->Http.Response.text
+    let ids = Pages.itemIds(m.items)
+    // One signature for each item, in the order of the file, and the text
+    // of it, with the links taken out, is the `signature` of the file.
+    let blocks = String.split(page, `<pre class="signature"><code>`)
+    Test.equal(Array.length(blocks) - 1, Array.length(m.items))
+    m.items
+    ->Array.mapWithIndex((item, i) => (item, i))
+    ->Array.forEach(((item, i)) => {
+      let id = Array.get(ids, i)->Option.getOr("")
+      if !page->String.includes(` id="${id}"`) {
+        Test.error(`${m.name}: no id="${id}" for ${item.name}`)
+      }
+      if !page->String.includes(` id="${item.name}"`) {
+        Test.error(`${m.name}: no id="${item.name}"`)
+      }
+      let block = Array.get(blocks, i + 1)->Option.getOr("")
+      let shown =
+        String.split(block, "</code></pre>")->Array.get(0)->Option.getOr("")
+      if untag(shown) != escaped(item.signature) {
+        Test.error(
+          `${m.name}.${item.name}: the signature on the page is not the one of the file`,
+        )
+      }
+      linked = linked + Array.length(String.split(shown, "<a href=\"")) - 1
+    })
+    items = items + Array.length(m.items)
+    // An id is for one place in a page.
+    let all = valuesAfter(page, " id=\"")
+    Test.equal(Set.size(Set.fromArray(all)), Array.length(all))
+  }
+  Console.log(
+    `${Array.length(api.modules)} module pages, ${items} items, ${linked} links in signatures`,
+  )
+  Test.equal(items > 1000, true)
+  Test.equal(linked > 500, true)
+  Ok()
+}
+
+// Every link into the library, in the page of each module and of each
+// chapter of the spec, points at a page that is there and at an id in it.
+let testEveryLinkIntoTheLibraryPointsAtAnId = () => {
+  let app = loadedRouter("../spec")
+  let api = realApi()
+  let mut pages: Map.t<string, string> = Map.make()
+  for m in api.modules {
+    pages
+    ->Map.set(m.name, ask(app, Routes.Std({name: m.name}))->Http.Response.text)
+  }
+  let mut checked = 0
+  let mut fromText = 0
+  // Checks the links of a page, and says how many there were and how many
+  // came from a name in backticks.
+  let check = (from: string, page: string): (int, int) => {
+    let parts = String.split(page, "<a href=\"/std/")
+    parts
+    ->Array.slice(1, Array.length(parts))
+    ->Array.forEach(part => {
+      let target = String.split(part, "\"")->Array.get(0)->Option.getOr("")
+      let pieces = String.split(target, "#")
+      let moduleName = Array.get(pieces, 0)->Option.getOr("")
+      switch Map.get(pages, moduleName) {
+      | None =>
+        Test.error(
+          `${from}: a link to /std/${target}, and no page ${moduleName}`,
+        )
+      | Some(there) =>
+        switch Array.get(pieces, 1) {
+        | Some(id) =>
+          if !there->String.includes(` id="${id}"`) {
+            Test.error(
+              `${from}: a link to /std/${target}, and no id="${id}" in it`,
+            )
+          }
+        | None => ()
+        }
+      }
+    })
+    let text =
+      parts
+      ->Array.slice(1, Array.length(parts))
+      ->Array.filter(part =>
+        switch String.indexOf(part, "\">") {
+        | Some(i) =>
+          String.startsWith(
+            String.slice(part, i, String.length(part)),
+            "\"><code>",
+          )
+        | None => false
+        })
+      ->Array.length
+    (Array.length(parts) - 1, text)
+  }
+  for m in api.modules {
+    let (n, text) = check(
+      `/std/${m.name}`,
+      Map.get(pages, m.name)->Option.getOr(""),
+    )
+    checked = checked + n
+    fromText = fromText + text
+  }
+  forEachChapter((kind, chapter, page) => {
+    let (n, text) = check(`${Spec.fileName(kind)} ${chapter.title}`, page)
+    checked = checked + n
+    fromText = fromText + text
+  })
+  Console.log(
+    `${checked} links into the library, ${fromText} of them from backticks`,
+  )
+  Test.equal(checked > 1500, true)
+  Test.equal(fromText > 400, true)
+  Ok()
+}
+
+// A server reads `doc.json` at each request, so a new `hex doc --json` shows
+// at the next one; a build writes the pages a server answers.
+let testTheServerShowsANewDocJson = () => {
+  let doc = smallDoc()
+  let (got, _) = Fs.withMemory(smallFiles(), () => {
+    let app = Site.router(sources)
+    let before = ask(app, Routes.Std({name: "Option"}))->Http.Response.text
+    let _ = Fs.writeText(
+      sources.docJson,
+      String.replace(doc, "Functions on options.", "Changed doc."),
+    )
+    let after = ask(app, Routes.Std({name: "Option"}))->Http.Response.text
+    let _ = Fs.writeText(
+      sources.docJson,
+      String.replace(doc, "\"module\": \"Option\"", "\"module\": \"Maybe\""),
+    )
+    (before, after, ask(app, Routes.Std({name: "Option"})).status)
+  })
+  let (before, after, gone) = got
+  Test.equal(before->String.includes("Functions on options."), true)
+  Test.equal(after->String.includes("Changed doc."), true)
+  Test.equal(after->String.includes("Functions on options."), false)
+  Test.equal(gone, 404)
+  Ok()
+}
+
+let testABuildOfTheModulePagesIsTheSame = () => {
+  let (_, files) = Fs.withMemory(
+    smallFiles(),
+    () => Site.build(sources, "dist"),
+  )
+  withSmallSpec(app => {
+    for name in ["Array", "Http", "Option", "Test"] {
+      let served = ask(app, Routes.Std({name: name}))
+      Test.equal(
+        Map.get(files, `dist/std/${name}/index.html`),
+        Some(served->Http.Response.text),
+      )
+    }
+    Test.equal(
+      Map.get(files, "dist/std/index.html"),
+      Some(ask(app, Routes.StdIndex)->Http.Response.text),
+    )
+  })
   Ok()
 }

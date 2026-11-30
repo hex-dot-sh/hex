@@ -1,55 +1,67 @@
 // The routes, answered once for the server and for the build. `Http.serve`
 // runs them, and `Http.prerender` writes what they answer.
 //
-// The books come from a `Spec.loader`: a server gives one that reads the
-// files at each request (a change to a spec file shows at the next reload),
-// and a build gives one that holds the books it read once.
+// The books come from a `Spec.loader` and the library from an `Api.loader`:
+// a server gives ones that read the files at each request (a change to a
+// spec file or to `doc.json` shows at the next reload: reading and parsing
+// `doc.json` takes a few milliseconds), and a build gives ones that hold
+// what it read once.
 
 let page = (html: Html.t): result<Http.response, string> => Ok(Http.html(html))
 
 let notFound = (): result<Http.response, string> =>
   Ok(Http.html(Pages.notFound(), ~status=404))
 
-// The page of a book, and the page of one of its chapters.
-let bookPage = (load: Spec.loader, kind: Spec.kind) =>
-  switch load(kind) {
-  | Ok(book) => page(Pages.book(book))
-  | Error(message) => Error(message)
-  }
+// The page of a book, and the page of one of its chapters. Both link the
+// names of the library in their text, so both read it.
+let bookPage = (load: Spec.loader, loadApi: Api.loader, kind: Spec.kind) => {
+  let api = loadApi()?
+  let book = load(kind)?
+  page(Pages.book(api, book))
+}
 
-let chapterPage = (load: Spec.loader, kind: Spec.kind, slug: string) =>
-  switch load(kind) {
-  | Ok(book) =>
-    switch Spec.find(book, slug) {
-    | Some(found) => page(Pages.chapter(book, found))
-    | None => notFound()
-    }
-  | Error(message) => Error(message)
+let chapterPage = (
+  load: Spec.loader,
+  loadApi: Api.loader,
+  kind: Spec.kind,
+  slug: string,
+) => {
+  let api = loadApi()?
+  let book = load(kind)?
+  switch Spec.find(book, slug) {
+  | Some(found) => page(Pages.chapter(api, book, found))
+  | None => notFound()
   }
+}
 
 pub let routes = (
   _sources: Sources.t,
   load: Spec.loader,
+  loadApi: Api.loader,
 ): Http.router<string> => {
   let handle = (_req: Http.request, route: Routes.t) =>
     switch route {
     | Routes.Home => page(Pages.home())
-    | Routes.Overview => bookPage(load, Spec.Overview)
+    | Routes.Overview => bookPage(load, loadApi, Spec.Overview)
     | Routes.OverviewChapter({chapter: slug}) =>
-      chapterPage(load, Spec.Overview, slug)
-    | Routes.Reference => bookPage(load, Spec.Reference)
+      chapterPage(load, loadApi, Spec.Overview, slug)
+    | Routes.Reference => bookPage(load, loadApi, Spec.Reference)
     | Routes.ReferenceChapter({chapter: slug}) =>
-      chapterPage(load, Spec.Reference, slug)
-    | Routes.Stdlib => bookPage(load, Spec.Stdlib)
+      chapterPage(load, loadApi, Spec.Reference, slug)
+    | Routes.Stdlib => bookPage(load, loadApi, Spec.Stdlib)
     | Routes.StdlibChapter({chapter: slug}) =>
-      chapterPage(load, Spec.Stdlib, slug)
-    | Routes.StdIndex => page(Pages.stdIndex())
-    | Routes.Std({name: name}) =>
-      if Toc.modules()->Array.includes(name) {
-        page(Pages.std(name))
-      } else {
-        notFound()
+      chapterPage(load, loadApi, Spec.Stdlib, slug)
+    | Routes.StdIndex => {
+      let api = loadApi()?
+      page(Pages.stdIndex(api))
+    }
+    | Routes.Std({name: name}) => {
+      let api = loadApi()?
+      switch Api.find(api, name) {
+      | Some(found) => page(Pages.std(api, found))
+      | None => notFound()
       }
+    }
     }
   Http.router(
     ~onError=message => Http.html(Pages.problem(message), ~status=500),
@@ -65,7 +77,7 @@ let bookRoutes = (book: Spec.book): array<Routes.t> =>
   )
 
 /** Every page the build writes, as the address of its route. */
-pub let paths = (books: Spec.books): array<string> => {
+pub let paths = (books: Spec.books, api: Api.t): array<string> => {
   let routes: array<Routes.t> = Array.concat(
     Array.concat(
       [Routes.Home],
@@ -76,7 +88,7 @@ pub let paths = (books: Spec.books): array<string> => {
     ),
     Array.concat(
       [Routes.StdIndex],
-      Toc.modules()->Array.map(name => Routes.Std({name: name})),
+      api.modules->Array.map(m => Routes.Std({name: m.name})),
     ),
   )
   routes->Array.map(route => Http.href(route))

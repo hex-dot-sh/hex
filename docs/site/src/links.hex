@@ -24,3 +24,40 @@ pub let label = (kind: Spec.kind): string =>
   | Spec.Reference => "Language reference"
   | Spec.Stdlib => "Library text"
   }
+
+/** The address of the item `name` on the page of the module `moduleName`. */
+pub let item = (moduleName: string, name: string): string =>
+  `${Http.href(Routes.Std({name: moduleName}))}#${name}`
+
+// The prelude's constructors are written bare far more often than the module
+// of the same name is: a bare `Error` is the constructor of `result`, not
+// `Error.context`.
+let constructors = ["Ok", "Error", "Some", "None"]
+
+/**
+The address a name in backticks stands for, when the library has it: `Module`
+is the page of the module, and `Module.item` its item (the whole name of a
+nested one, `Attr.Standard.id`). A bare `Ok`, `Error`, `Some` or `None` is a
+constructor, so it is not a link; `Error.context` is.
+*/
+pub let named = (api: Api.t, text: string): option<string> =>
+  if !api.known->Set.has(text) {
+    None
+  } else {
+    let parts = String.split(text, ".")
+    let moduleName = Array.get(parts, 0)->Option.getOr(text)
+    if Array.length(parts) == 1 {
+      if constructors->Array.includes(text) {
+        None
+      } else {
+        Some(Http.href(Routes.Std({name: moduleName})))
+      }
+    } else {
+      Some(
+        item(
+          moduleName,
+          Array.join(parts->Array.slice(1, Array.length(parts)), "."),
+        ),
+      )
+    }
+  }

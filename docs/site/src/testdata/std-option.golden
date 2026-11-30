@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Option | Hex</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+<nav aria-label="Site">
+<a href="/">Hex</a>
+<a href="/overview">Overview</a>
+<a href="/reference">Language</a>
+<a href="/stdlib">Library text</a>
+<a href="/std">Modules</a>
+</nav>
+</header>
+<div class="page">
+<aside aria-label="In this section">
+<nav>
+<ul>
+<li>
+<a href="/std">All modules</a>
+</li>
+<li>
+<a href="/std/Array">Array</a>
+</li>
+<li>
+<a href="/std/Error">Error</a>
+</li>
+<li>
+<a href="/std/Http">Http</a>
+</li>
+<li>
+<a href="/std/Option" aria-current="page">Option</a>
+</li>
+<li>
+<a href="/std/Test">Test</a>
+</li>
+</ul>
+</nav>
+</aside>
+<aside class="contents" aria-label="On this page">
+<nav>
+<ul>
+<li>
+<a href="#map">map</a>
+</li>
+<li>
+<a href="#getOr">getOr</a>
+</li>
+</ul>
+</nav>
+</aside>
+<main>
+<h1>Option</h1>
+<p class="origin">Core module, in scope in every file.</p>
+<div class="doc">
+<p>Functions on options. They keep the code short.</p>
+<h3>Examples</h3>
+<pre>
+<code class="language-hex">
+<span class="tok-upper">Some</span>(<span class="tok-number">1</span>)-&gt;<span class="tok-upper">Option</span>.map(x =&gt; x + <span class="tok-number">1</span>) == <span class="tok-upper">Some</span>(<span class="tok-number">2</span>)
+</code>
+</pre>
+</div>
+<section class="item">
+<h2 id="map">
+<code>map</code>
+</h2>
+<pre class="signature">
+<code>let map: (option&lt;'a&gt;, 'a =&gt; 'b) =&gt; option&lt;'b&gt;</code>
+</pre>
+<div class="doc">
+<p>
+<code>map(o, f)</code> changes the value in <code>o</code>; <a href="/std/Option#getOr">
+<code>Option.getOr</code>
+</a> takes it out, and <a href="/std/Array#length">
+<code>Array.length</code>
+</a> counts. <a href="/std/Option">
+<code>Option</code>
+</a> is the module, <code>Error</code> is a constructor, <code>Option.nothing</code> is nothing, and a name in a code block is not a link.</p>
+<h3>Examples</h3>
+<pre>
+<code class="language-hex">
+<span class="tok-upper">Some</span>(<span class="tok-number">1</span>)-&gt;<span class="tok-upper">Option</span>.map(x =&gt; x + <span class="tok-number">1</span>) == <span class="tok-upper">Some</span>(<span class="tok-number">2</span>)
+</code>
+</pre>
+</div>
+</section>
+<section class="item">
+<h2 id="getOr">
+<code>getOr</code>
+</h2>
+<pre class="signature">
+<code>let getOr: (option&lt;'a&gt;, 'a) =&gt; 'a</code>
+</pre>
+<div class="doc">
+<p>
+<code>getOr(o, d)</code> returns the value of <code>o</code>, or <code>d</code>.</p>
+</div>
+</section>
+</main>
+</div>
+<footer>Written in Hex.</footer>
+</body>
+</html>
