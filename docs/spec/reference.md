@@ -762,7 +762,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 - **Distribution:** packages with native code ship prebuilt binaries per platform, as napi-rs packages do, so users do not need a Rust toolchain. `hex publish --native-targets all` builds the crate for each target into `<crate>/prebuilt/<target>/` in the archive, under its checksum (D89, D128): the four of `hex build --target`, plus `x86_64-linux-gnu` and `aarch64-linux-gnu` for builds on Linux with its own C library. A build uses the library for its target when one exists and was made by the same `hex`, and builds the crate from source otherwise.
 - **Async Rust** (Tokio) is not called directly; wrap it in a `blocking` export.
 
-## 14. Provisional decisions
+## 14. Design choices
 
 Choices made for v0.1, with the main alternative to each.
 

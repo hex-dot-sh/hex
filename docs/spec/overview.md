@@ -201,7 +201,7 @@ The suite is run before every commit and blocks changes that slow any benchmark 
 | Debug build of a 100,000-line project | Compiler speed | Within 1.5x of Go |
 | Rebuild after one module changed | Compiler cache | No slower than Go |
 
-## Open questions and next steps
+## Open questions
 
 Three design questions remain.
 

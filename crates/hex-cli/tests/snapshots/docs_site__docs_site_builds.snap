@@ -8,7 +8,7 @@ overview/concurrency/index.html
 overview/errors/index.html
 overview/index.html
 overview/memory-model/index.html
-overview/open-questions-and-next-steps/index.html
+overview/open-questions/index.html
 overview/overview/index.html
 overview/performance-plan/index.html
 overview/syntax-and-type-system/index.html
@@ -17,7 +17,7 @@ reference/10-ownership-and-memory/index.html
 reference/11-errors/index.html
 reference/12-concurrency/index.html
 reference/13-programs-and-packages/index.html
-reference/14-provisional-decisions/index.html
+reference/14-design-choices/index.html
 reference/2-primitive-types-and-literals/index.html
 reference/3-operators/index.html
 reference/4-bindings-and-blocks/index.html
