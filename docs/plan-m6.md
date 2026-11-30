@@ -4528,7 +4528,11 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
     diperlukan: sebelum membandingkan, buang karakter sampai spasi di
     depan, seperti `blocked` di `lib/hex/Markdown.hex`, dengan test
     untuk `\u{1}`, `\u{0}` dan spasi di depan dan untuk tab di dalam
-    skema. Daftar skemanya sendiri pertanyaan lain (D250).
+    skema. Daftar skemanya tetap (D250 (A), Damaera 2026-11-30:
+    `Attr` dan `Markdown.toHtml` sengaja berbeda). Sekalian: doc comment
+    `Markdown.toHtml` (`lib/hex/Markdown.hex`) dan komentar `safe_url`
+    di `crates/hex-cli/src/doc.rs` masih berkata "as `Attr.href` does";
+    diganti seperti kalimat stdlib §6. Sesudahnya `scripts/install.sh`.
 
 ## Urutan dan ketergantungan
 

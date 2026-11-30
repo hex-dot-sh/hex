@@ -144,7 +144,7 @@ Masih di sini (2026-11-14):
 | D247 | diputuskan | pertentangan kecil antarbagian spec (DOC13): target kecepatan compile, urutan `logger`/`requestId`, tempat pencarian nama modul, `pub(package)`, `Query.Table` di tabel trait; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17); `logger` membaca id (B14 di rencana M6) |
 | D248 | diputuskan | field singkat di record: `{name}` adalah blok (B12), dan spec memakai field singkat tanpa mendefinisikannya; usul: tetap blok seperti ReScript, ditulis di reference §7, pesan error menyarankan `{name: name}`; sesuai usulan (Damaera, 2026-11-30); belum: reference §7 (DOC17); pesan error (B12 di rencana M6) |
 | D249 | diputuskan | catatan kerja di spec yang terbit (D210 (d)): kotak centang dan pertanyaan yang sudah dijawab di overview, "provisional" di reference §14, kata "tab", nomor keputusan di teks, baris tanggal; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17) |
-| D250 | terbuka | daftar skema yang ditolak berbeda: `Attr.href` hanya `javascript:` dan `vbscript:`, `Markdown.toHtml` dan `hex doc` juga `file:` dan `data:` selain gambar (DOC18, lanjutan D243 (f)); usul: tetap berbeda dengan sengaja, kalimat stdlib §6 dipersempit, dan lubang normalisasi di `Attr.safeUrl` ditutup (B15) |
+| D250 | diputuskan | daftar skema yang ditolak berbeda: `Attr.href` hanya `javascript:` dan `vbscript:`, `Markdown.toHtml` dan `hex doc` juga `file:` dan `data:` selain gambar (DOC18, lanjutan D243 (f)); usul: tetap berbeda dengan sengaja, kalimat stdlib §6 dipersempit, dan lubang normalisasi di `Attr.safeUrl` ditutup (B15); (A), tetap berbeda (Damaera, 2026-11-30); stdlib §5 dan §6 sudah ditulis; belum: B15 dan doc comment `toHtml` |
 
 ---
 
@@ -9509,4 +9509,9 @@ Masih di sini (2026-11-14):
   sana penulisnya orang lain dan D212 (i) mengikuti markdown-it. Sesi
   DOC18 mengusulkan (B), dengan alasan D243 (f) berkata "satu
   kebijakan"; yang disatukan D243 (f) adalah nilainya.
-- **Status:** terbuka
+- **Keputusan (Damaera, 2026-11-30):** (A), tetap berbeda.
+- **Status:** diputuskan (Damaera, 2026-11-30); stdlib §5 (kalimat
+  tentang atribut berisi URL, yang sebelumnya tidak ada di spec) dan §6
+  ditulis hari itu. Belum: B15 (lubang di `Attr.safeUrl`), dan doc
+  comment `Markdown.toHtml` yang masih berkata "as `Attr.href` does",
+  dikerjakan bersama B15 karena sama-sama menyentuh `lib/`.

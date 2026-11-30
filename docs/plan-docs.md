@@ -890,7 +890,9 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     `Attr.safeUrl` hanya menolak `javascript:` dan `vbscript:`;
     `toHtml` dan `hex doc` juga menolak `file:` dan `data:` selain empat
     jenis gambar. Jadi kalimat stdlib §6 "as `Attr.href` does" benar
-    untuk nilainya saja. Ditanyakan sebagai D250.
+    untuk nilainya saja. Ditanyakan sebagai D250; diputuskan (A),
+    tetap berbeda dengan sengaja (Damaera, 2026-11-30), dan stdlib §5
+    dan §6 ditulis sesi perencana hari itu.
   - Ditemukan saat memeriksa (sesi perencana): `Attr.safeUrl` bisa
     dilewati. `Attr.href("\u{1}javascript:alert(1)")` ditulis apa
     adanya, sedangkan browser membuang karakter kontrol dan spasi di
@@ -958,7 +960,7 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
 | DOC10 | pembantu yang mengubah `let mut` di luar dirinya tidak bisa menjadi closure bernama (reference §5), jadi tokenizer ditulis sebagai fungsi murni; sesuai spec, ongkosnya terasa | di sini; tidak perlu tindakan |
 | DOC10 | `hex test` mencetak `Console.log` dari test yang lolos, tanpa `-v`, padahal `hex help test` berkata hanya kegagalan yang dicetak | D245 (b) |
 | DOC7 | route string `/:name` menang atas route bertipe, jadi cara `examples/site/src/public.hex` tidak bisa dipakai di samping route bertipe | catatan di T216 (`Http.static`), `docs/plan-m6.md` |
-| DOC18 | `Attr.href` dan `Markdown.toHtml` menolak daftar skema yang berbeda (`file:` dan `data:` lolos di `Attr`) | D250 (terbuka) |
+| DOC18 | `Attr.href` dan `Markdown.toHtml` menolak daftar skema yang berbeda (`file:` dan `data:` lolos di `Attr`) | D250 (diputuskan: tetap berbeda; spec menyebut keduanya) |
 | DOC18 | `Attr.safeUrl` bisa dilewati dengan karakter kontrol di depan alamat: `"\u{1}javascript:..."` ditulis apa adanya, dan browser membacanya sebagai `javascript:` | B15, `docs/plan-m6.md` |
 
 ## Urutan dan ketergantungan
