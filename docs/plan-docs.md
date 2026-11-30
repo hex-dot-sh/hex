@@ -2,8 +2,8 @@
 
 **Status: disetujui (Damaera, 2026-11-29); sedang dikerjakan. Gelombang
 0 (DOC0, DOC2), 1 (DOC5, DOC7) dan 2 (DOC3, DOC10) selesai hari itu,
-gelombang 3 (DOC4, DOC6) pada 2026-11-30; berikutnya gelombang 4 (DOC8
-dan DOC13).** Cakupan dan keputusannya dipilih hari itu
+gelombang 3 (DOC4, DOC6) dan 4 (DOC8, DOC13) pada 2026-11-30; berikutnya
+gelombang 5 (DOC9). D244–D249 dari DOC13 menunggu Damaera.** Cakupan dan keputusannya dipilih hari itu
 juga (D192, D210, D211; DOC1 selesai). Rencana ini terpisah dari
 milestone:
 ia tidak menambah syarat selesai M6 atau M7, tugasnya berawalan `DOC`
@@ -212,9 +212,11 @@ dengan `t = array<block>`, hanya autolink CommonMark, dan tujuan
 berbahaya dikosongkan tanpa `~allowHtml`. DOC3 dan DOC4 mengikuti spec
 itu.
 
-Masih terbuka: D210 (e), host, yang ditunda Damaera sampai DOC15; dan
-D215, contoh yang bisa dijalankan pembaca (DOC16), yang diputuskan
-bersama host dan tidak menahan tugas lain.
+Masih terbuka: D210 (e), host, yang ditunda Damaera sampai DOC15; D215,
+contoh yang bisa dijalankan pembaca (DOC16), yang diputuskan bersama
+host; D225 (`tight`) dan D243 (rincian `toHtml`), yang tidak mengubah
+halaman situs; dan D244–D249, hasil pembacaan ulang spec (DOC13), yang
+menahan DOC17 dan sebaiknya dijawab sebelum DOC14.
 
 ## Arsitektur
 
@@ -586,7 +588,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   - **Tidak dites:** `serve` lewat soket sungguhan, tampilan CSS di
     browser, dan Linux.
   - Tiga temuan tentang bahasa dan stdlib ada di "Temuan dogfooding".
-- [ ] **DOC8: Halaman referensi bahasa** (sesudah DOC4 dan DOC7; D210
+- [x] **DOC8: Halaman referensi bahasa** (sesudah DOC4 dan DOC7; D210
   (d)): `overview.md`, `reference.md` dan `stdlib.md` dibaca saat build
   dan saat dilayani, dipecah menjadi satu halaman per judul `##`, dengan
   daftar isi dari `###`, tautan bab sebelum dan sesudah, dan id judul
@@ -602,6 +604,44 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   alamat sama adalah error build yang menyebut keduanya; snapshot satu
   bab pendek; file spec yang hilang memberi error yang menyebut path-nya
   dan flag untuk mengubahnya.
+  Catatan hasil (2026-11-30, sesi Sonnet; commit `54513a6`):
+  - **38 halaman dari spec:** overview 8 bab, reference 14, stdlib 9,
+    masing-masing ditambah satu halaman buku (`/overview`, `/reference`,
+    `/stdlib`) untuk judul `#`, pengantarnya dan daftar babnya.
+  - **`Routes.t` berubah:** `Overview`, `Reference` dan `Stdlib` kini
+    halaman buku tanpa parameter; babnya `OverviewChapter({chapter})`,
+    `ReferenceChapter({chapter})` dan `StdlibChapter({chapter})`.
+    `StdIndex` dan `Std({name})` tidak berubah.
+  - **Alamat bab** adalah `Markdown.slug` judulnya (`/reference/8-traits`),
+    bukan `Heading.id`: id unik per file, jadi dua `##` kembar tidak akan
+    pernah terdeteksi lewat id. Id tetap dipakai untuk `id` di HTML dan
+    daftar isi.
+  - **`src/spec.hex`:** `Spec.reader(dir)` membaca dan mem-parse di tiap
+    request (server: perubahan spec terlihat sesudah reload), dan build
+    membaca tiap file sekali lalu berhenti sebelum menulis apa pun kalau
+    ada file hilang atau dua judul beralamat sama.
+  - **Blok kode** tingkat atas digambar sendiri dengan
+    `Highlight.forLanguage`; sisanya lewat `Markdown.toHtml`. Judul turun
+    satu tingkat (`##` menjadi `h1`). Blok kode di dalam daftar atau
+    kutipan tampil polos; spec tidak punya satu pun.
+  - **`Http.static`** menggantikan `src/public.hex`, yang dihapus.
+  - **Test:** `hex test` di paket kini 29 test, termasuk setiap `##` dari
+    ketiga file sungguhan terhadap pemindai baris, dua file golden, dan
+    error-nya. `docs_site_builds` men-snapshot 38 nama bab sungguhan,
+    jadi ia gagal kalau sebuah `##` di spec diganti nama: itu disengaja,
+    snapshot-nya diperbarui bersama spec.
+  - **Diperiksa sesi perencana:** `hex test` (29 lolos) dan `--build`
+    (39 file) dengan `hex` terpasang; `/reference/8-traits` dibuka di
+    browser dari server sungguhan: navigasi, daftar bab, kode berwarna,
+    tabel dan daftar tampil benar (mode gelap, lebar 800).
+  - **Untuk DOC9:** `Toc.modules()` dan `Pages.std` masih sementara;
+    `Pages.content(blocks)` dan `Pages.codeBlock` bisa dipakai untuk doc
+    comment (`## Examples` harus turun tingkat); `Layout.page` menerima
+    `~here` dan `~contents`.
+  - **Untuk DOC11:** spec tidak punya satu pun tautan Markdown, jadi yang
+    dicek hanya `href` buatan situs: route, `#id`, dan `/style.css`
+    (file `public/`, bukan route).
+  - **Tidak dites:** Linux, dan browser selain panel aplikasi.
 - [ ] **DOC9: Halaman referensi stdlib** (sesudah DOC4, DOC5 dan DOC7):
   `doc.json` dibaca dengan `@deriving(Json)`; `/std/` mendaftar modul
   dalam dua kelompok (inti, dan bawaan `hex/...` dengan path-nya); tiap
@@ -676,13 +716,33 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 
 ### F5. Penutup
 
-- [ ] **DOC13: Spec dibaca ulang sebelum terbit.** Ketiga file dibaca
+- [x] **DOC13: Spec dibaca ulang sebelum terbit.** Ketiga file dibaca
   sebagai halaman yang sudah jadi. Setiap pertentangan dicatat sebagai
   keputusan (pertanyaan, opsi, usulan) dan ditanyakan; yang sudah
   diketahui: `Map` dan `Set` di overview ("Data layout", B-tree) lawan
   reference §7 dan stdlib §3 (tabel hash berurutan sisip). Salah ketik
   dan tautan dibetulkan langsung di spec. Cek: daftar temuan di catatan
   hasil, masing-masing dengan nomor keputusan atau commit-nya.
+  Catatan hasil (2026-11-30, sesi Opus; commit `32d7f7f`):
+  - **28 temuan:** 7 pertentangan, 11 kalimat basi atau berbeda dari
+    kode, 6 catatan kerja yang akan tampil ke umum, 3 temuan dogfooding
+    yang ditandai untuknya, dan 1 salah ketik. Rujukan silang ("section
+    N", "above", "below": 61 kemunculan) semuanya benar.
+  - **Dibetulkan langsung:** hanya judul stdlib §3 (`Core modules`).
+    Semua yang mengubah makna menjadi enam keputusan, D244–D249, diurutkan
+    dari yang paling menyesatkan pembaca.
+  - **Yang paling berat:** contoh `Cleanup.test.hex` di stdlib §7 ditolak
+    compiler (D245); overview menyebut B-tree, io_uring, benchmark di CI
+    dan `#[hex::export]`, yang semuanya berbeda dari kode (D244); dan
+    reference §13 menulis perintah yang belum ada: git, workspace,
+    `hex update`, `hex fetch` (D246).
+  - **Dicek dan bersih:** daftar kata kunci reference §1 sama dengan
+    lexer; jumlah kolom setiap tabel; fitur yang dibatalkan tidak disebut
+    sebagai fitur; modul di "Modules that come later" memang belum ada.
+  - Daftar temuan lengkap dengan nomor baris ada di catatan sesi
+    (`doc13.md` di folder catatan bersama); isinya sudah masuk D244–D249.
+  - **Belum:** keenam keputusan itu menunggu Damaera, dan perubahan spec
+    yang mengikutinya belum ditulis (DOC17).
 - [ ] **DOC14: Penerimaan.** Satu perintah (`scripts/docs.sh`, dengan
   `hex` dari PATH atau dari `HEX`: `hex doc --json` di paket situs,
   `hex build`, lalu `--build`) menulis `dist/` dari checkout bersih. Build
@@ -696,6 +756,13 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   diperbarui.
 - [ ] **DOC15: Host dan deploy** (D210 (e), ditunda): keputusan dulu,
   lalu tugasnya ditulis di sini.
+
+- [ ] **DOC17: Spec dibetulkan menurut D244–D249** (sesudah keputusannya
+  dijawab; sebelum DOC14): perubahan teks di ketiga file spec, satu
+  commit per keputusan, dengan test korpus dan snapshot `docs_site_builds`
+  kalau sebuah judul `##` berubah. Yang butuh kode (pesan error untuk
+  `{name}`, `hex test` yang menangkap keluaran, `logger` yang membaca id)
+  bukan bagian tugas ini: dicatat di "Perbaikan di luar fase" rencana M6.
 
 ### F6. Sesudah penerimaan: contoh yang bisa dijalankan (D215, terbuka)
 
@@ -719,16 +786,18 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
 | --- | --- | --- |
 | DOC0 | `hex --version` hanya `hex 0.0.1`, tanpa commit; `hex` yang di-symlink tidak menemukan runtime-nya | DOC0 (diakali dengan `VERSION` dan salinan); belum diusulkan sebagai perubahan |
 | DOC2 | pulldown-cmark tidak punya autolink GFM | D212 (h), diputuskan |
-| DOC7 | record satu field tidak bisa ditulis singkat: `{name, age}` adalah record, tetapi `{name}` adalah blok, dan pesannya ("expected `Std`, found `string`") tidak menyarankan `{name: name}`; spec tidak menyebut field singkat sama sekali | B12 di `docs/plan-m6.md` ("Perbaikan di luar fase") |
+| DOC7 | record satu field tidak bisa ditulis singkat: `{name, age}` adalah record, tetapi `{name}` adalah blok, dan pesannya ("expected `Std`, found `string`") tidak menyarankan `{name: name}`; spec tidak menyebut field singkat sama sekali | B12 di `docs/plan-m6.md` ("Perbaikan di luar fase"); D248 |
 | DOC7 | tidak ada halaman 404 sendiri: router menjawab teks `not found`, dan `Http.prerender` hanya menulis jawaban 200, jadi tidak bisa menulis `404.html` | D213 (diputuskan): situs menulis `404.html` sendiri di DOC14; `Http.notFound` untuk M6, catatan di T217 |
 | DOC3 | pulldown-cmark tidak memberi tanda daftar rapat, jadi `tight` dihitung dari ada tidaknya paragraf di item | D225 (terbuka) |
 | DOC3 | `hex-ffi` tidak menyeberangkan `bool`, dan `open` tidak bisa menjadi nama field (kata kunci; pesannya jelas) | catatan DOC3; tidak perlu tindakan |
 | DOC4 | konstruktor modul lain tidak terlihat tanpa `open` atau awalan, juga saat tipe yang di-`switch` sudah diketahui (contoh di stdlib §6 gagal karenanya) | contoh di spec dibetulkan; sama dengan `Routes.Home` di DOC7; tidak diusulkan sebagai perubahan |
 | DOC4 | `Attr.href` mengubah `javascript:` menjadi `about:invalid`, sedangkan stdlib §6 meminta `href` kosong di `Markdown.toHtml`: dua kebijakan untuk hal yang sama | D243 (f) |
 | DOC4 | `toHtml` merekursi per blok bersarang: sekitar 1.800 tingkat jalan, 2.000 berakhir dengan panic stack overflow yang bersih | D243 (g) |
-| DOC10 | file `.test.hex` adalah modul yang sama dengan file yang dites (`Highlight.tokens` ditolak di sana), tetapi contoh di doc comment ditulis seperti dari luar (`Highlight.Keyword`): dua aturan untuk nama yang sama, dan spec tidak menyebut keduanya berdampingan | di sini; diusulkan satu kalimat di stdlib §7 saat DOC13 |
+| DOC8 | closure yang ditulis langsung sebagai argumen boleh mengubah `let mut` di luarnya | sesuai reference §5 (fungsi yang tidak menyimpan closure-nya); bukan celah |
+| DOC8 | template string tidak boleh melintasi baris, dan tidak ada `+` untuk string; pesannya jelas | di sini; tidak perlu tindakan |
+| DOC10 | file `.test.hex` adalah modul yang sama dengan file yang dites (`Highlight.tokens` ditolak di sana), tetapi contoh di doc comment ditulis seperti dari luar (`Highlight.Keyword`): dua aturan untuk nama yang sama, dan spec tidak menyebut keduanya berdampingan | D245 (a) |
 | DOC10 | pembantu yang mengubah `let mut` di luar dirinya tidak bisa menjadi closure bernama (reference §5), jadi tokenizer ditulis sebagai fungsi murni; sesuai spec, ongkosnya terasa | di sini; tidak perlu tindakan |
-| DOC10 | `hex test` mencetak `Console.log` dari test yang lolos, tanpa `-v` | di sini; perlu dicek terhadap stdlib §7 saat DOC13 |
+| DOC10 | `hex test` mencetak `Console.log` dari test yang lolos, tanpa `-v`, padahal `hex help test` berkata hanya kegagalan yang dicetak | D245 (b) |
 | DOC7 | route string `/:name` menang atas route bertipe, jadi cara `examples/site/src/public.hex` tidak bisa dipakai di samping route bertipe | catatan di T216 (`Http.static`), `docs/plan-m6.md` |
 
 ## Urutan dan ketergantungan

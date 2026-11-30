@@ -138,6 +138,12 @@ Masih di sini (2026-11-14):
 | D241 | diputuskan | waktu compile (B5): hidup-matinya blok dihitung sekali (`Flow::of`), literal array di atas 64 elemen dibuat array dulu; tabel konstan statis untuk LLVM menjadi T256 |
 | D242 | diputuskan | `hex fmt` dan komentar di dalam `${ }` (B10): komentar di samping ekspresi tetap di tempatnya, ekspresi berkomentar disalin apa adanya |
 | D243 | terbuka | rincian `Markdown.toHtml` yang tidak dijawab stdlib §6 (DOC4): blok HTML ter-escape di dalam `<p>`, id footnote `fn-`/`fnref-`, referensi tanpa definisi sebagai teks, tabel tanpa baris tanpa `<tbody>`, tanpa kelas task list, `href` kosong lawan `about:invalid` milik `Attr.href`, dan kedalaman rekursi; dibuat sesuai usulan |
+| D244 | terbuka | kalimat spec yang tidak benar tentang keadaan sekarang (DOC13): `Map`/`Set` B-tree, `#[hex::export]`, io_uring, benchmark di CI, laporan siklus `Shared`, `hex doc` dan sifat closure; usul: spec dibetulkan |
+| D245 | terbuka | nama modul di file test lawan contoh doc comment (contoh `Cleanup.test.hex` di stdlib §7 ditolak compiler), dan `hex test` yang mencetak `Console.log` dari test yang lolos; usul: spec ditulis, keluaran ditangkap |
+| D246 | terbuka | fitur di spec yang belum dibuat (git, workspace, `hex update`/`fetch`, array record datar, log JSON) dan perintah yang belum di spec (`hex publish`, `-v`); usul: penanda "not built yet" di spec |
+| D247 | terbuka | pertentangan kecil antarbagian spec (DOC13): target kecepatan compile, urutan `logger`/`requestId`, tempat pencarian nama modul, `pub(package)`, `Query.Table` di tabel trait |
+| D248 | terbuka | field singkat di record: `{name}` adalah blok (B12), dan spec memakai field singkat tanpa mendefinisikannya; usul: tetap blok seperti ReScript, ditulis di reference §7, pesan error menyarankan `{name: name}` |
+| D249 | terbuka | catatan kerja di spec yang terbit (D210 (d)): kotak centang dan pertanyaan yang sudah dijawab di overview, "provisional" di reference §14, kata "tab", nomor keputusan di teks, baris tanggal |
 
 ---
 
@@ -9210,3 +9216,214 @@ Masih di sini (2026-11-14):
   menyarankan menjalankan `toHtml` di task sendiri.
 - **Status:** terbuka (menunggu Damaera); tidak menahan DOC8 dan DOC9,
   yang hanya merender spec dan doc comment
+
+## [2026-11-30] D244. Kalimat spec yang tidak benar tentang keadaan sekarang (DOC13)
+- **Konteks:** DOC13 membaca ulang ketiga file spec sebelum terbit. Enam
+  kalimat menyatakan sebagai fakta sesuatu yang berbeda dari kode, dan
+  bukan rencana yang belum dibuat:
+  - **(a)** overview "Data layout": "`Map` and `Set` are B-trees";
+    reference §7 dan stdlib §3: tabel hash berurutan sisip, seperti
+    kodenya (`lib/core/Map.hex`, D40, D49).
+  - **(b)** overview ("Tools"), reference §13 dan §14: `#[hex::export]`,
+    `#[hex::record]`, `#[hex::variant]`, `#[hex::opaque]`; contoh di
+    reference §13 dan `hex-ffi` memakai `use hex_ffi::export;` lalu
+    `#[export]` (crate `hex` di crates.io milik orang lain, D74).
+  - **(c)** overview "Concurrency": scheduler "using io_uring, kqueue or
+    IOCP"; runtime memakai mio, yaitu epoll di Linux dan kqueue di macOS
+    (`reactor.rs`), dan Windows ditunda (D113).
+  - **(d)** overview "Performance plan": "Benchmark suite in CI" dan "The
+    suite runs on every commit and blocks changes"; repo tidak punya CI,
+    `bench/check.sh` dijalankan dengan tangan (stats-only per tugas,
+    penuh di akhir fase).
+  - **(e)** overview "Memory model": siklus di `Shared` "debug builds
+    report them"; tidak ada kode yang melaporkannya.
+  - **(f)** reference §5: sifat closure tiap parameter "`hex doc` shows
+    it"; `hex doc` tidak menampilkannya.
+- **Opsi:**
+  - (A) Spec dibetulkan supaya sesuai kode: (a) hapus "B-trees" (tabel
+    hash sudah ditulis di reference §7 dan stdlib §3); (b) satu nama,
+    `#[hex_ffi::export]` atau `#[export]` dengan `use`, di semua tempat;
+    (c) "epoll or kqueue" (io_uring tetap di tabel rencana); (d) "run
+    before every commit" tanpa "CI", atau baris CI tetap sebagai
+    rencana; (e) dan (f) dihapus, atau ditandai "not yet".
+  - (B) Spec tetap (target v0.1), dan kodenya menyusul: (a) B-tree
+    bertentangan dengan dua bagian lain dan keputusan D40/D49, jadi (B)
+    tidak masuk akal untuk (a); untuk (c)–(f) butuh tugas baru.
+  - (C) Campuran: (A) untuk (a)–(d), (B) dengan tugas baru untuk (e) dan
+    (f).
+- **Usulan:** (A) untuk semuanya. (a)–(c) adalah deskripsi yang salah,
+  bukan rencana; (d) menjanjikan pengaman yang tidak ada; (e) dan (f)
+  kecil dan belum ada tugasnya, jadi "not yet" lebih jujur daripada
+  janji. Perubahan teks kecil, satu commit spec, sebelum DOC14.
+- **Status:** terbuka (menunggu Damaera)
+
+## [2026-11-30] D245. Nama modul di file test lawan contoh doc comment, dan keluaran `hex test` (DOC13, temuan DOC10)
+- **Konteks:**
+  - **(a)** Stdlib §7 berkata `Strings.test.hex` adalah modul `Strings`
+    dan melihat item privatnya, dan bahwa contoh di doc comment melihat
+    item `pub` saja "as code outside the module does". Yang tidak ditulis:
+    di file test nama modul itu sendiri ditolak ("`Cleanup` is this
+    file's own module", `resolve.rs`), sedangkan di contoh doc comment ia
+    wajib (`Highlight.Keyword`). Contoh spec sendiri salah: stdlib §7,
+    `// Cleanup.test.hex` memanggil `Cleanup.run("logs")`, yang ditolak
+    compiler (korpus hanya mem-parse). Reference §9 juga tidak menulis
+    dua aturan yang ada di compiler: file tidak menyebut modulnya sendiri,
+    dan dua modul yang saling memakai adalah error.
+  - **(b)** `hex help test` berkata "Only failures are printed" dan `-v`
+    mencetak semua test; kodenya mencetak `Console.log` dari test yang
+    lolos tanpa `-v` (hanya `example...` yang ditangkap). Stdlib §7 tidak
+    menyebut keluaran test atau `-v` sama sekali.
+- **Opsi:**
+  - (a)(A) Contoh `Cleanup.test.hex` memakai `run("logs")`; satu kalimat
+    di stdlib §7: "A test file is the module itself, so it names the
+    module's items without the module's name; an example in a doc comment
+    is code in another file, and names them with it"; dan satu butir di
+    reference §9 untuk kedua aturan modul. (B) Compiler menerima nama
+    modul sendiri di file test (dan di file mana pun), sehingga contoh
+    tetap; kalimat yang sama tanpa larangannya. (C) Hanya contoh yang
+    dibetulkan.
+  - (b)(A) `hex test` menangkap keluaran setiap test dan mencetaknya
+    hanya untuk test yang gagal atau dengan `-v`, seperti `go test`; satu
+    kalimat dan `-v` di stdlib §7. (B) Keluaran tetap dicetak, dan
+    bantuan `hex test` dibetulkan; spec menyebutnya. (C) Dibiarkan.
+- **Usulan:** (a)(A): aturan compiler sudah jelas pesannya, dan yang
+  kurang hanya tulisannya; (b)(A), karena itu yang dijanjikan bantuannya
+  dan cara Go yang diikuti stdlib §7, dengan tugas runtime kecil.
+- **Status:** terbuka (menunggu Damaera)
+
+## [2026-11-30] D246. Fitur di spec yang belum dibuat, dan perintah yang belum ada di spec (DOC13)
+- **Konteks:** spec menulis target v0.1, dan situs menampilkannya apa
+  adanya (D210 (d)). Pembaca luar tidak bisa tahu bagian mana yang belum
+  bisa dipakai:
+  - **(a)** overview ("Tools", `hex add`) dan reference §13: dependency
+    git, workspace dan `-p`, `hex add --git`, `hex add github.com/...`,
+    `hex update`, `hex fetch`, `hex cache clean`. CLI belum punya satu pun
+    (T187–T190 terbuka, D110, D111, D139).
+  - **(b)** Sebaliknya: `hex publish` ada tetapi tidak di tabel "Tools"
+    overview; `hex test -v` tidak di stdlib §7 (lihat juga D245 tentang
+    file test).
+  - **(c)** overview "Data layout": array record datar (T229, T230, D132).
+  - **(d)** stdlib §4: `Log` "text or JSON output"; hanya teks yang ada
+    (keputusan M2: JSON dibahas saat `Log` dilengkapi).
+  - **(e)** overview: "the PostgreSQL and SQLite drivers", tanpa Turso
+    (D198), yang disebut reference §14 dan stdlib §6.
+- **Opsi:**
+  - (A) Tiap kalimat yang belum dibuat diberi penanda pendek di spec
+    ("not built yet"), yang dihapus oleh tugas yang membuatnya.
+  - (B) Spec tetap, dan situs menulis satu kalimat di setiap halaman
+    spec: "This is the v0.1 specification; some of it is not built yet."
+  - (C) Bagian yang belum dibuat dipindah dari spec ke rencana sampai
+    dibuat.
+  - Untuk (b) dan (e): ditambahkan ke spec (satu baris tabel, satu opsi,
+    satu kata).
+- **Usulan:** (A) untuk (a), (c) dan (d), karena hanya pembaca yang
+  mencoba perintahnya yang menemukan bedanya, dan T187–T190 sedang
+  berjalan di M6 sehingga penandanya berumur pendek; (b) dan (e)
+  ditambahkan. (B) tidak memberi tahu bagian mana; (C) memecah spec
+  sebagai sumber kebenaran.
+- **Status:** terbuka (menunggu Damaera)
+
+## [2026-11-30] D247. Pertentangan kecil antarbagian spec (DOC13)
+- **Konteks:**
+  - **(a)** overview "Goals": "Incremental debug builds within 2x of Go's
+    compile times"; tabel target di overview yang sama: build debug
+    100.000 baris "Within 1.5x of Go", dan "Rebuild after one module
+    changed: No slower than Go".
+  - **(b)** stdlib §5 menyarankan urutan `logger`, `requestId`, ... dan
+    berkata `logger` mencatat `id` "when they run inside it" (di dalam
+    `requestId`). Dengan urutan itu `logger` di luar, jadi tidak pernah
+    mencatat `id` (D235 (d) dan (e); kode sama).
+  - **(c)** Urutan pencarian nama: reference §9 menyebut empat tempat
+    (paket, `hex.toml`, bawaan, inti); reference §14 baris Imports dan
+    stdlib §2 hanya tiga, tanpa modul inti yang bisa disembunyikan paket.
+  - **(d)** overview "Types": "everything else is private to its file";
+    reference §9 punya `pub(package)`.
+  - **(e)** stdlib §6 "implements the trait `Query.Table` (reference §8)";
+    tabel trait reference §8 tidak memuatnya.
+- **Opsi:**
+  - (a) (A) Goals mengikuti tabel ("no slower than Go"); (B) tabel
+    mengikuti Goals (2x); (C) keduanya, dengan Goals untuk build penuh.
+  - (b) (A) Urutan yang disarankan menjadi `requestId`, `logger`,
+    `recover`, ...; (B) `logger` membaca id yang dibuat `requestId` di
+    dalamnya (dari header jawaban `x-request-id`), jadi urutan tetap; (C)
+    dibiarkan, dengan satu kalimat bahwa `logger` tanpa id dalam urutan
+    itu.
+  - (c), (d), (e): (A) kalimat yang pendek dilengkapi (modul inti;
+    "private to its file unless `pub` or `pub(package)`"; baris
+    `Query.Table` di tabel trait); (B) dibiarkan.
+- **Usulan:** (a)(A), karena tabel adalah yang diukur (`docs/bench/`);
+  (b)(B): urutan yang disarankan alasannya jelas (logger melihat 500 dari
+  `recover`), dan id di log adalah gunanya `requestId`; perubahan kecil
+  di `Http.hex`; (c)–(e)(A).
+- **Status:** terbuka (menunggu Damaera)
+
+## [2026-11-30] D248. Field singkat di record (`{name}`), B12 (DOC13, temuan DOC7)
+- **Konteks:** spec memakai field singkat tanpa pernah
+  mendefinisikannya: di ekspresi (reference §4 `Ok({email, name:
+  form.name})`, stdlib §6 `{...u, name}`) dan di pattern (reference §4
+  `let {name, id} = user`, reference §6 `{name, age: 18}`). Compiler
+  membaca `{name, age}` sebagai record, tetapi `{name}` sebagai blok
+  berisi `name`, sehingga `let a: r = {name}` gagal dengan "expected `r`,
+  found `string`" (B12, `docs/plan-m6.md`, belum diputuskan dan belum
+  dibetulkan). Di pattern `{name}` jalan.
+- **Opsi:**
+  - (A) `{name}` adalah record kalau tipe yang diharapkan sebuah record
+    dengan field `name`, dan blok di tempat lain; reference §7 menulis
+    field singkat di ekspresi dan pattern.
+  - (B) `{name}` selalu blok, seperti di ReScript; reference §7 menulis
+    field singkat dan pengecualian itu, dan pesan error menyarankan
+    `{name: name}` saat blok satu nama ditemukan di tempat record.
+  - (C) `{name}` selalu record, dan blok satu nama ditulis `name` saja
+    (blok seperti itu tidak berguna); memecah kode yang menulis `{x}`
+    sebagai blok.
+- **Usulan:** (B): sama dengan ReScript yang sintaksnya diikuti, tanpa
+  aturan yang bergantung pada tipe di parser; yang membuat B12 terasa
+  hanya pesannya. Ditambah satu butir di reference §7.
+- **Status:** terbuka (menunggu Damaera)
+
+## [2026-11-30] D249. Catatan kerja di spec yang terbit (DOC13, D210 (d))
+- **Konteks:** D210 (d): bagian yang sementara tampil apa adanya, dan
+  yang tidak pantas tampil dibetulkan di spec-nya. DOC13 menemukan
+  bagian yang isinya sudah dijawab atau sudah basi:
+  - **(a)** overview "Open questions and next steps": "Four design
+    questions remain before a prototype" (prototipe sudah lewat, M1–M5
+    selesai); ketujuh kotak centang kosong padahal semuanya sudah dibuat;
+    pertanyaan 2 (siklus di `Shared`) sudah dijawab di overview "Memory
+    model". Pertanyaan 1, 3 dan 4 (nama, "Keep both, or adjust?") masih
+    terbuka.
+  - **(b)** reference §14: "each can change before v0.1 is frozen", tetapi
+    sebagian barisnya sudah diputuskan dengan keputusan bernomor (Imports
+    D138, Database choice D140, SQLite engines D198).
+  - **(c)** stdlib §9: pertanyaan format log setengah terjawab (satu
+    format teks sejak M2; JSON belum ada); dua lainnya masih terbuka.
+  - **(d)** Kata dari Google Doc: "This tab defines" dan "Standard
+    library tab" sembilan kali di reference; teks tautan tanpa tautan di
+    awal overview ("Full syntax and semantics: Language reference");
+    `docs/spec/README.md` masih menyuruh mengekspor dari doc.
+  - **(e)** 143 nomor keputusan di teks (stdlib paling banyak, 71 baris),
+    "The full list is in D92" (stdlib §3, menyuruh membaca dokumen yang
+    tidak terbit), dan satu nomor tugas ("T244", stdlib §5).
+  - **(f)** Baris "Oct 26, 2026 · @Damaera" di bawah judul ketiga file.
+- **Opsi:**
+  - (a) (A) Kotak centang dan "before a prototype" dihapus, pertanyaan 2
+    dihapus, sisanya tetap sebagai "Open questions"; (B) seluruh bagian
+    tetap.
+  - (b) (A) Kalimat pembuka menjadi "Choices made for v0.1, with the main
+    alternative", tanpa "can change"; (B) baris yang sudah diputuskan
+    dipindah ke bagiannya masing-masing; (C) tetap.
+  - (c) (A) Pertanyaan pertama ditulis ulang: teks sekarang, JSON nanti;
+    (B) tetap.
+  - (d) (A) "tab" menjadi "page" atau nama dokumennya ("the Standard
+    library, section 6"), dua baris pembuka overview menjadi tautan
+    relatif (`reference.md`, `stdlib.md`) yang ditulis ulang oleh situs,
+    README diperbarui; (B) tetap.
+  - (e) (A) Tetap, karena memberi jejak ke alasan, dan situs menautkannya
+    kalau `docs/decisions/` ikut terbit; (B) dihapus dari teks
+    (keputusan tetap bisa dicari lewat git); (C) tetap, kecuali "full list
+    is in D92" dan "T244", yang dihapus.
+  - (f) (A) Dihapus; (B) diganti tanggal perubahan terakhir; (C) tetap.
+- **Usulan:** (a)(A), (b)(A), (c)(A), (d)(A), (e)(C) dan (f)(A). Semua
+  perubahan teks kecil yang tidak mengubah bahasa; (e)(C) karena dua
+  itu satu-satunya yang menyuruh pembaca ke tempat yang tidak bisa ia
+  buka, sedangkan nomor lain hanya tanda dalam kurung.
+- **Status:** terbuka (menunggu Damaera)
