@@ -3,7 +3,7 @@
 **Status: disetujui (Damaera, 2026-11-29); sedang dikerjakan. Gelombang
 0 (DOC0, DOC2), 1 (DOC5, DOC7) dan 2 (DOC3, DOC10) selesai hari itu,
 gelombang 3 (DOC4, DOC6) dan 4 (DOC8, DOC13) pada 2026-11-30; berikutnya
-gelombang 5 (DOC9). D244–D249 dari DOC13 menunggu Damaera.** Cakupan dan keputusannya dipilih hari itu
+gelombang 5 (DOC9, dan DOC17 yang hanya menyentuh spec).** Cakupan dan keputusannya dipilih hari itu
 juga (D192, D210, D211; DOC1 selesai). Rencana ini terpisah dari
 milestone:
 ia tidak menambah syarat selesai M6 atau M7, tugasnya berawalan `DOC`
@@ -212,11 +212,13 @@ dengan `t = array<block>`, hanya autolink CommonMark, dan tujuan
 berbahaya dikosongkan tanpa `~allowHtml`. DOC3 dan DOC4 mengikuti spec
 itu.
 
-Masih terbuka: D210 (e), host, yang ditunda Damaera sampai DOC15; D215,
-contoh yang bisa dijalankan pembaca (DOC16), yang diputuskan bersama
-host; D225 (`tight`) dan D243 (rincian `toHtml`), yang tidak mengubah
-halaman situs; dan D244–D249, hasil pembacaan ulang spec (DOC13), yang
-menahan DOC17 dan sebaiknya dijawab sebelum DOC14.
+D225 (`tight`), D243 (rincian `toHtml`) dan D244–D249 (hasil pembacaan
+ulang spec, DOC13) diputuskan Damaera pada 2026-11-30, semuanya sesuai
+usulan; DOC17 menuliskannya ke spec dan DOC18 mengubah kodenya.
+
+Masih terbuka: D210 (e), host, yang ditunda Damaera sampai DOC15; dan
+D215, contoh yang bisa dijalankan pembaca (DOC16), yang diputuskan
+bersama host.
 
 ## Arsitektur
 
@@ -757,12 +759,20 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 - [ ] **DOC15: Host dan deploy** (D210 (e), ditunda): keputusan dulu,
   lalu tugasnya ditulis di sini.
 
-- [ ] **DOC17: Spec dibetulkan menurut D244–D249** (sesudah keputusannya
-  dijawab; sebelum DOC14): perubahan teks di ketiga file spec, satu
-  commit per keputusan, dengan test korpus dan snapshot `docs_site_builds`
-  kalau sebuah judul `##` berubah. Yang butuh kode (pesan error untuk
-  `{name}`, `hex test` yang menangkap keluaran, `logger` yang membaca id)
-  bukan bagian tugas ini: dicatat di "Perbaikan di luar fase" rencana M6.
+- [ ] **DOC17: Spec dibetulkan menurut D244–D249, D225 dan D243**
+  (diputuskan Damaera 2026-11-30, semuanya sesuai usulan; sebelum
+  DOC14): perubahan teks di ketiga file spec dan `docs/spec/README.md`,
+  satu commit per keputusan, dengan test korpus, dan snapshot serta file
+  golden `docs/site/` kalau sebuah judul `##` atau bab yang di-snapshot
+  berubah. Yang butuh kode bukan bagian tugas ini: B12 (pesan error
+  `{name}`), B13 (`hex test` menangkap keluaran) dan B14 (`logger`
+  membaca id) ada di "Perbaikan di luar fase" rencana M6, dan DOC18 di
+  bawah.
+- [ ] **DOC18: Tujuan berbahaya menjadi `about:invalid`** (D243 (f);
+  kecil, sesudah DOC17 menulis kalimatnya): `Markdown.toHtml` dan penulis
+  HTML `hex doc` memakai kebijakan yang sama dengan `Attr.href`, sebagai
+  ganti `href` kosong. Test `markdown_html` dan `hex_doc*` disesuaikan,
+  lalu `scripts/install.sh`.
 
 ### F6. Sesudah penerimaan: contoh yang bisa dijalankan (D215, terbuka)
 
@@ -833,7 +843,7 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
   | 2 | DOC3 dan DOC10 | DOC3 menambah crate (`Cargo.lock`, `hex-runtime`, `lib/`); DOC10 hanya `highlight.hex` dan test-nya, dengan `hex` terpasang |
   | 3 | DOC4 dan DOC6 | `lib/hex/Markdown.hex` lawan `doc.rs`; sesudahnya `scripts/install.sh` lagi |
   | 4 | DOC8 dan DOC13 | DOC13 hanya membaca dan menyentuh spec |
-  | 5 | DOC9 | menyentuh layout yang sama dengan DOC8 |
+  | 5 | DOC9 dan DOC17 | DOC9 menyentuh layout yang sama dengan DOC8; DOC17 hanya menyentuh `docs/spec/`, lalu DOC18 |
   | 6 | DOC11 | DOC12 memakai pengecekannya |
   | 7 | DOC12 | |
   | 8 | DOC14 | |

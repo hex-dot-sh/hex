@@ -4498,6 +4498,24 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
     singkat masuk spec, dan apa arti `{name}`), dan paling sedikit pesan
     error yang menyarankan `{name: name}` kalau blok berisi satu nama
     ditemukan di tempat record dengan field itu diharapkan.
+    Diputuskan (D248, Damaera 2026-11-30): `{name}` tetap blok, seperti
+    ReScript; reference §7 ditulis di DOC17. Yang tersisa di sini hanya
+    pesan error itu.
+  - **B13: `hex test` mencetak `Console.log` dari test yang lolos**
+    (D245 (b), Damaera 2026-11-30). `hex help test` berkata "Only
+    failures are printed", tetapi hanya `example...` yang keluarannya
+    ditangkap (`crates/hex-runtime/src/test.rs`). Yang diputuskan:
+    keluaran tiap test ditangkap dan dicetak hanya kalau test-nya gagal
+    atau dengan `-v`, seperti `go test`. Stdlib §7 ditulis di DOC17.
+    Catatan: test pewarna di `docs/site/` membaca angka dari keluaran
+    test yang lolos (`docs_site_builds`), jadi test itu perlu `-v`
+    sesudah ini.
+  - **B14: `logger` tidak mencatat id request dalam urutan yang
+    disarankan** (D247 (b), Damaera 2026-11-30). Stdlib §5 menyarankan
+    `logger`, `requestId`, ..., dan dengan urutan itu `logger` di luar
+    `requestId`. Yang diputuskan: urutan tetap, dan `logger` membaca id
+    yang dibuat `requestId` di dalamnya (dari header jawaban
+    `x-request-id`).
 
 ## Urutan dan ketergantungan
 

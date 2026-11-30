@@ -128,7 +128,7 @@ Masih di sini (2026-11-14):
 | D222 | diputuskan | bentuk `Http.static` (T216): static dicoba sebelum route dan jatuh ke route kalau berkas tidak ada, `~cacheControl` bawaan, bentuk ETag, folder dan `index.html`, dotfile, 404 untuk semua yang ditolak, `If-Range`, varian `.br`/`.gz` |
 | D223 | diputuskan | metadata berkas untuk `Http.static` (T216): `Fs.stat` dan `Fs.realPath` publik atau `pub(package)`, perilaku di `Fs.withMemory`, symlink keluar |
 | D224 | diputuskan | modul `Mime` (T216): `option<string>` untuk jenis yang tidak dikenal, tabel bawaan, charset ditambah `Http.static`, letak `lib/hex/Mime.hex` |
-| D225 | terbuka | `tight` di `Markdown.List` untuk daftar yang itemnya tanpa teks langsung (temuan DOC3): pulldown-cmark tidak memberi tandanya; usul: dibiarkan dan spec menyebutnya; HTML tidak berubah |
+| D225 | diputuskan | `tight` di `Markdown.List` untuk daftar yang itemnya tanpa teks langsung (temuan DOC3): pulldown-cmark tidak memberi tandanya; usul: dibiarkan dan spec menyebutnya; HTML tidak berubah; sesuai usulan (Damaera, 2026-11-30); belum: satu kalimat di stdlib §6 (DOC17) |
 | D235 | diputuskan | bentuk middleware bawaan (T217 dan T237 selesai): nilai atau fungsi, field tersembunyi `locals` dengan `Http.Request.id` dan `csrfToken`, `recover` lewat `Task.isolate`, `requestId` dari `x-request-id` atau UUID, urutan yang disarankan, static ikut dibungkus, tanpa CSP; `Http.put`, `Http.Request.put`/`head` (T237) |
 | D236 | diputuskan | `Http.Middleware.cors` (T217 selesai), `Http.Request.options`: `~origins` wajib, preflight dijawab 204, header dipantulkan bawaan, `*` dengan credentials panic |
 | D237 | diputuskan | `Http.Middleware.csrf` (T217 selesai): signed double-submit cookie, token di-mask, `Origin` sama-asal atau `~origins`, token dari header atau field urlencoded (multipart lewat header), 403 |
@@ -137,13 +137,13 @@ Masih di sini (2026-11-14):
 | D240 | diputuskan | rantai datar yang panjang (B4): perintah `hex` jalan di thread berstack 1 GiB (256 lalu 64 MiB kalau gagal); tanpa batas panjang rantai di parser; sesuai usulan (A) |
 | D241 | diputuskan | waktu compile (B5): hidup-matinya blok dihitung sekali (`Flow::of`), literal array di atas 64 elemen dibuat array dulu; tabel konstan statis untuk LLVM menjadi T256 |
 | D242 | diputuskan | `hex fmt` dan komentar di dalam `${ }` (B10): komentar di samping ekspresi tetap di tempatnya, ekspresi berkomentar disalin apa adanya |
-| D243 | terbuka | rincian `Markdown.toHtml` yang tidak dijawab stdlib §6 (DOC4): blok HTML ter-escape di dalam `<p>`, id footnote `fn-`/`fnref-`, referensi tanpa definisi sebagai teks, tabel tanpa baris tanpa `<tbody>`, tanpa kelas task list, `href` kosong lawan `about:invalid` milik `Attr.href`, dan kedalaman rekursi; dibuat sesuai usulan |
-| D244 | terbuka | kalimat spec yang tidak benar tentang keadaan sekarang (DOC13): `Map`/`Set` B-tree, `#[hex::export]`, io_uring, benchmark di CI, laporan siklus `Shared`, `hex doc` dan sifat closure; usul: spec dibetulkan |
-| D245 | terbuka | nama modul di file test lawan contoh doc comment (contoh `Cleanup.test.hex` di stdlib §7 ditolak compiler), dan `hex test` yang mencetak `Console.log` dari test yang lolos; usul: spec ditulis, keluaran ditangkap |
-| D246 | terbuka | fitur di spec yang belum dibuat (git, workspace, `hex update`/`fetch`, array record datar, log JSON) dan perintah yang belum di spec (`hex publish`, `-v`); usul: penanda "not built yet" di spec |
-| D247 | terbuka | pertentangan kecil antarbagian spec (DOC13): target kecepatan compile, urutan `logger`/`requestId`, tempat pencarian nama modul, `pub(package)`, `Query.Table` di tabel trait |
-| D248 | terbuka | field singkat di record: `{name}` adalah blok (B12), dan spec memakai field singkat tanpa mendefinisikannya; usul: tetap blok seperti ReScript, ditulis di reference §7, pesan error menyarankan `{name: name}` |
-| D249 | terbuka | catatan kerja di spec yang terbit (D210 (d)): kotak centang dan pertanyaan yang sudah dijawab di overview, "provisional" di reference §14, kata "tab", nomor keputusan di teks, baris tanggal |
+| D243 | diputuskan | rincian `Markdown.toHtml` yang tidak dijawab stdlib §6 (DOC4): blok HTML ter-escape di dalam `<p>`, id footnote `fn-`/`fnref-`, referensi tanpa definisi sebagai teks, tabel tanpa baris tanpa `<tbody>`, tanpa kelas task list, `href` kosong lawan `about:invalid` milik `Attr.href`, dan kedalaman rekursi; dibuat sesuai usulan; sesuai usulan (Damaera, 2026-11-30); belum: (f) `about:invalid` di `toHtml` dan `hex doc` (DOC18); kalimat di stdlib §6 (DOC17) |
+| D244 | diputuskan | kalimat spec yang tidak benar tentang keadaan sekarang (DOC13): `Map`/`Set` B-tree, `#[hex::export]`, io_uring, benchmark di CI, laporan siklus `Shared`, `hex doc` dan sifat closure; usul: spec dibetulkan; sesuai usulan (Damaera, 2026-11-30); belum: spec dibetulkan (DOC17) |
+| D245 | diputuskan | nama modul di file test lawan contoh doc comment (contoh `Cleanup.test.hex` di stdlib §7 ditolak compiler), dan `hex test` yang mencetak `Console.log` dari test yang lolos; usul: spec ditulis, keluaran ditangkap; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17); `hex test` menangkap keluaran (B13 di rencana M6) |
+| D246 | diputuskan | fitur di spec yang belum dibuat (git, workspace, `hex update`/`fetch`, array record datar, log JSON) dan perintah yang belum di spec (`hex publish`, `-v`); usul: penanda "not built yet" di spec; sesuai usulan (Damaera, 2026-11-30); belum: penanda di spec (DOC17) |
+| D247 | diputuskan | pertentangan kecil antarbagian spec (DOC13): target kecepatan compile, urutan `logger`/`requestId`, tempat pencarian nama modul, `pub(package)`, `Query.Table` di tabel trait; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17); `logger` membaca id (B14 di rencana M6) |
+| D248 | diputuskan | field singkat di record: `{name}` adalah blok (B12), dan spec memakai field singkat tanpa mendefinisikannya; usul: tetap blok seperti ReScript, ditulis di reference §7, pesan error menyarankan `{name: name}`; sesuai usulan (Damaera, 2026-11-30); belum: reference §7 (DOC17); pesan error (B12 di rencana M6) |
+| D249 | diputuskan | catatan kerja di spec yang terbit (D210 (d)): kotak centang dan pertanyaan yang sudah dijawab di overview, "provisional" di reference §14, kata "tab", nomor keputusan di teks, baris tanggal; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17) |
 
 ---
 
@@ -8855,9 +8855,9 @@ Masih di sini (2026-11-14):
     lebih rapuh.
   - (C) Menunggu pulldown-cmark memberi tandanya.
 - **Usulan:** (A).
-- **Status:** terbuka (menunggu Damaera); tidak menahan DOC4, karena
-  HTML-nya tidak berubah; kalau (A), satu kalimat di stdlib §6 ikut di
-  DOC4
+- **Keputusan (Damaera, 2026-11-30):** (A), sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-11-30); kalimat di stdlib §6
+  ditulis di DOC17
 
 ## [2026-11-29] D235. Bentuk middleware bawaan, nilai dari middleware ke handler, `recover` dan `requestId` (T217, T237)
 - **Konteks:** stdlib §5 hanya menyebut nama: `Http.Middleware.logger`,
@@ -9214,8 +9214,11 @@ Masih di sini (2026-11-14):
   (g)(A): teks yang bersarang 1.800 tingkat bukan dokumen, dan panic-nya
   hanya menghentikan task yang merender; untuk teks dari pengguna, spec
   menyarankan menjalankan `toHtml` di task sendiri.
-- **Status:** terbuka (menunggu Damaera); tidak menahan DOC8 dan DOC9,
-  yang hanya merender spec dan doc comment
+- **Keputusan (Damaera, 2026-11-30):** sesuai usulan: (a)–(e) seperti
+  yang dibuat; (f)(B), tujuan berbahaya menjadi `about:invalid` seperti
+  `Attr.href`, yang menggantikan "`href` kosong" di D212 (i); (g)(A).
+- **Status:** diputuskan (Damaera, 2026-11-30); (f) dibuat di DOC18
+  (`toHtml` dan penulis HTML `hex doc`), kalimat di stdlib §6 di DOC17
 
 ## [2026-11-30] D244. Kalimat spec yang tidak benar tentang keadaan sekarang (DOC13)
 - **Konteks:** DOC13 membaca ulang ketiga file spec sebelum terbit. Enam
@@ -9255,7 +9258,9 @@ Masih di sini (2026-11-14):
   bukan rencana; (d) menjanjikan pengaman yang tidak ada; (e) dan (f)
   kecil dan belum ada tugasnya, jadi "not yet" lebih jujur daripada
   janji. Perubahan teks kecil, satu commit spec, sebelum DOC14.
-- **Status:** terbuka (menunggu Damaera)
+- **Keputusan (Damaera, 2026-11-30):** (A) untuk keenamnya, sesuai
+  usulan.
+- **Status:** diputuskan (Damaera, 2026-11-30); spec dibetulkan di DOC17
 
 ## [2026-11-30] D245. Nama modul di file test lawan contoh doc comment, dan keluaran `hex test` (DOC13, temuan DOC10)
 - **Konteks:**
@@ -9289,7 +9294,9 @@ Masih di sini (2026-11-14):
 - **Usulan:** (a)(A): aturan compiler sudah jelas pesannya, dan yang
   kurang hanya tulisannya; (b)(A), karena itu yang dijanjikan bantuannya
   dan cara Go yang diikuti stdlib §7, dengan tugas runtime kecil.
-- **Status:** terbuka (menunggu Damaera)
+- **Keputusan (Damaera, 2026-11-30):** (a)(A) dan (b)(A), sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-11-30); spec di DOC17; `hex test`
+  yang menangkap keluaran adalah B13 di `docs/plan-m6.md`
 
 ## [2026-11-30] D246. Fitur di spec yang belum dibuat, dan perintah yang belum ada di spec (DOC13)
 - **Konteks:** spec menulis target v0.1, dan situs menampilkannya apa
@@ -9321,7 +9328,10 @@ Masih di sini (2026-11-14):
   berjalan di M6 sehingga penandanya berumur pendek; (b) dan (e)
   ditambahkan. (B) tidak memberi tahu bagian mana; (C) memecah spec
   sebagai sumber kebenaran.
-- **Status:** terbuka (menunggu Damaera)
+- **Keputusan (Damaera, 2026-11-30):** sesuai usulan: penanda "not built
+  yet" untuk (a), (c) dan (d), yang dihapus tugas yang membuatnya; (b)
+  dan (e) ditambahkan.
+- **Status:** diputuskan (Damaera, 2026-11-30); spec di DOC17
 
 ## [2026-11-30] D247. Pertentangan kecil antarbagian spec (DOC13)
 - **Konteks:**
@@ -9355,7 +9365,11 @@ Masih di sini (2026-11-14):
   (b)(B): urutan yang disarankan alasannya jelas (logger melihat 500 dari
   `recover`), dan id di log adalah gunanya `requestId`; perubahan kecil
   di `Http.hex`; (c)–(e)(A).
-- **Status:** terbuka (menunggu Damaera)
+- **Keputusan (Damaera, 2026-11-30):** sesuai usulan: (a)(A), (b)(B)
+  (`logger` membaca id yang dibuat `requestId` di dalamnya; urutan yang
+  disarankan tetap), (c)–(e)(A).
+- **Status:** diputuskan (Damaera, 2026-11-30); spec di DOC17; `logger`
+  yang membaca id adalah B14 di `docs/plan-m6.md`
 
 ## [2026-11-30] D248. Field singkat di record (`{name}`), B12 (DOC13, temuan DOC7)
 - **Konteks:** spec memakai field singkat tanpa pernah
@@ -9379,7 +9393,10 @@ Masih di sini (2026-11-14):
 - **Usulan:** (B): sama dengan ReScript yang sintaksnya diikuti, tanpa
   aturan yang bergantung pada tipe di parser; yang membuat B12 terasa
   hanya pesannya. Ditambah satu butir di reference §7.
-- **Status:** terbuka (menunggu Damaera)
+- **Keputusan (Damaera, 2026-11-30):** (B), sesuai usulan: `{name}`
+  tetap blok.
+- **Status:** diputuskan (Damaera, 2026-11-30); reference §7 di DOC17;
+  pesan error-nya adalah B12 di `docs/plan-m6.md`
 
 ## [2026-11-30] D249. Catatan kerja di spec yang terbit (DOC13, D210 (d))
 - **Konteks:** D210 (d): bagian yang sementara tampil apa adanya, dan
@@ -9426,4 +9443,6 @@ Masih di sini (2026-11-14):
   perubahan teks kecil yang tidak mengubah bahasa; (e)(C) karena dua
   itu satu-satunya yang menyuruh pembaca ke tempat yang tidak bisa ia
   buka, sedangkan nomor lain hanya tanda dalam kurung.
-- **Status:** terbuka (menunggu Damaera)
+- **Keputusan (Damaera, 2026-11-30):** sesuai usulan: (a)(A), (b)(A),
+  (c)(A), (d)(A), (e)(C) dan (f)(A).
+- **Status:** diputuskan (Damaera, 2026-11-30); spec di DOC17
