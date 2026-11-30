@@ -1,0 +1,26 @@
+// The route of a book of the spec and of one of its chapters, so that the
+// code that has a `Spec.kind` does not have to `switch` on it again.
+
+/** The route of the page of a book: its introduction and its chapters. */
+pub let book = (kind: Spec.kind): Routes.t =>
+  switch kind {
+  | Spec.Overview => Routes.Overview
+  | Spec.Reference => Routes.Reference
+  | Spec.Stdlib => Routes.Stdlib
+  }
+
+/** The route of the chapter at the address `slug` of a book. */
+pub let chapter = (kind: Spec.kind, slug: string): Routes.t =>
+  switch kind {
+  | Spec.Overview => Routes.OverviewChapter({chapter: slug})
+  | Spec.Reference => Routes.ReferenceChapter({chapter: slug})
+  | Spec.Stdlib => Routes.StdlibChapter({chapter: slug})
+  }
+
+/** What the site calls a book. */
+pub let label = (kind: Spec.kind): string =>
+  switch kind {
+  | Spec.Overview => "Overview"
+  | Spec.Reference => "Language reference"
+  | Spec.Stdlib => "Library text"
+  }

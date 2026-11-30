@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2. Types (Language reference) | Hex</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+<nav aria-label="Site">
+<a href="/">Hex</a>
+<a href="/overview">Overview</a>
+<a href="/reference">Language</a>
+<a href="/stdlib">Library text</a>
+<a href="/std">Modules</a>
+</nav>
+</header>
+<div class="page">
+<aside aria-label="In this section">
+<nav>
+<ul>
+<li>
+<a href="/reference">Introduction</a>
+</li>
+<li>
+<a href="/reference/1-lexical-structure">1. Lexical structure</a>
+</li>
+<li>
+<a href="/reference/2-types" aria-current="page">2. Types</a>
+</li>
+</ul>
+</nav>
+</aside>
+<main>
+<h1 id="2-types">2. Types</h1>
+<p>Types are strict.</p>
+<nav class="pager" aria-label="Chapters">
+<a class="prev" rel="prev" href="/reference/1-lexical-structure">
+<span>Previous</span>1. Lexical structure</a>
+</nav>
+</main>
+</div>
+<footer>Written in Hex.</footer>
+</body>
+</html>

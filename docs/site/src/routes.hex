@@ -2,13 +2,20 @@
 // (D109, D143): `Http.routes` answers them with one `switch`, and a page
 // links to one with `Http.href(Routes.Std({name: "Array"}))`, so a link to a
 // route that does not exist does not compile.
+//
+// Each of the three spec files is a book: its own address is the page with
+// its introduction and the list of its chapters, and `.../:chapter` is one
+// `##` of it (DOC8).
 
 /** The routes of the documentation site. */
 @deriving(Http.Route)
 pub type t =
   | @Http.Route.get("/") Home
   | @Http.Route.get("/overview") Overview
-  | @Http.Route.get("/reference/:chapter") Reference({chapter: string})
-  | @Http.Route.get("/stdlib/:chapter") Stdlib({chapter: string})
+  | @Http.Route.get("/overview/:chapter") OverviewChapter({chapter: string})
+  | @Http.Route.get("/reference") Reference
+  | @Http.Route.get("/reference/:chapter") ReferenceChapter({chapter: string})
+  | @Http.Route.get("/stdlib") Stdlib
+  | @Http.Route.get("/stdlib/:chapter") StdlibChapter({chapter: string})
   | @Http.Route.get("/std") StdIndex
   | @Http.Route.get("/std/:name") Std({name: string})

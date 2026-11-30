@@ -1,26 +1,48 @@
 // The routes, answered once for the server and for the build. `Http.serve`
 // runs them, and `Http.prerender` writes what they answer.
+//
+// The books come from a `Spec.loader`: a server gives one that reads the
+// files at each request (a change to a spec file shows at the next reload),
+// and a build gives one that holds the books it read once.
 
 let page = (html: Html.t): result<Http.response, string> => Ok(Http.html(html))
 
 let notFound = (): result<Http.response, string> =>
   Ok(Http.html(Pages.notFound(), ~status=404))
 
-pub let routes = (_sources: Sources.t): Http.router<string> => {
+// The page of a book, and the page of one of its chapters.
+let bookPage = (load: Spec.loader, kind: Spec.kind) =>
+  switch load(kind) {
+  | Ok(book) => page(Pages.book(book))
+  | Error(message) => Error(message)
+  }
+
+let chapterPage = (load: Spec.loader, kind: Spec.kind, slug: string) =>
+  switch load(kind) {
+  | Ok(book) =>
+    switch Spec.find(book, slug) {
+    | Some(found) => page(Pages.chapter(book, found))
+    | None => notFound()
+    }
+  | Error(message) => Error(message)
+  }
+
+pub let routes = (
+  _sources: Sources.t,
+  load: Spec.loader,
+): Http.router<string> => {
   let handle = (_req: Http.request, route: Routes.t) =>
     switch route {
     | Routes.Home => page(Pages.home())
-    | Routes.Overview => page(Pages.overview())
-    | Routes.Reference({chapter}) =>
-      switch Toc.find(Toc.reference(), chapter) {
-      | Some(found) => page(Pages.reference(found))
-      | None => notFound()
-      }
-    | Routes.Stdlib({chapter}) =>
-      switch Toc.find(Toc.stdlib(), chapter) {
-      | Some(found) => page(Pages.stdlib(found))
-      | None => notFound()
-      }
+    | Routes.Overview => bookPage(load, Spec.Overview)
+    | Routes.OverviewChapter({chapter: slug}) =>
+      chapterPage(load, Spec.Overview, slug)
+    | Routes.Reference => bookPage(load, Spec.Reference)
+    | Routes.ReferenceChapter({chapter: slug}) =>
+      chapterPage(load, Spec.Reference, slug)
+    | Routes.Stdlib => bookPage(load, Spec.Stdlib)
+    | Routes.StdlibChapter({chapter: slug}) =>
+      chapterPage(load, Spec.Stdlib, slug)
     | Routes.StdIndex => page(Pages.stdIndex())
     | Routes.Std({name: name}) =>
       if Toc.modules()->Array.includes(name) {
@@ -29,19 +51,32 @@ pub let routes = (_sources: Sources.t): Http.router<string> => {
         notFound()
       }
     }
-  Http.router()->Http.routes(handle)
+  Http.router(
+    ~onError=message => Http.html(Pages.problem(message), ~status=500),
+  )
+  ->Http.routes(handle)
 }
 
+// The routes of a book: its own page, then each chapter.
+let bookRoutes = (book: Spec.book): array<Routes.t> =>
+  Array.concat(
+    [Links.book(book.kind)],
+    book.chapters->Array.map(c => Links.chapter(book.kind, c.slug)),
+  )
+
 /** Every page the build writes, as the address of its route. */
-pub let paths = (): array<string> => {
+pub let paths = (books: Spec.books): array<string> => {
   let routes: array<Routes.t> = Array.concat(
-    [Routes.Home, Routes.Overview, Routes.StdIndex],
     Array.concat(
-      Toc.reference()->Array.map(c => Routes.Reference({chapter: c.slug})),
+      [Routes.Home],
       Array.concat(
-        Toc.stdlib()->Array.map(c => Routes.Stdlib({chapter: c.slug})),
-        Toc.modules()->Array.map(name => Routes.Std({name: name})),
+        bookRoutes(books.overview),
+        Array.concat(bookRoutes(books.reference), bookRoutes(books.stdlib)),
       ),
+    ),
+    Array.concat(
+      [Routes.StdIndex],
+      Toc.modules()->Array.map(name => Routes.Std({name: name})),
     ),
   )
   routes->Array.map(route => Http.href(route))

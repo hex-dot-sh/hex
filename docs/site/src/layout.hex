@@ -1,13 +1,31 @@
 // The frame of every page: the language, the top navigation, the side
-// column (the chapters of the section, or the contents of the page) and
-// `main`. Every link goes through `Http.href`.
+// column (the chapters of the section), the contents of the page (its `###`
+// headings) and `main`. Every link to a page goes through `Http.href`.
 
 open Html
+
+/** The address of the stylesheet, a file of `public/`. */
+pub let stylesheet = "/style.css"
 
 pub let routeLink = (label: string, route: Routes.t) =>
   a([href(Http.href(route))], [text(label)])
 
-let sideLinks = (side: array<(string, Routes.t)>) =>
+// A link of the side column; the page that is open is marked.
+let sideItem = (here: string, label: string, route: Routes.t) => {
+  let address = Http.href(route)
+  li(
+    [],
+    [
+      if address == here {
+        a([href(address), aria("current", "page")], [text(label)])
+      } else {
+        a([href(address)], [text(label)])
+      },
+    ],
+  )
+}
+
+let sideLinks = (here: string, side: array<(string, Routes.t)>) =>
   switch side {
   | [] => fragment([])
   | _ =>
@@ -19,9 +37,31 @@ let sideLinks = (side: array<(string, Routes.t)>) =>
           [
             ul(
               [],
-              side
+              side->Array.map(((label, route)) => sideItem(here, label, route)),
+            ),
+          ],
+        ),
+      ],
+    )
+  }
+
+// The `###` headings of the page, as links to their ids in the page.
+let contentsLinks = (contents: array<Spec.entry>) =>
+  switch contents {
+  | [] => fragment([])
+  | _ =>
+    aside(
+      [class("contents"), aria("label", "On this page")],
+      [
+        nav(
+          [],
+          [
+            ul(
+              [],
+              contents
               ->Array.map(
-                ((label, route)) => li([], [routeLink(label, route)]),
+                entry =>
+                  li([], [a([href(`#${entry.id}`)], [text(entry.title)])]),
               ),
             ),
           ],
@@ -30,10 +70,15 @@ let sideLinks = (side: array<(string, Routes.t)>) =>
     )
   }
 
-/** A page: its `title`, the `side` links of its section, and its content. */
+/**
+A page: its `title`, the `side` links of its section (`here` is the address
+of the page among them), the `contents` of the page, and its content.
+*/
 pub let page = (
   ~title: string,
   ~side: array<(string, Routes.t)>,
+  ~here: string="",
+  ~contents: array<Spec.entry>=[],
   children: array<Html.t>,
 ): Html.t =>
   html(
@@ -47,7 +92,7 @@ pub let page = (
             [name("viewport"), content("width=device-width, initial-scale=1")],
           ),
           Html.title([], [text(`${title} | Hex`)]),
-          link([rel("stylesheet"), href(Public.stylesheet)]),
+          link([rel("stylesheet"), href(stylesheet)]),
         ],
       ),
       body(
@@ -61,20 +106,21 @@ pub let page = (
                 [
                   routeLink("Hex", Routes.Home),
                   routeLink("Overview", Routes.Overview),
-                  routeLink(
-                    "Language",
-                    Routes.Reference({chapter: Toc.reference()[0].slug}),
-                  ),
-                  routeLink(
-                    "Library text",
-                    Routes.Stdlib({chapter: Toc.stdlib()[0].slug}),
-                  ),
+                  routeLink("Language", Routes.Reference),
+                  routeLink("Library text", Routes.Stdlib),
                   routeLink("Modules", Routes.StdIndex),
                 ],
               ),
             ],
           ),
-          div([class("page")], [sideLinks(side), main([], children)]),
+          div(
+            [class("page")],
+            [
+              sideLinks(here, side),
+              contentsLinks(contents),
+              main([], children),
+            ],
+          ),
           footer([], [text("Written in Hex.")]),
         ],
       ),

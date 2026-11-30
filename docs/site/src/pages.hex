@@ -1,20 +1,9 @@
-// The pages, as plain functions that give `Html.t`. The text is a stand-in:
-// the language pages are read from the spec (DOC8), the module pages from
-// `hex doc --json` (DOC9).
+// The pages, as plain functions that give `Html.t`. The language pages are
+// the books of `Spec` (DOC8): every block is drawn by `Markdown.toHtml`
+// except code, which is drawn here so that `Highlight` can colour it. The
+// module pages are a stand-in until `hex doc --json` is read (DOC9).
 
 open Html
-
-let chapterLinks = (
-  chapters: array<Toc.chapter>,
-  route: string => Routes.t,
-): array<(string, Routes.t)> =>
-  chapters->Array.map(c => (c.title, route(c.slug)))
-
-let referenceSide = () =>
-  chapterLinks(Toc.reference(), slug => Routes.Reference({chapter: slug}))
-
-let stdlibSide = () =>
-  chapterLinks(Toc.stdlib(), slug => Routes.Stdlib({chapter: slug}))
 
 pub let home = () =>
   Layout.page(
@@ -30,15 +19,8 @@ pub let home = () =>
         [],
         [
           li([], [Layout.routeLink("Overview", Routes.Overview)]),
-          li(
-            [],
-            [
-              Layout.routeLink(
-                "Language reference",
-                Routes.Reference({chapter: Toc.reference()[0].slug}),
-              ),
-            ],
-          ),
+          li([], [Layout.routeLink("Language reference", Routes.Reference)]),
+          li([], [Layout.routeLink("Library text", Routes.Stdlib)]),
           li(
             [],
             [Layout.routeLink("Standard library modules", Routes.StdIndex)],
@@ -48,35 +30,148 @@ pub let home = () =>
     ],
   )
 
-pub let overview = () =>
-  Layout.page(
-    ~title="Overview",
-    ~side=[],
-    [
-      h1([], [text("Overview")]),
-      p([], [text("The text of the overview is not here yet.")]),
-    ],
+// A block of code in colour for `hex`, `hex ignore` and `rescript` (what
+// `Highlight` knows), as it is for any other language and for none.
+let codeBlock = (lang: option<string>, info: string, code: string): Html.t =>
+  switch lang {
+  | None => pre([], [Html.code([], [text(code)])])
+  | Some(language) =>
+    pre(
+      [],
+      [
+        Html.code(
+          [class(`language-${language}`)],
+          [Highlight.forLanguage(info, code)],
+        ),
+      ],
+    )
+  }
+
+// A page is read under its own `h1`, so a heading of the file goes one level
+// up: `###` is an `h2`.
+let lowered = (block: Markdown.block): Markdown.block =>
+  switch block {
+  | Markdown.Heading({level: level, id: id, children: children}) =>
+    Markdown.Heading(
+      {
+        level: if level > 1 { level - 1 } else { 1 },
+        id: id,
+        children: children,
+      },
+    )
+  | other => other
+  }
+
+// The blocks as HTML. The blocks between two code blocks go to
+// `Markdown.toHtml` together, so that a footnote is numbered with the others
+// of its run.
+let content = (blocks: Markdown.t): array<Html.t> => {
+  let mut out = []
+  let mut run = []
+  for block in blocks {
+    switch block {
+    | Markdown.CodeBlock({lang: lang, info: info, text: code}) => {
+      if Array.length(run) > 0 {
+        out->Array.push(Markdown.toHtml(run))
+        run = []
+      }
+      out->Array.push(codeBlock(lang, info, code))
+    }
+    | other => run->Array.push(lowered(other))
+    }
+  }
+  if Array.length(run) > 0 { out->Array.push(Markdown.toHtml(run)) }
+  out
+}
+
+// A heading of a book: its text may hold code, so it goes through Markdown.
+let title = (
+  level: int,
+  id: string,
+  children: array<Markdown.inline>,
+): Html.t =>
+  Markdown.toHtml(
+    [Markdown.Heading({level: level, id: id, children: children})],
   )
 
-pub let reference = (chapter: Toc.chapter) =>
-  Layout.page(
-    ~title=chapter.title,
-    ~side=referenceSide(),
-    [
-      h1([], [text(chapter.title)]),
-      p([], [text("The text of this chapter is not here yet.")]),
-    ],
+// The side column of a book: its introduction, then its chapters.
+let side = (book: Spec.book): array<(string, Routes.t)> =>
+  Array.concat(
+    [("Introduction", Links.book(book.kind))],
+    book.chapters->Array.map(c => (c.title, Links.chapter(book.kind, c.slug))),
   )
 
-pub let stdlib = (chapter: Toc.chapter) =>
+/** The page of a book: its introduction, and the list of its chapters. */
+pub let book = (book: Spec.book): Html.t =>
   Layout.page(
-    ~title=chapter.title,
-    ~side=stdlibSide(),
-    [
-      h1([], [text(chapter.title)]),
-      p([], [text("The text of this chapter is not here yet.")]),
-    ],
+    ~title=book.title,
+    ~side=side(book),
+    ~here=Http.href(Links.book(book.kind)),
+    Array.concat(
+      Array.concat([title(1, "", book.heading)], content(book.intro)),
+      [
+        h2([], [text("Chapters")]),
+        ul(
+          [class("chapters")],
+          book.chapters
+          ->Array.map(
+            c =>
+              li(
+                [],
+                [
+                  a(
+                    [href(Http.href(Links.chapter(book.kind, c.slug)))],
+                    [text(c.title)],
+                  ),
+                ],
+              ),
+          ),
+        ),
+      ],
+    ),
   )
+
+// The links to the chapters on each side of chapter `i`: the one before the
+// first chapter is the introduction of the book.
+let pager = (book: Spec.book, i: int): Html.t => {
+  let link = (kind: string, label: string, route: Routes.t) =>
+    a(
+      [class(kind), rel(kind), href(Http.href(route))],
+      [
+        span([], [text(if kind == "prev" { "Previous" } else { "Next" })]),
+        text(label),
+      ],
+    )
+  let before = if i == 0 {
+    [link("prev", book.title, Links.book(book.kind))]
+  } else {
+    switch Array.get(book.chapters, i - 1) {
+    | Some(c) => [link("prev", c.title, Links.chapter(book.kind, c.slug))]
+    | None => []
+    }
+  }
+  let after = switch Array.get(book.chapters, i + 1) {
+  | Some(c) => [link("next", c.title, Links.chapter(book.kind, c.slug))]
+  | None => []
+  }
+  nav([class("pager"), aria("label", "Chapters")], Array.concat(before, after))
+}
+
+/** The page of the chapter `c` of a book. */
+pub let chapter = (book: Spec.book, c: Spec.chapter): Html.t => {
+  let i = Array.findIndex(book.chapters, other => other.slug == c.slug)
+  ->Option.getOr(0)
+  Layout.page(
+    ~title=`${c.title} (${Links.label(book.kind)})`,
+    ~side=side(book),
+    ~here=Http.href(Links.chapter(book.kind, c.slug)),
+    ~contents=c.entries,
+    Array.concat(
+      Array.concat([title(1, c.id, c.heading)], content(c.blocks)),
+      [pager(book, i)],
+    ),
+  )
+}
 
 pub let stdIndex = () =>
   Layout.page(
@@ -98,6 +193,7 @@ pub let std = (name: string) =>
   Layout.page(
     ~title=name,
     ~side=Toc.modules()->Array.map(m => (m, Routes.Std({name: m}))),
+    ~here=Http.href(Routes.Std({name: name})),
     [
       h1([], [text(name)]),
       p([], [text("The items of this module are not here yet.")]),
@@ -117,5 +213,17 @@ pub let notFound = () =>
           Layout.routeLink("Go to the start.", Routes.Home),
         ],
       ),
+    ],
+  )
+
+/** The page for a server that could not read its source: what went wrong. */
+pub let problem = (message: string) =>
+  Layout.page(
+    ~title="Cannot show this page",
+    ~side=[],
+    [
+      h1([], [text("Cannot show this page")]),
+      p([], [text("The source of the page could not be read:")]),
+      pre([], [Html.code([], [text(message)])]),
     ],
   )

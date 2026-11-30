@@ -1,6 +1,7 @@
-//! The documentation site (`docs/site/`, DOC7): the package builds with
-//! both backends, `docs --build` writes the same files with each, a second
-//! build changes nothing, and the package's own `hex test` passes.
+//! The documentation site (`docs/site/`, DOC7, DOC8): the package builds with
+//! both backends, `docs --build` writes the same files with each (a page for
+//! every `##` of the three spec files), a second build changes nothing, and
+//! the package's own `hex test` passes.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -104,11 +105,12 @@ fn built_files(dir: &Path, release: bool, out: &str) -> Vec<(String, String)> {
 
 #[test]
 fn docs_site_builds() {
-    // DOC7: `docs/site` as written. `docs --build` writes a page for each
-    // route and `public/` beside them, the same with Cranelift and with
+    // DOC7, DOC8: `docs/site` as written. `docs --build` reads the spec
+    // files and writes a page for each book and chapter, the pages of the
+    // modules and `public/` beside them, the same with Cranelift and with
     // LLVM, and a second build over the first changes nothing.
     // The package sits in `site/` beside a copy of `spec/`, as in the
-    // repository, because its tests read `../spec/*.md` (DOC10).
+    // repository, because it reads `../spec/*.md` (DOC8, DOC10).
     let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
     let root = workdir("site");
     let dir = root.join("site");
@@ -126,6 +128,40 @@ fn docs_site_builds() {
             );
         }
     }
+    // Every `##` of the spec files has a page (the line scanner knows
+    // fences, so a `##` in a code block is not one), and the code of Hex in
+    // them is coloured.
+    for (file, book) in [
+        ("overview.md", "overview"),
+        ("reference.md", "reference"),
+        ("stdlib.md", "stdlib"),
+    ] {
+        let chapters = std::fs::read_to_string(root.join("spec").join(file))
+            .unwrap()
+            .lines()
+            .scan(false, |fenced, line| {
+                if line.starts_with("```") {
+                    *fenced = !*fenced;
+                }
+                Some((*fenced, line.to_string()))
+            })
+            .filter(|(fenced, line)| !fenced && line.starts_with("## "))
+            .count();
+        let pages = names
+            .iter()
+            .filter(|name| name.starts_with(&format!("{book}/")) && name.ends_with("/index.html"))
+            .filter(|name| **name != format!("{book}/index.html"))
+            .count();
+        assert!(chapters > 5, "{file}: {chapters} chapters");
+        assert_eq!(pages, chapters, "{book}: a page for each `##` of {file}");
+        assert!(names.contains(&format!("{book}/index.html").as_str()));
+    }
+    let traits = files
+        .iter()
+        .find(|(name, _)| name == "reference/8-traits/index.html")
+        .map(|(_, body)| body)
+        .expect("a page for `## 8. Traits`");
+    assert!(traits.contains("<span class=\"tok-keyword\">"), "{traits}");
     let css = std::fs::read_to_string(dir.join("public/style.css")).unwrap();
     assert!(files.contains(&("style.css".to_string(), css)));
 

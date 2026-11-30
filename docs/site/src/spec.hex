@@ -1,0 +1,245 @@
+// The spec files as books (DOC8, D210 (d), D192 (c)): `overview.md`,
+// `reference.md` and `stdlib.md` are read from the folder `--spec-dir`
+// names, parsed with `Markdown.parse` and cut at their `##` headings, one
+// chapter each. What comes before the first `##` (the `#` title and the
+// lines under it) is the introduction of the book. Nothing of the spec is
+// copied into the code: a chapter keeps the blocks Markdown gave it, and
+// the address of a chapter is `Markdown.slug` of its title.
+
+/** The three spec files, each one book of the site. */
+pub type kind = Overview | Reference | Stdlib
+
+/** A `###` heading of a chapter, for the contents beside the page. */
+pub type entry = {id: string, title: string}
+
+/**
+One `##` of a spec file. `slug` is its address, `title` its text without
+markup, `heading` its inline text (a title may hold code), and `id` the id
+Markdown gave the heading in the whole file. `blocks` is what is under it,
+up to the next `##`, and `entries` its `###` headings.
+*/
+pub type chapter = {
+  slug: string,
+  title: string,
+  id: string,
+  heading: array<Markdown.inline>,
+  blocks: Markdown.t,
+  entries: array<entry>,
+}
+
+/**
+A spec file: the text of its `#` title, `intro` (the blocks before the first
+`##`, without the title) and its `chapters` in the order of the file.
+*/
+pub type book = {
+  kind: kind,
+  title: string,
+  heading: array<Markdown.inline>,
+  intro: Markdown.t,
+  chapters: array<chapter>,
+}
+
+/** All three books, as a build reads them. */
+pub type books = {overview: book, reference: book, stdlib: book}
+
+/** Where the books come from: the files on every call, or ones read already. */
+pub type loader = kind => result<book, string>
+
+/** The name of the file of a book, in the spec folder. */
+pub let fileName = (kind: kind): string =>
+  switch kind {
+  | Overview => "overview.md"
+  | Reference => "reference.md"
+  | Stdlib => "stdlib.md"
+  }
+
+/** The three kinds, in the order of the site. */
+pub let kinds = (): array<kind> => [Overview, Reference, Stdlib]
+
+/** The text of some inline parts, without markup. */
+pub let rec plain = (inlines: array<Markdown.inline>): string =>
+  inlines
+  ->Array.map(inline =>
+    switch inline {
+    | Markdown.Text(text) => text
+    | Markdown.Code(text) => text
+    | Markdown.Emphasis(children) => plain(children)
+    | Markdown.Strong(children) => plain(children)
+    | Markdown.Strikethrough(children) => plain(children)
+    | Markdown.Link({url: _, title: _, children: children}) => plain(children)
+    | Markdown.Image({url: _, title: _, alt: alt}) => alt
+    | Markdown.SoftBreak => " "
+    | Markdown.HardBreak => " "
+    | Markdown.FootnoteReference(_) => ""
+    | Markdown.InlineHtml(_) => ""
+    })
+  ->Array.join("")
+
+// The index of every block that is a heading of `level`.
+let headingsAt = (doc: Markdown.t, level: int): array<int> =>
+  doc
+  ->Array.mapWithIndex((block, i) =>
+    switch block {
+    | Markdown.Heading({level: found, id: _, children: _}) =>
+      if found == level { Some(i) } else { None }
+    | _ => None
+    })
+  ->Array.filterMap(found => found)
+
+let entriesOf = (blocks: Markdown.t): array<entry> =>
+  blocks->Array.filterMap(block =>
+    switch block {
+    | Markdown.Heading({level: 3, id: id, children: children}) =>
+      Some({id: id, title: plain(children)})
+    | _ => None
+    })
+
+// The chapter whose `##` heading is block `start` of `doc` and which ends
+// before block `stop`.
+let chapterAt = (doc: Markdown.t, start: int, stop: int): chapter => {
+  let blocks = doc->Array.slice(start + 1, stop)
+  switch Array.get(doc, start) {
+  | Some(Markdown.Heading({level: _, id: id, children: children})) => {
+    let title = plain(children)
+    {
+      slug: Markdown.slug(title),
+      title: title,
+      id: id,
+      heading: children,
+      blocks: blocks,
+      entries: entriesOf(blocks),
+    }
+  }
+  | _ => panic("Spec.chapterAt: not a heading")
+  }
+}
+
+// Two chapters that would be written to the same address, or one with no
+// address at all, are a mistake in the spec: the build stops and says which.
+let checkAddresses = (
+  path: string,
+  chapters: array<chapter>,
+): result<unit, string> => {
+  let empty = chapters->Array.find(c => c.slug == "")
+  let clash =
+    chapters
+    ->Array.mapWithIndex(
+      (c, i) =>
+        chapters
+        ->Array.slice(0, i)
+        ->Array.find(earlier => earlier.slug == c.slug)
+        ->Option.map(earlier => (earlier, c)),
+    )
+    ->Array.filterMap(found => found)
+    ->Array.get(0)
+  switch (empty, clash) {
+  | (Some(c), _) =>
+    Error(
+      `${path}: the heading "## ${c.title}" has no letter or digit to make an address from; rename it`,
+    )
+  | (None, Some((first, second))) =>
+    Error(
+      `${path}: the headings "## ${first.title}" and "## ${second.title}" both give the address "${first.slug}"; rename one of them`,
+    )
+  | (None, None) => Ok()
+  }
+}
+
+/** The book `text` makes. `path` is only for the message of an error. */
+pub let parse = (
+  kind: kind,
+  path: string,
+  text: string,
+): result<book, string> => {
+  let doc = Markdown.parse(text)
+  let starts = headingsAt(doc, 2)
+  let first = switch Array.get(starts, 0) {
+  | Some(i) => i
+  | None => Array.length(doc)
+  }
+  let top = doc->Array.slice(0, first)
+  // The `#` title is the first heading of level 1 before the first `##`.
+  let (heading, intro) = switch headingsAt(top, 1)->Array.get(0) {
+  | Some(i) =>
+    switch Array.get(top, i) {
+    | Some(Markdown.Heading({level: _, id: _, children: children})) => (
+      children,
+      Array.concat(
+        top->Array.slice(0, i),
+        top->Array.slice(i + 1, Array.length(top)),
+      ),
+    )
+    | _ => ([Markdown.Text(fileName(kind))], top)
+    }
+  | None => ([Markdown.Text(fileName(kind))], top)
+  }
+  let ends = Array.concat(
+    starts->Array.slice(1, Array.length(starts)),
+    [Array.length(doc)],
+  )
+  let chapters = starts
+  ->Array.mapWithIndex(
+    (start, i) =>
+      chapterAt(
+        doc,
+        start,
+        Array.get(ends, i)->Option.getOr(Array.length(doc)),
+      ),
+  )
+  switch checkAddresses(path, chapters) {
+  | Ok(_) =>
+    Ok(
+      {
+        kind: kind,
+        title: plain(heading),
+        heading: heading,
+        intro: intro,
+        chapters: chapters,
+      },
+    )
+  | Error(message) => Error(message)
+  }
+}
+
+let reason = (why: Fs.fsError): string =>
+  switch why {
+  | Fs.NotFound(_) => "no such file"
+  | Fs.PermissionDenied(_) => "permission denied"
+  | Fs.Other(problem) => problem
+  }
+
+/** Reads and parses the file of `kind` in `specDir`. */
+pub let load = (specDir: string, kind: kind): result<book, string> => {
+  let path = Path.join([specDir, fileName(kind)])
+  switch Fs.readText(path) {
+  | Ok(text) => parse(kind, path, text)
+  | Error(why) =>
+    Error(
+      `cannot read the spec file ${path} (${reason(why)}); --spec-dir is the folder that holds overview.md, reference.md and stdlib.md, and it is "${specDir}"`,
+    )
+  }
+}
+
+/** The books read from `specDir` at each call, so a server shows a file as it is now. */
+pub let reader = (specDir: string): loader => kind => load(specDir, kind)
+
+/** Reads all three books, once: the first that cannot be read is the error. */
+pub let loadAll = (specDir: string): result<books, string> => {
+  let overview = load(specDir, Overview)?
+  let reference = load(specDir, Reference)?
+  let stdlib = load(specDir, Stdlib)?
+  Ok({overview: overview, reference: reference, stdlib: stdlib})
+}
+
+/** The books of `books`, as a loader that reads nothing. */
+pub let loaded = (books: books): loader =>
+  kind =>
+    switch kind {
+    | Overview => Ok(books.overview)
+    | Reference => Ok(books.reference)
+    | Stdlib => Ok(books.stdlib)
+    }
+
+/** The chapter of `book` at the address `slug`, if there is one. */
+pub let find = (book: book, slug: string): option<chapter> =>
+  book.chapters->Array.find(c => c.slug == slug)

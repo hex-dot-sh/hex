@@ -1,25 +1,7 @@
-// What the site lists, until the pages read it from their sources. The
-// chapters of the three spec files come from their `##` headings (DOC8),
-// and the modules from `hex doc --json` (DOC9); these lists stand in for
-// them, so every route has a page to answer with.
-
-pub type chapter = {slug: string, title: string}
-
-/** The chapters of the language reference (`reference.md`). */
-pub let reference = (): array<chapter> => [
-  {slug: "lexical-structure", title: "Lexical structure"},
-  {slug: "types", title: "Types"},
-]
-
-/** The chapters of the standard library text (`stdlib.md`). */
-pub let stdlib = (): array<chapter> => [
-  {slug: "conventions", title: "Conventions"},
-  {slug: "modules", title: "Modules"},
-]
+// What the site lists until the pages read it from their source. The
+// chapters of the three spec files are read from the files (`Spec`, DOC8);
+// the modules will be read from `hex doc --json` (DOC9), and this list
+// stands in for them, so every route has a page to answer with.
 
 /** The modules of the standard library, by name. */
 pub let modules = (): array<string> => ["Array", "Http"]
-
-/** The chapter of `slug` in `chapters`, if there is one. */
-pub let find = (chapters: array<chapter>, slug: string): option<chapter> =>
-  chapters->Array.find(c => c.slug == slug)
