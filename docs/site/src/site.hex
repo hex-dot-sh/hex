@@ -1,13 +1,62 @@
 // The two ways out of the router: the files of a build, and the server.
 
+// The addresses of the files of `public/`, as they are after the build copies
+// them to the root of the site: `public/css/a.css` is `/css/a.css`.
+let rec publicFiles = (
+  dir: string,
+  prefix: string,
+): result<array<string>, string> => {
+  let entries = switch Fs.readDir(dir) {
+  | Ok(entries) => entries
+  | Error(why) =>
+    return Error(`cannot read ${dir}/ (${why}); it is copied beside the pages`)
+  }
+  let mut found = []
+  for entry in entries {
+    if entry.isDir {
+      for file in publicFiles(entry.path, `${prefix}${entry.name}/`)? {
+        found->Array.push(file)
+      }
+    } else {
+      found->Array.push(`${prefix}${entry.name}`)
+    }
+  }
+  Ok(found)
+}
+
+// What each of `paths` answers, as the text the build is about to write. The
+// router answers as `Http.prerender` asks it, so these are those pages.
+let render = (
+  app: Http.router<string>,
+  paths: array<string>,
+): result<array<Linkcheck.page>, string> => {
+  let mut pages = []
+  for path in paths {
+    let answer = Http.test(app, Http.Request.get(path))
+    if answer.status != 200 {
+      return Error(
+        `cannot check "${path}": it answered ${answer.status}, and a page is written from what answers 200; the log above has the cause`,
+      )
+    }
+    let page: Linkcheck.page = {path: path, html: Http.Response.text(answer)}
+    pages->Array.push(page)
+  }
+  Ok(pages)
+}
+
 /**
 Writes the pages into `outDir`, then `public/` beside them. Each spec file
 and `doc.json` are read once, and a file that cannot be read, a `doc.json` of
-another version, or two chapters with one address, stop the build before
-anything is written.
+another version, two chapters with one address, a link between the spec files
+that goes nowhere, a link in a page to an address or an `#id` that no page
+has, and an id that a page has twice, all stop the build before anything is
+written. It gives the size of the check of the links.
 */
-pub let build = (sources: Sources.t, outDir: string): result<unit, Error.t> => {
-  let books = switch Spec.loadAll(sources.specDir) {
+pub let build = (
+  sources: Sources.t,
+  outDir: string,
+): result<Linkcheck.summary, Error.t> => {
+  let books = switch Speclinks.loadAll(sources.specDir) {
   | Ok(books) => books
   | Error(message) => return Error(Error.make(message))
   }
@@ -15,14 +64,31 @@ pub let build = (sources: Sources.t, outDir: string): result<unit, Error.t> => {
   | Ok(api) => api
   | Error(message) => return Error(Error.make(message))
   }
-  Http.prerender(
-    App.routes(sources, Spec.loaded(books), Api.loaded(api)),
-    ~paths=App.paths(books, api),
-    ~outDir,
+  let app = App.routes(sources, Spec.loaded(books), Api.loaded(api))
+  let paths = App.paths(books, api)
+  let pages = switch render(app, paths) {
+  | Ok(pages) => pages
+  | Error(message) => return Error(Error.make(message))
+  }
+  let files = switch publicFiles("public", "/") {
+  | Ok(files) => files
+  | Error(message) => return Error(Error.make(message))
+  }
+  let report = Linkcheck.check(pages, files)
+  if !Linkcheck.passes(report) {
+    return Error(Error.make(Linkcheck.message(report)))
+  }
+  // What is written is the text that was checked, not a second rendering of it.
+  let checked: Http.router<string> = pages
+  ->Array.reduce(
+    Http.router(),
+    (router, page) =>
+      router->Http.get(page.path, _ => Ok(Http.html(Html.raw(page.html)))),
   )
+  Http.prerender(checked, ~paths=paths, ~outDir)
   ->Error.context("building the pages")?
   Fs.copy("public", outDir)->Error.context("copying public/")?
-  Ok()
+  Ok(report.summary)
 }
 
 /**
@@ -31,7 +97,11 @@ gives them (a path with no file goes on to the routes), and the spec files
 and `doc.json` read again at each request.
 */
 pub let router = (sources: Sources.t): Http.router<string> =>
-  App.routes(sources, Spec.reader(sources.specDir), Api.reader(sources.docJson))
+  App.routes(
+    sources,
+    Speclinks.reader(sources.specDir),
+    Api.reader(sources.docJson),
+  )
   ->Http.static("public")
 
 /** Serves the pages, and the files of `public/`, on `port`. */

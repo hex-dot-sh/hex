@@ -1,0 +1,199 @@
+// The check of the links of a build (DOC11): what the scan reads from a
+// page, which links the check takes for broken, and the message that stops a
+// build. The tests of a whole site are in `sitelinks.test.hex`: `Site` uses
+// `Linkcheck`, so a test of `Linkcheck` cannot use `Site`.
+
+let lines = (parts: array<string>): string => `${Array.join(parts, "\n")}\n`
+
+let mk = (path: string, html: Html.t): page => {
+  path: path,
+  html: Html.toString(html),
+}
+
+// ---- The scan ------------------------------------------------------------
+
+let testTheScanReadsLinksTextsAndIds = () => {
+  let page = Html.html(
+    [Html.lang("en")],
+    [
+      Html.head(
+        [],
+        [
+          Html.meta([Html.charset("utf-8")]),
+          Html.link([Html.rel("stylesheet"), Html.href("/style.css")]),
+        ],
+      ),
+      Html.body(
+        [],
+        [
+          Html.h1([Html.id("top")], [Html.text("Top")]),
+          Html.p(
+            [Html.id("p")],
+            [
+              Html.a(
+                [Html.href("/std/Option#map"), Html.class("x")],
+                [
+                  Html.text("the "),
+                  Html.code([], [Html.text("map")]),
+                  Html.text(" & <more>"),
+                ],
+              ),
+              Html.img([Html.src("/logo.png"), Html.alt("A \"logo\"")]),
+              Html.a([Html.href("/q?a=1&b=2")], [Html.text("  spaced  ")]),
+              Html.a([Html.href("https://example.com/")], []),
+            ],
+          ),
+        ],
+      ),
+    ],
+  )
+  let found = scan(Html.toString(page))
+  Test.equal(found.ids, ["top", "p"])
+  Test.equal(
+    found.links,
+    [
+      {attr: "href", target: "/style.css", text: "<link>"},
+      {attr: "href", target: "/std/Option#map", text: "the map & <more>"},
+      {attr: "src", target: "/logo.png", text: "A \"logo\""},
+      {attr: "href", target: "/q?a=1&b=2", text: "spaced"},
+      {attr: "href", target: "https://example.com/", text: "<a>"},
+    ],
+  )
+  Ok()
+}
+
+// An attribute that is only named (`hidden`), and a name that ends like
+// `href` but is not one, are not read as a link.
+let testOnlyHrefAndSrcAreLinksAndOnlyIdIsAnId = () => {
+  let found = scan(
+    Html.toString(
+      Html.div(
+        [
+          Html.hidden(true),
+          Html.data("href", "/not-a-link"),
+          Html.aria("labelledby", "nothing"),
+          Html.id("real"),
+        ],
+        [],
+      ),
+    ),
+  )
+  Test.equal(found.links, [])
+  Test.equal(found.ids, ["real"])
+  Ok()
+}
+
+// ---- The check -----------------------------------------------------------
+
+let testWhatIsABrokenLink = () => {
+  let a = (target: string, label: string) =>
+    Html.a([Html.href(target)], [Html.text(label)])
+  let pages = [mk("/", Html.div([], [
+    Html.h1([Html.id("top")], [Html.text("Home")]),
+    // Inside, and there.
+    a("/a", "page"),
+    a("/a#one", "id of another page"),
+    a("/a/", "with a slash"),
+    a("/a?x=1", "with a query"),
+    a("#top", "id of this page"),
+    a("/style.css", "file"),
+    a("/style.css#x", "file with a fragment"),
+    // Outside: counted, not followed.
+    a("https://example.com/", "web"),
+    a("mailto:hi@example.com", "mail"),
+    a("//cdn.example.com/x.js", "scheme-less"),
+    // Broken.
+    a("/b", "no such page"),
+    a("/a#two", "no such id"),
+    a("#nowhere", "no such id here"),
+    a("reference.md", "relative"),
+    a("", "empty"),
+    a("javascript:alert(1)", "unsafe"),
+  ])), mk("/a", Html.div([], [Html.h2([Html.id("one")], [])]))]
+  let report = check(pages, ["/style.css"])
+  Test.equal(report.summary, {pages: 2, inside: 13, outside: 3})
+  Test.equal(
+    report.problems->Array.map(p => (p.target, p.text)),
+    [
+      ("/b", "no such page"),
+      ("/a#two", "no such id"),
+      ("#nowhere", "no such id here"),
+      ("reference.md", "relative"),
+      ("", "empty"),
+      ("about:invalid", "unsafe"),
+    ],
+  )
+  Test.equal(report.repeated, [])
+  Test.equal(passes(report), false)
+  Test.golden("check-broken-links", message(report))
+  Ok()
+}
+
+let testAnIdOnAPageTwiceIsAnError = () => {
+  let pages = [
+    mk(
+      "/x",
+      Html.div(
+        [],
+        [
+          Html.h2([Html.id("same")], []),
+          Html.h2([Html.id("other")], []),
+          Html.h2([Html.id("same")], []),
+          Html.p([Html.id("same")], []),
+          Html.a([Html.href("#same")], [Html.text("here")]),
+        ],
+      ),
+    ),
+    // One id on two pages is not twice.
+    mk("/y", Html.h2([Html.id("same")], [])),
+  ]
+  let report = check(pages, [])
+  Test.equal(report.problems, [])
+  Test.equal(report.repeated, [{page: "/x", id: "same", times: 3}])
+  Test.equal(passes(report), false)
+  Test.golden("check-repeated-id", message(report))
+  Ok()
+}
+
+let testPagesWithGoodLinksPass = () => {
+  let report = check(
+    [
+      mk(
+        "/",
+        Html.div(
+          [],
+          [
+            Html.h1([Html.id("top")], []),
+            Html.a([Html.href("/a")], [Html.text("a")]),
+            Html.a([Html.href("#top")], [Html.text("top")]),
+          ],
+        ),
+      ),
+      mk("/a", Html.a([Html.href("/")], [Html.text("home")])),
+    ],
+    [],
+  )
+  Test.equal(passes(report), true)
+  Test.equal(report.summary, {pages: 2, inside: 3, outside: 0})
+  Test.equal(
+    line(report.summary),
+    "2 pages; 3 links inside the site checked, 0 outside",
+  )
+  Ok()
+}
+
+// A message lists the first fifty, and counts the others.
+let testAMessageListsFiftyAndCountsTheRest = () => {
+  let links = Array.make(60, 0)
+  ->Array.mapWithIndex(
+    (_, i) => Html.a([Html.href(`/gone-${i}`)], [Html.text(`link ${i}`)]),
+  )
+  let report = check([mk("/", Html.div([], links))], [])
+  Test.equal(Array.length(report.problems), 60)
+  let text = message(report)
+  Test.equal(text->String.includes("/gone-49"), true)
+  Test.equal(text->String.includes("/gone-50"), false)
+  Test.equal(text->String.includes("  ... and 10 more"), true)
+  Test.equal(text->String.includes("60 broken links in 1 page"), true)
+  Ok()
+}

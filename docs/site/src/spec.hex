@@ -28,12 +28,14 @@ pub type chapter = {
 }
 
 /**
-A spec file: the text of its `#` title, `intro` (the blocks before the first
-`##`, without the title) and its `chapters` in the order of the file.
+A spec file: the text of its `#` title and the `id` Markdown gave it (empty
+when there is no title), `intro` (the blocks before the first `##`, without
+the title) and its `chapters` in the order of the file.
 */
 pub type book = {
   kind: kind,
   title: string,
+  id: string,
   heading: array<Markdown.inline>,
   intro: Markdown.t,
   chapters: array<chapter>,
@@ -159,19 +161,20 @@ pub let parse = (
   }
   let top = doc->Array.slice(0, first)
   // The `#` title is the first heading of level 1 before the first `##`.
-  let (heading, intro) = switch headingsAt(top, 1)->Array.get(0) {
+  let (titleId, heading, intro) = switch headingsAt(top, 1)->Array.get(0) {
   | Some(i) =>
     switch Array.get(top, i) {
-    | Some(Markdown.Heading({level: _, id: _, children: children})) => (
+    | Some(Markdown.Heading({level: _, id: id, children: children})) => (
+      id,
       children,
       Array.concat(
         top->Array.slice(0, i),
         top->Array.slice(i + 1, Array.length(top)),
       ),
     )
-    | _ => ([Markdown.Text(fileName(kind))], top)
+    | _ => ("", [Markdown.Text(fileName(kind))], top)
     }
-  | None => ([Markdown.Text(fileName(kind))], top)
+  | None => ("", [Markdown.Text(fileName(kind))], top)
   }
   let ends = Array.concat(
     starts->Array.slice(1, Array.length(starts)),
@@ -192,6 +195,7 @@ pub let parse = (
       {
         kind: kind,
         title: plain(heading),
+        id: titleId,
         heading: heading,
         intro: intro,
         chapters: chapters,

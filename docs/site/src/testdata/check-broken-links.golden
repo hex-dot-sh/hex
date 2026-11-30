@@ -1,0 +1,8 @@
+the pages have broken links or repeated ids:
+  /: "no such page" -> /b: no page or file of the site has this address
+  /: "no such id" -> /a#two: /a has no element with the id "two"
+  /: "no such id here" -> #nowhere: / has no element with the id "nowhere"
+  /: "relative" -> reference.md: a relative address; the pages of the site are linked by their address from the root, such as /reference
+  /: "empty" -> : the address is empty
+  /: "unsafe" -> about:invalid: the address was refused as unsafe, and written as about:invalid
+6 broken links in 2 pages; nothing was written

@@ -2,7 +2,9 @@
 //! both backends, `docs --build` writes the same files with each (a page for
 //! every `##` of the three spec files and for every module of `std` in
 //! `target/doc/doc.json`), a second build changes nothing, and the package's
-//! own `hex test` passes.
+//! own `hex test` passes. The build checks the links of every page it writes
+//! (DOC11): it says how many it checked, and a link that leads nowhere stops it
+//! before it writes anything.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -79,8 +81,9 @@ fn files_of(dir: &Path) -> Vec<(String, String)> {
 }
 
 /// `hex build` in `dir`, with Cranelift or with LLVM (`--release`), then
-/// `docs --build` into `out`; the files it wrote.
-fn built_files(dir: &Path, release: bool, out: &str) -> Vec<(String, String)> {
+/// `docs --build` into `out`; the files it wrote, and the line it printed
+/// about the links it checked.
+fn built_files(dir: &Path, release: bool, out: &str) -> (Vec<(String, String)>, String) {
     runtime();
     let _ = std::fs::remove_file(dir.join("docs"));
     let mut build = Command::new(env!("CARGO_BIN_EXE_hex"));
@@ -99,9 +102,12 @@ fn built_files(dir: &Path, release: bool, out: &str) -> Vec<(String, String)> {
         .unwrap();
     let (stdout, stderr) = text(&ran);
     assert_eq!(stderr, "");
-    assert_eq!(stdout, format!("wrote {out}/\n"));
+    let mut printed = stdout.lines();
+    assert_eq!(printed.next(), Some(format!("wrote {out}/").as_str()));
+    let summary = printed.next().expect("a line about the links").to_string();
+    assert_eq!(printed.next(), None, "{stdout}");
     assert!(ran.status.success());
-    files_of(&dir.join(out))
+    (files_of(&dir.join(out)), summary)
 }
 
 #[test]
@@ -128,8 +134,19 @@ fn docs_site_builds() {
         .unwrap();
     assert!(doc.status.success(), "{}", text(&doc).1);
 
-    let files = built_files(&dir, false, "www");
+    let (files, summary) = built_files(&dir, false, "www");
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    // The build says how many pages and links it checked: a page for each
+    // `.html` it wrote, and thousands of links (the pages link to each other
+    // and to the library from every name in backticks); none are outside.
+    let html_files = names.iter().filter(|name| name.ends_with(".html")).count();
+    let (pages, rest) = summary.split_once(" pages; ").expect(&summary);
+    assert_eq!(pages.parse::<usize>().unwrap(), html_files, "{summary}");
+    let (inside, rest) = rest
+        .split_once(" links inside the site checked, ")
+        .expect(&summary);
+    assert!(inside.parse::<usize>().unwrap() > 5000, "{summary}");
+    assert_eq!(rest, "0 outside", "{summary}");
     insta::assert_snapshot!(names.join("\n"));
     for (name, body) in &files {
         if name.ends_with(".html") {
@@ -225,9 +242,52 @@ fn docs_site_builds() {
     // The other backend writes the same files.
     #[cfg(feature = "llvm")]
     {
-        let release = built_files(&dir, true, "www-release");
+        let (release, release_summary) = built_files(&dir, true, "www-release");
         assert_eq!(release, files);
+        assert_eq!(release_summary, summary);
     }
+
+    // A link that leads nowhere stops the build, says where, and nothing is
+    // written (DOC11): `notes.md` is no file of the spec, and the address
+    // `/reference/nope` is no page, in the copy of the spec.
+    let overview = root.join("spec/overview.md");
+    let mut spec = std::fs::read_to_string(&overview).unwrap();
+    spec.push_str("\n[notes](notes.md)\n");
+    std::fs::write(&overview, &spec).unwrap();
+    let refused = Command::new(dir.join("docs"))
+        .args(["--build", "--out-dir", "www-refused"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&refused);
+    assert!(!refused.status.success(), "{stdout}{stderr}");
+    assert!(stderr.contains("overview.md"), "{stderr}");
+    assert!(
+        stderr.contains("\"notes\" goes to \"notes.md\""),
+        "{stderr}"
+    );
+    spec.truncate(spec.len() - "\n[notes](notes.md)\n".len());
+    spec.push_str("\n[nowhere](/reference/nope)\n");
+    std::fs::write(&overview, &spec).unwrap();
+    let refused = Command::new(dir.join("docs"))
+        .args(["--build", "--out-dir", "www-refused"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&refused);
+    assert!(!refused.status.success(), "{stdout}{stderr}");
+    assert!(stderr.contains("1 broken link in "), "{stderr}");
+    assert!(
+        stderr.contains("\"nowhere\" -> /reference/nope"),
+        "{stderr}"
+    );
+    assert!(
+        !dir.join("www-refused").exists(),
+        "a refused build wrote files"
+    );
+    // The copy of the spec is as it was for the tests below.
+    spec.truncate(spec.len() - "\n[nowhere](/reference/nope)\n".len());
+    std::fs::write(&overview, &spec).unwrap();
 
     // The package's own tests pass. Some read `target/doc/doc.json`, written
     // above, and the others read the spec files copied beside the package:

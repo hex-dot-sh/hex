@@ -1,0 +1,372 @@
+// The check of the links of a build (DOC11): every `href` and `src` of every
+// page the build is about to write is matched with the pages and files that
+// the build writes, and every `#id` with the ids of the page it points at.
+// A page that links to something that is not there stops the build, and the
+// message lists all of them, not the first.
+//
+// `Html.t` is opaque, so its tree cannot be walked from here; the pages are
+// read as the text `Html.toString` writes, which is the text a build writes
+// to disk. That text is regular: a `<` that starts a tag is the only `<` in
+// it (text and values are escaped, `Html.raw` apart: a page that had raw
+// HTML in it could hide a link from this scan; the site has none), a tag
+// ends at the first `>`, and every value of an attribute is in `"` and has
+// no `"` in it. So the scan cuts the text at `<` and reads each piece, with
+// no search for strings in the middle of anything.
+
+/** An `href` or a `src` of a page, with what the reader sees as its text. */
+pub type link = {attr: string, target: string, text: string}
+
+/** What a page has: its links, and the `id` of each element that has one. */
+pub type scanned = {links: array<link>, ids: array<string>}
+
+/** A page as the build writes it: its address, and its HTML. */
+pub type page = {path: string, html: string}
+
+/** A link that does not lead anywhere, and why. */
+pub type problem = {page: string, text: string, target: string, why: string}
+
+/** An id that a page has more than once. */
+pub type repeat = {page: string, id: string, times: int}
+
+/** What a build says when the check passes: the size of what it checked. */
+pub type summary = {pages: int, inside: int, outside: int}
+
+/** The result of the check. `problems` and `repeated` are empty when it passes. */
+pub type report = {
+  summary: summary,
+  problems: array<problem>,
+  repeated: array<repeat>,
+}
+
+// The text of an attribute value or of text, as it was written.
+let unescape = (text: string): string =>
+  if text->String.includes("&") {
+    text
+    ->String.replaceAll("&lt;", "<")
+    ->String.replaceAll("&gt;", ">")
+    ->String.replaceAll("&quot;", "\"")
+    ->String.replaceAll("&#39;", "'")
+    ->String.replaceAll("&amp;", "&")
+  } else {
+    text
+  }
+
+// The attributes of a tag: `a href="/x" class="y"` has the pieces
+// `a href=`, `/x`, ` class=` and `y`. A value is a piece at an odd place,
+// and its name is the last word before the `=` at the end of the piece
+// before it. A boolean attribute has no value, and is not read.
+let attributes = (tag: string): array<(string, string)> => {
+  let pieces = String.split(tag, "\"")
+  let mut found = []
+  for i in 0 to Array.length(pieces) - 1 {
+    if i % 2 == 1 {
+      let before = Array.get(pieces, i - 1)->Option.getOr("")
+      if String.endsWith(before, "=") {
+        let words = String.split(
+          String.slice(before, 0, String.length(before) - 1),
+          " ",
+        )
+        let name = Array.get(words, Array.length(words) - 1)->Option.getOr("")
+        found
+        ->Array.push((name, unescape(Array.get(pieces, i)->Option.getOr(""))))
+      }
+    }
+  }
+  found
+}
+
+let attribute = (
+  attrs: array<(string, string)>,
+  name: string,
+): option<string> =>
+  attrs->Array.find(((n, _)) => n == name)->Option.map(((_, v)) => v)
+
+// What the reader sees for a link: the text inside an `a`, or the alt text
+// of an image, or else the tag itself (a `link` or a `script`).
+let seen = (text: string, tag: string): string => {
+  let trimmed = String.trim(unescape(text))
+  if trimmed == "" { `<${tag}>` } else { trimmed }
+}
+
+/**
+The links and ids of the page `html`, which is the text `Html.toString`
+writes. The text of an `a` is what is between its tags, without the tags.
+*/
+pub let scan = (html: string): scanned => {
+  let pieces = String.split(html, "<")
+  let mut links = []
+  let mut ids = []
+  // The `a` that is current: its address, and the text read since it began.
+  let mut current: option<string> = None
+  let mut text = ""
+  for i in 1 to Array.length(pieces) - 1 {
+    let piece = Array.get(pieces, i)->Option.getOr("")
+    switch String.indexOf(piece, ">") {
+    | None => ()
+    | Some(end) => {
+      let tag = String.slice(piece, 0, end)
+      let after = String.slice(piece, end + 1, String.length(piece))
+      let name = String.split(tag, " ")->Array.get(0)->Option.getOr("")
+      if name == "/a" {
+        switch current {
+        | Some(target) =>
+          links
+          ->Array.push({attr: "href", target: target, text: seen(text, "a")})
+        | None => ()
+        }
+        current = None
+        text = ""
+      } else if !String.startsWith(name, "/") && !String.startsWith(name, "!") {
+        let attrs = attributes(tag)
+        switch attribute(attrs, "id") {
+        | Some(id) => ids->Array.push(id)
+        | None => ()
+        }
+        switch (name, attribute(attrs, "href"), attribute(attrs, "src")) {
+        | ("a", Some(target), _) => {
+          current = Some(target)
+          text = ""
+        }
+        | (_, Some(target), _) =>
+          links->Array.push({attr: "href", target: target, text: `<${name}>`})
+        | (_, None, Some(target)) =>
+          links
+          ->Array.push(
+            {
+              attr: "src",
+              target: target,
+              text: seen(attribute(attrs, "alt")->Option.getOr(""), name),
+            },
+          )
+        | _ => ()
+        }
+      }
+      if Option.isSome(current) { text = `${text}${after}` }
+    }
+    }
+  }
+  {links: links, ids: ids}
+}
+
+// Whether `target` starts with a scheme (`https:`, `mailto:`): letters,
+// digits, `+`, `-` and `.` before a colon that comes before any `/`, `?`
+// or `#`.
+let schemeOf = (target: string): option<string> =>
+  switch String.indexOf(target, ":") {
+  | None => None
+  | Some(i) => {
+    let scheme = String.toLowerCase(String.slice(target, 0, i))
+    let chars = String.split(scheme, "")
+    let letters = chars
+    ->Array.every(
+      c =>
+        c >= "a" && c <= "z"
+          || c >= "0" && c <= "9"
+          || c == "+"
+          || c == "-"
+          || c == ".",
+    )
+    if i > 0
+      && letters
+      && Array.get(chars, 0)
+      ->Option.map(c => c >= "a" && c <= "z")
+      ->Option.getOr(false) {
+      Some(scheme)
+    } else {
+      None
+    }
+  }
+  }
+
+// A path or an id as a browser reads it, percent-decoded when it has a `%`.
+let decoded = (text: string): string =>
+  if text->String.includes("%") {
+    Url.decodeURIComponent(text)->Result.getOr(text)
+  } else {
+    text
+  }
+
+// An address with its query and its trailing `/` left out: `/std/` and
+// `/std` are one page on a static host.
+let addressOf = (path: string): string => {
+  let bare = String.split(path, "?")->Array.get(0)->Option.getOr(path)
+  let trimmed = if String.length(bare) > 1 && String.endsWith(bare, "/") {
+    String.slice(bare, 0, String.length(bare) - 1)
+  } else {
+    bare
+  }
+  decoded(trimmed)
+}
+
+// How a link was understood.
+type kind = Inside | Outside | Broken(string)
+
+// What the pages and files are, to match a link with.
+type world = {pages: Map.t<string, Set.t<string>>, files: Set.t<string>}
+
+let classify = (world: world, here: string, target: string): kind =>
+  if target == "" {
+    Broken("the address is empty")
+  } else if String.startsWith(target, "//") {
+    Outside
+  } else {
+    switch schemeOf(target) {
+    | Some("about") =>
+      Broken("the address was refused as unsafe, and written as about:invalid")
+    | Some(_) => Outside
+    | None =>
+      if String.startsWith(target, "#") {
+        let id = decoded(String.slice(target, 1, String.length(target)))
+        let known = world.pages->Map.get(here)->Option.getOr(Set.make())
+        if id == "" || known->Set.has(id) {
+          Inside
+        } else {
+          Broken(`${here} has no element with the id "${id}"`)
+        }
+      } else if String.startsWith(target, "/") {
+        let (path, fragment) = switch String.indexOf(target, "#") {
+        | Some(i) => (
+          String.slice(target, 0, i),
+          decoded(String.slice(target, i + 1, String.length(target))),
+        )
+        | None => (target, "")
+        }
+        let address = addressOf(path)
+        switch world.pages->Map.get(address) {
+        | Some(ids) =>
+          if fragment == "" || ids->Set.has(fragment) {
+            Inside
+          } else {
+            Broken(`${address} has no element with the id "${fragment}"`)
+          }
+        | None =>
+          if world.files->Set.has(address) {
+            Inside
+          } else {
+            Broken("no page or file of the site has this address")
+          }
+        }
+      } else {
+        Broken(
+          "a relative address; the pages of the site are linked by their address from the root, such as /reference",
+        )
+      }
+    }
+  }
+
+/**
+Checks `pages` against each other and against `files`, the addresses of the
+files that are copied beside them (`/style.css`). A link is in the site when
+it is an address that starts with `/` or an `#id`; one that has a scheme
+(`https:`, `mailto:`) leads outside, and is only counted. A link inside the
+site is broken when no page or file has its address, or the page it names
+has no element with its `#id`, or when it is relative, or empty. An id that
+a page has twice is repeated.
+*/
+pub let check = (pages: array<page>, files: array<string>): report => {
+  let scanned = pages->Array.map(p => (p, scan(p.html)))
+  let mut known = Map.make()
+  let mut fileSet = Set.make()
+  for f in files { fileSet->Set.add(addressOf(f)) }
+  let mut repeated = []
+  for (p, s) in scanned {
+    let mut ids = Set.make()
+    let mut counts: Map.t<string, int> = Map.make()
+    for id in s.ids {
+      ids->Set.add(id)
+      counts->Map.set(id, Map.get(counts, id)->Option.getOr(0) + 1)
+    }
+    for (id, times) in Map.entries(counts) {
+      if times > 1 {
+        repeated->Array.push({page: p.path, id: id, times: times})
+      }
+    }
+    known->Map.set(addressOf(p.path), ids)
+  }
+  let world = {pages: known, files: fileSet}
+  let mut problems = []
+  let mut inside = 0
+  let mut outside = 0
+  for (p, s) in scanned {
+    let here = addressOf(p.path)
+    for l in s.links {
+      switch classify(world, here, l.target) {
+      | Outside => outside = outside + 1
+      | Inside => inside = inside + 1
+      | Broken(why) => {
+        inside = inside + 1
+        problems
+        ->Array.push({page: p.path, text: l.text, target: l.target, why: why})
+      }
+      }
+    }
+  }
+  {
+    summary: {pages: Array.length(pages), inside: inside, outside: outside},
+    problems: problems,
+    repeated: repeated,
+  }
+}
+
+/** Whether the pages passed: no broken link and no repeated id. */
+pub let passes = (report: report): bool =>
+  Array.length(report.problems) == 0 && Array.length(report.repeated) == 0
+
+// How many of the lines of one kind a message lists before it counts the rest.
+let limit = 50
+
+let listed = (lines: array<string>): array<string> =>
+  if Array.length(lines) <= limit {
+    lines
+  } else {
+    Array.concat(
+      lines->Array.slice(0, limit),
+      [`  ... and ${Array.length(lines) - limit} more`],
+    )
+  }
+
+let plural = (n: int, one: string, many: string): string =>
+  if n == 1 { `${n} ${one}` } else { `${n} ${many}` }
+
+// A text that is too long for a line of a message.
+let shortened = (text: string): string =>
+  if String.length(text) > 60 {
+    `${String.slice(text, 0, 57)}...`
+  } else {
+    text
+  }
+
+/**
+The message a build stops with: each broken link as its page, its text and
+its address, and why; each repeated id; and the count of both. The first
+`limit` of each are listed, and then how many more there are.
+*/
+pub let message = (report: report): string => {
+  let broken = report.problems
+  ->Array.map(
+    p => `  ${p.page}: "${shortened(p.text)}" -> ${p.target}: ${p.why}`,
+  )
+  let repeats = report.repeated
+  ->Array.map(
+    r =>
+      `  ${r.page}: the id "${r.id}" is on ${r.times} elements, so #${r.id} is not one place`,
+  )
+  let counts = Array.concat(
+    if Array.length(broken) > 0 {
+      [plural(Array.length(broken), "broken link", "broken links")]
+    } else {
+      []
+    },
+    if Array.length(repeats) > 0 {
+      [plural(Array.length(repeats), "repeated id", "repeated ids")]
+    } else {
+      []
+    },
+  )
+  let lines = Array.concat(listed(broken), listed(repeats))
+  `the pages have broken links or repeated ids:\n${Array.join(lines, "\n")}\n${Array.join(counts, " and ")} in ${plural(report.summary.pages, "page", "pages")}; nothing was written`
+}
+
+/** The line a successful build prints about the check. */
+pub let line = (summary: summary): string =>
+  `${plural(summary.pages, "page", "pages")}; ${summary.inside} links inside the site checked, ${summary.outside} outside`

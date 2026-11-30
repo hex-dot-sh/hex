@@ -7,8 +7,9 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   let opts = Options.parse(args)->Error.context("reading the arguments")?
   let sources: Sources.t = {specDir: opts.specDir, docJson: opts.docJson}
   if opts.build {
-    Site.build(sources, opts.outDir)?
+    let checked = Site.build(sources, opts.outDir)?
     Console.log(`wrote ${opts.outDir}/`)
+    Console.log(Linkcheck.line(checked))
     Ok()
   } else {
     Site.serve(sources, opts.port)

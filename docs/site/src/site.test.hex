@@ -113,7 +113,7 @@ let withSmallSpec = (f: Http.router<string> => 'a): 'a => {
 // The pages of a book that is already read, as `Site.build` gives them to
 // the router: nothing is read from a file.
 let loadedRouter = (specDir: string): Http.router<string> =>
-  switch Spec.loadAll(specDir) {
+  switch Speclinks.loadAll(specDir) {
   | Ok(books) =>
     App.routes(sources, Spec.loaded(books), Api.reader(sources.docJson))
   | Error(message) => {
@@ -377,13 +377,14 @@ let testABuildOfTheServedPagesIsTheSame = () => {
 // The books read once are the pages of the build: with no file to read, the
 // router answers all the same.
 let testABookThatWasReadNeedsNoFile = () => {
-  let (books, _) = Fs.withMemory(smallFiles(), () => Spec.loadAll("spec"))
+  let (books, _) = Fs.withMemory(smallFiles(), () => Speclinks.loadAll("spec"))
   let books = books
   ->Result.getOr(
     {
       overview: {
         kind: Spec.Overview,
         title: "",
+        id: "",
         heading: [],
         intro: [],
         chapters: [],
@@ -391,6 +392,7 @@ let testABookThatWasReadNeedsNoFile = () => {
       reference: {
         kind: Spec.Reference,
         title: "",
+        id: "",
         heading: [],
         intro: [],
         chapters: [],
@@ -398,6 +400,7 @@ let testABookThatWasReadNeedsNoFile = () => {
       stdlib: {
         kind: Spec.Stdlib,
         title: "",
+        id: "",
         heading: [],
         intro: [],
         chapters: [],
@@ -509,7 +512,7 @@ let testTheServerAnswersThePublicFiles = () => {
 }
 
 // The message of the error a build stops with.
-let failure = (built: result<unit, Error.t>): string =>
+let failure = (built: result<Linkcheck.summary, Error.t>): string =>
   switch built {
   | Ok(_) => ""
   | Error(error) => Error.message(error)

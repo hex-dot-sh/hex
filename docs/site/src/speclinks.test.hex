@@ -1,0 +1,208 @@
+// The links of the spec files to the spec files (DOC11): a link to a file
+// becomes the address of its page, one to a heading the address of the chapter
+// that has it, and one that goes nowhere is an error that lists them all.
+
+let fence = "```"
+
+let lines = (parts: array<string>): string => `${Array.join(parts, "\n")}\n`
+
+let book = (kind: Spec.kind, text: string): Spec.book =>
+  switch Spec.parse(kind, "spec/file.md", text) {
+  | Ok(found) => found
+  | Error(message) => panic(message)
+  }
+
+let books = (
+  overview: string,
+  reference: string,
+  stdlib: string,
+): Spec.books => {
+  overview: book(Spec.Overview, overview),
+  reference: book(Spec.Reference, reference),
+  stdlib: book(Spec.Stdlib, stdlib),
+}
+
+let reference = lines(
+  [
+    "# Tiny reference",
+    "",
+    "Introduction.",
+    "",
+    "### In the introduction",
+    "",
+    "Text.",
+    "",
+    "## 1. Lexical structure",
+    "",
+    "### Comments",
+    "",
+    "Comments run to the end of the line.",
+    "",
+    "## 2. Types",
+    "",
+    "Types are strict.",
+  ],
+)
+
+let stdlib = lines(["# Tiny library", "", "## 1. Principles", "", "Rules."])
+
+// A text of `overview.md` with each kind of place a link can be in.
+let overview = lines(
+  [
+    "# Tiny overview",
+    "",
+    "[the book](reference.md), [its title](reference.md#tiny-reference),",
+    "[a chapter](./reference.md#2-types), [a section](reference.md#comments),",
+    "[in the introduction](reference.md#in-the-introduction), [the library](stdlib.md).",
+    "",
+    "## First",
+    "",
+    "### Sub",
+    "",
+    "[the same page](#sub), [another chapter](#second-part), [this one](#first),",
+    "[a section of another file](reference.md#comments), *[in emphasis](stdlib.md)*,",
+    "[outside](https://example.com/reference.md), [a mail](mailto:a@b.c),",
+    "[a picture](img.png) and [an address](/reference).",
+    "",
+    "> [in a quote](reference.md)",
+    "",
+    "- [in a list](stdlib.md#1-principles)",
+    "",
+    "| Cell |",
+    "| --- |",
+    "| [in a table](reference.md) |",
+    "",
+    "## Second part",
+    "",
+    "Text.",
+  ],
+)
+
+// Every link of a book, as its address and its text.
+let linksOf = (b: Spec.book): array<(string, string)> =>
+  Array.concat(
+    Array.concat(inlineLinks(b.heading), blockLinks(b.intro)),
+    b.chapters
+    ->Array.flatMap(
+      c => Array.concat(inlineLinks(c.heading), blockLinks(c.blocks)),
+    ),
+  )
+
+let testALinkToASpecFileIsTheAddressOfItsPage = () => {
+  let all = switch resolve("spec", books(overview, reference, stdlib)) {
+  | Ok(found) => found
+  | Error(message) => panic(message)
+  }
+  Test.equal(linksOf(all.overview), [
+    ("/reference", "the book"),
+    ("/reference", "its title"),
+    ("/reference/2-types", "a chapter"),
+    ("/reference/1-lexical-structure#comments", "a section"),
+    ("/reference#in-the-introduction", "in the introduction"),
+    ("/stdlib", "the library"),
+    // A section of the same page stays a fragment; another chapter, or the
+    // page's own heading, is an address.
+    ("#sub", "the same page"),
+    ("/overview/second-part", "another chapter"),
+    ("/overview/first", "this one"),
+    ("/reference/1-lexical-structure#comments", "a section of another file"),
+    ("/stdlib", "in emphasis"),
+    ("https://example.com/reference.md", "outside"),
+    ("mailto:a@b.c", "a mail"),
+    ("img.png", "a picture"),
+    ("/reference", "an address"),
+    ("/reference", "in a quote"),
+    ("/stdlib/1-principles", "in a list"),
+    ("/reference", "in a table"),
+  ])
+  // The other books are as they were read.
+  Test.equal(all.reference, book(Spec.Reference, reference))
+  Test.equal(all.stdlib, book(Spec.Stdlib, stdlib))
+  Ok()
+}
+
+// Links in a heading, and in a chapter's own heading, are written too.
+let testALinkInAHeadingIsWritten = () => {
+  let text = lines(
+    [
+      "# Overview with [a link](reference.md)",
+      "",
+      "## First [chapter](stdlib.md)",
+      "",
+      "Text.",
+    ],
+  )
+  let all = switch resolve("spec", books(text, reference, stdlib)) {
+  | Ok(found) => found
+  | Error(message) => panic(message)
+  }
+  Test.equal(
+    linksOf(all.overview),
+    [("/reference", "a link"), ("/stdlib", "chapter")],
+  )
+  Ok()
+}
+
+let failing = lines(
+  [
+    "# Overview",
+    "",
+    "Good: [the book](reference.md). Wrong: [a note](notes.md) and",
+    "[a file of another folder](docs/reference.md).",
+    "",
+    "## First",
+    "",
+    "Wrong: [no such heading](reference.md#nope), [here too](#nope),",
+    "[in the library](stdlib.md#nothing). Good: [a heading](reference.md#2-types).",
+  ],
+)
+
+let testALinkThatGoesNowhereIsListedWithTheOthers = () => {
+  let found = resolve("../spec", books(failing, reference, stdlib))
+  switch found {
+  | Ok(_) => Test.fatal("the links that go nowhere were accepted")
+  | Error(message) => Test.golden("spec-links-error", message)
+  }
+  Ok()
+}
+
+let testASingleErrorIsOneLink = () => {
+  let text = lines(["# Overview", "", "[a note](notes.md)"])
+  switch resolve("spec", books(text, reference, stdlib)) {
+  | Ok(_) => Test.fatal("a link to notes.md was accepted")
+  | Error(message) =>
+    Test.equal(
+      message,
+      "the spec files have 1 link that leads nowhere:\n  spec/overview.md (the introduction): the link \"a note\" goes to \"notes.md\", and notes.md is not a file of the spec; they are overview.md, reference.md and stdlib.md",
+    )
+  }
+  Ok()
+}
+
+// The files, as `Speclinks.loadAll` reads them: the links are resolved, and a
+// server reads them the same way at each request.
+let testTheFilesAreReadWithTheirLinksResolved = () => {
+  let files = Map.fromEntries(
+    [
+      ("spec/overview.md", overview),
+      ("spec/reference.md", reference),
+      ("spec/stdlib.md", stdlib),
+    ],
+  )
+  let (got, _) = Fs.withMemory(files, () => loadAll("spec"))
+  switch got {
+  | Ok(all) =>
+    Test.equal(
+      linksOf(all.overview)->Array.get(0),
+      Some(("/reference", "the book")),
+    )
+  | Error(message) => Test.fatal(message)
+  }
+  let (served, _) = Fs.withMemory(files, () => reader("spec")(Spec.Overview))
+  switch served {
+  | Ok(found) =>
+    Test.equal(linksOf(found)->Array.get(5), Some(("/stdlib", "the library")))
+  | Error(message) => Test.fatal(message)
+  }
+  Ok()
+}

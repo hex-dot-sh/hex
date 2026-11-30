@@ -1,0 +1,6 @@
+the spec files have 5 links that lead nowhere:
+  ../spec/overview.md (the introduction): the link "a note" goes to "notes.md", and notes.md is not a file of the spec; they are overview.md, reference.md and stdlib.md
+  ../spec/overview.md (the introduction): the link "a file of another folder" goes to "docs/reference.md", and docs/reference.md is not a file of the spec; they are overview.md, reference.md and stdlib.md
+  ../spec/overview.md ("## First"): the link "no such heading" goes to "reference.md#nope", and reference.md has no heading with the id "nope"
+  ../spec/overview.md ("## First"): the link "here too" goes to "#nope", and overview.md has no heading with the id "nope"
+  ../spec/overview.md ("## First"): the link "in the library" goes to "stdlib.md#nothing", and stdlib.md has no heading with the id "nothing"

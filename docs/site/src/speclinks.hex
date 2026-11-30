@@ -1,0 +1,375 @@
+// The links of the spec files that point at the spec files (DOC11, D249
+// (d)): `[Language reference](reference.md)` in `overview.md` is a link to a
+// file, and the site has no files of the spec, only a page for each book and
+// for each `##` of it. A link to `reference.md` becomes the address of the
+// book, and one with a fragment, `reference.md#8-traits`, the address of the
+// chapter that has that id (with `#id` when the id is not the chapter's own
+// heading). A link with only a fragment, `#8-traits`, is the same when the
+// heading is in another chapter of the file, because a chapter is a page.
+//
+// A link to a `.md` file that is not one of the three, and a fragment that no
+// heading of the file has, is a mistake in the spec: the book is not read,
+// and the message names each one. Any other link is left as it was; one that
+// is relative and not a spec file is for `Linkcheck` to refuse, with the
+// other broken links of the pages.
+
+// What a link is to the books.
+type target =
+  | Book(Spec.kind, option<string>)
+  | Here(string)
+  | Elsewhere
+  | Unknown(string)
+
+let fileKinds = [
+  ("overview.md", Spec.Overview),
+  ("reference.md", Spec.Reference),
+  ("stdlib.md", Spec.Stdlib),
+]
+
+let fileList = "overview.md, reference.md and stdlib.md"
+
+// Whether `url` begins with a scheme (`https:`) or is rooted (`/x`, `//x`).
+let absolute = (url: string): bool =>
+  String.startsWith(url, "/")
+    || switch String.indexOf(url, ":") {
+    | Some(i) =>
+      i > 0
+        && !String.includes(String.slice(url, 0, i), "/")
+        && !String.includes(String.slice(url, 0, i), "#")
+    | None => false
+    }
+
+let understand = (url: string): target => {
+  let (path, fragment) = switch String.indexOf(url, "#") {
+  | Some(i) => (
+    String.slice(url, 0, i),
+    Some(String.slice(url, i + 1, String.length(url))),
+  )
+  | None => (url, None)
+  }
+  let file = if String.startsWith(path, "./") {
+    String.slice(path, 2, String.length(path))
+  } else {
+    path
+  }
+  if path == "" {
+    switch fragment {
+    | Some(id) => Here(id)
+    | None => Elsewhere
+    }
+  } else if absolute(url) {
+    Elsewhere
+  } else if String.endsWith(file, ".md") {
+    switch fileKinds->Array.find(((name, _)) => name == file) {
+    | Some((_, kind)) => Book(kind, fragment)
+    | None => Unknown(file)
+    }
+  } else {
+    Elsewhere
+  }
+}
+
+// The ids of the headings in some blocks, inside a quote or a list too.
+let rec headingIds = (blocks: Markdown.t): array<string> =>
+  blocks->Array.flatMap(block =>
+    switch block {
+    | Markdown.Heading({level: _, id: id, children: _}) => [id]
+    | Markdown.BlockQuote(children) => headingIds(children)
+    | Markdown.List({start: _, tight: _, items: items}) =>
+      items->Array.flatMap(item => headingIds(item.children))
+    | _ => []
+    })
+
+let bookOf = (books: Spec.books, kind: Spec.kind): Spec.book =>
+  switch kind {
+  | Spec.Overview => books.overview
+  | Spec.Reference => books.reference
+  | Spec.Stdlib => books.stdlib
+  }
+
+// The page that has the heading `id` of the file of `kind`: the chapter's
+// slug (none for the page of the book), and the fragment to write after its
+// address (none when the id is the heading that names the page).
+let locate = (
+  books: Spec.books,
+  kind: Spec.kind,
+  id: string,
+): option<(option<string>, option<string>)> => {
+  let book = bookOf(books, kind)
+  if book.id == id && id != "" {
+    Some((None, None))
+  } else if headingIds(book.intro)->Array.includes(id) {
+    Some((None, Some(id)))
+  } else {
+    book.chapters
+    ->Array.find(c => c.id == id || headingIds(c.blocks)->Array.includes(id))
+    ->Option.map(c => (Some(c.slug), if c.id == id { None } else { Some(id) }))
+  }
+}
+
+let addressOf = (kind: Spec.kind, slug: option<string>): string =>
+  switch slug {
+  | Some(chapter) => Http.href(Links.chapter(kind, chapter))
+  | None => Http.href(Links.book(kind))
+  }
+
+let withFragment = (address: string, fragment: option<string>): string =>
+  switch fragment {
+  | Some(id) => `${address}#${id}`
+  | None => address
+  }
+
+// The links of some inline parts, each one given to `change` with its text.
+let rec inlines = (
+  parts: array<Markdown.inline>,
+  change: (string, string) => string,
+): array<Markdown.inline> => parts->Array.map(part =>
+  switch part {
+  | Markdown.Emphasis(children) => Markdown.Emphasis(inlines(children, change))
+  | Markdown.Strong(children) => Markdown.Strong(inlines(children, change))
+  | Markdown.Strikethrough(children) =>
+    Markdown.Strikethrough(inlines(children, change))
+  | Markdown.Link({url: url, title: title, children: children}) =>
+    Markdown.Link(
+      {
+        url: change(url, Spec.plain(children)),
+        title: title,
+        children: inlines(children, change),
+      },
+    )
+  | other => other
+  })
+
+let rec blocks = (
+  doc: Markdown.t,
+  change: (string, string) => string,
+): Markdown.t => doc->Array.map(block =>
+  switch block {
+  | Markdown.Paragraph(parts) => Markdown.Paragraph(inlines(parts, change))
+  | Markdown.Heading({level: level, id: id, children: children}) =>
+    Markdown.Heading(
+      {level: level, id: id, children: inlines(children, change)},
+    )
+  | Markdown.BlockQuote(children) =>
+    Markdown.BlockQuote(blocks(children, change))
+  | Markdown.List({start: start, tight: tight, items: items}) =>
+    Markdown.List({start: start, tight: tight, items: items->Array.map(item => {
+      ...item,
+      children: blocks(item.children, change),
+    })})
+  | Markdown.Table({align: align, head: head, rows: rows}) =>
+    Markdown.Table(
+      {
+        align: align,
+        head: head->Array.map(cell => inlines(cell, change)),
+        rows: rows
+        ->Array.map(row => row->Array.map(cell => inlines(cell, change))),
+      },
+    )
+  | Markdown.FootnoteDefinition({label: label, children: children}) =>
+    Markdown.FootnoteDefinition(
+      {label: label, children: blocks(children, change)},
+    )
+  | other => other
+  })
+
+// How many problems a message lists before it counts the rest.
+let limit = 50
+
+// The new address of a link of `kind`, in the chapter `slug` (none for the
+// introduction) of it, or what is wrong with it.
+let rewriteUrl = (
+  books: Spec.books,
+  kind: Spec.kind,
+  slug: option<string>,
+  url: string,
+): result<string, string> =>
+  switch understand(url) {
+  | Elsewhere => Ok(url)
+  | Unknown(name) =>
+    Error(`and ${name} is not a file of the spec; they are ${fileList}`)
+  | Here(id) =>
+    switch locate(books, kind, id) {
+    | None =>
+      Error(`and ${Spec.fileName(kind)} has no heading with the id "${id}"`)
+    | Some((found, fragment)) =>
+      if found == slug && Option.isSome(fragment) {
+        Ok(url)
+      } else {
+        Ok(withFragment(addressOf(kind, found), fragment))
+      }
+    }
+  | Book(target, None) => Ok(addressOf(target, None))
+  | Book(target, Some(id)) =>
+    switch locate(books, target, id) {
+    | None =>
+      Error(`and ${Spec.fileName(target)} has no heading with the id "${id}"`)
+    | Some((found, fragment)) =>
+      Ok(withFragment(addressOf(target, found), fragment))
+    }
+  }
+
+let line = (
+  specDir: string,
+  kind: Spec.kind,
+  place: string,
+  url: string,
+  label: string,
+  why: string,
+): string =>
+  `  ${Path.join([specDir, Spec.fileName(kind)])} (${place}): the link "${label}" goes to "${url}", ${why}`
+
+// The links of some inline parts and blocks, each as its address and its text.
+let rec inlineLinks = (
+  parts: array<Markdown.inline>,
+): array<(string, string)> => parts->Array.flatMap(part =>
+  switch part {
+  | Markdown.Emphasis(children) => inlineLinks(children)
+  | Markdown.Strong(children) => inlineLinks(children)
+  | Markdown.Strikethrough(children) => inlineLinks(children)
+  | Markdown.Link({url: url, title: _, children: children}) =>
+    Array.concat([(url, Spec.plain(children))], inlineLinks(children))
+  | _ => []
+  })
+
+let rec blockLinks = (doc: Markdown.t): array<(string, string)> =>
+  doc->Array.flatMap(block =>
+    switch block {
+    | Markdown.Paragraph(parts) => inlineLinks(parts)
+    | Markdown.Heading({level: _, id: _, children: children}) =>
+      inlineLinks(children)
+    | Markdown.BlockQuote(children) => blockLinks(children)
+    | Markdown.List({start: _, tight: _, items: items}) =>
+      items->Array.flatMap(item => blockLinks(item.children))
+    | Markdown.Table({align: _, head: head, rows: rows}) =>
+      Array.concat(
+        head->Array.flatMap(cell => inlineLinks(cell)),
+        rows
+        ->Array.flatMap(row => row->Array.flatMap(cell => inlineLinks(cell))),
+      )
+    | Markdown.FootnoteDefinition({label: _, children: children}) =>
+      blockLinks(children)
+    | _ => []
+    })
+
+// The place of a book that has the links `links`, with each one that cannot be
+// resolved as a line of the message: the file, the place, the link, why.
+let problemsOf = (
+  specDir: string,
+  books: Spec.books,
+  kind: Spec.kind,
+  slug: option<string>,
+  place: string,
+  links: array<(string, string)>,
+): array<string> => links->Array.filterMap(((url, label)) =>
+  switch rewriteUrl(books, kind, slug, url) {
+  | Ok(_) => None
+  | Error(why) => Some(line(specDir, kind, place, url, label, why))
+  })
+
+// The address a link has in the page of `kind` and `slug`; one that cannot
+// be resolved stays as it is (it is an error that `resolve` reports).
+let changed = (books: Spec.books, kind: Spec.kind, slug: option<string>) =>
+  (url: string, _label: string) =>
+    rewriteUrl(books, kind, slug, url)->Result.getOr(url)
+
+// The problems of the links of `b`.
+let problemsIn = (
+  specDir: string,
+  books: Spec.books,
+  b: Spec.book,
+): array<string> =>
+  Array.concat(
+    problemsOf(
+      specDir,
+      books,
+      b.kind,
+      None,
+      "the introduction",
+      Array.concat(inlineLinks(b.heading), blockLinks(b.intro)),
+    ),
+    b.chapters
+    ->Array.flatMap(
+      c =>
+        problemsOf(
+          specDir,
+          books,
+          b.kind,
+          Some(c.slug),
+          `"## ${c.title}"`,
+          Array.concat(inlineLinks(c.heading), blockLinks(c.blocks)),
+        ),
+    ),
+  )
+
+// `b` with its links resolved.
+let resolveBook = (books: Spec.books, b: Spec.book): Spec.book => {
+  let intro = changed(books, b.kind, None)
+  {
+    ...b,
+    heading: inlines(b.heading, intro),
+    intro: blocks(b.intro, intro),
+    chapters: b.chapters->Array.map(c => {
+      let change = changed(books, b.kind, Some(c.slug))
+      {
+        ...c,
+        heading: inlines(c.heading, change),
+        blocks: blocks(c.blocks, change),
+      }
+    }),
+  }
+}
+
+/**
+`books` with each link to a spec file written as the address of its page. The
+links that go nowhere are one error that lists them all, with the file and
+the chapter of each (`specDir` is only for that message).
+*/
+pub let resolve = (
+  specDir: string,
+  books: Spec.books,
+): result<Spec.books, string> => {
+  let problems = Array.concat(
+    problemsIn(specDir, books, books.overview),
+    Array.concat(
+      problemsIn(specDir, books, books.reference),
+      problemsIn(specDir, books, books.stdlib),
+    ),
+  )
+  if Array.length(problems) == 0 {
+    Ok(
+      {
+        overview: resolveBook(books, books.overview),
+        reference: resolveBook(books, books.reference),
+        stdlib: resolveBook(books, books.stdlib),
+      },
+    )
+  } else {
+    let shown = if Array.length(problems) <= limit {
+      problems
+    } else {
+      Array.concat(
+        problems->Array.slice(0, limit),
+        [`  ... and ${Array.length(problems) - limit} more`],
+      )
+    }
+    let count = Array.length(problems)
+    Error(
+      `the spec files have ${if count == 1 { "1 link that leads" } else { `${count} links that lead` }} nowhere:\n${Array.join(shown, "\n")}`,
+    )
+  }
+}
+
+/** Reads all three books, once, with the links between them resolved. */
+pub let loadAll = (specDir: string): result<Spec.books, string> => {
+  let books = Spec.loadAll(specDir)?
+  resolve(specDir, books)
+}
+
+/** The books read from `specDir` at each call, resolved, so a server shows a file as it is now. */
+pub let reader = (specDir: string): Spec.loader =>
+  kind =>
+    switch loadAll(specDir) {
+    | Ok(books) => Ok(bookOf(books, kind))
+    | Error(message) => Error(message)
+    }
