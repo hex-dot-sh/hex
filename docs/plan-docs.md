@@ -2,8 +2,9 @@
 
 **Status: disetujui (Damaera, 2026-11-29); sedang dikerjakan. Gelombang
 0 (DOC0, DOC2), 1 (DOC5, DOC7) dan 2 (DOC3, DOC10) selesai hari itu,
-gelombang 3 (DOC4, DOC6), 4 (DOC8, DOC13), 5 (DOC9, DOC17) dan 6 (DOC11,
-DOC18) pada 2026-11-30; berikutnya gelombang 7 (DOC12).** Cakupan dan keputusannya dipilih hari itu
+gelombang 3 (DOC4, DOC6), 4 (DOC8, DOC13), 5 (DOC9, DOC17) 6 (DOC11,
+DOC18) dan 7 (DOC12) pada 2026-11-30; berikutnya gelombang 8 (DOC14,
+penerimaan).** Cakupan dan keputusannya dipilih hari itu
 juga (D192, D210, D211; DOC1 selesai). Rencana ini terpisah dari
 milestone:
 ia tidak menambah syarat selesai M6 atau M7, tugasnya berawalan `DOC`
@@ -774,7 +775,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   - **Untuk DOC12 dan DOC14:** `Site.build` kini memberi
     `result<Linkcheck.summary, Error.t>`; test e2e mengharapkan tepat dua
     baris stdout; `404.html` harus ikut dirender dan dicek.
-- [ ] **DOC12: Pencarian** (D210 (c); sesudah DOC8 dan DOC9): build
+- [x] **DOC12: Pencarian** (D210 (c); sesudah DOC8 dan DOC9): build
   menulis `search.json` dengan `Json` (modul, item, signature, kalimat
   pertama deskripsi, judul bab dengan alamatnya), dan satu skrip di
   `public/` mencarinya di browser. Tanpa JavaScript, `/std/all/`
@@ -784,6 +785,66 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   setiap alamat di dalamnya lolos pengecekan DOC11; snapshot untuk paket
   uji kecil. Skripnya dicoba dengan tangan di browser, dan itu dicatat
   di catatan hasil.
+  Catatan hasil (2026-11-30, sesi Sonnet; commit `1237814`, perbaikan
+  sesudah tinjauan `0a00c78`):
+  - **Yang dibuat:** `search.hex` (`Search.entries`: satu entri per item
+    `pub`, per modul, per bab `##` dan per `###` di dalam bab),
+    `Routes.SearchJson` (`/search.json`, ditulis build dan dijawab
+    server dari fungsi yang sama), `public/search.js` (JavaScript polos,
+    8,9 KB, tanpa dependency), kotak cari di header setiap halaman, dan
+    `listing.hex` untuk `/std/all` (1.470 item menurut abjad, per huruf,
+    ditaut dari `/std`). Tanpa JavaScript, form kotak cari membuka
+    `/std/all?q=...`.
+  - **Bentuk `search.json`:** array objek `{kind, name, parent,
+    itemKind, signature, summary, url}`; `kind` adalah `item`, `module`,
+    `chapter` atau `section`; yang tidak ada ditulis `null`; ringkasan
+    dipotong di 160 karakter. 1.584 entri (1.470 item, 63 modul, 31 bab,
+    20 section), 374 KB (60 KB dengan gzip). Alamat item memakai id dari
+    `Pages.itemIds`: `Http.router` punya `#router` (tipe) dan `#router-2`
+    (nilai).
+  - **Skrip:** memuat `search.json` saat kotak pertama dipakai; hasil
+    ditulis dengan `textContent`; hanya alamat yang berawal `/` yang
+    diikuti; panah, Enter, Esc, dan `/` untuk fokus. Tidak ada skrip
+    atau handler inline di HTML.
+  - **Pengecekan tautan:** `Linkcheck.checkAll(pages, files, extra)`
+    mencocokkan setiap alamat `search.json` seperti tautan. Build
+    mencetak `100 pages; 11997 links inside the site checked, 0
+    outside` (sebelumnya 99 dan 8.810), tetap dua baris.
+  - **Test:** 83 di paket (63 sebelumnya), di `searchindex.test.hex`:
+    jumlah entri dihitung ulang dari `doc.json` dan spec dengan pemindai
+    sendiri, alamat unik, golden untuk paket kecil, dan beberapa mutasi
+    dicoba dan tertangkap. `docs_site_builds` memeriksa hal yang sama
+    dari file hasil. `cargo test` penuh `--no-fail-fast` lolos di sesi
+    itu; run pertamanya berhenti di `package.rs` karena
+    `index.crates.io` tidak terjangkau dari sandbox.
+  - **Ditemukan saat tinjauan (sesi perencana), dibetulkan di
+    `0a00c78`:** kalau `search.json` gagal dimuat, skrip memintanya
+    ulang tanpa henti selama isi kotak tidak berubah (dengan `fetch`
+    yang dibuat selalu gagal: 6,4 juta panggilan dalam 1,5 detik).
+    Sekarang satu ketikan satu permintaan, dan pesan gagalnya langsung
+    tampil. Penjaganya hanya test teks atas `search.js`; repo tidak
+    punya runner JavaScript, jadi peringkat hasil dan perilaku skrip
+    hanya dicoba dengan tangan.
+  - **Diperiksa sesi perencana:** kedua diff dibaca; `hex test` (83) dan
+    build dengan `hex` terpasang (c37c2e5); setiap alamat `search.json`
+    dicocokkan dengan halaman dan `id` di `dist/` oleh skrip terpisah (0
+    yang salah); di browser dari server sungguhan: `router` memberi
+    kedua `Http.router`, `/std/all` memuat 1.470 item, dan percobaan
+    gagal-muat diulang sesudah perbaikan (dua ketikan dua permintaan,
+    lalu hasil muncul begitu `fetch` kembali). `docs_site_builds` tidak
+    saya ulang; sesi itu menjalankannya sesudah perbaikan.
+  - **Bukan selisih:** catatan sesi bahwa `None` tercetak `null`
+    bertentangan dengan `Json.hex` keliru. Reference §8: field
+    `option<...>` dikirim `null`; hanya field opsional (`x?: t`) yang
+    kuncinya dibuang.
+  - **Untuk DOC14:** `Api.make` tidak menyaring modul `hidden` (modul
+    stdlib yang tertutup modul situs bernama sama), sedangkan
+    `Search` menyaringnya, jadi modul seperti itu akan punya halaman
+    tanpa entri pencarian. Sekarang tidak ada satu pun. Aturannya
+    ditulis di DOC14. Alamat memakai akar (`/search.json`), jadi host di
+    sub-path tidak didukung; itu urusan DOC15.
+  - **Tidak dites:** Linux, backend LLVM, mode terang, pembaca layar,
+    dan browser dengan JavaScript sungguh-sungguh dimatikan.
 
 ### F5. Penutup
 
@@ -825,6 +886,12 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   isi tiap file sama dengan jawaban server untuk alamatnya. `README.md`
   paket situs, satu baris di `README.md` repo, dan `docs/roadmap.md`
   diperbarui.
+  - Dari DOC12: situs ini adalah referensi stdlib, jadi tidak boleh ada
+    modul stdlib yang `hidden` di `doc.json` (tertutup modul situs
+    bernama sama). Build berhenti dengan pesan yang menyebut modulnya
+    kalau ada, dan saringan `hidden` di `Search` dihapus, supaya
+    halaman dan pencarian tidak bisa berbeda. `404.html` memakai layout
+    yang sama, jadi kotak cari dan `search.js` ikut dicek di sana.
 - [ ] **DOC15: Host dan deploy** (D210 (e), ditunda): keputusan dulu,
   lalu tugasnya ditulis di sini.
 
@@ -960,6 +1027,8 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
 | DOC10 | pembantu yang mengubah `let mut` di luar dirinya tidak bisa menjadi closure bernama (reference §5), jadi tokenizer ditulis sebagai fungsi murni; sesuai spec, ongkosnya terasa | di sini; tidak perlu tindakan |
 | DOC10 | `hex test` mencetak `Console.log` dari test yang lolos, tanpa `-v`, padahal `hex help test` berkata hanya kegagalan yang dicetak | D245 (b) |
 | DOC7 | route string `/:name` menang atas route bertipe, jadi cara `examples/site/src/public.hex` tidak bisa dipakai di samping route bertipe | catatan di T216 (`Http.static`), `docs/plan-m6.md` |
+| DOC12 | `array<t>` tidak bisa langsung menjadi JSON walau `t` punya `@deriving(Json)`: ditulis `Json.array(xs, tToJson)`; dan konstruktor `Json.t` privat, jadi test membaca array dengan membungkusnya dalam objek | catatan DOC12; tidak diusulkan sebagai perubahan |
+| DOC12 | repo tidak punya cara menjalankan test JavaScript, jadi `search.js` hanya dijaga test teks dan dicoba dengan tangan (bug muat-ulang lolos sampai tinjauan) | di sini; tidak diusulkan (satu skrip) |
 | DOC18 | `Attr.href` dan `Markdown.toHtml` menolak daftar skema yang berbeda (`file:` dan `data:` lolos di `Attr`) | D250 (diputuskan: tetap berbeda; spec menyebut keduanya) |
 | DOC18 | `Attr.safeUrl` bisa dilewati dengan karakter kontrol di depan alamat: `"\u{1}javascript:..."` ditulis apa adanya, dan browser membacanya sebagai `javascript:` | B15, `docs/plan-m6.md` |
 
@@ -998,7 +1067,7 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
   | 4 | DOC8 dan DOC13 | DOC13 hanya membaca dan menyentuh spec |
   | 5 | DOC9 dan DOC17 | DOC9 menyentuh layout yang sama dengan DOC8; DOC17 hanya menyentuh `docs/spec/`, lalu DOC18 |
   | 6 | DOC11 dan DOC18 | DOC12 memakai pengecekan DOC11; DOC18 kecil, di `lib/` dan `hex-cli`, lalu `scripts/install.sh` |
-  | 7 | DOC12 | |
+  | 7 | DOC12 | hanya paket situs dan test e2e-nya |
   | 8 | DOC14 | |
 
   Dengan `hex` terpasang (DOC0), sesi yang hanya menyentuh paket situs
