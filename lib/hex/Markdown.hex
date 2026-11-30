@@ -242,3 +242,465 @@ Markdown.slug("`Markdown.t` and *you*") == "markdownt-and-you"
 ```
 */
 pub let slug = (text: string): string => slugRaw(text)
+
+// toHtml (DOC4, D192, D212): `Markdown.t` as `Html.t`, written in Hex over
+// `block` and `inline`. Line breaks are written where the reference renderers
+// write them, so a page reads like theirs.
+
+let nl = Html.text("\n")
+
+let hexDigit = (n: int): int => if n < 10 { 48 + n } else { 55 + n }
+
+// The bytes the reference renderers keep in an `href`: letters, digits and
+// ``!#$%&'()*+,-./:;=?@_~``. Html escapes `&` and `'` when it writes them.
+let hrefSafe = (c: int): bool =>
+  (c >= 48 && c <= 57)
+    || (c >= 65 && c <= 90)
+    || (c >= 97 && c <= 122)
+    || (c >= 33 && c <= 47 && c != 34)
+    || c == 58
+    || c == 59
+    || c == 61
+    || c == 63
+    || c == 64
+    || c == 95
+    || c == 126
+
+let hrefOf = (url: string): string => {
+  let b = Bytes.fromString(url)
+  let mut out = Bytes.withCapacity(Bytes.length(b) + 8)
+  for i in 0 to Bytes.length(b) - 1 {
+    let c = Bytes.get(b, i)->Option.getOr(0)
+    if hrefSafe(c) {
+      out->Bytes.push(c)
+    } else {
+      out->Bytes.push(37)
+      out->Bytes.push(hexDigit(c / 16))
+      out->Bytes.push(hexDigit(c % 16))
+    }
+  }
+  out->Bytes.toString->Result.getOr("")
+}
+
+let squeezed = (url: string): string =>
+  url
+  ->String.toLowerCase
+  ->String.split("")
+  ->Array.filter(c => c > " ")
+  ->Array.join("")
+
+let blocked = (url: string): bool => {
+  let s = squeezed(url)
+  let image =
+    s->String.startsWith("data:image/png")
+    || s->String.startsWith("data:image/gif")
+    || s->String.startsWith("data:image/jpeg")
+    || s->String.startsWith("data:image/webp")
+  s->String.startsWith("javascript:")
+    || s->String.startsWith("vbscript:")
+    || s->String.startsWith("file:")
+    || (s->String.startsWith("data:") && !image)
+}
+
+let destination = (url: string, allowHtml: bool): string =>
+  if !allowHtml && blocked(url) { "" } else { hrefOf(url) }
+
+let titled = (title: option<string>): array<Attr.t> =>
+  switch title {
+  | Some(t) => [Attr.custom("title", t)]
+  | None => []
+  }
+
+let alignAttr = (align: array<option<align>>, i: int): array<Attr.t> =>
+  switch align->Array.get(i) {
+  | Some(Some(Left)) => [Attr.custom("align", "left")]
+  | Some(Some(Center)) => [Attr.custom("align", "center")]
+  | Some(Some(Right)) => [Attr.custom("align", "right")]
+  | _ => []
+  }
+
+let rec inlineNode = (
+  x: inline,
+  allowHtml: bool,
+  note: string => Html.t,
+): Html.t =>
+  switch x {
+  | Text(s) => Html.text(s)
+  | Code(s) => Html.code([], [Html.text(s)])
+  | Emphasis(xs) => Html.em([], inlineList(xs, allowHtml, note))
+  | Strong(xs) => Html.strong([], inlineList(xs, allowHtml, note))
+  | Strikethrough(xs) => Html.del([], inlineList(xs, allowHtml, note))
+  | Link({url, title, children}) =>
+    Html.a(
+      Array.concat(
+        [Attr.custom("href", destination(url, allowHtml))],
+        titled(title),
+      ),
+      inlineList(children, allowHtml, note),
+    )
+  | Image({url, title, alt}) =>
+    Html.img(
+      Array.concat(
+        [Attr.custom("src", destination(url, allowHtml)), Attr.custom("alt", alt)],
+        titled(title),
+      ),
+    )
+  | FootnoteReference(label) => note(label)
+  | InlineHtml(html) => if allowHtml { Html.raw(html) } else { Html.text(html) }
+  | SoftBreak => nl
+  | HardBreak => Html.fragment([Html.br([]), nl])
+  }
+
+and inlineList = (
+  xs: array<inline>,
+  allowHtml: bool,
+  note: string => Html.t,
+): array<Html.t> => xs->Array.map(x => inlineNode(x, allowHtml, note))
+
+and blockNode = (
+  b: block,
+  allowHtml: bool,
+  note: string => Html.t,
+): Html.t =>
+  switch b {
+  | Paragraph(xs) =>
+    Html.fragment([Html.p([], inlineList(xs, allowHtml, note)), nl])
+  | Heading({level, id, children}) => {
+    let n = if level < 1 { 1 } else if level > 6 { 6 } else { level }
+    let attrs = if id == "" { [] } else { [Attr.id(id)] }
+    Html.fragment([
+      Html.node(`h${n}`, attrs, inlineList(children, allowHtml, note)),
+      nl,
+    ])
+  }
+  | BlockQuote(children) =>
+    Html.fragment([
+      Html.blockquote([], Array.concat([nl], blockList(children, allowHtml, note))),
+      nl,
+    ])
+  | List({start, tight, items}) => {
+    let mut lis = [nl]
+    for it in items {
+      let marker = switch it.checked {
+      | Some(on) => [
+          Html.input([
+            Attr.type_("checkbox"),
+            Attr.disabled(true),
+            Attr.checked(on),
+          ]),
+          Html.text(" "),
+        ]
+      | None => []
+      }
+      let mut parts = []
+      let mut ended = false
+      let mut first = true
+      for child in it.children {
+        let lead = if first { marker } else { [] }
+        switch child {
+        | Paragraph(xs) if tight => {
+          if !first && !ended { parts->Array.push(nl) }
+          let text = inlineList(xs, allowHtml, note)
+          parts->Array.push(Html.fragment(Array.concat(lead, text)))
+          ended = false
+        }
+        | Paragraph(xs) => {
+          if !ended { parts->Array.push(nl) }
+          let text = inlineList(xs, allowHtml, note)
+          parts->Array.push(
+            Html.fragment([Html.p([], Array.concat(lead, text)), nl]),
+          )
+          ended = true
+        }
+        | other => {
+          if Array.length(lead) > 0 { parts->Array.push(Html.fragment(lead)) }
+          if !ended { parts->Array.push(nl) }
+          parts->Array.push(blockNode(other, allowHtml, note))
+          ended = true
+        }
+        }
+        first = false
+      }
+      if first { parts->Array.push(Html.fragment(marker->Array.slice(0, 1))) }
+      lis->Array.push(Html.fragment([Html.li([], parts), nl]))
+    }
+    switch start {
+    | Some(n) if n != 1 =>
+      Html.fragment([Html.ol([Attr.custom("start", `${n}`)], lis), nl])
+    | Some(_) => Html.fragment([Html.ol([], lis), nl])
+    | None => Html.fragment([Html.ul([], lis), nl])
+    }
+  }
+  | CodeBlock({lang, text}) => {
+    let attrs = switch lang {
+    | Some(l) if l != "" => [Attr.class(`language-${l}`)]
+    | _ => []
+    }
+    Html.fragment([Html.pre([], [Html.code(attrs, [Html.text(text)])]), nl])
+  }
+  | Table({align, head, rows}) => {
+    let mut headRow = [nl]
+    for (i, c) in head->Array.entries {
+      headRow->Array.push(
+        Html.th(alignAttr(align, i), inlineList(c, allowHtml, note)),
+      )
+      headRow->Array.push(nl)
+    }
+    let mut parts = [nl, Html.thead([], [nl, Html.tr([], headRow), nl]), nl]
+    if Array.length(rows) > 0 {
+      let mut bodyRows = [nl]
+      for r in rows {
+        let mut cells = [nl]
+        for (i, c) in r->Array.entries {
+          cells->Array.push(
+            Html.td(alignAttr(align, i), inlineList(c, allowHtml, note)),
+          )
+          cells->Array.push(nl)
+        }
+        bodyRows->Array.push(Html.tr([], cells))
+        bodyRows->Array.push(nl)
+      }
+      parts->Array.push(Html.tbody([], bodyRows))
+      parts->Array.push(nl)
+    }
+    Html.fragment([Html.table([], parts), nl])
+  }
+  | FootnoteDefinition(_) => Html.fragment([])
+  | HtmlBlock(html) =>
+    if allowHtml {
+      Html.raw(html)
+    } else {
+      Html.fragment([Html.p([], [Html.text(String.trimEnd(html))]), nl])
+    }
+  | Rule => Html.fragment([Html.hr([]), nl])
+  }
+
+and blockList = (
+  blocks: array<block>,
+  allowHtml: bool,
+  note: string => Html.t,
+): array<Html.t> => blocks->Array.map(b => blockNode(b, allowHtml, note))
+
+// The labels of the footnote references in `xs`, in order.
+let rec inlineRefs = (xs: array<inline>): array<string> =>
+  xs->Array.flatMap(x =>
+    switch x {
+    | FootnoteReference(label) => [label]
+    | Emphasis(k) => inlineRefs(k)
+    | Strong(k) => inlineRefs(k)
+    | Strikethrough(k) => inlineRefs(k)
+    | Link({children}) => inlineRefs(children)
+    | _ => []
+    })
+
+// The same for `blocks`, without those in footnote definitions.
+let rec blockRefs = (blocks: array<block>): array<string> =>
+  blocks->Array.flatMap(b =>
+    switch b {
+    | Paragraph(xs) => inlineRefs(xs)
+    | Heading({children}) => inlineRefs(children)
+    | BlockQuote(kids) => blockRefs(kids)
+    | List({items}) => items->Array.flatMap(it => blockRefs(it.children))
+    | Table({head, rows}) =>
+      Array.concat(
+        head->Array.flatMap(inlineRefs),
+        rows->Array.flatMap(r => r->Array.flatMap(inlineRefs)),
+      )
+    | _ => []
+    })
+
+// Every footnote definition in `blocks`, wherever it stands.
+let rec definitionsIn = (blocks: array<block>): array<(string, array<block>)> =>
+  blocks->Array.flatMap(b =>
+    switch b {
+    | FootnoteDefinition({label, children}) =>
+      Array.concat([(label, children)], definitionsIn(children))
+    | BlockQuote(kids) => definitionsIn(kids)
+    | List({items}) => items->Array.flatMap(it => definitionsIn(it.children))
+    | _ => []
+    })
+
+let referenceNode = (label: string, number: int, k: int): Html.t => {
+  let id = hrefOf(label)
+  let suffix = if k > 1 { `-${k}` } else { "" }
+  Html.sup(
+    [Attr.class("footnote-ref")],
+    [
+      Html.a(
+        [
+          Attr.custom("href", `#fn-${id}`),
+          Attr.id(`fnref-${id}${suffix}`),
+          Attr.flag("data-footnote-ref", true),
+        ],
+        [Html.text(`${number}`)],
+      ),
+    ],
+  )
+}
+
+let backref = (id: string, suffix: string, index: string, more: array<Html.t>): Html.t =>
+  Html.a(
+    [
+      Attr.custom("href", `#fnref-${id}${suffix}`),
+      Attr.class("footnote-backref"),
+      Attr.flag("data-footnote-backref", true),
+      Attr.custom("data-footnote-backref-idx", index),
+      Attr.custom("aria-label", `Back to reference ${index}`),
+    ],
+    Array.concat([Html.text("\u{21a9}")], more),
+  )
+
+// The links back to the references of a footnote: one, and a numbered one
+// for each reference after the first.
+let backrefs = (label: string, number: int, count: int): array<Html.t> => {
+  let id = hrefOf(label)
+  let mut out = [backref(id, "", `${number}`, [])]
+  for k in 2 to count {
+    let sup = Html.sup([Attr.class("footnote-ref")], [Html.text(`${k}`)])
+    out->Array.push(Html.text(" "))
+    out->Array.push(backref(id, `-${k}`, `${number}-${k}`, [sup]))
+  }
+  out
+}
+
+// A footnote's blocks, with the links back at the end of its last
+// paragraph, or in a paragraph of their own.
+let noteBody = (
+  children: array<block>,
+  links: array<Html.t>,
+  allowHtml: bool,
+  note: string => Html.t,
+): Html.t => {
+  let n = Array.length(children)
+  switch children->Array.get(n - 1) {
+  | Some(Paragraph(xs)) => {
+    let init = blockList(children->Array.slice(0, n - 1), allowHtml, note)
+    let text = inlineList(xs, allowHtml, note)
+    let line = Array.concat(text, Array.concat([Html.text(" ")], links))
+    Html.fragment([Html.fragment(init), Html.p([], line), nl])
+  }
+  | _ => {
+    let all = blockList(children, allowHtml, note)
+    Html.fragment([Html.fragment(all), Html.p([], links), nl])
+  }
+  }
+}
+
+// The document, then the footnotes that were referred to.
+let renderAll = (
+  doc: t,
+  order: array<string>,
+  bodies: array<array<block>>,
+  counts: array<int>,
+  allowHtml: bool,
+  note: string => Html.t,
+): Html.t => {
+  let main = Html.fragment(blockList(doc, allowHtml, note))
+  if Array.length(order) == 0 { return main }
+  let mut items = [nl]
+  for (i, label) in order->Array.entries {
+    let links = backrefs(label, i + 1, counts[i])
+    let body = noteBody(bodies[i], links, allowHtml, note)
+    items->Array.push(
+      Html.li([Attr.id(`fn-${hrefOf(label)}`)], [nl, body]),
+    )
+    items->Array.push(nl)
+  }
+  let attrs = [Attr.class("footnotes"), Attr.flag("data-footnotes", true)]
+  Html.fragment([
+    main,
+    Html.section(attrs, [nl, Html.ol([], items), nl]),
+    nl,
+  ])
+}
+
+/**
+`toHtml(doc)` writes `doc` as HTML, as the reference renderers of CommonMark
+and GitHub Flavored Markdown do, with these additions: each heading has its
+`id` (none when it is empty), the `code` of a block with a `lang` has
+`class="language-<lang>"`, a table's cells have `align`, and a task item
+starts with a disabled `<input type="checkbox">`. A list whose `tight` is
+true has no `<p>` in its items.
+
+Footnotes are written as GitHub writes them: a reference is a numbered
+`<sup>` link, numbered by the first reference to its footnote, and the
+definitions come after the document in a `<section class="footnotes">`, in
+that order, each with a link back to its references. A definition that
+nothing refers to is left out, and so is the numbering when the document is
+rendered a block at a time. A reference to a footnote with no definition is
+written as the text `[^label]`.
+
+Raw HTML is shown as text: an `InlineHtml` is escaped, and an `HtmlBlock`
+is a paragraph of escaped text. A link or image whose destination starts
+with `javascript:`, `vbscript:` or `file:`, or with `data:` unless it is a
+PNG, GIF, JPEG or WebP image, gets an empty `href` or `src`. With
+`~allowHtml=true`, for text you trust, both are written as they are.
+
+## Examples
+
+```hex
+let page = Markdown.toHtml(Markdown.parse("# Hi\n\nSome *text*.\n"))
+Html.toString(page) == "<h1 id=\"hi\">Hi</h1>\n<p>Some <em>text</em>.</p>\n"
+```
+
+```hex
+let doc = Markdown.parse("<b>hi</b> [x](javascript:alert(1))\n")
+Html.toString(Markdown.toHtml(doc)) ==
+  "<p>&lt;b&gt;hi&lt;/b&gt; <a href=\"\">x</a></p>\n"
+Html.toString(Markdown.toHtml(doc, ~allowHtml=true)) ==
+  "<p><b>hi</b> <a href=\"javascript:alert(1)\">x</a></p>\n"
+```
+
+```hex
+let doc = Markdown.parse("- [x] done\n- todo\n")
+let html = Html.toString(Markdown.toHtml(doc))
+html->String.includes("<input type=\"checkbox\" disabled checked> done")
+```
+*/
+pub let toHtml = (doc: t, ~allowHtml: bool=false): Html.t => {
+  let mut labels = []
+  let mut found = []
+  for (label, body) in definitionsIn(doc) {
+    if !labels->Array.includes(label) {
+      labels->Array.push(label)
+      found->Array.push(body)
+    }
+  }
+  // The footnotes in the order of their first reference, and how many
+  // references each has. A reference in a footnote counts after those in
+  // the text, in the order of the footnotes.
+  let mut pending = blockRefs(doc)
+  let mut order = []
+  let mut counts = []
+  let mut k = 0
+  while k < Array.length(pending) {
+    let label = pending[k]
+    switch labels->Array.indexOf(label) {
+    | None => ()
+    | Some(d) =>
+      switch order->Array.indexOf(label) {
+      | Some(i) => counts[i] = counts[i] + 1
+      | None => {
+        order->Array.push(label)
+        counts->Array.push(1)
+        pending = Array.concat(pending, blockRefs(found[d]))
+      }
+      }
+    }
+    k = k + 1
+  }
+  let bodies = order->Array.map(label =>
+    switch labels->Array.indexOf(label) {
+    | Some(d) => found[d]
+    | None => []
+    })
+  let mut seen = Array.make(Array.length(order), 0)
+  renderAll(doc, order, bodies, counts, allowHtml, label =>
+    switch order->Array.indexOf(label) {
+    | None => Html.text(`[^${label}]`)
+    | Some(i) => {
+      seen[i] = seen[i] + 1
+      referenceNode(label, i + 1, seen[i])
+    }
+    })
+}

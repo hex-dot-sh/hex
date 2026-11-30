@@ -1,0 +1,81 @@
+---
+source: crates/hex-cli/tests/markdown_html.rs
+expression: open
+---
+<h1 id="setext-heading">Setext heading</h1>
+<h2 id="atx-heading-with-code">ATX <em>heading</em> with <code>code</code></h2>
+<p>A paragraph with <em>emphasis</em>, <strong>strong</strong>, <del>struck</del> and <del>struck</del>, <code>a `code` span</code>,
+a <a href="https://hex.sh" title="Hex">link</a>, a <a href="https://hex.sh" title="Hex site">reference</a>, an <img src="cat.png" alt="image alt" title="Cat">,
+autolinks <a href="https://hex.sh">https://hex.sh</a> and <a href="mailto:ana@hex.sh">ana@hex.sh</a>, a bare https://hex.sh, a footnote<sup class="footnote-ref"><a href="#fn-note" id="fnref-note" data-footnote-ref>1</a></sup>,
+<span class="x">inline HTML</span>, entities &amp; © # and escapes * _ `.
+After two spaces<br>
+and a backslash.</p>
+<blockquote>
+<p>A quote</p>
+<blockquote>
+<p>nested</p>
+</blockquote>
+</blockquote>
+<ul>
+<li>tight</li>
+<li><input type="checkbox" disabled> open task</li>
+<li><input type="checkbox" disabled checked> done task
+<ul>
+<li>nested</li>
+</ul>
+</li>
+</ul>
+<ol start="3">
+<li>
+<p>loose
+and long</p>
+</li>
+<li>
+<p>list</p>
+</li>
+</ol>
+<pre><code class="language-hex">let a = 1
+</code></pre>
+<pre><code>indented code
+</code></pre>
+<table>
+<thead>
+<tr>
+<th align="left">left</th>
+<th align="center">center</th>
+<th align="right">right</th>
+<th>none</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="left">a</td>
+<td align="center"><strong>b</strong></td>
+<td align="right">c</td>
+<td>d</td>
+</tr>
+<tr>
+<td align="left">short</td>
+<td align="center"></td>
+<td align="right"></td>
+<td></td>
+</tr>
+<tr>
+<td align="left">one</td>
+<td align="center">two</td>
+<td align="right">three</td>
+<td>four</td>
+</tr>
+</tbody>
+</table>
+<div>
+an HTML block
+</div>
+<hr>
+<section class="footnotes" data-footnotes>
+<ol>
+<li id="fn-note">
+<p>The footnote, with <em>emphasis</em>. <a href="#fnref-note" class="footnote-backref" data-footnote-backref data-footnote-backref-idx="1" aria-label="Back to reference 1">↩</a></p>
+</li>
+</ol>
+</section>

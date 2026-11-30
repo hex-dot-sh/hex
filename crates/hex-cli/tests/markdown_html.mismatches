@@ -1,0 +1,14 @@
+# Examples of the pulldown-cmark suite (`tests/suite` of the crate, found
+# with `cargo metadata`) whose HTML does not match what `Markdown.toHtml`
+# writes, one by one: `suite number | reason`. The test fails for a
+# mismatch that is not here, and for an entry that now matches.
+#
+# 691 of the 692 examples match: all 652 of the CommonMark spec, the GFM
+# tables, strikethrough and task lists, and the footnotes (compared by
+# their text and blocks, not by their shape; see `footnote_difference`).
+# The examples that need an extension `Markdown` does not read (math,
+# superscript and subscript, wiki links, definition lists, metadata blocks,
+# heading attributes, smart punctuation, the old footnotes) are in other
+# files of the suite, which this test does not read.
+
+gfm_table 8 | A table with a header and no rows: pulldown-cmark writes an empty `<tbody></tbody>`, and `toHtml` writes none, as cmark-gfm and the GFM spec say ("If there are no rows in the body, no `<tbody>` is generated").
