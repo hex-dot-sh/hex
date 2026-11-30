@@ -9295,8 +9295,21 @@ Masih di sini (2026-11-14):
   kurang hanya tulisannya; (b)(A), karena itu yang dijanjikan bantuannya
   dan cara Go yang diikuti stdlib §7, dengan tugas runtime kecil.
 - **Keputusan (Damaera, 2026-11-30):** (a)(A) dan (b)(A), sesuai usulan.
-- **Status:** diputuskan (Damaera, 2026-11-30); spec di DOC17; `hex test`
-  yang menangkap keluaran adalah B13 di `docs/plan-m6.md`
+- **Dikoreksi (2026-11-30):** premis (a) keliru. DOC17 menemukan, dan
+  sesi perencana mencobanya dengan `hex` dari `e89dbb4`: di file test,
+  `Cleanup.run("logs")`, `run("logs")`, item privat, `Cleanup.Keyword` dan
+  `Cleanup.kind` semuanya diterima (sengaja, T77: "as a test in Go's
+  `_test` package names the package it tests", `resolve.rs`); hanya
+  `open Cleanup` yang ditolak. Jadi contoh `Cleanup.test.hex` di stdlib §7
+  tadinya benar, dan catatan DOC10 bahwa `Highlight.tokens` ditolak di
+  file test tidak tepat. Damaera memilih (2026-11-30): spec mengikuti
+  compiler. File biasa tidak menyebut modulnya sendiri; file test-nya
+  boleh menulis item modul itu dengan atau tanpa nama modul; `open` atas
+  modul sendiri ditolak di keduanya; contoh di doc comment adalah kode di
+  file lain. Tanpa perubahan kode.
+- **Status:** diputuskan (Damaera, 2026-11-30, dengan koreksi di atas);
+  spec di DOC17; `hex test` yang menangkap keluaran adalah B13 di
+  `docs/plan-m6.md`
 
 ## [2026-11-30] D246. Fitur di spec yang belum dibuat, dan perintah yang belum ada di spec (DOC13)
 - **Konteks:** spec menulis target v0.1, dan situs menampilkannya apa
@@ -9445,4 +9458,10 @@ Masih di sini (2026-11-14):
   buka, sedangkan nomor lain hanya tanda dalam kurung.
 - **Keputusan (Damaera, 2026-11-30):** sesuai usulan: (a)(A), (b)(A),
   (c)(A), (d)(A), (e)(C) dan (f)(A).
+- **Ditambah (Damaera, 2026-11-30):** dua judul bab ikut diganti supaya
+  cocok dengan isinya: overview "Open questions and next steps" menjadi
+  "Open questions", dan reference "14. Provisional decisions" menjadi
+  "14. Design choices". Alamat halamannya di situs ikut berubah
+  (`/overview/open-questions`, `/reference/14-design-choices`); situs
+  belum terbit.
 - **Status:** diputuskan (Damaera, 2026-11-30); spec di DOC17

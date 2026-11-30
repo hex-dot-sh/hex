@@ -175,7 +175,8 @@ disebutnya di docs/decisions.md, dan file di kolom "Yang ditiru".
 Selesai berarti: test yang disebut tugasnya ada dan lolos, cargo test
 penuh sekali, cargo fmt dan clippy bersih, catatan hasil ditulis di
 bawah tugasnya, kotaknya dicentang, dan path milikmu di-commit dengan
-menyebut namanya (sesi lain bekerja di checkout yang sama). Kalau spec
+`git commit -- <path>` (sesi lain bekerja di checkout yang sama, dan
+commit tanpa path ikut membawa apa pun yang sudah mereka stage). Kalau spec
 atau keputusan tidak menjawab sesuatu, catat di docs/decisions.md
 (pertanyaan, opsi, usulan) dan berhenti untuk bertanya.
 ```
@@ -644,7 +645,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     dicek hanya `href` buatan situs: route, `#id`, dan `/style.css`
     (file `public/`, bukan route).
   - **Tidak dites:** Linux, dan browser selain panel aplikasi.
-- [ ] **DOC9: Halaman referensi stdlib** (sesudah DOC4, DOC5 dan DOC7):
+- [x] **DOC9: Halaman referensi stdlib** (sesudah DOC4, DOC5 dan DOC7):
   `doc.json` dibaca dengan `@deriving(Json)`; `/std/` mendaftar modul
   dalam dua kelompok (inti, dan bawaan `hex/...` dengan path-nya); tiap
   modul satu halaman dengan dokumen modulnya, lalu setiap item:
@@ -695,7 +696,41 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     belum.
   - **Tidak dites:** warna di browser, dan halaman dengan kode tersorot
     (belum ada).
+  Catatan hasil (2026-11-30, sesi Sonnet; commit `640bfeb`):
+  - **`/std` dan 63 halaman modul** dari `doc.json`: 1.470 item, 1.481
+    tautan signature, dan 645 tautan dari nama di dalam backtick (237 di
+    halaman modul, 408 di halaman bahasa). Build kini menulis 100 file
+    dalam sekitar 0,15 detik.
+  - **`src/api.hex`** membaca `doc.json` dengan `@deriving(Json)`, hanya
+    grup `std`; `version` lain atau file hilang menghentikan build dengan
+    pesan yang menyebut `hex doc --json`. Server membaca file itu di tiap
+    request: 7 ms untuk 856 KB, satu halaman 8 sampai 19 ms.
+  - **Akibatnya:** halaman bahasa ikut membutuhkan `doc.json` (untuk
+    tautan dari backtick), jadi `hex doc --json` wajib sebelum build.
+  - **Id item** adalah namanya. Sebelas modul punya tipe dan nilai
+    bernama sama (`Http.router`, `Regex.match`, ...) dan `Html` punya
+    tujuh nilai ganda; yang kedua mendapat `nama-2`. Tautan selalu
+    menunjuk nama polos, yaitu tipenya.
+  - **Tidak ditautkan:** `Ok`, `Error`, `Some` dan `None` yang berdiri
+    sendiri (`Error` juga nama modul, tetapi di teks hampir selalu
+    konstruktor), isi blok kode, dan judul.
+  - **Test:** `hex test` di paket kini 47 test, dengan `doc.json` kecil
+    buatan, dua file golden, dan file sungguhan (halaman per modul, id
+    per item, teks signature sama dengan file, setiap tautan ke `/std/`
+    menunjuk halaman dan id yang ada). `docs_site_builds` men-snapshot 63
+    halaman modul.
+  - **Diperiksa sesi perencana:** `hex test` (47 lolos), build (100 file)
+    dan `docs_site_builds` diulang sesudah spec dibetulkan DOC17;
+    `/std` dan `/std/Option` dibuka di browser dari server sungguhan.
+  - **Untuk DOC11 dan DOC12:** alamat item `Links.item(modul, nama)`, id
+    dari `Pages.itemIds`; `search.json` harus memakai id, bukan nama.
+    Setiap halaman modul menaut ke 62 modul lain di kolom samping.
+  - **Tidak dites:** Linux, lebar ponsel, mode terang.
 - [ ] **DOC11: Tautan dicek saat build** (sesudah DOC8 dan DOC9):
+  - tautan relatif ke file spec lain di dalam teks spec
+    (`[Language reference](reference.md)` di overview, D249 (d)) ditulis
+    ulang ke alamat halamannya; sampai itu dibuat, dua tautan di
+    `/overview/overview` menunjuk file `.md`;
   - tautan yang ditulis di kode situs selalu lewat `Http.href`;
   - saat build, setiap `href` di dalam situs (dari Markdown, dari
     signature, dari daftar isi) dicocokkan dengan daftar halaman dan id
@@ -774,6 +809,19 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   ganti `href` kosong. Test `markdown_html` dan `hex_doc*` disesuaikan,
   lalu `scripts/install.sh`.
 
+- [ ] **DOC19: Id unik untuk item bernama sama di `hex doc`** (temuan
+  DOC9; kecil): `doc.rs` menghitung id tiap item sekali (nama polos
+  untuk tipe, `nama-2` untuk yang kedua) dan memakainya di HTML;
+  `doc.json` mendapat field `id`, supaya situs tidak menghitungnya
+  sendiri. Mengubah bentuk `doc.json` (D211 (b)), jadi `version` naik
+  atau field-nya opsional: ditanyakan dulu.
+- [ ] **DOC20: Dokumen modul untuk setiap modul stdlib** (temuan DOC9):
+  61 dari 63 modul tidak punya `/*** */`; komentar `//` di kepala file
+  sudah berisi penjelasannya dan tinggal dijadikan dokumen modul. Menyentuh
+  setiap file `lib/`, jadi dikerjakan saat sesi M6 tidak sedang mengubah
+  `lib/`, dan test penjaga T192 diperluas supaya modul wajib punya
+  dokumen.
+
 ### F6. Sesudah penerimaan: contoh yang bisa dijalankan (D215, terbuka)
 
 Bukan syarat selesai rencana ini. Diminta Damaera (2026-11-29): Rust dan
@@ -805,7 +853,10 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
 | DOC4 | `toHtml` merekursi per blok bersarang: sekitar 1.800 tingkat jalan, 2.000 berakhir dengan panic stack overflow yang bersih | D243 (g) |
 | DOC8 | closure yang ditulis langsung sebagai argumen boleh mengubah `let mut` di luarnya | sesuai reference §5 (fungsi yang tidak menyimpan closure-nya); bukan celah |
 | DOC8 | template string tidak boleh melintasi baris, dan tidak ada `+` untuk string; pesannya jelas | di sini; tidak perlu tindakan |
-| DOC10 | file `.test.hex` adalah modul yang sama dengan file yang dites (`Highlight.tokens` ditolak di sana), tetapi contoh di doc comment ditulis seperti dari luar (`Highlight.Keyword`): dua aturan untuk nama yang sama, dan spec tidak menyebut keduanya berdampingan | D245 (a) |
+| DOC9 | hanya `Option` dan `Result` yang punya dokumen modul `/*** */`; 61 modul lain memakai `//` di kepala file, jadi `/std` hampir tanpa deskripsi modul | DOC20 |
+| DOC9 | satu nama untuk dua item (tipe dan nilai) memberi `id` ganda di halaman HTML `hex doc`, dan `doc.json` tidak membedakannya | DOC19 |
+| DOC9 | file test bernama `time.test.hex` adalah modul `Time` paket itu, jadi `Time.now()` di dalamnya ditolak dengan "cannot find value `now`", tanpa menyebut sebabnya | di sini; pesan error diusulkan ke M6 bersama B12 |
+| DOC10 | file `.test.hex` adalah modul yang sama dengan file yang dites, sedangkan contoh di doc comment ditulis seperti dari luar. Catatan DOC10 bahwa `Highlight.tokens` ditolak di file test ternyata keliru: yang ditolak hanya `open Highlight` (dicoba sesi perencana, 2026-11-30) | D245 (a), dikoreksi |
 | DOC10 | pembantu yang mengubah `let mut` di luar dirinya tidak bisa menjadi closure bernama (reference §5), jadi tokenizer ditulis sebagai fungsi murni; sesuai spec, ongkosnya terasa | di sini; tidak perlu tindakan |
 | DOC10 | `hex test` mencetak `Console.log` dari test yang lolos, tanpa `-v`, padahal `hex help test` berkata hanya kegagalan yang dicetak | D245 (b) |
 | DOC7 | route string `/:name` menang atas route bertipe, jadi cara `examples/site/src/public.hex` tidak bisa dipakai di samping route bertipe | catatan di T216 (`Http.static`), `docs/plan-m6.md` |
