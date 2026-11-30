@@ -61,7 +61,7 @@ line two.</p>
 <div class="doc">
 <p>Raw HTML shows as text: &lt;b&gt;bold&lt;/b&gt; and &lt;script&gt;alert(1)&lt;/script&gt; inline.</p>
 <p class="raw">&lt;script&gt;alert(&quot;block&quot;)&lt;/script&gt;</p>
-<p><a href="">bad</a> and <img src="pic.png" alt="an image"> and <a href="https://example.com">https://example.com</a>.</p>
+<p><a href="about:invalid">bad</a> and <img src="pic.png" alt="an image"> and <a href="https://example.com">https://example.com</a>.</p>
 <ul>
 <li><input type="checkbox" disabled checked> done</li>
 <li><input type="checkbox" disabled> to do</li>

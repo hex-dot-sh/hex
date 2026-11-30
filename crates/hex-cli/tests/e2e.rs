@@ -8606,6 +8606,9 @@ fn hex_doc_renders_doc_comments_as_markdown() {
     }
     assert!(page.contains("&lt;b&gt;bold&lt;/b&gt;"));
     assert!(page.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    // D243 (f): a destination that runs a script is `about:invalid`, as
+    // `Attr.href` writes it, not an empty `href`.
+    assert!(page.contains("<a href=\"about:invalid\">bad</a>"), "{page}");
     // Only the `doc` of an item that shows something has a `<div>`: the
     // module, `shout` and `raw`.
     assert_eq!(page.matches("<div class=\"doc\">").count(), 3, "{page}");

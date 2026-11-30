@@ -781,9 +781,10 @@ fn markdown_html_matches_commonmark_and_gfm() {
 // What the examples of the suites do not cover
 
 #[test]
-fn markdown_html_escapes_raw_html_and_empties_dangerous_urls() {
-    // D192 (b), D212 (i): without `~allowHtml`, raw HTML shows as text and
-    // a destination that runs a script is empty; with `~allowHtml=true`
+fn markdown_html_escapes_raw_html_and_invalidates_dangerous_urls() {
+    // D192 (b), D243 (f): without `~allowHtml`, raw HTML shows as text and
+    // a destination that runs a script is `about:invalid`, as `Attr.href`
+    // writes it; with `~allowHtml=true`
     // both are written as they are. Each row is a text, its HTML by
     // default and its HTML with `~allowHtml=true`.
     let rows: &[(&str, &str, &str)] = &[
@@ -810,31 +811,31 @@ fn markdown_html_escapes_raw_html_and_empties_dangerous_urls() {
         ),
         (
             "[x](javascript:alert(1)) [x](JaVaScRiPt:alert(1)) [x](vbscript:msgbox)\n",
-            "<p><a href=\"\">x</a> <a href=\"\">x</a> <a href=\"\">x</a></p>\n",
+            "<p><a href=\"about:invalid\">x</a> <a href=\"about:invalid\">x</a> <a href=\"about:invalid\">x</a></p>\n",
             "<p><a href=\"javascript:alert(1)\">x</a> <a href=\"JaVaScRiPt:alert(1)\">x</a> \
              <a href=\"vbscript:msgbox\">x</a></p>\n",
         ),
         (
             "[x](file:///etc/passwd) [x](data:text/html;base64,PHNjcmlwdD4=)\n",
-            "<p><a href=\"\">x</a> <a href=\"\">x</a></p>\n",
+            "<p><a href=\"about:invalid\">x</a> <a href=\"about:invalid\">x</a></p>\n",
             "<p><a href=\"file:///etc/passwd\">x</a> \
              <a href=\"data:text/html;base64,PHNjcmlwdD4=\">x</a></p>\n",
         ),
         (
             "[x](data:image/svg+xml;base64,PHN2Zz4=) [x](<java&#9;script:alert(1)>)\n",
-            "<p><a href=\"\">x</a> <a href=\"\">x</a></p>\n",
+            "<p><a href=\"about:invalid\">x</a> <a href=\"about:invalid\">x</a></p>\n",
             "<p><a href=\"data:image/svg+xml;base64,PHN2Zz4=\">x</a> \
              <a href=\"java%09script:alert(1)\">x</a></p>\n",
         ),
         (
             "[x](&#106;avascript:alert(1)) [x](<  javascript:alert(1)>)\n",
-            "<p><a href=\"\">x</a> <a href=\"\">x</a></p>\n",
+            "<p><a href=\"about:invalid\">x</a> <a href=\"about:invalid\">x</a></p>\n",
             "<p><a href=\"javascript:alert(1)\">x</a> \
              <a href=\"%20%20javascript:alert(1)\">x</a></p>\n",
         ),
         (
             "![x](javascript:alert(1)) ![y](data:image/png;base64,AAAA)\n",
-            "<p><img src=\"\" alt=\"x\"> <img src=\"data:image/png;base64,AAAA\" alt=\"y\"></p>\n",
+            "<p><img src=\"about:invalid\" alt=\"x\"> <img src=\"data:image/png;base64,AAAA\" alt=\"y\"></p>\n",
             "<p><img src=\"javascript:alert(1)\" alt=\"x\"> \
              <img src=\"data:image/png;base64,AAAA\" alt=\"y\"></p>\n",
         ),

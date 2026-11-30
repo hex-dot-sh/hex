@@ -303,7 +303,7 @@ let blocked = (url: string): bool => {
 }
 
 let destination = (url: string, allowHtml: bool): string =>
-  if !allowHtml && blocked(url) { "" } else { hrefOf(url) }
+  if !allowHtml && blocked(url) { "about:invalid" } else { hrefOf(url) }
 
 let titled = (title: option<string>): array<Attr.t> =>
   switch title {
@@ -633,7 +633,8 @@ written as the text `[^label]`.
 Raw HTML is shown as text: an `InlineHtml` is escaped, and an `HtmlBlock`
 is a paragraph of escaped text. A link or image whose destination starts
 with `javascript:`, `vbscript:` or `file:`, or with `data:` unless it is a
-PNG, GIF, JPEG or WebP image, gets an empty `href` or `src`. With
+PNG, GIF, JPEG or WebP image, gets `about:invalid` as its `href` or `src`, as
+`Attr.href` does. With
 `~allowHtml=true`, for text you trust, both are written as they are.
 
 ## Examples
@@ -646,7 +647,7 @@ Html.toString(page) == "<h1 id=\"hi\">Hi</h1>\n<p>Some <em>text</em>.</p>\n"
 ```hex
 let doc = Markdown.parse("<b>hi</b> [x](javascript:alert(1))\n")
 Html.toString(Markdown.toHtml(doc)) ==
-  "<p>&lt;b&gt;hi&lt;/b&gt; <a href=\"\">x</a></p>\n"
+  "<p>&lt;b&gt;hi&lt;/b&gt; <a href=\"about:invalid\">x</a></p>\n"
 Html.toString(Markdown.toHtml(doc, ~allowHtml=true)) ==
   "<p><b>hi</b> <a href=\"javascript:alert(1)\">x</a></p>\n"
 ```

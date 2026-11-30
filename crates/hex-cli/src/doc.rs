@@ -1071,10 +1071,10 @@ fn footnote_id(scope: &str, label: &str) -> String {
     format!("fn-{}-{}", escape(scope), escape(label))
 }
 
-/// A destination as an attribute value: empty when it could run a script
-/// or read a file of the reader, as in `Markdown.toHtml`: `javascript:`,
-/// `vbscript:`, `file:`, and a `data:` that is not a PNG, GIF, JPEG or WebP
-/// image.
+/// A destination as an attribute value: `about:invalid` when it could run a
+/// script or read a file of the reader, as in `Markdown.toHtml` and
+/// `Attr.href`: `javascript:`, `vbscript:`, `file:`, and a `data:` that is
+/// not a PNG, GIF, JPEG or WebP image.
 fn safe_url(url: &str) -> String {
     // Browsers ignore whitespace and control characters inside a scheme.
     let compact: String = url
@@ -1090,7 +1090,7 @@ fn safe_url(url: &str) -> String {
         || compact.starts_with("file:")
         || (compact.starts_with("data:") && !image);
     if unsafe_scheme {
-        String::new()
+        "about:invalid".to_string()
     } else {
         escape(url)
     }
