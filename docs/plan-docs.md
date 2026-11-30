@@ -3,7 +3,8 @@
 **Status: disetujui (Damaera, 2026-11-29); sedang dikerjakan. Gelombang
 0 (DOC0, DOC2), 1 (DOC5, DOC7) dan 2 (DOC3, DOC10) selesai hari itu,
 gelombang 3 (DOC4, DOC6) dan 4 (DOC8, DOC13) pada 2026-11-30; berikutnya
-gelombang 5 (DOC9, dan DOC17 yang hanya menyentuh spec).** Cakupan dan keputusannya dipilih hari itu
+gelombang 6 (DOC11, dan DOC18 yang kecil); gelombang 5 (DOC9, DOC17)
+selesai 2026-11-30.** Cakupan dan keputusannya dipilih hari itu
 juga (D192, D210, D211; DOC1 selesai). Rencana ini terpisah dari
 milestone:
 ia tidak menambah syarat selesai M6 atau M7, tugasnya berawalan `DOC`
@@ -794,7 +795,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
 - [ ] **DOC15: Host dan deploy** (D210 (e), ditunda): keputusan dulu,
   lalu tugasnya ditulis di sini.
 
-- [ ] **DOC17: Spec dibetulkan menurut D244–D249, D225 dan D243**
+- [x] **DOC17: Spec dibetulkan menurut D244–D249, D225 dan D243**
   (diputuskan Damaera 2026-11-30, semuanya sesuai usulan; sebelum
   DOC14): perubahan teks di ketiga file spec dan `docs/spec/README.md`,
   satu commit per keputusan, dengan test korpus, dan snapshot serta file
@@ -803,6 +804,42 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   `{name}`), B13 (`hex test` menangkap keluaran) dan B14 (`logger`
   membaca id) ada di "Perbaikan di luar fase" rencana M6, dan DOC18 di
   bawah.
+  Catatan hasil (2026-11-30, sesi Opus; sepuluh commit, hanya
+  `docs/spec/` dan satu snapshot):
+  - **Per keputusan:** D244 `5c74d2b`, D246 `4c2ea58`, D247 `d6eea09`,
+    D248 `f96582e`, D245 `09423bb` dan `f9e9ca8`, D249 `909a90d` dan
+    `b086e08`, D225 `293edba`, D243 `5c01884`. Test korpus lolos sebelum
+    tiap commit.
+  - **Penanda `(not built yet)`** di 18 tempat, cari dengan `grep -n "not
+    built yet" docs/spec/*.md`. Yang menghapusnya: T187–T190 (git,
+    workspace, `hex update`, `hex fetch`, `hex cache clean`), T230 (array
+    record datar), B13 (keluaran `hex test`), B14 (`logger` membaca id).
+    Tiga penanda belum punya tugas: laporan siklus `Shared` di debug
+    build, sifat closure di `hex doc`, dan log JSON.
+  - **Satu nama untuk atribut native:** `#[export]` dengan `use
+    hex_ffi::export`, karena generator binding hanya mengenali bentuk
+    itu.
+  - **D245 (a) dikoreksi di tengah jalan:** sesi ini menemukan bahwa
+    compiler menerima nama modul sendiri di file test (T77), jadi
+    premis keputusannya keliru. Sesi perencana mencobanya, Damaera
+    memilih spec mengikuti compiler, dan `f9e9ca8` menulisnya.
+  - **Dua judul bab diganti** (`b086e08`, atas jawaban Damaera):
+    "Open questions" dan "14. Design choices"; snapshot `docs_site`
+    ikut. Judul `##` lain tidak berubah.
+  - **Tautan relatif** ditulis di overview (`reference.md`, `stdlib.md`);
+    DOC11 menulis ulangnya ke alamat halaman.
+  - **Kecelakaan yang dibetulkan sendiri:** commit pertama D246 ikut
+    membawa penghapusan `docs/site/src/toc.hex` yang sudah di-stage sesi
+    DOC9; commit itu di-amend tanpa file tersebut. Sejak itu brief
+    meminta `git commit -- <path>`.
+  - **Temuan baru, belum ditindak:** "run before every commit" untuk
+    suite benchmark lebih longgar dari praktik (stats-only per tugas,
+    penuh di akhir fase); sisa kata "persistent maps" di tabel performa
+    overview; D92 masih di `docs/decisions.md`, belum diarsipkan.
+  - Diperiksa sesi perencana: diff kedua commit lanjutan dibaca, aturan
+    file test dan file biasa dicoba dengan `hex` terpasang, dan
+    `hex test` serta build situs lolos dengan spec baru.
+
 - [ ] **DOC18: Tujuan berbahaya menjadi `about:invalid`** (D243 (f);
   kecil, sesudah DOC17 menulis kalimatnya): `Markdown.toHtml` dan penulis
   HTML `hex doc` memakai kebijakan yang sama dengan `Attr.href`, sebagai
