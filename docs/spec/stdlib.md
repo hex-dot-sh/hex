@@ -1,7 +1,5 @@
 # Hex Standard Library v0.1
 
-Oct 26, 2026 · @Damaera
-
 Hex ships one standard library large enough to build and test a production backend service with no dependencies. Names and behaviour follow JavaScript, so code reads familiar to anyone coming from JS, and every io function returns a typed `result`.
 
 ## 1. Principles
@@ -52,7 +50,7 @@ Core holds the modules every file sees. `Json`, `Console`, `Task`, `Shared` and 
 
 ### JavaScript names
 
-Primitive modules use the JavaScript name and behaviour for everything JavaScript has, and differ only where the type system asks for it. The full list is in D92.
+Primitive modules use the JavaScript name and behaviour for everything JavaScript has, and differ only where the type system asks for it.
 
 | JavaScript | Hex | Why |
 | --- | --- | --- |
@@ -325,7 +323,7 @@ let app =
   - `Upsert` and `Download` are swaps like the others (also in `Htmx.partial`, `Htmx.status` and `Htmx.Response.reswap`), with `Htmx.Upsert.script()` and `Htmx.Download.script()`. `Upsert` replaces the elements of the target with the ids of the answer and adds the others; `Download` saves the answer as a file, as an answer with `content-disposition: attachment` is, and `Htmx.Download.file(res, route)` has the browser save what a `GET` route answers while `res` is swapped in (`HX-Download`).
   - `Htmx.Ws` (`hx-ws`): `connect(route)` opens a WebSocket to a `GET` route of `Http.WebSocket.upgrade` and keeps it open (htmx reconnects after 1001, 1005, 1006 and 1011 to 1014, not after 1000), and an element with `send()` sends its form's values over it as a JSON object with the headers htmx sends with a request; `Htmx.Ws.read(message)` reads that as `{values, headers}` (values as JSON, by name, in order). What the server sends is swapped in: a page as it is (`Http.WebSocket.Text(Html.toString(page))`) into the target of the `connect` element, or `Htmx.Ws.message(page, ~target, ~swap, ~select)`, the JSON `{content, target, swap, select}` with a typed target, swap and selector.
   - A route that is not a `GET` where htmx asks with one, an id a selector cannot name, and an event name with a space or a comma panic when the page is rendered.
-- **`hx-live`** holds JavaScript in a string, which Hex otherwise keeps out of attributes. `Htmx.Live` covers the usual cases with types (D193, T244):
+- **`hx-live`** holds JavaScript in a string, which Hex otherwise keeps out of attributes. `Htmx.Live` covers the usual cases with types (D193):
   - a `state` is `Class(name)`, `Aria(name)` or `Data(name)` of the element itself, or `at(target, state)` (also written `At(target, state)`) of another one. The target is what hx-live's `q()` reads: any `Htmx.target`, with `This` for the element itself and `Find` written as `q("... in this")` (D194); a state that is `at` another panics when the page is rendered. A `Data` is read as hx-live reads it, the nearest `data-*` going up, as JSON when it is;
   - a `cond` is `Is(state)`, `Not(cond)` or `Equals(state, json)`. `Is` of a class is that the element has it, of an ARIA state that it is true, and of a `Data` that the attribute is there and is not `false`, which is how `toggle` and `take` leave it (`data-open=""`);
   - the bindings `class(name, cond)` (`:.name`), `hidden(cond)` (`:hidden`) and `text(state)` (`:text`) keep a class, the `hidden` attribute or the text in step with the state, and the actions `toggle(~on, state, ~values)` and `take(~on, state, ~among)` change it on an event (`hx-on:<event>`). `~on` is an `Htmx.trigger` (`Every` panics, as `hx-on` reads it only in its extended form, and an `Event` is lowercase); `~values` is two or more texts to go through; `~among` is the typed selector of the elements that give the state up, the siblings by default;
@@ -671,6 +669,6 @@ Everything under `hex/` ships with the compiler (section 2), so what used to be 
 
 ## 9. Open questions
 
-- Which log format is the default: text in development and JSON in production, or one format everywhere?
+- Logs are written as text now, and JSON comes later (section 4). Once it does, which is the default: text in development and JSON in production, or one format everywhere?
 - Should a package have a module of its own name, so that a driver from a package is `Mysql.connect` and not `Mysql.Driver.connect`?
 - When does `Query` take a dialect from a package, so that a database without a built-in driver can use it? This waits for compile-time reflection (Language reference, section 8).

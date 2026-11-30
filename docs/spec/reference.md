@@ -1,8 +1,6 @@
 # Hex Language Reference v0.1
 
-Oct 26, 2026 · @Damaera
-
-This tab defines Hex v0.1 construct by construct, from tokens up to whole programs. Choices that are still open are collected in section 14.
+The Language reference defines Hex v0.1 construct by construct, from tokens up to whole programs. Its main choices, with their alternatives, are collected in section 14.
 
 ## 1. Lexical structure
 
@@ -382,7 +380,7 @@ let copy = (db: Sql.t<'d>, ann: user): result<array<user>, Sql.sqlError> => {
 }
 ```
 
-`@deriving(Query.Table)` (D102, D179) works on a record, and makes it a table that `Query` reads and writes. It adds two names beside the type: the value of the table, a `Query.table<user>` named by `@Query.Table.name` or like the type, and the type of a row to insert, `userInsert` (`insert` for a type `t`), in which a field the database can fill in is optional, and one it always numbers (`@Query.Table.autoIncrement`) is left out (D181). Each field is a column named like it in snake case (`createdAt` is `created_at`), or by `@Query.Table.column(name)`; a table without a name is named after its type in snake case too, but a `type t` must write `@Query.Table.name`, since a table's name is a contract with the database and the name of a file is not (D179). The other attributes are `@Query.Table.primary` (one per table), `@Query.Table.uuid`, `@Query.Table.autoIncrement` (on an `int` primary key, numbered by the database), `@Query.Table.default(value)` (a literal, or a constructor of the field's variant), `@Query.Table.defaultNow` (on a `Date.t`, the time the row is inserted), `@Query.Table.unique`, `@Query.Table.maxLength(n)`, `@Query.Table.references(type)`, which names a table above it, or below it in the same file (one field of a cycle must be optional, D186, and so must a field that references its own table, D189), with one primary key of the field's type, and beside it `@Query.Table.onDelete(Cascade)`, `SetNull` (on an optional field) or `Restrict`: what deleting the referenced row does. `@Query.Table.index` on a field indexes its column; on the type, `@Query.Table.index([...])` and `@Query.Table.unique([...])` take two field names or more, required ones for `unique`; each takes the index's name as its last argument, `@Query.Table.index("name")`, or is named after the table and its columns (D185, D187); the names of the constraints the database makes from the table and column (`users_email_key`) are at most 63 bytes, the most Postgres keeps (D189). On the type they are usually written short, as `@primary`. A field holds what a column of `@deriving(Sql)` holds, or a `Date.t`; a variant with a payload, a nested record or an array is a compile error. The derive stands alone (D153): `Query` reads and writes the rows of a table without `@deriving(Sql)`, which is written as well only for `userToSql` and `Sql.rows`. The Standard library tab, section 6, shows queries, schemas and migrations.
+`@deriving(Query.Table)` (D102, D179) works on a record, and makes it a table that `Query` reads and writes. It adds two names beside the type: the value of the table, a `Query.table<user>` named by `@Query.Table.name` or like the type, and the type of a row to insert, `userInsert` (`insert` for a type `t`), in which a field the database can fill in is optional, and one it always numbers (`@Query.Table.autoIncrement`) is left out (D181). Each field is a column named like it in snake case (`createdAt` is `created_at`), or by `@Query.Table.column(name)`; a table without a name is named after its type in snake case too, but a `type t` must write `@Query.Table.name`, since a table's name is a contract with the database and the name of a file is not (D179). The other attributes are `@Query.Table.primary` (one per table), `@Query.Table.uuid`, `@Query.Table.autoIncrement` (on an `int` primary key, numbered by the database), `@Query.Table.default(value)` (a literal, or a constructor of the field's variant), `@Query.Table.defaultNow` (on a `Date.t`, the time the row is inserted), `@Query.Table.unique`, `@Query.Table.maxLength(n)`, `@Query.Table.references(type)`, which names a table above it, or below it in the same file (one field of a cycle must be optional, D186, and so must a field that references its own table, D189), with one primary key of the field's type, and beside it `@Query.Table.onDelete(Cascade)`, `SetNull` (on an optional field) or `Restrict`: what deleting the referenced row does. `@Query.Table.index` on a field indexes its column; on the type, `@Query.Table.index([...])` and `@Query.Table.unique([...])` take two field names or more, required ones for `unique`; each takes the index's name as its last argument, `@Query.Table.index("name")`, or is named after the table and its columns (D185, D187); the names of the constraints the database makes from the table and column (`users_email_key`) are at most 63 bytes, the most Postgres keeps (D189). On the type they are usually written short, as `@primary`. A field holds what a column of `@deriving(Sql)` holds, or a `Date.t`; a variant with a payload, a nested record or an array is a compile error. The derive stands alone (D153): `Query` reads and writes the rows of a table without `@deriving(Sql)`, which is written as well only for `userToSql` and `Sql.rows`. The Standard library, section 6, shows queries, schemas and migrations.
 
 ```rescript
 @deriving(Query.Table)
@@ -420,7 +418,7 @@ type t =
 
 - **Parameters.** A field named in the path (`:id`) is read from the path, and the others from the query string. Its type must be one that text can be read into: `int`, `string`, another number, or a variant without payloads, read by the name of its constructor. A field of the path cannot be optional; one of the query string can, and is `None` when the query leaves it out.
 - **Checked when compiling:** every path starts with `/` and has no empty segment, every `:name` of a path is a field of the record, and two routes that the same request could match are an error: the same method and the same segments, whatever the parameters are named. A static segment beside a parameter (`/users/me` and `/users/:id`) is not: the static one is taken first. Errors point at the path or the field.
-- **The derive implements `Http.Route` for the type** (D150), a trait with a route's method (`Http.Route.method`), its path with its query string (`Http.Route.href`), and the reading of a request into a route (`Http.Route.parse`). `Http.routes`, `Http.href` and `Htmx.request` use it (Standard library tab, section 5). What a route is answered with is not part of the type.
+- **The derive implements `Http.Route` for the type** (D150), a trait with a route's method (`Http.Route.method`), its path with its query string (`Http.Route.href`), and the reading of a request into a route (`Http.Route.parse`). `Http.routes`, `Http.href` and `Htmx.request` use it (Standard library, section 5). What a route is answered with is not part of the type.
 
 **Custom deriving** comes after v0.1, through compile-time reflection (D150): a derive is ordinary Hex code that implements a trait from the shape of a type, and `@deriving(Encode)` names that trait. The type of each field stays abstract in the derive and is used only through the traits its `where` names, so the derive is checked once where it is written, and an error for a type that uses it points at the field. Monomorphization turns it into specialized code as fast as hand-written. Macros that rewrite source code, like Rust's procedural macros or ReScript's PPX, are deliberately avoided, because they slow compilation and produce confusing errors.
 
@@ -477,7 +475,7 @@ let p = Vec.add({x: 1.0, y: 0.0}, {x: 0.0, y: 2.0})
 - A folder named `testdata` is never read for modules.
 - Modules that use each other, two of them or a cycle of more, are an error that names them: a module is checked after the modules it uses, so what they share goes into another module.
 - A file built on its own, with no `hex.toml` (`hex build hello.hex`), sees only the `.hex` files beside it, not those in folders below.
-- **There is no `import`.** A module is used by its name, and the name is looked for in four places, in this order: the package's own modules; the names of its `hex.toml`, which are its dependencies, each named by the last part of its name or by `as`, and the names `[modules]` gives (section 13); the modules built into the compiler, such as `Http` and `Fs` (Standard library tab, section 2); and the core modules (`Array`, `Json` and the others of the Standard library tab, section 3). An earlier place hides a later one, with no error, so a module added to a later compiler never breaks a program: `src/array.hex` is `Array` in its package. When a name is not found in such a module, the error says which file the module is and what it hides. A module of a dependency stays under the dependency's name, as in `Slugify.Text`, in whatever folder of that package its file is. A dependency may not have the name of a core module: that is an error that suggests `as`.
+- **There is no `import`.** A module is used by its name, and the name is looked for in four places, in this order: the package's own modules; the names of its `hex.toml`, which are its dependencies, each named by the last part of its name or by `as`, and the names `[modules]` gives (section 13); the modules built into the compiler, such as `Http` and `Fs` (Standard library, section 2); and the core modules (`Array`, `Json` and the others of the Standard library, section 3). An earlier place hides a later one, with no error, so a module added to a later compiler never breaks a program: `src/array.hex` is `Array` in its package. When a name is not found in such a module, the error says which file the module is and what it hides. A module of a dependency stays under the dependency's name, as in `Slugify.Text`, in whatever folder of that package its file is. A dependency may not have the name of a core module: that is an error that suggests `as`.
 - A package sees its own dependencies only, not those of the packages it depends on.
 - `open` brings `pub` items into scope; inside a block it lasts only for that block.
 - `include` copies another module's items into the current one.
@@ -546,7 +544,7 @@ switch Task.isolate(() => runJob(job)) {
 }
 ```
 
-Applications that only need to report a failure can skip defining their own error type and use the standard library's `Error.t`: any error converts into it through `?`, and `Error.context` adds what the program was doing, as in `Fs.readText(path)->Error.context("reading config")?`. The Standard library tab, section 3, covers the full module.
+Applications that only need to report a failure can skip defining their own error type and use the standard library's `Error.t`: any error converts into it through `?`, and `Error.context` adds what the program was doing, as in `Fs.readText(path)->Error.context("reading config")?`. The Standard library, section 3, covers the full module.
 
 ## 12. Concurrency
 
@@ -632,7 +630,7 @@ myapp/
       Http.hex          // module Http: the folder is no part of the name
       Http.test.hex     // tests for Http
       testdata/         // fixtures and golden files, never read for modules
-  migrations/           // one folder per database schema (Standard library tab, section 6)
+  migrations/           // one folder per database schema (Standard library, section 6)
 ```
 
 ```toml
@@ -654,7 +652,7 @@ pub let main = (args: array<string>): result<unit, appError> => {
 ```
 
 - If `main` returns an `Error`, Hex prints it through `Show` and exits with status 1; if `main` itself panics, the program exits with status 101.
-- Tests live in `.test.hex` files beside the code they test and run with `hex test`; the Standard library tab, section 7, gives the conventions.
+- Tests live in `.test.hex` files beside the code they test and run with `hex test`; the Standard library, section 7, gives the conventions.
 - `hex.toml` pins the language version, so new editions never silently change old code.
 
 ### hex.toml
@@ -666,11 +664,11 @@ pub let main = (args: array<string>): result<unit, appError> => {
 | `[workspace]` | `members` | Several packages in one repository; in the root `hex.toml` only (not built yet) |
 | `[workspace.dependencies]` | one line per package | A source and version written once for every member (not built yet) |
 | `[modules]` | `Name = "hex/<module>"` | Another name for a built-in module |
-| `[build]` | `tzdata` | What goes into the binary: `tzdata = true` adds the time zone database (Standard library tab, section 4) |
+| `[build]` | `tzdata` | What goes into the binary: `tzdata = true` adds the time zone database (Standard library, section 4) |
 | `[registry]` | `path` or `url` | A registry other than the default |
 | `[native]` | `crate` | Native code from Rust (below) |
 
-`hex.toml` says nothing about databases: a driver is chosen in code (Standard library tab, section 6), and `[sql]` or `[db]` is an error that says so. A module under `hex/` is built in, so listing one under `[dependencies]` is an error too.
+`hex.toml` says nothing about databases: a driver is chosen in code (Standard library, section 6), and `[sql]` or `[db]` is an error that says so. A module under `hex/` is built in, so listing one under `[dependencies]` is an error too.
 
 ```toml
 [dependencies]
@@ -765,7 +763,7 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 
 ## 14. Provisional decisions
 
-These choices keep the reference complete, and each can change before v0.1 is frozen.
+Choices made for v0.1, with the main alternative to each.
 
 | Decision | Chosen here | Main alternative |
 | --- | --- | --- |

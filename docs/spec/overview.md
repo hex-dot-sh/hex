@@ -1,14 +1,12 @@
 # Hex: Language Spec v0.1
 
-Oct 26, 2026 · @Damaera
-
 ## Overview
 
 Hex (hex.sh) is a strict, functional, memory-safe language for the work people use Go and Rust for: backend services, server-rendered web apps, CLIs and infrastructure. It pairs OCaml's type system and ReScript's syntax with speed aimed between Go and Rust, without a tracing GC or lifetime annotations.
 
-Full syntax and semantics: Language reference
+Full syntax and semantics: [Language reference](reference.md)
 
-Modules and APIs: Standard library
+Modules and APIs: [Standard library](stdlib.md)
 
 ### Goals
 
@@ -205,17 +203,8 @@ The suite is run before every commit and blocks changes that slow any benchmark 
 
 ## Open questions and next steps
 
-Four design questions remain before a prototype; the first two shape the most code.
+Three design questions remain.
 
 - Traits: add associated types and trait objects (dyn) after v0.1?
-- Shared mutable cells: accept leaks from cycles as Rust does, or forbid cycles statically?
 - Test fakes: should user modules get the same task-local override mechanism that stdlib io uses?
 - Name: Hex, at hex.sh. It overlaps with Elixir's Hex package manager (hex.pm); .hex files are otherwise used for Intel HEX firmware dumps. Keep both, or adjust?
-
-* [ ] Port ReScript's grammar to a Rust parser and define the Hex grammar.
-* [ ] Prototype the type checker in Rust.
-* [ ] Prototype Perceus lowering to Cranelift, with borrowed parameters by default.
-* [ ] Build the benchmark suite from the Performance plan and run it in CI from the first prototype.
-* [ ] Prototype request arenas with escape analysis.
-* [ ] Design the `Task`, `Shared` and `Channel` runtime.
-* [ ] Build the Rust bridge: the `#[export]` macro and the generated Hex bindings.
