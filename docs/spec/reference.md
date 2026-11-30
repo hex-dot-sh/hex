@@ -659,9 +659,9 @@ pub let main = (args: array<string>): result<unit, appError> => {
 | Section | Keys | For |
 | --- | --- | --- |
 | `[package]` | `name`, `version`, `hex` | The package and the language version it is written in |
-| `[dependencies]` | one line per package | Packages from a registry, a folder or a git repository |
-| `[workspace]` | `members` | Several packages in one repository; in the root `hex.toml` only |
-| `[workspace.dependencies]` | one line per package | A source and version written once for every member |
+| `[dependencies]` | one line per package | Packages from a registry, a folder or a git repository (not built yet) |
+| `[workspace]` | `members` | Several packages in one repository; in the root `hex.toml` only (not built yet) |
+| `[workspace.dependencies]` | one line per package | A source and version written once for every member (not built yet) |
 | `[modules]` | `Name = "hex/<module>"` | Another name for a built-in module |
 | `[build]` | `tzdata` | What goes into the binary: `tzdata = true` adds the time zone database (Standard library tab, section 4) |
 | `[registry]` | `path` or `url` | A registry other than the default |
@@ -684,8 +684,8 @@ HexHttp = "hex/http"       # when a package of your own is named Http
 
 - **Names.** The key is the package's name: its name in the registry, or for a folder or a git repository the `name` in its own `hex.toml`; another key is an error that says the right one. In code the package is the module named by the last part of the key with a capital (`acme/slugify` is `Slugify`), or by `as`.
 - **`path`** reads a folder as it is now, with the changes that are not committed.
-- **`git`** (D111, D139) reads one commit, of a URL or of a folder on this machine. One of `tag`, `rev` or `branch` is required. `dir` names the package's folder in the repository, for a repository that holds several. `hex.lock` records the commit and a checksum of its contents, so a tag that was moved is an error, and a `branch` moves only with `hex update`. A package with a git dependency cannot be published to a registry.
-- **Workspaces** (D110, D139). The root `hex.toml` lists the member folders. There is one `hex.lock` and one `target/`, in the root, and one version of each package for all members. `hex build`, `hex test` and `hex fmt` run for every member from the root, or for one with `-p <member>`. `{ workspace = true }` takes the member of that name, or the line of that name in `[workspace.dependencies]`. Members that depend on each other in a circle are an error; types that two members share go in a member of their own.
+- **`git`** (D111, D139; not built yet) reads one commit, of a URL or of a folder on this machine. One of `tag`, `rev` or `branch` is required. `dir` names the package's folder in the repository, for a repository that holds several. `hex.lock` records the commit and a checksum of its contents, so a tag that was moved is an error, and a `branch` moves only with `hex update`. A package with a git dependency cannot be published to a registry.
+- **Workspaces** (D110, D139; not built yet). The root `hex.toml` lists the member folders. There is one `hex.lock` and one `target/`, in the root, and one version of each package for all members. `hex build`, `hex test` and `hex fmt` run for every member from the root, or for one with `-p <member>`. `{ workspace = true }` takes the member of that name, or the line of that name in `[workspace.dependencies]`. Members that depend on each other in a circle are an error; types that two members share go in a member of their own.
 
 ```toml
 # hex.toml in the root
@@ -700,11 +700,11 @@ slugify = "1.2"
 | --- | --- |
 | `hex add slugify`, `hex add slugify@1.2` | Adds a package from the registry |
 | `hex add --path ../utils` | Adds a folder |
-| `hex add --git <url> --tag v3.0.0 --dir v3` | Adds a commit of a git repository; `--rev` and `--branch` instead of `--tag`, and `--as` |
-| `hex add github.com/gofiber/fiber@v3.0.0` | The same, shorter: an argument that starts with a host is a git repository, and without `@` its highest version tag is taken |
-| `hex update` | Moves the `branch` dependencies to their newest commits |
-| `hex fetch` | Downloads what `hex.lock` names, so that a build needs no network; `--locked` fails when `hex.lock` would change |
-| `hex cache clean` | Empties the cache of downloaded packages in `~/.hex/cache` |
+| `hex add --git <url> --tag v3.0.0 --dir v3` | Adds a commit of a git repository; `--rev` and `--branch` instead of `--tag`, and `--as` (not built yet) |
+| `hex add github.com/gofiber/fiber@v3.0.0` | The same, shorter: an argument that starts with a host is a git repository, and without `@` its highest version tag is taken (not built yet) |
+| `hex update` | Moves the `branch` dependencies to their newest commits (not built yet) |
+| `hex fetch` | Downloads what `hex.lock` names, so that a build needs no network; `--locked` fails when `hex.lock` would change (not built yet) |
+| `hex cache clean` | Empties the cache of downloaded packages in `~/.hex/cache` (not built yet) |
 
 ### Native code from Rust
 

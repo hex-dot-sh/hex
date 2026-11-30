@@ -23,7 +23,7 @@ Everything in this document ships with the compiler. There are no official packa
 | --- | --- | --- | --- |
 | Core | none | Primitives, data structures, and the modules the language itself uses: `Error`, `Console`, `Json`, `Task`, `Shared`, `Channel` | Always in scope |
 | Built-in modules | `hex/<name>` | System, network, formats, security, databases, tooling | Used by name, with nothing to write |
-| Third-party packages | named in `hex.toml` | Whatever a registry, a git repository or a folder holds | Used by the name `hex.toml` gives them |
+| Third-party packages | named in `hex.toml` | Whatever a registry, a git repository (not built yet) or a folder holds | Used by the name `hex.toml` gives them |
 
 - **No imports.** Hex has no `import` (D138). A module is found by its name: in the package itself first, then among the dependencies in `hex.toml`, then among the built-in modules (Language reference, section 9). `Http.serve` and `Fs.readText` work in a file with nothing written above them.
 - **Paths** name a built-in module in documentation and in `hex.toml`: `Http` is `hex/http`. When a package of your own takes a built-in module's name, `[modules]` in `hex.toml` gives the built-in one another name (Language reference, section 13).
@@ -115,7 +115,7 @@ The system modules cover what Go's `os`, `path`, `os/exec` and `time` packages a
 | `Time`, `Duration` | `hex/time`, `hex/duration` | Wall clock and monotonic clock for measuring, `Duration`, formatting | Nothing |
 | `Date` | `hex/date` | Calendar dates like JS `Date`: `Date.make()`, `getFullYear`, `getMonth`, `setDate`, `toISOString`; local time, UTC and named time zones | Nothing; `Date.fromString` returns `option` |
 | `Console` | core | stdout, stderr, reading stdin lines | Nothing |
-| `Log` | `hex/log` | Structured logging: levels, fields, text or JSON output | Nothing |
+| `Log` | `hex/log` | Structured logging: levels, fields, text output, and JSON output (not built yet) | Nothing |
 
 ```rescript
 let config = Fs.readText("config.toml")?
@@ -608,6 +608,7 @@ let exampleSplit = () => {
 hex test                      # every package
 hex test ./net/...            # one subtree (./net: only that folder)
 hex test -run Split           # tests whose name matches
+hex test -v                   # every test, passed or not
 hex test -bench Split         # benchmarks
 hex test -bench . -benchtime 100x  # each benchmark 100 times (or 2s)
 hex test -fuzz fuzzSplitJoin  # fuzz until stopped

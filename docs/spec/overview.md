@@ -151,13 +151,14 @@ The compiler, runtime and tooling are written in Rust, which gives native access
 | `hex prof` | Profiler in pprof format; also reports unexpected heap allocations and large copy-on-write copies |
 | `hex html-to-hex` | Turns a pasted HTML snippet into Hex Html code |
 | `hex fmt` | One canonical formatter, no options |
-| `hex add` | Package manager with a lockfile: packages from a versioned registry, a folder or a git repository; `hex fetch` downloads them ahead, `hex update` moves branches |
+| `hex add` | Package manager with a lockfile: packages from a versioned registry, a folder or a git repository (not built yet); `hex fetch` downloads them ahead, `hex update` moves branches (not built yet) |
+| `hex publish` | Writes the package to a registry, with prebuilt native code for each target on request (`--native-targets`) |
 | `hex db` | Database migrations from the schemas written in code: `generate`, `migrate`, `push` |
 | `hex doc` | Documentation generated from pub items and doc comments |
 | `hex doc --json` | The same modules and items as one file, `target/doc/doc.json`, for programs to read (D211); its shape is in `hex help doc`, with `version: 1`, and may change before v0.1 |
 | `hex lsp` | Language server for editors |
 
-The standard library ships HTTP/1.1 and HTTP/2, TLS, WebSockets, Elm-style HTML rendering with typed htmx, JSON via `@deriving(Json)`, CLI parsing, logging, time, and a common SQL interface with typed queries and the PostgreSQL and SQLite drivers. All of it comes with the compiler, and a module is used by its name: Hex has no `import`. Native code is written in Rust and exposed with `#[export]` from the crate `hex_ffi`, which generates safe Hex bindings; there is no direct C interface. v1 targets Linux and macOS on x86-64 and arm64; Windows comes later (D113). `hex build --target` builds for any of them from either OS (D127): `x86_64-linux`, `aarch64-linux`, `x86_64-macos` or `aarch64-macos`. A Linux binary built that way is linked statically with musl by `zig cc`, so it runs on any distribution; building for macOS on Linux needs Apple's SDK in `SDKROOT`.
+The standard library ships HTTP/1.1 and HTTP/2, TLS, WebSockets, Elm-style HTML rendering with typed htmx, JSON via `@deriving(Json)`, CLI parsing, logging, time, and a common SQL interface with typed queries and the PostgreSQL, SQLite and Turso drivers. All of it comes with the compiler, and a module is used by its name: Hex has no `import`. Native code is written in Rust and exposed with `#[export]` from the crate `hex_ffi`, which generates safe Hex bindings; there is no direct C interface. v1 targets Linux and macOS on x86-64 and arm64; Windows comes later (D113). `hex build --target` builds for any of them from either OS (D127): `x86_64-linux`, `aarch64-linux`, `x86_64-macos` or `aarch64-macos`. A Linux binary built that way is linked statically with musl by `zig cc`, so it runs on any distribution; building for macOS on Linux needs Apple's SDK in `SDKROOT`.
 
 ## Performance plan
 
@@ -185,7 +186,7 @@ Each HTTP handler runs with its own arena: everything the request allocates goes
 ### Data layout
 
 - Strings up to 7 bytes are stored in the value itself, with no allocation (D131).
-- Arrays of records store the records flat and unboxed, not as pointers.
+- Arrays of records store the records flat and unboxed, not as pointers (not built yet).
 - `Map` and `Set` change in place when nothing else holds them; `option` of a pointer takes no extra space: `None` is a value no pointer has (D132).
 - `array` is the only built-in sequence. Pattern matching with `[x, ...rest]` takes a slice of the same memory instead of copying, so recursive code stays fast.
 
