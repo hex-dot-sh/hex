@@ -158,7 +158,7 @@ let read = (path: string): result<string, Fs.fsError> => Fs.readText(path)
 - **Optional arguments** take a default (`~greeting="Hello"`) or arrive as `option` when declared with `=?`.
 - **Signature order:** parameters, then return type, then trait bounds after `where`.
 - **Type variables** such as `'a` stand for any type the caller chooses, and mean the same type throughout the definition that names them first. A local function can be generic too: in `let id = (x: 'b): 'b => x` inside another function, `'b` is `id`'s own, unless an enclosing annotation already names `'b`.
-- **Closures** capture values by reference count. A closure may change a `let mut` variable when the function it is passed to neither stores it nor runs it on another task, as with `Array.forEach`, `Array.sort` or `Shared.modify`. The compiler infers this for every function parameter, with no annotation, and `hex doc` shows it. Other closures capture the variable's value at the moment they are created. A closure handed over as a value is kept: `Array.push`, `Map.set`, `Channel.send` and `Shared.make` take what they are given, so a closure passed to one cannot change a `let mut` variable. And while a function changes a variable in place, as `xs->Array.sort(...)` does, the closure it runs may read that variable but not change it.
+- **Closures** capture values by reference count. A closure may change a `let mut` variable when the function it is passed to neither stores it nor runs it on another task, as with `Array.forEach`, `Array.sort` or `Shared.modify`. The compiler infers this for every function parameter, with no annotation, and `hex doc` shows it (not built yet). Other closures capture the variable's value at the moment they are created. A closure handed over as a value is kept: `Array.push`, `Map.set`, `Channel.send` and `Shared.make` take what they are given, so a closure passed to one cannot change a `let mut` variable. And while a function changes a variable in place, as `xs->Array.sort(...)` does, the closure it runs may read that variable but not change it.
 - **Tuple parameters:** a parameter can be a tuple pattern, so pairs read as in JavaScript's `([k, v]) => ...`: ``m->Map.entries->Array.map(((k, v)) => `${k}=${v}`)``.
 - **Tail calls** never grow the stack, including mutual recursion, so recursion is a safe replacement for loops.
 
@@ -708,7 +708,7 @@ slugify = "1.2"
 
 ### Native code from Rust
 
-Hex has no direct C interface and no raw pointers. Native code is written in Rust, marked with `#[hex::export]`, and `hex build` compiles it and generates safe Hex bindings. C libraries are reached through their Rust crates, such as `rusqlite` for SQLite.
+Hex has no direct C interface and no raw pointers. Native code is written in Rust, marked with `#[export]` from the crate `hex_ffi`, and `hex build` compiles it and generates safe Hex bindings. C libraries are reached through their Rust crates, such as `rusqlite` for SQLite.
 
 ```rust
 // native/src/lib.rs
@@ -747,9 +747,9 @@ let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
 | `Option<T>` | `option<T>` |
 | `Result<T, E>` | `result<T, E>` |
 | `i32`, `u8`, `f64` and other numbers | `i32`, `u8`, `float` and other numbers |
-| `#[hex::record] struct` | Record |
-| `#[hex::variant] enum` | Variant |
-| `#[hex::opaque] struct` | Opaque type; Rust's `Drop` runs when the last Hex holder is done |
+| `#[record] struct` | Record |
+| `#[variant] enum` | Variant |
+| `#[opaque] struct` | Opaque type; Rust's `Drop` runs when the last Hex holder is done |
 
 - **Names** are converted to Hex style: `resize_image` becomes `resizeImage`.
 - **`#[export(blocking)]`** is for a call that may take long. It runs on the stack of the worker thread while the Hex task waits, so a short call costs no switch to another thread; when a call lasts, another worker thread takes over that worker's tasks, so the scheduler never stalls (D130).
@@ -790,7 +790,7 @@ These choices keep the reference complete, and each can change before v0.1 is fr
 | Field mutability | Fields immutable unless mut; changing one also needs let mut | Every field changeable through let mut, as in Rust |
 | Ownership annotations | None; stack, heap and in-place updates are inferred, and hex prof reports surprises | local and unique modes, as in OCaml's modes and Rust |
 | Effects | None; the runtime suspends tasks on io, and stdlib io offers task-local test overrides | Typed effects with handlers, as in Koka |
-| Foreign code | Rust only, through #\[hex::export\]; no raw pointers in Hex | Direct C through @extern in unsafe modules |
+| Foreign code | Rust only, through #\[export\] of hex\_ffi; no raw pointers in Hex | Direct C through @extern in unsafe modules |
 | Code generation | Native code through Cranelift and LLVM | Emit Rust source and let rustc compile it |
 | Float equality | NaN equals NaN and sorts last; 0.0 equals -0.0 (SameValueZero) | IEEE comparison, with floats excluded from Eq, Ord and Hash as in Rust |
 | Task stacks | 1 MB virtual reservation per task with a guard page; overflow panics the task | Small stacks copied as they grow, as in Go |

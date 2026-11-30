@@ -88,7 +88,7 @@ Memory is reclaimed by compile-time reference counting with in-place reuse, foll
 4. **Mutable value semantics.** `let mut` variables can be reassigned and changed in place. If the data is also held elsewhere, the first write copies it, so a change is never visible through another name; later writes are free.
 5. **Stack or heap is automatic.** Escape analysis puts values that never leave their function on the stack, and `hex prof` reports unexpected heap allocations; there are no ownership annotations.
 
-Mutable state shared between tasks lives in `Shared` values. Cycles can form only through these; they leak but stay memory-safe, as with Rust's `Rc`, and debug builds report them. Hex code has no raw pointers at all: native code lives in Rust, behind the bridge.
+Mutable state shared between tasks lives in `Shared` values. Cycles can form only through these; they leak but stay memory-safe, as with Rust's `Rc`, and debug builds report them (not built yet). Hex code has no raw pointers at all: native code lives in Rust, behind the bridge.
 
 ## Errors
 
@@ -116,7 +116,7 @@ let testLoad = () => Fs.withMemory(files, () => loadConfig("app.toml"))
 Code is written in direct style, like Go, and runs on green threads. Data races cannot happen: shared data is immutable, `let mut` variables never leave their task, and data that many tasks change lives in `Shared`.
 
 - **No colored functions.** The runtime suspends a task whenever it waits on io, so there is no `async`/`await` split.
-- **Runtime.** An M:N work-stealing scheduler parks tasks on io, using io\_uring, kqueue or IOCP depending on the OS. Each task reserves 1 MB of virtual stack with a guard page; only touched pages use RAM, and an overflow panics that task alone.
+- **Runtime.** An M:N work-stealing scheduler parks tasks on io, using epoll or kqueue depending on the OS. Each task reserves 1 MB of virtual stack with a guard page; only touched pages use RAM, and an overflow panics that task alone.
 - **Structured tasks.** `Task.scope` guarantees every task finishes before the scope returns; failure and cancellation propagate to siblings.
 - **Three tools.** `Task` runs work at the same time, `Shared` holds a value many tasks read and change, and `Channel` passes values between tasks. Immutable values cross threads freely, and there are no user-visible locks.
 - **Cheap counts.** Reference counts stay non-atomic until a value is first shared across threads, then switch to atomic, as in Lean 4.
@@ -157,7 +157,7 @@ The compiler, runtime and tooling are written in Rust, which gives native access
 | `hex doc --json` | The same modules and items as one file, `target/doc/doc.json`, for programs to read (D211); its shape is in `hex help doc`, with `version: 1`, and may change before v0.1 |
 | `hex lsp` | Language server for editors |
 
-The standard library ships HTTP/1.1 and HTTP/2, TLS, WebSockets, Elm-style HTML rendering with typed htmx, JSON via `@deriving(Json)`, CLI parsing, logging, time, and a common SQL interface with typed queries and the PostgreSQL and SQLite drivers. All of it comes with the compiler, and a module is used by its name: Hex has no `import`. Native code is written in Rust and exposed with `#[hex::export]`, which generates safe Hex bindings; there is no direct C interface. v1 targets Linux and macOS on x86-64 and arm64; Windows comes later (D113). `hex build --target` builds for any of them from either OS (D127): `x86_64-linux`, `aarch64-linux`, `x86_64-macos` or `aarch64-macos`. A Linux binary built that way is linked statically with musl by `zig cc`, so it runs on any distribution; building for macOS on Linux needs Apple's SDK in `SDKROOT`.
+The standard library ships HTTP/1.1 and HTTP/2, TLS, WebSockets, Elm-style HTML rendering with typed htmx, JSON via `@deriving(Json)`, CLI parsing, logging, time, and a common SQL interface with typed queries and the PostgreSQL and SQLite drivers. All of it comes with the compiler, and a module is used by its name: Hex has no `import`. Native code is written in Rust and exposed with `#[export]` from the crate `hex_ffi`, which generates safe Hex bindings; there is no direct C interface. v1 targets Linux and macOS on x86-64 and arm64; Windows comes later (D113). `hex build --target` builds for any of them from either OS (D127): `x86_64-linux`, `aarch64-linux`, `x86_64-macos` or `aarch64-macos`. A Linux binary built that way is linked statically with musl by `zig cc`, so it runs on any distribution; building for macOS on Linux needs Apple's SDK in `SDKROOT`.
 
 ## Performance plan
 
@@ -168,7 +168,7 @@ Hex's main runtime costs are reference counting and allocation, so the plan atta
 | Request arenas | Counting and freeing of request-scoped data | 1 | Region inference in MLKit; Go's arena experiment |
 | Borrowed parameters by default | Count updates on arguments a function only reads | 1 | Lean 4, Koka |
 | Errors compiled as return values | Stack unwinding; errors cost nothing on the success path | 1 | Rust `Result`, Swift typed throws |
-| Benchmark suite in CI | Silent regressions; tests the speed goal with data | 1 | TechEmpower, Go's benchmarks |
+| Benchmark suite run before every commit | Silent regressions; tests the speed goal with data | 1 | TechEmpower, Go's benchmarks |
 | Immortal values | Counting of constants, literals and startup config | 2 | CPython 3.12 immortal objects |
 | Biased reference counting | Atomic updates on values shared across threads | 2 | CPython free-threaded build (PEP 703) |
 | Closure inlining | Closure allocation and indirect calls in `map`, `filter`, `reduce` | 2 | Rust iterators, MLton |
@@ -186,12 +186,12 @@ Each HTTP handler runs with its own arena: everything the request allocates goes
 
 - Strings up to 7 bytes are stored in the value itself, with no allocation (D131).
 - Arrays of records store the records flat and unboxed, not as pointers.
-- `Map` and `Set` are B-trees that change in place when nothing else holds them; `option` of a pointer takes no extra space: `None` is a value no pointer has (D132).
+- `Map` and `Set` change in place when nothing else holds them; `option` of a pointer takes no extra space: `None` is a value no pointer has (D132).
 - `array` is the only built-in sequence. Pattern matching with `[x, ...rest]` takes a slice of the same memory instead of copying, so recursive code stays fast.
 
 ### Benchmarks and targets
 
-The suite runs on every commit and blocks changes that slow any benchmark by more than 5%, so the numbers measured so far are a floor. The targets below come from those measurements; HTTP is measured with the load generator on a separate machine.
+The suite is run before every commit and blocks changes that slow any benchmark by more than 5%, so the numbers measured so far are a floor. The targets below come from those measurements; HTTP is measured with the load generator on a separate machine.
 
 | Benchmark | Measures | Target |
 | --- | --- | --- |
@@ -217,4 +217,4 @@ Four design questions remain before a prototype; the first two shape the most co
 * [ ] Build the benchmark suite from the Performance plan and run it in CI from the first prototype.
 * [ ] Prototype request arenas with escape analysis.
 * [ ] Design the `Task`, `Shared` and `Channel` runtime.
-* [ ] Build the Rust bridge: the `#[hex::export]` macro and the generated Hex bindings.
+* [ ] Build the Rust bridge: the `#[export]` macro and the generated Hex bindings.
