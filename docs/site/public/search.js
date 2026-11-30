@@ -19,7 +19,6 @@
 
   var index = null; // the prepared entries, once loaded
   var loading = null; // the promise of the load, while there is one
-  var failed = false;
   var shown = []; // the results on screen, as entries
 
   var box = document.createElement("div");
@@ -62,11 +61,9 @@
         })
         .then(function (entries) {
           index = entries.map(prepare);
-          failed = false;
         })
         .catch(function () {
-          failed = true;
-          loading = null; // the next use tries again
+          loading = null; // the next input or focus tries again
         });
     }
     return loading;
@@ -204,23 +201,26 @@
     shown = [];
   }
 
-  // The query as it is now; a load that finishes later draws only if the
-  // query is still the one it was started for.
+  // The query as it is now. A load draws its result only when the box still
+  // holds the query it was started for (a later input has its own call), and
+  // it never starts another load: a failed one is tried again by the next
+  // input or focus of the user, one fetch each, not by itself.
   function update() {
     var query = input.value;
     if (lower(query).replace(/\s+/g, "") === "") {
       close();
       return;
     }
-    if (!index) {
-      note("Loading...", false);
-      load().then(function () {
-        if (input.value === query) update();
-      });
-      if (failed) note("The search index could not be loaded.", true);
+    if (index) {
+      show(search(query));
       return;
     }
-    show(search(query));
+    note("Loading...", false);
+    load().then(function () {
+      if (input.value !== query) return;
+      if (index) show(search(query));
+      else note("The search index could not be loaded.", true);
+    });
   }
 
   input.addEventListener("focus", load);

@@ -596,3 +596,36 @@ let testTheScriptWritesNoHtml = () => {
   Test.equal(source->String.includes("/search.json"), true)
   Ok()
 }
+
+// A load that failed is not asked again by the code that heard of it: the
+// callback of `load().then(...)` in `update` draws, and starts nothing (it
+// once called `update` again, which called `load` again, without end while
+// `search.json` could not be fetched). A text test, since there is no
+// JavaScript to run here; the browser was tried by hand (doc12.md).
+let testAFailedLoadIsNotTriedAgainByItself = () => {
+  let source = switch Fs.readText("public/search.js") {
+  | Ok(text) => text
+  | Error(_) => {
+    Test.fatal("cannot read public/search.js: run the tests from docs/site/")
+    ""
+  }
+  }
+  let inUpdate = String.split(source, "function update() {")
+  Test.equal(Array.length(inUpdate), 2)
+  let body = Array.get(inUpdate, 1)->Option.getOr("")
+  // The function ends at the first line that closes it, as the file is written.
+  let whole = String.split(body, "\n  }\n")->Array.get(0)->Option.getOr("")
+  let afterThen = String.split(whole, "load().then(function () {")
+  Test.equal(Array.length(afterThen), 2)
+  let callback = Array.get(afterThen, 1)->Option.getOr("")
+  Test.equal(callback->String.includes("load("), false)
+  Test.equal(callback->String.includes("update("), false)
+  Test.equal(
+    callback->String.includes("The search index could not be loaded."),
+    true,
+  )
+  // `load()` is written twice: where it is defined, and in `update`; the
+  // `focus` listener is given `load` itself.
+  Test.equal(Array.length(String.split(source, "load()")) - 1, 2)
+  Ok()
+}
