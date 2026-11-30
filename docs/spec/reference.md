@@ -243,6 +243,7 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 - **Changing a field** needs a `let mut` variable and a `mut` field. Spread always works, because it builds a new record rather than changing one.
 - **Optional fields** (`age?: int`) can be left out when building a record and are read as `option<int>`. Writing `age: 54` stores `Some(54)`, and `age: ?maybeAge` passes an existing `option`.
 - **In JSON,** an optional field that is `None` is left out entirely, while a plain `option` field is sent as `null`.
+- **Field shorthand:** a field whose value is the variable of the same name is written once, in a record as in a pattern: `{email, name: form.name}` is `{email: email, name: form.name}`, and `let {name, id} = user` binds both fields. One name alone in braces is a block, as in ReScript: `{name}` is the value of `name`, so a record with one field is written `{name: name}`. In a pattern, `{name}` is that one field, as in `Circle({radius})`.
 
 | Type | Literal | Notes |
 | --- | --- | --- |
