@@ -571,7 +571,7 @@ Testing follows Go: test files sit beside the code, functions are found by name,
 | `example` | `() => unit`, ending in `// Output:` | A checked example, also shown by `hex doc` |
 
 - **Files:** `Strings.test.hex` holds the tests of the module `Strings`, by its name: it sits beside `Strings.hex` by convention, sees its private items, and is left out of builds (D136).
-- **Examples in doc comments** (D114): each `hex` fence under `## Examples` in the doc comment of a `pub` item is run by `hex test`. Every line that is a `bool` expression must be `true`, and a failure points at the line in the comment. An example sees only `pub` items, as code outside the module does, and a fence marked `hex ignore` is not run, for an example that needs a network or a file. This holds for your packages as for the standard library.
+- **Examples in doc comments** (D114): each `hex` fence under `## Examples` in the doc comment of a `pub` item is run by `hex test`. Every line that is a `bool` expression must be `true`, and a failure points at the line in the comment. An example sees only `pub` items, as code outside the module does: it is code in another file, and names them with the module's name (`Strings.split`). A fence marked `hex ignore` is not run, for an example that needs a network or a file. This holds for your packages as for the standard library.
 - **Subtests:** `Test.run(name, f)` gives each table case its own name and result.
 - **Checks:** `Test.equal` prints a diff on mismatch; `Test.error` records a failure and continues, while `Test.fatal` stops the test.
 - **Fixtures:** a `testdata/` folder beside the tests holds inputs and golden files. `Test.golden(name, output)` compares `output` with `testdata/<name>.golden` in the folder of the test file, byte for byte; a file that differs or is missing fails the test, which goes on, naming the file and the first line that differs. `hex test -update` writes the files that differ or are missing instead, folders too, and says which (D166).
@@ -579,6 +579,7 @@ Testing follows Go: test files sit beside the code, functions are found by name,
 - **Fuzz corpus:** failing inputs are saved under `testdata/fuzz/` and rerun as ordinary tests. A failing input is first shrunk to the simplest one that still fails; each file holds `hex fuzz v1`, then one JSON value per parameter, as `@deriving(Json)` writes it.
 - **Benchmarks:** as in Go, each prints its iterations, nanoseconds, bytes and allocations per iteration; `Bench.loop` runs once per benchmark, in rounds that grow until one lasts `-benchtime` (1 s).
 - **Coverage:** `-cover` measures, as `go test -cover` does, which statements of the package the tests run: the bodies of its functions and closures, cut into blocks at each branch, not test files, generated code, the standard library or dependencies (`hex test -std -cover` measures the standard library by the examples in its doc comments instead, D168). It prints a line for each function and file and the total, and the share on the package line; `-covermode` is `set` (the default), or `count` or `atomic` for how many times; `-coverprofile <file>` writes the blocks in Go's profile format (D167).
+- **Output:** only failures are printed, then one line for the package; `-v` prints every test, passed or not. What a test writes, with `Console.log` or otherwise, is printed with its result only when it fails or with `-v`, as `go test` does (not built yet).
 
 ```rescript
 // Strings.test.hex
@@ -635,7 +636,7 @@ Every io module also ships test overrides that replace the real implementation f
 // Cleanup.test.hex
 let testRemovesCompressedLogs = () => {
   let files = Map.fromEntries([("logs/a.gz", ""), ("logs/b.txt", "")])
-  let (_, after) = Fs.withMemory(files, () => Cleanup.run("logs"))
+  let (_, after) = Fs.withMemory(files, () => run("logs"))
   Test.equal(after->Map.keys, ["logs/b.txt"])
 }
 ```
