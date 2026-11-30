@@ -32,7 +32,7 @@ Everything in this document ships with the compiler. There are no official packa
 
 Core modules other than `Console`, `Task`, `Shared` and `Channel` need no operating system, which leaves room for the embedded mode deferred from v1.
 
-## 3. core modules
+## 3. Core modules
 
 Core holds the modules every file sees. `Json`, `Console`, `Task`, `Shared` and `Channel` are core too, and are described in sections 4 and 6.
 
