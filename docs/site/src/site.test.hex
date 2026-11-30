@@ -95,6 +95,7 @@ let smallFiles = (): Map.t<string, string> =>
   Map.fromEntries(
     [
       ("public/style.css", "body {}"),
+      ("public/search.js", "run()"),
       ("spec/overview.md", smallOverview),
       ("spec/reference.md", smallReference),
       ("spec/stdlib.md", smallStdlib),
@@ -320,15 +321,19 @@ let testTheBuildWritesEveryPage = () => {
       "dist/reference/1-lexical-structure/index.html",
       "dist/reference/2-types/index.html",
       "dist/reference/index.html",
+      "dist/search.js",
+      "dist/search.json",
       "dist/std/Array/index.html",
       "dist/std/Error/index.html",
       "dist/std/Http/index.html",
       "dist/std/Option/index.html",
       "dist/std/Test/index.html",
+      "dist/std/all/index.html",
       "dist/std/index.html",
       "dist/stdlib/1-principles/index.html",
       "dist/stdlib/index.html",
       "dist/style.css",
+      "public/search.js",
       "public/style.css",
       "spec/overview.md",
       "spec/reference.md",
@@ -536,6 +541,7 @@ let testTwoHeadingsWithOneAddressStopTheBuild = () => {
   let files = Map.fromEntries(
     [
       ("public/style.css", "body {}"),
+      ("public/search.js", "run()"),
       ("spec/overview.md", smallOverview),
       ("spec/reference.md", twins),
       ("spec/stdlib.md", smallStdlib),
@@ -574,6 +580,7 @@ let testAMissingSpecFileNamesItsPathAndTheFlag = () => {
   let files = Map.fromEntries(
     [
       ("public/style.css", "body {}"),
+      ("public/search.js", "run()"),
       ("spec/overview.md", smallOverview),
       ("spec/stdlib.md", smallStdlib),
       ("target/doc/doc.json", smallDoc()),
@@ -855,6 +862,7 @@ let testABadDocJsonStopsTheBuild = () => {
     let files = Map.fromEntries(
       [
         ("public/style.css", "body {}"),
+        ("public/search.js", "run()"),
         ("spec/overview.md", smallOverview),
         ("spec/reference.md", smallReference),
         ("spec/stdlib.md", smallStdlib),
@@ -898,6 +906,7 @@ let testAMissingDocJsonStopsTheBuild = () => {
   let files = Map.fromEntries(
     [
       ("public/style.css", "body {}"),
+      ("public/search.js", "run()"),
       ("spec/overview.md", smallOverview),
       ("spec/reference.md", smallReference),
       ("spec/stdlib.md", smallStdlib),
@@ -1313,7 +1322,9 @@ let testEveryModuleOfTheFileHasAPage = () => {
   | Error(message) => Test.fatal(message)
   | Ok(books) => {
     let pages = App.paths(books, api)
-    ->Array.filter(path => String.startsWith(path, "/std/"))
+    ->Array.filter(
+      path => String.startsWith(path, "/std/") && path != "/std/all",
+    )
     Test.equal(Array.length(pages), Array.length(std))
   }
   }

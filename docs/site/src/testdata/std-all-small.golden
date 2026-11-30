@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>All items | Hex</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/search.js" defer>
+</script>
+</head>
+<body>
+<header>
+<nav aria-label="Site">
+<a href="/">Hex</a>
+<a href="/overview">Overview</a>
+<a href="/reference">Language</a>
+<a href="/stdlib">Library text</a>
+<a href="/std">Modules</a>
+</nav>
+<form class="search" role="search" action="/std/all" method="get">
+<label for="search-q">Search</label>
+<input id="search-q" type="search" name="q" placeholder="Search the docs" autocomplete="off">
+<button type="submit">Search</button>
+</form>
+</header>
+<div class="page">
+<aside aria-label="In this section">
+<nav>
+<ul>
+<li>
+<a href="/std">All modules</a>
+</li>
+</ul>
+</nav>
+</aside>
+<aside class="contents" aria-label="On this page">
+<nav>
+<ul>
+<li>
+<a href="#letter-c">C</a>
+</li>
+<li>
+<a href="#letter-e">E</a>
+</li>
+<li>
+<a href="#letter-f">F</a>
+</li>
+<li>
+<a href="#letter-g">G</a>
+</li>
+<li>
+<a href="#letter-h">H</a>
+</li>
+<li>
+<a href="#letter-l">L</a>
+</li>
+<li>
+<a href="#letter-m">M</a>
+</li>
+<li>
+<a href="#letter-r">R</a>
+</li>
+</ul>
+</nav>
+</aside>
+<main>
+<h1>All items</h1>
+<p>The 11 items of the standard library by name. Each one links to its place in the page of its module; <a href="/std">the modules</a> are listed by themselves.</p>
+<section class="all-items">
+<section>
+<h2 id="letter-c">C</h2>
+<ul>
+<li>
+<a href="/std/Error#context">
+<code>context</code>
+</a>
+<span class="count"> let in Error</span>
+<span class="summary"> Adds Error.make to a failure.</span>
+</li>
+<li>
+<a href="/std/Http#Cookie">
+<code>Cookie</code>
+</a>
+<span class="count"> module in Http</span>
+<span class="summary"> Cookies: Cookie.key signs them.</span>
+</li>
+<li>
+<a href="/std/Http#Cookie.key">
+<code>Cookie.key</code>
+</a>
+<span class="count"> type in Http</span>
+</li>
+<li>
+<a href="/std/Http#Cookie.key-2">
+<code>Cookie.key</code>
+</a>
+<span class="count"> let in Http</span>
+<span class="summary"> Makes a key.</span>
+</li>
+</ul>
+</section>
+<section>
+<h2 id="letter-e">E</h2>
+<ul>
+<li>
+<a href="/std/Test#equal">
+<code>equal</code>
+</a>
+<span class="count"> let in Test</span>
+<span class="summary"> Checks that two values are equal.</span>
+</li>
+</ul>
+</section>
+<section>
+<h2 id="letter-f">F</h2>
+<ul>
+<li>
+<a href="/std/Http#fetch">
+<code>fetch</code>
+</a>
+<span class="count"> let in Http</span>
+<span class="summary"> Sends a request; see Http.Cookie.key.</span>
+</li>
+</ul>
+</section>
+<section>
+<h2 id="letter-g">G</h2>
+<ul>
+<li>
+<a href="/std/Option#getOr">
+<code>getOr</code>
+</a>
+<span class="count"> let in Option</span>
+<span class="summary"> getOr(o, d) returns the value of o, or d.</span>
+</li>
+</ul>
+</section>
+<section>
+<h2 id="letter-h">H</h2>
+<ul>
+<li>
+<a href="/std/Http#headers">
+<code>headers</code>
+</a>
+<span class="count"> type in Http</span>
+</li>
+</ul>
+</section>
+<section>
+<h2 id="letter-l">L</h2>
+<ul>
+<li>
+<a href="/std/Array#length">
+<code>length</code>
+</a>
+<span class="count"> let in Array</span>
+<span class="summary"> The number of elements.</span>
+</li>
+</ul>
+</section>
+<section>
+<h2 id="letter-m">M</h2>
+<ul>
+<li>
+<a href="/std/Option#map">
+<code>map</code>
+</a>
+<span class="count"> let in Option</span>
+<span class="summary"> map(o, f) changes the value in o; Option.getOr takes it out, and Array.length counts.</span>
+</li>
+</ul>
+</section>
+<section>
+<h2 id="letter-r">R</h2>
+<ul>
+<li>
+<a href="/std/Http#response">
+<code>response</code>
+</a>
+<span class="count"> type in Http</span>
+<span class="summary"> What Http.fetch gets back.</span>
+</li>
+</ul>
+</section>
+</section>
+</main>
+</div>
+<footer>Written in Hex.</footer>
+</body>
+</html>

@@ -55,6 +55,16 @@ pub let routes = (
       let api = loadApi()?
       page(Pages.stdIndex(api))
     }
+    | Routes.StdAll => {
+      let api = loadApi()?
+      page(Listing.page(api))
+    }
+    | Routes.SearchJson => {
+      let api = loadApi()?
+      let mut books = []
+      for kind in Spec.kinds() { books->Array.push(load(kind)?) }
+      Ok(Http.json(Search.json(Search.entries(books, api))))
+    }
     | Routes.Std({name: name}) => {
       let api = loadApi()?
       switch Api.find(api, name) {
@@ -76,7 +86,7 @@ let bookRoutes = (book: Spec.book): array<Routes.t> =>
     book.chapters->Array.map(c => Links.chapter(book.kind, c.slug)),
   )
 
-/** Every page the build writes, as the address of its route. */
+/** Every page the build writes, as the address of its route. `search.json` is not one: it is a file of data. */
 pub let paths = (books: Spec.books, api: Api.t): array<string> => {
   let routes: array<Routes.t> = Array.concat(
     Array.concat(
@@ -87,7 +97,7 @@ pub let paths = (books: Spec.books, api: Api.t): array<string> => {
       ),
     ),
     Array.concat(
-      [Routes.StdIndex],
+      [Routes.StdIndex, Routes.StdAll],
       api.modules->Array.map(m => Routes.Std({name: m.name})),
     ),
   )

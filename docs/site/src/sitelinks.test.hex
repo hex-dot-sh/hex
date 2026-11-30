@@ -78,6 +78,7 @@ let site = (
   Map.fromEntries(
     [
       ("public/style.css", "body {}"),
+      ("public/search.js", "run()"),
       ("spec/overview.md", overview),
       ("spec/reference.md", reference),
       ("spec/stdlib.md", stdlib),
@@ -124,7 +125,7 @@ let testTheMendedSiteBuilds = () => {
   )
   Test.equal(failure(built), "")
   let summary = built->Result.getOr({pages: 0, inside: 0, outside: 0})
-  Test.equal(summary.pages, 15)
+  Test.equal(summary.pages, 16)
   Test.equal(summary.outside, 2)
   Test.equal(summary.inside > 100, true)
   Test.equal(Map.get(written, "dist/style.css"), Some("body {}"))
@@ -178,7 +179,7 @@ let realPages = (): array<Linkcheck.page> => {
 
 let testTheRealSitePassesTheCheck = () => {
   let pages = realPages()
-  let report = Linkcheck.check(pages, ["/style.css"])
+  let report = Linkcheck.check(pages, ["/style.css", "/search.js"])
   Console.log(
     `real site: ${Linkcheck.line(report.summary)}, ${Array.length(report.problems)} broken, ${Array.length(report.repeated)} repeated ids`,
   )

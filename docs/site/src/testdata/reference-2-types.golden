@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>2. Types (Language reference) | Hex</title>
 <link rel="stylesheet" href="/style.css">
+<script src="/search.js" defer>
+</script>
 </head>
 <body>
 <header>
@@ -15,6 +17,11 @@
 <a href="/stdlib">Library text</a>
 <a href="/std">Modules</a>
 </nav>
+<form class="search" role="search" action="/std/all" method="get">
+<label for="search-q">Search</label>
+<input id="search-q" type="search" name="q" placeholder="Search the docs" autocomplete="off">
+<button type="submit">Search</button>
+</form>
 </header>
 <div class="page">
 <aside aria-label="In this section">

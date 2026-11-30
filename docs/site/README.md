@@ -14,7 +14,9 @@ referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
 | `/stdlib` | `Routes.Stdlib` (prosa `stdlib.md`) |
 | `/stdlib/:chapter` | `Routes.StdlibChapter({chapter})` |
 | `/std` | `Routes.StdIndex` (daftar modul: inti, bawaan, file test) |
+| `/std/all` | `Routes.StdAll` (semua item menurut abjad, untuk yang tanpa JavaScript; DOC12) |
 | `/std/:name` | `Routes.Std({name})` (satu modul, `#item` untuk itemnya) |
+| `/search.json` | `Routes.SearchJson` (indeks pencarian; bukan halaman HTML; DOC12) |
 
 `:chapter` adalah `Markdown.slug` dari judul `##`-nya (`## 8. Traits` menjadi
 `/reference/8-traits`); tidak ada daftar bab yang ditulis tangan. Dua judul
@@ -77,6 +79,40 @@ pesan yang menyebut keduanya. Semua tautan di kode lewat `Http.href(Routes....)`
 - `public/` dilayani `Http.static` saat `serve`; build menyalinnya. Path
   tanpa file di `public/` diteruskan ke route bertipe.
 
+## Pencarian
+
+`src/search.hex` (DOC12, D210 (c)) menulis `search.json`: satu entri untuk
+tiap item `pub` stdlib, tiap modul, tiap bab `##` spec dan tiap `###` di
+dalamnya. Modul yang `hidden` di `doc.json` tidak ikut. Bentuknya (JSON dari
+`@deriving(Json)`, `null` untuk yang tidak ada):
+
+```json
+{"kind":"item","name":"router","parent":"Http","itemKind":"let",
+ "signature":"let router: (~onError?: 'e => Http.response) => Http.router<'e>",
+ "summary":"router(~onError=?) returns a new router with no routes.",
+ "url":"/std/Http#router-2"}
+```
+
+`kind` adalah `item`, `module`, `chapter` atau `section`; `parent` adalah
+modulnya (item), buku (bab) atau babnya (section); `url` dibuat dari id item
+(`Pages.itemIds`, jadi tipe dan nilai bernama sama punya dua alamat), bukan
+dari namanya. Build mengecek setiap `url` seperti mengecek tautan (halaman
+ada, `#id` ada di halaman itu; `Linkcheck.checkAll`), menghitungnya di
+"links inside the site", dan baru menulis `dist/search.json`. Server
+menjawabnya di `/search.json`.
+
+- `public/search.js`: JavaScript polos, tanpa dependency. Kotak cari ada di
+  header setiap halaman (`Layout`); `search.js` dimuat dengan `<script src>`
+  (tidak ada skrip atau handler di dalam HTML), mengambil `/search.json`
+  saat kotak pertama dipakai, dan menulis hasil dengan `textContent`.
+  Nama persis atau berawalan didahulukan, lalu yang memuat, lalu yang cocok
+  di signature atau kalimat pertama; `Modul.nama` juga dicari. Panah, Enter
+  (hasil pertama), Esc, dan `/` untuk ke kotak.
+- Tanpa JavaScript, form kotak itu (`GET /std/all?q=...`) membuka
+  `/std/all`, daftar semua item menurut abjad (`src/listing.hex`), yang juga
+  ditaut dari `/std`. Dengan skrip, `?q=` di alamat itu diisikan kembali ke
+  kotak.
+
 ## Menjalankan
 
 Pakai `hex` yang terpasang (`scripts/install.sh`); `hex` di PATH biasa
@@ -108,7 +144,7 @@ tidak menghapus isi `outDir`; hapus dulu kalau ingin build bersih.
 
 ```bash
 hex doc --json                            # menulis target/doc/doc.json
-hex test                                  # Http.test, Fs.withMemory, spec, pewarna
+hex test                                  # Http.test, Fs.withMemory, spec, pewarna, pencarian
 cargo test -p hex-cli --test docs_site    # build dengan kedua backend
 ```
 

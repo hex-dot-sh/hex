@@ -1,0 +1,598 @@
+// The search (DOC12): the index `search.json` has one entry for each item,
+// module, chapter and section, each address in it is one that a link could
+// have, the page `/std/all` lists every item, and every page has the box.
+// A small spec and `src/testdata/doc-small.json` give the golden files; the
+// real spec and the real `doc.json` (`hex doc --json`) give the counts.
+
+let fence = "```"
+
+let lines = (parts: array<string>): string => `${Array.join(parts, "\n")}\n`
+
+let smallOverview = lines(
+  ["# Tiny overview", "", "Short.", "", "## First", "", "Text."],
+)
+
+let smallReference = lines(
+  [
+    "# Tiny reference",
+    "",
+    "Introduction.",
+    "",
+    "### Not in a chapter",
+    "",
+    "Text.",
+    "",
+    "## 1. Lexical structure",
+    "",
+    "### Comments",
+    "",
+    "Comments run to the end of the line.",
+    "",
+    `${fence}rescript`,
+    "// ### Not a heading",
+    fence,
+    "",
+    "### Names",
+    "",
+    "Names.",
+    "",
+    "## 2. Types",
+    "",
+    "Types are strict.",
+  ],
+)
+
+let smallStdlib = lines(
+  ["# Tiny library", "", "## 1. Principles", "", "Rules."],
+)
+
+let docSmall = (): string =>
+  switch Fs.readText("src/testdata/doc-small.json") {
+  | Ok(text) => text
+  | Error(_) => {
+    Test.fatal(
+      "cannot read src/testdata/doc-small.json: run the tests from docs/site/",
+    )
+    ""
+  }
+  }
+
+let sources: Sources.t = {specDir: "spec", docJson: "target/doc/doc.json"}
+
+let smallFiles = (): Map.t<string, string> =>
+  Map.fromEntries(
+    [
+      ("public/style.css", "body {}"),
+      ("public/search.js", "run()"),
+      ("spec/overview.md", smallOverview),
+      ("spec/reference.md", smallReference),
+      ("spec/stdlib.md", smallStdlib),
+      ("target/doc/doc.json", docSmall()),
+    ],
+  )
+
+let book = (kind: Spec.kind, text: string): Spec.book =>
+  switch Spec.parse(kind, "spec/file.md", text) {
+  | Ok(found) => found
+  | Error(message) => panic(message)
+  }
+
+let smallBooks = (): array<Spec.book> => [
+  book(Spec.Overview, smallOverview),
+  book(Spec.Reference, smallReference),
+  book(Spec.Stdlib, smallStdlib),
+]
+
+let apiOf = (text: string): Api.t =>
+  switch Api.parse("doc.json", text) {
+  | Ok(api) => api
+  | Error(message) => {
+    Test.fatal(message)
+    Api.make({version: 1, package: "", modules: []})
+  }
+  }
+
+let countOf = (found: array<Search.entry>, kind: string): int =>
+  found->Array.filter(e => e.kind == kind)->Array.length
+
+// ---- A small library and a small spec -------------------------------------
+
+// One entry per module, item, chapter and section, in a text that is a file
+// of JSON objects, one to a line.
+let testTheSmallIndexIsAGoldenFile = () => {
+  let found = Search.entries(smallBooks(), apiOf(docSmall()))
+  Test.golden(
+    "search-small",
+    String.replaceAll(Search.text(found), "},{", "},\n{"),
+  )
+  Ok()
+}
+
+let testTheSmallIndexHasOneEntryPerThing = () => {
+  let api = apiOf(docSmall())
+  let found = Search.entries(smallBooks(), api)
+  let items = api.modules->Array.reduce(0, (n, m) => n + Array.length(m.items))
+  Test.equal(countOf(found, "module"), Array.length(api.modules))
+  Test.equal(countOf(found, "item"), items)
+  // `Tiny overview` has one chapter, the reference two and the library one;
+  // the `###` in an introduction and in a block of code are not sections.
+  Test.equal(countOf(found, "chapter"), 4)
+  Test.equal(countOf(found, "section"), 2)
+  Test.equal(Array.length(found), Array.length(api.modules) + items + 6)
+  // The module of the package itself is not in it.
+  Test.equal(found->Array.some(e => e.name == "Site"), false)
+  Test.equal(found->Array.some(e => e.name == "page"), false)
+  Ok()
+}
+
+// A type and a value of one name are two entries, and each has the address
+// of its own id: the one a link to it has.
+let testTwoItemsOfOneNameHaveTwoAddresses = () => {
+  let found = Search.entries([], apiOf(docSmall()))
+  let keys = found->Array.filter(e => e.name == "Cookie.key")
+  Test.equal(
+    keys->Array.map(e => (e.itemKind, e.url)),
+    [
+      (Some("type"), Links.item("Http", "Cookie.key")),
+      (Some("let"), Links.item("Http", "Cookie.key-2")),
+    ],
+  )
+  Ok()
+}
+
+let testAnEntryHasItsSignatureAndFirstSentence = () => {
+  let found = Search.entries([], apiOf(docSmall()))
+  switch found->Array.find(e => e.url == "/std/Array#length") {
+  | None => Test.fatal("no entry for /std/Array#length")
+  | Some(e) => {
+    Test.equal(e.kind, "item")
+    Test.equal(e.name, "length")
+    Test.equal(e.parent, Some("Array"))
+    Test.equal(e.itemKind, Some("let"))
+    Test.equal(e.signature, Some("let length: array<'a> => int"))
+    Test.equal(e.summary, Some("The number of elements."))
+  }
+  }
+  Ok()
+}
+
+let moduleOf = (name: string, hidden: bool): Api.docModule => {
+  group: "std",
+  name: name,
+  origin: None,
+  hidden: hidden,
+  doc: Some("A module. It has two sentences."),
+  examples: [],
+  items: [
+    {
+      name: "one",
+      kind: "let",
+      signature: "let one: int",
+      links: [],
+      doc: None,
+      examples: [],
+    },
+  ],
+}
+
+// A module that `hex doc --json` marks `hidden` (the package has a module
+// of the same name) has no entry, nor have its items.
+let testAHiddenModuleIsNotInTheIndex = () => {
+  let api = Api.make(
+    {
+      version: 1,
+      package: "p",
+      modules: [moduleOf("Shown", false), moduleOf("Hidden", true)],
+    },
+  )
+  let found = Search.entries([], api)
+  Test.equal(found->Array.map(e => e.url), ["/std/Shown", "/std/Shown#one"])
+  Test.equal(found->Array.map(e => e.summary), [Some("A module."), None])
+  Ok()
+}
+
+// A sentence that runs on is cut at a word.
+let testALongSummaryIsCut = () => {
+  let long = Array.join(Array.make(60, "word"), " ")
+  let item: Api.item = {
+    name: "long",
+    kind: "let",
+    signature: "let long: int",
+    links: [],
+    doc: Some(`${long}.`),
+    examples: [],
+  }
+  let api = Api.make(
+    {
+      version: 1,
+      package: "p",
+      modules: [{...moduleOf("Long", false), items: [item]}],
+    },
+  )
+  let summary =
+    Search.entries([], api)
+    ->Array.find(e => e.kind == "item")
+    ->Option.flatMap(e => e.summary)
+    ->Option.getOr("")
+  Test.equal(String.length(summary) <= 163, true)
+  Test.equal(String.endsWith(summary, "word..."), true)
+  Ok()
+}
+
+// ---- The build and the server ---------------------------------------------
+
+let testTheBuildWritesTheIndexItChecked = () => {
+  let (built, files) = Fs.withMemory(
+    smallFiles(),
+    () => Site.build(sources, "dist"),
+  )
+  Test.equal(Result.isOk(built), true)
+  let expected = Search.text(Search.entries(smallBooks(), apiOf(docSmall())))
+  Test.equal(Map.get(files, "dist/search.json"), Some(expected))
+  // The script is copied beside the pages, as `public/` is.
+  Test.equal(Map.get(files, "dist/search.js"), Some("run()"))
+  Ok()
+}
+
+let testTheServerAnswersTheIndex = () => {
+  let (answer, _) = Fs.withMemory(
+    smallFiles(),
+    () => Http.test(Site.router(sources), Http.Request.get("/search.json")),
+  )
+  Test.equal(answer.status, 200)
+  Test.equal(
+    answer.headers->Http.Headers.get("content-type"),
+    Some("application/json"),
+  )
+  Test.equal(
+    answer->Http.Response.text,
+    Search.text(Search.entries(smallBooks(), apiOf(docSmall()))),
+  )
+  Ok()
+}
+
+@deriving(Json)
+type indexFile = {entries: array<Search.entry>}
+
+// The text is JSON that has the entries back: an array, one object each (it
+// is read here inside an object, which is how a type of this file can name
+// an array).
+let testTheIndexIsJsonThatReadsBack = () => {
+  let found = Search.entries(smallBooks(), apiOf(docSmall()))
+  let text = Search.text(found)
+  Test.equal(String.startsWith(text, "[{"), true)
+  switch Json.parse(`{"entries":${text}}`) {
+  | Error(_) => Test.fatal("search.json is not JSON")
+  | Ok(json) =>
+    switch indexFileFromJson(json) {
+    | Error(_) => Test.fatal("search.json does not hold entries")
+    | Ok(file) => Test.equal(file.entries, found)
+    }
+  }
+  Ok()
+}
+
+// An address of the index is checked as a link is: a page that is not there
+// and an id that the page has not stop the build, and are listed with the
+// file they are in.
+let testAnAddressThatGoesNowhereIsBroken = () => {
+  let page: Linkcheck.page = {
+    path: "/std/Array",
+    html: "<h2 id=\"length\"></h2>",
+  }
+  let extra = (text: string, target: string): Linkcheck.extra => {
+    source: "/search.json",
+    text: text,
+    target: target,
+  }
+  let report = Linkcheck.checkAll(
+    [page],
+    [],
+    [
+      extra("item good", "/std/Array#length"),
+      extra("item no id", "/std/Array#size"),
+      extra("module gone", "/std/Gone"),
+    ],
+  )
+  Test.equal(Array.length(report.problems), 2)
+  Test.equal(report.summary.inside, 3)
+  let message = Linkcheck.message(report)
+  Test.equal(
+    message
+    ->String.includes(
+      "/search.json: \"item no id\" -> /std/Array#size: /std/Array has no element",
+    ),
+    true,
+  )
+  Test.equal(
+    message->String.includes("/search.json: \"module gone\" -> /std/Gone"),
+    true,
+  )
+  Ok()
+}
+
+// ---- The page of all the items --------------------------------------------
+
+let testAllTheItemsArePageOfTheSmallSite = () => {
+  let (built, files) = Fs.withMemory(
+    smallFiles(),
+    () => Site.build(sources, "dist"),
+  )
+  Test.equal(Result.isOk(built), true)
+  let page = Map.get(files, "dist/std/all/index.html")->Option.getOr("")
+  Test.golden("std-all-small", String.replaceAll(page, "><", ">\n<"))
+  Ok()
+}
+
+let testTheListIsInOrderByName = () => {
+  let items = Search.alphabetical(apiOf(docSmall()))
+  let names = items->Array.map(e => String.toLowerCase(e.name))
+  Test.equal(names, names->Array.toSorted(compare))
+  Test.equal(Array.length(items) > 4, true)
+  Ok()
+}
+
+let testTheLettersAreHeadingsOfThePage = () => {
+  let api = apiOf(docSmall())
+  let letters = Listing.letters(Search.alphabetical(api))
+  Test.equal(letters->Array.length > 2, true)
+  let html = Html.toString(Listing.page(api))
+  for letter in letters {
+    Test.equal(html->String.includes(`<h2 id="${letter.id}">`), true)
+    Test.equal(html->String.includes(`<a href="#${letter.id}">`), true)
+  }
+  Ok()
+}
+
+// ---- The real site --------------------------------------------------------
+
+@deriving(Json)
+type rawItem = {name: string}
+
+@deriving(Json)
+type rawModule = {
+  group: string,
+  @Json.key("module") name: string,
+  hidden: bool,
+  items: array<rawItem>,
+}
+
+@deriving(Json)
+type rawFile = {version: int, modules: array<rawModule>}
+
+// The modules of the real `doc.json`, read by a type of this file and not by
+// `Api`, so that `Api` is not what counts what it gives.
+let rawModules = (): array<rawModule> => {
+  let path = Options.defaults().docJson
+  switch Fs.readText(path) {
+  | Error(_) => {
+    Test.fatal(
+      `cannot read ${path}: run \"hex doc --json\" in docs/site/ first`,
+    )
+    []
+  }
+  | Ok(text) =>
+    switch Json.parse(text) {
+    | Error(e) => {
+      Test.fatal(`${path} is not JSON: ${e}`)
+      []
+    }
+    | Ok(json) =>
+      switch rawFileFromJson(json) {
+      | Ok(file) => file.modules
+      | Error(e) => {
+        Test.fatal(`${path} is not doc.json: ${e}`)
+        []
+      }
+      }
+    }
+  }
+}
+
+let realApi = (): Api.t =>
+  switch Api.load(Options.defaults().docJson) {
+  | Ok(api) => api
+  | Error(message) => {
+    Test.fatal(message)
+    Api.make({version: 1, package: "", modules: []})
+  }
+  }
+
+let realBooks = (): Spec.books =>
+  switch Speclinks.loadAll("../spec") {
+  | Ok(books) => books
+  | Error(message) => {
+    Test.fatal(message)
+    panic(message)
+  }
+  }
+
+let realList = (books: Spec.books): array<Spec.book> => [
+  books.overview,
+  books.reference,
+  books.stdlib,
+]
+
+// The `##` and `###` headings of a spec file, counted from its lines: those
+// of a block of code are not headings.
+let headingsOf = (kind: Spec.kind): (int, int) => {
+  let path = `../spec/${Spec.fileName(kind)}`
+  let text = switch Fs.readText(path) {
+  | Ok(text) => text
+  | Error(_) => {
+    Test.fatal(`cannot read ${path}`)
+    ""
+  }
+  }
+  let mut inCode = false
+  let mut chapters = 0
+  let mut sections = 0
+  for line in String.split(text, "\n") {
+    if String.startsWith(line, "```") {
+      inCode = !inCode
+    } else if !inCode {
+      if String.startsWith(line, "## ") {
+        chapters = chapters + 1
+      } else if String.startsWith(line, "### ") {
+        sections = sections + 1
+      }
+    }
+  }
+  (chapters, sections)
+}
+
+let testTheRealIndexHasOneEntryPerItemAndHeading = () => {
+  let std = rawModules()->Array.filter(m => m.group == "std" && !m.hidden)
+  let items = std->Array.reduce(0, (n, m) => n + Array.length(m.items))
+  let books = realBooks()
+  let found = Search.entries(realList(books), realApi())
+  let mut chapters = 0
+  let mut sections = 0
+  for kind in Spec.kinds() {
+    let (c, s) = headingsOf(kind)
+    chapters = chapters + c
+    sections = sections + s
+  }
+  Console.log(
+    `real index: ${Array.length(found)} entries (${items} items, ${Array.length(std)} modules, ${chapters} chapters, ${sections} sections)`,
+  )
+  Test.equal(items > 1000, true)
+  Test.equal(countOf(found, "item"), items)
+  Test.equal(countOf(found, "module"), Array.length(std))
+  Test.equal(countOf(found, "chapter"), chapters)
+  // A `###` before the first `##` is in the introduction of a book, which
+  // has no heading of its own in the contents of a chapter.
+  Test.equal(countOf(found, "section") <= sections, true)
+  Test.equal(countOf(found, "section") > 0, true)
+  // One address for each: two entries never lead to the same place.
+  let urls = found->Array.map(e => e.url)
+  Test.equal(Set.size(Set.fromArray(urls)), Array.length(urls))
+  Ok()
+}
+
+// The pages of the real site, and every address of the real index checked
+// with them as the build checks it.
+let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
+  let books = realBooks()
+  let api = realApi()
+  let app = App.routes(sources, Spec.loaded(books), Api.loaded(api))
+  let pages = App.paths(books, api)->Array.map(path => {
+    let page: Linkcheck.page = {
+      path: path,
+      html: Http.Response.text(Http.test(app, Http.Request.get(path))),
+    }
+    page
+  })
+  let extra = Search.entries(realList(books), api)->Array.map(e => {
+    let found: Linkcheck.extra = {
+      source: "/search.json",
+      text: `${e.kind} ${e.name}`,
+      target: e.url,
+    }
+    found
+  })
+  let report = Linkcheck.checkAll(pages, ["/style.css", "/search.js"], extra)
+  Test.equal(report.problems, [])
+  Test.equal(report.repeated, [])
+  // The addresses were counted among the links of the pages.
+  let withoutIndex = Linkcheck.check(pages, ["/style.css", "/search.js"])
+  Test.equal(
+    report.summary.inside,
+    withoutIndex.summary.inside + Array.length(extra),
+  )
+  // `/std/all` is one of the pages, and it is the one the form goes to.
+  Test.equal(pages->Array.some(p => p.path == "/std/all"), true)
+  Ok()
+}
+
+// A name that two items have (a type and a value) is two entries with two
+// addresses, and both are places in the page of the module.
+let testAnItemOfTwoKindsIsFoundAtBothPlaces = () => {
+  let found = Search.entries(realList(realBooks()), realApi())
+  let routers = found
+  ->Array.filter(e => e.name == "router" && e.parent == Some("Http"))
+  Test.equal(Array.length(routers), 2)
+  Test.equal(routers->Array.map(e => e.itemKind), [Some("type"), Some("let")])
+  Test.equal(
+    routers->Array.map(e => e.url),
+    ["/std/Http#router", "/std/Http#router-2"],
+  )
+  Ok()
+}
+
+let realPage = (path: string): string => {
+  let books = realBooks()
+  let app = App.routes(sources, Spec.loaded(books), Api.loaded(realApi()))
+  Http.Response.text(Http.test(app, Http.Request.get(path)))
+}
+
+let testTheListOfAllItemsHasEachItemOnce = () => {
+  let api = realApi()
+  let html = realPage("/std/all")
+  let items = Search.alphabetical(api)
+  let lis = Array.length(String.split(html, "<li><a href=\"/std/")) - 1
+  Test.equal(lis, Array.length(items))
+  for e in items->Array.slice(0, 40) {
+    Test.equal(html->String.includes(`<a href="${e.url}"><code>`), true)
+  }
+  Ok()
+}
+
+// Every page has the box, and the form of it goes to the list of all items.
+let testEveryPageHasTheSearchBox = () => {
+  let books = realBooks()
+  let api = realApi()
+  let app = App.routes(sources, Spec.loaded(books), Api.loaded(api))
+  for path in App.paths(books, api) {
+    let html = Http.Response.text(Http.test(app, Http.Request.get(path)))
+    Test.equal(
+      html
+      ->String.includes(
+        "<form class=\"search\" role=\"search\" action=\"/std/all\" method=\"get\">",
+      ),
+      true,
+    )
+    Test.equal(
+      html
+      ->String.includes("<input id=\"search-q\" type=\"search\" name=\"q\""),
+      true,
+    )
+    // The script comes from `public/`, and there is no other: no code in the
+    // page, and no handler in an attribute.
+    Test.equal(
+      html->String.includes("<script src=\"/search.js\" defer></script>"),
+      true,
+    )
+    Test.equal(Array.length(String.split(html, "<script")), 2)
+    for handler in [
+      " onclick=",
+      " onsubmit=",
+      " oninput=",
+      " onfocus=",
+      " onload=",
+      "href=\"javascript:",
+    ] { Test.equal(html->String.includes(handler), false) }
+  }
+  Ok()
+}
+
+// The script was written for what it must not do: no HTML from the index.
+let testTheScriptWritesNoHtml = () => {
+  let source = switch Fs.readText("public/search.js") {
+  | Ok(text) => text
+  | Error(_) => {
+    Test.fatal("cannot read public/search.js: run the tests from docs/site/")
+    ""
+  }
+  }
+  Test.equal(source->String.includes("textContent"), true)
+  for banned in [
+    "innerHTML",
+    "outerHTML",
+    "insertAdjacentHTML",
+    "document.write",
+    "eval(",
+  ] { Test.equal(source->String.includes(banned), false) }
+  Test.equal(source->String.includes("/search.json"), true)
+  Ok()
+}

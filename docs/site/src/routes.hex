@@ -5,7 +5,9 @@
 //
 // Each of the three spec files is a book: its own address is the page with
 // its introduction and the list of its chapters, and `.../:chapter` is one
-// `##` of it (DOC8).
+// `##` of it (DOC8). `/std/all` lists every item of the library (DOC12, for a
+// reader without JavaScript), and `/search.json` is what the script of the
+// search box reads.
 
 /** The routes of the documentation site. */
 @deriving(Http.Route)
@@ -18,4 +20,6 @@ pub type t =
   | @Http.Route.get("/stdlib") Stdlib
   | @Http.Route.get("/stdlib/:chapter") StdlibChapter({chapter: string})
   | @Http.Route.get("/std") StdIndex
+  | @Http.Route.get("/std/all") StdAll
   | @Http.Route.get("/std/:name") Std({name: string})
+  | @Http.Route.get("/search.json") SearchJson

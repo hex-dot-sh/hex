@@ -50,7 +50,8 @@ and `doc.json` are read once, and a file that cannot be read, a `doc.json` of
 another version, two chapters with one address, a link between the spec files
 that goes nowhere, a link in a page to an address or an `#id` that no page
 has, and an id that a page has twice, all stop the build before anything is
-written. It gives the size of the check of the links.
+written. It writes `search.json` too, after checking each address in it. It
+gives the size of the check of the links.
 */
 pub let build = (
   sources: Sources.t,
@@ -74,18 +75,41 @@ pub let build = (
   | Ok(files) => files
   | Error(message) => return Error(Error.make(message))
   }
-  let report = Linkcheck.check(pages, files)
+  // The index of the search is written with the pages, and each address in
+  // it is checked as a link is.
+  let found = Search.entries(
+    [books.overview, books.reference, books.stdlib],
+    api,
+  )
+  let addresses = found->Array.map(e => {
+    let extra: Linkcheck.extra = {
+      source: Http.href(Routes.SearchJson),
+      text: `${e.kind} ${e.name}`,
+      target: e.url,
+    }
+    extra
+  })
+  let report = Linkcheck.checkAll(pages, files, addresses)
   if !Linkcheck.passes(report) {
     return Error(Error.make(Linkcheck.message(report)))
   }
   // What is written is the text that was checked, not a second rendering of it.
-  let checked: Http.router<string> = pages
-  ->Array.reduce(
-    Http.router(),
-    (router, page) =>
-      router->Http.get(page.path, _ => Ok(Http.html(Html.raw(page.html)))),
+  let checked: Http.router<string> =
+    pages
+    ->Array.reduce(
+      Http.router(),
+      (router, page) =>
+        router->Http.get(page.path, _ => Ok(Http.html(Html.raw(page.html)))),
+    )
+    ->Http.get(
+      Http.href(Routes.SearchJson),
+      _ => Ok(Http.json(Search.json(found))),
+    )
+  Http.prerender(
+    checked,
+    ~paths=Array.concat(paths, [Http.href(Routes.SearchJson)]),
+    ~outDir,
   )
-  Http.prerender(checked, ~paths=paths, ~outDir)
   ->Error.context("building the pages")?
   Fs.copy("public", outDir)->Error.context("copying public/")?
   Ok(report.summary)

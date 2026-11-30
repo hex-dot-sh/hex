@@ -7,6 +7,34 @@ open Html
 /** The address of the stylesheet, a file of `public/`. */
 pub let stylesheet = "/style.css"
 
+/** The address of the script of the search box, a file of `public/`. */
+pub let searchScript = "/search.js"
+
+// The search box. `search-q` and the class `search` are what `search.js`
+// looks for.
+let searchBox = () =>
+  form(
+    [
+      class("search"),
+      role("search"),
+      action(Http.href(Routes.StdAll)),
+      method("get"),
+    ],
+    [
+      label([for_("search-q")], [text("Search")]),
+      input(
+        [
+          id("search-q"),
+          type_("search"),
+          name("q"),
+          placeholder("Search the docs"),
+          autocomplete("off"),
+        ],
+      ),
+      button([type_("submit")], [text("Search")]),
+    ],
+  )
+
 pub let routeLink = (label: string, route: Routes.t) =>
   a([href(Http.href(route))], [text(label)])
 
@@ -93,6 +121,7 @@ pub let page = (
           ),
           Html.title([], [text(`${title} | Hex`)]),
           link([rel("stylesheet"), href(stylesheet)]),
+          script([src(searchScript), defer(true)], []),
         ],
       ),
       body(
@@ -111,6 +140,7 @@ pub let page = (
                   routeLink("Modules", Routes.StdIndex),
                 ],
               ),
+              searchBox(),
             ],
           ),
           div(

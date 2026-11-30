@@ -22,6 +22,13 @@ pub type scanned = {links: array<link>, ids: array<string>}
 /** A page as the build writes it: its address, and its HTML. */
 pub type page = {path: string, html: string}
 
+/**
+An address that is not in a page: one that a file of data holds, such as the
+entries of `search.json`. `source` is where it is written (shown in place of
+a page), `text` what it is called there, and `target` the address.
+*/
+pub type extra = {source: string, text: string, target: string}
+
 /** A link that does not lead anywhere, and why. */
 pub type problem = {page: string, text: string, target: string, why: string}
 
@@ -256,14 +263,20 @@ let classify = (world: world, here: string, target: string): kind =>
 
 /**
 Checks `pages` against each other and against `files`, the addresses of the
-files that are copied beside them (`/style.css`). A link is in the site when
+files that are copied beside them (`/style.css`), and the addresses in
+`extra`, which are matched as the links of a page are and counted with them.
+A link is in the site when
 it is an address that starts with `/` or an `#id`; one that has a scheme
 (`https:`, `mailto:`) leads outside, and is only counted. A link inside the
 site is broken when no page or file has its address, or the page it names
 has no element with its `#id`, or when it is relative, or empty. An id that
 a page has twice is repeated.
 */
-pub let check = (pages: array<page>, files: array<string>): report => {
+pub let checkAll = (
+  pages: array<page>,
+  files: array<string>,
+  extra: array<extra>,
+): report => {
   let scanned = pages->Array.map(p => (p, scan(p.html)))
   let mut known = Map.make()
   let mut fileSet = Set.make()
@@ -301,12 +314,28 @@ pub let check = (pages: array<page>, files: array<string>): report => {
       }
     }
   }
+  for e in extra {
+    // The address is matched from the root: it is not on a page.
+    switch classify(world, "", e.target) {
+    | Outside => outside = outside + 1
+    | Inside => inside = inside + 1
+    | Broken(why) => {
+      inside = inside + 1
+      problems
+      ->Array.push({page: e.source, text: e.text, target: e.target, why: why})
+    }
+    }
+  }
   {
     summary: {pages: Array.length(pages), inside: inside, outside: outside},
     problems: problems,
     repeated: repeated,
   }
 }
+
+/** `checkAll` for pages alone. */
+pub let check = (pages: array<page>, files: array<string>): report =>
+  checkAll(pages, files, [])
 
 /** Whether the pages passed: no broken link and no repeated id. */
 pub let passes = (report: report): bool =>

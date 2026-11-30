@@ -1,0 +1,153 @@
+// The index of the search (DOC12, D210 (c)): the file `search.json` that a
+// build writes and the server answers, which the script `public/search.js`
+// reads when the search box is first used. One entry for each `pub` item of
+// the library, each module, each `##` chapter of the spec and each `###`
+// section of a chapter. The page `/std/all` (`Listing`) lists the same items
+// for a reader without JavaScript.
+//
+// An address is the one a link would have: `Links.item` for an item, with
+// the id `Pages.itemIds` gives it (two items of one name have two ids, so
+// the address is made from the id, never the name), and the route of the
+// chapter for a chapter. The build checks each one as it checks a link.
+
+/**
+One thing the search finds. `kind` is `item`, `module`, `chapter` or
+`section`; `parent` is what it is in (the module of an item, the book of a
+chapter, the chapter of a section); `itemKind` is what an item is (`let`,
+`type`, ...); `signature` and `summary` (the first sentence of its doc) are
+there when it has one; `url` is where it is.
+*/
+@deriving(Json)
+pub type entry = {
+  kind: string,
+  name: string,
+  parent: option<string>,
+  itemKind: option<string>,
+  signature: option<string>,
+  summary: option<string>,
+  url: string,
+}
+
+// A summary that runs on is cut at a word, so that the file stays small and
+// a result is one line or two.
+let limit = 160
+
+let shortened = (text: string): string =>
+  if String.length(text) <= limit {
+    text
+  } else {
+    let cut = String.slice(text, 0, limit)
+    let words = String.split(cut, " ")
+    let kept = if Array.length(words) > 1 {
+      words->Array.slice(0, Array.length(words) - 1)
+    } else {
+      words
+    }
+    `${Array.join(kept, " ")}...`
+  }
+
+let summaryOf = (doc: option<string>): option<string> =>
+  switch Pages.firstSentence(doc) {
+  | "" => None
+  | sentence => Some(shortened(sentence))
+  }
+
+/** The modules that take part: those `hex doc --json` does not mark `hidden`. */
+pub let modules = (api: Api.t): array<Api.docModule> =>
+  api.modules->Array.filter(m => !m.hidden)
+
+/** An entry for each module and each of its items, in the order of the file. */
+pub let ofLibrary = (api: Api.t): array<entry> => {
+  let mut found = []
+  for m in modules(api) {
+    found
+    ->Array.push(
+      {
+        kind: "module",
+        name: m.name,
+        parent: None,
+        itemKind: None,
+        signature: None,
+        summary: summaryOf(m.doc),
+        url: Http.href(Routes.Std({name: m.name})),
+      },
+    )
+    let ids = Pages.itemIds(m.items)
+    for (item, i) in m.items->Array.mapWithIndex((item, i) => (item, i)) {
+      found
+      ->Array.push(
+        {
+          kind: "item",
+          name: item.name,
+          parent: Some(m.name),
+          itemKind: Some(item.kind),
+          signature: Some(item.signature),
+          summary: summaryOf(item.doc),
+          url: Links.item(m.name, Array.get(ids, i)->Option.getOr(item.name)),
+        },
+      )
+    }
+  }
+  found
+}
+
+/** An entry for each chapter of the books and each `###` under it. */
+pub let ofBooks = (books: array<Spec.book>): array<entry> => {
+  let mut found = []
+  for book in books {
+    for c in book.chapters {
+      let address = Http.href(Links.chapter(book.kind, c.slug))
+      found
+      ->Array.push(
+        {
+          kind: "chapter",
+          name: c.title,
+          parent: Some(Links.label(book.kind)),
+          itemKind: None,
+          signature: None,
+          summary: None,
+          url: address,
+        },
+      )
+      for section in c.entries {
+        found
+        ->Array.push(
+          {
+            kind: "section",
+            name: section.title,
+            parent: Some(c.title),
+            itemKind: None,
+            signature: None,
+            summary: None,
+            url: `${address}#${section.id}`,
+          },
+        )
+      }
+    }
+  }
+  found
+}
+
+/** All of the entries: the spec first, then the library. */
+pub let entries = (books: array<Spec.book>, api: Api.t): array<entry> =>
+  Array.concat(ofBooks(books), ofLibrary(api))
+
+/** The entries as JSON: an array of objects, what the script reads. */
+pub let json = (found: array<entry>): Json.t => Json.array(found, entryToJson)
+
+/** The text of the file `search.json`. */
+pub let text = (found: array<entry>): string => Json.print(json(found))
+
+/** The items alone, in the order of the page `/std/all`: by name, then module. */
+pub let alphabetical = (api: Api.t): array<entry> =>
+  ofLibrary(api)
+  ->Array.filter(e => e.kind == "item")
+  ->Array.toSorted((a, b) => {
+    let byName = compare(String.toLowerCase(a.name), String.toLowerCase(b.name))
+    if byName != 0 {
+      byName
+    } else {
+      let byModule = compare(a.parent, b.parent)
+      if byModule != 0 { byModule } else { compare(a.url, b.url) }
+    }
+  })

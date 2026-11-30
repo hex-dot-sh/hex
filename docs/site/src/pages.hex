@@ -209,10 +209,12 @@ let originLine = (origin: option<Api.origin>): array<Html.t> =>
   | None => []
   }
 
-// The first sentence of a doc: what the list of modules says of each one.
-// A doc that does not begin with a paragraph has none; most modules have no
-// doc of their own at the moment (`doc.json` has 2 of 63).
-let firstSentence = (doc: option<string>): string =>
+/**
+The first sentence of a doc: what the list of modules and the search say of
+each item. A doc that does not begin with a paragraph has none; most modules
+have no doc of their own at the moment (`doc.json` has 2 of 63).
+*/
+pub let firstSentence = (doc: option<string>): string =>
   switch doc {
   | None => ""
   | Some(source) =>
@@ -304,6 +306,13 @@ pub let stdIndex = (api: Api.t): Html.t => {
           text(
             `The ${Array.length(api.modules)} modules of the standard library. Each page lists the items a module has, with their signatures and docs.`,
           ),
+        ],
+      ),
+      p(
+        [],
+        [
+          Layout.routeLink("All items", Routes.StdAll),
+          text(" lists every item of every module by name."),
         ],
       ),
       moduleGroup(

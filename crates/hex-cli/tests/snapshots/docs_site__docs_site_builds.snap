@@ -27,6 +27,8 @@ reference/7-data-types/index.html
 reference/8-traits/index.html
 reference/9-modules-and-visibility/index.html
 reference/index.html
+search.js
+search.json
 std/Arena/index.html
 std/Array/index.html
 std/Attr/index.html
@@ -90,6 +92,7 @@ std/U32/index.html
 std/U64/index.html
 std/U8/index.html
 std/Url/index.html
+std/all/index.html
 std/index.html
 stdlib/1-principles/index.html
 stdlib/2-layers/index.html

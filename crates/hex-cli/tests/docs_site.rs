@@ -201,6 +201,8 @@ fn docs_site_builds() {
     let std_pages: Vec<&str> = names
         .iter()
         .filter_map(|name| name.strip_prefix("std/")?.strip_suffix("/index.html"))
+        // `std/all` is the list of every item (DOC12), not a module.
+        .filter(|name| *name != "all")
         .collect();
     assert!(std_modules.len() > 40, "{std_modules:?}");
     assert!(!own_modules.is_empty());
@@ -229,6 +231,56 @@ fn docs_site_builds() {
     assert!(traits.contains("<span class=\"tok-keyword\">"), "{traits}");
     let css = std::fs::read_to_string(dir.join("public/style.css")).unwrap();
     assert!(files.contains(&("style.css".to_string(), css)));
+    let script = std::fs::read_to_string(dir.join("public/search.js")).unwrap();
+    assert!(files.contains(&("search.js".to_string(), script)));
+
+    // The search (DOC12): `search.json` has an entry for each item of the
+    // group `std`, each module and each `##`, and each address in it is a
+    // page that was written with the `id` in it, checked here from the files
+    // and not by the build's own check. `std/all` lists each item.
+    let index = files
+        .iter()
+        .find(|(name, _)| name == "search.json")
+        .map(|(_, body)| body)
+        .expect("a file search.json");
+    let entries: Vec<serde_json::Value> = serde_json::from_str(index).unwrap();
+    let count = |kind: &str| entries.iter().filter(|e| e["kind"] == kind).count();
+    let std_items: usize = modules
+        .iter()
+        .filter(|m| m["group"] == "std" && m["hidden"] == false)
+        .map(|m| m["items"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(count("item"), std_items);
+    assert_eq!(count("module"), std_modules.len());
+    let spec_chapters = names
+        .iter()
+        .filter(|n| {
+            ["overview/", "reference/", "stdlib/"]
+                .iter()
+                .any(|b| n.starts_with(b))
+        })
+        .filter(|n| n.matches('/').count() == 2)
+        .count();
+    assert_eq!(count("chapter"), spec_chapters);
+    assert!(count("section") > 0);
+    let page_of = |path: &str| {
+        let name = format!("{}/index.html", path.trim_start_matches('/'));
+        files.iter().find(|(n, _)| *n == name).map(|(_, b)| b)
+    };
+    for entry in &entries {
+        let url = entry["url"].as_str().unwrap();
+        let (path, id) = match url.split_once('#') {
+            Some((path, id)) => (path, Some(id)),
+            None => (url, None),
+        };
+        let page = page_of(path).unwrap_or_else(|| panic!("no page for {url}"));
+        if let Some(id) = id {
+            assert!(page.contains(&format!("id=\"{id}\"")), "{url}");
+        }
+    }
+    let all = page_of("/std/all").expect("the page /std/all");
+    assert_eq!(all.matches("<li><a href=\"/std/").count(), std_items);
+    assert!(names.contains(&"std/all/index.html"));
 
     // A second build over the first changes nothing.
     let again = Command::new(dir.join("docs"))

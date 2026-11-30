@@ -1,0 +1,94 @@
+// The page `/std/all` (DOC12): every item of the library in one list, by
+// name, with the module it is in. It is for a reader without JavaScript, and
+// where the search box of a page goes when the script is not there.
+
+open Html
+
+// The letter a name is listed under: its first letter in capitals, or `#`
+// for a name that does not begin with one.
+let letterOf = (name: string): string => {
+  let first = String.toUpperCase(String.slice(name, 0, 1))
+  if first >= "A" && first <= "Z" { first } else { "#" }
+}
+
+// The id of the heading of a letter: `letter-a`, and `letter-other` for `#`.
+let idOf = (letter: string): string =>
+  if letter == "#" {
+    "letter-other"
+  } else {
+    `letter-${String.toLowerCase(letter)}`
+  }
+
+let line = (e: Search.entry): Html.t =>
+  li(
+    [],
+    [
+      a([href(e.url)], [Html.code([], [text(e.name)])]),
+      span(
+        [class("count")],
+        [
+          text(
+            ` ${e.itemKind->Option.getOr("")} in ${e.parent->Option.getOr("")}`,
+          ),
+        ],
+      ),
+      switch e.summary {
+      | Some(sentence) => span([class("summary")], [text(` ${sentence}`)])
+      | None => fragment([])
+      },
+    ],
+  )
+
+/** The letters the items begin with, in order, as the contents of the page. */
+pub let letters = (items: array<Search.entry>): array<Spec.entry> => {
+  let mut found: array<Spec.entry> = []
+  for e in items {
+    let letter = letterOf(e.name)
+    let known = found->Array.some(entry => entry.id == idOf(letter))
+    if !known { found->Array.push({id: idOf(letter), title: letter}) }
+  }
+  found
+}
+
+/** The page: the items of `api` under the letter they begin with. */
+pub let page = (api: Api.t): Html.t => {
+  let items = Search.alphabetical(api)
+  let heads = letters(items)
+  Layout.page(
+    ~title="All items",
+    ~side=[("All modules", Routes.StdIndex)],
+    ~contents=heads,
+    [
+      h1([], [text("All items")]),
+      p(
+        [],
+        [
+          text(
+            `The ${Array.length(items)} items of the standard library by name. Each one links to its place in the page of its module; `,
+          ),
+          Layout.routeLink("the modules", Routes.StdIndex),
+          text(" are listed by themselves."),
+        ],
+      ),
+      section(
+        [class("all-items")],
+        heads
+        ->Array.map(
+          head =>
+            section(
+              [],
+              [
+                h2([id(head.id)], [text(head.title)]),
+                ul(
+                  [],
+                  items
+                  ->Array.filter(e => idOf(letterOf(e.name)) == head.id)
+                  ->Array.map(line),
+                ),
+              ],
+            ),
+        ),
+      ),
+    ],
+  )
+}
