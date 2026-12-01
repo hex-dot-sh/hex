@@ -84,7 +84,7 @@ Masih di sini (2026-11-14):
 | D169 | diputuskan | rincian `Channel.receive` dan `Channel.trySend` (T193 selesai) |
 | D170 | diputuskan | zona waktu bernama di `Date` (T165 selesai) |
 | D171 | diputuskan | rincian T236 (derive yang di-resolve; T236 selesai) |
-| D172 | sebagian diputuskan | UI lintas-target dengan primitif bergaya React Native (M8): elemen, renderer desktop (gambar sendiri), style (cara RN, tema sebagai record) dan transisi diputuskan; web interaktif, HTML semantik, D149 dan urutan target terbuka |
+| D172 | sebagian diputuskan | UI lintas-target dengan primitif bergaya React Native (M8): elemen, renderer desktop (gambar sendiri), style (cara RN, tema sebagai record) dan transisi diputuskan; hubungan dengan D149 diputuskan (b), dibiarkan berbeda (2026-12-01); web interaktif, HTML semantik dan urutan target terbuka |
 | D176 | diputuskan | rincian T172 (T172 selesai); T237 menambah `Http.Request.put` dan `head` |
 | D177 | diputuskan | atribut derive tanpa namespace (`@get`), opsi (b) (T238 selesai) |
 | D178 | diputuskan | rincian T238 (atribut pendek; T238 selesai) |
@@ -151,6 +151,10 @@ Masih di sini (2026-11-14):
 | D266 | diputuskan | panggilan tanpa argumen bawaan `bool` memakai instance tanpa parameter itu (T233 selesai); lima belas parameter di stdlib ikut |
 | D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, draf); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); belum: semua tugasnya (FV2 dan seterusnya), dan rencananya belum disetujui |
 | D268 | diputuskan | file test tidak bisa membaca field tipe `opaque` milik modulnya, padahal stdlib §7 berkata file test melihat item privat modulnya (ditemukan di `sketch/order/`); (A), compiler diubah supaya boleh (Damaera, 2026-12-01); belum: FV9 |
+| D270 | diputuskan | state `hx-live` hilang saat elemennya di-morph (percobaan pertama T232 gagal apa adanya); (A): state client komponen hanya `data-live-*` dengan `morphIgnore` (Damaera, 2026-12-01) |
+| D271 | diputuskan | bentuk API komponen T232: nama modul, nilai komponen, tanda tangan `update`, pemasangan ke router, CSRF |
+| D272 | diputuskan | letak `model` di halaman (antrean htmx 4 membawa `model` lama), kunci yang berganti, `model` lama dikirim ulang (T232) |
+| D273 | diputuskan | komponen di dalam komponen: berdiri sendiri atau dimiliki komponen luar (T232) |
 
 ---
 
@@ -3720,7 +3724,13 @@ Masih di sini (2026-11-14):
   `Http.WebSocket` (T214) kalau ada kebutuhan dorongan dari server.
 - **Yang harus diubah:** stdlib §5 (ditulis di tugasnya, sesudah dua
   hal di atas terbukti); `docs/plan-m6.md` T232.
-- **Status:** diputuskan (Damaera, 2026-11-21)
+- **Status:** diputuskan (Damaera, 2026-11-21). Rinciannya untuk T232:
+  D270 (state client hanya `data-live-*`), D271 (`Htmx.Component`), D272
+  (letak `model`, antrean, kunci) dan D273 (komponen di dalam komponen).
+  Bentuknya sengaja dibiarkan berbeda dari `Ui` M8 (D172 butir 5, (b)):
+  `view` di sini mengembalikan `Html.t` dan `update` jalan di server
+  tanpa `Cmd`, karena efeknya (database) langsung di handler dan satu
+  round trip per `msg`; `Ui` M8 jalan di client dan butuh `Cmd`.
 
 ## [2026-11-21] D150. Bentuk deriving buatan pengguna, dan yang dijaga di lapisan refleksi M6 (rincian D112)
 - **Konteks:** D112 menaruh deriving buatan pengguna di M7 dan lapisan
@@ -5245,6 +5255,12 @@ Masih di sini (2026-11-14):
     nilai pesan, dan `init`, `update`, `view` dengan tanda tangan yang
     sama sejauh bisa.
   - (b) Biarkan berbeda, dan catat alasannya di kedua tempat.
+  - **Diputuskan (Damaera, 2026-12-01): (b).** T232 tidak menunggu M8.
+    Alasannya: komponen D149 jalan di server, jadi `update` boleh
+    memanggil database langsung dan tidak perlu `Cmd`, dan `view`
+    memberi `Html.t` yang dikirim lewat htmx; `Ui.t<'msg>` M8 jalan di
+    client, tempat efek harus lewat `Cmd`. Yang sama: `msg` adalah nilai,
+    bukan closure (`on(msg)`). Dicatat juga di D149.
 - **6. Urutan target.**
   - (a) Web, desktop, lalu mobile (mobile boleh ditunda seperti Windows,
     D113).
@@ -5274,7 +5290,8 @@ Masih di sini (2026-11-14):
 - **Status:** sebagian diputuskan (Damaera, 2026-11-24: elemen bergaya
   RN, modul terpisah dari `Html`, bukan WebView, desktop digambar
   sendiri, style cara RN dengan tema sebagai record, transisi masuk M8);
-  butir 3–6 terbuka, dan bagian mobile dari butir 1 pindah ke D175.
+  butir 5 diputuskan (b) (Damaera, 2026-12-01); butir 3, 4 dan 6
+  terbuka, dan bagian mobile dari butir 1 pindah ke D175.
 
 ## [2026-11-24] D176. Rincian route bertipe dan lapisan refleksi (T172)
 - **Konteks:** T172 membuat `@deriving(Http.Route)` (D109, D143, ejaan
@@ -9848,3 +9865,147 @@ Masih di sini (2026-11-14):
 - **Status:** diputuskan: (A), compiler diubah (Damaera, 2026-12-01,
   FV1). Tugas: FV9 di `docs/plan-formal.md`.
 
+
+## [2026-12-01] D270. State `hx-live` hilang saat elemennya di-morph (percobaan pertama T232, D149)
+- **Konteks:** D149 meminta bukti bahwa state client (`Htmx.Live`)
+  bertahan saat jawaban server di-morph. Percobaannya (2026-12-01,
+  htmx 4.0.2 dan hx-live dari jsDelivr, di browser): komponen dengan
+  `hx-swap="outerMorph"`; client mengubah `data-open`, class `sel` dan
+  `aria-pressed` lewat `toggle`, lalu jawaban server (HTML yang sama,
+  angkanya beda) di-morph masuk.
+  - **Hasil:** ketiganya kembali ke nilai dari server (`data-open`
+    hilang, class kosong, `aria-pressed="false"`). Simpulnya sendiri
+    tetap (elemen yang sama), dan nilai `input` yang diketik tetap.
+  - **Sebabnya** (`htmx.js`, `#copyAttributes`): morph menyalin setiap
+    atribut jawaban dan menghapus yang tidak ada di jawaban, kecuali
+    yang namanya diawali salah satu `htmx.config.morphIgnore` (bawaan
+    `["data-htmx-powered"]`). hx-live tidak menjaga state-nya sendiri;
+    ia hanya menghitung ulang binding sesudah swap.
+  - **Varian yang jalan:** `<meta name="htmx-config"
+    content='{"morphIgnore":["data-htmx-powered","data-live-"]}'>`.
+    `data-live-open` bertahan melewati dua morph, tetap mati sesudah
+    di-toggle mati (server tidak menyalakannya lagi), dan `:hidden` yang
+    membacanya dihitung ulang dengan benar. Class dan ARIA tetap hilang.
+- **Opsi:**
+  - (A) **State client komponen hanya `data-live-*`.** `Htmx.Live.var`
+    (nama dari D149) menulis `data-live-<nama>` dengan nilai awal dari
+    server, dan halaman yang memakai komponen memasang `morphIgnore`
+    (misalnya `Htmx.script(~morphIgnore=...)` atau
+    `Htmx.Component.config()`). Class dan ARIA tetap bisa dipakai, tetapi
+    sebagai binding yang dihitung dari `var` (`:.open`, `:aria-*`),
+    bukan sebagai state yang di-`toggle`. Persis kalimat D149 "server
+    ke client hanya sebagai nilai awal": server tidak bisa mengubah
+    `var` yang sudah ada di halaman, hanya yang baru muncul. Batas:
+    `morphIgnore` berlaku untuk satu halaman penuh, jadi `data-live-*`
+    di luar komponen juga tidak lagi diubah oleh morph.
+  - (B) `hx-morph-skip` pada elemen yang memegang state client: elemen
+    itu (dan isinya) tidak pernah diubah server sesudah render pertama.
+  - (C) State client hanya di elemen akar komponen, dan jawaban ditukar
+    ke dalam akar (`innerMorph`), bukan akarnya.
+  - (D) Terima: state client kembali ke nilai awal setiap kali `msg`
+    dijawab; dicatat di spec.
+- **Usulan:** (A). Pemisahan lewat tipe tetap: `var<'a>` hanya diterima
+  `Htmx.Live.*`, dan `on` hanya `msg`. (B) dan (C) membatasi letak
+  state lebih keras, dan (D) membuat menu yang terbuka tertutup lagi
+  setiap kali angka berubah.
+- **Status:** diputuskan: (A), "data-live-* saja" (Damaera, 2026-12-01).
+  Dikerjakan di T232.
+
+## [2026-12-01] D271. Bentuk API komponen (T232, D149)
+- **Konteks:** D149 menulis `init`, `update`, `view` dan `on`, tetapi
+  tidak nama modul, cara memasang komponen ke router, atau tanda tangan
+  `update` saat ia memanggil database. Percobaan kedua T232 (2026-12-01)
+  lolos: fungsi generik `render`/`step` dengan `where 'm: Json.Codec,
+  'msg: Json.Codec` (trait D207) jalan di `hex test`, tanpa mengoper
+  `toJson`/`fromJson`, dan `model` yang diubah ditolak.
+- **Pertanyaan dan opsi:**
+  - (a) **Nama modul:** (a1) `Htmx.Component`, di samping `Htmx.Live`;
+    (a2) modul bawaan sendiri `hex/component`.
+  - (b) **Nilai komponen:** (b1) record
+    `Htmx.Component.t<'model, 'msg, 'e>` lewat
+    `Htmx.Component.make(~name, ~update, ~view)`; `init` tidak disimpan,
+    karena halaman memberi `model` awal saat merender
+    (`Htmx.Component.render(c, key, init())`), sehingga satu komponen
+    bisa muncul dengan nilai awal berbeda; (b2) `init` ikut di record dan
+    selalu dipakai.
+  - (c) **`update`:** (c1) `('model, 'msg) => result<'model, 'e>`, supaya
+    `?` jalan untuk database dan error-nya mengikuti `router<'e>`;
+    (c2) `('model, 'msg) => 'model` persis contoh D149, dan database
+    tanpa `?`; (c3) seperti (c1) dengan `request` sebagai argumen
+    pertama (cookie, pengguna yang masuk).
+  - (d) **Router:** (d1) `router->Htmx.Component.mount(c, ~key)`
+    menambah `POST /_component/<name>` (nama huruf kecil, digit dan
+    `-`; nama ganda panic seperti route ganda); (d2) pengguna menulis
+    route bertipe sendiri dan memanggil `Htmx.Component.handle(c, ~key,
+    req)` di handler-nya.
+  - (e) **CSRF (T217):** permintaan komponen adalah `POST`, jadi
+    `Http.Middleware.csrf` memeriksanya. Usulan: tidak ada yang khusus;
+    halaman memberi token lewat `hx-headers` yang diwariskan, seperti
+    halaman htmx lain, dan spec menyebutnya.
+- **Usulan:** (a1), (b1), (c3), (d1), (e). (c3) karena `update` yang
+  memanggil database hampir selalu perlu tahu siapa yang meminta, dan
+  `result` membuat error-nya sama dengan handler lain.
+- **Status:** diputuskan: sesuai usulan, (a1), (b1), (c3), (d1), (e)
+  (Damaera, 2026-12-01). Dikerjakan di T232.
+
+## [2026-12-01] D272. Letak `model` di halaman, antrean, dan kunci (T232, D149)
+- **Konteks:** D149: `model` ikut di halaman bertanda tangan HMAC
+  dengan kunci T212, nilai yang diubah ditolak, dan klik diantre per
+  komponen (`hx-sync`). Yang tidak ditulis:
+  - **Antrean membawa `model` lama.** Di htmx 4.0.2 isi permintaan
+    (`hx-vals`, form) dikumpulkan saat event terjadi, sebelum antrean
+    `hx-sync` (`#handleTriggerEvent`, lalu `RequestQueue.admit` di
+    `#issueRequest`). Klik kedua yang menunggu membawa `model` dari
+    sebelum jawaban pertama, jadi dua `+1` cepat menjadi `1`, bukan
+    `2`. `htmx:before:request` terjadi sesudah antrean, saat permintaan
+    benar-benar dikirim, dan isi permintaan masih bisa diubah di sana
+    (stdlib §5 sudah memakainya untuk JSON).
+  - Kunci yang berganti, dan `model` lama yang dikirim ulang.
+- **Opsi:**
+  - (a) **Letak `model`:** (a1) `data-model` di elemen akar komponen,
+    dan akar memasang `hx-on:htmx:before:request` dengan ekspresi tetap
+    yang ditulis library (bukan pengguna): bila permintaan datang dari
+    komponen ini (bukan dari komponen di dalamnya), `model` di isi
+    permintaan diganti nilai `data-model` saat itu. Dengan
+    `hx-sync="... :queue all"` di akar, klik kedua membawa `model`
+    hasil jawaban pertama. (a2) `model` di `hx-vals` tiap elemen `on`,
+    dan antrean memakai `drop` (klik selagi menunggu diabaikan), tanpa
+    JavaScript; (a3) `input type=hidden` di akar dengan `hx-include`
+    (masalah antrean sama dengan (a2)).
+  - (b) **Kunci:** `Http.Cookie.key(~previous)` sudah memeriksa dengan
+    semua kunci dan menandatangani dengan yang pertama, jadi `model` yang
+    ditandatangani kunci lama tetap diterima dan dijawab dengan tanda
+    tangan baru. `model` dari kunci yang sudah dibuang: 400 dengan HTML
+    singkat ("halaman ini sudah lama, muat ulang"), sama dengan yang
+    diubah. Konteks HMAC `component/<name>`, jadi `model` satu komponen
+    tidak diterima komponen lain.
+  - (c) **`model` lama dikirim ulang:** tanda tangan tidak mencegahnya
+    (sama dengan Livewire). (c1) dicatat di spec: `model` tidak boleh
+    memberi hak (saldo, peran); (c2) `~maxAge` dengan waktu di dalam
+    teks yang ditandatangani.
+- **Usulan:** (a1), (b), (c1). (a2) kehilangan klik, yang bertentangan
+  dengan "diantre" di D149.
+- **Status:** diputuskan: sesuai usulan, "dengan JS kecil": (a1), (b),
+  (c1) (Damaera, 2026-12-01). Dikerjakan di T232.
+
+## [2026-12-01] D273. Komponen di dalam komponen (T232, D149)
+- **Konteks:** test T232 meminta komponen di dalam komponen. Saat
+  komponen luar dijawab dan di-morph, `view`-nya merender komponen dalam
+  lagi, dengan `model` yang diberikan komponen luar, padahal komponen
+  dalam mungkin sudah berubah di halaman.
+- **Opsi:**
+  - (A) **Komponen dalam berdiri sendiri** (cara Livewire): `model`-nya
+    hanya berubah lewat `msg`-nya sendiri. Saat komponen luar di-morph,
+    akar komponen dalam dilewati (`hx-morph-skip` pada akarnya, dan
+    jawaban komponen itu sendiri ditukar dengan `innerMorph` ke dalam
+    akarnya, dengan `data-model` dan isinya di anak pertama). Komponen
+    luar hanya memberi nilai awal.
+  - (B) **Komponen luar pemilik:** `model` dalam adalah bagian `model`
+    luar (cara Elm); render ulang luar menimpa dalam dengan nilai dari
+    `model` luar. `msg` dalam hanya mengubah `model` dalam di halaman,
+    jadi keduanya bisa tidak sejalan sampai luar dijawab.
+- **Usulan:** (A): satu sumber untuk setiap `model`, dan tidak ada
+  `msg` yang hilang saat komponen luar berubah. Batas: komponen luar
+  tidak bisa mengubah `model` komponen dalam yang sudah tampil.
+- **Status:** diputuskan: (A), berdiri sendiri (Damaera, 2026-12-01).
+  Dikerjakan di T232.

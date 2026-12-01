@@ -866,6 +866,15 @@ const HTMX_NOT_CONVERTED: &[&str] = &[
     "Ws.connect",
     "Ws.message",
     "Ws.read",
+    // T232: a component's variable, whose attribute is `data-live-*` and
+    // is read back as a `Data`, and the components, which are no
+    // attributes.
+    "Live.var",
+    "Component.make",
+    "Component.name",
+    "Component.render",
+    "Component.mount",
+    "Component.config",
 ];
 
 /// The `hx-live` bindings (`:text`, `:hidden`, `:.class`, also
@@ -1214,7 +1223,7 @@ mod tests {
         );
         assert_eq!(
             htmx.constructors["Live.state"],
-            constructors(live::STATES, &["At"])
+            constructors(live::STATES, &["At", "Var"])
         );
         assert_eq!(
             htmx.constructors["Live.cond"],

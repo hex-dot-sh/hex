@@ -1,0 +1,104 @@
+// Two components in the style of Elm (D149): a counter, and a poll with a
+// counter inside it. Each keeps its model in the page, signed; a click
+// sends a `msg`, and the server answers with the next model and its view.
+
+open Html
+
+/** What the counter keeps: its number. */
+@deriving(Json)
+pub type count = {n: int}
+
+/** What a click on the counter asks. */
+@deriving(Json)
+pub type countMsg = Down | Up | Reset
+
+/** A counter; any router's error, as it has none of its own. */
+pub let counter = (): Htmx.Component.t<count, countMsg, 'e> => {
+  let update = (
+    _req: Http.request,
+    m: count,
+    msg: countMsg,
+  ): result<count, 'e> =>
+    switch msg {
+    | Down => Ok({n: m.n - 1})
+    | Up => Ok({n: m.n + 1})
+    | Reset => Ok({n: 0})
+    }
+  let view = (m: count, on: countMsg => Attr.t): Html.t =>
+    span(
+      [class("counter")],
+      [
+        button([on(Down)], [text("-")]),
+        output([], [text(`${m.n}`)]),
+        button([on(Up)], [text("+")]),
+        button([on(Reset)], [text("reset")]),
+      ],
+    )
+  Htmx.Component.make(~name="counter", ~update, ~view)
+}
+
+/** The questions of the poll, in turn. */
+let questions = ["Tabs or spaces?", "Vim or Emacs?", "Light or dark?"]
+
+/** What the poll keeps: the question it is on, and its votes. */
+@deriving(Json)
+pub type poll = {question: int, yes: int, no: int}
+
+/** What a click on the poll asks. */
+@deriving(Json)
+pub type pollMsg = Yes | No | Next
+
+/** The first model of the poll. */
+pub let start: poll = {question: 0, yes: 0, no: 0}
+
+// Whether the help of the poll is shown: the visitor's alone, so an
+// answer to a vote leaves it as it is (`Htmx.Live.var`, D270).
+let help = Htmx.Live.Var("help")
+
+/**
+The poll. The counter inside it keeps its own number when a vote is
+answered (D273); `key` signs the counter's model in the poll's view.
+*/
+pub let poll = (key: Http.Cookie.key): Htmx.Component.t<poll, pollMsg, 'e> => {
+  let update = (_req: Http.request, m: poll, msg: pollMsg): result<poll, 'e> =>
+    switch msg {
+    | Yes => Ok({...m, yes: m.yes + 1})
+    | No => Ok({...m, no: m.no + 1})
+    | Next => {
+      let next = (m.question + 1) % Array.length(questions)
+      Ok({question: next, yes: 0, no: 0})
+    }
+    }
+  let helpButton = Htmx.Live.toggle(
+    ~on=Htmx.Click,
+    Htmx.Live.at(Htmx.Closest(Htmx.Css.Section), help),
+  )
+  let view = (m: poll, on: pollMsg => Attr.t): Html.t =>
+    section(
+      [class("poll")],
+      [
+        h2([], [text(questions[m.question])]),
+        p(
+          [],
+          [
+            button([on(Yes)], [text(`yes ${m.yes}`)]),
+            button([on(No)], [text(`no ${m.no}`)]),
+            button([on(Next)], [text("next question")]),
+            button([helpButton], [text("?")]),
+          ],
+        ),
+        p(
+          [Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Is(help)))],
+          [text("Each vote is one request; the page keeps the poll, signed.")],
+        ),
+        div(
+          [],
+          [
+            text("How sure are you? "),
+            Htmx.Component.render(counter(), key, {n: 0}),
+          ],
+        ),
+      ],
+    )
+  Htmx.Component.make(~name="poll", ~update, ~view)
+}

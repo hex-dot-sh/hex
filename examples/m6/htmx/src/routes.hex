@@ -11,3 +11,4 @@ pub type t =
   | @Http.Route.post("/uploads") Upload
   | @Http.Route.get("/uploads/:id/progress") Progress({id: int})
   | @Http.Route.get("/chat") Chat
+  | @Http.Route.get("/poll") Poll

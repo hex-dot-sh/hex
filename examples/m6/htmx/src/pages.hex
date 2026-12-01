@@ -19,8 +19,9 @@ pub let uploadError = Htmx.Id("upload-error")
 pub let messages = Htmx.Id("messages")
 
 // Every page: htmx and the extensions it uses, from the CDN with their
-// hashes, and the style sheet of the public folder. Every htmx request of
-// the page sends the CSRF token in a header (`Http.Middleware.csrf`).
+// hashes, what components need (`Htmx.Component.config`), and the style
+// sheet of the public folder. Every htmx request of the page sends the
+// CSRF token in a header (`Http.Middleware.csrf`).
 let layout = (~title: string, ~token: string, children: array<Html.t>) =>
   html(
     [lang("en")],
@@ -35,6 +36,8 @@ let layout = (~title: string, ~token: string, children: array<Html.t>) =>
           Htmx.Preload.script(),
           Htmx.Sse.script(),
           Htmx.Ws.script(),
+          Htmx.Live.script(),
+          Htmx.Component.config(),
         ],
       ),
       body([Htmx.inherited(Htmx.headers([("x-csrf-token", token)]))], children),
@@ -277,5 +280,16 @@ pub let notFound = (~token: string) =>
     [
       h1([], [text("No such page")]),
       p([], [a([href(Http.href(Routes.Home))], [text("Back to the room")])]),
+    ],
+  )
+
+/** The page of the poll (`Poll.poll`), with its first model. */
+pub let pollPage = (~token: string, ~key: Http.Cookie.key) =>
+  layout(
+    ~title="Poll",
+    ~token,
+    [
+      h1([], [text("Poll")]),
+      Htmx.Component.render(Poll.poll(key), key, Poll.start),
     ],
   )

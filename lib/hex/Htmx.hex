@@ -1979,14 +1979,15 @@ State in the page (`hx-live`): attributes whose JavaScript expressions keep clas
 */
 pub module Live = {
   /**
-  Something in the page that changes: a class (`Class("open")`), an ARIA state (`Aria("expanded")`, as `aria-expanded`) or a `data-*` attribute (`Data("count")`, as `data-count`) of the element itself, or `At(target, state)` of another one (`at` writes it). A class is any name without a space; an ARIA state or a data attribute is lowercase letters, digits, `-` and `_`, because HTML lowercases the names of attributes.
+  Something in the page that changes: a class (`Class("open")`), an ARIA state (`Aria("expanded")`, as `aria-expanded`), a `data-*` attribute (`Data("count")`, as `data-count`) or a variable of a component's own (`Var("open")`, as `data-live-open`, which `var` sets and an answer to a `msg` leaves as it is: `Htmx.Component`) of the element itself, or `At(target, state)` of another one (`at` writes it). Of these, only a `Var` keeps the value it was given in the page when an answer is morphed in (D270): use it for what a visitor changes inside a component, and a class or an ARIA state there as a binding that follows a `Var`. A class is any name without a space; an ARIA state or a data attribute is lowercase letters, digits, `-` and `_`, because HTML lowercases the names of attributes.
 
-  A `Data` is read as hx-live reads it: the nearest `data-*` of that name, starting at the element and going up, as JSON when it is (`data-count="3"` is the number 3). An `Aria` of the element is `true` or `false` for the booleans of WAI-ARIA, a number for a count, and the text for the rest.
+  A `Data` (and a `Var`) is read as hx-live reads it: the nearest `data-*` of that name, starting at the element and going up, as JSON when it is (`data-count="3"` is the number 3). An `Aria` of the element is `true` or `false` for the booleans of WAI-ARIA, a number for a count, and the text for the rest.
   */
   pub type rec state =
     | Class(string)
     | Aria(string)
     | Data(string)
+    | Var(string)
     | At(target, state)
 
   /**
@@ -2054,7 +2055,7 @@ pub module Live = {
       } else {
         name
       }
-    | Aria(name) | Data(name) =>
+    | Aria(name) | Data(name) | Var(name) =>
       if lowerName(name) {
         name
       } else {
@@ -2087,6 +2088,7 @@ pub module Live = {
     switch own {
     | Class(_) => `${base}class.contains(${js(name)})`
     | Aria(_) => member(`${base}aria`, name)
+    | Var(_) => member(`${base}data`, `live-${name}`)
     | _ => member(`${base}data`, name)
     }
   }
@@ -2097,7 +2099,7 @@ pub module Live = {
     | Is(s) => {
         let (_, own) = split(s, caller)
         switch own {
-        | Data(_) => (`(${value(s, caller)} ?? false) !== false`, false)
+        | Data(_) | Var(_) => (`(${value(s, caller)} ?? false) !== false`, false)
         | _ => (value(s, caller), true)
         }
       }
@@ -2106,7 +2108,7 @@ pub module Live = {
     | Not(Is(s)) => {
         let (_, own) = split(s, caller)
         switch own {
-        | Data(_) => (`(${value(s, caller)} ?? false) === false`, false)
+        | Data(_) | Var(_) => (`(${value(s, caller)} ?? false) === false`, false)
         | _ => (`!${value(s, caller)}`, true)
         }
       }
@@ -2241,6 +2243,7 @@ pub module Live = {
     switch own {
     | Class(_) => `.${name}`
     | Aria(_) => `aria-${name}`
+    | Var(_) => `data-live-${name}`
     | _ => `data-${name}`
     }
   }
@@ -2323,4 +2326,243 @@ pub module Live = {
   ```
   */
   pub let unchecked = (expr: string): Attr.t => Attr.custom("hx-live", expr)
+
+  /**
+  `var(name, value)` returns the attribute that gives the element the variable `Var(name)` and its first value (`data-live-<name>`, the value as JSON). A component's answer leaves a variable the page already has as it is (`Htmx.Component.config()`), so the value from the server is only the first one, and the visitor's changes stay (D270). `toggle` without `values` turns a variable on by adding it and off by taking it away, so one that starts off is not written at all. Panics on a `name` that is not lowercase letters, digits, `-` and `_`.
+
+  ## Examples
+
+  ```hex
+  let view = Htmx.Live.var("view", Json.string("grid"))
+  view == Attr.custom("data-live-view", "\"grid\"")
+  let menu = Htmx.Live.Var("open")
+  let flip = Htmx.Live.toggle(~on=Htmx.Click, menu)
+  flip == Attr.custom("hx-on:click", "toggle(\"data-live-open\")")
+  let shown = Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Is(menu)))
+  shown == Attr.custom(":hidden", "(data[\"live-open\"] ?? false) === false")
+  ```
+  */
+  pub let var = (name: string, value: Json.t): Attr.t => {
+    let checked = stateName(Var(name), "Htmx.Live.var")
+    Attr.custom(`data-live-${checked}`, Json.print(value))
+  }
+}
+
+/**
+Components in the style of Elm, run on the server and swapped in by htmx (D149, D270–D273). You write a `model` and a `msg` with `@deriving(Json)`, an `update` and a `view`; the page carries the `model`, signed with a key of `Http.Cookie` so that a changed one is refused, and each `msg` is one request whose answer is morphed in. The server keeps nothing between requests.
+
+```hex ignore
+@deriving(Json)
+type model = {count: int}
+@deriving(Json)
+type msg = Increment | Decrement | Reset
+
+let init = (): model => {count: 0}
+let update = (_req: Http.request, m: model, msg: msg): result<model, string> =>
+  switch msg {
+  | Increment => Ok({count: m.count + 1})
+  | Decrement => Ok({count: m.count - 1})
+  | Reset => Ok(init())
+  }
+let view = (m: model, on: msg => Attr.t): Html.t =>
+  Html.div([], [
+    Html.button([on(Decrement)], [Html.text("-")]),
+    Html.span([], [Html.text(`${m.count}`)]),
+    Html.button([on(Increment)], [Html.text("+")]),
+  ])
+let counter = Htmx.Component.make(~name="counter", ~update, ~view)
+
+// The page: `config()` in the head, the component where it goes.
+let page = Html.body([], [Htmx.Component.render(counter, key, init())])
+// The router: `POST /_component/counter/:msg`.
+let app = Http.router()->Htmx.Component.mount(counter, ~key)
+```
+*/
+pub module Component = {
+  /**
+  A component: its name, which is in its path, and the `update` and `view` it was made with (`make`). `'model` and `'msg` are types with `@deriving(Json)` (`Json.Codec`), and `'e` is the error of the router it is mounted in.
+  */
+  pub opaque type t<'model, 'msg, 'e> = {
+    name: string,
+    update: (Http.request, 'model, 'msg) => result<'model, 'e>,
+    view: ('model, 'msg => Attr.t) => Html.t,
+  }
+
+  /**
+  `make(~name, ~update, ~view)` returns a component. `update(req, model, msg)` gives the next model, or an error that the router answers as it answers a handler's; it runs on the server, so it can read the database, and `req` says who asks. `view(model, on)` draws the model, with `on(msg)` as the attribute of an element that sends `msg` when it is clicked (a `hx-post` to the component). The name is lowercase letters, digits and `-`, and is the component's path, `/_component/<name>`; another name panics.
+
+  ## Examples
+
+  ```hex
+  let update = (_req: Http.request, _m: Json.t, msg: Json.t): result<Json.t, string> =>
+    Ok(msg)
+  let view = (m: Json.t, on: Json.t => Attr.t): Html.t =>
+    Html.button([on(Json.string("b"))], [Html.text(Json.print(m))])
+  let picker = Htmx.Component.make(~name="picker", ~update, ~view)
+  Htmx.Component.name(picker) == "picker"
+  ```
+  */
+  pub let make = (
+    ~name: string,
+    ~update: (Http.request, 'model, 'msg) => result<'model, 'e>,
+    ~view: ('model, 'msg => Attr.t) => Html.t,
+  ): t<'model, 'msg, 'e> => {
+    let mut ok = name != ""
+    for c in name->String.split("") {
+      if !(c >= "a" && c <= "z" || c >= "0" && c <= "9" || c == "-") {
+        ok = false
+      }
+    }
+    if !ok {
+      panic(
+        `Htmx.Component.make: "${name}" cannot name a component: lowercase letters, digits and "-" only, as it is in the path /_component/<name>`,
+      )
+    }
+    {name, update, view}
+  }
+
+  /** `name(c)` returns the name `c` was made with. */
+  pub let name = (c: t<'model, 'msg, 'e>): string => c.name
+
+  let path = (name: string): string => `/_component/${name}`
+
+  // The HMAC context of a component's model (`Http.Cookie.sign`), so that
+  // the model of one component is not taken by another.
+  let context = (name: string): string => `component/${name}`
+
+  // `on(msg)`: a `hx-post` to the component, with `msg` in the path as
+  // JSON. The target, swap and queue come from the component's root.
+  let on = (name: string, msg: 'msg): Attr.t where 'msg: Json.Codec => {
+    let text = Json.print(Json.Codec.toJson(msg))
+    Attr.custom("hx-post", `${path(name)}/${Url.encodeURIComponent(text)}`)
+  }
+
+  // What an answer puts in the root: the signed model, and the view.
+  let part = (
+    c: t<'model, 'msg, 'e>,
+    key: Http.Cookie.key,
+    model: 'model,
+  ): Html.t where 'model: Json.Codec, 'msg: Json.Codec => {
+    let text = Json.print(Json.Codec.toJson(model))
+    let signed = Http.Cookie.sign(key, ~context=context(c.name), text)
+    Html.div(
+      [Attr.custom("data-model", signed)],
+      [c.view(model, msg => on(c.name, msg))],
+    )
+  }
+
+  // Run by htmx when a request leaves, after the queue (D272): a request
+  // of this component, not of one inside it, carries the model the page
+  // has now, which an answer before it may have changed.
+  let send = "let c = event.detail.ctx; if (c.sourceElement.closest(\"[data-component]\") === this) c.request.body.set(\"model\", this.firstElementChild.dataset.model)"
+
+  /**
+  `render(c, key, model)` returns the component with `model`, for a page or for the `view` of another component. Its root takes what the elements inside need: the answer to a `msg` goes into the root (`innerMorph`), the requests of one component wait for each other (`hx-sync` with `queue all`), and each carries the model the page has when it leaves, signed with `key` (`Http.Cookie.key`). A component inside another one keeps its own model when the outer one is answered (`hx-morph-skip`, D273): the outer one gives it only its first model. The page needs `config()` and `Htmx.script()`.
+
+  ## Examples
+
+  ```hex
+  let update = (_req: Http.request, _m: Json.t, msg: Json.t): result<Json.t, string> =>
+    Ok(msg)
+  let view = (m: Json.t, on: Json.t => Attr.t): Html.t =>
+    Html.button([on(Json.string("b"))], [Html.text(Json.print(m))])
+  let picker = Htmx.Component.make(~name="picker", ~update, ~view)
+  let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
+  let Ok(key) = Http.Cookie.key(secret) else { return }
+  let page = Htmx.Component.render(picker, key, Json.string("a"))->Html.toString
+  page->String.includes("data-component=\"picker\"") == true
+  page->String.includes("hx-post=\"/_component/picker/%22b%22\"") == true
+  ```
+  */
+  pub let render = (
+    c: t<'model, 'msg, 'e>,
+    key: Http.Cookie.key,
+    model: 'model,
+  ): Html.t where 'model: Json.Codec, 'msg: Json.Codec =>
+    Html.div(
+      [
+        Attr.custom("data-component", c.name),
+        Attr.custom("hx-target:inherited", "this"),
+        Attr.custom("hx-swap:inherited", "innerMorph"),
+        Attr.custom("hx-sync:inherited", "this:queue all"),
+        Attr.flag("hx-morph-skip", true),
+        Attr.custom("hx-on:htmx:before:request", send),
+      ],
+      [part(c, key, model)],
+    )
+
+  // A 400 for htmx to put in the component: HTML, as htmx swaps it in.
+  let refused = (why: string): result<Http.response, 'e> =>
+    Ok(Http.html(Html.p([], [Html.text(why)]), ~status=400))
+
+  /**
+  `mount(r, c, ~key)` returns the router with the route of `c`, `POST /_component/<name>/:msg`: it reads the model the page sent and the `msg`, runs `update`, and answers with the next model and its view. A model that `key` (or a key before it, `~previous`) did not sign for this component, or that was changed, and a `msg` or a model that does not read, get a 400 and the text "This page is out of date: reload it." with `update` not run. A model signed by a key before it is answered signed with the current one. The signature does not stop a page from sending a model it had earlier, so a model holds nothing that gives a right, such as a balance or a role. Like any `POST`, it is checked by `Http.Middleware.csrf` when the router has it.
+
+  ## Examples
+
+  ```hex
+  let update = (_req: Http.request, _m: Json.t, msg: Json.t): result<Json.t, string> =>
+    Ok(msg)
+  let view = (m: Json.t, on: Json.t => Attr.t): Html.t =>
+    Html.button([on(Json.string("b"))], [Html.text(Json.print(m))])
+  let picker = Htmx.Component.make(~name="picker", ~update, ~view)
+  let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
+  let Ok(key) = Http.Cookie.key(secret) else { return }
+  let app = Http.router()->Htmx.Component.mount(picker, ~key)
+  let model = Http.Cookie.sign(key, ~context="component/picker", "\"a\"")
+  let form = Form.fromEntries([("model", model)])
+  let req = Http.Request.post("/_component/picker/%22b%22", ~form)
+  let res = Http.test(app, req)
+  res.status == 200
+  res->Http.Response.text->String.includes("<button") == true
+  let changed = model->String.replace("a", "z")
+  let bad = Http.Request.post("/_component/picker/%22b%22", ~form=Form.fromEntries([("model", changed)]))
+  Http.test(app, bad).status == 400
+  ```
+  */
+  pub let mount = (
+    r: Http.router<'e>,
+    c: t<'model, 'msg, 'e>,
+    ~key: Http.Cookie.key,
+  ): Http.router<'e> where 'model: Json.Codec, 'msg: Json.Codec =>
+    r->Http.post(`${path(c.name)}/:msg`, req => {
+      let stale = "This page is out of date: reload it."
+      let Ok(form) = req->Http.Request.formData else { return refused(stale) }
+      let Some(signed) = form->Form.get("model") else { return refused(stale) }
+      let Some(text) = Http.Cookie.unsign(key, ~context=context(c.name), signed) else {
+        return refused(stale)
+      }
+      let Ok(json) = Json.parse(text) else { return refused(stale) }
+      let Ok(model) = Json.Codec.fromJson(json) else { return refused(stale) }
+      let Ok(sent) = Json.parse(Http.param(req, "msg")) else { return refused(stale) }
+      let Ok(msg) = Json.Codec.fromJson(sent) else { return refused(stale) }
+      let next: 'model = c.update(req, model, msg)?
+      Ok(Http.html(part(c, key, next)))
+    })
+
+  /**
+  `config()` returns the `meta` tag a page with components puts in its `head`: it tells htmx to leave the variables of `Htmx.Live.var` (`data-live-*`) as the page has them when it morphs an answer in (`morphIgnore`), so what a visitor opened or chose inside a component stays open (D270). It is for the whole page: no answer changes a `data-live-*` attribute an element already has.
+
+  ## Examples
+
+  ```hex
+  let tag = Htmx.Component.config()->Html.toString
+  tag->String.includes("name=\"htmx-config\"") == true
+  tag->String.includes("data-live-") == true
+  ```
+  */
+  pub let config = (): Html.t =>
+    Html.meta([
+      Attr.name("htmx-config"),
+      Attr.content(
+        Json.print(
+          Json.object([
+            (
+              "morphIgnore",
+              Json.array(["data-htmx-powered", "data-live-"], Json.string),
+            ),
+          ]),
+        ),
+      ),
+    ])
 }

@@ -324,18 +324,49 @@ let app =
   - `Htmx.Ws` (`hx-ws`): `connect(route)` opens a WebSocket to a `GET` route of `Http.WebSocket.upgrade` and keeps it open (htmx reconnects after 1001, 1005, 1006 and 1011 to 1014, not after 1000), and an element with `send()` sends its form's values over it as a JSON object with the headers htmx sends with a request; `Htmx.Ws.read(message)` reads that as `{values, headers}` (values as JSON, by name, in order). What the server sends is swapped in: a page as it is (`Http.WebSocket.Text(Html.toString(page))`) into the target of the `connect` element, or `Htmx.Ws.message(page, ~target, ~swap, ~select)`, the JSON `{content, target, swap, select}` with a typed target, swap and selector.
   - A route that is not a `GET` where htmx asks with one, an id a selector cannot name, and an event name with a space or a comma panic when the page is rendered.
 - **`hx-live`** holds JavaScript in a string, which Hex otherwise keeps out of attributes. `Htmx.Live` covers the usual cases with types (D193):
-  - a `state` is `Class(name)`, `Aria(name)` or `Data(name)` of the element itself, or `at(target, state)` (also written `At(target, state)`) of another one. The target is what hx-live's `q()` reads: any `Htmx.target`, with `This` for the element itself and `Find` written as `q("... in this")` (D194); a state that is `at` another panics when the page is rendered. A `Data` is read as hx-live reads it, the nearest `data-*` going up, as JSON when it is;
+  - a `state` is `Class(name)`, `Aria(name)`, `Data(name)` or `Var(name)` (`data-live-<name>`, a component's variable, below) of the element itself, or `at(target, state)` (also written `At(target, state)`) of another one. The target is what hx-live's `q()` reads: any `Htmx.target`, with `This` for the element itself and `Find` written as `q("... in this")` (D194); a state that is `at` another panics when the page is rendered. A `Data` or a `Var` is read as hx-live reads it, the nearest `data-*` going up, as JSON when it is;
   - a `cond` is `Is(state)`, `Not(cond)` or `Equals(state, json)`. `Is` of a class is that the element has it, of an ARIA state that it is true, and of a `Data` that the attribute is there and is not `false`, which is how `toggle` and `take` leave it (`data-open=""`);
   - the bindings `class(name, cond)` (`:.name`), `hidden(cond)` (`:hidden`) and `text(state)` (`:text`) keep a class, the `hidden` attribute or the text in step with the state, and the actions `toggle(~on, state, ~values)` and `take(~on, state, ~among)` change it on an event (`hx-on:<event>`). `~on` is an `Htmx.trigger` (`Every` panics, as `hx-on` reads it only in its extended form, and an `Event` is lowercase); `~values` is two or more texts to go through; `~among` is the typed selector of the elements that give the state up, the siblings by default;
   - the name of an ARIA state or a data attribute, and the class of a binding, are lowercase letters, digits, `-` and `_`, as HTML lowercases the names of attributes; any other panics when the page is rendered;
   - text inside an expression is written as a JavaScript string with `Json.print`, so what a visitor wrote cannot leave the string;
   - `Htmx.Live.unchecked(expr)` writes any other expression, where a reviewer sees it. All of it needs `Htmx.Live.script()`, and hx-live runs its expressions with `new Function`, which a strict content security policy forbids.
+- **Components in the style of Elm (D149, D270–D273):** `Htmx.Component` runs `update` and `view` on the server and lets htmx swap the result in, as Laravel Livewire does; the server keeps nothing between requests.
+  ```rescript
+  @deriving(Json) type model = {count: int}
+  @deriving(Json) type msg = Increment | Decrement | Reset
+
+  let init = (): model => {count: 0}
+  let update = (_req: Http.request, m: model, msg: msg): result<model, appError> =>
+    switch msg {
+    | Increment => Ok({count: m.count + 1})
+    | Decrement => Ok({count: m.count - 1})
+    | Reset => Ok(init())
+    }
+  let view = (m: model, on: msg => Attr.t) =>
+    div([], [
+      button([on(Decrement)], [text("-")]),
+      span([], [text(`${m.count}`)]),
+      button([on(Increment)], [text("+")]),
+    ])
+  let counter = Htmx.Component.make(~name="counter", ~update, ~view)
+
+  // In a page whose head has Htmx.Component.config() and Htmx.script():
+  let panel = (key: Http.Cookie.key) => Htmx.Component.render(counter, key, init())
+  // In the router: POST /_component/counter/:msg
+  let withCounter = (app, key) => app->Htmx.Component.mount(counter, ~key)
+  ```
+  - **The parts:** `model` and `msg` are types with `@deriving(Json)` (`Json.Codec`). `update(req, model, msg)` runs on the server, so it can read the database and see who asks, and returns the next model or an error of the router (`result<'model, 'e>`); there is no `Cmd`. `view(model, on)` returns `Html.t`, and `on(msg)` is the attribute of an element that sends `msg` when it is clicked: a `hx-post` to `/_component/<name>/<msg as JSON>`. The name is lowercase letters, digits and `-`.
+  - **The model is in the page, signed.** `render(c, key, model)` writes the model as JSON in `data-model`, signed with HMAC-SHA-256 by an `Http.Cookie.key` for the context `component/<name>` (`Http.Cookie.sign`), so the model of one component is not taken by another. `mount(r, c, ~key)` checks it: a model that was changed, signed by a key that is neither the key nor one of its `~previous`, or signed for another component, and a `msg` or model that does not read, get a 400 with "This page is out of date: reload it." in HTML, and `update` does not run. A model signed by a previous key is answered signed with the current one. The signature does not stop a page from sending back a model it had before, so a model holds nothing that gives a right (a balance, a role), and nothing secret: it is signed, not encrypted.
+  - **One click, one request.** The answer to a `msg` is the next model and its view, which htmx morphs into the component's root (`innerMorph`). The requests of one component wait for each other (`hx-sync` with `queue all`), and each takes the model the page has when it leaves, not when it was clicked: htmx 4 gathers a request's values before its queue, so the root sets the model in `htmx:before:request` with a fixed expression of `Htmx.Component` (D272). Two quick clicks on `+` count two. A component's request is a `POST`, so `Http.Middleware.csrf` checks it, with the token the page sends in `hx-headers`.
+  - **State of the client is apart, by type.** What the visitor changes without the server (a menu that is open, the tab that is chosen) is a variable of `Htmx.Live`: `Var(name)`, given its first value by `Htmx.Live.var(name, json)` and changed by `Htmx.Live.toggle` and `take`. It never reaches the server, as `on` takes only a `msg`. A morph sets every attribute an answer has, so a class, an ARIA state or a `data-*` that the visitor changed goes back to what the server wrote; `Htmx.Component.config()`, the `meta` tag the page puts in its `head`, has htmx leave `data-live-*` attributes as the page has them (`morphIgnore`, for the whole page), so a `Var` keeps the visitor's value and the server's is only its first one (D270). Classes and ARIA states inside a component follow a `Var` through bindings (`Htmx.Live.class`, `hidden`).
+  - **A component inside another** is rendered by the outer one's `view` with `render`, and keeps its own model: its root has `hx-morph-skip`, so when the outer one is answered, the inner one stays as the page has it, and the outer one gives it only its first model (D273).
+  - **Not the same as `Ui` (D172):** `Ui` of M8 runs on the client and has `Cmd`; a component runs on the server, where `update` reaches the database directly. Both take messages as values, not closures.
 - **`htmx.js` comes from a CDN or from you.** `Htmx.script()` is the `script` tag for jsDelivr's copy of the htmx that `Htmx` is written for (`Htmx.version`), with its `integrity` hash, `crossorigin="anonymous"` and `defer`, as `layout` above puts it in the `head`. To serve your own copy instead, put it in a folder that `Http.static` serves and name it with `script([src("/htmx.js")], [])`. The compiler carries no copy of htmx, and `hex build` adds none (D191).
 - **Fast rendering:** `Http.html` writes straight into the response and streams, so the browser starts drawing before the page is finished; there is no virtual DOM on the server. A response's body is `Full(bytes)`, `Html(Html.t)` or `Stream(stream)`, the parts of a channel and the function that feeds it (D104, D135, D199).
 - **Testable:** `Html.t` implements `Eq`, so tests compare rendered values directly with `Test.equal`.
 - **Tooling:** `hex html-to-hex` turns a pasted HTML snippet into Hex code (typed `Htmx` where a value has one: targets, `Htmx.Css` for the CSS selectors it can read, `hx-live` bindings and actions as `Htmx.Live`), and `hex dev` reloads the browser after each change: it gives the program the address of a small event stream of its own (`HEX_DEV_RELOAD`), and `Http.serve` then adds a script to each full page `Http.html` sends (an `html` element with a `body`; fragments are left alone) that reloads the page once the restarted program answers again. A program started any other way (`hex build`, `--release`, `hex test`) adds nothing and has no such endpoint.
 
-Pages are HTML over the wire: the server returns HTML fragments and htmx swaps them in. There are no client-side islands compiled from Hex, and no server-held live views, where each click would cost a round trip and each visitor a WebSocket (D133).
+Pages are HTML over the wire: the server returns HTML fragments and htmx swaps them in. There are no client-side islands compiled from Hex, and no server-held live views, where each click would cost a round trip and each visitor a WebSocket (D133); a component (above) keeps its state in the page instead.
 
 ## 6. Data, security and tooling
 
