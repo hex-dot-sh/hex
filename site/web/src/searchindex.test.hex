@@ -51,7 +51,7 @@ let docSmall = (): string =>
   | Ok(text) => text
   | Error(_) => {
     Test.fatal(
-      "cannot read src/testdata/doc-small.json: run the tests from docs/site/",
+      "cannot read src/testdata/doc-small.json: run the tests from site/web/",
     )
     ""
   }
@@ -347,7 +347,7 @@ let rawModules = (): array<rawModule> => {
   switch Fs.readText(path) {
   | Error(_) => {
     Test.fatal(
-      `cannot read ${path}: run \"hex doc --json\" in docs/site/ first`,
+      `cannot read ${path}: run \"hex doc --json\" in site/web/ first`,
     )
     []
   }
@@ -379,7 +379,7 @@ let realApi = (): Api.t =>
   }
 
 let realBooks = (): Spec.books =>
-  switch Speclinks.loadAll("../spec") {
+  switch Speclinks.loadAll("../../docs/spec") {
   | Ok(books) => books
   | Error(message) => {
     Test.fatal(message)
@@ -396,7 +396,7 @@ let realList = (books: Spec.books): array<Spec.book> => [
 // The `##` and `###` headings of a spec file, counted from its lines: those
 // of a block of code are not headings.
 let headingsOf = (kind: Spec.kind): (int, int) => {
-  let path = `../spec/${Spec.fileName(kind)}`
+  let path = `../../docs/spec/${Spec.fileName(kind)}`
   let text = switch Fs.readText(path) {
   | Ok(text) => text
   | Error(_) => {
@@ -561,7 +561,7 @@ let testTheScriptWritesNoHtml = () => {
   let source = switch Fs.readText("public/search.js") {
   | Ok(text) => text
   | Error(_) => {
-    Test.fatal("cannot read public/search.js: run the tests from docs/site/")
+    Test.fatal("cannot read public/search.js: run the tests from site/web/")
     ""
   }
   }
@@ -586,7 +586,7 @@ let testAFailedLoadIsNotTriedAgainByItself = () => {
   let source = switch Fs.readText("public/search.js") {
   | Ok(text) => text
   | Error(_) => {
-    Test.fatal("cannot read public/search.js: run the tests from docs/site/")
+    Test.fatal("cannot read public/search.js: run the tests from site/web/")
     ""
   }
   }

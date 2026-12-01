@@ -1,6 +1,8 @@
-# Situs dokumentasi Hex: `docs`
+# Situs hex.sh: `web`
 
-Paket Hex yang menjadi situs dokumentasi Hex (`docs/plan-docs.md`, D210):
+Paket Hex yang menjadi situs hex.sh (`docs/plan-web.md`, D288), dan di
+dalamnya situs dokumentasi Hex (`docs/plan-docs.md`, D210; dulu `docs/site`,
+pindah ke sini di WEB5):
 referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
 `target/doc/doc.json`, yang ditulis `hex doc --json` (DOC9). Alamatnya:
 
@@ -124,12 +126,12 @@ yang terpasang (`scripts/install.sh`, lalu `~/.hex/bin` di depan PATH, atau
 yang bukan toolchain Hex:
 
 ```bash
-scripts/docs.sh                 # menulis docs/site/dist/
+scripts/docs.sh                 # menulis site/web/dist/
 scripts/docs.sh /jalan/ke/www   # menulis folder itu
 ```
 
-Skrip menjalankan `hex doc --json`, `hex build` dan `./docs --build` di
-`docs/site/`, tidak mem-build apa pun dari Rust, dan mencetak dua baris
+Skrip menjalankan `hex doc --json`, `hex build` dan `./web --build` di
+`site/web/`, tidak mem-build apa pun dari Rust, dan mencetak dua baris
 dari build:
 
 ```text
@@ -140,32 +142,32 @@ wrote /jalan/ke/dist/
 Folder keluaran dikosongkan lebih dulu, karena build hanya menambah file
 (`Http.prerender` tidak menghapus apa pun), dan hanya kalau kosong, belum ada,
 atau berisi situs yang ditulisnya sendiri (ada `index.html` dan
-`search.json`); folder lain tidak disentuh. `docs/site/dist` dan binary
-`docs/site/docs` ada di `.gitignore`. Dari salinan bersih (tanpa `target/`)
+`search.json`); folder lain tidak disentuh. `site/web/dist` dan binary
+`site/web/web` ada di `.gitignore`. Dari salinan bersih (tanpa `target/`)
 sekitar 2 detik, dan sekitar 1 detik sesudahnya.
 
-Dengan tangan, dari `docs/site/`:
+Dengan tangan, dari `site/web/`:
 
 ```bash
 export PATH="$HOME/.hex/bin:$PATH"
-cd docs/site
+cd site/web
 hex doc --json              # menulis target/doc/doc.json
 hex build
-./docs                      # server di :8080
-./docs --port 3000
-./docs --build              # menulis dist/
-./docs --build --out-dir www
+./web                       # server di :8080
+./web --port 3000
+./web --build              # menulis dist/
+./web --build --out-dir www
 ```
 
 Dua flag menunjuk sumber isi; `hex doc --json` harus sudah dijalankan di
-`docs/site/` (atau `--doc-json` menunjuk file lain), karena build dan halaman
+`site/web/` (atau `--doc-json` menunjuk file lain), karena build dan halaman
 membacanya:
 
 ```bash
-./docs --spec-dir ../spec --doc-json target/doc/doc.json
+./web --spec-dir ../../docs/spec --doc-json target/doc/doc.json
 ```
 
-Bawaannya benar kalau dijalankan dari `docs/site/`. File spec yang hilang
+Bawaannya benar kalau dijalankan dari `site/web/`. File spec yang hilang
 memberi error yang menyebut path-nya dan `--spec-dir`. Server membaca spec
 dan `doc.json` di setiap request, jadi sebuah perubahan terlihat dengan
 memuat ulang halaman, tanpa build.
@@ -215,12 +217,12 @@ cargo test -p hex-cli --test docs_site    # build dengan kedua backend
 LLVM, `--release`, kalau `hex-cli` dibangun dengan feature `llvm`, bawaannya),
 memeriksa daftar file (snapshot, `404.html` di dalamnya), baris ringkasan,
 bahwa build kedua tidak mengubah satu byte pun dan kedua backend menulis file
-yang sama, bahwa server sungguhan (`docs --port`) menjawab isi setiap file
+yang sama, bahwa server sungguhan (`web --port`) menjawab isi setiap file
 dengan byte yang sama untuk alamatnya dan alamat yang tidak ada dengan
 `404.html` dan status 404, bahwa modul `hidden` dan tautan rusak menghentikan
 build tanpa menulis apa pun, dan menjalankan `hex test` paket itu.
 
-`hex test` membaca dua hal dari luar `src/`: `../spec/*.md` dan
+`hex test` membaca dua hal dari luar `src/`: `../../docs/spec/*.md` dan
 `target/doc/doc.json` (`hex doc --json`); kalau salah satunya tidak ada,
 test gagal dengan path-nya, tidak dilewati. Test e2e menyiapkan keduanya
 di salinan paket.

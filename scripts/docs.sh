@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Write the documentation site from a clean checkout (DOC14).
+# Write the site, hex.sh with its documentation, from a clean checkout
+# (DOC14, WEB5).
 #
-#   scripts/docs.sh               # writes docs/site/dist/
+#   scripts/docs.sh               # writes site/web/dist/
 #   scripts/docs.sh /path/to/www  # writes that folder instead
 #
 # Uses the `hex` of the HEX variable, or else the one on PATH, and does not
@@ -9,8 +10,8 @@
 # put ~/.hex/bin in front of PATH (a `hex` that is a different program, such
 # as the npm package of that name, is refused, naming what it is).
 #
-# In docs/site/ it runs `hex doc --json` (the data of the library pages, in
-# target/doc/doc.json), `hex build` (the program `docs`) and `./docs --build`,
+# In site/web/ it runs `hex doc --json` (the data of the library pages, in
+# target/doc/doc.json), `hex build` (the program `web`) and `./web --build`,
 # which checks every link of the pages and writes nothing if one is broken.
 # It prints what those print: `wrote <folder>/`, and a line with the number
 # of pages and of links checked.
@@ -22,7 +23,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
-site="$root/docs/site"
+site="$root/site/web"
 
 hex=${HEX:-hex}
 if ! command -v "$hex" >/dev/null 2>&1; then
@@ -37,7 +38,7 @@ if [[ $version != "hex "* ]]; then
     exit 1
 fi
 
-# The folder, as an absolute path: ./docs runs in docs/site/, and a relative
+# The folder, as an absolute path: ./web runs in site/web/, and a relative
 # one is meant from where this was run.
 out=${1:-$site/dist}
 case $out in
@@ -79,7 +80,7 @@ cd "$site"
 # the links before it writes anything, but a failure after that (a disk that is
 # full) must not leave half a site that looks like a finished one.
 rm -rf "$out"
-if ! ./docs --build --out-dir "$out"; then
+if ! ./web --build --out-dir "$out"; then
     rm -rf "$out"
     exit 1
 fi

@@ -90,11 +90,17 @@ berurutan, bukan di sesi sejajar.
 
 ### F2. Situs pindah (D288 (a)), sejajar dengan F1
 
-- [ ] **WEB5: `docs/site` menjadi `site/web`.** `git mv`, nama paket
+- [x] **WEB5: `docs/site` menjadi `site/web`.** `git mv`, nama paket
   `web`, `--spec-dir` bawaan, `docs_site.rs`, `scripts/docs.sh`,
   `.gitignore`, `docs/spec/README.md`, catatan di kepala
   `docs/plan-docs.md`. Tidak ada halaman yang berubah: daftar file
   `dist/` dan golden tetap byte demi byte.
+  Selesai 2026-12-01: `dist/` dari `docs/site` di HEAD dan dari
+  `site/web` sama byte demi byte (104 file, 101 halaman, 12484 tautan);
+  `hex test` paket (84 test), `docs_site_builds` dan `scripts/docs.sh`
+  lolos. Nama skrip tetap `scripts/docs.sh`. Test Hex yang membaca spec
+  memakai `../../docs/spec`; `speclinks.test.hex` memakai `"../spec"`
+  hanya sebagai label file di memori, jadi golden-nya tetap.
 - [ ] **WEB6: Alamat** (D288 (b)): beranda dokumentasi ke `/docs`,
   `/` sementara mengarah ke sana sampai WEB11.
 

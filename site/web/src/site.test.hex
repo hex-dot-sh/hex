@@ -1,7 +1,7 @@
 // The pages of the site, the router with no socket (`Http.test`) and a
 // build in memory (`Fs.withMemory`). A small spec written to memory as
 // `spec/*.md` shows what each page is made of; the tests of the real spec
-// read `../spec/*.md`, which a missing file fails with its path.
+// read `../../docs/spec/*.md`, which a missing file fails with its path.
 
 let fence = "```"
 
@@ -85,7 +85,7 @@ let smallDoc = (): string =>
   | Ok(text) => text
   | Error(_) => {
     Test.fatal(
-      "cannot read src/testdata/doc-small.json: run the tests from docs/site/",
+      "cannot read src/testdata/doc-small.json: run the tests from site/web/",
     )
     ""
   }
@@ -706,12 +706,12 @@ let outlineOf = (text: string): array<outline> => {
 
 // The text of a file of the spec, or a failed test that says which file.
 let specText = (kind: Spec.kind): string => {
-  let path = Path.join(["../spec", Spec.fileName(kind)])
+  let path = Path.join(["../../docs/spec", Spec.fileName(kind)])
   switch Fs.readText(path) {
   | Ok(text) => text
   | Error(_) => {
     Test.fatal(
-      `cannot read ${path}: run the tests from docs/site/, beside docs/spec/`,
+      `cannot read ${path}: run the tests from site/web/, in the repository`,
     )
     ""
   }
@@ -722,7 +722,7 @@ let escaped = (text: string): string => Html.toString(Html.text(text))
 
 // Each of the three files, read, with the page of each of its chapters.
 let forEachChapter = (f: (Spec.kind, outline, string) => unit) => {
-  let app = loadedRouter("../spec")
+  let app = loadedRouter("../../docs/spec")
   for kind in Spec.kinds() {
     for chapter in outlineOf(specText(kind)) {
       let route = Links.chapter(kind, Markdown.slug(chapter.title))
@@ -734,7 +734,7 @@ let forEachChapter = (f: (Spec.kind, outline, string) => unit) => {
 }
 
 let testEveryChapterOfTheSpecHasAPage = () => {
-  let app = loadedRouter("../spec")
+  let app = loadedRouter("../../docs/spec")
   let mut pages = 0
   for kind in Spec.kinds() {
     let text = specText(kind)
@@ -797,7 +797,7 @@ let testTheFlagsHaveTheirDefaults = () => {
   Test.equal(opts.build, false)
   Test.equal(opts.port, 8080)
   Test.equal(opts.outDir, "dist")
-  Test.equal(opts.specDir, "../spec")
+  Test.equal(opts.specDir, "../../docs/spec")
   Test.equal(opts.docJson, "target/doc/doc.json")
   Ok()
 }
@@ -1349,7 +1349,7 @@ let rawModules = (): array<rawModule> => {
   switch Fs.readText(path) {
   | Error(_) => {
     Test.fatal(
-      `cannot read ${path}: run \"hex doc --json\" in docs/site/ first`,
+      `cannot read ${path}: run \"hex doc --json\" in site/web/ first`,
     )
     []
   }
@@ -1409,7 +1409,7 @@ let testEveryModuleOfTheFileHasAPage = () => {
   let api = realApi()
   Test.equal(Array.length(std) > 40, true)
   Test.equal(Array.length(api.modules), Array.length(std))
-  let app = loadedRouter("../spec")
+  let app = loadedRouter("../../docs/spec")
   for m in std {
     let answer = ask(app, Routes.Std({name: m.name}))
     Test.equal(answer.status, 200)
@@ -1419,7 +1419,7 @@ let testEveryModuleOfTheFileHasAPage = () => {
     )
   }
   // The build writes one page for each of them, and the list lists them.
-  switch Spec.loadAll("../spec") {
+  switch Spec.loadAll("../../docs/spec") {
   | Error(message) => Test.fatal(message)
   | Ok(books) => {
     let pages = App.paths(books, api)
@@ -1450,7 +1450,7 @@ let testEveryModuleOfTheFileHasAPage = () => {
 }
 
 let testEveryItemHasItsIdAndItsSignature = () => {
-  let app = loadedRouter("../spec")
+  let app = loadedRouter("../../docs/spec")
   let api = realApi()
   let mut items = 0
   let mut linked = 0
@@ -1497,7 +1497,7 @@ let testEveryItemHasItsIdAndItsSignature = () => {
 // Every link into the library, in the page of each module and of each
 // chapter of the spec, points at a page that is there and at an id in it.
 let testEveryLinkIntoTheLibraryPointsAtAnId = () => {
-  let app = loadedRouter("../spec")
+  let app = loadedRouter("../../docs/spec")
   let api = realApi()
   let mut pages: Map.t<string, string> = Map.make()
   for m in api.modules {

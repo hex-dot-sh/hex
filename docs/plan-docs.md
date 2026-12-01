@@ -16,6 +16,12 @@ supaya tidak bertabrakan dengan deret `T...`, dan boleh dikerjakan
 sejajar dengan milestone yang sedang berjalan. Rencana milestone ada di
 `docs/plan-m6.md`.
 
+**Catatan (2026-12-01, D288, WEB5):** paket situs pindah dari
+`docs/site` ke `site/web` dan bernama `web` (binary `./web`); spec dibaca
+dari `../../docs/spec`. Rencana situs hex.sh selanjutnya ada di
+`docs/plan-web.md`. Teks di bawah ini riwayat dan tetap menyebut
+`docs/site`.
+
 Gagasannya: dokumentasi Hex dibuat oleh program Hex. Satu paket Hex
 membaca spec (Markdown) dan dokumentasi stdlib (doc comment), merendernya
 dengan `Html`, dan menulis situs statis lewat `Http.prerender`. Router

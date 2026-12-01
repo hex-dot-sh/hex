@@ -1,11 +1,11 @@
-//! The documentation site (`docs/site/`, DOC7-DOC9): the package builds with
-//! both backends, `docs --build` writes the same files with each (a page for
+//! The site (`site/web/`, DOC7-DOC9, WEB5): the package builds with
+//! both backends, `web --build` writes the same files with each (a page for
 //! every `##` of the three spec files and for every module of `std` in
 //! `target/doc/doc.json`), a second build changes nothing, and the package's
 //! own `hex test` passes. The build checks the links of every page it writes
 //! (DOC11): it says how many it checked, and a link that leads nowhere stops it
 //! before it writes anything. It writes `404.html` too, the page of an address
-//! that no route takes, and the real server (`docs --port`) answers each file
+//! that no route takes, and the real server (`web --port`) answers each file
 //! of the build with the bytes of that file (DOC14).
 
 use std::path::{Path, PathBuf};
@@ -47,7 +47,7 @@ fn copy_tree(from: &Path, to: &Path) {
         let entry = entry.unwrap();
         let name = entry.file_name();
         let path = entry.path();
-        if name == "target" || name == "Cargo.lock" || name == "dist" || name == "docs" {
+        if name == "target" || name == "Cargo.lock" || name == "dist" || name == "web" {
             continue;
         }
         if path.is_dir() {
@@ -91,7 +91,7 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// The server of the site (`docs --port`), killed when this is dropped, so a
+/// The server of the site (`web --port`), killed when this is dropped, so a
 /// test that fails does not leave it running.
 struct Server {
     child: std::process::Child,
@@ -99,10 +99,10 @@ struct Server {
 }
 
 impl Server {
-    /// Runs `docs --port` in `dir`, once it listens.
+    /// Runs `web --port` in `dir`, once it listens.
     fn start(dir: &Path) -> Server {
         let port = free_port();
-        let child = Command::new(dir.join("docs"))
+        let child = Command::new(dir.join("web"))
             .args(["--port", &port.to_string()])
             .env("HEX_LEAK_CHECK", "1")
             .current_dir(dir)
@@ -237,11 +237,11 @@ fn assert_server_matches(dir: &Path, files: &[(String, String)]) {
 }
 
 /// `hex build` in `dir`, with Cranelift or with LLVM (`--release`), then
-/// `docs --build` into `out`; the files it wrote, and the line it printed
+/// `web --build` into `out`; the files it wrote, and the line it printed
 /// about the links it checked.
 fn built_files(dir: &Path, release: bool, out: &str) -> (Vec<(String, String)>, String) {
     runtime();
-    let _ = std::fs::remove_file(dir.join("docs"));
+    let _ = std::fs::remove_file(dir.join("web"));
     let mut build = Command::new(env!("CARGO_BIN_EXE_hex"));
     build.arg("build");
     if release {
@@ -250,7 +250,7 @@ fn built_files(dir: &Path, release: bool, out: &str) -> (Vec<(String, String)>, 
     let built = build.current_dir(dir).output().unwrap();
     assert!(built.status.success(), "{}", text(&built).1);
 
-    let ran = Command::new(dir.join("docs"))
+    let ran = Command::new(dir.join("web"))
         .args(["--build", "--out-dir", out])
         .env("HEX_LEAK_CHECK", "1")
         .current_dir(dir)
@@ -268,21 +268,22 @@ fn built_files(dir: &Path, release: bool, out: &str) -> (Vec<(String, String)>, 
 
 #[test]
 fn docs_site_builds() {
-    // DOC7-DOC9: `docs/site` as written. `docs --build` reads the spec
+    // DOC7-DOC9: `site/web` as written. `web --build` reads the spec
     // files and `target/doc/doc.json` and writes a page for each book and
     // chapter, a page for each module of `std`, and `public/` beside them,
     // the same with Cranelift and with LLVM, and a second build over the
     // first changes nothing.
-    // The package sits in `site/` beside a copy of `spec/`, as in the
-    // repository, because it reads `../spec/*.md` (DOC8, DOC10); and
+    // The package sits in `site/web/` and a copy of the spec in
+    // `docs/spec/`, as in the repository, because it reads
+    // `../../docs/spec/*.md` (DOC8, DOC10, WEB5); and
     // `hex doc --json` is run in the copy first, because the build reads
     // what it wrote (DOC9). The `hex` of this tree writes it, so the pages
     // are those of the `std` this tree has.
     let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
     let root = workdir("site");
-    let dir = root.join("site");
-    copy_tree(&docs.join("site"), &dir);
-    copy_tree(&docs.join("spec"), &root.join("spec"));
+    let dir = root.join("site/web");
+    copy_tree(&docs.join("../site/web"), &dir);
+    copy_tree(&docs.join("spec"), &root.join("docs/spec"));
     let doc = Command::new(env!("CARGO_BIN_EXE_hex"))
         .args(["doc", "--json"])
         .current_dir(&dir)
@@ -338,7 +339,7 @@ fn docs_site_builds() {
         ("reference.md", "reference"),
         ("stdlib.md", "stdlib"),
     ] {
-        let chapters = std::fs::read_to_string(root.join("spec").join(file))
+        let chapters = std::fs::read_to_string(root.join("docs/spec").join(file))
             .unwrap()
             .lines()
             .scan(false, |fenced, line| {
@@ -457,7 +458,7 @@ fn docs_site_builds() {
     assert!(names.contains(&"std/all/index.html"));
 
     // A second build over the first changes nothing.
-    let again = Command::new(dir.join("docs"))
+    let again = Command::new(dir.join("web"))
         .args(["--build", "--out-dir", "www"])
         .current_dir(&dir)
         .output()
@@ -492,7 +493,7 @@ fn docs_site_builds() {
         .expect("a module Option");
     hidden["hidden"] = serde_json::Value::Bool(true);
     std::fs::write(&doc_json, serde_json::to_string(&json).unwrap()).unwrap();
-    let refused = Command::new(dir.join("docs"))
+    let refused = Command::new(dir.join("web"))
         .args(["--build", "--out-dir", "www-hidden"])
         .current_dir(&dir)
         .output()
@@ -512,11 +513,11 @@ fn docs_site_builds() {
     // A link that leads nowhere stops the build, says where, and nothing is
     // written (DOC11): `notes.md` is no file of the spec, and the address
     // `/reference/nope` is no page, in the copy of the spec.
-    let overview = root.join("spec/overview.md");
+    let overview = root.join("docs/spec/overview.md");
     let mut spec = std::fs::read_to_string(&overview).unwrap();
     spec.push_str("\n[notes](notes.md)\n");
     std::fs::write(&overview, &spec).unwrap();
-    let refused = Command::new(dir.join("docs"))
+    let refused = Command::new(dir.join("web"))
         .args(["--build", "--out-dir", "www-refused"])
         .current_dir(&dir)
         .output()
@@ -531,7 +532,7 @@ fn docs_site_builds() {
     spec.truncate(spec.len() - "\n[notes](notes.md)\n".len());
     spec.push_str("\n[nowhere](/reference/nope)\n");
     std::fs::write(&overview, &spec).unwrap();
-    let refused = Command::new(dir.join("docs"))
+    let refused = Command::new(dir.join("web"))
         .args(["--build", "--out-dir", "www-refused"])
         .current_dir(&dir)
         .output()

@@ -87,7 +87,7 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
   disetujui 2026-11-29; D210): referensi bahasa dari spec dan referensi
   stdlib dari doc comment, lewat `Http.prerender`. Terpisah dari
   milestone, tugas berawalan `DOC`. Sudah dibuat sampai penerimaan
-  (DOC14): `scripts/docs.sh` menulis `docs/site/dist/` (101 halaman,
+  (DOC14): `scripts/docs.sh` menulis `site/web/dist/` (101 halaman,
   `404.html` di antaranya, kode berwarna, pencarian, setiap tautan dicek saat build),
   dijaga test e2e `docs_site`. Belum di-host: terbit bersama rilis publik bahasa, di `hex.sh`
   (D251, DOC15). Playground (DOC16, D215) belum diputuskan.

@@ -276,7 +276,7 @@ let testTheBlocksOfTheSpecAreKeptWhole = () => {
   let mut coloured = 0
   for file in ["overview", "reference", "stdlib"] {
     let path = `${opts.specDir}/${file}.md`
-    let found = blocks(read(path, "run the tests in docs/site/"))
+    let found = blocks(read(path, "run the tests in site/web/"))
     let mut checked = 0
     for (language, code) in found {
       if language == "rescript" {
@@ -305,7 +305,7 @@ let testTheBlocksOfTheSpecAreKeptWhole = () => {
 // writes: the module's and each item's.
 let testTheExamplesOfTheDocCommentsAreKeptWhole = () => {
   let path = Options.defaults().docJson
-  let text = read(path, "run `hex doc --json` in docs/site/")
+  let text = read(path, "run `hex doc --json` in site/web/")
   let file = switch Json.parse(text) {
   | Error(e) => {
     Test.fatal(`${path} is not JSON: ${e}`)

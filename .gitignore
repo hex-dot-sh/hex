@@ -19,6 +19,6 @@ editors/vscode/out
 /bench/db/ocaml/_build
 /bench/db/ocaml/_opam
 /bench/ws/node/node_modules
-# Written when the documentation site is built or run in place (docs/site).
-/docs/site/docs
-/docs/site/dist
+# Written when the site is built or run in place (site/web).
+/site/web/web
+/site/web/dist

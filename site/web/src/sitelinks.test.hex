@@ -10,7 +10,7 @@ let docSmall = (): string =>
   | Ok(text) => text
   | Error(_) => {
     Test.fatal(
-      "cannot read src/testdata/doc-small.json: run the tests from docs/site/",
+      "cannot read src/testdata/doc-small.json: run the tests from site/web/",
     )
     ""
   }
@@ -153,7 +153,7 @@ let testAFileOfAFolderOfPublicIsLinkable = () => {
 
 // The pages of the real spec and the real `doc.json`, as a build asks them.
 let realPages = (): array<Linkcheck.page> => {
-  let books = switch Speclinks.loadAll("../spec") {
+  let books = switch Speclinks.loadAll("../../docs/spec") {
   | Ok(books) => books
   | Error(message) => {
     Test.fatal(message)
