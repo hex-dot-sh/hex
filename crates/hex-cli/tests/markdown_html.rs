@@ -603,8 +603,15 @@ struct Example {
 }
 
 /// The `tests/suite` folder of the `pulldown-cmark` crate in the cargo
-/// registry, found with `cargo metadata`.
+/// registry: the version in `Cargo.lock` under `$CARGO_HOME/registry/src`,
+/// or else where `cargo metadata` says it is. The registry is looked at
+/// first because `cargo metadata --offline` needs the manifests of every
+/// platform's packages, which a registry filled by a Linux build (the
+/// Docker check) does not have.
 fn suite_dir() -> PathBuf {
+    if let Some(dir) = suite_dir_in_registry() {
+        return dir;
+    }
     let output = Command::new(env!("CARGO"))
         .args(["metadata", "--format-version", "1", "--offline"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -632,6 +639,28 @@ fn suite_dir() -> PathBuf {
         dir.display()
     );
     dir
+}
+
+/// `pulldown-cmark-<version>/tests/suite` in a source folder of the cargo
+/// registry, with the version that `Cargo.lock` locks.
+fn suite_dir_in_registry() -> Option<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let lock = std::fs::read_to_string(root.join("Cargo.lock")).ok()?;
+    let at = lock.find("name = \"pulldown-cmark\"\nversion = \"")?;
+    let rest = &lock[at + "name = \"pulldown-cmark\"\nversion = \"".len()..];
+    let version = &rest[..rest.find('"')?];
+    let home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")))?;
+    std::fs::read_dir(home.join("registry/src"))
+        .ok()?
+        .flatten()
+        .map(|index| {
+            index
+                .path()
+                .join(format!("pulldown-cmark-{version}/tests/suite"))
+        })
+        .find(|dir| dir.is_dir())
 }
 
 /// The text of the raw string literal that follows `marker` in `src`
