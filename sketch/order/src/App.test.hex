@@ -1,0 +1,100 @@
+// Pemeriksa untuk aturan lintas mesin: menjelajah `App.step` dari sebuah
+// aplikasi kecil, yaitu dua browser yang belum login, masing-masing dengan
+// satu keranjang, dan dua member yang bisa login dari browser mana pun.
+
+let sources: array<source> = [Browser("s1"), Browser("s2"), System, Provider]
+
+let orderActions: array<Order.action> = [
+  Order.Checkout,
+  Order.Cancel,
+  Order.Expire,
+  Order.Ship,
+  Order.PaymentConfirmed,
+  Order.PaymentFailed,
+  Order.RefundDone,
+  Order.Claim(7),
+]
+
+let actions: array<action> =
+  [
+    InSession(Session.Login(7)),
+    InSession(Session.Login(8)),
+    InSession(Session.Logout),
+  ]
+  ->Array.concat(orderActions->Array.map(a => OnOrder(1, a)))
+  ->Array.concat(orderActions->Array.map(a => OnOrder(2, a)))
+
+let stateRules: array<(string, t => bool)> = [
+  ("loggedInSessionsOwnNoGuestOrder", loggedInSessionsOwnNoGuestOrder),
+  ("oneOpenOrderPerMember", oneOpenOrderPerMember),
+]
+
+let reachable: array<(string, t => bool)> = [
+  ("aGuestCartCanBePaidAfterLogin", aGuestCartCanBePaidAfterLogin),
+]
+
+type appVisit = {app: t, steps: array<string>}
+
+type appFound = {apps: array<appVisit>, broken: array<string>}
+
+let story = (path: array<string>): string =>
+  path
+  ->Array.mapWithIndex((line, i) => `    ${i + 1}. ${line}`)
+  ->Array.join("\n")
+
+let explore = (): appFound => {
+  let start = make(
+    [Session.make("s1"), Session.make("s2")],
+    [
+      (1, Order.make(~owner=Order.BySession("s1"), ~total=100)),
+      (2, Order.make(~owner=Order.BySession("s2"), ~total=100)),
+    ],
+  )
+  let mut seen = Set.make()
+  seen->Set.add(start)
+  let mut queue = [{app: start, steps: []}]
+  let mut reported: Set.t<string> = Set.make()
+  let mut problems = []
+  let mut i = 0
+  while i < queue->Array.length {
+    let {app: state, steps: path} = queue[i]
+    i = i + 1
+    for (name, rule) in stateRules {
+      if !rule(state) && !reported->Set.has(name) {
+        reported->Set.add(name)
+        problems->Array.push(`aturan ${name} dilanggar\n${story(path)}`)
+      }
+    }
+    for source in sources {
+      for a in actions {
+        switch step(state, source, a) {
+        | Ok((next, _)) =>
+          if !seen->Set.has(next) {
+            seen->Set.add(next)
+            queue
+            ->Array.push(
+              {app: next, steps: path->Array.concat([`${source}: ${a}`])},
+            )
+          }
+        | Error(_) => ()
+        }
+      }
+    }
+  }
+  {apps: queue, broken: problems}
+}
+
+let testRulesHoldInEveryReachableApp = () => {
+  let {apps: visits, broken: problems} = explore()
+  Console.log(`${visits->Array.length} keadaan aplikasi dijelajah`)
+  for problem in problems { Test.error(problem) }
+}
+
+let testGoodThingsCanHappen = () => {
+  let {apps: visits} = explore()
+  for (name, want) in reachable {
+    if !visits->Array.some(v => want(v.app)) {
+      Test.error(`${name}: tidak ada urutan aksi yang sampai ke sana`)
+    }
+  }
+}

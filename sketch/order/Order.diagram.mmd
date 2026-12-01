@@ -1,0 +1,27 @@
+stateDiagram-v2
+  direction LR
+  Cart: Cart<br/>Keranjang, belum checkout
+  Cancelled: Cancelled<br/>Dibatalkan pemilik atau admin
+  AwaitingPayment: AwaitingPayment<br/>Sudah checkout, menunggu kabar provider
+  Expired: Expired<br/>Kedaluwarsa, tidak dibayar tepat waktu
+  Paid: Paid<br/>Sudah dibayar, menunggu dikirim
+  RefundDue: RefundDue<br/>Uang terlanjur diambil, sedang dikembalikan
+  Shipped: Shipped<br/>Sudah dikirim
+  Refunded: Refunded<br/>Uang sudah kembali
+  [*] --> Cart
+  Cart --> Cancelled: Cancel (Guest, Admin, Member)
+  Cart --> Cart: Claim(1) (Guest)
+  Cancelled --> Cancelled: Claim(1) (Guest)
+  Cart --> AwaitingPayment: Checkout (Member)
+  AwaitingPayment --> Cancelled: Cancel (Member, Admin)
+  AwaitingPayment --> Expired: Expire (System)
+  AwaitingPayment --> Paid: PaymentConfirmed (Provider)
+  AwaitingPayment --> Cart: PaymentFailed (Provider)
+  Cancelled --> RefundDue: PaymentConfirmed (Provider)
+  Cancelled --> Cancelled: PaymentFailed (Provider)
+  Expired --> RefundDue: PaymentConfirmed (Provider)
+  Expired --> Expired: PaymentFailed (Provider)
+  Paid --> Shipped: Ship (Admin)
+  RefundDue --> Refunded: RefundDone (Provider)
+  Shipped --> [*]
+  Refunded --> [*]

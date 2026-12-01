@@ -1,0 +1,175 @@
+/***
+Seluruh aplikasi: semua session dan semua pesanan, dengan satu `step`.
+
+`step` tidak menerima pelaku. Ia menerima dari mana aksinya datang, lalu
+menghitung pelakunya sendiri dari session. Logika tiap mesin tetap di
+`Session.step` dan `Order.step`; di sini hanya penerusan dan hal yang
+menyangkut dua mesin sekaligus.
+*/
+
+pub opaque type t = {
+  sessions: Map.t<string, Session.t>,
+  orders: Map.t<int, Order.t>,
+}
+
+/** Dari mana sebuah aksi datang, bukan siapa pelakunya. */
+pub type source = Browser(string) | System | Provider
+
+pub type action = InSession(Session.action) | OnOrder(int, Order.action)
+
+pub type error =
+  | NoSuchSession
+  | NoSuchOrder
+  | NotABrowser
+  | SessionError(Session.error)
+  | OrderError(Order.error)
+
+pub type outcome = result<(t, array<Order.effect>), error>
+
+pub let make = (
+  sessions: array<Session.t>,
+  orders: array<(int, Order.t)>,
+): t => {
+  sessions: Map.fromEntries(sessions->Array.map(s => (Session.id(s), s))),
+  orders: Map.fromEntries(orders),
+}
+
+// Pelaku untuk aksi dari `source`, dihitung dari session-nya.
+let actorOf = (app: t, source: source): result<Actor.t, error> =>
+  switch source {
+  | Browser(id) =>
+    switch app.sessions->Map.get(id) {
+    | Some(session) => Ok(Session.actor(session))
+    | None => Error(NoSuchSession)
+    }
+  | System => Ok(Actor.System)
+  | Provider => Ok(Actor.Provider)
+  }
+
+// Aksi pada satu pesanan: diteruskan ke `Order.step` dengan pelakunya.
+let onOrder = (app: t, who: Actor.t, id: int, a: Order.action): outcome => {
+  let Some(order) = app.orders->Map.get(id) else { return Error(NoSuchOrder) }
+  switch Order.step(order, who, a) {
+  | Ok((next, effects)) => {
+    let mut orders = app.orders
+    orders->Map.set(id, next)
+    Ok(({...app, orders}, effects))
+  }
+  | Error(e) => Error(OrderError(e))
+  }
+}
+
+// Pesanan yang masih bisa menjadi pembelian: keranjang, atau sedang ditagih.
+let isOpen = (order: Order.t): bool =>
+  switch Order.status(order) {
+  | Order.Cart | Order.AwaitingPayment => true
+  | Order.Paid | Order.Shipped | Order.Cancelled | Order.Expired | Order.RefundDue | Order.Refunded =>
+    false
+  }
+
+// Aksi pada session browser `id`. Saat login, setiap pesanan milik session
+// itu diserahkan ke member-nya.
+let inSession = (app: t, id: string, a: Session.action): outcome => {
+  let Some(session) = app.sessions->Map.get(id) else {
+    return Error(NoSuchSession)
+  }
+  let next = switch Session.step(session, a) {
+  | Ok(next) => next
+  | Error(e) => return Error(SessionError(e))
+  }
+  let mut sessions = app.sessions
+  sessions->Map.set(id, next)
+  let mut orders = app.orders
+  switch a {
+  | Session.Login(member) => {
+    // Pesanan session ini diserahkan ke member-nya.
+    let mut broughtACart = false
+    for (orderId, order) in app.orders->Map.entries {
+      if Order.owner(order) == Order.BySession(id) {
+        switch Order.step(order, Actor.Guest(id), Order.Claim(member)) {
+        | Ok((claimed, _)) => {
+          if Order.status(claimed) == Order.Cart { broughtACart = true }
+          orders->Map.set(orderId, claimed)
+        }
+        | Error(e) => return Error(OrderError(e))
+        }
+      }
+    }
+    // Keputusan sementara (changes/002): keranjang yang dibawa login
+    // menang, dan pesanan lama member itu yang masih terbuka dibatalkan.
+    // Kalau pesanan lama sedang ditagih, uangnya kembali lewat RefundDue.
+    if broughtACart {
+      for (orderId, order) in app.orders->Map.entries {
+        if Order.owner(order) == Order.ByMember(member) && isOpen(order) {
+          switch Order.step(order, Actor.Member(member), Order.Cancel) {
+          | Ok((cancelled, _)) => orders->Map.set(orderId, cancelled)
+          | Error(e) => return Error(OrderError(e))
+          }
+        }
+      }
+    }
+  }
+  | Session.Logout => ()
+  }
+  Ok(({sessions, orders}, []))
+}
+
+/**
+Satu langkah untuk seluruh aplikasi: aksi `a` yang datang dari `source`.
+*/
+pub let step = (app: t, source: source, a: action): outcome =>
+  switch (source, a) {
+  | (Browser(id), InSession(sa)) => inSession(app, id, sa)
+  | (System | Provider, InSession(_)) => Error(NotABrowser)
+  // `Claim` hanya terjadi saat login, tidak pernah dikirim dari luar.
+  | (Browser(_) | System | Provider, OnOrder(_, Order.Claim(_))) =>
+    Error(OrderError(Order.NotAllowed))
+  | (Browser(_) | System | Provider, OnOrder(id, oa)) =>
+    onOrder(app, actorOf(app, source)?, id, oa)
+  }
+
+// ---------------------------------------------------------------------------
+// Aturan atas seluruh aplikasi: yang menyangkut lebih dari satu mesin.
+// ---------------------------------------------------------------------------
+
+/** Session yang sudah login tidak lagi punya pesanan atas nama guest. */
+pub let loggedInSessionsOwnNoGuestOrder = (app: t): bool =>
+  app.sessions
+  ->Map.values
+  ->Array.every(session =>
+    switch Session.status(session) {
+    | Session.Anonymous => true
+    | Session.LoggedIn(_) =>
+      !app.orders
+      ->Map.values
+      ->Array.some(o => Order.owner(o) == Order.BySession(Session.id(session)))
+    })
+
+/**
+Seorang member punya paling banyak satu pesanan terbuka: keranjang, atau
+pesanan yang sedang ditagih.
+*/
+pub let oneOpenOrderPerMember = (app: t): bool => {
+  let mut seen: Set.t<int> = Set.make()
+  for order in app.orders->Map.values {
+    switch Order.owner(order) {
+    | Order.ByMember(member) =>
+      if isOpen(order) {
+        if seen->Set.has(member) { return false }
+        seen->Set.add(member)
+      }
+    | Order.BySession(_) => ()
+    }
+  }
+  true
+}
+
+/** Keranjang yang diisi sebagai guest bisa dibayar setelah login. */
+pub let aGuestCartCanBePaidAfterLogin = (app: t): bool =>
+  app.orders
+  ->Map.values
+  ->Array.some(o =>
+    switch (Order.owner(o), Order.status(o)) {
+    | (Order.ByMember(_), Order.Paid) => true
+    | _ => false
+    })

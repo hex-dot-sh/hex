@@ -1,0 +1,72 @@
+# Order
+
+## Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  Cart: Cart<br/>Keranjang, belum checkout
+  Cancelled: Cancelled<br/>Dibatalkan pemilik atau admin
+  AwaitingPayment: AwaitingPayment<br/>Sudah checkout, menunggu kabar provider
+  Expired: Expired<br/>Kedaluwarsa, tidak dibayar tepat waktu
+  Paid: Paid<br/>Sudah dibayar, menunggu dikirim
+  RefundDue: RefundDue<br/>Uang terlanjur diambil, sedang dikembalikan
+  Shipped: Shipped<br/>Sudah dikirim
+  Refunded: Refunded<br/>Uang sudah kembali
+  [*] --> Cart
+  Cart --> Cancelled: Cancel (Guest, Admin, Member)
+  Cart --> Cart: Claim(1) (Guest)
+  Cancelled --> Cancelled: Claim(1) (Guest)
+  Cart --> AwaitingPayment: Checkout (Member)
+  AwaitingPayment --> Cancelled: Cancel (Member, Admin)
+  AwaitingPayment --> Expired: Expire (System)
+  AwaitingPayment --> Paid: PaymentConfirmed (Provider)
+  AwaitingPayment --> Cart: PaymentFailed (Provider)
+  Cancelled --> RefundDue: PaymentConfirmed (Provider)
+  Cancelled --> Cancelled: PaymentFailed (Provider)
+  Expired --> RefundDue: PaymentConfirmed (Provider)
+  Expired --> Expired: PaymentFailed (Provider)
+  Paid --> Shipped: Ship (Admin)
+  RefundDue --> Refunded: RefundDone (Provider)
+  Shipped --> [*]
+  Refunded --> [*]
+```
+
+## Status
+
+| Status | Arti |
+|---|---|
+| Cart | Keranjang, belum checkout |
+| Cancelled | Dibatalkan pemilik atau admin |
+| AwaitingPayment | Sudah checkout, menunggu kabar provider |
+| Expired | Kedaluwarsa, tidak dibayar tepat waktu |
+| Paid | Sudah dibayar, menunggu dikirim |
+| RefundDue | Uang terlanjur diambil, sedang dikembalikan |
+| Shipped | Sudah dikirim |
+| Refunded | Uang sudah kembali |
+
+## Aksi
+
+| Aksi | Arti | Oleh |
+|---|---|---|
+| Checkout | Meminta pembayaran untuk isi keranjang | Member |
+| Cancel | Membatalkan pesanan | Guest, Admin, Member |
+| Expire | Batas waktu pembayaran lewat | System |
+| Ship | Mengirim barang | Admin |
+| PaymentConfirmed | Provider berhasil menagih | Provider |
+| PaymentFailed | Provider gagal menagih | Provider |
+| RefundDone | Provider selesai mengembalikan uang | Provider |
+| Claim(1) | Guest yang login menyerahkan pesanannya ke member itu | Guest |
+
+## Transisi
+
+| | Checkout | Cancel | Expire | Ship | PaymentConfirmed | PaymentFailed | RefundDone | Claim(1) |
+|---|---|---|---|---|---|---|---|---|
+| Cart | ditolak: LoginRequired atau ke AwaitingPayment | ke Cancelled | ditolak: NotAwaitingPayment | ditolak: NotPaid | ditolak: NoChargeRunning | ditolak: NoChargeRunning | ditolak: NoRefundRunning | ke Cart |
+| Cancelled | ditolak: LoginRequired atau ditolak: Closed | ditolak: Closed | ditolak: Closed | ditolak: Closed | ditolak: NoChargeRunning atau ke RefundDue | ditolak: NoChargeRunning atau ke Cancelled | ditolak: NoRefundRunning | ke Cancelled |
+| AwaitingPayment | ditolak: AlreadyCheckedOut | ke Cancelled | ke Expired | ditolak: NotPaid | ke Paid | ke Cart | ditolak: NoRefundRunning |  |
+| Expired | ditolak: Closed | ditolak: Closed | ditolak: Closed | ditolak: Closed | ke RefundDue atau ditolak: NoChargeRunning | ke Expired atau ditolak: NoChargeRunning | ditolak: NoRefundRunning |  |
+| Paid | ditolak: AlreadyCheckedOut | ditolak: AlreadyPaid | ditolak: NotAwaitingPayment | ke Shipped | ditolak: NoChargeRunning | ditolak: NoChargeRunning | ditolak: NoRefundRunning |  |
+| RefundDue | ditolak: Closed | ditolak: Closed | ditolak: Closed | ditolak: Closed | ditolak: NoChargeRunning | ditolak: NoChargeRunning | ke Refunded |  |
+| Shipped | ditolak: AlreadyCheckedOut | ditolak: AlreadyShipped | ditolak: NotAwaitingPayment | ditolak: AlreadyShipped | ditolak: NoChargeRunning | ditolak: NoChargeRunning | ditolak: NoRefundRunning |  |
+| Refunded | ditolak: Closed | ditolak: Closed | ditolak: Closed | ditolak: Closed | ditolak: NoChargeRunning | ditolak: NoChargeRunning | ditolak: NoRefundRunning |  |

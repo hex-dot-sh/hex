@@ -1,0 +1,280 @@
+// Pemeriksa kecil yang ditulis tangan: menjelajah setiap pesanan yang bisa
+// dicapai dari `make`, dengan setiap pelaku dan setiap aksi, dan memeriksa
+// aturan di Order.hex. Nantinya ini `Model.check` di stdlib, dan daftar
+// pelaku, aksi dan aturan dibaca dari tipenya, bukan ditulis di sini.
+
+let actors: array<Actor.t> = [
+  Actor.Guest("s1"),
+  Actor.Guest("s2"),
+  Actor.Member(1),
+  Actor.Member(2),
+  Actor.Admin,
+  Actor.System,
+  Actor.Provider,
+]
+
+let actions: array<action> = [
+  Checkout,
+  Cancel,
+  Expire,
+  Ship,
+  PaymentConfirmed,
+  PaymentFailed,
+  RefundDone,
+  Claim(1),
+]
+
+let stateRules: array<(string, t => bool)> = [
+  ("moneyHasAPurpose", moneyHasAPurpose),
+  ("moneyStaysInBounds", moneyStaysInBounds),
+]
+
+let moveRules: array<(string, (t, Actor.t, action, outcome) => bool)> = [
+  ("providerNewsIsNeverRefused", providerNewsIsNeverRefused),
+  ("oneChargeAtATime", oneChargeAtATime),
+  ("guestsTouchOnlyTheirOwn", guestsTouchOnlyTheirOwn),
+  ("guestsNeverCheckOut", guestsNeverCheckOut),
+  ("membersTouchOnlyTheirOwn", membersTouchOnlyTheirOwn),
+  ("onlyAdminShips", onlyAdminShips),
+]
+
+let reachable: array<(string, t => bool)> = [
+  ("canBeShipped", canBeShipped),
+  ("canBeCancelled", canBeCancelled),
+  ("moneyCanComeBack", moneyCanComeBack),
+]
+
+// Sebuah pesanan yang dicapai, dan langkah terpendek ke sana.
+type visit = {state: t, path: array<string>}
+
+// Satu perpindahan yang berhasil: dari status mana, oleh siapa, dengan aksi
+// apa, ke status mana.
+type move = {source: status, who: string, action: action, target: status}
+
+type found = {visits: array<visit>, moves: array<move>, problems: array<string>}
+
+let actorName = (who: Actor.t): string =>
+  switch who {
+  | Actor.Guest(_) => "Guest"
+  | Actor.Member(_) => "Member"
+  | Actor.Admin | Actor.System | Actor.Provider => `${who}`
+  }
+
+let story = (path: array<string>): string =>
+  path
+  ->Array.mapWithIndex((line, i) => `    ${i + 1}. ${line}`)
+  ->Array.join("\n")
+
+let short = (r: outcome): string =>
+  switch r {
+  | Ok((next, _)) => `ke ${next->status}`
+  | Error(e) => `ditolak: ${e}`
+  }
+
+// Menjelajah lebar dulu, jadi langkah ke setiap pesanan adalah yang
+// terpendek. Setiap aturan dilaporkan sekali, pada pelanggaran pertamanya.
+let explore = (): found => {
+  let start = make(~owner=BySession("s1"), ~total=100)
+  let mut seen = Set.make()
+  seen->Set.add(start)
+  let mut queue = [{state: start, path: []}]
+  let mut broken: Set.t<string> = Set.make()
+  let mut problems = []
+  let mut moves: array<move> = []
+  let mut i = 0
+  while i < queue->Array.length {
+    let {state, path} = queue[i]
+    i = i + 1
+    for (name, rule) in stateRules {
+      if !rule(state) && !broken->Set.has(name) {
+        broken->Set.add(name)
+        problems
+        ->Array.push(
+          `aturan ${name} dilanggar\n${story(path)}\n    pesanan: ${state}`,
+        )
+      }
+    }
+    for who in actors {
+      for a in actions {
+        let r = step(state, who, a)
+        let here = path->Array.concat([`${who}: ${a}, ${short(r)}`])
+        for (name, rule) in moveRules {
+          if !rule(state, who, a, r) && !broken->Set.has(name) {
+            broken->Set.add(name)
+            problems
+            ->Array.push(
+              `aturan ${name} dilanggar\n${story(here)}\n    pesanan sebelum langkah terakhir: ${state}`,
+            )
+          }
+        }
+        switch r {
+        | Ok((next, _)) => {
+          let m = {
+            source: state->status,
+            who: actorName(who),
+            action: a,
+            target: next->status,
+          }
+          if !moves->Array.includes(m) { moves->Array.push(m) }
+          if !seen->Set.has(next) {
+            seen->Set.add(next)
+            queue->Array.push({state: next, path: here})
+          }
+        }
+        | Error(_) => ()
+        }
+      }
+    }
+  }
+  {visits: queue, moves, problems}
+}
+
+let testRulesHoldInEveryReachableOrder = () => {
+  let {problems} = explore()
+  for problem in problems { Test.error(problem) }
+}
+
+let testGoodThingsCanHappen = () => {
+  let {visits} = explore()
+  for (name, want) in reachable {
+    if !visits->Array.some(v => want(v.state)) {
+      Test.error(`${name}: tidak ada urutan aksi yang sampai ke sana`)
+    }
+  }
+}
+
+// Setiap status yang dicapai, dalam urutan pertama kali dicapai.
+let statusesOf = (f: found): array<status> => {
+  let mut statuses = []
+  for v in f.visits {
+    if !statuses->Array.includes(v.state->status) {
+      statuses->Array.push(v.state->status)
+    }
+  }
+  statuses
+}
+
+// Diagram Mermaid dari perpindahan yang benar-benar terjadi saat
+// menjelajah: satu panah per (dari, aksi, ke), dengan semua pelakunya.
+let diagram = (f: found): string => {
+  let statuses = statusesOf(f)
+  let mut lines = ["stateDiagram-v2", "  direction LR"]
+  for s in statuses {
+    lines->Array.push(`  ${s}: ${s}<br/>${describeStatus(s)}`)
+  }
+  lines->Array.push("  [*] --> Cart")
+  let mut drawn = []
+  for m in f.moves {
+    let arrow = (m.source, m.action, m.target)
+    if !drawn->Array.includes(arrow) {
+      drawn->Array.push(arrow)
+      let who =
+        f.moves
+        ->Array.filter(o => (o.source, o.action, o.target) == arrow)
+        ->Array.map(o => o.who)
+        ->Array.join(", ")
+      lines->Array.push(`  ${m.source} --> ${m.target}: ${m.action} (${who})`)
+    }
+  }
+  for s in statuses {
+    if !f.moves->Array.some(m => m.source == s && m.target != s) {
+      lines->Array.push(`  ${s} --> [*]`)
+    }
+  }
+  lines->Array.join("\n")
+}
+
+// Tabel status kali aksi: apa yang terjadi kalau pelaku yang berhak
+// melakukan aksi itu.
+let table = (f: found): array<string> => {
+  let mut lines = [
+    `| | ${actions->Array.map(a => `${a}`)->Array.join(" | ")} |`,
+    `|---|${actions->Array.map(_ => "---")->Array.join("|")}|`,
+  ]
+  for row in statusesOf(f) {
+    let mut cells = []
+    for a in actions {
+      let mut outcomes = []
+      for v in f.visits {
+        if v.state->status == row {
+          for who in actors {
+            let r = step(v.state, who, a)
+            if r != Error(NotAllowed) && !outcomes->Array.includes(short(r)) {
+              outcomes->Array.push(short(r))
+            }
+          }
+        }
+      }
+      cells->Array.push(outcomes->Array.join(" atau "))
+    }
+    lines->Array.push(`| ${row} | ${cells->Array.join(" | ")} |`)
+  }
+  lines
+}
+
+// Diagramnya saja, untuk dibuka dengan alat Mermaid.
+let testDiagram = () => Test.golden("Order.diagram", `${diagram(explore())}\n`)
+
+// Halaman spec: diagram, arti setiap status dan aksi, siapa yang
+// melakukannya, dan tabel transisi. Semuanya dihasilkan dari model, dan
+// disimpan di testdata/Order.spec.golden, jadi perubahannya terlihat di diff.
+let testSpec = () => {
+  let f = explore()
+  let mut lines = [
+    "# Order",
+    "",
+    "## Diagram",
+    "",
+    "```mermaid",
+    diagram(f),
+    "```",
+  ]
+  lines->Array.push("")
+  lines->Array.push("## Status")
+  lines->Array.push("")
+  lines->Array.push("| Status | Arti |")
+  lines->Array.push("|---|---|")
+  for s in statusesOf(f) {
+    lines->Array.push(`| ${s} | ${describeStatus(s)} |`)
+  }
+  lines->Array.push("")
+  lines->Array.push("## Aksi")
+  lines->Array.push("")
+  lines->Array.push("| Aksi | Arti | Oleh |")
+  lines->Array.push("|---|---|---|")
+  for a in actions {
+    let mut who = []
+    for m in f.moves {
+      if m.action == a && !who->Array.includes(m.who) { who->Array.push(m.who) }
+    }
+    lines
+    ->Array.push(`| ${a} | ${describeAction(a)} | ${who->Array.join(", ")} |`)
+  }
+  lines->Array.push("")
+  lines->Array.push("## Transisi")
+  lines->Array.push("")
+  for line in table(f) { lines->Array.push(line) }
+  Test.golden("Order.spec", `${lines->Array.join("\n")}\n`)
+}
+
+// Contoh dari changes/001-konfirmasi-terlambat.md, dijalankan apa adanya.
+let testALateConfirmationIsPaidBack = () => {
+  let order = make(~owner=ByMember(1), ~total=100)
+  let Ok((order, _)) = step(order, Actor.Member(1), Checkout) else {
+    return Test.fatal("checkout ditolak")
+  }
+  let Ok((order, _)) = step(order, Actor.System, Expire) else {
+    return Test.fatal("expire ditolak")
+  }
+  let Ok((order, effects)) = step(
+    order,
+    Actor.Provider,
+    PaymentConfirmed,
+  ) else { return Test.fatal("kabar provider ditolak") }
+  Test.equal(order->status, RefundDue)
+  Test.equal(effects, [PayBack(100)])
+  let Ok((order, _)) = step(order, Actor.Provider, RefundDone) else {
+    return Test.fatal("kabar pengembalian ditolak")
+  }
+  Test.equal(order->status, Refunded)
+}

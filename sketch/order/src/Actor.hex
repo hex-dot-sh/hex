@@ -1,0 +1,4 @@
+/*** Siapa yang melakukan sebuah aksi. Satu tipe untuk seluruh aplikasi. */
+
+// `Guest` membawa id session-nya, `Member` id member-nya.
+pub type t = Guest(string) | Member(int) | Admin | System | Provider

@@ -1,0 +1,2 @@
+// Paket ini hanya model dan pemeriksanya; `hex test` yang menjalankannya.
+pub let main = () => ()

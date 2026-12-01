@@ -1,0 +1,36 @@
+/***
+Session sebuah browser: belum login, atau login sebagai seorang member.
+
+Pelaku sebuah aksi tidak dikirim dari luar: ia dihitung dari session dengan
+`actor`. "Guest menjadi member" adalah satu langkah di sini.
+*/
+
+pub type status = Anonymous | LoggedIn(int)
+
+pub opaque type t = {id: string, status: status}
+
+// `Login(member)` baru dikirim setelah lapisan luar memeriksa kata sandinya.
+pub type action = Login(int) | Logout
+
+pub type error = AlreadyLoggedIn | NotLoggedIn
+
+pub let make = (id: string): t => {id, status: Anonymous}
+
+pub let id = (s: t): string => s.id
+
+pub let status = (s: t): status => s.status
+
+/** Pelaku untuk aksi berikutnya dari session `s`. */
+pub let actor = (s: t): Actor.t =>
+  switch s.status {
+  | Anonymous => Actor.Guest(s.id)
+  | LoggedIn(member) => Actor.Member(member)
+  }
+
+pub let step = (s: t, a: action): result<t, error> =>
+  switch (s.status, a) {
+  | (Anonymous, Login(member)) => Ok({...s, status: LoggedIn(member)})
+  | (Anonymous, Logout) => Error(NotLoggedIn)
+  | (LoggedIn(_), Login(_)) => Error(AlreadyLoggedIn)
+  | (LoggedIn(_), Logout) => Ok({...s, status: Anonymous})
+  }
