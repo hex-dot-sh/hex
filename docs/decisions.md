@@ -148,6 +148,8 @@ Masih di sini (2026-11-14):
 | D251 | diputuskan | host dan deploy situs dokumentasi (D210 (e), DOC15): belum di-host; terbit bersama rilis publik bahasa, di `hex.sh`, dengan satu skrip dari mesin ini (Damaera, 2026-12-01; (a) dan (d) berbeda dari usulan); belum: vendor host, dipilih saat rilis |
 | D265 | diputuskan | `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234 selesai) |
 | D266 | diputuskan | panggilan tanpa argumen bawaan `bool` memakai instance tanpa parameter itu (T233 selesai); lima belas parameter di stdlib ikut |
+| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, draf); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); belum: semua tugasnya (FV2 dan seterusnya), dan rencananya belum disetujui |
+| D268 | diputuskan | file test tidak bisa membaca field tipe `opaque` milik modulnya, padahal stdlib §7 berkata file test melihat item privat modulnya (ditemukan di `sketch/order/`); (A), compiler diubah supaya boleh (Damaera, 2026-12-01); belum: FV9 |
 
 ---
 
@@ -9680,3 +9682,129 @@ Masih di sini (2026-11-14):
   `flate` di binary tanpa `~compress`), tetapi hal lain yang tumbuh
   sejak T159 di runtime atau stdlib; itu tidak diselidiki di sini.
 - **Status:** diputuskan oleh D160 (b) dan teks T233; dikerjakan di T233.
+
+## [2026-12-01] D267. `Formal`: aturan produk yang diperiksa habis di dunia kecil (`docs/plan-formal.md`)
+- **Konteks:** di luar spec v0.1. Damaera (2026-11-25 sampai 2026-12-01):
+  orang makin jarang menulis kode dan makin sering menulis spec, jadi
+  Hex seharusnya bisa memeriksa dari spec produk sampai kode, bukan
+  hanya kodenya lewat tipe. Dua sketsa (`sketch/order/`,
+  `sketch/jsonstore/`) menunjukkan bahwa logika produk
+  sebagai keadaan dan aksi dengan satu `step`, ditambah pemeriksa gaya
+  TLC yang ditulis dalam Hex (114 baris), jalan dengan compiler hari
+  ini dan menemukan bug serta pertanyaan produk yang nyata; angka dan
+  temuannya ada di `docs/plan-formal.md`. Bahasa intinya tidak perlu
+  diubah. Yang harus diputuskan adalah apakah ini masuk Hex, dengan
+  nama apa, dan empat hal yang sekarang hanya disiplin penulis model.
+- **Opsi dan usulan:**
+  - **(a) Tempat.** (A) Modul bawaan di `lib/hex`, ditulis dalam Hex;
+    (B) paket pihak ketiga; (C) tidak masuk Hex. Usul: (A). Sebagian
+    butuh compiler ((g), (h), `Formal.values`), dan alur skill butuh
+    perintah yang hasilnya stabil.
+  - **(b) Nama dan isi.** Modul `Formal`, dengan `verify`, `replay`,
+    `problems`, `bounds`, `table`, `diagram`, `page`, `paths`, lalu
+    `values` dan `sample`; `~within`, `~maxStates` dan `~canon` sebagai
+    argumen. Tanpa operator temporal dan tanpa penggabung mesin.
+    **Dijawab Damaera (2026-12-01):** nama `Formal` (pilihannya sendiri;
+    yang ditolak: `Model`, karena bertabrakan dengan `model` di D149,
+    dengan model database dan dengan model AI, dan `Spec`), `verify`
+    dan bukan `check`, dan isi modul sesuai daftar itu.
+  - **(c) Di mana ditulis dan dijalankan.** (A) Di file `.test.hex`,
+    ditemukan lewat awalan nama (`verify...`), dijalankan `hex test`
+    sebagai gerbang, dan `hex verify` mencetak halaman spec dari fungsi
+    yang sama; (B) jenis file baru; (C) dekorator. Usul: (A), sejalan
+    dengan reference §14 (awalan nama, bukan `@test`) dan D136.
+  - **(d) Jenis aturan.** Selalu benar, per langkah (melihat keadaan,
+    aksi dan hasilnya; untuk hak akses), bisa terjadi, dan "dari setiap
+    keadaan tujuan masih bisa dicapai". Tanpa logika temporal dan
+    fairness. Usul: keempatnya, dengan awalan `rule` dan `reach`; awalan
+    untuk yang keempat dan cara membedakan aturan per langkah (jumlah
+    parameter, atau awalan sendiri) diputuskan di FV7.
+  - **(e) Bentuk `step`.** `('s, 'a) => result<'s, 'e>`, murni. Pelaku
+    adalah bagian dari aksi atau dihitung dari keadaan; efek keluar
+    adalah bagian dari hasil, bukan dijalankan; waktu dan nilai acak
+    masuk sebagai data di dalam aksi. `Formal` tidak tahu soal pelaku,
+    efek, waktu atau acak. Usul: begitu.
+  - **(f) Kesetaraan keadaan.** Pemeriksa butuh dua keadaan yang isinya
+    sama dianggap sama. Sketsa menghindari `Map` di keadaan karena dari
+    sumbernya ia tampak dibandingkan lewat susunan dalamnya. **Diuji
+    2026-12-01 dan ternyata tidak begitu:** dua `Map` yang isinya sama
+    tetapi urutan sisip atau riwayat hapusnya berbeda adalah `==`, dan
+    ditemukan sebagai anggota `Set` yang sama; `Set` juga. Jadi `Map`
+    dan `Set` aman dipakai di keadaan, tidak ada yang perlu diputuskan
+    di sini, dan `~canon` hanya untuk reduksi simetri (FV16). FV12
+    menjadi test yang menjaga sifat ini.
+  - **(g) Larangan `_` di `step`.** Satu `| _ => Error(...)` membuat
+    `switch` lengkap tanpa ada yang memutuskan kasus tepinya. (A)
+    Penanda pada fungsi yang membuat wildcard atas variant menjadi
+    error; (B) peringatan dari `hex verify` saja; (C) tetap disiplin.
+    Usul: (A), bentuk penandanya diputuskan di FV10.
+  - **(h) Kemurnian `step`.** Hex tidak punya effects. (A) Aturan
+    lapisan: modul yang ditandai (atau folder di `hex.toml`) tidak
+    boleh menyebut modul io, seperti penjaga `lib/core` terhadap
+    `lib/hex`; (B) tidak dijaga. Usul: (A).
+  - **(i) Batas.** Pemeriksaan habis bisa lama (JsonStore versi
+    pertama: 3,1 juta langkah, 12 detik di build debug). Usul:
+    `~maxStates` punya nilai bawaan; kalau terlampaui hasilnya gagal
+    dengan pesan "kecilkan dunianya", tidak berhenti diam-diam; dan
+    laporan yang lolos selalu mencetak batasnya.
+  - **(j) Arti status dan aksi.** Di sketsa: fungsi `describeStatus`
+    dengan `switch` lengkap. Usul: doc comment pada konstruktor variant
+    dibaca alat (`hex verify`, `hex doc`); reference §1 sekarang hanya
+    menyebut doc comment untuk item. Deskripsi per lengan `switch`
+    tidak dikejar.
+- **Status:** diputuskan (Damaera, 2026-12-01, FV1), sesuai usulan
+  kecuali (h):
+  - (a) modul bawaan di `lib/hex`;
+  - (b) `Formal`, `Formal.verify`, dan isi modul sesuai daftar. Di file
+    test ia selalu ditulis dengan nama modulnya, `Formal.verify(...)`,
+    seperti `Test.equal`; tidak ada `verify` tanpa nama modul (Damaera,
+    2026-12-01). Awalan `verify...` di (c) adalah nama fungsi yang
+    ditemukan `hex test`, hal yang lain;
+  - (c) di file `.test.hex` dengan awalan nama; `hex test` gerbangnya,
+    `hex verify` halamannya;
+  - (d) empat jenis aturan;
+  - (e) `Formal` hanya mengenal keadaan dan aksi. Ditanyakan dulu apa
+    itu efek; jawabannya sesudah contoh `Charge(100)` dari sketsa. Model
+    yang punya efek memberi pasangan (keadaan, efek langkah terakhir)
+    sebagai keadaannya, jadi aturan tetap bisa membaca efek;
+  - (f) tidak ada yang diputuskan: sudah terpenuhi (lihat di atas);
+  - (g) penanda pada fungsi, error compile; bentuknya di FV10;
+  - **(h) tidak dijaga** (berbeda dari usulan): kemurnian `step` tetap
+    konvensi. Tidak ada aturan lapisan untuk paket pengguna; FV11
+    batal. Akibat yang harus tertulis di spec `Formal`: kalau `step`
+    membaca jam, database atau jaringan, hasil `verify` tidak berlaku
+    untuk produksi, dan tidak ada alat yang memberi tahu. Ditanyakan
+    ulang sesudah arti "dijaga" dijelaskan, dengan jalan tengah
+    (`verify` memanggil `step` dua kali dan membandingkan hasilnya);
+    jawabannya tetap: "yang penting sih exhaustion, semua state-nya
+    didefinisikan", yaitu (g). Boleh ditambahkan nanti tanpa mengubah
+    model yang sudah ada;
+  - (i) `~maxStates` dengan nilai bawaan, gagal kalau terlampaui, dan
+    laporan selalu mencetak batasnya;
+  - (j) doc comment pada konstruktor variant; reference §1 berubah.
+  Rencananya sendiri (`docs/plan-formal.md`) masih draf dan belum
+  disetujui.
+
+## [2026-12-01] D268. File test dan field tipe `opaque` milik modulnya (stdlib §7 lawan compiler)
+- **Konteks:** stdlib §7: file test "sees its private items". Reference
+  §9: pada `pub opaque type`, "constructors and fields stay private".
+  Dengan `target/debug/hex` (2026-11-25), `Order.test.hex` yang membaca
+  `next.status` dari `pub opaque type t = {...}` di `Order.hex` ditolak:
+  "the fields of `Order.t` are private to `src/Order.hex`", dengan
+  saran memakai fungsi `Order`. Item `let` privat modul itu terbaca dari
+  file test yang sama. Akibatnya di `sketch/order/`: fungsi pembaca
+  (`status`, `owner`) ditambahkan ke modul produksi, dan aturan yang
+  membaca field ditulis di modul produksi, bukan di file test.
+- **Opsi:**
+  - (A) File test membaca field dan konstruktor tipe `opaque` modulnya,
+    seperti item privat lain; compiler diubah.
+  - (B) Tetap tertutup; stdlib §7 ditulis lebih sempit ("item privat,
+    tetapi bukan isi tipe `opaque`").
+- **Usulan:** (A). Test sebuah tipe `opaque` hampir selalu perlu
+  melihat isinya, dan tanpa itu modul produksi mendapat fungsi pembaca
+  yang hanya dipakai test. Penolakannya tampak kebetulan, bukan
+  sengaja: `hidden_fields` di `crates/hex-types/src/check.rs`
+  membandingkan file tempat tipe itu dideklarasikan dengan file yang
+  sedang dicek (§9, D29), tanpa pengecualian untuk file test modul itu.
+- **Status:** diputuskan: (A), compiler diubah (Damaera, 2026-12-01,
+  FV1). Tugas: FV9 di `docs/plan-formal.md`.

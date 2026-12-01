@@ -91,6 +91,14 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
   `404.html` di antaranya, kode berwarna, pencarian, setiap tautan dicek saat build),
   dijaga test e2e `docs_site`. Belum di-host: terbit bersama rilis publik bahasa, di `hex.sh`
   (D251, DOC15). Playground (DOC16, D215) belum diputuskan.
+- Aturan produk yang diperiksa mesin (`docs/plan-formal.md`, draf, belum
+  disetujui; D267): logika produk sebagai keadaan dan aksi dengan satu
+  `step`, modul bawaan `Formal` yang mencoba habis setiap keadaan di
+  dunia kecil (`Formal.verify`, seperti TLC), `hex verify` untuk halaman
+  spec-nya, dan skill untuk alur dari file perubahan sampai kode.
+  Terpisah dari milestone, tugas berawalan `FV`. Dua sketsa jalan dengan
+  compiler hari ini (`sketch/`); keputusannya dijawab (FV1), tugas lain
+  belum dimulai.
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,
