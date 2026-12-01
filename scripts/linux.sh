@@ -110,6 +110,10 @@ fi
 
 # The image installs 1.99.1 by version. "stable" would make rustup download
 # that channel again, because rust-toolchain.toml names the stable channel.
+# Debug and test builds keep only line tables: on Linux every test binary
+# embeds its debug info, and full DWARF for each of them (with Turso and
+# LLVM linked in) grew a target volume to about 30 GB. Backtraces and panic
+# messages keep their file and line numbers.
 exec docker run --rm \
     --platform "$platform" \
     -v "$root:/src" \
@@ -122,5 +126,6 @@ exec docker run --rm \
     -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$cpus}" \
     -e HEX_LINUX_QUICK="$quick" \
     -e RUSTUP_TOOLCHAIN=1.99.1 \
+    -e CARGO_PROFILE_DEV_DEBUG=line-tables-only \
     "$image" \
     "$@"
