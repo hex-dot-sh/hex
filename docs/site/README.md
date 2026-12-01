@@ -17,6 +17,7 @@ referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
 | `/std/all` | `Routes.StdAll` (semua item menurut abjad, untuk yang tanpa JavaScript; DOC12) |
 | `/std/:name` | `Routes.Std({name})` (satu modul, `#item` untuk itemnya) |
 | `/search.json` | `Routes.SearchJson` (indeks pencarian; bukan halaman HTML; DOC12) |
+| selain itu | `Http.notFound`: halaman "Not found" ber-layout situs, status 404 (DOC14) |
 
 `:chapter` adalah `Markdown.slug` dari judul `##`-nya (`## 8. Traits` menjadi
 `/reference/8-traits`); tidak ada daftar bab yang ditulis tangan. Dua judul
@@ -83,7 +84,9 @@ pesan yang menyebut keduanya. Semua tautan di kode lewat `Http.href(Routes....)`
 
 `src/search.hex` (DOC12, D210 (c)) menulis `search.json`: satu entri untuk
 tiap item `pub` stdlib, tiap modul, tiap bab `##` spec dan tiap `###` di
-dalamnya. Modul yang `hidden` di `doc.json` tidak ikut. Bentuknya (JSON dari
+dalamnya. Semua modul di `doc.json` ikut: satu yang `hidden` (modul stdlib yang
+tertutup modul paket situs bernama sama) menghentikan build dan server, lihat
+"Halaman 404 dan modul `hidden`". Bentuknya (JSON dari
 `@deriving(Json)`, `null` untuk yang tidak ada):
 
 ```json
@@ -115,12 +118,38 @@ menjawabnya di `/search.json`.
 
 ## Menjalankan
 
-Pakai `hex` yang terpasang (`scripts/install.sh`); `hex` di PATH biasa
-bisa program lain.
+Satu perintah menulis situs dari checkout yang bersih, dengan `hex`
+yang terpasang (`scripts/install.sh`, lalu `~/.hex/bin` di depan PATH, atau
+`HEX=/jalan/ke/hex`); `hex` di PATH biasa bisa program lain, dan skrip menolak
+yang bukan toolchain Hex:
+
+```bash
+scripts/docs.sh                 # menulis docs/site/dist/
+scripts/docs.sh /jalan/ke/www   # menulis folder itu
+```
+
+Skrip menjalankan `hex doc --json`, `hex build` dan `./docs --build` di
+`docs/site/`, tidak mem-build apa pun dari Rust, dan mencetak dua baris
+dari build:
+
+```text
+wrote /jalan/ke/dist/
+101 pages; 12005 links inside the site checked, 0 outside
+```
+
+Folder keluaran dikosongkan lebih dulu, karena build hanya menambah file
+(`Http.prerender` tidak menghapus apa pun), dan hanya kalau kosong, belum ada,
+atau berisi situs yang ditulisnya sendiri (ada `index.html` dan
+`search.json`); folder lain tidak disentuh. `docs/site/dist` dan binary
+`docs/site/docs` ada di `.gitignore`. Dari salinan bersih (tanpa `target/`)
+sekitar 2 detik, dan sekitar 1 detik sesudahnya.
+
+Dengan tangan, dari `docs/site/`:
 
 ```bash
 export PATH="$HOME/.hex/bin:$PATH"
 cd docs/site
+hex doc --json              # menulis target/doc/doc.json
 hex build
 ./docs                      # server di :8080
 ./docs --port 3000
@@ -137,8 +166,42 @@ membacanya:
 ```
 
 Bawaannya benar kalau dijalankan dari `docs/site/`. File spec yang hilang
-memberi error yang menyebut path-nya dan `--spec-dir`. `Http.prerender`
-tidak menghapus isi `outDir`; hapus dulu kalau ingin build bersih.
+memberi error yang menyebut path-nya dan `--spec-dir`. Server membaca spec
+dan `doc.json` di setiap request, jadi sebuah perubahan terlihat dengan
+memuat ulang halaman, tanpa build.
+
+## Isi `dist/`
+
+Satu folder statis, 104 file, sekitar 2,4 MB (2,0 MB-nya HTML):
+
+| File | Isi |
+| --- | --- |
+| `index.html` | `/` |
+| `overview/`, `reference/`, `stdlib/` | `index.html` buku itu, dan `<bab>/index.html` untuk tiap `##` |
+| `std/` | `index.html` (daftar modul), `all/index.html` (semua item) dan `<Modul>/index.html` untuk tiap modul |
+| `search.json` | indeks pencarian (374 KB; 60 KB dengan gzip) |
+| `search.js`, `style.css` | isi `public/`, disalin ke akar |
+| `404.html` | halaman "Not found" ber-layout, yang dicari host statis untuk alamat yang tidak ada |
+
+Alamat di dalam halaman dan di `search.json` mulai dari akar (`/std/Http`),
+jadi `dist/` harus dilayani dari akar sebuah host, bukan dari sub-path
+(DOC15).
+
+## Halaman 404 dan modul `hidden`
+
+- `Http.notFound` di `src/app.hex` menjawab alamat yang tidak cocok dengan
+  route mana pun, dan alamat bab atau modul yang tidak ada, dengan
+  `Pages.notFound()` dan status 404. Server memakainya untuk alamat apa pun
+  di luar `public/` dan route. Build merender halamannya sebagai jawaban
+  untuk `/404.html` (alamat yang tidak dipakai route), mengecek
+  tautannya dengan halaman lain sebelum menulis apa pun (itu satu dari 101
+  halaman di baris ringkasan, dan kotak cari serta `search.js` ikut dicek),
+  lalu `Http.prerender(..., ~notFound="404.html")` menulis teks yang sudah
+  dicek itu.
+- `doc.json` yang memuat modul stdlib yang `hidden` ditolak (`Api.parse`,
+  jadi build dan server sama-sama), dengan pesan yang menyebut modulnya.
+  Situs ini adalah referensi stdlib: halaman dan pencarian tidak boleh
+  berbeda. Sekarang tidak ada modul seperti itu.
 
 ## Test
 
@@ -147,6 +210,15 @@ hex doc --json                            # menulis target/doc/doc.json
 hex test                                  # Http.test, Fs.withMemory, spec, pewarna, pencarian
 cargo test -p hex-cli --test docs_site    # build dengan kedua backend
 ```
+
+`docs_site_builds` menulis situs di salinan paket dengan Cranelift (dan dengan
+LLVM, `--release`, kalau `hex-cli` dibangun dengan feature `llvm`, bawaannya),
+memeriksa daftar file (snapshot, `404.html` di dalamnya), baris ringkasan,
+bahwa build kedua tidak mengubah satu byte pun dan kedua backend menulis file
+yang sama, bahwa server sungguhan (`docs --port`) menjawab isi setiap file
+dengan byte yang sama untuk alamatnya dan alamat yang tidak ada dengan
+`404.html` dan status 404, bahwa modul `hidden` dan tautan rusak menghentikan
+build tanpa menulis apa pun, dan menjalankan `hex test` paket itu.
 
 `hex test` membaca dua hal dari luar `src/`: `../spec/*.md` dan
 `target/doc/doc.json` (`hex doc --json`); kalau salah satunya tidak ada,

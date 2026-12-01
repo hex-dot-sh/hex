@@ -125,7 +125,7 @@ let testTheMendedSiteBuilds = () => {
   )
   Test.equal(failure(built), "")
   let summary = built->Result.getOr({pages: 0, inside: 0, outside: 0})
-  Test.equal(summary.pages, 16)
+  Test.equal(summary.pages, 17)
   Test.equal(summary.outside, 2)
   Test.equal(summary.inside > 100, true)
   Test.equal(Map.get(written, "dist/style.css"), Some("body {}"))

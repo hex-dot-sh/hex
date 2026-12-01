@@ -84,9 +84,13 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
 - Coverage stdlib Hex dan Rust (`docs/plan-coverage.md`, draf): Rust 84%
   baris, stdlib Hex 57% statement (2026-11-24). Belum milestone.
 - Situs dokumentasi Hex yang dibuat dengan Hex (`docs/plan-docs.md`,
-  disetujui 2026-11-29; D210): referensi bahasa dari spec dan referensi stdlib dari doc
-  comment, lewat `Http.prerender`. Terpisah dari milestone, tugas
-  berawalan `DOC`.
+  disetujui 2026-11-29; D210): referensi bahasa dari spec dan referensi
+  stdlib dari doc comment, lewat `Http.prerender`. Terpisah dari
+  milestone, tugas berawalan `DOC`. Sudah dibuat sampai penerimaan
+  (DOC14): `scripts/docs.sh` menulis `docs/site/dist/` (101 halaman,
+  `404.html` di antaranya, kode berwarna, pencarian, setiap tautan dicek saat build),
+  dijaga test e2e `docs_site`. Host dan deploy (DOC15) dan playground
+  (DOC16) belum; keputusannya menunggu Damaera.
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,

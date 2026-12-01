@@ -44,14 +44,35 @@ let render = (
   Ok(pages)
 }
 
+/** The file that a static host answers an address it does not have with. */
+let notFoundFile = "404.html"
+
+// What the router answers for an address that no route takes, as the text the
+// build is about to write to `404.html`: the page of `Http.notFound`, which
+// must be a 404. It is checked like the pages are, as the address
+// `/404.html`, which no route takes.
+let renderNotFound = (
+  app: Http.router<string>,
+): result<Linkcheck.page, string> => {
+  let path = `/${notFoundFile}`
+  let answer = Http.test(app, Http.Request.get(path))
+  if answer.status != 404 {
+    return Error(
+      `cannot check the page of an address that does not exist: "${path}" answered ${answer.status}, and the router has to answer 404 with the page of Http.notFound`,
+    )
+  }
+  Ok({path: path, html: Http.Response.text(answer)})
+}
+
 /**
 Writes the pages into `outDir`, then `public/` beside them. Each spec file
 and `doc.json` are read once, and a file that cannot be read, a `doc.json` of
 another version, two chapters with one address, a link between the spec files
 that goes nowhere, a link in a page to an address or an `#id` that no page
 has, and an id that a page has twice, all stop the build before anything is
-written. It writes `search.json` too, after checking each address in it. It
-gives the size of the check of the links.
+written. It writes `search.json` too, after checking each address in it, and
+`404.html`, the page that the router answers for an address it does not have,
+which is checked as the pages are. It gives the size of the check of the links.
 */
 pub let build = (
   sources: Sources.t,
@@ -69,6 +90,10 @@ pub let build = (
   let paths = App.paths(books, api)
   let pages = switch render(app, paths) {
   | Ok(pages) => pages
+  | Error(message) => return Error(Error.make(message))
+  }
+  let missing = switch renderNotFound(app) {
+  | Ok(page) => page
   | Error(message) => return Error(Error.make(message))
   }
   let files = switch publicFiles("public", "/") {
@@ -89,7 +114,11 @@ pub let build = (
     }
     extra
   })
-  let report = Linkcheck.checkAll(pages, files, addresses)
+  let report = Linkcheck.checkAll(
+    Array.concat(pages, [missing]),
+    files,
+    addresses,
+  )
   if !Linkcheck.passes(report) {
     return Error(Error.make(Linkcheck.message(report)))
   }
@@ -105,10 +134,12 @@ pub let build = (
       Http.href(Routes.SearchJson),
       _ => Ok(Http.json(Search.json(found))),
     )
+    ->Http.notFound(_ => Ok(Http.html(Html.raw(missing.html), ~status=404)))
   Http.prerender(
     checked,
     ~paths=Array.concat(paths, [Http.href(Routes.SearchJson)]),
     ~outDir,
+    ~notFound=notFoundFile,
   )
   ->Error.context("building the pages")?
   Fs.copy("public", outDir)->Error.context("copying public/")?

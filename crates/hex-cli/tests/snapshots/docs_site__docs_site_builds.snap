@@ -2,6 +2,7 @@
 source: crates/hex-cli/tests/docs_site.rs
 expression: "names.join(\"\\n\")"
 ---
+404.html
 index.html
 overview/compiler-performance-and-tooling/index.html
 overview/concurrency/index.html

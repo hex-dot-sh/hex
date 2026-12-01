@@ -4,7 +4,9 @@
 //! `target/doc/doc.json`), a second build changes nothing, and the package's
 //! own `hex test` passes. The build checks the links of every page it writes
 //! (DOC11): it says how many it checked, and a link that leads nowhere stops it
-//! before it writes anything.
+//! before it writes anything. It writes `404.html` too, the page of an address
+//! that no route takes, and the real server (`docs --port`) answers each file
+//! of the build with the bytes of that file (DOC14).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -78,6 +80,160 @@ fn files_of(dir: &Path) -> Vec<(String, String)> {
     walk(dir, dir, &mut files);
     files.sort();
     files
+}
+
+/// A port no one listens on now, for the server under test.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// The server of the site (`docs --port`), killed when this is dropped, so a
+/// test that fails does not leave it running.
+struct Server {
+    child: std::process::Child,
+    port: u16,
+}
+
+impl Server {
+    /// Runs `docs --port` in `dir`, once it listens.
+    fn start(dir: &Path) -> Server {
+        let port = free_port();
+        let child = Command::new(dir.join("docs"))
+            .args(["--port", &port.to_string()])
+            .env("HEX_LEAK_CHECK", "1")
+            .current_dir(dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut server = Server { child, port };
+        // A new binary can wait seconds before it runs, while macOS assesses it.
+        let start = std::time::Instant::now();
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(30),
+                "the server never listened"
+            );
+            if let Some(status) = server.child.try_wait().unwrap() {
+                panic!("the server stopped at start: {status}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        server
+    }
+
+    /// `GET path`: the status, the `content-type`, and the body, unchunked.
+    fn get(&self, path: &str) -> (u16, String, Vec<u8>) {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(60)))
+            .unwrap();
+        let request = format!("GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut got = Vec::new();
+        stream.read_to_end(&mut got).unwrap();
+        let end = got
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .unwrap_or_else(|| panic!("{path}: no answer"));
+        let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
+        let status = head[9..12].parse().unwrap();
+        let kind = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-type: "))
+            .unwrap_or("")
+            .to_string();
+        let rest = &got[end + 4..];
+        if !head.contains("transfer-encoding: chunked") {
+            return (status, kind, rest.to_vec());
+        }
+        let (mut body, mut rest) = (Vec::new(), rest);
+        loop {
+            let line = rest.windows(2).position(|w| w == b"\r\n").unwrap();
+            let size =
+                usize::from_str_radix(std::str::from_utf8(&rest[..line]).unwrap(), 16).unwrap();
+            if size == 0 {
+                break;
+            }
+            body.extend_from_slice(&rest[line + 2..line + 2 + size]);
+            rest = &rest[line + 4 + size..];
+        }
+        (status, kind, body)
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The address a static host answers with the file `name` of the folder of a
+/// build: `index.html` is `/`, `std/Array/index.html` is `/std/Array`, and
+/// any other file is its own name.
+fn address_of(name: &str) -> String {
+    match name.strip_suffix("index.html") {
+        Some("") => "/".to_string(),
+        Some(folder) => format!("/{}", folder.trim_end_matches('/')),
+        None => format!("/{name}"),
+    }
+}
+
+/// The server answers each file of the build with the bytes of the file, for
+/// the address a host would give it, and an address that has no file with
+/// `404.html` and the status 404.
+fn assert_server_matches(dir: &Path, files: &[(String, String)]) {
+    let server = Server::start(dir);
+    let mut asked = 0;
+    for (name, written) in files {
+        if name == "404.html" {
+            continue;
+        }
+        let path = address_of(name);
+        let (status, kind, body) = server.get(&path);
+        assert_eq!(status, 200, "{path}");
+        assert!(
+            body == written.as_bytes(),
+            "{path} is not what the build wrote to {name}"
+        );
+        let expected = match name.rsplit_once('.').map(|(_, ext)| ext) {
+            Some("html") => "text/html",
+            Some("json") => "application/json",
+            Some("css") => "text/css",
+            Some("js") => "javascript",
+            other => panic!("{name}: a file of a kind this test does not know: {other:?}"),
+        };
+        assert!(kind.contains(expected), "{path}: content-type {kind}");
+        asked += 1;
+    }
+    assert_eq!(asked, files.len() - 1);
+    let missing = files
+        .iter()
+        .find(|(name, _)| name == "404.html")
+        .map(|(_, body)| body)
+        .expect("a file 404.html");
+    for path in [
+        "/no-such-page",
+        "/reference/no-such-chapter/",
+        "/std/NoSuchModule",
+        "/a/b/c/d",
+        "/404.html",
+        "/std/Array/index.html",
+    ] {
+        let (status, kind, body) = server.get(path);
+        assert_eq!(status, 404, "{path}");
+        assert!(kind.contains("text/html"), "{path}: {kind}");
+        assert!(
+            body == missing.as_bytes(),
+            "{path} is not the page that the build wrote to 404.html"
+        );
+    }
 }
 
 /// `hex build` in `dir`, with Cranelift or with LLVM (`--release`), then
@@ -156,6 +312,24 @@ fn docs_site_builds() {
             );
         }
     }
+    // `404.html` is the page of an address that no route takes (DOC14), in the
+    // frame of the site, with its search box and script, and is counted and
+    // checked with the other pages.
+    let missing = files
+        .iter()
+        .find(|(name, _)| name == "404.html")
+        .map(|(_, body)| body)
+        .expect("a file 404.html");
+    assert!(missing.contains("<h1>Not found</h1>"), "{missing}");
+    assert!(missing.contains("id=\"search-q\""), "{missing}");
+    assert!(missing.contains("src=\"/search.js\""), "{missing}");
+    assert!(missing.contains("href=\"/style.css\""), "{missing}");
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.starts_with("404") && *name != "404.html"),
+        "{names:?}"
+    );
     // Every `##` of the spec files has a page (the line scanner knows
     // fences, so a `##` in a code block is not one), and the code of Hex in
     // them is coloured.
@@ -291,6 +465,11 @@ fn docs_site_builds() {
     assert!(again.status.success());
     assert_eq!(files_of(&dir.join("www")), files);
 
+    // The server answers what the build wrote (DOC14): each file for its
+    // address, and the page of `404.html` with the status 404 for one that no
+    // file or route has.
+    assert_server_matches(&dir, &files);
+
     // The other backend writes the same files.
     #[cfg(feature = "llvm")]
     {
@@ -298,6 +477,37 @@ fn docs_site_builds() {
         assert_eq!(release, files);
         assert_eq!(release_summary, summary);
     }
+
+    // A module of the library that `doc.json` marks `hidden` stops the build,
+    // naming it, and writes nothing (DOC14): the site is the reference of the
+    // whole library, and its pages and its search must not differ.
+    let doc_json = dir.join("target/doc/doc.json");
+    let original = std::fs::read_to_string(&doc_json).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&original).unwrap();
+    let hidden = json["modules"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|m| m["group"] == "std" && m["module"] == "Option")
+        .expect("a module Option");
+    hidden["hidden"] = serde_json::Value::Bool(true);
+    std::fs::write(&doc_json, serde_json::to_string(&json).unwrap()).unwrap();
+    let refused = Command::new(dir.join("docs"))
+        .args(["--build", "--out-dir", "www-hidden"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&refused);
+    assert!(!refused.status.success(), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("marks the module Option of the standard library hidden"),
+        "{stderr}"
+    );
+    assert!(
+        !dir.join("www-hidden").exists(),
+        "a refused build wrote files"
+    );
+    std::fs::write(&doc_json, &original).unwrap();
 
     // A link that leads nowhere stops the build, says where, and nothing is
     // written (DOC11): `notes.md` is no file of the spec, and the address

@@ -156,11 +156,11 @@ let testAnEntryHasItsSignatureAndFirstSentence = () => {
   Ok()
 }
 
-let moduleOf = (name: string, hidden: bool): Api.docModule => {
+let moduleOf = (name: string): Api.docModule => {
   group: "std",
   name: name,
   origin: None,
-  hidden: hidden,
+  hidden: false,
   doc: Some("A module. It has two sentences."),
   examples: [],
   items: [
@@ -175,22 +175,6 @@ let moduleOf = (name: string, hidden: bool): Api.docModule => {
   ],
 }
 
-// A module that `hex doc --json` marks `hidden` (the package has a module
-// of the same name) has no entry, nor have its items.
-let testAHiddenModuleIsNotInTheIndex = () => {
-  let api = Api.make(
-    {
-      version: 1,
-      package: "p",
-      modules: [moduleOf("Shown", false), moduleOf("Hidden", true)],
-    },
-  )
-  let found = Search.entries([], api)
-  Test.equal(found->Array.map(e => e.url), ["/std/Shown", "/std/Shown#one"])
-  Test.equal(found->Array.map(e => e.summary), [Some("A module."), None])
-  Ok()
-}
-
 // A sentence that runs on is cut at a word.
 let testALongSummaryIsCut = () => {
   let long = Array.join(Array.make(60, "word"), " ")
@@ -203,11 +187,7 @@ let testALongSummaryIsCut = () => {
     examples: [],
   }
   let api = Api.make(
-    {
-      version: 1,
-      package: "p",
-      modules: [{...moduleOf("Long", false), items: [item]}],
-    },
+    {version: 1, package: "p", modules: [{...moduleOf("Long"), items: [item]}]},
   )
   let summary =
     Search.entries([], api)

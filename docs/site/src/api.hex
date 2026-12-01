@@ -81,10 +81,28 @@ pub let make = (file: docFile): t => {
   {modules: modules, byName: byName, known: known}
 }
 
+// The site is the reference of the standard library, so each module of it has
+// a page and an entry in the search. A module that `hex doc --json` marks
+// `hidden` is one that a module of the package of the same name covers; the
+// pages and the search would differ over it, so it is refused, by name.
+let refuseHidden = (path: string, api: t): result<t, string> => {
+  let hidden = api.modules->Array.filter(m => m.hidden)->Array.map(m => m.name)
+  if Array.length(hidden) == 0 {
+    Ok(api)
+  } else {
+    let names = Array.join(hidden, ", ")
+    let noun = if Array.length(hidden) == 1 { "module" } else { "modules" }
+    Error(
+      `${path} marks the ${noun} ${names} of the standard library hidden: a module of this package has the same name and covers it, and the site shows every module of the library; rename the module of the package, then ${again}`,
+    )
+  }
+}
+
 /**
 Reads `text` as the `doc.json` that was written to `path` (which is only for
 the message of an error): a text that is not that file, or has another
-`version`, is an error that says what to do.
+`version`, or has a module of the library marked `hidden`, is an error that
+says what to do.
 */
 pub let parse = (path: string, text: string): result<t, string> =>
   switch Json.parse(text) {
@@ -101,7 +119,7 @@ pub let parse = (path: string, text: string): result<t, string> =>
           `${path} has version ${file.version} and this site reads version ${version}; ${again}`,
         )
       } else {
-        Ok(make(file))
+        refuseHidden(path, make(file))
       }
     }
   }

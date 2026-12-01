@@ -301,7 +301,48 @@ let testWhatIsNotThereIs404 = () => {
       true,
     )
     Test.equal(Http.test(app, Http.Request.post("/overview")).status, 405)
+    // So is an address that no route takes (`Http.notFound`): the page of the
+    // site, in its frame, with the search box and its script.
+    for path in ["/nothing", "/a/b/c", "/404.html", "/std/Array/extra"] {
+      let answer = get(path)
+      Test.equal(answer.status, 404)
+      let page = Http.Response.text(answer)
+      Test.equal(page->String.includes("<h1>Not found</h1>"), true)
+      Test.equal(page->String.includes("id=\"search-q\""), true)
+      Test.equal(page->String.includes("src=\"/search.js\""), true)
+      Test.equal(page, Http.Response.text(get("/nothing")))
+    }
   })
+  Ok()
+}
+
+// `404.html` is the page that the router answers for an address it does not
+// have, as the build wrote it with `Http.prerender(~notFound)`; it is counted
+// with the pages, and its links are checked as theirs are.
+let testTheBuildWritesThePageOfAnAddressThatIsNotThere = () => {
+  let (built, files) = Fs.withMemory(
+    smallFiles(),
+    () => Site.build(sources, "dist"),
+  )
+  let summary = switch built {
+  | Ok(summary) => summary
+  | Error(error) => {
+    Test.fatal(Error.message(error))
+    {pages: 0, inside: 0, outside: 0}
+  }
+  }
+  let written = Map.get(files, "dist/404.html")->Option.getOr("")
+  withSmallSpec(app => {
+    let answer = Http.test(app, Http.Request.get("/not/a/page"))
+    Test.equal(answer.status, 404)
+    Test.equal(Some(Http.Response.text(answer)), Some(written))
+  })
+  Test.equal(written->String.includes("<h1>Not found</h1>"), true)
+  let htmlFiles = Map.keys(files)
+  ->Array.filter(
+    file => String.startsWith(file, "dist/") && String.endsWith(file, ".html"),
+  )
+  Test.equal(summary.pages, Array.length(htmlFiles))
   Ok()
 }
 
@@ -314,6 +355,7 @@ let testTheBuildWritesEveryPage = () => {
   Test.equal(
     Map.keys(files),
     [
+      "dist/404.html",
       "dist/index.html",
       "dist/overview/first/index.html",
       "dist/overview/index.html",
@@ -899,6 +941,65 @@ let testABadDocJsonStopsTheBuild = () => {
     text => String.replace(text, "\"version\": 1", "\"version\": 2"),
   )
   mutate("is not JSON", text => String.slice(text, 0, 40))
+  Ok()
+}
+
+// A module of the library that `hex doc --json` marks `hidden` (a module of
+// the package has its name) has a page and an entry in the search in no
+// case, so the build and the server stop and say which module it is.
+let testAHiddenModuleStopsTheBuild = () => {
+  let hide = (text: string, name: string): string =>
+    String.replace(
+      text,
+      `"module": "${name}",\n   "origin": {\n    "kind": "core",\n    "path": null\n   },\n   "hidden": false`,
+      `"module": "${name}",\n   "origin": {\n    "kind": "core",\n    "path": null\n   },\n   "hidden": true`,
+    )
+  let one = hide(smallDoc(), "Array")
+  Test.equal(one == smallDoc(), false)
+  let both = hide(one, "Option")
+  Test.equal(both == one, false)
+  for (text, why) in [
+    (one, "marks the module Array of the standard library hidden"),
+    (both, "marks the modules Array, Option of the standard library hidden"),
+  ] {
+    let files = Map.fromEntries(
+      [
+        ("public/style.css", "body {}"),
+        ("public/search.js", "run()"),
+        ("spec/overview.md", smallOverview),
+        ("spec/reference.md", smallReference),
+        ("spec/stdlib.md", smallStdlib),
+        ("target/doc/doc.json", text),
+      ],
+    )
+    let (built, written) = Fs.withMemory(
+      files,
+      () => Site.build(sources, "dist"),
+    )
+    let message = failure(built)
+    Test.equal(message->String.includes("target/doc/doc.json"), true)
+    Test.equal(message->String.includes(why), true)
+    Test.equal(message->String.includes("hex doc --json"), true)
+    Test.equal(
+      Map.keys(written)->Array.some(file => String.startsWith(file, "dist")),
+      false,
+    )
+    // The server says the same on the page.
+    let (served, _) = Fs.withMemory(
+      files,
+      () => Http.test(Site.router(sources), Http.Request.get("/std")),
+    )
+    Test.equal(served.status, 500)
+    Test.equal(served->Http.Response.text->String.includes(why), true)
+  }
+  // Only a module of the library counts: the package's own `Site` may be.
+  let own = String.replace(
+    smallDoc(),
+    "\"hidden\": false,\n   \"doc\": \"The site.\"",
+    "\"hidden\": true,\n   \"doc\": \"The site.\"",
+  )
+  Test.equal(own == smallDoc(), false)
+  Test.equal(Api.parse("doc.json", own)->Result.isOk, true)
   Ok()
 }
 

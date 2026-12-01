@@ -52,14 +52,10 @@ let summaryOf = (doc: option<string>): option<string> =>
   | sentence => Some(shortened(sentence))
   }
 
-/** The modules that take part: those `hex doc --json` does not mark `hidden`. */
-pub let modules = (api: Api.t): array<Api.docModule> =>
-  api.modules->Array.filter(m => !m.hidden)
-
 /** An entry for each module and each of its items, in the order of the file. */
 pub let ofLibrary = (api: Api.t): array<entry> => {
   let mut found = []
-  for m in modules(api) {
+  for m in api.modules {
     found
     ->Array.push(
       {

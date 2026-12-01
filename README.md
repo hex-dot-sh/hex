@@ -113,6 +113,9 @@ butuh LLVM 19 (di macOS: `brew install llvm@19`; lokasinya diatur di
 `scripts/install.sh` (dari checkout yang bersih) mem-build `--release` dan
 memasang `hex` dan runtime-nya ke `~/.hex/bin`, commit-nya di `VERSION`;
 taruh baris `export PATH` yang dicetaknya di `~/.zshrc`.
+`scripts/docs.sh` menulis situs dokumentasi (dibuat dengan Hex) ke
+`docs/site/dist/` dengan `hex` terpasang itu; caranya di
+`docs/site/README.md`.
 
 ```bash
 ./target/debug/hex build examples/m1/hello.hex   # menulis ./hello
