@@ -2421,7 +2421,18 @@ pub module Component = {
     {name, update, view}
   }
 
-  /** `name(c)` returns the name `c` was made with. */
+  /**
+  `name(c)` returns the name `c` was made with.
+
+  ## Examples
+
+  ```hex
+  let update = (_req: Http.request, m: Json.t, _msg: Json.t): result<Json.t, string> =>
+    Ok(m)
+  let view = (m: Json.t, _on: Json.t => Attr.t): Html.t => Html.text(Json.print(m))
+  Htmx.Component.name(Htmx.Component.make(~name="cart-2", ~update, ~view)) == "cart-2"
+  ```
+  */
   pub let name = (c: t<'model, 'msg, 'e>): string => c.name
 
   let path = (name: string): string => `/_component/${name}`
