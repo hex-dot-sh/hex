@@ -2917,6 +2917,36 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   `msg` dari isi form (hanya klik dengan `msg` yang diketahui saat
   render).
 
+### F4b. CSS bertipe untuk halaman `Html` (D274)
+
+Ditambahkan 2026-12-01 atas keputusan Damaera (D274 (h): M6, sesudah
+F4). `Html.Css` untuk halaman yang digambar browser; style `Ui` (M8,
+T303) tetap terpisah, tetapi memakai ulang tipe nilainya.
+
+- [ ] **T257: `Html.Css`** (D274), di `lib/hex/Html.hex`:
+  - **Cek dulu, sebelum kode lain:** record dengan sekitar 80 field
+    opsional: ukuran nilainya, waktu compile program yang menulis
+    beberapa ratus record seperti itu (B5, D241), dan pesan error untuk
+    field yang salah eja (harus menyebut nama field yang mirip). Kalau
+    salah satunya buruk, berhenti dan tanya.
+  - `Html.Css.t` sebagai record dengan field opsional, ditulis
+    `{display: Flex, padding: Px(8)}`; `Html.Css.empty` untuk CSS kosong
+    (D260).
+  - `Attr.css(t)` menulis `style="..."`; `Html.Css.rule(selector, t)`
+    dengan selector `Htmx.Css.t` (D194, D195), dan `Html.Css.sheet(rules)`
+    sebagai tag `style` atau teks file `.css` yang dilayani route.
+  - Nilai bertipe: tipe tertutup untuk properti yang nilainya tertutup,
+    panjang (`Px`, `Rem`, `Em`, `Percent`, `Vw`, `Vh`, `Zero`, `Auto`),
+    warna (`Hex` yang diperiksa, `Rgb`, `Rgba`, `Var`), dan
+    `Html.Css.unsafe(name, value)` yang menyaring `;`, `}` dan `<`.
+  - Sekitar 80 properti yang paling sering; pseudo-class dan media query
+    di luar v1 (D274 (e1)).
+  - Spec stdlib §5 ditulis di tugas ini.
+
+  Test: snapshot CSS untuk inline dan stylesheet, nilai yang ditolak,
+  `unsafe` yang disaring, pesan error field salah eja, dan contoh
+  `examples/m6/htmx` yang memakai satu aturan antar elemen (hx-live).
+
 ### F5. Tata letak data: array record datar (D132)
 
 Terbawa dari M5 (T202, D132) dan masuk M6 atas keputusan Damaera

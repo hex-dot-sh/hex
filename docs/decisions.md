@@ -155,6 +155,7 @@ Masih di sini (2026-11-14):
 | D271 | diputuskan | bentuk API komponen T232: nama modul, nilai komponen, tanda tangan `update`, pemasangan ke router, CSRF |
 | D272 | diputuskan | letak `model` di halaman (antrean htmx 4 membawa `model` lama), kunci yang berganti, `model` lama dikirim ulang (T232) |
 | D273 | diputuskan | komponen di dalam komponen: berdiri sendiri atau dimiliki komponen luar (T232) |
+| D274 | diputuskan | CSS bertipe untuk halaman `Html` (`Html.Css`) sebagai record besar dengan field opsional, inline dan aturan stylesheet, terpisah dari `Style` milik `Ui` (D172); sesuai usulan (Damaera, 2026-12-01); T257 di F4b M6 |
 
 ---
 
@@ -10009,3 +10010,70 @@ Masih di sini (2026-11-14):
   tidak bisa mengubah `model` komponen dalam yang sudah tampil.
 - **Status:** diputuskan: (A), berdiri sendiri (Damaera, 2026-12-01).
   Dikerjakan di T232.
+
+## [2026-12-01] D274. CSS bertipe untuk halaman `Html` (`Html.Css`), terpisah dari `Style` milik `Ui`
+- **Konteks:** stdlib §5 menaruh CSS halaman di file yang dilayani
+  `Http.static`; tidak ada CSS bertipe untuk `Html`. D172 butir 2
+  memutuskan style bertipe untuk `Ui` (M8): atom per simpul, himpunan
+  properti tertutup bergaya React Native supaya renderer native bisa
+  menggambarnya. Halaman `Html` digambar browser saja, jadi bisa memakai
+  CSS penuh, dan butuh selector antar elemen (contoh todo dengan
+  `Htmx.Live`, 2026-12-01: `.show-active li.done { display: none }`
+  membaca class yang diubah hx-live). Damaera (2026-12-01): `Html.Css`
+  dan `Ui` berbeda; buat `Html.Css` dulu, sebagai satu object besar
+  seperti di rescript-react (`ReactDOM.Style`).
+- **Pertanyaan dan opsi:**
+  - (a) **Bentuk deklarasi:**
+    - (a1) record dengan field opsional, `Html.Css.t = {display?:
+      display, padding?: length, color?: color, ...}`, ditulis
+      `{display: Flex, padding: Px(8)}`; seperti `ReactDOM.Style.t`
+      di ReScript 11 (record dengan field opsional);
+    - (a2) fungsi dengan argumen berlabel opsional,
+      `Html.Css.make(~display=Flex, ~padding=Px(8))`, seperti
+      `ReactDOM.Style.make` lama;
+    - (a3) daftar atom, `[Html.Css.display(Flex), ...]`.
+  - (b) **Tempat pakai:** (b1) inline saja, `Attr.css(t)` menulis
+    `style="..."`; (b2) inline dan aturan stylesheet,
+    `Html.Css.rule(selector, t)` dengan selector `Htmx.Css.t` (D194,
+    D195), `Html.Css.sheet(rules)` menjadi tag `style` atau teks file
+    `.css` yang dilayani route; (b3) aturan saja.
+  - (c) **Nilai:** tipe tertutup untuk properti yang nilainya tertutup
+    (`display`, `position`, `flexDirection`, `alignItems`, ...);
+    panjang `Px(int) | Rem(float) | Em(float) | Percent(float) | Vw(float)
+    | Vh(float) | Zero | Auto`; warna `Hex(string)` (diperiksa), `Rgb`,
+    `Rgba`, `Var(name)` untuk variabel CSS; dan jalan keluar
+    `Html.Css.unsafe(name, value)` untuk properti yang belum ada, seperti
+    `ReactDOM.Style.unsafeAddProp`, yang tetap disaring supaya `;`, `}`
+    dan `<` tidak bisa keluar dari deklarasi.
+  - (d) **Properti v1:** sekitar 80 yang paling sering (tata letak, flex,
+    grid, jarak, ukuran, warna, tipografi, border dan radius, visibilitas,
+    overflow, transisi dan transform), sisanya lewat `unsafe`; atau
+    seluruh daftar CSS.
+  - (e) **Pseudo-class dan media query:** `Htmx.Css` belum punya
+    pseudo-class (`:hover`, `:checked`). (e1) di luar v1; (e2) v1
+    menambah `Hover`, `Focus`, `Checked`, `Not(...)` ke `Htmx.Css.t` dan
+    `Html.Css.media(query, rules)`.
+  - (f) **Nama dan letak:** (f1) `Html.Css` di `lib/hex/Html.hex`, dan
+    style `Ui` tetap `Style` (T303); (f2) modul bawaan sendiri `Css`
+    (`hex/css`), dengan selector `Htmx.Css` pindah ke `Css.Selector`.
+  - (g) **Yang dibagi dengan `Ui`:** tipe nilai (warna, panjang,
+    `Duration`) dan tema sebagai record, supaya satu tema dipakai
+    keduanya. Bisa dibuat sekarang di `Html.Css` dan dipakai `Style` di
+    M8, atau dibiarkan terpisah.
+  - (h) **Milestone:** tugas baru di M6 (sesudah F4) atau di M7.
+- **Usulan:** (a1), karena itu "object besar" yang diminta, `{}`-nya
+  dibaca langsung, dan field yang salah ejaan ditolak compiler; (b2),
+  karena contoh hx-live butuh aturan antar elemen, dan deklarasinya satu
+  tipe untuk inline dan aturan; (c) seperti di atas; (d) sekitar 80
+  properti dengan `unsafe`; (e1), supaya v1 kecil, dengan `unsafe`
+  di aturan sebagai jalan sementara; (f1); (g) tipe nilai di
+  `Html.Css` dan dipakai ulang `Style` M8; (h) diputuskan sesi
+  perencana. Satu hal yang perlu dicek dulu: record dengan sekitar 80
+  field opsional (ukuran nilai, waktu compile, pesan error yang
+  menyebut field yang salah) dan D260 (record yang semua field-nya
+  opsional tidak bisa ditulis `{}`; untuk CSS kosong ada
+  `Html.Css.empty`).
+- **Status:** diputuskan: sesuai usulan, (a1), (b2), (c), (d) sekitar 80
+  properti dengan `unsafe`, (e1), (f1), (g) (Damaera, 2026-12-01). (h): M6, fase F4b sesudah F4, tugas T257 (sesi perencana,
+  2026-12-01); record dengan sekitar 80 field opsional dicek di awal
+  tugasnya.
