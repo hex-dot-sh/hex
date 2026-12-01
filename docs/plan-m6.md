@@ -2822,9 +2822,11 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
     jalan: baris log yang lebih panjang (dengan id) memenuhi pipe 64 KB
     di `middleware_over_the_wire` (600 request), dan server menunggu
     pipe itu sampai timeout baca 60 detik.
-  - **Pertanyaan terbuka:** D260 (`Search({})` dibaca sebagai `unit`;
-    contohnya memakai `{q: ?None}` dan tidak bergantung pada
-    jawabannya).
+  - **D260** (`Search({})` dibaca sebagai `unit`), diputuskan sesuai
+    usulan: checker menyarankan `{q: ?None}` di tempat record yang semua
+    field-nya opsional, dan menyebut field yang wajib untuk record lain
+    (`empty_record_help`, snapshot `an_empty_block_is_no_record`);
+    reference §7 mendapat satu kalimat. `cargo test -p hex-types` hijau.
   - **Cek:** `cargo fmt`, `cargo clippy --workspace --all-targets` bersih;
     `cargo test --workspace` hijau (1115 test, 2026-12-01, macOS),
     termasuk `m6_htmx_example` dengan kedua backend; e2e itu juga

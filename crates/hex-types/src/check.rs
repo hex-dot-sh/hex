@@ -232,6 +232,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         generic: HashSet::new(),
         literals: HashMap::new(),
         strings: HashMap::new(),
+        empty_blocks: HashSet::new(),
         negated: None,
         fields: HashMap::new(),
         inline_records: HashSet::new(),
@@ -403,6 +404,9 @@ struct Checker<'a> {
     /// String literals by span, for suggesting the typed form of a CSS
     /// selector given as a string (D194).
     strings: HashMap<Span, String>,
+    /// Empty blocks `{}` by span, for suggesting how to write a record whose
+    /// fields are all optional (D260).
+    empty_blocks: HashSet<Span>,
     /// The operand of the `-` being checked, with the span of the whole
     /// `-literal` (D21.11).
     negated: Option<(Span, Span)>,
@@ -656,7 +660,8 @@ impl Checker<'_> {
                         .number_help(span, expected, found)
                         .or_else(|| self.optional_help(expected, found))
                         .or_else(|| self.schema_help(expected, found))
-                        .or_else(|| self.selector_help(span, expected, found)),
+                        .or_else(|| self.selector_help(span, expected, found))
+                        .or_else(|| self.empty_record_help(span, expected)),
                 };
                 let [expected, found] = self.show(&[expected, found]).try_into().expect("two");
                 let mut diagnostic = Diagnostic::error("mismatched types", span)
@@ -5216,7 +5221,12 @@ impl Checker<'_> {
                 self.name(path)
             }
             ExprKind::Constructor(path) => self.name(path),
-            ExprKind::Block(stmts) => self.block(stmts, hint),
+            ExprKind::Block(stmts) => {
+                if stmts.is_empty() {
+                    self.empty_blocks.insert(expr.span);
+                }
+                self.block(stmts, hint)
+            }
             ExprKind::Tuple(elements) => {
                 Type::Tuple(elements.iter().map(|e| self.expr(e)).collect())
             }
@@ -5367,6 +5377,39 @@ impl Checker<'_> {
             if optional.len() == 1 { "is" } else { "are" },
             if optional.len() == 1 { "it" } else { "them" },
         ))
+    }
+
+    /// How to write a record where `{}` was given (D260): `{}` is an empty
+    /// block, so a record whose fields are all optional names one of them
+    /// with `?None`, and another names the fields it needs.
+    fn empty_record_help(&mut self, span: Span, expected: &Type) -> Option<String> {
+        if !self.empty_blocks.contains(&span) {
+            return None;
+        }
+        let Type::Con(TyCon::Named(id), _) = self.subst.shallow(expected) else {
+            return None;
+        };
+        let DeclBody::Record(fields) = &self.out.types.get(&id)?.body else {
+            return None;
+        };
+        let first = fields.first()?;
+        if fields.iter().all(|f| f.optional) {
+            Some(format!(
+                "`{{}}` is an empty block, of type `unit`, not a record; to leave out every \
+                 field, give one as `?None`: `{{{}: ?None}}`",
+                first.name
+            ))
+        } else {
+            let needed: Vec<String> = fields
+                .iter()
+                .filter(|f| !f.optional)
+                .map(|f| format!("{}: ...", f.name))
+                .collect();
+            Some(format!(
+                "`{{}}` is an empty block, of type `unit`, not a record; give its fields: `{{{}}}`",
+                needed.join(", ")
+            ))
+        }
     }
 
     /// How to write a CSS selector given as a string where `Htmx` takes a

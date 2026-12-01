@@ -146,7 +146,7 @@ Masih di sini (2026-11-14):
 | D249 | diputuskan | catatan kerja di spec yang terbit (D210 (d)): kotak centang dan pertanyaan yang sudah dijawab di overview, "provisional" di reference §14, kata "tab", nomor keputusan di teks, baris tanggal; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17) |
 | D250 | diputuskan | daftar skema yang ditolak berbeda: `Attr.href` hanya `javascript:` dan `vbscript:`, `Markdown.toHtml` dan `hex doc` juga `file:` dan `data:` selain gambar (DOC18, lanjutan D243 (f)); usul: tetap berbeda dengan sengaja, kalimat stdlib §6 dipersempit, dan lubang normalisasi di `Attr.safeUrl` ditutup (B15); (A), tetap berbeda (Damaera, 2026-11-30); stdlib §5 dan §6 sudah ditulis; belum: B15 dan doc comment `toHtml` |
 | D251 | diputuskan | host dan deploy situs dokumentasi (D210 (e), DOC15): belum di-host; terbit bersama rilis publik bahasa, di `hex.sh`, dengan satu skrip dari mesin ini (Damaera, 2026-12-01; (a) dan (d) berbeda dari usulan); belum: vendor host, dipilih saat rilis |
-| D260 | terbuka | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi harus `Search({q: ?None})` (T218); usul: tetap, dengan pesan error yang menyarankan `?None`, dan konstruktor tanpa record dibahas di M7 |
+| D260 | diputuskan | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi ditulis `Search({q: ?None})` (T218); sesuai usulan (Damaera, 2026-12-01): tetap, pesan error menyarankan `?None`, kalimat di reference §7; konstruktor tanpa record dibahas di M7 |
 
 ---
 
@@ -9624,5 +9624,12 @@ Masih di sini (2026-11-14):
   (C) dicatat untuk M7 bersama deriving buatan pengguna (D112), kalau
   `?None` ternyata sering ditulis. Contoh T218 memakai `{q: ?None}` dan
   tidak bergantung pada jawabannya.
-- **Status:** terbuka, ditanyakan ke sesi perencana (2026-12-01)
+- **Keputusan (Damaera, 2026-12-01):** sesuai usulan, (A). `{}` tetap
+  blok kosong; di tempat yang mengharapkan record, pesan error
+  menyarankan `{q: ?None}` (field pertama, kalau semua field opsional)
+  atau menyebut field yang wajib (`{name: ..., email: ...}`).
+  Konstruktor tanpa record (C) tetap untuk M7.
+- **Status:** diputuskan (Damaera, 2026-12-01); dibuat di T218: pesan
+  error (`empty_record_help` di `crates/hex-types/src/check.rs`, snapshot
+  `an_empty_block_is_no_record`) dan kalimat di reference §7
 

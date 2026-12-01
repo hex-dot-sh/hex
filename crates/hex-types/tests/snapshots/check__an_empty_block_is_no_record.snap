@@ -1,0 +1,33 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Http.Route)\ntype route =\n  | @Http.Route.get(\"/\") Home\n  | @Http.Route.get(\"/search\") Search({q?: string, page?: int})\ntype user = {name: string, age?: int, email: string}\nlet link = Http.href(Search({}))\nlet fine = Http.href(Search({q: ?None}))\nlet ann: user = {}\nlet unit_given: user = ()\n\"#)"
+---
+link: string
+fine: string
+ann: user
+unit_given: user
+
+error: mismatched types
+ --> test.hex:6:29
+  |
+6 | let link = Http.href(Search({}))
+  |                      ------ the parameter's type comes from here
+  |                             ^^ expected `Search`, found `unit`
+  |
+  = help: `{}` is an empty block, of type `unit`, not a record; to leave out every field, give one as `?None`: `{q: ?None}`
+
+error: mismatched types
+ --> test.hex:8:17
+  |
+8 | let ann: user = {}
+  |          ---- expected because of this annotation
+  |                 ^^ expected `user`, found `unit`
+  |
+  = help: `{}` is an empty block, of type `unit`, not a record; give its fields: `{name: ..., email: ...}`
+
+error: mismatched types
+ --> test.hex:9:24
+  |
+9 | let unit_given: user = ()
+  |                 ---- expected because of this annotation
+  |                        ^^ expected `user`, found `unit`
