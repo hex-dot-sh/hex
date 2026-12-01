@@ -17674,6 +17674,87 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     assert_eq!(stopped.status, 0, "{}", stopped.stderr);
 }
 
+/// A server with one route, of `big` text, that serves with `serve` (the
+/// rest of the call to `Http.serve`, after `~port`).
+fn small_server(serve: &str) -> String {
+    format!(
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {{
+  let port = args[0]->Int.parse->Option.getOr(0)
+  let app = Http.router()->Http.get("/", _ => Ok(Http.text("abcdefgh "->String.repeat(400))))
+  Http.serve(app, ~port{serve})?
+  Ok()
+}}
+"#
+    )
+}
+
+#[test]
+fn http_serve_without_compress_is_plain() {
+    // T233 (D160): `Http.serve` called without `~compress` is built with
+    // `compress` as the constant `false` (the call's default), and answers
+    // as before, whatever the client takes; `~compress=false` and `true`
+    // are the instance that takes the argument.
+    for (name, serve, packs) in [
+        ("serveplain", "", false),
+        ("servefalse", ", ~compress=false", false),
+        ("servetrue", ", ~compress=true", true),
+    ] {
+        let served = Served::start(name, &small_server(serve));
+        let (head, body, _) = answer_of(
+            served.port,
+            "GET / HTTP/1.1\r\nhost: x\r\naccept-encoding: br, gzip\r\nconnection: close\r\n\r\n",
+        );
+        assert_eq!(
+            head.contains("content-encoding: br"),
+            packs,
+            "{name}: {head}"
+        );
+        assert_eq!(
+            head.contains("vary: Accept-Encoding"),
+            packs,
+            "{name}: {head}"
+        );
+        if !packs {
+            assert_eq!(body, "abcdefgh ".repeat(400).into_bytes(), "{name}");
+        }
+        let stopped = served.stop();
+        assert_eq!(stopped.status, 0, "{}", stopped.stderr);
+    }
+}
+
+#[test]
+#[cfg(feature = "llvm")]
+fn a_server_without_compress_has_no_encoders() {
+    // T233 (D160): the `--release` binary of a server that leaves out
+    // `~compress` does not hold the brotli and deflate encoders, which
+    // the runtime links for the one that gives it (T159 made every
+    // server larger by about 1.2 MB on macOS arm64).
+    if release() {
+        return;
+    }
+    runtime();
+    let size = |name: &str, serve: &str| {
+        let dir = workdir(name);
+        let file = dir.join(format!("{name}.hex"));
+        std::fs::write(&file, small_server(serve)).unwrap();
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(["build", "--release"])
+            .arg(&file)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let (_, stderr) = text(&built);
+        assert!(built.status.success(), "{name}: {stderr}");
+        let size = std::fs::metadata(dir.join(name)).unwrap().len();
+        let _ = std::fs::remove_dir_all(&dir);
+        size
+    };
+    let without = size("sizeplain", "");
+    let with = size("sizepacking", ", ~compress=true");
+    eprintln!("server without ~compress: {without} bytes, with: {with}");
+    assert!(without + 800_000 < with, "{without} against {with}");
+}
+
 /// The paths of `Http.prerender`, each in memory (`Fs.withMemory`).
 const PRERENDER_PATHS: &str = r#"let app = Http.router()
   ->Http.get("/", _ => Ok(Http.text("home")))

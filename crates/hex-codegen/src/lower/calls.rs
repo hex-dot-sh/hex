@@ -78,12 +78,39 @@ impl Builder<'_, '_> {
     /// The parameters of `function`, of the types `types`, in the order the
     /// function takes them. A pattern in a parameter takes it apart at the
     /// start of the body, and then the defaults are computed.
-    pub(super) fn params(&mut self, function: &Function, types: &[Param]) -> Vec<VarId> {
+    ///
+    /// The parameters labeled `omitted` are not taken (they are not in
+    /// `types` either): their names stand for their defaults, which are
+    /// literals, computed where the name is used, as a local generic
+    /// binding is, so that no closure holds them (T233, D160).
+    pub(super) fn params(
+        &mut self,
+        function: &Function,
+        types: &[Param],
+        omitted: &[String],
+    ) -> Vec<VarId> {
         let mut vars = Vec::new();
         let mut patterns = Vec::new();
         let mut defaults = Vec::new();
         let mut positional = types.iter().filter(|p| p.label.is_none());
         for param in &function.params {
+            if let ParamKind::Labeled {
+                label,
+                default: Some(ParamDefault::Value(value)),
+                ..
+            } = &param.kind
+            {
+                if omitted.contains(&label.text) {
+                    if let Some(&id) = self.cx.res.bindings.get(&label.span) {
+                        let lazy = super::closures::Lazy {
+                            value: std::rc::Rc::new(value.clone()),
+                            itself: None,
+                        };
+                        self.lazy.insert(id, lazy);
+                    }
+                    continue;
+                }
+            }
             let ty = match &param.kind {
                 ParamKind::Positional { .. } => positional.next(),
                 ParamKind::Labeled { label, .. } => {
@@ -163,7 +190,20 @@ impl Builder<'_, '_> {
         }
         let partial = args.iter().any(|a| matches!(a.kind, ArgKind::Partial));
         let hole = args.iter().any(|a| matches!(a.kind, ArgKind::Placeholder));
-        let target = self.callee(callee);
+        let given: Vec<&str> = args
+            .iter()
+            .filter_map(|a| match &a.kind {
+                ArgKind::Labeled { label, .. } => Some(label.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        // A call that gives every parameter its argument, or its default.
+        let whole = !partial && !hole;
+        let (target, omitted) = self.callee_omitting(callee, &given, whole);
+        let params: Vec<Param> = params
+            .into_iter()
+            .filter(|p| p.label.as_ref().is_none_or(|l| !omitted.contains(l)))
+            .collect();
 
         // The arguments, computed in the order they are written; `None` for
         // a `_` that the piped value does not fill.
@@ -225,8 +265,18 @@ impl Builder<'_, '_> {
     }
 
     /// What `callee` calls: a function with a body, called directly, or a
-    /// function value.
-    fn callee(&mut self, callee: &Expr) -> Callee {
+    /// function value; and, for a call that gives `given` labeled
+    /// arguments, the labels of the parameters it leaves to their defaults
+    /// that the instance takes as constants (T233, D160): those whose
+    /// default is a `bool` literal, as `~compress=false` of `Http.serve`,
+    /// which makes the code that only `true` reaches dead where the call is
+    /// compiled, and the linker leaves out what only that code uses.
+    fn callee_omitting(
+        &mut self,
+        callee: &Expr,
+        given: &[&str],
+        whole: bool,
+    ) -> (Callee, Vec<String>) {
         if let ExprKind::Var(path) = &callee.kind {
             if let Some(&id) = self.cx.res.uses.get(&path.last().span) {
                 let id = self.through_trait(id, callee.span);
@@ -236,11 +286,32 @@ impl Builder<'_, '_> {
                     let used = self.type_at(callee.span);
                     let mut subst = std::collections::HashMap::new();
                     super::bind(&scheme.ty, &used, &mut subst);
-                    return Callee::Function(self.cx.instance(id, subst, callee.span));
+                    let (function, _) = self.cx.bodies[&id];
+                    let mut omitted: Vec<String> = Vec::new();
+                    for param in &function.params {
+                        if let ParamKind::Labeled {
+                            label,
+                            default: Some(ParamDefault::Value(value)),
+                            ..
+                        } = &param.kind
+                        {
+                            if whole
+                                && matches!(value.kind, ExprKind::Bool(_))
+                                && !given.contains(&label.text.as_str())
+                            {
+                                omitted.push(label.text.clone());
+                            }
+                        }
+                    }
+                    omitted.sort();
+                    let func = self
+                        .cx
+                        .instance_omitting(id, subst, omitted.clone(), callee.span);
+                    return (Callee::Function(func), omitted);
                 }
             }
         }
-        Callee::Value(self.expr(callee))
+        (Callee::Value(self.expr(callee)), Vec::new())
     }
 
     fn call_target(&mut self, target: Callee, args: Vec<Option<VarId>>, ret: Ty) -> VarId {

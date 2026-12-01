@@ -466,7 +466,7 @@ impl Builder<'_, '_> {
             inner.locals.insert(id, env);
         }
         let mut params = vec![env];
-        params.extend(inner.params(function, &param_types));
+        params.extend(inner.params(function, &param_types, &[]));
         if gives_back {
             let name = match function.params.first().map(|p| &p.kind) {
                 Some(ParamKind::Positional { pattern, .. }) => match &pattern.kind {

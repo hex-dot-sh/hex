@@ -2771,13 +2771,34 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
     bawaan `rateLimit`, token CSRF di form multipart tanpa JavaScript,
     header CSP dan `hx-csp`, dan `Http.Request.method`/`path` publik
     (handler `notFound` belum bisa membaca path-nya).
-- [ ] **T233: Server tanpa encoder kalau `~compress` bawaan** (D160
+- [x] **T233: Server tanpa encoder kalau `~compress` bawaan** (D160
   opsi b): compiler mengkhususkan `Http.serve` saat `~compress`
   dibiarkan pada nilai bawaannya (argumen bawaan yang konstan), jadi
   jalur kompresi tidak tercapai dan linker membuang encoder brotli dan
   deflate. Sintaks spec tidak berubah. Test: ukuran binary server kecil
   `--release` kembali ke sekitar angka sebelum T159 (2,58 MB di macOS
   arm64), dan server dengan `~compress=true` tetap mengompres.
+
+  Dikerjakan (2026-12-01, D266): bukan khusus `Http.serve` tetapi aturan
+  umum di lowering: panggilan langsung yang membiarkan parameter berlabel
+  `: bool=true|false` kosong memakai instance yang tidak punya parameter
+  itu (`Lowerer::instance_omitting`; nama `Http.serve<...>[compress]`),
+  dan di badannya namanya adalah literalnya, dihitung di tiap pemakaian
+  (`Builder::lazy`, jadi closure `respond` tidak menangkapnya). LLVM
+  membuang cabang kompresi dan linker membuang encoder. Lima belas
+  parameter di stdlib seperti itu (lihat D266); `~compress=false` yang
+  ditulis tidak ikut. Server satu route, `--release`, macOS arm64:
+  4.092.168 → 2.881.976 byte; dengan `~compress=true` 4.091.848 (sama);
+  tidak ada simbol `brotli`, `miniz` atau `flate` di yang pertama. Angka
+  2,58 MB tidak tercapai lagi: sisa 0,3 MB-nya bukan encoder (D266).
+  Test: e2e `http_serve_without_compress_is_plain` (tanpa argumen,
+  `~compress=false` dan `true`: yang pertama dan kedua tidak mengompres,
+  yang ketiga ya) dan `a_server_without_compress_has_no_encoders`
+  (build `--release` dengan LLVM: binary tanpa `~compress` lebih kecil
+  dari yang dengan `~compress=true` paling sedikit 800 KB; di runtime
+  debug selisihnya 2,9 MB). `bench/check.sh --stats-only` tidak
+  berubah. A/B HTTP tidak dijalankan: jalur request hanya kehilangan satu
+  cabang.
 - [x] **T234: `Http.fetch` membuka gzip, deflate dan brotli** (D160):
   seperti fetch di JS (undici), `Http.fetch` mengirim `accept-encoding:
   gzip, deflate, br` kalau pemanggil tidak menulisnya, dan membuka body

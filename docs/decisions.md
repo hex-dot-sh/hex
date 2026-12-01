@@ -72,7 +72,7 @@ Masih di sini (2026-11-14):
 | D157 | diputuskan | `Iter` bentuk push, `Iter.t` opaque, stdlib dipercaya menjalankan closure saat itu juga (T156) |
 | D158 | diputuskan | bentuk API `Regex` (T157) |
 | D159 | diputuskan | `hex.toml` tetap dibaca parser compiler sampai T187 (T158 selesai) |
-| D160 | diputuskan | T233 (compiler membuang jalur kompresi tanpa `~compress`), T234 (`Http.fetch` membuka gzip dan brotli) |
+| D160 | diputuskan | T233 dan T234 selesai (D266, D265); bisa diarsipkan setelah itu |
 | D161 | diputuskan | bentuk API `File` dan `Fs.openFile` (T160 selesai) |
 | D162 | diputuskan | rincian `Fs` direktori (T204 selesai) |
 | D163 | diputuskan | bentuk API `Process` (T161 selesai) |
@@ -146,6 +146,8 @@ Masih di sini (2026-11-14):
 | D249 | diputuskan | catatan kerja di spec yang terbit (D210 (d)): kotak centang dan pertanyaan yang sudah dijawab di overview, "provisional" di reference §14, kata "tab", nomor keputusan di teks, baris tanggal; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17) |
 | D250 | diputuskan | daftar skema yang ditolak berbeda: `Attr.href` hanya `javascript:` dan `vbscript:`, `Markdown.toHtml` dan `hex doc` juga `file:` dan `data:` selain gambar (DOC18, lanjutan D243 (f)); usul: tetap berbeda dengan sengaja, kalimat stdlib §6 dipersempit, dan lubang normalisasi di `Attr.safeUrl` ditutup (B15); (A), tetap berbeda (Damaera, 2026-11-30); stdlib §5 dan §6 sudah ditulis; belum: B15 dan doc comment `toHtml` |
 | D251 | diputuskan | host dan deploy situs dokumentasi (D210 (e), DOC15): belum di-host; terbit bersama rilis publik bahasa, di `hex.sh`, dengan satu skrip dari mesin ini (Damaera, 2026-12-01; (a) dan (d) berbeda dari usulan); belum: vendor host, dipilih saat rilis |
+| D265 | diputuskan | `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234 selesai) |
+| D266 | diputuskan | panggilan tanpa argumen bawaan `bool` memakai instance tanpa parameter itu (T233 selesai); lima belas parameter di stdlib ikut |
 
 ---
 
@@ -9631,3 +9633,50 @@ Masih di sini (2026-11-14):
   - Program yang memakai `Http.fetch` membawa dekompresor (+0,30 MB di
     macOS arm64, dari D160); encoder tidak ikut.
 - **Status:** diputuskan oleh D160 dan teks T234; dikerjakan di T234.
+
+## [2026-12-01] D266. Panggilan yang membiarkan argumen bawaan `bool` memakai instance tanpa parameter itu (T233, D160 opsi (b))
+- **Konteks:** D160 (b): `Http.serve` selalu bisa sampai ke jalur
+  kompresi, jadi setiap server membawa encoder brotli dan deflate, juga
+  tanpa `~compress`. Sebuah parameter berlabel dengan nilai bawaan
+  (`~compress: bool=false`) dilewatkan sebagai `option` dan nilai
+  bawaannya dihitung di badan fungsi, jadi badan itu tidak pernah tahu
+  bahwa pemanggilnya tidak memberinya; `compress` juga ditangkap closure
+  `respond` sebagai isi objek, yang tidak dilipat LLVM.
+- **Keputusan (dari teks T233; sintaks dan perilaku spec tidak berubah):**
+  - Panggilan langsung ke fungsi dengan badan, yang memberi semua
+    parameternya argumen atau nilai bawaan (bukan panggilan parsial atau
+    dengan `_`), memakai *instance* fungsi itu yang tidak punya
+    parameter berlabel dengan nilai bawaan literal `bool` yang tidak
+    diberi argumen. Kuncinya di `Lowerer::instances` memuat himpunan itu
+    (`instance_omitting` di `lower.rs`; nama instance, misalnya
+    `Http.serve<...>[compress]`), jadi tiap himpunan lahir sekali.
+  - Di badan instance itu nama parameter terikat ke literalnya seperti
+    binding generik lokal (`Builder::lazy`): dihitung lagi di tiap
+    pemakaian dan tidak ditangkap closure. Jadi `if compress && ...`
+    adalah `if false && ...` di IR, LLVM membuang cabangnya, dan encoder
+    brotli dan deflate yang hanya dicapai dari sana ikut dibuang linker.
+    Debug (Cranelift) tidak melipat cabang itu: pengecilannya hanya
+    untuk `--release`.
+  - `~compress=false` yang ditulis, dan `~compress=true`, tetap memakai
+    instance biasa yang menerima argumen (encoder ikut): menyebut
+    `~compress=false` secara eksplisit tidak mengecilkan binary.
+- **Dampak di luar `Http.serve`:** mekanismenya umum untuk semua fungsi
+  dengan parameter berlabel `: bool=true|false`. Di stdlib ada lima belas
+  (`Regex` tiga bendera, `Markdown.toHtml ~allowHtml`, `Fs.mkdir
+  ~recursive`, `Http.serve ~compress`, cookie `~secure` dan
+  `~httpOnly`, `Turso.connect ~mvcc`, dan lainnya): panggilan yang
+  membiarkannya kosong mendapat instance sendiri tanpa parameter itu.
+  Selain `Http.serve` itu hanya sedikit lebih cepat (tanpa `option`
+  yang dibuat dan dibongkar), dan paling banyak menggandakan satu fungsi
+  kalau programnya memanggilnya dengan dan tanpa argumen itu.
+- **Opsi yang tidak diambil:** membatasinya ke fungsi yang ditandai
+  (atribut khusus stdlib) atau ke `Http.serve` saja. Lebih sempit, tetapi
+  menambah penanda yang harus diingat setiap penulis stdlib berikutnya,
+  dan aturan umum ini tidak butuh apa-apa dari mereka.
+- **Ukuran (macOS arm64, `--release`, server satu route):** 4.092.168
+  byte sebelum, 2.881.976 sesudah; dengan `~compress=true` tetap
+  4.091.848. Angka 2,58 MB di D160 tidak tercapai lagi: sisa
+  0,3 MB-nya bukan encoder (tidak ada simbol `brotli`, `miniz` atau
+  `flate` di binary tanpa `~compress`), tetapi hal lain yang tumbuh
+  sejak T159 di runtime atau stdlib; itu tidak diselidiki di sini.
+- **Status:** diputuskan oleh D160 (b) dan teks T233; dikerjakan di T233.

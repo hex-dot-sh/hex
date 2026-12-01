@@ -217,6 +217,10 @@ impl Lowerer<'_> {
     }
 }
 
+/// An instance waiting to be lowered: its function, the function's
+/// definition, the type arguments and the omitted parameters.
+type Queued = (FuncId, DefId, HashMap<TyVar, Type>, Vec<String>);
+
 struct Lowerer<'a> {
     /// The blocks `hex test -cover` measures (T164), if it does.
     cover: Option<crate::cover::Plan>,
@@ -231,8 +235,9 @@ struct Lowerer<'a> {
     tags: HashMap<DefId, u32>,
     /// The instance for each function and its type arguments.
     instances: HashMap<(DefId, String), FuncId>,
-    /// Instances still to lower, with their type arguments.
-    queue: VecDeque<(FuncId, DefId, HashMap<TyVar, Type>)>,
+    /// Instances still to lower, with their type arguments and the
+    /// defaulted parameters they take as their defaults (see `instance`).
+    queue: VecDeque<Queued>,
     strings: HashMap<String, StrId>,
     /// The drop function for each list of field types.
     drops: HashMap<Vec<Ty>, FuncId>,
@@ -351,13 +356,27 @@ impl<'a> Lowerer<'a> {
     /// The instance of the function `id` for the type arguments `subst`,
     /// queued to be lowered the first time.
     fn instance(&mut self, id: DefId, subst: HashMap<TyVar, Type>, at: Span) -> FuncId {
+        self.instance_omitting(id, subst, Vec::new(), at)
+    }
+
+    /// The instance of the function `id` for the type arguments `subst`
+    /// that takes the parameters labeled `omitted` as their defaults: it
+    /// does not have them, and the default is a constant of its body, so
+    /// that what only it reaches is not (T233, D160). `omitted` is sorted.
+    fn instance_omitting(
+        &mut self,
+        id: DefId,
+        subst: HashMap<TyVar, Type>,
+        omitted: Vec<String>,
+        at: Span,
+    ) -> FuncId {
         let scheme = &self.checked.def_types[&id];
         let args: Vec<Type> = scheme
             .vars
             .iter()
             .map(|v| subst.get(v).cloned().unwrap_or(Type::Error))
             .collect();
-        let key = (id, format!("{args:?}"));
+        let key = (id, format!("{args:?}{omitted:?}"));
         if let Some(func) = self.instances.get(&key) {
             return *func;
         }
@@ -366,6 +385,9 @@ impl<'a> Lowerer<'a> {
         if !args.is_empty() {
             let shown: Vec<String> = args.iter().map(|t| self.show(t)).collect();
             name = format!("{name}<{}>", shown.join(", "));
+        }
+        if !omitted.is_empty() {
+            name = format!("{name}[{}]", omitted.join(", "));
         }
         let ret = match substitute(&scheme.ty, &subst) {
             Type::Fun(_, ret) => self.ty(&ret, at),
@@ -383,7 +405,7 @@ impl<'a> Lowerer<'a> {
             borrowed: Vec::new(),
         });
         self.instances.insert(key, func);
-        self.queue.push_back((func, id, subst));
+        self.queue.push_back((func, id, subst, omitted));
         func
     }
 
@@ -393,18 +415,19 @@ impl<'a> Lowerer<'a> {
     }
 
     fn drain(&mut self) {
-        while let Some((func, id, subst)) = self.queue.pop_front() {
+        while let Some((func, id, subst, omitted)) = self.queue.pop_front() {
             let (function, _) = self.bodies[&id];
-            let (param_types, ret) = match substitute(&self.checked.def_types[&id].ty, &subst) {
+            let (mut param_types, ret) = match substitute(&self.checked.def_types[&id].ty, &subst) {
                 Type::Fun(params, ret) => (params, *ret),
                 _ => (Vec::new(), Type::Error),
             };
+            param_types.retain(|p| p.label.as_ref().is_none_or(|l| !omitted.contains(l)));
             let name = self.program.functions[func.0 as usize].name.clone();
             let file = self.res.def(id).file;
             let mut builder = Builder::new(self, name, subst);
             builder.file = Some(file);
             builder.ret = ret;
-            let params = builder.params(function, &param_types);
+            let params = builder.params(function, &param_types, &omitted);
             builder.cover_body(&function.body);
             builder.tail(&function.body);
             let (vars, body) = builder.into_parts();
