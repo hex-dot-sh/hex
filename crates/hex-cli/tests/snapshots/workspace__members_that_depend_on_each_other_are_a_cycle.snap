@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/workspace.rs
+expression: stderr
+---
+error: packages `api` and `web` depend on each other
+ --> <dir>/web/hex.toml:7:1
+  |
+7 | api = { workspace = true }
+  | ^^^ this depends on `api`, which depends back
+  |
+  = help: a package is built after the packages it depends on, so they cannot form a cycle; move what they share (the types, or the routes) into a package of its own, a contract package, and have each depend on that
+
+hex: could not read `hex.toml` (1 error)

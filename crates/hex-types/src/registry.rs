@@ -99,6 +99,14 @@ pub fn publish(
                     id, dep.key
                 ));
             }
+            crate::manifest::DepSource::Workspace { .. } => {
+                // T189 writes the version of the member or of the line.
+                return Err(format!(
+                    "cannot publish `{}`: dependency `{}` is `{{ workspace = true }}`, which \
+                     `hex publish` does not turn into a version yet",
+                    id, dep.key
+                ));
+            }
             crate::manifest::DepSource::Version { version, .. } => {
                 if requirement(version).is_err() {
                     return Err(format!(

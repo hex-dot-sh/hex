@@ -1,0 +1,21 @@
+---
+source: crates/hex-cli/tests/workspace.rs
+expression: stderr
+---
+error: cannot find workspace member `web`
+ --> <dir>/hex.toml:2:19
+  |
+2 | members = ["api", "web", "missing"]
+  |                   ^^^^^ no `hex.toml` in this folder
+  |
+  = help: a member is a folder, relative to this `hex.toml`, with a `hex.toml` of its own
+
+error: cannot find workspace member `missing`
+ --> <dir>/hex.toml:2:26
+  |
+2 | members = ["api", "web", "missing"]
+  |                          ^^^^^^^^^ no such folder
+  |
+  = help: a member is a folder, relative to this `hex.toml`, with a `hex.toml` of its own
+
+hex: could not read `hex.toml` (2 errors)

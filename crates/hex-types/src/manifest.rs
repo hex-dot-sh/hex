@@ -30,14 +30,32 @@ pub struct DepDecl {
     pub key_span: Span,
     /// The module it is imported as (D73).
     pub module: String,
+    /// `as` was written, so the module is not the default of the key.
+    pub aliased: bool,
     pub source: DepSource,
 }
 
-/// A path on disk, or an exact version in a registry (T104).
+/// A path on disk, a version in a registry (T104), or `{ workspace = true }`
+/// (T187, D110): a member, or a line of `[workspace.dependencies]`. A
+/// manifest read through [`mounts`] has no `Workspace` left: [`inherit`]
+/// replaced it.
 #[derive(Clone, Debug)]
 pub enum DepSource {
     Path { path: String, span: Span },
     Version { version: String, span: Span },
+    Workspace { span: Span },
+}
+
+/// `[workspace]` and `[workspace.dependencies]` of a root `hex.toml`
+/// (T187, D110, D139 e).
+#[derive(Clone, Debug)]
+pub struct WorkspaceDecl {
+    /// The `[workspace]` header.
+    pub header: Span,
+    /// `members`: folders relative to the root, each with its span.
+    pub members: Vec<(String, Span)>,
+    /// `[workspace.dependencies]`.
+    pub dependencies: Vec<DepDecl>,
 }
 
 /// A `[modules]` line: a built-in module under another name (D138).
@@ -54,7 +72,12 @@ pub struct ModuleDecl {
 /// dependencies are not loaded yet; [`mounts`] does that.
 #[derive(Clone, Debug)]
 pub struct Parsed {
+    /// `[package].name`; empty for a root that is only a workspace.
     pub name: String,
+    /// The file has `[package]`. A root with only `[workspace]` has none.
+    pub has_package: bool,
+    /// `[workspace]`, for the root of a workspace (T187).
+    pub workspace: Option<WorkspaceDecl>,
     /// `[package].version`, which may be empty when the field was rejected.
     pub version: String,
     pub dependencies: Vec<DepDecl>,
@@ -158,6 +181,10 @@ impl HexScope {
     }
 }
 
+/// A field of an inline table: its name and span, its text and span, and
+/// whether the value was a bare word (`true`) and not a string.
+type Field = (String, Span, String, Span, bool);
+
 /// One `hex.toml` and the errors in it.
 pub struct ManifestFile {
     pub file: SourceFile,
@@ -204,9 +231,25 @@ pub fn mounts(
     editor: bool,
 ) -> Result<Mounts, Vec<ManifestFile>> {
     let name = parsed.name.as_str();
-    let deps = parsed.dependencies.as_slice();
-    let registry = parsed.registry.as_ref();
     let mut errors = Vec::new();
+    // A member of a workspace: one `hex.lock` and one registry for all of
+    // them, and `{ workspace = true }` read from the root (T187).
+    let workspace = find_workspace(dir)?;
+    let own_deps = match inherit_in(workspace.as_ref(), file, &parsed.dependencies) {
+        Ok(deps) => deps,
+        Err(diagnostics) => {
+            return Err(vec![ManifestFile {
+                file: file.clone(),
+                diagnostics,
+            }]);
+        }
+    };
+    let deps = own_deps.as_slice();
+    let registry = match &workspace {
+        Some(ws) => ws.parsed.registry.as_ref(),
+        None => parsed.registry.as_ref(),
+    };
+    let lock_dir = workspace.as_ref().map_or(dir, |ws| ws.root.as_path());
     let mut out = Vec::new();
     let mut seen: HashMap<PathBuf, u32> = HashMap::new();
     let mut next = 1u32;
@@ -228,7 +271,10 @@ pub fn mounts(
         dir: root.clone(),
         name: name.to_string(),
     }];
-    let registry = resolve_registry(dir, registry, file, &mut errors);
+    let registry = match &workspace {
+        Some(ws) => resolve_registry(&ws.root, registry, &ws.file, &mut errors),
+        None => resolve_registry(dir, registry, file, &mut errors),
+    };
     let mut built_in = Vec::new();
     name_built_in(&root, file, &parsed.modules, 0, &mut built_in, &mut errors);
     let lock_write = {
@@ -251,7 +297,20 @@ pub fn mounts(
                 .collect(),
         };
         if let Some(registry) = walk.registry.clone() {
-            resolve_versions(&root, file, name, deps, &registry, &mut walk);
+            let starts = match &workspace {
+                Some(ws) => ws.starts(walk.errors),
+                None => vec![Start {
+                    dir: root.clone(),
+                    file: file.clone(),
+                    name: name.to_string(),
+                    deps: deps.to_vec(),
+                }],
+            };
+            let lock_dir = match &workspace {
+                Some(ws) => ws.root.clone(),
+                None => root.clone(),
+            };
+            resolve_versions(&lock_dir, &starts, &registry, &mut walk);
         }
         walk_deps(&root, file, deps, (0, false), &mut walk);
         (walk.lock_write.clone(), std::mem::take(&mut walk.aliases))
@@ -261,7 +320,7 @@ pub fn mounts(
     collide_with_each_other(&aliases, &mut errors);
     // Only a build that found no problem changes `hex.lock`.
     if let (Some((manifest, solved)), true) = (lock_write, errors.is_empty()) {
-        let path = dir.join("hex.lock");
+        let path = lock_dir.join("hex.lock");
         if let Err(message) = crate::registry::write_lock(&path, &manifest, &solved) {
             note(
                 &mut errors,
@@ -277,6 +336,416 @@ pub fn mounts(
             built_in,
             tzdata: parsed.tzdata,
         })
+    } else {
+        Err(errors)
+    }
+}
+
+/// One manifest that asks for versions: its directory and file, its name
+/// and its dependencies with `{ workspace = true }` already replaced.
+struct Start {
+    dir: PathBuf,
+    file: SourceFile,
+    name: String,
+    deps: Vec<DepDecl>,
+}
+
+/// A package of a workspace (T187).
+pub struct Member {
+    pub dir: PathBuf,
+    pub file: SourceFile,
+    pub parsed: Parsed,
+}
+
+/// A workspace, read from its root `hex.toml` (T187, D110): the root, and
+/// the members it lists, each read. The root is a member too when it has
+/// `[package]`.
+pub struct Workspace {
+    pub root: PathBuf,
+    pub file: SourceFile,
+    pub parsed: Parsed,
+    /// The root first if it is a package, then the listed members in the
+    /// order of `members`.
+    pub members: Vec<Member>,
+}
+
+/// The workspace that `dir` is a member of, if any: the closest
+/// `hex.toml` above `dir` (or in it) with a `[workspace]` that lists it. A
+/// folder under a workspace that is not listed is a package of its own.
+/// A problem with the root or a member is returned as errors.
+pub fn find_workspace(dir: &Path) -> Result<Option<Workspace>, Vec<ManifestFile>> {
+    let Ok(start) = dir.canonicalize() else {
+        return Ok(None);
+    };
+    for ancestor in start.ancestors() {
+        let path = ancestor.join("hex.toml");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if !text.contains("[workspace") {
+            continue;
+        }
+        let file = SourceFile::new(path.display().to_string(), strip_bom(text));
+        let parsed = match parse(file.text()) {
+            Ok(parsed) => parsed,
+            Err(diagnostics) => return Err(vec![ManifestFile { file, diagnostics }]),
+        };
+        if parsed.workspace.is_none() {
+            continue;
+        }
+        let workspace = read_workspace(ancestor.to_path_buf(), file, parsed)?;
+        if workspace.members.iter().any(|member| member.dir == start) {
+            return Ok(Some(workspace));
+        }
+    }
+    Ok(None)
+}
+
+/// Reads the members listed by the root `hex.toml` in `root`.
+fn read_workspace(
+    root: PathBuf,
+    file: SourceFile,
+    parsed: Parsed,
+) -> Result<Workspace, Vec<ManifestFile>> {
+    let mut errors = Vec::new();
+    let mut members: Vec<Member> = Vec::new();
+    if parsed.has_package {
+        members.push(Member {
+            dir: root.clone(),
+            file: file.clone(),
+            parsed: parsed.clone(),
+        });
+    }
+    let decl = parsed.workspace.clone().unwrap_or(WorkspaceDecl {
+        header: Span::empty(0),
+        members: Vec::new(),
+        dependencies: Vec::new(),
+    });
+    for (name, span) in &decl.members {
+        let dir = match root.join(name).canonicalize() {
+            Ok(dir) if dir.is_dir() => dir,
+            _ => {
+                note(
+                    &mut errors,
+                    &file,
+                    Diagnostic::error(format!("cannot find workspace member `{name}`"), *span)
+                        .with_label("no such folder")
+                        .with_help(
+                            "a member is a folder, relative to this `hex.toml`, with a \
+                             `hex.toml` of its own",
+                        ),
+                );
+                continue;
+            }
+        };
+        if members.iter().any(|member| member.dir == dir) {
+            let help = if dir == root {
+                "the root is a member of its own workspace when it has `[package]`; remove \
+                 this line"
+            } else {
+                "remove one of the lines"
+            };
+            note(
+                &mut errors,
+                &file,
+                Diagnostic::error(format!("member `{name}` is listed twice"), *span)
+                    .with_label("this folder is a member already")
+                    .with_help(help),
+            );
+            continue;
+        }
+        let manifest = dir.join("hex.toml");
+        let text = match std::fs::read_to_string(&manifest) {
+            Ok(text) => strip_bom(text),
+            Err(_) => {
+                note(
+                    &mut errors,
+                    &file,
+                    Diagnostic::error(format!("cannot find workspace member `{name}`"), *span)
+                        .with_label("no `hex.toml` in this folder")
+                        .with_help(
+                            "a member is a folder, relative to this `hex.toml`, with a \
+                             `hex.toml` of its own",
+                        ),
+                );
+                continue;
+            }
+        };
+        let member_file = SourceFile::new(manifest.display().to_string(), text);
+        let member = match parse(member_file.text()) {
+            Ok(member) => member,
+            Err(diagnostics) => {
+                errors.push(ManifestFile {
+                    file: member_file,
+                    diagnostics,
+                });
+                continue;
+            }
+        };
+        if !member.has_package || member.workspace.is_some() {
+            let (message, help) = if member.workspace.is_some() {
+                (
+                    format!("member `{name}` is a workspace of its own"),
+                    "a workspace is not a member of another; list its members here instead",
+                )
+            } else {
+                (
+                    format!("member `{name}` has no `[package]`"),
+                    "a member is a package: start its `hex.toml` with `[package]`",
+                )
+            };
+            note(
+                &mut errors,
+                &file,
+                Diagnostic::error(message, *span).with_help(help),
+            );
+            continue;
+        }
+        if let Some(registry) = &member.registry {
+            let span = registry
+                .path
+                .as_ref()
+                .or(registry.url.as_ref())
+                .map_or(Span::empty(0), |(_, span)| *span);
+            note(
+                &mut errors,
+                &member_file,
+                Diagnostic::error(
+                    "a member of a workspace has no `[registry]` of its own",
+                    span,
+                )
+                .with_label("the workspace has one registry")
+                .with_help(
+                    "move `[registry]` to the `hex.toml` of the workspace root; it is \
+                         one resolution, so one registry, for all members",
+                ),
+            );
+        }
+        if let Some(other) = members
+            .iter()
+            .find(|other| other.parsed.name == member.name)
+        {
+            note(
+                &mut errors,
+                &file,
+                Diagnostic::error(
+                    format!(
+                        "two members are named `{}`: `{name}` and `{}`",
+                        member.name,
+                        other.dir.strip_prefix(&root).map_or_else(
+                            |_| other.dir.display().to_string(),
+                            |p| p.display().to_string()
+                        )
+                    ),
+                    *span,
+                )
+                .with_label("same `[package].name`")
+                .with_help("a member is found by its package name, so each needs its own"),
+            );
+            continue;
+        }
+        members.push(Member {
+            dir,
+            file: member_file,
+            parsed: member,
+        });
+    }
+    for dep in &decl.dependencies {
+        if members.iter().any(|member| member.parsed.name == dep.key) {
+            note(
+                &mut errors,
+                &file,
+                Diagnostic::error(
+                    format!(
+                        "`{}` is a member of the workspace and a line of \
+                         `[workspace.dependencies]`",
+                        dep.key
+                    ),
+                    dep.key_span,
+                )
+                .with_label("a member has this name")
+                .with_help(
+                    "`{ workspace = true }` would take either one; remove this line, or \
+                     rename the member or the dependency",
+                ),
+            );
+        }
+    }
+    if errors.is_empty() {
+        Ok(Workspace {
+            root,
+            file,
+            parsed,
+            members,
+        })
+    } else {
+        Err(errors)
+    }
+}
+
+impl Workspace {
+    /// The manifests that ask for versions, the root first: every member
+    /// has its requirements in the one resolution, whichever is built.
+    fn starts(&self, errors: &mut Vec<ManifestFile>) -> Vec<Start> {
+        let mut starts = vec![Start {
+            dir: self.root.clone(),
+            file: self.file.clone(),
+            name: self.parsed.name.clone(),
+            deps: Vec::new(),
+        }];
+        for member in &self.members {
+            let deps = match inherit_in(Some(self), &member.file, &member.parsed.dependencies) {
+                Ok(deps) => deps,
+                Err(diagnostics) => {
+                    errors.push(ManifestFile {
+                        file: member.file.clone(),
+                        diagnostics,
+                    });
+                    continue;
+                }
+            };
+            if member.dir == self.root {
+                starts[0].deps = deps;
+            } else {
+                starts.push(Start {
+                    dir: member.dir.clone(),
+                    file: member.file.clone(),
+                    name: member.parsed.name.clone(),
+                    deps,
+                });
+            }
+        }
+        starts
+    }
+}
+
+/// `deps`, the dependencies of the package in `dir` whose manifest is
+/// `file`, with every `{ workspace = true }` replaced (T187, D139 e): by
+/// the member of that name, as a path, or by the line of that name in
+/// `[workspace.dependencies]`. A package that is in no workspace may
+/// have none.
+pub fn inherit(
+    dir: &Path,
+    file: &SourceFile,
+    deps: &[DepDecl],
+) -> Result<Vec<DepDecl>, Vec<Diagnostic>> {
+    if !deps
+        .iter()
+        .any(|dep| matches!(dep.source, DepSource::Workspace { .. }))
+    {
+        return Ok(deps.to_vec());
+    }
+    // The error in the root or a member is shown with the file it is in.
+    let workspace = find_workspace(dir).unwrap_or(None);
+    inherit_in(workspace.as_ref(), file, deps)
+}
+
+fn inherit_in(
+    workspace: Option<&Workspace>,
+    _file: &SourceFile,
+    deps: &[DepDecl],
+) -> Result<Vec<DepDecl>, Vec<Diagnostic>> {
+    let mut out = Vec::with_capacity(deps.len());
+    let mut errors = Vec::new();
+    for dep in deps {
+        let DepSource::Workspace { span } = dep.source else {
+            out.push(dep.clone());
+            continue;
+        };
+        let Some(workspace) = workspace else {
+            errors.push(
+                Diagnostic::error(
+                    format!(
+                        "`{}` is `{{ workspace = true }}`, but this package is in no workspace",
+                        dep.key
+                    ),
+                    span,
+                )
+                .with_label("there is no workspace to take it from")
+                .with_help(
+                    "a workspace is the root `hex.toml` with `[workspace]` and `members`, and \
+                     this folder must be one of its members; or write the source here",
+                ),
+            );
+            continue;
+        };
+        if let Some(member) = workspace
+            .members
+            .iter()
+            .find(|member| member.parsed.name == dep.key)
+        {
+            out.push(DepDecl {
+                source: DepSource::Path {
+                    path: member.dir.display().to_string(),
+                    span,
+                },
+                ..dep.clone()
+            });
+            continue;
+        }
+        let line = workspace
+            .parsed
+            .workspace
+            .as_ref()
+            .and_then(|decl| decl.dependencies.iter().find(|line| line.key == dep.key));
+        let Some(line) = line else {
+            let names: Vec<&str> =
+                workspace
+                    .members
+                    .iter()
+                    .map(|member| member.parsed.name.as_str())
+                    .chain(
+                        workspace.parsed.workspace.iter().flat_map(|decl| {
+                            decl.dependencies.iter().map(|line| line.key.as_str())
+                        }),
+                    )
+                    .collect();
+            let help = match closest(&dep.key, names.iter().copied()) {
+                Some(near) => format!("did you mean `{near}`?"),
+                None => format!(
+                    "a member is taken by its package name, and a line by its key in \
+                     `[workspace.dependencies]` of `{}`",
+                    workspace.file.name()
+                ),
+            };
+            errors.push(
+                Diagnostic::error(
+                    format!(
+                        "`{}` is `{{ workspace = true }}`, but the workspace has no member or \
+                         line of that name",
+                        dep.key
+                    ),
+                    span,
+                )
+                .with_label("not a member, and not in `[workspace.dependencies]`")
+                .with_help(help),
+            );
+            continue;
+        };
+        let source = match &line.source {
+            DepSource::Path { path, .. } => DepSource::Path {
+                path: workspace.root.join(path).display().to_string(),
+                span,
+            },
+            DepSource::Version { version, .. } => DepSource::Version {
+                version: version.clone(),
+                span,
+            },
+            DepSource::Workspace { .. } => continue,
+        };
+        out.push(DepDecl {
+            module: if dep.aliased {
+                dep.module.clone()
+            } else {
+                line.module.clone()
+            },
+            aliased: dep.aliased || line.aliased,
+            source,
+            ..dep.clone()
+        });
+    }
+    if errors.is_empty() {
+        Ok(out)
     } else {
         Err(errors)
     }
@@ -337,23 +806,33 @@ struct Frame {
 /// keeps them while those files do not change, and is preferred when
 /// they do.
 fn resolve_versions(
-    root: &Path,
-    file: &SourceFile,
-    name: &str,
-    deps: &[DepDecl],
+    lock_dir: &Path,
+    starts: &[Start],
     registry: &crate::registry::Registry,
     walk: &mut Walk<'_>,
 ) {
-    let mut files = vec![(file.clone(), name.to_string())];
+    let file = &starts[0].file;
+    let mut files: Vec<(SourceFile, String)> = Vec::new();
     let mut reqs: Vec<(usize, DepDecl)> = Vec::new();
-    let mut seen = vec![root.to_path_buf()];
-    collect_requirements(root, deps, 0, &mut files, &mut reqs, &mut seen);
+    let mut seen: Vec<PathBuf> = starts.iter().map(|start| start.dir.clone()).collect();
+    for start in starts {
+        files.push((start.file.clone(), start.name.clone()));
+        let origin = files.len() - 1;
+        collect_requirements(
+            &start.dir,
+            &start.deps,
+            origin,
+            &mut files,
+            &mut reqs,
+            &mut seen,
+        );
+    }
     if reqs.is_empty() {
         return;
     }
     let texts: Vec<&str> = files.iter().map(|(f, _)| f.text()).collect();
     let manifest = crate::registry::digest(texts.join("\0").as_bytes());
-    let lock_path = root.join("hex.lock");
+    let lock_path = lock_dir.join("hex.lock");
     let lock = match crate::registry::read_lock(&lock_path) {
         Ok(lock) => lock,
         Err(message) => {
@@ -382,7 +861,7 @@ fn resolve_versions(
                 origin: *origin,
                 package: &files[*origin].1,
             }),
-            DepSource::Path { .. } => None,
+            DepSource::Path { .. } | DepSource::Workspace { .. } => None,
         })
         .collect();
     let pins = match &lock {
@@ -445,9 +924,12 @@ fn collect_requirements(
         let Ok(parsed) = parse(child_file.text()) else {
             continue;
         };
+        let Ok(inherited) = inherit(&child, &child_file, &parsed.dependencies) else {
+            continue;
+        };
         files.push((child_file, parsed.name.clone()));
         let index = files.len() - 1;
-        collect_requirements(&child, &parsed.dependencies, index, files, reqs, seen);
+        collect_requirements(&child, &inherited, index, files, reqs, seen);
     }
 }
 
@@ -564,6 +1046,19 @@ fn walk_deps(
                     }
                 }
             }
+            DepSource::Workspace { span } => {
+                // `inherit` replaced every one of these; this is a guard.
+                note(
+                    walk.errors,
+                    file,
+                    Diagnostic::error(
+                        format!("dependency `{}` is `{{ workspace = true }}`", dep.key),
+                        *span,
+                    )
+                    .with_help("this package is not read through its workspace"),
+                );
+                continue;
+            }
             DepSource::Path { path, span } => {
                 let joined = from.join(path);
                 match joined.canonicalize() {
@@ -638,6 +1133,19 @@ fn walk_deps(
                 continue;
             }
         };
+        let parsed = match inherit(&canon, &child_file, &parsed.dependencies) {
+            Ok(dependencies) => Parsed {
+                dependencies,
+                ..parsed
+            },
+            Err(diagnostics) => {
+                walk.errors.push(ManifestFile {
+                    file: child_file,
+                    diagnostics,
+                });
+                continue;
+            }
+        };
         let src = canon.join("src");
         if !src.is_dir() {
             note(
@@ -682,7 +1190,9 @@ fn walk_deps(
 
 fn source_span(dep: &DepDecl) -> Span {
     match &dep.source {
-        DepSource::Path { span, .. } | DepSource::Version { span, .. } => *span,
+        DepSource::Path { span, .. }
+        | DepSource::Version { span, .. }
+        | DepSource::Workspace { span } => *span,
     }
 }
 
@@ -759,7 +1269,8 @@ fn cycle(dep: &DepDecl, frames: &[Frame]) -> Diagnostic {
         .with_label(label)
         .with_help(
             "a package is built after the packages it depends on, so they cannot form a cycle; \
-             remove one of the dependencies",
+             move what they share (the types, or the routes) into a package of its own, a \
+             contract package, and have each depend on that",
         )
 }
 
@@ -917,6 +1428,8 @@ enum Section {
     Modules,
     Native,
     Build,
+    Workspace,
+    WorkspaceDependencies,
     /// A section this compiler does not read. Its fields are skipped.
     Skip,
 }
@@ -947,6 +1460,13 @@ struct Parser<'a> {
     /// Every `[modules]` name, including lines that were rejected.
     module_names: Vec<String>,
     modules: Vec<ModuleDecl>,
+    workspace_header: Option<Span>,
+    workspace_members: Option<Vec<(String, Span)>>,
+    opened_workspace_dependencies: bool,
+    /// [`Parser::dep_keys`] and [`Parser::deps`] for
+    /// `[workspace.dependencies]`.
+    workspace_dep_keys: Vec<String>,
+    workspace_deps: Vec<DepDecl>,
 }
 
 impl<'a> Parser<'a> {
@@ -975,6 +1495,11 @@ impl<'a> Parser<'a> {
             opened_modules: false,
             module_names: Vec::new(),
             modules: Vec::new(),
+            workspace_header: None,
+            workspace_members: None,
+            opened_workspace_dependencies: false,
+            workspace_dep_keys: Vec::new(),
+            workspace_deps: Vec::new(),
         }
     }
 
@@ -985,10 +1510,15 @@ impl<'a> Parser<'a> {
         self.modules_and_dependencies();
         self.diagnostics.sort_by_key(|d| d.primary.span.start);
         if self.diagnostics.is_empty() {
+            let workspace = self.workspace_header.map(|header| WorkspaceDecl {
+                header,
+                members: self.workspace_members.take().unwrap_or_default(),
+                dependencies: std::mem::take(&mut self.workspace_deps),
+            });
             Ok(Parsed {
-                name: self
-                    .name
-                    .expect("package name is set when hex.toml has no errors"),
+                has_package: self.package_header.is_some(),
+                workspace,
+                name: self.name.unwrap_or_default(),
                 version: self.version.unwrap_or_default(),
                 dependencies: self.deps,
                 modules: self.modules,
@@ -1003,6 +1533,18 @@ impl<'a> Parser<'a> {
 
     fn require(&mut self) {
         let Some(header) = self.package_header else {
+            // A root that is only a workspace has no package (T187).
+            if self.workspace_header.is_some() {
+                if self.workspace_members.is_none() {
+                    let header = self.workspace_header.unwrap_or(Span::empty(0));
+                    self.error(
+                        "`[workspace]` has no `members`",
+                        header,
+                        "list the member folders: `members = [\"api\", \"web\"]`",
+                    );
+                }
+                return;
+            }
             self.error(
                 "hex.toml has no `[package]` section",
                 Span::empty(0),
@@ -1010,6 +1552,14 @@ impl<'a> Parser<'a> {
             );
             return;
         };
+        if self.workspace_header.is_some() && self.workspace_members.is_none() {
+            let header = self.workspace_header.unwrap_or(Span::empty(0));
+            self.error(
+                "`[workspace]` has no `members`",
+                header,
+                "list the member folders: `members = [\"api\", \"web\"]`",
+            );
+        }
         let mut missing = Vec::new();
         if !self.saw_name {
             missing.push("name");
@@ -1081,6 +1631,34 @@ impl<'a> Parser<'a> {
             } else {
                 self.package_header = Some(span);
                 self.section = Section::Package;
+            }
+            return;
+        }
+        if name == "workspace" {
+            if self.workspace_header.is_some() {
+                self.error(
+                    "duplicate section `[workspace]`",
+                    span,
+                    "keep a single `[workspace]` section",
+                );
+                self.section = Section::Skip;
+            } else {
+                self.workspace_header = Some(span);
+                self.section = Section::Workspace;
+            }
+            return;
+        }
+        if name == "workspace.dependencies" {
+            if self.opened_workspace_dependencies {
+                self.error(
+                    "duplicate section `[workspace.dependencies]`",
+                    span,
+                    "keep a single `[workspace.dependencies]` section",
+                );
+                self.section = Section::Skip;
+            } else {
+                self.opened_workspace_dependencies = true;
+                self.section = Section::WorkspaceDependencies;
             }
             return;
         }
@@ -1200,7 +1778,8 @@ impl<'a> Parser<'a> {
                 format!("unknown section `[{name}]`"),
                 span,
                 "remove it; `hex.toml` has `[package]`, `[dependencies]`, `[modules]`, \
-                 `[registry]`, `[native]` and `[build]`",
+                 `[registry]`, `[native]`, `[build]`, `[workspace]` and \
+                 `[workspace.dependencies]`",
             );
         }
         self.section = Section::Skip;
@@ -1223,8 +1802,15 @@ impl<'a> Parser<'a> {
             return;
         }
         self.skip_horiz();
-        if self.section == Section::Dependencies {
+        if matches!(
+            self.section,
+            Section::Dependencies | Section::WorkspaceDependencies
+        ) {
             self.dependency(key, key_span);
+            return;
+        }
+        if self.section == Section::Workspace {
+            self.set_workspace(&key, key_span);
             return;
         }
         if self.section == Section::Modules {
@@ -1266,8 +1852,26 @@ impl<'a> Parser<'a> {
         self.set_field(&key, key_span, value);
     }
 
+    /// Whether the line being read is in `[workspace.dependencies]`.
+    fn in_workspace_dependencies(&self) -> bool {
+        self.section == Section::WorkspaceDependencies
+    }
+
+    fn push_dependency(&mut self, dep: DepDecl) {
+        if self.in_workspace_dependencies() {
+            self.workspace_deps.push(dep);
+        } else {
+            self.deps.push(dep);
+        }
+    }
+
     fn dependency(&mut self, key: String, key_span: Span) {
-        if self.dep_keys.iter().any(|seen| seen == &key) {
+        let keys = if self.in_workspace_dependencies() {
+            &mut self.workspace_dep_keys
+        } else {
+            &mut self.dep_keys
+        };
+        if keys.iter().any(|seen| seen == &key) {
             self.error(
                 format!("dependency `{key}` is set twice"),
                 key_span,
@@ -1276,7 +1880,7 @@ impl<'a> Parser<'a> {
             self.skip_line();
             return;
         }
-        self.dep_keys.push(key.clone());
+        keys.push(key.clone());
         if let Some(scope) = hex_scope(&key) {
             self.error(
                 scope.message(&key),
@@ -1317,13 +1921,15 @@ impl<'a> Parser<'a> {
             );
             return;
         }
+        let alias_written = alias.is_some();
         let Some((module, _)) = self.module_of(&key, key_span, alias) else {
             return;
         };
-        self.deps.push(DepDecl {
+        self.push_dependency(DepDecl {
             key,
             key_span,
             module,
+            aliased: alias_written,
             source: DepSource::Version {
                 version: version.to_string(),
                 span,
@@ -1331,16 +1937,40 @@ impl<'a> Parser<'a> {
         });
     }
 
-    fn dependency_table(
-        &mut self,
-        key: String,
-        key_span: Span,
-        fields: Vec<(String, Span, String, Span)>,
-    ) {
+    fn dependency_table(&mut self, key: String, key_span: Span, fields: Vec<Field>) {
         let mut path = None;
         let mut version = None;
         let mut alias = None;
-        for (name, name_span, text, text_span) in fields {
+        let mut workspace = None;
+        for (name, name_span, text, text_span, bare) in fields {
+            if name == "workspace" {
+                if !bare || text != "true" {
+                    self.error(
+                        "`workspace` is `true` or absent",
+                        text_span,
+                        "write `{ workspace = true }`, or write the source of the package here",
+                    );
+                    continue;
+                }
+                if workspace.is_some() {
+                    self.error(
+                        "dependency field `workspace` is set twice",
+                        name_span,
+                        "remove this field",
+                    );
+                    continue;
+                }
+                workspace = Some(text_span);
+                continue;
+            }
+            if bare {
+                self.error(
+                    format!("`{name}` is written in double quotes"),
+                    text_span,
+                    format!("write `{name} = \"...\"`"),
+                );
+                continue;
+            }
             let slot = match name.as_str() {
                 "path" => &mut path,
                 "version" => &mut version,
@@ -1349,7 +1979,7 @@ impl<'a> Parser<'a> {
                     self.error(
                         format!("unknown dependency field `{name}`"),
                         name_span,
-                        "a dependency has `path`, `version` and `as`",
+                        "a dependency has `path`, `version`, `workspace` and `as`",
                     );
                     continue;
                 }
@@ -1363,6 +1993,11 @@ impl<'a> Parser<'a> {
                 continue;
             }
             *slot = Some((text, text_span));
+        }
+        if let Some(span) = workspace {
+            let other = path.as_ref().or(version.as_ref()).map(|(_, span)| *span);
+            self.workspace_dependency(key, key_span, span, other, alias);
+            return;
         }
         match (path, version) {
             (Some(_), Some((_, span))) => {
@@ -1386,6 +2021,46 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `{ workspace = true }` (T187): a member, or a line of
+    /// `[workspace.dependencies]`, chosen once the workspace is read.
+    fn workspace_dependency(
+        &mut self,
+        key: String,
+        key_span: Span,
+        span: Span,
+        other: Option<Span>,
+        alias: Option<(String, Span)>,
+    ) {
+        if self.in_workspace_dependencies() {
+            self.error(
+                "`[workspace.dependencies]` is where a line takes its source; \
+                 `{ workspace = true }` is not written there",
+                span,
+                "write the source of the package: a version, or `{ path = \"...\" }`",
+            );
+            return;
+        }
+        if let Some(other) = other {
+            self.error(
+                "a dependency is `{ workspace = true }`, a path, or a version",
+                other,
+                "remove this field, or remove `workspace`",
+            );
+            return;
+        }
+        let alias_written = alias.is_some();
+        let Some((module, _)) = self.module_of(&key, key_span, alias) else {
+            return;
+        };
+        self.push_dependency(DepDecl {
+            key,
+            key_span,
+            module,
+            aliased: alias_written,
+            source: DepSource::Workspace { span },
+        });
+    }
+
     fn path_dependency(
         &mut self,
         key: String,
@@ -1402,13 +2077,15 @@ impl<'a> Parser<'a> {
             );
             return;
         }
+        let alias_written = alias.is_some();
         let Some((module, _)) = self.module_of(&key, key_span, alias) else {
             return;
         };
-        self.deps.push(DepDecl {
+        self.push_dependency(DepDecl {
             key,
             key_span,
             module,
+            aliased: alias_written,
             source: DepSource::Path {
                 path,
                 span: path_span,
@@ -1750,7 +2427,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn inline_table(&mut self) -> Option<Vec<(String, Span, String, Span)>> {
+    fn inline_table(&mut self) -> Option<Vec<Field>> {
         let start = self.i;
         self.bump();
         let mut fields = Vec::new();
@@ -1797,8 +2474,17 @@ impl<'a> Parser<'a> {
                 return None;
             }
             self.skip_horiz();
-            let (text, span) = self.string_value()?;
-            fields.push((key, key_span, text, span));
+            if self.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+                let start = self.i;
+                while self.peek().is_some_and(|c| c.is_ascii_alphanumeric()) {
+                    self.bump();
+                }
+                let word = self.text[start..self.i].to_string();
+                fields.push((key, key_span, word, self.span_at(start), true));
+            } else {
+                let (text, span) = self.string_value()?;
+                fields.push((key, key_span, text, span, false));
+            }
             self.skip_horiz();
             if self.eat(',') {
                 continue;
@@ -1935,6 +2621,110 @@ impl<'a> Parser<'a> {
                 },
                 other => value.push(other),
             }
+        }
+    }
+
+    /// `members = ["api", "web"]` in `[workspace]` (T187).
+    fn set_workspace(&mut self, key: &str, key_span: Span) {
+        if key != "members" {
+            self.skip_line();
+            self.error(
+                format!("unknown workspace field `{key}`"),
+                key_span,
+                "`[workspace]` has `members`; a source for every member goes in \
+                 `[workspace.dependencies]`",
+            );
+            return;
+        }
+        if self.workspace_members.is_some() {
+            self.skip_line();
+            self.error(
+                "workspace field `members` is set twice",
+                key_span,
+                "remove this line",
+            );
+            return;
+        }
+        let Some(members) = self.string_array() else {
+            // The error is said; `members` is not missing as well.
+            self.workspace_members = Some(Vec::new());
+            return;
+        };
+        self.finish_line();
+        let mut kept: Vec<(String, Span)> = Vec::new();
+        for (name, span) in members {
+            if name.is_empty() {
+                self.error(
+                    "a member must not be empty",
+                    span,
+                    "write the member's folder, as in `\"api\"`",
+                );
+            } else if kept.iter().any(|(seen, _)| *seen == name) {
+                self.diagnostics.push(
+                    Diagnostic::error(format!("member `{name}` is listed twice"), span)
+                        .with_label("listed again here")
+                        .with_help("remove one of them"),
+                );
+            } else {
+                kept.push((name, span));
+            }
+        }
+        self.workspace_members = Some(kept);
+    }
+
+    /// `["a", "b"]`, over one line or many, with comments and a trailing
+    /// comma. `None` when it is no array of strings, with the error
+    /// reported.
+    fn string_array(&mut self) -> Option<Vec<(String, Span)>> {
+        let start = self.i;
+        if !self.eat('[') {
+            self.skip_line();
+            self.error(
+                "expected an array of strings",
+                self.span_at(start),
+                "write the members in brackets: `members = [\"api\", \"web\"]`",
+            );
+            return None;
+        }
+        let mut items = Vec::new();
+        loop {
+            self.skip_ws_and_comments();
+            match self.peek() {
+                Some(']') => {
+                    self.bump();
+                    return Some(items);
+                }
+                None => {
+                    self.error(
+                        "unclosed `[`",
+                        self.span_at(start),
+                        "close the array with `]`",
+                    );
+                    return None;
+                }
+                _ => {}
+            }
+            let Some(item) = self
+                .string_value_or("write each member's folder in double quotes, as in `\"api\"`")
+            else {
+                self.skip_line();
+                return None;
+            };
+            items.push(item);
+            self.skip_ws_and_comments();
+            if self.eat(',') {
+                continue;
+            }
+            if self.eat(']') {
+                return Some(items);
+            }
+            self.error(
+                "expected `,` or `]`",
+                Span::empty(self.i as u32),
+                "separate members with `,`",
+            );
+            self.skip_line();
+            return None;
         }
     }
 

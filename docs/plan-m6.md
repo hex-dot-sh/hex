@@ -4191,7 +4191,7 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
 
 ### F7. Paket (D110, D111, D139)
 
-- [ ] **T187: Manifest dan lock workspace** (D110):
+- [x] **T187: Manifest dan lock workspace** (D110):
   - `[workspace] members` di `hex.toml` root, dan root boleh juga paket;
   - dependency antar-member dengan `{ workspace = true }`;
   - satu `hex.lock` di root, dengan satu resolusi dan satu versi per
@@ -4208,6 +4208,36 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
   versi yang bentrok, `{ workspace = true }` yang tidak ada di mana pun,
   dan nama yang ada di member dan di `[workspace.dependencies]`; lock
   yang sama dari direktori mana pun.
+
+  Catatan hasil (2026-12-01):
+  - **Parser:** `manifest.rs` ditambah, tidak ditulis ulang lewat `Toml`
+    (D286). `[workspace]` dengan `members` (array string, boleh beberapa
+    baris), `[workspace.dependencies]` (baris yang sama dengan
+    `[dependencies]`) dan `{ workspace = true }`, boleh dengan `as`.
+    Root tanpa `[package]` boleh. Aturan tepi di D287 (diusulkan, dibuat
+    seperti itu): anggota dicari dari `hex.toml` terdekat di atas folder
+    yang menyebutnya di `members`; `{ workspace = true }` memakai nama
+    paket; satu resolusi untuk semua anggota; `[registry]` hanya di root.
+  - **Lock:** `mounts` mencari workspace-nya, mengumpulkan kebutuhan
+    versi semua anggota (root dulu, lalu urutan `members`), dan menulis
+    `hex.lock` di root, jadi isinya sama dari folder mana pun. `hex add`
+    di anggota menulis `hex.toml` anggota itu, memakai `[registry]` root.
+    `hex publish` menolak `{ workspace = true }` sampai T189.
+  - **Siklus:** bantuan error siklus kini menyarankan paket kontrak.
+  - **Test:** `crates/hex-cli/tests/workspace.rs` (11): anggota yang tidak
+    ada, siklus, versi bentrok, nama tidak ada di mana pun (dan paket
+    tanpa workspace), nama di anggota dan di `[workspace.dependencies]`,
+    manifest salah, `[registry]` di anggota (semua snapshot); anggota dan
+    baris workspace dipakai (dibangun dan dijalankan), lock sama dari
+    `api` maupun `web` dan tidak ada lock di anggota, `hex add` di
+    anggota, root yang juga paket. Satu snapshot lama berubah
+    (`unknown_section_and_field`: daftar section memuat `[workspace]`).
+  - **Cek:** `cargo test --workspace`: semua lolos kecuali
+    `test_std_cover_measures_the_standard_library`, yang gagal di putaran
+    penuh dan lolos sendiri (dijalankan bersama sesi lain); `cargo fmt`
+    dan `cargo clippy --workspace --all-targets` bersih. Codegen dan
+    runtime tidak tersentuh. Tidak dites: registry `url` dalam workspace
+    (hanya `path`), LSP (T188).
 - [ ] **T188: Perintah dari root dan `target/` bersama** (D110):
   - `hex build`, `test` dan `fmt` untuk semua member, atau
     `-p <member>` (D142: tidak ada `hex check`);

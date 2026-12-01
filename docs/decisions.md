@@ -10192,3 +10192,54 @@ Masih di sini (2026-11-14):
   `attrIs`, `with`, `descendant`, `child`, `or`. Doc menyebut urutan
   `open Htmx.Css` sebelum `open Html.Css` karena `Em`.
 - **Status:** diputuskan; dibuat di T257
+
+## [2026-12-01] D286. T187 menambah parser `hex.toml` yang ada, tidak menulis ulang lewat `Toml` (D110, D159)
+- **Konteks:** D159 dan T158 menulis bahwa T187 "menulis ulang manifest"
+  dan membaca `hex.toml` lewat modul `Toml`, karena pesan error dengan
+  span tidak bisa datang dari crate `toml`. Tetapi `manifest.rs` adalah
+  parser Rust di `hex-types`, yang dipakai compiler, LSP dan `hex add`;
+  modul `Toml` adalah kode Hex yang jalan di runtime. Compiler tidak
+  menjalankan kode Hex untuk membaca manifestnya.
+- **Opsi:**
+  - (a) Parser `manifest.rs` ditambah: `[workspace]`, `members` sebagai
+    array string, `[workspace.dependencies]`, dan `{ workspace = true }`.
+  - (b) Parser ditulis ulang di atas crate `toml` (atau `toml_edit`, yang
+    memberi span): dependency baru di `hex-types`, dan semua pesan error
+    manifest (sekitar 90 snapshot) ditulis ulang.
+  - (c) `hex` menjalankan program Hex kecil yang membaca manifest lewat
+    `Toml`: compiler jadi bergantung pada dirinya sendiri untuk membaca
+    manifestnya.
+- **Usulan:** (a). Spannya sudah ada dan pesan errornya tetap; tidak ada
+  dependency baru. Isi `hex.toml` tetap himpunan kecil TOML (satu field
+  per baris, tabel inline satu baris); hanya `members` boleh menjangkau
+  beberapa baris.
+- **Status:** diusulkan oleh sesi T187; dibuat seperti itu.
+
+## [2026-12-01] D287. Aturan workspace yang belum tertulis (T187, D110, D139 e)
+- **Konteks:** D110 dan D139 menentukan bentuknya, tetapi beberapa kasus
+  tepi belum disebut.
+- **Usulan (dibuat di T187):**
+  - (a) **Siapa anggota:** `hex.toml` terdekat di atas folder (atau di
+    folder itu sendiri) yang punya `[workspace]` dan menyebut folder itu
+    di `members`. Folder di bawah root tetapi tidak disebut adalah paket
+    sendiri (tidak error, dan `hex.lock`-nya sendiri).
+  - (b) **Root dengan `[package]`** adalah anggota juga, tanpa ditulis di
+    `members` (ditulis di `members` adalah error "terdaftar dua kali").
+    Root tanpa `[package]` tidak punya program: `hex build` di sana
+    (T188) membangun semua anggota, dan perintah yang membutuhkan satu
+    paket menyuruh masuk ke anggota.
+  - (c) **`{ workspace = true }` memakai nama paket** (`[package].name`
+    anggota), bukan nama foldernya; sejalan dengan D139 (b). Dua anggota
+    dengan nama sama adalah error.
+  - (d) **Satu resolusi untuk semua anggota:** `hex build` di satu
+    anggota memecahkan versi untuk seluruh workspace dan menulis satu
+    `hex.lock` di root. Konsekuensinya: kebutuhan versi yang bentrok di
+    anggota lain menggagalkan build anggota ini (pesan menyebut keduanya).
+  - (e) **`[registry]`** hanya di root. `[registry]` di anggota adalah
+    error, karena satu resolusi hanya bisa memakai satu registry. Opsi
+    lain: mengabaikannya diam-diam, atau menggabungkan; keduanya
+    menyembunyikan salah satu.
+  - (f) **Anggota di dalam anggota** (`[workspace]` di anggota) dan anggota
+    tanpa `[package]` adalah error.
+  - (g) `hex publish` dengan `{ workspace = true }` ditolak sampai T189.
+- **Status:** diusulkan oleh sesi T187; dibuat seperti itu.

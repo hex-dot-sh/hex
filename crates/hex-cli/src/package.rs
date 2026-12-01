@@ -80,6 +80,14 @@ pub(crate) fn read(dir: &Path) -> Result<Option<(String, Mounts)>, u8> {
             return Err(show(&[ManifestFile { file, diagnostics }]));
         }
     };
+    if !parsed.has_package {
+        eprintln!(
+            "hex: `{}` is the root of a workspace and has no `[package]`, so it has no program; \
+             run the command in a member's folder",
+            path.display()
+        );
+        return Err(FAILED);
+    }
     let mounts = match manifest::mounts(dir, &file, &parsed, false) {
         Ok(mounts) => mounts,
         Err(files) => return Err(show(&files)),

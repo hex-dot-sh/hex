@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/workspace.rs
+expression: stderr
+---
+error: `contract` is `{ workspace = true }`, but this package is in no workspace
+ --> hex.toml:7:26
+  |
+7 | contract = { workspace = true }
+  |                          ^^^^ there is no workspace to take it from
+  |
+  = help: a workspace is the root `hex.toml` with `[workspace]` and `members`, and this folder must be one of its members; or write the source here
+
+hex: could not read `hex.toml` (1 error)

@@ -67,7 +67,16 @@ pub fn run(args: &[String]) -> ExitCode {
             if let Some(scope) = manifest::hex_scope(package) {
                 return refuse_hex_scope(&scope, package);
             }
-            let registry = match open_registry(Path::new("."), parsed.registry.as_ref()) {
+            // A member of a workspace uses the registry of the root (T187).
+            let workspace = match manifest::find_workspace(Path::new(".")) {
+                Ok(workspace) => workspace,
+                Err(files) => return show(&files),
+            };
+            let registry = match &workspace {
+                Some(ws) => open_registry(&ws.root, ws.parsed.registry.as_ref()),
+                None => open_registry(Path::new("."), parsed.registry.as_ref()),
+            };
+            let registry = match registry {
                 Ok(registry) => registry,
                 Err(message) => {
                     eprintln!("hex add: {message}");
