@@ -13,27 +13,42 @@ use hex_syntax::format::{format, FormatError};
 use hex_syntax::SourceFile;
 
 use crate::cli::{self, FAILED};
+use crate::workspace::{self, Plan};
 
 pub const HELP: &str = "\
 hex fmt - format source files in place
 
-Usage: hex fmt [files or directories...]
+Usage: hex fmt [-p <member>] [files or directories...]
 
-Gives every file the one layout of Hex; there are no options. A directory
+Gives every file the one layout of Hex; the only option is `-p`. A directory
 means all its `.hex` files, skipping hidden directories and `target`;
 without arguments, the working directory. A file that does not parse is
 left as it is, and its errors are shown.
+
+In a workspace, `-p <member>` formats that member's folder, with the
+arguments read there; from the root with none, the working directory is
+the whole workspace, which is every member.
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
     if cli::wants_help(args) {
         return cli::help(HELP);
     }
+    // `-p <member>` formats that member's folder; from the root with no
+    // `-p`, the folder is the whole workspace, which is every member (T188).
+    match workspace::plan("fmt", args, false) {
+        Err(status) => status,
+        Ok(Plan::Here { args, .. }) => run_here(&args),
+        Ok(Plan::Members { folders, args, .. }) => workspace::each(&folders, |_| run_here(&args)),
+    }
+}
+
+fn run_here(args: &[String]) -> ExitCode {
     if let Some(option) = args.iter().find(|a| a.starts_with('-')) {
         return cli::usage_error(
             "fmt",
             &format!("unknown option `{option}`; `hex fmt` has no options"),
-            "hex fmt [files or directories...]",
+            "hex fmt [-p <member>] [files or directories...]",
         );
     }
     let roots: Vec<PathBuf> = if args.is_empty() {

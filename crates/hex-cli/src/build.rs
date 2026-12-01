@@ -24,13 +24,14 @@ use hex_types::{check, check_main, resolve_program, DirLoader, PackageLoader};
 
 use crate::cli::{self, FAILED};
 use crate::package;
+use crate::workspace::{self, Plan};
 
-const USAGE: &str = "hex build [--release] [--target <target>] [<file.hex>]";
+const USAGE: &str = "hex build [-p <member>] [--release] [--target <target>] [<file.hex>]";
 
 pub const HELP: &str = "\
 hex build - build a binary
 
-Usage: hex build [--release] [--target <target>] [<file.hex>]
+Usage: hex build [-p <member>] [--release] [--target <target>] [<file.hex>]
 
 Checks the program and the modules it uses, compiles it, and links it with
 the runtime. With a file, the binary goes to the working directory, named
@@ -46,6 +47,14 @@ that Cargo crate and links it; `src/native.hex` is the generated bindings.
 A build without `--release` keeps what it compiled in `target/cache/`, in
 the package's directory or the file's, and the next build compiles only
 the functions that changed. Deleting `target/` is always safe.
+
+In a workspace (a `hex.toml` with `[workspace]`), `hex build` in the root
+builds every member that has `src/main.hex`, each binary in its member's
+folder, and `-p <member>` builds one (a member is named by its
+`[package].name`). The members share one `target/` in the root, and one
+compile cache in it, so a function that two members have in common is
+compiled once. A build of one member keeps in that cache only the
+functions of that build.
 
 Options:
   --release          Optimize the build with LLVM; without it, Cranelift
@@ -63,6 +72,67 @@ pub fn run(args: &[String]) -> ExitCode {
     if cli::wants_help(args) {
         return cli::help(HELP);
     }
+    // From the root of a workspace: every member, or one with `-p` (T188).
+    // A file given by name is built where it is.
+    let fan_out = !has_file(args);
+    let status = match workspace::plan("build", args, fan_out) {
+        Err(status) => status,
+        Ok(Plan::Here {
+            args,
+            workspace: root,
+        }) => {
+            if let Some(root) = root {
+                share_cache(root);
+            }
+            run_here(&args)
+        }
+        Ok(Plan::Members {
+            root,
+            folders,
+            args,
+        }) => {
+            share_cache(root);
+            let one = folders.len() == 1;
+            let mut built = 0;
+            let status = workspace::each(&folders, |_| match package::program(Path::new(".")) {
+                // A library has no binary of its own: it is built into
+                // the members that use it.
+                Ok(false) if !one => ExitCode::SUCCESS,
+                _ => {
+                    built += 1;
+                    run_here(&args)
+                }
+            });
+            if built == 0 && status == ExitCode::SUCCESS {
+                eprintln!(
+                    "hex build: no member of the workspace has `src/main.hex`, so there is \
+                     no program to build"
+                );
+                finish_shared();
+                return ExitCode::from(FAILED);
+            }
+            status
+        }
+    };
+    finish_shared();
+    status
+}
+
+/// Whether `args` give a `.hex` file to build, not a package.
+fn has_file(args: &[String]) -> bool {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--target" || arg == "-p" || arg == "--package" {
+            args.next();
+        } else if !arg.starts_with('-') {
+            return true;
+        }
+    }
+    false
+}
+
+/// `hex build` in the working directory.
+fn run_here(args: &[String]) -> ExitCode {
     let mut release = false;
     let mut target = Target::host();
     let mut files = Vec::new();
@@ -358,21 +428,115 @@ fn compile(
         Some(_) => path.parent().and_then(Path::parent),
         None => path.parent(),
     };
-    emit_for(
-        &program,
-        &stem,
-        opt,
-        target,
-        &output,
-        root.unwrap_or(Path::new("")),
-        natives,
-    )
-    .map_err(fail)?;
+    // A member of a workspace keeps its cache in the root's `target/`
+    // (T188).
+    let shared = shared_root();
+    let root = match (&shared, name) {
+        (Some(shared), Some(_)) => shared.as_path(),
+        _ => root.unwrap_or(Path::new("")),
+    };
+    emit_for(&program, &stem, opt, target, &output, root, natives).map_err(fail)?;
     let names = match listed {
         true => program.functions.iter().map(|f| f.name.clone()).collect(),
         false => Vec::new(),
     };
     Ok((output, names))
+}
+
+/// The compile cache that the members of a workspace share (T188, D69):
+/// one file in the root's `target/`, which every member's build reads and
+/// adds to, so a function that two members have in common (the code of a
+/// package they both use, or one instance of a generic function) is
+/// compiled once. A build of several members keeps one [`Cache`] in
+/// memory and writes it when the last member is done; the file holds the
+/// functions of that build, so a build of one member alone writes only
+/// that member's.
+struct Shared {
+    root: PathBuf,
+    caches: Vec<(PathBuf, Cache)>,
+}
+
+thread_local! {
+    static SHARED: std::cell::RefCell<Option<Shared>> = const { std::cell::RefCell::new(None) };
+}
+
+/// From now on the cache of a member of the workspace at `root` is the
+/// shared one, until [`finish_shared`].
+pub(crate) fn share_cache(root: PathBuf) {
+    SHARED.with(|shared| {
+        *shared.borrow_mut() = Some(Shared {
+            root,
+            caches: Vec::new(),
+        });
+    });
+}
+
+fn shared_root() -> Option<PathBuf> {
+    SHARED.with(|shared| shared.borrow().as_ref().map(|shared| shared.root.clone()))
+}
+
+/// Writes the shared caches.
+pub(crate) fn finish_shared() {
+    let Some(shared) = SHARED.with(|shared| shared.borrow_mut().take()) else {
+        return;
+    };
+    for (path, cache) in &shared.caches {
+        save_cache(cache, path);
+    }
+}
+
+fn save_cache(cache: &Cache, path: &Path) {
+    if let Err(e) = cache.save(path) {
+        eprintln!(
+            "hex: cannot write the build cache `{}`: {}; the next build \
+             compiles everything again",
+            path.display(),
+            cli::io_text(&e)
+        );
+    }
+}
+
+/// The object of `program` through the cache that the workspace at `root`
+/// shares.
+fn shared_object(
+    program: &hex_codegen::ir::Program,
+    stem: &str,
+    root: &Path,
+    target: Target,
+) -> Result<Vec<u8>, String> {
+    let name = if target.native {
+        "workspace".to_string()
+    } else {
+        format!("workspace-{}", target.name())
+    };
+    let path = cache_path(root, &name);
+    SHARED.with(|shared| {
+        let mut shared = shared.borrow_mut();
+        let shared = shared.as_mut().expect("the caller found it set");
+        let at = match shared.caches.iter().position(|(have, _)| *have == path) {
+            Some(at) => at,
+            None => {
+                shared.caches.push((path.clone(), Cache::load(&path)));
+                shared.caches.len() - 1
+            }
+        };
+        let cache = &mut shared.caches[at].1;
+        let before = cache.misses();
+        let object = backend::object_cached_for(program, stem, cache, target)?;
+        stats(stem, cache, before);
+        Ok(object)
+    })
+}
+
+/// With `HEX_BUILD_STATS` set, says how many functions a build compiled,
+/// which the tests of the shared cache read.
+fn stats(stem: &str, cache: &Cache, before: usize) {
+    if std::env::var_os("HEX_BUILD_STATS").is_some() {
+        eprintln!(
+            "hex: {stem}: {} functions compiled",
+            cache.misses() - before
+        );
+    }
 }
 
 /// Where the cache of the binary `stem` is, for the program whose root is
@@ -414,16 +578,15 @@ pub(crate) fn emit_for(
             } else {
                 cache_path(root, &format!("{stem}-{}", target.name()))
             };
-            let mut cache = Cache::load(&path);
-            let object = backend::object_cached_for(program, stem, &mut cache, target)?;
-            if let Err(e) = cache.save(&path) {
-                eprintln!(
-                    "hex: cannot write the build cache `{}`: {}; the next build \
-                     compiles everything again",
-                    path.display(),
-                    cli::io_text(&e)
-                );
-            }
+            let object = if shared_root().as_deref() == Some(root) {
+                shared_object(program, stem, root, target)?
+            } else {
+                let mut cache = Cache::load(&path);
+                let object = backend::object_cached_for(program, stem, &mut cache, target)?;
+                stats(stem, &cache, 0);
+                save_cache(&cache, &path);
+                object
+            };
             object
         }
         Opt::Speed => release_object(program, stem, target)?,

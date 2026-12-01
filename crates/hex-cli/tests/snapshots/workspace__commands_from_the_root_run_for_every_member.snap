@@ -1,0 +1,6 @@
+---
+source: crates/hex-cli/tests/workspace.rs
+expression: stderr
+---
+hex build: the workspace has no member `wib`
+  = help: did you mean `web`?

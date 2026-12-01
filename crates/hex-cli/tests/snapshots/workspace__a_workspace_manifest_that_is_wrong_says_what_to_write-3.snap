@@ -3,7 +3,7 @@ source: crates/hex-cli/tests/workspace.rs
 expression: stderr
 ---
 error: member `api` is listed twice
- --> hex.toml:4:3
+ --> <dir>/hex.toml:4:3
   |
 4 |   "api",
   |   ^^^^^ listed again here
@@ -11,7 +11,7 @@ error: member `api` is listed twice
   = help: remove one of them
 
 error: a member must not be empty
- --> hex.toml:5:3
+ --> <dir>/hex.toml:5:3
   |
 5 |   "",
   |   ^^

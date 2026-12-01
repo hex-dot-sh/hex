@@ -22,16 +22,21 @@ use hex_types::{check, resolve_tests_with, DirLoader, Modules, PackageLoader};
 use crate::build;
 use crate::cli::{self, FAILED};
 use crate::package;
+use crate::workspace::{self, Plan};
 
-const USAGE: &str = "hex test [-v] [-update] [-cover] [-covermode <mode>] [-coverprofile <file>] [-run <pattern>] [-bench <pattern>] [-benchtime <time>] [-fuzz <pattern>] [-fuzztime <time>] [./folder/...]";
+const USAGE: &str = "hex test [-p <member>] [-v] [-update] [-cover] [-covermode <mode>] [-coverprofile <file>] [-run <pattern>] [-bench <pattern>] [-benchtime <time>] [-fuzz <pattern>] [-fuzztime <time>] [./folder/...]";
 
 pub const HELP: &str = "\
 hex test - run the package's tests
 
-Usage: hex test [-v] [-update] [-cover] [-covermode <mode>]
+Usage: hex test [-p <member>] [-v] [-update] [-cover] [-covermode <mode>]
                 [-coverprofile <file>] [-run <pattern>] [-bench <pattern>]
                 [-benchtime <time>] [-fuzz <pattern>] [-fuzztime <time>]
                 [./folder/...]
+
+In the root of a workspace, `hex test` runs the tests of every member, each
+under a line `==> <member>`, or of one with `-p <member>`; a member may be
+a library, with no `src/main.hex`.
 
 In a directory that has `hex.toml`, builds the tests in every `.test.hex`
 file under `src/` with the modules they test, and runs them. A test is a
@@ -91,6 +96,24 @@ pub fn run(args: &[String]) -> ExitCode {
     if cli::wants_help(args) {
         return cli::help(HELP);
     }
+    // From the root of a workspace: the tests of every member, or of one
+    // with `-p` (T188).
+    match workspace::plan("test", args, true) {
+        Err(status) => status,
+        Ok(Plan::Here { args, .. }) => run_here(&args),
+        Ok(Plan::Members { folders, args, .. }) => {
+            let several = folders.len() > 1;
+            workspace::each(&folders, |name| {
+                if several {
+                    println!("==> {name}");
+                }
+                run_here(&args)
+            })
+        }
+    }
+}
+
+fn run_here(args: &[String]) -> ExitCode {
     let mut verbose = false;
     let mut pattern = None;
     let mut bench = None;
@@ -178,7 +201,7 @@ pub fn run(args: &[String]) -> ExitCode {
             _ => return usage(&format!("unknown argument `{arg}`")),
         }
     }
-    let pkg = match package::load(Path::new(".")) {
+    let pkg = match package::load_library(Path::new(".")) {
         Ok(Some(pkg)) => pkg,
         Ok(None) => return usage("run it in a directory with `hex.toml`"),
         Err(status) => return ExitCode::from(status),

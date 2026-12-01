@@ -24,21 +24,24 @@ mod package;
 mod prof;
 mod publish;
 mod test;
+mod workspace;
 
 const USAGE: &str = "\
 hex - the Hex language toolchain
 
 Usage:
   hex add <package>[@<version>]      Add a dependency, then update hex.lock
-  hex build [--release] [--target t] [<file.hex>]
+  hex build [-p <member>] [--release] [--target t] [<file.hex>]
                                      Build a binary
   hex dev [<file.hex>] [-- args...]   Run, and rebuild and restart on every save
-  hex test [-v] [-run <pattern>]     Run the package's tests
+  hex test [-p <member>] [-v] [-run <pattern>]
+                                     Run the package's tests
   hex db generate|migrate|push       Write and run the migrations of schemas
   hex prof [<file.hex>] [-- args...]  Profile a program: time, allocations, copies
   hex doc                            Write HTML docs to target/doc/
   hex publish --registry <dir>       Write this package to a local registry
-  hex fmt [files or directories...]  Format source files in place
+  hex fmt [-p <member>] [files or directories...]
+                                     Format source files in place
   hex html-to-hex [file.html]        Turn HTML into Hex code
   hex lsp                            Language server for editors
   hex help [command]                 Show this help, or a command's

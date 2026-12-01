@@ -35,15 +35,37 @@ pub(crate) struct Package {
 /// `Ok(None)` means there is no manifest. A manifest that cannot be read
 /// or that does not describe a program is printed and returned as `Err`.
 pub(crate) fn load(dir: &Path) -> Result<Option<Package>, u8> {
+    let Some(pkg) = load_library(dir)? else {
+        return Ok(None);
+    };
+    if !pkg.main.is_file() {
+        eprintln!(
+            "hex: package `{}` has no `src/main.hex`; add it, with `pub let main`",
+            pkg.name
+        );
+        return Err(FAILED);
+    }
+    Ok(Some(pkg))
+}
+
+/// [`load`] for a command that needs no program, as `hex test` does: a
+/// library, which has modules and tests but no `src/main.hex` (T188).
+/// `main` is where the file would be.
+pub(crate) fn load_library(dir: &Path) -> Result<Option<Package>, u8> {
     let Some((name, mounts)) = read(dir)? else {
         return Ok(None);
     };
     let main = dir.join("src").join("main.hex");
-    if !main.is_file() {
-        eprintln!("hex: package `{name}` has no `src/main.hex`; add it, with `pub let main`");
-        return Err(FAILED);
-    }
     Ok(Some(Package { name, main, mounts }))
+}
+
+/// Whether the package in `dir` has a program (`src/main.hex`), and not
+/// only modules for others: a library. `Err` when there is no package.
+pub(crate) fn program(dir: &Path) -> Result<bool, ()> {
+    if !dir.join("hex.toml").is_file() {
+        return Err(());
+    }
+    Ok(dir.join("src").join("main.hex").is_file())
 }
 
 /// The name and the mounts of the package in `dir`, if `dir/hex.toml`

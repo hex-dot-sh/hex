@@ -3,7 +3,7 @@ source: crates/hex-cli/tests/workspace.rs
 expression: stderr
 ---
 error: `[workspace]` has no `members`
- --> hex.toml:1:1
+ --> <dir>/hex.toml:1:1
   |
 1 | [workspace]
   | ^^^^^^^^^^^

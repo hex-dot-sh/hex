@@ -370,8 +370,16 @@ impl World {
     fn workspace_files(&self, extra: Option<&Path>) -> Vec<(PathBuf, String)> {
         let mut roots = self.roots.clone();
         if let Some(dir) = extra.and_then(package_dir) {
-            if !roots.iter().any(|root| dir.starts_with(root)) {
-                roots.push(dir);
+            // A package of a workspace is opened with every member of it
+            // (T188): a name is found, and renamed, in all of them.
+            let mut dirs = vec![dir.clone()];
+            if let Ok(Some(workspace)) = hex_types::manifest::find_workspace(&dir) {
+                dirs.extend(workspace.members.iter().map(|member| member.dir.clone()));
+            }
+            for dir in dirs {
+                if !roots.iter().any(|root| dir.starts_with(root)) {
+                    roots.push(dir);
+                }
             }
         }
         let open = open_texts(&self.docs);
@@ -2337,6 +2345,103 @@ mod tests {
             .map(|module| module.name)
             .collect();
         assert_eq!(names, ["Store"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_workspace_is_one_program_for_the_editor() {
+        // T188 (D110): the editor opens one member, and definition and
+        // rename still reach the others, through `{ workspace = true }`.
+        let dir = std::env::temp_dir().join(format!("hex-lsp-ws-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let toml = |name: &str, extra: &str| {
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n{extra}")
+        };
+        let write = |path: &str, text: &str| {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "hex.toml",
+            "[workspace]\nmembers = [\"api\", \"web\", \"contract\"]\n",
+        );
+        write("contract/hex.toml", &toml("contract", ""));
+        write("contract/src/shape.hex", "pub let sides = (): int => 4\n");
+        let uses = "let n = Contract.Shape.sides()\n";
+        for name in ["api", "web"] {
+            write(
+                &format!("{name}/hex.toml"),
+                &toml(name, "\n[dependencies]\ncontract = { workspace = true }\n"),
+            );
+            write(&format!("{name}/src/main.hex"), uses);
+        }
+        let api = key_path(&dir.join("api/src/main.hex"));
+        let uri = file_uri(&api).unwrap();
+
+        let (client, server) = pair();
+        let thread = std::thread::spawn(move || serve(server));
+        // The editor opened `api` alone.
+        let folder = file_uri(&key_path(&dir.join("api"))).unwrap();
+        ask(
+            &client,
+            1,
+            "initialize",
+            json!({
+                "capabilities": { "general": { "positionEncodings": ["utf-8"] } },
+                "workspaceFolders": [{ "uri": folder, "name": "api" }]
+            }),
+        );
+        client.send(Message::Notification(Notification::new(
+            "initialized".into(),
+            json!({}),
+        )));
+        client.send(Message::Notification(Notification::new(
+            "textDocument/didOpen".into(),
+            json!({ "textDocument": { "uri": uri, "languageId": "hex", "version": 1, "text": uses } }),
+        )));
+        let at = uses.find("sides").unwrap() + 1;
+        let position = json!({ "line": 0, "character": at });
+        let doc = json!({ "uri": uri });
+
+        let found = ask(
+            &client,
+            2,
+            "textDocument/definition",
+            json!({ "textDocument": doc, "position": position }),
+        );
+        assert!(
+            found.to_string().contains("contract/src/shape.hex"),
+            "{found}"
+        );
+
+        let edit = ask(
+            &client,
+            3,
+            "textDocument/rename",
+            json!({ "textDocument": doc, "position": position, "newName": "corners" }),
+        );
+        let changes = edit["changes"].as_object().unwrap();
+        for file in [
+            "contract/src/shape.hex",
+            "api/src/main.hex",
+            "web/src/main.hex",
+        ] {
+            assert!(changes.keys().any(|k| k.ends_with(file)), "{file}: {edit}");
+        }
+        assert_eq!(changes.len(), 3, "{edit}");
+
+        client.send(Message::Request(Request::new(
+            RequestId::from(4),
+            "shutdown".into(),
+            json!(null),
+        )));
+        let _ = client.recv();
+        client.send(Message::Notification(Notification::new(
+            "exit".into(),
+            json!(null),
+        )));
+        thread.join().unwrap().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

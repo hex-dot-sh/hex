@@ -4,13 +4,13 @@ expression: transcript
 ---
 $ hex build --target riscv64-linux hello.hex
 hex build: unknown target `riscv64-linux`; the targets are `x86_64-linux`, `aarch64-linux`, `x86_64-macos`, `aarch64-macos`
-usage: hex build [--release] [--target <target>] [<file.hex>]
+usage: hex build [-p <member>] [--release] [--target <target>] [<file.hex>]
 run `hex build --help` for more
 [status 2]
 
 $ hex build --target hello.hex
 hex build: unknown target `hello.hex`; the targets are `x86_64-linux`, `aarch64-linux`, `x86_64-macos`, `aarch64-macos`
-usage: hex build [--release] [--target <target>] [<file.hex>]
+usage: hex build [-p <member>] [--release] [--target <target>] [<file.hex>]
 run `hex build --help` for more
 [status 2]
 

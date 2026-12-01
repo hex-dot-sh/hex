@@ -18,7 +18,7 @@ pub mod reflect;
 pub mod registry;
 pub mod resolve;
 pub mod stdlib;
-mod suggest;
+pub mod suggest;
 pub mod types;
 
 pub use check::{check, check_main, Checked};

@@ -1,0 +1,5 @@
+---
+source: crates/hex-cli/tests/workspace.rs
+expression: stderr
+---
+hex: package `contract` has no `src/main.hex`; add it, with `pub let main`

@@ -421,3 +421,134 @@ fn a_workspace_manifest_that_is_wrong_says_what_to_write() {
     let stderr = failure(&["build"], root.path(), root.path());
     insta::assert_snapshot!(stderr);
 }
+
+/// `small`, with a test in `contract` and in `web`, a function only `web`
+/// has, and `contract` a library (no `src/main.hex`).
+fn with_tests(root: &Path) {
+    small(root);
+    write(
+        &root.join("contract/src/shape.test.hex"),
+        "let testFourSides = () => {\n  Test.equal(Shape.sides(), 4)\n  Ok()\n}\n",
+    );
+    write(
+        &root.join("web/src/page.test.hex"),
+        "let testPageRuns = () => {\n  Test.equal(1 + 1, 2)\n  Ok()\n}\n",
+    );
+}
+
+#[test]
+fn commands_from_the_root_run_for_every_member() {
+    runtime();
+    let root = TempDir::new("root");
+    with_tests(root.path());
+    let cache = root.path().join("cache");
+    // `contract` is a library: it gets no binary, and no error.
+    let out = run(&["build"], root.path(), &cache);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(root.path().join("api/api").is_file());
+    assert!(root.path().join("web/web").is_file());
+    assert!(!root.path().join("contract/contract").exists());
+    // One lock, one `target/`, both in the root.
+    assert!(root.path().join("hex.lock").is_file());
+    assert!(root.path().join("target/cache").is_dir());
+    for name in ["api", "web", "contract"] {
+        assert!(!root.path().join(name).join("target").exists(), "{name}");
+    }
+
+    // `-p` picks one; a name that is no member says which are.
+    std::fs::remove_file(root.path().join("api/api")).unwrap();
+    std::fs::remove_file(root.path().join("web/web")).unwrap();
+    success(&["build", "-p", "web"], root.path(), root.path());
+    assert!(root.path().join("web/web").is_file());
+    assert!(!root.path().join("api/api").exists());
+    let stderr = failure(&["build", "-p", "wib"], root.path(), root.path());
+    insta::assert_snapshot!(stderr);
+    let stderr = failure(&["build", "-p", "contract"], root.path(), root.path());
+    insta::assert_snapshot!(stderr);
+
+    // The tests of every member, or of one.
+    let all = success(&["test"], root.path(), root.path());
+    assert!(
+        all.contains("==> contract") && all.contains("==> web"),
+        "{all}"
+    );
+    let one = success(&["test", "-p", "contract"], root.path(), root.path());
+    assert!(!one.contains("==>") && !one.contains("web"), "{one}");
+
+    // `fmt -p` formats that member only.
+    write(
+        &root.path().join("api/src/odd.hex"),
+        "pub let   odd  =  1\n",
+    );
+    write(
+        &root.path().join("web/src/odd.hex"),
+        "pub let   odd  =  1\n",
+    );
+    success(&["fmt", "-p", "api"], root.path(), root.path());
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("api/src/odd.hex")).unwrap(),
+        "pub let odd = 1\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("web/src/odd.hex")).unwrap(),
+        "pub let   odd  =  1\n"
+    );
+    // From the root with no `-p`, every member.
+    success(&["fmt"], root.path(), root.path());
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("web/src/odd.hex")).unwrap(),
+        "pub let odd = 1\n"
+    );
+}
+
+#[test]
+fn a_member_shared_by_two_is_compiled_once() {
+    // T188 (D69): `api` and `web` both use `contract`, and print the same
+    // things; the functions of the second build are the first's.
+    runtime();
+    let root = TempDir::new("shared");
+    small(root.path());
+    write(
+        &root.path().join("web/src/extra.hex"),
+        "pub let extra = (): int => 7\n",
+    );
+    let compiled = |stderr: &str, name: &str| -> usize {
+        let line = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("hex: {name}: ")))
+            .unwrap_or_else(|| panic!("no statistics for {name}:\n{stderr}"));
+        line.split_whitespace().next().unwrap().parse().unwrap()
+    };
+    let out = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(root.path())
+        .env("HEX_CACHE", root.path().join("cache"))
+        .env("HEX_BUILD_STATS", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{stderr}");
+    let api = compiled(&stderr, "api");
+    let web = compiled(&stderr, "web");
+    assert!(api > 0, "{stderr}");
+    // `web` has only what `api` does not: a few functions, not all.
+    assert!(web * 2 < api, "api compiled {api}, web {web}\n{stderr}");
+    // A second build compiles nothing.
+    let again = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(root.path())
+        .env("HEX_CACHE", root.path().join("cache"))
+        .env("HEX_BUILD_STATS", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&again.stderr).into_owned();
+    assert_eq!(
+        compiled(&stderr, "api") + compiled(&stderr, "web"),
+        0,
+        "{stderr}"
+    );
+}

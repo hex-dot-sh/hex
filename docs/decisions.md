@@ -10384,3 +10384,44 @@ Masih di sini (2026-11-14):
   dan `au-`.
 - **Status:** diputuskan: sesuai usulan, (a2), (b), (c), (d1), (e)
   (Damaera, 2026-12-01). Dibuat di WEB7–WEB9.
+
+## [2026-12-01] D291. Perintah dari root workspace dan `target/` bersama (T188, D110, D142, D287)
+- **Konteks:** D110 menyebut `hex build`, `test` dan `fmt` dari root,
+  `-p`, satu `target/` dan LSP lintas anggota, tetapi tidak: di mana
+  binary ditulis, apa yang terjadi pada anggota tanpa program, dan apa
+  arti "satu `target/`" bagi cache compile yang selama ini satu file per
+  binary (D69).
+- **Usulan (dibuat di T188):**
+  - (a) **Binary** ditulis di folder anggotanya, seperti dari folder itu
+    sendiri: perintah pindah ke folder anggota dan jalan di sana. Anggota
+    tanpa `src/main.hex` (perpustakaan, misalnya paket kontrak) dilewati
+    oleh `hex build` dari root, dan `hex build -p <perpustakaan>` memberi
+    error yang biasa. `hex test` boleh jalan di perpustakaan: ia tidak lagi
+    meminta `src/main.hex`. Dari root tanpa `-p`, `hex test` mencetak
+    `==> <anggota>` sebelum hasil setiap anggota.
+  - (b) **Cache compile bersama:** satu file, `target/cache/workspace` di
+    root (`workspace-<target>` untuk target lain), yang dipakai semua
+    anggota. `hex build` beberapa anggota menyimpan satu `Cache` di memori
+    dan menulisnya sekali di akhir, jadi fungsi yang sama di dua anggota
+    (kode paket yang keduanya pakai, satu instance fungsi generik)
+    di-compile sekali. Batasnya: `Cache::save` hanya menyimpan fungsi yang
+    dipakai build terakhir, jadi `hex build -p web` sendirian membuang
+    fungsi khusus `api` dari file itu, dan `api` berikutnya meng-compile-nya
+    lagi. Perbaikannya ada di `hex-codegen/src/cache.rs` (simpan juga entri
+    lama yang tidak dipakai, dibatasi ukurannya), tidak dikerjakan di sini
+    karena fase F5 sedang mengubah codegen. Opsi lain: satu file per anggota
+    (tanpa berbagi), atau satu file yang tumbuh tanpa batas.
+  - (c) **`target/` di root** untuk cache build. Yang lain tetap di folder
+    anggota: crate `[native]` (`target/hex-tools` dan build Cargo-nya),
+    `hex db` (`target/db`), `hex publish`, `hex doc`, `hex dev` dan
+    `hex prof`; dipindah kalau perlu bersama T189.
+  - (d) **`hex fmt` dari root tanpa `-p`** memformat seluruh pohon
+    workspace (folder kerja), yang berarti semua anggota; `-p` memformat
+    folder anggota itu, dan argumen dibaca di sana.
+  - (e) **`HEX_BUILD_STATS`** (tanpa dokumentasi, seperti `-release` di
+    `hex test`): bila diset, `hex build` mencetak jumlah fungsi yang
+    di-compile per binary. Test cache bersama membacanya.
+  - (f) **LSP:** file milik workspace dibuka bersama semua anggotanya,
+    walau editor hanya membuka satu folder; definisi dan rename lewat
+    `mounts`, yang kini mengerti `{ workspace = true }`.
+- **Status:** diusulkan oleh sesi T188; dibuat seperti itu.

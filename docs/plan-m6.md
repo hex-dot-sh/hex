@@ -4238,7 +4238,7 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
     dan `cargo clippy --workspace --all-targets` bersih. Codegen dan
     runtime tidak tersentuh. Tidak dites: registry `url` dalam workspace
     (hanya `path`), LSP (T188).
-- [ ] **T188: Perintah dari root dan `target/` bersama** (D110):
+- [x] **T188: Perintah dari root dan `target/` bersama** (D110):
   - `hex build`, `test` dan `fmt` untuk semua member, atau
     `-p <member>` (D142: tidak ada `hex check`);
   - satu `target/` di root, jadi cache compile dan monomorphization
@@ -4248,6 +4248,31 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
 
   Test: member bersama hanya di-compile sekali, dan rename di LSP
   mengubah pemakaian di member lain.
+
+  Catatan hasil (2026-12-01; keputusan di D291, diusulkan dan dibuat
+  seperti itu):
+  - **Perintah:** `hex build`, `test` dan `fmt` menerima `-p <member>`
+    (nama paket), dan dari root tanpa `-p` jalan untuk semua anggota
+    (`fmt`: seluruh pohon). Perintah pindah ke folder anggota, jadi
+    binary ada di sana. Perpustakaan dilewati oleh `hex build` dari root;
+    `hex test` kini jalan di paket tanpa `src/main.hex`. Modul baru
+    `crates/hex-cli/src/workspace.rs`; `find_workspace` kini juga
+    menemukan root yang bukan paket.
+  - **Cache bersama:** `target/cache/workspace` di root, dipakai semua
+    anggota `hex build`. Build beberapa anggota memakai satu `Cache` di
+    memori; `-p` sendirian membuang fungsi khusus anggota lain dari file
+    itu (batas `Cache::save`; perbaikannya di `hex-codegen/cache.rs`
+    tidak dikerjakan, lihat D291 (b)). Crate `[native]`, `hex db`,
+    `publish`, `doc`, `dev` dan `prof` tetap memakai `target/` di folder
+    anggota.
+  - **LSP:** file dibuka bersama semua anggota workspace-nya
+    (`workspace_files`); definisi dan rename lintas anggota.
+  - **Test:** `workspace.rs` kini 14: perintah dari root (build semua,
+    `-p`, nama tak dikenal dan perpustakaan, test, fmt),
+    `a_member_shared_by_two_is_compiled_once` (anggota kedua meng-compile
+    kurang dari separuh fungsi anggota pertama, build kedua nol, lewat
+    `HEX_BUILD_STATS`); satu test LSP
+    (`a_workspace_is_one_program_for_the_editor`).
 - [ ] **T189: `hex publish` di workspace, `hex fetch` dan `hex cache
   clean`** (D110):
   - `{ workspace = true }` diganti dengan versi member saat terbit;

@@ -394,7 +394,8 @@ pub fn find_workspace(dir: &Path) -> Result<Option<Workspace>, Vec<ManifestFile>
             continue;
         }
         let workspace = read_workspace(ancestor.to_path_buf(), file, parsed)?;
-        if workspace.members.iter().any(|member| member.dir == start) {
+        // The root is in its workspace, a package or not.
+        if ancestor == start || workspace.members.iter().any(|member| member.dir == start) {
             return Ok(Some(workspace));
         }
     }
