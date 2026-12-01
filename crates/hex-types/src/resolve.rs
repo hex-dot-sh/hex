@@ -305,8 +305,9 @@ pub struct Resolution {
     pub traits: HashMap<DefId, TraitInfo>,
     /// Each `impl`, by the span of its trait (T99).
     pub impls: HashMap<Span, ImplInfo>,
-    /// The `module` that each type and trait is declared in, or `None` at
-    /// the top of its file: where an `impl` of it may go (§8, T99).
+    /// The `module` that each type, trait and module is declared in, or
+    /// `None` at the top of its file: where an `impl` of it may go (§8,
+    /// T99), and how a type in a nested module is named (T257).
     pub enclosing: HashMap<DefId, Option<DefId>>,
     /// The files loaded for the modules the program uses, each after the
     /// files it uses, so they can be checked in this order (D14).
@@ -600,15 +601,15 @@ impl Resolution {
 
     /// How a type is named from code in `file`: `t` in its own module,
     /// `Store.t` from another file, and `Http.Route.t` for one in a nested
-    /// module.
+    /// module, with every module it is in: `Html.Css.Selector.t` (T257).
     pub fn type_path(&self, id: DefId, file: u32) -> String {
         let def = self.def(id);
-        let nested = self
-            .enclosing
-            .get(&id)
-            .copied()
-            .flatten()
-            .map(|module| self.def(module).name.clone());
+        let mut nested: Vec<&str> = Vec::new();
+        let mut at = self.enclosing.get(&id).copied().flatten();
+        while let Some(module) = at {
+            nested.push(&self.def(module).name);
+            at = self.enclosing.get(&module).copied().flatten();
+        }
         let module = self
             .file_modules
             .get(def.file as usize)
@@ -617,9 +618,7 @@ impl Resolution {
         if let Some(module) = module {
             parts.push(module);
         }
-        if let Some(nested) = &nested {
-            parts.push(nested);
-        }
+        parts.extend(nested.into_iter().rev());
         parts.push(&def.name);
         parts.join(".")
     }
@@ -1182,7 +1181,7 @@ impl<'a> Resolver<'a> {
         if let Some(span) = span {
             self.res.bindings.insert(span, id);
         }
-        if matches!(kind, DefKind::Type | DefKind::Trait) {
+        if matches!(kind, DefKind::Type | DefKind::Trait | DefKind::Module) {
             let module = self.module_stack.last().copied();
             self.res.enclosing.insert(id, module);
         }

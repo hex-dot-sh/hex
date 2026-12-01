@@ -5422,7 +5422,7 @@ impl Checker<'_> {
         }
         let literal = self.strings.get(&span);
         match expected.as_str() {
-            "Htmx.Css.t" => Some(match literal.and_then(|t| crate::css::selector(t)) {
+            "Html.Css.Selector.t" => Some(match literal.and_then(|t| crate::css::selector(t)) {
                 Some(hex) => format!("`Htmx` takes no CSS selector as a string: write `{hex}`"),
                 None => "`Htmx` takes no CSS selector as a string: build it with `Htmx.Css`, \
                          as `Htmx.Css.Class(\"alert\")` for `.alert` or \

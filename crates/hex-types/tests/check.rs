@@ -2756,6 +2756,26 @@ let found = Htmx.Live.at(Htmx.Find(Htmx.Css.Class("count")), Htmx.Live.Data("n")
 }
 
 #[test]
+fn html_css_is_typed() {
+    // T257 (stdlib §5, D274-D277): `Html.Css.t` is a record whose fields
+    // are optional. A misspelled property is an unknown field whose help
+    // names the one meant; a value of another property's type, or a
+    // string where a typed value goes, is a mismatch that names the
+    // types, nested modules included. A selector given as a string still
+    // gets the typed form, now that `Htmx.Css` is `Html.Css.Selector`.
+    insta::assert_snapshot!(dump(
+        r##"let a = Html.css({dispaly: Html.Css.Display.Flex})
+let b = Html.css({backgroundColour: Html.Css.Hex("fff")})
+let c = Html.css({padding: Html.Css.Display.Flex})
+let d = Html.css({color: "red"})
+let e = Html.css({justifyContent: Html.Css.Align.Center})
+let f = Html.Css.rule(".done", Html.Css.empty)
+let g = Html.Css.rule(Htmx.Css.Li->Htmx.Css.dot("done"), {display: Html.Css.Display.None})
+"##
+    ));
+}
+
+#[test]
 fn sql_deriving_checks_its_columns() {
     // T132 (D115): `@deriving(Sql)` gives a record `toSql` and `fromSql`;
     // a field that cannot be a column, a variant, an unknown attribute, an

@@ -156,6 +156,9 @@ Masih di sini (2026-11-14):
 | D272 | diputuskan | letak `model` di halaman (antrean htmx 4 membawa `model` lama), kunci yang berganti, `model` lama dikirim ulang (T232) |
 | D273 | diputuskan | komponen di dalam komponen: berdiri sendiri atau dimiliki komponen luar (T232) |
 | D274 | diputuskan | CSS bertipe untuk halaman `Html` (`Html.Css`) sebagai record besar dengan field opsional, inline dan aturan stylesheet, terpisah dari `Style` milik `Ui` (D172); sesuai usulan (Damaera, 2026-12-01); T257 di F4b M6 |
+| D275 | diputuskan | letak `Html.Css`: `Html.Css.rule` dengan `Htmx.Css.t` dan `Attr.css(Html.Css.t)` membuat modul saling memakai; (A): selector pindah ke `Html.Css.Selector`, `Htmx.Css` meng-`include`-nya, inline `Html.css` (Damaera, 2026-12-01; T257) |
+| D276 | diputuskan | constructor harus unik per modul, kata kunci CSS berulang (`None`, `Auto`, `Center`); (A): satu submodul per tipe tertutup (`Display.Flex`), teks bebas `string` yang disaring (Damaera, 2026-12-01; T257) |
+| D277 | diputuskan | nama fungsi pendek selector: `dot`, `hash`, `attr`, `attrIs`, `with`, `descendant`, `child`, `or`; sesuai usulan (Damaera, 2026-12-01; T257) |
 
 ---
 
@@ -10085,3 +10088,107 @@ Masih di sini (2026-11-14):
   dalam blok; (c) constructor dikenali dari tipe yang diharapkan
   (perubahan bahasa). Dipilih (a). Nama dan daftarnya diusulkan di awal
   T257 dan ditanyakan sebelum ditulis; constructor yang ada tetap.
+
+## [2026-12-01] D275. Letak `Html.Css`: siklus modul `Html`/`Htmx` dan `Attr`/`Html` (T257, D274)
+- **Konteks:** modul yang saling memakai ditolak (reference §8, "use
+  each other in a cycle"). `Htmx.hex` memakai `Html` (`Html.t` di
+  `script`, `partial`, `Live`), dan `Html.hex` memakai `Attr` (`Attr.t`
+  di `Html.t`). Jadi dua bagian D274 tidak bisa ditulis seperti di
+  plan: `Html.Css.rule(selector, t)` dengan selector `Htmx.Css.t`
+  membuat `Html` dan `Htmx` saling memakai, dan `Attr.css(t)` dengan
+  `t: Html.Css.t` membuat `Attr` dan `Html` saling memakai. Damaera juga
+  bertanya (2026-12-01) apakah `Htmx.Css` dan `Html.Css` seharusnya
+  sama. Keduanya tidak bisa menjadi satu modul apa adanya: keduanya punya
+  `t` (selector dan deklarasi), dan constructor di satu modul harus unik
+  (`Em` elemen dan `Em(float)` panjang).
+- **Opsi:**
+  - (A) Tipe selector, escape-nya dan fungsi pendeknya (D278) pindah ke
+    `Html.Css.Selector`; `Htmx.Css` menjadi `include Html.Css.Selector`,
+    jadi tipe dan constructor-nya sama persis (`Htmx.Css.Li` adalah
+    `Html.Css.Selector.Li`) dan kode yang ada tetap jalan. Inline
+    menjadi `Html.css(t): Attr.t` (atribut yang ditulis di luar `Attr`,
+    seperti atribut `hx-*` di `Htmx`), sehingga `open Html` membawanya di
+    samping `class` dan `id`; `Attr.css` tidak ada.
+  - (B) Semua CSS ditulis di `Attr.hex` sebagai `Attr.Css`; `Html.Css`
+    dan `Htmx.Css` meng-`include`-nya. `Attr.css` tetap, tetapi satu
+    modul punya tiga nama.
+  - (C) Modul bawaan sendiri `Css` di bawah `Attr` (D274 (f2) yang dulu
+    tidak dipilih): `Css.t`, `Css.Selector`, `Attr.css(Css.t)`;
+    `Html.Css` dan `Htmx.Css` meng-`include`-nya.
+- **Usulan:** (A): perubahan terkecil dari D274 (hanya `Attr.css`
+  menjadi `Html.css`), dan "sama" dalam arti satu tipe selector dengan
+  dua nama. Di blok stylesheet `open Htmx.Css` ditulis sebelum
+  `open Html.Css`, karena `open` yang kemudian menutupi constructor
+  bernama sama (`Em`); urutan sebaliknya memberi "`Em` takes no
+  payload" (reference dan doc menyebutnya).
+- **Keputusan (Damaera, 2026-12-01):** (A) `Html.Css.Selector`. Selector
+  pindah ke `Html.Css.Selector`, `Htmx.Css` menjadi `include` darinya
+  (tipe dan constructor sama, kode yang ada tetap jalan), dan inline
+  lewat `Html.css(t)`, tanpa `Attr.css`. Pesan error yang menyebut `t`
+  alih-alih `Html.Css.t` dicatat saja, tidak diperbaiki di T257.
+- **Status:** diputuskan; dibuat di T257
+
+## [2026-12-01] D276. Nama constructor nilai CSS yang tertutup (T257, D274 (c))
+- **Konteks:** constructor di satu modul harus unik ("constructor
+  `Center` is defined twice"), dan constructor tidak dikenali dari tipe
+  yang diharapkan. Kata kunci CSS berulang di banyak properti: `none`
+  (display, border-style, text-transform, list-style-type, user-select,
+  pointer-events, object-fit), `auto`, `center`, `start`, `end`,
+  `normal`, `hidden`, `visible`. Bentuk di plan, `{display: Flex,
+  padding: Px(8)}` dengan semua constructor di `Html.Css`, tidak bisa
+  dipakai untuk semuanya; `None` di tingkat `Html.Css` juga menutupi
+  `None` milik `option` bagi yang membuka modulnya.
+- **Opsi:**
+  - (A) Satu submodul per tipe tertutup, constructor-nya kata kunci CSS
+    dalam PascalCase: `Display.Flex`, `Display.None`, `Position.Absolute`,
+    `Align.Center`, `Overflow.Hidden`, `TextAlign.Center`. Panjang dan
+    warna tetap di `Html.Css` (`Px(8)`, `Rem(1.5)`, `Auto`, `Zero`,
+    `Hex("fff")`, `Var("accent")`). Ditulis `{display: Display.Flex,
+    padding: Px(8)}` sesudah `open Html.Css`. Sudah dicoba: `None` di
+    submodul tidak menutupi `option` di luarnya.
+  - (B) Semua di `Html.Css` dengan awalan hanya di tempat yang bentrok
+    (`Flex`, `Absolute`, `DisplayNone`, `TextCenter`, `AlignCenter`):
+    lebih pendek tetapi tidak beraturan.
+  - (C) Perubahan bahasa: constructor dikenali dari tipe yang diharapkan
+    (seperti OCaml), yang juga menjawab D274 tambahan (c). Untuk M7.
+- **Usulan:** (A) sekarang; (C) dicatat untuk M7. Properti dengan nilai
+  sama memakai satu tipe: `Align` (alignItems, alignSelf, justifyItems,
+  justifySelf), `Content` (justifyContent, alignContent), `Overflow`
+  (overflow, overflowX, overflowY), `LineStyle` (borderStyle,
+  outlineStyle). Properti yang nilainya teks bebas (`fontFamily`,
+  `gridTemplateColumns`, `transition`, `transform`, `boxShadow`) bertipe
+  `string` dan disaring seperti `Html.Css.unsafe`.
+- **Keputusan (Damaera, 2026-12-01):** (A) submodul per tipe:
+  `Display.Flex`, `Align.Center` dan seterusnya; teks bebas bertipe
+  `string` dan disaring.
+- **Status:** diputuskan; dibuat di T257
+
+## [2026-12-01] D277. Fungsi pendek untuk selector (T257, D274 tambahan (a))
+- **Konteks:** D274 tambahan memilih fungsi pendek bertipe yang
+  disambung dengan `->`; nama dan daftarnya ditanyakan dulu. Constructor
+  yang ada tetap.
+- **Usulan:** di modul selector (D275), semua mengembalikan `t`, dengan
+  selector yang diperpanjang sebagai argumen pertama, supaya rantainya
+  dibaca dalam urutan teks CSS:
+  - `s->dot(name)`: `s` dengan class (`Li->dot("done")` adalah
+    `li.done`);
+  - `s->hash(name)`: dengan id (`Form->hash("search")`);
+  - `s->attr(name)` dan `s->attrIs(name, value)`: dengan atribut;
+  - `s->with(other)`: dengan selector lain di elemen yang sama (`And`);
+  - `a->descendant(b)`: `a b`; `a->child(b)`: `a > b`;
+  - `a->or(b)`: `a, b` (`Any`).
+  `dot`, `hash`, `attr`, `attrIs` dan `with` pada `Descendant` atau
+  `Child` menempel ke bagian terakhirnya, seperti CSS membaca
+  `a b.x`: `Class("show-active")->descendant(Li)->dot("done")` adalah
+  `.show-active li.done` (dengan constructor:
+  `Descendant(Class("show-active"), And([Li, Class("done")]))`). Pada
+  `Any` mereka menempel ke seluruhnya (`:is(a, b).x`). `And` dan `Any`
+  yang bertingkat diratakan.
+  Contoh lain: `Ul->dot("todo")->child(Li)` adalah `ul.todo > li`;
+  `Input->attrIs("type", "checkbox")->or(Class("x"))` adalah
+  `input[type="checkbox"], .x`.
+  `descendant` dan `child` sengaja sama dengan nama constructor-nya.
+- **Keputusan (Damaera, 2026-12-01):** setuju: `dot`, `hash`, `attr`,
+  `attrIs`, `with`, `descendant`, `child`, `or`. Doc menyebut urutan
+  `open Htmx.Css` sebelum `open Html.Css` karena `Em`.
+- **Status:** diputuskan; dibuat di T257

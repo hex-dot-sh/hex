@@ -283,10 +283,17 @@ let testUploadsWithTheirProgressAsEvents = () => {
   Test.equal(
     room
     ->has(
-      "<li id=\"upload-1\"><strong>lines.txt</strong> 13 bytes<small>3 lines</small></li>",
+      "<li id=\"upload-1\" class=\"done\"><strong>lines.txt</strong> 13 bytes<small>3 lines</small></li>",
     ),
     true,
   )
+  // A rule between elements hides it while the button has put
+  // `show-active` on the section (`Html.Css`, T257).
+  Test.equal(
+    room->has("<style>.show-active li.done {\n  display: none;\n}\n</style>"),
+    true,
+  )
+  Test.equal(room->has(">Only the uploads at work</button>"), true)
 }
 
 // What `hx-ws:send` sends for the chat's form.

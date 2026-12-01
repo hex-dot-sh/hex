@@ -1297,3 +1297,1638 @@ pub(package) let inBody = (page: t, node: t): t =>
 impl Show for t = {
   let show = node => toString(node)
 }
+
+/**
+Typed CSS (stdlib §5, D274 to D277): the declarations of an element or a
+rule as one record, `t`, whose fields are optional (`{display: Display.Flex,
+padding: Px(8)}`), written inline with `Html.css` or as rules of a style
+sheet with `rule` and `sheet`, whose selectors are those of `Selector`,
+which `Htmx.Css` is too.
+
+A value is typed: a property whose values are a closed set has a module of
+them (`Display.Flex`, `Align.Center`), a length is `Px(8)` or `Rem(1.5)`, a
+color `Hex("0af")`, `Rgb(0, 170, 255)` or `Var("accent")`. A property that
+takes free text (`fontFamily`, `transition`) is a `string`, filtered as
+`unsafe` is. A value CSS cannot read (`Hex("blue")`, a number that is not
+finite, a channel past 255) panics when it is written.
+
+With `open Html.Css`, the modules of values are short to write. A style
+sheet that uses the short selectors of `Selector` too opens `Htmx.Css` first
+and `Html.Css` after it: both have an `Em`, an element in one and a length
+in the other, and the one opened last is the one a name finds.
+*/
+pub module Css = {
+  /**
+  A CSS selector, typed (D194, D195): `Htmx` takes no selector as a string,
+  so a selector is checked by the compiler and escaped when it is written.
+  An element is its constructor (`Form`, `Li`, the elements `Html` has a
+  function for) or `Custom("my-card")`, a class `Class("alert")`, an id
+  `Id("main")`, an attribute `Attribute("disabled")`, or one with a value
+  `AttributeIs("name", "csrf")`. `And` is all of them at once
+  (`form.search`), `Descendant(a, b)` a `b` inside an `a` (`nav a`),
+  `Child(a, b)` a `b` right inside an `a` (`ul > li`), and `Any` one of them
+  (`.a, #b`).
+
+  A class, an id and an attribute's name or value can hold any character,
+  escaped as CSS reads it (`Class("md:flex")` is `.md\3a flex`); a class or
+  an id has no space and is not empty, and neither is an attribute's name. A
+  custom element's name is a lowercase letter, then lowercase letters,
+  digits and `-`, with a `-` in it. Others panic when the page is rendered,
+  and so do an empty `And` or `Any`. Pseudo-classes such as `:checked` are
+  not here: write such a selector with `Attr.custom`.
+
+  A selector is long to write as constructors alone; the short functions
+  below join them with `->`, in the order CSS reads:
+  `Class("show-active")->descendant(Li)->dot("done")` is `.show-active
+  li.done`.
+  */
+  pub module Selector = {
+    /**
+    A selector: an element (`Form`, `Custom(name)`), a class, an id or an
+    attribute, or several of them joined with `And`, `Descendant`, `Child`
+    and `Any`.
+    */
+    pub type rec t =
+      | Class(string)
+      | Id(string)
+      | Attribute(string)
+      | AttributeIs(string, string)
+      | And(array<t>)
+      | Descendant(t, t)
+      | Child(t, t)
+      | Any(array<t>)
+      | Custom(string)
+      // The elements of `Html`, in its order.
+      | Html
+      | Head
+      | Body
+      | Title
+      | Meta
+      | Link
+      | Base
+      | Script
+      | Style
+      | Noscript
+      | Template
+      | Main
+      | Header
+      | Footer
+      | Nav
+      | Section
+      | Article
+      | Aside
+      | Address
+      | Search
+      | Hgroup
+      | H1
+      | H2
+      | H3
+      | H4
+      | H5
+      | H6
+      | Div
+      | P
+      | Hr
+      | Pre
+      | Blockquote
+      | Ul
+      | Ol
+      | Li
+      | Dl
+      | Dt
+      | Dd
+      | Figure
+      | Figcaption
+      | Details
+      | Summary
+      | Dialog
+      | A
+      | Span
+      | Br
+      | Wbr
+      | Em
+      | Strong
+      | Small
+      | B
+      | I
+      | U
+      | S
+      | Mark
+      | Sub
+      | Sup
+      | Code
+      | Kbd
+      | Samp
+      | Abbr
+      | Q
+      | Cite
+      | Time
+      | Del
+      | Ins
+      | Img
+      | Picture
+      | Source
+      | Video
+      | Audio
+      | Track
+      | Iframe
+      | Embed
+      | Canvas
+      | Table
+      | Caption
+      | Colgroup
+      | Col
+      | Thead
+      | Tbody
+      | Tfoot
+      | Tr
+      | Th
+      | Td
+      | Form
+      | Label
+      | Input
+      | Button
+      | Select
+      | Option
+      | Optgroup
+      | Textarea
+      | Fieldset
+      | Legend
+      | Datalist
+      | Output
+      | Progress
+      | Meter
+
+    // The name of an element, or `None` for the other constructors.
+    let tag = (s: t): option<string> =>
+      switch s {
+      | Html => Some("html")
+      | Head => Some("head")
+      | Body => Some("body")
+      | Title => Some("title")
+      | Meta => Some("meta")
+      | Link => Some("link")
+      | Base => Some("base")
+      | Script => Some("script")
+      | Style => Some("style")
+      | Noscript => Some("noscript")
+      | Template => Some("template")
+      | Main => Some("main")
+      | Header => Some("header")
+      | Footer => Some("footer")
+      | Nav => Some("nav")
+      | Section => Some("section")
+      | Article => Some("article")
+      | Aside => Some("aside")
+      | Address => Some("address")
+      | Search => Some("search")
+      | Hgroup => Some("hgroup")
+      | H1 => Some("h1")
+      | H2 => Some("h2")
+      | H3 => Some("h3")
+      | H4 => Some("h4")
+      | H5 => Some("h5")
+      | H6 => Some("h6")
+      | Div => Some("div")
+      | P => Some("p")
+      | Hr => Some("hr")
+      | Pre => Some("pre")
+      | Blockquote => Some("blockquote")
+      | Ul => Some("ul")
+      | Ol => Some("ol")
+      | Li => Some("li")
+      | Dl => Some("dl")
+      | Dt => Some("dt")
+      | Dd => Some("dd")
+      | Figure => Some("figure")
+      | Figcaption => Some("figcaption")
+      | Details => Some("details")
+      | Summary => Some("summary")
+      | Dialog => Some("dialog")
+      | A => Some("a")
+      | Span => Some("span")
+      | Br => Some("br")
+      | Wbr => Some("wbr")
+      | Em => Some("em")
+      | Strong => Some("strong")
+      | Small => Some("small")
+      | B => Some("b")
+      | I => Some("i")
+      | U => Some("u")
+      | S => Some("s")
+      | Mark => Some("mark")
+      | Sub => Some("sub")
+      | Sup => Some("sup")
+      | Code => Some("code")
+      | Kbd => Some("kbd")
+      | Samp => Some("samp")
+      | Abbr => Some("abbr")
+      | Q => Some("q")
+      | Cite => Some("cite")
+      | Time => Some("time")
+      | Del => Some("del")
+      | Ins => Some("ins")
+      | Img => Some("img")
+      | Picture => Some("picture")
+      | Source => Some("source")
+      | Video => Some("video")
+      | Audio => Some("audio")
+      | Track => Some("track")
+      | Iframe => Some("iframe")
+      | Embed => Some("embed")
+      | Canvas => Some("canvas")
+      | Table => Some("table")
+      | Caption => Some("caption")
+      | Colgroup => Some("colgroup")
+      | Col => Some("col")
+      | Thead => Some("thead")
+      | Tbody => Some("tbody")
+      | Tfoot => Some("tfoot")
+      | Tr => Some("tr")
+      | Th => Some("th")
+      | Td => Some("td")
+      | Form => Some("form")
+      | Label => Some("label")
+      | Input => Some("input")
+      | Button => Some("button")
+      | Select => Some("select")
+      | Option => Some("option")
+      | Optgroup => Some("optgroup")
+      | Textarea => Some("textarea")
+      | Fieldset => Some("fieldset")
+      | Legend => Some("legend")
+      | Datalist => Some("datalist")
+      | Output => Some("output")
+      | Progress => Some("progress")
+      | Meter => Some("meter")
+      | _ => None
+      }
+
+    let isHexDigit = (n: int): bool =>
+      n >= 48 && n <= 57 || n >= 97 && n <= 102 || n >= 65 && n <= 70
+
+    // Whether a character is written as it is: an ASCII letter or digit,
+    // `-`, `_`, or any character past ASCII.
+    let plainChar = (n: int): bool =>
+      n >= 97 && n <= 122
+        || n >= 65 && n <= 90
+        || n >= 48 && n <= 57
+        || n == 45
+        || n == 95
+        || n >= 128
+
+    // `text` with every other character as a hex escape (`:` is `\3a`), as
+    // CSS reads it. A hex escape, not `\:`, as htmx cuts a target at its
+    // commas and `hx-sync` at its last colon without reading escapes, and
+    // hx-live's `q()` at " in ": none of them can come from an escape. An
+    // escape ends with a space when a hex digit follows it, and, in a name
+    // (`name`), when it ends the name. In a name, a digit first, or after a
+    // `-` that is first, is escaped too, as `CSS.escape` does.
+    let escape = (text: string, name: bool): string => {
+      let codes = text->String.chars->Array.map(Char.codePoint)
+      let count = Array.length(codes)
+      let mut out = ""
+      let mut i = 0
+      while i < count {
+        let n = codes[i]
+        let digit = n >= 48 && n <= 57
+        let leading = name && digit && (i == 0 || i == 1 && codes[0] == 45)
+        let lone = name && count == 1 && n == 45
+        if plainChar(n) && !leading && !lone {
+          out = `${out}${Option.getOr(String.fromCodePoint(n), "")}`
+        } else {
+          out = `${out}\\${Int.toString(n, ~radix=16)}`
+          let last = i == count - 1
+          if last && name || !last && isHexDigit(codes[i + 1]) {
+            out = `${out} `
+          }
+        }
+        i = i + 1
+      }
+      out
+    }
+
+    let spaced = (text: string): bool =>
+      text->String.includes(" ")
+        || text->String.includes("\t")
+        || text->String.includes("\n")
+        || text->String.includes("\u{d}")
+        || text->String.includes("\u{c}")
+
+    // The name of a class, an id or an attribute, checked and escaped.
+    let name = (kind: string, text: string, caller: string): string =>
+      if text == "" {
+        panic(`${caller}: the name of ${kind} is empty`)
+      } else if spaced(text) && kind == "a class" {
+        panic(
+          `${caller}: "${text}" is not the name of a class, which has no space; for an element with two classes, write And([Class("a"), Class("b")])`,
+        )
+      } else if spaced(text) {
+        panic(`${caller}: "${text}" is not the name of ${kind}, which has no space`)
+      } else {
+        escape(text, true)
+      }
+
+    // Whether `text` is the name of a custom element: a lowercase letter,
+    // then lowercase letters, digits and `-`, with a `-` in it.
+    let customName = (text: string): bool => {
+      let codes = text->String.chars->Array.map(Char.codePoint)
+      if Array.length(codes) == 0 || codes[0] < 97 || codes[0] > 122 {
+        return false
+      }
+      let mut ok = text->String.includes("-")
+      for n in codes {
+        if !(n >= 97 && n <= 122 || n >= 48 && n <= 57 || n == 45) {
+          ok = false
+        }
+      }
+      ok
+    }
+
+    // Where a selector is written: alone (`a, b` for a list), as one
+    // selector (after htmx's words and between combinators, where a list is
+    // `:is(a, b)`, as htmx cuts a target at its commas), or as a part of a
+    // compound (where a combinator is `:is(...)` too).
+    type place = Alone | One | Part
+
+    let rec text = (s: t, at: place, caller: string): string =>
+      switch tag(s) {
+      | Some(n) => n
+      | None =>
+        switch s {
+        | Custom(n) =>
+          if customName(n) {
+            n
+          } else {
+            panic(
+              `${caller}: "${n}" is not the name of a custom element: a lowercase letter, then lowercase letters, digits and "-", with a "-" in it`,
+            )
+          }
+        | Class(n) => `.${name("a class", n, caller)}`
+        | Id(n) => `#${name("an id", n, caller)}`
+        | Attribute(n) => `[${name("an attribute", n, caller)}]`
+        | AttributeIs(n, value) =>
+          `[${name("an attribute", n, caller)}="${escape(value, false)}"]`
+        | And(parts) => compound(parts, caller)
+        | Descendant(outer, inner) => {
+            let both = `${text(outer, One, caller)} ${text(inner, One, caller)}`
+            if at == Part { `:is(${both})` } else { both }
+          }
+        | Child(outer, inner) => {
+            let both = `${text(outer, One, caller)} > ${text(inner, One, caller)}`
+            if at == Part { `:is(${both})` } else { both }
+          }
+        | Any(list) => {
+            if Array.length(list) == 0 {
+              panic(`${caller}: Any([]) matches no element`)
+            }
+            let all = list->Array.map(one => text(one, Alone, caller))->Array.join(", ")
+            if at == Alone { all } else { `:is(${all})` }
+          }
+        | _ => panic(`${caller}: not a selector`)
+        }
+      }
+
+    // All of `parts` at once: the element first, then the rest in order; a
+    // second element, a combinator and a list are `:is(...)`.
+    and compound = (parts: array<t>, caller: string): string => {
+      let flat = flatten(parts)
+      if Array.length(flat) == 0 {
+        panic(`${caller}: And([]) has nothing to match`)
+      }
+      let elements = flat->Array.filter(isElement)
+      let others = flat->Array.filter(p => !isElement(p))
+      let head = switch elements->Array.at(0) {
+      | Some(first) => text(first, Part, caller)
+      | None => ""
+      }
+      let rest = elements->Array.slice(1, Array.length(elements))
+        ->Array.map(e => `:is(${text(e, Alone, caller)})`)
+      let tail = others->Array.map(p => text(p, Part, caller))
+      `${head}${Array.join(rest, "")}${Array.join(tail, "")}`
+    }
+
+    and flatten = (parts: array<t>): array<t> =>
+      parts->Array.flatMap(p =>
+        switch p {
+        | And(inner) => flatten(inner)
+        | other => [other]
+        }
+      )
+
+    and isElement = (s: t): bool =>
+      switch s {
+      | Custom(_) => true
+      | other => Option.isSome(tag(other))
+      }
+
+    // The selector alone, for `querySelectorAll`.
+    pub(package) let alone = (s: t, caller: string): string =>
+      text(s, Alone, caller)
+
+    // The selector as one, after htmx's words.
+    pub(package) let one = (s: t, caller: string): string =>
+      text(s, One, caller)
+
+    // `part` added to `s` on one element: to the last part of a
+    // combinator, to the end of an `And`, else beside `s` in an `And`.
+    let rec attach = (s: t, part: t): t =>
+      switch s {
+      | Descendant(outer, inner) => Descendant(outer, attach(inner, part))
+      | Child(outer, inner) => Child(outer, attach(inner, part))
+      | And(parts) => And(parts->Array.concat([part]))
+      | other => And([other, part])
+      }
+
+    /**
+    `dot(s, name)` returns `s` with the class `name`, as CSS writes
+    `li.done`. On a selector joined by `descendant` or `child`, the class
+    goes to its last part, so the chain reads as CSS does.
+
+    ## Examples
+
+    ```hex
+    open Html.Css.Selector
+    let s = Class("todo")->descendant(Li)->dot("done")
+    let r = Html.Css.rule(s, Html.Css.empty)
+    Html.Css.sheet([r]) == ".todo li.done {\n}\n"
+    ```
+    */
+    pub let dot = (s: t, name: string): t => attach(s, Class(name))
+
+    /**
+    `hash(s, name)` returns `s` with the id `name`, as CSS writes
+    `form#search`; on a selector joined by `descendant` or `child`, the id
+    goes to its last part.
+
+    ## Examples
+
+    ```hex
+    open Html.Css.Selector
+    let r = Html.Css.rule(Form->hash("search"), Html.Css.empty)
+    Html.Css.sheet([r]) == "form#search {\n}\n"
+    ```
+    */
+    pub let hash = (s: t, name: string): t => attach(s, Id(name))
+
+    /**
+    `attr(s, name)` returns `s` with the attribute `name`, as CSS writes
+    `input[disabled]`; on a selector joined by `descendant` or `child`, it
+    goes to its last part.
+
+    ## Examples
+
+    ```hex
+    open Html.Css.Selector
+    let r = Html.Css.rule(Input->attr("disabled"), Html.Css.empty)
+    Html.Css.sheet([r]) == "input[disabled] {\n}\n"
+    ```
+    */
+    pub let attr = (s: t, name: string): t => attach(s, Attribute(name))
+
+    /**
+    `attrIs(s, name, value)` returns `s` with the attribute `name` set to
+    `value`, as CSS writes `input[type="checkbox"]`; on a selector joined by
+    `descendant` or `child`, it goes to its last part.
+
+    ## Examples
+
+    ```hex
+    open Html.Css.Selector
+    let s = Input->attrIs("type", "checkbox")
+    let r = Html.Css.rule(s, Html.Css.empty)
+    Html.Css.sheet([r]) == "input[type=\"checkbox\"] {\n}\n"
+    ```
+    */
+    pub let attrIs = (s: t, name: string, value: string): t =>
+      attach(s, AttributeIs(name, value))
+
+    /**
+    `with(s, other)` returns `s` and `other` at once, on one element, as
+    `And` does: `Li->with(Custom("todo-item"))`. On a selector joined by
+    `descendant` or `child`, `other` goes to its last part.
+
+    ## Examples
+
+    ```hex
+    open Html.Css.Selector
+    let s = Class("open")->with(Attribute("hidden"))
+    let r = Html.Css.rule(s, Html.Css.empty)
+    Html.Css.sheet([r]) == ".open[hidden] {\n}\n"
+    ```
+    */
+    pub let with = (s: t, other: t): t => attach(s, other)
+
+    /**
+    `descendant(outer, inner)` returns the elements `inner` matches inside
+    one `outer` matches, as CSS writes `nav a`: `Descendant(outer, inner)`.
+
+    ## Examples
+
+    ```hex
+    open Html.Css.Selector
+    let r = Html.Css.rule(Nav->descendant(A), Html.Css.empty)
+    Html.Css.sheet([r]) == "nav a {\n}\n"
+    ```
+    */
+    pub let descendant = (outer: t, inner: t): t => Descendant(outer, inner)
+
+    /**
+    `child(outer, inner)` returns the elements `inner` matches right inside
+    one `outer` matches, as CSS writes `ul > li`: `Child(outer, inner)`.
+
+    ## Examples
+
+    ```hex
+    open Html.Css.Selector
+    let r = Html.Css.rule(Ul->dot("todo")->child(Li), Html.Css.empty)
+    Html.Css.sheet([r]) == "ul.todo > li {\n}\n"
+    ```
+    */
+    pub let child = (outer: t, inner: t): t => Child(outer, inner)
+
+    /**
+    `or(a, b)` returns the elements either matches, as CSS writes `h1, h2`:
+    `Any([a, b])`, and one more `or` adds to the list.
+
+    ## Examples
+
+    ```hex
+    open Html.Css.Selector
+    let r = Html.Css.rule(H1->or(H2)->or(H3), Html.Css.empty)
+    Html.Css.sheet([r]) == "h1, h2, h3 {\n}\n"
+    ```
+    */
+    pub let or = (a: t, b: t): t =>
+      switch a {
+      | Any(list) => Any(list->Array.concat([b]))
+      | other => Any([other, b])
+      }
+  }
+
+  /**
+  A length: pixels (`Px(8)`), the font size of the root (`Rem(1.5)`) or of
+  the element (`Em(2.0)`), a percent of the box it is in, of the width or
+  the height of the window (`Vw`, `Vh`), `Zero` or `Auto`.
+  */
+  pub type length =
+    | Px(int)
+    | Rem(float)
+    | Em(float)
+    | Percent(float)
+    | Vw(float)
+    | Vh(float)
+    | Zero
+    | Auto
+
+  /**
+  A color: hex digits without `#` (`Hex("0af")`, 3, 4, 6 or 8 of them), red,
+  green and blue from 0 to 255 (`Rgb`), with an alpha from 0.0 to 1.0
+  (`Rgba`), or a CSS variable (`Var("accent")` is `var(--accent)`).
+  */
+  pub type color =
+    | Hex(string)
+    | Rgb(int, int, int)
+    | Rgba(int, int, int, float)
+    | Var(string)
+
+  /**
+  How an element is laid out: `display`.
+  */
+  pub module Display = {
+    /**
+    A value of `display`.
+    */
+    pub type t =
+      | Block
+      | Inline
+      | InlineBlock
+      | Flex
+      | InlineFlex
+      | Grid
+      | InlineGrid
+      | Contents
+      | ListItem
+      | Table
+      | None
+
+    let text = (v: t): string =>
+      switch v {
+      | Block => "block"
+      | Inline => "inline"
+      | InlineBlock => "inline-block"
+      | Flex => "flex"
+      | InlineFlex => "inline-flex"
+      | Grid => "grid"
+      | InlineGrid => "inline-grid"
+      | Contents => "contents"
+      | ListItem => "list-item"
+      | Table => "table"
+      | None => "none"
+      }
+  }
+
+  /**
+  How an element is placed: `position`.
+  */
+  pub module Position = {
+    /**
+    A value of `position`.
+    */
+    pub type t =
+      | Static
+      | Relative
+      | Absolute
+      | Fixed
+      | Sticky
+
+    let text = (v: t): string =>
+      switch v {
+      | Static => "static"
+      | Relative => "relative"
+      | Absolute => "absolute"
+      | Fixed => "fixed"
+      | Sticky => "sticky"
+      }
+  }
+
+  /**
+  The direction of a flex container's items: `flex-direction`.
+  */
+  pub module FlexDirection = {
+    /**
+    A value of `flex-direction`.
+    */
+    pub type t = Row | RowReverse | Column | ColumnReverse
+
+    let text = (v: t): string =>
+      switch v {
+      | Row => "row"
+      | RowReverse => "row-reverse"
+      | Column => "column"
+      | ColumnReverse => "column-reverse"
+      }
+  }
+
+  /**
+  Whether a flex container's items wrap: `flex-wrap`.
+  */
+  pub module FlexWrap = {
+    /**
+    A value of `flex-wrap`.
+    */
+    pub type t = NoWrap | Wrap | WrapReverse
+
+    let text = (v: t): string =>
+      switch v {
+      | NoWrap => "nowrap"
+      | Wrap => "wrap"
+      | WrapReverse => "wrap-reverse"
+      }
+  }
+
+  /**
+  How items are aligned in their box: `align-items`, `align-self`,
+  `justify-items` and `justify-self`.
+  */
+  pub module Align = {
+    /**
+    A value of the properties above.
+    */
+    pub type t =
+      | Normal
+      | Stretch
+      | Center
+      | Start
+      | End
+      | FlexStart
+      | FlexEnd
+      | Baseline
+
+    let text = (v: t): string =>
+      switch v {
+      | Normal => "normal"
+      | Stretch => "stretch"
+      | Center => "center"
+      | Start => "start"
+      | End => "end"
+      | FlexStart => "flex-start"
+      | FlexEnd => "flex-end"
+      | Baseline => "baseline"
+      }
+  }
+
+  /**
+  How the space around a container's lines is shared: `justify-content` and
+  `align-content`.
+  */
+  pub module Content = {
+    /**
+    A value of the properties above.
+    */
+    pub type t =
+      | Normal
+      | Stretch
+      | Center
+      | Start
+      | End
+      | FlexStart
+      | FlexEnd
+      | SpaceBetween
+      | SpaceAround
+      | SpaceEvenly
+
+    let text = (v: t): string =>
+      switch v {
+      | Normal => "normal"
+      | Stretch => "stretch"
+      | Center => "center"
+      | Start => "start"
+      | End => "end"
+      | FlexStart => "flex-start"
+      | FlexEnd => "flex-end"
+      | SpaceBetween => "space-between"
+      | SpaceAround => "space-around"
+      | SpaceEvenly => "space-evenly"
+      }
+  }
+
+  /**
+  How a grid places items it is not told where to put: `grid-auto-flow`.
+  */
+  pub module GridAutoFlow = {
+    /**
+    A value of `grid-auto-flow`.
+    */
+    pub type t = Row | Column | RowDense | ColumnDense
+
+    let text = (v: t): string =>
+      switch v {
+      | Row => "row"
+      | Column => "column"
+      | RowDense => "row dense"
+      | ColumnDense => "column dense"
+      }
+  }
+
+  /**
+  What happens to content larger than its box: `overflow`, `overflow-x` and
+  `overflow-y`.
+  */
+  pub module Overflow = {
+    /**
+    A value of the properties above.
+    */
+    pub type t =
+      | Visible
+      | Hidden
+      | Clip
+      | Scroll
+      | Auto
+
+    let text = (v: t): string =>
+      switch v {
+      | Visible => "visible"
+      | Hidden => "hidden"
+      | Clip => "clip"
+      | Scroll => "scroll"
+      | Auto => "auto"
+      }
+  }
+
+  /**
+  Whether an element is seen: `visibility`.
+  */
+  pub module Visibility = {
+    /**
+    A value of `visibility`.
+    */
+    pub type t = Visible | Hidden | Collapse
+
+    let text = (v: t): string =>
+      switch v {
+      | Visible => "visible"
+      | Hidden => "hidden"
+      | Collapse => "collapse"
+      }
+  }
+
+  /**
+  What `width` and `height` measure: `box-sizing`.
+  */
+  pub module BoxSizing = {
+    /**
+    A value of `box-sizing`.
+    */
+    pub type t = ContentBox | BorderBox
+
+    let text = (v: t): string =>
+      switch v {
+      | ContentBox => "content-box"
+      | BorderBox => "border-box"
+      }
+  }
+
+  /**
+  How lines of text are aligned: `text-align`.
+  */
+  pub module TextAlign = {
+    /**
+    A value of `text-align`.
+    */
+    pub type t =
+      | Left
+      | Right
+      | Center
+      | Justify
+      | Start
+      | End
+
+    let text = (v: t): string =>
+      switch v {
+      | Left => "left"
+      | Right => "right"
+      | Center => "center"
+      | Justify => "justify"
+      | Start => "start"
+      | End => "end"
+      }
+  }
+
+  /**
+  Whether text is italic: `font-style`.
+  */
+  pub module FontStyle = {
+    /**
+    A value of `font-style`.
+    */
+    pub type t = Normal | Italic | Oblique
+
+    let text = (v: t): string =>
+      switch v {
+      | Normal => "normal"
+      | Italic => "italic"
+      | Oblique => "oblique"
+      }
+  }
+
+  /**
+  How letters are cased: `text-transform`.
+  */
+  pub module TextTransform = {
+    /**
+    A value of `text-transform`.
+    */
+    pub type t = None | Uppercase | Lowercase | Capitalize
+
+    let text = (v: t): string =>
+      switch v {
+      | None => "none"
+      | Uppercase => "uppercase"
+      | Lowercase => "lowercase"
+      | Capitalize => "capitalize"
+      }
+  }
+
+  /**
+  The lines drawn with text: `text-decoration-line`.
+  */
+  pub module TextDecorationLine = {
+    /**
+    A value of `text-decoration-line`.
+    */
+    pub type t = None | Underline | Overline | LineThrough
+
+    let text = (v: t): string =>
+      switch v {
+      | None => "none"
+      | Underline => "underline"
+      | Overline => "overline"
+      | LineThrough => "line-through"
+      }
+  }
+
+  /**
+  How spaces and line breaks in text are kept: `white-space`.
+  */
+  pub module WhiteSpace = {
+    /**
+    A value of `white-space`.
+    */
+    pub type t =
+      | Normal
+      | NoWrap
+      | Pre
+      | PreWrap
+      | PreLine
+      | BreakSpaces
+
+    let text = (v: t): string =>
+      switch v {
+      | Normal => "normal"
+      | NoWrap => "nowrap"
+      | Pre => "pre"
+      | PreWrap => "pre-wrap"
+      | PreLine => "pre-line"
+      | BreakSpaces => "break-spaces"
+      }
+  }
+
+  /**
+  How text cut off at the end of its box is shown: `text-overflow`.
+  */
+  pub module TextOverflow = {
+    /**
+    A value of `text-overflow`.
+    */
+    pub type t = Clip | Ellipsis
+
+    let text = (v: t): string =>
+      switch v {
+      | Clip => "clip"
+      | Ellipsis => "ellipsis"
+      }
+  }
+
+  /**
+  Where lines may break inside words: `word-break`.
+  */
+  pub module WordBreak = {
+    /**
+    A value of `word-break`.
+    */
+    pub type t = Normal | BreakAll | KeepAll
+
+    let text = (v: t): string =>
+      switch v {
+      | Normal => "normal"
+      | BreakAll => "break-all"
+      | KeepAll => "keep-all"
+      }
+  }
+
+  /**
+  Whether a long word may break to fit its line: `overflow-wrap`.
+  */
+  pub module OverflowWrap = {
+    /**
+    A value of `overflow-wrap`.
+    */
+    pub type t = Normal | BreakWord | Anywhere
+
+    let text = (v: t): string =>
+      switch v {
+      | Normal => "normal"
+      | BreakWord => "break-word"
+      | Anywhere => "anywhere"
+      }
+  }
+
+  /**
+  How an inline element sits on its line: `vertical-align`.
+  */
+  pub module VerticalAlign = {
+    /**
+    A value of `vertical-align`.
+    */
+    pub type t =
+      | Baseline
+      | Top
+      | Middle
+      | Bottom
+      | TextTop
+      | TextBottom
+      | Sub
+      | Super
+
+    let text = (v: t): string =>
+      switch v {
+      | Baseline => "baseline"
+      | Top => "top"
+      | Middle => "middle"
+      | Bottom => "bottom"
+      | TextTop => "text-top"
+      | TextBottom => "text-bottom"
+      | Sub => "sub"
+      | Super => "super"
+      }
+  }
+
+  /**
+  How a border or an outline is drawn: `border-style` and `outline-style`.
+  */
+  pub module LineStyle = {
+    /**
+    A value of the properties above.
+    */
+    pub type t =
+      | None
+      | Solid
+      | Dashed
+      | Dotted
+      | Double
+      | Groove
+      | Ridge
+      | Inset
+      | Outset
+      | Hidden
+
+    let text = (v: t): string =>
+      switch v {
+      | None => "none"
+      | Solid => "solid"
+      | Dashed => "dashed"
+      | Dotted => "dotted"
+      | Double => "double"
+      | Groove => "groove"
+      | Ridge => "ridge"
+      | Inset => "inset"
+      | Outset => "outset"
+      | Hidden => "hidden"
+      }
+  }
+
+  /**
+  The mouse pointer over an element: `cursor`.
+  */
+  pub module Cursor = {
+    /**
+    A value of `cursor`.
+    */
+    pub type t =
+      | Auto
+      | Default
+      | None
+      | Pointer
+      | Text
+      | Move
+      | Wait
+      | Help
+      | Progress
+      | Crosshair
+      | NotAllowed
+      | Grab
+      | Grabbing
+
+    let text = (v: t): string =>
+      switch v {
+      | Auto => "auto"
+      | Default => "default"
+      | None => "none"
+      | Pointer => "pointer"
+      | Text => "text"
+      | Move => "move"
+      | Wait => "wait"
+      | Help => "help"
+      | Progress => "progress"
+      | Crosshair => "crosshair"
+      | NotAllowed => "not-allowed"
+      | Grab => "grab"
+      | Grabbing => "grabbing"
+      }
+  }
+
+  /**
+  Whether an element receives the mouse: `pointer-events`.
+  */
+  pub module PointerEvents = {
+    /**
+    A value of `pointer-events`.
+    */
+    pub type t = Auto | None
+
+    let text = (v: t): string =>
+      switch v {
+      | Auto => "auto"
+      | None => "none"
+      }
+  }
+
+  /**
+  Whether text can be selected: `user-select`.
+  */
+  pub module UserSelect = {
+    /**
+    A value of `user-select`.
+    */
+    pub type t = Auto | None | Text | All
+
+    let text = (v: t): string =>
+      switch v {
+      | Auto => "auto"
+      | None => "none"
+      | Text => "text"
+      | All => "all"
+      }
+  }
+
+  /**
+  The marker of a list item: `list-style-type`.
+  */
+  pub module ListStyleType = {
+    /**
+    A value of `list-style-type`.
+    */
+    pub type t =
+      | None
+      | Disc
+      | Circle
+      | Square
+      | Decimal
+
+    let text = (v: t): string =>
+      switch v {
+      | None => "none"
+      | Disc => "disc"
+      | Circle => "circle"
+      | Square => "square"
+      | Decimal => "decimal"
+      }
+  }
+
+  /**
+  How an image or a video fills its box: `object-fit`.
+  */
+  pub module ObjectFit = {
+    /**
+    A value of `object-fit`.
+    */
+    pub type t =
+      | Fill
+      | Contain
+      | Cover
+      | None
+      | ScaleDown
+
+    let text = (v: t): string =>
+      switch v {
+      | Fill => "fill"
+      | Contain => "contain"
+      | Cover => "cover"
+      | None => "none"
+      | ScaleDown => "scale-down"
+      }
+  }
+
+  /**
+  How heavy text is: `font-weight`, as a word or a number from 1 to 1000
+  (`Weight(600)`).
+  */
+  pub module FontWeight = {
+    /**
+    A value of `font-weight`.
+    */
+    pub type t = Normal | Bold | Bolder | Lighter | Weight(int)
+
+    let text = (v: t, caller: string): string =>
+      switch v {
+      | Normal => "normal"
+      | Bold => "bold"
+      | Bolder => "bolder"
+      | Lighter => "lighter"
+      | Weight(n) =>
+        if n >= 1 && n <= 1000 {
+          Int.toString(n)
+        } else {
+          panic(`${caller}: font weight ${Int.toString(n)} is not from 1 to 1000`)
+        }
+      }
+  }
+
+  /**
+  The declarations of an element or a rule: each field is a property, named
+  as in JavaScript (`backgroundColor` is `background-color`), and left out
+  when not set. `unsafe` holds properties that have no field, written with
+  `unsafe`. `{}` is a block, not a record, so the empty one is `empty`.
+  */
+  pub type t = {
+    display?: Display.t,
+    position?: Position.t,
+    top?: length,
+    right?: length,
+    bottom?: length,
+    left?: length,
+    inset?: length,
+    zIndex?: int,
+    boxSizing?: BoxSizing.t,
+    overflow?: Overflow.t,
+    overflowX?: Overflow.t,
+    overflowY?: Overflow.t,
+    visibility?: Visibility.t,
+    opacity?: float,
+    flexDirection?: FlexDirection.t,
+    flexWrap?: FlexWrap.t,
+    flexGrow?: float,
+    flexShrink?: float,
+    flexBasis?: length,
+    order?: int,
+    alignItems?: Align.t,
+    alignSelf?: Align.t,
+    alignContent?: Content.t,
+    justifyContent?: Content.t,
+    justifyItems?: Align.t,
+    justifySelf?: Align.t,
+    gap?: length,
+    rowGap?: length,
+    columnGap?: length,
+    gridTemplateColumns?: string,
+    gridTemplateRows?: string,
+    gridColumn?: string,
+    gridRow?: string,
+    gridAutoFlow?: GridAutoFlow.t,
+    width?: length,
+    height?: length,
+    minWidth?: length,
+    minHeight?: length,
+    maxWidth?: length,
+    maxHeight?: length,
+    aspectRatio?: float,
+    margin?: length,
+    marginTop?: length,
+    marginRight?: length,
+    marginBottom?: length,
+    marginLeft?: length,
+    padding?: length,
+    paddingTop?: length,
+    paddingRight?: length,
+    paddingBottom?: length,
+    paddingLeft?: length,
+    color?: color,
+    backgroundColor?: color,
+    backgroundImage?: string,
+    fontFamily?: string,
+    fontSize?: length,
+    fontWeight?: FontWeight.t,
+    fontStyle?: FontStyle.t,
+    lineHeight?: float,
+    letterSpacing?: length,
+    textAlign?: TextAlign.t,
+    textDecorationLine?: TextDecorationLine.t,
+    textDecorationColor?: color,
+    textTransform?: TextTransform.t,
+    whiteSpace?: WhiteSpace.t,
+    textOverflow?: TextOverflow.t,
+    wordBreak?: WordBreak.t,
+    overflowWrap?: OverflowWrap.t,
+    verticalAlign?: VerticalAlign.t,
+    borderWidth?: length,
+    borderStyle?: LineStyle.t,
+    borderColor?: color,
+    borderRadius?: length,
+    outlineWidth?: length,
+    outlineStyle?: LineStyle.t,
+    outlineColor?: color,
+    outlineOffset?: length,
+    boxShadow?: string,
+    cursor?: Cursor.t,
+    pointerEvents?: PointerEvents.t,
+    userSelect?: UserSelect.t,
+    listStyleType?: ListStyleType.t,
+    objectFit?: ObjectFit.t,
+    transition?: string,
+    transform?: string,
+    unsafe?: array<(string, string)>,
+  }
+
+  /**
+  `empty` is the CSS with no declaration, as `{}` is a block (D260).
+
+  ## Examples
+
+  ```hex
+  Html.div([Html.css(Html.Css.empty)], [])->Html.toString == "<div style=\"\"></div>"
+  ```
+  */
+  pub let empty: t = {display: ?None}
+
+  /**
+  `unsafe(css, name, value)` returns `css` with a property it has no field
+  for, as `ReactDOM.Style.unsafeAddProp` does. Neither can leave its
+  declaration: the name keeps only letters, digits, `-` and `_`, and the
+  value loses `;`, `{`, `}`, `<`, `\`, line breaks, and a `*` right after a
+  `/`, which would start a comment. A name left empty writes nothing.
+
+  ## Examples
+
+  ```hex
+  let css = Html.Css.empty->Html.Css.unsafe("scroll-snap-type", "x mandatory")
+  let page = Html.div([Html.css(css)], [])
+  page->Html.toString == "<div style=\"scroll-snap-type: x mandatory\"></div>"
+  let bad = Html.Css.empty->Html.Css.unsafe("color", "red; }</style>")
+  let html = Html.div([Html.css(bad)], [])->Html.toString
+  html == "<div style=\"color: red /style&gt;\"></div>"
+  ```
+  */
+  pub let unsafe = (css: t, name: string, value: string): t => {
+    let before = Option.getOr(css.unsafe, [])
+    {...css, unsafe: before->Array.concat([(name, value)])}
+  }
+
+  /**
+  A rule of a style sheet: a selector and its declarations, written by
+  `sheet`.
+  */
+  pub opaque type rule = Rule(Selector.t, t)
+
+  /**
+  `rule(selector, css)` returns the rule that gives the elements `selector`
+  matches the declarations of `css`.
+
+  ## Examples
+
+  ```hex
+  open Html.Css
+  let r = rule(Selector.Class("done"), {display: Display.None})
+  sheet([r]) == ".done {\n  display: none;\n}\n"
+  ```
+  */
+  pub let rule = (selector: Selector.t, css: t): rule => Rule(selector, css)
+
+  // `x` as CSS writes a number: without a `.0` at its end.
+  let number = (x: float, what: string, caller: string): string => {
+    if !Float.isFinite(x) {
+      panic(`${caller}: ${what} is ${x}, not a finite number`)
+    }
+    let text = `${x}`
+    if text->String.endsWith(".0") {
+      text->String.slice(0, String.length(text) - 2)
+    } else {
+      text
+    }
+  }
+
+  let lengthText = (v: length, caller: string): string =>
+    switch v {
+    | Px(n) => `${Int.toString(n)}px`
+    | Rem(x) => `${number(x, "a length", caller)}rem`
+    | Em(x) => `${number(x, "a length", caller)}em`
+    | Percent(x) => `${number(x, "a length", caller)}%`
+    | Vw(x) => `${number(x, "a length", caller)}vw`
+    | Vh(x) => `${number(x, "a length", caller)}vh`
+    | Zero => "0"
+    | Auto => "auto"
+    }
+
+  let isHexDigit = (n: int): bool =>
+    n >= 48 && n <= 57 || n >= 97 && n <= 102 || n >= 65 && n <= 70
+
+  let channel = (n: int, caller: string): string =>
+    if n >= 0 && n <= 255 {
+      Int.toString(n)
+    } else {
+      panic(`${caller}: the color channel ${Int.toString(n)} is not from 0 to 255`)
+    }
+
+  // Whether `name` can be the name of a CSS variable after its `--`.
+  let variable = (name: string): bool => {
+    let codes = name->String.chars->Array.map(Char.codePoint)
+    let mut ok = Array.length(codes) > 0 && !name->String.startsWith("--")
+    for n in codes {
+      let letter = n >= 97 && n <= 122 || n >= 65 && n <= 90
+      if !(letter || n >= 48 && n <= 57 || n == 45 || n == 95 || n >= 128) {
+        ok = false
+      }
+    }
+    ok
+  }
+
+  let colorText = (v: color, caller: string): string =>
+    switch v {
+    | Hex(digits) => {
+        let codes = digits->String.chars->Array.map(Char.codePoint)
+        let count = Array.length(codes)
+        let sized = count == 3 || count == 4 || count == 6 || count == 8
+        if sized && codes->Array.every(isHexDigit) {
+          `#${digits}`
+        } else {
+          panic(
+            `${caller}: "${digits}" is not a hex color: 3, 4, 6 or 8 hex digits, without "#"`,
+          )
+        }
+      }
+    | Rgb(r, g, b) =>
+      `rgb(${channel(r, caller)}, ${channel(g, caller)}, ${channel(b, caller)})`
+    | Rgba(r, g, b, a) => {
+        if !(a >= 0.0 && a <= 1.0) {
+          panic(`${caller}: the alpha ${a} is not from 0.0 to 1.0`)
+        }
+        let rgb = `${channel(r, caller)}, ${channel(g, caller)}, ${channel(b, caller)}`
+        `rgba(${rgb}, ${number(a, "an alpha", caller)})`
+      }
+    | Var(name) =>
+      if variable(name) {
+        `var(--${name})`
+      } else {
+        panic(
+          `${caller}: "${name}" is not the name of a CSS variable: letters, digits, "-" and "_", without its "--" (Var("accent") is var(--accent))`,
+        )
+      }
+    }
+
+  // `text` without what could end its declaration or its rule: `;`, `{`,
+  // `}`, `<`, `\`, line breaks, and a `*` right after a `/`.
+  let filtered = (text: string): string => {
+    let mut out = ""
+    let mut slash = false
+    for c in text->String.chars {
+      let n = Char.codePoint(c)
+      let ends = n == 59 || n == 123 || n == 125 || n == 60 || n == 92
+      let breaks = n == 10 || n == 13 || n == 12
+      if !(ends || breaks || n == 42 && slash) {
+        out = `${out}${c}`
+        slash = n == 47
+      }
+    }
+    out
+  }
+
+  // A property's name with only letters, digits, `-` and `_`.
+  let filteredName = (name: string): string => {
+    let mut out = ""
+    for c in name->String.chars {
+      let n = Char.codePoint(c)
+      let letter = n >= 97 && n <= 122 || n >= 65 && n <= 90
+      if letter || n >= 48 && n <= 57 || n == 45 || n == 95 {
+        out = `${out}${c}`
+      }
+    }
+    out
+  }
+
+  let one = (
+    name: string,
+    value: option<'a>,
+    show: 'a => string,
+  ): option<(string, string)> =>
+    switch value {
+    | Some(v) => Some((name, show(v)))
+    | None => None
+    }
+
+  // The declarations of `css`, as names and values, in the order of its
+  // fields, then those of `unsafe`.
+  pub(package) let declarations = (
+    css: t,
+    caller: string,
+  ): array<(string, string)> => {
+    let len = (v: length): string => lengthText(v, caller)
+    let col = (v: color): string => colorText(v, caller)
+    let int = (n: int): string => Int.toString(n)
+    let num = (what: string): (float => string) => x => number(x, what, caller)
+    let str = (v: string): string => filtered(v)
+    let all = [
+
+      one("display", css.display, Display.text),
+      one("position", css.position, Position.text),
+      one("top", css.top, len),
+      one("right", css.right, len),
+      one("bottom", css.bottom, len),
+      one("left", css.left, len),
+      one("inset", css.inset, len),
+      one("z-index", css.zIndex, int),
+      one("box-sizing", css.boxSizing, BoxSizing.text),
+      one("overflow", css.overflow, Overflow.text),
+      one("overflow-x", css.overflowX, Overflow.text),
+      one("overflow-y", css.overflowY, Overflow.text),
+      one("visibility", css.visibility, Visibility.text),
+      one("opacity", css.opacity, num("`opacity`")),
+      one("flex-direction", css.flexDirection, FlexDirection.text),
+      one("flex-wrap", css.flexWrap, FlexWrap.text),
+      one("flex-grow", css.flexGrow, num("`flex-grow`")),
+      one("flex-shrink", css.flexShrink, num("`flex-shrink`")),
+      one("flex-basis", css.flexBasis, len),
+      one("order", css.order, int),
+      one("align-items", css.alignItems, Align.text),
+      one("align-self", css.alignSelf, Align.text),
+      one("align-content", css.alignContent, Content.text),
+      one("justify-content", css.justifyContent, Content.text),
+      one("justify-items", css.justifyItems, Align.text),
+      one("justify-self", css.justifySelf, Align.text),
+      one("gap", css.gap, len),
+      one("row-gap", css.rowGap, len),
+      one("column-gap", css.columnGap, len),
+      one("grid-template-columns", css.gridTemplateColumns, str),
+      one("grid-template-rows", css.gridTemplateRows, str),
+      one("grid-column", css.gridColumn, str),
+      one("grid-row", css.gridRow, str),
+      one("grid-auto-flow", css.gridAutoFlow, GridAutoFlow.text),
+      one("width", css.width, len),
+      one("height", css.height, len),
+      one("min-width", css.minWidth, len),
+      one("min-height", css.minHeight, len),
+      one("max-width", css.maxWidth, len),
+      one("max-height", css.maxHeight, len),
+      one("aspect-ratio", css.aspectRatio, num("`aspect-ratio`")),
+      one("margin", css.margin, len),
+      one("margin-top", css.marginTop, len),
+      one("margin-right", css.marginRight, len),
+      one("margin-bottom", css.marginBottom, len),
+      one("margin-left", css.marginLeft, len),
+      one("padding", css.padding, len),
+      one("padding-top", css.paddingTop, len),
+      one("padding-right", css.paddingRight, len),
+      one("padding-bottom", css.paddingBottom, len),
+      one("padding-left", css.paddingLeft, len),
+      one("color", css.color, col),
+      one("background-color", css.backgroundColor, col),
+      one("background-image", css.backgroundImage, str),
+      one("font-family", css.fontFamily, str),
+      one("font-size", css.fontSize, len),
+      one("font-weight", css.fontWeight, v => FontWeight.text(v, caller)),
+      one("font-style", css.fontStyle, FontStyle.text),
+      one("line-height", css.lineHeight, num("`line-height`")),
+      one("letter-spacing", css.letterSpacing, len),
+      one("text-align", css.textAlign, TextAlign.text),
+      one("text-decoration-line", css.textDecorationLine, TextDecorationLine.text),
+      one("text-decoration-color", css.textDecorationColor, col),
+      one("text-transform", css.textTransform, TextTransform.text),
+      one("white-space", css.whiteSpace, WhiteSpace.text),
+      one("text-overflow", css.textOverflow, TextOverflow.text),
+      one("word-break", css.wordBreak, WordBreak.text),
+      one("overflow-wrap", css.overflowWrap, OverflowWrap.text),
+      one("vertical-align", css.verticalAlign, VerticalAlign.text),
+      one("border-width", css.borderWidth, len),
+      one("border-style", css.borderStyle, LineStyle.text),
+      one("border-color", css.borderColor, col),
+      one("border-radius", css.borderRadius, len),
+      one("outline-width", css.outlineWidth, len),
+      one("outline-style", css.outlineStyle, LineStyle.text),
+      one("outline-color", css.outlineColor, col),
+      one("outline-offset", css.outlineOffset, len),
+      one("box-shadow", css.boxShadow, str),
+      one("cursor", css.cursor, Cursor.text),
+      one("pointer-events", css.pointerEvents, PointerEvents.text),
+      one("user-select", css.userSelect, UserSelect.text),
+      one("list-style-type", css.listStyleType, ListStyleType.text),
+      one("object-fit", css.objectFit, ObjectFit.text),
+      one("transition", css.transition, str),
+      one("transform", css.transform, str),
+    ]
+    let mut out = all->Array.filterMap(d => d)
+    for pair in Option.getOr(css.unsafe, []) {
+      let (name, value) = pair
+      let name = filteredName(name)
+      if name != "" {
+        out->Array.push((name, filtered(value)))
+      }
+    }
+    out
+  }
+
+  // `css` as the value of a `style` attribute.
+  pub(package) let inline = (css: t, caller: string): string =>
+    declarations(css, caller)
+      ->Array.map(d => {
+        let (name, value) = d
+        `${name}: ${value}`
+      })
+      ->Array.join("; ")
+
+  /**
+  `sheet(rules)` returns the text of a style sheet with `rules`, in order:
+  the text of a `style` element (`Html.style([], [Html.text(sheet)])`) or of
+  a `.css` file a route serves.
+
+  ## Examples
+
+  ```hex
+  open Htmx.Css
+  open Html.Css
+  let done = Class("show-active")->descendant(Li)->dot("done")
+  let rules = [
+    rule(done, {display: Display.None}),
+    rule(Li, {padding: Px(4), color: Hex("333")}),
+  ]
+  sheet(rules) == ".show-active li.done {\n  display: none;\n}\nli {\n  padding: 4px;\n  color: #333;\n}\n"
+  ```
+  */
+  pub let sheet = (rules: array<rule>): string =>
+    rules
+      ->Array.map(r => {
+        let Rule(selector, css) = r
+        let lines = declarations(css, "Html.Css.sheet")
+          ->Array.map(d => {
+            let (name, value) = d
+            `  ${name}: ${value};\n`
+          })
+        let head = Selector.alone(selector, "Html.Css.sheet")
+        `${head} {\n${Array.join(lines, "")}}\n`
+      })
+      ->Array.join("")
+}
+
+/**
+`css(declarations)` returns the attribute `style` with `declarations`,
+written as CSS (`Html.Css`).
+
+## Examples
+
+```hex
+open Html.Css
+let box = {display: Display.Flex, padding: Px(8), color: Var("ink")}
+let page = Html.div([Html.css(box)], [])
+page->Html.toString == "<div style=\"display: flex; padding: 8px; color: var(--ink)\"></div>"
+```
+*/
+pub let css = (declarations: Css.t): Attr.t =>
+  Attr.custom("style", Css.inline(declarations, "Html.css"))

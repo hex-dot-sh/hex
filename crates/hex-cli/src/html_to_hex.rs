@@ -1128,7 +1128,7 @@ mod tests {
         // listed as left out, so that the two do not drift apart.
         let html = pub_items("Html");
         let not_elements = [
-            "text", "raw", "fragment", "node", "toString", "render", "renderTo",
+            "text", "raw", "fragment", "node", "toString", "render", "renderTo", "css",
         ];
         let elements = set(html
             .values
@@ -1214,8 +1214,9 @@ mod tests {
             htmx.constructors["target"],
             constructors(css::TARGET_WORDS, &["This", "Id", "Matches"])
         );
+        // T257: `Htmx.Css` is `include Html.Css.Selector` (D275).
         assert_eq!(
-            htmx.constructors["Css.t"],
+            html.constructors["Css.Selector.t"],
             set(css::ELEMENTS
                 .iter()
                 .map(|e| css::element_constructor(e))

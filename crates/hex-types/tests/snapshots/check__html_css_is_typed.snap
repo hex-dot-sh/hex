@@ -1,0 +1,66 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r##\"let a = Html.css({dispaly: Html.Css.Display.Flex})\nlet b = Html.css({backgroundColour: Html.Css.Hex(\"fff\")})\nlet c = Html.css({padding: Html.Css.Display.Flex})\nlet d = Html.css({color: \"red\"})\nlet e = Html.css({justifyContent: Html.Css.Align.Center})\nlet f = Html.Css.rule(\".done\", Html.Css.empty)\nlet g = Html.Css.rule(Htmx.Css.Li->Htmx.Css.dot(\"done\"), {display: Html.Css.Display.None})\n\"##)"
+---
+a: Attr.t
+b: Attr.t
+c: Attr.t
+d: Attr.t
+e: Attr.t
+f: Html.Css.rule
+g: Html.Css.rule
+
+error: `t` has no field `dispaly`
+ --> test.hex:1:19
+  |
+1 | let a = Html.css({dispaly: Html.Css.Display.Flex})
+  |                   ^^^^^^^ unknown field
+  |
+  = help: did you mean `display`?
+
+error: `t` has no field `backgroundColour`
+ --> test.hex:2:19
+  |
+2 | let b = Html.css({backgroundColour: Html.Css.Hex("fff")})
+  |                   ^^^^^^^^^^^^^^^^ unknown field
+  |
+  = help: did you mean `backgroundColor`?
+
+error: mismatched types
+    --> test.hex:3:28
+     |
+   3 | let c = Html.css({padding: Html.Css.Display.Flex})
+     |                            ^^^^^^^^^^^^^^^^^^^^^ expected `Html.Css.length`, found `Html.Css.Display.t`
+    ::: hex/Html.hex:2551:5
+     |
+2551 |     padding?: length,
+     |     ------- the field's type is declared here
+
+error: mismatched types
+    --> test.hex:4:26
+     |
+   4 | let d = Html.css({color: "red"})
+     |                          ^^^^^ expected `Html.Css.color`, found `string`
+    ::: hex/Html.hex:2556:5
+     |
+2556 |     color?: color,
+     |     ----- the field's type is declared here
+
+error: mismatched types
+    --> test.hex:5:35
+     |
+   5 | let e = Html.css({justifyContent: Html.Css.Align.Center})
+     |                                   ^^^^^^^^^^^^^^^^^^^^^ expected `Html.Css.Content.t`, found `Html.Css.Align.t`
+    ::: hex/Html.hex:2528:5
+     |
+2528 |     justifyContent?: Content.t,
+     |     -------------- the field's type is declared here
+
+error: mismatched types
+ --> test.hex:6:23
+  |
+6 | let f = Html.Css.rule(".done", Html.Css.empty)
+  |         ------------- the parameter's type comes from here
+  |                       ^^^^^^^ expected `Html.Css.Selector.t`, found `string`
+  |
+  = help: `Htmx` takes no CSS selector as a string: write `Htmx.Css.Class("done")`

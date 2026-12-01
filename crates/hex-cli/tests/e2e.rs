@@ -14191,6 +14191,81 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn html_css_inline_and_sheets() {
+    // T257 (stdlib §5, D274-D277): `Html.Css.t` is one record with
+    // optional fields, written inline by `Html.css` and as rules by
+    // `Html.Css.sheet`, in the order of its fields. Values are typed and
+    // checked when written; `unsafe` and free text lose what could end a
+    // declaration or a rule. The selectors are `Html.Css.Selector`, which
+    // `Htmx.Css` is too, and its short functions join them with `->`.
+    let run = run(
+        "htmlcss",
+        r##"open Htmx.Css
+open Html.Css
+
+let show = (css: Html.Css.t) => Console.log(Html.div([Html.css(css)], [])->Html.toString)
+
+let panics = (f: () => 'a) =>
+  switch Task.isolate(f) {
+  | Ok(_) => Console.log("no panic")
+  | Error(p) => Console.log(p.message)
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log("-- inline")
+  show(empty)
+  show({display: Display.Flex, padding: Px(8)})
+  show({padding: Px(8), display: Display.Flex})
+  show({width: Percent(50.0), height: Vh(100.0), maxWidth: Rem(40.5), margin: Auto, top: Zero, left: Px(-4), fontSize: Em(1.25), minWidth: Vw(10.0)})
+  show({color: Hex("0af"), backgroundColor: Rgb(0, 170, 255), borderColor: Rgba(0, 0, 0, 0.5), outlineColor: Var("accent"), textDecorationColor: Hex("12345678")})
+  show({opacity: 0.0, flexGrow: 1.0, flexShrink: 0.5, lineHeight: 1.5, aspectRatio: 1.75, zIndex: -1, order: 2})
+  show({fontWeight: FontWeight.Weight(600), textAlign: TextAlign.Center, alignItems: Align.Center, justifyContent: Content.SpaceBetween, whiteSpace: WhiteSpace.NoWrap, gridAutoFlow: GridAutoFlow.RowDense})
+  show({fontFamily: "\"Inter\", sans-serif", gridTemplateColumns: "repeat(3, 1fr)", transition: "opacity 0.2s"})
+  Console.log("-- unsafe")
+  show(empty->unsafe("scroll-snap-type", "x mandatory")->unsafe("--gap", "4px"))
+  show({display: Display.Block}->unsafe("color", "red; } body { color: blue"))
+  show(empty->unsafe("a:b c", "x</style><script>"))
+  show(empty->unsafe(";{}", "dropped"))
+  show({fontFamily: "a/*b*/c\\;\nd"})
+  Console.log("-- sheet")
+  let done = Class("show-active")->descendant(Li)->dot("done")
+  Console.log(sheet([
+    rule(done, {display: Display.None}),
+    rule(Ul->dot("todo")->child(Li), {padding: Px(4), borderStyle: LineStyle.Solid, borderWidth: Px(1)}),
+    rule(Form->hash("search")->descendant(Input)->attrIs("type", "text"), {width: Percent(100.0)}),
+    rule(Input->attr("disabled")->or(Button->attr("disabled")), {cursor: Cursor.NotAllowed}),
+    rule(Nav->descendant(A)->with(Class("on")), empty),
+    rule(H1->or(H2)->dot("x"), {fontStyle: FontStyle.Italic}),
+    rule(Class("md:flex"), {display: Display.Flex}),
+  ]))
+  Console.log(sheet([]))
+  Console.log(Html.style([], [Html.text(sheet([rule(P, {fontFamily: "</style>"})]))])->Html.toString)
+  Console.log(`${Html.Css.Selector.Li == Htmx.Css.Li}`)
+  Console.log("-- panics")
+  panics(() => show({color: Hex("blue")}))
+  panics(() => show({color: Hex("#fff")}))
+  panics(() => show({color: Hex("12345")}))
+  panics(() => show({color: Rgb(256, 0, 0)}))
+  panics(() => show({color: Rgb(0, -1, 0)}))
+  panics(() => show({color: Rgba(0, 0, 0, 1.5)}))
+  panics(() => show({color: Var("--accent")}))
+  panics(() => show({color: Var("a b")}))
+  panics(() => show({color: Var("")}))
+  panics(() => show({width: Rem(0.0 / 0.0)}))
+  panics(() => show({opacity: 1.0 / 0.0}))
+  panics(() => show({fontWeight: FontWeight.Weight(0)}))
+  panics(() => sheet([rule(Class(""), {color: Hex("fff")})]))
+  panics(() => sheet([rule(Li, {padding: Percent(0.0 / 0.0)})]))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
 fn typed_routes_answer_link_and_refuse() {
     // T172 (D109, D143): the routes of `@deriving(Http.Route)` are written
     // once: `Http.routes` answers each through one `switch`, and

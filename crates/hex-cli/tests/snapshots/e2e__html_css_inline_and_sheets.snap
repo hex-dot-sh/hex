@@ -1,0 +1,64 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+-- inline
+<div style=""></div>
+<div style="display: flex; padding: 8px"></div>
+<div style="display: flex; padding: 8px"></div>
+<div style="top: 0; left: -4px; width: 50%; height: 100vh; min-width: 10vw; max-width: 40.5rem; margin: auto; font-size: 1.25em"></div>
+<div style="color: #0af; background-color: rgb(0, 170, 255); text-decoration-color: #12345678; border-color: rgba(0, 0, 0, 0.5); outline-color: var(--accent)"></div>
+<div style="z-index: -1; opacity: 0; flex-grow: 1; flex-shrink: 0.5; order: 2; aspect-ratio: 1.75; line-height: 1.5"></div>
+<div style="align-items: center; justify-content: space-between; grid-auto-flow: row dense; font-weight: 600; text-align: center; white-space: nowrap"></div>
+<div style="grid-template-columns: repeat(3, 1fr); font-family: &quot;Inter&quot;, sans-serif; transition: opacity 0.2s"></div>
+-- unsafe
+<div style="scroll-snap-type: x mandatory; --gap: 4px"></div>
+<div style="display: block; color: red  body  color: blue"></div>
+<div style="abc: x/style&gt;script&gt;"></div>
+<div style=""></div>
+<div style="font-family: a/b*/cd"></div>
+-- sheet
+.show-active li.done {
+  display: none;
+}
+ul.todo > li {
+  padding: 4px;
+  border-width: 1px;
+  border-style: solid;
+}
+form#search input[type="text"] {
+  width: 100%;
+}
+input[disabled], button[disabled] {
+  cursor: not-allowed;
+}
+nav a.on {
+}
+:is(h1, h2).x {
+  font-style: italic;
+}
+.md\3a flex {
+  display: flex;
+}
+
+
+<style>p {
+  font-family: /style>;
+}
+</style>
+true
+-- panics
+Html.css: "blue" is not a hex color: 3, 4, 6 or 8 hex digits, without "#"
+Html.css: "#fff" is not a hex color: 3, 4, 6 or 8 hex digits, without "#"
+Html.css: "12345" is not a hex color: 3, 4, 6 or 8 hex digits, without "#"
+Html.css: the color channel 256 is not from 0 to 255
+Html.css: the color channel -1 is not from 0 to 255
+Html.css: the alpha 1.5 is not from 0.0 to 1.0
+Html.css: "--accent" is not the name of a CSS variable: letters, digits, "-" and "_", without its "--" (Var("accent") is var(--accent))
+Html.css: "a b" is not the name of a CSS variable: letters, digits, "-" and "_", without its "--" (Var("accent") is var(--accent))
+Html.css: "" is not the name of a CSS variable: letters, digits, "-" and "_", without its "--" (Var("accent") is var(--accent))
+Html.css: a length is NaN, not a finite number
+Html.css: `opacity` is Infinity, not a finite number
+Html.css: font weight 0 is not from 1 to 1000
+Html.Css.sheet: the name of a class is empty
+Html.Css.sheet: a length is NaN, not a finite number
