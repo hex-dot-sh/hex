@@ -1,0 +1,188 @@
+// The answers to the routes of `Routes`, and the router around them: the
+// middleware, the public folder, and the page for a path no route takes.
+
+pub type config = {
+  key: Http.Cookie.key,
+  uploads: Uploads.store,
+  hub: Chat.hub,
+  // How long each step of the work on an upload takes, in milliseconds,
+  // so its progress can be seen.
+  stepMs: int,
+}
+
+pub type appError =
+  | BadRequest(string)
+  | Unauthorized
+  | NotFound
+  | Form(Http.httpError)
+
+// htmx 4 swaps an error into the page too (`Pages.files` sends it to
+// `Pages.uploadError`), so it is HTML, with the visitor's text escaped by
+// `Html.text`.
+let toResponse = (e: appError): Http.response =>
+  switch e {
+  | BadRequest(why) => Http.html(Html.text(why), ~status=400)
+  | Unauthorized => Http.html(Html.text("sign in first"), ~status=401)
+  | NotFound => Http.html(Html.text("not found"), ~status=404)
+  | Form(e) => Http.html(Html.text(`${e}`), ~status=Http.errorStatus(e))
+  }
+
+// The name of the visitor, from the cookie `login` signed.
+let user = (config: config, req: Http.request): option<string> =>
+  Http.Cookie.getSigned(req, config.key, "session")
+
+let signedIn = (config: config, req: Http.request): result<string, appError> =>
+  user(config, req)->Option.okOr(Unauthorized)
+
+// The answer that sends the browser to `path`, as a `GET`.
+let seeOther = (path: string): Http.response => {
+  ...Http.text("", ~status=303),
+  headers: Http.Headers.fromArray([("location", path)]),
+}
+
+let home = (config: config, req: Http.request): Http.response => {
+  let token = Http.Request.csrfToken(req)
+  switch user(config, req) {
+  | Some(name) =>
+    Http.html(
+      Pages.room(~user=name, ~token, ~uploads=Uploads.all(config.uploads)),
+    )
+  | None => Http.html(Pages.login(~token))
+  }
+}
+
+// A plain form, so the answer sends the browser back to the room, which
+// opens its socket with the new cookie.
+let login = (
+  config: config,
+  req: Http.request,
+): result<Http.response, appError> => {
+  let form = req->Http.Request.formData->Result.mapError(e => Form(e))?
+  let name = form->Form.get("name")->Option.getOr("")->String.trim
+  if name == "" || String.length(name) > 40 {
+    let token = Http.Request.csrfToken(req)
+    let error = "give a name of 1 to 40 characters"
+    return Ok(Http.html(Pages.login(~token, ~error), ~status=400))
+  }
+  Ok(
+    seeOther(Http.href(Routes.Home))
+    ->Http.Cookie.setSigned(
+      config.key,
+      "session",
+      name,
+      ~maxAge=Duration.seconds(12 * 3600),
+    ),
+  )
+}
+
+let logout = (): Http.response =>
+  seeOther(Http.href(Routes.Home))->Http.Cookie.delete("session")
+
+// A fragment for htmx, a page for a browser without it.
+let search = (req: Http.request, q: option<string>): Http.response => {
+  let found = Notes.search(q->Option.getOr(""))
+  if Htmx.Request.isHtmx(req) {
+    Http.html(Pages.foundNotes(found))
+  } else {
+    Http.html(Pages.searchPage(found, ~token=Http.Request.csrfToken(req)))
+  }
+}
+
+let note = (req: Http.request, id: int): result<Http.response, appError> => {
+  let n = Notes.find(id)->Option.okOr(NotFound)?
+  if Htmx.Request.isHtmx(req) {
+    Ok(Http.html(Pages.note(n)))
+  } else {
+    Ok(Http.html(Pages.notePage(n, ~token=Http.Request.csrfToken(req))))
+  }
+}
+
+// A multipart form of one file of 1 MB at most; its CSRF token comes in
+// the header that `Pages.layout` has htmx send.
+let upload = (
+  config: config,
+  req: Http.request,
+): result<Http.response, appError> => {
+  let owner = signedIn(config, req)?
+  let form =
+    req
+    ->Http.Request.formData(~maxBytes=1048576, ~maxFiles=1)
+    ->Result.mapError(e => Form(e))?
+  let file = switch form->Form.getFile("file") {
+  | Some(f) if f.filename != "" => f
+  | _ => return Error(BadRequest("choose a file to upload"))
+  }
+  let data =
+    file->Form.bytes->Result.mapError(e => BadRequest(`cannot read it: ${e}`))?
+  let u = Uploads.add(config.uploads, file.filename, owner, data)
+  Ok(Http.html(Pages.uploaded(u)))
+}
+
+// The work on an upload, as server-sent events: one for each step, with
+// its number as the event's id, then what it found, then `done`, which
+// closes the connection (`Htmx.Sse.close`). A browser that reconnects
+// sends the last id it got, and the events go on after it.
+let progress = (
+  config: config,
+  req: Http.request,
+  id: int,
+): result<Http.response, appError> => {
+  let _ = signedIn(config, req)?
+  let u = Uploads.find(config.uploads, id)->Option.okOr(NotFound)?
+  let after =
+    Http.Sse.lastEventId(req)->Option.flatMap(Int.parse(_))->Option.getOr(0)
+  let (tx, rx) = Channel.bounded(1)
+  let feed = () => {
+    let mut lines = Uploads.linesUpTo(u.data, after)
+    for step in Math.max(after, 0) + 1 to Uploads.steps {
+      Task.sleep(~ms=config.stepMs)
+      lines = lines + Uploads.linesIn(u.data, step)
+      tx->Channel.send(Http.Sse.html(Pages.progressBar(step), ~id=`${step}`))
+    }
+    tx->Channel.send(Http.Sse.html(Pages.summary(lines)))
+    tx->Channel.send(Http.Sse.message("", ~event="done"))
+  }
+  Ok(Http.sse(rx, ~feed))
+}
+
+// The socket of the chat, for a visitor who has signed in. The handshake
+// is a `GET`, so the CSRF middleware lets it through, and
+// `Http.WebSocket.upgrade` refuses a page of another origin.
+let chat = (
+  config: config,
+  req: Http.request,
+): result<Http.response, appError> => {
+  let name = signedIn(config, req)?
+  Ok(Http.WebSocket.upgrade(req, conn => Chat.talk(config.hub, name, conn)))
+}
+
+/**
+The app: each request logged with its id, a panic answered with a 500,
+every form checked for its CSRF token, the files of `public/` under
+`/assets`, the routes of `Routes`, and a page for any other path.
+*/
+pub let routes = (config: config): Http.router<appError> => {
+  let handle = (req: Http.request, route: Routes.t) =>
+    switch route {
+    | Routes.Home => Ok(home(config, req))
+    | Routes.Login => login(config, req)
+    | Routes.Logout => Ok(logout())
+    | Routes.Search({q}) => Ok(search(req, q))
+    | Routes.Note({id}) => note(req, id)
+    | Routes.Upload => upload(config, req)
+    | Routes.Progress({id}) => progress(config, req, id)
+    | Routes.Chat => chat(config, req)
+    }
+  let missing = (req: Http.request) => {
+    let page = Pages.notFound(~token=Http.Request.csrfToken(req))
+    Ok(Http.html(page, ~status=404))
+  }
+  Http.router(~onError=toResponse)
+  ->Http.use(Http.Middleware.logger)
+  ->Http.use(Http.Middleware.requestId)
+  ->Http.use(Http.Middleware.recover)
+  ->Http.use(Http.Middleware.csrf(config.key))
+  ->Http.static("public", ~prefix="/assets")
+  ->Http.routes(handle)
+  ->Http.notFound(missing)
+}

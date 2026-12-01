@@ -1,0 +1,55 @@
+// Uploaded files, kept in memory while the server runs, and the work done
+// on each one in steps, whose progress the page shows as it goes.
+
+pub type upload = {id: int, name: string, owner: string, data: bytes}
+
+type shelf = {next: int, files: array<upload>}
+
+/** The uploads of a running server, shared by the tasks of its requests. */
+pub opaque type store = {shelf: Shared.t<shelf>}
+
+/** A store with no uploads. */
+pub let make = (): store => {shelf: Shared.make({next: 1, files: []})}
+
+/** Keeps `data`, a file called `name` that `owner` sent, and gives it its id. */
+pub let add = (s: store, name: string, owner: string, data: bytes): upload => {
+  let shelf = Shared.update(s.shelf, shelf => {
+    next: shelf.next + 1,
+    files: Array.concat(shelf.files, [{id: shelf.next, name, owner, data}]),
+  })
+  shelf.files[Array.length(shelf.files) - 1]
+}
+
+/** The upload with `id`, if there is one. */
+pub let find = (s: store, id: int): option<upload> =>
+  Shared.get(s.shelf).files->Array.find(f => f.id == id)
+
+/** Every upload, newest first. */
+pub let all = (s: store): array<upload> =>
+  Shared.get(s.shelf).files->Array.toReversed
+
+/** How many steps the work on a file takes: each is an event of its progress. */
+pub let steps = 10
+
+/**
+The lines of `data` in step `k` (1 to `steps`): the line breaks in its
+k-th tenth, and in the last step the line that does not end with one.
+*/
+pub let linesIn = (data: bytes, k: int): int => {
+  let n = Bytes.length(data)
+  let mut count = 0
+  for i in n * (k - 1) / steps to n * k / steps - 1 {
+    if data->Bytes.get(i) == Some(10) { count = count + 1 }
+  }
+  if k == steps && n > 0 && data->Bytes.get(n - 1) != Some(10) {
+    count = count + 1
+  }
+  count
+}
+
+/** The lines of `data` in its first `k` steps. */
+pub let linesUpTo = (data: bytes, k: int): int => {
+  let mut count = 0
+  for step in 1 to Math.min(k, steps) { count = count + linesIn(data, step) }
+  count
+}

@@ -2820,12 +2820,59 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   length`. Tidak ada body stream di sisi klien (`fetch` memberi
   `Body.Full`), jadi "juga saat distream" belum punya apa-apa untuk
   diuji. Program yang memakai `fetch` membawa dekompresor (+0,30 MB).
-- [ ] **T218: Contoh `examples/m6/htmx`** (D133–D135): halaman dengan
+- [x] **T218: Contoh `examples/m6/htmx`** (D133–D135): halaman dengan
   pencarian (`hx-preload`), aliran SSE untuk progres, obrolan lewat
   WebSocket (`hx-ws`), upload dengan form multipart, login dengan cookie
   bertanda tangan dan CSRF, dan file statis. Semua dijalankan dengan
   kedua backend dan diuji dengan `Http.test`, dan e2e HTTP lokal untuk
   SSE dan WebSocket.
+  - **Isi:** paket `examples/m6/htmx` (README di `examples/m6/`): route
+    bertipe, login dengan form biasa (`303`, cookie `session` bertanda
+    tangan), `Http.Middleware.logger`/`requestId`/`recover`/`csrf`
+    (token di field `_csrf`, dan di header `x-csrf-token` lewat
+    `Htmx.inherited(Htmx.headers(...))` di `body` untuk htmx),
+    `Http.static("public", ~prefix="/assets")`, `Http.notFound`;
+    pencarian dengan `Htmx.Preload.on(~event=Mouseover)`; upload
+    multipart (`formData(~maxBytes=1 MB, ~maxFiles=1)`) yang menjawab
+    dengan `Htmx.Sse.connect` ke progres sepuluh langkah (`Http.sse`,
+    id tiap langkah, lanjut dari `Last-Event-ID`, ditutup event `done`);
+    obrolan `Http.WebSocket.upgrade` dengan hub di `Shared` (channel per
+    halaman, `trySend` supaya halaman lambat tidak menahan yang lain,
+    sepuluh pesan terakhir untuk halaman baru), pesan dibaca
+    `Htmx.Ws.read` ke record `@deriving(Json)` dan dikirim sebagai
+    `Htmx.Ws.message`.
+  - **Test:** `hex test` di folder contoh (8 test: login dan CSRF,
+    static dan 404, pencarian, upload dan SSE, obrolan dengan dua
+    `Http.WebSocket.talk` bersarang, log dengan id, dan langkah serta
+    store); e2e `m6_htmx_example`: salinan contoh di-build dengan kedua
+    backend (Cranelift, dan LLVM lewat
+    `every_test_passes_with_release_builds`), server sungguhan dengan
+    `HEX_LEAK_CHECK`, semua bagian lewat HTTP mentah, SSE sampai `done`
+    dan lagi dengan `last-event-id: 9`, dua klien WebSocket bertopeng
+    (401 tanpa sesi, 403 dari origin lain), lalu `hex test`.
+  - **Perbaikan kecil:** B14 (`logger` dan id, lihat di bawah); contoh
+    doc `Http.href` (`hex ignore`) menulis `Search({q: None})`, yang
+    ditolak checker, sekarang `Search({q: ?None})`; `Served` di
+    `e2e.rs` membaca stdout dan stderr server di thread selama server
+    jalan: baris log yang lebih panjang (dengan id) memenuhi pipe 64 KB
+    di `middleware_over_the_wire` (600 request), dan server menunggu
+    pipe itu sampai timeout baca 60 detik.
+  - **D260** (`Search({})` dibaca sebagai `unit`), diputuskan sesuai
+    usulan: checker menyarankan `{q: ?None}` di tempat record yang semua
+    field-nya opsional, dan menyebut field yang wajib untuk record lain
+    (`empty_record_help`, snapshot `an_empty_block_is_no_record`);
+    reference §7 mendapat satu kalimat. `cargo test -p hex-types` hijau.
+  - **Cek:** `cargo fmt`, `cargo clippy --workspace --all-targets` bersih;
+    `cargo test --workspace` hijau (1115 test, 2026-12-01, macOS),
+    termasuk `m6_htmx_example` dengan kedua backend; e2e itu juga
+    dijalankan sendiri dengan `HEX_E2E_RELEASE=1`. Dicoba di browser
+    (htmx 4.0.2 dari jsDelivr): login, pencarian dengan preload (satu
+    request `/notes/4` untuk hover lalu klik), obrolan, dan upload
+    dengan progres SSE sampai `done` tanpa sambung ulang. Runtime dan
+    codegen tidak tersentuh (stdlib Hex, test, dokumen), jadi `bench/check.sh
+    --stats-only` dan cek Linux tidak dijalankan. Tidak dites: Linux,
+    TLS/HTTP/2 untuk contoh ini, upload di atas 64 KB lewat browser
+    (file sementara diuji di T215).
 
 - [ ] **T232: Komponen bergaya Elm lewat htmx** (D149), sesudah T172,
   T210, T211, T244, T245 dan T212:
@@ -4550,7 +4597,12 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
     `logger`, `requestId`, ..., dan dengan urutan itu `logger` di luar
     `requestId`. Yang diputuskan: urutan tetap, dan `logger` membaca id
     yang dibuat `requestId` di dalamnya (dari header jawaban
-    `x-request-id`).
+    `x-request-id`). **Diperbaiki di T218** (contohnya memakai urutan
+    itu): `logger` mengambil id dari `x-request-id` jawaban kalau
+    request-nya belum punya; doc `logger` dan stdlib §5 ("not built
+    yet" dihapus) ikut; e2e `middleware_in_http_test` memeriksa baris
+    `INFO` juga, dan `middleware_over_the_wire` menunggu `id=wire-1` di
+    baris `msg=request`.
   - **B15: `Attr.safeUrl` bisa dilewati dengan karakter kontrol di
     depan alamat** (temuan DOC18, 2026-11-30). `safeUrl`
     (`lib/hex/Attr.hex`) memakai `String.trim` lalu membuang tab, LF dan

@@ -1,0 +1,39 @@
+// One page with the parts of htmx 4 that need a server: a search whose
+// notes load ahead, uploads whose progress comes as server-sent events, a
+// chat over a WebSocket, a login with a signed cookie and CSRF tokens,
+// and the files of `public/`.
+//
+//   htmx [port]     serves it, on :8080 unless given; HTMX_COOKIE_KEY
+//                   signs the cookies, HTMX_STEP_MS is how long each step
+//                   of the work on an upload takes (100 unless given)
+
+// The key that signs the cookies: the one in HTMX_COOKIE_KEY (several,
+// separated by commas, while it is being changed), or a new one for each
+// run, which signs everyone out when the server restarts.
+let signingKey = (): result<Http.Cookie.key, Error.t> =>
+  switch Http.Cookie.keyFromEnv(~name="HTMX_COOKIE_KEY") {
+  | Ok(key) => Ok(key)
+  | Error(Http.Cookie.MissingKey(_)) =>
+    Http.Cookie.key(Crypto.randomBytes(32))->Error.context("making the key")
+  | Error(e) => Error.fail(`reading HTMX_COOKIE_KEY: ${e}`)
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let text = args->Array.at(0)->Option.getOr("8080")
+  let port = switch Int.parse(text) {
+  | Some(n) => n
+  | None => return Error.fail(`${text} is not a port; usage: htmx [port]`)
+  }
+  let stepMs =
+    Env.get("HTMX_STEP_MS")->Option.flatMap(Int.parse(_))->Option.getOr(100)
+  let key = signingKey()?
+  let config: App.config = {
+    key,
+    uploads: Uploads.make(),
+    hub: Chat.make(),
+    stepMs,
+  }
+  let app = App.routes(config)
+  Console.log(`listening on :${port}`)
+  Http.serve(app, ~port)->Error.context("serving")
+}

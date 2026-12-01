@@ -1,0 +1,6 @@
+body { font-family: system-ui, sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; }
+section { margin-bottom: 2rem; }
+#messages { list-style: none; padding: 0; max-height: 16rem; overflow-y: auto; }
+#messages b { margin-right: 0.5rem; }
+[role=alert] { color: #b00020; }
+progress { width: 100%; }

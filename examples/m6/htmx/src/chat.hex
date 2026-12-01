@@ -1,0 +1,109 @@
+// The chat room: the pages connected to it, each through a channel to the
+// task that writes to its socket, and the last messages, for a page that
+// comes in later.
+
+type peer = {id: int, tx: Channel.sender<option<Http.WebSocket.message>>}
+
+type room = {
+  next: int,
+  peers: array<peer>,
+  recent: array<Http.WebSocket.message>,
+}
+
+/** The room of a running server, shared by the tasks of its sockets. */
+pub opaque type hub = {room: Shared.t<room>}
+
+// The messages a page that comes in gets first.
+let kept = 10
+
+/** A room with no one in it. */
+pub let make = (): hub => {room: Shared.make({next: 1, peers: [], recent: []})}
+
+/**
+Says `m` in the room: to every page in it, and to those that come in later.
+A page that has 32 messages waiting already misses it, so one slow page
+holds no one up.
+*/
+pub let say = (h: hub, m: Http.WebSocket.message): unit => {
+  let room = Shared.update(h.room, r => {
+    let recent = Array.concat(r.recent, [m])
+    let n = Array.length(recent)
+    {...r, recent: recent->Array.slice(Math.max(0, n - kept), n)}
+  })
+  for p in room.peers { let _ = p.tx->Channel.trySend(Some(m)) }
+}
+
+// Joins the room: the page's id, and the messages said before it came.
+let join = (
+  h: hub,
+  tx: Channel.sender<option<Http.WebSocket.message>>,
+): (int, array<Http.WebSocket.message>) => {
+  let room = Shared.update(h.room, r => {
+    ...r,
+    next: r.next + 1,
+    peers: Array.concat(r.peers, [{id: r.next, tx}]),
+  })
+  (room.next - 1, room.recent)
+}
+
+let leave = (h: hub, id: int): unit => {
+  let _ = Shared.update(h.room, r => {
+    ...r,
+    peers: r.peers->Array.filter(p => p.id != id),
+  })
+}
+
+// What the form of `Pages.chat` sends: its one field.
+@deriving(Json)
+type form = {text: string}
+
+// The text `Htmx.Ws.send` sent, trimmed and at most 500 characters, or
+// `None` for nothing to say.
+let said = (m: Http.WebSocket.message): option<string> => {
+  let values = switch Htmx.Ws.read(m) {
+  | Some(incoming) => incoming.values
+  | None => []
+  }
+  let read: result<form, Json.decodeError> = Json.Codec.fromJson(
+    Json.object(values),
+  )
+  let text = switch read {
+  | Ok(f) => f.text->String.trim
+  | Error(_) => ""
+  }
+  if text == "" { None } else { Some(text->String.slice(0, 500)) }
+}
+
+/**
+Runs the socket of `name`'s page: what it says goes to the room, and what
+the room says comes back to it, until the page goes away.
+*/
+pub let talk = (h: hub, name: string, conn: Http.WebSocket.conn): unit => {
+  let (tx, rx) = Channel.bounded(32)
+  let (id, missed) = join(h, tx)
+  for m in missed { Http.WebSocket.send(conn, m) }
+  Task.scope(s => {
+    s->Task.spawn(() => {
+      let mut going = true
+      while going {
+        switch Channel.receive(rx) {
+        | Some(Some(m)) => Http.WebSocket.send(conn, m)
+        | _ => going = false
+        }
+      }
+    })
+    let mut talking = true
+    while talking {
+      switch Http.WebSocket.receive(conn) {
+      | Some(m) =>
+        switch said(m) {
+        | Some(text) => say(h, Pages.message(name, text))
+        | None => ()
+        }
+      | None => talking = false
+      }
+    }
+    leave(h, id)
+    tx->Channel.send(None)
+  })
+}

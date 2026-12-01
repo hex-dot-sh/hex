@@ -939,7 +939,7 @@ pub let routes = (
 ```hex ignore
 // with the type `t` of `Http.Route` above
 Http.href(User({id: 7})) == "/users/7"
-Http.href(Search({q: None})) == "/search"
+Http.href(Search({q: ?None})) == "/search"
 Html.a([Attr.href(Http.href(User({id: 7})))], [Html.text("Ana")])
 ```
 */
@@ -4697,7 +4697,7 @@ type rateTable = {mut start: int, mut counts: Map.t<string, int>, mut warned: bo
 /** Middleware that comes with `Http`: `logger`, `recover`, `requestId`, `cors`, `csrf` and `rateLimit`. Each runs around those added after it (`Http.use`), so the order suggested is `logger`, `requestId`, `recover`, `cors`, `rateLimit`, `csrf`. They see the files of `Http.static` and the answer of `Http.notFound` as they see the routes'. */
 pub module Middleware = {
   /**
-  `logger(req, next)` logs each request when its answer is ready: `msg=request method=GET path=/todos status=200 duration=1.24ms`, with the `id` of `requestId` when that runs before it.
+  `logger(req, next)` logs each request when its answer is ready: `msg=request method=GET path=/todos status=200 duration=1.24ms`, with the `id` of `requestId`, whether that runs around it or inside it (read then from the answer's `x-request-id`).
 
   ## Examples
 
@@ -4708,10 +4708,16 @@ pub module Middleware = {
   pub let logger = (req: request, next: request => response): response => {
     let started = Time.now()
     let res = next(req)
+    // With `requestId` inside, as in the order suggested, the id is in the
+    // answer.
+    let seen = switch (localOf(req, "id"), Headers.get(res.headers, "x-request-id")) {
+    | (None, Some(id)) => withLocal(req, "id", id)
+    | _ => req
+    }
     Log.info(
       "request",
       ~fields=logFields(
-        req,
+        seen,
         [("status", `${res.status}`), ("duration", `${Time.since(started)}`)],
       ),
     )

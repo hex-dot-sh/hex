@@ -1875,6 +1875,26 @@ let attr = Htmx.request(Search({q: "a"}))
 }
 
 #[test]
+fn an_empty_block_is_no_record() {
+    // D260 (T218): `{}` is an empty block, `unit`, also where a record is
+    // expected. A record whose fields are all optional is written with one
+    // of them as `?None`, which the message suggests; for another record it
+    // names the fields it needs. `{q: ?None}` itself checks.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/") Home
+  | @Http.Route.get("/search") Search({q?: string, page?: int})
+type user = {name: string, age?: int, email: string}
+let link = Http.href(Search({}))
+let fine = Http.href(Search({q: ?None}))
+let ann: user = {}
+let unit_given: user = ()
+"#
+    ));
+}
+
+#[test]
 fn typed_routes_check_their_paths() {
     // T172: a `:param` that names no field, a parameter of a type text
     // cannot be read into, and two routes that the same request matches
