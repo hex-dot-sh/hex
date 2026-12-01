@@ -1,0 +1,101 @@
+// Arrays of records (T229, D132), as bench/records/rust and bench/records/go:
+// the layout T230 would change. `records <part> <n> <rounds>` runs one part
+// `rounds` times over `n` records and prints one checksum, the same in every
+// language.
+//
+//   build      push `n` records into a new array
+//   read       sum one field of every record
+//   update     change one field of every record in place
+//   mapfilter  `map` to new records, then `filter` half of them
+//   sort       sort by one field (a permutation, so stability does not matter)
+//   strings    records with a string: `map` that keeps the string, then read
+//              its length
+
+type point = {id: int, x: int, mut y: int, key: int}
+type user = {id: int, name: string, score: int}
+
+let make = (i: int, n: int): point => {id: i, x: i * 3 % 1000, y: i * 7 % 1000, key: i * 7919 % n}
+
+let points = (n: int): array<point> => {
+  let mut xs = []
+  for i in 0 to n - 1 { xs->Array.push(make(i, n)) }
+  xs
+}
+
+let build = (n: int, rounds: int): int => {
+  let mut total = 0
+  for _ in 1 to rounds {
+    let xs = points(n)
+    total = total + Array.length(xs) + xs[n - 1].x
+  }
+  total
+}
+
+let read = (n: int, rounds: int): int => {
+  let xs = points(n)
+  let mut total = 0
+  for _ in 1 to rounds {
+    for i in 0 to n - 1 { total = total + xs[i].x }
+  }
+  total
+}
+
+let update = (n: int, rounds: int): int => {
+  let mut xs = points(n)
+  for _ in 1 to rounds {
+    for i in 0 to n - 1 { xs[i].y = (xs[i].y + xs[i].x) % 1000 }
+  }
+  let mut total = 0
+  for i in 0 to n - 1 { total = total + xs[i].y }
+  total
+}
+
+let mapfilter = (n: int, rounds: int): int => {
+  let xs = points(n)
+  let mut total = 0
+  for round in 1 to rounds {
+    let ys = xs
+      ->Array.map(p => {...p, x: p.x + round})
+      ->Array.filter(p => p.x % 2 == 0)
+    total = total + Array.length(ys) + ys[0].x
+  }
+  total
+}
+
+let sort = (n: int, rounds: int): int => {
+  let xs = points(n)
+  let mut total = 0
+  for _ in 1 to rounds {
+    let ys = xs->Array.toSorted((a, b) => compare(a.key, b.key))
+    total = total + ys[0].id + ys[n / 2].id + ys[n - 1].id
+  }
+  total
+}
+
+let strings = (n: int, rounds: int): int => {
+  let mut xs = []
+  for i in 0 to n - 1 { xs->Array.push({id: i, name: `user number ${i}`, score: 0}) }
+  let mut total = 0
+  for round in 1 to rounds {
+    let ys = xs->Array.map(u => {...u, score: u.score + round})
+    for i in 0 to n - 1 { total = total + String.length(ys[i].name) + ys[i].score % 7 }
+  }
+  total
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let part = args->Array.get(0)->Option.getOr("read")
+  let n = args->Array.get(1)->Option.getOr("100000")->Int.parse->Option.getOr(100000)
+  let rounds = args->Array.get(2)->Option.getOr("10")->Int.parse->Option.getOr(10)
+  let total = switch part {
+  | "build" => build(n, rounds)
+  | "read" => read(n, rounds)
+  | "update" => update(n, rounds)
+  | "mapfilter" => mapfilter(n, rounds)
+  | "sort" => sort(n, rounds)
+  | "strings" => strings(n, rounds)
+  | _ => return Error(Error.make(`unknown part ${part}`))
+  }
+  Console.log(total)
+  Ok()
+}

@@ -2980,7 +2980,7 @@ dikerjakan sejajar dengan tugas lain yang menyentuh `hex-runtime` atau
 `hex-codegen`, dan ditutup dengan cek akhir fase (suite benchmark penuh
 di mesin yang tenang, Linux penuh di arm64 dan x86-64).
 
-- [ ] **T229: Benchmark array record** (D132): belum ada benchmark di
+- [x] **T229: Benchmark array record** (D132): belum ada benchmark di
   suite yang menyimpan record di array, jadi hasil T230 tidak akan
   terlihat. Program Hex dengan pembandingnya di Rust (`Vec<struct>`)
   dan Go (`[]struct`): membangun array record, membaca satu field dari
@@ -2989,6 +2989,18 @@ di mesin yang tenang, Linux penuh di arm64 dan x86-64).
   Dicatat: waktu, instruksi, dan `HEX_STATS` (alokasi dan byte per
   elemen). Masuk suite dan penjaganya (`bench/check.sh`), dengan
   baseline di tiga platform. Tidak mengubah compiler atau runtime.
+
+  Selesai (2026-12-01): `bench/records` (Hex, Rust `Vec<struct>`, Go
+  `[]struct`), satu program dengan enam bagian, checksum sama di ketiga
+  bahasa. Suite mencatat `records.<bagian>.{hex,rust,go}.ms` dan
+  `HEX_STATS` per bagian (100.000 record, dua putaran, juga di
+  `--stats-only`), lalu alokasi dan byte per record di ringkasannya;
+  `bench/records/run.sh` menambah instruksi dan memori puncak untuk A/B.
+  Baseline: macOS arm64 penuh dan stats (baris lama tidak berubah; baris
+  waktu records ditambahkan dari satu run bagian itu saja), Linux arm64
+  dan x86-64 stats. Angka (Hex/Go, waktu): build 1,7, read 2,0, update
+  8,6, `map`+`filter` 5,3, sort 2,6, string 8,3; record 64 byte per elemen
+  (datar 32). Tabel lengkapnya di D280.
 - [ ] **T230: Array record datar** (D132, overview "Data layout"),
   sesudah T229:
   - **Keputusan dulu,** seperti T201 dan T202: tata letaknya ditulis
