@@ -2394,8 +2394,11 @@ pub module Component = {
   ## Examples
 
   ```hex
-  let update = (_req: Http.request, _m: Json.t, msg: Json.t): result<Json.t, string> =>
-    Ok(msg)
+  let update = (
+    _req: Http.request,
+    _m: Json.t,
+    msg: Json.t,
+  ): result<Json.t, string> => Ok(msg)
   let view = (m: Json.t, on: Json.t => Attr.t): Html.t =>
     Html.button([on(Json.string("b"))], [Html.text(Json.print(m))])
   let picker = Htmx.Component.make(~name="picker", ~update, ~view)
@@ -2427,9 +2430,13 @@ pub module Component = {
   ## Examples
 
   ```hex
-  let update = (_req: Http.request, m: Json.t, _msg: Json.t): result<Json.t, string> =>
-    Ok(m)
-  let view = (m: Json.t, _on: Json.t => Attr.t): Html.t => Html.text(Json.print(m))
+  let update = (
+    _req: Http.request,
+    m: Json.t,
+    _msg: Json.t,
+  ): result<Json.t, string> => Ok(m)
+  let view = (m: Json.t, _on: Json.t => Attr.t): Html.t =>
+    Html.text(Json.print(m))
   Htmx.Component.name(Htmx.Component.make(~name="cart-2", ~update, ~view)) == "cart-2"
   ```
   */
@@ -2473,8 +2480,11 @@ pub module Component = {
   ## Examples
 
   ```hex
-  let update = (_req: Http.request, _m: Json.t, msg: Json.t): result<Json.t, string> =>
-    Ok(msg)
+  let update = (
+    _req: Http.request,
+    _m: Json.t,
+    msg: Json.t,
+  ): result<Json.t, string> => Ok(msg)
   let view = (m: Json.t, on: Json.t => Attr.t): Html.t =>
     Html.button([on(Json.string("b"))], [Html.text(Json.print(m))])
   let picker = Htmx.Component.make(~name="picker", ~update, ~view)
@@ -2512,8 +2522,11 @@ pub module Component = {
   ## Examples
 
   ```hex
-  let update = (_req: Http.request, _m: Json.t, msg: Json.t): result<Json.t, string> =>
-    Ok(msg)
+  let update = (
+    _req: Http.request,
+    _m: Json.t,
+    msg: Json.t,
+  ): result<Json.t, string> => Ok(msg)
   let view = (m: Json.t, on: Json.t => Attr.t): Html.t =>
     Html.button([on(Json.string("b"))], [Html.text(Json.print(m))])
   let picker = Htmx.Component.make(~name="picker", ~update, ~view)
