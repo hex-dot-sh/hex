@@ -1,0 +1,145 @@
+// main <mode> <rounds> [rows]
+// (sheet: the rules use .on and li where the first version used :hover and *, which this tree does not have yet)
+// modes: page (dynamic), pageA (constants hoisted: trees built once), pageB (constants precomputed raw/style strings),
+//        sheet (30 rules per round), sheet1 (sheet text computed once), empty
+open Html.Css
+
+type item = {id: int, name: string, price: float, stock: int}
+
+let items = (n: int): array<item> =>
+  Array.fromInitializer(n, i => {
+    id: i,
+    name: if i % 10 == 0 { `Item <${i}> & co` } else { `Item number ${i}` },
+    price: 9.99 + Int.toFloat(i),
+    stock: i % 17,
+  })
+
+// ---- constant CSS values
+let rowCss = (): Html.Css.t => {display: Display.Flex, padding: Px(8), color: Var("ink"), backgroundColor: Hex("fafafa")}
+let navCss = (): Html.Css.t => {display: Display.Flex, gap: Px(16), padding: Px(12), backgroundColor: Var("bg")}
+let heroCss = (): Html.Css.t => {padding: Rem(2.0), color: Hex("222"), textAlign: TextAlign.Center, fontSize: Rem(1.5)}
+let footCss = (): Html.Css.t => {padding: Px(16), color: Var("muted"), fontSize: Px(12)}
+let badgeCss = (): Html.Css.t => {display: Display.Flex, padding: Px(2), color: Hex("fff"), backgroundColor: Hex("c33")}
+
+// ---- A: everything built per render
+let navA = (): Html.t =>
+  Html.nav([Attr.class("nav"), Html.css(navCss())], [
+    Html.a([Attr.href("/"), Attr.class("brand")], [Html.text("Home")]),
+    Html.a([Attr.href("/items"), Attr.class("link")], [Html.text("Items")]),
+    Html.a([Attr.href("/about"), Attr.class("link")], [Html.text("About")]),
+    Html.a([Attr.href("/help"), Attr.class("link")], [Html.text("Help")]),
+    Html.a([Attr.href("/login"), Attr.class("link")], [Html.text("Login")]),
+  ])
+let heroA = (): Html.t =>
+  Html.section([Attr.class("hero"), Html.css(heroCss())], [
+    Html.h1([], [Html.text("Welcome to the shop")]),
+    Html.p([Attr.class("lead")], [Html.text("Everything is typed from SQL to HTML.")]),
+  ])
+let footA = (): Html.t =>
+  Html.footer([Attr.class("foot"), Html.css(footCss())], [
+    Html.p([], [Html.text("Copyright 2026. All rights reserved.")]),
+    Html.a([Attr.href("/terms")], [Html.text("Terms")]),
+  ])
+let headA = (): Html.t =>
+  Html.head([], [
+    Html.meta([Attr.charset("utf-8")]),
+    Html.meta([Attr.name("viewport"), Attr.content("width=device-width, initial-scale=1")]),
+    Html.title([], [Html.text("Items")]),
+    Html.link([Attr.rel("stylesheet"), Attr.href("/app.css")]),
+  ])
+let rowA = (p: item): Html.t =>
+  Html.li([Attr.id(`row-${p.id}`), Attr.class("row"), Html.css(rowCss())], [
+    Html.a([Attr.href(`/items/${p.id}`)], [Html.text(p.name)]),
+    Html.span([Attr.class("price")], [Html.text(`${p.price}`)]),
+    if p.stock == 0 {
+      Html.span([Attr.class("badge"), Html.css(badgeCss())], [Html.text("sold out")])
+    } else {
+      Html.span([Attr.class("stock")], [Html.text(`${p.stock} left`)])
+    },
+  ])
+let pageA = (xs: array<item>): Html.t =>
+  Html.html([Attr.lang("en")], [
+    headA(),
+    Html.body([Attr.class("page")], [
+      navA(),
+      heroA(),
+      Html.main([], [Html.ul([Attr.class("list")], xs->Array.map(rowA))]),
+      footA(),
+    ]),
+  ])
+
+// ---- B: constants precomputed once (module-level), inserted raw or as a ready style value
+let headS = Html.toString(headA())
+let navS = Html.toString(navA())
+let heroS = Html.toString(heroA())
+let footS = Html.toString(footA())
+let rowStyle = Html.css(rowCss())
+let badgeStyle = Html.css(badgeCss())
+let rowB = (p: item): Html.t =>
+  Html.li([Attr.id(`row-${p.id}`), Attr.class("row"), rowStyle], [
+    Html.a([Attr.href(`/items/${p.id}`)], [Html.text(p.name)]),
+    Html.span([Attr.class("price")], [Html.text(`${p.price}`)]),
+    if p.stock == 0 {
+      Html.span([Attr.class("badge"), badgeStyle], [Html.text("sold out")])
+    } else {
+      Html.span([Attr.class("stock")], [Html.text(`${p.stock} left`)])
+    },
+  ])
+let headR = Html.raw(headS)
+let navR = Html.raw(navS)
+let heroR = Html.raw(heroS)
+let footR = Html.raw(footS)
+let pageB = (xs: array<item>): Html.t =>
+  Html.html([Attr.lang("en")], [
+    headR,
+    Html.body([Attr.class("page")], [
+      navR,
+      heroR,
+      Html.main([], [Html.ul([Attr.class("list")], xs->Array.map(rowB))]),
+      footR,
+    ]),
+  ])
+
+// ---- stylesheet of 30 rules
+let rules = (): array<Html.Css.rule> => {
+  let cls = Array.fromInitializer(10, i => `c${i}`)
+  cls->Array.flatMap(c => [
+    rule(Selector.Class(c), {display: Display.Flex, padding: Px(8), color: Var("ink")}),
+    rule(Selector.Class(c)->Selector.dot("on"), {color: Hex("0af"), backgroundColor: Rgb(1, 2, 3)}),
+    rule(Selector.Class(c)->Selector.descendant(Selector.Li), {margin: Px(4), fontSize: Rem(1.25), textAlign: TextAlign.Center}),
+  ])
+}
+let sheetOnce = sheet(rules())
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let mode = args->Array.get(0)->Option.getOr("empty")
+  let rounds = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1)
+  let rows = args->Array.get(2)->Option.flatMap(t => Int.parse(t))->Option.getOr(50)
+  let xs = items(rows)
+  let mut total = 0
+  for _ in 1 to rounds {
+    total = total + (switch mode {
+      | "page" => String.length(pageA(xs)->Html.toString)
+      | "pageB" => String.length(pageB(xs)->Html.toString)
+      | "build" => switch pageA(xs) { | _ => 1 }
+      | "buildB" => switch pageB(xs) { | _ => 1 }
+      | "const" => String.length(Html.toString(headA())) + String.length(Html.toString(navA())) + String.length(Html.toString(heroA())) + String.length(Html.toString(footA()))
+      | "rows" => String.length(Html.toString(Html.ul([Attr.class("list")], xs->Array.map(rowA))))
+      | "rowsB" => String.length(Html.toString(Html.ul([Attr.class("list")], xs->Array.map(rowB))))
+      | "css" => String.length(Html.toString(Html.div([Html.css(rowCss())], [])))
+      | "divcss" => String.length(Html.toString(Html.div([Attr.class("row")], [])))
+      | "href" => switch Attr.href("/items/123") { | _ => 1 }
+      | "classattr" => switch Attr.class("row") { | _ => 1 }
+      | "floatfmt" => String.length(`${9.99 + Int.toFloat(total)}`)
+      | "intfmt" => String.length(`${total + 12345}`)
+      | "cssrec" => switch rowCss() { | r => if r.display == None { 0 } else { 1 } }
+      | "cssattr" => switch Html.css(rowCss()) { | _ => 1 }
+      | "cssattr2" => switch Html.css({display: Display.Flex}) { | _ => 1 }
+      | "sheet" => String.length(sheet(rules()))
+      | "sheet1" => String.length(sheetOnce)
+      | _ => 0
+    })
+  }
+  Console.log(total)
+  Ok()
+}

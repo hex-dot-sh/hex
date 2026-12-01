@@ -21,36 +21,36 @@ pub opaque type t = Value(string, string) | Flag(string) | Absent
 // `:`, `.` and `@`, as htmx and other libraries use them, starting with a
 // letter, `_`, `:` or `@`.
 let validName = (name: string): bool => {
-  let codes = name->String.split("")
-  if Array.length(codes) == 0 { return false }
-  let mut ok = true
-  let mut first = true
-  for c in codes {
-    let letter = c >= "a" && c <= "z" || c >= "A" && c <= "Z"
-    let digit = c >= "0" && c <= "9"
-    let start = letter || c == "_" || c == ":" || c == "@"
-    let rest = start || digit || c == "-" || c == "." || c == "@"
-    if first {
-      if !start { ok = false }
-    } else if !rest {
-      ok = false
-    }
-    first = false
+  let bytes = Bytes.fromString(name)
+  let count = Bytes.length(bytes)
+  let mut ok = count > 0
+  let mut i = 0
+  while ok && i < count {
+    let c = bytes->Bytes.get(i)->Option.getOr(0)
+    let letter = c >= 97 && c <= 122 || c >= 65 && c <= 90
+    let start = letter || c == 95 || c == 58 || c == 64
+    let rest = start || c >= 48 && c <= 57 || c == 45 || c == 46
+    ok = if i == 0 { start } else { rest }
+    i = i + 1
   }
   ok
 }
 
 // A URL that would run a script when followed: about:invalid instead.
+// Only what comes before the first `:` can name such a scheme, and it is
+// 8 bytes or more then ("vbscript").
 let safeUrl = (url: string): string => {
+  let Some(colon) = url->String.indexOf(":") else { return url }
+  if colon < 8 { return url }
   let scheme =
     url
-    ->String.trim
+    ->String.slice(0, colon)
+    ->String.trimStart
     ->String.toLowerCase
-    ->String.split("")
-    ->Array.filter(c => c != "\t" && c != "\n" && c != "\u{d}")
-    ->Array.join("")
-  if scheme->String.startsWith("javascript:")
-    || scheme->String.startsWith("vbscript:") {
+    ->String.replaceAll("\t", "")
+    ->String.replaceAll("\n", "")
+    ->String.replaceAll("\u{d}", "")
+  if scheme == "javascript" || scheme == "vbscript" {
     "about:invalid"
   } else {
     url

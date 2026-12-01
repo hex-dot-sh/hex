@@ -14191,6 +14191,70 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn html_attribute_checks_read_bytes() {
+    // T260: `safeUrl` reads only what comes before the first `:`, and
+    // attribute names, `Hex` and `Var` are checked byte by byte; the output
+    // and the panics are those of the versions before T260.
+    let run = run(
+        "htmlbytes",
+        r##"open Html.Css
+
+let panics = (f: () => 'a) =>
+  switch Task.isolate(f) {
+  | Ok(_) => Console.log("no panic")
+  | Error(p) => Console.log(p.message)
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let urls = ["java\tscript:alert(1)", "\n javaScript:x", " VBScript:x", "vb\u{d}script:x", "https://a.b/c:d", "mailto:x@y", "/a:b", "javascript", "javascripts:x", "", "\u{a0}javascript:x", "jav\u{212a}script:x"]
+  for u in urls {
+    Console.log(Html.a([Attr.href(u)], [])->Html.toString)
+  }
+  Console.log(Html.div([Attr.custom("@click", "go"), Attr.custom("x-on:a.b", "1"), Attr.custom("_x", "\"'<>&")], [Html.text("a<b>&c")])->Html.toString)
+  panics(() => Attr.custom("1a", "x"))
+  panics(() => Attr.custom("x-é", "x"))
+  panics(() => Attr.custom("", "x"))
+  panics(() => Attr.custom("a b", "x"))
+  Console.log(Html.div([Html.css({color: Var("ñame"), backgroundColor: Hex("ABCdef12")})], [])->Html.toString)
+  panics(() => Html.css({color: Hex("ééé")}))
+  panics(() => Html.css({color: Hex("12g")}))
+  panics(() => Html.css({color: Var("a b")}))
+  panics(() => Html.css({color: Var("")}))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        r##"<a href="about:invalid"></a>
+<a href="about:invalid"></a>
+<a href="about:invalid"></a>
+<a href="about:invalid"></a>
+<a href="https://a.b/c:d"></a>
+<a href="mailto:x@y"></a>
+<a href="/a:b"></a>
+<a href="javascript"></a>
+<a href="javascripts:x"></a>
+<a href=""></a>
+<a href="about:invalid"></a>
+<a href="javKscript:x"></a>
+<div @click="go" x-on:a.b="1" _x="&quot;&#39;&lt;&gt;&amp;">a&lt;b&gt;&amp;c</div>
+Attr.custom: "1a" is not an attribute name
+Attr.custom: "x-é" is not an attribute name
+Attr.custom: "" is not an attribute name
+Attr.custom: "a b" is not an attribute name
+<div style="color: var(--ñame); background-color: #ABCdef12"></div>
+Html.css: "ééé" is not a hex color: 3, 4, 6 or 8 hex digits, without "#"
+Html.css: "12g" is not a hex color: 3, 4, 6 or 8 hex digits, without "#"
+Html.css: "a b" is not the name of a CSS variable: letters, digits, "-" and "_", without its "--" (Var("accent") is var(--accent))
+Html.css: "" is not the name of a CSS variable: letters, digits, "-" and "_", without its "--" (Var("accent") is var(--accent))
+"##
+    );
+}
+
+#[test]
 fn html_css_inline_and_sheets() {
     // T257 (stdlib §5, D274-D277): `Html.Css.t` is one record with
     // optional fields, written inline by `Html.css` and as rules by

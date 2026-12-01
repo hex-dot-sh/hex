@@ -1,0 +1,22 @@
+# T260, 2026-12-01: per.sh, --release, macOS arm64; instructions and allocations of one round
+# before: compiler 115feb7
+page     rows=50  instr/round=  4399868  allocs/round= 6131.0
+pageB    rows=50  instr/round=  2412316  allocs/round= 3283.0
+const    rows=50  instr/round=   266392  allocs/round=  373.0
+rows     rows=50  instr/round=  4202503  allocs/round= 5741.0
+css      rows=50  instr/round=    43554  allocs/round=   60.0
+cssattr  rows=50  instr/round=    33166  allocs/round=   47.0
+divcss   rows=50  instr/round=     6925  allocs/round=   13.0
+href     rows=50  instr/round=     8693  allocs/round=    5.0
+sheet    rows=50  instr/round=  1049180  allocs/round= 1526.0
+# after: T260
+page     rows=50  instr/round=  1990652  allocs/round= 4127.0
+pageB    rows=50  instr/round=  1315329  allocs/round= 2533.0
+const    rows=50  instr/round=   120081  allocs/round=  244.0
+rows     rows=50  instr/round=  1929150  allocs/round= 3871.0
+css      rows=50  instr/round=    16350  allocs/round=   37.0
+cssattr  rows=50  instr/round=    10942  allocs/round=   25.0
+divcss   rows=50  instr/round=     5392  allocs/round=   11.0
+href     rows=50  instr/round=      443  allocs/round=    0.0
+sheet    rows=50  instr/round=   449880  allocs/round=  702.0
+# sheet: the rules use .on and li (see main.hex), so these counts are not those of the first version of main.hex

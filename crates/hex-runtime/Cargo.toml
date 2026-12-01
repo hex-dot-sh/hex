@@ -53,6 +53,9 @@ rusqlite = { version = "0.42", features = ["bundled"] }
 turso = { version = "=0.8.4", default-features = false }
 # `Regex` (T157, D107): JS patterns, translated and run in linear time.
 regex = "1.13"
+# One-byte `String.indexOf` and `includes` (T260): already here through
+# `regex`.
+memchr = "2"
 # `Toml` (T158, D107): TOML 1.1, read and written by the `toml` crate,
 # keeping the order of keys.
 toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse", "display", "preserve_order"] }

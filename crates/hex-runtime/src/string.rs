@@ -687,7 +687,15 @@ pub unsafe extern "C" fn hex_string_trim_end(object: *const Header) -> *mut Head
 /// Both must be live strings.
 #[no_mangle]
 pub unsafe extern "C" fn hex_string_index_of(object: *const Header, part: *const Header) -> i64 {
-    text(&object).find(text(&part)).map_or(-1, |at| at as i64)
+    let (whole, part) = (text(&object), text(&part));
+    // One byte, as `Html` escaping looks for (T260): `memchr`, without the
+    // setup of a substring search. Such a byte is ASCII, which UTF-8 never
+    // uses inside a longer character, so where it is found is a character
+    // boundary, as `find` gives.
+    if let [byte] = part.as_bytes() {
+        return memchr::memchr(*byte, whole.as_bytes()).map_or(-1, |at| at as i64);
+    }
+    whole.find(part).map_or(-1, |at| at as i64)
 }
 
 /// The byte offset of the last `part` in `object`, or -1.
@@ -1050,6 +1058,10 @@ mod tests {
             // Byte offsets (D13): `ö` is after the two bytes of `é`.
             let o = string("ö");
             assert_eq!(hex_string_index_of(s, o), 11);
+            // One byte (T260): after `é`, in bytes; and not found.
+            assert_eq!(hex_string_index_of(s, comma), 8);
+            assert_eq!(hex_string_index_of(he, x), -1);
+            assert_eq!(hex_string_index_of(csv, comma), 1);
             for object in [csv, pair, o] {
                 hex_dec(object);
             }

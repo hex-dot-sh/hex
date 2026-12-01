@@ -3203,6 +3203,46 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
   backend. Test: waktu compile `--release` literal 4.000 int dalam
   hitungan detik, isi dan RC array yang sama dengan sekarang, dan
   `bench/check.sh --stats-only` tanpa selisih.
+- [x] **T260: `Html.css`, `safeUrl` dan escape lebih cepat** (library
+  dan satu fungsi runtime, tanpa compiler). Diukur sesi perencana
+  2026-12-01: halaman dengan head, nav, hero, 50 baris dari array record
+  dan footer makan
+  4,57 M instruksi dan 6.299 alokasi per render, sekitar 98% biaya satu
+  request halaman (`Http` plaintext sekitar 90 k).
+  - **Yang diubah:**
+    - `Css.declarations` mendorong hanya field yang ada, satu `switch`
+      per field, tanpa array ~85 `option` dan tanpa fungsi sebagai nilai
+      (fungsi bernama yang dipakai sebagai nilai menjadi closure baru di
+      setiap panggilan: 44 alokasi per `Html.css`).
+    - `Hex`, `Var` dan nama atribut (`Attr.custom`) diperiksa per byte
+      lewat `Bytes`, tanpa array karakter; `Html.css` memakai
+      `Attr.style`.
+    - `safeUrl` hanya membaca bagian sebelum `:` pertama, dan hanya kalau
+      bagian itu 8 byte atau lebih (`vbscript`).
+    - `attributeText`, `Css.inline` dan `Css.sheet` menumbuhkan satu
+      string di tempatnya, tanpa array dan `join`.
+    - Runtime: `String.indexOf`/`includes` dengan jarum satu byte memakai
+      `memchr` (sudah ada lewat `regex`), tanpa persiapan pencarian
+      substring. Escape tetap tiga sampai lima `includes`: satu lintasan
+      di Hex butuh akses byte pada string, yang belum ada.
+  - **Angka** (`--release`, macOS arm64, instruksi per putaran dari
+    selisih dua jumlah putaran; `bench/micro/html2/per.sh`):
+
+    | mode | sebelum | sesudah |
+    |---|---|---|
+    | halaman, semua saat jalan | 4,40 M, 6.131 alokasi | 1,99 M, 4.127 |
+    | halaman, bagian konstan sekali | 2,41 M, 3.283 | 1,31 M, 2.533 |
+    | `Html.css` (4 field) | 33,2 k, 47 | 11,0 k, 25 |
+    | `Attr.href` | 8,7 k, 5 | 0,44 k, 0 |
+    | `Html.Css.sheet`, 30 aturan | 1,05 M, 1.526 | 0,45 M, 702 |
+    | `<div class="row"></div>` | 6,9 k, 13 | 5,4 k, 11 |
+
+  - Keluaran sama byte per byte: snapshot `Html`, `Html.Css`, `Attr`, e2e
+    htmx dan `docs_site` tidak diubah, dan program ukurnya mencetak hal
+    yang sama dengan compiler lama. Test baru `html_attribute_checks_read_bytes`
+    (e2e): skema dengan tab dan CR, `vbscript:`, `:` sesudah 8 byte, nama
+    atribut, `Hex` dan `Var` di luar ASCII, dengan keluaran dan panic
+    yang dicocokkan dengan library sebelum T260.
 - **Di bawah garis, tanpa tugas:** panggilan closure (1 inc/dec per
   panggilan; tiga closure bersarang 5,1x Go), `Array.find` pada record
   (2 inc/dec per elemen), `Html.toString` (2,8x Go), `while` (4,6
