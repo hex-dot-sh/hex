@@ -1,0 +1,65 @@
+// The markup of the components: the classes their rules are written for.
+
+let show = (node: Html.t): string => Html.toString(node)
+
+let testAButtonHasItsKindAndSize = () => {
+  Test.equal(
+    show(Button.link(~href="/docs", [Html.text("Go")])),
+    `<a class="au-btn au-btn--primary" href="/docs">Go</a>`,
+  )
+  Test.equal(
+    show(Button.button(~kind=Button.Ghost, ~size=Button.Compact, [Html.text("x")])),
+    `<button class="au-btn au-btn--ghost au-btn--s" type="button">x</button>`,
+  )
+  Ok()
+}
+
+let testTheNavMarksThePageThatIsOpen = () => {
+  let html = show(
+    Nav.header(
+      ~brand=Nav.brand(~href="/", "Hex"),
+      ~links=[("Docs", "/docs"), ("Design", "/design")],
+      ~here="/design",
+    ),
+  )
+  Test.equal(html->String.includes(`<a class="au-nav__link" href="/design" aria-current="page">Design</a>`), true)
+  Test.equal(html->String.includes(`<a class="au-nav__link" href="/docs">Docs</a>`), true)
+  Test.equal(html->String.includes("au-nav__end"), false)
+  Ok()
+}
+
+let testACodeBlockHasAHeadOnlyWithATitleOrALanguage = () => {
+  Test.equal(
+    show(Code.block([Html.text("x")])),
+    `<figure class="au-code"><pre><code>x</code></pre></figure>`,
+  )
+  Test.equal(
+    show(Code.block(~lang="hex", [Html.text("x")])),
+    `<figure class="au-code"><div class="au-code__head"><span class="au-code__lang">hex</span></div><pre><code>x</code></pre></figure>`,
+  )
+  Ok()
+}
+
+let testEveryClassOfTheMarkupHasARule = () => {
+  let css = Sheet.text()
+  for name in [
+    Text.h1Class,
+    Text.leadClass,
+    Button.baseClass,
+    Nav.navClass,
+    Card.cardClass,
+    Tag.tagClass,
+    Callout.calloutClass,
+    Code.blockClass,
+    Table.tableClass,
+    Prose.proseClass,
+    Page.gridClass,
+    Field.inputClass,
+    "au-btn--primary",
+    "au-tag--error",
+    "au-callout--warning",
+  ] {
+    Test.equal((name, css->String.includes(`.${name} {`)), (name, true))
+  }
+  Ok()
+}

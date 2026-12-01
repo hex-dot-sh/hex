@@ -1,0 +1,64 @@
+// Cards with a hairline outline, and a panel that floats.
+
+open Html.Css.Selector
+open Html.Css
+
+pub let cardClass = "au-card"
+pub let titleClass = "au-card__title"
+pub let bodyClass = "au-card__body"
+pub let panelClass = "au-panel"
+
+/** A card: a title and what is under it. */
+pub let card = (~title: string, children: array<Html.t>) =>
+  Html.div(
+    [Html.class(cardClass)],
+    Array.concat([Html.h3([Html.class(titleClass)], [Html.text(title)])], children),
+  )
+
+/** A card that is a link as a whole. */
+pub let linkCard = (~href: string, ~title: string, children: array<Html.t>) =>
+  Html.a(
+    [Html.class(cardClass), Html.href(href)],
+    Array.concat([Html.h3([Html.class(titleClass)], [Html.text(title)])], children),
+  )
+
+/** The text of a card. */
+pub let body = (children: array<Html.t>) => Html.p([Html.class(bodyClass)], children)
+
+/** A raised surface with a shadow. */
+pub let panel = (children: array<Html.t>) => Html.div([Html.class(panelClass)], children)
+
+pub let rules = (): array<rule> => [
+  rule(
+    Class(cardClass),
+    {
+      display: Display.Flex,
+      flexDirection: FlexDirection.Column,
+      gap: Tokens.space3,
+      padding: Tokens.space6,
+      border: "0.5px solid var(--stroke-hair)",
+      borderRadius: Tokens.radiusM,
+      backgroundColor: Transparent,
+      color: Var("ink"),
+      textDecorationLine: TextDecorationLine.None,
+      minWidth: Zero,
+      transition: Tokens.transition(["background-color", "border-color"]),
+    },
+  ),
+  rule(Class(cardClass)->with(Hover), {backgroundColor: Var("fill-subtle")}),
+  rule(A->dot(cardClass)->with(Hover), {borderColor: Var("accent")}),
+  rule(Class(titleClass), {...Text.heading3, fontSize: Px(22)}),
+  rule(
+    Class(bodyClass),
+    {margin: Zero, color: Var("ink-secondary"), lineHeight: 1.5, textWrap: TextWrap.Pretty},
+  ),
+  rule(
+    Class(panelClass),
+    {
+      backgroundColor: Var("surface"),
+      borderRadius: Tokens.radiusXl,
+      boxShadow: "var(--shadow-float)",
+      overflow: Overflow.Hidden,
+    },
+  ),
+]

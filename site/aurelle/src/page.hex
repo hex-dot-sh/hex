@@ -1,0 +1,103 @@
+// The frame of a page: a container, sections, a hero, grids that fold to
+// one column on a phone, a split of two columns, and the footer.
+
+open Html.Css.Selector
+open Html.Css
+
+pub let containerClass = "au-container"
+pub let sectionClass = "au-section"
+pub let heroClass = "au-hero"
+pub let gridClass = "au-grid"
+pub let splitClass = "au-split"
+pub let stackClass = "au-stack"
+pub let rowClass = "au-row"
+pub let footerClass = "au-footer"
+
+let div = (cls: string) => (children: array<Html.t>) =>
+  Html.div([Html.class(cls)], children)
+
+/** The width of the page, centered, with room at the sides. */
+pub let container = div(containerClass)
+
+/** Items one under the other, with room between them. */
+pub let stack = div(stackClass)
+
+/** Items side by side, wrapping. */
+pub let row = div(rowClass)
+
+/** Columns of cards: as many as fit, each at least 260px wide. */
+pub let grid = div(gridClass)
+
+/** Two columns, one under the other on a narrow screen. */
+pub let split = div(splitClass)
+
+/** A section of the page, in the container. */
+pub let section = (~id: option<string>=?, children: array<Html.t>) => {
+  let attrs = switch id {
+  | Some(i) => [Html.class(sectionClass), Html.id(i)]
+  | None => [Html.class(sectionClass)]
+  }
+  Html.section(attrs, [container(children)])
+}
+
+/** The opening of a page: big title, a line under it, and its actions. */
+pub let hero = (children: array<Html.t>) =>
+  Html.section([Html.class(heroClass)], [container(children)])
+
+/** The footer, in the container. */
+pub let footer = (children: array<Html.t>) =>
+  Html.footer([Html.class(footerClass)], [container(children)])
+
+pub let rules = (): array<rule> => [
+  rule(
+    Class(containerClass),
+    {width: Percent(100.0), maxWidth: Tokens.container, margin: Raw("0 auto"), padding: Raw("0 24px")},
+  ),
+  rule(Class(sectionClass), {padding: Raw("72px 0")}),
+  rule(Class(heroClass), {padding: Raw("96px 0 72px")}),
+  rule(
+    Class(heroClass)->descendant(Class(containerClass)),
+    {display: Display.Flex, flexDirection: FlexDirection.Column, alignItems: Align.FlexStart, gap: Tokens.space6},
+  ),
+  rule(Class(stackClass), {display: Display.Flex, flexDirection: FlexDirection.Column, gap: Tokens.space4}),
+  rule(
+    Class(rowClass),
+    {display: Display.Flex, flexWrap: FlexWrap.Wrap, alignItems: Align.Center, gap: Tokens.space3},
+  ),
+  rule(
+    Class(gridClass),
+    {
+      display: Display.Grid,
+      gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+      gap: Tokens.space4,
+    },
+  ),
+  rule(
+    Class(splitClass),
+    {
+      display: Display.Grid,
+      gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
+      gap: Tokens.space12,
+      alignItems: Align.Center,
+    },
+  ),
+  rule(
+    Class(footerClass),
+    {
+      padding: Raw("40px 0 56px"),
+      marginTop: Tokens.space16,
+      borderTop: "0.5px solid var(--stroke-hair)",
+      color: Var("ink-tertiary"),
+      fontSize: Tokens.bodyS,
+    },
+  ),
+  media(
+    Media.MaxWidth(Tokens.medium),
+    [
+      rule(Class(splitClass), {gridTemplateColumns: "minmax(0, 1fr)", gap: Tokens.space8}),
+      rule(Class(sectionClass), {padding: Raw("48px 0")}),
+      rule(Class(heroClass), {padding: Raw("56px 0 40px")}),
+    ],
+  ),
+  media(Media.MaxWidth(Tokens.narrow), [rule(Class(containerClass), {padding: Raw("0 16px")})]),
+]

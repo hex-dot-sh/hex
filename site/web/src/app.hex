@@ -41,7 +41,10 @@ pub let routes = (
 ): Http.router<string> => {
   let handle = (_req: Http.request, route: Routes.t) =>
     switch route {
-    | Routes.Home => page(Pages.home())
+    | Routes.Home => page(Pages.forward(Routes.Docs))
+    | Routes.Docs => page(Pages.home())
+    | Routes.Design => page(Design.page())
+    | Routes.Stylesheet => Ok(Stylesheet.response())
     | Routes.Overview => bookPage(load, loadApi, Spec.Overview)
     | Routes.OverviewChapter({chapter: slug}) =>
       chapterPage(load, loadApi, Spec.Overview, slug)
@@ -91,7 +94,7 @@ let bookRoutes = (book: Spec.book): array<Routes.t> =>
 pub let paths = (books: Spec.books, api: Api.t): array<string> => {
   let routes: array<Routes.t> = Array.concat(
     Array.concat(
-      [Routes.Home],
+      [Routes.Home, Routes.Docs, Routes.Design],
       Array.concat(
         bookRoutes(books.overview),
         Array.concat(bookRoutes(books.reference), bookRoutes(books.stdlib)),

@@ -7,6 +7,30 @@
 
 open Html
 
+/**
+A page that sends the reader on to `route`: a `refresh` of no delay for a
+browser, and a link for anything else. A static host cannot answer with a
+redirect, so this is a page (D288 (b), WEB6).
+*/
+pub let forward = (route: Routes.t) => {
+  let address = Http.href(route)
+  html(
+    [lang("en")],
+    [
+      head(
+        [],
+        [
+          meta([charset("utf-8")]),
+          meta([httpEquiv("refresh"), content(`0; url=${address}`)]),
+          Html.title([], [text("Hex")]),
+        ],
+      ),
+      body([], [p([], [a([href(address)], [text("Go to the documentation.")])])]),
+    ],
+  )
+}
+
+/** The start of the documentation, at `/docs`. */
 pub let home = () =>
   Layout.page(
     ~title="Home",
@@ -481,7 +505,7 @@ pub let notFound = () =>
         [],
         [
           text("There is no such page. "),
-          Layout.routeLink("Go to the start.", Routes.Home),
+          Layout.routeLink("Go to the start.", Routes.Docs),
         ],
       ),
     ],

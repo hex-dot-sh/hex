@@ -1,0 +1,121 @@
+// Code: a block with a header that names the file or the language, on the
+// code surface of the theme, and the colors of its tokens. A highlighter
+// writes spans with classes of its own, and names them with `tokens`.
+
+open Html.Css.Selector
+open Html.Css
+
+pub let blockClass = "au-code"
+pub let headClass = "au-code__head"
+pub let titleClass = "au-code__title"
+pub let langClass = "au-code__lang"
+
+/** What a token of code is, for its color. */
+pub type token = Keyword | String | Number | Function | Property | Tag | Punct | Comment
+
+/**
+A block of code: `code` (text, or the spans of a highlighter) in a `pre`,
+with a header when there is a `title` (a file name) or a `lang`.
+*/
+pub let block = (~title: option<string>=?, ~lang: option<string>=?, code: array<Html.t>) => {
+  let head = switch (title, lang) {
+  | (None, None) => []
+  | _ => [
+      Html.div(
+        [Html.class(headClass)],
+        Array.concat(
+          switch title {
+          | Some(t) => [Html.span([Html.class(titleClass)], [Html.text(t)])]
+          | None => []
+          },
+          switch lang {
+          | Some(l) => [Html.span([Html.class(langClass)], [Html.text(l)])]
+          | None => []
+          },
+        ),
+      ),
+    ]
+  }
+  Html.figure(
+    [Html.class(blockClass)],
+    Array.concat(head, [Html.pre([], [Html.code([], code)])]),
+  )
+}
+
+let tokenColor = (t: token): Html.Css.t =>
+  switch t {
+  | Keyword => {color: Var("code-keyword")}
+  | String => {color: Var("code-string")}
+  | Number => {color: Var("code-number")}
+  | Function => {color: Var("code-function")}
+  | Property => {color: Var("code-property")}
+  | Tag => {color: Var("code-tag")}
+  | Punct => {color: Var("code-punct")}
+  | Comment => {color: Var("code-comment"), fontStyle: FontStyle.Italic}
+  }
+
+/** The rules that color the spans of a highlighter: its class, and the token it is. */
+pub let tokens = (classes: array<(string, token)>): array<rule> =>
+  classes->Array.map(((name, t)) => rule(Class(name), tokenColor(t)))
+
+/** The look of a `pre` of code, for rules elsewhere (`Prose`). */
+pub let pre: Html.Css.t = {
+  margin: Zero,
+  padding: Raw("16px 18px"),
+  overflow: Overflow.Auto,
+  fontFamily: Tokens.mono,
+  fontSize: Px(13),
+  lineHeight: 1.7,
+  color: Var("code-ink"),
+}->unsafe("tab-size", "2")->unsafe("scrollbar-width", "thin")
+
+pub let rules = (): array<rule> => [
+  rule(
+    Class(blockClass),
+    {
+      margin: Raw("1.25rem 0"),
+      minWidth: Zero,
+      overflow: Overflow.Hidden,
+      borderRadius: Tokens.radiusM,
+      backgroundColor: Var("code-bg"),
+      color: Var("code-ink"),
+      boxShadow: "inset 0 0 0 0.5px var(--stroke-hair)",
+    },
+  ),
+  rule(
+    Class(headClass),
+    {
+      display: Display.Flex,
+      alignItems: Align.Center,
+      gap: Tokens.space3,
+      minHeight: Px(38),
+      padding: Raw("0 14px"),
+      backgroundColor: Var("code-chrome"),
+      boxShadow: "inset 0 -0.5px 0 var(--stroke-hair)",
+      fontFamily: Tokens.mono,
+      fontSize: Tokens.micro,
+      color: Var("ink-secondary"),
+    },
+  ),
+  rule(Class(titleClass), {whiteSpace: WhiteSpace.NoWrap, overflow: Overflow.Hidden, textOverflow: TextOverflow.Ellipsis}),
+  rule(
+    Class(langClass),
+    {marginLeft: Auto, letterSpacing: Raw("0.04em"), textTransform: TextTransform.Uppercase, opacity: 0.7},
+  ),
+  rule(Class(blockClass)->descendant(Pre), pre),
+  rule(Class(blockClass)->descendant(Pre)->child(Code), {fontFamily: "inherit", fontSize: Em(1.0)}),
+  rule(Class(blockClass)->descendant(Selection), {backgroundColor: Var("code-selection")}),
+]
+
+/** The colors of Aurelle's own token classes, `tok-k` and the rest. */
+pub let ownTokens = (): array<rule> =>
+  tokens([
+    ("tok-k", Keyword),
+    ("tok-s", String),
+    ("tok-n", Number),
+    ("tok-f", Function),
+    ("tok-p", Property),
+    ("tok-t", Tag),
+    ("tok-o", Punct),
+    ("tok-c", Comment),
+  ])

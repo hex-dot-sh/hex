@@ -1,0 +1,78 @@
+// The tokens of Aurelle that are values in Hex (D290 (b)): families, sizes,
+// spaces, radii, shadows and motion. A component uses them as they are
+// (`{padding: Tokens.space4}`). Colors are not here: they change with the
+// color scheme, so they are CSS variables, written by `Theme` and read with
+// `Var("ink")`.
+
+open Html.Css
+
+// Families. A title is serif, text sans, metadata mono.
+pub let serifDisplay = "\"Fraunces\", \"Iowan Old Style\", \"Times New Roman\", serif"
+pub let serifText = "\"Newsreader\", \"Iowan Old Style\", Georgia, serif"
+pub let sans = "\"Geist\", \"Helvetica Neue\", Helvetica, Arial, sans-serif"
+pub let mono = "\"Geist Mono\", ui-monospace, \"SF Mono\", Menlo, monospace"
+
+/** The Google Fonts stylesheet with the four families (D290 (d1)). */
+pub let fontsUrl = "https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..800,0..100,0..1;1,9..144,300..800,0..100,0..1&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Geist:wght@200..600&family=Geist+Mono:wght@300..600&display=swap"
+
+/** What Fraunces is set to: sharp, not soft or wonky. */
+pub let titleVariation = "\"SOFT\" 0, \"WONK\" 0"
+
+// The type scale: size, line height and tracking of each step.
+pub let displayXl = Clamp(Px(56), Vw(9.0), Px(112))
+pub let displayL = Clamp(Px(44), Vw(6.5), Px(72))
+pub let heading1 = Clamp(Px(36), Vw(4.6), Px(48))
+pub let heading2 = Px(28)
+pub let heading3 = Px(24)
+pub let bodyL = Px(20)
+pub let body = Px(16)
+pub let bodyS = Px(14)
+pub let caption = Px(12)
+pub let micro = Px(11)
+
+// Wide tracking, for eyebrows and the mono overline.
+pub let eyebrowTrack = Raw("0.08em")
+pub let overlineTrack = Raw("0.15em")
+
+// Spaces, on a 4px grid.
+pub let space1 = Px(4)
+pub let space2 = Px(8)
+pub let space3 = Px(12)
+pub let space4 = Px(16)
+pub let space5 = Px(20)
+pub let space6 = Px(24)
+pub let space8 = Px(32)
+pub let space10 = Px(40)
+pub let space12 = Px(48)
+pub let space16 = Px(64)
+pub let space20 = Px(80)
+pub let space24 = Px(96)
+
+// Radii: cards are `radiusM`, the nav pill `radiusL`, buttons are round.
+pub let radiusXs = Px(4)
+pub let radiusS = Px(8)
+pub let radiusM = Px(12)
+pub let radiusL = Px(16)
+pub let radiusXl = Px(20)
+pub let radiusFull = Px(9999)
+
+/** The width of a hairline: a card's outline. */
+pub let hair = Raw("0.5px")
+
+// Motion.
+pub let easeOut = "cubic-bezier(0.22, 1, 0.36, 1)"
+pub let durFast = "160ms"
+pub let dur = "240ms"
+pub let durSlow = "480ms"
+
+/** `transition` of `properties`, each with the usual duration and easing. */
+pub let transition = (properties: array<string>): string =>
+  properties->Array.map(p => `${p} ${dur} ${easeOut}`)->Array.join(", ")
+
+// Layout.
+pub let container = Px(1200)
+pub let measure = Ch(62.0)
+
+// The widths the layout changes at.
+pub let narrow = Px(560)
+pub let medium = Px(900)

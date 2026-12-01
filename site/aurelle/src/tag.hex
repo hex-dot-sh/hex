@@ -1,0 +1,64 @@
+// Small round labels: neutral, gold, ink, and one per status.
+
+open Html.Css.Selector
+open Html.Css
+
+pub type tone = Neutral | Gold | Ink | Success | Info | Warning | Error
+
+pub let tagClass = "au-tag"
+
+let toneName = (t: tone): string =>
+  switch t {
+  | Neutral => "neutral"
+  | Gold => "gold"
+  | Ink => "ink"
+  | Success => "success"
+  | Info => "info"
+  | Warning => "warning"
+  | Error => "error"
+  }
+
+/** A tag with `label`. */
+pub let tag = (~tone: tone=Neutral, label: string) =>
+  Html.span([Html.class(`${tagClass} au-tag--${toneName(tone)}`)], [Html.text(label)])
+
+let status = (t: tone) => {
+  let name = toneName(t)
+  rule(
+    Class(`au-tag--${name}`),
+    {backgroundColor: Var(`${name}-soft`), color: Var(name), boxShadow: "none"},
+  )
+}
+
+pub let rules = (): array<rule> => [
+  rule(
+    Class(tagClass),
+    {
+      display: Display.InlineFlex,
+      alignItems: Align.Center,
+      gap: Px(6),
+      height: Px(26),
+      padding: Raw("0 12px"),
+      borderRadius: Tokens.radiusFull,
+      backgroundColor: Var("surface"),
+      color: Var("ink-secondary"),
+      fontSize: Tokens.caption,
+      textTransform: TextTransform.Uppercase,
+      letterSpacing: Tokens.eyebrowTrack,
+      whiteSpace: WhiteSpace.NoWrap,
+      boxShadow: "0 0 0 0.5px var(--stroke)",
+    },
+  ),
+  rule(
+    Class("au-tag--gold"),
+    {backgroundColor: Var("accent-soft"), color: Var("accent-ink"), boxShadow: "none"},
+  ),
+  rule(
+    Class("au-tag--ink"),
+    {backgroundColor: Var("fill-strong"), color: Var("ink-inverse"), boxShadow: "none"},
+  ),
+  status(Success),
+  status(Info),
+  status(Warning),
+  status(Error),
+]

@@ -8,7 +8,10 @@ referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
 
 | Alamat | Route |
 | --- | --- |
-| `/` | `Routes.Home` |
+| `/` | `Routes.Home` (sampai landing page ditulis di WEB11: halaman yang meneruskan ke `/docs` dengan `refresh` dan satu tautan; host statis tidak bisa redirect) |
+| `/docs` | `Routes.Docs` (beranda dokumentasi; dulu `/`, D288 (b)) |
+| `/design` | `Routes.Design` (semua komponen design system Aurelle, `src/design.hex`; WEB9) |
+| `/aurelle.css` | `Routes.Stylesheet` (stylesheet Aurelle dan warna pewarna situs, ditulis `Html.Css`, `src/stylesheet.hex`; file seperti `search.json`, bukan halaman) |
 | `/overview` | `Routes.Overview` (pengantar `overview.md` dan daftar babnya) |
 | `/overview/:chapter` | `Routes.OverviewChapter({chapter})` (satu `##`) |
 | `/reference` | `Routes.Reference` |
@@ -136,7 +139,7 @@ dari build:
 
 ```text
 wrote /jalan/ke/dist/
-101 pages; 12005 links inside the site checked, 0 outside
+102 pages; 12485 links inside the site checked, 0 outside
 ```
 
 Folder keluaran dikosongkan lebih dulu, karena build hanya menambah file
@@ -174,11 +177,12 @@ memuat ulang halaman, tanpa build.
 
 ## Isi `dist/`
 
-Satu folder statis, 104 file, sekitar 2,4 MB (2,0 MB-nya HTML):
+Satu folder statis, 105 file, sekitar 2,4 MB (2,0 MB-nya HTML):
 
 | File | Isi |
 | --- | --- |
 | `index.html` | `/` |
+| `docs/index.html` | `/docs` |
 | `overview/`, `reference/`, `stdlib/` | `index.html` buku itu, dan `<bab>/index.html` untuk tiap `##` |
 | `std/` | `index.html` (daftar modul), `all/index.html` (semua item) dan `<Modul>/index.html` untuk tiap modul |
 | `search.json` | indeks pencarian (374 KB; 60 KB dengan gzip) |
@@ -196,7 +200,7 @@ jadi `dist/` harus dilayani dari akar sebuah host, bukan dari sub-path
   `Pages.notFound()` dan status 404. Server memakainya untuk alamat apa pun
   di luar `public/` dan route. Build merender halamannya sebagai jawaban
   untuk `/404.html` (alamat yang tidak dipakai route), mengecek
-  tautannya dengan halaman lain sebelum menulis apa pun (itu satu dari 101
+  tautannya dengan halaman lain sebelum menulis apa pun (itu satu dari 102
   halaman di baris ringkasan, dan kotak cari serta `search.js` ikut dicek),
   lalu `Http.prerender(..., ~notFound="404.html")` menulis teks yang sudah
   dicek itu.

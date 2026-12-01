@@ -1,0 +1,23 @@
+// The whole style sheet of Aurelle: the theme, then each component, in an
+// order where a later rule may refine an earlier one.
+
+/** Every rule, in order. */
+pub let rules = (): array<Html.Css.rule> =>
+  [
+    Theme.rules(),
+    Text.rules(),
+    Page.rules(),
+    Button.rules(),
+    Nav.rules(),
+    Card.rules(),
+    Tag.rules(),
+    Callout.rules(),
+    Code.rules(),
+    Code.ownTokens(),
+    Table.rules(),
+    Field.rules(),
+    Prose.rules(),
+  ]->Array.flatMap(r => r)
+
+/** The style sheet, as the text of a `.css` file. */
+pub let text = (): string => Html.Css.sheet(rules())

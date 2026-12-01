@@ -139,7 +139,8 @@ let expectPage = (
 
 let testEveryRouteAnswers = () => {
   withSmallSpec(app => {
-    expectPage(app, Routes.Home, "<h1>Hex</h1>")
+    expectPage(app, Routes.Docs, "<h1>Hex</h1>")
+    expectPage(app, Routes.Home, `<a href="/docs">`)
     expectPage(app, Routes.Overview, "<h1>Tiny overview</h1>")
     expectPage(app, Routes.OverviewChapter({chapter: "first"}), "First</h1>")
     expectPage(app, Routes.Reference, "<h1>Tiny reference</h1>")
@@ -162,6 +163,7 @@ let testEveryRouteAnswers = () => {
 
 let testTheAddressesAreTheOnesOfTheSite = () => {
   Test.equal(Http.href(Routes.Home), "/")
+  Test.equal(Http.href(Routes.Docs), "/docs")
   Test.equal(Http.href(Routes.Overview), "/overview")
   Test.equal(
     Http.href(Routes.OverviewChapter({chapter: "memory-model"})),
@@ -188,7 +190,7 @@ let testTheAddressesAreTheOnesOfTheSite = () => {
 
 let testAChapterPageHasTheFrame = () => {
   withSmallSpec(app => {
-    let home = ask(app, Routes.Home)->Http.Response.text
+    let home = ask(app, Routes.Docs)->Http.Response.text
     Test.equal(home->String.includes(`<html lang="en">`), true)
     Test.equal(home->String.includes(`<a href="/std">Modules</a>`), true)
     Test.equal(home->String.includes("<main>"), true)
@@ -356,6 +358,9 @@ let testTheBuildWritesEveryPage = () => {
     Map.keys(files),
     [
       "dist/404.html",
+      "dist/aurelle.css",
+      "dist/design/index.html",
+      "dist/docs/index.html",
       "dist/index.html",
       "dist/overview/first/index.html",
       "dist/overview/index.html",
@@ -1612,6 +1617,34 @@ let testABuildOfTheModulePagesIsTheSame = () => {
       Map.get(files, "dist/std/index.html"),
       Some(ask(app, Routes.StdIndex)->Http.Response.text),
     )
+  })
+  Ok()
+}
+
+// WEB9: `/design` draws every component of Aurelle with the frame of the
+// site, and `/aurelle.css` is the style sheet it links, written by
+// `Html.Css`; the page is a golden file, read in review.
+let testTheDesignPageIsTheGolden = () => {
+  withSmallSpec(app => {
+    let answer = ask(app, Routes.Design)
+    Test.equal(answer.status, 200)
+    let page = answer->Http.Response.text
+    Test.equal(page->String.includes(`<link rel="stylesheet" href="/aurelle.css">`), true)
+    Test.golden("design", page)
+  })
+  Ok()
+}
+
+let testTheStyleSheetIsServedAsCss = () => {
+  withSmallSpec(app => {
+    let answer = ask(app, Routes.Stylesheet)
+    Test.equal(answer.status, 200)
+    Test.equal(
+      Http.Headers.get(answer.headers, "content-type"),
+      Some("text/css; charset=utf-8"),
+    )
+    Test.equal(answer->Http.Response.text, Stylesheet.text())
+    Test.equal(Stylesheet.text()->String.includes(".tok-keyword {\n  color: var(--code-keyword);\n}"), true)
   })
   Ok()
 }

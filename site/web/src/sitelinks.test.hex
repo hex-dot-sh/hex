@@ -125,8 +125,9 @@ let testTheMendedSiteBuilds = () => {
   )
   Test.equal(failure(built), "")
   let summary = built->Result.getOr({pages: 0, inside: 0, outside: 0})
-  Test.equal(summary.pages, 17)
-  Test.equal(summary.outside, 2)
+  Test.equal(summary.pages, 19)
+  // Two in the spec, and the three links of the fonts on `/design`.
+  Test.equal(summary.outside, 5)
   Test.equal(summary.inside > 100, true)
   Test.equal(Map.get(written, "dist/style.css"), Some("body {}"))
   Test.equal(Map.has(written, "dist/overview/first/index.html"), true)
@@ -179,7 +180,7 @@ let realPages = (): array<Linkcheck.page> => {
 
 let testTheRealSitePassesTheCheck = () => {
   let pages = realPages()
-  let report = Linkcheck.check(pages, ["/style.css", "/search.js"])
+  let report = Linkcheck.check(pages, ["/style.css", "/search.js", "/aurelle.css"])
   Console.log(
     `real site: ${Linkcheck.line(report.summary)}, ${Array.length(report.problems)} broken, ${Array.length(report.repeated)} repeated ids`,
   )

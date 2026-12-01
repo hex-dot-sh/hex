@@ -133,7 +133,7 @@ pub let page = (
               nav(
                 [aria("label", "Site")],
                 [
-                  routeLink("Hex", Routes.Home),
+                  routeLink("Hex", Routes.Docs),
                   routeLink("Overview", Routes.Overview),
                   routeLink("Language", Routes.Reference),
                   routeLink("Library text", Routes.Stdlib),

@@ -1,0 +1,68 @@
+// Tables: quiet lines, a label row in small capitals, and a frame that
+// scrolls sideways when the table is wider than the page.
+
+open Html.Css.Selector
+open Html.Css
+
+pub let wrapClass = "au-table-wrap"
+pub let tableClass = "au-table"
+
+/** `table` in its frame. */
+pub let wrap = (table: Html.t) => Html.div([Html.class(wrapClass)], [table])
+
+/** A table of `head` and `rows`, in its frame. */
+pub let table = (~head: array<string>, rows: array<array<Html.t>>) =>
+  wrap(
+    Html.table(
+      [Html.class(tableClass)],
+      [
+        Html.thead([], [Html.tr([], head->Array.map(h => Html.th([], [Html.text(h)])))]),
+        Html.tbody(
+          [],
+          rows->Array.map(cells => Html.tr([], cells->Array.map(c => Html.td([], [c])))),
+        ),
+      ],
+    ),
+  )
+
+/** The declarations of the parts of a table, for rules elsewhere (`Prose`). */
+pub let frame: Html.Css.t = {
+  width: Percent(100.0),
+  fontSize: Tokens.bodyS,
+}->unsafe("border-collapse", "collapse")->unsafe("font-variant-numeric", "tabular-nums")
+
+pub let headCell: Html.Css.t = {
+  textAlign: TextAlign.Left,
+  fontWeight: FontWeight.Weight(400),
+  fontSize: Tokens.caption,
+  textTransform: TextTransform.Uppercase,
+  letterSpacing: Tokens.eyebrowTrack,
+  color: Var("ink-tertiary"),
+  padding: Raw("10px 14px"),
+  borderBottom: "0.5px solid var(--stroke-hair)",
+  whiteSpace: WhiteSpace.NoWrap,
+}
+
+pub let cell: Html.Css.t = {
+  padding: Raw("12px 14px"),
+  borderBottom: "0.5px solid var(--stroke-light)",
+  color: Var("ink-secondary"),
+  verticalAlign: VerticalAlign.Top,
+}
+
+pub let rules = (): array<rule> => [
+  rule(
+    Class(wrapClass),
+    {
+      overflowX: Overflow.Auto,
+      margin: Raw("1.25rem 0"),
+      border: "0.5px solid var(--stroke-hair)",
+      borderRadius: Tokens.radiusM,
+    },
+  ),
+  rule(Class(tableClass), frame),
+  rule(Class(tableClass)->descendant(Th), headCell),
+  rule(Class(tableClass)->descendant(Td), cell),
+  rule(Class(tableClass)->descendant(Tr)->with(LastChild)->child(Td), {borderBottom: "0"}),
+  rule(Class(tableClass)->descendant(Tbody)->child(Tr)->with(Hover), {backgroundColor: Var("fill-subtle")}),
+]

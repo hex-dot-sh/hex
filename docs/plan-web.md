@@ -101,18 +101,33 @@ berurutan, bukan di sesi sejajar.
   lolos. Nama skrip tetap `scripts/docs.sh`. Test Hex yang membaca spec
   memakai `../../docs/spec`; `speclinks.test.hex` memakai `"../spec"`
   hanya sebagai label file di memori, jadi golden-nya tetap.
-- [ ] **WEB6: Alamat** (D288 (b)): beranda dokumentasi ke `/docs`,
-  `/` sementara mengarah ke sana sampai WEB11.
+- [x] **WEB6: Alamat** (D288 (b)): beranda dokumentasi ke `/docs`,
+  `/` sementara mengarah ke sana sampai WEB11. Selesai 2026-12-01:
+  `Routes.Docs`; `/` adalah `Pages.forward(Routes.Docs)`, halaman dengan
+  `meta refresh` dan satu tautan (host statis tidak bisa redirect), tanpa
+  layout dan kotak cari; merek "Hex" di header dan halaman 404 menuju
+  `/docs`. Golden berubah hanya di tautan merek itu; 102 halaman.
 
 ### F3. Design system (D290), sesudah F1
 
-- [ ] **WEB7: Paket dan token.** `site/aurelle`, token terang dan gelap,
+- [x] **WEB7: Paket dan token.** `site/aurelle`, token terang dan gelap,
   `Theme` (variabel CSS, mode gelap, reset dasar, font), test
   stylesheet-nya (golden).
-- [ ] **WEB8: Komponen v1** (D290 (c)), satu modul per komponen, class
+- [x] **WEB8: Komponen v1** (D290 (c)), satu modul per komponen, class
   sebagai konstanta, golden per komponen.
-- [ ] **WEB9: `/design`** di `site/web`: setiap komponen dan varian di
+- [x] **WEB9: `/design`** di `site/web`: setiap komponen dan varian di
   satu halaman, golden, diperiksa di browser.
+
+WEB7–WEB9 selesai 2026-12-01: `site/aurelle` (14 modul, golden seluruh
+stylesheet 944 baris, test markup), `site/web` bergantung padanya lewat
+`path`, `/aurelle.css` (`Stylesheet`: Aurelle dan warna `tok-*` pewarna
+situs lewat `Aurelle.Code.tokens`) dan `/design` (`Design`, dengan
+`Frame`, bingkai halaman Aurelle yang juga dipakai WEB10–WEB11). Diperiksa
+di browser: gelap, terang, lebar 375 px tanpa geser ke samping, tanpa
+error di console. Cek tautan menemukan id ganda di `/design` (judul
+`## Prose` contoh Markdown dan section `prose`) sebelum ditulis.
+`docs_site_builds` menyalin `site/aurelle` juga, dan sekarang mengharap 3
+tautan ke luar (font Google di `/design`).
 
 ### F4. Halaman, sesudah F2 dan F3
 
@@ -142,3 +157,8 @@ sama. F3 menunggu F1; F4 menunggu F2 dan F3.
 | Tugas | Temuan | Ke mana |
 | --- | --- | --- |
 | WEB0 | `Html.Css` tidak bisa menulis pseudo-class, pseudo-element, `@media`, `@keyframes`, `clamp()`, `ch`, `0.5px`, dan beberapa properti yang dipakai Aurelle | D289 |
+| WEB4 | `hex html-to-hex` belum membaca pseudo-class dan pseudo-element (`a:hover` tidak menjadi `A->with(Hover)`); tabelnya sudah memuat constructor baru | belum ada tugas |
+| WEB7 | variabel CSS hanya bisa dideklarasikan dengan nilai string (`unsafe`): warna bertipe (`Rgba`) tidak bisa menjadi nilai variabel, jadi warna tema adalah string | belum ada tugas |
+| WEB7 | `open Html.Css.Selector` membawa constructor elemen (`Small`, `Code`, `Table`, ...), dan modul itu tidak bisa lagi mendefinisikan constructor bernama sama (`Button.Small` menjadi `Compact`) | belum ada tugas |
+| WEB7 | selector tidak punya elemen `svg` (dan elemen lain di luar fungsi `Html`) | belum ada tugas |
+| WEB7 | `!important` hanya lewat `unsafe` | dibiarkan |

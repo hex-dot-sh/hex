@@ -1,0 +1,124 @@
+// The header: a frosted pill that stays at the top, with the mark of the
+// site and its links; the link of the page that is open is marked with
+// `aria-current`, and the others fade while the pointer is on the pill.
+
+open Html.Css.Selector
+open Html.Css
+
+pub let headerClass = "au-header"
+pub let navClass = "au-nav"
+pub let brandClass = "au-nav__brand"
+pub let linkClass = "au-nav__link"
+pub let endClass = "au-nav__end"
+
+/**
+The header with the pill: `brand` (the name or mark of the site), a link for
+each `(label, address)` of `links`, the one at `here` marked, and `trailing`
+after them (a search box).
+*/
+pub let header = (
+  ~brand: Html.t,
+  ~links: array<(string, string)>,
+  ~here: string,
+  ~trailing: array<Html.t>=[],
+) => {
+  let item = ((label, address)) =>
+    if address == here {
+      Html.a(
+        [Html.class(linkClass), Html.href(address), Html.aria("current", "page")],
+        [Html.text(label)],
+      )
+    } else {
+      Html.a([Html.class(linkClass), Html.href(address)], [Html.text(label)])
+    }
+  Html.header(
+    [Html.class(headerClass)],
+    [
+      Html.nav(
+        [Html.class(navClass), Html.aria("label", "Site")],
+        Array.concat(
+          Array.concat([brand], links->Array.map(item)),
+          switch trailing {
+          | [] => []
+          | _ => [Html.div([Html.class(endClass)], trailing)]
+          },
+        ),
+      ),
+    ],
+  )
+}
+
+/** The mark and name of the site, linking to `href`. */
+pub let brand = (~href: string, name: string) =>
+  Html.a([Html.class(brandClass), Html.href(href)], [Html.text(name)])
+
+pub let rules = (): array<rule> => [
+  rule(
+    Class(headerClass),
+    {
+      position: Position.Sticky,
+      top: Zero,
+      zIndex: 10,
+      display: Display.Flex,
+      justifyContent: Content.Center,
+      padding: Raw("12px 16px"),
+    },
+  ),
+  rule(
+    Class(navClass),
+    {
+      display: Display.Flex,
+      alignItems: Align.Center,
+      gap: Tokens.space6,
+      width: Percent(100.0),
+      maxWidth: Tokens.container,
+      minHeight: Px(52),
+      padding: Raw("6px 8px 6px 18px"),
+      backgroundColor: Var("surface-frost"),
+      border: "1px solid var(--stroke-light)",
+      borderRadius: Tokens.radiusL,
+      boxShadow: "var(--shadow-pill)",
+      backdropFilter: "blur(12px)",
+      overflowX: Overflow.Auto,
+    }->unsafe("-webkit-backdrop-filter", "blur(12px)")->unsafe("scrollbar-width", "none"),
+  ),
+  rule(
+    Class(brandClass),
+    {
+      fontFamily: Tokens.serifDisplay,
+      fontVariationSettings: Tokens.titleVariation,
+      fontSize: Px(22),
+      fontWeight: FontWeight.Weight(550),
+      letterSpacing: Raw("-0.04em"),
+      color: Var("ink"),
+      textDecorationLine: TextDecorationLine.None,
+      marginRight: Tokens.space2,
+    },
+  ),
+  rule(
+    Class(linkClass),
+    {
+      color: Var("ink"),
+      textDecorationLine: TextDecorationLine.None,
+      fontSize: Tokens.bodyS,
+      letterSpacing: Raw("-0.01em"),
+      whiteSpace: WhiteSpace.NoWrap,
+      transition: Tokens.transition(["opacity"]),
+    },
+  ),
+  rule(Class(navClass)->with(Hover)->descendant(Class(linkClass)), {opacity: 0.45}),
+  rule(Class(navClass)->descendant(Class(linkClass))->with(Hover), {opacity: 1.0}),
+  rule(
+    Class(linkClass)->attrIs("aria-current", "page"),
+    {textDecorationLine: TextDecorationLine.Underline, textUnderlineOffset: Px(6), textDecorationColor: Var("accent")}
+      ->unsafe("text-decoration-thickness", "1px"),
+  ),
+  rule(
+    Class(endClass),
+    {marginLeft: Auto, display: Display.Flex, alignItems: Align.Center, gap: Tokens.space2},
+  ),
+  media(
+    Media.MaxWidth(Tokens.narrow),
+    [rule(Class(navClass), {gap: Tokens.space4, padding: Raw("6px 8px 6px 14px")})],
+  ),
+]

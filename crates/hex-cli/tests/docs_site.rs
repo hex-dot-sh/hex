@@ -283,6 +283,8 @@ fn docs_site_builds() {
     let root = workdir("site");
     let dir = root.join("site/web");
     copy_tree(&docs.join("../site/web"), &dir);
+    // The design system, a path dependency of the site (D290, WEB9).
+    copy_tree(&docs.join("../site/aurelle"), &root.join("site/aurelle"));
     copy_tree(&docs.join("spec"), &root.join("docs/spec"));
     let doc = Command::new(env!("CARGO_BIN_EXE_hex"))
         .args(["doc", "--json"])
@@ -295,7 +297,8 @@ fn docs_site_builds() {
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     // The build says how many pages and links it checked: a page for each
     // `.html` it wrote, and thousands of links (the pages link to each other
-    // and to the library from every name in backticks); none are outside.
+    // and to the library from every name in backticks); the three outside
+    // are the links of the fonts on `/design` (D290 (d1), WEB9).
     let html_files = names.iter().filter(|name| name.ends_with(".html")).count();
     let (pages, rest) = summary.split_once(" pages; ").expect(&summary);
     assert_eq!(pages.parse::<usize>().unwrap(), html_files, "{summary}");
@@ -303,7 +306,7 @@ fn docs_site_builds() {
         .split_once(" links inside the site checked, ")
         .expect(&summary);
     assert!(inside.parse::<usize>().unwrap() > 5000, "{summary}");
-    assert_eq!(rest, "0 outside", "{summary}");
+    assert_eq!(rest, "3 outside", "{summary}");
     insta::assert_snapshot!(names.join("\n"));
     for (name, body) in &files {
         if name.ends_with(".html") {

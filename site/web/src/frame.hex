@@ -1,0 +1,53 @@
+// The frame of a page drawn with Aurelle (D290): the `head` with the fonts
+// and `/aurelle.css`, the header with the nav pill, `main`, and the footer.
+// The landing page and `/design` use it; the documentation keeps `Layout`
+// until WEB10.
+
+/** The links of the header: label and route. */
+let links: array<(string, Routes.t)> = [
+  ("Docs", Routes.Docs),
+  ("Reference", Routes.Reference),
+  ("Library", Routes.StdIndex),
+  ("Design", Routes.Design),
+]
+
+/** A page: `title` in the tab, `here` the route that is open, `children` in `main`. */
+pub let page = (~title: string, ~here: Routes.t, children: array<Html.t>) =>
+  Html.html(
+    [Html.lang("en")],
+    [
+      Html.head(
+        [],
+        Array.concat(
+          [
+            Html.meta([Html.charset("utf-8")]),
+            Html.meta(
+              [Html.name("viewport"), Html.content("width=device-width, initial-scale=1")],
+            ),
+            Html.title([], [Html.text(`${title} | Hex`)]),
+          ],
+          Array.concat(
+            Aurelle.Theme.fonts(),
+            [Html.link([Html.rel("stylesheet"), Html.href(Http.href(Routes.Stylesheet))])],
+          ),
+        ),
+      ),
+      Html.body(
+        [],
+        [
+          Aurelle.Nav.header(
+            ~brand=Aurelle.Nav.brand(~href=Http.href(Routes.Home), "Hex"),
+            ~links=links->Array.map(((label, route)) => (label, Http.href(route))),
+            ~here=Http.href(here),
+          ),
+          Html.main([], children),
+          Aurelle.Page.footer([
+            Aurelle.Page.row([
+              Html.text("Hex, a language for services, web apps and tools."),
+              Aurelle.Text.link(~href=Http.href(Routes.Design), [Html.text("Design system")]),
+            ]),
+          ]),
+        ],
+      ),
+    ],
+  )

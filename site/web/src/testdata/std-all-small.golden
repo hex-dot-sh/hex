@@ -11,7 +11,7 @@
 <body>
 <header>
 <nav aria-label="Site">
-<a href="/">Hex</a>
+<a href="/docs">Hex</a>
 <a href="/overview">Overview</a>
 <a href="/reference">Language</a>
 <a href="/stdlib">Library text</a>

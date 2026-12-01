@@ -1,0 +1,32 @@
+// The style sheet of the site, `/aurelle.css`: the design system (D290),
+// then what is the site's own, written with `Html.Css` too. No CSS is
+// written by hand here.
+
+/** The colors of the classes `Highlight` writes, as Aurelle's code tokens. */
+let tokenColors = (): array<Html.Css.rule> =>
+  Aurelle.Code.tokens([
+    ("tok-keyword", Aurelle.Code.Keyword),
+    ("tok-string", Aurelle.Code.String),
+    ("tok-template", Aurelle.Code.String),
+    ("tok-char", Aurelle.Code.String),
+    ("tok-interp", Aurelle.Code.Property),
+    ("tok-number", Aurelle.Code.Number),
+    ("tok-upper", Aurelle.Code.Function),
+    ("tok-typevar", Aurelle.Code.Tag),
+    ("tok-attr", Aurelle.Code.Property),
+    ("tok-comment", Aurelle.Code.Comment),
+    ("tok-doc", Aurelle.Code.Comment),
+  ])
+
+/** Every rule of the site's style sheet. */
+pub let rules = (): array<Html.Css.rule> =>
+  Array.concat(Aurelle.Sheet.rules(), tokenColors())
+
+/** The text of `/aurelle.css`. */
+pub let text = (): string => Html.Css.sheet(rules())
+
+/** The answer of `/aurelle.css`. */
+pub let response = (): Http.response => {
+  ...Http.text(text()),
+  headers: Http.Headers.fromArray([("content-type", "text/css; charset=utf-8")]),
+}

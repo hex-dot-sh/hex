@@ -1,0 +1,27 @@
+// A text field: a search box in the header, or any input of a form.
+
+open Html.Css.Selector
+open Html.Css
+
+pub let inputClass = "au-input"
+
+/** The declarations of a field, for rules elsewhere. */
+pub let input: Html.Css.t = {
+  height: Px(36),
+  padding: Raw("0 12px"),
+  border: "0",
+  borderRadius: Tokens.radiusS,
+  backgroundColor: Var("fill"),
+  color: Var("ink"),
+  fontFamily: "inherit",
+  fontSize: Tokens.bodyS,
+  boxShadow: "inset 0 0 0 0.5px var(--stroke)",
+  transition: Tokens.transition(["background-color", "box-shadow"]),
+}
+
+pub let rules = (): array<rule> => [
+  rule(Class(inputClass), input),
+  rule(Class(inputClass)->with(Placeholder), {color: Var("ink-tertiary")}),
+  rule(Class(inputClass)->with(Hover), {backgroundColor: Var("fill-hover")}),
+  rule(Class(inputClass)->with(Focus), {outlineStyle: LineStyle.None, boxShadow: "var(--focus-ring)", backgroundColor: Var("surface")}),
+]

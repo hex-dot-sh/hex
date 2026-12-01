@@ -1,0 +1,74 @@
+// Long text whose elements have no classes: what `Markdown.toHtml` writes.
+// Every rule is under `.au-prose`, so the elements outside it keep their
+// own look.
+
+open Html.Css.Selector
+open Html.Css
+
+pub let proseClass = "au-prose"
+
+/** `children` as long text. */
+pub let prose = (children: array<Html.t>) =>
+  Html.div([Html.class(proseClass)], children)
+
+let inside = (s: Html.Css.Selector.t) => Class(proseClass)->descendant(s)
+
+pub let rules = (): array<rule> => [
+  rule(Class(proseClass), {maxWidth: Ch(72.0), lineHeight: 1.65, color: Var("ink")}),
+  rule(inside(H1), {...Text.heading1, margin: Raw("0 0 1.25rem")}),
+  rule(inside(H2), {...Text.heading2, margin: Raw("2.5rem 0 0.75rem")}),
+  rule(inside(H3), {...Text.heading3, fontSize: Px(20), margin: Raw("2rem 0 0.5rem")}),
+  rule(inside(H4), {...Text.heading3, fontSize: Px(17), margin: Raw("1.5rem 0 0.5rem")}),
+  rule(inside(P->or(Ul)->or(Ol)->or(Dl)), {margin: Raw("0 0 1rem")}),
+  rule(inside(Ul->or(Ol)), {paddingLeft: Raw("1.4em")}),
+  rule(inside(Li), {margin: Raw("0.3rem 0")}),
+  rule(inside(Li)->with(Marker), {color: Var("ink-tertiary")}),
+  rule(
+    inside(A),
+    {
+      color: Var("ink"),
+      textDecorationLine: TextDecorationLine.Underline,
+      textDecorationColor: Var("ink-quaternary"),
+      textUnderlineOffset: Em(0.18),
+      transition: Tokens.transition(["text-decoration-color", "color"]),
+    }->unsafe("text-decoration-thickness", "0.5px"),
+  ),
+  rule(inside(A)->with(Hover), {textDecorationColor: Var("accent"), color: Var("accent-ink")}),
+  rule(
+    inside(Child(Not(Pre), Code)),
+    {
+      fontFamily: Tokens.mono,
+      fontSize: Em(0.86),
+      padding: Raw("0.1em 0.35em"),
+      borderRadius: Px(5),
+      backgroundColor: Var("fill"),
+      boxShadow: "inset 0 0 0 0.5px var(--stroke)",
+    },
+  ),
+  rule(inside(A)->descendant(Code), {color: Var("ink")}),
+  rule(
+    inside(Pre),
+    {
+      ...Code.pre,
+      margin: Raw("1.25rem 0"),
+      borderRadius: Tokens.radiusM,
+      backgroundColor: Var("code-bg"),
+      boxShadow: "inset 0 0 0 0.5px var(--stroke-hair)",
+    },
+  ),
+  rule(inside(Pre)->child(Code), {fontFamily: "inherit", fontSize: Em(1.0)}),
+  rule(
+    inside(Blockquote),
+    {
+      margin: Raw("1.25rem 0"),
+      padding: Raw("0.25rem 0 0.25rem 1rem"),
+      borderLeft: "2px solid var(--accent)",
+      color: Var("ink-secondary"),
+    },
+  ),
+  rule(inside(Table), {...Table.frame, margin: Raw("1.25rem 0"), display: Display.Block, overflowX: Overflow.Auto}),
+  rule(inside(Th), Table.headCell),
+  rule(inside(Td), Table.cell),
+  rule(inside(Hr), {borderWidth: Zero, borderTop: "0.5px solid var(--stroke-hair)", margin: Raw("2rem 0")}),
+  rule(inside(Img), {borderRadius: Tokens.radiusM}),
+]

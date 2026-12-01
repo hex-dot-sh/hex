@@ -1,0 +1,17 @@
+// The whole sheet is a golden file: a change to a token or a rule shows as
+// a change to the CSS, read in review (`hex test -update` writes it).
+
+let testTheSheetIsTheGolden = () => {
+  Test.golden("aurelle", Sheet.text())
+  Ok()
+}
+
+let testEveryColorIsInBothSchemes = () => {
+  let css = Sheet.text()
+  for (name, _, _) in Theme.colors {
+    // Once in light, once in each dark rule.
+    let count = Array.length(String.split(css, `--${name}: `)) - 1
+    Test.equal((name, count), (name, 3))
+  }
+  Ok()
+}

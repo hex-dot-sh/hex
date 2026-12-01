@@ -97,7 +97,7 @@ pub let build = (
   | Error(message) => return Error(Error.make(message))
   }
   let files = switch publicFiles("public", "/") {
-  | Ok(files) => files
+  | Ok(files) => Array.concat(files, [Http.href(Routes.Stylesheet)])
   | Error(message) => return Error(Error.make(message))
   }
   // The index of the search is written with the pages, and each address in
@@ -134,10 +134,14 @@ pub let build = (
       Http.href(Routes.SearchJson),
       _ => Ok(Http.json(Search.json(found))),
     )
+    ->Http.get(Http.href(Routes.Stylesheet), _ => Ok(Stylesheet.response()))
     ->Http.notFound(_ => Ok(Http.html(Html.raw(missing.html), ~status=404)))
   Http.prerender(
     checked,
-    ~paths=Array.concat(paths, [Http.href(Routes.SearchJson)]),
+    ~paths=Array.concat(
+      paths,
+      [Http.href(Routes.SearchJson), Http.href(Routes.Stylesheet)],
+    ),
     ~outDir,
     ~notFound=notFoundFile,
   )

@@ -1,0 +1,68 @@
+// A note set apart from the text, in the color of its status.
+
+open Html.Css.Selector
+open Html.Css
+
+pub type tone = Info | Success | Warning | Error
+
+pub let calloutClass = "au-callout"
+pub let titleClass = "au-callout__title"
+pub let bodyClass = "au-callout__body"
+
+let toneName = (t: tone): string =>
+  switch t {
+  | Info => "info"
+  | Success => "success"
+  | Warning => "warning"
+  | Error => "error"
+  }
+
+/** A callout: a title, and its text. */
+pub let callout = (~tone: tone=Info, ~title: string, children: array<Html.t>) =>
+  Html.aside(
+    [Html.class(`${calloutClass} au-callout--${toneName(tone)}`)],
+    [
+      Html.p([Html.class(titleClass)], [Html.text(title)]),
+      Html.div([Html.class(bodyClass)], children),
+    ],
+  )
+
+let toneRule = (t: tone) => {
+  let name = toneName(t)
+  rule(
+    Class(`au-callout--${name}`),
+    empty
+      ->unsafe("--tone", `var(--${name})`)
+      ->unsafe("--tone-soft", `var(--${name}-soft)`)
+      ->unsafe("--tone-stroke", `var(--${name}-stroke)`),
+  )
+}
+
+pub let rules = (): array<rule> => [
+  rule(
+    Class(calloutClass),
+    {
+      display: Display.Grid,
+      gap: Px(4),
+      padding: Raw("14px 16px"),
+      margin: Raw("1.25rem 0"),
+      borderRadius: Tokens.radiusM,
+      backgroundColor: Var("tone-soft"),
+      boxShadow: "inset 0 0 0 0.5px var(--tone-stroke)",
+      color: Var("ink"),
+    },
+  ),
+  toneRule(Info),
+  toneRule(Success),
+  toneRule(Warning),
+  toneRule(Error),
+  rule(
+    Class(titleClass),
+    {margin: Zero, fontSize: Tokens.bodyS, fontWeight: FontWeight.Weight(500), color: Var("tone")},
+  ),
+  rule(
+    Class(bodyClass),
+    {fontSize: Tokens.bodyS, lineHeight: 1.5, color: Var("ink-secondary")},
+  ),
+  rule(Class(bodyClass)->child(P), {margin: Zero}),
+]
