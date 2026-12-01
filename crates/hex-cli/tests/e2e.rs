@@ -6318,6 +6318,20 @@ struct Served {
     child: std::process::Child,
     port: u16,
     dir: PathBuf,
+    /// The readers of its stdout and stderr, which drain them as it runs,
+    /// so a server that logs much never waits on a full pipe.
+    output: [std::thread::JoinHandle<Vec<u8>>; 2],
+}
+
+/// Reads all of `pipe` on a thread of its own.
+fn drained(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut all = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut all);
+        }
+        all
+    })
 }
 
 impl Served {
@@ -6379,7 +6393,13 @@ impl Served {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        Served { child, port, dir }
+        let output = [drained(child.stdout.take()), drained(child.stderr.take())];
+        Served {
+            child,
+            port,
+            dir,
+            output,
+        }
     }
 
     /// Sends `method path` with a JSON `body`, and gives the status and the
@@ -6431,14 +6451,14 @@ impl Served {
 
     /// Waits for the server to end, as a signal sent already ends it, and
     /// gives how it ended.
-    fn ended(self) -> Run {
-        let output = self.child.wait_with_output().unwrap();
+    fn ended(mut self) -> Run {
+        let status = self.child.wait().unwrap();
+        let [stdout, stderr] = self.output.map(|reader| reader.join().unwrap());
         let _ = std::fs::remove_dir_all(&self.dir);
-        let (stdout, stderr) = text(&output);
         Run {
-            status: output.status.code().unwrap_or(-1),
-            stdout,
-            stderr,
+            status: status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
         }
     }
 }
@@ -18916,8 +18936,9 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   say("recover", () => Http.test(boom, Http.Request.get("/boom")))
   let (res, entries) = Log.collect(() => Http.test(boom, Http.Request.get("/boom")))
   let id = Http.Headers.get(res.headers, "x-request-id")->Option.getOr("")
-  // The logger runs outside `requestId` here, so only `recover` has the id.
-  let logged = entries->Array.filter(e => e.level == "ERROR")->Array.every(e => e.fields->Array.some(((n, v)) => n == "id" && v == id))
+  // The logger runs outside `requestId` here, and reads the id from the
+  // answer; `recover` runs inside it, and has it (T218).
+  let logged = entries->Array.every(e => e.fields->Array.some(((n, v)) => n == "id" && v == id))
   Console.log(`recover id: ${String.length(id)} logged with it: ${logged}`)
   say("id given", () => Http.test(boom, Http.Request.get("/id", ~headers=[("x-request-id", "abc.123_X")])))
   let given = Http.test(boom, Http.Request.get("/id", ~headers=[("x-request-id", "abc.123_X")]))
@@ -19308,7 +19329,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     assert!(
         ended
             .stderr
-            .contains("msg=request method=GET path=/boom status=500"),
+            .contains("msg=request method=GET path=/boom id=wire-1 status=500"),
         "{}",
         ended.stderr
     );
@@ -19319,4 +19340,261 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
         "{}",
         ended.stderr
     );
+}
+
+/// One exchange with the server of `m6_htmx_example`, on a connection of
+/// its own that `request` closes: the head of the answer, and its body,
+/// unchunked when it came in chunks.
+fn m6_exchange(port: u16, request: &str) -> (String, String) {
+    let all = Reading::open(port, request).rest();
+    let (head, body) = all.split_once("\r\n\r\n").unwrap_or((&all, ""));
+    let body = if head.contains("transfer-encoding: chunked") {
+        unchunked(body)
+    } else {
+        body.to_string()
+    };
+    (head.to_string(), body)
+}
+
+/// The `name=value` of each cookie the head of an answer sets.
+fn m6_cookies(head: &str) -> Vec<String> {
+    head.lines()
+        .filter_map(|line| line.strip_prefix("set-cookie: "))
+        .map(|value| value.split(';').next().unwrap_or("").to_string())
+        .collect()
+}
+
+#[test]
+fn m6_htmx_example() {
+    // T218 (D133–D135): `examples/m6/htmx` as written, in a copy, built
+    // (Cranelift here, LLVM in the release run) and served for real: the
+    // login with its CSRF token and signed cookie, the style sheet of
+    // `public/`, the page for a path no route takes, the search, an
+    // upload in a multipart form whose progress comes as server-sent
+    // events (and goes on after `Last-Event-ID`), and the chat over two
+    // WebSockets. Each request is logged with its id, the server stops
+    // with 0 and no leak, and `hex test` runs the example's tests.
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m6");
+    let dir = workdir("m6htmx");
+    copy_tree(&source, &dir);
+    let app = dir.join("htmx");
+    let _ = std::fs::remove_file(app.join("htmx"));
+    let built = build_command().current_dir(&app).output().unwrap();
+    assert!(built.status.success(), "{}", text(&built).1);
+    let port = free_port();
+    let child = Command::new(app.join("htmx"))
+        .arg(port.to_string())
+        .current_dir(&app)
+        .env("HEX_LEAK_CHECK", "1")
+        .env("HTMX_COOKIE_KEY", "a cookie key of 32 bytes or more")
+        .env("HTMX_STEP_MS", "20")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // `stop` removes the folder it is given.
+    let served = Served::wait(child, port, workdir("m6served"));
+    let get = |path: &str, headers: &str| {
+        m6_exchange(
+            port,
+            &format!("GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n{headers}\r\n"),
+        )
+    };
+    let post = |path: &str, headers: &str, body: &str| {
+        m6_exchange(
+            port,
+            &format!(
+                "POST {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n{headers}\
+                 content-length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        )
+    };
+
+    // The login page, with the token of its form and the cookie it goes
+    // with; the form without the token, then with it.
+    let (head, page) = get("/", "");
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(page.contains("<h1>Sign in</h1>"), "{page}");
+    let csrf = m6_cookies(&head);
+    assert_eq!(csrf.len(), 1, "{head}");
+    assert!(csrf[0].starts_with("csrf="), "{head}");
+    let marker = "name=\"_csrf\" value=\"";
+    let token = page
+        .split(marker)
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let form = "content-type: application/x-www-form-urlencoded\r\n";
+    let with_csrf = format!("{form}cookie: {}\r\n", csrf[0]);
+    let (head, _) = post("/login", &with_csrf, "name=ann");
+    assert!(head.starts_with("HTTP/1.1 403"), "{head}");
+    let (head, _) = post("/login", &with_csrf, &format!("_csrf={token}&name=ann"));
+    assert!(head.starts_with("HTTP/1.1 303"), "{head}");
+    assert!(head.contains("\r\nlocation: /\r\n"), "{head}");
+    let session = m6_cookies(&head);
+    assert!(session[0].starts_with("session="), "{head}");
+    let cookie = format!("cookie: {}; {}\r\n", csrf[0], session[0]);
+    let (_, room) = get("/", &cookie);
+    assert!(room.contains("Signed in as ann "), "{room}");
+    assert!(room.contains("hx-ws:connect=\"/chat\""), "{room}");
+
+    // The style sheet, and a path no route takes.
+    let (head, style) = get("/assets/style.css", "");
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(
+        head.contains("content-type: text/css; charset=utf-8"),
+        "{head}"
+    );
+    assert_eq!(
+        style,
+        std::fs::read_to_string(source.join("htmx/public/style.css")).unwrap()
+    );
+    let (head, missing) = get("/no/such/page", "");
+    assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+    assert!(missing.contains("<h1>No such page</h1>"), "{missing}");
+
+    // The search, as htmx asks it.
+    let (_, found) = get("/search?q=socket", "hx-request: true\r\n");
+    assert_eq!(
+        found,
+        "<li><a href=\"/notes/4\" hx-get=\"/notes/4\" hx-target=\"#detail\" \
+         hx-preload=\"mouseover\">WebSockets</a></li>"
+    );
+
+    // An upload: the token in the header, as the page has htmx send it.
+    let boundary = "----hexboundary7";
+    let body = format!(
+        "--{boundary}\r\ncontent-disposition: form-data; name=\"file\"; filename=\"lines.txt\"\r\n\
+         content-type: text/plain\r\n\r\none\ntwo\nthree\r\n--{boundary}--\r\n"
+    );
+    let multipart = format!(
+        "content-type: multipart/form-data; boundary={boundary}\r\n{cookie}hx-request: true\r\n"
+    );
+    let (head, _) = post("/uploads", &multipart, &body);
+    assert!(head.starts_with("HTTP/1.1 403"), "{head}");
+    let (head, uploaded) = post(
+        "/uploads",
+        &format!("{multipart}x-csrf-token: {token}\r\n"),
+        &body,
+    );
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(
+        uploaded.contains("<strong>lines.txt</strong> 13 bytes"),
+        "{uploaded}"
+    );
+    assert!(
+        uploaded.contains("hx-sse:connect=\"/uploads/1/progress\""),
+        "{uploaded}"
+    );
+
+    // Its progress, as events, a step every 20 ms, until `done`; then again
+    // after the ninth.
+    let progress = |headers: &str| {
+        let mut reading = Reading::open(
+            port,
+            &format!("GET /uploads/1/progress HTTP/1.1\r\nhost: x\r\n{cookie}{headers}\r\n"),
+        );
+        assert!(reading.until("event: done", 1), "{}", reading.text());
+        reading.text()
+    };
+    let events = progress("");
+    assert!(
+        events.contains("content-type: text/event-stream"),
+        "{events}"
+    );
+    for step in 1..=10 {
+        assert!(events.contains(&format!("id: {step}\n")), "{events}");
+    }
+    assert!(
+        events.contains("data: <progress max=\"10\" value=\"10\">100%</progress>\n"),
+        "{events}"
+    );
+    assert!(
+        events.contains("data: <small>3 lines</small>\n"),
+        "{events}"
+    );
+    let rest = progress("last-event-id: 9\r\n");
+    assert!(!rest.contains("id: 9\n"), "{rest}");
+    assert!(rest.contains("id: 10\n"), "{rest}");
+    assert!(rest.contains("data: <small>3 lines</small>\n"), "{rest}");
+
+    // The chat: refused without a session and from another origin; Ann
+    // says hello, Bob comes in and gets it, and both get what he says.
+    let origin = format!("origin: http://127.0.0.1:{port}\r\n");
+    let refused = WsClient::open(port, "/chat", &origin);
+    assert!(refused.head.starts_with("HTTP/1.1 401"), "{}", refused.head);
+    let elsewhere = WsClient::open(
+        port,
+        "/chat",
+        &format!("{cookie}origin: https://evil.example\r\n"),
+    );
+    assert!(
+        elsewhere.head.starts_with("HTTP/1.1 403"),
+        "{}",
+        elsewhere.head
+    );
+    // Closed here, not left open until the server stops.
+    drop((refused, elsewhere));
+    let said = |text: &str| {
+        format!(
+            r#"{{"text":"{text}","headers":{{"HX-Request":"true","HX-Current-URL":"http://127.0.0.1/"}}}}"#
+        )
+    };
+    let message = |name: &str, text: &str| {
+        Some((
+            1,
+            format!(
+                r##"{{"content":"<li><b>{name}</b>{text}</li>","target":"#messages","swap":"beforeend"}}"##
+            )
+            .into_bytes(),
+        ))
+    };
+    let mut ann = WsClient::open(port, "/chat", &format!("{cookie}{origin}"));
+    assert!(ann.head.starts_with("HTTP/1.1 101"), "{}", ann.head);
+    ann.send(1, said("hello").as_bytes());
+    assert_eq!(ann.receive(), message("ann", "hello"));
+    let (head, _) = post("/login", &with_csrf, &format!("_csrf={token}&name=bob"));
+    let bob_cookie = format!("cookie: {}; {}\r\n", csrf[0], m6_cookies(&head)[0]);
+    let mut bob = WsClient::open(port, "/chat", &format!("{bob_cookie}{origin}"));
+    assert!(bob.head.starts_with("HTTP/1.1 101"), "{}", bob.head);
+    assert_eq!(bob.receive(), message("ann", "hello"));
+    bob.send(1, said("<hi>").as_bytes());
+    assert_eq!(bob.receive(), message("bob", "&lt;hi&gt;"));
+    assert_eq!(ann.receive(), message("bob", "&lt;hi&gt;"));
+    for client in [&mut ann, &mut bob] {
+        client.send(8, &1000u16.to_be_bytes());
+        assert_eq!(client.closed(), Some(1000));
+    }
+
+    let ended = served.stop();
+    assert_eq!(ended.status, 0, "{}", ended.stderr);
+    assert_eq!(ended.stdout, format!("listening on :{port}\n"));
+    // Each request is logged with its id, and the forms refused say why;
+    // nothing else, and no leak.
+    for line in ended.stderr.lines() {
+        let request = line.contains("level=INFO msg=request ") && line.contains(" id=");
+        assert!(
+            request || line.contains("msg=\"csrf refused\""),
+            "{}",
+            ended.stderr
+        );
+    }
+    assert!(
+        ended.stderr.contains("method=POST path=/uploads id="),
+        "{}",
+        ended.stderr
+    );
+
+    let tested = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("test")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&tested);
+    assert!(tested.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("8 tests"), "{stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

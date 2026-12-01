@@ -1,0 +1,365 @@
+// Every part of the app through its router, with no socket (`Http.test`).
+
+let secret = Bytes.fromString("a test secret of 32 bytes or more")
+
+// The app, with a fresh store and room, and no wait between the steps of
+// the work on an upload.
+let app = (): Http.router<appError> => {
+  let Ok(key) = Http.Cookie.key(secret) else { panic("the test key") }
+  routes({key, uploads: Uploads.make(), hub: Chat.make(), stepMs: 0})
+}
+
+// Each request is logged (`Http.Middleware.logger`); the log is kept out of
+// the test's output.
+let ask = (app: Http.router<appError>, req: Http.request): Http.response => {
+  let (res, _) = Log.collect(() => Http.test(app, req))
+  res
+}
+
+// The `name=value` of each cookie an answer sets.
+let cookies = (res: Http.response): array<string> =>
+  res.headers
+  ->Http.Headers.entries
+  ->Array.filter(((name, _)) => name == "set-cookie")
+  ->Array.map(((_, value)) => value->String.split(";")[0])
+
+// The token in the hidden field of a page's form.
+let tokenOf = (page: string): string => {
+  let marker = "name=\"_csrf\" value=\""
+  switch page->String.indexOf(marker) {
+  | Some(at) => {
+    let rest = page
+    ->String.slice(at + String.length(marker), String.length(page))
+    rest->String.slice(0, rest->String.indexOf("\"")->Option.getOr(0))
+  }
+  | None => ""
+  }
+}
+
+let has = (res: Http.response, text: string): bool =>
+  res->Http.Response.text->String.includes(text)
+
+type visitor = {cookie: string, token: string}
+
+// A visitor who opened the login page and signed in as `name`.
+let signIn = (app: Http.router<appError>, name: string): visitor => {
+  let page = ask(app, Http.Request.get("/"))
+  let csrf = cookies(page)[0]
+  let token = tokenOf(page->Http.Response.text)
+  let form = Form.fromEntries([("_csrf", token), ("name", name)])
+  let res = ask(
+    app,
+    Http.Request.post("/login", ~form, ~headers=[("cookie", csrf)]),
+  )
+  {cookie: `${csrf}; ${cookies(res)[0]}`, token}
+}
+
+// What a page's htmx sends: the cookies, and the token in a header.
+let headersOf = (v: visitor): array<(string, string)> => [
+  ("cookie", v.cookie),
+  ("x-csrf-token", v.token),
+  ("hx-request", "true"),
+]
+
+let testLoginWithASignedCookieAndCsrf = () => {
+  let app = app()
+  let page = ask(app, Http.Request.get("/"))
+  Test.equal(page.status, 200)
+  Test.equal(page->has("<h1>Sign in</h1>"), true)
+  // The CSRF middleware gives a new visitor its signed cookie, and the
+  // page the token for its form.
+  let csrf = cookies(page)
+  Test.equal(csrf->Array.length, 1)
+  Test.equal(csrf[0]->String.startsWith("csrf="), true)
+  let token = tokenOf(page->Http.Response.text)
+  Test.equal(String.length(token), 86)
+  // htmx and its extensions come from the CDN, with their hashes.
+  let tags = [
+    Htmx.script(),
+    Htmx.Preload.script(),
+    Htmx.Sse.script(),
+    Htmx.Ws.script(),
+  ]
+  for tag in tags { Test.equal(page->has(tag->Html.toString), true) }
+
+  // Without the token, or with the token of another visitor, the form is
+  // refused.
+  let ann = Form.fromEntries([("name", "ann")])
+  let headers = [("cookie", csrf[0])]
+  Test.equal(
+    ask(app, Http.Request.post("/login", ~form=ann, ~headers)).status,
+    403,
+  )
+  let other = tokenOf(ask(app, Http.Request.get("/"))->Http.Response.text)
+  let forged = Form.fromEntries([("_csrf", other), ("name", "ann")])
+  Test.equal(
+    ask(app, Http.Request.post("/login", ~form=forged, ~headers)).status,
+    403,
+  )
+
+  // An empty name is asked again.
+  let empty = Form.fromEntries([("_csrf", token), ("name", "  ")])
+  let again = ask(app, Http.Request.post("/login", ~form=empty, ~headers))
+  Test.equal(again.status, 400)
+  Test.equal(again->has("give a name of 1 to 40 characters"), true)
+
+  // A name sends the browser back to the room, with a session that only
+  // the server reads.
+  let form = Form.fromEntries([("_csrf", token), ("name", "<ann>")])
+  let res = ask(app, Http.Request.post("/login", ~form, ~headers))
+  Test.equal(res.status, 303)
+  Test.equal(res.headers->Http.Headers.get("location"), Some("/"))
+  let session = res.headers->Http.Headers.get("set-cookie")->Option.getOr("")
+  Test.equal(session->String.startsWith("session="), true)
+  Test.equal(session->String.includes("; HttpOnly; SameSite=Lax"), true)
+  let cookie = `${csrf[0]}; ${cookies(res)[0]}`
+  let room = ask(app, Http.Request.get("/", ~headers=[("cookie", cookie)]))
+  Test.equal(room->has("Signed in as &lt;ann&gt; "), true)
+  // Every htmx request of the page sends the token.
+  Test.equal(
+    room->has("hx-headers:inherited=\"{&quot;x-csrf-token&quot;:"),
+    true,
+  )
+
+  // A changed session is no session.
+  let changed = cookie->String.replace("session=", "session=1")
+  let back = ask(app, Http.Request.get("/", ~headers=[("cookie", changed)]))
+  Test.equal(back->has("<h1>Sign in</h1>"), true)
+
+  // Signing out drops the cookie.
+  let form = Form.fromEntries([("_csrf", token)])
+  let out = ask(
+    app,
+    Http.Request.post("/logout", ~form, ~headers=[("cookie", cookie)]),
+  )
+  Test.equal(out.status, 303)
+  Test.equal(
+    out.headers
+    ->Http.Headers.get("set-cookie")
+    ->Option.getOr("")
+    ->String.includes("session=; Max-Age=0"),
+    true,
+  )
+}
+
+let testStaticFilesAndAPageForAnyOtherPath = () => {
+  let files = Map.fromEntries([("public/style.css", "body {}")])
+  let (got, _) = Fs.withMemory(files, () => {
+    let app = app()
+    (
+      ask(app, Http.Request.get("/assets/style.css")),
+      ask(app, Http.Request.get("/assets/.hidden")),
+      ask(app, Http.Request.get("/no/such/page")),
+    )
+  })
+  let (style, hidden, missing) = got
+  Test.equal(style.status, 200)
+  Test.equal(style->Http.Response.text, "body {}")
+  Test.equal(
+    style.headers->Http.Headers.get("content-type"),
+    Some("text/css; charset=utf-8"),
+  )
+  Test.equal(style.headers->Http.Headers.has("etag"), true)
+  Test.equal(hidden.status, 404)
+  Test.equal(missing.status, 404)
+  Test.equal(missing->has("<h1>No such page</h1>"), true)
+  // The page of `Http.notFound` goes through the middleware too.
+  Test.equal(cookies(missing)[0]->String.startsWith("csrf="), true)
+}
+
+let testSearchWithNotesLoadedAhead = () => {
+  let app = app()
+  let htmx = [("hx-request", "true")]
+  let found = ask(app, Http.Request.get("/search?q=SOCKET", ~headers=htmx))
+  Test.equal(found.status, 200)
+  Test.equal(
+    found->Http.Response.text,
+    "<li><a href=\"/notes/4\" hx-get=\"/notes/4\" hx-target=\"#detail\" hx-preload=\"mouseover\">WebSockets</a></li>",
+  )
+  let none = ask(app, Http.Request.get("/search?q=nothing", ~headers=htmx))
+  Test.equal(none->Http.Response.text, "<li>No note has that.</li>")
+  // Without htmx, a page of its own.
+  let page = ask(app, Http.Request.get("/search?q=cookie"))
+  Test.equal(page->has("<h1>Notes</h1>"), true)
+  Test.equal(page->has(">Signed cookies</a>"), true)
+
+  let note = ask(app, Http.Request.get("/notes/4", ~headers=htmx))
+  Test.equal(note->has("<h3>WebSockets</h3>"), true)
+  Test.equal(note->has("<html"), false)
+  Test.equal(ask(app, Http.Request.get("/notes/4"))->has("<html"), true)
+  Test.equal(ask(app, Http.Request.get("/notes/99")).status, 404)
+  Test.equal(ask(app, Http.Request.get("/notes/x")).status, 404)
+}
+
+let testUploadsWithTheirProgressAsEvents = () => {
+  let app = app()
+  let ann = signIn(app, "ann")
+  let file = Form.makeFile(
+    "file",
+    Bytes.fromString("one\ntwo\nthree"),
+    ~filename="lines.txt",
+    ~contentType="text/plain",
+  )
+  let form = Form.fromEntries([])->Form.appendFile(file)
+
+  // A multipart form sends its token in the header, and needs a session.
+  let noToken = [("cookie", ann.cookie)]
+  Test.equal(
+    ask(app, Http.Request.post("/uploads", ~form, ~headers=noToken)).status,
+    403,
+  )
+  let stranger = signIn(app, "x")
+  let noSession = [
+    ("cookie", stranger.cookie->String.split("; ")[0]),
+    ("x-csrf-token", stranger.token),
+  ]
+  let refused = ask(
+    app,
+    Http.Request.post("/uploads", ~form, ~headers=noSession),
+  )
+  Test.equal(refused.status, 401)
+  let empty = Form.fromEntries([("other", "x")])
+  let missing = ask(
+    app,
+    Http.Request.post("/uploads", ~form=empty, ~headers=headersOf(ann)),
+  )
+  Test.equal(missing.status, 400)
+  Test.equal(missing->Http.Response.text, "choose a file to upload")
+
+  let res = ask(
+    app,
+    Http.Request.post("/uploads", ~form, ~headers=headersOf(ann)),
+  )
+  Test.equal(res.status, 200)
+  Test.equal(res->has("<strong>lines.txt</strong> 13 bytes"), true)
+  Test.equal(
+    res
+    ->has("<div hx-sse:connect=\"/uploads/1/progress\" hx-sse:close=\"done\">"),
+    true,
+  )
+  Test.equal(
+    res->has("<hx-partial hx-target=\"#upload-error\"></hx-partial>"),
+    true,
+  )
+
+  // A step of the work is an event with its number as id, then what it
+  // found, then `done`, which closes the connection.
+  let progress = Http.Request.get(
+    "/uploads/1/progress",
+    ~headers=headersOf(ann),
+  )
+  let events = Http.Sse.events(ask(app, progress), ~count=20)
+  Test.equal(events->Array.length, 12)
+  Test.equal(
+    events->Array.map(e => e.id),
+    Array.concat(
+      Array.fromInitializer(10, i => Some(`${i + 1}`)),
+      [None, None],
+    ),
+  )
+  Test.equal(events[0].data, "<progress max=\"10\" value=\"1\">10%</progress>")
+  Test.equal(events[10].data, "<small>3 lines</small>")
+  Test.equal((events[11].event, events[11].data), (Some("done"), ""))
+
+  // A browser that reconnects goes on after the last event it got.
+  let resumed = Http.Request.get(
+    "/uploads/1/progress",
+    ~headers=Array.concat(headersOf(ann), [("last-event-id", "8")]),
+  )
+  let rest = Http.Sse.events(ask(app, resumed), ~count=20)
+  Test.equal(rest->Array.map(e => e.id), [Some("9"), Some("10"), None, None])
+  Test.equal(rest[2].data, "<small>3 lines</small>")
+
+  Test.equal(
+    ask(
+      app,
+      Http.Request.get("/uploads/2/progress", ~headers=headersOf(ann)),
+    ).status,
+    404,
+  )
+  Test.equal(ask(app, Http.Request.get("/uploads/1/progress")).status, 401)
+  // The room shows the file, finished.
+  let room = ask(app, Http.Request.get("/", ~headers=headersOf(ann)))
+  Test.equal(
+    room
+    ->has(
+      "<li id=\"upload-1\"><strong>lines.txt</strong> 13 bytes<small>3 lines</small></li>",
+    ),
+    true,
+  )
+}
+
+// What `hx-ws:send` sends for the chat's form.
+let sent = (text: string): Http.WebSocket.message =>
+  Http.WebSocket.Text(
+    Json.print(
+      Json.object(
+        [
+          ("text", Json.string(text)),
+          ("headers", Json.object([("HX-Request", Json.string("true"))])),
+        ],
+      ),
+    ),
+  )
+
+let testAChatOverAWebSocket = () => {
+  let app = app()
+  let ann = signIn(app, "ann")
+  let bob = signIn(app, "bob")
+  let socket = (v: visitor) =>
+    Http.WebSocket.request("/chat", ~headers=[("cookie", v.cookie)])
+  Test.equal(ask(app, Http.WebSocket.request("/chat")).status, 401)
+  let elsewhere = Http.WebSocket.request(
+    "/chat",
+    ~origin="https://evil.example",
+    ~headers=[("cookie", ann.cookie)],
+  )
+  Test.equal(ask(app, elsewhere).status, 403)
+
+  let hello = Pages.message("ann", "hello")
+  Test.equal(
+    hello,
+    Http.WebSocket.Text(
+      `{"content":"<li><b>ann</b>hello</li>","target":"#messages","swap":"beforeend"}`,
+    ),
+  )
+  let (fromAnn, fromBob) = Http.WebSocket.talk(ask(app, socket(ann)), conn => {
+    // Nothing to say is not said.
+    Http.WebSocket.send(conn, sent("   "))
+    Http.WebSocket.send(conn, sent(" hello "))
+    let own = Http.WebSocket.receive(conn)
+    // Bob comes in later, and gets what was said before.
+    let bobs = Http.WebSocket.talk(ask(app, socket(bob)), conn => {
+      let missed = Http.WebSocket.receive(conn)
+      Http.WebSocket.send(conn, sent("<hi>"))
+      (missed, Http.WebSocket.receive(conn))
+    })
+    ((own, Http.WebSocket.receive(conn)), bobs)
+  })
+  let hi = Pages.message("bob", "<hi>")
+  Test.equal(fromAnn, (Some(hello), Some(hi)))
+  Test.equal(fromBob, (Some(hello), Some(hi)))
+  Test.equal(
+    hi,
+    Http.WebSocket.Text(
+      `{"content":"<li><b>bob</b>&lt;hi&gt;</li>","target":"#messages","swap":"beforeend"}`,
+    ),
+  )
+}
+
+let testEachRequestIsLoggedWithItsId = () => {
+  let app = app()
+  let (res, log) = Log.collect(
+    () => Http.test(app, Http.Request.get("/notes/1")),
+  )
+  Test.equal(res.status, 200)
+  Test.equal(log->Array.map(e => (e.level, e.msg)), [("INFO", "request")])
+  let fields = log[0].fields->Array.map(((name, _)) => name)
+  Test.equal(fields, ["method", "path", "id", "status", "duration"])
+  // The id is in the answer too.
+  Test.equal(res.headers->Http.Headers.has("x-request-id"), true)
+  let (_, refused) = Log.collect(
+    () => Http.test(app, Http.Request.post("/logout")),
+  )
+  Test.equal(refused->Array.map(e => e.msg), ["csrf refused", "request"])
+}

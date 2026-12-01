@@ -1,0 +1,13 @@
+// The routes, written once for the router and the pages (D109, D143).
+
+/** The routes of the app; `App.routes` answers each one. */
+@deriving(Http.Route)
+pub type t =
+  | @Http.Route.get("/") Home
+  | @Http.Route.post("/login") Login
+  | @Http.Route.post("/logout") Logout
+  | @Http.Route.get("/search") Search({q?: string})
+  | @Http.Route.get("/notes/:id") Note({id: int})
+  | @Http.Route.post("/uploads") Upload
+  | @Http.Route.get("/uploads/:id/progress") Progress({id: int})
+  | @Http.Route.get("/chat") Chat

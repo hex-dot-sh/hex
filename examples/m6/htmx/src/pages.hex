@@ -1,0 +1,281 @@
+// The pages and the fragments htmx swaps into them, as plain functions
+// that give `Html.t`.
+
+open Html
+
+/** Where the notes the search finds go. */
+pub let results = Htmx.Id("results")
+
+/** Where a note goes, once its link is clicked. */
+pub let detail = Htmx.Id("detail")
+
+/** Where a new upload lands. */
+pub let uploads = Htmx.Id("uploads")
+
+/** Where the upload form's errors go. */
+pub let uploadError = Htmx.Id("upload-error")
+
+/** Where the chat's messages go. */
+pub let messages = Htmx.Id("messages")
+
+// Every page: htmx and the extensions it uses, from the CDN with their
+// hashes, and the style sheet of the public folder. Every htmx request of
+// the page sends the CSRF token in a header (`Http.Middleware.csrf`).
+let layout = (~title: string, ~token: string, children: array<Html.t>) =>
+  html(
+    [lang("en")],
+    [
+      head(
+        [],
+        [
+          meta([charset("utf-8")]),
+          Html.title([], [text(title)]),
+          link([rel("stylesheet"), href("/assets/style.css")]),
+          Htmx.script(),
+          Htmx.Preload.script(),
+          Htmx.Sse.script(),
+          Htmx.Ws.script(),
+        ],
+      ),
+      body([Htmx.inherited(Htmx.headers([("x-csrf-token", token)]))], children),
+    ],
+  )
+
+// A form that works without htmx, so it carries the token in a field.
+let plainForm = (route: Routes.t, ~token: string, children: array<Html.t>) =>
+  form(
+    [action(Http.href(route)), method("post")],
+    Array.concat(
+      [input([type_("hidden"), name("_csrf"), value(token)])],
+      children,
+    ),
+  )
+
+/** The page for a visitor who has not signed in, with why the last try failed. */
+pub let login = (~token: string, ~error: option<string>=?) =>
+  layout(
+    ~title="Sign in",
+    ~token,
+    [
+      h1([], [text("Sign in")]),
+      plainForm(
+        Routes.Login,
+        ~token,
+        [
+          label([for_("name")], [text("Your name")]),
+          input([id("name"), name("name"), required(true)]),
+          button([], [text("Sign in")]),
+        ],
+      ),
+      p([role("alert")], [text(error->Option.getOr(""))]),
+    ],
+  )
+
+/** One note found: a link htmx loads ahead when the pointer is over it. */
+let found = (note: Notes.note) => {
+  let route = Routes.Note({id: note.id})
+  li(
+    [],
+    [
+      a(
+        [
+          href(Http.href(route)),
+          Htmx.request(route),
+          Htmx.target(detail),
+          Htmx.Preload.on(~event=Htmx.Preload.Mouseover),
+        ],
+        [text(note.title)],
+      ),
+    ],
+  )
+}
+
+/** The notes found, which htmx puts in `results`. */
+pub let foundNotes = (notes: array<Notes.note>) =>
+  if Array.length(notes) == 0 {
+    li([], [text("No note has that.")])
+  } else {
+    fragment(notes->Array.map(found))
+  }
+
+/** A note, which htmx puts in `detail`. */
+pub let note = (n: Notes.note) =>
+  fragment([h3([], [text(n.title)]), p([], [text(n.body)])])
+
+/** A note as a page of its own, for a browser without htmx. */
+pub let notePage = (n: Notes.note, ~token: string) =>
+  layout(
+    ~title=n.title,
+    ~token,
+    [note(n), p([], [a([href(Http.href(Routes.Home))], [text("Back")])])],
+  )
+
+/** What a search found, as a page of its own, for a browser without htmx. */
+pub let searchPage = (notes: array<Notes.note>, ~token: string) =>
+  layout(
+    ~title="Notes",
+    ~token,
+    [h1([], [text("Notes")]), ul([], [foundNotes(notes)])],
+  )
+
+let search = () => {
+  let route = Routes.Search({q: ?None})
+  section(
+    [id("search")],
+    [
+      h2([], [text("Notes")]),
+      form(
+        [
+          action(Http.href(route)),
+          role("search"),
+          Htmx.request(route),
+          Htmx.trigger(Htmx.Input, ~delay=Duration.milliseconds(200)),
+          Htmx.target(results),
+        ],
+        [input([type_("search"), name("q"), autocomplete("off")])],
+      ),
+      ul([id("results")], [foundNotes(Notes.all)]),
+      article([id("detail")], []),
+    ],
+  )
+}
+
+let fileLine = (u: Uploads.upload) => [
+  strong([], [text(u.name)]),
+  text(` ${Bytes.length(u.data)} bytes`),
+]
+
+/** How far the work on an upload is, after `step` of `Uploads.steps`. */
+pub let progressBar = (step: int) =>
+  progress(
+    [Attr.max(`${Uploads.steps}`), value(`${step}`)],
+    [text(`${step * 100 / Uploads.steps}%`)],
+  )
+
+/** What the work on an upload found. */
+pub let summary = (lines: int) => small([], [text(`${lines} lines`)])
+
+/** A finished upload. */
+let upload = (u: Uploads.upload) =>
+  li(
+    [id(`upload-${u.id}`)],
+    Array.concat(
+      fileLine(u),
+      [summary(Uploads.linesUpTo(u.data, Uploads.steps))],
+    ),
+  )
+
+/**
+The answer to an upload: the file, with its progress, which the server
+sends as events (`Htmx.Sse.connect`) until the event `done`; and an
+`<hx-partial>` that empties the errors of an earlier try.
+*/
+pub let uploaded = (u: Uploads.upload) =>
+  fragment(
+    [
+      li(
+        [id(`upload-${u.id}`)],
+        Array.concat(
+          fileLine(u),
+          [
+            div(
+              [
+                Htmx.Sse.connect(Routes.Progress({id: u.id})),
+                Htmx.Sse.close("done"),
+              ],
+              [progressBar(0)],
+            ),
+          ],
+        ),
+      ),
+      Htmx.partial(uploadError, []),
+    ],
+  )
+
+// htmx 4 swaps an error answer too: a 4xx one goes to `uploadError`, not
+// to the list.
+let files = (all: array<Uploads.upload>) =>
+  section(
+    [id("files")],
+    [
+      h2([], [text("Files")]),
+      form(
+        [
+          Htmx.request(Routes.Upload),
+          enctype("multipart/form-data"),
+          Htmx.target(uploads),
+          Htmx.swap(Htmx.AfterBegin),
+          Htmx.status("4xx", ~target=uploadError, ~swap=Htmx.InnerHTML),
+        ],
+        [
+          input([type_("file"), name("file"), required(true)]),
+          button([], [text("Upload")]),
+        ],
+      ),
+      p([id("upload-error"), role("alert")], []),
+      ul([id("uploads")], all->Array.map(upload)),
+    ],
+  )
+
+/** One message of the chat, which htmx adds to `messages`. */
+pub let message = (name: string, said: string): Http.WebSocket.message =>
+  Htmx.Ws.message(
+    li([], [b([], [text(name)]), text(said)]),
+    ~target=messages,
+    ~swap=Htmx.BeforeEnd,
+  )
+
+// The socket opens with the page; the form sends over it.
+let chat = () =>
+  section(
+    [id("chat"), Htmx.Ws.connect(Routes.Chat)],
+    [
+      h2([], [text("Chat")]),
+      ul([id("messages")], []),
+      form(
+        [Htmx.Ws.send()],
+        [
+          input([name("text"), autocomplete("off"), required(true)]),
+          button([], [text("Send")]),
+        ],
+      ),
+    ],
+  )
+
+/** The page of a visitor who has signed in. */
+pub let room = (
+  ~user: string,
+  ~token: string,
+  ~uploads: array<Uploads.upload>,
+) =>
+  layout(
+    ~title="Room",
+    ~token,
+    [
+      header(
+        [],
+        [
+          h1([], [text("Room")]),
+          plainForm(
+            Routes.Logout,
+            ~token,
+            [text(`Signed in as ${user} `), button([], [text("Sign out")])],
+          ),
+        ],
+      ),
+      search(),
+      files(uploads),
+      chat(),
+    ],
+  )
+
+/** The page for a path no route takes. */
+pub let notFound = (~token: string) =>
+  layout(
+    ~title="Not found",
+    ~token,
+    [
+      h1([], [text("No such page")]),
+      p([], [a([href(Http.href(Routes.Home))], [text("Back to the room")])]),
+    ],
+  )

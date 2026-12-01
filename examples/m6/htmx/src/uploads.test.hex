@@ -1,0 +1,24 @@
+let testTheStepsCountEveryLineOnce = () => {
+  let count = (text: string) => linesUpTo(Bytes.fromString(text), steps)
+  Test.equal(count(""), 0)
+  Test.equal(count("one"), 1)
+  Test.equal(count("one\n"), 1)
+  Test.equal(count("one\ntwo"), 2)
+  Test.equal(count(String.repeat("line\n", 37)), 37)
+  // Three bytes in ten steps: most steps hold none.
+  let data = Bytes.fromString("a\nb")
+  Test.equal(
+    Array.fromInitializer(steps, i => linesIn(data, i + 1)),
+    [0, 0, 0, 0, 0, 0, 1, 0, 0, 1],
+  )
+}
+
+let testTheStoreGivesEachUploadItsId = () => {
+  let s = make()
+  let a = add(s, "a.txt", "ann", Bytes.fromString("a"))
+  let b = add(s, "b.txt", "bob", Bytes.fromString("b"))
+  Test.equal((a.id, b.id), (1, 2))
+  Test.equal(all(s)->Array.map(u => u.name), ["b.txt", "a.txt"])
+  Test.equal(find(s, 2)->Option.map(u => u.owner), Some("bob"))
+  Test.equal(find(s, 3), None)
+}

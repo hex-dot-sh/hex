@@ -141,11 +141,12 @@ Masih di sini (2026-11-14):
 | D244 | diputuskan | kalimat spec yang tidak benar tentang keadaan sekarang (DOC13): `Map`/`Set` B-tree, `#[hex::export]`, io_uring, benchmark di CI, laporan siklus `Shared`, `hex doc` dan sifat closure; usul: spec dibetulkan; sesuai usulan (Damaera, 2026-11-30); belum: spec dibetulkan (DOC17) |
 | D245 | diputuskan | nama modul di file test lawan contoh doc comment (contoh `Cleanup.test.hex` di stdlib §7 ditolak compiler), dan `hex test` yang mencetak `Console.log` dari test yang lolos; usul: spec ditulis, keluaran ditangkap; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17); `hex test` menangkap keluaran (B13 di rencana M6) |
 | D246 | diputuskan | fitur di spec yang belum dibuat (git, workspace, `hex update`/`fetch`, array record datar, log JSON) dan perintah yang belum di spec (`hex publish`, `-v`); usul: penanda "not built yet" di spec; sesuai usulan (Damaera, 2026-11-30); belum: penanda di spec (DOC17) |
-| D247 | diputuskan | pertentangan kecil antarbagian spec (DOC13): target kecepatan compile, urutan `logger`/`requestId`, tempat pencarian nama modul, `pub(package)`, `Query.Table` di tabel trait; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17); `logger` membaca id (B14 di rencana M6) |
+| D247 | diputuskan | pertentangan kecil antarbagian spec (DOC13): target kecepatan compile, urutan `logger`/`requestId`, tempat pencarian nama modul, `pub(package)`, `Query.Table` di tabel trait; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17); `logger` membaca id sudah dibuat (B14, T218) |
 | D248 | diputuskan | field singkat di record: `{name}` adalah blok (B12), dan spec memakai field singkat tanpa mendefinisikannya; usul: tetap blok seperti ReScript, ditulis di reference §7, pesan error menyarankan `{name: name}`; sesuai usulan (Damaera, 2026-11-30); belum: reference §7 (DOC17); pesan error (B12 di rencana M6) |
 | D249 | diputuskan | catatan kerja di spec yang terbit (D210 (d)): kotak centang dan pertanyaan yang sudah dijawab di overview, "provisional" di reference §14, kata "tab", nomor keputusan di teks, baris tanggal; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17) |
 | D250 | diputuskan | daftar skema yang ditolak berbeda: `Attr.href` hanya `javascript:` dan `vbscript:`, `Markdown.toHtml` dan `hex doc` juga `file:` dan `data:` selain gambar (DOC18, lanjutan D243 (f)); usul: tetap berbeda dengan sengaja, kalimat stdlib §6 dipersempit, dan lubang normalisasi di `Attr.safeUrl` ditutup (B15); (A), tetap berbeda (Damaera, 2026-11-30); stdlib §5 dan §6 sudah ditulis; belum: B15 dan doc comment `toHtml` |
 | D251 | diputuskan | host dan deploy situs dokumentasi (D210 (e), DOC15): belum di-host; terbit bersama rilis publik bahasa, di `hex.sh`, dengan satu skrip dari mesin ini (Damaera, 2026-12-01; (a) dan (d) berbeda dari usulan); belum: vendor host, dipilih saat rilis |
+| D260 | terbuka | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi harus `Search({q: ?None})` (T218); usul: tetap, dengan pesan error yang menyarankan `?None`, dan konstruktor tanpa record dibahas di M7 |
 
 ---
 
@@ -9595,3 +9596,33 @@ Masih di sini (2026-11-14):
   tetap terbuka di spec.
 - **Status:** diputuskan (Damaera, 2026-12-01); DOC15 ditunda sampai
   rilis publik bahasa
+
+## [2026-12-01] D260. Record yang semua field-nya opsional, ditulis tanpa satu pun (T218)
+- **Konteks:** reference §7 berkata field opsional "can be left out when
+  building a record", dan §8 memakai route `Search({q?: string})`. Di
+  `examples/m6/htmx`, tautan dan `Htmx.request` ke pencarian tanpa
+  kata kunci ditulis pertama kali `Routes.Search({})`; compiler
+  membacanya sebagai blok kosong, `unit` ("expected `Routes.Search`,
+  found `unit`"). Yang jalan adalah `Routes.Search({q: ?None})`. Contoh
+  doc `Http.href` di `lib/hex/Http.hex` (`hex ignore`) menulis
+  `Search({q: None})`, yang juga ditolak (`q` bertipe `string`), dan
+  sudah dibetulkan menjadi `?None` di T218. Setiap route dengan query
+  string yang semuanya opsional kena hal ini, di setiap tautan ke
+  halamannya yang polos.
+- **Opsi:**
+  - (A) Tetap: `{}` adalah blok, record yang semua field-nya kosong
+    ditulis dengan `?None` untuk paling sedikit satu field. Pesan error
+    di tempat record seperti itu diharapkan menyarankan
+    `Search({q: ?None})`. Reference §7 menyebutnya satu kalimat.
+  - (B) `{}` di tempat yang mengharapkan record dengan semua field
+    opsional dibaca sebagai record itu, seperti `{name}` dibaca sesuai
+    tempatnya. Bertentangan dengan arah D248 (`{name}` tetap blok).
+  - (C) Konstruktor yang record-nya semua opsional boleh ditulis tanpa
+    record: `Search` sama dengan `Search({q: ?None})`. Menyentuh checker
+    dan pattern matching (`| Search => ...`?), jadi perubahan bahasa.
+- **Usulan:** (A) sekarang, dengan pesan error dan kalimat reference;
+  (C) dicatat untuk M7 bersama deriving buatan pengguna (D112), kalau
+  `?None` ternyata sering ditulis. Contoh T218 memakai `{q: ?None}` dan
+  tidak bergantung pada jawabannya.
+- **Status:** terbuka, ditanyakan ke sesi perencana (2026-12-01)
+
