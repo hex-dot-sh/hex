@@ -363,3 +363,148 @@ let testEachRequestIsLoggedWithItsId = () => {
   )
   Test.equal(refused->Array.map(e => e.msg), ["csrf refused", "request"])
 }
+
+// The models in a page or an answer, in order (`data-model`), as the
+// browser reads them back from their attribute.
+let models = (page: string): array<string> => {
+  let parts = page->String.split("data-model=\"")
+  parts
+  ->Array.slice(1, Array.length(parts))
+  ->Array.map(
+    rest => rest->String.split("\"")[0]->String.replaceAll("&quot;", "\""),
+  )
+}
+
+// A visitor's page of the poll: the cookie and token its htmx sends, and
+// the page.
+let pollPage = (app: Http.router<appError>): (visitor, string) => {
+  let page = ask(app, Http.Request.get("/poll"))
+  let csrf = cookies(page)[0]
+  let text = page->Http.Response.text
+  // The token is in the header every htmx request of the page sends.
+  let marker = "x-csrf-token&quot;:&quot;"
+  let after = text->String.split(marker)[1]
+  ({cookie: csrf, token: after->String.split("&quot;")[0]}, text)
+}
+
+// What a click on `on(msg)` sends: `msg` in the path, and the model the
+// page has.
+let click = (
+  app: Http.router<appError>,
+  v: visitor,
+  name: string,
+  msg: string,
+  model: string,
+): Http.response => {
+  let form = Form.fromEntries([("model", model)])
+  let path = `/_component/${name}/${Url.encodeURIComponent(msg)}`
+  ask(app, Http.Request.post(path, ~form, ~headers=headersOf(v)))
+}
+
+let testAComponentAnswersAMsgWithItsNextModel = () => {
+  let app = app()
+  let (v, page) = pollPage(app)
+  Test.equal(page->String.includes("<h2>Tabs or spaces?</h2>"), true)
+  Test.equal(page->String.includes("data-component=\"poll\""), true)
+  // Components need hx-live and htmx's morphIgnore for their variables.
+  Test.equal(
+    page->String.includes(Htmx.Component.config()->Html.toString),
+    true,
+  )
+  Test.equal(page->String.includes(Htmx.Live.script()->Html.toString), true)
+  let poll = models(page)[0]
+  Test.equal(
+    poll->String.startsWith("{\"question\":0,\"yes\":0,\"no\":0}."),
+    true,
+  )
+  let res = click(app, v, "poll", "\"Yes\"", poll)
+  Test.equal(res.status, 200)
+  let answer = res->Http.Response.text
+  Test.equal(answer->String.includes("yes 1"), true)
+  Test.equal(
+    models(answer)[0]
+    ->String.startsWith("{\"question\":0,\"yes\":1,\"no\":0}."),
+    true,
+  )
+  // The answer is the inside of the component, which htmx morphs into it.
+  Test.equal(answer->String.startsWith("<div data-model="), true)
+  // Without the CSRF token, the click is refused before `update` runs.
+  let form = Form.fromEntries([("model", poll)])
+  let bare = Http.Request.post("/_component/poll/%22Yes%22", ~form)
+  Test.equal(ask(app, bare).status, 403)
+}
+
+let testAChangedModelIsRefused = () => {
+  let app = app()
+  let (v, page) = pollPage(app)
+  let poll = models(page)[0]
+  let stale = "This page is out of date: reload it."
+  // A vote written into the model by hand.
+  let forged = poll->String.replace("\"yes\":0", "\"yes\":99")
+  let res = click(app, v, "poll", "\"Yes\"", forged)
+  Test.equal(res.status, 400)
+  Test.equal(res->has(stale), true)
+  // The counter's model is not the poll's, though both are signed.
+  let counterModel = models(page)[1]
+  Test.equal(click(app, v, "poll", "\"Yes\"", counterModel).status, 400)
+  // A model with no signature, and a `msg` the poll does not have.
+  Test.equal(
+    click(
+      app,
+      v,
+      "poll",
+      "\"Yes\"",
+      "{\"question\":0,\"yes\":0,\"no\":0}",
+    ).status,
+    400,
+  )
+  Test.equal(click(app, v, "poll", "\"Maybe\"", poll).status, 400)
+  // A model signed by another key.
+  let Ok(other) = Http.Cookie.key(
+    Bytes.fromString("another secret of 32 bytes or more"),
+  ) else { panic("the other key") }
+  let model = "{\"question\":0,\"yes\":0,\"no\":0}"
+  let signed = Http.Cookie.sign(other, ~context="component/poll", model)
+  Test.equal(click(app, v, "poll", "\"Yes\"", signed).status, 400)
+}
+
+let testTwoMsgsInARowEachStartFromTheLastModel = () => {
+  let app = app()
+  let (v, page) = pollPage(app)
+  // The page sends the model it has when the request leaves (D272), so
+  // the second click carries what the first answer gave.
+  let first = click(app, v, "poll", "\"Yes\"", models(page)[0])
+  ->Http.Response.text
+  let second = click(app, v, "poll", "\"Yes\"", models(first)[0])
+  ->Http.Response.text
+  Test.equal(second->String.includes("yes 2"), true)
+  let third = click(app, v, "poll", "\"Next\"", models(second)[0])
+  ->Http.Response.text
+  Test.equal(third->String.includes("<h2>Vim or Emacs?</h2>"), true)
+  Test.equal(third->String.includes("yes 0"), true)
+}
+
+let testAComponentInsideAnotherKeepsItsOwnModel = () => {
+  let app = app()
+  let (v, page) = pollPage(app)
+  let ms = models(page)
+  Test.equal(ms->Array.length, 2)
+  Test.equal(ms[1]->String.startsWith("{\"n\":0}."), true)
+  // The counter answers its own clicks, with the model of its own root.
+  let up = click(app, v, "counter", "\"Up\"", ms[1])->Http.Response.text
+  Test.equal(up->String.includes("<output>1</output>"), true)
+  let again = click(app, v, "counter", "\"Up\"", models(up)[0])
+  ->Http.Response.text
+  Test.equal(again->String.includes("<output>2</output>"), true)
+  // The poll's answer draws the counter afresh, but its root is skipped by
+  // htmx's morph, so the page keeps the 2 (D273).
+  let vote = click(app, v, "poll", "\"No\"", ms[0])->Http.Response.text
+  Test.equal(vote->String.includes("no 1"), true)
+  Test.equal(vote->String.includes("<div data-component=\"counter\""), true)
+  Test.equal(vote->String.includes("hx-morph-skip"), true)
+  // Each root queues its own requests and takes its own answers.
+  Test.equal(
+    vote->String.includes("hx-sync:inherited=\"this:queue all\""),
+    true,
+  )
+}

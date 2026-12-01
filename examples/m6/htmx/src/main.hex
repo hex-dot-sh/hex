@@ -1,7 +1,8 @@
 // One page with the parts of htmx 4 that need a server: a search whose
 // notes load ahead, uploads whose progress comes as server-sent events, a
 // chat over a WebSocket, a login with a signed cookie and CSRF tokens,
-// and the files of `public/`.
+// a poll made of components whose model the page keeps (`Poll`), and the
+// files of `public/`.
 //
 //   htmx [port]     serves it, on :8080 unless given; HTMX_COOKIE_KEY
 //                   signs the cookies, HTMX_STEP_MS is how long each step

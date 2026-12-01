@@ -19581,8 +19581,8 @@ fn m6_htmx_example() {
     // login with its CSRF token and signed cookie, the style sheet of
     // `public/`, the page for a path no route takes, the search, an
     // upload in a multipart form whose progress comes as server-sent
-    // events (and goes on after `Last-Event-ID`), and the chat over two
-    // WebSockets. Each request is logged with its id, the server stops
+    // events (and goes on after `Last-Event-ID`), the chat over two
+    // WebSockets, and a vote in the poll component (T232). Each request is logged with its id, the server stops
     // with 0 and no leak, and `hex test` runs the example's tests.
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m6");
     let dir = workdir("m6htmx");
@@ -19779,6 +19779,46 @@ fn m6_htmx_example() {
         assert_eq!(client.closed(), Some(1000));
     }
 
+    // T232 (D149, D270–D273): the poll is a component whose model is in
+    // the page, signed; a vote is a POST with the model the page has and
+    // the token htmx sends, and a changed model is refused.
+    let (head, page) = get("/poll", &cookie);
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(page.contains("data-component=\"poll\""), "{page}");
+    let model = page
+        .split("data-model=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or_default()
+        .replace("&quot;", "\"");
+    let encode = |text: &str| -> String {
+        text.bytes()
+            .map(|b| match b {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect()
+    };
+    let vote = format!(
+        "content-type: application/x-www-form-urlencoded\r\n{cookie}hx-request: true\r\nx-csrf-token: {token}\r\n"
+    );
+    let (head, answer) = post(
+        "/_component/poll/%22Yes%22",
+        &vote,
+        &format!("model={}", encode(&model)),
+    );
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(answer.contains("yes 1"), "{answer}");
+    let forged = model.replace("\"yes\":0", "\"yes\":9");
+    let (head, _) = post(
+        "/_component/poll/%22Yes%22",
+        &vote,
+        &format!("model={}", encode(&forged)),
+    );
+    assert!(head.starts_with("HTTP/1.1 400"), "{head}");
+
     let ended = served.stop();
     assert_eq!(ended.status, 0, "{}", ended.stderr);
     assert_eq!(ended.stdout, format!("listening on :{port}\n"));
@@ -19805,6 +19845,6 @@ fn m6_htmx_example() {
         .unwrap();
     let (stdout, stderr) = text(&tested);
     assert!(tested.status.success(), "{stdout}{stderr}");
-    assert!(stdout.contains("8 tests"), "{stdout}");
+    assert!(stdout.contains("12 tests"), "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }

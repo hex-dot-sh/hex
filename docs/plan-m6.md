@@ -2874,7 +2874,7 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
     TLS/HTTP/2 untuk contoh ini, upload di atas 64 KB lewat browser
     (file sementara diuji di T215).
 
-- [ ] **T232: Komponen bergaya Elm lewat htmx** (D149), sesudah T172,
+- [x] **T232: Komponen bergaya Elm lewat htmx** (D149), sesudah T172,
   T210, T211, T244, T245 dan T212:
   - **Dua percobaan dulu,** sebelum kode lain: state `hx-live` bertahan
     saat elemennya di-morph oleh jawaban server; dan bentuk fungsi
@@ -2891,6 +2891,31 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   Test: `Http.test` untuk satu putaran `msg`, `model` yang dirusak,
   dua `msg` berurutan, komponen di dalam komponen, dan satu halaman
   contoh di `examples/m6/htmx` (T218).
+
+  Selesai 2026-12-01. Percobaan: state `hx-live` hilang saat di-morph
+  (htmx 4 menyalin semua atribut jawaban), kecuali atribut yang diawali
+  `morphIgnore`; fungsi generik jalan lewat `Json.Codec` (D207). Juga
+  ditemukan: htmx 4 mengumpulkan isi permintaan sebelum antrean
+  `hx-sync`, jadi klik yang diantre membawa `model` lama. Keputusan
+  D270–D273 (Damaera, 2026-12-01), dan D172 butir 5 menjadi (b).
+  `Htmx.Component` (`make`, `name`, `render`, `mount`, `config`) dan
+  `Htmx.Live.var` dengan state `Var(name)` (`data-live-*`) di
+  `lib/hex/Htmx.hex`; `model` di `data-model` akar, bertanda tangan
+  untuk konteks `component/<name>`; `on(msg)` adalah `hx-post` ke
+  `/_component/<name>/<msg>`; akar memasang target, `innerMorph`,
+  `hx-sync` `queue all`, `hx-morph-skip` dan satu
+  `hx-on:htmx:before:request` tetap yang memasukkan `model` saat
+  permintaan berangkat. Contoh: `examples/m6/htmx/src/poll.hex`
+  (halaman `/poll`, penghitung di dalam polling), empat test
+  `Http.test` baru, dan e2e `m6_htmx_example` memberi satu suara dan
+  menolak `model` yang dirusak. Dicek di browser (htmx 4.0.2 dari
+  jsDelivr): tiga klik cepat menghitung tiga, bantuan yang dibuka tetap
+  terbuka sesudah suara, dan penghitung di dalam tetap sesudah polling
+  dijawab. Runtime dan codegen tidak tersentuh, jadi `bench/check.sh
+  --stats-only` dan cek Linux tidak dijalankan. Tidak dites: Linux,
+  LLVM untuk contoh ini (hanya lewat e2e rilis bila dijalankan), dan
+  `msg` dari isi form (hanya klik dengan `msg` yang diketahui saat
+  render).
 
 ### F5. Tata letak data: array record datar (D132)
 

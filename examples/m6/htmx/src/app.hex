@@ -159,7 +159,8 @@ let chat = (
 /**
 The app: each request logged with its id, a panic answered with a 500,
 every form checked for its CSRF token, the files of `public/` under
-`/assets`, the routes of `Routes`, and a page for any other path.
+`/assets`, the routes of `Routes`, the components of `Poll`, and a page for
+any other path.
 */
 pub let routes = (config: config): Http.router<appError> => {
   let handle = (req: Http.request, route: Routes.t) =>
@@ -172,6 +173,10 @@ pub let routes = (config: config): Http.router<appError> => {
     | Routes.Upload => upload(config, req)
     | Routes.Progress({id}) => progress(config, req, id)
     | Routes.Chat => chat(config, req)
+    | Routes.Poll => {
+      let token = Http.Request.csrfToken(req)
+      Ok(Http.html(Pages.pollPage(~token, ~key=config.key)))
+    }
     }
   let missing = (req: Http.request) => {
     let page = Pages.notFound(~token=Http.Request.csrfToken(req))
@@ -184,5 +189,7 @@ pub let routes = (config: config): Http.router<appError> => {
   ->Http.use(Http.Middleware.csrf(config.key))
   ->Http.static("public", ~prefix="/assets")
   ->Http.routes(handle)
+  ->Htmx.Component.mount(Poll.poll(config.key), ~key=config.key)
+  ->Htmx.Component.mount(Poll.counter(), ~key=config.key)
   ->Http.notFound(missing)
 }
