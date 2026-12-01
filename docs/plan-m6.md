@@ -2778,13 +2778,27 @@ untuk `Html`, dan `Middleware.logger`. Yang di bawah ini belum ada.
   deflate. Sintaks spec tidak berubah. Test: ukuran binary server kecil
   `--release` kembali ke sekitar angka sebelum T159 (2,58 MB di macOS
   arm64), dan server dengan `~compress=true` tetap mengompres.
-- [ ] **T234: `Http.fetch` membuka gzip, deflate dan brotli** (D160):
+- [x] **T234: `Http.fetch` membuka gzip, deflate dan brotli** (D160):
   seperti fetch di JS (undici), `Http.fetch` mengirim `accept-encoding:
   gzip, deflate, br` kalau pemanggil tidak menulisnya, dan membuka body
   sesuai `content-encoding` (juga saat distream), memakai `Compress`.
   Body yang rusak adalah error `fetch`. Test: server lokal yang menjawab
   dengan setiap pengodean, `accept-encoding` milik pemanggil yang
   dihormati, dan body rusak.
+
+  Dikerjakan (2026-12-01, rincian di D265): runtime menambah
+  `accept-encoding: gzip, deflate, br` di HTTP/1.1 dan HTTP/2 kalau
+  pemanggil tidak menulisnya (`ACCEPT_ENCODING` di `client.rs`; tidak
+  masuk `sent` milik `Http.withMock`), dan `Http.fetch` membuka body
+  jawaban akhir dengan `Compress` (`opened` di `Http.hex`; hanya kalau
+  pemanggil tidak menulis `accept-encoding`; header jawaban tetap).
+  Test: e2e `fetch_opens_gzip_deflate_and_brotli` (gzip, `x-gzip`,
+  deflate zlib dan mentah, brotli, dua pengodean, `identity`, `zstd`
+  yang tidak dibuka, body kosong, body rusak dan terpotong, header
+  pemanggil, `HEAD`) dan tes runtime `requests_are_written_with_their_
+  length`. Tidak ada body stream di sisi klien (`fetch` memberi
+  `Body.Full`), jadi "juga saat distream" belum punya apa-apa untuk
+  diuji. Program yang memakai `fetch` membawa dekompresor (+0,30 MB).
 - [ ] **T218: Contoh `examples/m6/htmx`** (D133–D135): halaman dengan
   pencarian (`hx-preload`), aliran SSE untuk progres, obrolan lewat
   WebSocket (`hx-ws`), upload dengan form multipart, login dengan cookie

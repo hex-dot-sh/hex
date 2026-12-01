@@ -428,8 +428,13 @@ pub(super) fn authority(ask: &Ask<'_>) -> String {
     }
 }
 
-/// The bytes of `ask`'s request: `host`, `accept` and `user-agent` unless
-/// it has its own, as Node's `fetch` sends them.
+/// What `Http.fetch` accepts when the caller wrote no `accept-encoding`
+/// (T234, D160): what `Compress` opens, as Node's `fetch` asks for what it
+/// opens.
+pub(super) const ACCEPT_ENCODING: &str = "gzip, deflate, br";
+
+/// The bytes of `ask`'s request: `host`, `accept`, `user-agent` and
+/// `accept-encoding` unless it has its own, as Node's `fetch` sends them.
 fn request_bytes(ask: &Ask<'_>) -> Vec<u8> {
     let has = |wanted: &str| {
         ask.headers
@@ -450,6 +455,9 @@ fn request_bytes(ask: &Ask<'_>) -> Vec<u8> {
     }
     if !has("user-agent") {
         out.push_str("user-agent: hex\r\n");
+    }
+    if !has("accept-encoding") {
+        out.push_str(&format!("accept-encoding: {ACCEPT_ENCODING}\r\n"));
     }
     if !ask.body.is_empty() || matches!(ask.method, "POST" | "PUT" | "PATCH") {
         out.push_str(&format!("content-length: {}\r\n", ask.body.len()));
@@ -1293,7 +1301,7 @@ mod tests {
         assert_eq!(
             String::from_utf8(request_bytes(&ask)).unwrap(),
             "POST /a?b=1 HTTP/1.1\r\nhost: example.com\r\nx-a: 1\r\nAccept: text/html\r\n\
-             user-agent: hex\r\ncontent-length: 2\r\n\r\nhi"
+             user-agent: hex\r\naccept-encoding: gzip, deflate, br\r\ncontent-length: 2\r\n\r\nhi"
         );
         let get = Ask {
             method: "GET",
@@ -1305,7 +1313,7 @@ mod tests {
         };
         assert_eq!(
             String::from_utf8(request_bytes(&get)).unwrap(),
-            "GET /a?b=1 HTTP/1.1\r\nhost: [::1]:8080\r\naccept: */*\r\nuser-agent: hex\r\n\r\n"
+            "GET /a?b=1 HTTP/1.1\r\nhost: [::1]:8080\r\naccept: */*\r\nuser-agent: hex\r\naccept-encoding: gzip, deflate, br\r\n\r\n"
         );
     }
 }

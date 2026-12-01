@@ -1111,6 +1111,9 @@ fn request_of(ask: &super::client::Ask<'_>) -> Option<http::Request<()>> {
     if !has("user-agent") {
         builder = builder.header("user-agent", "hex");
     }
+    if !has("accept-encoding") {
+        builder = builder.header("accept-encoding", super::client::ACCEPT_ENCODING);
+    }
     if !ask.body.is_empty() || matches!(ask.method, "POST" | "PUT" | "PATCH") {
         builder = builder.header("content-length", ask.body.len());
     }

@@ -11526,6 +11526,10 @@ impl Origin {
                     set-cookie: b=2\r\nx-multi: 2\r\n\r\n"
                     .to_vec(),
                 "/bytes" => b"HTTP/1.1 500 Oops\r\ncontent-length: 3\r\n\r\n\xff\x00A".to_vec(),
+                // T234: answers in each encoding, whatever the request
+                // asked for; `/enc/sees` says what it asked for.
+                "/enc/sees" => ok(&format!("accept-encoding={}", header("accept-encoding"))),
+                p if p.starts_with("/enc/") => Origin::encoded(&p[5..]),
                 "/garbage" => b"NOT HTTP AT ALL\r\n\r\n".to_vec(),
                 p if p.starts_with("/to/") => {
                     let n: u32 = p[4..].parse().unwrap_or(0);
@@ -11543,9 +11547,134 @@ impl Origin {
         }
     }
 
+    /// An answer for `/enc/<kind>`: the text of `ENCODED`, packed as
+    /// `content-encoding` says.
+    fn encoded(kind: &str) -> Vec<u8> {
+        use std::io::Write;
+        let gzip = |data: &[u8]| {
+            let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            z.write_all(data).unwrap();
+            z.finish().unwrap()
+        };
+        let deflate = |data: &[u8]| {
+            let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            z.write_all(data).unwrap();
+            z.finish().unwrap()
+        };
+        let raw = |data: &[u8]| {
+            let mut z =
+                flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+            z.write_all(data).unwrap();
+            z.finish().unwrap()
+        };
+        let brotli = |data: &[u8]| {
+            let mut out = Vec::new();
+            {
+                let mut z = brotli::CompressorWriter::new(&mut out, 4096, 5, 22);
+                z.write_all(data).unwrap();
+            }
+            out
+        };
+        let text = ENCODED.as_bytes();
+        let (coding, body): (&str, Vec<u8>) = match kind {
+            "gzip" => ("gzip", gzip(text)),
+            "x-gzip" => ("X-GZIP", gzip(text)),
+            "deflate" => ("deflate", deflate(text)),
+            "raw" => ("deflate", raw(text)),
+            "br" => ("br", brotli(text)),
+            // Applied in the order written: gzip first, then brotli.
+            "both" => ("gzip, br", brotli(&gzip(text))),
+            "identity" => ("identity", text.to_vec()),
+            "zstd" => ("zstd", text.to_vec()),
+            "bad" => ("gzip", b"this is not gzip at all".to_vec()),
+            "cut" => {
+                let all = brotli(text);
+                ("br", all[..all.len() / 2].to_vec())
+            }
+            "empty" => ("gzip", Vec::new()),
+            _ => return b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n".to_vec(),
+        };
+        let mut out = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-encoding: {coding}\r\n\
+             content-length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        out.extend_from_slice(&body);
+        out
+    }
+
     fn connections(&self) -> usize {
         self.connections.load(std::sync::atomic::Ordering::SeqCst)
     }
+}
+
+/// The text `Origin`'s `/enc/...` answers pack.
+const ENCODED: &str = "the quick brown fox jumps over the lazy dog, again and again and again";
+
+#[test]
+fn fetch_opens_gzip_deflate_and_brotli() {
+    // T234 (stdlib §5, D160): `Http.fetch` asks for `gzip, deflate, br`
+    // when the caller wrote no `accept-encoding`, and opens the body as
+    // `content-encoding` says (many encodings, last first); a caller's own
+    // `accept-encoding` is sent as written and the body kept as it came;
+    // what it does not open, and an empty body, stay as they are; a body
+    // that is not what it says is `InvalidResponse`.
+    let origin = Origin::start();
+    let run = run(
+        "fetchencoded",
+        r#"let shown = (r: result<Http.response, Http.httpError>): string =>
+  switch r {
+  | Ok(res) => `${res.status} ${res.headers->Http.Headers.get("content-encoding")->Option.getOr("-")} | ${res->Http.Response.text}`
+  | Error(e) => `error ${e}`
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let base = `http://127.0.0.1:${args[0]}/enc`
+  let say = (name: string, r: result<Http.response, Http.httpError>) => Console.log(`${name}: ${shown(r)}`)
+  for kind in ["gzip", "x-gzip", "deflate", "raw", "br", "both", "identity", "zstd", "empty", "bad", "cut"] {
+    say(kind, Http.fetch(`${base}/${kind}`))
+  }
+  say("sees", Http.fetch(`${base}/sees`))
+  say("own", Http.fetch(`${base}/sees`, ~headers=[("Accept-Encoding", "identity")]))
+  switch Http.fetch(`${base}/gzip`, ~headers=[("accept-encoding", "gzip")]) {
+  | Ok(res) => Console.log(`kept: ${res.status} ${Compress.gunzip(Http.Response.bytes(res))->Result.map(d => Bytes.length(d))}`)
+  | Error(e) => Console.log(`kept: error ${e}`)
+  }
+  say("head", Http.fetch(`${base}/gzip`, ~method="HEAD"))
+  Ok()
+}
+"#,
+        &[&origin.port.to_string()],
+    );
+    let t = ENCODED;
+    assert_eq!(
+        run.stdout,
+        format!(
+            "\
+gzip: 200 gzip | {t}
+x-gzip: 200 X-GZIP | {t}
+deflate: 200 deflate | {t}
+raw: 200 deflate | {t}
+br: 200 br | {t}
+both: 200 gzip, br | {t}
+identity: 200 identity | {t}
+zstd: 200 zstd | {t}
+empty: 200 gzip | 
+bad: error InvalidResponse(\"the body of http://127.0.0.1:{port}/enc/bad is not valid gzip: incorrect header check\")
+cut: error InvalidResponse(\"the body of http://127.0.0.1:{port}/enc/cut is not valid br: unexpected end of file\")
+sees: 200 - | accept-encoding=gzip, deflate, br
+own: 200 - | accept-encoding=identity
+kept: 200 Ok({len})
+head: 200 gzip | 
+",
+            port = origin.port,
+            len = t.len()
+        ),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
 }
 
 #[test]

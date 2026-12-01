@@ -9595,3 +9595,39 @@ Masih di sini (2026-11-14):
   tetap terbuka di spec.
 - **Status:** diputuskan (Damaera, 2026-12-01); DOC15 ditunda sampai
   rilis publik bahasa
+
+## [2026-12-01] D265. `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234, D160)
+- **Konteks:** D160 memutuskan `Http.fetch` seperti fetch di JS (undici):
+  mengirim `accept-encoding` dan membuka gzip, deflate dan brotli. Yang
+  belum tertulis: apa yang terjadi dengan header jawaban, pengodean yang
+  tidak dikenal, `accept-encoding` milik pemanggil, body kosong, dan
+  "juga saat distream".
+- **Keputusan (rincian dari teks tugas T234 dan undici; tidak ada yang
+  mengubah spec):**
+  - `accept-encoding: gzip, deflate, br` dikirim kalau `~headers` tidak
+    punya `accept-encoding` (ditambahkan runtime di HTTP/1.1 dan HTTP/2,
+    di samping `accept` dan `user-agent`, jadi `Http.withMock` tidak
+    mencatatnya di `sent`). Kalau pemanggil menulis satu, itu yang
+    dikirim dan body-nya tidak dibuka: pemanggil yang meminta pengodean
+    sendiri mengurusnya sendiri.
+  - Body dibuka menurut `content-encoding` (nama tanpa pengaruh huruf
+    besar, `x-gzip` sama dengan `gzip`, beberapa nama dipisah koma
+    dibuka dari yang terakhir); `identity` dilewati. `deflate` dibaca
+    sebagai zlib, dan kalau gagal sebagai deflate mentah, seperti undici
+    membaca server yang mengirimnya begitu.
+  - Header jawaban tetap seperti yang dikirim server, `content-encoding`
+    dan `content-length` termasuk, seperti `Response.headers` di undici.
+  - Jawaban tanpa body (`HEAD`, 204, 304, atau body kosong) dan jawaban
+    dengan pengodean yang tidak dibuka (`zstd`, `compress`, nama lain)
+    sampai apa adanya.
+  - Body yang bukan seperti pengodeannya adalah `InvalidResponse(
+    "the body of <url> is not valid <pengodean>: <pesan Compress>")`.
+  - Yang dibuka adalah jawaban akhir, sesudah redirect, jadi body
+    pengalihan yang rusak tidak mengubah apa-apa.
+  - "Juga saat distream": `Http.fetch` memberi body penuh
+    (`Body.Full`), jadi tidak ada body stream di sisi klien untuk
+    dibuka; kalau `fetch` kelak memberi stream, ia memakai
+    `Compress.Decompressor` yang sama.
+  - Program yang memakai `Http.fetch` membawa dekompresor (+0,30 MB di
+    macOS arm64, dari D160); encoder tidak ikut.
+- **Status:** diputuskan oleh D160 dan teks T234; dikerjakan di T234.

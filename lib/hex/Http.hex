@@ -1761,8 +1761,72 @@ let rec follow = (
   }
 }
 
+// The encodings of an answer's `content-encoding`, in the order they were
+// applied, as written; empty for none.
+let codingsOf = (h: headers): array<string> => {
+  let mut names = []
+  for value in valuesOf(h, "content-encoding") {
+    for item in value->String.split(",") {
+      let name = lower(String.trim(item))
+      if name != "" && name != "identity" { names->Array.push(name) }
+    }
+  }
+  names
+}
+
+// Whether `Http.fetch` opens this encoding: what it asks for in
+// `accept-encoding` (D160, T234), and `x-gzip`, which is gzip.
+let opens = (name: string): bool =>
+  name == "gzip" || name == "x-gzip" || name == "deflate" || name == "br"
+
+// `data` opened as `name` says; `deflate` is zlib's, and raw deflate when
+// that is not it, as undici reads the servers that send it so.
+let openedAs = (name: string, data: bytes): result<bytes, string> =>
+  switch name {
+  | "br" => Compress.brotliDecompress(data)->Result.mapError(Compress.message)
+  | "deflate" =>
+    switch Compress.inflate(data) {
+    | Ok(opened) => Ok(opened)
+    | Error(first) =>
+      switch Compress.inflateRaw(data) {
+      | Ok(opened) => Ok(opened)
+      | Error(_) => Error(Compress.message(first))
+      }
+    }
+  | _ => Compress.gunzip(data)->Result.mapError(Compress.message)
+  }
+
+// The answer with its body opened, as fetch in JS gives it (T234, D160):
+// the encodings of `content-encoding` undone, last one first. An answer with
+// no body, or with an encoding `fetch` does not open, is as it came; a body
+// that is not what its encoding says is an error. The headers stay as the
+// server sent them, `content-encoding` and `content-length` included.
+let opened = (res: response): result<response, httpError> => {
+  let names = codingsOf(res.headers)
+  let n = Array.length(names)
+  if n == 0 || !names->Array.every(opens) { return Ok(res) }
+  let mut data = switch res.body {
+  | Body.Full(d) => d
+  | _ => return Ok(res)
+  }
+  if Bytes.length(data) == 0 { return Ok(res) }
+  for i in 0 to n - 1 {
+    let name = names[n - 1 - i]
+    data = switch openedAs(name, data) {
+    | Ok(d) => d
+    | Error(message) =>
+      return Error(
+        InvalidResponse(
+          `the body of ${res.url} is not valid ${name}: ${message}`,
+        ),
+      )
+    }
+  }
+  Ok({...res, body: Body.Full(data)})
+}
+
 /**
-`fetch(url, ~method=?, ~headers=?, ~body=?, ~redirect=?, ~timeout=?)` sends a request to `url` and returns the answer, as WHATWG's `fetch`: a 4xx or 5xx answer is `Ok` too, as `Response.ok` tells. `Error` is for the network, TLS, `timeout` and redirects. `method` is `GET` without it; `headers` are added to `host`, `accept` and `user-agent: hex`, and replace them; `redirect` follows up to 20 redirects without it; `timeout` bounds all of it, redirects included, with `TimedOut`. Connections are kept per host and used again. A GET or HEAD with a body, and a method or header that is not valid, panic, where JS throws a `TypeError`.
+`fetch(url, ~method=?, ~headers=?, ~body=?, ~redirect=?, ~timeout=?)` sends a request to `url` and returns the answer, as WHATWG's `fetch`: a 4xx or 5xx answer is `Ok` too, as `Response.ok` tells. `Error` is for the network, TLS, `timeout` and redirects. `method` is `GET` without it; `headers` are added to `host`, `accept` and `user-agent: hex`, and replace them; `redirect` follows up to 20 redirects without it; `timeout` bounds all of it, redirects included, with `TimedOut`. Connections are kept per host and used again. Without an `accept-encoding` in `headers`, it sends `accept-encoding: gzip, deflate, br` and opens a body in gzip, deflate or brotli (`content-encoding`, many of them too); the headers stay as the server sent them, and a body that is not what its encoding says is `InvalidResponse`. With one, the body is as the server sent it. A GET or HEAD with a body, and a method or header that is not valid, panic, where JS throws a `TypeError`.
 
 ## Examples
 
@@ -1800,14 +1864,19 @@ pub let fetch = (
   | None => Bytes.alloc(0)
   }
   let deadline = deadlineRaw(timeout->Option.getOr(Duration.seconds(0)))
-  follow(
+  // `accept-encoding: gzip, deflate, br` goes out when the caller wrote no
+  // `accept-encoding` (the runtime adds it); then the body is opened. A
+  // caller that wrote one gets the body as the server sent it.
+  let opening = valuesOf(sentHeaders, "accept-encoding") == []
+  let res = follow(
     at,
     {method: verb, headers: sentHeaders, body: payload},
     redirect->Option.getOr(Redirect.Follow),
     deadline,
     0,
     url,
-  )
+  )?
+  if opening { opened(res) } else { Ok(res) }
 }
 
 // `Http.withMock` (T125, D100): the runtime's mock, and how `mockRun`
