@@ -2,7 +2,8 @@
 
 **Status: disetujui (Damaera, 2026-11-29); syarat di "Kapan selesai"
 terpenuhi 2026-12-01 (DOC14, penerimaan). Yang tersisa bukan syarat
-selesai: DOC15 (host) dan DOC16 (playground) menunggu keputusan, DOC19
+selesai: DOC15 (host) ditunda sampai rilis publik bahasa (D251), DOC16
+(playground, D215) menunggu keputusan dan bergantung pada host, DOC19
 dan DOC20 perbaikan kecil. Gelombang
 0 (DOC0, DOC2), 1 (DOC5, DOC7) dan 2 (DOC3, DOC10) selesai hari itu,
 gelombang 3 (DOC4, DOC6), 4 (DOC8, DOC13), 5 (DOC9, DOC17) 6 (DOC11,
@@ -955,8 +956,23 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     host sebaiknya mengompres. CI perlu `hex` terpasang
     (`scripts/install.sh` butuh Rust dan LLVM 19), lalu
     `scripts/docs.sh`.
-- [ ] **DOC15: Host dan deploy** (D210 (e), ditunda): keputusan dulu,
-  lalu tugasnya ditulis di sini.
+- [ ] **DOC15: Host dan deploy** (D210 (e), D251; ditunda sampai rilis
+  publik bahasa). Diputuskan Damaera 2026-12-01: situs belum di-host dan
+  tidak diunggah sebelum rilis; saat rilis alamatnya `hex.sh`, dan
+  deploy-nya satu skrip dari mesin ini (`scripts/docs.sh`, lalu unggah).
+  Yang dikerjakan saat itu:
+  - memilih vendor host statis dengan mencoba `dist/` sungguhan di sana:
+    alamat tanpa `/` di akhir (redirect atau tidak), `404.html` dengan
+    status 404, kompresi `search.json`; ditanyakan dulu, bersama
+    `hex.sh` sendiri atau `docs.hex.sh`;
+  - `scripts/docs-deploy.sh`: memanggil `scripts/docs.sh`, lalu
+    mengunggah; menolak kalau checkout kotor, seperti
+    `scripts/install.sh`;
+  - akun, login dan DNS dilakukan Damaera;
+  - satu cek sesudah unggah: beberapa alamat diminta dari host dan
+    dibandingkan dengan `dist/` (halaman, `search.json`, alamat yang
+    tidak ada).
+  Catatan untuk host dari DOC14 ada di catatan hasilnya di atas.
 
 - [x] **DOC17: Spec dibetulkan menurut D244–D249, D225 dan D243**
   (diputuskan Damaera 2026-11-30, semuanya sesuai usulan; sebelum

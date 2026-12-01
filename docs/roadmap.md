@@ -89,8 +89,8 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
   milestone, tugas berawalan `DOC`. Sudah dibuat sampai penerimaan
   (DOC14): `scripts/docs.sh` menulis `docs/site/dist/` (101 halaman,
   `404.html` di antaranya, kode berwarna, pencarian, setiap tautan dicek saat build),
-  dijaga test e2e `docs_site`. Host dan deploy (DOC15) dan playground
-  (DOC16) belum; keputusannya menunggu Damaera.
+  dijaga test e2e `docs_site`. Belum di-host: terbit bersama rilis publik bahasa, di `hex.sh`
+  (D251, DOC15). Playground (DOC16, D215) belum diputuskan.
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,

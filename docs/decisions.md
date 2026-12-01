@@ -145,6 +145,7 @@ Masih di sini (2026-11-14):
 | D248 | diputuskan | field singkat di record: `{name}` adalah blok (B12), dan spec memakai field singkat tanpa mendefinisikannya; usul: tetap blok seperti ReScript, ditulis di reference §7, pesan error menyarankan `{name: name}`; sesuai usulan (Damaera, 2026-11-30); belum: reference §7 (DOC17); pesan error (B12 di rencana M6) |
 | D249 | diputuskan | catatan kerja di spec yang terbit (D210 (d)): kotak centang dan pertanyaan yang sudah dijawab di overview, "provisional" di reference §14, kata "tab", nomor keputusan di teks, baris tanggal; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17) |
 | D250 | diputuskan | daftar skema yang ditolak berbeda: `Attr.href` hanya `javascript:` dan `vbscript:`, `Markdown.toHtml` dan `hex doc` juga `file:` dan `data:` selain gambar (DOC18, lanjutan D243 (f)); usul: tetap berbeda dengan sengaja, kalimat stdlib §6 dipersempit, dan lubang normalisasi di `Attr.safeUrl` ditutup (B15); (A), tetap berbeda (Damaera, 2026-11-30); stdlib §5 dan §6 sudah ditulis; belum: B15 dan doc comment `toHtml` |
+| D251 | diputuskan | host dan deploy situs dokumentasi (D210 (e), DOC15): belum di-host; terbit bersama rilis publik bahasa, di `hex.sh`, dengan satu skrip dari mesin ini (Damaera, 2026-12-01; (a) dan (d) berbeda dari usulan); belum: vendor host, dipilih saat rilis |
 
 ---
 
@@ -8331,7 +8332,8 @@ Masih di sini (2026-11-14):
   - **(d)** bagian spec yang sementara tampil apa adanya; yang tidak
     pantas tampil dibetulkan di spec-nya (DOC13).
 - **Status:** diputuskan (Damaera, 2026-11-29: 1–6 dan (a)–(d)); (e)
-  ditunda sampai DOC15; DOC2–DOC15 belum dikerjakan
+  diputuskan di D251 (2026-12-01): belum di-host, terbit bersama rilis
+  bahasa. DOC0–DOC14 selesai 2026-12-01; DOC15 menunggu rilis
 
 ## [2026-11-29] D211. `hex doc --json`
 - **Konteks:** overview ("Tools") hanya berkata `hex doc` adalah
@@ -9518,3 +9520,78 @@ Masih di sini (2026-11-14):
   ditulis hari itu. Belum: B15 (lubang di `Attr.safeUrl`), dan doc
   comment `Markdown.toHtml` yang masih berkata "as `Attr.href` does",
   dikerjakan bersama B15 karena sama-sama menyentuh `lib/`.
+
+## [2026-12-01] D251. Host dan deploy situs dokumentasi (D210 (e), DOC15)
+- **Konteks:** D210 poin 5 menunda host. Sejak DOC14 (021a9d6)
+  `scripts/docs.sh` menulis `docs/site/dist/`: 104 file statis, 2,5 MB,
+  dengan `404.html`. Yang diketahui hari ini:
+  - Repo ini tidak punya remote git dan tidak punya CI, jadi tidak ada
+    tempat yang bisa mem-build saat push.
+  - Build situs butuh `hex` terpasang; di mesin baru itu berarti
+    mem-build `hex` dari Rust dengan LLVM 19 lebih dulu
+    (`scripts/install.sh`).
+  - Semua alamat di situs berawal dari akar (`/style.css`, `/std/Http`,
+    `/search.json`), jadi situs tidak jalan di sub-path seperti
+    `user.github.io/hex/` tanpa pekerjaan baru (awalan di `Http.href`
+    dan layout).
+  - Halaman ditulis sebagai `nama/index.html` dan ditaut tanpa `/` di
+    akhir. Sebagian host statis menjawab alamat tanpa `/` dengan
+    redirect ke yang ber-`/`; itu jalan, tetapi tiap klik menjadi dua
+    permintaan. Perilaku ini berbeda antarhost dan belum dicoba.
+  - Overview "Open questions" masih menanyakan nama: "Name: Hex, at
+    hex.sh ... Keep both, or adjust?". Belum diketahui apakah domain
+    itu sudah dimiliki.
+  - Situs yang sama bisa dilayani binary-nya sendiri (`./docs --port`,
+    `Http.serve`); test e2e sudah memastikan jawabannya sama byte demi
+    byte dengan `dist/`.
+- **Opsi:**
+  - **(a) Tempat.** (A) Host statis yang memberi alamat di akar dan
+    menerima unggahan folder dari baris perintah (Cloudflare Pages atau
+    penggantinya Workers static assets, Netlify): gratis untuk ukuran
+    ini, tidak ada server yang dijaga, kompresi dan `404.html` diurus
+    host. (B) GitHub Pages: butuh repo di GitHub (publik, atau privat
+    dengan paket berbayar), dan alamat proyeknya sub-path, jadi butuh
+    domain sendiri atau pekerjaan awalan alamat. (C) Binary situs
+    sendiri di sebuah mesin (`Http.serve` dengan TLS, atau di belakang
+    proxy): dokumentasi Hex dilayani server Hex, tetapi ada mesin yang
+    dibayar dan dijaga, dan situs mati kalau prosesnya mati. (D) Belum
+    di-host; `dist/` tetap lokal.
+  - **(b) Alamat.** (A) Alamat bawaan host (`nama.pages.dev` atau
+    sejenisnya) sampai nama bahasa diputuskan; (B) `hex.sh` atau
+    subdomainnya sekarang, kalau domainnya sudah dimiliki; (C) domain
+    lain.
+  - **(c) Cara deploy.** (A) Satu skrip di repo (`scripts/docs.sh` lalu
+    unggah), dijalankan dari mesin ini saat spec atau stdlib berubah;
+    login ke host dilakukan Damaera sekali. (B) CI saat push ke `main`:
+    butuh remote, runner, dan `hex` yang di-build di CI (Rust dan LLVM
+    19, beberapa menit tiap kali tanpa cache). (C) Keduanya: (A)
+    sekarang, (B) sesudah repo punya remote.
+  - **(d) Kapan terbit.** (A) Diunggah sekarang tetapi tidak diumumkan,
+    dengan `<meta name="robots" content="noindex">` di setiap halaman
+    sampai nama dan rilis diputuskan; (B) terbuka untuk mesin pencari
+    sejak awal; (C) menunggu rilis publik bahasa.
+- **Usulan:** (a)(A), (b)(A), (c)(A) lalu (B) kalau repo punya remote,
+  dan (d)(A). Situs ini memang dibuat statis, dan host statis adalah
+  jalan terpendek dari `dist/` ke alamat yang bisa dibuka: tidak ada
+  yang perlu dijaga, dan tidak bergantung pada remote yang belum ada.
+  Alamat bawaan host menghindari membeli atau mengikat domain sebelum
+  pertanyaan nama dijawab, dan `noindex` menjaga supaya alamat sementara
+  itu tidak tersebar. (a)(C) menarik sebagai bukti `Http.serve`, tetapi
+  menambah pekerjaan operasi untuk sesuatu yang test e2e sudah jaga;
+  bisa menjadi tugas sendiri nanti. Vendor di (a)(A) dipilih di DOC15
+  sesudah `dist/` sungguhan dicoba di sana (redirect alamat tanpa `/`,
+  `404.html`, kompresi `search.json`), bukan dari dokumentasinya saja.
+  Membuat akun dan login tetap dilakukan Damaera.
+- **Keputusan (Damaera, 2026-12-01):** (a)(D), (b)(B), (c)(A) dan
+  (d)(C); (a) dan (d) berbeda dari usulan. Dibaca bersama: situs belum
+  di-host dan tidak diunggah ke mana pun sebelum bahasa dirilis ke
+  publik; saat itu alamatnya `hex.sh`, dan deploy-nya satu skrip yang
+  dijalankan dari mesin ini. `noindex` tidak diperlukan, karena tidak
+  ada yang diunggah sebelum rilis.
+- **Belum diputuskan, ditanyakan saat rilis:** vendor host (jawaban (a)
+  menunda memilihnya); `hex.sh` sendiri atau subdomain seperti
+  `docs.hex.sh`; dan apakah domain itu sudah dimiliki. Jawaban (b) tidak
+  menjawab pertanyaan nama di overview ("Keep both, or adjust?"), yang
+  tetap terbuka di spec.
+- **Status:** diputuskan (Damaera, 2026-12-01); DOC15 ditunda sampai
+  rilis publik bahasa
