@@ -339,6 +339,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hex-bench-records"
+version = "0.0.0"
+
+[[package]]
 name = "hex-bench-tools"
 version = "0.0.0"
 

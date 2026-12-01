@@ -1,0 +1,11 @@
+# Arrays of records in Rust (T229), as bench/records/hex/records.hex: a
+# `Vec<struct>`, the records stored flat. Not part of the compiler's workspace.
+[package]
+name = "hex-bench-records"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "records"
+path = "src/main.rs"

@@ -184,7 +184,7 @@ Each HTTP handler runs with its own arena: everything the request allocates goes
 ### Data layout
 
 - Strings up to 7 bytes are stored in the value itself, with no allocation (D131).
-- Arrays of records store the records flat and unboxed, not as pointers (not built yet).
+- Arrays store records as pointers to them; reading a field of an element does not copy it. Flat records were measured and left out (D280): the cost that remains is per access, not layout.
 - `Map` and `Set` change in place when nothing else holds them; `option` of a pointer takes no extra space: `None` is a value no pointer has (D132).
 - `array` is the only built-in sequence. Pattern matching with `[x, ...rest]` takes a slice of the same memory instead of copying, so recursive code stays fast.
 

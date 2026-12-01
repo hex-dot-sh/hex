@@ -8,6 +8,9 @@
 #                         Rust with mimalloc is an extra row (T194)
 #   Iter chain            a chain of `Iter` against the loop written by
 #                         hand, both in Hex (bench/iter, T156)
+#   arrays of records     build, read, update, map and filter, sort, and
+#                         records with a string (bench/records, T229, D132):
+#                         Hex against Rust `Vec<struct>` and Go `[]struct`
 #   debug build           a generated 100,000-line project, Hex against Go
 #   HTTP plaintext, JSON  Hex against Go net/http (bench/http/run.sh, T78)
 #   record update         a handler reads JSON, updates a record, and
@@ -37,9 +40,11 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 results=${RESULTS:-$root/bench/results.tsv}
 if [[ -n ${QUICK:-} ]]; then
     depth=16 records=2000 rounds=5 lines=20000 runs=3 numbers=200000
+    record_rounds=20
     export DURATION=${DURATION:-3s} CONNS=${CONNS:-64}
 else
     depth=18 records=5000 rounds=20 lines=100000 runs=5 numbers=2000000
+    record_rounds=100
     # HTTP: three rounds of 5 s each, Hex and Go taking turns (T81).
     export DURATION=${DURATION:-5s} ROUNDS=${ROUNDS:-3}
 fi
@@ -48,7 +53,7 @@ trap 'rm -rf "$work"' EXIT
 
 hex=$root/target/release/hex
 export HEX_RUNTIME_LIB=${HEX_RUNTIME_LIB:-$root/target/release/libhex_runtime.a}
-(cd "$root/bench" && cargo build --release --quiet -p hex-bench-tools -p hex-bench-trees -p hex-bench-json)
+(cd "$root/bench" && cargo build --release --quiet -p hex-bench-tools -p hex-bench-trees -p hex-bench-json -p hex-bench-records)
 tools=$root/bench/target/release
 timeit=$tools/timeit
 
@@ -64,14 +69,37 @@ stats() {
 
 build_hex() { (cd "$(dirname "$1")" && "$hex" build --release "$(basename "$1")" >/dev/null 2>&1); }
 
+# Arrays of records (T229): one program, one part per run. HEX_STATS of
+# each part over the same records everywhere (100,000 records, two rounds),
+# so that bytes per record can be read from them.
+record_parts="build read update mapfilter sort strings"
+record_n=100000
+# Rounds of one part: about the same time for each part in Hex.
+rounds_of() {
+    case $1 in
+        read) echo $((record_rounds * 10)) ;;
+        update) echo $((record_rounds * 2)) ;;
+        sort) echo $((record_rounds / 5)) ;;
+        *) echo "$record_rounds" ;;
+    esac
+}
+records_stats() {
+    for part in $record_parts; do
+        stats "records.$part.hex" "$work/records" "$part" "$record_n" 2
+    done
+}
+
 # HEX_STATS only: the counts, which do not depend on timing (T81).
 if [[ -n ${STATS_ONLY:-} ]]; then
-    cp "$root/bench/trees/hex/trees.hex" "$root/bench/json/hex/parse_print.hex" "$work/"
+    cp "$root/bench/trees/hex/trees.hex" "$root/bench/json/hex/parse_print.hex" \
+        "$root/bench/records/hex/records.hex" "$work/"
     build_hex "$work/trees.hex"
     build_hex "$work/parse_print.hex"
+    build_hex "$work/records.hex"
     "$tools/gen-json" "$records" >"$work/data.json"
     stats trees.hex "$work/trees" "$depth"
     stats json.hex "$work/parse_print" "$work/data.json" "$rounds"
+    records_stats
     cat "$results"
     exit 0
 fi
@@ -115,6 +143,26 @@ if [[ $("$work/chain" iter 1000 3) != $("$work/chain" loop 1000 3) ]]; then
 fi
 record iter.chain.ms "$("$timeit" -n "$runs" "$work/chain" iter "$numbers" 200)" ms
 record iter.loop.ms "$("$timeit" -n "$runs" "$work/chain" loop "$numbers" 200)" ms
+
+# Arrays of records (T229, D132), Hex against Rust and Go: the same
+# checksum from all three first, on small inputs.
+cp "$root/bench/records/hex/records.hex" "$work/records.hex"
+build_hex "$work/records.hex"
+(cd "$root/bench/records/go" && go build -o "$work/records-go" .)
+for part in $record_parts; do
+    if [[ $("$work/records" "$part" 1000 3) != $("$tools/records" "$part" 1000 3) ]] ||
+        [[ $("$work/records" "$part" 1000 3) != $("$work/records-go" "$part" 1000 3) ]]; then
+        echo "the $part part of the record benchmark prints different checksums" >&2
+        exit 1
+    fi
+done
+for part in $record_parts; do
+    part_rounds=$(rounds_of "$part")
+    record "records.$part.hex.ms" "$("$timeit" -n "$runs" "$work/records" "$part" "$record_n" "$part_rounds")" ms
+    record "records.$part.rust.ms" "$("$timeit" -n "$runs" "$tools/records" "$part" "$record_n" "$part_rounds")" ms
+    record "records.$part.go.ms" "$("$timeit" -n "$runs" "$work/records-go" "$part" "$record_n" "$part_rounds")" ms
+done
+records_stats
 
 # A debug build of a generated project, from scratch each time: Hex
 # without its cache (T95), which each run deletes. Go's standard library is
@@ -171,6 +219,12 @@ echo "| Binary trees, depth $depth, Rust mimalloc (ms) | $(value trees.hex.ms) |
 echo "| JSON parse and print, $records records x $rounds (ms) | $(value json.hex.ms) | $(value json.rust.ms) (Rust) | $(ratio "$(value json.hex.ms)" "$(value json.rust.ms)") |"
 echo "| JSON parse and print, Rust mimalloc (ms) | $(value json.hex.ms) | $(value json.rust.mimalloc.ms) (Rust) | $(ratio "$(value json.hex.ms)" "$(value json.rust.mimalloc.ms)") |"
 echo "| Iter chain against a loop, $numbers numbers x 200 (ms) | $(value iter.chain.ms) | $(value iter.loop.ms) (Hex loop) | $(ratio "$(value iter.chain.ms)" "$(value iter.loop.ms)") |"
+for part in $record_parts; do
+    part_rounds=$(rounds_of "$part")
+    h=$(value "records.$part.hex.ms")
+    echo "| Records $part, $record_n x $part_rounds (ms) | $h | $(value "records.$part.rust.ms") (Rust) | $(ratio "$h" "$(value "records.$part.rust.ms")") |"
+    echo "| Records $part, $record_n x $part_rounds (ms) | $h | $(value "records.$part.go.ms") (Go) | $(ratio "$h" "$(value "records.$part.go.ms")") |"
+done
 echo "| Debug build, $(cat "$work/project.txt") (ms) | $(value compile.hex.ms) | $(value compile.go.ms) (Go) | $(ratio "$(value compile.hex.ms)" "$(value compile.go.ms)") |"
 echo "| Rebuild after one module changed (ms) | $(value rebuild.hex.ms) | $(value rebuild.go.ms) (Go) | $(ratio "$(value rebuild.hex.ms)" "$(value rebuild.go.ms)") |"
 for test in plaintext json; do
@@ -201,3 +255,11 @@ fi
 echo
 echo "HEX_STATS:"
 grep -E '^(trees|json)\.hex\.' "$results" | grep -v '\.ms' | awk -F'\t' '{ printf "  %s = %s\n", $1, $2 }'
+echo
+echo "Arrays of records, $record_n records x 2 rounds, per record and round:"
+for part in $record_parts; do
+    a=$(value "records.$part.hex.allocated")
+    b=$(value "records.$part.hex.bytes")
+    awk -v p="$part" -v a="$a" -v b="$b" -v n="$((record_n * 2))" \
+        'BEGIN { printf "  %s: %.2f allocations, %.1f bytes\n", p, a / n, b / n }'
+done

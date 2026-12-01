@@ -159,6 +159,10 @@ Masih di sini (2026-11-14):
 | D275 | diputuskan | letak `Html.Css`: `Html.Css.rule` dengan `Htmx.Css.t` dan `Attr.css(Html.Css.t)` membuat modul saling memakai; (A): selector pindah ke `Html.Css.Selector`, `Htmx.Css` meng-`include`-nya, inline `Html.css` (Damaera, 2026-12-01; T257) |
 | D276 | diputuskan | constructor harus unik per modul, kata kunci CSS berulang (`None`, `Auto`, `Center`); (A): satu submodul per tipe tertutup (`Display.Flex`), teks bebas `string` yang disaring (Damaera, 2026-12-01; T257) |
 | D277 | diputuskan | nama fungsi pendek selector: `dot`, `hash`, `attr`, `attrIs`, `with`, `descendant`, `child`, `or`; sesuai usulan (Damaera, 2026-12-01; T257) |
+| D280 | diputuskan | array record datar (T230, D132): (B) berhenti di keputusan, kalimat overview diganti; biaya per akses dikejar di T248, T258, T259 (Damaera, 2026-12-01) |
+| D286 | diputuskan | parser `hex.toml` di Rust (`manifest.rs`) diperluas untuk workspace, tidak ditulis ulang lewat `Toml` (T187) |
+| D287 | diputuskan | aturan workspace: siapa anggota, root dengan `[package]`, `{ workspace = true }` memakai nama paket, satu resolusi, `[registry]` hanya di root (T187) |
+| D291 | diputuskan | perintah dari root workspace: binary di folder anggota, perpustakaan dilewati, satu cache compile `target/cache/workspace`, LSP satu workspace; batas cache jadi T262 (T188) |
 
 ---
 
@@ -10193,6 +10197,119 @@ Masih di sini (2026-11-14):
   `open Htmx.Css` sebelum `open Html.Css` karena `Em`.
 - **Status:** diputuskan; dibuat di T257
 
+## [2026-12-01] D280. Array record datar: tata letak, atau berhenti di sini (T230, D132)
+- **Konteks:** overview, Data layout: "Arrays of records store the
+  records flat and unboxed, not as pointers (not built yet)". D132
+  menunda bagian ini sampai ada benchmark; T229 membuatnya
+  (`bench/records`, di suite dan penjaganya).
+- **Tata letak sekarang:** array menyimpan elemen dengan ukurannya
+  sendiri dan satu flag "elemen adalah objek" (`array.rs`). Record di
+  array adalah pointer ke objeknya: `{id, x, mut y, key}` (empat `int`)
+  48 byte (16 header + 32), ditambah 8 byte pointer di buffer; 64 byte
+  per record dengan sisa kapasitas buffer, 32 kalau datar.
+- **Angka T229** (macOS arm64, `--release`, 100.000 record; instruksi
+  per record per putaran dari `/usr/bin/time -l`, waktu dari suite):
+
+  | Bagian | Hex | Rust | Go | Hex ms | Rust ms | Go ms | Alokasi Hex / record |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | build (`push`) | 360 | 33 | 148 | 246 | 37 | 146 | 1,0 |
+  | read (satu field) | 11 | 2,8 | 7,9 | 110 | 43 | 56 | 0 |
+  | update (`xs[i].y = v`) | 148 | 7,9 | 17 | 216 | 18 | 25 | 0 (2 inc dan dec) |
+  | `map` lalu `filter` | 479 | 18 | 55 | 352 | 20 | 66 | 1,0 |
+  | sort menurut satu field | 4.390 | 280 | 711 | 635 | 59 | 243 | 0 (63 inc dan dec) |
+  | record dengan string, `map` | 447 | 62 | 187 | 551 | 64 | 66 | 1,0 |
+
+- **Percobaan pertama:** record datar ditiru dengan satu `array<int>`,
+  empat angka per record, di Hex yang sekarang (tanpa mengubah compiler;
+  batas bawah kasar dari yang bisa diberikan tata letak):
+
+  | Bagian | Record (pointer) | Ditiru datar |
+  |---|---:|---:|
+  | build | 360 | 356 (empat `push`; satu `push` 32 byte kira-kira 100) |
+  | read | 11 | 16 |
+  | update | 148 | 78 |
+  | `map` lalu `filter` | 479 | 203 |
+
+  Sort tidak bisa ditiru dengan cara ini.
+- **Yang dibaca dari angka:**
+  - Tata letak menolong di bagian yang membuat record baru (build,
+    `map`, string): satu alokasi per record hilang, sekitar 2–3,5 kali
+    lebih sedikit instruksi, dan memori setengahnya.
+  - Membaca field tidak tertolong (11 lawan 16): selisih dengan Go di
+    sana adalah cek batas dan aritmetika indeks, bukan pointer.
+  - Update dua kali lebih cepat, tetapi sebagian besar dari 148 itu
+    adalah jalan tulis ke array (T248: `ps[i].y = v` 106 instruksi) dan
+    dua `inc`/`dec` record saat field-nya dibaca, yang bisa hilang tanpa
+    tata letak baru.
+  - Sort 6 kali Go bukan karena tata letak: sekitar 250 instruksi per
+    perbandingan, dengan 63 `inc`/`dec` per record. Dengan tata letak
+    datar, setiap perbandingan yang memanggil fungsi pembanding tanpa
+    inlining malah membuat dua objek baru.
+- **Kalau dikerjakan, tata letaknya (jawaban atas pertanyaan D132):**
+  1. **Keterangan per elemen:** flag `objects` diganti pointer ke
+     deskriptor statis per tipe elemen yang dibuat compiler: ukuran
+     elemen dan bitmask word yang dihitung (pointer atau nilai bertanda
+     yang bisa objek). Semua fungsi array di runtime, drop, salinan keluar
+     arena, `Shared` (hitungan atomik), `hex-ffi`, codec JSON dan SQL
+     berjalan di atas bitmask itu.
+  2. **Record yang datar:** paling banyak 8 word (64 byte); setiap field
+     satu word, jadi record di dalam record tetap pointer di field-nya
+     (tidak diratakan); record generik ikut sesudah monomorphization;
+     field `mut` ikut (`xs[i].y = v` menulis ke buffer sesudah cek array
+     unik; copy-on-write per elemen hilang karena elemen tidak punya
+     hitungan sendiri).
+  3. **Elemen dibaca sebagai nilai:** `xs[i].f` membaca buffer langsung,
+     tanpa `inc` elemen. `xs[i]` yang disimpan, dikembalikan, ditangkap
+     closure, atau dioper ke fungsi yang tidak di-inline menjadi objek baru
+     (alokasi, `inc` field yang dihitung). `map`, `filter`, `forEach` dan
+     `sort` hanya tanpa alokasi kalau closure-nya di-inline (T200, hanya
+     `--release`); build debug (Cranelift) membuat satu objek per
+     panggilan, dan `sort` per perbandingan, kecuali `sort` untuk array
+     datar ditulis ulang supaya membaca field langsung.
+  4. **`array<option<T>>` dan tuple:** tuple ikut, dengan aturan record.
+     `array<option<record>>` tidak: `Some(r)` adalah `r` sendiri (D132
+     bagian 2), dan versi datarnya butuh satu word penanda per elemen.
+- **Opsi:**
+  - (A) Kerjakan tata letak di atas. Perkiraan: build 3,5 kali lebih
+    sedikit instruksi, `map` 2,4 kali (hanya dengan inlining), update 1,9
+    kali (lebih kecil sesudah T248), read tidak berubah, sort tidak
+    berubah atau lebih lambat tanpa `sort` khusus; memori setengah.
+    Perubahannya menyentuh semua yang didaftar D132 ditambah representasi
+    nilai elemen di kedua backend.
+  - (B) **Berhenti di keputusan ini.** Kalimat overview diganti:
+    "Arrays store records as pointers to them; reading a field of an
+    element does not copy it. Flat records were measured and left out
+    (D280): the cost that remains is per access, not layout." Biaya yang
+    terlihat di T229 dikejar lewat tugas yang lebih kecil: jalan tulis
+    (T248, sudah ada), field elemen dibaca tanpa `inc`/`dec` elemennya
+    (update, sort), dan biaya panggilan pembanding `sort`. Benchmark
+    T229 tetap di suite, jadi T230 bisa dibuka lagi dengan angka sesudah
+    tugas-tugas itu.
+  - (C) Datar terbatas: hanya record yang semua field-nya tidak dihitung
+    (`int`, `float`, `bool`, `char`), paling banyak 4 word. Tidak butuh
+    deskriptor: flag `objects` yang ada sudah cukup, dan `Shared`, arena,
+    `hex-ffi` tidak berubah untuk elemen itu. Tetapi record di program
+    web hampir selalu punya string (bagian `strings` di atas: tidak
+    tertolong), jadi hasilnya terutama di benchmark.
+- **Usulan:** (B). Untuk record yang dibuat lalu dibaca (hasil query,
+  JSON, render HTML), tata letak menghemat satu alokasi per record dari
+  beberapa (string di atas 7 byte tetap dialokasi), sementara selisih
+  terbesar dengan Rust dan Go di T229 (update 8,6 kali Go, sort 2,6 kali,
+  `map` 5,3 kali) sebagian besar biaya per akses. Perubahan (A) paling
+  luas di M6 dan menambah jalan lambat baru (elemen sebagai nilai di
+  build debug, `sort`). Kalau sesudah T248 dan perbaikan `inc`/`dec` di
+  atas build dan `map` masih jauh, (A) atau (C) bisa dibuka lagi dengan
+  angka itu.
+- **Keputusan (Damaera, 2026-12-01):** (B) berhenti. Kalimat overview
+  "Data layout" diganti seperti di atas; T230 dicentang sebagai berhenti
+  di keputusan ini. Biaya per akses dikejar di F5b: T248 (jalan tulis,
+  sudah ada), T258 (field elemen dibaca dan diubah tanpa `inc`/`dec`
+  elemennya) dan T259 (biaya panggilan pembanding `Array.sort`).
+  Benchmark T229 tetap di suite; T230 dibuka lagi hanya dengan angka
+  sesudah tugas-tugas itu.
+- **Status:** diputuskan (Damaera, 2026-12-01); tidak ada kode, entri
+  menunggu T258 dan T259 sebelum dipindah ke arsip
+
 ## [2026-12-01] D286. T187 menambah parser `hex.toml` yang ada, tidak menulis ulang lewat `Toml` (D110, D159)
 - **Konteks:** D159 dan T158 menulis bahwa T187 "menulis ulang manifest"
   dan membaca `hex.toml` lewat modul `Toml`, karena pesan error dengan
@@ -10213,7 +10330,7 @@ Masih di sini (2026-11-14):
   dependency baru. Isi `hex.toml` tetap himpunan kecil TOML (satu field
   per baris, tabel inline satu baris); hanya `members` boleh menjangkau
   beberapa baris.
-- **Status:** diusulkan oleh sesi T187; dibuat seperti itu.
+- **Status:** diputuskan (Damaera, 2026-12-02: diterima seperti dibuat di T187).
 
 ## [2026-12-01] D287. Aturan workspace yang belum tertulis (T187, D110, D139 e)
 - **Konteks:** D110 dan D139 menentukan bentuknya, tetapi beberapa kasus
@@ -10242,7 +10359,7 @@ Masih di sini (2026-11-14):
   - (f) **Anggota di dalam anggota** (`[workspace]` di anggota) dan anggota
     tanpa `[package]` adalah error.
   - (g) `hex publish` dengan `{ workspace = true }` ditolak sampai T189.
-- **Status:** diusulkan oleh sesi T187; dibuat seperti itu.
+- **Status:** diputuskan (Damaera, 2026-12-02: diterima seperti dibuat di T187).
 
 ## [2026-12-01] D288. Situs hex.sh di `site/web`, dan `docs/site` pindah ke sana (WEB0, D210, D251)
 - **Konteks:** Damaera (2026-12-01): folder `site/web` berisi paket Hex
@@ -10424,4 +10541,5 @@ Masih di sini (2026-11-14):
   - (f) **LSP:** file milik workspace dibuka bersama semua anggotanya,
     walau editor hanya membuka satu folder; definisi dan rename lewat
     `mounts`, yang kini mengerti `{ workspace = true }`.
-- **Status:** diusulkan oleh sesi T188; dibuat seperti itu.
+- **Status:** diputuskan (Damaera, 2026-12-02: diterima seperti dibuat di T188). Batas cache di (b) menjadi T262 di `docs/plan-m6.md` (F7).
+

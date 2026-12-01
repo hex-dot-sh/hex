@@ -11,6 +11,7 @@ members = [
     "http2/rust",
     "update/rust",
     "ws/rust",
+    "records/rust",
 ]
 
 # One codegen unit, as the old bench crate: the numbers being compared
