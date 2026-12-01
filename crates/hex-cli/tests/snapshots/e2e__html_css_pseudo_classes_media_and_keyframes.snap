@@ -1,0 +1,107 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+-- selectors
+:root:not([data-theme="light"]) {
+  --bg: #fbfaf6;
+}
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+a:hover, a:focus-visible {
+  color: var(--accent);
+}
+button:not(:disabled):active {
+  transform: scale(0.98);
+}
+nav li:last-child::after {
+  content: "";
+}
+tr:nth-child(2n+1) {
+}
+li:nth-child(n), li:nth-child(-n+3), li:nth-child(4) {
+}
+label:has(input:checked) {
+  font-weight: 600;
+}
+input::placeholder {
+  color: var(--ink-tertiary);
+}
+dialog::backdrop {
+  backdrop-filter: blur(4px);
+}
+li::marker, ::selection {
+  color: currentColor;
+}
+details:focus-within, a:visited, input:focus, ul:first-child {
+}
+
+<div hx-select="li:hover:not(.done)"></div>
+-- values
+p::before {
+  width: calc(100% - 2rem);
+  max-width: 62ch;
+  color: currentColor;
+  background: linear-gradient(180deg, #fff 0%, #e9d6a7 100%);
+  background-color: transparent;
+  font-size: clamp(44px, 6.5vw, 72px);
+  text-wrap: balance;
+  text-underline-offset: 0.2em;
+  font-variation-settings: "SOFT" 0, "WONK" 0;
+  border: 0.5px solid var(--stroke-hair);
+  border-top: 1px solid red;
+  border-right: none;
+  border-bottom: none;
+  border-left: none;
+  border-width: 0.5px;
+  animation: spin 1s linear infinite;
+  transform-origin: center;
+  fill: var(--ink);
+  stroke: #000;
+  content: "\22 \3c \5c \a ";
+}
+
+<div style="width: 1px  body; content: &quot;\3c /style&gt;&quot;"></div>
+-- media and keyframes
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1b19;
+  }
+}
+@media print and (max-width: 900px) {
+  nav {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce), (hover: hover) and (min-width: 40rem) {
+  @media (prefers-color-scheme: light) {
+    a {
+      transition: none;
+    }
+  }
+}
+@keyframes au-spin {
+  0% {
+    transform: rotate(0);
+  }
+  37.5% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+-- panics
+Html.Css.sheet: ::before is a pseudo-element, which is the last part of its selector; move it to the end, as P->with(Before) is p::before
+Html.Css.sheet: ::before is a pseudo-element, which is the last part of its selector; move it to the end, as P->with(Before) is p::before
+Html.Css.sheet: ::before is a pseudo-element, which is the last part of its selector; move it to the end, as P->with(Before) is p::before
+Htmx.select: ::after is a pseudo-element, which matches no element htmx can find; it belongs in a style sheet (Html.Css.rule)
+Html.Css.sheet: Raw(";{}") is not a length; write one, as Raw("0.5px")
+Html.Css.sheet: Media.Either is the whole query, not a part of Media.Both; write Either([Both([a, c]), Both([b, c])])
+Html.Css.sheet: Media.Either([]) is no query
+Html.Css.sheet: Media.Both([]) is no query
+Html.Css.sheet: "1x" is not the name of an animation: letters, digits, "-" and "_", not starting with a digit
+Html.Css.sheet: "a b" is not the name of an animation: letters, digits, "-" and "_", not starting with a digit
+Html.Css.sheet: the stop 100.5 of "x" is not a percent from 0.0 to 100.0

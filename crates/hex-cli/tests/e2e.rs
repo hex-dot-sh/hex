@@ -14266,6 +14266,97 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn html_css_pseudo_classes_media_and_keyframes() {
+    // WEB2-WEB4 (stdlib §5, D289): pseudo-classes and pseudo-elements are
+    // selector constructors joined with `with`; a pseudo-element is only the
+    // last part of a rule's selector, and never in a selector htmx takes.
+    // `media` and `keyframes` are rules of a sheet, written nested; lengths
+    // `Ch`, `Clamp`, `Raw`, colors `CurrentColor`, `Transparent`, and the
+    // new properties, with `content` quoted.
+    let run = run(
+        "htmlcsspseudo",
+        r##"open Htmx.Css
+open Html.Css
+
+let panics = (f: () => 'a) =>
+  switch Task.isolate(f) {
+  | Ok(_) => Console.log("no panic")
+  | Error(p) => Console.log(p.message)
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log("-- selectors")
+  Console.log(sheet([
+    rule(Root->with(Not(AttributeIs("data-theme", "light"))), empty->unsafe("--bg", "#fbfaf6")),
+    rule(Universal->or(Universal->with(Before))->or(Universal->with(After)), {boxSizing: BoxSizing.BorderBox}),
+    rule(A->with(Hover)->or(A->with(FocusVisible)), {color: Var("accent")}),
+    rule(Button->with(Not(Disabled))->with(Active), {transform: "scale(0.98)"}),
+    rule(Nav->descendant(Li)->with(LastChild)->with(After), {content: ""}),
+    rule(Tr->with(NthChild(2, 1)), empty),
+    rule(Li->with(NthChild(1, 0))->or(Li->with(NthChild(-1, 3)))->or(Li->with(NthChild(0, 4))), empty),
+    rule(Label->with(Has(Input->with(Checked))), {fontWeight: FontWeight.Weight(600)}),
+    rule(Input->with(Placeholder), {color: Var("ink-tertiary")}),
+    rule(Dialog->with(Backdrop), {backdropFilter: "blur(4px)"}),
+    rule(Li->with(Marker)->or(Selection), {color: CurrentColor}),
+    rule(Details->with(FocusWithin)->or(A->with(Visited))->or(Input->with(Focus))->or(Ul->with(FirstChild)), empty),
+  ]))
+  Console.log(Html.div([Htmx.select(Li->with(Hover)->with(Not(Class("done"))))], [])->Html.toString)
+  Console.log("-- values")
+  let p = {
+    content: "\"<\\\n",
+    fontSize: Clamp(Px(44), Vw(6.5), Px(72)),
+    maxWidth: Ch(62.0),
+    borderWidth: Raw("0.5px"),
+    width: Raw("calc(100% - 2rem)"),
+    color: CurrentColor,
+    backgroundColor: Transparent,
+    background: "linear-gradient(180deg, #fff 0%, #e9d6a7 100%)",
+    border: "0.5px solid var(--stroke-hair)",
+    borderTop: "1px solid red",
+    borderRight: "none",
+    borderBottom: "none",
+    borderLeft: "none",
+    textWrap: TextWrap.Balance,
+    textUnderlineOffset: Em(0.2),
+    fontVariationSettings: "\"SOFT\" 0, \"WONK\" 0",
+    animation: "spin 1s linear infinite",
+    transformOrigin: "center",
+    fill: Var("ink"),
+    stroke: Hex("000"),
+  }
+  Console.log(sheet([rule(P->with(Before), p)]))
+  Console.log(Html.div([Html.css({width: Raw("1px; } body {"), content: "</style>"})], [])->Html.toString)
+  Console.log("-- media and keyframes")
+  Console.log(sheet([
+    media(Media.Dark, [rule(Root, empty->unsafe("--bg", "#1b1b19"))]),
+    media(Media.Both([Media.MaxWidth(Px(900)), Media.Print]), [rule(Nav, {display: Display.None})]),
+    media(Media.Either([Media.ReducedMotion, Media.Both([Media.CanHover, Media.MinWidth(Rem(40.0))])]), [
+      media(Media.Light, [rule(A, {transition: "none"})]),
+    ]),
+    keyframes("au-spin", [(0.0, {transform: "rotate(0)"}), (37.5, {opacity: 0.5}), (100.0, {transform: "rotate(360deg)"})]),
+  ]))
+  Console.log("-- panics")
+  panics(() => sheet([rule(P->with(Before)->with(Hover), empty)]))
+  panics(() => sheet([rule(P->with(Before)->descendant(Span), empty)]))
+  panics(() => sheet([rule(P->with(Not(Before)), empty)]))
+  panics(() => Html.div([Htmx.select(P->with(After))], [])->Html.toString)
+  panics(() => sheet([rule(P, {width: Raw(";{}")})]))
+  panics(() => sheet([media(Media.Both([Media.Either([Media.Dark])]), [])]))
+  panics(() => sheet([media(Media.Either([]), [])]))
+  panics(() => sheet([media(Media.Both([]), [])]))
+  panics(() => sheet([keyframes("1x", [])]))
+  panics(() => sheet([keyframes("a b", [])]))
+  panics(() => sheet([keyframes("x", [(100.5, empty)])]))
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
 fn typed_routes_answer_link_and_refuse() {
     // T172 (D109, D143): the routes of `@deriving(Http.Route)` are written
     // once: `Http.routes` answers each through one `switch`, and

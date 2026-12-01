@@ -1334,8 +1334,14 @@ pub module Css = {
   an id has no space and is not empty, and neither is an attribute's name. A
   custom element's name is a lowercase letter, then lowercase letters,
   digits and `-`, with a `-` in it. Others panic when the page is rendered,
-  and so do an empty `And` or `Any`. Pseudo-classes such as `:checked` are
-  not here: write such a selector with `Attr.custom`.
+  and so do an empty `And` or `Any`.
+
+  Pseudo-classes are constructors too (`Hover`, `FocusVisible`, `Checked`,
+  `Not(s)`, `Has(s)`, `NthChild(a, b)`, `Root`, `Universal` for `*`),
+  joined with `with`: `A->with(Hover)` is `a:hover`. The pseudo-elements
+  (`Before`, `After`, `Placeholder`, `Selection`, `Marker`, `Backdrop`)
+  are for rules of a style sheet, as the last part of a selector;
+  anywhere else, and in any selector `Htmx` takes, they panic.
 
   A selector is long to write as constructors alone; the short functions
   below join them with `->`, in the order CSS reads:
@@ -1358,6 +1364,29 @@ pub module Css = {
       | Child(t, t)
       | Any(array<t>)
       | Custom(string)
+      // Pseudo-classes (D289 (a)): `Root` is `:root`, `Universal` is `*`.
+      | Root
+      | Universal
+      | Hover
+      | Focus
+      | FocusVisible
+      | FocusWithin
+      | Active
+      | Visited
+      | Checked
+      | Disabled
+      | FirstChild
+      | LastChild
+      | NthChild(int, int)
+      | Not(t)
+      | Has(t)
+      // Pseudo-elements, for style sheets only.
+      | Before
+      | After
+      | Placeholder
+      | Selection
+      | Marker
+      | Backdrop
       // The elements of `Html`, in its order.
       | Html
       | Head
@@ -1685,6 +1714,27 @@ pub module Css = {
             let all = list->Array.map(one => text(one, Alone, caller))->Array.join(", ")
             if at == Alone { all } else { `:is(${all})` }
           }
+        | Root => ":root"
+        | Universal => "*"
+        | Hover => ":hover"
+        | Focus => ":focus"
+        | FocusVisible => ":focus-visible"
+        | FocusWithin => ":focus-within"
+        | Active => ":active"
+        | Visited => ":visited"
+        | Checked => ":checked"
+        | Disabled => ":disabled"
+        | FirstChild => ":first-child"
+        | LastChild => ":last-child"
+        | NthChild(a, b) => `:nth-child(${step(a, b)})`
+        | Not(inner) => `:not(${text(inner, Alone, caller)})`
+        | Has(inner) => `:has(${text(inner, Alone, caller)})`
+        | Before => "::before"
+        | After => "::after"
+        | Placeholder => "::placeholder"
+        | Selection => "::selection"
+        | Marker => "::marker"
+        | Backdrop => "::backdrop"
         | _ => panic(`${caller}: not a selector`)
         }
       }
@@ -1718,17 +1768,100 @@ pub module Css = {
 
     and isElement = (s: t): bool =>
       switch s {
-      | Custom(_) => true
+      | Custom(_) | Universal => true
       | other => Option.isSome(tag(other))
       }
 
+    // `an+b` of `:nth-child`, as CSS writes it: `2n+1`, `n`, `-n+3`, `4`.
+    and step = (a: int, b: int): string => {
+      let an = switch a {
+      | 0 => ""
+      | 1 => "n"
+      | -1 => "-n"
+      | _ => `${Int.toString(a)}n`
+      }
+      if a == 0 {
+        Int.toString(b)
+      } else if b > 0 {
+        `${an}+${Int.toString(b)}`
+      } else if b < 0 {
+        `${an}${Int.toString(b)}`
+      } else {
+        an
+      }
+    }
+
+    // The CSS name of a pseudo-element, or `None` for the other selectors.
+    let pseudoElement = (s: t): option<string> =>
+      switch s {
+      | Before => Some("::before")
+      | After => Some("::after")
+      | Placeholder => Some("::placeholder")
+      | Selection => Some("::selection")
+      | Marker => Some("::marker")
+      | Backdrop => Some("::backdrop")
+      | _ => None
+      }
+
+    // Panics on a pseudo-element that is not where CSS reads one: the last
+    // part of the selector (`last`), never inside `Not` or `Has`, never
+    // before a combinator. In a selector htmx reads, none is anywhere
+    // (`last` is false from the start).
+    let rec placed = (s: t, last: bool, sheet: bool, caller: string): unit =>
+      switch pseudoElement(s) {
+      | Some(css) =>
+        if !last {
+          if sheet {
+            panic(
+              `${caller}: ${css} is a pseudo-element, which is the last part of its selector; move it to the end, as P->with(Before) is p::before`,
+            )
+          } else {
+            panic(
+              `${caller}: ${css} is a pseudo-element, which matches no element htmx can find; it belongs in a style sheet (Html.Css.rule)`,
+            )
+          }
+        }
+      | None =>
+        switch s {
+        | And(parts) => {
+            let others = flatten(parts)->Array.filter(p => !isElement(p))
+            let count = Array.length(others)
+            others->Array.forEachWithIndex((p, i) =>
+              placed(p, last && i == count - 1, sheet, caller)
+            )
+          }
+        | Descendant(outer, inner) => {
+            placed(outer, false, sheet, caller)
+            placed(inner, last, sheet, caller)
+          }
+        | Child(outer, inner) => {
+            placed(outer, false, sheet, caller)
+            placed(inner, last, sheet, caller)
+          }
+        | Any(list) => list->Array.forEach(p => placed(p, last, sheet, caller))
+        | Not(inner) => placed(inner, false, sheet, caller)
+        | Has(inner) => placed(inner, false, sheet, caller)
+        | _ => ()
+        }
+      }
+
     // The selector alone, for `querySelectorAll`.
-    pub(package) let alone = (s: t, caller: string): string =>
+    pub(package) let alone = (s: t, caller: string): string => {
+      placed(s, false, false, caller)
       text(s, Alone, caller)
+    }
 
     // The selector as one, after htmx's words.
-    pub(package) let one = (s: t, caller: string): string =>
+    pub(package) let one = (s: t, caller: string): string => {
+      placed(s, false, false, caller)
       text(s, One, caller)
+    }
+
+    // The selector of a rule of a style sheet: a pseudo-element can end it.
+    pub(package) let ofRule = (s: t, caller: string): string => {
+      placed(s, true, true, caller)
+      text(s, Alone, caller)
+    }
 
     // `part` added to `s` on one element: to the last part of a
     // combinator, to the end of an `And`, else beside `s` in an `And`.
@@ -1815,6 +1948,15 @@ pub module Css = {
     let s = Class("open")->with(Attribute("hidden"))
     let r = Html.Css.rule(s, Html.Css.empty)
     Html.Css.sheet([r]) == ".open[hidden] {\n}\n"
+    let button = Button->with(Not(Disabled))->with(FocusVisible)
+    let b = Html.Css.rule(button, Html.Css.empty)
+    Html.Css.sheet([b]) == "button:not(:disabled):focus-visible {\n}\n"
+    let mark = Nav->descendant(A)->with(Hover)->with(After)
+    let m = Html.Css.rule(mark, Html.Css.empty)
+    Html.Css.sheet([m]) == "nav a:hover::after {\n}\n"
+    let odd = Tr->with(NthChild(2, 1))
+    let o = Html.Css.rule(odd, Html.Css.empty)
+    Html.Css.sheet([o]) == "tr:nth-child(2n+1) {\n}\n"
     ```
     */
     pub let with = (s: t, other: t): t => attach(s, other)
@@ -1869,28 +2011,38 @@ pub module Css = {
   /**
   A length: pixels (`Px(8)`), the font size of the root (`Rem(1.5)`) or of
   the element (`Em(2.0)`), a percent of the box it is in, of the width or
-  the height of the window (`Vw`, `Vh`), `Zero` or `Auto`.
+  the height of the window (`Vw`, `Vh`), the width of a `0` (`Ch`), `Zero`
+  or `Auto`; `Clamp(min, preferred, max)` is CSS's `clamp(...)`, and
+  `Raw(text)` a length with no constructor (`Raw("0.5px")`,
+  `Raw("calc(100% - 2rem)")`, `Raw("var(--gap)")`), filtered as `unsafe`
+  is.
   */
-  pub type length =
+  pub type rec length =
     | Px(int)
     | Rem(float)
     | Em(float)
     | Percent(float)
     | Vw(float)
     | Vh(float)
+    | Ch(float)
     | Zero
     | Auto
+    | Clamp(length, length, length)
+    | Raw(string)
 
   /**
   A color: hex digits without `#` (`Hex("0af")`, 3, 4, 6 or 8 of them), red,
   green and blue from 0 to 255 (`Rgb`), with an alpha from 0.0 to 1.0
-  (`Rgba`), or a CSS variable (`Var("accent")` is `var(--accent)`).
+  (`Rgba`), a CSS variable (`Var("accent")` is `var(--accent)`),
+  `CurrentColor` (the element's `color`) or `Transparent`.
   */
   pub type color =
     | Hex(string)
     | Rgb(int, int, int)
     | Rgba(int, int, int, float)
     | Var(string)
+    | CurrentColor
+    | Transparent
 
   /**
   How an element is laid out: `display`.
@@ -2251,6 +2403,25 @@ pub module Css = {
   }
 
   /**
+  How the lines of a text are broken: `text-wrap`.
+  */
+  pub module TextWrap = {
+    /**
+    A value of `text-wrap`: `Balance` evens out the lines of a heading,
+    `Pretty` avoids a last line of one word.
+    */
+    pub type t = Wrap | Nowrap | Balance | Pretty
+
+    let text = (v: t): string =>
+      switch v {
+      | Wrap => "wrap"
+      | Nowrap => "nowrap"
+      | Balance => "balance"
+      | Pretty => "pretty"
+      }
+  }
+
+  /**
   Where lines may break inside words: `word-break`.
   */
   pub module WordBreak = {
@@ -2554,6 +2725,7 @@ pub module Css = {
     paddingBottom?: length,
     paddingLeft?: length,
     color?: color,
+    background?: string,
     backgroundColor?: color,
     backgroundImage?: string,
     fontFamily?: string,
@@ -2571,6 +2743,14 @@ pub module Css = {
     wordBreak?: WordBreak.t,
     overflowWrap?: OverflowWrap.t,
     verticalAlign?: VerticalAlign.t,
+    textWrap?: TextWrap.t,
+    textUnderlineOffset?: length,
+    fontVariationSettings?: string,
+    border?: string,
+    borderTop?: string,
+    borderRight?: string,
+    borderBottom?: string,
+    borderLeft?: string,
     borderWidth?: length,
     borderStyle?: LineStyle.t,
     borderColor?: color,
@@ -2580,13 +2760,19 @@ pub module Css = {
     outlineColor?: color,
     outlineOffset?: length,
     boxShadow?: string,
+    backdropFilter?: string,
     cursor?: Cursor.t,
     pointerEvents?: PointerEvents.t,
     userSelect?: UserSelect.t,
     listStyleType?: ListStyleType.t,
     objectFit?: ObjectFit.t,
     transition?: string,
+    animation?: string,
     transform?: string,
+    transformOrigin?: string,
+    fill?: color,
+    stroke?: color,
+    content?: string,
     unsafe?: array<(string, string)>,
   }
 
@@ -2625,10 +2811,37 @@ pub module Css = {
   }
 
   /**
-  A rule of a style sheet: a selector and its declarations, written by
-  `sheet`.
+  The query of `media` (D289 (b)): the color scheme the reader chose
+  (`Dark`, `Light`), `ReducedMotion`, the width of the window
+  (`MinWidth`, `MaxWidth`), a pointer that can hover (`CanHover`), and
+  `Print`; `Both` holds when all of its queries do (`and`), `Either` when
+  one does (a comma), and is only the whole query.
   */
-  pub opaque type rule = Rule(Selector.t, t)
+  pub module Media = {
+    /**
+    A media query.
+    */
+    pub type rec t =
+      | Dark
+      | Light
+      | ReducedMotion
+      | MinWidth(length)
+      | MaxWidth(length)
+      | CanHover
+      | Print
+      | Both(array<t>)
+      | Either(array<t>)
+  }
+
+  /**
+  A rule of a style sheet, written by `sheet`: a selector and its
+  declarations (`rule`), rules under a media query (`media`), or the
+  stops of an animation (`keyframes`).
+  */
+  pub opaque type rec rule =
+    | Rule(Selector.t, t)
+    | AtMedia(Media.t, array<rule>)
+    | AtKeyframes(string, array<(float, t)>)
 
   /**
   `rule(selector, css)` returns the rule that gives the elements `selector`
@@ -2644,6 +2857,41 @@ pub module Css = {
   */
   pub let rule = (selector: Selector.t, css: t): rule => Rule(selector, css)
 
+  /**
+  `media(query, rules)` returns the rules that hold only where `query`
+  does: `@media`. A `media` can hold another.
+
+  ## Examples
+
+  ```hex
+  open Html.Css
+  let dark = media(Media.Dark, [rule(Selector.Root, {color: Hex("eee")})])
+  sheet([dark]) == "@media (prefers-color-scheme: dark) {\n  :root {\n    color: #eee;\n  }\n}\n"
+  let narrow = Media.Both([Media.Print, Media.MaxWidth(Px(560))])
+  let hide = media(narrow, [rule(Selector.Nav, {display: Display.None})])
+  sheet([hide]) == "@media print and (max-width: 560px) {\n  nav {\n    display: none;\n  }\n}\n"
+  ```
+  */
+  pub let media = (query: Media.t, rules: array<rule>): rule =>
+    AtMedia(query, rules)
+
+  /**
+  `keyframes(name, stops)` returns the animation `name`: `@keyframes`,
+  with the declarations of each stop at its percent, from 0.0 to 100.0.
+  `animation` names it. A name is letters, digits, `-` and `_`, not
+  starting with a digit, or a panic when the sheet is written.
+
+  ## Examples
+
+  ```hex
+  open Html.Css
+  let fade = keyframes("fade-in", [(0.0, {opacity: 0.0}), (100.0, {opacity: 1.0})])
+  sheet([fade]) == "@keyframes fade-in {\n  0% {\n    opacity: 0;\n  }\n  100% {\n    opacity: 1;\n  }\n}\n"
+  ```
+  */
+  pub let keyframes = (name: string, stops: array<(float, t)>): rule =>
+    AtKeyframes(name, stops)
+
   // `x` as CSS writes a number: without a `.0` at its end.
   let number = (x: float, what: string, caller: string): string => {
     if !Float.isFinite(x) {
@@ -2657,7 +2905,39 @@ pub module Css = {
     }
   }
 
-  let lengthText = (v: length, caller: string): string =>
+  // `text` without what could end its declaration or its rule: `;`, `{`,
+  // `}`, `<`, `\`, line breaks, and a `*` right after a `/`.
+  let filtered = (text: string): string => {
+    let mut out = ""
+    let mut slash = false
+    for c in text->String.chars {
+      let n = Char.codePoint(c)
+      let ends = n == 59 || n == 123 || n == 125 || n == 60 || n == 92
+      let breaks = n == 10 || n == 13 || n == 12
+      if !(ends || breaks || n == 42 && slash) {
+        out = `${out}${c}`
+        slash = n == 47
+      }
+    }
+    out
+  }
+
+  // `text` as a CSS string, quoted: `"`, `\` and what is not printable
+  // ASCII as hex escapes, and `<` too, so no `</style>` comes from it.
+  let quoted = (text: string): string => {
+    let mut out = ""
+    for c in text->String.chars {
+      let n = Char.codePoint(c)
+      if n == 34 || n == 92 || n == 60 || n < 32 || n == 127 {
+        out = `${out}\\${Int.toString(n, ~radix=16)} `
+      } else {
+        out = `${out}${c}`
+      }
+    }
+    `"${out}"`
+  }
+
+  let rec lengthText = (v: length, caller: string): string =>
     switch v {
     | Px(n) => `${Int.toString(n)}px`
     | Rem(x) => `${number(x, "a length", caller)}rem`
@@ -2665,8 +2945,20 @@ pub module Css = {
     | Percent(x) => `${number(x, "a length", caller)}%`
     | Vw(x) => `${number(x, "a length", caller)}vw`
     | Vh(x) => `${number(x, "a length", caller)}vh`
+    | Ch(x) => `${number(x, "a length", caller)}ch`
     | Zero => "0"
     | Auto => "auto"
+    | Clamp(low, mid, high) => {
+        let all = [low, mid, high]->Array.map(l => lengthText(l, caller))
+        `clamp(${Array.join(all, ", ")})`
+      }
+    | Raw(text) => {
+        let kept = filtered(text)->String.trim
+        if kept == "" {
+          panic(`${caller}: Raw("${text}") is not a length; write one, as Raw("0.5px")`)
+        }
+        kept
+      }
     }
 
   let isHexDigit = (n: int): bool =>
@@ -2723,24 +3015,9 @@ pub module Css = {
           `${caller}: "${name}" is not the name of a CSS variable: letters, digits, "-" and "_", without its "--" (Var("accent") is var(--accent))`,
         )
       }
+    | CurrentColor => "currentColor"
+    | Transparent => "transparent"
     }
-
-  // `text` without what could end its declaration or its rule: `;`, `{`,
-  // `}`, `<`, `\`, line breaks, and a `*` right after a `/`.
-  let filtered = (text: string): string => {
-    let mut out = ""
-    let mut slash = false
-    for c in text->String.chars {
-      let n = Char.codePoint(c)
-      let ends = n == 59 || n == 123 || n == 125 || n == 60 || n == 92
-      let breaks = n == 10 || n == 13 || n == 12
-      if !(ends || breaks || n == 42 && slash) {
-        out = `${out}${c}`
-        slash = n == 47
-      }
-    }
-    out
-  }
 
   // A property's name with only letters, digits, `-` and `_`.
   let filteredName = (name: string): string => {
@@ -2830,6 +3107,7 @@ pub module Css = {
       one("padding-bottom", css.paddingBottom, len),
       one("padding-left", css.paddingLeft, len),
       one("color", css.color, col),
+      one("background", css.background, str),
       one("background-color", css.backgroundColor, col),
       one("background-image", css.backgroundImage, str),
       one("font-family", css.fontFamily, str),
@@ -2847,6 +3125,14 @@ pub module Css = {
       one("word-break", css.wordBreak, WordBreak.text),
       one("overflow-wrap", css.overflowWrap, OverflowWrap.text),
       one("vertical-align", css.verticalAlign, VerticalAlign.text),
+      one("text-wrap", css.textWrap, TextWrap.text),
+      one("text-underline-offset", css.textUnderlineOffset, len),
+      one("font-variation-settings", css.fontVariationSettings, str),
+      one("border", css.border, str),
+      one("border-top", css.borderTop, str),
+      one("border-right", css.borderRight, str),
+      one("border-bottom", css.borderBottom, str),
+      one("border-left", css.borderLeft, str),
       one("border-width", css.borderWidth, len),
       one("border-style", css.borderStyle, LineStyle.text),
       one("border-color", css.borderColor, col),
@@ -2856,13 +3142,19 @@ pub module Css = {
       one("outline-color", css.outlineColor, col),
       one("outline-offset", css.outlineOffset, len),
       one("box-shadow", css.boxShadow, str),
+      one("backdrop-filter", css.backdropFilter, str),
       one("cursor", css.cursor, Cursor.text),
       one("pointer-events", css.pointerEvents, PointerEvents.text),
       one("user-select", css.userSelect, UserSelect.text),
       one("list-style-type", css.listStyleType, ListStyleType.text),
       one("object-fit", css.objectFit, ObjectFit.text),
       one("transition", css.transition, str),
+      one("animation", css.animation, str),
       one("transform", css.transform, str),
+      one("transform-origin", css.transformOrigin, str),
+      one("fill", css.fill, col),
+      one("stroke", css.stroke, col),
+      one("content", css.content, quoted),
     ]
     let mut out = all->Array.filterMap(d => d)
     for pair in Option.getOr(css.unsafe, []) {
@@ -2884,6 +3176,98 @@ pub module Css = {
       })
       ->Array.join("; ")
 
+  // A query of `media` as CSS writes it; `top` is false inside `Both`.
+  let rec queryText = (q: Media.t, top: bool, caller: string): string =>
+    switch q {
+    | Media.Dark => "(prefers-color-scheme: dark)"
+    | Media.Light => "(prefers-color-scheme: light)"
+    | Media.ReducedMotion => "(prefers-reduced-motion: reduce)"
+    | Media.MinWidth(l) => `(min-width: ${lengthText(l, caller)})`
+    | Media.MaxWidth(l) => `(max-width: ${lengthText(l, caller)})`
+    | Media.CanHover => "(hover: hover)"
+    | Media.Print => "print"
+    | Media.Both(list) => {
+        let flat = flatQueries(list)
+        if Array.length(flat) == 0 {
+          panic(`${caller}: Media.Both([]) is no query`)
+        }
+        // A media type comes first: `print and (max-width: 560px)`.
+        let types = flat->Array.filter(x => x == Media.Print)
+        let rest = flat->Array.filter(x => x != Media.Print)
+        Array.concat(types, rest)
+          ->Array.map(x => queryText(x, false, caller))
+          ->Array.join(" and ")
+      }
+    | Media.Either(list) => {
+        if !top {
+          panic(
+            `${caller}: Media.Either is the whole query, not a part of Media.Both; write Either([Both([a, c]), Both([b, c])])`,
+          )
+        }
+        if Array.length(list) == 0 {
+          panic(`${caller}: Media.Either([]) is no query`)
+        }
+        list->Array.map(x => queryText(x, true, caller))->Array.join(", ")
+      }
+    }
+
+  and flatQueries = (list: array<Media.t>): array<Media.t> =>
+    list->Array.flatMap(q =>
+      switch q {
+      | Media.Both(inner) => flatQueries(inner)
+      | other => [other]
+      }
+    )
+
+  // Whether `name` can name an animation: letters, digits, `-` and `_`,
+  // not starting with a digit.
+  let animationName = (name: string): bool => {
+    let codes = name->String.chars->Array.map(Char.codePoint)
+    let mut ok = Array.length(codes) > 0 && !(codes[0] >= 48 && codes[0] <= 57)
+    for n in codes {
+      let letter = n >= 97 && n <= 122 || n >= 65 && n <= 90
+      if !(letter || n >= 48 && n <= 57 || n == 45 || n == 95) {
+        ok = false
+      }
+    }
+    ok
+  }
+
+  // A block: `head {`, the declarations of `css` one level in, `}`.
+  let block = (head: string, css: t, indent: string, caller: string): string => {
+    let lines = declarations(css, caller)
+      ->Array.map(d => {
+        let (name, value) = d
+        `${indent}  ${name}: ${value};\n`
+      })
+    `${indent}${head} {\n${Array.join(lines, "")}${indent}}\n`
+  }
+
+  let rec ruleText = (r: rule, indent: string, caller: string): string =>
+    switch r {
+    | Rule(selector, css) =>
+      block(Selector.ofRule(selector, caller), css, indent, caller)
+    | AtMedia(query, rules) => {
+        let inner = rules->Array.map(x => ruleText(x, `${indent}  `, caller))
+        `${indent}@media ${queryText(query, true, caller)} {\n${Array.join(inner, "")}${indent}}\n`
+      }
+    | AtKeyframes(name, stops) => {
+        if !animationName(name) {
+          panic(
+            `${caller}: "${name}" is not the name of an animation: letters, digits, "-" and "_", not starting with a digit`,
+          )
+        }
+        let inner = stops->Array.map(stop => {
+          let (at, css) = stop
+          if !(at >= 0.0 && at <= 100.0) {
+            panic(`${caller}: the stop ${at} of "${name}" is not a percent from 0.0 to 100.0`)
+          }
+          block(`${number(at, "a stop", caller)}%`, css, `${indent}  `, caller)
+        })
+        `${indent}@keyframes ${name} {\n${Array.join(inner, "")}${indent}}\n`
+      }
+    }
+
   /**
   `sheet(rules)` returns the text of a style sheet with `rules`, in order:
   the text of a `style` element (`Html.style([], [Html.text(sheet)])`) or of
@@ -2903,18 +3287,7 @@ pub module Css = {
   ```
   */
   pub let sheet = (rules: array<rule>): string =>
-    rules
-      ->Array.map(r => {
-        let Rule(selector, css) = r
-        let lines = declarations(css, "Html.Css.sheet")
-          ->Array.map(d => {
-            let (name, value) = d
-            `  ${name}: ${value};\n`
-          })
-        let head = Selector.alone(selector, "Html.Css.sheet")
-        `${head} {\n${Array.join(lines, "")}}\n`
-      })
-      ->Array.join("")
+    rules->Array.map(r => ruleText(r, "", "Html.Css.sheet"))->Array.join("")
 }
 
 /**

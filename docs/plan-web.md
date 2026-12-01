@@ -1,0 +1,138 @@
+# Rencana situs hex.sh: `site/web`, dibuat dengan Hex
+
+**Status: disetujui (Damaera, 2026-12-01); D288–D290 diputuskan sesuai
+usulan.** Diminta
+Damaera 2026-12-01: folder `site/web` berisi paket Hex untuk situs hex.sh
+(landing page, dokumentasi, halaman lain), dengan design system Aurelle
+(`~/Code/elegant-design-system`) dibuat ulang di Hex lebih dulu. Dua
+pilihan sudah dibuat hari itu: situs dokumentasi `docs/site` pindah ke
+`site/web` (D288), dan `Html.Css` diperluas sebelum design system dan
+situs (D289).
+
+Sumber:
+
+- `docs/plan-docs.md` (D210; DOC0–DOC14 selesai, DOC15 host ditunda
+  sampai rilis publik, D251) dan `docs/site/README.md`;
+- stdlib §5 (`Html.Css`, D274–D277, T257) dan §6 (`Markdown`);
+- Aurelle: `tokens.css`, `components.css`, `patterns.css` dan halaman
+  contohnya (`patterns.html` untuk landing page).
+
+## Titik awal (2026-12-01)
+
+- `docs/site` adalah paket `docs`: spec per bab, referensi stdlib dari
+  `doc.json`, pencarian, cek tautan sebelum build, `404.html`, pewarna
+  kode, dan `public/style.css` 145 baris yang ditulis tangan. Dijaga
+  `crates/hex-cli/tests/docs_site.rs` (kedua backend) dan
+  `scripts/docs.sh`.
+- `Html.Css` (T257): sekitar 85 properti, panjang `Px(int)`, `Rem`, `Em`,
+  `Percent`, `Vw`, `Vh`, `Zero`, `Auto`, warna `Hex`, `Rgb`, `Rgba`,
+  `Var`, selector tanpa pseudo-class, tanpa at-rule.
+- Aurelle memakai yang belum bisa ditulis `Html.Css`: daftarnya di D289.
+
+## Kapan selesai
+
+- `Html.Css` menulis pseudo-class, pseudo-element, `@media`,
+  `@keyframes` dan nilai di D289, dengan spec, doc dan test;
+- `site/aurelle` (atau letak yang dipilih D290) memberi token dan
+  komponen v1, dan stylesheet-nya seluruhnya ditulis dengan `Html.Css`
+  (tidak ada CSS tulisan tangan selain yang disebut di temuan);
+- `site/web` menggantikan `docs/site`: semua yang dijaga
+  `docs_site.rs` tetap lolos dengan kedua backend, ditambah landing
+  page, `/install` dan `/design`, semuanya dengan Aurelle, terang dan
+  gelap, lebar ponsel sampai desktop;
+- `scripts/docs.sh` (atau penggantinya) menulis seluruh situs dari
+  checkout yang bersih; cek tautan mencakup halaman baru.
+
+Host dan deploy tetap di luar (DOC15, D251).
+
+## Cara kerja
+
+Sama dengan M6 dan plan-docs: satu tugas kecil per kali; test yang
+tersentuh selama bekerja, `cargo test` penuh sekali per tugas sebelum
+commit; `cargo fmt` dan `cargo clippy`. Tugas F1 hanya menyentuh
+`lib/hex/Html.hex` (stdlib tertanam di `hex`: build ulang `hex-cli`
+sebelum mencoba) dan spec; tidak ada codegen atau runtime, jadi tanpa
+`bench/check.sh` dan tanpa cek Linux per tugas. Halaman diperiksa di
+browser (terang, gelap, lebar 375 px dan desktop) sebelum tugas halaman
+selesai.
+
+## Tugas
+
+### F0. Keputusan
+
+- [x] **WEB0: D288, D289, D290 diputuskan** (Damaera, 2026-12-01: semua
+  sesuai usulan).
+
+### F1. `Html.Css` diperluas (D289)
+
+- [x] **WEB1: Spec.** Stdlib §5: pseudo-class dan pseudo-element di
+  selector, `media`, `keyframes`, panjang dan warna baru, properti
+  baru; kalimat "Pseudo-classes and media queries are not here yet"
+  dan "Pseudo-classes such as `:checked` are not typed yet" diganti.
+- [x] **WEB2: Selector** (sesudah WEB1): constructor baru di
+  `Html.Css.Selector.t`, penulisannya (pseudo-element terakhir di
+  `And`), panic untuk pseudo-element di selector `Htmx`, doc dengan
+  contoh yang dijalankan sebagai test.
+- [x] **WEB3: `media` dan `keyframes`** (sesudah WEB1, sejajar WEB2):
+  `Media.t`, `rule` baru, `sheet` menulis blok bersarang.
+- [x] **WEB4: Nilai dan properti** (sesudah WEB1): `Ch`, `Clamp`, `Raw`,
+  `CurrentColor`, `Transparent`, properti baru, `TextWrap`.
+
+WEB1–WEB4 selesai 2026-12-01 dalam satu sesi: spec stdlib §5,
+`lib/hex/Html.hex`, contoh doc baru (`with`, `media`, `keyframes`), dan
+test e2e `html_css_pseudo_classes_media_and_keyframes`. Pseudo-element
+yang salah tempat panic dengan pesan yang menyebut bentuk benarnya; di
+selector `Htmx` (`Selector.alone` dan `one`) pseudo-element selalu panic,
+sedangkan `sheet` memakai `Selector.ofRule`.
+
+WEB2–WEB4 menyentuh satu file (`lib/hex/Html.hex`), jadi dikerjakan
+berurutan, bukan di sesi sejajar.
+
+### F2. Situs pindah (D288 (a)), sejajar dengan F1
+
+- [ ] **WEB5: `docs/site` menjadi `site/web`.** `git mv`, nama paket
+  `web`, `--spec-dir` bawaan, `docs_site.rs`, `scripts/docs.sh`,
+  `.gitignore`, `docs/spec/README.md`, catatan di kepala
+  `docs/plan-docs.md`. Tidak ada halaman yang berubah: daftar file
+  `dist/` dan golden tetap byte demi byte.
+- [ ] **WEB6: Alamat** (D288 (b)): beranda dokumentasi ke `/docs`,
+  `/` sementara mengarah ke sana sampai WEB11.
+
+### F3. Design system (D290), sesudah F1
+
+- [ ] **WEB7: Paket dan token.** `site/aurelle`, token terang dan gelap,
+  `Theme` (variabel CSS, mode gelap, reset dasar, font), test
+  stylesheet-nya (golden).
+- [ ] **WEB8: Komponen v1** (D290 (c)), satu modul per komponen, class
+  sebagai konstanta, golden per komponen.
+- [ ] **WEB9: `/design`** di `site/web`: setiap komponen dan varian di
+  satu halaman, golden, diperiksa di browser.
+
+### F4. Halaman, sesudah F2 dan F3
+
+- [ ] **WEB10: Dokumentasi memakai Aurelle.** `Layout` (header dengan nav
+  pill dan kotak cari, kolom samping, daftar isi), halaman bab dan
+  modul, warna pewarna kode dari token; `public/style.css` dihapus.
+  Golden halaman yang berubah diperbarui dan dibaca satu per satu.
+- [ ] **WEB11: Landing page `/`.** Hero, contoh kode yang diwarnai,
+  tujuan bahasa (overview "Goals"), tabel Go/Rust/Hex, cara memasang,
+  footer. Isinya dari spec, tidak ada klaim yang tidak ada di spec atau
+  `docs/bench/`.
+- [ ] **WEB12: `/install`** dari `site/web/content/install.md`
+  (D288 (d1)) dan `scripts/install.sh`.
+- [ ] **WEB13: Penutup.** Cek tautan mencakup halaman baru,
+  `docs_site.rs` (atau penggantinya) menjaga daftar file dan kedua
+  backend, README `site/web` dan `site/aurelle`, pemeriksaan browser
+  terakhir, temuan dogfooding dicatat di bawah.
+
+## Urutan
+
+WEB0 dulu. Sesudahnya F1 (WEB1, lalu WEB2–WEB4 berurutan) dan F2 (WEB5,
+WEB6) bisa jalan sejajar di dua sesi, karena tidak menyentuh file yang
+sama. F3 menunggu F1; F4 menunggu F2 dan F3.
+
+## Temuan dogfooding
+
+| Tugas | Temuan | Ke mana |
+| --- | --- | --- |
+| WEB0 | `Html.Css` tidak bisa menulis pseudo-class, pseudo-element, `@media`, `@keyframes`, `clamp()`, `ch`, `0.5px`, dan beberapa properti yang dipakai Aurelle | D289 |

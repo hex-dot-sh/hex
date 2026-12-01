@@ -117,7 +117,9 @@ pub const ELEMENTS: &[&str] = &[
     "meter",
 ];
 
-/// The constructors of `Htmx.Css.t` that are not elements.
+/// The constructors of `Htmx.Css.t` that are not elements. The
+/// pseudo-classes and pseudo-elements (D289 (a)) are not read by
+/// `selector` yet: a selector with one still gives `None`.
 pub const SELECTOR_CONSTRUCTORS: &[&str] = &[
     "Class",
     "Id",
@@ -128,6 +130,27 @@ pub const SELECTOR_CONSTRUCTORS: &[&str] = &[
     "Child",
     "Any",
     "Custom",
+    "Root",
+    "Universal",
+    "Hover",
+    "Focus",
+    "FocusVisible",
+    "FocusWithin",
+    "Active",
+    "Visited",
+    "Checked",
+    "Disabled",
+    "FirstChild",
+    "LastChild",
+    "NthChild",
+    "Not",
+    "Has",
+    "Before",
+    "After",
+    "Placeholder",
+    "Selection",
+    "Marker",
+    "Backdrop",
 ];
 
 /// The words of htmx's extended selectors with a constructor of
