@@ -3001,7 +3001,7 @@ di mesin yang tenang, Linux penuh di arm64 dan x86-64).
   dan x86-64 stats. Angka (Hex/Go, waktu): build 1,7, read 2,0, update
   8,6, `map`+`filter` 5,3, sort 2,6, string 8,3; record 64 byte per elemen
   (datar 32). Tabel lengkapnya di D280.
-- [ ] **T230: Array record datar** (D132, overview "Data layout"),
+- [x] **T230: Array record datar** (D132, overview "Data layout"),
   sesudah T229:
   - **Keputusan dulu,** seperti T201 dan T202: tata letaknya ditulis
     sebagai keputusan dengan angka T229, dan ditanyakan sebelum kode.
@@ -3022,6 +3022,15 @@ di mesin yang tenang, Linux penuh di arm64 dan x86-64).
   untuk elemen yang dibaca sebagai nilai lalu disimpan, array di dalam
   `Shared` dan arena, dan `hex-ffi`. `bench/check.sh --stats-only`, A/B
   pada benchmark T229 dan binary trees, dan Linux arm64 `--quick`.
+
+  Berhenti di keputusan (D280, Damaera, 2026-12-01), tanpa kode. Angka
+  T229 (instruksi per record; Hex, Go): build 360, 148; read 11, 7,9;
+  update 148, 17; `map`+`filter` 479, 55; sort 4.390, 711. Record datar
+  yang ditiru dengan `array<int>` tidak menolong read (11 → 16) dan
+  sort, dan update (148 → 78) sebagian besar biaya tulis dan
+  `inc`/`dec`; jadi yang dikejar adalah biaya per akses: T248, T258,
+  T259. Kalimat overview "Data layout" diganti. Benchmark tetap di
+  suite.
 
 ### F5b. Performa, dari pengukuran mikro (2026-11-28)
 
@@ -3215,6 +3224,49 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
   backend. Test: waktu compile `--release` literal 4.000 int dalam
   hitungan detik, isi dan RC array yang sama dengan sekarang, dan
   `bench/check.sh --stats-only` tanpa selisih.
+- [ ] **T258: Field elemen array dibaca dan diubah tanpa `inc`/`dec`
+  elemennya** (D280), sesudah T248 karena menyentuh jalan tulis yang
+  sama.
+  - **Terukur (T229, `bench/records`):** `update` (`xs[i].y = (xs[i].y +
+    xs[i].x) % 1000`) 148 instruksi per record (Rust 7,9, Go 17), waktu
+    8,6x Go, dengan 2 `inc` dan 2 `dec` record per elemen per putaran
+    (`records.update.hex.inc` 400.000 untuk 100.000 record × 2). `sort`
+    63 `inc`/`dec` per record (`records.sort.hex.inc` 12.615.056).
+    `Array.find` pada record (2 inc/dec per elemen, "di bawah garis")
+    sebabnya sama.
+  - **Usulan:** `xs[i].f` yang hanya dibaca meminjam elemen tanpa
+    `inc`/`dec`; `xs[i].f = v` menulis ke record sesudah cek unik array
+    dan record, tanpa memegang hitungan tambahan; argumen record ke
+    closure yang tidak menyimpannya dipinjam.
+  - **Target:** `records.update.hex.inc` 0 (dari 400.000) dan
+    `records.sort.hex.inc` turun paling sedikit 90%; bersama T248,
+    `update` paling lambat 3x Go (sekarang 8,6x).
+  - **Test:** semua test array dan copy-on-write yang ada lolos tanpa
+    diubah; test baru: record yang juga dipegang di luar array (`let p =
+    xs[i]`, lalu `xs[i].y = 1`: `p.y` tetap), field elemen dibaca lalu
+    array diubah, elemen dibaca sebagai nilai lalu disimpan, array di
+    dalam `Shared` dan arena; `HEX_LEAK_CHECK` bersih. A/B instruksi
+    dengan `bench/records/run.sh` (bagian update dan sort),
+    `bench/check.sh --stats-only` (turunnya hitungan dicatat dengan
+    `--update`), Linux arm64 `--quick`.
+- [ ] **T259: Biaya panggilan pembanding `Array.sort`** (D280).
+  - **Terukur (T229):** sort 100.000 record menurut satu field 4.390
+    instruksi per record (Go 711, Rust 280), sekitar 250 instruksi per
+    perbandingan (Go sekitar 42); waktu 2,6x Go, 10,8x Rust. Survei di
+    atas menilai `sort` sudah baik, tetapi itu untuk `int`; untuk record
+    selisihnya ada di panggilan pembanding, bukan di tata letak.
+  - **Sebab:** belum diukur per bagian; tugas dimulai dengan A/B kecil
+    yang memisahkan panggilan closure lewat pointer dari runtime,
+    `inc`/`dec` argumennya (bagian T258), dan `compare` generik di
+    dalamnya.
+  - **Target:** `records.sort` paling lambat 1,5x Go (sekarang 2,6x),
+    tanpa memperlambat `arr/sortInt` di `bench/micro`.
+  - **Test:** test `sort` dan `toSorted` yang ada lolos tanpa diubah
+    (urutan stabil, pembanding yang terbalik); test baru: `panic` di
+    pembanding hanya menghentikan task-nya dan array tidak rusak,
+    pembanding yang menangkap variabel `mut`, array di dalam `Shared`.
+    A/B dengan `bench/records/run.sh` (bagian sort) dan `bench/micro`,
+    `bench/check.sh --stats-only`, Linux arm64 `--quick`.
 - **Di bawah garis, tanpa tugas:** panggilan closure (1 inc/dec per
   panggilan; tiga closure bersarang 5,1x Go), `Array.find` pada record
   (2 inc/dec per elemen), `Html.toString` (2,8x Go), `while` (4,6

@@ -159,7 +159,7 @@ Masih di sini (2026-11-14):
 | D275 | diputuskan | letak `Html.Css`: `Html.Css.rule` dengan `Htmx.Css.t` dan `Attr.css(Html.Css.t)` membuat modul saling memakai; (A): selector pindah ke `Html.Css.Selector`, `Htmx.Css` meng-`include`-nya, inline `Html.css` (Damaera, 2026-12-01; T257) |
 | D276 | diputuskan | constructor harus unik per modul, kata kunci CSS berulang (`None`, `Auto`, `Center`); (A): satu submodul per tipe tertutup (`Display.Flex`), teks bebas `string` yang disaring (Damaera, 2026-12-01; T257) |
 | D277 | diputuskan | nama fungsi pendek selector: `dot`, `hash`, `attr`, `attrIs`, `with`, `descendant`, `child`, `or`; sesuai usulan (Damaera, 2026-12-01; T257) |
-| D280 | terbuka | array record datar (T230, D132): tata letak dengan angka T229; usulan (B) berhenti di keputusan dan ganti kalimat overview, biaya per akses dikejar lewat tugas kecil |
+| D280 | diputuskan | array record datar (T230, D132): (B) berhenti di keputusan, kalimat overview diganti; biaya per akses dikejar di T248, T258, T259 (Damaera, 2026-12-01) |
 
 ---
 
@@ -10297,4 +10297,12 @@ Masih di sini (2026-11-14):
   build debug, `sort`). Kalau sesudah T248 dan perbaikan `inc`/`dec` di
   atas build dan `map` masih jauh, (A) atau (C) bisa dibuka lagi dengan
   angka itu.
-- **Status:** terbuka (ditanyakan ke Damaera lewat sesi perencana)
+- **Keputusan (Damaera, 2026-12-01):** (B) berhenti. Kalimat overview
+  "Data layout" diganti seperti di atas; T230 dicentang sebagai berhenti
+  di keputusan ini. Biaya per akses dikejar di F5b: T248 (jalan tulis,
+  sudah ada), T258 (field elemen dibaca dan diubah tanpa `inc`/`dec`
+  elemennya) dan T259 (biaya panggilan pembanding `Array.sort`).
+  Benchmark T229 tetap di suite; T230 dibuka lagi hanya dengan angka
+  sesudah tugas-tugas itu.
+- **Status:** diputuskan (Damaera, 2026-12-01); tidak ada kode, entri
+  menunggu T258 dan T259 sebelum dipindah ke arsip
