@@ -4412,6 +4412,15 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
 - [ ] **Belum ditelusuri:** `http_streams_events_and_parts` (T213)
   goyah di Linux arm64: "a client that goes away: the feed stopped"
   kadang `false`.
+- [ ] **Belum ditelusuri:** `Process.wait` tidak kembali (cek akhir F4,
+  2026-12-01, Linux x86-64 diemulasi, di bawah beban suite penuh). Contoh
+  doc `Process.end` (`wc -c`) menunggu lebih dari 30 menit: proses test
+  masih memegang ujung tulis stdin `wc` (fd 61, sesudah `end`), dan
+  sesudah `wc` dihentikan, ia dan `echo`/`true` dari contoh lain tetap
+  zombie, tidak di-reap; tidak ada thread `watch` yang terlihat di
+  proses itu. Contoh stdlib lolos 3 kali sendirian dan di ulangan
+  `--release`. Juga terlihat: satu `app` dari test `hex dev` hidup
+  yatim sampai container berhenti.
 
 - [ ] **Ditemukan di putaran kedua (2026-11-28), belum diperbaiki.**
   Sekitar 620 program uji pada build 5cb4cd9, debug dan `--release`,
