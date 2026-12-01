@@ -2941,6 +2941,10 @@ T303) tetap terpisah, tetapi memakai ulang tipe nilainya.
     `Html.Css.unsafe(name, value)` yang menyaring `;`, `}` dan `<`.
   - Sekitar 80 properti yang paling sering; pseudo-class dan media query
     di luar v1 (D274 (e1)).
+  - Fungsi pendek untuk selector di `Htmx.Css` (D274, tambahan (a)),
+    disambung dengan `->`, supaya `.show-active li.done` tidak perlu
+    ditulis sebagai pohon constructor; nama dan daftarnya diusulkan dan
+    ditanyakan dulu.
   - Spec stdlib §5 ditulis di tugas ini.
 
   Test: snapshot CSS untuk inline dan stylesheet, nilai yang ditolak,

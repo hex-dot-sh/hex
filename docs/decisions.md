@@ -10077,3 +10077,11 @@ Masih di sini (2026-11-14):
   properti dengan `unsafe`, (e1), (f1), (g) (Damaera, 2026-12-01). (h): M6, fase F4b sesudah F4, tugas T257 (sesi perencana,
   2026-12-01); record dengan sekitar 80 field opsional dicek di awal
   tugasnya.
+- **Tambahan (Damaera, 2026-12-01): selector yang pendek.** Selector
+  `Htmx.Css.t` yang ditulis lengkap terlalu panjang untuk aturan
+  stylesheet (`Descendant(Class("show-active"), And([Li, Class("done")]))`
+  untuk `.show-active li.done`). Opsi: (a) fungsi pendek di `Htmx.Css`
+  yang tetap bertipe, disambung dengan `->`; (b) cukup `open Htmx.Css` di
+  dalam blok; (c) constructor dikenali dari tipe yang diharapkan
+  (perubahan bahasa). Dipilih (a). Nama dan daftarnya diusulkan di awal
+  T257 dan ditanyakan sebelum ditulis; constructor yang ada tetap.
