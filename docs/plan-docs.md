@@ -1,10 +1,13 @@
 # Rencana dokumentasi: situs Hex yang dibuat dengan Hex
 
-**Status: disetujui (Damaera, 2026-11-29); sedang dikerjakan. Gelombang
+**Status: disetujui (Damaera, 2026-11-29); syarat di "Kapan selesai"
+terpenuhi 2026-12-01 (DOC14, penerimaan). Yang tersisa bukan syarat
+selesai: DOC15 (host) dan DOC16 (playground) menunggu keputusan, DOC19
+dan DOC20 perbaikan kecil. Gelombang
 0 (DOC0, DOC2), 1 (DOC5, DOC7) dan 2 (DOC3, DOC10) selesai hari itu,
 gelombang 3 (DOC4, DOC6), 4 (DOC8, DOC13), 5 (DOC9, DOC17) 6 (DOC11,
-DOC18) dan 7 (DOC12) pada 2026-11-30; berikutnya gelombang 8 (DOC14,
-penerimaan).** Cakupan dan keputusannya dipilih hari itu
+DOC18) dan 7 (DOC12) pada 2026-11-30, dan gelombang 8 (DOC14) pada
+2026-12-01.** Cakupan dan keputusannya dipilih hari itu
 juga (D192, D210, D211; DOC1 selesai). Rencana ini terpisah dari
 milestone:
 ia tidak menambah syarat selesai M6 atau M7, tugasnya berawalan `DOC`
@@ -875,7 +878,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     (`doc13.md` di folder catatan bersama); isinya sudah masuk D244–D249.
   - **Belum:** keenam keputusan itu menunggu Damaera, dan perubahan spec
     yang mengikutinya belum ditulis (DOC17).
-- [ ] **DOC14: Penerimaan.** Satu perintah (`scripts/docs.sh`, dengan
+- [x] **DOC14: Penerimaan.** Satu perintah (`scripts/docs.sh`, dengan
   `hex` dari PATH atau dari `HEX`: `hex doc --json` di paket situs,
   `hex build`, lalu `--build`) menulis `dist/` dari checkout bersih. Build
   juga menulis `404.html` dari halaman "Not found" situs, dengan `Fs`
@@ -892,6 +895,66 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     kalau ada, dan saringan `hidden` di `Search` dihapus, supaya
     halaman dan pencarian tidak bisa berbeda. `404.html` memakai layout
     yang sama, jadi kotak cari dan `search.js` ikut dicek di sana.
+  Catatan hasil (2026-12-01, sesi Sonnet; commit `021a9d6`):
+  - **`scripts/docs.sh [folder]`:** memakai `hex` dari `HEX` atau PATH
+    dan menolak yang bukan toolchain Hex (paket npm bernama sama ditolak
+    dengan pesan). Di `docs/site/` ia menjalankan `hex doc --json`, `hex
+    build`, lalu `./docs --build`; tidak mem-build apa pun dari Rust.
+    Folder bawaan `docs/site/dist` (sudah di `.gitignore`). Folder
+    keluaran dikosongkan dulu, tetapi hanya kalau kosong, belum ada,
+    atau berisi situs yang ditulisnya sendiri; folder lain dan folder
+    yang memuat checkout ditolak. Sekitar 2 detik.
+  - **404:** `Http.notFound` di router situs menjawab alamat yang tidak
+    ada dengan halaman "Not found" ber-layout (status 404), dan build
+    menulisnya ke `404.html` lewat `Http.prerender(...,
+    ~notFound="404.html")`, sesudah tautannya dicek bersama halaman
+    lain. Ini menggantikan cara `Fs` di D213 (a).
+  - **Modul `hidden`:** `Api.parse` menolak `doc.json` yang menandai
+    modul stdlib `hidden`, dengan pesan yang menyebut modulnya; karena
+    di `Api.parse`, server pun menolak, bukan hanya build. Saringan di
+    `Search` dihapus.
+  - **Hasil build:** `101 pages; 12005 links inside the site checked, 0
+    outside`; `dist/` berisi 104 file, 2,5 MB (101 halaman,
+    `search.json`, `search.js`, `style.css`).
+  - **Test e2e `docs_site_builds`,** tambahan: server sungguhan di port
+    bebas menjawab setiap file hasil build dengan byte dan
+    `content-type` yang sama, enam alamat yang tidak ada dijawab 404
+    dengan isi `404.html`, dan `doc.json` dengan modul `hidden`
+    menghentikan build tanpa menulis apa pun. Yang sudah ada tetap:
+    snapshot daftar file, build kedua tidak mengubah satu byte, kedua
+    backend menulis file yang sama.
+  - **Dites sesi itu:** `hex test` (84); `docs_site` di macOS dengan
+    Cranelift saja dan dengan LLVM, dan di Linux arm64 (Docker, kedua
+    backend); `cargo test --no-fail-fast` penuh 1.114 lolos; fmt dan
+    clippy bersih; halaman 404 dan kotak carinya di browser.
+  - **Diperiksa sesi perencana:** diff dan skrip dibaca;
+    `scripts/docs.sh` dua kali ke dua folder dengan `hex` terpasang
+    (c37c2e5), `diff -r` kosong; tiga penolakan skrip dicoba (PATH yang
+    hanya memuat paket npm, folder `.`, folder `docs`); `hex test` (84);
+    `docs_site_builds` di macOS dengan kedua backend, diulang karena
+    sesi itu memformat ulang test-nya sesudah run macOS terakhirnya;
+    server sungguhan ditanya dengan `curl`: empat alamat yang tidak ada
+    memberi 404 dengan isi yang sama byte demi byte dengan `404.html`,
+    dan `/std/Http` serta `/search.json` sama dengan file di `dist/`;
+    `hex dev -- --port` di `docs/site/` melayani situs yang sama (syarat
+    kelima di "Kapan selesai", yang belum pernah dicatat dicoba).
+  - **Tidak dites:** Linux x86-64; `scripts/docs.sh` sendiri di Linux
+    (hanya test e2e yang jalan di sana); `404.html` dari host statis
+    sungguhan; browser dengan JavaScript dimatikan, mode terang, ponsel.
+    "Checkout bersih" dicoba dengan salinan `docs/` dan `scripts/` tanpa
+    hasil build, bukan `git clone`.
+  - **Perlu diketahui:** kalau build gagal (tautan rusak), `dist/` lama
+    sudah dihapus dan tidak ada situs yang tersisa; itu disengaja supaya
+    situs basi tidak terlihat seperti hasil build. `hex dev` menyisipkan
+    skrip reload inline ke halaman; itu hanya ada saat `hex dev`, bukan
+    di `dist/`.
+  - **Untuk DOC15 (host):** `dist/` statis murni; host harus menyajikan
+    `index.html` untuk alamat folder dan `404.html` dengan status 404.
+    Semua alamat dari akar, jadi sub-path (`user.github.io/hex/`) tidak
+    jalan tanpa pekerjaan baru. `search.json` 374 KB (60 KB gzip), jadi
+    host sebaiknya mengompres. CI perlu `hex` terpasang
+    (`scripts/install.sh` butuh Rust dan LLVM 19), lalu
+    `scripts/docs.sh`.
 - [ ] **DOC15: Host dan deploy** (D210 (e), ditunda): keputusan dulu,
   lalu tugasnya ditulis di sini.
 
@@ -1068,7 +1131,7 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
   | 5 | DOC9 dan DOC17 | DOC9 menyentuh layout yang sama dengan DOC8; DOC17 hanya menyentuh `docs/spec/`, lalu DOC18 |
   | 6 | DOC11 dan DOC18 | DOC12 memakai pengecekan DOC11; DOC18 kecil, di `lib/` dan `hex-cli`, lalu `scripts/install.sh` |
   | 7 | DOC12 | hanya paket situs dan test e2e-nya |
-  | 8 | DOC14 | |
+  | 8 | DOC14 | paket situs, `scripts/docs.sh`, test e2e, README dan roadmap |
 
   Dengan `hex` terpasang (DOC0), sesi yang hanya menyentuh paket situs
   tidak terkena `lib/` yang sedang diubah sesi lain: ia memakai potret
