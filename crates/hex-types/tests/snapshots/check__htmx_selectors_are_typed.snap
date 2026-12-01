@@ -26,7 +26,7 @@ error: mismatched types
   |
 1 | let closest = Htmx.target(Htmx.Closest("form"))
   |                           ------------ the parameter's type comes from here
-  |                                        ^^^^^^ expected `Htmx.Css.t`, found `string`
+  |                                        ^^^^^^ expected `Html.Css.Selector.t`, found `string`
   |
   = help: `Htmx` takes no CSS selector as a string: write `Htmx.Css.Form`
 
@@ -35,7 +35,7 @@ error: mismatched types
   |
 2 | let select = Htmx.select(".row")
   |              ----------- the parameter's type comes from here
-  |                          ^^^^^^ expected `Htmx.Css.t`, found `string`
+  |                          ^^^^^^ expected `Html.Css.Selector.t`, found `string`
   |
   = help: `Htmx` takes no CSS selector as a string: write `Htmx.Css.Class("row")`
 
@@ -44,7 +44,7 @@ error: mismatched types
   |
 3 | let status = Htmx.status("4xx", ~select="#errors")
   |              ----------- the parameter's type comes from here
-  |                                         ^^^^^^^^^ expected `Htmx.Css.t`, found `string`
+  |                                         ^^^^^^^^^ expected `Html.Css.Selector.t`, found `string`
   |
   = help: `Htmx` takes no CSS selector as a string: write `Htmx.Css.Id("errors")`
 
@@ -53,7 +53,7 @@ error: mismatched types
   |
 4 | let reselect = Http.text("x")->Htmx.Response.reselect("form.search")
   |                                ---------------------- the parameter's type comes from here
-  |                                                       ^^^^^^^^^^^^^ expected `Htmx.Css.t`, found `string`
+  |                                                       ^^^^^^^^^^^^^ expected `Html.Css.Selector.t`, found `string`
   |
   = help: `Htmx` takes no CSS selector as a string: write `Htmx.Css.And([Htmx.Css.Form, Htmx.Css.Class("search")])`
 
@@ -71,7 +71,7 @@ error: mismatched types
   |
 6 | let among = Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("on"), ~among="nav > a, .tab")
   |             -------------- the parameter's type comes from here
-  |                                                                          ^^^^^^^^^^^^^^^ expected `Htmx.Css.t`, found `string`
+  |                                                                          ^^^^^^^^^^^^^^^ expected `Html.Css.Selector.t`, found `string`
   |
   = help: `Htmx` takes no CSS selector as a string: write `Htmx.Css.Any([Htmx.Css.Child(Htmx.Css.Nav, Htmx.Css.A), Htmx.Css.Class("tab")])`
 
@@ -80,7 +80,7 @@ error: mismatched types
   |
 7 | let pseudo = Htmx.include_(Htmx.Find("input:checked"))
   |                            --------- the parameter's type comes from here
-  |                                      ^^^^^^^^^^^^^^^ expected `Htmx.Css.t`, found `string`
+  |                                      ^^^^^^^^^^^^^^^ expected `Html.Css.Selector.t`, found `string`
   |
   = help: `Htmx` takes no CSS selector as a string: build it with `Htmx.Css`, as `Htmx.Css.Class("alert")` for `.alert` or `Htmx.Css.And([Htmx.Css.Form, Htmx.Css.Class("search")])` for `form.search`; a selector `Htmx.Css` cannot say goes in `Attr.custom`
 

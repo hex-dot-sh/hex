@@ -18,9 +18,19 @@ pub let uploadError = Htmx.Id("upload-error")
 /** Where the chat's messages go. */
 pub let messages = Htmx.Id("messages")
 
+// A rule between elements, which hx-live works with: the button of
+// `files` toggles `show-active` on its section, and while it is there the
+// finished uploads (`li.done`) are hidden (`Html.Css`, T257).
+let styles = {
+  open Htmx.Css
+  open Html.Css
+  let finished = Class("show-active")->descendant(Li)->dot("done")
+  sheet([rule(finished, {display: Display.None})])
+}
+
 // Every page: htmx and the extensions it uses, from the CDN with their
 // hashes, what components need (`Htmx.Component.config`), and the style
-// sheet of the public folder. Every htmx request of the page sends the
+// sheet of the public folder and `styles`. Every htmx request of the page sends the
 // CSRF token in a header (`Http.Middleware.csrf`).
 let layout = (~title: string, ~token: string, children: array<Html.t>) =>
   html(
@@ -32,6 +42,7 @@ let layout = (~title: string, ~token: string, children: array<Html.t>) =>
           meta([charset("utf-8")]),
           Html.title([], [text(title)]),
           link([rel("stylesheet"), href("/assets/style.css")]),
+          style([], [text(styles)]),
           Htmx.script(),
           Htmx.Preload.script(),
           Htmx.Sse.script(),
@@ -161,7 +172,7 @@ pub let summary = (lines: int) => small([], [text(`${lines} lines`)])
 /** A finished upload. */
 let upload = (u: Uploads.upload) =>
   li(
-    [id(`upload-${u.id}`)],
+    [id(`upload-${u.id}`), class("done")],
     Array.concat(
       fileLine(u),
       [summary(Uploads.linesUpTo(u.data, Uploads.steps))],
@@ -195,6 +206,12 @@ pub let uploaded = (u: Uploads.upload) =>
     ],
   )
 
+// Hides the finished uploads, and shows them again (`styles`).
+let showActive = Htmx.Live.toggle(
+  ~on=Htmx.Click,
+  Htmx.Live.at(Htmx.Closest(Htmx.Css.Section), Htmx.Live.Class("show-active")),
+)
+
 // htmx 4 swaps an error answer too: a 4xx one goes to `uploadError`, not
 // to the list.
 let files = (all: array<Uploads.upload>) =>
@@ -216,6 +233,7 @@ let files = (all: array<Uploads.upload>) =>
         ],
       ),
       p([id("upload-error"), role("alert")], []),
+      button([showActive], [text("Only the uploads at work")]),
       ul([id("uploads")], all->Array.map(upload)),
     ],
   )

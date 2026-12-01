@@ -2923,19 +2923,23 @@ Ditambahkan 2026-12-01 atas keputusan Damaera (D274 (h): M6, sesudah
 F4). `Html.Css` untuk halaman yang digambar browser; style `Ui` (M8,
 T303) tetap terpisah, tetapi memakai ulang tipe nilainya.
 
-- [ ] **T257: `Html.Css`** (D274), di `lib/hex/Html.hex`:
+- [x] **T257: `Html.Css`** (D274), di `lib/hex/Html.hex`:
   - **Cek dulu, sebelum kode lain:** record dengan sekitar 80 field
     opsional: ukuran nilainya, waktu compile program yang menulis
     beberapa ratus record seperti itu (B5, D241), dan pesan error untuk
     field yang salah eja (harus menyebut nama field yang mirip). Kalau
     salah satunya buruk, berhenti dan tanya.
   - `Html.Css.t` sebagai record dengan field opsional, ditulis
-    `{display: Flex, padding: Px(8)}`; `Html.Css.empty` untuk CSS kosong
+    `{display: Display.Flex, padding: Px(8)}`; `Html.Css.empty` untuk CSS kosong
     (D260).
-  - `Attr.css(t)` menulis `style="..."`; `Html.Css.rule(selector, t)`
-    dengan selector `Htmx.Css.t` (D194, D195), dan `Html.Css.sheet(rules)`
-    sebagai tag `style` atau teks file `.css` yang dilayani route.
+  - `Html.css(t)` menulis `style="..."` (D275: `Attr` tidak bisa
+    memakai `Html`); `Html.Css.rule(selector, t)` dengan selector
+    `Html.Css.Selector.t`, yang pindah dari `Htmx.Css` (D194, D195);
+    `Htmx.Css` menjadi `include Html.Css.Selector` (D275), dan
+    `Html.Css.sheet(rules)` sebagai tag `style` atau teks file `.css`
+    yang dilayani route.
   - Nilai bertipe: tipe tertutup untuk properti yang nilainya tertutup,
+    satu submodul per tipe (`Display.Flex`, `Align.Center`; D276),
     panjang (`Px`, `Rem`, `Em`, `Percent`, `Vw`, `Vh`, `Zero`, `Auto`),
     warna (`Hex` yang diperiksa, `Rgb`, `Rgba`, `Var`), dan
     `Html.Css.unsafe(name, value)` yang menyaring `;`, `}` dan `<`.
@@ -2943,13 +2947,29 @@ T303) tetap terpisah, tetapi memakai ulang tipe nilainya.
     di luar v1 (D274 (e1)).
   - Fungsi pendek untuk selector di `Htmx.Css` (D274, tambahan (a)),
     disambung dengan `->`, supaya `.show-active li.done` tidak perlu
-    ditulis sebagai pohon constructor; nama dan daftarnya diusulkan dan
-    ditanyakan dulu.
+    ditulis sebagai pohon constructor: `dot`, `hash`, `attr`, `attrIs`,
+    `with`, `descendant`, `child`, `or` (D277).
   - Spec stdlib §5 ditulis di tugas ini.
 
   Test: snapshot CSS untuk inline dan stylesheet, nilai yang ditolak,
   `unsafe` yang disaring, pesan error field salah eja, dan contoh
   `examples/m6/htmx` yang memakai satu aturan antar elemen (hx-live).
+
+  Selesai 2026-12-01. Cek awal: record 80 field sekitar 0,7 KB per nilai;
+  compile linear (compiler release, 300 literal: 0,33 s Cranelift, 2,57 s
+  LLVM; 1000 literal: 0,86 s dan 8,88 s); field salah eja mendapat "did
+  you mean". Siklus modul dan constructor yang harus unik memberi D275
+  (`Html.Css.Selector`, `Htmx.Css` meng-`include`-nya, `Html.css`), D276
+  (submodul per tipe tertutup) dan D277 (fungsi pendek selector). 85
+  properti. `type_path` di `resolve.rs` kini menulis semua modul
+  bersarang (`Html.Css.Selector.t`, dulu `Html.Selector.t`). Test:
+  `html_css_inline_and_sheets` (e2e, kedua backend), `html_css_is_typed`
+  (hex-types), `m6_htmx_example` kedua backend, `cargo test` penuh
+  (`fetch_like_whatwg` gagal sekali di suite penuh, lolos sendiri).
+  Runtime dan codegen tidak tersentuh, jadi tanpa bench dan cek Linux.
+  Tidak dites: Linux; browser sungguhan untuk aturan hx-live (hanya teks
+  halaman); pesan error masih menyebut `t`, bukan `Html.Css.t` (D275,
+  dicatat saja).
 
 ### F5. Tata letak data: array record datar (D132)
 
