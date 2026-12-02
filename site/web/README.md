@@ -1,8 +1,15 @@
 # Situs hex.sh: `web`
 
-Paket Hex yang menjadi situs hex.sh (`docs/plan-web.md`, D288), dan di
-dalamnya situs dokumentasi Hex (`docs/plan-docs.md`, D210; dulu `docs/site`,
-pindah ke sini di WEB5):
+Paket Hex yang menjadi situs hex.sh (`docs/plan-web.md`, D288): landing
+page, `/install`, halaman design system (`/design`), dan situs dokumentasi
+Hex (`docs/plan-docs.md`, D210; dulu `docs/site`, pindah ke sini di WEB5).
+Semua halaman memakai design system Aurelle dari paket `site/aurelle`
+(D290), dependency `path`.
+
+Selain `src/` dan `public/`, paket ini punya `content/` (prosa sebagai
+Markdown: `install.md`) dan `samples/` (program yang tampil di landing page;
+test situs membandingkan teksnya dengan halaman, dan `docs_site_builds`
+mem-build masing-masing). Dokumentasinya:
 referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
 `target/doc/doc.json`, yang ditulis `hex doc --json` (DOC9). Alamatnya:
 
@@ -140,7 +147,7 @@ dari build:
 
 ```text
 wrote /jalan/ke/dist/
-102 pages; 12485 links inside the site checked, 0 outside
+104 pages; 12728 links inside the site checked, 313 outside
 ```
 
 Folder keluaran dikosongkan lebih dulu, karena build hanya menambah file
@@ -178,15 +185,19 @@ memuat ulang halaman, tanpa build.
 
 ## Isi `dist/`
 
-Satu folder statis, 105 file, sekitar 2,4 MB (2,0 MB-nya HTML):
+Satu folder statis, 107 file, sekitar 2,9 MB (2,4 MB-nya HTML). Yang ke luar
+hanya tautan font Google di setiap halaman (D290 (d1)) dan rustup di
+`/install`:
 
 | File | Isi |
 | --- | --- |
 | `index.html` | `/` |
 | `docs/index.html` | `/docs` |
+| `install/index.html` | `/install` |
+| `design/index.html` | `/design` |
 | `overview/`, `reference/`, `stdlib/` | `index.html` buku itu, dan `<bab>/index.html` untuk tiap `##` |
 | `std/` | `index.html` (daftar modul), `all/index.html` (semua item) dan `<Modul>/index.html` untuk tiap modul |
-| `search.json` | indeks pencarian (374 KB; 60 KB dengan gzip) |
+| `search.json` | indeks pencarian (394 KB; 64 KB dengan gzip) |
 | `search.js` | isi `public/`, disalin ke akar |
 | `aurelle.css` | stylesheet yang ditulis program (`Stylesheet`, dengan `Html.Css`) |
 | `404.html` | halaman "Not found" ber-layout, yang dicari host statis untuk alamat yang tidak ada |
@@ -202,7 +213,7 @@ jadi `dist/` harus dilayani dari akar sebuah host, bukan dari sub-path
   `Pages.notFound()` dan status 404. Server memakainya untuk alamat apa pun
   di luar `public/` dan route. Build merender halamannya sebagai jawaban
   untuk `/404.html` (alamat yang tidak dipakai route), mengecek
-  tautannya dengan halaman lain sebelum menulis apa pun (itu satu dari 102
+  tautannya dengan halaman lain sebelum menulis apa pun (itu satu dari 104
   halaman di baris ringkasan, dan kotak cari serta `search.js` ikut dicek),
   lalu `Http.prerender(..., ~notFound="404.html")` menulis teks yang sudah
   dicek itu.

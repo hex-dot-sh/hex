@@ -87,10 +87,17 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
   disetujui 2026-11-29; D210): referensi bahasa dari spec dan referensi
   stdlib dari doc comment, lewat `Http.prerender`. Terpisah dari
   milestone, tugas berawalan `DOC`. Sudah dibuat sampai penerimaan
-  (DOC14): `scripts/docs.sh` menulis `site/web/dist/` (101 halaman,
+  (DOC14): `scripts/docs.sh` menulis `site/web/dist/` (101 halaman saat itu,
   `404.html` di antaranya, kode berwarna, pencarian, setiap tautan dicek saat build),
   dijaga test e2e `docs_site`. Belum di-host: terbit bersama rilis publik bahasa, di `hex.sh`
   (D251, DOC15). Playground (DOC16, D215) belum diputuskan.
+- Situs hex.sh (`docs/plan-web.md`, selesai 2026-12-02; D288–D290):
+  `site/web` (situs dokumentasi pindah ke sini) dengan landing page,
+  `/install` dan `/design`, memakai design system Aurelle yang dibuat
+  ulang di Hex (`site/aurelle`), seluruh CSS-nya ditulis dengan
+  `Html.Css`, yang untuk itu mendapat pseudo-class, `@media`,
+  `@keyframes` dan nilai baru (D289). `scripts/docs.sh` menulis 104
+  halaman ke `site/web/dist/`. Host tetap DOC15.
 - Aturan produk yang diperiksa mesin (`docs/plan-formal.md`, draf, belum
   disetujui; D267): logika produk sebagai keadaan dan aksi dengan satu
   `step`, modul bawaan `Formal` yang mencoba habis setiap keadaan di

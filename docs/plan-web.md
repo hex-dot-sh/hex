@@ -1,7 +1,8 @@
 # Rencana situs hex.sh: `site/web`, dibuat dengan Hex
 
-**Status: disetujui (Damaera, 2026-12-01); D288–D290 diputuskan sesuai
-usulan.** Diminta
+**Status: selesai (2026-12-02).** Disetujui Damaera 2026-12-01; D288–D290
+diputuskan sesuai usulan. Semua syarat di "Kapan selesai" terpenuhi
+(WEB13); host dan deploy tetap ditunda (DOC15, D251). Diminta
 Damaera 2026-12-01: folder `site/web` berisi paket Hex untuk situs hex.sh
 (landing page, dokumentasi, halaman lain), dengan design system Aurelle
 (`~/Code/elegant-design-system`) dibuat ulang di Hex lebih dulu. Dua
@@ -167,10 +168,17 @@ Fast, Safe, Honest types, Batteries included, Easy to check), tiga kali
 dua. "Easy to check" menunjuk arah `docs/plan-formal.md` (draf), jadi
 ditulis "built for". Bagian "Goals" di spec overview tidak diubah; kalau
 filosofi ini mau masuk spec, itu keputusan baru.
-- [ ] **WEB13: Penutup.** Cek tautan mencakup halaman baru,
+- [x] **WEB13: Penutup.** Cek tautan mencakup halaman baru,
   `docs_site.rs` (atau penggantinya) menjaga daftar file dan kedua
   backend, README `site/web` dan `site/aurelle`, pemeriksaan browser
-  terakhir, temuan dogfooding dicatat di bawah.
+  terakhir, temuan dogfooding dicatat di bawah. Selesai 2026-12-02:
+  `scripts/docs.sh` menulis 107 file (104 halaman, 2,9 MB; 12728 tautan
+  di dalam dicek, 313 ke luar: font di setiap halaman dan rustup) dalam
+  sekitar 9 detik dengan `hex` debug; setiap alamat menjawab status dan
+  content-type yang benar, tidak ada halaman yang lebih lebar dari 375 px,
+  console tanpa error selain 404 yang disengaja; `docs_site_builds`
+  menjaga daftar file, kedua backend, `aurelle.css` dan contoh landing
+  page.
 
 ## Urutan
 
@@ -188,3 +196,7 @@ sama. F3 menunggu F1; F4 menunggu F2 dan F3.
 | WEB7 | `open Html.Css.Selector` membawa constructor elemen (`Small`, `Code`, `Table`, ...), dan modul itu tidak bisa lagi mendefinisikan constructor bernama sama (`Button.Small` menjadi `Compact`) | belum ada tugas |
 | WEB7 | selector tidak punya elemen `svg` (dan elemen lain di luar fungsi `Html`) | belum ada tugas |
 | WEB7 | `!important` hanya lewat `unsafe` | dibiarkan |
+| WEB9 | string tidak bisa beberapa baris, jadi contoh kode dan Markdown di `/design` dan landing page ditulis sebagai array baris yang digabung | belum ada tugas |
+| WEB10 | properti yang masih lewat `unsafe`: `place-items`, `clip`, `scroll-margin-top`, `border-collapse`, `font-variant-numeric`, `tab-size`, `text-decoration-thickness`, `width: fit-content` dan awalan `-webkit-` | belum ada tugas |
+| WEB11 | tidak ada cara memasukkan isi file saat compile, jadi program di landing page adalah salinan `samples/` yang dibandingkan test | belum ada tugas |
+| WEB12 | `open Html` membawa fungsi atribut (`content`, `title`, `name`); fungsi bernama sama yang didefinisikan lebih bawah di file belum terlihat, dan pesan errornya ("`content` has no parameter `~shift`") tidak menyebut fungsi lokal yang dimaksud | belum ada tugas |

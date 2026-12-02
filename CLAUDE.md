@@ -75,6 +75,10 @@ Cargo workspace di `crates/`:
 - `hex-ffi`      jembatan Rust untuk pengguna: `#[export]`, `#[record]`,
   `#[variant]`, `#[opaque]` (D74); proc macro di `hex-ffi-macros`
 
+Situs hex.sh ada di `site/` (`docs/plan-web.md`): `site/web` (paket `web`:
+landing page, dokumentasi, `/install`, `/design`) dan `site/aurelle`
+(design system Aurelle, dependency `path` dari `site/web`).
+
 Stdlib ditulis dalam Hex di `lib/`: `lib/core` untuk modul inti yang
 terlihat di setiap file, dan `lib/hex` untuk modul bawaan `hex/...`
 (D136). File di `lib/core` tidak boleh menyebut modul `lib/hex`.
