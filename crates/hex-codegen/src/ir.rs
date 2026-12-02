@@ -502,7 +502,12 @@ pub const TAKES_OVER: &[&str] = &[
 /// holds no reference once the receiver may have it, and a receiver that
 /// nothing else holds changes it in place (T85, T96). `Channel.trySend`
 /// does the same, and the runtime releases a value it refuses (T193).
-pub const TAKES_OVER_LAST: &[&str] = &["hex_channel_send_object", "hex_channel_try_send_object"];
+pub const TAKES_OVER_LAST: &[&str] = &[
+    "hex_channel_send_object",
+    "hex_channel_try_send_object",
+    // A value computed once, kept in its slot (T261).
+    "hex_once_put",
+];
 
 /// Runtime functions that take over their first argument and borrow the
 /// others: the string a template is written into, which grows in place

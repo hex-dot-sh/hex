@@ -20,3 +20,15 @@ divcss   rows=50  instr/round=     5392  allocs/round=   11.0
 href     rows=50  instr/round=      443  allocs/round=    0.0
 sheet    rows=50  instr/round=   449880  allocs/round=  702.0
 # sheet: the rules use .on and li (see main.hex), so these counts are not those of the first version of main.hex
+# after: T261 (constant pure calls computed once, --release; the modes that call
+# straight from main are not kept, as main runs once)
+same-page same-pageB same-sheet same-css same-href same-const 
+page     rows=50  instr/round=  1344986  allocs/round= 2462.0
+pageB    rows=50  instr/round=  1290246  allocs/round= 2377.0
+const    rows=50  instr/round=    67661  allocs/round=  110.0
+rows     rows=50  instr/round=  1275950  allocs/round= 2343.0
+css      rows=50  instr/round=    16339  allocs/round=   37.0
+cssattr  rows=50  instr/round=    10985  allocs/round=   25.0
+divcss   rows=50  instr/round=     5381  allocs/round=   11.0
+href     rows=50  instr/round=      444  allocs/round=    0.0
+sheet    rows=50  instr/round=   450561  allocs/round=  702.0

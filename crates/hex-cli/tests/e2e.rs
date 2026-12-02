@@ -9962,7 +9962,13 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     assert!(counts["arena"] > 4000, "{stderr}");
     assert!(counts["allocated"] < 200, "{stderr}");
     assert!(counts["promoted"] > 0, "{stderr}");
-    assert_eq!(counts["freed"], counts["allocated"], "{stderr}");
+    // A release build keeps `build(2)` and `build(1)`, constants, as
+    // immortal values (T261), which are never freed before the end.
+    assert_eq!(
+        counts["freed"] + counts["immortal"],
+        counts["allocated"],
+        "{stderr}"
+    );
     let (stdout, stderr) = text(&panicked);
     assert!(panicked.status.success(), "{stderr}");
     assert_eq!(stdout, format!("{want}Error({{message: \"inside\"}})\n"));
@@ -14188,6 +14194,120 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     );
     assert_eq!(run.status, 0, "{}", run.stderr);
     insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn constant_values_are_computed_once_in_a_release_build() {
+    // T261 (D295): with `--release`, a pure call with constant arguments
+    // (`style()`, `framed()`, `Html.css` of a literal) is computed the
+    // first time it is reached and kept, by every task: what eight tasks
+    // allocate does not grow with their rounds. The output is the debug
+    // build's; a value first reached in an arena outlives it; a constant
+    // that panics panics each time it is reached, with the same message
+    // and status; a call with a variable argument (`sized`) is computed
+    // each time, and so is one whose value reaches too many objects to
+    // keep (`build(2000)`).
+    let source = r##"open Html.Css
+
+let style = (): Attr.t => Html.css({display: Display.Flex, padding: Px(8), color: Var("ink")})
+let sized = (n: int): Attr.t => Html.css({padding: Px(n)})
+let bad = (): Attr.t => Html.css({color: Hex("blue")})
+let framed = (): Attr.t => Html.css({margin: Px(4), borderColor: Hex("0af")})
+let item = (i: int): Html.t => Html.li([Attr.class("row"), style()], [Html.text(`${i}`)])
+let build = (n: int): array<string> => {
+  let mut out = []
+  for i in 1 to n { out->Array.push(`item number ${i}`) }
+  out
+}
+let bigs = (rounds: int): int => {
+  let mut n = 0
+  for _ in 1 to rounds { n = n + Array.length(build(2000)) }
+  n
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let rounds = args->Array.get(0)->Option.flatMap(t => Int.parse(t))->Option.getOr(1)
+  let total = Shared.make(0)
+  Task.scope(s => {
+    for _ in 1 to 8 {
+      s->Task.spawn(() => {
+        let mut n = 0
+        for _ in 1 to rounds {
+          n = n + switch style() { | _ => 1 }
+        }
+        let _ = total->Shared.update(t => t + n)
+      })
+    }
+  })
+  if args->Array.get(1) == Some("quiet") { return Ok() }
+  if args->Array.get(1) == Some("big") {
+    Console.log(bigs(rounds))
+    return Ok()
+  }
+  Console.log(total->Shared.get)
+  // First reached in an arena, then read after the arena is gone.
+  let inside = Arena.scope(() => Html.div([framed()], [])->Html.toString)
+  Console.log(inside == Html.div([framed()], [])->Html.toString)
+  Console.log(Html.div([framed()], [])->Html.toString)
+  Console.log(Html.div([], [item(1), item(2)])->Html.toString)
+  Console.log(Html.div([sized(1)], [])->Html.toString)
+  Console.log(Html.div([sized(2)], [])->Html.toString)
+  for _ in 1 to 2 {
+    switch Task.isolate(bad) {
+    | Ok(_) => Console.log("no panic")
+    | Error(p) => Console.log(p.message)
+    }
+  }
+  Console.log(Html.div([bad()], [])->Html.toString)
+  Ok()
+}
+"##;
+    let build = |name: &str, args: &[&str], flags: &[&str], env: &[(&str, &str)]| {
+        let dir = workdir(name);
+        let file = dir.join("once.hex");
+        std::fs::write(&file, source).unwrap();
+        run_built_env(&dir, &file, args, flags, env)
+    };
+    let debug = build("once-debug", &["10"], &[], &[]);
+    let release = build("once-release", &["10"], &["--release"], &[]);
+    assert_eq!(
+        debug.stdout,
+        r##"80
+true
+<div style="margin: 4px; border-color: #0af"></div>
+<div><li class="row" style="display: flex; padding: 8px; color: var(--ink)">1</li><li class="row" style="display: flex; padding: 8px; color: var(--ink)">2</li></div>
+<div style="padding: 1px"></div>
+<div style="padding: 2px"></div>
+Html.css: "blue" is not a hex color: 3, 4, 6 or 8 hex digits, without "#"
+Html.css: "blue" is not a hex color: 3, 4, 6 or 8 hex digits, without "#"
+"##
+    );
+    assert_eq!(release.stdout, debug.stdout);
+    assert_eq!((debug.status, release.status), (101, 101));
+    let panic = "panic: Html.css: \"blue\" is not a hex color";
+    assert!(debug.stderr.starts_with(panic), "{}", debug.stderr);
+    assert_eq!(release.stderr, debug.stderr);
+    let allocated = |rounds: &str, mode: &str| {
+        let run = build(
+            &format!("once-stats-{rounds}-{mode}"),
+            &[rounds, mode],
+            &["--release"],
+            &[("HEX_STATS", "1")],
+        );
+        assert_eq!(run.status, 0, "{}", run.stderr);
+        let count = run
+            .stderr
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix("allocated="));
+        count.expect("HEX_STATS").parse::<u64>().unwrap()
+    };
+    let (few, many) = (allocated("10", "quiet"), allocated("5000", "quiet"));
+    // Two tasks may both compute a value the first time: a few more.
+    assert!(many < few + 100, "{few} then {many}");
+    // `build(2000)` reaches more objects than a kept value may: it is
+    // computed each time: two thousand strings and an array a round.
+    let (few, many) = (allocated("2", "big"), allocated("4", "big"));
+    assert!(many > few + 3500, "{few} then {many}");
 }
 
 #[test]

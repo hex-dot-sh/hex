@@ -484,3 +484,35 @@ fn a_release_build_drops_the_bounds_checks_that_cannot_fail() {
     assert_eq!(grows.matches("panic v").count(), 1, "{grows}");
     insta::assert_snapshot!(format!("{both}\n{grows}"));
 }
+
+#[test]
+fn a_release_build_computes_a_constant_pure_call_once() {
+    // T261 (D295): `label` is pure, so `fixed` reads its value from a slot,
+    // filled by a function of its own the first time, and the record it
+    // was given is no longer built there. `dynamic` passes a variable,
+    // and `logged` calls a function that writes to the console: both call
+    // as before. `count` gives an `int`, which is not kept.
+    let program = "type box = {w: int, label: string}\n\
+         let label = (b: box): string => `${b.label}:${Int.toString(b.w)}`\n\
+         let fixed = (): string => label({w: 8, label: \"x\"})\n\
+         let dynamic = (n: int): string => label({w: n, label: \"x\"})\n\
+         let shout = (b: box): string => {\n  Console.log(b.label)\n  label(b)\n}\n\
+         let logged = (): string => shout({w: 1, label: \"y\"})\n\
+         let count = (b: box): int => b.w + String.length(b.label)\n\
+         let counted = (): int => count({w: 2, label: \"z\"})\n\
+         pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(fixed())\n  Console.log(dynamic(Array.length(args)))\n  \
+         Console.log(logged())\n  Console.log(counted())\n  Ok()\n}\n";
+    let fixed = release_function(program, "Main.fixed");
+    assert!(fixed.contains("hex_once_ready"), "{fixed}");
+    // The record is built only where the slot is filled, in the function
+    // that fills it, which the inliner put in the `else`.
+    let (read, fill) = fixed.split_once("} else {").expect("an else");
+    assert!(!read.contains("construct"), "{fixed}");
+    assert!(fill.contains("construct"), "{fixed}");
+    for name in ["Main.dynamic", "Main.logged", "Main.counted"] {
+        let body = release_function(program, name);
+        assert!(!body.contains("hex_once"), "{body}");
+    }
+    insta::assert_snapshot!(fixed);
+}

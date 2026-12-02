@@ -3243,6 +3243,42 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     (e2e): skema dengan tab dan CR, `vbscript:`, `:` sesudah 8 byte, nama
     atribut, `Hex` dan `Var` di luar ASCII, dengan keluaran dan panic
     yang dicocokkan dengan library sebelum T260.
+- [x] **T261: `Html`/`Html.Css` yang konstan dihitung sekali** (D295
+  opsi (C), sesudah T260). Di build `--release`, panggilan fungsi murni
+  dengan argumen konstan (literal, constructor, array literal, dan
+  panggilan murni lain dari konstan) dihitung saat pertama kali dicapai
+  dan disimpan di slot runtime sebagai nilai immortal; panic tetap panic
+  saat jalan, di tempat yang sama. Pass `crates/hex-codegen/src/once.rs`
+  sebelum inlining; slot `hex_once_*` di `crates/hex-runtime/src/once.rs`.
+  - **Angka** (`bench/micro/html2/per.sh`, per putaran):
+
+    | mode | sesudah T260 | sesudah T261 |
+    |---|---|---|
+    | halaman, semua saat jalan | 1,99 M, 4.127 alokasi | 1,34 M, 2.462 |
+    | halaman, bagian konstan sekali | 1,31 M, 2.533 | 1,29 M, 2.377 |
+    | `Html.Css.sheet`, 30 aturan dari `flatMap` | 0,45 M | 0,45 M |
+
+    `Html.css` dengan record literal di fungsi render: 11 k instruksi dan
+    25 alokasi menjadi sekitar 0,4 k tanpa alokasi. Panggilan yang ditulis
+    langsung di `main` tidak disimpan (`main` jalan sekali), jadi mode
+    `css`, `cssattr` dan `href` program ukur tidak berubah.
+  - **Batas:** `main` dan fungsi lain yang dimulai runtime tidak diubah,
+    dan nilai yang mencapai lebih dari 1.024 objek tidak disimpan (slotnya
+    mencatat itu, dan panggilannya dihitung setiap kali seperti dulu):
+    tanpa itu, `make(20)` di test RC menjadi sejuta objek immortal.
+
+  - **Test:** e2e `constant_values_are_computed_once_in_a_release_build`
+    (keluaran sama dengan build debug, delapan task yang alokasinya tidak
+    tumbuh dengan jumlah putaran, nilai pertama dari `Arena.scope`,
+    panic konstan sama dua kali dan di `main` dengan status 101), IR
+    `a_release_build_computes_a_constant_pure_call_once` (argumen
+    variabel, fungsi yang menulis ke konsol, dan hasil `int` tidak
+    berubah), dan test runtime slot. `bench/check.sh --stats-only` tanpa
+    selisih. `arena_scope_frees_in_one_step` sekarang memeriksa `freed +
+    immortal == allocated`: di build `--release` `build(2)` dan `build(1)`
+    di dalam closure disimpan.
+  - **Belum:** error compile untuk panic konstan (D295 (A)), dan
+    `toString` pohon konstan (masih dihitung tiap render).
 - **Di bawah garis, tanpa tugas:** panggilan closure (1 inc/dec per
   panggilan; tiga closure bersarang 5,1x Go), `Array.find` pada record
   (2 inc/dec per elemen), `Html.toString` (2,8x Go), `while` (4,6

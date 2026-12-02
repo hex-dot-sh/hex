@@ -397,6 +397,43 @@ thread_local! {
     static TO_SHARE: RefCell<Vec<*mut Header>> = const { RefCell::new(Vec::new()) };
     /// Whether [`hex_share`] makes objects immortal instead (T88).
     static IMMORTAL: Cell<bool> = const { Cell::new(false) };
+    /// Whether [`hex_share`] only gathers objects, for [`reaches_at_most`].
+    static REACHING: Cell<bool> = const { Cell::new(false) };
+    /// The objects [`reaches_at_most`] is still to visit.
+    static TO_REACH: RefCell<Vec<*mut Header>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether `object` reaches at most `limit` objects, itself included, that
+/// are not static or immortal already: what making it immortal would visit
+/// (T261). It stops looking past `limit`, and changes nothing.
+///
+/// # Safety
+///
+/// `object` must be a live object that no other thread changes.
+pub unsafe fn reaches_at_most(object: *mut Header, limit: usize) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut next = vec![object];
+    REACHING.with(|r| r.set(true));
+    while let Some(object) = next.pop() {
+        if is_inline(object) || object.is_null() {
+            continue;
+        }
+        if count_word(object).load(Ordering::Relaxed) == STATIC_RC || !seen.insert(object) {
+            continue;
+        }
+        if seen.len() > limit {
+            break;
+        }
+        // A drop function asked to share passes each object it holds to
+        // `hex_share`, which gathers it while `REACHING` is set.
+        if let Some(drop) = (*object).drop {
+            drop(object, SHARE);
+        }
+        TO_REACH.with(|t| next.append(&mut t.borrow_mut()));
+    }
+    REACHING.with(|r| r.set(false));
+    TO_REACH.with(|t| t.borrow_mut().clear());
+    seen.len() <= limit
 }
 
 /// Runs the drop function of an object whose count is zero, then frees it.
@@ -474,6 +511,10 @@ pub unsafe extern "C" fn hex_is_unique(object: *const Header) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn hex_share(object: *mut Header) {
     if is_inline(object) {
+        return;
+    }
+    if REACHING.with(Cell::get) {
+        TO_REACH.with(|t| t.borrow_mut().push(object));
         return;
     }
     // A drop function shares an object's fields by calling this again; as

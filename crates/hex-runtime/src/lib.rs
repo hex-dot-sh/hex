@@ -41,6 +41,7 @@ pub mod markdown;
 pub mod net;
 pub mod num;
 pub mod object;
+pub mod once;
 pub mod panic;
 pub mod process;
 pub mod prof;
