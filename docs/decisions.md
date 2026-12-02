@@ -163,6 +163,7 @@ Masih di sini (2026-11-14):
 | D286 | diputuskan | parser `hex.toml` di Rust (`manifest.rs`) diperluas untuk workspace, tidak ditulis ulang lewat `Toml` (T187) |
 | D287 | diputuskan | aturan workspace: siapa anggota, root dengan `[package]`, `{ workspace = true }` memakai nama paket, satu resolusi, `[registry]` hanya di root (T187) |
 | D291 | diputuskan | perintah dari root workspace: binary di folder anggota, perpustakaan dilewati, satu cache compile `target/cache/workspace`, LSP satu workspace; batas cache jadi T262 (T188) |
+| D295 | diputuskan | `Html`/`Html.Css` konstan (T261): (C) dihitung sekali saat jalan, panic tetap saat jalan; (A) bisa dibangun di atasnya nanti (Damaera, 2026-12-01) |
 | D300 | diputuskan | `hex publish` di workspace: versi pengganti `{ workspace = true }` (rentang atau persis), baris `[workspace.dependencies]`, arti "member sudah terbit" (T189) |
 | D301 | diputuskan | `hex fetch`: dari folder anggota, di luar workspace, apa yang membuat `--locked` gagal, apa yang diunduh, cetakannya (T189) |
 | D302 | diputuskan | `hex cache clean`: `HEX_CACHE`, penjaga jalur, cetakan, cache yang tidak ada (T189) |
@@ -10546,6 +10547,121 @@ Masih di sini (2026-11-14):
     walau editor hanya membuka satu folder; definisi dan rename lewat
     `mounts`, yang kini mengerti `{ workspace = true }`.
 - **Status:** diputuskan (Damaera, 2026-12-02: diterima seperti dibuat di T188). Batas cache di (b) menjadi T262 di `docs/plan-m6.md` (F7).
+
+## [2026-12-01] D295. `Html` dan `Html.Css` yang konstan: dihitung sekali, bukan setiap render (T261)
+- **Konteks:** sesudah T260 (`bench/micro/html2`, `--release`, macOS
+  arm64, per render) halaman dengan head, nav, hero, 50 baris dan footer
+  makan 1,99 M instruksi dan 4.127 alokasi (sebelum T260: 4,40 M dan
+  6.131). Dengan bagian konstan dihitung sekali oleh penulisnya
+  (`Html.raw` dan `let` modul) 1,31 M dan 2.533. Selisihnya 0,68 M
+  (34%):
+  - sekitar 0,58 M dari `Html.css(...)` dengan record literal di setiap
+    baris (11 k instruksi dan 25 alokasi per panggilan, termasuk record
+    86 field-nya; sebelum T260 33 k);
+  - sekitar 0,12 M dari pohon konstan (head, nav, hero, footer) yang
+    dibangun dan di-`toString` lagi;
+  - `Html.Css.sheet` (30 aturan: 0,45 M) biasanya sudah `let` modul,
+    jadi melipatnya hanya mempercepat start.
+
+  Satu request halaman sekitar 2,08 M (render plus `Http` sekitar
+  90 k), jadi sisa penghematannya sekitar sepertiga request. Spec tidak
+  menyebut pelipatan konstan; perilaku yang terlihat (keluaran, panic)
+  tidak boleh berubah kecuali diputuskan.
+- **Yang dianggap konstan (semua opsi):** literal, constructor dan
+  record/array/tuple dari konstan, dan panggilan fungsi *murni* dengan
+  argumen konstan. Fungsi murni: badannya, sampai ke yang dipanggilnya,
+  hanya memanggil fungsi runtime dari daftar putih (string, angka,
+  array dan `Bytes` milik sendiri) dan tidak memanggil closure yang
+  tidak diketahui. IO, `Date.now`, `Crypto`, `Task`, `Shared` dan
+  `Channel` tidak murni. Jalur `Html.css`, `Attr.*`, `Html.<elemen>` dan
+  `Html.Css.sheet` tanpa closure sejak T260; `Html.toString` memanggil
+  `out.flush` lewat closure, jadi tidak ikut tanpa aturan khusus.
+- **Opsi:**
+  - **(A) Dilipat saat build:** evaluator IR Hex di compiler menjalankan
+    ekspresi konstan, dan hasilnya ditulis di data statis, bersama tabel
+    T256. Panic saat build menjadi error compile yang menunjuk baris
+    (`Hex("blue")`). Butuh versi Rust dari setiap fungsi runtime di
+    daftar putih yang sama byte per byte dengan runtime (format float
+    dan int, interpolasi, `replaceAll`, `Bytes`); perkiraan 1.500–2.500
+    baris, dan setiap fungsi runtime baru harus ditulis dua kali.
+  - **(B) Ditulis checker, seperti teks SQL `Query`:** checker mengenali
+    `Html.css(literal)` dan `Html.Css.sheet` dari aturan literal, lalu
+    menulis teksnya dalam Rust. Error compile mudah. Isinya menyalin
+    `lengthText`, `colorText`, `number` dan teks ~25 enum ke Rust: dua
+    implementasi yang harus sama, dijaga test yang membandingkan keduanya
+    untuk setiap field. Pohon konstan tidak ikut. Perkiraan 600–900
+    baris.
+  - **(C) Dihitung sekali saat jalan:** pass IR (kedua backend) mengganti
+    ekspresi konstan yang memanggil fungsi murni dengan nilai tersembunyi
+    tingkat atas yang dihitung saat pertama kali dicapai (sekali per
+    proses, aman antar thread lewat fungsi runtime `once`; immortal
+    seperti `let` modul, T88). Keluarannya sama dengan sendirinya karena
+    kodenya sama. Panic tetap panic saat jalan, di tempat dan saat yang
+    sama dengan sekarang (pertama kali dicapai); tidak ada error compile.
+    Berlaku juga untuk kode pengguna dan stdlib lain. Biayanya satu cek
+    per pemakaian (beberapa instruksi). Perkiraan 400–700 baris plus
+    test. (C) adalah separuh pertama (A): pengenalan konstan dan
+    kemurniannya sama; (A) menambah evaluator.
+  - **(D) Berhenti di keputusan ini:** doc `Html.css` dan
+    `Html.Css.sheet` menyarankan `let` modul untuk nilai konstan;
+    penghematan 34% itu sudah bisa didapat dengan tangan (mode `pageB`).
+- **Pohon konstan (0,12 M):** menyimpan `toString` elemen konstan butuh
+  aturan khusus `Html` di compiler: elemen konstan (bukan `html`, yang
+  membawa doctype di akar) menjadi `Raw` dengan teksnya. Teksnya tidak
+  tergantung induknya (escape `script`/`style` hanya untuk `Text` yang
+  langsung di dalamnya), tetapi fungsi stdlib yang membaca pohon
+  (`isBody` dan semacamnya) akan melihat `Raw`. Usulan: tidak sekarang;
+  nilainya sekitar 6% render.
+- **Usulan:** (C) untuk T261, tanpa aturan pohon. Ia menangkap hampir
+  seluruh 0,58 M `Html.css` per baris dan pembangunan pohon konstan
+  (bukan `toString`-nya), tanpa implementasi kedua yang bisa menyimpang
+  dan tanpa mengubah perilaku panic. Error compile untuk panic konstan
+  (usulan awal, butuh (A)) bisa menjadi tugas sesudahnya di atas
+  pengenalan konstan dari (C). Kalau 34% dianggap tidak sebanding
+  dengan 400–700 baris compiler: (D).
+- **Test (untuk C):** keluaran sama dengan render saat jalan (program
+  ukur dan snapshot `Html`); panic konstan tetap panic saat jalan dengan
+  pesan dan status yang sama; ekspresi dengan nilai dinamis atau fungsi
+  tidak murni tidak berubah (snapshot IR); dua task yang mencapai nilai
+  yang sama bersamaan mendapat nilai yang sama.
+- **Status:** diputuskan (C) oleh Damaera, 2026-12-01 ("(C) Sekali saat
+  jalan"): pass IR mengganti panggilan fungsi murni dengan argumen
+  konstan dengan nilai tersembunyi yang dihitung sekali per proses, aman
+  antar thread dan immortal; panic tetap terjadi saat jalan. (A), error
+  compile untuk panic konstan, bisa dibangun di atasnya nanti, memakai
+  pengenalan konstan dan kemurnian yang sama. `memchr` sebagai
+  dependency langsung runtime (T260) juga disetujui.
+- **Dibuat di T261 (2026-12-02):**
+  - Hanya `--release`, seperti inlining T200, bukan kedua backend seperti
+    tertulis di (C): build debug dan snapshot IR-nya tidak berubah, dan
+    keluarannya sama, jadi yang berbeda hanya kecepatan.
+  - Pass `crates/hex-codegen/src/once.rs`, sebelum inlining; slot di
+    runtime (`crates/hex-runtime/src/once.rs`, `hex_once_ready`, `_get`,
+    `_put`). Nilai yang pertama kali dihitung di arena request disalin
+    keluar dulu, lalu dibuat immortal; dua task yang mengisi slot yang
+    sama bersamaan: yang pertama menang, nilai yang lain tetap sampai
+    program selesai.
+  - Yang disimpan hanya panggilan yang memberi objek dan membuat sesuatu
+    (fungsinya mengalokasi atau memanggil); argumen konstan termasuk array
+    literal konstan. Fungsi yang membaca nilai tingkat atas dianggap tidak
+    murni, supaya nilai yang dihitung saat `init` belum selesai tidak
+    tersimpan.
+  - Akibat yang terlihat selain kecepatan: nilai yang disimpan tidak
+    dilepas sampai program selesai, seperti `let` modul. Panggilan konstan
+    yang memberi string besar (`String.repeat("x", 100000000)`) menahan
+    memorinya.
+  - Angka (`bench/micro/html2`, per render 50 baris): 1,99 M instruksi dan
+    4.127 alokasi sesudah T260, 1,34 M dan 2.462 sesudah T261 (halaman
+    yang ditulis tangan dengan `let` modul: 1,29 M). `Html.css` dengan
+    record literal di fungsi render: 11 k menjadi 0,4 k, tanpa alokasi.
+    `Html.Css.sheet` dari aturan yang dibuat dengan closure (`flatMap`)
+    tidak ikut.
+  - Dua batas yang tidak ada di (C): `main` dan fungsi lain yang dimulai
+    runtime tidak diubah (jalan sekali, jadi menyimpan hanya biaya), dan
+    nilai yang mencapai lebih dari 1.024 objek tidak disimpan: slotnya
+    mencatat itu dan panggilannya dihitung setiap kali seperti dulu.
+    Tanpa batas kedua, `make(20)` di sebuah test RC menjadi sejuta objek
+    immortal dan `build(1000)` di `Arena.scope` disalin keluar arena.
 
 ## [2026-12-02] D300. `hex publish` di workspace: versi pengganti `{ workspace = true }` dan "sudah terbit" (T189, D110, D287 (g))
 - **Konteks:** D110 hanya menulis "`hex publish` mengganti `{ workspace = true }`

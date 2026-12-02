@@ -12,6 +12,11 @@ T248–T255 of `docs/plan-m6.md`. They are not part of `bench/check.sh`.
 - `diag/` to `diag5/` measure single constructs: one array store, one
   `push`, one call that returns a small value, one `Shared.update`.
 - `hello/` is the cost of starting a program, which the ratios leave out.
+- `html2/` is a page of `Html` with `Html.Css` (head, nav, hero, a list
+  of rows, footer) for T260 and T261 (2026-12-01): `per.sh ./main` prints
+  the cost of one round of each mode, from the difference between two
+  round counts. `srv/` serves the same page over `Http`; `srv/http.sh`
+  needs the load generator of `bench/load` built as `srv/load`.
 
 ## Running
 

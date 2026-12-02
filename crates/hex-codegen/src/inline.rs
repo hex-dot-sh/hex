@@ -792,7 +792,7 @@ fn rename_own(stmt: &mut Stmt, var: &impl Fn(VarId) -> VarId, labels: u32) {
     }
 }
 
-fn rename_value(value: &mut Value, var: &impl Fn(VarId) -> VarId) {
+pub(crate) fn rename_value(value: &mut Value, var: &impl Fn(VarId) -> VarId) {
     let set = |v: &mut VarId| *v = var(*v);
     match value {
         Value::Const(_)

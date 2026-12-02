@@ -209,6 +209,9 @@ impl Lowerer<'_> {
             counting: plan.counting(),
         });
         if self.inline {
+            if program.cover.is_none() {
+                crate::once::hoist(&mut program, &self.uncounted);
+            }
             crate::inline::inline(&mut program, &self.uncounted);
             crate::checks::remove(&mut program, &self.uncounted);
         }

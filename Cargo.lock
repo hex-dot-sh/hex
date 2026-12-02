@@ -1176,6 +1176,7 @@ dependencies = [
  "jiff-tzdb",
  "libc",
  "libmimalloc-sys",
+ "memchr",
  "mio",
  "pulldown-cmark",
  "regex",

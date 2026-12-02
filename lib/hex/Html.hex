@@ -1164,16 +1164,16 @@ let escapeAttribute = (s: string): string =>
   }
 
 let attributeText = (attrs: array<Attr.t>): string => {
-  let mut out = []
+  let mut out = "" // grows in place, with no array to join (T260)
   for a in attrs {
     switch Attr.parts(a) {
     | Some((name, Some(value))) =>
-      out->Array.push(` ${name}="${escapeAttribute(value)}"`)
-    | Some((name, None)) => out->Array.push(` ${name}`)
+      out = `${out} ${name}="${escapeAttribute(value)}"`
+    | Some((name, None)) => out = `${out} ${name}`
     | None => ()
     }
   }
-  out->Array.join("")
+  out
 }
 
 // Where rendered HTML goes: `flush` gets the text so far once it is
@@ -2949,8 +2949,12 @@ pub module Css = {
     | Zero => "0"
     | Auto => "auto"
     | Clamp(low, mid, high) => {
-        let all = [low, mid, high]->Array.map(l => lengthText(l, caller))
-        `clamp(${Array.join(all, ", ")})`
+        // Written out, not with `Array.map`: a closure call would make
+        // `Html.css` impure for T261 (D295), so not kept.
+        let a = lengthText(low, caller)
+        let b = lengthText(mid, caller)
+        let c = lengthText(high, caller)
+        `clamp(${a}, ${b}, ${c})`
       }
     | Raw(text) => {
         let kept = filtered(text)->String.trim
@@ -2972,14 +2976,30 @@ pub module Css = {
     }
 
   // Whether `name` can be the name of a CSS variable after its `--`.
+  // Bytes, not characters: a character past ASCII is bytes from 128 up.
   let variable = (name: string): bool => {
-    let codes = name->String.chars->Array.map(Char.codePoint)
-    let mut ok = Array.length(codes) > 0 && !name->String.startsWith("--")
-    for n in codes {
+    let bytes = Bytes.fromString(name)
+    let count = Bytes.length(bytes)
+    let mut ok = count > 0 && !name->String.startsWith("--")
+    let mut i = 0
+    while ok && i < count {
+      let n = bytes->Bytes.get(i)->Option.getOr(0)
       let letter = n >= 97 && n <= 122 || n >= 65 && n <= 90
-      if !(letter || n >= 48 && n <= 57 || n == 45 || n == 95 || n >= 128) {
-        ok = false
-      }
+      ok = letter || n >= 48 && n <= 57 || n == 45 || n == 95 || n >= 128
+      i = i + 1
+    }
+    ok
+  }
+
+  // Whether `digits` are 3, 4, 6 or 8 hex digits; one past ASCII is not.
+  let hexDigits = (digits: string): bool => {
+    let bytes = Bytes.fromString(digits)
+    let count = Bytes.length(bytes)
+    let mut ok = count == 3 || count == 4 || count == 6 || count == 8
+    let mut i = 0
+    while ok && i < count {
+      ok = isHexDigit(bytes->Bytes.get(i)->Option.getOr(0))
+      i = i + 1
     }
     ok
   }
@@ -2987,10 +3007,7 @@ pub module Css = {
   let colorText = (v: color, caller: string): string =>
     switch v {
     | Hex(digits) => {
-        let codes = digits->String.chars->Array.map(Char.codePoint)
-        let count = Array.length(codes)
-        let sized = count == 3 || count == 4 || count == 6 || count == 8
-        if sized && codes->Array.every(isHexDigit) {
+        if hexDigits(digits) {
           `#${digits}`
         } else {
           panic(
@@ -3032,149 +3049,436 @@ pub module Css = {
     out
   }
 
-  let one = (
-    name: string,
-    value: option<'a>,
-    show: 'a => string,
-  ): option<(string, string)> =>
-    switch value {
-    | Some(v) => Some((name, show(v)))
-    | None => None
-    }
-
   // The declarations of `css`, as names and values, in the order of its
   // fields, then those of `unsafe`.
   pub(package) let declarations = (
     css: t,
     caller: string,
   ): array<(string, string)> => {
-    let len = (v: length): string => lengthText(v, caller)
-    let col = (v: color): string => colorText(v, caller)
-    let int = (n: int): string => Int.toString(n)
-    let num = (what: string): (float => string) => x => number(x, what, caller)
-    let str = (v: string): string => filtered(v)
-    let all = [
-
-      one("display", css.display, Display.text),
-      one("position", css.position, Position.text),
-      one("top", css.top, len),
-      one("right", css.right, len),
-      one("bottom", css.bottom, len),
-      one("left", css.left, len),
-      one("inset", css.inset, len),
-      one("z-index", css.zIndex, int),
-      one("box-sizing", css.boxSizing, BoxSizing.text),
-      one("overflow", css.overflow, Overflow.text),
-      one("overflow-x", css.overflowX, Overflow.text),
-      one("overflow-y", css.overflowY, Overflow.text),
-      one("visibility", css.visibility, Visibility.text),
-      one("opacity", css.opacity, num("`opacity`")),
-      one("flex-direction", css.flexDirection, FlexDirection.text),
-      one("flex-wrap", css.flexWrap, FlexWrap.text),
-      one("flex-grow", css.flexGrow, num("`flex-grow`")),
-      one("flex-shrink", css.flexShrink, num("`flex-shrink`")),
-      one("flex-basis", css.flexBasis, len),
-      one("order", css.order, int),
-      one("align-items", css.alignItems, Align.text),
-      one("align-self", css.alignSelf, Align.text),
-      one("align-content", css.alignContent, Content.text),
-      one("justify-content", css.justifyContent, Content.text),
-      one("justify-items", css.justifyItems, Align.text),
-      one("justify-self", css.justifySelf, Align.text),
-      one("gap", css.gap, len),
-      one("row-gap", css.rowGap, len),
-      one("column-gap", css.columnGap, len),
-      one("grid-template-columns", css.gridTemplateColumns, str),
-      one("grid-template-rows", css.gridTemplateRows, str),
-      one("grid-column", css.gridColumn, str),
-      one("grid-row", css.gridRow, str),
-      one("grid-auto-flow", css.gridAutoFlow, GridAutoFlow.text),
-      one("width", css.width, len),
-      one("height", css.height, len),
-      one("min-width", css.minWidth, len),
-      one("min-height", css.minHeight, len),
-      one("max-width", css.maxWidth, len),
-      one("max-height", css.maxHeight, len),
-      one("aspect-ratio", css.aspectRatio, num("`aspect-ratio`")),
-      one("margin", css.margin, len),
-      one("margin-top", css.marginTop, len),
-      one("margin-right", css.marginRight, len),
-      one("margin-bottom", css.marginBottom, len),
-      one("margin-left", css.marginLeft, len),
-      one("padding", css.padding, len),
-      one("padding-top", css.paddingTop, len),
-      one("padding-right", css.paddingRight, len),
-      one("padding-bottom", css.paddingBottom, len),
-      one("padding-left", css.paddingLeft, len),
-      one("color", css.color, col),
-      one("background", css.background, str),
-      one("background-color", css.backgroundColor, col),
-      one("background-image", css.backgroundImage, str),
-      one("font-family", css.fontFamily, str),
-      one("font-size", css.fontSize, len),
-      one("font-weight", css.fontWeight, v => FontWeight.text(v, caller)),
-      one("font-style", css.fontStyle, FontStyle.text),
-      one("line-height", css.lineHeight, num("`line-height`")),
-      one("letter-spacing", css.letterSpacing, len),
-      one("text-align", css.textAlign, TextAlign.text),
-      one("text-decoration-line", css.textDecorationLine, TextDecorationLine.text),
-      one("text-decoration-color", css.textDecorationColor, col),
-      one("text-transform", css.textTransform, TextTransform.text),
-      one("white-space", css.whiteSpace, WhiteSpace.text),
-      one("text-overflow", css.textOverflow, TextOverflow.text),
-      one("word-break", css.wordBreak, WordBreak.text),
-      one("overflow-wrap", css.overflowWrap, OverflowWrap.text),
-      one("vertical-align", css.verticalAlign, VerticalAlign.text),
-      one("text-wrap", css.textWrap, TextWrap.text),
-      one("text-underline-offset", css.textUnderlineOffset, len),
-      one("font-variation-settings", css.fontVariationSettings, str),
-      one("border", css.border, str),
-      one("border-top", css.borderTop, str),
-      one("border-right", css.borderRight, str),
-      one("border-bottom", css.borderBottom, str),
-      one("border-left", css.borderLeft, str),
-      one("border-width", css.borderWidth, len),
-      one("border-style", css.borderStyle, LineStyle.text),
-      one("border-color", css.borderColor, col),
-      one("border-radius", css.borderRadius, len),
-      one("outline-width", css.outlineWidth, len),
-      one("outline-style", css.outlineStyle, LineStyle.text),
-      one("outline-color", css.outlineColor, col),
-      one("outline-offset", css.outlineOffset, len),
-      one("box-shadow", css.boxShadow, str),
-      one("backdrop-filter", css.backdropFilter, str),
-      one("cursor", css.cursor, Cursor.text),
-      one("pointer-events", css.pointerEvents, PointerEvents.text),
-      one("user-select", css.userSelect, UserSelect.text),
-      one("list-style-type", css.listStyleType, ListStyleType.text),
-      one("object-fit", css.objectFit, ObjectFit.text),
-      one("transition", css.transition, str),
-      one("animation", css.animation, str),
-      one("transform", css.transform, str),
-      one("transform-origin", css.transformOrigin, str),
-      one("fill", css.fill, col),
-      one("stroke", css.stroke, col),
-      one("content", css.content, quoted),
-    ]
-    let mut out = all->Array.filterMap(d => d)
+    let mut d = []
+    switch css.display {
+    | Some(v) => d->Array.push(("display", Display.text(v)))
+    | None => ()
+    }
+    switch css.position {
+    | Some(v) => d->Array.push(("position", Position.text(v)))
+    | None => ()
+    }
+    switch css.top {
+    | Some(v) => d->Array.push(("top", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.right {
+    | Some(v) => d->Array.push(("right", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.bottom {
+    | Some(v) => d->Array.push(("bottom", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.left {
+    | Some(v) => d->Array.push(("left", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.inset {
+    | Some(v) => d->Array.push(("inset", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.zIndex {
+    | Some(v) => d->Array.push(("z-index", Int.toString(v)))
+    | None => ()
+    }
+    switch css.boxSizing {
+    | Some(v) => d->Array.push(("box-sizing", BoxSizing.text(v)))
+    | None => ()
+    }
+    switch css.overflow {
+    | Some(v) => d->Array.push(("overflow", Overflow.text(v)))
+    | None => ()
+    }
+    switch css.overflowX {
+    | Some(v) => d->Array.push(("overflow-x", Overflow.text(v)))
+    | None => ()
+    }
+    switch css.overflowY {
+    | Some(v) => d->Array.push(("overflow-y", Overflow.text(v)))
+    | None => ()
+    }
+    switch css.visibility {
+    | Some(v) => d->Array.push(("visibility", Visibility.text(v)))
+    | None => ()
+    }
+    switch css.opacity {
+    | Some(v) => d->Array.push(("opacity", number(v, "`opacity`", caller)))
+    | None => ()
+    }
+    switch css.flexDirection {
+    | Some(v) => d->Array.push(("flex-direction", FlexDirection.text(v)))
+    | None => ()
+    }
+    switch css.flexWrap {
+    | Some(v) => d->Array.push(("flex-wrap", FlexWrap.text(v)))
+    | None => ()
+    }
+    switch css.flexGrow {
+    | Some(v) => d->Array.push(("flex-grow", number(v, "`flex-grow`", caller)))
+    | None => ()
+    }
+    switch css.flexShrink {
+    | Some(v) => d->Array.push(("flex-shrink", number(v, "`flex-shrink`", caller)))
+    | None => ()
+    }
+    switch css.flexBasis {
+    | Some(v) => d->Array.push(("flex-basis", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.order {
+    | Some(v) => d->Array.push(("order", Int.toString(v)))
+    | None => ()
+    }
+    switch css.alignItems {
+    | Some(v) => d->Array.push(("align-items", Align.text(v)))
+    | None => ()
+    }
+    switch css.alignSelf {
+    | Some(v) => d->Array.push(("align-self", Align.text(v)))
+    | None => ()
+    }
+    switch css.alignContent {
+    | Some(v) => d->Array.push(("align-content", Content.text(v)))
+    | None => ()
+    }
+    switch css.justifyContent {
+    | Some(v) => d->Array.push(("justify-content", Content.text(v)))
+    | None => ()
+    }
+    switch css.justifyItems {
+    | Some(v) => d->Array.push(("justify-items", Align.text(v)))
+    | None => ()
+    }
+    switch css.justifySelf {
+    | Some(v) => d->Array.push(("justify-self", Align.text(v)))
+    | None => ()
+    }
+    switch css.gap {
+    | Some(v) => d->Array.push(("gap", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.rowGap {
+    | Some(v) => d->Array.push(("row-gap", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.columnGap {
+    | Some(v) => d->Array.push(("column-gap", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.gridTemplateColumns {
+    | Some(v) => d->Array.push(("grid-template-columns", filtered(v)))
+    | None => ()
+    }
+    switch css.gridTemplateRows {
+    | Some(v) => d->Array.push(("grid-template-rows", filtered(v)))
+    | None => ()
+    }
+    switch css.gridColumn {
+    | Some(v) => d->Array.push(("grid-column", filtered(v)))
+    | None => ()
+    }
+    switch css.gridRow {
+    | Some(v) => d->Array.push(("grid-row", filtered(v)))
+    | None => ()
+    }
+    switch css.gridAutoFlow {
+    | Some(v) => d->Array.push(("grid-auto-flow", GridAutoFlow.text(v)))
+    | None => ()
+    }
+    switch css.width {
+    | Some(v) => d->Array.push(("width", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.height {
+    | Some(v) => d->Array.push(("height", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.minWidth {
+    | Some(v) => d->Array.push(("min-width", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.minHeight {
+    | Some(v) => d->Array.push(("min-height", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.maxWidth {
+    | Some(v) => d->Array.push(("max-width", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.maxHeight {
+    | Some(v) => d->Array.push(("max-height", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.aspectRatio {
+    | Some(v) => d->Array.push(("aspect-ratio", number(v, "`aspect-ratio`", caller)))
+    | None => ()
+    }
+    switch css.margin {
+    | Some(v) => d->Array.push(("margin", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.marginTop {
+    | Some(v) => d->Array.push(("margin-top", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.marginRight {
+    | Some(v) => d->Array.push(("margin-right", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.marginBottom {
+    | Some(v) => d->Array.push(("margin-bottom", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.marginLeft {
+    | Some(v) => d->Array.push(("margin-left", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.padding {
+    | Some(v) => d->Array.push(("padding", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.paddingTop {
+    | Some(v) => d->Array.push(("padding-top", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.paddingRight {
+    | Some(v) => d->Array.push(("padding-right", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.paddingBottom {
+    | Some(v) => d->Array.push(("padding-bottom", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.paddingLeft {
+    | Some(v) => d->Array.push(("padding-left", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.color {
+    | Some(v) => d->Array.push(("color", colorText(v, caller)))
+    | None => ()
+    }
+    switch css.background {
+    | Some(v) => d->Array.push(("background", filtered(v)))
+    | None => ()
+    }
+    switch css.backgroundColor {
+    | Some(v) => d->Array.push(("background-color", colorText(v, caller)))
+    | None => ()
+    }
+    switch css.backgroundImage {
+    | Some(v) => d->Array.push(("background-image", filtered(v)))
+    | None => ()
+    }
+    switch css.fontFamily {
+    | Some(v) => d->Array.push(("font-family", filtered(v)))
+    | None => ()
+    }
+    switch css.fontSize {
+    | Some(v) => d->Array.push(("font-size", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.fontWeight {
+    | Some(v) => d->Array.push(("font-weight", FontWeight.text(v, caller)))
+    | None => ()
+    }
+    switch css.fontStyle {
+    | Some(v) => d->Array.push(("font-style", FontStyle.text(v)))
+    | None => ()
+    }
+    switch css.lineHeight {
+    | Some(v) => d->Array.push(("line-height", number(v, "`line-height`", caller)))
+    | None => ()
+    }
+    switch css.letterSpacing {
+    | Some(v) => d->Array.push(("letter-spacing", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.textAlign {
+    | Some(v) => d->Array.push(("text-align", TextAlign.text(v)))
+    | None => ()
+    }
+    switch css.textDecorationLine {
+    | Some(v) => d->Array.push(("text-decoration-line", TextDecorationLine.text(v)))
+    | None => ()
+    }
+    switch css.textDecorationColor {
+    | Some(v) => d->Array.push(("text-decoration-color", colorText(v, caller)))
+    | None => ()
+    }
+    switch css.textTransform {
+    | Some(v) => d->Array.push(("text-transform", TextTransform.text(v)))
+    | None => ()
+    }
+    switch css.whiteSpace {
+    | Some(v) => d->Array.push(("white-space", WhiteSpace.text(v)))
+    | None => ()
+    }
+    switch css.textOverflow {
+    | Some(v) => d->Array.push(("text-overflow", TextOverflow.text(v)))
+    | None => ()
+    }
+    switch css.wordBreak {
+    | Some(v) => d->Array.push(("word-break", WordBreak.text(v)))
+    | None => ()
+    }
+    switch css.overflowWrap {
+    | Some(v) => d->Array.push(("overflow-wrap", OverflowWrap.text(v)))
+    | None => ()
+    }
+    switch css.verticalAlign {
+    | Some(v) => d->Array.push(("vertical-align", VerticalAlign.text(v)))
+    | None => ()
+    }
+    switch css.textWrap {
+    | Some(v) => d->Array.push(("text-wrap", TextWrap.text(v)))
+    | None => ()
+    }
+    switch css.textUnderlineOffset {
+    | Some(v) => d->Array.push(("text-underline-offset", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.fontVariationSettings {
+    | Some(v) => d->Array.push(("font-variation-settings", filtered(v)))
+    | None => ()
+    }
+    switch css.border {
+    | Some(v) => d->Array.push(("border", filtered(v)))
+    | None => ()
+    }
+    switch css.borderTop {
+    | Some(v) => d->Array.push(("border-top", filtered(v)))
+    | None => ()
+    }
+    switch css.borderRight {
+    | Some(v) => d->Array.push(("border-right", filtered(v)))
+    | None => ()
+    }
+    switch css.borderBottom {
+    | Some(v) => d->Array.push(("border-bottom", filtered(v)))
+    | None => ()
+    }
+    switch css.borderLeft {
+    | Some(v) => d->Array.push(("border-left", filtered(v)))
+    | None => ()
+    }
+    switch css.borderWidth {
+    | Some(v) => d->Array.push(("border-width", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.borderStyle {
+    | Some(v) => d->Array.push(("border-style", LineStyle.text(v)))
+    | None => ()
+    }
+    switch css.borderColor {
+    | Some(v) => d->Array.push(("border-color", colorText(v, caller)))
+    | None => ()
+    }
+    switch css.borderRadius {
+    | Some(v) => d->Array.push(("border-radius", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.outlineWidth {
+    | Some(v) => d->Array.push(("outline-width", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.outlineStyle {
+    | Some(v) => d->Array.push(("outline-style", LineStyle.text(v)))
+    | None => ()
+    }
+    switch css.outlineColor {
+    | Some(v) => d->Array.push(("outline-color", colorText(v, caller)))
+    | None => ()
+    }
+    switch css.outlineOffset {
+    | Some(v) => d->Array.push(("outline-offset", lengthText(v, caller)))
+    | None => ()
+    }
+    switch css.boxShadow {
+    | Some(v) => d->Array.push(("box-shadow", filtered(v)))
+    | None => ()
+    }
+    switch css.backdropFilter {
+    | Some(v) => d->Array.push(("backdrop-filter", filtered(v)))
+    | None => ()
+    }
+    switch css.cursor {
+    | Some(v) => d->Array.push(("cursor", Cursor.text(v)))
+    | None => ()
+    }
+    switch css.pointerEvents {
+    | Some(v) => d->Array.push(("pointer-events", PointerEvents.text(v)))
+    | None => ()
+    }
+    switch css.userSelect {
+    | Some(v) => d->Array.push(("user-select", UserSelect.text(v)))
+    | None => ()
+    }
+    switch css.listStyleType {
+    | Some(v) => d->Array.push(("list-style-type", ListStyleType.text(v)))
+    | None => ()
+    }
+    switch css.objectFit {
+    | Some(v) => d->Array.push(("object-fit", ObjectFit.text(v)))
+    | None => ()
+    }
+    switch css.transition {
+    | Some(v) => d->Array.push(("transition", filtered(v)))
+    | None => ()
+    }
+    switch css.animation {
+    | Some(v) => d->Array.push(("animation", filtered(v)))
+    | None => ()
+    }
+    switch css.transform {
+    | Some(v) => d->Array.push(("transform", filtered(v)))
+    | None => ()
+    }
+    switch css.transformOrigin {
+    | Some(v) => d->Array.push(("transform-origin", filtered(v)))
+    | None => ()
+    }
+    switch css.fill {
+    | Some(v) => d->Array.push(("fill", colorText(v, caller)))
+    | None => ()
+    }
+    switch css.stroke {
+    | Some(v) => d->Array.push(("stroke", colorText(v, caller)))
+    | None => ()
+    }
+    switch css.content {
+    | Some(v) => d->Array.push(("content", quoted(v)))
+    | None => ()
+    }
     for pair in Option.getOr(css.unsafe, []) {
       let (name, value) = pair
       let name = filteredName(name)
-      if name != "" {
-        out->Array.push((name, filtered(value)))
-      }
+      if name != "" { d->Array.push((name, filtered(value))) }
     }
-    out
+    d
   }
 
   // `css` as the value of a `style` attribute.
-  pub(package) let inline = (css: t, caller: string): string =>
-    declarations(css, caller)
-      ->Array.map(d => {
-        let (name, value) = d
+  pub(package) let inline = (css: t, caller: string): string => {
+    let mut out = ""
+    let mut first = true
+    for d in declarations(css, caller) {
+      let (name, value) = d
+      out = if first {
         `${name}: ${value}`
-      })
-      ->Array.join("; ")
+      } else {
+        `${out}; ${name}: ${value}`
+      }
+      first = false
+    }
+    out
+  }
 
   // A query of `media` as CSS writes it; `top` is false inside `Both`.
   let rec queryText = (q: Media.t, top: bool, caller: string): string =>
@@ -3304,4 +3608,4 @@ page->Html.toString == "<div style=\"display: flex; padding: 8px; color: var(--i
 ```
 */
 pub let css = (declarations: Css.t): Attr.t =>
-  Attr.custom("style", Css.inline(declarations, "Html.css"))
+  Attr.style(Css.inline(declarations, "Html.css"))

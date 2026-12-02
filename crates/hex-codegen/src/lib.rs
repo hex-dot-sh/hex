@@ -19,6 +19,7 @@ pub mod ir;
 #[cfg(feature = "llvm")]
 pub mod llvm;
 pub mod lower;
+pub mod once;
 pub mod rc;
 pub mod target;
 
