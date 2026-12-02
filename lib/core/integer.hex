@@ -43,10 +43,10 @@ let radixOf = (radix: option<int>): int =>
   | Some(r) => panic(`radix ${r} is outside 2..36`)
   }
 
-// Whether the text is digits of the radix with an optional sign, within
-// the range of the type; and the value of such a text.
-let parsesAs: (string, int) => bool
-let parsedAs: (string, int) => {t}
+// The number the text writes, if it is digits of the radix with an
+// optional sign, within the range of the type; the runtime reads it once
+// (T254).
+let parseOf: (string, int) => option<{t}>
 
 /**
 `parse(text, ~radix=?)` returns the `{t}` the text writes in base `radix` (10 by default): digits with an optional sign, and nothing else. Stricter than JS's `parseInt`: `"42px"` gives `None`, as does a number out of range.
@@ -62,7 +62,7 @@ let parsedAs: (string, int) => {t}
 */
 pub let parse = (text: string, ~radix: option<int>=?): option<{t}> => {
   let radix = radixOf(radix)
-  if parsesAs(text, radix) { Some(parsedAs(text, radix)) } else { None }
+  parseOf(text, radix)
 }
 
 let formatted: ({t}, int) => string

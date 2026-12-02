@@ -3265,7 +3265,7 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     adalah pembagian; `Map.entries` membuat tuple per entri.
   - **Usulan:** masker pangkat dua; iterasi tanpa membangun `entries`;
     entri datar (bersama T230).
-- [ ] **T254: Empat fungsi runtime.**
+- [x] **T254: Empat fungsi runtime.**
   - `Int.toString`: 1.866 instruksi, 4,4x Go. `hex_int_format`
     (`num.rs`) membagi `u128` per digit. Usulan: jalur 64-bit dengan
     buffer di stack.
@@ -3275,6 +3275,58 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
   - `String.indexOf` dalam 1 KB: 4,5x Go. `str::find` tanpa SIMD.
     Usulan: `memchr::memmem` (`memchr` sudah ada di `Cargo.lock`).
   - `String.slice`: 3,2x Node. Dua panggilan runtime dan satu alokasi.
+  - **Catatan hasil (2026-12-02, macOS arm64, Apple M3 Pro, mesin
+    sibuk; tanpa keputusan baru):** semua sebab yang tertulis terbukti,
+    kecuali bahwa `String.slice` dan `Int.parse` sebagian besar biayanya
+    bukan di yang tertulis. Yang berubah:
+    - **`Int.toString`** (`hex_int_format`): jalur `u64` dengan buffer di
+      stack (129 byte), dua digit sekali jalan untuk basis 10; `u128`
+      hanya untuk nilai di atas `u64::MAX`. Teksnya sama persis.
+    - **`Int.parse`:** satu panggilan `hex_int_parse` untuk tipe sampai 64
+      bit (nilai sebagai bit `i128`, atau `i128::MIN` untuk teks yang
+      bukan angka), dipanggil dari deklarasi tanpa badan `parseOf` di
+      `lib/core/integer.hex`; lowering (`integer_parse`) membangun
+      `Some`/`None`. Tipe 128 bit tetap `hex_int_parses` lalu
+      `hex_int_parsed`. Penjumlahan digit di `u64` (tanpa cek untuk
+      sampai 19 digit basis 10). `parsesAs` dan `parsedAs` tinggal
+      sebagai intrinsik untuk pembacaan bertipe (`reflect.rs`).
+    - **`String.indexOf`:** `memchr::memmem::find` untuk bagian yang
+      lebih dari satu byte (`memchr` sudah dependency runtime sejak T260;
+      tidak ada dependency baru). Hasilnya sama dengan `str::find`:
+      pertama, kosong di 0, byte offset.
+    - **`String.slice`:** satu panggilan. `hex_string_slice` memeriksa dan
+      menyalin sekaligus, dan untuk potongan yang memotong karakter
+      mengembalikan `BARE_NONE` (nilai yang bukan string dan diabaikan
+      penghitungan, seperti `None` dari `option<string>`); lowering
+      mengetesnya dengan `Value::Bare` dan memanggil
+      `hex_string_slice_message` hanya untuk panic (pesan dan lokasi
+      sama). `hex_string_slice_ok` dihapus.
+
+    Instruksi per operasi (`bench/micro/str`, `per.sh`, selisih dua
+    ukuran, `--release`), sebelum → sesudah: `Int.toString` 1.903 → 440
+    (4,3x lebih sedikit; `m.sh` 9.678 → 2.260 juta); `Int.parse` 646 →
+    342 (6.491 → 3.447 juta); `String.indexOf` dalam 1 KB 3.510 → 1.094
+    (3.540 → 1.122 juta; Go 793); `String.slice` 403 → 351 (2.045 →
+    1.781 juta; potongan sampai 7 byte tanpa alokasi 177 → 123).
+    `HEX_STATS` semua program sama persis, dan `bench/check.sh
+    --stats-only` tidak berubah (tidak ada `--update`).
+
+    **Sisanya bukan di fungsinya:** satu objek string (alokasi lalu
+    `dec`) makan sekitar 250 instruksi (`slice` 351 dengan alokasi, 123
+    tanpa), dan `Int.parse` masih membuat satu objek `Some` per hasil
+    (`option<int>` tidak punya bentuk tanpa objek); keduanya di luar
+    T254 (biaya alokator; representasi `option<int>`, yang jadi
+    keputusan sendiri). `String.slice` tidak bisa menyamai Node tanpa potongan yang
+    berbagi buffer, yang mengubah representasi string.
+
+    Test baru: unit runtime `the_fast_formatting_writes_what_the_plain_one_does`
+    dan `the_fast_parsing_reads_what_the_plain_one_does` (dibandingkan
+    dengan versi lama, `u128` per digit), `small_integer_types_parse_in_one_call`,
+    `slices_and_searches_agree_with_the_plain_functions` (indeks negatif,
+    di luar batas, kosong, multibyte, 7 dan 8 byte, 1 KB), dan e2e
+    `integer_text_and_substrings_at_their_edges` (kedua backend).
+    `cargo test --workspace` lolos (e2e 263, termasuk run release),
+    `cargo fmt`, `cargo clippy` bersih.
 - [ ] **T255: `@deriving(Json)` tanpa kerja per field yang sia-sia.**
   - **Terukur** (dokumen 642 KB): decode 109 juta instruksi dan 198
     ribu alokasi, setara `encoding/json` Go dan 3,4x Node; encode 2,2x

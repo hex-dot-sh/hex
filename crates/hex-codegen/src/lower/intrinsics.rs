@@ -18,7 +18,7 @@ use hex_types::{DefId, TyCon, Type};
 use super::arrays::U64;
 use super::Builder;
 use crate::backend::element_size;
-use crate::ir::{ArithOp, Const, Conv, Function, Stmt, Ty, Value, VarId};
+use crate::ir::{ArithOp, CmpOp, Const, Conv, Function, Stmt, Ty, Value, VarId};
 
 /// The declarations the runtime implements: module, name, and the runtime
 /// function, which borrows its arguments and returns a new object.
@@ -500,6 +500,75 @@ impl Builder<'_, '_> {
         })
     }
 
+    /// `parse` of an integer type (T254): the `option` of the number that
+    /// `text` writes in `radix`, after one call of the runtime. A type of
+    /// up to 64 bits gets the value or a number below all of them from
+    /// `hex_int_parse`; the wider ones ask whether the text is a number,
+    /// then for the number, which reads it twice.
+    fn integer_parse(
+        &mut self,
+        int: &hex_types::stdlib::IntegerType,
+        text: VarId,
+        radix: VarId,
+        ret: &Type,
+        span: Span,
+    ) -> VarId {
+        let wide = Ty::Int {
+            bits: 128,
+            signed: true,
+        };
+        let int64 = Ty::Int {
+            bits: 64,
+            signed: true,
+        };
+        let own = Ty::Int {
+            bits: int.bits as u8,
+            signed: int.signed,
+        };
+        let bits = self.let_(int64, Value::Const(Const::Int(i128::from(int.bits))));
+        let signed = self.let_(Ty::Bool, Value::Const(Const::Bool(int.signed)));
+        let args = vec![text, radix, bits, signed];
+        let result = self.var(Ty::Obj);
+        if int.bits <= 64 {
+            let code = self.let_(wide, Value::Runtime("hex_int_parse", args));
+            let none = self.let_(wide, Value::Const(Const::Int(i128::MIN)));
+            let failed = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, code, none));
+            let (then, _) = self.nested(|s| {
+                let none = s.none_of(ret, span);
+                s.push(Stmt::Assign(result, none));
+            });
+            let (else_, _) = self.nested(|s| {
+                let value = s.let_(own, Value::IntToInt(code));
+                let some = s.some_of(ret, value, span);
+                s.push(Stmt::Assign(result, some));
+            });
+            self.push(Stmt::If {
+                cond: failed,
+                then,
+                else_,
+            });
+        } else {
+            let reads = self.let_(Ty::Bool, Value::Runtime("hex_int_parses", args.clone()));
+            let failed = self.let_(Ty::Bool, Value::Not(reads));
+            let (then, _) = self.nested(|s| {
+                let none = s.none_of(ret, span);
+                s.push(Stmt::Assign(result, none));
+            });
+            let (else_, _) = self.nested(|s| {
+                let code = s.let_(wide, Value::Runtime("hex_int_parsed", args));
+                let value = s.let_(own, Value::IntToInt(code));
+                let some = s.some_of(ret, value, span);
+                s.push(Stmt::Assign(result, some));
+            });
+            self.push(Stmt::If {
+                cond: failed,
+                then,
+                else_,
+            });
+        }
+        result
+    }
+
     /// The call of the bodiless stdlib declaration `module.name` with
     /// `args` of types `types`, giving a `ret`; `None` when it has no
     /// lowering yet.
@@ -516,6 +585,9 @@ impl Builder<'_, '_> {
             .iter()
             .find(|int| int.module == module)
         {
+            if let ("parseOf", [text, radix]) = (name, args) {
+                return Some(self.integer_parse(int, *text, *radix, ret, span));
+            }
             if let Some(value) = self.integer_intrinsic(int, name, args, span) {
                 return Some(value);
             }
@@ -600,21 +672,38 @@ impl Builder<'_, '_> {
             // panics here, at the call, when a bound cuts a character
             // (D13).
             (("String", "slice"), [text, start, end]) => {
+                // One call (T254): a slice that cuts a character comes
+                // back as the `None` of an `option<string>`, which no
+                // string is, and the message comes from a second call.
                 let args = vec![*text, *start, *end];
-                let ok = Value::Runtime("hex_string_slice_ok", args.clone());
-                let ok = self.let_(Ty::Bool, ok);
+                let slice = self.let_(Ty::Obj, Value::Runtime("hex_string_slice", args.clone()));
+                let tag = self.let_(
+                    Ty::Int {
+                        bits: 32,
+                        signed: true,
+                    },
+                    Value::Bare(slice, hex_runtime::object::BARE_NONE),
+                );
+                let zero = self.let_(
+                    Ty::Int {
+                        bits: 32,
+                        signed: true,
+                    },
+                    Value::Const(Const::Int(0)),
+                );
+                let refused = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, zero));
                 let at = self.cx.loc(span);
-                let (refused, _) = self.nested(|s| {
+                let (refused_body, _) = self.nested(|s| {
                     let message = Value::Runtime("hex_string_slice_message", args.clone());
                     let message = s.let_(Ty::Obj, message);
                     s.leave(Stmt::Panic(message, at));
                 });
                 self.push(Stmt::If {
-                    cond: ok,
-                    then: Vec::new(),
-                    else_: refused,
+                    cond: refused,
+                    then: refused_body,
+                    else_: Vec::new(),
                 });
-                self.let_(Ty::Obj, Value::Runtime("hex_string_slice", args))
+                slice
             }
             // `Task.scope` and its tasks (T68): the runtime calls the closure
             // through a function of the C convention.

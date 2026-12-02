@@ -22,7 +22,9 @@
 //! is appended to in (R17; see [`hex_string_append`]). The text itself
 //! never changes while anything else can read it.
 
-use crate::object::{count_word, hex_alloc, hex_dec, size_of_object, Header, HEADER_SIZE, SHARED};
+use crate::object::{
+    count_word, hex_alloc, hex_dec, size_of_object, Header, BARE_NONE, HEADER_SIZE, SHARED,
+};
 use std::sync::atomic::Ordering;
 
 /// Where the bytes of a string start.
@@ -619,17 +621,7 @@ unsafe fn slice_problem(object: *const Header, start: i64, end: i64) -> Option<S
     None
 }
 
-/// Whether `String.slice(object, start, end)` can be taken.
-///
-/// # Safety
-///
-/// `object` must be a live string.
-#[no_mangle]
-pub unsafe extern "C" fn hex_string_slice_ok(object: *const Header, start: i64, end: i64) -> bool {
-    slice_problem(object, start, end).is_none()
-}
-
-/// The panic message for a slice that [`hex_string_slice_ok`] refused.
+/// The panic message for a slice that [`hex_string_slice`] refused.
 ///
 /// # Safety
 ///
@@ -643,8 +635,11 @@ pub unsafe extern "C" fn hex_string_slice_message(
     string(&slice_problem(object, start, end).unwrap_or_default())
 }
 
-/// The bytes from `start` to `end` of `object`, a range that
-/// [`hex_string_slice_ok`] accepted.
+/// The bytes from `start` to `end` of `object` (`String.slice`), or, when
+/// a bound cuts a character, [`BARE_NONE`]: a value that no string is and
+/// that counting ignores, as the `None` of an `option<string>`. The check
+/// and the copy are one call (T254); the compiled code panics with
+/// [`hex_string_slice_message`] for the value that is not a string.
 ///
 /// # Safety
 ///
@@ -655,8 +650,17 @@ pub unsafe extern "C" fn hex_string_slice(
     start: i64,
     end: i64,
 ) -> *mut Header {
-    let (from, to) = slice_range(object, start, end);
-    let part = &bytes(&object)[from..to];
+    let whole = bytes(&object);
+    let len = whole.len() as i64;
+    let (from, to) = (index_in(start, len) as usize, index_in(end, len) as usize);
+    let to = to.max(from);
+    // The bytes after a character's first are 0b10xxxxxx: a boundary is
+    // the end or a byte that is not one of them (`is_char_boundary`).
+    let boundary = |at: usize| at == whole.len() || (whole[at] as i8) >= -0x40;
+    if !(boundary(from) && boundary(to)) {
+        return BARE_NONE as *mut Header;
+    }
+    let part = &whole[from..to];
     hex_string_new(part.as_ptr(), part.len() as u64)
 }
 
@@ -695,7 +699,11 @@ pub unsafe extern "C" fn hex_string_index_of(object: *const Header, part: *const
     if let [byte] = part.as_bytes() {
         return memchr::memchr(*byte, whole.as_bytes()).map_or(-1, |at| at as i64);
     }
-    whole.find(part).map_or(-1, |at| at as i64)
+    // Longer: `memmem`, which looks for the rarest bytes of the part with
+    // vector instructions. It finds the same place as `find`: the first
+    // one, and the empty part at 0. A valid UTF-8 part found in valid
+    // UTF-8 starts at a character boundary (T254).
+    memchr::memmem::find(whole.as_bytes(), part.as_bytes()).map_or(-1, |at| at as i64)
 }
 
 /// The byte offset of the last `part` in `object`, or -1.
@@ -892,6 +900,87 @@ mod tests {
     use super::*;
     use crate::object::{hex_dec, hex_inc, hex_share, live_objects, test_lock};
 
+    /// `String.slice` as it was before T254, a check and then a copy, on
+    /// `&str`.
+    fn slice_reference(text: &str, start: i64, end: i64) -> Option<String> {
+        let len = text.len() as i64;
+        let (from, to) = (index_in(start, len) as usize, index_in(end, len) as usize);
+        let to = to.max(from);
+        (text.is_char_boundary(from) && text.is_char_boundary(to))
+            .then(|| text[from..to].to_string())
+    }
+
+    #[test]
+    fn slices_and_searches_agree_with_the_plain_functions() {
+        let _lock = test_lock();
+        let live = live_objects();
+        let long = format!("{}needle{}", "abcdefghij".repeat(100), "xyz".repeat(10));
+        let texts = [
+            "",
+            "a",
+            "héllo",
+            "1234567",
+            "12345678",
+            "日本語のテキストです、日本語",
+            "a😀b😀c",
+            &long,
+        ];
+        let indexes = [
+            -100, -9, -8, -7, -3, -2, -1, 0, 1, 2, 3, 4, 7, 8, 9, 15, 100, 1100,
+        ];
+        unsafe {
+            for text in texts {
+                let object = string(text);
+                for &start in &indexes {
+                    for &end in &indexes {
+                        let made = hex_string_slice(object, start, end);
+                        match slice_reference(text, start, end) {
+                            Some(part) => assert_eq!(owned(made), part, "{text:?} {start} {end}"),
+                            None => {
+                                assert_eq!(
+                                    made, BARE_NONE as *mut Header,
+                                    "{text:?} {start} {end}"
+                                );
+                                let message = owned(hex_string_slice_message(object, start, end));
+                                assert!(message.contains("cuts the character"), "{message}");
+                            }
+                        }
+                    }
+                }
+                let parts = [
+                    "",
+                    "a",
+                    "é",
+                    "llo",
+                    "needle",
+                    "xyz",
+                    "zzzz",
+                    "10",
+                    "ab",
+                    "😀",
+                    "😀b",
+                    "のテ",
+                    "語",
+                    "jneedlex",
+                    "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijneedle",
+                    "xyzxyzxyzxyzxyzxyzxyzxyzxyzxyzx",
+                ];
+                for part in parts {
+                    let needle = string(part);
+                    let expected = text.find(part).map_or(-1, |at| at as i64);
+                    assert_eq!(
+                        hex_string_index_of(object, needle),
+                        expected,
+                        "{text:?} {part:?}"
+                    );
+                    hex_dec(needle);
+                }
+                hex_dec(object);
+            }
+        }
+        assert_eq!(live_objects(), live);
+    }
+
     #[test]
     fn copies_the_bytes() {
         let _lock = test_lock();
@@ -1010,9 +1099,9 @@ mod tests {
             );
             hex_dec(chars);
             // "hé" is `h`, then `é` in two bytes.
-            assert!(hex_string_slice_ok(he, 0, 1));
+            assert_eq!(owned(hex_string_slice(he, 0, 1)), "h");
             assert_eq!(owned(hex_string_slice(he, 1, 3)), "é");
-            assert!(!hex_string_slice_ok(he, 0, 2));
+            assert_eq!(hex_string_slice(he, 0, 2), BARE_NONE as *mut Header);
             assert_eq!(
                 owned(hex_string_slice_message(he, 0, 2)),
                 "slice 0..2 cuts the character at byte 2"
@@ -1022,7 +1111,7 @@ mod tests {
             assert_eq!(owned(hex_string_slice(he, -2, 3)), "é");
             assert_eq!(owned(hex_string_slice(he, -9, 1)), "h");
             assert_eq!(owned(hex_string_slice(he, 2, 1)), "");
-            assert!(!hex_string_slice_ok(he, 0, -1));
+            assert_eq!(hex_string_slice(he, 0, -1), BARE_NONE as *mut Header);
             assert_eq!(
                 owned(hex_string_slice_message(he, 0, -1)),
                 "slice 0..2 cuts the character at byte 2"

@@ -90,19 +90,27 @@ fn integer(text: &[u8], radix: i64, bits: i64, signed: bool) -> Option<i128> {
     if digits.is_empty() || !(2..=36).contains(&radix) {
         return None;
     }
-    let mut magnitude: u128 = 0;
-    for &byte in digits {
-        let digit = (byte as char).to_digit(radix as u32)?;
-        magnitude = magnitude
-            .checked_mul(radix as u128)?
-            .checked_add(u128::from(digit))?;
-    }
     let bits = bits as u32;
     let limit = match (signed, negative) {
         (true, false) => (1u128 << (bits - 1)) - 1,
         (true, true) => 1u128 << (bits - 1),
         (false, _) if bits == 128 => u128::MAX,
         (false, _) => (1u128 << bits) - 1,
+    };
+    // Up to 64 bits the digits add up in a `u64`, which no division or
+    // `u128` multiplication slows down (T254); a number too big for it
+    // is too big for the type as well.
+    let magnitude = if bits <= 64 {
+        u128::from(magnitude64(digits, radix as u32)?)
+    } else {
+        let mut magnitude: u128 = 0;
+        for &byte in digits {
+            let digit = (byte as char).to_digit(radix as u32)?;
+            magnitude = magnitude
+                .checked_mul(radix as u128)?
+                .checked_add(u128::from(digit))?;
+        }
+        magnitude
     };
     if magnitude > limit {
         return None;
@@ -112,6 +120,56 @@ fn integer(text: &[u8], radix: i64, bits: i64, signed: bool) -> Option<i128> {
     } else {
         magnitude as i128
     })
+}
+
+/// The number that `digits` (not empty) write in `radix`, or `None` for a
+/// byte that is no digit of it or a number past `u64::MAX`.
+fn magnitude64(digits: &[u8], radix: u32) -> Option<u64> {
+    let mut magnitude: u64 = 0;
+    if radix == 10 {
+        // At most 19 digits cannot pass `u64::MAX`.
+        let few = digits.len() <= 19;
+        for &byte in digits {
+            let digit = byte.wrapping_sub(b'0');
+            if digit > 9 {
+                return None;
+            }
+            magnitude = if few {
+                magnitude * 10 + u64::from(digit)
+            } else {
+                magnitude.checked_mul(10)?.checked_add(u64::from(digit))?
+            };
+        }
+    } else {
+        for &byte in digits {
+            let digit = (byte as char).to_digit(radix)?;
+            magnitude = magnitude
+                .checked_mul(u64::from(radix))?
+                .checked_add(u64::from(digit))?;
+        }
+    }
+    Some(magnitude)
+}
+
+/// What [`hex_int_parse`] returns for a text that is no number of the
+/// type: below every value of a type of up to 64 bits.
+const NOT_A_NUMBER: i128 = i128::MIN;
+
+/// `Int.parse` and the other integer types of up to 64 bits in one call
+/// (T254): the value as the bits of an `i128`, as [`hex_int_parsed`] gives
+/// it, or [`NOT_A_NUMBER`] when [`hex_int_parses`] would be false.
+///
+/// # Safety
+///
+/// `text` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_int_parse(
+    text: *const Header,
+    radix: i64,
+    bits: i64,
+    signed: bool,
+) -> i128 {
+    integer(bytes(&text), radix, bits, signed).unwrap_or(NOT_A_NUMBER)
 }
 
 /// Whether `text` is a number for `parse` of the integer type of `bits`
@@ -152,27 +210,71 @@ pub unsafe extern "C" fn hex_int_parsed(
 #[no_mangle]
 pub extern "C" fn hex_int_format(value: i128, radix: i64, signed: bool) -> *mut Header {
     let negative = signed && value < 0;
-    let mut magnitude = if negative {
+    let magnitude = if negative {
         value.unsigned_abs()
     } else {
         value as u128
     };
-    let radix = radix.clamp(2, 36) as u128;
-    let mut digits = Vec::new();
-    loop {
-        let digit = (magnitude % radix) as u32;
-        digits.push(char::from_digit(digit, radix as u32).expect("a digit") as u8);
-        magnitude /= radix;
-        if magnitude == 0 {
-            break;
+    let radix = radix.clamp(2, 36) as u32;
+    // 128 digits of base 2, and a sign.
+    let mut buffer = [0u8; 129];
+    let mut at = buffer.len();
+    if let Ok(mut rest) = u64::try_from(magnitude) {
+        // Up to 64 bits, with no `u128` division and no vector (T254).
+        if radix == 10 {
+            while rest >= 100 {
+                let pair = (rest % 100) as usize * 2;
+                rest /= 100;
+                at -= 2;
+                buffer[at..at + 2].copy_from_slice(&PAIRS[pair..pair + 2]);
+            }
+            if rest >= 10 {
+                at -= 2;
+                buffer[at..at + 2]
+                    .copy_from_slice(&PAIRS[rest as usize * 2..rest as usize * 2 + 2]);
+            } else {
+                at -= 1;
+                buffer[at] = b'0' + rest as u8;
+            }
+        } else {
+            let radix = u64::from(radix);
+            loop {
+                at -= 1;
+                buffer[at] = DIGITS[(rest % radix) as usize];
+                rest /= radix;
+                if rest == 0 {
+                    break;
+                }
+            }
+        }
+    } else {
+        let radix = u128::from(radix);
+        let mut rest = magnitude;
+        loop {
+            at -= 1;
+            buffer[at] = DIGITS[(rest % radix) as usize];
+            rest /= radix;
+            if rest == 0 {
+                break;
+            }
         }
     }
     if negative {
-        digits.push(b'-');
+        at -= 1;
+        buffer[at] = b'-';
     }
-    digits.reverse();
-    unsafe { crate::string::hex_string_new(digits.as_ptr(), digits.len() as u64) }
+    unsafe { crate::string::hex_string_new(buffer[at..].as_ptr(), (buffer.len() - at) as u64) }
 }
+
+/// The digits of every radix up to 36, lowercase as JavaScript writes them.
+const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+
+/// The decimal text of 0 to 99, two bytes each.
+const PAIRS: &[u8; 200] = b"0001020304050607080910111213141516171819\
+2021222324252627282930313233343536373839\
+4041424344454647484950515253545556575859\
+6061626364656667686970717273747576777879\
+8081828384858687888990919293949596979899";
 
 /// Whether `text` is a `float` for `Float.parse`.
 ///
@@ -271,6 +373,221 @@ mod tests {
         let min = i128::MIN.to_string();
         assert_eq!(integer(min.as_bytes(), 10, 128, true), Some(i128::MIN));
         assert_eq!(integer(b"9223372036854775808", 10, 64, true), None);
+    }
+
+    /// The text of `n` in `radix` by the plain way: one `u128` division
+    /// per digit, as before T254.
+    fn reference(value: i128, radix: u32, signed: bool) -> String {
+        let negative = signed && value < 0;
+        let mut magnitude = if negative {
+            value.unsigned_abs()
+        } else {
+            value as u128
+        };
+        let mut digits = Vec::new();
+        loop {
+            let digit = (magnitude % u128::from(radix)) as u32;
+            digits.push(char::from_digit(digit, radix).expect("a digit") as u8);
+            magnitude /= u128::from(radix);
+            if magnitude == 0 {
+                break;
+            }
+        }
+        if negative {
+            digits.push(b'-');
+        }
+        digits.reverse();
+        String::from_utf8(digits).unwrap()
+    }
+
+    #[test]
+    fn the_fast_formatting_writes_what_the_plain_one_does() {
+        let _lock = crate::object::test_lock();
+        let mut values = vec![0i128, 1, 9, 10, 11, 99, 100, 101, 999, 1000, 12345];
+        for edge in [
+            i128::from(i64::MAX),
+            i128::from(i64::MIN),
+            i128::from(u64::MAX),
+            i128::from(u64::MAX) + 1, // one past the 64-bit path
+            i128::MAX,
+            i128::MIN,
+        ] {
+            values.extend([edge.wrapping_sub(1), edge, edge.wrapping_add(1)]);
+        }
+        let mut x: i128 = 1;
+        for _ in 0..120 {
+            x = x.wrapping_mul(3).wrapping_add(7919);
+            values.push(x);
+            values.push(-x);
+        }
+        for &value in &values {
+            for radix in [2u32, 3, 8, 10, 16, 36] {
+                for signed in [true, false] {
+                    assert_eq!(
+                        text(value, i64::from(radix), signed),
+                        reference(value, radix, signed),
+                        "{value} in base {radix}, signed {signed}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// `integer` as it was before T254: every width adds up in a `u128`.
+    fn integer_wide(text: &[u8], radix: i64, bits: i64, signed: bool) -> Option<i128> {
+        let (negative, digits) = match text.split_first() {
+            Some((b'-', rest)) if signed => (true, rest),
+            Some((b'+', rest)) => (false, rest),
+            _ => (false, text),
+        };
+        if digits.is_empty() || !(2..=36).contains(&radix) {
+            return None;
+        }
+        let mut magnitude: u128 = 0;
+        for &byte in digits {
+            let digit = (byte as char).to_digit(radix as u32)?;
+            magnitude = magnitude
+                .checked_mul(radix as u128)?
+                .checked_add(u128::from(digit))?;
+        }
+        let bits = bits as u32;
+        let limit = match (signed, negative) {
+            (true, false) => (1u128 << (bits - 1)) - 1,
+            (true, true) => 1u128 << (bits - 1),
+            (false, _) if bits == 128 => u128::MAX,
+            (false, _) => (1u128 << bits) - 1,
+        };
+        if magnitude > limit {
+            return None;
+        }
+        Some(if negative {
+            (magnitude as i128).wrapping_neg()
+        } else {
+            magnitude as i128
+        })
+    }
+
+    #[test]
+    fn the_fast_parsing_reads_what_the_plain_one_does() {
+        // Texts of numbers around the ends of every width, and of junk.
+        let mut texts: Vec<String> = [
+            "", "+", "-", "--1", "+-1", " 1", "1 ", "0x1", "1e3", "1.0", "é", "7é",
+        ]
+        .map(String::from)
+        .to_vec();
+        for bits in [8u32, 16, 32, 64, 128] {
+            let top = (1u128 << (bits - 1)) - 1;
+            let full = if bits == 128 {
+                u128::MAX
+            } else {
+                (1u128 << bits) - 1
+            };
+            for n in [
+                0,
+                1,
+                9,
+                10,
+                99,
+                100,
+                255,
+                256,
+                top - 1,
+                top,
+                top + 1,
+                full - 1,
+                full,
+            ] {
+                for radix in [2u32, 10, 16, 36] {
+                    let mut digits = Vec::new();
+                    let mut rest = n;
+                    loop {
+                        digits.push(
+                            char::from_digit((rest % u128::from(radix)) as u32, radix).unwrap(),
+                        );
+                        rest /= u128::from(radix);
+                        if rest == 0 {
+                            break;
+                        }
+                    }
+                    let digits: String = digits.into_iter().rev().collect();
+                    for prefix in ["", "-", "+", "000"] {
+                        texts.push(format!("{prefix}{digits}"));
+                        texts.push(format!("{prefix}{}", digits.to_uppercase()));
+                        texts.push(format!("{prefix}{digits}9"));
+                    }
+                }
+            }
+        }
+        for text in &texts {
+            for bits in [8, 16, 32, 64, 128] {
+                for signed in [true, false] {
+                    for radix in [2, 8, 10, 16, 36] {
+                        assert_eq!(
+                            integer(text.as_bytes(), radix, bits, signed),
+                            integer_wide(text.as_bytes(), radix, bits, signed),
+                            "{text:?} base {radix} in {bits} bits, signed {signed}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn small_integer_types_parse_in_one_call() {
+        let _lock = crate::object::test_lock();
+        let call = |text: &str, radix: i64, bits: i64, signed: bool| unsafe {
+            let object = crate::string::hex_string_new(text.as_ptr(), text.len() as u64);
+            let code = hex_int_parse(object, radix, bits, signed);
+            let parsed = integer(text.as_bytes(), radix, bits, signed);
+            crate::object::hex_dec(object);
+            (code, parsed)
+        };
+        for (text, radix, bits, signed) in [
+            ("0", 10, 64, true),
+            ("-0", 10, 64, true),
+            ("+0", 10, 64, true),
+            ("9223372036854775807", 10, 64, true),
+            ("-9223372036854775808", 10, 64, true),
+            ("9223372036854775808", 10, 64, true),
+            ("-9223372036854775809", 10, 64, true),
+            ("18446744073709551615", 10, 64, false),
+            ("18446744073709551616", 10, 64, false),
+            ("99999999999999999999999", 10, 64, false),
+            ("0000000000000000000000000042", 10, 64, true),
+            ("ff", 16, 8, false),
+            ("FF", 16, 8, true),
+            ("-80", 16, 8, true),
+            ("-1", 10, 8, false),
+            ("1_0", 10, 64, true),
+            ("١٢", 10, 64, true),
+            ("", 10, 64, true),
+            ("+", 10, 64, true),
+            ("-", 10, 64, true),
+            ("--1", 10, 64, true),
+            ("zz", 36, 32, true),
+            (
+                "1111111111111111111111111111111111111111111111111111111111111111",
+                2,
+                64,
+                false,
+            ),
+        ] {
+            let (code, parsed) = call(text, radix, bits, signed);
+            assert_eq!(
+                code,
+                parsed.unwrap_or(NOT_A_NUMBER),
+                "{text:?} in base {radix}, {bits} bits"
+            );
+        }
+        assert_eq!(
+            integer(b"18446744073709551615", 10, 64, false),
+            Some(i128::from(u64::MAX))
+        );
+        assert_eq!(
+            integer(b"-9223372036854775808", 10, 64, true),
+            Some(i128::from(i64::MIN))
+        );
     }
 
     fn text(value: i128, radix: i64, signed: bool) -> String {

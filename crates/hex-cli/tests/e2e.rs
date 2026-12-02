@@ -3368,6 +3368,44 @@ fn strings_like_javascript() {
 }
 
 #[test]
+fn integer_text_and_substrings_at_their_edges() {
+    // T254: `Int.toString`, `Int.parse`, `String.indexOf` and `slice` at
+    // the ends of their ranges: the two ends of every width, signs, a
+    // radix, text that is no number, short strings (kept in their value)
+    // and long ones, multibyte text, and indexes past either end.
+    let run = run(
+        "text_edges",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log((Int.toString(0), Int.toString(-1), Int.toString(7), Int.toString(100), Int.toString(99), Int.toString(1000000)))
+  Console.log((Int.toString(Int.maxValue), Int.toString(Int.minValue), U64.toString(U64.maxValue), U128.toString(U128.maxValue)))
+  Console.log((I128.toString(I128.minValue), I128.toString(I128.maxValue), I8.toString(I8.minValue), U8.toString(U8.maxValue)))
+  Console.log((Int.toString(255, ~radix=16), Int.toString(-255, ~radix=16), Int.toString(Int.minValue, ~radix=2), Int.toString(Int.maxValue, ~radix=36), U64.toString(U64.maxValue, ~radix=16), U128.toString(U128.maxValue, ~radix=36)))
+  Console.log((Int.parse("0"), Int.parse("-0"), Int.parse("+0"), Int.parse("007"), Int.parse("9223372036854775807"), Int.parse("-9223372036854775808")))
+  Console.log((Int.parse("9223372036854775808"), Int.parse("-9223372036854775809"), Int.parse("99999999999999999999999999"), Int.parse(""), Int.parse("+"), Int.parse("-")))
+  Console.log((Int.parse(" 1"), Int.parse("1 "), Int.parse("1.5"), Int.parse("--1"), Int.parse("1e3"), Int.parse("é"), Int.parse("١٢")))
+  Console.log((Int.parse("ff", ~radix=16), Int.parse("FF", ~radix=16), Int.parse("-zz", ~radix=36), Int.parse("12", ~radix=2), Int.parse("0x10", ~radix=16)))
+  Console.log((I8.parse("127"), I8.parse("128"), I8.parse("-128"), I8.parse("-129"), U8.parse("255"), U8.parse("256"), U8.parse("-1"), U8.parse("+5")))
+  Console.log((U64.parse("18446744073709551615"), U64.parse("18446744073709551616"), U64.parse("-0"), I64.parse("9223372036854775807")))
+  Console.log((U128.parse("340282366920938463463374607431768211455"), U128.parse("340282366920938463463374607431768211456"), I128.parse("-170141183460469231731687303715884105728"), I128.parse("170141183460469231731687303715884105728"), I128.parse("12"), U128.parse("-1")))
+  let t = "the quick brown fox"
+  Console.log((t->String.slice(4, 9), t->String.slice(0, 3), t->String.slice(4, 5), t->String.slice(-3, 100), t->String.slice(-100, 3), t->String.slice(5, 5), t->String.slice(9, 4), t->String.slice(19, 30), t->String.slice(0, 19)))
+  let w = "日本語のテキスト"
+  Console.log((w->String.slice(0, 3), w->String.slice(3, 9), w->String.slice(-3, 100), w->String.slice(0, 0), w->String.slice(0, -21), w->String.slice(-24, 6)))
+  Console.log(("1234567"->String.slice(0, 7), "12345678"->String.slice(0, 8), "12345678"->String.slice(1, 8), "12345678"->String.slice(0, 7), ""->String.slice(0, 5), ""->String.slice(-2, -1)))
+  let hay = `${String.repeat("abcdefghij", 100)}needle${String.repeat("xyz", 10)}`
+  Console.log((hay->String.indexOf("needle"), hay->String.indexOf("zzzz"), hay->String.indexOf("j"), hay->String.indexOf("jneedlex"), hay->String.indexOf("xyzxyz"), hay->String.indexOf(""), hay->String.indexOf(hay), hay->String.indexOf(`${hay}x`)))
+  Console.log((""->String.indexOf(""), ""->String.indexOf("a"), "a"->String.indexOf("ab"), "日本語のテキスト"->String.indexOf("テ"), "日本語のテキスト"->String.indexOf("本語"), "a😀b😀c"->String.indexOf("😀c"), "héllo, wörld"->String.indexOf("ö")))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    insta::assert_snapshot!(run.stdout);
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn slicing_a_string_wrongly_panics_at_the_call() {
     let body = |range: &str| format!("  let s = \"héllo\"\n  let _ = s->String.slice({range})");
     let message = "slice 0..2 cuts the character at byte 2";
