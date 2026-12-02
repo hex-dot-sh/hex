@@ -14454,8 +14454,11 @@ Html.css: "blue" is not a hex color: 3, 4, 6 or 8 hex digits, without "#"
         count.expect("HEX_STATS").parse::<u64>().unwrap()
     };
     let (few, many) = (allocated("10", "quiet"), allocated("5000", "quiet"));
-    // Two tasks may both compute a value the first time: a few more.
-    assert!(many < few + 100, "{few} then {many}");
+    // Each of the eight tasks may compute `style()` the first time it is
+    // reached, before one of them keeps it (about 16 objects each, so up to
+    // 128 more in either run, by the order the tasks run in). Computed each
+    // time, the 4,990 rounds more would allocate some 640,000 more.
+    assert!(many < few + 1000, "{few} then {many}");
     // `build(2000)` reaches more objects than a kept value may: it is
     // computed each time: two thousand strings and an array a round.
     let (few, many) = (allocated("2", "big"), allocated("4", "big"));

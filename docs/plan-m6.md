@@ -3137,7 +3137,9 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     (T261), yang lolos sendiri di debug dan release: delapan task yang
     berebut menghitung nilai sekali mengalokasi 55–119 objek (16 per
     task), sebelum dan sesudah T248, sedangkan batasnya 100. Linux arm64
-    `--quick` lolos (1.148 test).
+    `--quick` lolos (1.148 test). Sesudah merge, batas test itu menjadi
+    1.000 (delapan task paling banyak sekitar 128 objek lebih; tanpa
+    disimpan sekitar 640.000 lebih).
 - [ ] **T249: Nilai kecil yang dikembalikan fungsi tanpa alokasi**
   (lanjutan D132).
   - **Terukur:** fungsi yang tidak di-inline dan mengembalikan `(int,
