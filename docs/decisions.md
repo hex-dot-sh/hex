@@ -170,7 +170,7 @@ Masih di sini (2026-11-14):
 | D310 | diputuskan | cache compile workspace menyimpan entri lama (T262, D291 (b)): batas ukuran, siapa yang membuang, dan apakah paket tunggal ikut; sesuai usulan (Damaera, 2026-12-02), dibuat di T262 |
 | D311 | diputuskan | cakupan M7 (`docs/plan-m7.md`, draf): deriving tingkat 1, `Validate` dan `Env.load`, kontrak route, pustaka test halaman, perubahan bahasa kecil (D260 (C), D276 (C)) dan replikasi Turso; deriving dulu; M7 sebelum v0.1; `examples/m7/` (Damaera, 2026-12-02); belum: rencananya disetujui |
 | D312 | diputuskan | replikasi di atas Turso: fase di M7, bukan M8 (Damaera, 2026-12-02); bentuknya diputuskan di fase itu |
-| D313 | terbuka | WASM untuk playground: bentuk (compile di server, semuanya di browser, atau gabungan), cakupan (dengan atau tanpa `Task`) dan letak (rencana terpisah, M7, atau depan M8); parser dan type checker di wasm terukur 0,45 MB brotli |
+| D313 | diputuskan | WASM untuk playground: tidak ada playground dulu, tanpa tugas (Damaera, 2026-12-02); bentuk, cakupan dan letak tidak dijawab; parser dan type checker di wasm terukur 0,45 MB brotli, tetapi belum ada yang menjalankan program; `/play` (LRN3, LRN4) ditanyakan terpisah |
 
 ---
 
@@ -11001,4 +11001,12 @@ Masih di sini (2026-11-14):
   bersama rilis publik (D251) dan M7 jatuh sebelum v0.1 (D311), jadi
   wasm perlu selesai sebelum rilis tanpa membesarkan M7 atau menunggu
   M8.
-- **Status:** terbuka (ditanyakan 2026-12-02)
+- **Keputusan (Damaera, 2026-12-02):** tidak ada playground dulu.
+  Sesudah melihat angka di atas dan bahwa kedua bentuk masih butuh mesin
+  eksekusi yang belum ada, (a), (b) dan (c) tidak dijawab: tidak ada
+  pekerjaan WASM untuk playground, di M7 maupun sebagai rencana sendiri.
+  Run tetap seperti D306 (b): paling cepat sesudah T311 di M8.
+  Pengukuran di atas disimpan untuk saat pertanyaan ini dibuka lagi.
+  Halaman `/play` dan tautan Play di header (LRN3, LRN4, D304 dan
+  D306 (a)) ditanyakan terpisah.
+- **Status:** diputuskan (Damaera, 2026-12-02): ditunda, tanpa tugas

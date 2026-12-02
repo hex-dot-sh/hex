@@ -620,6 +620,8 @@ dan itu ditanyakan dulu.
   penulis, replikasi untuk `Sqlite` (SQLite C) dan Postgres, dan Turso
   Cloud.
 - **Platform:** Windows (D113).
+- **WASM dan playground:** tidak di M7 (D313). Backend wasm tetap T311
+  di draf M8.
 - **Rencana terpisah:** coverage (`docs/plan-coverage.md`), aturan
   produk yang diperiksa mesin (`docs/plan-formal.md`), dan dokumentasi
   hex.sh (`docs/plan-learn.md`).

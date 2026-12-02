@@ -99,7 +99,8 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   (DOC14): `scripts/docs.sh` menulis `site/web/dist/` (101 halaman saat itu,
   `404.html` di antaranya, kode berwarna, pencarian, setiap tautan dicek saat build),
   dijaga test e2e `docs_site`. Belum di-host: terbit bersama rilis publik bahasa, di `hex.sh`
-  (D251, DOC15). Playground (DOC16, D215) belum diputuskan.
+  (D251, DOC15). Playground: tidak dulu (D306, D313); Run paling cepat
+  sesudah WASM di M8 (T311).
 - Situs hex.sh (`docs/plan-web.md`, selesai 2026-12-02; D288–D290):
   `site/web` (situs dokumentasi pindah ke sini) dengan landing page,
   `/install` dan `/design`, memakai design system Aurelle yang dibuat
