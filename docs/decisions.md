@@ -10950,6 +10950,16 @@ Masih di sini (2026-11-14):
       (`lower`, `rc`, `inline` ada di `hex-codegen`, satu crate dengan
       Cranelift dan LLVM), interpreter IR, dan fungsi runtime (string,
       array, `Map`, JSON) untuk wasm.
+    - **Build itu belum menjalankan program:** `Console.log("a")` lolos
+      cek tipe tetapi tidak mencetak apa-apa. Yang kurang untuk sampai
+      ke sana, diperiksa hari itu juga: `cargo check -p hex-codegen
+      --target wasm32-unknown-unknown` gagal, karena `hex-codegen`
+      bergantung pada `hex-runtime` (untuk tata letak objek dan array,
+      `unwind` dan `task`), dan `hex-runtime` membawa `ring` dan SQLite
+      yang tidak di-build untuk target itu. IR-nya sendiri kecil
+      (`ir.rs` 841 baris), tetapi program memanggil runtime lewat 363
+      fungsi `hex_*`, yang harus ada untuk wasm atau ditulis ulang di
+      interpreter.
 - **Pertanyaan dan opsi:**
   - (a) **Bentuk.**
     - (a1) Compile di server, jalan di browser (D306 (b2)): `hex build
