@@ -19,10 +19,13 @@ use crate::string::hex_string_new;
 
 /// Where the length is, which compiled code reads.
 pub const LEN: usize = HEADER_SIZE;
-const CAP: usize = HEADER_SIZE + 8;
+/// Where the capacity is, which compiled code reads to push (T248).
+pub const CAP: usize = HEADER_SIZE + 8;
 /// Where the address of the first element is, which compiled code reads.
 pub const DATA: usize = HEADER_SIZE + 16;
-const OWNER: usize = HEADER_SIZE + 24;
+/// Where the owner is, which compiled code reads to tell whether the array
+/// can change in place (T248).
+pub const OWNER: usize = HEADER_SIZE + 24;
 const SIZE: usize = HEADER_SIZE + 32;
 const OBJECTS: usize = HEADER_SIZE + 36;
 const ARRAY_SIZE: usize = HEADER_SIZE + 40;
@@ -129,7 +132,9 @@ pub unsafe extern "C" fn hex_array_join(object: *const Header, sep: *const Heade
 }
 
 /// Whether `object` can be changed in place: it owns its buffer and this
-/// is the only reference to it.
+/// is the only reference to it. Compiled code tests the owner and the
+/// count itself, and calls this only for a shared array whose count is 1
+/// (T248), as for [`crate::object::hex_is_unique`].
 ///
 /// # Safety
 ///
@@ -162,6 +167,77 @@ pub unsafe extern "C" fn hex_array_copy(object: *const Header) -> *mut Header {
     copy
 }
 
+/// A new array holding `count` elements of `size` bytes from `from`, then
+/// as many as `more` holds from `more_from`, copied in one step each
+/// (T248); the objects among them get one more reference.
+unsafe fn copied(parts: [(*const u8, u64); 2], size: usize, objects: bool) -> *mut Header {
+    let count = parts[0].1 + parts[1].1;
+    let array = owning(count, count, size, objects);
+    let mut at = data(array);
+    for (from, count) in parts {
+        let bytes = count as usize * size;
+        if bytes > 0 {
+            std::ptr::copy_nonoverlapping(from, at, bytes);
+            at = at.add(bytes);
+        }
+    }
+    if objects {
+        for index in 0..count {
+            hex_inc(object_at(array, index));
+        }
+    }
+    array
+}
+
+/// A new array with the elements of `object` from `from` to `until`, not
+/// included, or none when `until` is not past `from` (`Array.slice`, T248):
+/// both are indexes of it, which `Array.slice` clamped. `size` and
+/// `objects` describe its elements, as for [`hex_array_new`].
+///
+/// # Safety
+///
+/// `object` must be a live array whose elements are as `size` and
+/// `objects` say, and `from` and `until` at most its length.
+#[no_mangle]
+pub unsafe extern "C" fn hex_array_copy_range(
+    object: *const Header,
+    from: i64,
+    until: i64,
+    size: u64,
+    objects: bool,
+) -> *mut Header {
+    let size = size as usize;
+    let count = until.saturating_sub(from).max(0) as u64;
+    let start = data(object).wrapping_add(from.max(0) as usize * size);
+    copied(
+        [(start as *const u8, count), (std::ptr::null(), 0)],
+        size,
+        objects,
+    )
+}
+
+/// A new array with the elements of `first`, then those of `second`
+/// (`Array.concat`, T248). `size` and `objects` describe the elements of
+/// both, as for [`hex_array_new`].
+///
+/// # Safety
+///
+/// `first` and `second` must be live arrays whose elements are as `size`
+/// and `objects` say.
+#[no_mangle]
+pub unsafe extern "C" fn hex_array_concat(
+    first: *const Header,
+    second: *const Header,
+    size: u64,
+    objects: bool,
+) -> *mut Header {
+    let parts = [
+        (data(first) as *const u8, len(first)),
+        (data(second) as *const u8, len(second)),
+    ];
+    copied(parts, size as usize, objects)
+}
+
 /// The elements of `object` from `start` on, sharing its buffer.
 ///
 /// # Safety
@@ -184,6 +260,8 @@ pub unsafe extern "C" fn hex_array_slice(object: *const Header, start: u64) -> *
 
 /// Makes room for one more element at the end of `object`, which must be
 /// unique, and returns its index; the compiler then stores the element.
+/// Compiled code does this itself while the array has room, and calls
+/// this to grow it (T248).
 ///
 /// # Safety
 ///
@@ -421,6 +499,59 @@ mod tests {
             hex_dec(last);
             assert_eq!(bytes(&object_at(copy, 0)), b"c");
             hex_dec(copy);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn copy_range_and_concat_copy_in_one_step() {
+        // T248: the elements are copied, objects with one more reference,
+        // and the copies are arrays of their own.
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let texts = |array| {
+                (0..len(array))
+                    .map(|i| bytes(&object_at(array, i)).to_vec())
+                    .collect::<Vec<_>>()
+            };
+            let array = of_objects(&strings(&["a", "b", "c"]));
+            let part = hex_array_copy_range(array, 1, 3, 8, true);
+            assert_eq!(texts(part), [b"b".to_vec(), b"c".to_vec()]);
+            assert!(hex_array_is_unique(part));
+            let none = hex_array_copy_range(array, 2, 1, 8, true);
+            assert_eq!(len(none), 0);
+            let rest = hex_array_slice(array, 1);
+            let both = hex_array_concat(rest, part, 8, true);
+            assert_eq!(texts(both), [b"b", b"c", b"b", b"c"].map(|t| t.to_vec()));
+            for array in [array, part, none, rest] {
+                hex_dec(array);
+            }
+            assert_eq!(texts(both)[3], b"c");
+            hex_dec(both);
+            // Not objects: four-byte elements, and none at all.
+            let ints = hex_array_new(3, 4, false);
+            for i in 0..3 {
+                (data(ints) as *mut u32).add(i).write(i as u32 + 1);
+            }
+            let empty = hex_array_new(0, 4, false);
+            let twice = hex_array_concat(ints, ints, 4, false);
+            let once = hex_array_concat(empty, ints, 4, false);
+            let read = |array: *mut Header| {
+                (0..len(array) as usize)
+                    .map(|i| (data(array) as *const u32).add(i).read())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(read(twice), [1, 2, 3, 1, 2, 3]);
+            assert_eq!(read(once), [1, 2, 3]);
+            let middle = hex_array_copy_range(twice, 2, 4, 4, false);
+            assert_eq!(read(middle), [3, 1]);
+            let units = hex_array_new(2, 0, false);
+            let four = hex_array_concat(units, units, 0, false);
+            assert_eq!(len(four), 4);
+            for array in [ints, empty, twice, once, middle, units, four] {
+                hex_dec(array);
+            }
         }
         assert_eq!(live_objects(), live);
     }

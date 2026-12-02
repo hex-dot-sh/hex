@@ -214,6 +214,7 @@ impl Lowerer<'_> {
             }
             crate::inline::inline(&mut program, &self.uncounted);
             crate::checks::remove(&mut program, &self.uncounted);
+            crate::unique::hoist(&mut program, &self.uncounted);
         }
         rc::insert_all(&mut program, &self.uncounted);
         Ok(program)

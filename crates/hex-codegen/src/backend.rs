@@ -63,6 +63,8 @@ const DROP_OFFSET: i32 = std::mem::offset_of!(hex_runtime::object::Header, drop)
 /// Where an array's length and the address of its elements are.
 const ARRAY_LEN: i32 = hex_runtime::array::LEN as i32;
 const ARRAY_DATA: i32 = hex_runtime::array::DATA as i32;
+const ARRAY_CAP: i32 = hex_runtime::array::CAP as i32;
+const ARRAY_OWNER: i32 = hex_runtime::array::OWNER as i32;
 
 /// How much to optimize.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1154,6 +1156,68 @@ impl Emit<'_, '_> {
         b.ins().iadd(data, offset)
     }
 
+    /// Whether `object` is unique (T83): a count of 1, and, while the task
+    /// has an arena, its tag (T87, D65); a shared one with a count of 1
+    /// through the runtime, which unshares it (T85). An array must also
+    /// own its buffer (`array`, T248): a slice of another array's never
+    /// changes in place.
+    fn unique(&mut self, b: &mut FunctionBuilder, object: ClifValue, array: bool) -> ClifValue {
+        let pointer = self.backend.pointer();
+        let flags = MemFlagsData::trusted();
+        let symbol = if array {
+            "hex_array_is_unique"
+        } else {
+            "hex_is_unique"
+        };
+        let join = b.create_block();
+        b.append_block_param(join, types::I8);
+        if array {
+            // A slice is never unique; its owner is the array whose buffer
+            // it shares.
+            let owner = b.ins().load(pointer, flags, object, ARRAY_OWNER);
+            let owns = b.create_block();
+            let no = b.ins().iconst(types::I8, 0);
+            b.ins().brif(owner, join, &[BlockArg::Value(no)], owns, &[]);
+            b.switch_to_block(owns);
+        }
+        let count = b.ins().load(types::I64, flags, object, 0);
+        // A `bool` is an `i8`, as `icmp` gives.
+        let one = b.ins().icmp_imm_u(IntCC::Equal, count, 1);
+        let (alone, other, slow) = (b.create_block(), b.create_block(), b.create_block());
+        b.ins().brif(one, alone, &[], other, &[]);
+        // Only an object of the task's innermost arena, if it has
+        // one, is unique (T87, D65): its tag, the top half of its
+        // size, against the one in the task's header.
+        // Without an arena, a count of 1 is enough.
+        b.switch_to_block(alone);
+        let sp = b.ins().get_stack_pointer(pointer);
+        let last = b.ins().bor_imm_u(sp, (task::STACK_ALIGN - 1) as i64);
+        let current = b
+            .ins()
+            .load(types::I64, flags, last, task::header_field(task::ARENA_TAG));
+        let tagged = b.create_block();
+        b.ins()
+            .brif(current, tagged, &[], join, &[BlockArg::Value(one)]);
+        b.switch_to_block(tagged);
+        let size = b.ins().load(types::I64, flags, object, SIZE_OFFSET);
+        let tag = b.ins().ushr_imm_u(size, 32);
+        let same = b.ins().icmp(IntCC::Equal, tag, current);
+        b.ins().jump(join, &[BlockArg::Value(same)]);
+        b.switch_to_block(other);
+        let shared_one = SHARED as i64 + 1;
+        let alone = b.ins().icmp_imm_u(IntCC::Equal, count, shared_one);
+        b.ins()
+            .brif(alone, slow, &[], join, &[BlockArg::Value(alone)]);
+        b.switch_to_block(slow);
+        b.set_cold_block(slow);
+        let unique = self
+            .call_runtime(b, symbol, &[object])
+            .expect("a uniqueness check gives a bool");
+        b.ins().jump(join, &[BlockArg::Value(unique)]);
+        b.switch_to_block(join);
+        b.block_params(join)[0]
+    }
+
     fn call_runtime(
         &mut self,
         b: &mut FunctionBuilder,
@@ -1451,51 +1515,30 @@ impl Emit<'_, '_> {
                 self.call(b, Callee::Direct(f), &args)
             }
             // Inline, as it is checked before every release of a known
-            // shape (T83): the count is the object's first word, and a
-            // shared or static object's never reads 1. A shared one whose
-            // count is 1 is unique too, and the runtime unshares it (T85).
-            Value::Runtime("hex_is_unique", args) => {
+            // shape (T83) and every change of an array (T248).
+            Value::Runtime(symbol @ ("hex_is_unique" | "hex_array_is_unique"), args) => {
                 let object = self.get(b, args[0]).expect("an object");
-                let count = b.ins().load(types::I64, flags, object, 0);
-                // A `bool` is an `i8`, as `icmp` gives.
-                let one = b.ins().icmp_imm_u(IntCC::Equal, count, 1);
-                let (alone, other, slow, join) = (
-                    b.create_block(),
-                    b.create_block(),
-                    b.create_block(),
-                    b.create_block(),
-                );
-                b.append_block_param(join, types::I8);
-                b.ins().brif(one, alone, &[], other, &[]);
-                // Only an object of the task's innermost arena, if it has
-                // one, is unique (T87, D65): its tag, the top half of its
-                // size, against the one in the task's header.
-                // Without an arena, a count of 1 is enough.
-                b.switch_to_block(alone);
-                let sp = b.ins().get_stack_pointer(pointer);
-                let last = b.ins().bor_imm_u(sp, (task::STACK_ALIGN - 1) as i64);
-                let current =
-                    b.ins()
-                        .load(types::I64, flags, last, task::header_field(task::ARENA_TAG));
-                let tagged = b.create_block();
-                b.ins()
-                    .brif(current, tagged, &[], join, &[BlockArg::Value(one)]);
-                b.switch_to_block(tagged);
-                let size = b.ins().load(types::I64, flags, object, SIZE_OFFSET);
-                let tag = b.ins().ushr_imm_u(size, 32);
-                let same = b.ins().icmp(IntCC::Equal, tag, current);
-                b.ins().jump(join, &[BlockArg::Value(same)]);
-                b.switch_to_block(other);
-                let shared_one = SHARED as i64 + 1;
-                let alone = b.ins().icmp_imm_u(IntCC::Equal, count, shared_one);
-                b.ins()
-                    .brif(alone, slow, &[], join, &[BlockArg::Value(alone)]);
+                Some(self.unique(b, object, *symbol == "hex_array_is_unique"))
+            }
+            // Inline while the array has room (T248); the runtime grows it.
+            Value::Runtime("hex_array_push_slot", args) => {
+                let array = self.get(b, args[0]).expect("an array");
+                let len = b.ins().load(types::I64, flags, array, ARRAY_LEN);
+                let cap = b.ins().load(types::I64, flags, array, ARRAY_CAP);
+                let room = b.ins().icmp(IntCC::UnsignedLessThan, len, cap);
+                let (fast, slow, join) = (b.create_block(), b.create_block(), b.create_block());
+                b.append_block_param(join, types::I64);
+                b.ins().brif(room, fast, &[], slow, &[]);
+                b.switch_to_block(fast);
+                let more = b.ins().iadd_imm_u(len, 1);
+                b.ins().store(flags, more, array, ARRAY_LEN);
+                b.ins().jump(join, &[BlockArg::Value(len)]);
                 b.switch_to_block(slow);
                 b.set_cold_block(slow);
-                let unique = self
-                    .call_runtime(b, "hex_is_unique", &[object])
-                    .expect("hex_is_unique gives a bool");
-                b.ins().jump(join, &[BlockArg::Value(unique)]);
+                let index = self
+                    .call_runtime(b, "hex_array_push_slot", &[array])
+                    .expect("hex_array_push_slot gives an index");
+                b.ins().jump(join, &[BlockArg::Value(index)]);
                 b.switch_to_block(join);
                 Some(b.block_params(join)[0])
             }

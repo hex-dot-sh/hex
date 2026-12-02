@@ -2771,6 +2771,158 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn arrays_change_in_place_only_when_unique() {
+    // T248: the test that makes an array unique before a write or a push
+    // is compiled inline, and in a release build done once per loop; a
+    // push with room left is inline too; `slice` and `concat` copy in one
+    // step. An array that another name, a slice, an arena or a `Shared`
+    // value also holds is still copied first, in a loop too, and the leak
+    // check finds nothing.
+    let run = run(
+        "inplace",
+        r#"type point = {mut x: int, mut y: int}
+
+let bump = (mut xs: array<int>) => {
+  for i in 0 to Array.length(xs) - 1 { xs[i] = xs[i] + 1 }
+  xs
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  // Two names, then a write and a push: the other keeps its elements.
+  let mut xs = [1, 2, 3]
+  let ys = xs
+  xs[0] = 10
+  xs->Array.push(4)
+  Console.log(`${xs} ${ys}`)
+  // In a loop: the first write copies, the others change the copy, and
+  // an alias taken inside the loop is copied from again.
+  let mut zs = Array.make(4, 0)
+  let start = zs
+  let mut seen = []
+  for i in 0 to 7 {
+    zs[i % 4] = i
+    zs->Array.push(i)
+    if i == 3 { seen->Array.push(zs) }
+  }
+  Console.log(`${start} ${zs} ${seen}`)
+  // Pushed past the capacity, with the other name still there.
+  let mut grow = [0]
+  let _ = grow->Array.pop
+  for i in 0 to 9 {
+    let before = grow
+    grow->Array.push(i)
+    if Array.length(before) + 1 != Array.length(grow) { Console.log("wrong") }
+  }
+  Console.log(grow)
+  // A slice of another array's buffer: written, it is copied.
+  let all = [1, 2, 3, 4, 5]
+  let mut rest = switch all {
+  | [_, ...rest] => rest
+  | [] => []
+  }
+  rest[0] = 20
+  rest->Array.push(6)
+  Console.log(`${all} ${rest}`)
+  // Records and strings as elements, and nested arrays.
+  let mut ps = [{x: 1, y: 2}, {x: 3, y: 4}]
+  let qs = ps
+  for i in 0 to 3 { ps[i % 2].y = i }
+  ps->Array.push({x: 5, y: 6})
+  Console.log(`${ps} ${qs}`)
+  let mut words = ["a"]
+  let other = words
+  for i in 0 to 4 { words->Array.push(`w${i}`) }
+  Console.log(`${words} ${other}`)
+  let mut g = [[0, 0], [0, 0]]
+  let h = g
+  for i in 0 to 3 { g[i % 2][i / 2] = i }
+  Console.log(`${g} ${h}`)
+  // A `mut` parameter and its caller's array.
+  let base = [1, 2]
+  Console.log(`${bump(base)} ${base}`)
+  // In an arena: the older array is copied in before it changes.
+  let mut old = [1, 2, 3]
+  let kept = Arena.scope(() => {
+    let mut mine = old
+    mine[0] = 100
+    for i in 0 to 9 { mine->Array.push(i) }
+    mine
+  })
+  old[1] = 200
+  Console.log(`${old} ${kept}`)
+  // In a `Shared`: the stored array is not changed by a write outside.
+  let cell = Shared.make([1, 2])
+  let mut got = cell->Shared.get
+  got[0] = 50
+  got->Array.push(3)
+  let _ = cell->Shared.update(a => {
+    let mut b = a
+    b->Array.push(9)
+    b[0] = 7
+    b
+  })
+  Console.log(`${got} ${cell->Shared.get}`)
+  // Across tasks: each changes its own.
+  let shared = [0, 0, 0]
+  let (a, b) = Task.both(() => {
+    let mut mine = shared
+    for i in 0 to 99 { mine[i % 3] = mine[i % 3] + 1 }
+    mine->Array.push(1)
+    mine
+  }, () => {
+    let mut mine = shared
+    for i in 0 to 99 { mine->Array.push(i) }
+    Array.length(mine)
+  })
+  Console.log(`${a} ${b} ${shared}`)
+  // A loop inside one that keeps what the inner one changed, and a loop
+  // that never runs.
+  let mut m = [0, 0]
+  let mut snaps = []
+  for r in 0 to 2 {
+    for i in 0 to 1 { m[i] = m[i] + r }
+    snaps->Array.push(m)
+  }
+  let frozen = m
+  for i in 0 to -1 { m[i] = 9 }
+  Console.log(`${m} ${snaps} ${frozen}`)
+  // slice and concat.
+  let base2 = [1, 2, 3, 4, 5]
+  let mut part = base2->Array.slice(1, 4)
+  part[0] = 0
+  let both = Array.concat(part, base2)
+  Console.log(`${base2} ${part} ${both} ${base2->Array.slice(-2, 99)} ${base2->Array.slice(3, 1)}`)
+  let strs = ["x", "y", "z"]
+  let joined = Array.concat(strs->Array.slice(1, 3), strs)
+  Console.log(`${joined} ${Array.concat([], [])} ${Array.concat([[1]], [[2], []])}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"[10, 2, 3, 4] [1, 2, 3]
+[0, 0, 0, 0] [4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7] [[0, 1, 2, 3, 0, 1, 2, 3]]
+[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+[1, 2, 3, 4, 5] [20, 3, 4, 5, 6]
+[{x: 1, y: 2}, {x: 3, y: 3}, {x: 5, y: 6}] [{x: 1, y: 2}, {x: 3, y: 4}]
+["a", "w0", "w1", "w2", "w3", "w4"] ["a"]
+[[0, 2], [1, 3]] [[0, 0], [0, 0]]
+[2, 3] [1, 2]
+[1, 200, 3] [100, 2, 3, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+[50, 2, 3] [7, 2, 9]
+[34, 33, 33, 1] 103 [0, 0, 0]
+[3, 3] [[0, 0], [1, 1], [3, 3]] [3, 3]
+[1, 2, 3, 4, 5] [0, 3, 4] [0, 3, 4, 1, 2, 3, 4, 5] [4, 5] []
+["y", "z", "x", "y", "z"] [] [[1], [2], []]
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn indexing_outside_an_array_panics() {
     let message = "index 3 out of bounds for array of length 3";
     panics(

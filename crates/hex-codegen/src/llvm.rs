@@ -73,6 +73,12 @@ const DROP_OFFSET: u64 = std::mem::offset_of!(hex_runtime::object::Header, drop)
 /// Where an array's length and the address of its elements are.
 const ARRAY_LEN: u64 = hex_runtime::array::LEN as u64;
 const ARRAY_DATA: u64 = hex_runtime::array::DATA as u64;
+const ARRAY_CAP: u64 = hex_runtime::array::CAP as u64;
+const ARRAY_OWNER: u64 = hex_runtime::array::OWNER as u64;
+const U64: Ty = Ty::Int {
+    bits: 64,
+    signed: false,
+};
 
 /// LLVM's `tailcc` calling convention.
 const TAILCC: u32 = 18;
@@ -1808,7 +1814,9 @@ impl<'ctx> Emit<'_, 'ctx> {
                 let call = self.direct_call(*callee, args)?;
                 basic(call.try_as_basic_value())
             }
-            Value::Runtime("hex_is_unique", args) => Some(self.is_unique(args[0])?),
+            Value::Runtime("hex_is_unique", args) => Some(self.is_unique(args[0], false)?),
+            Value::Runtime("hex_array_is_unique", args) => Some(self.is_unique(args[0], true)?),
+            Value::Runtime("hex_array_push_slot", args) => Some(self.push_slot(args[0])?),
             Value::Runtime(symbol, args) => {
                 let mut values = Vec::new();
                 for a in args {
@@ -2007,15 +2015,11 @@ impl<'ctx> Emit<'_, 'ctx> {
 
     /// Whether the object in `var` is unique (see the Cranelift backend):
     /// a count of 1, and, while the task has an arena, its tag (T87); a
-    /// shared one with a count of 1 through the runtime (T85).
-    fn is_unique(&mut self, var: VarId) -> Result<BasicValueEnum<'ctx>> {
+    /// shared one with a count of 1 through the runtime (T85). An `array`
+    /// must also own its buffer (T248).
+    fn is_unique(&mut self, var: VarId, array: bool) -> Result<BasicValueEnum<'ctx>> {
         let object = self.get_ptr(var)?;
         let i64 = self.gen.i64();
-        let count = self.load(i64.into(), object, 0)?.into_int_value();
-        let one = self
-            .builder
-            .build_int_compare(IntPredicate::EQ, count, self.i64(1), "")
-            .map_err(err)?;
         let (alone, tagged, other, slow, join) = (
             self.block_named("alone"),
             self.block_named("tagged"),
@@ -2023,10 +2027,32 @@ impl<'ctx> Emit<'_, 'ctx> {
             self.block_named("slow"),
             self.block_named("unique"),
         );
+        let mut incoming: Vec<(IntValue<'ctx>, BasicBlock<'ctx>)> = Vec::new();
+        if array {
+            // A slice is never unique; its owner is the array whose buffer
+            // it shares.
+            let owner = self.load(i64.into(), object, ARRAY_OWNER)?.into_int_value();
+            let sliced = self
+                .builder
+                .build_int_compare(IntPredicate::NE, owner, self.i64(0), "")
+                .map_err(err)?;
+            let owns = self.block_named("owns");
+            let no = self.gen.context.bool_type().const_zero();
+            let here = self.builder.get_insert_block().expect("a block");
+            incoming.push((no, here));
+            self.builder
+                .build_conditional_branch(sliced, join, owns)
+                .map_err(err)?;
+            self.builder.position_at_end(owns);
+        }
+        let count = self.load(i64.into(), object, 0)?.into_int_value();
+        let one = self
+            .builder
+            .build_int_compare(IntPredicate::EQ, count, self.i64(1), "")
+            .map_err(err)?;
         self.builder
             .build_conditional_branch(one, alone, other)
             .map_err(err)?;
-        let mut incoming: Vec<(IntValue<'ctx>, BasicBlock<'ctx>)> = Vec::new();
         // A count of 1: unique without an arena, else by its tag.
         self.builder.position_at_end(alone);
         let header = self.header()?;
@@ -2066,8 +2092,13 @@ impl<'ctx> Emit<'_, 'ctx> {
             .build_conditional_branch(shared_one, slow, join)
             .map_err(err)?;
         self.builder.position_at_end(slow);
+        let symbol = if array {
+            "hex_array_is_unique"
+        } else {
+            "hex_is_unique"
+        };
         let unique = self
-            .call_runtime("hex_is_unique", &[(object.into(), Ty::Obj)], Ty::Bool)?
+            .call_runtime(symbol, &[(object.into(), Ty::Obj)], Ty::Bool)?
             .expect("a bool")
             .into_int_value();
         let unique = self.truth(unique)?;
@@ -2082,6 +2113,46 @@ impl<'ctx> Emit<'_, 'ctx> {
             phi.add_incoming(&[(value as &dyn BasicValue, *block)]);
         }
         self.boolean(phi.as_basic_value().into_int_value())
+    }
+
+    /// Room for one more element at the end of the unique array in `var`,
+    /// and its index: inline while the array has room (T248), else the
+    /// runtime grows it.
+    fn push_slot(&mut self, var: VarId) -> Result<BasicValueEnum<'ctx>> {
+        let array = self.get_ptr(var)?;
+        let i64 = self.gen.i64();
+        let len = self.load(i64.into(), array, ARRAY_LEN)?.into_int_value();
+        let cap = self.load(i64.into(), array, ARRAY_CAP)?.into_int_value();
+        let room = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, len, cap, "")
+            .map_err(err)?;
+        let (fast, slow, join) = (
+            self.block_named("room"),
+            self.block_named("grow"),
+            self.block_named("pushed"),
+        );
+        self.builder
+            .build_conditional_branch(room, fast, slow)
+            .map_err(err)?;
+        self.builder.position_at_end(fast);
+        let more = self
+            .builder
+            .build_int_add(len, self.i64(1), "")
+            .map_err(err)?;
+        self.store(more.into(), array, ARRAY_LEN)?;
+        self.builder.build_unconditional_branch(join).map_err(err)?;
+        self.builder.position_at_end(slow);
+        let index = self
+            .call_runtime("hex_array_push_slot", &[(array.into(), Ty::Obj)], U64)?
+            .expect("an index")
+            .into_int_value();
+        let grown = self.builder.get_insert_block().expect("a block");
+        self.builder.build_unconditional_branch(join).map_err(err)?;
+        self.builder.position_at_end(join);
+        let phi = self.builder.build_phi(i64, "").map_err(err)?;
+        phi.add_incoming(&[(&len, fast), (&index, grown)]);
+        Ok(phi.as_basic_value())
     }
 
     /// A new object for constructor `tag` holding `fields`, where `alloc`

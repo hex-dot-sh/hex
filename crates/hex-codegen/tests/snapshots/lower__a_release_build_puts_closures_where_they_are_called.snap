@@ -30,17 +30,23 @@ fn Main.main(v0: borrowed obj) -> obj {
   if v37 {
     v38: i64 = 1
     v39: i64 = wrappingsub v34, v38
+    v82: bool = false
     loop in chunks, on cancel dec v32, v33 {
       v40: i64 = element v33[v35]
       on panic dec v32, v33
       v55: i64 = mul v40, v11 at 4:33
       v41 = v55
-      v42: bool = runtime hex_array_is_unique(v32)
-      if v42 {
+      if v82 {
       } else {
-        v43: obj = runtime hex_array_copy(v32)
-        dec v32
-        v32 = v43
+        v42: bool = runtime hex_array_is_unique(v32)
+        if v42 {
+        } else {
+          v43: obj = runtime hex_array_copy(v32)
+          dec v32
+          v32 = v43
+        }
+        v83: bool = true
+        v82 = v83
       }
       v44: i64 = runtime hex_array_push_slot(v32)
       store v32[v44] = v41

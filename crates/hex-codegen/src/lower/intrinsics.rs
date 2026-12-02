@@ -1009,6 +1009,23 @@ impl Builder<'_, '_> {
                     Value::Runtime("hex_array_with_capacity", vec![*n, size, objects]),
                 )
             }
+            // A copy of part of an array, or of two, in one step (T248).
+            (("Array", "copyRange"), [_, _, _]) | (("Array", "joined"), [_, _]) => {
+                let element = self.cx.element_type(ret)?;
+                let element = self.cx.ty(&element, span);
+                let size = element_size(element);
+                let size = self.let_(U64, Value::Const(Const::Int(size.into())));
+                let objects = Const::Bool(element == Ty::Obj);
+                let objects = self.let_(Ty::Bool, Value::Const(objects));
+                let symbol = if name == "joined" {
+                    "hex_array_concat"
+                } else {
+                    "hex_array_copy_range"
+                };
+                let mut args = args.to_vec();
+                args.extend([size, objects]);
+                self.let_(Ty::Obj, Value::Runtime(symbol, args))
+            }
             _ => {
                 let (_, _, symbol) = RUNTIME
                     .iter()

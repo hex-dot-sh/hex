@@ -1,0 +1,168 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "format!(\"{fill}\\n{keeps}\")"
+---
+fn Main.fill(v0: i64) -> obj {
+  v1: i64 = 0
+  v2: u64 = 1
+  v3: u64 = 8
+  v4: bool = false
+  v5: obj = runtime hex_array_new(v2, v3, v4)
+  v6: i64 = 0
+  store v5[v6] = v1
+  v7 = v5
+  v8: i64 = 0
+  v9: i64 = 1
+  on panic dec v7
+  v10: i64 = sub v0, v9 at 3:19
+  v11 = v8
+  v12: bool = le v8, v10
+  if v12 {
+    v40: bool = false
+    loop in chunks, on cancel dec v7 {
+      v13: i64 = 0
+      v14: i64 = 0
+      v15: u64 = length v7
+      v16: u64 = int_to_int v14
+      v17: bool = lt v16, v15
+      if v17 {
+      } else {
+        dec v7
+        v18: obj = runtime hex_index_message(v14, v15)
+        on panic dec v18
+        panic v18 at 3:33
+      }
+      v20: i64 = element v7[v14]
+      on panic dec v7
+      v21: i64 = add v20, v11 at 3:39
+      v22: u64 = length v7
+      v23: u64 = int_to_int v13
+      v24: bool = lt v23, v22
+      if v24 {
+      } else {
+        dec v7
+        v25: obj = runtime hex_index_message(v13, v22)
+        on panic dec v25
+        panic v25 at 3:25
+      }
+      if v40 {
+      } else {
+        v27: bool = runtime hex_array_is_unique(v7)
+        if v27 {
+        } else {
+          v28: obj = runtime hex_array_copy(v7)
+          dec v7
+          v7 = v28
+        }
+        v41: bool = true
+        v40 = v41
+      }
+      store v7[v13] = v21
+      v29: unit = ()
+      if v40 {
+      } else {
+        v30: bool = runtime hex_array_is_unique(v7)
+        if v30 {
+        } else {
+          v31: obj = runtime hex_array_copy(v7)
+          dec v7
+          v7 = v31
+        }
+        v42: bool = true
+        v40 = v42
+      }
+      v32: i64 = runtime hex_array_push_slot(v7)
+      store v7[v32] = v11
+      v33: unit = ()
+    } step {
+      v34: bool = eq v11, v10
+      if v34 {
+        break
+      }
+      v36: i64 = 1
+      v37: i64 = wrappingadd v11, v36
+      v11 = v37
+    }
+  }
+  v38: unit = ()
+  return v7
+}
+
+fn Main.keeps(v0: i64) -> i64 {
+  v1: i64 = 0
+  v2: u64 = 1
+  v3: u64 = 8
+  v4: bool = false
+  v5: obj = runtime hex_array_new(v2, v3, v4)
+  v6: i64 = 0
+  store v5[v6] = v1
+  v7 = v5
+  v8: u64 = 0
+  v9: u64 = 8
+  v10: bool = true
+  v11: obj = runtime hex_array_new(v8, v9, v10)
+  v12 = v11
+  v13: i64 = 0
+  v14: i64 = 1
+  on panic dec v7, v12
+  v15: i64 = sub v0, v14 at 10:19
+  v16 = v13
+  v17: bool = le v13, v15
+  if v17 {
+    v38: bool = false
+    loop in chunks, on cancel dec v7, v12 {
+      v18: i64 = 0
+      v19: u64 = length v7
+      v20: u64 = int_to_int v18
+      v21: bool = lt v20, v19
+      if v21 {
+      } else {
+        dec v7
+        dec v12
+        v22: obj = runtime hex_index_message(v18, v19)
+        on panic dec v22
+        panic v22 at 10:25
+      }
+      v24: bool = runtime hex_array_is_unique(v7)
+      if v24 {
+      } else {
+        v25: obj = runtime hex_array_copy(v7)
+        dec v7
+        v7 = v25
+      }
+      store v7[v18] = v16
+      v26: unit = ()
+      if v38 {
+      } else {
+        v27: bool = runtime hex_array_is_unique(v12)
+        if v27 {
+        } else {
+          v28: obj = runtime hex_array_copy(v12)
+          dec v12
+          v12 = v28
+        }
+        v39: bool = true
+        v38 = v39
+      }
+      v29: i64 = runtime hex_array_push_slot(v12)
+      inc v7
+      store v12[v29] = v7
+      v30: unit = ()
+    } step {
+      v31: bool = eq v16, v15
+      if v31 {
+        dec v7
+        break
+      }
+      v33: i64 = 1
+      v34: i64 = wrappingadd v16, v33
+      v16 = v34
+    }
+  } else {
+    dec v7
+  }
+  v35: unit = ()
+  v36: i64 = length v12
+  dec v12
+  return v36
+}
