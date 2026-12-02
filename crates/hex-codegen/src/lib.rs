@@ -20,6 +20,7 @@ pub mod ir;
 pub mod llvm;
 pub mod lower;
 pub mod once;
+pub mod parts;
 pub mod rc;
 pub mod target;
 pub mod unique;

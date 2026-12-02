@@ -3140,7 +3140,7 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     `--quick` lolos (1.148 test). Sesudah merge, batas test itu menjadi
     1.000 (delapan task paling banyak sekitar 128 objek lebih; tanpa
     disimpan sekitar 640.000 lebih).
-- [ ] **T249: Nilai kecil yang dikembalikan fungsi tanpa alokasi**
+- [x] **T249: Nilai kecil yang dikembalikan fungsi tanpa alokasi**
   (lanjutan D132).
   - **Terukur:** fungsi yang tidak di-inline dan mengembalikan `(int,
     int)`, record dua field, `Some(int)` atau `Ok(int)` mengalokasi
@@ -3155,6 +3155,66 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     stack pemanggil; `option<skalar>` dan `result` sebagai tag dan isi.
     **Keputusan dulu,** seperti T201 dan T202: tata letaknya ditulis
     dan ditanyakan sebelum kode.
+  - **Catatan hasil (2026-12-02, macOS arm64, Apple M3 Pro; keputusan
+    D309 (a), kedua build, paling banyak 4 slot ditambah tag):** diukur
+    dulu tanpa kode: satu objek heap sekitar 170 instruksi per
+    panggilan, dan objek di stack (T86) pun masih 105–125 (`hex_dec`,
+    landing pad), jadi slot stack pemanggil hanya memberi sepertiga
+    untungnya.
+
+    Yang berubah (`crates/hex-codegen`):
+    - **`parts.rs` (baru):** fungsi Hex yang mengembalikan konstruktor
+      dengan paling banyak 4 slot field mendapat salinan `"<nama>
+      (parts)"` yang mengembalikan tag dan field sebagai nilai.
+      Pemanggil yang hanya membaca tag dan field (`switch`, `?`, `let
+      ... else`, destrukturisasi) memanggil salinan itu; yang menyimpan,
+      menampilkan atau meneruskan nilainya tetap memanggil fungsi asli.
+      Konstruktor di dalam fungsi yang hanya dibaca dengan cara yang
+      sama menjadi variabel. Panggilan ekor di antara salinan tetap
+      panggilan ekor (tata letaknya disatukan). Fungsi yang alamatnya
+      diambil, yang `export`, yang hanya dipanggil dari `export`
+      (`main`) dan runtime tidak berubah.
+    - **`ir.rs`:** `Function::parts`, `results v..` dan `part i of v`;
+      `rc.rs` dan `inline.rs` mengenalnya seperti definisi dan pemakaian
+      biasa. **`backend.rs`** memakai banyak nilai kembali Cranelift,
+      **`llvm.rs`** struct yang dikembalikan di register.
+    - **`llvm.rs`:** LLVM 19 (dead argument elimination) membuang bagian
+      yang tidak dibaca pemanggil dari fungsi internal yang berakhir
+      dengan `musttail` struct, lalu gagal mengompilasinya (`site/web
+      --release`, `Date.utc`); fungsi dengan bagian dan panggilan ekor
+      didaftarkan di `llvm.compiler.used`.
+
+    `bench/micro` (juta instruksi, `--release`, terkecil dari dua run;
+    Go dari `results.txt`):
+
+    | Program | Sebelum | Sesudah | Go | Alokasi sebelum → sesudah |
+    | --- | ---: | ---: | ---: | --- |
+    | `lang results` 20 jt | 11.681,7 | 1.409,1 | 1.907,1 | 60 jt → 3 |
+    | `lang options` 20 jt | 1.585,6 | 425,3 | 420,1 | 4 → 3 |
+    | `map counter` 5 jt | 5.827,4 | 2.946,1 | 662,6 | 20 jt → 5 jt |
+    | `map intLookup` 1 jt | 2.988,6 | 1.685,3 | 1.240,7 | 9 jt → 1 jt |
+    | `map intHas` 1 jt | 2.352,1 | 1.537,2 | | 6 jt → 1 jt |
+    | `map intDelete` 1 jt | 1.235,3 | 977,1 | 809,6 | 2 jt → 1 jt |
+    | `map strLookup` 500 rb | 2.379,3 | 1.505,6 | 1.501,1 | 6,5 jt → 1 jt |
+    | `map strCounter` 5 jt | 6.218,6 | 3.832,1 | | 20 jt → 5 jt |
+    | `map setAdd` 1 jt | 1.298,1 | 977,6 | | 3 jt → 1 jt |
+
+    `lang results` sekarang 0,74x Go (6,1x sebelumnya), `options` 1,0x.
+    `interp`, `rewrite`, `closureCall`, `partial`, `generic`, `fib`,
+    `collatz`, `wide`, `intInsert` dan `iterate` tidak berubah (±0,1%)
+    atau sedikit turun. `bench/check.sh --stats-only` tanpa regresi
+    (hanya hitungan yang turun; baseline diperbarui). Sisa `map counter`
+    adalah `ensure`, hash dan entri (T253).
+
+    Test: e2e baru `small_returned_values_come_back_without_objects`
+    (tuple, record, varian, `option<int>`, `result` lewat `?` dan `let
+    ... else`, generik, closure, rekursi ekor sejuta dalam, task; debug
+    dan `--release` sama, `HEX_LEAK_CHECK` bersih), snapshot IR
+    `a_release_build_returns_small_values_without_objects`, test LLVM
+    `a_tail_call_that_returns_parts_compiles`; tujuh snapshot IR lama
+    berubah ke salinan. Versi cache compile tidak naik (kuncinya CLIF).
+    `cargo test` penuh lolos di macOS; Linux arm64 `--quick` lolos
+    (1.159 test).
 - [x] **T250: Stack task didaur ulang.**
   - **Terukur:** satu spawn dan join 102 ribu instruksi dan 5 syscall,
     25x Go; `Task.both` 195 ribu, 27x; `Task.map` atas sejuta item 31x.

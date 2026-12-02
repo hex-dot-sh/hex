@@ -57,16 +57,12 @@ fn init() -> unit {
   v1: i64 = 1
   v2: i64 = add v0, v1 at 2:20
   v3: obj = str0
-  v4: obj = construct #0(v2, v3) drop drop(i64, obj) on stack
-  v5: i64 = field v4.0
-  v6: obj = peek v4.1
-  v13: bool = runtime hex_is_unique(v4)
-  if v13 {
-    free v4
-  } else {
-    inc v6
-    dec v4
-  }
+  v16: i32 = 0
+  v13 = v16
+  v14 = v2
+  v15 = v3
+  v5 = v14
+  v6 = v15
   v7 = v5
   v8 = v6
   set g1 = v7

@@ -265,7 +265,7 @@ impl Backend<'_> {
         }
     }
 
-    fn signature(&self, params: &[Ty], ret: Ty, conv: Conv) -> Signature {
+    fn signature(&self, params: &[Ty], ret: Ty, parts: &[Ty], conv: Conv) -> Signature {
         let pointer = self.pointer();
         let mut signature = Signature::new(self.call_conv(conv));
         // Across the C convention a narrow integer or `bool` is extended by
@@ -297,8 +297,10 @@ impl Backend<'_> {
                 signature.params.push(param(*ty, t));
             }
         }
-        if let Some(t) = clif_type(ret, pointer) {
-            signature.returns.push(param(ret, t));
+        for ty in std::iter::once(&ret).chain(parts) {
+            if let Some(t) = clif_type(*ty, pointer) {
+                signature.returns.push(param(*ty, t));
+            }
         }
         signature
     }
@@ -312,7 +314,7 @@ impl Backend<'_> {
                 .iter()
                 .map(|p| function.vars[p.0 as usize])
                 .collect();
-            let signature = self.signature(&params, function.ret, function.conv);
+            let signature = self.signature(&params, function.ret, &function.parts, function.conv);
             let (name, linkage) = match function.export {
                 Some(symbol) => (symbol.to_string(), Linkage::Export),
                 None => (symbol_name(index, &function.name), Linkage::Local),
@@ -398,7 +400,7 @@ impl Backend<'_> {
         } else {
             Conv::C
         };
-        let signature = self.signature(params, ret, conv);
+        let signature = self.signature(params, ret, &[], conv);
         let id = self
             .module
             .declare_function(symbol, Linkage::Import, &signature)
@@ -752,7 +754,8 @@ impl Backend<'_> {
             .map(|p| function.vars[p.0 as usize])
             .collect();
         let mut context = Context::new();
-        context.func.signature = self.signature(&params, function.ret, function.conv);
+        context.func.signature =
+            self.signature(&params, function.ret, &function.parts, function.conv);
         context.func.name = UserFuncName::user(0, index as u32);
 
         // Runtime functions this body calls, declared before building.
@@ -829,6 +832,9 @@ impl Backend<'_> {
             done: false,
             pending: None,
             held: Vec::new(),
+            parts: HashMap::new(),
+            last_parts: Vec::new(),
+            results: Vec::new(),
         };
         // Drop functions run inside `hex_dec`, which never nests them
         // deeply, and must not panic while a panic unwinds; the functions
@@ -918,6 +924,12 @@ struct Emit<'a, 'c> {
     pending: Option<Vec<VarId>>,
     /// The same for the statement being emitted.
     held: Vec<VarId>,
+    /// The values a call returned after its first, by the variable it set,
+    /// for [`Value::Part`] (D309), and those of the last call emitted.
+    parts: HashMap<VarId, Vec<ClifValue>>,
+    last_parts: Vec<ClifValue>,
+    /// What the next `return` gives after its own ([`Stmt::Results`]).
+    results: Vec<ClifValue>,
 }
 
 impl Emit<'_, '_> {
@@ -973,6 +985,15 @@ impl Emit<'_, '_> {
         b.block_params(join)[0]
     }
 
+    /// The first of the values a call returned; the others are kept for
+    /// [`Value::Part`].
+    fn first_of(&mut self, mut results: Vec<ClifValue>) -> Option<ClifValue> {
+        if results.len() > 1 {
+            self.last_parts = results.split_off(1);
+        }
+        results.first().copied()
+    }
+
     /// The objects the current statement's function holds, to release if
     /// it panics.
     fn held(&self, b: &mut FunctionBuilder) -> Vec<ClifValue> {
@@ -993,7 +1014,8 @@ impl Emit<'_, '_> {
                 Callee::Direct(f) => b.ins().call(f, args),
                 Callee::Indirect(sig, code) => b.ins().call_indirect(sig, code, args),
             };
-            return b.inst_results(call).first().copied();
+            let results = b.inst_results(call).to_vec();
+            return self.first_of(results);
         }
         let held = self.held(b);
         let sig = match callee {
@@ -1027,7 +1049,8 @@ impl Emit<'_, '_> {
         b.set_cold_block(pad);
         self.backend.unwind(b, &self.runtime, &held);
         b.switch_to_block(normal);
-        b.block_params(normal).first().copied()
+        let results = b.block_params(normal).to_vec();
+        self.first_of(results)
     }
 
     /// At the start of a function and of every loop round: counts down the
@@ -1132,7 +1155,7 @@ impl Emit<'_, '_> {
         let pointer = self.backend.pointer();
         let mut params = vec![Ty::Obj];
         params.extend(args.iter().map(|a| self.function.vars[a.0 as usize]));
-        let signature = self.backend.signature(&params, ret, Conv::Hex);
+        let signature = self.backend.signature(&params, ret, &[], Conv::Hex);
         let signature = b.import_signature(signature);
         let closure = self.get(b, closure).expect("a closure");
         let code = b
@@ -1238,13 +1261,12 @@ impl Emit<'_, '_> {
             // `let r = call f(..); return r` between Hex functions is a
             // tail call, which never grows the stack (§5).
             if let (
-                Stmt::Let(r, Value::Call(callee, args) | Value::Borrow(callee, args)),
-                Some(Stmt::Return(ret)),
-            ) = (&stmts[index], stmts.get(index + 1))
+                Stmt::Let(_, Value::Call(callee, args) | Value::Borrow(callee, args)),
+                Some(_),
+            ) = (&stmts[index], crate::ir::tail_return(stmts, index))
             {
                 let callee_conv = self.program.functions[callee.0 as usize].conv;
-                if r == ret
-                    && self.function.conv == Conv::Hex
+                if self.function.conv == Conv::Hex
                     && callee_conv == Conv::Hex
                     && self.pending.is_none()
                 {
@@ -1288,6 +1310,10 @@ impl Emit<'_, '_> {
                 let ty = self.function.vars[var.0 as usize];
                 let result = self.value(b, value, ty);
                 self.set(b, *var, result);
+                if !self.last_parts.is_empty() {
+                    let parts = std::mem::take(&mut self.last_parts);
+                    self.parts.insert(*var, parts);
+                }
             }
             Stmt::Assign(var, value) => {
                 let value = self.get(b, *value);
@@ -1340,9 +1366,13 @@ impl Emit<'_, '_> {
                 }
             }
             Stmt::Return(var) => {
-                let result: Vec<_> = self.get(b, *var).into_iter().collect();
+                let mut result: Vec<_> = self.get(b, *var).into_iter().collect();
+                result.append(&mut self.results);
                 b.ins().return_(&result);
                 self.done = true;
+            }
+            Stmt::Results(vars) => {
+                self.results = vars.iter().filter_map(|v| self.get(b, *v)).collect();
             }
             Stmt::Panic(message, at) => {
                 let at = self.program.locations[at.0 as usize].clone();
@@ -1493,6 +1523,7 @@ impl Emit<'_, '_> {
                 // An object is immortal, never counted (T88).
                 Some(b.ins().load(t, flags, at, 0))
             }
+            Value::Part(call, index) => Some(self.parts[call][*index as usize - 1]),
             Value::FuncAddr(id) => {
                 let f = self
                     .backend
@@ -1510,7 +1541,8 @@ impl Emit<'_, '_> {
                 // others, such as `hex_release_globals`, never panic.
                 if self.program.functions[callee.0 as usize].conv != Conv::Hex {
                     let call = b.ins().call(f, &args);
-                    return b.inst_results(call).first().copied();
+                    let results = b.inst_results(call).to_vec();
+                    return self.first_of(results);
                 }
                 self.call(b, Callee::Direct(f), &args)
             }

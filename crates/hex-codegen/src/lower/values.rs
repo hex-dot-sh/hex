@@ -105,6 +105,7 @@ impl<'a> Lowerer<'a> {
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         let values: Vec<(&'a Let, String)> = self.values.clone();
@@ -154,6 +155,7 @@ impl Lowerer<'_> {
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         let mut b = Builder::new(self, "hex_release_globals".to_string(), HashMap::new());

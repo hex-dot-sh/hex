@@ -8,17 +8,14 @@ str2 = " values; there must be room for at least 1"
 
 fn Main.main(v0: borrowed obj) -> obj {
   v1: i64 = 2
-  v2: obj = call Channel.bounded<float>(v1)
-  v3: obj = peek v2.0
-  v4: obj = peek v2.1
-  v21: bool = runtime hex_is_unique(v2)
-  if v21 {
-    free v2
-  } else {
-    inc v4
-    inc v3
-    dec v2
-  }
+  v26: i32 = call Channel.bounded<float> (parts)(v1)
+  v27: obj = part 1 of v26
+  v28: obj = part 2 of v26
+  v21 = v26
+  v22 = v27
+  v23 = v28
+  v3 = v22
+  v4 = v23
   v5 = v3
   v6 = v4
   v8: f64 = 1.5
@@ -27,17 +24,18 @@ fn Main.main(v0: borrowed obj) -> obj {
   dec v5
   loop, on cancel dec v6 {
     on panic dec v6
-    v10: obj = call Channel.receive<float>(v6)
-    v11: i32 = tag v10
+    v29: i32 = call Channel.receive<float> (parts)(v6)
+    v30: f64 = part 1 of v29
+    v24 = v29
+    v25 = v30
+    v11 = v24
     v12: i32 = 0
     v13: bool = eq v11, v12
     if v13 {
       dec v6
-      dec v10
       break
     }
-    v15: f64 = field v10.0
-    dec v10
+    v15 = v25
     v16: obj = runtime hex_show_f64(v15)
     v17: unit = runtime hex_console_log_string(v16)
     dec v16
@@ -81,27 +79,7 @@ export fn hex_release_globals() -> unit {
 }
 
 fn Channel.bounded<float>(v0: i64) -> obj {
-  v1: i64 = 1
-  v2: bool = lt v0, v1
-  if v2 {
-    v4: obj = str1
-    v5: obj = str2
-    v6: u64 = 50
-    v7: obj = runtime hex_string_reserve(v4, v6)
-    v8: obj = runtime hex_string_append_i64(v7, v0)
-    v9: obj = runtime hex_string_append(v8, v5)
-    dec v5
-    on panic dec v9
-    panic v9 at 56:5
-  } else {
-    v11: unit = ()
-    v3 = v11
-  }
-  v12: bool = false
-  v13: obj = runtime hex_channel_open(v0, v12)
-  v14: obj = runtime hex_channel_receiver(v13)
-  v15: obj = construct #0(v13, v14) drop drop(obj, obj)
-  return v15
+  unreachable
 }
 
 fn Channel.send<float>(v0: borrowed obj, v1: f64) -> unit {
@@ -115,29 +93,7 @@ fn Channel.send<float>(v0: borrowed obj, v1: f64) -> unit {
 }
 
 fn Channel.receive<float>(v0: borrowed obj) -> obj {
-  v1: f64 = runtime hex_channel_take_float(v0)
-  v2: i64 = runtime hex_channel_status()
-  b2: {
-    b1: {
-      v4: i64 = 0
-      v5: bool = eq v2, v4
-      if v5 {
-      } else {
-        v7: i64 = 1
-        v8: bool = eq v2, v7
-        if v8 {
-          exit b1
-        } else {
-          exit b2
-        }
-      }
-      v11: obj = construct #1(v1)
-      return v11
-    }
-    v13: obj = construct #0()
-    return v13
-  }
-  unwind
+  unreachable
 }
 
 extern fn drop(obj, obj)(v0: obj, v1: u64) -> unit {
@@ -165,4 +121,58 @@ extern fn drop(obj, obj)(v0: obj, v1: u64) -> unit {
   }
   v2: unit = ()
   return v2
+}
+
+fn Channel.bounded<float> (parts)(v0: i64) -> i32, obj, obj {
+  v1: i64 = 1
+  v2: bool = lt v0, v1
+  if v2 {
+    v4: obj = str1
+    v5: obj = str2
+    v6: u64 = 50
+    v7: obj = runtime hex_string_reserve(v4, v6)
+    v8: obj = runtime hex_string_append_i64(v7, v0)
+    v9: obj = runtime hex_string_append(v8, v5)
+    dec v5
+    on panic dec v9
+    panic v9 at 56:5
+  } else {
+    v11: unit = ()
+    v3 = v11
+  }
+  v12: bool = false
+  v13: obj = runtime hex_channel_open(v0, v12)
+  v14: obj = runtime hex_channel_receiver(v13)
+  v20: i32 = 0
+  results v13, v14
+  return v20
+}
+
+fn Channel.receive<float> (parts)(v0: borrowed obj) -> i32, f64 {
+  v1: f64 = runtime hex_channel_take_float(v0)
+  v2: i64 = runtime hex_channel_status()
+  b2: {
+    b1: {
+      v4: i64 = 0
+      v5: bool = eq v2, v4
+      if v5 {
+      } else {
+        v7: i64 = 1
+        v8: bool = eq v2, v7
+        if v8 {
+          exit b1
+        } else {
+          exit b2
+        }
+      }
+      v21: i32 = 1
+      results v1
+      return v21
+    }
+    v22: i32 = 0
+    v23: f64 = 0.0
+    results v23
+    return v22
+  }
+  unwind
 }

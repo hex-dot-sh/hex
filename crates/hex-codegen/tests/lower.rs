@@ -430,6 +430,30 @@ fn a_release_build_builds_no_object_only_read_field_by_field() {
 }
 
 #[test]
+fn a_release_build_returns_small_values_without_objects() {
+    // T249 (D309): `count` and `twice` return their tag and fields as
+    // values, from copies; `count` calls itself as a tail call, and `?`
+    // and `switch` read the parts, so `twice` builds no `Ok` or `Error`.
+    let text = "type err = Small(int) | Text(string)\n\
+         let rec count = (n: int, acc: int): result<int, err> =>\n  \
+         if n == 0 { Ok(acc) } else if acc < 0 { Error(Small(n)) } else { count(n - 1, acc + 1) }\n\
+         let twice = (n: int): result<int, err> => {\n  \
+         let a = count(n, 0)?\n  let b = count(a, 1)?\n  Ok(a + b)\n}\n\
+         pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+         let mut total = 0\n  for i in 1 to Array.length(args) {\n    \
+         switch twice(i) { | Ok(n) => total = total + n | Error(_) => () }\n  }\n  \
+         Console.log(total)\n  Ok()\n}\n";
+    let count = release_function(text, "Main.count (parts)");
+    assert!(count.contains("call Main.count (parts)"), "{count}");
+    let twice = release_function(text, "Main.twice (parts)");
+    assert!(twice.contains("call Main.count (parts)"), "{twice}");
+    assert!(!twice.contains("construct"), "{twice}");
+    let main = release_function(text, "Main.main");
+    assert!(main.contains("call Main.twice (parts)"), "{main}");
+    insta::assert_snapshot!(format!("{count}\n{twice}\n{main}"));
+}
+
+#[test]
 fn a_release_build_keeps_tail_calls_recursion_and_last_uses() {
     let text = "let rec count = (n: int, acc: int): int => if n == 0 { acc } else { count(n - 1, acc + 1) }\n\
          let from = (n: int): int => count(n, 0)\n\

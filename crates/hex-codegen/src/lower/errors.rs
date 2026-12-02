@@ -70,6 +70,7 @@ impl Lowerer<'_> {
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         let init = self.init_function();
@@ -243,6 +244,7 @@ impl Lowerer<'_> {
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         let init = self.init_function();

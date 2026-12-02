@@ -10,19 +10,17 @@ str4 = "Paris"
 
 fn Main.main(v0: borrowed obj) -> obj {
   v1: obj = str1
-  v2: obj = call Main.build(v1)
-  v3: obj = peek v2.1
-  v9: bool = runtime hex_is_unique(v2)
-  if v9 {
-    free v2
-  } else {
-    inc v3
-    dec v2
-  }
+  v12: i32 = call Main.build (parts)(v1)
+  v13: i64 = part 1 of v12
+  v14: obj = part 2 of v12
+  v9 = v12
+  v10 = v13
+  v11 = v14
+  v3 = v11
   v4 = v3
   v6: i64 = field v4.0
-  v10: bool = runtime hex_is_unique(v4)
-  if v10 {
+  v15: bool = runtime hex_is_unique(v4)
+  if v15 {
     dec v4.1
     dec v4.2
     free v4
@@ -120,37 +118,8 @@ fn Error.text(v0: borrowed obj) -> obj {
   return v29
 }
 
-fn Main.build(v0: obj) -> obj {
-  v1: i64 = 1
-  v2: i64 = 2
-  v3: obj = construct #0(v0, v2) drop drop(obj, i64)
-  v4: obj = construct #0()
-  v5: obj = construct #0(v1, v3, v4) drop drop(i64, obj, obj)
-  v6: i64 = 3
-  v7: i64 = field v5.0
-  v8: obj = field v5.1
-  v9: obj = construct #1(v6)
-  v10: obj = construct #0(v7, v8, v9) drop drop(i64, obj, obj) on stack
-  v11: obj = peek v10.1
-  v16: bool = runtime hex_is_unique(v10)
-  if v16 {
-    dec v10.2
-    free v10
-  } else {
-    inc v11
-    dec v10
-  }
-  v12: i64 = field v11.1
-  v17: bool = runtime hex_is_unique(v11)
-  if v17 {
-    dec v11.0
-    free v11
-  } else {
-    dec v11
-  }
-  v13: obj = call Main.rename(v5)
-  v14: obj = construct #0(v12, v13) drop drop(i64, obj)
-  return v14
+fn Main.build(v0: borrowed obj) -> obj {
+  unreachable
 }
 
 extern fn drop(obj, i64)(v0: obj, v1: u64) -> unit {
@@ -252,4 +221,28 @@ extern fn drop(i64, obj)(v0: obj, v1: u64) -> unit {
   }
   v2: unit = ()
   return v2
+}
+
+fn Main.build (parts)(v0: obj) -> i32, i64, obj {
+  v1: i64 = 1
+  v2: i64 = 2
+  v3: obj = construct #0(v0, v2) drop drop(obj, i64)
+  v4: obj = construct #0()
+  v5: obj = construct #0(v1, v3, v4) drop drop(i64, obj, obj)
+  v6: i64 = 3
+  v7: i64 = field v5.0
+  v8: obj = peek v5.1
+  v9: obj = construct #1(v6) on stack
+  v23: i32 = 0
+  v16 = v23
+  v17 = v7
+  v18 = v8
+  v19 = v9
+  dec v19
+  v11 = v18
+  v12: i64 = field v11.1
+  v13: obj = call Main.rename(v5)
+  v24: i32 = 0
+  results v12, v13
+  return v24
 }

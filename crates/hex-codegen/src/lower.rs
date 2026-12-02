@@ -216,6 +216,7 @@ impl Lowerer<'_> {
             crate::checks::remove(&mut program, &self.uncounted);
             crate::unique::hoist(&mut program, &self.uncounted);
         }
+        crate::parts::split(&mut program, &self.uncounted);
         rc::insert_all(&mut program, &self.uncounted);
         Ok(program)
     }
@@ -406,6 +407,7 @@ impl<'a> Lowerer<'a> {
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         self.instances.insert(key, func);
@@ -520,6 +522,7 @@ impl<'a> Lowerer<'a> {
             vars,
             body,
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         self.drops.insert(fields.to_vec(), func);
@@ -799,6 +802,7 @@ impl<'a> Lowerer<'a> {
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         self.wrappers.insert(key, func);

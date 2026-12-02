@@ -1188,6 +1188,7 @@ impl Builder<'_, '_> {
                     vars: Vec::new(),
                     body: Vec::new(),
                     entry_cleanup: Vec::new(),
+                    parts: Vec::new(),
                     borrowed: Vec::new(),
                 });
                 self.cx.wrappers.insert(key, code);
@@ -1244,6 +1245,7 @@ impl super::Lowerer<'_> {
                 Stmt::Return(result),
             ],
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         self.wrappers.insert(key, code);
@@ -1271,6 +1273,7 @@ impl super::Lowerer<'_> {
                 Stmt::Return(result),
             ],
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         self.wrappers.insert(key, code);
@@ -1305,6 +1308,7 @@ impl super::Lowerer<'_> {
                 Stmt::Return(result),
             ],
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         self.wrappers.insert(key, code);
