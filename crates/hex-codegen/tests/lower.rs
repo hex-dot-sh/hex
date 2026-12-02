@@ -486,6 +486,35 @@ fn a_release_build_drops_the_bounds_checks_that_cannot_fail() {
 }
 
 #[test]
+fn a_release_build_makes_an_array_unique_once_per_loop() {
+    // T248: in `fill` the loop only writes, pushes and reads `xs`, so its
+    // copy-on-write tests run under a flag that the first sets, once each
+    // time the loop starts. In `keeps` the loop also pushes `ys` into
+    // `kept`, another reference, so each round still tests `ys`; `kept`
+    // is only pushed to, and is tested once.
+    let text = "let fill = (n: int): array<int> => {\n  \
+         let mut xs = [0]\n  \
+         for i in 0 to n - 1 { xs[0] = xs[0] + i\n    xs->Array.push(i) }\n  xs\n}\n\
+         let keeps = (n: int): int => {\n  let mut ys = [0]\n  let mut kept = []\n  \
+         for i in 0 to n - 1 { ys[0] = i\n    kept->Array.push(ys) }\n  \
+         Array.length(kept)\n}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(Array.length(fill(3)) + keeps(2))\n  Ok()\n}\n";
+    // How deep each test is: in the loop's body (6), or under a flag (8).
+    let depths = |f: &str| -> Vec<usize> {
+        f.lines()
+            .filter(|l| l.contains("runtime hex_array_is_unique"))
+            .map(|l| l.len() - l.trim_start().len())
+            .collect()
+    };
+    let fill = release_function(text, "Main.fill");
+    assert_eq!(depths(&fill), [8, 8], "{fill}");
+    let keeps = release_function(text, "Main.keeps");
+    assert_eq!(depths(&keeps), [6, 8], "{keeps}");
+    insta::assert_snapshot!(format!("{fill}\n{keeps}"));
+}
+
+#[test]
 fn a_release_build_computes_a_constant_pure_call_once() {
     // T261 (D295): `label` is pure, so `fixed` reads its value from a slot,
     // filled by a function of its own the first time, and the record it

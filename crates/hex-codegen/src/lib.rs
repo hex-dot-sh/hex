@@ -22,5 +22,6 @@ pub mod lower;
 pub mod once;
 pub mod rc;
 pub mod target;
+pub mod unique;
 
 pub use lower::{lower, lower_release, lower_tests, lower_tests_with};

@@ -3055,7 +3055,7 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
   `bench/check.sh --stats-only`, dan Linux arm64 `--quick`; suite
   benchmark penuh di akhir fase.
 
-- [ ] **T248: Tulis ke array dan `push` tanpa panggilan runtime.**
+- [x] **T248: Tulis ke array dan `push` tanpa panggilan runtime.**
   - **Terukur:** `xs[i] = v` 55 instruksi (baca 3,5), `push` 85,
     `ps[i].y = v` 106, `g[y][x] = v` 159. `arr/index` 2,8x Go,
     `arr/grid` 8,9x, `cow/arrRec` 8,8x, `cow/closure` 13x, `arr/concat`
@@ -3071,6 +3071,73 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     yang hanya menulis variabel yang sama; `slice` dan `concat` menjadi
     `memcpy` di runtime.
   - **Perkiraan:** tulis 55 → sekitar 8, `push` 85 → sekitar 12.
+  - **Catatan hasil (2026-12-02, macOS arm64, Apple M3 Pro, mesin
+    sibuk; tanpa keputusan baru):** sebabnya terbukti dengan A/B pertama:
+    cek unik array yang di-inline saja menurunkan `xs[i] = v` 65,8 →
+    20,8 instruksi per putaran (`bench/micro/diag`, loop kosong 9,6).
+    Yang berubah:
+    - **Cek unik array inline** di kedua backend (`unique` di
+      `backend.rs`, `is_unique` di `llvm.rs`): pemilik buffer dibaca
+      dulu (slice tidak pernah unik), lalu jalan yang sama dengan
+      `hex_is_unique`: hitungan 1 dan tanda arena dari header task;
+      runtime hanya dipanggil untuk objek shared berhitungan 1.
+      `hex_runtime::array` membuka `CAP` dan `OWNER`.
+    - **`push` inline** selama `len < cap`; `hex_array_push_slot`
+      hanya untuk menumbuhkan buffer.
+    - **Cek sekali per loop** (`crates/hex-codegen/src/unique.rs`,
+      `--release`, sesudah T203): kalau setiap pemakaian variabel array
+      di loop hanya cek unik itu sendiri, baca panjang atau elemen,
+      simpan atau lepas elemen, `push`/`unshift`/`pop`/`shift`, ceknya
+      dijalankan di bawah flag yang di-set sesudah cek pertama, sekali
+      setiap kali loop dimulai. Loop yang tidak pernah sampai ke cek
+      tetap tidak menyalin. Array yang juga dibaca dengan cara lain
+      (diberikan ke fungsi, di-`push` ke array lain, ditangkap closure,
+      diset ulang) tetap dicek tiap putaran. LLVM lalu memisahkan loop
+      atas flag itu: `push` dengan ruang tersisa menjadi 11 instruksi.
+    - **`slice` dan `concat`** memanggil `hex_array_copy_range` dan
+      `hex_array_concat` (satu `memcpy` per bagian, `inc` per objek),
+      lewat deklarasi tanpa badan `copyRange` dan `joined` di
+      `lib/core/Array.hex`; ukuran elemen dari compiler, seperti
+      `withCapacity`.
+
+    Per operasi (`diag`, `per.sh`, n = 10 juta), sebelum → sesudah:
+    `xs[i] = v` 65,8 → 13,8; baca+tulis 68,8 → 15,9; `push` 93,6 →
+    26,8 (termasuk menumbuhkan buffer); `ps[i].y = v` 107,8 → 56,8;
+    `g[y][x] = v` 162,9 → 65,9; baca 12,7 → 12,6. Program
+    `bench/micro` (`m.sh`, terkecil dari dua run, juta instruksi; rasio
+    terhadap Go yang diukur ulang hari ini, keduanya dikurangi hello
+    world: Hex 28,9, Go 18,1):
+
+    | Program | Sebelum | Sesudah | Rasio Go sebelum → sesudah |
+    | --- | ---: | ---: | --- |
+    | `arr/index` | 4.793,0 | 1.974,8 | 2,9x → 1,2x |
+    | `arr/grid` | 3.248,6 | 1.220,7 | 9,2x → 3,4x |
+    | `arr/concat` | 3.469,5 | 160,6 | 14x → 0,5x |
+    | `arr/slice` | 18.000,4 | 1.630,8 | 7,8x → 0,7x |
+    | `arr/chain` | 3.408,0 | 1.104,4 | 2,8x → 0,9x |
+    | `arr/push` | 871,3 | 204,6 | 2,2x → 0,5x |
+    | `cow/arrRec` | 3.087,1 | 2.026,5 | 9,0x → 5,9x |
+    | `cow/closure` | 2.787,3 | 1.906,4 | 14x → 9,3x |
+
+    Hitungan `HEX_STATS` semua program itu sama persis, dan
+    `bench/check.sh --stats-only` tidak berubah sama sekali (tidak ada
+    `--update`). Sisa `cow/arrRec` adalah `inc`/`dec` elemen record
+    (T258); sisa `cow/closure` adalah array di dalam box closure, yang
+    dibaca dari field box di setiap putaran, jadi ceknya tetap per
+    putaran (sekarang inline). Snapshot IR rilis
+    `a_release_build_drops_the_bounds_checks_that_cannot_fail` dan
+    `a_release_build_puts_closures_where_they_are_called` berubah karena
+    ceknya kini di bawah flag. Test baru: e2e
+    `arrays_change_in_place_only_when_unique` (dua nama, slice, loop di
+    dalam loop, loop yang tidak jalan, arena, `Shared`, dua task,
+    `slice`/`concat`; `HEX_LEAK_CHECK`), IR
+    `a_release_build_makes_an_array_unique_once_per_loop`, dan unit
+    runtime `copy_range_and_concat_copy_in_one_step`. `cargo test`
+    penuh: satu kegagalan, `constant_values_are_computed_once_in_a_release_build`
+    (T261), yang lolos sendiri di debug dan release: delapan task yang
+    berebut menghitung nilai sekali mengalokasi 55–119 objek (16 per
+    task), sebelum dan sesudah T248, sedangkan batasnya 100. Linux arm64
+    `--quick` lolos (1.148 test).
 - [ ] **T249: Nilai kecil yang dikembalikan fungsi tanpa alokasi**
   (lanjutan D132).
   - **Terukur:** fungsi yang tidak di-inline dan mengembalikan `(int,

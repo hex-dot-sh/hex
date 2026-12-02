@@ -123,6 +123,11 @@ pub let fill: (array<'a>, 'a) => unit
 pub let join: (array<string>, string) => string
 // An empty array with room for `n` elements, for the functions below.
 let withCapacity: int => array<'a>
+// The elements of `xs` from `from` to `until`, not included, copied in one
+// step; both are indexes of `xs` (T248).
+let copyRange: (array<'a>, int, int) => array<'a>
+// The elements of `xs`, then those of `ys`, copied in one step (T248).
+let joined: (array<'a>, array<'a>) => array<'a>
 
 let smaller = (a: int, b: int): int => if a < b { a } else { b }
 
@@ -347,12 +352,7 @@ pub let entries = (xs: array<'a>): array<(int, 'a)> => mapWithIndex(xs, (x, i) =
 [1, 2]->Array.concat([3]) == [1, 2, 3]
 ```
 */
-pub let concat = (xs: array<'a>, ys: array<'a>): array<'a> => {
-  let mut out = withCapacity(length(xs) + length(ys))
-  for x in xs { out->push(x) }
-  for y in ys { out->push(y) }
-  out
-}
+pub let concat = (xs: array<'a>, ys: array<'a>): array<'a> => joined(xs, ys)
 
 /**
 `flat(xss)` returns the arrays one after the other (`flat()` in JS, one level deep).
@@ -646,9 +646,7 @@ let indexIn = (index: int, n: int): int =>
 pub let slice = (xs: array<'a>, start: int, end: int): array<'a> => {
   let from = indexIn(start, length(xs))
   let until = indexIn(end, length(xs))
-  let mut out = withCapacity(until - from)
-  for i in from to until - 1 { out->push(xs[i]) }
-  out
+  copyRange(xs, from, until)
 }
 
 /**
