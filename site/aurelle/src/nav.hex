@@ -117,8 +117,23 @@ pub let rules = (): array<rule> => [
     Class(endClass),
     {marginLeft: Auto, display: Display.Flex, alignItems: Align.Center, gap: Tokens.space2},
   ),
+  // On a phone the pill wraps, and what is at its end (a search box) has a
+  // row of its own.
   media(
     Media.MaxWidth(Tokens.narrow),
-    [rule(Class(navClass), {gap: Tokens.space4, padding: Raw("6px 8px 6px 14px")})],
+    [
+      rule(
+        Class(navClass),
+        {
+          flexWrap: FlexWrap.Wrap,
+          rowGap: Tokens.space2,
+          columnGap: Tokens.space4,
+          padding: Raw("8px 10px 8px 14px"),
+          overflowX: Overflow.Visible,
+        },
+      ),
+      rule(Class(endClass), {marginLeft: Zero, width: Percent(100.0)}),
+      rule(Class(endClass)->child(Universal), {flexGrow: 1.0}),
+    ],
   ),
 ]

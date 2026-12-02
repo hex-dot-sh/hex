@@ -1,39 +1,8 @@
-// The frame of every page: the language, the top navigation, the side
-// column (the chapters of the section), the contents of the page (its `###`
-// headings) and `main`. Every link to a page goes through `Http.href`.
+// The frame of a page of the documentation, inside `Frame`: the side column
+// (the chapters of the section), the contents of the page (its `###`
+// headings) and `main`, as long text (`Aurelle.Prose`).
 
 open Html
-
-/** The address of the stylesheet, a file of `public/`. */
-pub let stylesheet = "/style.css"
-
-/** The address of the script of the search box, a file of `public/`. */
-pub let searchScript = "/search.js"
-
-// The search box. `search-q` and the class `search` are what `search.js`
-// looks for.
-let searchBox = () =>
-  form(
-    [
-      class("search"),
-      role("search"),
-      action(Http.href(Routes.StdAll)),
-      method("get"),
-    ],
-    [
-      label([for_("search-q")], [text("Search")]),
-      input(
-        [
-          id("search-q"),
-          type_("search"),
-          name("q"),
-          placeholder("Search the docs"),
-          autocomplete("off"),
-        ],
-      ),
-      button([type_("submit")], [text("Search")]),
-    ],
-  )
 
 pub let routeLink = (label: string, route: Routes.t) =>
   a([href(Http.href(route))], [text(label)])
@@ -98,6 +67,17 @@ let contentsLinks = (contents: array<Spec.entry>) =>
     )
   }
 
+// The link of the header that a page of the documentation is under, from
+// its address.
+let sectionOf = (here: string): Routes.t =>
+  if here->String.startsWith("/std") && !(here->String.startsWith("/stdlib")) {
+    Routes.StdIndex
+  } else if here->String.startsWith("/reference") {
+    Routes.Reference
+  } else {
+    Routes.Docs
+  }
+
 /**
 A page: its `title`, the `side` links of its section (`here` is the address
 of the page among them), the `contents` of the page, and its content.
@@ -109,49 +89,17 @@ pub let page = (
   ~contents: array<Spec.entry>=[],
   children: array<Html.t>,
 ): Html.t =>
-  html(
-    [lang("en")],
+  Frame.page(
+    ~title,
+    ~section=sectionOf(here),
+    ~main=[class("docs")],
     [
-      head(
-        [],
+      div(
+        [class("page")],
         [
-          meta([charset("utf-8")]),
-          meta(
-            [name("viewport"), content("width=device-width, initial-scale=1")],
-          ),
-          Html.title([], [text(`${title} | Hex`)]),
-          link([rel("stylesheet"), href(stylesheet)]),
-          script([src(searchScript), defer(true)], []),
-        ],
-      ),
-      body(
-        [],
-        [
-          header(
-            [],
-            [
-              nav(
-                [aria("label", "Site")],
-                [
-                  routeLink("Hex", Routes.Docs),
-                  routeLink("Overview", Routes.Overview),
-                  routeLink("Language", Routes.Reference),
-                  routeLink("Library text", Routes.Stdlib),
-                  routeLink("Modules", Routes.StdIndex),
-                ],
-              ),
-              searchBox(),
-            ],
-          ),
-          div(
-            [class("page")],
-            [
-              sideLinks(here, side),
-              contentsLinks(contents),
-              main([], children),
-            ],
-          ),
-          footer([], [text("Written in Hex.")]),
+          sideLinks(here, side),
+          contentsLinks(contents),
+          div([class(`docs-main ${Aurelle.Prose.proseClass}`)], children),
         ],
       ),
     ],

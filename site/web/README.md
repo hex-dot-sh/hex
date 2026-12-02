@@ -110,7 +110,7 @@ ada, `#id` ada di halaman itu; `Linkcheck.checkAll`), menghitungnya di
 menjawabnya di `/search.json`.
 
 - `public/search.js`: JavaScript polos, tanpa dependency. Kotak cari ada di
-  header setiap halaman (`Layout`); `search.js` dimuat dengan `<script src>`
+  header setiap halaman (`Frame`); `search.js` dimuat dengan `<script src>`
   (tidak ada skrip atau handler di dalam HTML), mengambil `/search.json`
   saat kotak pertama dipakai, dan menulis hasil dengan `textContent`.
   Nama persis atau berawalan didahulukan, lalu yang memuat, lalu yang cocok
@@ -186,7 +186,8 @@ Satu folder statis, 105 file, sekitar 2,4 MB (2,0 MB-nya HTML):
 | `overview/`, `reference/`, `stdlib/` | `index.html` buku itu, dan `<bab>/index.html` untuk tiap `##` |
 | `std/` | `index.html` (daftar modul), `all/index.html` (semua item) dan `<Modul>/index.html` untuk tiap modul |
 | `search.json` | indeks pencarian (374 KB; 60 KB dengan gzip) |
-| `search.js`, `style.css` | isi `public/`, disalin ke akar |
+| `search.js` | isi `public/`, disalin ke akar |
+| `aurelle.css` | stylesheet yang ditulis program (`Stylesheet`, dengan `Html.Css`) |
 | `404.html` | halaman "Not found" ber-layout, yang dicari host statis untuk alamat yang tidak ada |
 
 Alamat di dalam halaman dan di `search.json` mulai dari akar (`/std/Http`),
@@ -236,5 +237,18 @@ di salinan paket.
 `src/highlight.hex` (DOC10) memecah kode Hex menjadi token yang
 gabungannya persis sumbernya; `Highlight.forLanguage(language, code)`
 memberi `<span class="tok-...">` untuk pagar `hex`, `hex ignore` dan
-`rescript`, dan teks polos untuk yang lain. Warnanya di `public/style.css`.
+`rescript`, dan teks polos untuk yang lain. Warnanya diberikan
+`Stylesheet` lewat `Aurelle.Code.tokens`.
+
+## Tampilan
+
+Semua halaman memakai design system Aurelle (`site/aurelle`, D290):
+`src/frame.hex` adalah bingkai setiap halaman (`head` dengan font dan
+`/aurelle.css`, header dengan pill dan kotak cari, `main`, footer), dan
+`src/layout.hex` adalah grid dokumentasi di dalamnya (kolom samping, "On
+this page", isi sebagai `Aurelle.Prose`). Aturan khusus dokumentasi (grid,
+kotak cari dan hasilnya, pager, daftar modul, item) ada di
+`src/stylesheet.hex`, ditulis dengan `Html.Css`; tidak ada file CSS yang
+ditulis tangan (`public/style.css` dihapus di WEB10). Di layar ponsel pill
+header membungkus dan kotak cari mendapat barisnya sendiri.
 Halaman bab memakainya sejak DOC8.

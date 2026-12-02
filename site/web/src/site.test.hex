@@ -192,9 +192,14 @@ let testAChapterPageHasTheFrame = () => {
   withSmallSpec(app => {
     let home = ask(app, Routes.Docs)->Http.Response.text
     Test.equal(home->String.includes(`<html lang="en">`), true)
-    Test.equal(home->String.includes(`<a href="/std">Modules</a>`), true)
-    Test.equal(home->String.includes("<main>"), true)
-    Test.equal(home->String.includes(`<a href="/reference">Language</a>`), true)
+    Test.equal(home->String.includes(`<a class="au-nav__link" href="/std">Library</a>`), true)
+    Test.equal(home->String.includes(`<main class="docs">`), true)
+    Test.equal(home->String.includes(`<a class="au-nav__link" href="/reference">Language</a>`), true)
+    // The docs home is under "Docs" in the header.
+    Test.equal(
+      home->String.includes(`<a class="au-nav__link" href="/docs" aria-current="page">Docs</a>`),
+      true,
+    )
     let page = ask(
       app,
       Routes.ReferenceChapter({chapter: "1-lexical-structure"}),
@@ -1320,7 +1325,7 @@ let testAnAddressOutsideTheLibraryIsNotAPage = () => {
       missing->Http.Response.text->String.includes("<h1>Not found</h1>"),
       true,
     )
-    Test.equal(missing->Http.Response.text->String.includes("<header>"), true)
+    Test.equal(missing->Http.Response.text->String.includes(`<header class="au-header">`), true)
   })
   Ok()
 }

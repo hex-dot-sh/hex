@@ -471,11 +471,11 @@ let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
     }
     found
   })
-  let report = Linkcheck.checkAll(pages, ["/style.css", "/search.js", "/aurelle.css"], extra)
+  let report = Linkcheck.checkAll(pages, ["/search.js", "/aurelle.css"], extra)
   Test.equal(report.problems, [])
   Test.equal(report.repeated, [])
   // The addresses were counted among the links of the pages.
-  let withoutIndex = Linkcheck.check(pages, ["/style.css", "/search.js"])
+  let withoutIndex = Linkcheck.check(pages, ["/search.js", "/aurelle.css"])
   Test.equal(
     report.summary.inside,
     withoutIndex.summary.inside + Array.length(extra),
@@ -518,15 +518,14 @@ let testTheListOfAllItemsHasEachItemOnce = () => {
   Ok()
 }
 
-// Every page of the documentation has the box, and the form of it goes to the
-// list of all items; not `/`, which only sends the reader on to `/docs` until
-// the landing page is written (WEB6), nor `/design`, which has the frame of
-// Aurelle (WEB9) and gets the box with the documentation (WEB10).
+// Every page has the box (`Frame`, WEB10), and the form of it goes to the list
+// of all items; but `/`, which only sends the reader on to `/docs` until the
+// landing page is written (WEB6).
 let testEveryPageHasTheSearchBox = () => {
   let books = realBooks()
   let api = realApi()
   let app = App.routes(sources, Spec.loaded(books), Api.loaded(api))
-  for path in App.paths(books, api)->Array.filter(p => p != "/" && p != "/design") {
+  for path in App.paths(books, api)->Array.filter(p => p != "/") {
     let html = Http.Response.text(Http.test(app, Http.Request.get(path)))
     Test.equal(
       html

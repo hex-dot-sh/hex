@@ -86,7 +86,7 @@ let prose = lines([
 pub let page = () =>
   Frame.page(
     ~title="Design system",
-    ~here=Routes.Design,
+    ~section=Routes.Design,
     [
       Aurelle.Page.hero([
         Aurelle.Text.eyebrow([text("Aurelle, in Hex")]),

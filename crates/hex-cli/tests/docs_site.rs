@@ -297,8 +297,9 @@ fn docs_site_builds() {
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     // The build says how many pages and links it checked: a page for each
     // `.html` it wrote, and thousands of links (the pages link to each other
-    // and to the library from every name in backticks); the three outside
-    // are the links of the fonts on `/design` (D290 (d1), WEB9).
+    // and to the library from every name in backticks); outside are the three
+    // links of the fonts on every page but `/`, which only forwards to `/docs`
+    // (D290 (d1), WEB10).
     let html_files = names.iter().filter(|name| name.ends_with(".html")).count();
     let (pages, rest) = summary.split_once(" pages; ").expect(&summary);
     assert_eq!(pages.parse::<usize>().unwrap(), html_files, "{summary}");
@@ -306,7 +307,11 @@ fn docs_site_builds() {
         .split_once(" links inside the site checked, ")
         .expect(&summary);
     assert!(inside.parse::<usize>().unwrap() > 5000, "{summary}");
-    assert_eq!(rest, "3 outside", "{summary}");
+    assert_eq!(
+        rest,
+        format!("{} outside", 3 * (html_files - 1)),
+        "{summary}"
+    );
     insta::assert_snapshot!(names.join("\n"));
     for (name, body) in &files {
         if name.ends_with(".html") {
@@ -327,7 +332,7 @@ fn docs_site_builds() {
     assert!(missing.contains("<h1>Not found</h1>"), "{missing}");
     assert!(missing.contains("id=\"search-q\""), "{missing}");
     assert!(missing.contains("src=\"/search.js\""), "{missing}");
-    assert!(missing.contains("href=\"/style.css\""), "{missing}");
+    assert!(missing.contains("href=\"/aurelle.css\""), "{missing}");
     assert!(
         !names
             .iter()
@@ -407,8 +412,18 @@ fn docs_site_builds() {
         .map(|(_, body)| body)
         .expect("a page for `## 8. Traits`");
     assert!(traits.contains("<span class=\"tok-keyword\">"), "{traits}");
-    let css = std::fs::read_to_string(dir.join("public/style.css")).unwrap();
-    assert!(files.contains(&("style.css".to_string(), css)));
+    // The style sheet is written by the program, with `Html.Css` (WEB10):
+    // Aurelle, and the colors of the classes of the highlighter.
+    let css = files
+        .iter()
+        .find(|(name, _)| name == "aurelle.css")
+        .map(|(_, body)| body)
+        .expect("a file aurelle.css");
+    assert!(css.contains(".au-btn {"), "{css}");
+    assert!(
+        css.contains(".tok-keyword {\n  color: var(--code-keyword);\n}"),
+        "{css}"
+    );
     let script = std::fs::read_to_string(dir.join("public/search.js")).unwrap();
     assert!(files.contains(&("search.js".to_string(), script)));
 

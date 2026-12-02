@@ -532,8 +532,18 @@ a.au-overline:hover {
 }
 @media (max-width: 560px) {
   .au-nav {
-    gap: 16px;
-    padding: 6px 8px 6px 14px;
+    overflow-x: visible;
+    flex-wrap: wrap;
+    row-gap: 8px;
+    column-gap: 16px;
+    padding: 8px 10px 8px 14px;
+  }
+  .au-nav__end {
+    width: 100%;
+    margin-left: 0;
+  }
+  .au-nav__end > * {
+    flex-grow: 1;
   }
 }
 .au-card {

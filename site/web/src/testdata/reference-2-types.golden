@@ -4,25 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>2. Types (Language reference) | Hex</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..800,0..100,0..1;1,9..144,300..800,0..100,0..1&amp;family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&amp;family=Geist:wght@200..600&amp;family=Geist+Mono:wght@300..600&amp;display=swap">
+<link rel="stylesheet" href="/aurelle.css">
 <script src="/search.js" defer>
 </script>
 </head>
 <body>
-<header>
-<nav aria-label="Site">
-<a href="/docs">Hex</a>
-<a href="/overview">Overview</a>
-<a href="/reference">Language</a>
-<a href="/stdlib">Library text</a>
-<a href="/std">Modules</a>
-</nav>
+<header class="au-header">
+<nav class="au-nav" aria-label="Site">
+<a class="au-nav__brand" href="/">Hex</a>
+<a class="au-nav__link" href="/docs">Docs</a>
+<a class="au-nav__link" href="/reference" aria-current="page">Language</a>
+<a class="au-nav__link" href="/std">Library</a>
+<a class="au-nav__link" href="/design">Design</a>
+<div class="au-nav__end">
 <form class="search" role="search" action="/std/all" method="get">
 <label for="search-q">Search</label>
-<input id="search-q" type="search" name="q" placeholder="Search the docs" autocomplete="off">
-<button type="submit">Search</button>
+<input id="search-q" type="search" name="q" placeholder="Search the docs" autocomplete="off" class="au-input">
+<button type="submit" class="search-go">Search</button>
 </form>
+</div>
+</nav>
 </header>
+<main class="docs">
 <div class="page">
 <aside aria-label="In this section">
 <nav>
@@ -39,15 +45,22 @@
 </ul>
 </nav>
 </aside>
-<main>
+<div class="docs-main au-prose">
 <h1 id="2-types">2. Types</h1>
 <p>Types are strict.</p>
 <nav class="pager" aria-label="Chapters">
 <a class="prev" rel="prev" href="/reference/1-lexical-structure">
 <span>Previous</span>1. Lexical structure</a>
 </nav>
-</main>
 </div>
-<footer>Written in Hex.</footer>
+</div>
+</main>
+<footer class="au-footer">
+<div class="au-container">
+<div class="au-row">Written in Hex.<a class="au-link" href="/docs">Docs</a>
+<a class="au-link" href="/design">Design system</a>
+</div>
+</div>
+</footer>
 </body>
 </html>

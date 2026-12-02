@@ -131,10 +131,18 @@ tautan ke luar (font Google di `/design`).
 
 ### F4. Halaman, sesudah F2 dan F3
 
-- [ ] **WEB10: Dokumentasi memakai Aurelle.** `Layout` (header dengan nav
+- [x] **WEB10: Dokumentasi memakai Aurelle.** `Layout` (header dengan nav
   pill dan kotak cari, kolom samping, daftar isi), halaman bab dan
   modul, warna pewarna kode dari token; `public/style.css` dihapus.
   Golden halaman yang berubah diperbarui dan dibaca satu per satu.
+  Selesai 2026-12-02: `Frame` menjadi bingkai semua halaman (kotak cari
+  ikut, dengan class yang dibaca `search.js`), `Layout` menjadi grid
+  dokumentasi di dalamnya, aturan dokumentasi pindah ke `Stylesheet`
+  (`Html.Css`), `public/style.css` dihapus. Diperiksa di browser: bab,
+  modul, 404, pencarian di 375 px (pill `Aurelle.Nav` membungkus di ponsel,
+  kotak cari satu baris sendiri), terang dan gelap. Golden berubah di
+  bingkainya saja. Setiap halaman kecuali `/` kini punya 3 tautan font ke
+  luar; `docs_site_builds` menghitungnya.
 - [ ] **WEB11: Landing page `/`.** Hero, contoh kode yang diwarnai,
   tujuan bahasa (overview "Goals"), tabel Go/Rust/Hex, cara memasang,
   footer. Isinya dari spec, tidak ada klaim yang tidak ada di spec atau

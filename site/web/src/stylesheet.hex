@@ -18,9 +18,201 @@ let tokenColors = (): array<Html.Css.rule> =>
     ("tok-doc", Aurelle.Code.Comment),
   ])
 
+open Html.Css.Selector
+open Html.Css
+
+// The side column and the contents of a page, which are both `aside`.
+let side = Class("page")->child(Aside->with(Not(Class("contents"))))
+let contents = Class("page")->child(Aside->dot("contents"))
+let docsMain = Class("page")->child(Class("docs-main"))
+
+// What the search box is made of; `search.js` writes `.search-results`.
+let results = Class("search-results")
+
+// A muted line under a name: the path of a module, a count, a summary.
+let muted: Html.Css.t = {color: Var("ink-tertiary"), fontSize: Em(0.88)}
+
+/** The pages of the documentation (WEB10): what was `public/style.css`. */
+let docs = (): array<Html.Css.rule> => [
+  rule(Class("docs"), {padding: Raw("8px 0 0")}),
+  rule(
+    Class("page"),
+    {
+      display: Display.Grid,
+      gridTemplateColumns: "minmax(0, 1fr)",
+      gap: Aurelle.Tokens.space6,
+      maxWidth: Px(1240),
+      margin: Raw("0 auto"),
+      padding: Raw("16px 24px"),
+    },
+  ),
+  rule(
+    Class("page")->child(Aside),
+    {fontSize: Aurelle.Tokens.bodyS, paddingBottom: Aurelle.Tokens.space3, borderBottom: "0.5px solid var(--stroke-hair)"},
+  ),
+  rule(
+    Class("page")->child(Aside)->descendant(Ul),
+    {listStyleType: ListStyleType.None, margin: Zero, padding: Zero, maxHeight: Raw("14rem"), overflowY: Overflow.Auto},
+  ),
+  rule(Class("page")->child(Aside)->descendant(Li), {margin: Raw("2px 0")}),
+  rule(
+    Class("page")->child(Aside)->descendant(A),
+    {
+      display: Display.Block,
+      padding: Raw("4px 10px"),
+      borderRadius: Aurelle.Tokens.radiusS,
+      color: Var("ink-secondary"),
+      textDecorationLine: TextDecorationLine.None,
+      transition: Aurelle.Tokens.transition(["background-color", "color"]),
+    },
+  ),
+  rule(Class("page")->child(Aside)->descendant(A)->with(Hover), {color: Var("ink"), backgroundColor: Var("fill")}),
+  rule(
+    Class("page")->child(Aside)->descendant(A)->attrIs("aria-current", "page"),
+    {color: Var("ink"), backgroundColor: Var("fill"), fontWeight: FontWeight.Weight(500)},
+  ),
+  rule(
+    contents->with(Before),
+    {
+      content: "On this page",
+      display: Display.Block,
+      margin: Raw("0 0 8px 10px"),
+      fontFamily: Aurelle.Tokens.mono,
+      fontSize: Aurelle.Tokens.caption,
+      textTransform: TextTransform.Uppercase,
+      letterSpacing: Aurelle.Tokens.overlineTrack,
+      color: Var("ink-tertiary"),
+    },
+  ),
+  rule(docsMain, {minWidth: Zero, maxWidth: Ch(78.0), overflowWrap: OverflowWrap.Anywhere}),
+  rule(docsMain->descendant(Pre->or(Table)), {maxWidth: Percent(100.0), overflowWrap: OverflowWrap.Normal}),
+  rule(docsMain->descendant(Td->with(FirstChild)->or(Th->with(FirstChild))), {whiteSpace: WhiteSpace.NoWrap}),
+  rule(docsMain->descendant(Th->attrIs("align", "center")->or(Td->attrIs("align", "center"))), {textAlign: TextAlign.Center}),
+  rule(docsMain->descendant(Th->attrIs("align", "right")->or(Td->attrIs("align", "right"))), {textAlign: TextAlign.Right}),
+  rule(Attribute("id"), empty->unsafe("scroll-margin-top", "88px")),
+  rule(Ul->dot("chapters"), {listStyleType: ListStyleType.None, paddingLeft: Zero}),
+  rule(
+    Class("pager"),
+    {
+      display: Display.Flex,
+      justifyContent: Content.SpaceBetween,
+      gap: Aurelle.Tokens.space4,
+      marginTop: Aurelle.Tokens.space10,
+      paddingTop: Aurelle.Tokens.space4,
+      borderTop: "0.5px solid var(--stroke-hair)",
+    },
+  ),
+  rule(Class("pager")->descendant(A), {display: Display.Block, textDecorationLine: TextDecorationLine.None}),
+  rule(
+    Class("pager")->descendant(A)->child(Span),
+    {
+      display: Display.Block,
+      fontFamily: Aurelle.Tokens.mono,
+      fontSize: Aurelle.Tokens.caption,
+      textTransform: TextTransform.Uppercase,
+      letterSpacing: Aurelle.Tokens.overlineTrack,
+      color: Var("ink-tertiary"),
+    },
+  ),
+  rule(Class("pager")->descendant(Class("next")), {marginLeft: Auto, textAlign: TextAlign.Right}),
+  rule(Class("modules")->descendant(Ul)->or(Class("all-items")->descendant(Ul)), {paddingLeft: Raw("1.25rem")}),
+  rule(Class("modules")->descendant(Li)->or(Class("all-items")->descendant(Li)), {margin: Raw("4px 0")}),
+  rule(
+    Class("modules")->descendant(Class("path")->or(Class("count")))->or(Class("all-items")->descendant(Class("count"))),
+    {...muted, marginLeft: Px(6)},
+  ),
+  rule(
+    Class("modules")->descendant(Class("summary"))->or(Class("all-items")->descendant(Class("summary"))),
+    {...muted, display: Display.Block},
+  ),
+  rule(
+    Section->dot("item"),
+    {marginTop: Aurelle.Tokens.space8, paddingTop: Aurelle.Tokens.space2, borderTop: "0.5px solid var(--stroke-hair)"},
+  ),
+  rule(Section->dot("item")->descendant(H2), {margin: Raw("8px 0"), fontSize: Px(20)}),
+  rule(Section->dot("item")->descendant(H3), {fontSize: Px(17), margin: Raw("16px 0 4px")}),
+  rule(Pre->dot("signature"), {margin: Raw("8px 0"), whiteSpace: WhiteSpace.Pre, maxHeight: Raw("28rem")}),
+  rule(Class("origin"), {color: Var("ink-tertiary")}),
+  // The search box, in the header.
+  rule(Form->dot("search"), {position: Position.Relative, display: Display.Flex, gap: Px(6)}),
+  rule(
+    Form->dot("search")->descendant(Label),
+    {position: Position.Absolute, width: Px(1), height: Px(1), overflow: Overflow.Hidden, whiteSpace: WhiteSpace.NoWrap}
+      ->unsafe("clip", "rect(0 0 0 0)"),
+  ),
+  rule(Form->dot("search")->descendant(Input), {width: Rem(14.0), maxWidth: Percent(100.0)}),
+  rule(Class("search-go"), {display: Display.None}),
+  rule(
+    results,
+    {
+      position: Position.Absolute,
+      top: Percent(100.0),
+      right: Zero,
+      zIndex: 20,
+      width: Raw("min(34rem, calc(100vw - 2rem))"),
+      maxHeight: Vh(70.0),
+      overflowY: Overflow.Auto,
+      marginTop: Px(8),
+      backgroundColor: Var("surface"),
+      border: "0.5px solid var(--stroke-hair)",
+      borderRadius: Aurelle.Tokens.radiusM,
+      boxShadow: "var(--shadow-float)",
+      fontSize: Aurelle.Tokens.bodyS,
+    },
+  ),
+  rule(results->descendant(Ul), {listStyleType: ListStyleType.None, margin: Zero, padding: Px(4)}),
+  rule(
+    results->descendant(A),
+    {display: Display.Block, padding: Raw("8px 12px"), borderRadius: Aurelle.Tokens.radiusS, color: Var("ink"), textDecorationLine: TextDecorationLine.None},
+  ),
+  rule(results->descendant(A->with(Hover)->or(A->with(Focus))), {backgroundColor: Var("fill"), outlineStyle: LineStyle.None}),
+  rule(results->descendant(Class("name")), {fontWeight: FontWeight.Weight(500)}),
+  rule(results->descendant(Class("kind")), {...muted, marginLeft: Px(8)}),
+  rule(
+    results->descendant(Class("sig")->or(Class("summary"))),
+    {...muted, display: Display.Block, overflow: Overflow.Hidden, textOverflow: TextOverflow.Ellipsis, whiteSpace: WhiteSpace.NoWrap},
+  ),
+  rule(results->descendant(Class("note")), {margin: Zero, padding: Raw("8px 12px"), color: Var("ink-tertiary")}),
+  // On a phone the box has a row of the pill to itself (`Aurelle.Nav`), and
+  // the results are as wide as it.
+  media(
+    Media.MaxWidth(Aurelle.Tokens.narrow),
+    [
+      rule(Form->dot("search")->descendant(Input), {flexGrow: 1.0, width: Auto, minWidth: Zero}),
+      rule(results, {left: Zero, right: Zero, width: Auto}),
+    ],
+  ),
+  media(
+    Media.MinWidth(Px(768)),
+    [
+      rule(Class("page"), {gridTemplateColumns: "15rem minmax(0, 1fr)", columnGap: Aurelle.Tokens.space8, rowGap: Zero}),
+      rule(
+        side,
+        {gridColumn: "1", gridRow: "1 / span 2", borderBottom: "0", position: Position.Sticky, top: Px(88), alignSelf: Align.Start},
+      ),
+      rule(side->descendant(Ul), {maxHeight: Raw("calc(100vh - 7rem)")}),
+      rule(contents, {gridColumn: "2", gridRow: "1"}),
+      rule(docsMain, {gridColumn: "2", gridRow: "2"}),
+    ],
+  ),
+  media(
+    Media.MinWidth(Px(1152)),
+    [
+      rule(Class("page"), {gridTemplateColumns: "15rem minmax(0, 1fr) 13rem"}),
+      rule(
+        contents,
+        {gridColumn: "3", gridRow: "1 / span 2", borderBottom: "0", position: Position.Sticky, top: Px(88), alignSelf: Align.Start},
+      ),
+      rule(contents->descendant(Ul), {maxHeight: Raw("calc(100vh - 7rem)")}),
+      rule(docsMain, {gridColumn: "2", gridRow: "1"}),
+      rule(side, {gridRow: "1"}),
+    ],
+  ),
+]
+
 /** Every rule of the site's style sheet. */
 pub let rules = (): array<Html.Css.rule> =>
-  Array.concat(Aurelle.Sheet.rules(), tokenColors())
+  Array.concat(Aurelle.Sheet.rules(), Array.concat(tokenColors(), docs()))
 
 /** The text of `/aurelle.css`. */
 pub let text = (): string => Html.Css.sheet(rules())

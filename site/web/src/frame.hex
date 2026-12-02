@@ -1,50 +1,98 @@
-// The frame of a page drawn with Aurelle (D290): the `head` with the fonts
-// and `/aurelle.css`, the header with the nav pill, `main`, and the footer.
-// The landing page and `/design` use it; the documentation keeps `Layout`
-// until WEB10.
+// The frame of every page, drawn with Aurelle (D290, WEB10): the `head`
+// with the fonts, `/aurelle.css` and the script of the search box; the header
+// with the nav pill and the search box; `main`; and the footer. Every link to
+// a page goes through `Http.href`.
 
-/** The links of the header: label and route. */
-let links: array<(string, Routes.t)> = [
+open Html
+
+/** The address of the script of the search box, a file of `public/`. */
+pub let searchScript = "/search.js"
+
+/** The sections of the site in the header: label and route. */
+let sections: array<(string, Routes.t)> = [
   ("Docs", Routes.Docs),
-  ("Reference", Routes.Reference),
+  ("Language", Routes.Reference),
   ("Library", Routes.StdIndex),
   ("Design", Routes.Design),
 ]
 
-/** A page: `title` in the tab, `here` the route that is open, `children` in `main`. */
-pub let page = (~title: string, ~here: Routes.t, children: array<Html.t>) =>
-  Html.html(
-    [Html.lang("en")],
+// The search box. `search-q` and the class `search` are what `search.js`
+// looks for; without the script, the form opens the list of all items.
+let searchBox = () =>
+  form(
     [
-      Html.head(
+      class("search"),
+      role("search"),
+      action(Http.href(Routes.StdAll)),
+      method("get"),
+    ],
+    [
+      label([for_("search-q")], [text("Search")]),
+      input(
+        [
+          id("search-q"),
+          type_("search"),
+          name("q"),
+          placeholder("Search the docs"),
+          autocomplete("off"),
+          class(Aurelle.Field.inputClass),
+        ],
+      ),
+      button([type_("submit"), class("search-go")], [text("Search")]),
+    ],
+  )
+
+/**
+A page: `title` in the tab, `section` the link of the header that is marked
+(none for a page outside them), and `children` in `main`, whose attributes
+are `main`.
+*/
+pub let page = (
+  ~title: string,
+  ~section: option<Routes.t>=?,
+  ~main: array<Attr.t>=[],
+  children: array<Html.t>,
+) =>
+  html(
+    [lang("en")],
+    [
+      head(
         [],
         Array.concat(
           [
-            Html.meta([Html.charset("utf-8")]),
-            Html.meta(
-              [Html.name("viewport"), Html.content("width=device-width, initial-scale=1")],
+            meta([charset("utf-8")]),
+            meta(
+              [name("viewport"), content("width=device-width, initial-scale=1")],
             ),
-            Html.title([], [Html.text(`${title} | Hex`)]),
+            Html.title([], [text(`${title} | Hex`)]),
           ],
           Array.concat(
             Aurelle.Theme.fonts(),
-            [Html.link([Html.rel("stylesheet"), Html.href(Http.href(Routes.Stylesheet))])],
+            [
+              link([rel("stylesheet"), href(Http.href(Routes.Stylesheet))]),
+              script([src(searchScript), defer(true)], []),
+            ],
           ),
         ),
       ),
-      Html.body(
+      body(
         [],
         [
           Aurelle.Nav.header(
             ~brand=Aurelle.Nav.brand(~href=Http.href(Routes.Home), "Hex"),
-            ~links=links->Array.map(((label, route)) => (label, Http.href(route))),
-            ~here=Http.href(here),
+            ~links=sections->Array.map(((label, route)) => (label, Http.href(route))),
+            ~here=switch section {
+            | Some(route) => Http.href(route)
+            | None => ""
+            },
+            ~trailing=[searchBox()],
           ),
-          Html.main([], children),
+          Html.main(main, children),
           Aurelle.Page.footer([
             Aurelle.Page.row([
-              Html.text("Hex, a language for services, web apps and tools."),
-              Aurelle.Text.link(~href=Http.href(Routes.Design), [Html.text("Design system")]),
+              text("Written in Hex."),
+              Aurelle.Text.link(~href=Http.href(Routes.Docs), [text("Docs")]),
+              Aurelle.Text.link(~href=Http.href(Routes.Design), [text("Design system")]),
             ]),
           ]),
         ],
