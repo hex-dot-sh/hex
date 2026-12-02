@@ -4344,7 +4344,8 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
     lanjutan dari teks pesan; `WITHOUT ROWID` dan `VACUUM` eksperimental;
     `foreign_keys`, `foreign_key_check`, trigger, `STRICT`, `RETURNING`
     jalan; `:memory:` dipakai bersama semua koneksi;
-  - replikasi (M8): io bisa diganti (`with_io_impl`), mode MVCC punya log
+  - replikasi (bukan fase ini; di M7, D312): io bisa diganti
+    (`with_io_impl`), mode MVCC punya log
     logis per transaksi (`.db-log`), CDC lewat `turso_cdc`, dan `turso::sync`
     butuh server `tursodb --sync-server` di luar crates.io; semuanya di D198;
   - keputusan (Damaera, 2026-11-28): semua seperti usulan kecuali P4: MVCC
@@ -5236,17 +5237,20 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
   `map` (D102), dan `lateral` join.
 - **Replikasi di atas Turso (D198):** satu penulis dan beberapa replica
   baca, seperti LiteFS, dengan pustaka Turso dipakai langsung di setiap
-  node. Diarahkan ke M8 (Damaera, 2026-11-28, belum pasti). Belum punya
-  keputusan dan tugas; `turso::sync` dan pencatatan perubahan (CDC)
-  Turso diperiksa di T246 (D198, "Catatan T246 untuk M8"): io bisa
+  node. Semula dicatat "diarahkan ke M8" (2026-11-28); itu keliru,
+  karena M8 sudah punya draf dengan isi lain (UI lintas-target).
+  Dibetulkan 2026-12-02 menjadi "sesudah M7, milestone belum
+  ditentukan", lalu diputuskan hari itu juga: fase di M7 (D312,
+  `docs/plan-m7.md`). `turso::sync` dan pencatatan perubahan (CDC)
+  Turso diperiksa di T246 (D198, "Catatan T246 untuk replikasi"): io bisa
   diganti lewat `with_io_impl`, log logis `.db-log` di mode MVCC, CDC
   per koneksi ke `turso_cdc`, dan `turso::sync` butuh server
   `tursodb --sync-server` yang tidak ada di crates.io.
 - **Platform:** Windows, x86-64 dan arm64 (D113).
 - **Setelah v0.1:** WebSocket, HTTP/3, `select`, `dyn`, associated
   types, dan mode embedded (overview, Non-goals).
-- **M7:** deriving buatan pengguna, di atas lapisan refleksi internal
-  dari T172 dan T179 (D112).
+- **M7** (`docs/plan-m7.md`, draf; D311): deriving buatan pengguna, di
+  atas lapisan refleksi internal dari T172 dan T179 (D112).
 - **Runtime per modul `hex/...`:** binary tidak mengecil karena D136;
   memecah `hex-runtime` dengan feature flag (tanpa `rustls`, `h2` dan
   `ring` untuk program yang tidak memakai `hex/http`, `hex/tls` atau

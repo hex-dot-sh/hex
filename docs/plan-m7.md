@@ -1,0 +1,626 @@
+# Rencana M7: deriving buatan pengguna
+
+**Status: draf, belum disetujui.** Ditulis 2026-12-02 atas permintaan
+Damaera, yang menyadari hari itu bahwa `docs/plan-m8.md` sudah ada
+sebagai draf sedangkan M7 belum pernah punya rencana. M6 masih berjalan
+saat ini ditulis. Cakupan, urutan, letak terhadap v0.1 dan penerimaannya
+dijawab Damaera hari itu juga (D311), dan replikasi di atas Turso
+dimasukkan ke sini (D312). Yang belum dijawab adalah bentuk tiap bagian:
+itu pekerjaan fase F0 dan tugas pertama F4 dan F7, dan jawabannya bisa
+mengubah tugas sesudahnya.
+
+Nomor tugas dimulai dari T401. M6 sudah memakai sampai T262 dan masih
+menambah tugas, dan draf M8 memakai T301–T322, jadi sisa ruang di antara
+keduanya (T263–T300) tidak cukup aman untuk 36 tugas. Nomornya diatur
+saat rencana disetujui, bersama nomor M8.
+
+Gagasannya: derive menjadi kode Hex biasa. Sampai M6, setiap
+`@deriving(...)` adalah kode Rust di dalam compiler. Di M7 pengguna dan
+pustaka bisa menulis derive sendiri, yang membaca bentuk sebuah tipe saat
+compile dan menghasilkan `impl` trait, tanpa makro. Buktinya adalah
+`@deriving(Json)` yang ditulis ulang dalam Hex dengan kecepatan yang
+sama, lalu dua pustaka yang tidak mungkin tanpa itu: `Validate` dan
+`Env.load`. Di sampingnya M7 membawa empat hal yang sudah dijanjikan ke
+sini atau dipilih masuk di D311 dan D312: kontrak route dengan klien
+bertipe dan generator OpenAPI dan TypeScript, pustaka test tingkat
+halaman, dua perubahan kecil pada konstruktor, dan replikasi di atas
+Turso.
+
+Sumber:
+
+- `CLAUDE.md` dan `docs/roadmap.md` (M7);
+- reference §7 (variants), §8 (Deriving, "Custom deriving") dan §14;
+  stdlib §4 (`Env`), §5 (typed routes), §6 (Databases) dan §7 (testing);
+- D112 dan D150 (deriving buatan pengguna dan lima syarat lapisan
+  refleksi), D151, D152, D171, D177 dan D178 (nama derive, beberapa
+  derive, atribut pendek), D207 (`Json.Codec`);
+- D154 (`Validate`, terbuka) dan D156 (`Env.load`, terbuka);
+- D109 dan D143 (route tanpa kontrak di M6; kontrak ke M7);
+- D188 (pustaka test tingkat halaman);
+- D260 (C) dan D276 (C) (perubahan pada konstruktor);
+- D137 dan D140 (`Query` di compiler; pindah ke pustaka ditinjau di M7);
+- D198, D201 dan D202 (`hex/turso` dan catatan T246 untuk replikasi);
+- D311 (cakupan M7) dan D312 (replikasi di M7);
+- `docs/plan-m6.md` (T172, T179, T236, "Belum di M6") dan
+  `docs/plan-m8.md` (T305a, "Urutan dan ketergantungan").
+
+## Titik awal (perkiraan, saat M6 selesai)
+
+Bagian ini ditulis sebelum M6 selesai. Isinya diperiksa ulang saat
+rencana disetujui.
+
+- **Derive:** enam derive bawaan, semuanya kode Rust di `hex-types`.
+  `Http.Route` dan `Query.Table` ditulis di atas lapisan refleksi
+  internal (`reflect.rs`, `reflect/route.rs`, `query/table.rs`,
+  `check/reflect.rs`, dan `lower/reflect.rs` di `hex-codegen`), yang
+  memenuhi lima syarat D150 poin 5. `Json`, `Sql`, `Flag` dan `From`
+  belum di lapisan itu (`check/json.rs`, `check/sql.rs`,
+  `check/flags.rs`).
+- **Nama derive:** `@deriving(Json)` menunjuk definisi hasil resolve
+  (D151, T236), atribut boleh pendek di tipe yang punya derive-nya
+  (`@key`, D177), dan beberapa derive pada satu tipe punya aturannya
+  (D152). Tetapi daftar derive tertutup: `enum Derive` di `resolve.rs`,
+  dan tidak ada sintaks untuk mendeklarasikan derive (D171 poin 2).
+- **Lapisan refleksi:** bentuk tipe sebagai data polos (`Shape`), skema
+  atribut (`AttrSchema`), laporan di tempat bentuk (`At`, `Report`),
+  hasil berupa `impl` trait (`Derived`), dan kemampuan tingkat 2–4
+  terpisah (`Compute`, `NewTypes`, `ReadLambdas`). Semuanya API Rust di
+  dalam compiler; tidak ada yang terlihat dari kode Hex.
+- **Yang belum terbukti** (D150): `impl` untuk variabel tipe polos (`for
+  'a`), dan constraint atas tipe field (`fields<'a>: Encode`).
+- **Validasi dan konfigurasi:** validasi ditulis tangan sebagai fungsi
+  biasa dan tipe `opaque`. `Env` punya `get`, `cwd` dan `withVars`.
+- **Route:** `@deriving(Http.Route)` dengan `Http.routes`, `Http.href`
+  dan `Htmx.request` (T172, T210); body dibaca dengan
+  `Http.Request.jsonAs` dan `formData` (T215). Tidak ada tipe jawaban
+  per route, klien bertipe, atau generator.
+- **Test web:** `Http.test`, `Http.withMock` dan `Test.golden`. Tidak
+  ada cara mencari elemen di halaman hasil selain membandingkan teks.
+  Body jawaban halaman masih berupa pohon (`Body.Html(Html.t)`).
+- **Konstruktor:** unik per modul (D276), dan konstruktor yang
+  record-nya semua opsional ditulis `Search({q: ?None})` (D260).
+- **Turso:** `hex/turso` dengan MVCC dan `BEGIN CONCURRENT` (T247),
+  crate `turso` 0.8.4 tanpa fitur, satu program per file (D202). Tidak
+  ada replikasi.
+
+### Yang berubah sejak janji M7 dibuat
+
+- **Lapisan refleksi sudah jadi dan lebih jauh dari rencana** (T172,
+  T179, T180): tingkat 2–4 sudah dipakai derive bawaan, jadi M7 membuka
+  tingkat 1 di atas lapisan yang sudah menanggung keempatnya.
+- **Derive `Json` sudah memberi trait** (`Json.Codec`, D207), jadi arah
+  "hasil derive adalah `impl` trait" sudah berlaku untuk derive lama
+  yang paling banyak dipakai.
+- **Island WASM dibatalkan** (D133). Pemakai kontrak route tinggal
+  layanan Hex yang memanggil layanan Hex lain, dan generator untuk
+  klien di luar Hex (D143).
+- **Dokumentasi punya rencananya sendiri:** situs dokumentasi dan hex.sh
+  selesai (`docs/plan-docs.md`, `docs/plan-web.md`), dan pelajaran serta
+  panduan ada di `docs/plan-learn.md`. M7 menulis spec dan doc comment;
+  halaman Learn untuk fitur M7 adalah tugas rencana itu.
+- **M8 sudah punya draf** dan menunggu M7 dalam dua hal: T305a mengikuti
+  kosakata pustaka test halaman, dan M8 baru mulai sesudah M7.
+- **Replikasi di atas Turso pindah ke sini** (D312). Semula dicatat
+  "diarahkan ke M8", tanpa memeriksa isi draf M8.
+- **Yang masih berjalan di M6** saat ini ditulis: T190 (dependency git),
+  sisa fase performa F5b (T249, T251–T253, T255, T256, T259), T185 dan
+  T186. T255 (`@deriving(Json)` tanpa kerja per field yang sia-sia)
+  menentukan angka pembanding untuk T413.
+
+## Kapan M7 selesai
+
+M7 selesai kalau:
+
+- **deriving buatan pengguna (D112, D150):**
+  - derive ditulis sebagai kode Hex, di paket sendiri atau di pustaka,
+    dan dipakai dengan `@deriving(Nama)` seperti derive bawaan;
+  - kode derive dicek sekali di tempat ia ditulis, dan error untuk tipe
+    yang memakainya menunjuk field, konstruktor atau atributnya;
+  - hasilnya secepat kode tulisan tangan: `@deriving(Json)` ditulis
+    ulang dalam Hex dengan angka benchmark yang sama (T413);
+  - reference §8 dan §14 menjelaskannya sebagai bagian v0.1 (D311 (c));
+- **`Validate` dan `Env.load` (D154, D156):** pustaka `hex/validate`
+  yang seluruhnya ditulis dalam Hex di atas deriving, tanpa pengetahuan
+  validasi di compiler, dan konfigurasi bertipe dari environment;
+- **kontrak route (D143):** tipe body dan jawaban per route, terpisah
+  dari route tetapi tetap dicek compiler, klien bertipe antar-layanan
+  Hex, dan `hex api openapi` serta `hex api ts`;
+- **test tingkat halaman (D188):** buka halaman, klik, isi form, ikuti
+  redirect dan aksi htmx di dalam proses, tanpa browser;
+- **konstruktor (D260 (C), D276 (C)):** konstruktor yang record-nya
+  semua opsional boleh ditulis tanpa record, dan konstruktor bernama
+  sama dikenali dari tipe yang diharapkan, keduanya menurut rincian yang
+  diputuskan di T404;
+- **replikasi di atas Turso (D312):** satu penulis dan beberapa replica
+  baca, setiap node membaca dari file lokalnya, menurut bentuk yang
+  diputuskan di T431; atau fase F7 berhenti di keputusan itu dengan
+  alasan tertulis (lihat F7);
+- **penerimaan:**
+  - `examples/m7/` jalan persis seperti ditulis (T436), dengan kedua
+    backend, di macOS dan Linux;
+  - penerimaan M1–M6 tetap lolos, dan penjaga regresi (T81) tidak
+    menemukan regresi.
+
+## Cara kerja
+
+Sama dengan M6, ditambah:
+
+- **Spec dulu, karena M7 sebelum v0.1** (D311 (c)). Tidak ada kode fitur
+  sebelum T405 disetujui. Kalimat "after v0.1" di reference §8 dan §14
+  diganti di tugas itu.
+- **Keputusan sebelum bentuk.** D150 memutuskan arah, bukan sintaks;
+  D154 dan D156 masih usulan; kontrak route, API test halaman dan bentuk
+  replikasi belum punya entri. Setiap fase dimulai dari keputusannya
+  (pertanyaan, opsi, usulan, lalu ditanyakan), bukan dari tebakan.
+- **Pustaka di Hex, bukan di compiler.** `Validate`, pustaka test
+  halaman dan klien bertipe ditulis dalam Hex. Kalau salah satunya butuh
+  aturan khusus di checker atau codegen, itu tanda lapisan deriving
+  kurang, dan dicatat sebagai keputusan, bukan ditambal.
+- **Bukti dengan angka.** Derive yang pindah dari Rust ke Hex dibanding
+  A/B pada benchmark yang ada (`bench/json`, `bench/db`) dan
+  `bench/check.sh --stats-only`. Derive yang tidak mencapai angka lamanya
+  tidak dipindah, dan sebabnya dicatat.
+- **Satu tugas compiler per kali.** F1, F2 dan F6 menyentuh `hex-types`
+  dan dikerjakan berurutan. F4 hanya menyentuh `lib/`, dan F7 hanya
+  `hex-runtime` dan `lib/hex/Turso.hex`.
+- **Tanpa dependency besar baru.** Replikasi tidak menyalakan fitur
+  `sync` crate `turso` (tokio, hyper), kecuali T431 memutuskan lain dan
+  itu ditanyakan.
+
+## Keputusan
+
+Sudah diputuskan (lihat `docs/decisions.md`):
+
+| Keputusan | Isi | Tugas |
+| --- | --- | --- |
+| D311 | Cakupan M7: deriving tingkat 1, `Validate` dan `Env.load`, kontrak route, pustaka test halaman, perubahan konstruktor (D260 (C), D276 (C)); deriving dulu dengan test halaman sejajar; M7 sebelum v0.1; `examples/m7/` baru | semua |
+| D312 | Replikasi di atas Turso adalah fase di M7, bukan M8 | F7 |
+| D112, D150 | Deriving buatan pengguna: kode Hex yang membaca bentuk tipe saat compile; hasilnya `impl` trait; tetap opt-in; operasi dasar berupa intrinsik yang sedikit; M7 membuka tingkat 1, dengan `@deriving(Json)` ditulis ulang dalam Hex sebagai bukti; tingkat 2–4 diputuskan sendiri-sendiri sesudahnya | F1, F2 |
+| D151, D152, D171 | Derive dinamai dengan nama yang di-resolve; aturan beberapa derive pada satu tipe; bentuk error untuk nama yang bukan derive | T406, T409 |
+| D177, D178 | Atribut derive boleh pendek (`@key`) di tipe yang punya derive-nya; nama dekorator bahasa dilindungi, dan derive buatan pengguna mendapat cek yang sama di deklarasinya | T409 |
+| D207 | Trait `Json.Codec` dari `@deriving(Json)`, `jsonAs` dan `Http.json` | T413, T426 |
+| D109, D143 | Route tanpa kontrak di M6. Kontrak di M7, dirancang bersama generator OpenAPI dan TypeScript dan lapisan refleksi; syaratnya: route tetap terpisah dari kontrak, tetapi tetap aman | F5 |
+| D188 | Pustaka test web tingkat (1), mirip test Phoenix: satu nilai sesi yang dialirkan dengan `->`; aksi htmx membaca atributnya dan memanggil `Http.test`. Menyetir browser tidak dibuat. Kosakata bersama dengan `Ui` masih usulan | F4 |
+| D260, D276 | Konstruktor tanpa record untuk record yang semua field-nya opsional (C), dan konstruktor dikenali dari tipe yang diharapkan (C): dicatat untuk M7, masuk lewat D311 | T404, T429, T430 |
+| D137, D140 | Penerjemah `Query` tetap di compiler; pindah ke `hex/query` dan dialek dari pustaka ditinjau di M7 | T415 |
+| D198, D201, D202 | `hex/turso`; bentuk replikasi yang dituju (cara LiteFS, pustaka dipakai langsung di tiap node) dan catatan T246: io bisa diganti, log logis `.db-log` di mode MVCC, CDC, `turso::sync` butuh server di luar crates.io; satu program per file | F7 |
+
+Masih terbuka atau belum ditulis. Nomor entri baru diberikan saat
+ditulis, dari `docs/decisions.md` saat itu:
+
+| Keputusan | Status | Yang menunggu |
+| --- | --- | --- |
+| D154 | terbuka (usulan) | `Validate`: tiga pertanyaan tersisa (form ke record, jawaban 422 bawaan, `@validate.nested`); dijawab di T402 |
+| D156 | terbuka (usulan) | `Env.all` dan `Env.load`: variabel kosong, mode `~fromText`, `Env.withVars`; dijawab di T402 |
+| bentuk deriving | belum ditulis | sintaks deklarasi derive, intrinsik, atribut buatan pengguna, visibilitas, derive dari paket lain (T401) |
+| bentuk kontrak route | belum ditulis | di mana kontrak ditulis, apa yang dicek, klien, tipe error, perintah generator (T403) |
+| rincian konstruktor | belum ditulis | pattern matching, ambiguitas, pesan error, akibatnya bagi `Html.Css` (T404) |
+| API test halaman | belum ditulis | nama modul, pencarian, cara membaca halaman, cookie dan CSRF, cakupan htmx, kosakata bersama `Ui` (T420) |
+| bentuk replikasi | belum ditulis | letak replikasi, transport, tulis dari replica, "baca tulisanku sendiri", ganti penulis (T431) |
+| tinjauan D137 | belum ditulis | `Query` ke pustaka: tetap, atau dijadwalkan (T415) |
+
+## Arsitektur M7
+
+```
+hex-syntax
+  derive    deklarasi derive (sintaks dari T401), parser, fmt
+hex-types
+  resolve   derive buatan pengguna di samping enam bawaan; nama yang
+            di-resolve (D151), juga dari paket lain dan [modules]
+  reflect   lapisan M6, kini juga dipakai kode Hex: bentuk tipe, skema
+            atribut yang dideklarasikan derive, laporan, impl trait
+  check     kode derive dicek sekali, tipe field abstrak di balik trait
+            dari `where`; intrinsik field dan varian
+  check     konstruktor tanpa record dan konstruktor dari tipe yang
+            diharapkan (D260 (C), D276 (C))
+  contract  kontrak route (T403): tipe body dan jawaban per route
+hex-codegen
+  lower     operasi per field dibuka saat generik dijadikan konkret,
+            lalu di-inline (T200); kunci cache compile (D69)
+hex-cli
+  api       hex api openapi, hex api ts
+hex-lsp     hover, definisi dan completion untuk derive dan atributnya
+hex-runtime
+  turso     replikasi: log dari penulis ke replica (bentuk dari T431)
+lib/core
+  Json      @deriving(Json) ditulis dalam Hex (T413); mode teks (D156)
+lib/hex
+  Validate  hex/validate, seluruhnya dalam Hex (D154)
+  Env       all, load (D156)
+  Http      kontrak dan klien bertipe (D143); pustaka test halaman
+            (D188; nama modulnya dari T420)
+  Turso     pilihan penulis atau replica saat connect (T431)
+  Flag, Sql derive lama, dipindah ke Hex atau tinggal (T414)
+```
+
+- **Derive adalah `impl` yang ditulis atas bentuk tipe.** Tipe field
+  abstrak di dalam derive dan hanya dipakai lewat trait yang disebut di
+  `where`, jadi derive dicek sekali. Saat generik dijadikan konkret,
+  operasi atas field dibuka menjadi kode per field dan di-inline. Tidak
+  ada refleksi saat jalan.
+- **Tetap opt-in.** `impl` itu hanya ada untuk tipe yang menulis
+  `@deriving(...)`. Field privat dan tipe `opaque` hanya terbaca atas
+  izin pemilik tipe.
+- **Atribut milik derive.** Derive mendeklarasikan skema atributnya
+  (nama, tempat, tipe argumen), dan compiler mengeceknya sebelum kode
+  derive melihat nilainya, seperti derive bawaan sekarang.
+- **Kontrak di samping route.** Variant route tidak berubah dan tetap
+  dipakai router, link dan htmx. Kontrak menambah tipe body dan jawaban
+  untuk route yang punya klien; bentuknya diputuskan di T403.
+- **Test halaman bekerja pada halaman, bukan pada browser.** Satu nilai
+  sesi memegang halaman terakhir dan cookie, dan setiap aksi berakhir
+  sebagai panggilan `Http.test`.
+- **Replikasi di bawah `Turso`.** Kode aplikasi tetap memakai `Sql` dan
+  `Query` seperti biasa; yang berbeda hanya cara database dibuka.
+
+## Tugas
+
+### F0. Keputusan dan spec
+
+Fase ini dikerjakan pertama, dan tidak menulis kode fitur. T401 dan T404
+boleh memakai percobaan kecil di compiler yang dibuang lagi, seperti
+T246.
+
+- [ ] **T401: Bentuk deriving buatan pengguna** (rincian D150), dicatat
+  sebagai keputusan dan ditanyakan:
+  - sintaks deklarasi derive (sketsa D150: `derive Encode for 'a where
+    'a: Record, fields<'a>: Encode = {...}`), dan padanannya untuk
+    varian;
+  - intrinsik: membaca field (`Fields.map`, `Fields.fold`), membangun
+    nilai dari fungsi per field (juga yang bisa gagal, untuk decode),
+    konstruktor mana dan payload-nya, membangun dari nama konstruktor;
+  - atribut buatan pengguna: cara skema dideklarasikan, argumen yang
+    menyebut tipe, nilai dan fungsi, dan tiga tuntutan D154: syarat
+    trait per atribut, field yang boleh tidak memenuhi trait-nya
+    (dilewati, bukan error), dan jalur field;
+  - visibilitas: field privat dan tipe `opaque`; derive `pub` dari
+    paket lain, lewat `hex.toml` dan `[modules]`;
+  - apa yang terjadi kalau dua derive memberi `impl` trait yang sama,
+    dan `impl` tangan di samping derive (D152).
+
+  Dimulai dengan percobaan untuk dua hal yang D150 catat belum terbukti:
+  `impl` untuk variabel tipe polos, dan constraint atas tipe field.
+  Kalau salah satunya tidak bisa dicek sekali di tempat derive ditulis,
+  arah (a) D150 ditinjau lagi sebelum tugas lain dimulai.
+- [ ] **T402: `Validate` dan `Env.load`** (D154, D156): kedua usulan
+  dibaca ulang terhadap hasil T401, pertanyaan yang tersisa dijawab, dan
+  statusnya diubah dari terbuka. Tidak ada kode.
+- [ ] **T403: Bentuk kontrak route** (D143), dicatat sebagai keputusan
+  dan ditanyakan: di mana kontrak ditulis (atribut di konstruktor route,
+  tipe kedua di samping variant, atau fungsi handler bertipe), apa yang
+  dicek compiler (handler mengembalikan tipe jawaban kontraknya; route
+  dengan kontrak tanpa handler), bentuk klien dan error-nya, apakah ada
+  tipe error per route, dan perintah serta keluaran `hex api openapi` dan
+  `hex api ts`. Syarat D143 dipegang: route tetap terpisah dari kontrak.
+- [ ] **T404: Rincian perubahan konstruktor** (D260 (C), D276 (C)),
+  dicatat sebagai keputusan dan ditanyakan:
+  - konstruktor tanpa record: berlaku untuk record yang semua field-nya
+    opsional saja; bentuknya di pattern (`| Search => ...`), dan
+    hubungannya dengan konstruktor yang memang tanpa payload;
+  - konstruktor dari tipe yang diharapkan: apa yang terjadi tanpa tipe
+    yang diharapkan (error yang menyebut calonnya), aturan "unik per
+    modul" yang digantikannya, pengaruhnya pada inferensi dan pesan
+    `switch` yang tidak lengkap, dan apakah `Html.Css` (submodul per
+    tipe, D276 (A)) disederhanakan atau dibiarkan.
+- [ ] **T405: Spec M7.** Spec diperbarui menurut T401–T404:
+  - reference §8: "Custom deriving" ditulis sebagai bagian bahasa,
+    menggantikan sketsa dan kalimat "comes after v0.1"; §14: baris
+    "Custom deriving"; §7: dua aturan konstruktor;
+  - stdlib: modul `Validate`, `Env.all` dan `Env.load` di §4, kontrak
+    dan klien bertipe di §5, dan penanda tempat untuk pustaka test
+    halaman di §7 (isinya ditulis di T420);
+  - overview: `hex api`.
+
+  Bagian replikasi di stdlib §6 ditulis di T431, sesudah percobaannya.
+  Tidak ada kode di tugas ini; test korpus spec tetap lolos, dengan blok
+  baru dilewati sampai tugasnya masing-masing.
+
+### F1. Deriving buatan pengguna (tingkat 1)
+
+Satu per satu: semuanya menyentuh `hex-types`.
+
+- [ ] **T406: Deklarasi derive.** Sintaks dari T401 di lexer, parser,
+  AST dan `hex fmt`; resolver mengenal derive buatan pengguna di samping
+  `enum Derive`, dan `@deriving(Nama)` menemukannya lewat nama yang
+  di-resolve (D151), juga dari paket lain dan lewat `[modules]`. Pesan
+  D171 poin 3 diperbarui (saran "derive buatan pengguna datang di M7"
+  hilang). Test: snapshot parser dan formatter, snapshot error (nama
+  yang bukan derive, derive privat dari modul lain), dan test paket
+  dengan derive dari dependency.
+- [ ] **T407: Kode derive untuk record.** Kode derive dicek sekali di
+  tempat ia ditulis: tipe field abstrak, hanya lewat trait di `where`.
+  Intrinsik baca, lipat dan bangun (juga yang bisa gagal) untuk record.
+  Derive memberi `impl` trait untuk tipe yang menulis `@deriving`.
+  Test: derive `Encode` dan `Decode` kecil di test e2e; snapshot error
+  di kode derive (memakai field di luar trait-nya) dan di tipe pemakai
+  (field yang tipenya tidak punya trait itu, menunjuk field-nya dan
+  menyarankan `@deriving` di tipe field).
+- [ ] **T408: Kode derive untuk varian.** Konstruktor mana, payload-nya
+  (tanpa payload, satu nilai, record), dan membangun dari nama
+  konstruktor. Test: bolak-balik encode dan decode untuk varian
+  bersarang, `option` dan tipe generik (`t<'a>`); snapshot error.
+- [ ] **T409: Atribut buatan pengguna.** Skema atribut dideklarasikan
+  derive (nama, tempat, tipe argumen) dan dicek lapisan refleksi; bentuk
+  pendek (D177) dan nama dekorator bahasa yang dilindungi (D178) berlaku
+  sebagai error di deklarasi derive. Argumen yang menyebut tipe, nilai
+  dan fungsi dicek terhadap field-nya; syarat trait per atribut; derive
+  bisa bertanya apakah tipe sebuah field punya trait tertentu; jalur
+  field tersedia. Test: snapshot error untuk atribut di tempat yang
+  salah, argumen bertipe salah, dan atribut pada tipe field yang tidak
+  memenuhi syaratnya (menunjuk atributnya).
+- [ ] **T410: Codegen dan cache.** Operasi per field dibuka saat generik
+  dijadikan konkret dan di-inline (T200), dengan Cranelift dan LLVM;
+  kunci cache compile (D69) ikut berubah kalau kode derive berubah.
+  Test: e2e dengan kedua backend; snapshot IR yang menunjukkan tidak ada
+  sisa refleksi saat jalan; `HEX_STATS` untuk encode sebuah record sama
+  dengan kode tulisan tangan; mengubah derive meng-compile ulang
+  pemakainya (`HEX_BUILD_STATS`). `bench/check.sh --stats-only`.
+- [ ] **T411: Tooling.** LSP: hover dan go-to-definition dari
+  `@deriving(Nama)` dan atributnya ke deklarasi derive, completion nama
+  derive dan atribut, dan diagnostik dari kode derive. `hex doc`
+  menampilkan derive sebuah modul dan `impl` yang datang dari derive.
+  Test: test LSP dan snapshot `hex doc`.
+- [ ] **T412: Derive di paket.** Derive `pub` dipakai dari paket lain
+  (path, registry, git, workspace), aturan izin untuk field privat dan
+  tipe `opaque` menurut T401, dan `hex publish` membawa derive seperti
+  item lain. Test: test paket dan workspace; snapshot error untuk tipe
+  `opaque` dari paket lain.
+
+### F2. Derive bawaan pindah ke Hex
+
+Bukti D150 poin 4. Kalau sebuah derive tidak mencapai angka lamanya,
+ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
+
+- [ ] **T413: `@deriving(Json)` dalam Hex.** Ditulis ulang di
+  `lib/core/Json.hex` di atas F1, dengan perilaku yang sama: `@key`,
+  `@string`, `@default`, semua tipe angka (D209), bentuk error dan
+  jalurnya, dan `Json.Codec` (D207). `check/json.rs` dihapus. Test:
+  seluruh test Json yang ada lolos tanpa diubah; A/B pada `bench/json`
+  dan benchmark HTTP/JSON terhadap angka sesudah T255, dicatat di
+  `docs/bench/m7.md`; `bench/check.sh --stats-only`.
+- [ ] **T414: `From`, `Flag` dan `Sql`.** Masing-masing dipindah ke Hex
+  kalau tingkat 1 cukup, atau tinggal di Rust dengan alasan tertulis
+  (misalnya `Flag` yang juga menulis teks bantuan saat compile). Test:
+  test yang ada lolos tanpa diubah; A/B pada `bench/db` untuk `Sql`.
+- [ ] **T415: Tinjauan D137.** Dengan tingkat 1 terbuka dan `Query`
+  masih memakai tingkat 3 dan 4: apakah penerjemah `Query` dan dialek
+  bisa pindah ke pustaka, apa yang harus dibuka untuk itu, dan apa
+  harganya (SQL tidak lagi konstanta build). Hasilnya satu entri
+  keputusan dengan usulan; tidak ada kode, dan pemindahannya sendiri
+  bukan bagian M7.
+
+### F3. `Validate` dan `Env`
+
+- [ ] **T416: `hex/validate`** (D154), `lib/hex/Validate.hex`,
+  seluruhnya dalam Hex: trait `Validate`, `Validate.check`,
+  `Validate.errors` yang mengumpulkan semua error dengan jalurnya dan
+  punya `@deriving(Json)`, aturan bawaan (`min`, `max`, `minLength`,
+  `maxLength`, `nonEmpty`, `pattern`, `email`, `url`, `oneOf`) dengan
+  `~message`, `@validate.with(f)` pada field dan pada tipe, dan
+  pemeriksaan ke dalam `array`, `option` dan tipe bersarang. Test: tiap
+  aturan, urutan dan jalur error, snapshot error compile
+  (`@validate.min(1)` pada `string`), dan contoh di doc comment.
+- [ ] **T417: Mode teks decoder `Json`** (D156 poin 3): `int`, `float`,
+  `bool` dan `string` dari teks dengan aturan ketat, field `?` yang
+  tidak ada menjadi `None`, dan error "tidak didukung dari env" untuk
+  array, record bersarang dan varian. Test: tabel nilai yang diterima
+  dan ditolak, termasuk di luar jangkauan tiap tipe angka.
+- [ ] **T418: `Env.all` dan `Env.load`** (D156): nama `DATABASE_URL`
+  menjadi `databaseUrl`, decode mode teks, lalu `Validate.check`; semua
+  error dikumpulkan dengan nama variabelnya; keduanya membaca
+  `Env.withVars`. Test: konfigurasi lengkap, variabel hilang dan salah
+  (pesan menyebut semuanya), dan program yang keluar dengan status
+  bukan nol sebelum melayani apa pun.
+- [ ] **T419: `Validate` di jalur web,** menurut jawaban T402: form
+  dibaca ke record (kalau diputuskan ya), dan `Validate.errors` sebagai
+  jawaban 422 lewat `Http.json` atau di `toResponse` aplikasi. Test:
+  e2e dengan `Http.test` untuk JSON dan form, dan satu form htmx yang
+  menandai setiap field yang salah.
+
+### F4. Pustaka test tingkat halaman (D188)
+
+Hanya menyentuh `lib/` dan test; boleh sejajar dengan F1–F3.
+
+- [ ] **T420: Bentuk API,** dicatat sebagai keputusan dan ditanyakan:
+  nama modul; nilai sesi; pencarian menurut `role`, label dan teks
+  (selector CSS hanya kalau terbukti perlu, D188); cara membaca halaman
+  (pohon `Html.t` dari `Body.Html` langsung, atau teks HTML yang
+  diurai); cookie, redirect dan token CSRF (T217); cakupan htmx; dan
+  kosakata bersama dengan `Ui` (T305a di M8 mengikutinya). Bagian
+  stdlib §7 ditulis di sini.
+- [ ] **T421: Sesi, pencarian dan pemeriksaan.** Buka halaman, cari
+  elemen, periksa ada atau tidak ada. Peran bawaan elemen HTML (tombol,
+  link, kotak teks, judul) dipetakan dari tag dan atributnya. Test:
+  elemen yang tidak ditemukan memberi pesan yang menyebut yang dicari
+  dan yang ada di halaman; dua elemen yang cocok adalah error yang
+  menyebut keduanya.
+- [ ] **T422: Link dan form.** Klik link, isi field, centang, pilih,
+  kirim (urlencoded dan multipart dengan field file, T215), ikuti
+  redirect, bawa cookie antar-request, dan token CSRF. Test: alur masuk
+  dan keluar dengan cookie bertanda tangan (T212), dan form yang
+  ditolak middleware CSRF kalau tokennya dibuang.
+- [ ] **T423: Aksi htmx.** Aksi pada elemen `hx-*` membaca method,
+  route, target dan swap dari atributnya, memanggil `Http.test`, dan
+  menukar potongan hasilnya ke halaman: strategi swap htmx 4 yang
+  dipilih T420, `hx-swap-oob`, dan header jawaban (`HX-Redirect`,
+  `HX-Retarget`, `HX-Reswap`). Yang tidak tertangkap ditulis di
+  dokumennya: perilaku JS htmx, CSS, state `hx-live`, SSE dan
+  WebSocket. Test: daftar dengan tambah, ubah dan hapus; satu komponen
+  D149 (T232) dari awal sampai akhir.
+- [ ] **T424: Dipakai.** `examples/m6/htmx` mendapat test tingkat
+  halaman di samping test `Http.test`-nya, dan contoh di doc comment
+  modul itu dijalankan `hex test`. Test: `hex test` di contoh itu.
+
+### F5. Kontrak route (D143)
+
+- [ ] **T425: Kontrak.** Menurut T403: tipe body dan jawaban per route
+  ditulis terpisah dari variant route, dan compiler mengecek handler
+  terhadapnya. Route tanpa kontrak tetap seperti di M6. Test: snapshot
+  error (jawaban bertipe lain, kontrak untuk route yang tidak ada, route
+  berkontrak tanpa handler), dan e2e lewat `Http.test`.
+- [ ] **T426: Klien bertipe.** Layanan Hex memanggil layanan Hex lain
+  dengan route dan kontrak dari paket bersama: body dan jawaban lewat
+  `Json.Codec`, error menurut T403, di atas `Http.fetch`. Test:
+  `Http.withMock`; dua program di satu workspace yang saling memanggil;
+  snapshot error untuk body bertipe salah.
+- [ ] **T427: `hex api openapi`.** Dokumen OpenAPI dari route dan
+  kontrak: path dan parameter dari route, skema dari tipe
+  `@deriving(Json)` (termasuk `@key` dan field opsional), dan batasan
+  dari aturan `Validate`. Test: `Test.golden` untuk dokumen contoh, dan
+  cek bentuk terhadap skema OpenAPI yang disimpan di `testdata/`.
+- [ ] **T428: `hex api ts`.** Tipe TypeScript dan klien `fetch` kecil
+  untuk route berkontrak. Test: `Test.golden`; keluaran dicek dengan
+  `tsc --noEmit` di mesin yang punya `tsc`, dan dilewati dengan pesan
+  di mesin yang tidak.
+
+### F6. Konstruktor (D260 (C), D276 (C))
+
+Menyentuh checker; tidak sejajar dengan F1 dan F2.
+
+- [ ] **T429: Konstruktor tanpa record** (D260 (C)), menurut T404:
+  `Search` sama dengan `Search({q: ?None})` di ekspresi dan pattern.
+  `hex fmt` tidak mengubah bentuk yang ditulis. Pesan error D260 (A)
+  diperbarui. Test: snapshot checker dan error; route bertipe dengan
+  parameter query yang semuanya opsional, lewat `Http.href` dan
+  `Http.test`.
+- [ ] **T430: Konstruktor dari tipe yang diharapkan** (D276 (C)),
+  menurut T404: dua tipe di satu modul boleh punya konstruktor bernama
+  sama, dan checker memilih dari tipe yang diharapkan. Test: snapshot
+  untuk tempat tanpa tipe yang diharapkan (error menyebut calonnya dan
+  menyarankan anotasi), `switch` atas tiap tipe, pesan tidak lengkap,
+  completion LSP yang menyaring menurut tipe; seluruh suite tetap lolos
+  tanpa diubah, karena kode lama tidak punya nama kembar.
+
+### F7. Replikasi di atas Turso (D312)
+
+Menyentuh `hex-runtime` dan `lib/hex/Turso.hex`, jadi diuji di macOS dan
+Linux arm64 per tugas. Fase ini boleh berhenti di T431: Turso masih beta
+dan kaitnya bisa berubah, jadi kalau percobaan menunjukkan harganya
+tidak sepadan, fase ini berakhir di keputusannya dengan alasan tertulis,
+dan itu ditanyakan dulu.
+
+- [ ] **T431: Percobaan dan bentuk replikasi,** sebelum kode, seperti
+  T246, dimulai dari catatan T246 di D198. Program kecil di luar repo.
+  Dicatat sebagai keputusan dan ditanyakan:
+  - letak replikasi: membungkus io (`with_io_impl`, yang terlihat page
+    dan `fsync`), mengirim frame log logis `.db-log` mode MVCC, CDC
+    (`turso_cdc`), atau `turso::sync` (butuh server di luar crates.io,
+    tokio dan hyper);
+  - transport dan keamanan antar-node (di atas `Net` dan `Tls`), dan
+    salinan awal untuk replica baru;
+  - tulis dari replica: ditolak dengan error yang jelas, atau diteruskan
+    ke penulis;
+  - "baca tulisanku sendiri": replica menunggu posisi log tertentu;
+  - siapa penulis dan cara menggantinya (dengan tangan; pemilihan
+    otomatis ada di "Belum di M7");
+  - hubungan dengan checkpoint, D202 (satu program per file) dan
+    migration (`Query.migrate` hanya di penulis);
+  - bentuk di `Turso` (pilihan saat `connect`) dan versi crate.
+
+  Bagian stdlib §6 ditulis di sini.
+- [ ] **T432: Penulis.** Node penulis melayani log untuk replica dari
+  posisi yang diminta, dan salinan awal untuk yang baru. Test: unit test
+  untuk urutan dan posisi; dua proses di satu mesin dengan file
+  masing-masing; Linux arm64 `--quick`.
+- [ ] **T433: Replica.** Replica menerapkan log dan menjawab baca dari
+  file lokalnya; tulis ditolak atau diteruskan menurut T431;
+  `Query.migrate` di replica menunggu penulis. Test: baris yang ditulis
+  di penulis terbaca di replica; tulis di replica; migration yang datang
+  lewat log.
+- [ ] **T434: Posisi, tertinggal dan gagal.** "Baca tulisanku sendiri"
+  lewat posisi log, status replikasi yang bisa dibaca program (posisi
+  dan jarak dari penulis), dan perilaku saat gagal: replica putus dan
+  menyambung lagi, penulis dimatikan dan dinyalakan, frame terpotong
+  atau rusak, dan ganti penulis menurut T431. Test: tiap kegagalan
+  dengan proses sungguhan; tidak ada baris yang hilang atau ganda
+  sesudah menyambung lagi. Cek Linux penuh di akhir fase (D47).
+
+### F8. Penutup
+
+- [ ] **T435: Dokumentasi.** Bagian deriving buatan pengguna,
+  `Validate` dan `Env.load`, kontrak dan `hex api`, test tingkat halaman
+  dan replikasi di `README.md`; `hex doc` untuk semua modul baru terbaca
+  utuh, dengan dokumen modul dan contoh di setiap item `pub` (D307).
+  Pelajaran dan panduan yang terkena di `docs/plan-learn.md` disebut di
+  sana sebagai tugas rencana itu.
+- [ ] **T436: Penerimaan M7.** `examples/m7/` jalan persis seperti
+  ditulis, dengan kedua backend, di macOS dan Linux. Satu workspace:
+  - paket bersama dengan tipe, route, kontrak, dan satu derive buatan
+    sendiri (misalnya baris CSV untuk ekspor);
+  - satu layanan: konfigurasi lewat `Env.load`, input JSON dan form
+    lewat `Validate`, route yang memakai dua aturan konstruktor baru,
+    dan database Turso dengan satu penulis dan satu replica yang
+    menjawab halaman baca;
+  - satu klien yang memanggil layanan itu dengan klien bertipe;
+  - `openapi.json` dan klien TypeScript dari `hex api`, dijaga
+    `Test.golden`;
+  - test tingkat halaman untuk alur utamanya, lolos lewat `hex test`.
+
+  Kalau F7 berhenti di T431, bagian replica hilang dari contoh. Cek
+  akhir: `cargo test` penuh, `bench/check.sh` penuh di mesin yang
+  tenang, dan Linux penuh di arm64 dan x86-64. `docs/roadmap.md`,
+  `README.md` dan bagian milestone di `CLAUDE.md` diperbarui, dan
+  keputusan M7 yang selesai dipindah ke arsipnya.
+
+## Urutan dan ketergantungan
+
+- **Mulai setelah M6** (T186). T420 dan T431 tidak menyentuh compiler
+  (keputusan dan percobaan di luar repo); kalau mau dimulai saat M6
+  masih berjalan, itu ditanyakan dulu.
+- **F0 dulu.** T401 sebelum T402 (tuntutan D154 masuk ke rancangan
+  tingkat 1), T405 sesudah T401–T404. T403 dan T404 tidak bergantung
+  pada T401.
+- **F1 berurutan:** T406, T407, T408, T409, T410, T411, T412. T410
+  dikerjakan seawal mungkin sesudah T407 kalau angka T413 diragukan.
+- **F2 sesudah F1.** T413 menunggu T255 (M6) untuk angka pembandingnya.
+  T415 sesudah T414.
+- **F3 sesudah T409 dan T413:** `Validate` butuh atribut buatan
+  pengguna, dan mode teks mengubah kode `Json` yang sudah pindah ke Hex.
+  T418 sesudah T416 dan T417. F3 hanya menyentuh `lib/`.
+- **F4 sejajar** dengan F1–F3 (D311 (b1)), dan selesai sebelum T305a di
+  M8. T420 dulu; T423 sesudah T422.
+- **F5 sesudah F1,** dan T427 sesudah T416 (batasan dari `Validate`).
+  T425 menyentuh `hex-types`, jadi tidak sejajar dengan F1, F2 dan F6.
+- **F6 sesudah F2,** supaya derive yang baru pindah tidak diuji di atas
+  checker yang sedang berubah. T429 sebelum T430.
+- **F7 tidak bergantung pada fase lain** dan boleh sejajar dengan tugas
+  yang tidak menyentuh `hex-runtime`. T431 dulu, lalu T432, T433, T434.
+- **F8 terakhir.**
+- **Risiko terbesar:** T407 dan T410 (derive dicek sekali dengan tipe
+  field abstrak, dan tetap secepat tulisan tangan), T413 (angka `Json`
+  yang sama), T430 (konstruktor dari tipe yang diharapkan menyentuh
+  inferensi di banyak tempat), dan F7 (Turso beta, satu proses per
+  file). T401 dan T431 dimulai dengan percobaan karena itu.
+- **Rencana lain:** FV8 (`Formal.values`, `docs/plan-formal.md`) boleh
+  ditulis sebagai derive sesudah F1. Letak `docs/plan-coverage.md`
+  terhadap M7 (sebelum atau sesudah) belum dijawab di rencana itu dan
+  tidak diputuskan di sini. M8 mulai sesudah M7.
+
+## Belum di M7
+
+- **Deriving tingkat 2–4 untuk pengguna** (D150): menghitung saat
+  compile, membuat tipe baru, dan membaca lambda. Tetap kemampuan
+  internal untuk `Http.Route`, `Query.Table` dan `Query`; masing-masing
+  dibuka dengan keputusannya sendiri.
+- **`Query` di pustaka dan dialek pihak ketiga** (D137, D140), termasuk
+  MySQL. T415 hanya meninjau.
+- **Associated types,** dan tipe insert `Query.Table` sebagai associated
+  type (D179 poin 3); `dyn` dan specialization (reference §8).
+- **Makro yang menulis ulang kode sumber, dan refleksi saat jalan:**
+  ditolak (reference §8, D150), bukan ditunda.
+- **`Validate`:** mengubah nilai (trim, koersi; D154 poin 6) dan tipe
+  dengan syarat di bahasanya.
+- **`Env.load`:** array, record bersarang dan varian dari environment
+  (D156 poin 3).
+- **Test:** menyetir browser sungguhan (D188 tingkat 3), dan test `Ui`
+  (M8, T305a).
+- **Kontrak:** generator untuk bahasa selain TypeScript, dan klien Hex
+  dari dokumen OpenAPI pihak lain.
+- **Replikasi:** pemilihan penulis otomatis (Raft), lebih dari satu
+  penulis, replikasi untuk `Sqlite` (SQLite C) dan Postgres, dan Turso
+  Cloud.
+- **Platform:** Windows (D113).
+- **Rencana terpisah:** coverage (`docs/plan-coverage.md`), aturan
+  produk yang diperiksa mesin (`docs/plan-formal.md`), dan dokumentasi
+  hex.sh (`docs/plan-learn.md`).
+- **M8:** UI lintas-target (`docs/plan-m8.md`, draf).

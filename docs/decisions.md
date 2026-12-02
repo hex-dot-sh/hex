@@ -97,7 +97,7 @@ Masih di sini (2026-11-14):
 | D185 | diputuskan | `@index` dan `@unique`/`@index` atas beberapa kolom di `Query.Table`, tanpa index otomatis; T241 sebelum T183 |
 | D186 | diputuskan | referensi melingkar antartabel di `@references`: boleh dalam satu file, dengan satu sisi opsional (T183 selesai) |
 | D187 | diputuskan | rincian T241 (index, unique gabungan, key `update`/`delete` lain dari `@primary`); `@unique([...])` menjadi `create unique index` (T183 selesai) |
-| D188 | diputuskan | pustaka test tingkat halaman: web cara Phoenix (M7, sementara), `Ui` di M8 (T305a); kosakata bersama masih usulan |
+| D188 | diputuskan | pustaka test tingkat halaman: web cara Phoenix di M7 (D311), `Ui` di M8 (T305a); kosakata bersama masih usulan |
 | D189 | diputuskan | rincian skema dan `hex db` (T183): `snapshot.json`, rename dan data yang hilang tanpa terminal (`--allow-loss`), riwayat, `push`, pelari Hex; T183 dan T242 selesai |
 | D190 | diputuskan | rincian `Query.migrate` (T228): migration di nilai skema, kunci per dialek, `Sql.t.beginMigration`, error `HEX_MIGRATION`; T228 selesai |
 | D191 | diputuskan | rincian `Htmx` untuk htmx 4 (T210 dan T243 selesai): `hx-query` dan `Htmx.script()` (CDN, tanpa salinan bawaan); `include_`; (d)–(f) sesuai usulan |
@@ -107,7 +107,7 @@ Masih di sini (2026-11-14):
 | D195 | diputuskan | bentuk selector CSS bertipe di `Htmx` (T245 selesai): `Htmx.Css.t` (tag HTML sebagai variant datar seperti `Css.Form`, `Custom`, `Class`, `Id`, `Attribute`, `AttributeIs`, `And`, `Descendant`, `Child`, `Any`), pseudo-class nanti, `Matches` menggantikan `Selector`, escape heksadesimal |
 | D196 | diputuskan | rincian `hex dev` me-reload browser (T178 selesai): `hex dev` melayani SSE di port acak 127.0.0.1 dan memberi alamatnya lewat `HEX_DEV_RELOAD`; skrip disuntikkan di pohon `Html.t` sebagai anak terakhir `body` oleh `Http.reply`; runtime Rust tidak disentuh |
 | D197 | diputuskan | bentuk `Http.Cookie` (T212 selesai): `Http.Cookie.key` dan `keyFromEnv` (`HEX_COOKIE_KEY`, koma = rotasi), nilai bertanda tangan `exp.nilai.tanda` dengan konteks, `sign` dan `unsign` publik, `getSigned` memberi `option`, `sameSite = Lax | Strict | CrossSite`, panic untuk kesalahan pemrogram |
-| D198 | diputuskan | `hex/turso` di samping `Sqlite` untuk tulis bersamaan (MVCC, `BEGIN CONCURRENT`); rincian T246 selesai: turso 0.8.4 tanpa fitur, io blocking, `~mvcc=false` untuk WAL, konflik `SQLITE_BUSY_SNAPSHOT` dan `Sql.isConflict`, `~retries`; T247 selesai (tambahan D201, D202); replikasi M8 |
+| D198 | diputuskan | `hex/turso` di samping `Sqlite` untuk tulis bersamaan (MVCC, `BEGIN CONCURRENT`); rincian T246 selesai: turso 0.8.4 tanpa fitur, io blocking, `~mvcc=false` untuk WAL, konflik `SQLITE_BUSY_SNAPSHOT` dan `Sql.isConflict`, `~retries`; T247 selesai (tambahan D201, D202); replikasi di M7 (D312) |
 | D199 | diputuskan | bentuk body streaming, `Http.sse` dan multipart (T213 selesai): `~feed` opsional yang dijalankan dan dibatalkan server, `Body.Stream(Http.Body.stream)`, event SSE sebagai record, part multipart sebagai `response`, pembaca `~count` di `Http.test`; semua sesuai usulan |
 | D200 | diputuskan | bentuk server WebSocket `Http.WebSocket` dan `Htmx.Ws` (T214 selesai): `upgrade` dengan `~origins` (sama-asal bawaan) dan `~maxMessage`, `receive` memberi `option`, `send` dibuang sesudah berakhir, pembaca di latar dengan ping, `talk` di memori untuk test, `Htmx.Ws.message`/`read`, SHA-1 di runtime; semua sesuai usulan |
 | D201 | diputuskan | rincian `hex/turso` yang tidak dijawab D198 (T247): `hex db` membuka file Turso dengan modenya sendiri (file baru MVCC), URL seperti SQLite, kunci `snapshot.json` `"sqlite"`; driver Postgres juga mengingat konflik untuk `~retries`; semua sesuai usulan |
@@ -168,6 +168,8 @@ Masih di sini (2026-11-14):
 | D302 | diputuskan | `hex cache clean`: `HEX_CACHE`, penjaga jalur, cetakan, cache yang tidak ada (T189) |
 | D303 | diputuskan | build tanpa jaringan dengan paket yang belum terunduh: kapan dan bagaimana error yang menyarankan `hex fetch` (T189) |
 | D310 | diputuskan | cache compile workspace menyimpan entri lama (T262, D291 (b)): batas ukuran, siapa yang membuang, dan apakah paket tunggal ikut; sesuai usulan (Damaera, 2026-12-02), dibuat di T262 |
+| D311 | diputuskan | cakupan M7 (`docs/plan-m7.md`, draf): deriving tingkat 1, `Validate` dan `Env.load`, kontrak route, pustaka test halaman, perubahan bahasa kecil (D260 (C), D276 (C)) dan replikasi Turso; deriving dulu; M7 sebelum v0.1; `examples/m7/` (Damaera, 2026-12-02); belum: rencananya disetujui |
+| D312 | diputuskan | replikasi di atas Turso: fase di M7, bukan M8 (Damaera, 2026-12-02); bentuknya diputuskan di fase itu |
 
 ---
 
@@ -7577,8 +7579,8 @@ Masih di sini (2026-11-14):
       dokumentasinya. **Usulan:** (a).
     - (P3) **Io.** (a) `#[export(blocking)]` dan `block_on` kecil, seperti
       `Sqlite`; (b) di scheduler Hex dengan `IO` buatan sendiri lewat
-      `Builder::with_io_impl` (pekerjaan besar, untuk M8 kalau replikasi
-      memerlukannya). **Usulan:** (a).
+      `Builder::with_io_impl` (pekerjaan besar, untuk fase replikasi di
+      M7, D312, kalau replikasi memerlukannya). **Usulan:** (a).
     - (P4) **Mode.** (a) `Turso.connect(url)` menyalakan MVCC; `begin` =
       `BEGIN CONCURRENT`; pernyataan di luar transaksi menunggu lewat
       `busy_timeout` 5 s; (b) seperti (a) dengan `~mvcc=false` untuk mode
@@ -7644,8 +7646,12 @@ Masih di sini (2026-11-14):
     - `Sql.isConflict` dan `~retries` ada di `Sql` (bukan di `Turso`),
       dan dipakai juga oleh Postgres (`40001`, `40P01`).
 - **Replikasi** (satu master, replica baca) bukan bagian keputusan ini
-  dan belum punya tugas. Diarahkan ke M8 (Damaera, 2026-11-28, "mungkin");
-  modul `hex/turso` sendiri tetap di M6 (F6b). Catatan awalnya:
+  dan belum punya tugas. Pada 2026-11-28 dicatat "diarahkan ke M8
+  (mungkin)"; catatan itu keliru, karena M8 sudah punya draf dengan isi
+  lain (UI lintas-target, `docs/plan-m8.md`). Dibetulkan 2026-12-02:
+  sesudah M7, milestone belum ditentukan; lalu diputuskan hari itu juga
+  (D312): fase di M7 (`docs/plan-m7.md`).
+  Modul `hex/turso` sendiri tetap di M6 (F6b). Catatan awalnya:
   - satu master dengan replica baca adalah replikasi primary-replica
     (seperti streaming replication Postgres, LiteFS, embedded replica
     libSQL), bukan Raft seperti rqlite dan dqlite. Raft memberi
@@ -7671,7 +7677,8 @@ Masih di sini (2026-11-14):
   - T246 mencatat yang relevan saat memeriksa crate-nya: lapisan io yang
     bisa diganti, apa yang ada di disk dalam mode MVCC, CDC, dan apakah
     `turso::sync` bisa dipakai tanpa Turso Cloud.
-  - **Catatan T246 untuk M8** (0.9.0-pre.6; 0.8.4 sama dalam hal ini):
+  - **Catatan T246 untuk replikasi** (0.9.0-pre.6; 0.8.4 sama dalam hal
+    ini; semula berjudul "untuk M8"):
     - **Lapisan io yang bisa diganti.** `Builder::with_io_impl(Arc<dyn
       turso_core::IO>)` menerima io buatan sendiri (`IO` dan `File`:
       `open_file`, `step`, `pwrite`, `sync`, ...), `Builder::with_io`
@@ -10789,3 +10796,103 @@ Masih di sini (2026-11-14):
   berubah sama sekali (syarat T262), batas 32 MiB menjaga waktu muat di
   bawah beberapa puluh milidetik, dan (c1) tidak menambah penulisan.
 - **Status:** diputuskan: sesuai usulan, (a1), (b1) 32 MiB, (c1), (d1) dan (e) (Damaera, 2026-12-02). Dibuat di T262.
+
+## [2026-12-02] D311. Cakupan, urutan dan penerimaan M7, dan letaknya terhadap v0.1
+- **Konteks:** `docs/plan-m8.md` sudah ada sebagai draf, sedangkan M7
+  belum pernah punya rencana (Damaera, 2026-12-02). Yang sudah dijanjikan
+  untuk M7, dikumpulkan dari roadmap, keputusan dan rencana lain:
+  - **Deriving buatan pengguna** (D112, D150): tingkat 1 dibuka (baca dan
+    bangun per field dan varian, atribut, error), hasilnya `impl` trait,
+    dengan bukti `@deriving(Json)` ditulis ulang dalam Hex dengan angka
+    benchmark yang sama. Sintaks `derive ... for` belum diputuskan.
+    Lapisan refleksi internal sudah ada (T172, T179) dan memenuhi lima
+    syarat D150 poin 5; tingkat 2–4 sudah ada di dalamnya sebagai
+    kemampuan terpisah (`Compute`, `NewTypes`, `ReadLambdas`). Derive
+    lama (`Json`, `Sql`, `Flag`, `From`) belum di atas lapisan itu.
+  - **`Validate`** (D154, terbuka) dan **`Env.all` serta `Env.load`**
+    (D156, terbuka): pustaka di atas deriving buatan pengguna.
+  - **Kontrak route** (D143): tipe body dan jawaban per route, klien
+    bertipe, dan generator OpenAPI dan TypeScript (`hex api openapi`,
+    `hex api ts`, D109); route tetap terpisah dari kontrak.
+  - **Pustaka test tingkat halaman untuk web** (D188, "sementara di
+    M7"). T305a di rencana M8 mengikuti kosakatanya.
+  - **Ditinjau di M7:** penerjemah `Query` pindah ke `hex/query` dan
+    dialek dari pustaka (D137, D140); butuh tingkat 4.
+  - **Dicatat "untuk M7":** konstruktor tanpa record (D260 (C)),
+    konstruktor dikenali dari tipe yang diharapkan (D276 (C)), tipe
+    insert sebagai associated type (D179 poin 3; butuh tingkat 3 dan
+    associated types, yang di overview masih terbuka), dan
+    `Formal.values` (FV8, boleh menunggu M7).
+  - **v0.1:** D112 menunda jawabannya sampai rencana M7 ditulis.
+    Reference §8 menulis "Custom deriving comes after v0.1" dan §14
+    "compile-time reflection later". Belum ada rilis publik (D251).
+- **Pertanyaan dan opsi:**
+  - (a) **Cakupan.** Deriving tingkat 1 adalah inti M7. Yang ikut:
+    (a1) `Validate` dan `Env.load`; (a2) kontrak route, klien bertipe
+    dan generator; (a3) pustaka test halaman; (a4) perubahan bahasa
+    kecil (D260 (C), D276 (C)). Tingkat 2–4, D137 dan D179 poin 3 masuk
+    "Belum di M7" di semua opsi.
+  - (b) **Urutan.** (b1) spec dan keputusan, deriving, derive lama pindah
+    ke Hex, `Validate` dan `Env`, kontrak route, dengan pustaka test
+    halaman sejajar sejak awal (hanya menyentuh `lib/`); (b2) pustaka
+    test halaman dulu, supaya M8 tidak menunggu; (b3) kontrak route
+    sebelum `Validate`.
+  - (c) **v0.1.** (c1) M7 sebelum v0.1: deriving buatan pengguna bagian
+    dari v0.1, reference §8 dan §14 diubah di tugas spec M7; (c2) v0.1
+    dipotong di akhir M6, M7 adalah pekerjaan sesudahnya dan spec-nya
+    ditulis sebagai tambahan sesudah v0.1.
+  - (d) **Penerimaan.** (d1) `examples/m7/`: satu layanan dan satu
+    klien yang memakai derive buatan sendiri, `Validate`, `Env.load`,
+    kontrak route dengan klien bertipe dan berkas OpenAPI, dan test
+    halaman, jalan persis seperti ditulis dengan kedua backend di macOS
+    dan Linux; (d2) tanpa contoh baru: `examples/m6/` ditulis ulang
+    memakai fitur M7.
+- **Usulan:** (a1), (a2) dan (a3) masuk, (a4) tidak (perubahan bahasa
+  yang tidak dibutuhkan deriving); (b1); (c1), karena belum ada rilis
+  dan spec adalah sumber kebenaran, jadi fitur yang dibuat harus ada di
+  spec; (d1).
+- **Keputusan (Damaera, 2026-12-02):**
+  - (a) semuanya masuk: (a1), (a2), (a3) dan juga (a4), berbeda dari
+    usulan. D260 (C) dan D276 (C) adalah perubahan bahasa, jadi
+    masing-masing dimulai dengan spec dan keputusan rinciannya di
+    tugasnya.
+  - (b1): deriving dulu, pustaka test halaman sejajar.
+  - (c1): M7 sebelum v0.1. Reference §8 dan §14 diubah di tugas spec M7,
+    seperti yang D112 minta.
+  - (d1): `examples/m7/` baru.
+  - Replikasi di atas Turso juga masuk M7 (D312), jadi penerimaannya
+    ikut memuatnya.
+  - D154 dan D156 tetap terbuka: yang diputuskan di sini hanya bahwa
+    keduanya dikerjakan di M7; bentuknya dijawab di fase F0 rencananya.
+  - D188 tidak lagi "sementara": pustaka test halaman di M7.
+- **Yang harus diubah:** `docs/plan-m7.md` (draf, ditulis bersama
+  keputusan ini), `docs/roadmap.md` (M7).
+- **Status:** diputuskan (Damaera, 2026-12-02); rencananya
+  `docs/plan-m7.md`, draf yang belum disetujui
+
+## [2026-12-02] D312. Replikasi di atas Turso: milestone mana
+- **Konteks:** D198 dan `docs/plan-m6.md` ("Belum di M6") mencatat
+  replikasi di atas Turso (satu penulis, banyak replica baca, cara
+  LiteFS) sebagai "diarahkan ke M8" (2026-11-28). Catatan itu ditulis
+  tanpa memeriksa bahwa M8 sudah punya draf dengan isi lain (UI
+  lintas-target, `docs/plan-m8.md`, 2026-11-24). Keduanya dibetulkan
+  menjadi "sesudah M7, milestone belum ditentukan". Replikasi menyentuh
+  `hex-runtime` (io Turso lewat `with_io_impl`, jaringan antar-node),
+  bukan `hex-types`.
+- **Opsi:**
+  - (a) Rencana terpisah di luar milestone, seperti `docs/plan-docs.md`,
+    dengan awalan tugas sendiri, dimulai sesudah M7.
+  - (b) Milestone sendiri sesudah M8 (M9).
+  - (c) Fase di M7.
+- **Usulan:** (a). Isinya tidak bergantung pada deriving maupun `Ui`,
+  dan dimulai dengan percobaan (letak replikasi, `turso::sync` lawan log
+  `.db-log`) yang hasilnya menentukan besarnya; rencana terpisah tidak
+  menahan milestone mana pun.
+- **Keputusan (Damaera, 2026-12-02):** (c), berbeda dari usulan:
+  replikasi menjadi fase di M7. Fase itu dimulai dengan percobaan dan
+  keputusan bentuknya (letak replikasi, tulis dari replica, "baca
+  tulisanku sendiri", siapa penulis), memakai catatan T246 di D198.
+- **Yang harus diubah:** D198 dan `docs/plan-m6.md` ("Belum di M6",
+  T246) tidak lagi menyebut M8; `docs/plan-m7.md` (fase replikasi);
+  `docs/roadmap.md` (M7).
+- **Status:** diputuskan (Damaera, 2026-12-02)

@@ -61,15 +61,24 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
   kontrak jawaban
 - Paket: workspace untuk monorepo (D110) dan dependency dari git (D111)
 
-## M7 — Deriving buatan pengguna (D112)
+## M7 — Deriving buatan pengguna (`docs/plan-m7.md`, draf; D112, D311)
+Cakupannya dijawab 2026-12-02 (D311, D312); rencananya belum disetujui.
+M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
 - Derive ditulis sebagai kode Hex biasa yang membaca tipe saat compile
-  (reference §8), di atas lapisan refleksi internal dari M6
+  (reference §8), di atas lapisan refleksi internal dari M6; tingkat 1
+  (D150), dengan `@deriving(Json)` ditulis ulang dalam Hex sebagai bukti
+- `Validate` (D154) dan `Env.load` bertipe (D156), sebagai pustaka di
+  atas deriving
 - Kontrak route (D143): tipe body dan jawaban per route, klien bertipe,
   dan generator OpenAPI dan TypeScript; route tetap terpisah dari
   kontrak, tetapi tetap aman
-- Pustaka test tingkat halaman untuk web, mirip test Phoenix (D188,
-  sementara di M7): buka halaman, klik, isi form dan periksa isinya di
-  dalam proses, tanpa browser; aksi htmx diikuti lewat `Http.test`
+- Pustaka test tingkat halaman untuk web, mirip test Phoenix (D188):
+  buka halaman, klik, isi form dan periksa isinya di dalam proses, tanpa
+  browser; aksi htmx diikuti lewat `Http.test`
+- Konstruktor: tanpa record kalau semua field-nya opsional (D260), dan
+  dikenali dari tipe yang diharapkan (D276)
+- Replikasi di atas Turso (D198, D312): satu penulis dan beberapa
+  replica baca, cara LiteFS
 
 ## M8 — UI lintas-target (`docs/plan-m8.md`, draf; D172)
 - Pohon `Ui` dari primitif bergaya React Native (`View`, `Text`,
