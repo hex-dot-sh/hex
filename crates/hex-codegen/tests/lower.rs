@@ -515,6 +515,81 @@ fn a_release_build_makes_an_array_unique_once_per_loop() {
 }
 
 #[test]
+fn a_release_build_reads_and_changes_element_fields_without_counting() {
+    // T258: `xs[i].y` and `xs[i].x` are read with `peek`, neither reset
+    // nor counted, and `xs[i].y = v` takes the record out of the array
+    // with `peek` too, its slot's reference with it, before the record is
+    // made unique and put back: no `inc` or `dec` in the loop.
+    let update = release_function(
+        "type point = {id: int, x: int, mut y: int}\n\
+         let update = (mut xs: array<point>, n: int): array<point> => {\n  \
+         for i in 0 to n - 1 { xs[i].y = (xs[i].y + xs[i].x) % 1000 }\n  xs\n}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(update([{id: 1, x: 2, y: 3}], 1)[0].y)\n  Ok()\n}\n",
+        "Main.update",
+    );
+    let start = update.find("loop").expect("the loop");
+    let body = &update[start..update.find("} step").expect("its step")];
+    for counted in ["inc ", "reset", "= element ", "dec v0["] {
+        assert!(!body.contains(counted), "{counted}: {update}");
+    }
+    assert_eq!(body.matches("= peek v0[").count(), 3, "{update}");
+    insta::assert_snapshot!(update);
+    // The code of a closure put in place of its call reads the element it
+    // is given where it is: a parameter it only reads is not a counted
+    // copy. `find` counts each element once, as it may return it.
+    let first = release_function(
+        "type point = {id: int, x: int}\n\
+         let first = (ys: array<point>, k: int): int => {\n  let mut xs = ys\n  \
+         xs->Array.push({id: 0, x: 0})\n  switch xs->Array.find(p => p.x > k) {\n  \
+         | Some(p) => p.id\n  | None => 0\n  }\n}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(first([{id: 1, x: 2}], 1))\n  Ok()\n}\n",
+        "Main.first",
+    );
+    assert!(!first.contains("call closure"), "{first}");
+    let start = first.find("loop").expect("the loop");
+    let body = &first[start..first.find("} step").expect("its step")];
+    assert_eq!(body.matches("= element ").count(), 1, "{first}");
+    assert!(!body.contains("inc "), "{first}");
+    // `toSorted` is too large to put in place, so it is called in a copy
+    // for the code of its comparison (D308), which calls a copy of that
+    // code by name: the two elements it compares are lent to it, and
+    // neither they nor the closure are counted for the call.
+    let text = "type point = {id: int, key: int}\n\
+         let sorted = (xs: array<point>): array<point> =>\n  \
+         xs->Array.toSorted((a, b) => compare(a.key, b.key))\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(sorted([{id: 1, key: 2}])[0].id)\n  Ok()\n}\n";
+    let sorted = release_function(text, "Main.sorted");
+    let copy = "Array.toSorted<point> (for Main.sorted.closure@3:22)";
+    assert!(sorted.contains(&format!("call {copy}(")), "{sorted}");
+    let code = release_function(text, "Main.sorted.closure@3:22 (called by name)");
+    assert_eq!(
+        code.lines().next().map(|l| l.matches("borrowed").count()),
+        Some(3),
+        "{code}"
+    );
+    let sorts = release_function(text, copy);
+    assert!(!sorts.contains("call closure"), "{sorts}");
+    let compared = sorts
+        .lines()
+        .skip_while(|l| !l.contains("(called by name)("))
+        .count();
+    assert!(compared > 0, "{sorts}");
+    let before: Vec<&str> = sorts
+        .lines()
+        .take_while(|l| !l.contains("(called by name)("))
+        .collect();
+    let near = &before[before.len().saturating_sub(16)..];
+    assert!(
+        near.iter()
+            .all(|l| !l.contains("inc ") && !l.contains("= element ")),
+        "{sorts}"
+    );
+}
+
+#[test]
 fn a_release_build_computes_a_constant_pure_call_once() {
     // T261 (D295): `label` is pure, so `fixed` reads its value from a slot,
     // filled by a function of its own the first time, and the record it

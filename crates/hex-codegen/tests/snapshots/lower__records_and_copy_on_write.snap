@@ -214,8 +214,7 @@ fn Main.rename(v0: obj) -> obj {
     v7: obj = construct #0(v4, v5, v6) drop drop(i64, obj, obj)
     v1 = v7
   }
-  v8: obj = field v1.1
-  dec v1.1
+  v8: obj = peek v1.1
   v9: u64 = 1
   store v1.1 = v9
   v10: bool = runtime hex_is_unique(v8)

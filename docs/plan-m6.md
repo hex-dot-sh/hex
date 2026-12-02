@@ -3345,8 +3345,8 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
   backend. Test: waktu compile `--release` literal 4.000 int dalam
   hitungan detik, isi dan RC array yang sama dengan sekarang, dan
   `bench/check.sh --stats-only` tanpa selisih.
-- [ ] **T258: Field elemen array dibaca dan diubah tanpa `inc`/`dec`
-  elemennya** (D280), sesudah T248 karena menyentuh jalan tulis yang
+- [x] **T258: Field elemen array dibaca dan diubah tanpa `inc`/`dec`
+  elemennya** (D280, D308), sesudah T248 karena menyentuh jalan tulis yang
   sama.
   - **Terukur (T229, `bench/records`):** `update` (`xs[i].y = (xs[i].y +
     xs[i].x) % 1000`) 148 instruksi per record (Rust 7,9, Go 17), waktu
@@ -3370,6 +3370,77 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     dengan `bench/records/run.sh` (bagian update dan sort),
     `bench/check.sh --stats-only` (turunnya hitungan dicatat dengan
     `--update`), Linux arm64 `--quick`.
+  - **Catatan hasil (2026-12-02, macOS arm64, Apple M3 Pro, mesin
+    sibuk; keputusan D308):** sebabnya terbukti dari IR `--release`
+    sebelum kode diubah, dan berbeda sedikit dari dugaan:
+    - **Baca:** `xs[i].y` diberi `reset` oleh reuse (T84), karena
+      sesudahnya ada konstruktor salinan record (cabang copy-on-write
+      yang menyalin); `reset` mengubah variabel itu, jadi R17 tidak bisa
+      meminjamkannya. `xs[i].x`, yang tidak di-`reset`, sudah `peek`.
+    - **Tulis:** jalan copy-on-write mengambil record dari array dengan
+      `element` (+1) lalu `dec xs[i]` (−1).
+    - **`sort`:** 63 `inc` per record = 3 per perbandingan (closure dan
+      dua elemen yang diberikan ke `call closure`, sekitar 15,7
+      perbandingan per record) + 1 per record per pass dari `push` di
+      `toSorted` (17 pass). Peminjaman saja hanya bisa menghapus bagian
+      pertama, jadi targetnya menjadi sekitar 70–75% (D308 (d)).
+
+    Yang berubah (`crates/hex-codegen`):
+    - **`rc.rs`, reuse:** nilai yang dibaca dari field atau elemen
+      objek yang masih hidup di tempat nilai itu mati, atau dari rantai
+      bacaan seperti `st.items[k]`, tidak di-`reset`: induknya
+      memegangnya, jadi ia tidak pernah unik. R17 lalu meminjamkannya.
+    - **`rc.rs`, `take_over_parts`:** sesudah penghitungan, `p = element
+      a[i]` yang langsung diikuti `dec a[i]` (juga field dan `dec`
+      field) menjadi `p = peek a[i]`: `p` mengambil alih referensi slot,
+      yang memang kosong sampai bagian itu dikembalikan.
+    - **`inline.rs`:** parameter kode closure disimpulkan seolah
+      dipanggil menurut nama (`Modes::infer_as_called`): kode closure
+      yang di-inline membaca argumen yang hanya dibacanya di tempat,
+      bukan salinan yang dihitung (`find`, `filter`, `map`).
+    - **`inline.rs`, `Specs` (D308 (a), `--release`):** fungsi yang
+      terlalu besar untuk di-inline (sampai 1.024 pernyataan), yang
+      memanggil parameter closure-nya dan diberi closure yang dibuat di
+      pemanggil, dipanggil dalam salinan untuk kode closure itu; di
+      salinan, closure dipanggil menurut nama lewat salinan kodenya,
+      yang tidak pernah dipanggil lewat alamat, sehingga parameternya
+      disimpulkan dipinjam (T82). Satu salinan per (fungsi, parameter,
+      kode).
+
+    `bench/records/run.sh` (juta instruksi, terkecil dari dua run;
+    per record per putaran dikurangi satu build, dalam kurung):
+
+    | Bagian | Sebelum | Sesudah | Go |
+    | --- | ---: | ---: | ---: |
+    | update × 200 | 1.999,1 (98) | 640,9 (30,6) | 356,1 (17,1) |
+    | sort × 20 | 6.401,5 (3.186) | 3.154,1 (1.562) | 1.450,6 (718) |
+    | `map` lalu `filter` × 100 | 3.832,2 | 3.226,0 | 513,6 |
+    | string × 100 | 3.755,5 | 3.360,8 | 1.759,4 |
+
+    Waktu `update` 97,8 → 43,5 ms (Go 18,6; 2,3x Go, termasuk build,
+    target 3x), `sort` 310 → 195 ms (Go 164). Hitungan `HEX_STATS`
+    (dicatat dengan `--update`): `records.update.hex.inc` 400.000 → 0,
+    `records.sort.hex.inc` 12.615.056 → 3.400.004 (−73%; sisanya `push`
+    per pass, ke T259), `records.mapfilter.hex.inc` 600.005 → 200.005,
+    `records.strings.hex.inc` 400.002 → 200.002; yang lain sama.
+    `bench/micro` (juta instruksi, sebelum → sesudah): `cow/arrRec`
+    2.027,6 → 685,9 (rasio Go 5,9x → 1,9x, keduanya dikurangi hello
+    world), `cow/nested` 3.286,5 → 1.287,2, `cow/nestedPush` 3.416,2 →
+    2.072,7, `cow/closure` 1.906,6 → 1.399,1, `arr/grid` 1.220,5 →
+    840,4, `arr/find` 5.005,8 → 4.008,0, `arr/sortInt` 1.741,3 → 976,1
+    (`inc` 18,7 juta → 0: closure tidak lagi dihitung per perbandingan),
+    `arr/sortRec` 2.291,3 → 1.301,0, `arr/sortStr` 1.435,0 → 957,5;
+    program `arr` lain sama. Test baru: e2e
+    `element_fields_are_read_and_changed_without_counting` (record yang
+    juga dipegang di luar array, field dibaca lalu array diubah, elemen
+    disimpan sebagai nilai, record di record, arena, `Shared`, dua task;
+    `HEX_LEAK_CHECK`) dan IR
+    `a_release_build_reads_and_changes_element_fields_without_counting`
+    (`update` tanpa `inc`/`reset`, `find` yang di-inline, salinan
+    `toSorted`). Tiga snapshot IR debug berubah hanya `field` + `dec` →
+    `peek`. `cargo test` penuh lolos kecuali tiga test yang membangun
+    crate native dan gagal karena DNS `index.crates.io`; ketiganya lolos
+    saat diulang. Linux arm64 `--quick` lolos (1.151 test).
 - [ ] **T259: Biaya panggilan pembanding `Array.sort`** (D280).
   - **Terukur (T229):** sort 100.000 record menurut satu field 4.390
     instruksi per record (Go 711, Rust 280), sekitar 250 instruksi per
@@ -3380,6 +3451,14 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     yang memisahkan panggilan closure lewat pointer dari runtime,
     `inc`/`dec` argumennya (bagian T258), dan `compare` generik di
     dalamnya.
+  - **Sesudah T258 (2026-12-02, D308):** di `--release` pembanding
+    dipanggil menurut nama dalam salinan `toSorted`, dengan closure dan
+    kedua elemennya dipinjam. `records.sort.hex.inc` 12.615.056 →
+    3.400.004; `sort` × 20 6.401,5 → 3.154,1 juta instruksi (1.562 per
+    record per putaran, Go 718), 310 → 195 ms (Go 164, 1,2x);
+    `arr/sortInt` 1.741,3 → 976,1. Sisa `inc`/`dec` adalah satu per
+    record per pass dari `into->push(from[i])` di `toSorted` (17 pass
+    untuk 100.000 record), milik algoritmenya (D308 (d)).
   - **Target:** `records.sort` paling lambat 1,5x Go (sekarang 2,6x),
     tanpa memperlambat `arr/sortInt` di `bench/micro`.
   - **Test:** test `sort` dan `toSorted` yang ada lolos tanpa diubah
