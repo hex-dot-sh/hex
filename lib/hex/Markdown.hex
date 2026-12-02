@@ -633,8 +633,9 @@ written as the text `[^label]`.
 Raw HTML is shown as text: an `InlineHtml` is escaped, and an `HtmlBlock`
 is a paragraph of escaped text. A link or image whose destination starts
 with `javascript:`, `vbscript:` or `file:`, or with `data:` unless it is a
-PNG, GIF, JPEG or WebP image, gets `about:invalid` as its `href` or `src`, as
-`Attr.href` does. With
+PNG, GIF, JPEG or WebP image, gets `about:invalid` as its `href` or `src`, the
+value `Attr.href` writes for a URL that would run a script. The list is
+longer here than in `Attr`, because the text is often someone else's. With
 `~allowHtml=true`, for text you trust, both are written as they are.
 
 ## Examples

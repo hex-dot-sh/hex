@@ -7,8 +7,9 @@
 // `Attr.label`, `Attr.span`, `Attr.cite` and `Attr.summary`).
 //
 // A URL in `href`, `src`, `action`, `formaction` or `poster` that would run
-// a script (`javascript:`, `vbscript:`) is rendered as `about:invalid`, as
-// Go's `html/template` does; `Attr.custom` writes any value as it is, only
+// a script (`javascript:`, `vbscript:`, also after the control characters
+// and spaces a browser drops at the start of a URL) is rendered as
+// `about:invalid`, as Go's `html/template` does; `Attr.custom` writes any value as it is, only
 // escaped.
 
 /**
@@ -36,15 +37,31 @@ let validName = (name: string): bool => {
   ok
 }
 
+// The first byte of `bytes` after the control characters and spaces
+// (U+0000 to U+0020) at its start, which a browser drops before it reads
+// the scheme of a URL.
+let afterControls = (bytes: bytes): int => {
+  let count = Bytes.length(bytes)
+  let mut i = 0
+  while i < count && bytes->Bytes.get(i)->Option.getOr(0) <= 32 {
+    i = i + 1
+  }
+  i
+}
+
 // A URL that would run a script when followed: about:invalid instead.
 // Only what comes before the first `:` can name such a scheme, and it is
-// 8 bytes or more then ("vbscript").
+// 8 bytes or more then ("vbscript"): the control characters and spaces at
+// the start only make it longer, so they cannot move it under 8.
 let safeUrl = (url: string): string => {
   let Some(colon) = url->String.indexOf(":") else { return url }
   if colon < 8 { return url }
+  let head = Bytes.fromString(url->String.slice(0, colon))
+  let start = afterControls(head)
   let scheme =
-    url
-    ->String.slice(0, colon)
+    Bytes.slice(head, start, Bytes.length(head))
+    ->Bytes.toString
+    ->Result.getOr("")
     ->String.trimStart
     ->String.toLowerCase
     ->String.replaceAll("\t", "")
@@ -303,6 +320,7 @@ pub module Standard = {
   ```hex
   Attr.href("/a") == Attr.custom("href", "/a")
   Attr.href("javascript:alert(1)") == Attr.custom("href", "about:invalid")
+  Attr.href("\u{1}javascript:alert(1)") == Attr.custom("href", "about:invalid")
   ```
   */
   pub let href = (url: string): t => Value("href", safeUrl(url))

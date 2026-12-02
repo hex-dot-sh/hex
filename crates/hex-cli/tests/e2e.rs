@@ -14311,6 +14311,84 @@ Html.css: "blue" is not a hex color: 3, 4, 6 or 8 hex digits, without "#"
 }
 
 #[test]
+fn attr_safe_url_drops_leading_controls() {
+    // B15: a browser drops the control characters and spaces (U+0000 to
+    // U+0020) at the start of a URL, and the tab, LF and CR anywhere in it,
+    // before it reads the scheme; `Attr` must see the scheme it sees.
+    let run = run(
+        "attrsafeurl",
+        r##"let blocked = (u: string): string =>
+  if Attr.href(u) == Attr.custom("href", "about:invalid") { "blocked" } else { "kept" }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let urls = [
+    "\u{1}javascript:alert(1)",
+    "\u{0}javascript:alert(1)",
+    "\u{1f}JavaScript:alert(1)",
+    " javascript:alert(1)",
+    "\u{1}\u{2} \u{3}\t\n\u{d}\u{0}javascript:alert(1)",
+    "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}vbscript:x",
+    "\u{1} vbscript:x",
+    "java\tscript:alert(1)",
+    "\u{1}java\tscr\nipt:alert(1)",
+    "\u{1}jav\u{d}ascript:x",
+    "\u{1}https://a.b/c:d",
+    "\u{1}javascripts:x",
+    "\u{1}javascript",
+    "\u{1}/a:b",
+    "\u{1}",
+    "https://example.com/a?b=c:d",
+    "/relative/path:x",
+    "relative",
+    "mailto:me@example.com",
+    "tel:+123456789",
+    "#top",
+    "",
+  ]
+  for u in urls {
+    Console.log(blocked(u))
+  }
+  Console.log(Html.a([Attr.href("\u{1}javascript:alert(1)")], [])->Html.toString)
+  Console.log(Html.img([Attr.src("\u{0}javascript:x")])->Html.toString)
+  Console.log(Html.form([Attr.action("\u{1f}vbscript:x")], [])->Html.toString)
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        r##"blocked
+blocked
+blocked
+blocked
+blocked
+blocked
+blocked
+blocked
+blocked
+blocked
+kept
+kept
+kept
+kept
+kept
+kept
+kept
+kept
+kept
+kept
+kept
+kept
+<a href="about:invalid"></a>
+<img src="about:invalid">
+<form action="about:invalid"></form>
+"##
+    );
+}
+
+#[test]
 fn html_attribute_checks_read_bytes() {
     // T260: `safeUrl` reads only what comes before the first `:`, and
     // attribute names, `Hex` and `Var` are checked byte by byte; the output

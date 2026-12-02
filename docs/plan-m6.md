@@ -4948,6 +4948,19 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
     `Markdown.toHtml` (`lib/hex/Markdown.hex`) dan komentar `safe_url`
     di `crates/hex-cli/src/doc.rs` masih berkata "as `Attr.href` does";
     diganti seperti kalimat stdlib §6. Sesudahnya `scripts/install.sh`.
+    **Diperbaiki (2026-12-02):** `safeUrl` membuang dulu byte sampai
+    dan termasuk spasi (U+0000–U+0020) di depan bagian sebelum `:`,
+    baru `trimStart`, huruf kecil dan pembuangan tab/LF/CR; pembuangan
+    di depan hanya memperpendek, jadi cek `colon < 8` tidak bergeser
+    (karakter kontrol di depan hanya membuat posisi `:` lebih besar).
+    Daftar skema tetap (D250 (A), dipindah ke `decisions/m5.md`). Doc
+    `Markdown.toHtml` dan komentar `safe_url` di `doc.rs` kini memakai
+    kalimat stdlib §6 (nilainya sama dengan `Attr.href`, daftarnya
+    lebih panjang). Test: e2e `attr_safe_url_drops_leading_controls`
+    (`\u{1}`, `\u{0}`, `\u{1f}`, spasi, campuran karakter kontrol,
+    `vbscript:`, tab/LF/CR di dalam skema, alamat biasa tidak berubah,
+    dan `src`/`action`) dan contoh doc `Attr.href`;
+    `html_attribute_checks_read_bytes` (T260) tetap lolos.
 
 ## Urutan dan ketergantungan
 
