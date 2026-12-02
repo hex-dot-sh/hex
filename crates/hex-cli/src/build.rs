@@ -481,12 +481,19 @@ pub(crate) fn finish_shared() {
         return;
     };
     for (path, cache) in &shared.caches {
-        save_cache(cache, path);
+        // The members take turns in this cache: what one build did not use
+        // is what another does (T262, D310).
+        save_cache(cache, path, true);
     }
 }
 
-fn save_cache(cache: &Cache, path: &Path) {
-    if let Err(e) = cache.save(path) {
+fn save_cache(cache: &Cache, path: &Path, keep_unused: bool) {
+    let saved = if keep_unused {
+        cache.save_keeping(path, hex_codegen::cache::UNUSED_LIMIT)
+    } else {
+        cache.save(path)
+    };
+    if let Err(e) = saved {
         eprintln!(
             "hex: cannot write the build cache `{}`: {}; the next build \
              compiles everything again",
@@ -584,7 +591,7 @@ pub(crate) fn emit_for(
                 let mut cache = Cache::load(&path);
                 let object = backend::object_cached_for(program, stem, &mut cache, target)?;
                 stats(stem, &cache, 0);
-                save_cache(&cache, &path);
+                save_cache(&cache, &path, false);
                 object
             };
             object

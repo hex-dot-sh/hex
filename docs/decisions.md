@@ -167,6 +167,7 @@ Masih di sini (2026-11-14):
 | D301 | diputuskan | `hex fetch`: dari folder anggota, di luar workspace, apa yang membuat `--locked` gagal, apa yang diunduh, cetakannya (T189) |
 | D302 | diputuskan | `hex cache clean`: `HEX_CACHE`, penjaga jalur, cetakan, cache yang tidak ada (T189) |
 | D303 | diputuskan | build tanpa jaringan dengan paket yang belum terunduh: kapan dan bagaimana error yang menyarankan `hex fetch` (T189) |
+| D310 | diputuskan | cache compile workspace menyimpan entri lama (T262, D291 (b)): batas ukuran, siapa yang membuang, dan apakah paket tunggal ikut; sesuai usulan (Damaera, 2026-12-02), dibuat di T262 |
 
 ---
 
@@ -10744,3 +10745,47 @@ Masih di sini (2026-11-14):
 - **Usulan:** (a); (b) dengan (b1); (c); (d); (e).
 - **Status:** diputuskan: sesuai usulan, (a), (b1), (c), (d), (e)
   (Damaera, 2026-12-02). Dibuat di LRN12–LRN16.
+
+## [2026-12-02] D310. Batas dan pembuangan entri cache compile yang tidak dipakai (T262, D291 (b), D69)
+- **Konteks:** D291 (b) memutuskan "simpan juga entri lama yang tidak
+  dipakai, dibatasi ukurannya", tetapi tidak menulis besar batasnya, siapa
+  yang dibuang saat batas tercapai, dan apakah paket tunggal ikut. Ukuran
+  sekarang (satu file per binary, hanya fungsi build terakhir): 0,6–3,5 MB
+  (`site/web` 2,8 MB, `std-test` 3,2 MB). `Cache::load` membaca dan
+  mengurai seluruh file di setiap build, jadi file yang membesar
+  memperlambat setiap build, juga yang sudah kena cache semua.
+- **Pertanyaan dan opsi:**
+  - (a) **Siapa yang menyimpan entri lama:** (a1) hanya cache bersama
+    workspace (`target/cache/workspace`, D291), yang memang dipakai
+    bergantian oleh beberapa binary; paket tunggal tetap menyimpan yang
+    dipakai build terakhir saja, jadi tidak ada yang berubah baginya
+    (ukuran dan waktu muat sama); (a2) semua cache.
+  - (b) **Batas:** (b1) 32 MiB per file (sekitar sepuluh anggota seukuran
+    `site/web`); yang dipakai build ini selalu disimpan, walau melewati
+    batas sendirian (batas hanya untuk yang tidak dipakai); (b2) 64 MiB;
+    (b3) kelipatan dari yang dipakai (misalnya 4x), yang tumbuh bersama
+    programnya tetapi tidak punya angka tetap untuk diuji.
+  - (c) **Yang dibuang:** (c1) yang paling lama tidak dipakai (LRU),
+    tanpa mengubah format file: file ditulis dengan urutan terbaru dulu
+    (yang dipakai atau dikompilasi build ini, lalu sisanya dalam urutan
+    lama), dan entri dari belakang dibuang sampai muat. Build yang semua
+    fungsinya kena cache dan tanpa entri baru tidak menulis ulang (seperti
+    sekarang), jadi urutan hanya diperbarui oleh build yang menulis;
+    ini pendekatan LRU yang kasar tetapi tanpa biaya di build yang tidak
+    mengubah apa-apa; (c2) LRU tepat: setiap entri membawa nomor build
+    terakhir yang memakainya (format `HEXCACH2`), dan build yang hanya
+    memakai ulang entri lama menulis ulang file; menambah satu penulisan
+    beberapa MB ke setiap build; (c3) buang semua yang tidak dipakai bila
+    batas lewat (kembali ke perilaku sekarang, dengan batas sebagai
+    penjaga).
+  - (d) **Format dan file lama:** (d1) format sama (`HEXCACH1`), urutan
+    entri menjadi urutan terbaru dulu; file lama (urut kunci) tetap
+    terbaca, hanya urutan awalnya sembarang; (d2) versi format baru, file
+    lama dianggap kosong.
+  - (e) **Test:** batas bisa diganti lewat parameter `Cache::save_limited`
+    di crate (bukan lewat variabel lingkungan atau opsi pengguna);
+    `Cache::save` memakai batas bawaan.
+- **Usulan:** (a1), (b1), (c1), (d1), (e). Alasannya: paket tunggal tidak
+  berubah sama sekali (syarat T262), batas 32 MiB menjaga waktu muat di
+  bawah beberapa puluh milidetik, dan (c1) tidak menambah penulisan.
+- **Status:** diputuskan: sesuai usulan, (a1), (b1) 32 MiB, (c1), (d1) dan (e) (Damaera, 2026-12-02). Dibuat di T262.

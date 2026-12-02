@@ -11,9 +11,13 @@
 //! The cache of one binary is one file, `target/cache/<binary>` at the
 //! program's root (D69). Its header names the version of `hex`; a file
 //! from another version, or one that cannot be read, counts as empty. The
-//! file is rewritten with the functions of the last build only, so it
-//! does not grow past the program, and through a rename, so a build
-//! that stops halfway leaves the old one.
+//! file is rewritten through a rename, so a build that stops halfway
+//! leaves the old one. A program's file ([`Cache::save`]) holds the
+//! functions of the last build only, so it does not grow past the program.
+//! The file of a workspace, which its members take turns in, also keeps the
+//! functions the last build did not use, up to [`UNUSED_LIMIT`] bytes of
+//! them ([`Cache::save_keeping`], T262, D310). The entries are in the file
+//! most recently used first, and what does not fit is dropped from the end.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -37,11 +41,21 @@ fn header() -> String {
 
 type Key = [u8; 32];
 
+/// How many bytes of functions that a build did not use a workspace's cache
+/// keeps (D310); the ones it used are kept however many there are.
+pub const UNUSED_LIMIT: usize = 32 << 20;
+
+/// What an entry takes in a file, besides its blob: key and length.
+const ENTRY_OVERHEAD: usize = 36;
+
 /// Compiled functions, by key, for one binary.
 #[derive(Default)]
 pub struct Cache {
     /// What the last build left.
     old: HashMap<Key, Vec<u8>>,
+    /// The keys of `old` in the order of the file: the most recently used
+    /// first.
+    order: Vec<Key>,
     /// The keys of `old` this build used.
     used: RefCell<HashSet<Key>>,
     /// What this build compiled.
@@ -57,12 +71,21 @@ impl Cache {
     /// The cache in `path`; empty when there is none, or when it was
     /// written by another `hex` or cannot be read.
     pub fn load(path: &Path) -> Cache {
-        let old = std::fs::read(path)
+        let entries = std::fs::read(path)
             .ok()
             .and_then(|bytes| parse(&bytes))
             .unwrap_or_default();
+        let mut old = HashMap::with_capacity(entries.len());
+        let mut order = Vec::with_capacity(entries.len());
+        for (key, blob) in entries {
+            // A key twice (not in a file `hex` wrote) counts once.
+            if old.insert(key, blob).is_none() {
+                order.push(key);
+            }
+        }
         Cache {
             old,
+            order,
             ..Cache::default()
         }
     }
@@ -80,20 +103,64 @@ impl Cache {
     /// Writes the functions this build used to `path`, unless they are
     /// exactly what the file holds already.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        self.write(path, None)
+    }
+
+    /// Writes the functions this build used to `path`, and after them as
+    /// many of the others the file held as fit in `limit` bytes, the ones
+    /// most recently written first (D310). A build that used what the file
+    /// holds and compiled nothing leaves the file as it is.
+    pub fn save_keeping(&self, path: &Path, limit: usize) -> std::io::Result<()> {
+        self.write(path, Some(limit))
+    }
+
+    fn write(&self, path: &Path, limit: Option<usize>) -> std::io::Result<()> {
         let used = self.used.borrow();
-        if self.new.is_empty() && used.len() == self.old.len() && path.is_file() {
-            return Ok(());
-        }
-        let mut entries: Vec<(&Key, &Vec<u8>)> = self
+        // What this build used or compiled, by key: the same functions
+        // give the same file.
+        let mut front: Vec<(&Key, &Vec<u8>)> = self
             .old
             .iter()
             .filter(|(key, _)| used.contains(*key))
             .chain(self.new.iter())
             .collect();
-        // The same functions give the same file.
-        entries.sort_by_key(|(key, _)| **key);
+        front.sort_by_key(|(key, _)| **key);
+        // What it did not, in the order of the file, as far as `limit`
+        // allows.
+        let mut kept: Vec<(&Key, &Vec<u8>)> = Vec::new();
+        let mut dropped = 0;
+        if let Some(limit) = limit {
+            let mut room = limit;
+            for key in &self.order {
+                if used.contains(key) || self.new.contains_key(key) {
+                    continue;
+                }
+                let blob = &self.old[key];
+                let size = ENTRY_OVERHEAD + blob.len();
+                if size <= room && dropped == 0 {
+                    room -= size;
+                    kept.push((key, blob));
+                } else {
+                    // Once one is dropped, so are all after it.
+                    dropped += 1;
+                }
+            }
+        }
+        if self.new.is_empty() && dropped == 0 && path.is_file() {
+            let unchanged = match limit {
+                None => used.len() == self.old.len(),
+                Some(_) => front.len() + kept.len() == self.old.len(),
+            };
+            if unchanged {
+                return Ok(());
+            }
+        }
+        let entries: Vec<(&Key, &Vec<u8>)> = front.into_iter().chain(kept).collect();
         let header = header();
-        let size: usize = entries.iter().map(|(_, blob)| 36 + blob.len()).sum();
+        let size: usize = entries
+            .iter()
+            .map(|(_, blob)| ENTRY_OVERHEAD + blob.len())
+            .sum();
         let mut bytes = Vec::with_capacity(16 + header.len() + size);
         bytes.extend_from_slice(MAGIC);
         bytes.extend_from_slice(&(header.len() as u32).to_le_bytes());
@@ -135,18 +202,18 @@ impl CacheKvStore for Cache {
 
 /// The entries of a cache file; `None` unless it is whole and this
 /// version's.
-fn parse(bytes: &[u8]) -> Option<HashMap<Key, Vec<u8>>> {
+fn parse(bytes: &[u8]) -> Option<Vec<(Key, Vec<u8>)>> {
     let mut r = Reader(bytes.strip_prefix(MAGIC)?);
     let length = r.number()?;
     if r.take(length)? != header().as_bytes() {
         return None;
     }
     let count = r.number()?;
-    let mut entries = HashMap::with_capacity(count.min(1 << 20));
+    let mut entries = Vec::with_capacity(count.min(1 << 20));
     for _ in 0..count {
         let key: Key = r.take(32)?.try_into().ok()?;
         let length = r.number()?;
-        entries.insert(key, r.take(length)?.to_vec());
+        entries.push((key, r.take(length)?.to_vec()));
     }
     r.0.is_empty().then_some(entries)
 }
@@ -233,5 +300,151 @@ mod tests {
         // No file.
         let _ = std::fs::remove_file(&path);
         assert_eq!(Cache::load(&path).get(&[1; 32]), None);
+    }
+
+    /// A key and a blob of `len` bytes.
+    fn entry(n: u8, len: usize) -> ([u8; 32], Vec<u8>) {
+        ([n; 32], vec![n; len])
+    }
+
+    fn keys_in(path: &Path) -> Vec<u8> {
+        let bytes = std::fs::read(path).unwrap();
+        parse(&bytes)
+            .unwrap()
+            .into_iter()
+            .map(|(k, _)| k[0])
+            .collect()
+    }
+
+    #[test]
+    fn a_keeping_cache_holds_what_the_last_build_did_not_use() {
+        // T262: `-p web` and `-p api` take turns in one file.
+        let path = temp("keeping");
+        let mut api = Cache::new();
+        for n in [1, 2] {
+            let (k, v) = entry(n, 10);
+            api.insert(&k, v);
+        }
+        api.save_keeping(&path, 1 << 20).unwrap();
+
+        let mut web = Cache::load(&path);
+        let (k, v) = entry(3, 10);
+        web.insert(&k, v);
+        web.save_keeping(&path, 1 << 20).unwrap();
+        assert_eq!(keys_in(&path), vec![3, 1, 2], "this build's first");
+
+        let api = Cache::load(&path);
+        assert!(api.get(&[1; 32]).is_some() && api.get(&[2; 32]).is_some());
+        assert_eq!((api.hits(), api.misses()), (2, 0));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_keeping_cache_drops_the_ones_longest_unused_past_its_limit() {
+        let path = temp("limit");
+        // Each entry takes 36 + 64 = 100 bytes of the file.
+        let mut first = Cache::new();
+        for n in [1, 2, 3] {
+            let (k, v) = entry(n, 64);
+            first.insert(&k, v);
+        }
+        first.save_keeping(&path, 1000).unwrap();
+        let mut second = Cache::load(&path);
+        let (k, v) = entry(4, 64);
+        second.insert(&k, v);
+        second.save_keeping(&path, 1000).unwrap();
+        assert_eq!(keys_in(&path), vec![4, 1, 2, 3]);
+
+        // This build uses 3 and compiles 5; room for two of the others.
+        let mut third = Cache::load(&path);
+        assert!(third.get(&[3; 32]).is_some());
+        let (k, v) = entry(5, 64);
+        third.insert(&k, v);
+        third.save_keeping(&path, 200).unwrap();
+        assert_eq!(keys_in(&path), vec![3, 5, 4, 1], "2 was unused the longest");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn what_a_build_used_is_kept_even_past_the_limit() {
+        let path = temp("used-past-limit");
+        let mut first = Cache::new();
+        for n in 1..=4 {
+            let (k, v) = entry(n, 64);
+            first.insert(&k, v);
+        }
+        first.save_keeping(&path, 0).unwrap();
+        assert_eq!(keys_in(&path), vec![1, 2, 3, 4]);
+        let second = Cache::load(&path);
+        assert!(second.get(&[2; 32]).is_some());
+        second.save_keeping(&path, 0).unwrap();
+        assert_eq!(keys_in(&path), vec![2], "the rest does not fit in 0 bytes");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_keeping_cache_stays_within_its_limit_through_many_builds() {
+        let path = temp("many");
+        let limit = 50 * 100;
+        let mut next = 0u32;
+        for round in 0..40u32 {
+            let mut cache = Cache::load(&path);
+            // Use a few of the oldest still there, and compile 7 new.
+            let _ = cache.get(&[(round % 5) as u8; 32]);
+            for _ in 0..7 {
+                next += 1;
+                let mut key = [0u8; 32];
+                key[..4].copy_from_slice(&(next + 1000).to_le_bytes());
+                cache.insert(&key, vec![0; 64]);
+            }
+            cache.save_keeping(&path, limit).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            let entries = parse(&bytes).unwrap();
+            let size: usize = entries.iter().map(|(_, b)| 36 + b.len()).sum();
+            // 7 compiled and at most 1 used, plus what fits.
+            assert!(size <= limit + 8 * 100, "round {round}: {size} bytes");
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_keeping_cache_that_only_hits_leaves_the_file_alone() {
+        let path = temp("hits");
+        let mut first = Cache::new();
+        for n in [1, 2, 3] {
+            let (k, v) = entry(n, 8);
+            first.insert(&k, v);
+        }
+        first.save_keeping(&path, 1 << 20).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        // Make a rewrite visible: put another file's bytes there with the
+        // same length and remember them.
+        let second = Cache::load(&path);
+        assert!(second.get(&[3; 32]).is_some());
+        let marker = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        second.save_keeping(&path, 1 << 20).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            marker
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_blob_replaced_in_a_keeping_cache_is_in_the_file_once() {
+        let path = temp("replaced");
+        let mut first = Cache::new();
+        first.insert(&[1; 32], vec![1]);
+        first.save_keeping(&path, 1 << 20).unwrap();
+        let mut second = Cache::load(&path);
+        assert!(second.get(&[1; 32]).is_some());
+        second.insert(&[1; 32], vec![9]);
+        second.save_keeping(&path, 1 << 20).unwrap();
+        assert_eq!(keys_in(&path), vec![1]);
+        let third = Cache::load(&path);
+        assert_eq!(third.get(&[1; 32]).as_deref(), Some(&[9u8][..]));
+        let _ = std::fs::remove_file(&path);
     }
 }

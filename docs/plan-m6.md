@@ -4613,14 +4613,30 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
     kurang dari separuh fungsi anggota pertama, build kedua nol, lewat
     `HEX_BUILD_STATS`); satu test LSP
     (`a_workspace_is_one_program_for_the_editor`).
-- [ ] **T262: Cache compile workspace menyimpan entri lama** (D291 (b)):
-  `Cache::save` (`hex-codegen/src/cache.rs`) kini hanya menyimpan fungsi
+- [x] **T262: Cache compile workspace menyimpan entri lama** (D291 (b),
+  D310): `Cache::save` (`hex-codegen/src/cache.rs`) hanya menyimpan fungsi
   yang dipakai build terakhir, jadi `hex build -p web` membuang fungsi
   khusus `api` dari `target/cache/workspace` dan `api` berikutnya
-  meng-compile-nya lagi. Entri yang tidak dipakai disimpan juga, dengan
-  batas ukuran. Test: `-p` dua anggota bergantian tidak meng-compile
-  ulang (`HEX_BUILD_STATS`), dan file cache tidak tumbuh melewati
-  batasnya.
+  meng-compile-nya lagi. Kini:
+  - `Cache::save_keeping(path, limit)` menyimpan juga yang tidak dipakai,
+    sebanyak muat dalam `limit` byte (`UNUSED_LIMIT` = 32 MiB); yang
+    dipakai atau di-compile build ini selalu disimpan. Urutan di file
+    adalah terbaru dulu (yang dipakai atau baru, urut kunci, lalu sisanya
+    dalam urutan lama), dan yang tidak muat dibuang dari belakang, jadi
+    yang paling lama tidak dipakai pergi dulu. Format `HEXCACH1` tetap.
+    Build yang hanya kena cache dan tidak membuang apa-apa tidak menulis
+    ulang file.
+  - Hanya cache bersama workspace (`finish_shared` di `build.rs`) memakai
+    `save_keeping`; paket tunggal tetap `Cache::save` (hanya yang dipakai),
+    jadi ukuran dan waktu muatnya tidak berubah.
+  - **Test:** enam unit test di `cache.rs` (entri lama tersimpan, yang
+    terlama dibuang di batas, yang dipakai tetap walau melewati batas,
+    ukuran file tidak melewati batas + build ini lewat 40 build, build
+    yang hanya kena cache tidak menulis, blob yang diganti tidak ganda)
+    dan `members_built_by_turns_compile_nothing_again` di `workspace.rs`
+    (`-p web`, `api`, `web`, `api` meng-compile nol fungsi lewat
+    `HEX_BUILD_STATS`, lalu `hex build` biasa nol dan file cache sama
+    besar; tanpa perbaikan `-p api` meng-compile 1 fungsi lagi).
 - [x] **T189: `hex publish` di workspace, `hex fetch` dan `hex cache
   clean`** (D110):
   - `{ workspace = true }` diganti dengan versi member saat terbit;

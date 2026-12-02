@@ -553,6 +553,69 @@ fn a_member_shared_by_two_is_compiled_once() {
     );
 }
 
+#[test]
+fn members_built_by_turns_compile_nothing_again() {
+    // T262 (D310): `-p web` leaves what only `api` uses in the shared
+    // cache, so `api` after it, and `web` after that, compile nothing.
+    runtime();
+    let root = TempDir::new("turns");
+    small(root.path());
+    write(
+        &root.path().join("web/src/extra.hex"),
+        "pub let extra = (): int => 7\n",
+    );
+    write(
+        &root.path().join("api/src/only.hex"),
+        "pub let only = (): int => 11\n",
+    );
+    // Each member calls what only it has.
+    for (name, module, function) in [("api", "Only", "only"), ("web", "Extra", "extra")] {
+        write(
+            &root.path().join(name).join("src/main.hex"),
+            &format!(
+                "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+                 Console.log(Contract.Shape.sides())\n  Console.log({module}.{function}())\n  Ok()\n}}\n"
+            ),
+        );
+    }
+    let build = |args: &[&str]| -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(root.path())
+            .env("HEX_CACHE", root.path().join("cache"))
+            .env("HEX_BUILD_STATS", "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{stderr}");
+        stderr
+    };
+    let compiled = |stderr: &str, name: &str| -> usize {
+        let line = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("hex: {name}: ")))
+            .unwrap_or_else(|| panic!("no statistics for {name}:\n{stderr}"));
+        line.split_whitespace().next().unwrap().parse().unwrap()
+    };
+    let cache_file = root.path().join("target/cache/workspace");
+    assert!(compiled(&build(&["build"]), "api") > 0);
+    let size = std::fs::metadata(&cache_file).unwrap().len();
+
+    for member in ["web", "api", "web", "api"] {
+        let stderr = build(&["build", "-p", member]);
+        assert_eq!(compiled(&stderr, member), 0, "-p {member}\n{stderr}");
+    }
+    // The cache did not lose what the other member used, so a plain build
+    // compiles nothing either.
+    let stderr = build(&["build"]);
+    assert_eq!(
+        compiled(&stderr, "api") + compiled(&stderr, "web"),
+        0,
+        "{stderr}"
+    );
+    assert_eq!(std::fs::metadata(&cache_file).unwrap().len(), size);
+}
+
 // T189: `hex publish` in a workspace, `hex fetch`, `hex cache clean` (D300–D303).
 
 fn publish_output(dir: &Path, reg: &Path) -> Output {
