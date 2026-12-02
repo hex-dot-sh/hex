@@ -1,0 +1,382 @@
+# Rencana rilis publik: `hex` v0.1 untuk diunduh
+
+**Status: draf, belum disetujui.** Diminta Damaera 2026-12-02, sesudah
+D314 menunjukkan bahwa ekstensi editor baru berguna penuh kalau `hex`
+bisa di-install. Cakupannya dijawab hari itu (D315): hanya v0.1, sesudah
+M7, tanpa binary pratinjau; repo dibuka di GitHub dan binary dibangun CI
+di sana; skrip install, Homebrew tap dan `hex upgrade`; registry statis
+di hex.sh yang hanya diisi dari repo ini. Yang belum dijawab ada di
+tabel "Keputusan" dan dikerjakan lebih dulu (REL0).
+
+Rencana ini terpisah dari milestone, seperti `docs/plan-docs.md` dan
+`docs/plan-web.md`; tugasnya berawalan `REL`. Persiapannya (F1 sampai
+F6) tidak menunggu M7; rilisnya sendiri (F7) sesudah penerimaan M7
+(T436 di `docs/plan-m7.md`), karena v0.1 jatuh sesudah M7 (D311).
+
+Membuat repo di GitHub, mendorong isinya, membukanya, menerbitkan rilis,
+mengurus akun dan DNS, dan mengumumkan dilakukan Damaera. Tugas di sini
+menyiapkan berkas, skrip dan workflow, dan mencobanya tanpa menerbitkan
+apa pun.
+
+## Sumber
+
+- D315 (cakupan), D311 (v0.1 sesudah M7), D314 (ekstensi editor terbit
+  lebih dulu), D251 dan DOC15 (situs di-host saat rilis, di `hex.sh`);
+- D72 (registry statis: index dan arsip, dibaca dengan `curl` dan
+  `tar`), D88 (program ditaut dengan `cc`), D89 (binary jadi untuk paket
+  native), D127 dan T141 (`--target`, `zig cc`, `runtimes/`), D113
+  (Windows ditunda), D47 (Linux lewat Docker);
+- `scripts/install.sh`, `scripts/runtimes.sh`, `scripts/cross.sh`,
+  `crates/hex-cli/src/link.rs`, `crates/hex-cli/src/add.rs`,
+  `site/web/content/install.md`.
+
+## Titik awal (2026-12-02)
+
+- **Install:** hanya dari checkout. `scripts/install.sh` menjalankan
+  `cargo build --release -p hex-cli -p hex-runtime`, lalu menyalin `hex`
+  dan `libhex_runtime.a` ke `~/.hex/bin` dan menulis file `VERSION`
+  (commit dan tanggal). Pemakai butuh Rust dan LLVM 19. Halaman
+  `/install` berkata "Hex is not released yet".
+- **Binary:** `hex` 118,7 MB (96,9 MB di-strip), `libhex_runtime.a`
+  75,0 MB (32 MB di-strip); stdlib ada di dalam `hex`. Satu target
+  sekitar 41 MB gzip (`docs/plan-m8.md`).
+- **Tidak bisa dipindah:** `hex` hasil build di mesin ini menaut dinamis
+  ke `/opt/homebrew/opt/zstd/lib/libzstd.1.dylib`, jadi tidak jalan di
+  Mac tanpa Homebrew. Sisanya pustaka sistem (`libffi`, `libz`,
+  `libxml2`, `libc++`, `libiconv`, Security, CoreFoundation). Build
+  Linux belum pernah diperiksa untuk hal yang sama.
+- **Yang dibutuhkan pemakai saat memakai `hex`:** `cc` untuk menaut
+  program (D88); `zig` untuk `--target`; runtime target lain di
+  `runtimes/<target>/libhex_runtime.a` di samping `hex`, atau di
+  `HEX_RUNTIME_DIR`.
+- **Versi:** `Cargo.toml` menulis `0.0.1`; `hex --version` hanya
+  menulis `hex 0.0.1`.
+- **Repo:** tanpa remote git, tanpa CI, tanpa file lisensi (`Cargo.toml`
+  menulis `MIT OR Apache-2.0`). Rencana dan keputusan di `docs/` ditulis
+  dalam bahasa Indonesia; situs dan pesan `hex` dalam bahasa Inggris.
+- **Registry:** `hex add` menolak paket tanpa `[registry]` di
+  `hex.toml` (`path` atau `url`); tidak ada registry bawaan. D72
+  menyebut registry bawaan di hex.sh "dipasang nanti". Paket di repo ini
+  yang bisa diterbitkan: `site/aurelle`.
+- **Situs:** `scripts/docs.sh` menulis 104 halaman ke `site/web/dist/`;
+  belum di-host (DOC15).
+- **Platform:** macOS dan Linux, arm64 dan x86-64.
+
+## Kapan selesai
+
+- Di mesin bersih (hanya `cc`), macOS dan Linux, arm64 dan x86-64:
+  `curl -fsSL https://hex.sh/install.sh | sh` memasang `hex` v0.1.0 ke
+  `~/.hex`, dan `hex build`, `hex build --release`, `hex test` dan
+  `hex lsp` jalan tanpa Rust, LLVM atau Homebrew;
+- `brew install` dari tap memasang versi yang sama di macOS dan Linux;
+- `hex upgrade` mengganti `hex` terpasang dengan versi terbaru, dan
+  menolak dengan pesan yang jelas kalau `hex` dipasang Homebrew atau
+  di-build dari sumber;
+- `hex --version` menyebut versi, commit, tanggal dan target;
+- setiap arsip rilis dibangun CI dari tag, punya SHA-256, dan diperiksa
+  skrip install dan `hex upgrade` sebelum dipasang;
+- `hex add aurelle` di paket tanpa `[registry]` mengambil dari registry
+  di hex.sh;
+- repo terbuka di GitHub dengan file lisensi, README untuk orang luar
+  dan CI yang menjalankan test;
+- `hex.sh` menyajikan situs, `install.sh` dan registry; halaman
+  `/install` menjelaskan cara memasang, memperbarui dan menghapus;
+- ekstensi editor (F7b M7) menemukan `hex` yang dipasang kedua saluran.
+
+Yang tidak termasuk ada di "Belum di rencana ini".
+
+## Cara kerja
+
+Seperti rencana lain: satu tugas kecil per kali, test yang tersentuh
+selama bekerja, `cargo test` penuh sekali sebelum commit. Tugas yang
+menyentuh cara `hex` ditaut (REL2, REL3) memeriksa `bench/check.sh
+--stats-only` dan Linux arm64 `--quick`; cek Linux penuh di akhir F1.
+Perintah baru (`hex upgrade`) dan registry bawaan masuk spec dulu
+(overview, bagian tooling), baru kodenya.
+
+Yang keluar dari mesin ini tidak dikerjakan tugas mana pun tanpa
+Damaera: push, membuat repo atau rilis, mengunggah situs, membuat tap.
+Setiap tugas yang ujungnya di luar berhenti di "siap", dengan satu
+perintah atau satu tombol yang Damaera jalankan.
+
+## Keputusan
+
+Sudah diputuskan:
+
+| Keputusan | Isi |
+| --- | --- |
+| D315 (a) | Hanya v0.1, sesudah M7; tanpa pratinjau. Latihan memakai rilis draf |
+| D315 (b) | Repo terbuka di GitHub, `MIT OR Apache-2.0`; binary dari CI, di GitHub Releases |
+| D315 (c) | Skrip install, Homebrew tap, `hex upgrade`; tanpa `.deb` dan `.rpm` |
+| D315 (d) | Registry statis di hex.sh, hanya diisi dari repo ini |
+| D311 | M7 sebelum v0.1 |
+| D314 | Ekstensi editor terbit begitu siap, tidak menunggu rilis ini |
+| D251 | Situs di `hex.sh`, di-host saat rilis; deploy satu skrip dari mesin ini |
+| D113 | Windows ditunda |
+| D88, D127 | Program ditaut `cc`; target lain lewat `zig cc` dan `runtimes/` |
+
+Belum diputuskan; ditulis ke `docs/decisions.md` (pertanyaan, opsi,
+usulan) di tugas yang disebut, dan ditanyakan sebelum tugas itu jalan:
+
+| Pertanyaan | Usulan awal | Tugas |
+| --- | --- | --- |
+| Nama dan domain: overview masih bertanya "Name: Hex, at hex.sh ... Keep both, or adjust?" (hex.pm milik Elixir, `.hex` dipakai Intel HEX); apakah `hex.sh` sudah dimiliki | Dijawab paling dulu: semua alamat, nama tap dan nama repo bergantung padanya | REL0 |
+| Pemilik repo di GitHub (akun pribadi atau organisasi), nama repo, dan kapan dibuka: begitu F2 siap, atau baru saat v0.1 | Organisasi; dibuka begitu F2 siap, supaya CI dan ekstensi (field `repository`) punya alamat, tanpa binary sampai v0.1 | REL0 |
+| Apakah `docs/` (rencana dan `decisions`, bahasa Indonesia) ikut terbuka apa adanya | Ikut, apa adanya; README berkata bahasanya | REL0 |
+| Vendor host situs, dan `hex.sh` atau subdomain (DOC15); deploy tetap dari mesin ini (D251) atau dari CI | GitHub Pages dengan domain sendiri, sesudah `dist/` dicoba di sana; deploy dari CI saat tag | REL0, REL17 |
+| Dasar libc untuk `hex` di Linux: glibc lama atau musl statis | Diputuskan dari percobaan REL3 | REL3 |
+| Runtime target lain: keempatnya di setiap arsip, atau arsip sendiri yang diunduh saat `--target` pertama kali | Arsip sendiri, diunduh dengan bertanya dulu; arsip utama tetap sekitar 41 MB | REL4 |
+| Tanda tangan dan notarisasi macOS (butuh akun Apple Developer berbayar) | Tidak di v0.1 kalau REL10 menunjukkan `curl` dan Homebrew tidak terkena Gatekeeper | REL10 |
+| Selain SHA-256: tanda tangan arsip (attestation GitHub, minisign) | SHA-256 dan attestation GitHub; tanpa kunci sendiri | REL9 |
+| Skrip install mengubah file shell untuk `PATH`, atau hanya mencetak barisnya | Hanya mencetak | REL11 |
+| Dari mana `hex upgrade` tahu versi terbaru: API GitHub atau satu file statis di hex.sh | File statis `releases/latest.json` di hex.sh | REL12 |
+| Paket mana yang masuk registry, dan siapa pemilik sebuah nama sebelum ada registry publik | `aurelle` saja; nama lain belum bisa dipesan | REL15 |
+| Arti "0.1" bagi pemakai: apa yang boleh berubah di 0.1.x dan 0.2 | Ditulis di catatan rilis: belum stabil; 0.1.x hanya perbaikan | REL19 |
+| Alat cek lisensi dependency (`cargo deny` atau `cargo about`) sebagai alat CI | Satu alat, hanya di CI, bukan dependency crate | REL6 |
+
+## Bentuk rilis
+
+```
+tag v0.1.0 di GitHub
+  └─ workflow rilis (REL9)
+       ├─ hex-0.1.0-aarch64-macos.tar.gz     bin/hex, bin/libhex_runtime.a,
+       ├─ hex-0.1.0-x86_64-macos.tar.gz      LICENSE-*, THIRD-PARTY, VERSION
+       ├─ hex-0.1.0-aarch64-linux.tar.gz
+       ├─ hex-0.1.0-x86_64-linux.tar.gz
+       ├─ hex-runtime-0.1.0-<target>.tar.gz  untuk --target (REL4, REL14)
+       └─ SHA256SUMS
+            │
+            ├─ hex.sh/install.sh (REL11)  ──▶ ~/.hex/bin/hex
+            ├─ hex upgrade (REL12)        ──▶ mengganti ~/.hex/bin
+            └─ Homebrew tap (REL13)       ──▶ prefix Homebrew
+
+hex.sh (REL17): situs (dist/), install.sh, releases/latest.json,
+                registry/ (REL15, REL16)
+```
+
+Susunan di dalam `~/.hex/bin` tetap seperti yang ditulis
+`scripts/install.sh` sekarang, karena `hex` mencari runtime di samping
+dirinya; tidak ada jalur pencarian baru.
+
+## Tugas
+
+### F0. Keputusan
+
+- [ ] **REL0: Pertanyaan yang menahan semuanya dijawab.** Nama dan
+  domain, pemilik dan waktu repo dibuka, `docs/` ikut atau tidak, dan
+  vendor host; masing-masing sebagai entri di `docs/decisions.md`.
+  Overview dibetulkan menurut jawabannya (pertanyaan nama dihapus atau
+  nama diganti). Tanpa test; selesai kalau tabel di atas tidak lagi
+  punya baris bertanda REL0.
+
+### F1. Binary yang bisa dipindah (tidak menunggu REL0)
+
+- [ ] **REL1: `hex --version` yang lengkap.** `hex 0.1.0 (abc1234
+  2026-12-02, aarch64-macos)`: commit dan tanggal dari build
+  (`build.rs`, dengan nilai pengganti kalau di-build di luar git, mis.
+  dari arsip sumber), target dari `hex-codegen`. File `VERSION` buatan
+  skrip install tidak lagi satu-satunya sumber. Test: snapshot bentuk
+  barisnya; build tanpa `.git` tetap jalan dan menulis `unknown`.
+- [ ] **REL2: `hex` macOS tanpa pustaka Homebrew.** zstd (dan apa pun
+  lain yang ditemukan) ditaut statis ke `hex`; LLVM tetap statis. Test:
+  `scripts/release-check.sh` membaca `otool -L` dan menolak jalur di
+  luar `/usr/lib` dan `/System`; dijalankan untuk arm64 dan x86-64.
+  `bench/check.sh --stats-only` tidak berubah.
+- [ ] **REL3: `hex` Linux yang bisa dipindah.** Percobaan dulu: glibc
+  dengan dasar lama (build di image distro lama) lawan musl statis,
+  dengan LLVM 19; hasilnya menjadi keputusan. Test:
+  `scripts/release-check.sh` membaca `ldd` dan versi simbol glibc
+  tertinggi; binary yang sama menjalankan `examples/m1` di image
+  Debian dan Ubuntu LTS tertua yang masih didukung, satu image berbasis
+  musl, arm64 dan x86-64 (Docker, D47).
+- [ ] **REL4: Susunan arsip dan `scripts/release.sh`.** Satu perintah
+  membuat `hex-<versi>-<target>.tar.gz` (`bin/hex` dan
+  `bin/libhex_runtime.a` di-strip, file lisensi, `VERSION`) dan
+  `SHA256SUMS`; arsip runtime per target menurut keputusannya; menolak
+  checkout kotor. Ukuran tiap arsip dicatat di sini, gzip lawan zstd.
+  Test: arsip dibuka di folder kosong, isinya persis daftar yang
+  diharapkan, dan `hex --version` dari sana cocok dengan tag.
+- [ ] **REL5: Uji asap arsip di mesin bersih.** Skrip
+  `scripts/release-smoke.sh <arsip>`: di container yang hanya punya
+  `cc` (dan di runner macOS), buka arsip, lalu untuk satu paket kecil
+  yang ditulis skrip itu (belum ada `hex new`): `hex build`,
+  `hex build --release`, `hex test`; satu program `examples/m1`, satu
+  server dari `examples/todo-api` yang menjawab satu permintaan, dan
+  `hex lsp` yang menjawab `initialize`. Pesan kalau `cc` tidak ada
+  menyebut cara memasangnya per OS, dan kalau `zig` tidak ada untuk
+  `--target`; keduanya snapshot. Cek Linux penuh di akhir fase.
+
+### F2. Repo siap dibuka (sesudah REL0)
+
+- [ ] **REL6: Lisensi.** `LICENSE-MIT` dan `LICENSE-APACHE` dengan
+  pemegang hak cipta yang Damaera sebutkan; daftar lisensi pihak ketiga
+  untuk yang ikut di `hex` (LLVM, Cranelift) dan di program pemakai
+  lewat runtime (SQLite, Turso, `ring`, tzdata, dan lainnya), ditulis
+  alat ke `THIRD-PARTY-LICENSES` dan ikut di arsip. Test: cek lisensi
+  di CI gagal kalau ada lisensi di luar daftar yang diizinkan; lisensi
+  yang tidak cocok dengan `MIT OR Apache-2.0` dilaporkan, bukan
+  didiamkan.
+- [ ] **REL7: Pemeriksaan sebelum dibuka.** Seluruh riwayat git
+  diperiksa: rahasia (kunci, token), data pribadi dan nama mesin di
+  hasil benchmark, file besar, dan `.claude/`; temuan dilaporkan ke
+  Damaera dengan pilihan (biarkan, hapus dari pohon, atau riwayat baru),
+  tidak ada riwayat yang ditulis ulang tanpa diminta. README untuk orang
+  luar (bahasa Inggris: apa Hex, statusnya, cara memasang, cara
+  mem-build dari sumber, bahasa `docs/`), `CONTRIBUTING.md` pendek dan
+  `SECURITY.md`. Test: pemindai rahasia jalan bersih di CI; tautan di
+  README dicek.
+- [ ] **REL8: CI untuk test.** Workflow GitHub Actions: `cargo fmt
+  --check`, `cargo clippy`, `cargo test` di macOS arm64 dan Linux
+  x86-64 dan arm64, dengan LLVM 19 dan cache; `bench/` tidak ikut
+  (butuh mesin tenang). Runner yang tersedia dan biayanya untuk repo
+  terbuka diperiksa di tugas ini, bukan diandaikan. Dicoba dulu di repo
+  privat. Selesai kalau satu run hijau di ketiga runner dan waktunya
+  dicatat. Sesudahnya Damaera membuat repo dan mendorong `main`.
+
+### F3. Rilis dari CI (sesudah F1 dan REL8)
+
+- [ ] **REL9: Workflow rilis.** Dari tag `v*`: build `hex` dan runtime
+  untuk empat target (cara REL2 dan REL3), `scripts/release.sh`,
+  `scripts/release-check.sh`, `scripts/release-smoke.sh` per arsip,
+  attestation, lalu semuanya ke satu rilis **draf**. Menolak tag yang
+  tidak sama dengan versi di `Cargo.toml`. Test: satu tag latihan di
+  repo privat menghasilkan draf dengan keempat arsip, dan uji asapnya
+  lolos di runner yang bukan pembuatnya.
+- [ ] **REL10: macOS dan Gatekeeper.** Diperiksa di Mac bersih: `hex`
+  dari arsip yang diunduh `curl` dan dari Homebrew jalan tanpa
+  peringatan, dan apa yang terjadi kalau arsip diunduh browser.
+  Hasilnya menjadi keputusan notarisasi; kalau ya, langkahnya masuk
+  REL9 dan akun Apple diurus Damaera. Test: langkah pemeriksaan itu
+  tertulis di `scripts/release-smoke.sh` untuk macOS.
+
+### F4. Memasang dan memperbarui (sesudah REL4; REL12 dan REL13 sejajar)
+
+- [ ] **REL11: Skrip install.** `sh` POSIX: mengenali OS dan arsitektur,
+  mengunduh arsip dari GitHub Releases (versi terbaru atau `--version`),
+  memeriksa SHA-256, membuka ke `~/.hex` (`HEX_HOME`), memasang ulang
+  dengan aman di atas yang lama, dan mencetak baris `PATH`; platform
+  yang tidak didukung (Windows: saran WSL) dan `cc` yang tidak ada
+  dijawab dengan pesan yang jelas. `scripts/install.sh` yang sekarang
+  (build dari sumber) tetap untuk kontributor, dengan nama yang tidak
+  tertukar. Test (Docker dan macOS, dengan server statis lokal sebagai
+  host rilis): pasang baru, pasang ulang, checksum salah, arsitektur
+  asing, unduhan terputus, tanpa `curl` (dengan `wget`); `shellcheck`.
+- [ ] **REL12: `hex upgrade`.** Spec dulu (overview, daftar perintah).
+  `hex upgrade` (terbaru), `hex upgrade <versi>`, `hex upgrade --check`
+  (hanya berkata ada versi baru; `hex` tidak pernah memeriksa sendiri
+  tanpa diminta). Mengunduh dengan `curl` dan `tar` seperti registry
+  (D72), memeriksa SHA-256, mengganti `hex` dan runtime secara atomik,
+  dan mengembalikan yang lama kalau gagal di tengah. Menolak kalau
+  `hex` ada di prefix Homebrew ("run `brew upgrade`") atau di-build
+  dari sumber. Test e2e dengan host rilis lokal (`HEX_RELEASES_URL`):
+  naik versi, sudah terbaru, checksum salah, gagal di tengah, terpasang
+  lewat Homebrew; pesan errornya snapshot.
+- [ ] **REL13: Homebrew tap.** Formula yang mengunduh arsip rilis per
+  platform (tidak mem-build dari sumber), dengan blok `test` yang
+  mem-build satu program; diperbarui workflow rilis sebagai perubahan
+  yang Damaera setujui. Nama formula diperiksa dulu terhadap
+  homebrew-core; kalau bentrok, nama lain ditanyakan. Test: `brew audit
+  --strict` dan `brew install` dari tap lokal di macOS arm64 dan Linux,
+  terhadap arsip latihan. Repo tap dibuat Damaera.
+- [ ] **REL14: Runtime target lain.** Menurut keputusan di REL4. Kalau
+  arsip sendiri: `hex build --target` yang tidak menemukan runtime
+  berkata apa yang kurang dan perintah untuk mengunduhnya, dan perintah
+  itu memeriksa SHA-256. Test: `--target` dari pemasangan baru, dengan
+  host rilis lokal, di macOS dan Linux; `zig` yang tidak ada tetap
+  dijawab pesan REL5.
+
+### F5. Registry statis (sesudah REL0; sejajar dengan F3 dan F4)
+
+- [ ] **REL15: Registry bawaan.** Spec dulu (overview dan D72):
+  `hex.toml` tanpa `[registry]` memakai `https://hex.sh/registry/`;
+  `[registry]` sendiri tetap menang. Keputusan isi dan kepemilikan nama
+  ditulis di sini. `hex publish` tanpa `[registry]` berkata bahwa
+  registry hex.sh belum menerima paket dari luar, dan menyarankan
+  dependency git (D111) atau registry sendiri. Test: `hex add` dan
+  `hex build` terhadap registry lokal lewat variabel lingkungan; pesan
+  `hex publish` snapshot; paket dengan `[registry]` tidak berubah.
+- [ ] **REL16: Isi registry dari repo ini.** `scripts/registry.sh`
+  menjalankan `hex publish` untuk paket yang didaftar (awalnya
+  `aurelle`) ke folder yang ikut situs, dan menolak mengganti versi
+  yang sudah terbit dengan isi berbeda. `site/web` tetap memakai `path`
+  ke `site/aurelle`. Test: paket baru di folder kosong, `hex add
+  aurelle`, satu halaman yang memakai satu komponennya di-build dan
+  dijalankan; menerbitkan ulang versi yang sama dengan isi lain gagal
+  dengan pesan yang jelas.
+
+### F6. Situs (sesudah REL0, REL11 dan REL16)
+
+- [ ] **REL17: Host dan deploy** (DOC15). Vendor dicoba dengan `dist/`
+  sungguhan: alamat tanpa `/` di akhir, `404.html` dengan status 404,
+  kompresi `search.json`, dan tipe isi untuk `install.sh`. Skrip deploy
+  menyusun `dist/` situs, `install.sh`, `releases/latest.json` dan
+  `registry/`; menolak checkout kotor. Akun dan DNS oleh Damaera. Test:
+  cek sesudah unggah membandingkan beberapa alamat dari host dengan
+  `dist/`, termasuk alamat yang tidak ada dan `install.sh`; dijalankan
+  dulu terhadap server lokal.
+- [ ] **REL18: Halaman `/install` dan README.** Menggantikan "Hex is not
+  released yet": baris `curl`, Homebrew, yang dibutuhkan (`cc`; `zig`
+  untuk `--target`), memperbarui, menghapus (`rm -rf ~/.hex`), mem-build
+  dari sumber, dan tautan ke bagian editor (T435 di M7). Landing page
+  menuju ke sana. Test: `docs_site_builds` dan cek tautan; setiap
+  perintah di halaman itu diambil dari satu sumber yang juga dipakai
+  uji REL11, supaya tidak berbeda.
+
+### F7. v0.1 (sesudah T436 di M7 dan semua di atas)
+
+- [ ] **REL19: Daftar periksa rilis dan latihan.** `docs/release.md`:
+  versi di `Cargo.toml` dan apa saja yang membacanya (`hex = "0.1"` di
+  `hex.toml`, cek versi paket native), `CHANGELOG.md`, catatan rilis
+  dengan arti "0.1", tag, menunggu CI, uji asap, menerbitkan draf,
+  deploy situs, tap, registry, lalu ekstensi editor yang menyebut versi
+  minimum. Latihan penuh dengan tag latihan sampai rilis draf, yang
+  lalu dihapus; tidak ada yang terbit. Selesai kalau latihan jalan dari
+  awal sampai akhir tanpa langkah yang tidak tertulis.
+- [ ] **REL20: v0.1.0.** Versi dinaikkan, `cargo test` penuh,
+  `bench/check.sh` penuh di mesin tenang, cek Linux penuh arm64 dan
+  x86-64. Damaera mendorong tag, menerbitkan draf, menjalankan deploy
+  dan menyetujui perubahan tap. Sesudahnya uji asap dari alamat
+  sungguhan di keempat platform: skrip install, `brew install`,
+  `hex upgrade --check`, `hex add aurelle`, dan ekstensi editor yang
+  menemukan `hex` (T437). CLAUDE.md, roadmap dan `/install` diperbarui.
+
+## Urutan dan ketergantungan
+
+```
+REL0 ──┬─▶ F2 (REL6, REL7, REL8) ──▶ repo dibuka ──┐
+       ├─▶ F5 (REL15, REL16) ───────────────┐      │
+       └─▶ REL17 ◀── REL11, REL16           │      │
+F1 (REL1..REL5) ──▶ REL9, REL10 ◀───────────┼──────┘
+        └─▶ F4 (REL11; REL12, REL13, REL14) │
+                                            ▼
+              M7 selesai (T436) ──▶ REL19 ──▶ REL20
+```
+
+F1 bisa mulai sekarang dan tidak bergantung pada jawaban apa pun; F1
+menyentuh build `hex-cli` dan `hex-codegen`, jadi tidak sejajar dengan
+tugas M6 yang mengubah file yang sama. F5 menyentuh `add.rs` dan spec.
+F2 dan F6 hanya menyentuh berkas baru, `scripts/` dan `site/web`.
+REL19 dan REL20 menunggu M7.
+
+## Belum di rencana ini
+
+- **Binary sebelum v0.1:** pratinjau, nightly, atau rilis kandidat yang
+  terbuka (D315 (a)).
+- **Windows** (D113), juga winget dan scoop.
+- **Paket distro:** `.deb`, `.rpm` (D315 (c)), homebrew-core, Nix, AUR,
+  plugin asdf dan mise, dan image Docker resmi.
+- **Registry publik:** akun, token, `hex publish` dari siapa pun,
+  kepemilikan dan penghapusan nama (D315 (d)); rencana sendiri kalau
+  diminta.
+- **Binary jadi untuk paket native** (D89): paket di registry pada
+  rilis pertama tidak membawa kode native.
+- **`hex` tanpa `cc`:** membawa linker sendiri.
+- **Pemeriksaan versi otomatis dan telemetri:** tidak ada; `hex` hanya
+  menghubungi jaringan kalau diminta.
+- **Janji kestabilan** di luar catatan rilis 0.1, dan dukungan jangka
+  panjang.
+- **`hex new`:** perintah yang membuat paket baru belum ada dan tidak
+  ada di spec; `/install` menunjukkan `hex.toml` dan `src/` yang ditulis
+  tangan. Kalau diminta, keputusan dan tugasnya sendiri.
+- **Pengumuman** dan tulisan untuk rilisnya.
+- **Ekstensi editor:** F7b di `docs/plan-m7.md` (D314).

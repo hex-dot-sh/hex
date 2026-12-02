@@ -93,6 +93,13 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
 - Test tingkat pohon untuk `Ui` tanpa jendela (`App.test`, D188)
 
 ## Setelahnya
+- Rilis publik v0.1 (`docs/plan-release.md`, draf, belum disetujui;
+  D315): rilis pertama, sesudah M7 dan tanpa binary pratinjau (yang
+  ditulis di M2 di atas tidak pernah terjadi). Repo dibuka di GitHub,
+  binary macOS dan Linux dibangun CI di sana; dipasang dengan skrip
+  install, Homebrew tap atau `hex upgrade`; registry statis di hex.sh
+  yang hanya diisi dari repo ini; situs di-host (DOC15). Terpisah dari
+  milestone, tugas berawalan `REL`; persiapannya tidak menunggu M7.
 - Coverage stdlib Hex dan Rust (`docs/plan-coverage.md`, draf): Rust 84%
   baris, stdlib Hex 57% statement (2026-11-24). Belum milestone.
 - Situs dokumentasi Hex yang dibuat dengan Hex (`docs/plan-docs.md`,

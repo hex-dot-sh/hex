@@ -172,6 +172,7 @@ Masih di sini (2026-11-14):
 | D312 | diputuskan | replikasi di atas Turso: fase di M7, bukan M8 (Damaera, 2026-12-02); bentuknya diputuskan di fase itu |
 | D313 | diputuskan | WASM untuk playground: tidak ada playground dulu, tanpa tugas (Damaera, 2026-12-02); bentuk, cakupan dan letak tidak dijawab; parser dan type checker di wasm terukur 0,45 MB brotli, tetapi belum ada yang menjalankan program; `/play` dan tautan Play ikut dibuang (LRN4 batal, LRN3 tanpa Play; D304 dan D306 (a) diubah) |
 | D314 | diputuskan | dukungan editor diterbitkan: fase di M7 (F7b, T437–T442); Marketplace VS Code, Open VSX, tree-sitter (Zed, Neovim, Helix) dan Linguist; terbit begitu siap, tidak menunggu rilis publik (Damaera, 2026-12-02); `hex lsp` tetap bagian `hex` |
+| D315 | diputuskan | rilis publik (`docs/plan-release.md`, draf): hanya v0.1, sesudah M7, tanpa pratinjau; repo dibuka di GitHub, binary dari CI di GitHub Releases; skrip install, Homebrew tap dan `hex upgrade`; registry statis di hex.sh yang hanya diisi dari repo ini (Damaera, 2026-12-02); belum: nama dan domain, pemilik dan waktu repo dibuka, host situs, notarisasi, libc Linux |
 
 ---
 
@@ -11080,3 +11081,85 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah:** `docs/plan-m7.md` (fase F7b, T437–T442) dan
   `docs/roadmap.md` (M7).
 - **Status:** diputuskan (Damaera, 2026-12-02); dibuat di F7b M7
+
+## [2026-12-02] D315. Rilis publik: kapan, dari mana, lewat apa
+- **Konteks:** Damaera (2026-12-02) meminta draf rencana rilis publik,
+  sesudah D314 menunjukkan bahwa ekstensi editor baru berguna penuh
+  kalau `hex` bisa di-install. Roadmap menyebut "rilis publik pertama"
+  di M2, tetapi belum pernah ada rilis, dan tidak ada rencananya. Yang
+  ada sekarang (diperiksa hari itu):
+  - **Install:** hanya `scripts/install.sh` dari checkout: `cargo build
+    --release`, lalu `hex` dan `libhex_runtime.a` ke `~/.hex/bin`.
+    Butuh Rust dan LLVM 19 di mesin pemakai.
+  - **Binary:** `hex` 118,7 MB (96,9 MB di-strip), runtime 75,0 MB
+    (32 MB di-strip menurut `docs/plan-m8.md`); ketiganya dengan `lib/`
+    sekitar 41 MB gzip untuk satu target. `hex` hasil build di mesin ini
+    menaut dinamis ke `/opt/homebrew/opt/zstd/lib/libzstd.1.dylib`, jadi
+    tidak jalan di Mac tanpa Homebrew; build Linux belum pernah
+    diperiksa untuk hal yang sama.
+  - **Yang dibutuhkan pemakai:** `cc` untuk menaut program (D88), `zig`
+    untuk `--target`, dan runtime target lain di `runtimes/<target>/`
+    di samping `hex` (`scripts/runtimes.sh`). Paket dengan kode native
+    butuh Rust kalau tidak membawa binary jadi (D89).
+  - **Versi:** `hex --version` hanya menulis `hex 0.0.1`; commit ada di
+    file `VERSION` buatan skrip install.
+  - **Repo:** tanpa remote git, tanpa CI, tanpa file `LICENSE`
+    (`Cargo.toml` menulis `MIT OR Apache-2.0`).
+  - **Situs:** `site/web/dist/` siap, belum di-host; terbit bersama
+    rilis publik di `hex.sh` (D251). Belum diketahui apakah domain itu
+    sudah dimiliki, dan overview masih bertanya soal nama ("Name: Hex,
+    at hex.sh ... Keep both, or adjust?": bentrok dengan hex.pm milik
+    Elixir, dan `.hex` dipakai berkas Intel HEX).
+  - **Registry paket:** format statis (D72) dan `hex publish` ke
+    registry lokal; registry bawaan di hex.sh belum ada. Dependency dari
+    git ada di T190.
+  - **Platform:** macOS dan Linux, arm64 dan x86-64; Windows ditunda
+    (D113).
+- **Pertanyaan dan opsi:**
+  - (a) **Kapan.** (a1) Pratinjau dulu: begitu saluran rilis siap,
+    binary pratinjau (`0.1.0-pre.N`, tanpa janji stabil) terbit dari
+    `main`, lalu v0.1 sesudah M7 (D311 (c)); (a2) hanya v0.1, sesudah
+    M7.
+  - (b) **Sumber dan tempat binary.** (b1) Repo dibuka di GitHub dengan
+    lisensi di `Cargo.toml`; binary dibangun CI di sana dan disimpan di
+    GitHub Releases; (b2) repo tetap tertutup; binary dibangun dari
+    mesin ini dan Docker (D47) dengan satu skrip, dan disimpan di host
+    statis yang sama dengan situs.
+  - (c) **Saluran install.** (c1) skrip `curl -fsSL
+    https://hex.sh/install.sh | sh` yang mengunduh arsip untuk platform
+    pemakai ke `~/.hex`; (c2) Homebrew tap; (c3) `hex upgrade`, yang
+    mengganti `hex` dengan versi terbaru; (c4) paket `.deb` dan `.rpm`.
+  - (d) **Registry paket saat rilis pertama.** (d1) Belum: paket pihak
+    ketiga lewat git dan `path` (D111, D139); registry publik di hex.sh
+    menjadi rencana sendiri (akun, kepemilikan nama, penghapusan);
+    (d2) registry statis di hex.sh yang hanya diisi dari repo ini;
+    (d3) registry publik yang menerima `hex publish` dari siapa pun.
+- **Usulan:** (a1), karena D314 menerbitkan ekstensi begitu siap dan
+  pratinjau membuat LSP-nya berguna tanpa menunggu M7; (b1), karena CI
+  di sana memberi keempat platform tanpa mesin sendiri dan lisensinya
+  sudah terbuka; (c1) dan (c3), dengan (c2) sesudah v0.1 dan (c4)
+  tidak; (d1).
+- **Keputusan (Damaera, 2026-12-02):**
+  - (a) **(a2), berbeda dari usulan:** hanya v0.1, sesudah M7. Tidak ada
+    binary pratinjau; sampai v0.1, ekstensi yang terbit (D314) memberi
+    pewarnaan, dan LSP-nya hanya untuk yang mem-build `hex` dari sumber.
+    Latihan rilis memakai rilis draf, yang tidak terlihat orang lain.
+  - (b) **(b1):** repo dibuka di GitHub dengan `MIT OR Apache-2.0`;
+    binary keempat platform dibangun CI di sana dan disimpan di GitHub
+    Releases. Membuat repo, mendorong isinya dan membukanya dilakukan
+    Damaera.
+  - (c) **(c1), (c2) dan (c3); (c2) berbeda dari usulan:** skrip
+    install, Homebrew tap dan `hex upgrade` masuk rilis pertama. (c4)
+    tidak.
+  - (d) **(d2), berbeda dari usulan:** registry statis di hex.sh yang
+    hanya diisi dari repo ini; orang lain belum bisa menerbitkan ke
+    sana. Registry publik dengan akun tetap di luar rilis pertama.
+  - **Belum dijawab,** dan ditulis sebagai keputusan sendiri saat
+    tugasnya (REL0 di `docs/plan-release.md`): nama dan domain; pemilik
+    repo di GitHub dan kapan repo dibuka; apakah `docs/` (rencana dan
+    keputusan) ikut terbuka apa adanya; vendor host situs (DOC15);
+    tanda tangan dan notarisasi macOS; dasar libc untuk `hex` di Linux;
+    runtime target lain di dalam arsip atau diunduh; paket mana yang
+    masuk registry.
+- **Status:** diputuskan (Damaera, 2026-12-02); rencananya
+  `docs/plan-release.md` (draf, belum disetujui)

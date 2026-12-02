@@ -963,8 +963,10 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     (`scripts/install.sh` butuh Rust dan LLVM 19), lalu
     `scripts/docs.sh`.
 - [ ] **DOC15: Host dan deploy** (D210 (e), D251; ditunda sampai rilis
-  publik bahasa). Diputuskan Damaera 2026-12-01: situs belum di-host dan
-  tidak diunggah sebelum rilis; saat rilis alamatnya `hex.sh`, dan
+  publik bahasa). Dikerjakan sebagai REL17 di `docs/plan-release.md`
+  (draf, D315), yang juga bertanya apakah deploy pindah ke CI.
+  Diputuskan Damaera 2026-12-01: situs belum di-host dan tidak
+  diunggah sebelum rilis; saat rilis alamatnya `hex.sh`, dan
   deploy-nya satu skrip dari mesin ini (`scripts/docs.sh`, lalu unggah).
   Yang dikerjakan saat itu:
   - memilih vendor host statis dengan mencoba `dist/` sungguhan di sana:

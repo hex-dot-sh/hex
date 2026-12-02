@@ -726,9 +726,10 @@ menyiapkan paket, skrip dan isinya.
 - **WASM dan playground:** tidak di M7 (D313). Backend wasm tetap T311
   di draf M8.
 - **Rilis publik:** binary `hex` untuk diunduh, installer, dan host
-  situs (D251, DOC15). Belum punya rencana. F7b menerbitkan ekstensi
-  tanpa menunggunya (D314), jadi LSP dari ekstensi baru berguna penuh
-  sesudah ini ada.
+  situs (D251, DOC15). Rencananya `docs/plan-release.md` (draf; D315):
+  hanya v0.1, sesudah penerimaan M7 (T436), tanpa binary pratinjau. F7b
+  menerbitkan ekstensi tanpa menunggunya (D314), jadi sampai v0.1 LSP
+  dari ekstensi hanya untuk yang mem-build `hex` dari sumber.
 - **Editor lain:** JetBrains, Emacs, Sublime Text, dan debugger (DAP).
 - **Rencana terpisah:** coverage (`docs/plan-coverage.md`), aturan
   produk yang diperiksa mesin (`docs/plan-formal.md`), dan dokumentasi
