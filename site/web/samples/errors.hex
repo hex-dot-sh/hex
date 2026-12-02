@@ -1,0 +1,20 @@
+@deriving(From)
+type loadError = ReadFailed(Fs.fsError) | NotANumber(string)
+
+// `?` returns the error early, made a loadError by `From`.
+let readPort = (path: string): result<int, loadError> => {
+  let text = Fs.readText(path)?
+  switch Int.parse(String.trim(text)) {
+  | Some(port) => Ok(port)
+  | None => Error(NotANumber(text))
+  }
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  switch readPort("port.txt") {
+  | Ok(port) => Console.log(`port ${port}`)
+  | Error(ReadFailed(_)) => Console.log("no port.txt")
+  | Error(NotANumber(text)) => Console.log(`not a port: ${text}`)
+  }
+  Ok()
+}

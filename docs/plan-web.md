@@ -143,12 +143,30 @@ tautan ke luar (font Google di `/design`).
   kotak cari satu baris sendiri), terang dan gelap. Golden berubah di
   bingkainya saja. Setiap halaman kecuali `/` kini punya 3 tautan font ke
   luar; `docs_site_builds` menghitungnya.
-- [ ] **WEB11: Landing page `/`.** Hero, contoh kode yang diwarnai,
+- [x] **WEB11: Landing page `/`.** Hero, contoh kode yang diwarnai,
   tujuan bahasa (overview "Goals"), tabel Go/Rust/Hex, cara memasang,
   footer. Isinya dari spec, tidak ada klaim yang tidak ada di spec atau
   `docs/bench/`.
-- [ ] **WEB12: `/install`** dari `site/web/content/install.md`
+- [x] **WEB12: `/install`** dari `site/web/content/install.md`
   (D288 (d1)) dan `scripts/install.sh`.
+
+WEB11 dan WEB12 selesai 2026-12-02, bersama karena landing page menaut ke
+`/install` dan cek tautan menolak tautan ke halaman yang belum ada.
+Landing (`src/landing.hex`): hero dengan contoh server, tujuan, error
+sebagai nilai, memori dan konkurensi, tabel Go/Rust/Hex, dan ajakan
+mencoba; setiap klaim dari `overview.md`. Dua programnya adalah file
+`samples/`: test situs membandingkan teksnya, dan `docs_site_builds`
+mem-build keduanya. `/install` membaca `content/install.md` di setiap
+request (500 dengan nama file kalau tidak ada). Diperiksa di browser:
+1400 px gelap, 375 px terang, tanpa geser ke samping. Tag Aurelle kini
+selebar isinya (`align-self`, `width: fit-content`), seperti aslinya.
+Sesudahnya (2026-12-02) Damaera menulis ulang filosofi Hex untuk landing
+page: "A small, strict language for whole apps. Fast like native code,
+safe without a GC, complete without packages." dan enam gagasan (Simple,
+Fast, Safe, Honest types, Batteries included, Easy to check), tiga kali
+dua. "Easy to check" menunjuk arah `docs/plan-formal.md` (draf), jadi
+ditulis "built for". Bagian "Goals" di spec overview tidak diubah; kalau
+filosofi ini mau masuk spec, itu keputusan baru.
 - [ ] **WEB13: Penutup.** Cek tautan mencakup halaman baru,
   `docs_site.rs` (atau penggantinya) menjaga daftar file dan kedua
   backend, README `site/web` dan `site/aurelle`, pemeriksaan browser

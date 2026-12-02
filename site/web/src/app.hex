@@ -41,7 +41,13 @@ pub let routes = (
 ): Http.router<string> => {
   let handle = (_req: Http.request, route: Routes.t) =>
     switch route {
-    | Routes.Home => page(Pages.forward(Routes.Docs))
+    | Routes.Home => page(Landing.page())
+    | Routes.Install =>
+      switch Fs.readText(Pages.installFile) {
+      | Ok(markdown) => page(Pages.install(markdown))
+      | Error(why) =>
+        Error(`cannot read ${Pages.installFile} (${why}); it is the text of /install`)
+      }
     | Routes.Docs => page(Pages.home())
     | Routes.Design => page(Design.page())
     | Routes.Stylesheet => Ok(Stylesheet.response())
@@ -94,7 +100,7 @@ let bookRoutes = (book: Spec.book): array<Routes.t> =>
 pub let paths = (books: Spec.books, api: Api.t): array<string> => {
   let routes: array<Routes.t> = Array.concat(
     Array.concat(
-      [Routes.Home, Routes.Docs, Routes.Design],
+      [Routes.Home, Routes.Docs, Routes.Install, Routes.Design],
       Array.concat(
         bookRoutes(books.overview),
         Array.concat(bookRoutes(books.reference), bookRoutes(books.stdlib)),

@@ -79,6 +79,7 @@ let site = (
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
       ("spec/overview.md", overview),
       ("spec/reference.md", reference),
       ("spec/stdlib.md", stdlib),
@@ -125,10 +126,9 @@ let testTheMendedSiteBuilds = () => {
   )
   Test.equal(failure(built), "")
   let summary = built->Result.getOr({pages: 0, inside: 0, outside: 0})
-  Test.equal(summary.pages, 19)
-  // Two in the spec, and the three links of the fonts on every page but `/`,
-  // which only forwards to `/docs`.
-  Test.equal(summary.outside, 2 + 3 * (summary.pages - 1))
+  Test.equal(summary.pages, 20)
+  // Two in the spec, and the three links of the fonts on every page.
+  Test.equal(summary.outside, 2 + 3 * summary.pages)
   Test.equal(summary.inside > 100, true)
   Test.equal(Map.get(written, "dist/style.css"), Some("body {}"))
   Test.equal(Map.has(written, "dist/overview/first/index.html"), true)

@@ -7,29 +7,6 @@
 
 open Html
 
-/**
-A page that sends the reader on to `route`: a `refresh` of no delay for a
-browser, and a link for anything else. A static host cannot answer with a
-redirect, so this is a page (D288 (b), WEB6).
-*/
-pub let forward = (route: Routes.t) => {
-  let address = Http.href(route)
-  html(
-    [lang("en")],
-    [
-      head(
-        [],
-        [
-          meta([charset("utf-8")]),
-          meta([httpEquiv("refresh"), content(`0; url=${address}`)]),
-          Html.title([], [text("Hex")]),
-        ],
-      ),
-      body([], [p([], [a([href(address)], [text("Go to the documentation.")])])]),
-    ],
-  )
-}
-
 /** The start of the documentation, at `/docs`. */
 pub let home = () =>
   Layout.page(
@@ -520,5 +497,20 @@ pub let problem = (message: string) =>
       h1([], [text("Cannot show this page")]),
       p([], [text("The source of the page could not be read:")]),
       pre([], [Html.code([], [text(message)])]),
+    ],
+  )
+
+/** The file of the text of `/install`, from the folder of the site (D288 (d1)). */
+pub let installFile = "content/install.md"
+
+/** `/install` (WEB12): the Markdown of `installFile`, its code coloured. */
+pub let install = (markdown: string) =>
+  Frame.page(
+    ~title="Install",
+    ~section=Routes.Docs,
+    [
+      Aurelle.Page.section([
+        Aurelle.Prose.prose(content(~shift=0, Markdown.parse(markdown))),
+      ]),
     ],
   )

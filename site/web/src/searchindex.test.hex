@@ -64,6 +64,7 @@ let smallFiles = (): Map.t<string, string> =>
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
       ("spec/overview.md", smallOverview),
       ("spec/reference.md", smallReference),
       ("spec/stdlib.md", smallStdlib),
@@ -519,13 +520,12 @@ let testTheListOfAllItemsHasEachItemOnce = () => {
 }
 
 // Every page has the box (`Frame`, WEB10), and the form of it goes to the list
-// of all items; but `/`, which only sends the reader on to `/docs` until the
-// landing page is written (WEB6).
+// of all items.
 let testEveryPageHasTheSearchBox = () => {
   let books = realBooks()
   let api = realApi()
   let app = App.routes(sources, Spec.loaded(books), Api.loaded(api))
-  for path in App.paths(books, api)->Array.filter(p => p != "/") {
+  for path in App.paths(books, api) {
     let html = Http.Response.text(Http.test(app, Http.Request.get(path)))
     Test.equal(
       html

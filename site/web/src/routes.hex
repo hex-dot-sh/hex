@@ -7,9 +7,9 @@
 // its introduction and the list of its chapters, and `.../:chapter` is one
 // `##` of it (DOC8). `/std/all` lists every item of the library (DOC12, for a
 // reader without JavaScript), and `/search.json` is what the script of the
-// search box reads. `/` is the landing page of hex.sh and `/docs` the start
-// of the documentation (D288 (b)); until the landing page is written (WEB11),
-// `/` sends the reader on to `/docs`. `/design` shows every component of the
+// search box reads. `/` is the landing page of hex.sh (WEB11), `/docs` the
+// start of the documentation (D288 (b)) and `/install` how to build and
+// install Hex, from `content/install.md` (WEB12). `/design` shows every component of the
 // design system (WEB9), and `/aurelle.css` is its style sheet, with the
 // site's own rules; like `search.json`, it is a file, not a page.
 
@@ -18,6 +18,7 @@
 pub type t =
   | @Http.Route.get("/") Home
   | @Http.Route.get("/docs") Docs
+  | @Http.Route.get("/install") Install
   | @Http.Route.get("/design") Design
   | @Http.Route.get("/aurelle.css") Stylesheet
   | @Http.Route.get("/overview") Overview

@@ -210,9 +210,27 @@ let docs = (): array<Html.Css.rule> => [
   ),
 ]
 
+/** The landing page (WEB11): the six ideas, and the room inside its closing panel. */
+let landing = (): array<Html.Css.rule> => {
+  // The six ideas sit as three by two, two by three, or one column.
+  let ideas = Id("ideas")->descendant(Class(Aurelle.Page.gridClass))
+  [
+    rule(Class("landing-start"), {padding: Raw("40px 44px")}),
+    rule(ideas, {gridTemplateColumns: "repeat(3, minmax(0, 1fr))"}),
+    media(Media.MaxWidth(Aurelle.Tokens.medium), [rule(ideas, {gridTemplateColumns: "repeat(2, minmax(0, 1fr))"})]),
+    media(
+      Media.MaxWidth(Aurelle.Tokens.narrow),
+      [
+        rule(Class("landing-start"), {padding: Raw("28px 22px")}),
+        rule(ideas, {gridTemplateColumns: "minmax(0, 1fr)"}),
+      ],
+    ),
+  ]
+}
+
 /** Every rule of the site's style sheet. */
 pub let rules = (): array<Html.Css.rule> =>
-  Array.concat(Aurelle.Sheet.rules(), Array.concat(tokenColors(), docs()))
+  [Aurelle.Sheet.rules(), tokenColors(), docs(), landing()]->Array.flatMap(r => r)
 
 /** The text of `/aurelle.css`. */
 pub let text = (): string => Html.Css.sheet(rules())

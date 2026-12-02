@@ -96,6 +96,7 @@ let smallFiles = (): Map.t<string, string> =>
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
       ("spec/overview.md", smallOverview),
       ("spec/reference.md", smallReference),
       ("spec/stdlib.md", smallStdlib),
@@ -140,7 +141,8 @@ let expectPage = (
 let testEveryRouteAnswers = () => {
   withSmallSpec(app => {
     expectPage(app, Routes.Docs, "<h1>Hex</h1>")
-    expectPage(app, Routes.Home, `<a href="/docs">`)
+    expectPage(app, Routes.Home, "Failure is a value")
+    expectPage(app, Routes.Install, "<h1 id=\"install\">Install</h1>")
     expectPage(app, Routes.Overview, "<h1>Tiny overview</h1>")
     expectPage(app, Routes.OverviewChapter({chapter: "first"}), "First</h1>")
     expectPage(app, Routes.Reference, "<h1>Tiny reference</h1>")
@@ -362,11 +364,13 @@ let testTheBuildWritesEveryPage = () => {
   Test.equal(
     Map.keys(files),
     [
+      "content/install.md",
       "dist/404.html",
       "dist/aurelle.css",
       "dist/design/index.html",
       "dist/docs/index.html",
       "dist/index.html",
+      "dist/install/index.html",
       "dist/overview/first/index.html",
       "dist/overview/index.html",
       "dist/overview/second-part/index.html",
@@ -594,6 +598,7 @@ let testTwoHeadingsWithOneAddressStopTheBuild = () => {
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
       ("spec/overview.md", smallOverview),
       ("spec/reference.md", twins),
       ("spec/stdlib.md", smallStdlib),
@@ -633,6 +638,7 @@ let testAMissingSpecFileNamesItsPathAndTheFlag = () => {
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
       ("spec/overview.md", smallOverview),
       ("spec/stdlib.md", smallStdlib),
       ("target/doc/doc.json", smallDoc()),
@@ -915,6 +921,7 @@ let testABadDocJsonStopsTheBuild = () => {
       [
         ("public/style.css", "body {}"),
         ("public/search.js", "run()"),
+        ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
         ("spec/overview.md", smallOverview),
         ("spec/reference.md", smallReference),
         ("spec/stdlib.md", smallStdlib),
@@ -976,6 +983,7 @@ let testAHiddenModuleStopsTheBuild = () => {
       [
         ("public/style.css", "body {}"),
         ("public/search.js", "run()"),
+        ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
         ("spec/overview.md", smallOverview),
         ("spec/reference.md", smallReference),
         ("spec/stdlib.md", smallStdlib),
@@ -1018,6 +1026,7 @@ let testAMissingDocJsonStopsTheBuild = () => {
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
       ("spec/overview.md", smallOverview),
       ("spec/reference.md", smallReference),
       ("spec/stdlib.md", smallStdlib),
@@ -1651,5 +1660,32 @@ let testTheStyleSheetIsServedAsCss = () => {
     Test.equal(answer->Http.Response.text, Stylesheet.text())
     Test.equal(Stylesheet.text()->String.includes(".tok-keyword {\n  color: var(--code-keyword);\n}"), true)
   })
+  Ok()
+}
+
+// WEB11: the programs on the landing page are the files of `samples/`, which
+// `docs_site_builds` compiles, so the page shows code that builds.
+let testTheSamplesOfTheLandingPageAreTheFiles = () => {
+  for (file, shown) in [("samples/hello.hex", Landing.hello), ("samples/errors.hex", Landing.errors)] {
+    switch Fs.readText(file) {
+    | Ok(text) => Test.equal((file, shown), (file, text))
+    | Error(_) => Test.fatal(`cannot read ${file}: run the tests from site/web/`)
+    }
+  }
+  Ok()
+}
+
+// WEB12: `/install` is the Markdown of `content/install.md`, its code
+// coloured, and a missing file is a page that says which.
+let testTheInstallPageIsTheMarkdownOfItsFile = () => {
+  let app = loadedRouter("../../docs/spec")
+  let page = Http.test(app, Http.Request.get("/install"))->Http.Response.text
+  Test.equal(page->String.includes("<h1 id=\"install-hex\">Install Hex</h1>"), true)
+  Test.equal(page->String.includes("<span class=\"tok-keyword\">pub</span>"), true)
+  // The router is made before the files are gone: only the text is missing.
+  let (missing, _) = Fs.withMemory(Map.fromEntries([]), () =>
+    Http.test(app, Http.Request.get("/install"))
+  )
+  Test.equal(missing.status, 500)
   Ok()
 }

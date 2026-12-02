@@ -591,6 +591,7 @@ a.au-card:hover {
 .au-tag {
   display: inline-flex;
   align-items: center;
+  align-self: flex-start;
   gap: 6px;
   height: 26px;
   padding: 0 12px;
@@ -602,6 +603,7 @@ a.au-card:hover {
   white-space: nowrap;
   border-radius: 9999px;
   box-shadow: 0 0 0 0.5px var(--stroke);
+  width: fit-content;
 }
 .au-tag--gold {
   color: var(--accent-ink);

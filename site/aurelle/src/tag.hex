@@ -36,6 +36,7 @@ pub let rules = (): array<rule> => [
     {
       display: Display.InlineFlex,
       alignItems: Align.Center,
+      alignSelf: Align.FlexStart,
       gap: Px(6),
       height: Px(26),
       padding: Raw("0 12px"),
@@ -47,7 +48,7 @@ pub let rules = (): array<rule> => [
       letterSpacing: Tokens.eyebrowTrack,
       whiteSpace: WhiteSpace.NoWrap,
       boxShadow: "0 0 0 0.5px var(--stroke)",
-    },
+    }->unsafe("width", "fit-content"),
   ),
   rule(
     Class("au-tag--gold"),

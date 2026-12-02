@@ -298,8 +298,8 @@ fn docs_site_builds() {
     // The build says how many pages and links it checked: a page for each
     // `.html` it wrote, and thousands of links (the pages link to each other
     // and to the library from every name in backticks); outside are the three
-    // links of the fonts on every page but `/`, which only forwards to `/docs`
-    // (D290 (d1), WEB10).
+    // links of the fonts on every page (D290 (d1), WEB10), and rustup on
+    // `/install` (WEB12).
     let html_files = names.iter().filter(|name| name.ends_with(".html")).count();
     let (pages, rest) = summary.split_once(" pages; ").expect(&summary);
     assert_eq!(pages.parse::<usize>().unwrap(), html_files, "{summary}");
@@ -307,12 +307,24 @@ fn docs_site_builds() {
         .split_once(" links inside the site checked, ")
         .expect(&summary);
     assert!(inside.parse::<usize>().unwrap() > 5000, "{summary}");
-    assert_eq!(
-        rest,
-        format!("{} outside", 3 * (html_files - 1)),
-        "{summary}"
-    );
+    assert_eq!(rest, format!("{} outside", 3 * html_files + 1), "{summary}");
     insta::assert_snapshot!(names.join("\n"));
+    // WEB11: the programs the landing page shows are the files of
+    // `samples/` (a test of the site compares them), and each builds, alone
+    // in a folder of its own.
+    for sample in ["hello", "errors"] {
+        let alone = workdir(&format!("site-sample-{sample}"));
+        let file = alone.join(format!("{sample}.hex"));
+        std::fs::copy(dir.join(format!("samples/{sample}.hex")), &file).unwrap();
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .arg(&file)
+            .current_dir(&alone)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{sample}: {}", text(&built).1);
+        assert!(alone.join(sample).exists(), "{sample}");
+    }
     for (name, body) in &files {
         if name.ends_with(".html") {
             assert!(

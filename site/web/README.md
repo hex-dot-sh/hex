@@ -8,7 +8,8 @@ referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
 
 | Alamat | Route |
 | --- | --- |
-| `/` | `Routes.Home` (sampai landing page ditulis di WEB11: halaman yang meneruskan ke `/docs` dengan `refresh` dan satu tautan; host statis tidak bisa redirect) |
+| `/` | `Routes.Home` (landing page, `src/landing.hex`; WEB11) |
+| `/install` | `Routes.Install` (Markdown `content/install.md`, digambar seperti halaman bab; WEB12) |
 | `/docs` | `Routes.Docs` (beranda dokumentasi; dulu `/`, D288 (b)) |
 | `/design` | `Routes.Design` (semua komponen design system Aurelle, `src/design.hex`; WEB9) |
 | `/aurelle.css` | `Routes.Stylesheet` (stylesheet Aurelle dan warna pewarna situs, ditulis `Html.Css`, `src/stylesheet.hex`; file seperti `search.json`, bukan halaman) |
