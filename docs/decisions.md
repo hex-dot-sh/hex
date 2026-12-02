@@ -170,6 +170,7 @@ Masih di sini (2026-11-14):
 | D310 | diputuskan | cache compile workspace menyimpan entri lama (T262, D291 (b)): batas ukuran, siapa yang membuang, dan apakah paket tunggal ikut; sesuai usulan (Damaera, 2026-12-02), dibuat di T262 |
 | D311 | diputuskan | cakupan M7 (`docs/plan-m7.md`, draf): deriving tingkat 1, `Validate` dan `Env.load`, kontrak route, pustaka test halaman, perubahan bahasa kecil (D260 (C), D276 (C)) dan replikasi Turso; deriving dulu; M7 sebelum v0.1; `examples/m7/` (Damaera, 2026-12-02); belum: rencananya disetujui |
 | D312 | diputuskan | replikasi di atas Turso: fase di M7, bukan M8 (Damaera, 2026-12-02); bentuknya diputuskan di fase itu |
+| D313 | terbuka | WASM untuk playground: bentuk (compile di server, semuanya di browser, atau gabungan), cakupan (dengan atau tanpa `Task`) dan letak (rencana terpisah, M7, atau depan M8); parser dan type checker di wasm terukur 0,45 MB brotli |
 
 ---
 
@@ -10896,3 +10897,98 @@ Masih di sini (2026-11-14):
   T246) tidak lagi menyebut M8; `docs/plan-m7.md` (fase replikasi);
   `docs/roadmap.md` (M7).
 - **Status:** diputuskan (Damaera, 2026-12-02)
+
+## [2026-12-02] D313. WASM untuk playground: apa yang dibutuhkan dan di mana dikerjakan
+- **Konteks:** D306 memutuskan playground menunggu WASM, dan satu-satunya
+  tempat WASM ada adalah T311 di draf M8, yang bersyarat pada D172 butir
+  3 dan baru mulai sesudah M7. Damaera (2026-12-02): playground butuh
+  WASM. T311 dirancang untuk web interaktif `Ui` (jembatan DOM, beda
+  pohon); playground butuh lebih sedikit: program Hex yang jalan di
+  browser dan mencetak ke `Console`. Yang diketahui:
+  - Cranelift tidak menghasilkan wasm, LLVM 19 bisa (D101). Ukuran
+    prototipe: 10,3 KB gzip untuk dua island dalam satu modul, dan
+    `core::fmt` untuk float menambah sekitar 36 KB (D101).
+  - Rancangan yang dibatalkan D133 (D106): `tail-call` wajib karena
+    `musttail` adalah aturan bahasa, dan `hex-runtime` dipecah menjadi
+    inti `no_std` yang dipakai server dan wasm. `hex-runtime` sekarang
+    satu crate dengan `mio`, stack task lewat `mmap`, `ring`, `rustls`,
+    `sonic-rs` dan mimalloc; tidak satu pun jalan di
+    `wasm32-unknown-unknown`.
+  - Task adalah green thread dengan stack sendiri (D43), dan wasm tidak
+    punya pergantian stack. `Task`, `Channel` yang menunggu dan `Shared`
+    tidak bisa jalan apa adanya (D105 dulu melarang `Task` di modul
+    `@client`).
+  - `hex` berisi LLVM statis (96 MB), jadi compiler dengan backend LLVM
+    tidak wajar dijalankan di browser. Situs hex.sh statis
+    (`Http.prerender`) dan belum di-host (D251).
+  - **Parser dan type checker di wasm, diukur 2026-12-02** (ditanyakan
+    Damaera untuk opsi (a2)). `hex-syntax` dan `hex-types` tanpa
+    dependency, di-build untuk `wasm32-unknown-unknown` (rustc 1.99.1,
+    LTO, satu codegen unit, `panic = "abort"`, tanpa `wasm-opt`) di
+    salinan di luar repo, dengan satu fungsi `check` yang memanggil
+    `hex_types::analyze` dan merender diagnostiknya:
+
+    | Build | raw | gzip -9 | brotli 11 |
+    | --- | --- | --- | --- |
+    | parser + type checker, `-Oz` | 1.721.728 | 556.174 | 453.136 |
+    | sama, ditambah `hex fmt`, `-Oz` | 1.780.113 | 577.029 | 468.959 |
+    | sama, `-O3` | 2.598.334 | 794.537 | 604.821 |
+    | teks stdlib saja (`lib/core` dan `lib/hex`) | 871.974 | 225.357 | 182.075 |
+
+    - Teks stdlib tertanam di `hex-types` (`include_str!`), jadi sekitar
+      separuh ukuran raw adalah sumber stdlib, bukan kode.
+    - Dijalankan di Node 24 (macOS arm64): `examples/m1/hello.hex` 22 ms
+      pada panggilan pertama, `shapes.hex` 7 ms, program kecil yang
+      menyebut `Json`, `Html` dan `Date` 58 ms; memori 2,6 sampai
+      9,6 MB. Pesan error-nya sama dengan `hex build`.
+    - Satu perubahan diperlukan: `hex_syntax::parse` memulai thread
+      berstack besar, yang tidak ada di wasm32 (panic "failed to start
+      the parser thread"); di salinan itu ia memanggil `parse_here`
+      langsung. Kedalaman bersarang yang aman di stack wasm belum
+      diperiksa.
+    - **Tidak termasuk,** dan belum ada untuk diukur: penurunan ke IR
+      (`lower`, `rc`, `inline` ada di `hex-codegen`, satu crate dengan
+      Cranelift dan LLVM), interpreter IR, dan fungsi runtime (string,
+      array, `Map`, JSON) untuk wasm.
+- **Pertanyaan dan opsi:**
+  - (a) **Bentuk.**
+    - (a1) Compile di server, jalan di browser (D306 (b2)): `hex build
+      --target wasm32` lewat LLVM dengan runtime wasm minimal. Satu
+      semantik dengan binary native, dan backend-nya dipakai lagi oleh
+      T311. Situs butuh satu layanan compile (dengan batas waktu dan
+      ukuran), jadi tidak lagi statis seluruhnya; yang dijalankan server
+      hanya compiler, bukan kode orang.
+    - (a2) Semuanya di browser, tanpa backend wasm: parser, type checker
+      dan penurunan ke IR Hex (kode Rust) di-compile ke wasm32, dan IR
+      dijalankan sebuah interpreter di browser. Situs tetap statis.
+      Harganya: mesin eksekusi kedua yang bisa berbeda dari binary
+      native, fungsi runtime tetap harus ada untuk wasm, dan T311 tidak
+      mendapat apa-apa darinya. Bagian depannya terukur (di atas):
+      0,45 MB brotli; interpreter dan runtime belum ada.
+    - (a3) Gabungan: type checker di browser untuk error saat mengetik
+      dan `hex fmt` (0,47 MB brotli, tanpa server), dan Run lewat (a1).
+      Bisa ditambahkan di atas (a1) kapan saja.
+  - (b) **Cakupan playground pertama.**
+    - (b1) Bahasa inti dan stdlib murni (`lib/core` tanpa `Task`,
+      `Shared` dan `Channel`), dengan `Console` ke halaman dan `panic`
+      sebagai pesan. `Task`, `Http`, `Fs`, `Sql` dan sejenisnya ditandai
+      "not in the playground" (D306 (c)).
+    - (b2) Juga `Task` dan `Channel`, lewat scheduler satu thread. Butuh
+      pergantian stack di wasm (Asyncify atau proposal stack-switching);
+      pekerjaan besar yang berdiri sendiri.
+  - (c) **Letak.**
+    - (c1) Rencana terpisah di luar milestone (`docs/plan-wasm.md`,
+      awalan tugas sendiri), sesudah M7 dan sebelum M8. Ia menyentuh
+      `hex-codegen` dan `hex-runtime`, jadi tidak sejajar dengan tugas
+      milestone di sana. T311 di M8 lalu memakai backend-nya.
+    - (c2) Fase di M7, yang sudah memuat enam bagian (D311, D312).
+    - (c3) Tetap di M8, tetapi dimajukan ke depan M8 dan tidak lagi
+      bersyarat pada D172 butir 3.
+- **Usulan:** (a1), (b1), (c1). (a1) karena playground harus menjalankan
+  Hex yang sama dengan yang di-install orang, dan backend-nya tidak
+  terbuang; (b1) karena pergantian stack adalah proyek sendiri dan
+  pelajaran awal tidak membutuhkannya; (c1) karena playground terbit
+  bersama rilis publik (D251) dan M7 jatuh sebelum v0.1 (D311), jadi
+  wasm perlu selesai sebelum rilis tanpa membesarkan M7 atau menunggu
+  M8.
+- **Status:** terbuka (ditanyakan 2026-12-02)
