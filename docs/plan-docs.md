@@ -1079,7 +1079,8 @@ Bukan syarat selesai rencana ini. Diminta Damaera (2026-11-29): Rust dan
 Go punya contoh yang bisa dijalankan dari dokumentasinya, lewat server
 playground.
 
-- [ ] **DOC16: Playground** (diganti D306 dan `docs/plan-learn.md`, LRN4
+- [ ] **DOC16: Playground** (tidak dulu, D313, 2026-12-02: LRN4 batal;
+  semula diganti D306 dan `docs/plan-learn.md`, LRN4
   dan sesudah T311, 2026-12-02; D215; sesudah DOC14, dan bersama DOC15
   karena bergantung pada host): keputusan dulu (tanda saja, server
   ber-sandbox, atau tidak), lalu tugasnya ditulis di sini. Kalau server:

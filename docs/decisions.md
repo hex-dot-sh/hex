@@ -170,7 +170,7 @@ Masih di sini (2026-11-14):
 | D310 | diputuskan | cache compile workspace menyimpan entri lama (T262, D291 (b)): batas ukuran, siapa yang membuang, dan apakah paket tunggal ikut; sesuai usulan (Damaera, 2026-12-02), dibuat di T262 |
 | D311 | diputuskan | cakupan M7 (`docs/plan-m7.md`, draf): deriving tingkat 1, `Validate` dan `Env.load`, kontrak route, pustaka test halaman, perubahan bahasa kecil (D260 (C), D276 (C)) dan replikasi Turso; deriving dulu; M7 sebelum v0.1; `examples/m7/` (Damaera, 2026-12-02); belum: rencananya disetujui |
 | D312 | diputuskan | replikasi di atas Turso: fase di M7, bukan M8 (Damaera, 2026-12-02); bentuknya diputuskan di fase itu |
-| D313 | diputuskan | WASM untuk playground: tidak ada playground dulu, tanpa tugas (Damaera, 2026-12-02); bentuk, cakupan dan letak tidak dijawab; parser dan type checker di wasm terukur 0,45 MB brotli, tetapi belum ada yang menjalankan program; `/play` (LRN3, LRN4) ditanyakan terpisah |
+| D313 | diputuskan | WASM untuk playground: tidak ada playground dulu, tanpa tugas (Damaera, 2026-12-02); bentuk, cakupan dan letak tidak dijawab; parser dan type checker di wasm terukur 0,45 MB brotli, tetapi belum ada yang menjalankan program; `/play` dan tautan Play ikut dibuang (LRN4 batal, LRN3 tanpa Play; D304 dan D306 (a) diubah) |
 
 ---
 
@@ -10664,7 +10664,9 @@ Masih di sini (2026-11-14):
 - **Usulan:** (a1), karena tiga jalan pembaca (belajar, mencari,
   mencoba) terlihat di setiap halaman; (b) dengan `/guides/:area`; (c).
 - **Status:** diputuskan: sesuai usulan, (a1), (b) dengan `/guides/:area`,
-  (c) (Damaera, 2026-12-02). Dibuat di LRN1, LRN3.
+  (c) (Damaera, 2026-12-02). Dibuat di LRN1, LRN3. **Diubah D313
+  (2026-12-02):** tanpa Play di header dan tanpa alamat `/play`; header
+  menjadi Learn, Language, Library, dan `/docs` menaut ketiganya.
 
 ## [2026-12-02] D305. Pelajaran dan panduan sebagai Markdown yang contohnya dijalankan (LRN0, D288 (d1))
 - **Konteks:** D288 (d1) menaruh prosa di `site/web/content/` sebagai
@@ -10721,6 +10723,8 @@ Masih di sini (2026-11-14):
   sekarang dan (c)-nya (WASM) nanti.
 - **Status:** diputuskan: sesuai usulan (Damaera, 2026-12-02): (a)
   sekarang (LRN4); (b) dan (c) saat T311 dimulai. D215 ikut diputuskan.
+  **Diubah D313 (2026-12-02):** (a) dibatalkan, tidak ada halaman
+  `/play` dan LRN4 batal; tanda pada contoh yang dicek (D305 (d)) tetap.
 
 ## [2026-12-02] D307. Dokumentasi stdlib lengkap dan panduan per area (LRN0, DOC20)
 - **Konteks:** `doc.json` (2026-12-02): 63 modul `std`, hanya 2 dengan
@@ -11008,5 +11012,8 @@ Masih di sini (2026-11-14):
   Run tetap seperti D306 (b): paling cepat sesudah T311 di M8.
   Pengukuran di atas disimpan untuk saat pertanyaan ini dibuka lagi.
   Halaman `/play` dan tautan Play di header (LRN3, LRN4, D304 dan
-  D306 (a)) ditanyakan terpisah.
+  D306 (a)) ditanyakan terpisah, dan dijawab hari itu juga: ikut
+  dibuang. LRN4 batal, LRN3 membuat header tanpa Play, dan D304 serta
+  D306 (a) diubah menurut itu (`docs/plan-learn.md`). Belum ada kode
+  untuk keduanya, jadi tidak ada yang dihapus dari `site/web`.
 - **Status:** diputuskan (Damaera, 2026-12-02): ditunda, tanpa tugas

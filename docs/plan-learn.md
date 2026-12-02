@@ -1,7 +1,10 @@
-# Rencana dokumentasi hex.sh: Learn, Library, Play
+# Rencana dokumentasi hex.sh: Learn dan Library
 
 **Status: disetujui (Damaera, 2026-12-02); D304–D307 diputuskan sesuai
-usulan, juga daftar pelajaran dan langkah proyek.** Diminta
+usulan, juga daftar pelajaran dan langkah proyek.** **Diubah hari itu
+juga (D313):** tidak ada playground dulu, jadi halaman `/play` (LRN4)
+dan tautan Play di header (LRN3) dibuang dari rencana ini; judulnya
+semula "Learn, Library, Play". Diminta
 Damaera 2026-12-02: dokumentasi direncanakan matang, dengan tiga bagian:
 belajar (tutorial), playground (nanti, menunggu WASM) dan standard
 library. Dipilih hari itu: Learn adalah tour dan satu proyek terpandu;
@@ -23,7 +26,8 @@ milestone, seperti `DOC` dan `WEB`.
   dan landing page; spec ditulis sebagai referensi, bukan pelajaran.
 - Stdlib: 63 modul, 2 dengan dokumen modul; 1564 item, 92 tanpa dokumen,
   312 tanpa contoh. Contoh doc comment dijalankan `hex test -std` (D114).
-- Playground: D215 terbuka; WASM baru di M8 (T311).
+- Playground: D215 terbuka; WASM baru di M8 (T311). Sesudahnya: D306,
+  lalu D313 (tidak ada playground dulu).
 - Contoh terbaik untuk proyek: `examples/m6/htmx` (catatan, pencarian,
   route bertipe, htmx), dan `examples/site`.
 
@@ -37,10 +41,10 @@ milestone, seperti `DOC` dan `WEB`.
 - stdlib: setiap modul punya dokumen modul, setiap item `pub` punya
   dokumen, setiap fungsi punya contoh (kecuali yang dibebaskan D307), dan
   test penjaga menolak yang kurang;
-- `/play` ada, jujur tentang statusnya, dan setiap contoh yang dicek
-  bertanda; menambah tombol Run nanti tidak perlu menulis ulang isi;
-- header dan `/docs` menuju Learn, Language, Library, Play (D304);
-  pencarian mencakup pelajaran dan panduan;
+- setiap contoh yang dicek bertanda (D305 (d)); tidak ada `/play`
+  (D313);
+- header dan `/docs` menuju Learn, Language dan Library (D304, tanpa
+  Play menurut D313); pencarian mencakup pelajaran dan panduan;
 - semua halaman baru lolos cek tautan, dijaga `docs_site_builds`, dan
   diperiksa di browser (terang, gelap, 375 px dan desktop).
 
@@ -129,11 +133,13 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   mem-build dan menjalankannya, dan membandingkan keluarannya dengan pagar
   `text` berikutnya; pesan gagal menyebut file, baris dan pagarnya; label
   "Checked" di halaman.
-- [ ] **LRN3: Header dan `/docs`** (D304): Learn, Language, Library,
-  Play di header, Design ke footer, `/docs` menjadi pusat dengan empat
-  jalan itu.
-- [ ] **LRN4: `/play`** (D306 (a)): halaman yang jujur tentang status
-  playground, dengan tautan ke contoh yang sudah dicek.
+- [ ] **LRN3: Header dan `/docs`** (D304, D313): Learn, Language dan
+  Library di header, tanpa Play; Design ke footer, `/docs` menjadi pusat
+  dengan tiga jalan itu.
+- **LRN4: `/play`** batal (D313, 2026-12-02): tidak ada playground dulu,
+  jadi tidak ada halaman `/play` dan tidak ada alamat itu di route.
+  Semula (D306 (a)): halaman yang jujur tentang status playground,
+  dengan tautan ke contoh yang sudah dicek.
 
 ### F2. Tour (sesudah F1), satu batch per kelompok, dibaca dulu
 
@@ -172,12 +178,13 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
 
 ### Nanti, bukan bagian rencana ini
 
-- **Playground dengan Run** (D306 (b), (c)): sesudah T311 di M8; tugasnya
-  ditulis saat itu, dari D306.
+- **Playground** (D306, D313): tidak dulu, juga halaman `/play` dan
+  tautan Play. Kalau dibuka lagi, paling cepat sesudah T311 di M8;
+  tugasnya ditulis saat itu, dari D306 dan pengukuran di D313.
 
 ## Urutan
 
-LRN0 dulu. F1 berurutan (LRN1, lalu LRN2–LRN4). F2 dan F4 bisa sejajar di
+LRN0 dulu. F1 berurutan (LRN1, lalu LRN2 dan LRN3; LRN4 batal). F2 dan F4 bisa sejajar di
 dua sesi, karena F2 hanya menyentuh `site/web/content/` dan F4 hanya
 `lib/`; F3 mulai sesudah LRN5, supaya suara tutorial sudah disetujui.
 LRN17 terakhir.
