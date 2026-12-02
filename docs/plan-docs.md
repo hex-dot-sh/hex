@@ -1065,7 +1065,8 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
   `doc.json` mendapat field `id`, supaya situs tidak menghitungnya
   sendiri. Mengubah bentuk `doc.json` (D211 (b)), jadi `version` naik
   atau field-nya opsional: ditanyakan dulu.
-- [ ] **DOC20: Dokumen modul untuk setiap modul stdlib** (temuan DOC9):
+- [ ] **DOC20: Dokumen modul untuk setiap modul stdlib** (pindah ke
+  `docs/plan-learn.md` sebagai LRN13, D307, 2026-12-02; temuan DOC9):
   61 dari 63 modul tidak punya `/*** */`; komentar `//` di kepala file
   sudah berisi penjelasannya dan tinggal dijadikan dokumen modul. Menyentuh
   setiap file `lib/`, jadi dikerjakan saat sesi M6 tidak sedang mengubah
@@ -1078,7 +1079,8 @@ Bukan syarat selesai rencana ini. Diminta Damaera (2026-11-29): Rust dan
 Go punya contoh yang bisa dijalankan dari dokumentasinya, lewat server
 playground.
 
-- [ ] **DOC16: Playground** (D215; sesudah DOC14, dan bersama DOC15
+- [ ] **DOC16: Playground** (diganti D306 dan `docs/plan-learn.md`, LRN4
+  dan sesudah T311, 2026-12-02; D215; sesudah DOC14, dan bersama DOC15
   karena bergantung pada host): keputusan dulu (tanda saja, server
   ber-sandbox, atau tidak), lalu tugasnya ditulis di sini. Kalau server:
   endpoint di Hex yang mem-build dan menjalankan contoh di dalam

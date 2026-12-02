@@ -8671,8 +8671,8 @@ Masih di sini (2026-11-14):
   dimatikan.
 - **Usulan:** (a) sekarang, karena benar dan murah; (b) sebagai fase
   lanjutan sesudah DOC14, diputuskan bersama host di DOC15; (c) tidak.
-- **Status:** terbuka (menunggu Damaera; dicatat atas permintaannya,
-  2026-11-29); tidak menahan tugas DOC mana pun
+- **Status:** diputuskan lewat D306 (Damaera, 2026-12-02): (a) sekarang,
+  (c) sesudah WASM (M8, T311); (b) dan (d) tidak sekarang.
 
 ## [2026-11-29] D220. Variabel tipe di anotasi `let` lokal (B11)
 - **Konteks:** B11: fungsi generik lokal beranotasi tidak bisa dipakai.
@@ -10629,3 +10629,118 @@ Masih di sini (2026-11-14):
   Tidak ada `--offline`.
 - **Status:** diputuskan: sesuai usulan (Damaera, 2026-12-02). Dibuat di T189.
 
+
+## [2026-12-02] D304. Bentuk dokumentasi hex.sh: Learn, Language, Library, Play (LRN0, D288)
+- **Konteks:** Damaera (2026-12-02): dokumentasi direncanakan matang:
+  belajar (tutorial), playground (nanti, menunggu WASM) dan standard
+  library. Dipilih hari itu: Learn adalah tour dan satu proyek terpandu;
+  dokumentasi stdlib lengkap ditambah panduan per area; playground
+  disiapkan sekarang, tombol Run menyusul WASM (D306). Sekarang situs
+  punya `/docs` (beranda), tiga buku spec (`/overview`, `/reference`,
+  `/stdlib`) dan referensi modul (`/std`); header: Docs, Language,
+  Library, Design. Rencananya `docs/plan-learn.md`.
+- **Pertanyaan dan opsi:**
+  - (a) **Header:** (a1) Learn, Language, Library, Play; Design pindah ke
+    footer; (a2) tetap Docs di header dan Learn di dalam `/docs`.
+  - (b) **Alamat:** `/learn` (daftar tour), `/learn/:lesson`
+    (`/learn/hello`), `/learn/project` dan `/learn/project/:step` untuk
+    proyek; `/guides/:area` untuk panduan per area (`/guides/web`);
+    `/play` untuk playground. `/docs` menjadi pusat yang menaut keempatnya.
+    Opsi lain untuk panduan: `/std/guides/:area` (bertabrakan dengan
+    `/std/:name` untuk modul bernama `Guides`) atau `/library/:area`.
+  - (c) **Buku spec:** tetap seperti sekarang (`/overview`, `/reference`,
+    `/stdlib`): spec tetap sumber kebenaran dan dibaca apa adanya;
+    "Language" menuju `/reference`, dan `/overview` ditaut dari Learn
+    sebagai ringkasan.
+- **Usulan:** (a1), karena tiga jalan pembaca (belajar, mencari,
+  mencoba) terlihat di setiap halaman; (b) dengan `/guides/:area`; (c).
+- **Status:** diputuskan: sesuai usulan, (a1), (b) dengan `/guides/:area`,
+  (c) (Damaera, 2026-12-02). Dibuat di LRN1, LRN3.
+
+## [2026-12-02] D305. Pelajaran dan panduan sebagai Markdown yang contohnya dijalankan (LRN0, D288 (d1))
+- **Konteks:** D288 (d1) menaruh prosa di `site/web/content/` sebagai
+  Markdown. Contoh yang tidak di-build lama-lama salah (landing page
+  memakai `samples/` yang di-build test, WEB11), dan tombol Run nanti
+  (D306) butuh setiap contoh berupa program utuh.
+- **Pertanyaan dan opsi:**
+  - (a) **File:** `content/learn/NN-slug.md` (urutan dari nomor, judul dari
+    `#`, alamat dari `slug`), `content/project/NN-slug.md`,
+    `content/guides/slug.md`.
+  - (b) **Contoh di tour dan panduan:** (b1) setiap pagar `hex` adalah
+    program utuh (`pub let main`), di-build dan dijalankan test e2e baru
+    (`learn_examples`), dan keluarannya harus sama dengan pagar `text`
+    berikutnya kalau ada; `hex ignore` tidak dijalankan dan harus
+    beralasan di kalimat sebelumnya; (b2) pecahan kode boleh, hanya
+    di-parse.
+  - (c) **Contoh di proyek:** kode proyek tersebar di beberapa langkah;
+    pagar `hex file=src/notes.hex` menulis file itu, dan langkah terakhir
+    berisi seluruh paket; test e2e merakit paket dari pagar, menjalankan
+    `hex build` dan `hex test`-nya. Opsi lain: proyek adalah folder
+    `examples/learn-notes/` dan pelajaran mengutipnya.
+  - (d) **Tanda di halaman:** blok yang dicek diberi label kecil "Checked
+    when the site is built".
+  - (e) **Backend:** test memakai Cranelift; LLVM di cek akhir fase.
+- **Usulan:** (a); (b1), karena satu aturan untuk semua dan siap untuk
+  Run; (c) dengan folder `examples/learn-notes/` sebagai sumber dan pagar
+  di pelajaran yang dibandingkan dengan filenya (seperti `samples/`),
+  supaya proyek juga bisa dibuka dan di-build orang apa adanya; (d); (e).
+- **Status:** diputuskan: sesuai usulan (Damaera, 2026-12-02). Dibuat di
+  LRN1, LRN2, LRN9.
+
+## [2026-12-02] D306. Playground menunggu WASM, contoh siap sekarang (LRN0; memutuskan D215)
+- **Konteks:** D215 (terbuka sejak 2026-11-29) menimbang tanda saja,
+  server ber-sandbox, WASM di browser, atau tautan keluar. Damaera
+  (2026-12-02): playground menunggu WASM; sampai itu ada, contoh disiapkan
+  dan diberi tanda. WASM ada di M8: T311 (`--target wasm32`, runtime
+  minimal di browser); Cranelift tidak menghasilkan wasm (D101).
+- **Pertanyaan dan opsi:**
+  - (a) **Sekarang:** `/play` berisi penjelasan singkat dan tautan ke
+    contoh yang sudah dicek, tanpa editor palsu; setiap contoh yang dicek
+    diberi tanda (D305 (d)).
+  - (b) **Nanti, dua bagian yang berbeda:** program Hex ke wasm (T311) dan
+    compiler yang jalan di browser (parser, type checker dan codegen
+    ke wasm32). Opsi saat waktunya: (b1) semuanya di browser; (b2)
+    compile di server tanpa menjalankan apa pun, program wasm jalan di
+    browser (sandbox-nya browser itu sendiri); (b3) server ber-sandbox
+    (D215 (b)).
+  - (c) **Modul yang tidak bisa di browser:** `Fs`, `Process`, `Net`,
+    database; di playground diganti `Fs.withMemory` dan sejenisnya, atau
+    contohnya ditandai "not in the playground".
+- **Usulan:** (a) sekarang; (b) dan (c) diputuskan saat T311 dimulai,
+  dengan (b2) sebagai titik awal pembahasan karena paling kecil dan
+  tidak menjalankan kode orang di server; D215 ditutup dengan (a)
+  sekarang dan (c)-nya (WASM) nanti.
+- **Status:** diputuskan: sesuai usulan (Damaera, 2026-12-02): (a)
+  sekarang (LRN4); (b) dan (c) saat T311 dimulai. D215 ikut diputuskan.
+
+## [2026-12-02] D307. Dokumentasi stdlib lengkap dan panduan per area (LRN0, DOC20)
+- **Konteks:** `doc.json` (2026-12-02): 63 modul `std`, hanya 2 dengan
+  dokumen modul (`Option`, `Result`; DOC20); 1564 item, 92 tanpa dokumen
+  (83 fungsi elemen `Html`, 9 di `Htmx`) dan 312 tanpa contoh. Damaera
+  (2026-12-02): lengkap, ditambah panduan per area.
+- **Pertanyaan dan opsi:**
+  - (a) **Dokumen modul:** setiap modul punya `/*** */` (DOC20 pindah ke
+    rencana ini): satu paragraf apa modul itu, kapan dipakai, dan satu
+    contoh.
+  - (b) **Item:** setiap item `pub` punya dokumen; setiap fungsi punya
+    contoh yang dijalankan (D114), kecuali tipe dan constructor. Fungsi
+    elemen `Html` (83): (b1) satu kalimat masing-masing ("`h1(attrs,
+    children)` is the `h1` element") dan satu contoh bersama di dokumen
+    modul; (b2) dibebaskan dari aturan.
+  - (c) **Penjaga:** test yang membaca `doc.json` dan gagal untuk modul
+    tanpa dokumen, item tanpa dokumen, atau fungsi tanpa contoh (selain
+    yang dibebaskan dengan daftar di test itu), supaya modul baru tidak
+    lolos tanpa dokumen.
+  - (d) **Panduan per area:** web (`Http`, route bertipe, `Html`,
+    `Html.Css`, `Htmx`), data (`Sql`, `Query`, `Sqlite`, `Postgres`,
+    `Json`, `Toml`, `Markdown`), sistem (`Fs`, `Path`, `Process`, `Env`,
+    `Flag`, `Time`, `Date`), konkurensi (`Task`, `Shared`, `Channel`),
+    test (`Test`, `Bench`, `Fuzz`, `hex prof`), keamanan (`Crypto`, `Tls`,
+    cookie bertanda tangan): satu halaman per area, dengan contoh yang
+    dicek (D305) dan tautan ke modulnya.
+  - (e) **Bentrok dengan sesi lain:** dokumen ada di file `lib/`, yang
+    sering diubah sesi milestone. Dikerjakan per kelompok modul, hanya
+    file yang sedang tidak diubah sesi lain, commit per kelompok.
+- **Usulan:** (a); (b) dengan (b1); (c); (d); (e).
+- **Status:** diputuskan: sesuai usulan, (a), (b1), (c), (d), (e)
+  (Damaera, 2026-12-02). Dibuat di LRN12–LRN16.

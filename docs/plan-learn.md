@@ -1,0 +1,196 @@
+# Rencana dokumentasi hex.sh: Learn, Library, Play
+
+**Status: disetujui (Damaera, 2026-12-02); D304–D307 diputuskan sesuai
+usulan, juga daftar pelajaran dan langkah proyek.** Diminta
+Damaera 2026-12-02: dokumentasi direncanakan matang, dengan tiga bagian:
+belajar (tutorial), playground (nanti, menunggu WASM) dan standard
+library. Dipilih hari itu: Learn adalah tour dan satu proyek terpandu;
+stdlib didokumentasikan lengkap ditambah panduan per area; playground
+disiapkan sekarang dan tombol Run menyusul WASM.
+
+Rencana ini melanjutkan `docs/plan-web.md` (situs, selesai) dan
+`docs/plan-docs.md` (situs dokumentasi; DOC15 host, DOC16 playground,
+DOC19 dan DOC20 masih terbuka). DOC20 pindah ke sini (LRN13), DOC16
+diganti D306 dan LRN4. Tugasnya berawalan `LRN`, terpisah dari
+milestone, seperti `DOC` dan `WEB`.
+
+## Titik awal (2026-12-02)
+
+- Situs `site/web` dengan Aurelle: landing page, `/install`, `/design`,
+  tiga buku spec (`/overview`, `/reference`, `/stdlib`) dan referensi
+  modul `/std` dari `doc.json`, pencarian, cek tautan, 104 halaman.
+- Belum ada tutorial. Satu-satunya prosa untuk pemula adalah `/install`
+  dan landing page; spec ditulis sebagai referensi, bukan pelajaran.
+- Stdlib: 63 modul, 2 dengan dokumen modul; 1564 item, 92 tanpa dokumen,
+  312 tanpa contoh. Contoh doc comment dijalankan `hex test -std` (D114).
+- Playground: D215 terbuka; WASM baru di M8 (T311).
+- Contoh terbaik untuk proyek: `examples/m6/htmx` (catatan, pencarian,
+  route bertipe, htmx), dan `examples/site`.
+
+## Kapan selesai
+
+- `/learn`: tour sekitar 24 pelajaran pendek dan satu proyek terpandu
+  (aplikasi web catatan dengan `Http`, `Html`, `Htmx` dan `Sqlite`), di
+  Markdown, setiap contoh di-build dan dijalankan test (D305);
+- `/guides/:area`: enam panduan (web, data, sistem, konkurensi, test,
+  keamanan), dengan contoh yang dicek;
+- stdlib: setiap modul punya dokumen modul, setiap item `pub` punya
+  dokumen, setiap fungsi punya contoh (kecuali yang dibebaskan D307), dan
+  test penjaga menolak yang kurang;
+- `/play` ada, jujur tentang statusnya, dan setiap contoh yang dicek
+  bertanda; menambah tombol Run nanti tidak perlu menulis ulang isi;
+- header dan `/docs` menuju Learn, Language, Library, Play (D304);
+  pencarian mencakup pelajaran dan panduan;
+- semua halaman baru lolos cek tautan, dijaga `docs_site_builds`, dan
+  diperiksa di browser (terang, gelap, 375 px dan desktop).
+
+Yang tidak termasuk: tombol Run (menunggu T311, D306), host (DOC15),
+terjemahan.
+
+## Cara kerja
+
+Seperti `plan-web.md`: satu tugas kecil per kali, test yang tersentuh
+selama bekerja, `cargo test` penuh sekali sebelum commit. Isi ditulis
+dalam bahasa Inggris, singkat, dengan kalimat pendek dan satu gagasan per
+pelajaran. Setiap fakta tentang bahasa diambil dari spec atau dari `hex`
+yang jalan, bukan dari ingatan; contoh yang tidak di-build tidak boleh ada
+(D305). Batch isi dibaca Damaera di browser sebelum batch berikutnya
+dimulai, karena suara dan urutan tutorial lebih mudah dibetulkan di awal.
+
+Tugas yang menyentuh `lib/` (F4) dikerjakan per kelompok modul, hanya
+untuk file yang sedang tidak diubah sesi lain (`git status` dan
+`docs/plan-m6.md` dulu), dan commit lewat index sementara.
+
+## Isi tour (usulan, diputuskan di LRN0)
+
+Setiap pelajaran: satu gagasan, satu atau dua program pendek dengan
+keluarannya, dan satu kalimat "Next". Kelompok menjadi bagian di kolom
+samping.
+
+| # | Pelajaran | Isi |
+| --- | --- | --- |
+| **Dasar** | | |
+| 1 | Hello | `pub let main`, `Console.log`, `hex build`, `hex dev` |
+| 2 | Values | `let`, `int`, `float`, `string`, `bool`, tanpa null |
+| 3 | Functions | fungsi, argumen berlabel `~port`, `->` |
+| 4 | Strings | template `` `${x}` ``, `String.*` dengan nama JS |
+| 5 | Choices | `if`, `switch` dan guard |
+| 6 | Records | record, field opsional, spread `{...r, x}` |
+| 7 | Variants | variant dan pencocokan lengkap |
+| 8 | Option | `option`, `Some`, `None`, `Option.*` |
+| 9 | Results | `result`, `?`, `@deriving(From)`, `let ... else` |
+| 10 | Arrays | array, `Array.map`, `filter`, `reduce` |
+| 11 | Maps and sets | `Map`, `Set` |
+| 12 | Changing data | `let mut`, field `mut`, copy-on-write |
+| 13 | Loops | `for`, `while`, `return` |
+| **Kode yang lebih besar** | | |
+| 14 | Modules | file sebagai modul, `pub`, `pub(package)`, `opaque` |
+| 15 | Packages | `hex.toml`, `src/`, `hex test`, file `.test.hex` |
+| 16 | Generics | `'a`, `option<'a>` |
+| 17 | Traits | `Eq`, `Ord`, `Hash`, `Show`, `@deriving` |
+| 18 | JSON | `@deriving(Json)`, `Json.parse` |
+| 19 | Testing | `Test.*`, contoh di doc comment, `Fs.withMemory` |
+| **Bersamaan dan di luar** | | |
+| 20 | Tasks | `Task.spawn`, `Task.scope`, tanpa async |
+| 21 | Shared and channels | `Shared`, `Channel` |
+| 22 | Panics | `panic` hanya untuk bug, status 101 |
+| 23 | Files and flags | `Fs`, `Path`, `@deriving(Flag)` |
+| 24 | A web server | `Http.router`, route bertipe, `Http.serve` |
+
+Proyek terpandu, "Notes" (aplikasi web satu binary):
+
+| Langkah | Isi |
+| --- | --- |
+| 1 | Paket dan `hex.toml`; halaman pertama dengan `Html` |
+| 2 | Route bertipe dan tautan `Http.href` |
+| 3 | Skema SQLite, `@deriving(Query.Table)`, `Query` dan `Query.migrate` |
+| 4 | Form, validasi, `result` sampai ke halaman |
+| 5 | htmx: tambah dan hapus tanpa memuat ulang |
+| 6 | Test dengan `Http.test` dan database di memori |
+| 7 | Build release, satu binary, menjalankannya di server |
+
+## Tugas
+
+### F0. Keputusan
+
+- [x] **LRN0: D304, D305, D306, D307 diputuskan,** juga daftar pelajaran
+  dan langkah proyek di atas.
+
+### F1. Kerangka (sesudah LRN0)
+
+- [ ] **LRN1: Isi sebagai halaman.** Pembaca `content/learn/`,
+  `content/project/` dan `content/guides/` (urutan dari nomor, judul dari
+  `#`, alamat dari slug, dua slug sama adalah error yang menyebut
+  keduanya), route `Learn`, `Lesson`, `Project`, `ProjectStep`, `Guide`,
+  kolom samping per bagian, tautan sebelumnya dan berikutnya, cek
+  tautan, dan pencarian (`search.json`) untuk pelajaran dan panduan.
+- [ ] **LRN2: Contoh yang dicek** (D305 (b), (d)): test e2e
+  `learn_examples` yang mengambil setiap pagar `hex` dari `content/`,
+  mem-build dan menjalankannya, dan membandingkan keluarannya dengan pagar
+  `text` berikutnya; pesan gagal menyebut file, baris dan pagarnya; label
+  "Checked" di halaman.
+- [ ] **LRN3: Header dan `/docs`** (D304): Learn, Language, Library,
+  Play di header, Design ke footer, `/docs` menjadi pusat dengan empat
+  jalan itu.
+- [ ] **LRN4: `/play`** (D306 (a)): halaman yang jujur tentang status
+  playground, dengan tautan ke contoh yang sudah dicek.
+
+### F2. Tour (sesudah F1), satu batch per kelompok, dibaca dulu
+
+- [ ] **LRN5: Dasar 1–7.**
+- [ ] **LRN6: Dasar 8–13.**
+- [ ] **LRN7: Kode yang lebih besar 14–19.**
+- [ ] **LRN8: Bersamaan dan di luar 20–24.**
+
+### F3. Proyek (sesudah LRN5, sejajar dengan sisa F2)
+
+- [ ] **LRN9: `examples/learn-notes/`** (D305 (c)): paket utuh yang
+  di-build dan di-test, lalu dipotong menjadi langkah 1–7; test
+  membandingkan pagar di pelajaran dengan filenya.
+- [ ] **LRN10: Langkah 1–4.**
+- [ ] **LRN11: Langkah 5–7.**
+
+### F4. Standard library (sejajar dengan F2, tidak menyentuh `content/`)
+
+- [ ] **LRN12: Penjaga** (D307 (c)): test atas `doc.json`, dimulai
+  dengan daftar pengecualian berisi yang kurang sekarang, yang lalu
+  dikosongkan oleh LRN13–LRN16.
+- [ ] **LRN13: Dokumen modul untuk 61 modul** (DOC20, D307 (a)), per
+  kelompok: inti, sistem, jaringan, data, test.
+- [ ] **LRN14: Dokumen untuk 92 item** (fungsi elemen `Html` dengan satu
+  kalimat dan contoh bersama, D307 (b1); `Htmx`).
+- [ ] **LRN15: Contoh untuk 312 item,** per kelompok modul; contoh yang
+  tidak bisa dijalankan di test (jaringan sungguhan) memakai test double
+  yang sudah ada (`Http.test`, `Fs.withMemory`, `Time.withFixed`).
+- [ ] **LRN16: Enam panduan per area** (D307 (d)), di `content/guides/`.
+
+### F5. Penutup
+
+- [ ] **LRN17: Penutup.** Cek tautan dan `docs_site_builds` dengan kedua
+  backend, `learn_examples` dengan LLVM, pemeriksaan browser terakhir,
+  README `site/web`, temuan dogfooding.
+
+### Nanti, bukan bagian rencana ini
+
+- **Playground dengan Run** (D306 (b), (c)): sesudah T311 di M8; tugasnya
+  ditulis saat itu, dari D306.
+
+## Urutan
+
+LRN0 dulu. F1 berurutan (LRN1, lalu LRN2–LRN4). F2 dan F4 bisa sejajar di
+dua sesi, karena F2 hanya menyentuh `site/web/content/` dan F4 hanya
+`lib/`; F3 mulai sesudah LRN5, supaya suara tutorial sudah disetujui.
+LRN17 terakhir.
+
+## Siapa yang mengerjakan
+
+Kerangka (F1) dan penjaga (LRN12) di sesi biasa. Isi (F2, F3, LRN16)
+paling baik ditulis satu sesi per batch dengan model kuat untuk prosa, dan
+dibaca Damaera di browser sebelum batch berikutnya. LRN13–LRN15 mekanis
+dan banyak: model lebih murah, per kelompok modul, satu sesi per kelompok
+yang tidak bentrok dengan sesi `lib/` lain.
+
+## Temuan dogfooding
+
+| Tugas | Temuan | Ke mana |
+| --- | --- | --- |
