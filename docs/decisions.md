@@ -171,6 +171,7 @@ Masih di sini (2026-11-14):
 | D311 | diputuskan | cakupan M7 (`docs/plan-m7.md`, draf): deriving tingkat 1, `Validate` dan `Env.load`, kontrak route, pustaka test halaman, perubahan bahasa kecil (D260 (C), D276 (C)) dan replikasi Turso; deriving dulu; M7 sebelum v0.1; `examples/m7/` (Damaera, 2026-12-02); belum: rencananya disetujui |
 | D312 | diputuskan | replikasi di atas Turso: fase di M7, bukan M8 (Damaera, 2026-12-02); bentuknya diputuskan di fase itu |
 | D313 | diputuskan | WASM untuk playground: tidak ada playground dulu, tanpa tugas (Damaera, 2026-12-02); bentuk, cakupan dan letak tidak dijawab; parser dan type checker di wasm terukur 0,45 MB brotli, tetapi belum ada yang menjalankan program; `/play` dan tautan Play ikut dibuang (LRN4 batal, LRN3 tanpa Play; D304 dan D306 (a) diubah) |
+| D314 | diputuskan | dukungan editor diterbitkan: fase di M7 (F7b, T437–T442); Marketplace VS Code, Open VSX, tree-sitter (Zed, Neovim, Helix) dan Linguist; terbit begitu siap, tidak menunggu rilis publik (Damaera, 2026-12-02); `hex lsp` tetap bagian `hex` |
 
 ---
 
@@ -11017,3 +11018,65 @@ Masih di sini (2026-11-14):
   D306 (a) diubah menurut itu (`docs/plan-learn.md`). Belum ada kode
   untuk keduanya, jadi tidak ada yang dihapus dari `site/web`.
 - **Status:** diputuskan (Damaera, 2026-12-02): ditunda, tanpa tugas
+
+## [2026-12-02] D314. Menerbitkan dukungan editor: ekstensi VS Code, sintaks dan `hex lsp`
+- **Konteks:** Damaera (2026-12-02): tambah penerbitan `hex lsp`,
+  sintaks bahasa dan ekstensi VS Code. Tidak ada rencana yang
+  memuatnya. Yang ada sekarang:
+  - **`hex lsp`** adalah bagian binary `hex` (crate `hex-lsp`, D53,
+    T114–T115): diagnostik, hover, definisi, definisi tipe, referensi,
+    simbol, format, completion, signature help, rename, code action dan
+    inlay hint. Tidak ada yang diterbitkan terpisah; "menerbitkan LSP"
+    berarti `hex` bisa di-install, lalu editor diberi tahu cara
+    memanggilnya.
+  - **`editors/vscode/`:** ekstensi versi 0.0.1 dengan grammar TextMate
+    (`syntaxes/hex.tmLanguage.json`, 121 baris), konfigurasi bahasa, dan
+    klien LSP (`src/extension.ts`, 63 baris) yang mencari
+    `target/debug/hex` di repo lalu `hex` di `PATH`. Dipasang dengan
+    symlink ke `~/.cursor/extensions`; README-nya berbahasa Indonesia
+    dan hanya menyebut pewarnaan. Tidak dikemas (`.vsix`), tidak
+    diterbitkan, tidak punya test, dan publisher `hex` di
+    `package.json` belum tentu tersedia di marketplace.
+  - **Hex belum dirilis:** `/install` meminta checkout repo dan
+    `scripts/install.sh`; tidak ada binary untuk diunduh (D251: situs
+    terbit bersama rilis publik). Ekstensi yang diterbitkan sebelum itu
+    hanya memberi pewarnaan bagi orang yang belum punya `hex`.
+  - **Grammar harus ikut bahasa:** M7 menambah sintaks (`derive`, T406)
+    dan mengubah LSP (T411), jadi grammar disentuh lagi di sana.
+  - Cursor, VSCodium dan Windsurf memasang dari Open VSX, bukan dari
+    Marketplace VS Code. Zed, Neovim dan Helix memakai grammar
+    tree-sitter, bukan TextMate. Pewarnaan di GitHub lewat Linguist,
+    yang mensyaratkan bahasa sudah dipakai di banyak repo.
+- **Pertanyaan dan opsi:**
+  - (a) **Letak.** (a1) Rencana kecil terpisah (`docs/plan-editor.md`,
+    awalan tugas sendiri), seperti `docs/plan-web.md`: hanya menyentuh
+    `editors/`, jadi boleh sejajar dengan milestone; (a2) fase di M7;
+    (a3) bagian dari rencana rilis publik, yang belum ada (binary untuk
+    diunduh, host situs, ekstensi).
+  - (b) **Editor mana.** (b1) Marketplace VS Code; (b2) Open VSX;
+    (b3) grammar tree-sitter dengan konfigurasi untuk Zed, Neovim dan
+    Helix; (b4) Linguist untuk GitHub (belum bisa dipenuhi syaratnya).
+  - (c) **Kapan terbit.** (c1) Disiapkan sekarang (dikemas, diuji,
+    README berbahasa Inggris, `.vsix` dari repo), diterbitkan bersama
+    rilis publik (D251), saat `hex` bisa di-install; (c2) diterbitkan
+    begitu siap, dengan pewarnaan saja bagi yang belum punya `hex`.
+- **Usulan:** (a1); (b1) dan (b2), dengan (b3) sebagai tugas
+  sesudahnya dan (b4) ditunda; (c1). Menerbitkan ke marketplace butuh
+  akun dan token penerbit milik Damaera; tugasnya menyiapkan paket dan
+  langkahnya, bukan menerbitkan sendiri.
+- **Keputusan (Damaera, 2026-12-02):** ketiganya berbeda dari usulan.
+  - (a2): fase di M7 (`docs/plan-m7.md`, F7b).
+  - (b) semuanya: Marketplace VS Code, Open VSX, tree-sitter dengan Zed,
+    Neovim dan Helix, dan Linguist. Syarat Linguist belum terpenuhi,
+    jadi tugasnya menyiapkan dan mencatat syaratnya, lalu mengajukan
+    saat terpenuhi.
+  - (c2): diterbitkan begitu siap, tidak menunggu rilis publik. Sampai
+    `hex` bisa di-install, ekstensi memberi pewarnaan, dan LSP hanya
+    bagi yang mem-build `hex` dari repo; README dan pesan ekstensi
+    mengatakannya.
+  - Yang tidak berubah: `hex lsp` tetap bagian `hex`, dan binary `hex`
+    untuk diunduh adalah urusan rilis publik, yang belum punya rencana
+    dan bukan bagian keputusan ini.
+- **Yang harus diubah:** `docs/plan-m7.md` (fase F7b, T437–T442) dan
+  `docs/roadmap.md` (M7).
+- **Status:** diputuskan (Damaera, 2026-12-02); dibuat di F7b M7

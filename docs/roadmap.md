@@ -79,6 +79,9 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   dikenali dari tipe yang diharapkan (D276)
 - Replikasi di atas Turso (D198, D312): satu penulis dan beberapa
   replica baca, cara LiteFS
+- Dukungan editor diterbitkan (D314): ekstensi VS Code di Marketplace
+  dan Open VSX, grammar tree-sitter dengan `hex lsp` untuk Zed, Neovim
+  dan Helix, dan Linguist; terbit begitu siap
 
 ## M8 — UI lintas-target (`docs/plan-m8.md`, draf; D172)
 - Pohon `Ui` dari primitif bergaya React Native (`View`, `Text`,

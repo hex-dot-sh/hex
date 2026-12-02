@@ -5,14 +5,17 @@ Damaera, yang menyadari hari itu bahwa `docs/plan-m8.md` sudah ada
 sebagai draf sedangkan M7 belum pernah punya rencana. M6 masih berjalan
 saat ini ditulis. Cakupan, urutan, letak terhadap v0.1 dan penerimaannya
 dijawab Damaera hari itu juga (D311), dan replikasi di atas Turso
-dimasukkan ke sini (D312). Yang belum dijawab adalah bentuk tiap bagian:
+dimasukkan ke sini (D312), lalu penerbitan dukungan editor (D314, fase
+F7b). WASM dan playground tidak (D313). Yang belum dijawab adalah bentuk tiap bagian:
 itu pekerjaan fase F0 dan tugas pertama F4 dan F7, dan jawabannya bisa
 mengubah tugas sesudahnya.
 
 Nomor tugas dimulai dari T401. M6 sudah memakai sampai T262 dan masih
 menambah tugas, dan draf M8 memakai T301–T322, jadi sisa ruang di antara
-keduanya (T263–T300) tidak cukup aman untuk 36 tugas. Nomornya diatur
-saat rencana disetujui, bersama nomor M8.
+keduanya (T263–T300) tidak cukup aman untuk 42 tugas. Nomornya diatur
+saat rencana disetujui, bersama nomor M8. Seperti di M6, nomor tidak
+diubah saat rencana ditambah, jadi urutannya mengikuti fase, bukan
+nomor: T437–T442 ada di F7b, sebelum penutup (T435, T436).
 
 Gagasannya: derive menjadi kode Hex biasa. Sampai M6, setiap
 `@deriving(...)` adalah kode Rust di dalam compiler. Di M7 pengguna dan
@@ -24,7 +27,7 @@ sama, lalu dua pustaka yang tidak mungkin tanpa itu: `Validate` dan
 sini atau dipilih masuk di D311 dan D312: kontrak route dengan klien
 bertipe dan generator OpenAPI dan TypeScript, pustaka test tingkat
 halaman, dua perubahan kecil pada konstruktor, dan replikasi di atas
-Turso.
+Turso. Yang terakhir masuk adalah penerbitan dukungan editor (D314).
 
 Sumber:
 
@@ -40,7 +43,9 @@ Sumber:
 - D260 (C) dan D276 (C) (perubahan pada konstruktor);
 - D137 dan D140 (`Query` di compiler; pindah ke pustaka ditinjau di M7);
 - D198, D201 dan D202 (`hex/turso` dan catatan T246 untuk replikasi);
-- D311 (cakupan M7) dan D312 (replikasi di M7);
+- D311 (cakupan M7), D312 (replikasi di M7), D313 (tanpa playground)
+  dan D314 (dukungan editor diterbitkan);
+- D53 (`hex lsp`), `editors/vscode/` dan `site/web/content/install.md`;
 - `docs/plan-m6.md` (T172, T179, T236, "Belum di M6") dan
   `docs/plan-m8.md` (T305a, "Urutan dan ketergantungan").
 
@@ -82,6 +87,12 @@ rencana disetujui.
 - **Turso:** `hex/turso` dengan MVCC dan `BEGIN CONCURRENT` (T247),
   crate `turso` 0.8.4 tanpa fitur, satu program per file (D202). Tidak
   ada replikasi.
+- **Editor:** `hex lsp` ada di dalam `hex` (D53, T114–T115).
+  `editors/vscode/` berisi ekstensi versi 0.0.1: grammar TextMate 121
+  baris, konfigurasi bahasa, dan klien LSP 63 baris, dipasang dengan
+  symlink. Tidak dikemas, tidak diterbitkan, tanpa test, dan README-nya
+  berbahasa Indonesia. Tidak ada grammar tree-sitter. Hex belum
+  dirilis: `/install` meminta checkout repo dan `scripts/install.sh`.
 
 ### Yang berubah sejak janji M7 dibuat
 
@@ -135,6 +146,10 @@ M7 selesai kalau:
   baca, setiap node membaca dari file lokalnya, menurut bentuk yang
   diputuskan di T431; atau fase F7 berhenti di keputusan itu dengan
   alasan tertulis (lihat F7);
+- **dukungan editor (D314):** ekstensi VS Code terbit di Marketplace dan
+  Open VSX dengan grammar yang dijaga test; grammar tree-sitter dengan
+  `hex lsp` terpasang di Zed, Neovim dan Helix; dan pengajuan ke
+  Linguist disiapkan, dengan syaratnya tercatat;
 - **penerimaan:**
   - `examples/m7/` jalan persis seperti ditulis (T436), dengan kedua
     backend, di macOS dan Linux;
@@ -175,6 +190,8 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | --- | --- | --- |
 | D311 | Cakupan M7: deriving tingkat 1, `Validate` dan `Env.load`, kontrak route, pustaka test halaman, perubahan konstruktor (D260 (C), D276 (C)); deriving dulu dengan test halaman sejajar; M7 sebelum v0.1; `examples/m7/` baru | semua |
 | D312 | Replikasi di atas Turso adalah fase di M7, bukan M8 | F7 |
+| D313 | Tidak ada playground dulu, dan tidak ada pekerjaan WASM untuknya | tidak ada |
+| D314 | Dukungan editor diterbitkan sebagai fase di M7: ekstensi VS Code ke Marketplace dan Open VSX, grammar tree-sitter untuk Zed, Neovim dan Helix, dan Linguist; terbit begitu siap, tidak menunggu rilis publik. `hex lsp` tetap bagian `hex` | F7b |
 | D112, D150 | Deriving buatan pengguna: kode Hex yang membaca bentuk tipe saat compile; hasilnya `impl` trait; tetap opt-in; operasi dasar berupa intrinsik yang sedikit; M7 membuka tingkat 1, dengan `@deriving(Json)` ditulis ulang dalam Hex sebagai bukti; tingkat 2–4 diputuskan sendiri-sendiri sesudahnya | F1, F2 |
 | D151, D152, D171 | Derive dinamai dengan nama yang di-resolve; aturan beberapa derive pada satu tipe; bentuk error untuk nama yang bukan derive | T406, T409 |
 | D177, D178 | Atribut derive boleh pendek (`@key`) di tipe yang punya derive-nya; nama dekorator bahasa dilindungi, dan derive buatan pengguna mendapat cek yang sama di deklarasinya | T409 |
@@ -198,6 +215,8 @@ ditulis, dari `docs/decisions.md` saat itu:
 | API test halaman | belum ditulis | nama modul, pencarian, cara membaca halaman, cookie dan CSRF, cakupan htmx, kosakata bersama `Ui` (T420) |
 | bentuk replikasi | belum ditulis | letak replikasi, transport, tulis dari replica, "baca tulisanku sendiri", ganti penulis (T431) |
 | tinjauan D137 | belum ditulis | `Query` ke pustaka: tetap, atau dijadwalkan (T415) |
+| letak grammar tree-sitter | belum ditulis | di repo ini atau repo sendiri, `parser.c` hasil generator di-commit atau tidak, dan alat `tree-sitter` sebagai dependency kerja (T440) |
+| nama penerbit ekstensi | belum ditulis | publisher di Marketplace dan Open VSX, lisensi dan ikon (T439) |
 
 ## Arsitektur M7
 
@@ -231,6 +250,11 @@ lib/hex
             (D188; nama modulnya dari T420)
   Turso     pilihan penulis atau replica saat connect (T431)
   Flag, Sql derive lama, dipindah ke Hex atau tinggal (T414)
+editors
+  vscode    ekstensi yang dikemas dan diterbitkan; grammar TextMate
+            yang dijaga test terhadap lexer (D314)
+  tree-sitter-hex, zed   grammar tree-sitter dan konfigurasi editor
+            (letaknya dari T440)
 ```
 
 - **Derive adalah `impl` yang ditulis atas bentuk tipe.** Tipe field
@@ -324,7 +348,8 @@ Satu per satu: semuanya menyentuh `hex-types`.
   `enum Derive`, dan `@deriving(Nama)` menemukannya lewat nama yang
   di-resolve (D151), juga dari paket lain dan lewat `[modules]`. Pesan
   D171 poin 3 diperbarui (saran "derive buatan pengguna datang di M7"
-  hilang). Test: snapshot parser dan formatter, snapshot error (nama
+  hilang). Grammar editor ikut mengenal sintaks itu (T438, T440). Test:
+  snapshot parser dan formatter, snapshot error (nama
   yang bukan derive, derive privat dari modul lain), dan test paket
   dengan derive dari dependency.
 - [ ] **T407: Kode derive untuk record.** Kode derive dicek sekali di
@@ -535,11 +560,83 @@ dan itu ditanyakan dulu.
   dengan proses sungguhan; tidak ada baris yang hilang atau ganda
   sesudah menyambung lagi. Cek Linux penuh di akhir fase (D47).
 
+### F7b. Dukungan editor diterbitkan (D314)
+
+Ditambahkan 2026-12-02 atas permintaan Damaera. Hanya menyentuh
+`editors/`, skrip dan dokumen; tidak ada crate compiler yang berubah.
+`hex lsp` tidak diterbitkan terpisah: ia bagian `hex`, jadi sampai `hex`
+bisa di-install (rilis publik, lihat "Belum di M7") LSP hanya jalan bagi
+yang mem-build `hex` dari repo, dan ekstensi mengatakannya. Menerbitkan
+ke marketplace dan membuka pull request ke repo orang lain dilakukan
+dengan akun Damaera dan atas persetujuannya per kali; tugas di sini
+menyiapkan paket, skrip dan isinya.
+
+- [ ] **T437: Ekstensi VS Code siap terbit.** `editors/vscode/`:
+  README berbahasa Inggris (pewarnaan, LSP, cara mendapat `hex`),
+  lisensi, ikon dan `CHANGELOG`; klien LSP dibundel menjadi satu file;
+  `hex` dicari di `hex.serverPath`, `~/.hex/bin/hex`, lalu `PATH`
+  (pencarian `target/debug/hex` hanya untuk repo Hex sendiri); kalau
+  `hex` tidak ada, pewarnaan tetap jalan dan satu pesan menaut ke
+  `/install`. `scripts/vscode-package.sh` menulis `.vsix`. Alat kerja
+  baru (`@vscode/vsce`, bundler) ditanyakan dulu. Test: unit test
+  pencarian `hex`; skrip memeriksa isi `.vsix` (grammar, konfigurasi,
+  kode klien, tanpa sumber dan `node_modules` yang tidak perlu); dan
+  ekstensi dipasang dari `.vsix` di VS Code dan Cursor sekali, dengan
+  daftar periksa di README.
+- [ ] **T438: Grammar TextMate yang dijaga.**
+  `syntaxes/hex.tmLanguage.json` mencakup reference §1 dan yang ada
+  sekarang: kata kunci, angka dengan akhiran, string dan interpolasi
+  `${}` bersarang, komentar dan doc comment, dekorator dan atribut
+  derive, variabel tipe, konstruktor dan modul. Test: setiap file `.hex`
+  di `examples/` dan `lib/` di-tokenize dengan grammar itu dan
+  dibandingkan dengan lexer `hex-syntax` untuk kata kunci, string,
+  komentar dan angka, supaya grammar tidak diam-diam tertinggal dari
+  bahasa; snapshot scope untuk satu file contoh. Tugas M7 yang mengubah
+  sintaks (T406, T429, T430) memperbarui grammar ini dan grammar T440
+  di tugasnya sendiri.
+- [ ] **T439: Terbit ke Marketplace VS Code dan Open VSX.** Nama
+  penerbit dicatat sebagai keputusan (`hex` di `package.json` belum
+  tentu tersedia). `scripts/vscode-publish.sh` menerbitkan `.vsix` yang
+  sama ke keduanya, dengan token dari environment dan tidak pernah di
+  repo. Versi ekstensi berjalan sendiri sampai `hex` punya versi rilis.
+  Diterbitkan begitu T437 dan T438 selesai (D314 (c2)). Test: skrip
+  dengan `--dry-run` di test; sesudah terbit, ekstensi dipasang dari
+  kedua tempat dan dicoba pada `examples/m1/`.
+- [ ] **T440: Grammar tree-sitter.** Dimulai dengan keputusan letaknya
+  (Zed, nvim-treesitter dan Helix mengambil grammar dari repo git dengan
+  alamat dan revisi), apakah `parser.c` hasil generator di-commit, dan
+  alat `tree-sitter` sebagai dependency kerja; ditanyakan dulu. Lalu
+  `grammar.js` dan query (`highlights`, `indents`, `injections`,
+  `locals`). Test: korpus tree-sitter; setiap file `.hex` di `examples/`
+  dan `lib/` terurai tanpa simpul `ERROR`; test query highlight; dan
+  file yang ditolak parser Hex tidak membuat grammar macet.
+- [ ] **T441: Zed, Neovim dan Helix.** Untuk tiap editor: bahasa `hex`
+  dengan grammar T440 dan `hex lsp` sebagai language server.
+  - Zed: ekstensi (`extension.toml`, konfigurasi bahasa, query),
+    diajukan ke daftar ekstensi Zed.
+  - Neovim: entri `nvim-lspconfig` dan `nvim-treesitter`, diajukan ke
+    kedua repo itu; sampai diterima, potongan konfigurasi di dokumen.
+  - Helix: entri `languages.toml` dan query, diajukan ke Helix; sampai
+    diterima, potongan konfigurasi di dokumen.
+
+  Test: potongan konfigurasi di dokumen dicek test (nama perintah dan
+  jalur query ada); tiap editor dicoba sekali pada `examples/m1/` dengan
+  daftar periksa (pewarnaan, diagnostik, hover, definisi, format).
+- [ ] **T442: Linguist.** Pewarnaan `.hex` di GitHub. Linguist menerima
+  bahasa baru hanya kalau sudah dipakai di banyak repo, jadi tugas ini
+  mencatat syaratnya saat itu, menyiapkan yang diminta (grammar T438 di
+  tempat yang bisa dirujuk dengan lisensinya, file contoh, warna
+  bahasa), dan mengajukan saat syarat terpenuhi. Sampai itu, apakah repo
+  Hex memakai `.gitattributes` untuk meminjam pewarnaan bahasa lain
+  ditanyakan di tugas ini. Boleh berakhir sebagai catatan dengan syarat
+  yang belum terpenuhi.
+
 ### F8. Penutup
 
 - [ ] **T435: Dokumentasi.** Bagian deriving buatan pengguna,
   `Validate` dan `Env.load`, kontrak dan `hex api`, test tingkat halaman
-  dan replikasi di `README.md`; `hex doc` untuk semua modul baru terbaca
+  dan replikasi di `README.md`; bagian editor di `README.md` dan di
+  `/install` (`site/web/content/install.md`) menurut F7b; `hex doc` untuk semua modul baru terbaca
   utuh, dengan dokumen modul dan contoh di setiap item `pub` (D307).
   Pelajaran dan panduan yang terkena di `docs/plan-learn.md` disebut di
   sana sebagai tugas rencana itu.
@@ -585,6 +682,12 @@ dan itu ditanyakan dulu.
   checker yang sedang berubah. T429 sebelum T430.
 - **F7 tidak bergantung pada fase lain** dan boleh sejajar dengan tugas
   yang tidak menyentuh `hex-runtime`. T431 dulu, lalu T432, T433, T434.
+- **F7b tidak bergantung pada fase lain** dan tidak menyentuh crate
+  mana pun. T437 dan T438 dulu, lalu T439; T440 sebelum T441; T442
+  kapan saja sesudah T438. Karena terbit begitu siap (D314 (c2)),
+  T437–T439 boleh dimulai saat M6 masih berjalan kalau Damaera mau; itu
+  ditanyakan dulu. Sintaks baru dari T406, T429 dan T430 masuk ke kedua
+  grammar di tugas itu, dan ekstensi diterbitkan ulang sesudahnya.
 - **F8 terakhir.**
 - **Risiko terbesar:** T407 dan T410 (derive dicek sekali dengan tipe
   field abstrak, dan tetap secepat tulisan tangan), T413 (angka `Json`
@@ -622,6 +725,11 @@ dan itu ditanyakan dulu.
 - **Platform:** Windows (D113).
 - **WASM dan playground:** tidak di M7 (D313). Backend wasm tetap T311
   di draf M8.
+- **Rilis publik:** binary `hex` untuk diunduh, installer, dan host
+  situs (D251, DOC15). Belum punya rencana. F7b menerbitkan ekstensi
+  tanpa menunggunya (D314), jadi LSP dari ekstensi baru berguna penuh
+  sesudah ini ada.
+- **Editor lain:** JetBrains, Emacs, Sublime Text, dan debugger (DAP).
 - **Rencana terpisah:** coverage (`docs/plan-coverage.md`), aturan
   produk yang diperiksa mesin (`docs/plan-formal.md`), dan dokumentasi
   hex.sh (`docs/plan-learn.md`).
