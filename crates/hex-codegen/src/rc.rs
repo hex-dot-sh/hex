@@ -267,11 +267,10 @@ impl Modes {
                     _ => {}
                 }
                 // A tail call, which must stay one.
-                if let (Stmt::Let(r, Value::Call(callee, args)), Some(Stmt::Return(ret))) =
-                    (stmt, stmts.get(i + 1))
+                if let (Stmt::Let(_, Value::Call(callee, args)), Some(_)) =
+                    (stmt, crate::ir::tail_return(stmts, i))
                 {
-                    let tail = r == ret
-                        && function.conv == Conv::Hex
+                    let tail = function.conv == Conv::Hex
                         && program.functions[callee.0 as usize].conv == Conv::Hex;
                     for (k, arg) in args.iter().enumerate() {
                         let is_obj = function.vars[arg.0 as usize] == Ty::Obj;
@@ -1204,6 +1203,7 @@ pub(crate) fn uses(stmt: &Stmt, modes: &Modes) -> Vec<(VarId, bool)> {
         Stmt::Assign(_, v) | Stmt::Return(v) | Stmt::SetGlobal(_, v) | Stmt::Free(v) => {
             vec![(*v, true)]
         }
+        Stmt::Results(vars) => vars.iter().map(|v| (*v, true)).collect(),
         Stmt::Panic(v, _) | Stmt::DecField(v, _) => vec![(*v, false)],
         Stmt::Store(object, _, v) => vec![(*object, false), (*v, true)],
         Stmt::DecElement(array, i) => vec![(*array, false), (*i, false)],
@@ -1363,6 +1363,7 @@ pub(crate) fn live_before(stmt: &Stmt, after: &Live, loops: &[Target]) -> Live {
         | Stmt::Shape(..)
         | Stmt::Free(_)
         | Stmt::OnPanic(_)
+        | Stmt::Results(_)
         | Stmt::Cover(_) => {}
     }
     live.extend(uses(stmt, &Modes::default()).into_iter().map(|(v, _)| v));
@@ -1569,6 +1570,7 @@ mod tests {
             vars,
             body,
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         }
     }

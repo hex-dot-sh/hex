@@ -963,7 +963,7 @@ fn rename_own(stmt: &mut Stmt, var: &impl Fn(VarId) -> VarId, labels: u32) {
             }
         }
         Stmt::Block { label, .. } | Stmt::Exit(label) => *label += labels,
-        Stmt::OnPanic(held) => held.iter_mut().for_each(set),
+        Stmt::OnPanic(held) | Stmt::Results(held) => held.iter_mut().for_each(set),
         Stmt::Unreachable | Stmt::Break | Stmt::Continue | Stmt::Unwind | Stmt::Cover(_) => {}
     }
 }
@@ -999,6 +999,7 @@ pub(crate) fn rename_value(value: &mut Value, var: &impl Fn(VarId) -> VarId) {
         | Value::IntToInt(v)
         | Value::Field(v, _)
         | Value::Peek(v, _)
+        | Value::Part(v, _)
         | Value::Length(v) => set(v),
         Value::Arith(_, a, b, _)
         | Value::Compare(_, a, b)
@@ -1044,7 +1045,7 @@ pub(crate) fn reads(stmt: &Stmt, f: &mut impl FnMut(VarId)) {
                 Charge::One | Charge::Free => {}
             }
         }
-        Stmt::OnPanic(held) => held.iter().copied().for_each(f),
+        Stmt::OnPanic(held) | Stmt::Results(held) => held.iter().copied().for_each(f),
         Stmt::Block { .. }
         | Stmt::Exit(_)
         | Stmt::Unreachable

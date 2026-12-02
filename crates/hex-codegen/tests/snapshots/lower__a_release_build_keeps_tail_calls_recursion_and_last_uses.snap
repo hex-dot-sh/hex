@@ -55,17 +55,14 @@ fn Main.walk(v0: borrowed obj, v1: i64) -> i64 {
 
 fn Main.main(v0: borrowed obj) -> obj {
   v1: i64 = 1
-  v2: obj = call Channel.bounded<int>(v1)
-  v3: obj = peek v2.0
-  v4: obj = peek v2.1
-  v46: bool = runtime hex_is_unique(v2)
-  if v46 {
-    free v2
-  } else {
-    inc v4
-    inc v3
-    dec v2
-  }
+  v49: i32 = call Channel.bounded<int> (parts)(v1)
+  v50: obj = part 1 of v49
+  v51: obj = part 2 of v49
+  v46 = v49
+  v47 = v50
+  v48 = v51
+  v3 = v47
+  v4 = v48
   v5 = v3
   v6 = v4
   dec v6

@@ -1,0 +1,136 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "format!(\"{count}\\n{twice}\\n{main}\")"
+---
+fn Main.count (parts)(v0: i64, v1: i64) -> i32, i64, obj {
+  v2: i64 = 0
+  v3: bool = eq v0, v2
+  if v3 {
+    v26: i32 = 0
+    v27: obj = 17
+    results v1, v27
+    return v26
+  } else {
+    v6: i64 = 0
+    v7: bool = lt v1, v6
+    if v7 {
+      v8: obj = construct #0(v0)
+      v28: i32 = 1
+      v29: i64 = 0
+      results v29, v8
+      return v28
+    } else {
+      v11: i64 = 1
+      v12: i64 = sub v0, v11 at 3:76
+      v13: i64 = 1
+      v14: i64 = add v1, v13 at 3:85
+      v30: i32 = call Main.count (parts)(v12, v14)
+      v31: i64 = part 1 of v30
+      v32: obj = part 2 of v30
+      results v31, v32
+      return v30
+    }
+  }
+}
+
+fn Main.twice (parts)(v0: i64) -> i32, i64, obj {
+  v1: i64 = 0
+  v37: i32 = call Main.count (parts)(v0, v1)
+  v38: i64 = part 1 of v37
+  v39: obj = part 2 of v37
+  v22 = v37
+  v23 = v38
+  v24 = v39
+  v3 = v22
+  v4: i32 = 0
+  v5: bool = eq v3, v4
+  if v5 {
+    dec v24
+  } else {
+    v6 = v24
+    v40: i32 = 1
+    v41: i64 = 0
+    results v41, v6
+    return v40
+  }
+  v9 = v23
+  v10: i64 = 1
+  v42: i32 = call Main.count (parts)(v9, v10)
+  v43: i64 = part 1 of v42
+  v44: obj = part 2 of v42
+  v28 = v42
+  v29 = v43
+  v30 = v44
+  v12 = v28
+  v13: i32 = 0
+  v14: bool = eq v12, v13
+  if v14 {
+    dec v30
+  } else {
+    v15 = v30
+    v45: i32 = 1
+    v46: i64 = 0
+    results v46, v15
+    return v45
+  }
+  v18 = v29
+  v19: i64 = add v9, v18 at 7:8
+  v47: i32 = 0
+  v48: obj = 17
+  results v19, v48
+  return v47
+}
+
+fn Main.main(v0: borrowed obj) -> obj {
+  v1: i64 = 0
+  v2 = v1
+  v3: i64 = 1
+  v4: i64 = length v0
+  v5 = v3
+  v6: bool = le v3, v4
+  if v6 {
+    loop in chunks {
+      v32: i32 = call Main.twice (parts)(v5)
+      v33: i64 = part 1 of v32
+      v34: obj = part 2 of v32
+      v29 = v32
+      v30 = v33
+      v31 = v34
+      dec v31
+      b3: {
+        b2: {
+          v9 = v29
+          v10: i32 = 0
+          v11: bool = eq v9, v10
+          if v11 {
+            v12 = v30
+            v13 = v12
+          } else {
+            exit b2
+          }
+          v16: i64 = add v2, v13 at 12:48
+          v2 = v16
+          v17: unit = ()
+          v8 = v17
+          exit b3
+        }
+        v19: unit = ()
+        v8 = v19
+      }
+    } step {
+      v20: bool = eq v5, v4
+      if v20 {
+        break
+      }
+      v22: i64 = 1
+      v23: i64 = wrappingadd v5, v22
+      v5 = v23
+    }
+  }
+  v24: unit = ()
+  v25: obj = runtime hex_show_i64(v2)
+  v26: unit = runtime hex_console_log_string(v25)
+  dec v25
+  v27: obj = construct #0()
+  return v27
+}

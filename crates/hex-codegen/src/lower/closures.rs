@@ -365,6 +365,7 @@ impl Lowerer<'_> {
             vars,
             body: stmts,
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         self.wrappers.insert(key.to_string(), code);
@@ -444,6 +445,7 @@ impl Builder<'_, '_> {
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         let mut inner = Builder::new(self.cx, name, subst);

@@ -433,6 +433,7 @@ impl<'a> Pass<'a> {
             vars: made.vars,
             body: made.body,
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         Some((slot, func))

@@ -206,6 +206,7 @@ fn module<'ctx>(
     if let (Some(entry), Some(release)) = (exported("hex_main"), exported("hex_release_globals")) {
         gen.c_main(entry, release, table)?;
     }
+    gen.keep_tail_returns(program);
     gen.module.verify().map_err(|e| e.to_string())?;
     Ok((gen, machine))
 }
@@ -236,6 +237,31 @@ struct Gen<'ctx> {
 }
 
 impl<'ctx> Gen<'ctx> {
+    /// LLVM 19's dead argument pass changes what an internal function
+    /// returns when no caller reads part of it, even when the function
+    /// ends in a `musttail` call that returns the whole struct, and the
+    /// call then no longer matches (D309). A function with parts and a
+    /// tail call is listed in `llvm.compiler.used`, a use that is not a
+    /// call, so the pass leaves it as it is; it stays internal.
+    fn keep_tail_returns(&mut self, program: &Program) {
+        let ptr = self.context.ptr_type(AddressSpace::default());
+        let kept: Vec<_> = (program.functions.iter().enumerate())
+            .filter(|(_, f)| f.conv == Conv::Hex && !f.parts.is_empty() && tail_calls(&f.body))
+            .map(|(i, _)| self.functions[i].as_global_value().as_pointer_value())
+            .collect();
+        if kept.is_empty() {
+            return;
+        }
+        let used = (self.module).add_global(
+            ptr.array_type(kept.len() as u32),
+            None,
+            "llvm.compiler.used",
+        );
+        used.set_linkage(Linkage::Appending);
+        used.set_section(Some("llvm.metadata"));
+        used.set_initializer(&ptr.const_array(&kept));
+    }
+
     fn ptr(&self) -> inkwell::types::PointerType<'ctx> {
         self.context.ptr_type(AddressSpace::default())
     }
@@ -261,11 +287,26 @@ impl<'ctx> Gen<'ctx> {
     }
 
     fn fn_type(&self, params: &[Ty], ret: Ty) -> FunctionType<'ctx> {
+        self.fn_type_parts(params, ret, &[])
+    }
+
+    /// The type of a function that returns `ret` and then `parts`, as one
+    /// struct when there are parts (D309).
+    fn fn_type_parts(&self, params: &[Ty], ret: Ty, parts: &[Ty]) -> FunctionType<'ctx> {
         let params: Vec<BasicMetadataTypeEnum> = params
             .iter()
             .filter_map(|t| self.ty(*t))
             .map(Into::into)
             .collect();
+        if !parts.is_empty() {
+            let fields: Vec<BasicTypeEnum> = (std::iter::once(&ret).chain(parts))
+                .filter_map(|t| self.ty(*t))
+                .collect();
+            return self
+                .context
+                .struct_type(&fields, false)
+                .fn_type(&params, false);
+        }
         match self.ty(ret) {
             Some(t) => t.fn_type(&params, false),
             None => self.context.void_type().fn_type(&params, false),
@@ -304,7 +345,7 @@ impl<'ctx> Gen<'ctx> {
                 .iter()
                 .map(|p| function.vars[p.0 as usize])
                 .collect();
-            let fn_type = self.fn_type(&params, function.ret);
+            let fn_type = self.fn_type_parts(&params, function.ret, &function.parts);
             let (name, linkage) = match function.export {
                 Some(symbol) => (symbol.to_string(), Linkage::External),
                 None => (symbol_name(index, &function.name), Linkage::Internal),
@@ -614,6 +655,9 @@ impl<'ctx> Gen<'ctx> {
             done: false,
             pending: None,
             held: Vec::new(),
+            parts: HashMap::new(),
+            last_parts: Vec::new(),
+            results: Vec::new(),
         };
         // Drop functions run inside `hex_dec`, which never nests them
         // deeply, and must not panic while a panic unwinds; the functions
@@ -672,6 +716,12 @@ struct Emit<'a, 'ctx> {
     pending: Option<Vec<VarId>>,
     /// The same for the statement being emitted.
     held: Vec<VarId>,
+    /// The values a call returned after its first, by the variable it set,
+    /// for [`Value::Part`] (D309), and those of the last call emitted.
+    parts: HashMap<VarId, Vec<BasicValueEnum<'ctx>>>,
+    last_parts: Vec<BasicValueEnum<'ctx>>,
+    /// What the next `return` gives after its own ([`Stmt::Results`]).
+    results: Vec<BasicValueEnum<'ctx>>,
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -1169,10 +1219,10 @@ impl<'ctx> Emit<'_, 'ctx> {
         while index < stmts.len() && !self.done {
             // `let r = call f(..); return r` between Hex functions is a
             // tail call, which never grows the stack (§5).
-            if let (Stmt::Let(r, value), Some(Stmt::Return(ret))) =
-                (&stmts[index], stmts.get(index + 1))
+            if let (Stmt::Let(r, value), Some(_)) =
+                (&stmts[index], crate::ir::tail_return(stmts, index))
             {
-                if r == ret && self.function.conv == Conv::Hex && self.pending.is_none() {
+                if self.function.conv == Conv::Hex && self.pending.is_none() {
                     // Nothing is held: a `musttail` call is never an invoke.
                     self.held.clear();
                     let tail = match value {
@@ -1340,6 +1390,10 @@ impl<'ctx> Emit<'_, 'ctx> {
                 let ty = self.function.vars[var.0 as usize];
                 let result = self.value(value, ty)?;
                 self.set(*var, result)?;
+                if !self.last_parts.is_empty() {
+                    let parts = std::mem::take(&mut self.last_parts);
+                    self.parts.insert(*var, parts);
+                }
             }
             Stmt::Assign(var, value) => {
                 let value = self.get(*value)?;
@@ -1394,6 +1448,22 @@ impl<'ctx> Emit<'_, 'ctx> {
                     self.builder.build_store(at, value).map_err(err)?;
                 }
             }
+            Stmt::Return(var) if !self.function.parts.is_empty() => {
+                // The first value and the parts, as one struct (D309).
+                let mut values: Vec<BasicValueEnum> = self.get(*var)?.into_iter().collect();
+                values.append(&mut self.results);
+                let types: Vec<BasicTypeEnum> = values.iter().map(|v| v.get_type()).collect();
+                let mut aggregate = self.gen.context.struct_type(&types, false).get_undef();
+                for (i, value) in values.into_iter().enumerate() {
+                    aggregate = self
+                        .builder
+                        .build_insert_value(aggregate, value, i as u32, "")
+                        .map_err(err)?
+                        .into_struct_value();
+                }
+                self.builder.build_return(Some(&aggregate)).map_err(err)?;
+                self.done = true;
+            }
             Stmt::Return(var) => {
                 match self.get(*var)? {
                     Some(value) => self.builder.build_return(Some(&value)),
@@ -1401,6 +1471,13 @@ impl<'ctx> Emit<'_, 'ctx> {
                 }
                 .map_err(err)?;
                 self.done = true;
+            }
+            Stmt::Results(vars) => {
+                let mut values = Vec::new();
+                for v in vars {
+                    values.extend(self.get(*v)?);
+                }
+                self.results = values;
             }
             Stmt::Panic(message, at) => {
                 let at = self.program.locations[at.0 as usize].clone();
@@ -1812,8 +1889,26 @@ impl<'ctx> Emit<'_, 'ctx> {
             }
             Value::Call(callee, args) | Value::Borrow(callee, args) => {
                 let call = self.direct_call(*callee, args)?;
-                basic(call.try_as_basic_value())
+                let result = basic(call.try_as_basic_value());
+                if self.program.functions[callee.0 as usize].parts.is_empty() {
+                    return Ok(result);
+                }
+                // A struct of the first value and the parts (D309).
+                let whole = result.expect("a struct").into_struct_value();
+                let count = whole.get_type().count_fields();
+                let mut values = Vec::new();
+                for i in 0..count {
+                    let value = self
+                        .builder
+                        .build_extract_value(whole, i, "")
+                        .map_err(err)?;
+                    values.push(value);
+                }
+                let first = values.remove(0);
+                self.last_parts = values;
+                Some(first)
             }
+            Value::Part(call, index) => Some(self.parts[call][*index as usize - 1]),
             Value::Runtime("hex_is_unique", args) => Some(self.is_unique(args[0], false)?),
             Value::Runtime("hex_array_is_unique", args) => Some(self.is_unique(args[0], true)?),
             Value::Runtime("hex_array_push_slot", args) => Some(self.push_slot(args[0])?),
@@ -2378,4 +2473,17 @@ fn symbol_name(index: usize, name: &str) -> String {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
     format!("hx{index}_{clean}")
+}
+
+/// Whether `stmts` hold a call that [`crate::ir::tail_return`] makes a
+/// tail call.
+fn tail_calls(stmts: &[Stmt]) -> bool {
+    let mut found = false;
+    crate::rc::each_block(stmts, &mut |block| {
+        found |= (0..block.len()).any(|i| {
+            matches!(block[i], Stmt::Let(_, Value::Call(..) | Value::Borrow(..)))
+                && crate::ir::tail_return(block, i).is_some()
+        });
+    });
+    found
 }

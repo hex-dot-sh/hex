@@ -114,6 +114,7 @@ impl Lowerer<'_> {
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         self.derived.insert(key, func);
@@ -168,6 +169,7 @@ impl Lowerer<'_> {
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         self.derived.insert(key, func);

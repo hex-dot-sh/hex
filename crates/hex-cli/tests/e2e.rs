@@ -3017,6 +3017,131 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn small_returned_values_come_back_without_objects() {
+    // T249 (D309): a function that returns a constructor with up to four
+    // fields gives back its tag and fields as values, from a copy, to a
+    // caller that only reads them; one kept whole (stored, shown, passed
+    // on) or with five fields still gets an object. Tuples, records,
+    // variants, `option<int>`, `result` through `?` and `let ... else`,
+    // generics, closures, tail calls a million deep, and tasks give the
+    // same values in both builds, and the leak check finds nothing.
+    let source = r#"type point = {x: int, y: float}
+type shape = Circle(float) | Rect(int, int) | Named(string, int) | Empty
+type big = Big(int, int, int, int, int)
+type err = Small(int) | Text(string)
+
+let pair = (a: int, s: string): (int, string) => (a * 2, `${s}!`)
+let make = (n: int): point => {x: n, y: Int.toFloat(n) / 2.0}
+let shapeOf = (n: int): shape =>
+  switch n % 4 { | 0 => Circle(Int.toFloat(n)) | 1 => Rect(n, n + 1) | 2 => Named(`n${n}`, n) | _ => Empty }
+let area = (s: shape): string =>
+  switch s {
+  | Circle(r) => Float.toString(r)
+  | Rect(w, h) => Int.toString(w * h)
+  | Named(name, k) => `${name}:${k}`
+  | Empty => "empty"
+  }
+let half = (n: int): option<int> => if n % 2 == 0 { Some(n / 2) } else { None }
+let parse = (s: string): result<int, err> =>
+  switch Int.parse(s) { | Some(n) => Ok(n) | None => Error(Text(s)) }
+let checked = (n: int): result<int, err> => if n > 100 { Error(Small(n)) } else { Ok(n) }
+let both = (a: string, b: string): result<int, err> => {
+  let x = parse(a)?
+  let y = checked(parse(b)?)?
+  Ok(x + y)
+}
+let firstHalf = (xs: array<int>): option<int> => {
+  let Some(x) = xs->Array.at(0) else { return None }
+  let Some(h) = half(x) else { return Some(-1) }
+  Some(h)
+}
+// Deep tail recursion: each round returns what the next one does.
+let rec count = (n: int, acc: int): result<int, err> =>
+  if n == 0 { Ok(acc) } else if acc < 0 { Error(Small(n)) } else { count(n - 1, acc + 1) }
+let rec find = (n: int, target: int): option<(int, string)> =>
+  if n == 0 { None } else if n == target { Some((n, "found")) } else { find(n - 1, target) }
+let swap = (p: ('a, 'b)): ('b, 'a) => {
+  let (a, b) = p
+  (b, a)
+}
+let wrap = (x: 'a): option<'a> => Some(x)
+let five = (n: int): big => Big(n, n + 1, n + 2, n + 3, n + 4)
+let keep = (s: string): result<string, err> => Ok(s)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let (n, s) = pair(21, "hi")
+  Console.log(`${n} ${s}`)
+  let p = make(3)
+  Console.log(`${p.x} ${p.y} ${make(4)}`)
+  let mut out = []
+  for i in 0 to 7 { out->Array.push(area(shapeOf(i))) }
+  Console.log(out->Array.join(","))
+  // Kept whole: stored in an array, so the original is still called.
+  let shapes = [shapeOf(1), shapeOf(2)]
+  Console.log(`${shapes}`)
+  let mut total = 0
+  for i in 0 to 9 { switch half(i) { | Some(h) => total = total + h | None => () } }
+  Console.log(Int.toString(total))
+  Console.log(`${both("1", "2")} ${both("x", "2")} ${both("1", "200")} ${both("1", "y")}`)
+  Console.log(`${firstHalf([4])} ${firstHalf([3])} ${firstHalf([])}`)
+  Console.log(`${count(1000000, 0)} ${find(1000000, 3)} ${find(10, 11)}`)
+  // Read by `switch` only, so the copies are called, tail calls and all.
+  let text = (r: result<int, err>): string =>
+    switch r { | Ok(n) => `ok ${n}` | Error(Small(n)) => `small ${n}` | Error(Text(t)) => `text ${t}` }
+  let viaSwitch = switch count(1000000, 0) { | Ok(n) => n | Error(_) => -1 }
+  let found = switch find(1000000, 3) { | Some((at, what)) => `${at} ${what}` | None => "none" }
+  let missing = switch find(1000, 1001) { | Some(_) => "some" | None => "none" }
+  let sum = switch both("5", "6") { | Ok(n) => n | Error(_) => -1 }
+  let bad = switch both("5", "600") { | Ok(_) => "ok" | Error(Small(n)) => `small ${n}` | Error(Text(t)) => t }
+  let fh = switch firstHalf([10, 1]) { | Some(h) => h | None => 0 }
+  let kk = switch keep("kept") { | Ok(t) => t | Error(_) => "" }
+  Console.log(`${viaSwitch} ${found} ${missing} ${sum} ${bad} ${fh} ${kk} ${text(both("x", "1"))}`)
+  let (b, a) = swap((1, "one"))
+  let (c, d) = swap(("two", 2.5))
+  Console.log(`${b} ${a} ${c} ${d} ${wrap("w")} ${wrap(7)}`)
+  let Big(v, _, _, _, w) = five(1)
+  Console.log(`${v} ${w}`)
+  // Closures: called where they are, and through a value.
+  let k = 10
+  let addK = (x: int): option<int> => if x > 0 { Some(x + k) } else { None }
+  let f = if k > 5 { half } else { addK }
+  Console.log(`${addK(1)} ${addK(-1)} ${f(8)} ${[1, 2, 3]->Array.map(half)}`)
+  let kept = keep(`k${k}`)
+  Console.log(`${kept}`)
+  // In tasks.
+  let (l, r) = Task.both(() => both("3", "4"), () => count(1000, 1))
+  Console.log(`${l} ${r}`)
+  let made = Task.both(() => pair(1, "a"), () => make(5))
+  let ((m1, m2), mp) = made
+  Console.log(`${m1} ${m2} ${mp.x}`)
+  Ok()
+}
+"#;
+    let run = run("smallreturns", source, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"42 hi!
+3 1.5 {x: 4, y: 2.0}
+0.0,2,n2:2,empty,4.0,30,n6:6,empty
+[Rect(1, 2), Named("n2", 2)]
+10
+Ok(3) Error(Text("x")) Error(Small(200)) Error(Text("y"))
+Some(2) Some(-1) None
+Ok(1000000) Some((3, "found")) None
+1000000 3 found none 11 small 600 5 kept text x
+one 1 2.5 two Some("w") Some(7)
+1 5
+Some(11) None Some(4) [None, Some(1), None]
+Ok("k10")
+Ok(7) Ok(1001)
+2 a! 5
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn indexing_outside_an_array_panics() {
     let message = "index 3 out of bounds for array of length 3";
     panics(

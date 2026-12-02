@@ -103,6 +103,7 @@ impl Lowerer<'_> {
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         self.sql_codecs.insert(key, func);

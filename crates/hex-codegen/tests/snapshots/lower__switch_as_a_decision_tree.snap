@@ -13,31 +13,31 @@ str7 = "/a"
 str8 = "/b"
 
 fn Main.main(v0: borrowed obj) -> obj {
-  v1: obj = construct #0()
+  v1: obj = construct #0() on stack
   v2: obj = str1
-  v3: obj = call Main.route(v1, v2)
-  dec v3
+  on panic dec v1, v2
+  v23: i32 = call Main.route (parts)(v1, v2)
+  dec v1
+  dec v2
+  v24: obj = part 1 of v23
+  v19 = v23
+  v20 = v24
+  dec v20
   v4: i64 = 3
   v5: obj = call Main.size(v4)
   dec v5
   v6: i64 = 1
-  v7: obj = construct #1(v6) on stack
+  v25: i32 = 1
+  v21 = v25
+  v22 = v6
   b0: {
-    v8: i32 = tag v7
+    v8 = v21
     v9: i32 = 1
     v10: bool = eq v8, v9
     if v10 {
-      v11: i64 = field v7.0
-      v19: bool = runtime hex_is_unique(v7)
-      if v19 {
-        free v7
-      } else {
-        dec v7
-      }
+      v11 = v22
       v12 = v11
       exit b0
-    } else {
-      dec v7
     }
     v15: obj = construct #0()
     return v15
@@ -133,63 +133,8 @@ fn Error.text(v0: borrowed obj) -> obj {
   return v29
 }
 
-fn Main.route(v0: obj, v1: obj) -> obj {
-  v2: obj = construct #0(v0, v1) drop drop(obj, obj) on stack
-  b3: {
-    b2: {
-      b1: {
-        v4: obj = peek v2.0
-        v5: obj = peek v2.1
-        v28: bool = runtime hex_is_unique(v2)
-        if v28 {
-          free v2
-        } else {
-          inc v5
-          inc v4
-          dec v2
-        }
-        v6: i32 = tag v4
-        dec v4
-        v7: i32 = 0
-        v8: bool = eq v6, v7
-        if v8 {
-          v9: obj = str1
-          v10: bool = runtime hex_string_eq(v5, v9)
-          dec v9
-          if v10 {
-            dec v5
-          } else {
-            v12 = v5
-            on panic dec v12
-            v13: bool = call Main.ok(v12)
-            if v13 {
-              exit b1
-            } else {
-              dec v12
-              exit b3
-            }
-          }
-        } else {
-          dec v5
-          v16: i32 = 1
-          v17: bool = eq v6, v16
-          if v17 {
-            exit b2
-          } else {
-            exit b2
-          }
-        }
-        v20: obj = construct #0()
-        return v20
-      }
-      v22: obj = construct #1(v12) drop drop(obj)
-      return v22
-    }
-    v24: obj = construct #2()
-    return v24
-  }
-  v26: obj = construct #3()
-  return v26
+fn Main.route(v0: borrowed obj, v1: borrowed obj) -> obj {
+  unreachable
 }
 
 fn Main.size(v0: i64) -> obj {
@@ -298,4 +243,61 @@ extern fn drop(obj)(v0: obj, v1: u64) -> unit {
   }
   v2: unit = ()
   return v2
+}
+
+fn Main.route (parts)(v0: borrowed obj, v1: borrowed obj) -> i32, obj {
+  v39: i32 = 0
+  v28 = v39
+  v29 = v0
+  v30 = v1
+  b3: {
+    b2: {
+      b1: {
+        v4 = v29
+        v5 = v30
+        v6: i32 = tag v4
+        v7: i32 = 0
+        v8: bool = eq v6, v7
+        if v8 {
+          v9: obj = str1
+          v10: bool = runtime hex_string_eq(v5, v9)
+          dec v9
+          if v10 {
+          } else {
+            v12 = v5
+            v13: bool = call Main.ok(v12)
+            if v13 {
+              exit b1
+            } else {
+              exit b3
+            }
+          }
+        } else {
+          v16: i32 = 1
+          v17: bool = eq v6, v16
+          if v17 {
+            exit b2
+          } else {
+            exit b2
+          }
+        }
+        v40: i32 = 0
+        v41: obj = 17
+        results v41
+        return v40
+      }
+      v42: i32 = 1
+      inc v12
+      results v12
+      return v42
+    }
+    v43: i32 = 2
+    v44: obj = 17
+    results v44
+    return v43
+  }
+  v45: i32 = 3
+  v46: obj = 17
+  results v46
+  return v45
 }

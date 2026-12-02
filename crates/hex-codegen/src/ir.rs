@@ -122,6 +122,12 @@ pub struct Function {
     /// reference, and the function neither releases them nor lists them
     /// to release on a panic. Set by [`crate::rc::insert_all`].
     pub borrowed: Vec<VarId>,
+    /// The types of the values the function returns after its first, of
+    /// type `ret` (D309): empty but for the copies [`crate::parts`] makes,
+    /// which return a constructor's tag and then its fields. A `return`
+    /// gives them as the [`Stmt::Results`] before it says, and a call
+    /// reads them with [`Value::Part`].
+    pub parts: Vec<Ty>,
 }
 
 /// The most variables a function that calls nothing may have and still
@@ -239,6 +245,10 @@ pub enum Stmt {
     Continue,
     /// Returns the variable, which the caller then owns.
     Return(VarId),
+    /// The values the next [`Stmt::Return`] gives after its own, in a
+    /// function with [`Function::parts`] (D309): it takes them over, and
+    /// the caller then owns them. Nothing that can panic comes between.
+    Results(Vec<VarId>),
     /// `panic(message)` at a location (D7): never returns.
     Panic(VarId, LocId),
     /// Unwinds with the panic the runtime has just recorded, as a task of
@@ -350,6 +360,11 @@ pub enum Value {
     /// The address of the coverage counters ([`Program::cover`]), as a
     /// `u64`, for the runtime to read them at the end (T164).
     CoverCounters,
+    /// Value `index` (from 1) that the call setting the variable returned
+    /// after its first, from a function with [`Function::parts`] (D309).
+    /// An object is the variable's own, as the result of a call is. It
+    /// comes after that call, in the same list of statements.
+    Part(VarId, u32),
 }
 
 /// Where a constructor builds its object.
@@ -460,6 +475,35 @@ pub enum Const {
     Unit,
     /// A string literal: a static object.
     Str(StrId),
+}
+
+/// Where the call that sets `r` in `stmts[i]` is in tail position: the
+/// index of the `return r` it is followed by, straight away or, for a
+/// callee with [`Function::parts`], after the reads of its parts in order
+/// and the [`Stmt::Results`] that gives them as they are (D309).
+pub fn tail_return(stmts: &[Stmt], i: usize) -> Option<usize> {
+    let Stmt::Let(r, _) = stmts.get(i)? else {
+        return None;
+    };
+    let mut parts = Vec::new();
+    let mut j = i + 1;
+    while let Some(Stmt::Let(p, Value::Part(of, index))) = stmts.get(j) {
+        if of != r || *index as usize != parts.len() + 1 {
+            return None;
+        }
+        parts.push(*p);
+        j += 1;
+    }
+    if !parts.is_empty() {
+        match stmts.get(j) {
+            Some(Stmt::Results(given)) if *given == parts => j += 1,
+            _ => return None,
+        }
+    }
+    match stmts.get(j) {
+        Some(Stmt::Return(ret)) if ret == r => Some(j),
+        _ => None,
+    }
 }
 
 /// The 8-byte slots of the objects among fields stored as `fields`, units
@@ -579,7 +623,7 @@ impl Value {
                 fields.iter().chain(token).map(|v| (*v, true)).collect()
             }
             Value::Reset(v) | Value::Emptied(v) => vec![(*v, true)],
-            Value::Tag(var) | Value::Bare(var, _) => vec![(*var, false)],
+            Value::Tag(var) | Value::Bare(var, _) | Value::Part(var, _) => vec![(*var, false)],
             Value::Arith(_, a, b, _) | Value::Compare(_, a, b) => vec![(*a, false), (*b, false)],
             Value::Neg(v, _)
             | Value::Not(v)
@@ -713,6 +757,7 @@ fn block(
                     Value::Element(a, i) => write!(line, "element {}[{}]", var(a), var(i)),
                     Value::PeekElement(a, i) => write!(line, "peek {}[{}]", var(a), var(i)),
                     Value::CoverCounters => write!(line, "cover counters"),
+                    Value::Part(v, index) => write!(line, "part {index} of {}", var(v)),
                 };
             }
             Stmt::Assign(v, value) => line = format!("{} = {}", var(v), var(value)),
@@ -725,6 +770,7 @@ fn block(
                 line = format!("store {}[{}] = {}", var(a), var(i), var(value))
             }
             Stmt::Return(v) => line = format!("return {}", var(v)),
+            Stmt::Results(vars) => line = format!("results {}", list(vars)),
             Stmt::SetGlobal(g, v) => line = format!("set g{} = {}", g.0, var(v)),
             Stmt::Shape(v, fields) => {
                 let fields: Vec<String> = fields.iter().map(|t| t.to_string()).collect();
@@ -828,13 +874,11 @@ impl fmt::Display for Show<'_> {
             None if function.conv == Conv::C => write!(f, "extern ")?,
             None => {}
         }
-        writeln!(
-            f,
-            "fn {}({}) -> {} {{",
-            function.name,
-            params.join(", "),
-            function.ret
-        )?;
+        let mut ret = function.ret.to_string();
+        for part in &function.parts {
+            let _ = write!(ret, ", {part}");
+        }
+        writeln!(f, "fn {}({}) -> {ret} {{", function.name, params.join(", "))?;
         block(f, program, function, &function.body, 1)?;
         writeln!(f, "}}")
     }

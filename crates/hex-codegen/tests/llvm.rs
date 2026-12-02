@@ -85,21 +85,58 @@ fn plain(text: &str) -> String {
 
 #[test]
 fn counts_change_in_the_code_itself() {
-    // `twice` holds its argument twice, and `main` lets go of the pair it
-    // took apart: an `inc` and a `dec`, each written out with the runtime
-    // called only for a shared object, the last reference, or while
-    // `HEX_STATS` counts.
+    // `twice` holds its argument twice, and lets go of it when the task
+    // stops at its budget check: a `dec` and an `inc`, each written out
+    // with the runtime called only for a shared object, the last
+    // reference, or while `HEX_STATS` counts. The pair goes to `first`
+    // whole, so `twice` still makes it (D309).
     let text = "type point = {x: int, y: int}\n\
                 let twice = (p: point): (point, point) => (p, p)\n\
                 let first = (pair: (point, point)): point => {\n  \
                 let (a, _) = pair\n  a\n}\n\
                 pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
-                let (a, b) = twice({x: 1, y: 2})\n  \
-                Console.log(Int.toString(first((a, b)).x))\n  Ok()\n}\n";
+                let pair = twice({x: 1, y: 2})\n  \
+                Console.log(Int.toString(first(pair).x))\n  Ok()\n}\n";
     let ir = ir(text);
-    // The second `inc` of the program and the `dec` after it: the first
-    // `inc` ends where this begins.
-    insta::assert_snapshot!("llvm_counts", excerpt(&ir, "inc.done:", "dec.done:"));
+    let twice = (ir.split("\ndefine "))
+        .find(|f| f.lines().next().is_some_and(|l| l.contains("_Main_twice(")))
+        .expect("twice");
+    insta::assert_snapshot!("llvm_counts", excerpt(twice, "next:", "inc.done:"));
+}
+
+#[test]
+fn a_tail_call_that_returns_parts_compiles() {
+    // T249 (D309): `around (parts)` ends in a `musttail` call to `clip
+    // (parts)` that returns the tag and the fields. LLVM 19's dead
+    // argument pass drops a part that no caller of a function reads from
+    // what the function returns even when it ends in such a call, and
+    // the call then no longer matches, which LLVM cannot compile (the
+    // release build of `site/web` did, in `Date.utc`: `docs_site_builds`).
+    // A function with parts and a tail call is listed in
+    // `llvm.compiler.used`, so the pass leaves it as it is.
+    let text = "type two = A(int) | B(string)\n\
+                let rec clip = (n: int): two =>\n  \
+                if n > 100 { clip(n - 100) } else if n % 2 == 0 { A(n) } else { B(\"odd\") }\n\
+                let rec around = (n: int, k: int): two =>\n  \
+                if k == 0 { clip(n) } else { around(n + 1, k - 1) }\n\
+                pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
+                let n = Array.length(args)\n  \
+                let a = switch around(n, 3) { | A(_) => 1 | B(_) => 2 }\n  \
+                let b = switch clip(n * 7) { | A(x) => x | B(t) => String.length(t) }\n  \
+                Console.log(Int.toString(a + b))\n  Ok()\n}\n";
+    let file = SourceFile::new("main.hex", text);
+    let parsed = parse(&file);
+    let res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &res);
+    let program =
+        hex_codegen::lower_release(&file, &parsed.module, &res, &checked).expect("lowers");
+    assert!(program
+        .functions
+        .iter()
+        .any(|f| f.name == "Main.around (parts)"));
+    let ir = hex_codegen::llvm::ir(&program, "main").expect("compiles");
+    assert!(ir.contains("@llvm.compiler.used"), "{ir}");
+    hex_codegen::llvm::object(&program, "main").expect("LLVM compiles it");
 }
 
 #[test]

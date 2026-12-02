@@ -93,6 +93,7 @@ impl Lowerer<'_> {
             vars: vec![I64, I64],
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         self.query_sql.push((func, dialect));
@@ -515,6 +516,7 @@ impl Lowerer<'_> {
             vars: Vec::new(),
             body: Vec::new(),
             entry_cleanup: Vec::new(),
+            parts: Vec::new(),
             borrowed: Vec::new(),
         });
         self.wrappers.insert(key, func);
