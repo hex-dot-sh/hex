@@ -6,9 +6,9 @@ sebagai draf sedangkan M7 belum pernah punya rencana. M6 masih berjalan
 saat ini ditulis. Cakupan, urutan, letak terhadap v0.1 dan penerimaannya
 dijawab Damaera hari itu juga (D311), dan replikasi di atas Turso
 dimasukkan ke sini (D312), lalu penerbitan dukungan editor (D314, fase
-F7b). WASM dan playground tidak (D313). Yang belum dijawab adalah bentuk tiap bagian:
-itu pekerjaan fase F0 dan tugas pertama F4 dan F7, dan jawabannya bisa
-mengubah tugas sesudahnya.
+F7b). WASM dan playground tidak (D313). Yang belum dijawab adalah
+bentuk tiap bagian: itu pekerjaan fase F0 dan tugas pertama F4 dan F7,
+dan jawabannya bisa mengubah tugas sesudahnya.
 
 Nomor tugas dimulai dari T401. M6 sudah memakai sampai T262 dan masih
 menambah tugas, dan draf M8 memakai T301–T322, jadi sisa ruang di antara
@@ -636,8 +636,8 @@ menyiapkan paket, skrip dan isinya.
 - [ ] **T435: Dokumentasi.** Bagian deriving buatan pengguna,
   `Validate` dan `Env.load`, kontrak dan `hex api`, test tingkat halaman
   dan replikasi di `README.md`; bagian editor di `README.md` dan di
-  `/install` (`site/web/content/install.md`) menurut F7b; `hex doc` untuk semua modul baru terbaca
-  utuh, dengan dokumen modul dan contoh di setiap item `pub` (D307).
+  `/install` (`site/web/content/install.md`) menurut F7b; `hex doc`
+  untuk semua modul baru terbaca utuh, dengan dokumen modul dan contoh di setiap item `pub` (D307).
   Pelajaran dan panduan yang terkena di `docs/plan-learn.md` disebut di
   sana sebagai tugas rencana itu.
 - [ ] **T436: Penerimaan M7.** `examples/m7/` jalan persis seperti
