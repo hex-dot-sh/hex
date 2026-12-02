@@ -21,6 +21,14 @@
 //!   ([`CODE`]). Code too large for that is called by name, not through
 //!   its address.
 //!
+//! A function too large for that, which calls one of its parameters, and
+//! is given a closure built in the caller, is called in a copy of its own
+//! for that closure's code ([`Specs`], T258, D308): there the closure is
+//! called by name, through a copy of its code that nothing calls through
+//! an address, so [`crate::rc`] infers its parameters as any other's. An
+//! element it only reads, such as the two a comparison of `toSorted`
+//! gets, is then lent to it, not counted for it.
+//!
 //! A closure built in the caller is known by its variable, set once by a
 //! constructor whose first field is the address of the code, and by the
 //! variables set once to a copy of it. A read of what it captured is left
@@ -90,10 +98,137 @@ const DEPTH: usize = 16;
 /// The runtime functions whose callers stay functions (see the module).
 const OWN_FRAME: &[&str] = &["hex_arena_enter"];
 
+/// The most statements of a function copied for the code of a closure it
+/// is given ([`Specs`]).
+pub const SPECIAL: usize = 1024;
+
+/// The copies made of functions for the closures they are given (see the
+/// module), each with a new id, after those of the program.
+struct Specs {
+    /// The id the next copy gets.
+    next: u32,
+    /// The copy of each function for a parameter it calls and the code of
+    /// the closure given for it.
+    callers: HashMap<(FuncId, usize, FuncId), FuncId>,
+    /// The copy of each closure's code called by name.
+    codes: HashMap<FuncId, FuncId>,
+    /// What each copy is, by id.
+    made: Vec<Spec>,
+}
+
+enum Spec {
+    /// The code of a closure, called only by name.
+    Code(FuncId),
+    /// A function whose parameter `index` calls `code` by name.
+    Caller {
+        function: FuncId,
+        index: usize,
+        code: FuncId,
+    },
+}
+
+impl Specs {
+    fn id(&mut self, spec: Spec) -> FuncId {
+        let id = FuncId(self.next);
+        self.next += 1;
+        self.made.push(spec);
+        id
+    }
+
+    /// The copy of `function` whose parameter `index` is the closure of
+    /// `code`.
+    fn caller(&mut self, function: FuncId, index: usize, code: FuncId) -> FuncId {
+        if let Some(id) = self.callers.get(&(function, index, code)) {
+            return *id;
+        }
+        let copy = match self.codes.get(&code) {
+            Some(copy) => *copy,
+            None => {
+                let copy = self.id(Spec::Code(code));
+                self.codes.insert(code, copy);
+                copy
+            }
+        };
+        let id = self.id(Spec::Caller {
+            function,
+            index,
+            code: copy,
+        });
+        self.callers.insert((function, index, code), id);
+        id
+    }
+
+    /// Adds the copies to the program, in the order of their ids.
+    fn add(self, program: &mut Program) {
+        for spec in self.made {
+            let function = match spec {
+                Spec::Code(code) => {
+                    let mut copy = program.functions[code.0 as usize].clone();
+                    copy.name = format!("{} (called by name)", copy.name);
+                    copy
+                }
+                Spec::Caller {
+                    function,
+                    index,
+                    code,
+                } => {
+                    let mut copy = program.functions[function.0 as usize].clone();
+                    let closure = copy.params[index];
+                    let named = &program.functions[code.0 as usize].name;
+                    let named = named.trim_end_matches(" (called by name)");
+                    copy.name = format!("{} (for {named})", copy.name);
+                    call_by_name(&mut copy.body, closure, code);
+                    copy
+                }
+            };
+            program.functions.push(function);
+        }
+    }
+}
+
+/// Calls the closure in `closure` by the name of its code, `code`.
+fn call_by_name(stmts: &mut [Stmt], closure: VarId, code: FuncId) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Let(_, value @ Value::CallClosure(..)) => {
+                let Value::CallClosure(c, args) = value else {
+                    unreachable!("matched above")
+                };
+                if *c == closure {
+                    let mut all = vec![closure];
+                    all.append(args);
+                    *value = Value::Call(code, all);
+                }
+            }
+            Stmt::If { then, else_, .. } => {
+                call_by_name(then, closure, code);
+                call_by_name(else_, closure, code);
+            }
+            Stmt::Loop { body, step, .. } => {
+                call_by_name(body, closure, code);
+                call_by_name(step, closure, code);
+            }
+            Stmt::Block { body, .. } => call_by_name(body, closure, code),
+            _ => {}
+        }
+    }
+}
+
+/// Whether `stmts` call the closure in `closure` through its address.
+fn calls_closure(stmts: &[Stmt], closure: VarId) -> bool {
+    let mut found = false;
+    each_stmt(stmts, &mut |stmt| {
+        found |= matches!(stmt, Stmt::Let(_, Value::CallClosure(c, _)) if *c == closure);
+    });
+    found
+}
+
 /// Replaces calls in every function of a program that counts nothing yet
 /// (see the module). `uncounted` are the functions that never will.
 pub fn inline(program: &mut Program, uncounted: &HashSet<FuncId>) {
-    let modes = Modes::infer(program, uncounted);
+    // The code of a closure is looked at as if called by name: put in
+    // place of a call, a parameter it only reads is what it was given.
+    let modes = Modes::infer_as_called(program, uncounted);
     let functions = &program.functions;
     let mut facts: Vec<Facts> = (functions.iter().enumerate())
         .map(|(i, function)| Facts::of(FuncId(i as u32), function))
@@ -112,6 +247,12 @@ pub fn inline(program: &mut Program, uncounted: &HashSet<FuncId>) {
         });
     }
     let recursive = recursive(&reached);
+    let mut specs = Specs {
+        next: program.functions.len() as u32,
+        callers: HashMap::new(),
+        codes: HashMap::new(),
+        made: Vec::new(),
+    };
     // What a function reaches comes before it, so that it is put in place
     // as it will be.
     for id in order(&reached) {
@@ -138,6 +279,7 @@ pub fn inline(program: &mut Program, uncounted: &HashSet<FuncId>) {
             room: GROWTH + facts[id.0 as usize].size,
             grown: 0,
             changed: false,
+            specs: &mut specs,
         };
         cx.sets = vec![0; cx.vars.len()];
         for param in &function.params {
@@ -162,6 +304,7 @@ pub fn inline(program: &mut Program, uncounted: &HashSet<FuncId>) {
         facts[id.0 as usize] = Facts::of(id, function);
         facts[id.0 as usize].called = called;
     }
+    specs.add(program);
 }
 
 /// What the pass knows of a function before it looks at a call to it.
@@ -403,6 +546,8 @@ struct Cx<'a> {
     /// How many statements were put in.
     grown: usize,
     changed: bool,
+    /// The copies of functions made for the closures given to them.
+    specs: &'a mut Specs,
 }
 
 impl Cx<'_> {
@@ -426,6 +571,10 @@ impl Cx<'_> {
             match stmt {
                 Stmt::Let(result, Value::Call(callee, args)) if self.wanted(callee, &args) => {
                     self.put(callee, &args, result, Call::Named, &mut work);
+                }
+                Stmt::Let(result, Value::Call(callee, args)) => {
+                    let callee = self.special(callee, &args).unwrap_or(callee);
+                    out.push(Stmt::Let(result, Value::Call(callee, args)));
                 }
                 Stmt::Let(result, Value::CallClosure(closure, args))
                     if self.known.contains_key(&closure) =>
@@ -571,7 +720,11 @@ impl Cx<'_> {
     /// Whether `id` is a function of Hex code that counts its references,
     /// and that only Hex code calls.
     fn plain(&self, id: FuncId) -> bool {
-        let function = &self.program.functions[id.0 as usize];
+        // A copy made by this pass ([`Specs`]) is not in the program yet,
+        // and is not looked at again.
+        let Some(function) = self.program.functions.get(id.0 as usize) else {
+            return false;
+        };
         function.conv == Conv::Hex && function.export.is_none() && !self.uncounted.contains(&id)
     }
 
@@ -585,14 +738,37 @@ impl Cx<'_> {
             && !self.chain.contains(&id)
     }
 
+    /// The copy of `callee` to call with `args` (see [`Specs`]): when one
+    /// of them is a closure built here that `callee` calls, and its code
+    /// is not put in place of the call.
+    fn special(&mut self, callee: FuncId, args: &[VarId]) -> Option<FuncId> {
+        if !self.plain(callee) {
+            return None;
+        }
+        let facts = &self.facts[callee.0 as usize];
+        if facts.size > SPECIAL {
+            return None;
+        }
+        let function = &self.program.functions[callee.0 as usize];
+        let (index, code) = (args.iter().enumerate()).find_map(|(i, arg)| {
+            let known = self.known.get(arg)?;
+            let wanted = facts.called[i]
+                && !facts.assigned[i]
+                && self.plain(known.code)
+                && calls_closure(&function.body, function.params[i]);
+            wanted.then_some((i, known.code))
+        })?;
+        self.changed = true;
+        Some(self.specs.caller(callee, index, code))
+    }
+
     /// Whether a call to `callee` with `args` is to be replaced.
     fn wanted(&self, callee: FuncId, args: &[VarId]) -> bool {
+        if !self.plain(callee) {
+            return false;
+        }
         let facts = &self.facts[callee.0 as usize];
-        if !self.plain(callee)
-            || self.recursive[callee.0 as usize]
-            || facts.calls_itself
-            || facts.own_frame
-        {
+        if self.recursive[callee.0 as usize] || facts.calls_itself || facts.own_frame {
             return false;
         }
         let given = (args.iter().zip(&facts.called))

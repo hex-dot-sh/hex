@@ -86,7 +86,19 @@
 //! object with no memory, which counting ignores and a constructor does
 //! not build in. A `reset` takes over its object, so a parameter reset is
 //! owned (T82); one of a value read from a borrowed parameter is left out,
-//! as such a value is never unique.
+//! as such a value is never unique. So is one of a value read from a field
+//! or an element of an object still live where it dies, or read from
+//! one, such as `xs[i]` in `xs[i].y + 1` or `s.items[k]` (T258): the
+//! object holds it too, and resetting it would only keep it from being
+//! lent ([`lend_reads`]).
+//!
+//! # Parts taken out (T258)
+//!
+//! Copy-on-write takes a part out of its parent before it changes it:
+//! `p = element xs[i]` then `dec xs[i]`, and the parent's slot holds
+//! nothing until the part is put back. The read's `inc` and the `dec`
+//! cancel, so once counting is done the pair becomes a `peek`, which
+//! takes the slot's reference over ([`take_over_parts`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -140,9 +152,21 @@ impl Modes {
     /// Infers the borrowed parameters of a program whose functions count
     /// nothing yet (see the module).
     pub fn infer(program: &Program, uncounted: &HashSet<FuncId>) -> Modes {
+        Modes::infer_as(program, uncounted, false)
+    }
+
+    /// [`Modes::infer`] as if the code of every closure were called by
+    /// name too: whether its body only reads a parameter. Inlining
+    /// (T258) uses it where it puts the code of a closure in place of a
+    /// call, where what it was given is then read where it is.
+    pub fn infer_as_called(program: &Program, uncounted: &HashSet<FuncId>) -> Modes {
+        Modes::infer_as(program, uncounted, true)
+    }
+
+    fn infer_as(program: &Program, uncounted: &HashSet<FuncId>, closures: bool) -> Modes {
         let functions = &program.functions;
         let mut addressed = HashSet::new();
-        for function in functions {
+        for function in functions.iter().filter(|_| !closures) {
             each_block(&function.body, &mut |stmts| {
                 for stmt in stmts {
                     if let Stmt::Let(_, Value::FuncAddr(id)) = stmt {
@@ -652,7 +676,48 @@ pub fn insert(function: &mut Function, modes: &Modes) {
         .filter(|p| cx.owns(p))
         .collect();
     function.body = specialize(out, &Shapes::new(), &mut function.vars);
+    take_over_parts(&mut function.body, &function.vars);
     function.entry_cleanup = owned;
+}
+
+/// Turns a read of an object field or element followed at once by the
+/// release of that same slot, `p = element xs[i]; dec xs[i]`, into a read
+/// that takes over the slot's reference, `p = peek xs[i]` (see the
+/// module): the slot then owns nothing, as after the `dec`.
+fn take_over_parts(stmts: &mut Vec<Stmt>, vars: &[Ty]) {
+    let mut i = 0;
+    while i < stmts.len() {
+        match &mut stmts[i] {
+            Stmt::If { then, else_, .. } => {
+                take_over_parts(then, vars);
+                take_over_parts(else_, vars);
+            }
+            Stmt::Loop { body, step, .. } => {
+                take_over_parts(body, vars);
+                take_over_parts(step, vars);
+            }
+            Stmt::Block { body, .. } => take_over_parts(body, vars),
+            _ => {}
+        }
+        let taken = match (&stmts[i], stmts.get(i + 1)) {
+            (Stmt::Let(p, Value::Element(a, k)), Some(Stmt::DecElement(b, l)))
+                if a == b && k == l && p != a && vars[p.0 as usize] == Ty::Obj =>
+            {
+                Some(Stmt::Let(*p, Value::PeekElement(*a, *k)))
+            }
+            (Stmt::Let(p, Value::Field(a, k)), Some(Stmt::DecField(b, l)))
+                if a == b && k == l && p != a && vars[p.0 as usize] == Ty::Obj =>
+            {
+                Some(Stmt::Let(*p, Value::Peek(*a, *k)))
+            }
+            _ => None,
+        };
+        if let Some(stmt) = taken {
+            stmts[i] = stmt;
+            stmts.remove(i + 1);
+        }
+        i += 1;
+    }
 }
 
 /// The variables whose shape is known (T83): how their fields are stored.
@@ -670,7 +735,57 @@ pub fn reuse(function: &mut Function) {
     let kept = crate::escape::place_local(function);
     let body = std::mem::take(&mut function.body);
     let flow = Flow::of(&body, &Live::new(), &[]);
-    function.body = reuse_block(body, &flow, &Shapes::new(), None, &kept, &mut function.vars);
+    // Each variable set once, by a read of a field or an element, with the
+    // object it was read from.
+    let mut sets = vec![0u32; function.vars.len()];
+    let mut parents = BTreeMap::new();
+    each_block(&body, &mut |stmts| {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Let(x, value) => {
+                    sets[x.0 as usize] += 1;
+                    if let Value::Field(y, _) | Value::Element(y, _) = value {
+                        parents.insert(*x, *y);
+                    }
+                }
+                Stmt::Assign(x, _) => sets[x.0 as usize] += 1,
+                _ => {}
+            }
+        }
+    });
+    parents.retain(|x, _| sets[x.0 as usize] == 1);
+    let cx = Reuse {
+        kept: &kept,
+        parents: &parents,
+    };
+    function.body = reuse_block(body, &flow, &Shapes::new(), None, &cx, &mut function.vars);
+}
+
+/// What [`reuse_block`] knows of the whole function.
+struct Reuse<'a> {
+    /// The objects that stay on the stack, never reset.
+    kept: &'a Live,
+    /// The variables set once by a read of a field or an element, with the
+    /// object read from.
+    parents: &'a BTreeMap<VarId, VarId>,
+}
+
+impl Reuse<'_> {
+    /// Whether an object `x` was read from, or one that object was read
+    /// from, and so on, is in `live`: it holds `x`, as in `s.items[k]`.
+    fn held(&self, x: &VarId, live: &Live) -> bool {
+        let mut x = *x;
+        // A variable is set once, so the chain has no cycle; the bound is
+        // only a guard.
+        for _ in 0..self.parents.len() {
+            match self.parents.get(&x) {
+                Some(y) if live.contains(y) => return true,
+                Some(y) => x = *y,
+                None => return false,
+            }
+        }
+        false
+    }
 }
 
 /// [`reuse`] in `stmts`, whose liveness is `flow`, worked out before any
@@ -682,7 +797,7 @@ fn reuse_block(
     flow: &Flow,
     shapes: &Shapes,
     inside: Option<&Live>,
-    kept: &Live,
+    cx: &Reuse,
     vars: &mut Vec<Ty>,
 ) -> Vec<Stmt> {
     let before = &flow.before;
@@ -691,6 +806,8 @@ fn reuse_block(
     for i in 0..stmts.len() {
         let dead: Vec<VarId> = (shapes.keys())
             .filter(|x| !before[i].contains(x) && inside.is_none_or(|set| set.contains(x)))
+            // One its parent still holds is not unique (see the module).
+            .filter(|x| !cx.held(x, &before[i]))
             .copied()
             .collect();
         for x in dead {
@@ -705,7 +822,7 @@ fn reuse_block(
         let stmt = std::mem::replace(&mut stmts[i], Stmt::Unreachable);
         result.push(match stmt {
             Stmt::Shape(x, fields) => {
-                if vars[x.0 as usize] == Ty::Obj && !kept.contains(&x) {
+                if vars[x.0 as usize] == Ty::Obj && !cx.kept.contains(&x) {
                     shapes.insert(x, fields.clone());
                 }
                 Stmt::Shape(x, fields)
@@ -728,15 +845,15 @@ fn reuse_block(
                 };
                 Stmt::If {
                     cond,
-                    then: reuse_block(then, t, &shapes, inside, kept, vars),
-                    else_: reuse_block(else_, e, &shared, inside, kept, vars),
+                    then: reuse_block(then, t, &shapes, inside, cx, vars),
+                    else_: reuse_block(else_, e, &shared, inside, cx, vars),
                 }
             }
             Stmt::Block { label, body } => {
                 let Inside::Block(b) = &flow.inside[i] else {
                     unreachable!("the flow of a block has its body")
                 };
-                let body = reuse_block(body, b, &shapes, inside, kept, vars);
+                let body = reuse_block(body, b, &shapes, inside, cx, vars);
                 Stmt::Block { label, body }
             }
             Stmt::Loop {
@@ -764,8 +881,8 @@ fn reuse_block(
                 // Only what the loop sets may be reset in it, and that has
                 // no shape yet at its start.
                 let none = Shapes::new();
-                let body = reuse_block(body, b, &none, Some(&set), kept, vars);
-                let step = reuse_block(step, st, &none, Some(&set), kept, vars);
+                let body = reuse_block(body, b, &none, Some(&set), cx, vars);
+                let step = reuse_block(step, st, &none, Some(&set), cx, vars);
                 shapes.retain(|x, _| !set.contains(x));
                 Stmt::Loop {
                     body,

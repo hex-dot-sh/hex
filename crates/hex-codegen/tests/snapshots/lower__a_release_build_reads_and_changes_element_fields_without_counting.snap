@@ -1,0 +1,94 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: update
+---
+fn Main.update(v0: obj, v1: i64) -> obj {
+  v2: i64 = 0
+  v3: i64 = 1
+  on panic dec v0
+  v4: i64 = sub v1, v3 at 3:19
+  v5 = v2
+  v6: bool = le v2, v4
+  if v6 {
+    v45: bool = false
+    loop in chunks, on cancel dec v0 {
+      v7: u64 = length v0
+      v8: u64 = int_to_int v5
+      v9: bool = lt v8, v7
+      if v9 {
+      } else {
+        dec v0
+        v10: obj = runtime hex_index_message(v5, v7)
+        on panic dec v10
+        panic v10 at 3:36
+      }
+      v12: obj = peek v0[v5]
+      v13: i64 = field v12.2
+      v14: u64 = length v0
+      v15: u64 = int_to_int v5
+      v16: bool = lt v15, v14
+      if v16 {
+      } else {
+        dec v0
+        v17: obj = runtime hex_index_message(v5, v14)
+        on panic dec v17
+        panic v17 at 3:46
+      }
+      v19: obj = peek v0[v5]
+      v20: i64 = field v19.1
+      on panic dec v0
+      v21: i64 = add v13, v20 at 3:44
+      v22: i64 = 1000
+      on panic dec v0
+      v23: i64 = rem v21, v22 at 3:55
+      v24: u64 = length v0
+      v25: u64 = int_to_int v5
+      v26: bool = lt v25, v24
+      if v26 {
+      } else {
+        dec v0
+        v27: obj = runtime hex_index_message(v5, v24)
+        on panic dec v27
+        panic v27 at 3:25
+      }
+      if v45 {
+      } else {
+        v29: bool = runtime hex_array_is_unique(v0)
+        if v29 {
+        } else {
+          v30: obj = runtime hex_array_copy(v0)
+          dec v0
+          v0 = v30
+        }
+        v46: bool = true
+        v45 = v46
+      }
+      v31: obj = peek v0[v5]
+      v32: u64 = 1
+      store v0[v5] = v32
+      v33: bool = runtime hex_is_unique(v31)
+      if v33 {
+      } else {
+        v34: i64 = field v31.0
+        v35: i64 = field v31.1
+        v36: i64 = field v31.2
+        dec v31
+        v37: obj = construct #0(v34, v35, v36)
+        v31 = v37
+      }
+      store v31.2 = v23
+      store v0[v5] = v31
+      v38: unit = ()
+    } step {
+      v39: bool = eq v5, v4
+      if v39 {
+        break
+      }
+      v41: i64 = 1
+      v42: i64 = wrappingadd v5, v41
+      v5 = v42
+    }
+  }
+  v43: unit = ()
+  return v0
+}

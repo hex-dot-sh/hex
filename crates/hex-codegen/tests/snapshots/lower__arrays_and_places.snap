@@ -219,8 +219,7 @@ fn Main.tag(v0: obj, v1: obj) -> obj {
     v5: obj = construct #0(v3, v4) drop drop(obj, obj)
     v0 = v5
   }
-  v6: obj = field v0.1
-  dec v0.1
+  v6: obj = peek v0.1
   v7: u64 = 1
   store v0.1 = v7
   v8: bool = runtime hex_array_is_unique(v6)
@@ -257,8 +256,7 @@ fn Main.tag(v0: obj, v1: obj) -> obj {
     v22: obj = construct #0(v20, v21) drop drop(obj, obj)
     v0 = v22
   }
-  v23: obj = field v0.1
-  dec v0.1
+  v23: obj = peek v0.1
   v24: u64 = 1
   store v0.1 = v24
   v25: bool = runtime hex_array_is_unique(v23)

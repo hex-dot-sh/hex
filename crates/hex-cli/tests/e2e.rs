@@ -2923,6 +2923,100 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn element_fields_are_read_and_changed_without_counting() {
+    // T258: `xs[i].f` read only borrows the element, and `xs[i].f = v`
+    // takes the record out of the array without a count of its own. A
+    // record also held outside the array, an element read as a value and
+    // kept, an array in an arena, in a `Shared` and in two tasks still
+    // keep their values, and the leak check finds nothing.
+    let source = r#"type point = {id: int, mut x: int, mut y: int}
+type box = {mut name: string, mut items: array<point>}
+
+let update = (mut xs: array<point>): array<point> => {
+  for i in 0 to Array.length(xs) - 1 { xs[i].y = (xs[i].y + xs[i].x) % 1000 }
+  xs
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut xs = [{id: 0, x: 1, y: 2}, {id: 1, x: 3, y: 4}, {id: 2, x: 5, y: 6}]
+  // Held outside the array: `p` keeps its `y`.
+  let p = xs[1]
+  xs[1].y = 1
+  Console.log(`${p.y} ${xs[1].y}`)
+  // A field read, then the array changed, then the value used.
+  let before = xs[0].y
+  xs[0].y = before + 100
+  xs->Array.push({id: 3, x: 0, y: 0})
+  Console.log(`${before} ${xs[0].y} ${Array.length(xs)}`)
+  // An element read as a value and kept, then changed in the array.
+  let mut kept = []
+  for i in 0 to Array.length(xs) - 1 {
+    let q = xs[i]
+    kept->Array.push(q)
+    xs[i].y = xs[i].y + q.x
+  }
+  Console.log(`${kept} ${xs}`)
+  // Read and written in one statement, many times, with a copy taken.
+  let copy = xs
+  let mut ys = update(update(xs))
+  Console.log(`${copy} ${ys}`)
+  // A record in a record in an array, and an array in a record.
+  let mut boxes = [{name: "a", items: [{id: 9, x: 1, y: 1}]}]
+  let b0 = boxes[0]
+  boxes[0].items[0].y = boxes[0].items[0].y + boxes[0].items[0].x + 40
+  boxes[0].name = `${boxes[0].name}!`
+  Console.log(`${boxes} ${b0}`)
+  // In an arena: the older array is copied in before it changes.
+  let mut old = [{id: 0, x: 1, y: 2}]
+  let made = Arena.scope(() => {
+    let mut mine = old
+    for _ in 1 to 3 { mine[0].y = mine[0].y + mine[0].x }
+    mine
+  })
+  old[0].x = 7
+  Console.log(`${old} ${made}`)
+  // In a `Shared`: a write outside does not reach the stored array.
+  let cell = Shared.make([{id: 0, x: 1, y: 2}])
+  let mut got = cell->Shared.get
+  got[0].y = 50
+  let _ = cell->Shared.update(a => {
+    let mut b = a
+    b[0].y = b[0].y + b[0].x
+    b
+  })
+  Console.log(`${got} ${cell->Shared.get}`)
+  // Across tasks: each changes its own.
+  let start = [{id: 0, x: 1, y: 0}, {id: 1, x: 2, y: 0}]
+  let (l, r) = Task.both(() => update(start), () => {
+    let mut mine = start
+    for i in 0 to 99 { mine[i % 2].y = mine[i % 2].y + 1 }
+    mine
+  })
+  Console.log(`${l} ${r} ${start}`)
+  ys[0].y = 0
+  Console.log(ys[0])
+  Ok()
+}
+"#;
+    let run = run("elemfields", source, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"4 1
+2 102 4
+[{id: 0, x: 1, y: 102}, {id: 1, x: 3, y: 1}, {id: 2, x: 5, y: 6}, {id: 3, x: 0, y: 0}] [{id: 0, x: 1, y: 103}, {id: 1, x: 3, y: 4}, {id: 2, x: 5, y: 11}, {id: 3, x: 0, y: 0}]
+[{id: 0, x: 1, y: 103}, {id: 1, x: 3, y: 4}, {id: 2, x: 5, y: 11}, {id: 3, x: 0, y: 0}] [{id: 0, x: 1, y: 105}, {id: 1, x: 3, y: 10}, {id: 2, x: 5, y: 21}, {id: 3, x: 0, y: 0}]
+[{name: "a!", items: [{id: 9, x: 1, y: 42}]}] {name: "a", items: [{id: 9, x: 1, y: 1}]}
+[{id: 0, x: 7, y: 2}] [{id: 0, x: 1, y: 5}]
+[{id: 0, x: 1, y: 50}] [{id: 0, x: 1, y: 3}]
+[{id: 0, x: 1, y: 1}, {id: 1, x: 2, y: 2}] [{id: 0, x: 1, y: 50}, {id: 1, x: 2, y: 50}] [{id: 0, x: 1, y: 0}, {id: 1, x: 2, y: 0}]
+{id: 0, x: 1, y: 0}
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn indexing_outside_an_array_panics() {
     let message = "index 3 out of bounds for array of length 3";
     panics(
