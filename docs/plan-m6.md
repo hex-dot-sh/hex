@@ -4345,7 +4345,7 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
   batas ukuran. Test: `-p` dua anggota bergantian tidak meng-compile
   ulang (`HEX_BUILD_STATS`), dan file cache tidak tumbuh melewati
   batasnya.
-- [ ] **T189: `hex publish` di workspace, `hex fetch` dan `hex cache
+- [x] **T189: `hex publish` di workspace, `hex fetch` dan `hex cache
   clean`** (D110):
   - `{ workspace = true }` diganti dengan versi member saat terbit;
   - terbit ditolak kalau member yang dipakai belum terbit;
@@ -4360,6 +4360,43 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
   Test: arsip hasil publish tidak berisi `workspace = true`; build tanpa
   jaringan setelah `hex fetch`; `--locked` dengan lock yang usang; build
   sesudah `hex cache clean` mengunduh lagi.
+
+  Catatan hasil (2026-12-02; keputusan D300–D303, diusulkan dan diterima
+  Damaera sebelum dikerjakan):
+  - **Publish:** `{ workspace = true }` ditulis ke arsip sebagai teks
+    versi (D300): member menjadi `x.y` dari `[package].version`-nya dan
+    hanya kalau registry `--registry` punya `<nama>/index.toml` dengan
+    versi itu (isi tidak dibandingkan); baris `[workspace.dependencies]`
+    disalin apa adanya, dan yang berupa `path` ditolak. `as` ikut
+    (`{ version = "1.0", as = "B" }`), komentar di akhir baris tetap.
+    `hex.toml` di arsip diganti lewat folder sementara
+    `<registry>/<paket>/<versi>.stage`; `hex.toml` di folder paket tidak
+    berubah. Tidak ada publish massal.
+  - **`hex fetch [--locked]`** (`crates/hex-cli/src/fetch.rs`,
+    `manifest::mounts_for_fetch`): dari mana pun di workspace jalan
+    untuk semua anggota (D301); di luar workspace untuk paket itu, dan
+    tanpa `hex.toml` adalah error. `--locked` gagal sebelum mengunduh
+    atau menulis kalau lock tidak ada atau sidik jari `hex.toml` berbeda.
+    Cetakan: `downloaded <id> <versi>` per paket, lalu `fetched N
+    packages (M were already in the cache)`, atau `nothing to fetch`.
+    `registry::fetch` mencatat unduhan di `take_downloads` untuk cetakan.
+    Git menunggu T190.
+  - **`hex cache clean`** (D302): menghapus `HEX_CACHE` atau
+    `~/.hex/cache`, menolak jalur non-absolut, `/` dan `$HOME`; mencetak
+    `removed N packages (size) from <jalur>` atau `the cache is empty`.
+  - **Error tanpa jaringan** (D303): lock cocok dengan `hex.toml`,
+    cache kurang, registry tidak terbaca: "`base` 1.2.0 is not
+    downloaded, and the registry cannot be reached", dengan baris
+    dependency-nya dan saran `hex fetch`. `registry::cached` (editor)
+    juga menyebut `hex fetch`. Tidak ada `--offline`.
+  - **Test** (`workspace.rs`, 7 baru): publish (refusal, arsip tanpa
+    `workspace`, index, build dari arsip), build setelah fetch dengan
+    registry hilang, `--locked` tanpa lock dan dengan lock usang,
+    build sesudah `cache clean` (dan error "not downloaded"), penjaga
+    jalur dan usage error, fetch tanpa paket; 7 snapshot baru.
+  - **Tidak dites:** git (T190); `hex fetch` dengan registry `path` yang
+    folder-nya hilang (tetap "cannot find registry", D303 (d1)); `hex
+    cache clean` bersamaan dengan build.
 - [ ] **T190: Dependency git** (D111, D139):
   - `{ git, tag | rev | branch }` dan `as`; salah satu dari `tag`, `rev`
     atau `branch` wajib ditulis (D139 g);

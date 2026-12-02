@@ -14,6 +14,7 @@ mod cli;
 mod db;
 mod dev;
 mod doc;
+mod fetch;
 mod fmt;
 mod html_to_hex;
 mod link;
@@ -40,6 +41,8 @@ Usage:
   hex prof [<file.hex>] [-- args...]  Profile a program: time, allocations, copies
   hex doc                            Write HTML docs to target/doc/
   hex publish --registry <dir>       Write this package to a local registry
+  hex fetch [--locked]               Download what hex.lock names, without building
+  hex cache clean                    Remove the cache of downloaded packages
   hex fmt [-p <member>] [files or directories...]
                                      Format source files in place
   hex html-to-hex [file.html]        Turn HTML into Hex code
@@ -96,6 +99,8 @@ fn run(args: &[String]) -> ExitCode {
         Some("doc") => doc::run(&args[1..]),
         Some("db") => db::run(&args[1..]),
         Some("publish") => publish::run(&args[1..]),
+        Some("fetch") => fetch::run_fetch(&args[1..]),
+        Some("cache") => fetch::run_cache(&args[1..]),
         Some("lsp") => lsp::run(&args[1..]),
         None | Some("help" | "--help" | "-h") => match args.get(1).map(String::as_str) {
             None => cli::help(USAGE),
@@ -107,6 +112,8 @@ fn run(args: &[String]) -> ExitCode {
             Some("doc") => cli::help(doc::HELP),
             Some("db") => cli::help(db::HELP),
             Some("publish") => cli::help(publish::HELP),
+            Some("fetch") => cli::help(fetch::FETCH_HELP),
+            Some("cache") => cli::help(fetch::CACHE_HELP),
             Some("fmt") => cli::help(fmt::HELP),
             Some("html-to-hex") => cli::help(html_to_hex::HELP),
             Some("lsp") => cli::help(lsp::HELP),

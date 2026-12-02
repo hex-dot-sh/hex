@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/workspace.rs
+expression: missing
+---
+error: `hex.lock` is missing, and `--locked` does not write it
+ --> <dir>/hex.toml:1:1
+  |
+1 | [workspace]
+  | ^
+  |
+  = help: there is no `hex.lock`; run `hex fetch` without `--locked` to write it, and commit it
+
+hex: could not fetch (1 error)

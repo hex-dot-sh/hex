@@ -15,7 +15,10 @@ hex publish - write this package to a local registry
 Usage: hex publish --registry <dir> [--name <id>] [--native-targets <targets>]
 
 Run it in a package directory. The package's `version` must be `x.y.z`,
-and every dependency must be a version, not a path. The registry gains
+and every dependency must be a version, not a path. In a workspace,
+`{ workspace = true }` is written out in the archive: a member as `x.y`
+of its version, which must be in the registry already (publish it first),
+and a line of `[workspace.dependencies]` as its version. The registry gains
 `<id>/<version>.tar.gz` and a line in `<id>/index.toml`. `<id>` is
 `--name`, or `[package].name` when `--name` is left out. The scope `hex/`
 belongs to the compiler: a name in it is not published. Publishing the

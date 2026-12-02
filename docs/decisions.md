@@ -163,6 +163,10 @@ Masih di sini (2026-11-14):
 | D286 | diputuskan | parser `hex.toml` di Rust (`manifest.rs`) diperluas untuk workspace, tidak ditulis ulang lewat `Toml` (T187) |
 | D287 | diputuskan | aturan workspace: siapa anggota, root dengan `[package]`, `{ workspace = true }` memakai nama paket, satu resolusi, `[registry]` hanya di root (T187) |
 | D291 | diputuskan | perintah dari root workspace: binary di folder anggota, perpustakaan dilewati, satu cache compile `target/cache/workspace`, LSP satu workspace; batas cache jadi T262 (T188) |
+| D300 | diputuskan | `hex publish` di workspace: versi pengganti `{ workspace = true }` (rentang atau persis), baris `[workspace.dependencies]`, arti "member sudah terbit" (T189) |
+| D301 | diputuskan | `hex fetch`: dari folder anggota, di luar workspace, apa yang membuat `--locked` gagal, apa yang diunduh, cetakannya (T189) |
+| D302 | diputuskan | `hex cache clean`: `HEX_CACHE`, penjaga jalur, cetakan, cache yang tidak ada (T189) |
+| D303 | diputuskan | build tanpa jaringan dengan paket yang belum terunduh: kapan dan bagaimana error yang menyarankan `hex fetch` (T189) |
 
 ---
 
@@ -10542,4 +10546,159 @@ Masih di sini (2026-11-14):
     walau editor hanya membuka satu folder; definisi dan rename lewat
     `mounts`, yang kini mengerti `{ workspace = true }`.
 - **Status:** diputuskan (Damaera, 2026-12-02: diterima seperti dibuat di T188). Batas cache di (b) menjadi T262 di `docs/plan-m6.md` (F7).
+
+## [2026-12-02] D300. `hex publish` di workspace: versi pengganti `{ workspace = true }` dan "sudah terbit" (T189, D110, D287 (g))
+- **Konteks:** D110 hanya menulis "`hex publish` mengganti `{ workspace = true }`
+  dengan versi member itu, dan menolak kalau member itu belum diterbitkan".
+  Sekarang `registry::publish` menolak semua `{ workspace = true }` (D287
+  (g)). Yang belum tertulis:
+  - `{ workspace = true }` punya dua sumber (D139 e): **member** (dicari
+    dari `[package].name`) dan **baris `[workspace.dependencies]`**.
+  - Sebuah versi bisa ditulis `1.2.3` (persis) atau `1.2` (rentang
+    `>=1.2.0 <2.0.0`, dan di `0.x` `>=0.1.0 <0.2.0`; `registry.rs`
+    `requirement`).
+  - "Sudah terbit" tidak punya definisi: di registry mana, dengan id apa,
+    dan apakah isinya harus sama dengan member sekarang.
+  - `publish` memakai satu `--registry <dir>`; member bisa terbit dengan
+    `--name acme/contract`, padahal nama paketnya `contract`.
+- **Pertanyaan dan opsi:**
+  - (a) **Versi yang ditulis untuk member:** (a1) rentang `x.y` dari
+    `[package].version` member (`0.4.2` menjadi `"0.4"`, `1.2.3` menjadi
+    `"1.2"`), seperti yang ditulis `hex add`; (a2) persis `x.y.z`, seperti
+    `workspace:*` di pnpm; (a3) `x.y.z` dengan flag `--exact` untuk memilih.
+  - (b) **Baris `[workspace.dependencies]`:** teks versinya disalin apa
+    adanya (satu sumber, di (a) tidak berlaku); baris `path` di sana tetap
+    ditolak seperti dependency `path` (pesan yang sudah ada).
+  - (c) **Definisi "sudah terbit":** (c1) registry `--registry` dari
+    perintah itu punya `index.toml` untuk id member, dengan versi yang
+    ditulis di `[package].version`-nya; tanpa membandingkan isi; id member
+    adalah `[package].name`, jadi member yang diterbitkan dengan
+    `--name` lain dianggap belum terbit (pesan menyebutnya); (c2) seperti
+    c1, ditambah isi member sekarang harus sama dengan arsip di registry
+    (checksum), jadi member yang berubah sejak terbit ditolak; (c3) member
+    ikut diterbitkan otomatis.
+  - (d) **Urutan:** pemakai menerbitkan anggota satu per satu, dasar lebih
+    dulu; tidak ada `hex publish` untuk semua member sekaligus (di luar
+    T189).
+- **Usulan:** (a1); (b) seperti ditulis; (c1); (d) tidak ada publish massal.
+  Pesan untuk member yang belum terbit:
+  ```
+  error: cannot publish `web`: dependency `contract` is `{ workspace = true }`, and the
+         member `contract` 0.4.2 is not in the registry
+   = help: publish it first: run `hex publish --registry <dir>` in `contract/`
+  ```
+  Arsip hasilnya berisi `hex.toml` dengan `contract = "0.4"` menggantikan
+  `{ workspace = true }`, dan `index.toml` mencatat hal yang sama.
+- **Status:** diputuskan: sesuai usulan (Damaera, 2026-12-02). Dibuat di T189.
+
+## [2026-12-02] D301. `hex fetch`: lock, `--locked`, dan di mana ia jalan (T189, D110)
+- **Konteks:** D110 memutuskan isinya (mengunduh semua yang dicatat
+  `hex.lock`, tanpa membangun; resolusi dijalankan dan lock ditulis kalau
+  tidak ada atau tidak cocok; `--locked` gagal kalau lock harus berubah).
+  Yang belum tertulis:
+  - **Di luar workspace:** satu paket punya satu `hex.lock` (D105).
+  - **Dari folder anggota** workspace: lock-nya satu di root (D287 (d)).
+  - **Apa yang "harus berubah" bagi `--locked`:** lock tidak ada; atau
+    sidik jari `hex.toml` (`Lock::manifest`, gabungan teks semua
+    `hex.toml` yang menyumbang kebutuhan) berbeda dari yang tercatat.
+    Di keadaan kedua `hex build` memakai versi lock sebagai preferensi dan
+    menulis lock baru, walau versi yang terpilih mungkin sama.
+  - **Isi cetakan:** tidak disebut.
+  - **Git (D111):** T190 belum ada, jadi hanya registry yang diunduh.
+- **Pertanyaan dan opsi:**
+  - (a) **`hex fetch` dari folder anggota:** (a1) sama dengan dari root:
+    seluruh workspace, semua anggota (lock-nya satu, jadi "yang dicatat
+    lock" adalah semuanya); (a2) hanya anggota itu.
+  - (b) **Di luar workspace:** (b1) berlaku di paket itu, sama saja; folder
+    tanpa `hex.toml` adalah error "no package here"; root workspace tanpa
+    `[package]` boleh.
+  - (c) **`--locked`:** (c1) gagal sebelum mengunduh atau menulis apa pun
+    kalau lock tidak ada atau sidik jarinya tidak cocok, dengan pesan yang
+    menyuruh menjalankan `hex fetch` tanpa `--locked` dan meng-commit lock;
+    (c2) gagal hanya kalau versi yang terpilih berbeda dari lock (butuh
+    registry, dan lock yang berubah hanya sidik jarinya diterima).
+  - (d) **Yang diunduh:** (d1) setiap paket di `hex.lock`, termasuk yang
+    sudah di cache, dengan registry ditanya lagi; (d2) hanya yang belum
+    ada di cache atau yang di cache tidak cocok dengan checksum lock
+    (cache tidak pernah ditulis ulang, jadi yang rusak tetap error yang
+    biasa, dengan jalur yang harus dihapus).
+  - (e) **Cetakan** (stdout, exit 0): satu baris per paket yang diunduh
+    (`downloaded base 0.1.0`) lalu ringkasan `fetched 2 packages (1 was
+    already in the cache)`; tanpa dependency versi: `nothing to fetch`;
+    tidak ada `--quiet`.
+  - (f) **Opsi lain:** tidak ada (`-p`, `--registry` dan sebagainya tidak
+    dibuat).
+- **Usulan:** (a1), (b1), (c1), (d2) (yang sudah di cache dan cocok dengan
+  lock dilewati; yang rusak memberi error yang biasa), (e), (f).
+- **Status:** diputuskan: sesuai usulan (Damaera, 2026-12-02). Dibuat di T189.
+
+## [2026-12-02] D302. `hex cache clean`: letak cache, yang dihapus, dan cetakannya (T189, D110)
+- **Konteks:** D110: "menghapus seluruh `~/.hex/cache` dan mencetak berapa
+  yang dihapus; tidak ada pembersihan sebagian, dan `target/` tidak
+  disentuh". Kode sudah punya `HEX_CACHE` (dipakai test dan
+  `registry::cache_dir`, tidak tertulis di spec): kalau diset, itu cache;
+  kalau tidak, `$HOME/.hex/cache`. Yang belum tertulis:
+  - apakah `HEX_CACHE` tetap berlaku untuk `cache clean` (ya, kalau tidak
+    test akan menghapus cache pengguna), dan apakah perlu penjaga, karena
+    `HEX_CACHE=/` atau `=$HOME` lalu `hex cache clean` menghapus terlalu
+    banyak;
+  - apa "berapa": jumlah paket, ukuran, atau keduanya;
+  - cache yang belum ada, dan subcommand `cache` tanpa `clean`.
+- **Pertanyaan dan opsi:**
+  - (a) **Penjaga:** (a1) menolak (error, exit 1) kalau jalurnya bukan
+    absolut, `/`, atau `$HOME` itu sendiri; selain itu menghapus
+    foldernya; (a2) tanpa penjaga; (a3) hanya menghapus isi yang bentuknya
+    isi cache (`<id>/@<versi>`, `<id>/@<versi>.tar.gz`), dan membiarkan
+    sisanya serta foldernya.
+  - (b) **Cetakan:** satu baris di stdout: `removed 3 packages (1.2 MiB)
+    from <jalur cache>`; satu paket sama dengan satu `@<versi>` yang
+    diekstrak (arsipnya ikut dihitung dalam ukuran); cache yang tidak ada
+    atau kosong: `the cache is empty (<jalur>)`, exit 0.
+  - (c) **`hex cache` tanpa subcommand atau dengan yang tidak dikenal:**
+    error pemakaian (exit 2) dengan usage `hex cache clean`.
+  - (d) **Build yang sedang jalan:** tidak dijaga; folder yang hilang
+    di tengah build membuat build itu gagal dan diulang.
+  - (e) **Git:** `~/.hex/cache/git/` (T190) ikut terhapus karena seluruh
+    folder; angkanya menjumlah paket registry dan repo git terpisah
+    setelah T190 (belum sekarang).
+- **Usulan:** (a1), (b), (c), (d), (e).
+- **Status:** diputuskan: sesuai usulan (Damaera, 2026-12-02). Dibuat di T189.
+
+## [2026-12-02] D303. Build tanpa jaringan dan paket yang belum terunduh: bentuk error (T189, D110)
+- **Konteks:** D110 dan plan T189: "paket yang belum terunduh saat build
+  tanpa jaringan memberi error yang menyarankan `hex fetch`. Tidak ada
+  `--offline`." Yang ada sekarang (R15): lock yang cocok dengan
+  `hex.toml` dan cache yang lengkap membuat build tidak menyentuh
+  registry. Kalau cache kurang, `registry::solve` membaca registry, dan
+  kalau jaringan mati yang muncul adalah pesan `curl` mentah (`cannot
+  download 'https://.../index.toml'`) atau "registry has no package", tanpa
+  petunjuk. Juga `registry::cached` (dipakai editor) menyuruh `hex build`
+  untuk mengunduh.
+- **Pertanyaan dan opsi:**
+  - (a) **Kapan pesannya:** (a1) hanya kalau lock cocok dengan
+    `hex.toml` (satu-satunya keadaan yang seharusnya tidak butuh
+    jaringan) dan registry tidak bisa dibaca; yang lain tetap pesan
+    sekarang, karena resolusi memang butuh registry; (a2) setiap kali
+    registry tidak bisa dibaca dan ada paket dari lock yang belum di
+    cache, apa pun keadaan lock-nya.
+  - (b) **Isi:** nama dan versi semua paket lock yang belum ada di cache
+    (bukan hanya yang pertama), pesan asli registry sebagai label, dan
+    saran `hex fetch`.
+  - (c) **Editor:** pesan `registry::cached` diganti dari "run `hex build`
+    once to fetch it" menjadi "run `hex fetch`".
+  - (d) **Registry berupa folder yang hilang** (`path`): kini
+    "cannot find registry" dari `resolve_registry` sebelum lock dibaca.
+    (d1) tetap, itu salah konfigurasi; (d2) diperlakukan sama dengan
+    jaringan mati kalau lock cocok.
+- **Usulan:** (a1), (b), (c), (d1). Bentuk pesannya:
+  ```
+  error: `base` 0.1.0 is not downloaded, and the registry cannot be reached
+   --> hex.toml
+    |
+  3 | base = "0.1"
+    |        ^^^^^ this version is in `hex.lock` but not in the cache
+    = help: run `hex fetch` while the registry can be reached; a build needs no network afterwards
+  ```
+  Tidak ada `--offline`.
+- **Status:** diputuskan: sesuai usulan (Damaera, 2026-12-02). Dibuat di T189.
 

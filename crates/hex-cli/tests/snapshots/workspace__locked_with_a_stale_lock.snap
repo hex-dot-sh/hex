@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/workspace.rs
+expression: stale
+---
+error: `hex.lock` is out of date, and `--locked` does not write it
+ --> <dir>/hex.toml:1:1
+  |
+1 | [workspace]
+  | ^
+  |
+  = help: `hex.toml` changed since `hex.lock` was written; run `hex fetch` without `--locked` to write it, and commit it
+
+hex: could not fetch (1 error)

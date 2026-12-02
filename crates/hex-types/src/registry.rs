@@ -91,32 +91,47 @@ pub fn publish(
         ));
     }
     let mut dependencies = Vec::new();
+    // `{ workspace = true }` lines, as text to put in the archive's
+    // `hex.toml` (T189, D300): the line's key, and what it becomes.
+    let mut inherited: Vec<(&crate::manifest::DepDecl, String)> = Vec::new();
+    let mut workspace = None;
     for dep in &parsed.dependencies {
-        match &dep.source {
+        let source = match &dep.source {
+            crate::manifest::DepSource::Workspace { .. } => {
+                if workspace.is_none() {
+                    workspace = Some(crate::manifest::find_workspace(dir).map_err(|files| {
+                        files
+                            .into_iter()
+                            .flat_map(|file| file.diagnostics)
+                            .map(|d| d.message)
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    })?);
+                }
+                let version = workspace_version(
+                    &id,
+                    dep,
+                    workspace.as_ref().and_then(Option::as_ref),
+                    registry,
+                )?;
+                inherited.push((dep, version.clone()));
+                version
+            }
             crate::manifest::DepSource::Path { .. } => {
                 return Err(format!(
                     "cannot publish `{}`: dependency `{}` is a path; depend on a version instead",
                     id, dep.key
                 ));
             }
-            crate::manifest::DepSource::Workspace { .. } => {
-                // T189 writes the version of the member or of the line.
-                return Err(format!(
-                    "cannot publish `{}`: dependency `{}` is `{{ workspace = true }}`, which \
-                     `hex publish` does not turn into a version yet",
-                    id, dep.key
-                ));
-            }
-            crate::manifest::DepSource::Version { version, .. } => {
-                if requirement(version).is_err() {
-                    return Err(format!(
-                        "dependency `{}` version `{version}` must be `2.3` or `2.3.1`",
-                        dep.key
-                    ));
-                }
-                dependencies.push((dep.key.clone(), version.clone()));
-            }
+            crate::manifest::DepSource::Version { version, .. } => version.clone(),
+        };
+        if requirement(&source).is_err() {
+            return Err(format!(
+                "dependency `{}` version `{source}` must be `2.3` or `2.3.1`",
+                dep.key
+            ));
         }
+        dependencies.push((dep.key.clone(), source));
     }
     if !dir.join("src").is_dir() {
         return Err(format!("package `{id}` has no `src` directory"));
@@ -131,6 +146,21 @@ pub fn publish(
     let tmp = pkg_dir.join(format!("{version}.tar.gz.partial"));
     let _ = std::fs::remove_file(&tmp);
     let mut files = package_files(dir, parsed.native.as_deref())?;
+    // A package that took lines from its workspace goes into the archive
+    // with those lines written out: the archive has no workspace (T189).
+    let toml_stage = pkg_dir.join(format!("{version}.stage"));
+    let toml_added = vec!["hex.toml".to_string()];
+    let mut stages: Vec<(&Path, &[String])> = Vec::new();
+    if !inherited.is_empty() {
+        let written = write_inherited(&text, &inherited)?;
+        let _ = std::fs::remove_dir_all(&toml_stage);
+        std::fs::create_dir_all(&toml_stage)
+            .and_then(|()| std::fs::write(toml_stage.join("hex.toml"), written))
+            .map_err(|e| format!("cannot write `{}`: {e}", toml_stage.display()))?;
+        files.retain(|rel| rel != "hex.toml");
+        stages.push((toml_stage.as_path(), toml_added.as_slice()));
+    }
+    stages.extend(extra);
     if let Some((_, added)) = extra {
         let dirs: Vec<&str> = added
             .iter()
@@ -138,7 +168,9 @@ pub fn publish(
             .collect();
         files.retain(|rel| !dirs.iter().any(|dir| rel.starts_with(&format!("{dir}/"))));
     }
-    tar_create(dir, &tmp, &files, extra)?;
+    let made = tar_create(dir, &tmp, &files, &stages);
+    let _ = std::fs::remove_dir_all(&toml_stage);
+    made?;
     let bytes = std::fs::read(&tmp).map_err(|e| format!("cannot read `{}`: {e}", tmp.display()))?;
     let checksum = hex_encode(&sha256(&bytes));
     let index_path = pkg_dir.join("index.toml");
@@ -187,6 +219,124 @@ pub fn publish(
     std::fs::write(&index_path, body)
         .map_err(|e| format!("cannot write `{}`: {e}", index_path.display()))?;
     Ok(format!("published `{id}` {version}"))
+}
+
+/// The version text that replaces `{ workspace = true }` on `dep` in the
+/// archive of `id` (T189, D300): for a member, `x.y` of its
+/// `[package].version`, and only when the registry holds that version; for
+/// a line of `[workspace.dependencies]`, its version as written.
+fn workspace_version(
+    id: &str,
+    dep: &crate::manifest::DepDecl,
+    workspace: Option<&crate::manifest::Workspace>,
+    registry: &Path,
+) -> Result<String, String> {
+    let Some(workspace) = workspace else {
+        return Err(format!(
+            "cannot publish `{id}`: dependency `{}` is `{{ workspace = true }}`, but this \
+             package is in no workspace",
+            dep.key
+        ));
+    };
+    if let Some(member) = workspace
+        .members
+        .iter()
+        .find(|member| member.parsed.name == dep.key)
+    {
+        let version = &member.parsed.version;
+        let folder = member.dir.strip_prefix(&workspace.root).map_or_else(
+            |_| member.dir.display().to_string(),
+            |p| p.display().to_string(),
+        );
+        let folder = if folder.is_empty() {
+            ".".to_string()
+        } else {
+            folder
+        };
+        if !is_exact_version(version) {
+            return Err(format!(
+                "cannot publish `{id}`: dependency `{}` is the member `{folder}`, whose version \
+                 `{version}` is not `x.y.z`\n  help: give the member a version such as `0.1.0` \
+                 and publish it first",
+                dep.key
+            ));
+        }
+        let published = package_rel(&member.parsed.name).ok().is_some_and(|rel| {
+            std::fs::read_to_string(registry.join(rel).join("index.toml"))
+                .ok()
+                .and_then(|text| parse_index(&text).ok())
+                .is_some_and(|index| index.contains_key(version))
+        });
+        if !published {
+            return Err(format!(
+                "cannot publish `{id}`: dependency `{}` is `{{ workspace = true }}`, and the \
+                 member `{}` {version} is not in the registry\n  help: publish it first: run \
+                 `hex publish --registry {}` in `{folder}/`; a member is found in the registry \
+                 under its package name",
+                dep.key,
+                member.parsed.name,
+                registry.display()
+            ));
+        }
+        let mut parts = version.split('.');
+        let (major, minor) = (parts.next().unwrap_or("0"), parts.next().unwrap_or("0"));
+        return Ok(format!("{major}.{minor}"));
+    }
+    let line = workspace
+        .parsed
+        .workspace
+        .as_ref()
+        .and_then(|decl| decl.dependencies.iter().find(|line| line.key == dep.key));
+    match line.map(|line| &line.source) {
+        Some(crate::manifest::DepSource::Version { version, .. }) => Ok(version.clone()),
+        Some(_) => Err(format!(
+            "cannot publish `{id}`: dependency `{}` is a path in `[workspace.dependencies]`; \
+             depend on a version instead",
+            dep.key
+        )),
+        None => Err(format!(
+            "cannot publish `{id}`: dependency `{}` is `{{ workspace = true }}`, but the \
+             workspace has no member or line of that name",
+            dep.key
+        )),
+    }
+}
+
+/// `text`, the `hex.toml` of a package, with each line of `inherited`
+/// (a dependency taken from the workspace, and its version) written out:
+/// `key = "0.4"`, or `key = { version = "0.4", as = "Name" }` when it has
+/// `as`. What follows the closing brace, a comment, stays.
+fn write_inherited(
+    text: &str,
+    inherited: &[(&crate::manifest::DepDecl, String)],
+) -> Result<String, String> {
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    for (dep, version) in inherited {
+        let key_at = dep.key_span.start as usize;
+        let start = text[..key_at].rfind('\n').map_or(0, |n| n + 1);
+        let end = text[key_at..].find('\n').map_or(text.len(), |n| key_at + n);
+        let line = &text[start..end];
+        let (Some(open), Some(close)) = (line.find('{'), line.find('}')) else {
+            return Err(format!(
+                "cannot publish: the line of dependency `{}` is not an inline table",
+                dep.key
+            ));
+        };
+        let key = line[..open].trim_end().trim_end_matches('=').trim_end();
+        let value = if dep.aliased {
+            format!("{{ version = \"{version}\", as = \"{}\" }}", dep.module)
+        } else {
+            format!("\"{version}\"")
+        };
+        let rest = &line[close + 1..];
+        edits.push((start, end, format!("{key} = {value}{rest}")));
+    }
+    edits.sort_by_key(|(start, _, _)| std::cmp::Reverse(*start));
+    let mut out = text.to_string();
+    for (start, end, line) in edits {
+        out.replace_range(start..end, &line);
+    }
+    Ok(out)
 }
 
 /// The extracted package directory for `id` at `version`, from `registry`.
@@ -291,6 +441,10 @@ pub fn fetch(
             let _ = std::fs::remove_file(&partial);
             return Err(cannot(format!("cannot store `{}`: {e}", archive.display())));
         }
+        DOWNLOADS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((id.to_string(), version.to_string()));
     }
     if !extracted.exists() {
         let partial = cache.join(format!("@{version}.{}", std::process::id()));
@@ -341,7 +495,7 @@ pub fn cached(id: &str, version: &str) -> Result<PathBuf, Diagnostic> {
             format!("`{id}` {version} is not downloaded yet"),
             Span::empty(0),
         )
-        .with_help("run `hex build` once to fetch it")
+        .with_help("run `hex fetch` to download it")
     };
     let rel = package_rel(id).map_err(|_| missing())?;
     if let Some(refused) = compiler_scope(id, Span::empty(0)) {
@@ -363,26 +517,106 @@ pub fn cached(id: &str, version: &str) -> Result<PathBuf, Diagnostic> {
 /// its files as they were extracted. A build whose lock is current then
 /// needs no registry at all (R15), and works without a network.
 pub fn cache_is_complete(packages: &BTreeMap<String, Solved>) -> bool {
-    let Ok(cache) = cache_dir() else {
+    missing_from_cache(packages).is_some_and(|missing| missing.is_empty())
+}
+
+/// The packages of `packages` that the cache does not hold as
+/// [`cache_is_complete`] asks, as (id, version), in the order of ids;
+/// `None` when there is no cache directory to look in (T189, D303).
+pub fn missing_from_cache(packages: &BTreeMap<String, Solved>) -> Option<Vec<(String, String)>> {
+    let cache = cache_dir().ok()?;
+    Some(
+        packages
+            .iter()
+            .filter(|(id, solved)| !is_cached(&cache, id, solved))
+            .map(|(id, solved)| (id.clone(), solved.version.clone()))
+            .collect(),
+    )
+}
+
+fn is_cached(cache: &Path, id: &str, solved: &Solved) -> bool {
+    let Ok(rel) = package_rel(id) else {
         return false;
     };
-    packages.iter().all(|(id, solved)| {
-        let Ok(rel) = package_rel(id) else {
-            return false;
+    // A lock from before the scope `hex/` was closed: the registry is
+    // asked, and refuses the name.
+    if !is_exact_version(&solved.version) || crate::manifest::hex_scope(id).is_some() {
+        return false;
+    }
+    let home = cache.join(rel);
+    let archive = home.join(format!("@{}.tar.gz", solved.version));
+    let extracted = home.join(format!("@{}", solved.version));
+    std::fs::read(&archive).is_ok_and(|bytes| hex_encode(&sha256(&bytes)) == solved.checksum)
+        && extracted.is_dir()
+        && native_crate(&extracted).is_ok()
+        && check_tree(&extracted).is_ok()
+}
+
+/// The packages [`fetch`] wrote to the cache since the last call, as (id,
+/// version): what `hex fetch` reports (T189, D301).
+pub fn take_downloads() -> Vec<(String, String)> {
+    std::mem::take(&mut *DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+static DOWNLOADS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// What [`clean_cache`] removed.
+pub struct Cleaned {
+    pub dir: PathBuf,
+    /// Package versions, each an extracted `@<version>`.
+    pub packages: usize,
+    pub bytes: u64,
+}
+
+/// Removes the whole package cache, `HEX_CACHE` or `~/.hex/cache` (T189,
+/// D302), and says how much it held. A path that is not absolute, `/`, or
+/// the home directory is refused, whatever `HEX_CACHE` says.
+pub fn clean_cache() -> Result<Cleaned, String> {
+    let dir = cache_dir().map_err(|d| d.message)?;
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if !dir.is_absolute() || dir.parent().is_none() || home.as_deref() == Some(dir.as_path()) {
+        return Err(format!(
+            "will not remove `{}`: it is not a cache directory\n  help: `HEX_CACHE` names the \
+             directory the cache lives in, as in `~/.hex/cache`; unset it, or point it at one \
+             of its own",
+            dir.display()
+        ));
+    }
+    let mut cleaned = Cleaned {
+        dir: dir.clone(),
+        packages: 0,
+        bytes: 0,
+    };
+    if std::fs::symlink_metadata(&dir).is_err() {
+        return Ok(cleaned);
+    }
+    measure(&dir, &mut cleaned);
+    std::fs::remove_dir_all(&dir).map_err(|e| format!("cannot remove `{}`: {e}", dir.display()))?;
+    Ok(cleaned)
+}
+
+fn measure(dir: &Path, into: &mut Cleaned) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+            continue;
         };
-        // A lock from before the scope `hex/` was closed: the registry is
-        // asked, and refuses the name.
-        if !is_exact_version(&solved.version) || crate::manifest::hex_scope(id).is_some() {
-            return false;
+        if meta.is_dir() {
+            let name = entry.file_name();
+            if name
+                .to_str()
+                .and_then(|n| n.strip_prefix('@'))
+                .is_some_and(is_exact_version)
+            {
+                into.packages += 1;
+            }
+            measure(&entry.path(), into);
+        } else {
+            into.bytes += meta.len();
         }
-        let home = cache.join(rel);
-        let archive = home.join(format!("@{}.tar.gz", solved.version));
-        let extracted = home.join(format!("@{}", solved.version));
-        std::fs::read(&archive).is_ok_and(|bytes| hex_encode(&sha256(&bytes)) == solved.checksum)
-            && extracted.is_dir()
-            && native_crate(&extracted).is_ok()
-            && check_tree(&extracted).is_ok()
-    })
+    }
 }
 
 /// The file in an extracted package that lists its files and their sha256.
@@ -1492,7 +1726,7 @@ fn tar_create(
     package: &Path,
     archive: &Path,
     files: &[String],
-    extra: Option<(&Path, &[String])>,
+    extras: &[(&Path, &[String])],
 ) -> Result<(), String> {
     let mut tar = Command::new("tar");
     tar.arg("-czf").arg(archive);
@@ -1502,8 +1736,8 @@ fn tar_create(
         tar.arg("--no-xattrs");
     }
     tar.arg("-C").arg(package).args(files);
-    if let Some((dir, added)) = extra {
-        tar.arg("-C").arg(dir).args(added);
+    for (dir, added) in extras {
+        tar.arg("-C").arg(dir).args(*added);
     }
     let status = tar
         // macOS tar would add `._` files with extended attributes.

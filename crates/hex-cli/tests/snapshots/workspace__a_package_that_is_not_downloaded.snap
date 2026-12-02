@@ -1,0 +1,14 @@
+---
+source: crates/hex-cli/tests/workspace.rs
+expression: stderr
+---
+error: `base` 1.2.0 is not downloaded, and the registry cannot be reached
+ --> <dir>/api/hex.toml:7:22
+  |
+7 | base = { workspace = true, as = "B" }
+  |                      ^^^^ this version is in `hex.lock` but not in the cache
+  |
+  = help: run `hex fetch` while the registry can be reached; a build needs no network afterwards
+  the registry said: <curl>
+
+hex: could not read `hex.toml` (1 error)

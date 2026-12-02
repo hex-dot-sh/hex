@@ -160,7 +160,12 @@ fn list(names: &[&str]) -> String {
         .join(", ")
 }
 
-fn show(files: &[ManifestFile]) -> ExitCode {
+pub(crate) fn show(files: &[ManifestFile]) -> ExitCode {
+    show_as(files, "could not read `hex.toml`")
+}
+
+/// [`show`] with its own last line: `what` could not be done.
+pub(crate) fn show_as(files: &[ManifestFile], what: &str) -> ExitCode {
     let mut n = 0;
     for manifest in files {
         for diagnostic in &manifest.diagnostics {
@@ -170,6 +175,6 @@ fn show(files: &[ManifestFile]) -> ExitCode {
         }
     }
     let plural = if n == 1 { "error" } else { "errors" };
-    eprintln!("hex: could not read `hex.toml` ({n} {plural})");
+    eprintln!("hex: {what} ({n} {plural})");
     ExitCode::from(FAILED)
 }

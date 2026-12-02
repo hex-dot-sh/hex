@@ -1,0 +1,5 @@
+---
+source: crates/hex-cli/tests/workspace.rs
+expression: cleaned(root.path())
+---
+removed 1 package (<size>) from <dir>/cache

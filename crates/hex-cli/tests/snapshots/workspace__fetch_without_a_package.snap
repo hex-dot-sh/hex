@@ -1,0 +1,6 @@
+---
+source: crates/hex-cli/tests/workspace.rs
+expression: stderr
+---
+hex fetch: no package here: there is no `hex.toml` in this folder
+  = help: run it in a package, or in a workspace

@@ -1,0 +1,5 @@
+---
+source: crates/hex-cli/tests/workspace.rs
+expression: cleaned(root.path())
+---
+the cache is empty (<dir>/cache)

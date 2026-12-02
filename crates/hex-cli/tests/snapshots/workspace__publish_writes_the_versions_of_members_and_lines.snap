@@ -1,0 +1,6 @@
+---
+source: crates/hex-cli/tests/workspace.rs
+expression: "stderr_of(&refused, root.path())"
+---
+hex publish: cannot publish `web`: dependency `contract` is `{ workspace = true }`, and the member `contract` 0.4.2 is not in the registry
+  help: publish it first: run `hex publish --registry <dir>/reg` in `contract/`; a member is found in the registry under its package name

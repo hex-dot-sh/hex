@@ -230,6 +230,29 @@ pub fn mounts(
     parsed: &Parsed,
     editor: bool,
 ) -> Result<Mounts, Vec<ManifestFile>> {
+    mounts_with(dir, file, parsed, editor, false)
+}
+
+/// [`mounts`] for `hex fetch` (T189, D301): packages are downloaded and
+/// `hex.lock` is written as for a build, and with `locked` a `hex.lock`
+/// that is missing or does not fit the manifests is an error, with nothing
+/// downloaded or written.
+pub fn mounts_for_fetch(
+    dir: &Path,
+    file: &SourceFile,
+    parsed: &Parsed,
+    locked: bool,
+) -> Result<Mounts, Vec<ManifestFile>> {
+    mounts_with(dir, file, parsed, false, locked)
+}
+
+fn mounts_with(
+    dir: &Path,
+    file: &SourceFile,
+    parsed: &Parsed,
+    editor: bool,
+    locked: bool,
+) -> Result<Mounts, Vec<ManifestFile>> {
     let name = parsed.name.as_str();
     let mut errors = Vec::new();
     // A member of a workspace: one `hex.lock` and one registry for all of
@@ -289,6 +312,7 @@ pub fn mounts(
             resolved: std::collections::BTreeMap::new(),
             lock_write: None,
             editor,
+            locked,
             offline: false,
             aliases: Vec::new(),
             local: local_modules(&root)
@@ -771,6 +795,8 @@ struct Walk<'a> {
     resolved: std::collections::BTreeMap<String, crate::registry::Solved>,
     /// For an editor: no download, no `hex.lock` written.
     editor: bool,
+    /// `hex fetch --locked`: `hex.lock` must be current as it is (D301).
+    locked: bool,
     /// `hex.lock` is current and the cache holds all it lists: the
     /// packages come from the cache, with no registry (R15).
     offline: bool,
@@ -871,6 +897,27 @@ fn resolve_versions(
         None => crate::registry::Pins::None,
     };
     let current = matches!(pins, crate::registry::Pins::Exact(_));
+    if walk.locked && !current {
+        let (what, because) = match &lock {
+            None => ("is missing", "there is no `hex.lock`"),
+            Some(_) => (
+                "is out of date",
+                "`hex.toml` changed since `hex.lock` was written",
+            ),
+        };
+        note(
+            walk.errors,
+            file,
+            Diagnostic::error(
+                format!("`hex.lock` {what}, and `--locked` does not write it"),
+                Span::empty(0),
+            )
+            .with_help(format!(
+                "{because}; run `hex fetch` without `--locked` to write it, and commit it"
+            )),
+        );
+        return;
+    }
     // Nothing to choose and nothing to download: no registry is asked, so
     // a build works without a network (R15).
     if let (true, Some(lock)) = (current, &lock) {
@@ -888,10 +935,70 @@ fn resolve_versions(
             walk.resolved = solved;
         }
         Err(error) => {
+            // A lock that fits `hex.toml` needs no choosing, only the
+            // packages: when some are not in the cache and the registry
+            // cannot be read, say so, and how to have them (D303).
+            if let (true, Some(lock)) = (current, &lock) {
+                if let Some(diagnostic) = not_downloaded(lock, &reqs, &error) {
+                    let origin = files[diagnostic.1].0.clone();
+                    note(walk.errors, &origin, diagnostic.0);
+                    return;
+                }
+            }
             let origin = files[error.origin].0.clone();
             note(walk.errors, &origin, *error.diagnostic);
         }
     }
+}
+
+/// The error for a build whose lock is current but whose cache lacks some
+/// of its packages while the registry gave `cause` (D303), and the index
+/// of the file it points into: the line of the first of them that a
+/// `hex.toml` names. `None` when the cache is complete, so the registry's
+/// own error is the one to show.
+fn not_downloaded(
+    lock: &crate::registry::Lock,
+    reqs: &[(usize, DepDecl)],
+    cause: &crate::registry::SolveError,
+) -> Option<(Diagnostic, usize)> {
+    let missing = crate::registry::missing_from_cache(&lock.packages)?;
+    let (first, rest) = missing.split_first()?;
+    let named = |id: &str| {
+        reqs.iter().find_map(|(origin, dep)| match &dep.source {
+            DepSource::Version { span, .. } if dep.key == id => Some((*origin, *span)),
+            _ => None,
+        })
+    };
+    let list: Vec<String> = missing
+        .iter()
+        .map(|(id, version)| format!("`{id}` {version}"))
+        .collect();
+    let message = if rest.is_empty() {
+        format!(
+            "{} is not downloaded, and the registry cannot be reached",
+            list[0]
+        )
+    } else {
+        format!(
+            "{} are not downloaded, and the registry cannot be reached",
+            list.join(", ")
+        )
+    };
+    let (origin, span) = named(&first.0)
+        .or_else(|| missing.iter().find_map(|(id, _)| named(id)))
+        .unwrap_or((0, Span::empty(0)));
+    let mut diagnostic = Diagnostic::error(message, span);
+    if span != Span::empty(0) {
+        diagnostic = diagnostic.with_label("this version is in `hex.lock` but not in the cache");
+    }
+    Some((
+        diagnostic.with_help(format!(
+            "run `hex fetch` while the registry can be reached; a build needs no network \
+             afterwards\n  the registry said: {}",
+            cause.diagnostic.message
+        )),
+        origin,
+    ))
 }
 
 /// The version requirements in `deps` and in the packages its `path`

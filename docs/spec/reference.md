@@ -705,8 +705,8 @@ slugify = "1.2"
 | `hex add --git <url> --tag v3.0.0 --dir v3` | Adds a commit of a git repository; `--rev` and `--branch` instead of `--tag`, and `--as` (not built yet) |
 | `hex add github.com/gofiber/fiber@v3.0.0` | The same, shorter: an argument that starts with a host is a git repository, and without `@` its highest version tag is taken (not built yet) |
 | `hex update` | Moves the `branch` dependencies to their newest commits (not built yet) |
-| `hex fetch` | Downloads what `hex.lock` names, so that a build needs no network; `--locked` fails when `hex.lock` would change (not built yet) |
-| `hex cache clean` | Empties the cache of downloaded packages in `~/.hex/cache` (not built yet) |
+| `hex fetch` | Downloads what `hex.lock` names, so that a build needs no network; `--locked` fails when `hex.lock` would change |
+| `hex cache clean` | Empties the cache of downloaded packages in `~/.hex/cache` |
 
 ### Native code from Rust
 
