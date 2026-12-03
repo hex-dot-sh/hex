@@ -3681,7 +3681,7 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     `peek`. `cargo test` penuh lolos kecuali tiga test yang membangun
     crate native dan gagal karena DNS `index.crates.io`; ketiganya lolos
     saat diulang. Linux arm64 `--quick` lolos (1.151 test).
-- [ ] **T259: Biaya panggilan pembanding `Array.sort`** (D280).
+- [x] **T259: Biaya panggilan pembanding `Array.sort`** (D280, D318).
   - **Terukur (T229):** sort 100.000 record menurut satu field 4.390
     instruksi per record (Go 711, Rust 280), sekitar 250 instruksi per
     perbandingan (Go sekitar 42); waktu 2,6x Go, 10,8x Rust. Survei di
@@ -3707,6 +3707,56 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     pembanding yang menangkap variabel `mut`, array di dalam `Shared`.
     A/B dengan `bench/records/run.sh` (bagian sort) dan `bench/micro`,
     `bench/check.sh --stats-only`, Linux arm64 `--quick`.
+  - **Sebab, per bagian** (2026-12-03, A/B dengan salinan `toSorted`
+    sebagai fungsi pengguna, 100.000 record × 20, angkanya di D318): dari
+    3.154 M instruksi, panggilan pembanding sekitar 9%, `compare` generik
+    0; yang besar adalah `push` ke array baru setiap pass dengan alokasi
+    dan pelepasannya (sekitar 450 M), jumlah pass (17), dan `inc`/`dec`
+    elemen (sekitar 380 M).
+  - **Yang diubah (D318 (a), hanya `lib/core/Array.hex`):** `toSorted`
+    mengurutkan potongan 8 elemen dengan insertion sort (elemen hanya
+    maju melewati yang lebih besar sungguhan, jadi tetap stabil), lalu
+    menggabung potongan berpasangan dari satu buffer ke buffer lain,
+    ditulis per indeks; kedua buffer bertukar setiap pass, jadi seluruh
+    sort memakai dua array. Perbandingan, urutan hasil dan kestabilan
+    sama; `xs` tidak pernah berubah (salinan-saat-tulis), juga kalau
+    pembanding panic di tengah pass.
+  - **Angka** (`--release`, macOS arm64; `bench/records/run.sh` bagian
+    sort, compiler sebelum dan sesudah; `bench/micro/arr` lewat `m.sh`):
+
+    | | sebelum | sesudah | Go |
+    |---|---:|---:|---:|
+    | `sort × 20`, ms | 185,6 | 141,4 | 163,5 |
+    | `sort × 20`, juta instruksi | 3.167,3 | 2.469,6 | 1.446,5 |
+    | per record per putaran | 1.584 | 1.235 | 723 |
+    | `records.sort.hex.inc` / `dec` | 3.400.004 / 3.500.042 | 3.541.312 / 3.641.320 | |
+    | `records.sort.hex.allocated` | 100.036 | 100.006 | |
+    | `arr/sortInt` 1.000.000, juta instruksi / ms | 976,3 / 111,5 | 940,6 / 107,9 | |
+    | `arr/sortInPlace` 1.000.000, juta instruksi | 976,2 | 940,5 | |
+    | `arr/sortStr` 300.000, juta instruksi | 959,9 | 847,2 | |
+    | `arr/sortRec` 500.000, juta instruksi | 1.312,4 | 1.105,7 | |
+
+  - **Target:** menurut waktu **tercapai**: `records.sort` 0,86x Go
+    (sebelumnya 1,13x di run yang sama; 2,6x saat T229). Menurut
+    instruksi **belum**: 1,71x Go, bukan 1,5x. `arr/sortInt` tidak
+    melambat (−3,7% instruksi, −3% waktu). `inc`/`dec` naik 4% (satu
+    pasang per elemen yang ditulis ke buffer, dulu `push` lalu pelepasan
+    array lama); baseline stats darwin-arm64 diperbarui untuk itu,
+    baseline Linux (masih sebelum T258) menunggu cek penuh akhir fase.
+    Sisa selisih instruksi adalah `inc`/`dec` satu per elemen per pass:
+    hanya D318 (c) (sort indeks untuk elemen yang dihitung, lewat
+    intrinsik) atau (d) (memindah tanpa hitungan, IR baru) yang
+    menghapusnya; keduanya tidak dijadikan tugas sekarang.
+  - **Test:** test `sort`/`toSorted` yang ada lolos tanpa diubah (yang
+    ada hampir semua 8 elemen atau kurang, jadi hanya insertion sort).
+    Baru, e2e `sort_is_stable_and_a_panic_in_its_comparator_changes_nothing`
+    (kedua backend, HEX_LEAK_CHECK): panjang 0–70, 127–129, 1.000 dan
+    4.097 dengan banyak kunci sama, dicocokkan dengan sort stabil biasa,
+    naik dan turun, juga hasil yang diurutkan lagi; panic di pembanding
+    di potongan insertion dan di pass merge, pada array yang dipegang di
+    luar task dan yang milik task sendiri; `Shared.modify` yang
+    pembandingnya panic meninggalkan nilai lama, lalu `sort` di dalam
+    `Shared`; pembanding yang membaca dan mengubah variabel `let mut`.
 - [x] **T260: `Html.css`, `safeUrl` dan escape lebih cepat** (library
   dan satu fungsi runtime, tanpa compiler). Diukur sesi perencana
   2026-12-01: halaman dengan head, nav, hero, 50 baris dari array record

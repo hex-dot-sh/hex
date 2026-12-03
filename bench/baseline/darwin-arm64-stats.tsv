@@ -70,11 +70,11 @@ records.mapfilter.hex.unshared	0	count
 records.mapfilter.hex.arena	0	count
 records.mapfilter.hex.promoted	0	count
 records.mapfilter.hex.immortal	0	count
-records.sort.hex.allocated	100036	count
-records.sort.hex.bytes	6402304	count
-records.sort.hex.freed	100036	count
-records.sort.hex.inc	3400004	count
-records.sort.hex.dec	3500042	count
+records.sort.hex.allocated	100006	count
+records.sort.hex.bytes	6400384	count
+records.sort.hex.freed	100006	count
+records.sort.hex.inc	3541312	count
+records.sort.hex.dec	3641320	count
 records.sort.hex.atomic_inc	0	count
 records.sort.hex.atomic_dec	0	count
 records.sort.hex.shared	0	count

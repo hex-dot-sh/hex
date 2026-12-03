@@ -544,38 +544,64 @@ pub let every = (xs: array<'a>, test: 'a => bool): bool => !some(xs, x => !test(
 */
 pub let toSorted = (xs: array<'a>, cmp: ('a, 'a) => int): array<'a> => {
   let n = length(xs)
+  // Two buffers for the whole sort: each pass merges from one into the
+  // other, and they swap.
   let mut from = xs
-  // Runs of `width` elements are sorted; each pass merges them in pairs.
-  let mut width = 1
+  let mut into = xs
+  // Runs of 8 elements are sorted by insertion first (D318): an element
+  // moves left only past one strictly greater.
+  let mut run = 0
+  while run < n {
+    let end = smaller(run + 8, n)
+    let mut a = run + 1
+    while a < end {
+      let x = from[a]
+      let mut b = a
+      while b > run && cmp(x, from[b - 1]) < 0 {
+        from[b] = from[b - 1]
+        b = b - 1
+      }
+      from[b] = x
+      a = a + 1
+    }
+    run = end
+  }
+  // Each pass merges the runs of `width` elements in pairs.
+  let mut width = 8
   while width < n {
-    let mut into = withCapacity(n)
     let mut start = 0
     while start < n {
       let middle = smaller(start + width, n)
       let end = smaller(middle + width, n)
       let mut i = start
       let mut j = middle
+      let mut k = start
       while i < middle && j < end {
         // Only a strictly smaller element from the right run goes first.
         if cmp(from[j], from[i]) < 0 {
-          into->push(from[j])
+          into[k] = from[j]
           j = j + 1
         } else {
-          into->push(from[i])
+          into[k] = from[i]
           i = i + 1
         }
+        k = k + 1
       }
       while i < middle {
-        into->push(from[i])
+        into[k] = from[i]
         i = i + 1
+        k = k + 1
       }
       while j < end {
-        into->push(from[j])
+        into[k] = from[j]
         j = j + 1
+        k = k + 1
       }
       start = end
     }
+    let done = from
     from = into
+    into = done
     width = width * 2
   }
   from
