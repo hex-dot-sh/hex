@@ -3686,6 +3686,148 @@ Ok([2, 3]) Error("no") Ok([])
 }
 
 #[test]
+fn sort_is_stable_and_a_panic_in_its_comparator_changes_nothing() {
+    // T259 (D318): `toSorted` sorts runs of 8 by insertion, then merges
+    // them between two buffers. Every length up to 70 and some longer ones
+    // come out in the order of a plain stable sort, the array given is
+    // unchanged, and so is one a comparator panics on in the middle of a
+    // pass, in a `Shared` too; a comparator reads and sets `let mut`
+    // variables. Nothing is released twice or left (HEX_LEAK_CHECK).
+    let run = run(
+        "sortpanic",
+        r#"type item = {key: int, name: string}
+
+let shown = (r: result<'a, Task.panic>): string where 'a: Show =>
+  switch r {
+  | Ok(v) => `ok ${v}`
+  | Error(p) => `panic: ${p.message}`
+  }
+
+let items = (n: int, keys: int): array<item> =>
+  Array.fromInitializer(n, i => {key: (i * 7919 + 13) % keys, name: `${i}`})
+
+// A plain stable sort: the items of each key, in their order.
+let reference = (xs: array<item>, keys: int, down: bool): array<item> => {
+  let mut out = []
+  for k in 0 to keys - 1 {
+    let key = if down { keys - 1 - k } else { k }
+    xs->Array.forEach(x => if x.key == key { out->Array.push(x) })
+  }
+  out
+}
+
+let names = (xs: array<item>): string => xs->Array.map(x => x.name)->Array.join(",")
+
+let sorts = (n: int, keys: int): bool => {
+  let xs = items(n, keys)
+  let before = names(xs)
+  let up = xs->Array.toSorted((a, b) => compare(a.key, b.key))
+  let down = xs->Array.toSorted((a, b) => compare(b.key, a.key))
+  let mut inPlace = xs
+  inPlace->Array.sort((a, b) => compare(a.key, b.key))
+  let want = names(reference(xs, keys, false))
+  let again = up->Array.toSorted((a, b) => compare(a.key, b.key))
+  let back = down->Array.toSorted((a, b) => compare(a.key, b.key))
+  names(up) == want && names(inPlace) == want && names(again) == want
+    && names(down) == names(reference(xs, keys, true))
+    && names(back) == names(reference(down, keys, false)) && names(xs) == before
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut bad = []
+  let sizes = Array.concat(Array.fromInitializer(71, i => i), [127, 128, 129, 1000, 4097])
+  sizes->Array.forEach(n => {
+    let many = if n < 40 { n + 1 } else { 40 }
+    if !sorts(n, 5) || !sorts(n, many) { bad->Array.push(n) }
+  })
+  Console.log(bad)
+
+  let ints = Array.fromInitializer(5000, i => (i * 7919) % 5003 - 2500)
+  let sorted = ints->Array.toSorted(compare)
+  let mut ordered = true
+  for i in 1 to 4999 { if sorted[i - 1] > sorted[i] { ordered = false } }
+  Console.log((ordered, sorted->Array.reduce(0, (a, x) => a + x) == ints->Array.reduce(0, (a, x) => a + x)))
+
+  // A panic in the insertion runs and one in a merge pass.
+  let big = items(1000, 5)
+  let before = names(big)
+  [10, 5000]->Array.forEach(at => {
+    Console.log(shown(Task.isolate(() => {
+      let mut ys = big
+      let mut calls = 0
+      ys->Array.sort((a, b) => {
+        calls = calls + 1
+        if calls == at { panic(`comparison ${at}`) }
+        compare(a.key, b.key)
+      })
+      Array.length(ys)
+    })))
+    Console.log(shown(Task.isolate(() => {
+      let mut own = items(1000, 5)
+      let mut calls = 0
+      own->Array.sort((a, b) => {
+        calls = calls + 1
+        if calls == at { panic(`own ${at}`) }
+        compare(a.key, b.key)
+      })
+      Array.length(own)
+    })))
+  })
+  Console.log(names(big) == before)
+
+  let s = Shared.make(items(300, 5))
+  let first = names(s->Shared.get)
+  Console.log(shown(Task.isolate(() => s->Shared.modify((mut v) => {
+    let mut calls = 0
+    v->Array.sort((a, b) => {
+      calls = calls + 1
+      if calls == 1500 { panic("shared") }
+      compare(a.key, b.key)
+    })
+    calls
+  }))))
+  Console.log(names(s->Shared.get) == first)
+  let _ = s->Shared.update(v => v->Array.toSorted((a, b) => compare(a.key, b.key)))
+  s->Shared.modify((mut v) => v->Array.sort((a, b) => compare(b.key, a.key)))
+  let wanted = reference(reference(items(300, 5), 5, false), 5, true)
+  Console.log(names(s->Shared.get) == names(wanted))
+
+  // The comparator reads a `let mut` set after it was written, and counts.
+  let mut descending = false
+  let mut calls = 0
+  let mut zs = items(100, 5)
+  descending = true
+  zs->Array.sort((a, b) => {
+    calls = calls + 1
+    if descending { compare(b.key, a.key) } else { compare(a.key, b.key) }
+  })
+  Console.log((names(zs) == names(reference(items(100, 5), 5, true)), calls >= 99, calls < 1000))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+[]
+(true, true)
+panic: comparison 10
+panic: own 10
+panic: comparison 5000
+panic: own 5000
+true
+panic: shared
+true
+true
+(true, true, true)
+"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn arrays_options_and_results_like_javascript() {
     // T152 (D92): the in-place functions change a `let mut` array, through
     // a field too; the others return a new array.
