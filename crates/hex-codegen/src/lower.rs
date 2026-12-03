@@ -2573,10 +2573,12 @@ impl Builder<'_, '_> {
     }
 
     /// `s->Shared.update(n => n + e)`, `e + n` or `n - e` on an `int`,
-    /// where `e` is a literal or a variable: one atomic addition, unless an
-    /// update holds the lock, which this then waits for through the
-    /// stdlib's `update` (D56). Overflow panics at the operator, as in the
-    /// closure.
+    /// where `e` calls nothing and does not use `n` ([`Self::call_free`]):
+    /// one atomic addition, unless an update holds the lock, which this
+    /// then waits for through the stdlib's `update` (D56, D321 (e3)). `e`
+    /// is worked out first, before the addition counts itself in the cell,
+    /// so its panic changes nothing, as in the closure; overflow panics at
+    /// the operator.
     fn atomic_update(&mut self, callee: &Expr, id: DefId, values: &[&Expr]) -> Option<VarId> {
         let def = self.cx.res.def(id);
         let module = self.cx.res.file_modules.get(def.file as usize)?;
@@ -2629,8 +2631,7 @@ impl Builder<'_, '_> {
             matches!(&e.kind, ExprKind::Var(path)
                 if path.segments.len() == 1 && path.last().text == name.text)
         };
-        let simple =
-            |e: &Expr| !is_param(e) && matches!(&e.kind, ExprKind::Int { .. } | ExprKind::Var(_));
+        let simple = |e: &Expr| self.call_free(e, &name.text);
         let (delta, op, runtime) = match op {
             BinaryOp::Add if is_param(lhs) && simple(rhs) => (rhs, ArithOp::Add, "hex_shared_add"),
             BinaryOp::Add if is_param(rhs) && simple(lhs) => (lhs, ArithOp::Add, "hex_shared_add"),
@@ -2668,6 +2669,73 @@ impl Builder<'_, '_> {
             else_,
         });
         Some(result)
+    }
+}
+
+impl Builder<'_, '_> {
+    /// Whether `e` calls no function, Hex's or the stdlib's, and does not
+    /// use the variable `param`: literals, variables, fields, indexes of
+    /// arrays, operators on numbers, `bool` and `char`, and `if`. Such an
+    /// `e` does the same wherever it runs, so an atomic `update` may work
+    /// it out before the addition (D321 (e3)).
+    fn call_free(&self, e: &Expr, param: &str) -> bool {
+        let plain = |e: &Expr| {
+            matches!(
+                self.type_at(e.span),
+                Type::Con(
+                    TyCon::Int
+                        | TyCon::I8
+                        | TyCon::I16
+                        | TyCon::I32
+                        | TyCon::I64
+                        | TyCon::I128
+                        | TyCon::U8
+                        | TyCon::U16
+                        | TyCon::U32
+                        | TyCon::U64
+                        | TyCon::U128
+                        | TyCon::Float
+                        | TyCon::F32
+                        | TyCon::Bool
+                        | TyCon::Char,
+                    _,
+                )
+            )
+        };
+        match &e.kind {
+            ExprKind::Int { .. }
+            | ExprKind::Float { .. }
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_) => true,
+            ExprKind::Var(path) => !(path.segments.len() == 1 && path.last().text == param),
+            ExprKind::Field { value, .. } => self.call_free(value, param),
+            ExprKind::Index { value, index } => {
+                matches!(self.type_at(value.span), Type::Con(TyCon::Array, _))
+                    && self.call_free(value, param)
+                    && self.call_free(index, param)
+            }
+            ExprKind::Unary { operand, .. } => plain(operand) && self.call_free(operand, param),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                plain(lhs) && plain(rhs) && self.call_free(lhs, param) && self.call_free(rhs, param)
+            }
+            ExprKind::If {
+                cond,
+                then_block,
+                else_branch: Some(else_branch),
+            } => {
+                self.call_free(cond, param)
+                    && self.call_free(then_block, param)
+                    && self.call_free(else_branch, param)
+            }
+            ExprKind::Block(stmts) => match stmts.as_slice() {
+                [hex_syntax::ast::Stmt {
+                    kind: StmtKind::Expr(e),
+                    ..
+                }] => self.call_free(e, param),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 }
 

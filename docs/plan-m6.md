@@ -3286,7 +3286,7 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     bawah beban, yang lolos sendiri dan di run penuh berikutnya); `cargo
     clippy` bersih; `bench/check.sh --stats-only` tanpa regresi; Linux
     arm64 `--quick` lolos (1.057 test).
-- [ ] **T251: Membangunkan task tanpa antrian global, dan kunci
+- [x] **T251: Membangunkan task tanpa antrian global, dan kunci
   `Shared` yang tidak selalu serah-terima.**
   - **Terukur:** `conc/pingPong` 9,4x Go (14x waktu), `conc/sharedRec`
     42x; 66% sampel di `__psynch_mutexwait`.
@@ -3301,6 +3301,83 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     menganggur) tetap.
   - **Ikut di sini:** `Shared.update(t => t + f(i))` pada `int` memakai
     jalur kunci (634 instruksi), sedangkan `t => t + w` atomik (125).
+  - **Catatan hasil (2026-12-03; D321, diusulkan dan diterima Damaera;
+    macOS arm64 M3 Pro 11 inti, `--release`, instruksi terkecil dari 3
+    run, load 4–8; "sebelum" dibangun dari `HEAD` sebelum tugas ini):**
+    - **Scheduler (D321 (a1), (b1)):** task yang dibangunkan oleh worker
+      masuk slot `next` worker itu (`sched.rs`, thread-local `NEXT`) dan
+      dijalankan sebelum deque-nya; isi lama slot ke deque sendiri.
+      Mengisi slot tidak membangunkan worker lain; paling banyak 61 task
+      berturut-turut dari slot; sebelum panggilan blocking (D130) dan saat
+      worker diganti cadangan, slot dikosongkan. Yang dibangunkan thread
+      lain (reactor, timer) tetap ke injector.
+    - **Kunci `Shared` (D321 (c1), (d1)):** word atomik `LOCKED`/`QUEUED`
+      di sel; tanpa rebutan satu CAS, tanpa mutex. Yang berebut berputar
+      sampai 300 `spin_loop` (tidak dengan satu worker), lalu mengantre.
+      Melepas kunci membebaskannya dan membangunkan penunggu pertama, yang
+      berputar lagi lalu kembali ke depan antrean; penunggu yang sudah
+      1 ms diserahi kunci langsung. Berputar juga sesudah dibangunkan
+      ternyata perlu: tanpanya `sharedMap` (critical section panjang)
+      4,9 → 6,3 s, dengannya 3,7 s.
+    - **(e3), (e4):** `n => n + e` atomik kalau `e` tidak memanggil fungsi
+      (`call_free` di `lower.rs`; `e` dihitung sebelum penjumlahan).
+      Pembatalan dicek di dalam `hex_shared_lock`, jadi stdlib memanggil
+      satu `holds` alih-alih `reentered` dan `cancelled`; `cancelled()`
+      tidak lagi menyalin `Arc` scope. Guard tetap memegang referensi ke
+      sel: `update` bisa menerima referensi terakhir sebagai `owned` dan
+      melepasnya sesudah `get` (test `m2_acceptance_no_leaks...` crash
+      saat referensi itu dicoba dihapus). Doc `Shared.update` dan
+      reference §12 menyebut giliran tanpa urutan tetap dan bentuk `e`.
+    - **Angka** (8 worker kecuali disebut; Go dari `bench/micro/conc`):
+
+      | Program | sebelum | sesudah | Go |
+      | --- | --- | --- | --- |
+      | `pingPong` 1 juta | 58–65 G, 6,1–6,8 s | 4,1 G, 0,28 s | 3,6 G, 0,23 s |
+      | `sharedRec` 4 juta | 122–125 G, 13,0 s | 12,5 G, 0,97–1,27 s | 1,7 G, 0,45 s |
+      | `spawn` 200 ribu | 24,4–24,9 G, 2,1 s | 7,6–8,0 G, 0,7 s | 0,6 G, 0,04 s |
+      | `pipe` 5 juta | 2,9 G, 0,18 s | 2,0 G, 0,09 s | 2,6 G, 0,15 s |
+      | `taskMap` 200 ribu | 7,4 G, 0,65 s | 7,1–7,8 G, 0,65 s | 0,6 G, 0,03 s |
+      | `sharedMap` 2 juta | 55 G, 4,8 s | 38 G, 3,7 s | 2,0 G, 0,30 s |
+      | `sharedMapParts` 2 juta | 10,8 G, 0,57 s | 6,2 G, 0,20 s | |
+      | `sharedWork` 400 ribu | 27 G, 2,4 s | 12,5 G, 0,50 s | |
+      | `fanout` 400 ribu | 18 G, 1,19 s | 17 G, 1,05 s | |
+
+      `sharedInt`, `sharedOne`, `sharedRead` dan `work8` sama. Dengan
+      satu worker: `pingPong` 4,37 → 4,13 G, `sharedRec` 5,15 → 4,30 G,
+      `spawn` dan `taskMap` sama. Uji kelaparan (`fair.hex` D321: putaran
+      ping-pong yang sudah lewat saat task ketiga selesai, dari 300 ribu):
+      1 worker 0 → 3.068, semua worker 1.129 → 25.944. Jalur kunci per
+      update, satu task: `t => t + work(i)` 631 → 428 instruksi, record
+      1.143 → 940; `t => t + xs[i] * 2` kini atomik (36).
+    - **A/B lain:** `bench/micro/cow` sama dalam instruksi di semua mode.
+      `bench/http` (plaintext dan json, 1/4/64/256 koneksi, dua putaran
+      bergantian) dalam ±3%, CPU sama. `bench/ws` (tiga putaran): echo
+      149–173 → 166–176 ribu pesan/s, p50 0,35–0,39 → 0,31–0,32 ms (64
+      koneksi) dan 1,24–1,27 → 1,09–1,16 ms (256), tetapi p99 1,0–1,1 →
+      1,3–1,6 ms (64) dan 5,4–6,4 → 7,8–9,4 ms (256): task di slot
+      menunggu worker-nya alih-alih diambil worker yang menganggur
+      (D321 (a1)). Fan-out room 264–296 → 257–287 ribu/s, p99 4,5–5,3 →
+      3,7–5,5 ms.
+    - Test: e2e `woken_tasks_and_the_shared_lock` (ping-pong dengan task
+      ketiga yang tidak kelaparan, 16 task pada satu record, `int` lewat
+      kunci dan `SharedMap`, `panic` di `f` saat berebut, pembatalan saat
+      menunggu kunci, penjumlahan atomik tanpa panggilan; semua worker
+      dan satu, kedua backend, cek bocor); unit
+      `the_lock_goes_to_a_task_that_waited_long` (aturan 1 ms); snapshot
+      `shared_additions_without_calls`. `bench/check.sh --stats-only`
+      tanpa regresi. `cargo test --workspace` di macOS: 1.208 lolos, 0
+      gagal (termasuk ulangan `--release`). Linux arm64 `--quick`
+      (`CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=4`): 1.205 lolos, contoh
+      T56 lolos; `a_remote_repository_is_read_with_git` (T190) gagal di
+      Docker seperti biasa dan dilewati.
+    - `a_thousand_event_streams` (T213) gagal di Linux arm64 saat test
+      lain berjalan bersamaan (2 dari 3; sendirian lolos): memori sesudah
+      putaran ketiga 20% + 4 MB di atas putaran pertama. Bukan kebocoran:
+      dengan beban CPU yang sama, enam putaran naik ke 52–55 MB baik dengan
+      maupun tanpa slot; dengan slot putaran pertama lebih rendah (33
+      lawan 40 MB), karena lebih sedikit thread yang sudah menyentuh
+      allocator. Test sekarang enam putaran dan membandingkan putaran
+      keenam dengan yang ketiga.
 - [x] **T252: `Map.update`, dan tulis ke map di dalam `Shared` tanpa
   menyalin seluruhnya.**
   - **Terukur:** group-by (`get`, `push`, `set`) kuadratik: 200 ribu

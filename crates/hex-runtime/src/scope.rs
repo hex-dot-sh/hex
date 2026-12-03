@@ -369,7 +369,15 @@ impl Overrides {
 
 /// Whether the running code's scope, or one it is inside, is cancelled.
 pub fn cancelled() -> bool {
-    current().is_some_and(|scope| scope.is_cancelled())
+    let Some(header) = current_header() else {
+        return false;
+    };
+    // SAFETY: as in `current`; the scope is only looked at, so no
+    // reference of its own is needed.
+    unsafe {
+        let scope = (*header).scope;
+        !scope.is_null() && (*scope).is_cancelled()
+    }
 }
 
 /// Parks the running task until `ready` holds, or until it is cancelled;

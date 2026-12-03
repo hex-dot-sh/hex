@@ -1065,16 +1065,17 @@ impl Builder<'_, '_> {
             (("Shared", "reentered"), []) => {
                 self.let_(Ty::Bool, Value::Runtime("hex_shared_reentered", Vec::new()))
             }
+            // Whether the guard of `Shared.lock` holds the lock: not when the
+            // task was cancelled or holds it already.
+            (("Shared", "holds"), [guard]) => {
+                self.let_(Ty::Bool, Value::Runtime("hex_shared_holds", vec![*guard]))
+            }
             // The closure of `Shared.modify`, which the compiler made give
             // back its parameter (D56): the same object.
             (("Shared", "givesBack"), [closure]) => *closure,
-            (
-                (
-                    "Fs" | "Shared" | "Net" | "Dns" | "Dgram" | "Tls" | "Http" | "Process",
-                    "cancelled",
-                ),
-                [],
-            ) => self.let_(Ty::Bool, Value::Runtime("hex_task_cancelled", Vec::new())),
+            (("Fs" | "Net" | "Dns" | "Dgram" | "Tls" | "Http" | "Process", "cancelled"), []) => {
+                self.let_(Ty::Bool, Value::Runtime("hex_task_cancelled", Vec::new()))
+            }
             // The panic the runtime recorded for the scope (T68), or the
             // task's cancellation (T69).
             (

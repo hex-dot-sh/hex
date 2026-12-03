@@ -589,9 +589,9 @@ Task.scope(s => {
 | `Channel.receive(rx)` | Waits for the next value: `None` once the last sender is dropped and the channel is empty |
 | `for x in rx` | Receives until the last sender is dropped |
 
-- **Reads never wait.** `get` returns an immutable snapshot, so readers and writers never block each other; updates to one `Shared` value run one at a time.
+- **Reads never wait.** `get` returns an immutable snapshot, so readers and writers never block each other; updates to one `Shared` value run one at a time, taking turns in no fixed order, though one that has waited a millisecond goes next.
 - **All or nothing.** `modify` gives `f` a copy to change and stores it when `f` returns, so a panic in `f` leaves the old value. The copy is shallow: only the parts `f` changes are copied. A `Map` copies the arrays that hold its entries, so a change to a `Shared` map costs its size; a large map that tasks change often belongs in a `SharedMap`, whose change copies one part. A `SharedMap` has no change across several keys, and its `size`, `entries` and `forEach` read the parts one after another rather than one snapshot.
-- **Hex picks the method.** A number updates with a single atomic instruction and larger values with a short internal lock; code never sees a lock.
+- **Hex picks the method.** A number updates with a single atomic instruction and larger values with a short internal lock; code never sees a lock. For an `int`, `n => n + e` and `n => n - e` are atomic when `e` calls no function.
 - **Crossing tasks:** a task may capture immutable values, `Shared` values and channels; `let mut` variables cannot cross.
 - **Cancellation** takes effect at io calls and other suspension points.
 - **Asking a task** and **publishing to many**: `receive` waits for one answer, with `Task.timeout` as its limit, and `trySend` lets a publisher drop a message for a subscriber that is behind and forget one that is gone. `Closed` wins when a channel is both full and closed.

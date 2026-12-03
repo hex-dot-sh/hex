@@ -11031,4 +11031,17 @@ Masih di sini (2026-11-14):
   kunci scope dan `HashMap` per tunggu); mencoba `try_lock` berputar
   pada mutex antrean tidak memberi hasil yang jelas di mesin sibuk, jadi
   itu tidak termasuk di sini.
-- **Status:** terbuka
+- **Keputusan (Damaera, 2026-12-03):** usulan diterima: (a1), (b1),
+  (c1) dengan ambang 1 ms, (d1), dan (e3) bersama (e4) serta saran di
+  doc dari (e1).
+- **Hasil (T251):** angka lengkap di catatan T251. Dua hal yang tidak
+  terlihat di prototipe: (1) penunggu yang dibangunkan lalu kalah
+  berputar lagi sebelum kembali ke antrean (masih (d1)); tanpanya
+  `sharedMap` (critical section panjang) lebih lambat dari sebelumnya
+  (4,9 → 6,3 s), dengannya 3,7 s. (2) Dari (e4), guard tanpa referensi
+  ke sel tidak aman: `update` bisa menerima referensi terakhir sebagai
+  `owned`; yang tersisa dari (e4) adalah pembatalan yang dicek di dalam
+  kunci dan `cancelled()` tanpa menyalin `Arc` (631 → 428 instruksi).
+  Harga (a1): p99 echo `bench/ws` naik (256 koneksi 5,4–6,4 → 7,8–9,4
+  ms) sementara p50 dan throughput sedikit membaik.
+- **Status:** diputuskan (Damaera, 2026-12-03); selesai di T251

@@ -39,14 +39,14 @@ Shared.get(s) == [1, 2]
 ```
 */
 pub let get: t<'a> => 'a
-// Takes the cell's lock, waiting while another update holds it. A
-// cancelled task stops waiting, and its guard holds nothing.
+// Takes the cell's lock, waiting while another update holds it. The guard
+// holds nothing when the task is cancelled, or holds the lock already.
 let lock: t<'a> => guard
+// Whether a guard holds its cell's lock.
+let holds: guard => bool
 // Puts the new value in the cell of a guard that holds its lock.
 let put: (guard, 'a) => unit
-// Whether the task was cancelled (reference §12), and the unwinding it
-// then does (T69).
-let cancelled: () => bool
+// The unwinding a cancelled task does (T69).
 let stop: () => unit
 // Whether the `lock` just made was refused because this task holds the
 // cell's lock already: an `update` or `modify` inside its own (R21).
@@ -62,7 +62,9 @@ let again = (): unit =>
 let givesBack: ('a => 'b) => 'a => ('b, 'a)
 
 /**
-`update(s, f)` replaces the value with `f(value)` and returns the new value. `f` runs exactly once on the latest value, and a panic in `f` leaves the old value. On an `int`, `n => n + e` and `n => n - e` are one atomic addition.
+`update(s, f)` replaces the value with `f(value)` and returns the new value. `f` runs exactly once on the latest value, and a panic in `f` leaves the old value. Updates that wait for each other take turns in no fixed order, but one that has waited a millisecond goes next.
+
+On an `int`, `n => n + e` and `n => n - e` are one atomic addition when `e` calls no function: literals, variables, fields, array items, operators and `if`. With a call in `e`, work it out first, as in `let w = f(i)` and then `n => n + w`, to get the atomic addition.
 
 ## Examples
 
@@ -74,8 +76,10 @@ Shared.get(s) == 2
 */
 pub let update = (s: t<'a>, f: 'a => 'a): 'a => {
   let held = lock(s)
-  again()
-  if cancelled() { stop() }
+  if !holds(held) {
+    again()
+    stop()
+  }
   let value = f(get(s))
   held->put(value)
   value
@@ -99,8 +103,10 @@ Shared.get(s) == [1, 2]
 pub let modify = (s: t<'a>, f: 'a => 'b): 'b => {
   let change = givesBack(f)
   let held = lock(s)
-  again()
-  if cancelled() { stop() }
+  if !holds(held) {
+    again()
+    stop()
+  }
   let (result, value) = change(get(s))
   held->put(value)
   result
