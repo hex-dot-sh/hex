@@ -9,8 +9,12 @@
 //! counts are inserted afterwards, as for any function.
 //!
 //! A writer takes the value and returns a `Json.t`. A reader takes a
-//! `Json.t` and the path to it (`$.items[2]`) and returns
-//! `result<ty, Json.decodeError>`; `fromJson` calls it with `$`.
+//! `Json.t` and returns `result<ty, Json.decodeError>`, with an error path
+//! relative to that JSON (`.id`, `[2].id`): whoever reads a field, an
+//! element or a payload puts its step in front when an error comes back, so
+//! a read that succeeds builds no path (T255). Where a path is known
+//! (`fromJson`, whose path is `$`, and the readers `Flag` and `Fuzz` are
+//! handed) a wrapper puts it in front.
 
 use std::collections::HashMap;
 
@@ -56,8 +60,13 @@ enum Form {
 
 /// One function of the JSON form of a type.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
 enum Role {
     Write,
+    /// The reader: JSON in, `result` out, error paths relative.
+    Body,
+    /// The reader as a function of the JSON and the path to it, for what is
+    /// handed a reader that takes both.
     Read,
     /// `fromJson`: the reader at `$`.
     Entry,
@@ -130,19 +139,19 @@ impl Lowerer<'_> {
     /// The writer, reader or entry of `ty`, written the first time.
     /// `text` is `@Json.string`: a number as a string.
     fn json_codec(&mut self, role: Role, ty: &Type, text: bool, at: Span) -> FuncId {
-        let key = (
-            role == Role::Write,
-            role == Role::Entry,
-            text,
-            format!("{ty:?}"),
-        );
+        let key = (role as u8, text, format!("{ty:?}"));
         if let Some(func) = self.json_codecs.get(&key) {
             return *func;
         }
         let stored = self.ty(ty, at);
         let (verb, params, vars) = match role {
             Role::Write => ("toJson", vec![VarId(0)], vec![stored]),
-            Role::Read => ("readJson", vec![VarId(0), VarId(1)], vec![Ty::Obj, Ty::Obj]),
+            Role::Body => ("readJson", vec![VarId(0)], vec![Ty::Obj]),
+            Role::Read => (
+                "readJsonAt",
+                vec![VarId(0), VarId(1)],
+                vec![Ty::Obj, Ty::Obj],
+            ),
             Role::Entry => ("fromJson", vec![VarId(0)], vec![Ty::Obj]),
         };
         let func = self.add(Function {
@@ -163,12 +172,14 @@ impl Lowerer<'_> {
         builder.vars = vars;
         match role {
             Role::Write => builder.json_writer(ty, text, at),
-            Role::Read => builder.json_reader(ty, text, at),
+            Role::Body => builder.json_reader(ty, text, at),
+            Role::Read => {
+                let body = builder.cx.json_codec(Role::Body, ty, text, at);
+                builder.rooted(body, Some(VarId(1)));
+            }
             Role::Entry => {
-                let reader = builder.cx.json_codec(Role::Read, ty, false, at);
-                let root = builder.text_const("$");
-                let result = builder.let_(Ty::Obj, Value::Call(reader, vec![VarId(0), root]));
-                builder.leave(Stmt::Return(result));
+                let body = builder.cx.json_codec(Role::Body, ty, false, at);
+                builder.rooted(body, None);
             }
         }
         let (vars, body) = builder.into_parts();
@@ -325,68 +336,51 @@ impl Builder<'_, '_> {
     }
 
     fn json_reader(&mut self, ty: &Type, text: bool, at: Span) {
-        let (json, path) = (VarId(0), VarId(1));
+        let json = VarId(0);
         let Some(form) = self.cx.json_form(ty) else {
             self.json_unsupported(ty, at);
             return;
         };
         let result = match form {
-            Form::Int => {
-                self.json_call(if text { "intTextAt" } else { "intAt" }, &[json, path], at)
+            Form::Int => self.json_call(if text { "intTextAt" } else { "intAt" }, &[json], at),
+            Form::Float => {
+                self.json_call(if text { "floatTextAt" } else { "floatAt" }, &[json], at)
             }
-            Form::Float => self.json_call(
-                if text { "floatTextAt" } else { "floatAt" },
-                &[json, path],
-                at,
-            ),
-            Form::Number(name) => {
-                self.json_call(&number_codec(name, text, "At"), &[json, path], at)
-            }
-            Form::Bool => self.json_call("boolAt", &[json, path], at),
-            Form::String => self.json_call("textAt", &[json, path], at),
-            Form::Json => self.json_call("anyAt", &[json, path], at),
+            Form::Number(name) => self.json_call(&number_codec(name, text, "At"), &[json], at),
+            Form::Bool => self.json_call("boolAt", &[json], at),
+            Form::String => self.json_call("textAt", &[json], at),
+            Form::Json => self.json_call("anyAt", &[json], at),
             Form::Option(inner) => {
-                let f = self.reader_closure(&inner, text, at);
-                let concrete = fun(
-                    vec![Type::Error, Type::Error, self.reader_type(&inner)],
-                    Type::Error,
-                );
-                self.json_generic("optionAt", concrete, &[json, path, f], at)
+                let f = self.body_closure(&inner, text, at);
+                let concrete = fun(vec![Type::Error, self.body_type(&inner)], Type::Error);
+                self.json_generic("optionAt", concrete, &[json, f], at)
             }
             Form::Array(inner) => {
-                let f = self.reader_closure(&inner, text, at);
-                let concrete = fun(
-                    vec![Type::Error, Type::Error, self.reader_type(&inner)],
-                    Type::Error,
-                );
-                self.json_generic("arrayAt", concrete, &[json, path, f], at)
+                let f = self.body_closure(&inner, text, at);
+                let concrete = fun(vec![Type::Error, self.body_type(&inner)], Type::Error);
+                self.json_generic("arrayAt", concrete, &[json, f], at)
             }
             Form::Record(fields) => {
-                self.read_record(json, path, ty, &fields, at);
+                self.read_record(json, ty, &fields, at);
                 return;
             }
             Form::Variant(ctors) => {
-                self.read_variant(json, path, ty, &ctors, at);
+                self.read_variant(json, ty, &ctors, at);
                 return;
             }
-            Form::Bytes => self.json_call("bytesAt", &[json, path], at),
-            Form::Char => self.json_call("charAt", &[json, path], at),
+            Form::Bytes => self.json_call("bytesAt", &[json], at),
+            Form::Char => self.json_call("charAt", &[json], at),
             Form::Result(ok, error) => {
-                let f = self.reader_closure(&ok, text, at);
-                let g = self.reader_closure(&error, text, at);
+                let f = self.body_closure(&ok, text, at);
+                let g = self.body_closure(&error, text, at);
                 let concrete = fun(
-                    vec![
-                        Type::Error,
-                        Type::Error,
-                        self.reader_type(&ok),
-                        self.reader_type(&error),
-                    ],
+                    vec![Type::Error, self.body_type(&ok), self.body_type(&error)],
                     Type::Error,
                 );
-                self.json_generic("resultAt", concrete, &[json, path, f, g], at)
+                self.json_generic("resultAt", concrete, &[json, f, g], at)
             }
             Form::Tuple(items) => {
-                self.read_tuple(json, path, &items, text, at);
+                self.read_tuple(json, &items, text, at);
                 return;
             }
         };
@@ -394,24 +388,19 @@ impl Builder<'_, '_> {
     }
 
     /// A tuple, from an array of as many values.
-    fn read_tuple(&mut self, json: VarId, path: VarId, items: &[Type], text: bool, at: Span) {
+    fn read_tuple(&mut self, json: VarId, items: &[Type], text: bool, at: Span) {
         let count = self.let_(I64, Value::Const(Const::Int(items.len() as i128)));
-        let list = self.json_call("tupleAt", &[json, path, count], at);
+        let list = self.json_call("tupleAt", &[json, count], at);
         let xs = self.ok_or_return(list, Ty::Obj);
         let mut values = Vec::new();
         for (i, item) in items.iter().enumerate() {
-            let f = self.reader_closure(item, text, at);
+            let f = self.body_closure(item, text, at);
             let index = self.let_(I64, Value::Const(Const::Int(i as i128)));
             let concrete = fun(
-                vec![
-                    Type::Error,
-                    Type::Error,
-                    Type::Error,
-                    self.reader_type(item),
-                ],
+                vec![Type::Error, Type::Error, self.body_type(item)],
                 Type::Error,
             );
-            let read = self.json_generic("elementAt", concrete, &[xs, index, path, f], at);
+            let read = self.json_generic("elementAt", concrete, &[xs, index, f], at);
             let stored = self.cx.ty(item, at);
             values.push(self.ok_or_return(read, stored));
         }
@@ -420,13 +409,17 @@ impl Builder<'_, '_> {
         self.leave(Stmt::Return(ok));
     }
 
-    fn read_record(&mut self, json: VarId, path: VarId, ty: &Type, config: &[JsonField], at: Span) {
+    fn read_record(&mut self, json: VarId, ty: &Type, config: &[JsonField], at: Span) {
         let Some((tag, fields)) = self.cx.record(ty) else {
             self.give_back_error();
             return;
         };
-        let object = self.json_call("objectAt", &[json, path], at);
+        let object = self.json_call("objectOf", &[json], at);
         let members = self.ok_or_return(object, Ty::Obj);
+        // `Json.find` starts where the last field read left off, which is
+        // the first member of its name only because the checker allows no
+        // two fields one key.
+        let mut cursor = self.let_(I64, Value::Const(Const::Int(0)));
         let mut values = Vec::new();
         for field in &fields {
             let stored = self.cx.ty(&field.ty, at);
@@ -439,60 +432,71 @@ impl Builder<'_, '_> {
             }
             let text = config.is_some_and(|c| c.as_string);
             let key = self.text_const(config.map_or(&field.name, |c| &c.key));
-            let read = if field.optional {
+            let found = self.json_call("find", &[members, key, cursor], at);
+            cursor = self.json_call("advance", &[found, cursor], at);
+            let value = if field.optional {
                 let inner = inner_of(&field.ty);
-                let f = self.reader_closure(&inner, text, at);
+                let f = self.body_closure(&inner, text, at);
                 let concrete = fun(
                     vec![
                         Type::Error,
                         Type::Error,
                         Type::Error,
-                        self.reader_type(&inner),
+                        self.body_type(&inner),
                     ],
                     Type::Error,
                 );
-                self.json_generic("maybeAt", concrete, &[members, key, path, f], at)
+                let read = self.json_generic("maybeIn", concrete, &[members, found, key, f], at);
+                self.ok_or_return(read, stored)
             } else if let Some(default) = config.and_then(|c| c.default.as_ref()) {
-                let f = self.reader_closure(&field.ty, text, at);
+                let f = self.body_closure(&field.ty, text, at);
                 let fallback = self.json_default(default, &field.ty, at);
                 let concrete = fun(
                     vec![
                         Type::Error,
                         Type::Error,
                         Type::Error,
-                        self.reader_type(&field.ty),
+                        self.body_type(&field.ty),
                         field.ty.clone(),
                     ],
                     Type::Error,
                 );
-                self.json_generic(
-                    "defaultAt",
+                let read = self.json_generic(
+                    "defaultIn",
                     concrete,
-                    &[members, key, path, f, fallback],
+                    &[members, found, key, f, fallback],
                     at,
-                )
-            } else {
-                let f = self.reader_closure(&field.ty, text, at);
-                let concrete = fun(
-                    vec![
-                        Type::Error,
-                        Type::Error,
-                        Type::Error,
-                        self.reader_type(&field.ty),
-                    ],
-                    Type::Error,
                 );
-                self.json_generic("fieldAt", concrete, &[members, key, path, f], at)
+                self.ok_or_return(read, stored)
+            } else {
+                // A missing key is an error; the reader of the field is
+                // called directly, not through a closure.
+                let zero = self.let_(I64, Value::Const(Const::Int(0)));
+                let absent = self.let_(Ty::Bool, Value::Compare(CmpOp::Lt, found, zero));
+                let (then, _) = self.nested(|s| {
+                    let error = s.json_call("missing", &[key], at);
+                    let returned = s.construct_fields(1, vec![error]);
+                    s.leave(Stmt::Return(returned));
+                });
+                self.push(Stmt::If {
+                    cond: absent,
+                    then,
+                    else_: Vec::new(),
+                });
+                let node = self.json_call("valueAt", &[members, found], at);
+                let reader = self.cx.json_codec(Role::Body, &field.ty, text, at);
+                let read = self.let_(Ty::Obj, Value::Call(reader, vec![node]));
+                self.ok_or_return_in(read, stored, Some(key), at)
             };
-            values.push(self.ok_or_return(read, stored));
+            values.push(value);
         }
         let record = self.construct_fields(tag, values);
         let ok = self.construct_fields(0, vec![record]);
         self.leave(Stmt::Return(ok));
     }
 
-    fn read_variant(&mut self, json: VarId, path: VarId, ty: &Type, ctors: &[DefId], at: Span) {
-        let tagged = self.json_call("tagAt", &[json, path], at);
+    fn read_variant(&mut self, json: VarId, ty: &Type, ctors: &[DefId], at: Span) {
+        let tagged = self.json_call("tagAt", &[json], at);
         let pair = self.ok_or_return(tagged, Ty::Obj);
         let pair_slots = slots(&[Ty::Obj, Ty::Obj]);
         let name = self.field(pair, pair_slots[0], Ty::Obj);
@@ -507,33 +511,28 @@ impl Builder<'_, '_> {
                 let built = if s.cx.checked.types.contains_key(&ctor) {
                     // The inline record's reader builds the variant's object.
                     let record = Type::Con(TyCon::Named(ctor), Vec::new());
-                    let read = s.read_payload(value, path, &record, at);
+                    let read = s.read_payload(value, &record, at);
                     s.ok_or_return(read, Ty::Obj)
                 } else if types.is_empty() {
                     s.construct_fields(number, Vec::new())
                 } else if let [one] = &types[..] {
-                    let read = s.read_payload(value, path, one, at);
+                    let read = s.read_payload(value, one, at);
                     let stored = s.cx.ty(one, at);
                     let part = s.ok_or_return(read, stored);
                     s.construct_fields(number, vec![part])
                 } else {
                     let count = s.let_(I64, Value::Const(Const::Int(types.len() as i128)));
-                    let listed = s.json_call("payloadItems", &[value, path, count], at);
+                    let listed = s.json_call("payloadItems", &[value, count], at);
                     let xs = s.ok_or_return(listed, Ty::Obj);
                     let mut parts = Vec::new();
                     for (k, part_ty) in types.iter().enumerate() {
                         let index = s.let_(I64, Value::Const(Const::Int(k as i128)));
-                        let f = s.reader_closure(part_ty, false, at);
+                        let f = s.body_closure(part_ty, false, at);
                         let concrete = fun(
-                            vec![
-                                Type::Error,
-                                Type::Error,
-                                Type::Error,
-                                s.reader_type(part_ty),
-                            ],
+                            vec![Type::Error, Type::Error, s.body_type(part_ty)],
                             Type::Error,
                         );
-                        let read = s.json_generic("itemAt", concrete, &[xs, index, path, f], at);
+                        let read = s.json_generic("itemAt", concrete, &[xs, index, f], at);
                         let stored = s.cx.ty(part_ty, at);
                         parts.push(s.ok_or_return(read, stored));
                     }
@@ -548,29 +547,64 @@ impl Builder<'_, '_> {
                 else_: Vec::new(),
             });
         }
-        let unknown = self.json_call("unknownTag", &[path, name], at);
+        let unknown = self.json_call("unknownTag", &[name], at);
         let error = self.construct_fields(1, vec![unknown]);
         self.leave(Stmt::Return(error));
     }
 
     /// The payload of a constructor, `value` of `tagAt`, read as `ty`.
-    fn read_payload(&mut self, value: VarId, path: VarId, ty: &Type, at: Span) -> VarId {
-        let f = self.reader_closure(ty, false, at);
-        let concrete = fun(
-            vec![Type::Error, Type::Error, self.reader_type(ty)],
-            Type::Error,
-        );
-        self.json_generic("payloadAt", concrete, &[value, path, f], at)
+    fn read_payload(&mut self, value: VarId, ty: &Type, at: Span) -> VarId {
+        let f = self.body_closure(ty, false, at);
+        let concrete = fun(vec![Type::Error, self.body_type(ty)], Type::Error);
+        self.json_generic("payloadAt", concrete, &[value, f], at)
     }
 
-    /// The `Ok` value of `result`, of storage `stored`; an `Error` is
-    /// returned as this function's error.
-    pub(super) fn ok_or_return(&mut self, result: VarId, stored: Ty) -> VarId {
+    /// A reader of the JSON alone, which gives its error a path relative
+    /// to it, becomes the body of this function: the JSON, then the path to
+    /// it for an `Error` (`$` for `fromJson`, or the second parameter).
+    fn rooted(&mut self, body: FuncId, path: Option<VarId>) {
+        let result = self.let_(Ty::Obj, Value::Call(body, vec![VarId(0)]));
         let tag = self.let_(I32, Value::Tag(result));
         let one = self.let_(I32, Value::Const(Const::Int(1)));
         let failed = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, one));
         let (then, _) = self.nested(|s| {
             let error = s.field(result, Some(0), Ty::Obj);
+            let path = path.unwrap_or_else(|| s.text_const("$"));
+            let placed = s.json_call("inside", &[error, path], Span::default());
+            let returned = s.construct_fields(1, vec![placed]);
+            s.leave(Stmt::Return(returned));
+        });
+        self.push(Stmt::If {
+            cond: failed,
+            then,
+            else_: Vec::new(),
+        });
+        self.leave(Stmt::Return(result));
+    }
+
+    /// The `Ok` value of `result`, of storage `stored`; an `Error` is
+    /// returned as this function's error.
+    pub(super) fn ok_or_return(&mut self, result: VarId, stored: Ty) -> VarId {
+        self.ok_or_return_in(result, stored, None, Span::default())
+    }
+
+    /// `ok_or_return`; the error of a field called `key` (the text in the
+    /// variable) has `.key` put in front of its path.
+    fn ok_or_return_in(
+        &mut self,
+        result: VarId,
+        stored: Ty,
+        key: Option<VarId>,
+        at: Span,
+    ) -> VarId {
+        let tag = self.let_(I32, Value::Tag(result));
+        let one = self.let_(I32, Value::Const(Const::Int(1)));
+        let failed = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, one));
+        let (then, _) = self.nested(|s| {
+            let mut error = s.field(result, Some(0), Ty::Obj);
+            if let Some(key) = key {
+                error = s.json_call("fieldError", &[error, key], at);
+            }
             let returned = s.construct_fields(1, vec![error]);
             s.leave(Stmt::Return(returned));
         });
@@ -599,6 +633,15 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// `Json.t => result<ty, Json.decodeError>`.
+    fn body_type(&self, ty: &Type) -> Type {
+        let (json, error) = self.cx.json_types();
+        fun(
+            vec![json],
+            Type::Con(TyCon::Result, vec![ty.clone(), error]),
+        )
+    }
+
     /// `(Json.t, string) => result<ty, Json.decodeError>`.
     pub(super) fn reader_type(&self, ty: &Type) -> Type {
         let (json, error) = self.cx.json_types();
@@ -615,10 +658,16 @@ impl Builder<'_, '_> {
         self.closure_of(func, &[param])
     }
 
-    /// The reader of `ty` as a closure.
+    /// The reader of `ty` that takes the path too, as a closure.
     pub(super) fn reader_closure(&mut self, ty: &Type, text: bool, at: Span) -> VarId {
         let func = self.cx.json_codec(Role::Read, ty, text, at);
         self.closure_of(func, &[Ty::Obj, Ty::Obj])
+    }
+
+    /// The reader of `ty` of the JSON alone, as a closure.
+    fn body_closure(&mut self, ty: &Type, text: bool, at: Span) -> VarId {
+        let func = self.cx.json_codec(Role::Body, ty, text, at);
+        self.closure_of(func, &[Ty::Obj])
     }
 
     pub(super) fn closure_of(&mut self, func: FuncId, params: &[Ty]) -> VarId {

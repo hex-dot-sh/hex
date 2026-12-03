@@ -250,7 +250,7 @@ struct Lowerer<'a> {
     derived: HashMap<(derive::Derive, String), FuncId>,
     /// The writers and readers of `@deriving(Json)` (T61), by role,
     /// `@Json.string` and type.
-    json_codecs: HashMap<(bool, bool, bool, String), FuncId>,
+    json_codecs: HashMap<(u8, bool, String), FuncId>,
     /// The writers and readers of `@deriving(Sql)` (T132), by role and type.
     sql_codecs: HashMap<(sql::Role, String), FuncId>,
     /// The functions giving the SQL of a query, one per dialect the

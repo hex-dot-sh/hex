@@ -457,8 +457,7 @@ let errorText = (error: decodeError): string =>
   }
 
 // `@deriving(Json)` (T61). The compiler writes `toJson` and `fromJson`
-// for each type; they call the functions below. A reader gets the JSON and
-// the path to it (`$.items[2]`), for the error.
+// for each type; they call the functions below.
 
 // Writing a record or a variant.
 
@@ -546,7 +545,12 @@ let add = (mut xs: array<node>, value: t): array<node> => {
 
 let listOf = (xs: array<node>): t => List(xs)
 
-// Reading.
+// Reading. A reader gets the JSON and returns the value or a
+// `decodeError`. It does not know where the JSON is: the path in an error
+// is the way from that JSON to the wrong part (`.items[2].id`, or empty for
+// the JSON itself). Whoever called it puts its own step in front of the
+// path (`inside`) when an error comes back, and `fromJson` puts the `$`, so
+// a read that succeeds never builds a path (T255).
 
 let kind = (json: node): string =>
   switch json {
@@ -558,15 +562,37 @@ let kind = (json: node): string =>
   | Fields(_) => "object"
   }
 
-let wrong = (path: string, expected: string, json: node): decodeError =>
-  WrongType({path, expected, found: kind(json)})
+let wrong = (expected: string, json: node): decodeError =>
+  WrongType({path: "", expected, found: kind(json)})
 
-let child = (path: string, key: string): string => `${path}.${key}`
+// `error` with `step` (`.title`, `[2]`, `$`) in front of its path.
+let inside = (error: decodeError, step: string): decodeError =>
+  switch error {
+  | Syntax(_) => error
+  | MissingField({path, field}) => MissingField({path: `${step}${path}`, field})
+  | WrongType({path, expected, found}) =>
+    WrongType({path: `${step}${path}`, expected, found})
+  | UnknownVariant({path, tag}) =>
+    UnknownVariant({path: `${step}${path}`, tag})
+  }
 
+let fieldError = (error: decodeError, key: string): decodeError =>
+  inside(error, `.${key}`)
+
+let missing = (key: string): decodeError => MissingField({path: "", field: key})
+
+// `objectAt` is for `Flag`, which reads the fields itself and gives the
+// path of the record.
 let objectAt = (json: t, path: string): result<array<(string, node)>, decodeError> =>
   switch json {
   | Fields(fields) => Ok(fields)
-  | other => Error(wrong(path, "object", other))
+  | other => Error(inside(wrong("object", other), path))
+  }
+
+let objectOf = (json: t): result<array<(string, node)>, decodeError> =>
+  switch json {
+  | Fields(fields) => Ok(fields)
+  | other => Error(wrong("object", other))
   }
 
 let lookup = (fields: array<(string, node)>, key: string): option<node> => {
@@ -577,93 +603,132 @@ let lookup = (fields: array<(string, node)>, key: string): option<node> => {
   None
 }
 
-let fieldAt = (
-  fields: array<(string, node)>,
-  key: string,
-  path: string,
-  f: (t, string) => result<'a, decodeError>,
-): result<'a, decodeError> =>
-  switch lookup(fields, key) {
-  | Some(value) => f(value, child(path, key))
-  | None => Error(MissingField({path, field: key}))
+// The index of the first member called `key`, or -1. A record reads its
+// fields in order, and a document usually writes them in the same order, so
+// `cursor` is where the next one is expected: while every field so far was
+// found at the place `cursor` named, the members before it are the keys
+// already read, so a member at `cursor` called `key` is the first one
+// called that. `cursor` is -1 when that no longer holds, and then the
+// whole array is searched, as `lookup` does.
+let find = (fields: array<(string, node)>, key: string, cursor: int): int => {
+  let n = Array.length(fields)
+  if cursor >= 0 && cursor < n {
+    let (name, _) = fields[cursor]
+    if name == key { return cursor }
+  }
+  let mut i = 0
+  for field in fields {
+    let (name, _) = field
+    if name == key { return i }
+    i = i + 1
+  }
+  return -1
+}
+
+// The cursor for the next field, after `find` gave `found` at `cursor`: a
+// key that is not there changes nothing, one found in its place moves on,
+// and one found elsewhere ends the shortcut.
+let advance = (found: int, cursor: int): int =>
+  if found < 0 {
+    cursor
+  } else if found == cursor {
+    cursor + 1
+  } else {
+    -1
   }
 
-// An optional field: a missing key or `null` is `None`.
-let maybeAt = (
+let valueAt = (fields: array<(string, node)>, index: int): node => {
+  let (_, value) = fields[index]
+  value
+}
+
+// An optional field: a missing key or `null` is `None`. `index` is where
+// `find` found `key`.
+let maybeIn = (
   fields: array<(string, node)>,
+  index: int,
   key: string,
-  path: string,
-  f: (t, string) => result<'a, decodeError>,
+  f: t => result<'a, decodeError>,
 ): result<option<'a>, decodeError> =>
-  switch lookup(fields, key) {
-  | Some(Null) | None => Ok(None)
-  | Some(value) =>
-    switch f(value, child(path, key)) {
-    | Ok(x) => Ok(Some(x))
-    | Error(e) => Error(e)
+  if index < 0 {
+    Ok(None)
+  } else {
+    switch valueAt(fields, index) {
+    | Null => Ok(None)
+    | value =>
+      switch f(value) {
+      | Ok(x) => Ok(Some(x))
+      | Error(e) => Error(fieldError(e, key))
+      }
     }
   }
 
 // `@Json.default(value)`: `fallback` when the key is missing.
-let defaultAt = (
+let defaultIn = (
   fields: array<(string, node)>,
+  index: int,
   key: string,
-  path: string,
-  f: (t, string) => result<'a, decodeError>,
+  f: t => result<'a, decodeError>,
   fallback: 'a,
 ): result<'a, decodeError> =>
-  switch lookup(fields, key) {
-  | Some(value) => f(value, child(path, key))
-  | None => Ok(fallback)
+  if index < 0 {
+    Ok(fallback)
+  } else {
+    switch f(valueAt(fields, index)) {
+    | Ok(x) => Ok(x)
+    | Error(e) => Error(fieldError(e, key))
+    }
   }
 
-let intAt = (json: t, path: string): result<int, decodeError> =>
+let intAt = (json: t): result<int, decodeError> =>
   switch json {
   | Integer(value) => Ok(value)
-  | other => Error(wrong(path, "int", other))
+  | other => Error(wrong("int", other))
   }
 
 // An `int` is a `float` too (D48).
-let floatAt = (json: t, path: string): result<float, decodeError> =>
+let floatAt = (json: t): result<float, decodeError> =>
   switch json {
   | Integer(value) => Ok(Int.toFloat(value))
   | Number(value) => Ok(value)
   | Unsigned(value) => Ok(Float.parse(`${value}`)->Option.getOr(0.0))
-  | other => Error(wrong(path, "float", other))
+  | other => Error(wrong("float", other))
   }
 
-let boolAt = (json: t, path: string): result<bool, decodeError> =>
+let boolAt = (json: t): result<bool, decodeError> =>
   switch json {
   | Boolean(value) => Ok(value)
-  | other => Error(wrong(path, "bool", other))
+  | other => Error(wrong("bool", other))
   }
 
-let textAt = (json: t, path: string): result<string, decodeError> =>
+let textAt = (json: t): result<string, decodeError> =>
   switch json {
   | Text(value) => Ok(value)
-  | other => Error(wrong(path, "string", other))
+  | other => Error(wrong("string", other))
   }
 
-let anyAt = (json: t, _path: string): result<t, decodeError> => Ok(json)
+let anyAt = (json: t): result<t, decodeError> => Ok(json)
 
-let intTextAt = (json: t, path: string): result<int, decodeError> =>
+let intTextAt = (json: t): result<int, decodeError> =>
   switch json {
   | Text(text) =>
     switch Int.parse(text) {
     | Some(value) => Ok(value)
-    | None => Error(WrongType({path, expected: "an int in a string", found: "string"}))
+    | None =>
+      Error(WrongType({path: "", expected: "an int in a string", found: "string"}))
     }
-  | other => Error(wrong(path, "an int in a string", other))
+  | other => Error(wrong("an int in a string", other))
   }
 
-let floatTextAt = (json: t, path: string): result<float, decodeError> =>
+let floatTextAt = (json: t): result<float, decodeError> =>
   switch json {
   | Text(text) =>
     switch Float.parse(text) {
     | Some(value) => Ok(value)
-    | None => Error(WrongType({path, expected: "a float in a string", found: "string"}))
+    | None =>
+      Error(WrongType({path: "", expected: "a float in a string", found: "string"}))
     }
-  | other => Error(wrong(path, "a float in a string", other))
+  | other => Error(wrong("a float in a string", other))
   }
 
 // Readers of the other number types (B9, D209). `expected` names the
@@ -672,7 +737,6 @@ let floatTextAt = (json: t, path: string): result<float, decodeError> =>
 // $.age, found 300`).
 let wholeAt = (
   json: t,
-  path: string,
   expected: string,
   from: int => option<'a>,
 ): result<'a, decodeError> =>
@@ -680,17 +744,16 @@ let wholeAt = (
   | Integer(value) =>
     switch from(value) {
     | Some(x) => Ok(x)
-    | None => Error(WrongType({path, expected, found: printNode(json)}))
+    | None => Error(WrongType({path: "", expected, found: printNode(json)}))
     }
   | Number(_) | Unsigned(_) =>
-    Error(WrongType({path, expected, found: printNode(json)}))
-  | other => Error(wrong(path, expected, other))
+    Error(WrongType({path: "", expected, found: printNode(json)}))
+  | other => Error(wrong(expected, other))
   }
 
 // A number in a string: `@Json.string`, and `i128` and `u128` always.
 let parsedAt = (
   json: t,
-  path: string,
   expected: string,
   from: string => option<'a>,
 ): result<'a, decodeError> =>
@@ -698,78 +761,65 @@ let parsedAt = (
   | Text(text) =>
     switch from(text) {
     | Some(x) => Ok(x)
-    | None => Error(WrongType({path, expected, found: "string"}))
+    | None => Error(WrongType({path: "", expected, found: "string"}))
     }
-  | other => Error(wrong(path, expected, other))
+  | other => Error(wrong(expected, other))
   }
 
-let i8At = (json: t, path: string): result<i8, decodeError> =>
-  wholeAt(json, path, "i8 (-128 to 127)", x => I8.fromInt(x))
-let i8TextAt = (json: t, path: string): result<i8, decodeError> =>
+let i8At = (json: t): result<i8, decodeError> =>
+  wholeAt(json, "i8 (-128 to 127)", x => I8.fromInt(x))
+let i8TextAt = (json: t): result<i8, decodeError> =>
+  parsedAt(json, "an i8 (-128 to 127) in a string", text => I8.parse(text))
+let i16At = (json: t): result<i16, decodeError> =>
+  wholeAt(json, "i16 (-32768 to 32767)", x => I16.fromInt(x))
+let i16TextAt = (json: t): result<i16, decodeError> =>
   parsedAt(
     json,
-    path,
-    "an i8 (-128 to 127) in a string",
-    text => I8.parse(text),
-  )
-let i16At = (json: t, path: string): result<i16, decodeError> =>
-  wholeAt(json, path, "i16 (-32768 to 32767)", x => I16.fromInt(x))
-let i16TextAt = (json: t, path: string): result<i16, decodeError> =>
-  parsedAt(
-    json,
-    path,
     "an i16 (-32768 to 32767) in a string",
     text => I16.parse(text),
   )
-let i32At = (json: t, path: string): result<i32, decodeError> =>
-  wholeAt(json, path, "i32 (-2147483648 to 2147483647)", x => I32.fromInt(x))
-let i32TextAt = (json: t, path: string): result<i32, decodeError> =>
+let i32At = (json: t): result<i32, decodeError> =>
+  wholeAt(json, "i32 (-2147483648 to 2147483647)", x => I32.fromInt(x))
+let i32TextAt = (json: t): result<i32, decodeError> =>
   parsedAt(
     json,
-    path,
     "an i32 (-2147483648 to 2147483647) in a string",
     text => I32.parse(text),
   )
-let i64At = (json: t, path: string): result<i64, decodeError> =>
-  wholeAt(json, path, "i64", x => Some(I64.fromInt(x)))
-let i64TextAt = (json: t, path: string): result<i64, decodeError> =>
-  parsedAt(json, path, "an i64 in a string", text => I64.parse(text))
-let u8At = (json: t, path: string): result<u8, decodeError> =>
-  wholeAt(json, path, "u8 (0 to 255)", x => U8.fromInt(x))
-let u8TextAt = (json: t, path: string): result<u8, decodeError> =>
-  parsedAt(json, path, "a u8 (0 to 255) in a string", text => U8.parse(text))
-let u16At = (json: t, path: string): result<u16, decodeError> =>
-  wholeAt(json, path, "u16 (0 to 65535)", x => U16.fromInt(x))
-let u16TextAt = (json: t, path: string): result<u16, decodeError> =>
+let i64At = (json: t): result<i64, decodeError> =>
+  wholeAt(json, "i64", x => Some(I64.fromInt(x)))
+let i64TextAt = (json: t): result<i64, decodeError> =>
+  parsedAt(json, "an i64 in a string", text => I64.parse(text))
+let u8At = (json: t): result<u8, decodeError> =>
+  wholeAt(json, "u8 (0 to 255)", x => U8.fromInt(x))
+let u8TextAt = (json: t): result<u8, decodeError> =>
+  parsedAt(json, "a u8 (0 to 255) in a string", text => U8.parse(text))
+let u16At = (json: t): result<u16, decodeError> =>
+  wholeAt(json, "u16 (0 to 65535)", x => U16.fromInt(x))
+let u16TextAt = (json: t): result<u16, decodeError> =>
+  parsedAt(json, "a u16 (0 to 65535) in a string", text => U16.parse(text))
+let u32At = (json: t): result<u32, decodeError> =>
+  wholeAt(json, "u32 (0 to 4294967295)", x => U32.fromInt(x))
+let u32TextAt = (json: t): result<u32, decodeError> =>
   parsedAt(
     json,
-    path,
-    "a u16 (0 to 65535) in a string",
-    text => U16.parse(text),
-  )
-let u32At = (json: t, path: string): result<u32, decodeError> =>
-  wholeAt(json, path, "u32 (0 to 4294967295)", x => U32.fromInt(x))
-let u32TextAt = (json: t, path: string): result<u32, decodeError> =>
-  parsedAt(
-    json,
-    path,
     "a u32 (0 to 4294967295) in a string",
     text => U32.parse(text),
   )
-let u64At = (json: t, path: string): result<u64, decodeError> =>
+let u64At = (json: t): result<u64, decodeError> =>
   switch json {
   | Unsigned(value) => Ok(value)
-  | other => wholeAt(other, path, "u64", x => U64.fromInt(x))
+  | other => wholeAt(other, "u64", x => U64.fromInt(x))
   }
-let u64TextAt = (json: t, path: string): result<u64, decodeError> =>
-  parsedAt(json, path, "a u64 in a string", text => U64.parse(text))
-let i128At = (json: t, path: string): result<i128, decodeError> =>
-  parsedAt(json, path, "an i128 in a string", text => I128.parse(text))
-let u128At = (json: t, path: string): result<u128, decodeError> =>
-  parsedAt(json, path, "a u128 in a string", text => U128.parse(text))
+let u64TextAt = (json: t): result<u64, decodeError> =>
+  parsedAt(json, "a u64 in a string", text => U64.parse(text))
+let i128At = (json: t): result<i128, decodeError> =>
+  parsedAt(json, "an i128 in a string", text => I128.parse(text))
+let u128At = (json: t): result<u128, decodeError> =>
+  parsedAt(json, "a u128 in a string", text => U128.parse(text))
 
 // The `f32` nearest the number; one beyond the range of `f32` is an error.
-let f32At = (json: t, path: string): result<f32, decodeError> =>
+let f32At = (json: t): result<f32, decodeError> =>
   switch json {
   | Integer(value) => Ok(F32.fromFloat(Int.toFloat(value)))
   | Unsigned(value) =>
@@ -779,23 +829,22 @@ let f32At = (json: t, path: string): result<f32, decodeError> =>
       if F32.isFinite(x) {
         Ok(x)
       } else {
-        Error(WrongType({path, expected: "f32", found: printNode(json)}))
+        Error(WrongType({path: "", expected: "f32", found: printNode(json)}))
       }
     }
-  | other => Error(wrong(path, "f32", other))
+  | other => Error(wrong("f32", other))
   }
-let f32TextAt = (json: t, path: string): result<f32, decodeError> =>
-  parsedAt(json, path, "an f32 in a string", text => F32.parse(text))
+let f32TextAt = (json: t): result<f32, decodeError> =>
+  parsedAt(json, "an f32 in a string", text => F32.parse(text))
 
 let optionAt = (
   json: t,
-  path: string,
-  f: (t, string) => result<'a, decodeError>,
+  f: t => result<'a, decodeError>,
 ): result<option<'a>, decodeError> =>
   switch json {
   | Null => Ok(None)
   | other =>
-    switch f(other, path) {
+    switch f(other) {
     | Ok(x) => Ok(Some(x))
     | Error(e) => Error(e)
     }
@@ -803,16 +852,15 @@ let optionAt = (
 
 let arrayAt = (
   json: t,
-  path: string,
-  f: (t, string) => result<'a, decodeError>,
+  f: t => result<'a, decodeError>,
 ): result<array<'a>, decodeError> => {
-  let List(elements) = json else { return Error(wrong(path, "array", json)) }
+  let List(elements) = json else { return Error(wrong("array", json)) }
   let mut out = []
   let mut i = 0
   for element in elements {
-    switch f(element, `${path}[${i}]`) {
+    switch f(element) {
     | Ok(x) => out->Array.push(x)
-    | Error(e) => return Error(e)
+    | Error(e) => return Error(inside(e, `[${i}]`))
     }
     i = i + 1
   }
@@ -820,105 +868,114 @@ let arrayAt = (
 }
 
 // A variant: `"Loading"`, or `{"tag": "Failed", "value": ...}`.
-let tagAt = (json: t, path: string): result<(string, option<node>), decodeError> =>
+let tagAt = (json: t): result<(string, option<node>), decodeError> =>
   switch json {
   | Text(tag) => Ok((tag, None))
   | Fields(fields) =>
     switch lookup(fields, "tag") {
     | Some(Text(tag)) => Ok((tag, lookup(fields, "value")))
-    | Some(other) => Error(wrong(child(path, "tag"), "string", other))
-    | None => Error(MissingField({path, field: "tag"}))
+    | Some(other) => Error(inside(wrong("string", other), ".tag"))
+    | None => Error(missing("tag"))
     }
-  | other => Error(wrong(path, "string or object", other))
+  | other => Error(wrong("string or object", other))
   }
 
 let payloadAt = (
   value: option<node>,
-  path: string,
-  f: (t, string) => result<'a, decodeError>,
+  f: t => result<'a, decodeError>,
 ): result<'a, decodeError> =>
   switch value {
-  | Some(json) => f(json, child(path, "value"))
-  | None => Error(MissingField({path, field: "value"}))
+  | Some(json) =>
+    switch f(json) {
+    | Ok(x) => Ok(x)
+    | Error(e) => Error(fieldError(e, "value"))
+    }
+  | None => Error(missing("value"))
   }
 
 // The forms a fuzz target's values take besides those of `@deriving(Json)`
 // (T138, D124): `bytes` in base64, a `char` as a one-char string, a
 // tuple as an array, and a `result` as the variant `Ok` or `Error`.
-let bytesAt = (json: t, path: string): result<bytes, decodeError> =>
+let bytesAt = (json: t): result<bytes, decodeError> =>
   switch json {
   | Text(text) =>
     switch Bytes.fromBase64(text) {
     | Ok(b) => Ok(b)
     | Error(_) =>
-      Error(WrongType({path, expected: "bytes in base64", found: "string"}))
+      Error(WrongType({path: "", expected: "bytes in base64", found: "string"}))
     }
-  | other => Error(wrong(path, "bytes in base64", other))
+  | other => Error(wrong("bytes in base64", other))
   }
 
-let charAt = (json: t, path: string): result<char, decodeError> =>
+let charAt = (json: t): result<char, decodeError> =>
   switch json {
   | Text(text) => {
       let chars = text->String.chars
       if Array.length(chars) == 1 {
         Ok(chars[0])
       } else {
-        Error(WrongType({path, expected: "one char", found: "string"}))
+        Error(WrongType({path: "", expected: "one char", found: "string"}))
       }
     }
-  | other => Error(wrong(path, "one char", other))
+  | other => Error(wrong("one char", other))
   }
 
 // The `count` elements of a tuple.
-let tupleAt = (
-  json: t,
-  path: string,
-  count: int,
-): result<array<node>, decodeError> =>
+let tupleAt = (json: t, count: int): result<array<node>, decodeError> =>
   switch json {
   | List(xs) if Array.length(xs) == count => Ok(xs)
-  | other => Error(wrong(path, `an array of ${count}`, other))
+  | other => Error(wrong(`an array of ${count}`, other))
   }
 
 let elementAt = (
   xs: array<node>,
   index: int,
-  path: string,
-  f: (t, string) => result<'a, decodeError>,
-): result<'a, decodeError> => f(xs[index], `${path}[${index}]`)
+  f: t => result<'a, decodeError>,
+): result<'a, decodeError> =>
+  switch f(xs[index]) {
+  | Ok(x) => Ok(x)
+  | Error(e) => Error(inside(e, `[${index}]`))
+  }
 
 let resultAt = (
   json: t,
-  path: string,
-  ok: (t, string) => result<'a, decodeError>,
-  error: (t, string) => result<'e, decodeError>,
+  ok: t => result<'a, decodeError>,
+  error: t => result<'e, decodeError>,
 ): result<result<'a, 'e>, decodeError> => {
-  let (tag, value) = tagAt(json, path)?
+  let (tag, value) = tagAt(json)?
   switch tag {
-  | "Ok" => payloadAt(value, path, ok)->Result.map(x => Ok(x))
-  | "Error" => payloadAt(value, path, error)->Result.map(e => Error(e))
-  | other => Error(UnknownVariant({path, tag: other}))
+  | "Ok" => payloadAt(value, ok)->Result.map(x => Ok(x))
+  | "Error" => payloadAt(value, error)->Result.map(e => Error(e))
+  | other => Error(UnknownVariant({path: "", tag: other}))
   }
 }
 
 // The `count` values of a constructor with several, as an array.
 let payloadItems = (
   value: option<node>,
-  path: string,
   count: int,
 ): result<array<node>, decodeError> =>
   switch value {
   | Some(List(xs)) if Array.length(xs) == count => Ok(xs)
   | Some(other) =>
-    Error(WrongType({path: child(path, "value"), expected: `an array of ${count}`, found: kind(other)}))
-  | None => Error(MissingField({path, field: "value"}))
+    Error(
+      WrongType({
+        path: ".value",
+        expected: `an array of ${count}`,
+        found: kind(other),
+      }),
+    )
+  | None => Error(missing("value"))
   }
 
 let itemAt = (
   xs: array<node>,
   index: int,
-  path: string,
-  f: (t, string) => result<'a, decodeError>,
-): result<'a, decodeError> => f(xs[index], `${path}.value[${index}]`)
+  f: t => result<'a, decodeError>,
+): result<'a, decodeError> =>
+  switch f(xs[index]) {
+  | Ok(x) => Ok(x)
+  | Error(e) => Error(inside(e, `.value[${index}]`))
+  }
 
-let unknownTag = (path: string, tag: string): decodeError => UnknownVariant({path, tag})
+let unknownTag = (tag: string): decodeError => UnknownVariant({path: "", tag})

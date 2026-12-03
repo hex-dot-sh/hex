@@ -5605,6 +5605,195 @@ error: expected object at $, found array
 }
 
 #[test]
+fn json_decode_errors_name_the_same_paths() {
+    // T255: a read that succeeds builds no path, and an error gets its path
+    // from the readers it passes through. Fields are found in one pass
+    // while the document keeps the record's order; out of order, with
+    // other keys between them, repeated or missing, a key still means what
+    // `lookup` said (the first one), and the first error is that of the
+    // first field of the record.
+    let run = run(
+        "jsonpaths",
+        r#"@deriving(Json)
+type point = {x: int, y: int}
+
+@deriving(Json)
+type shape = Dot(point) | Line(point, point) | Named({label: string, at: point})
+
+@deriving(Json)
+type tag = {name: string, weight?: int}
+
+@deriving(Json)
+type item = {
+  id: int,
+  at: point,
+  tags: array<tag>,
+  parent: option<point>,
+  kind: shape,
+  @Json.default(1) rank: int,
+  note?: string,
+  last: int,
+}
+
+@deriving(Json)
+type rec page = {items: array<item>, next: option<page>}
+
+let show = (r: result<item, Json.decodeError>) =>
+  switch r {
+  | Ok(v) => Console.log(v)
+  | Error(e) => Console.log(`error: ${e}`)
+  }
+
+let showPage = (r: result<page, Json.decodeError>) =>
+  switch r {
+  | Ok(v) => Console.log(Array.length(v.items))
+  | Error(e) => Console.log(`error: ${e}`)
+  }
+
+let id = "\"id\": 1"
+let at = "\"at\": {\"x\": 1, \"y\": 2}"
+let tags = "\"tags\": [{\"name\": \"a\", \"weight\": 2}, {\"name\": \"b\"}]"
+let parent = "\"parent\": null"
+let kind = "\"kind\": {\"tag\": \"Dot\", \"value\": {\"x\": 3, \"y\": 4}}"
+let rest = "\"rank\": 5, \"note\": \"n\", \"last\": 9"
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let items = [
+    // In the record's order, reversed, with other keys between, and without
+    // the optional and default fields.
+    `{${id}, ${at}, ${tags}, ${parent}, ${kind}, ${rest}}`,
+    `{"last": 9, "note": "n", "rank": 5, ${kind}, ${parent}, ${tags}, ${at}, ${id}}`,
+    `{"z": 0, ${id}, "z": 1, ${at}, "tags": [], ${parent}, ${kind}, "last": 9, "w": []}`,
+    `{${id}, ${at}, ${tags}, ${parent}, ${kind}, "last": 9}`,
+    `{${id}, ${at}, ${tags}, ${kind}, "last": 9}`,
+    // The first of two keys of one name.
+    `{${id}, "id": "x", ${at}, ${tags}, ${parent}, ${kind}, "last": 9}`,
+    `{"id": "x", ${id}, ${at}, ${tags}, ${parent}, ${kind}, "last": 9}`,
+    `{${id}, "at": {"x": 1, "x": "s", "y": 2, "y": 3}, ${tags}, ${parent}, ${kind}, "last": 9}`,
+    // Wrong parts, at every depth.
+    `{${id}, "at": {"x": 1, "y": "s"}, ${tags}, ${parent}, ${kind}, "last": 9}`,
+    `{${id}, ${at}, "tags": [{"name": "a"}, {"name": 7}], ${parent}, ${kind}, "last": 9}`,
+    `{${id}, ${at}, "tags": [{"name": "a"}, {}], ${parent}, ${kind}, "last": 9}`,
+    `{${id}, ${at}, "tags": [{"name": "a", "weight": "w"}], ${parent}, ${kind}, "last": 9}`,
+    `{${id}, ${at}, "tags": {}, ${parent}, ${kind}, "last": 9}`,
+    `{${id}, ${at}, ${tags}, "parent": {"x": 1}, ${kind}, "last": 9}`,
+    `{${id}, ${at}, ${tags}, "parent": {"x": 1, "y": []}, ${kind}, "last": 9}`,
+    `{${id}, ${at}, ${tags}, ${parent}, "kind": {"tag": "Dot", "value": {"x": 1, "y": true}}, "last": 9}`,
+    `{${id}, ${at}, ${tags}, ${parent}, "kind": {"tag": "Line", "value": [{"x": 1, "y": 2}, {"x": "q", "y": 2}]}, "last": 9}`,
+    `{${id}, ${at}, ${tags}, ${parent}, "kind": {"tag": "Line", "value": [{"x": 1, "y": 2}]}, "last": 9}`,
+    `{${id}, ${at}, ${tags}, ${parent}, "kind": {"tag": "Named", "value": {"label": "l", "at": {"x": 1}}}, "last": 9}`,
+    `{${id}, ${at}, ${tags}, ${parent}, "kind": {"tag": "Named", "value": {"label": 1}}, "last": 9}`,
+    `{${id}, ${at}, ${tags}, ${parent}, "kind": {"tag": 5}, "last": 9}`,
+    `{${id}, ${at}, ${tags}, ${parent}, "kind": {"tag": "Nope"}, "last": 9}`,
+    `{${id}, ${at}, ${tags}, ${parent}, "kind": {"tag": "Dot"}, "last": 9}`,
+    `{${id}, ${at}, ${tags}, ${parent}, "kind": {"value": 1}, "last": 9}`,
+    `{${id}, ${at}, ${tags}, ${parent}, "kind": 3, "last": 9}`,
+    `{${id}, ${at}, ${tags}, ${parent}, ${kind}, "rank": "r", "last": 9}`,
+    `{${id}, ${at}, ${tags}, ${parent}, ${kind}, "note": 1, "last": 9}`,
+    // Missing keys, and the error of the first field of the record.
+    `{${at}, ${tags}, ${parent}, ${kind}, "last": 9}`,
+    `{${id}, ${tags}, ${parent}, ${kind}, "last": 9}`,
+    `{${id}, ${at}, ${tags}, ${parent}, ${kind}}`,
+    `{"last": "l", "kind": 1, "tags": 1, "at": 1, "id": "i"}`,
+    `{"last": "l", "kind": 1, "tags": 1, "at": 1}`,
+    `{}`,
+    `[]`,
+    `"item"`,
+  ]
+  for text in items { show(itemFromJson(Json.parse(text)?)) }
+  let first = `{${id}, ${at}, ${tags}, ${parent}, ${kind}, "last": 9}`
+  let pages = [
+    `{"items": [${first}, ${first}], "next": null}`,
+    `{"items": [${first}, {"id": 1, "at": {"x": "q", "y": 2}}], "next": null}`,
+    `{"items": [${first}], "next": {"items": [{}], "next": null}}`,
+    `{"items": [${first}], "next": {"items": [${first}], "next": 5}}`,
+    `{"items": [${first}, 7]}`,
+    `{"next": null}`,
+  ]
+  for text in pages { showPage(pageFromJson(Json.parse(text)?)) }
+  // `Json.parse` keeps the last of two keys of one name; `Json.object` keeps
+  // both, and a read takes the first.
+  let pt = Json.object([("x", Json.int(1)), ("y", Json.int(2))])
+  let dot = Json.object([("tag", Json.string("Dot")), ("value", pt)])
+  let named = [Json.object([("name", Json.string("a"))])]
+  let rest = [
+    ("at", pt),
+    ("tags", Json.array(named, t => t)),
+    ("parent", Json.null),
+    ("kind", dot),
+    ("last", Json.int(9)),
+  ]
+  let one = ("id", Json.int(1))
+  let text = ("id", Json.string("x"))
+  show(itemFromJson(Json.object(Array.concat([one, text], rest))))
+  show(itemFromJson(Json.object(Array.concat([text, one], rest))))
+  show(itemFromJson(Json.object(Array.concat([one, ("at", Json.int(1))], rest))))
+  show(itemFromJson(Json.object(Array.concat([one], Array.concat(rest, [("last", Json.string("s")), ("at", Json.int(2))])))))
+  show(itemFromJson(Json.object(Array.concat([one, ("last", Json.string("s"))], rest))))
+  show(itemFromJson(Json.object(Array.concat([("last", Json.int(8)), one, ("last", Json.string("s")), ("kind", Json.int(1))], rest))))
+  show(itemFromJson(Json.object(Array.concat([("kind", Json.string("Nope")), one], rest))))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"{id: 1, at: {x: 1, y: 2}, tags: [{name: "a", weight: Some(2)}, {name: "b", weight: None}], parent: None, kind: Dot({x: 3, y: 4}), rank: 5, note: Some("n"), last: 9}
+{id: 1, at: {x: 1, y: 2}, tags: [{name: "a", weight: Some(2)}, {name: "b", weight: None}], parent: None, kind: Dot({x: 3, y: 4}), rank: 5, note: Some("n"), last: 9}
+{id: 1, at: {x: 1, y: 2}, tags: [], parent: None, kind: Dot({x: 3, y: 4}), rank: 1, note: None, last: 9}
+{id: 1, at: {x: 1, y: 2}, tags: [{name: "a", weight: Some(2)}, {name: "b", weight: None}], parent: None, kind: Dot({x: 3, y: 4}), rank: 1, note: None, last: 9}
+error: missing field "parent" at $
+error: expected int at $.id, found string
+{id: 1, at: {x: 1, y: 2}, tags: [{name: "a", weight: Some(2)}, {name: "b", weight: None}], parent: None, kind: Dot({x: 3, y: 4}), rank: 1, note: None, last: 9}
+error: expected int at $.at.x, found string
+error: expected int at $.at.y, found string
+error: expected string at $.tags[1].name, found number
+error: missing field "name" at $.tags[1]
+error: expected int at $.tags[0].weight, found string
+error: expected array at $.tags, found object
+error: missing field "y" at $.parent
+error: expected int at $.parent.y, found array
+error: expected int at $.kind.value.y, found bool
+error: expected int at $.kind.value[1].x, found string
+error: expected an array of 2 at $.kind.value, found array
+error: missing field "y" at $.kind.value.at
+error: expected string at $.kind.value.label, found number
+error: expected string at $.kind.tag, found number
+error: unknown variant "Nope" at $.kind
+error: missing field "value" at $.kind
+error: missing field "tag" at $.kind
+error: expected string or object at $.kind, found number
+error: expected int at $.rank, found string
+error: expected string at $.note, found number
+error: missing field "id" at $
+error: missing field "at" at $
+error: missing field "last" at $
+error: expected int at $.id, found string
+error: missing field "id" at $
+error: missing field "id" at $
+error: expected object at $, found array
+error: expected object at $, found string
+2
+error: expected int at $.items[1].at.x, found string
+error: missing field "id" at $.next.items[0]
+error: expected object at $.next.next, found number
+error: expected object at $.items[1], found number
+error: missing field "items" at $
+{id: 1, at: {x: 1, y: 2}, tags: [{name: "a", weight: None}], parent: None, kind: Dot({x: 1, y: 2}), rank: 1, note: None, last: 9}
+error: expected int at $.id, found string
+error: expected object at $.at, found number
+{id: 1, at: {x: 1, y: 2}, tags: [{name: "a", weight: None}], parent: None, kind: Dot({x: 1, y: 2}), rank: 1, note: None, last: 9}
+error: expected int at $.last, found string
+error: expected string or object at $.kind, found number
+error: unknown variant "Nope" at $.kind
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn json_deriving_todo_example() {
     // `examples/todo-api/src/todo.hex` as written: `Todo.toJson`,
     // `Todo.fromJson`, `Todo.createFromJson` and `Todo.patchFromJson` (T61).

@@ -3387,7 +3387,7 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     `integer_text_and_substrings_at_their_edges` (kedua backend).
     `cargo test --workspace` lolos (e2e 263, termasuk run release),
     `cargo fmt`, `cargo clippy` bersih.
-- [ ] **T255: `@deriving(Json)` tanpa kerja per field yang sia-sia.**
+- [x] **T255: `@deriving(Json)` tanpa kerja per field yang sia-sia.**
   - **Terukur** (dokumen 642 KB): decode 109 juta instruksi dan 198
     ribu alokasi, setara `encoding/json` Go dan 3,4x Node; encode 2,2x
     Go. Pembacaan bertipe mengalokasi sekitar 98 ribu objek untuk hasil
@@ -3398,6 +3398,54 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
   - **Usulan:** path dibangun hanya saat error; satu lintasan atas
     field objek. Membaca dan menulis tanpa pohon `Json.t` adalah langkah
     sesudahnya, dengan keputusan sendiri.
+  - **Catatan hasil (2026-12-03, macOS arm64, `--release`; tanpa
+    keputusan baru, perilaku sama persis):**
+    - **Path:** pembaca (`readJson`) tidak lagi menerima path. Errornya
+      membawa path relatif terhadap JSON yang dibacanya (`.id`, `[2].id`,
+      kosong untuk JSON itu sendiri), dan pembaca di sekelilingnya (field,
+      elemen array, payload varian) menaruh langkahnya di depan hanya saat
+      error lewat (`Json.inside`); `fromJson` menaruh `$`. Pembacaan yang
+      sukses tidak membangun string path sama sekali. Pembaca yang masih
+      diberi path (closure untuk `Flag.run` dan `Fuzz.register`) dibungkus
+      `readJsonAt`, yang menaruh path itu di depan error. Teks error, urutan
+      error (field pertama menurut urutan record, bukan urutan dokumen),
+      dan path tidak berubah; tidak ada snapshot atau test lama yang
+      diubah.
+    - **Field:** field wajib dipanggil langsung (`Value::Call` ke pembaca
+      tipenya, tanpa closure per field) sesudah `Json.find`. `find` memeriksa
+      anggota di posisi yang diharapkan lebih dulu (`cursor`: field
+      berikutnya biasanya ada tepat sesudah yang terakhir dibaca) dan baru
+      mencari linear dari awal bila tidak cocok. Anggota yang cocok di
+      posisi `cursor` adalah anggota pertama dengan nama itu selama semua
+      field sebelumnya ditemukan di posisinya (checker menolak dua field
+      dengan satu kunci JSON), jadi hasilnya sama dengan `lookup` lama,
+      termasuk untuk kunci ganda yang dibuat dengan `Json.object` (yang
+      pertama menang; `Json.parse` sudah menyisakan yang terakhir) dan
+      kunci tambahan, tertukar, atau hilang di antaranya. Field `?` dan
+      `@Json.default` tetap lewat closure (`maybeIn`, `defaultIn`).
+    - **Terukur** (`bench/micro/json`, 1.000 order, 50 putaran, kerja
+      pembacaan bertipe saja = `decode` dikurangi `parse`), sebelum →
+      sesudah: instruksi 1.589 → 445 juta (3,6x lebih sedikit; per order
+      31,8 ribu → 8,9 ribu); alokasi 2,55 → 0,50 juta (51 → 10 per order,
+      sisanya record dan array hasil); `inc` 2,36 → 1,70 juta, `dec` 10,10
+      → 7,38 juta. `decode` utuh 4.774 → 3.620 juta instruksi (`both`
+      7.146 → 5.978 juta; `encode` tidak berubah). Sisa `decode` ada di
+      `Json.parse`: 3.175 juta dari 3.620 (88%), jadi `decode` masih
+      sekitar 1,9x Node (1.866 juta) walau pembacaan bertipenya sendiri
+      sudah sekitar seperlima.
+    - **Test baru:** `json_decode_errors_name_the_same_paths` (e2e, kedua
+      backend lewat run release suite): decode sukses dengan urutan
+      record, terbalik, kunci tambahan di antaranya, tanpa field `?` dan
+      default; error di record bersarang, elemen array, `option`, payload
+      varian (satu, dua, dan record sebaris), tag salah, kunci hilang;
+      beberapa error sekaligus (yang dilaporkan field pertama record);
+      rekursi lewat `array` dan `option`; kunci ganda lewat `Json.object`.
+      Hasilnya dicocokkan satu per satu dengan perilaku `lookup` dan
+      `child` lama. `json_deriving_round_trip`, `forms_and_json_*`,
+      `flags_*`, `hex_test_fuzzes_targets` dan `sql_rows_read_into_derived_records`
+      lolos tanpa diubah. `bench/check.sh --stats-only` tanpa selisih
+      (benchmark JSON di sana hanya parse dan print). `cargo test
+      --workspace`, `cargo fmt`, `cargo clippy` bersih.
 - [ ] **T256: Literal array konstan sebagai data statis** (D241, sisa
   B5): `--release` (LLVM) makan sekitar 2 ms per elemen literal (4.000
   int: 9 detik), linear. Literal yang semua elemennya konstan ditulis
