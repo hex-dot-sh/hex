@@ -56,7 +56,7 @@ use inkwell::{
     AddressSpace, AtomicOrdering, AtomicRMWBinOp, FloatPredicate, IntPredicate, OptimizationLevel,
 };
 
-use crate::backend::element_size;
+use crate::backend::{element_size, table_bytes};
 use crate::ir::{
     Alloc, ArithOp, Charge, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId,
 };
@@ -189,6 +189,7 @@ fn module<'ctx>(
         personality: None,
         stats: None,
         cover: None,
+        tables: Vec::new(),
         section: section(goal.os),
     };
     gen.declare(program);
@@ -232,6 +233,8 @@ struct Gen<'ctx> {
     stats: Option<GlobalValue<'ctx>>,
     /// The coverage counters of `hex test -cover` (T164), if any.
     cover: Option<GlobalValue<'ctx>>,
+    /// The read-only data of each table of constants (T256).
+    tables: Vec<GlobalValue<'ctx>>,
     /// The section of the Hex code and its ends, for the target's OS.
     section: (&'static str, &'static str, &'static str),
 }
@@ -401,6 +404,35 @@ impl<'ctx> Gen<'ctx> {
             bytes.extend_from_slice(text.as_bytes());
             let global = self.constant_bytes(&format!("hx_str{index}"), &bytes, 8);
             self.strings.push(global);
+        }
+        for (index, table) in program.tables.iter().enumerate() {
+            let name = format!("hx_table{index}");
+            let (bytes, strings) = table_bytes(program, table);
+            if strings.is_empty() {
+                self.tables.push(self.constant_bytes(&name, &bytes, 8));
+                continue;
+            }
+            // Objects, some of them strings of their own: an array of
+            // pointers, the other ones values (D131, D132).
+            let ptr = self.context.ptr_type(AddressSpace::default());
+            let mut strings = strings.into_iter().peekable();
+            let words: Vec<_> = (bytes.as_chunks::<8>().0.iter())
+                .enumerate()
+                .map(|(i, word)| match strings.next_if(|(at, _)| *at == 8 * i) {
+                    Some((_, id)) => self.strings[id.0 as usize].as_pointer_value(),
+                    None => {
+                        let word = u64::from_le_bytes(*word);
+                        self.i64().const_int(word, false).const_to_pointer(ptr)
+                    }
+                })
+                .collect();
+            let value = ptr.const_array(&words);
+            let global = self.module.add_global(value.get_type(), None, &name);
+            global.set_initializer(&value);
+            global.set_constant(true);
+            global.set_linkage(Linkage::Private);
+            global.set_alignment(8);
+            self.tables.push(global);
         }
         for (index, (name, ty)) in program.globals.iter().enumerate() {
             if *ty == Ty::Unit {
@@ -1863,6 +1895,16 @@ impl<'ctx> Emit<'_, 'ctx> {
                 let call = self.closure_call(*closure, args, ty)?;
                 basic(call.try_as_basic_value())
             }
+            Value::Table(id) => Some(
+                self.builder
+                    .build_ptr_to_int(
+                        self.gen.tables[id.0 as usize].as_pointer_value(),
+                        self.gen.i64(),
+                        "",
+                    )
+                    .map_err(err)?
+                    .into(),
+            ),
             Value::CoverCounters => Some(
                 self.builder
                     .build_ptr_to_int(self.cover_counters(), self.gen.i64(), "")

@@ -1,0 +1,34 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: "format!(\"{}\\n\\n{}\\n\\n{}\\n\\n{}\", tables.join(\"\\n\"), function(\"Main.ints\"),\nfunction(\"Main.words\"), function(\"Main.colors\"))"
+---
+table0: i64 = [-100, -93, -86, -79, -72, -65, -58, -51, -44, -37, -30, -23, -16, -9, -2, 5, 12, 19, 26, 33, 40, 47, 54, 61, 68, 75, 82, 89, 96, 103, 110, 117, 124, 131, 138, 145, 152, 159, 166, 173, 180, 187, 194, 201, 208, 215, 222, 229, 236, 243, 250, 257, 264, 271, 278, 285, 292, 299, 306, 313, 320, 327, 334, 341, 348]
+table1: obj = [str3, str4, str5, str6, str7, str8, str9, str10, str11, str12, str13, str14, str15, str16, str17, str18, str19, str20, str21, str22, str23, str24, str25, str26, str27, str28, str29, str30, str31, str32, str33, str34, str35, str36, str37, str38, str39, str40, str41, str42, str43, str44, str45, str46, str47, str48, str49, str50, str51, str52, str53, str54, str55, str56, str57, str58, str59, str60, str61, str62, str63, str64, str65, str66, str67]
+table2: obj = [17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273, 529, 17, 273]
+
+fn Main.ints() -> obj {
+  v65: u64 = table0
+  v66: u64 = 65
+  v67: u64 = 8
+  v68: bool = false
+  v69: obj = runtime hex_array_from(v65, v66, v67, v68)
+  return v69
+}
+
+fn Main.words() -> obj {
+  v65: u64 = table1
+  v66: u64 = 65
+  v67: u64 = 8
+  v68: bool = true
+  v69: obj = runtime hex_array_from(v65, v66, v67, v68)
+  return v69
+}
+
+fn Main.colors() -> obj {
+  v65: u64 = table2
+  v66: u64 = 65
+  v67: u64 = 8
+  v68: bool = true
+  v69: obj = runtime hex_array_from(v65, v66, v67, v68)
+  return v69
+}

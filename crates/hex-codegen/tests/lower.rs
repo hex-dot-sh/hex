@@ -644,3 +644,59 @@ fn a_release_build_computes_a_constant_pure_call_once() {
     }
     insta::assert_snapshot!(fixed);
 }
+
+#[test]
+fn long_literals_of_constants_are_tables() {
+    // T256 (D241): a literal of more than 64 constants that are no new
+    // objects is a table of read-only data, which `hex_array_from` copies
+    // into a new array each time; LLVM took 2 ms per element to schedule
+    // a store of each. A string's static object and a constructor without
+    // fields are stored as they are. A literal of 64 is left as it was,
+    // and one with a tuple, a new object each time, is built one by one.
+    let list =
+        |n: usize, item: &dyn Fn(usize) -> String| (0..n).map(item).collect::<Vec<_>>().join(", ");
+    let program = format!(
+        "type color = Red | Green | Blue\n\
+         let ints = () => [{ints}]\n\
+         let words = () => [{words}]\n\
+         let colors = () => [{colors}]\n\
+         let short = () => [{short}]\n\
+         let pairs = () => [{pairs}]\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+         let _ = (ints(), words(), colors(), short(), pairs())\n  Ok()\n}}\n",
+        ints = list(65, &|i| format!("{}", i as i64 * 7 - 100)),
+        words = list(65, &|i| if i % 2 == 0 {
+            format!("\"w{i}\"")
+        } else {
+            format!("\"a longer word {i}\"")
+        }),
+        colors = list(65, &|i| ["Red", "Green", "Blue"][i % 3].to_string()),
+        short = list(64, &|i| i.to_string()),
+        pairs = list(65, &|i| format!("({i}, {i})")),
+    );
+    let ir = ir(&program);
+    let function = |name: &str| {
+        let start = ir.find(&format!("fn {name}(")).expect(name);
+        let end = ir[start..].find("\n\n").map_or(ir.len(), |e| start + e);
+        ir[start..end].to_string()
+    };
+    for name in ["Main.ints", "Main.words", "Main.colors"] {
+        let body = function(name);
+        assert!(body.contains("hex_array_from"), "{body}");
+        assert!(!body.contains("store"), "{body}");
+    }
+    for name in ["Main.short", "Main.pairs"] {
+        let body = function(name);
+        assert!(!body.contains("hex_array_from"), "{body}");
+        assert!(body.contains("store"), "{body}");
+    }
+    let tables: Vec<&str> = ir.lines().filter(|l| l.starts_with("table")).collect();
+    assert_eq!(tables.len(), 3, "{ir}");
+    insta::assert_snapshot!(format!(
+        "{}\n\n{}\n\n{}\n\n{}",
+        tables.join("\n"),
+        function("Main.ints"),
+        function("Main.words"),
+        function("Main.colors")
+    ));
+}

@@ -975,7 +975,8 @@ pub(crate) fn rename_value(value: &mut Value, var: &impl Fn(VarId) -> VarId) {
         | Value::FuncAddr(_)
         | Value::Global(_)
         | Value::NoReuse
-        | Value::CoverCounters => {}
+        | Value::CoverCounters
+        | Value::Table(_) => {}
         Value::Call(_, args) | Value::Borrow(_, args) | Value::Runtime(_, args) => {
             args.iter_mut().for_each(set);
         }

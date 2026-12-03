@@ -23,6 +23,10 @@ pub struct VarId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct StrId(pub u32);
 
+/// An index into [`Program::tables`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TableId(pub u32);
+
 /// An index into [`Program::globals`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GlobalId(pub u32);
@@ -72,6 +76,19 @@ pub struct Program {
     /// The coverage counters of `hex test -cover` (T164, D167); `None` in
     /// every other build, which then has no [`Stmt::Cover`].
     pub cover: Option<Cover>,
+    /// The elements of long array literals of constants, as read-only
+    /// data that a new array copies (T256, D241).
+    pub tables: Vec<Table>,
+}
+
+/// The elements of an array literal of constants (T256): each stored as
+/// `ty`, the way an array stores it. An object is a string literal, whose
+/// static object or short value (D131) is stored, or a `Const::Int` that
+/// is the value itself: a constructor without fields or a `None` (D132).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Table {
+    pub ty: Ty,
+    pub elements: Vec<Const>,
 }
 
 impl Program {
@@ -360,6 +377,9 @@ pub enum Value {
     /// The address of the coverage counters ([`Program::cover`]), as a
     /// `u64`, for the runtime to read them at the end (T164).
     CoverCounters,
+    /// The address of a table of constants ([`Program::tables`]), as a
+    /// `u64`, for `hex_array_from` to copy (T256).
+    Table(TableId),
     /// Value `index` (from 1) that the call setting the variable returned
     /// after its first, from a function with [`Function::parts`] (D309).
     /// An object is the variable's own, as the result of a call is. It
@@ -607,7 +627,8 @@ impl Value {
             | Value::FuncAddr(_)
             | Value::Global(_)
             | Value::NoReuse
-            | Value::CoverCounters => Vec::new(),
+            | Value::CoverCounters
+            | Value::Table(_) => Vec::new(),
             Value::CallClosure(f, args) => {
                 std::iter::once(f).chain(args).map(|v| (*v, true)).collect()
             }
@@ -639,6 +660,19 @@ impl Value {
     }
 }
 
+impl fmt::Display for Const {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Const::Str(s) => write!(f, "str{}", s.0),
+            Const::Char(c) => write!(f, "{c:?}"),
+            Const::Unit => write!(f, "()"),
+            Const::Int(n) => write!(f, "{n}"),
+            Const::Float(x) => write!(f, "{x:?}"),
+            Const::Bool(b) => write!(f, "{b}"),
+        }
+    }
+}
+
 impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -661,7 +695,12 @@ impl fmt::Display for Program {
         for (i, (name, ty)) in self.globals.iter().enumerate() {
             writeln!(f, "g{i}: {ty} = {name}")?;
         }
-        let header = !self.strings.is_empty() || !self.globals.is_empty();
+        for (i, table) in self.tables.iter().enumerate() {
+            let elements: Vec<String> = table.elements.iter().map(Const::to_string).collect();
+            writeln!(f, "table{i}: {} = [{}]", table.ty, elements.join(", "))?;
+        }
+        let header =
+            !self.strings.is_empty() || !self.globals.is_empty() || !self.tables.is_empty();
         for (i, function) in self.functions.iter().enumerate() {
             if i > 0 || header {
                 writeln!(f)?;
@@ -690,12 +729,7 @@ fn block(
             Stmt::Let(v, value) => {
                 let _ = write!(line, "{}: {} = ", var(v), function.vars[v.0 as usize]);
                 let _ = match value {
-                    Value::Const(Const::Str(s)) => write!(line, "str{}", s.0),
-                    Value::Const(Const::Char(c)) => write!(line, "{c:?}"),
-                    Value::Const(Const::Unit) => write!(line, "()"),
-                    Value::Const(Const::Int(n)) => write!(line, "{n}"),
-                    Value::Const(Const::Float(x)) => write!(line, "{x:?}"),
-                    Value::Const(Const::Bool(b)) => write!(line, "{b}"),
+                    Value::Const(c) => write!(line, "{c}"),
                     Value::Call(id, args) => write!(line, "call {}({})", name(id), list(args)),
                     Value::CallClosure(f, args) => {
                         write!(line, "call closure {}({})", var(f), list(args))
@@ -757,6 +791,7 @@ fn block(
                     Value::Element(a, i) => write!(line, "element {}[{}]", var(a), var(i)),
                     Value::PeekElement(a, i) => write!(line, "peek {}[{}]", var(a), var(i)),
                     Value::CoverCounters => write!(line, "cover counters"),
+                    Value::Table(t) => write!(line, "table{}", t.0),
                     Value::Part(v, index) => write!(line, "part {index} of {}", var(v)),
                 };
             }

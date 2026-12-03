@@ -15,7 +15,7 @@ use hex_types::{TyCon, Type};
 
 use super::{Builder, Lowerer};
 use crate::backend::element_size;
-use crate::ir::{ArithOp, Charge, CmpOp, Const, Stmt, Ty, Value, VarId};
+use crate::ir::{ArithOp, Charge, CmpOp, Const, Stmt, Table, TableId, Ty, Value, VarId};
 
 /// How many elements a literal may have before it is made with the array
 /// first and its elements as they are stored.
@@ -52,6 +52,9 @@ impl Builder<'_, '_> {
         // of it as long as the literal to count, and each that can panic
         // list them all to release (D241).
         if elements.len() > LONG && stored != Ty::Unit {
+            if let Some(array) = self.array_from_table(elements, stored) {
+                return array;
+            }
             return if elements.iter().all(is_constant) {
                 self.array_of_constants(elements, stored)
             } else {
@@ -74,6 +77,56 @@ impl Builder<'_, '_> {
             }
         }
         array
+    }
+
+    /// `[1, 2, 3]` of a long list of constants that are no new objects
+    /// (T256, D241): their values written once as read-only data, which
+    /// each evaluation copies into a new array of its own. A string
+    /// literal is a static object, and a constructor without fields and a
+    /// `None` of D132 no object, so the copy counts nothing, as storing
+    /// them one by one counts nothing. `None` when an element is not such
+    /// a constant: a tuple, say, which is a new object each time.
+    fn array_from_table(&mut self, elements: &[Expr], stored: Ty) -> Option<VarId> {
+        // A constructor as a function is a closure, not a constant.
+        let constant = |s: &mut Self, e: &Expr| {
+            in_table(e)
+                && !(matches!(e.kind, ExprKind::Constructor(_))
+                    && matches!(s.type_at(e.span), Type::Fun(..)))
+        };
+        if !elements.iter().all(|e| constant(self, e)) {
+            return None;
+        }
+        let mut table = Vec::with_capacity(elements.len());
+        for element in elements {
+            let (stmts, _) = self.nested(|s| {
+                s.expr(element);
+            });
+            let value = match stmts.as_slice() {
+                [Stmt::Let(v, value)] if self.vars[v.0 as usize] == stored => value,
+                _ => return None,
+            };
+            table.push(match value {
+                Value::Const(c) => c.clone(),
+                Value::Construct { tag, fields, .. } if fields.is_empty() => {
+                    Const::Int(hex_runtime::object::no_fields(u64::from(*tag)).into())
+                }
+                _ => return None,
+            });
+        }
+        let id = TableId(self.cx.program.tables.len() as u32);
+        self.cx.program.tables.push(Table {
+            ty: stored,
+            elements: table,
+        });
+        let table = self.let_(U64, Value::Table(id));
+        let len = self.let_(U64, Value::Const(Const::Int(elements.len() as i128)));
+        let size = element_size(stored);
+        let size = self.let_(U64, Value::Const(Const::Int(size.into())));
+        let objects = self.let_(Ty::Bool, Value::Const(Const::Bool(stored == Ty::Obj)));
+        Some(self.let_(
+            Ty::Obj,
+            Value::Runtime("hex_array_from", vec![table, len, size, objects]),
+        ))
     }
 
     /// `[1, 2, 3]` of a long list of constants: the array first, then each
@@ -473,6 +526,26 @@ pub(super) const HTTP_INOUT: &[(&str, &str)] = &[
 
 /// Whether `expr` is a literal, or a tuple of them: it is made the same
 /// wherever it is, with nothing read or changed and nothing that can fail.
+/// Whether `expr` can be an element of a table of constants (see
+/// [`Builder::array_from_table`]): a literal of a number, a string, a
+/// `char` or a `bool`, a negated number literal, or a constructor without
+/// a payload. Lowering it must then give one constant.
+fn in_table(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Int { .. }
+        | ExprKind::Float { .. }
+        | ExprKind::String(_)
+        | ExprKind::Char(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Constructor(_) => true,
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => matches!(operand.kind, ExprKind::Int { .. } | ExprKind::Float { .. }),
+        _ => false,
+    }
+}
+
 fn is_constant(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Int { .. }

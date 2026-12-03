@@ -3625,13 +3625,53 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
       lolos tanpa diubah. `bench/check.sh --stats-only` tanpa selisih
       (benchmark JSON di sana hanya parse dan print). `cargo test
       --workspace`, `cargo fmt`, `cargo clippy` bersih.
-- [ ] **T256: Literal array konstan sebagai data statis** (D241, sisa
+- [x] **T256: Literal array konstan sebagai data statis** (D241, sisa
   B5): `--release` (LLVM) makan sekitar 2 ms per elemen literal (4.000
   int: 9 detik), linear. Literal yang semua elemennya konstan ditulis
   sebagai tabel di data statis dan disalin ke array baru, di kedua
   backend. Test: waktu compile `--release` literal 4.000 int dalam
   hitungan detik, isi dan RC array yang sama dengan sekarang, dan
   `bench/check.sh --stats-only` tanpa selisih.
+  - **Catatan hasil (2026-12-03, macOS arm64, Apple M3 Pro):** profil
+    (`sample`) build `--release` 4.000 int: hampir semua waktu di
+    machine scheduler LLVM (`ScheduleDAGInstrs::buildSchedGraph`,
+    `addChainDependencies` dengan alias query, dan `MacroFusion`) pada
+    satu blok dasar berisi satu store per elemen; lowering dan pass Hex
+    tidak terlihat. Literal dengan lebih dari 64 elemen yang semuanya
+    konstan tanpa objek baru (literal angka dari semua ukuran, angka
+    negatif, `bool`, `char`, string, konstruktor tanpa isi, `None` dari
+    D132) kini menjadi `Program::tables` (data read-only `hx_table<N>`)
+    dan satu `hex_array_from(tabel, len, size, objects)`, yang membuat
+    array baru (`hex_array_new` yang sama) lalu menyalin byte-nya. String
+    sampai 7 byte disimpan sebagai nilainya (D131), yang lebih panjang
+    sebagai alamat objek statisnya (relokasi), seperti yang disimpan satu
+    per satu sebelumnya; konstruktor tanpa isi dan `None` sudah bukan
+    objek (D132). Jadi isi, RC dan copy-on-write tidak berubah, dan tidak
+    ada keputusan baru: tiap evaluasi tetap memberi array baru yang unik.
+    Tuple (objek baru tiap kali) dan literal sampai 64 elemen tetap
+    seperti dulu (IR sama). Pass `once` (T261) menghitung
+    `hex_array_from` dengan tabel sebagai konstan, seperti
+    `hex_array_new` dengan store konstan. Waktu build (`hex` release,
+    sebelum → sesudah): `--release` 100 int 0,12 → 0,10 s, 1.000 int
+    1,55 → 0,09 s, 4.000 int 7,83 → 0,11 s, 20.000 int 46,5 → 0,16 s;
+    debug (Cranelift) sudah cepat dan tetap: 4.000 int 0,13 → 0,11 s,
+    20.000 0,28 → 0,21 s. Program uji dengan sembilan jenis elemen dan
+    loop: keluaran dan `HEX_STATS` sama persis dengan sebelumnya di kedua
+    backend. Test: snapshot IR `long_literals_of_constants_are_tables`
+    (tabel untuk int, string dan konstruktor; 64 elemen dan tuple tidak),
+    e2e `a_long_literal_of_constants_is_a_new_array_each_time` (semua
+    jenis elemen, literal di loop dan di fungsi yang dipanggil berulang,
+    array diubah dan di-`push` tanpa mengubah salinan lain,
+    `HEX_LEAK_CHECK`) dan `a_long_literal_of_constants_builds_in_seconds`
+    (20.000 int di bawah 20 detik; sebelumnya 46 detik di `--release`),
+    keduanya di kedua backend. `bench/check.sh --stats-only` tanpa
+    selisih. Runtime: `hex_array_from` baru di `array.rs`. `cargo test
+    --workspace` di macOS lolos (1.202). Linux arm64 `--quick` (Docker):
+    semua lolos kecuali `git::tests::a_remote_repository_is_read_with_git`
+    (T190), yang gagal di worktree mana pun di Docker karena file `.git`
+    worktree menunjuk path macOS (`fatal: not a git repository`), bukan
+    karena T256; sisa test `hex-types` sesudahnya dijalankan tersendiri
+    dan lolos.
 - [x] **T258: Field elemen array dibaca dan diubah tanpa `inc`/`dec`
   elemennya** (D280, D308), sesudah T248 karena menyentuh jalan tulis yang
   sama.
