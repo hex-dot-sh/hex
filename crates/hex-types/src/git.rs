@@ -511,6 +511,90 @@ pub fn resolve(source: &Source, kind: RefKind, reference: &str) -> Result<String
     ))
 }
 
+/// What `text` names in the repository: a tag, then a branch, then the full
+/// sha of a commit (D139 c); the kind, and the commit.
+pub fn lookup(source: &Source, text: &str) -> Result<(RefKind, String), Problem> {
+    let refs = list_refs(source)?;
+    for (kind, prefix) in [
+        (RefKind::Tag, "refs/tags/"),
+        (RefKind::Branch, "refs/heads/"),
+    ] {
+        if refs
+            .iter()
+            .any(|(name, _)| name.strip_prefix(prefix) == Some(text))
+        {
+            return Ok((kind, resolve(source, kind, text)?));
+        }
+    }
+    if is_sha(text) {
+        return Ok((RefKind::Rev, text.to_string()));
+    }
+    Err(Problem::new(
+        ProblemKind::Request,
+        format!(
+            "`{}` has no tag or branch `{text}`, and `{text}` is not a commit",
+            source.written
+        ),
+        "write `@<tag>`, `--branch <name>`, or `--rev <sha>` with the full sha of a commit",
+    ))
+}
+
+/// The name of the package in `dir` (the root when `None`) of the
+/// repository extracted in `root`, from its `hex.toml`.
+pub fn package_name(root: &Path, dir: Option<&str>, source: &Source) -> Result<String, Problem> {
+    let folder = match dir {
+        Some(dir) => root.join(dir),
+        None => root.to_path_buf(),
+    };
+    let path = folder.join("hex.toml");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        let others = packages_in(root);
+        let where_ = match dir {
+            Some(dir) => format!("`{dir}` of `{}`", source.written),
+            None => format!("the root of `{}`", source.written),
+        };
+        let help = if others.is_empty() {
+            "this repository has no package: no folder of it has a `hex.toml`".to_string()
+        } else {
+            format!(
+                "these folders of the repository have a `hex.toml`: {}; name one with `--dir`",
+                others
+                    .iter()
+                    .map(|d| if d == "." {
+                        "the root".to_string()
+                    } else {
+                        format!("`{d}`")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        return Err(Problem::new(
+            ProblemKind::Request,
+            format!("no `hex.toml` in {where_}"),
+            help,
+        ));
+    };
+    let parsed = crate::manifest::parse(text.trim_start_matches('\u{feff}')).map_err(|d| {
+        Problem::new(
+            ProblemKind::Request,
+            format!(
+                "the `hex.toml` of that package has a mistake: {}",
+                d.first().map_or("", |d| d.message.as_str())
+            ),
+            "the package has to be fixed by its author",
+        )
+    })?;
+    if parsed.name.is_empty() {
+        return Err(Problem::new(
+            ProblemKind::Request,
+            "that `hex.toml` has no `[package]`",
+            "name a folder that is a package with `--dir`",
+        ));
+    }
+    Ok(parsed.name)
+}
+
 /// The tag of `source` with the highest `x.y.z` or `vx.y.z`, and its
 /// commit; `None` when there is none (D139 c). A tag with a pre-release
 /// part is not one.
@@ -1181,6 +1265,20 @@ mod tests {
         assert_eq!(resolve(&source, RefKind::Tag, "v1.2.3").unwrap(), commit);
         assert_eq!(resolve(&source, RefKind::Branch, "main").unwrap(), commit);
         assert!(resolve(&source, RefKind::Tag, "v9").is_err());
+        // `@<ref>` of `hex add`: a tag, then a branch, then a commit.
+        assert_eq!(
+            lookup(&source, "v1.2.3").unwrap(),
+            (RefKind::Tag, commit.clone())
+        );
+        assert_eq!(
+            lookup(&source, "main").unwrap(),
+            (RefKind::Branch, commit.clone())
+        );
+        assert_eq!(
+            lookup(&source, &commit).unwrap(),
+            (RefKind::Rev, commit.clone())
+        );
+        assert!(lookup(&source, "nothing").is_err());
         let (tag, sha) = highest_semver_tag(&source).unwrap().unwrap();
         assert_eq!((tag.as_str(), sha.as_str()), ("v1.10.0", commit.as_str()));
         let partial = root.join("out");

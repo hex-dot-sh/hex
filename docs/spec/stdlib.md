@@ -21,7 +21,7 @@ Everything in this document ships with the compiler. There are no official packa
 | --- | --- | --- | --- |
 | Core | none | Primitives, data structures, and the modules the language itself uses: `Error`, `Console`, `Json`, `Task`, `Shared`, `Channel` | Always in scope |
 | Built-in modules | `hex/<name>` | System, network, formats, security, databases, tooling | Used by name, with nothing to write |
-| Third-party packages | named in `hex.toml` | Whatever a registry, a git repository (not built yet) or a folder holds | Used by the name `hex.toml` gives them |
+| Third-party packages | named in `hex.toml` | Whatever a registry, a git repository or a folder holds | Used by the name `hex.toml` gives them |
 
 - **No imports.** Hex has no `import` (D138). A module is found by its name: in the package itself first, then among the dependencies in `hex.toml`, then among the built-in modules, and last among the core modules (Language reference, section 9). `Http.serve` and `Fs.readText` work in a file with nothing written above them.
 - **Paths** name a built-in module in documentation and in `hex.toml`: `Http` is `hex/http`. When a package of your own takes a built-in module's name, `[modules]` in `hex.toml` gives the built-in one another name (Language reference, section 13).

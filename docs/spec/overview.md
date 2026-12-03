@@ -149,7 +149,7 @@ The compiler, runtime and tooling are written in Rust, which gives native access
 | `hex prof` | Profiler in pprof format; also reports unexpected heap allocations and large copy-on-write copies |
 | `hex html-to-hex` | Turns a pasted HTML snippet into Hex Html code |
 | `hex fmt` | One canonical formatter, no options |
-| `hex add` | Package manager with a lockfile: packages from a versioned registry, a folder or a git repository (not built yet); `hex fetch` downloads them ahead, `hex update` moves branches (`hex update` not built yet) |
+| `hex add` | Package manager with a lockfile: packages from a versioned registry, a folder or a git repository; `hex fetch` downloads them ahead, `hex update` moves branches |
 | `hex publish` | Writes the package to a registry, with prebuilt native code for each target on request (`--native-targets`) |
 | `hex db` | Database migrations from the schemas written in code: `generate`, `migrate`, `push` |
 | `hex doc` | Documentation generated from pub items and doc comments |

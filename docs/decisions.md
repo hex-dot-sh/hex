@@ -11327,6 +11327,4 @@ Masih di sini (2026-11-14):
   diunduh); API host untuk mengubah ref menjadi commit (batas laju, JSON,
   token); branch repo lokal dibaca ulang di tiap build (sudah ditolak di
   D139 g).
-- **Status:** diputuskan: sesuai usulan (Damaera, 2026-12-03). Dibuat bertahap di T190:
-  (1) manifest, lock dan repo lokal; (2) arsip host; (3) `hex add` dan
-  `hex update`.
+- **Status:** diputuskan: sesuai usulan (Damaera, 2026-12-03). Dibuat di T190.

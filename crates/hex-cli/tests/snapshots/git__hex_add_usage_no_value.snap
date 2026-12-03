@@ -1,0 +1,7 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: "redact(&String::from_utf8_lossy(&out.stderr), root.path(), &[])"
+---
+hex add: `--tag` needs a value
+usage: hex add <package>[@<version>] | --path <dir> | --git <url> [options] | <host>/<path>[@<ref>] [options]
+run `hex add --help` for more

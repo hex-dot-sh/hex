@@ -6,12 +6,14 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use hex_syntax::SourceFile;
+use hex_types::git::{self, RefKind};
 use hex_types::manifest::{self, ManifestFile};
 use hex_types::registry::{self, Registry};
 
 use crate::cli::{self, FAILED};
 
-const USAGE: &str = "hex add <package>[@<version>] | hex add --path <dir>";
+const USAGE: &str = "hex add <package>[@<version>] | --path <dir> | --git <url> [options] \
+                     | <host>/<path>[@<ref>] [options]";
 
 pub const HELP: &str = "\
 hex add - add a dependency to this package
@@ -19,11 +21,24 @@ hex add - add a dependency to this package
 Usage:
   hex add <package>[@<version>]
   hex add --path <dir>
+  hex add --git <url> [--tag <tag> | --rev <sha> | --branch <name>]
+          [--dir <folder>] [--as <Name>]
+  hex add <host>/<path>[@<ref>] [--dir <folder>] [--as <Name>]
 
 Run it in a package directory. `hex add greet` adds the newest published
 release as a compatible requirement: `1.2` when that release is `1.2.3`.
 `hex add greet@2.3` adds the requirement you wrote. `hex add --path
 ../left` depends on that directory, under the name in its `hex.toml`.
+
+`hex add --git ../fiber --branch dev` reads a commit of a repository: a
+URL, or a folder on this machine. `hex add github.com/ana/hex-slugify@v1.2.0`
+is the short form for a host (the first part has a dot): `@<ref>` is
+looked up as a tag, then a branch, then a commit, and written as what it
+is. Without it, the highest tag like `v1.2.3` is used; a branch is never
+chosen on its own. `--dir` names the package's folder in a repository that
+holds several, and `--as` the module name. The line written is
+`name = { git = \"...\", tag = \"...\" }`, with the name from the package's
+`hex.toml`.
 
 Other lines of `hex.toml` are not rewritten. `hex.lock` is updated when
 the package has a version dependency. A package that is not in the
@@ -116,6 +131,10 @@ pub fn run(args: &[String]) -> ExitCode {
                 line: format!("{} = \"{}\"", quote_key(package), version),
             }
         }
+        Request::Git(request) => match git_addition(request) {
+            Ok(added) => added,
+            Err(code) => return code,
+        },
         Request::Path(path) => {
             let manifest = Path::new(path).join("hex.toml");
             let text = match std::fs::read_to_string(&manifest) {
@@ -190,6 +209,18 @@ enum Request {
         version: Option<String>,
     },
     Path(String),
+    Git(GitRequest),
+}
+
+/// `--git <url>` with its options, or `<host>/<path>[@<ref>]`.
+struct GitRequest {
+    url: String,
+    /// `--tag`, `--rev` or `--branch`.
+    flag: Option<(RefKind, String)>,
+    /// `@<ref>` of the short form.
+    at: Option<String>,
+    dir: Option<String>,
+    alias: Option<String>,
 }
 
 struct Added {
@@ -197,9 +228,20 @@ struct Added {
     line: String,
 }
 
+/// The first part of `spec`, before any `/` and `@`, has a dot: a host
+/// (D139 c). A package of the registry has none.
+fn is_host_form(spec: &str) -> bool {
+    let first = spec.split(['/', '@']).next().unwrap_or("");
+    first.contains('.') && !first.starts_with('.') && spec.contains('/')
+}
+
 fn parse_args(args: &[String]) -> Result<Request, String> {
     if args.is_empty() {
         return Err("give a package, as in `hex add greet` or `hex add --path ../left`".into());
+    }
+    let git_flags = ["--git", "--tag", "--rev", "--branch", "--dir", "--as"];
+    if args.iter().any(|arg| git_flags.contains(&arg.as_str())) || is_host_form(&args[0]) {
+        return parse_git_args(args);
     }
     if args[0] == "--path" {
         return match args.get(1) {
@@ -227,6 +269,172 @@ fn parse_args(args: &[String]) -> Result<Request, String> {
             version: None,
         }),
     }
+}
+
+fn parse_git_args(args: &[String]) -> Result<Request, String> {
+    let mut url = None;
+    let mut positional = None;
+    let mut flag: Option<(RefKind, String)> = None;
+    let mut dir = None;
+    let mut alias = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let name = arg.as_str();
+        if !name.starts_with("--") {
+            if positional.replace(arg.clone()).is_some() {
+                return Err(format!("unexpected argument `{arg}`"));
+            }
+            continue;
+        }
+        if !["--git", "--tag", "--rev", "--branch", "--dir", "--as"].contains(&name) {
+            return Err(format!("unexpected argument `{arg}`"));
+        }
+        let Some(value) = rest.next().filter(|value| !value.starts_with("--")) else {
+            return Err(format!("`{name}` needs a value"));
+        };
+        let twice = || format!("`{name}` is given twice");
+        match name {
+            "--git" => {
+                if url.replace(value.clone()).is_some() {
+                    return Err(twice());
+                }
+            }
+            "--dir" => {
+                if dir.replace(value.clone()).is_some() {
+                    return Err(twice());
+                }
+            }
+            "--as" => {
+                if alias.replace(value.clone()).is_some() {
+                    return Err(twice());
+                }
+            }
+            _ => {
+                let kind = RefKind::parse(&name[2..]).expect("a ref flag");
+                if let Some((before, _)) = flag.replace((kind, value.clone())) {
+                    return Err(format!(
+                        "give one of `--tag`, `--rev` and `--branch`, not `--{}` and `{name}`",
+                        before.word()
+                    ));
+                }
+            }
+        }
+    }
+    let (url, at) = match (url, positional) {
+        (Some(_), Some(extra)) => return Err(format!("unexpected argument `{extra}`")),
+        (Some(url), None) => (url, None),
+        (None, Some(spec)) => {
+            if !is_host_form(&spec) {
+                return Err(format!(
+                    "`{spec}` is not a git repository, and these options are for one: write \
+                     `--git <url>`, or `host/path` with a dot in the host, as in \
+                     `github.com/ana/hex-slugify`"
+                ));
+            }
+            if flag.is_some() {
+                return Err("the short form takes its ref after `@`, as in \
+                            `github.com/ana/hex-slugify@v1.2.0`"
+                    .into());
+            }
+            match spec.rsplit_once('@') {
+                Some((url, at)) if !at.is_empty() && !url.is_empty() => {
+                    (format!("https://{url}"), Some(at.to_string()))
+                }
+                Some(_) => return Err(format!("`{spec}` is not `host/path` or `host/path@ref`")),
+                None => (format!("https://{spec}"), None),
+            }
+        }
+        (None, None) => return Err("`--git` needs a URL or a folder".into()),
+    };
+    Ok(Request::Git(GitRequest {
+        url,
+        flag,
+        at,
+        dir,
+        alias,
+    }))
+}
+
+/// Chooses and downloads the commit that `request` names, reads the name of
+/// its package, and gives the line for `hex.toml` (D139 c, D317 (m)).
+fn git_addition(request: &GitRequest) -> Result<Added, ExitCode> {
+    let fail = |message: String, help: &str| {
+        eprintln!("hex add: {message}\n  = help: {help}");
+        ExitCode::from(FAILED)
+    };
+    let problem = |p: git::Problem| fail(p.message, &p.help);
+    let dir = match &request.dir {
+        Some(dir) => Some(git::normalize_dir(dir).map_err(|m| {
+            fail(
+                m,
+                "`--dir` is the folder of the package in the repository, relative to its root",
+            )
+        })?),
+        None => None,
+    };
+    if let Some(alias) = &request.alias {
+        if !alias.starts_with(|c: char| c.is_ascii_uppercase())
+            || !alias.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(fail(
+                format!("`{alias}` is not a module name"),
+                "a module name starts with an uppercase letter, as in `Slug`",
+            ));
+        }
+    }
+    let source = git::Source::new(&request.url, Path::new(".")).map_err(|m| {
+        fail(
+            m,
+            "`--git` is the URL of a repository, or a folder on this machine that is one",
+        )
+    })?;
+    let (kind, reference, commit) = match (&request.flag, &request.at) {
+        (Some((kind, text)), _) => {
+            let commit = if *kind == RefKind::Rev {
+                if !git::is_sha(text) {
+                    return Err(fail(
+                        format!("`{text}` is not a commit: it has 40 hexadecimal digits"),
+                        "`--rev` is the full sha of a commit, as `git rev-parse` prints it",
+                    ));
+                }
+                text.clone()
+            } else {
+                git::resolve(&source, *kind, text).map_err(problem)?
+            };
+            (*kind, text.clone(), commit)
+        }
+        (None, Some(text)) => {
+            let (kind, commit) = git::lookup(&source, text).map_err(problem)?;
+            (kind, text.clone(), commit)
+        }
+        (None, None) => match git::highest_semver_tag(&source).map_err(problem)? {
+            Some((tag, commit)) => (RefKind::Tag, tag, commit),
+            None => {
+                return Err(fail(
+                    format!("`{}` has no tag like `v1.2.3`", source.written),
+                    "write `@<tag>`, `--branch <name>` or `--rev <commit>`; a branch is never \
+                     chosen on its own",
+                ));
+            }
+        },
+    };
+    let fetched = git::fetch(&source, &commit, None).map_err(problem)?;
+    let name = git::package_name(&fetched.root, dir.as_deref(), &source).map_err(problem)?;
+    let mut line = format!(
+        "{} = {{ git = \"{}\", {} = \"{}\"",
+        quote_key(&name),
+        escape_toml(&request.url),
+        kind.word(),
+        escape_toml(&reference)
+    );
+    if let Some(dir) = &dir {
+        line.push_str(&format!(", dir = \"{}\"", escape_toml(dir)));
+    }
+    if let Some(alias) = &request.alias {
+        line.push_str(&format!(", as = \"{alias}\""));
+    }
+    line.push_str(" }");
+    Ok(Added { key: name, line })
 }
 
 /// `1.2.3` becomes `1.2`, the compatible requirement that includes it (D72).
@@ -397,5 +605,40 @@ mod tests {
                 "{header}"
             );
         }
+    }
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|a| a.to_string()).collect()
+    }
+
+    #[test]
+    fn a_host_has_a_dot_and_a_package_does_not() {
+        assert!(is_host_form("github.com/ana/hex-slugify"));
+        assert!(is_host_form("github.com/ana/hex-slugify@v1.2.0"));
+        assert!(!is_host_form("acme/greet"));
+        assert!(!is_host_form("acme/greet@1.2"));
+        assert!(!is_host_form("greet"));
+        assert!(!is_host_form("../left"));
+    }
+
+    #[test]
+    fn the_short_form_is_a_https_url_with_a_ref() {
+        let Ok(Request::Git(request)) =
+            parse_args(&args(&["github.com/ana/hex-slugify@v1.2.0", "--dir", "v3"]))
+        else {
+            panic!("a git request");
+        };
+        assert_eq!(request.url, "https://github.com/ana/hex-slugify");
+        assert_eq!(request.at.as_deref(), Some("v1.2.0"));
+        assert_eq!(request.dir.as_deref(), Some("v3"));
+        let Ok(Request::Git(request)) = parse_args(&args(&["gitlab.com/g/s/x"])) else {
+            panic!("a git request");
+        };
+        assert_eq!(request.url, "https://gitlab.com/g/s/x");
+        assert!(request.at.is_none());
+        assert!(matches!(
+            parse_args(&args(&["acme/greet@1.2"])),
+            Ok(Request::Version { .. })
+        ));
     }
 }

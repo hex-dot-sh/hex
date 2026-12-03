@@ -1,0 +1,6 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: stderr
+---
+hex add: `../lib` has no tag `v2`
+  = help: it has release-one

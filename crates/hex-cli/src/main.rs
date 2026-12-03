@@ -32,6 +32,8 @@ hex - the Hex language toolchain
 
 Usage:
   hex add <package>[@<version>]      Add a dependency, then update hex.lock
+  hex add --git <url> [--tag t|--rev r|--branch b] [--dir d] [--as M]
+  hex add <host>/<path>[@<ref>]      Add a dependency from a git repository
   hex build [-p <member>] [--release] [--target t] [<file.hex>]
                                      Build a binary
   hex dev [<file.hex>] [-- args...]   Run, and rebuild and restart on every save
@@ -42,6 +44,7 @@ Usage:
   hex doc                            Write HTML docs to target/doc/
   hex publish --registry <dir>       Write this package to a local registry
   hex fetch [--locked]               Download what hex.lock names, without building
+  hex update                         Move the branch dependencies to their newest commits
   hex cache clean                    Remove the cache of downloaded packages
   hex fmt [-p <member>] [files or directories...]
                                      Format source files in place
@@ -100,6 +103,7 @@ fn run(args: &[String]) -> ExitCode {
         Some("db") => db::run(&args[1..]),
         Some("publish") => publish::run(&args[1..]),
         Some("fetch") => fetch::run_fetch(&args[1..]),
+        Some("update") => fetch::run_update(&args[1..]),
         Some("cache") => fetch::run_cache(&args[1..]),
         Some("lsp") => lsp::run(&args[1..]),
         None | Some("help" | "--help" | "-h") => match args.get(1).map(String::as_str) {
@@ -113,6 +117,7 @@ fn run(args: &[String]) -> ExitCode {
             Some("db") => cli::help(db::HELP),
             Some("publish") => cli::help(publish::HELP),
             Some("fetch") => cli::help(fetch::FETCH_HELP),
+            Some("update") => cli::help(fetch::UPDATE_HELP),
             Some("cache") => cli::help(fetch::CACHE_HELP),
             Some("fmt") => cli::help(fmt::HELP),
             Some("html-to-hex") => cli::help(html_to_hex::HELP),

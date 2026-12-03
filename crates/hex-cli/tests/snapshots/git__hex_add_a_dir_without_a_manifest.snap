@@ -1,0 +1,6 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: stderr
+---
+hex add: no `hex.toml` in `nope` of `../lib`
+  = help: these folders of the repository have a `hex.toml`: the root; name one with `--dir`

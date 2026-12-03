@@ -1,0 +1,7 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: "redact(&String::from_utf8_lossy(&out.stderr), root.path(), &[])"
+---
+hex add: the short form takes its ref after `@`, as in `github.com/ana/hex-slugify@v1.2.0`
+usage: hex add <package>[@<version>] | --path <dir> | --git <url> [options] | <host>/<path>[@<ref>] [options]
+run `hex add --help` for more

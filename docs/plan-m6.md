@@ -4930,7 +4930,7 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
   - **Tidak dites:** git (T190); `hex fetch` dengan registry `path` yang
     folder-nya hilang (tetap "cannot find registry", D303 (d1)); `hex
     cache clean` bersamaan dengan build.
-- [ ] **T190: Dependency git** (D111, D139):
+- [x] **T190: Dependency git** (D111, D139, D317):
   - `{ git, tag | rev | branch }` dan `as`; salah satu dari `tag`, `rev`
     atau `branch` wajib ditulis (D139 g);
   - `git` boleh folder di mesin ini, relatif terhadap `hex.toml`
@@ -4965,6 +4965,53 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
   terpakai sesudah `hex update`, dan snapshot error untuk dependency
   `git` tanpa `tag`, `rev` maupun `branch`, dan untuk commit di lock
   yang tidak ada di repo itu.
+
+  Catatan hasil (2026-12-03; keputusan D317, diusulkan dan diterima
+  Damaera sebelum dikerjakan):
+  - **Manifest:** `DepSource::Git` (`manifest.rs`; `git`, `tag | rev |
+    branch`, `dir`, `as`). `rev` harus sha penuh; `git` yang berupa folder
+    dibaca relatif terhadap `hex.toml` (atau root workspace untuk baris
+    `[workspace.dependencies]`). Tujuh error baru menunjuk barisnya
+    (tanpa ref, dua ref, `rev` pendek, `dir` keluar repo, `dir` tanpa
+    `hex.toml`, kunci bukan nama paket, dua commit).
+  - **Lock:** tabel `[[git]]` (`name`, `git`, `dir`, ref, `commit`,
+    `checksum`); checksum adalah sha256 daftar file (`.hex-files`),
+    bukan arsip, jadi `curl` dan `git archive` sama. Baris yang sudah
+    ada di lock memakai commit-nya walau `hex.toml` berubah, sehingga
+    `branch` hanya pindah lewat `hex update`.
+  - **Resolusi** (`git.rs`, `manifest/git_pass.rs`): sebelum versi
+    registry dipecahkan, satu lintasan memilih dan mengunduh commit
+    (`git ls-remote` atau `git rev-parse`), membaca manifest paket dari
+    commit yang sama (path di dalam repo, `{ workspace = true }` dari
+    workspace repo itu, dependency git URL dan versi registry), dan
+    memberi hasilnya ke walk. Tag yang dipindah hanya terlihat saat commit
+    harus diunduh; lock yang cocok dan cache yang lengkap tidak menyentuh
+    jaringan. Mode editor tidak mengunduh dan tidak memilih.
+  - **Unduhan:** `curl` ke arsip GitHub, GitLab, Codeberg; gagal berarti
+    `git` (`init --bare`, `fetch --depth 1 <sha>`, `archive`); folder dan
+    `file://` lewat `git -C <folder> archive`. Cache
+    `~/.hex/cache/git/<host>/<path>/@<sha>` dan `git/local/@<sha>`.
+    Symlink dibuang. `hex fetch` mencetak satu baris per commit;
+    `hex cache clean` menghitung repo git terpisah.
+  - **Perintah:** `hex update` (semua `branch`, satu resolusi untuk
+    seluruh workspace; `updated <nama> <lama> -> <baru>`), `hex add
+    --git <url> [--tag|--rev|--branch] [--dir] [--as]` dan `hex add
+    host/path[@ref]`; `hex publish` menolak dependency git; spec
+    (`reference.md`, `overview.md`, `stdlib.md`) kehilangan penanda "not
+    built yet" untuk git dan `hex update`.
+  - **Test** (`tests/git.rs`, 15 test, 22 snapshot; unit di `git.rs` dan
+    `add.rs`): tag, branch yang bukan yang di-checkout, perubahan belum
+    di-commit, tag dipindah, checksum, sub-folder, dua paket satu unduhan,
+    repo yang workspace, native dari sumber, path yang keluar repo,
+    publish, `hex add`, `hex update`, editor. Jalur jaringan (curl ke
+    host, `git` ke URL) diuji tanpa jaringan: bentuk URL arsip sebagai
+    fungsi murni, `file://` lewat `curl`, dan `git fetch` dari alamat
+    yang berupa folder tetapi diperlakukan sebagai remote.
+  - **Tidak dites:** unduhan sungguhan dari GitHub/GitLab/Codeberg,
+    kredensial (`ssh`, credential helper), dan jatuhnya `curl` ke `git`
+    untuk repo privat (butuh jaringan); `sha` pendek untuk `rev` tidak
+    didukung (D317).
+
 
 ### F8. Penutup
 

@@ -1,0 +1,7 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: "redact(&String::from_utf8_lossy(&out.stderr), root.path(), &[])"
+---
+hex add: `greet` is not a git repository, and these options are for one: write `--git <url>`, or `host/path` with a dot in the host, as in `github.com/ana/hex-slugify`
+usage: hex add <package>[@<version>] | --path <dir> | --git <url> [options] | <host>/<path>[@<ref>] [options]
+run `hex add --help` for more

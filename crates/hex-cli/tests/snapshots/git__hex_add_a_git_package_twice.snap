@@ -1,0 +1,5 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: stderr
+---
+hex add: `greeter` is already a dependency; edit `hex.toml` to change it

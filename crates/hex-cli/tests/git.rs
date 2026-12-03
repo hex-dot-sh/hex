@@ -712,3 +712,331 @@ fn a_native_package_from_git_is_built_from_source() {
         String::from_utf8_lossy(&again.stderr)
     );
 }
+
+fn manifest_of(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join("hex.toml")).unwrap()
+}
+
+/// An app with no dependencies yet.
+fn empty_app(dir: &Path) {
+    write(&dir.join("hex.toml"), &package("app", ""));
+    write(
+        &dir.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(Greeter.Hi.hi())\n  Ok()\n}\n",
+    );
+}
+
+#[test]
+fn hex_add_writes_the_line_of_a_repository() {
+    runtime();
+    let root = TempDir::new("add");
+    let lib = root.path().join("lib");
+    init(&lib);
+    greeter(&lib, "two");
+    let second = commit(&lib, "two");
+    git(&lib, &["tag", "v1.2.0"]);
+    greeter(&lib, "ten");
+    let tenth = commit(&lib, "ten");
+    git(&lib, &["tag", "v1.10.0"]);
+    git(&lib, &["tag", "v1.11.0-rc1"]);
+    git(&lib, &["checkout", "-q", "-b", "dev"]);
+    greeter(&lib, "dev");
+    commit(&lib, "dev");
+    git(&lib, &["checkout", "-q", "main"]);
+
+    // A tag, a branch, and the highest tag like `v1.2.3` when none is given.
+    let tag = root.path().join("tag");
+    empty_app(&tag);
+    success(
+        &["add", "--git", "../lib", "--tag", "v1.2.0"],
+        &tag,
+        root.path(),
+    );
+    assert!(
+        manifest_of(&tag)
+            .ends_with("[dependencies]\ngreeter = { git = \"../lib\", tag = \"v1.2.0\" }\n"),
+        "{}",
+        manifest_of(&tag)
+    );
+    assert_eq!(built(&tag, root.path()), "two\n");
+    let lock = std::fs::read_to_string(tag.join("hex.lock")).unwrap();
+    assert!(lock.contains(&format!("commit = \"{second}\"")), "{lock}");
+
+    let highest = root.path().join("highest");
+    empty_app(&highest);
+    success(&["add", "--git", "../lib"], &highest, root.path());
+    assert!(
+        manifest_of(&highest).contains("tag = \"v1.10.0\""),
+        "{}",
+        manifest_of(&highest)
+    );
+    assert_eq!(built(&highest, root.path()), "ten\n");
+    let lock = std::fs::read_to_string(highest.join("hex.lock")).unwrap();
+    assert!(lock.contains(&format!("commit = \"{tenth}\"")), "{lock}");
+
+    let branch = root.path().join("branch");
+    empty_app(&branch);
+    success(
+        &[
+            "add", "--git", "../lib", "--branch", "dev", "--as", "Greeter",
+        ],
+        &branch,
+        root.path(),
+    );
+    assert!(
+        manifest_of(&branch)
+            .ends_with("greeter = { git = \"../lib\", branch = \"dev\", as = \"Greeter\" }\n"),
+        "{}",
+        manifest_of(&branch)
+    );
+    assert_eq!(built(&branch, root.path()), "dev\n");
+
+    // `--rev`, and a package in a folder of a repository.
+    let rev = root.path().join("rev");
+    empty_app(&rev);
+    success(
+        &["add", "--git", "../lib", "--rev", &second],
+        &rev,
+        root.path(),
+    );
+    assert!(manifest_of(&rev).contains(&format!("rev = \"{second}\"")));
+    assert_eq!(built(&rev, root.path()), "two\n");
+    let repo = root.path().join("mono");
+    mono(&repo);
+    git(&repo, &["tag", "v1.0.0"]);
+    let folder = root.path().join("folder");
+    empty_app(&folder);
+    success(
+        &["add", "--git", "../mono", "--dir", "packages/core"],
+        &folder,
+        root.path(),
+    );
+    assert!(
+        manifest_of(&folder)
+            .ends_with("core = { git = \"../mono\", tag = \"v1.0.0\", dir = \"packages/core\" }\n"),
+        "{}",
+        manifest_of(&folder)
+    );
+}
+
+#[test]
+fn hex_add_to_a_repository_it_cannot_use_changes_nothing() {
+    runtime();
+    let root = TempDir::new("add-errors");
+    let lib = root.path().join("lib");
+    init(&lib);
+    greeter(&lib, "one");
+    commit(&lib, "one");
+    git(&lib, &["tag", "release-one"]);
+    let dir = root.path().join("app");
+    empty_app(&dir);
+    let before = manifest_of(&dir);
+    let stderr = failure(&["add", "--git", "../lib"], &dir, root.path(), &[]);
+    insta::assert_snapshot!("hex_add_to_a_repository_without_a_semver_tag", stderr);
+    let stderr = failure(
+        &["add", "--git", "../lib", "--tag", "v2"],
+        &dir,
+        root.path(),
+        &[],
+    );
+    insta::assert_snapshot!("hex_add_a_tag_that_is_not_there", stderr);
+    let stderr = failure(
+        &[
+            "add", "--git", "../lib", "--branch", "main", "--dir", "nope",
+        ],
+        &dir,
+        root.path(),
+        &[],
+    );
+    insta::assert_snapshot!("hex_add_a_dir_without_a_manifest", stderr);
+    assert_eq!(manifest_of(&dir), before);
+    assert!(!dir.join("hex.lock").exists());
+    // A package that is already a dependency.
+    success(
+        &["add", "--git", "../lib", "--branch", "main"],
+        &dir,
+        root.path(),
+    );
+    let once = manifest_of(&dir);
+    let stderr = failure(
+        &["add", "--git", "../lib", "--branch", "main"],
+        &dir,
+        root.path(),
+        &[],
+    );
+    insta::assert_snapshot!("hex_add_a_git_package_twice", stderr);
+    assert_eq!(manifest_of(&dir), once);
+    // The options.
+    for (args, name) in [
+        (
+            vec!["add", "--git", "../lib", "--tag", "a", "--branch", "b"],
+            "two_refs",
+        ),
+        (vec!["add", "--git", "../lib", "--tag"], "no_value"),
+        (
+            vec!["add", "github.com/ana/x", "--tag", "v1"],
+            "tag_with_the_short_form",
+        ),
+        (vec!["add", "greet", "--dir", "x"], "dir_without_git"),
+    ] {
+        let out = run(&args, &dir, root.path());
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        insta::assert_snapshot!(
+            format!("hex_add_usage_{name}"),
+            redact(&String::from_utf8_lossy(&out.stderr), root.path(), &[])
+        );
+    }
+}
+
+#[test]
+fn a_branch_moves_only_with_hex_update() {
+    runtime();
+    let root = TempDir::new("update");
+    let lib = root.path().join("lib");
+    init(&lib);
+    greeter(&lib, "one");
+    let first = commit(&lib, "one");
+    git(&lib, &["tag", "v1.0.0"]);
+    git(&lib, &["checkout", "-q", "-b", "dev"]);
+    let dir = root.path().join("app");
+    app(
+        &dir,
+        "greeter = { git = \"../lib\", branch = \"dev\" }\n",
+        "Greeter.Hi.hi()",
+    );
+    assert_eq!(built(&dir, root.path()), "one\n");
+    let lock = std::fs::read_to_string(dir.join("hex.lock")).unwrap();
+
+    // A new commit on the branch is not used by a build, nor by `fetch`.
+    greeter(&lib, "two");
+    let second = commit(&lib, "two");
+    assert_eq!(built(&dir, root.path()), "one\n");
+    success(&["fetch", "--locked"], &dir, root.path());
+    assert_eq!(std::fs::read_to_string(dir.join("hex.lock")).unwrap(), lock);
+    // Not even when the cache is gone: the lock decides.
+    success(&["cache", "clean"], &dir, root.path());
+    assert_eq!(built(&dir, root.path()), "one\n");
+
+    let said = success(&["update"], &dir, root.path());
+    assert_eq!(
+        redact(
+            &said,
+            root.path(),
+            &[("first", &first), ("second", &second)]
+        ),
+        "updated greeter <first> -> <second>\n"
+    );
+    assert_eq!(built(&dir, root.path()), "two\n");
+    let lock = std::fs::read_to_string(dir.join("hex.lock")).unwrap();
+    assert!(lock.contains(&format!("commit = \"{second}\"")), "{lock}");
+    assert_eq!(
+        success(&["update"], &dir, root.path()),
+        "all branches are up to date\n"
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("hex.lock")).unwrap(), lock);
+
+    // A tag does not move, and a package with no branch has nothing to update.
+    let tags = root.path().join("tags");
+    app(
+        &tags,
+        "greeter = { git = \"../lib\", tag = \"v1.0.0\" }\n",
+        "Greeter.Hi.hi()",
+    );
+    assert_eq!(built(&tags, root.path()), "one\n");
+    assert_eq!(
+        success(&["update"], &tags, root.path()),
+        "no branch dependencies to update\n"
+    );
+    let out = run(&["update", "greeter"], &tags, root.path());
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn hex_update_covers_every_member_of_a_workspace() {
+    runtime();
+    let root = TempDir::new("update-workspace");
+    let lib = root.path().join("lib");
+    init(&lib);
+    greeter(&lib, "one");
+    let first = commit(&lib, "one");
+    let ws = root.path().join("ws");
+    write(
+        &ws.join("hex.toml"),
+        "[workspace]\nmembers = [\"a\", \"b\"]\n",
+    );
+    for name in ["a", "b"] {
+        app(
+            &ws.join(name),
+            "greeter = { git = \"../../lib\", branch = \"main\" }\n",
+            "Greeter.Hi.hi()",
+        );
+        write(
+            &ws.join(name).join("hex.toml"),
+            &package(
+                name,
+                "\n[dependencies]\ngreeter = { git = \"../../lib\", branch = \"main\" }\n",
+            ),
+        );
+    }
+    success(&["fetch"], &ws, root.path());
+    greeter(&lib, "two");
+    let second = commit(&lib, "two");
+    let said = success(&["update"], &ws.join("b"), root.path());
+    assert_eq!(
+        redact(
+            &said,
+            root.path(),
+            &[("first", &first), ("second", &second)]
+        ),
+        "updated greeter <first> -> <second>\n"
+    );
+    let lock = std::fs::read_to_string(ws.join("hex.lock")).unwrap();
+    assert_eq!(lock.matches("[[git]]").count(), 1, "{lock}");
+    assert!(lock.contains(&format!("commit = \"{second}\"")), "{lock}");
+}
+
+#[test]
+fn an_editor_reads_git_packages_from_the_cache_only() {
+    runtime();
+    let root = TempDir::new("editor");
+    let lib = root.path().join("lib");
+    init(&lib);
+    greeter(&lib, "one");
+    commit(&lib, "one");
+    git(&lib, &["tag", "v1.0.0"]);
+    let dir = root.path().join("app");
+    app(
+        &dir,
+        "greeter = { git = \"../lib\", tag = \"v1.0.0\" }\n",
+        "Greeter.Hi.hi()",
+    );
+    let editor = |dir: &Path| {
+        let text = std::fs::read_to_string(dir.join("hex.toml")).unwrap();
+        let file = hex_syntax::SourceFile::new("hex.toml", text);
+        let parsed = hex_types::manifest::parse(file.text()).unwrap();
+        hex_types::manifest::mounts(dir, &file, &parsed, true)
+    };
+    // The only test that reads the cache from this process.
+    std::env::set_var("HEX_CACHE", root.path().join("cache"));
+    // Nothing is chosen or downloaded for an editor.
+    let Err(files) = editor(&dir) else {
+        panic!("a line that is not in hex.lock");
+    };
+    assert!(files[0].diagnostics[0].message.contains("not downloaded"));
+    assert!(!dir.join("hex.lock").exists());
+    assert!(!root.path().join("cache").exists());
+    success(&["fetch"], &dir, root.path());
+    let mounts = editor(&dir).unwrap_or_else(|_| panic!("a package that is in the cache"));
+    assert_eq!(mounts.deps.len(), 1);
+    assert!(mounts.deps[0].src.ends_with("src"));
+    success(&["cache", "clean"], &dir, root.path());
+    let Err(files) = editor(&dir) else {
+        panic!("a cache that was cleaned");
+    };
+    assert!(
+        files[0].diagnostics[0].message.contains("not downloaded"),
+        "{:?}",
+        files[0].diagnostics[0].message
+    );
+}

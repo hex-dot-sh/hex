@@ -48,6 +48,93 @@ Usage: hex cache clean
 `HEX_CACHE` names another directory for the cache.
 ";
 
+const UPDATE_USAGE: &str = "hex update";
+
+pub const UPDATE_HELP: &str = "\
+hex update - move the branch dependencies to their newest commits
+
+Usage: hex update
+
+A dependency `{ git = \"...\", branch = \"main\" }` stays at the commit that
+`hex.lock` records, so a build can be repeated; only `hex update` moves
+it. It looks at every `branch` of the package, or of every member of a
+workspace, downloads the new commits, writes `hex.lock`, and says what
+moved. A `tag` or a `rev` never changes, and nothing of the registry is
+updated.
+";
+
+/// `hex update` (T190, D139 d, D317 (l)).
+pub fn run_update(args: &[String]) -> ExitCode {
+    if cli::wants_help(args) {
+        return cli::help(UPDATE_HELP);
+    }
+    if let Some(arg) = args.first() {
+        let message = if arg.starts_with('-') {
+            format!("unknown option `{arg}`")
+        } else {
+            format!("unexpected argument `{arg}`: every branch is updated")
+        };
+        return cli::usage_error("update", &message, UPDATE_USAGE);
+    }
+    let here = Path::new(".");
+    // One resolution covers the whole workspace (D287 (d)).
+    let (lock_dir, result) = match manifest::find_workspace(here) {
+        Err(files) => return crate::workspace::show(&files),
+        Ok(Some(workspace)) => {
+            let result = match workspace.members.first() {
+                Some(member) => {
+                    manifest::mounts_for_update(&member.dir, &member.file, &member.parsed)
+                }
+                None => Ok(Vec::new()),
+            };
+            (workspace.root.clone(), result)
+        }
+        Ok(None) => {
+            let (file, parsed) = match read_package(here) {
+                Ok(read) => read,
+                Err(code) => return code,
+            };
+            (
+                here.to_path_buf(),
+                manifest::mounts_for_update(here, &file, &parsed),
+            )
+        }
+    };
+    let moved = match result {
+        Ok(moved) => moved,
+        Err(files) => return crate::workspace::show_as(&files, "could not update"),
+    };
+    let branches = match registry::read_lock(&lock_dir.join("hex.lock")) {
+        Ok(lock) => lock.map_or(0, |lock| {
+            lock.git
+                .iter()
+                .filter(|entry| entry.kind == hex_types::git::RefKind::Branch)
+                .count()
+        }),
+        Err(message) => {
+            eprintln!("hex update: {message}");
+            return ExitCode::from(FAILED);
+        }
+    };
+    if branches == 0 {
+        println!("no branch dependencies to update");
+        return ExitCode::SUCCESS;
+    }
+    if moved.is_empty() {
+        println!("all branches are up to date");
+        return ExitCode::SUCCESS;
+    }
+    for item in &moved {
+        println!(
+            "updated {} {} -> {}",
+            item.name,
+            hex_types::git::short(&item.from),
+            hex_types::git::short(&item.to)
+        );
+    }
+    ExitCode::SUCCESS
+}
+
 pub fn run_fetch(args: &[String]) -> ExitCode {
     if cli::wants_help(args) {
         return cli::help(FETCH_HELP);
