@@ -5038,6 +5038,96 @@ Map.fromEntries([(0, 999), (1, 1000)])
 }
 
 #[test]
+fn hash_map_edges_keep_insertion_order() {
+    // T253: slots of a power-of-two length with part of the hash in them,
+    // and iteration without a copy of the entries. Order is still JS's:
+    // a key removed and set again goes to the end, one set again stays.
+    let run = run(
+        "hashedges",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  // Removed and set again, a key goes to the end; set again, it stays.
+  let mut m = Map.fromEntries([(1, "a"), (2, "b"), (3, "c")])
+  let _ = m->Map.delete(2)
+  m->Map.set(2, "B")
+  m->Map.set(1, "A")
+  Console.log(m)
+  // Negative keys and the extremes.
+  let mut n = Map.make()
+  for k in [-1, -2, 0, Int.minValue, Int.maxValue, -8, 8] { n->Map.set(k, 1) }
+  let _ = n->Map.delete(Int.minValue)
+  n->Map.set(-2, 2)
+  Console.log(`${n->Map.keys} ${n->Map.get(Int.maxValue)} ${n->Map.has(Int.minValue)}`)
+  // Growing far past the first capacity, with keys whose low bits agree.
+  let mut g = Map.make()
+  for i in 0 to 4999 { g->Map.set(i * 1024 - 2500000, i) }
+  let mut ok = g->Map.size == 5000 && !(g->Map.has(1))
+  let keys = g->Map.keys
+  for i in 0 to 4999 {
+    if g->Map.get(i * 1024 - 2500000) != Some(i) || keys[i] != i * 1024 - 2500000 {
+      ok = false
+    }
+  }
+  Console.log(ok)
+  // Removing and setting again without growing: tombstones, then holes.
+  let mut c = Map.make()
+  for i in 0 to 5 { c->Map.set(i, i) }
+  for round in 1 to 200 {
+    let _ = c->Map.delete((round * 5) % 6)
+    c->Map.set((round * 5) % 6, round)
+    if round % 7 == 0 { let _ = c->Map.delete(round % 6) }
+  }
+  Console.log(c)
+  // Iterating a map with holes.
+  let mut h = Map.make()
+  for i in 1 to 20 { h->Map.set(i, i * i) }
+  for i in 1 to 20 {
+    if i % 3 != 0 { let _ = h->Map.delete(i) }
+  }
+  let mut seen = []
+  h->Map.forEach((v, k) => seen->Array.push(`${k}:${v}`))
+  Console.log(`${h->Map.keys} ${h->Map.values} ${h->Map.entries} ${seen}`)
+  let mut pairs = []
+  for (k, v) in h { pairs->Array.push(k + v) }
+  Console.log(pairs)
+  // A set: removed and added again, negative values, growing.
+  let mut s = Set.fromArray([3, -1, 2])
+  let _ = s->Set.delete(3)
+  s->Set.add(3)
+  s->Set.add(-1)
+  for i in 0 to 999 { s->Set.add(-i) }
+  let mut sum = 0
+  s->Set.forEach(v => sum = sum + v)
+  let first = s->Set.values->Array.slice(0, 6)
+  Console.log(`${s->Set.size} ${sum} ${first} ${s->Set.has(-999)} ${s->Set.has(1)}`)
+  for i in 0 to 999 {
+    if i % 2 == 0 { let _ = s->Set.delete(-i) }
+  }
+  let mut order = []
+  for v in s { order->Array.push(v) }
+  Console.log(`${s->Set.size} ${order->Array.slice(0, 6)}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+Map.fromEntries([(1, \"A\"), (3, \"c\"), (2, \"B\")])
+[-1, -2, 0, 9223372036854775807, -8, 8] Some(1) false
+true
+Map.fromEntries([(3, 195), (2, 196), (1, 197), (0, 198), (5, 199), (4, 200)])
+[3, 6, 9, 12, 15, 18] [9, 36, 81, 144, 225, 324] [(3, 9), (6, 36), (9, 81), (12, 144), (15, 225), (18, 324)] [\"3:9\", \"6:36\", \"9:81\", \"12:144\", \"15:225\", \"18:324\"]
+[12, 42, 90, 156, 240, 342]
+1002 -499495 [-1, 2, 3, 0, -2, -3] true false
+502 [-1, 2, 3, -3, -5, -7]
+"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn flags_parse_without_a_server() {
     // The flag part of `examples/todo-api/src/main.hex`, plus the D39/D48
     // forms: `--name value`, `--name=value`, kebab-case, bool, and errors

@@ -3325,6 +3325,60 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     adalah pembagian; `Map.entries` membuat tuple per entri.
   - **Usulan:** masker pangkat dua; iterasi tanpa membangun `entries`;
     entri datar (bersama T230).
+  - **Catatan hasil (2026-12-03, macOS arm64, Apple M3 Pro, mesin
+    sibuk; instruksi terkecil dari tiga run, termasuk biaya mulai Hex
+    sekitar 29 juta):** dua usulan pertama dikerjakan; entri datar
+    menunggu D316, karena T230 berhenti di D280. Hanya `lib/core/Map.hex`
+    dan `Set.hex` yang berubah; perilaku dan urutan sama. Sebab yang
+    tertulis terbukti sebagian: `%` hanya beberapa instruksi, dan
+    `locate` sudah kembali lewat register sejak T249. Waktu `locate`
+    sebagian besar cache miss: setiap slot terisi yang dilewati probe
+    membaca `entries[at]` lalu objek entrinya. Yang berubah:
+    - **Slot:** panjang `slots` selalu pangkat dua, indeks pertama dan
+      langkah probe memakai `Int.bitAnd`. Slot terisi menyimpan indeks
+      entri di 40 bit bawah dan bit hash di atasnya, jadi probe hanya
+      membaca entri kalau bit itu sama (waktu `intLookup` 0,62 → 0,28
+      detik, `strLookup` 0,74 → 0,36). Loop probe tanpa penghitung
+      langkah: `ensure` menjaga selalu ada slot kosong. `get` dan `has`
+      memakai `find`, yang tidak melacak tombstone.
+    - **`rehash`:** saat tumbuh tanpa lubang hanya `slots` yang dibangun
+      lagi; `entries` disalin hanya kalau ada entri yang dihapus. `slots`
+      lama dilepas sebelum yang baru dibuat. Itu menghapus hampir semua
+      `inc` (`intInsert` 2.936.022 → 2) dan 19 MB memori puncak.
+    - **Iterasi:** `keys`, `values`, `entries`, `forEach`, `same` dan
+      `hashOf` berjalan langsung di `entries`, tanpa array `live`;
+      `Set.forEach` lewat `Map.forEach`.
+
+    | Program (jt instruksi) | Sebelum | Sesudah | Go | Memori |
+    | --- | ---: | ---: | ---: | --- |
+    | `intInsert` 1 jt | 868 | 692 | 635 | 109 → 90 MB (Go 47) |
+    | `intLookup` 1 jt | 1.728 | 1.408 | 1.241 | |
+    | `intHas` 1 jt | 1.660 | 1.382 | 1.214 | |
+    | `intDelete` 1 jt | 1.003 | 882 | 810 | 105 → 86 MB |
+    | `counter` 5 jt | 2.950 | 2.885 | 663 | |
+    | `iterate` 1 jt | 4.644 | 3.797 | 1.858 | |
+    | `forEach` 1 jt | 1.850 | 917 | 1.865 | 153 → 90 MB |
+    | `setAdd` 1 jt | 997 | 759 | 720 | 109 → 90 MB |
+    | `strInsert` 500 rb | 903 | 740 | 1.173 | 87 → 78 MB |
+    | `strLookup` 500 rb | 1.602 | 1.382 | 1.501 | |
+    | `strCounter` 5 jt | 3.881 | 3.434 | 987 | |
+    | `setStr` 500 rb | 1.131 | 834 | 1.112 | |
+
+    Sisa `counter` adalah entri baru tiap `Map.set`, juga pada kunci
+    yang sudah ada (alokasi dan `dec` sekitar 40% waktunya); `iterate`
+    tetap satu tuple per entri per `Map.entries`. Prototipe kunci, nilai
+    dan hash di tiga array (D316) memberi `intInsert` 465 dan 47 MB,
+    `counter` 1.587, tanpa alokasi per entri. `hex_hash_i64` tetap
+    panggilan runtime (sekitar 6% waktu `counter`). `bench/check.sh
+    --stats-only` tanpa perubahan (suite tidak memakai `Map` di jalan
+    yang diukur).
+
+    Test: e2e baru `hash_map_edges_keep_insertion_order` (hapus lalu
+    sisip lagi, kunci negatif dan `Int.minValue`/`maxValue`, tumbuh
+    sampai 5.000 kunci dengan bit bawah sama, tombstone lalu lubang,
+    iterasi map berlubang, `Set` dengan semua itu; debug dan `--release`
+    sama, `HEX_LEAK_CHECK` bersih, hasilnya dicocokkan dengan urutan
+    `dict` Python yang sama dengan `Map` JS).
 - [x] **T254: Empat fungsi runtime.**
   - `Int.toString`: 1.866 instruksi, 4,4x Go. `hex_int_format`
     (`num.rs`) membagi `u128` per digit. Usulan: jalur 64-bit dengan

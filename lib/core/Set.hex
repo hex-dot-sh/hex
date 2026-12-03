@@ -125,9 +125,8 @@ s->Set.forEach(v => total = total + v)
 total == 6
 ```
 */
-pub let forEach = (set: t<'a>, f: 'a => unit): unit => {
-  for value in values(set) { f(value) }
-}
+pub let forEach = (set: t<'a>, f: 'a => unit): unit =>
+  Map.forEach(set, (_, value) => f(value))
 
 /**
 `fromArray(values)` returns a set of the values of the array, without repeats (`new Set(values)` in JS).
