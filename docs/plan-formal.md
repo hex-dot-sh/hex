@@ -286,14 +286,58 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   aturan dan statusnya, tabel, diagram, batas; `--json` untuk mesin.
   Doc comment pada konstruktor variant dibaca sebagai arti status dan
   aksi (D267 (j)). Cek: snapshot keluaran untuk kedua contoh.
-- [ ] **FV14: Jejak yang enak dibaca.** Nilai tiap bagian aturan pada
-  keadaan yang melanggar, dan selisih keadaan antar langkah sebagai
-  ganti keadaan utuh. Coverage perpindahan dari `-cover` yang sudah ada.
+- [ ] **FV14: Jejak yang enak dibaca.** Sekarang pemeriksa mencetak
+  aksi demi aksi dan satu keadaan utuh di akhir. Yang dituju
+  (dibicarakan 2026-12-03):
+
+  ```
+  aturan summaryMatchesEntries dilanggar setelah 5 langkah
+
+    1. Tick                    now: 0 → 1
+    2. Tick                    now: 1 → 2
+    3. Create(1, "app")        + koleksi (1, "app")
+    4. Log(1, app, 0, {...})   entries: 0 → 1, slowest: None → Some(3)
+    5. Sweep                   entries: 1 → 0, count: 1 → 0
+
+    aturan:  c.summary == summarize(c.entries)
+    beda:    firstAt, lastAt, slowest
+  ```
+
+  - (a) **Selisih keadaan per langkah** sebagai ganti keadaan utuh.
+    `Test.equal` sudah mencetak diff dua nilai, jadi pembandingnya ada.
+  - (b) **Jejak sebagai test siap tempel:** pelanggaran dicetak juga
+    sebagai satu panggilan `Formal.replay`, untuk disalin ke file
+    perubahan sebagai contoh.
+  - (c) **Diagram urutan** Mermaid per pelaku untuk satu jejak.
+  - (d) **Arti aksi** dari doc comment konstruktornya (D267 (j)).
+  - (e) **Nilai tiap bagian aturan** pada keadaan yang melanggar. Satu-
+    satunya yang butuh compiler.
+  - (f) Coverage perpindahan dari `-cover` yang sudah ada.
+
+  (a) sampai (c) tidak butuh compiler dan dibaca setiap pemakai
+  pemeriksa, jadi boleh dikerjakan bersama FV5, lebih awal dari sisa F3.
 
 ### F4. Saat ada model yang terlalu besar
 
 - [ ] **FV15: `Formal.sample`.** Urutan aksi acak dengan benih tetap dan
-  jejak yang gagal dikecilkan, di atas `Fuzz`.
+  jejak yang gagal dikecilkan, di atas `Fuzz`. Lebih tipis dari yang
+  diduga: `Fuzz` yang ada sudah mengerjakan bagian sulitnya. Dicoba
+  2026-12-03 di salinan `sketch/jsonstore/` dengan bug `Sweep` dipasang
+  lagi (`hex test -fuzz`, build debug):
+
+  | Target fuzz | Ketemu setelah | Jejak sesudah dikecilkan | Total |
+  | --- | --- | --- | --- |
+  | `(steps: array<action>)`: aksi sembarang dari tipenya | 684 jalan | `Create(0, "")`, `Log(0, {owner: 0, name: ""}, 0, Null)`, `Tick`, `Tick`, `Sweep` | 22 detik |
+  | `(picks: array<int>)`: nomor ke daftar aksi model | 45 jalan | `[-660, 0, -618, -4, -1]` | 0,02 detik |
+
+  Cara pertama memberi jejak yang persis minimal, tetapi pengecilannya
+  lama; cara kedua cepat, tetapi hasilnya nomor yang tidak terbaca.
+  Tanpa bug, cara pertama menjalankan 5.663 urutan dalam 3 detik. Jadi
+  yang tersisa untuk `Formal.sample`: memilih dari daftar aksi model,
+  memeriksa semua aturan sekaligus, mencetak aksinya dan bukan
+  nomornya, dan menyimpan jejaknya seperti korpus `Fuzz`. Laporannya
+  berkata "sekian jalan acak, benih sekian, tidak menemukan
+  pelanggaran", tanpa kata "terverifikasi".
 - [ ] **FV16: Skala.** Menyimpan sidik jari sebagai ganti keadaan utuh,
   pekerja paralel dengan `Task`, dan reduksi simetri lewat `~canon`.
   Dimulai dengan angka: model mana, berapa keadaan, berapa lama.
@@ -347,13 +391,26 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   berjalan. FV2 sebelum FV3–FV5; FV6 sesudah FV5.
 - **F2 menyentuh `hex-types` dan runner `hex test`,** jadi tidak sejajar
   dengan tugas milestone di tempat yang sama. FV8 boleh menunggu M7.
+- **FV14 (a) sampai (c) boleh bersama FV5,** dan FV15 boleh kapan saja
+  sesudah FV3, karena `Fuzz` sudah ada.
 - **F3 sesudah FV5 dan FV7.** F5 sesudah FV13, karena skill butuh
   keluaran untuk mesin; FV17 boleh lebih awal.
 
 ## Tidak termasuk
 
 - **Logika temporal dan fairness,** pemeriksaan simbolik dengan SMT,
-  refinement types, dan bukti penuh.
+  refinement types, dan bukti penuh. Kalau nanti ada model nyata yang
+  butuh (dibicarakan 2026-12-03): hanya satu pola, "kalau P maka pada
+  akhirnya Q" (`Formal.leadsTo(p, q)`), dengan `~fair` yang menyatakan
+  aksi mana yang dijamin terjadi (sistem dan provider ya, user tidak).
+  Bedanya dengan aturan "tujuan masih bisa dicapai": itu berkata
+  jalannya ada, ini berkata jalannya pasti ditempuh, jadi putaran tanpa
+  akhir ikut tertangkap. Algoritmanya kecil (mencari putaran di graf
+  yang sudah ada, tanpa compiler); yang berat adalah menjelaskan
+  fairness, dan asumsi yang salah membuat aturannya lolos tanpa arti.
+  Itu mengubah D267 (d), jadi lewat keputusan baru. Urutan ("dikirim
+  hanya sesudah dibayar") dan tenggat ("paling lambat pull ke-N") tidak
+  butuh ini: cukup aturan per langkah dan penghitung di keadaan.
 - **Effects system, dan penjaga kemurnian apa pun** (D267 (h)).
   Kemurnian `step` adalah konvensi.
 - **Menerjemahkan model ke TLA+ atau Quint.** Itu semantik kedua untuk
