@@ -3301,7 +3301,7 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     menganggur) tetap.
   - **Ikut di sini:** `Shared.update(t => t + f(i))` pada `int` memakai
     jalur kunci (634 instruksi), sedangkan `t => t + w` atomik (125).
-- [ ] **T252: `Map.update`, dan tulis ke map di dalam `Shared` tanpa
+- [x] **T252: `Map.update`, dan tulis ke map di dalam `Shared` tanpa
   menyalin seluruhnya.**
   - **Terukur:** group-by (`get`, `push`, `set`) kuadratik: 200 ribu
     item ke 100 kunci 43x Go, 199.900 salinan array (`cow/mapOfArrays`).
@@ -3316,6 +3316,53 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     karena JS tidak punya padanannya). Untuk `Shared`: entri
     dipotong-potong supaya satu tulis menyalin satu potong, atau tipe
     map bersama; ini juga keputusan.
+  - **Catatan hasil (2026-12-03; keputusan D319 dan D320, diusulkan dan
+    diterima Damaera; macOS arm64 M3 Pro, `--release`, instruksi terkecil
+    dari dua atau tiga run, termasuk biaya mulai Hex sekitar 29 juta):**
+    - **`Map.update(m, key, default, f): 'v` (D319):** `@inout(0)` seperti
+      `set`; compiler memanggil `updated` di `lib/core/Map.hex`, yang
+      mengembalikan map dan nilai baru (`result_map` di
+      `lower/collections.rs`, yang juga dipakai `delete`). Satu pencarian;
+      selama `f` berjalan slotnya berisi `blank()` (T263), jadi
+      `(mut xs) => { xs->Array.push(x); xs }` mengubah array di tempat.
+      Fungsi privat `update` (untuk `set`) menjadi `put`.
+      `cow/mapOfArrays` 200 ribu: `get`/`push`/`set` 1.371 M, 0,53 s;
+      `Map.update` 173 M, 0,02 s; Go 59 M. Salinan (`HEX_PROF`) pada
+      20 ribu item: 19.990 lawan 0. Sisa alokasi satu per item adalah
+      closure yang menangkap `i`. `map/counter` dengan `update` sekitar
+      10% lebih sedikit instruksi (1.756 → 1.577 M): pencarian kedua
+      murah karena sudah di cache, jadi itu bukan sebab utama `counter`
+      2x Go.
+    - **`SharedMap` (D320):** modul baru di `lib/core`, 64 potongan
+      menurut bit 32–37 hash kunci, masing-masing `Shared.t<Map.t>`:
+      `make`, `get`, `has`, `set`, `update`, `delete`, `size`, `entries`,
+      `forEach`; Show `<SharedMap>`. Instruksi per tulis (kunci yang
+      ada, satu task), `Shared.t<Map.t>` lawan `SharedMap`:
+
+      | Entri | `int` | `string` |
+      | ---: | ---: | ---: |
+      | 10 | 2.960 / 3.176 | 5.155 / 3.946 |
+      | 1.000 | 7.628 / 3.156 | 160.200 / 6.300 |
+      | 10.000 | 43.478 / 3.068 | 1.563.865 / 28.430 |
+      | 100.000 | 420.707 / 10.873 | 15.578.075 / 80.908 |
+
+      Delapan task, map 1.000 entri (`conc/sharedMapParts` lawan
+      `conc/sharedMap`, 2 juta tulis): 47.046 M dan 7,79 s menjadi
+      9.663 M dan 0,78 s; Go 820 M dan 0,16 s. Sisanya menunggu saat dua
+      task mengenai potongan yang sama (T251).
+    - Angka di rencana dari sebelum T263; sesudahnya `Shared.modify`
+      pada map `int` 10.000 entri sudah 43 ribu instruksi, bukan 1,4
+      juta, tetapi nilai objek masih sekitar 155 instruksi per entri
+      (`inc` atomik, `hex_share` per elemen, `dec` atomik). Menurunkan
+      biaya itu di runtime adalah D320 (d), bukan bagian T252.
+    - A/B `bench/micro` `map`, `cow`, `conc` (kode yang sudah ada):
+      semuanya dalam ±1%. `bench/check.sh --stats-only` tanpa regresi.
+      Runtime tidak berubah, jadi tanpa cek Linux.
+    - Test: `map_update_changes_the_value_in_place`,
+      `map_update_groups_without_copying` (salinan dihitung lewat
+      `HEX_PROF`) dan `shared_map_takes_changes_from_many_tasks`, kedua
+      backend dengan cek kebocoran; contoh doc `Map.update` dan
+      `SharedMap`. Spec: `docs/spec/stdlib.md` dan reference §12.
 - [x] **T253: Faktor tetap `Map` dan `Set` berkunci angka,** sesudah
   T249.
   - **Terukur:** sisip 2,5x Go, cari 3,0x, hapus 2,4x, iterasi

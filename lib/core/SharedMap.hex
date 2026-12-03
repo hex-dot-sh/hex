@@ -1,0 +1,180 @@
+// SharedMap (D320, T252): a map that many tasks read and change, cut by
+// key into 64 parts, each a `Shared` map of its own. A change locks and
+// copies one part, so it costs about a 64th of the map's size, and tasks
+// that change keys of other parts do not wait for each other. What differs
+// from `Shared.t<Map.t<'k, 'v>>`: no change covers several keys at once,
+// and `size`, `entries` and `forEach` read the parts one after another, not
+// one snapshot.
+
+/**
+A map that many tasks read and change. Each key belongs to one of 64 parts, each a `Shared` map, so a change copies and waits for one part only.
+*/
+pub opaque type t<'k, 'v> = {parts: array<Shared.t<Map.t<'k, 'v>>>}
+
+/**
+`make()` returns an empty shared map.
+
+## Examples
+
+```hex
+let m: SharedMap.t<string, int> = SharedMap.make()
+SharedMap.size(m) == 0
+```
+*/
+pub let make = (): t<'k, 'v> => {
+  parts: Array.fromInitializer(64, _ => Shared.make(Map.make())),
+}
+
+// The part of a key: bits 32 to 37 of its hash. `Map` picks a slot by the
+// low bits and compares the bits above 40, so the keys of one part still
+// spread over its slots.
+let partOf = (
+  map: t<'k, 'v>,
+  key: 'k,
+): Shared.t<Map.t<'k, 'v>> where 'k: Hash =>
+  map.parts[Int.bitAnd(Int.shiftRight(hash(key), 32), 63)]
+
+/**
+`get(map, key)` returns `Some(value)` for `key`, and `None` when it is absent. It never waits.
+
+## Examples
+
+```hex
+let m = SharedMap.make()
+m->SharedMap.set("a", 1)
+m->SharedMap.get("a") == Some(1)
+m->SharedMap.get("b") == None
+```
+*/
+pub let get = (map: t<'k, 'v>, key: 'k): option<'v> where 'k: Hash, 'k: Eq =>
+  partOf(map, key)->Shared.get->Map.get(key)
+
+/**
+`has(map, key)` returns whether `key` is in `map`. It never waits.
+
+## Examples
+
+```hex
+let m = SharedMap.make()
+m->SharedMap.set("a", 1)
+m->SharedMap.has("a") == true
+m->SharedMap.has("b") == false
+```
+*/
+pub let has = (map: t<'k, 'v>, key: 'k): bool where 'k: Hash, 'k: Eq =>
+  partOf(map, key)->Shared.get->Map.has(key)
+
+/**
+`set(map, key, value)` adds `key` with `value`, or replaces the value of `key`.
+
+## Examples
+
+```hex
+let m = SharedMap.make()
+m->SharedMap.set("a", 1)
+m->SharedMap.set("a", 2)
+m->SharedMap.get("a") == Some(2)
+```
+*/
+pub let set = (
+  map: t<'k, 'v>,
+  key: 'k,
+  value: 'v,
+): unit where 'k: Hash, 'k: Eq =>
+  partOf(map, key)->Shared.modify((mut part) => part->Map.set(key, value))
+
+/**
+`update(map, key, default, f)` replaces the value of `key` with `f(value)`, or adds `key` with `f(default)` when it is absent, and returns the new value, as `Map.update` does. `f` runs exactly once, while no other change to the part of `key` runs, and a panic in `f` leaves the map as it was.
+
+## Examples
+
+```hex
+let hits = SharedMap.make()
+hits->SharedMap.update("/", 0, n => n + 1) == 1
+hits->SharedMap.update("/", 0, n => n + 1) == 2
+hits->SharedMap.get("/") == Some(2)
+```
+*/
+pub let update = (
+  map: t<'k, 'v>,
+  key: 'k,
+  default: 'v,
+  f: 'v => 'v,
+): 'v where 'k: Hash, 'k: Eq =>
+  partOf(map, key)
+  ->Shared.modify((mut part) => part->Map.update(key, default, f))
+
+/**
+`delete(map, key)` removes `key` and returns whether it was there.
+
+## Examples
+
+```hex
+let m = SharedMap.make()
+m->SharedMap.set("a", 1)
+m->SharedMap.delete("a") == true
+m->SharedMap.delete("a") == false
+```
+*/
+pub let delete = (map: t<'k, 'v>, key: 'k): bool where 'k: Hash, 'k: Eq =>
+  partOf(map, key)->Shared.modify((mut part) => part->Map.delete(key))
+
+/**
+`size(map)` returns how many entries `map` has, counting each part as it is when it is read.
+
+## Examples
+
+```hex
+let m = SharedMap.make()
+m->SharedMap.set("a", 1)
+m->SharedMap.set("b", 2)
+SharedMap.size(m) == 2
+```
+*/
+pub let size = (map: t<'k, 'v>): int => {
+  let mut total = 0
+  for part in map.parts { total = total + Map.size(Shared.get(part)) }
+  total
+}
+
+/**
+`entries(map)` returns the `(key, value)` pairs, each part as it is when it is read. The order is not the order of insertion, and may differ from one run to the next.
+
+## Examples
+
+```hex
+let m = SharedMap.make()
+m->SharedMap.set("b", 2)
+m->SharedMap.set("a", 1)
+let pairs = SharedMap.entries(m)
+pairs->Array.toSorted(compare) == [("a", 1), ("b", 2)]
+```
+*/
+pub let entries = (map: t<'k, 'v>): array<('k, 'v)> => {
+  let mut out = []
+  for part in map.parts {
+    for pair in Shared.get(part) { out->Array.push(pair) }
+  }
+  out
+}
+
+/**
+`forEach(map, f)` calls `f(value, key)` for each entry, each part as it is when it is read, in the order of `entries`.
+
+## Examples
+
+```hex
+let m = SharedMap.make()
+m->SharedMap.set("a", 1)
+m->SharedMap.set("b", 2)
+let mut total = 0
+m->SharedMap.forEach((v, _k) => total = total + v)
+total == 3
+```
+*/
+pub let forEach = (map: t<'k, 'v>, f: ('v, 'k) => unit): unit => {
+  for part in map.parts { Map.forEach(Shared.get(part), f) }
+}
+
+// Show (D48), as `Shared`'s.
+let text = (_map: t<'k, 'v>): string => "<SharedMap>"

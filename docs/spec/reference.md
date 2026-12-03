@@ -582,6 +582,7 @@ Task.scope(s => {
 | `Shared.get(s)` | Returns the current value; never waits |
 | `Shared.update(s, f)` | Replaces the value with `f(value)` and returns the new value |
 | `Shared.modify(s, f)` | Gives `f` the value as a `mut` parameter to change in place, and returns what `f` returns |
+| `SharedMap.make()` | A map many tasks change: `get`, `has`, `set`, `update`, `delete`, `size`, `entries`, `forEach`; a change locks and copies one of 64 parts (D320) |
 | `Channel.bounded(n)` | Returns a sender and a receiver with room for `n` values |
 | `Channel.send(tx, v)` | Sends, waiting while the channel is full; the value is shared, never copied |
 | `Channel.trySend(tx, v)` | Sends without waiting: `Error(Full)` when the channel is full, `Error(Closed)` when its receiver is dropped |
@@ -589,7 +590,7 @@ Task.scope(s => {
 | `for x in rx` | Receives until the last sender is dropped |
 
 - **Reads never wait.** `get` returns an immutable snapshot, so readers and writers never block each other; updates to one `Shared` value run one at a time.
-- **All or nothing.** `modify` gives `f` a copy to change and stores it when `f` returns, so a panic in `f` leaves the old value. The copy is shallow: only the parts `f` changes are copied.
+- **All or nothing.** `modify` gives `f` a copy to change and stores it when `f` returns, so a panic in `f` leaves the old value. The copy is shallow: only the parts `f` changes are copied. A `Map` copies the arrays that hold its entries, so a change to a `Shared` map costs its size; a large map that tasks change often belongs in a `SharedMap`, whose change copies one part. A `SharedMap` has no change across several keys, and its `size`, `entries` and `forEach` read the parts one after another rather than one snapshot.
 - **Hex picks the method.** A number updates with a single atomic instruction and larger values with a short internal lock; code never sees a lock.
 - **Crossing tasks:** a task may capture immutable values, `Shared` values and channels; `let mut` variables cannot cross.
 - **Cancellation** takes effect at io calls and other suspension points.

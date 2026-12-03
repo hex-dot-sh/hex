@@ -51,6 +51,15 @@ let counter = (n: int): int => {
   m->Map.get(7)->Option.getOr(0) + Map.size(m)
 }
 
+// The same with one lookup (D319, T252).
+let counterUpdate = (n: int): int => {
+  let mut m = Map.make()
+  for i in 0 to n - 1 {
+    let _ = m->Map.update((i * 7919) % 1000, 0, c => c + 1)
+  }
+  m->Map.get(7)->Option.getOr(0) + Map.size(m)
+}
+
 let keysOf = (n: int): array<string> => Array.fromInitializer(n, i => `key-${i * 31}`)
 
 let strInsert = (n: int): int => {
@@ -130,6 +139,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   | "intHas" => intHas(n)
   | "intDelete" => intDelete(n)
   | "counter" => counter(n)
+  | "counterUpdate" => counterUpdate(n)
   | "strInsert" => strInsert(n)
   | "strLookup" => strLookup(n)
   | "strCounter" => strCounter(n)

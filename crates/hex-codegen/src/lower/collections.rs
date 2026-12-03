@@ -13,8 +13,8 @@ use hex_syntax::Span;
 use hex_types::types::Param;
 use hex_types::{DefId, TyCon, Type};
 
-use super::{bind, Builder, Lowerer};
-use crate::ir::{Const, Stmt, Ty, Value, VarId};
+use super::{bind, intrinsics, Builder, Lowerer};
+use crate::ir::{Stmt, Ty, Value, VarId};
 
 impl Lowerer<'_> {
     /// The instance of the stdlib's `module.name` at the concrete type
@@ -83,7 +83,7 @@ impl Lowerer<'_> {
         let decl = self.checked.types.get(id)?;
         let (module, _) = self.stdlib_name(*id)?;
         let function = match (module, decl.name.as_str()) {
-            ("Map" | "Set" | "Json" | "Shared" | "Time" | "Duration", "t") => "text",
+            ("Map" | "Set" | "Json" | "Shared" | "SharedMap" | "Time" | "Duration", "t") => "text",
             ("Json", "decodeError") => "errorText",
             ("Channel", "sender") => "senderText",
             ("Channel", "receiver") => "receiverText",
@@ -114,18 +114,40 @@ impl Builder<'_, '_> {
     ) -> Option<VarId> {
         Some(match (module, name, values) {
             ("Map", "set", [place, key, value]) => {
-                self.write_map("Map", "update", place, &[key, value], span)
+                self.write_map("Map", "put", place, &[key, value], span)
             }
-            ("Map", "delete", [place, key]) => self.flag_map("Map", "without", place, key, span),
+            // The new value comes back with the map (D319).
+            ("Map", "update", [place, key, default, f]) => {
+                let result = self.type_at(span);
+                let stored = self.ty_at(span);
+                let args = [*key, *default, *f];
+                self.result_map("Map", "updated", place, &args, result, stored, span)
+            }
+            ("Map", "delete", [place, key]) => self.result_map(
+                "Map",
+                "without",
+                place,
+                &[key],
+                Type::bool(),
+                Ty::Bool,
+                span,
+            ),
             ("Map", "clear", [place]) => self.write_map("Map", "cleared", place, &[], span),
             ("Set", "add", [place, value]) => {
                 self.write_map("Set", "included", place, &[value], span)
             }
-            ("Set", "delete", [place, value]) => {
-                self.flag_map("Set", "excluded", place, value, span)
-            }
+            ("Set", "delete", [place, value]) => self.result_map(
+                "Set",
+                "excluded",
+                place,
+                &[value],
+                Type::bool(),
+                Ty::Bool,
+                span,
+            ),
             ("Set", "clear", [place]) => self.write_map("Set", "cleared", place, &[], span),
-            ("Map", "set" | "delete" | "clear", _) | ("Set", "add" | "delete" | "clear", _) => {
+            ("Map", "set" | "update" | "delete" | "clear", _)
+            | ("Set", "add" | "delete" | "clear", _) => {
                 self.cx
                     .unsupported(&format!("`{module}.{name}`"), "T58", span);
                 self.unit()
@@ -187,42 +209,49 @@ impl Builder<'_, '_> {
         self.unit()
     }
 
-    /// Calls `helper`, which returns `(collection, bool)`, stores the
-    /// collection back and gives the bool.
-    fn flag_map(
+    /// Calls `helper`, which returns `(collection, result)`, stores the
+    /// collection back and gives the result, of type `result` stored as
+    /// `stored`: the bool of `delete`, the new value of `Map.update`.
+    #[allow(clippy::too_many_arguments)]
+    fn result_map(
         &mut self,
         module: &str,
         helper: &str,
         place: &Expr,
-        arg: &Expr,
+        args: &[&Expr],
+        result: Type,
+        stored: Ty,
         span: Span,
     ) -> VarId {
         let map_ty = self.helper_map(module, place);
-        let arg_ty = self.type_at(arg.span);
         let site = self.place(place);
-        let arg = self.expr(arg);
-        let concrete = fun(
-            vec![map_ty.clone(), arg_ty],
-            Type::Tuple(vec![map_ty, Type::bool()]),
-        );
-        let flag = self.var(Ty::Bool);
-        let no = self.let_(Ty::Bool, Value::Const(Const::Bool(false)));
-        self.push(Stmt::Assign(flag, no));
+        let mut params = vec![map_ty.clone()];
+        let mut computed = Vec::new();
+        for arg in args {
+            params.push(self.type_at(arg.span));
+            computed.push(self.expr(arg));
+        }
+        let concrete = fun(params, Type::Tuple(vec![map_ty, result]));
+        let out = self.var(stored);
+        let empty = self.let_(stored, Value::Const(intrinsics::empty_of(stored)));
+        self.push(Stmt::Assign(out, empty));
         let Some(func) = self.cx.stdlib_instance(module, helper, &concrete, span) else {
             self.cx
                 .unsupported(&format!("`{module}.{helper}`"), "T58", span);
-            return flag;
+            return out;
         };
         self.modify(place, site, &mut |s, var, _| {
-            let pair = s.let_(Ty::Obj, Value::Call(func, vec![var, arg]));
+            let mut call = vec![var];
+            call.extend(computed.iter().copied());
+            let pair = s.let_(Ty::Obj, Value::Call(func, call));
             // `Field` keeps its own reference, so dropping the pair leaves
-            // the collection alive for the caller.
+            // the collection and the result alive for the caller.
             let map = s.field(pair, Some(0), Ty::Obj);
-            let bit = s.field(pair, Some(1), Ty::Bool);
+            let value = s.field(pair, Some(1), stored);
             s.push(Stmt::Assign(var, map));
-            s.push(Stmt::Assign(flag, bit));
+            s.push(Stmt::Assign(out, value));
         });
-        flag
+        out
     }
 
     /// The type `helper` is checked against. `Map` helpers see through

@@ -124,6 +124,22 @@ let sharedMap = (n: int): int => {
   Map.size(state->Shared.get)
 }
 
+// The same with `SharedMap` (D320, T252): a change copies and locks one
+// of its 64 parts.
+let sharedMapParts = (n: int): int => {
+  let state: SharedMap.t<int, int> = SharedMap.make()
+  Task.scope(s => {
+    for w in 0 to 7 {
+      s->Task.spawn(() => {
+        for i in 0 to n / 8 - 1 {
+          state->SharedMap.set((i * 8 + w) % 1000, i)
+        }
+      })
+    }
+  })
+  SharedMap.size(state)
+}
+
 // 8 tasks reading one Shared map
 let sharedRead = (n: int): int => {
   let mut m = Map.make()
@@ -156,6 +172,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   | "sharedOne" => sharedOne(n)
   | "sharedRec" => sharedRec(n)
   | "sharedMap" => sharedMap(n)
+  | "sharedMapParts" => sharedMapParts(n)
   | "sharedRead" => sharedRead(n)
   | _ => -1
   }

@@ -7,9 +7,10 @@
 // `blank` is left in their place, which nothing reads; removing does not
 // shift the others, and `rehash` drops those holes (T59a).
 //
-// `set`, `delete` and `clear` are declarations. The compiler calls
-// `update`, `without` and `cleared`, which return the map, and writes that
-// back to the caller's place. `same`, `order`, `hashOf` and `text` are the
+// `set`, `update`, `delete` and `clear` are declarations. The compiler
+// calls `put`, `updated`, `without` and `cleared`, which return the map
+// (`updated` and `without` with a result), and writes it back to the
+// caller's place. `same`, `order`, `hashOf` and `text` are the
 // derived Eq, Ord, Hash and Show (D48, D49): equality ignores insertion
 // order, Show does not.
 
@@ -155,7 +156,7 @@ let ensure = (mut map: t<'k, 'v>): t<'k, 'v> => {
   rehash(map, next)
 }
 
-let update = (
+let put = (
   mut map: t<'k, 'v>,
   key: 'k,
   value: 'v,
@@ -177,6 +178,39 @@ let update = (
   map.count = map.count + 1
   if previous == -1 { map.used = map.used + 1 }
   map
+}
+
+// What `update` writes back, with the new value (D319). One lookup. While
+// `f` runs the entry holds `blank`, so the value `f` is given has no other
+// holder and `f` can change it in place. `f` cannot see the hole: a
+// closure that reads the map captured it before the call, so `ensure`
+// above already copied the map, and a panic in `f` stops the task that
+// owns this map.
+let updated = (
+  mut map: t<'k, 'v>,
+  key: 'k,
+  default: 'v,
+  f: 'v => 'v,
+): (t<'k, 'v>, 'v) where 'k: Hash, 'k: Eq => {
+  map = ensure(map)
+  let (slot, index, code) = locate(map, key)
+  if index >= 0 {
+    let old = map.values[index]
+    map.values[index] = blank()
+    let value = f(old)
+    map.values[index] = value
+    return (map, value)
+  }
+  let value = f(default)
+  let at = Array.length(map.codes)
+  map.keys->Array.push(key)
+  map.values->Array.push(value)
+  map.codes->Array.push(code)
+  let previous = map.slots[slot]
+  map.slots[slot] = Int.bitOr(tagOf(code), at)
+  map.count = map.count + 1
+  if previous == -1 { map.used = map.used + 1 }
+  (map, value)
 }
 
 // What `clear` writes back: an empty map.
@@ -235,6 +269,31 @@ Map.size(m) == 1
 */
 @inout(0)
 pub let set: (t<'k, 'v>, 'k, 'v) => unit where 'k: Hash, 'k: Eq
+
+/**
+`update(map, key, default, f)` replaces the value of `key` with `f(value)`, or adds `key` with `f(default)` when it is absent, and returns the new value. It looks `key` up once. `f` runs exactly once, and gets the value as no one else holds it, so a `mut` parameter changes it in place: a map of arrays grows in linear time. JS's `Map` has no such method.
+
+## Examples
+
+```hex
+let mut counts = Map.make()
+for word in ["a", "b", "a"] {
+  counts->Map.update(word, 0, n => n + 1)
+}
+counts->Map.get("a") == Some(2)
+
+let mut groups = Map.make()
+for n in [1, 2, 3, 4] {
+  groups->Map.update(n % 2, [], (mut xs) => {
+    xs->Array.push(n)
+    xs
+  })
+}
+groups->Map.get(0) == Some([2, 4])
+```
+*/
+@inout(0)
+pub let update: (t<'k, 'v>, 'k, 'v, 'v => 'v) => 'v where 'k: Hash, 'k: Eq
 
 /**
 `delete(map, key)` removes `key` and returns whether it was there (`Map.delete` in JS).

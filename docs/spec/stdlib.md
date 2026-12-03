@@ -19,7 +19,7 @@ Everything in this document ships with the compiler. There are no official packa
 
 | Layer | Path | Contents | In code |
 | --- | --- | --- | --- |
-| Core | none | Primitives, data structures, and the modules the language itself uses: `Error`, `Console`, `Json`, `Task`, `Shared`, `Channel` | Always in scope |
+| Core | none | Primitives, data structures, and the modules the language itself uses: `Error`, `Console`, `Json`, `Task`, `Shared`, `SharedMap`, `Channel` | Always in scope |
 | Built-in modules | `hex/<name>` | System, network, formats, security, databases, tooling | Used by name, with nothing to write |
 | Third-party packages | named in `hex.toml` | Whatever a registry, a git repository or a folder holds | Used by the name `hex.toml` gives them |
 
@@ -28,11 +28,11 @@ Everything in this document ships with the compiler. There are no official packa
 - **The `hex/` scope is closed.** A registry holds no package under `hex/`, and listing one under `[dependencies]` is an error that says the module is built in.
 - **Only what a program uses is linked.** A program that never names `Sqlite` carries no SQLite.
 
-Core modules other than `Console`, `Task`, `Shared` and `Channel` need no operating system, which leaves room for the embedded mode deferred from v1.
+Core modules other than `Console`, `Task`, `Shared`, `SharedMap` and `Channel` need no operating system, which leaves room for the embedded mode deferred from v1.
 
 ## 3. Core modules
 
-Core holds the modules every file sees. `Json`, `Console`, `Task`, `Shared` and `Channel` are core too, and are described in sections 4 and 6.
+Core holds the modules every file sees. `Json`, `Console`, `Task`, `Shared`, `SharedMap` and `Channel` are core too, and are described in sections 4 and 6.
 
 | Module | Contents |
 | --- | --- |
@@ -43,7 +43,7 @@ Core holds the modules every file sees. `Json`, `Console`, `Task`, `Shared` and 
 | `Bytes` | Like Node `Buffer`: immutable byte buffers with `slice` (shared, no copy), `at`, `concat`, `indexOf`, `readUInt32BE` and the other binary reads; `alloc`, `push`, `append` and `writeUInt32BE` change a `let mut` buffer in place; base64, base64url and hex with the JS names `toBase64`, `fromBase64`, `toHex`, `fromHex`; UTF-8, UTF-16 and Latin-1 through `fromString` and `toString` (D94) |
 | `Option`, `Result` | `map`, `flatMap`, `getOr`, `okOr`, `mapError`, `all`, `isSome`, `isOk` |
 | `Array` | Like JS `Array`: `map`, `filter`, `reduce`, `find`, `findLast`, `includes`, `at`, `slice`, `toSorted`, `join`; `push`, `pop`, `sort` change a `let mut` array in place; plus `zip`, `chunk` |
-| `Map`, `Set` | Like JS `Map` and `Set`: hash tables in insertion order, changed in place through `let mut`; keys use the built-in `Hash` and `Eq` |
+| `Map`, `Set` | Like JS `Map` and `Set`: hash tables in insertion order, changed in place through `let mut`; keys use the built-in `Hash` and `Eq`. Plus `Map.update(m, key, default, f)`, which JS lacks: one lookup, and `f` gets the value with no other holder, so `(mut xs) => { xs->Array.push(x); xs }` groups in linear time (D319) |
 | `Iter` | Lazy iterators, fused into plain loops in a release build. Sources: `fromArray`, `fromMap`, `fromSet`, `range`, `fromChannel`; stages: `map`, `filter`, `take`, `skip`, `takeWhile`, `flatMap`, `zip` (with an array), `enumerate`; ends, which run the iterator: `forEach`, `reduce`, `find`, `some`, `every`, `toArray`, and `for x in` (D157) |
 | Standard traits | `Eq`, `Ord`, `Hash`, `Show`, `Num`, `Iterable`, `From` (Language reference, section 8) |
 | `Error` | Application errors: a message with a chain of causes, built with context and fail (see Errors below) |
@@ -387,7 +387,7 @@ The remaining modules handle formats, cryptography, databases and the pieces eve
 | `Postgres`, `Sqlite` | `hex/postgres`, `hex/sqlite` | The drivers: `Postgres.connect(url)` and `Sqlite.connect(url)` open a database; SQLite itself is bundled, and each connection turns on its foreign keys (D181) |
 | `Turso` | `hex/turso` | Experimental: Turso, SQLite written again in Rust and in beta, as a second engine beside `Sqlite`, for transactions that write at once. `Turso.connect(url, ~mvcc=true)` takes `Sqlite`'s URLs and values; SQL and `Query` are SQLite's (D198) |
 | `Query` | `hex/query` | Typed queries over records with `@deriving(Query.Table)`, turned into SQL when the program is built; schemas and migrations (see Databases below) |
-| `Task`, `Shared`, `Channel` | core | Concurrency (Language reference, section 12) |
+| `Task`, `Shared`, `SharedMap`, `Channel` | core | Concurrency (Language reference, section 12) |
 | `Arena` | `hex/arena` | Request-shaped memory regions: Arena.scope(f) frees everything allocated inside f in one step (Overview, Performance plan) |
 
 ```rescript

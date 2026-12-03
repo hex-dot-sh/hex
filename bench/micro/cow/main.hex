@@ -126,6 +126,20 @@ let mapOfArrays = (n: int): int => {
   Array.length(m->Map.get(7)->Option.getOr([]))
 }
 
+// The same with `Map.update`, which gives `f` the array with no other
+// holder (D319, T252).
+let mapUpdate = (n: int): int => {
+  let mut m: Map.t<int, array<int>> = Map.make()
+  for k in 0 to 99 { m->Map.set(k, []) }
+  for i in 0 to n - 1 {
+    let _ = m->Map.update(i % 100, [], (mut xs) => {
+      xs->Array.push(i)
+      xs
+    })
+  }
+  Array.length(m->Map.get(7)->Option.getOr([]))
+}
+
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let mode = args->Array.get(0)->Option.getOr("field")
   let n = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1000)
@@ -141,6 +155,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   | "closure" => closure(n)
   | "snapshot" => snapshot(n)
   | "mapOfArrays" => mapOfArrays(n)
+  | "mapUpdate" => mapUpdate(n)
   | _ => -1
   }
   Console.log(r)

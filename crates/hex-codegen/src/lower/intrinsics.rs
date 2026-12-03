@@ -668,17 +668,7 @@ impl Builder<'_, '_> {
             // (D316, T263): a `None` for what is stored as an object,
             // which counting skips, and zero otherwise. `Map.hex` never
             // reads it back.
-            (("Map", "blank"), []) => {
-                let empty = match stored {
-                    Ty::Obj => Const::Int(hex_runtime::object::BARE_NONE.into()),
-                    Ty::Int { .. } => Const::Int(0),
-                    Ty::F32 | Ty::F64 => Const::Float(0.0),
-                    Ty::Bool => Const::Bool(false),
-                    Ty::Char => Const::Char('\0'),
-                    Ty::Unit => Const::Unit,
-                };
-                self.let_(stored, Value::Const(empty))
-            }
+            (("Map", "blank"), []) => self.let_(stored, Value::Const(empty_of(stored))),
             (("Array", "length"), [array]) => self.let_(stored, Value::Length(*array)),
             (("Bytes", "length"), [bytes]) => self.let_(stored, Value::Length(*bytes)),
             // Any error as an `Error.t` (D16), for `Error.context`.
@@ -1421,5 +1411,18 @@ impl Builder<'_, '_> {
             Ty::Unit => self.let_(I64, Value::Const(Const::Int(0))),
             _ => self.let_(I64, Value::IntToInt(value)),
         }
+    }
+}
+
+/// The empty value of what is stored as `stored`: a `None` for an object,
+/// which counting skips, and zero otherwise (D316, T263).
+pub(super) fn empty_of(stored: Ty) -> Const {
+    match stored {
+        Ty::Obj => Const::Int(hex_runtime::object::BARE_NONE.into()),
+        Ty::Int { .. } => Const::Int(0),
+        Ty::F32 | Ty::F64 => Const::Float(0.0),
+        Ty::Bool => Const::Bool(false),
+        Ty::Char => Const::Char('\0'),
+        Ty::Unit => Const::Unit,
     }
 }

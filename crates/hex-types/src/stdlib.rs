@@ -92,6 +92,11 @@ const CORE: &[(&str, &str, &str)] = &[
         include_str!("../../../lib/core/Shared.hex"),
     ),
     (
+        "SharedMap",
+        "core/SharedMap.hex",
+        include_str!("../../../lib/core/SharedMap.hex"),
+    ),
+    (
         "Channel",
         "core/Channel.hex",
         include_str!("../../../lib/core/Channel.hex"),

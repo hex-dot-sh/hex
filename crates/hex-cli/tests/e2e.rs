@@ -5134,6 +5134,257 @@ true false [1, 2, 3, 4]
 }
 
 #[test]
+fn map_update_changes_the_value_in_place() {
+    // D319, T252: `Map.update` looks the key up once and returns the new
+    // value; a new key goes at the end. The map is copied first when it is
+    // held elsewhere: a saved map, and a closure that reads it, see the old
+    // value. It works on fields and elements, with values of every kind.
+    // A panic in `f` stops its task, and inside `Shared.modify` leaves the
+    // old value; the slot left empty while `f` ran is never read, and
+    // nothing is released twice or left (HEX_LEAK_CHECK).
+    let run = run(
+        "mapupdate",
+        r#"type point = {x: float, y: float}
+type holder = {name: string, mut groups: Map.t<string, array<int>>}
+
+let shown = (r: result<'a, Task.panic>): string where 'a: Show =>
+  switch r {
+  | Ok(v) => `ok ${v}`
+  | Error(p) => `panic: ${p.message}`
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut counts = Map.make()
+  for word in ["a", "b", "a", "c", "a"] {
+    let _ = counts->Map.update(word, 0, n => n + 1)
+  }
+  let tenfold = counts->Map.update("b", 0, n => n * 10)
+  Console.log(`${counts} ${tenfold} ${counts->Map.update("d", 5, n => n)}`)
+
+  let mut groups = Map.fromEntries([("x", [1])])
+  let saved = groups
+  let added = groups->Map.update("x", [], (mut xs) => {
+    xs->Array.push(groups->Map.get("x")->Option.getOr([])->Array.length + 1)
+    xs
+  })
+  Console.log(`${added} ${groups} ${saved}`)
+  let alone = groups->Map.update("x", [], (mut xs) => {
+    xs->Array.push(3)
+    xs
+  })
+  Console.log(`${alone} ${groups} ${saved}`)
+
+  let mut holder = {name: "h", groups: Map.make()}
+  let old = holder
+  for i in 1 to 4 {
+    let _ = holder.groups->Map.update(if i % 2 == 0 { "even" } else { "odd" }, [], (mut xs) => {
+      xs->Array.push(i)
+      xs
+    })
+  }
+  Console.log(`${old} ${holder}`)
+  let mut maps = [Map.fromEntries([(1, "a long text value here")])]
+  let kept = maps[0]
+  let _ = maps[0]->Map.update(1, "", s => `${s}!`)
+  let _ = maps[0]->Map.update(2, "fresh", s => `${s} value`)
+  Console.log(`${kept} ${maps[0]}`)
+  let mut points = Map.make()
+  let _ = points->Map.update("p", {x: 1.5, y: 0.0}, p => {...p, y: p.y + 2.0})
+  let _ = points->Map.update("p", {x: 0.0, y: 0.0}, p => {...p, x: p.x * 2.0})
+  let mut floats = Map.make()
+  let _ = floats->Map.update(-0.0, 0.25, f => f * 2.0)
+  let half = floats->Map.update(0.0, 1.0, f => f + 1.0)
+  Console.log(`${points} ${floats} ${half}`)
+
+  let big = Map.fromEntries([("k", [1, 2]), ("j", [3])])
+  Console.log(shown(Task.isolate(() => {
+    let mut mine = big
+    mine->Map.update("k", [], (mut xs) => {
+      xs->Array.push(9)
+      if Array.length(xs) > 2 { panic("in f, shared") } else { xs }
+    })
+  })))
+  Console.log(shown(Task.isolate(() => {
+    let mut mine = Map.fromEntries([("k", ["a text that is long", "another"])])
+    mine->Map.update("k", [], (mut xs) => {
+      xs->Array.push("third of them")
+      if Array.length(xs) > 2 { panic("in f, alone") } else { xs }
+    })
+  })))
+  let state = Shared.make(big)
+  Console.log(shown(Task.isolate(() => state->Shared.modify((mut m) =>
+    m->Map.update("j", [], (mut xs) => {
+      xs->Array.push(4)
+      if Array.length(xs) > 1 { panic("in modify") } else { xs }
+    })
+  ))))
+  let grown = state->Shared.modify((mut m) =>
+    m->Map.update("j", [], (mut xs) => {
+      xs->Array.push(5)
+      xs
+    })
+  )
+  Console.log(`${big} ${state->Shared.get} ${grown}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+Map.fromEntries([(\"a\", 3), (\"b\", 10), (\"c\", 1)]) 10 5
+[1, 2] Map.fromEntries([(\"x\", [1, 2])]) Map.fromEntries([(\"x\", [1])])
+[1, 2, 3] Map.fromEntries([(\"x\", [1, 2, 3])]) Map.fromEntries([(\"x\", [1])])
+{name: \"h\", groups: Map.fromEntries([])} {name: \"h\", groups: Map.fromEntries([(\"odd\", [1, 3]), (\"even\", [2, 4])])}
+Map.fromEntries([(1, \"a long text value here\")]) Map.fromEntries([(1, \"a long text value here!\"), (2, \"fresh value\")])
+Map.fromEntries([(\"p\", {x: 3.0, y: 2.0})]) Map.fromEntries([(-0.0, 1.5)]) 1.5
+panic: in f, shared
+panic: in f, alone
+panic: in modify
+Map.fromEntries([(\"k\", [1, 2]), (\"j\", [3])]) Map.fromEntries([(\"k\", [1, 2]), (\"j\", [3, 5])]) [3, 5]
+"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn map_update_groups_without_copying() {
+    // D319, T252: grouping with `get`, `push` and `set` copies the array
+    // at every `push`, because the map still holds it; `Map.update` gives
+    // `f` the array with no other holder, so nothing is copied. Counted
+    // with `HEX_PROF`, which records every copy-on-write copy of an array.
+    let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let n = 20000
+  let mut m: Map.t<int, array<int>> = Map.make()
+  if args[0] == "update" {
+    for i in 0 to n - 1 {
+      let _ = m->Map.update(i % 10, [], (mut xs) => {
+        xs->Array.push(i)
+        xs
+      })
+    }
+  } else {
+    for i in 0 to n - 1 {
+      let mut xs = m->Map.get(i % 10)->Option.getOr([])
+      xs->Array.push(i)
+      m->Map.set(i % 10, xs)
+    }
+  }
+  let mut total = 0
+  m->Map.forEach((xs, _) => total = total + Array.length(xs))
+  Console.log(total)
+  Ok()
+}
+"#;
+    let copies = |mode: &str| {
+        let prof = std::env::temp_dir().join(format!(
+            "hex-e2e-{}-groupcopies-{mode}.prof",
+            std::process::id()
+        ));
+        let path = prof.to_str().unwrap();
+        let run = run_with_env(
+            &format!("groupcopies{mode}"),
+            source,
+            &[mode],
+            &[("HEX_PROF", path)],
+        );
+        assert_eq!((run.status, run.stderr.as_str()), (0, ""), "{mode}");
+        assert_eq!(run.stdout, "20000\n", "{mode}");
+        let text = std::fs::read_to_string(&prof).unwrap();
+        let _ = std::fs::remove_file(&prof);
+        text.lines()
+            .filter_map(|line| line.strip_prefix("copy "))
+            .map(|rest| rest.split(' ').next().unwrap().parse::<u64>().unwrap())
+            .sum::<u64>()
+    };
+    let by_update = copies("update");
+    let by_set = copies("set");
+    assert!(by_update < 20, "{by_update} copies with Map.update");
+    // Every `push` but the first of each key.
+    assert!(by_set >= 19990, "{by_set} copies with get, push and set");
+}
+
+#[test]
+fn shared_map_takes_changes_from_many_tasks() {
+    // D320, T252: eight tasks change one `SharedMap` at once, with `set`,
+    // `update` and `delete`; every change lands once, a value grows in
+    // place under its part's lock, a panic in `update`'s `f` leaves the
+    // map as it was, and reads in the tasks see what is there. Show and
+    // `entries` cover every part; nothing is left (HEX_LEAK_CHECK).
+    let run = run(
+        "sharedmap",
+        r#"let shown = (r: result<'a, Task.panic>): string where 'a: Show =>
+  switch r {
+  | Ok(v) => `ok ${v}`
+  | Error(p) => `panic: ${p.message}`
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let names: SharedMap.t<int, string> = SharedMap.make()
+  let hits = SharedMap.make()
+  let lists = SharedMap.make()
+  let seen = Shared.make(0)
+  Task.scope(s => {
+    for w in 0 to 7 {
+      s->Task.spawn(() => {
+        for i in 0 to 999 {
+          let k = (i * 8 + w) % 500
+          names->SharedMap.set(k, `name number ${k} from the tasks`)
+          let _ = hits->SharedMap.update(k % 10, 0, n => n + 1)
+          let _ = lists->SharedMap.update(w, [], (mut xs) => {
+            xs->Array.push(i)
+            xs
+          })
+          if names->SharedMap.has(k) { let _ = seen->Shared.update(n => n + 1) }
+        }
+      })
+    }
+  })
+  let mut total = 0
+  hits->SharedMap.forEach((v, _) => total = total + v)
+  let mut lengths = []
+  for w in 0 to 7 { lengths->Array.push(lists->SharedMap.get(w)->Option.getOr([])->Array.length) }
+  Console.log(`${SharedMap.size(names)} ${total} ${hits->SharedMap.get(3)} ${lengths} ${seen->Shared.get}`)
+  Console.log(names->SharedMap.get(7))
+  Console.log(lists->SharedMap.get(2)->Option.getOr([])->Array.slice(0, 4))
+  Task.scope(s => {
+    for w in 0 to 3 {
+      s->Task.spawn(() => {
+        for k in 0 to 499 {
+          if k % 4 == w { let _ = names->SharedMap.delete(k) }
+        }
+      })
+    }
+  })
+  Console.log(`${SharedMap.size(names)} ${names->SharedMap.delete(7)} ${names->SharedMap.has(7)}`)
+  Console.log(shown(Task.isolate(() => hits->SharedMap.update(3, 0, n => if n > 0 { panic("in f") } else { n }))))
+  Console.log(hits->SharedMap.get(3))
+  let pairs = hits->SharedMap.entries->Array.toSorted(compare)
+  Console.log(`${hits} ${pairs->Array.length} ${pairs[0]} ${pairs[9]}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+500 8000 Some(800) [1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000] 8000
+Some(\"name number 7 from the tasks\")
+[0, 1, 2, 3]
+0 false false
+panic: in f
+Some(800)
+<SharedMap> 10 (0, 800) (9, 800)
+"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn hash_map_remove_keeps_order() {
     // Removing leaves a hole that the next rehash drops, so removal does
     // not shift every entry (T59a). Order, copies and lookups stay right.
