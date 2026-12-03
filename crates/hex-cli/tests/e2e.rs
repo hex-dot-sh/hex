@@ -5038,6 +5038,195 @@ Map.fromEntries([(0, 999), (1, 1000)])
 }
 
 #[test]
+fn hash_map_edges_keep_insertion_order() {
+    // T253: slots of a power-of-two length with part of the hash in them,
+    // and iteration without a copy of the entries. Order is still JS's:
+    // a key removed and set again goes to the end, one set again stays.
+    let run = run(
+        "hashedges",
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  // Removed and set again, a key goes to the end; set again, it stays.
+  let mut m = Map.fromEntries([(1, "a"), (2, "b"), (3, "c")])
+  let _ = m->Map.delete(2)
+  m->Map.set(2, "B")
+  m->Map.set(1, "A")
+  Console.log(m)
+  // Negative keys and the extremes.
+  let mut n = Map.make()
+  for k in [-1, -2, 0, Int.minValue, Int.maxValue, -8, 8] { n->Map.set(k, 1) }
+  let _ = n->Map.delete(Int.minValue)
+  n->Map.set(-2, 2)
+  Console.log(`${n->Map.keys} ${n->Map.get(Int.maxValue)} ${n->Map.has(Int.minValue)}`)
+  // Growing far past the first capacity, with keys whose low bits agree.
+  let mut g = Map.make()
+  for i in 0 to 4999 { g->Map.set(i * 1024 - 2500000, i) }
+  let mut ok = g->Map.size == 5000 && !(g->Map.has(1))
+  let keys = g->Map.keys
+  for i in 0 to 4999 {
+    if g->Map.get(i * 1024 - 2500000) != Some(i) || keys[i] != i * 1024 - 2500000 {
+      ok = false
+    }
+  }
+  Console.log(ok)
+  // Removing and setting again without growing: tombstones, then holes.
+  let mut c = Map.make()
+  for i in 0 to 5 { c->Map.set(i, i) }
+  for round in 1 to 200 {
+    let _ = c->Map.delete((round * 5) % 6)
+    c->Map.set((round * 5) % 6, round)
+    if round % 7 == 0 { let _ = c->Map.delete(round % 6) }
+  }
+  Console.log(c)
+  // Iterating a map with holes.
+  let mut h = Map.make()
+  for i in 1 to 20 { h->Map.set(i, i * i) }
+  for i in 1 to 20 {
+    if i % 3 != 0 { let _ = h->Map.delete(i) }
+  }
+  let mut seen = []
+  h->Map.forEach((v, k) => seen->Array.push(`${k}:${v}`))
+  Console.log(`${h->Map.keys} ${h->Map.values} ${h->Map.entries} ${seen}`)
+  let mut pairs = []
+  for (k, v) in h { pairs->Array.push(k + v) }
+  Console.log(pairs)
+  // A set: removed and added again, negative values, growing.
+  let mut s = Set.fromArray([3, -1, 2])
+  let _ = s->Set.delete(3)
+  s->Set.add(3)
+  s->Set.add(-1)
+  for i in 0 to 999 { s->Set.add(-i) }
+  let mut sum = 0
+  s->Set.forEach(v => sum = sum + v)
+  let first = s->Set.values->Array.slice(0, 6)
+  Console.log(`${s->Set.size} ${sum} ${first} ${s->Set.has(-999)} ${s->Set.has(1)}`)
+  for i in 0 to 999 {
+    if i % 2 == 0 { let _ = s->Set.delete(-i) }
+  }
+  let mut order = []
+  for v in s { order->Array.push(v) }
+  Console.log(`${s->Set.size} ${order->Array.slice(0, 6)}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+Map.fromEntries([(1, \"A\"), (3, \"c\"), (2, \"B\")])
+[-1, -2, 0, 9223372036854775807, -8, 8] Some(1) false
+true
+Map.fromEntries([(3, 195), (2, 196), (1, 197), (0, 198), (5, 199), (4, 200)])
+[3, 6, 9, 12, 15, 18] [9, 36, 81, 144, 225, 324] [(3, 9), (6, 36), (9, 81), (12, 144), (15, 225), (18, 324)] [\"3:9\", \"6:36\", \"9:81\", \"12:144\", \"15:225\", \"18:324\"]
+[12, 42, 90, 156, 240, 342]
+1002 -499495 [-1, 2, 3, 0, -2, -3] true false
+502 [-1, 2, 3, -3, -5, -7]
+"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn hash_map_removed_entries_are_dropped_at_once() {
+    // T263 (D316): keys and values are arrays of their own, and a removed
+    // one is replaced by a value that is not an object. It is dropped at
+    // once, so the channel of the last sender ends, and the holes go
+    // through copies, `Shared`, an arena and another task.
+    let run = run(
+        "hashholes",
+        r#"type item = {name: string, tags: array<string>}
+
+let nameOf = (i: int): string =>
+  if i % 2 == 0 { `k${i}` } else { `a key long enough to live on the heap ${i}` }
+
+// 40 entries, 14 removed: too few holes for a rehash, so they stay.
+let build = (): Map.t<string, item> => {
+  let mut m = Map.make()
+  for i in 0 to 39 {
+    let name = nameOf(i)
+    m->Map.set(name, {name, tags: [`t${i}`, "x"]})
+  }
+  for i in 0 to 39 {
+    if i % 3 == 0 { let _ = m->Map.delete(nameOf(i)) }
+  }
+  m
+}
+
+let describe = (m: Map.t<string, item>): string => {
+  let mut names = 0
+  for k in m->Map.keys { names = names + String.length(k) }
+  let tags = switch m->Map.get(nameOf(7)) {
+  | Some(item) => item.tags
+  | None => []
+  }
+  `${Map.size(m)} ${names} ${tags} ${m->Map.has(nameOf(9))}`
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  // The last sender, removed from a map, is dropped at once: the channel
+  // ends there.
+  let (tx, rx) = Channel.bounded(1)
+  let (other, _) = Channel.bounded(1)
+  let mut senders = Map.make()
+  senders->Map.set("a", tx)
+  senders->Map.set("b", other)
+  Console.log(senders->Map.delete("a"))
+  let none: option<int> = rx->Channel.receive
+  Console.log(`${none} ${Map.size(senders)}`)
+  // A map with holes, copied before a change, and as a value.
+  let m = build()
+  let mut changed = m
+  let _ = changed->Map.delete(nameOf(1))
+  changed->Map.set("added", {name: "added", tags: []})
+  Console.log(`${describe(m)} | ${describe(changed)} | ${m == build()} ${m == changed}`)
+  Console.log(hash(m) == hash(build()))
+  // In `Shared`, changed there and read back.
+  let shared = Shared.make(build())
+  let _ = Shared.update(shared, map => {
+    let mut map = map
+    let _ = map->Map.delete(nameOf(7))
+    map->Map.set(nameOf(0), {name: "back", tags: ["b"]})
+    map
+  })
+  Console.log(describe(Shared.get(shared)))
+  // Built in an arena and kept after it.
+  let kept = Arena.scope(() => build())
+  Console.log(describe(kept))
+  // Built in another task and sent over a channel.
+  let (out, inbox) = Channel.bounded(1)
+  Task.scope(s => s->Task.spawn(() => out->Channel.send(build())))
+  switch inbox->Channel.receive {
+  | Some(sent) => Console.log(describe(sent))
+  | None => Console.log("nothing")
+  }
+  // A set of strings with holes.
+  let mut set = Set.fromArray(["one", "two", "a string longer than a word"])
+  let _ = set->Set.delete("two")
+  Console.log(`${set} ${set->Set.values}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+true
+None 1
+26 553 [\"t7\", \"x\"] false | 26 519 [\"t7\", \"x\"] false | true false
+true
+26 516 [] false
+26 553 [\"t7\", \"x\"] false
+26 553 [\"t7\", \"x\"] false
+Set.fromArray([\"one\", \"a string longer than a word\"]) [\"one\", \"a string longer than a word\"]
+"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn flags_parse_without_a_server() {
     // The flag part of `examples/todo-api/src/main.hex`, plus the D39/D48
     // forms: `--name value`, `--name=value`, kebab-case, bool, and errors

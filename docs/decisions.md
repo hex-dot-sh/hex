@@ -173,6 +173,7 @@ Masih di sini (2026-11-14):
 | D313 | diputuskan | WASM untuk playground: tidak ada playground dulu, tanpa tugas (Damaera, 2026-12-02); bentuk, cakupan dan letak tidak dijawab; parser dan type checker di wasm terukur 0,45 MB brotli, tetapi belum ada yang menjalankan program; `/play` dan tautan Play ikut dibuang (LRN4 batal, LRN3 tanpa Play; D304 dan D306 (a) diubah) |
 | D314 | diputuskan | dukungan editor diterbitkan: fase di M7 (F7b, T437–T442); Marketplace VS Code, Open VSX, tree-sitter (Zed, Neovim, Helix) dan Linguist; terbit begitu siap, tidak menunggu rilis publik (Damaera, 2026-12-02); `hex lsp` tetap bagian `hex` |
 | D315 | diputuskan | rilis publik (`docs/plan-release.md`, draf): hanya v0.1, sesudah M7, tanpa pratinjau; repo dibuka di GitHub, binary dari CI di GitHub Releases; skrip install, Homebrew tap dan `hex upgrade`; registry statis di hex.sh yang hanya diisi dari repo ini (Damaera, 2026-12-02); belum: nama dan domain, pemilik dan waktu repo dibuka, host situs, notarisasi, libc Linux |
+| D316 | diputuskan | entri `Map` datar tanpa T230: kunci, nilai dan hash di tiga array, dengan intrinsik privat `blank` di `Map.hex` supaya entri yang dihapus di-drop saat itu juga; opsi (c) (Damaera, 2026-12-03); selesai di T263, bisa diarsip |
 
 ---
 
@@ -11163,3 +11164,81 @@ Masih di sini (2026-11-14):
     masuk registry.
 - **Status:** diputuskan (Damaera, 2026-12-02); rencananya
   `docs/plan-release.md` (draf, belum disetujui)
+
+## [2026-12-03] D316. Entri `Map` datar tanpa T230: kunci dan nilai di array sendiri
+- **Konteks:** T253 (`docs/plan-m6.md`) mengusulkan "entri datar
+  (bersama T230)", tetapi T230 berhenti di D280: tidak ada array record
+  datar di compiler. Bagian lain T253 sudah dikerjakan tanpa keputusan
+  baru: panjang `slots` pangkat dua dengan masker, bit atas hash di
+  dalam slot supaya probe yang meleset tidak membaca entri, `rehash`
+  yang hanya membangun `slots` kalau tidak ada lubang, dan iterasi
+  tanpa salinan `live`. Yang tersisa adalah objek per entri: `entries`
+  masih `array<option<entry>>`, jadi setiap kunci baru satu alokasi,
+  dan `Map.set` pada kunci yang sudah ada juga membuat entri baru
+  (record-nya tidak bisa diubah di tempat). Itu sekarang biaya terbesar
+  `counter` (alokasi dan `dec` sekitar 40% waktunya).
+
+  Prototipe (di luar repo, sebagai modul biasa): `slots`, lalu tiga
+  array `keys: array<'k>`, `values: array<'v>` dan `codes: array<int>`
+  (hash tiap entri, `-1` untuk yang dihapus), tanpa objek per entri.
+  Angka (instruksi dalam juta, terkecil dari tiga run, `--release`,
+  macOS arm64 M3 Pro di mesin sibuk, termasuk biaya mulai Hex sekitar
+  29 juta; memori puncak; Go dari `bench/micro/map/results.txt`):
+
+  | Program | Sebelum T253 | Bagian lain T253 | Prototipe datar | Go |
+  | --- | ---: | ---: | ---: | ---: |
+  | `intInsert` 1 jt | 868 (109 MB) | 692 (90 MB) | 465 (47 MB) | 635 (47 MB) |
+  | `intLookup` 1 jt | 1.728 | 1.408 | 1.153 | 1.241 |
+  | `intHas` 1 jt | 1.660 | 1.382 | 1.025 | 1.214 |
+  | `intDelete` 1 jt | 1.003 (105 MB) | 882 (86 MB) | 561 (47 MB) | 810 (49 MB) |
+  | `counter` 5 jt | 2.950 | 2.885 | 1.587 | 663 |
+  | `iterate` 1 jt | 4.644 | 3.797 | 3.448 | 1.858 |
+  | `forEach` 1 jt | 1.850 | 917 | 752 | 1.865 |
+  | `strInsert` 500 rb | 903 | 740 | 577 | 1.173 |
+  | `strLookup` 500 rb | 1.602 | 1.382 | 1.089 | 1.501 |
+  | `strCounter` 5 jt | 3.881 | 3.434 | 2.084 | 987 |
+
+  Alokasi `intInsert`: 1.000.044, 1.000.045, 49; `counter`: 5.000.023,
+  5.000.024, 28. `iterate` tetap membuat satu tuple per entri per
+  `Map.entries` (itu bentuk `array<('k, 'v)>`, bukan entri).
+
+  Masalah prototipe: entri yang dihapus tidak bisa dikosongkan, karena
+  tidak ada nilai pengganti untuk `'k` dan `'v` yang generik. Kunci dan
+  nilainya tetap dipegang sampai `rehash` berikutnya (saat lubang lebih
+  banyak dari entri). Itu terlihat oleh program: file tertutup, dan
+  `Channel` selesai, saat referensi terakhirnya di-drop (stdlib.md,
+  reference.md), jadi `Map.delete` pada pengirim terakhir tidak lagi
+  menutup channel saat itu juga. Memori nilai besar yang dihapus juga
+  tertahan.
+- **Opsi:**
+  - (a) **Berhenti di sini:** entri tetap objek. T253 selesai dengan
+    angka kolom kedua.
+  - (b) **Tiga array, drop ditunda:** seperti prototipe, murni di
+    `lib/core/Map.hex`. Kunci dan nilai yang dihapus di-drop saat
+    `rehash`, bukan saat `delete`; ditulis di spec sebagai perilaku
+    `Map`.
+  - (c) **Tiga array, dengan satu intrinsik privat di `Map.hex`:**
+    `vacate(array, i)` (deklarasi tanpa badan, seperti `Json.codeOf`)
+    yang men-drop elemen `i` dan menulis nilai kosong (`BARE_NONE` untuk
+    elemen objek, `0` untuk angka). `delete` men-drop kunci dan nilai
+    saat itu juga, seperti sekarang; `Map.hex` tidak pernah membaca
+    elemen dengan `codes[i] < 0`. Kerjanya: lowering di kedua backend,
+    dan memastikan setiap jalan yang menelusuri isi array menurut tipe
+    elemennya (salinan copy-on-write, drop, salinan keluar arena,
+    `Shared`) melewati nilai kosong di array yang elemennya bukan
+    `option`. `inc` dan `dec` sudah melewatinya.
+  - (d) **Menunggu array datar umum di compiler:** tidak ada di rencana
+    sejak D280.
+- **Usulan:** (c). Angkanya kolom ketiga tanpa mengubah kapan nilai
+  di-drop; (b) mengubah perilaku yang terlihat demi menghindari satu
+  intrinsik. Dikerjakan sebagai tugas sendiri sesudah T253 (T253
+  ditutup dengan (a)), karena menyentuh codegen dan runtime dan perlu
+  audit jalan-jalan di atas; `Set` ikut karena ia `Map` dengan nilai
+  `()`.
+- **Keputusan (Damaera, 2026-12-03):** (c), sesuai usulan. T253 ditutup
+  dengan bagian lainnya; tiga array dan `vacate` menjadi T263.
+- **Dibuat (T263, 2026-12-03):** intrinsiknya `blank(): 'a`, nilai
+  kosong yang ditulis dengan tulis elemen biasa (`map.keys[i] =
+  blank()`), bukan `vacate(array, i)`: hasilnya sama dan copy-on-write
+  serta `dec` elemen lama memakai jalan yang sudah ada.
+- **Status:** diputuskan (Damaera, 2026-12-03); selesai di T263

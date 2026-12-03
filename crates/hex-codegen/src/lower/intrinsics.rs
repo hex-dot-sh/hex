@@ -664,6 +664,21 @@ impl Builder<'_, '_> {
                 let text = self.show(*value, &types[0], span)?;
                 self.let_(stored, Value::Runtime(symbol, vec![text]))
             }
+            // The empty value `Map` writes over a removed key or value
+            // (D316, T263): a `None` for what is stored as an object,
+            // which counting skips, and zero otherwise. `Map.hex` never
+            // reads it back.
+            (("Map", "blank"), []) => {
+                let empty = match stored {
+                    Ty::Obj => Const::Int(hex_runtime::object::BARE_NONE.into()),
+                    Ty::Int { .. } => Const::Int(0),
+                    Ty::F32 | Ty::F64 => Const::Float(0.0),
+                    Ty::Bool => Const::Bool(false),
+                    Ty::Char => Const::Char('\0'),
+                    Ty::Unit => Const::Unit,
+                };
+                self.let_(stored, Value::Const(empty))
+            }
             (("Array", "length"), [array]) => self.let_(stored, Value::Length(*array)),
             (("Bytes", "length"), [bytes]) => self.let_(stored, Value::Length(*bytes)),
             // Any error as an `Error.t` (D16), for `Error.context`.
