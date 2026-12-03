@@ -1,9 +1,11 @@
 // Map (D40, D49, T58, D92): JavaScript's `Map`, a hash table in insertion
 // order, changed in place through `let mut` (D9). Open addressing: `slots`
-// holds `-1` (empty), `-2` (a tombstone) or an index into `entries` with
-// part of the key's hash (T253), and `entries` stays in insertion order.
-// A removed entry becomes `None`, so removing does not shift the others;
-// `rehash` drops those holes (T59a).
+// holds `-1` (empty), `-2` (a tombstone) or an index into the entries with
+// part of the key's hash (T253). The entries are three arrays in insertion
+// order (D316, T263): `keys`, `values`, and `codes`, each key's hash or
+// `-1` once it is removed. A removed key and value are dropped at once and
+// `blank` is left in their place, which nothing reads; removing does not
+// shift the others, and `rehash` drops those holes (T59a).
 //
 // `set`, `delete` and `clear` are declarations. The compiler calls
 // `update`, `without` and `cleared`, which return the map, and writes that
@@ -11,12 +13,12 @@
 // derived Eq, Ord, Hash and Show (D48, D49): equality ignores insertion
 // order, Show does not.
 
-type entry<'k, 'v> = {key: 'k, value: 'v}
-
 /** A hash table in insertion order, as JavaScript's `Map`. It is changed in place through `let mut`. */
 pub opaque type t<'k, 'v> = {
   mut slots: array<int>,
-  mut entries: array<option<entry<'k, 'v>>>,
+  mut keys: array<'k>,
+  mut values: array<'v>,
+  mut codes: array<int>,
   mut used: int,
   mut count: int,
 }
@@ -31,13 +33,17 @@ let m: Map.t<string, int> = Map.make()
 Map.size(m) == 0
 ```
 */
-pub let make = (): t<'k, 'v> => {slots: [], entries: [], used: 0, count: 0}
+pub let make = (): t<'k, 'v> => {
+  slots: [],
+  keys: [],
+  values: [],
+  codes: [],
+  used: 0,
+  count: 0,
+}
 
-let holds = (item: option<entry<'k, 'v>>, key: 'k): bool where 'k: Eq =>
-  switch item {
-  | Some(entry) => entry.key == key
-  | None => false
-  }
+// A value that stands for a removed key or value: no object, never read.
+let blank: () => 'a
 
 // `slots` has a power-of-two length, so `hash % n` is a mask (T253), and
 // fewer than about 70% of its slots are used (`ensure`), so a probe always
@@ -49,7 +55,7 @@ let tagOf = (bits: int): int => Int.bitAnd(bits, -1099511627776)
 
 let indexOf = (slot: int): int => Int.bitAnd(slot, 1099511627775)
 
-// The place of `key` in `entries`, or `-1` when it is absent.
+// The place of `key` in the entries, or `-1` when it is absent.
 let find = (map: t<'k, 'v>, key: 'k): int where 'k: Hash, 'k: Eq => {
   let n = Array.length(map.slots)
   if n == 0 { return -1 }
@@ -61,7 +67,7 @@ let find = (map: t<'k, 'v>, key: 'k): int where 'k: Hash, 'k: Eq => {
   while at != -1 {
     if tagOf(at) == tag {
       let index = indexOf(at)
-      if holds(map.entries[index], key) { return index }
+      if map.keys[index] == key { return index }
     }
     i = Int.bitAnd(i + 1, mask)
     at = map.slots[i]
@@ -70,8 +76,8 @@ let find = (map: t<'k, 'v>, key: 'k): int where 'k: Hash, 'k: Eq => {
 }
 
 // `slot` is where `key` lives, or where it should be inserted. `index` is
-// its place in `entries`, or `-1` when it is absent. `tag` is the key's tag
-// for the slot. `slots` must not be empty.
+// its place in the entries, or `-1` when it is absent. `code` is the key's
+// hash. `slots` must not be empty.
 let locate = (
   map: t<'k, 'v>,
   key: 'k,
@@ -88,35 +94,42 @@ let locate = (
       if tomb < 0 { tomb = i }
     } else if tagOf(at) == tag {
       let index = indexOf(at)
-      if holds(map.entries[index], key) { return (i, index, tag) }
+      if map.keys[index] == key { return (i, index, code) }
     }
     i = Int.bitAnd(i + 1, mask)
     at = map.slots[i]
   }
-  if tomb >= 0 { (tomb, -1, tag) } else { (i, -1, tag) }
+  if tomb >= 0 { (tomb, -1, code) } else { (i, -1, code) }
 }
 
-// Rebuilds `slots`, and `entries` when it has holes, so tombstones and
-// holes disappear. `size` is a power of two, at least 8 and `cap`, and
+// Rebuilds `slots`, and the entries when they have holes, so tombstones
+// and holes disappear. `size` is a power of two, at least 8 and `cap`, and
 // larger than the number of entries, so a free slot always remains.
-let rehash = (mut map: t<'k, 'v>, cap: int): t<'k, 'v> where 'k: Hash => {
+let rehash = (mut map: t<'k, 'v>, cap: int): t<'k, 'v> => {
   let mut size = 8
   while size < cap || size <= map.count { size = size * 2 }
-  if Array.length(map.entries) != map.count {
-    let mut entries = []
-    for item in map.entries {
-      if Option.isSome(item) { entries->Array.push(item) }
+  let n = Array.length(map.codes)
+  if n != map.count {
+    let mut keys = []
+    let mut values = []
+    let mut codes = []
+    for i in 0 to n - 1 {
+      let code = map.codes[i]
+      if code < 0 { continue }
+      keys->Array.push(map.keys[i])
+      values->Array.push(map.values[i])
+      codes->Array.push(code)
     }
-    map.entries = entries
+    map.keys = keys
+    map.values = values
+    map.codes = codes
   }
   // The old slots go first, so the two are not held at once.
   map.slots = []
   let mask = size - 1
   let mut slots = Array.make(size, -1)
   let mut at = 0
-  for item in map.entries {
-    let Some(entry) = item else { continue }
-    let code = hash(entry.key)
+  for code in map.codes {
     let mut slot = Int.bitAnd(code, mask)
     while slots[slot] != -1 { slot = Int.bitAnd(slot + 1, mask) }
     slots[slot] = Int.bitOr(tagOf(code), at)
@@ -129,7 +142,7 @@ let rehash = (mut map: t<'k, 'v>, cap: int): t<'k, 'v> where 'k: Hash => {
 
 // Grows when the table is empty or more than about 70% full. The length
 // stays a power of two: 8, then doubled.
-let ensure = (mut map: t<'k, 'v>): t<'k, 'v> where 'k: Hash => {
+let ensure = (mut map: t<'k, 'v>): t<'k, 'v> => {
   let cap = Array.length(map.slots)
   if cap != 0 && map.used * 10 < cap * 7 { return map }
   let next = if cap == 0 {
@@ -148,16 +161,19 @@ let update = (
   value: 'v,
 ): t<'k, 'v> where 'k: Hash, 'k: Eq => {
   map = ensure(map)
-  let (slot, index, tag) = locate(map, key)
-  // An existing key is replaced too, as in `Map.set`.
+  let (slot, index, code) = locate(map, key)
+  // The key is replaced too, so `0.0` replaces `-0.0`; the place stays.
   if index >= 0 {
-    map.entries[index] = Some({key, value})
+    map.keys[index] = key
+    map.values[index] = value
     return map
   }
-  let at = Array.length(map.entries)
-  map.entries->Array.push(Some({key, value}))
+  let at = Array.length(map.codes)
+  map.keys->Array.push(key)
+  map.values->Array.push(value)
+  map.codes->Array.push(code)
   let previous = map.slots[slot]
-  map.slots[slot] = Int.bitOr(tag, at)
+  map.slots[slot] = Int.bitOr(tagOf(code), at)
   map.count = map.count + 1
   if previous == -1 { map.used = map.used + 1 }
   map
@@ -174,10 +190,13 @@ let without = (
   let (slot, index, _) = locate(map, key)
   if index < 0 { return (map, false) }
   map.slots[slot] = -2
-  map.entries[index] = None
+  // Dropped now, as a removed value is anywhere else.
+  map.keys[index] = blank()
+  map.values[index] = blank()
+  map.codes[index] = -1
   map.count = map.count - 1
   // Compacting once holes outnumber entries keeps removal O(1) on average.
-  let holes = Array.length(map.entries) - map.count
+  let holes = Array.length(map.codes) - map.count
   if holes > 8 && holes > map.count {
     map = rehash(map, Array.length(map.slots))
   }
@@ -198,11 +217,7 @@ m->Map.get("b") == None
 */
 pub let get = (map: t<'k, 'v>, key: 'k): option<'v> where 'k: Hash, 'k: Eq => {
   let index = find(map, key)
-  if index < 0 { return None }
-  switch map.entries[index] {
-  | Some(entry) => Some(entry.value)
-  | None => None
-  }
+  if index < 0 { None } else { Some(map.values[index]) }
 }
 
 /**
@@ -275,10 +290,13 @@ Map.fromEntries([("b", 1), ("a", 2)])->Map.keys == ["b", "a"]
 ```
 */
 pub let keys = (map: t<'k, 'v>): array<'k> => {
+  // Without holes the array itself, shared until one of them changes it.
+  if Array.length(map.codes) == map.count { return map.keys }
   let mut out = []
-  for item in map.entries {
-    let Some(entry) = item else { continue }
-    out->Array.push(entry.key)
+  let mut i = 0
+  for key in map.keys {
+    if map.codes[i] >= 0 { out->Array.push(key) }
+    i = i + 1
   }
   out
 }
@@ -293,10 +311,12 @@ Map.fromEntries([("b", 1), ("a", 2)])->Map.values == [1, 2]
 ```
 */
 pub let values = (map: t<'k, 'v>): array<'v> => {
+  if Array.length(map.codes) == map.count { return map.values }
   let mut out = []
-  for item in map.entries {
-    let Some(entry) = item else { continue }
-    out->Array.push(entry.value)
+  let mut i = 0
+  for value in map.values {
+    if map.codes[i] >= 0 { out->Array.push(value) }
+    i = i + 1
   }
   out
 }
@@ -312,9 +332,9 @@ Map.fromEntries([("b", 1), ("a", 2)])->Map.entries == [("b", 1), ("a", 2)]
 */
 pub let entries = (map: t<'k, 'v>): array<('k, 'v)> => {
   let mut out = []
-  for item in map.entries {
-    let Some(entry) = item else { continue }
-    out->Array.push((entry.key, entry.value))
+  let n = Array.length(map.codes)
+  for i in 0 to n - 1 {
+    if map.codes[i] >= 0 { out->Array.push((map.keys[i], map.values[i])) }
   }
   out
 }
@@ -332,9 +352,9 @@ total == 3
 ```
 */
 pub let forEach = (map: t<'k, 'v>, f: ('v, 'k) => unit): unit => {
-  for item in map.entries {
-    let Some(entry) = item else { continue }
-    f(entry.value, entry.key)
+  let n = Array.length(map.codes)
+  for i in 0 to n - 1 {
+    if map.codes[i] >= 0 { f(map.values[i], map.keys[i]) }
   }
 }
 
@@ -375,10 +395,11 @@ let same = (
   b: t<'k, 'v>,
 ): bool where 'k: Hash, 'k: Eq, 'v: Eq => {
   if a.count != b.count { return false }
-  for item in a.entries {
-    let Some(entry) = item else { continue }
-    switch get(b, entry.key) {
-    | Some(value) if value == entry.value => ()
+  let n = Array.length(a.codes)
+  for i in 0 to n - 1 {
+    if a.codes[i] < 0 { continue }
+    switch get(b, a.keys[i]) {
+    | Some(value) if value == a.values[i] => ()
     | _ => return false
     }
   }
@@ -398,9 +419,10 @@ let order = (a: t<'k, 'v>, b: t<'k, 'v>): int where 'k: Ord, 'v: Ord =>
 // Adding each entry's hash is independent of insertion order, like `same`.
 let hashOf = (map: t<'k, 'v>): int where 'k: Hash, 'v: Hash => {
   let mut acc = 0
-  for item in map.entries {
-    let Some(entry) = item else { continue }
-    acc = acc +% hash(entry.key) *% 31 +% hash(entry.value)
+  let n = Array.length(map.codes)
+  for i in 0 to n - 1 {
+    let code = map.codes[i]
+    if code >= 0 { acc = acc +% code *% 31 +% hash(map.values[i]) }
   }
   acc +% map.count
 }

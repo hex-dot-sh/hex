@@ -3382,7 +3382,7 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
 
     Ditutup tanpa entri datar: D316 (Damaera, 2026-12-03) memilih tiga
     array dengan intrinsik privat, sebagai T263.
-- [ ] **T263: Entri `Map` di tiga array** (D316), sesudah T253.
+- [x] **T263: Entri `Map` di tiga array** (D316), sesudah T253.
   - **Terukur** (prototipe D316, modul biasa): `intInsert` 692 → 465
     juta instruksi dan 90 → 47 MB, `counter` 2.885 → 1.587, tanpa
     alokasi per entri; `Map.set` pada kunci yang ada tidak lagi
@@ -3405,6 +3405,58 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
   dikirim lewat channel, kunci string pendek dan panjang, nilai record;
   test map T253 tetap lolos. `bench/check.sh --stats-only`, A/B
   `bench/micro/map`, dan Linux arm64 `--quick` kalau runtime tersentuh.
+
+  - **Catatan hasil (2026-12-03, macOS arm64, Apple M3 Pro, mesin
+    sibuk; instruksi terkecil dari tiga run):** dibuat seperti D316.
+    Intrinsiknya menjadi `blank(): 'a` (deklarasi tanpa badan di
+    `Map.hex`, lowering di `intrinsics.rs`), bukan `vacate(array, i)`:
+    nilai kosong (`BARE_NONE` untuk objek, nol untuk yang lain) ditulis
+    dengan `map.keys[i] = blank()` biasa, jadi copy-on-write dan `dec`
+    elemen lama memakai jalan tulis elemen yang sudah ada, dan kedua
+    backend tidak perlu kode baru. Audit: penelusur runtime (`inc`,
+    `dec`, drop array, salinan keluar arena, `hex_share`) sudah
+    memeriksa `is_inline` per elemen, karena array `option` objek sudah
+    berisi `BARE_NONE`; Eq, Ord, Hash, Show dan Json `Map` lewat fungsi
+    `Map.hex`; `hex-ffi` tidak memakai `Map`. Runtime tidak berubah.
+    Yang lain:
+    - `Map.set` pada kunci yang ada menulis nilai dan kuncinya di
+      tempat, tanpa entri baru (kuncinya tetap ditulis, jadi `0.0`
+      menggantikan `-0.0` seperti sebelumnya).
+    - `keys` dan `values` tanpa lubang mengembalikan array-nya sendiri,
+      dibagi sampai salah satunya berubah.
+    - `rehash` memakai `codes`, tanpa menghitung hash lagi; `hashOf`
+      juga.
+
+    | Program (jt instruksi) | T253 | T263 | Go | Memori T253 → T263 |
+    | --- | ---: | ---: | ---: | --- |
+    | `intInsert` 1 jt | 700 | 471 | 635 | 90 → 47 MB (Go 47) |
+    | `intLookup` 1 jt | 1.424 | 1.154 | 1.241 | 90 → 47 MB |
+    | `intHas` 1 jt | 1.270 | 1.010 | 1.214 | |
+    | `intDelete` 1 jt | 801 | 583 | 810 | 86 → 47 MB (Go 49) |
+    | `counter` 5 jt | 2.859 | 1.705 | 663 | |
+    | `iterate` 1 jt | 3.511 | 3.425 | 1.858 | 146 → 134 MB |
+    | `forEach` 1 jt | 867 | 757 | 1.865 | |
+    | `setAdd` 1 jt | 746 | 480 | 720 | 90 → 44 MB |
+    | `strInsert` 500 rb | 739 | 576 | 1.173 | 78 → 73 MB |
+    | `strLookup` 500 rb | 1.251 | 1.059 | 1.501 | |
+    | `strCounter` 5 jt | 3.419 | 2.191 | 987 | |
+    | `setStr` 500 rb | 828 | 645 | 1.112 | 78 → 65 MB |
+
+    Alokasi: `intInsert` 1.000.045 → 49, `counter` 5.000.024 → 28,
+    `setAdd` 1.000.043 → 48. Sisa `counter` (2,6x Go) adalah dua cari
+    per putaran (`get` lalu `set`), pemeriksaan unik pada tulis elemen,
+    dan `hex_hash_i64` sebagai panggilan; `iterate` adalah satu tuple
+    per entri dari `Map.entries`. `bench/check.sh --stats-only` tanpa
+    perubahan. Linux tidak dijalankan: runtime tidak berubah, dan
+    lowering-nya hanya konstanta.
+
+    Test: e2e baru `hash_map_removed_entries_are_dropped_at_once`
+    (pengirim `Channel` terakhir yang dihapus dari map menutup channel
+    saat itu juga; map berlubang dengan kunci string pendek dan panjang
+    dan nilai record, disalin lalu diubah, Eq dan Hash, di dalam
+    `Shared`, dari `Arena.scope`, dikirim dari task lain; `Set` string
+    berlubang); debug dan `--release` sama, `HEX_LEAK_CHECK` bersih.
+    Test map T253 lolos tanpa diubah.
 - [x] **T254: Empat fungsi runtime.**
   - `Int.toString`: 1.866 instruksi, 4,4x Go. `hex_int_format`
     (`num.rs`) membagi `u128` per digit. Usulan: jalur 64-bit dengan

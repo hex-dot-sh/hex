@@ -5128,6 +5128,105 @@ Map.fromEntries([(3, 195), (2, 196), (1, 197), (0, 198), (5, 199), (4, 200)])
 }
 
 #[test]
+fn hash_map_removed_entries_are_dropped_at_once() {
+    // T263 (D316): keys and values are arrays of their own, and a removed
+    // one is replaced by a value that is not an object. It is dropped at
+    // once, so the channel of the last sender ends, and the holes go
+    // through copies, `Shared`, an arena and another task.
+    let run = run(
+        "hashholes",
+        r#"type item = {name: string, tags: array<string>}
+
+let nameOf = (i: int): string =>
+  if i % 2 == 0 { `k${i}` } else { `a key long enough to live on the heap ${i}` }
+
+// 40 entries, 14 removed: too few holes for a rehash, so they stay.
+let build = (): Map.t<string, item> => {
+  let mut m = Map.make()
+  for i in 0 to 39 {
+    let name = nameOf(i)
+    m->Map.set(name, {name, tags: [`t${i}`, "x"]})
+  }
+  for i in 0 to 39 {
+    if i % 3 == 0 { let _ = m->Map.delete(nameOf(i)) }
+  }
+  m
+}
+
+let describe = (m: Map.t<string, item>): string => {
+  let mut names = 0
+  for k in m->Map.keys { names = names + String.length(k) }
+  let tags = switch m->Map.get(nameOf(7)) {
+  | Some(item) => item.tags
+  | None => []
+  }
+  `${Map.size(m)} ${names} ${tags} ${m->Map.has(nameOf(9))}`
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  // The last sender, removed from a map, is dropped at once: the channel
+  // ends there.
+  let (tx, rx) = Channel.bounded(1)
+  let (other, _) = Channel.bounded(1)
+  let mut senders = Map.make()
+  senders->Map.set("a", tx)
+  senders->Map.set("b", other)
+  Console.log(senders->Map.delete("a"))
+  let none: option<int> = rx->Channel.receive
+  Console.log(`${none} ${Map.size(senders)}`)
+  // A map with holes, copied before a change, and as a value.
+  let m = build()
+  let mut changed = m
+  let _ = changed->Map.delete(nameOf(1))
+  changed->Map.set("added", {name: "added", tags: []})
+  Console.log(`${describe(m)} | ${describe(changed)} | ${m == build()} ${m == changed}`)
+  Console.log(hash(m) == hash(build()))
+  // In `Shared`, changed there and read back.
+  let shared = Shared.make(build())
+  let _ = Shared.update(shared, map => {
+    let mut map = map
+    let _ = map->Map.delete(nameOf(7))
+    map->Map.set(nameOf(0), {name: "back", tags: ["b"]})
+    map
+  })
+  Console.log(describe(Shared.get(shared)))
+  // Built in an arena and kept after it.
+  let kept = Arena.scope(() => build())
+  Console.log(describe(kept))
+  // Built in another task and sent over a channel.
+  let (out, inbox) = Channel.bounded(1)
+  Task.scope(s => s->Task.spawn(() => out->Channel.send(build())))
+  switch inbox->Channel.receive {
+  | Some(sent) => Console.log(describe(sent))
+  | None => Console.log("nothing")
+  }
+  // A set of strings with holes.
+  let mut set = Set.fromArray(["one", "two", "a string longer than a word"])
+  let _ = set->Set.delete("two")
+  Console.log(`${set} ${set->Set.values}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "\
+true
+None 1
+26 553 [\"t7\", \"x\"] false | 26 519 [\"t7\", \"x\"] false | true false
+true
+26 516 [] false
+26 553 [\"t7\", \"x\"] false
+26 553 [\"t7\", \"x\"] false
+Set.fromArray([\"one\", \"a string longer than a word\"]) [\"one\", \"a string longer than a word\"]
+"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn flags_parse_without_a_server() {
     // The flag part of `examples/todo-api/src/main.hex`, plus the D39/D48
     // forms: `--name value`, `--name=value`, kebab-case, bool, and errors
