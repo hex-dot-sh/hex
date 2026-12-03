@@ -11163,3 +11163,79 @@ Masih di sini (2026-11-14):
     masuk registry.
 - **Status:** diputuskan (Damaera, 2026-12-02); rencananya
   `docs/plan-release.md` (draf, belum disetujui)
+
+## [2026-12-03] D318. Algoritme `toSorted`: buffer sekali dan potongan kecil, atau indeks (T259)
+- **Konteks:** T259 (D280, D308 (d)). Target rencana: `records.sort`
+  paling lambat 1,5x Go, tanpa memperlambat `arr/sortInt`. Angka 2,6x
+  di rencana adalah waktu (T229); sesudah T258 waktunya sudah 1,2x Go,
+  instruksinya masih 2,2x. Semua perbaikan yang terukur mengubah
+  algoritme `toSorted` di `lib/core/Array.hex`, jadi di luar yang
+  tertulis di T259.
+- **Yang diukur** (`--release`, macOS arm64, program di luar repo
+  yang menyalin `toSorted` sebagai fungsi pengguna, 100.000 record
+  `point` seperti `bench/records`, 20 putaran; instruksi terkecil dari
+  dua run (`bench/micro/m.sh`), waktu median 7 run (`timeit`); `none`
+  = membangun array dan loop tanpa sort, 62,1 M):
+
+  | Varian | Instruksi (M) | x Go | ms | `inc` |
+  |---|---:|---:|---:|---:|
+  | Go `slices.SortFunc` (pdqsort, tidak stabil) | 1.449,7 | 1,00 | 149 | |
+  | `toSorted` sekarang | 3.153,6 | 2,18 | 183 | 34,0 M |
+  | salinan, `[]` bukan `withCapacity` (v0) | 3.255,7 | | | 34,0 M |
+  | v0, pembanding ditulis langsung (`from[j].key < from[i].key`) | 2.971,5 | | | 34,0 M |
+  | v0, langsung dengan `compare` | 2.971,7 | | | 34,0 M |
+  | indeks (D308 (e)), `push` per pass | 2.271,8 | 1,57 | | 2,0 M |
+  | indeks, dua buffer sekali, tulis per indeks | 2.269,1 | 1,57 | 144 | 2,0 M |
+  | indeks, dua buffer, potongan 8 dengan insertion sort | 2.073,7 | 1,43 | 140 | 2,0 M |
+  | elemen, dua buffer, tulis per indeks (tanpa potongan) | 2.701,5 | 1,86 | | |
+  | elemen, dua buffer, potongan 8 dengan insertion sort | 2.453,6 | 1,69 | 141 | 35,4 M |
+
+  Jadi dari 3.154 M: panggilan pembanding (salinan T258, menurut nama)
+  sekitar 284 M (9%); `compare` generik 0; `push` ke array baru setiap
+  pass dengan alokasi dan pelepasannya sekitar 450 M (buffer sekali dan
+  tulis per indeks); 17 pass jadi 14 lewat potongan 8 sekitar 250 M;
+  `inc`/`dec` elemen sekitar 380 M (selisih indeks dan elemen dengan
+  buffer dan potongan yang sama). Potongan 4 dan 16 (sebagai parameter)
+  lebih mahal dari 8.
+
+  Tipe lain (`bench/micro/arr`, satu sort):
+
+  | Program | sekarang | elemen, buffer, potongan 8 | indeks, buffer |
+  |---|---:|---:|---:|
+  | `sortInt` 1.000.000 (instruksi M / ms) | 988,3 / 107 | 906,6 / 102 | 1.245,7 / 146 |
+  | `sortStr` 300.000 (M) | 962,4 | 849,5 | |
+  | `sortRec` 500.000 (M) | 1.306,8 | 1.106,6 | |
+
+  Sort indeks memperlambat `arr/sortInt` 26% (instruksi) dan 36%
+  (waktu), karena setiap perbandingan membaca lewat indeks.
+- **Opsi:**
+  - (a) **Dua buffer dan potongan kecil.** `toSorted` menyalin `xs`
+    sekali ke buffer kedua, mengurutkan potongan 8 elemen dengan
+    insertion sort (hanya elemen yang lebih kecil sungguhan yang maju,
+    jadi tetap stabil), lalu menggabung potongan berpasangan dari satu
+    buffer ke buffer lain, ditulis per indeks, dan bertukar buffer
+    setiap pass. Perbandingan, urutan hasil dan kestabilan sama; isi
+    `xs` tidak pernah berubah (salinan-saat-tulis). Hanya
+    `lib/core/Array.hex`. `records.sort` 2,18x → 1,69x Go menurut
+    instruksi, 1,22x → 0,95x menurut waktu; `sortInt`, `sortStr`,
+    `sortRec` semua turun.
+  - (b) **(a) pada indeks** (D308 (e)): 1,43x Go menurut instruksi,
+    tetapi `sortInt` naik 26%, yang dilarang target. Tidak diusulkan
+    sendiri.
+  - (c) **(a) untuk elemen tanpa hitungan, (b) untuk elemen yang
+    dihitung**, dipilih saat compile lewat intrinsik baru (misalnya
+    `Array.counted(xs)` internal, konstan per instance monomorfik, dan
+    cabang yang mati dibuang): `records.sort` 1,43x Go menurut
+    instruksi, waktu hampir sama dengan (a) (140 vs 141 ms), `sortInt`
+    seperti (a). Biaya: intrinsik baru di lowering (kedua backend) dan
+    dua badan sort di `lib`.
+  - (d) **Memindah elemen tanpa `inc`/`dec`** (IR baru: baca tanpa
+    hitungan dan bebaskan buffer tanpa melepas elemennya). `panic` di
+    pembanding di tengah pass meninggalkan elemen yang sudah dipindah,
+    jadi pembersihannya harus tahu batasnya. Tidak diusulkan.
+- **Usulan:** (a). Target waktu tercapai dengan jelas (0,95x Go) dan
+  semua sort lain ikut lebih cepat, tanpa compiler baru. Target menurut
+  instruksi (1,5x) tidak tercapai dengan (a) saja (1,69x); sisanya
+  `inc`/`dec` satu per elemen per pass, yang hanya (c) atau (d) hapus.
+  Kalau target instruksi juga diminta: (c) sebagai tugas sesudahnya.
+- **Status:** terbuka (menunggu Damaera)
