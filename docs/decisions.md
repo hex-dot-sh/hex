@@ -173,6 +173,7 @@ Masih di sini (2026-11-14):
 | D313 | diputuskan | WASM untuk playground: tidak ada playground dulu, tanpa tugas (Damaera, 2026-12-02); bentuk, cakupan dan letak tidak dijawab; parser dan type checker di wasm terukur 0,45 MB brotli, tetapi belum ada yang menjalankan program; `/play` dan tautan Play ikut dibuang (LRN4 batal, LRN3 tanpa Play; D304 dan D306 (a) diubah) |
 | D314 | diputuskan | dukungan editor diterbitkan: fase di M7 (F7b, T437–T442); Marketplace VS Code, Open VSX, tree-sitter (Zed, Neovim, Helix) dan Linguist; terbit begitu siap, tidak menunggu rilis publik (Damaera, 2026-12-02); `hex lsp` tetap bagian `hex` |
 | D315 | diputuskan | rilis publik (`docs/plan-release.md`, draf): hanya v0.1, sesudah M7, tanpa pratinjau; repo dibuka di GitHub, binary dari CI di GitHub Releases; skrip install, Homebrew tap dan `hex upgrade`; registry statis di hex.sh yang hanya diisi dari repo ini (Damaera, 2026-12-02); belum: nama dan domain, pemilik dan waktu repo dibuka, host situs, notarisasi, libc Linux |
+| D317 | terbuka | dependency git (T190): catatan `[[git]]` di `hex.lock`, sha256 daftar file, ref ke commit lewat `git ls-remote`, cache `git/<host>/<path>/@<sha>`, `--locked` dengan `branch`, `hex update`, `hex add`, teks error |
 
 ---
 
@@ -11163,3 +11164,169 @@ Masih di sini (2026-11-14):
     masuk registry.
 - **Status:** diputuskan (Damaera, 2026-12-02); rencananya
   `docs/plan-release.md` (draf, belum disetujui)
+
+## [2026-12-03] D317. Dependency git: yang belum tertulis di D111 dan D139 (T190)
+- **Konteks:** D111 dan D139 menentukan bentuk `hex.toml`, `dir`, `branch`
+  dan `hex add`, tetapi tidak: bentuk catatan di `hex.lock`, apa yang
+  dihitung sha256, bagaimana tag dan branch diubah menjadi commit, tata
+  letak cache untuk folder, perilaku `--locked`, kredensial, dan teks
+  error baru. Kode T189 (`registry.rs`, `manifest.rs`, `fetch.rs`) sudah
+  punya cache per `@<versi>`, `.hex-files` (daftar file dan sha256-nya),
+  `hex.lock` dengan `[[package]]`, dan error "not downloaded" (D303).
+  Yang di bawah memakai itu semua; yang tidak disebut di sini ikut pola
+  paket registry.
+- **Usulan** (semua diusulkan; menunggu jawaban Damaera sebelum dibuat):
+  - (a) **Bentuk di `hex.toml`.**
+    `{ git, tag | rev | branch, dir, as }`. `git` adalah URL (memuat `://`
+    atau berbentuk `user@host:path`) atau folder (selain itu; relatif
+    terhadap `hex.toml` yang menulisnya, D139 g). `tag`, `rev`, `branch`
+    dan `dir` tanpa `git` adalah error, begitu juga `git` bersama `path`,
+    `version` atau `workspace`. `rev` harus sha commit penuh (40 heksa):
+    sha pendek tidak bisa diubah menjadi commit tanpa klon penuh, jadi
+    error-nya meminta sha penuh (`git rev-parse <rev>`). `dir`: relatif,
+    tanpa `..`, tanpa `/` di awal; `./` dan `/` di akhir dibuang. Satu
+    baris `[workspace.dependencies]` boleh `git`; folder di sana relatif
+    terhadap root workspace.
+  - (b) **Catatan di `hex.lock`:** tabel baru di samping `[[package]]`,
+    satu per baris dependency git (kunci: `git`, `dir`, dan ref-nya):
+    ```toml
+    [[git]]
+    name = "fiber"                                  # nama paket
+    git = "https://github.com/gofiber/fiber"       # seperti ditulis; folder relatif terhadap hex.lock
+    dir = "v3"                                      # tidak ditulis kalau tidak ada
+    tag = "v3.0.0"                                  # atau rev = "..." atau branch = "..."
+    commit = "3a9f2c1d..."                          # 40 heksa
+    checksum = "..."                                # sha256 isi commit (c)
+    ```
+    `hex.toml` yang berubah menjalankan resolusi lagi (sidik jari seperti
+    sekarang), dan baris yang `git`, `dir` dan ref-nya sama dengan satu
+    catatan lock memakai commit catatan itu: menambah dependency tidak
+    memindahkan `branch`. Lock yang cocok dengan `hex.toml` dan cache yang
+    lengkap tidak menyentuh jaringan, seperti untuk registry (R15).
+  - (c) **sha256 adalah sha256 daftar file** (`.hex-files`: sha256 tiap file
+    dan jalurnya, terurut), bukan sha256 arsip: arsip `tar.gz` dari host
+    tidak dijamin byte-per-byte sama dari hari ke hari. Karena itu route
+    `curl` dan route `git archive` menghasilkan nilai yang sama (kedua host
+    dan `git archive` memakai semantik `git archive`: `export-ignore` dan
+    `export-subst` ikut berlaku). Symlink di repo dibuang saat diekstrak
+    dan tidak dihitung; bit eksekusi dan folder kosong tidak dihitung.
+    Opsi lain: menolak repo yang berisi symlink (satu symlink di folder docs
+    membuat repo tidak bisa dipakai siapa pun).
+  - (d) **Dari ref ke commit** (hanya saat resolusi: `hex add`, `hex update`,
+    atau baris baru yang belum di lock):
+    - URL: `git ls-remote <url>` (tag anotasi diambil `^{}`-nya). Butuh
+      perintah `git` untuk host apa pun; kalau tidak terpasang, error
+      menyebutnya. Build dengan lock yang cocok tidak butuh `git` kalau
+      commit-nya bisa diunduh `curl`.
+    - folder: `git -C <folder> rev-parse --verify`, tanpa jaringan.
+      `branch` berarti `refs/heads/<branch>`; cabang yang hanya ada di
+      remote-tracking tidak dihitung.
+    - `rev`: tidak diubah, diverifikasi saat diunduh.
+  - (e) **Unduhan satu commit** (seluruh repo, sekali per commit, D111):
+    - GitHub, GitLab dan Codeberg (nama host persis `github.com`,
+      `gitlab.com`, `codeberg.org`, lewat `https://`): `curl` ke
+      `https://github.com/<o>/<r>/archive/<sha>.tar.gz`,
+      `https://gitlab.com/<path>/-/archive/<sha>/<nama>-<sha>.tar.gz`,
+      `https://codeberg.org/<o>/<r>/archive/<sha>.tar.gz`; `.git` dan `/`
+      di akhir URL dibuang. Kalau `curl` gagal (repo privat memberi 404),
+      dicoba route `git`; kalau keduanya gagal, error memuat keduanya.
+    - host lain, repo privat, `ssh://` dan `user@host:path`:
+      `git init --bare` di folder sementara, `git fetch --depth 1 <url>
+      <sha>`, lalu `git archive <sha>`; kalau server menolak fetch per sha,
+      fetch semua cabang dan tag. Kredensial milik pengguna (ssh-agent,
+      credential helper); hex tidak menyimpan token. `GIT_TERMINAL_PROMPT=0`
+      supaya build tidak menunggu ketikan tanpa terlihat; error menyarankan
+      credential helper atau kunci ssh.
+    - folder dan `file://`: `git -C <folder> archive <sha>`; commit yang
+      tidak ada adalah error yang menyebut folder dan sha (D139 g).
+    - Test tidak memakai jaringan: bentuk URL arsip diuji sebagai fungsi
+      murni; unduhannya memakai `curl()` yang sama dengan registry (diuji
+      lewat `file://`).
+  - (f) **Cache:** `~/.hex/cache/git/<host>/<path>/@<sha>/` untuk URL (host
+    huruf kecil tanpa port dan pengguna, path tanpa `.git`; segmen selain
+    `[A-Za-z0-9._-]` atau `..` ditolak), dan `git/local/@<sha>/` untuk
+    folder dan `file://` (isinya dikunci sha, jadi dua klon lokal yang
+    memuat commit sama berbagi satu entri; sha256 di lock yang menjaga).
+    Isi: seluruh repo yang diekstrak plus `.hex-files`; tanpa arsip
+    (checksum menghitung isi, (c)). Diekstrak ke folder sementara lalu
+    di-rename, tidak pernah ditulis ulang, dan dicek penuh di setiap pakai
+    seperti paket registry. `hex cache clean` menyebut keduanya:
+    `removed 3 packages and 1 git repository (1.2 MiB) from <jalur>` (D302 e);
+    tanpa repo git kalimatnya tidak berubah.
+  - (g) **Identitas satu paket** (untuk "dua commit" di D139 a): URL
+    dinormalkan (host huruf kecil, `.git` dan `/` akhir dibuang) atau path
+    kanonik folder, ditambah `dir`. Dua baris dengan identitas sama yang
+    menunjuk commit berbeda adalah error yang menyebut kedua barisnya;
+    commit sama (tag dan rev yang sama) tidak apa-apa. Dua `dir` berbeda di
+    satu repo pada dua commit berbeda boleh (dua paket, dua unduhan).
+  - (h) **Paket dari git:** nama di `hex.toml`-nya harus sama dengan kunci
+    (D139 b; error menunjuk baris kunci dan menyebut nama yang benar).
+    `path` dan `{ workspace = true }` dibaca dari commit yang sama; `path`
+    yang keluar dari repo adalah error; `git` berupa folder (mesin ini)
+    di paket dari git adalah error (seperti `path` di paket registry);
+    `git` berupa URL dan versi registry boleh: versi diselesaikan bersama
+    versi program (registry milik program, seperti paket `path`).
+    `[native]` dibuild dari sumber di folder cache (juga `prebuilt/` kalau
+    repo menyimpannya dengan `hex` versi sama); `Cargo.lock` yang
+    ada di repo dipakai `--locked` seperti arsip registry (D119).
+  - (i) **`--locked` dan `branch`:** `hex fetch --locked` gagal kalau lock
+    hilang atau sidik jari `hex.toml` berbeda, persis seperti sekarang;
+    tidak pernah menanyakan remote apakah `branch` sudah maju, jadi
+    `branch` tidak menggagalkannya, dan hanya mengunduh commit yang belum
+    di cache.
+  - (j) **Tag yang dipindah:** kalau cache tidak punya commit lock dan tag
+    kini menunjuk commit lain (hanya terlihat saat mengunduh, karena lock
+    cocok membuat build tidak menyentuh remote), error menyebut tag, commit
+    di lock dan commit sekarang. Sha256 isi yang berbeda dari lock
+    (arsip host berubah, atau cache diubah) adalah error checksum.
+    Keduanya tidak mengubah lock.
+  - (k) **`hex fetch`:** satu baris per commit yang diunduh,
+    `downloaded <repo> <sha 7 huruf>` (`<repo>` seperti ditulis di lock),
+    dan ringkasan menghitung catatan lock (`[[package]]` dan `[[git]]`);
+    dua paket dari satu repo adalah satu unduhan, dua catatan.
+  - (l) **`hex update`:** tanpa argumen; memindahkan semua `branch` (di semua
+    anggota workspace) ke commit terbarunya, mengunduhnya, menulis lock,
+    dan mencetak `updated <nama> <sha lama> -> <sha baru>` per yang
+    bergerak, atau `all branches are up to date`, atau `no branch
+    dependencies to update` (exit 0). Tidak ada `hex update <nama>` dan
+    tidak ada yang menyentuh versi registry (tidak ada di D111/D139).
+  - (m) **`hex add`:** sesuai D139 (c). `--git <url>` tanpa `--tag`, `--rev`
+    atau `--branch` memakai aturan bentuk pendek tanpa `@<ref>` (tag semver
+    tertinggi `x.y.z` atau `vx.y.z`; pra-rilis diabaikan; tidak ada: error
+    seperti di D139 c). Ditulis: `nama = { git = "<url>", tag = "v1.2.0" }`
+    ditambah `dir` dan `as` bila ada; bentuk pendek menulis
+    `https://<argumen>`. Gagal berarti `hex.toml` tidak berubah.
+  - (n) **Publish:** `hex publish` menolak dependency git (juga lewat
+    `{ workspace = true }` ke baris git): `cannot publish `x`: dependency
+    `slugify` is a git dependency; depend on a version instead`.
+  - (o) **Teks error baru** (semuanya menunjuk baris `hex.toml`):
+    - tanpa ref: `dependency `fiber` has `git` but none of `tag`, `rev` or
+      `branch`` (label: "a git dependency reads one commit"; help: "write
+      `tag = \"v1.0.0\"`, `rev = \"<commit>\"` or `branch = \"main\"`", dan
+      untuk folder: "to read the folder as it is, with changes not
+      committed, use `path = \"../fiber\"`");
+    - `dir` tanpa `hex.toml`: `no `hex.toml` in `v3` of `<url>`` dengan help
+      yang mendaftar folder repo yang punya `hex.toml` (maksimal 10), atau
+      "this repository has no package";
+    - kunci bukan nama paket: ``fiber` is the key of a package that is
+      called `gofiber``, help: "write `gofiber = { git = ... }`, and name
+      the module with `as = \"Fiber\"` if you want";
+    - dua commit: `package `fiber` is needed at two commits`, label di
+      kedua baris (commit pendek di label), help: "use the same `tag`,
+      `rev` or `branch` in both";
+    - `hex add` tanpa tag semver: ``<url>` has no tag like `v1.2.3``, help:
+      "write `@<tag>`, `--branch <name>` or `--rev <commit>`";
+    - commit di lock tidak ada: ``3a9f2c1` of `../fiber` is not in that
+      repository`, help: "`hex.lock` was written on a machine that had that
+      commit; fetch it there, or run `hex update` / delete the `[[git]]`
+      entry to choose again";
+    - tag dipindah, checksum, dan "not downloaded" (D303) dibuat dengan
+      bentuk yang sama dengan yang sudah ada untuk registry.
+- **Opsi lain yang tidak diusulkan:** sha pendek untuk `rev` (butuh klon
+  penuh); mengambil arsip lewat nama tag (sha tidak diketahui sebelum
+  diunduh); API host untuk mengubah ref menjadi commit (batas laju, JSON,
+  token); branch repo lokal dibaca ulang di tiap build (sudah ditolak di
+  D139 g).
+- **Status:** terbuka (diusulkan di T190; menunggu Damaera). Dibuat bertahap:
+  (1) manifest, lock dan repo lokal; (2) arsip host; (3) `hex add` dan
+  `hex update`.
