@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: "failure(&[\"fetch\"], &dir, root.path(), &[])"
+---
+error: `1111111` of `../mono` is not in that repository
+ --> hex.toml:7:10
+  |
+7 | core = { git = "../mono", branch = "main", dir = "packages/core" }
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: `hex.lock` was written on a machine that had that commit: fetch or commit it there; or delete the `[[git]]` entry of `hex.lock` to choose a commit again
+
+hex: could not fetch (1 error)

@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: stderr
+---
+error: a package from git depends on the path `side`, which is outside its repository
+ --> <dir>/cache/git/local/@<commit>/hex.toml:7:17
+  |
+7 | side = { path = "../../side" }
+  |                 ^^^^^^^^^^^^ not in the repository of this package
+  |
+  = help: a package from git reads only its own repository; the repository should hold what the package needs
+
+hex: could not read `hex.toml` (1 error)

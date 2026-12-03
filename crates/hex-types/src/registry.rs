@@ -25,6 +25,8 @@ use std::sync::Mutex;
 
 use hex_syntax::{Diagnostic, Span};
 
+use crate::git::{GitLocked, RefKind};
+
 /// Where a program downloads versioned packages from.
 #[derive(Clone, Debug)]
 pub enum Registry {
@@ -120,6 +122,13 @@ pub fn publish(
             crate::manifest::DepSource::Path { .. } => {
                 return Err(format!(
                     "cannot publish `{}`: dependency `{}` is a path; depend on a version instead",
+                    id, dep.key
+                ));
+            }
+            crate::manifest::DepSource::Git(_) => {
+                return Err(format!(
+                    "cannot publish `{}`: dependency `{}` is a git dependency; depend on a \
+                     version instead",
                     id, dep.key
                 ));
             }
@@ -289,6 +298,11 @@ fn workspace_version(
         .and_then(|decl| decl.dependencies.iter().find(|line| line.key == dep.key));
     match line.map(|line| &line.source) {
         Some(crate::manifest::DepSource::Version { version, .. }) => Ok(version.clone()),
+        Some(crate::manifest::DepSource::Git(_)) => Err(format!(
+            "cannot publish `{id}`: dependency `{}` is a git dependency in \
+             `[workspace.dependencies]`; depend on a version instead",
+            dep.key
+        )),
         Some(_) => Err(format!(
             "cannot publish `{id}`: dependency `{}` is a path in `[workspace.dependencies]`; \
              depend on a version instead",
@@ -565,6 +579,8 @@ pub struct Cleaned {
     pub dir: PathBuf,
     /// Package versions, each an extracted `@<version>`.
     pub packages: usize,
+    /// Commits of repositories, each an extracted `@<sha>` (T190, D317 (f)).
+    pub git_repos: usize,
     pub bytes: u64,
 }
 
@@ -585,17 +601,18 @@ pub fn clean_cache() -> Result<Cleaned, String> {
     let mut cleaned = Cleaned {
         dir: dir.clone(),
         packages: 0,
+        git_repos: 0,
         bytes: 0,
     };
     if std::fs::symlink_metadata(&dir).is_err() {
         return Ok(cleaned);
     }
-    measure(&dir, &mut cleaned);
+    measure(&dir, &mut cleaned, false);
     std::fs::remove_dir_all(&dir).map_err(|e| format!("cannot remove `{}`: {e}", dir.display()))?;
     Ok(cleaned)
 }
 
-fn measure(dir: &Path, into: &mut Cleaned) {
+fn measure(dir: &Path, into: &mut Cleaned, in_git: bool) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -605,14 +622,15 @@ fn measure(dir: &Path, into: &mut Cleaned) {
         };
         if meta.is_dir() {
             let name = entry.file_name();
-            if name
-                .to_str()
-                .and_then(|n| n.strip_prefix('@'))
-                .is_some_and(is_exact_version)
-            {
+            let tag = name.to_str().and_then(|n| n.strip_prefix('@'));
+            let mut inside = in_git;
+            if !in_git && tag.is_some_and(crate::git::is_sha) {
+                into.git_repos += 1;
+                inside = true;
+            } else if !in_git && tag.is_some_and(is_exact_version) {
                 into.packages += 1;
             }
-            measure(&entry.path(), into);
+            measure(&entry.path(), into, inside);
         } else {
             into.bytes += meta.len();
         }
@@ -657,9 +675,29 @@ fn native_crate(dir: &Path) -> Result<Option<String>, String> {
 /// archives carried it. `None` for a package that is not from a registry,
 /// or has no native crate.
 pub fn locked_native(dir: &Path) -> Option<bool> {
-    let list = std::fs::read_to_string(dir.join(TREE)).ok()?;
     let native = native_crate(dir).ok()??;
-    let lock = format!("{native}/Cargo.lock");
+    // A package from git is a folder of a repository whose list of files
+    // is at the repository's root (T190).
+    let mut root = dir.to_path_buf();
+    let mut below: Vec<String> = Vec::new();
+    let in_git = cache_dir()
+        .ok()
+        .is_some_and(|cache| dir.starts_with(cache.join("git")));
+    while !root.join(TREE).is_file() {
+        if !in_git || below.len() > 16 {
+            return None;
+        }
+        below.push(root.file_name()?.to_string_lossy().into_owned());
+        root = root.parent()?.to_path_buf();
+    }
+    below.reverse();
+    let list = std::fs::read_to_string(root.join(TREE)).ok()?;
+    let prefix = if below.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", below.join("/"))
+    };
+    let lock = format!("{prefix}{native}/Cargo.lock");
     Some(
         list.lines()
             .any(|line| line.split_once(' ').is_some_and(|(_, rel)| rel == lock)),
@@ -670,37 +708,47 @@ pub fn locked_native(dir: &Path) -> Option<bool> {
 /// `[native]` crate is in `native` (T108, R14): the output of `cargo`,
 /// its lockfile when the archive brought none (`locked` is false), and
 /// the bindings, which every build writes again from the checked crate.
-fn generated(rel: &str, native: Option<&str>, locked: bool) -> bool {
+fn generated(rel: &str, natives: &[(NativeAt, bool)]) -> bool {
     if rel == TREE {
         return true;
     }
-    let Some(native) = native else {
-        return false;
-    };
-    let in_crate = rel
-        .strip_prefix(native)
-        .and_then(|rest| rest.strip_prefix('/'));
-    rel == "src/native.hex"
-        || in_crate
-            .is_some_and(|rest| rest.starts_with("target/") || (rest == "Cargo.lock" && !locked))
+    natives.iter().any(|(native, locked)| {
+        let bindings = if native.package.is_empty() {
+            "src/native.hex".to_string()
+        } else {
+            format!("{}/src/native.hex", native.package)
+        };
+        let in_crate = rel
+            .strip_prefix(native.krate.as_str())
+            .and_then(|rest| rest.strip_prefix('/'));
+        rel == bindings
+            || in_crate.is_some_and(|rest| {
+                rest.starts_with("target/") || (rest == "Cargo.lock" && !locked)
+            })
+    })
+}
+
+/// A `[native]` crate in a checked tree (T190): `krate` is its directory
+/// and `package` the directory of the package that names it, both relative
+/// to the tree, with `package` empty when the tree is the package (a
+/// registry package; a repository holds many).
+#[derive(Clone, Debug)]
+struct NativeAt {
+    krate: String,
+    package: String,
 }
 
 /// The regular files under `dir`, relative and sorted. A symbolic link or
 /// anything else that is not a file or directory is an error.
-fn files_under(dir: &Path) -> Result<Vec<String>, String> {
-    files_except(dir, None)
+pub(crate) fn files_under(dir: &Path) -> Result<Vec<String>, String> {
+    files_except(dir, &[])
 }
 
 /// [`files_under`], without what is under the directory `skip` (relative):
 /// cargo's `target/` in an extracted package, which holds thousands of
 /// files that a build may write as it likes (R15).
-fn files_except(dir: &Path, skip: Option<&str>) -> Result<Vec<String>, String> {
-    fn walk(
-        root: &Path,
-        dir: &Path,
-        skip: Option<&str>,
-        out: &mut Vec<String>,
-    ) -> Result<(), String> {
+fn files_except(dir: &Path, skip: &[String]) -> Result<Vec<String>, String> {
+    fn walk(root: &Path, dir: &Path, skip: &[String], out: &mut Vec<String>) -> Result<(), String> {
         let entries =
             std::fs::read_dir(dir).map_err(|e| format!("cannot read `{}`: {e}", dir.display()))?;
         for entry in entries {
@@ -715,7 +763,7 @@ fn files_except(dir: &Path, skip: Option<&str>) -> Result<Vec<String>, String> {
                 .to_string_lossy()
                 .replace('\\', "/");
             if kind.is_dir() {
-                if skip != Some(rel.as_str()) {
+                if !skip.contains(&rel) {
                     walk(root, &path, skip, out)?;
                 }
             } else if kind.is_file() {
@@ -734,16 +782,25 @@ fn files_except(dir: &Path, skip: Option<&str>) -> Result<Vec<String>, String> {
 
 /// Records the files of a freshly extracted package and their sha256.
 fn write_tree(dir: &Path) -> Result<(), String> {
+    write_tree_files(dir)?;
+    if !dir.join("hex.toml").is_file() {
+        return Err("the archive has no `hex.toml`".to_string());
+    }
+    Ok(())
+}
+
+/// [`write_tree`] without asking for a `hex.toml` at the top, which a
+/// repository need not have; the list it wrote, whose sha256 is the
+/// checksum of a commit (T190, D317 (c)).
+pub(crate) fn write_tree_files(dir: &Path) -> Result<String, String> {
     let mut list = String::new();
     for rel in files_under(dir)? {
         let bytes =
             std::fs::read(dir.join(&rel)).map_err(|e| format!("cannot read `{rel}`: {e}"))?;
         list.push_str(&format!("{} {rel}\n", hex_encode(&sha256(&bytes))));
     }
-    if !dir.join("hex.toml").is_file() {
-        return Err("the archive has no `hex.toml`".to_string());
-    }
-    std::fs::write(dir.join(TREE), list).map_err(|e| format!("cannot write `{TREE}`: {e}"))
+    std::fs::write(dir.join(TREE), &list).map_err(|e| format!("cannot write `{TREE}`: {e}"))?;
+    Ok(list)
 }
 
 /// Whether the files of an extracted package are those [`write_tree`]
@@ -754,10 +811,54 @@ fn write_tree(dir: &Path) -> Result<(), String> {
 /// its files, and not read again until one of those differs (R15): an
 /// editor checks every dependency at each keystroke's check.
 fn check_tree(dir: &Path) -> Result<(), String> {
+    let natives: Vec<NativeAt> = native_crate(dir)?
+        .into_iter()
+        .map(|krate| NativeAt {
+            krate,
+            package: String::new(),
+        })
+        .collect();
+    check_tree_with(dir, natives)
+}
+
+/// [`check_tree`] for a repository from git (T190): every `hex.toml` in
+/// the tree may name a `[native]` crate whose output a build writes.
+pub(crate) fn check_repo_tree(root: &Path) -> Result<(), String> {
+    let list =
+        std::fs::read_to_string(root.join(TREE)).map_err(|_| format!("`{TREE}` is missing"))?;
+    let mut natives = Vec::new();
+    for (_, rel) in list.lines().filter_map(|line| line.split_once(' ')) {
+        let package = match rel.strip_suffix("/hex.toml") {
+            Some(package) => package,
+            None if rel == "hex.toml" => "",
+            None => continue,
+        };
+        // A file that was changed or removed is found by the check below.
+        let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
+            continue;
+        };
+        if let Ok(Some(krate)) = native_dir(&text) {
+            let krate = if package.is_empty() {
+                krate
+            } else {
+                format!("{package}/{krate}")
+            };
+            natives.push(NativeAt {
+                krate,
+                package: package.to_string(),
+            });
+        }
+    }
+    check_tree_with(root, natives)
+}
+
+fn check_tree_with(dir: &Path, natives: Vec<NativeAt>) -> Result<(), String> {
     static CHECKED: Mutex<Option<HashMap<PathBuf, Vec<Seen>>>> = Mutex::new(None);
-    let native = native_crate(dir)?;
-    let target = native.as_ref().map(|native| format!("{native}/target"));
-    let files = files_except(dir, target.as_deref())?;
+    let targets: Vec<String> = natives
+        .iter()
+        .map(|native| format!("{}/target", native.krate))
+        .collect();
+    let files = files_except(dir, &targets)?;
     let seen: Vec<Seen> = files
         .iter()
         .map(|rel| {
@@ -775,7 +876,7 @@ fn check_tree(dir: &Path) -> Result<(), String> {
             return Ok(());
         }
     }
-    check_files(dir, native.as_deref(), files)?;
+    check_files(dir, &natives, files)?;
     CHECKED
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -794,7 +895,7 @@ struct Seen {
 
 /// [`check_tree`], reading every file of `files`, those under `dir` but
 /// cargo's output.
-fn check_files(dir: &Path, native: Option<&str>, files: Vec<String>) -> Result<(), String> {
+fn check_files(dir: &Path, natives: &[NativeAt], files: Vec<String>) -> Result<(), String> {
     let list =
         std::fs::read_to_string(dir.join(TREE)).map_err(|_| format!("`{TREE}` is missing"))?;
     let mut recorded = BTreeMap::new();
@@ -803,10 +904,15 @@ fn check_files(dir: &Path, native: Option<&str>, files: Vec<String>) -> Result<(
         recorded.insert(rel.to_string(), sum.to_string());
     }
     // `hex.toml` is in the list, so what it says of `[native]` is checked.
-    let locked =
-        native.is_some_and(|native| recorded.contains_key(&format!("{native}/Cargo.lock")));
+    let natives: Vec<(NativeAt, bool)> = natives
+        .iter()
+        .map(|native| {
+            let locked = recorded.contains_key(&format!("{}/Cargo.lock", native.krate));
+            (native.clone(), locked)
+        })
+        .collect();
     for rel in files {
-        if generated(&rel, native, locked) {
+        if generated(&rel, &natives) {
             recorded.remove(&rel);
             continue;
         }
@@ -1138,6 +1244,8 @@ impl Solver<'_, '_> {
 pub struct Lock {
     pub manifest: String,
     pub packages: BTreeMap<String, Solved>,
+    /// The `[[git]]` entries (T190, D317 (b)).
+    pub git: Vec<GitLocked>,
 }
 
 pub fn digest(bytes: &[u8]) -> String {
@@ -1159,6 +1267,7 @@ pub fn write_lock(
     path: &Path,
     manifest: &str,
     packages: &BTreeMap<String, Solved>,
+    git: &[GitLocked],
 ) -> Result<(), String> {
     let mut out = format!(
         "# Written by `hex`: the exact version of each package.\n\
@@ -1171,6 +1280,33 @@ pub fn write_lock(
             toml_string(id),
             toml_string(&solved.version),
             toml_string(&solved.checksum)
+        ));
+    }
+    let mut git: Vec<&GitLocked> = git.iter().collect();
+    git.sort_by(|a, b| {
+        (&a.name, &a.git, &a.dir, a.kind, &a.reference).cmp(&(
+            &b.name,
+            &b.git,
+            &b.dir,
+            b.kind,
+            &b.reference,
+        ))
+    });
+    for entry in git {
+        out.push_str(&format!(
+            "\n[[git]]\nname = {}\ngit = {}\n",
+            toml_string(&entry.name),
+            toml_string(&entry.git)
+        ));
+        if let Some(dir) = &entry.dir {
+            out.push_str(&format!("dir = {}\n", toml_string(dir)));
+        }
+        out.push_str(&format!(
+            "{} = {}\ncommit = {}\nchecksum = {}\n",
+            entry.kind.word(),
+            toml_string(&entry.reference),
+            toml_string(&entry.commit),
+            toml_string(&entry.checksum)
         ));
     }
     // Through a rename, so a build that stops halfway leaves the old lock.
@@ -1373,8 +1509,18 @@ enum TomlValue {
 type Fields = Vec<(String, TomlValue)>;
 
 fn parse_toml(text: &str, array: &str) -> Result<(Fields, Vec<Fields>), String> {
+    let (top, records) = parse_toml_arrays(text, &[array])?;
+    Ok((top, records.into_iter().map(|(_, fields)| fields).collect()))
+}
+
+/// [`parse_toml`] for a file with more than one kind of `[[name]]`; each
+/// record with the index in `arrays` of its name.
+fn parse_toml_arrays(
+    text: &str,
+    arrays: &[&str],
+) -> Result<(Fields, Vec<(usize, Fields)>), String> {
     let mut top = Vec::new();
-    let mut records: Vec<Fields> = Vec::new();
+    let mut records: Vec<(usize, Fields)> = Vec::new();
     for (number, raw) in text.lines().enumerate() {
         let at = |message: String| format!("line {}: {message}", number + 1);
         let line = raw.trim_start_matches('\u{feff}').trim();
@@ -1386,12 +1532,19 @@ fn parse_toml(text: &str, array: &str) -> Result<(Fields, Vec<Fields>), String> 
                 .strip_prefix("[[")
                 .and_then(|rest| rest.split_once("]]"))
                 .filter(|(_, rest)| rest.trim().is_empty() || rest.trim().starts_with('#'));
-            match inner {
-                Some((name, _)) if name.trim() == array => {
-                    records.push(Vec::new());
+            let index = inner.and_then(|(name, _)| arrays.iter().position(|a| *a == name.trim()));
+            match index {
+                Some(index) => {
+                    records.push((index, Vec::new()));
                     continue;
                 }
-                _ => return Err(at(format!("expected `[[{array}]]`"))),
+                None => {
+                    let names: Vec<String> = arrays
+                        .iter()
+                        .map(|array| format!("`[[{array}]]`"))
+                        .collect();
+                    return Err(at(format!("expected {}", names.join(" or "))));
+                }
             }
         }
         let mut cursor = Cursor { text: line, i: 0 };
@@ -1410,7 +1563,7 @@ fn parse_toml(text: &str, array: &str) -> Result<(Fields, Vec<Fields>), String> 
         if !cursor.done() {
             return Err(at("expected the end of the line".to_string()));
         }
-        let fields = records.last_mut().unwrap_or(&mut top);
+        let fields = records.last_mut().map_or(&mut top, |(_, fields)| fields);
         if fields.iter().any(|(k, _)| *k == key) {
             return Err(at(format!("`{key}` is written twice")));
         }
@@ -1520,7 +1673,7 @@ impl Cursor<'_> {
 }
 
 /// `text` as a TOML string.
-fn toml_string(text: &str) -> String {
+pub(crate) fn toml_string(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
@@ -1544,11 +1697,32 @@ fn check_fields(fields: &Fields, allowed: &[&str], what: &str) -> Result<(), Str
 }
 
 fn parse_lock(text: &str) -> Result<Lock, String> {
-    let (top, records) = parse_toml(text, "package")?;
+    let (top, all) = parse_toml_arrays(text, &["package", "git"])?;
     check_fields(&top, &["manifest"], "the top")?;
     let manifest = string_field(&top, "manifest", "`hex.lock`")?;
     let mut packages = BTreeMap::new();
-    for record in &records {
+    let mut git: Vec<GitLocked> = Vec::new();
+    for (_, record) in all.iter().filter(|(index, _)| *index == 1) {
+        let entry = parse_git_record(record, text)?;
+        if git.iter().any(|seen| {
+            (&seen.git, &seen.dir, seen.kind, &seen.reference)
+                == (&entry.git, &entry.dir, entry.kind, &entry.reference)
+        }) {
+            return Err(format!(
+                "lists `{}` ({} `{}`) twice",
+                entry.git,
+                entry.kind.word(),
+                entry.reference
+            ));
+        }
+        git.push(entry);
+    }
+    let records: Vec<&Fields> = all
+        .iter()
+        .filter(|(index, _)| *index == 0)
+        .map(|(_, fields)| fields)
+        .collect();
+    for record in records {
         check_fields(record, &["name", "version", "checksum"], "a `[[package]]`")?;
         let name = string_field(record, "name", "a `[[package]]`")?;
         let what = format!("package `{name}`");
@@ -1586,7 +1760,74 @@ fn parse_lock(text: &str) -> Result<Lock, String> {
             return Err(format!("lists `{name}` twice"));
         }
     }
-    Ok(Lock { manifest, packages })
+    Ok(Lock {
+        manifest,
+        packages,
+        git,
+    })
+}
+
+/// A `[[git]]` of `hex.lock`; `text` is the file, for the line of a mistake.
+fn parse_git_record(record: &Fields, text: &str) -> Result<GitLocked, String> {
+    check_fields(
+        record,
+        &[
+            "name", "git", "dir", "tag", "rev", "branch", "commit", "checksum",
+        ],
+        "a `[[git]]`",
+    )?;
+    let name = string_field(record, "name", "a `[[git]]`")?;
+    let what = format!("git package `{name}`");
+    let line = |value: &str| {
+        let quoted = format!("\"{value}\"");
+        text.lines()
+            .position(|l| l.contains(&quoted))
+            .map_or(String::new(), |n| format!("line {}: ", n + 1))
+    };
+    let git = string_field(record, "git", &what)?;
+    let dir = match field(record, "dir") {
+        Some(_) => {
+            let dir = string_field(record, "dir", &what)?;
+            Some(
+                crate::git::normalize_dir(&dir)
+                    .map_err(|e| format!("{}{what}: {e}", line(&dir)))?,
+            )
+        }
+        None => None,
+    };
+    let mut refs = ["tag", "rev", "branch"]
+        .iter()
+        .filter(|key| field(record, key).is_some());
+    let (Some(key), None) = (refs.next(), refs.next()) else {
+        return Err(format!(
+            "{what} has none or more than one of `tag`, `rev` and `branch`"
+        ));
+    };
+    let kind = RefKind::parse(key).expect("one of the three");
+    let reference = string_field(record, key, &what)?;
+    let commit = string_field(record, "commit", &what)?;
+    if !crate::git::is_sha(&commit) {
+        return Err(format!(
+            "{}{what} has a commit that is not 40 hexadecimal digits",
+            line(&commit)
+        ));
+    }
+    let checksum = string_field(record, "checksum", &what)?;
+    if checksum.len() != 64 || !checksum.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!(
+            "{}{what} has a checksum that is not a sha256",
+            line(&checksum)
+        ));
+    }
+    Ok(GitLocked {
+        name,
+        git,
+        dir,
+        kind,
+        reference,
+        commit,
+        checksum,
+    })
 }
 
 /// The error for a package `id` in the scope `hex/`, which no registry
@@ -1648,7 +1889,7 @@ fn read_archive(registry: &Registry, id: &str, version: &str) -> Result<Vec<u8>,
 /// The body at `url`, from `curl` on its standard output, so no file is
 /// written where another user could have put a link. An `https://`
 /// registry never follows a redirect to another protocol.
-fn curl(url: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn curl(url: &str) -> Result<Vec<u8>, String> {
     let protocol = if url.starts_with("file://") {
         "=file"
     } else {
@@ -1754,7 +1995,7 @@ fn tar_create(
     }
 }
 
-fn tar_extract(archive: &Path, dest: &Path) -> Result<(), String> {
+pub(crate) fn tar_extract(archive: &Path, dest: &Path) -> Result<(), String> {
     let status = Command::new("tar")
         .args(["-xzf"])
         .arg(archive)
@@ -1772,7 +2013,7 @@ fn tar_extract(archive: &Path, dest: &Path) -> Result<(), String> {
     }
 }
 
-fn cache_dir() -> Result<PathBuf, Diagnostic> {
+pub(crate) fn cache_dir() -> Result<PathBuf, Diagnostic> {
     if let Some(dir) = std::env::var_os("HEX_CACHE") {
         return Ok(PathBuf::from(dir));
     }
@@ -1783,7 +2024,7 @@ fn cache_dir() -> Result<PathBuf, Diagnostic> {
     Ok(PathBuf::from(home).join(".hex").join("cache"))
 }
 
-fn is_exact_version(version: &str) -> bool {
+pub(crate) fn is_exact_version(version: &str) -> bool {
     let mut parts = version.split('.');
     let ok = |part: Option<&str>| {
         part.is_some_and(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
@@ -1877,7 +2118,7 @@ fn write_index(index: &BTreeMap<String, Release>) -> String {
     out
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
+pub(crate) fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -1888,7 +2129,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 /// SHA-256 of `data` (FIPS 180-4).
-fn sha256(data: &[u8]) -> [u8; 32] {
+pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -2058,7 +2299,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hex-lock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("hex.lock");
-        write_lock(&path, "m", &packages).unwrap();
+        write_lock(&path, "m", &packages, &[]).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
             text.contains("[[package]]\nname = \"acme/widget\"\n"),
@@ -2275,7 +2516,7 @@ mod tests {
         std::fs::write(dir.join("ffi/target/debug/lib.a"), "built").unwrap();
         std::fs::write(dir.join("src/native.hex"), "// bindings\n").unwrap();
         assert_eq!(check_tree(&dir), Ok(()));
-        let files = files_except(&dir, Some("ffi/target")).unwrap();
+        let files = files_except(&dir, &["ffi/target".to_string()]).unwrap();
         assert!(
             !files.iter().any(|f| f.starts_with("ffi/target")),
             "{files:?}"

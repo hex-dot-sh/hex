@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: "failure(&[\"build\"], &dir, root.path(), &[])"
+---
+error: a git dependency has one of `tag`, `rev` and `branch`
+ --> hex.toml:7:52
+  |
+7 | core = { git = "../mono", tag = "v1.0.0", branch = "main" }
+  |                                                    ^^^^^^
+  |
+  = help: remove this field, or the one before it
+
+hex: could not read `hex.toml` (1 error)

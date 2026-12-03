@@ -1,0 +1,5 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: "redact(&String::from_utf8_lossy(&out.stderr), root.path(), &[])"
+---
+hex publish: cannot publish `app`: dependency `greeter` is a git dependency; depend on a version instead

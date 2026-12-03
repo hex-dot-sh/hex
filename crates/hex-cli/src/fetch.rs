@@ -95,15 +95,20 @@ pub fn run_fetch(args: &[String]) -> ExitCode {
     if let Err(files) = result {
         return crate::workspace::show_as(&files, "could not fetch");
     }
-    let packages = match registry::read_lock(&lock_dir.join("hex.lock")) {
-        Ok(lock) => lock.map_or(0, |lock| lock.packages.len()),
+    let lock = match registry::read_lock(&lock_dir.join("hex.lock")) {
+        Ok(lock) => lock,
         Err(message) => {
             eprintln!("hex fetch: {message}");
             return ExitCode::from(FAILED);
         }
     };
+    let packages = lock
+        .as_ref()
+        .map_or(0, |lock| lock.packages.len() + lock.git.len());
     let mut downloaded = registry::take_downloads();
     downloaded.sort();
+    let mut commits = hex_types::git::take_downloads();
+    commits.sort();
     if packages == 0 {
         println!("nothing to fetch");
         return ExitCode::SUCCESS;
@@ -111,7 +116,18 @@ pub fn run_fetch(args: &[String]) -> ExitCode {
     for (id, version) in &downloaded {
         println!("downloaded {id} {version}");
     }
-    let cached = packages.saturating_sub(downloaded.len());
+    // One line for a commit, however many packages of the lock it holds
+    // (D317 (k)).
+    for (repo, commit) in &commits {
+        println!("downloaded {repo} {}", hex_types::git::short(commit));
+    }
+    let from_git = lock.as_ref().map_or(0, |lock| {
+        lock.git
+            .iter()
+            .filter(|entry| commits.iter().any(|(_, commit)| *commit == entry.commit))
+            .count()
+    });
+    let cached = packages.saturating_sub(downloaded.len() + from_git);
     let noun = if packages == 1 { "package" } else { "packages" };
     match cached {
         0 => println!("fetched {packages} {noun}"),
@@ -168,19 +184,31 @@ pub fn run_cache(args: &[String]) -> ExitCode {
         }
     }
     match registry::clean_cache() {
-        Ok(cleaned) if cleaned.packages == 0 && cleaned.bytes == 0 => {
+        Ok(cleaned) if cleaned.packages == 0 && cleaned.git_repos == 0 && cleaned.bytes == 0 => {
             println!("the cache is empty ({})", cleaned.dir.display());
             ExitCode::SUCCESS
         }
         Ok(cleaned) => {
-            let noun = if cleaned.packages == 1 {
-                "package"
-            } else {
-                "packages"
-            };
+            let mut what = Vec::new();
+            if cleaned.packages > 0 || cleaned.git_repos == 0 {
+                let noun = if cleaned.packages == 1 {
+                    "package"
+                } else {
+                    "packages"
+                };
+                what.push(format!("{} {noun}", cleaned.packages));
+            }
+            if cleaned.git_repos > 0 {
+                let noun = if cleaned.git_repos == 1 {
+                    "git repository"
+                } else {
+                    "git repositories"
+                };
+                what.push(format!("{} {noun}", cleaned.git_repos));
+            }
             println!(
-                "removed {} {noun} ({}) from {}",
-                cleaned.packages,
+                "removed {} ({}) from {}",
+                what.join(" and "),
                 size(cleaned.bytes),
                 cleaned.dir.display()
             );

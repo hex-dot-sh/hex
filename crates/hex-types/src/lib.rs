@@ -8,6 +8,7 @@ pub mod css;
 mod escape;
 pub mod examples;
 mod exhaustive;
+pub mod git;
 pub mod ide;
 mod literal;
 pub mod loader;

@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: stderr
+---
+error: a package from git depends on the folder `../side` on this machine
+ --> <dir>/cache/git/local/@<commit>/hex.toml:7:10
+  |
+7 | side = { git = "../side", branch = "main" }
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this folder is not in the repository
+  |
+  = help: another machine has no such folder; depend on a URL, or on a `path` inside the repository
+
+hex: could not read `hex.toml` (1 error)

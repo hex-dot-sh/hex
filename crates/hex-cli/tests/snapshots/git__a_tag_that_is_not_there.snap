@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: "failure(&[\"build\"], &dir, root.path(), &[])"
+---
+error: `../mono` has no tag `v9.0.0`
+ --> hex.toml:7:33
+  |
+7 | core = { git = "../mono", tag = "v9.0.0", dir = "packages/core" }
+  |                                 ^^^^^^^^
+  |
+  = help: it has v1.0.0
+
+hex: could not read `hex.toml` (1 error)

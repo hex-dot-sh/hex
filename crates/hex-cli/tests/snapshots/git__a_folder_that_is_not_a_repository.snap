@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: "failure(&[\"build\"], &dir, root.path(), &[])"
+---
+error: `../plain` is not a git repository
+ --> hex.toml:7:16
+  |
+7 | core = { git = "../plain", tag = "v1.0.0", dir = "packages/core" }
+  |                ^^^^^^^^^^
+  |
+  = help: `git` reads commits; to read the folder as it is, with changes that are not committed, write `path` instead
+
+hex: could not read `hex.toml` (1 error)

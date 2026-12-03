@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: stderr
+---
+error: tag `v1.0.0` of `../lib` was moved
+ --> hex.toml:7:35
+  |
+7 | greeter = { git = "../lib", tag = "v1.0.0" }
+  |                                   ^^^^^^^^ `hex.lock` has commit <first>, the repository now has <second>
+  |
+  = help: the tag should not change; ask its owner to restore it. To use the new commit, delete the `[[git]]` entry of `hex.lock` and run `hex fetch`, or write another tag
+
+hex: could not fetch (1 error)

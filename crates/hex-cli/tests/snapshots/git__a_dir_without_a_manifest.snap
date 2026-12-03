@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: "failure(&[\"build\"], &dir, root.path(), &[])"
+---
+error: no `hex.toml` in `packages/nothing` of `../mono`
+ --> hex.toml:7:49
+  |
+7 | core = { git = "../mono", tag = "v1.0.0", dir = "packages/nothing" }
+  |                                                 ^^^^^^^^^^^^^^^^^^ this folder of the repository has no package
+  |
+  = help: these folders of the repository have a `hex.toml`: `packages/core`, `packages/util`; name one with `dir = "..."`
+
+hex: could not read `hex.toml` (1 error)

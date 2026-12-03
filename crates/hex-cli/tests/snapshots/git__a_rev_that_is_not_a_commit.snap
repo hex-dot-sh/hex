@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: "failure(&[\"build\"], &dir, root.path(), &[])"
+---
+error: `rev` is the full sha of a commit, 40 hexadecimal digits
+ --> hex.toml:7:33
+  |
+7 | core = { git = "../mono", rev = "abc123" }
+  |                                 ^^^^^^^^
+  |
+  = help: `git rev-parse <rev>` prints the full sha; or use `tag` or `branch`
+
+hex: could not read `hex.toml` (1 error)

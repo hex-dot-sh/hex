@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: stderr
+---
+error: package `greeter` is needed at two commits
+ --> <dir>/side/hex.toml:7:13
+  |
+7 | greeter = { git = "../lib", tag = "v2.0.0" }
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ tag `v2.0.0` is commit <second>
+  |
+  = help: `../lib` is one package; use the same `tag`, `rev` or `branch` in both lines. The other line is in `hex.toml`, line 7: tag `v1.0.0` is commit <first>
+
+hex: could not read `hex.toml` (1 error)

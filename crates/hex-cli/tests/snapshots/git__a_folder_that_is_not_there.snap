@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: "failure(&[\"build\"], &dir, root.path(), &[])"
+---
+error: cannot find `../nowhere`
+ --> hex.toml:7:16
+  |
+7 | core = { git = "../nowhere", tag = "v1.0.0", dir = "packages/core" }
+  |                ^^^^^^^^^^^^
+  |
+  = help: `git` is a repository on this machine or a URL; a folder is relative to this `hex.toml`
+
+hex: could not read `hex.toml` (1 error)

@@ -1,0 +1,14 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: "failure(&[\"build\"], &dir, root.path(), &[])"
+---
+error: dependency `core` has `git` but none of `tag`, `rev` or `branch`
+ --> hex.toml:7:10
+  |
+7 | core = { git = "../mono" }
+  |          ^^^^^^^^^^^^^^^ a git dependency reads one commit
+  |
+  = help: write `tag = "v1.0.0"`, `rev = "<commit>"` or `branch = "main"`
+  to read the folder as it is, with changes that are not committed, write `path = "../mono"` instead of `git`
+
+hex: could not read `hex.toml` (1 error)

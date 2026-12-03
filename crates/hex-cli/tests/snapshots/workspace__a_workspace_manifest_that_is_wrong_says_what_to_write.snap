@@ -26,13 +26,13 @@ error: `[workspace.dependencies]` is where a line takes its source; `{ workspace
   |
   = help: write the source of the package: a version, or `{ path = "..." }`
 
-error: dependency `slugify` has no `path` or `version`
+error: dependency `slugify` has no `path`, `version` or `git`
  --> <dir>/hex.toml:7:1
   |
 7 | slugify = { workspace = false }
   | ^^^^^^^
   |
-  = help: write `{ path = "../pkg" }`, or a version such as `"2.3"`
+  = help: write `{ path = "../pkg" }`, a version such as `"2.3"`, or `{ git = "https://...", tag = "v1.0.0" }`
 
 error: `workspace` is `true` or absent
  --> <dir>/hex.toml:7:25

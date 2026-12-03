@@ -16,9 +16,15 @@ use std::path::{Path, PathBuf};
 
 use hex_syntax::{Diagnostic, SourceFile, Span};
 
+use crate::git::{GitKey, GitLocked};
 use crate::loader::{module_name, BuiltInName, DepRoot, Modules, Mounts};
 use crate::stdlib;
 use crate::suggest::closest;
+
+mod git_pass;
+
+pub use git_pass::Moved;
+use git_pass::{Found, Mode, Pass};
 
 /// The language edition `hex.toml` may pin (reference §13).
 pub const LANGUAGE: &str = "0.1";
@@ -41,9 +47,36 @@ pub struct DepDecl {
 /// replaced it.
 #[derive(Clone, Debug)]
 pub enum DepSource {
-    Path { path: String, span: Span },
-    Version { version: String, span: Span },
-    Workspace { span: Span },
+    Path {
+        path: String,
+        span: Span,
+    },
+    Version {
+        version: String,
+        span: Span,
+    },
+    Workspace {
+        span: Span,
+    },
+    /// One commit of a repository (T190, D111, D139): `git` as written,
+    /// what picks the commit, and the folder of the package in it.
+    Git(GitDecl),
+}
+
+/// `{ git = "...", tag | rev | branch = "...", dir = "..." }`.
+#[derive(Clone, Debug)]
+pub struct GitDecl {
+    /// The text of `git`: a URL, or a folder relative to the `hex.toml`.
+    pub git: String,
+    pub git_span: Span,
+    pub kind: crate::git::RefKind,
+    pub reference: String,
+    pub ref_span: Span,
+    /// Without `./` and a last `/`.
+    pub dir: Option<String>,
+    pub dir_span: Span,
+    /// The whole `{ ... }`.
+    pub span: Span,
 }
 
 /// `[workspace]` and `[workspace.dependencies]` of a root `hex.toml`
@@ -112,6 +145,16 @@ pub enum HexScope {
     Tests(&'static str),
     /// `hex/mysql`: no module, with the path of a built-in one close to it.
     Unknown(Option<&'static str>),
+}
+
+/// The fields of a dependency table that make a git dependency.
+struct GitFields {
+    git: Option<(String, Span)>,
+    tag: Option<(String, Span)>,
+    rev: Option<(String, Span)>,
+    branch: Option<(String, Span)>,
+    dir: Option<(String, Span)>,
+    table_span: Span,
 }
 
 /// What `id`, the name of a package, is in the scope `hex/`; `None` for a
@@ -230,7 +273,7 @@ pub fn mounts(
     parsed: &Parsed,
     editor: bool,
 ) -> Result<Mounts, Vec<ManifestFile>> {
-    mounts_with(dir, file, parsed, editor, false)
+    mounts_with(dir, file, parsed, editor, false, false).map(|(mounts, _)| mounts)
 }
 
 /// [`mounts`] for `hex fetch` (T189, D301): packages are downloaded and
@@ -243,7 +286,18 @@ pub fn mounts_for_fetch(
     parsed: &Parsed,
     locked: bool,
 ) -> Result<Mounts, Vec<ManifestFile>> {
-    mounts_with(dir, file, parsed, false, locked)
+    mounts_with(dir, file, parsed, false, locked, false).map(|(mounts, _)| mounts)
+}
+
+/// [`mounts`] for `hex update` (T190, D139 d, D317 (l)): every `branch`
+/// dependency of the program is chosen again, `hex.lock` is written, and
+/// the branches that moved are returned.
+pub fn mounts_for_update(
+    dir: &Path,
+    file: &SourceFile,
+    parsed: &Parsed,
+) -> Result<Vec<Moved>, Vec<ManifestFile>> {
+    mounts_with(dir, file, parsed, false, false, true).map(|(_, moved)| moved)
 }
 
 fn mounts_with(
@@ -252,7 +306,8 @@ fn mounts_with(
     parsed: &Parsed,
     editor: bool,
     locked: bool,
-) -> Result<Mounts, Vec<ManifestFile>> {
+    update: bool,
+) -> Result<(Mounts, Vec<Moved>), Vec<ManifestFile>> {
     let name = parsed.name.as_str();
     let mut errors = Vec::new();
     // A member of a workspace: one `hex.lock` and one registry for all of
@@ -311,8 +366,11 @@ fn mounts_with(
             registry,
             resolved: std::collections::BTreeMap::new(),
             lock_write: None,
+            git: HashMap::new(),
+            moved: Vec::new(),
             editor,
             locked,
+            update,
             offline: false,
             aliases: Vec::new(),
             local: local_modules(&root)
@@ -320,7 +378,7 @@ fn mounts_with(
                 .map(|(module, _)| module)
                 .collect(),
         };
-        if let Some(registry) = walk.registry.clone() {
+        {
             let starts = match &workspace {
                 Some(ws) => ws.starts(walk.errors),
                 None => vec![Start {
@@ -334,18 +392,23 @@ fn mounts_with(
                 Some(ws) => ws.root.clone(),
                 None => root.clone(),
             };
-            resolve_versions(&lock_dir, &starts, &registry, &mut walk);
+            let registry = walk.registry.clone();
+            resolve_versions(&lock_dir, &starts, registry.as_ref(), &mut walk);
         }
-        walk_deps(&root, file, deps, (0, false), &mut walk);
-        (walk.lock_write.clone(), std::mem::take(&mut walk.aliases))
+        walk_deps(&root, file, deps, (0, Origin::Local), &mut walk);
+        (
+            walk.lock_write.clone(),
+            std::mem::take(&mut walk.aliases),
+            std::mem::take(&mut walk.moved),
+        )
     };
-    let (lock_write, aliases) = lock_write;
+    let (lock_write, aliases, moved) = lock_write;
     collide_with_local(&aliases, &mut errors);
     collide_with_each_other(&aliases, &mut errors);
     // Only a build that found no problem changes `hex.lock`.
-    if let (Some((manifest, solved)), true) = (lock_write, errors.is_empty()) {
+    if let (Some((manifest, solved, git)), true) = (lock_write, errors.is_empty()) {
         let path = lock_dir.join("hex.lock");
-        if let Err(message) = crate::registry::write_lock(&path, &manifest, &solved) {
+        if let Err(message) = crate::registry::write_lock(&path, &manifest, &solved, &git) {
             note(
                 &mut errors,
                 file,
@@ -355,11 +418,14 @@ fn mounts_with(
         }
     }
     if errors.is_empty() {
-        Ok(Mounts {
-            deps: out.into_iter().map(|placed| placed.root).collect(),
-            built_in,
-            tzdata: parsed.tzdata,
-        })
+        Ok((
+            Mounts {
+                deps: out.into_iter().map(|placed| placed.root).collect(),
+                built_in,
+                tzdata: parsed.tzdata,
+            },
+            moved,
+        ))
     } else {
         Err(errors)
     }
@@ -398,10 +464,22 @@ pub struct Workspace {
 /// folder under a workspace that is not listed is a package of its own.
 /// A problem with the root or a member is returned as errors.
 pub fn find_workspace(dir: &Path) -> Result<Option<Workspace>, Vec<ManifestFile>> {
+    find_workspace_in(dir, None)
+}
+
+/// [`find_workspace`] that looks no higher than `bound`: the root of a
+/// repository from git, whose workspace is its own (T190, D139 a).
+fn find_workspace_in(
+    dir: &Path,
+    bound: Option<&Path>,
+) -> Result<Option<Workspace>, Vec<ManifestFile>> {
     let Ok(start) = dir.canonicalize() else {
         return Ok(None);
     };
     for ancestor in start.ancestors() {
+        if bound.is_some_and(|bound| !ancestor.starts_with(bound)) {
+            break;
+        }
         let path = ancestor.join("hex.toml");
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
@@ -654,6 +732,17 @@ pub fn inherit(
     file: &SourceFile,
     deps: &[DepDecl],
 ) -> Result<Vec<DepDecl>, Vec<Diagnostic>> {
+    inherit_bounded(dir, file, deps, None)
+}
+
+/// [`inherit`] for a package in a repository from git, whose workspace
+/// is looked for no higher than the root of the repository `bound`.
+fn inherit_bounded(
+    dir: &Path,
+    file: &SourceFile,
+    deps: &[DepDecl],
+    bound: Option<&Path>,
+) -> Result<Vec<DepDecl>, Vec<Diagnostic>> {
     if !deps
         .iter()
         .any(|dep| matches!(dep.source, DepSource::Workspace { .. }))
@@ -661,7 +750,7 @@ pub fn inherit(
         return Ok(deps.to_vec());
     }
     // The error in the root or a member is shown with the file it is in.
-    let workspace = find_workspace(dir).unwrap_or(None);
+    let workspace = find_workspace_in(dir, bound).unwrap_or(None);
     inherit_in(workspace.as_ref(), file, deps)
 }
 
@@ -757,6 +846,17 @@ fn inherit_in(
                 span,
             },
             DepSource::Workspace { .. } => continue,
+            DepSource::Git(decl) => {
+                let mut decl = decl.clone();
+                if crate::git::is_folder(&decl.git) {
+                    decl.git = workspace.root.join(&decl.git).display().to_string();
+                }
+                decl.span = span;
+                decl.git_span = span;
+                decl.ref_span = span;
+                decl.dir_span = span;
+                DepSource::Git(decl)
+            }
         };
         out.push(DepDecl {
             module: if dep.aliased {
@@ -797,6 +897,12 @@ struct Walk<'a> {
     editor: bool,
     /// `hex fetch --locked`: `hex.lock` must be current as it is (D301).
     locked: bool,
+    /// `hex update`: every `branch` is chosen again (D139 d).
+    update: bool,
+    /// The commits of the git dependencies (T190).
+    git: HashMap<GitKey, Found>,
+    /// The branches `hex update` moved.
+    moved: Vec<Moved>,
     /// `hex.lock` is current and the cache holds all it lists: the
     /// packages come from the cache, with no registry (R15).
     offline: bool,
@@ -804,7 +910,29 @@ struct Walk<'a> {
     lock_write: Option<(
         String,
         std::collections::BTreeMap<String, crate::registry::Solved>,
+        Vec<GitLocked>,
     )>,
+}
+
+/// Where the package that is being walked came from: what its own
+/// dependencies may be (T190, D139 a).
+#[derive(Clone)]
+enum Origin {
+    /// The program, or a folder it reaches by `path`.
+    Local,
+    /// A registry: nothing on this machine.
+    Registry,
+    /// A repository from git, which is `root` here: its `path`s stay inside.
+    Repo { root: PathBuf },
+}
+
+impl Origin {
+    fn root(&self) -> Option<&Path> {
+        match self {
+            Origin::Repo { root } => Some(root),
+            _ => None,
+        }
+    }
 }
 
 struct Placed {
@@ -835,10 +963,13 @@ struct Frame {
 fn resolve_versions(
     lock_dir: &Path,
     starts: &[Start],
-    registry: &crate::registry::Registry,
+    registry: Option<&crate::registry::Registry>,
     walk: &mut Walk<'_>,
 ) {
     let file = &starts[0].file;
+    // The first pass reads only what is on this machine: the manifests of
+    // the program and of the folders it reaches by `path`. `hex.lock` is
+    // current when their text is what it was.
     let mut files: Vec<(SourceFile, String)> = Vec::new();
     let mut reqs: Vec<(usize, DepDecl)> = Vec::new();
     let mut seen: Vec<PathBuf> = starts.iter().map(|start| start.dir.clone()).collect();
@@ -849,12 +980,18 @@ fn resolve_versions(
             &start.dir,
             &start.deps,
             origin,
-            &mut files,
-            &mut reqs,
-            &mut seen,
+            (&mut files, &mut reqs, &mut seen),
+            None,
+            &mut |_, _, _, _| None,
         );
     }
     if reqs.is_empty() {
+        return;
+    }
+    let has_git = reqs
+        .iter()
+        .any(|(_, dep)| matches!(dep.source, DepSource::Git(_)));
+    if registry.is_none() && !has_git {
         return;
     }
     let texts: Vec<&str> = files.iter().map(|(f, _)| f.text()).collect();
@@ -872,25 +1009,24 @@ fn resolve_versions(
             return;
         }
     };
+    let lock_git: Vec<GitLocked> = lock.as_ref().map_or(Vec::new(), |lock| lock.git.clone());
     if walk.editor {
         if let Some(lock) = lock {
             walk.resolved = lock.packages;
         }
+        if has_git {
+            let mut pass = Pass::new(lock_dir, Mode::Editor, &lock_git);
+            run_git_pass(starts, &mut pass);
+            let had_errors = pass.errors.len();
+            for (origin, diagnostic) in pass.errors.drain(..) {
+                note(walk.errors, &origin, diagnostic);
+            }
+            if had_errors == 0 {
+                walk.git = std::mem::take(&mut pass.found);
+            }
+        }
         return;
     }
-    let roots: Vec<crate::registry::RootReq<'_>> = reqs
-        .iter()
-        .filter_map(|(origin, dep)| match &dep.source {
-            DepSource::Version { version, span } => Some(crate::registry::RootReq {
-                id: &dep.key,
-                version,
-                span: *span,
-                origin: *origin,
-                package: &files[*origin].1,
-            }),
-            DepSource::Path { .. } | DepSource::Workspace { .. } => None,
-        })
-        .collect();
     let pins = match &lock {
         Some(lock) if lock.manifest == manifest => crate::registry::Pins::Exact(&lock.packages),
         Some(lock) => crate::registry::Pins::Prefer(&lock.packages),
@@ -918,19 +1054,71 @@ fn resolve_versions(
         );
         return;
     }
+    // The second pass chooses and downloads the commits of git
+    // dependencies, and reads the manifests of those packages for what
+    // they need from the registry.
+    let mode = if walk.locked {
+        Mode::Locked
+    } else if walk.update {
+        Mode::Update
+    } else {
+        Mode::Normal
+    };
+    let mut pass = Pass::new(lock_dir, mode, &lock_git);
+    let (files, reqs) = run_git_pass(starts, &mut pass);
+    if !pass.errors.is_empty() {
+        for (origin, diagnostic) in pass.errors.drain(..) {
+            note(walk.errors, &origin, diagnostic);
+        }
+        return;
+    }
+    walk.git = std::mem::take(&mut pass.found);
+    walk.moved = std::mem::take(&mut pass.moved);
+    let entries = std::mem::take(&mut pass.entries);
+    let changed = !current || pass.fresh;
+    let roots: Vec<crate::registry::RootReq<'_>> = reqs
+        .iter()
+        .filter_map(|(origin, dep)| match &dep.source {
+            DepSource::Version { version, span } => Some(crate::registry::RootReq {
+                id: &dep.key,
+                version,
+                span: *span,
+                origin: *origin,
+                package: &files[*origin].1,
+            }),
+            _ => None,
+        })
+        .collect();
+    let Some(registry) = registry else {
+        // No version to choose; a version that needs a registry is told so
+        // when the packages are mounted.
+        if changed && !entries.is_empty() {
+            walk.lock_write = Some((manifest, std::collections::BTreeMap::new(), entries));
+        }
+        return;
+    };
+    if roots.is_empty() {
+        if changed {
+            walk.lock_write = Some((manifest, std::collections::BTreeMap::new(), entries));
+        }
+        return;
+    }
     // Nothing to choose and nothing to download: no registry is asked, so
     // a build works without a network (R15).
     if let (true, Some(lock)) = (current, &lock) {
         if crate::registry::cache_is_complete(&lock.packages) {
             walk.resolved = lock.packages.clone();
             walk.offline = true;
+            if changed {
+                walk.lock_write = Some((manifest, lock.packages.clone(), entries));
+            }
             return;
         }
     }
     match crate::registry::solve(registry, &roots, pins) {
         Ok(solved) => {
-            if !current {
-                walk.lock_write = Some((manifest, solved.clone()));
+            if changed {
+                walk.lock_write = Some((manifest, solved.clone(), entries));
             }
             walk.resolved = solved;
         }
@@ -949,6 +1137,28 @@ fn resolve_versions(
             note(walk.errors, &origin, *error.diagnostic);
         }
     }
+}
+
+/// The second pass of [`resolve_versions`]: every manifest the program
+/// reaches, through `path` and through git, with the version requirements
+/// they make, as the files and the requirements with the index of their file.
+fn run_git_pass(starts: &[Start], pass: &mut Pass) -> (ManifestFiles, Requirements) {
+    let mut files: Vec<(SourceFile, String)> = Vec::new();
+    let mut reqs: Vec<(usize, DepDecl)> = Vec::new();
+    let mut seen: Vec<PathBuf> = starts.iter().map(|start| start.dir.clone()).collect();
+    for start in starts {
+        files.push((start.file.clone(), start.name.clone()));
+        let origin = files.len() - 1;
+        collect_requirements(
+            &start.dir,
+            &start.deps,
+            origin,
+            (&mut files, &mut reqs, &mut seen),
+            None,
+            &mut |dep, decl, from, file| pass.resolve(dep, decl, from, file),
+        );
+    }
+    (files, reqs)
 }
 
 /// The error for a build whose lock is current but whose cache lacks some
@@ -1001,24 +1211,54 @@ fn not_downloaded(
     ))
 }
 
-/// The version requirements in `deps` and in the packages its `path`
-/// dependencies reach, each with the index of its file in `files`.
+/// The manifests a pass reached, each with the package name, and the
+/// requirements of a manifest with the index of its file.
+type ManifestFiles = Vec<(SourceFile, String)>;
+type Requirements = Vec<(usize, DepDecl)>;
+
+/// What picks the folder of a git dependency while requirements are
+/// collected: the line, where its `hex.toml` is, and that manifest; the
+/// folder of the package and the root of its repository.
+type GitResolve<'a> =
+    dyn FnMut(&DepDecl, &GitDecl, &Path, &SourceFile) -> Option<(PathBuf, PathBuf)> + 'a;
+
+/// The version requirements in `deps` and in the packages its `path` and
+/// `git` dependencies reach, each with the index of its file in `files`.
 /// Problems in those files are left to [`walk_deps`], which reports them.
+/// `bound` is the root of the repository `dir` is in, when it is in one.
 fn collect_requirements(
     dir: &Path,
     deps: &[DepDecl],
     origin: usize,
-    files: &mut Vec<(SourceFile, String)>,
-    reqs: &mut Vec<(usize, DepDecl)>,
-    seen: &mut Vec<PathBuf>,
+    (files, reqs, seen): (&mut ManifestFiles, &mut Requirements, &mut Vec<PathBuf>),
+    bound: Option<&Path>,
+    git: &mut GitResolve<'_>,
 ) {
     for dep in deps {
-        let DepSource::Path { path, .. } = &dep.source else {
-            reqs.push((origin, dep.clone()));
-            continue;
-        };
-        let Ok(child) = dir.join(path).canonicalize() else {
-            continue;
+        let (child, child_bound) = match &dep.source {
+            DepSource::Path { path, .. } => {
+                let Ok(child) = dir.join(path).canonicalize() else {
+                    continue;
+                };
+                if bound.is_some_and(|bound| !child.starts_with(bound)) {
+                    continue;
+                }
+                (child, bound.map(Path::to_path_buf))
+            }
+            DepSource::Git(decl) => {
+                reqs.push((origin, dep.clone()));
+                if bound.is_some() && crate::git::is_folder(&decl.git) {
+                    continue;
+                }
+                let Some((package, root)) = git(dep, decl, dir, &files[origin].0) else {
+                    continue;
+                };
+                (package, Some(root))
+            }
+            _ => {
+                reqs.push((origin, dep.clone()));
+                continue;
+            }
         };
         if seen.contains(&child) {
             continue;
@@ -1032,12 +1272,24 @@ fn collect_requirements(
         let Ok(parsed) = parse(child_file.text()) else {
             continue;
         };
-        let Ok(inherited) = inherit(&child, &child_file, &parsed.dependencies) else {
+        let Ok(inherited) = inherit_bounded(
+            &child,
+            &child_file,
+            &parsed.dependencies,
+            child_bound.as_deref(),
+        ) else {
             continue;
         };
         files.push((child_file, parsed.name.clone()));
         let index = files.len() - 1;
-        collect_requirements(&child, &inherited, index, files, reqs, seen);
+        collect_requirements(
+            &child,
+            &inherited,
+            index,
+            (&mut *files, &mut *reqs, &mut *seen),
+            child_bound.as_deref(),
+            git,
+        );
     }
 }
 
@@ -1079,17 +1331,19 @@ fn resolve_registry(
     None
 }
 
-/// `fetched` is set for a package from the registry, which may not reach
-/// a directory on this machine through a `path` dependency.
+/// `origin` says where the package came from: one from the registry may not
+/// reach a directory on this machine through a `path` dependency, and one
+/// from git reaches only its own repository.
 fn walk_deps(
     from: &Path,
     file: &SourceFile,
     deps: &[DepDecl],
-    (importer, fetched): (u32, bool),
+    (importer, origin): (u32, Origin),
     walk: &mut Walk<'_>,
 ) {
     for dep in deps {
-        if let (true, DepSource::Path { span, .. }) = (fetched, &dep.source) {
+        let mut git_root: Option<PathBuf> = None;
+        if let (Origin::Registry, DepSource::Path { span, .. }) = (&origin, &dep.source) {
             note(
                 walk.errors,
                 file,
@@ -1154,6 +1408,70 @@ fn walk_deps(
                     }
                 }
             }
+            DepSource::Git(decl) => {
+                let folder = crate::git::is_folder(&decl.git);
+                let refused = match &origin {
+                    Origin::Registry => Some((
+                        format!(
+                            "a package from the registry depends on the git repository `{}`",
+                            dep.key
+                        ),
+                        "not allowed in a published package",
+                        "`hex publish` refuses git dependencies; publish a fixed version",
+                    )),
+                    Origin::Repo { .. } if folder => Some((
+                        format!(
+                            "a package from git depends on the folder `{}` on this machine",
+                            decl.git
+                        ),
+                        "this folder is not in the repository",
+                        "another machine has no such folder; depend on a URL, or on a \
+                         `path` inside the repository",
+                    )),
+                    _ => None,
+                };
+                if let Some((message, label, help)) = refused {
+                    note(
+                        walk.errors,
+                        file,
+                        Diagnostic::error(message, decl.span)
+                            .with_label(label)
+                            .with_help(help),
+                    );
+                    continue;
+                }
+                let Ok(source) = crate::git::Source::new(&decl.git, from) else {
+                    // The first pass said why.
+                    continue;
+                };
+                let key = source.key(decl.dir.as_deref(), decl.kind, &decl.reference);
+                let Some(found) = walk.git.get(&key) else {
+                    if walk.errors.is_empty() && !walk.editor {
+                        note(
+                            walk.errors,
+                            file,
+                            Diagnostic::error(
+                                format!("no commit of `{}` was chosen", dep.key),
+                                decl.span,
+                            )
+                            .with_help("delete `hex.lock` to choose the commits again"),
+                        );
+                    }
+                    continue;
+                };
+                let root = found.root.clone();
+                let package = git_pass::package_dir(&root, decl);
+                if !package.join("hex.toml").is_file() {
+                    note(
+                        walk.errors,
+                        file,
+                        no_manifest_in_repo(decl, &source, &root, &package),
+                    );
+                    continue;
+                }
+                git_root = Some(root);
+                package
+            }
             DepSource::Workspace { span } => {
                 // `inherit` replaced every one of these; this is a guard.
                 note(
@@ -1169,7 +1487,35 @@ fn walk_deps(
             }
             DepSource::Path { path, span } => {
                 let joined = from.join(path);
+                // A path that goes out of the repository is told so even
+                // when nothing is there.
+                let outside = origin.root().is_some_and(|root| {
+                    !crate::git::clean(&joined).starts_with(root)
+                        || joined
+                            .canonicalize()
+                            .is_ok_and(|real| !real.starts_with(root))
+                });
                 match joined.canonicalize() {
+                    _ if outside => {
+                        note(
+                            walk.errors,
+                            file,
+                            Diagnostic::error(
+                                format!(
+                                    "a package from git depends on the path `{}`, which is \
+                                     outside its repository",
+                                    dep.key
+                                ),
+                                *span,
+                            )
+                            .with_label("not in the repository of this package")
+                            .with_help(
+                                "a package from git reads only its own repository; the \
+                                 repository should hold what the package needs",
+                            ),
+                        );
+                        continue;
+                    }
                     Ok(path) => path,
                     Err(_) => {
                         note(
@@ -1241,7 +1587,27 @@ fn walk_deps(
                 continue;
             }
         };
-        let parsed = match inherit(&canon, &child_file, &parsed.dependencies) {
+        let child_origin = match &dep.source {
+            DepSource::Version { .. } => Origin::Registry,
+            DepSource::Git(_) => Origin::Repo {
+                root: git_root.clone().expect("a git package has a root"),
+            },
+            _ => origin.clone(),
+        };
+        if let (DepSource::Git(decl), false) = (&dep.source, parsed.name == dep.key) {
+            note(
+                walk.errors,
+                file,
+                key_is_not_the_name(dep, decl, &parsed.name),
+            );
+            continue;
+        }
+        let parsed = match inherit_bounded(
+            &canon,
+            &child_file,
+            &parsed.dependencies,
+            child_origin.root(),
+        ) {
             Ok(dependencies) => Parsed {
                 dependencies,
                 ..parsed
@@ -1283,12 +1649,11 @@ fn walk_deps(
             dir: canon.clone(),
             name: parsed.name.clone(),
         });
-        let from_registry = fetched || matches!(dep.source, DepSource::Version { .. });
         walk_deps(
             &canon,
             &child_file,
             &parsed.dependencies,
-            (package, from_registry),
+            (package, child_origin),
             walk,
         );
         walk.stack.pop();
@@ -1296,11 +1661,87 @@ fn walk_deps(
     }
 }
 
+/// `dir` of a git dependency, or the repository, has no `hex.toml` (D139 a).
+fn no_manifest_in_repo(
+    decl: &GitDecl,
+    source: &crate::git::Source,
+    root: &Path,
+    package: &Path,
+) -> Diagnostic {
+    let _ = package;
+    let where_ = match &decl.dir {
+        Some(dir) => format!("`{dir}` of `{}`", source.written),
+        None => format!("the root of `{}`", source.written),
+    };
+    let (span, label) = match &decl.dir {
+        Some(_) => (
+            decl.dir_span,
+            "this folder of the repository has no package",
+        ),
+        None => (
+            decl.git_span,
+            "this repository has no `hex.toml` at its root",
+        ),
+    };
+    let others = crate::git::packages_in(root);
+    let help = if others.is_empty() {
+        "this repository has no package: no folder of it has a `hex.toml`".to_string()
+    } else {
+        let list: Vec<String> = others
+            .iter()
+            .map(|dir| {
+                if dir == "." {
+                    "the root".to_string()
+                } else {
+                    format!("`{dir}`")
+                }
+            })
+            .collect();
+        format!(
+            "these folders of the repository have a `hex.toml`: {}; name one with `dir = \"...\"`",
+            list.join(", ")
+        )
+    };
+    Diagnostic::error(format!("no `hex.toml` in {where_}"), span)
+        .with_label(label)
+        .with_help(help)
+}
+
+/// The key of a git dependency is the name of its package (D139 b).
+fn key_is_not_the_name(dep: &DepDecl, decl: &GitDecl, name: &str) -> Diagnostic {
+    let help = if name.is_empty() {
+        "the `hex.toml` of that folder has no `[package]`; name a folder that is a package with \
+         `dir`"
+            .to_string()
+    } else {
+        format!(
+            "write `{name} = {{ git = \"{}\", ... }}`, and name the module with `as = \"{}\"` \
+             if you want another name in your code",
+            decl.git,
+            module_from_key(name).unwrap_or_else(|| "Name".to_string())
+        )
+    };
+    Diagnostic::error(
+        if name.is_empty() {
+            format!("`{}` is the key of a folder that is not a package", dep.key)
+        } else {
+            format!(
+                "`{}` is the key of a package that is called `{name}`",
+                dep.key
+            )
+        },
+        dep.key_span,
+    )
+    .with_label("a key is the name of the package")
+    .with_help(help)
+}
+
 fn source_span(dep: &DepDecl) -> Span {
     match &dep.source {
         DepSource::Path { span, .. }
         | DepSource::Version { span, .. }
         | DepSource::Workspace { span } => *span,
+        DepSource::Git(decl) => decl.span,
     }
 }
 
@@ -2050,6 +2491,15 @@ impl<'a> Parser<'a> {
         let mut version = None;
         let mut alias = None;
         let mut workspace = None;
+        let mut git = None;
+        let mut tag = None;
+        let mut rev = None;
+        let mut branch = None;
+        let mut dir = None;
+        let table_span = match (fields.first(), fields.last()) {
+            (Some(first), Some(last)) => Span::new(first.1.start, last.3.end.max(first.1.start)),
+            _ => key_span,
+        };
         for (name, name_span, text, text_span, bare) in fields {
             if name == "workspace" {
                 if !bare || text != "true" {
@@ -2083,11 +2533,16 @@ impl<'a> Parser<'a> {
                 "path" => &mut path,
                 "version" => &mut version,
                 "as" => &mut alias,
+                "git" => &mut git,
+                "tag" => &mut tag,
+                "rev" => &mut rev,
+                "branch" => &mut branch,
+                "dir" => &mut dir,
                 _ => {
                     self.error(
                         format!("unknown dependency field `{name}`"),
                         name_span,
-                        "a dependency has `path`, `version`, `workspace` and `as`",
+                        "a dependency has `path`, `version`, `git`, `workspace` and `as`",
                     );
                     continue;
                 }
@@ -2103,8 +2558,24 @@ impl<'a> Parser<'a> {
             *slot = Some((text, text_span));
         }
         if let Some(span) = workspace {
-            let other = path.as_ref().or(version.as_ref()).map(|(_, span)| *span);
+            let other = path
+                .as_ref()
+                .or(version.as_ref())
+                .or(git.as_ref())
+                .map(|(_, span)| *span);
             self.workspace_dependency(key, key_span, span, other, alias);
+            return;
+        }
+        if git.is_some() || tag.is_some() || rev.is_some() || branch.is_some() || dir.is_some() {
+            let parts = GitFields {
+                git,
+                tag,
+                rev,
+                branch,
+                dir,
+                table_span,
+            };
+            self.git_dependency(key, key_span, parts, path.or(version), alias);
             return;
         }
         match (path, version) {
@@ -2117,9 +2588,10 @@ impl<'a> Parser<'a> {
             }
             (None, None) => {
                 self.error(
-                    format!("dependency `{key}` has no `path` or `version`"),
+                    format!("dependency `{key}` has no `path`, `version` or `git`"),
                     key_span,
-                    "write `{ path = \"../pkg\" }`, or a version such as `\"2.3\"`",
+                    "write `{ path = \"../pkg\" }`, a version such as `\"2.3\"`, or \
+                     `{ git = \"https://...\", tag = \"v1.0.0\" }`",
                 );
             }
             (None, Some((text, span))) => {
@@ -2127,6 +2599,146 @@ impl<'a> Parser<'a> {
             }
             (Some((text, span)), None) => self.path_dependency(key, key_span, text, span, alias),
         }
+    }
+
+    /// `{ git = "...", tag | rev | branch = "...", dir = "..." }` (T190,
+    /// D139): `other` is a `path` or `version` written beside it.
+    fn git_dependency(
+        &mut self,
+        key: String,
+        key_span: Span,
+        fields: GitFields,
+        other: Option<(String, Span)>,
+        alias: Option<(String, Span)>,
+    ) {
+        let GitFields {
+            git,
+            tag,
+            rev,
+            branch,
+            dir,
+            table_span,
+        } = fields;
+        let Some((url, git_span)) = git else {
+            let (name, span) = [
+                ("tag", &tag),
+                ("rev", &rev),
+                ("branch", &branch),
+                ("dir", &dir),
+            ]
+            .into_iter()
+            .find_map(|(name, field)| field.as_ref().map(|(_, span)| (name, *span)))
+            .expect("a git field is written");
+            self.error(
+                format!("`{name}` belongs to a git dependency, which has `git`"),
+                span,
+                format!("write `git = \"https://...\"` as well, or remove `{name}`"),
+            );
+            return;
+        };
+        if let Some((_, span)) = other {
+            self.error(
+                "a dependency is a path, a version, or a git repository, not several",
+                span,
+                "remove this field, or remove `git`",
+            );
+            return;
+        }
+        if let Err(message) = crate::git::check_written(&url) {
+            self.error(
+                message,
+                git_span,
+                "`git` is the URL of a repository, or a folder on this machine that is one",
+            );
+            return;
+        }
+        let refs: Vec<(crate::git::RefKind, String, Span)> = [
+            (crate::git::RefKind::Tag, tag),
+            (crate::git::RefKind::Rev, rev),
+            (crate::git::RefKind::Branch, branch),
+        ]
+        .into_iter()
+        .filter_map(|(kind, field)| field.map(|(text, span)| (kind, text, span)))
+        .collect();
+        let folder = crate::git::is_folder(&url);
+        let Some((kind, reference, ref_span)) = refs.first().cloned() else {
+            let mut help =
+                "write `tag = \"v1.0.0\"`, `rev = \"<commit>\"` or `branch = \"main\"`".to_string();
+            if folder {
+                help.push_str(&format!(
+                    "\n  to read the folder as it is, with changes that are not committed, write \
+                     `path = \"{}\"` instead of `git`",
+                    url.replace('\\', "\\\\").replace('"', "\\\"")
+                ));
+            }
+            self.diagnostics.push(
+                Diagnostic::error(
+                    format!("dependency `{key}` has `git` but none of `tag`, `rev` or `branch`"),
+                    table_span,
+                )
+                .with_label("a git dependency reads one commit")
+                .with_help(help),
+            );
+            return;
+        };
+        if let Some((_, _, span)) = refs.get(1) {
+            self.error(
+                "a git dependency has one of `tag`, `rev` and `branch`",
+                *span,
+                "remove this field, or the one before it",
+            );
+            return;
+        }
+        if kind == crate::git::RefKind::Rev && !crate::git::is_sha(&reference) {
+            self.error(
+                "`rev` is the full sha of a commit, 40 hexadecimal digits",
+                ref_span,
+                "`git rev-parse <rev>` prints the full sha; or use `tag` or `branch`",
+            );
+            return;
+        }
+        if reference.is_empty() {
+            self.error(
+                format!("`{}` must not be empty", kind.word()),
+                ref_span,
+                "write the name of the tag or branch",
+            );
+            return;
+        }
+        let (dir, dir_span) = match dir {
+            Some((text, span)) => match crate::git::normalize_dir(&text) {
+                Ok(dir) => (Some(dir), span),
+                Err(message) => {
+                    self.error(
+                        message,
+                        span,
+                        "`dir` is the folder of the package in the repository, such as `\"v3\"`",
+                    );
+                    return;
+                }
+            },
+            None => (None, table_span),
+        };
+        let alias_written = alias.is_some();
+        let Some((module, _)) = self.module_of(&key, key_span, alias) else {
+            return;
+        };
+        self.push_dependency(DepDecl {
+            key,
+            key_span,
+            module,
+            aliased: alias_written,
+            source: DepSource::Git(GitDecl {
+                git: url,
+                git_span,
+                kind,
+                reference,
+                ref_span,
+                dir,
+                dir_span,
+                span: table_span,
+            }),
+        });
     }
 
     /// `{ workspace = true }` (T187): a member, or a line of

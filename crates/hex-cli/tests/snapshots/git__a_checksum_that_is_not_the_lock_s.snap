@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: "stderr.replace(&\"0\".repeat(64), \"<zeros>\").replace(&sum, \"<sum>\")"
+---
+error: checksum of `../lib` <first> does not match `hex.lock`
+ --> hex.toml:7:13
+  |
+7 | greeter = { git = "../lib", tag = "v1.0.0" }
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ sha256 is `<sum>`, `hex.lock` has `<zeros>`
+  |
+  = help: the files of that commit are not those that were locked: the host changed the archive, or the repository was rewritten; nothing was stored
+
+hex: could not fetch (1 error)

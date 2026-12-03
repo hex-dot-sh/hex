@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/git.rs
+expression: "failure(&[\"build\"], &dir, root.path(), &[])"
+---
+error: `kore` is the key of a package that is called `core`
+ --> hex.toml:7:1
+  |
+7 | kore = { git = "../mono", tag = "v1.0.0", dir = "packages/core" }
+  | ^^^^ a key is the name of the package
+  |
+  = help: write `core = { git = "../mono", ... }`, and name the module with `as = "Core"` if you want another name in your code
+
+hex: could not read `hex.toml` (1 error)
