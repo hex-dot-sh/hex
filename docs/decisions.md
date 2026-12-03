@@ -173,7 +173,7 @@ Masih di sini (2026-11-14):
 | D313 | diputuskan | WASM untuk playground: tidak ada playground dulu, tanpa tugas (Damaera, 2026-12-02); bentuk, cakupan dan letak tidak dijawab; parser dan type checker di wasm terukur 0,45 MB brotli, tetapi belum ada yang menjalankan program; `/play` dan tautan Play ikut dibuang (LRN4 batal, LRN3 tanpa Play; D304 dan D306 (a) diubah) |
 | D314 | diputuskan | dukungan editor diterbitkan: fase di M7 (F7b, T437–T442); Marketplace VS Code, Open VSX, tree-sitter (Zed, Neovim, Helix) dan Linguist; terbit begitu siap, tidak menunggu rilis publik (Damaera, 2026-12-02); `hex lsp` tetap bagian `hex` |
 | D315 | diputuskan | rilis publik (`docs/plan-release.md`, draf): hanya v0.1, sesudah M7, tanpa pratinjau; repo dibuka di GitHub, binary dari CI di GitHub Releases; skrip install, Homebrew tap dan `hex upgrade`; registry statis di hex.sh yang hanya diisi dari repo ini (Damaera, 2026-12-02); belum: nama dan domain, pemilik dan waktu repo dibuka, host situs, notarisasi, libc Linux |
-| D316 | terbuka | entri `Map` datar tanpa T230 (T253): kunci, nilai dan hash di tiga array; drop entri yang dihapus ditunda sampai `rehash`, atau intrinsik privat `vacate` di `Map.hex`; usulan (c), sebagai tugas sendiri sesudah T253 |
+| D316 | diputuskan | entri `Map` datar tanpa T230: kunci, nilai dan hash di tiga array, dengan intrinsik privat `vacate` di `Map.hex` supaya entri yang dihapus di-drop saat itu juga; opsi (c) (Damaera, 2026-12-03); dibuat di T263 |
 
 ---
 
@@ -11235,4 +11235,6 @@ Masih di sini (2026-11-14):
   ditutup dengan (a)), karena menyentuh codegen dan runtime dan perlu
   audit jalan-jalan di atas; `Set` ikut karena ia `Map` dengan nilai
   `()`.
-- **Status:** terbuka, ditanyakan ke Damaera (2026-12-03)
+- **Keputusan (Damaera, 2026-12-03):** (c), sesuai usulan. T253 ditutup
+  dengan bagian lainnya; tiga array dan `vacate` menjadi T263.
+- **Status:** diputuskan (Damaera, 2026-12-03); dibuat di T263

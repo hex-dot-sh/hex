@@ -3316,7 +3316,7 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     karena JS tidak punya padanannya). Untuk `Shared`: entri
     dipotong-potong supaya satu tulis menyalin satu potong, atau tipe
     map bersama; ini juga keputusan.
-- [ ] **T253: Faktor tetap `Map` dan `Set` berkunci angka,** sesudah
+- [x] **T253: Faktor tetap `Map` dan `Set` berkunci angka,** sesudah
   T249.
   - **Terukur:** sisip 2,5x Go, cari 3,0x, hapus 2,4x, iterasi
     `Map.entries` 3,5x; memori 109 MB terhadap 47 MB untuk sejuta entri.
@@ -3379,6 +3379,32 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     iterasi map berlubang, `Set` dengan semua itu; debug dan `--release`
     sama, `HEX_LEAK_CHECK` bersih, hasilnya dicocokkan dengan urutan
     `dict` Python yang sama dengan `Map` JS).
+
+    Ditutup tanpa entri datar: D316 (Damaera, 2026-12-03) memilih tiga
+    array dengan intrinsik privat, sebagai T263.
+- [ ] **T263: Entri `Map` di tiga array** (D316), sesudah T253.
+  - **Terukur** (prototipe D316, modul biasa): `intInsert` 692 → 465
+    juta instruksi dan 90 → 47 MB, `counter` 2.885 → 1.587, tanpa
+    alokasi per entri; `Map.set` pada kunci yang ada tidak lagi
+    membuat entri baru.
+  - **Bentuk:** `Map.t` memegang `slots`, `keys: array<'k>`,
+    `values: array<'v>` dan `codes: array<int>` (hash tiap entri, `-1`
+    untuk yang dihapus). `Map.hex` tidak pernah membaca kunci atau nilai
+    dengan `codes[i] < 0`.
+  - **Intrinsik privat** `vacate(array, i)` di `Map.hex` (deklarasi
+    tanpa badan): men-drop elemen `i` dan menulis nilai kosong
+    (`BARE_NONE` untuk elemen objek, nol untuk angka), jadi `delete`
+    men-drop kunci dan nilai saat itu juga, seperti sebelumnya.
+  - **Audit:** setiap jalan yang menelusuri isi array menurut tipe
+    elemennya (salinan copy-on-write, drop, salinan keluar arena,
+    `Shared`, `hex-ffi`) harus melewati nilai kosong di array yang
+    elemennya bukan `option`.
+
+  Test: drop saat `delete` (pengirim `Channel` terakhir, `HEX_LEAK_CHECK`),
+  map dengan entri terhapus di dalam `Shared`, di arena handler dan
+  dikirim lewat channel, kunci string pendek dan panjang, nilai record;
+  test map T253 tetap lolos. `bench/check.sh --stats-only`, A/B
+  `bench/micro/map`, dan Linux arm64 `--quick` kalau runtime tersentuh.
 - [x] **T254: Empat fungsi runtime.**
   - `Int.toString`: 1.866 instruksi, 4,4x Go. `hex_int_format`
     (`num.rs`) membagi `u128` per digit. Usulan: jalur 64-bit dengan
