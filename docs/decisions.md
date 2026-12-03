@@ -134,7 +134,6 @@ Masih di sini (2026-11-14):
 | D238 | diputuskan | `Http.Middleware.rateLimit` (T217 selesai): `~key` wajib, jendela tetap di memori, header `RateLimit-*`, 429 dengan `Retry-After`, 100.000 kunci per jendela lalu gagal tertutup |
 | D239 | diputuskan | `Http.notFound` dan `~notFound` di `Http.prerender` (T217 selesai, D213 (b)); `NotFoundStatus`: status dari handler, 405 tetap, prerender meminta lewat router tanpa route, harus 404 |
 | D240 | diputuskan | rantai datar yang panjang (B4): perintah `hex` jalan di thread berstack 1 GiB (256 lalu 64 MiB kalau gagal); tanpa batas panjang rantai di parser; sesuai usulan (A) |
-| D241 | diputuskan | waktu compile (B5): hidup-matinya blok dihitung sekali (`Flow::of`), literal array di atas 64 elemen dibuat array dulu; tabel konstan statis untuk LLVM menjadi T256 |
 | D242 | diputuskan | `hex fmt` dan komentar di dalam `${ }` (B10): komentar di samping ekspresi tetap di tempatnya, ekspresi berkomentar disalin apa adanya |
 | D243 | diputuskan | rincian `Markdown.toHtml` yang tidak dijawab stdlib §6 (DOC4): blok HTML ter-escape di dalam `<p>`, id footnote `fn-`/`fnref-`, referensi tanpa definisi sebagai teks, tabel tanpa baris tanpa `<tbody>`, tanpa kelas task list, `href` kosong lawan `about:invalid` milik `Attr.href`, dan kedalaman rekursi; dibuat sesuai usulan; sesuai usulan (Damaera, 2026-11-30); belum: (f) `about:invalid` di `toHtml` dan `hex doc` (DOC18); kalimat di stdlib §6 (DOC17) |
 | D244 | diputuskan | kalimat spec yang tidak benar tentang keadaan sekarang (DOC13): `Map`/`Set` B-tree, `#[hex::export]`, io_uring, benchmark di CI, laporan siklus `Shared`, `hex doc` dan sifat closure; usul: spec dibetulkan; sesuai usulan (Damaera, 2026-11-30); belum: spec dibetulkan (DOC17) |
@@ -8922,51 +8921,6 @@ Masih di sini (2026-11-14):
 - **Keputusan (Damaera, 2026-11-30):** (A) saja, sesuai usulan; tanpa batas
   panjang rantai di parser.
 - **Status:** diputuskan; B4 selesai
-
-## [2026-11-29] D241. Waktu compile tumbuh dengan ukuran program (B5)
-- **Konteks:** literal array 4.000 int butuh 15 detik, `switch` 500 lengan
-  int 18 detik, 1.000 lengan lebih dari 60 detik, `switch` 400 string 10
-  detik (build debug `hex`; hasil yang sama dengan `--release`, yang
-  paling lama di LLVM). Profil (`sample`) menunjuk satu tempat:
-  `rc.rs`, pass yang menghitung hidup-matinya variabel. Dua sumber:
-  1. **Rantai `else if` (juga `switch`, yang diturunkan menjadi rantai
-     itu).** `live_before` untuk sebuah `if` menghitung ulang seluruh
-     isi cabangnya, dan tiap pass yang berjalan di blok (menyisipkan
-     `inc`/`dec`, `reuse`, `lend_reads`, `escape`) menghitung hidupnya
-     sendiri di setiap tingkat sebelum masuk ke tingkat berikutnya, jadi
-     rantai sedalam N makan N² langkah.
-  2. **Literal array.** `[a, b, c]` membuat semua elemennya dulu, baru
-     arraynya, jadi setiap pernyataan di dalamnya punya N variabel hidup:
-     N² untuk himpunan hidupnya, dan untuk elemen objek setiap pernyataan
-     yang bisa panic menulis `OnPanic` dengan N entri (N² ukuran IR).
-- **Pilihan yang diambil (tidak mengubah arti program, jadi tanpa opsi
-  untuk pengguna):**
-  - `Flow` (`rc.rs`): hidup-matinya satu blok dan semua blok di
-    dalamnya dihitung sekali (`Flow::of`), dan `insert_block`,
-    `reuse_block`, `each_after` (`lend_reads`) dan `in_loops`
-    (`escape.rs`) membacanya, bukan menghitung ulang. Hasilnya sama
-    persis dengan yang dihitung ulang tiap tingkat.
-  - Literal array dengan lebih dari 64 elemen tidak membuat semua
-    elemennya dulu. Kalau semuanya konstan (literal, `-literal`, tuple
-    literal): arraynya dulu (`hex_array_new`), lalu tiap elemen dibuat di
-    tempat disimpan; konstanta tidak mengubah dan tidak membaca apa pun,
-    jadi kapan ia dibuat tidak terlihat. Kalau ada yang bukan konstan:
-    `hex_array_with_capacity`, lalu tiap elemen dibuat dan didorong
-    (`hex_array_push_slot`) segera. Kalau sebuah elemen panic, array yang
-    separuh jadi dilepas dengan elemen yang sudah ada saja. Satu-satunya
-    yang terlihat: arraynya dialokasikan sebelum elemennya dihitung, bukan
-    sesudahnya. Literal sampai 64 elemen tidak berubah (IR sama persis).
-- **Tidak diubah:** (a) LLVM `--release` makan sekitar 2 ms per elemen
-  literal (4.000 int: 9 detik), linear; tabel konstan sebagai data statis
-  yang disalin akan membuangnya, tetapi itu fitur codegen di kedua
-  backend. (b) Cranelift tidak linear untuk satu fungsi dengan puluhan
-  ribu pernyataan (50.000 suku `+`: 23 detik). (c) Himpunan hidup masih
-  `BTreeSet`; fungsi dengan puluhan ribu variabel yang hidup bersamaan
-  (bukan literal) masih kuadratik.
-- **Keputusan (Damaera, 2026-11-30):** diterima seperti dikerjakan; (a),
-  tabel konstan sebagai data statis di kedua backend, menjadi tugas
-  sendiri: T256 di `docs/plan-m6.md` (F5b).
-- **Status:** diputuskan; B5 selesai
 
 ## [2026-11-29] D242. Komentar di dalam `${ }` pada `hex fmt` (B10)
 - **Konteks:** `hex fmt` menolak `` `a ${x /* c */} b` `` dengan
