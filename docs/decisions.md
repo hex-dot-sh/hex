@@ -10935,3 +10935,178 @@ Masih di sini (2026-11-14):
     masuk registry.
 - **Status:** diputuskan (Damaera, 2026-12-02); rencananya
   `docs/plan-release.md` (draf, belum disetujui)
+
+## [2026-12-03] D319. `Map.update`: nama, bentuk, dan apakah ia mengubah di tempat (T252)
+- **Konteks:** T252 (`docs/plan-m6.md`). Group-by dengan `get`, `push`
+  lalu `set` kuadratik: map masih memegang array saat `push`, jadi
+  setiap `push` menyalinnya (`cow/mapOfArrays`). Rencana mengusulkan
+  `Map.update(m, key, f)` yang mengubah nilainya di tempat, dengan nama
+  dan bentuk yang ditanyakan dulu karena D92 (stdlib mengikuti JS).
+
+  Di JS sekarang ada `Map.prototype.getOrInsert(key, value)` dan
+  `getOrInsertComputed(key, f)` (proposal TC39 "upsert", Stage 4 pada
+  Januari 2026, ES2026; sudah ada di Firefox, Safari dan Chrome).
+  Keduanya mengembalikan nilai di map; group-by di JS menjadi
+  `map.getOrInsert(k, []).push(x)` karena array adalah referensi. Di
+  Hex nilai yang dikembalikan adalah nilai, jadi `push` padanya tidak
+  mengubah map: itu tidak menyelesaikan group-by. ES2024 juga punya
+  `Map.groupBy(items, f)`, yang hanya menyelesaikan group-by itu
+  sendiri. Nama yang sudah ada di Hex: `Shared.update(s, f: 'a => 'a)`
+  mengembalikan nilai baru, `Shared.modify(s, (mut v) => ...)`
+  memberi parameter `mut` (`@givesBack`). Di luar JS: OCaml
+  `Map.update` dan ReScript `Belt.Map.update` memakai
+  `option<'v> => option<'v>`; Elixir `Map.update(map, key, default, f)`
+  memakai default dan `'v => 'v`.
+
+  Prototipe (di luar repo, modul pengguna di atas tiga array T263; nilai
+  di `array<option<'v>>` supaya bisa dikosongkan saat `f` berjalan,
+  yang di stdlib menjadi `blank()` dari T263). `--release`, macOS arm64
+  M3 Pro, instruksi terkecil dari dua run, termasuk biaya mulai Hex
+  sekitar 29 juta; 200.000 item ke 100 kunci:
+
+  | Cara | Instruksi (M) | Alokasi |
+  | --- | ---: | ---: |
+  | `get`, `push`, `set` dengan `Map` sekarang | 1.358 | 399.924 |
+  | `option => option`, `old => { let mut xs = old->Option.getOr([]); ...; Some(xs) }` | 1.381 | 399.924 |
+  | `option => option`, `(mut old) => { let mut xs = old->Option.getOr([]); old = None; ... }` | 170 | 200.024 |
+  | `option => option`, `(mut old) => switch old { Some(xs) => { let mut ys = xs; old = None; ... } ... }` | 111 | 124 |
+  | default dan `(mut xs) => { xs->Array.push(i); xs }` | 169 | 200.024 |
+
+  Dengan `option`, parameter biasa dipinjam (T82): `f` bukan satu-
+  satunya pemegang array, jadi `push` tetap menyalin, dan menjadi linear
+  hanya kalau penulisnya mengosongkan `old` sendiri. Dengan default dan
+  `(mut xs)`, cara yang wajar sudah linear. Sisa alokasi 200.024 adalah
+  closure yang menangkap `i` per iterasi (yang satu lagi diinline).
+
+  `counter` (5 juta tambah ke 1.000 kunci): `get` lalu `set` 1.564 M,
+  satu pencarian dengan default dan `n => n + 1` 1.485 M (-5%); `Map`
+  sekarang 1.422 M; Go 663 M. Pencarian kedua murah karena slot dan
+  kuncinya sudah di cache, jadi dua kali mencari bukan sebab utama
+  `counter` 2,1x Go; `update` hanya memberi sekitar 5% di sana.
+- **Opsi:**
+  - (a) **`Map.update(m, key, f: option<'v> => option<'v>)`**, seperti
+    OCaml dan Belt: satu fungsi untuk menambah, mengubah dan menghapus
+    (`None`). Tetapi kode yang wajar tetap kuadratik tanpa terlihat
+    (baris kedua tabel); yang linear perlu `(mut old)` dan `old = None`.
+  - (b) **`Map.update(m, key, default, f: 'v => 'v): 'v`**, seperti
+    Elixir. `@inout(0)` seperti `set`; mengembalikan nilai baru seperti
+    `Shared.update`. Satu pencarian; `f` berjalan tepat sekali, pada
+    nilai yang ada atau `default` kalau kunci tidak ada (kunci baru
+    masuk di akhir urutan). Nilainya dikeluarkan dari map selama `f`
+    berjalan (`blank()`), jadi `(mut xs) => { xs->Array.push(x); xs }`
+    mengubahnya di tempat. Tidak menghapus (ada `Map.delete`). `default`
+    selalu dievaluasi; `[]` dan `0` tidak mengalokasi.
+  - (c) **`Map.modify(m, key, default, (mut v) => ...)`**, seperti
+    `Shared.modify` (`@givesBack`): `f` mengembalikan apa saja dan
+    perubahan pada `v` disimpan. Group-by lebih pendek
+    (`(mut xs) => xs->Array.push(x)`), tetapi `counter` menjadi
+    `(mut n) => n = n + 1`, dan `@givesBack` perlu dibawa ke `Map`.
+  - (d) **`getOrInsert` dan `getOrInsertComputed` dari ES2026**, dan/atau
+    **`Map.groupBy` dari ES2024**, mengikuti D92. Tidak menyelesaikan
+    group-by umum (map berisi array, `Set`, map lain, penghitung) di Hex;
+    bisa ditambah terpisah dari T252.
+- **Usulan:** (b), dengan nama `update`. Bentuknya membuat cara yang
+  wajar linear, namanya sama dengan `Shared.update` (nilai lama ke nilai
+  baru, mengembalikan nilai baru), dan JS tidak punya padanan yang cocok
+  untuk nilai yang bukan referensi. (d) tidak di T252. Perilaku yang
+  ditulis di doc dan spec:
+  - copy-on-write seperti `set`: kalau map dipegang juga di tempat lain
+    (atau `f` menangkap `m`), map disalin lebih dulu, dan pemegang lain,
+    termasuk closure itu, tetap melihat nilai lama (sama dengan closure
+    di `Array.sort` sekarang);
+  - `panic` di `f` menghentikan task seperti di tempat lain; map yang
+    sedang diubah milik task itu, jadi slot yang dikosongkan tidak
+    pernah terbaca.
+
+  Fungsi privat `update` di `lib/core/Map.hex` (yang dipanggil compiler
+  untuk `set`, `lower/collections.rs`) diganti namanya, misalnya `put`.
+- **Dampak ke spec:** `docs/spec/stdlib.md` (baris `Map`/`Set` dan
+  contoh group-by), doc `Map.update` di `lib/core/Map.hex`. `Set` tidak
+  berubah.
+- **Status:** terbuka, menunggu Damaera
+
+## [2026-12-03] D320. Menulis ke map di dalam `Shared` tanpa menyalin seluruhnya (T252)
+- **Konteks:** T252. `Shared.modify` memberi `f` salinan nilai (D22,
+  D63), dan `Map` adalah tiga array datar plus `slots` (D316, T263),
+  jadi `Shared.modify((mut m) => m->Map.set(k, v))` menyalin array yang
+  ditulis, seluruhnya. Pembaca `Shared` tidak pernah menunggu (epoch,
+  `hex-runtime/src/shared.rs`), jadi menulis di tempat tidak mungkin
+  tanpa mengubah janji itu: pembaca baru bisa mengambil nilai kapan saja.
+
+  Angka di rencana (4,2 ribu instruksi pada 10 entri, 1,4 juta pada
+  10.000) dari sebelum T263. Sekarang, dan dua prototipe yang memotong
+  `slots` dan ketiga array menjadi potongan 64 atau 256 entri (array
+  dari array, di luar repo, modul pengguna). Instruksi per
+  `Shared.modify` yang mengganti nilai kunci yang ada, satu task,
+  `--release`, macOS arm64 M3 Pro, selisih dua run dibagi jumlah
+  `modify`, terkecil dari tiga:
+
+  | Entri | `int`: `Map` sekarang | potong 64 | potong 256 | `string`: `Map` sekarang | potong 64 | potong 256 |
+  | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | 10 | 2.991 | 3.333 | 3.352 | 5.084 | 5.451 | 5.447 |
+  | 1.000 | 7.556 | 5.601 | 4.295 | 159.197 | 15.719 | 42.738 |
+  | 10.000 | 43.468 | 27.442 | 9.837 | 1.555.128 | 37.637 | 49.143 |
+  | 100.000 | 422.341 | 243.486 | 62.466 | 15.529.799 | 253.327 | 101.926 |
+
+  Nilai `int` disalin dengan `memcpy`, jadi murah. Nilai objek
+  (`string` di atas 7 byte) sekitar 155 instruksi per entri: `inc`
+  atomik saat disalin, `hex_share` per elemen saat `put` (sampel:
+  pencarian thread-local `_tlv_get_addr` per elemen yang sudah bersama),
+  dan `dec` atomik saat salinan lama dilepas. Dengan potongan, yang
+  dijalani hanya array luar (n/64 atau n/256 penunjuk) dan satu potongan.
+
+  Biaya potongan untuk map lokal biasa (kunci `int`, juta instruksi):
+  sisip 1 juta 444 → 734 (64) / 665 (256); cari 1 juta ×5 1.046 →
+  1.514 / 1.350 (waktu 0,22 → 0,39 / 0,29 s); `counter` 5 juta 1.379 →
+  1.865 (64). Itu menghapus sebagian besar hasil T253 dan T263.
+
+  Delapan task, map 1.000 entri `int` (`conc/sharedMap`, 2 juta
+  `modify`): sekarang 47.912 M instruksi, 7,32 s (sys 8,17 s); Go 820 M,
+  0,16 s. Pekerjaan yang sama di satu task 15.123 M, 0,97 s: sebagian
+  besar biaya delapan task adalah menunggu kunci (T251), bukan salinan,
+  dan pada 1.000 entri `int` potongan hampir tidak membantu. Kunci yang
+  dibagi ke beberapa `Shared.t<Map.t>` (potongan menurut `k % S`, di
+  luar repo): S = 8 7.187 M, 0,21 s; S = 64 6.122 M, 0,21 s.
+- **Opsi:**
+  - (a) **`Map` selalu dipotong** (dua tingkat) di `lib/core/Map.hex`.
+    Tanpa API baru; kalimat reference §12 "only the parts `f` changes
+    are copied" menjadi benar untuk `Map`. Map lokal 30–65% lebih
+    lambat.
+  - (b) **Dipotong hanya kalau besar** (datar sampai misalnya 4.096
+    entri, lalu dua tingkat): map kecil tidak berubah, map lokal besar
+    membayar seperti (a), setiap operasi bercabang dan `Map.hex` punya
+    dua jalan. Map bersama di bawah batas tetap disalin seluruhnya
+    (4.096 `string` sekitar 640 ribu instruksi).
+  - (c) **Tipe map bersama terpisah,** misalnya modul `SharedMap` di
+    `lib/core`: 64 potongan menurut hash kunci, masing-masing
+    `Shared.t<Map.t>`. `make`, `get`, `has`, `set`, `delete`, `update`
+    (D319), `size`, `entries`, `forEach`. Satu tulis mengunci dan
+    menyalin satu potongan (n/64 entri); task pada potongan lain tidak
+    menunggu. Murni Hex di atas `Shared` dan `Map`, tanpa runtime baru;
+    `Map` tidak berubah. Bedanya dengan `Shared.t<Map.t>`: tidak ada
+    perubahan atomik atas beberapa kunci, dan `entries`/`forEach`
+    membaca potongan satu per satu, bukan satu snapshot (seperti
+    `sync.Map` di Go dan `ConcurrentHashMap` di Java; JS tidak punya,
+    jadi namanya keputusan sendiri).
+  - (d) **Hanya runtime:** menyalin, membagi (`hex_share`) dan melepas
+    array berisi objek yang sudah bersama dibuat lebih murah (cek bit
+    `SHARED` langsung di jalan array, bukan `hex_share` dengan
+    thread-local per elemen). Tetap O(n), tanpa perubahan spec, dan
+    berlaku untuk semua nilai `Shared` yang berisi array. Perkiraan
+    2–4x pada kolom `string`, belum diukur.
+  - (e) **Tidak ada perubahan:** biaya O(n) ditulis di doc `Shared`,
+    dengan pola membagi sendiri (`array<Shared.t<Map.t>>`).
+- **Usulan:** (c), dengan 64 potongan, dan (d) sebagai tugas terpisah
+  sesudahnya kalau angkanya diinginkan. (c) satu-satunya opsi yang
+  memperbaiki kedua angka di T252 (salinan per tulis, dan delapan task:
+  7,32 → 0,21 s) tanpa memperlambat `Map` lokal; (a) dan (b) membayar
+  dengan map lokal demi map bersama, yang jauh lebih jarang. Nama
+  `SharedMap` mengikuti `Shared` dan `Map`; nama lain boleh.
+  `Shared.t<Map.t>` tetap ada untuk yang butuh perubahan atomik atas
+  beberapa kunci.
+- **Dampak ke spec:** (c): modul baru di `docs/spec/stdlib.md`, baris di
+  tabel reference §12, dan kalimat "The copy is shallow" di §12 diberi
+  catatan bahwa `Map` di dalam `Shared` disalin per array (pakai
+  `SharedMap` untuk map besar yang sering ditulis). (d) dan (e) tidak
+  mengubah spec, kecuali catatan doc di (e).
+- **Status:** terbuka, menunggu Damaera
