@@ -6985,6 +6985,159 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn woken_tasks_and_the_shared_lock() {
+    // T251 (D321): a task woken by a worker runs next on that worker, and a
+    // `Shared` update that finds the lock held tries again for a moment,
+    // then waits in no fixed order. Two tasks passing a message back and
+    // forth do not starve a third (at most 61 woken tasks in a row on one
+    // worker); sixteen tasks changing one value, through the lock and a
+    // `SharedMap`, all land every change; a panic in `f` while others
+    // wait leaves the value, and the lock goes on; a task cancelled while
+    // it waits never runs its `f`; an addition whose `e` calls nothing is
+    // atomic and adds the same. With every worker and with one, nothing
+    // left (HEX_LEAK_CHECK).
+    let source = r#"type counters = {mut hits: int, misses: int}
+
+let shown = (r: result<'a, Task.panic>): string where 'a: Show =>
+  switch r {
+  | Ok(v) => `ok ${v}`
+  | Error(p) => `panic: ${p.message}`
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  // Two tasks pass a number back and forth while a third works; the third
+  // finishes long before the last round.
+  let (pingTx, pingRx) = Channel.bounded(1)
+  let (pongTx, pongRx) = Channel.bounded(1)
+  let rounds = Shared.make(0)
+  let seen = Shared.make(-1)
+  let sum = Shared.make(0)
+  Task.scope(s => {
+    s->Task.spawn(() => for x in pingRx { pongTx->Channel.send(x + 1) })
+    s->Task.spawn(() => {
+      let mut acc = 0
+      for i in 0 to 99999 {
+        pingTx->Channel.send(i)
+        switch pongRx->Channel.receive {
+        | Some(v) => acc = acc + v
+        | None => ()
+        }
+        let _ = rounds->Shared.update(t => t + 1)
+      }
+      let _ = sum->Shared.update(t => t + acc)
+    })
+    s->Task.spawn(() => {
+      let mut acc = 0
+      for i in 0 to 19 {
+        for j in 0 to 99999 { acc = (acc * 31 + j + i) % 1000003 }
+      }
+      let r = rounds->Shared.get
+      let _ = seen->Shared.update(_ => r + acc * 0)
+    })
+  })
+  Console.log(`${sum->Shared.get} ${rounds->Shared.get} ${seen->Shared.get < 100000}`)
+
+  // Sixteen tasks change one record, one int through the lock and one
+  // `SharedMap` on four keys; every change lands, and each task gets its
+  // turns.
+  let state = Shared.make({hits: 0, misses: 0})
+  let locked = Shared.make(0)
+  let parts: SharedMap.t<int, int> = SharedMap.make()
+  let turns = Shared.make([])
+  Task.scope(s => {
+    for w in 0 to 15 {
+      s->Task.spawn(() => {
+        let mut mine = 0
+        for i in 0 to 1999 {
+          let _ = state->Shared.update(c => if (i + w) % 2 == 0 { {...c, hits: c.hits + 1} } else { {...c, misses: c.misses + 1} })
+          let _ = locked->Shared.update(t => if i >= 0 { t + 1 } else { t })
+          let _ = parts->SharedMap.update(i % 4, 0, n => n + 1)
+          mine = mine + 1
+        }
+        let _ = turns->Shared.modify((mut xs) => xs->Array.push(mine))
+      })
+    }
+  })
+  let c = state->Shared.get
+  Console.log(`${c.hits} ${c.misses} ${locked->Shared.get} ${parts->SharedMap.get(0)} ${parts->SharedMap.get(3)} ${turns->Shared.get->Array.length} ${turns->Shared.get->Array.every(n => n == 2000)}`)
+
+  // A panic in `f` while others wait leaves the value as it was, and the
+  // lock goes to the next.
+  let total = Shared.make(0)
+  let panics = Shared.make(0)
+  Task.scope(s => {
+    for w in 0 to 7 {
+      s->Task.spawn(() => {
+        for i in 0 to 499 {
+          let r = Task.isolate(() => total->Shared.update(t => if (i + w) % 50 == 0 { panic("in f") } else { t + 1 }))
+          switch r {
+          | Ok(_) => ()
+          | Error(_) => { let _ = panics->Shared.update(n => n + 1) }
+          }
+        }
+      })
+    }
+  })
+  Console.log(`${total->Shared.get} ${panics->Shared.get} ${shown(Task.isolate(() => total->Shared.update(t => t * 2)))}`)
+
+  // Cancelled while it waits for the lock: its `f` never runs, and the
+  // lock still works.
+  let slow = Shared.make(0)
+  let timedOut = Shared.make(0)
+  Task.scope(s => {
+    s->Task.spawn(() => {
+      let _ = slow->Shared.update(t => {
+        Task.sleep(~ms=50)
+        t + 1000
+      })
+    })
+    for _ in 0 to 7 {
+      s->Task.spawn(() => {
+        Task.sleep(~ms=5)
+        switch Task.timeout(~ms=10, () => slow->Shared.update(t => t * 1000 + 1)) {
+        | Ok(_) => ()
+        | Error(_) => { let _ = timedOut->Shared.update(n => n + 1) }
+        }
+      })
+    }
+  })
+  let _ = slow->Shared.update(t => if t > 0 { t + 1 } else { t })
+  Console.log(`${slow->Shared.get} ${timedOut->Shared.get}`)
+
+  // Additions with no call in `e` are atomic, and add the same.
+  let xs = [1, 2, 3]
+  let r = {hits: 5, misses: 0}
+  let added = Shared.make(0)
+  Task.scope(s => {
+    for w in 0 to 7 {
+      s->Task.spawn(() => {
+        for i in 0 to 999 {
+          let _ = added->Shared.update(t => t + xs[i % 3] * 2 + r.hits - (if w > 3 { 1 } else { 0 }))
+        }
+      })
+    }
+  })
+  Console.log(`${added->Shared.get} ${shown(Task.isolate(() => added->Shared.update(t => t + xs[7])))} ${added->Shared.get}`)
+  Ok()
+}
+"#;
+    for (label, run, took) in run_each("wakeshared", source, &[&[]]) {
+        assert_eq!(
+            run.stdout,
+            "5000050000 100000 true\n\
+             16000 16000 32000 Some(8000) Some(8000) 16 true\n\
+             3920 80 ok 7840\n\
+             1001 8\n\
+             67984 panic: index 7 out of bounds for array of length 3 67984\n",
+            "{label}"
+        );
+        assert_eq!(run.stderr, "", "{label}");
+        assert_eq!(run.status, 0, "{label}");
+        assert!(took < Duration::from_secs(20), "{label} took {took:?}");
+    }
+}
+
+#[test]
 fn stacks_of_finished_tasks_are_used_again() {
     // T250: a finished task's stack goes to the next task, whatever way
     // the first one ended: returned, panicked, overflowed its stack, or
@@ -14679,10 +14832,10 @@ fn resident(pid: u32) -> u64 {
 
 #[test]
 fn a_thousand_event_streams() {
-    // T213 (D199): 1000 event streams at once, three times over, each
+    // T213 (D199): 1000 event streams at once, six times over, each
     // getting the publisher's events; once they are gone the publisher has
-    // forgotten them, and the server holds no more memory after the third
-    // round than after the first.
+    // forgotten them, and the server holds no more memory after the sixth
+    // round than after the third.
     const STREAMS: usize = 1000;
     // Room for the streams on both ends: the server inherits the limit.
     // SAFETY: plain calls with a struct they fill or read.
@@ -14709,7 +14862,7 @@ fn a_thousand_event_streams() {
         answer.split_once("\n\n").map_or("", |(_, b)| b).to_string()
     };
     let mut after = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..6 {
         let mut readers: Vec<Reading> = (0..STREAMS).map(|_| Reading::get(port, "/news")).collect();
         for reader in &mut readers {
             assert!(reader.until("data: news", 1), "{}", reader.text());
@@ -14721,10 +14874,14 @@ fn a_thousand_event_streams() {
         std::thread::sleep(Duration::from_millis(500));
         after.push(resident(pid));
     }
-    // A round leaves nothing behind: the third ends where the first did,
-    // give or take what the allocator keeps.
+    // A round leaves nothing behind: the sixth ends where the third did,
+    // give or take what the allocator keeps. The first rounds are left
+    // out: on Linux under load the allocator still grows there, by how
+    // many threads have run the connections so far (T251: from 33 or 40
+    // MB after the first round to 52-55 MB after the sixth, with the
+    // slot of D321 and without it).
     assert!(
-        after[2] <= after[0] + after[0] / 5 + 4096,
+        after[5] <= after[2] + after[2] / 5 + 4096,
         "resident KB after each round: {after:?}"
     );
     let stopped = served.stop();

@@ -759,6 +759,12 @@ unsafe impl Send for Waker {}
 unsafe impl Sync for Waker {}
 
 impl Waker {
+    /// A number for the task, never 0 and always even, for comparing
+    /// owners without a lock.
+    pub(crate) fn id(&self) -> u64 {
+        self.task as u64
+    }
+
     /// The running task's waker. It must not be used after the task ends.
     pub fn current() -> Option<Waker> {
         running().map(|running| Waker { task: running.task })

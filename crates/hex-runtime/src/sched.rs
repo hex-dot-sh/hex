@@ -2,12 +2,24 @@
 //!
 //! One worker thread per core runs tasks (see [`crate::task`]). Each worker
 //! has a work-stealing deque of its own (`crossbeam-deque`, D66): a task it
-//! spawns or that yields goes there, and a woken task goes to the shared
-//! injector. A worker takes from its own deque, then from the injector,
-//! then steals from another worker's, then sleeps until a task is queued.
+//! spawns or that yields goes there. A task woken by a worker goes to that
+//! worker's slot ([`NEXT`], Go's `runnext`, D321), and one woken by another
+//! thread (the reactor, a timer) to the shared injector. A worker takes the
+//! task in its slot, then from its own deque, then from the injector, then
+//! steals from another worker's, then sleeps until a task is queued.
 //! Every [`INJECTOR_EVERY`]th time it looks at the injector first, as Go
 //! does, so woken tasks run even while the tasks of its own deque keep
 //! yielding (T69). [`run`] returns when every task has finished.
+//!
+//! A slot holds one task, which only its worker runs: a task that wakes
+//! another and then waits, as one end of a channel or the holder of a
+//! `Shared` lock does, hands its worker to the task it woke, with no
+//! other thread woken and no queue touched. Filling the slot wakes no
+//! worker; the task it held before goes to the worker's deque, where it
+//! can be stolen. At most [`NEXT_MAX`] tasks in a row come from the slot,
+//! so two tasks that keep waking each other do not starve the others in
+//! the deque. Before a blocking call, and when a spare takes over the
+//! worker, the slot is emptied into a queue that other workers see.
 //!
 //! Queueing and taking need no lock (T89). A worker with nothing to do
 //! sleeps on a condition variable; a push touches its mutex only when a
@@ -30,7 +42,7 @@
 //! work, a new call waits until one of the long calls returns.
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -43,6 +55,10 @@ use crate::task::{new_task, park, resume, state, Call, Task, Waker};
 
 /// How often a worker takes from the injector before its own deque.
 const INJECTOR_EVERY: u32 = 61;
+
+/// The most tasks a worker takes from its slot in a row before its deque
+/// goes first (D321 (b1)).
+const NEXT_MAX: u32 = INJECTOR_EVERY;
 
 /// The most spare workers, and so the most long blocking calls in
 /// progress before a new call waits its turn.
@@ -127,6 +143,26 @@ thread_local! {
     /// The worker this thread is: its scheduler, its own deque, and its
     /// slot.
     static LOCAL: RefCell<Option<(*const Shared, Worker<Queued>, usize)>> = const { RefCell::new(None) };
+    /// The worker's slot: the task it woke last, and how many tasks in a
+    /// row it has taken from the slot. Not counted in `queued`: the worker
+    /// runs it before it could sleep.
+    static NEXT: Next = const {
+        Next {
+            task: Cell::new(std::ptr::null_mut()),
+            run: Cell::new(0),
+        }
+    };
+}
+
+struct Next {
+    task: Cell<*mut Task>,
+    run: Cell<u32>,
+}
+
+/// Takes the task out of this worker's slot, if any.
+#[inline(never)]
+fn take_next() -> *mut Task {
+    NEXT.with(|next| next.task.replace(std::ptr::null_mut()))
 }
 
 impl Shared {
@@ -151,6 +187,15 @@ impl Shared {
         self.queued_one();
     }
 
+    /// Moves the task in this worker's slot, if any, to the injector, for
+    /// a worker that stops running tasks for a while.
+    fn empty_next(&self) {
+        let task = take_next();
+        if !task.is_null() {
+            self.inject(task);
+        }
+    }
+
     /// The next task for the worker with `local`: its own, the injector's,
     /// or one stolen from another worker; the injector's first when `fair`.
     fn next(&self, local: &Worker<Queued>, fair: bool) -> Option<*mut Task> {
@@ -162,6 +207,19 @@ impl Shared {
             }
         };
         let first = if fair { from_injector() } else { None };
+        if first.is_none() {
+            let slot = take_next();
+            if !slot.is_null() {
+                let in_a_row = NEXT.with(|next| next.run.replace(next.run.get() + 1));
+                if in_a_row < NEXT_MAX {
+                    return Some(slot);
+                }
+                // Behind the tasks of its deque, which have waited.
+                local.push(Queued(slot));
+                self.queued.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        NEXT.with(|next| next.run.set(0));
         let found = first
             .or_else(|| local.pop())
             .or_else(from_injector)
@@ -347,6 +405,7 @@ impl Shared {
     /// others, then waits until it is wanted again, as a spare itself, or
     /// the scheduler stops.
     fn step_aside(&self, local: &Worker<Queued>) {
+        self.empty_next();
         // Counted in `queued` already.
         while let Some(task) = local.pop() {
             self.injector.push(task);
@@ -364,6 +423,8 @@ impl Shared {
             for waker in waiting {
                 waker.wake();
             }
+            // Those it woke are in its slot.
+            self.empty_next();
         }
         while spares.wanted == 0 && !self.stop.load(Ordering::SeqCst) {
             spares = self
@@ -430,13 +491,32 @@ fn scheduler() -> Option<*const Shared> {
     LOCAL.with(|local| local.borrow().as_ref().map(|(shared, _, _)| *shared))
 }
 
-/// Puts a woken task back in the injector (see [`crate::task::Waker`]),
-/// from any thread.
+/// Whether another thread may run at the same time as the running code:
+/// it is not a task of a scheduler with one worker. A `Shared` update
+/// waits a little for the lock only then.
+pub(crate) fn others_run() -> bool {
+    match scheduler() {
+        // SAFETY: a worker's scheduler lives while the worker runs.
+        Some(shared) => unsafe { (*shared).threads.load(Ordering::Relaxed) > 1 },
+        None => true,
+    }
+}
+
+/// Queues a woken task again (see [`crate::task::Waker`]), from any
+/// thread: in the slot of the worker that woke it, if a worker of its
+/// scheduler did, or else in the injector.
 ///
 /// # Safety
 ///
 /// `runtime` must be the running scheduler of `task`, which is parked.
 pub(crate) unsafe fn requeue(runtime: *const Shared, task: *mut Task) {
+    if scheduler() == Some(runtime) {
+        let old = NEXT.with(|next| next.task.replace(task));
+        if !old.is_null() {
+            push_local(old);
+        }
+        return;
+    }
     // SAFETY: as the caller promises; `run` keeps the scheduler alive while
     // tasks live.
     let shared = unsafe { &*runtime };
@@ -470,6 +550,11 @@ fn work(shared: &Arc<Shared>, worker: Worker<Queued>, index: usize) {
         // SAFETY: the task switched back, so nothing runs on it now.
         while let Some(call) = unsafe { (*task).call.take() } {
             calls += 1;
+            // The task in the slot would wait for the call.
+            let next = take_next();
+            if !next.is_null() {
+                push_local(next);
+            }
             if shared.call(index, calls, call) {
                 // SAFETY: as above; its call is made.
                 left = unsafe { resume(&mut *task) };

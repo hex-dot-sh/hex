@@ -214,6 +214,19 @@ fn shared_additions_and_modify() {
 }
 
 #[test]
+fn shared_additions_without_calls() {
+    // D321 (e3): `n => n + e` is atomic when `e` calls nothing, worked out
+    // before the addition; with a call in `e` it takes the lock.
+    insta::assert_snapshot!(ir("let work = (i: int): int => i * 3\n\
+         pub let main = (_args: array<string>): result<unit, string> => {\n  \
+         let s = Shared.make(0)\n  \
+         let xs = [1, 2]\n  \
+         let _ = s->Shared.update(n => n + xs[1] * 2)\n  \
+         let _ = s->Shared.update(n => n + work(2))\n  \
+         Ok()\n}\n"));
+}
+
+#[test]
 fn channel_receive_loop() {
     // T71: `for x in rx` calls `Channel.receive` each round and stops at
     // `None`; `send` and `take` go to the runtime by the values' kind.

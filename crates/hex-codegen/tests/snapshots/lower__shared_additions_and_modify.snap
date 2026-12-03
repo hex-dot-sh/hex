@@ -86,56 +86,56 @@ fn Main.main.closure@4:31(v0: obj, v1: i64) -> i64 {
 
 fn Shared.update<int>(v0: borrowed obj, v1: obj) -> i64 {
   v2: obj = runtime hex_shared_lock(v0)
-  on panic dec v1, v2
-  v3: unit = call Shared.again()
-  v4: bool = runtime hex_task_cancelled()
+  v3: bool = runtime hex_shared_holds(v2)
+  v4: bool = not v3
   if v4 {
     dec v1
     dec v2
+    v6: unit = call Shared.again()
     unwind
   } else {
-    v7: unit = ()
-    v5 = v7
+    v8: unit = ()
+    v5 = v8
   }
-  v8: i64 = runtime hex_shared_get_word(v0)
+  v9: i64 = runtime hex_shared_get_word(v0)
   on panic dec v2
-  v9: i64 = call closure v1(v8)
-  v10: unit = runtime hex_shared_put_word(v2, v9)
+  v10: i64 = call closure v1(v9)
+  v11: unit = runtime hex_shared_put_word(v2, v10)
   dec v2
-  return v9
+  return v10
 }
 
 fn Shared.modify<state, bool>(v0: borrowed obj, v1: obj) -> bool {
   v2: obj = runtime hex_shared_lock(v0)
-  on panic dec v1, v2
-  v3: unit = call Shared.again()
-  v4: bool = runtime hex_task_cancelled()
+  v3: bool = runtime hex_shared_holds(v2)
+  v4: bool = not v3
   if v4 {
     dec v1
     dec v2
+    v6: unit = call Shared.again()
     unwind
   } else {
-    v7: unit = ()
-    v5 = v7
+    v8: unit = ()
+    v5 = v8
   }
-  v8: obj = runtime hex_shared_get_object(v0)
+  v9: obj = runtime hex_shared_get_object(v0)
   on panic dec v2
-  v9: obj = call closure v1(v8)
-  v10: bool = field v9.0
-  v11: obj = peek v9.1
-  v17: bool = runtime hex_is_unique(v9)
-  if v17 {
-    free v9
+  v10: obj = call closure v1(v9)
+  v11: bool = field v10.0
+  v12: obj = peek v10.1
+  v18: bool = runtime hex_is_unique(v10)
+  if v18 {
+    free v10
   } else {
-    inc v11
-    dec v9
+    inc v12
+    dec v10
   }
-  v12 = v10
   v13 = v11
-  v15: unit = runtime hex_shared_put_object(v2, v13)
+  v14 = v12
+  v16: unit = runtime hex_shared_put_object(v2, v14)
   dec v2
-  dec v13
-  return v12
+  dec v14
+  return v13
 }
 
 fn Main.main.closure@6:28(v0: obj, v1: obj) -> obj {

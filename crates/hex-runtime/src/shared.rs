@@ -15,23 +15,33 @@
 //!   the old object. New readers count in the other counter, so a stream
 //!   of them never holds a writer up.
 //! - **Updates run one at a time.** `update` and `modify` take the cell's
-//!   lock, a queue of parked tasks that a cancellation wakes (T69), so `f`
-//!   runs exactly once on the latest value. The lock is held through an
-//!   object, the guard: a panic in `f` releases the guard as it unwinds,
-//!   which releases the lock, and the cell keeps the old value (D22).
+//!   lock, so `f` runs exactly once on the latest value. Taking a free lock
+//!   is one compare-and-swap on the cell's [`Cell::lock`] word. A task that
+//!   finds it held tries again for a moment ([`SPINS`]), as the holder
+//!   runs on another worker, then parks in the cell's queue, which a
+//!   cancellation wakes (T69). Releasing it wakes the first task waiting,
+//!   which tries again for a moment too, then waits at the head of the
+//!   queue; a task that comes along meanwhile may take the lock before it,
+//!   as more updates then run while the woken one gets going. A task that
+//!   has waited [`FAIR`] is handed the lock instead, so none waits for good
+//!   (D321). The lock is held through an object, the guard: a panic in `f`
+//!   releases the guard as it unwinds, which releases the lock, and the
+//!   cell keeps the old value (D22).
 //!   `f` works on a snapshot, which the cell still holds, so its changes
 //!   copy it (D63), even now that a value no one else holds changes in
 //!   place (T85).
 //! - **Additions are atomic.** The compiler turns `update(s, n => n + e)`
-//!   and `n - e` on an `int` into a compare-and-swap (D56). One must not
+//!   and `n - e` on an `int`, where `e` calls no function, into a
+//!   compare-and-swap (D56, D321 (e3)). One must not
 //!   land while an update's `f` runs, so an addition counts itself in the
 //!   cell's state first, and a writer that takes the lock marks the state
 //!   [`UPDATING`] and waits for the additions in progress. An addition that
 //!   finds the mark takes the stdlib's `update` instead.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use crate::object::{alloc_heap, hex_dec, hex_inc, hex_share, Header, ALIGN, RELEASE};
 use crate::task::Waker;
@@ -39,6 +49,20 @@ use crate::task::Waker;
 /// Set in [`Cell::state`] while an update holds the lock; the bits below
 /// count the additions in progress.
 const UPDATING: u64 = 1 << 63;
+
+/// In [`Cell::lock`]: an update holds the lock.
+const LOCKED: u64 = 1;
+/// In [`Cell::lock`]: tasks wait in the queue, so releasing the lock
+/// takes the queue's mutex.
+const QUEUED: u64 = 2;
+
+/// How many times a task looks at a held lock again before it parks:
+/// about 4 µs on Apple M3 (D321 (d1)).
+const SPINS: u32 = 300;
+
+/// How long a task waits before the lock is handed to it, rather than
+/// freed for whoever takes it first (D321 (c1)).
+const FAIR: Duration = Duration::from_millis(1);
 
 #[repr(C)]
 struct Cell {
@@ -52,46 +76,57 @@ struct Cell {
     readers: [AtomicU64; 2],
     /// [`UPDATING`] and the additions in progress.
     state: AtomicU64,
-    lock: Mutex<Queue>,
+    /// [`LOCKED`] and [`QUEUED`].
+    lock: AtomicU64,
+    /// Who holds the lock ([`owner`]), or 0, so that an update inside its
+    /// own update is a panic and not a task that waits for itself for
+    /// good (R21).
+    holder: AtomicU64,
+    queue: Mutex<Queue>,
 }
 
 const _: () = assert!(std::mem::align_of::<Cell>() <= ALIGN);
 
-/// The cell's lock.
+/// The tasks waiting for the cell's lock.
 #[derive(Default)]
 struct Queue {
-    held: bool,
-    /// Who holds it, so that an update inside its own update is a panic
-    /// and not a task that waits for itself for good (R21).
-    holder: Option<Owner>,
-    /// The tasks waiting for it, first come first served.
+    /// The first in line goes first, but a task that comes along may take
+    /// the lock before it.
     waiting: VecDeque<Arc<Waiter>>,
 }
 
+/// [`Waiter::turn`]: still waiting.
+const WAITING: u8 = 0;
+/// [`Waiter::turn`]: the lock was handed to the task.
+const HANDED: u8 = 1;
+/// [`Waiter::turn`]: the lock was freed, and the task tries again.
+const FREED: u8 = 2;
+
 struct Waiter {
-    /// Set, with the queue locked, when the lock is handed to this task.
-    granted: AtomicBool,
+    /// Set, with the queue locked, when the task is woken.
+    turn: AtomicU8,
     waker: Option<Waker>,
-    owner: Owner,
+    owner: u64,
+    /// When it first found the lock held.
+    since: Instant,
 }
 
-/// What runs an update: a task, or a thread that is not a scheduler's.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Owner {
-    Task(Waker),
-    Thread(std::thread::ThreadId),
+thread_local! {
+    static THREAD_MARK: u8 = const { 0 };
 }
 
-impl Owner {
-    fn current() -> Owner {
-        match Waker::current() {
-            Some(waker) => Owner::Task(waker),
-            None => Owner::Thread(std::thread::current().id()),
-        }
+/// What runs an update, as a number: its task's, or for a thread that is
+/// not a scheduler's, an odd number of its own.
+fn owner() -> u64 {
+    match Waker::current() {
+        Some(waker) => waker.id(),
+        None => THREAD_MARK.with(|mark| mark as *const u8 as u64) | 1,
     }
 }
 
-/// What `update` and `modify` hold while their `f` runs.
+/// What `update` and `modify` hold while their `f` runs. It holds a
+/// reference to its cell: `update` may be given the last one, and release
+/// it once it has read the value.
 #[repr(C)]
 struct Guard {
     header: Header,
@@ -103,7 +138,7 @@ struct Guard {
 
 impl Cell {
     fn queue(&self) -> MutexGuard<'_, Queue> {
-        self.lock.lock().unwrap_or_else(|e| e.into_inner())
+        self.queue.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -125,7 +160,7 @@ unsafe extern "C" fn drop_cell(object: *mut Header, mode: u64) {
         if (*cell).boxed {
             hex_dec((*cell).word.load(Ordering::Acquire) as *mut Header);
         }
-        std::ptr::drop_in_place(&raw mut (*cell).lock);
+        std::ptr::drop_in_place(&raw mut (*cell).queue);
     }
 }
 
@@ -156,7 +191,9 @@ fn new_cell(word: u64, boxed: bool) -> *mut Header {
         (&raw mut (*cell).epoch).write(AtomicU64::new(0));
         (&raw mut (*cell).readers).write([AtomicU64::new(0), AtomicU64::new(0)]);
         (&raw mut (*cell).state).write(AtomicU64::new(0));
-        (&raw mut (*cell).lock).write(Mutex::new(Queue::default()));
+        (&raw mut (*cell).lock).write(AtomicU64::new(0));
+        (&raw mut (*cell).holder).write(AtomicU64::new(0));
+        (&raw mut (*cell).queue).write(Mutex::new(Queue::default()));
         // A cell is made to be shared: its count changes atomically from
         // the start (D41).
         hex_share(object);
@@ -231,9 +268,10 @@ pub unsafe extern "C" fn hex_shared_get_float(cell: *mut Header) -> f64 {
 }
 
 /// Takes the lock of `cell` for an update, parking while another update
-/// holds it. Gives the guard, whose release releases the lock; it holds
-/// nothing if the task was cancelled while it waited, and the stdlib
-/// then unwinds.
+/// holds it. Gives the guard, whose release releases the lock. It holds
+/// nothing ([`hex_shared_holds`]) when the task is cancelled, before or
+/// while it waits, and the stdlib then unwinds; or when the task holds
+/// the lock already, and the stdlib then panics (R21).
 ///
 /// # Safety
 ///
@@ -241,7 +279,12 @@ pub unsafe extern "C" fn hex_shared_get_float(cell: *mut Header) -> f64 {
 #[no_mangle]
 pub unsafe extern "C" fn hex_shared_lock(object: *mut Header) -> *mut Header {
     let cell = unsafe { self::cell(object) };
-    let held = acquire(cell);
+    let mut held = acquire(cell);
+    if held && crate::scope::cancelled() {
+        // Cancelled before `f` runs: it never does.
+        release(cell);
+        held = false;
+    }
     if held {
         begin_update(cell);
     }
@@ -255,6 +298,16 @@ pub unsafe extern "C" fn hex_shared_lock(object: *mut Header) -> *mut Header {
         (&raw mut (*g).held).write(held);
         guard
     }
+}
+
+/// Whether `guard` holds its cell's lock (see [`hex_shared_lock`]).
+///
+/// # Safety
+///
+/// `guard` must be a live guard.
+#[no_mangle]
+pub unsafe extern "C" fn hex_shared_holds(guard: *mut Header) -> bool {
+    unsafe { (*guard.cast::<Guard>()).held }
 }
 
 /// Puts `value` in the cell of `guard`, which holds its lock; `value` is
@@ -351,54 +404,126 @@ fn change(cell: &Cell, op: impl Fn(i64) -> Option<i64>) -> i64 {
     old
 }
 
-/// Takes the cell's lock, parking until it is handed over; gives `false`
-/// if the task was cancelled first.
+/// Takes the cell's lock, parking while others hold it; gives `false` if
+/// the task was cancelled first.
 fn acquire(cell: &Cell) -> bool {
-    let owner = Owner::current();
-    let waiter = {
-        let mut queue = cell.queue();
-        if !queue.held {
-            queue.held = true;
-            queue.holder = Some(owner);
-            return true;
-        }
-        if queue.holder == Some(owner) {
-            // This task holds the lock already: it would wait for itself
-            // for good. The stdlib asks `hex_shared_reentered` next, and
-            // panics (R21).
-            REENTERED.with(|flag| flag.set(true));
-            return false;
-        }
-        let waiter = Arc::new(Waiter {
-            granted: AtomicBool::new(false),
-            waker: Waker::current(),
-            owner,
-        });
-        queue.waiting.push_back(waiter.clone());
-        waiter
-    };
-    let granted = if waiter.waker.is_some() {
-        crate::scope::park_until(|| waiter.granted.load(Ordering::Acquire))
-    } else {
-        // Not a task of a scheduler: nothing can wake it.
-        wait_until(|| waiter.granted.load(Ordering::Acquire));
-        true
-    };
-    // The task that hands the lock over wakes this one with the queue
-    // locked: taking it here waits for that, so this task cannot end and
-    // free itself while it is being woken.
-    let mut queue = cell.queue();
-    if granted {
+    let owner = owner();
+    if cell
+        .lock
+        .compare_exchange(0, LOCKED, Ordering::Acquire, Ordering::Relaxed)
+        .is_ok()
+    {
+        cell.holder.store(owner, Ordering::Relaxed);
         return true;
     }
-    if waiter.granted.load(Ordering::Acquire) {
-        // Handed over just as the cancellation came: pass it on.
-        drop(queue);
-        unlock_queue(cell);
-    } else {
-        queue.waiting.retain(|w| !Arc::ptr_eq(w, &waiter));
+    if cell.holder.load(Ordering::Relaxed) == owner {
+        // This task holds the lock already: it would wait for itself for
+        // good. The stdlib asks `hex_shared_reentered` next, and panics
+        // (R21).
+        REENTERED.with(|flag| flag.set(true));
+        return false;
     }
-    false
+    // The holder runs elsewhere and is likely done in a moment; with one
+    // worker it is not running at all.
+    let spin = crate::sched::others_run();
+    let mut since = None;
+    let mut again = false;
+    loop {
+        // Before each wait in the queue, the first and those after a
+        // wake that found the lock taken again.
+        if spin {
+            for _ in 0..SPINS {
+                std::hint::spin_loop();
+                if take_free(cell, owner) {
+                    return true;
+                }
+            }
+        }
+        let since = *since.get_or_insert_with(Instant::now);
+        let waiter = {
+            let mut queue = cell.queue();
+            // Marked before the last look, so a release from now on takes
+            // the queue's mutex and finds this task.
+            let mut word = cell.lock.fetch_or(QUEUED, Ordering::AcqRel) | QUEUED;
+            // Freed meanwhile: taken, unless a task spinning takes it
+            // first.
+            let more = if queue.waiting.is_empty() { 0 } else { QUEUED };
+            while word & LOCKED == 0 {
+                match cell.lock.compare_exchange_weak(
+                    word,
+                    LOCKED | more,
+                    Ordering::Acquire,
+                    Ordering::Relaxed,
+                ) {
+                    Ok(_) => {
+                        cell.holder.store(owner, Ordering::Relaxed);
+                        return true;
+                    }
+                    Err(now) => word = now,
+                }
+            }
+            let waiter = Arc::new(Waiter {
+                turn: AtomicU8::new(WAITING),
+                waker: Waker::current(),
+                owner,
+                since,
+            });
+            // Woken once already: it keeps its place.
+            if again {
+                queue.waiting.push_front(waiter.clone());
+            } else {
+                queue.waiting.push_back(waiter.clone());
+            }
+            waiter
+        };
+        let woken = || waiter.turn.load(Ordering::Acquire) != WAITING;
+        let ready = if waiter.waker.is_some() {
+            crate::scope::park_until(woken)
+        } else {
+            // Not a task of a scheduler: nothing can wake it.
+            wait_until(woken);
+            true
+        };
+        // The task that releases the lock wakes this one with the queue
+        // locked: taking it here waits for that, so this task cannot end
+        // and free itself while it is being woken.
+        let mut queue = cell.queue();
+        match waiter.turn.load(Ordering::Acquire) {
+            HANDED if ready => return true,
+            HANDED => {
+                // Handed over just as the cancellation came: pass it on.
+                drop(queue);
+                release(cell);
+                return false;
+            }
+            FREED if ready => again = true,
+            FREED => return false,
+            _ => {
+                // Cancelled while it waited.
+                queue.waiting.retain(|w| !Arc::ptr_eq(w, &waiter));
+                if queue.waiting.is_empty() {
+                    cell.lock.fetch_and(!QUEUED, Ordering::AcqRel);
+                }
+                return false;
+            }
+        }
+    }
+}
+
+/// Takes the lock if it is free, waiting tasks or not.
+fn take_free(cell: &Cell, owner: u64) -> bool {
+    let word = cell.lock.load(Ordering::Relaxed);
+    if word & LOCKED != 0 {
+        return false;
+    }
+    let taken = cell
+        .lock
+        .compare_exchange_weak(word, word | LOCKED, Ordering::Acquire, Ordering::Relaxed)
+        .is_ok();
+    if taken {
+        cell.holder.store(owner, Ordering::Relaxed);
+    }
+    taken
 }
 
 thread_local! {
@@ -424,24 +549,38 @@ fn begin_update(cell: &Cell) {
 /// Ends an update and releases the lock.
 fn unlock(cell: &Cell) {
     cell.state.fetch_and(!UPDATING, Ordering::Release);
-    unlock_queue(cell);
+    release(cell);
 }
 
-/// Hands the lock to the first task waiting, or frees it.
-fn unlock_queue(cell: &Cell) {
+/// Frees the lock, or hands it to the task that has waited longest if
+/// that was [`FAIR`] or more; wakes that task.
+fn release(cell: &Cell) {
+    cell.holder.store(0, Ordering::Relaxed);
+    if cell
+        .lock
+        .compare_exchange(LOCKED, 0, Ordering::Release, Ordering::Relaxed)
+        .is_ok()
+    {
+        return;
+    }
+    // Tasks wait. While this one holds the lock and the queue's mutex,
+    // nothing else changes the word.
     let mut queue = cell.queue();
-    match queue.waiting.pop_front() {
-        Some(next) => {
-            queue.holder = Some(next.owner);
-            next.granted.store(true, Ordering::Release);
-            if let Some(waker) = next.waker {
-                waker.wake();
-            }
-        }
-        None => {
-            queue.held = false;
-            queue.holder = None;
-        }
+    let Some(next) = queue.waiting.pop_front() else {
+        cell.lock.store(0, Ordering::Release);
+        return;
+    };
+    let more = if queue.waiting.is_empty() { 0 } else { QUEUED };
+    if next.since.elapsed() >= FAIR {
+        cell.holder.store(next.owner, Ordering::Relaxed);
+        cell.lock.store(LOCKED | more, Ordering::Release);
+        next.turn.store(HANDED, Ordering::Release);
+    } else {
+        cell.lock.store(more, Ordering::Release);
+        next.turn.store(FREED, Ordering::Release);
+    }
+    if let Some(waker) = next.waker {
+        waker.wake();
     }
 }
 
@@ -489,6 +628,43 @@ mod tests {
             let read = hex_shared_get_object(shared);
             assert_eq!(read, new);
             hex_dec(read);
+            hex_dec(shared);
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn the_lock_goes_to_a_task_that_waited_long() {
+        // D321 (c1): releasing the lock frees it for whoever comes first,
+        // unless the first task waiting has waited `FAIR`: then it is
+        // handed the lock, and no task that comes along can take it.
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let shared = hex_shared_make_word(0);
+            let cell = self::cell(shared);
+            for (waited, turn, word, holder) in [
+                (Duration::ZERO, FREED, 0, 0),
+                (FAIR * 2, HANDED, LOCKED, 42),
+            ] {
+                assert!(acquire(cell));
+                let waiter = Arc::new(Waiter {
+                    turn: AtomicU8::new(WAITING),
+                    waker: None,
+                    owner: 42,
+                    since: Instant::now() - waited,
+                });
+                cell.queue().waiting.push_back(waiter.clone());
+                cell.lock.fetch_or(QUEUED, Ordering::AcqRel);
+                release(cell);
+                assert_eq!(waiter.turn.load(Ordering::Acquire), turn);
+                assert_eq!(cell.lock.load(Ordering::Acquire), word);
+                assert_eq!(cell.holder.load(Ordering::Acquire), holder);
+                assert!(cell.queue().waiting.is_empty());
+                assert_eq!(take_free(cell, 7), word == 0);
+                release(cell);
+                assert_eq!(cell.lock.load(Ordering::Acquire), 0);
+            }
             hex_dec(shared);
         }
         assert_eq!(live_objects(), live);
