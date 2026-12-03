@@ -47,7 +47,8 @@ use hex_runtime::task;
 
 use crate::cache::Cache;
 use crate::ir::{
-    Alloc, ArithOp, Charge, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId,
+    Alloc, ArithOp, Charge, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, StrId, Table,
+    Ty, Value, VarId,
 };
 
 /// Where the tag of a variant object is.
@@ -111,6 +112,7 @@ fn build(
         functions: Vec::new(),
         strings: Vec::new(),
         globals: Vec::new(),
+        tables: Vec::new(),
         runtime: HashMap::new(),
         bytes: HashMap::new(),
         no_reuse: None,
@@ -176,6 +178,8 @@ struct Backend<'c> {
     strings: Vec<DataId>,
     /// The storage of each top-level value; `None` for a `unit`.
     globals: Vec<Option<DataId>>,
+    /// The data object of each table of constants (T256).
+    tables: Vec<DataId>,
     /// The coverage counters of `hex test -cover` (T164), if any.
     cover: Option<DataId>,
     /// The runtime functions declared so far, by symbol.
@@ -222,6 +226,39 @@ pub(crate) fn element_size(ty: Ty) -> u32 {
         Ty::F64 | Ty::Obj => 8,
         Ty::Unit => 0,
     }
+}
+
+/// The bytes of a table of constants (T256), each element stored as an
+/// array stores it, and where a string literal's static object goes: an
+/// address the linker writes, at that offset, of the string's object.
+pub(crate) fn table_bytes(program: &Program, table: &Table) -> (Vec<u8>, Vec<(usize, StrId)>) {
+    let size = element_size(table.ty) as usize;
+    let mut bytes = Vec::with_capacity(size * table.elements.len());
+    let mut strings = Vec::new();
+    for element in &table.elements {
+        let at = bytes.len();
+        match (element, table.ty) {
+            (Const::Str(id), _) => {
+                let text = program.strings[id.0 as usize].as_bytes();
+                match hex_runtime::string::inline_word(text) {
+                    // A short string is its value (D131).
+                    Some(word) => bytes.extend_from_slice(&word.to_le_bytes()),
+                    None => {
+                        strings.push((at, *id));
+                        bytes.extend_from_slice(&0u64.to_le_bytes());
+                    }
+                }
+            }
+            (Const::Float(x), Ty::F32) => bytes.extend_from_slice(&(*x as f32).to_le_bytes()),
+            (Const::Float(x), _) => bytes.extend_from_slice(&x.to_le_bytes()),
+            (Const::Int(n), _) => bytes.extend_from_slice(&n.to_le_bytes()[..size]),
+            (Const::Bool(b), _) => bytes.push(u8::from(*b)),
+            (Const::Char(c), _) => bytes.extend_from_slice(&u32::from(*c).to_le_bytes()),
+            (Const::Unit, _) => {}
+        }
+        debug_assert_eq!(bytes.len(), at + size, "an element of its type's size");
+    }
+    (bytes, strings)
 }
 
 /// The size of a field slot in an object.
@@ -345,6 +382,25 @@ impl Backend<'_> {
                 .define_data(id, &data)
                 .map_err(|e| e.to_string())?;
             self.strings.push(id);
+        }
+        for (index, table) in program.tables.iter().enumerate() {
+            let id = self
+                .module
+                .declare_data(&format!("hx_table{index}"), Linkage::Local, false, false)
+                .map_err(|e| e.to_string())?;
+            let (bytes, strings) = table_bytes(program, table);
+            let mut data = DataDescription::new();
+            data.define(bytes.into_boxed_slice());
+            data.set_align(8);
+            for (at, string) in strings {
+                let object = self.strings[string.0 as usize];
+                let object = self.module.declare_data_in_data(object, &mut data);
+                data.write_data_addr(at as u32, object, 0);
+            }
+            self.module
+                .define_data(id, &data)
+                .map_err(|e| e.to_string())?;
+            self.tables.push(id);
         }
         for (index, (name, ty)) in program.globals.iter().enumerate() {
             if *ty == Ty::Unit {
@@ -1517,6 +1573,11 @@ impl Emit<'_, '_> {
                 self.call(b, Callee::Indirect(signature, code), &values)
             }
             Value::CoverCounters => Some(self.cover_counters(b)),
+            Value::Table(id) => {
+                let data = self.backend.tables[id.0 as usize];
+                let gv = self.backend.module.declare_data_in_func(data, b.func);
+                Some(b.ins().symbol_value(pointer, gv))
+            }
             Value::Global(g) => {
                 let at = self.global(b, *g)?;
                 let t = clif_type(ty, pointer)?;

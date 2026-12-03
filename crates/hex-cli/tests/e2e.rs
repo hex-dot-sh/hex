@@ -2267,6 +2267,136 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {{
 }
 
 #[test]
+fn a_long_literal_of_constants_is_a_new_array_each_time() {
+    // T256 (D241): a long literal of constants is copied from a table of
+    // read-only data. Each evaluation gives an array of its own, unique,
+    // that changes in place without touching the table or another copy,
+    // with the same elements as before: numbers of each size, `bool`,
+    // `char`, short strings (D131) and strings with a static object,
+    // constructors without fields and `None` (D132). The leak check finds
+    // nothing left.
+    let list =
+        |n: usize, item: &dyn Fn(usize) -> String| (0..n).map(item).collect::<Vec<_>>().join(", ");
+    let source = format!(
+        r#"type color = Red | Green | Blue
+let show = (c: color) => switch c {{ | Red => "r" | Green => "g" | Blue => "b" }}
+let ints = () => [{ints}]
+pub let main = (_args: array<string>): result<unit, Error.t> => {{
+  let words = [{words}]
+  Console.log(`${{words[0]}} ${{words[1]}} ${{words[69]}} ${{words->Array.join("")->String.length}}`)
+  let colors = [{colors}]
+  Console.log(colors->Array.map(show)->Array.join(""))
+  let none: array<option<string>> = [{none}]
+  Console.log(`${{none->Array.length}} ${{none[69] == None}}`)
+  let floats = [{floats}]
+  Console.log(`${{floats[0]}} ${{floats[1]}} ${{floats[69]}}`)
+  let bools = [{bools}]
+  Console.log(`${{bools[0]}} ${{bools[1]}} ${{bools[69]}}`)
+  let chars = [{chars}]
+  Console.log(`${{chars[0]}} ${{chars[69]}}`)
+  let bytes = [{bytes}]
+  Console.log(`${{bytes[1]}} ${{bytes[69]}}`)
+  let smalls = [{smalls}]
+  Console.log(`${{smalls[1]}} ${{smalls[69]}}`)
+  let wide = [{wide}]
+  Console.log(`${{wide[0]}} ${{wide[69]}}`)
+  let mut total = 0
+  for i in 0 to 9 {{
+    let mut xs = ints()
+    xs[0] = xs[0] + i
+    let mut ys = [{ints}]
+    ys[69] = ys[69] + i
+    total = total + xs[0] + ys[69]
+  }}
+  let kept = ints()
+  let mut changed = ints()
+  changed[1] = 0
+  let mut longer = kept
+  longer->Array.push(1)
+  Console.log(`${{total}} ${{kept[1]}} ${{changed[1]}} ${{kept->Array.length}} ${{longer->Array.length}}`)
+  Ok()
+}}
+"#,
+        ints = list(70, &|i| format!("{}", i as i64 * 3 - 100)),
+        words = list(70, &|i| if i % 2 == 0 {
+            format!("\"w{i}\"")
+        } else {
+            format!("\"a longer word {i}\"")
+        }),
+        colors = list(70, &|i| ["Red", "Green", "Blue"][i % 3].to_string()),
+        none = list(70, &|_| "None".to_string()),
+        floats = list(70, &|i| if i % 2 == 0 {
+            format!("-{i}.25")
+        } else {
+            format!("{i}.5")
+        }),
+        bools = list(70, &|i| (i % 3 == 0).to_string()),
+        chars = list(70, &|i| format!("'{}'", (b'a' + (i % 26) as u8) as char)),
+        bytes = list(70, &|i| format!("{}u8", i * 3 % 256)),
+        smalls = list(70, &|i| format!("{i}.5f32")),
+        wide = list(70, &|i| format!(
+            "{}i128",
+            (i as i128 - 35) * 10_i128.pow(30)
+        )),
+    );
+    let run = run("long-constant-literal", &source, &[]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "w0 a longer word 1 a longer word 69 655\n\
+         rgbrgbrgbrgbrgbrgbrgbrgbrgbrgbrgbrgbrgbrgbrgbrgbrgbrgbrgbrgbrgbrgbrgbr\n\
+         70 true\n\
+         -0.25 1.5 69.5\n\
+         true false true\n\
+         a r\n\
+         3 207\n\
+         1.5 69.5\n\
+         -35000000000000000000000000000000 34000000000000000000000000000000\n\
+         160 -97 0 70 71\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn a_long_literal_of_constants_builds_in_seconds() {
+    // T256 (D241): LLVM took about 2 ms per element of a literal of
+    // constants, scheduling a store of each (4,000 ints: 8 seconds, so
+    // these 20,000 about 40); a table of read-only data takes a fraction
+    // of a second in both builds. The limit is for the cost per element to
+    // fail, not for a slow machine to.
+    let items = (0..20_000)
+        .map(|i| (i * 7 - 50_000).to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let dir = workdir("long-constant-literal-time");
+    let file = dir.join("long-constant-literal-time.hex");
+    let source = format!(
+        "let table = () => [{items}]\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+         let xs = table()\n  Console.log(`${{xs->Array.length}} ${{xs[19999]}}`)\n  Ok()\n}}\n"
+    );
+    std::fs::write(&file, source).unwrap();
+    // The runtime first, which the first build of the suite makes.
+    runtime();
+    let started = Instant::now();
+    let built = hex_build(&dir, &file);
+    let took = started.elapsed();
+    let (_, stderr) = text(&built);
+    assert!(built.status.success(), "hex build failed:\n{stderr}");
+    assert!(
+        took < Duration::from_secs(20),
+        "{} took {took:?} to build",
+        build_name()
+    );
+    let output = Command::new(dir.join("long-constant-literal-time"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .expect("the program runs");
+    assert_eq!(text(&output).0, "20000 89993\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn fib_runs() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m1");
     let dir = workdir("fib");

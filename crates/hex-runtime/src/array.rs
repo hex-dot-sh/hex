@@ -96,6 +96,30 @@ pub extern "C" fn hex_array_new(len: u64, size: u64, objects: bool) -> *mut Head
     unsafe { owning(len, len, size as usize, objects) }
 }
 
+/// A new array of the `len` elements of `size` bytes at `table`, read-only
+/// data the compiler wrote for a long literal of constants (T256, D241);
+/// `objects` tells whether the elements are objects. An object there is
+/// static or no object at all, so the copy counts nothing.
+///
+/// # Safety
+///
+/// `table` must point to `len * size` bytes of elements stored as an
+/// array stores them, and any object among them must be static.
+#[no_mangle]
+pub unsafe extern "C" fn hex_array_from(
+    table: *const u8,
+    len: u64,
+    size: u64,
+    objects: bool,
+) -> *mut Header {
+    let object = owning(len, len, size as usize, objects);
+    let bytes = len as usize * size as usize;
+    if bytes > 0 {
+        std::ptr::copy_nonoverlapping(table, data(object), bytes);
+    }
+    object
+}
+
 /// A new, empty array with room for `cap` elements, so pushing them does
 /// not grow it (`Array.withCapacity`, T46); a negative `cap` is 0.
 #[no_mangle]

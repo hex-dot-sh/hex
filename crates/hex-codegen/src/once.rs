@@ -356,7 +356,7 @@ impl<'a> Pass<'a> {
     fn constant_value(&mut self, v: VarId, value: &Value) -> bool {
         let all = |pass: &mut Self, vars: &[VarId]| vars.iter().all(|u| pass.constant(*u));
         match value {
-            Value::Const(_) | Value::FuncAddr(_) => true,
+            Value::Const(_) | Value::FuncAddr(_) | Value::Table(_) => true,
             Value::Construct {
                 fields,
                 alloc: Alloc::Heap,
@@ -592,7 +592,8 @@ fn quiet(value: &Value) -> bool {
         | Value::Field(..)
         | Value::Length(_)
         | Value::Compare(..)
-        | Value::Runtime("hex_array_new", _) => true,
+        | Value::Table(_)
+        | Value::Runtime("hex_array_new" | "hex_array_from", _) => true,
         Value::Construct { alloc, .. } => *alloc == Alloc::Heap,
         _ => false,
     }
