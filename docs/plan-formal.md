@@ -159,6 +159,7 @@ D267 dan D268 dijawab Damaera pada 2026-12-01 (FV1; lihat
 | D267 (v) | Larangan `_` ditandai pada tipe: `@noWildcard` pada `type status` dan `type action`. Di kode yang bukan file test, lengan `switch` tidak boleh menutup nilai tipe itu dengan `_`; nama pengikat tetap boleh. Mengubah kata "pada fungsi" di (g) | FV10 |
 | D267 (w) | `hex verify` tahu status dari `Formal.verify`: `~status` dan `~title` yang boleh dikosongkan, diingat laporannya; `page`, `table`, `diagram` dan `paths` memakainya kalau tidak diberi yang lain. Tanpa `~status`, halamannya hanya aturan dan batas | FV13 |
 | D267 (x) | Arti status dan aksi dari doc comment konstruktor ((j)) menyusul sesudah refleksi M7, bersama FV8 | FV13b |
+| D267 (y) | Reducer akar memberi beberapa tampilan status lewat `~views: array<(string, 's => string)>` di `Formal.verify`; `~status` tetap untuk model satu mesin | FV27 |
 | D268 | File test membaca field dan konstruktor tipe `opaque` modulnya; compiler diubah | FV9 |
 
 (k) sampai (o) dijawab 2026-12-04, sesudah percobaan contoh-mail,
@@ -897,14 +898,77 @@ Cara kerjanya (D267 (r) sampai (t)):
     hanya e2e lewat soket.
 - [ ] **FV24: Selisih dan arti.** Field yang berubah disorot (FV14
   (a)); arti status dan aksi dari doc comment (D267 (j), FV13).
-- [ ] **FV25: Diagram dan tabel yang ikut.** Status sekarang disorot;
+- [x] **FV25: Diagram dan tabel yang ikut.** Status sekarang disorot;
   sel tabel bisa diklik.
-- [ ] **FV26: Pelanggaran bisa diputar.** Tautan per pelanggaran,
+- [x] **FV26: Pelanggaran bisa diputar.** Tautan per pelanggaran,
   maju, mundur, belok. Di jejak A, B, C: klik B untuk berhenti di sana,
   dan semua aksi yang mungkin dari B tampil sebagai tombol; memilih
   satu membuat cabang baru dari B (ditegaskan Damaera, 2026-12-04).
+
+  Catatan hasil FV25 dan FV26 (2026-12-04; subagent Opus, sekitar 239
+  ribu token; diff-nya dibaca, halamannya dilihat di browser, dan
+  test-nya dijalankan ulang di sesi ini):
+  - **Kursor di URL:** `/<model>?t=0.3.5&at=2`. `t` seluruh jejak, `at`
+    berapa langkahnya yang sudah diambil (tanpa `at`: semuanya). Halaman
+    selalu tentang keadaan sesudah `at` langkah. Jejak menampilkan semua
+    langkah, yang di depan kursor redup; ada `start`, `back`, `forward`,
+    `end`. Memilih aksi di langkah `at` membuat cabang baru: `at`
+    langkah pertama ditambah aksi itu, sisanya dibuang. `at` yang salah
+    disebut di halaman.
+  - **Bagian "Problems and witnesses"** (`#problems`): tiap masalah dan
+    tiap saksi yang tercapai, dengan kalimat laporannya, jenisnya, dan
+    tautan yang memuat jejaknya. Masalah pada langkah yang ditolak atau
+    panic memuat jejak sampai keadaan sebelum langkah itu dan menyebut
+    aksinya. Kalau jejak di halaman persis jejak sebuah masalah atau
+    saksi, bagian jejak berkata begitu. Daftar model menautkan "N
+    problems" ke sana.
+  - **Posisi jejak tidak dicari dengan `==`:** laporan sekarang
+    mengingat kunjungan dan aksi tiap masalah (`foundAt`), jadi posisinya
+    dibaca dari rantai induk. Saksi dicari ulang saat pemain dimulai,
+    jadi `verify` tidak membayar apa-apa untuk itu.
+  - **Tabel** (`#table`, hanya dengan `~status`): tabel `Formal.table`
+    sebagai HTML, dari data yang sama (`cellsOf`). Baris status sekarang
+    disorot; di baris itu, status tujuan menjadi tautan kalau ada aksi
+    konstruktor kolom itu yang diterima dari keadaan ini dan sampai ke
+    sana (aksi pertama menurut urutan `~actions`). Status di luar tabel
+    (main melewati batas) disebut dalam satu baris.
+  - **Diagram** (`#diagram`, sesudah tabel): teks Mermaid
+    `Formal.diagram` ditambah `classDef` dan `class` untuk status
+    sekarang, digambar `mermaid.js` dari CDN (D267 (t)); itu satu-satunya
+    permintaan keluar, dan hanya pada model yang punya status.
+  - **`~canon`:** jejak laporan lewat keadaan yang disimpan, jadi bisa
+    tidak terputar ulang lewat `step` asli; halaman lalu berkata di
+    langkah mana (ada test dengan model yang sengaja begitu). Di contoh
+    `order` semua jejak terputar ulang.
+  - **Dilihat di browser (sesi ini, contoh `order`):** daftar model,
+    halaman `Order`, tautan saksi, kursor di tengah jejak, baris tabel
+    yang disorot dengan tautannya, dan diagram yang digambar dengan
+    status sekarang ditandai. Satu cacat diperbaiki di sini: tabel yang
+    lebar menggeser seluruh halaman; sekarang bagian tabelnya saja yang
+    bergulir.
+  - **Klik tidak lagi melompat ke atas** (ditemukan Damaera saat
+    mencoba, 2026-12-04): setiap klik memuat halaman baru, jadi tampilan
+    kembali ke atas. Sekarang halaman punya satu skrip kecil sendiri
+    (tanpa permintaan keluar) yang mengingat bagian tempat tautan
+    diklik dan menaruh bagian itu di posisi layar yang sama di halaman
+    berikutnya. Tanpa skrip semua tautan tetap bekerja, dari atas.
+  - **Tabel pemain disederhanakan** (Damaera: "overwhelming",
+    2026-12-04): sel hanya berisi status tujuan; sel tanpa perpindahan
+    adalah titik redup, dan error penolakannya pindah ke tooltip sel
+    (bagian Actions sudah menyebutnya untuk keadaan sekarang). `panicked`
+    tetap terlihat. `Formal.table` dan halaman `hex verify` tidak
+    berubah: di sana daftar penolakan itu bagian dari spec.
+  - **Tidak ada perubahan di runtime atau codegen**, jadi guard
+    benchmark dan Linux tidak dijalankan untuk tugas ini.
+  - **Cek sebelum commit:** macOS `cargo test` penuh 1244 lolos, 0
+    gagal; `cargo fmt` dan `cargo clippy` bersih.
+  - **Celah:** panic di `step` sebagai masalah
+    langkah dan saksi `~reachMove` yang langkahnya ditolak tidak punya
+    test; status yang berisi spasi dipakai apa adanya sebagai id
+    Mermaid (seperti `Formal.diagram` sejak awal).
 - [ ] **FV27: Banyak model dan `App`.** Halaman daftar model; untuk
-  reducer akar, beberapa `~status` berdampingan.
+  reducer akar, beberapa tampilan status berdampingan, diberikan lewat
+  `~views` di `Formal.verify` (D267 (y)).
 - [ ] **FV28: Halaman statis** (`hex verify --html <folder>`): halaman
   spec sebagai HTML, dan graf yang sudah dijelajah supaya bisa diklik
   di dalam batasnya tanpa server. Hanya untuk dunia kecil (35 ribu

@@ -108,6 +108,10 @@ pub opaque type report<'s, 'a, 'e> = {
   // The model as it was given, for `hex verify --play`, which replays a
   // trace through the real `step`.
   givenModel: model<'s, 'a, 'e>,
+  // Where each problem was found, in the order of `problems`: the visit
+  // (-1 for none) and the action of the step (-1 for the state itself),
+  // so that the player can load its trace.
+  foundAt: array<(int, int)>,
 }
 
 // A `found`, built by a function so that the record is never taken for
@@ -1572,11 +1576,13 @@ pub let verify = (
   }
   let covered = scope(bounds, run.stopped >= 0, within->Option.isSome)
   let mut problems: array<problem> = []
+  let mut foundAt: array<(int, int)> = []
   if run.stopped >= 0 {
     let d = run.stopped
     let message = `stopped at ~maxStates=${limit} states: ${covered} was checked, but not every reachable state. Shrink the world (fewer actions or values, or a tighter ~within), raise ~maxStates, or pass ~maxDepth=${d} to check every state up to ${stepsText(d)}`
     problems
     ->Array.push(problemOf("~maxStates", TooManyStates, 0, [], "", message))
+    foundAt->Array.push((-1, -1))
   }
   for f in found {
     let trace = if f.at >= 0 {
@@ -1623,8 +1629,15 @@ pub let verify = (
       None
     }
     switch same {
-    | Some(at) => if n < problems[at].steps { problems[at] = q }
-    | None => problems->Array.push(q)
+    | Some(at) =>
+      if n < problems[at].steps {
+        problems[at] = q
+        foundAt[at] = (f.at, f.via)
+      }
+    | None => {
+      problems->Array.push(q)
+      foundAt->Array.push((f.at, f.via))
+    }
     }
   }
   let noState = (rule: string, kind: kind, message: string): problem =>
@@ -1637,6 +1650,7 @@ pub let verify = (
     if run.pending.reach[k] {
       let message = `witness "${name}" is never reached: it is false in ${covered}`
       problems->Array.push(noState(name, Reach, message))
+      foundAt->Array.push((-1, -1))
     }
   }
   for (k, (name, _)) in m.reachMove->Array.entries {
@@ -1645,6 +1659,7 @@ pub let verify = (
     if run.pending.reachMove[k] {
       let message = `witness "${name}" never happens: it is false for every step from ${covered}`
       problems->Array.push(noState(name, ReachMove, message))
+      foundAt->Array.push((-1, -1))
     }
   }
   // The rules by name: a name in both `~always` and `~moves` once, then
@@ -1699,6 +1714,7 @@ pub let verify = (
     givenStatus: status,
     givenTitle: title,
     givenModel: m,
+    foundAt,
   }
   report
 }
@@ -1860,11 +1876,25 @@ let statusFor = (
     )
   }
 
-let tableLines = (
+// What `table` draws, and `hex verify --play` too: a row per status, a
+// column per action constructor, and for the cell of row `k` and column
+// `c`, at `k * width + c`, the statuses a step went to, the errors it was
+// rejected with, and whether one panicked. `cellNote` says when the run
+// was not complete.
+pub(package) type cells = {
+  cellRows: array<string>,
+  cellColumns: array<string>,
+  cellTo: array<array<string>>,
+  cellRejected: array<array<string>>,
+  cellPanicked: array<bool>,
+  cellNote: option<string>,
+}
+
+let cellsOf = (
   r: report<'s, 'a, 'e>,
   status: 's => string,
   only: option<'a => bool>,
-): array<string> where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
+): cells where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
   let w = r.world
   let g = graphOf(w, false, Some(status))
   let (each, rows) = statusesOf(w, g, status)
@@ -1919,6 +1949,27 @@ let tableLines = (
       }
     }
   }
+  let note = if r.bounds.complete { None } else { Some(incomplete(r)) }
+  let out: cells = {
+    cellRows: rows,
+    cellColumns: columns,
+    cellTo: accepted,
+    cellRejected: rejected,
+    cellPanicked: panicked,
+    cellNote: note,
+  }
+  out
+}
+
+let tableLines = (
+  r: report<'s, 'a, 'e>,
+  status: 's => string,
+  only: option<'a => bool>,
+): array<string> where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
+  let t = cellsOf(r, status, only)
+  let rows = t.cellRows
+  let columns = t.cellColumns
+  let width = columns->Array.length
   let header = columns->Array.map(cell)->Array.join(" | ")
   let rule = columns->Array.map(_ => "---")->Array.join("|")
   let mut lines = [`| | ${header} |`, `|---|${rule}|`]
@@ -1926,13 +1977,19 @@ let tableLines = (
     let mut texts = []
     for c in 0 to width - 1 {
       let at = k * width + c
-      texts->Array.push(cellText(accepted[at], rejected[at], panicked[at]))
+      texts
+      ->Array.push(
+        cellText(t.cellTo[at], t.cellRejected[at], t.cellPanicked[at]),
+      )
     }
     lines->Array.push(`| ${cell(rows[k])} | ${texts->Array.join(" | ")} |`)
   }
-  if !r.bounds.complete {
+  switch t.cellNote {
+  | Some(note) => {
     lines->Array.push("")
-    lines->Array.push(incomplete(r))
+    lines->Array.push(note)
+  }
+  | None => ()
   }
   lines
 }
@@ -2541,7 +2598,9 @@ pub(package) let actionTexts = (
 // `~always` and `playMoves` each of `~moves` for the last step, with
 // "holds", "broken" or what it panicked with. `playActions` has each action
 // with 0 when `step` accepts it here and what it would change, 1 and the
-// error when it rejects it, 2 and the message when it panics.
+// error when it rejects it, 2 and the message when it panics. `playNext`
+// has, for each action, the status after it when `step` accepts it and the
+// report has a status.
 pub(package) type played = {
   playSteps: array<(int, string, array<string>)>,
   playStop: option<(int, string)>,
@@ -2552,6 +2611,7 @@ pub(package) type played = {
   playAlways: array<(string, string)>,
   playMoves: array<(string, string)>,
   playActions: array<(string, int, string)>,
+  playNext: array<option<string>>,
 }
 
 // What a rule said, in the player's words.
@@ -2645,13 +2705,29 @@ pub(package) let playAt = (
   | None => []
   }
   let mut actions = []
+  let mut next = []
   for a in m.actions {
     let shown = `${a}`
     switch isolated(() => m.step(now, a)) {
-    | Ok(Ok(after)) =>
+    | Ok(Ok(after)) => {
       actions->Array.push((shown, 0, changesOf(now, after)->Array.join("; ")))
-    | Ok(Error(e)) => actions->Array.push((shown, 1, `${e}`))
-    | Error(e) => actions->Array.push((shown, 2, e))
+      next->Array.push(switch r.givenStatus {
+      | Some(f) =>
+        switch isolated(() => f(after)) {
+        | Ok(name) => Some(name)
+        | Error(_) => None
+        }
+      | None => None
+      })
+    }
+    | Ok(Error(e)) => {
+      actions->Array.push((shown, 1, `${e}`))
+      next->Array.push(None)
+    }
+    | Error(e) => {
+      actions->Array.push((shown, 2, e))
+      next->Array.push(None)
+    }
     }
   }
   let view: played = {
@@ -2664,9 +2740,241 @@ pub(package) let playAt = (
     playAlways: always,
     playMoves: moves,
     playActions: actions,
+    playNext: next,
   }
   view
 }
+
+// A problem of the report, or a witness it reached, as the player lists
+// it (FV26): its name and kind as the report says them, what the report
+// says of it in a sentence that starts with the name, and the trace that
+// loads it, positions in `~actions`, or
+// `None` when it has none. A problem in a step that `step` rejects or
+// panics on (a step problem) has the trace to the state before it, and
+// that action in `tracedFailing`.
+pub(package) type traced = {
+  tracedName: string,
+  tracedKind: string,
+  tracedText: string,
+  tracedProblem: bool,
+  tracedTrace: option<array<int>>,
+  tracedFailing: option<string>,
+}
+
+let tracedOf = (
+  name: string,
+  kind: string,
+  text: string,
+  problem: bool,
+  trace: option<array<int>>,
+  failing: option<string>,
+): traced => {
+  tracedName: name,
+  tracedKind: kind,
+  tracedText: text,
+  tracedProblem: problem,
+  tracedTrace: trace,
+  tracedFailing: failing,
+}
+
+// The positions in `~actions` of the trace to the visit `at`.
+let positionsTo = (visits: array<visit<'s>>, at: int): array<int> => {
+  let mut out = []
+  let mut i = at
+  while i > 0 {
+    out->Array.unshift(visits[i].via)
+    i = visits[i].parent
+  }
+  out
+}
+
+// The trace to the visit `at`, then the step by `via` when it is one and
+// the real `step` accepts it from the state stored; else the trace stops
+// before it, and the action is named.
+let traceWith = (
+  w: world<'s, 'a, 'e>,
+  at: int,
+  via: int,
+): (option<array<int>>, option<string>) where 'a: Show => {
+  let before = positionsTo(w.visits, at)
+  if via < 0 {
+    (Some(before), None)
+  } else {
+    let state = w.visits[at].state
+    let a = w.actions[via]
+    switch isolated(() => w.step(state, a)) {
+    | Ok(Ok(_)) => (Some(before->Array.concat([via])), None)
+    | _ => (Some(before), Some(`${a}`))
+    }
+  }
+}
+
+let kindText = (k: kind): string =>
+  switch k {
+  | Always => "~always"
+  | Move => "~moves"
+  | Reach => "~reach"
+  | ReachMove => "~reachMove"
+  | AlwaysReach => "~alwaysReach"
+  | Panic => "panic"
+  | TooManyStates => "~maxStates"
+  }
+
+// The first line of a problem's message, without the colon before its
+// trace.
+let headline = (message: string): string => {
+  let first = message->String.split("\n")[0]
+  if first->String.endsWith(":") {
+    first->String.slice(0, String.length(first) - 1)
+  } else {
+    first
+  }
+}
+
+// Whether the visit `i` was expanded, as `tryAgain` decides it.
+let expandedAt = (w: world<'s, 'a, 'e>, i: int): bool => {
+  let here = w.visits[i]
+  let deep = switch w.maxDepth {
+  | Some(d) => here.depth >= d
+  | None => false
+  }
+  if i >= w.cut || deep {
+    false
+  } else {
+    switch w.within {
+    | None => true
+    | Some(within) => within(here.state)
+    }
+  }
+}
+
+// The first visit where `want` is true, in the order `verify` met them,
+// so one with a shortest trace; or -1.
+let firstVisit = (w: world<'s, 'a, 'e>, want: 's => bool): int => {
+  let mut found = -1
+  let mut i = 0
+  while found < 0 && i < w.visits->Array.length {
+    if want(w.visits[i].state) { found = i }
+    i = i + 1
+  }
+  found
+}
+
+// The first step from an expanded visit for which `want` is true, in the
+// order `verify` tried them, as the visit and the action; or (-1, -1).
+let firstStep = (
+  w: world<'s, 'a, 'e>,
+  want: ('s, 'a, result<'s, 'e>) => bool,
+): (int, int) => {
+  let mut found = (-1, -1)
+  let mut i = 0
+  while found == (-1, -1) && i < w.visits->Array.length {
+    if expandedAt(w, i) {
+      let state = w.visits[i].state
+      let mut ai = 0
+      while found == (-1, -1) && ai < w.actions->Array.length {
+        let a = w.actions[ai]
+        if want(state, a, w.step(state, a)) { found = (i, ai) }
+        ai = ai + 1
+      }
+    }
+    i = i + 1
+  }
+  found
+}
+
+// Each problem of the report, then each witness it reached, with the trace
+// the player loads for it (stdlib §7, FV26). The traces are those `verify`
+// printed, through the states as stored: with `~canon` one may not replay
+// through `step` as it returns states, which the player then says.
+pub(package) let tracesOf = (
+  r: report<'s, 'a, 'e>,
+): array<traced> where 'a: Show => {
+  let w = r.world
+  let m = r.givenModel
+  let mut out = []
+  for (k, p) in r.problems->Array.entries {
+    let (at, via) = r.foundAt[k]
+    let (trace, failing) = if at >= 0 {
+      traceWith(w, at, via)
+    } else {
+      (None, None)
+    }
+    let name = problemName(p)
+    out
+    ->Array.push(
+      tracedOf(
+        name,
+        kindText(p.kind),
+        headline(p.message),
+        true,
+        trace,
+        failing,
+      ),
+    )
+  }
+  for (name, want) in m.reach {
+    if witnessResult(r, name) == "reached" {
+      let at = switch isolated(() => firstVisit(w, want)) {
+      | Ok(at) => at
+      | Error(_) => -1
+      }
+      let (trace, text) = if at >= 0 {
+        let steps = positionsTo(w.visits, at)
+        (Some(steps), `is reached after ${stepsText(steps->Array.length)}`)
+      } else {
+        (None, "is reached")
+      }
+      let who = `witness "${name}"`
+      out
+      ->Array.push(
+        tracedOf(who, "~reach", `${who} ${text}`, false, trace, None),
+      )
+    }
+  }
+  for (name, want) in m.reachMove {
+    if witnessResult(r, name) == "reached" {
+      let (at, via) = switch isolated(() => firstStep(w, want)) {
+      | Ok(found) => found
+      | Error(_) => (-1, -1)
+      }
+      let (trace, failing, text) = if at >= 0 {
+        let (trace, failing) = traceWith(w, at, via)
+        let n = w.visits[at].depth + 1
+        (trace, failing, `happens at step ${n}`)
+      } else {
+        (None, None, "happens")
+      }
+      let who = `witness "${name}"`
+      out
+      ->Array.push(
+        tracedOf(who, "~reachMove", `${who} ${text}`, false, trace, failing),
+      )
+    }
+  }
+  out
+}
+
+// The cells of the table the report's status draws, or `None` when
+// `verify` was given no `~status`.
+pub(package) let tableOf = (
+  r: report<'s, 'a, 'e>,
+): option<cells> where 's: Hash, 's: Eq, 'a: Show, 'e: Show =>
+  switch r.givenStatus {
+  | Some(f) => Some(cellsOf(r, f, None))
+  | None => None
+  }
+
+// The diagram the report's status draws, as `diagram` writes it without
+// the last line break, or `None` when `verify` was given no `~status`.
+// Each status is its own Mermaid state name.
+pub(package) let diagramOf = (
+  r: report<'s, 'a, 'e>,
+): option<string> where 's: Hash, 's: Eq, 'a: Show, 'e: Show =>
+  switch r.givenStatus {
+  | Some(f) => Some(diagramLines(r, f, None, None)->Array.join("\n"))
+  | None => None
+  }
 
 // What `hex verify` does with the report of each model check: in the
 // order of the modes the runner gives (1 and 2), its page, or what

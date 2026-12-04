@@ -146,7 +146,7 @@ Masih di sini (2026-11-14):
 | D260 | diputuskan | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi ditulis `Search({q: ?None})` (T218); sesuai usulan (Damaera, 2026-12-01): tetap, pesan error menyarankan `?None`, kalimat di reference §7; konstruktor tanpa record dibahas di M7; diubah D331: di M7 `{}` adalah record di tempat yang mengharapkan record dengan semua field opsional (T429) |
 | D265 | diputuskan | `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234 selesai) |
 | D266 | diputuskan | panggilan tanpa argumen bawaan `bool` memakai instance tanpa parameter itu (T233 selesai); lima belas parameter di stdlib ikut |
-| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard`, (w): `~status` dan `~title` di `Formal.verify` untuk `hex verify`, dan (x): arti dari doc comment menyusul bersama FV8 (Damaera, 2026-12-04); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9, FV10, FV12, FV13 dan FV14 (a), (b) selesai (2026-12-04; sketsanya sekarang `examples/formal/`); belum: FV8 dan FV13b (menunggu M7), F4 sampai F6 |
+| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard`, (w): `~status` dan `~title` di `Formal.verify` untuk `hex verify`, dan (x): arti dari doc comment menyusul bersama FV8, dan (y): `~views` di `Formal.verify` untuk reducer akar (Damaera, 2026-12-04); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9, FV10, FV12, FV13, FV14 (a), (b), dan dari F6 FV22, FV23, FV25 dan FV26 selesai (2026-12-04; sketsanya sekarang `examples/formal/`); belum: FV8 dan FV13b (menunggu M7), F4, F5, dan dari F6 FV27 |
 | D268 | diputuskan | file test tidak bisa membaca field tipe `opaque` milik modulnya, padahal stdlib §7 berkata file test melihat item privat modulnya (ditemukan di `sketch/order/`); (A), compiler diubah supaya boleh (Damaera, 2026-12-01); selesai di FV9 (2026-12-04) untuk field, record dan pola; belum: alias `opaque` di file test, dan `hex lsp` yang masih memeriksa file test sendirian |
 | D270 | diputuskan | state `hx-live` hilang saat elemennya di-morph (percobaan pertama T232 gagal apa adanya); (A): state client komponen hanya `data-live-*` dengan `morphIgnore` (Damaera, 2026-12-01) |
 | D271 | diputuskan | bentuk API komponen T232: nama modul, nilai komponen, tanda tangan `update`, pemasangan ke router, CSRF |
@@ -9810,6 +9810,19 @@ Masih di sini (2026-11-14):
   Dijawab Damaera (2026-12-04), keduanya sesuai usul: (w) = (A),
   `~status` dan `~title` di `Formal.verify`; (x) = (A), arti dari doc
   comment menyusul bersama FV8 sesudah refleksi M7 (FV13b).
+- **Tambahan (2026-12-04): beberapa tampilan status untuk reducer akar
+  (FV27).** Keadaan `App` menyimpan banyak pesanan dan session di `Map`,
+  jadi satu `~status: 's => string` tidak bisa menggambarnya; rencana
+  berkata "beberapa diagram kecil berdampingan, satu per `~status`"
+  tanpa berkata bagaimana beberapa status itu diberikan.
+  - **(y) Dari mana pemain tahu tampilan-tampilan itu.** (A) Argumen
+    baru yang boleh dikosongkan di `Formal.verify`, `~views:
+    array<(string, 's => string)>`: tiap tampilan punya nama dan fungsi
+    statusnya sendiri (`("order 1", app => statusOf(app, 1))`), dan
+    `~status` tetap untuk model satu mesin. (B) `~status` sendiri
+    menjadi daftar bernama; satu argumen, tetapi model satu mesin dan
+    spec FV13 berubah. (C) FV27 ditunda. Usul: (A).
+  Dijawab Damaera (2026-12-04): (y) = (A), `~views` di `Formal.verify`.
 
 ## [2026-12-01] D268. File test dan field tipe `opaque` milik modulnya (stdlib §7 lawan compiler)
 - **Konteks:** stdlib §7: file test "sees its private items". Reference

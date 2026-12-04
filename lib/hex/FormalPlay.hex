@@ -5,8 +5,9 @@
 // calls `serve`, which registers the one test that computes each report
 // once, as a subtest, and then serves the pages on 127.0.0.1 until the
 // program is interrupted. The server keeps nothing: each page replays the
-// trace in its URL (`/verifyDoor?t=0.2.1`, positions in `~actions`) from
-// `~init` through the real `step`, with `Formal.playAt`.
+// trace in its URL (`/verifyDoor?t=0.2.1&at=2`, positions in `~actions`,
+// and how many of its steps were taken) from `~init` through the real
+// `step`, with `Formal.playAt`.
 
 // A model check whose report is computed: what the pages need of it.
 pub(package) opaque type ready = {
@@ -16,6 +17,9 @@ pub(package) opaque type ready = {
   readyResults: array<(string, string, string)>,
   readyActions: array<string>,
   readyAt: array<int> => Formal.played,
+  readyTraced: array<Formal.traced>,
+  readyTable: option<Formal.cells>,
+  readyDiagram: option<string>,
 }
 
 // A model check, before its report is computed.
@@ -53,6 +57,9 @@ pub(package) let add = (
       readyResults: Formal.resultsOf(r),
       readyActions: Formal.actionTexts(r),
       readyAt: trace => Formal.playAt(r, trace),
+      readyTraced: Formal.tracesOf(r),
+      readyTable: Formal.tableOf(r),
+      readyDiagram: Formal.diagramOf(r),
     }
     done
   }
@@ -81,6 +88,15 @@ let hrefOf = (slug: string, trace: array<int>): string =>
     `/${slug}?t=${traceText(trace)}`
   }
 
+// The page of `trace` after its first `at` steps; all of them need no
+// `at`.
+let hrefAt = (slug: string, trace: array<int>, at: int): string =>
+  if at >= trace->Array.length {
+    hrefOf(slug, trace)
+  } else {
+    `/${slug}?t=${traceText(trace)}&at=${at}`
+  }
+
 // The trace of `?t=`: the positions up to the first part that is not
 // one, and that part with its step, counted from 1.
 let traceOf = (query: string): (array<int>, option<(int, string)>) => {
@@ -102,6 +118,33 @@ let traceOf = (query: string): (array<int>, option<(int, string)>) => {
   }
   (trace, bad)
 }
+
+// The cursor of `?at=` on a trace of which `n` steps replay: how many steps
+// were taken, and why the one asked for cannot be, when it cannot. Absent,
+// it is all of them; a bad one is taken as all of them too.
+let cursorOf = (query: string, n: int): (int, option<string>) =>
+  switch Url.SearchParams.fromString(query)->Url.SearchParams.get("at") {
+  | None => (n, None)
+  | Some(text) =>
+    switch Int.parse(text) {
+    | Some(at) if at >= 0 && at <= n => (at, None)
+    | Some(at) if at >= 0 => {
+      let steps = if n == 1 { "1 step" } else { `${n} steps` }
+      (
+        n,
+        Some(
+          `at=${at} is past the end: ${steps} of the trace replay, so the page stands at the last of them.`,
+        ),
+      )
+    }
+    | _ => (
+      n,
+      Some(
+        `at="${text}" is not a number of steps, so the page stands at the end of the trace.`,
+      ),
+    )
+    }
+  }
 
 let style = [
   ":root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fff; --dim: #6e6e73;",
@@ -132,6 +175,37 @@ let style = [
   "table { border-collapse: collapse; }",
   "td, th { text-align: left; padding: .25rem .75rem .25rem 0; border-bottom: 1px solid var(--line); }",
   "ol.trace li.now { font-weight: 600; }",
+  "ol.trace li.ahead { opacity: .55; }",
+  ".moves > * { margin-right: .75rem; }",
+  "tr.now > * { background: var(--soft); }",
+  "tr.now > th { box-shadow: inset 3px 0 var(--link); }",
+  "#table { overflow-x: auto; }",
+  "pre.mermaid { background: var(--soft); padding: .5rem; overflow-x: auto; }",
+]
+->Array.join("\n")
+
+// Following a link of the same model keeps the reader's place: the section
+// the link was in stays where it was on the screen, instead of the new page
+// starting at its top. Without scripts every link still works.
+let keepPlaceScript = [
+  "(() => {",
+  "  const key = 'hex-play:' + location.pathname;",
+  "  addEventListener('click', e => {",
+  "    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;",
+  "    const a = e.target.closest('a');",
+  "    if (!a || a.origin !== location.origin || a.pathname !== location.pathname) return;",
+  "    const s = a.closest('section[id]');",
+  "    if (s) sessionStorage.setItem(key, s.id + ' ' + s.getBoundingClientRect().top);",
+  "  });",
+  "  addEventListener('DOMContentLoaded', () => {",
+  "    const kept = sessionStorage.getItem(key);",
+  "    sessionStorage.removeItem(key);",
+  "    if (!kept) return;",
+  "    const [id, top] = kept.split(' ');",
+  "    const s = document.getElementById(id);",
+  "    if (s) scrollTo(0, scrollY + s.getBoundingClientRect().top - Number(top));",
+  "  });",
+  "})();",
 ]
 ->Array.join("\n")
 
@@ -154,6 +228,7 @@ let page = (title: string, content: array<Html.t>): Html.t =>
               ),
               Html.title([], [Html.text(`${title} - hex verify --play`)]),
               Html.style([], [Html.text(style)]),
+              Html.script([], [Html.text(keepPlaceScript)]),
             ],
           ),
           Html.body([], content),
@@ -179,10 +254,16 @@ let listPage = (all: array<listed>): Html.t => {
     | Ok(r) => {
       let says = if r.readyProblems == 0 {
         spanOf("ok", "no problems")
-      } else if r.readyProblems == 1 {
-        spanOf("bad", "1 problem")
       } else {
-        spanOf("bad", `${r.readyProblems} problems`)
+        let n = if r.readyProblems == 1 {
+          "1 problem"
+        } else {
+          `${r.readyProblems} problems`
+        }
+        Html.a(
+          [Html.class("bad"), Html.href(`/${l.listedSlug}#problems`)],
+          [text(n)],
+        )
       }
       (link(`/${l.listedSlug}`, r.readyTitle), says)
     }
@@ -440,34 +521,130 @@ let actionsSection = (
   )
 }
 
-// The trace: each step links to the state after it, from where another
-// action branches; and why the rest could not be replayed.
+// The problems of the report and the witnesses it reached, each with a
+// link that loads its trace: to the end, where the rules section shows
+// the rule broken, or for a step problem to the state before the step,
+// where the actions section shows the action rejected or panicking.
+let problemsSection = (slug: string, r: ready): Html.t => {
+  let items = r.readyTraced->Array.map((t: Formal.traced) => {
+    let mark = if t.tracedProblem {
+      spanOf("bad", t.tracedText)
+    } else {
+      spanOf("ok", t.tracedText)
+    }
+    let play = switch (t.tracedTrace, t.tracedFailing) {
+    | (Some(trace), Some(action)) =>
+      Html.fragment(
+        [
+          text(" "),
+          link(hrefOf(slug, trace), "play to the step before it"),
+          spanOf("dim", ", where "),
+          Html.code([], [text(action)]),
+          spanOf("dim", " fails"),
+        ],
+      )
+    | (Some(trace), None) =>
+      Html.fragment([text(" "), link(hrefOf(slug, trace), "play it")])
+    | (None, _) => spanOf("dim", " (no trace)")
+    }
+    Html.li([], [mark, spanOf("dim", ` (${t.tracedKind})`), play])
+  })
+  let content = if items->Array.length == 0 {
+    Html.p(
+      [Html.class("dim")],
+      [text("The report has no problems and reached no witnesses.")],
+    )
+  } else {
+    Html.ul([], items)
+  }
+  Html.section(
+    [Html.id("problems")],
+    [Html.h2([], [text("Problems and witnesses")]), content],
+  )
+}
+
+// A link, or the same words as plain text when it does not apply.
+let moveLink = (on: bool, href: string, t: string): Html.t =>
+  if on { link(href, t) } else { spanOf("dim", t) }
+
+// The trace: the start, then every step of the URL's trace that replays,
+// each a link to the state after it; the one the page stands on is marked,
+// and the ones after it are dimmed as ahead. Then why the rest could not
+// be replayed.
 let traceSection = (
   slug: string,
+  r: ready,
+  asked: array<int>,
   trace: array<int>,
-  v: Formal.played,
+  at: int,
+  full: Formal.played,
 ): Html.t => {
-  let n = v.playSteps->Array.length
+  let n = full.playSteps->Array.length
   let items =
-    v.playSteps
+    full.playSteps
     ->Array.entries
     ->Array.map(((k, (_, action, changes))) => {
-      let cls = if k == n - 1 { "now" } else { "step" }
+      let attrs = if k + 1 == at {
+        [Html.class("now"), Attr.aria("current", "step")]
+      } else if k + 1 > at {
+        [Html.class("ahead")]
+      } else {
+        [Html.class("step")]
+      }
       Html.li(
-        [Html.class(cls)],
+        attrs,
         [
-          link(hrefOf(slug, trace->Array.slice(0, k + 1)), action),
+          link(hrefAt(slug, trace, k + 1), action),
           spanOf("dim", `  ${changes->Array.join("; ")}`),
         ],
       )
     })
-  let mut parts = [
-    Html.h2([], [text("Trace")]),
-    Html.p([], [link(hrefOf(slug, []), "Start"), spanOf("dim", " (~init)")]),
-  ]
+  let mut parts = [Html.h2([], [text("Trace")])]
+  // A trace that is a problem's or a witness's says so, so that a link
+  // explains itself.
+  let named =
+    r.readyTraced
+    ->Array.filter((t: Formal.traced) => t.tracedTrace == Some(asked))
+    ->Array.map((t: Formal.traced) => t.tracedName)
+  if named->Array.length > 0 {
+    parts
+    ->Array.push(
+      Html.p([], [text(`This is the trace of ${named->Array.join(" and ")}.`)]),
+    )
+  }
+  parts
+  ->Array.push(
+    Html.p(
+      [Html.class("moves")],
+      [
+        moveLink(at > 0, hrefAt(slug, trace, 0), "start"),
+        moveLink(at > 0, hrefAt(slug, trace, at - 1), "back"),
+        moveLink(at < n, hrefAt(slug, trace, at + 1), "forward"),
+        moveLink(at < n, hrefAt(slug, trace, n), "end"),
+        spanOf("dim", `step ${at} of ${n}`),
+      ],
+    ),
+  )
+  let first = if at == 0 {
+    [Html.class("now"), Attr.aria("current", "step")]
+  } else {
+    [Html.class("step")]
+  }
+  parts
+  ->Array.push(
+    Html.p(
+      first,
+      [link(hrefAt(slug, trace, 0), "Start"), spanOf("dim", " (~init)")],
+    ),
+  )
   if n > 0 { parts->Array.push(Html.ol([Html.class("trace mono")], items)) }
-  switch v.playStop {
-  | Some((at, why)) =>
+  switch full.playStop {
+  | Some((stop, why)) => {
+    let shown = if at == n {
+      `The state shown is the one after step ${stop - 1}. `
+    } else {
+      `The steps before it replay. `
+    }
     parts
     ->Array.push(
       Html.div(
@@ -478,30 +655,208 @@ let traceSection = (
             [
               Html.strong(
                 [],
-                [text(`The trace cannot be replayed at step ${at}: `)],
+                [text(`The trace cannot be replayed at step ${stop}: `)],
               ),
               text(why),
             ],
           ),
           Html.p(
             [],
-            [
-              text(`The state shown is the one after step ${at - 1}. `),
-              link(
-                hrefOf(slug, trace->Array.slice(0, at - 1)),
-                "Go on from there",
-              ),
-            ],
+            [text(shown), link(hrefOf(slug, trace), "Go on from there")],
           ),
         ],
       ),
     )
+  }
   | None => ()
   }
   Html.section([Html.id("trace")], parts)
 }
 
-// The page of a model at the trace of `query`.
+// The first action of `~actions` of constructor `column` that `step`
+// accepts here into status `into`, by its position.
+let actionInto = (
+  v: Formal.played,
+  column: string,
+  into: string,
+): option<int> => {
+  let mut found = None
+  for (k, (shown, kind, _)) in v.playActions->Array.entries {
+    if found == None
+      && kind == 0
+      && constructorOf(shown) == column
+      && v.playNext[k] == Some(into) {
+      found = Some(k)
+    }
+  }
+  found
+}
+
+// One cell of the table: the statuses its steps went to, and nothing else
+// to read. A cell with none is a dim dot. The errors its steps were rejected
+// with are the cell's tooltip: the actions section says them for the state
+// the page stands on, and here they would bury the moves. A panic is said.
+// With `here` (the row of the current status), a status that the first
+// action of `column` reaches from this state is a link that takes it.
+let cellOf = (
+  slug: string,
+  prefix: array<int>,
+  v: Formal.played,
+  t: Formal.cells,
+  at: int,
+  column: string,
+  here: bool,
+): Html.t => {
+  let mut parts = []
+  for (j, target) in t.cellTo[at]->Array.entries {
+    if j > 0 { parts->Array.push(text(", ")) }
+    let found = if here { actionInto(v, column, target) } else { None }
+    switch found {
+    | Some(ai) =>
+      parts->Array.push(link(hrefOf(slug, prefix->Array.concat([ai])), target))
+    | None => parts->Array.push(text(target))
+    }
+  }
+  if t.cellPanicked[at] {
+    let lead = if parts->Array.length > 0 { ", panicked" } else { "panicked" }
+    parts->Array.push(spanOf("bad", lead))
+  }
+  if parts->Array.length == 0 { parts->Array.push(spanOf("dim", "·")) }
+  let rejected = t.cellRejected[at]->Array.toSorted(compare)
+  let attrs = if rejected->Array.length > 0 {
+    [Attr.title(`rejected: ${rejected->Array.join(", ")}`)]
+  } else {
+    []
+  }
+  Html.td(attrs, parts)
+}
+
+// The table of the report's status, with the row of the current status
+// marked, also in its header.
+let tableSection = (
+  slug: string,
+  prefix: array<int>,
+  v: Formal.played,
+  t: Formal.cells,
+): Html.t => {
+  let width = t.cellColumns->Array.length
+  let current = v.playStatus->Option.getOr("")
+  let marked = t.cellRows->Array.includes(current)
+  let rows =
+    t.cellRows
+    ->Array.entries
+    ->Array.map(((k, row)) => {
+      let here = marked && row == current
+      let cells =
+        t.cellColumns
+        ->Array.entries
+        ->Array.map(
+          ((c, column)) =>
+            cellOf(slug, prefix, v, t, k * width + c, column, here),
+        )
+      let mark = if here {
+        [Html.class("now"), Attr.aria("current", "true")]
+      } else {
+        []
+      }
+      let header = mark->Array.concat([Attr.custom("scope", "row")])
+      Html.tr(mark, [Html.th(header, [text(row)]), Html.fragment(cells)])
+    })
+  let mut parts = [
+    Html.h2([], [text("Table")]),
+    Html.p(
+      [Html.class("dim")],
+      [
+        text(
+          "Where an action of each constructor leads from each status. A dot: none is accepted there (hover for the errors). In the row of this state's status, a link takes the move.",
+        ),
+      ],
+    ),
+  ]
+  if !marked {
+    parts
+    ->Array.push(
+      Html.p(
+        [Html.class("note")],
+        [
+          text(
+            `The report did not reach the status ${current}, so no row is marked.`,
+          ),
+        ],
+      ),
+    )
+  }
+  parts
+  ->Array.push(
+    Html.table(
+      [],
+      [
+        Html.thead(
+          [],
+          [
+            Html.tr(
+              [],
+              [
+                Html.th([], []),
+                Html.fragment(
+                  t.cellColumns
+                  ->Array.map(
+                    c => Html.th([Attr.custom("scope", "col")], [text(c)]),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        Html.tbody([], rows),
+      ],
+    ),
+  )
+  switch t.cellNote {
+  | Some(note) => parts->Array.push(Html.p([Html.class("dim")], [text(note)]))
+  | None => ()
+  }
+  Html.section([Html.id("table")], parts)
+}
+
+// The script that draws the diagram: the one request a page makes, and
+// only a page with a diagram (D267 (t)).
+let mermaidScript = [
+  "import mermaid from \"https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs\";",
+  "const dark = window.matchMedia(\"(prefers-color-scheme: dark)\").matches;",
+  "mermaid.initialize({startOnLoad: true, theme: dark ? \"dark\" : \"default\"});",
+]
+->Array.join("\n")
+
+// The diagram, with the current status marked. Without the network it
+// stays as its Mermaid text.
+let diagramSection = (
+  v: Formal.played,
+  t: Formal.cells,
+  diagram: string,
+): Html.t => {
+  let current = v.playStatus->Option.getOr("")
+  let mark = if t.cellRows->Array.includes(current) {
+    [
+      "  classDef current stroke-width:3px,stroke:#0b57d0,font-weight:bold",
+      `  class ${current} current`,
+    ]
+    ->Array.join("\n")
+  } else {
+    ""
+  }
+  let lines = if mark == "" { diagram } else { `${diagram}\n${mark}` }
+  Html.section(
+    [Html.id("diagram")],
+    [
+      Html.h2([], [text("Diagram")]),
+      Html.pre([Html.class("mermaid")], [text(lines)]),
+      Html.script([Attr.type_("module")], [text(mermaidScript)]),
+    ],
+  )
+}
+
+// The page of a model at the trace and cursor of `query`.
 let modelPage = (l: listed, query: string): Html.t => {
   switch l.listedReady {
   | Error(why) =>
@@ -519,30 +874,44 @@ let modelPage = (l: listed, query: string): Html.t => {
   | Ok(r) => {
     let (asked, bad) = traceOf(query)
     let played = r.readyAt(asked)
-    let v: Formal.played = switch (played.playStop, bad) {
+    let full: Formal.played = switch (played.playStop, bad) {
     | (None, Some((at, part))) => {
       ...played,
       playStop: Some((at, `"${part}" is not a position in ~actions`)),
     }
     | _ => played
     }
-    // The trace that was replayed, for the links.
-    let trace = asked->Array.slice(0, v.playSteps->Array.length)
+    // The trace that was replayed, for the links, and the cursor on it.
+    let n = full.playSteps->Array.length
+    let trace = asked->Array.slice(0, n)
+    let (at, wrong) = cursorOf(query, n)
+    let prefix = trace->Array.slice(0, at)
+    let v = if at == n { full } else { r.readyAt(prefix) }
+    let mut sections = []
+    switch wrong {
+    | Some(why) =>
+      sections->Array.push(Html.p([Html.class("note")], [text(why)]))
+    | None => ()
+    }
+    sections->Array.push(stateSection(v))
+    sections->Array.push(rulesSection(r, v))
+    sections->Array.push(problemsSection(l.listedSlug, r))
+    sections->Array.push(actionsSection(l.listedSlug, prefix, v))
+    sections->Array.push(traceSection(l.listedSlug, r, asked, trace, at, full))
+    switch (r.readyTable, r.readyDiagram) {
+    | (Some(t), Some(diagram)) => {
+      sections->Array.push(tableSection(l.listedSlug, prefix, v, t))
+      sections->Array.push(diagramSection(v, t, diagram))
+    }
+    | _ => ()
+    }
     page(
       r.readyTitle,
       [
         back(),
         Html.h1([], [text(r.readyTitle)]),
         Html.p([Html.class("dim")], [text(r.readySummary)]),
-        Html.main(
-          [Html.class("play")],
-          [
-            stateSection(v),
-            rulesSection(r, v),
-            actionsSection(l.listedSlug, trace, v),
-            traceSection(l.listedSlug, trace, v),
-          ],
-        ),
+        Html.main([Html.class("play")], sections),
       ],
     )
   }

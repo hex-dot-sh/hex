@@ -1479,11 +1479,28 @@ fn get(player: &Player, path: &str) -> (u16, String) {
     (status, out)
 }
 
-/// A page with its stylesheet left out, for a snapshot.
+/// The section with id `id` of a page.
+fn section<'a>(html: &'a str, id: &str) -> &'a str {
+    let start = html
+        .find(&format!(r#"<section id="{id}">"#))
+        .unwrap_or_else(|| panic!("no section {id}: {html}"));
+    let end = html[start..].find("</section>").unwrap() + start;
+    &html[start..end]
+}
+
+/// A page with its stylesheet and the script that keeps the reader's place
+/// left out, for a snapshot.
 fn without_style(html: &str) -> String {
-    match (html.find("<style>"), html.find("</style>")) {
+    let html = match (html.find("<style>"), html.find("</style>")) {
         (Some(start), Some(end)) => format!("{}<style>…{}", &html[..start], &html[end..]),
         _ => html.to_string(),
+    };
+    match html.find("<script>") {
+        Some(start) => {
+            let end = html[start..].find("</script>").unwrap() + start;
+            format!("{}<script>…{}", &html[..start], &html[end..])
+        }
+        None => html,
     }
 }
 
@@ -1494,6 +1511,43 @@ let verifyTags = () =>
     ~init="<b>",
     ~actions=["<i>&"],
     ~step=(s: string, a: string) => if String.length(s) < 9 { Ok(`${s}${a}`) } else { Error("</p>") },
+  )
+"#;
+
+/// A step problem: a rule of `~moves` broken by a step `step` rejects;
+/// and a status per number of opens, so that playing on past `~within`
+/// reaches a status the table has no row for.
+const VERIFY_KICKS: &str = r#"
+let verifyKicks = () =>
+  Formal.verify(
+    ~init=Door.make(),
+    ~actions=[Door.Open, Door.Close, Door.Kick(1)],
+    ~step=Door.step,
+    ~moves=[
+      (
+        "a kick is accepted",
+        (_: Door.t, a: Door.action, r: result<Door.t, Door.error>) =>
+          switch a {
+          | Door.Kick(_) => Result.isOk(r)
+          | _ => true
+          },
+      ),
+    ],
+    ~within=(d: Door.t) => d.opens < 2,
+    ~title="Kicks",
+    ~status=(d: Door.t) => `Opens${d.opens}`,
+  )
+
+// `~canon` stores every door shut, so the search opens it twice in a row:
+// the trace it reports does not replay through `step`.
+let verifyForgetful = () =>
+  Formal.verify(
+    ~init=Door.make(),
+    ~actions=[Door.Open],
+    ~step=Door.step,
+    ~always=[("opened at most once", (d: Door.t) => d.opens < 2)],
+    ~canon=(d: Door.t) => {...d, shut: true},
+    ~within=(d: Door.t) => d.opens < 3,
   )
 "#;
 
@@ -1531,6 +1585,8 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
             ("src/lock.test.hex", VERIFY_LOCK),
             ("src/tags.hex", "pub let size = 1\n"),
             ("src/tags.test.hex", VERIFY_TAGS),
+            ("src/kick.hex", "pub let size = 1\n"),
+            ("src/kick.test.hex", VERIFY_KICKS),
         ],
     );
     let player = play(&dir, &[]);
@@ -1548,7 +1604,7 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
         player.printed.ends_with(" (stop with Ctrl-C)\n")
             && player
                 .printed
-                .contains("hex verify: playing 5 models on http://127.0.0.1:"),
+                .contains("hex verify: playing 7 models on http://127.0.0.1:"),
         "{}",
         player.printed
     );
@@ -1588,11 +1644,165 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     // same page.
     let (_, three) = get(&player, "/verifyDoor?t=0.1.0");
     assert!(
-        three.contains(r#"<a href="/verifyDoor?t=0">Open</a>"#),
+        three.contains(r#"<a href="/verifyDoor?t=0.1.0&amp;at=1">Open</a>"#),
         "{three}"
     );
     assert!(page_text(&three).contains("opens 2"), "{three}");
     assert_eq!(get(&player, "/verifyDoor?t=0").1, opened);
+    // FV26: a cursor in the trace. After 2 of its 3 steps the page is
+    // about the state there; the step after it is ahead, and still a link.
+    let (status, middle) = get(&player, "/verifyDoor?t=0.1.0&at=2");
+    assert_eq!(status, 200);
+    let text = page_text(&middle);
+    assert!(text.contains("status Shut"), "{text}");
+    assert!(
+        text.contains("step 2, Close , changed: shut: false → true"),
+        "{text}"
+    );
+    assert!(text.contains("step 2 of 3"), "{text}");
+    for want in [
+        // The steps: done, the one the page stands on, and ahead.
+        r#"<li class="step"><a href="/verifyDoor?t=0.1.0&amp;at=1">Open</a>"#,
+        r#"<li class="now" aria-current="step"><a href="/verifyDoor?t=0.1.0&amp;at=2">Close</a>"#,
+        r#"<li class="ahead"><a href="/verifyDoor?t=0.1.0">Open</a>"#,
+        // Start, back, forward and end.
+        r#"<a href="/verifyDoor?t=0.1.0&amp;at=0">start</a><a href="/verifyDoor?t=0.1.0&amp;at=1">back</a><a href="/verifyDoor?t=0.1.0">forward</a><a href="/verifyDoor?t=0.1.0">end</a>"#,
+        // An action branches from here: the steps ahead are dropped.
+        r#"href="/verifyDoor?t=0.1.2" title="locked: false → true">Lock</a>"#,
+    ] {
+        assert!(middle.contains(want), "{want}: {middle}");
+    }
+    insta::assert_snapshot!("play_door_cursor", without_style(&middle));
+    // At the start and at the end, what does not apply is plain text.
+    let (_, first) = get(&player, "/verifyDoor?t=0.1.0&at=0");
+    assert!(
+        first.contains(r#"<span class="dim">start</span><span class="dim">back</span><a href="/verifyDoor?t=0.1.0&amp;at=1">forward</a>"#),
+        "{first}"
+    );
+    assert!(
+        page_text(&first).contains("The first state, ~init."),
+        "{first}"
+    );
+    let (_, last) = get(&player, "/verifyDoor?t=0.1.0");
+    assert!(
+        last.contains(r#"<span class="dim">forward</span><span class="dim">end</span>"#),
+        "{last}"
+    );
+    // A bad cursor is said, and taken as the end of what replays.
+    for (query, why) in [
+        ("t=0.1&at=x", "at=\"x\" is not a number of steps"),
+        ("t=0.1&at=-1", "at=\"-1\" is not a number of steps"),
+        (
+            "t=0.1&at=3",
+            "at=3 is past the end: 2 steps of the trace replay",
+        ),
+        (
+            "t=0.1.1&at=3",
+            "at=3 is past the end: 2 steps of the trace replay",
+        ),
+    ] {
+        let (status, page) = get(&player, &format!("/verifyDoor?{query}"));
+        assert_eq!(status, 200);
+        let text = page_text(&page);
+        assert!(text.contains(why), "{query}: {text}");
+        assert!(text.contains("step 2 of 2"), "{query}: {text}");
+    }
+    // A cursor on a trace that cannot be replayed to its end.
+    let (_, stopped) = get(&player, "/verifyDoor?t=0.1.1&at=1");
+    let text = page_text(&stopped);
+    assert!(
+        text.contains("The trace cannot be replayed at step 3: step rejected Close: AlreadyShut"),
+        "{text}"
+    );
+    assert!(text.contains("The steps before it replay."), "{text}");
+    assert!(text.contains("step 1 of 2"), "{text}");
+    // FV25: the table, with the row of the current status marked. In that
+    // row a status an action reaches from here is a link that takes it.
+    let table = section(&middle, "table");
+    assert!(
+        table.contains(r#"<tr class="now" aria-current="true"><th class="now" aria-current="true" scope="row">Shut</th>"#),
+        "{table}"
+    );
+    // A cell holds only where its moves went; the errors are its tooltip,
+    // and a cell with no move is a dot.
+    assert!(
+        table.contains(
+            r#"<td title="rejected: Locked"><a href="/verifyDoor?t=0.1.0">Open</a></td>"#
+        ),
+        "{table}"
+    );
+    assert!(
+        table.contains(r#"<td><a href="/verifyDoor?t=0.1.2">Shut</a></td>"#),
+        "{table}"
+    );
+    assert!(
+        table.contains(r#"<td title="rejected: AlreadyShut"><span class="dim">·</span></td>"#),
+        "{table}"
+    );
+    assert!(!page_text(table).contains("rejected"), "{table}");
+    // The other rows are plain text.
+    assert_eq!(table.matches("<a ").count(), 2, "{table}");
+    let (_, followed) = get(&player, "/verifyDoor?t=0.1.2");
+    let text = page_text(&followed);
+    assert!(
+        text.contains("status Shut") && text.contains("locked true"),
+        "{text}"
+    );
+    assert!(
+        section(&opened, "table").contains(r#"<tr class="now" aria-current="true"><th class="now" aria-current="true" scope="row">Open</th>"#),
+        "{opened}"
+    );
+    // The diagram, with the current status marked, and the one script.
+    let diagram = section(&middle, "diagram");
+    assert!(
+        diagram.contains(r#"<pre class="mermaid">stateDiagram-v2"#),
+        "{diagram}"
+    );
+    assert!(
+        diagram.contains("\n  class Shut current</pre>"),
+        "{diagram}"
+    );
+    assert!(
+        diagram.contains(r#"<script type="module">import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";"#),
+        "{diagram}"
+    );
+    assert!(middle.find(r#"id="table""#) < middle.find(r#"id="diagram""#));
+    assert_eq!(
+        middle.matches(r#"<script type="module">"#).count(),
+        1,
+        "{middle}"
+    );
+    // The only other script is the page's own, in the head: it keeps the
+    // reader's place when a link of the same model is followed, and asks
+    // for nothing.
+    let head = middle.split("</head>").next().unwrap();
+    let own = &head[head.find("<script>").expect("the page's own script")..];
+    assert!(own.contains("sessionStorage"), "{own}");
+    assert!(!own.contains("http") && !own.contains("import"), "{own}");
+    assert_eq!(middle.matches("<script").count(), 2, "{middle}");
+    // A model without a status has neither, and makes no request.
+    let (_, plain) = get(&player, "/verifyDoorWithoutAStatus?t=0");
+    let plain = plain.split("</head>").nth(1).unwrap();
+    for absent in [
+        "<script",
+        "mermaid",
+        r#"id="table""#,
+        r#"id="diagram""#,
+        "http",
+    ] {
+        assert!(!plain.contains(absent), "{absent}: {plain}");
+    }
+    // The witness the door reached loads its trace, which says so.
+    let problems = section(&start, "problems");
+    assert!(
+        problems.contains(r#"<li><span class="ok">witness "the door can be locked" is reached after 1 step</span><span class="dim"> (~reach)</span> <a href="/verifyDoor?t=2">play it</a></li>"#),
+        "{problems}"
+    );
+    let (_, locked) = get(&player, "/verifyDoor?t=2");
+    assert!(
+        page_text(&locked).contains("This is the trace of witness \"the door can be locked\"."),
+        "{locked}"
+    );
     // A rule of `~always` broken in the state reached.
     let (status, broken) = get(&player, "/verifyBuggyLock?t=0.2");
     assert_eq!(status, 200);
@@ -1600,6 +1810,68 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     assert!(text.contains("broken a locked door is shut"), "{text}");
     assert!(text.contains("status Locked"), "{text}");
     insta::assert_snapshot!("play_buggy_lock_broken", without_style(&broken));
+    // FV26: the problem is listed with a link to its trace, on its page
+    // and in the list, and the page of that trace says whose it is.
+    let (_, lock) = get(&player, "/verifyBuggyLock");
+    let problems = section(&lock, "problems");
+    assert!(
+        problems.contains(r#"<li><span class="bad">rule "a locked door is shut" is broken after 2 steps</span><span class="dim"> (~always)</span> <a href="/verifyBuggyLock?t=0.2">play it</a></li>"#),
+        "{problems}"
+    );
+    assert!(
+        page_text(&broken).contains("This is the trace of rule \"a locked door is shut\"."),
+        "{broken}"
+    );
+    assert!(
+        list.contains(r#"<a class="bad" href="/verifyBuggyLock#problems">1 problem</a>"#),
+        "{list}"
+    );
+    // A step problem loads the trace to the state before the step, where
+    // the action is shown rejected.
+    let (_, kicks) = get(&player, "/verifyKicks");
+    let problems = section(&kicks, "problems");
+    assert!(
+        problems.contains(r#"<li><span class="bad">rule "a kick is accepted" is broken by step 1, which was rejected with Never</span><span class="dim"> (~moves)</span> <a href="/verifyKicks">play to the step before it</a><span class="dim">, where </span><code>Kick(1)</code><span class="dim"> fails</span></li>"#),
+        "{problems}"
+    );
+    let text = page_text(&kicks);
+    assert!(
+        text.contains("This is the trace of rule \"a kick is accepted\"."),
+        "{text}"
+    );
+    assert!(text.contains("Kick(1) rejected: Never"), "{text}");
+    // Played on past `~within`, a status the report did not reach: no row
+    // is marked, and the diagram marks nothing.
+    let (_, far) = get(&player, "/verifyKicks?t=0.1.0.1.0");
+    let text = page_text(&far);
+    assert!(text.contains("status Opens3"), "{text}");
+    assert!(
+        text.contains("The report did not reach the status Opens3, so no row is marked."),
+        "{text}"
+    );
+    assert!(!far.contains(r#"class="now" aria-current="true""#), "{far}");
+    assert!(!far.contains("class Opens3"), "{far}");
+    assert!(
+        section(&kicks, "diagram").contains("class Opens0 current"),
+        "{kicks}"
+    );
+    // With `~canon`, a problem's trace may not replay through `step`: the
+    // page says where, as for any trace.
+    let (_, forgetful) = get(&player, "/verifyForgetful");
+    assert!(
+        section(&forgetful, "problems").contains(r#"<a href="/verifyForgetful?t=0.0">play it</a>"#),
+        "{forgetful}"
+    );
+    let (status, canon) = get(&player, "/verifyForgetful?t=0.0");
+    assert_eq!(status, 200);
+    let text = page_text(&canon);
+    for want in [
+        "This is the trace of rule \"opened at most once\".",
+        "The trace cannot be replayed at step 2: step rejected Open: AlreadyOpen",
+        "step 1 of 1",
+    ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
     // What a state, an action or an error prints is escaped.
     let (_, tags) = get(&player, "/verifyTags?t=0.0");
     assert!(!tags.contains("<b>") && !tags.contains("<i>"), "{tags}");
