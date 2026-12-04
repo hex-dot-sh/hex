@@ -65,9 +65,9 @@ Masih di sini (2026-11-14):
 | D151 | diputuskan | T236 selesai (ejaan `@deriving(Json)` dan `@Json.key` untuk derive lama); T172 dan T179 (`Query.Table`) lahir dengan ejaan baru |
 | D152 | diputuskan | aturan beberapa derive pada satu tipe; diterapkan di T236, T172 dan T179; poin 5 dilonggarkan D329 untuk membaca atribut derive lain |
 | D153 | diputuskan | `@deriving(Query.Table)` berdiri sendiri (T179 selesai) |
-| D154 | terbuka | validasi lewat `@deriving(Validate)` (M7, sesudah D150) |
+| D154 | diputuskan | Damaera 2026-12-04; `hex/validate`: aturan sebagai atribut (`@min`, `@with`), `Validate.check`, semua error dikumpulkan; bersarang ditulis terang dengan `@nested`; `Http.Request.formAs`; 422 tetap di aplikasi (M7, T416, T419) |
 | D155 | diputuskan | `Path.resolve` dan `Path.relative` membaca `Env.cwd` (T155) |
-| D156 | terbuka | `Env.all` dan `Env.load<'a>` bertipe lewat `@deriving(Json, Validate)` (M7, sesudah D154) |
+| D156 | diputuskan | Damaera 2026-12-04; `Env.all` dan `Env.load` lewat `@deriving(Json, Validate)`: teks dibaca ketat, variabel kosong dianggap tidak ada, error baca yang pertama saja lalu semua error aturan (M7, T417, T418) |
 | D157 | diputuskan | `Iter` bentuk push, `Iter.t` opaque, stdlib dipercaya menjalankan closure saat itu juga (T156) |
 | D158 | diputuskan | bentuk API `Regex` (T157) |
 | D159 | diputuskan | `hex.toml` tetap dibaca parser compiler sampai T187 (T158 selesai) |
@@ -3857,7 +3857,36 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah kalau diputuskan:** stdlib (modul `Validate`,
   `hex/validate`), `docs/roadmap.md` (M7), dan D150 (tiga tuntutan di
   atas masuk ke rancangan tingkat 1).
-- **Status:** terbuka (usulan, 2026-11-21)
+- **Dibaca ulang terhadap D329 (T402, 2026-12-04):**
+  - Ejaan mengikuti D151 dan D177: `@Validate.min(0)`, atau `@min(0)`
+    pada tipe yang menulis `@deriving(Validate)`. Sketsa di atas ditulis
+    sebelum itu.
+  - Tiap aturan adalah atribut D329 butir 4: fungsi di blok derive yang
+    dicek sebagai panggilan di tempat ia ditulis, jadi syarat trait per
+    atribut (`@min` butuh `Ord`, `@maxLength` butuh panjang) dan
+    `@with(f)` tidak butuh aturan khusus. Aturan pada field opsional
+    berlaku untuk nilainya kalau ada.
+  - Trait-nya `Validate.Rules`; `Validate.check: 'a => result<'a,
+    Validate.errors> where 'a: Validate.Rules`. `@deriving(Validate)`
+    menunjuk derive modul itu (D329 butir 6).
+  - Urutan error: urutan field, lalu urutan aturan di pustaka, bukan
+    urutan tulis atributnya.
+- **Keputusan (Damaera, 2026-12-04):** usulan (a) dengan poin 1–4, 6
+  dan 7, dan untuk tiga pertanyaan yang tersisa:
+  - **Bersarang ditulis terang** (mengubah poin 5): `@nested` pada field,
+    yang menuntut tipe field itu (atau isi `array` dan `option`-nya)
+    punya `Validate.Rules`; tanpa `@nested` field tidak dimasuki. Jadi
+    deriving tidak perlu bertanya apakah sebuah tipe punya trait.
+  - **Form dibaca ke record:** `Http.Request.formAs(req): result<'a,
+    httpError> where 'a: Json.Codec`, seperti `jsonAs`, dengan aturan teks
+    yang sama dengan `Env.load` (D156 poin 3). Field file tidak didukung
+    di jalur ini.
+  - **422 tetap di aplikasi:** `Validate.errors` punya `Json.Codec` dan
+    `Http.Schema`, jadi ditulis `Http.json(errors, ~status=422)` di
+    `toResponse`, atau dipakai sebagai tipe error sebuah route berkontrak
+    (D330), yang mengirimnya sebagai 422.
+- **Status:** diputuskan (Damaera, 2026-12-04); T402 selesai. Dibangun
+  di T416 dan T419
 
 ## [2026-11-22] D155. `Path.resolve` dan `Path.relative`: dari mana direktori kerjanya
 - **Konteks:** stdlib §4 menyebut `Path` "pure" dan memuat `resolve` dan
@@ -3942,8 +3971,26 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah kalau diputuskan:** stdlib §4 (baris `Env`),
   `lib/hex/Env.hex` (`all`, `load`), decoder Json (mode teks),
   `docs/roadmap.md` (M7).
-- **Status:** terbuka (usulan, 2026-11-22); `Env.all` dan `Env.load`
-  di M7, bersama D154
+- **Dibaca ulang terhadap D329 (T402, 2026-12-04):**
+  - Hex tidak punya argumen tipe di panggilan, jadi sketsa di atas
+    ditulis `let config: config = Env.load()?`.
+  - Mode teks (poin 3) bukan argumen decoder: `Env.load` dan `formAs`
+    memberi pembaca sebuah nilai `Json.t` khusus yang berisi teks yang
+    belum dibaca, dan `impl Json.Codec` tipe dasar (D323) membacanya
+    dengan aturan ketat poin 3. `Json.Codec` dan kode derive tidak
+    berubah; array, record bersarang dan varian dari nilai seperti itu
+    adalah error "tidak didukung".
+- **Keputusan (Damaera, 2026-12-04):** usulan disetujui, dengan:
+  - **Variabel kosong** (`PORT=`) dianggap tidak ada.
+  - **Error baca: yang pertama saja** (mengubah poin 2). Pembaca berhenti
+    di variabel pertama yang hilang atau salah bentuk, seperti `fromJson`
+    sekarang; sesudah semuanya terbaca, semua error `Validate`
+    dilaporkan, masing-masing dengan nama variabelnya. Mengumpulkan
+    semua error baca butuh intrinsik ketujuh dan arah baca kedua di
+    `Json.Codec`: dicatat di "Belum di M7".
+  - `Env.load` membaca `Env.withVars` lewat `Env.all`.
+- **Status:** diputuskan (Damaera, 2026-12-04); T402 selesai. Dibangun
+  di T417 dan T418
 
 ## [2026-11-22] D157. Bentuk `Iter`: state di closure, dan `zip`
 - **Konteks:** T156 meminta `Iter` malas dan difusi menjadi satu loop,

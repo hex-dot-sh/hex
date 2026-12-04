@@ -246,8 +246,8 @@ ditulis, dari `docs/decisions.md` saat itu:
 
 | Keputusan | Status | Yang menunggu |
 | --- | --- | --- |
-| D154 | terbuka (usulan) | `Validate`: tiga pertanyaan tersisa (form ke record, jawaban 422 bawaan, `@validate.nested`); dijawab di T402 |
-| D156 | terbuka (usulan) | `Env.all` dan `Env.load`: variabel kosong, mode `~fromText`, `Env.withVars`; dijawab di T402 |
+| D154 | diputuskan, 2026-12-04 | `Validate`: `@nested` terang, `Http.Request.formAs`, 422 tetap di aplikasi (T402; T416, T419) |
+| D156 | diputuskan, 2026-12-04 | `Env.all` dan `Env.load`: variabel kosong tidak ada, mode teks lewat nilai `Json` khusus, error baca yang pertama saja (T402; T417, T418) |
 | D329 (bentuk deriving) | diputuskan, 2026-12-04 | `derive X for record where 'field: X`, intrinsik `Fields` dan `Constructors`, atribut sebagai fungsi, fungsi bernama dihapus, generator OpenAPI dalam Hex (T401; T406–T413, T427) |
 | D330 (bentuk kontrak route) | diputuskan, 2026-12-04 | tabel bertipe dengan `@deriving(Http.Contract)`, `handlers` dan `client`, jawaban `result` (200 dan 422), `Http.Schema`, `hex api` (T403; T425–T428) |
 | D331 (rincian konstruktor) | diputuskan, 2026-12-04 | `{}` sebagai record yang semua field-nya opsional, konstruktor dari tipe yang diharapkan juga yang tidak terlihat, `open` lawan nama lokal, `Html.Css` dibiarkan (T404; T429, T430) |
@@ -425,9 +425,24 @@ T246.
     `option` di tingkat atas (percobaan T401), bentuk fungsi baca D324
     (bersama T420), serta nama, modul dan batas ukuran D326 (sebelum
     T447).
-- [ ] **T402: `Validate` dan `Env.load`** (D154, D156): kedua usulan
+- [x] **T402: `Validate` dan `Env.load`** (D154, D156): kedua usulan
   dibaca ulang terhadap hasil T401, pertanyaan yang tersisa dijawab, dan
   statusnya diubah dari terbuka. Tidak ada kode.
+
+  Catatan hasil (2026-12-04), dijawab Damaera:
+  - **D154:** aturan adalah atribut D329 (fungsi di blok derive), dengan
+    ejaan D151 dan D177 (`@min(0)`, `@Validate.min(0)`); trait-nya
+    `Validate.Rules`. Pemeriksaan bersarang ditulis terang dengan
+    `@nested`, jadi intrinsik "apakah tipe field punya trait" tidak
+    dibuat. Form dibaca ke record dengan `Http.Request.formAs`. Jawaban
+    422 tetap di aplikasi, atau lewat tipe error kontrak (D330).
+  - **D156:** `let config: config = Env.load()?`; variabel kosong
+    dianggap tidak ada; `Env.load` membaca `Env.withVars`. Mode teks
+    adalah nilai `Json.t` khusus yang dibaca `impl Json.Codec` tipe dasar
+    (D323), bukan argumen decoder.
+  - **Berbeda dari usulan D156:** error baca hanya yang pertama (variabel
+    hilang atau salah bentuk); semua error aturan `Validate` dilaporkan
+    sesudahnya.
 - [x] **T403: Bentuk kontrak route** (D143), dicatat sebagai keputusan
   dan ditanyakan: di mana kontrak ditulis (atribut di konstruktor route,
   tipe kedua di samping variant, atau fungsi handler bertipe), apa yang
@@ -617,24 +632,30 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
   `Validate.errors` yang mengumpulkan semua error dengan jalurnya dan
   punya `@deriving(Json)`, aturan bawaan (`min`, `max`, `minLength`,
   `maxLength`, `nonEmpty`, `pattern`, `email`, `url`, `oneOf`) dengan
-  `~message`, `@validate.with(f)` pada field dan pada tipe, dan
-  pemeriksaan ke dalam `array`, `option` dan tipe bersarang. Test: tiap
+  `~message`, `@with(f)` pada field dan pada tipe, dan
+  pemeriksaan ke dalam `array`, `option` dan tipe bersarang lewat
+  `@nested` (D154; trait `Validate.Rules`). Test: tiap
   aturan, urutan dan jalur error, snapshot error compile
-  (`@validate.min(1)` pada `string`), dan contoh di doc comment.
-- [ ] **T417: Mode teks decoder `Json`** (D156 poin 3): `int`, `float`,
+  (`@maxLength(1)` pada `int`, `@nested` pada tipe tanpa aturan), dan
+  contoh di doc comment.
+- [ ] **T417: Mode teks decoder `Json`** (D156 poin 3), sebagai nilai
+  `Json.t` khusus yang dibaca `impl Json.Codec` tipe dasar: `int`, `float`,
   `bool` dan `string` dari teks dengan aturan ketat, field `?` yang
   tidak ada menjadi `None`, dan error "tidak didukung dari env" untuk
   array, record bersarang dan varian. Test: tabel nilai yang diterima
   dan ditolak, termasuk di luar jangkauan tiap tipe angka.
 - [ ] **T418: `Env.all` dan `Env.load`** (D156): nama `DATABASE_URL`
-  menjadi `databaseUrl`, decode mode teks, lalu `Validate.check`; semua
-  error dikumpulkan dengan nama variabelnya; keduanya membaca
+  menjadi `databaseUrl`, decode mode teks, lalu `Validate.check`; error
+  baca yang pertama, atau semua error aturan, dengan nama variabelnya;
+  variabel kosong dianggap tidak ada; keduanya membaca
   `Env.withVars`. Test: konfigurasi lengkap, variabel hilang dan salah
-  (pesan menyebut semuanya), dan program yang keluar dengan status
+  bentuk (yang pertama disebut), beberapa aturan yang dilanggar (pesan
+  menyebut semuanya), dan program yang keluar dengan status
   bukan nol sebelum melayani apa pun.
 - [ ] **T419: `Validate` di jalur web,** menurut jawaban T402: form
-  dibaca ke record (kalau diputuskan ya), dan `Validate.errors` sebagai
-  jawaban 422 lewat `Http.json` atau di `toResponse` aplikasi. Test:
+  dibaca ke record dengan `Http.Request.formAs` (mode teks T417), dan
+  `Validate.errors` sebagai jawaban 422 lewat `Http.json` di
+  `toResponse` aplikasi. Test:
   e2e dengan `Http.test` untuk JSON dan form, dan satu form htmx yang
   menandai setiap field yang salah.
 
@@ -1269,7 +1290,8 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
 - **`Validate`:** mengubah nilai (trim, koersi; D154 poin 6) dan tipe
   dengan syarat di bahasanya.
 - **`Env.load`:** array, record bersarang dan varian dari environment
-  (D156 poin 3).
+  (D156 poin 3), dan semua error baca sekaligus (butuh intrinsik
+  `Fields.tryBuildAll` dan arah baca kedua di `Json.Codec`; D156).
 - **Test:** menyetir browser sungguhan (D188 tingkat 3), dan test `Ui`
   (M8, T305a).
 - **Kontrak:** generator untuk bahasa selain TypeScript, klien Hex
