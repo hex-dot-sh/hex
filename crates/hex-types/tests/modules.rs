@@ -381,6 +381,33 @@ fn a_test_file_sees_inside_its_modules_opaque_types() {
 }
 
 #[test]
+fn a_test_file_as_main_file_sees_its_modules_items() {
+    // The editor opens `Order.test.hex` as the main file: it sees the
+    // items of `Order`, private ones too, with or without the module
+    // name, and inside its `opaque` types, as under `hex test` (§9, D268).
+    // `Cart.test.hex` does not see inside `Order`.
+    let order = "pub opaque type t = {id: int}\n\
+         pub let make = (id: int): t => {id: id}\n\
+         let secret = 7\n";
+    let mut loader = MemoryLoader::default();
+    loader.files.insert("order.hex".into(), order.into());
+    loader
+        .files
+        .insert("cart.hex".into(), "pub let n = 1\n".into());
+    let text = "let testMake = () => Test.equal((make(1)).id + secret + Order.secret, 15)\n\
+         let testBuilt = (o: Order.t) => (o.id, Order.make(2).id, n)\n";
+    let shown = program_with("order.test.hex", text, &mut loader);
+    assert!(shown.contains("testMake"), "{shown}");
+    // `n` is Cart's, not Order's: the only error.
+    assert_eq!(shown.matches("error").count(), 1, "{shown}");
+    assert!(shown.contains("cannot find value `n`"), "{shown}");
+    let text = "let testBuilt = (o: Order.t) => o.id\n";
+    let shown = program_with("cart.test.hex", text, &mut loader);
+    assert!(shown.contains("fields of `Order.t` are private"), "{shown}");
+    assert!(shown.contains("error"), "{shown}");
+}
+
+#[test]
 fn a_module_is_named_by_its_file_alone() {
     // The first letter is raised and nothing else changes, in whatever
     // folder the file is; a folder named `testdata` is not read.

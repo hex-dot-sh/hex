@@ -4890,7 +4890,13 @@ impl Checker<'_> {
         let tests = (self.res.file_names.get(self.file as usize))
             .is_some_and(|name| crate::loader::is_test_file(name));
         let module = |id: u32| self.res.files.iter().find(|f| f.id == id).map(|f| f.def);
-        tests && module(self.file).is_some_and(|own| module(file) == Some(own))
+        // A test file that is the main file (the editor's) has no entry in
+        // `files`: `tested` is the module it tests.
+        let own = |id: u32| match id == 0 {
+            true => self.res.tested,
+            false => module(id),
+        };
+        tests && own(self.file).is_some_and(|tested| own(file) == Some(tested))
     }
 
     /// Reports a use at `span` of the fields of `id` when it is an

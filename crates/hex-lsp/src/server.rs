@@ -2349,6 +2349,58 @@ mod tests {
     }
 
     #[test]
+    fn test_files_see_the_items_of_their_module_unqualified() {
+        // Reference §9: `Store.test.hex` writes the items of `Store` with
+        // or without the module name, private ones too, and sees inside
+        // its `opaque` types. The editor opens it as the main file.
+        let dir = std::env::temp_dir().join(format!("hex-lsp-unq-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("hex.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/store.hex"),
+            "pub opaque type t = {n: int}\npub let make = (): t => {n: 2}\n\
+             pub let size = 2\nlet hidden = 3\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("src/other.hex"), "pub opaque type u = {n: int}\n").unwrap();
+        let tests = dir.join("src/store.test.hex");
+        let text =
+            "let testSize = () => Test.equal(size + Store.size + hidden + Store.hidden, 10)\n\
+                    let testOpaque = () => Test.equal(make().n, 2)\n\
+                    let testOther = (o: Other.u) => o.n\n";
+        std::fs::write(&tests, text).unwrap();
+        let analysis = check_file(Some(&tests), text, &HashMap::new());
+        // Only `Other.u`, another module's `opaque` type, stays hidden.
+        let errors = error_messages(&analysis);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].starts_with("the fields of `Other.u` are private to"),
+            "{errors:?}"
+        );
+        // Hover and definition reach the item, and the module name too.
+        let at = |needle: &str, nth: usize| {
+            text.match_indices(needle)
+                .nth(nth)
+                .map(|(i, _)| i as u32)
+                .unwrap()
+        };
+        let shown = hover(&analysis, at("size", 0))
+            .expect("hover on `size`")
+            .text;
+        assert!(shown.contains("int"), "{shown}");
+        let loc = definition(&analysis, at("hidden", 0)).expect("definition of `hidden`");
+        let file = analysis.file_name(loc.file).unwrap_or_default();
+        assert!(file.ends_with("store.hex"), "{file}");
+        assert!(hover(&analysis, at("Store", 0)).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_workspace_is_one_program_for_the_editor() {
         // T188 (D110): the editor opens one member, and definition and
         // rename still reach the others, through `{ workspace = true }`.

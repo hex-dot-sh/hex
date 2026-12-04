@@ -375,6 +375,11 @@ pub struct Resolution {
     /// The test functions of `.test.hex` files, in order, for `hex test`
     /// (stdlib §7, T76): top-level functions named `test...`.
     pub tests: Vec<DefId>,
+    /// The module a test file given as the main file tests (the editor
+    /// opens `x.test.hex` as a root): its items are in scope there as
+    /// they are for `hex test`, and the test file sees inside its `opaque`
+    /// types (§9, D268).
+    pub tested: Option<DefId>,
     /// Checked examples, `example...`, with the text of their `// Output:`
     /// comment (stdlib §7, T112). `None` when that comment is missing or
     /// not at the end; the diagnostic is already recorded.
@@ -754,6 +759,9 @@ pub fn resolve_program_at(
     }
     // The prelude open in an editor names modules as the embedded one does.
     resolver.loading_prelude = editing_prelude;
+    if resolver.root_is_test {
+        resolver.tested_module(root);
+    }
     resolver.items(&module.items, true);
     resolver.loading_prelude = false;
     resolver.res
@@ -1042,6 +1050,9 @@ struct Resolver<'a> {
     /// Whether the root file is a test file, `x.test.hex`: an editor has
     /// it open, and it may name `Test`, `Bench` and `Fuzz`.
     root_is_test: bool,
+    /// The items of the module a root test file tests, for the first
+    /// `items` call to put in scope.
+    preset: Option<Members>,
     /// The prelude file is being read: a module it names sees the prelude
     /// items above that name.
     loading_prelude: bool,
@@ -1127,6 +1138,7 @@ impl<'a> Resolver<'a> {
             probe: None,
             root_is_prelude: false,
             root_is_test: false,
+            preset: None,
             loading_prelude: false,
             std_copy: false,
             deferred_types: Vec::new(),
@@ -1319,6 +1331,16 @@ impl<'a> Resolver<'a> {
             let own = module.len() == modules.len()
                 && module.iter().zip(modules).all(|(m, n)| *m == n.text);
             if own && file.start <= path.span.start && path.span.end <= file.end {
+                if let (Some(tested), true) = (self.res.tested, self.file == 0) {
+                    // The editor's root test file: the module name is
+                    // still the module's, for hover and definition.
+                    if let Some(last) = modules.last() {
+                        self.note_module(last, tested);
+                    }
+                    if probed && self.probe.is_some_and(|at| name.span.start <= at) {
+                        self.res.module_at = Some(tested);
+                    }
+                }
                 return self.use_name(ns, &name.text, name.span);
             }
         }
@@ -2268,6 +2290,22 @@ impl<'a> Resolver<'a> {
         def
     }
 
+    /// For a root test file `x.test.hex`: loads the module `X` and puts its
+    /// items in the scope of the root, as `hex test` does by reading the
+    /// two files as one (§9). Nothing is reported when there is no `X`.
+    fn tested_module(&mut self, root: &SourceFile) {
+        let Some(name) = crate::loader::tested_module(root.name()) else {
+            return;
+        };
+        let path = vec![name];
+        let FileState::Done(def) = self.file_module(&path, Span::empty(0)) else {
+            return;
+        };
+        self.res.tested = Some(def);
+        self.preset = self.res.modules.get(&def).cloned();
+        self.test_file = Some((root.full_span(), path));
+    }
+
     /// Reads the examples in the doc comments of the file at `index` of
     /// [`Resolution::files`] as a module of their own, in the package
     /// being tested: they see the module they document as another file
@@ -2576,7 +2614,14 @@ impl<'a> Resolver<'a> {
 
     /// The items of a file or `module`, which are its members.
     fn items(&mut self, items: &[Item], top_level: bool) -> Members {
-        self.scopes.push(Scope::default());
+        let mut scope = Scope::default();
+        if let Some(tested) = self.preset.take() {
+            scope.values = tested.values;
+            scope.types = tested.types;
+            scope.constructors = tested.constructors;
+            scope.modules = tested.modules;
+        }
+        self.scopes.push(scope);
         for item in items {
             self.collect_later(item);
         }
