@@ -41,25 +41,32 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
 - Klien Http (D44), sisa Flag (D39), Crypto, `hex prof`, fuzz dan bench
 
 ## M6 — Bertipe dari SQL sampai HTML (`docs/plan-m6.md`)
-- Std inti dan import (D136): hanya modul inti yang global; `Http`,
-  `Fs`, `Crypto` dan modul lain lewat `module X = import "hex/..."`;
-  `hex/postgres` dan `hex/sqlite` bawaan tanpa `hex.toml`; file test
-  `.test.hex` dengan `Test` tanpa import
+- Std inti dan modul bawaan (D136, D138): hanya modul `lib/core` terlihat
+  di setiap file; `Http`, `Fs`, `Crypto` dan modul `hex/...` lain dipakai
+  dengan namanya, tanpa `import`; `hex/postgres` dan `hex/sqlite` bawaan
+  tanpa `hex.toml`; file test `.test.hex`
 - Web: htmx 4 bertipe dengan ekstensi resminya (D133, D134), `Alpine`
   dihapus, dan island WASM dibatalkan
-- SQL bertipe (D102): `@deriving(table)`, `Query` yang diterjemahkan ke
-  SQL saat build, migration lewat `hex db`; Postgres dan SQLite
+- SQL bertipe (D102, D140): `@deriving(Query.Table)`, `Query` yang
+  diterjemahkan ke SQL saat build, database dipilih di kode
+  (`Postgres.connect`, `Sqlite.connect`, `Sql.t<'d>`), skema di kode dan
+  migration lewat `hex db generate` dan `Query.migrate`; Postgres dan
+  SQLite, juga di satu program
 - Sisa stdlib: `Path`, `Process`, `Toml`, `Regex`, `Compress`, `Iter`,
-  `Fs.open` dengan `File`, zona waktu bernama; `Test.golden`,
+  `Fs.openFile` dengan `File`, zona waktu bernama; `Test.golden`,
   `Test.serial`, `-cover`, override `Time`/`Env`/`Log`; `hex dev`
   me-reload browser
 - Server untuk htmx 4 (D135): cookie bertanda tangan, body streaming dan
   SSE, WebSocket, form dengan field file, JSON bertipe, file statis dan
   middleware dasar
 - Route bertipe dengan pattern matching (D109, D143): route sebagai
-  variant dengan `@deriving(route)`, untuk router, link dan htmx; tanpa
-  kontrak jawaban
+  variant dengan `@deriving(Http.Route)`, untuk router, link dan htmx;
+  tanpa kontrak jawaban
 - Paket: workspace untuk monorepo (D110) dan dependency dari git (D111)
+- Diterima 2026-12-04 (T186): `examples/m6/`, workspace `contract`,
+  `api` dan `web`, jalan persis seperti ditulis dengan kedua backend di
+  macOS dan Linux; cek akhir fase (benchmark penuh, Linux x86-64)
+  menyusul
 
 ## M7 — Deriving buatan pengguna (`docs/plan-m7.md`, draf; D112, D311)
 Cakupannya dijawab 2026-12-02 (D311, D312); rencananya belum disetujui.

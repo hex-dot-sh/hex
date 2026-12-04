@@ -1,0 +1,24 @@
+// What an administrator runs beside the server: a backup of the uploaded
+// files, made by the system's `tar` (`Process.run`, never through a
+// shell).
+
+/**
+Puts the files of the folder `folder` into `archive`, a tar file
+compressed with gzip, and gives how many files it holds.
+*/
+pub let backup = (
+  folder: string,
+  archive: string,
+): result<int, Process.processError> => {
+  // `tar -C` changes its folder before it reads the files, so the archive
+  // is named by its whole path.
+  let out = Path.resolve([archive])
+  let _ = Process.run("tar", ["-czf", out, "-C", folder, "."])?
+  let listed = Process.run("tar", ["-tzf", out])?
+  Ok(
+    listed.stdout
+    ->String.split("\n")
+    ->Array.filter(line => line != "" && !line->String.endsWith("/"))
+    ->Array.length,
+  )
+}

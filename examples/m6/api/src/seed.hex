@@ -1,0 +1,62 @@
+// The notes a new database starts with: sample data, written with
+// `Query.insert` (through `Store.add`), not in a migration.
+
+/** The first notes: a few lines about what the app uses. */
+pub let notes: array<(string, string)> = [
+  (
+    "Signed cookies",
+    "The session is a cookie signed with HMAC-SHA256, which only the server reads.",
+  ),
+  (
+    "CSRF tokens",
+    "Every form that changes something sends a token that a page elsewhere cannot know.",
+  ),
+  (
+    "Server-sent events",
+    "The progress of an upload comes as a stream of events that htmx swaps in.",
+  ),
+  (
+    "WebSockets",
+    "The chat is one socket per page, and every message goes to every page.",
+  ),
+  (
+    "Multipart forms",
+    "A file comes in a multipart form, read while the handler runs.",
+  ),
+  (
+    "Static files",
+    "The style sheet is a file of the public folder, with its ETag.",
+  ),
+  (
+    "Typed routes",
+    "A route is a variant, so a link to a route that is not there does not compile.",
+  ),
+  (
+    "Typed queries",
+    "Notes are rows of a table that Query reads, each with its writer joined in.",
+  ),
+  (
+    "Gzip",
+    "The notes as JSON are compressed with gzip for a client that takes it.",
+  ),
+]
+
+/**
+Writes `notes` as the user `hex`'s, added now or at `~at`, into a
+database that has no note yet, and says how many it wrote: 0 for one
+that has notes.
+*/
+pub let run = (
+  db: Sql.t<'d>,
+  ~at: option<Date.t>=?,
+): result<int, Sql.sqlError> => {
+  if Store.count(db)? > 0 { return Ok(0) }
+  let hex = Store.signIn(db, "hex")?
+  for (title, body) in notes {
+    let _ = switch at {
+    | Some(at) => Store.add(db, hex, title, body, ~at)?
+    | None => Store.add(db, hex, title, body)?
+    }
+  }
+  Ok(Array.length(notes))
+}

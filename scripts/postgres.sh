@@ -18,7 +18,8 @@
 # by another key in tables without a primary key
 # (`postgres_and_sqlite_write_the_same_rows_by_other_keys`, T241), the
 # migrations of `hex db` and `Query.migrate` (`tests/db.rs`, T183, T228) and the acceptance of M5
-# (`m5_acceptance_links`, whose example has a test for PostgreSQL) with
+# (`m5_acceptance_links`, whose example has a test for PostgreSQL) and of
+# M6 (`m6_acceptance`, whose `api` member runs its queries there) with
 # HEX_TEST_POSTGRES set to it, and removes that container afterwards. Without HEX_TEST_POSTGRES, `cargo
 # test` skips that test.
 set -euo pipefail
@@ -79,3 +80,6 @@ cargo test -p hex-cli --test package postgres_and_sqlite -- --nocapture
 cargo test -p hex-cli --test db -- --nocapture
 # The M5 example's `testPostgres` runs its statements there too (T146).
 cargo test -p hex-cli --test e2e -- --exact m5_acceptance_links
+# The M6 example's `testPostgres` migrates and queries a database of its
+# own there (T186).
+cargo test -p hex-cli --test e2e -- --exact m6_acceptance

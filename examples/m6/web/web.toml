@@ -1,0 +1,15 @@
+# The settings of `web`: where it listens, its database, and where it
+# keeps the files visitors upload (relative to this file).
+
+[server]
+port = 8080
+
+[database]
+# `sqlite:<file>`, or `postgres://user:password@host/name`.
+url = "sqlite:web.db"
+
+[uploads]
+folder = "uploads"
+# How long each step of the work on an upload takes, so its progress
+# can be seen.
+step_ms = 100

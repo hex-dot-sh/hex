@@ -5260,10 +5260,10 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
     di `hex_doc_json_writes_one_file_with_the_modules_of_the_html`.
   - Komentar tingkat modul (`/** */` di atas file) tidak ada di modul
     stdlib yang diperiksa; T192 hanya meminta item `pub`, jadi tidak ditambah.
-- [ ] **T186: Penerimaan M6.** Aplikasi contoh `examples/m6/` jalan
+- [x] **T186: Penerimaan M6.** Aplikasi contoh `examples/m6/` jalan
   persis seperti ditulis, dengan kedua backend di macOS dan Linux.
   Aplikasi itu memakai:
-  - tabel dengan `@deriving(table)`, query `Query` dengan join, dan
+  - tabel dengan `@deriving(Query.Table)`, query `Query` dengan join, dan
     migration dari `hex db generate`, di SQLite dan Postgres;
   - halaman `Html` dengan htmx 4 dan ekstensinya (T218): pencarian
     dengan `hx-preload`, aliran SSE, obrolan WebSocket, upload multipart,
@@ -5273,13 +5273,56 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
     `Process` di satu perintah admin;
   - respons gzip lewat `Compress`;
   - test dengan `Test.golden`, `Time.withFixed` dan `-cover`;
-  - susunan workspace: `contract` (route `@deriving(route)` dan tipe
+  - susunan workspace: `contract` (route `@deriving(Http.Route)` dan tipe
     bersama), `api` dan `web`, dengan satu `hex.lock` di root, dan satu
     dependency git dari repo lokal di test.
 
   Suite dan penjaganya lolos, dan
   `README.md`, `docs/roadmap.md` serta bagian milestone di `CLAUDE.md`
   diperbarui.
+  - **Aplikasi:** catatan yang bisa dicari dan ditambah, upload, obrolan
+    dan JSON untuk program lain, dalam workspace tiga member.
+    - `contract`: `Routes` (route bertipe, dipindah dari contoh T218)
+      dan `Note` (bentuk JSON catatan).
+    - `api` (pustaka): tabel `users` dan `notes` (`@references`,
+      `@index`, `@unique`, `@maxLength`, `@defaultNow`), satu skema
+      per driver, migration-nya di `migrations/notes/` dan
+      `migrations/notes-pg/`, query atas `Sql.t<'d>` (pencarian dengan
+      penulis lewat `Query.find`, `insert`, `count`), catatan pertama
+      lewat `Query.insert`, dan `/api/notes` yang dikompres gzip kalau
+      `accept-encoding` menerimanya.
+    - `web` (program satu-satunya): contoh htmx T218 yang kini membaca
+      dari database; `web.toml` lewat `Toml` dan `Path`, nama login
+      diperiksa `Regex` dan ditulis sebagai user, form catatan baru,
+      upload disimpan di folder dan nomornya lanjut sesudah restart,
+      `web backup` lewat `tar` sistem (`Process.run`), dan `web report`
+      yang mencetak teks di README.
+  - **Tafsiran:**
+    - contoh `examples/m6/htmx/` menjadi member `web`, dan test e2e
+      `m6_htmx_example` digabung ke `m6_acceptance`;
+    - contoh yang dikirim tidak punya dependency di luar member-nya,
+      jadi tidak ada `hex.lock` di repo; test menambah dependency git
+      dari repo lokal (`hex add --git ../slug --tag v0.1.0`) ke
+      salinannya, lalu memeriksa bahwa satu `hex.lock` ditulis di root;
+    - `/api/notes` menjawab objek `{notes: [...]}`, karena array tidak
+      mengimplementasikan `Json.Codec` dan `Http.json` memerlukannya.
+  - **Test:** contract 1, api 3 (termasuk `testPostgres`), web 21
+    (`Test.golden` untuk halaman ruang, `Time.withFixed` untuk sesi dua
+    belas jam, `Process.withMock`, `Fs.withMemory`); `hex test -cover`
+    dari root. `m6_acceptance` (`crates/hex-cli/tests/e2e.rs`): `hex db
+    generate --check`, build dari root, `./web report` sama dengan
+    README, server sungguhan (login, pencarian, catatan baru, JSON gzip
+    yang dibuka `flate2`, upload, SSE, obrolan, poll, log), restart tanpa
+    seed ulang, backup, `hex test -cover`, lalu dependency git dan
+    `hex.lock`. `scripts/postgres.sh` menjalankan `m6_acceptance` juga.
+  - **Cek:** `m6_acceptance` lolos dengan Cranelift dan LLVM
+    (`HEX_E2E_RELEASE=1`) di macOS dan Linux arm64 (`--quick`). Postgres
+    diperiksa di container sendiri: `testPostgres` lolos, dan server di
+    atas Postgres melayani pencarian dan `/api/notes` dengan seed sekali.
+    Tidak ada bug compiler, runtime atau stdlib yang ditemukan; codegen
+    dan runtime tidak tersentuh.
+  - Belum: cek akhir fase (suite benchmark penuh, Linux penuh arm64 dan
+    x86-64) dan angka `docs/bench/m6.md`.
 
 ### Perbaikan di luar fase
 

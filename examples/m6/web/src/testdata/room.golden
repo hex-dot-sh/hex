@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Room</title>
+<link rel="stylesheet" href="/assets/style.css">
+<style>.show-active li.done {
+  display: none;
+}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.2" integrity="sha384-6NzMyCdh08UZ4b4M17SJJKQLdDijx4z2IqqKLKD0Q/PzCFQLpFuk3konY0WgqbTy" crossorigin="anonymous" defer>
+</script>
+<script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.2/dist/ext/hx-preload.min.js" integrity="sha384-7gaXKgQyxJfh9ekNnYPYQ27fsBHx1Qgya7sMCEFLlsW57R8l6rEnCWO8ucRcmYrP" crossorigin="anonymous" defer>
+</script>
+<script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.2/dist/ext/hx-sse.min.js" integrity="sha384-5zdqOOgEI+w1bvDhFjUeS1VYpPKkc1DFc4+WnvUe849JkM4u0s7JSeGpLon7/sRU" crossorigin="anonymous" defer>
+</script>
+<script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.2/dist/ext/hx-ws.min.js" integrity="sha384-2tSPS3KRjSfVAfeezL83qT+eILsULmjCHck8f3M58TINQlXkjmyOGSPi6Dp3PT9w" crossorigin="anonymous" defer>
+</script>
+<script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.2/dist/ext/hx-live.min.js" integrity="sha384-fdTKj2jPRchc9GMQ7jTDh2hP1iVwK9Lw+zYqovXmMFk7C3HSsvC88Mxp/0PlPB69" crossorigin="anonymous" defer>
+</script>
+<meta name="htmx-config" content="{&quot;morphIgnore&quot;:[&quot;data-htmx-powered&quot;,&quot;data-live-&quot;]}">
+</head>
+<body hx-headers:inherited="{&quot;x-csrf-token&quot;:&quot;the-token&quot;}">
+<header>
+<h1>Room</h1>
+<form action="/logout" method="post">
+<input type="hidden" name="_csrf" value="the-token">Signed in as ann <button>Sign out</button>
+</form>
+</header>
+<section id="search">
+<h2>Notes</h2>
+<form action="/search" role="search" hx-get="/search" hx-trigger="input delay:200ms" hx-target="#results">
+<input type="search" name="q" autocomplete="off">
+</form>
+<ul id="results">
+<li>
+<a href="/notes/7" hx-get="/notes/7" hx-target="#detail" hx-preload="mouseover">Typed routes</a>
+</li>
+<li>
+<a href="/notes/8" hx-get="/notes/8" hx-target="#detail" hx-preload="mouseover">Typed queries</a>
+</li>
+</ul>
+<form hx-post="/notes" hx-target="#results" hx-swap="beforeend" hx-status:4xx="swap:innerHTML target:#note-error">
+<input name="title" placeholder="Title" required>
+<textarea name="body" placeholder="What it says">
+</textarea>
+<button>Add a note</button>
+<p id="note-error" role="alert">
+</p>
+</form>
+<p>
+<a href="/api/notes">The notes as JSON</a>
+</p>
+<article id="detail">
+</article>
+</section>
+<section id="files">
+<h2>Files</h2>
+<form hx-post="/uploads" enctype="multipart/form-data" hx-target="#uploads" hx-swap="afterbegin" hx-status:4xx="swap:innerHTML target:#upload-error">
+<input type="file" name="file" required>
+<button>Upload</button>
+</form>
+<p id="upload-error" role="alert">
+</p>
+<button hx-on:click="q(&quot;closest section&quot;).toggle(&quot;.show-active&quot;)">Only the uploads at work</button>
+<ul id="uploads">
+<li id="upload-1" class="done">
+<strong>a.txt</strong> 4 bytes<small>2 lines</small>
+</li>
+</ul>
+</section>
+<section id="chat" hx-ws:connect="/chat">
+<h2>Chat</h2>
+<ul id="messages">
+</ul>
+<form hx-ws:send="">
+<input name="text" autocomplete="off" required>
+<button>Send</button>
+</form>
+</section>
+</body>
+</html>

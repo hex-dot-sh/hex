@@ -1,0 +1,123 @@
+{
+  "dialect": "sqlite",
+  "hexSnapshot": 1,
+  "schema": "notes",
+  "tables": [
+    {
+      "columns": [
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "id",
+          "nullable": false,
+          "primary": true,
+          "references": null,
+          "type": "integer",
+          "unique": false
+        },
+        {
+          "checks": [
+            "length(\"name\") <= 20"
+          ],
+          "default": null,
+          "identity": false,
+          "name": "name",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "text",
+          "unique": true
+        },
+        {
+          "checks": [],
+          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+          "identity": false,
+          "name": "joined",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "text",
+          "unique": false
+        }
+      ],
+      "indexes": [],
+      "name": "users"
+    },
+    {
+      "columns": [
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "id",
+          "nullable": false,
+          "primary": true,
+          "references": null,
+          "type": "integer",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "author_id",
+          "nullable": false,
+          "primary": false,
+          "references": {
+            "column": "id",
+            "onDelete": null,
+            "table": "users"
+          },
+          "type": "integer",
+          "unique": false
+        },
+        {
+          "checks": [
+            "length(\"title\") <= 80"
+          ],
+          "default": null,
+          "identity": false,
+          "name": "title",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "text",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "body",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "text",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+          "identity": false,
+          "name": "added",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "text",
+          "unique": false
+        }
+      ],
+      "indexes": [
+        {
+          "columns": [
+            "author_id"
+          ],
+          "name": "notes_author_id_idx",
+          "unique": false
+        }
+      ],
+      "name": "notes"
+    }
+  ]
+}

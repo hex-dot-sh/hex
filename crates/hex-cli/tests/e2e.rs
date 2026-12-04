@@ -21459,7 +21459,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     );
 }
 
-/// One exchange with the server of `m6_htmx_example`, on a connection of
+/// One exchange with the server of `m6_acceptance`, on a connection of
 /// its own that `request` closes: the head of the answer, and its body,
 /// unchunked when it came in chunks.
 fn m6_exchange(port: u16, request: &str) -> (String, String) {
@@ -21481,36 +21481,158 @@ fn m6_cookies(head: &str) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn m6_htmx_example() {
-    // T218 (D133–D135): `examples/m6/htmx` as written, in a copy, built
-    // (Cranelift here, LLVM in the release run) and served for real: the
-    // login with its CSRF token and signed cookie, the style sheet of
-    // `public/`, the page for a path no route takes, the search, an
-    // upload in a multipart form whose progress comes as server-sent
-    // events (and goes on after `Last-Event-ID`), the chat over two
-    // WebSockets, and a vote in the poll component (T232). Each request is logged with its id, the server stops
-    // with 0 and no leak, and `hex test` runs the example's tests.
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m6");
-    let dir = workdir("m6htmx");
-    copy_tree(&source, &dir);
-    let app = dir.join("htmx");
-    let _ = std::fs::remove_file(app.join("htmx"));
-    let built = build_command().current_dir(&app).output().unwrap();
-    assert!(built.status.success(), "{}", text(&built).1);
-    let port = free_port();
-    let child = Command::new(app.join("htmx"))
-        .arg(port.to_string())
-        .current_dir(&app)
+/// What `./web report` prints, as `examples/m6/README.md` shows it.
+const M6_REPORT: &str = "9 notes, then one of ann's
+/notes/4 WebSockets, by hex
+/notes/10 Hello, by ann
+GET /api/notes?q=socket: 200 gzip
+4 WebSockets (hex, 2026-12-04T09:00:00.000Z)
+10 Hello (ann, 2026-12-04T09:00:00.000Z)
+";
+
+/// The server of `m6_acceptance` on its settings `test.toml`, in `web`.
+fn m6_serve(web: &Path, port: u16) -> Served {
+    let child = Command::new(web.join("web"))
+        .arg("test.toml")
+        .current_dir(web)
         .env("HEX_LEAK_CHECK", "1")
-        .env("HTMX_COOKIE_KEY", "a cookie key of 32 bytes or more")
-        .env("HTMX_STEP_MS", "20")
+        .env("WEB_COOKIE_KEY", "a cookie key of 32 bytes or more")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
     // `stop` removes the folder it is given.
-    let served = Served::wait(child, port, workdir("m6served"));
+    Served::wait(child, port, workdir("m6served"))
+}
+
+/// The head and the bytes of the body of one answer, on a connection of
+/// its own: for a body that is not text.
+fn m6_bytes(port: u16, request: &str) -> (String, Vec<u8>) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut all = Vec::new();
+    stream.read_to_end(&mut all).unwrap();
+    let end = all
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or(all.len());
+    let head = String::from_utf8_lossy(&all[..end]).into_owned();
+    (head, all[(end + 4).min(all.len())..].to_vec())
+}
+
+/// Runs `git` in `dir`, with no settings of this machine, and checks it
+/// went well.
+fn m6_git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", text(&out).1);
+}
+
+#[test]
+fn m6_acceptance() {
+    // T186: the acceptance of M6, as `docs/plan-m6.md` writes it, in a
+    // copy of `examples/m6`, a workspace of `contract`, `api` and `web`.
+    // `hex db generate --check` finds the migrations up to date; `hex
+    // build` from the root builds `web` (Cranelift here, LLVM in the
+    // release run), whose `report` prints what the README says, with no
+    // leak. The server, on the settings of a TOML file, is tried over
+    // the wire: the login with its CSRF token and signed cookie (T218),
+    // the style sheet of `public/`, the page for a path no route takes,
+    // the search, a note added, the notes as JSON with gzip, an upload
+    // in a multipart form, saved in the folder of uploads, whose progress
+    // comes as server-sent events (and goes on after `Last-Event-ID`),
+    // the chat over two WebSockets, and a vote in the poll component
+    // (T232); started again on the same database, it keeps the notes and
+    // the files. `web backup` archives the uploads with `tar`; `hex test
+    // -cover` runs the tests of every member; and a git dependency from a
+    // repository on this machine, added to `web`, goes into the one
+    // `hex.lock` of the root.
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m6");
+    let dir = workdir("m6accept");
+    copy_tree(&source, &dir);
+    let web = dir.join("web");
+    let api = dir.join("api");
+    for written in ["web", "web.db", "uploads.tar.gz"] {
+        let _ = std::fs::remove_file(web.join(written));
+    }
+    let _ = std::fs::remove_dir_all(web.join("uploads"));
+    let hex = |args: &[&str], at: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(at)
+            .env("HEX_CACHE", dir.join("cache"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap()
+    };
+
+    // The workspace: three members, and no lock while nothing outside it
+    // is a dependency; the migrations of both schemas match the tables.
+    let root = std::fs::read_to_string(dir.join("hex.toml")).unwrap();
+    assert!(
+        root.contains("members = [\"contract\", \"api\", \"web\"]"),
+        "{root}"
+    );
+    for member in [".", "contract", "api", "web"] {
+        assert!(!dir.join(member).join("hex.lock").exists(), "{member}");
+    }
+    for schema in ["notes", "notes-pg"] {
+        let folder = api.join("migrations").join(schema);
+        assert!(folder.join("0001_init.sql").is_file(), "{schema}");
+        assert!(folder.join("snapshot.json").is_file(), "{schema}");
+    }
+    let checked = hex(&["db", "generate", "--check"], &api);
+    let (stdout, stderr) = text(&checked);
+    assert!(checked.status.success(), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("every schema matches its migrations"),
+        "{stdout}"
+    );
+
+    // Built from the root: `web`, the one program of the workspace.
+    let built = build_command().current_dir(&dir).output().unwrap();
+    assert!(built.status.success(), "{}", text(&built).1);
+    assert!(web.join("web").is_file());
+    assert!(!api.join("api").exists());
+    let ran = Command::new(web.join("web"))
+        .arg("report")
+        .current_dir(&web)
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&ran);
+    assert_eq!(stderr, "");
+    assert_eq!(stdout, M6_REPORT);
+    assert!(ran.status.success());
+    let readme = std::fs::read_to_string(source.join("README.md")).unwrap();
+    assert!(readme.contains(&stdout), "the README shows what it prints");
+
+    // The server, on settings of its own: a free port, a database file,
+    // and a folder of uploads beside them.
+    let port = free_port();
+    std::fs::write(
+        web.join("test.toml"),
+        format!(
+            "[server]\nport = {port}\n\n[database]\nurl = \"sqlite:{}\"\n\n\
+             [uploads]\nfolder = \"files\"\nstep_ms = 20\n",
+            web.join("test.db").display()
+        ),
+    )
+    .unwrap();
+    let served = m6_serve(&web, port);
     let get = |path: &str, headers: &str| {
         m6_exchange(
             port,
@@ -21529,7 +21651,8 @@ fn m6_htmx_example() {
     };
 
     // The login page, with the token of its form and the cookie it goes
-    // with; the form without the token, then with it.
+    // with; the form without the token, then with a name that is none,
+    // then with one.
     let (head, page) = get("/", "");
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
     assert!(page.contains("<h1>Sign in</h1>"), "{page}");
@@ -21548,6 +21671,13 @@ fn m6_htmx_example() {
     let with_csrf = format!("{form}cookie: {}\r\n", csrf[0]);
     let (head, _) = post("/login", &with_csrf, "name=ann");
     assert!(head.starts_with("HTTP/1.1 403"), "{head}");
+    let (head, refused) = post(
+        "/login",
+        &with_csrf,
+        &format!("_csrf={token}&name=%3Cann%3E"),
+    );
+    assert!(head.starts_with("HTTP/1.1 400"), "{head}");
+    assert!(refused.contains("a name is a letter"), "{refused}");
     let (head, _) = post("/login", &with_csrf, &format!("_csrf={token}&name=ann"));
     assert!(head.starts_with("HTTP/1.1 303"), "{head}");
     assert!(head.contains("\r\nlocation: /\r\n"), "{head}");
@@ -21557,6 +21687,7 @@ fn m6_htmx_example() {
     let (_, room) = get("/", &cookie);
     assert!(room.contains("Signed in as ann "), "{room}");
     assert!(room.contains("hx-ws:connect=\"/chat\""), "{room}");
+    assert!(room.contains(">Typed queries</a>"), "{room}");
 
     // The style sheet, and a path no route takes.
     let (head, style) = get("/assets/style.css", "");
@@ -21567,35 +21698,78 @@ fn m6_htmx_example() {
     );
     assert_eq!(
         style,
-        std::fs::read_to_string(source.join("htmx/public/style.css")).unwrap()
+        std::fs::read_to_string(source.join("web/public/style.css")).unwrap()
     );
     let (head, missing) = get("/no/such/page", "");
     assert!(head.starts_with("HTTP/1.1 404"), "{head}");
     assert!(missing.contains("<h1>No such page</h1>"), "{missing}");
 
-    // The search, as htmx asks it.
+    // The search, as htmx asks it; a note added, which the search finds
+    // then, with its writer.
     let (_, found) = get("/search?q=socket", "hx-request: true\r\n");
     assert_eq!(
         found,
         "<li><a href=\"/notes/4\" hx-get=\"/notes/4\" hx-target=\"#detail\" \
          hx-preload=\"mouseover\">WebSockets</a></li>"
     );
+    let htmx = format!("{form}{cookie}hx-request: true\r\nx-csrf-token: {token}\r\n");
+    let (head, added) = post("/notes", &htmx, "title=Sockets&body=One+per+page.");
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(added.contains(">Sockets</a></li>"), "{added}");
+    let (_, found) = get("/search?q=socket", "hx-request: true\r\n");
+    assert!(found.contains(">Sockets</a>"), "{found}");
+    let (_, shown) = get("/notes/10", "hx-request: true\r\n");
+    assert!(
+        shown.contains("<p>One per page.</p><small>ann, "),
+        "{shown}"
+    );
+
+    // The notes as JSON, compressed with gzip for a client that takes it.
+    let ask_json = |accept: &str| {
+        m6_bytes(
+            port,
+            &format!(
+                "GET /api/notes?q=socket HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\
+                 accept-encoding: {accept}\r\n\r\n"
+            ),
+        )
+    };
+    let (head, zipped) = ask_json("gzip, br");
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(head.contains("\r\ncontent-encoding: gzip\r\n"), "{head}");
+    assert!(head.contains("\r\nvary: accept-encoding\r\n"), "{head}");
+    let mut json = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&zipped[..]), &mut json)
+        .unwrap();
+    let (head, plain) = ask_json("identity");
+    assert!(!head.contains("content-encoding"), "{head}");
+    assert_eq!(json.as_bytes(), &plain[..]);
+    let notes: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let titles: Vec<&str> = notes["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["WebSockets", "Sockets"], "{json}");
 
     // An upload: the token in the header, as the page has htmx send it.
     let boundary = "----hexboundary7";
-    let body = format!(
-        "--{boundary}\r\ncontent-disposition: form-data; name=\"file\"; filename=\"lines.txt\"\r\n\
-         content-type: text/plain\r\n\r\none\ntwo\nthree\r\n--{boundary}--\r\n"
-    );
+    let upload = |name: &str| {
+        format!(
+            "--{boundary}\r\ncontent-disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\
+             content-type: text/plain\r\n\r\none\ntwo\nthree\r\n--{boundary}--\r\n"
+        )
+    };
     let multipart = format!(
         "content-type: multipart/form-data; boundary={boundary}\r\n{cookie}hx-request: true\r\n"
     );
-    let (head, _) = post("/uploads", &multipart, &body);
+    let (head, _) = post("/uploads", &multipart, &upload("lines.txt"));
     assert!(head.starts_with("HTTP/1.1 403"), "{head}");
     let (head, uploaded) = post(
         "/uploads",
         &format!("{multipart}x-csrf-token: {token}\r\n"),
-        &body,
+        &upload("lines.txt"),
     );
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
     assert!(
@@ -21708,12 +21882,9 @@ fn m6_htmx_example() {
             })
             .collect()
     };
-    let vote = format!(
-        "content-type: application/x-www-form-urlencoded\r\n{cookie}hx-request: true\r\nx-csrf-token: {token}\r\n"
-    );
     let (head, answer) = post(
         "/_component/poll/%22Yes%22",
-        &vote,
+        &htmx,
         &format!("model={}", encode(&model)),
     );
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
@@ -21721,7 +21892,7 @@ fn m6_htmx_example() {
     let forged = model.replace("\"yes\":0", "\"yes\":9");
     let (head, _) = post(
         "/_component/poll/%22Yes%22",
-        &vote,
+        &htmx,
         &format!("model={}", encode(&forged)),
     );
     assert!(head.starts_with("HTTP/1.1 400"), "{head}");
@@ -21729,9 +21900,20 @@ fn m6_htmx_example() {
     let ended = served.stop();
     assert_eq!(ended.status, 0, "{}", ended.stderr);
     assert_eq!(ended.stdout, format!("listening on :{port}\n"));
-    // Each request is logged with its id, and the forms refused say why;
-    // nothing else, and no leak.
-    for line in ended.stderr.lines() {
+    // The first notes are written once; then each request is logged with
+    // its id, and the forms refused say why; nothing else, and no leak.
+    assert!(
+        ended.stderr.starts_with("time=")
+            && ended
+                .stderr
+                .lines()
+                .next()
+                .unwrap()
+                .contains("level=INFO msg=\"wrote the first notes\" notes=9"),
+        "{}",
+        ended.stderr
+    );
+    for line in ended.stderr.lines().skip(1) {
         let request = line.contains("level=INFO msg=request ") && line.contains(" id=");
         assert!(
             request || line.contains("msg=\"csrf refused\""),
@@ -21744,14 +21926,130 @@ fn m6_htmx_example() {
         "{}",
         ended.stderr
     );
+    // The upload is in the folder the settings name.
+    assert_eq!(
+        std::fs::read_to_string(web.join("files/1-lines.txt")).unwrap(),
+        "one\ntwo\nthree"
+    );
 
-    let tested = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .arg("test")
-        .current_dir(&app)
+    // Started again on the same database and folder, with the same key,
+    // so the cookies still hold: the notes are kept and not written again,
+    // and a new upload does not take the id of the one saved before.
+    let served = m6_serve(&web, port);
+    let (_, found) = get("/search?q=socket", "hx-request: true\r\n");
+    assert!(found.contains(">Sockets</a>"), "{found}");
+    let (head, uploaded) = post(
+        "/uploads",
+        &format!("{multipart}x-csrf-token: {token}\r\n"),
+        &upload("more.txt"),
+    );
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(
+        uploaded.contains("hx-sse:connect=\"/uploads/2/progress\""),
+        "{uploaded}"
+    );
+    let ended = served.stop();
+    assert_eq!(ended.status, 0, "{}", ended.stderr);
+    assert!(
+        !ended.stderr.contains("wrote the first notes"),
+        "{}",
+        ended.stderr
+    );
+    assert!(!ended.stderr.contains("leak"), "{}", ended.stderr);
+    assert!(web.join("files/2-more.txt").is_file());
+
+    // A backup of the uploads, made by `tar`.
+    let backed = Command::new(web.join("web"))
+        .args(["backup", "files.tar.gz", "test.toml"])
+        .current_dir(&web)
+        .env("HEX_LEAK_CHECK", "1")
         .output()
         .unwrap();
+    let (stdout, stderr) = text(&backed);
+    assert!(backed.status.success(), "{stderr}");
+    assert_eq!(stdout, "files.tar.gz: 2 files of files/\n");
+    let listed = Command::new("tar")
+        .args(["-tzf", "files.tar.gz"])
+        .current_dir(&web)
+        .output()
+        .unwrap();
+    assert!(
+        text(&listed).0.contains("1-lines.txt"),
+        "{}",
+        text(&listed).0
+    );
+
+    // The tests of every member, with coverage. A PostgreSQL server in
+    // HEX_TEST_POSTGRES is passed on to them, for `api`'s `testPostgres`.
+    let tested = hex(&["test", "-cover"], &dir);
     let (stdout, stderr) = text(&tested);
     assert!(tested.status.success(), "{stdout}{stderr}");
-    assert!(stdout.contains("12 tests"), "{stdout}");
+    for line in [
+        "ok    contract  1 test",
+        "ok    api  3 tests",
+        "ok    web  21 tests",
+    ] {
+        assert!(stdout.contains(line), "{stdout}");
+    }
+    assert!(stdout.contains("coverage: "), "{stdout}");
+    assert!(stdout.contains("src/store.hex:"), "{stdout}");
+
+    // A git dependency from a repository on this machine, added to `web`:
+    // its `hex.toml` names it, and the one `hex.lock`, in the root, has
+    // its commit, and the folder relative to the root.
+    let slug = dir.join("slug");
+    std::fs::create_dir_all(slug.join("src")).unwrap();
+    std::fs::write(
+        slug.join("hex.toml"),
+        "[package]\nname = \"slug\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        slug.join("src/words.hex"),
+        "/** `text` in lower case, with a `-` between its words. */\n\
+         pub let slug = (text: string): string =>\n  \
+         text->String.toLowerCase->String.split(\" \")->Array.filter(w => w != \"\")->Array.join(\"-\")\n",
+    )
+    .unwrap();
+    m6_git(&slug, &["init", "-q", "."]);
+    m6_git(&slug, &["add", "-A"]);
+    m6_git(&slug, &["commit", "-q", "-m", "slug"]);
+    m6_git(&slug, &["tag", "v0.1.0"]);
+    let added = hex(&["add", "--git", "../slug", "--tag", "v0.1.0"], &web);
+    assert!(added.status.success(), "{}", text(&added).1);
+    let manifest = std::fs::read_to_string(web.join("hex.toml")).unwrap();
+    assert!(
+        manifest.contains("slug = { git = \"../slug\", tag = \"v0.1.0\" }"),
+        "{manifest}"
+    );
+    assert!(!web.join("hex.lock").exists());
+    let lock = std::fs::read_to_string(dir.join("hex.lock")).unwrap();
+    assert!(
+        lock.contains("[[git]]\nname = \"slug\"\ngit = \"slug\"\ntag = \"v0.1.0\"\ncommit = "),
+        "{lock}"
+    );
+    std::fs::write(
+        web.join("src/tags.hex"),
+        "/** The tag of a note's title. */\n\
+         pub let of = (title: string): string => Slug.Words.slug(title)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        web.join("src/tags.test.hex"),
+        "let testATagIsTheSlugOfTheTitle = () =>\n  \
+         Test.equal(of(\"Typed  Queries\"), \"typed-queries\")\n",
+    )
+    .unwrap();
+    let mut build = build_command();
+    let built = build
+        .current_dir(&dir)
+        .env("HEX_CACHE", dir.join("cache"))
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", text(&built).1);
+    let tested = hex(&["test", "-p", "web"], &dir);
+    let (stdout, stderr) = text(&tested);
+    assert!(tested.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("ok    web  22 tests"), "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }

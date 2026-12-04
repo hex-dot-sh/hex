@@ -41,15 +41,14 @@ biasa, LLVM 19 untuk `--release`. Ringkasan M5 ada di `docs/plan-m5.md`
 (T117–T199 dan T206–T208, perbaikan R6–R17; keputusan D83–D130), dan angka
 akhirnya di `docs/bench/m5.md`.
 
-M6 sedang dikerjakan: `docs/plan-m6.md` disetujui 2026-11-20 (T154
-dan seterusnya; keputusan D131–D140 dan yang lebih lama yang disebut di
-sana). Yang terbawa dari M5:
-- array record datar, yang D132 pindahkan ke M6 dengan benchmark lebih
-  dulu (fase F5: T229 dan T230). F12 selesai: T200 (inlining di IR Hex untuk `--release`), T201
-  (string sampai 7 byte di dalam nilainya, D131), T202 (konstruktor
-  tanpa isi dan `option` dari objek tanpa objek sendiri, D132) dan T203
-  (cek batas yang terbukti aman dihapus). Cek penuh akhir fase lolos
-  (2026-11-20, macOS dan Linux);
+M6 diterima (T186, 2026-12-04): `examples/m6/`, sebuah workspace
+(`contract`, `api`, `web`) dengan tabel `Query`, htmx 4, `Toml`, `Path`,
+`Regex`, `Process` dan gzip, jalan persis seperti ditulis dengan kedua
+backend di macOS dan Linux arm64 (test e2e `m6_acceptance`). Daftar
+tugasnya di `docs/plan-m6.md` (disetujui 2026-11-20; keputusan D131–D140
+dan yang lebih lama yang disebut di sana). Yang tersisa:
+- cek akhir fase: suite benchmark penuh dan Linux penuh di arm64 dan
+  x86-64, lalu angka akhir di `docs/bench/m6.md`;
 - Windows (T142–T144) ditunda di semua milestone (D113).
 
 Yang tetap berlaku (cara verifikasi diputuskan Damaera, 2026-11-19):
@@ -87,8 +86,9 @@ tidak ikut, dan nama modul unik per paket (D145). Urutan pencarian:
 paket sendiri, `hex.toml`, modul bawaan, lalu modul inti (D144).
 
 Program contoh untuk test ada di `examples/m1/` (target M1),
-`examples/todo-api/` (target M2), `examples/m4/` (target M4) dan
-`examples/m5/` (target M5). Benchmark ada di `bench/` (T78).
+`examples/todo-api/` (target M2), `examples/m4/` (target M4),
+`examples/m5/` (target M5) dan `examples/m6/` (target M6). Benchmark ada
+di `bench/` (T78).
 
 ## Aturan kerja
 - Kerjakan satu tugas kecil per kali, sesuai rencana milestone yang

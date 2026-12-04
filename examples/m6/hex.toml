@@ -1,0 +1,4 @@
+# The workspace of the M6 example: the routes and types both sides share
+# (`contract`), the database and its JSON (`api`), and the pages (`web`).
+[workspace]
+members = ["contract", "api", "web"]

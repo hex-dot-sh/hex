@@ -1,0 +1,22 @@
+// The tables of the notes, as records (D102): who signs in, and what they
+// write. `hex db generate` writes their migrations from `Schemas`.
+
+/** A visitor who has signed in once: the name is theirs from then on. */
+@deriving(Query.Table)
+@name("users")
+pub type user = {
+  @primary @autoIncrement id: int,
+  @unique @maxLength(20) name: string,
+  @defaultNow joined: Date.t,
+}
+
+/** A note, written by a user. */
+@deriving(Query.Table)
+@name("notes")
+pub type note = {
+  @primary @autoIncrement id: int,
+  @references(user) @index authorId: int,
+  @maxLength(80) title: string,
+  body: string,
+  @defaultNow added: Date.t,
+}

@@ -1,6 +1,7 @@
-// The routes, written once for the router and the pages (D109, D143).
+// The routes, written once for the router, the links and the htmx
+// attributes of the pages (D109, D143), and for a client of the JSON API.
 
-/** The routes of the app; `App.routes` answers each one. */
+/** The routes of the app; `App.routes` of `web` answers each one. */
 @deriving(Http.Route)
 pub type t =
   | @Http.Route.get("/") Home
@@ -8,7 +9,9 @@ pub type t =
   | @Http.Route.post("/logout") Logout
   | @Http.Route.get("/search") Search({q?: string})
   | @Http.Route.get("/notes/:id") Note({id: int})
+  | @Http.Route.post("/notes") AddNote
   | @Http.Route.post("/uploads") Upload
   | @Http.Route.get("/uploads/:id/progress") Progress({id: int})
   | @Http.Route.get("/chat") Chat
   | @Http.Route.get("/poll") Poll
+  | @Http.Route.get("/api/notes") ApiNotes({q?: string})
