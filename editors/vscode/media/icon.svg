@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- The same shapes as make-icon.mjs draws. -->
+  <rect width="256" height="256" rx="48" fill="#14161c"/>
+  <polygon points="220,128 174,207.7 82,207.7 36,128 82,48.3 174,48.3" fill="#f5a623"/>
+  <polygon points="206,128 167,195.6 89,195.6 50,128 89,60.4 167,60.4" fill="#14161c"/>
+  <path d="M98 90h16v30h28V90h16v76h-16v-30h-28v30H98z" fill="#f4f1ea"/>
+</svg>

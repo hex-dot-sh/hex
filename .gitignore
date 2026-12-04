@@ -4,6 +4,7 @@ target/
 .DS_Store
 editors/vscode/node_modules
 editors/vscode/out
+editors/vscode/dist
 /bench/results.tsv
 /bench/_build
 /bench/_opam

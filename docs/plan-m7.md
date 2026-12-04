@@ -715,7 +715,7 @@ ke marketplace dan membuka pull request ke repo orang lain dilakukan
 dengan akun Damaera dan atas persetujuannya per kali; tugas di sini
 menyiapkan paket, skrip dan isinya.
 
-- [ ] **T437: Ekstensi VS Code siap terbit.** `editors/vscode/`:
+- [x] **T437: Ekstensi VS Code siap terbit.** `editors/vscode/`:
   README berbahasa Inggris (pewarnaan, LSP, cara mendapat `hex`),
   lisensi, ikon dan `CHANGELOG`; klien LSP dibundel menjadi satu file;
   `hex` dicari di `hex.serverPath`, `~/.hex/bin/hex`, lalu `PATH`
@@ -727,6 +727,58 @@ menyiapkan paket, skrip dan isinya.
   kode klien, tanpa sumber dan `node_modules` yang tidak perlu); dan
   ekstensi dipasang dari `.vsix` di VS Code dan Cursor sekali, dengan
   daftar periksa di README.
+
+  Catatan hasil (2026-12-04):
+  - **Alat kerja baru, ditanyakan dan disetujui Damaera sekali:**
+    `@vscode/vsce` (membungkus `.vsix`), `esbuild` (satu file klien),
+    `vscode-textmate` dan `vscode-oniguruma` (untuk T438), semuanya
+    `devDependencies` di `editors/vscode`; `vscode-languageclient`
+    pindah ke sana juga karena dibundel. Tidak ada dependency Rust baru.
+  - **Pencarian `hex`** ada di `src/server.ts`, terpisah dari VS Code
+    supaya bisa dites: `hex.serverPath` (kalau diisi dan salah, pesan
+    menyebut setting itu dan tidak ada yang lain dicoba), `target/debug`
+    lalu `target/release` hanya di folder yang repo Hex sendiri
+    (`crates/hex-cli/Cargo.toml` ada) *dan* dipercaya
+    (`workspace.isTrusted`: folder asing bisa berisi program bernama
+    itu), `~/.hex/bin/hex`, lalu `hex` di `PATH` yang lebih dulu ditanya
+    `hex lsp --help` karena program lain juga bernama `hex` (Elixir).
+    Urutan repo di depan `~/.hex/bin` adalah pilihan saya: rencana hanya
+    menyebut tiga yang lain. 13 test, termasuk Windows dan `isHex`
+    dengan skrip sungguhan.
+  - **Tanpa `hex`:** pewarnaan jalan, satu pesan dengan tombol ke
+    `https://hex.sh/install`. Alamat itu baru ada saat situs terbit
+    (D251); sebelum itu tombolnya membuka halaman kosong.
+  - **Paket:** `scripts/vscode-package.sh` menulis
+    `target/vscode/hex-0.1.0.vsix` (10 file, 92 KB; klien 350 KB
+    di-minify), lalu `scripts/vscode-check-vsix.sh` memeriksa isinya
+    (daftar file yang boleh ada, `dist/extension.js` tidak lagi
+    `require` `vscode-languageclient`, `package.json` hanya menyebut
+    file yang ada dan tanpa `dependencies`). `test/vsix.test.mjs`
+    menjalankan keduanya dan lima kasus rusak (sumber, `node_modules`,
+    tanpa grammar, klien tidak dibundel, `dependencies`). Versi 0.1.0
+    (tadinya 0.0.1) supaya sama dengan `CHANGELOG`.
+  - **Dokumen:** README berbahasa Inggris, `CHANGELOG.md`, ikon
+    (`media/icon.png`, digambar `media/make-icon.mjs` tanpa pustaka
+    gambar; sumbernya `icon.svg`), dan `LICENSE`. `editors/README.md`
+    (tidak ikut paket) memuat cara kerja dan daftar periksa tangan.
+  - **Pemeriksaan tangan:** dikerjakan sebagian. Paket yang sama
+    berhasil dipasang oleh VS Code dan Cursor (`--install-extension`
+    ke folder ekstensi dan data sementara, jadi editor Damaera tidak
+    tersentuh) dan keduanya menaruh semua file. **Belum:** membuka
+    editor pada `examples/m1` (pewarnaan, diagnostik, hover, definisi,
+    format) dan jalur tanpa `hex`; tidak ada layar yang bisa saya lihat.
+    Itu milik Damaera, dengan daftar periksa dan perintahnya di
+    `editors/README.md`.
+  - **Terbuka untuk Damaera (T439):** nama penerbit (`hex` di
+    `package.json` belum tentu tersedia); `LICENSE` ekstensi menulis
+    "Copyright (c) the Hex authors", memuat MIT dan hanya menaut ke teks
+    Apache-2.0, karena repo belum punya file lisensi sama sekali meski
+    `Cargo.toml` menyebut `MIT OR Apache-2.0`; tidak ada `repository`
+    di `package.json` karena repo tidak punya remote (vsce dipanggil
+    dengan `--allow-missing-repository`).
+  - **Symlink lama:** `~/.cursor/extensions/hex.hex-0.0.1` menaut ke
+    `editors/vscode` dan sekarang memuat `dist/extension.js`, yang
+    dibangun `npm run build` (tidak di-commit): jalankan sekali.
 - [ ] **T438: Grammar TextMate yang dijaga.**
   `syntaxes/hex.tmLanguage.json` mencakup reference §1 dan yang ada
   sekarang: kata kunci, angka dengan akhiran, string dan interpolasi
