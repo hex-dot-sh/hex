@@ -212,8 +212,10 @@ Sama dengan M6, ditambah:
   `bench/check.sh --stats-only`. Derive yang tidak mencapai angka lamanya
   tidak dipindah, dan sebabnya dicatat.
 - **Satu tugas compiler per kali.** F1, F2 dan F6 menyentuh `hex-types`
-  dan dikerjakan berurutan. F4 hanya menyentuh `lib/`, dan F7 hanya
-  `hex-runtime` dan `lib/hex/Turso.hex`.
+  dan dikerjakan berurutan. F4 menyentuh `lib/`, kecuali T421, yang
+  menambah satu nama di `hex-types` dan tempat panggilan di
+  `hex-codegen` (D333 (a), (i)); F7 hanya `hex-runtime` dan
+  `lib/hex/Turso.hex`.
 - **Tanpa dependency besar baru.** Replikasi tidak menyalakan fitur
   `sync` crate `turso` (tokio, hyper), kecuali T431 memutuskan lain dan
   itu ditanyakan.
@@ -233,7 +235,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D177, D178 | Atribut derive boleh pendek (`@key`) di tipe yang punya derive-nya; nama dekorator bahasa dilindungi, dan derive buatan pengguna mendapat cek yang sama di deklarasinya | T409 |
 | D207 | Trait `Json.Codec` dari `@deriving(Json)`, `jsonAs` dan `Http.json` | T413, T426 |
 | D109, D143 | Route tanpa kontrak di M6. Kontrak di M7, dirancang bersama generator OpenAPI dan TypeScript dan lapisan refleksi; syaratnya: route tetap terpisah dari kontrak, tetapi tetap aman | F5 |
-| D188 | Pustaka test web tingkat (1), mirip test Phoenix: satu nilai sesi yang dialirkan dengan `->`; aksi htmx membaca atributnya dan memanggil `Http.test`. Menyetir browser tidak dibuat. Kosakata bersama dengan `Ui` masih usulan | F4 |
+| D188 | Pustaka test web tingkat (1), mirip test Phoenix: satu nilai sesi yang dialirkan dengan `->`; aksi htmx membaca atributnya dan memanggil `Http.test`. Menyetir browser tidak dibuat. Kosakata bersama dengan `Ui`: D333 (j) | F4 |
 | D260, D276 | Konstruktor tanpa record untuk record yang semua field-nya opsional (C), dan konstruktor dikenali dari tipe yang diharapkan (C): dicatat untuk M7, masuk lewat D311 | T404, T429, T430 |
 | D137, D140 | Penerjemah `Query` tetap di compiler; pindah ke `hex/query` dan dialek dari pustaka ditinjau di M7 | T415 |
 | D322 | Tujuh usulan dari temuan dogfooding dan penerimaan M6 masuk draf sebagai keputusan terbuka, dengan tiga perbaikan cara kerja (2026-12-04) | T443–T450; T401, T404, T410, T413, T430 |
@@ -251,11 +253,11 @@ ditulis, dari `docs/decisions.md` saat itu:
 | D329 (bentuk deriving) | diputuskan, 2026-12-04 | `derive X for record where 'field: X`, intrinsik `Fields` dan `Constructors`, atribut sebagai fungsi, fungsi bernama dihapus, generator OpenAPI dalam Hex (T401; T406–T413, T427) |
 | D330 (bentuk kontrak route) | diputuskan, 2026-12-04 | tabel bertipe dengan `@deriving(Http.Contract)`, `handlers` dan `client`, jawaban `result` (200 dan 422), `Http.Schema`, `hex api` (T403; T425–T428) |
 | D331 (rincian konstruktor) | diputuskan, 2026-12-04 | `{}` sebagai record yang semua field-nya opsional, konstruktor dari tipe yang diharapkan juga yang tidak terlihat, `open` lawan nama lokal, `Html.Css` dibiarkan (T404; T429, T430) |
-| API test halaman | belum ditulis | nama modul, pencarian, cara membaca halaman, cookie dan CSRF, cakupan htmx, kosakata bersama `Ui` (T420) |
+| D333 (API test halaman) | diputuskan, 2026-12-04 | modul test `PageTest`; sesi sebagai nilai (`visit`, `goto`); pemeriksaan mengembalikan `unit`; pencarian `Role`, `Any`, `Label`, `Text` dan `Css` bertipe; halaman dibaca dari `Html.t`; cookie, redirect dan CSRF seperti browser; pemicu, swap dan header htmx 4; baris kegagalan dari compiler; kosakata bersama `Ui` (T420; T445, T421–T424, dan T305a di M8) |
 | bentuk replikasi | belum ditulis | letak replikasi, transport, tulis dari replica, "baca tulisanku sendiri", ganti penulis (T431) |
 | tinjauan D137 | belum ditulis | `Query` ke pustaka: tetap, atau dijadwalkan (T415) |
 | D323 | diputuskan (a), 2026-12-04 | `Json.Codec` untuk `array`, `option`, `Map` dan tipe dasar; daftar tipenya (T443, lalu T444) |
-| D324 | diputuskan (a), 2026-12-04 | cara membaca `Html.t` dari luar stdlib; dijawab bersama API test halaman (T443, T420, lalu T445) |
+| D324 | diputuskan (a), 2026-12-04 | cara membaca `Html.t` dari luar stdlib; bentuknya `Html.nodes` dan `Html.Node.t` (D333 (e)) (T443, T420, lalu T445) |
 | D325 | diputuskan (a), 2026-12-04 | template string beberapa baris, mengubah D23 (T443, lalu T446) |
 | D326 | diputuskan (a), 2026-12-04 | isi file saat compile: nama, modul, satu file atau folder (T443, lalu T447) |
 | D327 | diputuskan (c), 2026-12-04 | `hex new` dan `hex init`: isi paket baru dan templatnya (T443, lalu T448) |
@@ -297,9 +299,10 @@ lib/core
 lib/hex
   Validate  hex/validate, seluruhnya dalam Hex (D154)
   Env       all, load (D156)
-  Http      kontrak dan klien bertipe (D143); pustaka test halaman
-            (D188; nama modulnya dari T420)
-  Html      pandangan baca untuk `Html.t` (D324)
+  Http      kontrak dan klien bertipe (D143)
+  PageTest  pustaka test halaman, modul test (D188, D333)
+  Html      pandangan baca untuk `Html.t`: `Html.nodes` dan
+            `Html.Node.t` (D324, D333)
   Turso     pilihan penulis atau replica saat connect (T431)
   Flag, Sql derive lama, dipindah ke Hex atau tinggal (T414)
 editors
@@ -723,9 +726,13 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
 
 ### F4. Pustaka test tingkat halaman (D188)
 
-Hanya menyentuh `lib/` dan test; boleh sejajar dengan F1–F3.
+Menyentuh `lib/` dan test, kecuali T421 (satu nama di `hex-types` dan
+tempat panggilan di `hex-codegen`, D333 (a) dan (i)); selebihnya boleh
+sejajar dengan F1–F3. Bentuknya D333, dan stdlib §7 "Page tests" adalah
+acuannya: yang tidak dijawab di sana dicatat sebagai keputusan baru di
+tugasnya, bukan ditebak.
 
-- [ ] **T420: Bentuk API,** dicatat sebagai keputusan dan ditanyakan:
+- [x] **T420: Bentuk API,** dicatat sebagai keputusan dan ditanyakan:
   nama modul; nilai sesi; pencarian menurut `role`, label dan teks
   (selector CSS hanya kalau terbukti perlu, D188); cara membaca halaman
   (pohon `Html.t` dari `Body.Html` langsung, atau teks HTML yang
@@ -734,34 +741,110 @@ Hanya menyentuh `lib/` dan test; boleh sejajar dengan F1–F3.
   stdlib §7 ditulis di sini. "Cara membaca halaman" dijawab bersama
   D324 (T443): kalau `Html.t` mendapat pandangan baca publik, pustaka
   ini memakainya dan tidak punya jalan sendiri ke dalam `Html`.
-- [ ] **T445: Membaca `Html.t`** (D324, kalau dijawab ya; sebelum
-  T421). Bentuk baca menurut keputusannya di `lib/hex/Html.hex`, juga
-  untuk atribut; `t` tetap hanya bisa dibuat lewat fungsi `Html`. Test:
-  tiap macam simpul, atribut htmx dan komponen D149 terbaca sebagai nama
-  dan nilai, `Raw` tidak diurai; pengecek tautan `site/web` pindah dari
-  memindai teks ke bentuk ini, dan `docs_site_builds` tetap lolos.
-- [ ] **T421: Sesi, pencarian dan pemeriksaan.** Buka halaman, cari
-  elemen, periksa ada atau tidak ada. Peran bawaan elemen HTML (tombol,
-  link, kotak teks, judul) dipetakan dari tag dan atributnya. Test:
-  elemen yang tidak ditemukan memberi pesan yang menyebut yang dicari
-  dan yang ada di halaman; dua elemen yang cocok adalah error yang
-  menyebut keduanya.
-- [ ] **T422: Link dan form.** Klik link, isi field, centang, pilih,
-  kirim (urlencoded dan multipart dengan field file, T215), ikuti
-  redirect, bawa cookie antar-request, dan token CSRF. Test: alur masuk
-  dan keluar dengan cookie bertanda tangan (T212), dan form yang
-  ditolak middleware CSRF kalau tokennya dibuang.
-- [ ] **T423: Aksi htmx.** Aksi pada elemen `hx-*` membaca method,
-  route, target dan swap dari atributnya, memanggil `Http.test`, dan
-  menukar potongan hasilnya ke halaman: strategi swap htmx 4 yang
-  dipilih T420, `hx-swap-oob`, dan header jawaban (`HX-Redirect`,
-  `HX-Retarget`, `HX-Reswap`). Yang tidak tertangkap ditulis di
-  dokumennya: perilaku JS htmx, CSS, state `hx-live`, SSE dan
-  WebSocket. Test: daftar dengan tambah, ubah dan hapus; satu komponen
-  D149 (T232) dari awal sampai akhir.
-- [ ] **T424: Dipakai.** `examples/m6/htmx` mendapat test tingkat
-  halaman di samping test `Http.test`-nya, dan contoh di doc comment
-  modul itu dijalankan `hex test`. Test: `hex test` di contoh itu.
+
+  Catatan hasil (2026-12-04), keputusannya D333 (Damaera, semua butir
+  sesuai usulan):
+  - **Percobaan** (di luar repo): empat alur `examples/m6/web` ditulis
+    ulang dengan API usulan (masuk dan keluar, catatan, komponen poll,
+    unggah). Enam fungsi bantu tulisan tangan di `app.test.hex` hilang.
+  - **Modul:** `PageTest`, modul test seperti `Test` (bukan `Page`:
+    `site/aurelle/src/page.hex` sudah ada; bukan `Http.Test`).
+  - **Sesi:** nilai yang tidak berubah; `visit(app, path)` pengunjung
+    baru, `goto(s, path)` pengunjung yang sama; aksi mengembalikan sesi
+    berikutnya, `within(s, locator)` menyempitkannya.
+  - **Pemeriksaan mengembalikan `unit`** (`expect`, `expectNone`),
+    karena test harus `() => unit` (dicoba dengan `hex test`); sisanya
+    `Test.equal` atas `path`, `status`, `text`, `count`. Setiap
+    kegagalan menghentikan test.
+  - **Pencarian:** `Role(role, name)`, `Any(role)`, `Label(name)`,
+    `Text(text)` dan `Css(Html.Css.Selector.t)`; tanpa selector string.
+    `Css` terbukti perlu: `ul#results`, `article#detail` dan
+    `input[name=file]` di m6 tidak punya peran atau nama.
+  - **Halaman dibaca sebagai pohon** lewat `Html.nodes` dan
+    `Html.Node.t` (bentuk D324); tidak ada pengurai HTML, isi `Html.raw`
+    tidak dicari.
+  - **Cookie, redirect dan CSRF** seperti browser, tanpa fungsi khusus;
+    `fetch(s, request)` untuk request buatan tangan.
+  - **htmx:** aksi memicu request seperti di browser, `trigger` untuk
+    yang tidak; semua swap kecuali `Download`, `hx-status`, `hx-select`,
+    `<hx-partial>`, `hx-swap-oob` dan header jawaban. Sesi mengisi
+    `model` komponen D149 sendiri, dan klik yang hanya menjalankan
+    JavaScript adalah kegagalan.
+  - **Yang mengubah rencana:** baris kegagalan datang dari compiler
+    (D333 (i)), dan `PageTest` masuk `TEST_MODULES`, jadi T421 menyentuh
+    `hex-codegen` dan `hex-types` dan tidak lagi sejajar dengan tugas
+    compiler lain; T423 butuh pembaca selector untuk yang ditulis
+    `Html.Css.Selector`; T424 menunjuk `examples/m6/web` (folder
+    `examples/m6/htmx` tidak ada).
+  - **Tidak diputuskan,** jadi tidak ada di stdlib §7: daftar akhir
+    `role` dan tabel tag ke peran (T421), tipe persis `html` dan `find`
+    kalau berbeda dari yang tertulis, nama fungsi pembaca selector
+    (T423), dan letak akhir tipe `role` bagi `Ui` (T305a).
+  - Spec: stdlib §7 "Page tests" dan §5 "Read as data"; test korpus
+    spec lolos. Tidak ada kode pustaka.
+- [ ] **T445: Membaca `Html.t`** (D324, D333 (e); sebelum T421). Di
+  `lib/hex/Html.hex`: `Html.Node.t` (`Element({tag, attributes,
+  children})`, `Text(string)`, `Raw(string)`) dan `Html.nodes(page):
+  array<Html.Node.t>`; `t` tetap hanya bisa dibuat lewat fungsi `Html`,
+  dan `Attr.t` tidak mendapat fungsi baca sendiri. Fragment dilebur ke
+  induknya, elemen kosong tanpa anak, atribut boolean bernilai `""`,
+  dan atribut yang tidak ditulis tidak ada. Test: tiap macam simpul,
+  atribut htmx dan komponen D149 terbaca sebagai nama dan nilai, `Raw`
+  tidak diurai; pengecek tautan `site/web` pindah dari memindai teks ke
+  bentuk ini, dan `docs_site_builds` tetap lolos.
+- [ ] **T421: Sesi, pencarian dan pemeriksaan** (D333 (a)–(e), (i)).
+  `lib/hex/PageTest.hex`, modul test: namanya masuk `TEST_MODULES`
+  (`hex-types`), jadi tugas ini tidak sejajar dengan tugas compiler
+  lain. `visit`, `goto`, `within`, `expect`, `expectNone`, dan
+  pembacaan `path`, `status`, `response`, `html`, `text`, `count` dan
+  `find`. `locator` dengan `Role`, `Any`, `Label`, `Text` dan `Css`:
+  peran dari atribut `role` atau dari tag dan atributnya (tabelnya
+  ditulis di sini), nama menurut aturan D333 (d), dan selector bertipe
+  dicocokkan terhadap pohon. Halaman dibaca lewat `Html.nodes` (T445);
+  jawaban yang bukan `Body.Html` bukan halaman. Kegagalan menghentikan
+  test lewat `Test.failAt`, dengan tempat panggilan dari compiler
+  seperti `Test.equal` (`intrinsics.rs` di `hex-codegen`) dan jejak
+  langkah sesi. Test: elemen yang tidak ditemukan memberi pesan yang
+  menyebut baris test, yang dicari, yang ada di halaman dan jejak
+  langkahnya (snapshot); dua elemen yang cocok adalah kegagalan yang
+  menyebut keduanya; isi `Html.raw` tidak dicari dan pesannya berkata
+  begitu; `PageTest` di luar file test adalah error.
+- [ ] **T422: Link dan form** (D333 (f), (g)). `click` (link, tombol
+  kirim, checkbox dan radio), `fill`, `check`, `uncheck`, `select`,
+  `attach` dan `submit`; form dikirim seperti browser (urlencoded, dan
+  multipart dengan field file, T215), dengan field tersembunyinya, jadi
+  token CSRF tidak punya fungsi sendiri. Redirect diikuti (paling
+  banyak 20; alamat di luar aplikasi menghentikan sesi), cookie
+  disimpan menurut `Path` dan masa berlakunya pada jam task, dan
+  `cookies`, `setCookie` dan `fetch`. Test: alur masuk dan keluar
+  dengan cookie bertanda tangan (T212); sesi yang berakhir sesudah dua
+  belas jam di bawah `Time.withFixed`; form tanpa token, dikirim dengan
+  `fetch`, ditolak middleware CSRF; redirect yang berputar.
+- [ ] **T423: Aksi htmx** (D333 (g), (h)). Aksi menghasilkan `click`,
+  `submit`, `input` dan `change`, `load` datang saat elemennya masuk
+  halaman, dan `trigger` memicu sisanya; elemen yang menunggunya
+  mengirim request seperti htmx 4 (method dan path, nilai form,
+  `hx-include`, `hx-vals`, `hx-headers`, `:inherited` dan `:append`,
+  header `HX-*`), lewat `Http.test`. Jawabannya ditukar ke halaman:
+  semua `Htmx.swap` kecuali `Download`, morph dengan `hx-morph-skip`,
+  `hx-target`, `hx-select`, `hx-status`, `<hx-partial>`,
+  `hx-swap-oob`, dan header jawaban (`HX-Retarget`, `HX-Reswap`,
+  `HX-Reselect`, `HX-Redirect`, `HX-Location`, `HX-Refresh`,
+  `HX-Push-Url`, `HX-Replace-Url`). Selector di atribut dibaca kembali
+  sejauh yang ditulis `Html.Css.Selector`: pembacanya dibuat di sini.
+  `model` komponen D149 diisi dari `data-model`, dan klik yang hanya
+  menjalankan JavaScript adalah kegagalan. Yang tidak tertangkap
+  ditulis di dokumennya (daftar D333 (h)). Test: daftar dengan tambah,
+  ubah dan hapus; jawaban 4xx yang ditukar menurut `hx-status`; satu
+  komponen D149 (T232) dari awal sampai akhir, dengan komponen di
+  dalamnya yang tetap memegang modelnya; selector tulisan tangan yang
+  tidak terbaca.
+- [ ] **T424: Dipakai.** `examples/m6/web` mendapat test tingkat
+  halaman di samping `app.test.hex`: empat alur percobaan T420 (masuk
+  dan keluar, catatan, poll, unggah), dan contoh di doc comment
+  `PageTest` dijalankan `hex test`. Konstruktor ditulis tanpa awalan
+  kalau T430 sudah selesai, kalau belum dengan `PageTest.Role`. Test:
+  `hex test` di contoh itu.
 
 ### F5. Kontrak route (D143)
 
@@ -1295,7 +1378,10 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   pengguna, dan mode teks mengubah kode `Json` yang sudah pindah ke Hex.
   T418 sesudah T416 dan T417. F3 hanya menyentuh `lib/`.
 - **F4 sejajar** dengan F1–F3 (D311 (b1)), dan selesai sebelum T305a di
-  M8. T420 dulu; T423 sesudah T422.
+  M8. T420 dulu (selesai, D333); T445 sebelum T421; T423 sesudah T422.
+  T421 menyentuh `hex-types` dan `hex-codegen` (D333 (a), (i)), jadi ia
+  dikerjakan di antara tugas compiler, bukan sejajar dengannya; T445,
+  T422, T423 dan T424 hanya menyentuh `lib/` dan contoh.
 - **F5 sesudah F1,** dan T427 sesudah T416 (batasan dari `Validate`).
   T425 menyentuh `hex-types`, jadi tidak sejajar dengan F1, F2 dan F6.
 - **F6 sesudah F2,** supaya derive yang baru pindah tidak diuji di atas

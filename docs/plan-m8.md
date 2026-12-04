@@ -113,7 +113,7 @@ Sama dengan M6, ditambah:
 | D173 | belum ditulis | rincian web interaktif menurut D172 butir 3 (T310) |
 | D174 | belum ditulis | tumpukan gambar desktop: layout, gambar dan mesin teks (T306, T312) |
 | D175 | belum ditulis | mobile: iOS dulu atau Android dulu, gambar sendiri atau campuran dengan widget platform (D172 butir 1(d)), dan cangkang tanpa FFI ke C (T318) |
-| D188 | diputuskan | test tingkat pohon untuk `Ui` di M8 (T305a, T317); pustaka test web cara Phoenix di M7 (sementara). Kosakata bersama masih usulan |
+| D188 | diputuskan | test tingkat pohon untuk `Ui` di M8 (T305a, T317); pustaka test web cara Phoenix di M7 (`PageTest`). Kosakata bersama diputuskan di D333 (j) |
 | D328 | terbuka | `Ui` yang digerakkan server di desktop dan mobile (bentuk `Htmx.Component` dengan pohon `Ui`, klien tipis). Tidak dibuat di M8; syarat penjaga pintunya ada di "Cara kerja", T305, T313 dan T318 |
 
 ## Arsitektur M8
@@ -352,11 +352,18 @@ Untuk kerja dan test:
   renderer. Test mencari elemen menurut `role`, label atau teks, mengirim
   aksi (klik, isi, tekan tombol papan ketik), menunggu `Cmd` selesai, dan
   memeriksa pohon. Efek dipalsukan dengan yang sudah ada (`Http.withMock`,
-  override `Time`, D165). Kosakatanya mengikuti pustaka test web dari M7
-  kalau pustaka itu sudah ada; kalau belum, tugas ini yang menetapkannya
-  dan pustaka web mengikutinya. Test: contoh penghitung dan form, elemen
-  yang tidak ditemukan (pesan menyebut yang dicari dan yang ada di pohon),
-  dan `Cmd` yang gagal.
+  override `Time`, D165). Kosakatanya mengikuti `PageTest` dari M7 (D333
+  (j), stdlib §7 "Page tests"): nama dan arti `click`, `fill`, `check`,
+  `uncheck`, `select`, `within`, `expect`, `expectNone`, `text` dan
+  `count`; konstruktor `Role`, `Any`, `Label` dan `Text` dengan aturan
+  nama yang sama; pemeriksaan yang mengembalikan `unit`; dan bentuk
+  pesan kegagalan yang sama. Tipe `role` satu: tugas ini boleh
+  memindahnya dari `PageTest` ke modul yang dijangkau keduanya dengan
+  `include`, tanpa mengubah test. Yang hanya milik web (`visit`, `goto`,
+  `Css`, cookie, `fetch`, `trigger`) tidak dibawa; tombol papan ketik
+  dan menunggu `Cmd` milik tugas ini. Test: contoh penghitung dan form,
+  elemen yang tidak ditemukan (pesan menyebut yang dicari dan yang ada
+  di pohon), dan `Cmd` yang gagal.
 
 ### F2. Layout
 

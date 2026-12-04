@@ -435,7 +435,7 @@ let app =
 - **`htmx.js` comes from a CDN or from you.** `Htmx.script()` is the `script` tag for jsDelivr's copy of the htmx that `Htmx` is written for (`Htmx.version`), with its `integrity` hash, `crossorigin="anonymous"` and `defer`, as `layout` above puts it in the `head`. To serve your own copy instead, put it in a folder that `Http.static` serves and name it with `script([src("/htmx.js")], [])`. The compiler carries no copy of htmx, and `hex build` adds none (D191).
 - **Fast rendering:** `Http.html` writes straight into the response and streams, so the browser starts drawing before the page is finished; there is no virtual DOM on the server. A response's body is `Full(bytes)`, `Html(Html.t)` or `Stream(stream)`, the parts of a channel and the function that feeds it (D104, D135, D199).
 - **Testable:** `Html.t` implements `Eq`, so tests compare rendered values directly with `Test.equal`.
-- **Read as data (D324, not built yet):** `Html.t` stays opaque, made only by the functions of `Html`, and one function of `Html` gives the public shape of a node: an element, with its tag, its attributes as pairs of name and value, and its children; a text; or raw contents, which are not parsed. The attributes of htmx and of components read as names and values too. Page tests (section 7) read pages this way.
+- **Read as data (D324, D333; not built yet):** `Html.t` stays opaque, made only by the functions of `Html`, and `Html.nodes(page)` gives its public shape, an `array<Html.Node.t>`. A node is `Element({tag, attributes, children})`, with its attributes as pairs of name and value and its children as nodes; `Text(string)`; or `Raw(string)`, raw contents, which are not parsed. A fragment is no node: its children take its place, which is why the result is an array. An element that cannot have children (`br`, `input`) has none, an attribute that is only there or not (`required`) has the value `""`, as `getAttribute` gives it, and one that was left out is not listed. The attributes of htmx and of components read as names and values too; `Attr.t` has no function of its own to read it. Page tests (section 7) read pages this way.
 - **Tooling:** `hex html-to-hex` turns a pasted HTML snippet into Hex code (typed `Htmx` where a value has one: targets, `Htmx.Css` for the CSS selectors it can read, `hx-live` bindings and actions as `Htmx.Live`), and `hex dev` reloads the browser after each change: it gives the program the address of a small event stream of its own (`HEX_DEV_RELOAD`), and `Http.serve` then adds a script to each full page `Http.html` sends (an `html` element with a `body`; fragments are left alone) that reloads the page once the restarted program answers again. A program started any other way (`hex build`, `--release`, `hex test`) adds nothing and has no such endpoint.
 
 Pages are HTML over the wire: the server returns HTML fragments and htmx swaps them in. There are no client-side islands compiled from Hex, and no server-held live views, where each click would cost a round trip and each visitor a WebSocket (D133); a component (above) keeps its state in the page instead.
@@ -692,7 +692,7 @@ let onboard = (url: string): result<unit, Sql.sqlError> => {
 
 ## 7. Testing
 
-Testing follows Go: test files sit beside the code, functions are found by name, and `hex test` runs everything. `Test`, `Bench`, `Fuzz` and `Formal` exist only in test files; naming one elsewhere is an error. Tests run in parallel by default, because data races cannot compile.
+Testing follows Go: test files sit beside the code, functions are found by name, and `hex test` runs everything. `Test`, `Bench`, `Fuzz`, `Formal` and `PageTest` (not built yet) exist only in test files; naming one elsewhere is an error. Tests run in parallel by default, because data races cannot compile.
 
 | Name prefix | Signature | Runs as |
 | --- | --- | --- |
@@ -776,7 +776,74 @@ let testRemovesCompressedLogs = () => {
 
 ### Page tests
 
-A library tests whole pages as Phoenix's tests do, in the program, with no browser (D188, not built yet): one session value, passed on with `->`, opens a page, follows links, fills in and sends forms and follows redirects, then checks what the page holds; an action on an element of htmx reads its attributes (route, target, swap), calls `Http.test` and swaps the part it gets into the page. What htmx's own JavaScript, CSS and `hx-live` do is not seen. Its names and functions are not specified yet.
+`PageTest` tests whole pages as Phoenix's tests do, in the program, with no browser (D188, D333; not built yet). A session is one visitor: the page as a tree, the cookies, the address and the last answer. It is a plain value, passed on with `->`: each action returns the next session, and an earlier one can still be used; only what the server keeps is shared. `PageTest` exists only in test files, as `Test` does.
+
+```rescript
+// App.test.hex
+let signIn = (app: Http.router<appError>, name: string): PageTest.t =>
+  PageTest.visit(app, "/")
+  ->PageTest.fill(Label("Your name"), name)
+  ->PageTest.click(Role(Button, "Sign in"))
+
+let testSignInAndOut = () => {
+  let room = signIn(app(), "ann")       // POST /login, a 303, then GET /
+  Test.equal(room->PageTest.path, "/")
+  room->PageTest.expect(Role(Heading, "Room"))
+  room->PageTest.expect(Text("Signed in as ann"))
+  let out = room->PageTest.click(Role(Button, "Sign out"))
+  out->PageTest.expect(Role(Heading, "Sign in"))
+  Test.equal(out->PageTest.cookies->Map.has("session"), false)
+}
+
+let testSearchAndAddANote = () => {
+  let room = signIn(app(), "ann")
+  // The form asks with hx-get on `input`; the answer goes into #results.
+  let found = room->PageTest.fill(Any(Searchbox), "socket")
+  let list = found->PageTest.within(Css(Id("results")))
+  list->PageTest.expect(Role(Link, "WebSockets"))
+  Test.equal(list->PageTest.count(Any(ListItem)), 1)
+  // An hx-post whose 400 is swapped where hx-status says.
+  let refused =
+    room
+    ->PageTest.fill(Label("Title"), " ")
+    ->PageTest.click(Role(Button, "Add a note"))
+  Test.equal(refused->PageTest.status, 400)
+  Test.equal(refused->PageTest.text(Css(Id("note-error"))), "give a title")
+}
+```
+
+- **Sessions:** `PageTest.visit(app, path)` is a new visitor, with no cookies, who opens `path` of the router `app`; every request goes through `Http.test`. `PageTest.goto(s, path)` is the same visitor at another address. Both ask as a browser that was given the address does, with no `HX-Request`.
+- **Finding:** an element is named by a `PageTest.locator`, and the constructors are written bare where a function of `PageTest` expects one (Language reference, section 7; D331, not built yet).
+  - `Role(role, name)` is the element with that role and that name, `Any(role)` one with that role whatever its name, `Label(name)` the form field with that name whatever its role, `Text(text)` the innermost element whose text holds `text`, and `Css(selector)` what a typed selector matches (`Css(Id("results"))`, `Css(AttributeIs("name", "file"))`; `Html.Css.Selector`, section 5). No selector is a string.
+  - A `role` has ARIA's names: `Button`, `Link`, `Heading`, `Textbox`, `Searchbox`, `Checkbox`, `Radio`, `Combobox`, `Option`, `List`, `ListItem`, `Table`, `Row`, `Cell`, `Form`, `Navigation`, `Main`, `Region`, `Article`, `Dialog`, `Alert`, `Status`, `Img`, `Progressbar` and the others HTML's elements have, and `Other(name)`. An element's role is its `role` attribute, else what its tag and attributes give: an `a` with `href` is a `Link`, an `input` of type `search` a `Searchbox`, an `output` a `Status`.
+  - An element's name is its `aria-label`, else what `aria-labelledby` points at; for a form field its `label`, then its `placeholder`, then its `title`; for an image its `alt`; else its text. A name must match whole, with its white space collapsed and its case kept.
+  - `head`, `script`, `style`, `template`, an `input` of type `hidden` and an element with `hidden` are not searched.
+  - An action, `text` and `within` need exactly one element: none, or two, is a failure that shows what is there.
+- **Actions,** each of which returns the next session:
+  - `click(s, locator)` follows a link, sends the form of a submit button, and checks a checkbox or a radio button;
+  - `fill(s, locator, text)` sets an `input` or a `textarea`, `check` and `uncheck` a checkbox, `select(s, locator, option)` the `option` with that text, and `attach(s, locator, bytes, ~filename, ~contentType)` the file of a file field;
+  - `submit(s, locator)` sends a form without a button.
+  - A form is sent as a browser sends it: urlencoded, or multipart when its `enctype` says so or it holds a file, with its hidden fields. What a test filled in is kept in the session's page. The browser's own validation (`required`, `pattern`) is not run.
+- **Scope:** `within(s, locator)` is the session narrowed to one element: what is looked for after it is looked for inside. The page is still whole, and the session before it is still wide.
+- **Checks and reading:** `expect(s, locator)` passes when at least one element is found and `expectNone(s, locator)` when none is; both return `unit`, so a check ends a chain, and a session that is checked in the middle is given a name. Anything else is `Test.equal` on what a session reads: `path` (the address, with its query), `status` and `response` (of the last answer), `text(s, locator)`, `count(s, locator)`, `find(s, locator)` (the nodes, as `Html.Node.t`), `html` (the page as it stands, an `Html.t`) and `cookies` (a map).
+- **Failures:** every failure of `PageTest` stops the test, as `Test.equal` does; nothing in a chain is a `result`. It points at the line of the call in the test (the compiler gives the functions of `PageTest` the place of their call, as it gives `Test.equal`), and says what was looked for, what the page has of that role, the steps of the session so far and the last answer: `no button named "Sign up"`, then `buttons here: "Sign in"`, `steps: visit / > fill Label("Your name") > click Role(Button, "Sign up")` and `GET / answered 200`.
+- **Cookies, redirects and CSRF** work as in a browser, with no function of their own.
+  - A cookie an answer sets is kept and sent back by its `Path`, until its `Max-Age` or `Expires` has passed on the task's clock (`Time.withFixed`). `Domain`, `Secure` and `SameSite` are not looked at: a session is one site.
+  - A 301, 302, 303, 307 or 308 is followed as a browser follows it, 20 times at most, for a request of htmx too. An address outside the app ends the session there, with that address as its `path`.
+  - A hidden field goes with its form and `hx-headers`, inherited ones too, with a request of htmx, so the token of `Http.Request.csrfToken` arrives by itself. No `Origin` is sent.
+  - `fetch(s, request)` sends a request written by hand with the session's cookies and returns its `Http.response`; the page is not changed. It is for what a page cannot do: a form without its token, which must get a 403, or a stream read with `Http.Sse.events`. `setCookie(s, name, value)` returns the session with a cookie set.
+- **htmx, what sends a request:** an action makes the events it makes in a browser (`click`, `submit`, `input` and `change`), and an element whose `hx-trigger`, or the trigger its tag has without one, waits for that event, on itself or from inside it, sends its request.
+  - `load` comes when its element enters the page, with at most 20 requests in a row. `delay` and `throttle` are not waited for. `Every`, `Revealed`, `Intersect`, `Event(...)` and a trigger with `from:` never come by themselves: `trigger(s, locator, t)`, with an `Htmx.trigger`, makes one come.
+  - The request is the one htmx 4 sends: the method and path of `hx-get` to `hx-query` (or `hx-action` and `hx-method`), the values of the form around it by htmx 4's rules, `hx-include`, `hx-vals` and `hx-headers`, what `:inherited` and `:append` pass down, and the headers `HX-Request`, `HX-Request-Type`, `HX-Source`, `HX-Target` and `HX-Current-URL`. `hx-boost` is followed, and `hx-confirm` is taken as answered yes.
+  - A component (`Htmx.Component`, section 5) sends its `model` from the `data-model` of the nearest component root, which the page's own JavaScript does in a browser.
+  - A click that does nothing `PageTest` can see, as on a button that has only `hx-on:` or `hx-live`, is a failure that says JavaScript is not run. It does not pass in silence.
+- **htmx, where an answer goes:**
+  - Every swap of `Htmx.swap` but `Download`. A morph (`InnerMorph`, `OuterMorph`, `OuterSync`) ends as `InnerHTML` or `OuterHTML` does, but an element with `hx-morph-skip` stays as the page has it. What follows the swap in `hx-swap` (`swap:`, `settle:`, `scroll:`, `transition:`) is not read.
+  - The place is `hx-target` (`this`, an id, `closest`, `find`, `next`, `previous`, a selector), cut by `hx-select`; `hx-status:<pattern>` changes it by the answer's status, the most exact pattern first; `<hx-partial>` and `hx-swap-oob` go to their own places. A 204 and a 304 are not swapped; a 4xx and a 5xx are. A selector is read back as far as `Html.Css.Selector` writes one; one written by hand (`Attr.custom`) that does not read is a failure that shows it.
+  - Of an answer's headers, `HX-Retarget`, `HX-Reswap` and `HX-Reselect` are followed, `HX-Redirect` and `HX-Location` are opened as a page, `HX-Refresh` opens the page again, and `HX-Push-Url` and `HX-Replace-Url`, like `hx-push-url` and `hx-replace-url`, change `path`.
+- **Not seen:** the JavaScript of htmx and of the page (`hx-on:`, `hx-live` and its state, `HX-Trigger` and events of your own), CSS, `hx-sync`, `hx-indicator`, `hx-preload`, the browser's history, and the swap `Download`. A connection of `hx-sse:connect` or `hx-ws` is not opened and a multipart answer is not followed part by part: streams are tested with `Http.Sse.events`, `Http.WebSocket.talk` and `Http.Multipart.parts`.
+- **Pages are read as trees,** not as text: a session reads the `Html.t` of an answer made with `Http.html` through `Html.nodes` (section 5), and there is no HTML parser. What `Html.raw` holds is not searched, and a failure to find says so when the page has raw parts. An answer with another body (text, JSON, a static file) is no page: its `status` and `response` read, and looking for an element in it is a failure that says so.
+- **The same words for `Ui`:** the tests of a `Ui` tree (M8) use the names and meanings of `click`, `fill`, `check`, `uncheck`, `select`, `within`, `expect`, `expectNone`, `text` and `count`, the locators `Role`, `Any`, `Label` and `Text` with the same roles and rules for a name, and the same shape of failure. What only the web has (`visit`, `goto`, `Css`, cookies, `fetch`, `trigger`) is `PageTest`'s alone.
 
 ### Formal models
 

@@ -96,7 +96,7 @@ Masih di sini (2026-11-14):
 | D185 | diputuskan | `@index` dan `@unique`/`@index` atas beberapa kolom di `Query.Table`, tanpa index otomatis; T241 sebelum T183 |
 | D186 | diputuskan | referensi melingkar antartabel di `@references`: boleh dalam satu file, dengan satu sisi opsional (T183 selesai) |
 | D187 | diputuskan | rincian T241 (index, unique gabungan, key `update`/`delete` lain dari `@primary`); `@unique([...])` menjadi `create unique index` (T183 selesai) |
-| D188 | diputuskan | pustaka test tingkat halaman: web cara Phoenix di M7 (D311), `Ui` di M8 (T305a); kosakata bersama masih usulan |
+| D188 | diputuskan | pustaka test tingkat halaman: web cara Phoenix di M7 (D311), `Ui` di M8 (T305a); bentuk API dan kosakata bersama: D333 |
 | D189 | diputuskan | rincian skema dan `hex db` (T183): `snapshot.json`, rename dan data yang hilang tanpa terminal (`--allow-loss`), riwayat, `push`, pelari Hex; T183 dan T242 selesai |
 | D190 | diputuskan | rincian `Query.migrate` (T228): migration di nilai skema, kunci per dialek, `Sql.t.beginMigration`, error `HEX_MIGRATION`; T228 selesai |
 | D191 | diputuskan | rincian `Htmx` untuk htmx 4 (T210 dan T243 selesai): `hx-query` dan `Htmx.script()` (CDN, tanpa salinan bawaan); `include_`; (d)–(f) sesuai usulan |
@@ -182,6 +182,7 @@ Masih di sini (2026-11-14):
 | D330 | diputuskan | Damaera 2026-12-04; kontrak route (T403): tipe record sebagai tabel dengan `@deriving(Http.Contract)`, `handlers` dan `client` di sampingnya; tipe jawaban boleh `result` (200 dan 422); `Http.callError`; skema lewat `@deriving(Http.Schema)`; `hex api openapi` dan `hex api ts` (M7, T425–T428) |
 | D331 | diputuskan | Damaera 2026-12-04; konstruktor (T404): `{}` adalah record di tempat yang mengharapkan record dengan semua field opsional (`Search({})`), mengubah D260 (A); konstruktor dipilih dari tipe yang diharapkan, juga yang tidak terlihat; nama dari `open` bukan definisi modul; `Html.Css` dibiarkan (M7, T429, T430) |
 | D332 | menunggu konfirmasi | satu alokasi yang lebih besar dari memori fisik mesin adalah `out of memory` (D214), juga di sistem yang overcommit; sudah dibuat di R23 (sisa B6) |
+| D333 | diputuskan | Damaera 2026-12-04, semua sesuai usulan; bentuk API pustaka test halaman (T420, D188): modul test `PageTest`, sesi sebagai nilai (`visit`, `goto`), pemeriksaan yang mengembalikan `unit`, pencarian `Role`, `Any`, `Label`, `Text` dan `Css` bertipe, halaman dibaca dari `Html.t` lewat `Html.nodes` (D324), cookie, redirect dan CSRF seperti browser, pemicu, swap dan header htmx 4, baris kegagalan dari compiler, kosakata bersama `Ui` (M7, T445, T421–T424; M8, T305a) |
 
 ---
 
@@ -11890,3 +11891,316 @@ Masih di sini (2026-11-14):
   Itu butuh batas panjang array (JS: 2^32 − 1), keputusan sendiri yang
   belum dibuat (catatan B6 di `docs/plan-m6.md`).
 - **Status:** menunggu konfirmasi (2026-12-04); (a) sudah dibuat di R23.
+
+## [2026-12-04] D333. Bentuk API pustaka test halaman: `PageTest` (T420, D188; bentuk baca D324)
+- **Konteks:** D188 memutuskan arahnya (satu nilai sesi yang dialirkan
+  dengan `->`, tanpa browser, aksi htmx membaca atributnya dan memanggil
+  `Http.test`) dan menyerahkan nama dan bentuk ke tugasnya. D324 (a)
+  memutuskan `Html.t` mendapat satu fungsi baca, dengan nama dan bentuk
+  ditulis di sini. T305a (M8) mengikuti kosakata yang diputuskan di sini.
+- **Percobaan (2026-12-04, di luar repo):** test `examples/m6/web`
+  ditulis ulang dengan API usulan: masuk dan keluar, catatan (cari,
+  buka, tambah, ditolak), komponen poll dengan counter di dalamnya, dan
+  unggah. Yang ditemukan:
+  - `app.test.hex` sekarang membawa enam fungsi bantu tulisan tangan
+    (`cookies`, `tokenOf`, `signIn`, `headersOf`, `models`, `click`)
+    yang memotong string HTML; semuanya hilang.
+  - Test harus bertipe `() => unit` atau `() => result<unit, 'e>` (dicoba
+    dengan `hex test`: test yang mengembalikan nilai lain adalah error),
+    jadi rantai yang berakhir di pemeriksaan yang mengembalikan sesi
+    tidak bisa menjadi badan test. Lihat (c).
+  - Halaman m6 punya tempat tanpa peran dan tanpa nama (`ul#results`,
+    `article#detail`, `input[name=file]`): peran, label dan teks saja
+    tidak cukup. Lihat (d).
+  - `Htmx.Component` mengirim `model` lewat JavaScript di
+    `hx-on:htmx:before:request` (D272), dan tombol `Htmx.Live.toggle`
+    hanya menjalankan JavaScript. Lihat (g).
+  - `hx-target`, `hx-select` dan `hx-status` di halaman adalah teks
+    selector, jadi pustaka ini harus membaca kembali bagian CSS yang
+    ditulis `Html.Css.Selector`. Lihat (d) dan (h).
+  - `site/aurelle/src/page.hex` sudah ada. Lihat (a).
+- **Bentuk yang diusulkan,** dari percobaan itu (konstruktor tanpa
+  awalan menunggu T430, D331; sebelum itu `PageTest.Role` atau `open`):
+  ```rescript
+  let signIn = (app: Http.router<appError>, name: string): PageTest.t =>
+    PageTest.visit(app, "/")
+    ->PageTest.fill(Label("Your name"), name)
+    ->PageTest.click(Role(Button, "Sign in"))
+
+  let testSignInAndOut = () => {
+    let room = signIn(app(), "ann")       // POST /login, 303, GET /
+    Test.equal(room->PageTest.path, "/")
+    room->PageTest.expect(Role(Heading, "Room"))
+    room->PageTest.expect(Text("Signed in as ann"))
+    let out = room->PageTest.click(Role(Button, "Sign out"))
+    out->PageTest.expect(Role(Heading, "Sign in"))
+    Test.equal(out->PageTest.cookies->Map.has("session"), false)
+  }
+
+  let testSearchOpenAndAddANote = () => {
+    let room = signIn(app(), "ann")
+    // hx-get dengan hx-trigger="input": jawabannya masuk ke #results
+    let found = room->PageTest.fill(Any(Searchbox), "SOCKET")
+    let list = found->PageTest.within(Css(Id("results")))
+    list->PageTest.expect(Role(Link, "WebSockets"))
+    Test.equal(list->PageTest.count(Any(ListItem)), 1)
+    // link dengan hx-get dan hx-target: potongannya masuk ke #detail
+    let opened = found->PageTest.click(Role(Link, "WebSockets"))
+    opened
+    ->PageTest.within(Css(Id("detail")))
+    ->PageTest.expect(Role(Heading, "WebSockets"))
+    // hx-post; jawaban 400 ditukar ke tempat yang disebut hx-status
+    let refused =
+      room
+      ->PageTest.fill(Label("Title"), " ")
+      ->PageTest.click(Role(Button, "Add a note"))
+    Test.equal(refused->PageTest.status, 400)
+    Test.equal(
+      refused->PageTest.text(Css(Id("note-error"))),
+      "give a title of 1 to 80 characters",
+    )
+  }
+
+  let testThePollCountsEachClick = () => {
+    let twice =
+      PageTest.visit(app(), "/poll")
+      ->PageTest.click(Role(Button, "yes 0"))
+      ->PageTest.click(Role(Button, "yes 1"))
+    twice->PageTest.expect(Role(Button, "yes 2"))
+  }
+  ```
+  Fungsinya: `visit(app, path)` dan `goto(s, path)`; aksi `click`,
+  `fill`, `check`, `uncheck`, `select`, `attach`, `submit`, `trigger`,
+  yang mengembalikan sesi berikutnya; `within(s, locator)` yang
+  menyempitkan sesi; pemeriksaan `expect` dan `expectNone`; pembacaan
+  `path`, `status`, `response`, `html`, `text`, `count`, `find`,
+  `cookies`, `setCookie`; dan `fetch(s, request)`.
+- **Pertanyaan, opsi dan usulan:**
+  - **(a) Nama dan letak modul.**
+    - (1) `PageTest`, modul test di `lib/hex/PageTest.hex`, hanya ada di
+      file test seperti `Test`, `Bench`, `Fuzz` dan `Formal` (satu nama
+      di `TEST_MODULES`).
+    - (2) `Page`: lebih pendek, tetapi modul paket sendiri menutupi
+      modul bawaan (D144) dan `site/aurelle` sudah punya `page.hex`;
+      modul test tidak punya path, jadi `[modules]` tidak bisa memberi
+      nama lain.
+    - (3) `Http.Test` (sketsa D188): di dalam `Http.hex` (5.245 baris),
+      `Test` di dalam `Http` menutupi modul `Test` bagi yang menulis
+      `open Http`, dan `Http` tidak boleh mengenal `Htmx`.
+    - Usulan: (1).
+  - **(b) Nilai sesi.** `PageTest.t` adalah nilai biasa yang tidak
+    berubah: halaman sebagai pohon, cookie, alamat, jawaban terakhir dan
+    jejak langkahnya. Setiap aksi mengembalikan sesi baru, jadi sesi
+    lama tetap bisa dipakai (`room` di atas dipakai tiga kali); yang
+    berubah bersama hanya keadaan server. Sesi tidak generik: ia
+    menyimpan fungsi yang memanggil `Http.test(app, _)`.
+    - (1) `visit(app, path)` adalah pengunjung baru tanpa cookie, dan
+      `goto(s, path)` pengunjung yang sama mengetik alamat lain
+      (`page.goto` di Playwright).
+    - (2) `make(app)` membuat sesi kosong, lalu satu kata `visit(s,
+      path)` untuk keduanya; satu panggilan lebih di setiap test.
+    - Usulan: (1), bentuk sketsa D188.
+  - **(c) Pemeriksaan dan kegagalan.**
+    - (1) `expect(s, locator)` (ada, satu atau lebih) dan
+      `expectNone(s, locator)` mengembalikan `unit`; pemeriksaan lain
+      memakai `Test.equal` atas pembacaan (`path`, `status`, `text`,
+      `count`). Aksi mengalir, pemeriksaan mengakhiri; pemeriksaan di
+      tengah rantai ditulis dengan menamai sesinya.
+    - (2) Pemeriksaan mengembalikan sesi supaya bisa dirantai, dan
+      setiap test diakhiri `->PageTest.done`, karena test harus
+      mengembalikan `unit`.
+    - Usulan: (1). Semua kegagalan `PageTest` (elemen tidak ditemukan,
+      dua yang cocok, pemeriksaan gagal) menghentikan test seperti
+      `Test.equal`; tidak ada `result` di rantai. Pesannya menyebut yang
+      dicari, yang ada di halaman dengan peran itu, jejak langkah sesi
+      dan jawaban terakhir (`no button named "Sign up"; buttons here:
+      "Sign in"; steps: visit / > fill Label("Your name") > click ...;
+      GET / answered 200`).
+  - **(d) Pencarian.** Satu tipe `locator`:
+    `Role(role, name)`, `Any(role)`, `Label(name)`, `Text(text)` dan
+    `Css(Html.Css.Selector.t)`.
+    - `role` memakai nama ARIA (`Button`, `Link`, `Heading`, `Textbox`,
+      `Searchbox`, `Checkbox`, `Radio`, `Combobox`, `Option`, `List`,
+      `ListItem`, `Table`, `Row`, `Cell`, `Form`, `Navigation`, `Main`,
+      `Region`, `Article`, `Dialog`, `Alert`, `Status`, `Img`,
+      `Progressbar` dan sisanya dari tabel T421, serta `Other(string)`).
+      Peran datang dari atribut `role`, kalau tidak ada dari tag dan
+      atributnya (`a[href]` adalah `Link`, `input[type=search]` adalah
+      `Searchbox`, `output` adalah `Status`).
+    - Nama sebuah elemen: `aria-label`, `aria-labelledby`, untuk field
+      form `label`-nya lalu `placeholder` lalu `title`, untuk gambar
+      `alt`, selebihnya teksnya. Nama dicocokkan utuh sesudah spasi
+      dirapikan, peka huruf besar; `Text` cocok dengan elemen terdalam
+      yang teksnya memuat teks itu. `Label(name)` adalah field form
+      dengan nama itu, apa pun perannya.
+    - `head`, `script`, `style`, `template`, `input[type=hidden]` dan
+      elemen ber-`hidden` tidak dicari.
+    - Aksi, `text` dan `within` butuh tepat satu elemen: nol atau dua
+      adalah kegagalan yang menyebut semuanya (T421).
+    - Selector CSS: (1) tidak ada; (2) `Css` dengan selector bertipe
+      yang sudah dipakai `Htmx` (`Css(Id("results"))`,
+      `Css(AttributeIs("name", "file"))`), tanpa string; (3) juga string
+      bebas. Usulan: (2). Percobaan membuktikan perlunya, pencocokannya
+      toh harus ada untuk `hx-target`, dan `data-testid` tidak butuh
+      konstruktor sendiri.
+  - **(e) Cara membaca halaman, dan bentuk baca D324.** Pohon, bukan
+    teks: sesi membaca `Body.Html(page)` lewat fungsi baca D324, dan
+    tidak ada pengurai HTML. Isi `Html.raw` tidak dicari (pesan
+    "tidak ditemukan" menyebut kalau halaman punya bagian mentah), dan
+    jawaban yang bukan `Body.Html` (teks, JSON, file statis) bukan
+    halaman: `status` dan `response` tetap terbaca, pencarian gagal
+    dengan pesan yang berkata begitu. Bentuk bacanya:
+    ```rescript
+    // Html
+    pub module Node = {
+      pub type rec t =
+        | Element({tag: string, attributes: array<(string, string)>, children: array<t>})
+        | Text(string)
+        | Raw(string)
+    }
+    pub let nodes: Html.t => array<Html.Node.t>
+    ```
+    Fragment dilebur ke induknya (karena itu hasilnya array), elemen
+    kosong (`br`, `input`) punya `children` kosong, atribut boolean
+    bernilai `""` seperti `getAttribute`, dan atribut yang tidak ditulis
+    (`Attr.Absent`) tidak ada. `Attr.t` tidak mendapat fungsi baca
+    sendiri. Opsi lain: tipe tanpa modul (`Html.node`), yang
+    konstruktornya bernama sama dengan milik `Html.t` di file yang sama.
+    Usulan: `Html.Node.t` dan `Html.nodes`.
+  - **(f) Cookie, redirect dan CSRF: sesi berlaku seperti browser,
+    tanpa fungsi khusus.**
+    - Cookie dari `set-cookie` disimpan dan dikirim lagi menurut
+      `Path`-nya sampai `Max-Age` atau `Expires` lewat, menurut jam
+      task (`Time.withFixed`); `Domain`, `Secure` dan `SameSite` tidak
+      dilihat, karena sesi adalah satu situs.
+    - Redirect 301, 302, 303, 307 dan 308 diikuti seperti browser
+      (paling banyak 20), juga pada request htmx; alamat di luar
+      aplikasi menghentikan sesi di sana, dengan `path` berisi alamat
+      itu.
+    - CSRF tidak punya fungsi: field tersembunyi ikut terkirim bersama
+      form-nya dan `hx-headers` (juga yang diwarisi) ikut terkirim
+      bersama request htmx, jadi token dari `Http.Request.csrfToken`
+      sampai dengan sendirinya. `Origin` tidak dikirim.
+    - Yang tidak bisa dilakukan lewat halaman ditulis dengan
+      `fetch(s, request)`: request buatan tangan dengan cookie sesi,
+      yang mengembalikan `Http.response` dan tidak mengubah halaman
+      (form tanpa token yang harus dijawab 403, event `Http.Sse.events`
+      dengan cookie sesi). `cookies(s)` dan `setCookie(s, name, value)`
+      membaca dan mengubah cookie.
+    - Opsi lain: fungsi khusus (`csrfToken(s)`, `followRedirect`) cara
+      `Phoenix.ConnTest`. Usulan: seperti di atas, tanpa fungsi khusus.
+  - **(g) Aksi, dan apa yang memicu request htmx.**
+    - `click` pada link membukanya, pada tombol kirim mengirim form-nya,
+      pada checkbox dan radio mencentangnya; `fill` mengisi `input` dan
+      `textarea`; `select` memilih `option` menurut teksnya; `attach(s,
+      locator, bytes, ~filename, ~contentType)` mengisi field file;
+      `submit` mengirim form tanpa tombol. Form dikirim seperti browser
+      mengirimnya (urlencoded, atau multipart kalau `enctype`-nya
+      begitu atau ada file). Isian disimpan di pohon sesi.
+    - Aksi menghasilkan peristiwa seperti di browser (`click`,
+      `submit`, `input` dan `change`), dan elemen yang `hx-trigger`-nya
+      (atau pemicu bawaan tag-nya) menunggu peristiwa itu, pada dirinya
+      atau dari dalamnya, mengirim request-nya. `load` dipicu saat
+      elemennya masuk ke halaman (paling banyak 20 request berantai).
+      `delay` dan `throttle` tidak ditunggu. `Every`, `Revealed`,
+      `Intersect`, `Event(...)` dan pemicu dengan `from:` tidak pernah
+      terjadi sendiri: `trigger(s, locator, Htmx.trigger)` memicunya.
+    - Request-nya seperti yang dikirim htmx 4: method dan path dari
+      `hx-get` sampai `hx-query` (atau `hx-action` dan `hx-method`),
+      nilai form di sekitarnya menurut aturan htmx 4, `hx-include`,
+      `hx-vals`, `hx-headers`, pewarisan `:inherited` dan `:append`, dan
+      header `HX-Request`, `HX-Request-Type`, `HX-Source`, `HX-Target`,
+      `HX-Current-URL`. `hx-boost` diikuti. `hx-confirm` dianggap
+      dijawab ya.
+    - Komponen D149: sesi mengisi `model` dari `data-model` akar
+      komponen terdekat, yang di browser dikerjakan JavaScript halaman
+      (D272). Ini satu-satunya pengetahuan khusus tentang
+      `Htmx.Component` di pustaka ini.
+    - Klik yang tidak melakukan apa pun yang terlihat pustaka ini
+      (tombol yang hanya punya `hx-on:` atau `hx-live`) adalah
+      kegagalan yang berkata bahwa JavaScript tidak dijalankan, bukan
+      lolos diam-diam. Validasi browser (`required`, `pattern`) tidak
+      dijalankan: form terkirim apa pun isinya.
+    - Opsi lain: (2) tidak ada pemicu otomatis; setiap request htmx
+      dipicu dengan `trigger` atau `click`, dan `fill` hanya mengisi.
+      Usulan: seperti di atas, supaya test terbaca seperti yang
+      dilakukan pengunjung.
+  - **(h) Swap dan header jawaban htmx 4.**
+    - Swap: semua nilai `Htmx.swap` kecuali `Download`: `innerHTML`,
+      `outerHTML`, `beforebegin`, `afterbegin`, `beforeend`, `afterend`,
+      `textContent`, `delete`, `none`, `upsert`, dan morph
+      (`innerMorph`, `outerMorph`, `outerSync`) yang berakhir seperti
+      `innerHTML` atau `outerHTML`, kecuali elemen ber-`hx-morph-skip`
+      yang tetap seperti di halaman (D273). Pengubah di `hx-swap`
+      (`swap:`, `settle:`, `scroll:`, `transition:`) diabaikan.
+    - Ke mana: `hx-target` (`this`, `#id`, `closest`, `find`, `next`,
+      `previous`, selector), `hx-select`, `hx-status:<pola>` dengan pola
+      paling tepat menang, `<hx-partial>` dan `hx-swap-oob`. Jawaban 204
+      dan 304 tidak ditukar; 4xx dan 5xx ditukar. Selector dibaca
+      kembali sejauh yang ditulis `Html.Css.Selector`; selector tulisan
+      tangan (`Attr.custom`) yang tidak terbaca adalah kegagalan yang
+      menyebutnya.
+    - Header jawaban: `HX-Retarget`, `HX-Reswap`, `HX-Reselect` (yang
+      ditulis `Htmx.Response`), `HX-Redirect` dan `HX-Location` (dibuka
+      sebagai halaman), `HX-Refresh` (halaman dibuka lagi), dan
+      `HX-Push-Url`, `HX-Replace-Url`, `hx-push-url`, `hx-replace-url`
+      (mengubah `path`).
+    - Tidak tertangkap, dan ditulis begitu di dokumennya: JavaScript
+      htmx dan halaman (`hx-on:`, `hx-live` dan state-nya, `HX-Trigger`
+      dan peristiwa buatan), CSS, `hx-sync`, `hx-indicator`,
+      `hx-preload`, riwayat browser, `hx-sse:connect`, `hx-ws` dan
+      jawaban multipart (stream tetap diuji dengan `Http.Sse.events`,
+      `Http.WebSocket.talk` dan `Http.Multipart.parts`), dan swap
+      `Download`.
+    - Opsi lain: (2) hanya swap dasar tanpa morph, `hx-status` dan
+      `hx-select`; tetapi komponen D149 memakai `innerMorph` dan m6
+      memakai `hx-status`, jadi test T423 dan T424 tidak bisa ditulis.
+      Usulan: seperti di atas.
+  - **(i) Tempat kegagalan.** `Test.equal` dan `Test.fatal` mendapat
+    baris panggilannya dari compiler (`intrinsics.rs`); fungsi Hex biasa
+    tidak tahu siapa yang memanggilnya.
+    - (1) Compiler memberi tempat panggilan kepada fungsi `PageTest`
+      yang bisa gagal, dengan cara yang sama (daftar nama di
+      `hex-codegen`), dan pesannya menunjuk baris test di samping jejak
+      langkah. F4 lalu menyentuh `hex-codegen` di T421, berlawanan
+      dengan "F4 hanya menyentuh `lib/`".
+    - (2) Tanpa perubahan compiler: pesan menyebut nama test dan jejak
+      langkah, tanpa baris.
+    - (3) Mekanisme umum (fungsi mana pun boleh meminta tempat
+      pemanggilnya, juga fungsi bantu test milik pengguna): fitur
+      bahasa di luar spec, keputusan sendiri.
+    - Usulan: (1), karena pesan error harus menunjuk baris; (3) dicatat
+      sebagai kemungkinan nanti, tidak dibuat.
+  - **(j) Kosakata bersama dengan `Ui` (T305a).**
+    - (1) Dua modul, satu kosakata: T305a memakai nama dan arti yang
+      sama untuk `click`, `fill`, `check`, `uncheck`, `select`,
+      `within`, `expect`, `expectNone`, `text` dan `count`, konstruktor
+      `Role`, `Any`, `Label` dan `Text` dengan aturan cocok (d), dan
+      bentuk pesan (c). Tipe `role` satu: ditulis di `PageTest` di M7,
+      dan T305a boleh memindahnya ke modul yang dijangkau keduanya
+      dengan `include`, seperti `Htmx.Css` (D275), tanpa mengubah test.
+      Yang hanya milik web (`visit`, `goto`, `Css`, cookie, `fetch`,
+      `trigger`) dan yang hanya milik `Ui` (tombol papan ketik,
+      menunggu `Cmd`) tidak dibagi.
+    - (2) Satu modul untuk keduanya, dengan sesi di atas pohon peran
+      yang netral; `Ui` hanya menambah cara membuka sesi.
+    - (3) Tidak diputuskan sekarang; T305a yang memutuskan.
+    - Usulan: (1). (2) mengikat bentuk `Ui` sebelum M8 dirancang.
+- **Yang harus diubah kalau diputuskan:** stdlib §7 "Page tests" dan §5
+  ("Read as data"); `docs/plan-m7.md` (T421–T424, T445, dan baris
+  "API test halaman"); T305a di `docs/plan-m8.md` kalau (j) dijawab.
+- **Keputusan (Damaera, 2026-12-04):** semua butir sesuai usulan:
+  (a) (1), `PageTest`, modul test; (b) (1), `visit(app, path)` dan
+  `goto(s, path)`; (c) (1), pemeriksaan mengembalikan `unit` dan setiap
+  kegagalan menghentikan test; (d) `Role`, `Any`, `Label`, `Text` dan
+  `Css` bertipe, tanpa selector string; (e) pohon dari `Body.Html`
+  lewat `Html.nodes` dan `Html.Node.t`, tanpa pengurai HTML; (f) seperti
+  browser, tanpa fungsi khusus, dengan `fetch`, `cookies` dan
+  `setCookie`; (g) aksi memicu request htmx, `trigger` untuk sisanya,
+  `model` komponen diisi sesi, klik yang hanya JavaScript adalah
+  kegagalan; (h) semua swap kecuali `Download`, dengan header jawaban
+  yang disebut; (i) (1), compiler memberi tempat panggilan, jadi T421
+  menyentuh `hex-codegen`; (j) (1), dua modul dengan satu kosakata, dan
+  T305a mengikutinya.
+- **Status:** diputuskan (Damaera, 2026-12-04); T420 selesai. Dibangun
+  di T445 dan T421–T424; T305a (M8) memakai kosakatanya
