@@ -1108,7 +1108,7 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
 | DOC4 | `toHtml` merekursi per blok bersarang: sekitar 1.800 tingkat jalan, 2.000 berakhir dengan panic stack overflow yang bersih | D243 (g) |
 | DOC8 | closure yang ditulis langsung sebagai argumen boleh mengubah `let mut` di luarnya | sesuai reference §5 (fungsi yang tidak menyimpan closure-nya); bukan celah |
 | DOC8 | template string tidak boleh melintasi baris, dan tidak ada `+` untuk string; pesannya jelas | di sini; tidak perlu tindakan |
-| DOC11 | `Html.t` opaque dan tidak punya cara membacanya dari luar stdlib, jadi alat di atas `Html` (pengecek tautan, test struktur) harus merender lalu memindai teks | di sini; diusulkan ke M6 sebagai fungsi baca (`Html.links` atau penjalan pohon), belum jadi keputusan |
+| DOC11 | `Html.t` opaque dan tidak punya cara membacanya dari luar stdlib, jadi alat di atas `Html` (pengecek tautan, test struktur) harus merender lalu memindai teks | di sini; diusulkan ke M6 sebagai fungsi baca (`Html.links` atau penjalan pohon); kini D324 (terbuka), draf M7, T445 |
 | DOC11 | test sebuah modul yang dipakai `Site` tidak bisa memanggil `Site`, karena file test adalah modul yang sama (siklus); jalan keluarnya modul test tanpa file sumber | di sini; sesuai D245 (a), tidak perlu tindakan |
 | DOC9 | hanya `Option` dan `Result` yang punya dokumen modul `/*** */`; 61 modul lain memakai `//` di kepala file, jadi `/std` hampir tanpa deskripsi modul | DOC20 |
 | DOC9 | satu nama untuk dua item (tipe dan nilai) memberi `id` ganda di halaman HTML `hex doc`, dan `doc.json` tidak membedakannya | DOC19 |
@@ -1117,7 +1117,7 @@ temuan dicatat di tempat yang mengurusnya; di sini hanya daftarnya.
 | DOC10 | pembantu yang mengubah `let mut` di luar dirinya tidak bisa menjadi closure bernama (reference §5), jadi tokenizer ditulis sebagai fungsi murni; sesuai spec, ongkosnya terasa | di sini; tidak perlu tindakan |
 | DOC10 | `hex test` mencetak `Console.log` dari test yang lolos, tanpa `-v`, padahal `hex help test` berkata hanya kegagalan yang dicetak | D245 (b) |
 | DOC7 | route string `/:name` menang atas route bertipe, jadi cara `examples/site/src/public.hex` tidak bisa dipakai di samping route bertipe | catatan di T216 (`Http.static`), `docs/plan-m6.md` |
-| DOC12 | `array<t>` tidak bisa langsung menjadi JSON walau `t` punya `@deriving(Json)`: ditulis `Json.array(xs, tToJson)`; dan konstruktor `Json.t` privat, jadi test membaca array dengan membungkusnya dalam objek | catatan DOC12; tidak diusulkan sebagai perubahan |
+| DOC12 | `array<t>` tidak bisa langsung menjadi JSON walau `t` punya `@deriving(Json)`: ditulis `Json.array(xs, tToJson)`; dan konstruktor `Json.t` privat, jadi test membaca array dengan membungkusnya dalam objek | catatan DOC12; kini D323 (terbuka), draf M7, T444 |
 | DOC12 | repo tidak punya cara menjalankan test JavaScript, jadi `search.js` hanya dijaga test teks dan dicoba dengan tangan (bug muat-ulang lolos sampai tinjauan) | di sini; tidak diusulkan (satu skrip) |
 | DOC18 | `Attr.href` dan `Markdown.toHtml` menolak daftar skema yang berbeda (`file:` dan `data:` lolos di `Attr`) | D250 (diputuskan: tetap berbeda; spec menyebut keduanya) |
 | DOC18 | `Attr.safeUrl` bisa dilewati dengan karakter kontrol di depan alamat: `"\u{1}javascript:..."` ditulis apa adanya, dan browser membacanya sebagai `javascript:` | B15, `docs/plan-m6.md` |

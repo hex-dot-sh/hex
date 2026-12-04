@@ -377,6 +377,7 @@ REL19 dan REL20 menunggu M7.
   panjang.
 - **`hex new`:** perintah yang membuat paket baru belum ada dan tidak
   ada di spec; `/install` menunjukkan `hex.toml` dan `src/` yang ditulis
-  tangan. Kalau diminta, keputusan dan tugasnya sendiri.
+  tangan. Diusulkan ke draf M7 (D327, terbuka; T448); kalau jadi, REL5
+  dan REL18 memakainya.
 - **Pengumuman** dan tulisan untuk rilisnya.
 - **Ekstensi editor:** F7b di `docs/plan-m7.md` (D314).

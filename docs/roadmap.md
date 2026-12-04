@@ -89,6 +89,11 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
 - Dukungan editor diterbitkan (D314): ekstensi VS Code di Marketplace
   dan Open VSX, grammar tree-sitter dengan `hex lsp` untuk Zed, Neovim
   dan Helix, dan Linguist; terbit begitu siap
+- Tambahan sebelum dimulai (D322, 2026-12-04), masing-masing menunggu
+  keputusannya: JSON langsung untuk array dan tipe bawaan (D323),
+  `Html.t` yang bisa dibaca (D324), template string beberapa baris
+  (D325), isi file saat compile (D326), `hex new` (D327), pesan error
+  di sekitar `open`, dan satu sapuan kebenaran sebelum v0.1
 
 ## M8 — UI lintas-target (`docs/plan-m8.md`, draf; D172)
 - Pohon `Ui` dari primitif bergaya React Native (`View`, `Text`,

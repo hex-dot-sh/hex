@@ -10,12 +10,19 @@ F7b). WASM dan playground tidak (D313). Yang belum dijawab adalah
 bentuk tiap bagian: itu pekerjaan fase F0 dan tugas pertama F4 dan F7,
 dan jawabannya bisa mengubah tugas sesudahnya.
 
+**Ditambah 2026-12-04 (D322),** sesudah M6 diterima dan sebelum M7
+dimulai: tujuh usulan dari temuan dogfooding dan penerimaan M6, sebagai
+keputusan terbuka (D323–D327) dengan tugas T443–T450, dan tiga perbaikan
+cara kerja di T401, T410, T413 dan T450. Kalau sebuah keputusan dijawab
+"tidak", tugasnya dibuang.
+
 Nomor tugas dimulai dari T401. M6 sudah memakai sampai T262 dan masih
 menambah tugas, dan draf M8 memakai T301–T322, jadi sisa ruang di antara
 keduanya (T263–T300) tidak cukup aman untuk 42 tugas. Nomornya diatur
 saat rencana disetujui, bersama nomor M8. Seperti di M6, nomor tidak
 diubah saat rencana ditambah, jadi urutannya mengikuti fase, bukan
-nomor: T437–T442 ada di F7b, sebelum penutup (T435, T436).
+nomor: T437–T442 ada di F7b, sebelum penutup (T435, T436), dan
+T443–T450 (D322) tersebar di F0, F2, F4, F6b dan F8. Jumlahnya 50.
 
 Gagasannya: derive menjadi kode Hex biasa. Sampai M6, setiap
 `@deriving(...)` adalah kode Rust di dalam compiler. Di M7 pengguna dan
@@ -46,6 +53,10 @@ Sumber:
 - D311 (cakupan M7), D312 (replikasi di M7), D313 (tanpa playground)
   dan D314 (dukungan editor diterbitkan);
 - D53 (`hex lsp`), `editors/vscode/` dan `site/web/content/install.md`;
+- D322 (tambahan sebelum M7 dimulai) dan D323–D327; D23 (string satu
+  baris) dan D71 (`impl` bersyarat); temuan dogfooding di
+  `docs/plan-web.md` (WEB7, WEB9, WEB11, WEB12) dan `docs/plan-docs.md`
+  (DOC4, DOC8, DOC11, DOC12), dan catatan T186;
 - `docs/plan-m6.md` (T172, T179, T236, "Belum di M6") dan
   `docs/plan-m8.md` (T305a, "Urutan dan ketergantungan").
 
@@ -150,6 +161,15 @@ M7 selesai kalau:
   Open VSX dengan grammar yang dijaga test; grammar tree-sitter dengan
   `hex lsp` terpasang di Zed, Neovim dan Helix; dan pengajuan ke
   Linguist disiapkan, dengan syaratnya tercatat;
+- **tambahan D322,** masing-masing menurut jawaban keputusannya:
+  `Http.json` menerima array dan tipe bawaan lain (D323), `Html.t` bisa
+  dibaca dari luar stdlib (D324), template string boleh beberapa baris
+  (D325), isi file bisa masuk saat compile (D326), `hex new` membuat
+  paket yang langsung lolos `hex build` dan `hex test` (D327), dan pesan
+  error di sekitar `open` menyebut dari mana sebuah nama datang;
+- **waktu compile:** `hex build` untuk `examples/m6/` dan `site/web`
+  tidak lebih lambat dari sebelum derive pindah ke Hex, di luar batas
+  yang dicatat di `docs/bench/m7.md` (T410, T413);
 - **penerimaan:**
   - `examples/m7/` jalan persis seperti ditulis (T436), dengan kedua
     backend, di macOS dan Linux;
@@ -200,6 +220,8 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D188 | Pustaka test web tingkat (1), mirip test Phoenix: satu nilai sesi yang dialirkan dengan `->`; aksi htmx membaca atributnya dan memanggil `Http.test`. Menyetir browser tidak dibuat. Kosakata bersama dengan `Ui` masih usulan | F4 |
 | D260, D276 | Konstruktor tanpa record untuk record yang semua field-nya opsional (C), dan konstruktor dikenali dari tipe yang diharapkan (C): dicatat untuk M7, masuk lewat D311 | T404, T429, T430 |
 | D137, D140 | Penerjemah `Query` tetap di compiler; pindah ke `hex/query` dan dialek dari pustaka ditinjau di M7 | T415 |
+| D322 | Tujuh usulan dari temuan dogfooding dan penerimaan M6 masuk draf sebagai keputusan terbuka, dengan tiga perbaikan cara kerja (2026-12-04) | T443–T450; T401, T404, T410, T413, T430 |
+| D23, D71 | Baris baru mentah dilarang di string dan template string, "bisa dilonggarkan nanti"; `impl` bersyarat (`impl Show for box<'a> where 'a: Show`) | T446; T444 |
 | D198, D201, D202 | `hex/turso`; bentuk replikasi yang dituju (cara LiteFS, pustaka dipakai langsung di tiap node) dan catatan T246: io bisa diganti, log logis `.db-log` di mode MVCC, CDC, `turso::sync` butuh server di luar crates.io; satu program per file | F7 |
 
 Masih terbuka atau belum ditulis. Nomor entri baru diberikan saat
@@ -215,6 +237,11 @@ ditulis, dari `docs/decisions.md` saat itu:
 | API test halaman | belum ditulis | nama modul, pencarian, cara membaca halaman, cookie dan CSRF, cakupan htmx, kosakata bersama `Ui` (T420) |
 | bentuk replikasi | belum ditulis | letak replikasi, transport, tulis dari replica, "baca tulisanku sendiri", ganti penulis (T431) |
 | tinjauan D137 | belum ditulis | `Query` ke pustaka: tetap, atau dijadwalkan (T415) |
+| D323 | terbuka (usulan) | `Json.Codec` untuk `array`, `option`, `Map` dan tipe dasar; daftar tipenya (T443, lalu T444) |
+| D324 | terbuka (usulan) | cara membaca `Html.t` dari luar stdlib; dijawab bersama API test halaman (T443, T420, lalu T445) |
+| D325 | terbuka (usulan) | template string beberapa baris, mengubah D23 (T443, lalu T446) |
+| D326 | terbuka (usulan) | isi file saat compile: nama, modul, satu file atau folder (T443, lalu T447) |
+| D327 | terbuka (usulan) | `hex new` dan `hex init`: isi paket baru dan templatnya (T443, lalu T448) |
 | letak grammar tree-sitter | belum ditulis | di repo ini atau repo sendiri, `parser.c` hasil generator di-commit atau tidak, dan alat `tree-sitter` sebagai dependency kerja (T440) |
 | nama penerbit ekstensi | belum ditulis | publisher di Marketplace dan Open VSX, lisensi dan ikon (T439) |
 
@@ -223,6 +250,7 @@ ditulis, dari `docs/decisions.md` saat itu:
 ```
 hex-syntax
   derive    deklarasi derive (sintaks dari T401), parser, fmt
+  lexer     template string beberapa baris (D325)
 hex-types
   resolve   derive buatan pengguna di samping enam bawaan; nama yang
             di-resolve (D151), juga dari paket lain dan [modules]
@@ -238,16 +266,20 @@ hex-codegen
             lalu di-inline (T200); kunci cache compile (D69)
 hex-cli
   api       hex api openapi, hex api ts
+  new       hex new, hex init (D327)
+  build     isi file saat compile ikut kunci cache (D326)
 hex-lsp     hover, definisi dan completion untuk derive dan atributnya
 hex-runtime
   turso     replikasi: log dari penulis ke replica (bentuk dari T431)
 lib/core
-  Json      @deriving(Json) ditulis dalam Hex (T413); mode teks (D156)
+  Json      @deriving(Json) ditulis dalam Hex (T413); mode teks (D156);
+            impl Codec untuk array dan tipe bawaan lain (D323)
 lib/hex
   Validate  hex/validate, seluruhnya dalam Hex (D154)
   Env       all, load (D156)
   Http      kontrak dan klien bertipe (D143); pustaka test halaman
             (D188; nama modulnya dari T420)
+  Html      pandangan baca untuk `Html.t` (D324)
   Turso     pilihan penulis atau replica saat connect (T431)
   Flag, Sql derive lama, dipindah ke Hex atau tinggal (T414)
 editors
@@ -305,7 +337,22 @@ T246.
   Dimulai dengan percobaan untuk dua hal yang D150 catat belum terbukti:
   `impl` untuk variabel tipe polos, dan constraint atas tipe field.
   Kalau salah satunya tidak bisa dicek sekali di tempat derive ditulis,
-  arah (a) D150 ditinjau lagi sebelum tugas lain dimulai.
+  arah (a) D150 ditinjau lagi sebelum tugas lain dimulai. Percobaan itu
+  juga mencoba `impl` atas tipe bawaan dari modul trait-nya (`impl Codec
+  for array<'a> where 'a: Codec`, D323).
+
+  **Tiga klien sebelum diputuskan (D322):** bentuk yang diusulkan
+  ditulis dulu di atas kertas untuk tiga derive, bukan satu: `Json`
+  (T413), `Validate` (T416) dan skema OpenAPI dari sebuah tipe (T427).
+  Yang tidak bisa ditulis salah satunya di tingkat 1 dicatat di entri
+  keputusannya, dengan pilihan: intrinsik ditambah, atau klien itu
+  tinggal di compiler.
+- [ ] **T443: Tambahan D322 dijawab.** D323 (JSON untuk tipe bawaan),
+  D324 (membaca `Html.t`, bersama T420), D325 (string beberapa baris),
+  D326 (isi file saat compile) dan D327 (`hex new`) ditanyakan dalam
+  satu kali, dengan usulan yang sudah tertulis. Yang dijawab "tidak"
+  dibuang dari rencana ini bersama tugasnya (T444–T448) dan dipindah ke
+  "Belum di M7". Tidak ada kode; D323 menunggu hasil percobaan T401.
 - [ ] **T402: `Validate` dan `Env.load`** (D154, D156): kedua usulan
   dibaca ulang terhadap hasil T401, pertanyaan yang tersisa dijawab, dan
   statusnya diubah dari terbuka. Tidak ada kode.
@@ -325,7 +372,11 @@ T246.
     yang diharapkan (error yang menyebut calonnya), aturan "unik per
     modul" yang digantikannya, pengaruhnya pada inferensi dan pesan
     `switch` yang tidak lengkap, dan apakah `Html.Css` (submodul per
-    tipe, D276 (A)) disederhanakan atau dibiarkan.
+    tipe, D276 (A)) disederhanakan atau dibiarkan;
+  - konstruktor yang datang lewat `open` (D322 butir 3): apakah modul
+    yang menulis `open Html.Css.Selector` boleh mendefinisikan `Small`
+    sendiri, dan mana yang menang (WEB7); dan konstruktor modul lain
+    tanpa awalan saat tipe yang di-`switch` sudah diketahui (DOC4).
 - [ ] **T405: Spec M7.** Spec diperbarui menurut T401–T404:
   - reference §8: "Custom deriving" ditulis sebagai bagian bahasa,
     menggantikan sketsa dan kalimat "comes after v0.1"; §14: baris
@@ -333,7 +384,11 @@ T246.
   - stdlib: modul `Validate`, `Env.all` dan `Env.load` di §4, kontrak
     dan klien bertipe di §5, dan penanda tempat untuk pustaka test
     halaman di §7 (isinya ditulis di T420);
-  - overview: `hex api`.
+  - overview: `hex api`;
+  - menurut jawaban T443: `Json.Codec` untuk tipe bawaan (reference §8,
+    stdlib), pandangan baca `Html` (stdlib §5), template string
+    beberapa baris (reference §2), isi file saat compile, dan `hex new`
+    serta `hex init` di tabel perintah overview.
 
   Bagian replikasi di stdlib §6 ditulis di T431, sesudah percobaannya.
   Tidak ada kode di tugas ini; test korpus spec tetap lolos, dengan blok
@@ -380,6 +435,10 @@ Satu per satu: semuanya menyentuh `hex-types`.
   sisa refleksi saat jalan; `HEX_STATS` untuk encode sebuah record sama
   dengan kode tulisan tangan; mengubah derive meng-compile ulang
   pemakainya (`HEX_BUILD_STATS`). `bench/check.sh --stats-only`.
+  **Waktu compile (D322):** waktu `hex build` bersih dan sesudah satu
+  file diubah, untuk `examples/m6/` dan `site/web`, dicatat sebelum
+  tugas ini sebagai angka dasar di `docs/bench/m7.md`, dan diukur lagi
+  di sini dengan satu derive buatan pengguna pada tipe yang sama.
 - [ ] **T411: Tooling.** LSP: hover dan go-to-definition dari
   `@deriving(Nama)` dan atributnya ke deklarasi derive, completion nama
   derive dan atribut, dan diagnostik dari kode derive. `hex doc`
@@ -402,7 +461,20 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
   jalurnya, dan `Json.Codec` (D207). `check/json.rs` dihapus. Test:
   seluruh test Json yang ada lolos tanpa diubah; A/B pada `bench/json`
   dan benchmark HTTP/JSON terhadap angka sesudah T255, dicatat di
-  `docs/bench/m7.md`; `bench/check.sh --stats-only`.
+  `docs/bench/m7.md`; `bench/check.sh --stats-only`. Waktu `hex build`
+  untuk `examples/m6/` dan `site/web` dibanding angka dasar T410
+  (D322): kalau lebih lambat dari batas yang ditulis di sana, sebabnya
+  dicari sebelum `check/json.rs` dihapus, dan kalau tidak teratasi itu
+  ditanyakan seperti angka benchmark.
+- [ ] **T444: `Json.Codec` untuk tipe bawaan** (D323, kalau dijawab
+  ya; sesudah T413). `impl Codec` di `lib/core/Json.hex` untuk tipe
+  dalam daftar keputusannya, dipakai derive T413 untuk field, dan
+  diterima `Http.json`, `Http.Request.jsonAs` dan klien bertipe (T426).
+  `Json.array(xs, f)` tetap ada. Test: bolak-balik untuk tiap tipe,
+  juga bersarang (`array<option<note>>`); `Http.json(notes)` dan
+  `jsonAs` atas array lewat `Http.test`; snapshot error untuk
+  `array<t>` yang `t`-nya tanpa `Codec` (menunjuk `t` dan menyarankan
+  `@deriving(Json)`); A/B `bench/json`.
 - [ ] **T414: `From`, `Flag` dan `Sql`.** Masing-masing dipindah ke Hex
   kalau tingkat 1 cukup, atau tinggal di Rust dengan alasan tertulis
   (misalnya `Flag` yang juga menulis teks bantuan saat compile). Test:
@@ -452,7 +524,15 @@ Hanya menyentuh `lib/` dan test; boleh sejajar dengan F1–F3.
   (pohon `Html.t` dari `Body.Html` langsung, atau teks HTML yang
   diurai); cookie, redirect dan token CSRF (T217); cakupan htmx; dan
   kosakata bersama dengan `Ui` (T305a di M8 mengikutinya). Bagian
-  stdlib §7 ditulis di sini.
+  stdlib §7 ditulis di sini. "Cara membaca halaman" dijawab bersama
+  D324 (T443): kalau `Html.t` mendapat pandangan baca publik, pustaka
+  ini memakainya dan tidak punya jalan sendiri ke dalam `Html`.
+- [ ] **T445: Membaca `Html.t`** (D324, kalau dijawab ya; sebelum
+  T421). Bentuk baca menurut keputusannya di `lib/hex/Html.hex`, juga
+  untuk atribut; `t` tetap hanya bisa dibuat lewat fungsi `Html`. Test:
+  tiap macam simpul, atribut htmx dan komponen D149 terbaca sebagai nama
+  dan nilai, `Raw` tidak diurai; pengecek tautan `site/web` pindah dari
+  memindai teks ke bentuk ini, dan `docs_site_builds` tetap lolos.
 - [ ] **T421: Sesi, pencarian dan pemeriksaan.** Buka halaman, cari
   elemen, periksa ada atau tidak ada. Peran bawaan elemen HTML (tombol,
   link, kotak teks, judul) dipetakan dari tag dan atributnya. Test:
@@ -514,7 +594,47 @@ Menyentuh checker; tidak sejajar dengan F1 dan F2.
   untuk tempat tanpa tipe yang diharapkan (error menyebut calonnya dan
   menyarankan anotasi), `switch` atas tiap tipe, pesan tidak lengkap,
   completion LSP yang menyaring menurut tipe; seluruh suite tetap lolos
-  tanpa diubah, karena kode lama tidak punya nama kembar.
+  tanpa diubah, karena kode lama tidak punya nama kembar. Dua kasus dari
+  dogfooding menjadi test tersendiri (D322 butir 3): konstruktor modul
+  lain di `switch` atas nilai yang tipenya sudah diketahui (DOC4,
+  `Routes.Home`), dan `open Html.Css.Selector` di samping konstruktor
+  lokal bernama sama (WEB7), menurut jawaban T404.
+
+### F6b. Bahasa dan alat kecil (D322)
+
+Ditambahkan 2026-12-04. Setiap tugas hanya jalan kalau keputusannya
+dijawab ya di T443, dan specnya sudah masuk T405. T446 menyentuh lexer,
+T447 checker dan build, T448 hanya `hex-cli`, T449 pesan checker.
+
+- [ ] **T446: Template string beberapa baris** (D325). Lexer, parser
+  dan `hex fmt` (isi tidak disentuh); pesan D23 untuk `"..."` tetap, dan
+  backtick yang lupa ditutup dilaporkan di baris pembukanya. Kedua
+  grammar editor ikut (T438, T440), juga pewarnaan `hex doc`. Test:
+  snapshot lexer dan formatter; snapshot error (backtick tidak ditutup,
+  `${` tidak ditutup); contoh kode di `site/web` yang sekarang berupa
+  array baris ditulis ulang dan halamannya tidak berubah satu byte pun.
+- [ ] **T447: Isi file saat compile** (D326). Menurut keputusannya:
+  jalur literal dari folder paket, dibaca saat build. Test: e2e dengan
+  kedua backend untuk teks dan byte; snapshot error (file tidak ada,
+  jalur bukan literal, jalur keluar dari paket), semuanya menunjuk
+  panggilannya; mengubah file meng-compile ulang pemakainya
+  (`HEX_BUILD_STATS`); `hex publish` membawa filenya; program di landing
+  page dibaca dari `samples/` dan test pembandingnya dihapus.
+- [ ] **T448: `hex new` dan `hex init`** (D327). Menurut keputusannya.
+  Test: e2e yang membuat paket lalu menjalankan `hex build`, `hex test`
+  dan `hex fmt --check` di dalamnya, untuk program dan `--lib`; snapshot
+  error (nama yang tidak sah, folder yang sudah berisi `hex.toml`);
+  `hex help new`. `/install` dan uji asap rilis (REL5 di
+  `docs/plan-release.md`) memakainya.
+- [ ] **T449: Pesan error di sekitar `open`** (D322 butir 7; WEB7,
+  WEB12). Tanpa aturan baru: kalau sebuah nama yang dipakai datang dari
+  `open` dan modul itu sendiri mendefinisikan nama yang sama lebih bawah
+  di file, pesan errornya menyebut keduanya dengan barisnya (sekarang:
+  "`content` has no parameter `~shift`", tanpa menyebut fungsi lokal);
+  dan konstruktor lokal yang bertabrakan dengan konstruktor dari `open`
+  menyebut `open` yang membawanya. Kalau T404 mengubah aturannya,
+  pesannya mengikuti. Test: snapshot untuk kedua kasus, diambil dari
+  kode `site/web` yang menemukannya.
 
 ### F7. Replikasi di atas Turso (D312)
 
@@ -640,6 +760,16 @@ menyiapkan paket, skrip dan isinya.
   untuk semua modul baru terbaca utuh, dengan dokumen modul dan contoh di setiap item `pub` (D307).
   Pelajaran dan panduan yang terkena di `docs/plan-learn.md` disebut di
   sana sebagai tugas rencana itu.
+- [ ] **T450: Sapuan kebenaran sebelum v0.1** (D322). Seperti sapuan
+  2026-11-28 yang menemukan R18 dengan sekitar 330 program kecil: kali
+  ini atas yang baru di M7 dan yang paling sering dipakai orang baru:
+  derive buatan pengguna (tipe field di luar trait-nya, izin field
+  privat dan `opaque`, dua derive untuk satu trait), kedua aturan
+  konstruktor, `impl` bersyarat untuk tipe bawaan, closure dan `let mut`
+  lewat API baru, dan template string beberapa baris. Program yang
+  seharusnya ditolak tetapi lolos, atau sebaliknya, menjadi perbaikan
+  bernomor `R` di rencana ini dengan test regresinya. Selesai kalau
+  jumlah program, yang ditemukan dan yang diperbaiki tercatat di sini.
 - [ ] **T436: Penerimaan M7.** `examples/m7/` jalan persis seperti
   ditulis, dengan kedua backend, di macOS dan Linux. Satu workspace:
   - paket bersama dengan tipe, route, kontrak, dan satu derive buatan
@@ -651,7 +781,11 @@ menyiapkan paket, skrip dan isinya.
   - satu klien yang memanggil layanan itu dengan klien bertipe;
   - `openapi.json` dan klien TypeScript dari `hex api`, dijaga
     `Test.golden`;
-  - test tingkat halaman untuk alur utamanya, lolos lewat `hex test`.
+  - test tingkat halaman untuk alur utamanya, lolos lewat `hex test`;
+  - dari tambahan D322, yang dijawab ya: paketnya dibuat `hex new`,
+    satu route menjawab array langsung lewat `Http.json`, satu halaman
+    memuat teks dari file saat compile, dan satu template string
+    beberapa baris.
 
   Kalau F7 berhenti di T431, bagian replica hilang dari contoh. Cek
   akhir: `cargo test` penuh, `bench/check.sh` penuh di mesin yang
@@ -680,6 +814,12 @@ menyiapkan paket, skrip dan isinya.
   T425 menyentuh `hex-types`, jadi tidak sejajar dengan F1, F2 dan F6.
 - **F6 sesudah F2,** supaya derive yang baru pindah tidak diuji di atas
   checker yang sedang berubah. T429 sebelum T430.
+- **Tambahan D322:** T443 di F0, sesudah percobaan T401 (untuk D323)
+  dan bersama T420 (untuk D324). T444 sesudah T413 dan sebelum T426 dan
+  T427. T445 sebelum T421. F6b sesudah F6, satu per satu untuk T446,
+  T447 dan T449 (lexer dan checker); T448 hanya menyentuh `hex-cli` dan
+  boleh kapan saja sesudah T443, paling lambat sebelum REL5. T450
+  sesudah F6b dan sebelum T436.
 - **F7 tidak bergantung pada fase lain** dan boleh sejajar dengan tugas
   yang tidak menyentuh `hex-runtime`. T431 dulu, lalu T432, T433, T434.
 - **F7b tidak bergantung pada fase lain** dan tidak menyentuh crate
@@ -723,6 +863,12 @@ menyiapkan paket, skrip dan isinya.
   penulis, replikasi untuk `Sqlite` (SQLite C) dan Postgres, dan Turso
   Cloud.
 - **Platform:** Windows (D113).
+- **Tidak diusulkan masuk di D322:** sisa `Html.Css` (variabel CSS
+  bertipe, properti yang masih lewat `unsafe`, elemen `svg` di selector,
+  `hex html-to-hex` untuk pseudo-class; WEB4, WEB7, WEB10), memecah
+  `hex-runtime` per modul supaya binary mengecil ("Belum di M6"), usulan
+  stdlib D135 (email, job dan cron, cache, CSV, `Decimal`), dan seluruh
+  folder ikut di binary untuk `Http.static` (D326 (b)).
 - **WASM dan playground:** tidak di M7 (D313). Backend wasm tetap T311
   di draf M8.
 - **Rilis publik:** binary `hex` untuk diunduh, installer, dan host

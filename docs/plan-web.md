@@ -193,10 +193,10 @@ sama. F3 menunggu F1; F4 menunggu F2 dan F3.
 | WEB0 | `Html.Css` tidak bisa menulis pseudo-class, pseudo-element, `@media`, `@keyframes`, `clamp()`, `ch`, `0.5px`, dan beberapa properti yang dipakai Aurelle | D289 |
 | WEB4 | `hex html-to-hex` belum membaca pseudo-class dan pseudo-element (`a:hover` tidak menjadi `A->with(Hover)`); tabelnya sudah memuat constructor baru | belum ada tugas |
 | WEB7 | variabel CSS hanya bisa dideklarasikan dengan nilai string (`unsafe`): warna bertipe (`Rgba`) tidak bisa menjadi nilai variabel, jadi warna tema adalah string | belum ada tugas |
-| WEB7 | `open Html.Css.Selector` membawa constructor elemen (`Small`, `Code`, `Table`, ...), dan modul itu tidak bisa lagi mendefinisikan constructor bernama sama (`Button.Small` menjadi `Compact`) | belum ada tugas |
+| WEB7 | `open Html.Css.Selector` membawa constructor elemen (`Small`, `Code`, `Table`, ...), dan modul itu tidak bisa lagi mendefinisikan constructor bernama sama (`Button.Small` menjadi `Compact`) | draf M7: T404, T430 dan T449 (D322) |
 | WEB7 | selector tidak punya elemen `svg` (dan elemen lain di luar fungsi `Html`) | belum ada tugas |
 | WEB7 | `!important` hanya lewat `unsafe` | dibiarkan |
-| WEB9 | string tidak bisa beberapa baris, jadi contoh kode dan Markdown di `/design` dan landing page ditulis sebagai array baris yang digabung | belum ada tugas |
+| WEB9 | string tidak bisa beberapa baris, jadi contoh kode dan Markdown di `/design` dan landing page ditulis sebagai array baris yang digabung | D325 (terbuka); draf M7, T446 |
 | WEB10 | properti yang masih lewat `unsafe`: `place-items`, `clip`, `scroll-margin-top`, `border-collapse`, `font-variant-numeric`, `tab-size`, `text-decoration-thickness`, `width: fit-content` dan awalan `-webkit-` | belum ada tugas |
-| WEB11 | tidak ada cara memasukkan isi file saat compile, jadi program di landing page adalah salinan `samples/` yang dibandingkan test | belum ada tugas |
-| WEB12 | `open Html` membawa fungsi atribut (`content`, `title`, `name`); fungsi bernama sama yang didefinisikan lebih bawah di file belum terlihat, dan pesan errornya ("`content` has no parameter `~shift`") tidak menyebut fungsi lokal yang dimaksud | belum ada tugas |
+| WEB11 | tidak ada cara memasukkan isi file saat compile, jadi program di landing page adalah salinan `samples/` yang dibandingkan test | D326 (terbuka); draf M7, T447 |
+| WEB12 | `open Html` membawa fungsi atribut (`content`, `title`, `name`); fungsi bernama sama yang didefinisikan lebih bawah di file belum terlihat, dan pesan errornya ("`content` has no parameter `~shift`") tidak menyebut fungsi lokal yang dimaksud | draf M7, T449 (D322) |
