@@ -10,6 +10,11 @@
 //! order of the file. What the checks print, their failures and a line
 //! for the package go to standard error. The exit status is 1 when a
 //! report has a problem or a check failed, so that it can be a gate.
+//!
+//! With `--play` (FV23) the program is built with the built-in module
+//! `FormalPlay` too, which the compiler then hands every model check to:
+//! the program computes each report once and serves a player of each on
+//! 127.0.0.1 until it is interrupted (`lib/hex/FormalPlay.hex`).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -23,12 +28,17 @@ use crate::package;
 use crate::test::{build_tests, Build, Sources};
 use crate::workspace::{self, Plan};
 
-const USAGE: &str = "hex verify [-p <member>] [--json] [--release] [<Module>...]";
+const USAGE: &str =
+    "hex verify [-p <member>] [--json | --play [--port <n>]] [--release] [<Module>...]";
+
+/// The port `--play` listens on without `--port`.
+const PLAY_PORT: u16 = 4173;
 
 pub const HELP: &str = "\
 hex verify - write the spec pages of the package's model checks
 
 Usage: hex verify [-p <member>] [--json] [--release] [<Module>...]
+       hex verify --play [--port <n>] [-p <member>] [--release] [<Module>...]
 
 Runs every model check of the package, as `hex test` does: a function
 named `verify...` in a `.test.hex` file, which returns the report of
@@ -47,10 +57,23 @@ The exit status is 1 when a report has a problem or a check failed, and
 0 when every rule holds. In the root of a workspace it runs for every
 member, or for one with `-p <member>`.
 
+With `--play`, it computes each report once and then serves a page for
+each model check on 127.0.0.1, until it is interrupted (Ctrl-C): the
+address is printed on standard error once it listens. A page shows the
+state after a trace, its rules, every action tried with the real `step`
+(an accepted one is a link, a rejected one shows its error) and the trace
+itself. The trace is in the URL, `/verifyDoor?t=0.2`, each number a
+position in `~actions`, so a link can be shared. A check that fails or
+panics is listed as unavailable and the others still play. At the root
+of a workspace of several members, name the one to play with `-p`.
+
 Options:
   --json           Write one JSON document instead of the pages, for
                    programs to read; its shape is in the spec (stdlib,
                    section 7, Formal models), with `version: 1`
+  --play           Serve a player of each model check on 127.0.0.1
+  --port <n>       The port --play listens on: 4173 when left out; 0 asks
+                   the system for a free one
   --release        Build with LLVM, as `hex build --release` does, rather
                    than with Cranelift
 ";
@@ -64,6 +87,10 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok(Plan::Here { args, .. }) => run_here(&args, true).status,
         Ok(Plan::Members { folders, args, .. }) => {
             let several = folders.len() > 1;
+            // A player runs until it is interrupted: one member at a time.
+            if several && args.iter().any(|arg| arg == "--play" || arg == "-play") {
+                return usage("`--play` serves one package: name a member with `-p <member>`");
+            }
             let mut found = Found::default();
             let status = workspace::each(&folders, |name| {
                 if several {
@@ -109,12 +136,19 @@ impl Run {
     }
 }
 
-/// The module names among `args`.
+/// The module names among `args`: not an option, nor the port of
+/// `--port`.
 fn names(args: &[String]) -> Vec<String> {
-    args.iter()
-        .filter(|arg| !arg.starts_with('-'))
-        .cloned()
-        .collect()
+    let mut out = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if arg == "--port" || arg == "-port" {
+            rest.next();
+        } else if !arg.starts_with('-') {
+            out.push(arg.clone());
+        }
+    }
+    out
 }
 
 /// What is said about the names of `wanted` that no test file with model
@@ -154,10 +188,27 @@ fn unknown(found: &Found, wanted: &[String]) -> Option<String> {
 fn run_here(args: &[String], strict: bool) -> Run {
     let mut json = false;
     let mut release = false;
+    let mut play = false;
+    let mut port: Option<u16> = None;
     let mut wanted: Vec<String> = Vec::new();
-    for arg in args {
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--json" | "-json" => json = true,
+            "--play" | "-play" => play = true,
+            "--port" | "-port" => {
+                let Some(text) = rest.next() else {
+                    return Run::status(usage("`--port` needs a port number"));
+                };
+                match text.parse::<u16>() {
+                    Ok(n) => port = Some(n),
+                    Err(_) => {
+                        return Run::status(usage(&format!(
+                            "`--port` takes a port number from 0 to 65535, not `{text}`"
+                        )))
+                    }
+                }
+            }
             // The test program built with LLVM, as `hex test -release`.
             "--release" | "-release" => release = true,
             name if !name.starts_with('-') => {
@@ -168,6 +219,15 @@ fn run_here(args: &[String], strict: bool) -> Run {
             _ => return Run::status(usage(&format!("unknown argument `{arg}`"))),
         }
     }
+    if play && json {
+        return Run::status(usage(
+            "`--play` serves pages and `--json` writes a document: give one",
+        ));
+    }
+    if port.is_some() && !play {
+        return Run::status(usage("`--port` goes with `--play`"));
+    }
+    let play = play.then(|| port.unwrap_or(PLAY_PORT));
     let pkg = match package::load_library(Path::new(".")) {
         Ok(Some(pkg)) => pkg,
         Ok(None) => return Run::status(usage("run it in a directory with `hex.toml`")),
@@ -218,15 +278,19 @@ fn run_here(args: &[String], strict: bool) -> Run {
             }
         };
         let binary = temp.path().join(name);
+        // The player is a built-in module of its own, which only this
+        // build loads; the compiler hands it the model checks when it is
+        // there.
+        let player = ["FormalPlay".to_string()];
         let sources = Sources {
             src: &src,
             modules: &modules,
-            library: &[],
+            library: if play.is_some() { &player } else { &[] },
         };
         let build = Build {
             cover: None,
             release,
-            purpose: "verify",
+            purpose: if play.is_some() { "play" } else { "verify" },
         };
         let mut refused = None;
         let built = build_tests(
@@ -251,7 +315,10 @@ fn run_here(args: &[String], strict: bool) -> Run {
             Err(status) => return Run::status(ExitCode::from(status)),
             Ok(false) => {}
             Ok(true) => {
-                let status = run_checks(&binary, name, json);
+                let status = match play {
+                    Some(port) => run_player(&binary, name, port),
+                    None => run_checks(&binary, name, json),
+                };
                 let _ = std::fs::remove_file(&binary);
                 return Run { status, found };
             }
@@ -342,6 +409,26 @@ fn run_checks(binary: &Path, name: &str, json: bool) -> ExitCode {
         },
         Err(e) => {
             eprintln!("hex: cannot run the model checks: {}", cli::io_text(&e));
+            ExitCode::from(FAILED)
+        }
+    }
+}
+
+/// Runs the player of the program `binary` on `port` until it is
+/// interrupted; it prints its address on standard error.
+fn run_player(binary: &Path, name: &str, port: u16) -> ExitCode {
+    let status = Command::new(binary)
+        .args(["-package", name, "-verify", "play"])
+        .env("HEX_VERIFY_PLAY_PORT", port.to_string())
+        .status();
+    match status {
+        Ok(status) => match status.code() {
+            Some(0) => ExitCode::SUCCESS,
+            Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(FAILED)),
+            None => ExitCode::from(FAILED),
+        },
+        Err(e) => {
+            eprintln!("hex: cannot run the player: {}", cli::io_text(&e));
             ExitCode::from(FAILED)
         }
     }

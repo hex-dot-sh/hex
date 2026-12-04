@@ -38,6 +38,16 @@ impl Lowerer<'_> {
         Some(self.instance(id, subst, at))
     }
 
+    /// The type of the stdlib's `module.name`, when the program has it.
+    pub(super) fn stdlib_scheme(&self, module: &str, name: &str) -> Option<Type> {
+        let id = self.bodies.iter().find_map(|(id, _)| {
+            let def = self.res.def(*id);
+            let same = def.name == name && self.in_stdlib_module(*id, module);
+            same.then_some(*id)
+        })?;
+        Some(self.checked.def_types.get(&id)?.ty.clone())
+    }
+
     /// Whether `id` is defined in the stdlib's module `module`: in that
     /// file of the stdlib, not in a file of the program with its name.
     pub(super) fn in_stdlib_module(&self, id: DefId, module: &str) -> bool {

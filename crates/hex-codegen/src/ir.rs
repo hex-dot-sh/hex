@@ -553,6 +553,7 @@ pub const TAKES_OVER: &[&str] = &[
     "hex_net_serve",
     "hex_tls_serve",
     "hex_http_serve_tls",
+    "hex_http_serve_local",
     "hex_test_add",
     "hex_test_add_example",
     "hex_test_add_bench",

@@ -399,6 +399,7 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Test", "serialRaw", "hex_test_serial"),
     ("Test", "verifyMode", "hex_test_verify_mode"),
     ("Test", "document", "hex_test_document"),
+    ("Test", "subtestFailure", "hex_test_subtest_failure"),
     ("Bench", "next", "hex_bench_next"),
     ("Flag", "program", "hex_flag_program"),
     ("Flag", "asked", "hex_flag_asked"),
@@ -949,6 +950,19 @@ impl Builder<'_, '_> {
                 self.let_(
                     I64,
                     Value::Runtime("hex_http_serve", vec![*port, *closure, call]),
+                )
+            }
+            // `Http.serveLocal`, for `hex verify --play`: the same, on
+            // 127.0.0.1, with the line written once it listens.
+            (("Http", "serveLocalRaw"), [port, announce, closure]) => {
+                let call = self.cx.object_caller();
+                let call = self.let_(U64, Value::FuncAddr(call));
+                self.let_(
+                    I64,
+                    Value::Runtime(
+                        "hex_http_serve_local",
+                        vec![*port, *announce, *closure, call],
+                    ),
                 )
             }
             // `Http.serve(~tls)` (T123): the same, over TLS.

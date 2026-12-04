@@ -437,6 +437,11 @@ let serveRaw: (int, raw => unit) => int
 // The same over TLS, with the certificate of a `Tls` context.
 @onTask(2)
 let serveTlsRaw: (int, Tls.context, raw => unit) => int
+// The same on 127.0.0.1 alone, for `hex verify --play`: the text is
+// written to standard error once it listens, `{address}` replaced, and
+// the program exits once the server is shut down or cannot listen.
+@onTask(2)
+let serveLocalRaw: (int, string, raw => unit) => int
 let problem: () => string
 let lossy: bytes => string
 
@@ -1564,6 +1569,35 @@ pub let serve = (
   | _ => Error(Io(problem()))
   }
 }
+
+// `serve` on 127.0.0.1 alone, for `hex verify --play` (stdlib §7):
+// `announce` is written to standard error once the port is bound, with
+// `{address}` replaced by `http://127.0.0.1:<port>`. It does not return:
+// the program exits with status 0 once the server is shut down, or with 1
+// and the reason on standard error when it cannot listen.
+pub(package) let serveLocal = (
+  app: router<'e>,
+  ~port: int,
+  ~announce: string,
+): unit where 'e: Show => {
+  let handle = pipeline(app)
+  let respond = (raw: raw): unit => {
+    let req: request = {
+      raw,
+      method: rawMethod(raw),
+      path: rawPath(raw),
+      params: [],
+      locals: [],
+    }
+    let res = handle(req)
+    reply(raw, req, res, None, req.method == "HEAD")
+    removeTemps(raw)
+  }
+  let _ = serveLocalRaw(port, announce, respond)
+}
+
+// The query of `req` as it came, after `?`, for `hex verify --play`.
+pub(package) let queryText = (req: request): string => rawQuery(req.raw)
 
 /**
 What `Http.fetch` sends (`~body`). Without a `content-type` in `~headers`, it

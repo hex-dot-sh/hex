@@ -648,6 +648,14 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   - **Waktu** (menurut subagent, build dominan): order 3,9 detik dengan
     cache hangat, jsonstore 6,3 detik; `--release` sekitar 22 dan 36
     detik.
+  - **Cek sebelum dan sesudah commit `43cf6d0`:** macOS `cargo test`
+    penuh 1225 lolos dan `bench/check.sh --stats-only` tanpa regresi
+    (sebelum commit); Linux arm64 1227 lolos (selesai sesudah commit).
+    Run Linux pertama berhenti di test waktu yang tidak terkait,
+    `a_long_literal_of_constants_builds_in_seconds` (batas 20 detik,
+    butuh 20,01 di VM yang sibuk), dan lolos saat diulang. Test lain
+    yang goyah hari ini di macOS: `publish_writes_the_versions_of_
+    members_and_lines` (lolos 3 dari 3 saat diulang sendirian).
   - **Belum / celah:** keluaran di dalam subtest `Test.run` sebuah
     fungsi `verify...` tidak tertangkap dan sampai ke stdout; jalur
     workspace hanya dicoba dengan tangan, tanpa test otomatis; field
@@ -843,13 +851,50 @@ Cara kerjanya (D267 (r) sampai (t)):
   `step` asli dulu, halaman statis menyusul kalau diminta; (s) `hex
   verify --play`; (t) `mermaid.js` dari CDN, dengan tabel yang tetap
   bekerja tanpa itu.
-- [ ] **FV22: Spec.** Perintahnya, bentuk URL, dan apa yang tampil.
+- [x] **FV22: Spec.** Perintahnya, bentuk URL, dan apa yang tampil.
   Dari mana pemain tahu `~status` dan judul tiap model diputuskan
   bersama FV13, karena halaman `hex verify` butuh hal yang sama.
-- [ ] **FV23: Pemain satu model.** Keadaan, tombol aksi dengan alasan
+- [x] **FV23: Pemain satu model.** Keadaan, tombol aksi dengan alasan
   penolakan, jejak dengan mundur, status aturan di keadaan sekarang.
   Cek: test tingkat halaman lewat `Http.test` yang mengklik model pintu
   sampai satu penolakan dan satu pelanggaran; snapshot HTML-nya.
+
+  Catatan hasil FV22 dan FV23 (2026-12-04; subagent Opus, sekitar 283
+  ribu token; laporannya dibaca dan test-nya dijalankan ulang di sesi
+  ini):
+  - **`hex verify --play [--port <n>] [Modul...]`**: menghitung tiap
+    laporan sekali, lalu melayani di 127.0.0.1 (port bawaan 4173; `0`
+    minta port bebas) sampai Ctrl-C. `/` daftar model;
+    `/<fungsi>?t=49.2.34` satu model pada satu jejak.
+  - **Halaman model:** judul dan baris batas; status dan keadaan (satu
+    field per baris) dengan apa yang diubah langkah terakhir (pembeda
+    FV14, jadi separuh pertama FV24 sudah ikut); aturan `~always` di
+    keadaan ini dan `~moves` untuk langkah terakhir; aksi per
+    konstruktor (yang diterima berupa tautan, yang ditolak redup dengan
+    error-nya, yang panic berkata begitu); jejak bernomor yang bisa
+    diklik untuk mundur lalu belok. Jejak yang tidak bisa diputar ulang
+    menyebut langkah dan sebabnya dan menawarkan awalan yang sah.
+    Keadaan di luar `~within` diberi catatan.
+  - **`~canon`:** pemain menampilkan keadaan seperti yang dikembalikan
+    `step`, bukan bentuk kanonisnya.
+  - **Di luar `hex test`:** kodenya di modul bawaan tersendiri,
+    `lib/hex/FormalPlay.hex`, yang hanya dimuat build `--play`;
+    `Formal.hex` tidak menyebut `Http` atau `Html`. Waktu `hex test`
+    contoh `order` tidak berubah menurut subagent.
+  - **Runtime dan codegen berubah:** `Http.serveLocal` (hanya
+    127.0.0.1), mode runner `-verify play`, dan pendaftaran lewat
+    `FormalPlay` di codegen.
+  - **Cek sebelum commit:** macOS `cargo test` penuh 1242 lolos, guard
+    `--stats-only` tanpa regresi, Linux arm64 1239 lolos dan 1 gagal:
+    `publish_writes_the_versions_of_members_and_lines`, test `hex
+    publish` yang goyah dan tidak terkait (gagal sekali di macOS hari
+    ini juga, lolos saat diulang); semua test `Formal` dan pemain lolos
+    di Linux.
+  - **Celah:** `kill` pada proses `hex verify` saja meninggalkan proses
+    servernya (Ctrl-C mematikan keduanya); nama `FormalPlay` masih bisa
+    ditulis di file test walaupun isinya `pub(package)`; `--play` di
+    akar workspace butuh `-p`; halaman tidak punya test `Http.test`,
+    hanya e2e lewat soket.
 - [ ] **FV24: Selisih dan arti.** Field yang berubah disorot (FV14
   (a)); arti status dan aksi dari doc comment (D267 (j), FV13).
 - [ ] **FV25: Diagram dan tabel yang ikut.** Status sekarang disorot;

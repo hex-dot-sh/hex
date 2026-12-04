@@ -717,6 +717,34 @@ pub unsafe extern "C" fn hex_test_document(document: *const Header, problem: boo
     }
 }
 
+/// `Test.subtestFailure(name)`: what the last subtest `name` of the running
+/// test failed with, a line each, or an empty string when it passed or
+/// there is none. `hex verify --play` runs each model check as a subtest
+/// and lists one that failed with this (stdlib §7).
+///
+/// # Safety
+///
+/// `name` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_test_subtest_failure(name: *const Header) -> *mut Header {
+    let mut out = String::new();
+    if let Some(case) = current() {
+        let full = format!("{}/{}", case.name, unsafe { text(name) });
+        if let Some(child) = case.subtests().into_iter().rev().find(|c| c.name == full) {
+            if child.failed() {
+                let lines = child.lines.lock().unwrap_or_else(|e| e.into_inner());
+                let lines: Vec<&str> = lines.iter().map(|line| line.trim()).collect();
+                out = lines.join("\n");
+                if out.is_empty() {
+                    out = "the model check failed".to_string();
+                }
+            }
+        }
+    }
+    // SAFETY: valid UTF-8 of that length.
+    unsafe { crate::string::hex_string_new(out.as_ptr(), out.len() as u64) }
+}
+
 /// Lets go of the registered closures of the fuzz targets.
 fn release_fuzzes(fuzzes: Vec<Arc<FuzzTarget>>) {
     for target in fuzzes {

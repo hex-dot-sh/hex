@@ -528,6 +528,21 @@ pub fn bind(port: u16) -> io::Result<Server> {
         Ok(listener) => listener,
         Err(_) => TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))?,
     };
+    server_on(listener)
+}
+
+/// Listens on `port` on 127.0.0.1 alone, as `hex verify --play` does
+/// (stdlib §7); 0 picks a free port.
+pub fn bind_loopback(port: u16) -> io::Result<Server> {
+    crate::net::ignore_sigpipe();
+    server_on(TcpListener::bind(SocketAddr::from((
+        Ipv4Addr::LOCALHOST,
+        port,
+    )))?)
+}
+
+/// A server on `listener`, not serving yet.
+fn server_on(listener: TcpListener) -> io::Result<Server> {
     let port = listener.local_addr()?.port();
     let state = Arc::new(State {
         port,

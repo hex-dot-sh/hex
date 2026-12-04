@@ -141,6 +141,10 @@ let exampleTrue = (holds: bool, line: string, at: string): unit =>
 // report has a problem, and the runner writes the documents in order.
 pub(package) let verifyMode: string => int
 pub(package) let document: (string, bool) => unit
+// What the last subtest of that name of the running test failed with, a
+// line each, or "" when it passed: `hex verify --play` runs each model
+// check as a subtest and lists one that failed as unavailable.
+pub(package) let subtestFailure: string => string
 
 // The compiler registers each test with one of these (D42); `Formal`
 // registers each model check with the first.

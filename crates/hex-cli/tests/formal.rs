@@ -1389,3 +1389,321 @@ fn hex_verify_on_the_examples() {
         insta::assert_snapshot!(format!("verify_example_{name}"), stdout);
     }
 }
+
+/// A player that `hex verify --play --port 0` started in a package: killed
+/// when dropped, so that a failed assertion does not leave it running.
+struct Player {
+    child: std::process::Child,
+    port: u16,
+    /// What it printed on standard error before it listened.
+    printed: String,
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        // The server is a child of `hex verify`: the whole process group
+        // goes, as with Ctrl-C.
+        let _ = Command::new("kill")
+            .args(["-KILL", &format!("-{}", self.child.id())])
+            .status();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Starts the player of the package `dir` with `args`, and waits for the
+/// line that gives its address.
+fn play(dir: &Path, args: &[&str]) -> Player {
+    use std::io::BufRead;
+    use std::os::unix::process::CommandExt;
+    runtime();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(["verify", "--play", "--port", "0"])
+        .args(args)
+        .current_dir(dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let mut player = Player {
+        child,
+        port: 0,
+        printed: String::new(),
+    };
+    for line in std::io::BufReader::new(stderr).lines() {
+        let line = line.unwrap();
+        player.printed.push_str(&line);
+        player.printed.push('\n');
+        if let Some(rest) = line.split_once("on http://127.0.0.1:").map(|(_, r)| r) {
+            let port = rest.split(' ').next().unwrap();
+            player.port = port.parse().unwrap();
+            return player;
+        }
+    }
+    panic!("the player stopped before it listened:\n{}", player.printed);
+}
+
+/// The status and the body of `GET path` from the player, over a plain
+/// TCP connection.
+fn get(player: &Player, path: &str) -> (u16, String) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", player.port)).unwrap();
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    let answer = String::from_utf8(answer).unwrap();
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    let chunked = head
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked");
+    if !chunked {
+        return (status, body.to_string());
+    }
+    let mut out = String::new();
+    let mut rest = body;
+    while let Some((size, after)) = rest.split_once("\r\n") {
+        let size = usize::from_str_radix(size.trim(), 16).unwrap();
+        if size == 0 {
+            break;
+        }
+        out.push_str(&after[..size]);
+        rest = &after[size + 2..];
+    }
+    (status, out)
+}
+
+/// A page with its stylesheet left out, for a snapshot.
+fn without_style(html: &str) -> String {
+    match (html.find("<style>"), html.find("</style>")) {
+        (Some(start), Some(end)) => format!("{}<style>…{}", &html[..start], &html[end..]),
+        _ => html.to_string(),
+    }
+}
+
+/// A model whose states and actions print what HTML would read as tags.
+const VERIFY_TAGS: &str = r#"
+let verifyTags = () =>
+  Formal.verify(
+    ~init="<b>",
+    ~actions=["<i>&"],
+    ~step=(s: string, a: string) => if String.length(s) < 9 { Ok(`${s}${a}`) } else { Error("</p>") },
+  )
+"#;
+
+/// The text of a page without its stylesheet, a line for each block.
+fn page_text(html: &str) -> String {
+    let body = html.split("</head>").nth(1).unwrap_or(html);
+    let mut out = String::new();
+    let mut tag = false;
+    for c in body.chars() {
+        match c {
+            '<' => tag = true,
+            '>' => {
+                tag = false;
+                out.push(' ');
+            }
+            _ if !tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn hex_verify_play_serves_a_player_of_each_model_check() {
+    // FV23, D267 (r), (s): the player calls the real `step` on every page,
+    // and the trace is in the URL.
+    let tests = format!("{WORLD}{VERIFY_DOOR}");
+    let dir = package(
+        "formal-play",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", DOOR),
+            ("src/door.test.hex", &tests),
+            ("src/lock.hex", "pub let size = 1\n"),
+            ("src/lock.test.hex", VERIFY_LOCK),
+            ("src/tags.hex", "pub let size = 1\n"),
+            ("src/tags.test.hex", VERIFY_TAGS),
+        ],
+    );
+    let player = play(&dir, &[]);
+    // The check that fails a check of its own is unavailable; the others
+    // play.
+    assert!(
+        player.printed.contains(
+            "hex verify: verifyChecksItsReport (src/lock.test.hex:15:5) is unavailable: \
+             src/lock.test.hex:18:3: Test.equal"
+        ),
+        "{}",
+        player.printed
+    );
+    assert!(
+        player.printed.ends_with(" (stop with Ctrl-C)\n")
+            && player
+                .printed
+                .contains("hex verify: playing 5 models on http://127.0.0.1:"),
+        "{}",
+        player.printed
+    );
+    // The list of models.
+    let (status, list) = get(&player, "/");
+    assert_eq!(status, 200);
+    assert!(list.starts_with("<!DOCTYPE html>"), "{list}");
+    insta::assert_snapshot!("play_list", without_style(&list));
+    // The door at its start: every action tried, the rules here.
+    let (status, start) = get(&player, "/verifyDoor");
+    assert_eq!(status, 200);
+    let text = page_text(&start);
+    for want in [
+        "Door Formal.verify checked every reachable state within ~within",
+        "status Shut",
+        "shut true locked false opens 0",
+        "The first state, ~init.",
+        "holds a locked door is shut",
+        "reached the door can be locked (~reach)",
+        "Close rejected: AlreadyShut",
+        "Kick 0/2",
+    ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    assert!(start.contains(r#"href="/verifyDoor?t=0""#), "{start}");
+    // One step: what it changed, and a rejection shown with its error.
+    let (_, opened) = get(&player, "/verifyDoor?t=0");
+    let text = page_text(&opened);
+    assert!(
+        text.contains("step 1, Open , changed: shut: true → false opens: 0 → 1"),
+        "{text}"
+    );
+    assert!(text.contains("Open rejected: AlreadyOpen"), "{text}");
+    assert!(text.contains("Lock rejected: NotShut"), "{text}");
+    insta::assert_snapshot!("play_door_opened", without_style(&opened));
+    // Back by a shorter trace: the page of the trace's first step is the
+    // same page.
+    let (_, three) = get(&player, "/verifyDoor?t=0.1.0");
+    assert!(
+        three.contains(r#"<a href="/verifyDoor?t=0">Open</a>"#),
+        "{three}"
+    );
+    assert!(page_text(&three).contains("opens 2"), "{three}");
+    assert_eq!(get(&player, "/verifyDoor?t=0").1, opened);
+    // A rule of `~always` broken in the state reached.
+    let (status, broken) = get(&player, "/verifyBuggyLock?t=0.2");
+    assert_eq!(status, 200);
+    let text = page_text(&broken);
+    assert!(text.contains("broken a locked door is shut"), "{text}");
+    assert!(text.contains("status Locked"), "{text}");
+    insta::assert_snapshot!("play_buggy_lock_broken", without_style(&broken));
+    // What a state, an action or an error prints is escaped.
+    let (_, tags) = get(&player, "/verifyTags?t=0.0");
+    assert!(!tags.contains("<b>") && !tags.contains("<i>"), "{tags}");
+    assert!(
+        tags.contains("&lt;b&gt;&lt;i&gt;&amp;&lt;i&gt;&amp;"),
+        "{tags}"
+    );
+    assert!(tags.contains("rejected: &lt;/p&gt;"), "{tags}");
+    // Outside `~within`: said, and still played.
+    let (_, outside) = get(&player, "/verifyDoor?t=0.1.0.1.0.1");
+    let text = page_text(&outside);
+    assert!(text.contains("outside ~within"), "{text}");
+    assert!(text.contains("opens 3"), "{text}");
+    // A trace that cannot be replayed: where, why, and the valid prefix.
+    for (trace, why) in [
+        ("0.0", "at step 2: step rejected Open: AlreadyOpen"),
+        (
+            "0.9",
+            "at step 2: there is no action 9: ~actions has 6, numbered from 0",
+        ),
+        ("0.x", "at step 2: \"x\" is not a position in ~actions"),
+    ] {
+        let (status, page) = get(&player, &format!("/verifyDoor?t={trace}"));
+        assert_eq!(status, 200);
+        let text = page_text(&page);
+        assert!(
+            text.contains(&format!("The trace cannot be replayed {why}")),
+            "{text}"
+        );
+        assert!(
+            text.contains("The state shown is the one after step 1."),
+            "{text}"
+        );
+        assert!(
+            page.contains(r#"<a href="/verifyDoor?t=0">Go on from there</a>"#),
+            "{page}"
+        );
+    }
+    // An unavailable check says why; an unknown one is not found.
+    let (status, unavailable) = get(&player, "/verifyChecksItsReport");
+    assert_eq!(status, 200);
+    assert!(page_text(&unavailable).contains("This model check is unavailable"));
+    let (status, missing) = get(&player, "/verifyNothing");
+    assert_eq!(status, 404);
+    assert!(page_text(&missing).contains("No model check is named \"verifyNothing\"."));
+    drop(player);
+    // A module named picks its model checks, as under `hex verify`.
+    let lock = play(&dir, &["Lock"]);
+    assert!(
+        lock.printed.contains("playing 2 models"),
+        "{}",
+        lock.printed
+    );
+    assert_eq!(get(&lock, "/verifyDoor").0, 404);
+    drop(lock);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hex_verify_play_on_the_examples() {
+    // FV23: both examples start and serve the list and a model's page.
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/formal");
+    for (name, models, slug, wants) in [
+        (
+            "order",
+            3,
+            "verifyRulesHoldInEveryReachableOrder?t=49.2.34",
+            vec![
+                "status Paid",
+                "step 3, PaymentConfirmed(Provider) , changed:",
+                "holds money stays in bounds",
+                "Claim(Guest(\"s1\"), 1)",
+            ],
+        ),
+        (
+            "jsonstore",
+            5,
+            "verifyRulesHold",
+            vec![
+                "The first state, ~init.",
+                "holds nothing comes from the future",
+            ],
+        ),
+    ] {
+        let dir =
+            std::env::temp_dir().join(format!("hex-formal-{}-play-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        copy_package(&examples.join(name), &dir);
+        let player = play(&dir, &[]);
+        assert!(
+            player.printed.contains(&format!("playing {models} models")),
+            "{name}: {}",
+            player.printed
+        );
+        let (status, list) = get(&player, "/");
+        assert_eq!(status, 200, "{name}");
+        assert!(!page_text(&list).contains("unavailable"), "{name}: {list}");
+        let (status, page) = get(&player, &format!("/{slug}"));
+        assert_eq!(status, 200, "{name}");
+        let text = page_text(&page);
+        for want in wants {
+            assert!(text.contains(want), "{name}: {want}: {text}");
+        }
+        drop(player);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

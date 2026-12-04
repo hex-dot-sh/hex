@@ -125,6 +125,24 @@ status, has its rules and bounds under the title
 `App: verifyRulesHoldInEveryReachableApp`. The exit status is 1 when a rule
 is broken, so it can be a gate as `hex test` is.
 
+## Playing the model
+
+```sh
+hex verify --play        # then open http://127.0.0.1:4173
+hex verify --play Order  # only the order
+```
+
+`hex verify --play` computes the three reports once, then serves a page
+for each model on 127.0.0.1 until Ctrl-C. A page shows the state (for
+`Order`, its status and each field of the order), what the last step
+changed, each rule of `~always` and `~moves` there, and all 56 actions
+grouped by constructor, each tried with the real `step`: the accepted
+ones are links, the rejected ones show their error (`NotAllowed`,
+`AlreadyCheckedOut`). The trace is in the URL, so
+`/verifyRulesHoldInEveryReachableOrder?t=49.2.34` is a guest who claims
+the order as member 1, checks out, and has the payment confirmed; click
+a step of the trace to go back there and try another action.
+
 ## Still a question
 
 See [QUESTIONS.md](QUESTIONS.md): what happens when a member logs in from a

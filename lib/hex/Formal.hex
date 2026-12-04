@@ -70,6 +70,20 @@ type world<'s, 'a, 'e> = {
   cut: int,
 }
 
+// The model and its rules, as `verify` was given them.
+type model<'s, 'a, 'e> = {
+  init: 's,
+  actions: array<'a>,
+  step: ('s, 'a) => result<'s, 'e>,
+  always: array<(string, 's => bool)>,
+  moves: array<(string, ('s, 'a, result<'s, 'e>) => bool)>,
+  reach: array<(string, 's => bool)>,
+  reachMove: array<(string, ('s, 'a, result<'s, 'e>) => bool)>,
+  alwaysReach: array<(string, 's => bool)>,
+  within: option<'s => bool>,
+  canon: option<'s => 's>,
+}
+
 /**
 What `verify` returns: the states it found, how each was reached, and what it found. Read it with `problems` and `bounds`, and draw it with `table`, `diagram`, `paths` and `page`.
 */
@@ -91,6 +105,9 @@ pub opaque type report<'s, 'a, 'e> = {
   // is taken for them.
   givenStatus: option<'s => string>,
   givenTitle: option<string>,
+  // The model as it was given, for `hex verify --play`, which replays a
+  // trace through the real `step`.
+  givenModel: model<'s, 'a, 'e>,
 }
 
 // A `found`, built by a function so that the record is never taken for
@@ -112,20 +129,6 @@ let problemOf = (
   state: string,
   message: string,
 ): problem => {rule, kind, steps, trace, state, message}
-
-// The model and its rules, as `verify` was given them.
-type model<'s, 'a, 'e> = {
-  init: 's,
-  actions: array<'a>,
-  step: ('s, 'a) => result<'s, 'e>,
-  always: array<(string, 's => bool)>,
-  moves: array<(string, ('s, 'a, result<'s, 'e>) => bool)>,
-  reach: array<(string, 's => bool)>,
-  reachMove: array<(string, ('s, 'a, result<'s, 'e>) => bool)>,
-  alwaysReach: array<(string, 's => bool)>,
-  within: option<'s => bool>,
-  canon: option<'s => 's>,
-}
 
 // Which rules still need checking: a rule is done once it is broken, and a
 // witness once it happened.
@@ -1695,6 +1698,7 @@ pub let verify = (
     summary,
     givenStatus: status,
     givenTitle: title,
+    givenModel: m,
   }
   report
 }
@@ -2288,7 +2292,7 @@ let problemName = (p: problem): string =>
 // The module of the test file at the place `at` (`src/Order.test.hex:3:5`
 // is `Order`), as the compiler names it: the file's name, with its first
 // letter in upper case (D145).
-let moduleAt = (at: string): string => {
+pub(package) let moduleAt = (at: string): string => {
   let file = at->String.split(":")[0]
   let parts = file->String.split("/")
   let name = parts[parts->Array.length - 1]
@@ -2489,9 +2493,185 @@ let checkJson = (
   jsonObject(fields)
 }
 
+// The title of the page of the model check `name` at `at`: `~title`, or
+// the module and the function's name.
+pub(package) let titleOf = (
+  r: report<'s, 'a, 'e>,
+  name: string,
+  at: string,
+): string => r.givenTitle->Option.getOr(`${moduleAt(at)}: ${name}`)
+
+// What `hex verify --play` reads of a report (stdlib §7, FV23); the
+// player itself is `FormalPlay`, which only its build loads.
+
+// The line `verify` printed first: the bounds and how many rules hold.
+pub(package) let summaryOf = (r: report<'s, 'a, 'e>): string => r.summary
+
+pub(package) let problemCount = (r: report<'s, 'a, 'e>): int =>
+  r.problems->Array.length
+
+// Each rule, then each witness, with its kind (`always`, `moves`,
+// `always+moves`, `alwaysReach`, `reach` or `reachMove`) and what the
+// report says of it.
+pub(package) let resultsOf = (
+  r: report<'s, 'a, 'e>,
+): array<(string, string, string)> => {
+  let mut out = []
+  for (k, name) in r.rules->Array.entries {
+    out->Array.push((name, r.ruleKinds[k], ruleResult(r, name)))
+  }
+  for (k, name) in r.witnesses->Array.entries {
+    out->Array.push((name, r.witnessKinds[k], witnessResult(r, name)))
+  }
+  out
+}
+
+// Each action of `~actions` as `Show` writes it.
+pub(package) let actionTexts = (
+  r: report<'s, 'a, 'e>,
+): array<string> where 'a: Show => r.givenModel.actions->Array.map(a => `${a}`)
+
+// The state the player shows after a trace, each field named `play...` so
+// that no other record is taken for it. `playSteps` has each step replayed:
+// the position of its action, the action, and what it changed. `playStop`
+// is the step the trace could not be replayed at, counted from 1, and why;
+// the state is then the one before it. `playFields` has the state's fields
+// one a line when its text reads as a record or a tuple. `playNote` says
+// when the state is outside `~within`. `playAlways` has each rule of
+// `~always` and `playMoves` each of `~moves` for the last step, with
+// "holds", "broken" or what it panicked with. `playActions` has each action
+// with 0 when `step` accepts it here and what it would change, 1 and the
+// error when it rejects it, 2 and the message when it panics.
+pub(package) type played = {
+  playSteps: array<(int, string, array<string>)>,
+  playStop: option<(int, string)>,
+  playState: string,
+  playFields: array<(string, string)>,
+  playStatus: option<string>,
+  playNote: option<string>,
+  playAlways: array<(string, string)>,
+  playMoves: array<(string, string)>,
+  playActions: array<(string, int, string)>,
+}
+
+// What a rule said, in the player's words.
+let verdict = (r: result<bool, string>): string =>
+  switch r {
+  | Ok(true) => "holds"
+  | Ok(false) => "broken"
+  | Error(e) => `panicked: ${e}`
+  }
+
+// The fields of a state's text, one a line, when it reads as a record or a
+// tuple; none otherwise.
+let fieldsOf = (text: string): array<(string, string)> =>
+  switch shapeOf(text) {
+  | Some(ShowRecord(_, fields)) =>
+    fields->Array.map(((name, value)) => (name, shapeText(value)))
+  | Some(ShowTuple(_, items)) =>
+    items->Array.entries->Array.map(((k, value)) => (`${k}`, shapeText(value)))
+  | _ => []
+  }
+
+// Replays `trace`, positions in `~actions`, from `~init` through `step`
+// as it returns states: `~canon` is not applied, so the player follows
+// what the code does, not what the search stored.
+pub(package) let playAt = (
+  r: report<'s, 'a, 'e>,
+  trace: array<int>,
+): played where 's: Show, 's: Eq, 'a: Show, 'e: Show => {
+  let m = r.givenModel
+  let n = m.actions->Array.length
+  let mut state = m.init
+  let mut steps = []
+  let mut stop: option<(int, string)> = None
+  let mut last: option<(int, 's, 's)> = None
+  for i in 0 to trace->Array.length - 1 {
+    if stop == None {
+      let ai = trace[i]
+      if ai < 0 || ai >= n {
+        let message = `there is no action ${ai}: ~actions has ${n}, numbered from 0`
+        stop = Some((i + 1, message))
+      } else {
+        let a = m.actions[ai]
+        let before = state
+        switch isolated(() => m.step(before, a)) {
+        | Ok(Ok(after)) => {
+          steps->Array.push((ai, `${a}`, changesOf(before, after)))
+          last = Some((ai, before, after))
+          state = after
+        }
+        | Ok(Error(e)) => stop = Some((i + 1, `step rejected ${a}: ${e}`))
+        | Error(e) => stop = Some((i + 1, `step panicked on ${a}: ${e}`))
+        }
+      }
+    }
+  }
+  let now = state
+  let text = `${now}`
+  let status = switch r.givenStatus {
+  | Some(f) =>
+    switch isolated(() => f(now)) {
+    | Ok(name) => Some(name)
+    | Error(e) => Some(`panicked: ${e}`)
+    }
+  | None => None
+  }
+  let note = switch m.within {
+  | Some(f) =>
+    switch isolated(() => f(now)) {
+    | Ok(true) => None
+    | Ok(false) =>
+      Some(
+        "outside ~within: verify checked a state like this but did not expand it",
+      )
+    | Error(e) => Some(`~within panicked here: ${e}`)
+    }
+  | None => None
+  }
+  let always = m.always
+  ->Array.map(((name, rule)) => (name, verdict(isolated(() => rule(now)))))
+  let moves = switch last {
+  | Some((ai, before, after)) => {
+    let a = m.actions[ai]
+    m.moves
+    ->Array.map(
+      ((name, rule)) => (
+        name,
+        verdict(isolated(() => rule(before, a, Ok(after)))),
+      ),
+    )
+  }
+  | None => []
+  }
+  let mut actions = []
+  for a in m.actions {
+    let shown = `${a}`
+    switch isolated(() => m.step(now, a)) {
+    | Ok(Ok(after)) =>
+      actions->Array.push((shown, 0, changesOf(now, after)->Array.join("; ")))
+    | Ok(Error(e)) => actions->Array.push((shown, 1, `${e}`))
+    | Error(e) => actions->Array.push((shown, 2, e))
+    }
+  }
+  let view: played = {
+    playSteps: steps,
+    playStop: stop,
+    playState: text,
+    playFields: fieldsOf(text),
+    playStatus: status,
+    playNote: note,
+    playAlways: always,
+    playMoves: moves,
+    playActions: actions,
+  }
+  view
+}
+
 // What `hex verify` does with the report of each model check: in the
 // order of the modes the runner gives (1 and 2), its page, or what
-// `--json` writes for it. `--play` comes here later (D267 (o)).
+// `--json` writes for it. `--play` reads the report through `playAt` and
+// the functions above instead (D267 (o), (r)).
 type document = Page | Data
 
 let documentOf = (
@@ -2500,7 +2680,7 @@ let documentOf = (
   name: string,
   at: string,
 ): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
-  let title = r.givenTitle->Option.getOr(`${moduleAt(at)}: ${name}`)
+  let title = titleOf(r, name, at)
   switch kind {
   | Page => pageText(r, title, r.givenStatus)
   | Data => checkJson(r, name, at, title)

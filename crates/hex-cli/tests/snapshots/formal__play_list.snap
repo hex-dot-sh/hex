@@ -1,0 +1,8 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: without_style(&list)
+---
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Models - hex verify --play</title><style>…</style></head><body><h1>Models</h1><p class="dim">Each model check of the package. Pick one to play it: every action is tried with the real step.</p><table><thead><tr><th>Model</th><th>Module</th><th>Function</th><th>Report</th></tr></thead><tbody><tr><td><a href="/verifyDoor">Door</a></td><td><code>Door</code></td><td><code>verifyDoor</code></td><td><span class="ok">no problems</span></td></tr><tr><td><a href="/verifyDoorWithoutAStatus">Door: verifyDoorWithoutAStatus</a></td><td><code>Door</code></td><td><code>verifyDoorWithoutAStatus</code></td><td><span class="ok">no problems</span></td></tr><tr><td><a href="/verifyBuggyLock">Buggy lock</a></td><td><code>Lock</code></td><td><code>verifyBuggyLock</code></td><td><span class="bad">1 problem</span></td></tr><tr><td><a href="/verifyChecksItsReport">verifyChecksItsReport</a></td><td><code>Lock</code></td><td><code>verifyChecksItsReport</code></td><td><span class="bad">unavailable: src/lock.test.hex:18:3: Test.equal
+got:  1
+want: 3</span></td></tr><tr><td><a href="/verifyTags">Tags: verifyTags</a></td><td><code>Tags</code></td><td><code>verifyTags</code></td><td><span class="ok">no problems</span></td></tr></tbody></table></body></html>

@@ -1,0 +1,624 @@
+// FormalPlay (stdlib §7, D267 (r), (s), FV23): the player of
+// `hex verify --play`. Only the program that command builds loads this
+// module, and with it `Http` and `Html`; `hex test` and `hex verify` load
+// `Formal` alone. The compiler hands every model check to `add`, then
+// calls `serve`, which registers the one test that computes each report
+// once, as a subtest, and then serves the pages on 127.0.0.1 until the
+// program is interrupted. The server keeps nothing: each page replays the
+// trace in its URL (`/verifyDoor?t=0.2.1`, positions in `~actions`) from
+// `~init` through the real `step`, with `Formal.playAt`.
+
+// A model check whose report is computed: what the pages need of it.
+pub(package) opaque type ready = {
+  readyTitle: string,
+  readyProblems: int,
+  readySummary: string,
+  readyResults: array<(string, string, string)>,
+  readyActions: array<string>,
+  readyAt: array<int> => Formal.played,
+}
+
+// A model check, before its report is computed.
+pub(package) opaque type check = {
+  checkName: string,
+  checkAt: string,
+  checkRun: () => ready,
+}
+
+// A model check as the pages list it: its name in URLs, its function, its
+// module, and its report or why it has none.
+type listed = {
+  listedSlug: string,
+  listedName: string,
+  listedModule: string,
+  listedReady: result<ready, string>,
+}
+
+// What the compiler starts from.
+pub(package) let models = (): array<check> => []
+
+// The model check `name` at `at`, which returns the report of `f`.
+pub(package) let add = (
+  all: array<check>,
+  name: string,
+  f: () => Formal.report<'s, 'a, 'e>,
+  at: string,
+): array<check> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
+  let run = (): ready => {
+    let r = f()
+    let done: ready = {
+      readyTitle: Formal.titleOf(r, name, at),
+      readyProblems: Formal.problemCount(r),
+      readySummary: Formal.summaryOf(r),
+      readyResults: Formal.resultsOf(r),
+      readyActions: Formal.actionTexts(r),
+      readyAt: trace => Formal.playAt(r, trace),
+    }
+    done
+  }
+  let one: check = {checkName: name, checkAt: at, checkRun: run}
+  all->Array.concat([one])
+}
+
+// The port the player listens on when `--port` is not given.
+let defaultPort = 4173
+
+// The constructor of an action as `Show` writes it: up to the first `(`.
+let constructorOf = (text: string): string =>
+  switch text->String.indexOf("(") {
+  | Some(at) => text->String.slice(0, at)
+  | None => text
+  }
+
+// A trace as the URL writes it, `0.3.5`.
+let traceText = (trace: array<int>): string =>
+  trace->Array.map(k => `${k}`)->Array.join(".")
+
+let hrefOf = (slug: string, trace: array<int>): string =>
+  if trace->Array.length == 0 {
+    `/${slug}`
+  } else {
+    `/${slug}?t=${traceText(trace)}`
+  }
+
+// The trace of `?t=`: the positions up to the first part that is not
+// one, and that part with its step, counted from 1.
+let traceOf = (query: string): (array<int>, option<(int, string)>) => {
+  let text =
+    Url.SearchParams.fromString(query)
+    ->Url.SearchParams.get("t")
+    ->Option.getOr("")
+  let mut trace = []
+  let mut bad: option<(int, string)> = None
+  if text != "" {
+    for (k, part) in text->String.split(".")->Array.entries {
+      if bad == None {
+        switch Int.parse(part) {
+        | Some(n) if n >= 0 => trace->Array.push(n)
+        | _ => bad = Some((k + 1, part))
+        }
+      }
+    }
+  }
+  (trace, bad)
+}
+
+let style = [
+  ":root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fff; --dim: #6e6e73;",
+  "  --line: #d2d2d7; --ok: #1a7f37; --bad: #c62828; --soft: #f5f5f7; --link: #0b57d0; }",
+  "@media (prefers-color-scheme: dark) {",
+  "  :root { --fg: #f5f5f7; --bg: #161617; --dim: #a1a1a6; --line: #3a3a3c;",
+  "    --ok: #4cc26b; --bad: #ff6b6b; --soft: #232325; --link: #8ab4f8; }",
+  "}",
+  "body { font: 15px/1.45 system-ui, sans-serif; color: var(--fg); background: var(--bg);",
+  "  margin: 0 auto; max-width: 70rem; padding: 1rem 1.5rem 3rem; }",
+  "a { color: var(--link); }",
+  "h1 { font-size: 1.5rem; margin: .5rem 0 .25rem; }",
+  "h2 { font-size: 1.05rem; margin: 1.5rem 0 .5rem; border-bottom: 1px solid var(--line); }",
+  "code, pre, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }",
+  ".dim { color: var(--dim); }",
+  ".ok { color: var(--ok); }",
+  ".bad { color: var(--bad); font-weight: 600; }",
+  ".note { border-left: 3px solid var(--bad); padding: .25rem .75rem; background: var(--soft); }",
+  ".fields { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1rem; margin: 0; }",
+  ".fields dt { color: var(--dim); }",
+  ".fields dd { margin: 0; }",
+  ".group { margin: .4rem 0; }",
+  ".group > .name { display: inline-block; min-width: 10rem; font-weight: 600; }",
+  ".action { display: inline-block; margin: .15rem .3rem .15rem 0; padding: .1rem .5rem;",
+  "  border: 1px solid var(--line); border-radius: .4rem; text-decoration: none; }",
+  "a.action { background: var(--soft); }",
+  ".action.rejected, .action.panicked { opacity: .55; }",
+  "table { border-collapse: collapse; }",
+  "td, th { text-align: left; padding: .25rem .75rem .25rem 0; border-bottom: 1px solid var(--line); }",
+  "ol.trace li.now { font-weight: 600; }",
+]
+->Array.join("\n")
+
+let page = (title: string, content: array<Html.t>): Html.t =>
+  Html.fragment(
+    [
+      Html.raw("<!DOCTYPE html>\n"),
+      Html.html(
+        [Html.lang("en")],
+        [
+          Html.head(
+            [],
+            [
+              Html.meta([Html.charset("utf-8")]),
+              Html.meta(
+                [
+                  Html.name("viewport"),
+                  Html.content("width=device-width, initial-scale=1"),
+                ],
+              ),
+              Html.title([], [Html.text(`${title} - hex verify --play`)]),
+              Html.style([], [Html.text(style)]),
+            ],
+          ),
+          Html.body([], content),
+        ],
+      ),
+    ],
+  )
+
+let text = (t: string): Html.t => Html.text(t)
+
+let spanOf = (cls: string, t: string): Html.t =>
+  Html.span([Html.class(cls)], [Html.text(t)])
+
+let link = (href: string, t: string): Html.t =>
+  Html.a([Html.href(href)], [Html.text(t)])
+
+let back = (): Html.t => Html.p([], [link("/", "All models")])
+
+// `/`: every model check, with whether its report has problems.
+let listPage = (all: array<listed>): Html.t => {
+  let rows = all->Array.map((l: listed) => {
+    let (title, verdict) = switch l.listedReady {
+    | Ok(r) => {
+      let says = if r.readyProblems == 0 {
+        spanOf("ok", "no problems")
+      } else if r.readyProblems == 1 {
+        spanOf("bad", "1 problem")
+      } else {
+        spanOf("bad", `${r.readyProblems} problems`)
+      }
+      (link(`/${l.listedSlug}`, r.readyTitle), says)
+    }
+    | Error(why) => (
+      link(`/${l.listedSlug}`, l.listedName),
+      spanOf("bad", `unavailable: ${why}`),
+    )
+    }
+    Html.tr(
+      [],
+      [
+        Html.td([], [title]),
+        Html.td([], [Html.code([], [text(l.listedModule)])]),
+        Html.td([], [Html.code([], [text(l.listedName)])]),
+        Html.td([], [verdict]),
+      ],
+    )
+  })
+  page(
+    "Models",
+    [
+      Html.h1([], [text("Models")]),
+      Html.p(
+        [Html.class("dim")],
+        [
+          text(
+            "Each model check of the package. Pick one to play it: every action is tried with the real step.",
+          ),
+        ],
+      ),
+      Html.table(
+        [],
+        [
+          Html.thead(
+            [],
+            [
+              Html.tr(
+                [],
+                [
+                  Html.th([], [text("Model")]),
+                  Html.th([], [text("Module")]),
+                  Html.th([], [text("Function")]),
+                  Html.th([], [text("Report")]),
+                ],
+              ),
+            ],
+          ),
+          Html.tbody([], rows),
+        ],
+      ),
+    ],
+  )
+}
+
+// The state: its status, the note on `~within`, its fields or its text,
+// and what the last step changed.
+let stateSection = (v: Formal.played): Html.t => {
+  let mut parts = [Html.h2([], [text("State")])]
+  switch v.playStatus {
+  | Some(status) =>
+    parts
+    ->Array.push(
+      Html.p([], [spanOf("dim", "status "), Html.strong([], [text(status)])]),
+    )
+  | None => ()
+  }
+  switch v.playNote {
+  | Some(note) => parts->Array.push(Html.p([Html.class("note")], [text(note)]))
+  | None => ()
+  }
+  if v.playFields->Array.length > 0 {
+    let mut items = []
+    for (name, value) in v.playFields {
+      items->Array.push(Html.dt([], [text(name)]))
+      items->Array.push(Html.dd([], [Html.code([], [text(value)])]))
+    }
+    parts->Array.push(Html.dl([Html.class("fields")], items))
+  } else {
+    parts->Array.push(Html.pre([], [text(v.playState)]))
+  }
+  let n = v.playSteps->Array.length
+  if n > 0 {
+    let (_, action, changes) = v.playSteps[n - 1]
+    parts
+    ->Array.push(
+      Html.p(
+        [],
+        [
+          spanOf("dim", "step "),
+          text(`${n}, `),
+          Html.code([], [text(action)]),
+          spanOf("dim", ", changed:"),
+        ],
+      ),
+    )
+    parts
+    ->Array.push(
+      Html.ul(
+        [],
+        changes->Array.map(c => Html.li([], [Html.code([], [text(c)])])),
+      ),
+    )
+  } else {
+    parts
+    ->Array.push(Html.p([Html.class("dim")], [text("The first state, ~init.")]))
+  }
+  Html.section([Html.id("state")], parts)
+}
+
+let ruleItem = (name: string, said: string): Html.t => {
+  let mark = if said == "holds" {
+    spanOf("ok", "holds")
+  } else {
+    spanOf("bad", said)
+  }
+  Html.li([], [mark, text(" "), text(name)])
+}
+
+// The rules: each of `~always` here, each of `~moves` for the last step,
+// and what the report says of the rules about the whole run.
+let rulesSection = (r: ready, v: Formal.played): Html.t => {
+  let mut parts = [Html.h2([], [text("Rules")])]
+  if v.playAlways->Array.length > 0 {
+    parts
+    ->Array.push(Html.p([Html.class("dim")], [text("~always, in this state:")]))
+    parts
+    ->Array.push(
+      Html.ul(
+        [],
+        v.playAlways->Array.map(((name, said)) => ruleItem(name, said)),
+      ),
+    )
+  }
+  if v.playMoves->Array.length > 0 {
+    parts
+    ->Array.push(
+      Html.p([Html.class("dim")], [text("~moves, for the last step:")]),
+    )
+    parts
+    ->Array.push(
+      Html.ul(
+        [],
+        v.playMoves->Array.map(((name, said)) => ruleItem(name, said)),
+      ),
+    )
+  }
+  let whole = r.readyResults
+  ->Array.filter(
+    ((_, kind, _)) =>
+      kind == "reach" || kind == "reachMove" || kind == "alwaysReach",
+  )
+  if whole->Array.length > 0 {
+    parts
+    ->Array.push(
+      Html.p(
+        [Html.class("dim")],
+        [text("About the whole run, as the report says (not per state):")],
+      ),
+    )
+    parts->Array.push(Html.ul([], whole->Array.map(((name, kind, said)) => {
+      let good = said == "holds" || said == "reached"
+      let mark = if good { spanOf("ok", said) } else { spanOf("bad", said) }
+      Html.li([], [mark, text(" "), text(name), spanOf("dim", ` (~${kind})`)])
+    })))
+  }
+  if parts->Array.length == 1 {
+    parts
+    ->Array.push(Html.p([Html.class("dim")], [text("The model has no rules.")]))
+  }
+  Html.section([Html.id("rules")], parts)
+}
+
+// The actions, by constructor in the order of `~actions`: an accepted one
+// links to the trace with it, a rejected one is dimmed with its error.
+let actionsSection = (
+  slug: string,
+  trace: array<int>,
+  v: Formal.played,
+): Html.t => {
+  let mut names = []
+  for (shown, _, _) in v.playActions {
+    let name = constructorOf(shown)
+    if !names->Array.includes(name) { names->Array.push(name) }
+  }
+  let groups = names->Array.map(name => {
+    let mut chips = []
+    let mut accepted = 0
+    let mut total = 0
+    for (k, (shown, kind, detail)) in v.playActions->Array.entries {
+      if constructorOf(shown) == name {
+        total = total + 1
+        if kind == 0 {
+          accepted = accepted + 1
+          chips
+          ->Array.push(
+            Html.a(
+              [
+                Html.class("action mono"),
+                Html.href(hrefOf(slug, trace->Array.concat([k]))),
+                Attr.title(detail),
+              ],
+              [text(shown)],
+            ),
+          )
+        } else if kind == 1 {
+          chips
+          ->Array.push(
+            Html.span(
+              [Html.class("action rejected")],
+              [
+                Html.code([], [text(shown)]),
+                spanOf("dim", ` rejected: ${detail}`),
+              ],
+            ),
+          )
+        } else {
+          chips
+          ->Array.push(
+            Html.span(
+              [Html.class("action panicked")],
+              [
+                Html.code([], [text(shown)]),
+                spanOf("bad", ` panicked: ${detail}`),
+              ],
+            ),
+          )
+        }
+      }
+    }
+    Html.div(
+      [Html.class("group")],
+      [
+        Html.span(
+          [Html.class("name")],
+          [text(name), spanOf("dim", ` ${accepted}/${total}`)],
+        ),
+        Html.fragment(chips),
+      ],
+    )
+  })
+  Html.section(
+    [Html.id("actions")],
+    [
+      Html.h2([], [text("Actions")]),
+      Html.p(
+        [Html.class("dim")],
+        [
+          text(
+            "Each action of ~actions, tried with step on this state, grouped by constructor.",
+          ),
+        ],
+      ),
+      Html.fragment(groups),
+    ],
+  )
+}
+
+// The trace: each step links to the state after it, from where another
+// action branches; and why the rest could not be replayed.
+let traceSection = (
+  slug: string,
+  trace: array<int>,
+  v: Formal.played,
+): Html.t => {
+  let n = v.playSteps->Array.length
+  let items =
+    v.playSteps
+    ->Array.entries
+    ->Array.map(((k, (_, action, changes))) => {
+      let cls = if k == n - 1 { "now" } else { "step" }
+      Html.li(
+        [Html.class(cls)],
+        [
+          link(hrefOf(slug, trace->Array.slice(0, k + 1)), action),
+          spanOf("dim", `  ${changes->Array.join("; ")}`),
+        ],
+      )
+    })
+  let mut parts = [
+    Html.h2([], [text("Trace")]),
+    Html.p([], [link(hrefOf(slug, []), "Start"), spanOf("dim", " (~init)")]),
+  ]
+  if n > 0 { parts->Array.push(Html.ol([Html.class("trace mono")], items)) }
+  switch v.playStop {
+  | Some((at, why)) =>
+    parts
+    ->Array.push(
+      Html.div(
+        [Html.class("note")],
+        [
+          Html.p(
+            [],
+            [
+              Html.strong(
+                [],
+                [text(`The trace cannot be replayed at step ${at}: `)],
+              ),
+              text(why),
+            ],
+          ),
+          Html.p(
+            [],
+            [
+              text(`The state shown is the one after step ${at - 1}. `),
+              link(
+                hrefOf(slug, trace->Array.slice(0, at - 1)),
+                "Go on from there",
+              ),
+            ],
+          ),
+        ],
+      ),
+    )
+  | None => ()
+  }
+  Html.section([Html.id("trace")], parts)
+}
+
+// The page of a model at the trace of `query`.
+let modelPage = (l: listed, query: string): Html.t => {
+  switch l.listedReady {
+  | Error(why) =>
+    page(
+      l.listedName,
+      [
+        back(),
+        Html.h1([], [text(l.listedName)]),
+        Html.p(
+          [Html.class("note")],
+          [text(`This model check is unavailable: ${why}`)],
+        ),
+      ],
+    )
+  | Ok(r) => {
+    let (asked, bad) = traceOf(query)
+    let played = r.readyAt(asked)
+    let v: Formal.played = switch (played.playStop, bad) {
+    | (None, Some((at, part))) => {
+      ...played,
+      playStop: Some((at, `"${part}" is not a position in ~actions`)),
+    }
+    | _ => played
+    }
+    // The trace that was replayed, for the links.
+    let trace = asked->Array.slice(0, v.playSteps->Array.length)
+    page(
+      r.readyTitle,
+      [
+        back(),
+        Html.h1([], [text(r.readyTitle)]),
+        Html.p([Html.class("dim")], [text(r.readySummary)]),
+        Html.main(
+          [Html.class("play")],
+          [
+            stateSection(v),
+            rulesSection(r, v),
+            actionsSection(l.listedSlug, trace, v),
+            traceSection(l.listedSlug, trace, v),
+          ],
+        ),
+      ],
+    )
+  }
+  }
+}
+
+let missing = (slug: string): Html.t =>
+  page(
+    "Not found",
+    [
+      back(),
+      Html.h1([], [text("Not found")]),
+      Html.p([], [text(`No model check is named "${slug}".`)]),
+    ],
+  )
+
+// The name of each model check in URLs: its function's name, or the
+// module and the name when two modules have a check of that name.
+let slugs = (all: array<check>): array<string> => all->Array.map((c: check) => {
+  let same = all->Array.filter((o: check) => o.checkName == c.checkName)
+  if same->Array.length > 1 {
+    `${Formal.moduleAt(c.checkAt)}.${c.checkName}`
+  } else {
+    c.checkName
+  }
+})
+
+// The pages of the model checks `all`.
+let routerOf = (all: array<listed>): Http.router<string> =>
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(listPage(all))))
+  ->Http.get("/:model", req => {
+    let slug = Http.param(req, "model")
+    switch all->Array.find((l: listed) => l.listedSlug == slug) {
+    | Some(l) => Ok(Http.html(modelPage(l, Http.queryText(req))))
+    | None => Ok(Http.html(missing(slug), ~status=404))
+    }
+  })
+
+// Registers the test that computes each report once, as a subtest, then
+// serves the pages until the program is interrupted (D267 (r)).
+pub(package) let serve = (all: array<check>): unit =>
+  Test.registerUnit("play", () => {
+    let names = slugs(all)
+    let mut list: array<listed> = []
+    for (k, c) in all->Array.entries {
+      let slot: Shared.t<option<ready>> = Shared.make(None)
+      Test.run(c.checkName, () => {
+        let done = c.checkRun()
+        let _ = Shared.update(slot, _ => Some(done))
+      })
+      let failure = Test.subtestFailure(c.checkName)
+      let got = switch Shared.get(slot) {
+      | Some(r) if failure == "" => Ok(r)
+      | _ => {
+        let why = if failure == "" { "it gave no report" } else { failure }
+        Console.error(
+          `hex verify: ${c.checkName} (${c.checkAt}) is unavailable: ${why}`,
+        )
+        Error(why)
+      }
+      }
+      let one: listed = {
+        listedSlug: names[k],
+        listedName: c.checkName,
+        listedModule: Formal.moduleAt(c.checkAt),
+        listedReady: got,
+      }
+      list->Array.push(one)
+    }
+    let port = switch Env.get("HEX_VERIFY_PLAY_PORT") {
+    | Some(text) => Int.parse(text)->Option.getOr(defaultPort)
+    | None => defaultPort
+    }
+    let n = list->Array.length
+    let what = if n == 1 { "1 model" } else { `${n} models` }
+    let announce = `hex verify: playing ${what} on {address} (stop with Ctrl-C)`
+    Http.serveLocal(routerOf(list), ~port, ~announce)
+  })

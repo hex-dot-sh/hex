@@ -182,6 +182,13 @@ const BUILT_IN: &[(&str, &str, &str)] = &[
         "hex/Formal.hex",
         include_str!("../../../lib/hex/Formal.hex"),
     ),
+    // The player of `hex verify --play` (stdlib §7, FV23): only the
+    // program that command builds loads it.
+    (
+        "FormalPlay",
+        "hex/FormalPlay.hex",
+        include_str!("../../../lib/hex/FormalPlay.hex"),
+    ),
     (
         "Net",
         "hex/Net.hex",

@@ -139,6 +139,23 @@ under the module and the function's name (`Trail: verifyRulesHold`). The
 exit status is 1 when a rule is broken, so it can be a gate as `hex test`
 is.
 
+## Playing the model
+
+```sh
+hex verify --play        # then open http://127.0.0.1:4173
+hex verify --play Trail  # only the trail
+```
+
+`hex verify --play` computes the five reports once, then serves a page
+for each model on 127.0.0.1 until Ctrl-C. A page shows the state, what
+the last step changed, each rule of `~always` and `~moves` there, and
+every action grouped by constructor, each tried with the real `step`:
+the accepted ones are links, the rejected ones show their error. The
+trace is in the URL (`/verifyRulesHold?t=0.2`, positions in `~actions`),
+so a link can be shared. The player is not bound by `~within`: one can
+go on past the world `verify` checked, and the page says when a state is
+outside it.
+
 ## Still a question
 
 See [QUESTIONS.md](QUESTIONS.md): what a downgrade does to collections over

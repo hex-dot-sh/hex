@@ -1112,6 +1112,23 @@ fn command_line_errors() {
         (vec!["prof", "-o"], "`-o` needs a file"),
         (vec!["prof", "a.hex", "b.hex"], "give one file"),
         (vec!["verify", "--fast"], "unknown argument `--fast`"),
+        (
+            vec!["verify", "--play", "--json"],
+            "`--play` serves pages and `--json` writes a document",
+        ),
+        (
+            vec!["verify", "--play", "--port", "x"],
+            "`--port` takes a port number from 0 to 65535, not `x`",
+        ),
+        (
+            vec!["verify", "--play", "--port", "70000"],
+            "`--port` takes a port number from 0 to 65535, not `70000`",
+        ),
+        (
+            vec!["verify", "--play", "--port"],
+            "`--port` needs a port number",
+        ),
+        (vec!["verify", "--port", "1"], "`--port` goes with `--play`"),
         (vec!["bogus"], "unknown command `bogus`"),
         (vec!["help", "bogus"], "unknown command `bogus`"),
     ] {

@@ -800,6 +800,40 @@ pub unsafe extern "C" fn hex_http_serve(port: i64, closure: *mut Header, call: u
     serve(port, None, closure, call)
 }
 
+/// `Http.serveLocal`, for `hex verify --play` (stdlib §7): [`hex_http_serve`]
+/// on 127.0.0.1 alone. Once it listens, `announce` is written to standard
+/// error with `{address}` replaced by `http://127.0.0.1:<port>`, the port
+/// the system gave for 0 included. It does not return: the program exits
+/// with status 0 when the server is shut down, as the player runs until
+/// it is interrupted, and with 1 and the reason on standard error when it
+/// cannot listen. Takes over `announce` and the closure.
+///
+/// # Safety
+///
+/// As for [`hex_http_serve`]; `announce` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_http_serve_local(
+    port: i64,
+    announce: *mut Header,
+    closure: *mut Header,
+    call: u64,
+) -> i64 {
+    let announce = unsafe {
+        let text = str_of(&announce).to_string();
+        hex_dec(announce);
+        text
+    };
+    let status = unsafe { serve_on(port, None, Some(announce), closure, call) };
+    crate::io::flush_stdout();
+    if status != 0 {
+        let problem = PROBLEM.with(|p| p.borrow().clone());
+        let line = format!("hex verify: cannot listen on 127.0.0.1:{port}: {problem}\n");
+        crate::io::write_stderr(line.as_bytes());
+        std::process::exit(1);
+    }
+    std::process::exit(0);
+}
+
 /// `Http.serve(~tls)`: [`hex_http_serve`] over TLS, with the certificate
 /// of the `Tls` context `context`. Takes over the context and the closure.
 ///
@@ -825,6 +859,18 @@ unsafe fn serve(
     closure: *mut Header,
     call: u64,
 ) -> i64 {
+    unsafe { serve_on(port, tls, None, closure, call) }
+}
+
+/// [`serve`] on every address, or with `announce` on 127.0.0.1 alone,
+/// writing it once the port is bound (see [`hex_http_serve_local`]).
+unsafe fn serve_on(
+    port: i64,
+    tls: Option<Arc<rustls::ServerConfig>>,
+    announce: Option<String>,
+    closure: *mut Header,
+    call: u64,
+) -> i64 {
     // A server runs until it is stopped: what the program printed before,
     // such as `listening on :8080`, must not wait in the buffer until then
     // when standard output is a pipe (T79).
@@ -847,8 +893,10 @@ unsafe fn serve(
     };
     let server = match u16::try_from(port)
         .map_err(|_| std::io::Error::other(format!("{port} is not a port")))
-        .and_then(super::bind)
-    {
+        .and_then(|port| match announce {
+            Some(_) => super::bind_loopback(port),
+            None => super::bind(port),
+        }) {
         Ok(server) => server,
         Err(error) => {
             unsafe { hex_dec(closure) };
@@ -859,6 +907,11 @@ unsafe fn serve(
         Some(config) => server.with_tls(config),
         None => server,
     };
+    if let Some(announce) = &announce {
+        let address = format!("http://127.0.0.1:{}", server.state.port);
+        let line = format!("{}\n", announce.replace("{address}", &address));
+        crate::io::write_stderr(line.as_bytes());
+    }
     let handler = Arc::new(move |request: Request| run(shared, request));
     let served = server.serve(Limits::default(), handler);
     unsafe { hex_dec(closure) };
