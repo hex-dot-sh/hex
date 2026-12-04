@@ -397,6 +397,8 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Test", "returned", "hex_test_returned"),
     ("Test", "goldenRaw", "hex_test_golden"),
     ("Test", "serialRaw", "hex_test_serial"),
+    ("Test", "verifyMode", "hex_test_verify_mode"),
+    ("Test", "document", "hex_test_document"),
     ("Bench", "next", "hex_bench_next"),
     ("Flag", "program", "hex_flag_program"),
     ("Flag", "asked", "hex_flag_asked"),

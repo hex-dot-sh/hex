@@ -122,6 +122,23 @@ checks its report with `Test.equal(Formal.problems(report), [])`.
 sees it, and `Billing.user1.golden` the table of user 1's actions only
 (`Formal.table` with `~only`).
 
+## hex verify
+
+```sh
+hex verify               # the page of each model check, as Markdown
+hex verify Billing       # only that of Billing.test.hex
+hex verify --json        # the same as one JSON document, for programs
+```
+
+`hex verify` runs the five `verify...` functions and nothing else, and
+writes the page `Formal.page` writes for each, in the order of the test
+files. `Billing` and `Session` give `Formal.verify` a `~title` and a
+`~status`, so their pages have the table and the diagram (the page of
+`Billing` is `Billing.spec.golden`); the others have their rules and bounds,
+under the module and the function's name (`Trail: verifyRulesHold`). The
+exit status is 1 when a rule is broken, so it can be a gate as `hex test`
+is.
+
 ## Still a question
 
 See [QUESTIONS.md](QUESTIONS.md): what a downgrade does to collections over

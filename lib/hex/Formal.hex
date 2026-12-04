@@ -78,11 +78,19 @@ pub opaque type report<'s, 'a, 'e> = {
   problems: array<problem>,
   bounds: bounds,
   // The names of the rules and witnesses, in the order they were given,
-  // and the texts `verify` printed, for `page`.
+  // with the list each was given in, and the texts `verify` printed, for
+  // `page`.
   rules: array<string>,
+  ruleKinds: array<string>,
   witnesses: array<string>,
+  witnessKinds: array<string>,
   covered: string,
   summary: string,
+  // What `verify` was given for the readers: the status of a state, and
+  // the title of the page (D267 (w)). Named so that no field of a model
+  // is taken for them.
+  givenStatus: option<'s => string>,
+  givenTitle: option<string>,
 }
 
 // A `found`, built by a function so that the record is never taken for
@@ -1440,6 +1448,8 @@ let changesTo = (
 
 The bounds: a state outside `~within` is checked but not expanded. With `~maxDepth=n` the states `n` steps away are checked but not expanded, and the run says "every state up to n steps". `~maxStates` (1,000,000 when left out) is how many states may be stored; a run that needs more stops with a `TooManyStates` problem. `~canon` is applied to every state before it is compared and stored. A panic in `step`, a rule, `~within` or `~canon` is a `Panic` problem with its trace, and the run goes on. A state that was not expanded may have steps to a goal of `~alwaysReach` that nobody tried, so it is taken as able to reach one: a rule of `~alwaysReach` is broken only when that is certain within what was explored. Only a run given `~alwaysReach` tries the steps a second time, to search back from the goals.
 
+`~status` names the status of a state and `~title` the model; the report keeps them for `page`, `table`, `diagram` and `paths`, which then need neither, and for `hex verify`, which writes the page of each model check.
+
 It prints one line with its bounds and how many rules hold, a warning for the action constructors `step` accepted in no state (what `Show` writes before the first `(`), and each problem with its numbered trace. Each step of a trace shows what it changed in the state, read from what `Show` writes before and after it (`opens: 0 → 1`, `items: + x`, `stock["fig"]: + 5`), and under the state one line gives the trace as a call to paste into a test, `replay: Formal.replay(~init, ~step, ~actions=[...])`. It checks a small world, not every size, and only says something about production when `step` and the rules are pure: no clock, files, database, network or random values.
 
 ## Examples
@@ -1458,6 +1468,8 @@ let verifyCounter = () => {
     ~always=[("at most 3", n => n <= 3)],
     ~reach=[("full", n => n == 3)],
     ~alwaysReach=[("back to 0", n => n == 0)],
+    ~status=n => if n == 3 { "Full" } else { "Counting" },
+    ~title="Counter",
   )
   // Prints: Formal.verify checked every reachable state, 4 states and 8
   // steps, at most 3 deep: 2 rules hold, 1 witness reached
@@ -1478,6 +1490,8 @@ pub let verify = (
   ~maxStates: option<int>=?,
   ~maxDepth: option<int>=?,
   ~canon: option<'s => 's>=?,
+  ~status: option<'s => string>=?,
+  ~title: option<string>=?,
 ): report<'s, 'a, 'e> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
   let m: model<'s, 'a, 'e> = {
     init,
@@ -1613,8 +1627,10 @@ pub let verify = (
   let noState = (rule: string, kind: kind, message: string): problem =>
     problemOf(rule, kind, 0, [], "", message)
   let mut witnessNames = []
+  let mut witnessKinds = []
   for (k, (name, _)) in m.reach->Array.entries {
     witnessNames->Array.push(name)
+    witnessKinds->Array.push("reach")
     if run.pending.reach[k] {
       let message = `witness "${name}" is never reached: it is false in ${covered}`
       problems->Array.push(noState(name, Reach, message))
@@ -1622,6 +1638,7 @@ pub let verify = (
   }
   for (k, (name, _)) in m.reachMove->Array.entries {
     witnessNames->Array.push(name)
+    witnessKinds->Array.push("reachMove")
     if run.pending.reachMove[k] {
       let message = `witness "${name}" never happens: it is false for every step from ${covered}`
       problems->Array.push(noState(name, ReachMove, message))
@@ -1630,13 +1647,27 @@ pub let verify = (
   // The rules by name: a name in both `~always` and `~moves` once, then
   // each of `~alwaysReach`.
   let mut ruleNames = []
+  let mut ruleKinds = []
   for (name, _) in m.always {
-    if !ruleNames->Array.includes(name) { ruleNames->Array.push(name) }
+    if !ruleNames->Array.includes(name) {
+      ruleNames->Array.push(name)
+      ruleKinds->Array.push("always")
+    }
   }
+  let stateRules = ruleNames->Array.length
   for (name, _) in m.moves {
-    if !ruleNames->Array.includes(name) { ruleNames->Array.push(name) }
+    switch ruleNames->Array.indexOf(name) {
+    | Some(k) => if k < stateRules { ruleKinds[k] = "always+moves" }
+    | None => {
+      ruleNames->Array.push(name)
+      ruleKinds->Array.push("moves")
+    }
+    }
   }
-  for (name, _) in m.alwaysReach { ruleNames->Array.push(name) }
+  for (name, _) in m.alwaysReach {
+    ruleNames->Array.push(name)
+    ruleKinds->Array.push("alwaysReach")
+  }
   let summary = summaryLine(
     bounds,
     covered,
@@ -1657,9 +1688,13 @@ pub let verify = (
     problems,
     bounds,
     rules: ruleNames,
+    ruleKinds,
     witnesses: witnessNames,
+    witnessKinds,
     covered,
     summary,
+    givenStatus: status,
+    givenTitle: title,
   }
   report
 }
@@ -1797,6 +1832,30 @@ let kept = (only: option<'a => bool>, a: 'a): bool =>
   | None => true
   }
 
+// The status the readers draw by: the one given to them, or else the one
+// given to `verify` (D267 (w)). With neither there is nothing to draw by.
+let drawnBy = (
+  r: report<'s, 'a, 'e>,
+  given: option<'s => string>,
+): option<'s => string> =>
+  switch given {
+  | Some(f) => Some(f)
+  | None => r.givenStatus
+  }
+
+let statusFor = (
+  r: report<'s, 'a, 'e>,
+  given: option<'s => string>,
+  reader: string,
+) =>
+  switch drawnBy(r, given) {
+  | Some(f) => f
+  | None =>
+    panic(
+      `Formal.${reader} needs the status of a state to draw by: pass ~status to Formal.verify, or to Formal.${reader}`,
+    )
+  }
+
 let tableLines = (
   r: report<'s, 'a, 'e>,
   status: 's => string,
@@ -1875,7 +1934,7 @@ let tableLines = (
 }
 
 /**
-`table(report, ~status)` draws what every action did in every status as a Markdown table: a row per status, in the order first reached, and a column per action constructor (what `Show` writes before the first `(`), in the order of `~actions`. `status` names the status of a state, and many states may share one. A cell has every outcome the pair had, each once and grouped: `to S` with each status a step was accepted into, in the order first met, then `rejected: E` with each error a step was rejected with as `Show` writes it, in the order of that text, then `panicked`, as in `to AwaitingPayment; rejected: LoginRequired, NotAllowed`. Two outcomes in one cell say that the status alone does not decide the action. An empty cell is a pair never tried: no state of that status was expanded. With `~only`, the columns are the actions for which it is true, so that a model whose actor is part of its action can have a table per actor. When the run did not check every reachable state, a line under the table says so.
+`table(report, ~status)` draws what every action did in every status as a Markdown table: a row per status, in the order first reached, and a column per action constructor (what `Show` writes before the first `(`), in the order of `~actions`. `status` names the status of a state, and many states may share one. A cell has every outcome the pair had, each once and grouped: `to S` with each status a step was accepted into, in the order first met, then `rejected: E` with each error a step was rejected with as `Show` writes it, in the order of that text, then `panicked`, as in `to AwaitingPayment; rejected: LoginRequired, NotAllowed`. Two outcomes in one cell say that the status alone does not decide the action. An empty cell is a pair never tried: no state of that status was expanded. With `~only`, the columns are the actions for which it is true, so that a model whose actor is part of its action can have a table per actor. When the run did not check every reachable state, a line under the table says so. Without `~status`, the one given to `verify` is used, and with neither `table` panics.
 
 ## Examples
 
@@ -1888,10 +1947,12 @@ Test.golden("Door.hands", Formal.table(report, ~status, ~only))
 */
 pub let table = (
   r: report<'s, 'a, 'e>,
-  ~status: 's => string,
+  ~status: option<'s => string>=?,
   ~only: option<'a => bool>=?,
-): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show =>
-  `${tableLines(r, status, only)->Array.join("\n")}\n`
+): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
+  let lines = tableLines(r, statusFor(r, status, "table"), only)
+  `${lines->Array.join("\n")}\n`
+}
 
 let diagramLines = (
   r: report<'s, 'a, 'e>,
@@ -1977,7 +2038,7 @@ let diagramLines = (
 }
 
 /**
-`diagram(report, ~status)` draws the steps that were accepted as a Mermaid `stateDiagram-v2`, by status (see `table`): `[*]` into the status of the first state, one arrow per pair of statuses a step went between, a step that stays in its status included, with the names of its actions, and an arrow to `[*]` from a status no accepted step leaves, when every state of it was expanded. An action is named by its constructor, or by `~label`. With `~only`, the arrows are those of the actions for which it is true; an arrow to `[*]` still means that no accepted step of any action leaves the status, and is drawn for the statuses an arrow goes from or to. A status is a Mermaid state name, so write it as one word. When the run did not check every reachable state, a `%%` comment in the diagram says so.
+`diagram(report, ~status)` draws the steps that were accepted as a Mermaid `stateDiagram-v2`, by status (see `table`): `[*]` into the status of the first state, one arrow per pair of statuses a step went between, a step that stays in its status included, with the names of its actions, and an arrow to `[*]` from a status no accepted step leaves, when every state of it was expanded. An action is named by its constructor, or by `~label`. With `~only`, the arrows are those of the actions for which it is true; an arrow to `[*]` still means that no accepted step of any action leaves the status, and is drawn for the statuses an arrow goes from or to. A status is a Mermaid state name, so write it as one word. When the run did not check every reachable state, a `%%` comment in the diagram says so. Without `~status`, the one given to `verify` is used, and with neither `diagram` panics.
 
 ## Examples
 
@@ -1988,11 +2049,13 @@ Test.golden("Door.diagram", Formal.diagram(report, ~status))
 */
 pub let diagram = (
   r: report<'s, 'a, 'e>,
-  ~status: 's => string,
+  ~status: option<'s => string>=?,
   ~label: option<'a => string>=?,
   ~only: option<'a => bool>=?,
-): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show =>
-  `${diagramLines(r, status, label, only)->Array.join("\n")}\n`
+): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
+  let by = statusFor(r, status, "diagram")
+  `${diagramLines(r, by, label, only)->Array.join("\n")}\n`
+}
 
 // The first step of visit `i` that took a move still in `left`, or -1.
 let uncovered = (
@@ -2016,7 +2079,7 @@ let uncovered = (
 }
 
 /**
-`paths(report, ~status)` returns sequences of actions from the first state that between them take every move at least once, where a move is a status before, an action constructor and a status after, of a step accepted in a state that was expanded (see `table`). Each sequence replays without a rejection (see `replay`). Each is the shortest trace to the first state with a move not yet taken, then that move and from there more moves not yet taken while there are any. With `~canon`, a sequence is a trace through the states as stored, as each trace `verify` prints is.
+`paths(report, ~status)` returns sequences of actions from the first state that between them take every move at least once, where a move is a status before, an action constructor and a status after, of a step accepted in a state that was expanded (see `table`). Each sequence replays without a rejection (see `replay`). Each is the shortest trace to the first state with a move not yet taken, then that move and from there more moves not yet taken while there are any. With `~canon`, a sequence is a trace through the states as stored, as each trace `verify` prints is. Without `~status`, the one given to `verify` is used, and with neither `paths` panics.
 
 ## Examples
 
@@ -2030,11 +2093,12 @@ for actions in Formal.paths(report, ~status) {
 */
 pub let paths = (
   r: report<'s, 'a, 'e>,
-  ~status: 's => string,
+  ~status: option<'s => string>=?,
 ): array<array<'a>> where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
+  let by = statusFor(r, status, "paths")
   let w = r.world
-  let g = graphOf(w, true, Some(status))
-  let (each, _) = statusesOf(w, g, status)
+  let g = graphOf(w, true, Some(by))
+  let (each, _) = statusesOf(w, g, by)
   let names = constructors(w.actions)
   let n = each->Array.length
   let mut left: Set.t<string> = Set.make()
@@ -2110,27 +2174,24 @@ let witnessResult = (r: report<'s, 'a, 'e>, name: string): string => {
   }
 }
 
-/**
-`page(report, ~title, ~status)` writes the whole spec page of a model as Markdown: the title; what `verify` checked, in the line it printed; a note when that was not every reachable state; each rule and whether it holds, each witness and whether it was reached; the warning for actions never accepted; each problem as `verify` printed it, with what each step changed and the `replay` call; the `table`; and the `diagram` in a `mermaid` fence.
-
-## Examples
-
-```hex ignore
-let status = (d: Door.t) => if d.shut { "Shut" } else { "Open" }
-Test.golden("Door.spec", Formal.page(report, ~title="Door", ~status))
-```
-*/
-pub let page = (
+// The page of `r` under `title`, with the table and diagram drawn by
+// `status` when there is one.
+let pageText = (
   r: report<'s, 'a, 'e>,
-  ~title: string,
-  ~status: 's => string,
+  title: string,
+  status: option<'s => string>,
 ): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
   let mut lines = [`# ${title}`, "", r.summary]
   if !r.bounds.complete {
     lines->Array.push("")
+    let note = switch status {
+    | Some(_) =>
+      ", and the table and diagram may miss statuses and steps past it"
+    | None => ""
+    }
     lines
     ->Array.push(
-      `**Not complete:** only ${r.covered} was checked: a rule that holds here holds that far, and the table and diagram may miss statuses and steps past it.`,
+      `**Not complete:** only ${r.covered} was checked: a rule that holds here holds that far${note}.`,
     )
   }
   if r.rules->Array.length > 0 {
@@ -2170,17 +2231,44 @@ pub let page = (
       lines->Array.push("```")
     }
   }
-  lines->Array.push("")
-  lines->Array.push("## Table")
-  lines->Array.push("")
-  for line in tableLines(r, status, None) { lines->Array.push(line) }
-  lines->Array.push("")
-  lines->Array.push("## Diagram")
-  lines->Array.push("")
-  lines->Array.push("```mermaid")
-  for line in diagramLines(r, status, None, None) { lines->Array.push(line) }
-  lines->Array.push("```")
+  switch status {
+  | Some(by) => {
+    lines->Array.push("")
+    lines->Array.push("## Table")
+    lines->Array.push("")
+    for line in tableLines(r, by, None) { lines->Array.push(line) }
+    lines->Array.push("")
+    lines->Array.push("## Diagram")
+    lines->Array.push("")
+    lines->Array.push("```mermaid")
+    for line in diagramLines(r, by, None, None) { lines->Array.push(line) }
+    lines->Array.push("```")
+  }
+  | None => ()
+  }
   `${lines->Array.join("\n")}\n`
+}
+
+/**
+`page(report)` writes the whole spec page of a model as Markdown: the title; what `verify` checked, in the line it printed; a note when that was not every reachable state; each rule and whether it holds, each witness and whether it was reached; the warning for actions never accepted; each problem as `verify` printed it, with what each step changed and the `replay` call; the `table`; and the `diagram` in a `mermaid` fence. `~title` and `~status` are those given to `verify` when left out, and what is given here wins. A page with no title anywhere is titled "Formal model", and one with no status anywhere has no table and no diagram.
+
+## Examples
+
+```hex ignore
+let report = Formal.verify(~init, ~actions, ~step, ~title="Door", ~status)
+Test.golden("Door.spec", Formal.page(report))
+```
+*/
+pub let page = (
+  r: report<'s, 'a, 'e>,
+  ~title: option<string>=?,
+  ~status: option<'s => string>=?,
+): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
+  let heading = switch title {
+  | Some(t) => t
+  | None => r.givenTitle->Option.getOr("Formal model")
+  }
+  pageText(r, heading, drawnBy(r, status))
 }
 
 // What the failure of a model check names for a problem.
@@ -2197,20 +2285,257 @@ let problemName = (p: problem): string =>
   | _ => `rule "${p.rule}"`
   }
 
+// The module of the test file at the place `at` (`src/Order.test.hex:3:5`
+// is `Order`), as the compiler names it: the file's name, with its first
+// letter in upper case (D145).
+let moduleAt = (at: string): string => {
+  let file = at->String.split(":")[0]
+  let parts = file->String.split("/")
+  let name = parts[parts->Array.length - 1]
+  let stem = if name->String.endsWith(".test.hex") {
+    name->String.slice(0, String.length(name) - 9)
+  } else {
+    name
+  }
+  let n = String.length(stem)
+  `${stem->String.slice(0, 1)->String.toUpperCase}${stem->String.slice(1, n)}`
+}
+
+// A move: a status, an action constructor and a status, for a step
+// accepted in a state that was expanded.
+type edge = (string, string, string)
+
+// Each move once, in the order first met.
+let movesOf = (
+  r: report<'s, 'a, 'e>,
+  status: 's => string,
+): array<edge> where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
+  let w = r.world
+  let g = graphOf(w, false, Some(status))
+  let (each, _) = statusesOf(w, g, status)
+  let names = constructors(w.actions)
+  let mut seen: Set.t<string> = Set.make()
+  let mut out = []
+  for i in 0 to each->Array.length - 1 {
+    if g.expanded[i] {
+      for e in g.first[i] to g.first[i + 1] - 1 {
+        let d = g.dest[e]
+        if d >= 0 || d == -2 {
+          let move = (each[i], names[g.action[e]], g.text[e])
+          let key = `${each[i]}\n${names[g.action[e]]}\n${g.text[e]}`
+          if !seen->Set.has(key) {
+            seen->Set.add(key)
+            out->Array.push(move)
+          }
+        }
+      }
+    }
+  }
+  out
+}
+
+// JSON for `hex verify --json`, written here so that a test program with
+// model checks loads no more modules than it did before (`Json` and its
+// numbers): each value is its text.
+let hexDigits = "0123456789abcdef"
+
+let jsonText = (text: string): string => {
+  let mut out = "\""
+  for c in text->String.chars {
+    let code = Char.codePoint(c)
+    if c == '"' {
+      out = `${out}\\"`
+    } else if c == '\\' {
+      out = `${out}\\\\`
+    } else if c == '\n' {
+      out = `${out}\\n`
+    } else if c == '\t' {
+      out = `${out}\\t`
+    } else if code < 32 {
+      let high = hexDigits->String.slice(code / 16, code / 16 + 1)
+      let low = hexDigits->String.slice(code % 16, code % 16 + 1)
+      out = `${out}\\u00${high}${low}`
+    } else {
+      out = `${out}${c}`
+    }
+  }
+  `${out}"`
+}
+
+let jsonList = (items: array<string>): string => `[${items->Array.join(",")}]`
+
+let jsonTexts = (texts: array<string>): string =>
+  jsonList(texts->Array.map(jsonText))
+
+let jsonObject = (fields: array<(string, string)>): string => {
+  let mut parts = []
+  for (name, value) in fields {
+    parts->Array.push(`${jsonText(name)}:${value}`)
+  }
+  `{${parts->Array.join(",")}}`
+}
+
+let jsonOptional = (value: option<int>): string =>
+  switch value {
+  | Some(n) => `${n}`
+  | None => "null"
+  }
+
+// What `hex verify --json` writes for one model check: its function, where
+// it is and what the report holds (stdlib §7, Formal models).
+let checkJson = (
+  r: report<'s, 'a, 'e>,
+  name: string,
+  at: string,
+  title: string,
+): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
+  let b = r.bounds
+  let bounds = jsonObject(
+    [
+      ("states", `${b.states}`),
+      ("steps", `${b.steps}`),
+      ("depth", `${b.depth}`),
+      ("levels", jsonList(b.levels->Array.map(n => `${n}`))),
+      ("complete", `${b.complete}`),
+      ("maxDepth", jsonOptional(b.maxDepth)),
+      ("maxStates", `${b.maxStates}`),
+      ("neverAccepted", jsonTexts(b.neverAccepted)),
+    ],
+  )
+  let mut rules = []
+  for (k, rule) in r.rules->Array.entries {
+    let result = ruleResult(r, rule)
+    rules
+    ->Array.push(
+      jsonObject(
+        [
+          ("name", jsonText(rule)),
+          ("kind", jsonText(r.ruleKinds[k])),
+          ("holds", `${result == "holds"}`),
+          ("result", jsonText(result)),
+        ],
+      ),
+    )
+  }
+  let mut witnesses = []
+  for (k, witness) in r.witnesses->Array.entries {
+    let result = witnessResult(r, witness)
+    witnesses
+    ->Array.push(
+      jsonObject(
+        [
+          ("name", jsonText(witness)),
+          ("kind", jsonText(r.witnessKinds[k])),
+          ("reached", `${result == "reached"}`),
+          ("result", jsonText(result)),
+        ],
+      ),
+    )
+  }
+  let problems = r.problems
+  ->Array.map(
+    p =>
+      jsonObject(
+        [
+          ("rule", jsonText(p.rule)),
+          ("kind", jsonText(`${p.kind}`)),
+          ("steps", `${p.steps}`),
+          ("trace", jsonTexts(p.trace)),
+          ("state", jsonText(p.state)),
+          ("message", jsonText(p.message)),
+        ],
+      ),
+  )
+  let mut fields = [
+    ("module", jsonText(moduleAt(at))),
+    ("function", jsonText(name)),
+    ("title", jsonText(title)),
+    ("at", jsonText(at)),
+    ("holds", `${problems->Array.length == 0}`),
+    ("summary", jsonText(r.summary)),
+    ("bounds", bounds),
+    ("rules", jsonList(rules)),
+    ("witnesses", jsonList(witnesses)),
+    ("warnings", jsonTexts(warnings(b))),
+    ("problems", jsonList(problems)),
+  ]
+  switch r.givenStatus {
+  | Some(by) => {
+    let w = r.world
+    let g = graphOf(w, false, Some(by))
+    let (_, statuses) = statusesOf(w, g, by)
+    let moves = movesOf(r, by)->Array.map(move => {
+      let (from, action, into) = move
+      jsonObject(
+        [
+          ("from", jsonText(from)),
+          ("action", jsonText(action)),
+          ("to", jsonText(into)),
+        ],
+      )
+    })
+    fields->Array.push(("statuses", jsonTexts(statuses)))
+    fields->Array.push(("moves", jsonList(moves)))
+    let table = tableLines(r, by, None)->Array.join("\n")
+    fields->Array.push(("table", jsonText(`${table}\n`)))
+    let diagram = diagramLines(r, by, None, None)->Array.join("\n")
+    fields->Array.push(("diagram", jsonText(`${diagram}\n`)))
+  }
+  | None =>
+    for field in ["statuses", "moves", "table", "diagram"] {
+      fields->Array.push((field, "null"))
+    }
+  }
+  jsonObject(fields)
+}
+
+// What `hex verify` does with the report of each model check: in the
+// order of the modes the runner gives (1 and 2), its page, or what
+// `--json` writes for it. `--play` comes here later (D267 (o)).
+type document = Page | Data
+
+let documentOf = (
+  kind: document,
+  r: report<'s, 'a, 'e>,
+  name: string,
+  at: string,
+): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
+  let title = r.givenTitle->Option.getOr(`${moduleAt(at)}: ${name}`)
+  switch kind {
+  | Page => pageText(r, title, r.givenStatus)
+  | Data => checkJson(r, name, at, title)
+  }
+}
+
 // The compiler registers each `verify...` function of a test file with
 // this (D267 (c)): a test that fails when the report it returns has a
 // problem. `verify` printed each problem already, so the failure names
 // them and says how many there are; `at` is the place of the function.
+// Under `hex verify` the runner keeps what `verify` printed, and the
+// model check hands it its document instead, with whether the report has
+// a problem.
 pub(package) let registerVerify = (
   name: string,
   f: () => report<'s, 'a, 'e>,
   at: string,
-): unit => Test.registerUnit(name, () => {
-  let found = f().problems
-  let n = found->Array.length
-  if n > 0 {
-    let names = listed(found->Array.map(problemName))
-    let message = `the report has ${count(n, "problem", "problems")}, printed above: ${names}`
-    Test.failAt(message, at, false)
-  }
-})
+): unit where 's: Hash, 's: Eq, 'a: Show, 'e: Show =>
+  Test.registerUnit(name, () => {
+    let mode = Test.verifyMode(at)
+    let report = f()
+    let found = report.problems
+    let n = found->Array.length
+    let kind = switch mode {
+    | 1 => Some(Page)
+    | 2 => Some(Data)
+    | _ => None
+    }
+    switch kind {
+    | Some(kind) => Test.document(documentOf(kind, report, name, at), n > 0)
+    | None =>
+      if n > 0 {
+        let names = listed(found->Array.map(problemName))
+        let message = `the report has ${count(n, "problem", "problems")}, printed above: ${names}`
+        Test.failAt(message, at, false)
+      }
+    }
+  })

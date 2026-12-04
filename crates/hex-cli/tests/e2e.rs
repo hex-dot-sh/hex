@@ -1111,6 +1111,7 @@ fn command_line_errors() {
         (vec!["prof", "--fast", "a.hex"], "unknown option"),
         (vec!["prof", "-o"], "`-o` needs a file"),
         (vec!["prof", "a.hex", "b.hex"], "give one file"),
+        (vec!["verify", "--fast"], "unknown argument `--fast`"),
         (vec!["bogus"], "unknown command `bogus`"),
         (vec!["help", "bogus"], "unknown command `bogus`"),
     ] {
@@ -1137,6 +1138,11 @@ fn help_for_hex_and_each_command() {
         (vec!["lsp", "--help"], "hex lsp - language server"),
         (vec!["prof", "--help"], "hex prof - profile a program"),
         (vec!["help", "prof"], "hex prof - profile a program"),
+        (
+            vec!["verify", "--help"],
+            "hex verify - write the spec pages",
+        ),
+        (vec!["help", "verify"], "hex verify - write the spec pages"),
         (vec!["help", "lsp"], "hex lsp - language server"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_hex"))
@@ -1628,7 +1634,16 @@ fn the_bounds_of_a_for_are_read_once() {
     // only keeps a wrong build from running for good).
     let run = run(
         "for-bounds-once",
-        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+        r#"let upTo = (mut lim: int): array<int> => {
+  let mut seen = []
+  for i in 0 to lim {
+    lim = 0
+    seen->Array.push(i)
+  }
+  seen
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
   let mut hi = 3
   let mut rounds = 0
   for _ in 0 to hi {
@@ -1661,6 +1676,19 @@ fn the_bounds_of_a_for_are_read_once() {
     xs->Array.push(x * 10)
   }
   Console.log(xs)
+  Console.log(upTo(2))
+  let mut top = 4
+  let mut past = []
+  for i in 0 to top {
+    if i == 2 {
+      top = 0
+    }
+    past->Array.push(i)
+    if past->Array.length > 100 {
+      break
+    }
+  }
+  Console.log(past)
   Ok()
 }
 "#,
@@ -1669,7 +1697,7 @@ fn the_bounds_of_a_for_are_read_once() {
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        "4 7\n[3, 2, 1, 0]\n[0, 1, 2]\n[1, 2, 3, 10, 20, 30]\n"
+        "4 7\n[3, 2, 1, 0]\n[0, 1, 2]\n[1, 2, 3, 10, 20, 30]\n[0, 1, 2]\n[0, 1, 2, 3, 4]\n"
     );
     assert_eq!(run.status, 0);
 }
@@ -1979,7 +2007,15 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     } => `one ${n} ${g}`
   | n => `other ${n}`
   }
-  Console.log(guarded)
+  let mut h = 1
+  let failed = switch h {
+  | n if {
+      h = 5
+      false
+    } => n
+  | m => m
+  }
+  Console.log(`${guarded} ${failed} ${h}`)
   let mut i = 0
   let mut zs = [0, 0, 0]
   zs[i] = {
@@ -2014,7 +2050,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
         run.stdout,
         "(1, 5) 11 true\n\
          (1, 2) {x: 1, y: 2} [1, 2] (1, 3)\n\
-         one 1 9\n\
+         one 1 9 1 5\n\
          [5, 0, 0] 2 [30, 20, 30] 2\n\
          (\"ada\", \"ada!\") ([1], [1, 2])\n"
     );
@@ -18259,9 +18295,16 @@ fn pads_too_long_panic_and_sizes_too_big_are_out_of_memory() {
     // Sizes that can be counted but not allocated are out of memory,
     // which ends the program as `Array.make` does (D214), rather than a
     // Rust allocation that aborts it: a pad of 2^61 two-byte characters,
-    // and random or derived bytes as many as an int holds.
+    // and random or derived bytes as many as an int holds. Also sizes the
+    // address space holds but the machine does not (D332): mimalloc got
+    // them from a system that overcommits, and the program wrote 100 TB
+    // until it was killed.
     for call in [
         r#"String.length("é"->String.padEnd(2305843009213693952, "é"))"#,
+        r#""a"->String.padStart(100000000000000, "x")->String.length"#,
+        r#""abcdefgh"->String.repeat(1000000000000)->String.length"#,
+        "Array.make(10000000000000, 0)->Array.length",
+        "Bytes.alloc(100000000000000)->Bytes.length",
         "Bytes.length(Crypto.randomBytes(Int.maxValue))",
         r#"Bytes.length(Crypto.pbkdf2Sha256(Bytes.fromString("pw"), Bytes.fromString("salt"), ~iterations=1, ~length=Int.maxValue))"#,
     ] {

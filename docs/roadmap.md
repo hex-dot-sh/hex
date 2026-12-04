@@ -144,6 +144,9 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   contoh di `examples/formal/`, dan fungsi `verify...` yang dijalankan
   `hex test` sebagai pemeriksaan model; FV10: `@noWildcard` pada
   variant, supaya `switch` atasnya menyebut setiap konstruktor.
+  FV13 dan FV14: `hex verify` menulis halaman spec tiap pemeriksaan
+  model (`--json` untuk program), dan jejak menunjukkan apa yang
+  diubah tiap langkah.
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,

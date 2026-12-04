@@ -130,6 +130,7 @@ unsafe fn new_uninit(len: usize) -> (*mut Header, *mut u8) {
     let Some(size) = STRING_DATA.checked_add(len) else {
         crate::panic::panic_message("out of memory", None)
     };
+    crate::alloc::refuse_past_memory(size);
     let object = hex_alloc(size as u64, None);
     let base = object as *mut u8;
     (base.add(HEADER_SIZE) as *mut u64).write(len as u64);

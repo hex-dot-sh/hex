@@ -307,8 +307,20 @@ fn run_here(args: &[String]) -> ExitCode {
     };
     let cover = (cover || covermode.is_some() || coverprofile.is_some())
         .then(|| covermode.unwrap_or(hex_codegen::cover::Mode::Set));
-    let build = Build { cover, release };
-    if let Err(status) = build_tests(&sources, name, &binary, &pkg.mounts, &natives, build) {
+    let build = Build {
+        cover,
+        release,
+        purpose: "test",
+    };
+    if let Err(status) = build_tests(
+        &sources,
+        name,
+        &binary,
+        &pkg.mounts,
+        &natives,
+        build,
+        &mut |_| true,
+    ) {
         return ExitCode::from(status);
     }
     let mut command = Command::new(&binary);
@@ -469,35 +481,41 @@ fn usage(message: &str) -> ExitCode {
 
 /// Whether a file with the text `text` may have an example in a doc
 /// comment: only its doc comments, once read, say whether it has.
-fn may_have_examples(text: &str) -> bool {
+pub(crate) fn may_have_examples(text: &str) -> bool {
     text.contains(hex_types::examples::HEADING)
 }
 
 /// What a test program is built from: the modules of the package in
 /// `src`, and the modules of the standard library whose examples it runs.
-struct Sources<'a> {
-    src: &'a Path,
-    modules: &'a [Vec<String>],
-    library: &'a [String],
+pub(crate) struct Sources<'a> {
+    pub(crate) src: &'a Path,
+    pub(crate) modules: &'a [Vec<String>],
+    pub(crate) library: &'a [String],
 }
 
 /// How the test program is built: measured with `-cover` in a mode, and
-/// with LLVM (`-release`, for the compiler's own tests).
+/// with LLVM (`-release`, for the compiler's own tests). `purpose` names
+/// the cache of the build: `test`, or `verify` for `hex verify`, whose
+/// program registers its model checks only.
 #[derive(Clone, Copy)]
-struct Build {
-    cover: Option<hex_codegen::cover::Mode>,
-    release: bool,
+pub(crate) struct Build {
+    pub(crate) cover: Option<hex_codegen::cover::Mode>,
+    pub(crate) release: bool,
+    pub(crate) purpose: &'static str,
 }
 
-/// Builds the test program of `sources` into `binary`.
-fn build_tests(
+/// Builds the test program of `sources` into `binary`. Once the program
+/// is checked, `adjust` may change what it registers (`hex verify`), or
+/// give `false` to build nothing, which gives `Ok(false)`.
+pub(crate) fn build_tests(
     sources: &Sources,
     name: &str,
     binary: &Path,
     mounts: &Mounts,
     natives: &[PathBuf],
     build: Build,
-) -> Result<(), u8> {
+    adjust: &mut dyn FnMut(&mut hex_types::Resolution) -> bool,
+) -> Result<bool, u8> {
     let Sources {
         src,
         modules,
@@ -512,6 +530,7 @@ fn build_tests(
         let mut loader = PackageLoader::new(src.to_path_buf(), mounts);
         resolve_tests_with(&root, &mut loader, modules, library)
     };
+    let mut res = res;
     let mut checked = check(&parsed.module, &res);
     let files: Vec<&SourceFile> = std::iter::once(&root)
         .chain(res.files.iter().map(|f| &f.file))
@@ -523,6 +542,12 @@ fn build_tests(
     if errors > 0 {
         return Err(build::failed(label, errors));
     }
+    if !adjust(&mut res) {
+        return Ok(false);
+    }
+    let files: Vec<&SourceFile> = std::iter::once(&root)
+        .chain(res.files.iter().map(|f| &f.file))
+        .collect();
     // The migrations of each schema (T228); the package is the working
     // directory.
     let own = src.parent().map(|dir| (dir, name));
@@ -558,14 +583,16 @@ fn build_tests(
     // The package is the working directory. A measured build keeps a
     // cache of its own, so that one does not push the other out.
     let stem = match cover {
-        Some(_) => format!("{name}-test-cover"),
-        None => format!("{name}-test"),
+        Some(_) => format!("{name}-{}-cover", build.purpose),
+        None => format!("{name}-{}", build.purpose),
     };
     let opt = if build.release { Opt::Speed } else { Opt::None };
-    build::emit(&program, &stem, opt, binary, Path::new(""), natives).map_err(|message| {
-        eprintln!("hex: {message}");
-        FAILED
-    })
+    build::emit(&program, &stem, opt, binary, Path::new(""), natives)
+        .map(|()| true)
+        .map_err(|message| {
+            eprintln!("hex: {message}");
+            FAILED
+        })
 }
 
 /// Whether `-cover` measures the file `file`: a module of the package in

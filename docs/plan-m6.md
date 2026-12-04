@@ -5453,6 +5453,56 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
   Sebelum itu cek `--quick` berhenti di `http_streams_events_and_parts`
   (T213), yang goyah di Linux juga tanpa perubahan ini: gagal 2 dari 4
   kali sendirian pada `main`, di baris "the feed stopped".
+- [x] **R23: alokasi raksasa di sistem yang overcommit (sisa B6, D332
+  menunggu konfirmasi).** Dicek ulang 2026-12-04 dengan `hex` dari
+  78a0f2f, debug dan `--release`: B1–B3 sudah tidak terjadi (perbaikan
+  2026-11-28, D203 dan D204; program laporan dan bentuk tambahannya
+  memberi hasil yang benar), dan B6 berakhir di D214 (A), bukan di
+  `Task.isolate`. Yang masih terjadi:
+  - **Bug:** `"a"->String.padStart(100000000000000, "x")` (100 TB),
+    `"abcdefgh"->String.repeat(1000000000000)` (8 TB) dan
+    `Array.make(10000000000000, 0)` tidak berakhir dengan `panic: out of
+    memory`, tetapi menulis sampai sistem membunuh prosesnya (macOS: RSS
+    naik sekitar 65 MB per detik di ruang virtual 98 TB).
+  - **Sebab:** mimalloc meminta blok raksasa dengan `MAP_NORESERVE` di
+    sistem yang overcommit (macOS, dan Linux dengan `overcommit_memory`
+    0 atau 1), jadi alokasinya tidak gagal; halamannya baru dibuat saat
+    ditulis. Batas 2^61 karakter di `repeat`/`padStart` hanya mencegah
+    overflow ukuran.
+  - **Perbaikan:** `alloc::refuse_past_memory` (`hex-runtime`): satu
+    alokasi yang lebih besar dari memori fisik
+    (`sysconf(_SC_PHYS_PAGES)` kali ukuran halaman, dibaca sekali) adalah
+    `out of memory`, seperti D214. Dicek di tempat ukurannya bisa datang
+    dari angka program: `alloc::buffer` (array, `bytes`), string yang
+    diberi ukuran sebelum ditulis (`string::new_uninit`: `repeat`,
+    `padStart`/`padEnd`) dan blok besar arena. Tidak di `alloc::object`:
+    di sana cek pertama tampak menambah 0,5 sampai 0,9% instruksi `trees`
+    (A/B release, depth 18, median lima run di mesin yang sibuk), jadi
+    dipindah; jalur objek kini sama dengan sebelumnya. Di bawah 1 GiB hanya satu perbandingan dengan
+    konstanta.
+  - **Ditinjau, tidak diubah:** `Array.make(Int.maxValue, ())` (elemen
+    tanpa ukuran, `push` 2^63 kali) butuh batas panjang array, keputusan
+    yang belum dibuat (catatan di D332). Laporan B6 mengharapkan `true` dari
+    `Task.isolate` untuk `padStart(100000000000000, "x")`; itu (B) atau
+    (C) di D214, yang tidak dipilih.
+  - **Test:** e2e `pads_too_long_panic_and_sizes_too_big_are_out_of_memory`
+    mendapat empat kasus (100 TB `padStart`, 8 TB `repeat`, `Array.make`
+    80 TB, `Bytes.alloc` 100 TB: status 101, `panic: out of memory`);
+    `the_bounds_of_a_for_are_read_once` mendapat batas berupa parameter
+    `mut` dan counter yang melewati batas baru;
+    `operands_are_read_left_to_right` mendapat guard yang menulis lalu
+    gagal (kedua backend); unit
+    `the_machines_memory_is_known_and_below_it_is_allowed`.
+
+  Verifikasi: `cargo fmt` dan `cargo clippy --all-targets` bersih.
+  `cargo test --no-fail-fast` di worktree: 1222 lolos, 0 gagal (dengan cek
+  di `alloc::object`; sesudah dipindah, test runtime dan
+  `pads_too_long_...` dijalankan ulang di kedua backend dan lolos).
+  `bench/check.sh --stats-only` tanpa regresi, sebelum dan sesudah
+  dipindah. Linux arm64 `--quick` (CARGO_BUILD_JOBS=2, dari salinan tanpa
+  `.git`): 1220 lolos, 0 gagal. Dari worktree, `hex-types`
+  `a_remote_repository_is_read_with_git` gagal di container karena
+  `.git` worktree menunjuk ke path macOS; bukan perubahan ini.
 - [x] **Ditinjau dan tidak diubah, dari pencarian yang sama:**
   - **`impl Ord` sendiri tanpa `impl Eq`** (`a <= b` dan `a >= b` benar,
     `a == b` salah): itu D78, yang sengaja mengizinkan `impl Ord` saja
@@ -5482,7 +5532,8 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
   `--release`. Juga terlihat: satu `app` dari test `hex dev` hidup
   yatim sampai container berhenti.
 
-- [ ] **Ditemukan di putaran kedua (2026-11-28), belum diperbaiki.**
+- [x] **Ditemukan di putaran kedua (2026-11-28); semuanya sudah
+  diperbaiki** (B1–B11, 2026-11-28 dan 2026-11-29; sisa B6 di R23).
   Sekitar 620 program uji pada build 5cb4cd9, debug dan `--release`,
   di area yang belum tersentuh putaran pertama. Tidak ada segfault,
   kebocoran atau bug keamanan memori. Tujuh yang pertama dijalankan

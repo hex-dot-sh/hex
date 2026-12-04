@@ -108,6 +108,23 @@ shortest trace to it that `verify` printed.
 `src/testdata/Order.diagram.golden` is the diagram with who does each step,
 for a Mermaid viewer.
 
+## hex verify
+
+```sh
+hex verify               # the page of each model check, as Markdown
+hex verify Order         # only those of Order.test.hex
+hex verify --json        # the same as one JSON document, for programs
+```
+
+`hex verify` runs the three `verify...` functions and nothing else, and
+writes the page `Formal.page` writes for each, in the order of the test
+files: `App`, `Order`, `Session`. `Order` and `Session` give
+`Formal.verify` a `~title` and a `~status`, so their pages have the table
+and the diagram; `App`, whose two orders and two sessions have no one
+status, has its rules and bounds under the title
+`App: verifyRulesHoldInEveryReachableApp`. The exit status is 1 when a rule
+is broken, so it can be a gate as `hex test` is.
+
 ## Still a question
 
 See [QUESTIONS.md](QUESTIONS.md): what happens when a member logs in from a

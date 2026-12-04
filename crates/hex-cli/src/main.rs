@@ -1,4 +1,5 @@
-//! The `hex` command: new, init, build, dev, test, prof, db, fmt, `html-to-hex`, and `lsp`
+//! The `hex` command: new, init, build, dev, test, verify, prof, db, fmt, `html-to-hex`, and
+//! `lsp`
 //! for editors. `build`
 //! and `dev` also run in a package directory (D45), `test` only there.
 //!
@@ -26,6 +27,7 @@ mod package;
 mod prof;
 mod publish;
 mod test;
+mod verify;
 mod workspace;
 
 const USAGE: &str = "\
@@ -42,6 +44,7 @@ Usage:
   hex dev [<file.hex>] [-- args...]   Run, and rebuild and restart on every save
   hex test [-p <member>] [-v] [-run <pattern>]
                                      Run the package's tests
+  hex verify [--json] [<Module>...]  Write the spec pages of the model checks
   hex db generate|migrate|push       Write and run the migrations of schemas
   hex prof [<file.hex>] [-- args...]  Profile a program: time, allocations, copies
   hex doc                            Write HTML docs to target/doc/
@@ -103,6 +106,7 @@ fn run(args: &[String]) -> ExitCode {
         Some("html-to-hex") => html_to_hex::run(&args[1..]),
         Some("dev") => dev::run(&args[1..]),
         Some("test") => test::run(&args[1..]),
+        Some("verify") => verify::run(&args[1..]),
         Some("prof") => prof::run(&args[1..]),
         Some("doc") => doc::run(&args[1..]),
         Some("db") => db::run(&args[1..]),
@@ -119,6 +123,7 @@ fn run(args: &[String]) -> ExitCode {
             Some("build") => cli::help(build::HELP),
             Some("dev") => cli::help(dev::HELP),
             Some("test") => cli::help(test::HELP),
+            Some("verify") => cli::help(verify::HELP),
             Some("prof") => cli::help(prof::HELP),
             Some("doc") => cli::help(doc::HELP),
             Some("db") => cli::help(db::HELP),
