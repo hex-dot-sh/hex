@@ -1,0 +1,784 @@
+// Formal (stdlib §7, D267, FV3): models checked in every state they can
+// reach in a small world, as TLC checks TLA+. Only test files name it.
+// `verify` explores breadth first, keeping each state once with the state
+// and action it was reached from, so every trace it reports is a shortest
+// one. A run that panics runs again with each state on a task of its own
+// (`Task.isolate`), and the state that panics again with each call on its
+// own, so a run that does not panic pays nothing for it.
+
+/**
+What kind of problem `verify` found: a rule of `~always` false in a reached state (`Always`), a rule of `~moves` false for a step tried (`Move`), a rule of `~reach` true in no reached state (`Reach`), a rule of `~reachMove` true for no step tried (`ReachMove`), a panic in `step`, a rule, `~within` or `~canon` (`Panic`), or a run that needed more than `~maxStates` states (`TooManyStates`).
+*/
+pub type kind = Always | Move | Reach | ReachMove | Panic | TooManyStates
+
+/**
+A problem `verify` found. `rule` is the rule's name, or `"step"`, `"~within"` or `"~canon"` for a panic in one of them, and `"~maxStates"`. `trace` is each action from the first state as `Show` writes it, `steps` how many there are, and `state` the state where it happened: for a problem in a step, the state before it. `message` is the whole problem in words, as `verify` prints it.
+*/
+pub type problem = {
+  rule: string,
+  kind: kind,
+  steps: int,
+  trace: array<string>,
+  state: string,
+  message: string,
+}
+
+/**
+How far a run of `verify` went. `states` were stored and `steps` calls of `step` made; every state up to `depth` steps from the first was checked, and `levels` has how many states were first reached at each depth. `complete` is whether every reachable state was checked: `false` when `~maxDepth` left states at that depth unexpanded, or `~maxStates` stopped the run. `neverAccepted` has the action constructors `step` accepted in no state.
+*/
+pub type bounds = {
+  states: int,
+  steps: int,
+  depth: int,
+  levels: array<int>,
+  complete: bool,
+  maxDepth: option<int>,
+  maxStates: int,
+  neverAccepted: array<string>,
+}
+
+// A state found: where it was reached from, by which action, and how many
+// steps from the first state. The trace to a state is read back through
+// `parent`.
+type visit<'s> = {state: 's, parent: int, via: int, depth: int}
+
+// A problem as the run finds it: at the visit `at` (-1 for none), by the
+// action `via` (-1 for the state itself), with `detail` the outcome of a
+// step or the message of a panic. It is written out when the run ends.
+type found = {rule: string, kind: kind, at: int, via: int, detail: string}
+
+/**
+What `verify` returns: the states it found, how each was reached, and what it found. Read it with `problems` and `bounds`.
+*/
+pub opaque type report<'s, 'a, 'e> = {
+  // The graph, kept for the readers that draw it (FV5): each state once,
+  // and the actions and `step`, to try them again on it.
+  visits: array<visit<'s>>,
+  actions: array<'a>,
+  step: ('s, 'a) => result<'s, 'e>,
+  problems: array<problem>,
+  bounds: bounds,
+}
+
+// A `found`, built by a function so that the record is never taken for
+// another type of the same fields.
+let finding = (
+  rule: string,
+  kind: kind,
+  at: int,
+  via: int,
+  detail: string,
+): found => {rule, kind, at, via, detail}
+
+// A `problem`, built by a function for the same reason.
+let problemOf = (
+  rule: string,
+  kind: kind,
+  steps: int,
+  trace: array<string>,
+  state: string,
+  message: string,
+): problem => {rule, kind, steps, trace, state, message}
+
+// The model and its rules, as `verify` was given them.
+type model<'s, 'a, 'e> = {
+  init: 's,
+  actions: array<'a>,
+  step: ('s, 'a) => result<'s, 'e>,
+  always: array<(string, 's => bool)>,
+  moves: array<(string, ('s, 'a, result<'s, 'e>) => bool)>,
+  reach: array<(string, 's => bool)>,
+  reachMove: array<(string, ('s, 'a, result<'s, 'e>) => bool)>,
+  within: option<'s => bool>,
+  canon: option<'s => 's>,
+}
+
+// Which rules still need checking: a rule is done once it is broken, and a
+// witness once it happened.
+type pending = {
+  mut always: array<bool>,
+  mut moves: array<bool>,
+  mut reach: array<bool>,
+  mut reachMove: array<bool>,
+}
+
+// Where a panic came from, in the order `model` has them; with the rule's
+// index for a rule.
+type source =
+  | InAlways
+  | InMoves
+  | InReach
+  | InReachMove
+  | InStep
+  | InWithin
+  | InCanon
+
+// What checking one state found. `movedBy` and `moved` have each step
+// `step` accepted: the action, and the state after it as it is stored.
+type outcome<'s> = {
+  broken: array<int>,
+  reached: array<int>,
+  inside: bool,
+  expanded: bool,
+  movedBy: array<int>,
+  moved: array<'s>,
+  brokenMoves: array<(int, int, string)>,
+  witnessed: array<int>,
+  panics: array<(source, int, int, string)>,
+}
+
+// What the run found, before it is written out.
+type run<'s> = {
+  visits: array<visit<'s>>,
+  levels: array<int>,
+  found: array<found>,
+  steps: int,
+  complete: bool,
+  // The depth every state up to was checked when `~maxStates` stopped the
+  // run, or -1.
+  stopped: int,
+  accepted: array<bool>,
+  pending: pending,
+  // How many rules there are, by name, and how many hold.
+  rules: int,
+  held: int,
+  witnessed: int,
+}
+
+// `f()`, or the message of its panic, on a task of its own.
+let isolated = (f: () => 'b): result<'b, string> =>
+  switch Task.isolate(f) {
+  | Ok(v) => Ok(v)
+  | Error(p) => Error(p.message)
+  }
+
+// The state as it is compared and stored.
+let canonical = (m: model<'s, 'a, 'e>, s: 's): 's =>
+  switch m.canon {
+  | Some(f) => f(s)
+  | None => s
+  }
+
+// What step `a` did, in words, for a broken rule of `~moves`.
+let outcomeText = (r: result<'s, 'e>): string where 'e: Show =>
+  switch r {
+  | Ok(_) => "accepted"
+  | Error(e) => `rejected with ${e}`
+  }
+
+// Checks `state` with the rules still pending, and with `expand` tries
+// every action on it. With `safe`, each call of the model's functions runs
+// on a task of its own, and a panic is recorded instead of stopping the run.
+let check = (
+  m: model<'s, 'a, 'e>,
+  p: pending,
+  state: 's,
+  expand: bool,
+  safe: bool,
+): outcome<'s> where 'e: Show => {
+  let mut broken = []
+  let mut reached = []
+  let mut movedBy = []
+  let mut moved = []
+  let mut brokenMoves = []
+  let mut witnessed = []
+  let mut panics = []
+  for k in 0 to m.always->Array.length - 1 {
+    let (_, rule) = m.always[k]
+    if p.always[k] {
+      if safe {
+        switch isolated(() => rule(state)) {
+        | Ok(true) => ()
+        | Ok(false) => broken->Array.push(k)
+        | Error(e) => panics->Array.push((InAlways, k, -1, e))
+        }
+      } else if !rule(state) {
+        broken->Array.push(k)
+      }
+    }
+  }
+  for k in 0 to m.reach->Array.length - 1 {
+    let (_, want) = m.reach[k]
+    if p.reach[k] {
+      if safe {
+        switch isolated(() => want(state)) {
+        | Ok(true) => reached->Array.push(k)
+        | Ok(false) => ()
+        | Error(e) => panics->Array.push((InReach, k, -1, e))
+        }
+      } else if want(state) {
+        reached->Array.push(k)
+      }
+    }
+  }
+  let inside = switch m.within {
+  | None => true
+  | Some(within) if safe =>
+    switch isolated(() => within(state)) {
+    | Ok(inside) => inside
+    | Error(e) => {
+      panics->Array.push((InWithin, 0, -1, e))
+      false
+    }
+    }
+  | Some(within) => within(state)
+  }
+  let expanded = expand && inside
+  if expanded {
+    for ai in 0 to m.actions->Array.length - 1 {
+      let a = m.actions[ai]
+      let tried = if safe {
+        switch isolated(() => m.step(state, a)) {
+        | Ok(r) => Some(r)
+        | Error(e) => {
+          panics->Array.push((InStep, 0, ai, e))
+          None
+        }
+        }
+      } else {
+        Some(m.step(state, a))
+      }
+      let Some(r) = tried else { continue }
+      for k in 0 to m.moves->Array.length - 1 {
+        let (_, rule) = m.moves[k]
+        if p.moves[k] {
+          if safe {
+            switch isolated(() => rule(state, a, r)) {
+            | Ok(true) => ()
+            | Ok(false) => brokenMoves->Array.push((k, ai, outcomeText(r)))
+            | Error(e) => panics->Array.push((InMoves, k, ai, e))
+            }
+          } else if !rule(state, a, r) {
+            brokenMoves->Array.push((k, ai, outcomeText(r)))
+          }
+        }
+      }
+      for k in 0 to m.reachMove->Array.length - 1 {
+        let (_, want) = m.reachMove[k]
+        if p.reachMove[k] {
+          if safe {
+            switch isolated(() => want(state, a, r)) {
+            | Ok(true) => witnessed->Array.push(k)
+            | Ok(false) => ()
+            | Error(e) => panics->Array.push((InReachMove, k, ai, e))
+            }
+          } else if want(state, a, r) {
+            witnessed->Array.push(k)
+          }
+        }
+      }
+      switch r {
+      | Ok(next) if safe =>
+        switch isolated(() => canonical(m, next)) {
+        | Ok(next) => {
+          movedBy->Array.push(ai)
+          moved->Array.push(next)
+        }
+        | Error(e) => panics->Array.push((InCanon, 0, ai, e))
+        }
+      | Ok(next) => {
+        movedBy->Array.push(ai)
+        moved->Array.push(canonical(m, next))
+      }
+      | Error(_) => ()
+      }
+    }
+  }
+  {
+    broken,
+    reached,
+    inside,
+    expanded,
+    movedBy,
+    moved,
+    brokenMoves,
+    witnessed,
+    panics,
+  }
+}
+
+// The name of the rule or function a panic came from.
+let sourceName = (m: model<'s, 'a, 'e>, from: source, k: int): string =>
+  switch from {
+  | InAlways => {
+    let (name, _) = m.always[k]
+    name
+  }
+  | InMoves => {
+    let (name, _) = m.moves[k]
+    name
+  }
+  | InReach => {
+    let (name, _) = m.reach[k]
+    name
+  }
+  | InReachMove => {
+    let (name, _) = m.reachMove[k]
+    name
+  }
+  | InStep => "step"
+  | InWithin => "~within"
+  | InCanon => "~canon"
+  }
+
+// Explores every state reachable from `m.init`. With `safe`, each state is
+// checked on a task of its own, and one that panics is checked again with
+// each call on its own (see `check`).
+let explore = (
+  m: model<'s, 'a, 'e>,
+  maxStates: int,
+  maxDepth: option<int>,
+  safe: bool,
+): run<'s> where 's: Hash, 's: Eq, 'e: Show => {
+  let mut found = []
+  let first = if safe {
+    switch isolated(() => canonical(m, m.init)) {
+    | Ok(s) => Some(s)
+    | Error(e) => {
+      found->Array.push(finding("~canon", Panic, -1, -1, e))
+      None
+    }
+    }
+  } else {
+    Some(canonical(m, m.init))
+  }
+  let Some(first) = first else {
+    return {
+      visits: [],
+      levels: [],
+      found,
+      steps: 0,
+      complete: false,
+      stopped: -1,
+      accepted: Array.make(m.actions->Array.length, false),
+      pending: {
+        always: [],
+        moves: [],
+        reach: Array.make(m.reach->Array.length, false),
+        reachMove: Array.make(m.reachMove->Array.length, false),
+      },
+      rules: 0,
+      held: 0,
+      witnessed: 0,
+    }
+  }
+  let mut p: pending = {
+    always: Array.make(m.always->Array.length, true),
+    moves: Array.make(m.moves->Array.length, true),
+    reach: Array.make(m.reach->Array.length, true),
+    reachMove: Array.make(m.reachMove->Array.length, true),
+  }
+  let mut seen = Set.make()
+  seen->Set.add(first)
+  let start: visit<'s> = {state: first, parent: -1, via: -1, depth: 0}
+  let mut visits = [start]
+  let mut levels = [1]
+  let mut accepted = Array.make(m.actions->Array.length, false)
+  let mut steps = 0
+  let mut complete = true
+  let mut stopped = -1
+  let mut witnessedCount = 0
+  let mut i = 0
+  while i < visits->Array.length {
+    let here: visit<'s> = visits[i]
+    let state = here.state
+    let depth = here.depth
+    let deep = switch maxDepth {
+    | Some(n) => depth >= n
+    | None => false
+    }
+    let expand = !deep && stopped < 0
+    let pending = p
+    let o = if safe {
+      switch isolated(() => check(m, pending, state, expand, false)) {
+      | Ok(o) => o
+      | Error(_) => check(m, pending, state, expand, true)
+      }
+    } else {
+      check(m, pending, state, expand, false)
+    }
+    if o.inside && deep { complete = false }
+    if o.expanded { steps = steps + m.actions->Array.length }
+    for k in o.broken {
+      let (rule, _) = m.always[k]
+      if p.always[k] {
+        p.always[k] = false
+        found->Array.push(finding(rule, Always, i, -1, ""))
+      }
+    }
+    for k in o.reached {
+      p.reach[k] = false
+      witnessedCount = witnessedCount + 1
+    }
+    for (k, ai, detail) in o.brokenMoves {
+      let (rule, _) = m.moves[k]
+      if p.moves[k] {
+        p.moves[k] = false
+        found->Array.push(finding(rule, Move, i, ai, detail))
+      }
+    }
+    for k in o.witnessed {
+      if p.reachMove[k] {
+        p.reachMove[k] = false
+        witnessedCount = witnessedCount + 1
+      }
+    }
+    for (from, k, ai, detail) in o.panics {
+      let rule = sourceName(m, from, k)
+      let stillOpen = switch from {
+      | InAlways => p.always[k]
+      | InMoves => p.moves[k]
+      | InReach => p.reach[k]
+      | InReachMove => p.reachMove[k]
+      | _ => !found->Array.some(f => f.kind == Panic && f.rule == rule)
+      }
+      if stillOpen {
+        switch from {
+        | InAlways => p.always[k] = false
+        | InMoves => p.moves[k] = false
+        | InReach => p.reach[k] = false
+        | InReachMove => p.reachMove[k] = false
+        | _ => ()
+        }
+        found->Array.push(finding(rule, Panic, i, ai, detail))
+      }
+    }
+    for j in 0 to o.moved->Array.length - 1 {
+      let ai = o.movedBy[j]
+      let next = o.moved[j]
+      accepted[ai] = true
+      if stopped < 0 && !seen->Set.has(next) {
+        if visits->Array.length < maxStates {
+          seen->Set.add(next)
+          let v: visit<'s> = {state: next, parent: i, via: ai, depth: depth + 1}
+          visits->Array.push(v)
+          if levels->Array.length <= depth + 1 { levels->Array.push(0) }
+          levels[depth + 1] = levels[depth + 1] + 1
+        } else {
+          stopped = depth
+          complete = false
+        }
+      }
+    }
+    i = i + 1
+  }
+  // A name in both `~always` and `~moves` is one rule, which holds when
+  // both do.
+  let mut names = []
+  let mut broken: Set.t<string> = Set.make()
+  for k in 0 to m.always->Array.length - 1 {
+    let (name, _) = m.always[k]
+    if !names->Array.includes(name) { names->Array.push(name) }
+    if !p.always[k] { broken->Set.add(name) }
+  }
+  for k in 0 to m.moves->Array.length - 1 {
+    let (name, _) = m.moves[k]
+    if !names->Array.includes(name) { names->Array.push(name) }
+    if !p.moves[k] { broken->Set.add(name) }
+  }
+  let rules = names->Array.length
+  let held = rules - broken->Set.size
+  {
+    visits,
+    levels,
+    found,
+    steps,
+    complete,
+    stopped,
+    accepted,
+    pending: p,
+    rules,
+    held,
+    witnessed: witnessedCount,
+  }
+}
+
+// The actions to the visit `at`, then `via` when it is one, as `Show`
+// writes them.
+let traceTo = (
+  visits: array<visit<'s>>,
+  actions: array<'a>,
+  at: int,
+  via: int,
+): array<string> where 'a: Show => {
+  let mut lines = if via >= 0 { [`${actions[via]}`] } else { [] }
+  let mut i = at
+  while i > 0 {
+    lines->Array.unshift(`${actions[visits[i].via]}`)
+    i = visits[i].parent
+  }
+  lines
+}
+
+// The trace and the state, indented, one line each.
+let story = (trace: array<string>, label: string, state: string): string => {
+  let mut lines = trace->Array.mapWithIndex((a, i) => `    ${i + 1}. ${a}`)
+  lines->Array.push(`    ${label}: ${state}`)
+  lines->Array.join("\n")
+}
+
+// "1 step", "2 steps".
+let stepsText = (n: int): string => if n == 1 { "1 step" } else { `${n} steps` }
+
+// The constructor of an action as `Show` writes it: up to the first `(`.
+let constructor = (text: string): string =>
+  switch text->String.indexOf("(") {
+  | Some(at) => text->String.slice(0, at)
+  | None => text
+  }
+
+// What a run covered, for its texts: "every reachable state" or "every
+// state up to 10 steps".
+let scope = (b: bounds, stopped: bool, within: bool): string =>
+  if stopped || !b.complete {
+    `every state up to ${stepsText(b.depth)}`
+  } else if within {
+    "every reachable state within ~within"
+  } else {
+    "every reachable state"
+  }
+
+// "A", "A and B", "A, B and C".
+let listed = (names: array<string>): string => {
+  let n = names->Array.length
+  if n <= 1 {
+    names->Array.join("")
+  } else {
+    let first = names->Array.slice(0, n - 1)->Array.join(", ")
+    `${first} and ${names[n - 1]}`
+  }
+}
+
+// "1 rule", "2 rules".
+let count = (n: int, one: string, many: string): string =>
+  if n == 1 { `1 ${one}` } else { `${n} ${many}` }
+
+// What `verify` prints: one line with the bounds and how many rules hold,
+// the actions never accepted, then each problem.
+let text = (
+  r: report<'s, 'a, 'e>,
+  covered: string,
+  rules: int,
+  held: int,
+  witnessed: int,
+  m: model<'s, 'a, 'e>,
+): string => {
+  let b = r.bounds
+  let witnesses = m.reach->Array.length + m.reachMove->Array.length
+  let ruleText = if rules == 0 {
+    "no rules"
+  } else if held == rules {
+    if rules == 1 { "1 rule holds" } else { `${rules} rules hold` }
+  } else {
+    `${rules - held} of ${count(rules, "rule", "rules")} broken`
+  }
+  let witnessText = if witnesses == 0 {
+    "no witnesses"
+  } else if witnessed == witnesses {
+    `${count(witnesses, "witness", "witnesses")} reached`
+  } else {
+    `${witnesses - witnessed} of ${count(witnesses, "witness", "witnesses")} not reached`
+  }
+  let size = `${count(b.states, "state", "states")} and ${count(b.steps, "step", "steps")}`
+  let deep = if b.complete {
+    `, at most ${b.levels->Array.length - 1} deep`
+  } else {
+    ""
+  }
+  let mut lines = [
+    `Formal.verify checked ${covered}, ${size}${deep}: ${ruleText}, ${witnessText}`,
+  ]
+  if b.neverAccepted->Array.length > 0 {
+    let names = listed(b.neverAccepted)
+    lines
+    ->Array.push(
+      `  warning: step rejected ${names} in every state; the world may be too small, or a guard wrong`,
+    )
+  }
+  for p in r.problems {
+    lines->Array.push("")
+    lines->Array.push(p.message)
+  }
+  lines->Array.join("\n")
+}
+
+/**
+`verify(~init, ~actions, ~step, ...)` checks every state reachable from `init` by trying every action of `actions` in every state it reaches, breadth first, and returns its `report`. Each rule is a name and a function, and all are optional: `~always` must be true in every reached state, `~moves` for every step tried, `(before, action, what step returned)`, rejected ones too; `~reach` must be true in at least one reached state, and `~reachMove` for at least one step tried. One run reports every rule broken, each once, with its own shortest trace; read them with `problems`, and fail the test with `Test.equal(Formal.problems(report), [])`.
+
+The bounds: a state outside `~within` is checked but not expanded. With `~maxDepth=n` the states `n` steps away are checked but not expanded, and the run says "every state up to n steps". `~maxStates` (1,000,000 when left out) is how many states may be stored; a run that needs more stops with a `TooManyStates` problem. `~canon` is applied to every state before it is compared and stored. A panic in `step`, a rule, `~within` or `~canon` is a `Panic` problem with its trace, and the run goes on.
+
+It prints one line with its bounds and how many rules hold, a warning for the action constructors `step` accepted in no state (what `Show` writes before the first `(`), and each problem with its numbered trace. It checks a small world, not every size, and only says something about production when `step` and the rules are pure: no clock, files, database, network or random values.
+
+## Examples
+
+```hex ignore
+// Counter.test.hex: a counter that goes up to 3 and back to 0
+let testCounter = () => {
+  let report = Formal.verify(
+    ~init=0,
+    ~actions=[Up, Reset],
+    ~step=(n, a) =>
+      switch a {
+      | Up => if n < 3 { Ok(n + 1) } else { Error("full") }
+      | Reset => Ok(0)
+      },
+    ~always=[("at most 3", n => n <= 3)],
+    ~reach=[("full", n => n == 3)],
+  )
+  // Prints: Formal.verify checked every reachable state, 4 states and 8
+  // steps, at most 3 deep: 1 rule holds, 1 witness reached
+  Test.equal(Formal.problems(report), [])
+}
+```
+*/
+pub let verify = (
+  ~init: 's,
+  ~actions: array<'a>,
+  ~step: ('s, 'a) => result<'s, 'e>,
+  ~always: option<array<(string, 's => bool)>>=?,
+  ~moves: option<array<(string, ('s, 'a, result<'s, 'e>) => bool)>>=?,
+  ~reach: option<array<(string, 's => bool)>>=?,
+  ~reachMove: option<array<(string, ('s, 'a, result<'s, 'e>) => bool)>>=?,
+  ~within: option<'s => bool>=?,
+  ~maxStates: option<int>=?,
+  ~maxDepth: option<int>=?,
+  ~canon: option<'s => 's>=?,
+): report<'s, 'a, 'e> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
+  let m: model<'s, 'a, 'e> = {
+    init,
+    actions,
+    step,
+    always: always->Option.getOr([]),
+    moves: moves->Option.getOr([]),
+    reach: reach->Option.getOr([]),
+    reachMove: reachMove->Option.getOr([]),
+    within,
+    canon,
+  }
+  let limit = maxStates->Option.getOr(1000000)
+  let run = switch isolated(() => explore(m, limit, maxDepth, false)) {
+  | Ok(run) => run
+  | Error(_) => explore(m, limit, maxDepth, true)
+  }
+  let depth = if run.stopped >= 0 {
+    run.stopped
+  } else {
+    run.levels->Array.length - 1
+  }
+  // A constructor is accepted when one of its actions is.
+  let mut names = []
+  let mut taken: Set.t<string> = Set.make()
+  for (ai, a) in actions->Array.entries {
+    let name = constructor(`${a}`)
+    if !names->Array.includes(name) { names->Array.push(name) }
+    if run.accepted[ai] { taken->Set.add(name) }
+  }
+  let bounds: bounds = {
+    states: run.visits->Array.length,
+    steps: run.steps,
+    depth,
+    levels: run.levels,
+    complete: run.complete,
+    maxDepth,
+    maxStates: limit,
+    neverAccepted: names->Array.filter(n => !taken->Set.has(n)),
+  }
+  let covered = scope(bounds, run.stopped >= 0, within->Option.isSome)
+  let mut problems: array<problem> = []
+  if run.stopped >= 0 {
+    let d = run.stopped
+    let message = `stopped at ~maxStates=${limit} states: ${covered} was checked, but not every reachable state. Shrink the world (fewer actions or values, or a tighter ~within), raise ~maxStates, or pass ~maxDepth=${d} to check every state up to ${stepsText(d)}`
+    problems
+    ->Array.push(problemOf("~maxStates", TooManyStates, 0, [], "", message))
+  }
+  for f in run.found {
+    let trace = if f.at >= 0 {
+      traceTo(run.visits, actions, f.at, f.via)
+    } else {
+      []
+    }
+    let state = if f.at >= 0 { `${run.visits[f.at].state}` } else { "" }
+    let n = trace->Array.length
+    let message = switch f.kind {
+    | Always =>
+      `rule "${f.rule}" is broken after ${stepsText(n)}:\n${story(trace, "state", state)}`
+    | Move =>
+      `rule "${f.rule}" is broken by step ${n}, which was ${f.detail}:\n${story(trace, "state before it", state)}`
+    | _ => {
+      let who = if f.rule == "step" || f.rule->String.startsWith("~") {
+        f.rule
+      } else {
+        `rule "${f.rule}"`
+      }
+      if f.at < 0 {
+        `${who} panicked on the first state: ${f.detail}`
+      } else {
+        let label = if f.via >= 0 { "state before it" } else { "state" }
+        `${who} panicked after ${stepsText(n)}: ${f.detail}\n${story(trace, label, state)}`
+      }
+    }
+    }
+    let q = problemOf(f.rule, f.kind, n, trace, state, message)
+    // A name in both `~always` and `~moves` is one rule: its two parts are
+    // checked apart, and the shorter trace is the one reported.
+    let same = if f.kind == Always || f.kind == Move {
+      problems
+      ->Array.findIndex(o =>
+        o.rule == f.rule && (o.kind == Always || o.kind == Move)
+      )
+    } else {
+      None
+    }
+    switch same {
+    | Some(at) => if n < problems[at].steps { problems[at] = q }
+    | None => problems->Array.push(q)
+    }
+  }
+  let noState = (rule: string, kind: kind, message: string): problem =>
+    problemOf(rule, kind, 0, [], "", message)
+  for (k, (name, _)) in m.reach->Array.entries {
+    if run.pending.reach[k] {
+      let message = `witness "${name}" is never reached: it is false in ${covered}`
+      problems->Array.push(noState(name, Reach, message))
+    }
+  }
+  for (k, (name, _)) in m.reachMove->Array.entries {
+    if run.pending.reachMove[k] {
+      let message = `witness "${name}" never happens: it is false for every step from ${covered}`
+      problems->Array.push(noState(name, ReachMove, message))
+    }
+  }
+  let report: report<'s, 'a, 'e> = {
+    visits: run.visits,
+    actions,
+    step,
+    problems,
+    bounds,
+  }
+  Console.log(text(report, covered, run.rules, run.held, run.witnessed, m))
+  report
+}
+
+/**
+`problems(report)` returns what `verify` found: a run stopped by `~maxStates`, then each rule broken and each panic in the order the search met them, then each witness never reached. It is empty when every rule holds within the bounds; `bounds` says what those were.
+
+## Examples
+
+```hex ignore
+Test.equal(Formal.problems(report), [])
+```
+*/
+pub let problems = (r: report<'s, 'a, 'e>): array<problem> => r.problems
+
+/**
+`bounds(report)` returns how far `verify` went: how many states and steps, up to which depth every state was checked, whether that was every reachable state, the limits used, and the action constructors never accepted.
+
+## Examples
+
+```hex ignore
+let b = Formal.bounds(report)
+Test.equal(b.complete, true)
+Test.equal(b.neverAccepted, [])
+```
+*/
+pub let bounds = (r: report<'s, 'a, 'e>): bounds => r.bounds

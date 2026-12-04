@@ -146,7 +146,7 @@ Masih di sini (2026-11-14):
 | D260 | diputuskan | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi ditulis `Search({q: ?None})` (T218); sesuai usulan (Damaera, 2026-12-01): tetap, pesan error menyarankan `?None`, kalimat di reference §7; konstruktor tanpa record dibahas di M7 |
 | D265 | diputuskan | `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234 selesai) |
 | D266 | diputuskan | panggilan tanpa argumen bawaan `bool` memakai instance tanpa parameter itu (T233 selesai); lima belas parameter di stdlib ikut |
-| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, draf); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); belum: semua tugasnya (FV2 dan seterusnya), dan rencananya belum disetujui |
+| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos, masih terbuka; FV2 dan FV3 selesai (2026-12-04); belum: FV4 dan seterusnya |
 | D268 | diputuskan | file test tidak bisa membaca field tipe `opaque` milik modulnya, padahal stdlib §7 berkata file test melihat item privat modulnya (ditemukan di `sketch/order/`); (A), compiler diubah supaya boleh (Damaera, 2026-12-01); belum: FV9 |
 | D270 | diputuskan | state `hx-live` hilang saat elemennya di-morph (percobaan pertama T232 gagal apa adanya); (A): state client komponen hanya `data-live-*` dengan `morphIgnore` (Damaera, 2026-12-01) |
 | D271 | diputuskan | bentuk API komponen T232: nama modul, nilai komponen, tanda tangan `update`, pemasangan ke router, CSRF |
@@ -9544,6 +9544,73 @@ Masih di sini (2026-11-14):
   - (j) doc comment pada konstruktor variant; reference §1 berubah.
   Rencananya sendiri (`docs/plan-formal.md`) masih draf dan belum
   disetujui.
+- **Tambahan (2026-12-04), dari percobaan contoh-mail:** spec Quint
+  proyek itu dipindahkan ke Hex pada 2026-12-03 dengan salinan pemeriksa
+  sketsa, dan pemeriksanya butuh lima hal yang tidak ada di (a) sampai
+  (j). Angka dan ceritanya di "Temuan dari contoh-mail" di
+  `docs/plan-formal.md`.
+  - **(k) Batas kedalaman.** Gerbang harian, matriks bug dan
+    perbandingan dengan Apalache semuanya dijalankan "sampai N langkah".
+    (A) `~maxDepth` di `Formal.verify`; run yang dibatasi lolos dan
+    laporannya berkata "setiap keadaan sampai N langkah"; (B) tidak ada:
+    model menaruh penghitung langkah di keadaannya dan memotongnya
+    dengan `~within`, yang menggandakan keadaan sebanyak kedalamannya.
+    Usul: (A).
+  - **(l) Saksi per langkah.** "Bisa terjadi" atas (sebelum, aksi,
+    sesudah): setiap cabang aturan pernah terjadi, supaya aturan `A
+    maka B` tidak lolos hanya karena `A` tidak pernah terjadi. (A)
+    Bentuk kedua dari "bisa terjadi" di (d), seperti "selalu benar"
+    punya bentuk per langkah; (B) jenis aturan kelima dengan awalan
+    sendiri; (C) tidak ada: model menyimpan aksi terakhir di keadaannya
+    (variabel `h` di Quint), yang memperbanyak keadaan. Usul: (A).
+  - **(m) Aksi yang tidak pernah diterima.** Konstruktor aksi yang
+    ditolak di setiap keadaan biasanya berarti dunianya terlalu kecil
+    atau penjaganya salah. (A) `verify` melaporkannya sendiri sebagai
+    peringatan; (B) sebagai kegagalan; (C) tidak: ditulis tangan sebagai
+    saksi, seperti `never_*` di contoh-mail. Usul: (A). (B) terlalu
+    keras: aksi yang hanya ada saat sebuah bug dipasang memang tidak
+    pernah diterima.
+  - **(n) `~maxStates` terlampaui.** Pemeriksa contoh-mail berhenti dan
+    berkata `bounded`; (i) berkata gagal. (A) Tetap gagal, dan pesannya
+    menyebut sampai kedalaman berapa semua keadaan sudah dicoba; yang
+    mau run terbatas memakai `~maxDepth`; (B) berhenti, lolos, dan
+    berkata "dibatasi". Usul: (A). Run yang tidak habis tanpa diminta
+    adalah yang paling mudah disalahbaca sebagai "terverifikasi".
+  - **(o) Build release.** `hex test` membangun debug, dan `Formal`
+    hanya terlihat di file test, jadi program tersendiri yang dibangun
+    `--release` (cara contoh-mail) tidak akan bisa memanggilnya. `hex
+    test -release` ada tetapi tersembunyi (T164). (A) `-release` di
+    `hex test` dan `--release` di `hex verify`, bawaannya debug, seperti
+    `hex build`; (B) `hex verify` selalu release, `hex test` selalu
+    debug; (C) hanya `hex test -release` yang dijadikan resmi. Usul:
+    (A). Uji mutasi contoh-mail bergantung pada build debug yang 0,4
+    detik, jadi debug harus tetap bisa dipilih di kedua perintah.
+  Status tambahan ini: diputuskan (Damaera, 2026-12-04), semuanya
+  sesuai usulan:
+  - (k) `~maxDepth` di `Formal.verify`; run yang dibatasi lolos dan
+    laporannya menyebut kedalamannya;
+  - (l) saksi per langkah adalah bentuk kedua dari "bisa terjadi";
+    tetap empat jenis aturan;
+  - (m) aksi yang tidak pernah diterima dilaporkan `verify` sebagai
+    peringatan, tidak menggagalkan;
+  - (n) `~maxStates` terlampaui tetap gagal, seperti (i), dan pesannya
+    menyebut sampai kedalaman berapa semua keadaan sudah dicoba;
+  - (o) `-release` di `hex test` dan `--release` di `hex verify`;
+    bawaannya debug.
+  Pada hari yang sama `docs/plan-formal.md` disetujui, dimulai dari FV2
+  dan FV3.
+- **Terbuka, ditemukan saat FV3 (2026-12-04): (p) keluaran `verify`
+  yang lolos.** Stdlib §7 ("Output") berkata apa yang ditulis sebuah
+  test hanya ditampilkan kalau test-nya gagal atau dengan `-v` (belum
+  dibuat; hari ini selalu tampil). (i) berkata laporan yang lolos selalu
+  mencetak batasnya. `Formal.verify` sekarang menulis ringkasannya
+  dengan `Console.log`, jadi begitu aturan §7 dibuat, ringkasan run yang
+  lolos hilang. (A) Keluaran test biasa: tampil hanya dengan `-v`, dan
+  (i) dilunakkan; (B) runner selalu menampilkan baris ringkasan
+  `Formal`, satu per `verify`; (C) batasnya ditulis di baris paket.
+  Usul: (B). Tanpa batasnya, `ok` dari `hex test` terbaca sebagai
+  "terverifikasi" tanpa ukuran, dan itu yang (i) cegah. Tidak
+  menghalangi apa pun sebelum FV7, yang menyentuh runner.
 
 ## [2026-12-01] D268. File test dan field tipe `opaque` milik modulnya (stdlib §7 lawan compiler)
 - **Konteks:** stdlib §7: file test "sees its private items". Reference

@@ -118,14 +118,15 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   `Html.Css`, yang untuk itu mendapat pseudo-class, `@media`,
   `@keyframes` dan nilai baru (D289). `scripts/docs.sh` menulis 104
   halaman ke `site/web/dist/`. Host tetap DOC15.
-- Aturan produk yang diperiksa mesin (`docs/plan-formal.md`, draf, belum
-  disetujui; D267): logika produk sebagai keadaan dan aksi dengan satu
+- Aturan produk yang diperiksa mesin (`docs/plan-formal.md`, disetujui
+  2026-12-04; D267): logika produk sebagai keadaan dan aksi dengan satu
   `step`, modul bawaan `Formal` yang mencoba habis setiap keadaan di
   dunia kecil (`Formal.verify`, seperti TLC), `hex verify` untuk halaman
   spec-nya, dan skill untuk alur dari file perubahan sampai kode.
   Terpisah dari milestone, tugas berawalan `FV`. Dua sketsa jalan dengan
-  compiler hari ini (`sketch/`); keputusannya dijawab (FV1), tugas lain
-  belum dimulai.
+  compiler hari ini (`sketch/`), dan spec Quint proyek contoh-mail sudah
+  dipindahkan ke Hex dengan hasil yang sama; keputusannya dijawab (FV1,
+  dan D267 (k) sampai (o)); dimulai dari FV2 dan FV3.
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,

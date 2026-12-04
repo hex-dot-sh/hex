@@ -42,7 +42,7 @@ pub const STDLIB_MODULES: &[&str] = &[
 
 /// The modules of the standard library that only a test file may name:
 /// what `hex test` runs is written with them (stdlib §7).
-pub const TEST_MODULES: &[&str] = &["Test", "Bench", "Fuzz"];
+pub const TEST_MODULES: &[&str] = &["Test", "Bench", "Fuzz", "Formal"];
 
 /// The file `file_name` without its folders, and its test file:
 /// `store.hex` and `store.test.hex` for `src/store.hex`.
@@ -226,7 +226,7 @@ pub enum ModuleOrigin {
     BuiltIn { path: String, module: String },
     /// A core module, which has no path.
     Core,
-    /// `Test`, `Bench` or `Fuzz`: built in, for test files alone.
+    /// `Test`, `Bench`, `Fuzz` or `Formal`: built in, for test files alone.
     Tests,
     /// A `module X = { ... }` or a trait, which its definition describes.
     Nested,

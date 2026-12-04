@@ -383,6 +383,7 @@ The remaining modules handle formats, cryptography, databases and the pieces eve
 | `Crypto` | `hex/crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `unseal`, Ed25519 `sign` and `verify`, constant-time `equal` (D95, D97) |
 | `Flag` | `hex/flag` | Command-line parsing into a record via `@deriving(Flag)` |
 | `Test`, `Bench`, `Fuzz` | test files only | Assertions with diffs, subtests, benchmarks, fuzzing and checked examples (section 7) |
+| `Formal` | test files only | Models checked in every state they can reach in a small world: `Formal.verify` tries every action in every reachable state and reports each rule broken with a shortest trace (section 7, Formal models) |
 | `Sql` | `hex/sql` | One interface for all drivers, shaped like Turso's client: `execute` gives a result set, `batch`, `transaction`, connection pools, row decoding via `@deriving(Sql)` (D95). A database is a `Sql.t<'d>`, where `'d` says which driver opened it |
 | `Postgres`, `Sqlite` | `hex/postgres`, `hex/sqlite` | The drivers: `Postgres.connect(url)` and `Sqlite.connect(url)` open a database; SQLite itself is bundled, and each connection turns on its foreign keys (D181) |
 | `Turso` | `hex/turso` | Experimental: Turso, SQLite written again in Rust and in beta, as a second engine beside `Sqlite`, for transactions that write at once. `Turso.connect(url, ~mvcc=true)` takes `Sqlite`'s URLs and values; SQL and `Query` are SQLite's (D198) |
@@ -592,7 +593,7 @@ let onboard = (url: string): result<unit, Sql.sqlError> => {
 
 ## 7. Testing
 
-Testing follows Go: test files sit beside the code, functions are found by name, and `hex test` runs everything. `Test`, `Bench` and `Fuzz` exist only in test files; naming one elsewhere is an error. Tests run in parallel by default, because data races cannot compile.
+Testing follows Go: test files sit beside the code, functions are found by name, and `hex test` runs everything. `Test`, `Bench`, `Fuzz` and `Formal` exist only in test files; naming one elsewhere is an error. Tests run in parallel by default, because data races cannot compile.
 
 | Name prefix | Signature | Runs as |
 | --- | --- | --- |
@@ -671,6 +672,105 @@ let testRemovesCompressedLogs = () => {
   Test.equal(after->Map.keys, ["logs/b.txt"])
 }
 ```
+
+### Formal models
+
+`Formal` checks product rules against the code that runs in production (D267). A model is a state, the actions that change it, and one function `step: ('s, 'a) => result<'s, 'e>` that either moves to a new state or rejects the action. `Formal.verify` starts from one state, tries every action of a list in every state it reaches, as TLC does for TLA+, and checks rules written as plain functions. It is an exhaustive check of a small world, not a proof for every size: every report says how far it went, and never says "verified" without its bounds.
+
+```rescript
+// Door.test.hex
+let actions = [Open, Close, Lock, Unlock]
+
+let testDoorRules = () => {
+  let report = Formal.verify(
+    ~init=Door.make(),
+    ~actions,
+    ~step=Door.step,
+    ~always=[("a locked door is shut", d => !d.locked || d.shut)],
+    ~moves=[("only an unlocked door opens", (d, a, after) =>
+      switch (a, after) {
+      | (Open, Ok(_)) => !d.locked
+      | _ => true
+      })],
+    ~reach=[("the door can be locked", d => d.locked)],
+  )
+  Test.equal(Formal.problems(report), [])
+}
+```
+
+```rescript
+// test files only. Also an opaque report<'s, 'a, 'e>: the states found, how
+// each was reached, and what the run found, which verify returns.
+type kind =
+  | Always         // a rule of ~always is false in a reached state
+  | Move           // a rule of ~moves is false for a step tried
+  | Reach          // no reached state makes a rule of ~reach true
+  | ReachMove      // no step tried makes a rule of ~reachMove true
+  | Panic          // step, a rule, ~within or ~canon panicked
+  | TooManyStates  // the run needed more than ~maxStates states
+
+type problem = {
+  rule: string,          // the rule's name; "step", "~within", "~canon" or "~maxStates"
+  kind: kind,
+  steps: int,            // how many actions the trace has
+  trace: array<string>,  // each action as Show writes it, from the start
+  state: string,         // where it happened; for a step, the state before it
+  message: string,       // the whole problem in words, as verify prints it
+}
+
+type bounds = {
+  states: int,                  // states stored
+  steps: int,                   // calls of step
+  depth: int,                   // every state up to this many steps was checked
+  levels: array<int>,           // states first reached at each depth
+  complete: bool,               // every reachable state within ~within was checked
+  maxDepth: option<int>,
+  maxStates: int,
+  neverAccepted: array<string>, // action constructors step accepted in no state
+}
+```
+
+The functions, where an argument written `=?` may be left out:
+
+```
+Formal.verify: (
+  ~init: 's,
+  ~actions: array<'a>,
+  ~step: ('s, 'a) => result<'s, 'e>,
+  ~always: array<(string, 's => bool)>=?,
+  ~moves: array<(string, ('s, 'a, result<'s, 'e>) => bool)>=?,
+  ~reach: array<(string, 's => bool)>=?,
+  ~reachMove: array<(string, ('s, 'a, result<'s, 'e>) => bool)>=?,
+  ~within: 's => bool=?,
+  ~maxStates: int=?,
+  ~maxDepth: int=?,
+  ~canon: 's => 's=?,
+) => report<'s, 'a, 'e> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show
+
+Formal.problems: report<'s, 'a, 'e> => array<problem>
+Formal.bounds: report<'s, 'a, 'e> => bounds
+```
+
+- **Search:** breadth first from `~init`, keeping each state reached once, with the state and action it was reached from, so each trace is a shortest one. States are the same when `==` says so; `Map` and `Set` compare by their contents, whatever order they were filled in (D267 (f)). A step that returns `Error` leaves the state as it was and adds nothing.
+- **Rules,** each a name and a function, all optional (D267 (d), (l)): `~always` holds in every reached state; `~moves` holds for every step tried, `(before, action, what step returned)`, rejected ones too, which is where access rules live; `~reach` is true in at least one reached state; `~reachMove` is true for at least one step tried, so that a rule `if A then B` is not passed only because `A` never happened. One run reports every rule broken, each once, with its own shortest trace. A name in both `~always` and `~moves` is one rule with a state part and a step part: it is reported once, with the shorter of the two traces.
+- **Within the bounds:** the world is the actions in `~actions` and the states they reach. A state outside `~within` is checked by every rule but not expanded, which keeps a clock or a counter finite. `~maxDepth=n` checks every state up to `n` steps and expands none at that depth: the run passes when no rule is broken, but when a state at that depth was left unexpanded it is not `complete`, and every text says "every state up to n steps" (D267 (k)). `~maxStates` (1,000,000 when not given) is how many states may be stored; a run that needs more stops and fails with a `TooManyStates` problem that says up to which depth every state was checked, and to shrink the world or pass `~maxDepth` (D267 (i), (n)).
+- **`~canon`** is applied to every state before it is compared and stored, so the rules see what it returns; `~moves` and `~reachMove` see what `step` returned. It makes states that differ only in names one state (symmetry).
+- **Panics:** a panic in `step`, a rule, `~within` or `~canon` is a `Panic` problem with the trace to it and the panic's message; the step is then taken as rejected and the run goes on. Only a run that panics pays for this: it runs a second time, each state on a task of its own (`Task.isolate`).
+- **Actions never accepted:** a constructor of the action type that `step` accepted in no state is listed in `neverAccepted` and printed as a warning; it does not fail the test (D267 (m)). The constructor is what `Show` writes before the first `(`, so a nested action such as `Browser(Login(..))` counts as `Browser`.
+- **Output:** `verify` prints, with `Console.log`, one line with its bounds (states, steps, and "every reachable state" or "every state up to n steps"), how many rules hold and witnesses were reached, the warning, and each problem with its numbered trace. The test fails through `Test.equal(Formal.problems(report), [])`, whose diff shows the problems' `message`s.
+- **Purity is not checked** (D267 (h)): if `step` or a rule reads the clock, a file, a database or the network, or draws a random value, what `verify` reports says nothing about production, and no tool tells you.
+
+The rest of `Formal` (not built yet; their signatures come with them): `Formal.replay` runs one sequence of actions written by hand and gives the last state or the first rejection; `Formal.table` the table of states by actions; `Formal.diagram` a Mermaid diagram of the moves that happened; `Formal.page` a whole spec page; and `Formal.paths` sequences of actions that take every move at least once. A fourth kind of rule, "a goal can still be reached from every state", comes with them (D267 (d)).
+
+A model is written in the shape both sketches and the first real model took:
+
+- **One module per concept** (`Session`, `Order`, `Billing`), each with an opaque `t`, `action`, `error`, `step` and its rules, checked in a small world of its own. **One root reducer** (`App`) per database joins them: its state holds every module's, its actions are nested variants, its `step` passes each on and handles what crosses modules, and the rules across modules are checked there in a poorer world. Modules do not read each other: what one needs from another, the root gives as a parameter.
+- **The actor is computed, not sent:** an action says where it came from (`Browser(session)`, `ApiKey(token)`, `System`) and `step` computes who acts from the state.
+- **`step` is pure and total:** no io, and a `switch` that names every pair of state and action instead of `| _ =>`. Rejections are a variant, not a string.
+- **Effects are returned, not run:** `step` gives the new state and what the outer layer must do (`Charge(100)`), and answers come back as actions (`PaymentConfirmed`). `Formal` knows no effects (D267 (e)): a model with effects gives the pair (state, effects of the last step) as its state, and a rule about effects is a rule about that pair.
+- **Time and randomness are data:** the clock is part of the state or of an action, and a draw is carried by its action (`Pull(user, roll)`), so `verify` tries every outcome; what is checked is what can happen, not how likely it is.
+- **No history in the state:** `~moves` sees the state before, the action and the result, so a variable holding the last action, or a counter only a rule reads, does not belong in the state, where it multiplies the states.
+- **Choices are parameters of actions** (`AcceptInvite(email, mailbox)`), and a counter with no limit is cut by `~within`.
 
 ### Profiling
 

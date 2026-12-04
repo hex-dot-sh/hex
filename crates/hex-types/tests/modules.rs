@@ -232,6 +232,19 @@ fn test_modules_are_only_in_test_files() {
 }
 
 #[test]
+fn formal_is_only_in_test_files() {
+    // `Formal` (D267 (a)) is a module of test files, as `Test` is.
+    insta::assert_snapshot!(program(
+        "let a = Formal.problems\nlet b = Store.size\n",
+        &[(
+            "store.hex",
+            "pub let size = 1\nlet check = () => Formal.verify(~init=0, ~actions=[1], \
+             ~step=(n, _) => Ok(n))\n"
+        )],
+    ));
+}
+
+#[test]
 fn a_module_of_the_package_named_test_is_its_own() {
     // The package's own module comes first, as for any other name, so
     // `Test.hex` is no module of the standard library.

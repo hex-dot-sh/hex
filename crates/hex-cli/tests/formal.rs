@@ -1,0 +1,383 @@
+//! `Formal` (stdlib §7, D267, FV3): `Formal.verify`, `Formal.problems` and
+//! `Formal.bounds`, run by `hex test` on a small model of a door. One
+//! package checks what the reports hold, test by test; another prints them,
+//! one test only, so that the text is in one order.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Once;
+
+/// Builds `libhex_runtime.a` next to the `hex` binary, where `hex build`
+/// looks for it, once for all tests.
+fn runtime() {
+    static BUILD: Once = Once::new();
+    BUILD.call_once(|| {
+        let status = Command::new(env!("CARGO"))
+            .args(["build", "--quiet", "-p", "hex-runtime"])
+            .status()
+            .expect("cargo runs");
+        assert!(status.success(), "building the runtime failed");
+    });
+}
+
+/// What `hex test` did.
+struct Run {
+    status: i32,
+    stdout: String,
+    stderr: String,
+}
+
+/// A new package `name` in a fresh directory, with `files`.
+fn package(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("hex-formal-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("hex.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n"),
+    )
+    .unwrap();
+    for (path, text) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    dir
+}
+
+/// `hex test` in the package `dir`, with every release checked; the time on
+/// the package's line is written `<t>`.
+fn hex_test(dir: &Path) -> Run {
+    runtime();
+    let output = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("test")
+        .current_dir(dir)
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| match line.rsplit_once("  ") {
+            Some((before, time)) if time.ends_with('s') && line.starts_with(['o', 'F']) => {
+                format!("{before}  <t>\n")
+            }
+            _ => format!("{line}\n"),
+        })
+        .collect();
+    Run {
+        status: output.status.code().unwrap_or(-1),
+        stdout,
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+const MAIN: &str = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+
+/// A door that opens, shuts, locks and unlocks, and counts how often it was
+/// opened. `stepWith(true, ...)` has two bugs: it locks an open door, and
+/// opens a locked one. A kick is never accepted.
+const DOOR: &str = r#"pub type t = {shut: bool, locked: bool, opens: int}
+
+pub type action = Open | Close | Lock | Unlock | Kick(int)
+
+pub type error = Locked | NotShut | AlreadyOpen | AlreadyShut | NotLocked | Never
+
+pub let make = (): t => {shut: true, locked: false, opens: 0}
+
+pub let stepWith = (bug: bool, d: t, a: action): result<t, error> =>
+  switch a {
+  | Open if d.locked && !bug => Error(Locked)
+  | Open if !d.shut => Error(AlreadyOpen)
+  | Open => Ok({...d, shut: false, opens: d.opens + 1})
+  | Close if d.shut => Error(AlreadyShut)
+  | Close => Ok({...d, shut: true})
+  | Lock if !d.shut && !bug => Error(NotShut)
+  | Lock => Ok({...d, locked: true})
+  | Unlock if !d.locked => Error(NotLocked)
+  | Unlock => Ok({...d, locked: false})
+  | Kick(_) => Error(Never)
+  }
+
+pub let step = (d: t, a: action): result<t, error> => stepWith(false, d, a)
+
+pub let buggy = (d: t, a: action): result<t, error> => stepWith(true, d, a)
+"#;
+
+/// The rules and the world both packages check.
+const WORLD: &str = r#"let actions = [Open, Close, Lock, Unlock, Kick(1), Kick(2)]
+
+let lockedIsShut = ("a locked door is shut", (d: t) => !d.locked || d.shut)
+
+let opensUnlocked = (
+  "only an unlocked door opens",
+  (d: t, a: action, r: result<t, error>) =>
+    switch (a, r) {
+    | (Open, Ok(_)) => !d.locked
+    | _ => true
+    },
+)
+
+let fewOpens = (d: t) => d.opens < 3
+
+// The rule, kind, length and trace of each problem.
+let found = (r: Formal.report<t, action, error>) =>
+  Formal.problems(r)->Array.map(p => (p.rule, p.kind, p.steps, p.trace))
+"#;
+
+const CHECKS: &str = r#"
+let testACorrectDoorHasNoProblems = () => {
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~reach=[("the door can be locked", d => d.locked)],
+    ~reachMove=[
+      ("a locked door unlocks", (d, a, r) => d.locked && a == Unlock && Result.isOk(r)),
+    ],
+    ~within=fewOpens,
+  )
+  Test.equal(Formal.problems(report), [])
+  // The states with 3 opens are checked but not expanded: one, of 9.
+  Test.equal(
+    Formal.bounds(report),
+    {
+      states: 9,
+      steps: 48,
+      depth: 5,
+      levels: [1, 2, 1, 2, 1, 2],
+      complete: true,
+      maxDepth: None,
+      maxStates: 1000000,
+      neverAccepted: ["Kick"],
+    },
+  )
+}
+
+let testEachBrokenRuleOnceWithItsShortestTrace = () => {
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step=buggy,
+    // A name in both lists is one rule.
+    ~always=[lockedIsShut, ("only an unlocked door opens", _ => true)],
+    ~moves=[opensUnlocked],
+    ~within=fewOpens,
+  )
+  Test.equal(
+    found(report),
+    [
+      ("only an unlocked door opens", Formal.Move, 2, ["Lock", "Open"]),
+      ("a locked door is shut", Formal.Always, 2, ["Open", "Lock"]),
+    ],
+  )
+  let problems = Formal.problems(report)
+  Test.equal(problems[0].state, "{shut: true, locked: true, opens: 0}")
+  Test.equal(problems[1].state, "{shut: false, locked: true, opens: 1}")
+}
+
+let testARuleInBothListsReportsItsShorterTrace = () => {
+  // The step part breaks first in the search (Open, then Close: 2 steps),
+  // the state part in a state met later but nearer (Lock: 1 step).
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~always=[("tidy", d => !d.locked)],
+    ~moves=[("tidy", (d, a, _) => !(a == Close && !d.shut))],
+    ~within=fewOpens,
+  )
+  Test.equal(found(report), [("tidy", Formal.Always, 1, ["Lock"])])
+}
+
+let testAStepRuleSeesRejectedSteps = () => {
+  let kicks = (_: t, a: action, r: result<t, error>) =>
+    switch a {
+    | Kick(_) => Result.isOk(r)
+    | _ => true
+    }
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~moves=[("a kick is accepted", kicks)],
+    ~within=fewOpens,
+  )
+  Test.equal(found(report), [("a kick is accepted", Formal.Move, 1, ["Kick(1)"])])
+  Test.equal(
+    Formal.problems(report)[0].message,
+    "rule \"a kick is accepted\" is broken by step 1, which was rejected with Never:\n    1. Kick(1)\n    state before it: {shut: true, locked: false, opens: 0}",
+  )
+}
+
+let testAWitnessNeverReached = () => {
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~reach=[("opened three times", d => d.opens == 3), ("open", d => !d.shut)],
+    ~within=d => d.opens < 2,
+  )
+  Test.equal(found(report), [("opened three times", Formal.Reach, 0, [])])
+  Test.equal(
+    Formal.problems(report)[0].message,
+    "witness \"opened three times\" is never reached: it is false in every reachable state within ~within",
+  )
+}
+
+let testAStepWitnessNeverReached = () => {
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~reachMove=[
+      ("a kick is accepted", (_, a, r) => a == Kick(1) && Result.isOk(r)),
+      ("a locked door unlocks", (d, a, r) => d.locked && a == Unlock && Result.isOk(r)),
+    ],
+    ~maxDepth=3,
+  )
+  Test.equal(found(report), [("a kick is accepted", Formal.ReachMove, 0, [])])
+  Test.equal(
+    Formal.problems(report)[0].message,
+    "witness \"a kick is accepted\" never happens: it is false for every step from every state up to 3 steps",
+  )
+}
+
+let testPanicsAreProblemsWithTheirTrace = () => {
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step=(d, a) =>
+      if a == Close && d.opens == 1 { panic("no closing") } else { step(d, a) },
+    ~always=[
+      ("unlocked", d => if d.locked { panic("locked") } else { true }),
+      lockedIsShut,
+    ],
+  )
+  Test.equal(
+    found(report),
+    [
+      ("step", Formal.Panic, 2, ["Open", "Close"]),
+      ("unlocked", Formal.Panic, 1, ["Lock"]),
+    ],
+  )
+  // The run went on: a step that panicked is taken as rejected.
+  Test.equal(Formal.bounds(report).states, 3)
+  Test.equal(Formal.bounds(report).complete, true)
+}
+
+let testMaxDepthChecksEveryStateUpToIt = () => {
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~always=[lockedIsShut],
+    ~maxDepth=2,
+  )
+  Test.equal(Formal.problems(report), [])
+  let b = Formal.bounds(report)
+  Test.equal((b.states, b.steps, b.depth, b.levels), (4, 18, 2, [1, 2, 1]))
+  Test.equal((b.complete, b.maxDepth), (false, Some(2)))
+}
+
+let testMaxStatesFailsAndSaysHowDeep = () => {
+  let report = Formal.verify(~init=make(), ~actions, ~step, ~maxStates=4)
+  Test.equal(found(report), [("~maxStates", Formal.TooManyStates, 0, [])])
+  Test.equal(
+    Formal.problems(report)[0].message,
+    "stopped at ~maxStates=4 states: every state up to 2 steps was checked, but not every reachable state. Shrink the world (fewer actions or values, or a tighter ~within), raise ~maxStates, or pass ~maxDepth=2 to check every state up to 2 steps",
+  )
+  let b = Formal.bounds(report)
+  Test.equal((b.states, b.depth, b.complete, b.maxStates), (4, 2, false, 4))
+}
+
+let testCanonMakesStatesOne = () => {
+  // Without the count of opens the door has three states, and no
+  // `~within` is needed; the rules see the states `~canon` returns.
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~always=[("opens forgotten", d => d.opens == 0)],
+    ~canon=d => {...d, opens: 0},
+  )
+  Test.equal(Formal.problems(report), [])
+  let b = Formal.bounds(report)
+  Test.equal((b.states, b.levels, b.complete), (3, [1, 2], true))
+}
+"#;
+
+#[test]
+fn formal_verify_finds_what_it_should() {
+    let checks = format!("{WORLD}{CHECKS}");
+    let dir = package(
+        "formal",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", DOOR),
+            ("src/door.test.hex", &checks),
+        ],
+    );
+    let run = hex_test(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    // A panic `verify` caught writes nothing to standard error.
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+    assert!(
+        run.stdout.ends_with("ok    formal  10 tests  <t>\n"),
+        "{}",
+        run.stdout
+    );
+}
+
+const REPORT: &str = r#"
+let testReport = () => {
+  let _ = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~reach=[("the door can be locked", d => d.locked)],
+    ~within=fewOpens,
+  )
+  let _ = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~always=[lockedIsShut],
+    ~maxDepth=2,
+  )
+  let _ = Formal.verify(~init=make(), ~actions, ~step, ~maxStates=4)
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step=(d, a) => if a == Close && d.opens == 2 { panic("stuck") } else { buggy(d, a) },
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~reach=[("opened three times", d => d.opens == 3)],
+    ~reachMove=[("a kick is accepted", (_, a, r) => a == Kick(1) && Result.isOk(r))],
+    ~within=fewOpens,
+  )
+  Test.equal(found(report), [])
+}
+"#;
+
+#[test]
+fn formal_verify_prints_its_bounds_and_problems() {
+    let tests = format!("{WORLD}{REPORT}");
+    let dir = package(
+        "formal-report",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", DOOR),
+            ("src/door.test.hex", &tests),
+        ],
+    );
+    let run = hex_test(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1, "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout);
+}

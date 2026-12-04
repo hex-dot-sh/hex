@@ -1,15 +1,18 @@
 # Rencana Formal: aturan produk yang diperiksa mesin
 
-**Status: draf, belum disetujui; keputusannya sudah dijawab (FV1,
-2026-12-01).** Ditulis 2026-12-01 atas permintaan
+**Status: disetujui Damaera pada 2026-12-04, dimulai dari FV2 dan FV3;
+keputusannya dijawab 2026-12-01 (FV1) dan 2026-12-04 (D267 (k) sampai
+(o)).** Ditulis 2026-12-01 atas permintaan
 Damaera, dari percakapan 2026-11-25 sampai 2026-12-01 dan dua sketsa yang
 jalan dengan `hex` hari ini (`sketch/order/` dan `sketch/jsonstore/`;
 bukan contoh resmi, dan FV6 memindahkannya ke `examples/formal/`).
+Percobaan ketiga, 2026-12-03, memindahkan spec Quint sebuah proyek nyata
+(contoh-mail) ke Hex; hasilnya di "Temuan dari contoh-mail", dan lima
+pertanyaan yang dibawanya dijawab 2026-12-04.
 Rencana ini terpisah dari milestone, seperti
 `docs/plan-docs.md`: ia tidak menambah syarat selesai M6 atau M7,
 tugasnya berawalan `FV` supaya tidak bertabrakan dengan deret `T...` dan
-`DOC...`, dan tidak ada tugasnya sesudah FV1 yang dimulai sebelum
-rencana ini disetujui. Semua isinya fitur di luar spec v0.1.
+`DOC...`. Semua isinya fitur di luar spec v0.1.
 
 Gagasannya: orang tidak lagi menulis kode, mereka menulis spec, dan AI
 yang menulis kodenya. Yang harus bisa dipercaya manusia lalu bukan
@@ -41,7 +44,8 @@ Sumber:
   (komponen bergaya Elm), D188 (test tingkat halaman);
 - `sketch/order/` dan `sketch/jsonstore/`;
 - di luar repo: quint.sh (Quint dan Quint Studio, dibaca 2026-11-25),
-  TLA+ dan TLC.
+  TLA+ dan TLC; dan `apps/prototype/spec/` di repo contoh-mail (model
+  Hex sejak commit `f8abe16`; sebelumnya `prototype.qnt`).
 
 ## Titik awal (dicoba 2026-11-25 sampai 2026-12-01, `target/debug/hex`)
 
@@ -61,6 +65,8 @@ Yang sudah terbukti:
 | Perubahan dituntun compiler | menambah tiga konstruktor membuat compiler menunjuk tiga `switch` yang belum lengkap |
 | Reducer akar | `sketch/order/src/App.hex`: satu `step` untuk semua session dan pesanan; pelaku dihitung dari session, bukan dikirim dari luar; 3.064 keadaan dalam 0,3 detik |
 | Halaman spec dari model | tabel status kali aksi, diagram Mermaid dan arti tiap status dan aksi dihasilkan dari penjelajahan yang sama, dan dijaga `Test.golden` |
+| Hasilnya sama dengan alat lain | contoh-mail (2026-12-03): untuk sepuluh bug, aturan yang dilanggar dan panjang jejak terpendeknya sama dengan tabel Quint dan Apalache-nya |
+| Cukup cepat untuk model nyata | contoh-mail, build release: 35.754 keadaan sampai 10 langkah dalam 0,8 detik (Apalache 17,8 menit); seluruh 1.885.204 keadaan yang bisa dicapai dalam 101 detik |
 
 Yang belum ada, dan di mana ia dikerjakan:
 
@@ -76,6 +82,8 @@ Yang belum ada, dan di mana ia dikerjakan:
 | Arti status dan aksi | fungsi `describeStatus` dengan `switch` lengkap; tempat alaminya doc comment pada konstruktor | D267 (j), FV13 |
 | Perintah dan keluaran untuk mesin | tidak ada | FV13 |
 | Dari model ke handler dan database | belum pernah dicoba | FV20 |
+| Batas kedalaman dan saksi per langkah | ditambahkan dengan tangan di pemeriksa contoh-mail | D267 (k), (l); FV3 |
+| Run yang dalam dengan build release | `hex test` membangun debug; contoh-mail memakai program tersendiri (`main.hex`) dengan `hex build --release` | D267 (o); FV7, FV13 |
 
 ## Kapan selesai
 
@@ -138,7 +146,17 @@ D267 dan D268 dijawab Damaera pada 2026-12-01 (FV1; lihat
 | D267 (h) | **Kemurnian `step` tidak dijaga** (berbeda dari usulan, yaitu aturan lapisan). Tetap konvensi; spec `Formal` menulis akibatnya | FV2; FV11 batal |
 | D267 (i) | `~maxStates` dengan nilai bawaan; gagal kalau terlampaui; laporan selalu mencetak batasnya | FV3 |
 | D267 (j) | Arti status dan aksi dari doc comment pada konstruktor variant; reference §1 berubah | FV2, FV13 |
+| D267 (k) | `~maxDepth` di `Formal.verify`; run yang dibatasi lolos, dan laporannya berkata "setiap keadaan sampai N langkah" | FV2, FV3 |
+| D267 (l) | Saksi per langkah: bentuk kedua dari "bisa terjadi", atas (sebelum, aksi, sesudah). Tetap empat jenis aturan | FV2, FV3, FV7 |
+| D267 (m) | Konstruktor aksi yang tidak pernah diterima dilaporkan `verify` sebagai peringatan; tidak menggagalkan | FV3 |
+| D267 (n) | `~maxStates` terlampaui tetap gagal, seperti (i); pesannya menyebut sampai kedalaman berapa semua keadaan sudah dicoba | FV3 |
+| D267 (o) | `-release` di `hex test` dan `--release` di `hex verify`; bawaannya debug | FV7, FV13 |
+| D267 (p) | **Terbuka.** Stdlib §7 berkata keluaran test yang lolos hanya tampil dengan `-v` (belum dibuat); (i) berkata laporan yang lolos selalu mencetak batasnya. Usul: runner selalu menampilkan baris ringkasan `Formal` | FV7 |
 | D268 | File test membaca field dan konstruktor tipe `opaque` modulnya; compiler diubah | FV9 |
+
+(k) sampai (o) dijawab 2026-12-04, sesudah percobaan contoh-mail,
+semuanya sesuai usulan. (p) ditemukan saat FV3 dan belum dijawab; ia
+tidak menghalangi apa pun sebelum FV7.
 
 Isi `Formal` (D267 (b)):
 
@@ -156,7 +174,8 @@ Isi `Formal` (D267 (b)):
 | `Formal.sample` | urutan aksi acak dengan benih tetap, jejak yang gagal dikecilkan | F4 |
 
 Argumen `verify`, bukan fungsi tersendiri: `~within` (batas model),
-`~maxStates`, `~canon` (merapikan keadaan sebelum dibandingkan), dan
+`~maxStates`, `~maxDepth` (D267 (k)), `~canon` (merapikan keadaan
+sebelum dibandingkan), dan
 aturannya selama awalan nama belum dikenali `hex test`.
 
 Sengaja tidak ada: operator temporal, penggabung mesin (reducer akar
@@ -224,12 +243,21 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
 
 ### F1. `Formal` tanpa perubahan compiler
 
-- [ ] **FV2: Spec.** Bagian baru di stdlib §7 untuk `Formal`: delapan
+- [x] **FV2: Spec.** Bagian baru di stdlib §7 untuk `Formal`: delapan
   nama fase F1 dengan signature-nya, tipe `Formal.report`, arti "dalam
   batas", dan konvensi di "Bentuk model". Baris di overview (tabel
   tooling) dan di tabel modul bawaan. Cek: `corpus.rs` mem-parse
   contohnya.
-- [ ] **FV3: `Formal.verify`, `problems`, `bounds`.** `lib/hex/Formal.hex`
+
+  Catatan hasil (2026-12-04): bagian "Formal models" di stdlib §7,
+  baris `Formal` di tabel modul §6 dan baris `hex verify` di overview
+  (ditandai belum dibuat). Berbeda dari rencana: hanya tiga nama FV3
+  yang punya signature; lima nama FV5 disebut dengan gunanya dan
+  "signature-nya datang bersama mereka", supaya tidak menebak.
+  Signature `verify` ada di blok polos, bukan `rescript`, karena tipe
+  fungsi di Hex tidak bisa membawa argumen berlabel; tipe dan contohnya
+  di-parse `corpus.rs`.
+- [x] **FV3: `Formal.verify`, `problems`, `bounds`.** `lib/hex/Formal.hex`
   dari `sketch/jsonstore/src/Check.hex`: jelajah lebar dulu, jejak
   terpendek, aturan selalu benar, per langkah dan bisa dicapai,
   `~within`, `~maxStates` (gagal dengan pesan "kecilkan dunianya" kalau
@@ -237,7 +265,59 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   sebagai pelanggaran dengan jejaknya. Hanya terlihat di file test,
   seperti `Test` (D136). Cek: test atas satu mesin kecil yang benar dan
   satu yang sengaja salah per jenis aturan; snapshot teks laporannya;
-  doc comment dengan contoh.
+  doc comment dengan contoh. Satu run melaporkan setiap aturan yang
+  dilanggar, masing-masing dengan jejak terpendeknya sendiri (matriks
+  bug contoh-mail bergantung pada itu). Dari D267 (k) sampai (n):
+  `~maxDepth`, dengan laporan "setiap keadaan sampai N langkah"; saksi
+  per langkah; peringatan untuk konstruktor aksi yang tidak pernah
+  diterima; dan pesan `~maxStates` yang menyebut kedalaman yang sudah
+  habis dicoba. Cek tambahan: satu test per butir itu.
+
+  Catatan hasil (2026-12-04; ditulis subagent Opus, sekitar 280 ribu
+  token, lalu dibaca dan dijalankan ulang di sesi ini):
+  - **Isi:** `lib/hex/Formal.hex` (sekitar 790 baris), `Formal` di
+    `TEST_MODULES` (`resolve.rs`) dan di daftar modul bawaan
+    (`stdlib.rs`), test `crates/hex-cli/tests/formal.rs` (paket pintu
+    dengan 10 test Hex, dan snapshot teks laporannya) dan
+    `formal_is_only_in_test_files` di `hex-types`.
+  - **Signature:** `~init`, `~actions`, `~step` wajib; `~always`,
+    `~moves`, `~reach`, `~reachMove`, `~within`, `~maxStates` (bawaan
+    1.000.000), `~maxDepth` dan `~canon` boleh dilewati. Aturan per
+    langkah dan saksinya menerima `(sebelum, aksi, result)`, jadi
+    langkah yang ditolak ikut dilihat (D267 (d)). Nama-nama argumen itu
+    dan nilai bawaan `~maxStates` dipilih di sesi ini, bukan diputuskan
+    Damaera.
+  - **Cocok dengan pemeriksa tulisan tangan** (salinan di luar repo,
+    dijalankan ulang): JsonStore 19.060 keadaan dan 466.224 langkah;
+    contoh-mail sampai 10 langkah 35.754 keadaan dan 1.290.338 langkah,
+    12 aturan berlaku, 45 saksi tercapai; B1 terpendek 3 dan B10
+    terpendek 2, dengan himpunan aturan yang sama.
+  - **Kecepatan** (angka subagent, tidak diukur ulang): contoh-mail 10
+    langkah, debug 3,05 detik (tulisan tangan 3,23); `hex test -release`
+    0,45 detik (tulisan tangan 0,33). Selisih release-nya dari saksi
+    per langkah yang sekarang melihat langkah yang ditolak juga.
+    JsonStore sama cepat. `Array.entries` di putaran panas membuat satu
+    tuple per isi; putaran berindeks 1,6 kali lebih cepat.
+  - **Panic:** seluruh pencarian dicoba dulu di satu task
+    (`Task.isolate`); hanya kalau ia panic, pencarian diulang dengan
+    tiap keadaan di task sendiri. Run tanpa panic tidak membayar apa-apa.
+  - **Yang ditambah dari desain:** `problem` punya field `message`
+    (teks utuh dengan jejak bernomor); `report` punya tiga parameter
+    tipe (`'s`, `'a`, `'e`).
+  - **Nama yang sama di `~always` dan `~moves` adalah satu aturan,**
+    dilaporkan sekali (contoh-mail memakainya untuk `privacy` dan
+    `freeLimitsHold`). Versi subagent menutup kedua bagian begitu salah
+    satunya dilanggar, sehingga jejaknya bisa satu langkah lebih panjang
+    dari yang terpendek; dibetulkan di sesi ini (kedua bagian diperiksa
+    terpisah, yang lebih pendek dilaporkan), dengan test-nya.
+  - **Test tidak gagal sendiri.** `verify` mencetak laporannya, tetapi
+    test gagal lewat `Test.equal(Formal.problems(r), [])`; test yang
+    lupa baris itu lolos. Sengaja: matriks bug butuh laporan yang
+    berisi pelanggaran tanpa menggagalkan. FV7 yang menutupnya.
+  - **Contoh di doc comment tidak dijalankan** (`hex ignore`), seperti
+    `Test`, `Bench` dan `Fuzz`: contoh di doc comment bukan file test,
+    jadi tidak boleh menyebut `Formal`.
+  - **Terbuka:** D267 (p), di bawah.
 - [ ] **FV4: Aturan "selalu masih bisa selesai".** Dari setiap keadaan
   yang dicapai, keadaan tujuan masih bisa dicapai (satu penelusuran
   mundur atas graf yang sudah ada). Cek: mesin dengan satu keadaan
@@ -252,19 +332,24 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   yang ditemukan (keranjang ganda; downgrade dengan koleksi lebih)
   ditulis sebagai pertanyaan di contohnya, tidak diputuskan diam-diam.
   Cek: test e2e yang menjalankan `hex test` di keduanya dengan kedua
-  backend.
+  backend. Model contoh-mail ada di luar repo ini dan memakai salinan
+  pemeriksa tulisan tangan; ia calon pertama untuk pindah ke `Formal`,
+  dan angka-angkanya pembanding untuk FV3.
 
 ### F2. Bantuan compiler
 
 - [ ] **FV7: Awalan `verify`, `rule`, `reach` di `hex test`** (D267 (c),
   (d)), dan awalan untuk jenis aturan ketiga. Sejalan dengan `test`,
   `bench`, `fuzz` dan `example`. Cek: test runner; pesan untuk
-  signature yang salah.
+  signature yang salah. `hex test -release` menjadi resmi (D267 (o)):
+  masuk bantuan dan spec.
 - [ ] **FV8: `Formal.values`.** Semua nilai kecil sebuah tipe, di atas
   mesin yang sudah membuat nilai dari tipe untuk `Fuzz` (D124); isi
   seperti `int` dan `string` diberi domainnya oleh pemanggil. Kalau
   bentuknya derive, ia mengikuti aturan derive (D150–D152) dan boleh
   menunggu M7 (D112). Cek: variant bersarang, record, `option`.
+  Kebutuhannya nyata: di contoh-mail 21 aksi Quint menjadi 74 aksi
+  konkret yang didaftar dengan tangan.
 - [ ] **FV9: File test dan field `opaque`** (D268). Sesudah ini aturan
   pindah dari modul produksi ke file test di kedua contoh.
 - [ ] **FV10: Larangan `_` di `step`** (D267 (g)). Cek: snapshot pesan
@@ -285,7 +370,8 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   `verify...` yang sama dengan `hex test`, tetapi keluarannya dokumen:
   aturan dan statusnya, tabel, diagram, batas; `--json` untuk mesin.
   Doc comment pada konstruktor variant dibaca sebagai arti status dan
-  aksi (D267 (j)). Cek: snapshot keluaran untuk kedua contoh.
+  aksi (D267 (j)). Cek: snapshot keluaran untuk kedua contoh. `hex
+  verify --release` untuk run yang dalam; bawaannya debug (D267 (o)).
 - [ ] **FV14: Jejak yang enak dibaca.** Sekarang pemeriksa mencetak
   aksi demi aksi dan satu keadaan utuh di akhir. Yang dituju
   (dibicarakan 2026-12-03):
@@ -341,6 +427,12 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
 - [ ] **FV16: Skala.** Menyimpan sidik jari sebagai ganti keadaan utuh,
   pekerja paralel dengan `Task`, dan reduksi simetri lewat `~canon`.
   Dimulai dengan angka: model mana, berapa keadaan, berapa lama.
+  Angka pertama (contoh-mail, 2026-12-03, build release, satu inti,
+  keadaan disimpan utuh, tanpa reduksi simetri): 1.885.204 keadaan dan
+  133 juta langkah dalam 101 detik dengan sekitar 1 GB memori, jadi
+  kira-kira 500 byte per keadaan. Dengan satu bug dipasang ruangnya
+  melewati 3 juta keadaan. Jadi yang pertama habis adalah memori, di
+  sekitar beberapa juta keadaan, dan sidik jari adalah langkah pertama.
 
 ### F5. Alur kerja
 
@@ -379,14 +471,122 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
 - **Pesan compiler:** dua file test yang masing-masing punya record
   `visit` menghasilkan "this could be `visit` or `visit`", tanpa
   menyebut modulnya. Calon entri di "Perbaikan di luar fase" rencana
-  M6; belum dicatat di sana.
+  M6; belum dicatat di sana. Di FV3 muncul bentuk yang lebih tajam:
+  record privat `visit` di `Check.hex` milik pengguna membuat
+  `hex/Formal.hex` gagal dibangun dengan pesan yang sama, jadi tipe
+  record privat sebuah modul ikut menjadi calon saat modul lain, stdlib
+  pun, menyimpulkan tipe sebuah record. `Formal.hex` menghindarinya
+  dengan memberi tipe pada setiap record; bug compiler-nya belum
+  diperbaiki.
 - **Di tingkat `App` sketsa pesanan belum ada jalan menjadi admin,**
   jadi pengiriman hanya diperiksa di tingkat `Order`.
 
+## Temuan dari contoh-mail (2026-12-03)
+
+Percobaan ketiga, dan yang pertama atas model yang tidak ditulis untuk
+rencana ini. contoh-mail (proyek lain milik Damaera) punya spec Quint
+591 baris untuk prototipenya: satu workspace email dengan pemilik,
+anggota, undangan, mailbox, alias, token dan paket Free atau Paid; 21
+aksi, dua belas aturan, 45 saksi, dan sepuluh sakelar bug (B1 sampai
+B10) yang masing-masing menyalin penjaga sebuah handler sebelum
+diperbaiki. Spec itu dipindahkan ke Hex oleh subagent (Opus, sekitar
+195 ribu token; menulis modelnya sekitar 10 menit): `Prototype.hex` 725
+baris, dan salinan `sketch/jsonstore/src/Check.hex` yang tumbuh dari 114
+menjadi 150 baris. Modelnya dibaca berdampingan dengan spec Quint-nya
+dan tidak ada penjaga, aturan atau saksi yang berbeda.
+
+Angka, diukur ulang pada 2026-12-03 (Mac Apple Silicon, `hex build
+--release` kecuali baris terakhir):
+
+| Pemeriksaan | Keadaan | Waktu | Pembanding |
+| --- | --- | --- | --- |
+| Desain yang diperbaiki, sampai 10 langkah | 35.754 | 0,8 detik | Apalache 17,8 menit (dari README Quint-nya, tidak diukur ulang) |
+| Sama, sampai 12 langkah | 121.179 | 3 detik | |
+| Sama, setiap keadaan yang bisa dicapai | 1.885.204 | 101 detik, sekitar 1 GB | tidak pernah dijalankan dengan Quint |
+| Tiap bug sendiri, sampai 12 langkah | 126 ribu sampai 561 ribu per bug | 46 detik untuk sepuluh bug | simulasi acak Quint sekitar 5 menit, tidak habis |
+| `hex test` (build debug): 10 langkah, dan tiap bug sampai 9 | | 14 detik | |
+
+Kedua belas aturan berlaku di setiap keadaan yang bisa dicapai, dan
+ke-45 saksi tercapai. Untuk kesepuluh bug, aturan yang dilanggar dan
+panjang jejak terpendeknya (3, 3, 8, 6, 9, 8, 8, 5, 3, 2) sama dengan
+tabel Quint. Itu bukti pertama dari alat lain bahwa pemeriksanya benar.
+
+Sesudahnya, di sesi lain di repo itu (commit `f8abe16`; angkanya dari
+README-nya, tidak diukur di sini): spec Quint dihapus dan model Hex
+menjadi satu-satunya, uji mutasinya ikut pindah (55 mutan, masing-masing
+dibangun 0,4 detik dengan build debug dan diperiksa sampai 10 langkah;
+28 detik, 39 mati), dan seluruh pemeriksaan turun dari sekitar 5 menit
+menjadi 1,5 menit. Jadi pola ini punya pemakai nyata pertama, dengan
+pemeriksa tulisan tangan.
+
+Yang dibutuhkan pemeriksanya dan belum ada di rencana ini:
+
+- **Batas kedalaman** (`maxDepth`). Dipakai untuk gerbang harian, untuk
+  matriks bug, dan untuk membandingkan dengan Apalache. Run yang
+  dibatasi melaporkan "setiap keadaan sampai N langkah", bukan lolos
+  tanpa keterangan.
+- **Saksi per langkah.** "Bisa terjadi" atas (sebelum, aksi, sesudah),
+  bukan atas satu keadaan: setiap aksi pernah diterima, dan setiap
+  cabang aturan pernah terjadi. Aturan `A maka B` lolos tanpa diuji
+  kalau `A` tidak pernah terjadi; 21 dari 45 saksi ada untuk itu.
+- **Batas keadaan yang kena tidak menggagalkan.** Pemeriksanya berhenti,
+  berkata `bounded`, dan menyebut sampai kedalaman berapa semua keadaan
+  sudah dicoba. D267 (i) berkata sebaliknya: gagal.
+- **Build release.** `hex test` membangun debug, kira-kira sepuluh kali
+  lebih lambat (perkiraan; belum diukur A/B). Run yang dalam dijalankan
+  program tersendiri (`main.hex`) yang dibangun dengan `--release`, jadi
+  daftar aksi dan aturannya pindah dari file test ke modul produksi.
+  Dengan `Formal` yang hanya terlihat di file test (D267 (a)) jalan itu
+  tertutup. `hex test -release` sudah ada tetapi tersembunyi: tidak ada
+  di bantuan dan di spec, dan dibuat untuk test compiler sendiri (T164).
+
+Yang dipelajari soal menulis model, untuk konvensi di FV2 dan FV17:
+
+- **Variabel riwayat tidak perlu.** Variabel `h` di Quint (aksi
+  terakhir) hilang, karena aturan per langkah sudah menerima (sebelum,
+  aksi, sesudah). Variabel hantu yang hanya bertambah (`reads`) dinilai
+  per langkah sebagai ganti disimpan; menyimpannya hampir menggandakan
+  keadaan (67.372 dan 35.754 pada 10 langkah). Yang hanya dibaca aturan
+  satu langkah ke belakang jangan masuk keadaan.
+- **Pilihan tak tentu menjadi parameter aksi.** `nondet` di Quint
+  menjadi `SendInvite(email)` dan `AcceptInvite(email, pid, mbid)`.
+- **Penghitung tanpa batas dipotong `within`.** Alias di paket Paid
+  tidak dibatasi; keadaan dengan lebih dari 4 alias tetap diperiksa
+  tetapi tidak dilanjutkan.
+- **Aturannya sendiri diuji** dengan tiga cara: saksi cabang, matriks
+  bug (`step` menerima himpunan bug yang dipasang, dan tiap bug harus
+  melanggar aturan yang diharapkan pada panjang yang diharapkan), dan
+  mutasi. Mutasi dikerjakan skrip di luar Hex yang mengubah baris
+  bertanda di sumbernya dan membangun ulang; itu mungkin karena build
+  debug hanya 0,4 detik. Ketiganya tidak ada di rencana ini; paling
+  tidak masuk dokumen rujukan (FV17).
+
+Gesekan kecil: `hex build --release` menulis programnya di akar paket,
+jadi perlu `.gitignore`; dan penolakan di model itu string, bukan
+variant seperti di "Bentuk model", jadi tidak ada tabel penolakannya.
+
+Kelima hal itu menambah D267, dan dijawab Damaera pada 2026-12-04,
+semuanya sesuai usulan (D267 (k) sampai (o), tabel di "Keputusan"):
+
+1. **`~maxDepth` di `Formal.verify`** (k): ada, dan laporannya menyebut
+   kedalamannya.
+2. **Saksi per langkah** (l): bentuk kedua dari "bisa terjadi", seperti
+   "selalu benar" punya bentuk per langkah; bukan jenis kelima.
+3. **Aksi yang tidak pernah diterima** (m): dilaporkan sendiri oleh
+   `verify`, per konstruktor, sebagai peringatan. Sebagian besar dari
+   20 saksi `never_*` di contoh-mail hanya untuk itu.
+4. **`~maxStates` terlampaui** (n): tetap gagal, karena run yang
+   diam-diam tidak habis adalah yang paling mudah disalahbaca; pesannya
+   menyebut sampai kedalaman berapa semuanya sudah dicoba.
+5. **Build release** (o): `-release` di `hex test` dan `--release` di
+   `hex verify`, bawaannya debug. Usul pertama di catatan ini (`hex
+   verify` selalu release) diganti sebelum ditanyakan: uji mutasi
+   contoh-mail bergantung pada build debug yang 0,4 detik.
+
 ## Urutan dan ketergantungan
 
-- **FV1 selesai,** jadi tidak ada tugas yang masih menunggu keputusan;
-  yang ditunggu tinggal persetujuan rencana ini.
+- **FV1 selesai, dan rencana ini disetujui 2026-12-04.** FV2 dan FV3
+  selesai hari itu juga; sesudahnya berhenti untuk dilihat Damaera.
 - **F1 tidak butuh compiler,** jadi boleh sejajar dengan milestone yang
   berjalan. FV2 sebelum FV3–FV5; FV6 sesudah FV5.
 - **F2 menyentuh `hex-types` dan runner `hex test`,** jadi tidak sejajar

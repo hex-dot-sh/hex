@@ -1,0 +1,23 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"let a = Formal.problems\\nlet b = Store.size\\n\",\n&[(\"store.hex\",\n\"pub let size = 1\\nlet check = () => Formal.verify(~init=0, ~actions=[1], \\\n             ~step=(n, _) => Ok(n))\\n\")],)"
+---
+loaded: [core/prelude.hex, core/Array.hex, core/Task.hex, core/integer.hex, core/Map.hex, core/Set.hex, core/Char.hex, core/Option.hex, core/String.hex, core/Console.hex, hex/Formal.hex, store.hex]
+a: _
+b: int
+
+error: `Formal` is only available in `.test.hex` files
+ --> main.hex:1:9
+  |
+1 | let a = Formal.problems
+  |         ^^^^^^ not in a test file
+  |
+  = help: move the code that uses `Formal` to a test file: `main.test.hex` holds the tests of `main.hex`, and only `hex test` builds it
+
+error: `Formal` is only available in `.test.hex` files
+ --> store.hex:2:19
+  |
+2 | let check = () => Formal.verify(~init=0, ~actions=[1], ~step=(n, _) => Ok(n))
+  |                   ^^^^^^ not in a test file
+  |
+  = help: move the code that uses `Formal` to a test file: `store.test.hex` holds the tests of `store.hex`, and only `hex test` builds it
