@@ -16,13 +16,19 @@ keputusan terbuka (D323–D327) dengan tugas T443–T450, dan tiga perbaikan
 cara kerja di T401, T410, T413 dan T450. Kalau sebuah keputusan dijawab
 "tidak", tugasnya dibuang.
 
+**Ditambah lagi 2026-12-04, sesudah cek akhir M6:** fase F7c (T451–T457),
+percepatan dari pengukuran CPU dan memori hari itu: build debug paralel,
+alokasi dan pembuangan array record, `String.length`, dan CPU per
+request HTTP serta per query Postgres.
+
 Nomor tugas dimulai dari T401. M6 sudah memakai sampai T262 dan masih
 menambah tugas, dan draf M8 memakai T301–T322, jadi sisa ruang di antara
 keduanya (T263–T300) tidak cukup aman untuk 42 tugas. Nomornya diatur
 saat rencana disetujui, bersama nomor M8. Seperti di M6, nomor tidak
 diubah saat rencana ditambah, jadi urutannya mengikuti fase, bukan
-nomor: T437–T442 ada di F7b, sebelum penutup (T435, T436), dan
-T443–T450 (D322) tersebar di F0, F2, F4, F6b dan F8. Jumlahnya 50.
+nomor: T437–T442 ada di F7b, sebelum penutup (T435, T436),
+T443–T450 (D322) tersebar di F0, F2, F4, F6b dan F8, dan T451–T457 ada
+di F7c. Jumlahnya 57.
 
 Gagasannya: derive menjadi kode Hex biasa. Sampai M6, setiap
 `@deriving(...)` adalah kode Rust di dalam compiler. Di M7 pengguna dan
@@ -58,7 +64,10 @@ Sumber:
   `docs/plan-web.md` (WEB7, WEB9, WEB11, WEB12) dan `docs/plan-docs.md`
   (DOC4, DOC8, DOC11, DOC12), dan catatan T186;
 - `docs/plan-m6.md` (T172, T179, T236, "Belum di M6") dan
-  `docs/plan-m8.md` (T305a, "Urutan dan ketergantungan").
+  `docs/plan-m8.md` (T305a, "Urutan dan ketergantungan");
+- untuk F7c: `docs/bench/m6.md` ("Cek akhir fase M6", "Angka akhir
+  M6"), D132 dan D280 (array record, T229, T230), F5b di
+  `docs/plan-m6.md`, dan target di overview ("Benchmarks and targets").
 
 ## Titik awal (perkiraan, saat M6 selesai)
 
@@ -167,6 +176,13 @@ M7 selesai kalau:
   (D325), isi file bisa masuk saat compile (D326), `hex new` membuat
   paket yang langsung lolos `hex build` dan `hex test` (D327), dan pesan
   error di sekitar `open` menyebut dari mana sebuah nama datang;
+- **performa (F7c):** build debug 100.000 baris dalam 1,5× Go (T451);
+  alokasi dan pembuangan array record lebih murah dengan angka sebelum
+  dan sesudah di `docs/bench/m7.md` (T452, T453), dan record datar
+  diputuskan ulang dengan angka itu (T454); `String.length` tanpa
+  memindai (T455); dan CPU per request HTTP serta per query Postgres
+  diprofilkan dan diturunkan menurut targetnya (T456, T457), atau
+  sebabnya dicatat kalau tidak tercapai;
 - **waktu compile:** `hex build` untuk `examples/m6/` dan `site/web`
   tidak lebih lambat dari sebelum derive pindah ke Hex, di luar batas
   yang dicatat di `docs/bench/m7.md` (T410, T413);
@@ -222,6 +238,7 @@ Sudah diputuskan (lihat `docs/decisions.md`):
 | D137, D140 | Penerjemah `Query` tetap di compiler; pindah ke `hex/query` dan dialek dari pustaka ditinjau di M7 | T415 |
 | D322 | Tujuh usulan dari temuan dogfooding dan penerimaan M6 masuk draf sebagai keputusan terbuka, dengan tiga perbaikan cara kerja (2026-12-04) | T443–T450; T401, T404, T410, T413, T430 |
 | D23, D71 | Baris baru mentah dilarang di string dan template string, "bisa dilonggarkan nanti"; `impl` bersyarat (`impl Show for box<'a> where 'a: Show`) | T446; T444 |
+| D132, D280 | Array record: benchmark di suite (T229); tidak dibuat datar, dan yang dikejar biaya per akses (T248, T258, T259) | T452–T454 |
 | D198, D201, D202 | `hex/turso`; bentuk replikasi yang dituju (cara LiteFS, pustaka dipakai langsung di tiap node) dan catatan T246: io bisa diganti, log logis `.db-log` di mode MVCC, CDC, `turso::sync` butuh server di luar crates.io; satu program per file | F7 |
 
 Masih terbuka atau belum ditulis. Nomor entri baru diberikan saat
@@ -264,6 +281,8 @@ hex-types
 hex-codegen
   lower     operasi per field dibuka saat generik dijadikan konkret,
             lalu di-inline (T200); kunci cache compile (D69)
+  backend   fungsi dikompilasi Cranelift di beberapa thread (T451);
+            pembuangan array per tipe elemen (T453)
 hex-cli
   api       hex api openapi, hex api ts
   new       hex new, hex init (D327)
@@ -271,6 +290,7 @@ hex-cli
 hex-lsp     hover, definisi dan completion untuk derive dan atributnya
 hex-runtime
   turso     replikasi: log dari penulis ke replica (bentuk dari T431)
+  alloc     jalur cepat alokasi (T452); tanda ASCII string (T455)
 lib/core
   Json      @deriving(Json) ditulis dalam Hex (T413); mode teks (D156);
             impl Codec untuk array dan tipe bawaan lain (D323)
@@ -751,6 +771,128 @@ menyiapkan paket, skrip dan isinya.
   ditanyakan di tugas ini. Boleh berakhir sebagai catatan dengan syarat
   yang belum terpenuhi.
 
+### F7c. Performa, dari cek akhir M6
+
+Ditambahkan 2026-12-04 atas permintaan Damaera, sesudah cek akhir M6
+(`docs/bench/m6.md`, "Cek akhir fase M6" dan "Angka akhir M6"). Sumber
+tugasnya adalah pengukuran hari itu pada `70b6bcc`, `--release`, macOS
+arm64, di mesin yang sedang dipakai proses lain:
+
+- **Memori sudah baik:** memori puncak Hex sekitar separuh Go di HTTP
+  (11–14 MB, Go 22–29), database (10–11 MB, Go 21–25), binary trees (68
+  MB, Go 107, Rust 34) dan JSON (19 MB, Go 25), dan setara Go di array
+  record. Tidak ada tugas memori di sini.
+- **Yang tertinggal adalah CPU:**
+  - build debug 100.000 baris berjalan di satu core;
+  - array record yang membuat dan membuang record per elemen;
+  - CPU per request HTTP;
+  - CPU per query Postgres.
+- **Instruksi per record per putaran** (`bench/records/run.sh`, Hex : Go
+  : Rust):
+
+  | Bagian | Hex | Go | Rust |
+  | --- | ---: | ---: | ---: |
+  | build | 291 | 138 | 31 |
+  | read | 10,6 | 6,4 | 2,6 |
+  | update | 33 | 21 | 8,5 |
+  | `map` + `filter` | 322 | 50 | 16 |
+  | sort | 1.234 | 722 | 287 |
+  | string | 336 | 176 | 47 |
+
+  Sort sudah lebih cepat dari Go dalam waktu (0,93×) dan tidak dikejar.
+
+Fase ini menyentuh codegen, runtime dan `hex-cli`, jadi satu tugas per
+kali, tidak sejajar dengan tugas lain yang menyentuh crate yang sama.
+Setiap tugas dimulai dengan A/B kecil yang membuktikan dugaannya, seperti
+F5b di M6, dan diakhiri dengan A/B instruksi pada benchmark yang disebut,
+`bench/check.sh --stats-only` dan Linux arm64 `--quick`. Fase ditutup
+dengan suite benchmark penuh di mesin yang tenang dan Linux penuh di
+arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
+
+- [ ] **T451: Build debug paralel.**
+  - **Terukur:**
+    - Hex 5,68 s nyata dan 5,51 s CPU, jadi praktis satu core; Go 3,53
+      s nyata dan 10,96 s CPU (sekitar tiga core). Kerja CPU Hex
+      separuh Go, tetapi tidak dibagi.
+    - Profil (`sample`): sekitar 62% di `hex-codegen`, yang sebagian
+      besar Cranelift (alokasi register 11%); `hex-types` 5%, link 3%,
+      SHA-256 untuk kunci cache 2%, dan verifier Cranelift 1%. Hanya
+      parsing yang sudah paralel (`hex-parse`).
+  - **Usulan:** fungsi dikompilasi Cranelift di beberapa thread, dengan
+    objek yang byte demi byte sama berapa pun jumlah thread-nya, dan
+    cache (D69, T262) tetap per fungsi. Verifier dimatikan di build
+    biasa dan tetap jalan di test compiler. Kunci cache dihitung dengan
+    hash yang lebih murah kalau A/B menunjukkan selisih yang berarti.
+    Dependency baru (misalnya pool thread) ditanyakan dulu. Jumlah
+    thread mengikuti jumlah core; flag untuk mengaturnya hanya kalau
+    test atau Linux dengan memori kecil memerlukannya, dan itu
+    ditanyakan.
+  - **Target:** `compile.hex.ms` dalam 1,5× Go (overview; sekarang
+    1,72×), build ulang tetap tidak lebih lambat dari Go.
+  - **Test:** binary yang sama dari build satu thread dan banyak thread
+    (contoh M1 dan `examples/m6/`), test cache yang ada lolos tanpa
+    diubah, dan error compile tetap keluar dalam urutan yang sama.
+- [ ] **T452: Jalur cepat alokasi.**
+  - **Terukur:** di bagian `map` + `filter` sekitar 30% sampel ada di
+    alokasi: `mi_zalloc`, `hex_alloc_heap`, `bzero`, dan
+    `_tlv_get_addr` (thread-local dicari di setiap alokasi);
+    `madvise` dari mimalloc 4%. Polanya sama di build dan string.
+  - **Usulan:** tanpa pengosongan memori kalau codegen menulis semua
+    field objek; heap thread dibaca tanpa pencarian thread-local per
+    alokasi; dan pengembalian halaman mimalloc ke sistem diatur supaya
+    tidak terjadi di setiap putaran. Kena ke semua yang mengalokasi, jadi
+    A/B juga pada binary trees, JSON dan HTTP.
+  - **Test:** `HEX_STATS` sama persis, leak check pada contoh M1 dan test
+    e2e yang ada, objek di arena dan `Shared` tetap benar.
+- [ ] **T453: Membuang array record lebih murah.**
+  - **Terukur:** `hex_dec` dan `hex_drop_object_array` sekitar 35%
+    sampel `map` + `filter` dan sekitar sepertiga sampel build. Setiap
+    elemen dibuang lewat panggilan `hex_dec` yang tidak di-inline.
+  - **Usulan:** pembuangan array per tipe elemen. Untuk record tanpa
+    field pointer, satu loop memeriksa hitungan tiap elemen dan
+    membebaskannya langsung. Elemen yang masih dipegang di tempat lain,
+    array di arena dan di `Shared` tetap mengikuti aturan sekarang.
+  - **Test:** test array dan copy-on-write yang ada lolos tanpa diubah;
+    test baru untuk elemen yang masih dipegang variabel lain saat array
+    dibuang (debug dan `--release`, leak check).
+- [ ] **T454: Record datar ditinjau ulang** (D280), sesudah T452 dan
+  T453. Hanya keputusan, dengan angka baru:
+  - D280 berhenti karena read dan sort tidak terbantu. Tetapi alokasi
+    dan pembuangan per record adalah sekitar 65% dari `map` + `filter`
+    (6,4× instruksi Go) dan dari build.
+  - Kalau sesudah T452 dan T453 `map` + `filter` masih di atas 2×
+    instruksi Go, ditulis keputusan baru: array datar untuk record yang
+    hanya berisi skalar, dengan yang ikut berubah menurut daftar T230 di
+    M6.
+  - Kalau sudah di bawahnya, D280 tetap, dan angkanya dicatat.
+
+  Keputusannya ditanyakan sebelum kode, seperti T230.
+- [ ] **T455: `String.length` tanpa memindai string.**
+  - **Terukur:** `hex_string_length` sekitar 10% sampel bagian string;
+    panjang menurut JS (unit UTF-16) dihitung ulang di setiap panggilan.
+  - **Usulan:** satu tanda "hanya ASCII" di string, diisi saat string
+    dibuat, sehingga panjangnya langsung dari jumlah byte. Kalau itu
+    mengubah header string (yang dibaca `hex-ffi` dan string pendek
+    T201), bentuknya dicatat sebagai keputusan dulu.
+  - **Test:** panjang string ASCII, non-ASCII, emoji (pasangan surrogate)
+    dan string pendek, hasil `slice` dan `concat`, dan string dari
+    `hex-ffi`; A/B pada bagian string dan pada JSON.
+- [ ] **T456: CPU per request HTTP.**
+  - **Terukur:** 30,5 µs CPU per request, Go 26,7–27,7 (+13%), dengan
+    satu server baru per run dan 5 s beban. Di 256 koneksi Hex memakai
+    sekitar 5 core penuh, dan throughput-nya 0,94–0,95× Go.
+  - **Usulan:** profil jalur satu request (baca, parse, handler,
+    tulis), lalu tugas per temuan yang dicatat di sini.
+  - **Target:** throughput di 256 koneksi paling tidak setara Go
+    (overview).
+- [ ] **T457: CPU driver Postgres.**
+  - **Terukur:** 55 µs CPU per query, Go 38 dan Rust 19 (satu query dan
+    20 query, 8 worker). Throughput 0,93–0,99× Go, karena yang membatasi
+    adalah server Postgres; selisih CPU-nya tetap dibayar setiap layanan.
+  - **Usulan:** profil driver (ditulis dalam Hex di atas `Net`), lalu
+    perbaikan per temuan, termasuk lewat `Query`.
+  - **Target:** CPU per query dalam 1,2× Go.
+
 ### F8. Penutup
 
 - [ ] **T435: Dokumentasi.** Bagian deriving buatan pengguna,
@@ -828,6 +970,15 @@ menyiapkan paket, skrip dan isinya.
   T437–T439 boleh dimulai saat M6 masih berjalan kalau Damaera mau; itu
   ditanyakan dulu. Sintaks baru dari T406, T429 dan T430 masuk ke kedua
   grammar di tugas itu, dan ekstensi diterbitkan ulang sesudahnya.
+- **F7c sesudah F2.** T410 dan T413 mengubah codegen, kunci cache dan
+  angka `Json`, jadi T451–T455 tidak sejajar dengan F1 dan F2, dan angka
+  sebelumnya diambil sesudah F2. Kalau Damaera mau T451 lebih dulu
+  (build cepat untuk seluruh M7), ia dikerjakan sebelum F1 dan itu
+  ditanyakan. Urutan di dalam fase: T451, lalu T452 dan T453, lalu T454
+  (keputusan dengan angka keduanya), lalu T455, T456 dan T457. T456 dan
+  T457 dimulai dengan profil, yang boleh sejajar dengan tugas lain
+  karena tidak mengubah kode. Satu tugas runtime per kali, juga terhadap
+  F7.
 - **F8 terakhir.**
 - **Risiko terbesar:** T407 dan T410 (derive dicek sekali dengan tipe
   field abstrak, dan tetap secepat tulisan tangan), T413 (angka `Json`
