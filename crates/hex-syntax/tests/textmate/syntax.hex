@@ -1,0 +1,63 @@
+// Every kind of token of reference section 1, for the TextMate grammar of the
+// editor extension (editors/vscode/syntaxes/hex.tmLanguage.json). This file
+// is not meant to run; it only has to lex without errors. Its scopes are
+// pinned by crates/hex-syntax/tests/snapshots/textmate__scopes.snap.
+
+/*** The module doc comment: before the first item. */
+
+/** A doc comment, with `code` and a /* nested block */ inside. */
+@deriving(Json, From)
+type user = {id: int, mut name: string, age?: int}
+
+/**
+ * JSDoc style
+ * with stars.
+ */
+pub opaque type id = int
+type rec tree<'a> = Leaf | Node(tree<'a>, 'a, tree<'a>)
+
+/* a block /* that nests /* twice */ */ and goes on */
+/**/ /*** */ /**** four stars is a plain block ****/
+/// three slashes are a plain line comment too
+//// and four
+
+@Json.key("id")
+@noShow
+pub trait Shape = {}
+
+module Vec = {
+  pub let add = (a, b) => a +% b -% a *% b
+}
+open Geometry
+include Base
+
+let numbers = [0, 42, 1_000_000, 0xff, 0xdead_beef, 0o17, 0b1010, 7i8, 7i128, 255u8, 0xffu32]
+let floats = [3.14, 1e9, 2.5e-3, 1E+3, 1.5f32, 1f32, 1_0.0_1]
+let range = 1..9
+
+let chars = ['a', '\n', '\t', '\\', '\'', '\u{1F600}', 'é', '"', '`']
+let strings = ["hi", "", "tab\there", "quote \" inside", "unicode: héllo wörld ✓", "${not interpolated}"]
+let plain = `no interpolation, and a $ alone`
+let greeting = `${a}, ${b}!`
+let nested = `outer ${`inner ${x + 1} end`} tail ${ {name: "ada"}.name } done`
+let escapes = `a\nb\u{41}\"\'\\`
+
+let max = (a: 'a, b: 'a): 'a where 'a: Ord => if a > b { a } else { b }
+let greet = (~name, ~greeting="Hello", ~port: option<int>=?) => `${greeting}, ${name}`
+let tagged = items->Array.map(Tag.apply(_, New))->Array.length
+let add10 = add(10, ...)
+
+let mut total = 0
+for i in 0 to 10 { total = total + i }
+for i in 10 downto 0 { continue }
+while total > 0 && total != 3 || !done { break }
+let r = switch v {
+  | Some(x) if x >= 1 => x
+  | Ok(_) | Error(_) => 0
+  | _ => return None
+}
+let {name, id} = self
+let y = x? == true or false and a <= b % c / d
+let Some(z) = maybe else { return Error(Failed("no")) }
+impl Show for user {}
+let t = (1, "a")[0]

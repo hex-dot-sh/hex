@@ -1,15 +1,41 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { ExtensionContext, window, workspace } from "vscode";
+import { commands, env, ExtensionContext, Uri, window, workspace } from "vscode";
 import { LanguageClient, LanguageClientOptions, ServerOptions } from "vscode-languageclient/node";
+import { findServer, INSTALL_URL, NOT_FOUND_MESSAGE, systemEnv } from "./server";
 
 let client: LanguageClient | undefined;
 
-export function activate(context: ExtensionContext): void {
-  const serverOptions: ServerOptions = {
-    command: serverCommand(context),
-    args: ["lsp"],
-  };
+export async function activate(context: ExtensionContext): Promise<void> {
+  // Colouring comes from the grammar and needs nothing from here, so every
+  // way this function ends early leaves it working.
+  const configured = workspace.getConfiguration("hex").get<string>("serverPath") ?? "";
+  // A compiler built inside the open folder is only run when the folder is
+  // trusted: a folder from anywhere could hold a program of that name.
+  const roots = workspace.isTrusted
+    ? (workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath)
+    : [];
+  const found = await findServer(systemEnv(configured, roots));
+
+  if (found.kind === "bad-setting") {
+    const open = "Open settings";
+    const choice = await window.showErrorMessage(
+      `Hex: \`hex.serverPath\` is "${found.configured}", but there is no program there.`,
+      open,
+    );
+    if (choice === open) {
+      void commands.executeCommand("workbench.action.openSettings", "hex.serverPath");
+    }
+    return;
+  }
+  if (found.kind === "missing") {
+    const install = "How to install";
+    const choice = await window.showInformationMessage(NOT_FOUND_MESSAGE, install);
+    if (choice === install) {
+      void env.openExternal(Uri.parse(INSTALL_URL));
+    }
+    return;
+  }
+
+  const serverOptions: ServerOptions = { command: found.command, args: ["lsp"] };
   const clientOptions: LanguageClientOptions = {
     documentSelector: [{ language: "hex" }],
     outputChannelName: "Hex",
@@ -28,36 +54,4 @@ export function activate(context: ExtensionContext): void {
 
 export function deactivate(): Thenable<void> | undefined {
   return client?.stop();
-}
-
-/// The configured executable, a `target/debug/hex` built in this repo, or `hex` on PATH.
-///
-/// `extensionPath` is often a symlink under `~/.cursor/extensions`. Joining
-/// `..` onto that path leaves the symlink and misses the compiler, then PATH
-/// can be a different program also named `hex`.
-function serverCommand(context: ExtensionContext): string {
-  const configured = workspace.getConfiguration("hex").get<string>("serverPath")?.trim();
-  if (configured) {
-    return configured;
-  }
-  for (const candidate of compilerCandidates(context)) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  return "hex";
-}
-
-function compilerCandidates(context: ExtensionContext): string[] {
-  const roots: string[] = [];
-  try {
-    roots.push(path.resolve(fs.realpathSync(context.extensionPath), "..", ".."));
-  } catch {
-    // The extension directory can disappear while Cursor is shutting it down.
-  }
-  for (const folder of workspace.workspaceFolders ?? []) {
-    roots.push(folder.uri.fsPath);
-  }
-  const names = ["debug", "release"];
-  return roots.flatMap((root) => names.map((name) => path.join(root, "target", name, "hex")));
 }

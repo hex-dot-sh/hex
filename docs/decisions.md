@@ -178,6 +178,9 @@ Masih di sini (2026-11-14):
 | D326 | diputuskan | (a), Damaera 2026-12-04; isi file saat compile: satu file per panggilan sebagai `string` atau `Bytes`, atau seluruh folder untuk `Http.static` (M7, T447) |
 | D327 | diputuskan | (c), Damaera 2026-12-04; `hex new` dan `hex init`: paket baru dengan `hex.toml`, `src/main.hex` dan satu test (M7, T448) |
 | D328 | terbuka | `Ui` yang digerakkan server di desktop dan mobile: bentuk `Htmx.Component` dengan pohon `Ui`, klien tipis sebagai pengganti port compiler ke mobile; syarat penjaga pintu di plan-m8 (M8) |
+| D329 | terbuka | bentuk deriving buatan pengguna (T401): `derive X for record where 'field: X`, intrinsik `Fields` dan `Constructors`, atribut sebagai fungsi di blok derive, `@named`, izin lewat `@deriving`; generator OpenAPI tinggal di compiler |
+| D330 | terbuka | bentuk kontrak route (T403): tipe record sebagai tabel dengan `@deriving(Http.Contract)`, `handlers` dan `client` di sampingnya, `Http.callError`, `hex api openapi` dan `hex api ts` |
+| D331 | terbuka | rincian konstruktor (T404): `Search` tanpa record di ekspresi dan pattern; konstruktor dipilih dari tipe yang diharapkan, juga yang tidak terlihat; `open` lawan nama lokal; `Html.Css` dibiarkan |
 
 ---
 
@@ -11357,3 +11360,377 @@ Masih di sini (2026-11-14):
   Urutannya: web (sudah ada), desktop sesudah renderernya jadi, lalu
   mobile lewat klien tipis.
 - **Status:** terbuka (2026-12-04).
+
+## [2026-12-04] D329. Bentuk deriving buatan pengguna: `derive`, intrinsik, atribut dan nama (T401, rincian D150)
+- **Konteks:** D150 memutuskan arah (a): derive adalah `impl` trait yang
+  ditulis atas bentuk tipe, dengan tipe field abstrak. Sintaks, intrinsik,
+  atribut, visibilitas dan nasib fungsi bernama (`toJson`, `userToJson`)
+  belum diputuskan. T401 dimulai dengan percobaan untuk dua hal yang D150
+  catat belum terbukti, dan menulis bentuknya untuk tiga klien (D322).
+- **Hasil percobaan** (di luar repo, `hex` hasil build 2026-12-04;
+  angkanya di catatan T401 `docs/plan-m7.md`):
+  - `impl Describe for 'a where 'a: Named` sudah diterima compiler
+    sekarang: badannya dicek sekali, pemakai tanpa `Named` mendapat error
+    di argumennya, dan `impl` kedua untuk `int` ditolak. Tetapi derive
+    tidak membutuhkannya: derive tetap opt-in, jadi ia cetakan `impl` per
+    tipe yang menulis `@deriving`, bukan `impl` untuk semua tipe.
+  - `impl Codec for int`, `array<'a> where 'a: Codec`, `option<'a>` dan
+    `Map.t<string, 'a>` di modul trait-nya jalan, juga bersarang dan
+    untuk arah baca yang tipenya datang dari anotasi (D323).
+  - Langkah per field yang ditulis sebagai fungsi generik (`(name,
+    value: 'f) where 'f: Codec`), juga sebagai closure lokal yang
+    menangkap variabel, dicek sekali dengan `'f` abstrak; error pemakai
+    menunjuk field-nya ("`secret` does not implement `Codec`"). Jadi yang
+    baru bagi checker hanya memberi variabel tipe kaku kepada lambda
+    sebuah intrinsik; tidak ada aturan tipe baru.
+  - Bentuk hasil bukaan (satu langkah generik per field, lewat trait)
+    lawan tulisan tangan, record 9 field dengan array, record bersarang,
+    varian dan `option`: alokasi sama persis di kedua backend; waktu sama
+    di LLVM (212 lawan 214 ms encode, 307 lawan 306 ms decode) dan dalam
+    4% di Cranelift. Lawan `@deriving(Json)` bawaan: keluaran sama, alokasi
+    sama, sedikit lebih cepat. Satu selisih: decode lewat `impl Codec for
+    array<'a>` memberi satu `inc`/`dec` lebih per elemen (sebabnya belum
+    ditelusuri; T410 dan T444).
+- **Usulan,** dengan pilihan lain di tiap butir yang punya:
+  1. **Deklarasi.** Satu blok per bentuk, di modul trait-nya:
+     ```rescript
+     pub trait Encode = { let encode: self => Json.t }
+
+     pub derive Encode for record where 'field: Encode = {
+       let encode = value =>
+         Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))
+     }
+
+     pub derive Encode for variant where 'field: Encode = {
+       let encode = value =>
+         Constructors.match(value, c =>
+           Json.object([
+             ("tag", Json.string(c.name)),
+             ("value", Json.array(Fields.map(c, f => Encode.encode(f.value)), x => x)),
+           ]))
+     }
+
+     @deriving(Encode)
+     type user = {id: int, name: string}
+     ```
+     - (a) seperti di atas: `record` dan `variant` sesudah `for`, `self`
+       adalah tipe pemakai (seperti di trait), dan `'field` adalah tipe
+       field yang sedang dikerjakan, dengan syarat dari `where`. Blok
+       tanpa `where` tidak menuntut apa pun dari field.
+     - (b) sketsa D150: `derive Encode for 'a where 'a: Record,
+       fields<'a>: Encode`. `Record` tampak seperti trait padahal bukan,
+       `fields<'a>` tampak seperti tipe, dan tipe field tidak punya nama
+       untuk dipakai di tanda tangan atribut (butir 4).
+     - Usulan: (a). Derive yang hanya punya blok `record` menolak varian
+       dengan error di `@deriving`-nya.
+  2. **Badan dicek sekali.** Di dalam blok, `self` dan `'field` abstrak:
+     `value.id` adalah error ("a derive is written for every record, so it
+     cannot name a field"). Lambda sebuah intrinsik generik atas `'field`,
+     dibuka per field saat tipe pemakai dijadikan konkret, dan selalu
+     jalan di tempat, jadi boleh menangkap dan mengubah `let mut`
+     (reference §14).
+  3. **Intrinsik** (modul inti `Fields` dan `Constructors`):
+
+     | Intrinsik | Arti |
+     | --- | --- |
+     | `Fields.map(v, f => x)` | array hasil per field |
+     | `Fields.fold(v, init, (acc, f) => acc)` | lipat field berurutan |
+     | `Fields.build(f => x)` | bangun nilai; lambda memberi `'field` |
+     | `Fields.tryBuild(f => r)` | sama, lambda memberi `result<'field, 'e>`; berhenti di error pertama |
+     | `Constructors.match(v, c => x)` | konstruktor mana; `c` dibaca dengan `Fields.map` dan `Fields.fold` |
+     | `Constructors.find(name, c => x)` | `option`: konstruktor bernama itu; di dalamnya `Fields.build(c, ...)` dan `Fields.tryBuild(c, ...)` membangun nilainya |
+
+     - `f.name`, `f.index`, `f.optional`, `f.value` (tidak ada di
+       `build`), `f.attrs` (butir 4); `c.name`, `c.index`, `c.payload`
+       (`None`, `Tuple` atau `Record`), `c.attrs`; `self.attrs` dan nama
+       tipe untuk pesan. Semuanya literal sesudah dibuka, dan cabang atas
+       literal itu dibuang, jadi tidak ada sisa refleksi saat jalan.
+     - Payload konstruktor dibaca sebagai field: bernama untuk payload
+       record, `"0"`, `"1"` untuk yang berposisi.
+     - **Field opsional** (`age?: int`): keempat intrinsik field menerima
+       `~optional=`, lambda kedua yang melihat `f.value: option<'field>`
+       (di `build`: memberi `option<'field>`), dengan `'field` tipe yang
+       ditulis. Tanpa `~optional`, field itu masuk lambda biasa sebagai
+       `option<...>`.
+     - Tipe generik (`page<'a>`) mendapat syarat `where` yang sama untuk
+       tiap parameternya (D152 poin 8). Alias `opaque` belum diputuskan
+       di sini: diperiksa terhadap perilaku `Json` sekarang di T407.
+  4. **Atribut.** D154 menuntut syarat trait per atribut, argumen yang
+     menyebut fungsi, dan nilai bertipe field.
+     - (a) **Atribut adalah fungsi biasa di blok derive,** ditandai
+       tempatnya, dan dicek sebagai panggilan di tempat ia ditulis:
+       ```rescript
+       pub derive Validate for record = {
+         @attribute(Field)
+         let min = (limit: 'field, ~message: string="too small"): rule<'field>
+           where 'field: Ord => ...
+         @attribute(Field)
+         let with = (check: 'field => result<unit, string>): rule<'field> => ...
+         @attribute(Type)
+         let with = (check: self => result<unit, string>): rule<self> => ...
+       }
+       ```
+       `@min(0)` pada `priority: int` adalah panggilan `min(0)` dengan
+       `'field` = `int`; `@maxLength(1)` pada `int` adalah error trait
+       biasa yang menunjuk atributnya. Derive membacanya dengan nama:
+       `f.attrs.min` bertipe `option<rule<'field>>`, `Some(...)` atau
+       `None` yang sudah diketahui saat dibuka. Tempat: `Type`,
+       `Constructor`, `Field`, `OptionalField`. Atribut tanpa argumen
+       adalah `let skip = ()`. Bentuk pendek (D177), nama dekorator bahasa
+       (D178, ditambah `attribute` dan `named`) dan "atribut ditulis dua
+       kali" berlaku seperti untuk derive bawaan.
+     - (b) Skema berupa daftar slot bertipe (`key?: string`, `skip:
+       bool`), tanpa kode. Lebih sempit: `@min` butuh `Ord` atas `'field`
+       di dalam badan derive, dan syarat itu hanya berlaku kalau
+       atributnya ada, yang tidak bisa dinyatakan tanpa aturan tipe baru.
+     - Usulan: (a). Argumen yang menyebut tipe (`@references(user)`)
+       tetap kemampuan internal `Query.Table`, tidak dibuka.
+     - **Bertanya apakah tipe field punya trait** (D154 poin 5) tidak
+       dibuat kalau pemeriksaan bersarang ditulis terang (`@nested`, syarat
+       trait per atribut): dijawab di T402.
+     - **Jalur field** disusun kode derive dari `f.name` dan indeks array
+       yang dipegangnya sendiri, seperti `Json` sekarang.
+  5. **Fungsi bernama.** `@deriving(Json)` sekarang juga memberi `toJson`
+     dan `userToJson` (43 pemakaian di `examples/`, `site/` dan `lib/`),
+     dan kode Hex tidak bisa membuat nama.
+     - (a) Fungsi trait di blok derive boleh ditandai `@named`: ia juga
+       mendapat nama di samping tipe, dengan aturan yang sekarang
+       (`toJson` untuk `t`, `userToJson` untuk `user`). Bentroknya tetap
+       D171 poin 6.
+     - (b) Nama dihapus: `Json.Codec.toJson(user)`, dan seluruh contoh
+       M1–M6 diubah.
+     - (c) Hanya derive bawaan yang punya nama, lewat aturan khusus di
+       compiler.
+     - Usulan: (a), supaya T413 lolos tanpa mengubah test.
+  6. **Nama dan visibilitas.**
+     - `derive` adalah item: privat, `pub(package)` atau `pub`, dan
+       ditulis di modul trait-nya, satu blok per bentuk. Jadi dua derive
+       tidak pernah memberi `impl` trait yang sama, dan `@deriving(X)`
+       bersama `impl X` tangan tetap error (D152 poin 4).
+     - `@deriving(Nama)` (D151): nama trait, atau nama modul yang
+       mendeklarasikan tepat satu derive (`Json` adalah `Json.Codec`).
+       Modul dengan beberapa derive disebut per trait. Dari paket lain:
+       `@deriving(Slugify.Encode)`, atau lewat `[modules]`.
+     - **Izin:** `@deriving` hanya bisa ditulis di deklarasi tipe, oleh
+       pemiliknya, dan itulah izinnya: derive membaca semua field tipe
+       itu, juga kalau tipenya `opaque`. Derive tidak pernah menyebut
+       field dengan nama, dan tidak ada cara memberi derive kepada tipe
+       milik modul lain.
+  7. **Error untuk pemakai** menunjuk field ("field `s` of `user` is a
+     `secret`, which has no `Encode`", dengan saran `@deriving(Encode)`
+     pada `secret` kalau trait itu punya derive), konstruktor atau
+     atributnya. Error buatan kode derive saat compile (selain tipe)
+     adalah tingkat 2 dan tidak dibuka.
+- **Tiga klien di atas kertas** (D322):
+  - **`Json` (T413):** bisa. `@key`, `@default(value)` (bertipe `'field`),
+    `@skip` (`OptionalField`) dan `@string` (`where 'field: Number`,
+    memberi fungsi tulis dan baca untuk tipe itu) adalah atribut (a);
+    field opsional lewat `~optional`; kursor baca T255 adalah `let mut`
+    yang diubah lambda `tryBuild`. Satu risiko: `@case` sekarang mengganti
+    nama saat compile; di tingkat 1 itu panggilan murni atas literal, yang
+    dihitung sekali di `--release` (T261) tetapi tiap panggilan di build
+    debug. Diukur di T413; kalau terasa, jalan keluarnya nama field dalam
+    tiga ejaan sebagai properti `f`.
+  - **`Validate` (T416):** bisa, dengan atribut (a) dan `@nested`
+    (T402). Urutan error mengikuti urutan aturan di pustaka, bukan urutan
+    tulis.
+  - **Skema OpenAPI dari sebuah tipe (T427):** tidak bisa apa adanya. Ia
+    butuh dua hal lagi: menjalani field tanpa nilai dengan saksi tipe
+    (`Fields.list`, `f.type`), dan membaca atribut derive lain (`@key`
+    milik `Json`, aturan `Validate`), yang dilarang D152 poin 5.
+    - (a) Generator tinggal di compiler: `hex api` membaca bentuk tipe
+      dan atributnya lewat lapisan refleksi, seperti `hex doc`, dan
+      mengenal nama aturan `Validate` hanya di perintah itu. Aturan JSON
+      tertulis dua kali (derive di Hex, generator di Rust), dijaga test
+      yang mencocokkan keluaran `toJson` dengan skemanya.
+    - (b) Dua intrinsik itu ditambah dan D152 poin 5 dilonggarkan untuk
+      membaca; `hex api` mem-build dan menjalankan program.
+    - Usulan: (a).
+- **Yang harus diubah kalau diputuskan:** reference §8 dan §14 (T405),
+  `docs/plan-m7.md` (T406–T410, T413, T416, T427), D154 (tuntutannya
+  terjawab di butir 4).
+- **Status:** terbuka (usulan, 2026-12-04)
+
+## [2026-12-04] D330. Bentuk kontrak route: tabel bertipe di samping route (T403, D143)
+- **Konteks:** D143 memisahkan route (method, path, parameter) dari
+  kontrak (tipe body dan jawaban), dengan syarat dari Damaera: terpisah,
+  tetapi tetap aman. Keadaan sekarang:
+  - trait `Http.Route` punya `parse`, `method` dan `href`; handler adalah
+    satu `switch` bertipe `(request, 'r) => result<response, 'e>`;
+  - tabel route hasil derive tidak terbaca dari kode Hex, dan tidak
+    memuat tipe;
+  - `examples/m6/` membaca jawaban `/api/notes` dengan `Json.parse` lalu
+    `Json.Codec.fromJson` beranotasi; tidak ada `Response.jsonAs`;
+  - tipe jawaban bergantung pada konstruktor mana, dan Hex tidak punya
+    tipe yang bergantung pada nilai maupun associated types. Dari situ
+    datang `Reply.t<'res>` di D109 dan semua yang D143 buang.
+- **(1) Di mana kontrak ditulis.**
+  - (a) **Tipe record sebagai tabel,** dengan derive bawaan
+    `Http.Contract` (tingkat 3, di compiler seperti `Query.Table`):
+    ```rescript
+    // contract/src/Api.hex
+    @deriving(Http.Contract)
+    @routes(Routes.t)
+    pub type t = {
+      user: Note.user,                // GET /users/:id menjawab Note.user
+      apiNotes: array<Note.summary>,
+      addTodo: Todo.create => Todo.t, // body, lalu jawaban
+    }
+    ```
+    Nama field adalah nama konstruktor route dengan huruf pertama kecil.
+    Tipe field adalah jawabannya; tipe fungsi berarti route itu membawa
+    body. Derive mengecek: field tanpa konstruktor ("no route `Usr` in
+    `Routes.t`", dengan nama terdekat), body pada `GET`, dan setiap tipe
+    punya `Json.Codec`. Konstruktor tanpa field adalah route tanpa
+    kontrak, seperti di M6. Derive menambah dua nama di samping tipe
+    (seperti `userInsert`, D179):
+    ```rescript
+    // api: field yang hilang atau bertipe lain adalah error tipe biasa
+    let handlers: Api.handlers<appError> = {
+      user: (_req, {id}) => Users.find(db, id),
+      apiNotes: (_req, {q}) => Feed.notes(db, q),
+      addTodo: (_req, todo) => Todos.add(db, todo),
+    }
+    Http.router()->Http.contract(handlers)->Http.routes(pages)
+
+    // web
+    let api: Api.client = Http.client("http://api:8080")
+    let user = api.user({id: 3})?          // result<Note.user, Http.callError>
+    let todo = api.addTodo({title: "Milk"})?
+    ```
+    `handlers<'e>` berisi satu fungsi per field: `(request, parameter)`,
+    ditambah body kalau ada, mengembalikan `result<jawaban, 'e>`.
+    `client` berisi satu fungsi per field di atas `Http.fetch`. Variant
+    route tidak disentuh.
+  - (b) Nilai endpoint: `pub let user: Http.endpoint<{id: int}, unit,
+    Note.user> = Http.endpoint(Routes.User)`, `Http.call(client, Api.user,
+    {id: 3})`, dan di cabang `switch` `Api.user->Http.answer(req, ...)`.
+    Tanpa compiler, tetapi tidak ada yang mengecek bahwa cabang memakai
+    endpoint route-nya sendiri, bahwa route berkontrak dijawab lewat
+    kontraknya, atau bahwa daftar untuk generator lengkap.
+  - (c) Atribut di konstruktor route (`@body(Todo.create)
+    @answers(Todo.t)`): kontrak masuk lagi ke tipe route, dan handler
+    serta klien butuh aturan tipe baru per konstruktor.
+  - Usulan: (a).
+- **(2) Route berkontrak di `switch` halaman.** `Http.contract` dipasang
+  sebelum `Http.routes`, jadi request-nya tidak sampai ke `switch`, tetapi
+  `switch` atas tipe route yang sama tetap harus lengkap.
+  - (a) Route API ditulis di variant sendiri (`Api.route`), dan kontrak
+    menunjuk variant itu; untuk variant campuran, cabangnya meneruskan:
+    `| Routes.User(_) | Routes.AddTodo as route =>
+    Http.Contract.handle(handlers, req, route)`.
+  - (b) `Http.routes` menerima `~contract=handlers` dan compiler
+    membebaskan cabang route berkontrak: aturan baru di pemeriksa
+    `switch`.
+  - Usulan: (a).
+- **(3) Error.**
+  - Klien: `Http.callError = Transport(httpError) | Status({status: int,
+    body: string}) | Decode(Json.decodeError)`; status di luar 2xx adalah
+    `Status`.
+  - Server: body yang tidak terbaca dijawab 400 atau 415 seperti `jsonAs`
+    (D207), dan `'e` handler lewat `toResponse` aplikasi seperti sekarang.
+  - (a) Tanpa tipe error per route di M7. (b) Tipe ketiga per route
+    (`Todo.create => result<Todo.t, Todo.rejected>`), dengan status dan
+    bentuk JSON yang harus diputuskan lagi.
+  - Usulan: (a); (b) dicatat di "Belum di M7".
+- **(4) Generator.** Menurut D329: di compiler, membaca tabel kontrak,
+  tabel route dan bentuk tipe `Json`.
+  - `hex api openapi [-p <member>] [-o <file>]`: OpenAPI 3.1 dalam JSON
+    ke stdout; path dan parameter dari route, `requestBody` dan jawaban
+    200 dari kontrak, skema di `components` dengan nama tipe, batasan
+    dari atribut `Validate` yang punya padanan (`min`, `max`,
+    `minLength`, `maxLength`, `pattern`, `email`, `url`, `oneOf`).
+  - `hex api ts [-p <member>] [-o <file>]`: satu file `.ts` dengan tipe
+    dan `createClient(baseUrl, fetch?)` yang punya satu fungsi per field.
+  - Paket dengan lebih dari satu kontrak memilih dengan `--contract
+    <Modul>`. Route tanpa kontrak tidak masuk dokumen.
+- **Yang harus diubah kalau diputuskan:** stdlib §5 dan overview
+  (T405), reference §8 (tabel trait dan derive), `docs/plan-m7.md`
+  (T425–T428).
+- **Status:** terbuka (usulan, 2026-12-04)
+
+## [2026-12-04] D331. Rincian dua perubahan konstruktor (T404, D260 (C), D276 (C))
+- **Konteks:** D311 memasukkan keduanya ke M7. Keadaan sekarang di
+  compiler:
+  - resolver memberi setiap pemakaian konstruktor tepat satu definisi
+    sebelum tipe dicek, dan menolak nama kembar dalam satu scope
+    ("constructor `Center` is defined twice"); nama yang datang lewat
+    `open` ikut dihitung, jadi modul yang menulis `open
+    Html.Css.Selector` tidak bisa punya `Small` sendiri (WEB7);
+  - checker membawa tipe yang diharapkan sebagai petunjuk (`hint`):
+    literal record memakainya, konstruktor tidak;
+  - `Search` tanpa payload sekarang adalah nilai fungsi
+    (`{q?: string} => t`), dan di pattern error "`Search` needs its
+    payload";
+  - `Html.Css` punya 27 submodul per tipe tertutup (D276 (A)); `None`
+    berulang sekitar 18 kali di antaranya.
+- **(1) Konstruktor tanpa record** (D260 (C)). Berlaku hanya untuk
+  konstruktor yang payload-nya record dengan semua field opsional.
+  - **Ekspresi:** `Search` adalah `Search({q: ?None})`. Kalau tipe yang
+    diharapkan di tempat itu fungsi (`queries->Array.map(Search)`), ia
+    tetap fungsi seperti sekarang. `Search()` tidak ditulis; errornya
+    menyarankan `Search`.
+  - **Pattern,** pilihannya:
+    - (a) `| Search =>` cocok hanya dengan nilai yang semua field-nya
+      `None`, sama dengan ekspresinya; `Search(_)` untuk payload apa pun.
+      `| Search => a | Search({q: Some(text)}) => b` lengkap.
+    - (b) `| Search =>` cocok dengan payload apa pun, seperti
+      `Search(_)`.
+    - (c) Tidak ada bentuk pendek di pattern.
+    - Usulan: (a): pattern sebuah nilai mencocokkan nilai itu, seperti
+      konstruktor tanpa payload.
+  - Konstruktor yang memang tanpa payload tidak berubah. `{}` tetap blok
+    (D260 (A)), dan record di luar konstruktor tidak ikut. `Show`, JSON
+    dan `hex fmt` tidak berubah.
+- **(2) Konstruktor dari tipe yang diharapkan** (D276 (C)).
+  - **Aturan baru:** nama konstruktor unik per tipe, bukan per modul.
+    Sebuah nama konstruktor tanpa awalan dipilih begini:
+    1. kalau tipe yang diharapkan di tempat itu sudah diketahui dan
+       sebuah variant, konstruktor tipe itu;
+    2. kalau tidak, konstruktor bernama itu yang terlihat, kalau hanya
+       satu;
+    3. kalau lebih dari satu: error yang menyebut calonnya
+       ("`Center` is a constructor of `align` and of `textAlign`") dan
+       menyarankan anotasi (`let x: align = Center`).
+
+    Dengan awalan modul (`Display.None`) seperti sekarang.
+  - **Kapan tipe diketahui:** anotasi, parameter fungsi yang dipanggil,
+    field record yang tipenya diketahui, tipe hasil fungsi, sisi lain
+    perbandingan, dan pattern `switch` atas nilai yang tipenya sudah
+    diketahui, dibaca dari atas ke bawah. `let x = Center` dan parameter
+    tanpa anotasi yang langsung di-`switch` tidak memberi tipe: aturan 2
+    dan 3.
+  - **(i) Konstruktor yang tidak terlihat** (DOC4): `switch route { |
+    Home => ... }` dengan `route: Routes.t`, tanpa `open` dan tanpa
+    awalan.
+    - (a) aturan 1 berlaku juga kalau konstruktornya tidak terlihat, di
+      pattern dan di ekspresi (`let r: Routes.t = Home`);
+    - (b) hanya di pattern;
+    - (c) tidak: tetap harus terlihat atau berawalan.
+    - Usulan: (a), satu aturan untuk dua tempat.
+  - **(ii) `open` dan nama lokal** (WEB7): nama yang datang lewat `open`
+    bukan definisi modul itu, jadi modul boleh mendefinisikan `Small`
+    sendiri. Tanpa tipe yang diharapkan, definisi lokal menang atas yang
+    dari `open`, dan `open` yang belakangan atas yang lebih dulu, seperti
+    nama lain; dengan tipe yang diharapkan, aturan 1. Pesan T449
+    menyebut keduanya.
+  - **(iii) `Html.Css`:**
+    - (a) dibiarkan. Submodul tetap rumah tiap tipe, `Display.Flex`
+      tetap sah, dan dengan (i)(a) `Html.css({display: Flex, alignItems:
+      Center, padding: Px(8)})` jalan tanpa `open`, karena tipe tiap
+      field diketahui. Contoh di spec dan dokumen memakai bentuk pendek.
+    - (b) submodul diratakan ke `Html.Css`: mengubah nama publik, dan
+      `None` milik `Html.Css` kembali menutupi `None` milik `option`
+      bagi yang membuka modulnya.
+    - Usulan: (a).
+  - **Pesan:** `switch` yang tidak lengkap menyebut tipenya di samping
+    konstruktor yang hilang kalau nama itu milik lebih dari satu tipe
+    yang terlihat. Completion LSP menyaring konstruktor menurut tipe yang
+    diharapkan.
+  - **Risiko** (T430): resolver harus menyimpan calon dan menyerahkan
+    pilihannya ke checker, dan petunjuk tipe belum sampai ke semua
+    tempat yang disebut di atas. Tempat yang belum dijangkau dicatat di
+    tugasnya, bukan diam-diam menjadi aturan 3.
+- **Yang harus diubah kalau diputuskan:** reference §6, §7 dan §9
+  (T405), `docs/plan-m7.md` (T429, T430, T449).
+- **Status:** terbuka (usulan, 2026-12-04)

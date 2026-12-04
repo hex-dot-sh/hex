@@ -1,21 +1,30 @@
 {
   "name": "hex",
   "displayName": "Hex",
-  "description": "Hex language support: types on hover, go to definition, references, outline and formatting.",
-  "version": "0.0.1",
+  "description": "Language support for Hex: syntax highlighting, and with the hex compiler installed, types on hover, diagnostics, go to definition, references, outline, completion and formatting.",
+  "version": "0.1.0",
   "publisher": "hex",
   "engines": {
     "vscode": "^1.85.0"
   },
-  "categories": ["Programming Languages"],
-  "activationEvents": ["onLanguage:hex"],
-  "main": "./out/extension.js",
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:hex"
+  ],
+  "main": "./dist/extension.js",
   "contributes": {
     "languages": [
       {
         "id": "hex",
-        "aliases": ["Hex", "hex"],
-        "extensions": [".hex"],
+        "aliases": [
+          "Hex",
+          "hex"
+        ],
+        "extensions": [
+          ".hex"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -32,20 +41,43 @@
         "hex.serverPath": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Path to the Hex compiler. Empty uses `target/debug/hex` in this repo (resolving the extension symlink), then `target/release/hex`, then `hex` on `PATH`."
+          "markdownDescription": "Path to the `hex` compiler, which the extension starts as `hex lsp`. Leave empty to look for it in `~/.hex/bin/hex`, then on `PATH` (and, in a checkout of the Hex repository itself, in `target/debug/hex` and `target/release/hex` first). Highlighting works without it.",
+          "scope": "machine-overridable"
         }
       }
     }
   },
   "scripts": {
-    "compile": "tsc -p ./"
-  },
-  "dependencies": {
-    "vscode-languageclient": "^9.0.1"
+    "typecheck": "tsc -p ./ --noEmit",
+    "build": "node esbuild.mjs",
+    "test": "tsc -p ./ && node --test \"out/*.test.js\" \"test/*.test.mjs\"",
+    "package": "../../scripts/vscode-package.sh"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/vscode": "^1.85.0",
-    "typescript": "^5.6.0"
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.6.0",
+    "vscode-languageclient": "^9.0.1",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.0"
+  },
+  "license": "MIT OR Apache-2.0",
+  "icon": "media/icon.png",
+  "keywords": [
+    "hex",
+    "hex language",
+    "language server",
+    "lsp"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In a workspace you have not trusted, the extension does not run a hex compiler named by the workspace's settings or built in its folder.",
+      "restrictedConfigurations": [
+        "hex.serverPath"
+      ]
+    }
   }
 }
