@@ -17,8 +17,6 @@ pub type error = AlreadyLoggedIn | NotLoggedIn
 
 pub let make = (id: string): t => {id, status: Anonymous}
 
-pub let id = (s: t): string => s.id
-
 /** The user logged in on session `s`, if any. */
 pub let user = (s: t): option<int> =>
   switch s.status {

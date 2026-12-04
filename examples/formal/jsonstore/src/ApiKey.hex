@@ -51,26 +51,3 @@ pub let step = (k: t, a: action): result<t, error> =>
       Ok({owners, revoked})
     }
   }
-
-// ---------------------------------------------------------------------------
-// Rules, checked in ApiKey.test.hex. They are here because a test file
-// cannot yet read the fields of its module's opaque type (D268); FV9 moves
-// them to the test file.
-// ---------------------------------------------------------------------------
-
-/** A revoked key has no owner. */
-pub let revokedKeysAreDead = (k: t): bool =>
-  k.revoked->Set.values->Array.every(token => !k.owners->Map.has(token))
-
-/** A revoked token is never given out again. */
-pub let revokedTokensStayDead = (k: t, a: action, r: result<t, error>): bool =>
-  switch (a, r) {
-  | (Issue(_, token), Ok(_)) => !k.revoked->Set.has(token)
-  | (Issue(_, _) | Revoke(_, _), _) => true
-  }
-
-/** Was any key revoked. */
-pub let aKeyWasRevoked = (k: t): bool => k.revoked->Set.size > 0
-
-/** No key is live. */
-pub let noKeyIsLive = (k: t): bool => k.owners->Map.size == 0

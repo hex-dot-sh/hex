@@ -5,7 +5,7 @@ type outcome = result<t, error>
 /** A step never moves a browser to another session. */
 let keepsItsSession = (s: t, _: action, r: outcome): bool =>
   switch r {
-  | Ok(next) => id(next) == id(s)
+  | Ok(next) => next.id == s.id
   | Error(_) => true
   }
 

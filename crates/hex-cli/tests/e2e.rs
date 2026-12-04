@@ -5264,6 +5264,118 @@ true false [1, 2, 3, 4]
 }
 
 #[test]
+fn maps_and_sets_are_equal_by_their_contents() {
+    // FV12, D267 (f): `Formal.verify` finds a state again by `==` and
+    // `hash`, so two `Map` or `Set` values with the same contents must be
+    // one value whatever their history: filled in another order, with
+    // keys added and deleted on the way, grown past a resize and deleted
+    // back to three keys, and nested in a `Set`, a `Map` or a record; and
+    // different contents are still different. One value means
+    // equal both ways, one hash, one member of a `Set` and one key of a
+    // `Map`.
+    let run = run(
+        "same-contents",
+        r#"type state = {sessions: Map.t<string, int>, revoked: Set.t<string>}
+
+// Whether `a` and `b` are one value to `Formal.verify`: equal, with one hash,
+// found as one member of a `Set` and as one key of a `Map`.
+let same = (a: 'a, b: 'a): bool where 'a: Eq, 'a: Hash => {
+  let mut seen = Set.make()
+  seen->Set.add(a)
+  seen->Set.add(b)
+  let mut keyed = Map.make()
+  keyed->Map.set(a, 1)
+  a == b
+    && b == a
+    && hash(a) == hash(b)
+    && seen->Set.size == 1
+    && seen->Set.has(b)
+    && keyed->Map.get(b) == Some(1)
+}
+
+let check = (label: string, ok: bool) => Console.log(`${label} ${ok}`)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  // Insertion orders.
+  let up = Map.fromEntries([(1, "a"), (2, "b"), (3, "c")])
+  let down = Map.fromEntries([(3, "c"), (2, "b"), (1, "a")])
+  let mut middle = Map.make()
+  for k in [2, 3, 1] { middle->Map.set(k, ["a", "b", "c"][k - 1]) }
+  check("map order", same(up, down) && same(up, middle) && compare(up, down) == 0)
+  check("set order", same(Set.fromArray([1, 2, 3]), Set.fromArray([3, 1, 2])))
+
+  // Insert-then-delete histories, a key set again with another value, and
+  // a map cleared and filled again.
+  let mut deleted = Map.make()
+  for k in 1 to 9 { deleted->Map.set(k, "x") }
+  for k in 4 to 9 { let _ = deleted->Map.delete(k) }
+  deleted->Map.set(1, "a")
+  deleted->Map.set(3, "c")
+  deleted->Map.set(2, "b")
+  let mut again = Map.fromEntries([(3, "c"), (1, "a")])
+  let _ = again->Map.delete(3)
+  again->Map.set(2, "b")
+  again->Map.set(3, "c")
+  let mut cleared = Map.fromEntries([(7, "q"), (1, "z")])
+  cleared->Map.clear
+  for k in [3, 2, 1] { cleared->Map.set(k, ["a", "b", "c"][k - 1]) }
+  check("map history", same(up, deleted) && same(up, again) && same(up, cleared))
+  let mut s = Set.fromArray([5, 4, 3, 2, 1])
+  let _ = s->Set.delete(5)
+  let _ = s->Set.delete(4)
+  let _ = s->Set.delete(1)
+  s->Set.add(1)
+  check("set history", same(Set.fromArray([1, 2, 3]), s))
+  check("unequal", up != Map.fromEntries([(1, "a"), (2, "b")]) && up != Map.fromEntries([(1, "a"), (2, "b"), (3, "d")]))
+
+  // Growth past a resize and back.
+  let mut big = Map.make()
+  for k in 1 to 5000 { big->Map.set(5001 - k, "x") }
+  for k in 4 to 5000 { let _ = big->Map.delete(k) }
+  for k in 1 to 3 { big->Map.set(k, ["a", "b", "c"][k - 1]) }
+  check("map resize", same(up, big))
+  let mut bigSet = Set.make()
+  for k in 1 to 5000 { bigSet->Set.add(k) }
+  for k in 1 to 5000 { if k > 3 { let _ = bigSet->Set.delete(k) } }
+  check("set resize", same(Set.fromArray([3, 2, 1]), bigSet))
+  let mut grownBoth = Map.make()
+  let mut grownOne = Map.make()
+  for k in 1 to 3000 { grownBoth->Map.set(k, k * 2) }
+  for k in 1 to 3000 { grownOne->Map.set(3001 - k, (3001 - k) * 2) }
+  check("large", same(grownBoth, grownOne))
+
+  // Nested: a `Map` in a `Set`, a `Set` in a `Map`, and records holding
+  // them.
+  check("map in set", same(Set.fromArray([up, Map.make()]), Set.fromArray([Map.make(), down, deleted])))
+  check("set in map", same(
+    Map.fromEntries([("k", Set.fromArray([1, 2])), ("j", Set.make())]),
+    Map.fromEntries([("j", Set.fromArray([])), ("k", Set.fromArray([2, 1, 2]))]),
+  ))
+  let mut sessions = Map.fromEntries([("s2", 8), ("s1", 7), ("s3", 9)])
+  let _ = sessions->Map.delete("s3")
+  let mut revoked = Set.fromArray(["k2"])
+  revoked->Set.add("k1")
+  let one: state = {sessions: Map.fromEntries([("s1", 7), ("s2", 8)]), revoked: Set.fromArray(["k1", "k2"])}
+  let other: state = {sessions, revoked}
+  check("record", same(one, other))
+  check("records in set", same(Set.fromArray([one, other]), Set.fromArray([other])))
+  check("record unequal", one != {...other, revoked: Set.fromArray(["k1"])})
+  Ok()
+}"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "map order true\nset order true\nmap history true\nset history true\n\
+         unequal true\nmap resize true\nset resize true\nlarge true\n\
+         map in set true\nset in map true\nrecord true\nrecords in set true\n\
+         record unequal true\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn map_update_changes_the_value_in_place() {
     // D319, T252: `Map.update` looks the key up once and returns the new
     // value; a new key goes at the end. The map is copied first when it is

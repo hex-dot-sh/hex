@@ -470,6 +470,8 @@ let p = Vec.add({x: 1.0, y: 0.0}, {x: 0.0, y: 2.0})
 | `pub` | Any package that depends on this one |
 | `pub opaque type` | Type name exported; constructors and fields stay private |
 
+The test file of a module (`Geometry.test.hex`, Standard library, section 7) sees inside its module's `opaque` types as the module does: it reads and builds their fields and builds and matches their constructors; every other file, including another module's test file, does not.
+
 - Folders only keep files in order: `src/net/Http.hex` is `Http`, and `Net.Http` is an error that says so. A module inside a module is written with `module X = { ... }` in a file.
 - A module name is used once in a package. Two files that give the same name (`admin/Users.hex` and `api/Users.hex`, or `Http.hex` and `http.hex`) are an error that names both; the fix is a more exact name, such as `AdminUsers.hex`.
 - A folder named `testdata` is never read for modules.

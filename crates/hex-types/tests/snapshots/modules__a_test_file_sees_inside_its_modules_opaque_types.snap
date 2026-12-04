@@ -1,0 +1,89 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "tests(&[(\"order.hex\", order), (\"Order.test.hex\", order_tests),\n(\"cart.hex\", cart), (\"Cart.test.hex\", cart_tests),], &[\"Order\", \"Cart\"])"
+---
+loaded: [core/prelude.hex, hex/Test.hex, core/Array.hex, core/Error.hex, order.hex, Order.test.hex, cart.hex, Cart.test.hex]
+tests: [testPay, testCart]
+examples: []
+benchmarks: []
+fuzz targets: []
+
+error: constructor `Open` is private to `order.hex`
+ --> cart.hex:2:54
+  |
+2 | pub let fresh = (): Order.t => {id: 1, status: Order.Open}
+  |                                                      ^^^^ private
+ ::: order.hex:1:26
+  |
+1 | pub opaque type status = Open | Paid(int)
+  |                          ---- its type is `opaque`
+  |
+  = help: only `order.hex` can build or match `Open`; use the functions of its module
+
+error: constructor `Paid` is private to `order.hex`
+ --> Cart.test.hex:5:11
+  |
+5 |   | Order.Paid(_) => true
+  |           ^^^^ private
+ ::: order.hex:1:33
+  |
+1 | pub opaque type status = Open | Paid(int)
+  |                                 ---- its type is `opaque`
+  |
+  = help: only `order.hex` can build or match `Paid`; use the functions of its module
+
+error: the fields of `Order.t` are private to `order.hex`
+ --> cart.hex:1:35
+  |
+1 | pub let total = (o: Order.t) => o.id
+  |                                   ^^ `Order.t` is an opaque type
+  |
+  = help: use the functions of `Order` instead
+
+error: the fields of `Order.t` are private to `order.hex`
+ --> cart.hex:2:32
+  |
+2 | pub let fresh = (): Order.t => {id: 1, status: Order.Open}
+  |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Order.t` is an opaque type
+  |
+  = help: use the functions of `Order` instead
+
+error: cannot spread the opaque type `Order.t`
+ --> Cart.test.hex:1:14
+  |
+1 | type wide = {...Order.t, note: string}
+  |              ^^^^^^^^^^ its fields are private
+  |
+  = help: only `order.hex` can see the fields of `Order.t`; list the fields you need instead
+
+error: the fields of `Order.t` are private to `order.hex`
+ --> Cart.test.hex:4:23
+  |
+4 |   let paid = switch o.status {
+  |                       ^^^^^^ `Order.t` is an opaque type
+  |
+  = help: use the functions of `Order` instead
+
+error: the fields of `Order.t` are private to `order.hex`
+ --> Cart.test.hex:8:7
+  |
+8 |   let {id, status: _} = o
+  |       ^^^^^^^^^^^^^^^ `Order.t` is an opaque type
+  |
+  = help: use the functions of `Order` instead
+
+error: the fields of `Order.t` are private to `order.hex`
+ --> Cart.test.hex:9:11
+  |
+9 |   let q = {...o, id: 3}
+  |           ^^^^^^^^^^^^^ `Order.t` is an opaque type
+  |
+  = help: use the functions of `Order` instead
+
+error: the fields of `Order.t` are private to `order.hex`
+  --> Cart.test.hex:10:34
+   |
+10 |   Test.equal(paid || q == o || o.id == id, Cart.total(o) == 1)
+   |                                  ^^ `Order.t` is an opaque type
+   |
+   = help: use the functions of `Order` instead

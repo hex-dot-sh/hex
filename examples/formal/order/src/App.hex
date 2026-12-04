@@ -49,9 +49,6 @@ pub let make = (
   orders: Map.fromEntries(orders),
 }
 
-/** Order `id`, if there is one. */
-pub let order = (app: t, id: int): option<Order.t> => app.orders->Map.get(id)
-
 // The action of `Order` for request `r` by `who`.
 let orderAction = (who: Actor.t, r: orderRequest): Order.action =>
   switch r {
@@ -150,54 +147,3 @@ pub let step = (app: t, a: action): outcome =>
   | System(OnOrder(order, r)) => onOrder(app, Actor.System, order, r)
   | Provider(OnOrder(order, r)) => onOrder(app, Actor.Provider, order, r)
   }
-
-// ---------------------------------------------------------------------------
-// Rules across machines, checked in App.test.hex. They are here because a
-// test file cannot yet read the fields of its module's opaque type (D268);
-// FV9 moves them to the test file.
-// ---------------------------------------------------------------------------
-
-/** A session that has logged in owns no order as a guest any more. */
-pub let loggedInSessionsOwnNoGuestOrder = (app: t): bool =>
-  app.sessions
-  ->Map.values
-  ->Array.every(session =>
-    switch Session.status(session) {
-    | Session.Anonymous => true
-    | Session.LoggedIn(_) =>
-      !app.orders
-      ->Map.values
-      ->Array.some(o => Order.owner(o) == Order.BySession(Session.id(session)))
-    })
-
-/**
-A member has at most one open order: a cart, or an order being charged.
-*/
-pub let oneOpenOrderPerMember = (app: t): bool => {
-  let mut seen: Set.t<int> = Set.make()
-  for order in app.orders->Map.values {
-    switch Order.owner(order) {
-    | Order.ByMember(member) =>
-      if isOpen(order) {
-        if seen->Set.has(member) { return false }
-        seen->Set.add(member)
-      }
-    | Order.BySession(_) => ()
-    }
-  }
-  true
-}
-
-/** A cart filled as a guest can be paid after login. */
-pub let aGuestCartIsPaidAfterLogin = (app: t): bool =>
-  app.orders
-  ->Map.values
-  ->Array.some(o =>
-    switch (Order.owner(o), Order.status(o)) {
-    | (Order.ByMember(_), Order.Paid) => true
-    | _ => false
-    })
-
-/** No order is open: each was paid, cancelled, expired or paid back. */
-pub let noOrderIsOpen = (app: t): bool =>
-  !app.orders->Map.values->Array.some(isOpen)

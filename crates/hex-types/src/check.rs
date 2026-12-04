@@ -48,7 +48,8 @@
 //!
 //! The files of the modules a program uses are checked first, each after
 //! the files it uses. An `opaque` alias is a type of its own outside its
-//! file, and the fields of an `opaque` record are private to it (§9, D29).
+//! file, and the fields of an `opaque` record are private to it and to
+//! the test file of its module (§9, D29, D268).
 //!
 //! Calls match positional arguments in order and labeled ones by label;
 //! `...` and `_` make new functions of the missing arguments (§5, D24,
@@ -3782,7 +3783,7 @@ impl Checker<'_> {
             self.declare_body(id, Some(spread.span));
             let decl = self.out.types[&id].clone();
             let def = self.res.def(id);
-            if decl.opaque && def.file != self.file {
+            if decl.opaque && !self.sees_inside(def.file) {
                 let [shown] = self
                     .show(&[&Type::Con(TyCon::Named(id), Vec::new())])
                     .try_into()
@@ -4770,11 +4771,25 @@ impl Checker<'_> {
         (0..arity).map(|_| self.subst.fresh()).collect()
     }
 
+    /// Whether the current file sees inside the `opaque` types declared
+    /// in `file`: it is that file, or the test file of its module, which
+    /// sees its private items (§9, stdlib §7, D268).
+    fn sees_inside(&self, file: u32) -> bool {
+        if file == self.file {
+            return true;
+        }
+        let tests = (self.res.file_names.get(self.file as usize))
+            .is_some_and(|name| crate::loader::is_test_file(name));
+        let module = |id: u32| self.res.files.iter().find(|f| f.id == id).map(|f| f.def);
+        tests && module(self.file).is_some_and(|own| module(file) == Some(own))
+    }
+
     /// Reports a use at `span` of the fields of `id` when it is an
-    /// `opaque` record of another file (§9); returns whether it did.
+    /// `opaque` record of another file, and this is not the test file of
+    /// its module (§9, D268); returns whether it did.
     fn hidden_fields(&mut self, id: DefId, span: Span) -> bool {
         let def = self.res.def(id);
-        if def.file == self.file || !self.out.types.get(&id).is_some_and(|d| d.opaque) {
+        if !self.out.types.get(&id).is_some_and(|d| d.opaque) || self.sees_inside(def.file) {
             return false;
         }
         let [shown] = self

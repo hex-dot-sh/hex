@@ -57,6 +57,103 @@ let lateConfirmation = ((s, _): checked, a: action, r: outcome): bool =>
   | _ => false
   }
 
+// The rules, checked by `verify` below.
+
+/**
+Money taken always has a purpose: the order is paid, shipped, or the money
+is on its way back.
+*/
+let moneyHasAPurpose = (s: t): bool =>
+  s.captured - s.refunded == 0
+    || s.status == Paid
+    || s.status == Shipped
+    || s.status == RefundDue
+
+/** Never more taken than the total, nor more paid back than taken. */
+let moneyStaysInBounds = (s: t): bool =>
+  0 <= s.refunded && s.refunded <= s.captured && s.captured <= s.total
+
+/**
+The provider's news is never refused while its charge or its refund is
+still running.
+*/
+let providerNewsIsNeverRefused = (s: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (
+    PaymentConfirmed(Actor.Provider) | PaymentFailed(Actor.Provider),
+    Error(_),
+  ) => !s.charging
+  | (RefundDone(Actor.Provider), Error(_)) => s.status != RefundDue
+  | _ => true
+  }
+
+/** Never two charges running for one order. */
+let oneChargeAtATime = (s: t, _: action, r: outcome): bool =>
+  switch r {
+  | Ok((_, effects)) =>
+    !s.charging
+      || !effects->Array.some(e =>
+        switch e {
+        | Charge(_) => true
+        | PayBack(_) => false
+        })
+  | Error(_) => true
+  }
+
+/** A guest changes only the orders of their own session. */
+let guestsTouchOnlyTheirOwn = (s: t, a: action, r: outcome): bool =>
+  switch (actor(a), r) {
+  | (Actor.Guest(session), Ok(_)) => s.owner == BySession(session)
+  | _ => true
+  }
+
+/** A guest never gets to pay: checkout needs a login. */
+let guestsNeverCheckOut = (_: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Checkout(Actor.Guest(_)), Ok(_)) => false
+  | _ => true
+  }
+
+/** A member changes only their own orders. */
+let membersTouchOnlyTheirOwn = (s: t, a: action, r: outcome): bool =>
+  switch (actor(a), r) {
+  | (Actor.Member(member), Ok(_)) => s.owner == ByMember(member)
+  | _ => true
+  }
+
+/** Only an admin ships. */
+let onlyAdminShips = (_: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Ship(Actor.Admin), _) => true
+  | (Ship(_), Ok(_)) => false
+  | _ => true
+  }
+
+/** An order can be shipped. */
+let isShipped = (s: t): bool => s.status == Shipped
+
+/** An order can be cancelled. */
+let isCancelled = (s: t): bool => s.status == Cancelled
+
+/** Money taken by mistake can come back in full. */
+let moneyCameBack = (s: t): bool =>
+  s.status == Refunded && s.refunded == s.captured && s.captured > 0
+
+/**
+The order has ended: shipped, paid back, or closed with no charge still
+running. No step but `Claim` changes it any more.
+*/
+let hasEnded = (s: t): bool =>
+  switch s.status {
+  | Shipped | Refunded => true
+  | Cancelled | Expired => !s.charging
+  | Cart | AwaitingPayment | Paid | RefundDue => false
+  }
+
+/** No money is held: none was taken, it went back, or the goods went out. */
+let moneyIsSettled = (s: t): bool =>
+  s.captured == s.refunded || s.status == Shipped
+
 let verify = () =>
   Formal.verify(
     ~init=start,

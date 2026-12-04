@@ -38,17 +38,17 @@ let actions: array<action> = {
 let start = (): t => make(["b1"])
 
 let collections = (app: t, user: int): int =>
-  Trail.collectionsOf(trail(app), user)
+  Trail.collectionsOf(app.trail, user)
 
 let limit = (app: t, user: int): int =>
-  Billing.maxCollections(billing(app), user)
+  Billing.maxCollections(app.billing, user)
 
 // Who sends action `a` in state `app`: the user of the browser's session or
 // the owner of the key.
 let sender = (app: t, a: action): option<int> =>
   switch a {
   | Browser(id, _) => userOf(app, id)
-  | Key(token, _) => ApiKey.owner(keys(app), token)
+  | Key(token, _) => ApiKey.owner(app.keys, token)
   | Tick | Sweep => None
   }
 
@@ -72,7 +72,7 @@ let keysOnlyLog = (_: t, a: action, r: outcome): bool =>
 let keysWriteAsTheirOwner = (app: t, a: action, r: outcome): bool =>
   switch (a, r) {
   | (Key(token, LogEntry(key, _, _)), Ok(_)) =>
-    ApiKey.owner(keys(app), token) == Some(key.owner)
+    ApiKey.owner(app.keys, token) == Some(key.owner)
   | _ => true
   }
 
@@ -115,7 +115,7 @@ let backToFree = (app: t): bool =>
   users
   ->Array.every(
     u =>
-      Billing.plan(billing(app), u) == Billing.Free
+      Billing.plan(app.billing, u) == Billing.Free
         && collections(app, u) <= Billing.collectionsOf(Billing.Free),
   )
 

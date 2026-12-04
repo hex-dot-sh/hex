@@ -475,19 +475,50 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   menunggu M7 (D112). Cek: variant bersarang, record, `option`.
   Kebutuhannya nyata: di contoh-mail 21 aksi Quint menjadi 74 aksi
   konkret yang didaftar dengan tangan.
-- [ ] **FV9: File test dan field `opaque`** (D268). Sesudah ini aturan
+- [x] **FV9: File test dan field `opaque`** (D268). Sesudah ini aturan
   pindah dari modul produksi ke file test di kedua contoh.
+
+  Catatan hasil (2026-12-04; subagent Opus untuk FV9 dan FV12, sekitar
+  197 ribu token; perubahannya dibaca dan test-nya dijalankan ulang di
+  sesi ini):
+  - **Sebabnya seperti dugaan:** `hidden_fields` di `check.rs`
+    membandingkan file. Sekarang `sees_inside` menerima file itu
+    sendiri atau file test modulnya. Yang berubah: membaca field,
+    membuat dan memperbarui record, pola record, dan spread tipe.
+    Konstruktor variant `opaque` ternyata sudah terlihat dari file test.
+    File test modul lain dan kode biasa tetap ditolak dengan pesan yang
+    sama (snapshot `a_test_file_sees_inside_its_modules_opaque_types`).
+  - **Spec:** satu kalimat di reference §9 dan di stdlib §7.
+  - **Contoh:** aturan pindah ke file test (`Order`, `App`, `ApiKey`,
+    `Trail`), dan pembaca yang hanya dipakai test dihapus. Jumlah
+    keadaan dan langkah sama persis, dan tidak ada golden yang berubah.
+  - **Belum:** alias `opaque` (`pub opaque type id = int`) tetap tipe
+    tersendiri di file test modulnya; D268 hanya menyebut field dan
+    konstruktor. Dan **editor masih menandai error:** `hex lsp`
+    memeriksa file test sendirian, jadi item privat modulnya, field
+    `opaque` pun, ditolak di editor walaupun `hex test` lolos. Celah itu
+    sudah ada sebelum ini dan berlaku untuk semua item privat; calon
+    tugas tersendiri, belum dicatat di rencana lain.
 - [ ] **FV10: Larangan `_` di `step`** (D267 (g)). Cek: snapshot pesan
   error yang menyebut pasangan yang tertelan wildcard.
 - **FV11: batal** (D267 (h), 2026-12-01). Tadinya aturan lapisan untuk
   paket pengguna: modul model tidak boleh menyebut modul io. Kemurnian
   `step` tetap konvensi, ditulis di spec (FV2) dan di dokumen rujukan
   (FV17).
-- [ ] **FV12: Kesetaraan keadaan** (D267 (f)). Sudah diuji dengan
+- [x] **FV12: Kesetaraan keadaan** (D267 (f)). Sudah diuji dengan
   tangan (2026-12-01): dua `Map` atau `Set` yang isinya sama tetapi
   urutan sisip atau riwayat hapusnya berbeda adalah `==` dan ditemukan
   di `Set` yang sama. Tugasnya tinggal test yang menjaga sifat itu,
   karena `Formal.verify` bergantung padanya, dan kalimatnya di spec.
+
+  Catatan hasil (2026-12-04): test e2e
+  `maps_and_sets_are_equal_by_their_contents`, yang juga jalan dengan
+  build release: urutan sisip berbeda, riwayat sisip lalu hapus,
+  tumbuh sampai 5.000 kunci lalu turun ke 3, dan `Map` di dalam `Set`,
+  `Set` di dalam `Map` serta record yang memuat keduanya. Untuk tiap
+  pasangan: `==` dua arah, hash sama, satu anggota `Set`, dan ditemukan
+  sebagai kunci `Map`. Semuanya benar. Kalimatnya masuk baris `Map`
+  dan `Set` di stdlib §3.
 
 ### F3. Perintah
 
@@ -812,7 +843,8 @@ semuanya sesuai usulan (D267 (k) sampai (o), tabel di "Keputusan"):
 ## Urutan dan ketergantungan
 
 - **FV1 selesai, dan rencana ini disetujui 2026-12-04.** FV2 sampai FV6
-  selesai hari itu juga, jadi F1 selesai; berikutnya F2.
+  selesai hari itu juga, jadi F1 selesai; dari F2 selesai FV9 dan FV12.
+  FV7 dan FV10 menunggu bentuknya diputuskan, FV8 boleh menunggu M7.
 - **F1 tidak butuh compiler,** jadi boleh sejajar dengan milestone yang
   berjalan. FV2 sebelum FV3–FV5; FV6 sesudah FV5.
 - **F2 menyentuh `hex-types` dan runner `hex test`,** jadi tidak sejajar

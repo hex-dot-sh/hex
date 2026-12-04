@@ -53,15 +53,6 @@ pub let make = (sessions: array<string>): t => {
   trail: Trail.make(),
 }
 
-/** The collections and entries. */
-pub let trail = (app: t): Trail.t => app.trail
-
-/** The plans. */
-pub let billing = (app: t): Billing.t => app.billing
-
-/** The API keys. */
-pub let keys = (app: t): ApiKey.t => app.keys
-
 // `Trail.step`, with the limits of each user's plan.
 let onTrail = (app: t, a: Trail.action): result<t, error> =>
   switch Trail.step(

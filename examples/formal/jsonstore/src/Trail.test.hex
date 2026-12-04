@@ -30,6 +30,99 @@ let actionsWith = (clock: bool): array<action> => {
   all
 }
 
+// The rules, checked by `verify` below.
+
+type outcome = result<t, error>
+
+let least = (xs: array<int>): option<int> => xs->Array.reduce(None, (best, x) =>
+  switch best {
+  | Some(b) if b <= x => best
+  | _ => Some(x)
+  })
+
+let most = (xs: array<int>): option<int> => xs->Array.reduce(None, (best, x) =>
+  switch best {
+  | Some(b) if b >= x => best
+  | _ => Some(x)
+  })
+
+// The summary computed again from every entry. Written apart from `add` on
+// purpose: this is what is right by definition, `add` is what the product
+// runs.
+let summarize = (entries: array<entry>): summary => {
+  count: entries->Array.length,
+  errors: entries->Array.filter(e => isError(e.body))->Array.length,
+  firstAt: least(entries->Array.map(e => e.at)),
+  lastAt: most(entries->Array.map(e => e.at)),
+  slowest: most(entries->Array.filterMap(e => ms(e.body))),
+}
+
+/** The summary shown always matches the entries of its collection. */
+let summaryMatchesEntries = (s: t): bool =>
+  s.collections->Map.values->Array.every(c => c.summary == summarize(c.entries))
+
+/** No entry has a timestamp in the future. */
+let nothingFromTheFuture = (s: t): bool =>
+  s.collections
+  ->Map.values
+  ->Array.every(c => c.entries->Array.every(e => e.at <= s.now))
+
+/** No collection holds more than its quota. */
+let withinQuota = (s: t): bool =>
+  s.collections->Map.values->Array.every(c => c.entries->Array.length <= quota)
+
+/** A user's action never changes another user's collections. */
+let usersChangeOnlyTheirOwn = (s: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Create(user, _) | Delete(user, _) | Log(user, _, _, _), Ok(next)) =>
+    s.collections
+    ->Map.entries
+    ->Array.every(
+      ((key, c)) =>
+        key.owner == user || next.collections->Map.get(key) == Some(c),
+    )
+  | _ => true
+  }
+
+/** Any JSON is taken: an entry is only refused for who, when or quota. */
+let anyJsonIsAccepted = (s: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Log(user, key, at, _), Error(_)) =>
+    switch s.collections->Map.get(key) {
+    | Some(c) =>
+      user != key.owner || at > s.now || c.entries->Array.length >= quota
+    | None => true
+    }
+  | _ => true
+  }
+
+/** After `Sweep`, exactly the entries not past retention are left. */
+let sweepKeepsWhatIsFresh = (s: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Sweep, Ok(next)) =>
+    s.collections
+    ->Map.entries
+    ->Array.every(
+      ((key, c)) =>
+        next.collections->Map.get(key)->Option.map(after => after.entries)
+          == Some(c.entries->Array.filter(e => e.at >= s.now - retention)),
+    )
+  | _ => true
+  }
+
+/** A summary can show errors and the slowest time. */
+let aSummaryShowsErrorsAndSlowest = (s: t): bool =>
+  s.collections
+  ->Map.values
+  ->Array.some(c => c.summary.errors > 0 && c.summary.slowest != None)
+
+/** A collection can fill up. */
+let aCollectionIsFull = (s: t): bool =>
+  s.collections->Map.values->Array.some(c => c.entries->Array.length == quota)
+
+/** Nothing is kept: no collection, so no entry. */
+let nothingIsKept = (s: t): bool => s.collections->Map.size == 0
+
 let oneEach = (_: int): int => 1
 
 let trailStep = (s: t, a: action): outcome => step(s, a, oneEach)
@@ -78,7 +171,7 @@ let verify = () => Formal.verify(
     ("a collection fills up", aCollectionIsFull),
   ],
   // The world's bound: the clock is not run past 3.
-  ~within=s => now(s) < 3,
+  ~within=(s: t) => s.now < 3,
   // 19,060 states when the rules hold. A wrong summary makes states that
   // should be one look different (bug 2 made more than a million), so the
   // run stops early instead of taking a minute.

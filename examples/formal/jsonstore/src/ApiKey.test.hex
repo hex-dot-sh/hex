@@ -15,6 +15,23 @@ let tokens = ["k1", "k2"]
 
 type outcome = result<t, error>
 
+/** A revoked key has no owner. */
+let revokedKeysAreDead = (k: t): bool =>
+  k.revoked->Set.values->Array.every(token => !k.owners->Map.has(token))
+
+/** A revoked token is never given out again. */
+let revokedTokensStayDead = (k: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Issue(_, token), Ok(_)) => !k.revoked->Set.has(token)
+  | (Issue(_, _) | Revoke(_, _), _) => true
+  }
+
+/** Was any key revoked. */
+let aKeyWasRevoked = (k: t): bool => k.revoked->Set.size > 0
+
+/** No key is live. */
+let noKeyIsLive = (k: t): bool => k.owners->Map.size == 0
+
 /** A live key keeps its owner until it is revoked. */
 let neverChangesOwner = (k: t, _: action, r: outcome): bool =>
   switch r {

@@ -53,6 +53,53 @@ let forget = ((app, _): checked): checked => (app, [])
 
 let whole = (rule: t => bool) => ((app, _): checked) => rule(app)
 
+// The rules across machines, checked by `verify` below.
+
+/** A session that has logged in owns no order as a guest any more. */
+let loggedInSessionsOwnNoGuestOrder = (app: t): bool =>
+  app.sessions
+  ->Map.values
+  ->Array.every(session =>
+    switch Session.status(session) {
+    | Session.Anonymous => true
+    | Session.LoggedIn(_) =>
+      !app.orders
+      ->Map.values
+      ->Array.some(o => Order.owner(o) == Order.BySession(Session.id(session)))
+    })
+
+/**
+A member has at most one open order: a cart, or an order being charged.
+*/
+let oneOpenOrderPerMember = (app: t): bool => {
+  let mut seen: Set.t<int> = Set.make()
+  for order in app.orders->Map.values {
+    switch Order.owner(order) {
+    | Order.ByMember(member) =>
+      if isOpen(order) {
+        if seen->Set.has(member) { return false }
+        seen->Set.add(member)
+      }
+    | Order.BySession(_) => ()
+    }
+  }
+  true
+}
+
+/** A cart filled as a guest can be paid after login. */
+let aGuestCartIsPaidAfterLogin = (app: t): bool =>
+  app.orders
+  ->Map.values
+  ->Array.some(o =>
+    switch (Order.owner(o), Order.status(o)) {
+    | (Order.ByMember(_), Order.Paid) => true
+    | _ => false
+    })
+
+/** No order is open: each was paid, cancelled, expired or paid back. */
+let noOrderIsOpen = (app: t): bool =>
+  !app.orders->Map.values->Array.some(isOpen)
+
 // The orders of the world, by id.
 let orderIds = [1, 2]
 
@@ -68,11 +115,11 @@ let loginTouchesOnlyItsOwn = (
   switch (a, r) {
   | (Browser(id, InSession(Session.Login(member))), Ok((after, _))) =>
     orderIds->Array.every(o =>
-      switch order(before, o) {
+      switch before.orders->Map.get(o) {
       | Some(old) =>
         Order.owner(old) == Order.BySession(id)
           || Order.owner(old) == Order.ByMember(member)
-          || order(after, o) == Some(old)
+          || after.orders->Map.get(o) == Some(old)
       | None => true
       })
   | _ => true
@@ -104,7 +151,7 @@ let testRulesHoldInEveryReachableApp = () =>
   Test.equal(Formal.problems(verify()), [])
 
 let statusOf = (app: t, id: int): string =>
-  switch order(app, id) {
+  switch app.orders->Map.get(id) {
   | Some(o) => `${Order.status(o)}`
   | None => "None"
   }

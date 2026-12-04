@@ -341,6 +341,46 @@ fn test_modules_under_hex_test() {
 }
 
 #[test]
+fn a_test_file_sees_inside_its_modules_opaque_types() {
+    // `Order.test.hex` reads the fields of `Order.t`, builds and updates
+    // it, spreads it into a type, and builds and matches the constructors
+    // of `Order.status`, as `Order.hex` may (D268). The tests of `Cart`,
+    // and `Cart` itself, may not.
+    let order = "pub opaque type status = Open | Paid(int)\n\
+         pub opaque type t = {id: int, status: status}\n\
+         pub let make = (id: int): t => {id, status: Open}\n";
+    let order_tests = "type wide = {...Order.t, note: string}\n\
+         let paid = (o: Order.t): bool => switch o.status {\n\
+         | Paid(_) => true\n| Order.Open => false\n}\n\
+         let testPay = () => {\n\
+         \x20 let o: Order.t = {id: 1, status: Order.Paid(5)}\n\
+         \x20 let p = {...Order.make(2), status: Paid(3)}\n\
+         \x20 let {id, status: _} = p\n\
+         \x20 let w: wide = {id: o.id, status: Open, note: \"\"}\n\
+         \x20 Test.equal(paid(o) && paid(p) && id == 2 && w.id == 1, true)\n\
+         }\n";
+    let cart = "pub let total = (o: Order.t) => o.id\n\
+         pub let fresh = (): Order.t => {id: 1, status: Order.Open}\n";
+    let cart_tests = "type wide = {...Order.t, note: string}\n\
+         let testCart = () => {\n\
+         \x20 let o = Order.make(1)\n\
+         \x20 let paid = switch o.status {\n  | Order.Paid(_) => true\n  | _ => false\n  }\n\
+         \x20 let {id, status: _} = o\n\
+         \x20 let q = {...o, id: 3}\n\
+         \x20 Test.equal(paid || q == o || o.id == id, Cart.total(o) == 1)\n\
+         }\n";
+    insta::assert_snapshot!(tests(
+        &[
+            ("order.hex", order),
+            ("Order.test.hex", order_tests),
+            ("cart.hex", cart),
+            ("Cart.test.hex", cart_tests),
+        ],
+        &["Order", "Cart"]
+    ));
+}
+
+#[test]
 fn a_module_is_named_by_its_file_alone() {
     // The first letter is raised and nothing else changes, in whatever
     // folder the file is; a folder named `testdata` is not read.
