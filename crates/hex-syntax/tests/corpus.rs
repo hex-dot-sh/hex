@@ -99,9 +99,15 @@ const SPECIAL: &[(&str, &str, Mode, &str)] = &[
     ),
     (
         "reference.md",
-        "// Sketch for a later version",
+        "pub trait Encode = { let encode",
         Mode::Skip,
-        "§8 sketch of compile-time reflection, after v0.1",
+        "§8 custom deriving: `derive` is parsed from T406 on (D329)",
+    ),
+    (
+        "reference.md",
+        "pub trait Redact = { let redact",
+        Mode::Skip,
+        "§8 attributes of a derive: `derive` is parsed from T406 on (D329)",
     ),
     (
         "reference.md",

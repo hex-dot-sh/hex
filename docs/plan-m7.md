@@ -503,7 +503,7 @@ T246.
     (`define_unique`, `use_path` di `resolve.rs`), dan petunjuk tipe
     checker (`hint`) dipakai literal record tetapi diabaikan konstruktor.
     Jadi T430 mengubah model resolver, bukan hanya checker.
-- [ ] **T405: Spec M7.** Spec diperbarui menurut T401–T404:
+- [x] **T405: Spec M7.** Spec diperbarui menurut T401–T404:
   - reference §8: "Custom deriving" ditulis sebagai bagian bahasa,
     menggantikan sketsa dan kalimat "comes after v0.1"; §14: baris
     "Custom deriving"; §7: dua aturan konstruktor;
@@ -519,6 +519,68 @@ T246.
   Bagian replikasi di stdlib §6 ditulis di T431, sesudah percobaannya.
   Tidak ada kode di tugas ini; test korpus spec tetap lolos, dengan blok
   baru dilewati sampai tugasnya masing-masing.
+
+  Catatan hasil (2026-12-04):
+  - **Yang ditulis,** semuanya bertanda "not built yet" (D246):
+    - reference §2 (template string beberapa baris, D325); §6
+      (konstruktor di pattern dicari dari tipe nilai yang dicocokkan);
+      §7 (`{}` sebagai record yang semua field-nya opsional, dan butir
+      "Constructor names" dengan tiga langkahnya); §8 (baris trait
+      `Validate.Rules`, `Http.Schema`, `Http.Contract`; tabel Deriving;
+      `Json.Codec` untuk tipe bawaan; subbagian "Custom deriving"
+      menggantikan sketsa: `derive ... for record`/`for variant`,
+      `self` dan `'field`, tabel intrinsik, atribut dengan
+      `@attribute(...)`, tempat derive, izin, error); §9 (`open` dan
+      nama lokal); §13 (isi file saat build, D326); §14 (baris "Custom
+      deriving");
+    - stdlib §3 (`Fields`, `Constructors`); §4 (`Env.all`, `Env.load`);
+      §5 (`Http.Request.formAs`, "Route contracts" dengan `hex api`,
+      `Html.Css` dengan konstruktor pendek dan `{}`, pandangan baca
+      `Html.t`, D324); §6 (baris `Json` dan `Validate`, "Validation");
+      §7 (penanda tempat "Page tests");
+    - overview: baris `hex new`/`hex init` (D327) dan `hex api`;
+    - contoh lama yang memakai fungsi bernama (`User.toJson`,
+      `Version.fromJson`) diubah ke `Json.toJson`/`Json.fromJson`.
+  - **Yang sengaja tidak ditulis, karena belum diputuskan** (masuk
+    tugasnya masing-masing; yang butuh keputusan dicatat di sana sebagai
+    entri baru, mulai D333):
+    - D329 (T406–T409): apakah `derive` kata kunci yang dicadangkan
+      (§1 tidak diubah); nilai hasil `Fields.list` dan
+      `Constructors.list`; tipe hasil `tryBuild`; apakah `list`
+      menerima `~optional=`; modul `Type.t`; cara membaca nama tipe;
+      alias `opaque`;
+    - D323 (T444): arti `option` di tingkat atas, dan bentuk JSON
+      `Map.t<string, 'a>`;
+    - D330 (T425–T428): nama `handlers` dan `client` untuk tipe kontrak
+      yang tidak bernama `t`; argumen route yang punya parameter dan
+      body sekaligus; ke mana `hex api ts` menulis tanpa `-o`; apakah
+      trait `Http.Contract` punya fungsi;
+    - D154 (T416): tipe argumen `pattern`; cara nama field form
+      dipetakan di `formAs`;
+    - D156 (T418): tipe error `Env.load`;
+    - D326: nama fungsi, modulnya dan batas ukuran; D327: nama yang
+      tidak sah dan folder yang sudah ada; D324: nama fungsinya datang
+      bersama T420;
+    - pesan peralihan untuk ejaan lama (`User.toJson`) tidak masuk
+      spec: itu urusan T413.
+  - **Yang bertentangan dan cara spec menulisnya:**
+    - contoh D154 `@validate.min(1)` pada `string` bukan error tipe
+      (setiap tipe punya `Ord`), jadi contoh error tipe di spec adalah
+      `@maxLength(1)` pada `int`;
+    - "terlihat atau tidak" (D331) tidak membuka konstruktor tipe
+      `opaque`: aturan privasi yang ada tetap berlaku;
+    - pertanyaan terbuka stdlib §9 tentang dialek `Query` dibiarkan
+      (T415 yang memutuskan).
+  - **Test:** dua blok baru di reference §8 memakai `derive`, yang
+    belum dikenal parser, jadi masuk tabel `SPECIAL` di
+    `crates/hex-syntax/tests/corpus.rs` (`Mode::Skip`, sampai T406),
+    menggantikan entri sketsa lama. Lolos: `hex-syntax --test corpus`,
+    `hex-cli` `formatting_twice_changes_nothing` dan `textmate`,
+    `hex-types --test query example_checks`, dan test yang membaca
+    file spec: `hex-cli --test docs_site`, `--test markdown_html` dan
+    `e2e markdown_reads_the_spec_files`. `cargo test` penuh tidak
+    dijalankan (tugas dokumen; checkout dipakai sesi lain yang
+    berkasnya setengah jadi).
 
 ### F1. Deriving buatan pengguna (tingkat 1)
 

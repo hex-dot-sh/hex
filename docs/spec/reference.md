@@ -37,6 +37,7 @@ Hex has fixed-size numeric types, `bool`, `char`, immutable UTF-8 `string` and `
 | `string` | Pointer + byte length, UTF-8 | `"hi"`, `` `total: ${n}` `` | Backtick strings interpolate any `Show` value |
 
 - **Escapes:** `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}` work in char and string literals.
+- **Lines:** a template string may span lines, and its text is kept as written, line breaks and indentation included, as in JavaScript; a `"..."` string, and the code inside `${ }`, stay on one line. A backtick that is never closed is reported at the line that opens it, and `hex fmt` leaves the text inside unchanged (D325, not built yet).
 - **Conversions:** widening is a total function (`Int.toFloat(n)`); narrowing returns `option` (`I32.fromInt(n)`).
 - **Overflow:** integer overflow panics in every build. `+%`, `-%` and `*%` wrap on purpose, and `Int.checkedAdd` returns `option`.
 - **Division:** integer `/` truncates toward zero, and dividing by zero panics. Floats follow IEEE 754, so `0.0 / 0.0` is NaN; for `==`, ordering and hashing, every NaN equals every other NaN, `0.0` equals `-0.0`, and NaN sorts after infinity (section 8).
@@ -201,6 +202,7 @@ let route = (req: request) =>
 | Or | `A \| B` | Either side; both must bind the same names |
 | Alias | `Some(x) as whole` | The pattern, and binds the whole value |
 
+- **Constructors** in a pattern are found from the type of the value matched (section 7), so `| Home =>` over a `Routes.t` needs no `open Routes` and no `Routes.` (D331, not built yet).
 - **Guards** (`if cond` after a pattern) do not count toward exhaustiveness.
 - **Missing cases** are a compile error that names an uncovered value; unreachable cases are warnings.
 - **`@noWildcard`** on a variant type (D267 (v)) makes a `switch` name its constructors: outside `.test.hex` files, no `_` in an arm may stand for a value of the type, alone or inside a tuple (`| _ =>` over `(s.status, a)` is an error, as is `Some(_)` over an `option<status>`), and the error lists the constructors that `_` would take; an `opaque` one is held to this only where its constructors can be named. A name the case uses still matches anything (`| (Paid, a) => handle(a)`); one it does not use, in its guard or body, counts as `_`. A `_` over another type is fine (`Checkout(_)`). It is meant for the states and actions of a model, so a constructor added later makes every `switch` over them be read again. On a record or an alias it is an error, and a `let ... else` is not checked.
@@ -240,7 +242,13 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 ```
 
 - **Changing a field** needs a `let mut` variable and a `mut` field. Spread always works, because it builds a new record rather than changing one.
-- **Optional fields** (`age?: int`) can be left out when building a record and are read as `option<int>`. Writing `age: 54` stores `Some(54)`, and `age: ?maybeAge` passes an existing `option`. `{}` is an empty block, of type `unit`, not a record, so a record whose fields are all optional names one of them: `Search({q: ?None})`.
+- **Optional fields** (`age?: int`) can be left out when building a record and are read as `option<int>`. Writing `age: 54` stores `Some(54)`, and `age: ?maybeAge` passes an existing `option`. Where a record whose fields are all optional is expected, `{}` is that record, every field `None`: `Search({})` is `Search({q: ?None})`, and so are `let o: opts = {}` and `render({})` (D331, not built yet). Anywhere else `{}` is an empty block, of type `unit` (`let u = {}`, `Some({})`). In a pattern, `Search({})` matches any payload, as a record pattern may name only some fields; `Search` alone is the constructor as a function in an expression, and an error in a pattern.
+- **Constructor names** are unique per type, not per module: two types of one module may each have a `Center` (D331, not built yet). A constructor written without its module is chosen in three steps, in an expression and in a pattern alike:
+  1. where the expected type is known and is a variant, that type's constructor, whether it is in scope or not: `let r: Routes.t = Home` needs no `open Routes`;
+  2. otherwise the one constructor of that name in scope;
+  3. when more than one is in scope, an error that names them (`` `Center` is a constructor of `align` and of `textAlign` ``) and suggests an annotation (`let x: align = Center`).
+
+  The expected type is known from an annotation, a parameter of the function called, a record field whose type is known, the function's return type, the other side of a comparison, and a `switch` over a value whose type is known, read from top to bottom. `let x = Center`, and a parameter without an annotation that is switched on at once, give none, so steps 2 and 3 decide. A module name chooses as always (`Display.None`). A `switch` that misses a constructor names its type beside it when the name belongs to more than one type in scope.
 - **In JSON,** an optional field that is `None` is left out entirely, while a plain `option` field is sent as `null`.
 - **Field shorthand:** a field whose value is the variable of the same name is written once, in a record as in a pattern: `{email, name: form.name}` is `{email: email, name: form.name}`, and `let {name, id} = user` binds both fields. One name alone in braces is a block, as in ReScript: `{name}` is the value of `name`, so a record with one field is written `{name: name}`. In a pattern, `{name}` is that one field, as in `Circle({radius})`.
 
@@ -292,8 +300,11 @@ type appError = Database(dbError) | Network(Http.httpError)
 | `Iterable<'a>` | `for x in ...` | Collections, ranges, channels; other types by `impl` |
 | `From<'a>` | Error conversion used by `?` | `@deriving(From)`, or `impl` |
 | `Http.Route` | Routing, links and htmx attributes from a value | `@deriving(Http.Route)` |
-| `Json.Codec` | A value's JSON form, both ways | `@deriving(Json)`; `Json.t` itself |
+| `Json.Codec` | A value's JSON form, both ways | `@deriving(Json)`; `Json.t` itself, `string`, `bool`, the numbers, and `array`, `option` and `Map.t<string, 'a>` of such types (D323, not built yet) |
 | `Query.Table` | A record as a table that `Query` reads and writes | `@deriving(Query.Table)` |
+| `Validate.Rules` | Checks of a value's contents, run by `Validate.check` (not built yet) | `@deriving(Validate)` |
+| `Http.Schema` | The schema of a type's JSON, for `hex api` (not built yet) | `@deriving(Http.Schema)`; the built-in types beside the trait, as for `Json.Codec` |
+| `Http.Contract` | A record as the contract of routes: the body and the answer of each (not built yet) | `@deriving(Http.Contract)` |
 
 - **Overriding:** an `impl` of an automatic trait replaces the structural one, for example to compare users by id only. A type with its own `Eq` needs its own `Ord` and `Hash` too before it is ordered or used as a key. A type with only its own `Ord`, to sort by name for example, keeps the structural `==`: two values may then be neither less nor greater than each other and still not be equal.
 - **Opting out:** `@noShow` prints a type as `<hidden>`, useful for secrets; `@noEq` removes equality, ordering and hashing. (`@noWildcard`, the third bare attribute of a type, is about `switch`; see section 6.)
@@ -313,26 +324,29 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 
 ### Deriving
 
-`@deriving(...)` asks the compiler to write routine code for a type, so it never has to be written by hand. `Eq`, `Ord`, `Hash` and `Show` need no annotation; the others are opt-in, because not every type should become JSON or a database row.
+`@deriving(...)` asks for routine code written from the shape of a type, so it never has to be written by hand: by the compiler, or by a derive written in Hex (Custom deriving, below). `Eq`, `Ord`, `Hash` and `Show` need no annotation; the others are opt-in, because not every type should become JSON or a database row.
 
-| Annotation | Compiler writes |
+| Annotation | Writes |
 | --- | --- |
-| `@deriving(Json)` | `toJson` and `fromJson` (`createFromJson` and so on for types other than `t`), and the trait `Json.Codec` with both, so `Http.json` and `Http.Request.jsonAs` take the type (D207) |
+| `@deriving(Json)` | The trait `Json.Codec`, so `Json.toJson(value)`, `Json.fromJson(json)` (its type from an annotation), `Http.json` and `Http.Request.jsonAs` take the type (D207; D329, not built yet) |
 | `@deriving(From)` | `From` implementations for each wrapped error, so `?` converts errors |
 | `@deriving(Flag)` | A command-line parser for a record (`--port 8080`) |
 | `@deriving(Sql)` | Conversion between database rows and a record |
 | `@deriving(Query.Table)` | A table for typed queries, its value, and the type of a row to insert |
 | `@deriving(Http.Route)` | Routing and links for a variant of HTTP routes |
+| `@deriving(Http.Contract)` | For a record of routes: the body and answer of each, the type of their handlers and a typed client (Standard library, section 5; not built yet) |
+| `@deriving(Http.Schema)` | The trait `Http.Schema`: the schema of the type's JSON, for `hex api` (not built yet) |
+| `@deriving(Validate)` | The trait `Validate.Rules`: checks of a value's contents, from rules written as attributes (Standard library, section 6; not built yet) |
 
-A derive is named by what declares it, and the name is looked for like any other (section 9): a trait, such as `From`, or a module that declares a derive, such as `Json`, which gives both directions. A name that `[modules]` gives a built-in module works too (`@deriving(HexSql)`), and a module of the package named `Json` hides the core one. The attributes of a derive are named after it: `@Json.key` belongs to `@deriving(Json)` (D151).
+A derive is named by what declares it, and the name is looked for like any other (section 9): a trait, such as `From`, or a module that declares exactly one derive, such as `Json`, whose derive implements `Json.Codec`. A module that declares several is named by trait (D329). A name that `[modules]` gives a built-in module works too (`@deriving(HexSql)`), and a module of the package named `Json` hides the core one. The attributes of a derive are named after it: `@Json.key` belongs to `@deriving(Json)` (D151).
 
-On a type with derives, and on its constructors and fields, an attribute may also be written without the derive's name (D177): `@key("id")` is looked for among the attributes of the derives the type names, and is `@Json.key` when `Json` is the one that has it. Both forms are valid and mix on one type. When two of the type's derives have the attribute, as `@case` of `Json` and `Sql`, the short form is an error that names both full forms (`@Json.case` or `@Sql.case`). The decorators of the language (`@deriving`, `@noShow`, `@noEq`, `@noWildcard`) always mean the language's: no derive has an attribute named like one.
+On a type with derives, and on its constructors and fields, an attribute may also be written without the derive's name (D177): `@key("id")` is looked for among the attributes of the derives the type names, and is `@Json.key` when `Json` is the one that has it. Both forms are valid and mix on one type. When two of the type's derives have the attribute, as `@case` of `Json` and `Sql`, the short form is an error that names both full forms (`@Json.case` or `@Sql.case`). The decorators of the language (`@deriving`, `@noShow`, `@noEq`, `@noWildcard`, `@attribute`) always mean the language's: no derive has an attribute named like one.
 
 - **No order:** `@deriving(Json, Sql)` is the same as `@deriving(Sql, Json)` and as two `@deriving` lines. Each derive reads the type alone and is checked on its own, so one that fails leaves the others (D152).
 - **Errors:** a derive named twice on one type; a derive together with an `impl` of the same trait written by hand for the type; an attribute whose derive the type does not have, such as `@Json.key`, or `@key`, without `@deriving(Json)`; and a short attribute that more than one derive of the type has.
 - **Nothing implied:** a derive never turns on another one. What the annotations of a type say is all that happens to it.
 
-`@deriving(Json)` maps a type field by field with fixed rules. Every field's type must also support JSON, or compilation fails.
+`@deriving(Json)` maps a type field by field with fixed rules. Every field's type must also implement `Json.Codec`, or compilation fails.
 
 | Hex type | JSON |
 | --- | --- |
@@ -363,6 +377,17 @@ type user = {
 - `@Json.key(name)` renames one field; `@Json.skip` leaves an optional field out; `@Json.default(value)` fills a missing key, with a literal of the field's type (`@Json.default(0u8)` for a `u8`, D209).
 - `@Json.string` sends a number as a string, for 64-bit ids read by JavaScript clients, which lose precision above 2^53. It works on every number type.
 - A number outside its type's range, a fraction for an integer type, or a number beyond the range of `f32` does not decode: the error names the type, its range and the number, as in `expected u8 (0 to 255) at $.age, found 300` (D209).
+
+**`Json.Codec` for the built-in types** (D323, not built yet). `Json` implements the trait for `string`, `bool` and every number type, and, where `'a` implements it, for `array<'a>`, `option<'a>` and `Map.t<string, 'a>`. A field of these types is read and written through them, and a value of them goes where a `Json.Codec` is expected: `Http.json(notes)` takes an `array<note>`, and `let ids: array<int> = Json.fromJson(json)?` reads one. `Set`, tuples and `result` have none.
+
+```rescript
+@deriving(Json)
+type note = {id: int, title: string}
+
+let send = (notes: array<note>) => Http.json(notes)
+let print = (n: note) => Json.print(Json.toJson(n))
+let read = (json: Json.t): result<note, Json.decodeError> => Json.fromJson(json)
+```
 
 `@deriving(Sql)` (D115) works on a record: `userToSql(user)` gives its fields as named arguments for `:name` placeholders (`array<(string, Sql.value)>`), and `Sql.rows` reads each row of a result into the record. A column holds `int`, `float`, `string`, `bool`, `bytes`, an `option` of one of them (NULL is `None`), or a variant without payloads (the constructor's name as text); any other field is a compile error. Columns are named like the fields; `@Sql.case("snake_case")` renames all of a type's columns and `@Sql.column(name)` one. A missing column, or a value of another type, is `Sql.Decode`, naming the column.
 
@@ -419,22 +444,85 @@ type t =
 
 - **Parameters.** A field named in the path (`:id`) is read from the path, and the others from the query string. Its type must be one that text can be read into: `int`, `string`, another number, or a variant without payloads, read by the name of its constructor. A field of the path cannot be optional; one of the query string can, and is `None` when the query leaves it out.
 - **Checked when compiling:** every path starts with `/` and has no empty segment, every `:name` of a path is a field of the record, and two routes that the same request could match are an error: the same method and the same segments, whatever the parameters are named. A static segment beside a parameter (`/users/me` and `/users/:id`) is not: the static one is taken first. Errors point at the path or the field.
-- **The derive implements `Http.Route` for the type** (D150), a trait with a route's method (`Http.Route.method`), its path with its query string (`Http.Route.href`), and the reading of a request into a route (`Http.Route.parse`). `Http.routes`, `Http.href` and `Htmx.request` use it (Standard library, section 5). What a route is answered with is not part of the type.
+- **The derive implements `Http.Route` for the type** (D150), a trait with a route's method (`Http.Route.method`), its path with its query string (`Http.Route.href`), and the reading of a request into a route (`Http.Route.parse`). `Http.routes`, `Http.href` and `Htmx.request` use it (Standard library, section 5). What a route is answered with is not part of the type: a contract beside it, a record with `@deriving(Http.Contract)`, gives that (D330; Standard library, section 5).
 
-**Custom deriving** comes after v0.1, through compile-time reflection (D150): a derive is ordinary Hex code that implements a trait from the shape of a type, and `@deriving(Encode)` names that trait. The type of each field stays abstract in the derive and is used only through the traits its `where` names, so the derive is checked once where it is written, and an error for a type that uses it points at the field. Monomorphization turns it into specialized code as fast as hand-written. Macros that rewrite source code, like Rust's procedural macros or ReScript's PPX, are deliberately avoided, because they slow compilation and produce confusing errors.
+### Custom deriving
+
+A derive written in Hex implements a trait from the shape of a type (D150, D329; not built yet). It is an item, `derive Trait for record` or `derive Trait for variant`, written in the module of its trait, one block per shape, and `@deriving(Trait)` on a type asks for it.
 
 ```rescript
-// Sketch for a later version; the syntax is not decided
 pub trait Encode = { let encode: self => Json.t }
 
-derive Encode for 'a where 'a: Record, fields<'a>: Encode = {
+pub derive Encode for record where 'field: Encode = {
   let encode = value =>
-    Json.object(Type.fields(value)->Fields.map(f => (f.name, encode(f.value))))
+    Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))
+}
+
+pub derive Encode for variant where 'field: Encode = {
+  let encode = value =>
+    Constructors.match(value, c =>
+      Json.object([
+        ("tag", Json.string(c.name)),
+        ("value", Json.array(Fields.map(c, f => Encode.encode(f.value)), x => x)),
+      ]))
 }
 
 @deriving(Encode)
 type user = {id: int, name: string}
 ```
+
+- **`self` and `'field`.** Inside a block, `self` is the type that asks for the derive, as in a trait, and `'field` is the type of the field at hand, which has what the `where` requires; a block without `where` requires nothing of the fields. A derive with only a `record` block refuses a variant, with an error at its `@deriving`.
+- **Checked once.** The body is checked where it is written, with `self` and `'field` abstract, so a field is used only through the traits the `where` names, and `value.id` is an error: "a derive is written for every record, so it cannot name a field". When a type that asks for the derive is made concrete, the lambda of each intrinsic is unrolled into code for each field and inlined, as fast as hand-written code, and nothing is left to reflect on while the program runs. These lambdas run on the spot, so they may change a `let mut` variable (section 5).
+- **Generic types.** A derive puts the requirement of its `where` on each type parameter too (D152): a `page<'a>` with `@deriving(Encode)` implements `Encode` where `'a` does.
+
+The intrinsics are in the core modules `Fields` and `Constructors`:
+
+| Intrinsic | Gives |
+| --- | --- |
+| `Fields.map(v, f => x)` | An array of one result per field of `v`, in order |
+| `Fields.fold(v, init, (acc, f) => acc)` | The fields of `v` folded in order |
+| `Fields.build(f => x)` | A new value; the lambda gives each field's value, a `'field` |
+| `Fields.tryBuild(f => r)` | The same from a lambda that gives a `result<'field, 'e>`, stopping at the first `Error` |
+| `Fields.list(f => x)` | The fields walked without a value |
+| `Constructors.match(v, c => x)` | Which constructor `v` is; its payload is read with `Fields.map(c, ...)` and `Fields.fold(c, ...)` |
+| `Constructors.find(name, c => x)` | An `option`: the constructor of that name, whose value `Fields.build(c, ...)` and `Fields.tryBuild(c, ...)` build inside it |
+| `Constructors.list(c => x)` | The constructors walked without a value |
+
+- **A field** `f` has `f.name`, `f.index`, `f.optional`, `f.value` (not in `build` and `list`), `f.attrs` (below) and `f.type`, a witness of its type (`Type.t<'field>`), so a trait function that takes no value, such as `let schema: Type.t<self> => Http.Schema.t`, can be called for a field's type. **A constructor** `c` has `c.name`, `c.index`, `c.payload` (`None`, `Tuple` or `Record`) and `c.attrs`, and `self.attrs` holds the attributes of the type. All of them are literals once unrolled, and a branch over them that cannot be taken is dropped.
+- **Payloads** are read as fields: by name for a record payload, and as `"0"`, `"1"` and so on for one by position.
+- **Optional fields** (`age?: int`): `Fields.map`, `fold`, `build` and `tryBuild` take `~optional=`, a second lambda for them, in which `f.value` is an `option<'field>` and `'field` is the type written (`int`); in `build` it gives an `option<'field>`. Without `~optional`, such a field goes to the first lambda as an `option<int>`.
+
+**Attributes** of a derive are functions of its block marked `@attribute(...)` with the places they go: `Type`, `Constructor`, `Field` or `OptionalField`. One written on a type is checked as a call where it is written: `@min(0)` on `priority: int` is the call `min(0)` with `'field` as `int`, so its argument has the field's type, and one whose `where` the field's type does not meet, as `@maxLength(1)` on an `int`, is an ordinary trait error that points at the attribute. An attribute that takes nothing is a value: `let skip = ()`.
+
+- **Reading them.** The derive reads its attributes by name: `f.attrs.min` is an `option` of what the call gave, `Some` or `None` as known when the type is unrolled. It reads the attributes of another derive that is `pub` by that derive's name, `f.attrs.Json.key`, which is `None` when the type does not ask for that derive; writing attributes follows the rules above (D152).
+- **The same rules** as for the built-in derives: the short form (`@min` for `@Validate.min`), the decorators of the language, and an attribute written twice (D177, D178). An attribute that names a type, as `@Query.Table.references(user)`, is for built-in derives only.
+- **Paths** to a field, for messages, are built by the derive's code from `f.name` and the indexes it holds.
+
+```rescript
+pub trait Redact = { let redact: self => Json.t }
+
+pub derive Redact for record where 'field: Json.Codec = {
+  @attribute(Field)
+  let hide = ()
+
+  let redact = value =>
+    Json.object(Fields.map(value, f =>
+      switch f.attrs.hide {
+      | Some(_) => (f.name, Json.string("***"))
+      | None => (f.name, Json.toJson(f.value))
+      }))
+}
+
+@deriving(Redact)
+type login = {user: string, @hide password: string}
+```
+
+- **Where a derive lives.** A `derive` is private, `pub(package)` or `pub`, and is written in the module of its trait, one block per shape. So two derives never implement one trait for a type, and `@deriving(X)` beside an `impl X` written by hand stays an error.
+- **Naming it.** `@deriving(Encode)` names the trait, or a module that declares exactly one derive (above); one of another package is named through the package, as `@deriving(Slugify.Encode)`.
+- **Permission.** `@deriving` is written on the declaration of a type, by its module, and that is the permission: the derive reads every field of the type, also of an `opaque` one. A derive never names a field, and nothing gives a derive to a type of another module.
+- **Errors** for a type that asks for a derive point at the field, the constructor or the attribute: ``field `s` of `user` is a `secret`, which has no `Encode` ``, with the help to add `@deriving(Encode)` to `secret` when the trait has a derive.
+
+A derive reads and builds values field by field and constructor by constructor. What else the built-in derives do stays in the compiler and is not open to derives written in Hex: computing and checking at compile time (the paths of `Http.Route`, or an error of a derive's own other than a type error), making new types (the insert type of `Query.Table`, the handlers and client of `Http.Contract`), and reading lambdas as code (`Query`). Macros that rewrite source code, like Rust's procedural macros or ReScript's PPX, are deliberately avoided, because they slow compilation and produce confusing errors.
 
 ## 9. Modules and visibility
 
@@ -481,7 +569,7 @@ The test file of a module (`Geometry.test.hex`, Standard library, section 7) see
 - A file built on its own, with no `hex.toml` (`hex build hello.hex`), sees only the `.hex` files beside it, not those in folders below.
 - **There is no `import`.** A module is used by its name, and the name is looked for in four places, in this order: the package's own modules; the names of its `hex.toml`, which are its dependencies, each named by the last part of its name or by `as`, and the names `[modules]` gives (section 13); the modules built into the compiler, such as `Http` and `Fs` (Standard library, section 2); and the core modules (`Array`, `Json` and the others of the Standard library, section 3). An earlier place hides a later one, with no error, so a module added to a later compiler never breaks a program: `src/array.hex` is `Array` in its package. When a name is not found in such a module, the error says which file the module is and what it hides. A module of a dependency stays under the dependency's name, as in `Slugify.Text`, in whatever folder of that package its file is. A dependency may not have the name of a core module: that is an error that suggests `as`.
 - A package sees its own dependencies only, not those of the packages it depends on.
-- `open` brings `pub` items into scope; inside a block it lasts only for that block.
+- `open` brings `pub` items into scope; inside a block it lasts only for that block. A name it brings is no definition of the module, so a module that opens `Html.Css.Selector` may define a constructor `Small` of its own. Where no type is expected, the module's own definition wins over one from `open`, and a later `open` over an earlier one, as for other names; where a type is expected, that type's constructor is taken (section 7; D331, not built yet).
 - `include` copies another module's items into the current one.
 
 ## 10. Ownership and memory
@@ -659,6 +747,7 @@ pub let main = (args: array<string>): result<unit, appError> => {
 - If `main` returns an `Error`, Hex prints it through `Show` and exits with status 1; if `main` itself panics, the program exits with status 101.
 - Tests live in `.test.hex` files beside the code they test and run with `hex test`; the Standard library, section 7, gives the conventions.
 - `hex.toml` pins the language version, so new editions never silently change old code.
+- **Files read when building** (D326, not built yet): a program can hold the contents of a file, read when it is built, through a function of the standard library that takes a literal path and gives one file, as a `string` or as `Bytes`. The path starts at the package's folder, and one outside it is refused; a file that is not there is a compile error at the call. A change to the file rebuilds what uses it, and `hex publish` puts the file in the archive.
 
 ### hex.toml
 
@@ -789,7 +878,7 @@ Choices made for v0.1, with the main alternative to each.
 | Record extension | Type spread copies fields into a new nominal type; no subtyping | Structural subtyping, as in TypeScript extends |
 | Generics | Monomorphization in every build | Dictionary passing in debug builds |
 | Errors | result only, converted by From | A fail effect |
-| Custom deriving | Built-in derives in v0.1; compile-time reflection later | Source-rewriting macros, like Rust proc macros or ReScript PPX |
+| Custom deriving | A derive written in Hex implements a trait from the shape of a type and is checked once; computing at compile time, making types and reading lambdas stay with the built-in derives | Source-rewriting macros, like Rust proc macros or ReScript PPX |
 | Sequences | array only; \[x, ...rest\] takes a slice without copying | A built-in linked list with list{} syntax |
 | Concatenation | String interpolation and functions such as Array.concat | A ++ operator, as in ReScript |
 | Mutation | let mut with copy-on-write; no unique keyword | Unique ownership checked at compile time, as in Rust |

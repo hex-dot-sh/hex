@@ -46,6 +46,7 @@ Core holds the modules every file sees. `Json`, `Console`, `Task`, `Shared`, `Sh
 | `Map`, `Set` | Like JS `Map` and `Set`: hash tables in insertion order, changed in place through `let mut`; keys use the built-in `Hash` and `Eq`. Two maps or two sets with the same contents are `==` and hash the same, whatever order they were filled in and whatever was deleted on the way; only Show keeps the insertion order. Plus `Map.update(m, key, default, f)`, which JS lacks: one lookup, and `f` gets the value with no other holder, so `(mut xs) => { xs->Array.push(x); xs }` groups in linear time (D319) |
 | `Iter` | Lazy iterators, fused into plain loops in a release build. Sources: `fromArray`, `fromMap`, `fromSet`, `range`, `fromChannel`; stages: `map`, `filter`, `take`, `skip`, `takeWhile`, `flatMap`, `zip` (with an array), `enumerate`; ends, which run the iterator: `forEach`, `reduce`, `find`, `some`, `every`, `toArray`, and `for x in` (D157) |
 | Standard traits | `Eq`, `Ord`, `Hash`, `Show`, `Num`, `Iterable`, `From` (Language reference, section 8) |
+| `Fields`, `Constructors` | The intrinsics of a derive written in Hex: reading and building a value field by field and constructor by constructor (Language reference, section 8; not built yet) |
 | `Error` | Application errors: a message with a chain of causes, built with context and fail (see Errors below) |
 
 ### JavaScript names
@@ -108,7 +109,7 @@ The system modules cover what Go's `os`, `path`, `os/exec` and `time` packages a
 | --- | --- | --- | --- |
 | `Fs` | `hex/fs` | Read and write files as text or `Bytes`, directories (`mkdir`, `readDir`, `copy`, `remove`), metadata, temp files, watching; `Fs.openFile` gives a `File` handle (`hex/file`) | `Fs.fsError` |
 | `Path` | `hex/path` | Like Node `path`, with POSIX rules: `join`, `resolve`, `dirname`, `basename`, `extname`, `normalize`, `relative`, `isAbsolute`, `parse`, `sep`; pure, except that `resolve` and `relative` start from `Env.cwd` (D155) | Nothing |
-| `Env` | `hex/env` | Environment variables, working directory | Nothing; lookups return `option` |
+| `Env` | `hex/env` | Environment variables, working directory; `Env.all`, and `Env.load` for a typed configuration (below) | Nothing; lookups return `option`; `Env.load` returns a `result` |
 | `Process` | `hex/process` | `Process.run(cmd, args)`, and `Process.spawn` with pipes; exit codes and signals; options as Node's `child_process.spawn` (`~cwd`, `~env`, `~stdin`); never through a shell | `Process.processError` |
 | `Time`, `Duration` | `hex/time`, `hex/duration` | Wall clock and monotonic clock for measuring, `Duration`, formatting | Nothing |
 | `Date` | `hex/date` | Calendar dates like JS `Date`: `Date.make()`, `getFullYear`, `getMonth`, `setDate`, `toISOString`; local time, UTC and named time zones | Nothing; `Date.fromString` returns `option` |
@@ -141,6 +142,27 @@ Log.info(`invoice due ${due->Date.toISOString}`)
 - **Named time zones** (D107, D170): `Date.toLocaleString(~timeZone="Asia/Jakarta")` and the getters that take a zone (`Date.getHours(d, ~timeZone=z)`, with `z` from `Date.zone("Asia/Jakarta")`) read the system's zone database, `TZDIR` or `/usr/share/zoneinfo`. Names are read as `Intl` reads them: IANA names in any case, `UTC`, and offsets such as `+07:00`. `[build] tzdata = true` in `hex.toml` puts a copy of the database in the binary, used where the system has none, such as a `scratch` container. Without that line the binary does not grow, and a named zone on a machine with no database is an `Error` (`Date.NoDatabase`) that suggests it.
 - **`Path` and `Process`** follow POSIX and Unix for now; Windows comes with the Windows port (D113).
 
+**Configuration from the environment (D156, not built yet).** `Env.all()` is a `Map.t<string, string>` of every variable, a value that is not UTF-8 read with U+FFFD as `Env.get` reads it. `Env.load()` reads them into a record with `@deriving(Json, Validate)`, whose type comes from an annotation, and checks it (section 6, Validation):
+
+```rescript
+@deriving(Json, Validate)
+type config = {
+  @min(1) @max(65535) port: int,
+  @url databaseUrl: string,
+  debug?: bool,
+}
+
+pub let main = _ => {
+  let config: config = Env.load()?   // PORT, DATABASE_URL and DEBUG
+  Server.run(config)
+}
+```
+
+- **Names:** a field is read from the variable of its name in upper snake case: `databaseUrl` from `DATABASE_URL`. A variable that is empty (`PORT=`) is taken as not set.
+- **Text, strictly:** an integer is plain decimal (`"8080"`, `"-1"`; not `"08080"`, `"1e3"` or `"8080 "`), and one outside its type's range is refused, not cut or turned into a float (`"300"` for a `u8`); a float is a JSON number, and NaN, infinity and a number too large for a float are refused, while `"-0"` is valid; a `bool` is `"true"` or `"false"`; a `string` is taken as it is. A missing optional field is `None`, a missing required one an error. An array, a nested record or a variant cannot be read from a variable, and is an error that says so. The `Json.Codec` of the built-in types reads these texts (Language reference, section 8), so the type's own `@deriving(Json)` reads the variables as it reads JSON.
+- **Errors:** reading stops at the first variable that is missing or malformed, and names it; once all are read, every rule of `Validate` that fails is reported, each with its variable's name. With `?` in `main`, the program stops with a status other than 0 before it serves anything; a `panic` stays for bugs.
+- **Tests:** `Env.load` reads `Env.all`, so `Env.withVars` (section 7) sets what it sees.
+
 ## 5. Network modules
 
 `Http` is meant to run production services directly, the way Go's `net/http` does, with no framework required.
@@ -150,7 +172,7 @@ Log.info(`invoice due ${due->Date.toISOString}`)
 | `Net` | `hex/net` | Like Node `net`: TCP servers (`Net.listen`, `Net.serve`) and sockets (`Net.connect`, `read`, `write`, `end`) | `Net.netError` |
 | `Dns` | `hex/dns` | Like Node `dns`: `Dns.lookup` through the system resolver | `Net.netError` |
 | `Dgram` | `hex/dgram` | Like Node `dgram`: UDP sockets with `bind`, `send` and `receive` | `Net.netError` |
-| `Http` | `hex/http` | Client shaped like WHATWG `fetch` (`Http.fetch`, `Http.Response`, `Http.Headers`) with pooling and redirects; server with router, typed routes, middleware, cookies (`Http.Cookie`), streaming bodies and server-sent events, WebSockets (`Http.WebSocket`), static files and form parsing (`Form`, `hex/form`); HTTP/1.1 and HTTP/2 | `Http.httpError` |
+| `Http` | `hex/http` | Client shaped like WHATWG `fetch` (`Http.fetch`, `Http.Response`, `Http.Headers`) with pooling and redirects; server with router, typed routes, route contracts with a typed client, middleware, cookies (`Http.Cookie`), streaming bodies and server-sent events, WebSockets (`Http.WebSocket`), static files and form parsing (`Form`, `hex/form`); HTTP/1.1 and HTTP/2 | `Http.httpError` |
 | `Tls` | `hex/tls` | Like Node `tls`: TLS 1.2 and 1.3 for clients (`Tls.connect`) and servers (`Tls.createSecureContext`, `Tls.serve`), certificate loading | `Tls.tlsError` |
 | `Url` | `hex/url` | Like WHATWG `URL` and `URLSearchParams`: `Url.parse`, getters and in-place setters, `Url.SearchParams`, `encodeURIComponent`; pure | `Url.urlError` |
 | `Mime` | `hex/mime` | Content types by file name: `Mime.fromPath(path)` gives `option<string>` by the last extension (`text/html`, no parameters; `None` when the small built-in table, about 40 web, image, font, archive, audio and video types, lacks it), `Mime.extension(mime)` the first extension without its dot; pure (D224) | Nothing |
@@ -164,7 +186,7 @@ let app =
   ->Http.get("/health", _ => Ok(Http.text("ok")))
   ->Http.get("/users/:id", req => {
       let id = req->Http.param("id")->Int.parse->Option.okOr(BadRequest)?
-      Ok(Http.json(Db.findUser(id)?->User.toJson))
+      Ok(Http.json(Db.findUser(id)?))
     })
 
 pub let main = _ => {
@@ -174,7 +196,7 @@ pub let main = _ => {
 
 // Client
 let res = Http.fetch("https://hex.sh/api/version", ~timeout=Duration.seconds(5))?
-let version = res->Http.Response.json?->Version.fromJson?
+let version: Version.t = res->Http.Response.json?->Json.fromJson?
 ```
 
 - **Handler errors:** a handler returns `result<response, 'e>`; `Error` values go to the router's `~onError` function, which turns them into responses, and unmapped errors are logged and become a 500.
@@ -203,7 +225,8 @@ let version = res->Http.Response.json?->Version.fromJson?
   - **Files:** a `Form.file` is `{name, filename, contentType, size, contents}`: the field's name, the file name without the folders some clients send (empty for a field left empty), the type the client gave (`application/octet-stream` when none) and the size. `Form.getFile`, `getAllFiles` and `files` find them, `Form.bytes`, `text` and `saveTo` read and keep them; `get`, `getAll`, `entries`, `keys` and `values` see only text fields, `has` both. `Form.makeFile` and `appendFile` build a form with files, and `Http.Request.post(target, ~form)` (also `patch` and `query`) sends it to `Http.test` as a browser does.
   - **Read as it arrives:** the server does not read a multipart body before the handler, so it may be larger than the server's 1 MB; `formData` reads it from the connection as it asks, once, and answers `Expect: 100-continue` then. A file of 64 KB or less is kept in memory, a larger one is written as it comes to a temporary file in `TMPDIR` (else `/tmp`), readable by its owner only, which the server removes once the answer is written: a handler keeps an upload with `Form.saveTo`. What the handler leaves unread is read and dropped, up to 1 MB, so the connection serves its next request; more, or a client still waiting for `100 Continue`, closes it. `Http.Request.bytes`, `text` and `json` read such a body whole up to 1 MB, and panic for a larger one, or once `formData` has read it.
   - **Errors:** a body of another content type is `UnsupportedMediaType` (a form is urlencoded or multipart; JSON is `application/json` or `application/...+json`), a larger body than `~maxBytes` (or text fields over 1 MB together) `BodyTooLarge`, more files `TooManyFiles`, a malformed form `InvalidForm` (also over 1000 parts, or a part's head over 16 KB), and JSON that does not read `JsonBody(Json.decodeError)`, whose path names the field that is wrong (`expected int at $.items[1].id, found string`). A router without `~onError` answers a body refused for its type with 415 and one too large with 413, logged at `WARN`; `Http.errorStatus(e)` gives the status of each error for an `~onError` that answers them itself.
-  - **Writing:** `Http.json(value)` takes a `Json.t` or a value of a type with `@deriving(Json)`: any `Json.Codec`.
+  - **A form as a record (D154, not built yet):** `Http.Request.formAs(req)` reads the text fields of a form into a type with `Json.Codec`, as `jsonAs` reads JSON, its type from an annotation, and gives `result<'a, httpError>`. Each text is read by the rules of `Env.load` (section 4); a file field is not read this way.
+  - **Writing:** `Http.json(value)` takes a `Json.t` or a value of a type with `@deriving(Json)`: any `Json.Codec`, an array of them included (D323, not built yet).
   - **JSON from htmx:** htmx 4 has no `json-enc` extension; a page that sends a form as JSON sets the body in `htmx:before:request`, after htmx has gathered the form, as the examples do.
 - **Static files (D222–D224):** `Http.static(dir, ~prefix="/", ~cacheControl="no-cache")` serves the files of a folder for `GET` and `HEAD` under `~prefix`. It is tried before the routes, and a path with no file in it goes on to them as if it were not there, so `~prefix="/"` and a route `/:name` work together; several folders are tried in the order they were added, and a second one with the same prefix panics. Nothing is served that a router does not name: a `public/` folder is served because a line says so.
   - **Answers:** `Content-Type` from `Mime.fromPath` (`charset=utf-8` added for text, JSON and XML; `application/octet-stream` for an extension it lacks), `Content-Length`, `Accept-Ranges: bytes`, a strong `ETag` made of the size and time of change (`"b-1a226a43470"`), `Last-Modified` and `Cache-Control` (`""` sends none). `If-None-Match` (weak comparison, a list, `*`) or, without it, `If-Modified-Since` gives `304`. One `Range` (`a-b`, `a-`, `-n`) gives `206` with `Content-Range`, unless `If-Range` (a strong tag, or the date) names another file; a range that starts past the end gives `416` with `Content-Range: bytes */size`, and several ranges, another unit, or a malformed header the whole file with `200`. A file of up to 1 MB is read at once; a larger one, and every `HEAD`, goes out from the disk 64 KB at a time with its `Content-Length` known (a stream's `content-length` is sent as it is, in HTTP/1.1 and HTTP/2).
@@ -264,7 +287,54 @@ let add = Html.form([Htmx.request(Routes.AddTodo)], [])
 - **Beside routes written as strings:** a request goes to a typed route when no route written as a string takes it. It is a 404 when nothing takes it, and a 405 with `allow` when a route takes it with another method. A `HEAD` request is answered by the `GET` route.
 - **A handler answers as any handler does,** with `Http.html`, `Http.json` or another response, and reads a body with `Http.Request.formData` or `Http.Request.jsonAs`.
 - **How it works:** the derive makes the type an `Http.Route`, a trait: `Http.routes` reads a request into a route, `Http.href(route)` gives its path, and `Htmx.request(route)` its method and path.
-- **What a route answers with is not part of it.** A typed call from another program, and the check that a branch answers with a type its route promises, come later (D143).
+- **What a route answers with is not part of it.** A contract, written beside the routes, gives some of them a body and an answer, checked handlers and a typed client (below).
+
+### Route contracts
+
+A contract is a record type with `@deriving(Http.Contract)` that names the routes of a variant with `@routes` and gives each of them its answer: a table of types, beside the routes and apart from them (D143, D330; not built yet). Below, it is a member `contract` of a workspace, which the server `api` and the client `web` both depend on.
+
+```rescript
+// contract/src/Api.hex
+@deriving(Http.Contract)
+@routes(Routes.t)
+pub type t = {
+  user: Note.user,                                        // GET /users/:id answers a Note.user
+  apiNotes: array<Note.summary>,
+  addTodo: Todo.create => result<Todo.t, Todo.rejected>,  // a body, then the answer
+}
+```
+
+```rescript
+// api: a handler that is missing, or of another type, is a type error
+let handlers: Api.handlers<appError> = {
+  user: (_req, {id}) => Users.find(db, id),
+  apiNotes: (_req, {q}) => Feed.notes(db, q),
+  addTodo: (_req, todo) => Todos.add(db, todo),   // Ok(Error(TitleEmpty)) is a 422
+}
+let app = Http.router(~onError=AppError.toResponse)->Http.contract(handlers)->Http.routes(pages)
+
+// web
+let api: Api.client = Http.client("http://api:8080")
+let user = api.user({id: 3})?             // from result<Note.user, Http.callError>
+let added = api.addTodo({title: "Milk"})? // result<Todo.t, Todo.rejected>
+```
+
+- **The table.** A field is named after a constructor of the routes, with its first letter in lower case, and its type is what the route answers; a function type means the route takes a body, and gives the body's type, then the answer's. A constructor without a field is a route without a contract, answered as any typed route is. The derive checks that every field has its constructor (``no route `Usr` in `Routes.t` ``, with the nearest name), that a `GET` takes no body, and that every type of the table has `Json.Codec` and `Http.Schema`; a type without `Http.Schema` is an error at its field, which suggests adding it, as a derive turns on no other. The variant of the routes is not touched.
+- **Beside the type** the derive adds `handlers<'e>` and `client`. `handlers<'e>` is a record with one function per field, which takes the request, the route's parameters when it carries them, and the body when it has one, and returns `result<answer, 'e>`.
+- **Serving.** `Http.contract(r, handlers)` answers the routes of the contract, before `Http.routes`, so their requests never reach its `switch`. That `switch` must still be complete over its type: routes with a contract go in a variant of their own, which the contract names, or the `switch` passes them on, `| Routes.User(_) | Routes.AddTodo as route => Http.Contract.handle(handlers, req, route)`. A body is read as `Http.Request.jsonAs` reads it, so one that does not read is a 400 or a 415 (D207). The answer is JSON with 200. An answer of type `result<'a, 'r>` is sent as JSON either way, `Ok` with 200 and `Error` with 422, so a handler returns `Ok(Error(TitleEmpty))`; the handler's own `Error`, its `'e`, goes to the router's `~onError`, as for any handler. No status is chosen per error type.
+- **The client.** `Http.client(baseUrl)` gives a `client`: one function per field, over `Http.fetch`, which takes the route's parameters (`api.user({id: 3})`) or its body (`api.addTodo({title: "Milk"})`) and returns `result<answer, Http.callError>`; an answer that is a `result` comes back whole inside `Ok`. `Http.callError` is `Transport(Http.httpError) | Status({status: int, body: string}) | Decode(Json.decodeError)`, the same for every route: a status outside 2xx is `Status`, as is a 422 whose body does not read as the route's error type.
+- **Schemas.** `Http.Schema` is a trait with one function and no value, `let schema: Type.t<self> => Http.Schema.t`. `@deriving(Http.Schema)` writes it for a type from its shape, with the keys `@deriving(Json)` writes and the rules of `@deriving(Validate)` that a schema can say (`min`, `max`, `minLength`, `maxLength`, `pattern`, `email`, `url`, `oneOf`), and the built-in types have it as they have `Json.Codec`. A type of a contract asks for both: `@deriving(Json, Http.Schema)`.
+
+```
+hex api openapi                     # the contract's OpenAPI 3.1 document, on standard output
+hex api openapi -p api -o api.json  # of one member of a workspace, into a file
+hex api ts -o client.ts             # a TypeScript client
+hex api openapi --contract Api      # in a package with more than one contract
+```
+
+- **`hex api openapi [-p <member>] [-o <file>]`** builds the package with a `main` of its own that prints the document, and runs it: OpenAPI 3.1 as JSON, on standard output unless `-o` names a file. Paths and parameters come from the routes, the `requestBody` and the answer with 200 from the contract, and an answer that is a `result` adds its 422 with its error's schema; the schemas are in `components`, named after their types. A route without a contract is not in the document.
+- **`hex api ts [-p <member>] [-o <file>]`** writes one `.ts` file from the same schemas: their types, and `createClient(baseUrl, fetch?)` with one function per field of the contract.
+- **`--contract <Module>`** chooses the contract in a package that has more than one.
 
 ### HTML pages
 
@@ -307,7 +377,7 @@ let app =
 - **Safe by default:** `text` always escapes; `Html.raw` inserts trusted HTML unchanged.
 - **Typed attributes:** `Attr` covers standard attributes (`type_`, because `type` is a keyword), `Attr.custom(name, value)` covers the rest. `open Html` brings the attributes too, except those named like an element (`Attr.title`, `Attr.style`); D104. An attribute that holds a URL (`href`, `src`, `action`, `formaction`, `poster`, `cite`) writes `about:invalid` for a URL that would run a script (`javascript:`, `vbscript:`); `Attr.custom` writes its value unchanged.
 - **Layouts are functions.** A layout is a function that returns `Html.t`, as `layout` above; there is no layout file. A page's own JavaScript and CSS are files in a folder that `Http.static` serves, named in the layout. CSS can also be written typed, with `Html.Css` (below).
-- **Typed CSS (D274–D277):** `Html.Css.t` is one record whose fields are optional, one per property, named as in JavaScript: `{display: Display.Flex, padding: Px(8), color: Hex("333")}` after `open Html.Css`, and `Html.Css.empty` for none, as `{}` is a block (D260). `Html.css(t)` is the attribute `style` (`display: flex; padding: 8px; color: #333`); `Html.Css.rule(selector, t)` is a rule, and `Html.Css.sheet(rules)` the text of a style sheet, for a `style` element or a `.css` file a route serves. The declarations are written in the order of the fields. Values are typed: a property whose values are a closed set has a module of them (`Display`, `Position`, `FlexDirection`, `Align`, `Content`, `Overflow`, `TextAlign`, `FontWeight`, `LineStyle`, `Cursor` and the rest; `Display.None`, so no constructor hides `option`'s), a length is `Px(int)`, `Rem`, `Em`, `Percent`, `Vw`, `Vh`, `Ch` (`float`), `Zero`, `Auto`, `Clamp(min, preferred, max)` (`clamp(...)`) or `Raw(text)` for what has no constructor (`Raw("0.5px")`, `Raw("calc(100% - 2rem)")`, `Raw("var(--gap)")`), a color `Hex(digits)` (3, 4, 6 or 8 hex digits, without `#`), `Rgb`, `Rgba`, `Var(name)` (`var(--name)`), `CurrentColor` or `Transparent` (D289 (c), (d)). These types are what `Style` of `Ui` will use too (D274 (g)). About 100 properties have a field: layout, flex, grid, size, spacing, color, text, border and outline, cursor, `content`, `fill` and `stroke` and a few more (D289 (e)); the rest go through `Html.Css.unsafe(t, name, value)`, which adds a declaration, and so do CSS variables (`unsafe(t, "--bg", "#fbfaf6")`). `content` is written as a CSS string, quoted and escaped (`content: ""`). A property of free text (`fontFamily`, `gridTemplateColumns`, `transition`, `transform`, `boxShadow`, `backgroundImage`, `background`, `border` and its four sides, `backdropFilter`, `animation`, `transformOrigin`, `fontVariationSettings`) is a `string`; it, `Raw` and the value of `unsafe` lose `;`, `{`, `}`, `<`, `\`, line breaks and a `*` right after a `/`, and the name of `unsafe` keeps only letters, digits, `-` and `_`, so no text can leave its declaration or its rule. A value CSS cannot read (`Hex("blue")`, a channel past 255, an alpha past 1.0, a number that is not finite, a weight past 1000) panics when it is written. A selector can hold pseudo-classes and pseudo-elements (D289 (a)): `A->with(Hover)` is `a:hover`, `Button->with(Not(Disabled))->with(FocusVisible)` is `button:not(:disabled):focus-visible`, and `P->with(Before)` is `p::before`. A pseudo-element is the last part of its selector; anywhere else (before another part, inside `Not` or `Has`, before a combinator) it panics when the rule is written. Besides rules of a selector, a sheet holds at-rules (D289 (b)): `Html.Css.media(query, rules)` is `@media`, whose query is a `Html.Css.Media.t`: `Dark` and `Light` (`prefers-color-scheme`), `ReducedMotion`, `MinWidth(length)`, `MaxWidth(length)`, `CanHover` (`hover: hover`), `Print`, `Both([...])` (all of them, `and`) and `Either([...])` (one of them, a comma; only as the whole query); a `media` can hold another. `Html.Css.keyframes(name, stops)` is `@keyframes name`, with each stop a percent from 0.0 to 100.0 and its declarations (`[(0.0, {opacity: 0.0}), (100.0, {opacity: 1.0})]`); a name of letters, digits, `-` and `_` that does not start with a digit, or a panic. There is no `@import`, `@font-face`, `@supports`, `@layer` or `@container`: a font is a `link` in the page's `head`. The selectors of a rule are `Html.Css.Selector`, which `Htmx.Css` is too (D275): one type, with two names. A style sheet that uses both opens `Htmx.Css` first: `Html.Css` has a length `Em`, and the one opened last is the one the name finds.
+- **Typed CSS (D274–D277):** `Html.Css.t` is one record whose fields are optional, one per property, named as in JavaScript: `{display: Flex, padding: Px(8), color: Hex("333")}`, each constructor found from its field's type with no `open`, and `{}` for none (D331, not built yet), or `Html.Css.empty`. `Display.Flex` is the same value written in full. `Html.css(t)` is the attribute `style` (`display: flex; padding: 8px; color: #333`); `Html.Css.rule(selector, t)` is a rule, and `Html.Css.sheet(rules)` the text of a style sheet, for a `style` element or a `.css` file a route serves. The declarations are written in the order of the fields. Values are typed: a property whose values are a closed set has a module of them (`Display`, `Position`, `FlexDirection`, `Align`, `Content`, `Overflow`, `TextAlign`, `FontWeight`, `LineStyle`, `Cursor` and the rest; `Display.None`, so no constructor hides `option`'s), a length is `Px(int)`, `Rem`, `Em`, `Percent`, `Vw`, `Vh`, `Ch` (`float`), `Zero`, `Auto`, `Clamp(min, preferred, max)` (`clamp(...)`) or `Raw(text)` for what has no constructor (`Raw("0.5px")`, `Raw("calc(100% - 2rem)")`, `Raw("var(--gap)")`), a color `Hex(digits)` (3, 4, 6 or 8 hex digits, without `#`), `Rgb`, `Rgba`, `Var(name)` (`var(--name)`), `CurrentColor` or `Transparent` (D289 (c), (d)). These types are what `Style` of `Ui` will use too (D274 (g)). About 100 properties have a field: layout, flex, grid, size, spacing, color, text, border and outline, cursor, `content`, `fill` and `stroke` and a few more (D289 (e)); the rest go through `Html.Css.unsafe(t, name, value)`, which adds a declaration, and so do CSS variables (`unsafe(t, "--bg", "#fbfaf6")`). `content` is written as a CSS string, quoted and escaped (`content: ""`). A property of free text (`fontFamily`, `gridTemplateColumns`, `transition`, `transform`, `boxShadow`, `backgroundImage`, `background`, `border` and its four sides, `backdropFilter`, `animation`, `transformOrigin`, `fontVariationSettings`) is a `string`; it, `Raw` and the value of `unsafe` lose `;`, `{`, `}`, `<`, `\`, line breaks and a `*` right after a `/`, and the name of `unsafe` keeps only letters, digits, `-` and `_`, so no text can leave its declaration or its rule. A value CSS cannot read (`Hex("blue")`, a channel past 255, an alpha past 1.0, a number that is not finite, a weight past 1000) panics when it is written. A selector can hold pseudo-classes and pseudo-elements (D289 (a)): `A->with(Hover)` is `a:hover`, `Button->with(Not(Disabled))->with(FocusVisible)` is `button:not(:disabled):focus-visible`, and `P->with(Before)` is `p::before`. A pseudo-element is the last part of its selector; anywhere else (before another part, inside `Not` or `Has`, before a combinator) it panics when the rule is written. Besides rules of a selector, a sheet holds at-rules (D289 (b)): `Html.Css.media(query, rules)` is `@media`, whose query is a `Html.Css.Media.t`: `Dark` and `Light` (`prefers-color-scheme`), `ReducedMotion`, `MinWidth(length)`, `MaxWidth(length)`, `CanHover` (`hover: hover`), `Print`, `Both([...])` (all of them, `and`) and `Either([...])` (one of them, a comma; only as the whole query); a `media` can hold another. `Html.Css.keyframes(name, stops)` is `@keyframes name`, with each stop a percent from 0.0 to 100.0 and its declarations (`[(0.0, {opacity: 0.0}), (100.0, {opacity: 1.0})]`); a name of letters, digits, `-` and `_` that does not start with a digit, or a panic. There is no `@import`, `@font-face`, `@supports`, `@layer` or `@container`: a font is a `link` in the page's `head`. The selectors of a rule are `Html.Css.Selector`, which `Htmx.Css` is too (D275): one type, with two names. A style sheet that uses both opens `Htmx.Css` first: `Html.Css` has a length `Em`, and where no type is expected the one opened last is the one the name finds; where one is, as in a field of `Html.Css.t`, its constructor is taken (Language reference, section 7).
 - **Typed htmx 4 (D133, D134, D191):** `Htmx` takes routes and targets as values (`Htmx.request(Routes.AddTodo)`, `Htmx.target(Htmx.Id("list"))`, `Htmx.swap(Htmx.BeforeEnd)`), so a route is written once for the router and the page. It covers htmx 4's core: `action` and `method` (a route's path and method apart, for a form that also works without htmx), the swaps (`InnerMorph`, `OuterMorph`, `OuterSync`, `TextContent` and the others), `include_`, `sync`, `validate`, `config`, `status`, `indicator`, `select`, `confirm`, `vals`, `headers`, `pushUrl`, `boost` and `swapOob`, and `Htmx.version` names the htmx it is written for. Each extension is a small module, below.
 - **Typed selectors (D194, D195, D275, D277):** `Htmx` takes no CSS selector as a string. A selector is a value of `Htmx.Css.t`, which is `Html.Css.Selector.t`: an element is its constructor (`Htmx.Css.Form`, `Htmx.Css.Li`, one for each element `Html` has a function for) or `Custom("my-card")`; then `Class(name)`, `Id(name)`, `Attribute(name)` and `AttributeIs(name, value)`, `And([...])` for all of them at once (`form.search`), `Descendant(a, b)` (`nav a`), `Child(a, b)` (`ul > li`) and `Any([...])` (`.a, #b`). A target takes one as `Closest`, `Find`, `Next` or `Previous`, or as `Matches` for every element it matches in the page (`Htmx.target(Htmx.Matches(Htmx.Css.Class("alert")))`); `select`, `status(~select)`, `Htmx.Response.reselect` and `Htmx.Live.take(~among)` take one as it is. A name is checked text, written with CSS's hex escapes (`Class("md:flex")` is `.md\3a flex`), so no comma, colon, quote or ` in ` that htmx or hx-live reads comes from a name, and a list where htmx would cut a target at its commas is written `:is(...)`. A class or an id with a space, an empty name, a custom element's name without a `-`, and an empty `And` or `Any` panic when the page is rendered. Pseudo-classes are constructors too (D289 (a)): `Root` (`:root`), `Universal` (`*`), `Hover`, `Focus`, `FocusVisible`, `FocusWithin`, `Active`, `Visited`, `Checked`, `Disabled`, `FirstChild`, `LastChild`, `NthChild(a, b)` (`:nth-child(an+b)`), `Not(s)` and `Has(s)`, joined to a selector with `with` (`Input->with(Checked)` is `input:checked`). The pseudo-elements `Before`, `After`, `Placeholder`, `Selection`, `Marker` and `Backdrop` are for style sheets (`Html.Css`); in a selector `Htmx` takes they panic when the page is rendered, as no element in the page matches one. A string where a selector or a target is expected is a type error whose help writes the typed form. Short functions join selectors with `->` in the order CSS reads them: `s->dot(name)` adds a class, `s->hash(name)` an id, `s->attr(name)` and `s->attrIs(name, value)` an attribute, `s->with(other)` another selector of the same element (`And`), each to the last part of a selector joined by `descendant` or `child`; `a->descendant(b)` is `a b`, `a->child(b)` is `a > b`, and `a->or(b)` is `a, b`. `Class("show-active")->descendant(Li)->dot("done")` is `.show-active li.done`.
 - **Inheritance is explicit,** as in htmx 4: an attribute applies to its own element, and `Htmx.inherited(a)` passes it to the elements inside (`hx-confirm:inherited`); `Htmx.append(a)` adds to what is passed down instead of replacing it. A `GET` from a button inside a form sends the form only with `Htmx.include_(Htmx.Closest(Htmx.Css.Form))`.
@@ -365,6 +435,7 @@ let app =
 - **`htmx.js` comes from a CDN or from you.** `Htmx.script()` is the `script` tag for jsDelivr's copy of the htmx that `Htmx` is written for (`Htmx.version`), with its `integrity` hash, `crossorigin="anonymous"` and `defer`, as `layout` above puts it in the `head`. To serve your own copy instead, put it in a folder that `Http.static` serves and name it with `script([src("/htmx.js")], [])`. The compiler carries no copy of htmx, and `hex build` adds none (D191).
 - **Fast rendering:** `Http.html` writes straight into the response and streams, so the browser starts drawing before the page is finished; there is no virtual DOM on the server. A response's body is `Full(bytes)`, `Html(Html.t)` or `Stream(stream)`, the parts of a channel and the function that feeds it (D104, D135, D199).
 - **Testable:** `Html.t` implements `Eq`, so tests compare rendered values directly with `Test.equal`.
+- **Read as data (D324, not built yet):** `Html.t` stays opaque, made only by the functions of `Html`, and one function of `Html` gives the public shape of a node: an element, with its tag, its attributes as pairs of name and value, and its children; a text; or raw contents, which are not parsed. The attributes of htmx and of components read as names and values too. Page tests (section 7) read pages this way.
 - **Tooling:** `hex html-to-hex` turns a pasted HTML snippet into Hex code (typed `Htmx` where a value has one: targets, `Htmx.Css` for the CSS selectors it can read, `hx-live` bindings and actions as `Htmx.Live`), and `hex dev` reloads the browser after each change: it gives the program the address of a small event stream of its own (`HEX_DEV_RELOAD`), and `Http.serve` then adds a script to each full page `Http.html` sends (an `html` element with a `body`; fragments are left alone) that reloads the page once the restarted program answers again. A program started any other way (`hex build`, `--release`, `hex test`) adds nothing and has no such endpoint.
 
 Pages are HTML over the wire: the server returns HTML fragments and htmx swaps them in. There are no client-side islands compiled from Hex, and no server-held live views, where each click would cost a round trip and each visitor a WebSocket (D133); a component (above) keeps its state in the page instead.
@@ -375,7 +446,8 @@ The remaining modules handle formats, cryptography, databases and the pieces eve
 
 | Module | Path | Contents |
 | --- | --- | --- |
-| `Json` | core | Parse and print, a `Json.t` value type, typed conversion via `@deriving(Json)`, which implements the trait `Json.Codec` (`toJson` and `fromJson`) for functions that take any such type (D207) |
+| `Json` | core | Parse and print, a `Json.t` value type, and the trait `Json.Codec` (`toJson` and `fromJson`), which `@deriving(Json)` implements for a type and `Json` for the built-in types (D323, not built yet); `Json.toJson(value)` and `Json.fromJson(json)`, typed by an annotation, convert any such value (D207; D329, not built yet) |
+| `Validate` | `hex/validate` | Checks of a value's contents through `@deriving(Validate)`, with the rules as attributes of its fields: `Validate.check` gives the value or every rule it breaks (see Validation below; not built yet) |
 | `Toml` | `hex/toml` | TOML 1.1: `Toml.parse` and `Toml.stringify` over an opaque `Toml.t` value, as `Json`, built with `string`, `int`, `float`, `bool`, `datetime`, `array` and `table` and read with `get` and `asString`, `asInt`, `asFloat`, `asBool`, `asDatetime`, `asArray` and `asTable`; a date or time keeps its text; keys keep their order (D159) |
 | `Regex` | `hex/regex` | Like JS `RegExp`, with RE2 semantics: linear time, and a pattern with a backreference or lookaround is an `Error` that says why. `Regex.make(pattern, ~ignoreCase=?, ~multiline=?, ~dotAll=?)`, then `test` and `exec` (with named groups) on the regex, and `match`, `matchAll`, `replace`, `replaceAll` and `split` on the text. One match or all is chosen by the function, not a `g` flag, and matching is always by character, as JS's `u` (D158) |
 | `Markdown` | `hex/markdown` | CommonMark with GitHub's tables, strikethrough, task lists and footnotes, read by pulldown-cmark: `Markdown.parse` gives a `Markdown.t`, an array of blocks to `switch` on, and `Markdown.toHtml` an `Html.t`, with raw HTML escaped unless `~allowHtml=true` and GitHub's ids on headings, also given by `Markdown.slug` (D192; see Markdown below) |
@@ -416,6 +488,33 @@ pub let main = args => {
 - **Attributes:** `@Flag.short("p")` adds `-p`, `@Flag.name("listen")` renames the flag, `@Flag.help("...")` describes it, and `@Flag.rest` collects the arguments that are not flags into an `array<string>`; without it they are an error.
 - **Errors:** `Flag.flagError` shows as a sentence, such as `unknown flag --prot; did you mean --port?`.
 - **Help:** `-h` and `--help` give `Error(Flag.Help(text))`, with a usage line and one line per flag with its type, help and default. A `main` that returns it, directly or as a cause, prints the text to standard output and exits with 0.
+
+### Validation
+
+`Validate` checks what a value holds, as class-validator does in TypeScript: the type is the schema, each rule is an attribute of a field, and `@deriving(Validate)` writes the checks, as the trait `Validate.Rules` (D154, not built yet). It is a derive written in Hex (Language reference, section 8).
+
+```rescript
+@deriving(Json, Validate)
+pub type create = {
+  @minLength(1) @maxLength(200) title: string,
+  @min(0) @max(5) priority: int,
+  @email contact?: string,
+  @with(Slug.check) slug: string,   // Slug.check: string => result<unit, string>
+  @nested tags: array<tag>,         // each tag checked by its own rules
+}
+
+let add = (req: Http.request) => {
+  let input: create = req->Http.Request.jsonAs?->Validate.check?
+  Ok(Http.json(Todos.add(input)))
+}
+```
+
+- **`Validate.check(value)`** gives `result<'a, Validate.errors>` where `'a: Validate.Rules`: the value unchanged, or every rule it breaks, not only the first, so that a form can mark each field. `Validate.errors` is a list of `{path, rule, message}`, with `path` as in `Json.decodeError` (`$.tags[2].name`), in the order of the fields, and for one field in the order of the rules in `Validate`, not the order they are written in.
+- **Rules:** `min`, `max`, `minLength`, `maxLength`, `nonEmpty`, `pattern` (through `Regex`), `email`, `url` and `oneOf`, each with a message of its own that `~message=` replaces. A rule is checked as a call where it is written: `@min` requires `Ord` of its field and `@maxLength` a length, so `@maxLength(1)` on an `int` is a compile error at the attribute. On an optional field a rule checks the value when there is one. Rules are written short, as above, or in full, as `@Validate.min(0)`.
+- **Rules of your own:** `@with(f)` on a field, with `f: 'field => result<unit, string>`, and on the type, with `f` taking the whole record, for a rule across fields (`password` equal to `confirm`).
+- **Nested values** are checked where `@nested` says so: the field's type, or what its `array` or `option` holds, must have `Validate.Rules`. A field without `@nested` is not entered.
+- **Checking only.** `Validate` changes nothing, and trims or converts nothing; a value that must be parsed is a type of its own, as an `opaque` `Email.t` made only by `Email.parse`. Its attributes are its own: `@Validate.maxLength` and `@Query.Table.maxLength` are written each for its derive.
+- **Answering 422:** `Validate.errors` has `Json.Codec` and `Http.Schema`, so a router's `~onError` answers it with `Http.json(errors, ~status=422)`, or a route contract takes it as the error type of a route's answer, sent with 422 (section 5). A form read with `Http.Request.formAs` is checked the same way.
 
 ### Markdown
 
@@ -674,6 +773,10 @@ let testRemovesCompressedLogs = () => {
   Test.equal(after->Map.keys, ["logs/b.txt"])
 }
 ```
+
+### Page tests
+
+A library tests whole pages as Phoenix's tests do, in the program, with no browser (D188, not built yet): one session value, passed on with `->`, opens a page, follows links, fills in and sends forms and follows redirects, then checks what the page holds; an action on an element of htmx reads its attributes (route, target, swap), calls `Http.test` and swaps the part it gets into the page. What htmx's own JavaScript, CSS and `hx-live` do is not seen. Its names and functions are not specified yet.
 
 ### Formal models
 
