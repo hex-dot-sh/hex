@@ -966,9 +966,53 @@ Cara kerjanya (D267 (r) sampai (t)):
     langkah dan saksi `~reachMove` yang langkahnya ditolak tidak punya
     test; status yang berisi spasi dipakai apa adanya sebagai id
     Mermaid (seperti `Formal.diagram` sejak awal).
-- [ ] **FV27: Banyak model dan `App`.** Halaman daftar model; untuk
+- [x] **FV27: Banyak model dan `App`.** Halaman daftar model; untuk
   reducer akar, beberapa tampilan status berdampingan, diberikan lewat
   `~views` di `Formal.verify` (D267 (y)).
+
+  Catatan hasil FV27 (2026-12-04; subagent Opus, sekitar 249 ribu
+  token; halamannya dilihat di browser dan test-nya dijalankan ulang di
+  sesi ini):
+  - **`Formal.verify(~views=[("order 1", f), ...])`**: tiap tampilan
+    sebuah nama dan fungsi status. Dua tampilan bernama sama, atau nama
+    kosong, panic dengan pesan yang menyebutnya. `~status` dan `~views`
+    boleh dua-duanya. `verify` tidak menggambar apa-apa, jadi `hex test`
+    tidak membayar; yang menggambar mencoba ulang tiap aksi sekali
+    untuk semua tampilan bersama.
+  - **`Formal.page` dan `hex verify`:** sesudah tabel dan diagram
+    `~status`, satu bagian per tampilan: `## View: <nama>`, lalu `###
+    Table` dan `### Diagram`. `--json` mendapat `"views": [{name,
+    statuses, moves, table, diagram}]` (`[]` kalau tidak ada).
+  - **Pemain:** bagian keadaan menulis `nama: status` per tampilan;
+    bagian baru `#views` berisi satu panel per tampilan (`#view-0`,
+    ...) dalam grid yang membungkus, masing-masing dengan tabel (baris
+    sekarang disorot, sel bisa diklik) dan diagramnya. Kalau `~status`
+    juga diberikan, ia menjadi panel pertama (`#view-status`) dan
+    `#table`/`#diagram` tidak ada; model yang hanya punya `~status`
+    tampil persis seperti sebelumnya.
+  - **Contoh:** `order` `App` punya "order 1", "order 2", "session
+    s1", "session s2"; `jsonstore` `App` punya "browser b1", "key k1",
+    "plan of user 1", "plan of user 2".
+  - **Waktu mulai pemain** (subagent, mesin sibuk, sekitar ±0,3 detik):
+    `order` 4,2–4,7 menjadi 4,9–5,0 detik; `jsonstore` 7,0–7,2 menjadi
+    7,7–7,8 detik.
+  - **Dilihat di browser (sesi ini, `order` `App`):** empat panel,
+    empat diagram tergambar oleh satu skrip, status tiap tampilan di
+    bagian keadaan, dan tautan sel "Cancelled" di panel "order 1"
+    memindahkan hanya tampilan itu.
+  - **Tidak ada perubahan di runtime atau codegen.**
+  - **Cek sebelum commit:** macOS `cargo test` penuh 1251 lolos, 0
+    gagal; `cargo fmt` dan `cargo clippy` bersih.
+  - **Celah, belum diputuskan:** (1) kolom tabel tampilan adalah
+    konstruktor terluar aksi `App` (`Browser`, `System`, `Provider`),
+    jadi kolomnya sedikit dan labelnya berkata sedikit; (2) hampir tiap
+    sel dan tiap status punya perpindahan ke dirinya sendiri, karena
+    aksi mesin lain membiarkan tampilan ini apa adanya; (3) fungsi
+    status yang panic saat menggambar tidak ditangkap (sama seperti
+    `~status`); (4) nama status harus satu kata untuk Mermaid, jadi
+    contoh menulis `Member7` untuk `LoggedIn(7)`; (5) di panel browser
+    selebar 760 px panelnya satu kolom, berdampingan baru di layar
+    lebar.
 - [ ] **FV28: Halaman statis** (`hex verify --html <folder>`): halaman
   spec sebagai HTML, dan graf yang sudah dijelajah supaya bisa diklik
   di dalam batasnya tanpa server. Hanya untuk dunia kecil (35 ribu

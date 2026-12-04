@@ -126,6 +126,30 @@ let loginTouchesOnlyItsOwn = (
   | _ => true
   }
 
+let statusOf = (app: t, id: int): string =>
+  switch app.orders->Map.get(id) {
+  | Some(o) => `${Order.status(o)}`
+  | None => "None"
+  }
+
+// The status of the session of browser `id`: who is logged in, as one word
+// so that it names a state of the diagram.
+let sessionOf = (app: t, id: string): string =>
+  switch app.sessions->Map.get(id)->Option.map(Session.status) {
+  | Some(Session.Anonymous) => "Anonymous"
+  | Some(Session.LoggedIn(member)) => `Member${member}`
+  | None => "None"
+  }
+
+// Each order and each session of the world, as a table and a diagram of
+// its own on the page.
+let views = [
+  ("order 1", ((app, _): checked) => statusOf(app, 1)),
+  ("order 2", ((app, _): checked) => statusOf(app, 2)),
+  ("session s1", ((app, _): checked) => sessionOf(app, "s1")),
+  ("session s2", ((app, _): checked) => sessionOf(app, "s2")),
+]
+
 let verifyRulesHoldInEveryReachableApp = () =>
   Formal.verify(
     ~init=(start(), []),
@@ -146,13 +170,8 @@ let verifyRulesHoldInEveryReachableApp = () =>
     ~alwaysReach=[
       ("every open order can still be closed", whole(noOrderIsOpen)),
     ],
+    ~views,
   )
-
-let statusOf = (app: t, id: int): string =>
-  switch app.orders->Map.get(id) {
-  | Some(o) => `${Order.status(o)}`
-  | None => "None"
-  }
 
 let run = (actions: array<action>): t =>
   switch Formal.replay(~init=(start(), []), ~step=formalStep, ~actions) {

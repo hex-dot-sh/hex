@@ -1,0 +1,119 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: pages.stdout
+---
+# Hall
+
+Formal.verify checked every reachable state, 4 states and 12 steps, at most 3 deep: no rules, no witnesses
+
+## View: door
+
+### Table
+
+| | Open | Close | Switch |
+|---|---|---|---|
+| Shut | to Open; rejected: Dark | rejected: AlreadyShut | to Shut |
+| Open | rejected: AlreadyOpen, Dark | to Shut | to Open |
+
+### Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Shut
+  Shut --> Shut: Switch
+  Shut --> Open: Open
+  Open --> Shut: Close
+  Open --> Open: Switch
+```
+
+## View: light
+
+### Table
+
+| | Open | Close | Switch |
+|---|---|---|---|
+| Off | rejected: Dark | to Off; rejected: AlreadyShut | to On |
+| On | to On; rejected: AlreadyOpen | to On; rejected: AlreadyShut | to Off |
+
+### Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Off
+  Off --> On: Switch
+  On --> On: Open, Close
+  On --> Off: Switch
+  Off --> Off: Close
+```
+
+# Hall: verifyHallWithAStatus
+
+Formal.verify checked every reachable state, 4 states and 12 steps, at most 3 deep: no rules, no witnesses
+
+## Table
+
+| | Open | Close | Switch |
+|---|---|---|---|
+| ShutOff | rejected: Dark | rejected: AlreadyShut | to ShutOn |
+| ShutOn | to OpenOn | rejected: AlreadyShut | to ShutOff |
+| OpenOn | rejected: AlreadyOpen | to ShutOn | to OpenOff |
+| OpenOff | rejected: Dark | to ShutOff | to OpenOn |
+
+## Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> ShutOff
+  ShutOff --> ShutOn: Switch
+  ShutOn --> OpenOn: Open
+  ShutOn --> ShutOff: Switch
+  OpenOn --> ShutOn: Close
+  OpenOn --> OpenOff: Switch
+  OpenOff --> ShutOff: Close
+  OpenOff --> OpenOn: Switch
+```
+
+## View: door
+
+### Table
+
+| | Open | Close | Switch |
+|---|---|---|---|
+| Shut | to Open; rejected: Dark | rejected: AlreadyShut | to Shut |
+| Open | rejected: AlreadyOpen, Dark | to Shut | to Open |
+
+### Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Shut
+  Shut --> Shut: Switch
+  Shut --> Open: Open
+  Open --> Shut: Close
+  Open --> Open: Switch
+```
+
+## View: light
+
+### Table
+
+| | Open | Close | Switch |
+|---|---|---|---|
+| Off | rejected: Dark | to Off; rejected: AlreadyShut | to On |
+| On | to On; rejected: AlreadyOpen | to On; rejected: AlreadyShut | to Off |
+
+### Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Off
+  Off --> On: Switch
+  On --> On: Open, Close
+  On --> Off: Switch
+  Off --> Off: Close
+```

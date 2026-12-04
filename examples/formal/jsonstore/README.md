@@ -135,7 +135,10 @@ writes the page `Formal.page` writes for each, in the order of the test
 files. `Billing` and `Session` give `Formal.verify` a `~title` and a
 `~status`, so their pages have the table and the diagram (the page of
 `Billing` is `Billing.spec.golden`); the others have their rules and bounds,
-under the module and the function's name (`Trail: verifyRulesHold`). The
+under the module and the function's name (`Trail: verifyRulesHold`).
+`App` gives `~views`, so its page also has a table and a diagram for the
+browser (`browser b1`: who is logged in), the API key (`key k1`:
+`Unissued`, whose it is, or `Revoked`) and each user's plan. The
 exit status is 1 when a rule is broken, so it can be a gate as `hex test`
 is.
 
@@ -154,7 +157,8 @@ the accepted ones are links, the rejected ones show their error. The
 trace is in the URL (`/verifyRulesHold?t=0.2`, positions in `~actions`),
 so a link can be shared. The player is not bound by `~within`: one can
 go on past the world `verify` checked, and the page says when a state is
-outside it.
+outside it. `App` shows the status of each of its views under the state,
+and a panel for each side by side, with its own table and diagram.
 
 ## Still a question
 

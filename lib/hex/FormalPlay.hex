@@ -18,8 +18,8 @@ pub(package) opaque type ready = {
   readyActions: array<string>,
   readyAt: array<int> => Formal.played,
   readyTraced: array<Formal.traced>,
-  readyTable: option<Formal.cells>,
-  readyDiagram: option<string>,
+  readyStatus: option<Formal.drawn>,
+  readyViews: array<Formal.drawn>,
 }
 
 // A model check, before its report is computed.
@@ -50,6 +50,7 @@ pub(package) let add = (
 ): array<check> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
   let run = (): ready => {
     let r = f()
+    let (status, views) = Formal.drawnOf(r)
     let done: ready = {
       readyTitle: Formal.titleOf(r, name, at),
       readyProblems: Formal.problemCount(r),
@@ -58,8 +59,8 @@ pub(package) let add = (
       readyActions: Formal.actionTexts(r),
       readyAt: trace => Formal.playAt(r, trace),
       readyTraced: Formal.tracesOf(r),
-      readyTable: Formal.tableOf(r),
-      readyDiagram: Formal.diagramOf(r),
+      readyStatus: status,
+      readyViews: views,
     }
     done
   }
@@ -181,6 +182,9 @@ let style = [
   "tr.now > th { box-shadow: inset 3px 0 var(--link); }",
   "#table { overflow-x: auto; }",
   "pre.mermaid { background: var(--soft); padding: .5rem; overflow-x: auto; }",
+  ".views { display: grid; grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); gap: 1rem; }",
+  ".views > section { border: 1px solid var(--line); border-radius: .4rem; padding: .25rem .75rem .75rem; overflow-x: auto; }",
+  "h3 { font-size: 1rem; margin: .5rem 0; }",
 ]
 ->Array.join("\n")
 
@@ -329,6 +333,12 @@ let stateSection = (v: Formal.played): Html.t => {
       Html.p([], [spanOf("dim", "status "), Html.strong([], [text(status)])]),
     )
   | None => ()
+  }
+  for (name, status) in v.playViews {
+    parts
+    ->Array.push(
+      Html.p([], [spanOf("dim", `${name}: `), Html.strong([], [text(status)])]),
+    )
   }
   switch v.playNote {
   | Some(note) => parts->Array.push(Html.p([Html.class("note")], [text(note)]))
@@ -674,9 +684,11 @@ let traceSection = (
 }
 
 // The first action of `~actions` of constructor `column` that `step`
-// accepts here into status `into`, by its position.
+// accepts here into status `into`, by its position; `next` has the status
+// after each action, by the status drawn.
 let actionInto = (
   v: Formal.played,
+  next: array<option<string>>,
   column: string,
   into: string,
 ): option<int> => {
@@ -685,7 +697,7 @@ let actionInto = (
     if found == None
       && kind == 0
       && constructorOf(shown) == column
-      && v.playNext[k] == Some(into) {
+      && next[k] == Some(into) {
       found = Some(k)
     }
   }
@@ -702,6 +714,7 @@ let cellOf = (
   slug: string,
   prefix: array<int>,
   v: Formal.played,
+  next: array<option<string>>,
   t: Formal.cells,
   at: int,
   column: string,
@@ -710,7 +723,7 @@ let cellOf = (
   let mut parts = []
   for (j, target) in t.cellTo[at]->Array.entries {
     if j > 0 { parts->Array.push(text(", ")) }
-    let found = if here { actionInto(v, column, target) } else { None }
+    let found = if here { actionInto(v, next, column, target) } else { None }
     switch found {
     | Some(ai) =>
       parts->Array.push(link(hrefOf(slug, prefix->Array.concat([ai])), target))
@@ -731,16 +744,18 @@ let cellOf = (
   Html.td(attrs, parts)
 }
 
-// The table of the report's status, with the row of the current status
-// marked, also in its header.
-let tableSection = (
+// A table of where each status leads, with the row of the current status
+// marked, also in its header: a note when no row is, the table, and its
+// note. `next` has the status after each action, by the status drawn.
+let tableParts = (
   slug: string,
   prefix: array<int>,
   v: Formal.played,
+  current: string,
+  next: array<option<string>>,
   t: Formal.cells,
-): Html.t => {
+): array<Html.t> => {
   let width = t.cellColumns->Array.length
-  let current = v.playStatus->Option.getOr("")
   let marked = t.cellRows->Array.includes(current)
   let rows =
     t.cellRows
@@ -752,7 +767,7 @@ let tableSection = (
         ->Array.entries
         ->Array.map(
           ((c, column)) =>
-            cellOf(slug, prefix, v, t, k * width + c, column, here),
+            cellOf(slug, prefix, v, next, t, k * width + c, column, here),
         )
       let mark = if here {
         [Html.class("now"), Attr.aria("current", "true")]
@@ -762,17 +777,7 @@ let tableSection = (
       let header = mark->Array.concat([Attr.custom("scope", "row")])
       Html.tr(mark, [Html.th(header, [text(row)]), Html.fragment(cells)])
     })
-  let mut parts = [
-    Html.h2([], [text("Table")]),
-    Html.p(
-      [Html.class("dim")],
-      [
-        text(
-          "Where an action of each constructor leads from each status. A dot: none is accepted there (hover for the errors). In the row of this state's status, a link takes the move.",
-        ),
-      ],
-    ),
-  ]
+  let mut parts = []
   if !marked {
     parts
     ->Array.push(
@@ -816,11 +821,32 @@ let tableSection = (
   | Some(note) => parts->Array.push(Html.p([Html.class("dim")], [text(note)]))
   | None => ()
   }
-  Html.section([Html.id("table")], parts)
+  parts
 }
 
-// The script that draws the diagram: the one request a page makes, and
-// only a page with a diagram (D267 (t)).
+// What the table says of itself.
+let tableIntro = "Where an action of each constructor leads from each status. A dot: none is accepted there (hover for the errors). In the row of this state's status, a link takes the move."
+
+// The table of the report's status.
+let tableSection = (
+  slug: string,
+  prefix: array<int>,
+  v: Formal.played,
+  t: Formal.cells,
+): Html.t => {
+  let current = v.playStatus->Option.getOr("")
+  let parts = [
+    Html.h2([], [text("Table")]),
+    Html.p([Html.class("dim")], [text(tableIntro)]),
+  ]
+  let all = parts
+  ->Array.concat(tableParts(slug, prefix, v, current, v.playNext, t))
+  Html.section([Html.id("table")], all)
+}
+
+// The script that draws the diagrams: the one request a page makes, and
+// only a page with a diagram (D267 (t)). It draws every diagram of the page,
+// so a page has it once.
 let mermaidScript = [
   "import mermaid from \"https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs\";",
   "const dark = window.matchMedia(\"(prefers-color-scheme: dark)\").matches;",
@@ -828,14 +854,12 @@ let mermaidScript = [
 ]
 ->Array.join("\n")
 
-// The diagram, with the current status marked. Without the network it
-// stays as its Mermaid text.
-let diagramSection = (
-  v: Formal.played,
-  t: Formal.cells,
-  diagram: string,
-): Html.t => {
-  let current = v.playStatus->Option.getOr("")
+let mermaidModule = (): Html.t =>
+  Html.script([Attr.type_("module")], [text(mermaidScript)])
+
+// A diagram, with the status `current` marked when it has it. Without the
+// network it stays as its Mermaid text.
+let diagramOf = (current: string, t: Formal.cells, diagram: string): Html.t => {
   let mark = if t.cellRows->Array.includes(current) {
     [
       "  classDef current stroke-width:3px,stroke:#0b57d0,font-weight:bold",
@@ -846,12 +870,98 @@ let diagramSection = (
     ""
   }
   let lines = if mark == "" { diagram } else { `${diagram}\n${mark}` }
+  Html.pre([Html.class("mermaid")], [text(lines)])
+}
+
+// The diagram of the report's status, when it has no views.
+let diagramSection = (
+  v: Formal.played,
+  t: Formal.cells,
+  diagram: string,
+): Html.t => {
+  let current = v.playStatus->Option.getOr("")
   Html.section(
     [Html.id("diagram")],
     [
       Html.h2([], [text("Diagram")]),
-      Html.pre([Html.class("mermaid")], [text(lines)]),
-      Html.script([Attr.type_("module")], [text(mermaidScript)]),
+      diagramOf(current, t, diagram),
+      mermaidModule(),
+    ],
+  )
+}
+
+// One panel of the views section: its id, the drawing, the current status
+// and the status after each action, by that drawing.
+type panel = {
+  panelId: string,
+  panelDrawn: Formal.drawn,
+  panelCurrent: string,
+  panelNext: array<option<string>>,
+}
+
+// A model with views shows them side by side (D267 (y)): the report's
+// status first, titled "status", when it has one, then each view of
+// `~views`, each a panel with its table and its diagram, its current row
+// and status marked and its own links; then the script that draws every
+// diagram of the page.
+let viewsSection = (
+  slug: string,
+  prefix: array<int>,
+  v: Formal.played,
+  status: option<Formal.drawn>,
+  views: array<Formal.drawn>,
+): Html.t => {
+  let mut all: array<panel> = []
+  switch status {
+  | Some(d) =>
+    all
+    ->Array.push(
+      {
+        panelId: "view-status",
+        panelDrawn: d,
+        panelCurrent: v.playStatus->Option.getOr(""),
+        panelNext: v.playNext,
+      },
+    )
+  | None => ()
+  }
+  for (k, d) in views->Array.entries {
+    let (_, current) = v.playViews[k]
+    all
+    ->Array.push(
+      {
+        panelId: `view-${k}`,
+        panelDrawn: d,
+        panelCurrent: current,
+        panelNext: v.playViewNext[k],
+      },
+    )
+  }
+  let panels = all->Array.map((p: panel) => {
+    let d = p.panelDrawn
+    let t = d.drawnTable
+    let parts =
+      [Html.h3([], [text(d.drawnName)])]
+      ->Array.concat(
+        tableParts(slug, prefix, v, p.panelCurrent, p.panelNext, t),
+      )
+      ->Array.concat([diagramOf(p.panelCurrent, t, d.drawnDiagram)])
+    Html.section([Html.id(p.panelId)], parts)
+  })
+  Html.section(
+    [Html.id("views")],
+    [
+      Html.h2([], [text("Views")]),
+      Html.p(
+        [Html.class("dim")],
+        [
+          text(
+            `Each view of the state, with a table and a diagram of its own. ${tableIntro}`,
+          ),
+        ],
+      ),
+      Html.div([Html.class("views")], panels),
+      mermaidModule(),
     ],
   )
 }
@@ -898,12 +1008,15 @@ let modelPage = (l: listed, query: string): Html.t => {
     sections->Array.push(problemsSection(l.listedSlug, r))
     sections->Array.push(actionsSection(l.listedSlug, prefix, v))
     sections->Array.push(traceSection(l.listedSlug, r, asked, trace, at, full))
-    switch (r.readyTable, r.readyDiagram) {
-    | (Some(t), Some(diagram)) => {
-      sections->Array.push(tableSection(l.listedSlug, prefix, v, t))
-      sections->Array.push(diagramSection(v, t, diagram))
+    switch (r.readyStatus, r.readyViews->Array.length) {
+    | (Some(d), 0) => {
+      sections->Array.push(tableSection(l.listedSlug, prefix, v, d.drawnTable))
+      sections->Array.push(diagramSection(v, d.drawnTable, d.drawnDiagram))
     }
-    | _ => ()
+    | (_, 0) => ()
+    | (status, _) =>
+      sections
+      ->Array.push(viewsSection(l.listedSlug, prefix, v, status, r.readyViews))
     }
     page(
       r.readyTitle,

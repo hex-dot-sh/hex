@@ -1930,6 +1930,237 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A hall with a door and a light: the door opens only when the light is
+/// on. Two machines in one state, for `~views` (D267 (y), FV27).
+const HALL: &str = r#"pub type t = {shut: bool, lit: bool}
+
+pub type action = Open | Close | Switch
+
+pub type error = Dark | AlreadyOpen | AlreadyShut
+
+pub let make = (): t => {shut: true, lit: false}
+
+pub let step = (h: t, a: action): result<t, error> =>
+  switch a {
+  | Open if !h.lit => Error(Dark)
+  | Open if !h.shut => Error(AlreadyOpen)
+  | Open => Ok({...h, shut: false})
+  | Close if h.shut => Error(AlreadyShut)
+  | Close => Ok({...h, shut: true})
+  | Switch => Ok({...h, lit: !h.lit})
+  }
+"#;
+
+/// The hall with a view of the door and one of the light, without a status
+/// and with one; and what `verify` and the readers do with views.
+const VERIFY_HALL: &str = r###"let actions = [Open, Close, Switch]
+
+let door = (h: t) => if h.shut { "Shut" } else { "Open" }
+
+let light = (h: t) => if h.lit { "On" } else { "Off" }
+
+let verifyHall = () =>
+  Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~views=[("door", door), ("light", light)],
+    ~title="Hall",
+  )
+
+let verifyHallWithAStatus = () =>
+  Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~status=h => `${door(h)}${light(h)}`,
+    ~views=[("door", door), ("light", light)],
+  )
+
+let message = (f: () => 'b): result<unit, string> =>
+  Task.isolate(f)->Result.map(_ => ())->Result.mapError(p => p.message)
+
+let testTwoViewsOfOneNameAreAMistake = () =>
+  Test.equal(
+    message(
+      () => Formal.verify(~init=make(), ~actions, ~step, ~views=[("door", door), ("door", light)]),
+    ),
+    Error("Formal.verify: two views of ~views are named \"door\": give each view a name of its own"),
+  )
+
+let testAViewWithNoNameIsAMistake = () =>
+  Test.equal(
+    message(() => Formal.verify(~init=make(), ~actions, ~step, ~views=[("", door)])),
+    Error("Formal.verify: a view of ~views has an empty name: give each view a name, which heads its part of the page"),
+  )
+
+let testTheReadersDrawByAView = () => {
+  let report = verifyHall()
+  Test.equal(
+    message(() => Formal.table(report)),
+    Error("Formal.table needs the status of a state to draw by: pass ~status to Formal.verify, or to Formal.table. The report has views (\"door\", \"light\"): to draw by one, pass its function as ~status"),
+  )
+  let page = Formal.page(report)
+  Test.equal(page->String.includes("\n## Table\n"), false)
+  Test.equal(page->String.includes(`### Table\n\n${Formal.table(report, ~status=door)}`), true)
+  Test.equal(page->String.includes(`### Table\n\n${Formal.table(report, ~status=light)}`), true)
+  Test.equal(page->String.includes(Formal.diagram(report, ~status=light)), true)
+}
+"###;
+
+#[test]
+fn formal_views_draw_each_machine_of_a_model() {
+    // FV27, D267 (y): `~views` gives a model of several machines a table
+    // and a diagram per machine, on the page, in the JSON and in the
+    // player, side by side.
+    let dir = package(
+        "formal-views",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/hall.hex", HALL),
+            ("src/hall.test.hex", VERIFY_HALL),
+        ],
+    );
+    let tested = hex_test(&dir);
+    assert_eq!(tested.status, 0, "{}", tested.stdout);
+    assert!(
+        tested
+            .stdout
+            .ends_with("ok    formal-views  5 tests  <t>\n"),
+        "{}",
+        tested.stdout
+    );
+    // The page: a part per view, in the order given, after the table and
+    // the diagram of `~status` when there is one.
+    let pages = hex_verify(&dir, &[]);
+    assert_eq!(pages.status, 0, "{}", pages.stderr);
+    insta::assert_snapshot!("verify_hall", pages.stdout);
+    // The JSON: `views`, about each view, beside what is about `~status`.
+    let json = hex_verify(&dir, &["--json"]);
+    assert_eq!(json.status, 0, "{}", json.stderr);
+    let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    let checks = value["checks"].as_array().unwrap();
+    let names = |check: &serde_json::Value| -> Vec<String> {
+        (check["views"].as_array().unwrap().iter())
+            .map(|v| v["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(names(&checks[0]), ["door", "light"]);
+    assert_eq!(names(&checks[1]), ["door", "light"]);
+    assert!(checks[0]["statuses"].is_null() && checks[0]["table"].is_null());
+    assert_eq!(checks[1]["statuses"][0], "ShutOff");
+    let door = &checks[0]["views"][0];
+    assert_eq!(door["statuses"], serde_json::json!(["Shut", "Open"]));
+    assert_eq!(
+        door["moves"][1],
+        serde_json::json!({"from": "Shut", "action": "Open", "to": "Open"})
+    );
+    let light = &checks[1]["views"][1];
+    assert_eq!(light["statuses"], serde_json::json!(["Off", "On"]));
+    // A view's table and diagram are those of its part of the page.
+    for field in ["table", "diagram"] {
+        assert!(
+            pages.stdout.contains(light[field].as_str().unwrap()),
+            "{field}: {light}"
+        );
+    }
+    // The player: the status of each view in the state, and a panel per
+    // view, each with its own current row, links and diagram.
+    let player = play(&dir, &[]);
+    let (status, lit) = get(&player, "/verifyHall?t=2");
+    assert_eq!(status, 200);
+    let text = page_text(section(&lit, "state"));
+    assert!(text.contains("door: Shut light: On"), "{text}");
+    for absent in [r#"id="table""#, r#"id="diagram""#, r#"id="view-status""#] {
+        assert!(!lit.contains(absent), "{absent}: {lit}");
+    }
+    assert!(
+        lit.contains(r#"<section id="views"><h2>Views</h2>"#),
+        "{lit}"
+    );
+    let door = section(&lit, "view-0");
+    let light = section(&lit, "view-1");
+    assert!(
+        door.starts_with(r#"<section id="view-0"><h3>door</h3>"#),
+        "{door}"
+    );
+    assert!(
+        light.starts_with(r#"<section id="view-1"><h3>light</h3>"#),
+        "{light}"
+    );
+    let marked = |row: &str| {
+        format!(
+            r#"<tr class="now" aria-current="true"><th class="now" aria-current="true" scope="row">{row}</th>"#
+        )
+    };
+    assert!(door.contains(&marked("Shut")), "{door}");
+    assert!(light.contains(&marked("On")), "{light}");
+    assert!(door.contains("\n  class Shut current</pre>"), "{door}");
+    assert!(light.contains("\n  class On current</pre>"), "{light}");
+    // In the door's row, the light is on, so `Open` opens the door; in the
+    // light's row, `Open` keeps the light on.
+    assert!(
+        door.contains(r#"<td title="rejected: Dark"><a href="/verifyHall?t=2.0">Open</a></td>"#),
+        "{door}"
+    );
+    assert!(
+        light.contains(
+            r#"<td title="rejected: AlreadyOpen"><a href="/verifyHall?t=2.0">On</a></td>"#
+        ),
+        "{light}"
+    );
+    assert!(
+        light.contains(r#"<td><a href="/verifyHall?t=2.2">Off</a></td>"#),
+        "{light}"
+    );
+    // Followed, the door's link opens the door and the light stays on; the
+    // light's switches it off and the door stays shut.
+    let (_, opened) = get(&player, "/verifyHall?t=2.0");
+    let text = page_text(section(&opened, "state"));
+    assert!(text.contains("door: Open light: On"), "{text}");
+    assert!(
+        section(&opened, "view-0").contains(&marked("Open")),
+        "{opened}"
+    );
+    let (_, dark) = get(&player, "/verifyHall?t=2.2");
+    let text = page_text(section(&dark, "state"));
+    assert!(text.contains("door: Shut light: Off"), "{text}");
+    assert!(
+        section(&dark, "view-1").contains("class Off current"),
+        "{dark}"
+    );
+    // One script draws every diagram; the other is the page's own.
+    assert_eq!(lit.matches(r#"<script type="module">"#).count(), 1, "{lit}");
+    assert_eq!(lit.matches("<script").count(), 2, "{lit}");
+    assert!(lit.find(r#"id="view-1""#) < lit.find(r#"<script type="module">"#));
+    // With `~status` too, its panel comes first, titled "status".
+    let (_, both) = get(&player, "/verifyHallWithAStatus?t=2");
+    let text = page_text(section(&both, "state"));
+    assert!(
+        text.contains("status ShutOn door: Shut light: On"),
+        "{text}"
+    );
+    let status = section(&both, "view-status");
+    assert!(
+        status.starts_with(r#"<section id="view-status"><h3>status</h3>"#),
+        "{status}"
+    );
+    assert!(status.contains(&marked("ShutOn")), "{status}");
+    assert!(
+        status.contains(r#"<td><a href="/verifyHallWithAStatus?t=2.0">OpenOn</a></td>"#),
+        "{status}"
+    );
+    assert!(both.find(r#"id="view-status""#) < both.find(r#"id="view-0""#));
+    assert!(!both.contains(r#"id="table""#), "{both}");
+    assert_eq!(
+        both.matches(r#"<script type="module">"#).count(),
+        1,
+        "{both}"
+    );
+    drop(player);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn hex_verify_play_on_the_examples() {
     // FV23: both examples start and serve the list and a model's page.

@@ -100,11 +100,12 @@ pub opaque type report<'s, 'a, 'e> = {
   witnessKinds: array<string>,
   covered: string,
   summary: string,
-  // What `verify` was given for the readers: the status of a state, and
-  // the title of the page (D267 (w)). Named so that no field of a model
-  // is taken for them.
+  // What `verify` was given for the readers: the status of a state, the
+  // title of the page (D267 (w)), and the named status views (D267 (y)).
+  // Named so that no field of a model is taken for them.
   givenStatus: option<'s => string>,
   givenTitle: option<string>,
+  givenViews: array<(string, 's => string)>,
   // The model as it was given, for `hex verify --play`, which replays a
   // trace through the real `step`.
   givenModel: model<'s, 'a, 'e>,
@@ -1455,7 +1456,7 @@ let changesTo = (
 
 The bounds: a state outside `~within` is checked but not expanded. With `~maxDepth=n` the states `n` steps away are checked but not expanded, and the run says "every state up to n steps". `~maxStates` (1,000,000 when left out) is how many states may be stored; a run that needs more stops with a `TooManyStates` problem. `~canon` is applied to every state before it is compared and stored. A panic in `step`, a rule, `~within` or `~canon` is a `Panic` problem with its trace, and the run goes on. A state that was not expanded may have steps to a goal of `~alwaysReach` that nobody tried, so it is taken as able to reach one: a rule of `~alwaysReach` is broken only when that is certain within what was explored. Only a run given `~alwaysReach` tries the steps a second time, to search back from the goals.
 
-`~status` names the status of a state and `~title` the model; the report keeps them for `page`, `table`, `diagram` and `paths`, which then need neither, and for `hex verify`, which writes the page of each model check.
+`~status` names the status of a state and `~title` the model; the report keeps them for `page`, `table`, `diagram` and `paths`, which then need neither, and for `hex verify`, which writes the page of each model check. `~views` names several statuses of one state, each with a name, for a model of several machines, such as an app that keeps many orders in a `Map`: `~views=[("order 1", app => statusOf(app, 1)), ("session s1", app => sessionOf(app, "s1"))]`. The page draws a table and a diagram for each view, after those of `~status`; a view's function can be passed to `table`, `diagram` and `paths` as their `~status`. Two views of one name, or a view with an empty name, panic. `verify` draws nothing itself, so a view costs `hex test` nothing.
 
 It prints one line with its bounds and how many rules hold, a warning for the action constructors `step` accepted in no state (what `Show` writes before the first `(`), and each problem with its numbered trace. Each step of a trace shows what it changed in the state, read from what `Show` writes before and after it (`opens: 0 → 1`, `items: + x`, `stock["fig"]: + 5`), and under the state one line gives the trace as a call to paste into a test, `replay: Formal.replay(~init, ~step, ~actions=[...])`. It checks a small world, not every size, and only says something about production when `step` and the rules are pure: no clock, files, database, network or random values.
 
@@ -1498,8 +1499,24 @@ pub let verify = (
   ~maxDepth: option<int>=?,
   ~canon: option<'s => 's>=?,
   ~status: option<'s => string>=?,
+  ~views: option<array<(string, 's => string)>>=?,
   ~title: option<string>=?,
 ): report<'s, 'a, 'e> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
+  let views = views->Option.getOr([])
+  let mut viewNames: Set.t<string> = Set.make()
+  for (name, _) in views {
+    if name == "" {
+      panic(
+        "Formal.verify: a view of ~views has an empty name: give each view a name, which heads its part of the page",
+      )
+    }
+    if viewNames->Set.has(name) {
+      panic(
+        `Formal.verify: two views of ~views are named "${name}": give each view a name of its own`,
+      )
+    }
+    viewNames->Set.add(name)
+  }
   let m: model<'s, 'a, 'e> = {
     init,
     actions,
@@ -1713,6 +1730,7 @@ pub let verify = (
     summary,
     givenStatus: status,
     givenTitle: title,
+    givenViews: views,
     givenModel: m,
     foundAt,
   }
@@ -1780,20 +1798,12 @@ pub let replay = (
   Ok(state)
 }
 
-// The statuses of the visits, and each status once in the order first
-// reached: those of the visits, then those only a step to a state not
-// stored reached.
-let statusesOf = (
-  w: world<'s, 'a, 'e>,
-  g: graph,
-  status: 's => string,
-): (array<string>, array<string>) => {
-  let mut each = []
+// Each status once in the order first reached, from the status of each
+// visit: see `statusesOf`.
+let rowsOf = (g: graph, each: array<string>): array<string> => {
   let mut order = []
   let mut known: Set.t<string> = Set.make()
-  for i in 0 to w.visits->Array.length - 1 {
-    let s = status(w.visits[i].state)
-    each->Array.push(s)
+  for s in each {
     if !known->Set.has(s) {
       known->Set.add(s)
       order->Array.push(s)
@@ -1805,7 +1815,104 @@ let statusesOf = (
       order->Array.push(g.text[e])
     }
   }
-  (each, order)
+  order
+}
+
+// The statuses of the visits, and each status once in the order first
+// reached: those of the visits, then those only a step to a state not
+// stored reached.
+let statusesOf = (
+  w: world<'s, 'a, 'e>,
+  g: graph,
+  status: 's => string,
+): (array<string>, array<string>) => {
+  let mut each = []
+  for i in 0 to w.visits->Array.length - 1 {
+    each->Array.push(status(w.visits[i].state))
+  }
+  (each, rowsOf(g, each))
+}
+
+// What `table`, `diagram` and the page draw by one status: the steps tried
+// again with the status after each accepted one, the status of each visit,
+// and each status once (see `statusesOf`).
+type drawing = {
+  drawingGraph: graph,
+  drawingEach: array<string>,
+  drawingRows: array<string>,
+}
+
+let drawingOf = (
+  r: report<'s, 'a, 'e>,
+  status: 's => string,
+): drawing where 's: Hash, 's: Eq, 'e: Show => {
+  let g = graphOf(r.world, false, Some(status))
+  let (each, rows) = statusesOf(r.world, g, status)
+  let d: drawing = {drawingGraph: g, drawingEach: each, drawingRows: rows}
+  d
+}
+
+// The steps of the report tried again once for several statuses (D267
+// (y)): linked, so that the status after a step is that of the visit it
+// reached. `drawingFrom` writes the status after each accepted step.
+let stepsOf = (r: report<'s, 'a, 'e>): graph where 's: Hash, 's: Eq, 'e: Show =>
+  graphOf(r.world, true, Some(_ => ""))
+
+// The drawing by `status` from the steps of `stepsOf`: what `drawingOf`
+// returns, with `step` called again only for a step to a state not stored.
+let drawingFrom = (
+  r: report<'s, 'a, 'e>,
+  steps: graph,
+  status: 's => string,
+): drawing where 's: Hash, 's: Eq, 'e: Show => {
+  let w = r.world
+  let n = w.visits->Array.length
+  let mut each = []
+  for i in 0 to n - 1 { each->Array.push(status(w.visits[i].state)) }
+  let mut text = steps.text
+  for i in 0 to n - 1 {
+    for e in steps.first[i] to steps.first[i + 1] - 1 {
+      let d = steps.dest[e]
+      if d >= 0 {
+        text[e] = each[d]
+      } else if d == -2 {
+        let a = w.actions[steps.action[e]]
+        switch attempt(w, w.visits[i].state, a) {
+        | Ok(next) => text[e] = status(next)
+        | Error(_) => ()
+        }
+      }
+    }
+  }
+  let g: graph = {...steps, text}
+  let out: drawing = {
+    drawingGraph: g,
+    drawingEach: each,
+    drawingRows: rowsOf(g, each),
+  }
+  out
+}
+
+type drawings = (option<drawing>, array<(string, drawing)>)
+
+// The drawings of the page: by `status` when there is one, then by each
+// view of the report, with its name; the steps are tried again once for
+// all of them.
+let drawingsOf = (
+  r: report<'s, 'a, 'e>,
+  status: option<'s => string>,
+): drawings where 's: Hash, 's: Eq, 'e: Show => {
+  if status->Option.isNone && r.givenViews->Array.length == 0 {
+    return (None, [])
+  }
+  let steps = stepsOf(r)
+  let main = switch status {
+  | Some(f) => Some(drawingFrom(r, steps, f))
+  | None => None
+  }
+  let views = r.givenViews
+  ->Array.map(((name, f)) => (name, drawingFrom(r, steps, f)))
+  (main, views)
 }
 
 // The constructor of each action, as `Show` writes it up to the first `(`.
@@ -1870,10 +1977,17 @@ let statusFor = (
 ) =>
   switch drawnBy(r, given) {
   | Some(f) => f
-  | None =>
+  | None => {
+    let views = if r.givenViews->Array.length == 0 {
+      ""
+    } else {
+      let names = r.givenViews->Array.map(((name, _)) => `"${name}"`)
+      `. The report has views (${names->Array.join(", ")}): to draw by one, pass its function as ~status`
+    }
     panic(
-      `Formal.${reader} needs the status of a state to draw by: pass ~status to Formal.verify, or to Formal.${reader}`,
+      `Formal.${reader} needs the status of a state to draw by: pass ~status to Formal.verify, or to Formal.${reader}${views}`,
     )
+  }
   }
 
 // What `table` draws, and `hex verify --play` too: a row per status, a
@@ -1892,12 +2006,13 @@ pub(package) type cells = {
 
 let cellsOf = (
   r: report<'s, 'a, 'e>,
-  status: 's => string,
+  by: drawing,
   only: option<'a => bool>,
-): cells where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
+): cells where 'a: Show => {
   let w = r.world
-  let g = graphOf(w, false, Some(status))
-  let (each, rows) = statusesOf(w, g, status)
+  let g = by.drawingGraph
+  let each = by.drawingEach
+  let rows = by.drawingRows
   let names = constructors(w.actions)
   let mut columns = []
   // The column of each action, or -1 for one `only` leaves out.
@@ -1963,10 +2078,10 @@ let cellsOf = (
 
 let tableLines = (
   r: report<'s, 'a, 'e>,
-  status: 's => string,
+  by: drawing,
   only: option<'a => bool>,
-): array<string> where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
-  let t = cellsOf(r, status, only)
+): array<string> where 'a: Show => {
+  let t = cellsOf(r, by, only)
   let rows = t.cellRows
   let columns = t.cellColumns
   let width = columns->Array.length
@@ -2011,19 +2126,21 @@ pub let table = (
   ~status: option<'s => string>=?,
   ~only: option<'a => bool>=?,
 ): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
-  let lines = tableLines(r, statusFor(r, status, "table"), only)
+  let by = drawingOf(r, statusFor(r, status, "table"))
+  let lines = tableLines(r, by, only)
   `${lines->Array.join("\n")}\n`
 }
 
 let diagramLines = (
   r: report<'s, 'a, 'e>,
-  status: 's => string,
+  by: drawing,
   label: option<'a => string>,
   only: option<'a => bool>,
-): array<string> where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
+): array<string> where 'a: Show => {
   let w = r.world
-  let g = graphOf(w, false, Some(status))
-  let (each, rows) = statusesOf(w, g, status)
+  let g = by.drawingGraph
+  let each = by.drawingEach
+  let rows = by.drawingRows
   let mut names = []
   for i in 0 to w.actions->Array.length - 1 {
     let a = w.actions[i]
@@ -2114,7 +2231,7 @@ pub let diagram = (
   ~label: option<'a => string>=?,
   ~only: option<'a => bool>=?,
 ): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
-  let by = statusFor(r, status, "diagram")
+  let by = drawingOf(r, statusFor(r, status, "diagram"))
   `${diagramLines(r, by, label, only)->Array.join("\n")}\n`
 }
 
@@ -2235,20 +2352,40 @@ let witnessResult = (r: report<'s, 'a, 'e>, name: string): string => {
   }
 }
 
+// The table and the diagram of one drawing, under headings of `level`.
+let drawingLines = (
+  r: report<'s, 'a, 'e>,
+  by: drawing,
+  level: string,
+): array<string> where 'a: Show => {
+  let mut lines = ["", `${level} Table`, ""]
+  for line in tableLines(r, by, None) { lines->Array.push(line) }
+  lines->Array.push("")
+  lines->Array.push(`${level} Diagram`)
+  lines->Array.push("")
+  lines->Array.push("```mermaid")
+  for line in diagramLines(r, by, None, None) { lines->Array.push(line) }
+  lines->Array.push("```")
+  lines
+}
+
 // The page of `r` under `title`, with the table and diagram drawn by
-// `status` when there is one.
+// `status` when there is one, then those of each view.
 let pageText = (
   r: report<'s, 'a, 'e>,
   title: string,
   status: option<'s => string>,
 ): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
   let mut lines = [`# ${title}`, "", r.summary]
+  let (main, views) = drawingsOf(r, status)
   if !r.bounds.complete {
     lines->Array.push("")
-    let note = switch status {
-    | Some(_) =>
+    let note = if views->Array.length > 0 {
+      ", and the tables and diagrams may miss statuses and steps past it"
+    } else if main->Option.isSome {
       ", and the table and diagram may miss statuses and steps past it"
-    | None => ""
+    } else {
+      ""
     }
     lines
     ->Array.push(
@@ -2292,26 +2429,21 @@ let pageText = (
       lines->Array.push("```")
     }
   }
-  switch status {
-  | Some(by) => {
-    lines->Array.push("")
-    lines->Array.push("## Table")
-    lines->Array.push("")
-    for line in tableLines(r, by, None) { lines->Array.push(line) }
-    lines->Array.push("")
-    lines->Array.push("## Diagram")
-    lines->Array.push("")
-    lines->Array.push("```mermaid")
-    for line in diagramLines(r, by, None, None) { lines->Array.push(line) }
-    lines->Array.push("```")
-  }
+  switch main {
+  | Some(by) =>
+    for line in drawingLines(r, by, "##") { lines->Array.push(line) }
   | None => ()
+  }
+  for (name, by) in views {
+    lines->Array.push("")
+    lines->Array.push(`## View: ${name}`)
+    for line in drawingLines(r, by, "###") { lines->Array.push(line) }
   }
   `${lines->Array.join("\n")}\n`
 }
 
 /**
-`page(report)` writes the whole spec page of a model as Markdown: the title; what `verify` checked, in the line it printed; a note when that was not every reachable state; each rule and whether it holds, each witness and whether it was reached; the warning for actions never accepted; each problem as `verify` printed it, with what each step changed and the `replay` call; the `table`; and the `diagram` in a `mermaid` fence. `~title` and `~status` are those given to `verify` when left out, and what is given here wins. A page with no title anywhere is titled "Formal model", and one with no status anywhere has no table and no diagram.
+`page(report)` writes the whole spec page of a model as Markdown: the title; what `verify` checked, in the line it printed; a note when that was not every reachable state; each rule and whether it holds, each witness and whether it was reached; the warning for actions never accepted; each problem as `verify` printed it, with what each step changed and the `replay` call; the `table`; and the `diagram` in a `mermaid` fence. Then, for each view of the `~views` given to `verify`, in that order, a part headed `## View: ` and its name, with its table and its diagram under `### Table` and `### Diagram`. `~title` and `~status` are those given to `verify` when left out, and what is given here wins. A page with no title anywhere is titled "Formal model", and one with no status anywhere has no table and no diagram but those of its views.
 
 ## Examples
 
@@ -2369,11 +2501,11 @@ type edge = (string, string, string)
 // Each move once, in the order first met.
 let movesOf = (
   r: report<'s, 'a, 'e>,
-  status: 's => string,
-): array<edge> where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
+  by: drawing,
+): array<edge> where 'a: Show => {
   let w = r.world
-  let g = graphOf(w, false, Some(status))
-  let (each, _) = statusesOf(w, g, status)
+  let g = by.drawingGraph
+  let each = by.drawingEach
   let names = constructors(w.actions)
   let mut seen: Set.t<string> = Set.make()
   let mut out = []
@@ -2441,6 +2573,32 @@ let jsonOptional = (value: option<int>): string =>
   | Some(n) => `${n}`
   | None => "null"
   }
+
+// What `hex verify --json` writes of one drawing: each status, each move,
+// the table and the diagram.
+let drawingJson = (
+  r: report<'s, 'a, 'e>,
+  by: drawing,
+): array<(string, string)> where 'a: Show => {
+  let moves = movesOf(r, by)->Array.map(move => {
+    let (from, action, into) = move
+    jsonObject(
+      [
+        ("from", jsonText(from)),
+        ("action", jsonText(action)),
+        ("to", jsonText(into)),
+      ],
+    )
+  })
+  let table = tableLines(r, by, None)->Array.join("\n")
+  let diagram = diagramLines(r, by, None, None)->Array.join("\n")
+  [
+    ("statuses", jsonTexts(by.drawingRows)),
+    ("moves", jsonList(moves)),
+    ("table", jsonText(`${table}\n`)),
+    ("diagram", jsonText(`${diagram}\n`)),
+  ]
+}
 
 // What `hex verify --json` writes for one model check: its function, where
 // it is and what the report holds (stdlib §7, Formal models).
@@ -2520,33 +2678,19 @@ let checkJson = (
     ("warnings", jsonTexts(warnings(b))),
     ("problems", jsonList(problems)),
   ]
-  switch r.givenStatus {
-  | Some(by) => {
-    let w = r.world
-    let g = graphOf(w, false, Some(by))
-    let (_, statuses) = statusesOf(w, g, by)
-    let moves = movesOf(r, by)->Array.map(move => {
-      let (from, action, into) = move
-      jsonObject(
-        [
-          ("from", jsonText(from)),
-          ("action", jsonText(action)),
-          ("to", jsonText(into)),
-        ],
-      )
-    })
-    fields->Array.push(("statuses", jsonTexts(statuses)))
-    fields->Array.push(("moves", jsonList(moves)))
-    let table = tableLines(r, by, None)->Array.join("\n")
-    fields->Array.push(("table", jsonText(`${table}\n`)))
-    let diagram = diagramLines(r, by, None, None)->Array.join("\n")
-    fields->Array.push(("diagram", jsonText(`${diagram}\n`)))
-  }
+  let (main, views) = drawingsOf(r, r.givenStatus)
+  switch main {
+  | Some(by) => for field in drawingJson(r, by) { fields->Array.push(field) }
   | None =>
     for field in ["statuses", "moves", "table", "diagram"] {
       fields->Array.push((field, "null"))
     }
   }
+  let viewsJson = views->Array.map(((name, by)) => {
+    let named = [("name", jsonText(name))]
+    jsonObject(named->Array.concat(drawingJson(r, by)))
+  })
+  fields->Array.push(("views", jsonList(viewsJson)))
   jsonObject(fields)
 }
 
@@ -2600,7 +2744,9 @@ pub(package) let actionTexts = (
 // with 0 when `step` accepts it here and what it would change, 1 and the
 // error when it rejects it, 2 and the message when it panics. `playNext`
 // has, for each action, the status after it when `step` accepts it and the
-// report has a status.
+// report has a status. `playViews` has the name and the status of each view
+// of `~views`, and `playViewNext` for each view what `playNext` has for the
+// status (D267 (y)).
 pub(package) type played = {
   playSteps: array<(int, string, array<string>)>,
   playStop: option<(int, string)>,
@@ -2612,7 +2758,23 @@ pub(package) type played = {
   playMoves: array<(string, string)>,
   playActions: array<(string, int, string)>,
   playNext: array<option<string>>,
+  playViews: array<(string, string)>,
+  playViewNext: array<array<option<string>>>,
 }
+
+// The status `f` gives a state the player shows, or what it panicked with.
+let statusNow = (f: 's => string, state: 's): string =>
+  switch isolated(() => f(state)) {
+  | Ok(name) => name
+  | Error(e) => `panicked: ${e}`
+  }
+
+// The status `f` gives the state after an accepted step, unless it panics.
+let statusAfter = (f: 's => string, state: 's): option<string> =>
+  switch isolated(() => f(state)) {
+  | Ok(name) => Some(name)
+  | Error(_) => None
+  }
 
 // What a rule said, in the player's words.
 let verdict = (r: result<bool, string>): string =>
@@ -2670,13 +2832,10 @@ pub(package) let playAt = (
   let now = state
   let text = `${now}`
   let status = switch r.givenStatus {
-  | Some(f) =>
-    switch isolated(() => f(now)) {
-    | Ok(name) => Some(name)
-    | Error(e) => Some(`panicked: ${e}`)
-    }
+  | Some(f) => Some(statusNow(f, now))
   | None => None
   }
+  let views = r.givenViews->Array.map(((name, f)) => (name, statusNow(f, now)))
   let note = switch m.within {
   | Some(f) =>
     switch isolated(() => f(now)) {
@@ -2706,27 +2865,40 @@ pub(package) let playAt = (
   }
   let mut actions = []
   let mut next = []
+  let none: array<option<string>> = []
+  let mut viewNext = r.givenViews->Array.map(_ => none)
   for a in m.actions {
     let shown = `${a}`
     switch isolated(() => m.step(now, a)) {
     | Ok(Ok(after)) => {
       actions->Array.push((shown, 0, changesOf(now, after)->Array.join("; ")))
       next->Array.push(switch r.givenStatus {
-      | Some(f) =>
-        switch isolated(() => f(after)) {
-        | Ok(name) => Some(name)
-        | Error(_) => None
-        }
+      | Some(f) => statusAfter(f, after)
       | None => None
       })
+      for (k, (_, f)) in r.givenViews->Array.entries {
+        let mut here = viewNext[k]
+        here->Array.push(statusAfter(f, after))
+        viewNext[k] = here
+      }
     }
     | Ok(Error(e)) => {
       actions->Array.push((shown, 1, `${e}`))
       next->Array.push(None)
+      for k in 0 to viewNext->Array.length - 1 {
+        let mut here = viewNext[k]
+        here->Array.push(None)
+        viewNext[k] = here
+      }
     }
     | Error(e) => {
       actions->Array.push((shown, 2, e))
       next->Array.push(None)
+      for k in 0 to viewNext->Array.length - 1 {
+        let mut here = viewNext[k]
+        here->Array.push(None)
+        viewNext[k] = here
+      }
     }
     }
   }
@@ -2741,6 +2913,8 @@ pub(package) let playAt = (
     playMoves: moves,
     playActions: actions,
     playNext: next,
+    playViews: views,
+    playViewNext: viewNext,
   }
   view
 }
@@ -2955,26 +3129,41 @@ pub(package) let tracesOf = (
   out
 }
 
-// The cells of the table the report's status draws, or `None` when
-// `verify` was given no `~status`.
-pub(package) let tableOf = (
-  r: report<'s, 'a, 'e>,
-): option<cells> where 's: Hash, 's: Eq, 'a: Show, 'e: Show =>
-  switch r.givenStatus {
-  | Some(f) => Some(cellsOf(r, f, None))
-  | None => None
-  }
+// A table and a diagram the player shows: the name of the view (or
+// "status"), the cells of its table, and its diagram as `diagram` writes it
+// without the last line break. Each status is its own Mermaid state name.
+pub(package) type drawn = {
+  drawnName: string,
+  drawnTable: cells,
+  drawnDiagram: string,
+}
 
-// The diagram the report's status draws, as `diagram` writes it without
-// the last line break, or `None` when `verify` was given no `~status`.
-// Each status is its own Mermaid state name.
-pub(package) let diagramOf = (
+let drawnFrom = (
   r: report<'s, 'a, 'e>,
-): option<string> where 's: Hash, 's: Eq, 'a: Show, 'e: Show =>
-  switch r.givenStatus {
-  | Some(f) => Some(diagramLines(r, f, None, None)->Array.join("\n"))
+  name: string,
+  by: drawing,
+): drawn where 'a: Show => {
+  let out: drawn = {
+    drawnName: name,
+    drawnTable: cellsOf(r, by, None),
+    drawnDiagram: diagramLines(r, by, None, None)->Array.join("\n"),
+  }
+  out
+}
+
+// What the report's status draws, or `None` when `verify` was given no
+// `~status`; then what each view of `~views` draws, in the order given.
+// The steps are tried again once for all of them.
+pub(package) let drawnOf = (
+  r: report<'s, 'a, 'e>,
+): (option<drawn>, array<drawn>) where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
+  let (main, views) = drawingsOf(r, r.givenStatus)
+  let status = switch main {
+  | Some(by) => Some(drawnFrom(r, "status", by))
   | None => None
   }
+  (status, views->Array.map(((name, by)) => drawnFrom(r, name, by)))
+}
 
 // What `hex verify` does with the report of each model check: in the
 // order of the modes the runner gives (1 and 2), its page, or what

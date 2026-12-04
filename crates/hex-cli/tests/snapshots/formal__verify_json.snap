@@ -79,6 +79,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       "summary": "Formal.verify checked every reachable state within ~within, 9 states and 48 steps, at most 5 deep: 3 rules hold, 1 witness reached",
       "table": "| | Open | Close | Lock | Unlock | Kick |\n|---|---|---|---|---|---|\n| Shut | to Open; rejected: Locked | rejected: AlreadyShut | to Shut | to Shut; rejected: NotLocked | rejected: Never |\n| Open | rejected: AlreadyOpen | to Shut | rejected: NotShut | rejected: NotLocked | rejected: Never |\n",
       "title": "Door",
+      "views": [],
       "warnings": [
         "step rejected Kick in every state; the world may be too small, or a guard wrong"
       ],
@@ -127,6 +128,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       "summary": "Formal.verify checked every state up to 2 steps, 4 states and 18 steps: 1 rule holds, no witnesses",
       "table": null,
       "title": "Door: verifyDoorWithoutAStatus",
+      "views": [],
       "warnings": [
         "step rejected Kick in every state; the world may be too small, or a guard wrong"
       ],
@@ -219,6 +221,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       "summary": "Formal.verify checked every reachable state within ~within, 8 states and 24 steps, at most 4 deep: 1 of 1 rule broken, no witnesses",
       "table": "| | Open | Close | Lock | Unlock |\n|---|---|---|---|---|\n| Unlocked | to Unlocked; rejected: AlreadyOpen | to Unlocked; rejected: AlreadyShut | to Locked | rejected: NotLocked |\n| Locked | to Locked; rejected: AlreadyOpen | to Locked; rejected: AlreadyShut | to Locked | to Unlocked |\n",
       "title": "Buggy lock",
+      "views": [],
       "warnings": [],
       "witnesses": []
     }

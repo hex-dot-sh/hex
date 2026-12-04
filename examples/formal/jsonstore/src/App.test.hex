@@ -119,6 +119,36 @@ let backToFree = (app: t): bool =>
         && collections(app, u) <= Billing.collectionsOf(Billing.Free),
   )
 
+// Who is logged in on browser `b1`, as one word so that it names a state of
+// the diagram.
+let browser = (app: t): string =>
+  switch userOf(app, "b1") {
+  | Some(user) => `User${user}`
+  | None => "LoggedOut"
+  }
+
+// The key `k1`: live and whose, or not live. A token that is not live was
+// revoked when it cannot be issued again.
+let key = (app: t): string =>
+  switch ApiKey.owner(app.keys, "k1") {
+  | Some(user) => `User${user}`
+  | None =>
+    if Result.isOk(ApiKey.step(app.keys, ApiKey.Issue(1, "k1"))) {
+      "Unissued"
+    } else {
+      "Revoked"
+    }
+  }
+
+// The browser, the key and each user's plan, as a table and a diagram of
+// its own on the page.
+let views = [
+  ("browser b1", browser),
+  ("key k1", key),
+  ("plan of user 1", (app: t) => `${Billing.plan(app.billing, 1)}`),
+  ("plan of user 2", (app: t) => `${Billing.plan(app.billing, 2)}`),
+]
+
 let verifyRulesHoldAcrossModules = () =>
   Formal.verify(
     ~init=start(),
@@ -146,6 +176,7 @@ let verifyRulesHoldAcrossModules = () =>
     ],
     ~reachMove=[("an API key logs an entry", aKeyLogs)],
     ~alwaysReach=[("everyone can go back to the free plan", backToFree)],
+    ~views,
   )
 
 // QUESTIONS.md, question 1, as the checker finds it: with the rule that a

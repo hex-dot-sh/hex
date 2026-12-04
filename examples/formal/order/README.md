@@ -120,10 +120,14 @@ hex verify --json        # the same as one JSON document, for programs
 writes the page `Formal.page` writes for each, in the order of the test
 files: `App`, `Order`, `Session`. `Order` and `Session` give
 `Formal.verify` a `~title` and a `~status`, so their pages have the table
-and the diagram; `App`, whose two orders and two sessions have no one
-status, has its rules and bounds under the title
-`App: verifyRulesHoldInEveryReachableApp`. The exit status is 1 when a rule
-is broken, so it can be a gate as `hex test` is.
+and the diagram. `App`, whose two orders and two sessions have no one
+status, gives `~views` instead, one for each order (`order 1`, its status)
+and one for each session (`session s1`: `Anonymous`, `Member7` or
+`Member8`), so its page, under the title
+`App: verifyRulesHoldInEveryReachableApp`, has a table and a diagram for
+each. Its actions are grouped by who sends them, so their columns are
+`Browser`, `System` and `Provider`. The exit status is 1 when a rule is
+broken, so it can be a gate as `hex test` is.
 
 ## Playing the model
 
@@ -142,6 +146,12 @@ ones are links, the rejected ones show their error (`NotAllowed`,
 `/verifyRulesHoldInEveryReachableOrder?t=49.2.34` is a guest who claims
 the order as member 1, checks out, and has the payment confirmed; click
 a step of the trace to go back there and try another action.
+
+`Order` and `Session` show their table and diagram, which follow along:
+the row of the current status is marked, and in it a status is a link
+that takes the move. `App` shows the status of each order and session
+under its state, and a panel for each of them side by side, each with its
+own table and diagram.
 
 ## Still a question
 
