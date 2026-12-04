@@ -146,7 +146,7 @@ Masih di sini (2026-11-14):
 | D260 | diputuskan | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi ditulis `Search({q: ?None})` (T218); sesuai usulan (Damaera, 2026-12-01): tetap, pesan error menyarankan `?None`, kalimat di reference §7; konstruktor tanpa record dibahas di M7 |
 | D265 | diputuskan | `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234 selesai) |
 | D266 | diputuskan | panggilan tanpa argumen bawaan `bool` memakai instance tanpa parameter itu (T233 selesai); lima belas parameter di stdlib ikut |
-| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard`, (w): `~status` dan `~title` di `Formal.verify` untuk `hex verify`, dan (x): arti dari doc comment menyusul bersama FV8 (Damaera, 2026-12-04); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9, FV10 dan FV12 selesai (2026-12-04; sketsanya sekarang `examples/formal/`); belum: FV8 dan F3 seterusnya |
+| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard`, (w): `~status` dan `~title` di `Formal.verify` untuk `hex verify`, dan (x): arti dari doc comment menyusul bersama FV8 (Damaera, 2026-12-04); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9, FV10, FV12, FV13 dan FV14 (a), (b) selesai (2026-12-04; sketsanya sekarang `examples/formal/`); belum: FV8 dan FV13b (menunggu M7), F4 sampai F6 |
 | D268 | diputuskan | file test tidak bisa membaca field tipe `opaque` milik modulnya, padahal stdlib §7 berkata file test melihat item privat modulnya (ditemukan di `sketch/order/`); (A), compiler diubah supaya boleh (Damaera, 2026-12-01); selesai di FV9 (2026-12-04) untuk field, record dan pola; belum: alias `opaque` di file test, dan `hex lsp` yang masih memeriksa file test sendirian |
 | D270 | diputuskan | state `hx-live` hilang saat elemennya di-morph (percobaan pertama T232 gagal apa adanya); (A): state client komponen hanya `data-live-*` dengan `morphIgnore` (Damaera, 2026-12-01) |
 | D271 | diputuskan | bentuk API komponen T232: nama modul, nilai komponen, tanda tangan `update`, pemasangan ke router, CSRF |
@@ -11549,7 +11549,32 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah kalau diputuskan:** reference §8 dan §14 (T405),
   `docs/plan-m7.md` (T406–T410, T413, T416, T427), D154 (tuntutannya
   terjawab di butir 4).
-- **Status:** terbuka (usulan, 2026-12-04)
+- **Dijawab sebagian (Damaera, 2026-12-04):**
+  - Butir 1: (a), `derive X for record` dan `for variant`.
+  - Butir 5: (b), berbeda dari usulan. Fungsi bernama dihapus, jadi
+    `@named` tidak dibuat. Penggantinya dua fungsi generik di `Json`:
+    `Json.toJson(user)` dan `let todo: Todo.create = Json.fromJson(json)?`
+    (arah baca mengambil tipenya dari anotasi), di samping
+    `Json.Codec.toJson`. Akibatnya: 43 pemakaian di `examples/`, `site/`
+    dan `lib/` diubah di T413, test `Json` ikut diubah, dan ejaan lama
+    menjadi error yang menyebut ejaan baru sampai v0.1, seperti D171
+    poin 4.
+  - Skema OpenAPI: (b), berbeda dari usulan. Generator ditulis dalam
+    Hex, jadi tingkat 1 mendapat tiga tambahan:
+    - `Fields.list(f => x)` dan `Constructors.list(c => x)`: menjalani
+      field dan konstruktor tanpa nilai;
+    - `f.type`, saksi tipe field (`Type.t<'field>`), supaya fungsi trait
+      yang tidak menerima nilai (`let schema: Type.t<self> => ...`) bisa
+      dipanggil untuk tipe sebuah field;
+    - D152 poin 5 dilonggarkan untuk membaca: derive membaca atributnya
+      sendiri dengan `f.attrs.key`, dan atribut derive lain yang `pub`
+      dengan namanya, `f.attrs.Json.key`; hasilnya `None` kalau tipe itu
+      tidak menulis derive tersebut. Aturan menulis atribut tidak
+      berubah.
+
+    `hex api` mem-build dan menjalankan program; bentuknya di D330.
+  - Butir 2–4, 6 dan 7 sudah dijelaskan dan belum dijawab.
+- **Status:** terbuka (sebagian dijawab, 2026-12-04)
 
 ## [2026-12-04] D330. Bentuk kontrak route: tabel bertipe di samping route (T403, D143)
 - **Konteks:** D143 memisahkan route (method, path, parameter) dari
@@ -11633,15 +11658,30 @@ Masih di sini (2026-11-14):
     (`Todo.create => result<Todo.t, Todo.rejected>`), dengan status dan
     bentuk JSON yang harus diputuskan lagi.
   - Usulan: (a); (b) dicatat di "Belum di M7".
-- **(4) Generator.** Menurut D329: di compiler, membaca tabel kontrak,
-  tabel route dan bentuk tipe `Json`.
-  - `hex api openapi [-p <member>] [-o <file>]`: OpenAPI 3.1 dalam JSON
-    ke stdout; path dan parameter dari route, `requestBody` dan jawaban
-    200 dari kontrak, skema di `components` dengan nama tipe, batasan
-    dari atribut `Validate` yang punya padanan (`min`, `max`,
-    `minLength`, `maxLength`, `pattern`, `email`, `url`, `oneOf`).
-  - `hex api ts [-p <member>] [-o <file>]`: satu file `.ts` dengan tipe
-    dan `createClient(baseUrl, fetch?)` yang punya satu fungsi per field.
+- **(4) Generator.** Menurut D329 (dijawab (b)): ditulis dalam Hex.
+  - **Skema sebuah tipe** adalah trait `Http.Schema` dengan satu fungsi
+    tanpa nilai (`let schema: Type.t<self> => Http.Schema.t`), diisi
+    derive tingkat 1 di `lib/hex/Http.hex` yang membaca `f.attrs.Json.key`
+    dan aturan `Validate` yang punya padanan (`min`, `max`, `minLength`,
+    `maxLength`, `pattern`, `email`, `url`, `oneOf`), dan memakai fungsi
+    nama kunci yang sama dengan `Json`. `impl` untuk tipe bawaan ditulis
+    di samping trait-nya, seperti D323.
+    - (a) Tipe di kontrak menulisnya terang: `@deriving(Json,
+      Http.Schema)`. Tipe kontrak tanpa `Http.Schema` adalah error di
+      field tabelnya, dengan saran menambahkannya (D152 poin 7: derive
+      tidak menyalakan derive lain).
+    - (b) `@deriving(Json)` sendiri memberi skema: `Json.Codec` mendapat
+      fungsi ketiga, dan setiap `impl Json.Codec` tangan harus
+      menulisnya. Batasan `Validate` tidak terbaca dari `lib/core`.
+    - Usulan: (a).
+  - `hex api openapi [-p <member>] [-o <file>]` mem-build paketnya dengan
+    `main` buatan yang mencetak dokumen, lalu menjalankannya: OpenAPI 3.1
+    dalam JSON ke stdout; path dan parameter dari route, `requestBody`
+    dan jawaban 200 dari kontrak, skema di `components` dengan nama
+    tipe.
+  - `hex api ts [-p <member>] [-o <file>]`: dari skema yang sama, satu
+    file `.ts` dengan tipe dan `createClient(baseUrl, fetch?)` yang punya
+    satu fungsi per field.
   - Paket dengan lebih dari satu kontrak memilih dengan `--contract
     <Modul>`. Route tanpa kontrak tidak masuk dokumen.
 - **Yang harus diubah kalau diputuskan:** stdlib §5 dan overview

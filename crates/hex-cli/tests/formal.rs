@@ -4,8 +4,10 @@
 //! door. One package checks what the reports hold, test by test; another
 //! prints them, one test only, so that the text is in one order; a third
 //! writes the drawings as golden files; a fourth prints the traces of a
-//! shop, with what each step changed (FV14). The last test runs `hex test` in
-//! the two examples of `examples/formal/` (FV6) with both backends.
+//! shop, with what each step changed (FV14). A test runs `hex test` in
+//! the two examples of `examples/formal/` (FV6) with both backends. The
+//! last ones run `hex verify` (FV13): the pages and the JSON of a door's
+//! model checks, its errors, and the pages of the two examples.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1083,5 +1085,307 @@ fn formal_examples_pass_with_both_backends() {
         .collect();
     for run in runs {
         run.join().unwrap();
+    }
+}
+
+/// `hex verify` with `args` in the package `dir`: what it wrote on each
+/// stream, as they are.
+fn hex_verify(dir: &Path, args: &[&str]) -> Run {
+    runtime();
+    let output = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("verify")
+        .args(args)
+        .current_dir(dir)
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    Run {
+        status: output.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+/// How many lines of `text` start with `prefix`.
+fn lines_starting(text: &str, prefix: &str) -> usize {
+    text.lines().filter(|line| line.starts_with(prefix)).count()
+}
+
+/// The model checks of the door that `hex verify` writes: one with a
+/// title and a status, one with neither, and tests that it does not run.
+/// The tests check what `page`, `table` and the others take from the
+/// report (D267 (w)).
+const VERIFY_DOOR: &str = r###"
+let verifyDoor = () =>
+  Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~reach=[("the door can be locked", d => d.locked)],
+    ~alwaysReach=[("can be opened", d => !d.shut)],
+    ~within=fewOpens,
+    ~title="Door",
+    ~status,
+  )
+
+let verifyDoorWithoutAStatus = () =>
+  Formal.verify(~init=make(), ~actions, ~step, ~always=[lockedIsShut], ~maxDepth=2)
+
+let testNotUnderVerify = () => Console.log("a test ran")
+
+let testThePageTakesTheReportsTitleAndStatus = () => {
+  let report = verifyDoor()
+  Test.equal(Formal.page(report), Formal.page(report, ~title="Door", ~status))
+  Test.equal(Formal.table(report), Formal.table(report, ~status))
+  Test.equal(Formal.diagram(report), Formal.diagram(report, ~status))
+  Test.equal(Formal.paths(report), Formal.paths(report, ~status))
+  // What is given wins.
+  let shut = (d: t) => if d.locked { "Locked" } else { "Unlocked" }
+  Test.equal(
+    Formal.page(report, ~title="Lock", ~status=shut)->String.startsWith("# Lock\n"),
+    true,
+  )
+  Test.equal(Formal.table(report, ~status=shut)->String.includes("Locked"), true)
+}
+
+let testWithoutAStatusThereIsNoTable = () => {
+  let report = verifyDoorWithoutAStatus()
+  let page = Formal.page(report)
+  Test.equal(page->String.startsWith("# Formal model\n"), true)
+  Test.equal(page->String.includes("## Table"), false)
+  Test.equal(page->String.includes("## Diagram"), false)
+  Test.equal(page->String.includes("## Rules"), true)
+  let message = "Formal.table needs the status of a state to draw by: pass ~status to Formal.verify, or to Formal.table"
+  Test.equal(
+    Task.isolate(() => Formal.table(report))->Result.mapError(p => p.message),
+    Error(message),
+  )
+  let drawn = Task.isolate(() => Formal.diagram(report))
+  Test.equal(Result.isError(drawn), true)
+  Test.equal(Result.isError(Task.isolate(() => Formal.paths(report))), true)
+}
+"###;
+
+/// A broken model and a model check that fails a check of its own.
+const VERIFY_LOCK: &str = r#"
+let actions = [Door.Open, Door.Close, Door.Lock, Door.Unlock]
+
+let verifyBuggyLock = () =>
+  Formal.verify(
+    ~init=Door.make(),
+    ~actions,
+    ~step=Door.buggy,
+    ~always=[("a locked door is shut", (d: Door.t) => !d.locked || d.shut)],
+    ~within=(d: Door.t) => d.opens < 2,
+    ~title="Buggy lock",
+    ~status=(d: Door.t) => if d.locked { "Locked" } else { "Unlocked" },
+  )
+
+let verifyChecksItsReport = () => {
+  let report = Formal.verify(~init=Door.make(), ~actions, ~step=Door.step, ~maxDepth=1)
+  Console.log("checking the depth")
+  Test.equal(Formal.bounds(report).depth, 3)
+  report
+}
+"#;
+
+#[test]
+fn hex_verify_writes_the_page_of_each_model_check() {
+    // FV13, D267 (o), (w): `hex verify` runs the `verify...` functions and
+    // nothing else, and writes the page of each to standard output, in
+    // order; what `Formal.verify` printed is on the page, not around it.
+    let tests = format!("{WORLD}{VERIFY_DOOR}");
+    let dir = package(
+        "formal-verify",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", DOOR),
+            ("src/door.test.hex", &tests),
+            ("src/lock.hex", "pub let size = 1\n"),
+            ("src/lock.test.hex", VERIFY_LOCK),
+        ],
+    );
+    // `hex test` runs them all as before: the two door model checks pass,
+    // the lock's fail.
+    let tested = hex_test(&dir);
+    assert_eq!(tested.status, 1, "{}", tested.stdout);
+    assert!(tested.stdout.contains("a test ran"), "{}", tested.stdout);
+    assert!(
+        tested.stdout.contains("--- FAIL: verifyBuggyLock\n"),
+        "{}",
+        tested.stdout
+    );
+    assert!(
+        tested.stdout.contains("--- FAIL: verifyChecksItsReport\n"),
+        "{}",
+        tested.stdout
+    );
+    assert!(
+        tested
+            .stdout
+            .ends_with("FAIL  formal-verify  2 of 7 tests failed  <t>\n"),
+        "{}",
+        tested.stdout
+    );
+    // The door: a page with its table and diagram, and one with neither.
+    let door = hex_verify(&dir, &["Door"]);
+    assert_eq!(door.status, 0, "{}", door.stderr);
+    assert_eq!(
+        door.stderr,
+        "ok    formal-verify  2 model checks, no problems\n"
+    );
+    assert!(!door.stdout.contains("a test ran"), "{}", door.stdout);
+    // The line `verify` prints is in each page, under its title, once.
+    assert_eq!(lines_starting(&door.stdout, "# "), 2, "{}", door.stdout);
+    assert_eq!(
+        lines_starting(&door.stdout, "Formal.verify checked"),
+        2,
+        "{}",
+        door.stdout
+    );
+    assert!(door.stdout.starts_with("# Door\n\nFormal.verify checked"));
+    insta::assert_snapshot!("verify_door", door.stdout);
+    // Every model check: the lock's has problems, and one fails a check of
+    // its own, which standard error reports with what it printed.
+    let all = hex_verify(&dir, &[]);
+    assert_eq!(all.status, 1, "{}", all.stderr);
+    assert!(all.stdout.starts_with(&door.stdout), "{}", all.stdout);
+    assert_eq!(lines_starting(&all.stdout, "# "), 3, "{}", all.stdout);
+    let lock = &all.stdout[door.stdout.len()..];
+    insta::assert_snapshot!("verify_buggy_lock", lock);
+    insta::assert_snapshot!("verify_stderr", all.stderr);
+    // A module whose test file has no model checks, or no test file.
+    let unknown = hex_verify(&dir, &["Dor", "Lock"]);
+    assert_eq!(unknown.status, 2, "{}", unknown.stderr);
+    assert_eq!(unknown.stdout, "");
+    insta::assert_snapshot!("verify_unknown_module", unknown.stderr);
+    // The same as JSON: one document.
+    let json = hex_verify(&dir, &["--json"]);
+    assert_eq!(json.status, 1, "{}", json.stderr);
+    assert_eq!(json.stderr, all.stderr);
+    assert_eq!(json.stdout.lines().count(), 1, "{}", json.stdout);
+    let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    insta::assert_snapshot!("verify_json", serde_json::to_string_pretty(&value).unwrap());
+    // The same each time.
+    assert_eq!(hex_verify(&dir, &["--json"]).stdout, json.stdout);
+    // Built with LLVM, the same document.
+    if cfg!(feature = "llvm") {
+        let release = hex_verify(&dir, &["--release"]);
+        assert_eq!(release.status, 1, "{}", release.stderr);
+        assert_eq!(release.stdout, all.stdout);
+        assert_eq!(release.stderr, all.stderr);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hex_verify_with_no_model_checks_says_so() {
+    let dir = package(
+        "formal-none",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", DOOR),
+            (
+                "src/door.test.hex",
+                "let testOpens = () => Test.equal(Result.isOk(step(make(), Open)), true)\n",
+            ),
+        ],
+    );
+    let none = hex_verify(&dir, &[]);
+    assert_eq!(none.status, 0, "{}", none.stderr);
+    assert_eq!(none.stdout, "");
+    assert_eq!(
+        none.stderr,
+        "hex verify: no model checks in formal-none: no test file has a function named \
+         `verify...`\n"
+    );
+    let json = hex_verify(&dir, &["--json"]);
+    assert_eq!(json.status, 0, "{}", json.stderr);
+    assert_eq!(
+        json.stdout,
+        "{\"version\":1,\"package\":\"formal-none\",\"checks\":[]}\n"
+    );
+    let named = hex_verify(&dir, &["Door"]);
+    assert_eq!(named.status, 2, "{}", named.stderr);
+    assert_eq!(
+        named.stderr,
+        "hex verify: no model checks in module `Door`\n  = help: no test file of this \
+         package has a function named `verify...`\n"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hex_verify_on_the_examples() {
+    // FV13: the spec pages of the two examples of `examples/formal/`. The
+    // smaller models are kept whole; of the larger, the titles and the
+    // status. The two packages run at the same time.
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/formal");
+    let runs: Vec<_> = [
+        (
+            "order",
+            vec!["Order", "Session"],
+            "Order.spec.golden",
+            vec![
+                "# App: verifyRulesHoldInEveryReachableApp",
+                "# Order",
+                "# Session",
+            ],
+        ),
+        (
+            "jsonstore",
+            vec!["Billing", "Session"],
+            "Billing.spec.golden",
+            vec![
+                "# ApiKey: verifyRulesHoldForEveryKey",
+                "# App: verifyRulesHoldAcrossModules",
+                "# Billing, as user 1 sees it",
+                "# Session",
+                "# Trail: verifyRulesHold",
+            ],
+        ),
+    ]
+    .into_iter()
+    .map(|(name, small, golden, titles)| {
+        let source = examples.join(name);
+        std::thread::spawn(move || {
+            let dir = std::env::temp_dir()
+                .join(format!("hex-formal-{}-verify-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            copy_package(&source, &dir);
+            let mut builds: Vec<&[&str]> = vec![&[]];
+            if cfg!(feature = "llvm") {
+                builds.push(&["--release"]);
+            }
+            let mut pages = None;
+            for args in builds {
+                let run = hex_verify(&dir, args);
+                assert_eq!(run.status, 0, "{name} {args:?}: {}", run.stderr);
+                let line = format!("ok    {name}  {} model checks, no problems\n", titles.len());
+                assert_eq!(run.stderr, line, "{name} {args:?}");
+                let found: Vec<&str> = (run.stdout.lines())
+                    .filter(|line| line.starts_with("# "))
+                    .collect();
+                assert_eq!(found, titles, "{name} {args:?}");
+                assert!(!run.stdout.contains("Not complete"), "{name} {args:?}");
+                assert_eq!(pages.get_or_insert(run.stdout.clone()), &run.stdout);
+            }
+            let run = hex_verify(&dir, &small);
+            assert_eq!(run.status, 0, "{name}: {}", run.stderr);
+            // The first page is the one its test keeps as a golden file,
+            // where `Order` adds a table per actor below it.
+            let golden = std::fs::read_to_string(dir.join("src/testdata").join(golden)).unwrap();
+            let first = run.stdout.split("\n\n# ").next().unwrap();
+            assert!(golden.starts_with(first), "{name}: {first}");
+            let _ = std::fs::remove_dir_all(&dir);
+            (name, run.stdout)
+        })
+    })
+    .collect();
+    for run in runs {
+        let (name, stdout) = run.join().unwrap();
+        insta::assert_snapshot!(format!("verify_example_{name}"), stdout);
     }
 }

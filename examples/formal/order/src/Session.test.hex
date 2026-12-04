@@ -32,6 +32,8 @@ let verifyRulesHoldInEverySession = () => {
     ~moves=[("a browser keeps its session", keepsItsSession)],
     ~reach=[("a member can log in", isLoggedIn)],
     ~alwaysReach=[("a session can always log out", s => !isLoggedIn(s))],
+    ~title="Session",
+    ~status=s => if isLoggedIn(s) { "LoggedIn" } else { "Anonymous" },
   )
   report
 }

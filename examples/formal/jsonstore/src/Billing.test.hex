@@ -28,17 +28,16 @@ let verifyRulesHoldForEveryPlan = () => {
     ~moves=[("a user changes only their own plan", changesOnlyTheirOwn)],
     ~reach=[("a user can pay", b => plan(b, 1) == Paid)],
     ~alwaysReach=[("everyone can go back to free", allFree)],
+    // The page and its table, by user 1's plan.
+    ~title="Billing, as user 1 sees it",
+    ~status=b => `${plan(b, 1)}`,
   )
-  // The page and user 1's own table, by user 1's plan.
-  let status = (b: t) => `${plan(b, 1)}`
+  // User 1's own table.
   let only = (a: action) =>
     switch a {
     | Upgrade(user) | Downgrade(user) => user == 1
     }
-  Test.golden(
-    "Billing.spec",
-    Formal.page(report, ~title="Billing, as user 1 sees it", ~status),
-  )
-  Test.golden("Billing.user1", Formal.table(report, ~status, ~only))
+  Test.golden("Billing.spec", Formal.page(report))
+  Test.golden("Billing.user1", Formal.table(report, ~only))
   report
 }

@@ -134,6 +134,14 @@ let exampleTrue = (holds: bool, line: string, at: string): unit =>
     stop()
   }
 
+// What `hex verify` asks the runner for (D267 (o)): 0 under `hex test`,
+// 1 for the page of each model check, 2 for its JSON. A model check asks
+// as it starts, with its place, which the runner keeps for a failure;
+// under `hex verify` it hands the runner its document, with whether its
+// report has a problem, and the runner writes the documents in order.
+pub(package) let verifyMode: string => int
+pub(package) let document: (string, bool) => unit
+
 // The compiler registers each test with one of these (D42); `Formal`
 // registers each model check with the first.
 pub(package) let registerUnit = (name: string, f: () => unit): unit =>

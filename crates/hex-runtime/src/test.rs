@@ -34,9 +34,17 @@
 //! the file. With `-fuzz pattern`, the one target whose name has it then
 //! runs on generated inputs until one fails, or for `-fuzztime`; the
 //! failing input is shrunk and kept there (see [`crate::fuzz`]).
+//!
+//! With `-verify page` or `-verify json`, which `hex verify` gives (stdlib
+//! §7, D267 (o)), the program is one whose only tests are model checks:
+//! what each prints is kept, not written, and each hands the runner its
+//! document ([`hex_test_document`]), its page or its JSON, which the
+//! runner writes to standard output in the order the checks were declared.
+//! A check that fails or panics has no document: it is reported on
+//! standard error, with a line for the package at the end.
 
 use std::collections::{BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -62,6 +70,10 @@ pub struct Case {
     /// Whether the test holds the serial lock (`Test.serial`, D166). A
     /// subtest shares the flag of the test it is in, which releases it.
     serial: Arc<AtomicBool>,
+    /// Under `hex verify`: the place of the model check, and the document
+    /// it handed over, with whether its report has a problem.
+    place: Mutex<Option<String>>,
+    document: Mutex<Option<(String, bool)>>,
 }
 
 impl Case {
@@ -82,6 +94,8 @@ impl Case {
             subtests: Mutex::new(Vec::new()),
             capture: Mutex::new(None),
             serial,
+            place: Mutex::new(None),
+            document: Mutex::new(None),
         })
     }
 
@@ -387,7 +401,17 @@ struct Options {
     /// `-coverprofile`: where a program built with `-cover` writes its
     /// counters (T164).
     coverprofile: Option<String>,
+    /// `-verify page` or `-verify json`: the program runs for `hex
+    /// verify`, as [`VERIFY_PAGE`] or [`VERIFY_JSON`].
+    verify: i64,
 }
+
+/// What `-verify` asks for: the page of each model check, or one JSON
+/// document. Model checks read it with `Test.verifyMode`; 0 is `hex test`.
+const VERIFY_PAGE: i64 = 1;
+const VERIFY_JSON: i64 = 2;
+
+static VERIFY: AtomicI64 = AtomicI64::new(0);
 
 fn options() -> Options {
     let mut options = Options::default();
@@ -409,6 +433,12 @@ fn options() -> Options {
             }
             "-package" => options.package = args.next().unwrap_or_default(),
             "-coverprofile" => options.coverprofile = args.next(),
+            "-verify" => {
+                options.verify = match args.next().as_deref() {
+                    Some("json") => VERIFY_JSON,
+                    _ => VERIFY_PAGE,
+                }
+            }
             _ => {}
         }
     }
@@ -434,6 +464,7 @@ fn wanted(pattern: Option<&str>, name: &str) -> bool {
 pub extern "C" fn hex_test_main() -> i32 {
     let options = Arc::new(options());
     UPDATE.store(options.update, Ordering::Release);
+    VERIFY.store(options.verify, Ordering::Release);
     let registered: Vec<Registered> =
         std::mem::take(&mut *TESTS.lock().unwrap_or_else(|e| e.into_inner()));
     let started = Instant::now();
@@ -473,7 +504,9 @@ pub extern "C" fn hex_test_main() -> i32 {
     let fuzzes: Vec<Arc<FuzzTarget>> =
         std::mem::take(&mut *FUZZES.lock().unwrap_or_else(|e| e.into_inner()));
     let mut fuzz_cases = Vec::new();
-    for target in &fuzzes {
+    // `hex verify` runs model checks only.
+    let corpus: &[Arc<FuzzTarget>] = if options.verify != 0 { &[] } else { &fuzzes };
+    for target in corpus {
         if !wanted(options.run.as_deref(), &target.name) {
             continue;
         }
@@ -504,6 +537,10 @@ pub extern "C" fn hex_test_main() -> i32 {
     }
     crate::scope::park_until(|| left.load(Ordering::Acquire) == 0);
     drop(waiter.lock().unwrap_or_else(|e| e.into_inner()));
+    if options.verify != 0 {
+        release_fuzzes(fuzzes);
+        return documents(&options, &cases);
+    }
     if let Some(pattern) = options.fuzz.as_deref() {
         if let Err(problem) = run_fuzz(pattern, &options, &fuzzes, &mut fuzz_cases, &mut cases) {
             eprintln!("hex test: {problem}");
@@ -538,6 +575,146 @@ pub extern "C" fn hex_test_main() -> i32 {
     }
     crate::io::write_stdout(line.as_bytes());
     i32::from(failed + benches_failed > 0 || unwritten)
+}
+
+/// Under `hex verify`: writes the document of each model check to
+/// standard output, in order, and reports on standard error each that
+/// failed, with what it printed, and a line for the package. Gives the
+/// exit status, 1 when a report has a problem or a check failed.
+fn documents(options: &Options, cases: &[Arc<Case>]) -> i32 {
+    let mut written = Vec::new();
+    let mut report = String::new();
+    let (mut problems, mut failed) = (0, 0);
+    for case in cases {
+        let document = case
+            .document
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some((text, problem)) = &document {
+            written.push(text.clone());
+            problems += usize::from(*problem);
+        }
+        if !failed_deep(case) && document.is_some() {
+            continue;
+        }
+        failed += 1;
+        if !failed_deep(case) {
+            case.fail(["the model check gave no report".to_string()]);
+        }
+        let place = case.place.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut out = String::new();
+        write_case(&mut out, case, false);
+        if let Some(place) = place {
+            out = out.replacen(
+                &format!("--- FAIL: {}\n", case.name),
+                &format!("--- FAIL: {} ({place})\n", case.name),
+                1,
+            );
+        }
+        report.push_str(&out);
+        let printed = case
+            .capture
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .unwrap_or_default();
+        if !printed.is_empty() {
+            report.push_str("    printed:\n");
+            for line in String::from_utf8_lossy(&printed).lines() {
+                report.push_str(&format!("      {line}\n"));
+            }
+        }
+    }
+    let stdout = if options.verify == VERIFY_JSON {
+        format!(
+            "{{\"version\":1,\"package\":{},\"checks\":[{}]}}\n",
+            json_string(&options.package),
+            written.join(",")
+        )
+    } else {
+        written.join("\n")
+    };
+    crate::io::write_stdout(stdout.as_bytes());
+    let plural = |n: usize| {
+        if n == 1 {
+            "model check"
+        } else {
+            "model checks"
+        }
+    };
+    let total = cases.len();
+    let line = if problems + failed == 0 {
+        format!(
+            "ok    {}  {total} {}, no problems\n",
+            options.package,
+            plural(total)
+        )
+    } else {
+        let mut parts = Vec::new();
+        if problems > 0 {
+            parts.push(format!("{problems} with problems"));
+        }
+        if failed > 0 {
+            parts.push(format!("{failed} failed"));
+        }
+        format!(
+            "FAIL  {}  {total} {}: {}\n",
+            options.package,
+            plural(total),
+            parts.join(", ")
+        )
+    };
+    report.push_str(&line);
+    crate::io::write_stderr(report.as_bytes());
+    i32::from(problems + failed > 0)
+}
+
+/// `text` as a JSON string.
+fn json_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// `Test.verifyMode(at)`: what `hex verify` asks for, 0 under `hex test`.
+/// A model check calls it as it starts, and its place is kept for a
+/// failure.
+///
+/// # Safety
+///
+/// `at` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_test_verify_mode(at: *const Header) -> i64 {
+    let mode = VERIFY.load(Ordering::Acquire);
+    if mode != 0 {
+        if let Some(case) = current() {
+            *case.place.lock().unwrap_or_else(|e| e.into_inner()) = Some(unsafe { text(at) });
+        }
+    }
+    mode
+}
+
+/// `Test.document(text, problem)`: the document of the running model
+/// check under `hex verify`, and whether its report has a problem.
+///
+/// # Safety
+///
+/// `text` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_test_document(document: *const Header, problem: bool) {
+    if let Some(case) = current() {
+        let text = unsafe { text(document) };
+        *case.document.lock().unwrap_or_else(|e| e.into_inner()) = Some((text, problem));
+    }
 }
 
 /// Lets go of the registered closures of the fuzz targets.
@@ -761,7 +938,9 @@ fn run_benches(options: &Options) -> (usize, usize) {
 
 /// Runs the closure of `case` on this task, in its scope.
 fn run_case(case: &Case, test: &Registered) {
-    if test.example.is_some() {
+    // What a model check prints under `hex verify` is kept, not written:
+    // its document has it.
+    if test.example.is_some() || VERIFY.load(Ordering::Acquire) != 0 {
         *case.capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
     }
     // SAFETY: the call takes over the closure's reference.

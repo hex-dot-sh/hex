@@ -1,0 +1,43 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: lock
+---
+
+# Buggy lock
+
+Formal.verify checked every reachable state within ~within, 8 states and 24 steps, at most 4 deep: 1 of 1 rule broken, no witnesses
+
+## Rules
+
+| Rule | Result |
+|---|---|
+| a locked door is shut | broken after 2 steps |
+
+## Problems
+
+```text
+rule "a locked door is shut" is broken after 2 steps:
+    1. Open   shut: true → false, opens: 0 → 1
+    2. Lock   locked: false → true
+    state: {shut: false, locked: true, opens: 1}
+    replay: Formal.replay(~init, ~step, ~actions=[Open, Lock])
+```
+
+## Table
+
+| | Open | Close | Lock | Unlock |
+|---|---|---|---|---|
+| Unlocked | to Unlocked; rejected: AlreadyOpen | to Unlocked; rejected: AlreadyShut | to Locked | rejected: NotLocked |
+| Locked | to Locked; rejected: AlreadyOpen | to Locked; rejected: AlreadyShut | to Locked | to Unlocked |
+
+## Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Unlocked
+  Unlocked --> Unlocked: Open, Close
+  Unlocked --> Locked: Lock
+  Locked --> Locked: Open, Lock, Close
+  Locked --> Unlocked: Unlock
+```

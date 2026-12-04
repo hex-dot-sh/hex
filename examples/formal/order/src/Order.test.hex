@@ -154,6 +154,9 @@ let hasEnded = (s: t): bool =>
 let moneyIsSettled = (s: t): bool =>
   s.captured == s.refunded || s.status == Shipped
 
+// The status the table, the diagram and the page are drawn by.
+let statusOf = ((s, _): checked): string => `${status(s)}`
+
 let verifyRulesHoldInEveryReachableOrder = () =>
   Formal.verify(
     ~init=start,
@@ -185,9 +188,9 @@ let verifyRulesHoldInEveryReachableOrder = () =>
       ("an order can still end", order(hasEnded)),
       ("money can still settle", order(moneyIsSettled)),
     ],
+    ~title="Order",
+    ~status=statusOf,
   )
-
-let statusOf = ((s, _): checked): string => `${status(s)}`
 
 let byKind = (kind: string) => (a: action) => Actor.kind(actor(a)) == kind
 
@@ -196,10 +199,10 @@ let byKind = (kind: string) => (a: action) => Actor.kind(actor(a)) == kind
 // change shows in the diff.
 let testSpecPage = () => {
   let report = verifyRulesHoldInEveryReachableOrder()
-  let mut page = Formal.page(report, ~title="Order", ~status=statusOf)
+  let mut page = Formal.page(report)
   page = `${page}\n## By actor\n`
   for kind in ["Guest", "Member", "Admin", "System", "Provider"] {
-    let table = Formal.table(report, ~status=statusOf, ~only=byKind(kind))
+    let table = Formal.table(report, ~only=byKind(kind))
     page = `${page}\n### ${kind}\n\n${table}`
   }
   Test.golden("Order.spec", page)
@@ -207,13 +210,13 @@ let testSpecPage = () => {
     let name = `${a}`->String.split("(")[0]
     `${name} (${Actor.kind(actor(a))})`
   }
-  Test.golden("Order.diagram", Formal.diagram(report, ~status=statusOf, ~label))
+  Test.golden("Order.diagram", Formal.diagram(report, ~label))
 }
 
 // Every move of the table, as sequences of actions that replay.
 let testEveryMoveHasAnExample = () => {
   let report = verifyRulesHoldInEveryReachableOrder()
-  let paths = Formal.paths(report, ~status=statusOf)
+  let paths = Formal.paths(report)
   Test.equal(paths->Array.length > 0, true)
   for actions in paths {
     switch Formal.replay(~init=start, ~step=formalStep, ~actions) {

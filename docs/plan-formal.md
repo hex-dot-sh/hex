@@ -601,7 +601,7 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
 
 ### F3. Perintah
 
-- [ ] **FV13: `hex verify [Modul]`** (D267 (c), (w)). Menjalankan
+- [x] **FV13: `hex verify [Modul]`** (D267 (c), (w)). Menjalankan
   fungsi `verify...` yang sama dengan `hex test`, tetapi keluarannya
   dokumen: aturan dan statusnya, tabel, diagram, batas; `--json` untuk
   mesin. `Formal.verify` mendapat `~status` dan `~title` yang boleh
@@ -610,6 +610,49 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   yang di file test modul `Order`; status keluar 1 kalau ada laporan
   yang punya masalah. Cek: snapshot keluaran untuk kedua contoh. `hex
   verify --release` untuk run yang dalam; bawaannya debug (D267 (o)).
+
+  Catatan hasil (2026-12-04; subagent Opus, sekitar 293 ribu token;
+  perubahannya dibaca dan test-nya dijalankan ulang di sesi ini):
+  - **Program yang sama dengan `hex test`,** dijalankan runner dengan
+    `-verify page` atau `-verify json`. `hex verify` membuang semua
+    selain pemeriksaan model sebelum codegen (test, contoh, bench,
+    fuzz), dan memakai nama cache build sendiri supaya tidak mengusir
+    cache `hex test`. Halaman ditulis runner sesudah semua pemeriksaan
+    selesai, menurut file lalu urutan di file, jadi tidak pernah
+    bercampur.
+  - **Tidak ada yang tercetak dua kali:** di mode ini keluaran tiap
+    pemeriksaan ditangkap (seperti contoh), dibuang kalau lolos, dan
+    ditampilkan di stderr di bawah kegagalannya kalau gagal. Stdout
+    hanya berisi halaman atau JSON; stderr berisi kegagalan dan satu
+    baris ringkasan (`ok    order  3 model checks, no problems`).
+  - **Status keluar:** 1 kalau ada laporan bermasalah atau pemeriksaan
+    gagal; 2 untuk nama modul yang tidak punya pemeriksaan model
+    (seperti kesalahan pemakaian `hex test`), dengan saran nama terdekat
+    dan daftar modul yang punya; 0 kalau tidak ada pemeriksaan sama
+    sekali dan tidak ada nama yang diminta.
+  - **`~status` dan `~title`** di `Formal.verify`, diingat laporan;
+    `page`, `table`, `diagram` dan `paths` memakainya kalau tidak diberi
+    sendiri. Tanpa status di mana pun: `page` tanpa tabel dan diagram,
+    tiga lainnya panic dengan pesan yang menyebut jalan keluarnya. Judul
+    bawaan di `hex verify`: `Order: verifyRulesHold...`.
+  - **`--json`:** `{"version": 1, "package", "checks": [...]}`, tiap
+    pemeriksaan dengan modul, fungsi, judul, tempat, `holds`, ringkasan,
+    batas, aturan, saksi, peringatan, masalah, dan (kalau ada status)
+    status, perpindahan, tabel dan diagram. Ditulis penulis JSON kecil
+    di `Formal.hex`: modul `Json` akan menarik enam modul lain ke setiap
+    program test yang punya pemeriksaan model.
+  - **Contoh:** `Order`, `Session` dan `Billing` memberi `~title` dan
+    `~status`; `App`, `ApiKey` dan `Trail` tidak punya status yang
+    wajar, jadi halamannya tanpa tabel dan diagram. Golden dan jumlah
+    test tidak berubah.
+  - **Waktu** (menurut subagent, build dominan): order 3,9 detik dengan
+    cache hangat, jsonstore 6,3 detik; `--release` sekitar 22 dan 36
+    detik.
+  - **Belum / celah:** keluaran di dalam subtest `Test.run` sebuah
+    fungsi `verify...` tidak tertangkap dan sampai ke stdout; jalur
+    workspace hanya dicoba dengan tangan, tanpa test otomatis; field
+    laporan terpaksa bernama `givenStatus` karena bug ambiguitas nama
+    field antar modul.
 - [ ] **FV13b: Arti status dan aksi** dari doc comment pada konstruktor
   variant (D267 (j), (x)). Butuh refleksi tipe; menyusul sesudah M7,
   bersama FV8.
@@ -965,9 +1008,11 @@ semuanya sesuai usulan (D267 (k) sampai (o), tabel di "Keputusan"):
   dengan tugas milestone di tempat yang sama. FV8 boleh menunggu M7.
 - **FV14 (a) sampai (c) boleh bersama FV5,** dan FV15 boleh kapan saja
   sesudah FV3, karena `Fuzz` sudah ada.
-- **F3 sesudah FV5 dan FV7.** F5 sesudah FV13, karena skill butuh
+- **F3 sesudah FV5 dan FV7.** FV13 dan FV14 (a), (b) selesai
+  2026-12-04; FV13b menunggu M7. F5 sesudah FV13, karena skill butuh
   keluaran untuk mesin; FV17 boleh lebih awal.
-- **F6 sesudah FV13 dan FV14 (a).** FV21 sudah dijawab.
+- **F6 sesudah FV13 dan FV14 (a),** jadi sekarang bisa dimulai. FV21
+  sudah dijawab.
 
 ## Tidak termasuk
 

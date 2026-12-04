@@ -1111,6 +1111,7 @@ fn command_line_errors() {
         (vec!["prof", "--fast", "a.hex"], "unknown option"),
         (vec!["prof", "-o"], "`-o` needs a file"),
         (vec!["prof", "a.hex", "b.hex"], "give one file"),
+        (vec!["verify", "--fast"], "unknown argument `--fast`"),
         (vec!["bogus"], "unknown command `bogus`"),
         (vec!["help", "bogus"], "unknown command `bogus`"),
     ] {
@@ -1137,6 +1138,11 @@ fn help_for_hex_and_each_command() {
         (vec!["lsp", "--help"], "hex lsp - language server"),
         (vec!["prof", "--help"], "hex prof - profile a program"),
         (vec!["help", "prof"], "hex prof - profile a program"),
+        (
+            vec!["verify", "--help"],
+            "hex verify - write the spec pages",
+        ),
+        (vec!["help", "verify"], "hex verify - write the spec pages"),
         (vec!["help", "lsp"], "hex lsp - language server"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_hex"))

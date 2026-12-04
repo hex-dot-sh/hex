@@ -1,0 +1,6 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: unknown.stderr
+---
+hex verify: no model checks in module `Dor`
+  = help: did you mean `Door`? The modules with model checks are `Door`, `Lock`

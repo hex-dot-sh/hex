@@ -27,6 +27,8 @@ let verifyRulesHoldInEverySession = () => {
     ],
     ~reach=[("a user can log in", s => user(s) != None)],
     ~alwaysReach=[("a session can always log out", s => user(s) == None)],
+    ~title="Session",
+    ~status=s => if user(s) == None { "LoggedOut" } else { "LoggedIn" },
   )
   report
 }

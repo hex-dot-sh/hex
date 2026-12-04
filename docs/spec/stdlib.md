@@ -683,6 +683,8 @@ let testRemovesCompressedLogs = () => {
 // Door.test.hex
 let actions = [Open, Close, Lock, Unlock]
 
+let status = (d: Door.t) => if d.shut { "Shut" } else { "Open" }
+
 let verifyDoorRules = () => {
   let report = Formal.verify(
     ~init=Door.make(),
@@ -696,9 +698,10 @@ let verifyDoorRules = () => {
       })],
     ~reach=[("the door can be locked", d => d.locked)],
     ~alwaysReach=[("the door can still open", d => !d.shut)],
+    ~title="Door",
+    ~status,
   )
-  let status = (d: Door.t) => if d.shut { "Shut" } else { "Open" }
-  Test.golden("Door.spec", Formal.page(report, ~title="Door", ~status))
+  Test.golden("Door.spec", Formal.page(report))
   report
 }
 ```
@@ -763,6 +766,8 @@ Formal.verify: (
   ~maxStates: int=?,
   ~maxDepth: int=?,
   ~canon: 's => 's=?,
+  ~status: 's => string=?,
+  ~title: string=?,
 ) => report<'s, 'a, 'e> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show
 
 Formal.problems: report<'s, 'a, 'e> => array<problem>
@@ -776,17 +781,21 @@ Formal.replay: (
 
 Formal.table: (
   report<'s, 'a, 'e>,
-  ~status: 's => string,
+  ~status: 's => string=?,
   ~only: 'a => bool=?,
 ) => string
 Formal.diagram: (
   report<'s, 'a, 'e>,
-  ~status: 's => string,
+  ~status: 's => string=?,
   ~label: 'a => string=?,
   ~only: 'a => bool=?,
 ) => string
-Formal.paths: (report<'s, 'a, 'e>, ~status: 's => string) => array<array<'a>>
-Formal.page: (report<'s, 'a, 'e>, ~title: string, ~status: 's => string) => string
+Formal.paths: (report<'s, 'a, 'e>, ~status: 's => string=?) => array<array<'a>>
+Formal.page: (
+  report<'s, 'a, 'e>,
+  ~title: string=?,
+  ~status: 's => string=?,
+) => string
 // these four: where 's: Hash, 's: Eq, 'a: Show, 'e: Show
 ```
 
@@ -803,12 +812,22 @@ Formal.page: (report<'s, 'a, 'e>, ~title: string, ~status: 's => string) => stri
 
 `Formal.replay` runs one sequence of actions written by hand from `~init` and gives the last state, or the first action `step` rejected; it needs no report, and a panic in `step` is not caught. The other four read a report and return text or data, so that they can go into `Test.golden`:
 
-- **Status:** `table`, `diagram`, `paths` and `page` take `~status`, which names the status of a state; many states share one (an order's status, not its total). A *move* is a status before, an action constructor (what `Show` writes before the first `(`) and a status after, for a step accepted in a state that was expanded. They try every action again on each expanded state, as `verify` did; a panic in `step` or `~canon` is caught as there, and one in `~status` is not.
+- **Status:** `table`, `diagram`, `paths` and `page` draw by a status, which names the status of a state; many states share one (an order's status, not its total). It is the `~status` given to `verify`, which the report keeps, or the one given to the function, which wins (D267 (w)). With neither, `table`, `diagram` and `paths` panic with a message that says to pass `~status` to `Formal.verify` or to the function, and `page` has no table and no diagram. A *move* is a status before, an action constructor (what `Show` writes before the first `(`) and a status after, for a step accepted in a state that was expanded. They try every action again on each expanded state, as `verify` did; a panic in `step` or `~canon` is caught as there, and one in `~status` is not.
 - **`Formal.table`:** a Markdown table with a row per status, in the order first reached, and a column per action constructor, in the order of `~actions`. A cell has every outcome the pair had, each once and grouped: `to` with each status a step was accepted into, in the order first met, then `rejected:` with each error as `Show` writes it, in the order of that text, then `panicked`, as in `to AwaitingPayment; rejected: LoginRequired, NotAllowed`. Two outcomes in one cell are kept: they show that the status alone does not decide the action. A cell left empty is a pair never tried, which is not the same as rejected: no state of that status was expanded. `~only` keeps the columns of the actions for which it is true: when the actor is part of the action (`Checkout(Member(1))`), one table per actor reads better than one where almost every cell has `NotAllowed`.
 - **`Formal.diagram`:** a Mermaid `stateDiagram-v2`: `[*]` into the status of the first state, one arrow per pair of statuses a step went between (a step that stays in its status included) with the names of its actions joined, and an arrow to `[*]` from a status that no accepted step leaves for another status, when every state of it was expanded. An action is named by its constructor, or by `~label` (to add who acts, say). `~only` draws the arrows of the actions for which it is true; an arrow to `[*]` still means that no accepted step of any action leaves the status, and is drawn only for a status that an arrow goes from or to. Each status is a Mermaid state name, so it is one word. The meaning of each status comes from doc comments on the constructors later (D267 (j)).
 - **`Formal.paths`:** sequences of actions from `~init` that between them take every move at least once, each of which replays without a rejection. Each is the shortest trace to the first state with a move not yet taken, then that move and further moves not yet taken while there are any. With `~canon`, a sequence is a trace through the states as stored, as every trace `verify` prints is.
-- **`Formal.page`:** one Markdown page: the title; the line `verify` printed, with its bounds; each rule and whether it holds, each witness and whether it was reached; the warning for actions never accepted; each problem as `verify` printed it, with what each step changed and the `replay` call; the table; and the diagram in a `mermaid` fence.
+- **`Formal.page`:** one Markdown page: the title (its `~title`, or the one given to `verify`, or else "Formal model"); the line `verify` printed, with its bounds; each rule and whether it holds, each witness and whether it was reached; the warning for actions never accepted; each problem as `verify` printed it, with what each step changed and the `replay` call; the table; and the diagram in a `mermaid` fence.
 - **A run that was not complete** (`~maxDepth` or `~maxStates`) is never drawn as if it were: `page` says so under its first line, `table` in a line under the table, and `diagram` in a `%%` comment, each with how far the run went.
+- **`hex verify`** runs the model checks of the package, the same `verify...` functions `hex test` runs and nothing else, and writes a document instead of a test log (D267 (o)): on standard output, for each model check, the page `Formal.page(report)` writes, titled with the `~title` given to `verify` or else with the module and the function's name (`Order: verifyRulesHold`), and drawn with the `~status` given to `verify`. The pages come one after another, by test file, then in the order of the file, each the same each time, separated by an empty line. What `verify` prints is on the page, and is not printed again; what a check prints itself is dropped, and shown on standard error under its failure when it fails. A check that fails (`Test.equal`, `Test.fatal`, `Test.error`) or panics has no page: standard error names it, with its place, and its failure. A last line on standard error says how many model checks ran, how many reports had problems and how many checks failed. The status is 1 when a report has a problem or a check failed, so that it can be a gate, and 0 otherwise. Module names pick the model checks of those modules' test files (`hex verify Order Session`); a name whose test file has none is an error (status 2) that lists the modules with model checks. With no names and no model checks it says so on standard error, with status 0 (and `--json` writes a document with no checks). `--release` builds with LLVM, as `hex test -release` does (the default is Cranelift); in a workspace it runs for every member, each under a line `==> <member>` on standard error, or for one with `-p <member>`.
+- **`hex verify --json`** writes one JSON document instead of the pages, for programs to read, the same each time (no times, no absolute paths); a workspace writes one per member, one a line. Its shape, with `version: 1`, may change before v0.1: `{"version": 1, "package": name, "checks": [...]}`, where each check is `{"module", "function", "title", "at", "holds", "summary", "bounds", "rules", "witnesses", "warnings", "problems", "statuses", "moves", "table", "diagram"}`. `at` is the place of the function (`src/Order.test.hex:12:5`); `holds` is whether the report has no problem; `summary` the line `verify` printed; `bounds` every field of `Formal.bounds`, `maxDepth` `null` when not given; each rule is `{"name", "kind", "holds", "result"}`, with `kind` the list it was given in, `"always"`, `"moves"`, `"always+moves"` or `"alwaysReach"`, and `result` what the page says (`"holds"`, `"broken after 2 steps"`); each witness `{"name", "kind", "reached", "result"}`, with `kind` `"reach"` or `"reachMove"`; `warnings` the texts of the page's warnings, such as actions never accepted; each problem every field of `problem`, its `kind` as `Show` writes it. With a status, `statuses` is each status in the order first reached, `moves` each move once, `{"from", "action", "to"}`, in the order first met, and `table` and `diagram` the Markdown table and the Mermaid text, as `table` and `diagram` write them; without one, those four are `null`.
+- **`hex verify --play`** (the player, later) and the meanings of statuses and actions from doc comments on their constructors (D267 (x)) are not built yet.
+
+```
+hex verify                    # the page of every model check
+hex verify Order Session      # those of Order.test.hex and Session.test.hex
+hex verify --json             # one JSON document
+hex verify --release          # built with LLVM
+```
 
 A model is written in the shape of the two examples in `examples/formal/` (`order` and `jsonstore`) and of the first real model:
 

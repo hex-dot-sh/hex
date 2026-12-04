@@ -1,0 +1,13 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: all.stderr
+---
+--- FAIL: verifyChecksItsReport (src/lock.test.hex:15:5)
+    src/lock.test.hex:18:3: Test.equal
+      got:  1
+      want: 3
+    printed:
+      Formal.verify checked every state up to 1 step, 3 states and 4 steps: no rules, no witnesses
+        warning: step rejected Close and Unlock in every state; the world may be too small, or a guard wrong
+      checking the depth
+FAIL  formal-verify  4 model checks: 1 with problems, 1 failed

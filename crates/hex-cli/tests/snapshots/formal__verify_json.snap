@@ -1,0 +1,228 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: "serde_json::to_string_pretty(&value).unwrap()"
+---
+{
+  "checks": [
+    {
+      "at": "src/door.test.hex:23:5",
+      "bounds": {
+        "complete": true,
+        "depth": 5,
+        "levels": [
+          1,
+          2,
+          1,
+          2,
+          1,
+          2
+        ],
+        "maxDepth": null,
+        "maxStates": 1000000,
+        "neverAccepted": [
+          "Kick"
+        ],
+        "states": 9,
+        "steps": 48
+      },
+      "diagram": "stateDiagram-v2\n  direction LR\n  [*] --> Shut\n  Shut --> Open: Open\n  Shut --> Shut: Lock, Unlock\n  Open --> Shut: Close\n",
+      "function": "verifyDoor",
+      "holds": true,
+      "module": "Door",
+      "moves": [
+        {
+          "action": "Open",
+          "from": "Shut",
+          "to": "Open"
+        },
+        {
+          "action": "Lock",
+          "from": "Shut",
+          "to": "Shut"
+        },
+        {
+          "action": "Close",
+          "from": "Open",
+          "to": "Shut"
+        },
+        {
+          "action": "Unlock",
+          "from": "Shut",
+          "to": "Shut"
+        }
+      ],
+      "problems": [],
+      "rules": [
+        {
+          "holds": true,
+          "kind": "always",
+          "name": "a locked door is shut",
+          "result": "holds"
+        },
+        {
+          "holds": true,
+          "kind": "moves",
+          "name": "only an unlocked door opens",
+          "result": "holds"
+        },
+        {
+          "holds": true,
+          "kind": "alwaysReach",
+          "name": "can be opened",
+          "result": "holds"
+        }
+      ],
+      "statuses": [
+        "Shut",
+        "Open"
+      ],
+      "summary": "Formal.verify checked every reachable state within ~within, 9 states and 48 steps, at most 5 deep: 3 rules hold, 1 witness reached",
+      "table": "| | Open | Close | Lock | Unlock | Kick |\n|---|---|---|---|---|---|\n| Shut | to Open; rejected: Locked | rejected: AlreadyShut | to Shut | to Shut; rejected: NotLocked | rejected: Never |\n| Open | rejected: AlreadyOpen | to Shut | rejected: NotShut | rejected: NotLocked | rejected: Never |\n",
+      "title": "Door",
+      "warnings": [
+        "step rejected Kick in every state; the world may be too small, or a guard wrong"
+      ],
+      "witnesses": [
+        {
+          "kind": "reach",
+          "name": "the door can be locked",
+          "reached": true,
+          "result": "reached"
+        }
+      ]
+    },
+    {
+      "at": "src/door.test.hex:37:5",
+      "bounds": {
+        "complete": false,
+        "depth": 2,
+        "levels": [
+          1,
+          2,
+          1
+        ],
+        "maxDepth": 2,
+        "maxStates": 1000000,
+        "neverAccepted": [
+          "Kick"
+        ],
+        "states": 4,
+        "steps": 18
+      },
+      "diagram": null,
+      "function": "verifyDoorWithoutAStatus",
+      "holds": true,
+      "module": "Door",
+      "moves": null,
+      "problems": [],
+      "rules": [
+        {
+          "holds": true,
+          "kind": "always",
+          "name": "a locked door is shut",
+          "result": "holds"
+        }
+      ],
+      "statuses": null,
+      "summary": "Formal.verify checked every state up to 2 steps, 4 states and 18 steps: 1 rule holds, no witnesses",
+      "table": null,
+      "title": "Door: verifyDoorWithoutAStatus",
+      "warnings": [
+        "step rejected Kick in every state; the world may be too small, or a guard wrong"
+      ],
+      "witnesses": []
+    },
+    {
+      "at": "src/lock.test.hex:4:5",
+      "bounds": {
+        "complete": true,
+        "depth": 4,
+        "levels": [
+          1,
+          2,
+          2,
+          2,
+          1
+        ],
+        "maxDepth": null,
+        "maxStates": 1000000,
+        "neverAccepted": [],
+        "states": 8,
+        "steps": 24
+      },
+      "diagram": "stateDiagram-v2\n  direction LR\n  [*] --> Unlocked\n  Unlocked --> Unlocked: Open, Close\n  Unlocked --> Locked: Lock\n  Locked --> Locked: Open, Lock, Close\n  Locked --> Unlocked: Unlock\n",
+      "function": "verifyBuggyLock",
+      "holds": false,
+      "module": "Lock",
+      "moves": [
+        {
+          "action": "Open",
+          "from": "Unlocked",
+          "to": "Unlocked"
+        },
+        {
+          "action": "Lock",
+          "from": "Unlocked",
+          "to": "Locked"
+        },
+        {
+          "action": "Close",
+          "from": "Unlocked",
+          "to": "Unlocked"
+        },
+        {
+          "action": "Open",
+          "from": "Locked",
+          "to": "Locked"
+        },
+        {
+          "action": "Lock",
+          "from": "Locked",
+          "to": "Locked"
+        },
+        {
+          "action": "Unlock",
+          "from": "Locked",
+          "to": "Unlocked"
+        },
+        {
+          "action": "Close",
+          "from": "Locked",
+          "to": "Locked"
+        }
+      ],
+      "problems": [
+        {
+          "kind": "Always",
+          "message": "rule \"a locked door is shut\" is broken after 2 steps:\n    1. Open   shut: true → false, opens: 0 → 1\n    2. Lock   locked: false → true\n    state: {shut: false, locked: true, opens: 1}\n    replay: Formal.replay(~init, ~step, ~actions=[Open, Lock])",
+          "rule": "a locked door is shut",
+          "state": "{shut: false, locked: true, opens: 1}",
+          "steps": 2,
+          "trace": [
+            "Open",
+            "Lock"
+          ]
+        }
+      ],
+      "rules": [
+        {
+          "holds": false,
+          "kind": "always",
+          "name": "a locked door is shut",
+          "result": "broken after 2 steps"
+        }
+      ],
+      "statuses": [
+        "Unlocked",
+        "Locked"
+      ],
+      "summary": "Formal.verify checked every reachable state within ~within, 8 states and 24 steps, at most 4 deep: 1 of 1 rule broken, no witnesses",
+      "table": "| | Open | Close | Lock | Unlock |\n|---|---|---|---|---|\n| Unlocked | to Unlocked; rejected: AlreadyOpen | to Unlocked; rejected: AlreadyShut | to Locked | rejected: NotLocked |\n| Locked | to Locked; rejected: AlreadyOpen | to Locked; rejected: AlreadyShut | to Locked | to Unlocked |\n",
+      "title": "Buggy lock",
+      "warnings": [],
+      "witnesses": []
+    }
+  ],
+  "package": "formal-verify",
+  "version": 1
+}
