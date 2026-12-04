@@ -171,12 +171,12 @@ Masih di sini (2026-11-14):
 | D313 | diputuskan | WASM untuk playground: tidak ada playground dulu, tanpa tugas (Damaera, 2026-12-02); bentuk, cakupan dan letak tidak dijawab; parser dan type checker di wasm terukur 0,45 MB brotli, tetapi belum ada yang menjalankan program; `/play` dan tautan Play ikut dibuang (LRN4 batal, LRN3 tanpa Play; D304 dan D306 (a) diubah) |
 | D314 | diputuskan | dukungan editor diterbitkan: fase di M7 (F7b, T437–T442); Marketplace VS Code, Open VSX, tree-sitter (Zed, Neovim, Helix) dan Linguist; terbit begitu siap, tidak menunggu rilis publik (Damaera, 2026-12-02); `hex lsp` tetap bagian `hex` |
 | D315 | diputuskan | rilis publik (`docs/plan-release.md`, draf): hanya v0.1, sesudah M7, tanpa pratinjau; repo dibuka di GitHub, binary dari CI di GitHub Releases; skrip install, Homebrew tap dan `hex upgrade`; registry statis di hex.sh yang hanya diisi dari repo ini (Damaera, 2026-12-02); belum: nama dan domain, pemilik dan waktu repo dibuka, host situs, notarisasi, libc Linux |
-| D322 | diputuskan | tambahan pada draf M7 sebelum dimulai: tujuh usulan dari temuan dogfooding dan penerimaan M6 masuk draf sebagai keputusan terbuka, dengan tiga perbaikan cara kerja (Damaera, 2026-12-04); bentuknya di D323–D327, dijawab di T443 |
-| D323 | terbuka | `Json.Codec` untuk `array`, `option`, `Map` dan tipe dasar, supaya `Http.json(notes)` jalan dan derive `Json` dalam Hex (T413) memakai `impl` yang sama (M7, T443 dan T444) |
-| D324 | terbuka | membaca `Html.t` dari luar stdlib: pandangan baca publik, pertanyaan sempit, penjalan pohon, atau tetap tertutup (M7, T420 dan T445) |
-| D325 | terbuka | string beberapa baris: template string boleh melintasi baris, mengubah D23 (M7, T446) |
-| D326 | terbuka | isi file saat compile: satu file per panggilan sebagai `string` atau `Bytes`, atau seluruh folder untuk `Http.static` (M7, T447) |
-| D327 | terbuka | `hex new` dan `hex init`: paket baru dengan `hex.toml`, `src/main.hex` dan satu test (M7, T448) |
+| D322 | diputuskan | tambahan pada draf M7 sebelum dimulai: tujuh usulan dari temuan dogfooding dan penerimaan M6 masuk draf sebagai keputusan terbuka, dengan tiga perbaikan cara kerja (Damaera, 2026-12-04); bentuknya di D323–D327, dijawab 2026-12-04 (T443) |
+| D323 | diputuskan | (a), Damaera 2026-12-04; `Json.Codec` untuk `array`, `option`, `Map` dan tipe dasar, supaya `Http.json(notes)` jalan dan derive `Json` dalam Hex (T413) memakai `impl` yang sama (M7, T443 dan T444) |
+| D324 | diputuskan | (a), Damaera 2026-12-04; membaca `Html.t` dari luar stdlib: pandangan baca publik, pertanyaan sempit, penjalan pohon, atau tetap tertutup (M7, T420 dan T445) |
+| D325 | diputuskan | (a), Damaera 2026-12-04; string beberapa baris: template string boleh melintasi baris, mengubah D23 (M7, T446) |
+| D326 | diputuskan | (a), Damaera 2026-12-04; isi file saat compile: satu file per panggilan sebagai `string` atau `Bytes`, atau seluruh folder untuk `Http.static` (M7, T447) |
+| D327 | diputuskan | (c), Damaera 2026-12-04; `hex new` dan `hex init`: paket baru dengan `hex.toml`, `src/main.hex` dan satu test (M7, T448) |
 | D328 | terbuka | `Ui` yang digerakkan server di desktop dan mobile: bentuk `Htmx.Component` dengan pohon `Ui`, klien tipis sebagai pengganti port compiler ke mobile; syarat penjaga pintu di plan-m8 (M8) |
 
 ---
@@ -11135,8 +11135,8 @@ Masih di sini (2026-11-14):
   Butir 3 dan 7 tidak butuh keputusan sendiri. Ketiga perbaikan cara
   kerja ikut ditulis ke tugasnya; kalau tidak dikehendaki, dibuang saat
   rencana ditinjau.
-- **Status:** diputuskan (masuk draf); D323–D327 terbuka, dijawab di
-  T443
+- **Status:** diputuskan (masuk draf); D323–D327 dijawab 2026-12-04
+  (T443), kelimanya sesuai usulan
 
 ## [2026-12-04] D323. `Json.Codec` untuk array dan tipe bawaan lain
 - **Konteks:** `lib/core/Json.hex` hanya punya `impl Codec for t`
@@ -11166,7 +11166,13 @@ Masih di sini (2026-11-14):
   percobaan T401: yang belum terbukti adalah `impl` atas tipe bawaan
   (`array<'a>`, `int`) dari modul `Json`, dan bahwa angka `bench/json`
   tidak turun karena lewat trait. `Set`, tuple dan `result` tidak.
-- **Status:** terbuka (M7, T443; dibuat di T444)
+- **Keputusan (Damaera, 2026-12-04):** (a), seperti usulan: `impl
+  Codec` di `Json.hex` untuk `string`, `bool`, semua tipe angka,
+  `array<'a>`, `option<'a>` dan `Map.t<string, 'a>` (dengan `where 'a:
+  Codec`), yang dipakai juga oleh derive T413; `Set`, tuple dan `result`
+  tidak. Daftar akhirnya dan arti `option` di tingkat atas dipastikan di
+  percobaan T401, termasuk bahwa `bench/json` tidak turun.
+- **Status:** diputuskan; dibangun di T444 (M7)
 
 ## [2026-12-04] D324. Membaca `Html.t` dari luar stdlib
 - **Konteks:** `Html.t` adalah `pub opaque type rec t` dengan lima
@@ -11191,7 +11197,12 @@ Masih di sini (2026-11-14):
 - **Usulan:** (a), diputuskan bersama T420 karena pustaka test halaman
   adalah pemakai pertamanya; pengecek tautan situs pindah ke sana
   sebagai pemakai kedua.
-- **Status:** terbuka (M7, T443 dan T420; dibuat di T445)
+- **Keputusan (Damaera, 2026-12-04):** (a), seperti usulan: `t` tetap
+  `opaque`, dan satu fungsi memberi bentuk publik sebuah simpul (tag,
+  atribut sebagai pasangan nama dan nilai, anak; teks; isi mentah yang
+  tidak diurai). Nama dan bentuknya ditulis bersama API test halaman
+  (T420), pemakai pertamanya; pengecek tautan situs pemakai kedua.
+- **Status:** diputuskan; dibangun di T445, sesudah T420 (M7)
 
 ## [2026-12-04] D325. String beberapa baris (mengubah D23)
 - **Konteks:** D23 (2026-10-28) melarang baris baru mentah di `"..."`
@@ -11214,7 +11225,12 @@ Masih di sini (2026-11-14):
 - **Usulan:** (a): tidak ada aturan baru di luar yang sudah dikenal dari
   ReScript dan JS, dan `"..."` yang tetap satu baris menjaga pesan D23
   untuk kasus yang paling sering. `${ }` tetap satu baris.
-- **Status:** terbuka (M7, T443; dibuat di T446)
+- **Keputusan (Damaera, 2026-12-04):** (a), seperti usulan: template
+  string (backtick) boleh melintasi baris dan isinya apa adanya; `"..."`
+  dan kode di dalam `${ }` tetap satu baris; backtick yang lupa ditutup
+  dilaporkan di baris pembukanya; `hex fmt` tidak menyentuh isinya. D23
+  berubah untuk template string saja.
+- **Status:** diputuskan; dibangun di T446 (M7)
 
 ## [2026-12-04] D326. Isi file saat compile
 - **Konteks:** tidak ada cara memasukkan isi sebuah file ke program saat
@@ -11238,7 +11254,15 @@ Masih di sini (2026-11-14):
     ukuran.
 - **Usulan:** (a) di M7; (b) dicatat untuk sesudahnya, karena mengubah
   `Http.static` dan cara `hex dev` memuat ulang file.
-- **Status:** terbuka (M7, T443; dibuat di T447)
+- **Keputusan (Damaera, 2026-12-04):** (a) di M7, seperti usulan:
+  fungsi dengan jalur literal yang dibaca saat build, satu file per
+  panggilan, sebagai `string` atau `Bytes`; jalur dari folder paket
+  (di luar ditolak), file yang tidak ada adalah error compile di
+  panggilannya, isi file ikut kunci cache, dan `hex publish` membawanya.
+  (b), seluruh folder untuk `Http.static`, dicatat untuk sesudah M7.
+  Nama, modul dan batas ukuran belum dijawab: ditanyakan sebelum T447
+  mulai.
+- **Status:** diputuskan; dibangun di T447 (M7)
 
 ## [2026-12-04] D327. `hex new`
 - **Konteks:** tidak ada perintah yang membuat paket baru, dan tabel
@@ -11256,7 +11280,13 @@ Masih di sini (2026-11-14):
     yang bukan nama paket yang sah, dan folder yang sudah berisi.
 - **Usulan:** (c), dengan `--lib` saja; tanpa templat web dan tanpa
   `git init`. Paket yang dihasilkan lolos `hex build` dan `hex test`.
-- **Status:** terbuka (M7, T443; dibuat di T448)
+- **Keputusan (Damaera, 2026-12-04):** (c), seperti usulan: `hex new
+  <nama>` membuat folder baru dan `hex init` memakai folder yang sedang
+  dibuka; isinya `hex.toml` (`name`, `version`, `hex`), `src/main.hex`
+  dengan `pub let main`, satu file `.test.hex` dan `.gitignore`; `--lib`
+  untuk pustaka tanpa `main`. Tanpa templat web dan tanpa `git init`.
+  Paket yang dihasilkan lolos `hex build` dan `hex test`.
+- **Status:** diputuskan; dibangun di T448 (M7)
 
 ## [2026-12-04] D328. `Ui` yang digerakkan server di desktop dan mobile
 - **Konteks:** `Htmx.Component` (D149, T232, selesai 2026-12-01) sudah

@@ -254,11 +254,11 @@ ditulis, dari `docs/decisions.md` saat itu:
 | API test halaman | belum ditulis | nama modul, pencarian, cara membaca halaman, cookie dan CSRF, cakupan htmx, kosakata bersama `Ui` (T420) |
 | bentuk replikasi | belum ditulis | letak replikasi, transport, tulis dari replica, "baca tulisanku sendiri", ganti penulis (T431) |
 | tinjauan D137 | belum ditulis | `Query` ke pustaka: tetap, atau dijadwalkan (T415) |
-| D323 | terbuka (usulan) | `Json.Codec` untuk `array`, `option`, `Map` dan tipe dasar; daftar tipenya (T443, lalu T444) |
-| D324 | terbuka (usulan) | cara membaca `Html.t` dari luar stdlib; dijawab bersama API test halaman (T443, T420, lalu T445) |
-| D325 | terbuka (usulan) | template string beberapa baris, mengubah D23 (T443, lalu T446) |
-| D326 | terbuka (usulan) | isi file saat compile: nama, modul, satu file atau folder (T443, lalu T447) |
-| D327 | terbuka (usulan) | `hex new` dan `hex init`: isi paket baru dan templatnya (T443, lalu T448) |
+| D323 | diputuskan (a), 2026-12-04 | `Json.Codec` untuk `array`, `option`, `Map` dan tipe dasar; daftar tipenya (T443, lalu T444) |
+| D324 | diputuskan (a), 2026-12-04 | cara membaca `Html.t` dari luar stdlib; dijawab bersama API test halaman (T443, T420, lalu T445) |
+| D325 | diputuskan (a), 2026-12-04 | template string beberapa baris, mengubah D23 (T443, lalu T446) |
+| D326 | diputuskan (a), 2026-12-04 | isi file saat compile: nama, modul, satu file atau folder (T443, lalu T447) |
+| D327 | diputuskan (c), 2026-12-04 | `hex new` dan `hex init`: isi paket baru dan templatnya (T443, lalu T448) |
 | letak grammar tree-sitter | belum ditulis | di repo ini atau repo sendiri, `parser.c` hasil generator di-commit atau tidak, dan alat `tree-sitter` sebagai dependency kerja (T440) |
 | nama penerbit ekstensi | belum ditulis | publisher di Marketplace dan Open VSX, lisensi dan ikon (T439) |
 
@@ -367,12 +367,17 @@ T246.
   Yang tidak bisa ditulis salah satunya di tingkat 1 dicatat di entri
   keputusannya, dengan pilihan: intrinsik ditambah, atau klien itu
   tinggal di compiler.
-- [ ] **T443: Tambahan D322 dijawab.** D323 (JSON untuk tipe bawaan),
+- [x] **T443: Tambahan D322 dijawab.** D323 (JSON untuk tipe bawaan),
   D324 (membaca `Html.t`, bersama T420), D325 (string beberapa baris),
   D326 (isi file saat compile) dan D327 (`hex new`) ditanyakan dalam
   satu kali, dengan usulan yang sudah tertulis. Yang dijawab "tidak"
   dibuang dari rencana ini bersama tugasnya (T444–T448) dan dipindah ke
   "Belum di M7". Tidak ada kode; D323 menunggu hasil percobaan T401.
+  - **Dijawab (Damaera, 2026-12-04):** kelimanya sesuai usulan, jadi
+    T444–T448 tetap. Yang masih terbuka: daftar akhir tipe D323 dan arti
+    `option` di tingkat atas (percobaan T401), bentuk fungsi baca D324
+    (bersama T420), serta nama, modul dan batas ukuran D326 (sebelum
+    T447).
 - [ ] **T402: `Validate` dan `Env.load`** (D154, D156): kedua usulan
   dibaca ulang terhadap hasil T401, pertanyaan yang tersisa dijawab, dan
   statusnya diubah dari terbuka. Tidak ada kode.
