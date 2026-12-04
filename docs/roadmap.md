@@ -65,8 +65,8 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
 - Paket: workspace untuk monorepo (D110) dan dependency dari git (D111)
 - Diterima 2026-12-04 (T186): `examples/m6/`, workspace `contract`,
   `api` dan `web`, jalan persis seperti ditulis dengan kedua backend di
-  macOS dan Linux; cek akhir fase (benchmark penuh, Linux x86-64)
-  menyusul
+  macOS dan Linux; cek akhir fase lolos 2026-12-04 (benchmark penuh,
+  Linux arm64 dan x86-64; angka akhir di `docs/bench/m6.md`)
 
 ## M7 — Deriving buatan pengguna (`docs/plan-m7.md`, draf; D112, D311)
 Cakupannya dijawab 2026-12-02 (D311, D312); rencananya belum disetujui.

@@ -3,10 +3,9 @@
 Bahasa pemrograman dengan sintaks ReScript, di-compile ke binary native,
 tanpa garbage collector. Situs: hex.sh
 
-Status: **M6 (bertipe dari SQL sampai HTML) diterima di macOS dan Linux**
-(T186, 2026-12-04); cek akhir fase, yaitu suite benchmark penuh dan
-Linux x86-64, menyusul. M1–M5 selesai di macOS dan Linux (aarch64 dan
-x86-64). `examples/m1/`, `examples/todo-api/`, `examples/m4/`,
+Status: **M6 (bertipe dari SQL sampai HTML) selesai di macOS dan Linux**
+(aarch64 dan x86-64; T186 dan cek akhir fase, 2026-12-04), seperti
+M1–M5. `examples/m1/`, `examples/todo-api/`, `examples/m4/`,
 `examples/m5/` dan `examples/m6/` jalan persis seperti ditulis dengan
 kedua backend: Cranelift untuk build biasa, LLVM 19 untuk `--release`.
 `examples/m6/` adalah workspace dengan tiga member (`contract`, `api`
@@ -20,18 +19,19 @@ pengaturan dari `Toml`, validasi dengan `Regex`, dan satu perintah admin
 lewat `Process`. Semuanya tanpa objek yang bocor, juga setelah panic dan
 pembatalan. Linux diuji lewat Docker (`scripts/linux.sh`).
 
-Angka akhir M5 (`docs/bench/m5.md`, Apple M3 Pro):
+Angka akhir M6 (`docs/bench/m6.md`, Apple M3 Pro):
 
-- **Binary trees:** 0,76× waktu Rust dengan malloc sistem; 2,30× Rust
+- **Binary trees:** 0,50× waktu Rust dengan malloc sistem; 1,53× Rust
   dengan mimalloc.
-- **JSON parse dan print:** 1,75× Rust (2,35× dengan mimalloc).
-- **Build debug proyek 100.000 baris:** 1,64× Go dari awal, dan 0,80×
+- **JSON parse dan print:** 1,52× Rust (2,05× dengan mimalloc).
+- **Build debug proyek 100.000 baris:** 1,72× Go dari awal, dan 0,77×
   Go setelah satu modul berubah.
-- **HTTP:** plaintext dan JSON 0,96–1,01× throughput Go.
-- **Database:** PostgreSQL 0,84× Go, SQLite sekitar 0,85×.
+- **HTTP:** plaintext dan JSON 1,00–1,01× throughput Go di 64 koneksi,
+  0,94–0,95× di 256.
+- **Database:** PostgreSQL 0,92–0,94× Go, SQLite 0,91–0,92×, juga lewat
+  `Query`.
 
-Angka selama M6 ada di `docs/bench/m6.md`; angka akhirnya menyusul cek
-akhir fase. Berikutnya M7 (deriving buatan pengguna), yang rencananya
+Angka akhir M5 ada di `docs/bench/m5.md`. Berikutnya M7 (deriving buatan pengguna), yang rencananya
 masih draf (`docs/plan-m7.md`).
 
 Yang ada sekarang:

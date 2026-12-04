@@ -32,9 +32,10 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 - Database dipilih di kode, bukan di `hex.toml`: `Postgres.connect` dan
   `Sqlite.connect`, `Sql.t<'d>`, skema dan `Query.migrate` (D140).
 
-## Milestone sekarang: M6 (bertipe dari SQL sampai HTML)
-M1 (bahasa inti), M2 (server), M3 (cepat), M4 (ekosistem) dan M5 (web
-lengkap) selesai di macOS dan Linux (T56a, T79, T96, T116, T146).
+## Milestone sekarang: M6 selesai; M7 belum disetujui
+M1 (bahasa inti), M2 (server), M3 (cepat), M4 (ekosistem), M5 (web
+lengkap) dan M6 (bertipe dari SQL sampai HTML) selesai di macOS dan
+Linux (T56a, T79, T96, T116, T146, T186).
 `examples/m1/`, `examples/todo-api/`, `examples/m4/` dan `examples/m5/`
 jalan persis seperti ditulis dengan kedua backend: Cranelift untuk build
 biasa, LLVM 19 untuk `--release`. Ringkasan M5 ada di `docs/plan-m5.md`
@@ -46,10 +47,12 @@ M6 diterima (T186, 2026-12-04): `examples/m6/`, sebuah workspace
 `Regex`, `Process` dan gzip, jalan persis seperti ditulis dengan kedua
 backend di macOS dan Linux arm64 (test e2e `m6_acceptance`). Daftar
 tugasnya di `docs/plan-m6.md` (disetujui 2026-11-20; keputusan D131–D140
-dan yang lebih lama yang disebut di sana). Yang tersisa:
-- cek akhir fase: suite benchmark penuh dan Linux penuh di arm64 dan
-  x86-64, lalu angka akhir di `docs/bench/m6.md`;
-- Windows (T142–T144) ditunda di semua milestone (D113).
+dan yang lebih lama yang disebut di sana). Cek akhir fase lolos
+(2026-12-04: test penuh di macOS, Linux arm64 dan x86-64, Postgres, dan
+`bench/check.sh` penuh tanpa regresi); angka akhirnya di
+`docs/bench/m6.md`. Berikutnya M7 (deriving buatan pengguna,
+`docs/plan-m7.md`), yang rencananya masih draf. Windows (T142–T144)
+ditunda di semua milestone (D113).
 
 Yang tetap berlaku (cara verifikasi diputuskan Damaera, 2026-11-19):
 - Selama mengerjakan tugas, hanya test yang tersentuh yang dijalankan;
