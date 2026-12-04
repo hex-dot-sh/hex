@@ -14,27 +14,31 @@ Formal.verify checked every reachable state within ~within, 9 states and 48 step
   warning: step rejected Unlock and Kick in every state; the world may be too small, or a guard wrong
 
 rule "can be opened" is broken after 1 step: from this state no state where it is true can be reached:
-    1. Lock
+    1. Lock   locked: false → true
     state: {shut: true, locked: true, opens: 0}
+    replay: Formal.replay(~init, ~step, ~actions=[Lock])
 Formal.verify checked every reachable state within ~within, 8 states and 48 steps, at most 4 deep: 2 of 2 rules broken, 2 of 2 witnesses not reached
   warning: step rejected Kick in every state; the world may be too small, or a guard wrong
 
 rule "only an unlocked door opens" is broken by step 2, which was accepted:
-    1. Lock
-    2. Open
+    1. Lock   locked: false → true
+    2. Open   shut: true → false, opens: 0 → 1
     state before it: {shut: true, locked: true, opens: 0}
+    replay: Formal.replay(~init, ~step, ~actions=[Lock, Open])
 
 rule "a locked door is shut" is broken after 2 steps:
-    1. Open
-    2. Lock
+    1. Open   shut: true → false, opens: 0 → 1
+    2. Lock   locked: false → true
     state: {shut: false, locked: true, opens: 1}
+    replay: Formal.replay(~init, ~step, ~actions=[Open, Lock])
 
 step panicked after 4 steps: stuck
-    1. Open
-    2. Close
-    3. Open
-    4. Close
+    1. Open    shut: true → false, opens: 0 → 1
+    2. Close   shut: false → true
+    3. Open    shut: true → false, opens: 1 → 2
+    4. Close   panicked
     state before it: {shut: false, locked: false, opens: 2}
+    replay: Formal.replay(~init, ~step, ~actions=[Open, Close, Open, Close])
 
 witness "opened three times" is never reached: it is false in every reachable state within ~within
 

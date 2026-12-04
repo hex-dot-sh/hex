@@ -19,7 +19,7 @@ pub type kind =
   | TooManyStates
 
 /**
-A problem `verify` found. `rule` is the rule's name, or `"step"`, `"~within"` or `"~canon"` for a panic in one of them, and `"~maxStates"`. `trace` is each action from the first state as `Show` writes it, `steps` how many there are, and `state` the state where it happened: for a problem in a step, the state before it. `message` is the whole problem in words, as `verify` prints it.
+A problem `verify` found. `rule` is the rule's name, or `"step"`, `"~within"` or `"~canon"` for a panic in one of them, and `"~maxStates"`. `trace` is each action from the first state as `Show` writes it, `steps` how many there are, and `state` the state where it happened: for a problem in a step, the state before it. `message` is the whole problem in words, as `verify` prints it: the trace with what each step changed, and the trace as a call of `replay`.
 */
 pub type problem = {
   rule: string,
@@ -541,13 +541,6 @@ let traceTo = (
   lines
 }
 
-// The trace and the state, indented, one line each.
-let story = (trace: array<string>, label: string, state: string): string => {
-  let mut lines = trace->Array.mapWithIndex((a, i) => `    ${i + 1}. ${a}`)
-  lines->Array.push(`    ${label}: ${state}`)
-  lines->Array.join("\n")
-}
-
 // "1 step", "2 steps".
 let stepsText = (n: int): string => if n == 1 { "1 step" } else { `${n} steps` }
 
@@ -839,12 +832,615 @@ let goals = (
   }
 }
 
+// What each step of a printed trace changed (FV14). `Formal` knows a state
+// only through `Show`, `Hash` and `Eq`, so a change is read from the texts
+// `Show` writes: each is read back into a `shape`, and the two shapes are
+// compared. `Test.equal` prints two texts whole, with a `^` under the
+// first character that differs, so there is nothing to reuse there. A
+// text that does not read as a shape (a hand-written `Show`) is shown
+// whole, cut. Only the states of the traces printed are shown.
+type rec shape =
+  | ShowAtom(string)
+  | ShowRecord(string, array<(string, shape)>)
+  | ShowTuple(string, array<shape>)
+  | ShowArray(string, array<shape>)
+  | ShowVariant(string, string, array<shape>)
+  | ShowMap(string, array<(shape, shape)>)
+  | ShowSet(string, array<shape>)
+
+// The text a shape was read from.
+let shapeText = (s: shape): string =>
+  switch s {
+  | ShowAtom(t) => t
+  | ShowRecord(t, _) => t
+  | ShowTuple(t, _) => t
+  | ShowArray(t, _) => t
+  | ShowVariant(t, _, _) => t
+  | ShowMap(t, _) => t
+  | ShowSet(t, _) => t
+  }
+
+// A text as it is read: its characters, and the byte where each starts,
+// with one past the end, so that a part of it is cut out of `text`.
+type shown = {text: string, chars: array<char>, bytes: array<int>}
+
+let utf8Length = (c: char): int => {
+  let n = Char.codePoint(c)
+  if n < 128 { 1 } else if n < 2048 { 2 } else if n < 65536 { 3 } else { 4 }
+}
+
+let shownOf = (text: string): shown => {
+  let chars = text->String.chars
+  let mut bytes = []
+  let mut at = 0
+  for c in chars {
+    bytes->Array.push(at)
+    at = at + utf8Length(c)
+  }
+  bytes->Array.push(at)
+  let s: shown = {text, chars, bytes}
+  s
+}
+
+// The characters of `s` from `start` up to `stop`, not included.
+let part = (s: shown, start: int, stop: int): string =>
+  s.text->String.slice(s.bytes[start], s.bytes[stop])
+
+let isNameChar = (c: char): bool =>
+  c >= 'a' && c <= 'z'
+    || c >= 'A' && c <= 'Z'
+    || c >= '0' && c <= '9'
+    || c == '_'
+
+// Whether `s` has `want` at `at`.
+let looking = (s: shown, at: int, want: string): bool => {
+  let cs = want->String.chars
+  if at + cs->Array.length > s.chars->Array.length { return false }
+  for k in 0 to cs->Array.length - 1 {
+    if s.chars[at + k] != cs[k] { return false }
+  }
+  true
+}
+
+// Past the closing quote of the string or character whose opening quote
+// is at `at`.
+let quotedEnd = (s: shown, at: int): option<int> => {
+  let quote = s.chars[at]
+  let n = s.chars->Array.length
+  let mut i = at + 1
+  while i < n {
+    let c = s.chars[i]
+    if c == '\\' {
+      i = i + 2
+    } else if c == quote {
+      return Some(i + 1)
+    } else {
+      i = i + 1
+    }
+  }
+  None
+}
+
+// What a constructor applied to `args` is: `Map.fromEntries` and
+// `Set.fromArray` are how `Show` writes a `Map` and a `Set`.
+let applied = (name: string, text: string, args: array<shape>): shape => {
+  let one = if args->Array.length == 1 { Some(args[0]) } else { None }
+  switch one {
+  | Some(ShowArray(_, items)) if name == "Set.fromArray" => ShowSet(text, items)
+  | Some(ShowArray(_, items)) if name == "Map.fromEntries" => {
+    let mut entries = []
+    for item in items {
+      switch item {
+      | ShowTuple(_, kv) if kv->Array.length == 2 =>
+        entries->Array.push((kv[0], kv[1]))
+      | _ => return ShowVariant(text, name, args)
+      }
+    }
+    ShowMap(text, entries)
+  }
+  | _ => ShowVariant(text, name, args)
+  }
+}
+
+// The value `Show` wrote at `at`, and where it ends; `None` for a text it
+// does not write.
+let rec readShape = (s: shown, at: int, depth: int): option<(shape, int)> => {
+  let n = s.chars->Array.length
+  if at >= n || depth > 100 { return None }
+  let c = s.chars[at]
+  if c == '{' {
+    readRecord(s, at, depth + 1)
+  } else if c == '(' {
+    if at + 1 < n && s.chars[at + 1] == ')' {
+      return Some((ShowAtom("()"), at + 2))
+    }
+    let Some((items, after)) = readList(s, at + 1, ')', depth + 1) else {
+      return None
+    }
+    Some((ShowTuple(part(s, at, after), items), after))
+  } else if c == '[' {
+    let Some((items, after)) = readList(s, at + 1, ']', depth + 1) else {
+      return None
+    }
+    Some((ShowArray(part(s, at, after), items), after))
+  } else if c == '"' || Char.codePoint(c) == 39 {
+    let Some(after) = quotedEnd(s, at) else { return None }
+    Some((ShowAtom(part(s, at, after)), after))
+  } else if c == '<' {
+    let mut i = at + 1
+    while i < n && isNameChar(s.chars[i]) { i = i + 1 }
+    if i == at + 1 || i >= n || s.chars[i] != '>' { return None }
+    Some((ShowAtom(part(s, at, i + 1)), i + 1))
+  } else if c == '-' || c >= '0' && c <= '9' {
+    let mut i = at + 1
+    while i < n {
+      let d = s.chars[i]
+      let exponent =
+        (d == '-' || d == '+')
+          && (s.chars[i - 1] == 'e' || s.chars[i - 1] == 'E')
+      if !(isNameChar(d) || d == '.' || exponent) { break }
+      i = i + 1
+    }
+    Some((ShowAtom(part(s, at, i)), i))
+  } else if isNameChar(c) {
+    let mut i = at + 1
+    while i < n
+      && (isNameChar(s.chars[i])
+        || s.chars[i] == '.' && i + 1 < n && isNameChar(s.chars[i + 1])) {
+      i = i + 1
+    }
+    let name = part(s, at, i)
+    if i < n && s.chars[i] == '(' {
+      if c < 'A' || c > 'Z' { return None }
+      let Some((args, after)) = readList(s, i + 1, ')', depth + 1) else {
+        return None
+      }
+      Some((applied(name, part(s, at, after), args), after))
+    } else {
+      Some((ShowAtom(name), i))
+    }
+  } else {
+    None
+  }
+}
+and readList = (
+  s: shown,
+  at: int,
+  close: char,
+  depth: int,
+): option<(array<shape>, int)> => {
+  // The values from `at` up to `close`, apart by `, `.
+  let n = s.chars->Array.length
+  let mut items = []
+  if at < n && s.chars[at] == close { return Some((items, at + 1)) }
+  let mut i = at
+  while true {
+    let Some((item, after)) = readShape(s, i, depth) else { return None }
+    items->Array.push(item)
+    if after < n && s.chars[after] == close { return Some((items, after + 1)) }
+    if !looking(s, after, ", ") { return None }
+    i = after + 2
+  }
+  None
+}
+and readRecord = (s: shown, at: int, depth: int): option<(shape, int)> => {
+  // The record whose `{` is at `at`.
+  let n = s.chars->Array.length
+  let mut fields = []
+  let mut i = at + 1
+  while true {
+    let start = i
+    while i < n && isNameChar(s.chars[i]) { i = i + 1 }
+    if i == start || !looking(s, i, ": ") { return None }
+    let name = part(s, start, i)
+    let Some((value, after)) = readShape(s, i + 2, depth) else { return None }
+    fields->Array.push((name, value))
+    if after < n && s.chars[after] == '}' {
+      return Some((ShowRecord(part(s, at, after + 1), fields), after + 1))
+    }
+    if !looking(s, after, ", ") { return None }
+    i = after + 2
+  }
+  None
+}
+
+// The whole text as one value, or `None`.
+let shapeOf = (text: string): option<shape> => {
+  let s = shownOf(text)
+  switch readShape(s, 0, 0) {
+  | Some((shape, after)) if after == s.chars->Array.length => Some(shape)
+  | _ => None
+  }
+}
+
+// How many characters a value or a key of a `Map` is cut to.
+let longestValue = 60
+let longestKey = 30
+
+let charCount = (text: string): int => text->String.chars->Array.length
+
+// `text` on one line, cut to `most` characters with `...`.
+let cut = (text: string, most: int): string => {
+  let flat = text->String.replaceAll("\n", "\\n")
+  let cs = flat->String.chars
+  if cs->Array.length <= most { return flat }
+  let mut bytes = 0
+  for k in 0 to most - 4 { bytes = bytes + utf8Length(cs[k]) }
+  `${flat->String.slice(0, bytes)}...`
+}
+
+// `text` from its `k`-th character, with `...` for what was left out.
+let fromChar = (text: string, k: int): string =>
+  if k == 0 {
+    text
+  } else {
+    let cs = text->String.chars
+    let mut bytes = 0
+    for i in 0 to k - 1 { bytes = bytes + utf8Length(cs[i]) }
+    `...${text->String.slice(bytes, String.length(text))}`
+  }
+
+// `old → new`, each cut; two long texts that differ only past where they
+// would be cut are shown from a little before that, so that cutting hides
+// no difference.
+let changedText = (old: string, new: string): string => {
+  let a = old->String.chars
+  let b = new->String.chars
+  if a->Array.length <= longestValue && b->Array.length <= longestValue {
+    return `${old} → ${new}`
+  }
+  let mut d = 0
+  while d < a->Array.length && d < b->Array.length && a[d] == b[d] { d = d + 1 }
+  let skip = if d > longestValue - 15 { d - 20 } else { 0 }
+  let shownOld = cut(fromChar(old, skip), longestValue)
+  `${shownOld} → ${cut(fromChar(new, skip), longestValue)}`
+}
+
+// One change of a step: where, and what (`old → new`, or `+ x` and `- x`
+// for what a collection gained and lost).
+type change = {path: string, what: string}
+
+let changeOf = (path: string, what: string): change => {path, what}
+
+let changeText = (c: change): string =>
+  if c.path == "" { c.what } else { `${c.path}: ${c.what}` }
+
+// A field, or the payload of a constructor, inside `path`.
+let inside = (path: string, name: string): string =>
+  if path == "" { name } else { `${path}.${name}` }
+
+let sameNames = (
+  a: array<(string, shape)>,
+  b: array<(string, shape)>,
+): bool => {
+  if a->Array.length != b->Array.length { return false }
+  for k in 0 to a->Array.length - 1 {
+    let (x, _) = a[k]
+    let (y, _) = b[k]
+    if x != y { return false }
+  }
+  true
+}
+
+let sameLength = (a: array<shape>, b: array<shape>): bool =>
+  a->Array.length == b->Array.length
+
+// What a collection gained and lost, as one change.
+let gainedAndLost = (
+  path: string,
+  lost: array<string>,
+  gained: array<string>,
+  before: array<change>,
+): array<change> => {
+  let mut out = before
+  let mut parts = lost->Array.map(t => `- ${cut(t, longestValue)}`)
+  for t in gained { parts->Array.push(`+ ${cut(t, longestValue)}`) }
+  if parts->Array.length > 0 {
+    out->Array.push(changeOf(path, parts->Array.join(", ")))
+  }
+  out
+}
+
+// The changes from `a` to `b` at `path`, after `before`.
+let rec diffShape = (
+  path: string,
+  a: shape,
+  b: shape,
+  before: array<change>,
+): array<change> => {
+  let ta = shapeText(a)
+  let tb = shapeText(b)
+  if ta == tb { return before }
+  let mut out = before
+  switch (a, b) {
+  | (ShowRecord(_, fa), ShowRecord(_, fb)) if sameNames(fa, fb) => {
+    for k in 0 to fa->Array.length - 1 {
+      let (name, va) = fa[k]
+      let (_, vb) = fb[k]
+      out = diffShape(inside(path, name), va, vb, out)
+    }
+    out
+  }
+  | (ShowTuple(_, xa), ShowTuple(_, xb)) if sameLength(xa, xb) => {
+    for k in 0 to xa->Array.length - 1 {
+      out = diffShape(`${path}.${k}`, xa[k], xb[k], out)
+    }
+    out
+  }
+  | (ShowArray(_, xa), ShowArray(_, xb)) => diffArray(path, xa, xb, out)
+  | (ShowMap(_, ea), ShowMap(_, eb)) => diffMap(path, ea, eb, out)
+  | (ShowSet(_, xa), ShowSet(_, xb)) => {
+    let ta = xa->Array.map(shapeText)
+    let tb = xb->Array.map(shapeText)
+    let lost = ta->Array.filter(t => !tb->Array.includes(t))
+    let gained = tb->Array.filter(t => !ta->Array.includes(t))
+    gainedAndLost(path, lost, gained, out)
+  }
+  | (ShowVariant(_, na, xa), ShowVariant(_, nb, xb)) if na == nb
+    && sameLength(xa, xb)
+    && charCount(ta) + charCount(tb) > longestValue => {
+    let here = inside(path, na)
+    if xa->Array.length == 1 {
+      diffShape(here, xa[0], xb[0], out)
+    } else {
+      for k in 0 to xa->Array.length - 1 {
+        out = diffShape(`${here}.${k}`, xa[k], xb[k], out)
+      }
+      out
+    }
+  }
+  | _ => {
+    out->Array.push(changeOf(path, changedText(ta, tb)))
+    out
+  }
+  }
+}
+and diffArray = (
+  path: string,
+  xa: array<shape>,
+  xb: array<shape>,
+  before: array<change>,
+): array<change> => {
+  // Two arrays, lined up by what they have in common: a stretch replaced by
+  // one as long is compared element by element, at the index it has after;
+  // otherwise what was lost and gained is listed.
+  let mut out = before
+  let ta = xa->Array.map(shapeText)
+  let tb = xb->Array.map(shapeText)
+  let n = ta->Array.length
+  let m = tb->Array.length
+  let mut p = 0
+  while p < n && p < m && ta[p] == tb[p] { p = p + 1 }
+  let mut q = 0
+  while q < n - p && q < m - p && ta[n - 1 - q] == tb[m - 1 - q] { q = q + 1 }
+  // The elements kept in the middle, by a longest common subsequence when
+  // it is small enough to work out.
+  let an = n - p - q
+  let bm = m - p - q
+  let mut kept = []
+  if an > 0 && bm > 0 && an * bm <= 40000 {
+    let w = bm + 1
+    let mut longest = Array.make((an + 1) * w, 0)
+    let mut i = an - 1
+    while i >= 0 {
+      let mut j = bm - 1
+      while j >= 0 {
+        longest[i * w + j] = if ta[p + i] == tb[p + j] {
+          longest[(i + 1) * w + j + 1] + 1
+        } else if longest[(i + 1) * w + j] >= longest[i * w + j + 1] {
+          longest[(i + 1) * w + j]
+        } else {
+          longest[i * w + j + 1]
+        }
+        j = j - 1
+      }
+      i = i - 1
+    }
+    let mut i = 0
+    let mut j = 0
+    while i < an && j < bm {
+      if ta[p + i] == tb[p + j] {
+        kept->Array.push((p + i, p + j))
+        i = i + 1
+        j = j + 1
+      } else if longest[(i + 1) * w + j] >= longest[i * w + j + 1] {
+        i = i + 1
+      } else {
+        j = j + 1
+      }
+    }
+  }
+  kept->Array.push((n - q, m - q))
+  let mut lost = []
+  let mut gained = []
+  let mut i = p
+  let mut j = p
+  for (ki, kj) in kept {
+    if ki - i == kj - j {
+      for k in 0 to ki - i - 1 {
+        out = diffShape(`${path}[${j + k}]`, xa[i + k], xb[j + k], out)
+      }
+    } else {
+      for k in i to ki - 1 { lost->Array.push(ta[k]) }
+      for k in j to kj - 1 { gained->Array.push(tb[k]) }
+    }
+    i = ki + 1
+    j = kj + 1
+  }
+  gainedAndLost(path, lost, gained, out)
+}
+and diffMap = (
+  path: string,
+  ea: array<(shape, shape)>,
+  eb: array<(shape, shape)>,
+  before: array<change>,
+): array<change> => {
+  // Two maps, entry by entry by the text of the key.
+  let mut out = before
+  let mut after: Map.t<string, int> = Map.make()
+  for k in 0 to eb->Array.length - 1 {
+    let (key, _) = eb[k]
+    after->Map.set(shapeText(key), k)
+  }
+  let mut had: Set.t<string> = Set.make()
+  for (key, va) in ea {
+    let kt = shapeText(key)
+    had->Set.add(kt)
+    let at = `${path}[${cut(kt, longestKey)}]`
+    switch after->Map.get(kt) {
+    | Some(k) => {
+      let (_, vb) = eb[k]
+      out = diffShape(at, va, vb, out)
+    }
+    | None =>
+      out->Array.push(changeOf(at, `- ${cut(shapeText(va), longestValue)}`))
+    }
+  }
+  for (key, vb) in eb {
+    let kt = shapeText(key)
+    if !had->Set.has(kt) {
+      let at = `${path}[${cut(kt, longestKey)}]`
+      out->Array.push(changeOf(at, `+ ${cut(shapeText(vb), longestValue)}`))
+    }
+  }
+  out
+}
+
+// What a step from `before` to `after` changed, a text per change.
+let changesOf = (
+  before: 's,
+  after: 's,
+): array<string> where 's: Show, 's: Eq => {
+  let a = `${before}`
+  let b = `${after}`
+  let found = if a == b {
+    []
+  } else {
+    switch (shapeOf(a), shapeOf(b)) {
+    | (Some(x), Some(y)) => diffShape("", x, y, [])->Array.map(changeText)
+    | _ => [`now: ${cut(b, longestValue)}`]
+    }
+  }
+  if found->Array.length > 0 {
+    found
+  } else if before == after {
+    ["no change"]
+  } else {
+    ["no change that Show writes"]
+  }
+}
+
+// How long an action may be to keep its changes beside it, and how long
+// that line may be; past either, the changes go under the action, one a
+// line.
+let longestAction = 32
+let longestLine = 100
+
+// The numbered steps of a trace, each with what it changed.
+let stepLines = (
+  actions: array<string>,
+  changes: array<array<string>>,
+): array<string> => {
+  let n = actions->Array.length
+  let digits = String.length(`${n}`)
+  let heads = actions
+  ->Array.mapWithIndex(
+    (a, i) => `${`${i + 1}`->String.padStart(digits, " ")}. ${a}`,
+  )
+  let mut column = 0
+  for i in 0 to n - 1 {
+    let width = charCount(heads[i])
+    if charCount(actions[i]) <= longestAction && width > column {
+      column = width
+    }
+  }
+  let hang = String.repeat(" ", 4 + digits + 2)
+  let mut lines = []
+  for i in 0 to n - 1 {
+    let line = `    ${heads[i]->String.padEnd(column, " ")}   ${changes[i]->Array.join(", ")}`
+    if charCount(actions[i]) <= longestAction
+      && charCount(line) <= longestLine {
+      lines->Array.push(line)
+    } else {
+      lines->Array.push(`    ${heads[i]}`)
+      for c in changes[i] { lines->Array.push(`${hang}${c}`) }
+    }
+  }
+  lines
+}
+
+// The trace as a call of `replay`, laid out as `hex fmt` lays out a call.
+let replayLines = (actions: array<string>): array<string> => {
+  let all = actions->Array.join(", ")
+  let one = `    replay: Formal.replay(~init, ~step, ~actions=[${all}])`
+  if charCount(one) <= 80 { return [one] }
+  let mut lines = ["    replay: Formal.replay(", "      ~init,", "      ~step,"]
+  let list = `      ~actions=[${all}],`
+  if charCount(list) <= 80 {
+    lines->Array.push(list)
+  } else {
+    lines->Array.push("      ~actions=[")
+    for a in actions { lines->Array.push(`        ${a},`) }
+    lines->Array.push("      ],")
+  }
+  lines->Array.push("    )")
+  lines
+}
+
+// The trace of a problem in words: each step with what it changed, the
+// state, and the call of `replay` that runs it again.
+let traceStory = (
+  trace: array<string>,
+  changes: array<array<string>>,
+  label: string,
+  state: string,
+): string => {
+  let mut lines = stepLines(trace, changes)
+  lines->Array.push(`    ${label}: ${state}`)
+  if trace->Array.length > 0 {
+    for line in replayLines(trace) { lines->Array.push(line) }
+  }
+  lines->Array.join("\n")
+}
+
+// What each step to the visit `at` changed, then what the step by `via`
+// did when it is one: its changes, the error it was rejected with, or that
+// it panicked.
+let changesTo = (
+  w: world<'s, 'a, 'e>,
+  at: int,
+  via: int,
+): array<array<string>> where 's: Show, 's: Eq, 'e: Show => {
+  let mut chain = []
+  let mut i = at
+  while i > 0 {
+    chain->Array.unshift(i)
+    i = w.visits[i].parent
+  }
+  chain->Array.unshift(0)
+  let mut out = []
+  for j in 1 to chain->Array.length - 1 {
+    let before = w.visits[chain[j - 1]].state
+    out->Array.push(changesOf(before, w.visits[chain[j]].state))
+  }
+  if via >= 0 {
+    let before = w.visits[at].state
+    let a = w.actions[via]
+    out->Array.push(switch isolated(() => attempt(w, before, a)) {
+    | Ok(Ok(after)) => changesOf(before, after)
+    | Ok(Error(e)) => [`rejected: ${e}`]
+    | Error(_) => ["panicked"]
+    })
+  }
+  out
+}
+
 /**
 `verify(~init, ~actions, ~step, ...)` checks every state reachable from `init` by trying every action of `actions` in every state it reaches, breadth first, and returns its `report`. Each rule is a name and a function, and all are optional: `~always` must be true in every reached state, `~moves` for every step tried, `(before, action, what step returned)`, rejected ones too; `~reach` must be true in at least one reached state, and `~reachMove` for at least one step tried. `~alwaysReach` must be reachable from every reached state: from each, some state where it is true can still be reached, in zero steps or more. One run reports every rule broken, each once, with its own shortest trace; read them with `problems`. A function named `verify...` in a test file that returns the report is a model check, which fails when the report has a problem; in a `test...` function, fail the test with `Test.equal(Formal.problems(report), [])`.
 
 The bounds: a state outside `~within` is checked but not expanded. With `~maxDepth=n` the states `n` steps away are checked but not expanded, and the run says "every state up to n steps". `~maxStates` (1,000,000 when left out) is how many states may be stored; a run that needs more stops with a `TooManyStates` problem. `~canon` is applied to every state before it is compared and stored. A panic in `step`, a rule, `~within` or `~canon` is a `Panic` problem with its trace, and the run goes on. A state that was not expanded may have steps to a goal of `~alwaysReach` that nobody tried, so it is taken as able to reach one: a rule of `~alwaysReach` is broken only when that is certain within what was explored. Only a run given `~alwaysReach` tries the steps a second time, to search back from the goals.
 
-It prints one line with its bounds and how many rules hold, a warning for the action constructors `step` accepted in no state (what `Show` writes before the first `(`), and each problem with its numbered trace. It checks a small world, not every size, and only says something about production when `step` and the rules are pure: no clock, files, database, network or random values.
+It prints one line with its bounds and how many rules hold, a warning for the action constructors `step` accepted in no state (what `Show` writes before the first `(`), and each problem with its numbered trace. Each step of a trace shows what it changed in the state, read from what `Show` writes before and after it (`opens: 0 → 1`, `items: + x`, `stock["fig"]: + 5`), and under the state one line gives the trace as a call to paste into a test, `replay: Formal.replay(~init, ~step, ~actions=[...])`. It checks a small world, not every size, and only says something about production when `step` and the rules are pure: no clock, files, database, network or random values.
 
 ## Examples
 
@@ -973,13 +1569,17 @@ pub let verify = (
     }
     let state = if f.at >= 0 { `${run.visits[f.at].state}` } else { "" }
     let n = trace->Array.length
+    let story = (label: string): string => {
+      let changes = changesTo(w, f.at, f.via)
+      traceStory(trace, changes, label, state)
+    }
     let message = switch f.kind {
     | Always =>
-      `rule "${f.rule}" is broken after ${stepsText(n)}:\n${story(trace, "state", state)}`
+      `rule "${f.rule}" is broken after ${stepsText(n)}:\n${story("state")}`
     | Move =>
-      `rule "${f.rule}" is broken by step ${n}, which was ${f.detail}:\n${story(trace, "state before it", state)}`
+      `rule "${f.rule}" is broken by step ${n}, which was ${f.detail}:\n${story("state before it")}`
     | AlwaysReach =>
-      `rule "${f.rule}" is broken after ${stepsText(n)}: from this state no state where it is true can be reached:\n${story(trace, "state", state)}`
+      `rule "${f.rule}" is broken after ${stepsText(n)}: from this state no state where it is true can be reached:\n${story("state")}`
     | _ => {
       let who = if f.rule == "step" || f.rule->String.startsWith("~") {
         f.rule
@@ -990,7 +1590,7 @@ pub let verify = (
         `${who} panicked on the first state: ${f.detail}`
       } else {
         let label = if f.via >= 0 { "state before it" } else { "state" }
-        `${who} panicked after ${stepsText(n)}: ${f.detail}\n${story(trace, label, state)}`
+        `${who} panicked after ${stepsText(n)}: ${f.detail}\n${story(label)}`
       }
     }
     }
@@ -1511,7 +2111,7 @@ let witnessResult = (r: report<'s, 'a, 'e>, name: string): string => {
 }
 
 /**
-`page(report, ~title, ~status)` writes the whole spec page of a model as Markdown: the title; what `verify` checked, in the line it printed; a note when that was not every reachable state; each rule and whether it holds, each witness and whether it was reached; the warning for actions never accepted; each problem with its numbered trace; the `table`; and the `diagram` in a `mermaid` fence.
+`page(report, ~title, ~status)` writes the whole spec page of a model as Markdown: the title; what `verify` checked, in the line it printed; a note when that was not every reachable state; each rule and whether it holds, each witness and whether it was reached; the warning for actions never accepted; each problem as `verify` printed it, with what each step changed and the `replay` call; the `table`; and the `diagram` in a `mermaid` fence.
 
 ## Examples
 

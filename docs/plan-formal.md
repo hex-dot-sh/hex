@@ -647,6 +647,32 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   publik baru di `Formal` yang tidak ada di daftar D267 (b), dan pemain
   menggantikan sebagian besar gunanya. (a) dan (b) dikerjakan dulu.
 
+  Catatan hasil (a) dan (b) (2026-12-04; subagent Opus, sekitar 230
+  ribu token; snapshot dan spec-nya dibaca di sesi ini):
+  - **(a)** Tiap langkah jejak menunjukkan yang berubah, dibaca dari
+    teks `Show` keadaan sebelum dan sesudahnya lewat pembaca kecil di
+    `Formal.hex` (sekitar 600 baris): `path: lama → baru`, field dengan
+    namanya, posisi tuple `.0`, elemen array `[i]`, isi `Map` dengan
+    kuncinya; `+ x` dan `- x` untuk koleksi; variant yang berganti
+    konstruktor satu nilai. Nilai di atas 60 karakter dipotong; aksi
+    atau perubahan yang panjang turun ke baris di bawah aksinya. Langkah
+    tanpa perubahan berkata `no change`; `Show` tulisan tangan jatuh ke
+    `now: ...`. Untuk masalah per langkah, langkah terakhir menunjukkan
+    hasil `step`: perubahannya, `rejected: <error>` atau `panicked`.
+  - **(b)** Di bawah keadaannya: `replay: Formal.replay(~init, ~step,
+    ~actions=[...])`, ditata seperti `hex fmt`.
+  - Tidak ada nama publik baru dan `problem` tidak berubah. Run yang
+    tidak menemukan masalah tidak membayar apa pun; waktu test kedua
+    contoh sama (0,43 dan 1,22 detik). Golden contoh tidak berubah.
+  - `Test.equal` tidak bisa dipakai ulang: diff-nya dua teks utuh dengan
+    penunjuk kolom, tanpa struktur.
+  - **Belum:** baris `state:` di akhir masih utuh, dan awalan path yang
+    panjang (`collections[{owner: 1, name: "app"}].`) berulang di tiap
+    perubahan satu langkah. (c) sampai (f) belum.
+  - **Gesekan `hex fmt`:** `return -1` membuatnya menolak file, dan
+    komentar sebelum `and` di grup `let rec` dipindahkannya ke daftar
+    parameter.
+
 ### F4. Saat ada model yang terlalu besar
 
 - [ ] **FV15: `Formal.sample`.** Urutan aksi acak dengan benih tetap dan

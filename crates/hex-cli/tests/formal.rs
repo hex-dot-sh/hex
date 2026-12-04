@@ -3,7 +3,8 @@
 //! `table`, `diagram` and `page`, run by `hex test` on a small model of a
 //! door. One package checks what the reports hold, test by test; another
 //! prints them, one test only, so that the text is in one order; a third
-//! writes the drawings as golden files. The last test runs `hex test` in
+//! writes the drawings as golden files; a fourth prints the traces of a
+//! shop, with what each step changed (FV14). The last test runs `hex test` in
 //! the two examples of `examples/formal/` (FV6) with both backends.
 
 use std::path::{Path, PathBuf};
@@ -219,7 +220,7 @@ let testAStepRuleSeesRejectedSteps = () => {
   Test.equal(found(report), [("a kick is accepted", Formal.Move, 1, ["Kick(1)"])])
   Test.equal(
     Formal.problems(report)[0].message,
-    "rule \"a kick is accepted\" is broken by step 1, which was rejected with Never:\n    1. Kick(1)\n    state before it: {shut: true, locked: false, opens: 0}",
+    "rule \"a kick is accepted\" is broken by step 1, which was rejected with Never:\n    1. Kick(1)   rejected: Never\n    state before it: {shut: true, locked: false, opens: 0}\n    replay: Formal.replay(~init, ~step, ~actions=[Kick(1)])",
   )
 }
 
@@ -332,7 +333,7 @@ let testAlwaysReachFindsADeadEnd = () => {
   Test.equal(found(report), [("can be opened", Formal.AlwaysReach, 1, ["Lock"])])
   Test.equal(
     Formal.problems(report)[0].message,
-    "rule \"can be opened\" is broken after 1 step: from this state no state where it is true can be reached:\n    1. Lock\n    state: {shut: true, locked: true, opens: 0}",
+    "rule \"can be opened\" is broken after 1 step: from this state no state where it is true can be reached:\n    1. Lock   locked: false → true\n    state: {shut: true, locked: true, opens: 0}\n    replay: Formal.replay(~init, ~step, ~actions=[Lock])",
   )
 }
 
@@ -735,6 +736,291 @@ fn no_wildcard_holds_step_to_naming_each_constructor() {
     assert_eq!(passing.stderr, "");
     assert_eq!(passing.status, 0, "{}", passing.stdout);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A shop whose state has nested records, a variant with payloads, an
+/// array, a `Map`, a `Set`, a long string and a hidden field; a counter
+/// whose state is a pair; and a gauge with a `Show` of its own (FV14).
+const SHOP: &str = r#"pub type shipping = {carrier: string, days: int}
+
+pub type status = Cart | Paid(int, string) | Shipped(shipping)
+
+pub type item = {sku: string, qty: int}
+
+pub type address = {city: string, zip: string}
+
+pub type owner = {name: string, address: address}
+
+@noShow
+pub type token = {value: int}
+
+pub type t = {
+  status: status,
+  items: array<item>,
+  stock: Map.t<string, int>,
+  tags: Set.t<string>,
+  owner: owner,
+  note: string,
+  token: token,
+}
+
+pub type action =
+  | Add(string)
+  | Remove(string)
+  | Pay
+  | Ship
+  | Rush
+  | Tag(string)
+  | Move(string)
+  | Note
+  | Refresh
+  | Touch
+  | Drop(string)
+  | Stock(string)
+
+pub type error = Closed | Empty | Missing(string)
+
+pub let make = (): t => {
+  let mut stock = Map.make()
+  stock->Map.set("apple", 2)
+  stock->Map.set("pear", 1)
+  {
+    status: Cart,
+    items: [],
+    stock,
+    tags: Set.make(),
+    owner: {name: "Ada", address: {city: "Oslo", zip: "0150"}},
+    note: "",
+    token: {value: 0},
+  }
+}
+
+let open_ = (s: t): bool =>
+  switch s.status {
+  | Cart => true
+  | _ => false
+  }
+
+pub let step = (s: t, a: action): result<t, error> =>
+  switch a {
+  | Add(_) if !open_(s) => Error(Closed)
+  | Add(sku) => {
+    let left = s.stock->Map.get(sku)->Option.getOr(0)
+    if left == 0 { return Error(Missing(sku)) }
+    let mut stock = s.stock
+    stock->Map.set(sku, left - 1)
+    let mut items = s.items
+    switch items->Array.findIndex(i => i.sku == sku) {
+    | Some(k) => items[k] = {...items[k], qty: items[k].qty + 1}
+    | None => items->Array.push({sku, qty: 1})
+    }
+    Ok({...s, items, stock})
+  }
+  | Remove(sku) => {
+    let items = s.items->Array.filter(i => i.sku != sku)
+    if items->Array.length == s.items->Array.length {
+      return Error(Missing(sku))
+    }
+    Ok({...s, items})
+  }
+  | Pay if !open_(s) => Error(Closed)
+  | Pay if s.items->Array.length == 0 => Error(Empty)
+  | Pay => Ok({...s, status: Paid(s.items->Array.length * 10, "card")})
+  | Ship =>
+    switch s.status {
+    | Paid(_, _) =>
+      Ok(
+        {
+          ...s,
+          status: Shipped({carrier: "a carrier with a long name", days: 3}),
+        },
+      )
+    | _ => Error(Closed)
+    }
+  | Rush =>
+    switch s.status {
+    | Shipped(sh) if sh.days > 1 =>
+      Ok({...s, status: Shipped({...sh, days: sh.days - 1})})
+    | _ => Error(Closed)
+    }
+  | Tag(t) => {
+    let mut tags = s.tags
+    tags->Set.add(t)
+    Ok({...s, tags})
+  }
+  | Move(city) =>
+    Ok({...s, owner: {...s.owner, address: {...s.owner.address, city}}})
+  | Note =>
+    Ok(
+      {
+        ...s,
+        note: `${s.note}${"a long note that goes on and on about the order, "}`,
+      },
+    )
+  | Refresh => Ok({...s, token: {value: s.token.value + 1}})
+  | Touch => Ok(s)
+  | Drop(sku) => {
+    let mut stock = s.stock
+    if !stock->Map.delete(sku) { return Error(Missing(sku)) }
+    Ok({...s, stock})
+  }
+  | Stock(sku) => {
+    let mut stock = s.stock
+    stock->Map.set(sku, 5)
+    Ok({...s, stock})
+  }
+  }
+
+// A counter whose state is the pair (count, effects of the last step).
+pub type counted = (int, array<string>)
+
+pub type tick = Up | Down | Label(string)
+
+pub let count = (c: counted, a: tick): result<counted, string> => {
+  let (n, _) = c
+  switch a {
+  | Up => Ok((n + 1, [`sent ${n + 1}`]))
+  | Down if n == 0 => Error("at zero")
+  | Down => Ok((n - 1, []))
+  | Label(_) => Ok((n + 1, []))
+  }
+}
+
+// A gauge with its own `Show`.
+pub type gauge = {level: int}
+
+impl Show for gauge = {
+  let show = g => `level ${g.level} of 5`
+}
+
+pub type meter = {name: string, gauge: gauge}
+
+pub let fill = (m: meter, a: tick): result<meter, string> =>
+  switch a {
+  | Up => Ok({...m, gauge: {level: m.gauge.level + 1}})
+  | _ => Error("no")
+  }
+"#;
+
+/// One problem per kind of change, printed by `verify`.
+const TRACES: &str = r#"let testTraces = () => {
+  // Nested records, an array and a map: two apples, then a pear.
+  let _ = Formal.verify(
+    ~init=make(),
+    ~actions=[Add("apple"), Add("pear"), Remove("apple"), Move("Bergen")],
+    ~step,
+    ~always=[
+      (
+        "no two apples and a pear in Bergen",
+        s =>
+          !(s.owner.address.city == "Bergen"
+            && s.items->Array.length == 2
+            && s.items[0].qty == 2),
+      ),
+    ],
+  )
+  // An array and a map that lose and gain, and a set that gains.
+  let _ = Formal.verify(
+    ~init=make(),
+    ~actions=[
+      Add("pear"),
+      Remove("pear"),
+      Drop("apple"),
+      Stock("fig"),
+      Tag("gift"),
+    ],
+    ~step,
+    ~always=[
+      (
+        "figs come with a gift",
+        s =>
+          !(s.stock->Map.has("fig")
+            && s.tags->Set.size == 1
+            && !s.stock->Map.has("apple")
+            && s.stock->Map.get("pear") == Some(0)
+            && s.items == []),
+      ),
+    ],
+    ~maxDepth=5,
+  )
+  // A variant changing constructor and payload; a step rejected.
+  let _ = Formal.verify(
+    ~init=make(),
+    ~actions=[Add("pear"), Pay, Ship, Rush],
+    ~step,
+    ~always=[("not rushed twice", s =>
+      switch s.status {
+      | Shipped(sh) => sh.days > 1
+      | _ => true
+      })],
+    ~moves=[("rush is accepted", (_, a, r) => a != Rush || Result.isOk(r))],
+  )
+  // A long string, a step that changes nothing, a hidden change.
+  let _ = Formal.verify(
+    ~init=make(),
+    ~actions=[Note, Refresh, Touch],
+    ~step,
+    ~moves=[
+      (
+        "touch changes something",
+        (s, a, r) => a != Touch || s.token.value == 0 || r != Ok(s),
+      ),
+    ],
+    ~always=[("short notes", s => String.length(s.note) < 100)],
+    ~maxDepth=3,
+  )
+  // A pair as the state: (count, effects of the last step).
+  let _ = Formal.verify(
+    ~init=(0, []),
+    ~actions=[Up, Down],
+    ~step=count,
+    ~always=[("below 3", ((n, _)) => n < 3)],
+    ~within=((n, _)) => n < 4,
+  )
+  // Ten steps, each an action too long to keep its changes beside it.
+  let _ = Formal.verify(
+    ~init=(0, []),
+    ~actions=[Label("a label too long to keep the changes beside it")],
+    ~step=count,
+    ~always=[("below 10", ((n, _)) => n < 10)],
+    ~maxDepth=10,
+  )
+  // A state with a hand-written `Show` inside it.
+  let _ = Formal.verify(
+    ~init={name: "m", gauge: {level: 0}},
+    ~actions=[Up],
+    ~step=fill,
+    ~always=[("below 2", m => m.gauge.level < 2)],
+    ~within=m => m.gauge.level < 3,
+  )
+  let _ = Formal.verify(
+    ~init={level: 0},
+    ~actions=[Up],
+    ~step=(g, _) => Ok({level: g.level + 1}),
+    ~always=[("below 1", g => g.level < 1)],
+    ~maxDepth=2,
+  )
+}
+"#;
+
+#[test]
+fn formal_traces_show_what_each_step_changed() {
+    // FV14 (a), (b): each step of a printed trace says what it changed,
+    // read from what `Show` writes, and the trace ends with the call of
+    // `Formal.replay` that runs it again.
+    let dir = package(
+        "formal-traces",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/shop.hex", SHOP),
+            ("src/shop.test.hex", TRACES),
+        ],
+    );
+    let run = hex_test(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout);
 }
 
 /// Copies the package `from` to `to`, without its `target` cache.
