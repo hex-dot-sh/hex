@@ -157,8 +157,9 @@ M7 selesai kalau:
   Hex, dan `hex api openapi` serta `hex api ts`;
 - **test tingkat halaman (D188):** buka halaman, klik, isi form, ikuti
   redirect dan aksi htmx di dalam proses, tanpa browser;
-- **konstruktor (D260 (C), D276 (C)):** konstruktor yang record-nya
-  semua opsional boleh ditulis tanpa record, dan konstruktor bernama
+- **konstruktor (D331; D260, D276 (C)):** record yang semua field-nya
+  opsional boleh ditulis `{}` di tempat ia diharapkan (`Search({})`),
+  dan konstruktor bernama
   sama dikenali dari tipe yang diharapkan, keduanya menurut rincian yang
   diputuskan di T404;
 - **replikasi di atas Turso (D312):** satu penulis dan beberapa replica
@@ -247,9 +248,9 @@ ditulis, dari `docs/decisions.md` saat itu:
 | --- | --- | --- |
 | D154 | terbuka (usulan) | `Validate`: tiga pertanyaan tersisa (form ke record, jawaban 422 bawaan, `@validate.nested`); dijawab di T402 |
 | D156 | terbuka (usulan) | `Env.all` dan `Env.load`: variabel kosong, mode `~fromText`, `Env.withVars`; dijawab di T402 |
-| bentuk deriving | belum ditulis | sintaks deklarasi derive, intrinsik, atribut buatan pengguna, visibilitas, derive dari paket lain (T401) |
-| bentuk kontrak route | belum ditulis | di mana kontrak ditulis, apa yang dicek, klien, tipe error, perintah generator (T403) |
-| rincian konstruktor | belum ditulis | pattern matching, ambiguitas, pesan error, akibatnya bagi `Html.Css` (T404) |
+| D329 (bentuk deriving) | diputuskan, 2026-12-04 | `derive X for record where 'field: X`, intrinsik `Fields` dan `Constructors`, atribut sebagai fungsi, fungsi bernama dihapus, generator OpenAPI dalam Hex (T401; T406–T413, T427) |
+| D330 (bentuk kontrak route) | diputuskan, 2026-12-04 | tabel bertipe dengan `@deriving(Http.Contract)`, `handlers` dan `client`, jawaban `result` (200 dan 422), `Http.Schema`, `hex api` (T403; T425–T428) |
+| D331 (rincian konstruktor) | diputuskan, 2026-12-04 | `{}` sebagai record yang semua field-nya opsional, konstruktor dari tipe yang diharapkan juga yang tidak terlihat, `open` lawan nama lokal, `Html.Css` dibiarkan (T404; T429, T430) |
 | API test halaman | belum ditulis | nama modul, pencarian, cara membaca halaman, cookie dan CSRF, cakupan htmx, kosakata bersama `Ui` (T420) |
 | bentuk replikasi | belum ditulis | letak replikasi, transport, tulis dari replica, "baca tulisanku sendiri", ganti penulis (T431) |
 | tinjauan D137 | belum ditulis | `Query` ke pustaka: tetap, atau dijadwalkan (T415) |
@@ -336,7 +337,7 @@ Fase ini dikerjakan pertama, dan tidak menulis kode fitur. T401 dan T404
 boleh memakai percobaan kecil di compiler yang dibuang lagi, seperti
 T246.
 
-- [ ] **T401: Bentuk deriving buatan pengguna** (rincian D150), dicatat
+- [x] **T401: Bentuk deriving buatan pengguna** (rincian D150), dicatat
   sebagai keputusan dan ditanyakan:
   - sintaks deklarasi derive (sketsa D150: `derive Encode for 'a where
     'a: Record, fields<'a>: Encode = {...}`), dan padanannya untuk
@@ -366,6 +367,53 @@ T246.
   Yang tidak bisa ditulis salah satunya di tingkat 1 dicatat di entri
   keputusannya, dengan pilihan: intrinsik ditambah, atau klien itu
   tinggal di compiler.
+
+  Catatan hasil (2026-12-04), keputusannya D329:
+  - **Percobaan** (di luar repo, `hex` hasil build hari itu, tanpa
+    mengubah compiler). Kedua hal yang D150 catat belum terbukti ternyata
+    sudah jalan: `impl Describe for 'a where 'a: Named` diterima dan
+    badannya dicek sekali, dan langkah per field yang ditulis sebagai
+    fungsi generik dengan `'f` abstrak (juga closure lokal yang menangkap
+    variabel, dan arah baca) dicek sekali dengan error pemakai di
+    field-nya. `impl Codec` atas `int`, `array<'a>`, `option<'a>` dan
+    `Map.t<string, 'a>` dari modul trait-nya jalan, juga bersarang
+    (D323). Arah (a) D150 tidak perlu ditinjau lagi.
+  - **Angka** (record 9 field dengan array, record bersarang, varian
+    berpayload dan `option`; tulisan tangan lawan bentuk hasil bukaan
+    lewat trait; CPU pengguna, 15 kali bergantian, load mesin 33):
+
+    | | alokasi | `inc`/`dec` | LLVM | Cranelift |
+    | --- | --- | --- | --- | --- |
+    | encode | sama | sama | 214 lawan 212 ms | 82 lawan 85 ms |
+    | decode | sama | +1 per elemen array | 306 lawan 307 ms | 239 lawan 242 ms |
+
+    Lawan `@deriving(Json)` bawaan (encode): keluaran sama byte demi
+    byte, alokasi sama di LLVM dan 2.000 dari 127.685 lebih sedikit di
+    Cranelift, waktu 208 lawan 223 ms dan 89 lawan 92 ms. Decode ke
+    `Json.t` asli tidak bisa dicoba dari luar `Json.hex`: itu A/B T413.
+  - **Yang belum ditelusuri:** `inc`/`dec` tambahan di decode datang dari
+    `impl Codec for array<'a>` yang generik, bukan dari trait (panggilan
+    trait pada tipe konkret dan atas parameter tipe sama dengan tulisan
+    tangan). Masuk T410 dan T444.
+  - **Diputuskan (Damaera, D329):** `derive X for record where 'field: X`
+    dan `for variant`; intrinsik `Fields.map`, `fold`, `build`,
+    `tryBuild` dan `list`, `Constructors.match`, `find` dan `list`,
+    dengan `~optional=` untuk field opsional dan saksi tipe `f.type`;
+    atribut adalah fungsi di blok derive (`@attribute(Field)`), dibaca
+    `f.attrs.min`, dan atribut derive lain yang `pub` dibaca
+    `f.attrs.Json.key` (D152 poin 5 dilonggarkan); derive ditulis di
+    modul trait-nya; `@deriving` adalah izin membaca field, juga untuk
+    `opaque`.
+  - **Berbeda dari usulan:** fungsi bernama dihapus (`toJson`,
+    `userToJson`), diganti `Json.toJson(user)` dan `Json.fromJson(json)`
+    beranotasi, jadi T413 mengubah 43 pemakaian dan test `Json`; dan
+    generator OpenAPI ditulis dalam Hex, bukan di compiler (T427).
+  - **Tiga klien:** `Json` dan `Validate` bisa ditulis; skema OpenAPI
+    bisa sesudah tiga tambahan di atas (`list`, `f.type`, membaca atribut
+    derive lain). Risiko yang dicatat: `@Json.case` menjadi panggilan
+    murni atas literal, dihitung sekali di `--release` tetapi tiap
+    panggilan di build debug (diukur di T413). Alias `opaque` diperiksa
+    terhadap perilaku `Json` sekarang di T407.
 - [x] **T443: Tambahan D322 dijawab.** D323 (JSON untuk tipe bawaan),
   D324 (membaca `Html.t`, bersama T420), D325 (string beberapa baris),
   D326 (isi file saat compile) dan D327 (`hex new`) ditanyakan dalam
@@ -380,14 +428,31 @@ T246.
 - [ ] **T402: `Validate` dan `Env.load`** (D154, D156): kedua usulan
   dibaca ulang terhadap hasil T401, pertanyaan yang tersisa dijawab, dan
   statusnya diubah dari terbuka. Tidak ada kode.
-- [ ] **T403: Bentuk kontrak route** (D143), dicatat sebagai keputusan
+- [x] **T403: Bentuk kontrak route** (D143), dicatat sebagai keputusan
   dan ditanyakan: di mana kontrak ditulis (atribut di konstruktor route,
   tipe kedua di samping variant, atau fungsi handler bertipe), apa yang
   dicek compiler (handler mengembalikan tipe jawaban kontraknya; route
   dengan kontrak tanpa handler), bentuk klien dan error-nya, apakah ada
   tipe error per route, dan perintah serta keluaran `hex api openapi` dan
   `hex api ts`. Syarat D143 dipegang: route tetap terpisah dari kontrak.
-- [ ] **T404: Rincian perubahan konstruktor** (D260 (C), D276 (C)),
+
+  Catatan hasil (2026-12-04), keputusannya D330 (Damaera):
+  - Kontrak adalah tipe record sebagai tabel, dengan derive bawaan
+    `Http.Contract` dan `@routes(Routes.t)`: nama field adalah nama
+    konstruktor route, tipe field jawabannya, dan tipe fungsi berarti
+    body lalu jawaban. Derive menambah `handlers<'e>` dan `client` di
+    samping tipe; handler yang hilang atau bertipe lain adalah error tipe
+    biasa. Variant route tidak disentuh.
+  - Route berkontrak ditulis di variant sendiri, atau cabang `switch`
+    halamannya meneruskan dengan `Http.Contract.handle`.
+  - Berbeda dari usulan: kontrak membawa tipe error. Tipe jawaban boleh
+    `result<'a, 'e>`: `Ok` dikirim 200, `Error` 422, dan klien menerima
+    `result` yang sama; error aplikasi tetap lewat `toResponse`.
+    `Http.callError` adalah `Transport`, `Status` dan `Decode`.
+  - Generator ditulis dalam Hex (D329): skema lewat `@deriving(Json,
+    Http.Schema)` yang ditulis terang, dan `hex api openapi` serta `hex
+    api ts` (`-p`, `-o`, `--contract`) mem-build dan menjalankan program.
+- [x] **T404: Rincian perubahan konstruktor** (D260 (C), D276 (C)),
   dicatat sebagai keputusan dan ditanyakan:
   - konstruktor tanpa record: berlaku untuk record yang semua field-nya
     opsional saja; bentuknya di pattern (`| Search => ...`), dan
@@ -401,6 +466,28 @@ T246.
     yang menulis `open Html.Css.Selector` boleh mendefinisikan `Small`
     sendiri, dan mana yang menang (WEB7); dan konstruktor modul lain
     tanpa awalan saat tipe yang di-`switch` sudah diketahui (DOC4).
+
+  Catatan hasil (2026-12-04), keputusannya D331 (Damaera):
+  - **Berbeda dari D260 (C):** tidak ada `Search` polos. `{}` adalah
+    record di tempat yang mengharapkan record dengan semua field
+    opsional: `Search({})`, `let o: opts = {}`, `render({})`. Di tempat
+    lain `{}` tetap blok kosong. Di pattern tidak ada yang berubah:
+    `Search({})` sudah cocok dengan payload apa pun (dicoba dengan `hex`
+    hari itu). D260 (A) diubah; T429 mengikutinya.
+  - Nama konstruktor unik per tipe, bukan per modul. Tanpa awalan, yang
+    dipilih adalah konstruktor tipe yang diharapkan, juga kalau tidak
+    terlihat (DOC4), di pattern dan di ekspresi; kalau tidak ada tipe,
+    satu-satunya yang terlihat; nama kembar tanpa tipe adalah error yang
+    menyebut calonnya.
+  - Nama dari `open` bukan definisi modul: modul boleh punya `Small`
+    sendiri, dan nama lokal menang tanpa tipe yang diharapkan (WEB7).
+  - `Html.Css` dibiarkan: `{display: Flex, alignItems: Center}` jalan
+    tanpa `open` karena tipe tiap field diketahui.
+  - Keadaan compiler yang dibaca untuk ini: resolver memberi tiap
+    pemakaian konstruktor satu definisi sebelum tipe dicek
+    (`define_unique`, `use_path` di `resolve.rs`), dan petunjuk tipe
+    checker (`hint`) dipakai literal record tetapi diabaikan konstruktor.
+    Jadi T430 mengubah model resolver, bukan hanya checker.
 - [ ] **T405: Spec M7.** Spec diperbarui menurut T401–T404:
   - reference §8: "Custom deriving" ditulis sebagai bagian bahasa,
     menggantikan sketsa dan kalimat "comes after v0.1"; §14: baris
@@ -433,7 +520,10 @@ Satu per satu: semuanya menyentuh `hex-types`.
   dengan derive dari dependency.
 - [ ] **T407: Kode derive untuk record.** Kode derive dicek sekali di
   tempat ia ditulis: tipe field abstrak, hanya lewat trait di `where`.
-  Intrinsik baca, lipat dan bangun (juga yang bisa gagal) untuk record.
+  Intrinsik baca, lipat dan bangun (juga yang bisa gagal) untuk record,
+  menurut D329: `Fields.map`, `fold`, `build`, `tryBuild`, dan `list`
+  dengan saksi tipe `f.type` (tanpa nilai), masing-masing dengan
+  `~optional=`.
   Derive memberi `impl` trait untuk tipe yang menulis `@deriving`.
   Test: derive `Encode` dan `Decode` kecil di test e2e; snapshot error
   di kode derive (memakai field di luar trait-nya) dan di tipe pemakai
@@ -441,7 +531,7 @@ Satu per satu: semuanya menyentuh `hex-types`.
   menyarankan `@deriving` di tipe field).
 - [ ] **T408: Kode derive untuk varian.** Konstruktor mana, payload-nya
   (tanpa payload, satu nilai, record), dan membangun dari nama
-  konstruktor. Test: bolak-balik encode dan decode untuk varian
+  konstruktor (`Constructors.match`, `find` dan `list`, D329). Test: bolak-balik encode dan decode untuk varian
   bersarang, `option` dan tipe generik (`t<'a>`); snapshot error.
 - [ ] **T409: Atribut buatan pengguna.** Skema atribut dideklarasikan
   derive (nama, tempat, tipe argumen) dan dicek lapisan refleksi; bentuk
@@ -449,7 +539,12 @@ Satu per satu: semuanya menyentuh `hex-types`.
   sebagai error di deklarasi derive. Argumen yang menyebut tipe, nilai
   dan fungsi dicek terhadap field-nya; syarat trait per atribut; derive
   bisa bertanya apakah tipe sebuah field punya trait tertentu; jalur
-  field tersedia. Test: snapshot error untuk atribut di tempat yang
+  field tersedia. Menurut D329: atribut adalah fungsi di blok derive
+  (`@attribute(Field)`), dicek sebagai panggilan di tempat ia ditulis,
+  dibaca `f.attrs.min`; atribut derive lain yang `pub` dibaca
+  `f.attrs.Json.key`; bertanya apakah tipe field punya trait hanya dibuat
+  kalau T402 memutuskan pemeriksaan bersarang otomatis. Test: snapshot
+  error untuk atribut di tempat yang
   salah, argumen bertipe salah, dan atribut pada tipe field yang tidak
   memenuhi syaratnya (menunjuk atributnya).
 - [ ] **T410: Codegen dan cache.** Operasi per field dibuka saat generik
@@ -482,8 +577,13 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
 - [ ] **T413: `@deriving(Json)` dalam Hex.** Ditulis ulang di
   `lib/core/Json.hex` di atas F1, dengan perilaku yang sama: `@key`,
   `@string`, `@default`, semua tipe angka (D209), bentuk error dan
-  jalurnya, dan `Json.Codec` (D207). `check/json.rs` dihapus. Test:
-  seluruh test Json yang ada lolos tanpa diubah; A/B pada `bench/json`
+  jalurnya, dan `Json.Codec` (D207). `check/json.rs` dihapus. Fungsi
+  bernama (`toJson`, `userToJson`) dihapus (D329): `Json.toJson` dan
+  `Json.fromJson` generik menggantikannya, 43 pemakaian di `examples/`,
+  `site/` dan `lib/` serta test `Json` diubah ke ejaan itu, dan ejaan
+  lama menjadi error yang menyebut ejaan baru. Test: seluruh test Json
+  yang ada lolos sesudah ejaannya diganti, tanpa perubahan lain; A/B
+  pada `bench/json`
   dan benchmark HTTP/JSON terhadap angka sesudah T255, dicatat di
   `docs/bench/m7.md`; `bench/check.sh --stats-only`. Waktu `hex build`
   untuk `examples/m6/` dan `site/web` dibanding angka dasar T410
@@ -582,7 +682,11 @@ Hanya menyentuh `lib/` dan test; boleh sejajar dengan F1–F3.
 
 ### F5. Kontrak route (D143)
 
-- [ ] **T425: Kontrak.** Menurut T403: tipe body dan jawaban per route
+- [ ] **T425: Kontrak.** Menurut T403 (D330): tipe record sebagai tabel
+  dengan `@deriving(Http.Contract)` dan `@routes`, yang memberi
+  `handlers<'e>` di samping tipe; `Http.contract` dan
+  `Http.Contract.handle`; jawaban bertipe `result` dikirim 200 atau 422.
+  Tipe body dan jawaban per route
   ditulis terpisah dari variant route, dan compiler mengecek handler
   terhadapnya. Route tanpa kontrak tetap seperti di M6. Test: snapshot
   error (jawaban bertipe lain, kontrak untuk route yang tidak ada, route
@@ -592,13 +696,16 @@ Hanya menyentuh `lib/` dan test; boleh sejajar dengan F1–F3.
   `Json.Codec`, error menurut T403, di atas `Http.fetch`. Test:
   `Http.withMock`; dua program di satu workspace yang saling memanggil;
   snapshot error untuk body bertipe salah.
-- [ ] **T427: `hex api openapi`.** Dokumen OpenAPI dari route dan
-  kontrak: path dan parameter dari route, skema dari tipe
+- [ ] **T427: `hex api openapi`.** Ditulis dalam Hex (D329, D330): trait
+  `Http.Schema` dengan derive tingkat 1 di `lib/hex/Http.hex`, dan
+  perintah yang mem-build paket dengan `main` buatan lalu
+  menjalankannya. Dokumen OpenAPI 3.1 dari route dan
+  kontrak, termasuk jawaban 422 untuk tipe error: path dan parameter dari route, skema dari tipe
   `@deriving(Json)` (termasuk `@key` dan field opsional), dan batasan
   dari aturan `Validate`. Test: `Test.golden` untuk dokumen contoh, dan
   cek bentuk terhadap skema OpenAPI yang disimpan di `testdata/`.
 - [ ] **T428: `hex api ts`.** Tipe TypeScript dan klien `fetch` kecil
-  untuk route berkontrak. Test: `Test.golden`; keluaran dicek dengan
+  untuk route berkontrak, dari skema yang sama dengan T427. Test: `Test.golden`; keluaran dicek dengan
   `tsc --noEmit` di mesin yang punya `tsc`, dan dilewati dengan pesan
   di mesin yang tidak.
 
@@ -606,10 +713,13 @@ Hanya menyentuh `lib/` dan test; boleh sejajar dengan F1–F3.
 
 Menyentuh checker; tidak sejajar dengan F1 dan F2.
 
-- [ ] **T429: Konstruktor tanpa record** (D260 (C)), menurut T404:
-  `Search` sama dengan `Search({q: ?None})` di ekspresi dan pattern.
+- [ ] **T429: `{}` sebagai record yang semua field-nya opsional**
+  (D331, menggantikan D260 (C)), menurut T404: di tempat yang
+  mengharapkan record seperti itu `{}` adalah record itu, jadi
+  `Search({})` sama dengan `Search({q: ?None})`; di tempat lain tetap
+  blok kosong. Pattern tidak berubah.
   `hex fmt` tidak mengubah bentuk yang ditulis. Pesan error D260 (A)
-  diperbarui. Test: snapshot checker dan error; route bertipe dengan
+  (`empty_record_help`) tinggal untuk record yang punya field wajib. Test: snapshot checker dan error; route bertipe dengan
   parameter query yang semuanya opsional, lewat `Http.href` dan
   `Http.test`.
 - [ ] **T430: Konstruktor dari tipe yang diharapkan** (D276 (C)),
@@ -1162,8 +1272,9 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   (D156 poin 3).
 - **Test:** menyetir browser sungguhan (D188 tingkat 3), dan test `Ui`
   (M8, T305a).
-- **Kontrak:** generator untuk bahasa selain TypeScript, dan klien Hex
-  dari dokumen OpenAPI pihak lain.
+- **Kontrak:** generator untuk bahasa selain TypeScript, klien Hex
+  dari dokumen OpenAPI pihak lain, dan status per tipe error
+  (`@status(404)`; D330 memakai 422 untuk semuanya).
 - **Replikasi:** pemilihan penulis otomatis (Raft), lebih dari satu
   penulis, replikasi untuk `Sqlite` (SQLite C) dan Postgres, dan Turso
   Cloud.

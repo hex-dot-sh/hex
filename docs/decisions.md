@@ -63,7 +63,7 @@ Masih di sini (2026-11-14):
 | D138 | diputuskan | M6: F0b (modul dengan nama, tanpa `import`) |
 | D150 | diputuskan | lima syarat lapisan refleksi (T172 dan T179 selesai); derive buatan pengguna di M7 |
 | D151 | diputuskan | T236 selesai (ejaan `@deriving(Json)` dan `@Json.key` untuk derive lama); T172 dan T179 (`Query.Table`) lahir dengan ejaan baru |
-| D152 | diputuskan | aturan beberapa derive pada satu tipe; diterapkan di T236, T172 dan T179 |
+| D152 | diputuskan | aturan beberapa derive pada satu tipe; diterapkan di T236, T172 dan T179; poin 5 dilonggarkan D329 untuk membaca atribut derive lain |
 | D153 | diputuskan | `@deriving(Query.Table)` berdiri sendiri (T179 selesai) |
 | D154 | terbuka | validasi lewat `@deriving(Validate)` (M7, sesudah D150) |
 | D155 | diputuskan | `Path.resolve` dan `Path.relative` membaca `Env.cwd` (T155) |
@@ -143,7 +143,7 @@ Masih di sini (2026-11-14):
 | D248 | diputuskan | field singkat di record: `{name}` adalah blok (B12), dan spec memakai field singkat tanpa mendefinisikannya; usul: tetap blok seperti ReScript, ditulis di reference §7, pesan error menyarankan `{name: name}`; sesuai usulan (Damaera, 2026-11-30); belum: reference §7 (DOC17); pesan error (B12 di rencana M6) |
 | D249 | diputuskan | catatan kerja di spec yang terbit (D210 (d)): kotak centang dan pertanyaan yang sudah dijawab di overview, "provisional" di reference §14, kata "tab", nomor keputusan di teks, baris tanggal; sesuai usulan (Damaera, 2026-11-30); belum: spec (DOC17) |
 | D251 | diputuskan | host dan deploy situs dokumentasi (D210 (e), DOC15): belum di-host; terbit bersama rilis publik bahasa, di `hex.sh`, dengan satu skrip dari mesin ini (Damaera, 2026-12-01; (a) dan (d) berbeda dari usulan); belum: vendor host, dipilih saat rilis |
-| D260 | diputuskan | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi ditulis `Search({q: ?None})` (T218); sesuai usulan (Damaera, 2026-12-01): tetap, pesan error menyarankan `?None`, kalimat di reference §7; konstruktor tanpa record dibahas di M7 |
+| D260 | diputuskan | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi ditulis `Search({q: ?None})` (T218); sesuai usulan (Damaera, 2026-12-01): tetap, pesan error menyarankan `?None`, kalimat di reference §7; konstruktor tanpa record dibahas di M7; diubah D331: di M7 `{}` adalah record di tempat yang mengharapkan record dengan semua field opsional (T429) |
 | D265 | diputuskan | `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234 selesai) |
 | D266 | diputuskan | panggilan tanpa argumen bawaan `bool` memakai instance tanpa parameter itu (T233 selesai); lima belas parameter di stdlib ikut |
 | D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard`, (w): `~status` dan `~title` di `Formal.verify` untuk `hex verify`, dan (x): arti dari doc comment menyusul bersama FV8 (Damaera, 2026-12-04); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9, FV10, FV12, FV13 dan FV14 (a), (b) selesai (2026-12-04; sketsanya sekarang `examples/formal/`); belum: FV8 dan FV13b (menunggu M7), F4 sampai F6 |
@@ -178,9 +178,9 @@ Masih di sini (2026-11-14):
 | D326 | diputuskan | (a), Damaera 2026-12-04; isi file saat compile: satu file per panggilan sebagai `string` atau `Bytes`, atau seluruh folder untuk `Http.static` (M7, T447) |
 | D327 | diputuskan | (c), Damaera 2026-12-04; `hex new` dan `hex init`: paket baru dengan `hex.toml`, `src/main.hex` dan satu test (M7, T448) |
 | D328 | terbuka | `Ui` yang digerakkan server di desktop dan mobile: bentuk `Htmx.Component` dengan pohon `Ui`, klien tipis sebagai pengganti port compiler ke mobile; syarat penjaga pintu di plan-m8 (M8) |
-| D329 | terbuka | bentuk deriving buatan pengguna (T401): `derive X for record where 'field: X`, intrinsik `Fields` dan `Constructors`, atribut sebagai fungsi di blok derive, `@named`, izin lewat `@deriving`; generator OpenAPI tinggal di compiler |
-| D330 | terbuka | bentuk kontrak route (T403): tipe record sebagai tabel dengan `@deriving(Http.Contract)`, `handlers` dan `client` di sampingnya, `Http.callError`, `hex api openapi` dan `hex api ts` |
-| D331 | terbuka | rincian konstruktor (T404): `Search` tanpa record di ekspresi dan pattern; konstruktor dipilih dari tipe yang diharapkan, juga yang tidak terlihat; `open` lawan nama lokal; `Html.Css` dibiarkan |
+| D329 | diputuskan | Damaera 2026-12-04; bentuk deriving buatan pengguna (T401): `derive X for record where 'field: X` dan `for variant`, intrinsik `Fields` dan `Constructors` (juga tanpa nilai, dengan saksi tipe), atribut sebagai fungsi di blok derive, derive boleh membaca atribut derive lain yang `pub`, izin lewat `@deriving`; fungsi bernama dihapus, diganti `Json.toJson` dan `Json.fromJson`; generator OpenAPI ditulis dalam Hex (M7, T406–T413) |
+| D330 | diputuskan | Damaera 2026-12-04; kontrak route (T403): tipe record sebagai tabel dengan `@deriving(Http.Contract)`, `handlers` dan `client` di sampingnya; tipe jawaban boleh `result` (200 dan 422); `Http.callError`; skema lewat `@deriving(Http.Schema)`; `hex api openapi` dan `hex api ts` (M7, T425–T428) |
+| D331 | diputuskan | Damaera 2026-12-04; konstruktor (T404): `{}` adalah record di tempat yang mengharapkan record dengan semua field opsional (`Search({})`), mengubah D260 (A); konstruktor dipilih dari tipe yang diharapkan, juga yang tidak terlihat; nama dari `open` bukan definisi modul; `Html.Css` dibiarkan (M7, T429, T430) |
 | D332 | menunggu konfirmasi | satu alokasi yang lebih besar dari memori fisik mesin adalah `out of memory` (D214), juga di sistem yang overcommit; sudah dibuat di R23 (sisa B6) |
 
 ---
@@ -3722,7 +3722,9 @@ Masih di sini (2026-11-14):
   Deriving); test snapshot untuk tiap error di atas.
 - **Status:** diputuskan (Damaera, 2026-11-24): usulan disetujui, termasuk
   poin 7: derive tidak menyalakan derive lain; yang kurang menjadi error
-  dengan saran.
+  dengan saran. **Poin 5 dilonggarkan D329 (Damaera, 2026-12-04):** derive
+  buatan pengguna boleh membaca atribut derive lain yang `pub`
+  (`f.attrs.Json.key`); aturan menulis atribut tidak berubah.
 
 ## [2026-11-21] D153. Apakah `@deriving(table)` menyertakan `@deriving(sql)` (T179)
 - **Konteks:** reference §8 bilang field sebuah tabel memuat "what a
@@ -9367,7 +9369,10 @@ Masih di sini (2026-11-14):
   Konstruktor tanpa record (C) tetap untuk M7.
 - **Status:** diputuskan (Damaera, 2026-12-01); dibuat di T218: pesan
   error (`empty_record_help` di `crates/hex-types/src/check.rs`, snapshot
-  `an_empty_block_is_no_record`) dan kalimat di reference §7
+  `an_empty_block_is_no_record`) dan kalimat di reference §7. **Diubah
+  D331 (Damaera, 2026-12-04):** di M7 (T429) yang dipilih adalah (B),
+  bukan (C): `{}` adalah record di tempat yang mengharapkan record dengan
+  semua field opsional
 
 ## [2026-12-01] D265. `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234, D160)
 - **Konteks:** D160 memutuskan `Http.fetch` seperti fetch di JS (undici):
@@ -11550,7 +11555,7 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah kalau diputuskan:** reference §8 dan §14 (T405),
   `docs/plan-m7.md` (T406–T410, T413, T416, T427), D154 (tuntutannya
   terjawab di butir 4).
-- **Dijawab sebagian (Damaera, 2026-12-04):**
+- **Keputusan (Damaera, 2026-12-04):**
   - Butir 1: (a), `derive X for record` dan `for variant`.
   - Butir 5: (b), berbeda dari usulan. Fungsi bernama dihapus, jadi
     `@named` tidak dibuat. Penggantinya dua fungsi generik di `Json`:
@@ -11574,8 +11579,9 @@ Masih di sini (2026-11-14):
       berubah.
 
     `hex api` mem-build dan menjalankan program; bentuknya di D330.
-  - Butir 2–4, 6 dan 7 sudah dijelaskan dan belum dijawab.
-- **Status:** terbuka (sebagian dijawab, 2026-12-04)
+  - Butir 2–4, 6 dan 7: sesuai usulan, sesudah dijelaskan.
+- **Status:** diputuskan (Damaera, 2026-12-04); T401 selesai. Dibangun
+  di T406–T412, dipakai T413, T416 dan T427
 
 ## [2026-12-04] D330. Bentuk kontrak route: tabel bertipe di samping route (T403, D143)
 - **Konteks:** D143 memisahkan route (method, path, parameter) dari
@@ -11688,7 +11694,23 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah kalau diputuskan:** stdlib §5 dan overview
   (T405), reference §8 (tabel trait dan derive), `docs/plan-m7.md`
   (T425–T428).
-- **Status:** terbuka (usulan, 2026-12-04)
+- **Keputusan (Damaera, 2026-12-04):**
+  - (1): (a), tipe record sebagai tabel dengan `@deriving(Http.Contract)`.
+  - (2): (a), sesuai usulan.
+  - (3): (b), berbeda dari usulan: kontrak membawa tipe error. Bentuknya:
+    tipe jawaban boleh `result<'a, 'e>` (`addTodo: Todo.create =>
+    result<Todo.t, Todo.rejected>`). `Ok` dikirim 200 dan `Error` 422,
+    keduanya JSON, dan klien menerima `result` yang sama di dalam
+    `Ok(...)`; 422 yang tidak terbaca sebagai tipe errornya adalah
+    `Status`. Handler mengembalikan `Ok(Error(TitleEmpty))`, dan error
+    aplikasinya (`'e`) tetap lewat `toResponse`. `Http.callError` tidak
+    generik. Tipe error butuh `Json.Codec` dan `Http.Schema`, dan OpenAPI
+    mencantumkan jawaban 422 dengan skemanya. Status per tipe error
+    (`@status(404)`) tidak dibuat.
+  - (4): skema (a), ditulis terang: `@deriving(Json, Http.Schema)`.
+    Perintah `hex api` sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-12-04); T403 selesai. Dibangun
+  di T425–T428
 
 ## [2026-12-04] D331. Rincian dua perubahan konstruktor (T404, D260 (C), D276 (C))
 - **Konteks:** D311 memasukkan keduanya ke M7. Keadaan sekarang di
@@ -11774,7 +11796,21 @@ Masih di sini (2026-11-14):
     tugasnya, bukan diam-diam menjadi aturan 3.
 - **Yang harus diubah kalau diputuskan:** reference §6, §7 dan §9
   (T405), `docs/plan-m7.md` (T429, T430, T449).
-- **Status:** terbuka (usulan, 2026-12-04)
+- **Keputusan (Damaera, 2026-12-04):**
+  - (1), berbeda dari usulan: tidak ada `Search` polos. Yang berubah
+    adalah `{}`: di tempat yang mengharapkan record dengan semua field
+    opsional, `{}` adalah record itu, jadi `Search({})` sama dengan
+    `Search({q: ?None})`, juga `let o: opts = {}` dan `render({})`. Di
+    tempat lain `{}` tetap blok kosong bertipe `unit` (`let u = {}`,
+    `Some({})`). Ini mengubah D260 (A) dan memilih D260 (B); D248 tidak
+    berubah (`{name}` tetap blok). Di pattern tidak ada yang berubah:
+    `Search({})` sudah cocok dengan payload apa pun, karena pattern
+    record boleh menyebut sebagian field. `Search` polos tetap nilai
+    fungsi di ekspresi dan tetap error di pattern.
+  - (2): sesuai usulan; (i) (a), konstruktor yang tidak terlihat boleh
+    tanpa awalan di pattern dan di ekspresi; (ii) dan (iii) (a).
+- **Status:** diputuskan (Damaera, 2026-12-04); T404 selesai. Dibangun
+  di T429 dan T430
 
 ## [2026-12-04] D332. Alokasi yang lebih besar dari memori mesin (sisa B6)
 - **Konteks:** D214 (A): ukuran yang bisa dihitung tetapi tidak bisa
