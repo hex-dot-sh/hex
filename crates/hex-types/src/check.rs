@@ -2428,6 +2428,9 @@ impl Checker<'_> {
             if test.is_some_and(|id| self.res.fuzzes.contains(id)) {
                 self.fuzz_signature(name, &value);
             }
+            if test.is_some_and(|id| self.res.verifies.contains(id)) {
+                self.verify_signature(name, &value);
+            }
         }
         let mut names = Vec::new();
         names_in(&binding.pattern, &mut names);
@@ -2521,6 +2524,49 @@ impl Checker<'_> {
             .with_help(
                 "a function named `bench...` in a `.test.hex` file is a benchmark: \
                  write `() => Bench.loop(() => ...)` (stdlib §7)",
+            ),
+        );
+    }
+
+    /// Checks that the model check `name` is `() => Formal.report<'s, 'a,
+    /// 'e>`, what `Formal.verify` returns (stdlib §7, D267 (c)).
+    fn verify_signature(&mut self, name: &Name, value: &Type) {
+        let fits = match self.subst.resolve(value) {
+            Type::Fun(params, ret) if params.is_empty() => match self.subst.resolve(&ret) {
+                Type::Error => true,
+                ret => self.stdlib_type(&ret) == Some(("Formal", "report")),
+            },
+            Type::Error => true,
+            _ => false,
+        };
+        if fits {
+            // The runner calls it once, so it is not generic: a type
+            // nothing fixed, such as the error of a `step` that never
+            // rejects, is `unit`, as it is inside a test.
+            let mut vars = Vec::new();
+            collect_vars(&self.subst.resolve(value), &mut vars);
+            for var in vars {
+                if !self.subst.is_rigid(var) {
+                    let _ = self.subst.unify(&Type::Var(var), &Type::unit());
+                }
+            }
+            return;
+        }
+        let [shown] = self.show(&[value]).try_into().expect("one");
+        let text = &name.text;
+        self.report(
+            Diagnostic::error(
+                format!(
+                    "the model check `{text}` must take nothing and give `Formal.report<'s, 'a, 'e>`"
+                ),
+                name.span,
+            )
+            .with_label(format!("its type is `{shown}`"))
+            .with_help(
+                "a function named `verify...` in a `.test.hex` file is a model check: end it \
+                 with the report `Formal.verify(...)` returns, and the check fails when that \
+                 report has a problem; if it is only a helper, give it a name that does not \
+                 start with `verify` (stdlib §7)",
             ),
         );
     }

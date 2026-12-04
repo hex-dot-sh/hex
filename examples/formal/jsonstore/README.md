@@ -105,6 +105,13 @@ hex test -release        # LLVM
 hex test -update         # write the golden files again after a change
 ```
 
+Each world is checked by a `verify...` function of its test file
+(`verifyRulesHold` in `Trail.test.hex`, say), which returns the report of
+`Formal.verify`; `hex test` fails it when a rule is broken, under the
+shortest trace to it that `verify` printed. The world of `Trail` with the
+clock stopped is set up with `Formal.replay`, so it stays a test that
+checks its report with `Test.equal(Formal.problems(report), [])`.
+
 `src/testdata/Billing.spec.golden` is the spec page of `Billing` as user 1
 sees it, and `Billing.user1.golden` the table of user 1's actions only
 (`Formal.table` with `~only`).

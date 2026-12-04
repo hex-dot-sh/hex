@@ -1,0 +1,21 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: short_paths(&bad.stderr)
+---
+error: the model check `verifyCounter` must take nothing and give `Formal.report<'s, 'a, 'e>`
+ --> src/calc.test.hex:1:5
+  |
+1 | let verifyCounter = () => {
+  |     ^^^^^^^^^^^^^ its type is `() => unit`
+  |
+  = help: a function named `verify...` in a `.test.hex` file is a model check: end it with the report `Formal.verify(...)` returns, and the check fails when that report has a problem; if it is only a helper, give it a name that does not start with `verify` (stdlib §7)
+
+error: the model check `verifyAnswer` must take nothing and give `Formal.report<'s, 'a, 'e>`
+ --> src/calc.test.hex:4:5
+  |
+4 | let verifyAnswer = () => 42
+  |     ^^^^^^^^^^^^ its type is `() => int`
+  |
+  = help: a function named `verify...` in a `.test.hex` file is a model check: end it with the report `Formal.verify(...)` returns, and the check fails when that report has a problem; if it is only a helper, give it a name that does not start with `verify` (stdlib §7)
+
+hex: could not build `calcverify` (2 errors)

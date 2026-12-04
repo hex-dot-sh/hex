@@ -315,6 +315,43 @@ impl Lowerer<'_> {
             };
             b.let_(Ty::Unit, Value::Call(f, vec![text, closure]));
         }
+        // A model check is a test that fails when the report it returns
+        // has a problem: `Formal.registerVerify` wraps it (D267 (c)).
+        for id in b.cx.res.verifies.clone() {
+            let Some(scheme) = b.cx.checked.def_types.get(&id) else {
+                continue;
+            };
+            let Type::Fun(_, ret) = b.cx.unfold(&scheme.ty.clone()) else {
+                continue;
+            };
+            let span = b.cx.res.def(id).span.unwrap_or(Span::empty(0));
+            let name = b.cx.res.def(id).name.clone();
+            let instance = b.cx.instance(id, HashMap::new(), span);
+            let stored = b.cx.ty(&ret, span);
+            let code = b.cx.function_code(instance, &[], stored);
+            let address = b.let_(U64, Value::FuncAddr(code));
+            let closure = b.construct_fields(0, vec![address]);
+            let name_id = b.cx.string(&name);
+            let text = b.let_(Ty::Obj, Value::Const(Const::Str(name_id)));
+            let place = b.cx.place_text(span);
+            let place_id = b.cx.string(&place);
+            let place = b.let_(Ty::Obj, Value::Const(Const::Str(place_id)));
+            let signature = Type::Fun(
+                vec![
+                    Param::positional(Type::con(TyCon::String)),
+                    Param::positional(Type::Fun(Vec::new(), ret.clone())),
+                    Param::positional(Type::con(TyCon::String)),
+                ],
+                Box::new(Type::unit()),
+            );
+            let Some(f) =
+                b.cx.stdlib_instance("Formal", "registerVerify", &signature, span)
+            else {
+                b.cx.unsupported("this model check", "FV7", span);
+                continue;
+            };
+            b.let_(Ty::Unit, Value::Call(f, vec![text, closure, place]));
+        }
         for (id, output, at) in examples {
             let Some(scheme) = b.cx.checked.def_types.get(&id) else {
                 continue;

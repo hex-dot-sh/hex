@@ -591,6 +591,98 @@ fn formal_draws_tables_diagrams_and_pages() {
     insta::assert_snapshot!("door_only_diagram", only_diagram);
 }
 
+const MODEL_CHECKS: &str = r#"
+let verifyDoor = () =>
+  Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~reach=[("the door can be locked", d => d.locked)],
+    ~within=fewOpens,
+  )
+
+let verifyBuggyDoor = () => {
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step=buggy,
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~reach=[("opened three times", d => d.opens == 3)],
+    ~maxDepth=2,
+  )
+  Test.equal(Formal.bounds(report).depth, 2)
+  report
+}
+
+// The hole a model check closes: a test that never looks at the report
+// passes, broken rules and all.
+let testBuggyDoorUnchecked = () => {
+  let _ = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step=buggy,
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~maxDepth=2,
+  )
+}
+
+// A `verify...` name outside a test file is an ordinary function.
+let testOrdinaryName = () => Test.equal(verifyNothing(), 1)
+"#;
+
+#[test]
+fn formal_verify_functions_are_model_checks() {
+    // FV7, D267 (c): a function named `verify...` returns its report, and
+    // `hex test` runs it as a test that also fails when the report has a
+    // problem. Its bounds line is printed when it passes too (D267 (p)).
+    let tests = format!("{WORLD}{MODEL_CHECKS}");
+    let door = format!("{DOOR}\npub let verifyNothing = (): int => 1\n");
+    let dir = package(
+        "formal-checks",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", &door),
+            ("src/door.test.hex", &tests),
+        ],
+    );
+    // `-run` picks a model check by name, as it picks a test.
+    let passing = hex_test_with(&dir, &["-run", "verifyDoor"]);
+    assert_eq!(passing.stderr, "");
+    assert_eq!(passing.status, 0, "{}", passing.stdout);
+    assert_eq!(
+        passing.stdout,
+        "Formal.verify checked every reachable state within ~within, 9 states and 48 \
+         steps, at most 5 deep: 2 rules hold, 1 witness reached\n  \
+         warning: step rejected Kick in every state; the world may be too small, or a \
+         guard wrong\n\
+         ok    formal-checks  1 test  <t>\n",
+    );
+    let failing = hex_test_with(&dir, &["-run", "verifyBuggyDoor"]);
+    assert_eq!(failing.stderr, "");
+    assert_eq!(failing.status, 1, "{}", failing.stdout);
+    insta::assert_snapshot!(failing.stdout);
+    // The same broken model in a test that does not check its report.
+    let unchecked = hex_test_with(&dir, &["-run", "testBuggyDoorUnchecked"]);
+    assert_eq!(unchecked.status, 0, "{}", unchecked.stdout);
+    assert!(
+        unchecked.stdout.contains("2 of 2 rules broken"),
+        "{}",
+        unchecked.stdout
+    );
+    let ordinary = hex_test_with(&dir, &["-run", "testOrdinaryName", "-v"]);
+    assert_eq!(ordinary.status, 0, "{}", ordinary.stdout);
+    assert!(
+        ordinary.stdout.contains("--- PASS: testOrdinaryName"),
+        "{}",
+        ordinary.stdout
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Copies the package `from` to `to`, without its `target` cache.
 fn copy_package(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();

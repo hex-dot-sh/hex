@@ -145,7 +145,7 @@ The compiler, runtime and tooling are written in Rust, which gives native access
 | --- | --- |
 | `hex dev` | Run in development: on every save, rebuild with Cranelift and restart the program, so in-memory state starts fresh; browser pages served by the program reload automatically. |
 | `hex build` | Build a binary; `--release` for optimized builds, `--target` for cross builds |
-| `hex test` | Go-style tests, benchmarks, fuzzing and checked examples, also those in doc comments, run in parallel |
+| `hex test` | Go-style tests, benchmarks, fuzzing, model checks and checked examples, also those in doc comments, run in parallel; `-release` builds them with LLVM |
 | `hex verify` | The spec page of the `Formal` models a package's tests check: rules and whether they hold, tables, diagrams and bounds; also for programs to read (not built yet; D267) |
 | `hex prof` | Profiler in pprof format; also reports unexpected heap allocations and large copy-on-write copies |
 | `hex html-to-hex` | Turns a pasted HTML snippet into Hex Html code |

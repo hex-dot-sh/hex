@@ -61,7 +61,7 @@ let strangersLearnNothing = (k: t, a: action, r: outcome): bool =>
   | Issue(_, _) => true
   }
 
-let testRulesHoldForEveryKey = () => {
+let verifyRulesHoldForEveryKey = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
@@ -76,5 +76,5 @@ let testRulesHoldForEveryKey = () => {
     ~reach=[("a key can be revoked", aKeyWasRevoked)],
     ~alwaysReach=[("every key can still be revoked", noKeyIsLive)],
   )
-  Test.equal(Formal.problems(report), [])
+  report
 }

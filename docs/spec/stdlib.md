@@ -601,6 +601,7 @@ Testing follows Go: test files sit beside the code, functions are found by name,
 | `bench` | `() => unit`, calling `Bench.loop` | A benchmark, with `-bench` |
 | `fuzz` | Any typed parameters | A fuzz target, with `-fuzz`; inputs are generated from the parameter types |
 | `example` | `() => unit`, ending in `// Output:` | A checked example, also shown by `hex doc` |
+| `verify` | `() => Formal.report<'s, 'a, 'e>`, what `Formal.verify` returns | A model check: a test that also fails when the report has a problem (Formal models, D267 (c)) |
 
 - **Files:** `Strings.test.hex` holds the tests of the module `Strings`, by its name: it sits beside `Strings.hex` by convention, sees its private items, including the fields and constructors of its `opaque` types (D268), and is left out of builds (D136). It writes the module's items with or without the module's name (`split` or `Strings.split`).
 - **Examples in doc comments** (D114): each `hex` fence under `## Examples` in the doc comment of a `pub` item is run by `hex test`. Every line that is a `bool` expression must be `true`, and a failure points at the line in the comment. An example sees only `pub` items, as code outside the module does: it is code in another file, and names them with the module's name (`Strings.split`). A fence marked `hex ignore` is not run, for an example that needs a network or a file. This holds for your packages as for the standard library.
@@ -611,7 +612,7 @@ Testing follows Go: test files sit beside the code, functions are found by name,
 - **Fuzz corpus:** failing inputs are saved under `testdata/fuzz/` and rerun as ordinary tests. A failing input is first shrunk to the simplest one that still fails; each file holds `hex fuzz v1`, then one JSON value per parameter, as `@deriving(Json)` writes it.
 - **Benchmarks:** as in Go, each prints its iterations, nanoseconds, bytes and allocations per iteration; `Bench.loop` runs once per benchmark, in rounds that grow until one lasts `-benchtime` (1 s).
 - **Coverage:** `-cover` measures, as `go test -cover` does, which statements of the package the tests run: the bodies of its functions and closures, cut into blocks at each branch, not test files, generated code, the standard library or dependencies (`hex test -std -cover` measures the standard library by the examples in its doc comments instead, D168). It prints a line for each function and file and the total, and the share on the package line; `-covermode` is `set` (the default), or `count` or `atomic` for how many times; `-coverprofile <file>` writes the blocks in Go's profile format (D167).
-- **Output:** only failures are printed, then one line for the package; `-v` prints every test, passed or not. What a test writes, with `Console.log` or otherwise, is printed with its result only when it fails or with `-v`, as `go test` does (not built yet).
+- **Output:** only failures are printed, then one line for the package; `-v` prints every test, passed or not. What a test writes, with `Console.log` or otherwise, is printed with its result only when it fails or with `-v`, as `go test` does (not built yet); the line with its bounds that `Formal.verify` prints is shown either way (D267 (p)).
 
 ```rescript
 // Strings.test.hex
@@ -649,6 +650,7 @@ hex test -fuzz fuzzSplitJoin -fuzztime 30s  # or for 30 s (or 10000x)
 hex test -update              # write the golden files of Test.golden
 hex test -cover               # coverage report
 hex test -coverprofile c.out  # and Go's profile, for go tool cover
+hex test -release             # build the tests with LLVM, as hex build --release
 ```
 
 Every io module also ships test overrides that replace the real implementation for the duration of one function call, in the current task only, so tests need no mocking library and parallel tests never see each other's fakes.
@@ -681,7 +683,7 @@ let testRemovesCompressedLogs = () => {
 // Door.test.hex
 let actions = [Open, Close, Lock, Unlock]
 
-let testDoorRules = () => {
+let verifyDoorRules = () => {
   let report = Formal.verify(
     ~init=Door.make(),
     ~actions,
@@ -695,9 +697,9 @@ let testDoorRules = () => {
     ~reach=[("the door can be locked", d => d.locked)],
     ~alwaysReach=[("the door can still open", d => !d.shut)],
   )
-  Test.equal(Formal.problems(report), [])
   let status = (d: Door.t) => if d.shut { "Shut" } else { "Open" }
   Test.golden("Door.spec", Formal.page(report, ~title="Door", ~status))
+  report
 }
 ```
 
@@ -793,7 +795,8 @@ Formal.page: (report<'s, 'a, 'e>, ~title: string, ~status: 's => string) => stri
 - **`~canon`** is applied to every state before it is compared and stored, so the rules see what it returns; `~moves` and `~reachMove` see what `step` returned. It makes states that differ only in names one state (symmetry).
 - **Panics:** a panic in `step`, a rule, `~within` or `~canon` is a `Panic` problem with the trace to it and the panic's message; the step is then taken as rejected and the run goes on. Only a run that panics pays for this: it runs a second time, each state on a task of its own (`Task.isolate`).
 - **Actions never accepted:** a constructor of the action type that `step` accepted in no state is listed in `neverAccepted` and printed as a warning; it does not fail the test (D267 (m)). The constructor is what `Show` writes before the first `(`, so a nested action such as `Browser(Login(..))` counts as `Browser`.
-- **Output:** `verify` prints, with `Console.log`, one line with its bounds (states, steps, and "every reachable state" or "every state up to n steps"), how many rules hold and witnesses were reached, the warning, and each problem with its numbered trace. The test fails through `Test.equal(Formal.problems(report), [])`, whose diff shows the problems' `message`s.
+- **A model check is a `verify...` function** (D267 (c)): it takes nothing and returns the report, and `hex test` runs it as a test, with `-run`, `-v`, `-cover` and `-release` as for any test. It fails when the report has a problem, as well as on a failed check or a panic in it, so a check cannot pass by forgetting to look at the report. Its own failure is one line that says how many problems the report has and names their rules; the problems themselves are what `verify` printed above it. Its body is the call of `Formal.verify`, or a `let report = ...`, the goldens drawn from it, and `report` last. A type of the report that nothing fixes, such as the error of a `step` that never rejects, is `unit`, as in a test. A function of another type with that name is an error in a test file, and an ordinary function anywhere else. `Formal.verify` called in a `test...` function works too, but fails nothing by itself: that test needs `Test.equal(Formal.problems(report), [])`, whose diff shows the problems' `message`s. A model check is written as a `verify...` function.
+- **Output:** `verify` prints, with `Console.log`, one line with its bounds (states, steps, and "every reachable state" or "every state up to n steps"), how many rules hold and witnesses were reached, the warning, and each problem with its numbered trace. That first line is shown whether the run passes or not (D267 (p)): it is the only place that says how far a passing check went, so it stays when the output of passing tests is hidden.
 - **Purity is not checked** (D267 (h)): if `step` or a rule reads the clock, a file, a database or the network, or draws a random value, what `verify` reports says nothing about production, and no tool tells you.
 
 `Formal.replay` runs one sequence of actions written by hand from `~init` and gives the last state, or the first action `step` rejected; it needs no report, and a panic in `step` is not caught. The other four read a report and return text or data, so that they can go into `Test.golden`:

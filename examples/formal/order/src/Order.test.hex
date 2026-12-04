@@ -57,7 +57,7 @@ let lateConfirmation = ((s, _): checked, a: action, r: outcome): bool =>
   | _ => false
   }
 
-// The rules, checked by `verify` below.
+// The rules, checked by `verifyRulesHoldInEveryReachableOrder` below.
 
 /**
 Money taken always has a purpose: the order is paid, shipped, or the money
@@ -154,7 +154,7 @@ let hasEnded = (s: t): bool =>
 let moneyIsSettled = (s: t): bool =>
   s.captured == s.refunded || s.status == Shipped
 
-let verify = () =>
+let verifyRulesHoldInEveryReachableOrder = () =>
   Formal.verify(
     ~init=start,
     ~actions,
@@ -187,9 +187,6 @@ let verify = () =>
     ],
   )
 
-let testRulesHoldInEveryReachableOrder = () =>
-  Test.equal(Formal.problems(verify()), [])
-
 let statusOf = ((s, _): checked): string => `${status(s)}`
 
 let byKind = (kind: string) => (a: action) => Actor.kind(actor(a)) == kind
@@ -198,7 +195,7 @@ let byKind = (kind: string) => (a: action) => Actor.kind(actor(a)) == kind
 // each step, all made from the same run and kept in testdata/ so that a
 // change shows in the diff.
 let testSpecPage = () => {
-  let report = verify()
+  let report = verifyRulesHoldInEveryReachableOrder()
   let mut page = Formal.page(report, ~title="Order", ~status=statusOf)
   page = `${page}\n## By actor\n`
   for kind in ["Guest", "Member", "Admin", "System", "Provider"] {
@@ -215,7 +212,7 @@ let testSpecPage = () => {
 
 // Every move of the table, as sequences of actions that replay.
 let testEveryMoveHasAnExample = () => {
-  let report = verify()
+  let report = verifyRulesHoldInEveryReachableOrder()
   let paths = Formal.paths(report, ~status=statusOf)
   Test.equal(paths->Array.length > 0, true)
   for actions in paths {

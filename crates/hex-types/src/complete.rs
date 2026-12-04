@@ -302,6 +302,17 @@ fn module_def(analysis: &Analysis, path: &[String]) -> Option<DefId> {
     Some(module)
 }
 
+/// Whether `def`, of another file, is offered there: not private, and not
+/// what the standard library keeps for itself with `pub(package)`, such as
+/// `Formal.registerVerify`, which the compiler calls.
+fn offered(res: &crate::Resolution, def: &crate::Def) -> bool {
+    match def.visibility {
+        Visibility::Private => false,
+        Visibility::Package => !res.stdlib_files.contains(&def.file),
+        Visibility::Public => true,
+    }
+}
+
 /// The public members of the module or trait `path`.
 fn module_items(analysis: &Analysis, path: &[String]) -> Vec<Completion> {
     let res = &analysis.resolution;
@@ -315,7 +326,7 @@ fn module_items(analysis: &Analysis, path: &[String]) -> Vec<Completion> {
     };
     let visible = |id: DefId| {
         let def = res.def(id);
-        def.file == 0 || def.visibility != Visibility::Private
+        def.file == 0 || offered(res, def)
     };
     let mut out = Vec::new();
     for (name, id) in members
@@ -415,7 +426,7 @@ fn pipe_items(analysis: &Analysis, end: u32) -> Vec<Completion> {
         }
         for (name, id) in &members.values {
             let def = res.def(*id);
-            if def.visibility == Visibility::Private || !takes(*id) || !exact(*id) {
+            if !offered(res, def) || !takes(*id) || !exact(*id) {
                 continue;
             }
             let label = format!("{module}.{name}");

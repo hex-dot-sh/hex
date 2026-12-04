@@ -77,7 +77,10 @@ Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 
 Formal.verify checked every reachable state, 3064 states and 208352 steps, at most 14 deep: 4 rules hold, 1 witness reached
 ```
 
-A broken rule fails its test with the shortest trace to it.
+Each world is checked by a `verify...` function of its test file
+(`verifyRulesHoldInEveryReachableOrder`, say), which returns the report of
+`Formal.verify`; `hex test` fails it when a rule is broken, under the
+shortest trace to it that `verify` printed.
 
 ## The spec page
 

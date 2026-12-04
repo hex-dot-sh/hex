@@ -140,11 +140,11 @@ D267 dan D268 dijawab Damaera pada 2026-12-01 (FV1; lihat
 | --- | --- | --- |
 | D267 (a) | `Formal` adalah modul bawaan di `lib/hex`, ditulis dalam Hex, hanya terlihat di file test | FV2–FV5 |
 | D267 (b) | Nama `Formal`, `Formal.verify` (bukan `check`), dan sepuluh nama di bawah. Selalu dipanggil dengan nama modulnya, seperti `Test.equal`; tidak ada `verify` tanpa nama modul | FV2–FV5, FV8, FV15 |
-| D267 (c) | Ditulis di file `.test.hex` dengan awalan nama; `hex test` gerbangnya, `hex verify` halamannya | FV7, FV13 |
+| D267 (c) | Ditulis di file `.test.hex` dengan awalan nama `verify` (lihat (u)); `hex test` gerbangnya, `hex verify` halamannya | FV7, FV13 |
 | D267 (d) | Empat jenis aturan: selalu benar, per langkah, bisa terjadi, tujuan masih bisa dicapai. Tanpa logika temporal | FV3, FV4, FV7 |
 | D267 (e) | `Formal` hanya mengenal keadaan dan aksi: `step: ('s, 'a) => result<'s, 'e>`. Model yang punya efek memberi pasangan (keadaan, efek langkah terakhir) sebagai keadaannya | FV2, FV3 |
 | D267 (f) | Tidak ada yang diputuskan: `Map` dan `Set` sudah dibandingkan menurut isinya | FV12 |
-| D267 (g) | Larangan `_` di `step`: penanda pada fungsi, error compile | FV10 |
+| D267 (g) | Larangan `_` di `step`: penanda, error compile; bentuknya di (v) | FV10 |
 | D267 (h) | **Kemurnian `step` tidak dijaga** (berbeda dari usulan, yaitu aturan lapisan). Tetap konvensi; spec `Formal` menulis akibatnya | FV2; FV11 batal |
 | D267 (i) | `~maxStates` dengan nilai bawaan; gagal kalau terlampaui; laporan selalu mencetak batasnya | FV3 |
 | D267 (j) | Arti status dan aksi dari doc comment pada konstruktor variant; reference §1 berubah | FV2, FV13 |
@@ -153,13 +153,15 @@ D267 dan D268 dijawab Damaera pada 2026-12-01 (FV1; lihat
 | D267 (m) | Konstruktor aksi yang tidak pernah diterima dilaporkan `verify` sebagai peringatan; tidak menggagalkan | FV3 |
 | D267 (n) | `~maxStates` terlampaui tetap gagal, seperti (i); pesannya menyebut sampai kedalaman berapa semua keadaan sudah dicoba | FV3 |
 | D267 (o) | `-release` di `hex test` dan `--release` di `hex verify`; bawaannya debug | FV7, FV13 |
-| D267 (p) | **Terbuka.** Stdlib §7 berkata keluaran test yang lolos hanya tampil dengan `-v` (belum dibuat); (i) berkata laporan yang lolos selalu mencetak batasnya. Usul: runner selalu menampilkan baris ringkasan `Formal` | FV7 |
+| D267 (p) | Baris ringkasan `Formal` selalu tampil, juga untuk run yang lolos dan juga sesudah keluaran test yang lolos disembunyikan (stdlib §7, belum dibuat) | FV7 |
 | D267 (q)–(t) | Pemain yang bisa diklik (F6): fase tersendiri, bukan syarat selesai; server yang memanggil `step` asli, halaman statis menyusul; `hex verify --play`; `mermaid.js` dari CDN, dengan tabel yang tetap bekerja tanpa itu | FV22–FV28 |
+| D267 (u) | Hanya awalan `verify`: fungsi `verify...` bertipe `() => Formal.report<'s, 'a, 'e>`, dan runner yang menggagalkannya kalau laporannya punya masalah. Tidak ada awalan `rule` dan `reach`; aturan tetap daftar di `Formal.verify`. Mengubah (c) dan (d) | FV7 |
+| D267 (v) | Larangan `_` ditandai pada tipe: `@noWildcard` pada `type status` dan `type action`. Di kode yang bukan file test, lengan `switch` tidak boleh menutup nilai tipe itu dengan `_`; nama pengikat tetap boleh. Mengubah kata "pada fungsi" di (g) | FV10 |
 | D268 | File test membaca field dan konstruktor tipe `opaque` modulnya; compiler diubah | FV9 |
 
 (k) sampai (o) dijawab 2026-12-04, sesudah percobaan contoh-mail,
-semuanya sesuai usulan. (p) ditemukan saat FV3 dan belum dijawab; ia
-tidak menghalangi apa pun sebelum FV7.
+semuanya sesuai usulan. (p) ditemukan saat FV3; ia dan (u) dijawab
+2026-12-04 ("Ya, verify dulu"), sesudah dua contoh ditulis.
 
 Isi `Formal` (D267 (b)):
 
@@ -463,11 +465,48 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
 
 ### F2. Bantuan compiler
 
-- [ ] **FV7: Awalan `verify`, `rule`, `reach` di `hex test`** (D267 (c),
-  (d)), dan awalan untuk jenis aturan ketiga. Sejalan dengan `test`,
-  `bench`, `fuzz` dan `example`. Cek: test runner; pesan untuk
-  signature yang salah. `hex test -release` menjadi resmi (D267 (o)):
-  masuk bantuan dan spec.
+- [x] **FV7: Awalan `verify` di `hex test`** (D267 (c), (p), (u)).
+  Fungsi `verify...` di file test bertipe `() => Formal.report<'s, 'a,
+  'e>`; runner yang menggagalkannya kalau laporannya punya masalah, jadi
+  test yang lupa `Test.equal(Formal.problems(report), [])` tidak lagi
+  lolos, dan baris ringkasannya selalu tampil. Tanpa awalan `rule` dan
+  `reach`. Sejalan dengan `test`, `bench`, `fuzz` dan `example`. Cek:
+  test runner; pesan untuk signature yang salah. `hex test -release`
+  menjadi resmi (D267 (o)): masuk bantuan dan spec.
+
+  Catatan hasil (2026-12-04; subagent Opus, sekitar 198 ribu token;
+  perubahannya dibaca dan test-nya dijalankan ulang di sesi ini):
+  - **Cara kerjanya:** resolver mengumpulkan fungsi `verify...` di file
+    test (`Resolution.verifies`, aturan awalan yang sama dengan `test`),
+    checker memeriksa tipenya (`verify_signature`), dan codegen
+    mendaftarkannya lewat `Formal.registerVerify`, yang membungkusnya
+    menjadi test biasa: gagal kalau `problems` tidak kosong. Jadi
+    `-run`, `-v`, `-cover`, `-release`, panic dan cek `Test` di dalamnya
+    berlaku seperti test.
+  - **Yang dicetak saat gagal:** masalahnya tidak diulang; satu baris di
+    tempat nama fungsinya, `the report has 3 problems, printed above:
+    rule "..", rule ".." and witness ".."`.
+  - **Tipe yang salah** adalah error compile di nama fungsinya, dengan
+    saran: akhiri dengan laporannya, atau ganti namanya kalau ia hanya
+    fungsi bantu. Tipe di laporan yang tidak ditentukan apa pun (error
+    dari `step` yang tidak pernah menolak) menjadi `unit`, seperti di
+    dalam test.
+  - **(p):** hari ini tidak ada yang menyembunyikan keluaran test yang
+    lolos, jadi ini kalimat di spec saja; yang membuat penyembunyian itu
+    nanti harus mengecualikan baris `Formal.verify`.
+  - **`pub(package)`:** `Formal.registerVerify`, `Test.registerUnit` dan
+    `Test.failAt` dipanggil compiler dan antar modul stdlib, jadi
+    `pub(package)`. Completion tadinya menawarkan item `pub(package)`
+    stdlib (`Fs.stat` dan lain-lain); sekarang tidak.
+  - **Contoh:** fungsi bantu `verify` di kedua contoh diganti namanya
+    menjadi `verifyRulesHold...` dan test yang hanya membandingkan
+    `problems` dihapus. Jumlah test (8 dan 11), golden dan baris
+    ringkasannya tidak berubah. Yang tetap test: yang memakai
+    `Formal.replay` dan yang memang mengharapkan masalah.
+  - **Akibat:** fungsi bantu bernama persis `verify` di file test
+    sekarang pemeriksaan model (dicatat di D267 (u)). Dengan `-v`,
+    pemeriksaan model didaftar sesudah semua `test...`, bukan menurut
+    urutan di file.
 - [ ] **FV8: `Formal.values`.** Semua nilai kecil sebuah tipe, di atas
   mesin yang sudah membuat nilai dari tipe untuk `Fuzz` (D124); isi
   seperti `int` dan `string` diberi domainnya oleh pemanggil. Kalau
@@ -499,8 +538,12 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
     `opaque` pun, ditolak di editor walaupun `hex test` lolos. Celah itu
     sudah ada sebelum ini dan berlaku untuk semua item privat; calon
     tugas tersendiri, belum dicatat di rencana lain.
-- [ ] **FV10: Larangan `_` di `step`** (D267 (g)). Cek: snapshot pesan
-  error yang menyebut pasangan yang tertelan wildcard.
+- [ ] **FV10: Larangan `_` di `step`** (D267 (g), (v)): atribut
+  `@noWildcard` pada tipe variant. Di kode yang bukan file test, lengan
+  `switch` tidak boleh menutup nilai tipe itu dengan `_`, juga `_` atas
+  tuple yang memuatnya; nama pengikat tetap boleh. Cek: snapshot pesan
+  error yang menyebut konstruktor yang tertelan wildcard; kedua contoh
+  menandai `status` dan `action`-nya.
 - **FV11: batal** (D267 (h), 2026-12-01). Tadinya aturan lapisan untuk
   paket pengguna: modul model tidak boleh menyebut modul io. Kemurnian
   `step` tetap konvensi, ditulis di spec (FV2) dan di dokumen rujukan
@@ -843,8 +886,8 @@ semuanya sesuai usulan (D267 (k) sampai (o), tabel di "Keputusan"):
 ## Urutan dan ketergantungan
 
 - **FV1 selesai, dan rencana ini disetujui 2026-12-04.** FV2 sampai FV6
-  selesai hari itu juga, jadi F1 selesai; dari F2 selesai FV9 dan FV12.
-  FV7 dan FV10 menunggu bentuknya diputuskan, FV8 boleh menunggu M7.
+  selesai hari itu juga, jadi F1 selesai; dari F2 selesai FV7, FV9 dan
+  FV12. Bentuk FV10 sudah diputuskan (D267 (v)); FV8 boleh menunggu M7.
 - **F1 tidak butuh compiler,** jadi boleh sejajar dengan milestone yang
   berjalan. FV2 sebelum FV3–FV5; FV6 sesudah FV5.
 - **F2 menyentuh `hex-types` dan runner `hex test`,** jadi tidak sejajar

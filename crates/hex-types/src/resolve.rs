@@ -390,6 +390,9 @@ pub struct Resolution {
     pub benches: Vec<DefId>,
     /// Fuzz targets, `fuzz...`, for `hex test -fuzz` (stdlib §7, T138).
     pub fuzzes: Vec<DefId>,
+    /// Model checks, `verify...`: tests that return a `Formal.report` and
+    /// fail when it has a problem (stdlib §7, D267 (c), FV7).
+    pub verifies: Vec<DefId>,
     pub diagnostics: Vec<Diagnostic>,
     /// For completion (T114): the names in scope where the name at the
     /// probe offset of [`resolve_program_at`] is used, innermost first,
@@ -834,6 +837,10 @@ pub fn resolve_tests_with(
             resolver.stdlib_module(module, at);
         }
     }
+    // A model check is registered through `Formal` (D267 (c)).
+    if !resolver.res.verifies.is_empty() {
+        resolver.stdlib_module("Formal", at);
+    }
     // A test opens a database through the package's drivers, as the
     // program does.
     resolver.res
@@ -861,6 +868,13 @@ pub fn is_bench_name(name: &str) -> bool {
 /// uppercase letter, a digit or `_`, as in `fuzzSplitJoin` (T138).
 pub fn is_fuzz_name(name: &str) -> bool {
     prefixed(name, "fuzz")
+}
+
+/// Whether `name` names a model check: `verify`, then nothing or an
+/// uppercase letter, a digit or `_`, as in `verifyDoorRules` (stdlib §7,
+/// D267 (c)).
+pub fn is_verify_name(name: &str) -> bool {
+    prefixed(name, "verify")
 }
 
 fn prefixed(name: &str, prefix: &str) -> bool {
@@ -2233,6 +2247,8 @@ impl<'a> Resolver<'a> {
                             self.res.benches.push(id);
                         } else if is_fuzz_name(&name.text) {
                             self.res.fuzzes.push(id);
+                        } else if is_verify_name(&name.text) {
+                            self.res.verifies.push(id);
                         }
                     }
                 }

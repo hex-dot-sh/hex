@@ -105,8 +105,9 @@ let check = (got: 'a, want: 'a, at: string): unit where 'a: Eq, 'a: Show =>
 let goldenAt = (name: string, output: string, at: string): unit =>
   if !goldenRaw(name, output, at) { outside("Test.golden") }
 
-// What it turns `error` and `fatal` into.
-let failAt = (message: string, at: string, fatal: bool): unit => {
+// What it turns `error` and `fatal` into; `Formal` fails a model check
+// with it.
+pub(package) let failAt = (message: string, at: string, fatal: bool): unit => {
   let name = if fatal { "Test.fatal" } else { "Test.error" }
   if !failed(message, at) { outside(name) }
   if fatal { stop() }
@@ -133,8 +134,10 @@ let exampleTrue = (holds: bool, line: string, at: string): unit =>
     stop()
   }
 
-// The compiler registers each test with one of these (D42).
-let registerUnit = (name: string, f: () => unit): unit => add(name, f)
+// The compiler registers each test with one of these (D42); `Formal`
+// registers each model check with the first.
+pub(package) let registerUnit = (name: string, f: () => unit): unit =>
+  add(name, f)
 
 let registerResult = (
   name: string,

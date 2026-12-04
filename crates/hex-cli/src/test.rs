@@ -24,15 +24,15 @@ use crate::cli::{self, FAILED};
 use crate::package;
 use crate::workspace::{self, Plan};
 
-const USAGE: &str = "hex test [-p <member>] [-v] [-update] [-cover] [-covermode <mode>] [-coverprofile <file>] [-run <pattern>] [-bench <pattern>] [-benchtime <time>] [-fuzz <pattern>] [-fuzztime <time>] [./folder/...]";
+const USAGE: &str = "hex test [-p <member>] [-v] [-update] [-release] [-cover] [-covermode <mode>] [-coverprofile <file>] [-run <pattern>] [-bench <pattern>] [-benchtime <time>] [-fuzz <pattern>] [-fuzztime <time>] [./folder/...]";
 
 pub const HELP: &str = "\
 hex test - run the package's tests
 
-Usage: hex test [-p <member>] [-v] [-update] [-cover] [-covermode <mode>]
-                [-coverprofile <file>] [-run <pattern>] [-bench <pattern>]
-                [-benchtime <time>] [-fuzz <pattern>] [-fuzztime <time>]
-                [./folder/...]
+Usage: hex test [-p <member>] [-v] [-update] [-release] [-cover]
+                [-covermode <mode>] [-coverprofile <file>] [-run <pattern>]
+                [-bench <pattern>] [-benchtime <time>] [-fuzz <pattern>]
+                [-fuzztime <time>] [./folder/...]
 
 In the root of a workspace, `hex test` runs the tests of every member, each
 under a line `==> <member>`, or of one with `-p <member>`; a member may be
@@ -66,6 +66,9 @@ made of numbers, strings, bytes, arrays, options, results, tuples,
 records and variants. Each input kept in `testdata/fuzz/<name>/` beside
 its test file runs as a subtest. With `-fuzz`, the one target named runs
 on generated inputs until one fails; that input is shrunk and kept there.
+A function named `verify...` is a model check: it takes nothing and
+returns the report of `Formal.verify`, and runs as a test that also fails
+when that report has a problem.
 With `-cover`, the tests measure which statements of the package they run
 (not those of the test files, the standard library or dependencies): a
 line for each function and file gives its share, and the package line
@@ -75,6 +78,8 @@ Options:
   -v               Print every test, passed or not
   -update          Write the golden files of `Test.golden`, new and
                    changed, and print each one written
+  -release         Build the tests with LLVM, as `hex build --release`
+                   does, rather than with Cranelift
   -cover           Report the share of statements the tests run
   -covermode <m>   `set` (the default): whether each statement ran;
                    `count` or `atomic`: how many times. Sets `-cover`
@@ -158,8 +163,7 @@ fn run_here(args: &[String]) -> ExitCode {
                 Some(file) if !file.is_empty() => coverprofile = Some(file),
                 _ => return usage("`-coverprofile` needs a file, as in `-coverprofile cover.out`"),
             },
-            // Not in the help: the compiler's own tests build the test
-            // program with LLVM with it, to check `-cover` there (T164).
+            // The test program built with LLVM (T164, D267 (o)).
             "-release" => release = true,
             // Not in the help: the compiler's own tests ask with it for
             // the examples in the standard library's doc comments, in

@@ -119,7 +119,7 @@ let backToFree = (app: t): bool =>
         && collections(app, u) <= Billing.collectionsOf(Billing.Free),
   )
 
-let verify = () =>
+let verifyRulesHoldAcrossModules = () =>
   Formal.verify(
     ~init=start(),
     ~actions,
@@ -147,8 +147,6 @@ let verify = () =>
     ~reachMove=[("an API key logs an entry", aKeyLogs)],
     ~alwaysReach=[("everyone can go back to the free plan", backToFree)],
   )
-
-let testRulesHoldAcrossModules = () => Test.equal(Formal.problems(verify()), [])
 
 // QUESTIONS.md, question 1, as the checker finds it: with the rule that a
 // user never has more collections than their plan allows, a downgrade

@@ -30,7 +30,7 @@ let actionsWith = (clock: bool): array<action> => {
   all
 }
 
-// The rules, checked by `verify` below.
+// The rules, checked by `verifyRulesHold` below.
 
 type outcome = result<t, error>
 
@@ -146,7 +146,7 @@ let usersSeeOnlyTheirOwn = (s: t): bool =>
     | Error(_) => true
     }))
 
-let verify = () => Formal.verify(
+let verifyRulesHold = () => Formal.verify(
   ~init=make(),
   ~actions=actionsWith(true),
   ~step=trailStep,
@@ -177,8 +177,6 @@ let verify = () => Formal.verify(
   // run stops early instead of taking a minute.
   ~maxStates=50000,
 )
-
-let testRulesHold = () => Test.equal(Formal.problems(verify()), [])
 
 // `~alwaysReach` under `~within` says little: every state can tick into a
 // state at the bound, which is not expanded and so counts as able to reach

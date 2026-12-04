@@ -10468,6 +10468,30 @@ fn hex_test_errors() {
 }
 
 #[test]
+fn hex_test_verify_signature() {
+    // FV7, D267 (c): a model check takes nothing and returns the report of
+    // `Formal.verify`; one that returns nothing, or something else, is an
+    // error at its name.
+    let bad = hex_test(
+        "calcverify",
+        &[
+            ("src/main.hex", CALC_MAIN),
+            ("src/calc.hex", CALC),
+            (
+                "src/calc.test.hex",
+                "let verifyCounter = () => {\n  \
+                 let _ = Formal.verify(~init=0, ~actions=[1], ~step=(n, a) => Ok(n + a), ~maxDepth=2)\n\
+                 }\n\
+                 let verifyAnswer = () => 42\n",
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(bad.status, 1);
+    insta::assert_snapshot!(short_paths(&bad.stderr));
+}
+
+#[test]
 fn fs_with_memory_is_per_task() {
     // T77 (stdlib §7, D49): `Fs.withMemory` gives a test files of its own:
     // `readText` and `writeText` use them, on the test's task and the tasks

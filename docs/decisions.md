@@ -146,7 +146,7 @@ Masih di sini (2026-11-14):
 | D260 | diputuskan | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi ditulis `Search({q: ?None})` (T218); sesuai usulan (Damaera, 2026-12-01): tetap, pesan error menyarankan `?None`, kalimat di reference §7; konstruktor tanpa record dibahas di M7 |
 | D265 | diputuskan | `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234 selesai) |
 | D266 | diputuskan | panggilan tanpa argumen bawaan `bool` memakai instance tanpa parameter itu (T233 selesai); lima belas parameter di stdlib ikut |
-| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos, masih terbuka; (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV6, FV9 dan FV12 selesai (2026-12-04; sketsanya sekarang `examples/formal/`); belum: FV7, FV8, FV10 dan F3 seterusnya |
+| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard` (Damaera, 2026-12-04); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9 dan FV12 selesai (2026-12-04; sketsanya sekarang `examples/formal/`); belum: FV8, FV10 dan F3 seterusnya |
 | D268 | diputuskan | file test tidak bisa membaca field tipe `opaque` milik modulnya, padahal stdlib §7 berkata file test melihat item privat modulnya (ditemukan di `sketch/order/`); (A), compiler diubah supaya boleh (Damaera, 2026-12-01); selesai di FV9 (2026-12-04) untuk field, record dan pola; belum: alias `opaque` di file test, dan `hex lsp` yang masih memeriksa file test sendirian |
 | D270 | diputuskan | state `hx-live` hilang saat elemennya di-morph (percobaan pertama T232 gagal apa adanya); (A): state client komponen hanya `data-live-*` dengan `morphIgnore` (Damaera, 2026-12-01) |
 | D271 | diputuskan | bentuk API komponen T232: nama modul, nilai komponen, tanda tangan `update`, pemasangan ke router, CSRF |
@@ -9643,6 +9643,68 @@ Masih di sini (2026-11-14):
   Dijawab Damaera (2026-12-04), semuanya sesuai usulan: (q) fase F6,
   bukan syarat selesai; (r) server dulu, halaman statis menyusul kalau
   diminta; (s) `hex verify --play`; (t) `mermaid.js` dari CDN.
+- **Tambahan (2026-12-04): awalan di FV7.** (c) dan (d) menyebut tiga
+  awalan: `verify`, `rule` dan `reach`. Sesudah dua contoh ditulis
+  (FV6), daftar aturan yang ditulis langsung di `Formal.verify`
+  (`~always`, `~moves`, `~reach`, `~reachMove`, `~alwaysReach`) terbaca
+  baik, sedangkan `rule...` dan `reach...` sebagai fungsi tersendiri
+  butuh aturan baru: aturan mana milik dunia mana kalau satu file punya
+  beberapa `verify`.
+  - **(u) Awalan mana yang dibuat.** (A) Hanya `verify`: fungsi
+    `verify...` di file test bertipe `() => Formal.report<'s, 'a, 'e>`,
+    dijalankan `hex test` seperti test, dan runner yang menggagalkannya
+    kalau laporannya punya masalah; aturan tetap daftar di
+    `Formal.verify`; (B) ketiganya, seperti (c) dan (d). Usul: (A).
+    `rule` dan `reach` boleh ditambahkan nanti tanpa mengubah model yang
+    sudah ada.
+  - Dengan (A), (p) ikut terjawab dengan (B)-nya: baris ringkasan
+    `Formal` selalu tampil, juga untuk run yang lolos dan juga sesudah
+    keluaran test yang lolos disembunyikan (stdlib §7, belum dibuat).
+  Dijawab Damaera (2026-12-04): "Ya, verify dulu". Jadi (u) = (A), dan
+  (p) = (B). Ini mengubah (c) dan (d): tidak ada awalan `rule` dan
+  `reach`; empat jenis aturannya tetap.
+  Akibat yang ditemukan saat FV7: aturan awalannya sama dengan `test`,
+  jadi di file test fungsi yang bernama persis `verify` juga pemeriksaan
+  model, dan fungsi bantu `verify...` yang bertipe lain menjadi error
+  compile dengan saran mengganti namanya. Di luar file test `verify...`
+  tetap nama biasa (`Crypto.verifyRaw`).
+- **Tambahan (2026-12-04): (v) bentuk penanda larangan `_` (FV10).** (g)
+  memutuskan "penanda pada fungsi, error compile; bentuknya di FV10".
+  Yang ditemukan saat menyiapkannya:
+  - Atribut di Hex hari ini hanya ada pada tipe, konstruktor dan field
+    (`@deriving`, `@noShow`, `@noEq`, `@Json.key`); belum ada atribut
+    pada `let`.
+  - Di kedua contoh, `step` tidak memakai `| _ =>`, tetapi memakai `_`
+    untuk isi konstruktor: `(Cart, Checkout(_))`, dengan isi bertipe
+    `Actor.t`, sebuah variant. Itu sengaja: siapa yang boleh diputuskan
+    di fungsi `allowed`, yang menyebut setiap pelaku. Jadi larangannya
+    bukan "tidak ada `_` sama sekali", dan `allowed` serta fungsi bantu
+    lain yang dipanggil `step` juga harus kena.
+  - Aturan di file test wajar memakai `| _ => true` (contoh `Door` di
+    stdlib §7 begitu).
+  Opsi:
+  - (A) **Atribut pada tipe**, `@noWildcard` pada `type status` dan
+    `type action`: di kode yang bukan file test, sebuah lengan `switch`
+    tidak boleh menutup nilai tipe itu dengan `_` (juga `_` atas tuple
+    yang memuatnya, seperti `| _ =>` pada `switch (s.status, a)`).
+    Penulis memilih tipe mana yang dijaga, jadi `Checkout(_)` atas
+    `Actor.t` tetap boleh selama `Actor.t` tidak ditandai. Berlaku di
+    setiap `switch` atas tipe itu, `allowed` dan handler produksi
+    termasuk. Tanpa sintaks baru; sekeluarga dengan `@noShow`.
+  - (B) **Atribut pada fungsi**, `@total` pada `let step`: hanya
+    `switch` di badan fungsi itu; butuh posisi atribut baru (pada
+    `let`), aturan tambahan untuk `_` bersarang (hanya tingkat atas
+    yang dilarang), dan setiap fungsi bantu harus ditandai sendiri.
+  - (C) **Pada `switch`-nya**, misalnya `switch! (s, a)`: sintaks baru
+    per `switch`, paling mudah terlupa.
+  Usul: (A). Yang orang mau adalah "konstruktor baru di `action` atau
+  `status` memaksa setiap tempat yang memutuskan dibaca ulang"; itu
+  sifat tipenya, bukan sifat satu fungsi. Rinciannya, ikut usul: nama
+  pengikat (`| (Paid, a) => f(s, a)`) tetap boleh, karena nilainya
+  diteruskan; pesan error menyebut konstruktor yang tertelan `_`; file
+  test dikecualikan. Ini mengubah kata "pada fungsi" di (g).
+  Dijawab Damaera (2026-12-04): (A), atribut pada tipe, dengan nama
+  `@noWildcard`. Rinciannya sesuai usul.
 
 ## [2026-12-01] D268. File test dan field tipe `opaque` milik modulnya (stdlib §7 lawan compiler)
 - **Konteks:** stdlib §7: file test "sees its private items". Reference

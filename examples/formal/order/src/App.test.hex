@@ -53,7 +53,8 @@ let forget = ((app, _): checked): checked => (app, [])
 
 let whole = (rule: t => bool) => ((app, _): checked) => rule(app)
 
-// The rules across machines, checked by `verify` below.
+// The rules across machines, checked by
+// `verifyRulesHoldInEveryReachableApp` below.
 
 /** A session that has logged in owns no order as a guest any more. */
 let loggedInSessionsOwnNoGuestOrder = (app: t): bool =>
@@ -125,7 +126,7 @@ let loginTouchesOnlyItsOwn = (
   | _ => true
   }
 
-let verify = () =>
+let verifyRulesHoldInEveryReachableApp = () =>
   Formal.verify(
     ~init=(start(), []),
     ~actions,
@@ -146,9 +147,6 @@ let verify = () =>
       ("every open order can still be closed", whole(noOrderIsOpen)),
     ],
   )
-
-let testRulesHoldInEveryReachableApp = () =>
-  Test.equal(Formal.problems(verify()), [])
 
 let statusOf = (app: t, id: int): string =>
   switch app.orders->Map.get(id) {

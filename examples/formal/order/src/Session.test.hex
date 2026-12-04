@@ -23,7 +23,7 @@ let keepsItsSession = (s: t, _: action, r: result<t, error>): bool =>
   | Error(_) => true
   }
 
-let testRulesHoldInEverySession = () => {
+let verifyRulesHoldInEverySession = () => {
   let report = Formal.verify(
     ~init=make("s1"),
     ~actions,
@@ -33,5 +33,5 @@ let testRulesHoldInEverySession = () => {
     ~reach=[("a member can log in", isLoggedIn)],
     ~alwaysReach=[("a session can always log out", s => !isLoggedIn(s))],
   )
-  Test.equal(Formal.problems(report), [])
+  report
 }

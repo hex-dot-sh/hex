@@ -100,6 +100,14 @@ fn test_modules_are_offered_in_test_files_only() {
     assert_eq!(members, ["equal"]);
     let none = labels_in("main.hex", "let area = () => Test.eq$0\n");
     assert!(none.is_empty(), "{none:?}");
+    // Not what the compiler calls, which the library keeps for itself.
+    for source in [
+        "let testArea = () => Test.reg$0\n",
+        "let a = () => Formal.reg$0\n",
+    ] {
+        let kept = labels_in("geometry.test.hex", source);
+        assert!(kept.is_empty(), "{kept:?}");
+    }
 }
 
 #[test]

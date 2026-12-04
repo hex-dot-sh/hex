@@ -840,7 +840,7 @@ let goals = (
 }
 
 /**
-`verify(~init, ~actions, ~step, ...)` checks every state reachable from `init` by trying every action of `actions` in every state it reaches, breadth first, and returns its `report`. Each rule is a name and a function, and all are optional: `~always` must be true in every reached state, `~moves` for every step tried, `(before, action, what step returned)`, rejected ones too; `~reach` must be true in at least one reached state, and `~reachMove` for at least one step tried. `~alwaysReach` must be reachable from every reached state: from each, some state where it is true can still be reached, in zero steps or more. One run reports every rule broken, each once, with its own shortest trace; read them with `problems`, and fail the test with `Test.equal(Formal.problems(report), [])`.
+`verify(~init, ~actions, ~step, ...)` checks every state reachable from `init` by trying every action of `actions` in every state it reaches, breadth first, and returns its `report`. Each rule is a name and a function, and all are optional: `~always` must be true in every reached state, `~moves` for every step tried, `(before, action, what step returned)`, rejected ones too; `~reach` must be true in at least one reached state, and `~reachMove` for at least one step tried. `~alwaysReach` must be reachable from every reached state: from each, some state where it is true can still be reached, in zero steps or more. One run reports every rule broken, each once, with its own shortest trace; read them with `problems`. A function named `verify...` in a test file that returns the report is a model check, which fails when the report has a problem; in a `test...` function, fail the test with `Test.equal(Formal.problems(report), [])`.
 
 The bounds: a state outside `~within` is checked but not expanded. With `~maxDepth=n` the states `n` steps away are checked but not expanded, and the run says "every state up to n steps". `~maxStates` (1,000,000 when left out) is how many states may be stored; a run that needs more stops with a `TooManyStates` problem. `~canon` is applied to every state before it is compared and stored. A panic in `step`, a rule, `~within` or `~canon` is a `Panic` problem with its trace, and the run goes on. A state that was not expanded may have steps to a goal of `~alwaysReach` that nobody tried, so it is taken as able to reach one: a rule of `~alwaysReach` is broken only when that is certain within what was explored. Only a run given `~alwaysReach` tries the steps a second time, to search back from the goals.
 
@@ -850,7 +850,7 @@ It prints one line with its bounds and how many rules hold, a warning for the ac
 
 ```hex ignore
 // Counter.test.hex: a counter that goes up to 3 and back to 0
-let testCounter = () => {
+let verifyCounter = () => {
   let report = Formal.verify(
     ~init=0,
     ~actions=[Up, Reset],
@@ -865,7 +865,7 @@ let testCounter = () => {
   )
   // Prints: Formal.verify checked every reachable state, 4 states and 8
   // steps, at most 3 deep: 2 rules hold, 1 witness reached
-  Test.equal(Formal.problems(report), [])
+  report
 }
 ```
 */
@@ -1582,3 +1582,35 @@ pub let page = (
   lines->Array.push("```")
   `${lines->Array.join("\n")}\n`
 }
+
+// What the failure of a model check names for a problem.
+let problemName = (p: problem): string =>
+  switch p.kind {
+  | Reach | ReachMove => `witness "${p.rule}"`
+  | TooManyStates => "~maxStates"
+  | Panic =>
+    if p.rule == "step" || p.rule->String.startsWith("~") {
+      `a panic in ${p.rule}`
+    } else {
+      `a panic in rule "${p.rule}"`
+    }
+  | _ => `rule "${p.rule}"`
+  }
+
+// The compiler registers each `verify...` function of a test file with
+// this (D267 (c)): a test that fails when the report it returns has a
+// problem. `verify` printed each problem already, so the failure names
+// them and says how many there are; `at` is the place of the function.
+pub(package) let registerVerify = (
+  name: string,
+  f: () => report<'s, 'a, 'e>,
+  at: string,
+): unit => Test.registerUnit(name, () => {
+  let found = f().problems
+  let n = found->Array.length
+  if n > 0 {
+    let names = listed(found->Array.map(problemName))
+    let message = `the report has ${count(n, "problem", "problems")}, printed above: ${names}`
+    Test.failAt(message, at, false)
+  }
+})
