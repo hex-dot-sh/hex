@@ -612,7 +612,9 @@ Cara kerjanya (D267 (r) sampai (t)):
 - [ ] **FV25: Diagram dan tabel yang ikut.** Status sekarang disorot;
   sel tabel bisa diklik.
 - [ ] **FV26: Pelanggaran bisa diputar.** Tautan per pelanggaran,
-  maju, mundur, belok.
+  maju, mundur, belok. Di jejak A, B, C: klik B untuk berhenti di sana,
+  dan semua aksi yang mungkin dari B tampil sebagai tombol; memilih
+  satu membuat cabang baru dari B (ditegaskan Damaera, 2026-12-04).
 - [ ] **FV27: Banyak model dan `App`.** Halaman daftar model; untuk
   reducer akar, beberapa `~status` berdampingan.
 - [ ] **FV28: Halaman statis** (`hex verify --html <folder>`): halaman
