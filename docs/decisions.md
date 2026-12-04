@@ -181,6 +181,7 @@ Masih di sini (2026-11-14):
 | D329 | terbuka | bentuk deriving buatan pengguna (T401): `derive X for record where 'field: X`, intrinsik `Fields` dan `Constructors`, atribut sebagai fungsi di blok derive, `@named`, izin lewat `@deriving`; generator OpenAPI tinggal di compiler |
 | D330 | terbuka | bentuk kontrak route (T403): tipe record sebagai tabel dengan `@deriving(Http.Contract)`, `handlers` dan `client` di sampingnya, `Http.callError`, `hex api openapi` dan `hex api ts` |
 | D331 | terbuka | rincian konstruktor (T404): `Search` tanpa record di ekspresi dan pattern; konstruktor dipilih dari tipe yang diharapkan, juga yang tidak terlihat; `open` lawan nama lokal; `Html.Css` dibiarkan |
+| D332 | menunggu konfirmasi | satu alokasi yang lebih besar dari memori fisik mesin adalah `out of memory` (D214), juga di sistem yang overcommit; sudah dibuat di R23 (sisa B6) |
 
 ---
 
@@ -11774,3 +11775,35 @@ Masih di sini (2026-11-14):
 - **Yang harus diubah kalau diputuskan:** reference §6, §7 dan §9
   (T405), `docs/plan-m7.md` (T429, T430, T449).
 - **Status:** terbuka (usulan, 2026-12-04)
+
+## [2026-12-04] D332. Alokasi yang lebih besar dari memori mesin (sisa B6)
+- **Konteks:** D214 (A): ukuran yang bisa dihitung tetapi tidak bisa
+  dialokasikan mengakhiri program dengan `panic: out of memory` (status
+  101). Tetapi mimalloc meminta blok raksasa dengan `MAP_NORESERVE` di
+  sistem yang overcommit (macOS, dan Linux dengan `overcommit_memory` 0
+  atau 1, bawaannya), jadi permintaan 100 TB diberi. Halamannya baru
+  dibuat saat ditulis, dan `"a"->String.padStart(100000000000000, "x")`,
+  `"abcdefgh"->String.repeat(1000000000000)` (8 TB) dan
+  `Array.make(10000000000000, 0)` menulis sampai sistem membunuh
+  prosesnya (diukur di macOS: RSS naik terus, ruang virtual 98 TB).
+  Spec dan D214 tidak menyebut batas selain ruang alamat.
+- **Opsi:**
+  - (a) Satu alokasi yang ukurannya bisa datang dari angka program
+    (buffer array dan `bytes`, string yang diberi ukuran sebelum ditulis,
+    blok besar arena) dan lebih besar dari memori fisik
+    (`sysconf(_SC_PHYS_PAGES)` kali ukuran halaman, dibaca sekali) adalah
+    `out of memory`. Di bawah 1 GiB hanya satu perbandingan dengan
+    konstanta; objek biasa tidak dicek.
+  - (b) Seperti (a), dengan memori fisik ditambah swap, seperti heuristik
+    overcommit Linux. Swap di macOS tumbuh sendiri, jadi angkanya tidak
+    tetap.
+  - (c) Tidak ada batas; sistem yang memutuskan (seperti sekarang).
+- **Usulan:** (a). Satu nilai yang lebih besar dari seluruh memori mesin
+  tidak pernah bisa dipakai; batasnya mudah dijelaskan dan sama di kedua
+  sistem. Alokasi kecil-kecil yang bersama-sama melebihi memori tetap
+  urusan sistem, seperti di Go.
+- **Catatan:** `Array.make(Int.maxValue, ())` tidak tersentuh: elemen
+  `unit` tidak butuh memori, jadi `make` menjalankan `push` 2^63 kali.
+  Itu butuh batas panjang array (JS: 2^32 − 1), keputusan sendiri yang
+  belum dibuat (catatan B6 di `docs/plan-m6.md`).
+- **Status:** menunggu konfirmasi (2026-12-04); (a) sudah dibuat di R23.

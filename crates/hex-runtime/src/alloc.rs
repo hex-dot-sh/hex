@@ -4,6 +4,7 @@
 //! allocator. The runtime's own Rust values still use the system's.
 
 use libmimalloc_sys::{mi_free, mi_zalloc, mi_zalloc_aligned};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The alignment of an array's buffer, enough for any element.
 pub const BUFFER_ALIGN: usize = 16;
@@ -22,6 +23,53 @@ pub unsafe fn object(size: usize) -> *mut u8 {
         crate::panic::panic_message("out of memory", None);
     }
     memory
+}
+
+/// Below this many bytes an allocation is not compared with the
+/// machine's memory: one comparison with a constant on the common path.
+const LARGE: usize = 1 << 30;
+
+/// Panics with `out of memory` for one allocation of more bytes than the
+/// machine has (B6, D332). mimalloc asks the system for a huge block with
+/// `MAP_NORESERVE` where it overcommits (Linux by default, macOS), so a
+/// block of 100 TB is given, pages come one by one as they are written,
+/// and `String.repeat`, `padStart` or `Array.make` wrote until the system
+/// killed the process instead of failing as D214 says.
+///
+/// Called where a size can come from a program's own number: [`buffer`]
+/// (arrays, `bytes`), a string the runtime sizes before writing it
+/// (`string::new_uninit`) and an arena's large block. Not in [`object`],
+/// whose sizes are the compiler's own, so that path keeps its
+/// instructions.
+#[inline(always)]
+pub fn refuse_past_memory(size: usize) {
+    if size > LARGE && size > memory() {
+        crate::panic::panic_message("out of memory", None);
+    }
+}
+
+/// The bytes of physical memory, read once; unknown is no limit.
+#[cold]
+#[inline(never)]
+fn memory() -> usize {
+    static MEMORY: AtomicUsize = AtomicUsize::new(0);
+    let known = MEMORY.load(Ordering::Relaxed);
+    if known != 0 {
+        return known;
+    }
+    // SAFETY: `sysconf` only reads.
+    let (pages, page) = unsafe {
+        (
+            libc::sysconf(libc::_SC_PHYS_PAGES),
+            libc::sysconf(libc::_SC_PAGESIZE),
+        )
+    };
+    let total = match (usize::try_from(pages), usize::try_from(page)) {
+        (Ok(pages), Ok(page)) if pages > 0 && page > 0 => pages.saturating_mul(page),
+        _ => usize::MAX,
+    };
+    MEMORY.store(total, Ordering::Relaxed);
+    total
 }
 
 /// Gives back what [`object`] gave.
@@ -43,6 +91,7 @@ pub unsafe fn buffer(size: usize) -> *mut u8 {
     if size == 0 {
         return std::ptr::null_mut();
     }
+    refuse_past_memory(size);
     crate::prof::allocated(size);
     let memory = mi_zalloc_aligned(size, BUFFER_ALIGN) as *mut u8;
     if memory.is_null() {
@@ -58,4 +107,20 @@ pub unsafe fn buffer(size: usize) -> *mut u8 {
 /// `memory` must come from [`buffer`], not null, and not be used again.
 pub unsafe fn free_buffer(memory: *mut u8) {
     mi_free(memory.cast());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_machines_memory_is_known_and_below_it_is_allowed() {
+        // D332: the limit is the physical memory, read once; a large but
+        // ordinary size passes.
+        let total = memory();
+        assert!(total > LARGE, "{total}");
+        assert_eq!(memory(), total);
+        refuse_past_memory(LARGE + 1);
+        refuse_past_memory(16);
+    }
 }
