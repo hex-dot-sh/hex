@@ -1,4 +1,4 @@
-//! The `hex` command: build, dev, test, prof, db, fmt, `html-to-hex`, and `lsp`
+//! The `hex` command: new, init, build, dev, test, prof, db, fmt, `html-to-hex`, and `lsp`
 //! for editors. `build`
 //! and `dev` also run in a package directory (D45), `test` only there.
 //!
@@ -21,6 +21,7 @@ mod link;
 mod lsp;
 mod migrations;
 mod native;
+mod new;
 mod package;
 mod prof;
 mod publish;
@@ -31,6 +32,8 @@ const USAGE: &str = "\
 hex - the Hex language toolchain
 
 Usage:
+  hex new [--lib] <name>             Make a package in a new folder
+  hex init [--lib] [--name <name>]   Make a package in this folder
   hex add <package>[@<version>]      Add a dependency, then update hex.lock
   hex add --git <url> [--tag t|--rev r|--branch b] [--dir d] [--as M]
   hex add <host>/<path>[@<ref>]      Add a dependency from a git repository
@@ -92,6 +95,8 @@ fn run(args: &[String]) -> ExitCode {
             println!("hex {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        Some("new") => new::run_new(&args[1..]),
+        Some("init") => new::run_init(&args[1..]),
         Some("add") => add::run(&args[1..]),
         Some("build") => build::run(&args[1..]),
         Some("fmt") => fmt::run(&args[1..]),
@@ -108,6 +113,8 @@ fn run(args: &[String]) -> ExitCode {
         Some("lsp") => lsp::run(&args[1..]),
         None | Some("help" | "--help" | "-h") => match args.get(1).map(String::as_str) {
             None => cli::help(USAGE),
+            Some("new") => cli::help(new::NEW_HELP),
+            Some("init") => cli::help(new::INIT_HELP),
             Some("add") => cli::help(add::HELP),
             Some("build") => cli::help(build::HELP),
             Some("dev") => cli::help(dev::HELP),

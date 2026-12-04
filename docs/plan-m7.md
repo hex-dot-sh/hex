@@ -644,12 +644,68 @@ T447 checker dan build, T448 hanya `hex-cli`, T449 pesan checker.
   panggilannya; mengubah file meng-compile ulang pemakainya
   (`HEX_BUILD_STATS`); `hex publish` membawa filenya; program di landing
   page dibaca dari `samples/` dan test pembandingnya dihapus.
-- [ ] **T448: `hex new` dan `hex init`** (D327). Menurut keputusannya.
+- [x] **T448: `hex new` dan `hex init`** (D327). Menurut keputusannya.
   Test: e2e yang membuat paket lalu menjalankan `hex build`, `hex test`
   dan `hex fmt --check` di dalamnya, untuk program dan `--lib`; snapshot
   error (nama yang tidak sah, folder yang sudah berisi `hex.toml`);
   `hex help new`. `/install` dan uji asap rilis (REL5 di
   `docs/plan-release.md`) memakainya.
+
+  Catatan hasil (2026-12-04), hanya `hex-cli` (`src/new.rs`) dan
+  `site/web/content/install.md`:
+  - **Perintah:** `hex new [--lib] <nama>` membuat folder baru dan
+    `hex init [--lib] [--name <nama>]` mengisi folder yang sedang
+    dibuka. Isinya `hex.toml` (`name`, `version = "0.1.0"`, `hex`),
+    `src/main.hex` (`pub let greeting` dan `pub let main`) dan
+    `src/main.test.hex`, dan `.gitignore` (`target/` dan binarynya);
+    `--lib` menulis `src/greeting.hex` dan `src/greeting.test.hex` tanpa
+    `main`, dan `.gitignore` hanya `target/`. Tanpa `git init` dan tanpa
+    templat web. Semua file sudah dalam tata letak `hex fmt`. `hex help
+    new`, `hex help init` dan baris di `hex help`.
+  - **Pesan error** (status 1, menyebut apa yang bisa dilakukan): nama
+    yang bukan nama paket (aturan `[package].name` di `hex.toml`; satu
+    test menjaga keduanya tetap sama), folder atau file yang sudah ada
+    di `hex new`, `hex.toml` yang sudah ada di `hex init`. Kesalahan
+    baris perintah (tanpa nama, opsi tidak dikenal, argumen lebih)
+    status 2 dengan baris usage, seperti perintah lain.
+  - **Hal yang tidak dijawab D327 dan dipilih di sini** (rinciannya
+    kecil; ubah kalau tidak cocok):
+    1. `hex init` memberi nama paket dari nama foldernya; kalau itu
+       bukan nama yang sah, errornya menyarankan `--name <nama>` (opsi
+       itu hanya ada di `hex init`).
+    2. Tidak ada yang ditimpa: kalau `hex.toml`, `src/main.hex` atau test
+       yang akan ditulis sudah ada, `hex init` menyebut file pertamanya
+       dan tidak menulis apa pun. Hanya `.gitignore` yang sudah ada
+       dibiarkan apa adanya (tidak ditimpa, tidak ditambah).
+    3. `src` dan `target` bukan nama paket yang boleh: binary program
+       bernama `src` bertabrakan dengan foldernya.
+    4. Nama modul pustaka tetap `greeting` (nama paket seperti `my-lib`
+       bukan nama modul); dari paket lain dipakai sebagai
+       `MyLib.Greeting.greeting`.
+    5. `hex new` gagal menulis → folder yang baru dibuatnya dihapus.
+  - **Test** (`tests/new.rs`, tujuh, dan tiga di `new.rs`): paket
+    program lalu `hex build`, jalankan binarynya, `hex test` dan
+    `hex fmt`; paket `--lib` lalu `hex test` dan `hex fmt`, dan satu
+    program dari paket lain yang membangun terhadapnya lewat `path`;
+    `hex init` untuk program, `--lib` dan `--name`, dan `.gitignore`
+    yang sudah ada; snapshot error (nama tidak sah, folder ada,
+    `hex.toml` ada, file di jalan), snapshot kesalahan baris perintah,
+    dan snapshot `hex help new` dan `hex help init`.
+  - **`hex fmt --check` tidak ada** (`hex fmt` tanpa opsi, D18): test
+    menjalankan `hex fmt` dan memeriksa bahwa tidak ada file yang
+    berubah.
+  - **`/install`** (`site/web/content/install.md`): bagian paket memakai
+    `hex new hello`, `hex build`, `hex test` dan menyebut `--lib`;
+    halamannya tidak menambah tautan. Uji asap rilis (REL5) tidak
+    dikerjakan.
+  - **Belum:** baris `hex new` dan `hex init` di tabel perintah overview
+    adalah bagian T405 (sesi lain). Di paket `--lib`, `hex build` dan
+    `hex doc` berhenti dengan "has no `src/main.hex`" (perilaku yang
+    sudah ada, `hex doc` tidak mengenal pustaka).
+  - **Verifikasi:** `cargo fmt`, `cargo clippy --all-targets` bersih;
+    `cargo test --no-fail-fast` penuh lolos semua, termasuk
+    `docs_site_builds`; tanpa codegen atau runtime, jadi tanpa guard
+    benchmark dan tanpa cek Linux. Satu build debug, tanpa `--release`.
 - [ ] **T449: Pesan error di sekitar `open`** (D322 butir 7; WEB7,
   WEB12). Tanpa aturan baru: kalau sebuah nama yang dipakai datang dari
   `open` dan modul itu sendiri mendefinisikan nama yang sama lebih bawah

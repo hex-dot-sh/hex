@@ -1,0 +1,38 @@
+---
+source: crates/hex-cli/tests/new.rs
+expression: shown
+---
+$ hex new
+hex new: give the package's name
+usage: hex new [--lib] <name>
+run `hex new --help` for more
+
+$ hex new a b
+hex new: unexpected argument `b`
+usage: hex new [--lib] <name>
+run `hex new --help` for more
+
+$ hex new --bogus a
+hex new: unknown option `--bogus`
+usage: hex new [--lib] <name>
+run `hex new --help` for more
+
+$ hex new --name a
+hex new: unknown option `--name`
+usage: hex new [--lib] <name>
+run `hex new --help` for more
+
+$ hex init extra
+hex init: unexpected argument `extra`; `hex init` works in the current folder, and `hex new extra` makes a new one
+usage: hex init [--lib] [--name <name>]
+run `hex init --help` for more
+
+$ hex init --name
+hex init: `--name` needs a package name
+usage: hex init [--lib] [--name <name>]
+run `hex init --help` for more
+
+$ hex init --bogus
+hex init: unknown option `--bogus`
+usage: hex init [--lib] [--name <name>]
+run `hex init --help` for more

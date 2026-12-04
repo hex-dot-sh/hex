@@ -46,7 +46,19 @@ hex build hello.hex   # writes ./hello
 hex dev hello.hex     # builds and runs it again at every save
 ```
 
-A package is a folder with a `hex.toml` and its files in `src/`:
+A package is a folder with a `hex.toml` and its files in `src/`. `hex new`
+makes one that builds and passes its test as it is, and `hex init` makes
+one of the folder you are in:
+
+```bash
+hex new hello
+cd hello
+hex build && ./hello
+hex test
+```
+
+The `hex.toml` it writes names the package, and `src/` has `main.hex` and a
+test file beside it:
 
 ```toml
 [package]
@@ -56,7 +68,8 @@ hex = "0.1"
 ```
 
 `hex build` in that folder writes the program, `hex test` runs the tests of
-the `.test.hex` files, and `hex fmt` formats them. `hex lsp` is the language
+the `.test.hex` files, and `hex fmt` formats them. `hex new --lib` makes a
+library for other packages, without a `main`. `hex lsp` is the language
 server for an editor, and `hex help` lists every command.
 
 ## Next

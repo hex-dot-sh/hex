@@ -1,0 +1,51 @@
+---
+source: crates/hex-cli/tests/new.rs
+expression: shown
+---
+$ hex new my app
+hex new: `my app` is not a valid package name
+  the name is the binary's file name: letters, digits, '-' and '_', starting with a letter or digit, as in "todo-api"
+
+$ hex new _x
+hex new: `_x` is not a valid package name
+  the name is the binary's file name: letters, digits, '-' and '_', starting with a letter or digit, as in "todo-api"
+
+$ hex new a/b
+hex new: `a/b` is not a valid package name
+  the name is the binary's file name: letters, digits, '-' and '_', starting with a letter or digit, as in "todo-api"
+
+$ hex new src
+hex new: `src` cannot name a package: the binary `src` and the package's folder `src/` would have the same name
+  choose another name, as in "src-app"
+
+$ hex new target
+hex new: `target` cannot name a package: the binary `target` and the package's folder `target/` would have the same name
+  choose another name, as in "target-app"
+
+$ hex new 
+hex new: the name is empty
+  the name is the binary's file name: letters, digits, '-' and '_', starting with a letter or digit, as in "todo-api"
+
+$ hex new taken
+hex new: `taken` already exists
+  to make a package in a folder that is there, run `hex init` in it, or choose another name
+
+$ hex new file
+hex new: `file` already exists
+  to make a package in a folder that is there, run `hex init` in it, or choose another name
+
+$ hex init
+hex init: `hex.toml` is here already, so this folder is a package
+
+$ hex init
+hex init: `src/main.hex` is there already, and this command does not overwrite files
+  nothing was written
+
+$ hex init
+hex init: `spaced out` is not a valid package name
+  the name is the binary's file name: letters, digits, '-' and '_', starting with a letter or digit, as in "todo-api"
+  name the package with `hex init --name <name>`
+
+$ hex init --name src
+hex init: `src` cannot name a package: the binary `src` and the package's folder `src/` would have the same name
+  choose another name, as in "src-app"

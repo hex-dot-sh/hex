@@ -1,0 +1,83 @@
+---
+source: crates/hex-cli/tests/new.rs
+expression: shown
+---
+$ hex help new
+hex new - make a package in a new folder
+
+Usage: hex new [--lib] <name>
+
+Makes the folder `<name>` with a package in it: `hex.toml`, `src/main.hex`
+with a `pub let main`, a test file beside it, and a `.gitignore`. It
+builds with `hex build` and passes `hex test` as it is (a library has no
+program to build, and passes `hex test`). It does not run `git init`.
+
+`<name>` is the package's name, and the binary's file name: letters,
+digits, `-` and `_`, starting with a letter or digit, as in `todo-api`.
+It is an error when the folder exists already; `hex init` makes a package
+in a folder that does.
+
+Options:
+  --lib   A library, for other packages: `src/greeting.hex` and its test
+          file, and no `src/main.hex`.
+
+$ hex new --help
+hex new - make a package in a new folder
+
+Usage: hex new [--lib] <name>
+
+Makes the folder `<name>` with a package in it: `hex.toml`, `src/main.hex`
+with a `pub let main`, a test file beside it, and a `.gitignore`. It
+builds with `hex build` and passes `hex test` as it is (a library has no
+program to build, and passes `hex test`). It does not run `git init`.
+
+`<name>` is the package's name, and the binary's file name: letters,
+digits, `-` and `_`, starting with a letter or digit, as in `todo-api`.
+It is an error when the folder exists already; `hex init` makes a package
+in a folder that does.
+
+Options:
+  --lib   A library, for other packages: `src/greeting.hex` and its test
+          file, and no `src/main.hex`.
+
+$ hex help init
+hex init - make a package in the current folder
+
+Usage: hex init [--lib] [--name <name>]
+
+Writes what `hex new` writes into the folder it runs in: `hex.toml`,
+`src/main.hex` with a `pub let main`, a test file beside it, and a
+`.gitignore`. The package is named after the folder; `--name` names it
+otherwise, with letters, digits, `-` and `_`, starting with a letter or
+digit.
+
+It is an error when the folder has a `hex.toml` already, and it never
+overwrites a file: when a file it would write is there, it says which and
+writes nothing. A `.gitignore` that is there is left as it is. It does
+not run `git init`.
+
+Options:
+  --lib          A library, for other packages: `src/greeting.hex` and
+                 its test file, and no `src/main.hex`.
+  --name <name>  The package's name, in place of the folder's.
+
+$ hex init -h
+hex init - make a package in the current folder
+
+Usage: hex init [--lib] [--name <name>]
+
+Writes what `hex new` writes into the folder it runs in: `hex.toml`,
+`src/main.hex` with a `pub let main`, a test file beside it, and a
+`.gitignore`. The package is named after the folder; `--name` names it
+otherwise, with letters, digits, `-` and `_`, starting with a letter or
+digit.
+
+It is an error when the folder has a `hex.toml` already, and it never
+overwrites a file: when a file it would write is there, it says which and
+writes nothing. A `.gitignore` that is there is left as it is. It does
+not run `git init`.
+
+Options:
+  --lib          A library, for other packages: `src/greeting.hex` and
+                 its test file, and no `src/main.hex`.
+  --name <name>  The package's name, in place of the folder's.
