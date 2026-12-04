@@ -5321,8 +5321,20 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
     atas Postgres melayani pencarian dan `/api/notes` dengan seed sekali.
     Tidak ada bug compiler, runtime atau stdlib yang ditemukan; codegen
     dan runtime tidak tersentuh.
-  - Belum: cek akhir fase (suite benchmark penuh, Linux penuh arm64 dan
-    x86-64) dan angka `docs/bench/m6.md`.
+  - **Cek akhir fase (2026-12-04, commit `498f3fa`):** lolos; lihat di
+    bawah dan "Cek akhir fase M6" di `docs/bench/m6.md`.
+
+**Selesai; cek penuh akhir fase lolos (2026-12-04):** satu cek untuk F4b,
+F5, F5b, F6b, F7 dan F8, pada commit `498f3fa` dari klon bersih.
+`cargo test` penuh di macOS (1213 lolos) dan Postgres (21, termasuk
+`m6_acceptance`); Linux penuh di arm64; Linux x86-64 (diemulasi) dengan
+sifat emulator yang sama dengan F1–F4, dan `a_thousand_event_streams`
+serta `websockets_over_the_wire` yang sekali gagal di bawah beban emulasi
+dan lolos 3 dari 3 kali sendirian; dan `bench/check.sh` penuh di macOS
+tanpa regresi setelah A/B langsung (`records.read` dan `iter.chain`,
+compiler T229 dan sekarang sama). Baseline tidak diubah; hitungan
+`records.*` di baseline stats Linux masih dari sebelum T258/T259. Angka
+akhir M6 terhadap Go dan Rust ada di `docs/bench/m6.md`.
 
 ### Perbaikan di luar fase
 
