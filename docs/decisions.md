@@ -177,6 +177,7 @@ Masih di sini (2026-11-14):
 | D325 | terbuka | string beberapa baris: template string boleh melintasi baris, mengubah D23 (M7, T446) |
 | D326 | terbuka | isi file saat compile: satu file per panggilan sebagai `string` atau `Bytes`, atau seluruh folder untuk `Http.static` (M7, T447) |
 | D327 | terbuka | `hex new` dan `hex init`: paket baru dengan `hex.toml`, `src/main.hex` dan satu test (M7, T448) |
+| D328 | terbuka | `Ui` yang digerakkan server di desktop dan mobile: bentuk `Htmx.Component` dengan pohon `Ui`, klien tipis sebagai pengganti port compiler ke mobile; syarat penjaga pintu di plan-m8 (M8) |
 
 ---
 
@@ -11256,3 +11257,73 @@ Masih di sini (2026-11-14):
 - **Usulan:** (c), dengan `--lib` saja; tanpa templat web dan tanpa
   `git init`. Paket yang dihasilkan lolos `hex build` dan `hex test`.
 - **Status:** terbuka (M7, T443; dibuat di T448)
+
+## [2026-12-04] D328. `Ui` yang digerakkan server di desktop dan mobile
+- **Konteks:** `Htmx.Component` (D149, T232, selesai 2026-12-01) sudah
+  UI yang digerakkan server untuk web: `update` jalan di server, `model`
+  ikut di halaman bertanda tangan, tiap `msg` satu request, server tidak
+  menyimpan apa pun, dan state lokal pengunjung dipegang `Var`. M8 (D172)
+  merencanakan `Ui` yang jalan di client (`App` dengan `Cmd`), dan D172
+  butir 5 memutuskan (b): kedua bentuk dibiarkan berbeda. Damaera
+  menanyakan UI yang digerakkan server lintas-platform (2026-12-04).
+- **Bentuknya:** komponen berbentuk seperti `Htmx.Component` yang
+  `view`-nya mengembalikan pohon `Ui`. Web menerima HTML seperti
+  sekarang. Desktop dan mobile memakai klien tipis: renderer M8 ditambah
+  protokol, tanpa kode app di dalamnya. Tiap event menjadi satu request
+  berisi `model` bertanda tangan dan `msg`; jawabannya `model` baru dan
+  patch pohon. Mode lokal (`App`, untuk app yang harus jalan tanpa
+  jaringan) tetap ada, dan keduanya memakai pohon dan renderer yang
+  sama. Ini sejalan dengan D172 butir 5 (b), bukan membukanya lagi.
+- **Yang didapat:**
+  - Compiler dan runtime tidak perlu di-port ke iOS dan Android (T319):
+    kliennya hanya renderer, yang ditulis di Rust dan di-cross-compile.
+    Tidak ada kode Hex di perangkat, jadi juga tidak ada scheduler Hex
+    yang berebut thread utama di sana.
+  - Web interaktif tanpa wasm (D172 butir 3), dengan cara yang sudah
+    jalan.
+  - `update` boleh memanggil database langsung, seperti D149.
+  - Perubahan UI tidak butuh rilis ulang ke app store.
+- **Kenapa desain `Ui` sudah dekat:** handler adalah nilai pesan, bukan
+  closure, jadi pohon bisa dikirim; state lokal (hover, `pressed`,
+  transisi, posisi scroll, teks yang sedang diketik) sudah dipegang
+  renderer, jadi umpan balik visual tidak butuh round trip; dan beda
+  pohon (T305) langsung menjadi patch.
+- **Harganya:**
+  - Latensi di tiap interaksi yang tidak bisa ditangani renderer
+    sendiri. Perlu padanan `Var` untuk state lokal seperti buka-tutup.
+  - Tidak jalan tanpa jaringan.
+  - Versi protokol: app lama yang masih terpasang menerima pohon dari
+    server baru, termasuk primitif yang belum dikenalnya. Butuh
+    negosiasi versi sejak awal.
+  - Gestur, seret dan editor tidak cocok.
+  - Daftar panjang butuh protokol halaman (muat lagi saat ujung
+    tercapai).
+- **Pertanyaan dan opsi:**
+  - **1. Dibuat atau tidak.**
+    - (a) Ya, sebagai mode kedua di samping `App` lokal.
+    - (b) Ya, dan mobile hanya lewat klien tipis: T319 tidak dikerjakan.
+    - (c) Tidak; yang digerakkan server hanya web lewat
+      `Htmx.Component`.
+  - **2. Kapan.**
+    - (a) Di dalam M8.
+    - (b) Milestone sendiri sesudah renderer desktop jadi; M8 hanya
+      menjaga pintunya (syarat di bawah).
+  - **3. State.**
+    - (a) Tanpa state di server, cara D149.
+    - (b) Koneksi tetap dengan state per pengunjung, cara LiveView.
+      D101 menolaknya untuk web.
+  - **4. Klien.**
+    - (a) Cangkang per app.
+    - (b) Satu klien umum yang membuka app apa saja lewat URL. Itu pada
+      dasarnya browser, dan berisiko ditolak app store.
+- **Syarat yang menjaga pintunya di M8** (murah; sudah masuk ke
+  `docs/plan-m8.md` sebagai usulan):
+  - pohon `Ui` dan patch-nya bisa diserialkan, dengan nomor versi di
+    formatnya (T303, T305);
+  - crate renderer tidak bergantung pada scheduler Hex (F4);
+  - keputusan mobile (D175, T318) menimbang klien tipis sebagai
+    pengganti T319.
+- **Usulan:** 1(a), dengan (b) ditimbang di D175; 2(b); 3(a); 4(a).
+  Urutannya: web (sudah ada), desktop sesudah renderernya jadi, lalu
+  mobile lewat klien tipis.
+- **Status:** terbuka (2026-12-04).

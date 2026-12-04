@@ -97,16 +97,24 @@ Sama dengan M6, ditambah:
 - **Dependency besar ditanyakan.** `taffy`, `wgpu`, `winit`, mesin teks
   dan `accesskit` masing-masing dicatat sebagai keputusan sebelum
   dipakai.
+- **Pintu untuk mode server tetap terbuka** (usulan; D328 masih
+  terbuka). `Ui` yang digerakkan server di desktop dan mobile tidak
+  dibuat di M8, tetapi tiga hal dijaga supaya bisa menyusul tanpa
+  membongkar: pohon `Ui` dan patch-nya bisa diserialkan dengan nomor
+  versi di formatnya (T303, T305); crate renderer tidak bergantung pada
+  scheduler Hex (F4); dan keputusan mobile menimbang klien tipis sebagai
+  pengganti port compiler (T318).
 
 ## Keputusan
 
 | Keputusan | Status | Yang menunggu |
 | --- | --- | --- |
-| D172 | sebagian diputuskan | diputuskan: elemen bergaya RN, modul terpisah dari `Html`, bukan WebView, desktop digambar sendiri, style cara RN dengan tema sebagai record, transisi sebagai properti style. Terbuka: web interaktif (3), HTML semantik (4), hubungan dengan D149 (5), urutan target (6) |
+| D172 | sebagian diputuskan | diputuskan: elemen bergaya RN, modul terpisah dari `Html`, bukan WebView, desktop digambar sendiri, style cara RN dengan tema sebagai record, transisi sebagai properti style, bentuk program dibiarkan berbeda dari D149 (butir 5 (b), 2026-12-01). Terbuka: web interaktif (3), HTML semantik (4), urutan target (6) |
 | D173 | belum ditulis | rincian web interaktif menurut D172 butir 3 (T310) |
 | D174 | belum ditulis | tumpukan gambar desktop: layout, gambar dan mesin teks (T306, T312) |
 | D175 | belum ditulis | mobile: iOS dulu atau Android dulu, gambar sendiri atau campuran dengan widget platform (D172 butir 1(d)), dan cangkang tanpa FFI ke C (T318) |
 | D188 | diputuskan | test tingkat pohon untuk `Ui` di M8 (T305a, T317); pustaka test web cara Phoenix di M7 (sementara). Kosakata bersama masih usulan |
+| D328 | terbuka | `Ui` yang digerakkan server di desktop dan mobile (bentuk `Htmx.Component` dengan pohon `Ui`, klien tipis). Tidak dibuat di M8; syarat penjaga pintunya ada di "Cara kerja", T305, T313 dan T318 |
 
 ## Arsitektur M8
 
@@ -336,7 +344,9 @@ Untuk kerja dan test:
   untuk daftar, dan `Ui.lazy`. Test: properti (terapkan beda ke pohon lama
   menghasilkan pohon baru) dengan `Fuzz`, `lazy` yang tidak memanggil
   `view` untuk nilai yang sama, dan benchmark kecil di `bench/` untuk
-  pohon dengan 10.000 simpul.
+  pohon dengan 10.000 simpul. Pohon dan daftar operasinya bisa diserialkan
+  dan dibaca kembali, dengan nomor versi di formatnya (D328); test: pohon
+  yang ditulis lalu dibaca lagi sama dengan aslinya.
 - [ ] **T305a: Test tingkat pohon untuk pengguna** (D188). `App.test`
   menjalankan `init`, `update` dan `view` tanpa jendela dan tanpa
   renderer. Test mencari elemen menurut `role`, label atau teks, mengirim
@@ -407,9 +417,11 @@ Desktop digambar sendiri (D172): satu renderer untuk macOS dan Linux.
 - [ ] **T313: Jendela dan input.** Pembuatan jendela, loop event, papan
   ketik, mouse, scroll dan ukuran/skala layar (HiDPI) di macOS dan Linux,
   dihubungkan ke `App` (T304). Jembatannya ditulis di Rust di crate
-  `hex-ui`, tanpa membuka FFI C ke pengguna. Test: otomatis untuk
-  perutean event pada renderer palsu; jendela sebenarnya diuji lewat
-  skrip `--quick`.
+  `hex-ui`, tanpa membuka FFI C ke pengguna. Bagian renderer di `hex-ui`
+  tidak bergantung pada scheduler Hex: ia menerima pohon dan patch dan
+  mengembalikan event, supaya bisa dipakai klien tipis (D328). Test:
+  otomatis untuk perutean event pada renderer palsu; jendela sebenarnya
+  diuji lewat skrip `--quick`.
 - [ ] **T314: Gambar.** Kotak, border, radius, warna, `Image`, klip,
   scroll dan `transform` dengan satu renderer sesuai D174, dan varian
   `hover`, `focus` dan `pressed` dari state yang dipegang renderer.
@@ -448,8 +460,11 @@ tanpa FFI ke C. Ia berjalan sesudah F4, dan boleh berhenti di T318.
   cangkang (Swift atau Kotlin yang dihasilkan, memanggil binary Hex
   sebagai pustaka), bagaimana tanpa FFI ke C, penandatanganan dan
   distribusi, dan apakah M8 cukup sampai satu layar di simulator atau
-  emulator. Boleh berhenti: kalau biayanya tidak sepadan, mobile pindah
-  ke milestone sendiri (seperti Windows, D113) dan M8 selesai di F4.
+  emulator. Ditimbang juga: klien tipis yang digerakkan server (D328)
+  sebagai pengganti T319, karena kliennya hanya renderer di Rust dan
+  tidak butuh compiler atau runtime Hex di perangkat. Boleh berhenti:
+  kalau biayanya tidak sepadan, mobile pindah ke milestone sendiri
+  (seperti Windows, D113) dan M8 selesai di F4.
 - [ ] **T319: Target compiler** untuk platform terpilih: triple, linker,
   runtime tanpa fitur yang tidak ada di sana, dan binary sebagai pustaka.
   Test: program non-UI dijalankan di simulator atau emulator.
@@ -474,9 +489,9 @@ tanpa FFI ke C. Ia berjalan sesudah F4, dan boleh berhenti di T318.
 
 ## Urutan dan ketergantungan
 
-- **Sebelum M8, di M6:** D172 butir 5 (bentuk program disamakan dengan
-  D149 atau tidak) dijawab sebelum T232 dikerjakan. Ini satu-satunya
-  bagian rencana ini yang menyentuh milestone berjalan.
+- **Sudah dijawab di M6:** D172 butir 5 diputuskan (b) pada 2026-12-01,
+  dan T232 selesai dengan bentuknya sendiri (`Htmx.Component`). Bentuk
+  `App` di sini tidak harus mengikutinya.
 - **Mulai setelah M7.** M8 tidak butuh lapisan refleksi, tetapi dikerjakan
   satu per satu setelah M7 supaya tidak ada dua milestone yang menyentuh
   compiler bersamaan.
@@ -502,6 +517,9 @@ tanpa FFI ke C. Ia berjalan sesudah F4, dan boleh berhenti di T318.
   keyframe umum, pegas, dan yang digerakkan gestur.
 - **WebView:** bukan renderer (ditolak di D172), dan bukan elemen di
   dalam pohon.
+- **`Ui` yang digerakkan server di desktop dan mobile** (D328, terbuka):
+  protokol, klien tipis dan komponen server dengan pohon `Ui`. M8 hanya
+  menjaga pintunya.
 - **Navigasi platform:** tumpukan layar, gestur kembali, tab bawaan.
 - **Grafis 3D dan video.**
 - **Hot reload dengan state tetap:** `hex dev` memuat ulang dari awal.
