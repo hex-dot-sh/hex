@@ -1,0 +1,8 @@
+// A route's path is written once, here; `Http.href` gives it.
+let testEachRouteHasItsPath = () => {
+  Test.equal(Http.href(Home), "/")
+  Test.equal(Http.href(Note({id: 3})), "/notes/3")
+  Test.equal(Http.href(Search({q: "a b"})), "/search?q=a+b")
+  Test.equal(Http.href(ApiNotes({q: ?None})), "/api/notes")
+  Test.equal(Http.href(Progress({id: 2})), "/uploads/2/progress")
+}

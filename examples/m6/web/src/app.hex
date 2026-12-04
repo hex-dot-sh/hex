@@ -1,9 +1,14 @@
-// The answers to the routes of `Routes`, and the router around them: the
-// middleware, the public folder, and the page for a path no route takes.
+// The answers to the routes of `Contract.Routes`, and the router around
+// them: the middleware, the public folder, and the page for a path no
+// route takes.
 
-pub type config = {
+/** What the router needs: the database (of any driver), and the rest. */
+pub type config<'d> = {
+  db: Sql.t<'d>,
   key: Http.Cookie.key,
   uploads: Uploads.store,
+  // The folder the uploaded files are saved in.
+  folder: string,
   hub: Chat.hub,
   // How long each step of the work on an upload takes, in milliseconds,
   // so its progress can be seen.
@@ -15,24 +20,39 @@ pub type appError =
   | Unauthorized
   | NotFound
   | Form(Http.httpError)
+  | Database(Sql.sqlError)
+  | Saving(Fs.fsError)
 
 // htmx 4 swaps an error into the page too (`Pages.files` sends it to
 // `Pages.uploadError`), so it is HTML, with the visitor's text escaped by
-// `Html.text`.
+// `Html.text`. What went wrong inside is logged, not shown.
 let toResponse = (e: appError): Http.response =>
   switch e {
   | BadRequest(why) => Http.html(Html.text(why), ~status=400)
   | Unauthorized => Http.html(Html.text("sign in first"), ~status=401)
   | NotFound => Http.html(Html.text("not found"), ~status=404)
   | Form(e) => Http.html(Html.text(`${e}`), ~status=Http.errorStatus(e))
+  | Database(e) => {
+    Log.error("database", ~fields=[("error", Sql.message(e))])
+    Http.html(Html.text("internal server error"), ~status=500)
+  }
+  | Saving(e) => {
+    Log.error("saving an upload", ~fields=[("error", `${e}`)])
+    Http.html(Html.text("internal server error"), ~status=500)
+  }
   }
 
-// The name of the visitor, from the cookie `login` signed.
-let user = (config: config, req: Http.request): option<string> =>
+let db = (r: result<'a, Sql.sqlError>): result<'a, appError> =>
+  r->Result.mapError(e => Database(e))
+
+// The name of the visitor, from the cookie `session` signed.
+let user = (config: config<'d>, req: Http.request): option<string> =>
   Http.Cookie.getSigned(req, config.key, "session")
 
-let signedIn = (config: config, req: Http.request): result<string, appError> =>
-  user(config, req)->Option.okOr(Unauthorized)
+let signedIn = (
+  config: config<'d>,
+  req: Http.request,
+): result<string, appError> => user(config, req)->Option.okOr(Unauthorized)
 
 // The answer that sends the browser to `path`, as a `GET`.
 let seeOther = (path: string): Http.response => {
@@ -40,32 +60,48 @@ let seeOther = (path: string): Http.response => {
   headers: Http.Headers.fromArray([("location", path)]),
 }
 
-let home = (config: config, req: Http.request): Http.response => {
+let home = (
+  config: config<'d>,
+  req: Http.request,
+): result<Http.response, appError> => {
   let token = Http.Request.csrfToken(req)
   switch user(config, req) {
-  | Some(name) =>
-    Http.html(
-      Pages.room(~user=name, ~token, ~uploads=Uploads.all(config.uploads)),
-    )
-  | None => Http.html(Pages.login(~token))
+  | Some(name) => {
+    let notes = Api.Store.search(config.db, "")->db?
+    let uploads = Uploads.all(config.uploads)
+    Ok(Http.html(Pages.room(~user=name, ~token, ~notes, ~uploads)))
+  }
+  | None => Ok(Http.html(Pages.login(~token)))
   }
 }
 
+// A name is a letter, then letters, digits, `-` or `_`: 20 at most, as the
+// table of users keeps them.
+let names = switch Regex.make("^[A-Za-z][A-Za-z0-9_-]{0,19}$") {
+| Ok(re) => re
+| Error(e) => panic(Regex.message(e))
+}
+
+/** Whether `name` may sign in. */
+pub let validName = (name: string): bool => names->Regex.test(name)
+
 // A plain form, so the answer sends the browser back to the room, which
-// opens its socket with the new cookie.
+// opens its socket with the new cookie. The user is made the first time
+// its name signs in.
 let login = (
-  config: config,
+  config: config<'d>,
   req: Http.request,
 ): result<Http.response, appError> => {
   let form = req->Http.Request.formData->Result.mapError(e => Form(e))?
   let name = form->Form.get("name")->Option.getOr("")->String.trim
-  if name == "" || String.length(name) > 40 {
+  if !validName(name) {
     let token = Http.Request.csrfToken(req)
-    let error = "give a name of 1 to 40 characters"
+    let error = "a name is a letter, then up to 19 letters, digits, - or _"
     return Ok(Http.html(Pages.login(~token, ~error), ~status=400))
   }
+  let _ = Api.Store.signIn(config.db, name)->db?
   Ok(
-    seeOther(Http.href(Routes.Home))
+    seeOther(Http.href(Contract.Routes.Home))
     ->Http.Cookie.setSigned(
       config.key,
       "session",
@@ -76,20 +112,29 @@ let login = (
 }
 
 let logout = (): Http.response =>
-  seeOther(Http.href(Routes.Home))->Http.Cookie.delete("session")
+  seeOther(Http.href(Contract.Routes.Home))->Http.Cookie.delete("session")
 
 // A fragment for htmx, a page for a browser without it.
-let search = (req: Http.request, q: option<string>): Http.response => {
-  let found = Notes.search(q->Option.getOr(""))
+let search = (
+  config: config<'d>,
+  req: Http.request,
+  q: option<string>,
+): result<Http.response, appError> => {
+  let found = Api.Store.search(config.db, q->Option.getOr(""))->db?
   if Htmx.Request.isHtmx(req) {
-    Http.html(Pages.foundNotes(found))
+    Ok(Http.html(Pages.foundNotes(found)))
   } else {
-    Http.html(Pages.searchPage(found, ~token=Http.Request.csrfToken(req)))
+    let token = Http.Request.csrfToken(req)
+    Ok(Http.html(Pages.searchPage(found, ~token)))
   }
 }
 
-let note = (req: Http.request, id: int): result<Http.response, appError> => {
-  let n = Notes.find(id)->Option.okOr(NotFound)?
+let note = (
+  config: config<'d>,
+  req: Http.request,
+  id: int,
+): result<Http.response, appError> => {
+  let n = Api.Store.find(config.db, id)->db?->Option.okOr(NotFound)?
   if Htmx.Request.isHtmx(req) {
     Ok(Http.html(Pages.note(n)))
   } else {
@@ -97,10 +142,28 @@ let note = (req: Http.request, id: int): result<Http.response, appError> => {
   }
 }
 
-// A multipart form of one file of 1 MB at most; its CSRF token comes in
-// the header that `Pages.layout` has htmx send.
+// A note of the visitor, which htmx adds to the notes found.
+let addNote = (
+  config: config<'d>,
+  req: Http.request,
+): result<Http.response, appError> => {
+  let name = signedIn(config, req)?
+  let form = req->Http.Request.formData->Result.mapError(e => Form(e))?
+  let title = form->Form.get("title")->Option.getOr("")->String.trim
+  let body = form->Form.get("body")->Option.getOr("")->String.trim
+  if title == "" || String.length(title) > 80 {
+    return Error(BadRequest("give a title of 1 to 80 characters"))
+  }
+  let author = Api.Store.signIn(config.db, name)->db?
+  let added = Api.Store.add(config.db, author, title, body)->db?
+  Ok(Http.html(Pages.added(added)))
+}
+
+// A multipart form of one file of 1 MB at most, saved in the folder of
+// uploads; its CSRF token comes in the header that `Pages.layout` has
+// htmx send.
 let upload = (
-  config: config,
+  config: config<'d>,
   req: Http.request,
 ): result<Http.response, appError> => {
   let owner = signedIn(config, req)?
@@ -115,6 +178,10 @@ let upload = (
   let data =
     file->Form.bytes->Result.mapError(e => BadRequest(`cannot read it: ${e}`))?
   let u = Uploads.add(config.uploads, file.filename, owner, data)
+  Fs.mkdir(config.folder, ~recursive=true)->Result.mapError(e => Saving(e))?
+  file
+  ->Form.saveTo(Path.join([config.folder, Uploads.fileName(u)]))
+  ->Result.mapError(e => Saving(e))?
   Ok(Http.html(Pages.uploaded(u)))
 }
 
@@ -123,7 +190,7 @@ let upload = (
 // closes the connection (`Htmx.Sse.close`). A browser that reconnects
 // sends the last id it got, and the events go on after it.
 let progress = (
-  config: config,
+  config: config<'d>,
   req: Http.request,
   id: int,
 ): result<Http.response, appError> => {
@@ -149,7 +216,7 @@ let progress = (
 // is a `GET`, so the CSRF middleware lets it through, and
 // `Http.WebSocket.upgrade` refuses a page of another origin.
 let chat = (
-  config: config,
+  config: config<'d>,
   req: Http.request,
 ): result<Http.response, appError> => {
   let name = signedIn(config, req)?
@@ -159,24 +226,26 @@ let chat = (
 /**
 The app: each request logged with its id, a panic answered with a 500,
 every form checked for its CSRF token, the files of `public/` under
-`/assets`, the routes of `Routes`, the components of `Poll`, and a page for
-any other path.
+`/assets`, the routes of `Contract.Routes`, the components of `Poll`,
+and a page for any other path.
 */
-pub let routes = (config: config): Http.router<appError> => {
-  let handle = (req: Http.request, route: Routes.t) =>
+pub let routes = (config: config<'d>): Http.router<appError> => {
+  let handle = (req: Http.request, route: Contract.Routes.t) =>
     switch route {
-    | Routes.Home => Ok(home(config, req))
-    | Routes.Login => login(config, req)
-    | Routes.Logout => Ok(logout())
-    | Routes.Search({q}) => Ok(search(req, q))
-    | Routes.Note({id}) => note(req, id)
-    | Routes.Upload => upload(config, req)
-    | Routes.Progress({id}) => progress(config, req, id)
-    | Routes.Chat => chat(config, req)
-    | Routes.Poll => {
+    | Contract.Routes.Home => home(config, req)
+    | Contract.Routes.Login => login(config, req)
+    | Contract.Routes.Logout => Ok(logout())
+    | Contract.Routes.Search({q}) => search(config, req, q)
+    | Contract.Routes.Note({id}) => note(config, req, id)
+    | Contract.Routes.AddNote => addNote(config, req)
+    | Contract.Routes.Upload => upload(config, req)
+    | Contract.Routes.Progress({id}) => progress(config, req, id)
+    | Contract.Routes.Chat => chat(config, req)
+    | Contract.Routes.Poll => {
       let token = Http.Request.csrfToken(req)
       Ok(Http.html(Pages.pollPage(~token, ~key=config.key)))
     }
+    | Contract.Routes.ApiNotes({q}) => Api.Feed.notes(config.db, req, q)->db
     }
   let missing = (req: Http.request) => {
     let page = Pages.notFound(~token=Http.Request.csrfToken(req))

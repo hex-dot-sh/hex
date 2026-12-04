@@ -1,0 +1,119 @@
+{
+  "dialect": "postgres",
+  "hexSnapshot": 1,
+  "schema": "notes-pg",
+  "tables": [
+    {
+      "columns": [
+        {
+          "checks": [],
+          "default": null,
+          "identity": true,
+          "name": "id",
+          "nullable": false,
+          "primary": true,
+          "references": null,
+          "type": "bigint",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "name",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "varchar(20) collate \"C\"",
+          "unique": true
+        },
+        {
+          "checks": [],
+          "default": "now()",
+          "identity": false,
+          "name": "joined",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "timestamptz",
+          "unique": false
+        }
+      ],
+      "indexes": [],
+      "name": "users"
+    },
+    {
+      "columns": [
+        {
+          "checks": [],
+          "default": null,
+          "identity": true,
+          "name": "id",
+          "nullable": false,
+          "primary": true,
+          "references": null,
+          "type": "bigint",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "author_id",
+          "nullable": false,
+          "primary": false,
+          "references": {
+            "column": "id",
+            "onDelete": null,
+            "table": "users"
+          },
+          "type": "bigint",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "title",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "varchar(80) collate \"C\"",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "body",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "text collate \"C\"",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": "now()",
+          "identity": false,
+          "name": "added",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "timestamptz",
+          "unique": false
+        }
+      ],
+      "indexes": [
+        {
+          "columns": [
+            "author_id"
+          ],
+          "name": "notes_author_id_idx",
+          "unique": false
+        }
+      ],
+      "name": "notes"
+    }
+  ]
+}

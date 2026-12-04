@@ -1,0 +1,99 @@
+// The notes and their writers, in any database: each function takes a
+// `Sql.t<'d>`, and `Query` writes its SQL for the dialect of each database
+// it is called with, when the program is built.
+
+/** A note, with the user who wrote it. */
+pub type found = {
+  id: int,
+  title: string,
+  body: string,
+  added: Date.t,
+  author: option<Tables.user>,
+}
+
+/** The user called `name`, made the first time it signs in. */
+pub let signIn = (
+  db: Sql.t<'d>,
+  name: string,
+): result<Tables.user, Sql.sqlError> => {
+  let known = db->Query.first(Tables.users->Query.filter(u => u.name == name))?
+  switch known {
+  | Some(u) => Ok(u)
+  | None => {
+    let made = db->Query.first(Query.insert(Tables.users, {name: name}))?
+    made->Option.okOr(Sql.Decode(`${name} was not saved`))
+  }
+  }
+}
+
+/**
+Writes a note of `author`, added now unless `~at` says when, and gives it
+with its id.
+*/
+pub let add = (
+  db: Sql.t<'d>,
+  author: Tables.user,
+  title: string,
+  body: string,
+  ~at: option<Date.t>=?,
+): result<found, Sql.sqlError> => {
+  let row: Tables.noteInsert = {authorId: author.id, title, body, added: ?at}
+  let saved = db->Query.first(Query.insert(Tables.notes, row))?
+  switch saved {
+  | Some(n) =>
+    Ok(
+      {
+        id: n.id,
+        title: n.title,
+        body: n.body,
+        added: n.added,
+        author: Some(author),
+      },
+    )
+  | None => Error(Sql.Decode(`${title} was not saved`))
+  }
+}
+
+/**
+The notes whose title or text holds `text`, in any case, oldest first,
+with their writers; all of them for an empty one.
+*/
+pub let search = (
+  db: Sql.t<'d>,
+  text: string,
+): result<array<found>, Sql.sqlError> => {
+  let q = text->String.trim->String.toLowerCase
+  db
+  ->Query.all(
+    Tables.notes
+    ->Query.filter(
+      n =>
+        n.title->String.toLowerCase->String.includes(q)
+          || n.body->String.toLowerCase->String.includes(q),
+    )
+    ->Query.sortBy(n => n.id, Query.Asc)
+    ->Query.map(n => {
+      id: n.id,
+      title: n.title,
+      body: n.body,
+      added: n.added,
+      author: Tables.users->Query.find(u => u.id == n.authorId),
+    }),
+  )
+}
+
+/** The note with `id`, if there is one, with its writer. */
+pub let find = (db: Sql.t<'d>, id: int): result<option<found>, Sql.sqlError> =>
+  db->Query.first(Tables.notes->Query.filter(n => n.id == id)->Query.map(n => {
+    id: n.id,
+    title: n.title,
+    body: n.body,
+    added: n.added,
+    author: Tables.users->Query.find(u => u.id == n.authorId),
+  }))
+
+/** How many notes there are. */
+pub let count = (db: Sql.t<'d>): result<int, Sql.sqlError> =>
+  db
+  ->Query.first(Tables.notes->Query.count)
+  ->Result.map(n => n->Option.getOr(0))

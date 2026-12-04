@@ -1,0 +1,31 @@
+// No real `tar` here: `Process.withMock` answers for it, and says what was
+// run.
+let testABackupRunsTarTwice = () => {
+  let listed = "./\n./1-a.txt\n./2-b.txt\n"
+  let programs = [("tar", Process.output(listed))]
+  let (count, calls) = Process.withMock(
+    programs,
+    () => backup("/srv/uploads", "/tmp/b.tar.gz"),
+  )
+  Test.equal(count, Ok(2))
+  Test.equal(
+    calls->Array.map(c => c.args),
+    [
+      ["-czf", "/tmp/b.tar.gz", "-C", "/srv/uploads", "."],
+      ["-tzf", "/tmp/b.tar.gz"],
+    ],
+  )
+}
+
+let testAFailedTarIsAnError = () => {
+  let failed = {
+    ...Process.output(""),
+    stderr: "tar: no such folder",
+    status: Some(2),
+  }
+  let (count, _) = Process.withMock(
+    [("tar", failed)],
+    () => backup("/nowhere", "/tmp/b.tar.gz"),
+  )
+  Test.equal(count->Result.isError, true)
+}

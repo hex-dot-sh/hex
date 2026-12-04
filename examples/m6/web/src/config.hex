@@ -1,0 +1,62 @@
+// The settings of a server, read from a TOML file (`web.toml`).
+
+/** What a server needs to start. */
+pub type t = {
+  port: int,
+  // `sqlite:<file>`, or `postgres://...`.
+  database: string,
+  // The folder of the uploaded files, absolute.
+  uploads: string,
+  // How long each step of the work on an upload takes, in milliseconds.
+  stepMs: int,
+}
+
+// The value at `path` (`server.port`), if it is there.
+let lookup = (toml: Toml.t, path: string): option<Toml.t> => {
+  let mut at = Some(toml)
+  for key in path->String.split(".") {
+    at = at->Option.flatMap(t => t->Toml.get(key))
+  }
+  at
+}
+
+let int = (toml: Toml.t, path: string, default: int): result<int, string> =>
+  switch lookup(toml, path) {
+  | None => Ok(default)
+  | Some(v) => v->Toml.asInt->Option.okOr(`${path} must be an integer`)
+  }
+
+let string = (
+  toml: Toml.t,
+  path: string,
+  default: option<string>,
+): result<string, string> =>
+  switch lookup(toml, path) {
+  | None => default->Option.okOr(`${path} is missing`)
+  | Some(v) => v->Toml.asString->Option.okOr(`${path} must be a string`)
+  }
+
+/**
+Reads the settings in `text`, the TOML of a file in the folder `dir`,
+against which the folder of uploads is resolved (`Path.resolve`). Only
+`database.url` must be there; `server.port` is 8080 unless given,
+`uploads.folder` is `uploads` and `uploads.step_ms` 100.
+*/
+pub let parse = (text: string, ~dir: string): result<t, string> => {
+  let toml = Toml.parse(text)->Result.mapError(Toml.message)?
+  let port = int(toml, "server.port", 8080)?
+  if port < 0 || port > 65535 {
+    return Error(`server.port must be a port, not ${port}`)
+  }
+  let database = string(toml, "database.url", None)?
+  let folder = string(toml, "uploads.folder", Some("uploads"))?
+  let stepMs = int(toml, "uploads.step_ms", 100)?
+  Ok({port, database, uploads: Path.resolve([dir, folder]), stepMs})
+}
+
+/** Reads the settings in the file `path`. */
+pub let load = (path: string): result<t, Error.t> => {
+  let text = Fs.readText(path)->Error.context(`reading ${path}`)?
+  let dir = Path.dirname(Path.resolve([path]))
+  parse(text, ~dir)->Result.mapError(why => Error.make(`${path}: ${why}`))
+}

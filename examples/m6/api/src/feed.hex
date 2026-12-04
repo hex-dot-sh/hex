@@ -1,0 +1,74 @@
+// The JSON API (`Routes.ApiNotes`): the notes as `Contract.Note.list`,
+// compressed with gzip for a client that takes it.
+
+/** A note as the API gives it. */
+pub let summary = (f: Store.found): Contract.Note.summary => {
+  id: f.id,
+  title: f.title,
+  body: f.body,
+  author: f.author->Option.map(u => u.name)->Option.getOr(""),
+  added: f.added->Date.toISOString,
+}
+
+/**
+Whether `accept` (the header `accept-encoding`) takes gzip: named, or
+`*`, without `q=0`.
+*/
+pub let takesGzip = (accept: string): bool =>
+  accept
+  ->String.split(",")
+  ->Array.some(part => {
+    let fields = part->String.split(";")->Array.map(String.trim)
+    let name = fields[0]->String.toLowerCase
+    let refused =
+      fields
+      ->Array.slice(1, Array.length(fields))
+      ->Array.some(f => f->String.replaceAll(" ", "") == "q=0")
+    (name == "gzip" || name == "*") && !refused
+  })
+
+/**
+The answer with `notes` as JSON: compressed with gzip (`Compress.gzip`)
+when the request's `accept-encoding` takes it, as it is otherwise. Both
+say `vary: accept-encoding`, so a cache keeps them apart.
+*/
+pub let answer = (
+  req: Http.request,
+  notes: array<Store.found>,
+): Http.response => {
+  let list: Contract.Note.list = {notes: notes->Array.map(summary)}
+  let json = Http.json(list)
+  let accept =
+    req
+    ->Http.Request.headers
+    ->Http.Headers.get("accept-encoding")
+    ->Option.getOr("")
+  if takesGzip(accept) {
+    {
+      ...json,
+      headers: Http.Headers.fromArray(
+        [
+          ("content-type", "application/json"),
+          ("content-encoding", "gzip"),
+          ("vary", "accept-encoding"),
+        ],
+      ),
+      body: Http.Body.Full(Compress.gzip(json->Http.Response.bytes)),
+    }
+  } else {
+    {
+      ...json,
+      headers: Http.Headers.fromArray(
+        [("content-type", "application/json"), ("vary", "accept-encoding")],
+      ),
+    }
+  }
+}
+
+/** The answer to `Routes.ApiNotes({q})`: the notes that hold `q`. */
+pub let notes = (
+  db: Sql.t<'d>,
+  req: Http.request,
+  q: option<string>,
+): result<Http.response, Sql.sqlError> =>
+  Store.search(db, q->Option.getOr(""))->Result.map(found => answer(req, found))

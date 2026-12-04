@@ -1,0 +1,16 @@
+// A note as the JSON of `Routes.ApiNotes` gives it: what the API writes
+// and what a client of it reads, in one place.
+
+/** A note: its id, title and text, who wrote it, and when (ISO 8601). */
+@deriving(Json)
+pub type summary = {
+  id: int,
+  title: string,
+  body: string,
+  author: string,
+  added: string,
+}
+
+/** The answer of `Routes.ApiNotes`: the notes found, oldest first. */
+@deriving(Json)
+pub type list = {notes: array<summary>}

@@ -1,0 +1,136 @@
+// One page with the parts of htmx 4 that need a server, over notes kept
+// in a database: a search whose notes load ahead, notes added by
+// visitors, uploads whose progress comes as server-sent events, a chat
+// over a WebSocket, a login with a signed cookie and CSRF tokens, a poll
+// made of components whose model the page keeps (`Poll`), the files of
+// `public/`, and the notes as JSON for other programs.
+//
+//   web [settings.toml]          serves, with the settings of web.toml
+//                                unless given; WEB_COOKIE_KEY signs the
+//                                cookies
+//   web report                   writes notes in a database in memory, and
+//                                prints what the app finds and answers
+//   web backup <archive.tar.gz> [settings.toml]
+//                                puts the uploaded files into an archive
+
+// The key that signs the cookies: the one in WEB_COOKIE_KEY (several,
+// separated by commas, while it is being changed), or a new one for each
+// run, which signs everyone out when the server restarts.
+let signingKey = (): result<Http.Cookie.key, Error.t> =>
+  switch Http.Cookie.keyFromEnv(~name="WEB_COOKIE_KEY") {
+  | Ok(key) => Ok(key)
+  | Error(Http.Cookie.MissingKey(_)) =>
+    Http.Cookie.key(Crypto.randomBytes(32))->Error.context("making the key")
+  | Error(e) => Error.fail(`reading WEB_COOKIE_KEY: ${e}`)
+  }
+
+// The server, on a database of any driver, once it is migrated.
+let serveOn = (db: Sql.t<'d>, settings: Config.t): result<unit, Error.t> => {
+  let seeded = Api.Seed.run(db)->Error.context("writing the first notes")?
+  if seeded > 0 {
+    Log.info("wrote the first notes", ~fields=[("notes", `${seeded}`)])
+  }
+  let config: App.config<'d> = {
+    db,
+    key: signingKey()?,
+    uploads: Uploads.make(~first=Uploads.nextId(settings.uploads)),
+    folder: settings.uploads,
+    hub: Chat.make(),
+    stepMs: settings.stepMs,
+  }
+  let app = App.routes(config)
+  Console.log(`listening on :${settings.port}`)
+  Http.serve(app, ~port=settings.port)->Error.context("serving")?
+  db->Sql.close
+  Ok()
+}
+
+// The database is chosen by its URL, and each driver has its schema: one
+// generic function, called from two branches (D140).
+let serve = (file: string): result<unit, Error.t> => {
+  let settings = Config.load(file)?
+  let url = settings.database
+  if url->String.startsWith("postgres://")
+    || url->String.startsWith("postgresql://") {
+    let db = Postgres.connect(url)->Error.context("opening the database")?
+    db->Query.migrate(Api.Schemas.postgres)->Error.context("migrating")?
+    serveOn(db, settings)
+  } else {
+    let db = Sqlite.connect(url)->Error.context(`opening ${url}`)?
+    db->Query.migrate(Api.Schemas.sqlite)->Error.context("migrating")?
+    serveOn(db, settings)
+  }
+}
+
+let report = (): result<unit, Error.t> => {
+  let db =
+    Sqlite.connect("sqlite::memory:")->Error.context("opening the database")?
+  db->Query.migrate(Api.Schemas.sqlite)->Error.context("migrating")?
+  let at = Date.utc(2026, 11, ~day=4, ~hours=9)
+  let seeded = Api.Seed.run(db, ~at)->Error.context("writing the notes")?
+  let ann = Api.Store.signIn(db, "ann")->Error.context("signing in")?
+  let _ =
+    Api.Store.add(db, ann, "Hello", "A note from ann, about sockets.", ~at)
+    ->Error.context("adding a note")?
+  Console.log(`${seeded} notes, then one of ann's`)
+  let found = Api.Store.search(db, "SOCKET")->Error.context("searching")?
+  for f in found {
+    let name = f.author->Option.map(u => u.name)->Option.getOr("?")
+    Console.log(
+      `${Http.href(Contract.Routes.Note({id: f.id}))} ${f.title}, by ${name}`,
+    )
+  }
+  // The JSON API through the router, as a client that takes gzip asks it.
+  let key =
+    Http.Cookie.key(Bytes.fromString("a key of 32 bytes, not for use!!"))
+    ->Error.context("making the key")?
+  let config: App.config<Sqlite.dialect> = {
+    db,
+    key,
+    uploads: Uploads.make(),
+    folder: "uploads",
+    hub: Chat.make(),
+    stepMs: 0,
+  }
+  let path = Http.href(Contract.Routes.ApiNotes({q: "socket"}))
+  let asked = Http.Request.get(path, ~headers=[("accept-encoding", "gzip")])
+  let (res, _) = Log.collect(() => Http.test(App.routes(config), asked))
+  let encoding = res.headers->Http.Headers.get("content-encoding")
+  Console.log(`GET ${path}: ${res.status} ${encoding->Option.getOr("plain")}`)
+  let json =
+    Compress.gunzip(res->Http.Response.bytes)
+    ->Error.context("reading the answer")?
+    ->Bytes.toString
+    ->Error.context("reading the answer")?
+  let parsed = Json.parse(json)->Error.context("reading the JSON")?
+  let list: Contract.Note.list =
+    Json.Codec.fromJson(parsed)->Error.context("reading the notes")?
+  for n in list.notes {
+    Console.log(`${n.id} ${n.title} (${n.author}, ${n.added})`)
+  }
+  db->Sql.close
+  Ok()
+}
+
+let backup = (archive: string, file: string): result<unit, Error.t> => {
+  let settings = Config.load(file)?
+  let count =
+    Admin.backup(settings.uploads, archive)->Error.context("making the backup")?
+  let folder = Path.relative(".", settings.uploads)
+  let files = if count == 1 { "file" } else { "files" }
+  Console.log(`${archive}: ${count} ${files} of ${folder}/`)
+  Ok()
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> =>
+  switch args {
+  | [] => serve("web.toml")
+  | ["report"] => report()
+  | ["backup", archive] => backup(archive, "web.toml")
+  | ["backup", archive, file] => backup(archive, file)
+  | [file] if file->String.endsWith(".toml") => serve(file)
+  | _ =>
+    Error.fail(
+      "usage: web [settings.toml] | web report | web backup <archive> [settings.toml]",
+    )
+  }

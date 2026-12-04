@@ -14,6 +14,11 @@ editors/vscode/out
 /examples/m5/links/links
 /examples/m5/links/links.db
 /examples/m5/links/hex.pprof
+# Written when the M6 example is built or run in place.
+/examples/m6/web/web
+/examples/m6/web/web.db
+/examples/m6/web/uploads/
+/examples/m6/web/*.tar.gz
 /bench/db/js/node_modules
 /bench/db/rust/target
 /bench/db/ocaml/_build

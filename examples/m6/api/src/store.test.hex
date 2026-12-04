@@ -1,0 +1,63 @@
+// The same queries on every driver: SQLite in memory here, and PostgreSQL
+// when HEX_TEST_POSTGRES is the URL of a server, as scripts/postgres.sh at
+// the compiler's root starts one in Docker.
+
+let at = Date.utc(2026, 11, ~day=4, ~hours=9)
+
+let writeAndRead = (db: Sql.t<'d>): result<unit, Sql.sqlError> => {
+  let ann = signIn(db, "ann")?
+  let bob = signIn(db, "bob")?
+  Test.equal(signIn(db, "ann")?.id, ann.id)
+  let first = add(db, ann, "Typed queries", "Query writes the SQL.", ~at)?
+  let _ = add(db, bob, "Migrations", "hex db generate writes them.", ~at)?
+  Test.equal(count(db)?, 2)
+  // The writer comes with each note, in the same statement (a join).
+  let all = search(db, "")?
+  Test.equal(
+    all->Array.map(f => (f.title, f.author->Option.map(u => u.name))),
+    [("Typed queries", Some("ann")), ("Migrations", Some("bob"))],
+  )
+  Test.equal(search(db, "SQL")?->Array.map(f => f.id), [first.id])
+  Test.equal(search(db, "nothing")?, [])
+  let found = find(db, first.id)?->Option.map(f => f.added->Date.toISOString)
+  Test.equal(found, Some("2026-12-04T09:00:00.000Z"))
+  Test.equal(find(db, 99)?->Option.isNone, true)
+  // A name is one user's: the database keeps it unique.
+  Test.equal(
+    db->Query.run(Query.insert(Tables.users, {name: "ann"}))->Result.isOk,
+    false,
+  )
+  // Without `~at`, the database says when.
+  let now = Date.make()
+  let later = add(db, bob, "Now", "")?
+  Test.equal(later.added >= Date.fromTime(Date.getTime(now) - 1000), true)
+  Ok()
+}
+
+let testSqlite = (): result<unit, Sql.sqlError> => {
+  let db = Sqlite.connect("sqlite::memory:")?
+  db->Query.migrate(Schemas.sqlite)?
+  // Running them again does nothing.
+  db->Query.migrate(Schemas.sqlite)?
+  writeAndRead(db)?
+  db->Sql.close
+  Ok()
+}
+
+// A database of its own on that server, made again for each run.
+let testPostgres = (): result<unit, Sql.sqlError> =>
+  switch Env.get("HEX_TEST_POSTGRES") {
+  | Some(url) => {
+    let server = Postgres.connect(url)?
+    server->Sql.executeMultiple("drop database if exists m6_notes")?
+    server->Sql.executeMultiple("create database m6_notes")?
+    server->Sql.close
+    let at = url->String.lastIndexOf("/")->Option.getOr(String.length(url))
+    let db = Postgres.connect(`${url->String.slice(0, at)}/m6_notes`)?
+    db->Query.migrate(Schemas.postgres)?
+    writeAndRead(db)?
+    db->Sql.close
+    Ok()
+  }
+  | None => Ok()
+  }

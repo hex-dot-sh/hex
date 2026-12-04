@@ -12,6 +12,9 @@ pub let detail = Htmx.Id("detail")
 /** Where a new upload lands. */
 pub let uploads = Htmx.Id("uploads")
 
+/** Where the errors of the form for a note go. */
+pub let noteError = Htmx.Id("note-error")
+
 /** Where the upload form's errors go. */
 pub let uploadError = Htmx.Id("upload-error")
 
@@ -30,8 +33,8 @@ let styles = {
 
 // Every page: htmx and the extensions it uses, from the CDN with their
 // hashes, what components need (`Htmx.Component.config`), and the style
-// sheet of the public folder and `styles`. Every htmx request of the page sends the
-// CSRF token in a header (`Http.Middleware.csrf`).
+// sheet of the public folder and `styles`. Every htmx request of the page
+// sends the CSRF token in a header (`Http.Middleware.csrf`).
 let layout = (~title: string, ~token: string, children: array<Html.t>) =>
   html(
     [lang("en")],
@@ -56,7 +59,11 @@ let layout = (~title: string, ~token: string, children: array<Html.t>) =>
   )
 
 // A form that works without htmx, so it carries the token in a field.
-let plainForm = (route: Routes.t, ~token: string, children: array<Html.t>) =>
+let plainForm = (
+  route: Contract.Routes.t,
+  ~token: string,
+  children: array<Html.t>,
+) =>
   form(
     [action(Http.href(route)), method("post")],
     Array.concat(
@@ -73,7 +80,7 @@ pub let login = (~token: string, ~error: option<string>=?) =>
     [
       h1([], [text("Sign in")]),
       plainForm(
-        Routes.Login,
+        Contract.Routes.Login,
         ~token,
         [
           label([for_("name")], [text("Your name")]),
@@ -86,8 +93,8 @@ pub let login = (~token: string, ~error: option<string>=?) =>
   )
 
 /** One note found: a link htmx loads ahead when the pointer is over it. */
-let found = (note: Notes.note) => {
-  let route = Routes.Note({id: note.id})
+let found = (note: Api.Store.found) => {
+  let route = Contract.Routes.Note({id: note.id})
   li(
     [],
     [
@@ -105,35 +112,73 @@ let found = (note: Notes.note) => {
 }
 
 /** The notes found, which htmx puts in `results`. */
-pub let foundNotes = (notes: array<Notes.note>) =>
+pub let foundNotes = (notes: array<Api.Store.found>) =>
   if Array.length(notes) == 0 {
     li([], [text("No note has that.")])
   } else {
     fragment(notes->Array.map(found))
   }
 
+// Who wrote a note, and on which day.
+let byline = (n: Api.Store.found) => {
+  let name = n.author->Option.map(u => u.name)->Option.getOr("?")
+  small(
+    [],
+    [text(`${name}, ${n.added->Date.toISOString->String.slice(0, 10)}`)],
+  )
+}
+
 /** A note, which htmx puts in `detail`. */
-pub let note = (n: Notes.note) =>
-  fragment([h3([], [text(n.title)]), p([], [text(n.body)])])
+pub let note = (n: Api.Store.found) =>
+  fragment([h3([], [text(n.title)]), p([], [text(n.body)]), byline(n)])
 
 /** A note as a page of its own, for a browser without htmx. */
-pub let notePage = (n: Notes.note, ~token: string) =>
+pub let notePage = (n: Api.Store.found, ~token: string) =>
   layout(
     ~title=n.title,
     ~token,
-    [note(n), p([], [a([href(Http.href(Routes.Home))], [text("Back")])])],
+    [
+      note(n),
+      p([], [a([href(Http.href(Contract.Routes.Home))], [text("Back")])]),
+    ],
   )
 
 /** What a search found, as a page of its own, for a browser without htmx. */
-pub let searchPage = (notes: array<Notes.note>, ~token: string) =>
+pub let searchPage = (notes: array<Api.Store.found>, ~token: string) =>
   layout(
     ~title="Notes",
     ~token,
     [h1([], [text("Notes")]), ul([], [foundNotes(notes)])],
   )
 
-let search = () => {
-  let route = Routes.Search({q: ?None})
+/**
+The answer to a note added: the note, which htmx puts in `results`, and
+an `<hx-partial>` that empties the errors of an earlier try.
+*/
+pub let added = (n: Api.Store.found) =>
+  fragment([found(n), Htmx.partial(noteError, [])])
+
+// The form for a note of the visitor's. htmx 4 swaps an error answer too:
+// a 4xx one goes to `noteError`, not to the notes.
+let addNote = () =>
+  form(
+    [
+      Htmx.request(Contract.Routes.AddNote),
+      Htmx.target(results),
+      Htmx.swap(Htmx.BeforeEnd),
+      Htmx.status("4xx", ~target=noteError, ~swap=Htmx.InnerHTML),
+    ],
+    [
+      input([name("title"), placeholder("Title"), required(true)]),
+      textarea([name("body"), placeholder("What it says")], []),
+      button([], [text("Add a note")]),
+      p([id("note-error"), role("alert")], []),
+    ],
+  )
+
+let search = (notes: array<Api.Store.found>) => {
+  let route = Contract.Routes.Search({q: ?None})
+  let json = Contract.Routes.ApiNotes({q: ?None})
   section(
     [id("search")],
     [
@@ -148,7 +193,9 @@ let search = () => {
         ],
         [input([type_("search"), name("q"), autocomplete("off")])],
       ),
-      ul([id("results")], [foundNotes(Notes.all)]),
+      ul([id("results")], [foundNotes(notes)]),
+      addNote(),
+      p([], [a([href(Http.href(json))], [text("The notes as JSON")])]),
       article([id("detail")], []),
     ],
   )
@@ -194,7 +241,7 @@ pub let uploaded = (u: Uploads.upload) =>
           [
             div(
               [
-                Htmx.Sse.connect(Routes.Progress({id: u.id})),
+                Htmx.Sse.connect(Contract.Routes.Progress({id: u.id})),
                 Htmx.Sse.close("done"),
               ],
               [progressBar(0)],
@@ -221,7 +268,7 @@ let files = (all: array<Uploads.upload>) =>
       h2([], [text("Files")]),
       form(
         [
-          Htmx.request(Routes.Upload),
+          Htmx.request(Contract.Routes.Upload),
           enctype("multipart/form-data"),
           Htmx.target(uploads),
           Htmx.swap(Htmx.AfterBegin),
@@ -249,7 +296,7 @@ pub let message = (name: string, said: string): Http.WebSocket.message =>
 // The socket opens with the page; the form sends over it.
 let chat = () =>
   section(
-    [id("chat"), Htmx.Ws.connect(Routes.Chat)],
+    [id("chat"), Htmx.Ws.connect(Contract.Routes.Chat)],
     [
       h2([], [text("Chat")]),
       ul([id("messages")], []),
@@ -267,6 +314,7 @@ let chat = () =>
 pub let room = (
   ~user: string,
   ~token: string,
+  ~notes: array<Api.Store.found>,
   ~uploads: array<Uploads.upload>,
 ) =>
   layout(
@@ -278,13 +326,13 @@ pub let room = (
         [
           h1([], [text("Room")]),
           plainForm(
-            Routes.Logout,
+            Contract.Routes.Logout,
             ~token,
             [text(`Signed in as ${user} `), button([], [text("Sign out")])],
           ),
         ],
       ),
-      search(),
+      search(notes),
       files(uploads),
       chat(),
     ],
@@ -297,7 +345,15 @@ pub let notFound = (~token: string) =>
     ~token,
     [
       h1([], [text("No such page")]),
-      p([], [a([href(Http.href(Routes.Home))], [text("Back to the room")])]),
+      p(
+        [],
+        [
+          a(
+            [href(Http.href(Contract.Routes.Home))],
+            [text("Back to the room")],
+          ),
+        ],
+      ),
     ],
   )
 

@@ -1,5 +1,6 @@
-// Uploaded files, kept in memory while the server runs, and the work done
-// on each one in steps, whose progress the page shows as it goes.
+// Uploaded files, kept in memory while the server runs and saved in the
+// folder of uploads, and the work done on each one in steps, whose
+// progress the page shows as it goes.
 
 pub type upload = {id: int, name: string, owner: string, data: bytes}
 
@@ -8,8 +9,33 @@ type shelf = {next: int, files: array<upload>}
 /** The uploads of a running server, shared by the tasks of its requests. */
 pub opaque type store = {shelf: Shared.t<shelf>}
 
-/** A store with no uploads. */
-pub let make = (): store => {shelf: Shared.make({next: 1, files: []})}
+/** A store with no uploads; its first file gets the id `~first`, or 1. */
+pub let make = (~first: int=1): store => {
+  shelf: Shared.make({next: first, files: []}),
+}
+
+/**
+The name `u` is saved under in the folder of uploads: its id, then the
+name it came with, without any folder (`Path.basename`).
+*/
+pub let fileName = (u: upload): string => `${u.id}-${Path.basename(u.name)}`
+
+/**
+The id after those of the files saved in `folder` before (`7-notes.txt`
+has 7), so a server that starts again does not save over them: 1 for a
+folder with none, or none at all.
+*/
+pub let nextId = (folder: string): int => {
+  let ids = switch Fs.readDir(folder) {
+  | Ok(entries) =>
+    entries
+    ->Array.filterMap(
+      e => e.name->String.split("-")->Array.at(0)->Option.flatMap(Int.parse(_)),
+    )
+  | Error(_) => []
+  }
+  ids->Array.reduce(0, Math.max) + 1
+}
 
 /** Keeps `data`, a file called `name` that `owner` sent, and gives it its id. */
 pub let add = (s: store, name: string, owner: string, data: bytes): upload => {

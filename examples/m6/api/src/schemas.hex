@@ -1,0 +1,9 @@
+// The database of the notes, once for each driver: the same tables, with
+// the migrations of each in `migrations/<name>/` (D140). A program runs
+// them with `Query.migrate`, or `hex db migrate <name>` does.
+
+/** The notes in SQLite. */
+pub let sqlite = Sqlite.schema("notes", [Tables.users, Tables.notes])
+
+/** The notes in PostgreSQL. */
+pub let postgres = Postgres.schema("notes-pg", [Tables.users, Tables.notes])

@@ -22,3 +22,16 @@ let testTheStoreGivesEachUploadItsId = () => {
   Test.equal(find(s, 2)->Option.map(u => u.owner), Some("bob"))
   Test.equal(find(s, 3), None)
 }
+
+// A server that starts again goes on after the files saved before.
+let testTheIdsGoOnAfterTheSavedFiles = () => {
+  let saved = Map.fromEntries(
+    [("up/2-a.txt", "a"), ("up/7-b.txt", "b"), ("up/notes.txt", "")],
+  )
+  let (next, _) = Fs.withMemory(saved, () => (nextId("up"), nextId("none")))
+  Test.equal(next, (8, 1))
+  Test.equal(
+    fileName({id: 3, name: "docs/a b.txt", owner: "ann", data: Bytes.alloc(0)}),
+    "3-a b.txt",
+  )
+}

@@ -2,11 +2,36 @@
 
 let secret = Bytes.fromString("a test secret of 32 bytes or more")
 
-// The app, with a fresh store and room, and no wait between the steps of
-// the work on an upload.
+// When the first notes were written.
+let at = Date.utc(2026, 11, ~day=4, ~hours=9)
+
+// A database in memory, migrated, with the first notes.
+let database = (): Sqlite.t => {
+  let made = Sqlite.connect("sqlite::memory:")->Result.flatMap(db => {
+    db->Query.migrate(Api.Schemas.sqlite)?
+    let _ = Api.Seed.run(db, ~at)?
+    Ok(db)
+  })
+  switch made {
+  | Ok(db) => db
+  | Error(e) => panic(Sql.message(e))
+  }
+}
+
+// The app, with a fresh database, store and room, and no wait between the
+// steps of the work on an upload.
 let app = (): Http.router<appError> => {
   let Ok(key) = Http.Cookie.key(secret) else { panic("the test key") }
-  routes({key, uploads: Uploads.make(), hub: Chat.make(), stepMs: 0})
+  routes(
+    {
+      db: database(),
+      key,
+      uploads: Uploads.make(),
+      folder: "uploads",
+      hub: Chat.make(),
+      stepMs: 0,
+    },
+  )
 }
 
 // Each request is logged (`Http.Middleware.logger`); the log is kept out of
@@ -97,15 +122,20 @@ let testLoginWithASignedCookieAndCsrf = () => {
     403,
   )
 
-  // An empty name is asked again.
-  let empty = Form.fromEntries([("_csrf", token), ("name", "  ")])
-  let again = ask(app, Http.Request.post("/login", ~form=empty, ~headers))
-  Test.equal(again.status, 400)
-  Test.equal(again->has("give a name of 1 to 40 characters"), true)
+  // A name that is not one is asked again (`Regex`).
+  for name in ["  ", "<ann>", "1ann", "a name"] {
+    let wrong = Form.fromEntries([("_csrf", token), ("name", name)])
+    let again = ask(app, Http.Request.post("/login", ~form=wrong, ~headers))
+    Test.equal(again.status, 400)
+    Test.equal(
+      again->has("a name is a letter, then up to 19 letters, digits, - or _"),
+      true,
+    )
+  }
 
   // A name sends the browser back to the room, with a session that only
   // the server reads.
-  let form = Form.fromEntries([("_csrf", token), ("name", "<ann>")])
+  let form = Form.fromEntries([("_csrf", token), ("name", "ann")])
   let res = ask(app, Http.Request.post("/login", ~form, ~headers))
   Test.equal(res.status, 303)
   Test.equal(res.headers->Http.Headers.get("location"), Some("/"))
@@ -114,7 +144,7 @@ let testLoginWithASignedCookieAndCsrf = () => {
   Test.equal(session->String.includes("; HttpOnly; SameSite=Lax"), true)
   let cookie = `${csrf[0]}; ${cookies(res)[0]}`
   let room = ask(app, Http.Request.get("/", ~headers=[("cookie", cookie)]))
-  Test.equal(room->has("Signed in as &lt;ann&gt; "), true)
+  Test.equal(room->has("Signed in as ann "), true)
   // Every htmx request of the page sends the token.
   Test.equal(
     room->has("hx-headers:inherited=\"{&quot;x-csrf-token&quot;:"),
@@ -191,7 +221,7 @@ let testSearchWithNotesLoadedAhead = () => {
   Test.equal(ask(app, Http.Request.get("/notes/x")).status, 404)
 }
 
-let testUploadsWithTheirProgressAsEvents = () => {
+let uploadsWithTheirProgress = () => {
   let app = app()
   let ann = signIn(app, "ann")
   let file = Form.makeFile(
@@ -294,6 +324,13 @@ let testUploadsWithTheirProgressAsEvents = () => {
     true,
   )
   Test.equal(room->has(">Only the uploads at work</button>"), true)
+}
+
+// Each upload is saved in the folder of uploads; here a folder in memory.
+let testUploadsWithTheirProgressAsEvents = () => {
+  let (_, files) = Fs.withMemory(Map.make(), uploadsWithTheirProgress)
+  Test.equal(files->Map.keys, ["uploads/1-lines.txt"])
+  Test.equal(files->Map.get("uploads/1-lines.txt"), Some("one\ntwo\nthree"))
 }
 
 // What `hx-ws:send` sends for the chat's form.
@@ -514,4 +551,114 @@ let testAComponentInsideAnotherKeepsItsOwnModel = () => {
     vote->String.includes("hx-sync:inherited=\"this:queue all\""),
     true,
   )
+}
+
+let testNotesAddedByVisitors = () => {
+  let app = app()
+  let ann = signIn(app, "ann")
+  let note = (title: string, body: string) =>
+    Form.fromEntries([("title", title), ("body", body)])
+  let added = ask(
+    app,
+    Http.Request.post(
+      "/notes",
+      ~form=note("Sockets", "One per page."),
+      ~headers=headersOf(ann),
+    ),
+  )
+  Test.equal(added.status, 200)
+  Test.equal(
+    added->Http.Response.text,
+    "<li><a href=\"/notes/10\" hx-get=\"/notes/10\" hx-target=\"#detail\" hx-preload=\"mouseover\">Sockets</a></li><hx-partial hx-target=\"#note-error\"></hx-partial>",
+  )
+  // The search finds it, with the note it is like, and its writer.
+  let htmx = [("hx-request", "true")]
+  let found = ask(app, Http.Request.get("/search?q=socket", ~headers=htmx))
+  Test.equal(found->has(">WebSockets</a>"), true)
+  Test.equal(found->has(">Sockets</a>"), true)
+  let shown = ask(app, Http.Request.get("/notes/10", ~headers=htmx))
+  Test.equal(shown->has("<p>One per page.</p><small>ann, "), true)
+  Test.equal(
+    ask(app, Http.Request.get("/notes/4", ~headers=htmx))
+    ->has("<small>hex, 2026-12-04</small>"),
+    true,
+  )
+  // A note needs a title, and a visitor who has signed in.
+  let untitled = ask(
+    app,
+    Http.Request.post("/notes", ~form=note(" ", "x"), ~headers=headersOf(ann)),
+  )
+  Test.equal(untitled.status, 400)
+  Test.equal(untitled->Http.Response.text, "give a title of 1 to 80 characters")
+  let stranger = signIn(app, "x")
+  let noSession = [
+    ("cookie", stranger.cookie->String.split("; ")[0]),
+    ("x-csrf-token", stranger.token),
+  ]
+  Test.equal(
+    ask(
+      app,
+      Http.Request.post("/notes", ~form=note("A", ""), ~headers=noSession),
+    ).status,
+    401,
+  )
+}
+
+let testTheNotesAsJsonWithGzip = (): result<unit, Error.t> => {
+  let app = app()
+  let path = Http.href(Contract.Routes.ApiNotes({q: "SOCKET"}))
+  let asked = (accept: string) =>
+    ask(app, Http.Request.get(path, ~headers=[("accept-encoding", accept)]))
+  let zipped = asked("br;q=1.0, gzip;q=0.8")
+  Test.equal(zipped.status, 200)
+  Test.equal(zipped.headers->Http.Headers.get("content-encoding"), Some("gzip"))
+  let plain = asked("gzip;q=0")
+  Test.equal(plain.headers->Http.Headers.get("content-encoding"), None)
+  Test.equal(plain.headers->Http.Headers.get("vary"), Some("accept-encoding"))
+  // The same JSON either way, which a client reads as the contract says.
+  let unzipped =
+    Compress.gunzip(zipped->Http.Response.bytes)->Error.context("gunzip")?
+  Test.equal(unzipped, plain->Http.Response.bytes)
+  let parsed = Json.parse(plain->Http.Response.text)->Error.context("the JSON")?
+  let list: Contract.Note.list =
+    Json.Codec.fromJson(parsed)->Error.context("the notes")?
+  Test.equal(
+    list.notes->Array.map(n => (n.id, n.title, n.author, n.added)),
+    [(4, "WebSockets", "hex", "2026-12-04T09:00:00.000Z")],
+  )
+  Ok()
+}
+
+// The session lasts twelve hours, on a clock that only the test moves.
+let testASessionEndsAfterTwelveHours = () => {
+  let app = app()
+  Time.withFixed(Time.fromDate(at), () => {
+    let ann = signIn(app, "ann")
+    let room = () => ask(app, Http.Request.get("/", ~headers=headersOf(ann)))
+    Test.equal(room()->has("Signed in as ann "), true)
+    Time.advance(Duration.seconds(11 * 3600))
+    Test.equal(room()->has("Signed in as ann "), true)
+    Time.advance(Duration.seconds(3600))
+    Test.equal(room()->has("<h1>Sign in</h1>"), true)
+  })
+}
+
+// The page of the room, as it is rendered, one tag on a line: what it
+// should be is in `testdata/room.golden`, which `hex test -update` writes
+// again after a change that is meant.
+let testTheRoomAsItIsRendered = () => {
+  let found = Api.Store.search(database(), "typed")
+  let notes = switch found {
+  | Ok(notes) => notes
+  | Error(e) => panic(Sql.message(e))
+  }
+  let uploads = Uploads.make()
+  let _ = Uploads.add(uploads, "a.txt", "ann", Bytes.fromString("a\nb\n"))
+  let page = Pages.room(
+    ~user="ann",
+    ~token="the-token",
+    ~notes,
+    ~uploads=Uploads.all(uploads),
+  )
+  Test.golden("room", page->Html.toString->String.replaceAll("><", ">\n<"))
 }

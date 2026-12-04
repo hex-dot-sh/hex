@@ -3,16 +3,22 @@
 Bahasa pemrograman dengan sintaks ReScript, di-compile ke binary native,
 tanpa garbage collector. Situs: hex.sh
 
-Status: **M5 (web lengkap) selesai di macOS dan Linux** (aarch64 dan
-x86-64). `examples/m1/`, `examples/todo-api/`, `examples/m4/` dan
-`examples/m5/` jalan persis seperti ditulis dengan kedua backend:
-Cranelift untuk build biasa, LLVM 19 untuk `--release`.
-`examples/m5/links` adalah halaman `Html` dengan `Htmx`
-bertipe, dilayani lewat TLS dengan HTTP/2, yang menyimpan tautan di
-SQLite (dan PostgreSQL di test), mengambil judul halaman dengan
-`Http.fetch`, dan menandatangani sesi dengan `Crypto`; binary silangnya
-jalan di macOS dan Linux. Semuanya tanpa objek yang bocor, juga setelah
-panic dan pembatalan. Linux diuji lewat Docker (`scripts/linux.sh`).
+Status: **M6 (bertipe dari SQL sampai HTML) diterima di macOS dan Linux**
+(T186, 2026-12-04); cek akhir fase, yaitu suite benchmark penuh dan
+Linux x86-64, menyusul. M1–M5 selesai di macOS dan Linux (aarch64 dan
+x86-64). `examples/m1/`, `examples/todo-api/`, `examples/m4/`,
+`examples/m5/` dan `examples/m6/` jalan persis seperti ditulis dengan
+kedua backend: Cranelift untuk build biasa, LLVM 19 untuk `--release`.
+`examples/m6/` adalah workspace dengan tiga member (`contract`, `api`
+dan `web`): halaman htmx 4 dengan pencarian yang memuat lebih dulu,
+progres upload lewat SSE, obrolan lewat WebSocket, upload multipart dan
+login dengan cookie bertanda tangan, memanggil route bertipe lewat
+`Http.href` dan `Htmx.request`, di atas catatan yang disimpan lewat
+`Query` di SQLite atau PostgreSQL dengan migration dari
+`hex db generate`; ditambah JSON dengan gzip lewat `Compress`,
+pengaturan dari `Toml`, validasi dengan `Regex`, dan satu perintah admin
+lewat `Process`. Semuanya tanpa objek yang bocor, juga setelah panic dan
+pembatalan. Linux diuji lewat Docker (`scripts/linux.sh`).
 
 Angka akhir M5 (`docs/bench/m5.md`, Apple M3 Pro):
 
@@ -24,7 +30,9 @@ Angka akhir M5 (`docs/bench/m5.md`, Apple M3 Pro):
 - **HTTP:** plaintext dan JSON 0,96–1,01× throughput Go.
 - **Database:** PostgreSQL 0,84× Go, SQLite sekitar 0,85×.
 
-M6 sedang dikerjakan (`docs/plan-m6.md`, disetujui 2026-11-20).
+Angka selama M6 ada di `docs/bench/m6.md`; angka akhirnya menyusul cek
+akhir fase. Berikutnya M7 (deriving buatan pengguna), yang rencananya
+masih draf (`docs/plan-m7.md`).
 
 Yang ada sekarang:
 - **Bahasa (M1):** sintaks reference §1–9, type checker dengan inferensi,
@@ -226,11 +234,12 @@ dilepas dan keluar dengan status 1.
 - `docs/plan-m3.md`   daftar tugas M3
 - `docs/plan-m4.md`   daftar tugas M4
 - `docs/plan-m5.md`   daftar tugas M5
-- `docs/plan-m6.md`   rencana M6 (disetujui 2026-11-20, sedang dikerjakan)
+- `docs/plan-m6.md`   daftar tugas M6
 - `docs/bench/m2.md`  benchmark pertama, Hex lawan Go
 - `docs/bench/m3.md`  suite benchmark M3, angka akhir dan usulan target
 - `docs/bench/m4.md`  perubahan angka selama M4
 - `docs/bench/m5.md`  angka selama M5 dan F12, dan angka akhir M5
+- `docs/bench/m6.md`  angka selama M6
 - `docs/decisions.md` keputusan dan pertanyaan yang muncul saat membangun
   yang masih terbuka atau belum selesai dibuat; yang sudah dibuat
   diarsipkan per milestone di `docs/decisions/`

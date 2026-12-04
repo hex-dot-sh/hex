@@ -1,0 +1,48 @@
+let testSettingsFromToml = () => {
+  let text = "[server]\nport = 9000\n\n[database]\nurl = \"sqlite:a.db\"\n\n[uploads]\nfolder = \"../files\"\nstep_ms = 5\n"
+  Test.equal(
+    parse(text, ~dir="/srv/web"),
+    Ok({port: 9000, database: "sqlite:a.db", uploads: "/srv/files", stepMs: 5}),
+  )
+  // Only the database must be named.
+  Test.equal(
+    parse("database.url = \"sqlite:b.db\"", ~dir="/srv"),
+    Ok(
+      {
+        port: 8080,
+        database: "sqlite:b.db",
+        uploads: "/srv/uploads",
+        stepMs: 100,
+      },
+    ),
+  )
+  Test.equal(parse("", ~dir="/"), Error("database.url is missing"))
+  Test.equal(
+    parse("server.port = \"80\"\ndatabase.url = \"x\"", ~dir="/"),
+    Error("server.port must be an integer"),
+  )
+  Test.equal(
+    parse("server.port = 70000\ndatabase.url = \"x\"", ~dir="/"),
+    Error("server.port must be a port, not 70000"),
+  )
+  Test.equal(parse("port = ", ~dir="/")->Result.isError, true)
+}
+
+// The settings that come with the app.
+let testTheFileOfTheApp = () => {
+  let read = Fs.readText("web.toml")
+  ->Result.map(text => parse(text, ~dir="/app"))
+  Test.equal(
+    read,
+    Ok(
+      Ok(
+        {
+          port: 8080,
+          database: "sqlite:web.db",
+          uploads: "/app/uploads",
+          stepMs: 100,
+        },
+      ),
+    ),
+  )
+}

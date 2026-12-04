@@ -1,0 +1,8 @@
+let testGzipIsTakenAsTheHeaderSays = () => {
+  Test.equal(takesGzip("gzip, deflate, br"), true)
+  Test.equal(takesGzip("br;q=1.0, GZIP;q=0.5"), true)
+  Test.equal(takesGzip("*"), true)
+  Test.equal(takesGzip("gzip;q=0"), false)
+  Test.equal(takesGzip("br"), false)
+  Test.equal(takesGzip(""), false)
+}
