@@ -1,0 +1,10 @@
+# The entry for lib/linguist/languages.yml (T442). It goes in alphabetical
+# order, between the languages before and after "Hex". `language_id` is left
+# out: `script/update-ids` writes it.
+Hex:
+  type: programming
+  color: "#f5a623"
+  extensions:
+  - ".hex"
+  tm_scope: source.hex
+  ace_mode: text

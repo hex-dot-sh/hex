@@ -1,0 +1,27 @@
+// The title of a linked page, asked of the page itself.
+
+/** What `<title>` holds in `page`, if it has one. */
+pub let find = (page: string): option<string> =>
+  switch page->String.indexOf("<title>") {
+  | Some(start) => {
+    let rest = page->String.slice(start + 7, String.length(page))
+    switch rest->String.indexOf("</title>") {
+    | Some(end) => Some(rest->String.slice(0, end)->String.trim)
+    | None => None
+    }
+  }
+  | None => None
+  }
+
+/**
+The title of the page at `url`; its host when the page has none, or
+does not answer within three seconds.
+*/
+pub let fetch = (url: Url.t): string => {
+  let host = url->Url.hostname
+  switch Http.fetch(url->Url.href, ~timeout=Duration.seconds(3)) {
+  | Ok(res) if res->Http.Response.ok =>
+    find(res->Http.Response.text)->Option.getOr(host)
+  | _ => host
+  }
+}

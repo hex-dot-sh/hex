@@ -1,0 +1,75 @@
+// Setiap handler mengembalikan result<Http.response, error>.
+// `?` mengubah Http.httpError, Json.decodeError dan Todo.invalid menjadi `error` lewat From.
+
+@deriving(From)
+pub type error =
+  | BadJson(Http.httpError)
+  | BadShape(Json.decodeError)
+  | Invalid(Todo.invalid)
+  | BadId(string)
+  | NotFound(int)
+
+let errorBody = (message: string) => Json.object([("error", Json.string(message))])
+
+let toResponse = (err: error): Http.response =>
+  switch err {
+  | BadJson(_) => Http.json(errorBody("request body is not valid JSON"), ~status=400)
+  | BadShape(e) => Http.json(errorBody(`unexpected JSON: ${e}`), ~status=400)
+  | Invalid(Todo.EmptyTitle) => Http.json(errorBody("title must not be empty"), ~status=422)
+  | Invalid(Todo.TitleTooLong(n)) =>
+    Http.json(errorBody(`title is ${n} characters; the limit is 200`), ~status=422)
+  | BadId(raw) => Http.json(errorBody(`"${raw}" is not a todo id`), ~status=400)
+  | NotFound(id) => Http.json(errorBody(`no todo with id ${id}`), ~status=404)
+  }
+
+let idParam = (req: Http.request): result<int, error> => {
+  let raw = req->Http.param("id")
+  raw->Int.parse->Option.okOr(BadId(raw))
+}
+
+pub let routes = (store: Store.t): Http.router<error> =>
+  Http.router(~onError=toResponse)
+  ->Http.use(Http.Middleware.logger)
+
+  // GET /todos
+  ->Http.get("/todos", _ =>
+      Ok(Http.json(store->Store.all->Json.array(Todo.toJson))))
+
+  // GET /todos/:id
+  ->Http.get("/todos/:id", req => {
+      let id = idParam(req)?
+      let Some(todo) = store->Store.get(id) else { return Error(NotFound(id)) }
+      Ok(Http.json(Todo.toJson(todo)))
+    })
+
+  // POST /todos  {"title": "..."}
+  ->Http.post("/todos", req => {
+      let input = req->Http.Request.json?->Todo.createFromJson?
+      let title = Todo.validTitle(input.title)?
+      let todo = store->Store.add(title)
+      Ok(Http.json(Todo.toJson(todo), ~status=201))
+    })
+
+  // PATCH /todos/:id  {"title": "...", "done": true}, keduanya opsional
+  ->Http.patch("/todos/:id", req => {
+      let id = idParam(req)?
+      let changes = req->Http.Request.json?->Todo.patchFromJson?
+      let title = switch changes.title {
+      | Some(t) => Some(Todo.validTitle(t)?)
+      | None => None
+      }
+      let updated = store->Store.update(id, todo => {
+        ...todo,
+        title: title->Option.getOr(todo.title),
+        done: changes.done->Option.getOr(todo.done),
+      })
+      let Some(todo) = updated else { return Error(NotFound(id)) }
+      Ok(Http.json(Todo.toJson(todo)))
+    })
+
+  // DELETE /todos/:id
+  ->Http.delete("/todos/:id", req => {
+      let id = idParam(req)?
+      if !(store->Store.remove(id)) { return Error(NotFound(id)) }
+      Ok(Http.noContent())
+    })

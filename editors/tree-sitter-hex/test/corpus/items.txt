@@ -1,0 +1,630 @@
+========================================
+let with an annotation
+========================================
+
+let port: int = 8080
+let mut total = 0
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (type_path
+      (type_identifier))
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer)))
+
+========================================
+let with patterns
+========================================
+
+let (host, path) = ("hex.sh", "/docs")
+let {name, id} = user
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (tuple_pattern
+      (identifier)
+      (identifier))
+    (tuple_expression
+      (string
+        (string_content))
+      (string
+        (string_content))))
+  (let_declaration
+    (record_pattern
+      (field_pattern
+        (identifier))
+      (field_pattern
+        (identifier)))
+    (identifier)))
+
+========================================
+let else
+========================================
+
+let Some(owner) = repo.owner else { return Error(NoOwner(repo.id)) }
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (constructor_pattern
+      (constructor_path
+        (upper_identifier))
+      (identifier))
+    (member_expression
+      (identifier)
+      (identifier))
+    (block
+      (return_expression
+        (call_expression
+          (upper_identifier)
+          (arguments
+            (call_expression
+              (upper_identifier)
+              (arguments
+                (member_expression
+                  (identifier)
+                  (identifier))))))))))
+
+========================================
+let rec and
+========================================
+
+let rec isEven = n => n == 0 || isOdd(n - 1)
+and isOdd = n => n != 0 && isEven(n - 1)
+
+----------------------------------------
+
+(source_file
+  (let_rec_declaration
+    (rec_binding
+      (identifier)
+      (function_expression
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (integer))
+          (call_expression
+            (identifier)
+            (arguments
+              (binary_expression
+                (identifier)
+                (integer)))))))
+    (rec_binding
+      (identifier)
+      (function_expression
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (integer))
+          (call_expression
+            (identifier)
+            (arguments
+              (binary_expression
+                (identifier)
+                (integer)))))))))
+
+========================================
+a value declaration
+========================================
+
+let readFile: string => result<string, error>
+let max: ('a, 'a) => 'a where 'a: Ord
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_type
+      (type_path
+        (type_identifier))
+      (generic_type
+        (type_path
+          (type_identifier))
+        (type_arguments
+          (type_path
+            (type_identifier))
+          (type_path
+            (type_identifier))))))
+  (let_declaration
+    (identifier)
+    (function_type
+      (parameter_types
+        (type_variable)
+        (type_variable))
+      (type_variable))
+    (where_clause
+      (bound
+        (type_variable)
+        (module_path
+          (upper_identifier))))))
+
+========================================
+records
+========================================
+
+type point = {x: float, y: float}
+type user = {id: int, mut name: string, mut tags: array<string>, age?: int}
+type admin = {...user, perms: array<string>}
+
+----------------------------------------
+
+(source_file
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (record_type
+        (field_declaration
+          (identifier)
+          (type_path
+            (type_identifier)))
+        (field_declaration
+          (identifier)
+          (type_path
+            (type_identifier))))))
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (record_type
+        (field_declaration
+          (identifier)
+          (type_path
+            (type_identifier)))
+        (field_declaration
+          (identifier)
+          (type_path
+            (type_identifier)))
+        (field_declaration
+          (identifier)
+          (generic_type
+            (type_path
+              (type_identifier))
+            (type_arguments
+              (type_path
+                (type_identifier)))))
+        (field_declaration
+          (identifier)
+          (type_path
+            (type_identifier))))))
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (record_type
+        (type_spread
+          (type_path
+            (type_identifier)))
+        (field_declaration
+          (identifier)
+          (generic_type
+            (type_path
+              (type_identifier))
+            (type_arguments
+              (type_path
+                (type_identifier)))))))))
+
+========================================
+variants
+========================================
+
+type color = Red | Green | Rgb(int, int, int)
+type shape = Circle({radius: float}) | Square(float)
+type state =
+  | Idle
+  | Running(int)
+  | Done
+
+----------------------------------------
+
+(source_file
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (variant_type
+        (constructor_declaration
+          (upper_identifier))
+        (constructor_declaration
+          (upper_identifier))
+        (constructor_declaration
+          (upper_identifier)
+          (constructor_payload
+            (type_path
+              (type_identifier))
+            (type_path
+              (type_identifier))
+            (type_path
+              (type_identifier)))))))
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (variant_type
+        (constructor_declaration
+          (upper_identifier)
+          (constructor_payload
+            (record_type
+              (field_declaration
+                (identifier)
+                (type_path
+                  (type_identifier))))))
+        (constructor_declaration
+          (upper_identifier)
+          (constructor_payload
+            (type_path
+              (type_identifier)))))))
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (variant_type
+        (constructor_declaration
+          (upper_identifier))
+        (constructor_declaration
+          (upper_identifier)
+          (constructor_payload
+            (type_path
+              (type_identifier))))
+        (constructor_declaration
+          (upper_identifier))))))
+
+========================================
+generic and recursive types
+========================================
+
+type rec tree<'a> = Leaf | Node(tree<'a>, 'a, tree<'a>)
+type pair<'a, 'b> = ('a, 'b)
+type handler = (request, int) => response
+type id = Id.t
+pub opaque type token = string
+
+----------------------------------------
+
+(source_file
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (type_parameters
+        (type_variable))
+      (variant_type
+        (constructor_declaration
+          (upper_identifier))
+        (constructor_declaration
+          (upper_identifier)
+          (constructor_payload
+            (generic_type
+              (type_path
+                (type_identifier))
+              (type_arguments
+                (type_variable)))
+            (type_variable)
+            (generic_type
+              (type_path
+                (type_identifier))
+              (type_arguments
+                (type_variable))))))))
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (type_parameters
+        (type_variable)
+        (type_variable))
+      (tuple_type
+        (type_variable)
+        (type_variable))))
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (function_type
+        (parameter_types
+          (type_path
+            (type_identifier))
+          (type_path
+            (type_identifier)))
+        (type_path
+          (type_identifier)))))
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (type_path
+        (upper_identifier)
+        (type_identifier))))
+  (type_declaration
+    (visibility)
+    (type_definition
+      (type_identifier)
+      (type_path
+        (type_identifier)))))
+
+========================================
+type rec and
+========================================
+
+type rec expr = Num(int) | Add(expr, expr)
+and stmt = Assign(string, expr)
+
+----------------------------------------
+
+(source_file
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (variant_type
+        (constructor_declaration
+          (upper_identifier)
+          (constructor_payload
+            (type_path
+              (type_identifier))))
+        (constructor_declaration
+          (upper_identifier)
+          (constructor_payload
+            (type_path
+              (type_identifier))
+            (type_path
+              (type_identifier))))))
+    (type_definition
+      (type_identifier)
+      (variant_type
+        (constructor_declaration
+          (upper_identifier)
+          (constructor_payload
+            (type_path
+              (type_identifier))
+            (type_path
+              (type_identifier))))))))
+
+========================================
+decorators
+========================================
+
+@deriving(From, Json)
+type appError = Database(dbError) | Network(Http.httpError)
+
+@noShow
+type secret = string
+
+type t = {@Json.key("id") userId: int}
+
+type route =
+  | @Http.Route.get("/") Home
+
+----------------------------------------
+
+(source_file
+  (type_declaration
+    (decorator
+      (decorator_name
+        (identifier))
+      (arguments
+        (upper_identifier)
+        (upper_identifier)))
+    (type_definition
+      (type_identifier)
+      (variant_type
+        (constructor_declaration
+          (upper_identifier)
+          (constructor_payload
+            (type_path
+              (type_identifier))))
+        (constructor_declaration
+          (upper_identifier)
+          (constructor_payload
+            (type_path
+              (upper_identifier)
+              (type_identifier)))))))
+  (type_declaration
+    (decorator
+      (decorator_name
+        (identifier)))
+    (type_definition
+      (type_identifier)
+      (type_path
+        (type_identifier))))
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (record_type
+        (field_declaration
+          (decorator
+            (decorator_name
+              (upper_identifier)
+              (identifier))
+            (arguments
+              (string
+                (string_content))))
+          (identifier)
+          (type_path
+            (type_identifier))))))
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (variant_type
+        (constructor_declaration
+          (decorator
+            (decorator_name
+              (upper_identifier)
+              (upper_identifier)
+              (identifier))
+            (arguments
+              (string
+                (string_content))))
+          (upper_identifier))))))
+
+========================================
+visibility
+========================================
+
+pub let a = 1
+pub(package) let b = 2
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (visibility)
+    (identifier)
+    (integer))
+  (let_declaration
+    (visibility)
+    (identifier)
+    (integer)))
+
+========================================
+modules
+========================================
+
+module Vec = {
+  pub let make = () => []
+  module Inner = {
+    let x = 1
+  }
+}
+open Geometry
+include Base.Core
+
+----------------------------------------
+
+(source_file
+  (module_declaration
+    (upper_identifier)
+    (declaration_list
+      (let_declaration
+        (visibility)
+        (identifier)
+        (function_expression
+          (parameters)
+          (array_expression)))
+      (module_declaration
+        (upper_identifier)
+        (declaration_list
+          (let_declaration
+            (identifier)
+            (integer))))))
+  (open_statement
+    (module_path
+      (upper_identifier)))
+  (include_statement
+    (module_path
+      (upper_identifier)
+      (upper_identifier))))
+
+========================================
+traits and impls
+========================================
+
+trait Show = {
+  let show: self => string
+}
+
+impl Show for point = {
+  let show = p => `(${p.x}, ${p.y})`
+}
+
+impl From<dbError> for appError = {
+  let from = e => Database(e)
+}
+
+impl Show for box<'a> where 'a: Show = {
+  let show = b => b.value->Show.show
+}
+
+trait Container<'a> = {
+  let size: self => int
+}
+
+----------------------------------------
+
+(source_file
+  (trait_declaration
+    (upper_identifier)
+    (declaration_list
+      (let_declaration
+        (identifier)
+        (function_type
+          (self_type)
+          (type_path
+            (type_identifier))))))
+  (impl_declaration
+    (trait_reference
+      (module_path
+        (upper_identifier)))
+    (type_path
+      (type_identifier))
+    (declaration_list
+      (let_declaration
+        (identifier)
+        (function_expression
+          (identifier)
+          (template_string
+            (template_content)
+            (interpolation
+              (member_expression
+                (identifier)
+                (identifier)))
+            (template_content)
+            (interpolation
+              (member_expression
+                (identifier)
+                (identifier)))
+            (template_content))))))
+  (impl_declaration
+    (trait_reference
+      (module_path
+        (upper_identifier))
+      (type_arguments
+        (type_path
+          (type_identifier))))
+    (type_path
+      (type_identifier))
+    (declaration_list
+      (let_declaration
+        (identifier)
+        (function_expression
+          (identifier)
+          (call_expression
+            (upper_identifier)
+            (arguments
+              (identifier)))))))
+  (impl_declaration
+    (trait_reference
+      (module_path
+        (upper_identifier)))
+    (generic_type
+      (type_path
+        (type_identifier))
+      (type_arguments
+        (type_variable)))
+    (where_clause
+      (bound
+        (type_variable)
+        (module_path
+          (upper_identifier))))
+    (declaration_list
+      (let_declaration
+        (identifier)
+        (function_expression
+          (identifier)
+          (pipe_expression
+            (member_expression
+              (identifier)
+              (identifier))
+            (pipe_path
+              (upper_identifier)
+              (identifier)))))))
+  (trait_declaration
+    (upper_identifier)
+    (type_parameters
+      (type_variable))
+    (declaration_list
+      (let_declaration
+        (identifier)
+        (function_type
+          (self_type)
+          (type_path
+            (type_identifier)))))))

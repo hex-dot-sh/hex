@@ -1,0 +1,289 @@
+========================================
+integers
+========================================
+
+let a = 42
+let b = 1_000_000
+let c = 0xff
+let d = 0o17
+let e = 0b1010
+let f = 7i32
+let g = 255u8
+let h = 0xffu32
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer)))
+
+========================================
+floats
+========================================
+
+let a = 3.14
+let b = 1e9
+let c = 2.5e-3
+let d = 1.5f32
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (float))
+  (let_declaration
+    (identifier)
+    (float))
+  (let_declaration
+    (identifier)
+    (float))
+  (let_declaration
+    (identifier)
+    (float)))
+
+========================================
+booleans and unit
+========================================
+
+let a = true
+let b = false
+let c = ()
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (boolean))
+  (let_declaration
+    (identifier)
+    (boolean))
+  (let_declaration
+    (identifier)
+    (unit_expression)))
+
+========================================
+strings
+========================================
+
+let a = "hi"
+let b = "tab\there \"quoted\" \u{1F600}"
+let c = " leading space"
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (string
+      (string_content)))
+  (let_declaration
+    (identifier)
+    (string
+      (string_content)
+      (escape_sequence)
+      (string_content)
+      (escape_sequence)
+      (string_content)
+      (escape_sequence)
+      (string_content)
+      (escape_sequence)))
+  (let_declaration
+    (identifier)
+    (string
+      (string_content))))
+
+========================================
+chars
+========================================
+
+let a = 'a'
+let b = '\n'
+let c = '\u{1F600}'
+let d = '\''
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (character))
+  (let_declaration
+    (identifier)
+    (character))
+  (let_declaration
+    (identifier)
+    (character))
+  (let_declaration
+    (identifier)
+    (character)))
+
+========================================
+templates
+========================================
+
+let a = `total: ${n}`
+let b = `${a}${b}`
+let c = `\${ not an interpolation`
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (template_string
+      (template_content)
+      (interpolation
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (template_string
+      (interpolation
+        (identifier))
+      (interpolation
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (template_string
+      (escape_sequence)
+      (template_content))))
+
+========================================
+nested templates
+========================================
+
+let a = `x ${f(`y ${n}`)}, z`
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (template_string
+      (template_content)
+      (interpolation
+        (call_expression
+          (identifier)
+          (arguments
+            (template_string
+              (template_content)
+              (interpolation
+                (identifier))))))
+      (template_content))))
+
+========================================
+template over several lines
+========================================
+
+let a = `first
+  second ${n}
+third`
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (template_string
+      (template_content)
+      (interpolation
+        (identifier))
+      (template_content))))
+
+========================================
+arrays tuples records
+========================================
+
+let a = [1, 2, 3]
+let b = (1, "a")
+let c = {x: 1, y: 2}
+let d = {...u, id: 99}
+let e = {id, name: form.name}
+let f = {age: ?maybe}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (array_expression
+      (integer)
+      (integer)
+      (integer)))
+  (let_declaration
+    (identifier)
+    (tuple_expression
+      (integer)
+      (string
+        (string_content))))
+  (let_declaration
+    (identifier)
+    (record_expression
+      (identifier)
+      (integer)
+      (record_field
+        (identifier)
+        (integer))))
+  (let_declaration
+    (identifier)
+    (record_expression
+      (spread
+        (identifier))
+      (record_field
+        (identifier)
+        (integer))))
+  (let_declaration
+    (identifier)
+    (record_expression
+      (identifier)
+      (record_field
+        (identifier)
+        (member_expression
+          (identifier)
+          (identifier)))))
+  (let_declaration
+    (identifier)
+    (record_expression
+      (identifier)
+      (identifier))))
+
+========================================
+an empty braces is a block and one name is a block
+========================================
+
+let a = {}
+let b = {name}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (block))
+  (let_declaration
+    (identifier)
+    (block
+      (identifier))))

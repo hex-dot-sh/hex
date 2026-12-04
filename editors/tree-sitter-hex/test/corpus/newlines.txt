@@ -1,0 +1,231 @@
+========================================
+a bracket on the next line starts a statement
+========================================
+
+let f = () => {
+  let y = g(x)
+  (y, 1)
+}
+let g = () => {
+  h()
+  [1, 2]
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters)
+      (block
+        (let_declaration
+          (identifier)
+          (call_expression
+            (identifier)
+            (arguments
+              (identifier))))
+        (tuple_expression
+          (identifier)
+          (integer)))))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters)
+      (block
+        (call_expression
+          (identifier)
+          (arguments))
+        (array_expression
+          (integer)
+          (integer))))))
+
+========================================
+a bracket on the same line is a call and an index
+========================================
+
+let a = f (x)
+let b = xs [0]
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (index_expression
+      (identifier)
+      (integer))))
+
+========================================
+return alone
+========================================
+
+let f = () => {
+  if ok { return }
+  return
+  x
+}
+let g = () => { return }
+let h = x => switch x {
+| A => return
+| B => 1
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters)
+      (block
+        (if_expression
+          (identifier)
+          (block
+            (return_expression)))
+        (return_expression)
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters)
+      (block
+        (return_expression))))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (identifier)
+      (switch_expression
+        (identifier)
+        (switch_arm
+          (constructor_pattern
+            (constructor_path
+              (upper_identifier)))
+          (return_expression))
+        (switch_arm
+          (constructor_pattern
+            (constructor_path
+              (upper_identifier)))
+          (integer))))))
+
+========================================
+return with a value
+========================================
+
+let f = () => {
+  return Ok(1)
+}
+let g = () => return 5
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters)
+      (block
+        (return_expression
+          (call_expression
+            (upper_identifier)
+            (arguments
+              (integer)))))))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters)
+      (return_expression
+        (integer)))))
+
+========================================
+an operator at the start of a line continues the expression
+========================================
+
+let a = 1
+  + 2
+  * 3
+let b = xs
+  ->Array.map(f)
+  ->Array.length
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (integer)
+      (binary_expression
+        (integer)
+        (integer))))
+  (let_declaration
+    (identifier)
+    (pipe_expression
+      (pipe_expression
+        (identifier)
+        (pipe_path
+          (upper_identifier)
+          (identifier))
+        (arguments
+          (identifier)))
+      (pipe_path
+        (upper_identifier)
+        (identifier)))))
+
+========================================
+else on a new line
+========================================
+
+let a = if ok { 1 }
+else { 2 }
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (if_expression
+      (identifier)
+      (block
+        (integer))
+      (block
+        (integer)))))
+
+========================================
+a let else
+========================================
+
+let f = x => {
+  let Some(y) = x else {
+    return None
+  }
+  Some(y)
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (identifier)
+      (block
+        (let_declaration
+          (constructor_pattern
+            (constructor_path
+              (upper_identifier))
+            (identifier))
+          (identifier)
+          (block
+            (return_expression
+              (upper_identifier))))
+        (call_expression
+          (upper_identifier)
+          (arguments
+            (identifier)))))))

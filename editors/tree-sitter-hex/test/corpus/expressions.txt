@@ -1,0 +1,513 @@
+========================================
+arithmetic precedence
+========================================
+
+let a = 1 + 2 * 3 - 4 / 5 % 6
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (integer)
+        (binary_expression
+          (integer)
+          (integer)))
+      (binary_expression
+        (binary_expression
+          (integer)
+          (integer))
+        (integer)))))
+
+========================================
+wrapping operators
+========================================
+
+let a = x +% y -% z *% w
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (identifier))
+      (binary_expression
+        (identifier)
+        (identifier)))))
+
+========================================
+comparison and logic
+========================================
+
+let a = x < y && y <= z || !done
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (binary_expression
+          (identifier)
+          (identifier))
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (unary_expression
+        (identifier)))))
+
+========================================
+unary minus
+========================================
+
+let a = -x * -1
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (binary_expression
+      (unary_expression
+        (identifier))
+      (unary_expression
+        (integer)))))
+
+========================================
+call, field, index, try
+========================================
+
+let a = f(x).y[0]?
+let b = Http.get("/")
+let c = Float.pi
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (try_expression
+      (index_expression
+        (member_expression
+          (call_expression
+            (identifier)
+            (arguments
+              (identifier)))
+          (identifier))
+        (integer))))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (member_expression
+        (upper_identifier)
+        (identifier))
+      (arguments
+        (string
+          (string_content)))))
+  (let_declaration
+    (identifier)
+    (member_expression
+      (upper_identifier)
+      (identifier))))
+
+========================================
+pipes
+========================================
+
+let a = xs->Array.map(f)->Array.length
+let b = x->f
+let c = x->f(1, 2)?
+let d = x->Some
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (pipe_expression
+      (pipe_expression
+        (identifier)
+        (pipe_path
+          (upper_identifier)
+          (identifier))
+        (arguments
+          (identifier)))
+      (pipe_path
+        (upper_identifier)
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (pipe_expression
+      (identifier)
+      (identifier)))
+  (let_declaration
+    (identifier)
+    (try_expression
+      (pipe_expression
+        (identifier)
+        (identifier)
+        (arguments
+          (integer)
+          (integer)))))
+  (let_declaration
+    (identifier)
+    (pipe_expression
+      (identifier)
+      (upper_identifier))))
+
+========================================
+call arguments
+========================================
+
+let a = greet(~name="Ada", ~greeting)
+let add10 = add(10, ...)
+let t = items->Array.map(Tag.apply(_, New))
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (labeled_argument
+          (identifier)
+          (string
+            (string_content)))
+        (labeled_argument
+          (identifier)))))
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (integer)
+        (partial))))
+  (let_declaration
+    (identifier)
+    (pipe_expression
+      (identifier)
+      (pipe_path
+        (upper_identifier)
+        (identifier))
+      (arguments
+        (call_expression
+          (member_expression
+            (upper_identifier)
+            (identifier))
+          (arguments
+            (placeholder)
+            (upper_identifier)))))))
+
+========================================
+assignment
+========================================
+
+let f = () => {
+  x = 1
+  u.age = u.age + 1
+  items[0] = {...items[0], done: true}
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters)
+      (block
+        (assignment_expression
+          (identifier)
+          (integer))
+        (assignment_expression
+          (member_expression
+            (identifier)
+            (identifier))
+          (binary_expression
+            (member_expression
+              (identifier)
+              (identifier))
+            (integer)))
+        (assignment_expression
+          (index_expression
+            (identifier)
+            (integer))
+          (record_expression
+            (spread
+              (index_expression
+                (identifier)
+                (integer)))
+            (record_field
+              (identifier)
+              (boolean))))))))
+
+========================================
+lambdas
+========================================
+
+let a = x => x + 1
+let b = _ => 0
+let c = (a, b) => a + b
+let d = (w: float, h: float): float => w * h
+let e = (mut v: array<float>) => v
+let f = ((k, v)) => k
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (identifier)
+      (binary_expression
+        (identifier)
+        (integer))))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (placeholder)
+      (integer)))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters
+        (parameter
+          (identifier))
+        (parameter
+          (identifier)))
+      (binary_expression
+        (identifier)
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters
+        (parameter
+          (identifier)
+          (type_path
+            (type_identifier)))
+        (parameter
+          (identifier)
+          (type_path
+            (type_identifier))))
+      (type_path
+        (type_identifier))
+      (binary_expression
+        (identifier)
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters
+        (parameter
+          (identifier)
+          (generic_type
+            (type_path
+              (type_identifier))
+            (type_arguments
+              (type_path
+                (type_identifier))))))
+      (identifier)))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters
+        (parameter
+          (tuple_pattern
+            (identifier)
+            (identifier))))
+      (identifier))))
+
+========================================
+labeled parameters
+========================================
+
+let greet = (~name, ~greeting="Hello") => `${greeting}, ${name}`
+let dial = (~host, ~port: option<int>=?) => host
+let scale = (~by: option<int>=2) => by
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters
+        (parameter
+          (labeled_parameter
+            (identifier)))
+        (parameter
+          (labeled_parameter
+            (identifier)
+            (string
+              (string_content)))))
+      (template_string
+        (interpolation
+          (identifier))
+        (template_content)
+        (interpolation
+          (identifier)))))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters
+        (parameter
+          (labeled_parameter
+            (identifier)))
+        (parameter
+          (labeled_parameter
+            (identifier)
+            (generic_type
+              (type_path
+                (type_identifier))
+              (type_path
+                (type_identifier)))
+            (optional_default))))
+      (identifier)))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters
+        (parameter
+          (labeled_parameter
+            (identifier)
+            (generic_type
+              (type_path
+                (type_identifier))
+              (type_path
+                (type_identifier)))
+            (integer))))
+      (identifier))))
+
+========================================
+bounds on a function
+========================================
+
+let max = (a: 'a, b: 'a): 'a where 'a: Ord => if a > b { a } else { b }
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters
+        (parameter
+          (identifier)
+          (type_variable))
+        (parameter
+          (identifier)
+          (type_variable)))
+      (type_variable)
+      (where_clause
+        (bound
+          (type_variable)
+          (module_path
+            (upper_identifier))))
+      (if_expression
+        (binary_expression
+          (identifier)
+          (identifier))
+        (block
+          (identifier))
+        (block
+          (identifier))))))
+
+========================================
+a function returning a function type
+========================================
+
+let f = (x: int): (int => int) => y => x + y
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters
+        (parameter
+          (identifier)
+          (type_path
+            (type_identifier))))
+      (parenthesized_type
+        (function_type
+          (type_path
+            (type_identifier))
+          (type_path
+            (type_identifier))))
+      (function_expression
+        (identifier)
+        (binary_expression
+          (identifier)
+          (identifier))))))
+
+========================================
+records, blocks and groups
+========================================
+
+let a = (b)
+let c = {x: 1}
+let d = {x}
+let e = ({x: 1})
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (parenthesized_expression
+      (identifier)))
+  (let_declaration
+    (identifier)
+    (record_expression
+      (identifier)
+      (integer)))
+  (let_declaration
+    (identifier)
+    (block
+      (identifier)))
+  (let_declaration
+    (identifier)
+    (parenthesized_expression
+      (record_expression
+        (identifier)
+        (integer)))))
+
+========================================
+a block with statements
+========================================
+
+let total = {
+  let base = 100
+  let tax = base * 2 / 10
+  base + tax
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (block
+      (let_declaration
+        (identifier)
+        (integer))
+      (let_declaration
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (integer))
+          (integer)))
+      (binary_expression
+        (identifier)
+        (identifier)))))

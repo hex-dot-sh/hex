@@ -1,0 +1,311 @@
+========================================
+if else
+========================================
+
+let a = if n < 0 { "negative" } else if n == 0 { "zero" } else { "positive" }
+let f = () => {
+  if ok { go() }
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (if_expression
+      (binary_expression
+        (identifier)
+        (integer))
+      (block
+        (string
+          (string_content)))
+      (if_expression
+        (binary_expression
+          (identifier)
+          (integer))
+        (block
+          (string
+            (string_content)))
+        (block
+          (string
+            (string_content))))))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters)
+      (block
+        (if_expression
+          (identifier)
+          (block
+            (call_expression
+              (identifier)
+              (arguments))))))))
+
+========================================
+switch
+========================================
+
+let route = req =>
+  switch (req.method, req.path) {
+  | (Get, "/") => Home
+  | (Get, path) if path->String.startsWith("/users/") => UserPage(path)
+  | (Post | Put, _) => Write
+  | _ => NotFound
+  }
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (identifier)
+      (switch_expression
+        (tuple_expression
+          (member_expression
+            (identifier)
+            (identifier))
+          (member_expression
+            (identifier)
+            (identifier)))
+        (switch_arm
+          (tuple_pattern
+            (constructor_pattern
+              (constructor_path
+                (upper_identifier)))
+            (string
+              (string_content)))
+          (upper_identifier))
+        (switch_arm
+          (tuple_pattern
+            (constructor_pattern
+              (constructor_path
+                (upper_identifier)))
+            (identifier))
+          (guard
+            (pipe_expression
+              (identifier)
+              (pipe_path
+                (upper_identifier)
+                (identifier))
+              (arguments
+                (string
+                  (string_content)))))
+          (call_expression
+            (upper_identifier)
+            (arguments
+              (identifier))))
+        (switch_arm
+          (tuple_pattern
+            (or_pattern
+              (constructor_pattern
+                (constructor_path
+                  (upper_identifier)))
+              (constructor_pattern
+                (constructor_path
+                  (upper_identifier))))
+            (wildcard))
+          (upper_identifier))
+        (switch_arm
+          (wildcard)
+          (upper_identifier))))))
+
+========================================
+switch on one line
+========================================
+
+let a = switch x { | A => 1 | B => 2 }
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (switch_expression
+      (identifier)
+      (switch_arm
+        (constructor_pattern
+          (constructor_path
+            (upper_identifier)))
+        (integer))
+      (switch_arm
+        (constructor_pattern
+          (constructor_path
+            (upper_identifier)))
+        (integer)))))
+
+========================================
+a guard that is one name
+========================================
+
+let a = switch x {
+| Some(n) if big => n
+| _ => 0
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (switch_expression
+      (identifier)
+      (switch_arm
+        (constructor_pattern
+          (constructor_path
+            (upper_identifier))
+          (identifier))
+        (guard
+          (identifier))
+        (identifier))
+      (switch_arm
+        (wildcard)
+        (integer)))))
+
+========================================
+for loops
+========================================
+
+let f = () => {
+  for i in 0 to 9 { Console.log(i) }
+  for i in 9 downto 0 { Console.log(i) }
+  for user in users { Console.log(user.name) }
+  for (key, count) in counts->Map.entries { Console.log(key) }
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters)
+      (block
+        (for_expression
+          (identifier)
+          (integer)
+          (integer)
+          (block
+            (call_expression
+              (member_expression
+                (upper_identifier)
+                (identifier))
+              (arguments
+                (identifier)))))
+        (for_expression
+          (identifier)
+          (integer)
+          (integer)
+          (block
+            (call_expression
+              (member_expression
+                (upper_identifier)
+                (identifier))
+              (arguments
+                (identifier)))))
+        (for_expression
+          (identifier)
+          (identifier)
+          (block
+            (call_expression
+              (member_expression
+                (upper_identifier)
+                (identifier))
+              (arguments
+                (member_expression
+                  (identifier)
+                  (identifier))))))
+        (for_expression
+          (tuple_pattern
+            (identifier)
+            (identifier))
+          (pipe_expression
+            (identifier)
+            (pipe_path
+              (upper_identifier)
+              (identifier)))
+          (block
+            (call_expression
+              (member_expression
+                (upper_identifier)
+                (identifier))
+              (arguments
+                (identifier)))))))))
+
+========================================
+while
+========================================
+
+let f = () => {
+  while Time.now() < deadline { poll() }
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters)
+      (block
+        (while_expression
+          (binary_expression
+            (call_expression
+              (member_expression
+                (upper_identifier)
+                (identifier))
+              (arguments))
+            (identifier))
+          (block
+            (call_expression
+              (identifier)
+              (arguments))))))))
+
+========================================
+return, break, continue
+========================================
+
+let f = xs => {
+  for x in xs {
+    if x == 0 { continue }
+    if x < 0 { break }
+    if x > 9 { return Some(x) }
+  }
+  None
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (identifier)
+      (block
+        (for_expression
+          (identifier)
+          (identifier)
+          (block
+            (if_expression
+              (binary_expression
+                (identifier)
+                (integer))
+              (block
+                (continue_expression)))
+            (if_expression
+              (binary_expression
+                (identifier)
+                (integer))
+              (block
+                (break_expression)))
+            (if_expression
+              (binary_expression
+                (identifier)
+                (integer))
+              (block
+                (return_expression
+                  (call_expression
+                    (upper_identifier)
+                    (arguments
+                      (identifier))))))))
+        (upper_identifier)))))

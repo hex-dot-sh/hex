@@ -261,7 +261,7 @@ ditulis, dari `docs/decisions.md` saat itu:
 | D325 | diputuskan (a), 2026-12-04 | template string beberapa baris, mengubah D23 (T443, lalu T446) |
 | D326 | diputuskan (a), 2026-12-04 | isi file saat compile: nama, modul, satu file atau folder (T443, lalu T447) |
 | D327 | diputuskan (c), 2026-12-04 | `hex new` dan `hex init`: isi paket baru dan templatnya (T443, lalu T448) |
-| letak grammar tree-sitter | belum ditulis | di repo ini atau repo sendiri, `parser.c` hasil generator di-commit atau tidak, dan alat `tree-sitter` sebagai dependency kerja (T440) |
+| letak grammar tree-sitter | diputuskan, 2026-12-05 | di repo ini (`editors/tree-sitter-hex/`), `src/parser.c` di-commit (ABI 14), `tree-sitter-cli` 0.25.10 sebagai devDependency di folder itu (T440; T441) |
 | nama penerbit ekstensi | belum ditulis | publisher di Marketplace dan Open VSX, lisensi dan ikon (T439) |
 
 ## Arsitektur M7
@@ -1169,7 +1169,7 @@ menyiapkan paket, skrip dan isinya.
   Diterbitkan begitu T437 dan T438 selesai (D314 (c2)). Test: skrip
   dengan `--dry-run` di test; sesudah terbit, ekstensi dipasang dari
   kedua tempat dan dicoba pada `examples/m1/`.
-- [ ] **T440: Grammar tree-sitter.** Dimulai dengan keputusan letaknya
+- [x] **T440: Grammar tree-sitter.** Dimulai dengan keputusan letaknya
   (Zed, nvim-treesitter dan Helix mengambil grammar dari repo git dengan
   alamat dan revisi), apakah `parser.c` hasil generator di-commit, dan
   alat `tree-sitter` sebagai dependency kerja; ditanyakan dulu. Lalu
@@ -1189,7 +1189,7 @@ menyiapkan paket, skrip dan isinya.
   Test: potongan konfigurasi di dokumen dicek test (nama perintah dan
   jalur query ada); tiap editor dicoba sekali pada `examples/m1/` dengan
   daftar periksa (pewarnaan, diagnostik, hover, definisi, format).
-- [ ] **T442: Linguist.** Pewarnaan `.hex` di GitHub. Linguist menerima
+- [x] **T442: Linguist.** Pewarnaan `.hex` di GitHub. Linguist menerima
   bahasa baru hanya kalau sudah dipakai di banyak repo, jadi tugas ini
   mencatat syaratnya saat itu, menyiapkan yang diminta (grammar T438 di
   tempat yang bisa dirujuk dengan lisensinya, file contoh, warna
@@ -1262,6 +1262,58 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
 - [ ] **T452: Jalur cepat alokasi.**
   - **Terukur:** di bagian `map` + `filter` sekitar 30% sampel ada di
     alokasi: `mi_zalloc`, `hex_alloc_heap`, `bzero`, dan
+
+  Catatan hasil (2026-12-05):
+  - **Keputusan (Damaera, 2026-12-05):** grammar di repo ini, di
+    `editors/tree-sitter-hex/`; `src/parser.c` hasil generator di-commit
+    (editor mengompilasinya tanpa CLI); `tree-sitter-cli` 0.25.10 jadi
+    devDependency di folder itu, terkunci di `package-lock.json`. ABI 14
+    (`--abi 14`, bukan 15 bawaan): runtime editor yang lebih lama belum
+    membaca 15. Repo ini belum punya remote, jadi editor yang butuh repo
+    git sendiri mengambilnya dari repo yang dipecah di T441, isinya sama.
+  - **Isi:** `grammar.js` (mengikuti `parser.rs`, lebih longgar: pohon
+    untuk kode setengah jadi), `src/scanner.c`, empat query, 77 kasus
+    korpus di `test/corpus/` dan 82 pernyataan highlight di
+    `test/highlight/`. Scanner membaca yang tidak bisa dibaca token:
+    komentar blok bersarang dan doc comment (`/**` dan `/***`, bukan
+    `/**/`, `/***/`, `/****`), teks template (spasi di tepi tetap
+    teks), dan dua hal yang di Hex ditentukan baris: `(` atau `[` di
+    baris yang sama adalah panggilan atau indeks, di baris berikutnya
+    awal pernyataan; `return` mengambil nilai hanya kalau nilainya
+    mulai di baris yang sama. `x->f(a)` menjadi satu `pipe_expression`
+    (argumennya milik pipa, bukan `call_expression` atas pipa), dan
+    `->Array.map` satu `pipe_path`.
+  - **Test** `crates/hex-syntax/tests/treesitter.rs`, enam test, satu
+    crate: (1) `src/` yang di-commit sama dengan hasil `generate`;
+    (2) `tree-sitter test` (korpus dan highlight) lolos; (3) empat query
+    dikompilasi; (4) 127 file `.hex` di `examples/` dan `lib/` yang
+    diterima `hex-syntax` terurai tanpa `ERROR`/`MISSING`; (5) 697
+    sumber rusak (file asli dipotong di sepertiga dan dua pertiga,
+    kurung atau kutip hilang, `=>` jadi `=`) yang ditolak `hex-syntax`
+    tetap menghasilkan pohon, dalam 0,4 detik, tanpa macet atau mati
+    (629 punya simpul `ERROR`, sisanya longgar diterima); (6) setiap
+    kata cadangan reference §1 adalah kata kunci grammar. Tanpa Node,
+    `npm ci` di folder itu atau `cc`, test menyatakan dilewati;
+    `HEX_REQUIRE_TREESITTER=1` mengubahnya jadi gagal (cek Linux di
+    akhir fase sebaiknya mengaturnya).
+  - **Hasil pertama:** perbandingan dengan file asli menemukan dua hal
+    yang diperbaiki sebelum test lolos: `` ` `` bersarang di dalam
+    `${ }` (teks template yang diawali spasi ikut dilewati sebagai
+    extras, jadi `in this` terbaca sebagai kata kunci `in`; sekarang
+    teksnya dibaca scanner), dan `xs->Array.map(f)->Array.length` yang
+    terbaca `(x->Array).length` pada beberapa susunan.
+  - **Dilewati:** `lib/core/float.hex` dan `integer.hex` (penanda
+    `#float`, bukan Hex) dan fixture TextMate `syntax.hex` (deretan
+    token, bukan program); test menyebutnya.
+  - **Query** memakai nama nvim-treesitter; saat dua pola menangkap node
+    yang sama, yang ditulis **terakhir** menang (itu aturan CLI dan
+    nvim-treesitter), jadi `highlights.scm` berjalan dari umum ke
+    khusus. Zed dan Helix punya nama sendiri untuk beberapa capture:
+    T441 memetakannya di berkas tiap editor. `indents.scm` tidak
+    menjorok isi `switch` (cabangnya mulai di kolom `switch`, seperti
+    tulisan `hex fmt`).
+  - **Belum:** tidak ada editor yang diuji dengan grammar ini (T441);
+    `hex fmt` dan grammar tidak dibandingkan untuk indentasi.
     `_tlv_get_addr` (thread-local dicari di setiap alokasi);
     `madvise` dari mimalloc 4%. Polanya sama di build dan string.
   - **Usulan:** tanpa pengosongan memori kalau codegen menulis semua
@@ -1283,6 +1335,38 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     test baru untuk elemen yang masih dipegang variabel lain saat array
     dibuang (debug dan `--release`, leak check).
 - [ ] **T454: Record datar ditinjau ulang** (D280), sesudah T452 dan
+  Catatan hasil (2026-12-05), berakhir sebagai catatan dengan syarat yang
+  belum terpenuhi:
+  - **Syarat Linguist** (`CONTRIBUTING.md`, dibaca 2026-12-05), lengkap
+    dengan keadaannya di `editors/linguist/README.md`: pemakaian nyata
+    (pencarian kode GitHub setahun terakhir, tanpa fork, paling sedikit
+    2000 file berekstensi itu tersebar di banyak `user/repo`; bahasa
+    hobi ditolak); grammar TextMate berlisensi yang diterima, lewat
+    `script/add-grammar <url-repo>` (tree-sitter tidak dipakai); contoh
+    berkas nyata, bukan "hello world", dengan lisensinya; entri
+    `languages.yml` (`language_id` ditulis `script/update-ids`); heuristik
+    hanya kalau ekstensinya sudah dipakai bahasa lain; PR dengan templat
+    terisi dan +1 staf GitHub.
+  - **Belum terpenuhi:** pemakaian (Hex hanya dipakai di repo ini, yang
+    belum di GitHub; jumlah `.hex` tidak bisa diukur), repo publik untuk
+    grammar, dan berkas lisensi (repo ini tidak punya, padahal
+    `Cargo.toml` menyebut `MIT OR Apache-2.0`).
+  - **Disiapkan** di `editors/linguist/`: `languages-entry.yml` (Hex,
+    programming, warna `#f5a623` dari ikon, `.hex`, `tm_scope:
+    source.hex`, `ace_mode: text`), `samples/Hex/` (`api.hex`,
+    `store.hex`, `titles.hex` dari `examples/`) dan README dengan
+    langkah-langkahnya. **Tidak ada yang dikirim ke GitHub.** Test
+    `crates/hex-syntax/tests/linguist.rs`: entri menyebut scope grammar
+    TextMate dan `.hex`, tanpa `language_id`; contoh adalah Hex valid dan
+    pendek.
+  - **`.hex` belum dipakai bahasa mana pun** di `languages.yml` dan
+    `heuristics.yml` (yang terdekat `.hexpat` milik ImHex); periksa lagi
+    saat PR dibuat, karena berkas Intel HEX memakai ekstensi yang sama.
+  - **`.gitattributes` (Damaera, 2026-12-05): tidak dipakai.** Meminjam
+    bahasa lain (`*.hex linguist-language=...`) mewarnai Hex seperti
+    bahasa itu tetapi menghitungnya sebagai bahasa itu di statistik.
+    Berkas Hex di GitHub tampil tanpa warna sampai Linguist menerima.
+
   T453. Hanya keputusan, dengan angka baru:
   - D280 berhenti karena read dan sort tidak terbantu. Tetapi alokasi
     dan pembuangan per record adalah sekitar 65% dari `map` + `filter`

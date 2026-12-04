@@ -1,0 +1,289 @@
+========================================
+literal patterns
+========================================
+
+let a = switch x {
+| 0 => 1
+| -1 => 2
+| "GET" => 3
+| 'a' => 4
+| true => 5
+| 1.5 => 6
+| _ => 7
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (switch_expression
+      (identifier)
+      (switch_arm
+        (integer)
+        (integer))
+      (switch_arm
+        (negative_number
+          (integer))
+        (integer))
+      (switch_arm
+        (string
+          (string_content))
+        (integer))
+      (switch_arm
+        (character)
+        (integer))
+      (switch_arm
+        (boolean)
+        (integer))
+      (switch_arm
+        (float)
+        (integer))
+      (switch_arm
+        (wildcard)
+        (integer)))))
+
+========================================
+range patterns
+========================================
+
+let a = switch c {
+| 'a'..'z' => 1
+| 1..9 => 2
+| -5..5 => 3
+| _ => 4
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (switch_expression
+      (identifier)
+      (switch_arm
+        (range_pattern
+          (character)
+          (character))
+        (integer))
+      (switch_arm
+        (range_pattern
+          (integer)
+          (integer))
+        (integer))
+      (switch_arm
+        (range_pattern
+          (negative_number
+            (integer))
+          (integer))
+        (integer))
+      (switch_arm
+        (wildcard)
+        (integer)))))
+
+========================================
+constructor patterns
+========================================
+
+let a = switch x {
+| None => 0
+| Some(n) => n
+| Http.Get => 1
+| Node(l, v, r) => v
+| Ok() => 2
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (switch_expression
+      (identifier)
+      (switch_arm
+        (constructor_pattern
+          (constructor_path
+            (upper_identifier)))
+        (integer))
+      (switch_arm
+        (constructor_pattern
+          (constructor_path
+            (upper_identifier))
+          (identifier))
+        (identifier))
+      (switch_arm
+        (constructor_pattern
+          (constructor_path
+            (upper_identifier)
+            (upper_identifier)))
+        (integer))
+      (switch_arm
+        (constructor_pattern
+          (constructor_path
+            (upper_identifier))
+          (identifier)
+          (identifier)
+          (identifier))
+        (identifier))
+      (switch_arm
+        (constructor_pattern
+          (constructor_path
+            (upper_identifier)))
+        (integer)))))
+
+========================================
+tuple, record and array patterns
+========================================
+
+let a = switch x {
+| (0, y) => y
+| {name, age: 18} => name
+| [a, b] => a
+| [first, ...rest] => first
+| [_, ..._] => 0
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (switch_expression
+      (identifier)
+      (switch_arm
+        (tuple_pattern
+          (integer)
+          (identifier))
+        (identifier))
+      (switch_arm
+        (record_pattern
+          (field_pattern
+            (identifier))
+          (field_pattern
+            (identifier)
+            (integer)))
+        (identifier))
+      (switch_arm
+        (array_pattern
+          (identifier)
+          (identifier))
+        (identifier))
+      (switch_arm
+        (array_pattern
+          (identifier)
+          (rest_pattern
+            (identifier)))
+        (identifier))
+      (switch_arm
+        (array_pattern
+          (wildcard)
+          (rest_pattern
+            (wildcard)))
+        (integer)))))
+
+========================================
+or and as patterns
+========================================
+
+let a = switch x {
+| A | B => 1
+| Some(x) as whole => 2
+| (Post | Put, _) => 3
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (switch_expression
+      (identifier)
+      (switch_arm
+        (or_pattern
+          (constructor_pattern
+            (constructor_path
+              (upper_identifier)))
+          (constructor_pattern
+            (constructor_path
+              (upper_identifier))))
+        (integer))
+      (switch_arm
+        (as_pattern
+          (constructor_pattern
+            (constructor_path
+              (upper_identifier))
+            (identifier))
+          (identifier))
+        (integer))
+      (switch_arm
+        (tuple_pattern
+          (or_pattern
+            (constructor_pattern
+              (constructor_path
+                (upper_identifier)))
+            (constructor_pattern
+              (constructor_path
+                (upper_identifier))))
+          (wildcard))
+        (integer)))))
+
+========================================
+patterns in let for and parameters
+========================================
+
+let (a, b) = pair
+let g = () => {
+  let Some(x) = y else { return }
+  for (k, v) in m { f(k) }
+}
+let f = ({a, b}, [c], (d, e)) => a
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (tuple_pattern
+      (identifier)
+      (identifier))
+    (identifier))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters)
+      (block
+        (let_declaration
+          (constructor_pattern
+            (constructor_path
+              (upper_identifier))
+            (identifier))
+          (identifier)
+          (block
+            (return_expression)))
+        (for_expression
+          (tuple_pattern
+            (identifier)
+            (identifier))
+          (identifier)
+          (block
+            (call_expression
+              (identifier)
+              (arguments
+                (identifier))))))))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters
+        (parameter
+          (record_pattern
+            (field_pattern
+              (identifier))
+            (field_pattern
+              (identifier))))
+        (parameter
+          (array_pattern
+            (identifier)))
+        (parameter
+          (tuple_pattern
+            (identifier)
+            (identifier))))
+      (identifier))))

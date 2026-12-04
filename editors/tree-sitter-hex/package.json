@@ -1,0 +1,15 @@
+{
+  "name": "tree-sitter-hex",
+  "version": "0.1.0",
+  "description": "Hex grammar for tree-sitter",
+  "license": "MIT OR Apache-2.0",
+  "private": true,
+  "keywords": ["tree-sitter", "parser", "hex"],
+  "scripts": {
+    "generate": "tree-sitter generate --abi 14",
+    "test": "tree-sitter generate --abi 14 && tree-sitter test"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "0.25.10"
+  }
+}

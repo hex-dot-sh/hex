@@ -5,6 +5,10 @@
 language configuration, and a client that starts `hex lsp`. Its README is the
 one users see; this one is for working on it.
 
+`tree-sitter-hex/` is the tree-sitter grammar and queries that Zed, Neovim and
+Helix use (T440); its README says how to work on it. `linguist/` is what
+GitHub Linguist asks for, prepared and not sent (T442).
+
 ## Work on it
 
 ```bash

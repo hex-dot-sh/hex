@@ -1,0 +1,110 @@
+/** The area of a shape. */
+// <- @comment.documentation
+// a line comment
+/* a block */ let n = 1
+// <- @comment
+//            ^ @keyword
+@deriving(Json)
+// <- @attribute
+pub type shape = Circle({radius: float}) | Square(float)
+// <- @keyword.modifier
+//  ^ @keyword
+//       ^ @type
+//               ^ @constructor
+//                       ^ @property
+//                               ^ @type.builtin
+//                                         ^ @constructor
+type rec tree<'a> = Leaf | Node(tree<'a>, 'a, tree<'a>)
+//   ^ @keyword
+//       ^ @type
+//            ^ @type.parameter
+//                  ^ @constructor
+//                         ^ @constructor
+module Geometry = {
+// <- @keyword
+//     ^ @module
+  open Float
+//^ @keyword
+//     ^ @module
+  pub let area = (s: shape, ~scale: float=1.0): float =>
+//    ^ @keyword
+//        ^ @function
+//                ^ @variable.parameter
+//                   ^ @type
+//                          ^ @punctuation.special
+//                           ^ @variable.parameter
+//                                  ^ @type.builtin
+//                                        ^ @number.float
+//                                                    ^ @operator
+    switch s {
+//  ^ @keyword.conditional
+    | Circle({radius}) => Math.pi * radius * radius
+//  ^ @operator
+//    ^ @constructor
+//            ^ @property
+//                        ^ @module
+//                             ^ @property
+//                                ^ @operator
+    | Square(side) if side > 0.0 => side * side
+//                 ^ @keyword.conditional
+//                           ^ @number.float
+    | _ => 0.0
+//    ^ @variable.builtin
+    }
+//  ^ @punctuation.bracket
+}
+let main = () => {
+//  ^ @function
+  let mut total = 0
+//    ^ @keyword
+//        ^ @variable
+//                ^ @number
+  for i in 0 to 9 { total = total + i }
+//^ @keyword.repeat
+//      ^ @keyword
+//           ^ @keyword
+//              ^ @number
+  while total < 100 { total = total * 2 }
+//^ @keyword.repeat
+  let Some(x) = lookup("a\n", 'b', 0xffu32) else { return }
+//    ^ @constructor
+//              ^ @function.call
+//                     ^ @string
+//                       ^ @string.escape
+//                            ^ @string
+//                                 ^ @number
+//                                          ^ @keyword.conditional
+//                                                 ^ @keyword.return
+  xs->Array.map(x => x + 1)->Array.length
+//  ^ @operator
+//    ^ @module
+//          ^ @function.call
+//              ^ @variable.parameter
+//                                 ^ @function.call
+  Console.log(`total: ${total}!`)
+//^ @module
+//        ^ @function.call
+//            ^ @string
+//             ^ @string
+//                    ^ @punctuation.special
+//                      ^ @variable
+  if ok { true } else { false }
+//^ @keyword.conditional
+//        ^ @boolean
+//               ^ @keyword.conditional
+//                      ^ @boolean
+  user.name
+//^ @variable
+//     ^ @property
+  Ok(())
+//^ @constructor
+}
+impl Show for point where 'a: Ord = {
+// <- @keyword
+//   ^ @type
+//        ^ @keyword
+//                  ^ @keyword
+//                            ^ @type
+let f = (x: 'a): int where 'a: Show => x
+//          ^ @type.parameter
+//               ^ @type.builtin

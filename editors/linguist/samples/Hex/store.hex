@@ -1,0 +1,88 @@
+// Saved links, in any database: SQLite for the app, PostgreSQL in a
+// test. Each function takes a `Sql.t<'d>`, the database of any driver.
+
+@deriving(Sql)
+pub type link = {
+  id: int,
+  url: string,
+  title: string,
+  host: string,
+  added: string,
+}
+
+/** Makes the table of links in `db`, if it is not there. */
+pub let prepare = (db: Sql.t<'d>): result<unit, Sql.sqlError> => {
+  let id = if db.dialect == "postgres" {
+    "serial primary key"
+  } else {
+    "integer primary key"
+  }
+  db
+  ->Sql.executeMultiple(
+    `create table if not exists links (id ${id}, url text not null unique, title text not null, host text not null, added text not null)`,
+  )
+}
+
+/** Opens the SQLite database at `url`, with the table of links in it. */
+pub let connect = (url: string): result<Sqlite.t, Sql.sqlError> => {
+  let db = Sqlite.connect(url)?
+  prepare(db)?
+  Ok(db)
+}
+
+/** Saves `url` with its title, as added at `at`, and gives the link. */
+pub let add = (
+  db: Sql.t<'d>,
+  url: Url.t,
+  title: string,
+  at: Date.t,
+): result<link, Sql.sqlError> => {
+  let href = url->Url.href
+  let fields = [
+    ("url", Sql.Text(href)),
+    ("title", Sql.Text(title)),
+    ("host", Sql.Text(url->Url.hostname)),
+    ("added", Sql.Text(at->Date.toISOString)),
+  ]
+  let _ =
+    db
+    ->Sql.execute(
+      "insert into links (url, title, host, added) values (:url, :title, :host, :added)",
+      [],
+      ~named=fields,
+    )?
+  let saved: array<link> =
+    db
+    ->Sql.execute(
+      "select id, url, title, host, added from links where url = :url",
+      [],
+      ~named=[("url", Sql.Text(href))],
+    )?
+    ->Sql.rows?
+  saved->Array.at(0)->Option.okOr(Sql.Decode(`${href} was not saved`))
+}
+
+/** Every link, oldest first. */
+pub let all = (db: Sql.t<'d>): result<array<link>, Sql.sqlError> =>
+  db
+  ->Sql.execute(
+    "select id, url, title, host, added from links order by id",
+    [],
+  )?
+  ->Sql.rows
+
+/** The links of each host: hosts by name, a host's links newest first. */
+pub let byHost = (links: array<link>): array<(string, array<link>)> => {
+  let mut hosts: Map.t<string, array<link>> = Map.make()
+  for link in links {
+    let mut seen = hosts->Map.get(link.host)->Option.getOr([])
+    seen->Array.push(link)
+    hosts->Map.set(link.host, seen)
+  }
+  hosts
+  ->Map.entries
+  ->Array.map(
+    ((host, found)) => (host, found->Array.toSorted((a, b) => b.id - a.id)),
+  )
+  ->Array.toSorted(((a, _), (b, _)) => compare(a, b))
+}

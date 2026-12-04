@@ -1,0 +1,395 @@
+========================================
+a guard in parentheses
+========================================
+
+let a = switch x {
+| A if (f(x)) => 1
+| B if (flag) => 2
+| _ => 3
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (switch_expression
+      (identifier)
+      (switch_arm
+        (constructor_pattern
+          (constructor_path
+            (upper_identifier)))
+        (guard
+          (parenthesized_expression
+            (call_expression
+              (identifier)
+              (arguments
+                (identifier)))))
+        (integer))
+      (switch_arm
+        (constructor_pattern
+          (constructor_path
+            (upper_identifier)))
+        (guard
+          (parenthesized_expression
+            (identifier)))
+        (integer))
+      (switch_arm
+        (wildcard)
+        (integer)))))
+
+========================================
+names that start like keywords
+========================================
+
+let total = 1
+let toX = 2
+let inner = 3
+let letter = 4
+let asdf = 5
+let android = 6
+let iffy = 7
+let formatted = 8
+let whileTrue = 9
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer)))
+
+========================================
+return before a name that starts like else
+========================================
+
+let f = () => {
+  return elsewhere
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters)
+      (block
+        (return_expression
+          (identifier))))))
+
+========================================
+unicode names
+========================================
+
+let café = 1
+let größe = 2
+type größe2 = Ünï
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (integer))
+  (let_declaration
+    (identifier)
+    (integer))
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (variant_type
+        (constructor_declaration
+          (upper_identifier))))))
+
+========================================
+a long chain
+========================================
+
+let a = x.b.c(d)[e]?.f
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (member_expression
+      (try_expression
+        (index_expression
+          (call_expression
+            (member_expression
+              (member_expression
+                (identifier)
+                (identifier))
+              (identifier))
+            (arguments
+              (identifier)))
+          (identifier)))
+      (identifier))))
+
+========================================
+comments inside brackets
+========================================
+
+let a = f(1, /* two */ 2, // three
+  3)
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (call_expression
+      (identifier)
+      (arguments
+        (integer)
+        (block_comment)
+        (integer)
+        (line_comment)
+        (integer)))))
+
+========================================
+a template with dollar signs
+========================================
+
+let a = `cost: $5, $${n}`
+let b = `${a}$`
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (template_string
+      (template_content)
+      (interpolation
+        (identifier))))
+  (let_declaration
+    (identifier)
+    (template_string
+      (interpolation
+        (identifier))
+      (template_content))))
+
+========================================
+modules in types and patterns
+========================================
+
+type t = Http.request
+let f = (r: Http.request): Http.response => switch r.method {
+| Http.Get => Http.text("ok")
+| _ => Http.notFound
+}
+
+----------------------------------------
+
+(source_file
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (type_path
+        (upper_identifier)
+        (type_identifier))))
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters
+        (parameter
+          (identifier)
+          (type_path
+            (upper_identifier)
+            (type_identifier))))
+      (type_path
+        (upper_identifier)
+        (type_identifier))
+      (switch_expression
+        (member_expression
+          (identifier)
+          (identifier))
+        (switch_arm
+          (constructor_pattern
+            (constructor_path
+              (upper_identifier)
+              (upper_identifier)))
+          (call_expression
+            (member_expression
+              (upper_identifier)
+              (identifier))
+            (arguments
+              (string
+                (string_content)))))
+        (switch_arm
+          (wildcard)
+          (member_expression
+            (upper_identifier)
+            (identifier)))))))
+
+========================================
+a string with a comment marker and a hash
+========================================
+
+let a = "http://x.y/*z*/#w"
+let b = '/'
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (string
+      (string_content)))
+  (let_declaration
+    (identifier)
+    (character)))
+
+========================================
+an expression statement that is a block
+========================================
+
+let f = () => {
+  {
+    let x = 1
+    g(x)
+  }
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters)
+      (block
+        (block
+          (let_declaration
+            (identifier)
+            (integer))
+          (call_expression
+            (identifier)
+            (arguments
+              (identifier))))))))
+
+========================================
+closures as the last argument and in records
+========================================
+
+let a = router->Http.get("/hit", _ => {
+  Ok(Http.text("ok"))
+})
+let b = {run: x => x + 1, name: "n"}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (pipe_expression
+      (identifier)
+      (pipe_path
+        (upper_identifier)
+        (identifier))
+      (arguments
+        (string
+          (string_content))
+        (function_expression
+          (placeholder)
+          (block
+            (call_expression
+              (upper_identifier)
+              (arguments
+                (call_expression
+                  (member_expression
+                    (upper_identifier)
+                    (identifier))
+                  (arguments
+                    (string
+                      (string_content)))))))))))
+  (let_declaration
+    (identifier)
+    (record_expression
+      (identifier)
+      (function_expression
+        (identifier)
+        (binary_expression
+          (identifier)
+          (integer)))
+      (record_field
+        (identifier)
+        (string
+          (string_content))))))
+
+========================================
+function types
+========================================
+
+type f = int => int
+type g = (int, string) => unit
+type h = () => unit
+type k = (int => int) => int
+
+----------------------------------------
+
+(source_file
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (function_type
+        (type_path
+          (type_identifier))
+        (type_path
+          (type_identifier)))))
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (function_type
+        (parameter_types
+          (type_path
+            (type_identifier))
+          (type_path
+            (type_identifier)))
+        (type_path
+          (type_identifier)))))
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (function_type
+        (parameter_types)
+        (type_path
+          (type_identifier)))))
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (function_type
+        (parameter_types
+          (function_type
+            (type_path
+              (type_identifier))
+            (type_path
+              (type_identifier))))
+        (type_path
+          (type_identifier))))))

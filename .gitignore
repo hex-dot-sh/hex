@@ -28,3 +28,4 @@ editors/vscode/dist
 # Written when the site is built or run in place (site/web).
 /site/web/web
 /site/web/dist
+editors/tree-sitter-hex/node_modules

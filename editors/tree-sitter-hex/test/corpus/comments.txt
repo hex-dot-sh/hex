@@ -1,0 +1,134 @@
+========================================
+line comment
+========================================
+
+// a comment
+let x = 1 // after code
+
+----------------------------------------
+
+(source_file
+  (line_comment)
+  (let_declaration
+    (identifier)
+    (integer))
+  (line_comment))
+
+========================================
+block comment
+========================================
+
+/* a block */
+let x = /* inside */ 1
+
+----------------------------------------
+
+(source_file
+  (block_comment)
+  (let_declaration
+    (identifier)
+    (block_comment)
+    (integer)))
+
+========================================
+nested block comment
+========================================
+
+/* outer /* inner */ still outer */
+let x = 1
+
+----------------------------------------
+
+(source_file
+  (block_comment)
+  (let_declaration
+    (identifier)
+    (integer)))
+
+========================================
+doc comment of an item
+========================================
+
+/** What it does.
+
+## Examples
+
+    f(1)
+*/
+let f = x => x
+
+----------------------------------------
+
+(source_file
+  (doc_comment)
+  (let_declaration
+    (identifier)
+    (function_expression
+      (identifier)
+      (identifier))))
+
+========================================
+doc comment of a file
+========================================
+
+/*** The module. */
+
+/** The item. */
+let x = 1
+
+----------------------------------------
+
+(source_file
+  (doc_comment)
+  (doc_comment)
+  (let_declaration
+    (identifier)
+    (integer)))
+
+========================================
+slash star star slash is a plain block
+========================================
+
+/**/
+/***/
+/**** four stars */
+let x = 1
+
+----------------------------------------
+
+(source_file
+  (block_comment)
+  (block_comment)
+  (block_comment)
+  (let_declaration
+    (identifier)
+    (integer)))
+
+========================================
+triple slash is a line comment
+========================================
+
+/// not a doc comment
+let x = 1
+
+----------------------------------------
+
+(source_file
+  (line_comment)
+  (let_declaration
+    (identifier)
+    (integer)))
+
+========================================
+comment in a template is text
+========================================
+
+let x = `a /* b */ // c`
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (template_string
+      (template_content))))
