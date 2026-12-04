@@ -68,8 +68,9 @@ asal bisa dipakai. Setiap milestone diakhiri sesuatu yang benar-benar jalan.
   macOS dan Linux; cek akhir fase lolos 2026-12-04 (benchmark penuh,
   Linux arm64 dan x86-64; angka akhir di `docs/bench/m6.md`)
 
-## M7 — Deriving buatan pengguna (`docs/plan-m7.md`, draf; D112, D311)
-Cakupannya dijawab 2026-12-02 (D311, D312); rencananya belum disetujui.
+## M7 — Deriving buatan pengguna (`docs/plan-m7.md`; D112, D311)
+Cakupannya dijawab 2026-12-02 (D311, D312); rencananya disetujui
+2026-12-04.
 M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
 - Derive ditulis sebagai kode Hex biasa yang membaca tipe saat compile
   (reference §8), di atas lapisan refleksi internal dari M6; tingkat 1

@@ -1,9 +1,9 @@
 # Rencana M7: deriving buatan pengguna
 
-**Status: draf, belum disetujui.** Ditulis 2026-12-02 atas permintaan
-Damaera, yang menyadari hari itu bahwa `docs/plan-m8.md` sudah ada
-sebagai draf sedangkan M7 belum pernah punya rencana. M6 masih berjalan
-saat ini ditulis. Cakupan, urutan, letak terhadap v0.1 dan penerimaannya
+**Status: disetujui Damaera, 2026-12-04,** sesudah M6 selesai. Ditulis
+2026-12-02 atas permintaan Damaera, yang menyadari hari itu bahwa
+`docs/plan-m8.md` sudah ada sebagai draf sedangkan M7 belum pernah punya
+rencana; M6 masih berjalan saat itu. Cakupan, urutan, letak terhadap v0.1 dan penerimaannya
 dijawab Damaera hari itu juga (D311), dan replikasi di atas Turso
 dimasukkan ke sini (D312), lalu penerbitan dukungan editor (D314, fase
 F7b). WASM dan playground tidak (D313). Yang belum dijawab adalah
@@ -21,10 +21,9 @@ percepatan dari pengukuran CPU dan memori hari itu: build debug paralel,
 alokasi dan pembuangan array record, `String.length`, dan CPU per
 request HTTP serta per query Postgres.
 
-Nomor tugas dimulai dari T401. M6 sudah memakai sampai T262 dan masih
-menambah tugas, dan draf M8 memakai T301–T322, jadi sisa ruang di antara
-keduanya (T263–T300) tidak cukup aman untuk 42 tugas. Nomornya diatur
-saat rencana disetujui, bersama nomor M8. Seperti di M6, nomor tidak
+Nomor tugas T401–T457, tetap saat disetujui: M6 berakhir di T263 dan
+draf M8 memakai T301–T322, jadi tidak ada yang bertabrakan. Seperti di
+M6, nomor tidak
 diubah saat rencana ditambah, jadi urutannya mengikuti fase, bukan
 nomor: T437–T442 ada di F7b, sebelum penutup (T435, T436),
 T443–T450 (D322) tersebar di F0, F2, F4, F6b dan F8, dan T451–T457 ada
@@ -942,15 +941,15 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
 
 ## Urutan dan ketergantungan
 
-- **Mulai setelah M6** (T186). T420 dan T431 tidak menyentuh compiler
-  (keputusan dan percobaan di luar repo); kalau mau dimulai saat M6
-  masih berjalan, itu ditanyakan dulu.
+- **Mulai setelah M6** (T186, selesai 2026-12-04). T420 dan T431 tidak
+  menyentuh compiler (keputusan dan percobaan di luar repo), dan
+  dimulai sejajar dengan F0 dan F1 (Damaera, 2026-12-04).
 - **F0 dulu.** T401 sebelum T402 (tuntutan D154 masuk ke rancangan
   tingkat 1), T405 sesudah T401–T404. T403 dan T404 tidak bergantung
   pada T401.
 - **F1 berurutan:** T406, T407, T408, T409, T410, T411, T412. T410
   dikerjakan seawal mungkin sesudah T407 kalau angka T413 diragukan.
-- **F2 sesudah F1.** T413 menunggu T255 (M6) untuk angka pembandingnya.
+- **F2 sesudah F1.** Angka pembanding T413 dari T255 (M6, selesai).
   T415 sesudah T414.
 - **F3 sesudah T409 dan T413:** `Validate` butuh atribut buatan
   pengguna, dan mode teks mengubah kode `Json` yang sudah pindah ke Hex.
@@ -971,15 +970,18 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   yang tidak menyentuh `hex-runtime`. T431 dulu, lalu T432, T433, T434.
 - **F7b tidak bergantung pada fase lain** dan tidak menyentuh crate
   mana pun. T437 dan T438 dulu, lalu T439; T440 sebelum T441; T442
-  kapan saja sesudah T438. Karena terbit begitu siap (D314 (c2)),
-  T437–T439 boleh dimulai saat M6 masih berjalan kalau Damaera mau; itu
-  ditanyakan dulu. Sintaks baru dari T406, T429 dan T430 masuk ke kedua
+  kapan saja sesudah T438. Karena terbit begitu siap (D314 (c2)), F7b
+  dimulai sejajar dengan F0 dan F1 (Damaera, 2026-12-04), bergantian
+  dengan percobaan T420 dan T431 supaya disk cukup; menerbitkan ke
+  Marketplace dan Open VSX tetap ditanyakan dulu (T439). Sintaks baru dari T406, T429 dan T430 masuk ke kedua
   grammar di tugas itu, dan ekstensi diterbitkan ulang sesudahnya.
-- **F7c sesudah F2.** T410 dan T413 mengubah codegen, kunci cache dan
-  angka `Json`, jadi T451–T455 tidak sejajar dengan F1 dan F2, dan angka
-  sebelumnya diambil sesudah F2. Kalau Damaera mau T451 lebih dulu
-  (build cepat untuk seluruh M7), ia dikerjakan sebelum F1 dan itu
-  ditanyakan. Urutan di dalam fase: T451, lalu T452 dan T453, lalu T454
+- **T451 sebelum F1** (Damaera, 2026-12-04): build debug yang cepat
+  untuk seluruh M7. Ia menyentuh codegen sendirian, sesudah F0 dan
+  sebelum T406, dengan angka sebelumnya diambil dari `main` saat itu.
+- **Sisa F7c sesudah F2.** T410 dan T413 mengubah codegen, kunci cache
+  dan angka `Json`, jadi T452–T455 tidak sejajar dengan F1 dan F2, dan
+  angka sebelumnya diambil sesudah F2. Urutan di dalam fase: T452 dan
+  T453, lalu T454
   (keputusan dengan angka keduanya), lalu T455, T456 dan T457. T456 dan
   T457 dimulai dengan profil, yang boleh sejajar dengan tugas lain
   karena tidak mengubah kode. Satu tugas runtime per kali, juga terhadap

@@ -32,7 +32,7 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 - Database dipilih di kode, bukan di `hex.toml`: `Postgres.connect` dan
   `Sqlite.connect`, `Sql.t<'d>`, skema dan `Query.migrate` (D140).
 
-## Milestone sekarang: M6 selesai; M7 belum disetujui
+## Milestone sekarang: M7 (deriving buatan pengguna)
 M1 (bahasa inti), M2 (server), M3 (cepat), M4 (ekosistem), M5 (web
 lengkap) dan M6 (bertipe dari SQL sampai HTML) selesai di macOS dan
 Linux (T56a, T79, T96, T116, T146, T186).
@@ -50,9 +50,15 @@ tugasnya di `docs/plan-m6.md` (disetujui 2026-11-20; keputusan D131–D140
 dan yang lebih lama yang disebut di sana). Cek akhir fase lolos
 (2026-12-04: test penuh di macOS, Linux arm64 dan x86-64, Postgres, dan
 `bench/check.sh` penuh tanpa regresi); angka akhirnya di
-`docs/bench/m6.md`. Berikutnya M7 (deriving buatan pengguna,
-`docs/plan-m7.md`), yang rencananya masih draf. Windows (T142–T144)
-ditunda di semua milestone (D113).
+`docs/bench/m6.md`.
+
+M7 sedang dikerjakan: `docs/plan-m7.md` disetujui 2026-12-04 (T401–T457;
+keputusan D311–D314 dan D322–D327, dan yang lebih lama yang disebut di
+sana). F0 (keputusan dan spec) dulu; T451 (build debug paralel)
+sebelum F1; F7b (dukungan editor) dan percobaan T420 serta T431 sejajar
+dengan F0 dan F1. Sisa M6 (B12, B13, sisa B6, dua kegagalan yang belum
+ditelusuri) tetap di "Perbaikan di luar fase" `docs/plan-m6.md`. Windows
+(T142–T144) ditunda di semua milestone (D113).
 
 Yang tetap berlaku (cara verifikasi diputuskan Damaera, 2026-11-19):
 - Selama mengerjakan tugas, hanya test yang tersentuh yang dijalankan;
