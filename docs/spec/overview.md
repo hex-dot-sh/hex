@@ -61,7 +61,7 @@ let total = shapes => shapes->Array.map(area)->Float.sum
 ### Types
 
 - Hindley-Milner inference, with visibility declared inline: `pub` exports a binding, type or module, and everything else is private to its file unless marked `pub(package)`, which shares it with the rest of the package. `pub opaque type` exports a type but hides its representation.
-- Records, variants and exhaustive pattern matching; polymorphic variants are left out of v0.1.
+- Records, variants and exhaustive pattern matching; a variant marked `@noWildcard` must also have each constructor named, with no `_` or unused name, outside tests. Polymorphic variants are left out of v0.1.
 - Nested modules for namespacing; functors are left out of v0.1.
 - Small Rust-style traits for operators, equality, hashing and printing, so one `+` works on both `int` and `float`.
 - No null, no subtyping, no implicit conversions.

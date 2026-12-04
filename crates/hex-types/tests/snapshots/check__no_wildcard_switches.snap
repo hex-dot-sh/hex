@@ -1,0 +1,142 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"@noWildcard\\n\\\n         type status = Cart | AwaitingPayment | Paid\\n\\\n         type actor = User | Admin\\n\\\n         @noWildcard\\n\\\n         type action = Checkout(actor) | Cancel(actor) | Expire\\n\\\n         type nope = Nope\\n\\\n         type order = {status: status, total: int}\\n\\\n         let handle = (a: action): result<status, nope> => switch a {\\n  \\\n         | Checkout(User) => Ok(Paid)\\n  | Checkout(_) | Cancel(_) | Expire => Error(Nope)\\n}\\n\\\n         let step = (s: status, a: action): result<status, nope> =>\\n  switch (s, a) {\\n  \\\n         | (Cart, Checkout(_)) => Ok(AwaitingPayment)\\n  \\\n         | (Cart, _) => Error(Nope)\\n  \\\n         | (Paid, a) => handle(a)\\n  \\\n         | _ => Error(Nope)\\n  }\\n\\\n         let first = (o: option<status>) => switch o {\\n  | Some(_) => 1\\n  | None => 0\\n}\\n\\\n         let one = (s: status) => switch s {\\n  | Cart | Paid => 1\\n  | _ => 2\\n}\\n\\\n         let named = (s: status) => switch s {\\n  | Cart => 1\\n  | other => 2\\n}\\n\\\n         let underscored = (s: status) => switch s {\\n  | Cart => 1\\n  | _other => 2\\n}\\n\\\n         let field = (o: order) => switch o {\\n  | {status: Cart, total: 0} => 0\\n  \\\n         | {status: _, total} => total\\n}\\n\\\n         let leftOut = (o: order) => switch o {\\n  | {total: 0} => 0\\n  | {total} => total\\n}\\n\\\n         let nested = (p: ((status, int), bool)) => switch p {\\n  | ((Cart, _), _) => 1\\n  \\\n         | (_, true) => 2\\n  | _ => 3\\n}\\n\\\n         let guarded = (s: status, n: int) => switch s {\\n  | Cart if n > 0 => 1\\n  \\\n         | Cart | AwaitingPayment | Paid => 2\\n  | _ => 3\\n}\\n\\\n         let alias = (s: status) => switch s {\\n  | Cart as c => 1\\n  | _ as rest => 2\\n}\\n\\\n         let orElse = (o: option<status>) => {\\n  let Some(Cart) = o else {\\n    return 0\\n  }\\n  1\\n}\\n\\\n         let guardOnly = (s: status, ok: status => bool) => switch s {\\n  | Cart => 1\\n  \\\n         | other if ok(other) => 2\\n  | AwaitingPayment | Paid => 3\\n}\\n\\\n         let text = (s: status) => switch s {\\n  | Cart => \\\"c\\\"\\n  | AwaitingPayment => \\\"a\\\"\\n  \\\n         | Paid => \\\"p\\\"\\n}\\n\\\n         let later = (s: status) => switch s {\\n  | Cart => () => \\\"cart\\\"\\n  \\\n         | other => () => text(other)\\n}\\n\\\n         let shadowed = (s: status) => switch s {\\n  | Cart => \\\"c\\\"\\n  \\\n         | other => {\\n    let other = Cart\\n    text(other)\\n  }\\n}\\n\\\n         let punned = (o: order) => switch o {\\n  | {status: Cart} => 0\\n  | {status, total} => total\\n}\\n\\\n         let pair = (s: status, a: action) => switch (s, a) {\\n  | (Cart, Expire) => 0\\n  | both => 1\\n}\\n\")"
+---
+handle: action => result<status, nope>
+step: (status, action) => result<status, nope>
+first: option<status> => int
+one: status => int
+named: status => int
+underscored: status => int
+field: order => int
+leftOut: order => int
+nested: (((status, int), bool)) => int
+guarded: (status, int) => int
+alias: status => int
+orElse: option<status> => int
+guardOnly: (status, status => bool) => int
+text: status => string
+later: status => () => string
+shadowed: status => string
+punned: order => int
+pair: (status, action) => int
+
+warning: unreachable case
+  --> test.hex:51:5
+   |
+51 |   | _ => 3
+   |     ^ the cases above already match every value this matches
+   |
+   = help: remove it, or move it above the cases that cover it
+
+error: this `_` covers `action`, which is marked `@noWildcard`
+  --> test.hex:15:12
+   |
+15 |   | (Cart, _) => Error(Nope)
+   |            ^ this swallows `Cancel(_)` and `Expire`
+   |
+   = help: name each constructor instead, in its own case or joined with `|` as `Cancel(_) | Expire`; `@noWildcard` is on `action` in this file
+
+error: this `_` covers `(status, action)`, and `status` and `action` in it are marked `@noWildcard`
+  --> test.hex:17:5
+   |
+17 |   | _ => Error(Nope)
+   |     ^ this swallows `AwaitingPayment` of `status`, and `Checkout(_)`, `Cancel(_)` and `Expire` of `action`
+   |
+   = help: write the tuple out and name each constructor in it, in its own case or joined with `|`; `@noWildcard` is on `status` and `action` in this file
+
+error: this `_` covers `status`, which is marked `@noWildcard`
+  --> test.hex:20:10
+   |
+20 |   | Some(_) => 1
+   |          ^ this swallows `Cart`, `AwaitingPayment` and `Paid`
+   |
+   = help: name each constructor instead, in its own case or joined with `|` as `Cart | AwaitingPayment | Paid`; `@noWildcard` is on `status` in this file
+
+error: this `_` covers `status`, which is marked `@noWildcard`
+  --> test.hex:25:5
+   |
+25 |   | _ => 2
+   |     ^ this swallows `AwaitingPayment`
+   |
+   = help: write `AwaitingPayment` instead of `_`; `@noWildcard` is on `status` in this file
+
+error: `other` is not used, so it covers `status` like a `_`, and `status` is marked `@noWildcard`
+  --> test.hex:29:5
+   |
+29 |   | other => 2
+   |     ^^^^^ this swallows `AwaitingPayment` and `Paid`
+   |
+   = help: name each constructor instead, in its own case or joined with `|` as `AwaitingPayment | Paid`, or use `other` (pass it on to what decides); `@noWildcard` is on `status` in this file
+
+error: `_other` is not used, so it covers `status` like a `_`, and `status` is marked `@noWildcard`
+  --> test.hex:33:5
+   |
+33 |   | _other => 2
+   |     ^^^^^^ this swallows `AwaitingPayment` and `Paid`
+   |
+   = help: name each constructor instead, in its own case or joined with `|` as `AwaitingPayment | Paid`, or use `_other` (pass it on to what decides); `@noWildcard` is on `status` in this file
+
+error: this `_` covers `status`, which is marked `@noWildcard`
+  --> test.hex:37:14
+   |
+37 |   | {status: _, total} => total
+   |              ^ this swallows `Cart`, `AwaitingPayment` and `Paid`
+   |
+   = help: name each constructor instead, in its own case or joined with `|` as `Cart | AwaitingPayment | Paid`; `@noWildcard` is on `status` in this file
+
+error: this `_` covers `(status, int)`, and `status` in it is marked `@noWildcard`
+  --> test.hex:45:6
+   |
+45 |   | (_, true) => 2
+   |      ^ this swallows `AwaitingPayment` and `Paid` of `status`
+   |
+   = help: write the tuple out and name each constructor in it, in its own case or joined with `|`; `@noWildcard` is on `status` in this file
+
+error: this `_` covers `((status, int), bool)`, and `status` in it is marked `@noWildcard`
+  --> test.hex:46:5
+   |
+46 |   | _ => 3
+   |     ^ this swallows `AwaitingPayment` and `Paid` of `status`
+   |
+   = help: write the tuple out and name each constructor in it, in its own case or joined with `|`; `@noWildcard` is on `status` in this file
+
+error: this `_` covers `status`, which is marked `@noWildcard`
+  --> test.hex:51:5
+   |
+51 |   | _ => 3
+   |     ^ nothing reaches this `_` now, but a constructor added later would
+   |
+   = help: remove the case: the cases above it handle every constructor; `@noWildcard` is on `status` in this file
+
+error: this `_` covers `status`, which is marked `@noWildcard`
+  --> test.hex:55:5
+   |
+55 |   | _ as rest => 2
+   |     ^ this swallows `AwaitingPayment` and `Paid`
+   |
+   = help: name each constructor instead, in its own case or joined with `|` as `AwaitingPayment | Paid`; `@noWildcard` is on `status` in this file
+
+error: `other` is not used, so it covers `status` like a `_`, and `status` is marked `@noWildcard`
+  --> test.hex:79:5
+   |
+79 |   | other => {
+   |     ^^^^^ this swallows `AwaitingPayment` and `Paid`
+   |
+   = help: name each constructor instead, in its own case or joined with `|` as `AwaitingPayment | Paid`, or use `other` (pass it on to what decides); `@noWildcard` is on `status` in this file
+
+error: `status` is not used, so it covers `status` like a `_`, and `status` is marked `@noWildcard`
+  --> test.hex:86:6
+   |
+86 |   | {status, total} => total
+   |      ^^^^^^ this swallows `AwaitingPayment` and `Paid`
+   |
+   = help: name each constructor instead, in its own case or joined with `|` as `AwaitingPayment | Paid`, or use `status` (pass it on to what decides); `@noWildcard` is on `status` in this file
+
+error: `both` is not used, so it covers `(status, action)` like a `_`, and `status` and `action` in it are marked `@noWildcard`
+  --> test.hex:90:5
+   |
+90 |   | both => 1
+   |     ^^^^ this swallows `Cart`, `AwaitingPayment` and `Paid` of `status`, and `Checkout(_)`, `Cancel(_)` and `Expire` of `action`
+   |
+   = help: write the tuple out and name each constructor in it, in its own case or joined with `|`, or use `both` (pass it on to what decides); `@noWildcard` is on `status` and `action` in this file

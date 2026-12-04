@@ -146,7 +146,7 @@ Masih di sini (2026-11-14):
 | D260 | diputuskan | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi ditulis `Search({q: ?None})` (T218); sesuai usulan (Damaera, 2026-12-01): tetap, pesan error menyarankan `?None`, kalimat di reference §7; konstruktor tanpa record dibahas di M7 |
 | D265 | diputuskan | `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234 selesai) |
 | D266 | diputuskan | panggilan tanpa argumen bawaan `bool` memakai instance tanpa parameter itu (T233 selesai); lima belas parameter di stdlib ikut |
-| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard` (Damaera, 2026-12-04); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9 dan FV12 selesai (2026-12-04; sketsanya sekarang `examples/formal/`); belum: FV8, FV10 dan F3 seterusnya |
+| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard`, (w): `~status` dan `~title` di `Formal.verify` untuk `hex verify`, dan (x): arti dari doc comment menyusul bersama FV8 (Damaera, 2026-12-04); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9, FV10 dan FV12 selesai (2026-12-04; sketsanya sekarang `examples/formal/`); belum: FV8 dan F3 seterusnya |
 | D268 | diputuskan | file test tidak bisa membaca field tipe `opaque` milik modulnya, padahal stdlib §7 berkata file test melihat item privat modulnya (ditemukan di `sketch/order/`); (A), compiler diubah supaya boleh (Damaera, 2026-12-01); selesai di FV9 (2026-12-04) untuk field, record dan pola; belum: alias `opaque` di file test, dan `hex lsp` yang masih memeriksa file test sendirian |
 | D270 | diputuskan | state `hx-live` hilang saat elemennya di-morph (percobaan pertama T232 gagal apa adanya); (A): state client komponen hanya `data-live-*` dengan `morphIgnore` (Damaera, 2026-12-01) |
 | D271 | diputuskan | bentuk API komponen T232: nama modul, nilai komponen, tanda tangan `update`, pemasangan ke router, CSRF |
@@ -9705,6 +9705,53 @@ Masih di sini (2026-11-14):
   test dikecualikan. Ini mengubah kata "pada fungsi" di (g).
   Dijawab Damaera (2026-12-04): (A), atribut pada tipe, dengan nama
   `@noWildcard`. Rinciannya sesuai usul.
+  Dibuat di FV10 (2026-12-04). Yang dipertajam saat membuatnya: setiap
+  `_` dinilai dari tipenya sendiri, di kedalaman pola mana pun (`Some(_)`
+  atas `option<status>` dan `{status: _}` juga error); variant `opaque`
+  yang ditandai hanya dijaga di tempat konstruktornya bisa ditulis; dan
+  atribut ini pada record atau alias adalah error. Dua celah yang
+  sengaja dibiarkan dan belum diputuskan: nama yang diawali garis bawah
+  (`| _other =>`) adalah nama biasa di Hex, jadi lolos; dan `let ...
+  else` atas tipe yang ditandai tidak diperiksa.
+  Kedua celah itu dijawab Damaera (2026-12-04): nama pengikat atas tipe
+  yang ditandai yang tidak dipakai di penjaga atau badan lengannya
+  dihitung sebagai `_`, apa pun namanya; nama yang dipakai tetap boleh.
+  `let ... else` dibiarkan tidak diperiksa.
+- **Tambahan (2026-12-04): bentuk `hex verify` (FV13).** (c) berkata
+  `hex verify` mencetak halaman spec dari fungsi `verify...` yang sama.
+  Sesudah FV7 fungsi itu hanya mengembalikan laporannya, sedangkan
+  `Formal.page`, `table` dan `diagram` butuh `~status` (dan `page` butuh
+  `~title`), yang sekarang ditulis di test tersendiri.
+  - **(w) Dari mana `hex verify` tahu status sebuah keadaan.** (A)
+    `Formal.verify` menerima `~status` dan `~title` yang boleh
+    dikosongkan dan laporannya mengingat keduanya; `page`, `table`,
+    `diagram` dan `paths` memakainya kalau tidak diberi yang lain, jadi
+    `Formal.page(report)` cukup. Tanpa `~status`, halamannya berisi
+    aturan dan batas saja, tanpa tabel dan diagram. (B) Fungsi
+    `verify...` boleh mengembalikan nilai kedua, `Formal.spec(report,
+    ~title, ~status)`, di samping laporan polos; satu tipe dan satu
+    aturan tipe lagi. (C) Konvensi nama: fungsi `status...` di file test
+    yang sama; aturan baru soal status mana milik `verify` mana. Usul:
+    (A). Tidak mengubah kode yang sudah ada, dan pemain (F6) butuh
+    status yang sama.
+  - **(x) Arti status dan aksi dari doc comment konstruktor** ((j)).
+    `~status` mengembalikan `string`, jadi hubungan ke konstruktor
+    sebuah variant hilang, dan membaca doc comment saat program test
+    berjalan butuh refleksi tipe di compiler, yang untuk pengguna baru
+    datang di M7 (seperti FV8). (A) `hex verify` dibuat sekarang tanpa
+    arti, dan (j) menjadi tugas tersendiri (FV13b) bersama FV8, sesudah
+    refleksi M7; (B) (j) dikerjakan sekarang dengan jalan khusus di
+    compiler untuk `Formal`. Usul: (A).
+  Yang tidak ditanyakan, ikut usul kalau tidak dibantah: `hex verify`
+  mencetak Markdown ke stdout, satu halaman per fungsi `verify...`;
+  `hex verify Order` hanya yang di file test modul `Order`; `--json`
+  satu dokumen JSON (batas, aturan dan statusnya, masalah dengan
+  jejaknya, perpindahan); keluar dengan status 1 kalau ada laporan yang
+  punya masalah, jadi ia juga bisa menjadi gerbang; `--release` seperti
+  (o).
+  Dijawab Damaera (2026-12-04), keduanya sesuai usul: (w) = (A),
+  `~status` dan `~title` di `Formal.verify`; (x) = (A), arti dari doc
+  comment menyusul bersama FV8 sesudah refleksi M7 (FV13b).
 
 ## [2026-12-01] D268. File test dan field tipe `opaque` milik modulnya (stdlib §7 lawan compiler)
 - **Konteks:** stdlib §7: file test "sees its private items". Reference

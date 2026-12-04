@@ -438,6 +438,9 @@ pub struct TypeDecl {
     /// give them back. A transparent alias cannot carry this: it is not
     /// a type of its own.
     pub no_eq: bool,
+    /// `@noWildcard`, only on a variant: outside test files, no `_` in a
+    /// `switch` arm may stand for a value of this type (D267 (v)).
+    pub no_wildcard: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

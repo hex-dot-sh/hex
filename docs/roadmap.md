@@ -141,7 +141,8 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   dan D267 (k) sampai (o)); FV2 sampai FV7 selesai: `Formal.verify`,
   pembacanya (`replay`, `table`, `diagram`, `page`, `paths`), dua
   contoh di `examples/formal/`, dan fungsi `verify...` yang dijalankan
-  `hex test` sebagai pemeriksaan model.
+  `hex test` sebagai pemeriksaan model; FV10: `@noWildcard` pada
+  variant, supaya `switch` atasnya menyebut setiap konstruktor.
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,

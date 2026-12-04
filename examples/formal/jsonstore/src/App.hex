@@ -17,6 +17,7 @@ pub opaque type t = {
 }
 
 /** What a browser or an API key asks for. */
+@noWildcard
 pub type request =
   | Login(int)
   | Logout
@@ -32,6 +33,7 @@ pub type request =
 An action and where it came from: the browser with session `id`, the API
 key with token `token`, or the system's clock and sweeper.
 */
+@noWildcard
 pub type action = Browser(string, request) | Key(string, request) | Tick | Sweep
 
 pub type error =
@@ -108,11 +110,17 @@ let fromBrowser = (app: t, id: string, r: request): result<t, error> => {
     }
     | Error(e) => Error(SessionError(e))
     }
-  switch (r, Session.user(session)) {
-  | (Login(user), _) => inSession(Session.Login(user))
-  | (Logout, _) => inSession(Session.Logout)
-  | (_, Some(user)) => asUser(app, user, r)
-  | (_, None) => Error(LoginRequired)
+  switch r {
+  | Login(user) => inSession(Session.Login(user))
+  | Logout => inSession(Session.Logout)
+  // Every other request needs a logged-in user.
+  | Upgrade | Downgrade | IssueKey(_) | RevokeKey(_) | NewCollection(
+    _,
+  ) | DeleteCollection(_) | LogEntry(_, _, _) =>
+    switch Session.user(session) {
+    | Some(user) => asUser(app, user, r)
+    | None => Error(LoginRequired)
+    }
   }
 }
 

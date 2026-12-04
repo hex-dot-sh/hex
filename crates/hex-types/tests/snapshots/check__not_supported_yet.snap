@@ -50,4 +50,4 @@ error: unknown attribute `@memo`
 12 | @memo
    | ^^^^^ not an attribute Hex knows
    |
-   = help: Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the attributes of each derive, as `@Json.key`
+   = help: Hex has `@deriving(...)`, `@noShow`, `@noEq` and `@noWildcard`, and the attributes of each derive, as `@Json.key`

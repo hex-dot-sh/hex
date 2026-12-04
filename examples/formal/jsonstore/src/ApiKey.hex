@@ -9,6 +9,7 @@ script still holding it can never write as somebody else.
 
 pub opaque type t = {owners: Map.t<string, int>, revoked: Set.t<string>}
 
+@noWildcard
 pub type action =
   // User `user` asks for a key, whose token the outer layer drew.
   | Issue(int, string)

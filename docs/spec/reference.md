@@ -203,6 +203,7 @@ let route = (req: request) =>
 
 - **Guards** (`if cond` after a pattern) do not count toward exhaustiveness.
 - **Missing cases** are a compile error that names an uncovered value; unreachable cases are warnings.
+- **`@noWildcard`** on a variant type (D267 (v)) makes a `switch` name its constructors: outside `.test.hex` files, no `_` in an arm may stand for a value of the type, alone or inside a tuple (`| _ =>` over `(s.status, a)` is an error, as is `Some(_)` over an `option<status>`), and the error lists the constructors that `_` would take; an `opaque` one is held to this only where its constructors can be named. A name the case uses still matches anything (`| (Paid, a) => handle(a)`); one it does not use, in its guard or body, counts as `_`. A `_` over another type is fine (`Checkout(_)`). It is meant for the states and actions of a model, so a constructor added later makes every `switch` over them be read again. On a record or an alias it is an error, and a `let ... else` is not checked.
 - **`if` without `else`** has type `unit`.
 
 ```rescript
@@ -295,7 +296,7 @@ type appError = Database(dbError) | Network(Http.httpError)
 | `Query.Table` | A record as a table that `Query` reads and writes | `@deriving(Query.Table)` |
 
 - **Overriding:** an `impl` of an automatic trait replaces the structural one, for example to compare users by id only. A type with its own `Eq` needs its own `Ord` and `Hash` too before it is ordered or used as a key. A type with only its own `Ord`, to sort by name for example, keeps the structural `==`: two values may then be neither less nor greater than each other and still not be equal.
-- **Opting out:** `@noShow` prints a type as `<hidden>`, useful for secrets; `@noEq` removes equality, ordering and hashing.
+- **Opting out:** `@noShow` prints a type as `<hidden>`, useful for secrets; `@noEq` removes equality, ordering and hashing. (`@noWildcard`, the third bare attribute of a type, is about `switch`; see section 6.)
 - **Coherence:** a program has at most one implementation of a trait for a type, and an `impl` must live in the trait's module or the type's module.
 - **Left out of v0.1:** associated types, trait objects (`dyn`) and specialization.
 - **Speed:** monomorphization specializes every use, so derived comparisons run as fast as hand-written code.
@@ -325,7 +326,7 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 
 A derive is named by what declares it, and the name is looked for like any other (section 9): a trait, such as `From`, or a module that declares a derive, such as `Json`, which gives both directions. A name that `[modules]` gives a built-in module works too (`@deriving(HexSql)`), and a module of the package named `Json` hides the core one. The attributes of a derive are named after it: `@Json.key` belongs to `@deriving(Json)` (D151).
 
-On a type with derives, and on its constructors and fields, an attribute may also be written without the derive's name (D177): `@key("id")` is looked for among the attributes of the derives the type names, and is `@Json.key` when `Json` is the one that has it. Both forms are valid and mix on one type. When two of the type's derives have the attribute, as `@case` of `Json` and `Sql`, the short form is an error that names both full forms (`@Json.case` or `@Sql.case`). The decorators of the language (`@deriving`, `@noShow`, `@noEq`) always mean the language's: no derive has an attribute named like one.
+On a type with derives, and on its constructors and fields, an attribute may also be written without the derive's name (D177): `@key("id")` is looked for among the attributes of the derives the type names, and is `@Json.key` when `Json` is the one that has it. Both forms are valid and mix on one type. When two of the type's derives have the attribute, as `@case` of `Json` and `Sql`, the short form is an error that names both full forms (`@Json.case` or `@Sql.case`). The decorators of the language (`@deriving`, `@noShow`, `@noEq`, `@noWildcard`) always mean the language's: no derive has an attribute named like one.
 
 - **No order:** `@deriving(Json, Sql)` is the same as `@deriving(Sql, Json)` and as two `@deriving` lines. Each derive reads the type alone and is checked on its own, so one that fails leaves the others (D152).
 - **Errors:** a derive named twice on one type; a derive together with an `impl` of the same trait written by hand for the type; an attribute whose derive the type does not have, such as `@Json.key`, or `@key`, without `@deriving(Json)`; and a short attribute that more than one derive of the type has.

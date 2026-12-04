@@ -5,10 +5,12 @@ The plan sets how many collections a user may have. `Trail` does not read
 `Billing`: `App` gives it the limit with `maxCollections`.
 */
 
+@noWildcard
 pub type plan = Free | Paid
 
 pub opaque type t = {paid: Set.t<int>}
 
+@noWildcard
 pub type action = Upgrade(int) | Downgrade(int)
 
 pub type error = AlreadyPaid | AlreadyFree

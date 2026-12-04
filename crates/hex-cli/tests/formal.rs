@@ -683,6 +683,60 @@ fn formal_verify_functions_are_model_checks() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn no_wildcard_holds_step_to_naming_each_constructor() {
+    // FV10, D267 (v): `hex test` stops at a `_` over a `@noWildcard` type
+    // in the model, once, with the constructors it swallows; the test file
+    // may write `| _ =>`. Named, the model builds and runs, its derives
+    // included.
+    let door = |last: &str| {
+        format!(
+            "@deriving(Json)\n@noWildcard\npub type state = Open | Closed | Locked\n\n\
+             @noWildcard\npub type action = Push | Pull | Lock\n\n\
+             pub let step = (s: state, a: action): result<state, string> =>\n  \
+             switch (s, a) {{\n  | (Closed, Push) => Ok(Open)\n  | (Open, Pull) => Ok(Closed)\n  \
+             | (Closed, Lock) => Ok(Locked)\n  {last} => Error(\"no\")\n  }}\n"
+        )
+    };
+    let tests = "let isOpen = (s: state) =>\n  switch s {\n  | Open => true\n  | _ => false\n  }\n\n\
+                 let testStep = () => {\n  Test.equal(step(Closed, Push)->Result.map(isOpen), Ok(true))\n  \
+                 Test.equal(Json.print(stateToJson(Locked)), \"\\\"Locked\\\"\")\n}\n";
+    let wild = door("| _");
+    let dir = package(
+        "formal-no-wildcard",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", &wild),
+            ("src/door.test.hex", tests),
+        ],
+    );
+    let failing = hex_test(&dir);
+    assert_eq!(failing.status, 1, "{}", failing.stdout);
+    let output = format!("{}{}", failing.stdout, failing.stderr);
+    assert_eq!(output.matches("error:").count(), 1, "{output}");
+    assert!(
+        output.contains(
+            "error: this `_` covers `(state, action)`, and `state` and `action` in it are \
+             marked `@noWildcard`"
+        ),
+        "{output}"
+    );
+    assert!(output.contains("src/door.hex:13:5"), "{output}");
+    assert!(
+        output.contains(
+            "this swallows `Open`, `Closed` and `Locked` of `state`, and `Push`, `Pull` and \
+             `Lock` of `action`"
+        ),
+        "{output}"
+    );
+    let named = door("| (Open, Push | Lock)\n  | (Closed, Pull)\n  | (Locked, Push | Pull | Lock)");
+    std::fs::write(dir.join("src/door.hex"), named).unwrap();
+    let passing = hex_test(&dir);
+    assert_eq!(passing.stderr, "");
+    assert_eq!(passing.status, 0, "{}", passing.stdout);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Copies the package `from` to `to`, without its `target` cache.
 fn copy_package(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();

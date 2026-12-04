@@ -49,6 +49,18 @@ Other answers: an order being charged is never cancelled by a login (and
 the rule allows one cart beside one order being charged); or the login
 waits, or refuses the guest cart, while a charge runs.
 
+## 3. May the system end a session?
+
+Found by the compiler, not by a trace: once `Session.action` was marked
+`@noWildcard`, `App.step` could no longer write `System(InSession(_))`
+and had to name `Login` and `Logout` for the system and for the provider.
+
+**Provisional answer** (`App.step`): no. Sessions belong to browsers, and
+both are rejected with `NotABrowser`.
+
+Other answers: the system logs an idle session out (a timeout), which
+needs the clock in the model; or an admin ends a member's sessions.
+
 ## Not modelled yet
 
 - **No admin in `App`:** no browser can become an admin, so shipping is

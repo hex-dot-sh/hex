@@ -37,6 +37,7 @@ type collection = {entries: array<entry>, summary: summary}
 
 pub opaque type t = {now: int, collections: Map.t<key, collection>}
 
+@noWildcard
 pub type action =
   | Create(int, string)
   | Delete(int, key)

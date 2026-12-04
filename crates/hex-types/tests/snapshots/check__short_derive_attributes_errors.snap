@@ -62,7 +62,7 @@ error: unknown attribute `@foo`
 13 | type g = {@foo x: int}
    |           ^^^^ not an attribute Hex knows
    |
-   = help: Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the attributes of each derive, as `@key` with `@deriving(Json)`
+   = help: Hex has `@deriving(...)`, `@noShow`, `@noEq` and `@noWildcard`, and the attributes of each derive, as `@key` with `@deriving(Json)`
 
 error: `@key` goes on a field
   --> test.hex:15:1
@@ -110,4 +110,4 @@ error: unknown attribute `@key`
 22 | @key("x")
    | ^^^^^^^^^ not an attribute Hex knows
    |
-   = help: Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the attributes of each derive, as `@Json.key`
+   = help: Hex has `@deriving(...)`, `@noShow`, `@noEq` and `@noWildcard`, and the attributes of each derive, as `@Json.key`

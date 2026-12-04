@@ -5,12 +5,14 @@ The actor of an action is not sent from outside: `actor` computes it from
 the session. "A guest becomes a member" is one step here.
 */
 
+@noWildcard
 pub type status = Anonymous | LoggedIn(int)
 
 pub opaque type t = {id: string, status: status}
 
 // `Login(member)` is sent only after the outer layer has checked the
 // password.
+@noWildcard
 pub type action = Login(int) | Logout
 
 pub type error = AlreadyLoggedIn | NotLoggedIn

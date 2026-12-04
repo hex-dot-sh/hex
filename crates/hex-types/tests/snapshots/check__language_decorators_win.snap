@@ -17,7 +17,7 @@ error: unknown attribute `@deriving`
 5 | type b = {@noEq x: int, @deriving(Json) y: int}
   |                         ^^^^^^^^^^^^^^^ not an attribute Hex knows
   |
-  = help: Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the attributes of each derive, as `@Json.key`
+  = help: Hex has `@deriving(...)`, `@noShow`, `@noEq` and `@noWildcard`, and the attributes of each derive, as `@Json.key`
 
 error: `@noShow` belongs on a type
  --> test.hex:7:16
@@ -33,7 +33,7 @@ error: unknown attribute `@stores`
 9 | @stores(1)
   | ^^^^^^^^^^ not an attribute Hex knows
   |
-  = help: Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the attributes of each derive, as `@Json.key`
+  = help: Hex has `@deriving(...)`, `@noShow`, `@noEq` and `@noWildcard`, and the attributes of each derive, as `@Json.key`
 
 error: unknown attribute `@onTask`
   --> test.hex:10:1
@@ -41,4 +41,4 @@ error: unknown attribute `@onTask`
 10 | @onTask(0)
    | ^^^^^^^^^^ not an attribute Hex knows
    |
-   = help: Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the attributes of each derive, as `@Json.key`
+   = help: Hex has `@deriving(...)`, `@noShow`, `@noEq` and `@noWildcard`, and the attributes of each derive, as `@Json.key`

@@ -274,6 +274,7 @@ impl Checker<'_> {
                         opaque: false,
                         no_show: false,
                         no_eq: false,
+                        no_wildcard: false,
                     };
                     self.out.types.insert(new, decl);
                     (self.out.derived_types).insert((id, role.to_string()), new);

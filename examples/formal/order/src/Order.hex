@@ -10,6 +10,7 @@ of `Formal.table` has a column per action and a table per actor. In the
 app the actor is never sent: `App.step` computes it from the session.
 */
 
+@noWildcard
 pub type status =
   | Cart
   | AwaitingPayment
@@ -34,6 +35,7 @@ pub opaque type t = {
   refunded: int,
 }
 
+@noWildcard
 pub type action =
   | Checkout(Actor.t)
   | Cancel(Actor.t)

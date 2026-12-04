@@ -5,12 +5,14 @@ The user of an action is not sent from outside: `App.step` reads it from
 the session with `user`.
 */
 
+@noWildcard
 pub type status = Anonymous | LoggedIn(int)
 
 pub opaque type t = {id: string, status: status}
 
 // `Login(user)` is sent only after the outer layer has checked the
 // password.
+@noWildcard
 pub type action = Login(int) | Logout
 
 pub type error = AlreadyLoggedIn | NotLoggedIn

@@ -18,6 +18,12 @@ and its own small world in its test file, and `App` as the root reducer
 | `Trail` | the clock, collections, their entries and summaries | `Create`, `Delete`, `Log`, `Tick`, `Sweep`, each with its user |
 | `App` | all four | where an action came from: `Browser(session, request)`, `Key(token, request)`, `Tick`, `Sweep` |
 
+The state and action variants (`Session.status`, `Billing.plan`, each
+module's `action`, and `App`'s `action` and `request`) are marked
+`@noWildcard` (reference §6): outside the test files, a `switch` over them
+names every constructor instead of `_`, so a new request or action must
+be decided wherever one is matched.
+
 `App.step` computes the user from the browser's session or the key's
 owner; nobody sends "I am user 1". Modules do not read each other: `App`
 gives `Trail.step` the limit of each user's plan as a parameter

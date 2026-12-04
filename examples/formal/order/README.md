@@ -16,6 +16,13 @@ action in every state a small world can reach and checks each rule there
 | `Order` | one order: owner, status, total, the charge running, money taken and paid back | `Checkout`, `Cancel`, `Expire`, `Ship`, `PaymentConfirmed`, `PaymentFailed`, `RefundDone`, `Claim`, each with who does it | `Order.test.hex` |
 | `App` | every session and every order | where an action came from: `Browser(session, request)`, `System(request)`, `Provider(request)` | `App.test.hex` |
 
+The status and action variants of each module, and `App`'s `action`,
+`request` and `orderRequest`, are marked `@noWildcard` (reference §6): no
+`switch` over them outside the test files may hide constructors behind
+`_`, so a new status or action must be decided wherever they are matched.
+`Actor.t` and the error types are not marked; `Checkout(_)` in `step`
+leaves the actor to `allowed`, which names every actor.
+
 `App` is the root reducer: its `step` computes the actor from the session
 (nobody sends "I am member 7"), passes each request on to `Session.step` or
 `Order.step`, and handles what crosses the two: at login, the session's

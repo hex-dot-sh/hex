@@ -1820,6 +1820,128 @@ fn opt_out_errors() {
 }
 
 #[test]
+fn no_wildcard_switches() {
+    // D267 (v): outside test files, no `_` in a `switch` arm may stand for
+    // a `@noWildcard` variant, alone, in a tuple at any depth, or as a
+    // payload; the error names the constructors that `_` swallows. A name
+    // the case does not use counts as `_` (plain, `_other`, a record
+    // shorthand, over a tuple); one used in the body, in the guard alone or
+    // in a closure is fine, as are a `_` over an unmarked type, a field
+    // left out, `Cart as c` and `let ... else`. `_ as rest` is one error.
+    insta::assert_snapshot!(dump(
+        "@noWildcard\n\
+         type status = Cart | AwaitingPayment | Paid\n\
+         type actor = User | Admin\n\
+         @noWildcard\n\
+         type action = Checkout(actor) | Cancel(actor) | Expire\n\
+         type nope = Nope\n\
+         type order = {status: status, total: int}\n\
+         let handle = (a: action): result<status, nope> => switch a {\n  \
+         | Checkout(User) => Ok(Paid)\n  | Checkout(_) | Cancel(_) | Expire => Error(Nope)\n}\n\
+         let step = (s: status, a: action): result<status, nope> =>\n  switch (s, a) {\n  \
+         | (Cart, Checkout(_)) => Ok(AwaitingPayment)\n  \
+         | (Cart, _) => Error(Nope)\n  \
+         | (Paid, a) => handle(a)\n  \
+         | _ => Error(Nope)\n  }\n\
+         let first = (o: option<status>) => switch o {\n  | Some(_) => 1\n  | None => 0\n}\n\
+         let one = (s: status) => switch s {\n  | Cart | Paid => 1\n  | _ => 2\n}\n\
+         let named = (s: status) => switch s {\n  | Cart => 1\n  | other => 2\n}\n\
+         let underscored = (s: status) => switch s {\n  | Cart => 1\n  | _other => 2\n}\n\
+         let field = (o: order) => switch o {\n  | {status: Cart, total: 0} => 0\n  \
+         | {status: _, total} => total\n}\n\
+         let leftOut = (o: order) => switch o {\n  | {total: 0} => 0\n  | {total} => total\n}\n\
+         let nested = (p: ((status, int), bool)) => switch p {\n  | ((Cart, _), _) => 1\n  \
+         | (_, true) => 2\n  | _ => 3\n}\n\
+         let guarded = (s: status, n: int) => switch s {\n  | Cart if n > 0 => 1\n  \
+         | Cart | AwaitingPayment | Paid => 2\n  | _ => 3\n}\n\
+         let alias = (s: status) => switch s {\n  | Cart as c => 1\n  | _ as rest => 2\n}\n\
+         let orElse = (o: option<status>) => {\n  let Some(Cart) = o else {\n    return 0\n  }\n  1\n}\n\
+         let guardOnly = (s: status, ok: status => bool) => switch s {\n  | Cart => 1\n  \
+         | other if ok(other) => 2\n  | AwaitingPayment | Paid => 3\n}\n\
+         let text = (s: status) => switch s {\n  | Cart => \"c\"\n  | AwaitingPayment => \"a\"\n  \
+         | Paid => \"p\"\n}\n\
+         let later = (s: status) => switch s {\n  | Cart => () => \"cart\"\n  \
+         | other => () => text(other)\n}\n\
+         let shadowed = (s: status) => switch s {\n  | Cart => \"c\"\n  \
+         | other => {\n    let other = Cart\n    text(other)\n  }\n}\n\
+         let punned = (o: order) => switch o {\n  | {status: Cart} => 0\n  | {status, total} => total\n}\n\
+         let pair = (s: status, a: action) => switch (s, a) {\n  | (Cart, Expire) => 0\n  | both => 1\n}\n"
+    ));
+}
+
+#[test]
+fn no_wildcard_placement_errors() {
+    // D267 (v): `@noWildcard` goes on a variant, with no arguments, and
+    // combines with `pub`, `opaque`, `@noShow`, `@noEq` and derives.
+    insta::assert_snapshot!(dump(
+        "@noWildcard\n\
+         type point = {x: int}\n\
+         @noWildcard\n\
+         type other = int\n\
+         @noWildcard\n\
+         opaque type hidden = string\n\
+         @noWildcard(true)\n\
+         type args = A | B\n\
+         type ctor = @noWildcard C | D\n\
+         type field = {@noWildcard x: int}\n\
+         @noWildcard\n\
+         let n = 1\n\
+         @deriving(Json)\n\
+         @noWildcard\n\
+         @noShow\n\
+         @noEq\n\
+         pub opaque type kind = Small | Large(int)\n\
+         let size = (k: kind) => switch k {\n  | Small => 0\n  | Large(n) => n\n}\n\
+         let text = (k: kind) => kindToJson(k)\n\
+         let back = (j: Json.t) => kindFromJson(j)\n"
+    ));
+}
+
+#[test]
+fn no_wildcard_follows_the_type_but_not_into_test_files() {
+    // D267 (v): a `switch` over a marked `pub` type in another module is
+    // checked, and its error names where the type is; the module's test
+    // file may write `| _ =>`. Outside its file, an `opaque` marked type has
+    // no constructors to name, so `_` stays allowed there.
+    let mut loader = hex_types::MemoryLoader::default();
+    loader.files.insert(
+        "door.hex".into(),
+        "@noWildcard\npub type state = Open | Closed | Locked\n\
+         @noWildcard\npub opaque type bolt = Up | Down\n\
+         pub let up: bolt = Up\n\
+         pub let isOpen = (s: state) => switch s {\n  | Open => true\n  | _ => false\n}\n"
+            .into(),
+    );
+    loader.files.insert(
+        "door.test.hex".into(),
+        "let testRule = () => {\n  let shut = (s: state) => switch s {\n    \
+         | Open => false\n    | _ => true\n  }\n  Test.equal(shut(Closed), true)\n}\n"
+            .into(),
+    );
+    loader.files.insert(
+        "house.hex".into(),
+        "pub let lit = (s: Door.state, night: bool) => switch (s, night) {\n  \
+         | (Door.Open, _) => true\n  | (state, true) => Door.isOpen(state)\n  | _ => false\n}\n\
+         pub let bolted = (b: Door.bolt) => switch (b, 1) {\n  | (_, 0) => false\n  | _ => true\n}\n"
+            .into(),
+    );
+    let root = SourceFile::new("<tests>", "");
+    let parsed = parse(&root);
+    let modules = [vec!["Door".to_string()], vec!["House".to_string()]];
+    let res = hex_types::resolve_tests(&root, &mut loader, &modules);
+    let checked = check(&parsed.module, &res);
+    let files: Vec<&SourceFile> = std::iter::once(&root)
+        .chain(res.files.iter().map(|f| &f.file))
+        .collect();
+    let mut out = String::new();
+    for d in res.diagnostics.iter().chain(&checked.diagnostics) {
+        out.push('\n');
+        out.push_str(&d.render_files(&files));
+    }
+    insta::assert_snapshot!(out);
+}
+
+#[test]
 fn not_supported_yet() {
     insta::assert_snapshot!(dump(
         "trait Describe = {\n  let describe: self => string\n}\n\

@@ -157,6 +157,8 @@ D267 dan D268 dijawab Damaera pada 2026-12-01 (FV1; lihat
 | D267 (q)–(t) | Pemain yang bisa diklik (F6): fase tersendiri, bukan syarat selesai; server yang memanggil `step` asli, halaman statis menyusul; `hex verify --play`; `mermaid.js` dari CDN, dengan tabel yang tetap bekerja tanpa itu | FV22–FV28 |
 | D267 (u) | Hanya awalan `verify`: fungsi `verify...` bertipe `() => Formal.report<'s, 'a, 'e>`, dan runner yang menggagalkannya kalau laporannya punya masalah. Tidak ada awalan `rule` dan `reach`; aturan tetap daftar di `Formal.verify`. Mengubah (c) dan (d) | FV7 |
 | D267 (v) | Larangan `_` ditandai pada tipe: `@noWildcard` pada `type status` dan `type action`. Di kode yang bukan file test, lengan `switch` tidak boleh menutup nilai tipe itu dengan `_`; nama pengikat tetap boleh. Mengubah kata "pada fungsi" di (g) | FV10 |
+| D267 (w) | `hex verify` tahu status dari `Formal.verify`: `~status` dan `~title` yang boleh dikosongkan, diingat laporannya; `page`, `table`, `diagram` dan `paths` memakainya kalau tidak diberi yang lain. Tanpa `~status`, halamannya hanya aturan dan batas | FV13 |
+| D267 (x) | Arti status dan aksi dari doc comment konstruktor ((j)) menyusul sesudah refleksi M7, bersama FV8 | FV13b |
 | D268 | File test membaca field dan konstruktor tipe `opaque` modulnya; compiler diubah | FV9 |
 
 (k) sampai (o) dijawab 2026-12-04, sesudah percobaan contoh-mail,
@@ -538,12 +540,46 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
     `opaque` pun, ditolak di editor walaupun `hex test` lolos. Celah itu
     sudah ada sebelum ini dan berlaku untuk semua item privat; calon
     tugas tersendiri, belum dicatat di rencana lain.
-- [ ] **FV10: Larangan `_` di `step`** (D267 (g), (v)): atribut
+- [x] **FV10: Larangan `_` di `step`** (D267 (g), (v)): atribut
   `@noWildcard` pada tipe variant. Di kode yang bukan file test, lengan
   `switch` tidak boleh menutup nilai tipe itu dengan `_`, juga `_` atas
   tuple yang memuatnya; nama pengikat tetap boleh. Cek: snapshot pesan
   error yang menyebut konstruktor yang tertelan wildcard; kedua contoh
   menandai `status` dan `action`-nya.
+
+  Catatan hasil (2026-12-04; subagent Opus, sekitar 216 ribu token;
+  perubahannya dibaca dan test-nya dijalankan ulang di sesi ini):
+  - **Aturannya:** setiap `_` di lengan `switch` dinilai dari tipenya
+    sendiri: error kalau tipenya variant yang ditandai, atau tuple yang
+    memuatnya di kedalaman tuple mana pun. Berlaku di kedalaman pola
+    mana pun, jadi `Some(_)` atas `option<status>` dan `{status: _}`
+    juga error; field record yang tidak disebut bukan `_`. Tipe dibaca
+    di akhir pemeriksaan, sesudah inferensi selesai. File `.test.hex`
+    dikecualikan; kode hasil derive tidak lewat checker.
+  - **Konstruktor yang tertelan dihitung tepat**, dengan mesin
+    kelengkapan `switch` yang sudah ada: konstruktor yang, ditulis di
+    tempat `_` itu, masih cocok dengan nilai yang belum ditangkap lengan
+    sebelumnya. Pesannya menyebutnya dan menyarankan tulisannya
+    (`Cancel(_) | Expire`); `_` yang tidak tercapai mendapat pesan
+    sendiri ("nothing reaches this `_` now, but a constructor added
+    later would").
+  - **Dipertajam:** variant `opaque` yang ditandai hanya dijaga di
+    tempat konstruktornya bisa ditulis; atribut ini pada record, alias,
+    `let`, konstruktor atau field adalah error dengan saran.
+  - **Contoh:** `status` dan `action` tiap modul ditandai, juga
+    `request` dan `orderRequest` di `App` (bukan `Actor.t` dan bukan
+    tipe error). Dua tempat gagal dan sekarang menyebut konstruktornya:
+    `App.step` di `order` (`System(InSession(_))`), yang memunculkan
+    pertanyaan produk baru, "bolehkah sistem mengakhiri sesi?"
+    (`QUESTIONS.md` nomor 3); dan `App.fromBrowser` di `jsonstore`, yang
+    sekarang memutuskan per permintaan apakah ia butuh login. Jumlah
+    keadaan, langkah, test dan golden tidak berubah.
+  - **Dua celah, dijawab 2026-12-04:** nama pengikat yang tidak dipakai
+    di penjaga atau badan lengannya (`| other => Error(Nope)`, `|
+    _other =>`) dihitung sebagai `_`; nama yang dipakai tetap boleh.
+    `let ... else` atas tipe yang ditandai dibiarkan tidak diperiksa.
+  - **Gesekan:** `hex fmt` memecah pola-atau yang panjang dengan buruk
+    (`NewCollection(\n _,\n )`).
 - **FV11: batal** (D267 (h), 2026-12-01). Tadinya aturan lapisan untuk
   paket pengguna: modul model tidak boleh menyebut modul io. Kemurnian
   `step` tetap konvensi, ditulis di spec (FV2) dan di dokumen rujukan
@@ -565,12 +601,18 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
 
 ### F3. Perintah
 
-- [ ] **FV13: `hex verify [Modul]`** (D267 (c)). Menjalankan fungsi
-  `verify...` yang sama dengan `hex test`, tetapi keluarannya dokumen:
-  aturan dan statusnya, tabel, diagram, batas; `--json` untuk mesin.
-  Doc comment pada konstruktor variant dibaca sebagai arti status dan
-  aksi (D267 (j)). Cek: snapshot keluaran untuk kedua contoh. `hex
+- [ ] **FV13: `hex verify [Modul]`** (D267 (c), (w)). Menjalankan
+  fungsi `verify...` yang sama dengan `hex test`, tetapi keluarannya
+  dokumen: aturan dan statusnya, tabel, diagram, batas; `--json` untuk
+  mesin. `Formal.verify` mendapat `~status` dan `~title` yang boleh
+  dikosongkan, dan laporannya mengingatnya (D267 (w)). Markdown ke
+  stdout, satu halaman per fungsi `verify...`; `hex verify Order` hanya
+  yang di file test modul `Order`; status keluar 1 kalau ada laporan
+  yang punya masalah. Cek: snapshot keluaran untuk kedua contoh. `hex
   verify --release` untuk run yang dalam; bawaannya debug (D267 (o)).
+- [ ] **FV13b: Arti status dan aksi** dari doc comment pada konstruktor
+  variant (D267 (j), (x)). Butuh refleksi tipe; menyusul sesudah M7,
+  bersama FV8.
 - [ ] **FV14: Jejak yang enak dibaca.** Sekarang pemeriksa mencetak
   aksi demi aksi dan satu keadaan utuh di akhir. Yang dituju
   (dibicarakan 2026-12-03):
@@ -601,6 +643,9 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
 
   (a) sampai (c) tidak butuh compiler dan dibaca setiap pemakai
   pemeriksa, jadi boleh dikerjakan bersama FV5, lebih awal dari sisa F3.
+  (c) ditunda sampai pemain (F6) ada (2026-12-04): ia butuh fungsi
+  publik baru di `Formal` yang tidak ada di daftar D267 (b), dan pemain
+  menggantikan sebagian besar gunanya. (a) dan (b) dikerjakan dulu.
 
 ### F4. Saat ada model yang terlalu besar
 
@@ -886,8 +931,8 @@ semuanya sesuai usulan (D267 (k) sampai (o), tabel di "Keputusan"):
 ## Urutan dan ketergantungan
 
 - **FV1 selesai, dan rencana ini disetujui 2026-12-04.** FV2 sampai FV6
-  selesai hari itu juga, jadi F1 selesai; dari F2 selesai FV7, FV9 dan
-  FV12. Bentuk FV10 sudah diputuskan (D267 (v)); FV8 boleh menunggu M7.
+  selesai hari itu juga, jadi F1 selesai; dari F2 selesai FV7, FV9, FV10
+  dan FV12, dan tinggal FV8, yang boleh menunggu M7.
 - **F1 tidak butuh compiler,** jadi boleh sejajar dengan milestone yang
   berjalan. FV2 sebelum FV3–FV5; FV6 sesudah FV5.
 - **F2 menyentuh `hex-types` dan runner `hex test`,** jadi tidak sejajar

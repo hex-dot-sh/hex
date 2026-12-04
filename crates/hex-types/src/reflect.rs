@@ -114,15 +114,16 @@ impl AttrSchema {
 }
 
 /// The decorators of the language itself, written without a dot: those
-/// of a program (`@deriving`, `@noShow`, `@noEq`; §8) and those of
-/// stdlib declarations (`@inout`, `@givesBack`, `@stores`, `@onTask`; see
-/// [`crate::stdlib`]). A short attribute such as `@key` is looked for
+/// of a program (`@deriving`, `@noShow`, `@noEq`, `@noWildcard`; §6, §8)
+/// and those of stdlib declarations (`@inout`, `@givesBack`, `@stores`,
+/// `@onTask`; see [`crate::stdlib`]). A short attribute such as `@key` is looked for
 /// among a type's derives (D177), so a derive may not have an attribute
 /// named like one of these: they always mean the language's.
 pub const LANGUAGE_DECORATORS: &[&str] = &[
     "deriving",
     "noShow",
     "noEq",
+    "noWildcard",
     "inout",
     "givesBack",
     "stores",

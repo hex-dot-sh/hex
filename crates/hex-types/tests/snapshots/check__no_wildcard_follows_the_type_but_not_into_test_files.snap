@@ -1,0 +1,20 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: out
+---
+
+error: this `_` covers `state`, which is marked `@noWildcard`
+ --> door.hex:8:5
+  |
+8 |   | _ => false
+  |     ^ this swallows `Closed` and `Locked`
+  |
+  = help: name each constructor instead, in its own case or joined with `|` as `Closed | Locked`; `@noWildcard` is on `state` in this file
+
+error: this `_` covers `(Door.state, bool)`, and `Door.state` in it is marked `@noWildcard`
+ --> house.hex:4:5
+  |
+4 |   | _ => false
+  |     ^ this swallows `Door.Closed` and `Door.Locked` of `Door.state`
+  |
+  = help: write the tuple out and name each constructor in it, in its own case or joined with `|`; `@noWildcard` is on `Door.state` in `door.hex`

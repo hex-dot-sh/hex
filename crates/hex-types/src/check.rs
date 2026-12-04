@@ -77,6 +77,7 @@ pub mod lambdas;
 mod reflect;
 mod schema;
 mod sql;
+mod wildcard;
 
 pub use schema::{SchemaDialect, SchemaInfo};
 
@@ -266,6 +267,9 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         type_items: HashMap::new(),
         later_types: HashMap::new(),
         top_let: None,
+        wildcard_types: HashMap::new(),
+        name_types: HashMap::new(),
+        wildcard_switches: Vec::new(),
     };
     checker.prelude();
     // Each file after the files it uses (D14); `opaque` aliases match their
@@ -483,6 +487,13 @@ struct Checker<'a> {
     /// The value of the `let` at the top of a module being checked, where a
     /// schema may be written (D140 point 6).
     top_let: Option<Span>,
+    /// The type each `_` of a pattern matches, for `@noWildcard`.
+    wildcard_types: HashMap<Span, Type>,
+    /// The type each name a pattern binds matches, for `@noWildcard`.
+    name_types: HashMap<Span, Type>,
+    /// The `switch`es with a `_`, checked for `@noWildcard` once every
+    /// type is known (D267 (v)).
+    wildcard_switches: Vec<wildcard::WildcardSwitch>,
 }
 
 /// What [`Checker::impl_head`] leaves for [`Checker::impl_item`].
@@ -566,6 +577,7 @@ impl Checker<'_> {
     }
 
     fn finish(mut self) -> Checked {
+        self.check_wildcards();
         self.check_flag_calls();
         self.check_rows_calls();
         self.default_leftovers();
@@ -1894,7 +1906,8 @@ impl Checker<'_> {
 
     /// Checks the decorators of an item: `@deriving(...)` with the derives
     /// it names (D151, D152), the attributes of those derives on the type,
-    /// as `@Json.case`, and `@noShow` and `@noEq` on a type (T102).
+    /// as `@Json.case`, and `@noShow`, `@noEq` (T102) and `@noWildcard`
+    /// (D267 (v)) on a type.
     fn decorators(&mut self, decorators: &[Decorator], on_type: bool) {
         let mut seen: Vec<(DefId, Span)> = Vec::new();
         for decorator in decorators {
@@ -1905,7 +1918,7 @@ impl Checker<'_> {
                 .map(|n| n.text.as_str())
                 .collect();
             let name = name.join(".");
-            if name == "noShow" || name == "noEq" {
+            if is_bare_type_attribute(&name) {
                 if !on_type {
                     self.unsupported_decorator(&name, decorator.span);
                 } else if decorator.args.is_some() {
@@ -2206,8 +2219,9 @@ impl Checker<'_> {
             );
             let help = match (near, known.as_slice()) {
                 (Some(near), _) => format!("did you mean `@{near}`?"),
-                (None, []) => "Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the \
-                               attributes of each derive, as `@key` with `@deriving(Json)`"
+                (None, []) => "Hex has `@deriving(...)`, `@noShow`, `@noEq` and `@noWildcard`, \
+                               and the attributes of each derive, as `@key` with \
+                               `@deriving(Json)`"
                     .to_string(),
                 (None, known) => {
                     let names: Vec<String> = derives
@@ -2336,6 +2350,17 @@ impl Checker<'_> {
     }
 
     fn unsupported_decorator(&mut self, name: &str, span: Span) {
+        if name == "noWildcard" {
+            self.report(
+                Diagnostic::error("`@noWildcard` belongs on a variant type", span)
+                    .with_label("not a type")
+                    .with_help(
+                        "write `@noWildcard` on the line above a variant, as in \
+                         `type status = Cart | Paid`",
+                    ),
+            );
+            return;
+        }
         if name == "noShow" || name == "noEq" {
             self.report(
                 Diagnostic::error(format!("`@{name}` belongs on a type"), span)
@@ -2351,8 +2376,8 @@ impl Checker<'_> {
             "an attribute of a derive goes on a type that has the derive, or on its fields, \
              as `@Json.key` with `@deriving(Json)`"
         } else {
-            "Hex has `@deriving(...)`, `@noShow` and `@noEq`, and the attributes of each \
-             derive, as `@Json.key`"
+            "Hex has `@deriving(...)`, `@noShow`, `@noEq` and `@noWildcard`, and the \
+             attributes of each derive, as `@Json.key`"
         };
         self.report(
             Diagnostic::error(format!("unknown attribute `@{name}`"), span)
@@ -2701,7 +2726,9 @@ impl Checker<'_> {
     /// binds its names to the parts of `ty`.
     fn pattern(&mut self, pattern: &Pattern, ty: &Type) {
         match &pattern.kind {
-            PatternKind::Wildcard => {}
+            PatternKind::Wildcard => {
+                self.wildcard_types.insert(pattern.span, ty.clone());
+            }
             PatternKind::Var(name) => self.bind_pattern_name(name.span, ty),
             PatternKind::Unit => {
                 self.expect(&Type::unit(), pattern.span, ty, None);
@@ -2765,6 +2792,7 @@ impl Checker<'_> {
     /// Binds a name in a pattern. In a later alternative of `|`, the name is
     /// the first alternative's, and must get the same type there.
     fn bind_pattern_name(&mut self, span: Span, ty: &Type) {
+        self.name_types.insert(span, ty.clone());
         if self.in_or_alternative {
             let first = self
                 .res
@@ -3236,6 +3264,7 @@ impl Checker<'_> {
         }
         if !pattern_errors {
             self.check_arms(value, arms);
+            self.keep_wildcards(arms);
         }
         match result {
             Some((ty, _)) => ty,
@@ -3297,6 +3326,7 @@ impl Checker<'_> {
     /// alias that expands into itself is an error.
     fn type_item(&mut self, type_item: &TypeItem, decorators: &[Decorator]) {
         let (no_show, no_eq) = type_opt_outs(decorators);
+        let no_wildcard = has_bare(decorators, "noWildcard");
         let mut ids = Vec::new();
         for def in &type_item.defs {
             let Some(id) = self.res.bindings.get(&def.name.span).copied() else {
@@ -3327,6 +3357,10 @@ impl Checker<'_> {
             if alias && (no_show || no_eq) {
                 self.reject_alias_opt_out(decorators, def);
             }
+            let variant = matches!(def.body, TypeBody::Variant(_));
+            if no_wildcard && !variant {
+                self.reject_no_wildcard(decorators, def);
+            }
             let decl = TypeDecl {
                 name,
                 params,
@@ -3334,6 +3368,7 @@ impl Checker<'_> {
                 opaque,
                 no_show: no_show && !alias,
                 no_eq: no_eq && !alias,
+                no_wildcard: no_wildcard && variant,
             };
             self.out.types.insert(id, decl);
             ids.push((id, def));
@@ -3486,6 +3521,33 @@ impl Checker<'_> {
                         "use a record, a variant, or `opaque type {text} = ...`"
                     )),
             );
+        }
+    }
+
+    /// `@noWildcard` on a record or an alias: only a variant has
+    /// constructors for a `switch` to name (D267 (v)).
+    fn reject_no_wildcard(&mut self, decorators: &[Decorator], def: &TypeDef) {
+        let text = def.name.text.clone();
+        let (label, help) = match def.body {
+            TypeBody::Record(_) => (
+                format!("`{text}` is a record"),
+                "a record is matched by its fields: put `@noWildcard` on the variant types \
+                 they hold"
+                    .to_string(),
+            ),
+            _ => (
+                format!("`{text}` is another name for a type"),
+                "put `@noWildcard` on the variant this name stands for".to_string(),
+            ),
+        };
+        for decorator in decorators {
+            if decorator.args.is_none() && single_decorator(decorator) == Some("noWildcard") {
+                self.report(
+                    Diagnostic::error("`@noWildcard` belongs on a variant type", decorator.span)
+                        .with_label(label.clone())
+                        .with_help(help.clone()),
+                );
+            }
         }
     }
 
@@ -3947,6 +4009,7 @@ impl Checker<'_> {
                         opaque: false,
                         no_show: false,
                         no_eq: false,
+                        no_wildcard: false,
                     };
                     self.out.types.insert(id, decl);
                     let record = Type::Con(TyCon::Named(id), args.clone());
@@ -6844,12 +6907,20 @@ fn single_decorator(decorator: &Decorator) -> Option<&str> {
 
 /// `@noShow` and `@noEq` written without arguments (T102).
 fn type_opt_outs(decorators: &[Decorator]) -> (bool, bool) {
-    let has = |wanted: &str| {
-        decorators.iter().any(|decorator| {
-            decorator.args.is_none() && single_decorator(decorator) == Some(wanted)
-        })
-    };
-    (has("noShow"), has("noEq"))
+    (has_bare(decorators, "noShow"), has_bare(decorators, "noEq"))
+}
+
+/// Whether `decorators` has `@wanted`, written without arguments.
+fn has_bare(decorators: &[Decorator], wanted: &str) -> bool {
+    decorators
+        .iter()
+        .any(|decorator| decorator.args.is_none() && single_decorator(decorator) == Some(wanted))
+}
+
+/// The attributes of the language written bare on a type: `@noShow`,
+/// `@noEq` (T102) and `@noWildcard` (D267 (v)).
+fn is_bare_type_attribute(name: &str) -> bool {
+    matches!(name, "noShow" | "noEq" | "noWildcard")
 }
 
 /// A literal for the exhaustiveness check.
