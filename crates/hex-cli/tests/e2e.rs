@@ -22249,3 +22249,59 @@ fn m6_acceptance() {
     assert!(stdout.contains("ok    web  22 tests"), "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_debug_build_is_the_same_on_one_thread_and_on_many() {
+    // T451: `HEX_BUILD_THREADS` sets how many threads compile functions;
+    // the binaries of the M1 examples and of `examples/m6` (its `web`) are
+    // byte for byte the same on one thread and on eight, each from an
+    // empty cache, and so is the number of functions compiled.
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let dir = workdir("threads");
+    let m1 = dir.join("m1");
+    copy_tree(&examples.join("m1"), &m1);
+    let m6 = dir.join("m6");
+    copy_tree(&examples.join("m6"), &m6);
+    let _ = std::fs::remove_file(m6.join("web").join("web"));
+    let build = |args: &[&str], at: &Path, threads: &str| {
+        let _ = std::fs::remove_dir_all(at.join("target"));
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .args(args)
+            .current_dir(at)
+            .env("HEX_BUILD_THREADS", threads)
+            .env("HEX_BUILD_STATS", "1")
+            .env("HEX_CACHE", dir.join("cache"))
+            .output()
+            .unwrap();
+        let (stdout, stderr) = text(&built);
+        assert!(built.status.success(), "{stdout}{stderr}");
+        stderr
+    };
+    for name in ["errors", "fib", "hello", "mutation", "shapes"] {
+        let file = format!("{name}.hex");
+        let mut built = Vec::new();
+        for threads in ["1", "8"] {
+            let stats = build(&[&file], &m1, threads);
+            built.push((std::fs::read(m1.join(name)).unwrap(), stats));
+        }
+        assert!(
+            built[0] == built[1],
+            "{name}: {} and {}",
+            built[0].1,
+            built[1].1
+        );
+    }
+    let mut built = Vec::new();
+    for threads in ["1", "8"] {
+        let stats = build(&[], &m6, threads);
+        assert!(stats.contains("functions compiled"), "{stats}");
+        built.push((std::fs::read(m6.join("web").join("web")).unwrap(), stats));
+    }
+    assert!(
+        built[0] == built[1],
+        "web: {} and {}",
+        built[0].1,
+        built[1].1
+    );
+}

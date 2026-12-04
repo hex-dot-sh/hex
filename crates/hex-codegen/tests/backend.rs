@@ -132,3 +132,105 @@ fn a_change_compiles_only_what_changed() {
     assert_eq!(second.hits() + 1, first.misses());
     let _ = std::fs::remove_file(&path);
 }
+
+/// T451: the object does not depend on how many threads compile it.
+#[test]
+fn the_object_is_the_same_on_any_number_of_threads() {
+    use hex_codegen::backend::object_on;
+    for text in m1_examples() {
+        let program = lowered(&text);
+        let one = object_on(&program, "main", Opt::None, 1).unwrap();
+        for threads in [2, 3, 8, 64] {
+            let many = object_on(&program, "main", Opt::None, threads).unwrap();
+            assert!(many == one, "{threads} threads give another object");
+        }
+    }
+}
+
+/// T451: a build on several threads takes from the cache and adds to it
+/// what a build on one thread does, so it saves the same file.
+#[test]
+fn the_cache_is_the_same_on_any_number_of_threads() {
+    use hex_codegen::backend::object_cached_on;
+    use hex_codegen::target::Target;
+    let dir = std::env::temp_dir().join(format!("hex-backend-threads-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let source = |n: i32| {
+        format!(
+            "let pair = (a, b) => (b, a)\n\
+             let answer = () => {n}\n\
+             pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+             let (x, _) = pair(\"a\", answer())\n  Console.log(`${{x}}`)\n  \
+             let (y, _) = pair(1.5, Some(2))\n  Console.log(`${{y}}`)\n  Ok()\n}}\n"
+        )
+    };
+    let mut files = Vec::new();
+    for threads in [1, 8] {
+        let path = dir.join(format!("cache-{threads}"));
+        let mut first = Cache::load(&path);
+        let cold = object_cached_on(
+            &lowered(&source(41)),
+            "main",
+            &mut first,
+            Target::host(),
+            threads,
+        );
+        first.save(&path).unwrap();
+        let program = lowered(&source(42));
+        let mut second = Cache::load(&path);
+        let warm = object_cached_on(&program, "main", &mut second, Target::host(), threads);
+        second.save(&path).unwrap();
+        assert_eq!(
+            warm.as_ref().unwrap(),
+            &object(&program, "main", Opt::None).unwrap()
+        );
+        assert_eq!(second.misses(), 1, "only `answer` is compiled again");
+        files.push((
+            cold.unwrap(),
+            warm.unwrap(),
+            (first.hits(), first.misses(), second.hits(), second.misses()),
+            std::fs::read(&path).unwrap(),
+        ));
+    }
+    assert!(
+        files[0] == files[1],
+        "8 threads leave another object or cache"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// T451: when functions cannot be compiled, the first of them in the
+/// program is the one reported, however many threads compile them. The
+/// verifier, which a debug `hex` runs, finds calls to `f` with one
+/// argument fewer than its signature now has: in `a`, `b` and `f`, of
+/// which `a` comes first.
+#[test]
+fn the_first_function_that_fails_is_reported_on_any_number_of_threads() {
+    use hex_codegen::backend::object_on;
+    use hex_codegen::ir::Ty;
+    let mut program = lowered(
+        "let rec f = (n: int): int => if n < 1 { 0 } else { f(n - 1) + 1 }\n\
+         let a = () => f(10)\n\
+         let b = () => f(20)\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(`${a()} ${b()}`)\n  Ok()\n}\n",
+    );
+    let f = (program.functions.iter())
+        .position(|f| f.name == "Main.f")
+        .expect("`f` is compiled");
+    let function = &mut program.functions[f];
+    function.vars.push(Ty::Int {
+        bits: 64,
+        signed: true,
+    });
+    let extra = hex_codegen::ir::VarId(function.vars.len() as u32 - 1);
+    function.params.push(extra);
+    let one = object_on(&program, "main", Opt::None, 1).unwrap_err();
+    assert!(one.starts_with("cannot compile `Main.a`"), "{one}");
+    for threads in [2, 8] {
+        assert_eq!(
+            object_on(&program, "main", Opt::None, threads).unwrap_err(),
+            one
+        );
+    }
+}

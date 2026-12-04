@@ -529,10 +529,21 @@ fn shared_object(
         };
         let cache = &mut shared.caches[at].1;
         let before = cache.misses();
-        let object = backend::object_cached_for(program, stem, cache, target)?;
+        let object = backend::object_cached_on(program, stem, cache, target, threads())?;
         stats(stem, cache, before);
         Ok(object)
     })
+}
+
+/// How many threads a debug build compiles functions on (T451): as many
+/// as the machine has, or `HEX_BUILD_THREADS` when it is a number above 0.
+/// Not documented for users; the tests compare builds on one thread and
+/// on many, and a Linux machine with little memory can use fewer.
+fn threads() -> usize {
+    std::env::var("HEX_BUILD_THREADS")
+        .ok()
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or(0)
 }
 
 /// With `HEX_BUILD_STATS` set, says how many functions a build compiled,
@@ -589,7 +600,8 @@ pub(crate) fn emit_for(
                 shared_object(program, stem, root, target)?
             } else {
                 let mut cache = Cache::load(&path);
-                let object = backend::object_cached_for(program, stem, &mut cache, target)?;
+                let object =
+                    backend::object_cached_on(program, stem, &mut cache, target, threads())?;
                 stats(stem, &cache, 0);
                 save_cache(&cache, &path, false);
                 object

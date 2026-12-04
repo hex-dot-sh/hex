@@ -1405,7 +1405,7 @@ F5b di M6, dan diakhiri dengan A/B instruksi pada benchmark yang disebut,
 dengan suite benchmark penuh di mesin yang tenang dan Linux penuh di
 arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
 
-- [ ] **T451: Build debug paralel.**
+- [x] **T451: Build debug paralel.**
   - **Terukur:**
     - Hex 5,68 s nyata dan 5,51 s CPU, jadi praktis satu core; Go 3,53
       s nyata dan 10,96 s CPU (sekitar tiga core). Kerja CPU Hex
@@ -1428,6 +1428,62 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   - **Test:** binary yang sama dari build satu thread dan banyak thread
     (contoh M1 dan `examples/m6/`), test cache yang ada lolos tanpa
     diubah, dan error compile tetap keluar dalam urutan yang sama.
+
+  Catatan hasil (2026-12-04), dijawab Damaera; angkanya di
+  `docs/bench/m7.md`:
+  - **Angka** (`bench/suite.sh`, proyek 100.000 baris, `hex` release,
+    mesin dipakai sesi lain): build debug 5355,7 ms di `main` (`57cfebc`,
+    Go 3166,2, 1,69×) menjadi 2159,4 ms (0,68×), dan 2545,1 ms lawan Go
+    3565,2 untuk binary akhir (0,71×). Target 1,5× tercapai. Build ulang
+    2388,8 → 2016,6–2141,6 ms (0,60–0,65× Go). Waktu nyata 5,2–5,35 s →
+    2,1–2,4 s; CPU 5,3 s → 6,4–7,0 s; instruksi 8,43 → 6,76 × 10¹⁰;
+    memori maks 500 → sekitar 605 MB.
+  - **Diubah** (`hex-codegen/src/backend.rs`, `cache.rs`): thread `hex`
+    menerjemahkan fungsi ke CLIF menurut urutan, seperti dulu, karena
+    itu mendeklarasikan fungsi runtime dan data di modul. Thread
+    `hex-compile` (sebanyak core, `std::thread::scope`, antrean
+    `mpsc` berbatas) mengompilasinya. Hasilnya didefinisikan di modul
+    menurut urutan fungsi, jadi objeknya sama byte demi byte dengan
+    sebelum T451 (dicek pada contoh M1, proyek 100.000 baris dan `web`
+    dari `examples/m6/`). Cache per fungsi tetap: tiap fungsi membaca
+    cache lama lewat `Lookup` di thread-nya, dan apa yang ia ambil dan
+    tambahkan dicatat ke `Cache` menurut urutan fungsi, jadi file cache
+    sama dengan build satu thread. Kalau ada fungsi yang gagal, yang
+    pertama menurut urutan yang dilaporkan. Verifier Cranelift hanya
+    jalan di `hex` debug (`cfg!(debug_assertions)`), yang dipakai test
+    compiler. Kunci cache tetap SHA-256: hash-nya kini di thread
+    kompilasi, jadi tidak dicoba diganti.
+  - **Ditanyakan:** dependency tidak perlu (tanpa `rayon`). Jumlah
+    thread: Damaera memilih variabel lingkungan tersembunyi
+    `HEX_BUILD_THREADS` (default jumlah core, tanpa flag CLI, tanpa
+    dokumentasi pengguna), seperti `HEX_BUILD_STATS`. Persetujuannya
+    hanya untuk variabel itu; flag CLI atau dependency baru ditanyakan
+    lagi.
+  - **Test:** `hex-codegen/tests/backend.rs`: objek contoh M1 sama pada
+    1, 2, 3, 8 dan 64 thread; objek dan file cache sama pada 1 dan 8
+    thread (build dingin lalu satu perubahan); fungsi gagal pertama
+    yang dilaporkan sama pada 1, 2 dan 8 thread. E2E
+    `a_debug_build_is_the_same_on_one_thread_and_on_many`: binary contoh
+    M1 dan `web` dari `examples/m6/` sama dengan `HEX_BUILD_THREADS=1`
+    dan `8`, juga jumlah fungsi yang dikompilasi. Test cache yang ada
+    lolos tanpa diubah.
+  - **Verifikasi:** `cargo fmt`, `cargo clippy --all-targets` bersih.
+    `cargo test --no-fail-fast` penuh: semua lolos kecuali
+    `tls_clients_check_certificates` (goyah yang diketahui, lolos
+    sendirian di debug dan release) dan
+    `json::tests::a_key_seen_twice_keeps_its_first_place_and_its_last_value`
+    di `hex-runtime` (goyah baru, tidak tersentuh tugas ini: menghitung
+    objek hidup secara global, lolos sendirian dan dua dari tiga run
+    crate-nya). `bench/check.sh --stats-only`: tanpa regresi. Linux
+    arm64 `--quick` (`CARGO_BUILD_JOBS=2`): 1244 test lolos, 0 gagal,
+    dengan `.git` checkout utama ikut di-mount (dari worktree, `git`
+    di container tidak menemukan repositorinya).
+  - **Batasan:** sekitar 1,9 s tetap di satu thread: turunan ke IR (0,72
+    s), terjemahan ke CLIF (0,25 s), cek tipe (0,25 s), resolve, parse
+    dan link. CPU total naik sekitar 25% karena core efisiensi; memori
+    naik sekitar 100 MB. Build ulang hampir tidak berubah karena isinya
+    bagian satu thread tadi. Suite benchmark penuh menunggu akhir fase
+    di mesin yang tenang.
 - [ ] **T452: Jalur cepat alokasi.**
   - **Terukur:** di bagian `map` + `filter` sekitar 30% sampel ada di
     alokasi: `mi_zalloc`, `hex_alloc_heap`, `bzero`, dan

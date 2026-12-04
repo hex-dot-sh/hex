@@ -24,9 +24,15 @@
 //!
 //! With a [`Cache`], a function compiled by an earlier build is taken from
 //! it instead of compiled again (T95); the object file is the same.
+//!
+//! Functions are compiled on as many threads as the machine has (T451),
+//! and the object file is the same on any number of them. Cranelift's
+//! verifier runs in a debug `hex`, which the compiler's tests use, and
+//! not in the release `hex` that users build with.
 
 use crate::target::Target;
 use std::collections::HashMap;
+use std::sync::{mpsc, Mutex};
 
 use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
@@ -35,17 +41,19 @@ use cranelift_codegen::ir::{
     MemFlagsData, SigRef, Signature, TrapCode, Type as ClifType, UserFuncName, Value as ClifValue,
 };
 use cranelift_codegen::ir::{Block, FuncRef, StackSlotData, StackSlotKind};
-use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
+use cranelift_codegen::isa::{CallConv, OwnedTargetIsa, TargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_codegen::Context;
 use cranelift_codegen::MachExceptionHandler;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
-use cranelift_module::{DataDescription, DataId, FuncId as ClifFunc, Linkage, Module, ModuleReloc};
+use cranelift_module::{
+    DataDescription, DataId, FuncId as ClifFunc, Linkage, Module, ModuleError, ModuleReloc,
+};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use hex_runtime::object::{HEADER_SIZE, SHARED, STATIC_RC};
 use hex_runtime::task;
 
-use crate::cache::Cache;
+use crate::cache::{Cache, Lookup, Taken};
 use crate::ir::{
     Alloc, ArithOp, Charge, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, StrId, Table,
     Ty, Value, VarId,
@@ -97,6 +105,41 @@ pub fn object_cached_for(
     build(program, name, Opt::None, Some(cache), target)
 }
 
+/// [`object_cached_for`] on `threads` threads, or as many as the machine
+/// has when it is 0 (T451). The object is the same however many there are.
+pub fn object_cached_on(
+    program: &Program,
+    name: &str,
+    cache: &mut Cache,
+    target: Target,
+    threads: usize,
+) -> Result<Vec<u8>, String> {
+    let threads = match threads {
+        0 => default_threads(),
+        n => n,
+    };
+    build_on(program, name, Opt::None, Some(cache), target, threads)
+}
+
+/// [`object`] on `threads` threads (T451).
+pub fn object_on(
+    program: &Program,
+    name: &str,
+    opt: Opt,
+    threads: usize,
+) -> Result<Vec<u8>, String> {
+    build_on(program, name, opt, None, Target::host(), threads.max(1))
+}
+
+/// As many threads as the machine runs at once.
+fn default_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
+
+/// The stack of a thread that compiles functions: Cranelift's passes keep
+/// their own work lists, so this is room to spare. It is only reserved.
+const WORKER_STACK: usize = 32 << 20;
+
 fn build(
     program: &Program,
     name: &str,
@@ -104,8 +147,26 @@ fn build(
     cache: Option<&mut Cache>,
     target: Target,
 ) -> Result<Vec<u8>, String> {
+    build_on(program, name, opt, cache, target, default_threads())
+}
+
+/// Builds the object, compiling functions on up to `threads` threads
+/// (T451). This thread translates each function to CLIF in order, since
+/// that declares runtime functions and data in the module as it goes;
+/// the others compile what it translated, and this thread then defines
+/// the compiled functions in their order. So symbols, code and the cache
+/// do not depend on which thread compiled what, and the first function
+/// that fails is the one reported, as on one thread.
+fn build_on(
+    program: &Program,
+    name: &str,
+    opt: Opt,
+    mut cache: Option<&mut Cache>,
+    target: Target,
+    threads: usize,
+) -> Result<Vec<u8>, String> {
     let isa = isa_for(opt, target)?;
-    let builder = ObjectBuilder::new(isa, name, cranelift_module::default_libcall_names())
+    let builder = ObjectBuilder::new(isa.clone(), name, cranelift_module::default_libcall_names())
         .map_err(|e| e.to_string())?;
     let mut backend = Backend {
         module: ObjectModule::new(builder),
@@ -118,13 +179,90 @@ fn build(
         no_reuse: None,
         code: Vec::new(),
         cover: None,
-        cache,
     };
     backend.declare(program)?;
-    for (index, function) in program.functions.iter().enumerate() {
-        backend
-            .define(program, index)
-            .map_err(|e| format!("cannot compile `{}`: {e}", function.name))?;
+    let count = program.functions.len();
+    let threads = threads.clamp(1, count.max(1));
+    let old = cache.as_deref().map(Cache::old);
+    let isa = &*isa;
+    let mut compiled: Vec<Option<Result<Compiled, String>>> = Vec::with_capacity(count);
+    compiled.resize_with(count, || None);
+    // The first function that could not be translated, if any.
+    let mut failed = None;
+    if threads == 1 {
+        for (index, slot) in compiled.iter_mut().enumerate() {
+            match backend.translate(program, index) {
+                Ok(context) => {
+                    let id = backend.functions[index];
+                    *slot = Some(compile(isa, id, context, old));
+                }
+                Err(e) => {
+                    failed = Some((index, e));
+                    break;
+                }
+            }
+        }
+    } else {
+        // A few functions wait for each thread, so none waits for this
+        // one, and few are translated before they are compiled.
+        let (work, jobs) = mpsc::sync_channel::<(usize, ClifFunc, Context)>(2 * threads);
+        let jobs = Mutex::new(jobs);
+        let (done, results) = mpsc::channel();
+        std::thread::scope(|scope| -> Result<(), String> {
+            for _ in 0..threads {
+                let (jobs, done) = (&jobs, done.clone());
+                std::thread::Builder::new()
+                    .name("hex-compile".to_string())
+                    .stack_size(WORKER_STACK)
+                    .spawn_scoped(scope, move || loop {
+                        let job = jobs.lock().map(|jobs| jobs.recv());
+                        let Ok(Ok((index, id, context))) = job else {
+                            break;
+                        };
+                        if done.send((index, compile(isa, id, context, old))).is_err() {
+                            break;
+                        }
+                    })
+                    .map_err(|e| format!("cannot start a thread to compile on: {e}"))?;
+            }
+            drop(done);
+            for index in 0..count {
+                match backend.translate(program, index) {
+                    Ok(context) => {
+                        let job = (index, backend.functions[index], context);
+                        if work.send(job).is_err() {
+                            // Every thread stopped: one panicked, which
+                            // the scope passes on.
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        failed = Some((index, e));
+                        break;
+                    }
+                }
+            }
+            // Taken by value, so it is dropped on every way out of here
+            // and the threads stop asking for more.
+            drop(work);
+            for (index, result) in results {
+                compiled[index] = Some(result);
+            }
+            Ok(())
+        })?;
+    }
+    for (index, result) in compiled.into_iter().enumerate() {
+        let defined = match (result, &failed) {
+            (Some(result), _) => result.and_then(|c| {
+                if let (Some(cache), Some(taken)) = (cache.as_deref_mut(), c.taken) {
+                    cache.record(taken);
+                }
+                backend.define(index, c.code)
+            }),
+            (None, Some((at, e))) if *at == index => Err(e.clone()),
+            (None, _) => unreachable!("every function before the one that failed is compiled"),
+        };
+        defined.map_err(|e| format!("cannot compile `{}`: {e}", program.functions[index].name))?;
     }
     let table = backend.code_table()?;
     let exported = |symbol| {
@@ -151,6 +289,16 @@ fn isa_for(opt: Opt, target: Target) -> Result<OwnedTargetIsa, String> {
     flags.set("opt_level", level).map_err(|e| e.to_string())?;
     // Position-independent code, which macOS requires and Linux prefers.
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
+    // The verifier checks what this crate translates; the compiler's own
+    // tests run it, on a debug `hex`, and a user's build skips it (T451).
+    let verify = if cfg!(debug_assertions) {
+        "true"
+    } else {
+        "false"
+    };
+    flags
+        .set("enable_verifier", verify)
+        .map_err(|e| e.to_string())?;
     flags
         .set("preserve_frame_pointers", "true")
         .map_err(|e| e.to_string())?;
@@ -170,7 +318,7 @@ fn isa_for(opt: Opt, target: Target) -> Result<OwnedTargetIsa, String> {
         .map_err(|e| e.to_string())
 }
 
-struct Backend<'c> {
+struct Backend {
     module: ObjectModule,
     /// The Cranelift function of each IR function.
     functions: Vec<ClifFunc>,
@@ -192,8 +340,75 @@ struct Backend<'c> {
     /// the offsets of the return address and the pad, and the distance
     /// from the frame pointer down to the stack pointer at the call.
     code: Vec<(ClifFunc, u32, Vec<[u32; 3]>)>,
-    /// Compiled functions from earlier builds.
-    cache: Option<&'c mut Cache>,
+}
+
+/// A function's machine code, compiled on any thread, for
+/// [`Backend::define`].
+struct Code {
+    bytes: Vec<u8>,
+    alignment: u64,
+    relocs: Vec<ModuleReloc>,
+    /// Its size, and its landing pads as [`Backend::code`] lists them.
+    size: u32,
+    pads: Vec<[u32; 3]>,
+}
+
+/// A compiled function, and what it took from the cache and added to it.
+struct Compiled {
+    code: Code,
+    taken: Option<Taken>,
+}
+
+/// Compiles the function translated in `context` as `id`, or takes it from
+/// the cache that `old` is, on whichever thread calls it.
+fn compile(
+    isa: &dyn TargetIsa,
+    id: ClifFunc,
+    mut context: Context,
+    old: Option<&HashMap<[u8; 32], Vec<u8>>>,
+) -> Result<Compiled, String> {
+    let mut lookup = old.map(Lookup::new);
+    match &mut lookup {
+        Some(lookup) => {
+            context
+                .compile_with_cache(isa, lookup, &mut ControlPlane::default())
+                .map_err(|e| format!("{:?}", e.inner))?;
+        }
+        // What `define_function` reports.
+        None => {
+            context
+                .compile(isa, &mut ControlPlane::default())
+                .map_err(|e| format!("{:?}", ModuleError::from(e)))?;
+        }
+    }
+    let compiled = context.compiled_code().expect("compiled just now");
+    let mut pads = Vec::new();
+    for site in compiled.buffer.call_sites() {
+        for handler in site.exception_handlers {
+            if let MachExceptionHandler::Default(pad) = handler {
+                let frame = site
+                    .frame_offset
+                    .ok_or("a landing pad without a frame offset")?;
+                pads.push([site.ret_addr, pad.as_offset(), frame]);
+            }
+        }
+    }
+    let code = Code {
+        bytes: compiled.buffer.data().to_vec(),
+        alignment: compiled.buffer.min_alignment as u64,
+        relocs: compiled
+            .buffer
+            .relocs()
+            .iter()
+            .map(|reloc| ModuleReloc::from_mach_reloc(reloc, &context.func, id))
+            .collect(),
+        size: compiled.code_info().total_size,
+        pads,
+    };
+    Ok(Compiled {
+        code,
+        taken: lookup.map(Lookup::taken),
+    })
 }
 
 /// Where a call goes: a function, or the code address of a closure.
@@ -269,7 +484,7 @@ fn slot_size(ty: Ty) -> i32 {
     }
 }
 
-impl Backend<'_> {
+impl Backend {
     /// The static object a token with no memory is (T84): never freed,
     /// never counted, and never unique.
     fn no_reuse(&mut self) -> DataId {
@@ -773,35 +988,18 @@ impl Backend<'_> {
             .map_err(|e| format!("{e:?}"))
     }
 
-    /// Compiles the function built in `context` as `id`, or takes it from
-    /// the cache; `context` then holds the compiled code.
-    fn compile(&mut self, id: ClifFunc, context: &mut Context) -> Result<(), String> {
-        let Some(cache) = self.cache.as_deref_mut() else {
-            return self
-                .module
-                .define_function(id, context)
-                .map_err(|e| format!("{e:?}"));
-        };
-        // What `define_function` does, through the cache.
-        let isa = self.module.isa();
-        context
-            .compile_with_cache(isa, cache, &mut ControlPlane::default())
-            .map_err(|e| format!("{:?}", e.inner))?;
-        let compiled = context.compiled_code().expect("compiled just now");
-        let alignment = compiled.buffer.min_alignment as u64;
-        let relocs: Vec<ModuleReloc> = compiled
-            .buffer
-            .relocs()
-            .iter()
-            .map(|reloc| ModuleReloc::from_mach_reloc(reloc, &context.func, id))
-            .collect();
-        let code = compiled.buffer.data().to_vec();
+    /// Defines function `index` in the module with its compiled `code`.
+    fn define(&mut self, index: usize, code: Code) -> Result<(), String> {
+        let id = self.functions[index];
         self.module
-            .define_function_bytes(id, alignment, &code, &relocs)
-            .map_err(|e| format!("{e:?}"))
+            .define_function_bytes(id, code.alignment, &code.bytes, &code.relocs)
+            .map_err(|e| format!("{e:?}"))?;
+        self.code.push((id, code.size, code.pads));
+        Ok(())
     }
 
-    fn define(&mut self, program: &Program, index: usize) -> Result<(), String> {
+    /// Function `index` translated to CLIF, ready to compile.
+    fn translate(&mut self, program: &Program, index: usize) -> Result<Context, String> {
         let function = &program.functions[index];
         let pointer = self.pointer();
         let params: Vec<Ty> = function
@@ -915,22 +1113,7 @@ impl Backend<'_> {
         }
         b.seal_all_blocks();
         b.finalize(self.module.target_config());
-        self.compile(self.functions[index], &mut context)?;
-        let compiled = context.compiled_code().expect("compiled just now");
-        let size = compiled.code_info().total_size;
-        let mut pads = Vec::new();
-        for site in compiled.buffer.call_sites() {
-            for handler in site.exception_handlers {
-                if let MachExceptionHandler::Default(pad) = handler {
-                    let frame = site
-                        .frame_offset
-                        .ok_or("a landing pad without a frame offset")?;
-                    pads.push([site.ret_addr, pad.as_offset(), frame]);
-                }
-            }
-        }
-        self.code.push((self.functions[index], size, pads));
-        Ok(())
+        Ok(context)
     }
 }
 
@@ -961,8 +1144,8 @@ fn collect_runtime(
 }
 
 /// Emits the statements of one function.
-struct Emit<'a, 'c> {
-    backend: &'a mut Backend<'c>,
+struct Emit<'a> {
+    backend: &'a mut Backend,
     program: &'a Program,
     function: &'a crate::ir::Function,
     /// The Cranelift variable of each IR variable; `None` for `unit`.
@@ -988,7 +1171,7 @@ struct Emit<'a, 'c> {
     results: Vec<ClifValue>,
 }
 
-impl Emit<'_, '_> {
+impl Emit<'_> {
     /// At the start of a function: panics with `stack overflow` when less
     /// than `RED_ZONE` bytes of the task's stack are left (D46, T63). The
     /// stack's region is aligned, so the offset of the stack pointer in it

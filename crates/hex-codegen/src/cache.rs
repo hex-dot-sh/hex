@@ -183,6 +183,75 @@ impl Cache {
     }
 }
 
+impl Cache {
+    /// What the last build left, for the [`Lookup`]s of one build.
+    pub(crate) fn old(&self) -> &HashMap<Key, Vec<u8>> {
+        &self.old
+    }
+
+    /// Adds what one function's [`Lookup`] took and compiled, as if that
+    /// function had used the cache itself: a build that compiles on
+    /// several threads records its functions in their order, so the cache
+    /// ends as a build on one thread leaves it (T451).
+    pub(crate) fn record(&mut self, taken: Taken) {
+        if let Some(key) = taken.hit {
+            self.used.get_mut().insert(key);
+        }
+        if let Some((key, blob)) = taken.new {
+            self.insert(&key, blob);
+        }
+    }
+}
+
+/// One function's use of a [`Cache`] on a thread of its own (T451): it
+/// reads what the last build left, and keeps what it took and what it
+/// compiled for [`Cache::record`].
+pub(crate) struct Lookup<'a> {
+    old: &'a HashMap<Key, Vec<u8>>,
+    hit: std::cell::Cell<Option<Key>>,
+    new: Option<(Key, Vec<u8>)>,
+}
+
+impl<'a> Lookup<'a> {
+    pub(crate) fn new(old: &'a HashMap<Key, Vec<u8>>) -> Lookup<'a> {
+        Lookup {
+            old,
+            hit: std::cell::Cell::new(None),
+            new: None,
+        }
+    }
+
+    /// What it took and what it compiled.
+    pub(crate) fn taken(self) -> Taken {
+        Taken {
+            hit: self.hit.get(),
+            new: self.new,
+        }
+    }
+}
+
+/// What one function took from a [`Cache`] and added to it, from its
+/// [`Lookup`].
+pub(crate) struct Taken {
+    hit: Option<Key>,
+    new: Option<(Key, Vec<u8>)>,
+}
+
+impl CacheKvStore for Lookup<'_> {
+    fn get(&self, key: &[u8]) -> Option<Cow<'_, [u8]>> {
+        let key: &Key = key.try_into().ok()?;
+        let blob = self.old.get(key)?;
+        self.hit.set(Some(*key));
+        Some(Cow::Borrowed(blob))
+    }
+
+    fn insert(&mut self, key: &[u8], val: Vec<u8>) {
+        if let Ok(key) = <Key>::try_from(key) {
+            self.new = Some((key, val));
+        }
+    }
+}
+
 impl CacheKvStore for Cache {
     fn get(&self, key: &[u8]) -> Option<Cow<'_, [u8]>> {
         let key: &Key = key.try_into().ok()?;
