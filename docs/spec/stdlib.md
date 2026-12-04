@@ -770,11 +770,16 @@ Formal.replay: (
   ~actions: array<'a>,
 ) => result<'s, rejection<'s, 'a, 'e>>
 
-Formal.table: (report<'s, 'a, 'e>, ~status: 's => string) => string
+Formal.table: (
+  report<'s, 'a, 'e>,
+  ~status: 's => string,
+  ~only: 'a => bool=?,
+) => string
 Formal.diagram: (
   report<'s, 'a, 'e>,
   ~status: 's => string,
   ~label: 'a => string=?,
+  ~only: 'a => bool=?,
 ) => string
 Formal.paths: (report<'s, 'a, 'e>, ~status: 's => string) => array<array<'a>>
 Formal.page: (report<'s, 'a, 'e>, ~title: string, ~status: 's => string) => string
@@ -794,13 +799,13 @@ Formal.page: (report<'s, 'a, 'e>, ~title: string, ~status: 's => string) => stri
 `Formal.replay` runs one sequence of actions written by hand from `~init` and gives the last state, or the first action `step` rejected; it needs no report, and a panic in `step` is not caught. The other four read a report and return text or data, so that they can go into `Test.golden`:
 
 - **Status:** `table`, `diagram`, `paths` and `page` take `~status`, which names the status of a state; many states share one (an order's status, not its total). A *move* is a status before, an action constructor (what `Show` writes before the first `(`) and a status after, for a step accepted in a state that was expanded. They try every action again on each expanded state, as `verify` did; a panic in `step` or `~canon` is caught as there, and one in `~status` is not.
-- **`Formal.table`:** a Markdown table with a row per status, in the order first reached, and a column per action constructor, in the order of `~actions`. A cell has every outcome the pair had, in the order first met: `to S` for a step accepted into status `S`, `rejected: E` with the error as `Show` writes it, and `panicked`. Two outcomes in one cell are kept: they show that the status alone does not decide the action. A cell left empty is a pair never tried, which is not the same as rejected: no state of that status was expanded.
-- **`Formal.diagram`:** a Mermaid `stateDiagram-v2`: `[*]` into the status of the first state, one arrow per pair of statuses a step went between (a step that stays in its status included) with the names of its actions joined, and an arrow to `[*]` from a status that no accepted step leaves for another status, when every state of it was expanded. An action is named by its constructor, or by `~label` (to add who acts, say). Each status is a Mermaid state name, so it is one word. The meaning of each status comes from doc comments on the constructors later (D267 (j)).
+- **`Formal.table`:** a Markdown table with a row per status, in the order first reached, and a column per action constructor, in the order of `~actions`. A cell has every outcome the pair had, each once and grouped: `to` with each status a step was accepted into, in the order first met, then `rejected:` with each error as `Show` writes it, in the order of that text, then `panicked`, as in `to AwaitingPayment; rejected: LoginRequired, NotAllowed`. Two outcomes in one cell are kept: they show that the status alone does not decide the action. A cell left empty is a pair never tried, which is not the same as rejected: no state of that status was expanded. `~only` keeps the columns of the actions for which it is true: when the actor is part of the action (`Checkout(Member(1))`), one table per actor reads better than one where almost every cell has `NotAllowed`.
+- **`Formal.diagram`:** a Mermaid `stateDiagram-v2`: `[*]` into the status of the first state, one arrow per pair of statuses a step went between (a step that stays in its status included) with the names of its actions joined, and an arrow to `[*]` from a status that no accepted step leaves for another status, when every state of it was expanded. An action is named by its constructor, or by `~label` (to add who acts, say). `~only` draws the arrows of the actions for which it is true; an arrow to `[*]` still means that no accepted step of any action leaves the status, and is drawn only for a status that an arrow goes from or to. Each status is a Mermaid state name, so it is one word. The meaning of each status comes from doc comments on the constructors later (D267 (j)).
 - **`Formal.paths`:** sequences of actions from `~init` that between them take every move at least once, each of which replays without a rejection. Each is the shortest trace to the first state with a move not yet taken, then that move and further moves not yet taken while there are any. With `~canon`, a sequence is a trace through the states as stored, as every trace `verify` prints is.
 - **`Formal.page`:** one Markdown page: the title; the line `verify` printed, with its bounds; each rule and whether it holds, each witness and whether it was reached; the warning for actions never accepted; each problem with its numbered trace; the table; and the diagram in a `mermaid` fence.
 - **A run that was not complete** (`~maxDepth` or `~maxStates`) is never drawn as if it were: `page` says so under its first line, `table` in a line under the table, and `diagram` in a `%%` comment, each with how far the run went.
 
-A model is written in the shape both sketches and the first real model took:
+A model is written in the shape of the two examples in `examples/formal/` (`order` and `jsonstore`) and of the first real model:
 
 - **One module per concept** (`Session`, `Order`, `Billing`), each with an opaque `t`, `action`, `error`, `step` and its rules, checked in a small world of its own. **One root reducer** (`App`) per database joins them: its state holds every module's, its actions are nested variants, its `step` passes each on and handles what crosses modules, and the rules across modules are checked there in a poorer world. Modules do not read each other: what one needs from another, the root gives as a parameter.
 - **The actor is computed, not sent:** an action says where it came from (`Browser(session)`, `ApiKey(token)`, `System`) and `step` computes who acts from the state.

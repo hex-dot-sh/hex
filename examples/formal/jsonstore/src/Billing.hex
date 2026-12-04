@@ -1,0 +1,50 @@
+/***
+Plans: every user starts on the free plan, and may pay for more.
+
+The plan sets how many collections a user may have. `Trail` does not read
+`Billing`: `App` gives it the limit with `maxCollections`.
+*/
+
+pub type plan = Free | Paid
+
+pub opaque type t = {paid: Set.t<int>}
+
+pub type action = Upgrade(int) | Downgrade(int)
+
+pub type error = AlreadyPaid | AlreadyFree
+
+pub let make = (): t => {paid: Set.make()}
+
+/** The plan of `user`. */
+pub let plan = (b: t, user: int): plan =>
+  if b.paid->Set.has(user) { Paid } else { Free }
+
+/** How many collections a plan allows. */
+pub let collectionsOf = (p: plan): int =>
+  switch p {
+  | Free => 1
+  | Paid => 2
+  }
+
+/** How many collections `user` may have now. */
+pub let maxCollections = (b: t, user: int): int => collectionsOf(plan(b, user))
+
+pub let step = (b: t, a: action): result<t, error> =>
+  switch a {
+  | Upgrade(user) =>
+    if b.paid->Set.has(user) {
+      Error(AlreadyPaid)
+    } else {
+      let mut paid = b.paid
+      paid->Set.add(user)
+      Ok({paid: paid})
+    }
+  | Downgrade(user) =>
+    if !b.paid->Set.has(user) {
+      Error(AlreadyFree)
+    } else {
+      let mut paid = b.paid
+      let _ = paid->Set.delete(user)
+      Ok({paid: paid})
+    }
+  }

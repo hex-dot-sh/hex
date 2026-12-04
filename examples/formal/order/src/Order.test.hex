@@ -1,0 +1,151 @@
+// The order on its own, in a small world: one order of 100 in the cart of
+// guest session "s1", and every action by each of seven actors. Member 1 is
+// the member the guest logs in as (`Claim(_, 1)`); Member 2 and session "s2"
+// are strangers to the order.
+
+let actors: array<Actor.t> = [
+  Actor.Guest("s1"),
+  Actor.Guest("s2"),
+  Actor.Member(1),
+  Actor.Member(2),
+  Actor.Admin,
+  Actor.System,
+  Actor.Provider,
+]
+
+// Each action by each actor.
+let actions: array<action> = {
+  let mut all = []
+  let kinds = [
+    who => Checkout(who),
+    who => Cancel(who),
+    who => Expire(who),
+    who => Ship(who),
+    who => PaymentConfirmed(who),
+    who => PaymentFailed(who),
+    who => RefundDone(who),
+    who => Claim(who, 1),
+  ]
+  for kind in kinds {
+    for who in actors { all->Array.push(kind(who)) }
+  }
+  all
+}
+
+// `Formal` knows no effects (D267 (e)): the state it checks is the order
+// with the effects of the step that made it, and `~canon` forgets those
+// effects, so that one order is one state. Rules about effects are rules
+// about steps (`~moves`), which see what `step` returned.
+type checked = (t, array<effect>)
+
+let start: checked = (make(~owner=BySession("s1"), ~total=100), [])
+
+let formalStep = ((s, _): checked, a: action): outcome => step(s, a)
+
+let forget = ((s, _): checked): checked => (s, [])
+
+// A rule about an order, and one about a step, on the checked pair.
+let order = (rule: t => bool) => ((s, _): checked) => rule(s)
+
+let move = (rule: (t, action, outcome) => bool) =>
+  ((s, _): checked, a: action, r: outcome) => rule(s, a, r)
+
+// A confirmation that came after the order was closed, and was taken.
+let lateConfirmation = ((s, _): checked, a: action, r: outcome): bool =>
+  switch (status(s), a, r) {
+  | (Cancelled | Expired, PaymentConfirmed(_), Ok(_)) => true
+  | _ => false
+  }
+
+let verify = () =>
+  Formal.verify(
+    ~init=start,
+    ~actions,
+    ~step=formalStep,
+    ~canon=forget,
+    ~always=[
+      ("money taken has a purpose", order(moneyHasAPurpose)),
+      ("money stays in bounds", order(moneyStaysInBounds)),
+    ],
+    ~moves=[
+      (
+        "the provider's news is never refused",
+        move(providerNewsIsNeverRefused),
+      ),
+      ("one charge at a time", move(oneChargeAtATime)),
+      ("a guest touches only their own order", move(guestsTouchOnlyTheirOwn)),
+      ("a guest never checks out", move(guestsNeverCheckOut)),
+      ("a member touches only their own order", move(membersTouchOnlyTheirOwn)),
+      ("only an admin ships", move(onlyAdminShips)),
+    ],
+    ~reach=[
+      ("an order can be shipped", order(isShipped)),
+      ("an order can be cancelled", order(isCancelled)),
+      ("money taken by mistake can come back", order(moneyCameBack)),
+    ],
+    ~reachMove=[("a late confirmation is paid back", lateConfirmation)],
+    ~alwaysReach=[
+      ("an order can still end", order(hasEnded)),
+      ("money can still settle", order(moneyIsSettled)),
+    ],
+  )
+
+let testRulesHoldInEveryReachableOrder = () =>
+  Test.equal(Formal.problems(verify()), [])
+
+let statusOf = ((s, _): checked): string => `${status(s)}`
+
+let byKind = (kind: string) => (a: action) => Actor.kind(actor(a)) == kind
+
+// The spec page, a table per kind of actor, and the diagram with who does
+// each step, all made from the same run and kept in testdata/ so that a
+// change shows in the diff.
+let testSpecPage = () => {
+  let report = verify()
+  let mut page = Formal.page(report, ~title="Order", ~status=statusOf)
+  page = `${page}\n## By actor\n`
+  for kind in ["Guest", "Member", "Admin", "System", "Provider"] {
+    let table = Formal.table(report, ~status=statusOf, ~only=byKind(kind))
+    page = `${page}\n### ${kind}\n\n${table}`
+  }
+  Test.golden("Order.spec", page)
+  let label = (a: action) => {
+    let name = `${a}`->String.split("(")[0]
+    `${name} (${Actor.kind(actor(a))})`
+  }
+  Test.golden("Order.diagram", Formal.diagram(report, ~status=statusOf, ~label))
+}
+
+// Every move of the table, as sequences of actions that replay.
+let testEveryMoveHasAnExample = () => {
+  let report = verify()
+  let paths = Formal.paths(report, ~status=statusOf)
+  Test.equal(paths->Array.length > 0, true)
+  for actions in paths {
+    switch Formal.replay(~init=start, ~step=formalStep, ~actions) {
+    | Ok(_) => ()
+    | Error(r) => Test.error(`${actions}: rejected at ${r.at} with ${r.error}`)
+    }
+  }
+}
+
+// The example of changes/001-late-confirmation.md, as written there.
+let testALateConfirmationIsPaidBack = () => {
+  let order = make(~owner=ByMember(1), ~total=100)
+  let Ok((order, _)) = step(order, Checkout(Actor.Member(1))) else {
+    return Test.fatal("checkout rejected")
+  }
+  let Ok((order, _)) = step(order, Expire(Actor.System)) else {
+    return Test.fatal("expire rejected")
+  }
+  let Ok((order, effects)) = step(
+    order,
+    PaymentConfirmed(Actor.Provider),
+  ) else { return Test.fatal("the provider's news was rejected") }
+  Test.equal(status(order), RefundDue)
+  Test.equal(effects, [PayBack(100)])
+  let Ok((order, _)) = step(order, RefundDone(Actor.Provider)) else {
+    return Test.fatal("the refund's news was rejected")
+  }
+  Test.equal(status(order), Refunded)
+}

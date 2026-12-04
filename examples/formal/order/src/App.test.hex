@@ -1,0 +1,160 @@
+// The rules across machines, on the whole app in a poorer world than each
+// machine's own: two browsers, each with a guest cart of 100, and two
+// members (7 and 8) who may log in from either. No admin: no browser can
+// become one, so shipping is checked only in Order.test.hex.
+
+let requests: array<request> = {
+  let mut all = [
+    InSession(Session.Login(7)),
+    InSession(Session.Login(8)),
+    InSession(Session.Logout),
+  ]
+  for order in [1, 2] {
+    for r in [
+      Checkout,
+      Cancel,
+      Expire,
+      Ship,
+      PaymentConfirmed,
+      PaymentFailed,
+      RefundDone,
+    ] { all->Array.push(OnOrder(order, r)) }
+  }
+  all
+}
+
+let actions: array<action> = {
+  let mut all = []
+  for r in requests {
+    all->Array.push(Browser("s1", r))
+    all->Array.push(Browser("s2", r))
+    all->Array.push(System(r))
+    all->Array.push(Provider(r))
+  }
+  all
+}
+
+let start = (): t =>
+  make(
+    [Session.make("s1"), Session.make("s2")],
+    [
+      (1, Order.make(~owner=Order.BySession("s1"), ~total=100)),
+      (2, Order.make(~owner=Order.BySession("s2"), ~total=100)),
+    ],
+  )
+
+// As in Order.test.hex: the state checked is the app with the effects of
+// the last step, which `~canon` forgets.
+type checked = (t, array<Order.effect>)
+
+let formalStep = ((app, _): checked, a: action): outcome => step(app, a)
+
+let forget = ((app, _): checked): checked => (app, [])
+
+let whole = (rule: t => bool) => ((app, _): checked) => rule(app)
+
+// The orders of the world, by id.
+let orderIds = [1, 2]
+
+/**
+A login changes only the orders of its own session and of the member who
+logs in.
+*/
+let loginTouchesOnlyItsOwn = (
+  (before, _): checked,
+  a: action,
+  r: outcome,
+): bool =>
+  switch (a, r) {
+  | (Browser(id, InSession(Session.Login(member))), Ok((after, _))) =>
+    orderIds->Array.every(o =>
+      switch order(before, o) {
+      | Some(old) =>
+        Order.owner(old) == Order.BySession(id)
+          || Order.owner(old) == Order.ByMember(member)
+          || order(after, o) == Some(old)
+      | None => true
+      })
+  | _ => true
+  }
+
+let verify = () =>
+  Formal.verify(
+    ~init=(start(), []),
+    ~actions,
+    ~step=formalStep,
+    ~canon=forget,
+    ~always=[
+      (
+        "a session that logged in owns no guest order",
+        whole(loggedInSessionsOwnNoGuestOrder),
+      ),
+      ("a member has at most one open order", whole(oneOpenOrderPerMember)),
+    ],
+    ~moves=[("a login touches only its own orders", loginTouchesOnlyItsOwn)],
+    ~reach=[
+      ("a guest's cart is paid after login", whole(aGuestCartIsPaidAfterLogin)),
+    ],
+    ~alwaysReach=[
+      ("every open order can still be closed", whole(noOrderIsOpen)),
+    ],
+  )
+
+let testRulesHoldInEveryReachableApp = () =>
+  Test.equal(Formal.problems(verify()), [])
+
+let statusOf = (app: t, id: int): string =>
+  switch order(app, id) {
+  | Some(o) => `${Order.status(o)}`
+  | None => "None"
+  }
+
+let run = (actions: array<action>): t =>
+  switch Formal.replay(~init=(start(), []), ~step=formalStep, ~actions) {
+  | Ok((app, _)) => app
+  | Error(r) => {
+    Test.error(`rejected at ${r.at}: ${r.action} with ${r.error}`)
+    start()
+  }
+  }
+
+// QUESTIONS.md, question 1: a member logs in from two browsers, each with a
+// guest cart. What this checks is the PROVISIONAL policy: the cart brought
+// by the last login wins, and the older one is cancelled.
+let testTwoBrowsersOneMember = () => {
+  let app = run(
+    [
+      Browser("s1", InSession(Session.Login(7))),
+      Browser("s2", InSession(Session.Login(7))),
+    ],
+  )
+  Test.equal((statusOf(app, 1), statusOf(app, 2)), ("Cancelled", "Cart"))
+}
+
+// QUESTIONS.md, question 2: the older order is being charged at the second
+// login, and the charge then fails. PROVISIONAL, as above: it was cancelled
+// at the login, so it does not come back as a second cart; had the charge
+// gone through, the money would go back.
+let testAChargeThatFailsAfterTheSecondLogin = () => {
+  let failed = run(
+    [
+      Browser("s1", InSession(Session.Login(7))),
+      Browser("s1", OnOrder(1, Checkout)),
+      Browser("s2", InSession(Session.Login(7))),
+      Provider(OnOrder(1, PaymentFailed)),
+    ],
+  )
+  Test.equal((statusOf(failed, 1), statusOf(failed, 2)), ("Cancelled", "Cart"))
+  let confirmed = run(
+    [
+      Browser("s1", InSession(Session.Login(7))),
+      Browser("s1", OnOrder(1, Checkout)),
+      Browser("s2", InSession(Session.Login(7))),
+      Provider(OnOrder(1, PaymentConfirmed)),
+    ],
+  )
+  Test.equal(
+    (statusOf(confirmed, 1), statusOf(confirmed, 2)),
+    ("RefundDue", "Cart"),
+  )
+}

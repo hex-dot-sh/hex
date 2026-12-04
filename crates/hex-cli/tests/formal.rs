@@ -3,7 +3,8 @@
 //! `table`, `diagram` and `page`, run by `hex test` on a small model of a
 //! door. One package checks what the reports hold, test by test; another
 //! prints them, one test only, so that the text is in one order; a third
-//! writes the drawings as golden files.
+//! writes the drawings as golden files. The last test runs `hex test` in
+//! the two examples of `examples/formal/` (FV6) with both backends.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -418,17 +419,18 @@ let testPathsTakeEveryMoveOfTheTable = () => {
       }
     }
   }
-  // The moves of the table: each `to S` in a cell.
+  // The moves of the table: each status after `to` in a cell.
   let columns = ["Open", "Close", "Lock", "Unlock", "Kick"]
   let mut moves = []
   for line in Formal.table(report, ~status)->String.split("\n") {
     if line->String.startsWith("| ") && !line->String.startsWith("| |") {
       let cells = line->String.slice(2, String.length(line) - 2)->String.split(" | ")
       for c in 1 to cells->Array.length - 1 {
-        for outcome in cells[c]->String.split(" or ") {
-          if outcome->String.startsWith("to ") {
-            let after = outcome->String.slice(3, String.length(outcome))
-            moves->Array.push(`${cells[0]} ${columns[c - 1]} ${after}`)
+        for group in cells[c]->String.split("; ") {
+          if group->String.startsWith("to ") {
+            for after in group->String.slice(3, String.length(group))->String.split(", ") {
+              moves->Array.push(`${cells[0]} ${columns[c - 1]} ${after}`)
+            }
           }
         }
       }
@@ -534,6 +536,10 @@ let testDrawings = () => {
   )
   Test.golden("door.table", Formal.table(report, ~status))
   Test.golden("door.diagram", Formal.diagram(report, ~status))
+  // Only some actions: a table and a diagram per actor, say.
+  let only = (a: action) => a == Open || a == Close
+  Test.golden("door.only.table", Formal.table(report, ~status, ~only))
+  Test.golden("door.only.diagram", Formal.diagram(report, ~status, ~only))
   Test.golden("door.page", Formal.page(report, ~title="Door", ~status))
   // Broken rules, and a run that is not complete.
   let broken = Formal.verify(
@@ -574,10 +580,76 @@ fn formal_draws_tables_diagrams_and_pages() {
     };
     let (table, diagram, page) = (read("door.table"), read("door.diagram"), read("door.page"));
     let (buggy_diagram, buggy_page) = (read("buggy.diagram"), read("buggy.page"));
+    let (only_table, only_diagram) = (read("door.only.table"), read("door.only.diagram"));
     let _ = std::fs::remove_dir_all(&dir);
     insta::assert_snapshot!("door_table", table);
     insta::assert_snapshot!("door_diagram", diagram);
     insta::assert_snapshot!("door_page", page);
     insta::assert_snapshot!("buggy_diagram", buggy_diagram);
     insta::assert_snapshot!("buggy_page", buggy_page);
+    insta::assert_snapshot!("door_only_table", only_table);
+    insta::assert_snapshot!("door_only_diagram", only_diagram);
+}
+
+/// Copies the package `from` to `to`, without its `target` cache.
+fn copy_package(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if name == "target" {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            copy_package(&path, &to.join(&name));
+        } else {
+            std::fs::copy(&path, to.join(&name)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn formal_examples_pass_with_both_backends() {
+    // FV6: the two examples of `examples/formal/`, each a model split into
+    // modules with one root reducer, pass `hex test` as they are written,
+    // golden spec pages included, with Cranelift and with LLVM. The two
+    // packages run at the same time.
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/formal");
+    let runs: Vec<_> = [("order", 8), ("jsonstore", 11)]
+        .into_iter()
+        .map(|(name, tests)| {
+            let source = examples.join(name);
+            std::thread::spawn(move || {
+                let dir = std::env::temp_dir()
+                    .join(format!("hex-formal-{}-example-{name}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&dir);
+                copy_package(&source, &dir);
+                let mut builds: Vec<&[&str]> = vec![&[]];
+                if cfg!(feature = "llvm") {
+                    builds.push(&["-release"]);
+                }
+                for args in builds {
+                    let run = hex_test_with(&dir, args);
+                    assert_eq!(run.stderr, "", "{name} {args:?}");
+                    assert_eq!(run.status, 0, "{name} {args:?}: {}", run.stdout);
+                    let last = format!("ok    {name}  {tests} tests  <t>\n");
+                    assert!(
+                        run.stdout.ends_with(&last),
+                        "{name} {args:?}: {}",
+                        run.stdout
+                    );
+                    assert!(
+                        !run.stdout.contains("Not complete"),
+                        "{name} {args:?}: {}",
+                        run.stdout
+                    );
+                }
+                let _ = std::fs::remove_dir_all(&dir);
+            })
+        })
+        .collect();
+    for run in runs {
+        run.join().unwrap();
+    }
 }

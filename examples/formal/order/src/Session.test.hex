@@ -1,0 +1,37 @@
+// The session on its own: one browser, two members who may log in.
+
+let actions = [Login(1), Login(2), Logout]
+
+let isLoggedIn = (s: t): bool =>
+  switch status(s) {
+  | LoggedIn(_) => true
+  | Anonymous => false
+  }
+
+/** The actor is the session's guest, or the member logged in on it. */
+let actsAsItsSession = (s: t): bool =>
+  switch (status(s), actor(s)) {
+  | (Anonymous, Actor.Guest(session)) => session == id(s)
+  | (LoggedIn(member), Actor.Member(m)) => member == m
+  | _ => false
+  }
+
+/** A step never moves a browser to another session. */
+let keepsItsSession = (s: t, _: action, r: result<t, error>): bool =>
+  switch r {
+  | Ok(next) => id(next) == id(s)
+  | Error(_) => true
+  }
+
+let testRulesHoldInEverySession = () => {
+  let report = Formal.verify(
+    ~init=make("s1"),
+    ~actions,
+    ~step,
+    ~always=[("a session acts as its guest or member", actsAsItsSession)],
+    ~moves=[("a browser keeps its session", keepsItsSession)],
+    ~reach=[("a member can log in", isLoggedIn)],
+    ~alwaysReach=[("a session can always log out", s => !isLoggedIn(s))],
+  )
+  Test.equal(Formal.problems(report), [])
+}

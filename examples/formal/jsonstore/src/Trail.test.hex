@@ -1,0 +1,187 @@
+// Collections on their own, in the sketch's small world: two users, one
+// collection name, three timestamps and three kinds of JSON, with every
+// action each could send, on their own collections and on each other's.
+// Every user may have one collection here; `App.test.hex` checks the plans.
+
+let users = [1, 2]
+
+let keys: array<key> = users->Array.map(owner => {owner, name: "app"})
+
+let times = [0, 1, 2]
+
+let bodies = [
+  Obj([("level", Str("error")), ("ms", Num(3))]),
+  Obj([("ms", Num(1))]),
+  // JSON that is not an object must be taken too.
+  Str("hello"),
+]
+
+let actionsWith = (clock: bool): array<action> => {
+  let mut all = if clock { [Tick, Sweep] } else { [Sweep] }
+  for user in users {
+    all->Array.push(Create(user, "app"))
+    for key in keys {
+      all->Array.push(Delete(user, key))
+      for at in times {
+        for body in bodies { all->Array.push(Log(user, key, at, body)) }
+      }
+    }
+  }
+  all
+}
+
+let oneEach = (_: int): int => 1
+
+let trailStep = (s: t, a: action): outcome => step(s, a, oneEach)
+
+/**
+Another user cannot learn whether a collection exists: the answer is always
+`NotYours`, whether it exists or not.
+*/
+let strangersLearnNothing = (_: t, a: action, r: outcome): bool =>
+  switch a {
+  | Delete(user, key) | Log(user, key, _, _) =>
+    user == key.owner || r == Error(NotYours)
+  | Create(_, _) | Tick | Sweep => true
+  }
+
+/** A user reads the summary of their own collections only. */
+let usersSeeOnlyTheirOwn = (s: t): bool =>
+  users->Array.every(user => keys->Array.every(key =>
+    switch read(s, user, key) {
+    | Ok(_) => user == key.owner
+    | Error(_) => true
+    }))
+
+let verify = () => Formal.verify(
+  ~init=make(),
+  ~actions=actionsWith(true),
+  ~step=trailStep,
+  ~always=[
+    ("the summary matches the entries", summaryMatchesEntries),
+    ("nothing comes from the future", nothingFromTheFuture),
+    ("a collection holds its quota at most", withinQuota),
+    (
+      "a user has the collections their plan allows",
+      s => users->Array.every(u => collectionsOf(s, u) <= oneEach(u)),
+    ),
+    ("a user sees only their own summaries", usersSeeOnlyTheirOwn),
+  ],
+  ~moves=[
+    ("a stranger learns nothing", strangersLearnNothing),
+    ("a user changes only their own collections", usersChangeOnlyTheirOwn),
+    ("any JSON is taken", anyJsonIsAccepted),
+    ("a sweep keeps what is fresh", sweepKeepsWhatIsFresh),
+  ],
+  ~reach=[
+    ("a summary shows errors and the slowest", aSummaryShowsErrorsAndSlowest),
+    ("a collection fills up", aCollectionIsFull),
+  ],
+  // The world's bound: the clock is not run past 3.
+  ~within=s => now(s) < 3,
+  // 19,060 states when the rules hold. A wrong summary makes states that
+  // should be one look different (bug 2 made more than a million), so the
+  // run stops early instead of taking a minute.
+  ~maxStates=50000,
+)
+
+let testRulesHold = () => Test.equal(Formal.problems(verify()), [])
+
+// `~alwaysReach` under `~within` says little: every state can tick into a
+// state at the bound, which is not expanded and so counts as able to reach
+// anything. So it is checked in a world of its own with no bound: the clock
+// already at 2 and stopped, every other action as above.
+let testAUserCanAlwaysRemoveTheirData = () => {
+  let Ok(late) = Formal.replay(
+    ~init=make(),
+    ~step=trailStep,
+    ~actions=[Tick, Tick],
+  ) else { return Test.fatal("the clock did not run") }
+  let report = Formal.verify(
+    ~init=late,
+    ~actions=actionsWith(false),
+    ~step=trailStep,
+    ~alwaysReach=[("a user can always remove their data", nothingIsKept)],
+    ~maxStates=50000,
+  )
+  Test.equal(Formal.problems(report), [])
+}
+
+// The three bugs the sketch found, each as the shortest trace that showed
+// it; README.md tells them. The rules above find them again; these say
+// what the summary or the answer must be.
+
+let one = {owner: 1, name: "app"}
+
+let summaryAfter = (actions: array<action>): summary => {
+  switch Formal.replay(~init=make(), ~step=trailStep, ~actions) {
+  | Ok(s) =>
+    switch read(s, 1, one) {
+    | Ok(summary) => summary
+    | Error(e) => {
+      Test.error(`read: ${e}`)
+      empty
+    }
+    }
+  | Error(r) => {
+    Test.error(`rejected at ${r.at}: ${r.action} with ${r.error}`)
+    empty
+  }
+  }
+}
+
+// Bug 1: an entry that comes in after a later one.
+let testEntriesOutOfTimeOrder = () => {
+  let body = Str("hello")
+  let summary = summaryAfter(
+    [Create(1, "app"), Tick, Log(1, one, 1, body), Log(1, one, 0, body)],
+  )
+  Test.equal((summary.firstAt, summary.lastAt), (Some(0), Some(1)))
+}
+
+// Bug 2: the summary after old entries are swept.
+let testTheSummaryAfterASweep = () => {
+  let summary = summaryAfter(
+    [
+      Create(1, "app"),
+      Log(1, one, 0, Obj([("level", Str("error")), ("ms", Num(3))])),
+      Tick,
+      Tick,
+      Sweep,
+    ],
+  )
+  Test.equal(summary, empty)
+}
+
+// Bug 3: another user asks for a collection that does not exist, and one
+// that does.
+let testStrangersLearnNothing = () => {
+  let absent = make()
+  let Ok(present) = trailStep(absent, Create(1, "app")) else {
+    return Test.fatal("create rejected")
+  }
+  for s in [absent, present] {
+    Test.equal(trailStep(s, Delete(2, one)), Error(NotYours))
+    Test.equal(trailStep(s, Log(2, one, 0, Null)), Error(NotYours))
+    Test.equal(read(s, 2, one), Error(NotYours))
+  }
+}
+
+// QUESTIONS.md, question 2: the quota counts the entries a collection
+// keeps, so a sweep makes room again. What this checks is what the model
+// does now, which nobody decided: a full collection takes an entry again
+// after old ones are swept.
+let testQuestionASweepMakesRoom = () => {
+  let body = Str("hello")
+  let full = [Create(1, "app"), Log(1, one, 0, body), Log(1, one, 0, body)]
+  switch Formal.replay(
+    ~init=make(),
+    ~step=trailStep,
+    ~actions=full->Array.concat([Log(1, one, 0, body)]),
+  ) {
+  | Ok(_) => Test.error("a full collection took an entry")
+  | Error(r) => Test.equal(r.error, QuotaFull)
+  }
+  let swept = full->Array.concat([Tick, Tick, Sweep, Log(1, one, 2, body)])
+  Test.equal(summaryAfter(swept).count, 1)
+}

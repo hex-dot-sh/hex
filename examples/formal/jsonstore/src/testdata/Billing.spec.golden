@@ -1,0 +1,36 @@
+# Billing, as user 1 sees it
+
+Formal.verify checked every reachable state, 4 states and 16 steps, at most 2 deep: 3 rules hold, 1 witness reached
+
+## Rules
+
+| Rule | Result |
+|---|---|
+| the paid plan allows more than the free one | holds |
+| a user changes only their own plan | holds |
+| everyone can go back to free | holds |
+
+## Witnesses
+
+| Witness | Result |
+|---|---|
+| a user can pay | reached |
+
+## Table
+
+| | Upgrade | Downgrade |
+|---|---|---|
+| Free | to Paid, Free; rejected: AlreadyPaid | to Free; rejected: AlreadyFree |
+| Paid | to Paid; rejected: AlreadyPaid | to Free, Paid; rejected: AlreadyFree |
+
+## Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Free
+  Free --> Paid: Upgrade
+  Free --> Free: Upgrade, Downgrade
+  Paid --> Paid: Upgrade, Downgrade
+  Paid --> Free: Downgrade
+```

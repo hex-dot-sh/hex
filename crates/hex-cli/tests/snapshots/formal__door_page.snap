@@ -28,7 +28,7 @@ Formal.verify checked every reachable state within ~within, 9 states and 48 step
 
 | | Open | Close | Lock | Unlock | Kick |
 |---|---|---|---|---|---|
-| Shut | to Open or rejected: Locked | rejected: AlreadyShut | to Shut | rejected: NotLocked or to Shut | rejected: Never |
+| Shut | to Open; rejected: Locked | rejected: AlreadyShut | to Shut | to Shut; rejected: NotLocked | rejected: Never |
 | Open | rejected: AlreadyOpen | to Shut | rejected: NotShut | rejected: NotLocked | rejected: Never |
 
 ## Diagram

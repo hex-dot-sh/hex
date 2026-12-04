@@ -1,0 +1,8 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: only_table
+---
+| | Open | Close |
+|---|---|---|
+| Shut | to Open; rejected: Locked | rejected: AlreadyShut |
+| Open | rejected: AlreadyOpen | to Shut |

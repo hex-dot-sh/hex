@@ -1,0 +1,203 @@
+/***
+The whole app: every session and every order, with one `step`.
+
+An action says where it came from (a browser's session, the system's clock,
+the payment provider), never who does it: `step` computes the actor from
+the session. The logic of each machine stays in `Session.step` and
+`Order.step`; here there is only passing actions on, and what concerns
+two machines at once.
+*/
+
+pub opaque type t = {
+  sessions: Map.t<string, Session.t>,
+  orders: Map.t<int, Order.t>,
+}
+
+/** What a browser, the system or the provider asks of one order. */
+pub type orderRequest =
+  | Checkout
+  | Cancel
+  | Expire
+  | Ship
+  | PaymentConfirmed
+  | PaymentFailed
+  | RefundDone
+
+pub type request = InSession(Session.action) | OnOrder(int, orderRequest)
+
+/**
+An action and where it came from: the browser with session `id`, the
+system's clock, or the payment provider. `Claim` is not here: it happens
+only at login.
+*/
+pub type action = Browser(string, request) | System(request) | Provider(request)
+
+pub type error =
+  | NoSuchSession
+  | NoSuchOrder
+  | NotABrowser
+  | SessionError(Session.error)
+  | OrderError(Order.error)
+
+pub type outcome = result<(t, array<Order.effect>), error>
+
+pub let make = (
+  sessions: array<Session.t>,
+  orders: array<(int, Order.t)>,
+): t => {
+  sessions: Map.fromEntries(sessions->Array.map(s => (Session.id(s), s))),
+  orders: Map.fromEntries(orders),
+}
+
+/** Order `id`, if there is one. */
+pub let order = (app: t, id: int): option<Order.t> => app.orders->Map.get(id)
+
+// The action of `Order` for request `r` by `who`.
+let orderAction = (who: Actor.t, r: orderRequest): Order.action =>
+  switch r {
+  | Checkout => Order.Checkout(who)
+  | Cancel => Order.Cancel(who)
+  | Expire => Order.Expire(who)
+  | Ship => Order.Ship(who)
+  | PaymentConfirmed => Order.PaymentConfirmed(who)
+  | PaymentFailed => Order.PaymentFailed(who)
+  | RefundDone => Order.RefundDone(who)
+  }
+
+// An action on one order: passed on to `Order.step` with its actor.
+let onOrder = (app: t, who: Actor.t, id: int, r: orderRequest): outcome => {
+  let Some(order) = app.orders->Map.get(id) else { return Error(NoSuchOrder) }
+  switch Order.step(order, orderAction(who, r)) {
+  | Ok((next, effects)) => {
+    let mut orders = app.orders
+    orders->Map.set(id, next)
+    Ok(({...app, orders}, effects))
+  }
+  | Error(e) => Error(OrderError(e))
+  }
+}
+
+// An order that can still become a purchase: a cart, or one being charged.
+let isOpen = (order: Order.t): bool =>
+  switch Order.status(order) {
+  | Order.Cart | Order.AwaitingPayment => true
+  | Order.Paid | Order.Shipped | Order.Cancelled | Order.Expired | Order.RefundDue | Order.Refunded =>
+    false
+  }
+
+// An action in the session of browser `id`. At login, every order of that
+// session is handed to the member.
+let inSession = (app: t, id: string, a: Session.action): outcome => {
+  let Some(session) = app.sessions->Map.get(id) else {
+    return Error(NoSuchSession)
+  }
+  let next = switch Session.step(session, a) {
+  | Ok(next) => next
+  | Error(e) => return Error(SessionError(e))
+  }
+  let mut sessions = app.sessions
+  sessions->Map.set(id, next)
+  let mut orders = app.orders
+  switch a {
+  | Session.Login(member) => {
+    // The orders of this session go to the member.
+    let mut broughtACart = false
+    for (orderId, order) in app.orders->Map.entries {
+      if Order.owner(order) == Order.BySession(id) {
+        switch Order.step(order, Order.Claim(Actor.Guest(id), member)) {
+        | Ok((claimed, _)) => {
+          if Order.status(claimed) == Order.Cart { broughtACart = true }
+          orders->Map.set(orderId, claimed)
+        }
+        | Error(e) => return Error(OrderError(e))
+        }
+      }
+    }
+    // PROVISIONAL, not decided by product (QUESTIONS.md, question 1): the
+    // cart brought by the login wins, and the member's older orders that
+    // are still open are cancelled, one being charged included, whose
+    // money then goes back through RefundDue.
+    if broughtACart {
+      for (orderId, order) in app.orders->Map.entries {
+        if Order.owner(order) == Order.ByMember(member) && isOpen(order) {
+          switch Order.step(order, Order.Cancel(Actor.Member(member))) {
+          | Ok((cancelled, _)) => orders->Map.set(orderId, cancelled)
+          | Error(e) => return Error(OrderError(e))
+          }
+        }
+      }
+    }
+  }
+  | Session.Logout => ()
+  }
+  Ok(({sessions, orders}, []))
+}
+
+// The actor of an action from the browser with session `id`.
+let browserActor = (app: t, id: string): result<Actor.t, error> =>
+  switch app.sessions->Map.get(id) {
+  | Some(session) => Ok(Session.actor(session))
+  | None => Error(NoSuchSession)
+  }
+
+/** One step of the whole app: action `a`, with where it came from. */
+pub let step = (app: t, a: action): outcome =>
+  switch a {
+  | Browser(id, InSession(sa)) => inSession(app, id, sa)
+  | Browser(id, OnOrder(order, r)) =>
+    onOrder(app, browserActor(app, id)?, order, r)
+  | System(InSession(_)) | Provider(InSession(_)) => Error(NotABrowser)
+  | System(OnOrder(order, r)) => onOrder(app, Actor.System, order, r)
+  | Provider(OnOrder(order, r)) => onOrder(app, Actor.Provider, order, r)
+  }
+
+// ---------------------------------------------------------------------------
+// Rules across machines, checked in App.test.hex. They are here because a
+// test file cannot yet read the fields of its module's opaque type (D268);
+// FV9 moves them to the test file.
+// ---------------------------------------------------------------------------
+
+/** A session that has logged in owns no order as a guest any more. */
+pub let loggedInSessionsOwnNoGuestOrder = (app: t): bool =>
+  app.sessions
+  ->Map.values
+  ->Array.every(session =>
+    switch Session.status(session) {
+    | Session.Anonymous => true
+    | Session.LoggedIn(_) =>
+      !app.orders
+      ->Map.values
+      ->Array.some(o => Order.owner(o) == Order.BySession(Session.id(session)))
+    })
+
+/**
+A member has at most one open order: a cart, or an order being charged.
+*/
+pub let oneOpenOrderPerMember = (app: t): bool => {
+  let mut seen: Set.t<int> = Set.make()
+  for order in app.orders->Map.values {
+    switch Order.owner(order) {
+    | Order.ByMember(member) =>
+      if isOpen(order) {
+        if seen->Set.has(member) { return false }
+        seen->Set.add(member)
+      }
+    | Order.BySession(_) => ()
+    }
+  }
+  true
+}
+
+/** A cart filled as a guest can be paid after login. */
+pub let aGuestCartIsPaidAfterLogin = (app: t): bool =>
+  app.orders
+  ->Map.values
+  ->Array.some(o =>
+    switch (Order.owner(o), Order.status(o)) {
+    | (Order.ByMember(_), Order.Paid) => true
+    | _ => false
+    })
+
+/** No order is open: each was paid, cancelled, expired or paid back. */
+pub let noOrderIsOpen = (app: t): bool =>
+  !app.orders->Map.values->Array.some(isOpen)

@@ -1,0 +1,9 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: only_diagram
+---
+stateDiagram-v2
+  direction LR
+  [*] --> Shut
+  Shut --> Open: Open
+  Open --> Shut: Close

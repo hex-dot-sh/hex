@@ -1,0 +1,35 @@
+/***
+The session of one browser: not logged in, or logged in as a user.
+
+The user of an action is not sent from outside: `App.step` reads it from
+the session with `user`.
+*/
+
+pub type status = Anonymous | LoggedIn(int)
+
+pub opaque type t = {id: string, status: status}
+
+// `Login(user)` is sent only after the outer layer has checked the
+// password.
+pub type action = Login(int) | Logout
+
+pub type error = AlreadyLoggedIn | NotLoggedIn
+
+pub let make = (id: string): t => {id, status: Anonymous}
+
+pub let id = (s: t): string => s.id
+
+/** The user logged in on session `s`, if any. */
+pub let user = (s: t): option<int> =>
+  switch s.status {
+  | Anonymous => None
+  | LoggedIn(user) => Some(user)
+  }
+
+pub let step = (s: t, a: action): result<t, error> =>
+  switch (s.status, a) {
+  | (Anonymous, Login(user)) => Ok({...s, status: LoggedIn(user)})
+  | (Anonymous, Logout) => Error(NotLoggedIn)
+  | (LoggedIn(_), Login(_)) => Error(AlreadyLoggedIn)
+  | (LoggedIn(_), Logout) => Ok({...s, status: Anonymous})
+  }

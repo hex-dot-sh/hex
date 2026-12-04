@@ -4,8 +4,9 @@
 keputusannya dijawab 2026-12-01 (FV1) dan 2026-12-04 (D267 (k) sampai
 (o)).** Ditulis 2026-12-01 atas permintaan
 Damaera, dari percakapan 2026-11-25 sampai 2026-12-01 dan dua sketsa yang
-jalan dengan `hex` hari ini (`sketch/order/` dan `sketch/jsonstore/`;
-bukan contoh resmi, dan FV6 memindahkannya ke `examples/formal/`).
+jalan dengan `hex` waktu itu (`sketch/order/` dan `sketch/jsonstore/`;
+FV6 memindahkannya ke `examples/formal/` pada 2026-12-04, jadi folder
+`sketch/` yang disebut di bawah ada di riwayat git sampai `55c6470`).
 Percobaan ketiga, 2026-12-03, memindahkan spec Quint sebuah proyek nyata
 (contoh-mail) ke Hex; hasilnya di "Temuan dari contoh-mail", dan lima
 pertanyaan yang dibawanya dijawab 2026-12-04.
@@ -42,7 +43,8 @@ Sumber:
 - D91 dan D124 (`Fuzz`: nilai dibuat dari tipe), D136 (`Test`, `Bench`,
   `Fuzz` hanya di file test), D112 (derive buatan pengguna, M7), D149
   (komponen bergaya Elm), D188 (test tingkat halaman);
-- `sketch/order/` dan `sketch/jsonstore/`;
+- `sketch/order/` dan `sketch/jsonstore/` (sekarang
+  `examples/formal/order/` dan `examples/formal/jsonstore/`);
 - di luar repo: quint.sh (Quint dan Quint Studio, dibaca 2026-11-25),
   TLA+ dan TLC; dan `apps/prototype/spec/` di repo contoh-mail (model
   Hex sejak commit `f8abe16`; sebelumnya `prototype.qnt`).
@@ -395,7 +397,7 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
     "formatting would change the program"; bug formatter, belum dicatat
     di tempat lain. File test adalah bagian modulnya, jadi test yang
     memakai modul lain yang memakai modul itu membuat lingkaran.
-- [ ] **FV6: Contoh.** `examples/formal/order/` dan
+- [x] **FV6: Contoh.** `examples/formal/order/` dan
   `examples/formal/jsonstore/` dari kedua sketsa, memakai `Formal`
   sebagai ganti pemeriksa tulisan tangan. JsonStore dipecah menjadi
   `Session`, `ApiKey`, `Billing`, `Trail` dan `App`. Pertanyaan produk
@@ -405,6 +407,59 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   backend. Model contoh-mail ada di luar repo ini dan memakai salinan
   pemeriksa tulisan tangan; ia calon pertama untuk pindah ke `Formal`,
   dan angka-angkanya pembanding untuk FV3.
+
+  Catatan hasil (2026-12-04; subagent Opus, sekitar 277 ribu token;
+  lalu contohnya dibaca dan dijalankan ulang di sesi ini):
+  - **`examples/formal/order/`**: `Actor`, `Session`, `Order` dan
+    reducer akar `App`, dengan `README.md`, `QUESTIONS.md` dan dua file
+    perubahan di `changes/`. Dunia: `Session` 3 keadaan, `Order` 12
+    keadaan dan 672 langkah, `App` 3.064 keadaan (sama dengan sketsa)
+    dan 208.352 langkah; tidak ada yang butuh `~within`. Keempat jenis
+    aturan dipakai, `~alwaysReach` untuk "pesanan masih bisa berakhir".
+    `hex test`: 8 test dalam 0,4 detik. Halaman spec-nya file golden
+    (`Order.spec.golden`), dengan satu tabel per pelaku; diagramnya
+    punya 8 status dan 17 panah yang sama dengan golden sketsa.
+  - **`examples/formal/jsonstore/`**: dipecah menjadi `Session`,
+    `ApiKey`, `Billing`, `Trail` dan `App`. `Trail` menerima batas
+    paket sebagai parameter; modul tidak saling membaca. Dunia: `Trail`
+    19.060 keadaan (sama dengan sketsa), `App` 6.144 keadaan dan
+    184.320 langkah. `hex test`: 11 test dalam 1,25 detik.
+  - **Tiga bug sketsa dijaga test,** dan masing-masing dipasang lagi di
+    salinan untuk melihat contohnya gagal dengan jejak (angka subagent):
+    entri tidak urut waktu (4 langkah), ringkasan basi sesudah `Sweep`
+    (5 langkah), dan orang lain tahu koleksi mana yang ada (1 langkah
+    di `Trail`, 2 di `App`).
+  - **Empat pertanyaan produk ditulis sebagai pertanyaan,** masing-
+    masing dengan jejak dan test yang mencatat apa yang dilakukan model
+    sekarang: keranjang ganda saat member login dari dua browser;
+    pesanan lama yang sedang ditagih saat login kedua; downgrade dengan
+    koleksi melebihi batas paket gratis; dan satu yang baru ditemukan
+    saat memodelkan, apakah kuota menghitung entri yang disimpan atau
+    entri yang pernah dicatat.
+  - **Dua perubahan di `Formal.table`** untuk tabel yang terbaca: sel
+    mengelompokkan hasilnya (`to S; rejected: A, B`, penolakan diurut
+    menurut teksnya), dan `~only` di `table` dan `diagram` menyaring
+    aksi, dipakai untuk satu tabel per pelaku. `page` tidak menerima
+    `~only`.
+  - **Supaya ada satu kolom per aksi, pelaku pindah ke dalam aksi**
+    (`Checkout(Actor.t)`); `App` punya tipe permintaan tanpa pelaku dan
+    menghitung pelakunya dari session, seperti di "Bentuk model".
+  - **`~alwaysReach` di bawah `~within` kosong artinya di JsonStore,**
+    jadi "pengguna selalu bisa menghapus datanya" diperiksa di dunia
+    tersendiri yang terbatas tanpa `~within` (jam berhenti di 2).
+  - **`~maxStates` bawaan terlalu besar untuk bug yang meledakkan
+    keadaan:** dengan bug `Sweep` dipasang, run-nya 65 detik sampai
+    kena 1 juta keadaan; dengan `~maxStates=50000` gagal dalam 2 detik.
+    Contohnya memakai 50.000. Nilai bawaannya layak ditinjau.
+  - **Aturan yang membaca field `opaque` masih di modul model** (D268),
+    dengan komentar bahwa FV9 memindahkannya.
+  - **Test e2e** `formal_examples_pass_with_both_backends` menjalankan
+    `hex test` dan `hex test -release` di kedua contoh. `sketch/`
+    dihapus.
+  - **Gesekan:** `hex fmt` menaruh lambda di dalam daftar aturan pada
+    satu baris sampai 116 kolom, jadi aturan ditulis sebagai fungsi
+    bernama; model yang punya efek butuh beberapa baris pasangan
+    (keadaan, efek) dan `~canon` di tiap file test.
 
 ### F2. Bantuan compiler
 
@@ -756,8 +811,8 @@ semuanya sesuai usulan (D267 (k) sampai (o), tabel di "Keputusan"):
 
 ## Urutan dan ketergantungan
 
-- **FV1 selesai, dan rencana ini disetujui 2026-12-04.** FV2 sampai FV5
-  selesai hari itu juga; berikutnya FV6.
+- **FV1 selesai, dan rencana ini disetujui 2026-12-04.** FV2 sampai FV6
+  selesai hari itu juga, jadi F1 selesai; berikutnya F2.
 - **F1 tidak butuh compiler,** jadi boleh sejajar dengan milestone yang
   berjalan. FV2 sebelum FV3–FV5; FV6 sesudah FV5.
 - **F2 menyentuh `hex-types` dan runner `hex test`,** jadi tidak sejajar

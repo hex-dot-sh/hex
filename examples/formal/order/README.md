@@ -1,0 +1,109 @@
+# Order: a shop's orders, checked with `Formal`
+
+A model of a small shop: a guest fills a cart, logs in to pay, the payment
+provider answers, an admin ships, and money taken by mistake goes back. The
+model is the code that would run in production (one `step` per module);
+its product rules are plain functions, and `Formal.verify` tries every
+action in every state a small world can reach and checks each rule there
+(stdlib §7, "Formal models").
+
+## The model
+
+| Module | State | Actions | Checked in |
+| --- | --- | --- | --- |
+| `Actor` | who acts: `Guest(session)`, `Member(id)`, `Admin`, `System`, `Provider` | | |
+| `Session` | a browser's session: `Anonymous` or `LoggedIn(member)` | `Login(member)`, `Logout` | `Session.test.hex` |
+| `Order` | one order: owner, status, total, the charge running, money taken and paid back | `Checkout`, `Cancel`, `Expire`, `Ship`, `PaymentConfirmed`, `PaymentFailed`, `RefundDone`, `Claim`, each with who does it | `Order.test.hex` |
+| `App` | every session and every order | where an action came from: `Browser(session, request)`, `System(request)`, `Provider(request)` | `App.test.hex` |
+
+`App` is the root reducer: its `step` computes the actor from the session
+(nobody sends "I am member 7"), passes each request on to `Session.step` or
+`Order.step`, and handles what crosses the two: at login, the session's
+orders are handed to the member (`Claim`). `Claim` cannot be sent from
+outside: `App`'s requests have no such thing.
+
+`Order.step` returns its effects (`Charge(100)`, `PayBack(100)`) instead of
+running them. `Formal` knows no effects, so the state it checks is the pair
+(order, effects of the last step), and `~canon` forgets the effects so that
+one order is one state; the rule "one charge at a time" is a rule about
+steps, which see what `step` returned.
+
+## The rules and the worlds
+
+| Where | World | Size | Rules |
+| --- | --- | --- | --- |
+| `Session` | one browser, members 1 and 2 | 3 states, 9 steps | 1 always, 1 per step, 1 witness, 1 can-still-reach |
+| `Order` | one order of 100 in guest session `s1`'s cart; each action by `Guest("s1")`, `Guest("s2")`, `Member(1)`, `Member(2)`, `Admin`, `System`, `Provider`; `Claim` to member 1 | 12 states, 672 steps, 5 deep | 2 always, 6 per step, 4 witnesses, 2 can-still-reach |
+| `App` | browsers `s1` and `s2`, each with a guest cart of 100; members 7 and 8 may log in from either; every request from each browser, the system and the provider | 3,064 states, 208,352 steps, 14 deep | 2 always, 1 per step, 1 witness, 1 can-still-reach |
+
+Every world is finite, so each run checks every reachable state; none needs
+`~within` or `~maxDepth`.
+
+In `Order`, of each kind:
+
+- **always:** money taken has a purpose (paid, shipped, or on its way back);
+  money stays in bounds;
+- **per step:** the provider's news is never refused while its charge or
+  refund runs; one charge at a time; a guest touches only their own
+  order, and never checks out; a member touches only their own order; only
+  an admin ships;
+- **can happen:** an order can be shipped, cancelled, and money taken by
+  mistake can come back; and a step: a late confirmation is paid back;
+- **can still reach:** from every state, an order can still end (shipped,
+  paid back, or closed with no charge running), and the money can still
+  settle (none held: none taken, paid back, or the goods shipped).
+
+In `App`: a session that logged in owns no guest order; a member has at
+most one open order; a login touches only its own orders; a guest's cart
+can be paid after login; and every open order can still be closed.
+
+The can-still-reach rules show that no state is a dead end *in these
+worlds*: in `App` there is no admin, so "can still be closed" counts a paid
+order as closed. They do not show that it gets there: a step that is never
+taken (the provider never answers) is outside what `Formal` checks.
+
+## Running it
+
+```sh
+hex test                 # Cranelift, about 0.4 s of tests
+hex test -release        # LLVM
+hex test -update         # write the golden files again after a change
+```
+
+Each `Formal.verify` prints one line, for instance:
+
+```text
+Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 deep: 10 rules hold, 4 witnesses reached
+Formal.verify checked every reachable state, 3064 states and 208352 steps, at most 14 deep: 4 rules hold, 1 witness reached
+```
+
+A broken rule fails its test with the shortest trace to it.
+
+## The spec page
+
+`src/testdata/Order.spec.golden` is the page `Formal.page` writes, kept by
+`Test.golden`, so that a change to the model shows in the diff:
+
+- the line above, with the bounds;
+- each rule and whether it holds, each witness and whether it was reached;
+- the table: a row per status, a column per action, and in each cell what
+  happened, accepted first (`to AwaitingPayment`), then each rejection
+  (`rejected: LoginRequired, NotAllowed`). Two outcomes in a cell mean the
+  status alone does not decide the action;
+- the diagram (Mermaid);
+- then one table per kind of actor (`Formal.table` with `~only`), which
+  reads better than the one table where almost every cell says
+  `NotAllowed`: the Provider's table, say, shows only the provider's news.
+
+`src/testdata/Order.diagram.golden` is the diagram with who does each step,
+for a Mermaid viewer.
+
+## Still a question
+
+See [QUESTIONS.md](QUESTIONS.md): what happens when a member logs in from a
+second browser with a cart in it. `App` has a provisional answer so that
+the rules hold, marked `PROVISIONAL` in `App.hex` and `App.test.hex`; it is
+not a decision.
+
+`changes/` holds the two changes made to the model so far, each with the
+trace that led to it.

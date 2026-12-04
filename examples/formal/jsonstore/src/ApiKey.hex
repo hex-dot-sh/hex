@@ -1,0 +1,76 @@
+/***
+API keys: a user's key writes entries without a browser session, from a
+server or a script.
+
+A token is drawn by the outer layer and comes in with `Issue`, so that
+`step` draws nothing. A revoked token is never given out again, so a
+script still holding it can never write as somebody else.
+*/
+
+pub opaque type t = {owners: Map.t<string, int>, revoked: Set.t<string>}
+
+pub type action =
+  // User `user` asks for a key, whose token the outer layer drew.
+  | Issue(int, string)
+  // User `user` revokes the key with this token.
+  | Revoke(int, string)
+
+pub type error =
+  // The token drawn is in use or was used: the outer layer draws again.
+  | TokenTaken
+  // No key of this user has this token: none at all, or another user's.
+  | NoSuchKey
+
+pub let make = (): t => {owners: Map.make(), revoked: Set.make()}
+
+/** The user who owns the live key `token`, if there is one. */
+pub let owner = (k: t, token: string): option<int> => k.owners->Map.get(token)
+
+pub let step = (k: t, a: action): result<t, error> =>
+  switch a {
+  | Issue(user, token) => {
+    if k.owners->Map.has(token) || k.revoked->Set.has(token) {
+      return Error(TokenTaken)
+    }
+    let mut owners = k.owners
+    owners->Map.set(token, user)
+    Ok({...k, owners})
+  }
+  | Revoke(user, token) =>
+    if k.owners
+    // Another user's key is answered as no key at all, so that nobody
+    // learns which tokens are live.
+    ->Map.get(token)
+      != Some(user) {
+      Error(NoSuchKey)
+    } else {
+      let mut owners = k.owners
+      let _ = owners->Map.delete(token)
+      let mut revoked = k.revoked
+      revoked->Set.add(token)
+      Ok({owners, revoked})
+    }
+  }
+
+// ---------------------------------------------------------------------------
+// Rules, checked in ApiKey.test.hex. They are here because a test file
+// cannot yet read the fields of its module's opaque type (D268); FV9 moves
+// them to the test file.
+// ---------------------------------------------------------------------------
+
+/** A revoked key has no owner. */
+pub let revokedKeysAreDead = (k: t): bool =>
+  k.revoked->Set.values->Array.every(token => !k.owners->Map.has(token))
+
+/** A revoked token is never given out again. */
+pub let revokedTokensStayDead = (k: t, a: action, r: result<t, error>): bool =>
+  switch (a, r) {
+  | (Issue(_, token), Ok(_)) => !k.revoked->Set.has(token)
+  | (Issue(_, _) | Revoke(_, _), _) => true
+  }
+
+/** Was any key revoked. */
+pub let aKeyWasRevoked = (k: t): bool => k.revoked->Set.size > 0
+
+/** No key is live. */
+pub let noKeyIsLive = (k: t): bool => k.owners->Map.size == 0

@@ -1,0 +1,153 @@
+/***
+The whole of JsonStore: sessions, API keys, plans and collections, with one
+`step`.
+
+An action says where it came from (a browser's session, an API key, the
+system's clock), never which user sends it: `step` computes the user from
+the session or the key. The logic of each part stays in its module; here
+there is passing actions on, and what crosses modules: the limit of
+`Billing` given to `Trail`, and what an API key may do.
+*/
+
+pub opaque type t = {
+  sessions: Map.t<string, Session.t>,
+  keys: ApiKey.t,
+  billing: Billing.t,
+  trail: Trail.t,
+}
+
+/** What a browser or an API key asks for. */
+pub type request =
+  | Login(int)
+  | Logout
+  | Upgrade
+  | Downgrade
+  | IssueKey(string)
+  | RevokeKey(string)
+  | NewCollection(string)
+  | DeleteCollection(Trail.key)
+  | LogEntry(Trail.key, int, Trail.json)
+
+/**
+An action and where it came from: the browser with session `id`, the API
+key with token `token`, or the system's clock and sweeper.
+*/
+pub type action = Browser(string, request) | Key(string, request) | Tick | Sweep
+
+pub type error =
+  | NoSuchSession
+  | LoginRequired
+  // No live key has this token.
+  | UnknownKey
+  // An API key only logs entries.
+  | KeysOnlyLog
+  | SessionError(Session.error)
+  | KeyError(ApiKey.error)
+  | BillingError(Billing.error)
+  | TrailError(Trail.error)
+
+pub let make = (sessions: array<string>): t => {
+  sessions: Map.fromEntries(sessions->Array.map(id => (id, Session.make(id)))),
+  keys: ApiKey.make(),
+  billing: Billing.make(),
+  trail: Trail.make(),
+}
+
+/** The collections and entries. */
+pub let trail = (app: t): Trail.t => app.trail
+
+/** The plans. */
+pub let billing = (app: t): Billing.t => app.billing
+
+/** The API keys. */
+pub let keys = (app: t): ApiKey.t => app.keys
+
+// `Trail.step`, with the limits of each user's plan.
+let onTrail = (app: t, a: Trail.action): result<t, error> =>
+  switch Trail.step(
+    app.trail,
+    a,
+    user => Billing.maxCollections(app.billing, user),
+  ) {
+  | Ok(trail) => Ok({...app, trail})
+  | Error(e) => Error(TrailError(e))
+  }
+
+let onBilling = (app: t, a: Billing.action): result<t, error> =>
+  switch Billing.step(app.billing, a) {
+  | Ok(billing) => Ok({...app, billing})
+  | Error(e) => Error(BillingError(e))
+  }
+
+let onKeys = (app: t, a: ApiKey.action): result<t, error> =>
+  switch ApiKey.step(app.keys, a) {
+  | Ok(keys) => Ok({...app, keys})
+  | Error(e) => Error(KeyError(e))
+  }
+
+// Request `r` from `user`, who is logged in or owns the key.
+let asUser = (app: t, user: int, r: request): result<t, error> =>
+  switch r {
+  // Never reached: `fromBrowser` takes these first, and `fromKey` refuses
+  // them.
+  | Login(_) | Logout => Error(KeysOnlyLog)
+  | Upgrade => onBilling(app, Billing.Upgrade(user))
+  // A downgrade is taken whatever the user's collections: what should
+  // happen to those over the free plan's limit is question 1 of
+  // QUESTIONS.md, not decided here.
+  | Downgrade => onBilling(app, Billing.Downgrade(user))
+  | IssueKey(token) => onKeys(app, ApiKey.Issue(user, token))
+  | RevokeKey(token) => onKeys(app, ApiKey.Revoke(user, token))
+  | NewCollection(name) => onTrail(app, Trail.Create(user, name))
+  | DeleteCollection(key) => onTrail(app, Trail.Delete(user, key))
+  | LogEntry(key, at, body) => onTrail(app, Trail.Log(user, key, at, body))
+  }
+
+// A request from the browser with session `id`.
+let fromBrowser = (app: t, id: string, r: request): result<t, error> => {
+  let Some(session) = app.sessions->Map.get(id) else {
+    return Error(NoSuchSession)
+  }
+  let inSession = (a: Session.action) =>
+    switch Session.step(session, a) {
+    | Ok(next) => {
+      let mut sessions = app.sessions
+      sessions->Map.set(id, next)
+      Ok({...app, sessions})
+    }
+    | Error(e) => Error(SessionError(e))
+    }
+  switch (r, Session.user(session)) {
+  | (Login(user), _) => inSession(Session.Login(user))
+  | (Logout, _) => inSession(Session.Logout)
+  | (_, Some(user)) => asUser(app, user, r)
+  | (_, None) => Error(LoginRequired)
+  }
+}
+
+// A request with the API key `token`: it logs entries as the key's owner,
+// and does nothing else.
+let fromKey = (app: t, token: string, r: request): result<t, error> => {
+  let Some(user) = ApiKey.owner(app.keys, token) else {
+    return Error(UnknownKey)
+  }
+  switch r {
+  | LogEntry(_, _, _) => asUser(app, user, r)
+  | Login(_) | Logout | Upgrade | Downgrade | IssueKey(_) | RevokeKey(
+    _,
+  ) | NewCollection(_) | DeleteCollection(_) => Error(KeysOnlyLog)
+  }
+}
+
+/** One step of the whole app: action `a`, with where it came from. */
+pub let step = (app: t, a: action): result<t, error> =>
+  switch a {
+  | Browser(id, r) => fromBrowser(app, id, r)
+  | Key(token, r) => fromKey(app, token, r)
+  | Tick => onTrail(app, Trail.Tick)
+  | Sweep => onTrail(app, Trail.Sweep)
+  }
+
+/** The user logged in on browser `id`, if any. */
+pub let userOf = (app: t, id: string): option<int> =>
+  app.sessions->Map.get(id)->Option.flatMap(Session.user)

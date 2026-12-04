@@ -1,0 +1,186 @@
+// The rules across modules, on the whole app in a poorer world than each
+// module's own: one browser, in which user 1 or user 2 may log in, one API
+// key token, two collection names, and one kind of entry at time 0. The
+// clock and the sweeper are left out: Trail.test.hex checks them.
+
+let users = [1, 2]
+
+let targets: array<Trail.key> = [
+  {owner: 1, name: "a"},
+  {owner: 1, name: "b"},
+  {owner: 2, name: "a"},
+]
+
+let requests: array<request> = {
+  let mut all = [
+    Login(1),
+    Login(2),
+    Logout,
+    Upgrade,
+    Downgrade,
+    IssueKey("k1"),
+    RevokeKey("k1"),
+    NewCollection("a"),
+    NewCollection("b"),
+  ]
+  for key in targets { all->Array.push(DeleteCollection(key)) }
+  for key in targets { all->Array.push(LogEntry(key, 0, Trail.Num(1))) }
+  all
+}
+
+let actions: array<action> = {
+  let mut all = []
+  for r in requests { all->Array.push(Browser("b1", r)) }
+  for r in requests { all->Array.push(Key("k1", r)) }
+  all
+}
+
+let start = (): t => make(["b1"])
+
+let collections = (app: t, user: int): int =>
+  Trail.collectionsOf(trail(app), user)
+
+let limit = (app: t, user: int): int =>
+  Billing.maxCollections(billing(app), user)
+
+// Who sends action `a` in state `app`: the user of the browser's session or
+// the owner of the key.
+let sender = (app: t, a: action): option<int> =>
+  switch a {
+  | Browser(id, _) => userOf(app, id)
+  | Key(token, _) => ApiKey.owner(keys(app), token)
+  | Tick | Sweep => None
+  }
+
+let requestOf = (a: action): option<request> =>
+  switch a {
+  | Browser(_, r) | Key(_, r) => Some(r)
+  | Tick | Sweep => None
+  }
+
+type outcome = result<t, error>
+
+/** An API key only logs entries. */
+let keysOnlyLog = (_: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Key(_, LogEntry(_, _, _)), _) => true
+  | (Key(_, _), Ok(_)) => false
+  | _ => true
+  }
+
+/** An API key writes into its owner's collections only. */
+let keysWriteAsTheirOwner = (app: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Key(token, LogEntry(key, _, _)), Ok(_)) =>
+    ApiKey.owner(keys(app), token) == Some(key.owner)
+  | _ => true
+  }
+
+/** A browser nobody is logged in on can only log in. */
+let loggedOutBrowsersOnlyLogIn = (app: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Browser(_, Login(_)), _) => true
+  | (Browser(id, _), Ok(_)) => userOf(app, id) != None
+  | _ => true
+  }
+
+/** A collection is created only within the plan. */
+let createdWithinThePlan = (app: t, a: action, r: outcome): bool =>
+  switch (requestOf(a), sender(app, a), r) {
+  | (Some(NewCollection(_)), Some(user), Ok(after)) =>
+    collections(after, user) <= limit(app, user)
+  | _ => true
+  }
+
+/**
+Another user cannot learn whether a collection exists, from a browser or
+with a key: the answer is always `NotYours`.
+*/
+let strangersLearnNothing = (app: t, a: action, r: outcome): bool =>
+  switch (requestOf(a), sender(app, a)) {
+  | (Some(DeleteCollection(key) | LogEntry(key, _, _)), Some(user)) =>
+    user == key.owner
+      || r == Error(TrailError(Trail.NotYours))
+      || r == Error(KeysOnlyLog)
+  | _ => true
+  }
+
+let aKeyLogs = (_: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Key(_, LogEntry(_, _, _)), Ok(_)) => true
+  | _ => false
+  }
+
+let backToFree = (app: t): bool =>
+  users
+  ->Array.every(
+    u =>
+      Billing.plan(billing(app), u) == Billing.Free
+        && collections(app, u) <= Billing.collectionsOf(Billing.Free),
+  )
+
+let verify = () =>
+  Formal.verify(
+    ~init=start(),
+    ~actions,
+    ~step,
+    ~always=[
+      (
+        "nobody has more collections than the paid plan allows",
+        app =>
+          users
+          ->Array.every(
+            u => collections(app, u) <= Billing.collectionsOf(Billing.Paid),
+          ),
+      ),
+    ],
+    ~moves=[
+      ("an API key only logs entries", keysOnlyLog),
+      ("an API key writes as its owner", keysWriteAsTheirOwner),
+      ("a logged-out browser can only log in", loggedOutBrowsersOnlyLogIn),
+      ("a collection is created within the plan", createdWithinThePlan),
+      ("a stranger learns nothing", strangersLearnNothing),
+    ],
+    ~reach=[
+      ("a paid user has two collections", app => collections(app, 1) == 2),
+    ],
+    ~reachMove=[("an API key logs an entry", aKeyLogs)],
+    ~alwaysReach=[("everyone can go back to the free plan", backToFree)],
+  )
+
+let testRulesHoldAcrossModules = () => Test.equal(Formal.problems(verify()), [])
+
+// QUESTIONS.md, question 1, as the checker finds it: with the rule that a
+// user never has more collections than their plan allows, a downgrade
+// breaks it. The model takes the downgrade and keeps both collections; that
+// is not a decision. When product decides, this test changes with it.
+let testQuestionADowngradeOverTheLimit = () => {
+  let report = Formal.verify(
+    ~init=start(),
+    ~actions,
+    ~step,
+    ~always=[
+      (
+        "a user has no more collections than their plan allows",
+        app => users->Array.every(u => collections(app, u) <= limit(app, u)),
+      ),
+    ],
+  )
+  let found = Formal.problems(report)->Array.map(p => (p.rule, p.kind, p.trace))
+  Test.equal(
+    found,
+    [
+      (
+        "a user has no more collections than their plan allows",
+        Formal.Always,
+        [
+          "Browser(\"b1\", Login(1))",
+          "Browser(\"b1\", Upgrade)",
+          "Browser(\"b1\", NewCollection(\"a\"))",
+          "Browser(\"b1\", NewCollection(\"b\"))",
+          "Browser(\"b1\", Downgrade)",
+        ],
+      ),
+    ],
+  )
+}

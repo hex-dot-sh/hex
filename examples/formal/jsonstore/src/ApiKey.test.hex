@@ -1,0 +1,63 @@
+// API keys on their own: two users and two tokens.
+
+let actions = [
+  Issue(1, "k1"),
+  Issue(1, "k2"),
+  Issue(2, "k1"),
+  Issue(2, "k2"),
+  Revoke(1, "k1"),
+  Revoke(1, "k2"),
+  Revoke(2, "k1"),
+  Revoke(2, "k2"),
+]
+
+let tokens = ["k1", "k2"]
+
+type outcome = result<t, error>
+
+/** A live key keeps its owner until it is revoked. */
+let neverChangesOwner = (k: t, _: action, r: outcome): bool =>
+  switch r {
+  | Ok(next) =>
+    tokens
+    ->Array.every(
+      token =>
+        owner(k, token) == None
+          || owner(next, token) == None
+          || owner(next, token) == owner(k, token),
+    )
+  | Error(_) => true
+  }
+
+/** Only its owner revokes a key. */
+let onlyTheOwnerRevokes = (k: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Revoke(user, token), Ok(_)) => owner(k, token) == Some(user)
+  | (Revoke(_, _) | Issue(_, _), _) => true
+  }
+
+/** Another user cannot tell whether a key exists. */
+let strangersLearnNothing = (k: t, a: action, r: outcome): bool =>
+  switch a {
+  | Revoke(user, token) =>
+    owner(k, token) == Some(user) || r == Error(NoSuchKey)
+  | Issue(_, _) => true
+  }
+
+let testRulesHoldForEveryKey = () => {
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~always=[("a revoked key is dead", revokedKeysAreDead)],
+    ~moves=[
+      ("a key never changes owner", neverChangesOwner),
+      ("a revoked token never comes back", revokedTokensStayDead),
+      ("only its owner revokes a key", onlyTheOwnerRevokes),
+      ("a stranger learns nothing about a key", strangersLearnNothing),
+    ],
+    ~reach=[("a key can be revoked", aKeyWasRevoked)],
+    ~alwaysReach=[("every key can still be revoked", noKeyIsLive)],
+  )
+  Test.equal(Formal.problems(report), [])
+}

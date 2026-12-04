@@ -1,0 +1,14 @@
+/*** Who does an action. One type for the whole app. */
+
+// `Guest` carries the id of its browser session, `Member` the member's id.
+pub type t = Guest(string) | Member(int) | Admin | System | Provider
+
+/** The kind of actor, without its id: the name of its table. */
+pub let kind = (who: t): string =>
+  switch who {
+  | Guest(_) => "Guest"
+  | Member(_) => "Member"
+  | Admin => "Admin"
+  | System => "System"
+  | Provider => "Provider"
+  }

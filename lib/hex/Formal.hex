@@ -1170,47 +1170,88 @@ let incomplete = (r: report<'s, 'a, 'e>): string =>
 // A text in a cell of a Markdown table.
 let cell = (text: string): string => text->String.replaceAll("|", "\\|")
 
+// The text of one cell of `table`: the statuses a step went to, in the
+// order first met, then the errors it was rejected with, in the order of
+// their text so that cells read alike, then `panicked`.
+let cellText = (
+  accepted: array<string>,
+  rejected: array<string>,
+  panicked: bool,
+): string => {
+  let mut parts = []
+  if accepted->Array.length > 0 {
+    parts->Array.push(`to ${accepted->Array.join(", ")}`)
+  }
+  if rejected->Array.length > 0 {
+    let sorted = rejected->Array.toSorted(compare)
+    parts->Array.push(`rejected: ${sorted->Array.join(", ")}`)
+  }
+  if panicked { parts->Array.push("panicked") }
+  cell(parts->Array.join("; "))
+}
+
+// Whether `only` keeps action `a`.
+let kept = (only: option<'a => bool>, a: 'a): bool =>
+  switch only {
+  | Some(f) => f(a)
+  | None => true
+  }
+
 let tableLines = (
   r: report<'s, 'a, 'e>,
   status: 's => string,
+  only: option<'a => bool>,
 ): array<string> where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
   let w = r.world
   let g = graphOf(w, false, Some(status))
   let (each, rows) = statusesOf(w, g, status)
   let names = constructors(w.actions)
   let mut columns = []
+  // The column of each action, or -1 for one `only` leaves out.
   let mut columnOf = []
   for i in 0 to names->Array.length - 1 {
-    switch columns->Array.indexOf(names[i]) {
-    | Some(c) => columnOf->Array.push(c)
-    | None => {
-      columnOf->Array.push(columns->Array.length)
-      columns->Array.push(names[i])
-    }
+    if !kept(only, w.actions[i]) {
+      columnOf->Array.push(-1)
+    } else {
+      switch columns->Array.indexOf(names[i]) {
+      | Some(c) => columnOf->Array.push(c)
+      | None => {
+        columnOf->Array.push(columns->Array.length)
+        columns->Array.push(names[i])
+      }
+      }
     }
   }
   let width = columns->Array.length
   let mut rowOf: Map.t<string, int> = Map.make()
   for k in 0 to rows->Array.length - 1 { rowOf->Map.set(rows[k], k) }
   let none: array<string> = []
-  let mut cells = Array.make(rows->Array.length * width, none)
+  let mut accepted = Array.make(rows->Array.length * width, none)
+  let mut rejected = Array.make(rows->Array.length * width, none)
+  let mut panicked = Array.make(rows->Array.length * width, false)
   for i in 0 to each->Array.length - 1 {
     if g.expanded[i] {
       let row = rowOf->Map.get(each[i])->Option.getOr(0)
       for e in g.first[i] to g.first[i + 1] - 1 {
-        let k = row * width + columnOf[g.action[e]]
-        let d = g.dest[e]
-        let outcome = if d == -1 {
-          `rejected: ${g.text[e]}`
-        } else if d == -3 {
-          "panicked"
-        } else {
-          `to ${g.text[e]}`
-        }
-        let mut here = cells[k]
-        if !here->Array.includes(outcome) {
-          here->Array.push(outcome)
-          cells[k] = here
+        let c = columnOf[g.action[e]]
+        if c >= 0 {
+          let k = row * width + c
+          let d = g.dest[e]
+          if d == -1 {
+            let mut here = rejected[k]
+            if !here->Array.includes(g.text[e]) {
+              here->Array.push(g.text[e])
+              rejected[k] = here
+            }
+          } else if d == -3 {
+            panicked[k] = true
+          } else {
+            let mut here = accepted[k]
+            if !here->Array.includes(g.text[e]) {
+              here->Array.push(g.text[e])
+              accepted[k] = here
+            }
+          }
         }
       }
     }
@@ -1221,8 +1262,8 @@ let tableLines = (
   for k in 0 to rows->Array.length - 1 {
     let mut texts = []
     for c in 0 to width - 1 {
-      texts
-      ->Array.push(cells[k * width + c]->Array.map(cell)->Array.join(" or "))
+      let at = k * width + c
+      texts->Array.push(cellText(accepted[at], rejected[at], panicked[at]))
     }
     lines->Array.push(`| ${cell(rows[k])} | ${texts->Array.join(" | ")} |`)
   }
@@ -1234,25 +1275,29 @@ let tableLines = (
 }
 
 /**
-`table(report, ~status)` draws what every action did in every status as a Markdown table: a row per status, in the order first reached, and a column per action constructor (what `Show` writes before the first `(`), in the order of `~actions`. `status` names the status of a state, and many states may share one. A cell has every outcome the pair had, in the order first met: `to S` for a step accepted into status `S`, `rejected: E` for one rejected with `E` as `Show` writes it, and `panicked`. Two outcomes in one cell say that the status alone does not decide the action. An empty cell is a pair never tried: no state of that status was expanded. When the run did not check every reachable state, a line under the table says so.
+`table(report, ~status)` draws what every action did in every status as a Markdown table: a row per status, in the order first reached, and a column per action constructor (what `Show` writes before the first `(`), in the order of `~actions`. `status` names the status of a state, and many states may share one. A cell has every outcome the pair had, each once and grouped: `to S` with each status a step was accepted into, in the order first met, then `rejected: E` with each error a step was rejected with as `Show` writes it, in the order of that text, then `panicked`, as in `to AwaitingPayment; rejected: LoginRequired, NotAllowed`. Two outcomes in one cell say that the status alone does not decide the action. An empty cell is a pair never tried: no state of that status was expanded. With `~only`, the columns are the actions for which it is true, so that a model whose actor is part of its action can have a table per actor. When the run did not check every reachable state, a line under the table says so.
 
 ## Examples
 
 ```hex ignore
 let status = (d: Door.t) => if d.shut { "Shut" } else { "Open" }
 Test.golden("Door.table", Formal.table(report, ~status))
+let only = (a: Door.action) => a == Open || a == Close
+Test.golden("Door.hands", Formal.table(report, ~status, ~only))
 ```
 */
 pub let table = (
   r: report<'s, 'a, 'e>,
   ~status: 's => string,
+  ~only: option<'a => bool>=?,
 ): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show =>
-  `${tableLines(r, status)->Array.join("\n")}\n`
+  `${tableLines(r, status, only)->Array.join("\n")}\n`
 
 let diagramLines = (
   r: report<'s, 'a, 'e>,
   status: 's => string,
   label: option<'a => string>,
+  only: option<'a => bool>,
 ): array<string> where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
   let w = r.world
   let g = graphOf(w, false, Some(status))
@@ -1265,9 +1310,9 @@ let diagramLines = (
     | None => constructor(`${a}`)
     })
   }
-  // Each pair of statuses a step went between, with the names of its
-  // actions; the statuses a step left; and those with a state expanded and
-  // one not.
+  // Each pair of statuses a step of an action `only` keeps went between,
+  // with the names of its actions; the statuses a step of any action left;
+  // and those with a state expanded and one not.
   let mut pairOf: Map.t<string, int> = Map.make()
   let mut pairs: array<(string, string)> = []
   let mut texts: array<array<string>> = []
@@ -1285,22 +1330,24 @@ let diagramLines = (
         if d >= 0 || d == -2 {
           let after = g.text[e]
           if after != from { leaves->Set.add(from) }
-          let key = `${from}\n${after}`
-          let p = switch pairOf->Map.get(key) {
-          | Some(p) => p
-          | None => {
-            let p = pairs->Array.length
-            pairs->Array.push((from, after))
-            texts->Array.push([])
-            pairOf->Map.set(key, p)
-            p
-          }
-          }
-          let name = names[g.action[e]]
-          let mut here = texts[p]
-          if !here->Array.includes(name) {
-            here->Array.push(name)
-            texts[p] = here
+          if kept(only, w.actions[g.action[e]]) {
+            let key = `${from}\n${after}`
+            let p = switch pairOf->Map.get(key) {
+            | Some(p) => p
+            | None => {
+              let p = pairs->Array.length
+              pairs->Array.push((from, after))
+              texts->Array.push([])
+              pairOf->Map.set(key, p)
+              p
+            }
+            }
+            let name = names[g.action[e]]
+            let mut here = texts[p]
+            if !here->Array.includes(name) {
+              here->Array.push(name)
+              texts[p] = here
+            }
           }
         }
       }
@@ -1308,20 +1355,29 @@ let diagramLines = (
   }
   let mut lines = ["stateDiagram-v2", "  direction LR"]
   if !r.bounds.complete { lines->Array.push(`  %% ${incomplete(r)}`) }
-  if rows->Array.length > 0 { lines->Array.push(`  [*] --> ${rows[0]}`) }
+  // The statuses drawn: the first, and each an arrow goes from or to.
+  let mut drawn: Set.t<string> = Set.make()
+  if rows->Array.length > 0 {
+    lines->Array.push(`  [*] --> ${rows[0]}`)
+    drawn->Set.add(rows[0])
+  }
   for p in 0 to pairs->Array.length - 1 {
     let (from, into) = pairs[p]
+    drawn->Set.add(from)
+    drawn->Set.add(into)
     lines->Array.push(`  ${from} --> ${into}: ${texts[p]->Array.join(", ")}`)
   }
   for s in rows {
     let ends = expanded->Set.has(s) && !unexpanded->Set.has(s)
-    if ends && !leaves->Set.has(s) { lines->Array.push(`  ${s} --> [*]`) }
+    if ends && !leaves->Set.has(s) && drawn->Set.has(s) {
+      lines->Array.push(`  ${s} --> [*]`)
+    }
   }
   lines
 }
 
 /**
-`diagram(report, ~status)` draws the steps that were accepted as a Mermaid `stateDiagram-v2`, by status (see `table`): `[*]` into the status of the first state, one arrow per pair of statuses a step went between, a step that stays in its status included, with the names of its actions, and an arrow to `[*]` from a status no accepted step leaves, when every state of it was expanded. An action is named by its constructor, or by `~label`. A status is a Mermaid state name, so write it as one word. When the run did not check every reachable state, a `%%` comment in the diagram says so.
+`diagram(report, ~status)` draws the steps that were accepted as a Mermaid `stateDiagram-v2`, by status (see `table`): `[*]` into the status of the first state, one arrow per pair of statuses a step went between, a step that stays in its status included, with the names of its actions, and an arrow to `[*]` from a status no accepted step leaves, when every state of it was expanded. An action is named by its constructor, or by `~label`. With `~only`, the arrows are those of the actions for which it is true; an arrow to `[*]` still means that no accepted step of any action leaves the status, and is drawn for the statuses an arrow goes from or to. A status is a Mermaid state name, so write it as one word. When the run did not check every reachable state, a `%%` comment in the diagram says so.
 
 ## Examples
 
@@ -1334,8 +1390,9 @@ pub let diagram = (
   r: report<'s, 'a, 'e>,
   ~status: 's => string,
   ~label: option<'a => string>=?,
+  ~only: option<'a => bool>=?,
 ): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show =>
-  `${diagramLines(r, status, label)->Array.join("\n")}\n`
+  `${diagramLines(r, status, label, only)->Array.join("\n")}\n`
 
 // The first step of visit `i` that took a move still in `left`, or -1.
 let uncovered = (
@@ -1516,12 +1573,12 @@ pub let page = (
   lines->Array.push("")
   lines->Array.push("## Table")
   lines->Array.push("")
-  for line in tableLines(r, status) { lines->Array.push(line) }
+  for line in tableLines(r, status, None) { lines->Array.push(line) }
   lines->Array.push("")
   lines->Array.push("## Diagram")
   lines->Array.push("")
   lines->Array.push("```mermaid")
-  for line in diagramLines(r, status, None) { lines->Array.push(line) }
+  for line in diagramLines(r, status, None, None) { lines->Array.push(line) }
   lines->Array.push("```")
   `${lines->Array.join("\n")}\n`
 }

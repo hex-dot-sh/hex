@@ -1,0 +1,32 @@
+// The session on its own: one browser, two users who may log in.
+
+type outcome = result<t, error>
+
+/** A step never moves a browser to another session. */
+let keepsItsSession = (s: t, _: action, r: outcome): bool =>
+  switch r {
+  | Ok(next) => id(next) == id(s)
+  | Error(_) => true
+  }
+
+/** A user logs in only from a browser nobody is logged in on. */
+let logsInWhenLoggedOut = (s: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Login(_), Ok(_)) => user(s) == None
+  | (Login(_) | Logout, _) => true
+  }
+
+let testRulesHoldInEverySession = () => {
+  let report = Formal.verify(
+    ~init=make("b1"),
+    ~actions=[Login(1), Login(2), Logout],
+    ~step,
+    ~moves=[
+      ("a browser keeps its session", keepsItsSession),
+      ("a user logs in only from a logged-out browser", logsInWhenLoggedOut),
+    ],
+    ~reach=[("a user can log in", s => user(s) != None)],
+    ~alwaysReach=[("a session can always log out", s => user(s) == None)],
+  )
+  Test.equal(Formal.problems(report), [])
+}

@@ -1,0 +1,130 @@
+# Order
+
+Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 deep: 10 rules hold, 4 witnesses reached
+
+## Rules
+
+| Rule | Result |
+|---|---|
+| money taken has a purpose | holds |
+| money stays in bounds | holds |
+| the provider's news is never refused | holds |
+| one charge at a time | holds |
+| a guest touches only their own order | holds |
+| a guest never checks out | holds |
+| a member touches only their own order | holds |
+| only an admin ships | holds |
+| an order can still end | holds |
+| money can still settle | holds |
+
+## Witnesses
+
+| Witness | Result |
+|---|---|
+| an order can be shipped | reached |
+| an order can be cancelled | reached |
+| money taken by mistake can come back | reached |
+| a late confirmation is paid back | reached |
+
+## Table
+
+| | Checkout | Cancel | Expire | Ship | PaymentConfirmed | PaymentFailed | RefundDone | Claim |
+|---|---|---|---|---|---|---|---|---|
+| Cart | to AwaitingPayment; rejected: LoginRequired, NotAllowed | to Cancelled; rejected: NotAllowed | rejected: NotAllowed, NotAwaitingPayment | rejected: NotAllowed, NotPaid | rejected: NoChargeRunning, NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoRefundRunning, NotAllowed | to Cart; rejected: NotAllowed |
+| Cancelled | rejected: Closed, LoginRequired, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | to RefundDue; rejected: NoChargeRunning, NotAllowed | to Cancelled; rejected: NoChargeRunning, NotAllowed | rejected: NoRefundRunning, NotAllowed | to Cancelled; rejected: NotAllowed |
+| AwaitingPayment | rejected: AlreadyCheckedOut, NotAllowed | to Cancelled; rejected: NotAllowed | to Expired; rejected: NotAllowed | rejected: NotAllowed, NotPaid | to Paid; rejected: NotAllowed | to Cart; rejected: NotAllowed | rejected: NoRefundRunning, NotAllowed | rejected: NotAllowed |
+| Expired | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | to RefundDue; rejected: NoChargeRunning, NotAllowed | to Expired; rejected: NoChargeRunning, NotAllowed | rejected: NoRefundRunning, NotAllowed | rejected: NotAllowed |
+| Paid | rejected: AlreadyCheckedOut, NotAllowed | rejected: AlreadyPaid, NotAllowed | rejected: NotAllowed, NotAwaitingPayment | to Shipped; rejected: NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoRefundRunning, NotAllowed | rejected: NotAllowed |
+| RefundDue | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoChargeRunning, NotAllowed | to Refunded; rejected: NotAllowed | rejected: NotAllowed |
+| Shipped | rejected: AlreadyCheckedOut, NotAllowed | rejected: AlreadyShipped, NotAllowed | rejected: NotAllowed, NotAwaitingPayment | rejected: AlreadyShipped, NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoRefundRunning, NotAllowed | rejected: NotAllowed |
+| Refunded | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoRefundRunning, NotAllowed | rejected: NotAllowed |
+
+## Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Cart
+  Cart --> Cancelled: Cancel
+  Cart --> Cart: Claim
+  Cancelled --> Cancelled: Claim, PaymentFailed
+  Cart --> AwaitingPayment: Checkout
+  AwaitingPayment --> Cancelled: Cancel
+  AwaitingPayment --> Expired: Expire
+  AwaitingPayment --> Paid: PaymentConfirmed
+  AwaitingPayment --> Cart: PaymentFailed
+  Cancelled --> RefundDue: PaymentConfirmed
+  Expired --> RefundDue: PaymentConfirmed
+  Expired --> Expired: PaymentFailed
+  Paid --> Shipped: Ship
+  RefundDue --> Refunded: RefundDone
+  Shipped --> [*]
+  Refunded --> [*]
+```
+
+## By actor
+
+### Guest
+
+| | Checkout | Cancel | Expire | Ship | PaymentConfirmed | PaymentFailed | RefundDone | Claim |
+|---|---|---|---|---|---|---|---|---|
+| Cart | rejected: LoginRequired, NotAllowed | to Cancelled; rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | to Cart; rejected: NotAllowed |
+| Cancelled | rejected: LoginRequired, NotAllowed | rejected: Closed, NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | to Cancelled; rejected: NotAllowed |
+| AwaitingPayment | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Expired | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Paid | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| RefundDue | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Shipped | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Refunded | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+
+### Member
+
+| | Checkout | Cancel | Expire | Ship | PaymentConfirmed | PaymentFailed | RefundDone | Claim |
+|---|---|---|---|---|---|---|---|---|
+| Cart | to AwaitingPayment; rejected: NotAllowed | to Cancelled; rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Cancelled | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| AwaitingPayment | rejected: AlreadyCheckedOut, NotAllowed | to Cancelled; rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Expired | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Paid | rejected: AlreadyCheckedOut, NotAllowed | rejected: AlreadyPaid, NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| RefundDue | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Shipped | rejected: AlreadyCheckedOut, NotAllowed | rejected: AlreadyShipped, NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Refunded | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+
+### Admin
+
+| | Checkout | Cancel | Expire | Ship | PaymentConfirmed | PaymentFailed | RefundDone | Claim |
+|---|---|---|---|---|---|---|---|---|
+| Cart | rejected: NotAllowed | to Cancelled | rejected: NotAllowed | rejected: NotPaid | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Cancelled | rejected: NotAllowed | rejected: Closed | rejected: NotAllowed | rejected: Closed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| AwaitingPayment | rejected: NotAllowed | to Cancelled | rejected: NotAllowed | rejected: NotPaid | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Expired | rejected: NotAllowed | rejected: Closed | rejected: NotAllowed | rejected: Closed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Paid | rejected: NotAllowed | rejected: AlreadyPaid | rejected: NotAllowed | to Shipped | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| RefundDue | rejected: NotAllowed | rejected: Closed | rejected: NotAllowed | rejected: Closed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Shipped | rejected: NotAllowed | rejected: AlreadyShipped | rejected: NotAllowed | rejected: AlreadyShipped | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Refunded | rejected: NotAllowed | rejected: Closed | rejected: NotAllowed | rejected: Closed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+
+### System
+
+| | Checkout | Cancel | Expire | Ship | PaymentConfirmed | PaymentFailed | RefundDone | Claim |
+|---|---|---|---|---|---|---|---|---|
+| Cart | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAwaitingPayment | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Cancelled | rejected: NotAllowed | rejected: NotAllowed | rejected: Closed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| AwaitingPayment | rejected: NotAllowed | rejected: NotAllowed | to Expired | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Expired | rejected: NotAllowed | rejected: NotAllowed | rejected: Closed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Paid | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAwaitingPayment | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| RefundDue | rejected: NotAllowed | rejected: NotAllowed | rejected: Closed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Shipped | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAwaitingPayment | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+| Refunded | rejected: NotAllowed | rejected: NotAllowed | rejected: Closed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed |
+
+### Provider
+
+| | Checkout | Cancel | Expire | Ship | PaymentConfirmed | PaymentFailed | RefundDone | Claim |
+|---|---|---|---|---|---|---|---|---|
+| Cart | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NoChargeRunning | rejected: NoChargeRunning | rejected: NoRefundRunning | rejected: NotAllowed |
+| Cancelled | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | to RefundDue; rejected: NoChargeRunning | to Cancelled; rejected: NoChargeRunning | rejected: NoRefundRunning | rejected: NotAllowed |
+| AwaitingPayment | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | to Paid | to Cart | rejected: NoRefundRunning | rejected: NotAllowed |
+| Expired | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | to RefundDue; rejected: NoChargeRunning | to Expired; rejected: NoChargeRunning | rejected: NoRefundRunning | rejected: NotAllowed |
+| Paid | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NoChargeRunning | rejected: NoChargeRunning | rejected: NoRefundRunning | rejected: NotAllowed |
+| RefundDue | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NoChargeRunning | rejected: NoChargeRunning | to Refunded | rejected: NotAllowed |
+| Shipped | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NoChargeRunning | rejected: NoChargeRunning | rejected: NoRefundRunning | rejected: NotAllowed |
+| Refunded | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NotAllowed | rejected: NoChargeRunning | rejected: NoChargeRunning | rejected: NoRefundRunning | rejected: NotAllowed |

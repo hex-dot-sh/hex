@@ -1,0 +1,313 @@
+/***
+An order: from cart to shipped, paid through a payment provider.
+
+What a product person reads: `status`, `action`, `error` and the rules at
+the end. `step` is checked against those rules by `Formal.verify` in
+Order.test.hex, in every state a small world can reach.
+
+Each action carries who does it (`Checkout(Member(1))`), so that the table
+of `Formal.table` has a column per action and a table per actor. In the
+app the actor is never sent: `App.step` computes it from the session.
+*/
+
+pub type status =
+  | Cart
+  | AwaitingPayment
+  | Paid
+  | Shipped
+  | Cancelled
+  | Expired
+  | RefundDue
+  | Refunded
+
+/** Who owns an order: the session of a guest, or a member. */
+pub type owner = BySession(string) | ByMember(int)
+
+/** An order. Outside this file only `make` and `step` make one. */
+pub opaque type t = {
+  owner: owner,
+  status: status,
+  total: int,
+  // The provider was asked to charge, and has not answered yet.
+  charging: bool,
+  captured: int,
+  refunded: int,
+}
+
+pub type action =
+  | Checkout(Actor.t)
+  | Cancel(Actor.t)
+  | Expire(Actor.t)
+  | Ship(Actor.t)
+  | PaymentConfirmed(Actor.t)
+  | PaymentFailed(Actor.t)
+  | RefundDone(Actor.t)
+  // A guest's session hands its order to the member who just logged in.
+  | Claim(Actor.t, int)
+
+pub type error =
+  | NotAllowed
+  | LoginRequired
+  | AlreadyCheckedOut
+  | NotAwaitingPayment
+  | NoChargeRunning
+  | NoRefundRunning
+  | NotPaid
+  | AlreadyPaid
+  | AlreadyShipped
+  | Closed
+
+/** What the outer layer must do once the new state is saved. */
+pub type effect = Charge(int) | PayBack(int)
+
+pub type outcome = result<(t, array<effect>), error>
+
+pub let make = (~owner: owner, ~total: int): t => {
+  owner,
+  status: Cart,
+  total,
+  charging: false,
+  captured: 0,
+  refunded: 0,
+}
+
+pub let status = (s: t): status => s.status
+
+pub let owner = (s: t): owner => s.owner
+
+/** Who does action `a`. */
+pub let actor = (a: action): Actor.t =>
+  switch a {
+  | Checkout(who) | Cancel(who) | Expire(who) | Ship(who) | PaymentConfirmed(
+    who,
+  ) | PaymentFailed(who) | RefundDone(who) | Claim(who, _) => who
+  }
+
+// Whether order `s` belongs to `who`. Every pair is written, without `_`.
+let owns = (s: t, who: Actor.t): bool =>
+  switch (who, s.owner) {
+  | (Actor.Guest(session), BySession(o)) => session == o
+  | (Actor.Member(member), ByMember(o)) => member == o
+  | (Actor.Guest(_), ByMember(_)) => false
+  | (Actor.Member(_), BySession(_)) => false
+  | (Actor.Admin | Actor.System | Actor.Provider, BySession(_) | ByMember(_)) =>
+    false
+  }
+
+let yes = (ok: bool): result<unit, error> =>
+  if ok { Ok(()) } else { Error(NotAllowed) }
+
+// Who may do what. Every pair of action and actor is written, without `_`.
+let allowed = (s: t, a: action): result<unit, error> => {
+  let who = actor(a)
+  switch a {
+  | Checkout(Actor.Member(_)) => yes(owns(s, who))
+  | Checkout(Actor.Guest(_)) =>
+    if owns(s, who) { Error(LoginRequired) } else { Error(NotAllowed) }
+  | Checkout(Actor.Admin | Actor.System | Actor.Provider) => yes(false)
+  | Cancel(Actor.Guest(_) | Actor.Member(_)) => yes(owns(s, who))
+  | Cancel(Actor.Admin) => yes(true)
+  | Cancel(Actor.System | Actor.Provider) => yes(false)
+  | Expire(Actor.System) => yes(true)
+  | Expire(Actor.Guest(_) | Actor.Member(_) | Actor.Admin | Actor.Provider) =>
+    yes(false)
+  | Ship(Actor.Admin) => yes(true)
+  | Ship(Actor.Guest(_) | Actor.Member(_) | Actor.System | Actor.Provider) =>
+    yes(false)
+  | PaymentConfirmed(Actor.Provider) | PaymentFailed(
+    Actor.Provider,
+  ) | RefundDone(Actor.Provider) => yes(true)
+  | PaymentConfirmed(
+    Actor.Guest(_) | Actor.Member(_) | Actor.Admin | Actor.System,
+  ) | PaymentFailed(
+    Actor.Guest(_) | Actor.Member(_) | Actor.Admin | Actor.System,
+  ) | RefundDone(
+    Actor.Guest(_) | Actor.Member(_) | Actor.Admin | Actor.System,
+  ) => yes(false)
+  | Claim(Actor.Guest(_), _) => yes(owns(s, who))
+  | Claim(Actor.Member(_) | Actor.Admin | Actor.System | Actor.Provider, _) =>
+    yes(false)
+  }
+}
+
+/**
+One step: order `s` and action `a`. The result is the new order and the
+effects to run, or why the action is rejected. Every pair of status and
+action is written, without `_`.
+*/
+pub let step = (s: t, a: action): outcome => {
+  allowed(s, a)?
+  switch (s.status, a) {
+  | (Cart, Checkout(_)) =>
+    Ok(({...s, status: AwaitingPayment, charging: true}, [Charge(s.total)]))
+  | (Cart, Cancel(_)) => Ok(({...s, status: Cancelled}, []))
+  | (Cart, Expire(_)) => Error(NotAwaitingPayment)
+  | (Cart, Ship(_)) => Error(NotPaid)
+  | (Cart, PaymentConfirmed(_) | PaymentFailed(_)) => Error(NoChargeRunning)
+  | (Cart, RefundDone(_)) => Error(NoRefundRunning)
+
+  | (AwaitingPayment, Checkout(_)) => Error(AlreadyCheckedOut)
+  | (AwaitingPayment, Cancel(_)) => Ok(({...s, status: Cancelled}, []))
+  | (AwaitingPayment, Expire(_)) => Ok(({...s, status: Expired}, []))
+  | (AwaitingPayment, Ship(_)) => Error(NotPaid)
+  | (AwaitingPayment, PaymentConfirmed(_)) =>
+    Ok(({...s, status: Paid, charging: false, captured: s.total}, []))
+  | (AwaitingPayment, PaymentFailed(_)) =>
+    Ok(({...s, status: Cart, charging: false}, []))
+  | (AwaitingPayment, RefundDone(_)) => Error(NoRefundRunning)
+
+  | (Paid, Checkout(_)) => Error(AlreadyCheckedOut)
+  | (Paid, Cancel(_)) => Error(AlreadyPaid)
+  | (Paid, Expire(_)) => Error(NotAwaitingPayment)
+  | (Paid, Ship(_)) => Ok(({...s, status: Shipped}, []))
+  | (Paid, PaymentConfirmed(_) | PaymentFailed(_)) => Error(NoChargeRunning)
+  | (Paid, RefundDone(_)) => Error(NoRefundRunning)
+
+  | (Shipped, Checkout(_)) => Error(AlreadyCheckedOut)
+  | (Shipped, Cancel(_) | Ship(_)) => Error(AlreadyShipped)
+  | (Shipped, Expire(_)) => Error(NotAwaitingPayment)
+  | (Shipped, PaymentConfirmed(_) | PaymentFailed(_)) => Error(NoChargeRunning)
+  | (Shipped, RefundDone(_)) => Error(NoRefundRunning)
+
+  // The order is closed, but its charge may still be running: the
+  // provider's news is still taken, and money already taken goes back
+  // (changes/001).
+  | (Cancelled | Expired, Checkout(_) | Cancel(_) | Expire(_) | Ship(_)) =>
+    Error(Closed)
+  | (Cancelled | Expired, PaymentConfirmed(_)) =>
+    if s.charging {
+      Ok(
+        (
+          {...s, status: RefundDue, charging: false, captured: s.total},
+          [PayBack(s.total)],
+        ),
+      )
+    } else {
+      Error(NoChargeRunning)
+    }
+  | (Cancelled | Expired, PaymentFailed(_)) =>
+    if s.charging {
+      Ok(({...s, charging: false}, []))
+    } else {
+      Error(NoChargeRunning)
+    }
+  | (Cancelled | Expired, RefundDone(_)) => Error(NoRefundRunning)
+
+  | (RefundDue, Checkout(_) | Cancel(_) | Expire(_) | Ship(_)) => Error(Closed)
+  | (RefundDue, PaymentConfirmed(_) | PaymentFailed(_)) =>
+    Error(NoChargeRunning)
+  | (RefundDue, RefundDone(_)) =>
+    Ok(({...s, status: Refunded, refunded: s.captured}, []))
+
+  | (Refunded, Checkout(_) | Cancel(_) | Expire(_) | Ship(_)) => Error(Closed)
+  | (Refunded, PaymentConfirmed(_) | PaymentFailed(_)) => Error(NoChargeRunning)
+  | (Refunded, RefundDone(_)) => Error(NoRefundRunning)
+
+  // Only the owner changes; the status stays.
+  | (
+    Cart | AwaitingPayment | Paid | Shipped | Cancelled | Expired | RefundDue | Refunded,
+    Claim(_, member),
+  ) => Ok(({...s, owner: ByMember(member)}, []))
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rules. Order.test.hex checks them with `Formal.verify`. They are here, not
+// there, because a test file cannot yet read the fields of its module's
+// opaque type (D268); FV9 moves them to the test file.
+// ---------------------------------------------------------------------------
+
+/**
+Money taken always has a purpose: the order is paid, shipped, or the money
+is on its way back.
+*/
+pub let moneyHasAPurpose = (s: t): bool =>
+  s.captured - s.refunded == 0
+    || s.status == Paid
+    || s.status == Shipped
+    || s.status == RefundDue
+
+/** Never more taken than the total, nor more paid back than taken. */
+pub let moneyStaysInBounds = (s: t): bool =>
+  0 <= s.refunded && s.refunded <= s.captured && s.captured <= s.total
+
+/**
+The provider's news is never refused while its charge or its refund is
+still running.
+*/
+pub let providerNewsIsNeverRefused = (s: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (
+    PaymentConfirmed(Actor.Provider) | PaymentFailed(Actor.Provider),
+    Error(_),
+  ) => !s.charging
+  | (RefundDone(Actor.Provider), Error(_)) => s.status != RefundDue
+  | _ => true
+  }
+
+/** Never two charges running for one order. */
+pub let oneChargeAtATime = (s: t, _: action, r: outcome): bool =>
+  switch r {
+  | Ok((_, effects)) =>
+    !s.charging
+      || !effects->Array.some(e =>
+        switch e {
+        | Charge(_) => true
+        | PayBack(_) => false
+        })
+  | Error(_) => true
+  }
+
+/** A guest changes only the orders of their own session. */
+pub let guestsTouchOnlyTheirOwn = (s: t, a: action, r: outcome): bool =>
+  switch (actor(a), r) {
+  | (Actor.Guest(session), Ok(_)) => s.owner == BySession(session)
+  | _ => true
+  }
+
+/** A guest never gets to pay: checkout needs a login. */
+pub let guestsNeverCheckOut = (_: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Checkout(Actor.Guest(_)), Ok(_)) => false
+  | _ => true
+  }
+
+/** A member changes only their own orders. */
+pub let membersTouchOnlyTheirOwn = (s: t, a: action, r: outcome): bool =>
+  switch (actor(a), r) {
+  | (Actor.Member(member), Ok(_)) => s.owner == ByMember(member)
+  | _ => true
+  }
+
+/** Only an admin ships. */
+pub let onlyAdminShips = (_: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Ship(Actor.Admin), _) => true
+  | (Ship(_), Ok(_)) => false
+  | _ => true
+  }
+
+/** An order can be shipped. */
+pub let isShipped = (s: t): bool => s.status == Shipped
+
+/** An order can be cancelled. */
+pub let isCancelled = (s: t): bool => s.status == Cancelled
+
+/** Money taken by mistake can come back in full. */
+pub let moneyCameBack = (s: t): bool =>
+  s.status == Refunded && s.refunded == s.captured && s.captured > 0
+
+/**
+The order has ended: shipped, paid back, or closed with no charge still
+running. No step but `Claim` changes it any more.
+*/
+pub let hasEnded = (s: t): bool =>
+  switch s.status {
+  | Shipped | Refunded => true
+  | Cancelled | Expired => !s.charging
+  | Cart | AwaitingPayment | Paid | RefundDue => false
+  }
+
+/** No money is held: none was taken, it went back, or the goods went out. */
+pub let moneyIsSettled = (s: t): bool =>
+  s.captured == s.refunded || s.status == Shipped

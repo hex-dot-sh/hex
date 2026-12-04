@@ -1,0 +1,18 @@
+stateDiagram-v2
+  direction LR
+  [*] --> Cart
+  Cart --> Cancelled: Cancel (Guest), Cancel (Admin), Cancel (Member)
+  Cart --> Cart: Claim (Guest)
+  Cancelled --> Cancelled: Claim (Guest), PaymentFailed (Provider)
+  Cart --> AwaitingPayment: Checkout (Member)
+  AwaitingPayment --> Cancelled: Cancel (Member), Cancel (Admin)
+  AwaitingPayment --> Expired: Expire (System)
+  AwaitingPayment --> Paid: PaymentConfirmed (Provider)
+  AwaitingPayment --> Cart: PaymentFailed (Provider)
+  Cancelled --> RefundDue: PaymentConfirmed (Provider)
+  Expired --> RefundDue: PaymentConfirmed (Provider)
+  Expired --> Expired: PaymentFailed (Provider)
+  Paid --> Shipped: Ship (Admin)
+  RefundDue --> Refunded: RefundDone (Provider)
+  Shipped --> [*]
+  Refunded --> [*]

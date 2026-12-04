@@ -1,0 +1,284 @@
+/***
+Collections and their entries: the heart of JsonStore.
+
+A user creates collections, logs free-form JSON with a timestamp into them,
+and reads a summary of each. Old entries are swept. The user of each action
+is part of it (`Create(user, name)`): `App.step` computes it from the
+session or the API key; here it is a parameter, so that `Formal.verify`
+can try every user on every collection.
+
+How many collections a user may have is their plan's business, which this
+module does not read: `step` takes it as `maxCollections`.
+*/
+
+// The JSON a user sends, made simpler for the model. (`Json.t` has no
+// readers for its fields, so the model has its own.)
+pub type rec json = Null | Num(int) | Str(string) | Obj(array<(string, json)>)
+
+/** A collection is known by its owner and its name. */
+pub type key = {owner: int, name: string}
+
+pub type entry = {at: int, body: json}
+
+/** What a collection's page shows. */
+pub type summary = {
+  count: int,
+  // Entries whose "level" is "error".
+  errors: int,
+  firstAt: option<int>,
+  lastAt: option<int>,
+  // The largest "ms".
+  slowest: option<int>,
+}
+
+// The summary is kept and brought up to date as entries come in, so that
+// showing it reads no entries.
+type collection = {entries: array<entry>, summary: summary}
+
+pub opaque type t = {now: int, collections: Map.t<key, collection>}
+
+pub type action =
+  | Create(int, string)
+  | Delete(int, key)
+  | Log(int, key, int, json)
+  | Tick
+  | Sweep
+
+pub type error =
+  | NotYours
+  | NoSuchCollection
+  | AlreadyExists
+  | TooManyCollections
+  | QuotaFull
+  | FromTheFuture
+
+// How many entries a collection holds. Small here, so that every state can
+// be explored.
+let quota = 2
+
+// `Sweep` drops the entries older than this.
+let retention = 1
+
+pub let make = (): t => {now: 0, collections: Map.make()}
+
+pub let now = (s: t): int => s.now
+
+/** How many collections `user` has. */
+pub let collectionsOf = (s: t, user: int): int =>
+  s.collections->Map.keys->Array.filter(k => k.owner == user)->Array.length
+
+let empty: summary = {
+  count: 0,
+  errors: 0,
+  firstAt: None,
+  lastAt: None,
+  slowest: None,
+}
+
+let field = (body: json, name: string): option<json> =>
+  switch body {
+  | Obj(pairs) =>
+    pairs->Array.find(((k, _)) => k == name)->Option.map(((_, v)) => v)
+  | Null | Num(_) | Str(_) => None
+  }
+
+let isError = (body: json): bool => field(body, "level") == Some(Str("error"))
+
+let ms = (body: json): option<int> =>
+  switch field(body, "ms") {
+  | Some(Num(n)) => Some(n)
+  | Some(Null | Str(_) | Obj(_)) | None => None
+  }
+
+// The summary after one more entry.
+let add = (s: summary, e: entry): summary => {
+  count: s.count + 1,
+  errors: if isError(e.body) { s.errors + 1 } else { s.errors },
+  // Entries may come out of time order, so the first and the last are
+  // compared, not taken from the order they came in (bug 1 in README.md).
+  firstAt: switch s.firstAt {
+  | Some(first) => Some(if first < e.at { first } else { e.at })
+  | None => Some(e.at)
+  },
+  lastAt: switch s.lastAt {
+  | Some(last) => Some(if last > e.at { last } else { e.at })
+  | None => Some(e.at)
+  },
+  slowest: switch (s.slowest, ms(e.body)) {
+  | (Some(a), Some(b)) => Some(if a > b { a } else { b })
+  | (Some(a), None) => Some(a)
+  | (None, found) => found
+  },
+}
+
+// Drops the entries older than `retention`.
+let sweep = (c: collection, now: int): collection => {
+  let kept = c.entries->Array.filter(e => e.at >= now - retention)
+  // The first, the last and the slowest cannot be "taken away", so the
+  // summary is built again from the entries left (bug 2 in README.md).
+  {entries: kept, summary: kept->Array.reduce(empty, add)}
+}
+
+/**
+One step: action `a` on state `s`, where user `u` may have
+`maxCollections(u)` collections.
+*/
+pub let step = (
+  s: t,
+  a: action,
+  maxCollections: int => int,
+): result<t, error> =>
+  switch a {
+  | Create(user, name) => {
+    let key = {owner: user, name}
+    if s.collections->Map.has(key) { return Error(AlreadyExists) }
+    if collectionsOf(s, user) >= maxCollections(user) {
+      return Error(TooManyCollections)
+    }
+    let mut collections = s.collections
+    collections->Map.set(key, {entries: [], summary: empty})
+    Ok({...s, collections})
+  }
+  | Delete(user, key) => {
+    // Who asks is checked before whether it exists, so that another user
+    // cannot learn which collections exist (bug 3 in README.md).
+    if key.owner != user { return Error(NotYours) }
+    if !s.collections->Map.has(key) { return Error(NoSuchCollection) }
+    let mut collections = s.collections
+    let _ = collections->Map.delete(key)
+    Ok({...s, collections})
+  }
+  | Log(user, key, at, body) => {
+    if key.owner != user { return Error(NotYours) }
+    let Some(c) = s.collections->Map.get(key) else {
+      return Error(NoSuchCollection)
+    }
+    if at > s.now { return Error(FromTheFuture) }
+    if c.entries->Array.length >= quota { return Error(QuotaFull) }
+    let entry = {at, body}
+    let mut collections = s.collections
+    collections
+    ->Map.set(
+      key,
+      {
+        entries: c.entries->Array.concat([entry]),
+        summary: add(c.summary, entry),
+      },
+    )
+    Ok({...s, collections})
+  }
+  | Tick => Ok({...s, now: s.now + 1})
+  | Sweep => {
+    let mut collections = s.collections
+    for (key, c) in s.collections->Map.entries {
+      collections->Map.set(key, sweep(c, s.now))
+    }
+    Ok({...s, collections})
+  }
+  }
+
+/** The summary of collection `key`, as `user` sees it. */
+pub let read = (s: t, user: int, key: key): result<summary, error> => {
+  if key.owner != user { return Error(NotYours) }
+  let Some(c) = s.collections->Map.get(key) else {
+    return Error(NoSuchCollection)
+  }
+  Ok(c.summary)
+}
+
+// ---------------------------------------------------------------------------
+// Rules, checked in Trail.test.hex. They are here because a test file cannot
+// yet read the fields of its module's opaque type (D268); FV9 moves them to
+// the test file.
+// ---------------------------------------------------------------------------
+
+pub type outcome = result<t, error>
+
+let least = (xs: array<int>): option<int> => xs->Array.reduce(None, (best, x) =>
+  switch best {
+  | Some(b) if b <= x => best
+  | _ => Some(x)
+  })
+
+let most = (xs: array<int>): option<int> => xs->Array.reduce(None, (best, x) =>
+  switch best {
+  | Some(b) if b >= x => best
+  | _ => Some(x)
+  })
+
+// The summary computed again from every entry. Written apart from `add` on
+// purpose: this is what is right by definition, `add` is what the product
+// runs.
+let summarize = (entries: array<entry>): summary => {
+  count: entries->Array.length,
+  errors: entries->Array.filter(e => isError(e.body))->Array.length,
+  firstAt: least(entries->Array.map(e => e.at)),
+  lastAt: most(entries->Array.map(e => e.at)),
+  slowest: most(entries->Array.filterMap(e => ms(e.body))),
+}
+
+/** The summary shown always matches the entries of its collection. */
+pub let summaryMatchesEntries = (s: t): bool =>
+  s.collections->Map.values->Array.every(c => c.summary == summarize(c.entries))
+
+/** No entry has a timestamp in the future. */
+pub let nothingFromTheFuture = (s: t): bool =>
+  s.collections
+  ->Map.values
+  ->Array.every(c => c.entries->Array.every(e => e.at <= s.now))
+
+/** No collection holds more than its quota. */
+pub let withinQuota = (s: t): bool =>
+  s.collections->Map.values->Array.every(c => c.entries->Array.length <= quota)
+
+/** A user's action never changes another user's collections. */
+pub let usersChangeOnlyTheirOwn = (s: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Create(user, _) | Delete(user, _) | Log(user, _, _, _), Ok(next)) =>
+    s.collections
+    ->Map.entries
+    ->Array.every(
+      ((key, c)) =>
+        key.owner == user || next.collections->Map.get(key) == Some(c),
+    )
+  | _ => true
+  }
+
+/** Any JSON is taken: an entry is only refused for who, when or quota. */
+pub let anyJsonIsAccepted = (s: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Log(user, key, at, _), Error(_)) =>
+    switch s.collections->Map.get(key) {
+    | Some(c) =>
+      user != key.owner || at > s.now || c.entries->Array.length >= quota
+    | None => true
+    }
+  | _ => true
+  }
+
+/** After `Sweep`, exactly the entries not past retention are left. */
+pub let sweepKeepsWhatIsFresh = (s: t, a: action, r: outcome): bool =>
+  switch (a, r) {
+  | (Sweep, Ok(next)) =>
+    s.collections
+    ->Map.entries
+    ->Array.every(
+      ((key, c)) =>
+        next.collections->Map.get(key)->Option.map(after => after.entries)
+          == Some(c.entries->Array.filter(e => e.at >= s.now - retention)),
+    )
+  | _ => true
+  }
+
+/** A summary can show errors and the slowest time. */
+pub let aSummaryShowsErrorsAndSlowest = (s: t): bool =>
+  s.collections
+  ->Map.values
+  ->Array.some(c => c.summary.errors > 0 && c.summary.slowest != None)
+
+/** A collection can fill up. */
+pub let aCollectionIsFull = (s: t): bool =>
+  s.collections->Map.values->Array.some(c => c.entries->Array.length == quota)
+
+/** Nothing is kept: no collection, so no entry. */
+pub let nothingIsKept = (s: t): bool => s.collections->Map.size == 0

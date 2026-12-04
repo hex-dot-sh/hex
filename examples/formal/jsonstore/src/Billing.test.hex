@@ -1,0 +1,44 @@
+// Plans on their own: two users.
+
+let users = [1, 2]
+
+/** The paid plan allows more collections than the free one. */
+let paidAllowsMore = (b: t): bool =>
+  users
+  ->Array.every(
+    u => plan(b, u) == Free || maxCollections(b, u) > collectionsOf(Free),
+  )
+
+/** A user changes only their own plan. */
+let changesOnlyTheirOwn = (b: t, a: action, r: result<t, error>): bool =>
+  switch (a, r) {
+  | (Upgrade(user) | Downgrade(user), Ok(next)) =>
+    users->Array.every(u => u == user || plan(next, u) == plan(b, u))
+  | (Upgrade(_) | Downgrade(_), Error(_)) => true
+  }
+
+let allFree = (b: t): bool => users->Array.every(u => plan(b, u) == Free)
+
+let testRulesHoldForEveryPlan = () => {
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions=[Upgrade(1), Upgrade(2), Downgrade(1), Downgrade(2)],
+    ~step,
+    ~always=[("the paid plan allows more than the free one", paidAllowsMore)],
+    ~moves=[("a user changes only their own plan", changesOnlyTheirOwn)],
+    ~reach=[("a user can pay", b => plan(b, 1) == Paid)],
+    ~alwaysReach=[("everyone can go back to free", allFree)],
+  )
+  Test.equal(Formal.problems(report), [])
+  // The page and user 1's own table, by user 1's plan.
+  let status = (b: t) => `${plan(b, 1)}`
+  let only = (a: action) =>
+    switch a {
+    | Upgrade(user) | Downgrade(user) => user == 1
+    }
+  Test.golden(
+    "Billing.spec",
+    Formal.page(report, ~title="Billing, as user 1 sees it", ~status),
+  )
+  Test.golden("Billing.user1", Formal.table(report, ~status, ~only))
+}

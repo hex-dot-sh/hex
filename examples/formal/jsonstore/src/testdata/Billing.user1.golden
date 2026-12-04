@@ -1,0 +1,4 @@
+| | Upgrade | Downgrade |
+|---|---|---|
+| Free | to Paid | rejected: AlreadyFree |
+| Paid | rejected: AlreadyPaid | to Free |

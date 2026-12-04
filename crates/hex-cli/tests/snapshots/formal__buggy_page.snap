@@ -50,7 +50,7 @@ witness "opened three times" is never reached: it is false in every state up to 
 
 | | Open | Close | Lock | Unlock | Kick |
 |---|---|---|---|---|---|
-| Shut | to Open | rejected: AlreadyShut | to Shut | rejected: NotLocked or to Shut | rejected: Never |
+| Shut | to Open | rejected: AlreadyShut | to Shut | to Shut; rejected: NotLocked | rejected: Never |
 | Open | rejected: AlreadyOpen | to Shut | to Open | rejected: NotLocked | rejected: Never |
 
 Not complete: only every state up to 2 steps was checked, so statuses and steps past it may be missing.
