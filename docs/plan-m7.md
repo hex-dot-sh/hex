@@ -164,8 +164,8 @@ M7 selesai kalau:
   diputuskan di T404;
 - **replikasi di atas Turso (D312):** satu penulis dan beberapa replica
   baca, setiap node membaca dari file lokalnya, menurut bentuk yang
-  diputuskan di T431; atau fase F7 berhenti di keputusan itu dengan
-  alasan tertulis (lihat F7);
+  diputuskan di T431 (D334: fase F7 lanjut, tidak berhenti di
+  keputusannya);
 - **dukungan editor (D314):** ekstensi VS Code terbit di Marketplace dan
   Open VSX dengan grammar yang dijaga test; grammar tree-sitter dengan
   `hex lsp` terpasang di Zed, Neovim dan Helix; dan pengajuan ke
@@ -218,7 +218,9 @@ Sama dengan M6, ditambah:
   `lib/hex/Turso.hex`.
 - **Tanpa dependency besar baru.** Replikasi tidak menyalakan fitur
   `sync` crate `turso` (tokio, hyper), kecuali T431 memutuskan lain dan
-  itu ditanyakan.
+  itu ditanyakan. T431 tidak memutuskan lain (D334 (k)): `turso_core`
+  dan `turso_sync_engine`, yang sudah ada di `Cargo.lock` sebagai
+  dependency `turso`, menjadi dependency langsung pada versi yang sama.
 
 ## Keputusan
 
@@ -254,7 +256,7 @@ ditulis, dari `docs/decisions.md` saat itu:
 | D330 (bentuk kontrak route) | diputuskan, 2026-12-04 | tabel bertipe dengan `@deriving(Http.Contract)`, `handlers` dan `client`, jawaban `result` (200 dan 422), `Http.Schema`, `hex api` (T403; T425–T428) |
 | D331 (rincian konstruktor) | diputuskan, 2026-12-04 | `{}` sebagai record yang semua field-nya opsional, konstruktor dari tipe yang diharapkan juga yang tidak terlihat, `open` lawan nama lokal, `Html.Css` dibiarkan (T404; T429, T430) |
 | D333 (API test halaman) | diputuskan, 2026-12-04 | modul test `PageTest`; sesi sebagai nilai (`visit`, `goto`); pemeriksaan mengembalikan `unit`; pencarian `Role`, `Any`, `Label`, `Text` dan `Css` bertipe; halaman dibaca dari `Html.t`; cookie, redirect dan CSRF seperti browser; pemicu, swap dan header htmx 4; baris kegagalan dari compiler; kosakata bersama `Ui` (T420; T445, T421–T424, dan T305a di M8) |
-| bentuk replikasi | belum ditulis | letak replikasi, transport, tulis dari replica, "baca tulisanku sendiri", ganti penulis (T431) |
+| D334 (bentuk replikasi) | diputuskan, 2026-12-05 | log logis MVCC yang ditangkap di io penulis dan diterapkan replica lewat `turso_sync_engine`; driver ke `turso_core` (mengubah D198 P2); `~replication` dengan `Turso.Writer` dan `Turso.Replica`; token wajib, TLS kalau diminta; salinan awal otomatis; tulis di replica ditolak; `Turso.position` dan `waitFor`; asinkron; ganti penulis lewat nyala ulang (T431; T432–T434) |
 | tinjauan D137 | belum ditulis | `Query` ke pustaka: tetap, atau dijadwalkan (T415) |
 | D323 | diputuskan (a), 2026-12-04 | `Json.Codec` untuk `array`, `option`, `Map` dan tipe dasar; daftar tipenya (T443, lalu T444) |
 | D324 | diputuskan (a), 2026-12-04 | cara membaca `Html.t` dari luar stdlib; bentuknya `Html.nodes` dan `Html.Node.t` (D333 (e)) (T443, T420, lalu T445) |
@@ -291,7 +293,8 @@ hex-cli
   build     isi file saat compile ikut kunci cache (D326)
 hex-lsp     hover, definisi dan completion untuk derive dan atributnya
 hex-runtime
-  turso     replikasi: log dari penulis ke replica (bentuk dari T431)
+  turso     driver di atas `turso_core`; replikasi: frame log logis
+            dari penulis ke replica (D334)
   alloc     jalur cepat alokasi (T452); tanda ASCII string (T455)
 lib/core
   Json      @deriving(Json) ditulis dalam Hex (T413); mode teks (D156);
@@ -303,7 +306,8 @@ lib/hex
   PageTest  pustaka test halaman, modul test (D188, D333)
   Html      pandangan baca untuk `Html.t`: `Html.nodes` dan
             `Html.Node.t` (D324, D333)
-  Turso     pilihan penulis atau replica saat connect (T431)
+  Turso     `~replication` (`Writer`, `Replica`) saat connect,
+            `position`, `waitFor`, `replication` (D334)
   Flag, Sql derive lama, dipindah ke Hex atau tinggal (T414)
 editors
   vscode    ekstensi yang dikemas dan diterbitkan; grammar TextMate
@@ -998,9 +1002,10 @@ Menyentuh `hex-runtime` dan `lib/hex/Turso.hex`, jadi diuji di macOS dan
 Linux arm64 per tugas. Fase ini boleh berhenti di T431: Turso masih beta
 dan kaitnya bisa berubah, jadi kalau percobaan menunjukkan harganya
 tidak sepadan, fase ini berakhir di keputusannya dengan alasan tertulis,
-dan itu ditanyakan dulu.
+dan itu ditanyakan dulu. Ditanyakan di T431: fase ini lanjut (D334 (l),
+Damaera 2026-12-05).
 
-- [ ] **T431: Percobaan dan bentuk replikasi,** sebelum kode, seperti
+- [x] **T431: Percobaan dan bentuk replikasi,** sebelum kode, seperti
   T246, dimulai dari catatan T246 di D198. Program kecil di luar repo.
   Dicatat sebagai keputusan dan ditanyakan:
   - letak replikasi: membungkus io (`with_io_impl`, yang terlihat page
@@ -1019,22 +1024,102 @@ dan itu ditanyakan dulu.
   - bentuk di `Turso` (pilihan saat `connect`) dan versi crate.
 
   Bagian stdlib §6 ditulis di sini.
-- [ ] **T432: Penulis.** Node penulis melayani log untuk replica dari
-  posisi yang diminta, dan salinan awal untuk yang baru. Test: unit test
-  untuk urutan dan posisi; dua proses di satu mesin dengan file
-  masing-masing; Linux arm64 `--quick`.
-- [ ] **T433: Replica.** Replica menerapkan log dan menjawab baca dari
-  file lokalnya; tulis ditolak atau diteruskan menurut T431;
-  `Query.migrate` di replica menunggu penulis. Test: baris yang ditulis
-  di penulis terbaca di replica; tulis di replica; migration yang datang
-  lewat log.
-- [ ] **T434: Posisi, tertinggal dan gagal.** "Baca tulisanku sendiri"
-  lewat posisi log, status replikasi yang bisa dibaca program (posisi
-  dan jarak dari penulis), dan perilaku saat gagal: replica putus dan
-  menyambung lagi, penulis dimatikan dan dinyalakan, frame terpotong
-  atau rusak, dan ganti penulis menurut T431. Test: tiap kegagalan
-  dengan proses sungguhan; tidak ada baris yang hilang atau ganda
-  sesudah menyambung lagi. Cek Linux penuh di akhir fase (D47).
+
+  Catatan hasil (2026-12-04, macOS arm64; keputusannya D334, Damaera
+  2026-12-05, semua butir sesuai usulan; angka lengkap di D334):
+  - **Percobaan** (di luar repo, dibuang lagi): proyek Rust dengan
+    `turso`, `turso_core` dan `turso_sync_engine` `=0.8.4`. Sesi lain
+    sedang membangun (load 10 sampai 90), jadi yang dicatat median.
+  - **Jalan yang dipilih, log logis MVCC:** koneksi penulis ditandai
+    portabel (`set_portable_logical_changes_enabled`), frame `.db-log`
+    ditangkap di io (`with_io_impl`: satu `pwrite` dan satu `fsync` per
+    commit) dan dikirim apa adanya; replica menerapkannya ke filenya
+    sendiri lewat `decode_raw_mvcc_logical_log_to_file`,
+    `apply_logical_transactions_file_...` dan `DatabaseReplaySession`
+    milik `turso_sync_engine` (sudah di `Cargo.lock`, tanpa tokio dan
+    hyper). DDL, `insert`, `update`, `delete` dan checkpoint penulis
+    lewat dengan benar.
+  - **Dua proses lewat TCP:** lambat (dari `pwrite` log sampai commit
+    di replica) p50 1,0 ms pada 75 transaksi/s, 0,31 ms pada 1.334
+    (p99 1,4 ms), 0,28 ms pada 27.000 (p99 57 ms); terap 32 sampai 555
+    µs per frame; baca lokal p50 25 sampai 70 µs; isi replica sama
+    dengan penulis di semua jalan (sampai 16.001 frame).
+  - **Biaya di penulis:** sama dengan tanpa replikasi (38 lawan 38 dan
+    50 lawan 50 µs per transaksi di 1 thread, 62 lawan 62 dan 87 lawan
+    90 di 4 thread), +42 byte log per transaksi.
+  - **Replica dimatikan di tengah** (`kill -9`, dua kali): menyambung
+    dari posisi yang disimpannya dalam transaksi yang sama dengan
+    barisnya; tidak ada baris hilang atau ganda.
+  - **Replica baru:** salinan `app.db` (hanya berubah saat checkpoint)
+    ditambah frame generasi log yang berjalan: sama dengan penulis.
+  - **Yang ternyata tidak bisa:** CDC di mode MVCC (175 naik sampai
+    6.272 µs per transaksi dalam 8.000 transaksi, memangkas tidak
+    menolong; `change_id` bukan urutan commit, dan batas amannya
+    tertahan transaksi yang masih terbuka); byte di lapisan io
+    (database yang terbuka tidak melihatnya; buka ulang 7 sampai 43
+    ms); frame WAL fisik jalan tetapi hanya di mode WAL dan 13 kali
+    byte-nya; `turso::sync` tetap butuh server di luar crates.io; crate
+    `turso` tidak membuka koneksi inti, jadi driver pindah ke
+    `turso_core` (mengubah D198 P2).
+  - **Tidak dicoba, pindah ke tugas berikutnya:** penulis dimatikan di
+    tengah (T434), Linux (T432), TLS dan token (T432), log lama sebagai
+    file (T432), `commit_ts` sebagai posisi yang naik terus (T434).
+- [ ] **T432: Driver ke `turso_core`, dan penulis** (D334 (a), (b),
+  (c), (d), (e), (k)).
+  - Dulu, sendiri: `turso.rs` pindah dari crate `turso` ke
+    `turso_core` (`prepare`, `bind_at`, `step`) untuk semua database
+    Turso; `turso_core` dan `turso_sync_engine` `=0.8.4` menjadi
+    dependency langsung, fitur `sync` tetap mati. Test T247 lolos tanpa
+    diubah, di kedua mode. Ukuran binary (hello dan program `Sqlite`,
+    macOS dan `--target aarch64-linux`, cara D147) dan A/B tulis Turso
+    diukur sebelum lanjut; kalau ukurannya naik berarti, itu ditanyakan.
+  - `Turso.connect(url, ~replication=Turso.Writer({listen, token, tls,
+    keep}))`: koneksi ditandai portabel; io pembungkus menangkap frame
+    `.db-log` sesudah `fsync`-nya; generasi log yang dipotong
+    checkpoint disimpan sebagai file di samping database sampai `keep`
+    (bawaan 64 MB); replica dilayani dari posisi yang diminta, dan yang
+    tanpa file atau posisinya sudah tidak ada mendapat salinan `app.db`
+    (checkpoint ditahan selama menyalin) lalu frame sesudahnya.
+    Protokol sendiri di atas TCP di thread runtime; `token` dibuktikan
+    dengan tantangan HMAC; TLS kalau `tls` diberi. `~replication`
+    dengan `~mvcc=false` adalah `Error`.
+  - Test: unit test untuk urutan, posisi dan pergantian generasi di
+    checkpoint; satu test yang mengunci format "lml3" dan fungsi
+    `turso_sync_engine` yang dipakai, supaya kenaikan versi crate gagal
+    di sana; dua proses di satu mesin dengan file masing-masing; token
+    salah ditolak; biaya tulis dengan dan tanpa `Writer` sama (A/B);
+    Linux arm64 `--quick`.
+- [ ] **T433: Replica** (D334 (a), (e), (f), (j)).
+  `Turso.Replica({writer, token, tls})`: salinan awal di dalam
+  `connect`; frame diterapkan lewat dekoder dan replay session
+  `turso_sync_engine`, beberapa frame per transaksi kalau menumpuk,
+  dengan posisi disimpan dalam transaksi yang sama; koneksi program
+  memakai `PRAGMA query_only`, dan tulis adalah `Sql.Database` dengan
+  kode `SQLITE_READONLY` yang menyebut alamat penulis; `busy_timeout`
+  pada koneksi penerap dan pembaca (tanpa itu baca gagal "Database is
+  busy" saat menerap); `Query.migrate` di replica tidak menjalankan
+  apa-apa dan menunggu migration binary-nya datang lewat log (5 s, lalu
+  `HEX_MIGRATION`). Test: baris yang ditulis di penulis terbaca di
+  replica; DDL dan migration yang datang lewat log; tulis di replica;
+  replica baru pada penulis yang sudah berisi dan sudah checkpoint;
+  baca lokal berjalan selama menerap.
+- [ ] **T434: Posisi, status dan gagal** (D334 (g), (h), (i)).
+  `Turso.position`, `Turso.Position.toString` dan `fromString`,
+  `Turso.waitFor(db, position, ~timeout)`; isinya id penulis dan
+  `commit_ts` frame, sesudah diperiksa bahwa `commit_ts` naik terus
+  melewati checkpoint dan nyala ulang (kalau tidak: penghitung
+  sendiri). `Turso.replication(db)`: peran, posisi, alamat penulis,
+  tersambung atau tidak, posisi penulis yang terakhir diketahui, dan
+  replica yang tersambung. Perilaku saat gagal: replica putus dan
+  menyambung lagi dengan jeda yang membesar; penulis dimatikan
+  (`kill -9`) dan dinyalakan, lalu melayani lagi dari log di disk;
+  frame terpotong atau checksum salah; replica yang tertinggal
+  melewati `keep` berhenti mengikuti dan statusnya mengatakannya;
+  ganti penulis lewat nyala ulang, dengan replica yang menolak frame
+  penulis lain tanpa salinan baru. Test: tiap kegagalan dengan proses
+  sungguhan; tidak ada baris yang hilang atau ganda sesudah menyambung
+  lagi; `waitFor` sesudah tulis di penulis. Cek Linux penuh di akhir
+  fase (D47).
 
 ### F7b. Dukungan editor diterbitkan (D314)
 
@@ -1177,6 +1262,58 @@ menyiapkan paket, skrip dan isinya.
   `locals`). Test: korpus tree-sitter; setiap file `.hex` di `examples/`
   dan `lib/` terurai tanpa simpul `ERROR`; test query highlight; dan
   file yang ditolak parser Hex tidak membuat grammar macet.
+
+  Catatan hasil (2026-12-05):
+  - **Keputusan (Damaera, 2026-12-05):** grammar di repo ini, di
+    `editors/tree-sitter-hex/`; `src/parser.c` hasil generator di-commit
+    (editor mengompilasinya tanpa CLI); `tree-sitter-cli` 0.25.10 jadi
+    devDependency di folder itu, terkunci di `package-lock.json`. ABI 14
+    (`--abi 14`, bukan 15 bawaan): runtime editor yang lebih lama belum
+    membaca 15. Repo ini belum punya remote, jadi editor yang butuh repo
+    git sendiri mengambilnya dari repo yang dipecah di T441, isinya sama.
+  - **Isi:** `grammar.js` (mengikuti `parser.rs`, lebih longgar: pohon
+    untuk kode setengah jadi), `src/scanner.c`, empat query, 77 kasus
+    korpus di `test/corpus/` dan 82 pernyataan highlight di
+    `test/highlight/`. Scanner membaca yang tidak bisa dibaca token:
+    komentar blok bersarang dan doc comment (`/**` dan `/***`, bukan
+    `/**/`, `/***/`, `/****`), teks template (spasi di tepi tetap
+    teks), dan dua hal yang di Hex ditentukan baris: `(` atau `[` di
+    baris yang sama adalah panggilan atau indeks, di baris berikutnya
+    awal pernyataan; `return` mengambil nilai hanya kalau nilainya
+    mulai di baris yang sama. `x->f(a)` menjadi satu `pipe_expression`
+    (argumennya milik pipa, bukan `call_expression` atas pipa), dan
+    `->Array.map` satu `pipe_path`.
+  - **Test** `crates/hex-syntax/tests/treesitter.rs`, enam test, satu
+    crate: (1) `src/` yang di-commit sama dengan hasil `generate`;
+    (2) `tree-sitter test` (korpus dan highlight) lolos; (3) empat query
+    dikompilasi; (4) 127 file `.hex` di `examples/` dan `lib/` yang
+    diterima `hex-syntax` terurai tanpa `ERROR`/`MISSING`; (5) 697
+    sumber rusak (file asli dipotong di sepertiga dan dua pertiga,
+    kurung atau kutip hilang, `=>` jadi `=`) yang ditolak `hex-syntax`
+    tetap menghasilkan pohon, dalam 0,4 detik, tanpa macet atau mati
+    (629 punya simpul `ERROR`, sisanya longgar diterima); (6) setiap
+    kata cadangan reference §1 adalah kata kunci grammar. Tanpa Node,
+    `npm ci` di folder itu atau `cc`, test menyatakan dilewati;
+    `HEX_REQUIRE_TREESITTER=1` mengubahnya jadi gagal (cek Linux di
+    akhir fase sebaiknya mengaturnya).
+  - **Hasil pertama:** perbandingan dengan file asli menemukan dua hal
+    yang diperbaiki sebelum test lolos: `` ` `` bersarang di dalam
+    `${ }` (teks template yang diawali spasi ikut dilewati sebagai
+    extras, jadi `in this` terbaca sebagai kata kunci `in`; sekarang
+    teksnya dibaca scanner), dan `xs->Array.map(f)->Array.length` yang
+    terbaca `(x->Array).length` pada beberapa susunan.
+  - **Dilewati:** `lib/core/float.hex` dan `integer.hex` (penanda
+    `#float`, bukan Hex) dan fixture TextMate `syntax.hex` (deretan
+    token, bukan program); test menyebutnya.
+  - **Query** memakai nama nvim-treesitter; saat dua pola menangkap node
+    yang sama, yang ditulis **terakhir** menang (itu aturan CLI dan
+    nvim-treesitter), jadi `highlights.scm` berjalan dari umum ke
+    khusus. Zed dan Helix punya nama sendiri untuk beberapa capture:
+    T441 memetakannya di berkas tiap editor. `indents.scm` tidak
+    menjorok isi `switch` (cabangnya mulai di kolom `switch`, seperti
+    tulisan `hex fmt`).
+  - **Belum:** tidak ada editor yang diuji dengan grammar ini (T441);
+    `hex fmt` dan grammar tidak dibandingkan untuk indentasi.
 - [ ] **T441: Zed, Neovim dan Helix.** Untuk tiap editor: bahasa `hex`
   dengan grammar T440 dan `hex lsp` sebagai language server.
   - Zed: ekstensi (`extension.toml`, konfigurasi bahasa, query),
@@ -1197,6 +1334,38 @@ menyiapkan paket, skrip dan isinya.
   Hex memakai `.gitattributes` untuk meminjam pewarnaan bahasa lain
   ditanyakan di tugas ini. Boleh berakhir sebagai catatan dengan syarat
   yang belum terpenuhi.
+
+  Catatan hasil (2026-12-05), berakhir sebagai catatan dengan syarat yang
+  belum terpenuhi:
+  - **Syarat Linguist** (`CONTRIBUTING.md`, dibaca 2026-12-05), lengkap
+    dengan keadaannya di `editors/linguist/README.md`: pemakaian nyata
+    (pencarian kode GitHub setahun terakhir, tanpa fork, paling sedikit
+    2000 file berekstensi itu tersebar di banyak `user/repo`; bahasa
+    hobi ditolak); grammar TextMate berlisensi yang diterima, lewat
+    `script/add-grammar <url-repo>` (tree-sitter tidak dipakai); contoh
+    berkas nyata, bukan "hello world", dengan lisensinya; entri
+    `languages.yml` (`language_id` ditulis `script/update-ids`); heuristik
+    hanya kalau ekstensinya sudah dipakai bahasa lain; PR dengan templat
+    terisi dan +1 staf GitHub.
+  - **Belum terpenuhi:** pemakaian (Hex hanya dipakai di repo ini, yang
+    belum di GitHub; jumlah `.hex` tidak bisa diukur), repo publik untuk
+    grammar, dan berkas lisensi (repo ini tidak punya, padahal
+    `Cargo.toml` menyebut `MIT OR Apache-2.0`).
+  - **Disiapkan** di `editors/linguist/`: `languages-entry.yml` (Hex,
+    programming, warna `#f5a623` dari ikon, `.hex`, `tm_scope:
+    source.hex`, `ace_mode: text`), `samples/Hex/` (`api.hex`,
+    `store.hex`, `titles.hex` dari `examples/`) dan README dengan
+    langkah-langkahnya. **Tidak ada yang dikirim ke GitHub.** Test
+    `crates/hex-syntax/tests/linguist.rs`: entri menyebut scope grammar
+    TextMate dan `.hex`, tanpa `language_id`; contoh adalah Hex valid dan
+    pendek.
+  - **`.hex` belum dipakai bahasa mana pun** di `languages.yml` dan
+    `heuristics.yml` (yang terdekat `.hexpat` milik ImHex); periksa lagi
+    saat PR dibuat, karena berkas Intel HEX memakai ekstensi yang sama.
+  - **`.gitattributes` (Damaera, 2026-12-05): tidak dipakai.** Meminjam
+    bahasa lain (`*.hex linguist-language=...`) mewarnai Hex seperti
+    bahasa itu tetapi menghitungnya sebagai bahasa itu di statistik.
+    Berkas Hex di GitHub tampil tanpa warna sampai Linguist menerima.
 
 ### F7c. Performa, dari cek akhir M6
 
@@ -1262,58 +1431,6 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
 - [ ] **T452: Jalur cepat alokasi.**
   - **Terukur:** di bagian `map` + `filter` sekitar 30% sampel ada di
     alokasi: `mi_zalloc`, `hex_alloc_heap`, `bzero`, dan
-
-  Catatan hasil (2026-12-05):
-  - **Keputusan (Damaera, 2026-12-05):** grammar di repo ini, di
-    `editors/tree-sitter-hex/`; `src/parser.c` hasil generator di-commit
-    (editor mengompilasinya tanpa CLI); `tree-sitter-cli` 0.25.10 jadi
-    devDependency di folder itu, terkunci di `package-lock.json`. ABI 14
-    (`--abi 14`, bukan 15 bawaan): runtime editor yang lebih lama belum
-    membaca 15. Repo ini belum punya remote, jadi editor yang butuh repo
-    git sendiri mengambilnya dari repo yang dipecah di T441, isinya sama.
-  - **Isi:** `grammar.js` (mengikuti `parser.rs`, lebih longgar: pohon
-    untuk kode setengah jadi), `src/scanner.c`, empat query, 77 kasus
-    korpus di `test/corpus/` dan 82 pernyataan highlight di
-    `test/highlight/`. Scanner membaca yang tidak bisa dibaca token:
-    komentar blok bersarang dan doc comment (`/**` dan `/***`, bukan
-    `/**/`, `/***/`, `/****`), teks template (spasi di tepi tetap
-    teks), dan dua hal yang di Hex ditentukan baris: `(` atau `[` di
-    baris yang sama adalah panggilan atau indeks, di baris berikutnya
-    awal pernyataan; `return` mengambil nilai hanya kalau nilainya
-    mulai di baris yang sama. `x->f(a)` menjadi satu `pipe_expression`
-    (argumennya milik pipa, bukan `call_expression` atas pipa), dan
-    `->Array.map` satu `pipe_path`.
-  - **Test** `crates/hex-syntax/tests/treesitter.rs`, enam test, satu
-    crate: (1) `src/` yang di-commit sama dengan hasil `generate`;
-    (2) `tree-sitter test` (korpus dan highlight) lolos; (3) empat query
-    dikompilasi; (4) 127 file `.hex` di `examples/` dan `lib/` yang
-    diterima `hex-syntax` terurai tanpa `ERROR`/`MISSING`; (5) 697
-    sumber rusak (file asli dipotong di sepertiga dan dua pertiga,
-    kurung atau kutip hilang, `=>` jadi `=`) yang ditolak `hex-syntax`
-    tetap menghasilkan pohon, dalam 0,4 detik, tanpa macet atau mati
-    (629 punya simpul `ERROR`, sisanya longgar diterima); (6) setiap
-    kata cadangan reference §1 adalah kata kunci grammar. Tanpa Node,
-    `npm ci` di folder itu atau `cc`, test menyatakan dilewati;
-    `HEX_REQUIRE_TREESITTER=1` mengubahnya jadi gagal (cek Linux di
-    akhir fase sebaiknya mengaturnya).
-  - **Hasil pertama:** perbandingan dengan file asli menemukan dua hal
-    yang diperbaiki sebelum test lolos: `` ` `` bersarang di dalam
-    `${ }` (teks template yang diawali spasi ikut dilewati sebagai
-    extras, jadi `in this` terbaca sebagai kata kunci `in`; sekarang
-    teksnya dibaca scanner), dan `xs->Array.map(f)->Array.length` yang
-    terbaca `(x->Array).length` pada beberapa susunan.
-  - **Dilewati:** `lib/core/float.hex` dan `integer.hex` (penanda
-    `#float`, bukan Hex) dan fixture TextMate `syntax.hex` (deretan
-    token, bukan program); test menyebutnya.
-  - **Query** memakai nama nvim-treesitter; saat dua pola menangkap node
-    yang sama, yang ditulis **terakhir** menang (itu aturan CLI dan
-    nvim-treesitter), jadi `highlights.scm` berjalan dari umum ke
-    khusus. Zed dan Helix punya nama sendiri untuk beberapa capture:
-    T441 memetakannya di berkas tiap editor. `indents.scm` tidak
-    menjorok isi `switch` (cabangnya mulai di kolom `switch`, seperti
-    tulisan `hex fmt`).
-  - **Belum:** tidak ada editor yang diuji dengan grammar ini (T441);
-    `hex fmt` dan grammar tidak dibandingkan untuk indentasi.
     `_tlv_get_addr` (thread-local dicari di setiap alokasi);
     `madvise` dari mimalloc 4%. Polanya sama di build dan string.
   - **Usulan:** tanpa pengosongan memori kalau codegen menulis semua
@@ -1335,38 +1452,6 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     test baru untuk elemen yang masih dipegang variabel lain saat array
     dibuang (debug dan `--release`, leak check).
 - [ ] **T454: Record datar ditinjau ulang** (D280), sesudah T452 dan
-  Catatan hasil (2026-12-05), berakhir sebagai catatan dengan syarat yang
-  belum terpenuhi:
-  - **Syarat Linguist** (`CONTRIBUTING.md`, dibaca 2026-12-05), lengkap
-    dengan keadaannya di `editors/linguist/README.md`: pemakaian nyata
-    (pencarian kode GitHub setahun terakhir, tanpa fork, paling sedikit
-    2000 file berekstensi itu tersebar di banyak `user/repo`; bahasa
-    hobi ditolak); grammar TextMate berlisensi yang diterima, lewat
-    `script/add-grammar <url-repo>` (tree-sitter tidak dipakai); contoh
-    berkas nyata, bukan "hello world", dengan lisensinya; entri
-    `languages.yml` (`language_id` ditulis `script/update-ids`); heuristik
-    hanya kalau ekstensinya sudah dipakai bahasa lain; PR dengan templat
-    terisi dan +1 staf GitHub.
-  - **Belum terpenuhi:** pemakaian (Hex hanya dipakai di repo ini, yang
-    belum di GitHub; jumlah `.hex` tidak bisa diukur), repo publik untuk
-    grammar, dan berkas lisensi (repo ini tidak punya, padahal
-    `Cargo.toml` menyebut `MIT OR Apache-2.0`).
-  - **Disiapkan** di `editors/linguist/`: `languages-entry.yml` (Hex,
-    programming, warna `#f5a623` dari ikon, `.hex`, `tm_scope:
-    source.hex`, `ace_mode: text`), `samples/Hex/` (`api.hex`,
-    `store.hex`, `titles.hex` dari `examples/`) dan README dengan
-    langkah-langkahnya. **Tidak ada yang dikirim ke GitHub.** Test
-    `crates/hex-syntax/tests/linguist.rs`: entri menyebut scope grammar
-    TextMate dan `.hex`, tanpa `language_id`; contoh adalah Hex valid dan
-    pendek.
-  - **`.hex` belum dipakai bahasa mana pun** di `languages.yml` dan
-    `heuristics.yml` (yang terdekat `.hexpat` milik ImHex); periksa lagi
-    saat PR dibuat, karena berkas Intel HEX memakai ekstensi yang sama.
-  - **`.gitattributes` (Damaera, 2026-12-05): tidak dipakai.** Meminjam
-    bahasa lain (`*.hex linguist-language=...`) mewarnai Hex seperti
-    bahasa itu tetapi menghitungnya sebagai bahasa itu di statistik.
-    Berkas Hex di GitHub tampil tanpa warna sampai Linguist menerima.
-
   T453. Hanya keputusan, dengan angka baru:
   - D280 berhenti karena read dan sort tidak terbantu. Tetapi alokasi
     dan pembuangan per record adalah sekitar 65% dari `map` + `filter`
@@ -1531,7 +1616,10 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   (`@status(404)`; D330 memakai 422 untuk semuanya).
 - **Replikasi:** pemilihan penulis otomatis (Raft), lebih dari satu
   penulis, replikasi untuk `Sqlite` (SQLite C) dan Postgres, dan Turso
-  Cloud.
+  Cloud. Dari D334: tulis dari replica yang diteruskan ke penulis di
+  lapisan database, mode sinkron (commit menunggu satu replica),
+  `Turso.promote` pada replica yang sedang jalan, dan middleware `Http`
+  yang membawa posisi di cookie.
 - **Platform:** Windows (D113).
 - **Tidak diusulkan masuk di D322:** sisa `Html.Css` (variabel CSS
   bertipe, properti yang masih lewat `unsafe`, elemen `svg` di selector,

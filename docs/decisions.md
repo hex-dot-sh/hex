@@ -106,7 +106,7 @@ Masih di sini (2026-11-14):
 | D195 | diputuskan | bentuk selector CSS bertipe di `Htmx` (T245 selesai): `Htmx.Css.t` (tag HTML sebagai variant datar seperti `Css.Form`, `Custom`, `Class`, `Id`, `Attribute`, `AttributeIs`, `And`, `Descendant`, `Child`, `Any`), pseudo-class nanti, `Matches` menggantikan `Selector`, escape heksadesimal |
 | D196 | diputuskan | rincian `hex dev` me-reload browser (T178 selesai): `hex dev` melayani SSE di port acak 127.0.0.1 dan memberi alamatnya lewat `HEX_DEV_RELOAD`; skrip disuntikkan di pohon `Html.t` sebagai anak terakhir `body` oleh `Http.reply`; runtime Rust tidak disentuh |
 | D197 | diputuskan | bentuk `Http.Cookie` (T212 selesai): `Http.Cookie.key` dan `keyFromEnv` (`HEX_COOKIE_KEY`, koma = rotasi), nilai bertanda tangan `exp.nilai.tanda` dengan konteks, `sign` dan `unsign` publik, `getSigned` memberi `option`, `sameSite = Lax | Strict | CrossSite`, panic untuk kesalahan pemrogram |
-| D198 | diputuskan | `hex/turso` di samping `Sqlite` untuk tulis bersamaan (MVCC, `BEGIN CONCURRENT`); rincian T246 selesai: turso 0.8.4 tanpa fitur, io blocking, `~mvcc=false` untuk WAL, konflik `SQLITE_BUSY_SNAPSHOT` dan `Sql.isConflict`, `~retries`; T247 selesai (tambahan D201, D202); replikasi di M7 (D312) |
+| D198 | diputuskan | `hex/turso` di samping `Sqlite` untuk tulis bersamaan (MVCC, `BEGIN CONCURRENT`); rincian T246 selesai: turso 0.8.4 tanpa fitur, io blocking, `~mvcc=false` untuk WAL, konflik `SQLITE_BUSY_SNAPSHOT` dan `Sql.isConflict`, `~retries`; T247 selesai (tambahan D201, D202); replikasi di M7 (D312), bentuknya D334, yang mengubah P2: driver ke `turso_core` (T432) |
 | D199 | diputuskan | bentuk body streaming, `Http.sse` dan multipart (T213 selesai): `~feed` opsional yang dijalankan dan dibatalkan server, `Body.Stream(Http.Body.stream)`, event SSE sebagai record, part multipart sebagai `response`, pembaca `~count` di `Http.test`; semua sesuai usulan |
 | D200 | diputuskan | bentuk server WebSocket `Http.WebSocket` dan `Htmx.Ws` (T214 selesai): `upgrade` dengan `~origins` (sama-asal bawaan) dan `~maxMessage`, `receive` memberi `option`, `send` dibuang sesudah berakhir, pembaca di latar dengan ping, `talk` di memori untuk test, `Htmx.Ws.message`/`read`, SHA-1 di runtime; semua sesuai usulan |
 | D201 | diputuskan | rincian `hex/turso` yang tidak dijawab D198 (T247): `hex db` membuka file Turso dengan modenya sendiri (file baru MVCC), URL seperti SQLite, kunci `snapshot.json` `"sqlite"`; driver Postgres juga mengingat konflik untuk `~retries`; semua sesuai usulan |
@@ -183,6 +183,7 @@ Masih di sini (2026-11-14):
 | D331 | diputuskan | Damaera 2026-12-04; konstruktor (T404): `{}` adalah record di tempat yang mengharapkan record dengan semua field opsional (`Search({})`), mengubah D260 (A); konstruktor dipilih dari tipe yang diharapkan, juga yang tidak terlihat; nama dari `open` bukan definisi modul; `Html.Css` dibiarkan (M7, T429, T430) |
 | D332 | menunggu konfirmasi | satu alokasi yang lebih besar dari memori fisik mesin adalah `out of memory` (D214), juga di sistem yang overcommit; sudah dibuat di R23 (sisa B6) |
 | D333 | diputuskan | Damaera 2026-12-04, semua sesuai usulan; bentuk API pustaka test halaman (T420, D188): modul test `PageTest`, sesi sebagai nilai (`visit`, `goto`), pemeriksaan yang mengembalikan `unit`, pencarian `Role`, `Any`, `Label`, `Text` dan `Css` bertipe, halaman dibaca dari `Html.t` lewat `Html.nodes` (D324), cookie, redirect dan CSRF seperti browser, pemicu, swap dan header htmx 4, baris kegagalan dari compiler, kosakata bersama `Ui` (M7, T445, T421–T424; M8, T305a) |
+| D334 | diputuskan | Damaera 2026-12-05, semua sesuai usulan; bentuk replikasi di atas Turso (T431, D312): log logis MVCC yang ditangkap di io penulis dan diterapkan replica lewat `turso_sync_engine`; driver ke `turso_core` (mengubah D198 P2); `~replication` saat `connect`; token wajib, TLS kalau diminta; salinan awal otomatis; tulis di replica ditolak; `Turso.position` dan `waitFor`; asinkron; ganti penulis lewat nyala ulang (M7, T432–T434) |
 
 ---
 
@@ -7559,7 +7560,9 @@ Masih di sini (2026-11-14):
   MVCC bawaan dengan `~mvcc=false`, konflik sebagai
   `SQLITE_BUSY_SNAPSHOT` dan `Sql.isConflict`, `Sql.transaction(~retries)`,
   `Turso.dialect`, ukuran Linux diterima) diputuskan di T246 (selesai);
-  dikerjakan di T247 (selesai 2026-11-28; tambahan D201 dan D202)
+  dikerjakan di T247 (selesai 2026-11-28; tambahan D201 dan D202).
+  P2 (a) diubah D334 (b) (2026-12-05): untuk replikasi driver memakai
+  `turso_core` langsung (T432)
 
 ## [2026-11-28] D199. Body streaming, `Http.sse` dan multipart (T213)
 - **Konteks:** stdlib §5 menulis `Http.stream(~status, ~headers, ch)` yang
@@ -12217,3 +12220,326 @@ Masih di sini (2026-11-14):
   T305a mengikutinya.
 - **Status:** diputuskan (Damaera, 2026-12-04); T420 selesai. Dibangun
   di T445 dan T421–T424; T305a (M8) memakai kosakatanya
+
+## [2026-12-04] D334. Bentuk replikasi di atas Turso (T431, D312)
+- **Konteks:** D312 menaruh replikasi di M7 dan menyerahkan bentuknya ke
+  T431. Bentuk yang dituju (Damaera, 2026-11-28, D198): seperti LiteFS,
+  satu node menulis, banyak replica baca, dan tiap node memakai pustaka
+  Turso langsung, jadi baca dijawab dari file lokal. Catatan T246 di D198
+  menyebut empat kait (io yang bisa diganti, log logis `.db-log` di mode
+  MVCC, CDC, `turso::sync`) tanpa mencoba satu pun sebagai replikasi.
+  Rencana (`docs/plan-m7.md`, F7) membolehkan fase ini berhenti di sini
+  kalau harganya tidak sepadan.
+- **Percobaan (2026-12-04, di luar repo, macOS arm64):** proyek Rust
+  kecil dengan `turso`, `turso_core` dan `turso_sync_engine` `=0.8.4`
+  (versi `Cargo.lock`; dua yang terakhir sudah ada di sana sebagai
+  dependency `turso` dan sudah ikut terkompilasi tanpa fitur `sync`, jadi
+  tanpa tokio dan hyper). Sesi lain sedang membangun selama pengukuran
+  (load average 10 sampai 90), jadi yang dicatat median, dan ekor
+  distribusinya kasar. Tidak ada kode yang masuk repo.
+  - **Yang terlihat dari io** (`Builder::with_io_impl`, pembungkus di
+    atas io bawaan). Mode MVCC: tiap commit adalah satu `pwrite` ke
+    `app.db-log` yang berisi satu frame utuh, lalu satu `fsync`; `app.db`
+    hanya ditulis saat checkpoint, yang lalu memotong `app.db-log`
+    menjadi 0 dan commit berikutnya menulis header baru dengan salt baru.
+    Mode WAL: frame 4.120 byte per page ke `app.db-wal`. Pembungkus yang
+    menyalin setiap buffer tidak terukur harganya (2.000 `insert`: 36
+    sampai 80 µs dengan dan tanpa, di dalam derau).
+  - **Byte di bawah database yang terbuka tidak terlihat.** Log penulis
+    disalin byte demi byte ke file replica yang sedang terbuka: koneksi
+    lamanya dan koneksi baru tetap melihat 877 baris, penulis 1.754.
+    Baru terlihat sesudah file dibuka ulang, yang memainkan ulang
+    lognya: 7 ms (0,2 MB log), 24 ms (1 MB), 39 ms (2 MB), 43 ms (4 MB),
+    dan semua koneksi harus ditutup dulu.
+  - **Log logis sampai ke replica lewat kode Turso sendiri.** Koneksi
+    penulis ditandai `set_portable_logical_changes_enabled(true)`
+    (`turso_core::Connection`): frame lalu membawa nama tabel (header
+    log versi 3, "lml3"; tanpa tanda itu versi 2 dan dekodernya
+    menolak: "unsupported MVCC logical-log version 2"). Frame yang
+    ditangkap di io dikirim apa adanya; replica memberikannya ke
+    `turso_sync_engine::database_sync_operations::
+    decode_raw_mvcc_logical_log_to_file` lalu
+    `apply_logical_transactions_file_...` dengan satu
+    `DatabaseReplaySession`, yang menerapkannya sebagai SQL ke file
+    replica sendiri (database biasa, mode MVCC). Yang lewat dengan
+    benar: `create table`, `create index`, `alter table add column`,
+    `insert`, `update`, `delete`, transaksi beberapa baris, dan
+    checkpoint di penulis (generasi log baru). Checksum berantai tiap
+    frame diperiksa dekoder; benihnya ada di trailer frame sebelumnya.
+  - **Dua proses** (penulis dan replica, TCP di localhost, format kawat
+    sendiri; replica menjawab `select` dari filenya sambil menerapkan;
+    transaksi berisi 3 `insert`, tiap ke-10 juga `update`, tiap ke-25
+    `delete`; "lambat" adalah dari `pwrite` log di penulis sampai commit
+    di replica):
+
+    | beban di penulis | lambat p50 | p90 | p99 | terap per frame | baca lokal p50 |
+    |---|---|---|---|---|---|
+    | 75 transaksi/s (1 thread) | 1,0 ms | 1,6 ms | 2,4 ms | 555 µs | 70 µs |
+    | 1.334 transaksi/s (4 thread) | 0,31 ms | 0,73 ms | 1,4 ms | 176 µs | 25 µs |
+    | 27.000 transaksi/s (4 thread, penuh) | 0,28 ms | 21 ms | 57 ms | 32 µs | 27 µs |
+
+    Di semua jalan jumlah baris, `sum(id)`, `sum(length(body))` dan
+    `sum(n)` replica sama dengan penulis (sampai 47.360 baris, 16.001
+    frame, melewati satu checkpoint). Replica mengejar pada kecepatan
+    penuh karena beberapa frame diterapkan dalam satu transaksi (502
+    frame sekaligus: 3,7 ms).
+  - **Replica dimatikan di tengah** (`kill -9`, dua kali): posisi
+    (generasi dan offset log penulis) disimpan di tabel replica dalam
+    transaksi yang sama dengan barisnya. Dinyalakan lagi 1,5 s kemudian,
+    ia meminta dari posisi itu (frame 1.722 dan 2.683 dari 6.001),
+    mengejar, dan berakhir sama dengan penulis: tidak ada baris hilang
+    atau ganda.
+  - **Biaya di penulis** (µs per transaksi, p50; byte log per
+    transaksi):
+
+    | | polos | log portabel | CDC `full` |
+    |---|---|---|---|
+    | 1 thread, 1 `insert` | 38 µs, 128 B | 38 µs, 170 B | 370 µs |
+    | 1 thread, 3 `insert` | 50 µs, 312 B | 50 µs, 355 B | 1.126 µs |
+    | 4 thread, 1 `insert` | 62 µs, 129 B | 62 µs, 171 B | tidak selesai |
+    | 4 thread, 3 `insert` | 87 µs, 314 B | 90 µs, 357 B | tidak selesai |
+
+    Log portabel: kecepatan sama, +42 sampai 43 byte per transaksi.
+  - **CDC di mode MVCC tidak layak di 0.8.4.** Biayanya tumbuh bersama
+    jumlah baris yang pernah ditulis ke `turso_cdc`: 8.000 transaksi
+    satu `insert`, per seribu: 175, 310, 544, 795, 1.180, 3.145, 5.304,
+    6.272 µs per transaksi (polos dan log portabel: 40 sampai 45 di
+    semua ribuan). Memangkas tabelnya tiap 100 transaksi tidak
+    menolong (234 sampai 3.962 µs); profilnya ada di `op_rewind` kursor
+    MVCC. Jalan 4 thread dihentikan sesudah 8 menit. Urutannya juga
+    bukan urutan commit: `change_id` dibagikan saat baris ditulis, jadi
+    dua transaksi bersamaan berselang-seling (A: 3, 5, 7; B: 4, 6), dan
+    pembaca yang sudah melihat sampai 6 kemudian mendapati 3 dan 5
+    muncul di bawahnya. Turso menyediakan
+    `sequence_watermark_experimental` untuk itu, tetapi batas itu
+    berhenti di transaksi tertua yang masih terbuka (tetap 3 selama A
+    terbuka), jadi satu transaksi panjang menahan semua replica.
+  - **Frame WAL fisik** (mode WAL, `wal_get_frame` dan
+    `wal_insert_begin`/`wal_insert_frame`/`wal_insert_end`, satu
+    proses): jalan, koneksi lain replica langsung melihat barisnya;
+    2.000 transaksi: 81 µs per transaksi di penulis, 4.834 byte dikirim
+    per transaksi (13 kali log logis), 66 µs per transaksi untuk
+    membaca dan menerapkan. Hanya di mode WAL: di mode MVCC file WAL
+    kosong kecuali sesaat ketika checkpoint.
+  - **Replica baru tanpa awal log:** `app.db` penulis disalin (786 KB)
+    sesudah checkpoint (12,6 ms untuk 1 MB log), replica dibuka di
+    salinan itu dengan 8.880 baris yang sama, lalu 502 frame generasi
+    berikutnya diterapkan: sama dengan penulis. Karena `app.db` hanya
+    berubah saat checkpoint, salinannya selalu keadaan di awal generasi
+    log yang sedang berjalan.
+  - **Hal kecil yang ikut dicoba:** `PRAGMA query_only = 1` pada koneksi
+    replica membuat mesinnya sendiri menolak tulis ("Cannot execute
+    write statement in query_only mode") dan tetap menjawab baca; file
+    replica adalah database biasa yang bisa langsung ditulisi (calon
+    penulis berikutnya); penerap memakai `BEGIN IMMEDIATE` (ditulis
+    mati di replay session), dan tanpa `busy_timeout` 82 dari 740 baca
+    lokal gagal "Database is busy" pada kecepatan penuh, dengan
+    `busy_timeout` (yang sudah dipasang driver, T247) nol.
+  - **Yang ternyata tidak bisa:** `turso::Connection` tidak membuka
+    koneksi inti di dalamnya, jadi tanda portabel tidak bisa dipasang
+    dari crate `turso` (lihat (b)); replikasi di lapisan io tidak bisa
+    melayani replica yang hidup; CDC seperti di atas; `turso::sync`
+    tetap butuh server `tursodb --sync-server` yang tidak ada di
+    crates.io (T246), walaupun sisi kliennya untuk log MVCC ternyata
+    sudah ada dan itulah yang dipakai di atas.
+  - **Yang tidak dicoba:** penulis dimatikan di tengah (T434); Linux
+    (tugas ini tidak mengubah runtime); TLS dan token; dua mesin
+    sungguhan; menyimpan log lama sebagai file (percobaan menyimpannya
+    di memori); 0.9.0-pre.6; transaksi sangat besar; koneksi `turso` dan
+    `turso_core` bercampur pada satu database; apakah checkpoint
+    mengembalikan biaya CDC.
+- **Yang diputuskan:**
+  - **(a) Letak replikasi.**
+    - (1) **Log logis MVCC.** Penulis menangkap frame `.db-log` di io
+      sesudah `fsync`-nya dan mengirimnya apa adanya; replica
+      menerapkannya ke filenya sendiri lewat dekoder dan replay session
+      `turso_sync_engine`. Sudah utuh per transaksi dan urut commit;
+      biaya tulis tidak berubah; lambat p50 0,3 sampai 1 ms. Bersandar
+      pada fungsi yang `pub` tetapi bukan API yang dijanjikan Turso:
+      kedua node harus memakai versi Turso yang sama (jadi versi Hex
+      yang sama), dan satu test mengunci format dan fungsi itu supaya
+      kenaikan versi crate gagal dengan jelas.
+    - (2) CDC (`turso_cdc`) yang dibaca penulis dan diterapkan replica.
+      Bisa dari crate `turso` saja, tetapi biaya tulis 10 sampai 150
+      kali dan tumbuh, urutannya bukan urutan commit, dan transaksi
+      panjang menahan semua replica.
+    - (3) Frame WAL fisik. Penulis dan replica harus mode WAL: tulis
+      bersamaan, alasan `Turso` ada (D198), hilang; 13 kali byte di
+      kawat.
+    - (4) Byte di lapisan io. Replica harus menutup semua koneksi dan
+      membuka ulang file untuk tiap pembaruan (7 sampai 43 ms).
+    - (5) `turso::sync` dengan fitur `sync`: tokio dan hyper, dan server
+      yang tidak bisa dibawa.
+    - **Usulan:** (1).
+  - **(b) Driver memakai koneksi inti.** (a) (1) butuh
+    `turso_core::Connection` di penulis (tanda portabel) dan di replica
+    (replay session); crate `turso` menyembunyikannya. D198 P2 memilih
+    crate `turso`.
+    - (1) `turso.rs` pindah ke `turso_core` (`prepare`, `bind_at`,
+      `step`) untuk semua database Turso, mengubah D198 P2: satu jalur
+      kode, dijaga test T247 di kedua mode; `parameters_count` jadi
+      tersedia. Lebih banyak permukaan internal Turso yang disentuh
+      program tanpa replikasi.
+    - (2) Hanya database yang dibuka dengan replikasi memakai koneksi
+      inti; yang lain tetap crate `turso`. Dua jalur kode di driver, dan
+      perilaku keduanya harus dijaga sama.
+    - **Usulan:** (1), sebagai langkah pertama T432, dengan test T247
+      tanpa perubahan sebagai penjaganya.
+  - **(c) Pilihan saat `connect`.** Peran dipilih di kode (D140), dan
+    biasanya datang dari lingkungan.
+    - (1) Satu argumen berlabel dengan varian:
+      ```rescript
+      let role =
+        if Env.get("PRIMARY") == Some("1") {
+          Turso.Writer({listen: "0.0.0.0:7000", token})
+        } else {
+          Turso.Replica({writer: "10.0.0.1:7000", token})
+        }
+      let db = Turso.connect("file:app.db", ~replication=role)?
+      ```
+      Tanpa `~replication` semuanya seperti sekarang. Dengan
+      `~mvcc=false` ia `Error` saat `connect` (replikasi hanya di mode
+      MVCC).
+    - (2) Dua argumen berlabel, `~serve` dan `~follow`, yang tidak boleh
+      keduanya.
+    - (3) Dua fungsi, `Turso.serve(url, ...)` dan `Turso.follow(url,
+      ...)`.
+    - **Usulan:** (1): peran adalah satu nilai yang bisa dihitung, dan
+      keadaan mustahil tidak bisa ditulis.
+  - **(d) Transport dan keamanan.** Protokol sendiri di atas TCP, di
+    thread runtime dengan soket blocking, seperti driver-nya (D198 P3):
+    replica menyambung ke penulis, memberi posisinya, lalu menerima
+    frame. Tanpa dependency baru (`rustls` sudah ada untuk `hex/tls`).
+    - (1) `token` wajib (rahasia bersama, dibuktikan dengan
+      tantangan HMAC, tidak dikirim polos); TLS kalau diminta
+      (`tls: Some(config)` di kedua varian), tanpa TLS di jaringan
+      privat.
+    - (2) TLS wajib, ditambah token.
+    - (3) Tanpa keduanya; jaringan privat adalah tanggung jawab
+      pemasang.
+    - **Usulan:** (1). Antar-node biasanya jaringan privat (WireGuard,
+      VPC) dan sertifikat antar-node beban tersendiri, tetapi port yang
+      menyerahkan seluruh database tanpa rahasia terlalu mudah
+      terbuka. Tanpa TLS isi barisnya lewat polos, dan dokumennya
+      mengatakan itu.
+  - **(e) Replica baru, dan replica yang tertinggal jauh.** Checkpoint
+    penulis (tiap 4,12 MB log) memotong log.
+    - (1) Penulis menyimpan generasi log yang sudah dipotong sebagai
+      file di samping database, sampai batas ukuran (bawaan 64 MB,
+      `keep` di `Writer`), yang tertua dibuang. Replica tanpa file, atau
+      yang posisinya sudah tidak dimiliki penulis, mendapat salinan
+      `app.db` dari penulis saat `connect` (penulis menahan checkpoint
+      selama menyalin), lalu frame sesudahnya. Replica yang sedang
+      jalan dan tertinggal melewati batas itu berhenti mengikuti,
+      statusnya mengatakannya (h), baca tetap dijawab dari keadaan
+      terakhirnya, dan salinan baru diambil saat program dinyalakan
+      lagi.
+    - (2) Tidak menyimpan apa-apa: replica yang terputus melewati satu
+      checkpoint selalu mengambil salinan penuh.
+    - (3) Salinan awal dengan tangan (operator menyalin file).
+    - **Usulan:** (1).
+  - **(f) Tulis dari replica.**
+    - (1) Ditolak: `Sql.Database({code: "SQLITE_READONLY", message:
+      "this database is a replica; writes go to the writer at
+      10.0.0.1:7000"})`, lewat `PRAGMA query_only` pada koneksi
+      replica. Meneruskan request tulis ke penulis adalah pekerjaan
+      lapisan HTTP program (seperti proxy LiteFS), dengan alamat
+      penulis dari status (h).
+    - (2) Diteruskan di lapisan database: replica mengirim pernyataan
+      ke penulis dan menunggu posisinya. Transaksi yang membaca lalu
+      menulis harus seluruhnya jalan di penulis, jadi tiap pernyataan
+      satu perjalanan jaringan: itu driver jarak jauh di dalam `Turso`,
+      dan bertentangan dengan "baca dari file lokal".
+    - **Usulan:** (1). (2) dicatat di "Belum di M7".
+  - **(g) "Baca tulisanku sendiri".**
+    - (1) Posisi sebagai nilai: `Turso.position(db): Turso.position`
+      (di penulis: akhir log yang sudah di-`fsync`; di replica: yang
+      sudah diterapkan), `Turso.Position.toString` dan `fromString`
+      supaya bisa dibawa cookie atau header, dan `Turso.waitFor(db,
+      position, ~timeout=Duration.seconds(5)): result<unit,
+      Sql.sqlError>` di replica. Isinya id penulis dan `commit_ts`
+      frame (menurut sumbernya naik terus, juga melewati checkpoint
+      dan nyala ulang; diperiksa di T434, dan kalau tidak, penghitung
+      sendiri); posisi dari penulis lain adalah `Error`. Dengan lambat
+      terukur, menunggu biasanya di bawah 2 ms.
+    - (2) Otomatis di `Http` (middleware yang menaruh posisi di cookie
+      dan menunggu di replica). Bisa dibangun di atas (1) nanti.
+    - (3) Tidak ada; replica boleh basi.
+    - **Usulan:** (1).
+  - **(h) Status dan perilaku saat gagal.** Replikasi asinkron: commit
+    di penulis tidak menunggu replica (itu sebabnya biaya tulis tidak
+    berubah), jadi commit terakhir yang belum terkirim hilang kalau
+    penulis hilang selamanya. Hanya frame yang sudah di-`fsync` yang
+    dikirim, jadi replica tidak pernah mendahului penulis.
+    - `Turso.replication(db): option<Turso.status>`: peran, posisi,
+      alamat penulis, tersambung atau tidak, posisi penulis yang
+      terakhir diketahui dan selisih waktunya, dan (penulis) replica
+      yang tersambung dengan posisinya.
+    - Penulis mati: replica tetap menjawab baca, mencoba menyambung
+      lagi dengan jeda yang membesar, dan melanjutkan dari posisinya.
+      Replica mati: lihat percobaan. Frame terpotong atau checksum
+      salah: sambungan diputus dan diminta lagi dari posisi terakhir.
+    - Opsi: (1) seperti itu, asinkron saja; (2) juga mode sinkron
+      (commit menunggu satu replica) di M7.
+    - **Usulan:** (1); mode sinkron ke "Belum di M7".
+  - **(i) Mengganti penulis, dengan tangan.**
+    - (1) Lewat nyala ulang: penulis lama dihentikan (saat berhenti
+      baik-baik ia mengirim sisa lognya dulu), replica yang paling maju
+      dinyalakan dengan `Writer(...)` (filenya database biasa, dicoba),
+      dan replica lain dinyalakan menunjuk ke penulis baru. Posisi
+      mereka milik log penulis lama, jadi mereka mengambil salinan baru
+      (e). Replica menyimpan id penulisnya dan menolak frame dari
+      penulis lain tanpa salinan baru, supaya dua penulis tidak
+      tercampur diam-diam; mencegah dua penulis hidup bersamaan tetap
+      tanggung jawab operator.
+    - (2) `Turso.promote(db)` pada replica yang sedang jalan. Koneksi
+      yang terbuka harus diganti dan replica lain dialihkan saat jalan.
+    - **Usulan:** (1). (2) dan pemilihan otomatis di "Belum di M7".
+  - **(j) Checkpoint, D202 dan migration.** D202 tetap: tiap node satu
+    proses pada filenya sendiri, dan replikasi berjalan di dalam proses
+    itu. Checkpoint penulis tetap otomatis; replica men-checkpoint
+    filenya sendiri. DDL sampai lewat log (dicoba), jadi `Query.migrate`
+    hanya menjalankan migration di penulis; di replica ia:
+    - (1) menunggu sampai migration yang ada di binary-nya tercatat di
+      `hex_migrations` lewat log, sampai batas waktu, lalu `Error`
+      `HEX_MIGRATION` yang menyebut penulis (seperti T433 di rencana);
+    - (2) langsung `Ok` tanpa memeriksa.
+    - **Usulan:** (1): program replica tidak mulai melayani dengan
+      skema yang belum datang.
+  - **(k) Versi crate.**
+    - (1) Tetap 0.8.4: `turso_core` dan `turso_sync_engine` `=0.8.4`
+      menjadi dependency langsung `hex-runtime` (sudah di `Cargo.lock`,
+      tidak ada crate baru yang diunduh); fitur `sync` tetap mati;
+      ukuran binary diukur di T432 seperti D147.
+    - (2) Naik ke 0.9.0-pre.6 dulu. Tidak dicoba di sini.
+    - **Usulan:** (1).
+  - **(l) Fase F7 lanjut atau berhenti.**
+    - (1) Lanjut ke T432–T434 dengan bentuk di atas.
+    - (2) Berhenti di sini dengan catatan ini.
+    - **Usulan:** (1). Jalannya terbukti dengan dua proses, biaya di
+      penulis nol, dan ia memakai jalur yang sedang dibangun Turso
+      sendiri untuk sync MVCC. Risikonya satu dan jelas: fungsi
+      internal crate beta pada versi yang dikunci; kalau 0.9 mengubah
+      format atau fungsinya, kenaikan versi `Turso` tertahan sampai
+      replikasinya disesuaikan.
+- **Yang harus diubah kalau diputuskan:** stdlib §6 (bagian replikasi di
+  `Turso`); `docs/plan-m7.md` (T431 dicentang; T432–T434 menurut (a),
+  (b), (e), (g), (i); baris "bentuk replikasi" di tabel keputusan; "Belum
+  di M7"); D198 P2 kalau (b) (1).
+- **Keputusan (Damaera, 2026-12-05):** semua butir sesuai usulan:
+  (a) (1), log logis MVCC yang ditangkap di io penulis dan diterapkan
+  replica lewat `turso_sync_engine`; (b) (1), driver pindah ke
+  `turso_core` untuk semua database Turso (mengubah D198 P2 (a));
+  (c) (1), `~replication` dengan `Turso.Writer` dan `Turso.Replica`,
+  hanya di mode MVCC; (d) (1), protokol sendiri di atas TCP, `token`
+  wajib dan TLS kalau diminta; (e) (1), penulis menyimpan log lama
+  sampai `keep` (bawaan 64 MB) dan replica mendapat salinan saat
+  `connect`; (f) (1), tulis di replica ditolak dengan
+  `SQLITE_READONLY`; (g) (1), `Turso.position`,
+  `Turso.Position.toString` dan `fromString`, `Turso.waitFor`;
+  (h) (1), asinkron saja dengan `Turso.replication` sebagai status;
+  (i) (1), ganti penulis dengan tangan lewat nyala ulang; (j) (1),
+  `Query.migrate` di replica menunggu migration datang lewat log;
+  (k) (1), tetap `=0.8.4` tanpa fitur `sync`; (l) (1), F7 lanjut.
+- **Status:** diputuskan (Damaera, 2026-12-05); T431 selesai. Dibangun
+  di T432–T434
