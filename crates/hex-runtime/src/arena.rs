@@ -106,6 +106,7 @@ impl Arena {
         }
         let room = (size as usize + ALIGN - 1) & !(ALIGN - 1);
         let object = if room > LARGE {
+            crate::alloc::refuse_past_memory(room);
             let layout = Layout::from_size_align(room, ALIGN).expect("an object's layout");
             let block = alloc(layout);
             if block.is_null() {
