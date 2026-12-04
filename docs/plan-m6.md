@@ -5229,10 +5229,37 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
 
 ### F8. Penutup
 
-- [ ] **T185: Dokumentasi.** Bagian htmx 4, `Query`, routing bertipe
+- [x] **T185: Dokumentasi.** Bagian htmx 4, `Query`, routing bertipe
   dan workspace di `README.md`. Dokumentasi stdlib sudah dijaga sejak
   T192, jadi di sini hanya diperiksa bahwa `hex doc` untuk semua modul
   baru terbaca utuh.
+  - **README:** lima butir baru di "Yang ada sekarang": Web (M6) (htmx 4
+    dan ekstensinya, `Htmx.Live`, `Htmx.Component`, `Html.Css`, cookie,
+    SSE, WebSocket, multipart, `Http.static`, middleware), Route bertipe
+    (`@deriving(Http.Route)`, `Http.href`, `Htmx.request`), SQL bertipe
+    (`Query.Table`, `Query`, join, skema, `hex db`, `Query.migrate`,
+    database dipilih di kode, D140), Workspace dan paket (anggota, satu
+    `hex.lock` dan `target/` di root, dependency git), dan Stdlib serta
+    Tooling M6. Kalimat "Yang belum ada" tidak lagi menyebut yang sudah
+    dibangun (SQL bertipe, `Path`, `Process`, `Toml`, `Regex`, `Compress`,
+    `Iter`) dan menyebut island WASM dibatalkan (D133); daftar dokumen
+    menyebut M1–M8. Baris Status dan angka benchmark tetap untuk T186.
+  - **`hex doc`:** diperiksa lewat `hex doc --json` dan halaman HTML di
+    `target/doc/std/` untuk `Path`, `Iter`, `Regex`, `Toml`, `Compress`,
+    `File`, `Process`, `Mime`, `Markdown`, `SharedMap`, `Query`, `Turso`,
+    `Postgres`, `Sqlite`, `Htmx`, `Http`, `Html` (dan `Attr`, `Fs`,
+    `Date`, `Form`, `Test`): setiap item `pub` punya doc dan contoh (kecuali
+    anggota trait, yang contohnya opsional), tidak ada fence yang
+    terpotong, penanda template atau baris lebih dari 80 kolom.
+  - **Satu temuan, di `hex doc` bukan di `lib/`:** item yang masuk lewat
+    `include` (90 atribut `Html` dari `Attr.Standard`, dan selector
+    `Htmx.Css` dari `Html.Css.Selector`) tampil tanpa doc, karena
+    komentarnya dicari di file halaman, bukan di file yang
+    mendeklarasikannya. `render_members` di `doc.rs` kini membacanya dari
+    file item itu; perilaku bahasa tidak berubah. Test: pengecekan `Html.href`
+    di `hex_doc_json_writes_one_file_with_the_modules_of_the_html`.
+  - Komentar tingkat modul (`/** */` di atas file) tidak ada di modul
+    stdlib yang diperiksa; T192 hanya meminta item `pub`, jadi tidak ditambah.
 - [ ] **T186: Penerimaan M6.** Aplikasi contoh `examples/m6/` jalan
   persis seperti ditulis, dengan kedua backend di macOS dan Linux.
   Aplikasi itu memakai:

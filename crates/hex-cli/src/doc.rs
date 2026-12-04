@@ -263,15 +263,7 @@ fn pages(
         }
         let module_examples = examples.remove("").unwrap_or_default();
         let mut items = Vec::new();
-        render_members(
-            res,
-            checked,
-            &loaded.module.items,
-            members,
-            &examples,
-            "",
-            &mut items,
-        );
+        render_members(res, checked, members, &examples, "", &mut items);
         if items.is_empty() && module_examples.is_empty() {
             continue;
         }
@@ -326,7 +318,6 @@ fn group_of(id: u32, path: &[String], res: &Resolution, package: &str, deps: &[D
 fn render_members(
     res: &Resolution,
     checked: &Checked,
-    items: &[Item],
     members: &hex_types::Members,
     examples: &HashMap<String, Vec<String>>,
     prefix: &str,
@@ -360,16 +351,15 @@ fn render_members(
             // Not listed: only values, types, traits and modules are.
             hex_types::DefKind::Constructor | hex_types::DefKind::TypeVar => "let",
         };
+        // An item brought in by `include` (the attributes of `Html`, the
+        // selectors of `Htmx.Css`) is declared in another file: its comment
+        // is read from that file, not from the page's.
+        let declared = res.files.iter().find(|f| f.id == def.file).unwrap();
         let doc = def
             .span
-            .and_then(|span| find_item(items, span))
+            .and_then(|span| find_item(&declared.module.items, span))
             .and_then(|item| item.doc)
-            .map(|span| {
-                doc_text(
-                    &res.files.iter().find(|f| f.id == def.file).unwrap().file,
-                    span,
-                )
-            });
+            .map(|span| doc_text(&declared.file, span));
         // The file of a nested item is the enclosing file module. `def.file`
         // points at it for items declared there.
         let own_examples = examples.get(&def.name).cloned().unwrap_or_default();
@@ -388,7 +378,7 @@ fn render_members(
                     } else {
                         format!("{prefix}.{}", def.name)
                     };
-                    render_members(res, checked, items, inner, examples, &nested, out);
+                    render_members(res, checked, inner, examples, &nested, out);
                 }
             }
             _ => out.push(DocItem {

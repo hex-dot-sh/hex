@@ -9270,6 +9270,15 @@ fn hex_doc_json_writes_one_file_with_the_modules_of_the_html() {
     }
     assert!(links > 100, "only {links} links in the standard library");
 
+    // An item brought in by `include` keeps the comment of the file that
+    // declares it: `Html.href` is `Attr.Standard.href`.
+    let html = std_modules.iter().find(|m| m["module"] == "Html").unwrap();
+    let href = (html["items"].as_array().unwrap().iter())
+        .find(|item| item["name"] == "href")
+        .unwrap();
+    let doc = href["doc"].as_str().unwrap_or_default();
+    assert!(doc.starts_with("`href(url)` returns"), "{doc:?}");
+
     // The pages `hex doc` writes for the same package: one for each
     // module, with a heading for each item. `hex doc` clears `target/doc`
     // first, `doc.json` too.

@@ -94,8 +94,62 @@ Yang ada sekarang:
   `hex build --target` antar macOS dan Linux, dan binary jadi per target
   untuk paket native.
 
-Yang belum ada: Windows (ditunda), island WASM, SQL bertipe, `Path`,
-`Process`, `Toml`, `Regex`, `Compress` dan `Iter` (M6).
+- **Web (M6):** `Htmx` untuk htmx 4 dengan route dan target sebagai nilai
+  (`Htmx.request(Routes.AddTodo)`, `Htmx.target(Htmx.Id("list"))`), selector
+  CSS bertipe (`Htmx.Css`), dan ekstensinya sebagai modul kecil: `Sse`,
+  `Multipart`, `Ws`, `Preload`, `HistoryCache`, `Head`, `Targets`,
+  `Pending`, `Upsert` dan `Download`; `Htmx.Live` untuk `hx-live`, dan
+  `Htmx.Component` untuk komponen bergaya Elm yang `update` dan `view`-nya
+  jalan di server. `Html.Css` menulis CSS bertipe. Server: `Http.Cookie`
+  bertanda tangan, body streaming dan SSE (`Http.sse`), WebSocket
+  (`Http.WebSocket.upgrade`), form multipart dengan file, `Http.static`
+  dengan `Mime`, `Http.prerender`, dan middleware dasar (`recover`,
+  `csrf`). `hex dev` me-reload browser, dan `hex html-to-hex` mengubah
+  potongan HTML jadi kode Hex. `Alpine` dihapus (D133).
+- **Route bertipe (M6):** route ditulis sekali sebagai konstruktor variant
+  dengan `@deriving(Http.Route)` (`@Http.Route.get("/users/:id")
+  User({id: int})`). Router (`Http.routes`) memakai `switch` yang
+  exhaustive, jadi route tanpa cabang tidak compile; tautan
+  (`Http.href(Routes.User({id: 3}))`) dan atribut htmx (`Htmx.request`)
+  memakai konstruktor yang sama, jadi path tidak pernah ditulis dua kali.
+  Parameter bertipe: `:id` dibaca dari path, field lain dari query string,
+  dan `QUERY` adalah method seperti yang lain. Jawaban route belum menjadi
+  bagian tipenya (D143).
+- **SQL bertipe (M6):** record dengan `@deriving(Query.Table)` adalah tabel
+  (`@name`, `@primary`, `@uuid`, `@references`, `@unique`, index), dan
+  query ditulis dengan `Query.filter`, `sortBy`, `take`, `map`, `find`,
+  `count`, `insert`, `update` dan `delete` di atasnya. Lambda-nya dicek
+  tipenya seperti biasa lalu diterjemahkan ke SQL saat build, untuk
+  dialek database yang dipakai; join datang dari `Query.find` di dalam
+  `Query.map`, dan variabel dari luar lambda menjadi parameter, tidak
+  pernah teks SQL. Skema adalah daftar tabel di kode
+  (`Postgres.schema("tenant", [projects, tasks])`); `hex db generate`
+  menulis migration bernomor di `migrations/<nama>/`, `hex db migrate` dan
+  `hex db push` menjalankannya, dan `Query.migrate(db, schema)` melakukan
+  hal yang sama dari program. Database dipilih di kode, bukan di
+  `hex.toml`: `Postgres.connect` atau `Sqlite.connect` (`Sql.t<'d>` untuk
+  fungsi yang menerima keduanya), dan `Turso.connect` (eksperimental).
+- **Workspace dan paket (M6):** `[workspace] members` di `hex.toml` root
+  memuat beberapa paket dalam satu repositori, dengan satu `hex.lock` dan
+  satu `target/` bersama di root; `{ workspace = true }` mengambil anggota
+  atau baris `[workspace.dependencies]`. `hex build`, `hex test` dan `hex
+  fmt` jalan untuk semua anggota dari root, atau satu dengan `-p`. Dependency
+  git (`{ git = "...", tag = "..." }` atau `hex add github.com/...@v1`)
+  mengunci satu commit beserta checksum isinya di `hex.lock`; `hex update`
+  menggerakkan `branch`, `hex fetch` mengunduh semuanya lebih dulu, dan
+  `hex cache clean` mengosongkan cache.
+- **Stdlib (M6):** `Path` (aturan POSIX), `Iter`, `Regex`, `Toml`,
+  `Compress` (gzip, deflate, brotli; `Http.fetch` membukanya), `Fs.openFile`
+  dengan `File`, direktori di `Fs`, `Process` (`run` dan `spawn`, tanpa
+  shell), `Markdown`, `SharedMap` dan `Map.update`, zona waktu bernama di
+  `Date`, serta override `Time`, `Env` dan `Log` untuk test.
+- **Tooling (M6):** `Test.golden` dan `Test.serial`, file test `.test.hex`,
+  `hex test -cover` (dan `-std -cover` untuk stdlib), dan modul bawaan
+  `hex/...` yang dipakai dengan namanya.
+
+Yang belum ada: Windows (ditunda), deriving buatan pengguna (M7) dan `Ui`
+lintas-target (M8). Island WASM dibatalkan (D133): halaman adalah HTML
+lewat kabel.
 
 ## Mulai
 ```bash
@@ -166,7 +220,7 @@ dilepas dan keluar dengan status 1.
 
 ## Dokumen
 - `docs/spec/`        spec bahasa (sumber kebenaran)
-- `docs/roadmap.md`   milestone M1–M5
+- `docs/roadmap.md`   milestone M1–M8
 - `docs/plan-m1.md`   daftar tugas M1 (dibuat oleh Claude Code)
 - `docs/plan-m2.md`   daftar tugas M2
 - `docs/plan-m3.md`   daftar tugas M3
