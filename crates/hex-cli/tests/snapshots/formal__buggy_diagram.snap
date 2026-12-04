@@ -1,0 +1,12 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: buggy_diagram
+---
+stateDiagram-v2
+  direction LR
+  %% Not complete: only every state up to 2 steps was checked, so statuses and steps past it may be missing.
+  [*] --> Shut
+  Shut --> Open: Open!
+  Shut --> Shut: Lock!, Unlock!
+  Open --> Shut: Close!
+  Open --> Open: Lock!

@@ -693,8 +693,11 @@ let testDoorRules = () => {
       | _ => true
       })],
     ~reach=[("the door can be locked", d => d.locked)],
+    ~alwaysReach=[("the door can still open", d => !d.shut)],
   )
   Test.equal(Formal.problems(report), [])
+  let status = (d: Door.t) => if d.shut { "Shut" } else { "Open" }
+  Test.golden("Door.spec", Formal.page(report, ~title="Door", ~status))
 }
 ```
 
@@ -706,6 +709,8 @@ type kind =
   | Move           // a rule of ~moves is false for a step tried
   | Reach          // no reached state makes a rule of ~reach true
   | ReachMove      // no step tried makes a rule of ~reachMove true
+  | AlwaysReach    // from a reached state, no state where a rule of
+                   // ~alwaysReach is true can be reached
   | Panic          // step, a rule, ~within or ~canon panicked
   | TooManyStates  // the run needed more than ~maxStates states
 
@@ -728,6 +733,14 @@ type bounds = {
   maxStates: int,
   neverAccepted: array<string>, // action constructors step accepted in no state
 }
+
+// where replay stopped
+type rejection<'s, 'a, 'e> = {
+  at: int,     // which action of the sequence, 1 for the first
+  state: 's,   // the state it was tried on
+  action: 'a,
+  error: 'e,   // what step returned
+}
 ```
 
 The functions, where an argument written `=?` may be left out:
@@ -741,6 +754,7 @@ Formal.verify: (
   ~moves: array<(string, ('s, 'a, result<'s, 'e>) => bool)>=?,
   ~reach: array<(string, 's => bool)>=?,
   ~reachMove: array<(string, ('s, 'a, result<'s, 'e>) => bool)>=?,
+  ~alwaysReach: array<(string, 's => bool)>=?,
   ~within: 's => bool=?,
   ~maxStates: int=?,
   ~maxDepth: int=?,
@@ -749,18 +763,42 @@ Formal.verify: (
 
 Formal.problems: report<'s, 'a, 'e> => array<problem>
 Formal.bounds: report<'s, 'a, 'e> => bounds
+
+Formal.replay: (
+  ~init: 's,
+  ~step: ('s, 'a) => result<'s, 'e>,
+  ~actions: array<'a>,
+) => result<'s, rejection<'s, 'a, 'e>>
+
+Formal.table: (report<'s, 'a, 'e>, ~status: 's => string) => string
+Formal.diagram: (
+  report<'s, 'a, 'e>,
+  ~status: 's => string,
+  ~label: 'a => string=?,
+) => string
+Formal.paths: (report<'s, 'a, 'e>, ~status: 's => string) => array<array<'a>>
+Formal.page: (report<'s, 'a, 'e>, ~title: string, ~status: 's => string) => string
+// these four: where 's: Hash, 's: Eq, 'a: Show, 'e: Show
 ```
 
 - **Search:** breadth first from `~init`, keeping each state reached once, with the state and action it was reached from, so each trace is a shortest one. States are the same when `==` says so; `Map` and `Set` compare by their contents, whatever order they were filled in (D267 (f)). A step that returns `Error` leaves the state as it was and adds nothing.
-- **Rules,** each a name and a function, all optional (D267 (d), (l)): `~always` holds in every reached state; `~moves` holds for every step tried, `(before, action, what step returned)`, rejected ones too, which is where access rules live; `~reach` is true in at least one reached state; `~reachMove` is true for at least one step tried, so that a rule `if A then B` is not passed only because `A` never happened. One run reports every rule broken, each once, with its own shortest trace. A name in both `~always` and `~moves` is one rule with a state part and a step part: it is reported once, with the shorter of the two traces.
+- **Rules,** each a name and a function, all optional (D267 (d), (l)): `~always` holds in every reached state; `~moves` holds for every step tried, `(before, action, what step returned)`, rejected ones too, which is where access rules live; `~reach` is true in at least one reached state; `~reachMove` is true for at least one step tried, so that a rule `if A then B` is not passed only because `A` never happened; `~alwaysReach` can still be reached from every reached state: from each, some state where it is true can be reached in zero steps or more, so that no state is a dead end (an order that can still finish, money that can still come back). One run reports every rule broken, each once, with its own shortest trace; for `~alwaysReach`, the trace to the nearest state from which no state where it is true can be reached. A name in both `~always` and `~moves` is one rule with a state part and a step part: it is reported once, with the shorter of the two traces. A rule of `~alwaysReach` counts as a rule of its own, even when its name is also in `~always` or `~moves`.
 - **Within the bounds:** the world is the actions in `~actions` and the states they reach. A state outside `~within` is checked by every rule but not expanded, which keeps a clock or a counter finite. `~maxDepth=n` checks every state up to `n` steps and expands none at that depth: the run passes when no rule is broken, but when a state at that depth was left unexpanded it is not `complete`, and every text says "every state up to n steps" (D267 (k)). `~maxStates` (1,000,000 when not given) is how many states may be stored; a run that needs more stops and fails with a `TooManyStates` problem that says up to which depth every state was checked, and to shrink the world or pass `~maxDepth` (D267 (i), (n)).
+- **`~alwaysReach` within the bounds:** a state that was not expanded (outside `~within`, at `~maxDepth`, or left when `~maxStates` stopped the run) has steps nobody tried, and so has a state with a step to a state that was not stored; each is taken as able to reach a goal. A rule of `~alwaysReach` is broken only when that is certain within what was explored. It is checked by one search back from the goals over every step accepted, which `verify` tries a second time for it: a run without `~alwaysReach` stores no steps and pays nothing.
 - **`~canon`** is applied to every state before it is compared and stored, so the rules see what it returns; `~moves` and `~reachMove` see what `step` returned. It makes states that differ only in names one state (symmetry).
 - **Panics:** a panic in `step`, a rule, `~within` or `~canon` is a `Panic` problem with the trace to it and the panic's message; the step is then taken as rejected and the run goes on. Only a run that panics pays for this: it runs a second time, each state on a task of its own (`Task.isolate`).
 - **Actions never accepted:** a constructor of the action type that `step` accepted in no state is listed in `neverAccepted` and printed as a warning; it does not fail the test (D267 (m)). The constructor is what `Show` writes before the first `(`, so a nested action such as `Browser(Login(..))` counts as `Browser`.
 - **Output:** `verify` prints, with `Console.log`, one line with its bounds (states, steps, and "every reachable state" or "every state up to n steps"), how many rules hold and witnesses were reached, the warning, and each problem with its numbered trace. The test fails through `Test.equal(Formal.problems(report), [])`, whose diff shows the problems' `message`s.
 - **Purity is not checked** (D267 (h)): if `step` or a rule reads the clock, a file, a database or the network, or draws a random value, what `verify` reports says nothing about production, and no tool tells you.
 
-The rest of `Formal` (not built yet; their signatures come with them): `Formal.replay` runs one sequence of actions written by hand and gives the last state or the first rejection; `Formal.table` the table of states by actions; `Formal.diagram` a Mermaid diagram of the moves that happened; `Formal.page` a whole spec page; and `Formal.paths` sequences of actions that take every move at least once. A fourth kind of rule, "a goal can still be reached from every state", comes with them (D267 (d)).
+`Formal.replay` runs one sequence of actions written by hand from `~init` and gives the last state, or the first action `step` rejected; it needs no report, and a panic in `step` is not caught. The other four read a report and return text or data, so that they can go into `Test.golden`:
+
+- **Status:** `table`, `diagram`, `paths` and `page` take `~status`, which names the status of a state; many states share one (an order's status, not its total). A *move* is a status before, an action constructor (what `Show` writes before the first `(`) and a status after, for a step accepted in a state that was expanded. They try every action again on each expanded state, as `verify` did; a panic in `step` or `~canon` is caught as there, and one in `~status` is not.
+- **`Formal.table`:** a Markdown table with a row per status, in the order first reached, and a column per action constructor, in the order of `~actions`. A cell has every outcome the pair had, in the order first met: `to S` for a step accepted into status `S`, `rejected: E` with the error as `Show` writes it, and `panicked`. Two outcomes in one cell are kept: they show that the status alone does not decide the action. A cell left empty is a pair never tried, which is not the same as rejected: no state of that status was expanded.
+- **`Formal.diagram`:** a Mermaid `stateDiagram-v2`: `[*]` into the status of the first state, one arrow per pair of statuses a step went between (a step that stays in its status included) with the names of its actions joined, and an arrow to `[*]` from a status that no accepted step leaves for another status, when every state of it was expanded. An action is named by its constructor, or by `~label` (to add who acts, say). Each status is a Mermaid state name, so it is one word. The meaning of each status comes from doc comments on the constructors later (D267 (j)).
+- **`Formal.paths`:** sequences of actions from `~init` that between them take every move at least once, each of which replays without a rejection. Each is the shortest trace to the first state with a move not yet taken, then that move and further moves not yet taken while there are any. With `~canon`, a sequence is a trace through the states as stored, as every trace `verify` prints is.
+- **`Formal.page`:** one Markdown page: the title; the line `verify` printed, with its bounds; each rule and whether it holds, each witness and whether it was reached; the warning for actions never accepted; each problem with its numbered trace; the table; and the diagram in a `mermaid` fence.
+- **A run that was not complete** (`~maxDepth` or `~maxStates`) is never drawn as if it were: `page` says so under its first line, `table` in a line under the table, and `diagram` in a `%%` comment, each with how far the run went.
 
 A model is written in the shape both sketches and the first real model took:
 

@@ -1,0 +1,43 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: page
+---
+# Door
+
+Formal.verify checked every reachable state within ~within, 9 states and 48 steps, at most 5 deep: 3 rules hold, 1 witness reached
+
+## Rules
+
+| Rule | Result |
+|---|---|
+| a locked door is shut | holds |
+| only an unlocked door opens | holds |
+| can be opened | holds |
+
+## Witnesses
+
+| Witness | Result |
+|---|---|
+| the door can be locked | reached |
+
+## Warnings
+
+- step rejected Kick in every state; the world may be too small, or a guard wrong
+
+## Table
+
+| | Open | Close | Lock | Unlock | Kick |
+|---|---|---|---|---|---|
+| Shut | to Open or rejected: Locked | rejected: AlreadyShut | to Shut | rejected: NotLocked or to Shut | rejected: Never |
+| Open | rejected: AlreadyOpen | to Shut | rejected: NotShut | rejected: NotLocked | rejected: Never |
+
+## Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Shut
+  Shut --> Open: Open
+  Shut --> Shut: Lock, Unlock
+  Open --> Shut: Close
+```

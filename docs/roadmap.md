@@ -126,7 +126,8 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   Terpisah dari milestone, tugas berawalan `FV`. Dua sketsa jalan dengan
   compiler hari ini (`sketch/`), dan spec Quint proyek contoh-mail sudah
   dipindahkan ke Hex dengan hasil yang sama; keputusannya dijawab (FV1,
-  dan D267 (k) sampai (o)); dimulai dari FV2 dan FV3.
+  dan D267 (k) sampai (o)); FV2 sampai FV5 selesai: `Formal.verify`
+  dan pembacanya (`replay`, `table`, `diagram`, `page`, `paths`).
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,

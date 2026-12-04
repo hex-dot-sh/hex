@@ -1,0 +1,8 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: table
+---
+| | Open | Close | Lock | Unlock | Kick |
+|---|---|---|---|---|---|
+| Shut | to Open or rejected: Locked | rejected: AlreadyShut | to Shut | rejected: NotLocked or to Shut | rejected: Never |
+| Open | rejected: AlreadyOpen | to Shut | rejected: NotShut | rejected: NotLocked | rejected: Never |

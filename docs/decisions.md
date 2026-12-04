@@ -146,7 +146,7 @@ Masih di sini (2026-11-14):
 | D260 | diputuskan | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi ditulis `Search({q: ?None})` (T218); sesuai usulan (Damaera, 2026-12-01): tetap, pesan error menyarankan `?None`, kalimat di reference §7; konstruktor tanpa record dibahas di M7 |
 | D265 | diputuskan | `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234 selesai) |
 | D266 | diputuskan | panggilan tanpa argumen bawaan `bool` memakai instance tanpa parameter itu (T233 selesai); lima belas parameter di stdlib ikut |
-| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos, masih terbuka; FV2 dan FV3 selesai (2026-12-04); belum: FV4 dan seterusnya |
+| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos, masih terbuka; (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV5 selesai (2026-12-04); belum: FV6 dan seterusnya |
 | D268 | diputuskan | file test tidak bisa membaca field tipe `opaque` milik modulnya, padahal stdlib §7 berkata file test melihat item privat modulnya (ditemukan di `sketch/order/`); (A), compiler diubah supaya boleh (Damaera, 2026-12-01); belum: FV9 |
 | D270 | diputuskan | state `hx-live` hilang saat elemennya di-morph (percobaan pertama T232 gagal apa adanya); (A): state client komponen hanya `data-live-*` dengan `morphIgnore` (Damaera, 2026-12-01) |
 | D271 | diputuskan | bentuk API komponen T232: nama modul, nilai komponen, tanda tangan `update`, pemasangan ke router, CSRF |
@@ -9611,6 +9611,32 @@ Masih di sini (2026-11-14):
   Usul: (B). Tanpa batasnya, `ok` dari `hex test` terbaca sebagai
   "terverifikasi" tanpa ukuran, dan itu yang (i) cegah. Tidak
   menghalangi apa pun sebelum FV7, yang menyentuh runner.
+- **Tambahan (2026-12-04): pemain yang bisa diklik** (F6 di
+  `docs/plan-formal.md`). Damaera: "nanti bisa ga ya, formal
+  verification ini outputnya bisa playable, clickable, state machine",
+  lalu "rencanakan juga ui/diagramnya". Rencana tadinya menaruh keluaran
+  HTML ("tidak dulu", 2026-12-01) dan aplikasi seperti Quint Studio di
+  "Tidak termasuk".
+  - **(q) Masuk rencana?** (A) Ya, sebagai fase F6 sesudah `hex verify`
+    (FV13), bukan syarat selesai; (B) ya, dan syarat selesai; (C) tetap
+    di luar. Usul: (A).
+  - **(r) Bentuk.** (A) Server kecil: program test melayani halamannya
+    dan memanggil `step` asli tiap klik, jejak di URL; tanpa batas
+    ukuran, tetapi harus dijalankan; (B) halaman statis berisi graf yang
+    sudah dijelajah; satu file yang bisa dikirim, tetapi hanya untuk
+    dunia kecil dan yang dimainkan salinan grafnya; (C) (A) dulu, (B)
+    menyusul kalau diminta. Usul: (C).
+  - **(s) Perintah.** (A) `hex verify --play`; (B) perintah sendiri,
+    `hex play`. Usul: (A): ia menjalankan fungsi `verify...` yang sama.
+  - **(t) Menggambar diagram.** (A) `mermaid.js` dari CDN; halaman butuh
+    internet untuk diagramnya, dan tabel yang bisa diklik tetap bekerja
+    tanpa itu; (B) `mermaid.js` disertakan di `hex`, sekitar 3 MB; (C)
+    tata letak sendiri ke SVG, tanpa JavaScript pihak lain, pekerjaan
+    paling besar. Usul: (A) dulu; (B) atau (C) kalau diagram tanpa
+    internet ternyata penting.
+  Dijawab Damaera (2026-12-04), semuanya sesuai usulan: (q) fase F6,
+  bukan syarat selesai; (r) server dulu, halaman statis menyusul kalau
+  diminta; (s) `hex verify --play`; (t) `mermaid.js` dari CDN.
 
 ## [2026-12-01] D268. File test dan field tipe `opaque` milik modulnya (stdlib §7 lawan compiler)
 - **Konteks:** stdlib §7: file test "sees its private items". Reference

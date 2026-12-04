@@ -1,0 +1,69 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: buggy_page
+---
+# Buggy door
+
+Formal.verify checked every state up to 2 steps, 5 states and 18 steps: 2 of 3 rules broken, 1 of 1 witness not reached
+
+**Not complete:** only every state up to 2 steps was checked: a rule that holds here holds that far, and the table and diagram may miss statuses and steps past it.
+
+## Rules
+
+| Rule | Result |
+|---|---|
+| a locked door is shut | broken after 2 steps |
+| only an unlocked door opens | broken by step 2 |
+| can be opened | holds |
+
+## Witnesses
+
+| Witness | Result |
+|---|---|
+| opened three times | not reached |
+
+## Warnings
+
+- step rejected Kick in every state; the world may be too small, or a guard wrong
+
+## Problems
+
+```text
+rule "only an unlocked door opens" is broken by step 2, which was accepted:
+    1. Lock
+    2. Open
+    state before it: {shut: true, locked: true, opens: 0}
+```
+
+```text
+rule "a locked door is shut" is broken after 2 steps:
+    1. Open
+    2. Lock
+    state: {shut: false, locked: true, opens: 1}
+```
+
+```text
+witness "opened three times" is never reached: it is false in every state up to 2 steps
+```
+
+## Table
+
+| | Open | Close | Lock | Unlock | Kick |
+|---|---|---|---|---|---|
+| Shut | to Open | rejected: AlreadyShut | to Shut | rejected: NotLocked or to Shut | rejected: Never |
+| Open | rejected: AlreadyOpen | to Shut | to Open | rejected: NotLocked | rejected: Never |
+
+Not complete: only every state up to 2 steps was checked, so statuses and steps past it may be missing.
+
+## Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  %% Not complete: only every state up to 2 steps was checked, so statuses and steps past it may be missing.
+  [*] --> Shut
+  Shut --> Open: Open
+  Shut --> Shut: Lock, Unlock
+  Open --> Shut: Close
+  Open --> Open: Lock
+```

@@ -1,7 +1,9 @@
-//! `Formal` (stdlib §7, D267, FV3): `Formal.verify`, `Formal.problems` and
-//! `Formal.bounds`, run by `hex test` on a small model of a door. One
-//! package checks what the reports hold, test by test; another prints them,
-//! one test only, so that the text is in one order.
+//! `Formal` (stdlib §7, D267, FV3–FV5): `Formal.verify` with its four kinds
+//! of rules, `problems`, `bounds`, `replay`, `paths`, and the texts of
+//! `table`, `diagram` and `page`, run by `hex test` on a small model of a
+//! door. One package checks what the reports hold, test by test; another
+//! prints them, one test only, so that the text is in one order; a third
+//! writes the drawings as golden files.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -48,9 +50,15 @@ fn package(name: &str, files: &[(&str, &str)]) -> PathBuf {
 /// `hex test` in the package `dir`, with every release checked; the time on
 /// the package's line is written `<t>`.
 fn hex_test(dir: &Path) -> Run {
+    hex_test_with(dir, &[])
+}
+
+/// `hex test` with `args`, as `hex_test`.
+fn hex_test_with(dir: &Path, args: &[&str]) -> Run {
     runtime();
     let output = Command::new(env!("CARGO_BIN_EXE_hex"))
         .arg("test")
+        .args(args)
         .current_dir(dir)
         .env("HEX_LEAK_CHECK", "1")
         .output()
@@ -118,6 +126,9 @@ let opensUnlocked = (
 )
 
 let fewOpens = (d: t) => d.opens < 3
+
+// The status the drawings use: many states share one.
+let status = (d: t) => if d.shut { "Shut" } else { "Open" }
 
 // The rule, kind, length and trace of each problem.
 let found = (r: Formal.report<t, action, error>) =>
@@ -306,6 +317,126 @@ let testCanonMakesStatesOne = () => {
   let b = Formal.bounds(report)
   Test.equal((b.states, b.levels, b.complete), (3, [1, 2], true))
 }
+
+let testAlwaysReachFindsADeadEnd = () => {
+  // A door that, once locked, never unlocks: it can never open again.
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step=(d, a) => if d.locked && a == Unlock { Error(Never) } else { step(d, a) },
+    ~always=[lockedIsShut],
+    ~alwaysReach=[("can be opened", d => !d.shut)],
+    ~within=fewOpens,
+  )
+  Test.equal(found(report), [("can be opened", Formal.AlwaysReach, 1, ["Lock"])])
+  Test.equal(
+    Formal.problems(report)[0].message,
+    "rule \"can be opened\" is broken after 1 step: from this state no state where it is true can be reached:\n    1. Lock\n    state: {shut: true, locked: true, opens: 0}",
+  )
+}
+
+let testAlwaysReachHolds = () => {
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~alwaysReach=[("can be opened", d => !d.shut), ("can be locked", d => d.locked)],
+    ~within=fewOpens,
+  )
+  Test.equal(Formal.problems(report), [])
+}
+
+let testAlwaysReachKnowsItsBounds = () => {
+  let neverOpened = ("never opened", (d: t) => d.opens == 0)
+  // Every state is expanded (opens are counted up to 1): once opened, no
+  // door gets back to 0 opens.
+  let all = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~alwaysReach=[neverOpened],
+    ~canon=d => if d.opens > 1 { {...d, opens: 1} } else { d },
+  )
+  Test.equal(found(all), [("never opened", Formal.AlwaysReach, 1, ["Open"])])
+  // A state not expanded may have steps back nobody tried: no alarm.
+  let deep = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~alwaysReach=[neverOpened],
+    ~maxDepth=1,
+  )
+  Test.equal(Formal.problems(deep), [])
+  let within = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~alwaysReach=[neverOpened],
+    ~within=d => d.opens < 1,
+  )
+  Test.equal(Formal.problems(within), [])
+  // A step to a state `~maxStates` left out is one nobody followed.
+  let stopped = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~alwaysReach=[neverOpened],
+    ~maxStates=2,
+  )
+  Test.equal(found(stopped), [("~maxStates", Formal.TooManyStates, 0, [])])
+}
+
+let testReplayToTheEndAndToARejection = () => {
+  Test.equal(
+    Formal.replay(~init=make(), ~step, ~actions=[Open, Close, Lock]),
+    Ok({shut: true, locked: true, opens: 1}),
+  )
+  switch Formal.replay(~init=make(), ~step, ~actions=[Open, Close, Lock, Open]) {
+  | Ok(d) => Test.fatal(`accepted: ${d}`)
+  | Error(r) =>
+    Test.equal(
+      (r.at, r.state, r.action, r.error),
+      (4, {shut: true, locked: true, opens: 1}, Open, Locked),
+    )
+  }
+}
+
+let constructorOf = (a: action) => `${a}`->String.split("(")[0]
+
+let testPathsTakeEveryMoveOfTheTable = () => {
+  let report = Formal.verify(~init=make(), ~actions, ~step, ~within=fewOpens)
+  let mut taken = []
+  for path in Formal.paths(report, ~status) {
+    let mut d = make()
+    for a in path {
+      switch step(d, a) {
+      | Ok(next) => {
+        taken->Array.push(`${status(d)} ${constructorOf(a)} ${status(next)}`)
+        d = next
+      }
+      | Error(e) => Test.fatal(`${path}: ${a} was rejected with ${e}`)
+      }
+    }
+  }
+  // The moves of the table: each `to S` in a cell.
+  let columns = ["Open", "Close", "Lock", "Unlock", "Kick"]
+  let mut moves = []
+  for line in Formal.table(report, ~status)->String.split("\n") {
+    if line->String.startsWith("| ") && !line->String.startsWith("| |") {
+      let cells = line->String.slice(2, String.length(line) - 2)->String.split(" | ")
+      for c in 1 to cells->Array.length - 1 {
+        for outcome in cells[c]->String.split(" or ") {
+          if outcome->String.startsWith("to ") {
+            let after = outcome->String.slice(3, String.length(outcome))
+            moves->Array.push(`${cells[0]} ${columns[c - 1]} ${after}`)
+          }
+        }
+      }
+    }
+  }
+  Test.equal(moves->Array.length, 4)
+  Test.equal(Set.fromArray(taken), Set.fromArray(moves))
+}
 "#;
 
 #[test]
@@ -325,7 +456,7 @@ fn formal_verify_finds_what_it_should() {
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 0, "{}", run.stdout);
     assert!(
-        run.stdout.ends_with("ok    formal  10 tests  <t>\n"),
+        run.stdout.ends_with("ok    formal  15 tests  <t>\n"),
         "{}",
         run.stdout
     );
@@ -350,6 +481,13 @@ let testReport = () => {
     ~maxDepth=2,
   )
   let _ = Formal.verify(~init=make(), ~actions, ~step, ~maxStates=4)
+  let _ = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step=(d, a) => if d.locked && a == Unlock { Error(Never) } else { step(d, a) },
+    ~alwaysReach=[("can be opened", d => !d.shut), ("can be shut", d => d.shut)],
+    ~within=fewOpens,
+  )
   let report = Formal.verify(
     ~init=make(),
     ~actions,
@@ -380,4 +518,66 @@ fn formal_verify_prints_its_bounds_and_problems() {
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 1, "{}", run.stdout);
     insta::assert_snapshot!(run.stdout);
+}
+
+const DRAWINGS: &str = r#"
+let testDrawings = () => {
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~reach=[("the door can be locked", d => d.locked)],
+    ~alwaysReach=[("can be opened", d => !d.shut)],
+    ~within=fewOpens,
+  )
+  Test.golden("door.table", Formal.table(report, ~status))
+  Test.golden("door.diagram", Formal.diagram(report, ~status))
+  Test.golden("door.page", Formal.page(report, ~title="Door", ~status))
+  // Broken rules, and a run that is not complete.
+  let broken = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step=buggy,
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~reach=[("opened three times", d => d.opens == 3)],
+    ~alwaysReach=[("can be opened", d => !d.shut)],
+    ~maxDepth=2,
+  )
+  let label = (a: action) => `${a}!`
+  Test.golden("buggy.diagram", Formal.diagram(broken, ~status, ~label))
+  Test.golden("buggy.page", Formal.page(broken, ~title="Buggy door", ~status))
+}
+"#;
+
+#[test]
+fn formal_draws_tables_diagrams_and_pages() {
+    let tests = format!("{WORLD}{DRAWINGS}");
+    let dir = package(
+        "formal-drawings",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", DOOR),
+            ("src/door.test.hex", &tests),
+        ],
+    );
+    let written = hex_test_with(&dir, &["-update"]);
+    assert_eq!(written.stderr, "");
+    assert_eq!(written.status, 0, "{}", written.stdout);
+    // The drawings are the same each time.
+    let again = hex_test(&dir);
+    assert_eq!(again.status, 0, "{}", again.stdout);
+    let read = |name: &str| {
+        std::fs::read_to_string(dir.join("src/testdata").join(format!("{name}.golden"))).unwrap()
+    };
+    let (table, diagram, page) = (read("door.table"), read("door.diagram"), read("door.page"));
+    let (buggy_diagram, buggy_page) = (read("buggy.diagram"), read("buggy.page"));
+    let _ = std::fs::remove_dir_all(&dir);
+    insta::assert_snapshot!("door_table", table);
+    insta::assert_snapshot!("door_diagram", diagram);
+    insta::assert_snapshot!("door_page", page);
+    insta::assert_snapshot!("buggy_diagram", buggy_diagram);
+    insta::assert_snapshot!("buggy_page", buggy_page);
 }

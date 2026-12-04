@@ -152,6 +152,7 @@ D267 dan D268 dijawab Damaera pada 2026-12-01 (FV1; lihat
 | D267 (n) | `~maxStates` terlampaui tetap gagal, seperti (i); pesannya menyebut sampai kedalaman berapa semua keadaan sudah dicoba | FV3 |
 | D267 (o) | `-release` di `hex test` dan `--release` di `hex verify`; bawaannya debug | FV7, FV13 |
 | D267 (p) | **Terbuka.** Stdlib §7 berkata keluaran test yang lolos hanya tampil dengan `-v` (belum dibuat); (i) berkata laporan yang lolos selalu mencetak batasnya. Usul: runner selalu menampilkan baris ringkasan `Formal` | FV7 |
+| D267 (q)–(t) | Pemain yang bisa diklik (F6): fase tersendiri, bukan syarat selesai; server yang memanggil `step` asli, halaman statis menyusul; `hex verify --play`; `mermaid.js` dari CDN, dengan tabel yang tetap bekerja tanpa itu | FV22–FV28 |
 | D268 | File test membaca field dan konstruktor tipe `opaque` modulnya; compiler diubah | FV9 |
 
 (k) sampai (o) dijawab 2026-12-04, sesudah percobaan contoh-mail,
@@ -318,13 +319,82 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
     `Test`, `Bench` dan `Fuzz`: contoh di doc comment bukan file test,
     jadi tidak boleh menyebut `Formal`.
   - **Terbuka:** D267 (p), di bawah.
-- [ ] **FV4: Aturan "selalu masih bisa selesai".** Dari setiap keadaan
+- [x] **FV4: Aturan "selalu masih bisa selesai".** Dari setiap keadaan
   yang dicapai, keadaan tujuan masih bisa dicapai (satu penelusuran
   mundur atas graf yang sudah ada). Cek: mesin dengan satu keadaan
   buntu dilaporkan dengan jejak ke keadaan itu.
-- [ ] **FV5: `Formal.replay`, `table`, `diagram`, `page`, `paths`.**
+
+  Catatan hasil (2026-12-04; subagent Opus, lalu dibaca dan dijalankan
+  ulang di sesi ini):
+  - **Bentuknya** argumen `~alwaysReach` di `Formal.verify`, dan
+    konstruktor `AlwaysReach` di `Formal.kind`. Nama argumennya dipilih
+    di sesi ini.
+  - **Graf tidak disimpan.** `verify` tetap menyimpan satu induk per
+    keadaan; `~alwaysReach` dan pembaca FV5 menjalankan `step` sekali
+    lagi di setiap keadaan yang dilanjutkan. Run tanpa keduanya tidak
+    membayar apa-apa: JsonStore 1,2 detik sebelum dan sesudah (debug).
+    Dua aturan `~alwaysReach` di JsonStore menambah sekitar 0,5 detik.
+  - **Di dalam batas, aturannya hanya melapor kalau pasti.** Keadaan
+    yang tidak dilanjutkan (di luar `~within`, di `~maxDepth`, atau
+    sesudah `~maxStates`) dianggap masih bisa mencapai tujuan. Akibatnya
+    aturan ini lemah di bawah `~within`: di JsonStore "bisa dikosongkan"
+    lolos hanya karena setiap keadaan bisa mencapai batas jam, yang
+    tidak dilanjutkan. Kalimat sarannya masuk dokumen rujukan (FV17):
+    pakai `~canon`, atau `~within` yang tepinya memang tujuan.
+  - **Nama yang sama dengan aturan di `~always` atau `~moves`** tetap
+    aturan tersendiri.
+  - Sketsa pesanan ternyata tidak punya aturan jenis ini. Dua
+    ditambahkan di salinannya: "bisa selesai" berlaku, dan "bisa dikirim
+    atau dikembalikan uangnya" dilanggar sesudah satu langkah (`Cancel`),
+    seperti seharusnya.
+- [x] **FV5: `Formal.replay`, `table`, `diagram`, `page`, `paths`.**
   Semuanya mengembalikan teks atau data, jadi bisa masuk `Test.golden`.
   Cek: golden untuk mesin contoh; `paths` melewati setiap perpindahan.
+
+  Catatan hasil (2026-12-04; subagent Opus untuk FV4 dan FV5 sekitar
+  233 ribu token; lalu dibaca dan dijalankan ulang di sesi ini):
+  - **`~status`** (wajib di `table`, `diagram`, `paths` dan `page`)
+    menamai status sebuah keadaan. Satu perpindahan adalah (status
+    sebelum, konstruktor aksi, status sesudah), untuk langkah yang
+    diterima. Graf yang sama bisa digambar dari sudut mana pun dengan
+    `~status` yang lain, jadi diagram `App` tidak harus satu graf besar.
+  - **`replay`** mengembalikan keadaan akhir atau `Formal.rejection`
+    (`at`, `state`, `action`, `error`); tidak butuh laporan.
+  - **`table`**: Markdown, baris per status, kolom per konstruktor aksi,
+    sel berisi setiap hasil yang terjadi (`to S`, `rejected: E`,
+    `panicked`) disambung `or`. **`diagram`**: Mermaid
+    `stateDiagram-v2`, satu panah per pasangan status, `--> [*]` untuk
+    status yang tidak ditinggalkan langkah mana pun; `~label` mengganti
+    teks aksinya. **`page`**: judul, batas, tabel aturan dan saksi,
+    peringatan, pelanggaran, tabel, diagram.
+  - **`paths`**: jejak terpendek ke keadaan pertama yang punya
+    perpindahan belum dilewati, lalu terus lewat perpindahan yang belum
+    dilewati selama ada. Hanya langkah yang diterima. Sketsa pesanan: 7
+    urutan, panjang 2 sampai 5.
+  - **Run yang tidak habis berkata begitu:** kalimat di bawah tabel,
+    komentar `%%` di diagram, paragraf tebal di halaman.
+  - **Cocok dengan golden tulisan tangan sketsa pesanan** (salinan di
+    luar repo, dijalankan ulang): 8 status yang sama dan urutannya,
+    panah yang sama, `[*] --> Cart`, `Shipped --> [*]` dan `Refunded -->
+    [*]`. Bedanya: teks berbahasa Inggris; satu panah per pasangan
+    status; kolomnya `Claim`, bukan `Claim(1)`; dan arti status belum
+    ada (FV13).
+  - **Tabelnya masih berisik kalau pelaku ada di dalam aksi.** Sketsa
+    menyembunyikan `NotAllowed`; `Formal` tidak tahu penolakan mana yang
+    berarti "tidak berhak", jadi hampir setiap sel memuatnya ("rejected:
+    NotAllowed or rejected: Closed"). Perlu jalan keluar sebelum
+    contohnya jadi resmi (FV6): misalnya tabel per pelaku, atau
+    penolakan dikelompokkan di dalam sel.
+  - **Biaya pembaca** di JsonStore (19.060 keadaan, debug): `table` dan
+    `paths` masing-masing menambah sekitar 1 detik, sebagian besar untuk
+    teks `Show` dari 450 ribu penolakan.
+  - **Gesekan:** pelaku sebagai tuple `(pelaku, aksi)` tidak punya
+    konstruktor di teks `Show`-nya, jadi salinan sketsa memakai satu
+    konstruktor per aksi yang membawa pelakunya. `hex fmt` menolak baris
+    yang dimulai dengan bilangan negatif dalam kurung, `(-2)`, dengan
+    "formatting would change the program"; bug formatter, belum dicatat
+    di tempat lain. File test adalah bagian modulnya, jadi test yang
+    memakai modul lain yang memakai modul itu membuat lingkaran.
 - [ ] **FV6: Contoh.** `examples/formal/order/` dan
   `examples/formal/jsonstore/` dari kedua sketsa, memakai `Formal`
   sebagai ganti pemeriksa tulisan tangan. JsonStore dipecah menjadi
@@ -454,6 +524,105 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   `Formal.paths` diputar ulang lewat handler asli dengan `Sqlite` di
   memori dan hasilnya dibandingkan dengan model. Bagian ini belum
   pernah dicoba; FV20 dimulai dengan sketsa, dan boleh menambah tugas.
+
+### F6. Pemain: mesin keadaan yang bisa diklik
+
+Diminta Damaera pada 2026-12-04 ("outputnya bisa playable, clickable,
+state machine", lalu "rencanakan juga ui/diagramnya"). Ini membalik dua
+butir "Tidak termasuk" (keluaran HTML, dan aplikasi seperti Quint
+Studio), jadi masuk lewat keputusan: D267 (q) sampai (t), dijawab
+Damaera pada hari yang sama, semuanya sesuai usulan (FV21).
+
+Gagasannya: orang produk tidak membaca jejak, mereka memainkannya. Yang
+dimainkan adalah `step` yang sama dengan yang jalan di produksi, bukan
+salinan grafnya.
+
+Yang tampil di satu halaman, per model:
+
+```
+Order                                  setiap keadaan yang bisa dicapai, 12 keadaan
++--------------------------+  +------------------------------------+
+| Keadaan       AwaitingPayment |  | Diagram (status sekarang disorot)  |
+|   owner: ByMember(1)     |  |  Cart -> [AwaitingPayment] -> Paid |
+|   charge: Running   baru |  |                                    |
+| Aturan                   |  | Tabel (baris sekarang disorot,     |
+|   v paid orders ship     |  |  sel bisa diklik)                  |
+|   v refunds are paid back|  +------------------------------------+
++--------------------------+
+| Aksi                                                              |
+|  [PaymentConfirmed] [PaymentFailed] [Cancel] [Expire]             |
+|  Checkout: ditolak, AlreadyCheckedOut     Ship: ditolak, NotPaid  |
++-------------------------------------------------------------------+
+| Jejak   1. Checkout(Member(1))   2. ...          [mundur] [ulang] |
++-------------------------------------------------------------------+
+```
+
+- **Keadaan sekarang,** dengan field yang berubah di langkah terakhir
+  disorot (FV14 (a)), status aturannya di keadaan itu, dan arti status
+  dari doc comment (D267 (j)).
+- **Setiap aksi jadi tombol.** Yang diterima `step` bisa diklik; yang
+  ditolak tampil redup dengan alasan penolakannya.
+- **Jejak** dengan nomor langkah: klik satu langkah untuk kembali ke
+  sana, lalu belok dengan aksi lain.
+- **Pelanggaran bisa diputar:** setiap pelanggaran di laporan punya
+  tautan yang memuat jejaknya, lalu maju dan mundur langkah demi
+  langkah.
+- **Diagram dan tabel ikut:** status sekarang disorot di diagram, baris
+  sekarang disorot di tabel, dan sel tabel yang berisi perpindahan bisa
+  diklik.
+- **Per modul, bukan satu graf raksasa.** Setiap model punya pemainnya
+  sendiri. Untuk reducer akar `App` yang dijelajah seluruh aplikasi,
+  tetapi yang digambar beberapa diagram kecil berdampingan, satu per
+  `~status` (status pesanan, status session), masing-masing menyorot
+  statusnya sendiri. Quint sendiri tidak menggambar diagram dan
+  meratakan semua modul menjadi satu mesin sebelum memeriksa; Quint
+  Studio memecah per komponen (quint.sh, dibaca 2026-12-04).
+
+Cara kerjanya (D267 (r) sampai (t)):
+
+- **Server kecil, bukan file.** `hex verify --play` membangun program
+  test seperti biasa, lalu program itu melayani halamannya di localhost
+  dan memanggil `step` yang asli pada setiap klik. Jadi tidak ada batas
+  ukuran, dan orang bisa main keluar dari `~within`.
+- **Jejak ada di URL** (`/Order?t=0.3.5`, nomor aksi dari keadaan
+  awal). Server tidak menyimpan apa-apa: setiap permintaan memutar
+  ulang jejaknya dari awal. Tautan bisa dibagikan, dan tombol mundur
+  browser bekerja.
+- **Ditulis dengan Hex sendiri:** `Http`, `Html` dan htmx, di dalam
+  `lib/hex/Formal.hex` atau modul privat di sampingnya. Tanpa WASM,
+  tanpa `Ui` dari M8.
+- **Diagramnya Mermaid** dari `Formal.diagram`, digambar `mermaid.js`.
+  Tabel yang bisa diklik bekerja tanpa itu, jadi halamannya tetap
+  berguna tanpa internet.
+
+- [x] **FV21: D267 (q) sampai (t) dijawab** (2026-12-04): (q) pemain
+  masuk sebagai fase F6, bukan syarat selesai; (r) server yang memanggil
+  `step` asli dulu, halaman statis menyusul kalau diminta; (s) `hex
+  verify --play`; (t) `mermaid.js` dari CDN, dengan tabel yang tetap
+  bekerja tanpa itu.
+- [ ] **FV22: Spec.** Perintahnya, bentuk URL, dan apa yang tampil.
+  Dari mana pemain tahu `~status` dan judul tiap model diputuskan
+  bersama FV13, karena halaman `hex verify` butuh hal yang sama.
+- [ ] **FV23: Pemain satu model.** Keadaan, tombol aksi dengan alasan
+  penolakan, jejak dengan mundur, status aturan di keadaan sekarang.
+  Cek: test tingkat halaman lewat `Http.test` yang mengklik model pintu
+  sampai satu penolakan dan satu pelanggaran; snapshot HTML-nya.
+- [ ] **FV24: Selisih dan arti.** Field yang berubah disorot (FV14
+  (a)); arti status dan aksi dari doc comment (D267 (j), FV13).
+- [ ] **FV25: Diagram dan tabel yang ikut.** Status sekarang disorot;
+  sel tabel bisa diklik.
+- [ ] **FV26: Pelanggaran bisa diputar.** Tautan per pelanggaran,
+  maju, mundur, belok.
+- [ ] **FV27: Banyak model dan `App`.** Halaman daftar model; untuk
+  reducer akar, beberapa `~status` berdampingan.
+- [ ] **FV28: Halaman statis** (`hex verify --html <folder>`): halaman
+  spec sebagai HTML, dan graf yang sudah dijelajah supaya bisa diklik
+  di dalam batasnya tanpa server. Hanya untuk dunia kecil (35 ribu
+  keadaan muat, 1,9 juta tidak). Menyusul, kalau diminta (D267 (r)).
+
+F6 butuh FV13 (perintah `hex verify`), FV7 (fungsi `verify...`
+ditemukan), FV14 (a) dan FV5. Ia bukan syarat selesai rencana ini
+(D267 (q)).
 
 ## Temuan dari sketsa
 
@@ -585,8 +754,8 @@ semuanya sesuai usulan (D267 (k) sampai (o), tabel di "Keputusan"):
 
 ## Urutan dan ketergantungan
 
-- **FV1 selesai, dan rencana ini disetujui 2026-12-04.** FV2 dan FV3
-  selesai hari itu juga; sesudahnya berhenti untuk dilihat Damaera.
+- **FV1 selesai, dan rencana ini disetujui 2026-12-04.** FV2 sampai FV5
+  selesai hari itu juga; berikutnya FV6.
 - **F1 tidak butuh compiler,** jadi boleh sejajar dengan milestone yang
   berjalan. FV2 sebelum FV3–FV5; FV6 sesudah FV5.
 - **F2 menyentuh `hex-types` dan runner `hex test`,** jadi tidak sejajar
@@ -595,6 +764,7 @@ semuanya sesuai usulan (D267 (k) sampai (o), tabel di "Keputusan"):
   sesudah FV3, karena `Fuzz` sudah ada.
 - **F3 sesudah FV5 dan FV7.** F5 sesudah FV13, karena skill butuh
   keluaran untuk mesin; FV17 boleh lebih awal.
+- **F6 sesudah FV13 dan FV14 (a).** FV21 sudah dijawab.
 
 ## Tidak termasuk
 
@@ -619,10 +789,13 @@ semuanya sesuai usulan (D267 (k) sampai (o), tabel di "Keputusan"):
   deterministik). Pekerjaan lain yang jauh lebih besar.
 - **Menyalin keadaan antar mesin** (`Shared` yang tersinkron, log aksi
   yang direplikasi). Dibicarakan 2026-11-29; state tetap di database.
-- **Aplikasi grafis** seperti Quint Studio. Halaman spec adalah teks
-  dari `hex verify`.
+- **Aplikasi grafis** seperti Quint Studio, di luar pemain di F6
+  (D267 (q)). Halaman spec adalah teks dari `hex verify`.
 - **Keluaran HTML** (`hex verify --html`): tidak dulu (Damaera,
-  2026-12-01). Diagram tetap teks Mermaid dari `Formal.diagram`, yang
+  2026-12-01); pada 2026-12-04 Damaera meminta pemain yang bisa diklik
+  direncanakan, dan itu sekarang F6: server dulu, halaman statis
+  (FV28) menyusul kalau diminta (D267 (q) sampai (t)). Diagram tetap
+  teks Mermaid dari `Formal.diagram`, yang
   dibaca GitHub, editor dan alat lain. Kalau nanti diinginkan,
   halamannya mudah dengan `Html`; yang perlu diputuskan adalah cara
   menggambar grafnya (`mermaid.js` dari CDN, disertakan di `hex`, atau
