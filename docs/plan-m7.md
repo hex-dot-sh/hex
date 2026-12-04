@@ -779,7 +779,7 @@ menyiapkan paket, skrip dan isinya.
   - **Symlink lama:** `~/.cursor/extensions/hex.hex-0.0.1` menaut ke
     `editors/vscode` dan sekarang memuat `dist/extension.js`, yang
     dibangun `npm run build` (tidak di-commit): jalankan sekali.
-- [ ] **T438: Grammar TextMate yang dijaga.**
+- [x] **T438: Grammar TextMate yang dijaga.**
   `syntaxes/hex.tmLanguage.json` mencakup reference §1 dan yang ada
   sekarang: kata kunci, angka dengan akhiran, string dan interpolasi
   `${}` bersarang, komentar dan doc comment, dekorator dan atribut
@@ -790,6 +790,45 @@ menyiapkan paket, skrip dan isinya.
   bahasa; snapshot scope untuk satu file contoh. Tugas M7 yang mengubah
   sintaks (T406, T429, T430) memperbarui grammar ini dan grammar T440
   di tugasnya sendiri.
+
+  Catatan hasil (2026-12-04):
+  - **Grammar ditulis ulang menurut reference §1 dan lexer.** Yang
+    salah di versi lama: `///` diwarnai sebagai doc comment, padahal
+    hanya `/** */` dan `/*** */` yang mendokumentasikan (D103), dan
+    `/**/` serta `/**** */` adalah blok biasa; `|>` (bukan operator
+    Hex) ada, sedangkan `+%`, `-%`, `*%`, `...` dan `=` tidak; angka
+    `0o`, `0b`, `1e9` tanpa titik dan akhiran sesudah `0x` tidak
+    dikenal; escape `\r` dan `` \` `` dianggap sah, padahal lexer
+    menolaknya; string yang tidak tertutup menelan sisa file (D23: berakhir
+    di ujung baris); `${ }` tidak mengenal `{ }` bersarang. Ditambah:
+    doc comment, nama dekorator bertitik (`@Json.key`), nama tipe,
+    trait dan modul sesudah `type`, `trait`, `module`, `open` dan
+    `include`, nama modul sebelum titik, label `~nama`, dan pemanggilan.
+  - **Test** `crates/hex-syntax/tests/textmate.rs`, empat test, satu
+    crate, tanpa suite penuh: (1) 127 file `.hex` di `examples/` dan
+    `lib/` ditambah fixture `tests/textmate/syntax.hex` (setiap token
+    reference §1, termasuk komentar bersarang, `${ }` bersarang, Unicode)
+    di-tokenize oleh grammar lewat `editors/vscode/test/tokenize.mjs`
+    (`vscode-textmate` dan Oniguruma, mesin VS Code sendiri) dan
+    dibandingkan byte demi byte dengan lexer `hex-syntax` untuk
+    kata kunci, string, char, angka dan komentar; (2) setiap kata
+    cadangan di reference §1 adalah kata kunci di grammar, supaya kata
+    baru yang belum dipakai di file mana pun tetap tertangkap; (3)
+    snapshot scope fixture (`textmate__scopes.snap`, insta); (4)
+    fixture tidak punya error lexer. Diuji dengan mematahkan grammar
+    (`while` dihapus): test gagal dan menyebut file dan barisnya.
+  - **Hasil pertama:** perbandingan langsung menemukan satu selisih,
+    `0xffu32` (akhiran sesudah `0x` salah dilewatkan). Dua file
+    dilewati karena lexer menolaknya, `lib/core/float.hex` dan
+    `integer.hex`: isinya penanda templat `#float`/`#f32`, bukan Hex;
+    test menyebutnya.
+  - **Tanpa Node atau tanpa `npm ci`, test menyatakan dilewati** dan
+    lolos, supaya mesin yang hanya punya Rust (Docker Linux di
+    `linux.sh`) tidak gagal; `HEX_REQUIRE_TEXTMATE=1` mengubahnya jadi
+    gagal, untuk mesin yang memang harus memeriksanya. Cek Linux
+    penuh di akhir fase sebaiknya memasang Node dan mengaturnya.
+  - **Snapshot** memakai fixture, bukan salah satu file di `examples/`,
+    supaya perubahan contoh tidak memecahkannya.
 - [ ] **T439: Terbit ke Marketplace VS Code dan Open VSX.** Nama
   penerbit dicatat sebagai keputusan (`hex` di `package.json` belum
   tentu tersedia). `scripts/vscode-publish.sh` menerbitkan `.vsix` yang

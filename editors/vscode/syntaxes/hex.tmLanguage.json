@@ -1,121 +1,245 @@
 {
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
   "name": "Hex",
   "scopeName": "source.hex",
-  "patterns": [
-    { "include": "#comment" },
-    { "include": "#template" },
-    { "include": "#string" },
-    { "include": "#char" },
-    { "include": "#typevar" },
-    { "include": "#number" },
-    { "include": "#attribute" },
-    { "include": "#keyword" },
-    { "include": "#type" },
-    { "include": "#constructor" },
-    { "include": "#operator" }
-  ],
+  "fileTypes": ["hex"],
+  "patterns": [{ "include": "#code" }],
   "repository": {
+    "code": {
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#template" },
+        { "include": "#string" },
+        { "include": "#char" },
+        { "include": "#typevar" },
+        { "include": "#number" },
+        { "include": "#decorator" },
+        { "include": "#declaration" },
+        { "include": "#label" },
+        { "include": "#keyword" },
+        { "include": "#builtin-type" },
+        { "include": "#module-path" },
+        { "include": "#constructor" },
+        { "include": "#call" },
+        { "include": "#operator" }
+      ]
+    },
+
     "comment": {
       "patterns": [
         {
-          "name": "comment.line.documentation.hex",
-          "match": "///.*$"
-        },
-        {
-          "name": "comment.line.double-slash.hex",
-          "match": "//.*$"
+          "comment": "Reference §1: /*** documents a file's module and /** the item below it. /**/ and /**** are plain blocks.",
+          "name": "comment.block.documentation.hex",
+          "begin": "/\\*\\*\\*?(?![*/])",
+          "end": "\\*/",
+          "patterns": [{ "include": "#block-comment-body" }]
         },
         {
           "name": "comment.block.hex",
           "begin": "/\\*",
           "end": "\\*/",
-          "patterns": [{ "include": "#comment" }]
+          "patterns": [{ "include": "#block-comment-body" }]
+        },
+        {
+          "comment": "`///` is an ordinary line comment: only /** */ documents.",
+          "name": "comment.line.double-slash.hex",
+          "match": "//.*$"
         }
       ]
+    },
+    "block-comment-body": {
+      "comment": "Block comments nest, whatever their kind.",
+      "patterns": [
+        {
+          "name": "comment.block.hex",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "patterns": [{ "include": "#block-comment-body" }]
+        }
+      ]
+    },
+
+    "string": {
+      "comment": "Strings end at the end of their line (D23), closed or not.",
+      "name": "string.quoted.double.hex",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [{ "include": "#escape" }]
     },
     "template": {
       "name": "string.quoted.other.hex",
       "begin": "`",
-      "end": "`",
+      "end": "`|$",
+      "patterns": [{ "include": "#escape" }, { "include": "#interpolation" }]
+    },
+    "interpolation": {
+      "name": "meta.interpolation.hex",
+      "begin": "\\$\\{",
+      "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.hex" } },
+      "end": "\\}|$",
+      "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.hex" } },
+      "patterns": [{ "include": "#braces" }, { "include": "#code" }]
+    },
+    "braces": {
+      "comment": "A record or block inside ${ }, so its } does not close the interpolation.",
+      "begin": "\\{",
+      "end": "\\}|(?=$)",
+      "patterns": [{ "include": "#braces" }, { "include": "#code" }]
+    },
+    "escape": {
       "patterns": [
-        { "include": "#escape" },
         {
-          "name": "meta.interpolation.hex",
-          "begin": "\\$\\{",
-          "end": "\\}",
-          "patterns": [{ "include": "$self" }]
+          "name": "constant.character.escape.hex",
+          "match": "\\\\(?:[nt\\\\\"']|u\\{[0-9a-fA-F]+\\})"
+        },
+        {
+          "name": "invalid.illegal.escape.hex",
+          "match": "\\\\."
         }
       ]
     },
-    "string": {
-      "name": "string.quoted.double.hex",
-      "begin": "\"",
-      "end": "\"",
-      "patterns": [{ "include": "#escape" }]
-    },
-    "escape": {
-      "name": "constant.character.escape.hex",
-      "match": "\\\\(?:[\\\\\"'`nrt]|u\\{[0-9a-fA-F]+\\})"
-    },
+
     "char": {
       "name": "string.quoted.single.hex",
-      "match": "'(?:\\\\.|[^'\\\\])'"
+      "match": "'(?:\\\\(?:u\\{[0-9a-fA-F]+\\}|.)|[^'\\\\\\n])'"
     },
     "typevar": {
+      "comment": "'a, 'err. A char such as 'a' is matched first.",
       "name": "variable.other.type.hex",
-      "match": "'[a-zA-Z][a-zA-Z0-9_]*"
+      "match": "'[\\p{L}_][\\p{L}\\p{N}_]*"
     },
+
     "number": {
+      "comment": "As the lexer does: digits, a fraction and an exponent in base 10, then whatever letters follow are the suffix (i32, u8, f32); a wrong suffix is the compiler's to report.",
       "patterns": [
         {
           "name": "constant.numeric.hex.hex",
-          "match": "\\b0[xX][0-9a-fA-F][0-9a-fA-F_]*"
+          "match": "(?<![\\p{L}\\p{N}_])0x[0-9a-fA-F_]*(?:([iu](?:8|16|32|64|128)))?",
+          "captures": { "1": { "name": "storage.type.numeric.suffix.hex" } }
+        },
+        {
+          "name": "constant.numeric.octal.hex",
+          "match": "(?<![\\p{L}\\p{N}_])0o[0-9_]*(?:([iu](?:8|16|32|64|128)))?",
+          "captures": { "1": { "name": "storage.type.numeric.suffix.hex" } }
+        },
+        {
+          "name": "constant.numeric.binary.hex",
+          "match": "(?<![\\p{L}\\p{N}_])0b[0-9_]*(?:([iu](?:8|16|32|64|128)))?",
+          "captures": { "1": { "name": "storage.type.numeric.suffix.hex" } }
         },
         {
           "name": "constant.numeric.float.hex",
-          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*(?:[eE][+-]?[0-9][0-9_]*)?(?:f32)?\\b"
+          "match": "(?<![\\p{L}\\p{N}_])[0-9][0-9_]*(?:\\.[0-9][0-9_]*(?:[eE][+-]?[0-9][0-9_]*)?|[eE][+-]?[0-9][0-9_]*)(f32)?(?![\\p{L}\\p{N}_])",
+          "captures": { "1": { "name": "storage.type.numeric.suffix.hex" } }
         },
         {
           "name": "constant.numeric.integer.hex",
-          "match": "\\b[0-9][0-9_]*(?:i8|i16|i32|i64|i128|u8|u16|u32|u64|u128)?\\b"
+          "match": "(?<![\\p{L}\\p{N}_])[0-9][0-9_]*(?:([iu](?:8|16|32|64|128))|(f32))?(?![\\p{L}\\p{N}_])",
+          "captures": {
+            "1": { "name": "storage.type.numeric.suffix.hex" },
+            "2": { "name": "storage.type.numeric.suffix.hex" }
+          }
         }
       ]
     },
-    "attribute": {
-      "name": "entity.name.function.decorator.hex",
-      "match": "@[a-zA-Z][a-zA-Z0-9_]*"
+
+    "decorator": {
+      "comment": "@deriving(Json, From), @noShow, @Json.key(\"id\"): the name, with the derive it belongs to.",
+      "match": "(@)([\\p{L}_][\\p{L}\\p{N}_]*(?:\\.[\\p{L}_][\\p{L}\\p{N}_]*)*)",
+      "captures": {
+        "1": { "name": "punctuation.definition.decorator.hex" },
+        "2": { "name": "entity.name.function.decorator.hex" }
+      }
     },
+
+    "declaration": {
+      "patterns": [
+        {
+          "comment": "type point, type rec tree<'a>",
+          "match": "(?<![\\p{L}\\p{N}_])(type)\\s+(?:(rec)\\s+)?([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": { "name": "keyword.other.hex" },
+            "2": { "name": "keyword.other.hex" },
+            "3": { "name": "entity.name.type.hex" }
+          }
+        },
+        {
+          "comment": "trait Show",
+          "match": "(?<![\\p{L}\\p{N}_])(trait)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": { "name": "keyword.other.hex" },
+            "2": { "name": "entity.name.type.trait.hex" }
+          }
+        },
+        {
+          "comment": "module Vec = {, open Geometry, include Base",
+          "match": "(?<![\\p{L}\\p{N}_])(module|open|include)\\s+([\\p{Lu}][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": { "name": "keyword.other.hex" },
+            "2": { "name": "entity.name.namespace.hex" }
+          }
+        }
+      ]
+    },
+
+    "label": {
+      "comment": "~name and ~name=? of labeled arguments.",
+      "match": "(~)([\\p{Ll}_][\\p{L}\\p{N}_]*)",
+      "captures": {
+        "1": { "name": "keyword.operator.hex" },
+        "2": { "name": "variable.parameter.label.hex" }
+      }
+    },
+
     "keyword": {
       "patterns": [
         {
           "name": "constant.language.hex",
-          "match": "\\b(?:true|false)\\b"
+          "match": "(?<![\\p{L}\\p{N}_])(?:true|false)(?![\\p{L}\\p{N}_])"
         },
         {
           "name": "variable.language.hex",
-          "match": "\\bself\\b"
+          "match": "(?<![\\p{L}\\p{N}_])self(?![\\p{L}\\p{N}_])"
         },
         {
           "name": "keyword.control.hex",
-          "match": "\\b(?:break|continue|else|for|if|return|switch|while)\\b"
+          "match": "(?<![\\p{L}\\p{N}_])(?:break|continue|else|for|if|return|switch|while)(?![\\p{L}\\p{N}_])"
         },
         {
           "name": "keyword.other.hex",
-          "match": "\\b(?:and|as|downto|impl|in|include|let|module|mut|opaque|open|pub|rec|to|trait|type|where)\\b"
+          "match": "(?<![\\p{L}\\p{N}_])(?:and|as|downto|impl|in|include|let|module|mut|opaque|open|pub|rec|to|trait|type|where)(?![\\p{L}\\p{N}_])"
         }
       ]
     },
-    "type": {
+
+    "builtin-type": {
       "name": "support.type.hex",
-      "match": "\\b(?:bool|char|float|int|string|unit|array|option|result|f32|i8|i16|i32|i64|i128|u8|u16|u32|u64|u128)\\b"
+      "match": "(?<![\\p{L}\\p{N}_.])(?:bool|char|float|int|string|unit|array|option|result|f32|i8|i16|i32|i64|i128|u8|u16|u32|u64|u128)(?![\\p{L}\\p{N}_])"
+    },
+
+    "module-path": {
+      "comment": "Http in Http.get, Map in Map.t<'k, 'v>: a capitalised name before a dot.",
+      "name": "entity.name.namespace.hex",
+      "match": "(?<![\\p{L}\\p{N}_])\\p{Lu}[\\p{L}\\p{N}_]*(?=\\s*\\.)"
     },
     "constructor": {
+      "comment": "Some, Ok, Red, and the traits such as Eq: capitalised names that are not followed by a dot.",
       "name": "entity.name.type.hex",
-      "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+      "match": "(?<![\\p{L}\\p{N}_])\\p{Lu}[\\p{L}\\p{N}_]*"
     },
+    "call": {
+      "comment": "name( after the keywords, so if( and while( stay keywords.",
+      "name": "entity.name.function.call.hex",
+      "match": "(?<![\\p{L}\\p{N}_])[\\p{Ll}_][\\p{L}\\p{N}_]*(?=\\s*\\()"
+    },
+
     "operator": {
-      "name": "keyword.operator.hex",
-      "match": "=>|->|\\|>|\\?|==|!=|<=|>=|&&|\\|\\||[-+*/%<>!]=?|\\.\\."
+      "patterns": [
+        {
+          "name": "keyword.operator.hex",
+          "match": "=>|->|\\.\\.\\.|\\.\\.|[+*-]%|==|!=|<=|>=|&&|\\|\\||[-+*/%<>!=?|]"
+        }
+      ]
     }
   }
 }
