@@ -1,0 +1,93 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: pages.stdout
+---
+# Meter
+
+Formal.sample checked 1000 random runs of up to 50 steps (seed 0), 63 states and 378 steps: 2 of 2 rules broken
+
+**Not complete:** this is a sample of 1000 random runs of up to 50 steps (seed 0): a rule that holds here held in every state those runs met, and the table and diagram may miss statuses and steps the runs did not take.
+
+## Rules
+
+| Rule | Result |
+|---|---|
+| below 5 | broken after 5 steps |
+| no reset at the top | broken by step 6 |
+
+## Problems
+
+```text
+rule "below 5" is broken after 5 steps:
+    1. Up   level: 0 → 1
+    2. Up   level: 1 → 2
+    3. Up   level: 2 → 3
+    4. Up   level: 3 → 4
+    5. Up   level: 4 → 5
+    state: {level: 5, ticks: 0}
+    replay: Formal.replay(~init, ~step, ~actions=[Up, Up, Up, Up, Up])
+```
+
+```text
+rule "no reset at the top" is broken by step 6, which was accepted:
+    1. Up      level: 0 → 1
+    2. Up      level: 1 → 2
+    3. Up      level: 2 → 3
+    4. Up      level: 3 → 4
+    5. Up      level: 4 → 5
+    6. Reset   level: 5 → 0
+    state before it: {level: 5, ticks: 0}
+    replay: Formal.replay(~init, ~step, ~actions=[Up, Up, Up, Up, Up, Reset])
+```
+
+## Table
+
+| | Up | Down | Tick | Reset |
+|---|---|---|---|---|
+| Empty | to Filling | rejected: empty | to Empty | to Empty |
+| Filling | to Filling; rejected: full | to Empty, Filling | to Filling | to Empty |
+
+Not complete: a sample of 1000 random runs of up to 50 steps (seed 0), so statuses and steps the runs did not take may be missing.
+
+## Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  %% Not complete: a sample of 1000 random runs of up to 50 steps (seed 0), so statuses and steps the runs did not take may be missing.
+  [*] --> Empty
+  Empty --> Filling: Up
+  Empty --> Empty: Tick, Reset
+  Filling --> Filling: Up, Tick, Down
+  Filling --> Empty: Down, Reset
+```
+
+# Meter: verifyCleanMeter
+
+Formal.sample checked 1000 random runs of up to 50 steps (seed 0), 63 states and 378 steps: 1 rule holds in them
+
+**Not complete:** this is a sample of 1000 random runs of up to 50 steps (seed 0): a rule that holds here held in every state those runs met.
+
+## Rules
+
+| Rule | Result |
+|---|---|
+| at most 8 | holds |
+
+# Meter: verifyPanickyMeter
+
+Formal.sample checked 1000 random runs of up to 50 steps (seed 0), 56 states and 294 steps: no rules
+
+**Not complete:** this is a sample of 1000 random runs of up to 50 steps (seed 0): a rule that holds here held in every state those runs met.
+
+## Problems
+
+```text
+step panicked after 4 steps: stuck at 3
+    1. Up     level: 0 → 1
+    2. Up     level: 1 → 2
+    3. Up     level: 2 → 3
+    4. Down   panicked
+    state before it: {level: 3, ticks: 0}
+    replay: Formal.replay(~init, ~step, ~actions=[Up, Up, Up, Down])
+```

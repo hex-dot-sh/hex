@@ -166,6 +166,8 @@ let testACorrectDoorHasNoProblems = () => {
       maxDepth: None,
       maxStates: 1000000,
       neverAccepted: ["Kick"],
+      runs: None,
+      seed: None,
     },
   )
 }
@@ -2383,4 +2385,228 @@ fn hex_verify_play_on_the_examples() {
         drop(player);
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// A meter for `Formal.sample` (FV15, D267 (aa), (ab)): a level from 0 to
+/// 8 and a clock that ticks by 1, 2 or 3 round 7. The rules break five
+/// steps deep, which a random run reaches by a longer way, ticks and all.
+const METER: &str = r#"pub type t = {level: int, ticks: int}
+
+pub type action = Up | Down | Tick(int) | Reset
+
+pub let make = (): t => {level: 0, ticks: 0}
+
+pub let step = (m: t, a: action): result<t, string> =>
+  switch a {
+  | Up => if m.level < 8 { Ok({...m, level: m.level + 1}) } else { Error("full") }
+  | Down => if m.level > 0 { Ok({...m, level: m.level - 1}) } else { Error("empty") }
+  | Tick(n) => Ok({...m, ticks: (m.ticks + n) % 7})
+  | Reset => Ok({level: 0, ticks: 0})
+  }
+"#;
+
+const METER_CHECKS: &str = r#"let actions = [Up, Down, Tick(1), Tick(2), Tick(3), Reset]
+
+let belowFive = ("below 5", (m: t) => m.level < 5)
+
+let noResetAtTheTop = (
+  "no reset at the top",
+  (m: t, a: action, _r: result<t, string>) => !(a == Reset && m.level == 5),
+)
+
+let status = (m: t) => if m.level == 0 { "Empty" } else { "Filling" }
+
+let verifyMeter = () =>
+  Formal.sample(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~always=[belowFive],
+    ~moves=[noResetAtTheTop],
+    ~title="Meter",
+    ~status,
+  )
+
+let verifyCleanMeter = () =>
+  Formal.sample(~init=make(), ~actions, ~step, ~always=[("at most 8", (m: t) => m.level <= 8)])
+
+let testTheTraceIsShrunkAndReplays = () => {
+  let report = Formal.sample(~init=make(), ~actions, ~step, ~always=[belowFive], ~moves=[noResetAtTheTop])
+  let found = Formal.problems(report)->Array.map(p => (p.rule, p.kind, p.steps, p.trace))
+  Test.equal(found, [
+    ("below 5", Formal.Always, 5, ["Up", "Up", "Up", "Up", "Up"]),
+    ("no reset at the top", Formal.Move, 6, ["Up", "Up", "Up", "Up", "Up", "Reset"]),
+  ])
+  // The `replay:` line, pasted.
+  Test.equal(
+    Formal.replay(~init=make(), ~step, ~actions=[Up, Up, Up, Up, Up]),
+    Ok({level: 5, ticks: 0}),
+  )
+  let b = Formal.bounds(report)
+  Test.equal(
+    (b.complete, b.runs, b.seed, b.maxDepth, b.maxStates),
+    (false, Some(1000), Some(0), None, 0),
+  )
+  // The same call makes the same runs.
+  let again = Formal.sample(~init=make(), ~actions, ~step, ~always=[belowFive], ~moves=[noResetAtTheTop])
+  Test.equal(Formal.page(again), Formal.page(report))
+  Test.equal(Formal.problems(again), Formal.problems(report))
+}
+
+let testAnotherSeed = () => {
+  let report = Formal.sample(~init=make(), ~actions, ~step, ~always=[belowFive], ~seed=7, ~runs=50, ~steps=20)
+  Test.equal(Formal.bounds(report).seed, Some(7))
+  Test.equal(Formal.problems(report)->Array.map(p => p.steps), [5])
+  Test.equal(Formal.page(report)->String.includes("50 random runs of up to 20 steps (seed 7)"), true)
+}
+
+let testTheCallersMistakes = () => {
+  let ran = (runs: int, steps: int) =>
+    Task.isolate(() => Formal.sample(~init=make(), ~actions, ~step, ~runs, ~steps))
+    ->Result.map(_ => ())
+    ->Result.mapError(p => p.message)
+  Test.equal(
+    ran(0, 50),
+    Error("Formal.sample: ~runs is 0: pass ~runs=1 or more, how many random runs to make (1000 when left out)"),
+  )
+  Test.equal(
+    ran(10, -1),
+    Error("Formal.sample: ~steps is -1: pass ~steps=1 or more, how many steps each run may take (50 when left out)"),
+  )
+  Test.equal(ran(1, 1), Ok())
+}
+
+// A panic is shrunk too: the same call, with the same message.
+let verifyPanickyMeter = () =>
+  Formal.sample(
+    ~init=make(),
+    ~actions,
+    ~step=(m, a) => if m.level == 3 && a == Down { panic("stuck at 3") } else { step(m, a) },
+    ~within=(m: t) => m.level < 7,
+  )
+"#;
+
+#[test]
+fn formal_sample_finds_a_deep_bug_with_a_short_trace() {
+    // FV15, D267 (aa), (ab): random runs from a fixed seed, the same rules,
+    // each problem's trace shrunk, and the same report as `verify`.
+    let dir = package(
+        "formal-sample",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/meter.hex", METER),
+            ("src/meter.test.hex", METER_CHECKS),
+        ],
+    );
+    // The model checks with problems fail `hex test`; the tests pass.
+    let all = hex_test(&dir);
+    assert_eq!(all.stderr, "");
+    assert_eq!(all.status, 1, "{}", all.stdout);
+    assert!(
+        all.stdout
+            .ends_with("FAIL  formal-sample  2 of 6 tests failed  <t>\n"),
+        "{}",
+        all.stdout
+    );
+    // The problems, shrunk to five steps, and the same text each time.
+    let meter = hex_test_with(&dir, &["-run", "verifyMeter"]);
+    assert_eq!(meter.status, 1, "{}", meter.stdout);
+    insta::assert_snapshot!("sample_meter", meter.stdout);
+    assert_eq!(
+        hex_test_with(&dir, &["-run", "verifyMeter"]).stdout,
+        meter.stdout
+    );
+    let panicky = hex_test_with(&dir, &["-run", "verifyPanickyMeter"]);
+    assert_eq!(panicky.stderr, "");
+    assert_eq!(panicky.status, 1, "{}", panicky.stdout);
+    insta::assert_snapshot!("sample_panicky_meter", panicky.stdout);
+    // A model with no problem: how far the runs went, never "every
+    // reachable state".
+    let clean = hex_test_with(&dir, &["-run", "verifyCleanMeter"]);
+    assert_eq!(clean.status, 0, "{}", clean.stdout);
+    assert_eq!(
+        clean.stdout,
+        "Formal.sample checked 1000 random runs of up to 50 steps (seed 0), 63 states \
+         and 378 steps: 1 rule holds in them\n\
+         ok    formal-sample  1 test  <t>\n",
+    );
+    // Built with LLVM, the same runs and the same text.
+    if cfg!(feature = "llvm") {
+        for check in ["verifyMeter", "verifyPanickyMeter", "verifyCleanMeter"] {
+            let debug = hex_test_with(&dir, &["-run", check]);
+            let release = hex_test_with(&dir, &["-release", "-run", check]);
+            assert_eq!(release.stdout, debug.stdout, "{check}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hex_verify_writes_and_plays_a_sample() {
+    // D267 (aa): `hex verify`, `--json` and `--play` read a sample's report
+    // as they read any report; it says it is a sample.
+    let dir = package(
+        "formal-sample-verify",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/meter.hex", METER),
+            ("src/meter.test.hex", METER_CHECKS),
+        ],
+    );
+    let pages = hex_verify(&dir, &[]);
+    assert_eq!(pages.status, 1, "{}", pages.stderr);
+    assert!(
+        !pages.stdout.contains("every reachable"),
+        "{}",
+        pages.stdout
+    );
+    assert!(!pages.stdout.contains("verified"), "{}", pages.stdout);
+    insta::assert_snapshot!("sample_verify_pages", pages.stdout);
+    let json = hex_verify(&dir, &["--json"]);
+    assert_eq!(json.status, 1, "{}", json.stderr);
+    let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    let meter = &value["checks"][0];
+    assert_eq!(meter["function"], "verifyMeter");
+    assert_eq!(meter["bounds"]["runs"], 1000);
+    assert_eq!(meter["bounds"]["seed"], 0);
+    assert_eq!(meter["bounds"]["complete"], false);
+    insta::assert_snapshot!(
+        "sample_verify_json",
+        serde_json::to_string_pretty(meter).unwrap()
+    );
+    // The player lists the sample and plays the shrunk trace of each
+    // problem: `Up` is position 0 of `~actions`, `Reset` 5.
+    let player = play(&dir, &[]);
+    let (status, list) = get(&player, "/");
+    assert_eq!(status, 200);
+    assert!(
+        list.contains(r#"<a class="bad" href="/verifyMeter#problems">2 problems</a>"#),
+        "{list}"
+    );
+    let (_, start) = get(&player, "/verifyMeter");
+    assert!(
+        page_text(&start)
+            .contains("Meter Formal.sample checked 1000 random runs of up to 50 steps (seed 0)"),
+        "{start}"
+    );
+    let problems = section(&start, "problems");
+    for link in [
+        r#"<a href="/verifyMeter?t=0.0.0.0.0">play it</a>"#,
+        r#"<a href="/verifyMeter?t=0.0.0.0.0.5">play it</a>"#,
+    ] {
+        assert!(problems.contains(link), "{link}: {problems}");
+    }
+    let (status, broken) = get(&player, "/verifyMeter?t=0.0.0.0.0");
+    assert_eq!(status, 200);
+    let text = page_text(&broken);
+    assert!(text.contains("broken below 5"), "{text}");
+    assert!(
+        text.contains("This is the trace of rule \"below 5\"."),
+        "{text}"
+    );
+    let (_, reset) = get(&player, "/verifyMeter?t=0.0.0.0.0.5");
+    let text = page_text(&reset);
+    assert!(text.contains("broken no reset at the top"), "{text}");
+    drop(player);
+    let _ = std::fs::remove_dir_all(&dir);
 }

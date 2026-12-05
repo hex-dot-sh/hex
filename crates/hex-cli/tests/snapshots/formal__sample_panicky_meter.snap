@@ -1,0 +1,16 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: panicky.stdout
+---
+Formal.sample checked 1000 random runs of up to 50 steps (seed 0), 56 states and 294 steps: no rules
+
+step panicked after 4 steps: stuck at 3
+    1. Up     level: 0 → 1
+    2. Up     level: 1 → 2
+    3. Up     level: 2 → 3
+    4. Down   panicked
+    state before it: {level: 3, ticks: 0}
+    replay: Formal.replay(~init, ~step, ~actions=[Up, Up, Up, Down])
+--- FAIL: verifyPanickyMeter
+    src/meter.test.hex:73:5: the report has 1 problem, printed above: a panic in step
+FAIL  formal-sample  1 of 1 test failed  <t>

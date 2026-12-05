@@ -1,0 +1,134 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: "serde_json::to_string_pretty(meter).unwrap()"
+---
+{
+  "at": "src/meter.test.hex:12:5",
+  "bounds": {
+    "complete": false,
+    "depth": 1,
+    "levels": [
+      1,
+      4,
+      7,
+      7,
+      5,
+      7,
+      6,
+      6,
+      5,
+      5,
+      4,
+      3,
+      3
+    ],
+    "maxDepth": null,
+    "maxStates": 0,
+    "neverAccepted": [],
+    "runs": 1000,
+    "seed": 0,
+    "states": 63,
+    "steps": 378
+  },
+  "diagram": "stateDiagram-v2\n  direction LR\n  %% Not complete: a sample of 1000 random runs of up to 50 steps (seed 0), so statuses and steps the runs did not take may be missing.\n  [*] --> Empty\n  Empty --> Filling: Up\n  Empty --> Empty: Tick, Reset\n  Filling --> Filling: Up, Tick, Down\n  Filling --> Empty: Down, Reset\n",
+  "function": "verifyMeter",
+  "holds": false,
+  "module": "Meter",
+  "moves": [
+    {
+      "action": "Up",
+      "from": "Empty",
+      "to": "Filling"
+    },
+    {
+      "action": "Tick",
+      "from": "Empty",
+      "to": "Empty"
+    },
+    {
+      "action": "Reset",
+      "from": "Empty",
+      "to": "Empty"
+    },
+    {
+      "action": "Up",
+      "from": "Filling",
+      "to": "Filling"
+    },
+    {
+      "action": "Down",
+      "from": "Filling",
+      "to": "Empty"
+    },
+    {
+      "action": "Tick",
+      "from": "Filling",
+      "to": "Filling"
+    },
+    {
+      "action": "Reset",
+      "from": "Filling",
+      "to": "Empty"
+    },
+    {
+      "action": "Down",
+      "from": "Filling",
+      "to": "Filling"
+    }
+  ],
+  "problems": [
+    {
+      "kind": "Always",
+      "message": "rule \"below 5\" is broken after 5 steps:\n    1. Up   level: 0 → 1\n    2. Up   level: 1 → 2\n    3. Up   level: 2 → 3\n    4. Up   level: 3 → 4\n    5. Up   level: 4 → 5\n    state: {level: 5, ticks: 0}\n    replay: Formal.replay(~init, ~step, ~actions=[Up, Up, Up, Up, Up])",
+      "rule": "below 5",
+      "state": "{level: 5, ticks: 0}",
+      "steps": 5,
+      "trace": [
+        "Up",
+        "Up",
+        "Up",
+        "Up",
+        "Up"
+      ]
+    },
+    {
+      "kind": "Move",
+      "message": "rule \"no reset at the top\" is broken by step 6, which was accepted:\n    1. Up      level: 0 → 1\n    2. Up      level: 1 → 2\n    3. Up      level: 2 → 3\n    4. Up      level: 3 → 4\n    5. Up      level: 4 → 5\n    6. Reset   level: 5 → 0\n    state before it: {level: 5, ticks: 0}\n    replay: Formal.replay(~init, ~step, ~actions=[Up, Up, Up, Up, Up, Reset])",
+      "rule": "no reset at the top",
+      "state": "{level: 5, ticks: 0}",
+      "steps": 6,
+      "trace": [
+        "Up",
+        "Up",
+        "Up",
+        "Up",
+        "Up",
+        "Reset"
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "holds": false,
+      "kind": "always",
+      "name": "below 5",
+      "result": "broken after 5 steps"
+    },
+    {
+      "holds": false,
+      "kind": "moves",
+      "name": "no reset at the top",
+      "result": "broken by step 6"
+    }
+  ],
+  "statuses": [
+    "Empty",
+    "Filling"
+  ],
+  "summary": "Formal.sample checked 1000 random runs of up to 50 steps (seed 0), 63 states and 378 steps: 2 of 2 rules broken",
+  "table": "| | Up | Down | Tick | Reset |\n|---|---|---|---|---|\n| Empty | to Filling | rejected: empty | to Empty | to Empty |\n| Filling | to Filling; rejected: full | to Empty, Filling | to Filling | to Empty |\n\nNot complete: a sample of 1000 random runs of up to 50 steps (seed 0), so statuses and steps the runs did not take may be missing.\n",
+  "title": "Meter",
+  "views": [],
+  "warnings": [],
+  "witnesses": []
+}

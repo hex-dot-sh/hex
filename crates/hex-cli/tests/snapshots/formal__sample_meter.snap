@@ -1,0 +1,27 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: meter.stdout
+---
+Formal.sample checked 1000 random runs of up to 50 steps (seed 0), 63 states and 378 steps: 2 of 2 rules broken
+
+rule "below 5" is broken after 5 steps:
+    1. Up   level: 0 → 1
+    2. Up   level: 1 → 2
+    3. Up   level: 2 → 3
+    4. Up   level: 3 → 4
+    5. Up   level: 4 → 5
+    state: {level: 5, ticks: 0}
+    replay: Formal.replay(~init, ~step, ~actions=[Up, Up, Up, Up, Up])
+
+rule "no reset at the top" is broken by step 6, which was accepted:
+    1. Up      level: 0 → 1
+    2. Up      level: 1 → 2
+    3. Up      level: 2 → 3
+    4. Up      level: 3 → 4
+    5. Up      level: 4 → 5
+    6. Reset   level: 5 → 0
+    state before it: {level: 5, ticks: 0}
+    replay: Formal.replay(~init, ~step, ~actions=[Up, Up, Up, Up, Up, Reset])
+--- FAIL: verifyMeter
+    src/meter.test.hex:12:5: the report has 2 problems, printed above: rule "below 5" and rule "no reset at the top"
+FAIL  formal-sample  1 of 1 test failed  <t>
