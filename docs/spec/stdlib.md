@@ -47,6 +47,7 @@ Core holds the modules every file sees. `Json`, `Console`, `Task`, `Shared`, `Sh
 | `Iter` | Lazy iterators, fused into plain loops in a release build. Sources: `fromArray`, `fromMap`, `fromSet`, `range`, `fromChannel`; stages: `map`, `filter`, `take`, `skip`, `takeWhile`, `flatMap`, `zip` (with an array), `enumerate`; ends, which run the iterator: `forEach`, `reduce`, `find`, `some`, `every`, `toArray`, and `for x in` (D157) |
 | Standard traits | `Eq`, `Ord`, `Hash`, `Show`, `Num`, `Iterable`, `From` (Language reference, section 8) |
 | `Fields`, `Constructors` | The intrinsics of a derive written in Hex: reading and building a value field by field and constructor by constructor (Language reference, section 8; not built yet) |
+| `Type` | `Type.t<'a>`, a witness of a type that holds nothing when the program runs, given to a derive as `f.type`, and `Type.make()`, its type from an annotation (Language reference, section 8; D335; not built yet) |
 | `Error` | Application errors: a message with a chain of causes, built with context and fail (see Errors below) |
 
 ### JavaScript names

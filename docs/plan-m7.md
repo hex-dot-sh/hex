@@ -263,6 +263,7 @@ ditulis, dari `docs/decisions.md` saat itu:
 | D325 | diputuskan (a), 2026-12-04 | template string beberapa baris, mengubah D23 (T443, lalu T446) |
 | D326 | diputuskan (a), 2026-12-04 | isi file saat compile: nama, modul, satu file atau folder (T443, lalu T447) |
 | D327 | diputuskan (c), 2026-12-04 | `hex new` dan `hex init`: isi paket baru dan templatnya (T443, lalu T448) |
+| D335 (rincian F1) | diputuskan, 2026-12-05 | `derive` kata kunci; field `?` sama dengan field `option<...>` di mana pun (derive, `Fields.list` dengan `~optional=`, JSON tanpa `null`); `Type.t` dan `Type.make()` di modul inti `Type`; `self.name`; `tryBuild` memberi `result<self, 'e>` (T406–T409, T413) |
 | letak grammar tree-sitter | diputuskan, 2026-12-05 | di repo ini (`editors/tree-sitter-hex/`), `src/parser.c` di-commit (ABI 14), `tree-sitter-cli` 0.25.10 sebagai devDependency di folder itu (T440; T441) |
 | nama penerbit ekstensi | belum ditulis | publisher di Marketplace dan Open VSX, lisensi dan ikon (T439) |
 
@@ -669,7 +670,11 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
   yang ada lolos sesudah ejaannya diganti, tanpa perubahan lain; A/B
   pada `bench/json`
   dan benchmark HTTP/JSON terhadap angka sesudah T255, dicatat di
-  `docs/bench/m7.md`; `bench/check.sh --stats-only`. Waktu `hex build`
+  `docs/bench/m7.md`; `bench/check.sh --stats-only`. **D335:** field
+  `option<...>` tanpa `?` sama dengan field `?`, jadi `None` menghilangkan
+  kuncinya untuk keduanya (tidak ada `null`), mengubah perilaku
+  `option` sekarang; tabel JSON di reference §8 ikut diubah di sini.
+  Waktu `hex build`
   untuk `examples/m6/` dan `site/web` dibanding angka dasar T410
   (D322): kalau lebih lambat dari batas yang ditulis di sana, sebabnya
   dicari sebelum `check/json.rs` dihapus, dan kalau tidak teratasi itu

@@ -184,6 +184,7 @@ Masih di sini (2026-11-14):
 | D332 | menunggu konfirmasi | satu alokasi yang lebih besar dari memori fisik mesin adalah `out of memory` (D214), juga di sistem yang overcommit; sudah dibuat di R23 (sisa B6) |
 | D333 | diputuskan | Damaera 2026-12-04, semua sesuai usulan; bentuk API pustaka test halaman (T420, D188): modul test `PageTest`, sesi sebagai nilai (`visit`, `goto`), pemeriksaan yang mengembalikan `unit`, pencarian `Role`, `Any`, `Label`, `Text` dan `Css` bertipe, halaman dibaca dari `Html.t` lewat `Html.nodes` (D324), cookie, redirect dan CSRF seperti browser, pemicu, swap dan header htmx 4, baris kegagalan dari compiler, kosakata bersama `Ui` (M7, T445, T421–T424; M8, T305a) |
 | D334 | diputuskan | Damaera 2026-12-05, semua sesuai usulan; bentuk replikasi di atas Turso (T431, D312): log logis MVCC yang ditangkap di io penulis dan diterapkan replica lewat `turso_sync_engine`; driver ke `turso_core` (mengubah D198 P2); `~replication` saat `connect`; token wajib, TLS kalau diminta; salinan awal otomatis; tulis di replica ditolak; `Turso.position` dan `waitFor`; asinkron; ganti penulis lewat nyala ulang (M7, T432–T434) |
+| D335 | diputuskan | Damaera 2026-12-05; rincian deriving buatan pengguna (F1): `derive` kata kunci; field `?` dan field `option<...>` sama di mana pun (derive, JSON tanpa `null`), `Fields.list` dengan `~optional=`; modul inti `Type` dengan `Type.make()`; `self.name`; `tryBuild` memberi `result<self, 'e>` |
 
 ---
 
@@ -12725,3 +12726,80 @@ Masih di sini (2026-11-14):
   (k) (1), tetap `=0.8.4` tanpa fitur `sync`; (l) (1), F7 lanjut.
 - **Status:** diputuskan (Damaera, 2026-12-05); T431 selesai. Dibangun
   di T432–T434
+
+## [2026-12-05] D335. Rincian deriving buatan pengguna yang tidak dijawab spec (F1, rincian D329)
+- **Konteks:** T405 menulis spec D329 dan sengaja membiarkan beberapa hal
+  untuk tugasnya (catatan hasil T405): apakah `derive` kata kunci yang
+  dicadangkan, nilai hasil `Fields.list` dan `Constructors.list`, tipe
+  hasil `tryBuild`, apakah `list` menerima `~optional=`, modul `Type.t`,
+  cara membaca nama tipe, dan alias `opaque`. Teks T407 di rencana juga
+  berbeda dari spec: rencana memberi `~optional=` kepada `list`
+  ("masing-masing dengan `~optional=`"), spec hanya kepada `map`,
+  `fold`, `build` dan `tryBuild`.
+- **(a) `derive` sebagai kata.**
+  - (1) Kata kunci yang dicadangkan, ditambahkan ke daftar reference §1
+    di samping `impl` dan `trait`. Tidak ada nama `derive` di `lib/`,
+    `examples/`, `site/` atau `bench/`. Grammar editor dan pesan error
+    sederhana: `derive` selalu memulai item.
+  - (2) Kata kontekstual: `derive` memulai item hanya di awal item dan
+    diikuti nama huruf besar; di tempat lain tetap nama biasa.
+  - Di kedua pilihan `record` dan `variant` sesudah `for` bukan kata
+    kunci: keduanya hanya berarti bentuk di kepala `derive`, dan
+    `record` dipakai sebagai nama variabel.
+  - **Usulan:** (1).
+- **(b) `Fields.list` dan `Constructors.list`.**
+  - (1) Hasilnya `array<x>`, seperti `Fields.map`, dan `Fields.list`
+    menerima `~optional=` seperti keempat intrinsik lain (teks T407): di
+    lambda kedua `f.type` adalah `Type.t<'field>` dengan `'field` tipe
+    yang ditulis (`int` untuk `age?: int`). Spec §8 diubah.
+  - (2) `array<x>`, tanpa `~optional=` (spec sekarang): field opsional
+    masuk sebagai `Type.t<option<int>>` dengan `f.optional` `true`.
+  - **Usulan:** (1): skema OpenAPI (T427) membedakan `age?: int` (tidak
+    wajib, `integer`) dari `age: option<int>` (wajib, boleh `null`), dan
+    dengan (2) ia harus membuka `option` lewat trait.
+- **(c) `Type.t`.**
+  - (1) Modul inti `Type` dengan `opaque type t<'a>` (tanpa isi saat
+    jalan) dan `Type.make: unit => t<'a>`, tipenya dari anotasi seperti
+    `Json.fromJson`: `let w: Type.t<user> = Type.make()`. Di dalam derive
+    saksi datang dari `f.type`.
+  - (2) Tipe di modul `Fields` (`Fields.type_<'a>`), tanpa pembuat di
+    luar derive.
+  - **Usulan:** (1): `hex api` (T427) memanggil `Http.Schema.schema`
+    untuk tipe kontrak dari kode Hex biasa, di luar derive.
+- **(d) Nama tipe dan `tryBuild`.**
+  - Nama tipe untuk pesan: `self.name`, `string`, seperti modul tipe
+    menulisnya (`user`, `t`), di samping `self.attrs`.
+  - `Fields.tryBuild(f => r)` dengan `r: result<'field, 'e>` memberi
+    `result<self, 'e>`; di dalam `Constructors.find` hasilnya ikut
+    dibungkus `option`.
+  - **Usulan:** keduanya seperti di atas.
+- **Tidak ditanyakan, ikut perilaku sekarang:** derive buatan pengguna
+  pada alias (juga `opaque type id = int`) adalah error di `@deriving`
+  ("a derive needs a record or a variant"), seperti `@deriving(Json)`
+  hari ini; tipe `opaque` yang isinya record atau varian dibaca derive
+  atas izin `@deriving` (D329 butir 6). `f.optional` berarti field yang
+  ditulis dengan `?`; field bertipe `option<...>` tanpa `?` tidak.
+- **Yang harus diubah kalau diputuskan:** reference §1 kalau (a) (1);
+  reference §8 dan stdlib §3 (`Type`, hasil `list`, `self.name`,
+  `tryBuild`); `docs/plan-m7.md` T406–T409.
+- **Keputusan (Damaera, 2026-12-05):**
+  - (a) (1): `derive` kata kunci yang dicadangkan.
+  - (b) berbeda dari kedua pilihan: "`age?: int` dan `age: option<int>`
+    harusnya sama, di semua tempat; di Hex harusnya tidak ada `null`".
+    Jadi:
+    - bagi derive, field yang ditulis `?` dan field bertipe
+      `option<...>` sama: `f.optional` `true`, keduanya masuk lambda
+      `~optional=` dengan `'field` tipe di dalam `option`, dan `Fields.list`
+      juga menerima `~optional=` (F1, T407);
+    - di JSON, `None` menghilangkan kuncinya untuk keduanya, tidak ditulis
+      `null`; `@deriving(Json)` sekarang menulis `null` untuk field
+      `option<...>` tanpa `?`, jadi T413 mengubah perilaku itu (bukan
+      bagian F1);
+    - "di semua tempat" juga menyentuh bahasa: apakah field `option<...>`
+      tanpa `?` boleh ditinggalkan di literal record (reference §7) belum
+      dijadwalkan; dicatat untuk ditempatkan Damaera (bukan F1).
+  - (c) (1): modul inti `Type`, `Type.t<'a>` dan `Type.make()`.
+  - (d) sesuai usulan: `self.name`, dan `tryBuild` memberi `result<self,
+    'e>`.
+- **Status:** diputuskan (Damaera, 2026-12-05). Dibangun di T406 (kata
+  kunci) dan T407–T409
