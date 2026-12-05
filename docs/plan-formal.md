@@ -160,6 +160,7 @@ D267 dan D268 dijawab Damaera pada 2026-12-01 (FV1; lihat
 | D267 (w) | `hex verify` tahu status dari `Formal.verify`: `~status` dan `~title` yang boleh dikosongkan, diingat laporannya; `page`, `table`, `diagram` dan `paths` memakainya kalau tidak diberi yang lain. Tanpa `~status`, halamannya hanya aturan dan batas | FV13 |
 | D267 (x) | Arti status dan aksi dari doc comment konstruktor ((j)) menyusul sesudah refleksi M7, bersama FV8 | FV13b |
 | D267 (y) | Reducer akar memberi beberapa tampilan status lewat `~views: array<(string, 's => string)>` di `Formal.verify`; `~status` tetap untuk model satu mesin | FV27 |
+| D267 (z) | Sebuah tampilan `~views` hanya menggambar perpindahannya sendiri: langkah yang mengubah statusnya, kolom dinamai dari rangkaian konstruktor aksi, kolom yang tidak pernah memindahkannya dibuang; `~status` dan `Formal.table`/`diagram`/`paths` tidak berubah | FV27b |
 | D268 | File test membaca field dan konstruktor tipe `opaque` modulnya; compiler diubah | FV9 |
 
 (k) sampai (o) dijawab 2026-12-04, sesudah percobaan contoh-mail,
@@ -1013,6 +1014,66 @@ Cara kerjanya (D267 (r) sampai (t)):
     contoh menulis `Member7` untuk `LoggedIn(7)`; (5) di panel browser
     selebar 760 px panelnya satu kolom, berdampingan baru di layar
     lebar.
+- [x] **FV27b: Apa yang digambar sebuah tampilan.** Menutup celah (1)
+  dan (2) FV27 (D267 (z), dijawab 2026-12-05): sebuah tampilan `~views`
+  hanya menggambar perpindahannya sendiri.
+
+  Catatan hasil FV27b (2026-12-05; subagent Opus, sekitar 162 ribu
+  token; diff-nya ditinjau dan halamannya dilihat di browser di sesi
+  ini):
+  - **Aturan:** di tabel, diagram dan `moves` sebuah tampilan, yang
+    digambar hanya langkah yang diterima dan mengubah status tampilan
+    itu. Langkah yang membiarkannya, penolakan dan panic tidak digambar.
+    Kolom dinamai dari rangkaian konstruktor aksi seperti ditulis
+    `Show`, tanpa nilai muatannya (`Browser("s1", OnOrder(1,
+    Checkout))` menjadi `Browser OnOrder Checkout`); kolom yang tidak
+    pernah memindahkan tampilan itu dibuang. Tampilan yang tidak pernah
+    berpindah punya tabel tanpa kolom aksi.
+  - **Yang bukan konstruktor** (bacaan subagent, masuk spec): isi string
+    dan char, nama bertitik (`Map.fromEntries`, `Set.fromArray`, cara
+    `Show` menulis `Map` dan `Set`), `NaN` dan `Infinity`. `Some` dan
+    `None` ikut dihitung. Aksi tanpa konstruktor dinamai seperti
+    sebelumnya.
+  - **Tidak berubah:** semua yang digambar dari `~status` (halaman, JSON
+    dan pemain model satu mesin sama byte demi byte; snapshot lamanya
+    tidak berubah), dan `Formal.table`, `Formal.diagram`, `Formal.paths`,
+    juga kalau diberi fungsi sebuah tampilan sebagai `~status`.
+  - **Pemain:** tautan di baris status sekarang mengambil aksi pertama
+    `~actions` yang rangkaian konstruktornya sama dengan kolom, diterima
+    di keadaan ini, dan membawa tampilan itu ke status tersebut. Sel
+    tampilan tidak punya tooltip penolakan. Bagian `#views` punya
+    kalimat sendiri; panel `status` (kalau `~status` juga diberikan)
+    tetap memakai aturan dan kalimat tabel status.
+  - **Contoh `order` `App`:** "order 1" dan "order 2" masing-masing 7
+    kolom (sebelumnya 3), "session s1" dan "session s2" 2 kolom (`Browser
+    InSession Login`, `Browser InSession Logout`). `jsonstore` `App`: 2
+    kolom per tampilan.
+  - **Test:** `formal_views_draw_each_machine_of_a_model` diperbarui
+    (snapshot `formal__verify_hall.snap`); baru:
+    `formal_views_draw_only_their_moves` dengan snapshot
+    `formal__verify_desk.snap` (rangkaian tiga konstruktor, muatan
+    string berisi huruf besar dan kurung, kolom yang dibuang, tampilan
+    yang tidak berpindah, tanpa panah ke diri sendiri, `moves` di JSON,
+    tautan pemain yang melewati aksi sekolom yang tidak memindahkan
+    tampilan).
+  - **Dilihat di browser (sesi ini, `order` `App`):** empat panel dengan
+    kolom baru, tanpa sel yang menunjuk ke statusnya sendiri; diagram
+    tanpa panah ke diri sendiri; tautan "Cancelled" di panel "order 1"
+    memindahkan hanya tampilan itu dan halaman tetap di tempatnya;
+    `Checkout` dari keadaan awal bukan tautan karena ditolak
+    (`LoginRequired`).
+  - **Tidak ada perubahan di runtime atau codegen.**
+  - **Cek sebelum commit:** macOS `cargo test` penuh 1258 lolos, 0
+    gagal; `cargo fmt` dan `cargo clippy` bersih.
+  - **Celah:** (1) aksi milik tampilan itu yang tidak mengubah statusnya
+    tidak terlihat di tampilan (dari status saja tidak bisa dibedakan
+    dari aksi mesin lain); (2) muatan berupa variant ikut memecah kolom
+    (`Login(Member(Gold))` menjadi `Login Member Gold`), jadi aksi
+    dengan banyak nilai variant bisa memberi banyak kolom; (3) tabel
+    "order 1" (7 kolom, judul tiga kata) lebih lebar dari panelnya dan
+    digulir di dalam panel; (4) bagian aksi pemain masih dikelompokkan
+    per konstruktor terluar (`Browser 5/34`); celah (3) sampai (5) FV27
+    tetap.
 - [ ] **FV28: Halaman statis** (`hex verify --html <folder>`): halaman
   spec sebagai HTML, dan graf yang sudah dijelajah supaya bisa diklik
   di dalam batasnya tanpa server. Hanya untuk dunia kecil (35 ribu

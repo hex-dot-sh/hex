@@ -125,9 +125,13 @@ status, gives `~views` instead, one for each order (`order 1`, its status)
 and one for each session (`session s1`: `Anonymous`, `Member7` or
 `Member8`), so its page, under the title
 `App: verifyRulesHoldInEveryReachableApp`, has a table and a diagram for
-each. Its actions are grouped by who sends them, so their columns are
-`Browser`, `System` and `Provider`. The exit status is 1 when a rule is
-broken, so it can be a gate as `hex test` is.
+each. A view draws only the steps that change its status: the other
+machine's steps leave it as it was. Its columns are named by the
+constructors of the action, so `Browser("s1", OnOrder(1, Checkout))` is
+the column `Browser OnOrder Checkout`, and a column no step of which moves
+the view is left out: the table of `session s1` has only `Browser
+InSession Login` and `Browser InSession Logout`. The exit status is 1 when
+a rule is broken, so it can be a gate as `hex test` is.
 
 ## Playing the model
 

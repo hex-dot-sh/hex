@@ -2002,9 +2002,13 @@ let testTheReadersDrawByAView = () => {
   )
   let page = Formal.page(report)
   Test.equal(page->String.includes("\n## Table\n"), false)
-  Test.equal(page->String.includes(`### Table\n\n${Formal.table(report, ~status=door)}`), true)
-  Test.equal(page->String.includes(`### Table\n\n${Formal.table(report, ~status=light)}`), true)
-  Test.equal(page->String.includes(Formal.diagram(report, ~status=light)), true)
+  // A view draws only its moves (D267 (z)); a reader given a view's
+  // function draws it as a status, every step and every outcome.
+  Test.equal(page->String.includes(`### Table\n\n| | Open | Close |\n`), true)
+  Test.equal(page->String.includes(`### Table\n\n| | Switch |\n`), true)
+  Test.equal(page->String.includes("On --> On"), false)
+  Test.equal(Formal.table(report, ~status=door)->String.includes("| | Open | Close | Switch |\n"), true)
+  Test.equal(Formal.diagram(report, ~status=light)->String.includes("On --> On: Open, Close\n"), true)
 }
 "###;
 
@@ -2051,12 +2055,29 @@ fn formal_views_draw_each_machine_of_a_model() {
     assert_eq!(checks[1]["statuses"][0], "ShutOff");
     let door = &checks[0]["views"][0];
     assert_eq!(door["statuses"], serde_json::json!(["Shut", "Open"]));
+    // Only the moves that change the view's status (D267 (z)).
     assert_eq!(
-        door["moves"][1],
-        serde_json::json!({"from": "Shut", "action": "Open", "to": "Open"})
+        door["moves"],
+        serde_json::json!([
+            {"from": "Shut", "action": "Open", "to": "Open"},
+            {"from": "Open", "action": "Close", "to": "Shut"},
+        ])
     );
     let light = &checks[1]["views"][1];
     assert_eq!(light["statuses"], serde_json::json!(["Off", "On"]));
+    assert_eq!(
+        light["moves"],
+        serde_json::json!([
+            {"from": "Off", "action": "Switch", "to": "On"},
+            {"from": "On", "action": "Switch", "to": "Off"},
+        ])
+    );
+    // With `~status` too, its moves are those of every accepted step.
+    assert!(
+        checks[1]["moves"].as_array().unwrap().len() == 7,
+        "{}",
+        checks[1]
+    );
     // A view's table and diagram are those of its part of the page.
     for field in ["table", "diagram"] {
         assert!(
@@ -2097,21 +2118,24 @@ fn formal_views_draw_each_machine_of_a_model() {
     assert!(light.contains(&marked("On")), "{light}");
     assert!(door.contains("\n  class Shut current</pre>"), "{door}");
     assert!(light.contains("\n  class On current</pre>"), "{light}");
-    // In the door's row, the light is on, so `Open` opens the door; in the
-    // light's row, `Open` keeps the light on.
+    // In the door's row, the light is on, so `Open` opens the door; the
+    // light's table has only `Switch`, which switches it off. A view's
+    // cells say no rejection (D267 (z)).
     assert!(
-        door.contains(r#"<td title="rejected: Dark"><a href="/verifyHall?t=2.0">Open</a></td>"#),
+        door.contains(r#"<td><a href="/verifyHall?t=2.0">Open</a></td>"#),
         "{door}"
-    );
-    assert!(
-        light.contains(
-            r#"<td title="rejected: AlreadyOpen"><a href="/verifyHall?t=2.0">On</a></td>"#
-        ),
-        "{light}"
     );
     assert!(
         light.contains(r#"<td><a href="/verifyHall?t=2.2">Off</a></td>"#),
         "{light}"
+    );
+    assert!(!light.contains(">Open</th>"), "{light}");
+    for panel in [door, light] {
+        assert!(!panel.contains(r#"title="rejected"#), "{panel}");
+    }
+    assert!(
+        lit.contains("A dot: it does not move it from there."),
+        "{lit}"
     );
     // Followed, the door's link opens the door and the light stays on; the
     // light's switches it off and the door stays shut.
@@ -2150,12 +2174,162 @@ fn formal_views_draw_each_machine_of_a_model() {
         status.contains(r#"<td><a href="/verifyHallWithAStatus?t=2.0">OpenOn</a></td>"#),
         "{status}"
     );
+    // The status panel keeps every outcome, and says so.
+    assert!(
+        status.contains(r#"<td title="rejected: AlreadyShut">"#),
+        "{status}"
+    );
+    assert!(
+        status.contains("A dot: none is accepted there (hover for the errors)."),
+        "{status}"
+    );
     assert!(both.find(r#"id="view-status""#) < both.find(r#"id="view-0""#));
     assert!(!both.contains(r#"id="table""#), "{both}");
     assert_eq!(
         both.matches(r#"<script type="module">"#).count(),
         1,
         "{both}"
+    );
+    drop(player);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A desk whose actions nest three constructors deep, one carrying a string
+/// with upper case words and a parenthesis, for what a view draws.
+const DESK: &str = r#"pub type t = {one: bool, two: bool, said: bool}
+
+pub type op = Open | Close
+
+pub type request = OnTicket(int, op) | Say(string)
+
+pub type action = Front(string, request) | Back(request)
+
+pub type error = AlreadyOpen | AlreadyShut
+
+pub let make = (): t => {one: false, two: false, said: false}
+
+let ticket = (d: t, n: int, o: op): result<t, error> => {
+  let now = if n == 1 { d.one } else { d.two }
+  switch o {
+  | Open if now => Error(AlreadyOpen)
+  | Close if !now => Error(AlreadyShut)
+  | _ => {
+    let next = o == Open
+    Ok(if n == 1 { {...d, one: next} } else { {...d, two: next} })
+  }
+  }
+}
+
+pub let step = (d: t, a: action): result<t, error> =>
+  switch a {
+  | Front(_, OnTicket(n, o)) | Back(OnTicket(n, o)) => ticket(d, n, o)
+  | Front(_, Say(_)) | Back(Say(_)) => Ok({...d, said: true})
+  }
+"#;
+
+/// Ticket 2's opening comes first, so that a link of ticket 1's table
+/// must skip it.
+const VERIFY_DESK: &str = r###"let actions = [
+  Front("s1", OnTicket(2, Open)),
+  Front("s1", OnTicket(1, Open)),
+  Front("s1", OnTicket(1, Close)),
+  Back(OnTicket(1, Close)),
+  Front("s1", Say("Hello (World) Again")),
+  Back(Say("X")),
+]
+
+let verifyDesk = () =>
+  Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~views=[
+      ("ticket 1", d => if d.one { "Open" } else { "Shut" }),
+      ("chat", d => if d.said { "Said" } else { "Quiet" }),
+      ("desk", _ => "Desk"),
+    ],
+    ~title="Desk",
+  )
+"###;
+
+#[test]
+fn formal_views_draw_only_their_moves() {
+    // FV27b, D267 (z): a view draws only the steps that change its status,
+    // in columns named by the action's constructor path, a column that
+    // never moves it left out; no rejection, no panic, no arrow to itself.
+    let dir = package(
+        "formal-desk",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/desk.hex", DESK),
+            ("src/desk.test.hex", VERIFY_DESK),
+        ],
+    );
+    let pages = hex_verify(&dir, &[]);
+    assert_eq!(pages.status, 0, "{}", pages.stderr);
+    insta::assert_snapshot!("verify_desk", pages.stdout);
+    let page = &pages.stdout;
+    assert!(
+        page.contains("| | Front OnTicket Open | Front OnTicket Close | Back OnTicket Close |\n"),
+        "{page}"
+    );
+    assert!(page.contains("| | Front Say | Back Say |\n"), "{page}");
+    // A view nothing moves has a table with no action column.
+    assert!(page.contains("| |\n|---|\n| Desk |\n"), "{page}");
+    assert!(!page.contains("rejected"), "{page}");
+    assert!(!page.contains("Said --> Said"), "{page}");
+    assert!(!page.contains("Shut --> Shut"), "{page}");
+    assert!(!page.contains("Hello"), "{page}");
+    // The JSON: the same moves, named by their path.
+    let json = hex_verify(&dir, &["--json"]);
+    assert_eq!(json.status, 0, "{}", json.stderr);
+    let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    let views = &value["checks"][0]["views"];
+    assert_eq!(
+        views[0]["moves"],
+        serde_json::json!([
+            {"from": "Shut", "action": "Front OnTicket Open", "to": "Open"},
+            {"from": "Open", "action": "Front OnTicket Close", "to": "Shut"},
+            {"from": "Open", "action": "Back OnTicket Close", "to": "Shut"},
+        ])
+    );
+    assert_eq!(
+        views[1]["moves"],
+        serde_json::json!([
+            {"from": "Quiet", "action": "Front Say", "to": "Said"},
+            {"from": "Quiet", "action": "Back Say", "to": "Said"},
+        ])
+    );
+    assert_eq!(views[2]["moves"], serde_json::json!([]));
+    assert!(
+        page.contains(views[0]["table"].as_str().unwrap()),
+        "{views}"
+    );
+    // The player: in ticket 1's row `Shut`, the link of `Front OnTicket
+    // Open` takes ticket 1's opening (action 1), not ticket 2's (action 0),
+    // which leaves ticket 1 shut.
+    let player = play(&dir, &[]);
+    let (status, lit) = get(&player, "/verifyDesk");
+    assert_eq!(status, 200);
+    let ticket = section(&lit, "view-0");
+    assert!(
+        ticket.contains(r#"<th scope="col">Front OnTicket Open</th>"#),
+        "{ticket}"
+    );
+    assert!(
+        ticket.contains(r#"<td><a href="/verifyDesk?t=1">Open</a></td>"#),
+        "{ticket}"
+    );
+    assert!(!ticket.contains(r#"title="rejected"#), "{ticket}");
+    let chat = section(&lit, "view-1");
+    assert!(
+        chat.contains(r#"<td><a href="/verifyDesk?t=4">Said</a></td>"#),
+        "{chat}"
+    );
+    // Away from the current row, an empty cell is a dim dot.
+    assert!(
+        ticket.contains(r#"<td><span class="dim">·</span></td>"#),
+        "{ticket}"
     );
     drop(player);
     let _ = std::fs::remove_dir_all(&dir);

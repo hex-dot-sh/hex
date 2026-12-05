@@ -937,6 +937,51 @@ let quotedEnd = (s: shown, at: int): option<int> => {
   None
 }
 
+// The constructor path of an action, what a view of `~views` names its
+// columns by (D267 (z)): every constructor in what `Show` writes for it, in
+// order and apart by a space, without the values they carry, so that
+// `Browser("s1", OnOrder(1, Checkout))` is `Browser OnOrder Checkout`. A
+// constructor is a name that starts with an upper case letter, outside a
+// string or a character; `Map.fromEntries` and `Set.fromArray`, how `Show`
+// writes a `Map` and a `Set`, and the floats `NaN` and `Infinity` are not
+// constructors. A text with none is named by `constructor`.
+pub(package) let constructorPath = (text: string): string => {
+  let s = shownOf(text)
+  let n = s.chars->Array.length
+  let mut names = []
+  let mut i = 0
+  while i < n {
+    let c = s.chars[i]
+    if c == '"' || Char.codePoint(c) == 39 {
+      i = quotedEnd(s, i)->Option.getOr(n)
+    } else if isNameChar(c) {
+      let start = i
+      let mut dotted = false
+      while i < n
+        && (isNameChar(s.chars[i])
+          || s.chars[i] == '.' && i + 1 < n && isNameChar(s.chars[i + 1])) {
+        if s.chars[i] == '.' { dotted = true }
+        i = i + 1
+      }
+      let name = part(s, start, i)
+      if c >= 'A'
+        && c <= 'Z'
+        && !dotted
+        && name != "NaN"
+        && name != "Infinity" {
+        names->Array.push(name)
+      }
+    } else {
+      i = i + 1
+    }
+  }
+  if names->Array.length == 0 {
+    constructor(text)
+  } else {
+    names->Array.join(" ")
+  }
+}
+
 // What a constructor applied to `args` is: `Map.fromEntries` and
 // `Set.fromArray` are how `Show` writes a `Map` and a `Set`.
 let applied = (name: string, text: string, args: array<shape>): shape => {
@@ -1456,7 +1501,7 @@ let changesTo = (
 
 The bounds: a state outside `~within` is checked but not expanded. With `~maxDepth=n` the states `n` steps away are checked but not expanded, and the run says "every state up to n steps". `~maxStates` (1,000,000 when left out) is how many states may be stored; a run that needs more stops with a `TooManyStates` problem. `~canon` is applied to every state before it is compared and stored. A panic in `step`, a rule, `~within` or `~canon` is a `Panic` problem with its trace, and the run goes on. A state that was not expanded may have steps to a goal of `~alwaysReach` that nobody tried, so it is taken as able to reach one: a rule of `~alwaysReach` is broken only when that is certain within what was explored. Only a run given `~alwaysReach` tries the steps a second time, to search back from the goals.
 
-`~status` names the status of a state and `~title` the model; the report keeps them for `page`, `table`, `diagram` and `paths`, which then need neither, and for `hex verify`, which writes the page of each model check. `~views` names several statuses of one state, each with a name, for a model of several machines, such as an app that keeps many orders in a `Map`: `~views=[("order 1", app => statusOf(app, 1)), ("session s1", app => sessionOf(app, "s1"))]`. The page draws a table and a diagram for each view, after those of `~status`; a view's function can be passed to `table`, `diagram` and `paths` as their `~status`. Two views of one name, or a view with an empty name, panic. `verify` draws nothing itself, so a view costs `hex test` nothing.
+`~status` names the status of a state and `~title` the model; the report keeps them for `page`, `table`, `diagram` and `paths`, which then need neither, and for `hex verify`, which writes the page of each model check. `~views` names several statuses of one state, each with a name, for a model of several machines, such as an app that keeps many orders in a `Map`: `~views=[("order 1", app => statusOf(app, 1)), ("session s1", app => sessionOf(app, "s1"))]`. The page draws a table and a diagram for each view, after those of `~status`, with only the view's moves: a view is one part of the state, and most steps are another machine's, so a step that leaves the view's status as it was, a rejection and a panic are not drawn. Its columns are named by the constructors in what `Show` writes for the action, without their values (`Browser("s1", OnOrder(1, Checkout))` is `Browser OnOrder Checkout`), and a column that never moves the view is left out. A view's function can be passed to `table`, `diagram` and `paths` as their `~status`, which draw it as a status. Two views of one name, or a view with an empty name, panic. `verify` draws nothing itself, so a view costs `hex test` nothing.
 
 It prints one line with its bounds and how many rules hold, a warning for the action constructors `step` accepted in no state (what `Show` writes before the first `(`), and each problem with its numbered trace. Each step of a trace shows what it changed in the state, read from what `Show` writes before and after it (`opens: 0 → 1`, `items: + x`, `stock["fig"]: + 5`), and under the state one line gives the trace as a call to paste into a test, `replay: Formal.replay(~init, ~step, ~actions=[...])`. It checks a small world, not every size, and only says something about production when `step` and the rules are pure: no clock, files, database, network or random values.
 
@@ -1835,11 +1880,15 @@ let statusesOf = (
 
 // What `table`, `diagram` and the page draw by one status: the steps tried
 // again with the status after each accepted one, the status of each visit,
-// and each status once (see `statusesOf`).
+// and each status once (see `statusesOf`). `drawingView` is whether it is
+// a view of `~views`, which draws only the steps that move it, with its
+// columns named by `constructorPath` (D267 (z)); else every step is drawn,
+// with its columns named by `constructor`.
 type drawing = {
   drawingGraph: graph,
   drawingEach: array<string>,
   drawingRows: array<string>,
+  drawingView: bool,
 }
 
 let drawingOf = (
@@ -1848,7 +1897,12 @@ let drawingOf = (
 ): drawing where 's: Hash, 's: Eq, 'e: Show => {
   let g = graphOf(r.world, false, Some(status))
   let (each, rows) = statusesOf(r.world, g, status)
-  let d: drawing = {drawingGraph: g, drawingEach: each, drawingRows: rows}
+  let d: drawing = {
+    drawingGraph: g,
+    drawingEach: each,
+    drawingRows: rows,
+    drawingView: false,
+  }
   d
 }
 
@@ -1859,11 +1913,13 @@ let stepsOf = (r: report<'s, 'a, 'e>): graph where 's: Hash, 's: Eq, 'e: Show =>
   graphOf(r.world, true, Some(_ => ""))
 
 // The drawing by `status` from the steps of `stepsOf`: what `drawingOf`
-// returns, with `step` called again only for a step to a state not stored.
+// returns, with `step` called again only for a step to a state not stored,
+// and drawn as a view when `view` is.
 let drawingFrom = (
   r: report<'s, 'a, 'e>,
   steps: graph,
   status: 's => string,
+  view: bool,
 ): drawing where 's: Hash, 's: Eq, 'e: Show => {
   let w = r.world
   let n = w.visits->Array.length
@@ -1889,6 +1945,7 @@ let drawingFrom = (
     drawingGraph: g,
     drawingEach: each,
     drawingRows: rowsOf(g, each),
+    drawingView: view,
   }
   out
 }
@@ -1907,11 +1964,11 @@ let drawingsOf = (
   }
   let steps = stepsOf(r)
   let main = switch status {
-  | Some(f) => Some(drawingFrom(r, steps, f))
+  | Some(f) => Some(drawingFrom(r, steps, f, false))
   | None => None
   }
   let views = r.givenViews
-  ->Array.map(((name, f)) => (name, drawingFrom(r, steps, f)))
+  ->Array.map(((name, f)) => (name, drawingFrom(r, steps, f, true)))
   (main, views)
 }
 
@@ -1923,6 +1980,18 @@ let constructors = (actions: array<'a>): array<string> where 'a: Show => {
   }
   out
 }
+
+// The name of each action's column in `by`: its constructor, or its
+// constructor path in a view.
+let columnNames = (
+  actions: array<'a>,
+  by: drawing,
+): array<string> where 'a: Show =>
+  if by.drawingView {
+    actions->Array.map(a => constructorPath(`${a}`))
+  } else {
+    constructors(actions)
+  }
 
 // What `table` and `diagram` add to a run that did not check every
 // reachable state.
@@ -1994,7 +2063,9 @@ let statusFor = (
 // column per action constructor, and for the cell of row `k` and column
 // `c`, at `k * width + c`, the statuses a step went to, the errors it was
 // rejected with, and whether one panicked. `cellNote` says when the run
-// was not complete.
+// was not complete. In a view, a cell has only the statuses a step went to
+// other than its row's, none rejected or panicked, and a column none of
+// whose steps moves the view is left out (D267 (z)).
 pub(package) type cells = {
   cellRows: array<string>,
   cellColumns: array<string>,
@@ -2013,7 +2084,8 @@ let cellsOf = (
   let g = by.drawingGraph
   let each = by.drawingEach
   let rows = by.drawingRows
-  let names = constructors(w.actions)
+  let view = by.drawingView
+  let names = columnNames(w.actions, by)
   let mut columns = []
   // The column of each action, or -1 for one `only` leaves out.
   let mut columnOf = []
@@ -2045,7 +2117,15 @@ let cellsOf = (
         if c >= 0 {
           let k = row * width + c
           let d = g.dest[e]
-          if d == -1 {
+          if view {
+            if (d >= 0 || d == -2) && g.text[e] != each[i] {
+              let mut here = accepted[k]
+              if !here->Array.includes(g.text[e]) {
+                here->Array.push(g.text[e])
+                accepted[k] = here
+              }
+            }
+          } else if d == -1 {
             let mut here = rejected[k]
             if !here->Array.includes(g.text[e]) {
               here->Array.push(g.text[e])
@@ -2065,12 +2145,32 @@ let cellsOf = (
     }
   }
   let note = if r.bounds.complete { None } else { Some(incomplete(r)) }
+  let height = rows->Array.length
+  // The columns a view keeps: those with a step that moves it.
+  let mut keep = []
+  for c in 0 to width - 1 {
+    let mut moves = !view
+    for k in 0 to height - 1 {
+      if accepted[k * width + c]->Array.length > 0 { moves = true }
+    }
+    if moves { keep->Array.push(c) }
+  }
+  let mut went = []
+  let mut no = []
+  let mut panics = []
+  for k in 0 to height - 1 {
+    for c in keep {
+      went->Array.push(accepted[k * width + c])
+      no->Array.push(rejected[k * width + c])
+      panics->Array.push(panicked[k * width + c])
+    }
+  }
   let out: cells = {
     cellRows: rows,
-    cellColumns: columns,
-    cellTo: accepted,
-    cellRejected: rejected,
-    cellPanicked: panicked,
+    cellColumns: keep->Array.map(c => columns[c]),
+    cellTo: went,
+    cellRejected: no,
+    cellPanicked: panics,
     cellNote: note,
   }
   out
@@ -2085,19 +2185,19 @@ let tableLines = (
   let rows = t.cellRows
   let columns = t.cellColumns
   let width = columns->Array.length
-  let header = columns->Array.map(cell)->Array.join(" | ")
-  let rule = columns->Array.map(_ => "---")->Array.join("|")
-  let mut lines = [`| | ${header} |`, `|---|${rule}|`]
+  // Each cell is followed by ` |`, so that a table with no column (a view
+  // nothing moves) is still one.
+  let header = columns->Array.map(c => ` ${cell(c)} |`)->Array.join("")
+  let rule = columns->Array.map(_ => "---|")->Array.join("")
+  let mut lines = [`| |${header}`, `|---|${rule}`]
   for k in 0 to rows->Array.length - 1 {
     let mut texts = []
     for c in 0 to width - 1 {
       let at = k * width + c
-      texts
-      ->Array.push(
-        cellText(t.cellTo[at], t.cellRejected[at], t.cellPanicked[at]),
-      )
+      let text = cellText(t.cellTo[at], t.cellRejected[at], t.cellPanicked[at])
+      texts->Array.push(` ${text} |`)
     }
-    lines->Array.push(`| ${cell(rows[k])} | ${texts->Array.join(" | ")} |`)
+    lines->Array.push(`| ${cell(rows[k])} |${texts->Array.join("")}`)
   }
   switch t.cellNote {
   | Some(note) => {
@@ -2141,11 +2241,13 @@ let diagramLines = (
   let g = by.drawingGraph
   let each = by.drawingEach
   let rows = by.drawingRows
+  let view = by.drawingView
   let mut names = []
   for i in 0 to w.actions->Array.length - 1 {
     let a = w.actions[i]
     names->Array.push(switch label {
     | Some(f) => f(a)
+    | None if view => constructorPath(`${a}`)
     | None => constructor(`${a}`)
     })
   }
@@ -2169,7 +2271,8 @@ let diagramLines = (
         if d >= 0 || d == -2 {
           let after = g.text[e]
           if after != from { leaves->Set.add(from) }
-          if kept(only, w.actions[g.action[e]]) {
+          // A view draws no step that leaves it as it was (D267 (z)).
+          if kept(only, w.actions[g.action[e]]) && !(view && after == from) {
             let key = `${from}\n${after}`
             let p = switch pairOf->Map.get(key) {
             | Some(p) => p
@@ -2443,7 +2546,7 @@ let pageText = (
 }
 
 /**
-`page(report)` writes the whole spec page of a model as Markdown: the title; what `verify` checked, in the line it printed; a note when that was not every reachable state; each rule and whether it holds, each witness and whether it was reached; the warning for actions never accepted; each problem as `verify` printed it, with what each step changed and the `replay` call; the `table`; and the `diagram` in a `mermaid` fence. Then, for each view of the `~views` given to `verify`, in that order, a part headed `## View: ` and its name, with its table and its diagram under `### Table` and `### Diagram`. `~title` and `~status` are those given to `verify` when left out, and what is given here wins. A page with no title anywhere is titled "Formal model", and one with no status anywhere has no table and no diagram but those of its views.
+`page(report)` writes the whole spec page of a model as Markdown: the title; what `verify` checked, in the line it printed; a note when that was not every reachable state; each rule and whether it holds, each witness and whether it was reached; the warning for actions never accepted; each problem as `verify` printed it, with what each step changed and the `replay` call; the `table`; and the `diagram` in a `mermaid` fence. Then, for each view of the `~views` given to `verify`, in that order, a part headed `## View: ` and its name, with its table and its diagram under `### Table` and `### Diagram`, which draw only the steps that change the view's status, in columns named by the constructors of the action (see `verify`). `~title` and `~status` are those given to `verify` when left out, and what is given here wins. A page with no title anywhere is titled "Formal model", and one with no status anywhere has no table and no diagram but those of its views.
 
 ## Examples
 
@@ -2498,7 +2601,8 @@ pub(package) let moduleAt = (at: string): string => {
 // accepted in a state that was expanded.
 type edge = (string, string, string)
 
-// Each move once, in the order first met.
+// Each move once, in the order first met. In a view, only those that move
+// it, each named by its constructor path (D267 (z)).
 let movesOf = (
   r: report<'s, 'a, 'e>,
   by: drawing,
@@ -2506,14 +2610,15 @@ let movesOf = (
   let w = r.world
   let g = by.drawingGraph
   let each = by.drawingEach
-  let names = constructors(w.actions)
+  let names = columnNames(w.actions, by)
   let mut seen: Set.t<string> = Set.make()
   let mut out = []
   for i in 0 to each->Array.length - 1 {
     if g.expanded[i] {
       for e in g.first[i] to g.first[i + 1] - 1 {
         let d = g.dest[e]
-        if d >= 0 || d == -2 {
+        let moves = !by.drawingView || g.text[e] != each[i]
+        if (d >= 0 || d == -2) && moves {
           let move = (each[i], names[g.action[e]], g.text[e])
           let key = `${each[i]}\n${names[g.action[e]]}\n${g.text[e]}`
           if !seen->Set.has(key) {

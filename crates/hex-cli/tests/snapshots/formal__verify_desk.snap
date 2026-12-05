@@ -1,0 +1,62 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: pages.stdout
+---
+# Desk
+
+Formal.verify checked every reachable state, 8 states and 48 steps, at most 3 deep: no rules, no witnesses
+
+## View: ticket 1
+
+### Table
+
+| | Front OnTicket Open | Front OnTicket Close | Back OnTicket Close |
+|---|---|---|---|
+| Shut | to Open |  |  |
+| Open |  | to Shut | to Shut |
+
+### Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Shut
+  Shut --> Open: Front OnTicket Open
+  Open --> Shut: Front OnTicket Close, Back OnTicket Close
+```
+
+## View: chat
+
+### Table
+
+| | Front Say | Back Say |
+|---|---|---|
+| Quiet | to Said | to Said |
+| Said |  |  |
+
+### Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Quiet
+  Quiet --> Said: Front Say, Back Say
+  Said --> [*]
+```
+
+## View: desk
+
+### Table
+
+| |
+|---|
+| Desk |
+
+### Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Desk
+  Desk --> [*]
+```

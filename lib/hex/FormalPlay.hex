@@ -683,12 +683,13 @@ let traceSection = (
   Html.section([Html.id("trace")], parts)
 }
 
-// The first action of `~actions` of constructor `column` that `step`
-// accepts here into status `into`, by its position; `next` has the status
-// after each action, by the status drawn.
+// The first action of `~actions` whose column is `column`, as `naming`
+// names it, that `step` accepts here into status `into`, by its position;
+// `next` has the status after each action, by the status drawn.
 let actionInto = (
   v: Formal.played,
   next: array<option<string>>,
+  naming: string => string,
   column: string,
   into: string,
 ): option<int> => {
@@ -696,7 +697,7 @@ let actionInto = (
   for (k, (shown, kind, _)) in v.playActions->Array.entries {
     if found == None
       && kind == 0
-      && constructorOf(shown) == column
+      && naming(shown) == column
       && next[k] == Some(into) {
       found = Some(k)
     }
@@ -709,12 +710,14 @@ let actionInto = (
 // with are the cell's tooltip: the actions section says them for the state
 // the page stands on, and here they would bury the moves. A panic is said.
 // With `here` (the row of the current status), a status that the first
-// action of `column` reaches from this state is a link that takes it.
+// action of `column` reaches from this state is a link that takes it. A
+// view's cells have no errors and no panic (D267 (z)), so no tooltip.
 let cellOf = (
   slug: string,
   prefix: array<int>,
   v: Formal.played,
   next: array<option<string>>,
+  naming: string => string,
   t: Formal.cells,
   at: int,
   column: string,
@@ -723,7 +726,11 @@ let cellOf = (
   let mut parts = []
   for (j, target) in t.cellTo[at]->Array.entries {
     if j > 0 { parts->Array.push(text(", ")) }
-    let found = if here { actionInto(v, next, column, target) } else { None }
+    let found = if here {
+      actionInto(v, next, naming, column, target)
+    } else {
+      None
+    }
     switch found {
     | Some(ai) =>
       parts->Array.push(link(hrefOf(slug, prefix->Array.concat([ai])), target))
@@ -746,13 +753,15 @@ let cellOf = (
 
 // A table of where each status leads, with the row of the current status
 // marked, also in its header: a note when no row is, the table, and its
-// note. `next` has the status after each action, by the status drawn.
+// note. `next` has the status after each action, by the status drawn, and
+// `naming` names the column of an action as `Show` writes it.
 let tableParts = (
   slug: string,
   prefix: array<int>,
   v: Formal.played,
   current: string,
   next: array<option<string>>,
+  naming: string => string,
   t: Formal.cells,
 ): array<Html.t> => {
   let width = t.cellColumns->Array.length
@@ -767,7 +776,17 @@ let tableParts = (
         ->Array.entries
         ->Array.map(
           ((c, column)) =>
-            cellOf(slug, prefix, v, next, t, k * width + c, column, here),
+            cellOf(
+              slug,
+              prefix,
+              v,
+              next,
+              naming,
+              t,
+              k * width + c,
+              column,
+              here,
+            ),
         )
       let mark = if here {
         [Html.class("now"), Attr.aria("current", "true")]
@@ -827,6 +846,9 @@ let tableParts = (
 // What the table says of itself.
 let tableIntro = "Where an action of each constructor leads from each status. A dot: none is accepted there (hover for the errors). In the row of this state's status, a link takes the move."
 
+// What the table of a view of `~views` says of itself (D267 (z)).
+let viewIntro = "Where each action moves this view from each status. A dot: it does not move it from there. In the row of this state's status, a link takes the move."
+
 // The table of the report's status.
 let tableSection = (
   slug: string,
@@ -840,7 +862,9 @@ let tableSection = (
     Html.p([Html.class("dim")], [text(tableIntro)]),
   ]
   let all = parts
-  ->Array.concat(tableParts(slug, prefix, v, current, v.playNext, t))
+  ->Array.concat(
+    tableParts(slug, prefix, v, current, v.playNext, constructorOf, t),
+  )
   Html.section([Html.id("table")], all)
 }
 
@@ -897,6 +921,7 @@ type panel = {
   panelDrawn: Formal.drawn,
   panelCurrent: string,
   panelNext: array<option<string>>,
+  panelView: bool,
 }
 
 // A model with views shows them side by side (D267 (y)): the report's
@@ -921,6 +946,7 @@ let viewsSection = (
         panelDrawn: d,
         panelCurrent: v.playStatus->Option.getOr(""),
         panelNext: v.playNext,
+        panelView: false,
       },
     )
   | None => ()
@@ -934,16 +960,30 @@ let viewsSection = (
         panelDrawn: d,
         panelCurrent: current,
         panelNext: v.playViewNext[k],
+        panelView: true,
       },
     )
   }
   let panels = all->Array.map((p: panel) => {
     let d = p.panelDrawn
     let t = d.drawnTable
+    // The status panel says what its table draws: the views' line does
+    // not fit it.
+    let intro = if p.panelView {
+      []
+    } else {
+      [Html.p([Html.class("dim")], [text(tableIntro)])]
+    }
+    let naming = if p.panelView {
+      Formal.constructorPath
+    } else {
+      constructorOf
+    }
     let parts =
       [Html.h3([], [text(d.drawnName)])]
+      ->Array.concat(intro)
       ->Array.concat(
-        tableParts(slug, prefix, v, p.panelCurrent, p.panelNext, t),
+        tableParts(slug, prefix, v, p.panelCurrent, p.panelNext, naming, t),
       )
       ->Array.concat([diagramOf(p.panelCurrent, t, d.drawnDiagram)])
     Html.section([Html.id(p.panelId)], parts)
@@ -956,7 +996,7 @@ let viewsSection = (
         [Html.class("dim")],
         [
           text(
-            `Each view of the state, with a table and a diagram of its own. ${tableIntro}`,
+            `Each view of the state, with a table and a diagram of its own. ${viewIntro}`,
           ),
         ],
       ),

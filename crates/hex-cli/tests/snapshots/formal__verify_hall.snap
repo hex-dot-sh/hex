@@ -10,10 +10,10 @@ Formal.verify checked every reachable state, 4 states and 12 steps, at most 3 de
 
 ### Table
 
-| | Open | Close | Switch |
-|---|---|---|---|
-| Shut | to Open; rejected: Dark | rejected: AlreadyShut | to Shut |
-| Open | rejected: AlreadyOpen, Dark | to Shut | to Open |
+| | Open | Close |
+|---|---|---|
+| Shut | to Open |  |
+| Open |  | to Shut |
 
 ### Diagram
 
@@ -21,20 +21,18 @@ Formal.verify checked every reachable state, 4 states and 12 steps, at most 3 de
 stateDiagram-v2
   direction LR
   [*] --> Shut
-  Shut --> Shut: Switch
   Shut --> Open: Open
   Open --> Shut: Close
-  Open --> Open: Switch
 ```
 
 ## View: light
 
 ### Table
 
-| | Open | Close | Switch |
-|---|---|---|---|
-| Off | rejected: Dark | to Off; rejected: AlreadyShut | to On |
-| On | to On; rejected: AlreadyOpen | to On; rejected: AlreadyShut | to Off |
+| | Switch |
+|---|---|
+| Off | to On |
+| On | to Off |
 
 ### Diagram
 
@@ -43,9 +41,7 @@ stateDiagram-v2
   direction LR
   [*] --> Off
   Off --> On: Switch
-  On --> On: Open, Close
   On --> Off: Switch
-  Off --> Off: Close
 ```
 
 # Hall: verifyHallWithAStatus
@@ -80,10 +76,10 @@ stateDiagram-v2
 
 ### Table
 
-| | Open | Close | Switch |
-|---|---|---|---|
-| Shut | to Open; rejected: Dark | rejected: AlreadyShut | to Shut |
-| Open | rejected: AlreadyOpen, Dark | to Shut | to Open |
+| | Open | Close |
+|---|---|---|
+| Shut | to Open |  |
+| Open |  | to Shut |
 
 ### Diagram
 
@@ -91,20 +87,18 @@ stateDiagram-v2
 stateDiagram-v2
   direction LR
   [*] --> Shut
-  Shut --> Shut: Switch
   Shut --> Open: Open
   Open --> Shut: Close
-  Open --> Open: Switch
 ```
 
 ## View: light
 
 ### Table
 
-| | Open | Close | Switch |
-|---|---|---|---|
-| Off | rejected: Dark | to Off; rejected: AlreadyShut | to On |
-| On | to On; rejected: AlreadyOpen | to On; rejected: AlreadyShut | to Off |
+| | Switch |
+|---|---|
+| Off | to On |
+| On | to Off |
 
 ### Diagram
 
@@ -113,7 +107,5 @@ stateDiagram-v2
   direction LR
   [*] --> Off
   Off --> On: Switch
-  On --> On: Open, Close
   On --> Off: Switch
-  Off --> Off: Close
 ```
