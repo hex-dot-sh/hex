@@ -690,6 +690,9 @@ mod tests {
         let third = no_fields(2) as usize as *mut Header;
         assert!(is_inline(none) && is_inline(third));
         assert_ne!(none, crate::string::inline(b""));
+        // The object with fields below is counted while it lives.
+        let _lock = test_lock();
+        let live = live_objects();
         unsafe {
             assert_eq!(constructor(none), 0);
             assert_eq!(constructor(third), 2);
@@ -703,6 +706,7 @@ mod tests {
             assert_eq!(constructor(object), 1);
             hex_dec(object);
         }
+        assert_eq!(live_objects(), live);
     }
 
     #[test]
