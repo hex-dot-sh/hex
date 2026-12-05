@@ -226,7 +226,7 @@ let testEveryMoveHasAnExample = () => {
   }
 }
 
-// The example of changes/001-late-confirmation.md, as written there.
+// The example of spec/changes/001-late-confirmation.md, as written there.
 let testALateConfirmationIsPaidBack = () => {
   let order = make(~owner=ByMember(1), ~total=100)
   let Ok((order, _)) = step(order, Checkout(Actor.Member(1))) else {

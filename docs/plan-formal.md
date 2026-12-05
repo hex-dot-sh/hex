@@ -728,7 +728,7 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
 
 ### F4. Saat ada model yang terlalu besar
 
-- [ ] **FV15: `Formal.sample`.** Urutan aksi acak dengan benih tetap dan
+- [x] **FV15: `Formal.sample`.** Urutan aksi acak dengan benih tetap dan
   jejak yang gagal dikecilkan, di atas `Fuzz`. Lebih tipis dari yang
   diduga: `Fuzz` yang ada sudah mengerjakan bagian sulitnya. Dicoba
   2026-12-03 di salinan `sketch/jsonstore/` dengan bug `Sweep` dipasang
@@ -747,6 +747,62 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   nomornya, dan menyimpan jejaknya seperti korpus `Fuzz`. Laporannya
   berkata "sekian jalan acak, benih sekian, tidak menemukan
   pelanggaran", tanpa kata "terverifikasi".
+
+  Catatan hasil FV15 (2026-12-05; subagent Opus, sekitar 256 ribu
+  token; spec, snapshot dan fungsi `sample` dibaca di sesi ini):
+  - **Bentuk** (D267 (aa), (ab)): `Formal.sample(~init, ~actions,
+    ~step, ~always, ~moves, ~within, ~canon, ~status, ~views, ~title,
+    ~runs, ~steps, ~seed)` mengembalikan `report` yang sama dengan
+    `verify`, tidak pernah `complete`. Bawaan: 1000 jalan, 50 langkah,
+    benih 0. Tanpa `~reach`, `~reachMove`, `~alwaysReach`, `~maxStates`
+    dan `~maxDepth`. `~runs` atau `~steps` di bawah 1 panic dengan pesan
+    yang menyebut argumennya.
+  - **Satu jalan:** di tiap keadaan yang dipijak, setiap aksi dicoba
+    (seperti `verify` saat membuka keadaan): tiap langkah diperiksa
+    `~moves`, tiap keadaan yang dicapai diperiksa `~always`, panic
+    menjadi masalah `Panic`. Lalu satu langkah yang diterima diambil
+    acak merata. Jalan berhenti sesudah `~steps` langkah, di keadaan
+    tanpa langkah yang diterima, atau di luar `~within`. Keadaan
+    disimpan lewat `~canon`, masing-masing dibuka sekali untuk semua
+    jalan.
+  - **Pembangkit acak:** LCG atas `int` dengan operator yang membungkus
+    (`*%`, `+%`), ditulis di `Formal.hex`, satu tarikan per langkah.
+    Teksnya sama dengan Cranelift dan dengan `-release` (LLVM 19),
+    dibandingkan subagent dengan tangan dan di test baru.
+  - **Jejak dikecilkan:** potongan lalu langkah tunggal dibuang (cara
+    delta debugging, paling banyak 1000 percobaan per masalah) selama
+    sisanya masih bisa diputar dari `~init` tanpa penolakan dan berakhir
+    di masalah yang sama dari aturan yang sama. Jejak yang dikecilkan
+    itulah yang disimpan laporan, jadi pesan, baris `replay:`, halaman
+    dan `--play` menunjukkannya. Tidak ada yang disimpan ke file. Model
+    uji: ditemukan pada langkah 16 jalan pertama, jejak akhirnya 5
+    langkah.
+  - **Teks:** `Formal.sample checked 1000 random runs of up to 50 steps
+    (seed 0), 63 states and 378 steps: 1 rule holds in them`. Catatan
+    "Not complete" di halaman, tabel dan diagram berkata bahwa ini
+    sampel. Tidak ada teks sampel yang memuat "verified" atau "every
+    reachable"; test halamannya memeriksa itu.
+  - **`Formal.bounds`** mendapat `runs: option<int>` dan `seed:
+    option<int>` (`None` untuk `verify`), jadi `--json` menulis `"runs":
+    null, "seed": null` untuk `verify`; `formal__verify_json.snap`
+    berubah hanya di dua field itu. Untuk sampel `maxStates` 0 dan
+    `depth` 1 atau 0. `~steps` tidak ada di `bounds`, hanya di teksnya.
+  - **`verify` tidak berubah:** ekornya dipindah ke fungsi bersama
+    (`finish`), dan semua snapshot lamanya lolos.
+  - **Waktu** (subagent, build debug, salinan `order` `App`): `sample`
+    bawaan bertemu 1.966 keadaan dan 93.296 langkah dalam 0,16 detik;
+    `verify` penuh di model yang sama 0,98 detik untuk 3.064 keadaan.
+  - **Tidak ada perubahan di runtime atau codegen.**
+  - **Cek sebelum commit:** macOS `cargo test` penuh (FV15 dan FV17
+    bersama) 1259 lolos, 1 gagal: test
+    `a_debug_build_is_the_same_on_one_thread_and_on_many` (T451) gagal menaut karena `libhex_runtime.a`
+    sedang dibangun ulang sesi lain di checkout ini; diulang sendiri,
+    lolos. `cargo fmt` dan `cargo clippy` bersih.
+  - **Celah:** `Formal.sample` belum dicoba pada model yang memang
+    terlalu besar untuk `verify` (contoh-mail); panjang jalan yang
+    menemukan masalah tidak ada di laporan, jadi "lebih pendek dari
+    jalan asalnya" tidak diperiksa test; memori dibatasi kira-kira oleh
+    jalan kali langkah kali jumlah aksi, tanpa `~maxStates`.
 - [ ] **FV16: Skala.** Menyimpan sidik jari sebagai ganti keadaan utuh,
   pekerja paralel dengan `Task`, dan reduksi simetri lewat `~canon`.
   Dimulai dengan angka: model mana, berapa keadaan, berapa lama.
@@ -759,11 +815,50 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
 
 ### F5. Alur kerja
 
-- [ ] **FV17: Konvensi proyek.** Susunan folder (`spec/changes/`,
+Satu skill, `hex-formal` (Damaera, 2026-12-05; D267 (ac)), di
+`skills/hex-formal/`: `SKILL.md`, satu file per langkah (`change.md`,
+`apply.md`, `counterexample.md`, `model.md`, `wire.md`) dan
+`reference.md` (dokumen rujukan FV17). "Skill `change`" di bawah ini
+berarti langkah `change` skill itu.
+
+- [x] **FV17: Konvensi proyek.** Susunan folder (`spec/changes/`,
   `spec/archive/`, `spec/questions.md`, `src/domain/`, `src/clients/`,
   `src/shell/`) dan satu dokumen rujukan untuk "Bentuk model". Format
   file perubahan: Kenapa; per modul Tambah, Ubah, Hapus; Contoh;
   Pertanyaan untuk produk.
+
+  Catatan hasil FV17 (2026-12-05; subagent Opus, sekitar 180 ribu
+  token; dokumennya dibaca utuh di sesi ini):
+  - **`skills/hex-formal/reference.md`** (D267 (ac); ditulis sebagai
+    `docs/formal.md`, lalu dipindah ke folder skill supaya ikut
+    tersalin bersamanya), bahasa Inggris, sekitar 490
+    baris: susunan proyek dan arah ketergantungan (domain tidak menyebut
+    clients, shell, atau modul bawaan yang ber-efek; tidak dijaga
+    compiler); bentuk model (tipe, satu `step`, efek dikembalikan,
+    pelaku dihitung, aturan, fungsi `verify...`, `~status` dan `~views`,
+    batas, `~canon`); yang dipelajari saat menulis model; format file
+    perubahan dengan templat; format file pertanyaan; tabel perintah.
+    Tiap potongan kode disalin dari `examples/formal/`.
+  - **Contoh ikut susunan itu sebagian:** `order/changes/` menjadi
+    `order/spec/changes/`, dan `QUESTIONS.md` di kedua contoh menjadi
+    `spec/questions.md`; rujukan di README, komentar sumber dan file
+    perubahan diperbarui (komentar saja, jumlah baris tetap, jadi nomor
+    baris di snapshot tidak berubah). `src/` tetap datar. Catatan hasil
+    yang lebih lama di rencana ini masih menyebut nama lama.
+  - **Dua judul di file perubahan** disamakan dengan FV17: `## Examples`
+    dan `## Questions for product`.
+  - **Diperbaiki di sesi ini:** pagar kode `hex` (seperti spec), dan
+    satu nama file yang terpotong baris.
+  - **Belum diputuskan sumbernya** (tidak ditulis di dokumen): apa yang
+    boleh disebut `clients/`; penomoran file perubahan dan nasibnya saat
+    diarsipkan; bagian kosong ditulis `- nothing` atau dibuang;
+    pertanyaan yang sudah dijawab produk dihapus atau ditandai; tempat
+    matriks bug dan skrip mutasi.
+  - **Cek sebelum commit:** macOS `cargo test` penuh (FV15 dan FV17
+    bersama) 1259 lolos, 1 gagal: test
+    `a_debug_build_is_the_same_on_one_thread_and_on_many` (T451) gagal menaut karena `libhex_runtime.a`
+    sedang dibangun ulang sesi lain di checkout ini; diulang sendiri,
+    lolos. `cargo fmt` dan `cargo clippy` bersih.
 - [ ] **FV18: Skill `change` dan `apply`.** `change` menulis file
   perubahan tanpa kode. `apply` mengubah model dan test, menjalankan
   `hex test`, dan mencocokkan selisih halaman spec dengan file
@@ -1078,6 +1173,40 @@ Cara kerjanya (D267 (r) sampai (t)):
   spec sebagai HTML, dan graf yang sudah dijelajah supaya bisa diklik
   di dalam batasnya tanpa server. Hanya untuk dunia kecil (35 ribu
   keadaan muat, 1,9 juta tidak). Menyusul, kalau diminta (D267 (r)).
+- [ ] **FV29: Tata letak pemain seperti Quint Studio.** Diminta Damaera
+  (2026-12-05: "uinya kalau bisa dimiripin dengan ui nya quint.sh,
+  layoutnya aja, bukan themenya"), sesudah melihat video demo di
+  quint.sh/product. Hanya susunannya yang ditiru; warna, huruf, logo dan
+  kalimatnya tetap milik pemain ini. Pemetaannya (usul sesi ini, belum
+  dibantah):
+  - **Kerangka:** bilah samping kiri di setiap halaman (nama paket,
+    lalu tiap model per modul dengan lencana jumlah masalah, yang
+    sedang dibuka ditandai) dan isi di kanan; di layar sempit bilah itu
+    naik ke atas isi.
+  - **Halaman `/` (dasbor):** judul paket; sebaris kartu angka
+    (masalah, aturan yang berlaku, saksi yang tercapai, model); lalu
+    kartu per model (modul, judul, status, batasnya). Garis penghubung
+    antar kartu tidak digambar: hubungan antar modul tidak ada di
+    laporan.
+  - **Halaman model:** kepala (modul, judul, lencana lengkap atau
+    tidak dan jumlah masalah, baris ringkasan `verify`); tab sebagai
+    tautan biasa dengan jejak tetap di URL: Play, Problems (dengan
+    lencana), Rules, Map.
+  - **Tab Play:** jejak sebagai deretan langkah mendatar bernomor di
+    atas (mulai, lalu tiap aksi; langkah sekarang ditandai, yang di
+    depan diredupkan, langkah tempat aturan patah bergaris merah),
+    lalu dua kolom: keadaan dan apa yang berubah di kiri dengan aksi di
+    bawahnya, tabel dan diagram (atau panel tampilan) di kanan.
+  - **Tab Problems:** satu kartu per pelanggaran dan saksi: nama
+    aturan, kalimat `verify`, deretan langkahnya, dan "play it".
+  - **Tab Rules:** aturan dan saksi dengan hasilnya, dan apakah
+    berlaku di keadaan sekarang.
+  - **Tab Map:** tabel dan diagram utuh (atau semua panel tampilan)
+    selebar halaman.
+  Yang tidak ditiru karena tidak ada padanannya di sini: properti yang
+  ditandai benar atau salah per bagian (butuh refleksi, M7), coverage
+  oleh test, usulan perbaikan, dan MCP. Sesudah FV15, karena menyentuh
+  `FormalPlay.hex` dan test yang sama.
 
 F6 butuh FV13 (perintah `hex verify`), FV7 (fungsi `verify...`
 ditemukan), FV14 (a) dan FV5. Ia bukan syarat selesai rencana ini

@@ -49,10 +49,10 @@ belong to the member.
   `AwaitingPayment`
 - witness "a guest's cart is paid after login"
 
-## Question for product
+## Questions for product
 
 The checker found two sequences in which a member ends up with two open
-orders. They are questions 1 and 2 in [QUESTIONS.md](../QUESTIONS.md), with
+orders. They are questions 1 and 2 in [questions.md](../questions.md), with
 their traces. What `App` does now is a provisional policy, put in so that
 the rules hold, not a decision: the cart brought by the login wins, and
 the member's older open orders are cancelled, one being charged included

@@ -44,7 +44,11 @@ steps, which see what `step` returned.
 | `App` | browsers `s1` and `s2`, each with a guest cart of 100; members 7 and 8 may log in from either; every request from each browser, the system and the provider | 3,064 states, 208,352 steps, 14 deep | 2 always, 1 per step, 1 witness, 1 can-still-reach |
 
 Every world is finite, so each run checks every reachable state; none needs
-`~within` or `~maxDepth`.
+`~within` or `~maxDepth`. A world too big for that is checked with
+`Formal.sample` instead: random runs from a fixed seed, the same rules, and
+each broken rule's trace shrunk before it is printed. With its defaults
+(1000 runs of up to 50 steps, seed 0), `App` meets 1,966 of its 3,064
+states; its report says it is a sample, never that every state was checked.
 
 In `Order`, of each kind:
 
@@ -159,10 +163,10 @@ own table and diagram.
 
 ## Still a question
 
-See [QUESTIONS.md](QUESTIONS.md): what happens when a member logs in from a
-second browser with a cart in it. `App` has a provisional answer so that
+See [spec/questions.md](spec/questions.md): what happens when a member
+logs in from a second browser with a cart in it. `App` has a provisional answer so that
 the rules hold, marked `PROVISIONAL` in `App.hex` and `App.test.hex`; it is
 not a decision.
 
-`changes/` holds the two changes made to the model so far, each with the
-trace that led to it.
+`spec/changes/` holds the two changes made to the model so far, each with
+the trace that led to it.

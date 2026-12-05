@@ -113,10 +113,10 @@ let inSession = (app: t, id: string, a: Session.action): outcome => {
         }
       }
     }
-    // PROVISIONAL, not decided by product (QUESTIONS.md, question 1): the
-    // cart brought by the login wins, and the member's older orders that
-    // are still open are cancelled, one being charged included, whose
-    // money then goes back through RefundDue.
+    // PROVISIONAL, not decided by product (question 1 of
+    // spec/questions.md): the cart brought by the login wins, and the
+    // member's older orders that are still open are cancelled, one being
+    // charged included, whose money then goes back through RefundDue.
     if broughtACart {
       for (orderId, order) in app.orders->Map.entries {
         if Order.owner(order) == Order.ByMember(member) && isOpen(order) {

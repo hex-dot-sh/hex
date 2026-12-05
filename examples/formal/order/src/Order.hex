@@ -173,7 +173,7 @@ pub let step = (s: t, a: action): outcome => {
 
   // The order is closed, but its charge may still be running: the
   // provider's news is still taken, and money already taken goes back
-  // (changes/001).
+  // (spec/changes/001).
   | (Cancelled | Expired, Checkout(_) | Cancel(_) | Expire(_) | Ship(_)) =>
     Error(Closed)
   | (Cancelled | Expired, PaymentConfirmed(_)) =>

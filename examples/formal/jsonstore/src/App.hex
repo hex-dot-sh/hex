@@ -87,7 +87,7 @@ let asUser = (app: t, user: int, r: request): result<t, error> =>
   | Upgrade => onBilling(app, Billing.Upgrade(user))
   // A downgrade is taken whatever the user's collections: what should
   // happen to those over the free plan's limit is question 1 of
-  // QUESTIONS.md, not decided here.
+  // spec/questions.md, not decided here.
   | Downgrade => onBilling(app, Billing.Downgrade(user))
   | IssueKey(token) => onKeys(app, ApiKey.Issue(user, token))
   | RevokeKey(token) => onKeys(app, ApiKey.Revoke(user, token))

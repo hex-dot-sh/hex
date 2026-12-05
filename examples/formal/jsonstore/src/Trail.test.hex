@@ -258,7 +258,7 @@ let testStrangersLearnNothing = () => {
   }
 }
 
-// QUESTIONS.md, question 2: the quota counts the entries a collection
+// spec/questions.md, question 2: the quota counts the entries a collection
 // keeps, so a sweep makes room again. What this checks is what the model
 // does now, which nobody decided: a full collection takes an entry again
 // after old ones are swept.

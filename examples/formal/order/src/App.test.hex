@@ -182,9 +182,9 @@ let run = (actions: array<action>): t =>
   }
   }
 
-// QUESTIONS.md, question 1: a member logs in from two browsers, each with a
-// guest cart. What this checks is the PROVISIONAL policy: the cart brought
-// by the last login wins, and the older one is cancelled.
+// spec/questions.md, question 1: a member logs in from two browsers, each
+// with a guest cart. What this checks is the PROVISIONAL policy: the cart
+// brought by the last login wins, and the older one is cancelled.
 let testTwoBrowsersOneMember = () => {
   let app = run(
     [
@@ -195,10 +195,10 @@ let testTwoBrowsersOneMember = () => {
   Test.equal((statusOf(app, 1), statusOf(app, 2)), ("Cancelled", "Cart"))
 }
 
-// QUESTIONS.md, question 2: the older order is being charged at the second
-// login, and the charge then fails. PROVISIONAL, as above: it was cancelled
-// at the login, so it does not come back as a second cart; had the charge
-// gone through, the money would go back.
+// spec/questions.md, question 2: the older order is being charged at the
+// second login, and the charge then fails. PROVISIONAL, as above: it was
+// cancelled at the login, so it does not come back as a second cart; had
+// the charge gone through, the money would go back.
 let testAChargeThatFailsAfterTheSecondLogin = () => {
   let failed = run(
     [

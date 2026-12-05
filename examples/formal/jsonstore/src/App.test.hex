@@ -179,7 +179,7 @@ let verifyRulesHoldAcrossModules = () =>
     ~views,
   )
 
-// QUESTIONS.md, question 1, as the checker finds it: with the rule that a
+// spec/questions.md, question 1, as the checker finds it: with the rule that a
 // user never has more collections than their plan allows, a downgrade
 // breaks it. The model takes the downgrade and keeps both collections; that
 // is not a decision. When product decides, this test changes with it.

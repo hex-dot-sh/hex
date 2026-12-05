@@ -162,7 +162,7 @@ and a panel for each side by side, with its own table and diagram.
 
 ## Still a question
 
-See [QUESTIONS.md](QUESTIONS.md): what a downgrade does to collections over
-the free plan's limit, and whether the quota counts the entries kept or the
+See [spec/questions.md](spec/questions.md): what a downgrade does to
+collections over the free plan's limit, and whether the quota counts the entries kept or the
 entries logged. Each has a test that says what the model does now, which is
 not a decision.

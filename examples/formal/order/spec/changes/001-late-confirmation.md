@@ -38,7 +38,7 @@ money is recorded nowhere. The same happens when the order expires first.
 
 - nothing
 
-## Example
+## Examples
 
 - Checkout, Expire, PaymentConfirmed: status `RefundDue`, effect
   `PayBack(100)`; then RefundDone: status `Refunded`
