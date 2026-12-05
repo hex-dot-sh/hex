@@ -1173,7 +1173,7 @@ Cara kerjanya (D267 (r) sampai (t)):
   spec sebagai HTML, dan graf yang sudah dijelajah supaya bisa diklik
   di dalam batasnya tanpa server. Hanya untuk dunia kecil (35 ribu
   keadaan muat, 1,9 juta tidak). Menyusul, kalau diminta (D267 (r)).
-- [ ] **FV29: Tata letak pemain seperti Quint Studio.** Diminta Damaera
+- [x] **FV29: Tata letak pemain seperti Quint Studio.** Diminta Damaera
   (2026-12-05: "uinya kalau bisa dimiripin dengan ui nya quint.sh,
   layoutnya aja, bukan themenya"), sesudah melihat video demo di
   quint.sh/product. Hanya susunannya yang ditiru; warna, huruf, logo dan
@@ -1207,6 +1207,63 @@ Cara kerjanya (D267 (r) sampai (t)):
   ditandai benar atau salah per bagian (butuh refleksi, M7), coverage
   oleh test, usulan perbaikan, dan MCP. Sesudah FV15, karena menyentuh
   `FormalPlay.hex` dan test yang sama.
+
+  Catatan hasil FV29 (2026-12-05; subagent Opus, sekitar 227 ribu
+  token; halamannya dilihat di browser dan CSS-nya dirapikan di sesi
+  ini):
+  - **Kerangka:** `nav.side` (nama pemain, tautan `Models`, tiap model
+    per modul dengan lencana jumlah masalah, yang dibuka ditandai
+    `aria-current="page"`) dan `main.content`. Nama paket tidak
+    tampil: pemain tidak diberi tahu nama itu, dan meneruskannya butuh
+    perubahan CLI.
+  - **`/`:** empat kartu angka (masalah, aturan yang berlaku, saksi
+    yang tercapai, model) dan satu kartu per model (modul dan fungsi,
+    judul, lencana status, batasnya); model yang gagal tampil dengan
+    kegagalannya.
+  - **Halaman model:** kepala (modul dan fungsi, judul, lencana
+    jangkauan dan masalah, baris ringkasan) dan tab sebagai tautan di
+    `nav.tabs`: Play (tanpa `tab`), `tab=problems`, `tab=rules`,
+    `tab=map`; `t` dan `at` ikut di tiap tautan, dan `tab` yang tidak
+    dikenal jatuh ke Play. Tab-nya tautan biasa dengan
+    `aria-current="page"`, bukan `role="tab"`, karena tiap tab memuat
+    halaman baru.
+  - **Play:** `#trace` sebagai deretan langkah bernomor (apa yang
+    diubah tiap langkah menjadi tooltip), lalu `#state` dan `#actions`
+    di kiri dan `#diagram` (atau diagram tiap tampilan, bertumpuk) di
+    kanan. Tabel tidak ada di tab ini.
+  - **Problems:** satu kartu per pelanggaran dan saksi, dengan deretan
+    langkahnya dan "play it". **Rules:** tiap aturan dan saksi dengan
+    hasilnya di laporan dan di keadaan sekarang. **Map:** tabel dan
+    diagram, atau panel tiap tampilan, seperti sebelumnya; tautan sel
+    tetap di tab Map.
+  - **Tambahan subagent:** di Play, bagian keadaan menulis "Broken
+    here: ..." dengan tautan ke tab Rules, supaya jejak sebuah masalah
+    tetap berkata aturan mana yang patah; tab Rules dan Map menulis di
+    langkah mana halaman berdiri. Lencana masalah menghitung masalah
+    saja, bukan saksi.
+  - **Dirapikan di sesi ini (hanya CSS):** judul model yang panjang
+    membungkus di bilah samping; di bawah 800 px bilah samping menjadi
+    satu baris ringkas di atas isi (sebelumnya memenuhi layar pertama);
+    di bawah 1100 px, saat Play satu kolom, diagram tampil di antara
+    keadaan dan aksi, dan diagram tampilan berjajar dua.
+  - **Lebar:** dua kolom di Play mulai 1100 px; bilah samping 15rem.
+  - **Dilihat di browser (sesi ini, `order`):** dasbor dengan empat
+    kartu angka dan tiga kartu model; halaman `Order` dengan deretan
+    langkah, keempat tab, dan kartu saksi dengan "play it"; pada 1440
+    px dua kolom (564 px masing-masing) dengan empat diagram tampilan
+    `App` di kanan; pada 480 px bilah samping setinggi 76 px dan urutan
+    keadaan, diagram, aksi; tab Map `App` dengan panel tiap tampilan.
+  - **Tidak ditiru:** garis antar kartu, properti yang ditandai per
+    bagian, coverage oleh test, usulan perbaikan, MCP.
+  - **Tidak ada perubahan di runtime atau codegen.** `Formal.hex`
+    hanya mendapat `coveredOf`.
+  - **Cek sebelum commit:** macOS `cargo test` penuh 1260 lolos, 0
+    gagal (sebelum perapian CSS); sesudahnya `cargo test -p hex-cli
+    --test formal` 16 lolos. `cargo fmt` dan `cargo clippy` bersih.
+  - **Celah:** nama paket tidak tampil; panel tabel "order 1" di tab
+    Map masih lebih lebar dari panelnya dan digulir di dalamnya; daftar
+    aksi `App` (68 aksi) panjang; tema gelap dan terang hanya dilihat
+    yang gelap.
 
 F6 butuh FV13 (perintah `hex verify`), FV7 (fungsi `verify...`
 ditemukan), FV14 (a) dan FV5. Ia bukan syarat selesai rencana ini

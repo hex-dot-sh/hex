@@ -1610,28 +1610,64 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
         "{}",
         player.printed
     );
-    // The list of models.
+    // FV29: `/` is a dashboard, with the side bar of every page.
     let (status, list) = get(&player, "/");
     assert_eq!(status, 200);
     assert!(list.starts_with("<!DOCTYPE html>"), "{list}");
     insta::assert_snapshot!("play_list", without_style(&list));
-    // The door at its start: every action tried, the rules here.
+    for want in [
+        // The side bar: the player, `/` marked, each check under its
+        // module, a badge of its problems, an unavailable one said.
+        r#"<nav class="side" aria-label="Models"><p class="brand"><strong>hex verify --play</strong></p><a href="/" aria-current="page">Models</a><p class="mod">Door</p>"#,
+        r#"<a href="/verifyBuggyLock"><span>Buggy lock</span><span class="badge" title="1 problem">1</span></a>"#,
+        r#"<a href="/verifyChecksItsReport"><span>verifyChecksItsReport</span><span class="dim">unavailable</span></a>"#,
+        // The number cards.
+        r#"<div class="stat"><span class="num">3</span><span class="dim">problems, in 3 models</span></div>"#,
+        r#"<div class="stat"><span class="num">4/7</span><span class="dim">rules hold</span></div>"#,
+        r#"<div class="stat"><span class="num">1/1</span><span class="dim">witnesses reached</span></div>"#,
+        r#"<div class="stat"><span class="num">7</span><span class="dim">models, 1 unavailable</span></div>"#,
+        // A card per check: module and function, title, chip, bounds.
+        r#"<article class="card"><p class="crumb"><code>Door</code><span class="dim"> · </span><code>verifyDoor</code></p><h2><a href="/verifyDoor">Door</a></h2><p><span class="chip ok">no problems</span></p><p class="dim">every reachable state within ~within, 9 states and 48 steps</p></article>"#,
+    ] {
+        assert!(list.contains(want), "{want}: {list}");
+    }
+    assert!(!list.contains("<table"), "{list}");
+    // The door at its start: every action tried on the Play tab.
     let (status, start) = get(&player, "/verifyDoor");
     assert_eq!(status, 200);
     let text = page_text(&start);
     for want in [
-        "Door Formal.verify checked every reachable state within ~within",
+        "Door · verifyDoor Door every reachable state no problems Formal.verify checked every reachable state within ~within",
         "status Shut",
         "shut true locked false opens 0",
         "The first state, ~init.",
-        "holds a locked door is shut",
-        "reached the door can be locked (~reach)",
         "Close rejected: AlreadyShut",
         "Kick 0/2",
     ] {
         assert!(text.contains(want), "{want}: {text}");
     }
     assert!(start.contains(r#"href="/verifyDoor?t=0""#), "{start}");
+    // The model shown is marked in the side bar.
+    assert!(
+        start.contains(r#"<a href="/verifyDoor" aria-current="page"><span>Door</span></a>"#),
+        "{start}"
+    );
+    // The Rules tab: each rule with the report's result, and here.
+    let (status, rules) = get(&player, "/verifyDoor?tab=rules");
+    assert_eq!(status, 200);
+    let text = page_text(section(&rules, "rules"));
+    for want in [
+        "holds a locked door is shut (~always) ; in this state: holds",
+        "holds only an unlocked door opens (~moves) ; no step taken yet",
+        "holds can be opened (~alwaysReach) ; about the whole run, not one state",
+        "Witnesses reached the door can be locked (~reach)",
+    ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    assert!(
+        page_text(&rules).contains("In the first state, ~init (step 0 of 0 of the trace)."),
+        "{rules}"
+    );
     // One step: what it changed, and a rejection shown with its error.
     let (_, opened) = get(&player, "/verifyDoor?t=0");
     let text = page_text(&opened);
@@ -1646,7 +1682,7 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     // same page.
     let (_, three) = get(&player, "/verifyDoor?t=0.1.0");
     assert!(
-        three.contains(r#"<a href="/verifyDoor?t=0.1.0&amp;at=1">Open</a>"#),
+        three.contains(r#"<a href="/verifyDoor?t=0.1.0&amp;at=1"><span class="n">1</span><code>Open</code></a>"#),
         "{three}"
     );
     assert!(page_text(&three).contains("opens 2"), "{three}");
@@ -1663,10 +1699,14 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     );
     assert!(text.contains("step 2 of 3"), "{text}");
     for want in [
-        // The steps: done, the one the page stands on, and ahead.
-        r#"<li class="step"><a href="/verifyDoor?t=0.1.0&amp;at=1">Open</a>"#,
-        r#"<li class="now" aria-current="step"><a href="/verifyDoor?t=0.1.0&amp;at=2">Close</a>"#,
-        r#"<li class="ahead"><a href="/verifyDoor?t=0.1.0">Open</a>"#,
+        // The strip of steps: the start, done, the one the page stands on
+        // (what it changed as its tooltip), and ahead, each a link.
+        r#"<ol class="strip"><li class="step"><a href="/verifyDoor?t=0.1.0&amp;at=0"><span class="n">0</span>start</a></li>"#,
+        r#"<li class="step" title="shut: true → false; opens: 0 → 1"><a href="/verifyDoor?t=0.1.0&amp;at=1"><span class="n">1</span><code>Open</code></a></li>"#,
+        r#"<li class="now" aria-current="step" title="shut: false → true"><a href="/verifyDoor?t=0.1.0&amp;at=2"><span class="n">2</span><code>Close</code></a></li>"#,
+        r#"<li class="ahead" title="shut: true → false; opens: 1 → 2"><a href="/verifyDoor?t=0.1.0"><span class="n">3</span><code>Open</code></a></li></ol>"#,
+        // The tabs keep the trace and the cursor; Play is shown.
+        r#"<nav class="tabs" aria-label="Tabs"><a href="/verifyDoor?t=0.1.0&amp;at=2" aria-current="page">Play</a><a href="/verifyDoor?t=0.1.0&amp;at=2&amp;tab=problems">Problems</a><a href="/verifyDoor?t=0.1.0&amp;at=2&amp;tab=rules">Rules</a><a href="/verifyDoor?t=0.1.0&amp;at=2&amp;tab=map">Map</a></nav>"#,
         // Start, back, forward and end.
         r#"<a href="/verifyDoor?t=0.1.0&amp;at=0">start</a><a href="/verifyDoor?t=0.1.0&amp;at=1">back</a><a href="/verifyDoor?t=0.1.0">forward</a><a href="/verifyDoor?t=0.1.0">end</a>"#,
         // An action branches from here: the steps ahead are dropped.
@@ -1675,6 +1715,28 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
         assert!(middle.contains(want), "{want}: {middle}");
     }
     insta::assert_snapshot!("play_door_cursor", without_style(&middle));
+    // The Play tab has the diagram but not the table.
+    assert!(!middle.contains("<table"), "{middle}");
+    assert!(!middle.contains(r#"id="table""#), "{middle}");
+    // A tab that is not one is Play.
+    assert_eq!(get(&player, "/verifyDoor?t=0.1.0&at=2&tab=nope").1, middle);
+    assert_eq!(get(&player, "/verifyDoor?t=0.1.0&at=2&tab=play").1, middle);
+    // Each tab keeps the trace and the cursor, and is marked when shown.
+    let (status, mapped) = get(&player, "/verifyDoor?t=0.1.0&at=2&tab=map");
+    assert_eq!(status, 200);
+    assert!(
+        mapped.contains(
+            r#"<a href="/verifyDoor?t=0.1.0&amp;at=2&amp;tab=map" aria-current="page">Map</a>"#
+        ),
+        "{mapped}"
+    );
+    assert!(
+        page_text(&mapped).contains("In the state after step 2 of 3 of the trace."),
+        "{mapped}"
+    );
+    for absent in [r#"id="trace""#, r#"id="state""#, r#"id="actions""#] {
+        assert!(!mapped.contains(absent), "{absent}: {mapped}");
+    }
     // At the start and at the end, what does not apply is plain text.
     let (_, first) = get(&player, "/verifyDoor?t=0.1.0&at=0");
     assert!(
@@ -1709,8 +1771,13 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
         assert!(text.contains(why), "{query}: {text}");
         assert!(text.contains("step 2 of 2"), "{query}: {text}");
     }
-    // A cursor on a trace that cannot be replayed to its end.
+    // A cursor on a trace that cannot be replayed to its end. The tabs keep
+    // the whole trace asked for.
     let (_, stopped) = get(&player, "/verifyDoor?t=0.1.1&at=1");
+    assert!(
+        stopped.contains(r#"<a href="/verifyDoor?t=0.1.1&amp;at=1&amp;tab=rules">Rules</a>"#),
+        "{stopped}"
+    );
     let text = page_text(&stopped);
     assert!(
         text.contains("The trace cannot be replayed at step 3: step rejected Close: AlreadyShut"),
@@ -1718,9 +1785,10 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     );
     assert!(text.contains("The steps before it replay."), "{text}");
     assert!(text.contains("step 1 of 2"), "{text}");
-    // FV25: the table, with the row of the current status marked. In that
-    // row a status an action reaches from here is a link that takes it.
-    let table = section(&middle, "table");
+    // FV25: the table, on the Map tab, with the row of the current status
+    // marked. In that row a status an action reaches from here is a link
+    // that takes it, and stays on the Map tab.
+    let table = section(&mapped, "table");
     assert!(
         table.contains(r#"<tr class="now" aria-current="true"><th class="now" aria-current="true" scope="row">Shut</th>"#),
         "{table}"
@@ -1729,12 +1797,12 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     // and a cell with no move is a dot.
     assert!(
         table.contains(
-            r#"<td title="rejected: Locked"><a href="/verifyDoor?t=0.1.0">Open</a></td>"#
+            r#"<td title="rejected: Locked"><a href="/verifyDoor?t=0.1.0&amp;tab=map">Open</a></td>"#
         ),
         "{table}"
     );
     assert!(
-        table.contains(r#"<td><a href="/verifyDoor?t=0.1.2">Shut</a></td>"#),
+        table.contains(r#"<td><a href="/verifyDoor?t=0.1.2&amp;tab=map">Shut</a></td>"#),
         "{table}"
     );
     assert!(
@@ -1750,11 +1818,13 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
         text.contains("status Shut") && text.contains("locked true"),
         "{text}"
     );
+    let (_, opened_map) = get(&player, "/verifyDoor?t=0&tab=map");
     assert!(
-        section(&opened, "table").contains(r#"<tr class="now" aria-current="true"><th class="now" aria-current="true" scope="row">Open</th>"#),
-        "{opened}"
+        section(&opened_map, "table").contains(r#"<tr class="now" aria-current="true"><th class="now" aria-current="true" scope="row">Open</th>"#),
+        "{opened_map}"
     );
-    // The diagram, with the current status marked, and the one script.
+    // The diagram, with the current status marked, and the one script, on
+    // the Play tab and on the Map tab, after the table.
     let diagram = section(&middle, "diagram");
     assert!(
         diagram.contains(r#"<pre class="mermaid">stateDiagram-v2"#),
@@ -1768,7 +1838,20 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
         diagram.contains(r#"<script type="module">import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";"#),
         "{diagram}"
     );
-    assert!(middle.find(r#"id="table""#) < middle.find(r#"id="diagram""#));
+    assert!(mapped.find(r#"id="table""#) < mapped.find(r#"id="diagram""#));
+    assert!(
+        section(&mapped, "diagram").contains("\n  class Shut current</pre>"),
+        "{mapped}"
+    );
+    assert_eq!(mapped.matches("<script").count(), 2, "{mapped}");
+    // The Problems and Rules tabs draw nothing, and have only their own
+    // script.
+    for tab in ["problems", "rules"] {
+        let (_, other) = get(&player, &format!("/verifyDoor?t=0.1.0&at=2&tab={tab}"));
+        assert_eq!(other.matches("<script").count(), 1, "{tab}: {other}");
+        let body = other.split("</head>").nth(1).unwrap();
+        assert!(!body.contains("mermaid"), "{tab}: {body}");
+    }
     assert_eq!(
         middle.matches(r#"<script type="module">"#).count(),
         1,
@@ -1782,22 +1865,27 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     assert!(own.contains("sessionStorage"), "{own}");
     assert!(!own.contains("http") && !own.contains("import"), "{own}");
     assert_eq!(middle.matches("<script").count(), 2, "{middle}");
-    // A model without a status has neither, and makes no request.
-    let (_, plain) = get(&player, "/verifyDoorWithoutAStatus?t=0");
-    let plain = plain.split("</head>").nth(1).unwrap();
-    for absent in [
-        "<script",
-        "mermaid",
-        r#"id="table""#,
-        r#"id="diagram""#,
-        "http",
-    ] {
-        assert!(!plain.contains(absent), "{absent}: {plain}");
+    // A model without a status has neither, and makes no request, on any
+    // tab.
+    for tab in ["", "&tab=map"] {
+        let (_, plain) = get(&player, &format!("/verifyDoorWithoutAStatus?t=0{tab}"));
+        let plain = plain.split("</head>").nth(1).unwrap();
+        for absent in [
+            "<script",
+            "mermaid",
+            r#"id="table""#,
+            r#"id="diagram""#,
+            "http",
+        ] {
+            assert!(!plain.contains(absent), "{tab}: {absent}: {plain}");
+        }
     }
-    // The witness the door reached loads its trace, which says so.
-    let problems = section(&start, "problems");
+    // The Problems tab: the witness the door reached, a card with its
+    // trace as a strip of links to the Play tab, and "play it".
+    let (_, start_problems) = get(&player, "/verifyDoor?tab=problems");
+    let problems = section(&start_problems, "problems");
     assert!(
-        problems.contains(r#"<li><span class="ok">witness "the door can be locked" is reached after 1 step</span><span class="dim"> (~reach)</span> <a href="/verifyDoor?t=2">play it</a></li>"#),
+        problems.contains(r#"<article class="card"><h3>witness "the door can be locked" <span class="chip ok">~reach</span></h3><p class="ok">witness "the door can be locked" is reached after 1 step</p><ol class="strip"><li class="step"><a href="/verifyDoor?t=2&amp;at=0"><span class="n">0</span>start</a></li><li class="step" title="locked: false → true"><a href="/verifyDoor?t=2"><span class="n">1</span><code>Lock</code></a></li></ol><p><a href="/verifyDoor?t=2">play it</a></p></article>"#),
         "{problems}"
     );
     let (_, locked) = get(&player, "/verifyDoor?t=2");
@@ -1809,33 +1897,57 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     let (status, broken) = get(&player, "/verifyBuggyLock?t=0.2");
     assert_eq!(status, 200);
     let text = page_text(&broken);
-    assert!(text.contains("broken a locked door is shut"), "{text}");
+    assert!(
+        text.contains("Broken here: a locked door is shut ( see Rules )"),
+        "{text}"
+    );
+    assert!(
+        broken.contains(r#"<a href="/verifyBuggyLock?t=0.2&amp;tab=rules">see Rules</a>"#),
+        "{broken}"
+    );
     assert!(text.contains("status Locked"), "{text}");
     insta::assert_snapshot!("play_buggy_lock_broken", without_style(&broken));
-    // FV26: the problem is listed with a link to its trace, on its page
-    // and in the list, and the page of that trace says whose it is.
-    let (_, lock) = get(&player, "/verifyBuggyLock");
-    let problems = section(&lock, "problems");
+    let (_, broken_rules) = get(&player, "/verifyBuggyLock?t=0.2&tab=rules");
     assert!(
-        problems.contains(r#"<li><span class="bad">rule "a locked door is shut" is broken after 2 steps</span><span class="dim"> (~always)</span> <a href="/verifyBuggyLock?t=0.2">play it</a></li>"#),
-        "{problems}"
+        page_text(&broken_rules).contains(
+            "broken after 2 steps a locked door is shut (~always) ; in this state: broken"
+        ),
+        "{broken_rules}"
     );
+    // FV26: the problem is listed with a link to its trace, on its
+    // Problems tab (badged) and on the dashboard, and the page of that
+    // trace says whose it is.
+    let (_, lock) = get(&player, "/verifyBuggyLock?tab=problems");
+    assert!(
+        lock.contains(r#"<a href="/verifyBuggyLock?tab=problems" aria-current="page">Problems <span class="badge" title="1 problem">1</span></a>"#),
+        "{lock}"
+    );
+    let problems = section(&lock, "problems");
+    for want in [
+        r#"<h3>rule "a locked door is shut" <span class="chip bad">~always</span></h3><p class="bad">rule "a locked door is shut" is broken after 2 steps</p>"#,
+        r#"<a href="/verifyBuggyLock?t=0.2&amp;at=1"><span class="n">1</span><code>Open</code></a>"#,
+        r#"<a href="/verifyBuggyLock?t=0.2"><span class="n">2</span><code>Lock</code></a>"#,
+        r#"<p><a href="/verifyBuggyLock?t=0.2">play it</a></p>"#,
+    ] {
+        assert!(problems.contains(want), "{want}: {problems}");
+    }
     assert!(
         page_text(&broken).contains("This is the trace of rule \"a locked door is shut\"."),
         "{broken}"
     );
     assert!(
-        list.contains(r#"<a class="bad" href="/verifyBuggyLock#problems">1 problem</a>"#),
+        list.contains(r#"<a class="chip bad" href="/verifyBuggyLock?tab=problems">1 problem</a>"#),
         "{list}"
     );
     // A step problem loads the trace to the state before the step, where
     // the action is shown rejected.
-    let (_, kicks) = get(&player, "/verifyKicks");
-    let problems = section(&kicks, "problems");
+    let (_, kicks_problems) = get(&player, "/verifyKicks?tab=problems");
+    let problems = section(&kicks_problems, "problems");
     assert!(
-        problems.contains(r#"<li><span class="bad">rule "a kick is accepted" is broken by step 1, which was rejected with Never</span><span class="dim"> (~moves)</span> <a href="/verifyKicks">play to the step before it</a><span class="dim">, where </span><code>Kick(1)</code><span class="dim"> fails</span></li>"#),
+        problems.contains(r#"<p class="bad">rule "a kick is accepted" is broken by step 1, which was rejected with Never</p><ol class="strip"><li class="step"><a href="/verifyKicks"><span class="n">0</span>start</a></li><li class="fails" title="step does not take it"><span><span class="n">1</span><code>Kick(1)</code></span></li></ol><p><a href="/verifyKicks">play to the step before it</a><span class="dim">, where </span><code>Kick(1)</code><span class="dim"> fails</span></p>"#),
         "{problems}"
     );
+    let (_, kicks) = get(&player, "/verifyKicks");
     let text = page_text(&kicks);
     assert!(
         text.contains("This is the trace of rule \"a kick is accepted\"."),
@@ -1848,8 +1960,18 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     let text = page_text(&far);
     assert!(text.contains("status Opens3"), "{text}");
     assert!(
-        text.contains("The report did not reach the status Opens3, so no row is marked."),
+        text.contains("The report did not reach the status Opens3, so the diagram marks none."),
         "{text}"
+    );
+    let (_, far_map) = get(&player, "/verifyKicks?t=0.1.0.1.0&tab=map");
+    assert!(
+        page_text(&far_map)
+            .contains("The report did not reach the status Opens3, so no row is marked."),
+        "{far_map}"
+    );
+    assert!(
+        !far_map.contains(r#"class="now" aria-current="true""#),
+        "{far_map}"
     );
     assert!(!far.contains(r#"class="now" aria-current="true""#), "{far}");
     assert!(!far.contains("class Opens3"), "{far}");
@@ -1859,7 +1981,7 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     );
     // With `~canon`, a problem's trace may not replay through `step`: the
     // page says where, as for any trace.
-    let (_, forgetful) = get(&player, "/verifyForgetful");
+    let (_, forgetful) = get(&player, "/verifyForgetful?tab=problems");
     assert!(
         section(&forgetful, "problems").contains(r#"<a href="/verifyForgetful?t=0.0">play it</a>"#),
         "{forgetful}"
@@ -1916,6 +2038,11 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     let (status, unavailable) = get(&player, "/verifyChecksItsReport");
     assert_eq!(status, 200);
     assert!(page_text(&unavailable).contains("This model check is unavailable"));
+    assert!(
+        unavailable.contains(r#"<a href="/verifyChecksItsReport" aria-current="page">"#),
+        "{unavailable}"
+    );
+    assert!(!unavailable.contains(r#"class="tabs""#), "{unavailable}");
     let (status, missing) = get(&player, "/verifyNothing");
     assert_eq!(status, 404);
     assert!(page_text(&missing).contains("No model check is named \"verifyNothing\"."));
@@ -2090,10 +2217,34 @@ fn formal_views_draw_each_machine_of_a_model() {
     // The player: the status of each view in the state, and a panel per
     // view, each with its own current row, links and diagram.
     let player = play(&dir, &[]);
-    let (status, lit) = get(&player, "/verifyHall?t=2");
+    let (status, played) = get(&player, "/verifyHall?t=2");
     assert_eq!(status, 200);
-    let text = page_text(section(&lit, "state"));
+    let text = page_text(section(&played, "state"));
     assert!(text.contains("door: Shut light: On"), "{text}");
+    // FV29: the Play tab has a small diagram per view, one under the
+    // other, headed by its name and its current status; no table.
+    assert!(
+        played.contains(r#"<section id="views"><h2>Views</h2><div class="views stack"><section id="view-0"><h3>door <span class="chip">Shut</span></h3><pre class="mermaid">"#),
+        "{played}"
+    );
+    assert!(
+        section(&played, "view-1")
+            .starts_with(r#"<section id="view-1"><h3>light <span class="chip">On</span></h3>"#),
+        "{played}"
+    );
+    assert!(
+        section(&played, "view-1").contains("\n  class On current</pre>"),
+        "{played}"
+    );
+    assert!(!played.contains("<table"), "{played}");
+    assert_eq!(
+        played.matches(r#"<script type="module">"#).count(),
+        1,
+        "{played}"
+    );
+    // The Map tab has the panels with their tables.
+    let (status, lit) = get(&player, "/verifyHall?t=2&tab=map");
+    assert_eq!(status, 200);
     for absent in [r#"id="table""#, r#"id="diagram""#, r#"id="view-status""#] {
         assert!(!lit.contains(absent), "{absent}: {lit}");
     }
@@ -2124,11 +2275,11 @@ fn formal_views_draw_each_machine_of_a_model() {
     // light's table has only `Switch`, which switches it off. A view's
     // cells say no rejection (D267 (z)).
     assert!(
-        door.contains(r#"<td><a href="/verifyHall?t=2.0">Open</a></td>"#),
+        door.contains(r#"<td><a href="/verifyHall?t=2.0&amp;tab=map">Open</a></td>"#),
         "{door}"
     );
     assert!(
-        light.contains(r#"<td><a href="/verifyHall?t=2.2">Off</a></td>"#),
+        light.contains(r#"<td><a href="/verifyHall?t=2.2&amp;tab=map">Off</a></td>"#),
         "{light}"
     );
     assert!(!light.contains(">Open</th>"), "{light}");
@@ -2144,9 +2295,10 @@ fn formal_views_draw_each_machine_of_a_model() {
     let (_, opened) = get(&player, "/verifyHall?t=2.0");
     let text = page_text(section(&opened, "state"));
     assert!(text.contains("door: Open light: On"), "{text}");
+    let (_, opened_map) = get(&player, "/verifyHall?t=2.0&tab=map");
     assert!(
-        section(&opened, "view-0").contains(&marked("Open")),
-        "{opened}"
+        section(&opened_map, "view-0").contains(&marked("Open")),
+        "{opened_map}"
     );
     let (_, dark) = get(&player, "/verifyHall?t=2.2");
     let text = page_text(section(&dark, "state"));
@@ -2160,12 +2312,19 @@ fn formal_views_draw_each_machine_of_a_model() {
     assert_eq!(lit.matches("<script").count(), 2, "{lit}");
     assert!(lit.find(r#"id="view-1""#) < lit.find(r#"<script type="module">"#));
     // With `~status` too, its panel comes first, titled "status".
-    let (_, both) = get(&player, "/verifyHallWithAStatus?t=2");
-    let text = page_text(section(&both, "state"));
+    let (_, both_played) = get(&player, "/verifyHallWithAStatus?t=2");
+    let text = page_text(section(&both_played, "state"));
     assert!(
         text.contains("status ShutOn door: Shut light: On"),
         "{text}"
     );
+    assert!(
+        section(&both_played, "view-status").starts_with(
+            r#"<section id="view-status"><h3>status <span class="chip">ShutOn</span></h3>"#
+        ),
+        "{both_played}"
+    );
+    let (_, both) = get(&player, "/verifyHallWithAStatus?t=2&tab=map");
     let status = section(&both, "view-status");
     assert!(
         status.starts_with(r#"<section id="view-status"><h3>status</h3>"#),
@@ -2173,7 +2332,8 @@ fn formal_views_draw_each_machine_of_a_model() {
     );
     assert!(status.contains(&marked("ShutOn")), "{status}");
     assert!(
-        status.contains(r#"<td><a href="/verifyHallWithAStatus?t=2.0">OpenOn</a></td>"#),
+        status
+            .contains(r#"<td><a href="/verifyHallWithAStatus?t=2.0&amp;tab=map">OpenOn</a></td>"#),
         "{status}"
     );
     // The status panel keeps every outcome, and says so.
@@ -2311,7 +2471,7 @@ fn formal_views_draw_only_their_moves() {
     // Open` takes ticket 1's opening (action 1), not ticket 2's (action 0),
     // which leaves ticket 1 shut.
     let player = play(&dir, &[]);
-    let (status, lit) = get(&player, "/verifyDesk");
+    let (status, lit) = get(&player, "/verifyDesk?tab=map");
     assert_eq!(status, 200);
     let ticket = section(&lit, "view-0");
     assert!(
@@ -2319,13 +2479,13 @@ fn formal_views_draw_only_their_moves() {
         "{ticket}"
     );
     assert!(
-        ticket.contains(r#"<td><a href="/verifyDesk?t=1">Open</a></td>"#),
+        ticket.contains(r#"<td><a href="/verifyDesk?t=1&amp;tab=map">Open</a></td>"#),
         "{ticket}"
     );
     assert!(!ticket.contains(r#"title="rejected"#), "{ticket}");
     let chat = section(&lit, "view-1");
     assert!(
-        chat.contains(r#"<td><a href="/verifyDesk?t=4">Said</a></td>"#),
+        chat.contains(r#"<td><a href="/verifyDesk?t=4&amp;tab=map">Said</a></td>"#),
         "{chat}"
     );
     // Away from the current row, an empty cell is a dim dot.
@@ -2341,7 +2501,7 @@ fn formal_views_draw_only_their_moves() {
 fn hex_verify_play_on_the_examples() {
     // FV23: both examples start and serve the list and a model's page.
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/formal");
-    for (name, models, slug, wants) in [
+    for (name, models, slug, wants, rules) in [
         (
             "order",
             3,
@@ -2349,18 +2509,16 @@ fn hex_verify_play_on_the_examples() {
             vec![
                 "status Paid",
                 "step 3, PaymentConfirmed(Provider) , changed:",
-                "holds money stays in bounds",
                 "Claim(Guest(\"s1\"), 1)",
             ],
+            "holds money stays in bounds",
         ),
         (
             "jsonstore",
             5,
             "verifyRulesHold",
-            vec![
-                "The first state, ~init.",
-                "holds nothing comes from the future",
-            ],
+            vec!["The first state, ~init."],
+            "holds nothing comes from the future",
         ),
     ] {
         let dir =
@@ -2382,6 +2540,11 @@ fn hex_verify_play_on_the_examples() {
         for want in wants {
             assert!(text.contains(want), "{name}: {want}: {text}");
         }
+        let join = if slug.contains('?') { '&' } else { '?' };
+        let (status, page) = get(&player, &format!("/{slug}{join}tab=rules"));
+        assert_eq!(status, 200, "{name}");
+        let text = page_text(section(&page, "rules"));
+        assert!(text.contains(rules), "{name}: {rules}: {text}");
         drop(player);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2580,13 +2743,18 @@ fn hex_verify_writes_and_plays_a_sample() {
     let (status, list) = get(&player, "/");
     assert_eq!(status, 200);
     assert!(
-        list.contains(r#"<a class="bad" href="/verifyMeter#problems">2 problems</a>"#),
+        list.contains(r#"<a class="chip bad" href="/verifyMeter?tab=problems">2 problems</a>"#),
         "{list}"
     );
-    let (_, start) = get(&player, "/verifyMeter");
     assert!(
-        page_text(&start)
-            .contains("Meter Formal.sample checked 1000 random runs of up to 50 steps (seed 0)"),
+        list.contains(r#"<p class="dim">1000 random runs of up to 50 steps (seed 0), "#),
+        "{list}"
+    );
+    let (_, start) = get(&player, "/verifyMeter?tab=problems");
+    assert!(
+        page_text(&start).contains(
+            "Meter a sample of 1000 runs 2 problems Formal.sample checked 1000 random runs of up to 50 steps (seed 0)"
+        ),
         "{start}"
     );
     let problems = section(&start, "problems");
@@ -2599,14 +2767,14 @@ fn hex_verify_writes_and_plays_a_sample() {
     let (status, broken) = get(&player, "/verifyMeter?t=0.0.0.0.0");
     assert_eq!(status, 200);
     let text = page_text(&broken);
-    assert!(text.contains("broken below 5"), "{text}");
+    assert!(text.contains("Broken here: below 5"), "{text}");
     assert!(
         text.contains("This is the trace of rule \"below 5\"."),
         "{text}"
     );
     let (_, reset) = get(&player, "/verifyMeter?t=0.0.0.0.0.5");
     let text = page_text(&reset);
-    assert!(text.contains("broken no reset at the top"), "{text}");
+    assert!(text.contains("Broken here: no reset at the top"), "{text}");
     drop(player);
     let _ = std::fs::remove_dir_all(&dir);
 }

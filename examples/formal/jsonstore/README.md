@@ -150,15 +150,20 @@ hex verify --play Trail  # only the trail
 ```
 
 `hex verify --play` computes the five reports once, then serves a page
-for each model on 127.0.0.1 until Ctrl-C. A page shows the state, what
-the last step changed, each rule of `~always` and `~moves` there, and
-every action grouped by constructor, each tried with the real `step`:
-the accepted ones are links, the rejected ones show their error. The
-trace is in the URL (`/verifyRulesHold?t=0.2`, positions in `~actions`),
-so a link can be shared. The player is not bound by `~within`: one can
-go on past the world `verify` checked, and the page says when a state is
-outside it. `App` shows the status of each of its views under the state,
-and a panel for each side by side, with its own table and diagram.
+for each model on 127.0.0.1 until Ctrl-C. A side bar lists the models by
+module, and `/` has the numbers of every report and a card per model. A
+model's page has four tabs: Play shows the trace as a strip of steps,
+the state, what the last step changed, and every action grouped by
+constructor, each tried with the real `step`: the accepted ones are
+links, the rejected ones show their error. Problems has each problem and
+witness with its trace, Rules each rule of `~always` and `~moves` and
+whether it holds there, and Map the tables and diagrams. The trace and
+the tab are in the URL (`/verifyRulesHold?t=0.2&tab=rules`, positions
+in `~actions`), so a link can be shared. The player is not bound by
+`~within`: one can go on past the world `verify` checked, and the page
+says when a state is outside it. `App` shows the status of each of its
+views under the state and a small diagram for each on Play, and on Map
+a panel for each side by side, with its own table and diagram.
 
 ## Still a question
 

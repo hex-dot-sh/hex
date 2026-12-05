@@ -146,10 +146,14 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   variant, supaya `switch` atasnya menyebut setiap konstruktor.
   FV13 dan FV14: `hex verify` menulis halaman spec tiap pemeriksaan
   model (`--json` untuk program), dan jejak menunjukkan apa yang
-  diubah tiap langkah. F6 (FV22, FV23, FV25 sampai FV27): `hex verify
-  --play` melayani pemain yang bisa diklik untuk tiap model, dengan
-  `step` yang asli, tabel dan diagram yang ikut, pelanggaran yang bisa
-  diputar, dan beberapa tampilan status untuk reducer akar (`~views`).
+  diubah tiap langkah. F6 (FV22, FV23, FV25 sampai FV27, FV29): `hex
+  verify --play` melayani pemain yang bisa diklik untuk tiap model,
+  dengan `step` yang asli, tabel dan diagram yang ikut, pelanggaran
+  yang bisa diputar, beberapa tampilan status untuk reducer akar
+  (`~views`), dan tata letak dengan bilah samping, dasbor dan tab.
+  FV15: `Formal.sample`, jalan acak dengan benih tetap untuk model yang
+  terlalu besar. FV17: satu skill `hex-formal` dengan rujukannya di
+  `skills/hex-formal/reference.md`; langkah-langkahnya belum ditulis.
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,

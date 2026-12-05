@@ -3514,6 +3514,11 @@ pub(package) let titleOf = (
 // The line `verify` printed first: the bounds and how many rules hold.
 pub(package) let summaryOf = (r: report<'s, 'a, 'e>): string => r.summary
 
+// What the run covered, as the first line says it: "every reachable
+// state", "every state up to 10 steps", "1000 random runs of up to 50
+// steps (seed 0)".
+pub(package) let coveredOf = (r: report<'s, 'a, 'e>): string => r.covered
+
 pub(package) let problemCount = (r: report<'s, 'a, 'e>): int =>
   r.problems->Array.length
 

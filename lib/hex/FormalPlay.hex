@@ -20,6 +20,8 @@ pub(package) opaque type ready = {
   readyTraced: array<Formal.traced>,
   readyStatus: option<Formal.drawn>,
   readyViews: array<Formal.drawn>,
+  readyBounds: Formal.bounds,
+  readyCovered: string,
 }
 
 // A model check, before its report is computed.
@@ -61,6 +63,8 @@ pub(package) let add = (
       readyTraced: Formal.tracesOf(r),
       readyStatus: status,
       readyViews: views,
+      readyBounds: Formal.bounds(r),
+      readyCovered: Formal.coveredOf(r),
     }
     done
   }
@@ -147,6 +151,37 @@ let cursorOf = (query: string, n: int): (int, option<string>) =>
     }
   }
 
+// The tab of `?tab=`: "problems", "rules" or "map"; anything else, or none,
+// is "play" (FV29).
+let tabOf = (query: string): string =>
+  switch Url.SearchParams.fromString(query)->Url.SearchParams.get("tab") {
+  | Some("problems") => "problems"
+  | Some("rules") => "rules"
+  | Some("map") => "map"
+  | _ => "play"
+  }
+
+// The page of `trace` after `at` steps on `tab`: Play needs no `tab`.
+let hrefTab = (
+  slug: string,
+  trace: array<int>,
+  at: int,
+  tab: string,
+): string => {
+  let base = hrefAt(slug, trace, at)
+  if tab == "play" {
+    base
+  } else if base->String.includes("?") {
+    `${base}&tab=${tab}`
+  } else {
+    `${base}?tab=${tab}`
+  }
+}
+
+// "1 problem", "2 problems".
+let counted = (n: int, one: string, many: string): string =>
+  if n == 1 { `1 ${one}` } else { `${n} ${many}` }
+
 let style = [
   ":root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fff; --dim: #6e6e73;",
   "  --line: #d2d2d7; --ok: #1a7f37; --bad: #c62828; --soft: #f5f5f7; --link: #0b57d0; }",
@@ -154,16 +189,74 @@ let style = [
   "  :root { --fg: #f5f5f7; --bg: #161617; --dim: #a1a1a6; --line: #3a3a3c;",
   "    --ok: #4cc26b; --bad: #ff6b6b; --soft: #232325; --link: #8ab4f8; }",
   "}",
-  "body { font: 15px/1.45 system-ui, sans-serif; color: var(--fg); background: var(--bg);",
-  "  margin: 0 auto; max-width: 70rem; padding: 1rem 1.5rem 3rem; }",
+  "body { font: 15px/1.45 system-ui, sans-serif; color: var(--fg); background: var(--bg); margin: 0;",
+  "  display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }",
   "a { color: var(--link); }",
-  "h1 { font-size: 1.5rem; margin: .5rem 0 .25rem; }",
+  "h1 { font-size: 1.5rem; margin: .25rem 0; }",
   "h2 { font-size: 1.05rem; margin: 1.5rem 0 .5rem; border-bottom: 1px solid var(--line); }",
+  "h3 { font-size: 1rem; margin: .5rem 0; }",
   "code, pre, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }",
   ".dim { color: var(--dim); }",
   ".ok { color: var(--ok); }",
   ".bad { color: var(--bad); font-weight: 600; }",
   ".note { border-left: 3px solid var(--bad); padding: .25rem .75rem; background: var(--soft); }",
+  "nav.side { background: var(--soft); border-right: 1px solid var(--line); padding: 1rem .75rem;",
+  "  position: sticky; top: 0; height: 100vh; overflow-y: auto; box-sizing: border-box; }",
+  "nav.side .brand { margin: 0 .5rem .75rem; }",
+  "nav.side .mod { color: var(--dim); font-size: .8rem; margin: 1rem .5rem .25rem; }",
+  "nav.side ul { list-style: none; padding: 0; margin: 0; }",
+  "nav.side a { display: flex; justify-content: space-between; gap: .5rem; padding: .2rem .5rem;",
+  "  border-radius: .35rem; color: var(--fg); text-decoration: none; }",
+  "nav.side a > span:first-child { min-width: 0; overflow-wrap: anywhere; }",
+  "nav.side a:hover { background: var(--bg); }",
+  "nav.side a[aria-current=page] { background: var(--bg); font-weight: 600; box-shadow: inset 3px 0 var(--link); }",
+  "main.content { padding: 1rem 1.5rem 3rem; max-width: 80rem; min-width: 0; box-sizing: border-box; }",
+  ".crumb { color: var(--dim); margin: 0; }",
+  ".chip { display: inline-block; margin: 0 .35rem .2rem 0; padding: 0 .55rem; font-size: .85em;",
+  "  border: 1px solid var(--line); border-radius: 999px; text-decoration: none; }",
+  ".chip.ok, .chip.bad { border-color: currentColor; }",
+  ".badge { display: inline-block; min-width: 1.1em; padding: 0 .35em; border-radius: 999px; font-size: .75em;",
+  "  font-weight: 600; text-align: center; color: var(--bg); background: var(--bad); align-self: center; }",
+  "nav.tabs { display: flex; flex-wrap: wrap; gap: .25rem; margin: 1rem 0; border-bottom: 1px solid var(--line); }",
+  "nav.tabs a { padding: .4rem .9rem; margin-bottom: -1px; color: var(--dim); text-decoration: none;",
+  "  border-bottom: 2px solid transparent; }",
+  "nav.tabs a[aria-current=page] { color: var(--fg); font-weight: 600; border-bottom-color: var(--link); }",
+  ".stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .75rem; margin: 1rem 0; }",
+  ".stat { border: 1px solid var(--line); border-radius: .5rem; padding: .6rem .8rem; }",
+  ".stat .num { display: block; font-size: 1.6rem; font-weight: 600; }",
+  ".cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 1rem; }",
+  ".card { border: 1px solid var(--line); border-radius: .5rem; padding: .75rem 1rem; min-width: 0; }",
+  ".card h2, .card h3 { border: 0; margin: .25rem 0 .5rem; }",
+  ".card p { margin: .35rem 0; }",
+  ".card .note { white-space: pre-wrap; }",
+  ".cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }",
+  "@media (max-width: 1100px) {",
+  "  .cols { grid-template-columns: minmax(0, 1fr); }",
+  "  .cols > div { display: contents; }",
+  "  .cols #state { order: 1; }",
+  "  .cols #diagram, .cols #views { order: 2; }",
+  "  .cols #actions { order: 3; }",
+  "}",
+  "@media (max-width: 800px) {",
+  "  body { grid-template-columns: minmax(0, 1fr); }",
+  "  nav.side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line);",
+  "    display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .25rem; padding: .5rem 1rem; }",
+  "  nav.side .brand { margin: 0 .5rem 0 0; }",
+  "  nav.side .mod { display: none; }",
+  "  nav.side ul, nav.side li { display: contents; }",
+  "  main.content { padding: 1rem; }",
+  "}",
+  ".tracebar { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: flex-start; }",
+  ".moves { margin: .3rem 0; white-space: nowrap; }",
+  ".moves > * { margin-right: .75rem; }",
+  "ol.strip { flex: 1 1 24rem; min-width: 0; display: flex; flex-wrap: wrap; gap: .35rem; list-style: none;",
+  "  padding: 0; margin: 0; max-height: 9.5rem; overflow-y: auto; }",
+  "ol.strip > li > * { display: inline-flex; gap: .35rem; align-items: baseline; padding: .15rem .5rem;",
+  "  border: 1px solid var(--line); border-radius: .4rem; background: var(--soft); text-decoration: none; }",
+  "ol.strip .n { color: var(--dim); font-size: .8em; font-variant-numeric: tabular-nums; }",
+  "ol.strip li.now > * { border-color: var(--link); box-shadow: inset 0 0 0 1px var(--link); font-weight: 600; }",
+  "ol.strip li.ahead { opacity: .55; }",
+  "ol.strip li.fails > * { border-color: var(--bad); color: var(--bad); }",
   ".fields { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1rem; margin: 0; }",
   ".fields dt { color: var(--dim); }",
   ".fields dd { margin: 0; }",
@@ -175,16 +268,14 @@ let style = [
   ".action.rejected, .action.panicked { opacity: .55; }",
   "table { border-collapse: collapse; }",
   "td, th { text-align: left; padding: .25rem .75rem .25rem 0; border-bottom: 1px solid var(--line); }",
-  "ol.trace li.now { font-weight: 600; }",
-  "ol.trace li.ahead { opacity: .55; }",
-  ".moves > * { margin-right: .75rem; }",
   "tr.now > * { background: var(--soft); }",
   "tr.now > th { box-shadow: inset 3px 0 var(--link); }",
   "#table { overflow-x: auto; }",
   "pre.mermaid { background: var(--soft); padding: .5rem; overflow-x: auto; }",
   ".views { display: grid; grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); gap: 1rem; }",
+  ".views.stack { grid-template-columns: minmax(0, 1fr); }",
+  "@media (max-width: 1100px) { .views.stack { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); } }",
   ".views > section { border: 1px solid var(--line); border-radius: .4rem; padding: .25rem .75rem .75rem; overflow-x: auto; }",
-  "h3 { font-size: 1rem; margin: .5rem 0; }",
 ]
 ->Array.join("\n")
 
@@ -213,7 +304,82 @@ let keepPlaceScript = [
 ]
 ->Array.join("\n")
 
-let page = (title: string, content: array<Html.t>): Html.t =>
+let text = (t: string): Html.t => Html.text(t)
+
+let spanOf = (cls: string, t: string): Html.t =>
+  Html.span([Html.class(cls)], [Html.text(t)])
+
+let link = (href: string, t: string): Html.t =>
+  Html.a([Html.href(href)], [Html.text(t)])
+
+// `aria-current` with `value` when `on`.
+let currentIf = (on: bool, value: string): array<Attr.t> =>
+  if on { [Attr.aria("current", value)] } else { [] }
+
+// A red badge with a number of problems, which its tooltip says in words.
+let badge = (n: int): Html.t =>
+  Html.span(
+    [Html.class("badge"), Attr.title(counted(n, "problem", "problems"))],
+    [text(`${n}`)],
+  )
+
+// The side bar of every page (FV29): the player's name, a link to `/`, and
+// each model check under its module, the one shown (`current`, a slug, or
+// "/" for the list) marked.
+let sideBar = (all: array<listed>, current: string): Html.t => {
+  let mut modules = []
+  for l in all {
+    if !modules->Array.includes(l.listedModule) {
+      modules->Array.push(l.listedModule)
+    }
+  }
+  let groups = modules->Array.map(m => {
+    let items =
+      all
+      ->Array.filter((l: listed) => l.listedModule == m)
+      ->Array.map((l: listed) => {
+        let (label, extra) = switch l.listedReady {
+        | Ok(r) =>
+          if r.readyProblems > 0 {
+            (r.readyTitle, [badge(r.readyProblems)])
+          } else {
+            (r.readyTitle, [])
+          }
+        | Error(_) => (l.listedName, [spanOf("dim", "unavailable")])
+        }
+        let attrs = [Html.href(`/${l.listedSlug}`)]
+        ->Array.concat(currentIf(l.listedSlug == current, "page"))
+        Html.li(
+          [],
+          [Html.a(attrs, [Html.span([], [text(label)])]->Array.concat(extra))],
+        )
+      })
+    Html.fragment([Html.p([Html.class("mod")], [text(m)]), Html.ul([], items)])
+  })
+  Html.nav(
+    [Html.class("side"), Attr.aria("label", "Models")],
+    [
+      Html.p(
+        [Html.class("brand")],
+        [Html.strong([], [text("hex verify --play")])],
+      ),
+      Html.a(
+        [Html.href("/")]->Array.concat(currentIf(current == "/", "page")),
+        [text("Models")],
+      ),
+      Html.fragment(groups),
+    ],
+  )
+}
+
+// A page of the player: the side bar of `all`, with `current` marked, and
+// `content` beside it.
+let page = (
+  all: array<listed>,
+  current: string,
+  title: string,
+  content: array<Html.t>,
+): Html.t =>
   Html.fragment(
     [
       Html.raw("<!DOCTYPE html>\n"),
@@ -235,58 +401,130 @@ let page = (title: string, content: array<Html.t>): Html.t =>
               Html.script([], [Html.text(keepPlaceScript)]),
             ],
           ),
-          Html.body([], content),
+          Html.body(
+            [],
+            [
+              sideBar(all, current),
+              Html.main([Html.class("content")], content),
+            ],
+          ),
         ],
       ),
     ],
   )
 
-let text = (t: string): Html.t => Html.text(t)
+// The chip of a report's problems: a link to its Problems tab when it has
+// any.
+let problemsChip = (slug: string, r: ready): Html.t =>
+  if r.readyProblems == 0 {
+    spanOf("chip ok", "no problems")
+  } else {
+    Html.a(
+      [Html.class("chip bad"), Html.href(`/${slug}?tab=problems`)],
+      [text(counted(r.readyProblems, "problem", "problems"))],
+    )
+  }
 
-let spanOf = (cls: string, t: string): Html.t =>
-  Html.span([Html.class(cls)], [Html.text(t)])
+// How far a run went, in a chip: every reachable state, up to a depth, or
+// a sample.
+let extentChip = (r: ready): Html.t => {
+  let b = r.readyBounds
+  let said = switch b.runs {
+  | Some(n) => `a sample of ${counted(n, "run", "runs")}`
+  | None =>
+    if b.complete {
+      "every reachable state"
+    } else {
+      `up to ${counted(b.depth, "step", "steps")}`
+    }
+  }
+  spanOf("chip", said)
+}
 
-let link = (href: string, t: string): Html.t =>
-  Html.a([Html.href(href)], [Html.text(t)])
+// The module and the function of a check, on a small line.
+let crumb = (l: listed): Html.t =>
+  Html.p(
+    [Html.class("crumb")],
+    [
+      Html.code([], [text(l.listedModule)]),
+      spanOf("dim", " · "),
+      Html.code([], [text(l.listedName)]),
+    ],
+  )
 
-let back = (): Html.t => Html.p([], [link("/", "All models")])
+// A number card of the dashboard.
+let stat = (num: string, label: string): Html.t =>
+  Html.div(
+    [Html.class("stat")],
+    [Html.span([Html.class("num")], [text(num)]), spanOf("dim", label)],
+  )
 
-// `/`: every model check, with whether its report has problems.
+// `/`, the dashboard: the numbers of every report, then a card per model
+// check. No line joins the cards: the report does not say how the
+// modules relate.
 let listPage = (all: array<listed>): Html.t => {
-  let rows = all->Array.map((l: listed) => {
-    let (title, verdict) = switch l.listedReady {
+  let mut problems = 0
+  let mut troubled = 0
+  let mut rules = 0
+  let mut held = 0
+  let mut witnesses = 0
+  let mut reached = 0
+  let mut unavailable = 0
+  for l in all {
+    switch l.listedReady {
     | Ok(r) => {
-      let says = if r.readyProblems == 0 {
-        spanOf("ok", "no problems")
-      } else {
-        let n = if r.readyProblems == 1 {
-          "1 problem"
+      problems = problems + r.readyProblems
+      if r.readyProblems > 0 { troubled = troubled + 1 }
+      for (_, kind, said) in r.readyResults {
+        if kind == "reach" || kind == "reachMove" {
+          witnesses = witnesses + 1
+          if said == "reached" { reached = reached + 1 }
         } else {
-          `${r.readyProblems} problems`
+          rules = rules + 1
+          if said == "holds" { held = held + 1 }
         }
-        Html.a(
-          [Html.class("bad"), Html.href(`/${l.listedSlug}#problems`)],
-          [text(n)],
-        )
       }
-      (link(`/${l.listedSlug}`, r.readyTitle), says)
     }
-    | Error(why) => (
-      link(`/${l.listedSlug}`, l.listedName),
-      spanOf("bad", `unavailable: ${why}`),
-    )
+    | Error(_) => unavailable = unavailable + 1
     }
-    Html.tr(
-      [],
+  }
+  let problemLabel = if problems == 0 {
+    "problems"
+  } else {
+    let word = if problems == 1 { "problem" } else { "problems" }
+    `${word}, in ${counted(troubled, "model", "models")}`
+  }
+  let n = all->Array.length
+  let modelLabel = if unavailable > 0 {
+    let word = if n == 1 { "model" } else { "models" }
+    `${word}, ${unavailable} unavailable`
+  } else if n == 1 {
+    "model"
+  } else {
+    "models"
+  }
+  let cards = all->Array.map((l: listed) => {
+    let rest = switch l.listedReady {
+    | Ok(r) => {
+      let b = r.readyBounds
+      let size = `${counted(b.states, "state", "states")} and ${counted(b.steps, "step", "steps")}`
       [
-        Html.td([], [title]),
-        Html.td([], [Html.code([], [text(l.listedModule)])]),
-        Html.td([], [Html.code([], [text(l.listedName)])]),
-        Html.td([], [verdict]),
-      ],
-    )
+        Html.h2([], [link(`/${l.listedSlug}`, r.readyTitle)]),
+        Html.p([], [problemsChip(l.listedSlug, r)]),
+        Html.p([Html.class("dim")], [text(`${r.readyCovered}, ${size}`)]),
+      ]
+    }
+    | Error(why) => [
+      Html.h2([], [link(`/${l.listedSlug}`, l.listedName)]),
+      Html.p([], [spanOf("chip bad", "unavailable")]),
+      Html.p([Html.class("note")], [text(why)]),
+    ]
+    }
+    Html.article([Html.class("card")], [crumb(l)]->Array.concat(rest))
   })
   page(
+    all,
+    "/",
     "Models",
     [
       Html.h1([], [text("Models")]),
@@ -298,33 +536,23 @@ let listPage = (all: array<listed>): Html.t => {
           ),
         ],
       ),
-      Html.table(
-        [],
+      Html.div(
+        [Html.class("stats")],
         [
-          Html.thead(
-            [],
-            [
-              Html.tr(
-                [],
-                [
-                  Html.th([], [text("Model")]),
-                  Html.th([], [text("Module")]),
-                  Html.th([], [text("Function")]),
-                  Html.th([], [text("Report")]),
-                ],
-              ),
-            ],
-          ),
-          Html.tbody([], rows),
+          stat(`${problems}`, problemLabel),
+          stat(`${held}/${rules}`, "rules hold"),
+          stat(`${reached}/${witnesses}`, "witnesses reached"),
+          stat(`${n}`, modelLabel),
         ],
       ),
+      Html.div([Html.class("cards")], cards),
     ],
   )
 }
 
 // The state: its status, the note on `~within`, its fields or its text,
 // and what the last step changed.
-let stateSection = (v: Formal.played): Html.t => {
+let stateSection = (v: Formal.played, rulesHref: string): Html.t => {
   let mut parts = [Html.h2([], [text("State")])]
   switch v.playStatus {
   | Some(status) =>
@@ -343,6 +571,31 @@ let stateSection = (v: Formal.played): Html.t => {
   switch v.playNote {
   | Some(note) => parts->Array.push(Html.p([Html.class("note")], [text(note)]))
   | None => ()
+  }
+  // The rules broken here or by the last step, which the Rules tab shows
+  // with the others (FV29).
+  let broken =
+    v.playAlways
+    ->Array.concat(v.playMoves)
+    ->Array.filter(((_, said)) => said != "holds")
+    ->Array.map(
+      ((name, said)) =>
+        if said == "broken" { name } else { `${name} (${said})` },
+    )
+  if broken->Array.length > 0 {
+    parts
+    ->Array.push(
+      Html.p(
+        [Html.class("note")],
+        [
+          Html.strong([], [text("Broken here: ")]),
+          text(broken->Array.join("; ")),
+          text(" ("),
+          link(rulesHref, "see Rules"),
+          text(")"),
+        ],
+      ),
+    )
   }
   if v.playFields->Array.length > 0 {
     let mut items = []
@@ -383,67 +636,85 @@ let stateSection = (v: Formal.played): Html.t => {
   Html.section([Html.id("state")], parts)
 }
 
-let ruleItem = (name: string, said: string): Html.t => {
-  let mark = if said == "holds" {
-    spanOf("ok", "holds")
+// What a rule or a witness said, marked as good or not.
+let verdictOf = (said: string): Html.t =>
+  if said == "holds" || said == "reached" {
+    spanOf("ok", said)
   } else {
     spanOf("bad", said)
   }
-  Html.li([], [mark, text(" "), text(name)])
-}
 
-// The rules: each of `~always` here, each of `~moves` for the last step,
-// and what the report says of the rules about the whole run.
+// A kind as the report has it, `always+moves`, as the page says it:
+// `~always, ~moves`.
+let kindsText = (kind: string): string =>
+  kind->String.split("+")->Array.map(k => `~${k}`)->Array.join(", ")
+
+// The rules tab (FV29): each rule with what the report says of it and of
+// its kind, then what it says here: a rule of `~always` in this state, one
+// of `~moves` for the last step; then the witnesses. `~alwaysReach` and the
+// witnesses are about the whole run.
 let rulesSection = (r: ready, v: Formal.played): Html.t => {
-  let mut parts = [Html.h2([], [text("Rules")])]
-  if v.playAlways->Array.length > 0 {
-    parts
-    ->Array.push(Html.p([Html.class("dim")], [text("~always, in this state:")]))
-    parts
-    ->Array.push(
-      Html.ul(
-        [],
-        v.playAlways->Array.map(((name, said)) => ruleItem(name, said)),
-      ),
-    )
+  let said = (list: array<(string, string)>, name: string): option<string> =>
+    list
+    ->Array.find(((n, _)) => n == name)
+    ->Option.map(((_, verdict)) => verdict)
+  let mut rules = []
+  let mut witnesses = []
+  for (name, kind, result) in r.readyResults {
+    let mut parts = [
+      verdictOf(result),
+      text(" "),
+      text(name),
+      spanOf("dim", ` (${kindsText(kind)})`),
+    ]
+    if kind == "reach" || kind == "reachMove" || kind == "alwaysReach" {
+      parts->Array.push(spanOf("dim", "; about the whole run, not one state"))
+    }
+    if kind == "always" || kind == "always+moves" {
+      switch said(v.playAlways, name) {
+      | Some(here) => {
+        parts->Array.push(spanOf("dim", "; in this state: "))
+        parts->Array.push(verdictOf(here))
+      }
+      | None => ()
+      }
+    }
+    if kind == "moves" || kind == "always+moves" {
+      switch said(v.playMoves, name) {
+      | Some(here) => {
+        parts->Array.push(spanOf("dim", "; for the last step: "))
+        parts->Array.push(verdictOf(here))
+      }
+      | None => parts->Array.push(spanOf("dim", "; no step taken yet"))
+      }
+    }
+    if kind == "reach" || kind == "reachMove" {
+      witnesses->Array.push(Html.li([], parts))
+    } else {
+      rules->Array.push(Html.li([], parts))
+    }
   }
-  if v.playMoves->Array.length > 0 {
-    parts
-    ->Array.push(
-      Html.p([Html.class("dim")], [text("~moves, for the last step:")]),
-    )
-    parts
-    ->Array.push(
-      Html.ul(
-        [],
-        v.playMoves->Array.map(((name, said)) => ruleItem(name, said)),
-      ),
-    )
+  let mut out = [
+    Html.h2([], [text("Rules")]),
+    Html.p(
+      [Html.class("dim")],
+      [
+        text(
+          "Each rule with what the report says of it, then what it says here: a rule of ~always in this state, a rule of ~moves for the last step.",
+        ),
+      ],
+    ),
+  ]
+  if rules->Array.length > 0 { out->Array.push(Html.ul([], rules)) }
+  if witnesses->Array.length > 0 {
+    out->Array.push(Html.h3([], [text("Witnesses")]))
+    out->Array.push(Html.ul([], witnesses))
   }
-  let whole = r.readyResults
-  ->Array.filter(
-    ((_, kind, _)) =>
-      kind == "reach" || kind == "reachMove" || kind == "alwaysReach",
-  )
-  if whole->Array.length > 0 {
-    parts
-    ->Array.push(
-      Html.p(
-        [Html.class("dim")],
-        [text("About the whole run, as the report says (not per state):")],
-      ),
-    )
-    parts->Array.push(Html.ul([], whole->Array.map(((name, kind, said)) => {
-      let good = said == "holds" || said == "reached"
-      let mark = if good { spanOf("ok", said) } else { spanOf("bad", said) }
-      Html.li([], [mark, text(" "), text(name), spanOf("dim", ` (~${kind})`)])
-    })))
-  }
-  if parts->Array.length == 1 {
-    parts
+  if rules->Array.length == 0 && witnesses->Array.length == 0 {
+    out
     ->Array.push(Html.p([Html.class("dim")], [text("The model has no rules.")]))
   }
-  Html.section([Html.id("rules")], parts)
+  Html.section([Html.id("rules")], out)
 }
 
 // The actions, by constructor in the order of `~actions`: an accepted one
@@ -531,41 +802,132 @@ let actionsSection = (
   )
 }
 
-// The problems of the report and the witnesses it reached, each with a
-// link that loads its trace: to the end, where the rules section shows
-// the rule broken, or for a step problem to the state before the step,
-// where the actions section shows the action rejected or panicking.
-let problemsSection = (slug: string, r: ready): Html.t => {
-  let items = r.readyTraced->Array.map((t: Formal.traced) => {
-    let mark = if t.tracedProblem {
-      spanOf("bad", t.tracedText)
+// One step of a strip: its number, its label, a link to `href` unless it
+// is "", and what it changed as its tooltip unless that is "".
+let stripItem = (
+  attrs: array<Attr.t>,
+  n: int,
+  label: Html.t,
+  href: string,
+  tip: string,
+): Html.t => {
+  let inner = [spanOf("n", `${n}`), label]
+  let tipped = if tip == "" {
+    attrs
+  } else {
+    attrs->Array.concat([Attr.title(tip)])
+  }
+  let body = if href == "" {
+    Html.span([], inner)
+  } else {
+    Html.a([Html.href(href)], inner)
+  }
+  Html.li(tipped, [body])
+}
+
+// The trace of a problem or a witness as a strip: the start and each step,
+// a link to the Play tab after it, with what it changed as far as the
+// trace replays; for a step problem, the action `step` does not take, last
+// and not a link.
+let traceStrip = (
+  slug: string,
+  r: ready,
+  trace: array<int>,
+  failing: option<string>,
+): Html.t => {
+  let replayed = r.readyAt(trace)
+  let m = replayed.playSteps->Array.length
+  let n = trace->Array.length
+  let mut items = [
+    stripItem(
+      [Html.class("step")],
+      0,
+      text("start"),
+      hrefAt(slug, trace, 0),
+      "",
+    ),
+  ]
+  for (k, ai) in trace->Array.entries {
+    let label = if ai < r.readyActions->Array.length {
+      r.readyActions[ai]
     } else {
-      spanOf("ok", t.tracedText)
+      `${ai}`
     }
-    let play = switch (t.tracedTrace, t.tracedFailing) {
-    | (Some(trace), Some(action)) =>
-      Html.fragment(
-        [
-          text(" "),
-          link(hrefOf(slug, trace), "play to the step before it"),
-          spanOf("dim", ", where "),
-          Html.code([], [text(action)]),
-          spanOf("dim", " fails"),
-        ],
-      )
-    | (Some(trace), None) =>
-      Html.fragment([text(" "), link(hrefOf(slug, trace), "play it")])
-    | (None, _) => spanOf("dim", " (no trace)")
+    let tip = if k < m {
+      let (_, _, changes) = replayed.playSteps[k]
+      changes->Array.join("; ")
+    } else {
+      ""
     }
-    Html.li([], [mark, spanOf("dim", ` (${t.tracedKind})`), play])
+    items
+    ->Array.push(
+      stripItem(
+        [Html.class("step")],
+        k + 1,
+        Html.code([], [text(label)]),
+        hrefAt(slug, trace, k + 1),
+        tip,
+      ),
+    )
+  }
+  switch failing {
+  | Some(action) =>
+    items
+    ->Array.push(
+      stripItem(
+        [Html.class("fails")],
+        n + 1,
+        Html.code([], [text(action)]),
+        "",
+        "step does not take it",
+      ),
+    )
+  | None => ()
+  }
+  Html.ol([Html.class("strip")], items)
+}
+
+// The Problems tab (FV29): a card for each problem of the report and each
+// witness it reached, with its trace as a strip and a link that loads it on
+// the Play tab: to the end, where the state names the rule broken, or for a
+// step problem to the state before the step, where the actions show it
+// rejected or panicking.
+let problemsSection = (slug: string, r: ready): Html.t => {
+  let cards = r.readyTraced->Array.map((t: Formal.traced) => {
+    let cls = if t.tracedProblem { "bad" } else { "ok" }
+    let mut parts = [
+      Html.h3(
+        [],
+        [text(t.tracedName), text(" "), spanOf(`chip ${cls}`, t.tracedKind)],
+      ),
+      Html.p([Html.class(cls)], [text(t.tracedText)]),
+    ]
+    switch t.tracedTrace {
+    | Some(trace) => {
+      parts->Array.push(traceStrip(slug, r, trace, t.tracedFailing))
+      let play = switch t.tracedFailing {
+      | Some(action) => [
+        link(hrefOf(slug, trace), "play to the step before it"),
+        spanOf("dim", ", where "),
+        Html.code([], [text(action)]),
+        spanOf("dim", " fails"),
+      ]
+      | None => [link(hrefOf(slug, trace), "play it")]
+      }
+      parts->Array.push(Html.p([], play))
+    }
+    | None =>
+      parts->Array.push(Html.p([Html.class("dim")], [text("No trace.")]))
+    }
+    Html.article([Html.class("card")], parts)
   })
-  let content = if items->Array.length == 0 {
+  let content = if cards->Array.length == 0 {
     Html.p(
       [Html.class("dim")],
       [text("The report has no problems and reached no witnesses.")],
     )
   } else {
-    Html.ul([], items)
+    Html.div([Html.class("cards")], cards)
   }
   Html.section(
     [Html.id("problems")],
@@ -577,10 +939,11 @@ let problemsSection = (slug: string, r: ready): Html.t => {
 let moveLink = (on: bool, href: string, t: string): Html.t =>
   if on { link(href, t) } else { spanOf("dim", t) }
 
-// The trace: the start, then every step of the URL's trace that replays,
-// each a link to the state after it; the one the page stands on is marked,
-// and the ones after it are dimmed as ahead. Then why the rest could not
-// be replayed.
+// The trace on the Play tab: the start, then every step of the URL's trace
+// that replays, as a strip of numbered steps, each a link to the state
+// after it with what it changed as its tooltip; the one the page stands on
+// is marked, and the ones after it are dimmed as ahead. Then why the rest
+// could not be replayed.
 let traceSection = (
   slug: string,
   r: ready,
@@ -590,25 +953,31 @@ let traceSection = (
   full: Formal.played,
 ): Html.t => {
   let n = full.playSteps->Array.length
-  let items =
+  let placed = (k: int): array<Attr.t> =>
+    if k == at {
+      [Html.class("now"), Attr.aria("current", "step")]
+    } else if k > at {
+      [Html.class("ahead")]
+    } else {
+      [Html.class("step")]
+    }
+  let steps =
     full.playSteps
     ->Array.entries
-    ->Array.map(((k, (_, action, changes))) => {
-      let attrs = if k + 1 == at {
-        [Html.class("now"), Attr.aria("current", "step")]
-      } else if k + 1 > at {
-        [Html.class("ahead")]
-      } else {
-        [Html.class("step")]
-      }
-      Html.li(
-        attrs,
-        [
-          link(hrefAt(slug, trace, k + 1), action),
-          spanOf("dim", `  ${changes->Array.join("; ")}`),
-        ],
-      )
-    })
+    ->Array.map(
+      ((k, (_, action, changes))) =>
+        stripItem(
+          placed(k + 1),
+          k + 1,
+          Html.code([], [text(action)]),
+          hrefAt(slug, trace, k + 1),
+          changes->Array.join("; "),
+        ),
+    )
+  let items = [
+    stripItem(placed(0), 0, text("start"), hrefAt(slug, trace, 0), ""),
+  ]
+  ->Array.concat(steps)
   let mut parts = [Html.h2([], [text("Trace")])]
   // A trace that is a problem's or a witness's says so, so that a link
   // explains itself.
@@ -624,30 +993,23 @@ let traceSection = (
   }
   parts
   ->Array.push(
-    Html.p(
-      [Html.class("moves")],
+    Html.div(
+      [Html.class("tracebar")],
       [
-        moveLink(at > 0, hrefAt(slug, trace, 0), "start"),
-        moveLink(at > 0, hrefAt(slug, trace, at - 1), "back"),
-        moveLink(at < n, hrefAt(slug, trace, at + 1), "forward"),
-        moveLink(at < n, hrefAt(slug, trace, n), "end"),
-        spanOf("dim", `step ${at} of ${n}`),
+        Html.p(
+          [Html.class("moves")],
+          [
+            moveLink(at > 0, hrefAt(slug, trace, 0), "start"),
+            moveLink(at > 0, hrefAt(slug, trace, at - 1), "back"),
+            moveLink(at < n, hrefAt(slug, trace, at + 1), "forward"),
+            moveLink(at < n, hrefAt(slug, trace, n), "end"),
+            spanOf("dim", `step ${at} of ${n}`),
+          ],
+        ),
+        Html.ol([Html.class("strip")], items),
       ],
     ),
   )
-  let first = if at == 0 {
-    [Html.class("now"), Attr.aria("current", "step")]
-  } else {
-    [Html.class("step")]
-  }
-  parts
-  ->Array.push(
-    Html.p(
-      first,
-      [link(hrefAt(slug, trace, 0), "Start"), spanOf("dim", " (~init)")],
-    ),
-  )
-  if n > 0 { parts->Array.push(Html.ol([Html.class("trace mono")], items)) }
   switch full.playStop {
   | Some((stop, why)) => {
     let shown = if at == n {
@@ -714,6 +1076,7 @@ let actionInto = (
 // view's cells have no errors and no panic (D267 (z)), so no tooltip.
 let cellOf = (
   slug: string,
+  tab: string,
   prefix: array<int>,
   v: Formal.played,
   next: array<option<string>>,
@@ -732,8 +1095,11 @@ let cellOf = (
       None
     }
     switch found {
-    | Some(ai) =>
-      parts->Array.push(link(hrefOf(slug, prefix->Array.concat([ai])), target))
+    | Some(ai) => {
+      let taken = prefix->Array.concat([ai])
+      parts
+      ->Array.push(link(hrefTab(slug, taken, taken->Array.length, tab), target))
+    }
     | None => parts->Array.push(text(target))
     }
   }
@@ -757,6 +1123,7 @@ let cellOf = (
 // `naming` names the column of an action as `Show` writes it.
 let tableParts = (
   slug: string,
+  tab: string,
   prefix: array<int>,
   v: Formal.played,
   current: string,
@@ -778,6 +1145,7 @@ let tableParts = (
           ((c, column)) =>
             cellOf(
               slug,
+              tab,
               prefix,
               v,
               next,
@@ -863,7 +1231,7 @@ let tableSection = (
   ]
   let all = parts
   ->Array.concat(
-    tableParts(slug, prefix, v, current, v.playNext, constructorOf, t),
+    tableParts(slug, "map", prefix, v, current, v.playNext, constructorOf, t),
   )
   Html.section([Html.id("table")], all)
 }
@@ -897,20 +1265,39 @@ let diagramOf = (current: string, t: Formal.cells, diagram: string): Html.t => {
   Html.pre([Html.class("mermaid")], [text(lines)])
 }
 
-// The diagram of the report's status, when it has no views.
+// The line the Play tab has under a diagram that does not have the status
+// `current`: on the Map tab the table says it.
+let unreached = (current: string, t: Formal.cells): array<Html.t> =>
+  if t.cellRows->Array.includes(current) {
+    []
+  } else {
+    [
+      Html.p(
+        [Html.class("dim")],
+        [
+          text(
+            `The report did not reach the status ${current}, so the diagram marks none.`,
+          ),
+        ],
+      ),
+    ]
+  }
+
+// The diagram of the report's status, when it has no views; on the Play
+// tab (`alone`) with the line on a status the report did not reach.
 let diagramSection = (
   v: Formal.played,
   t: Formal.cells,
   diagram: string,
+  alone: bool,
 ): Html.t => {
   let current = v.playStatus->Option.getOr("")
+  let note = if alone { unreached(current, t) } else { [] }
   Html.section(
     [Html.id("diagram")],
-    [
-      Html.h2([], [text("Diagram")]),
-      diagramOf(current, t, diagram),
-      mermaidModule(),
-    ],
+    [Html.h2([], [text("Diagram")])]
+    ->Array.concat(note)
+    ->Array.concat([diagramOf(current, t, diagram), mermaidModule()]),
   )
 }
 
@@ -924,18 +1311,13 @@ type panel = {
   panelView: bool,
 }
 
-// A model with views shows them side by side (D267 (y)): the report's
-// status first, titled "status", when it has one, then each view of
-// `~views`, each a panel with its table and its diagram, its current row
-// and status marked and its own links; then the script that draws every
-// diagram of the page.
-let viewsSection = (
-  slug: string,
-  prefix: array<int>,
+// The panels of a model with views (D267 (y)): the report's status first,
+// titled "status", when it has one, then each view of `~views`.
+let panelsOf = (
   v: Formal.played,
   status: option<Formal.drawn>,
   views: array<Formal.drawn>,
-): Html.t => {
+): array<panel> => {
   let mut all: array<panel> = []
   switch status {
   | Some(d) =>
@@ -964,7 +1346,21 @@ let viewsSection = (
       },
     )
   }
-  let panels = all->Array.map((p: panel) => {
+  all
+}
+
+// The views on the Map tab, side by side: each a panel with its table and
+// its diagram, its current row and status marked and its own links, which
+// stay on the Map tab; then the script that draws every diagram of the
+// page.
+let viewsSection = (
+  slug: string,
+  prefix: array<int>,
+  v: Formal.played,
+  status: option<Formal.drawn>,
+  views: array<Formal.drawn>,
+): Html.t => {
+  let panels = panelsOf(v, status, views)->Array.map((p: panel) => {
     let d = p.panelDrawn
     let t = d.drawnTable
     // The status panel says what its table draws: the views' line does
@@ -983,7 +1379,16 @@ let viewsSection = (
       [Html.h3([], [text(d.drawnName)])]
       ->Array.concat(intro)
       ->Array.concat(
-        tableParts(slug, prefix, v, p.panelCurrent, p.panelNext, naming, t),
+        tableParts(
+          slug,
+          "map",
+          prefix,
+          v,
+          p.panelCurrent,
+          p.panelNext,
+          naming,
+          t,
+        ),
       )
       ->Array.concat([diagramOf(p.panelCurrent, t, d.drawnDiagram)])
     Html.section([Html.id(p.panelId)], parts)
@@ -1006,15 +1411,105 @@ let viewsSection = (
   )
 }
 
-// The page of a model at the trace and cursor of `query`.
-let modelPage = (l: listed, query: string): Html.t => {
+// The views on the Play tab: one small diagram per panel, one under the
+// other, each headed by its name and its current status, marked.
+let viewsPlaySection = (
+  v: Formal.played,
+  status: option<Formal.drawn>,
+  views: array<Formal.drawn>,
+): Html.t => {
+  let panels = panelsOf(v, status, views)->Array.map((p: panel) => {
+    let d = p.panelDrawn
+    let t = d.drawnTable
+    let parts =
+      [Html.h3([], [text(`${d.drawnName} `), spanOf("chip", p.panelCurrent)])]
+      ->Array.concat(unreached(p.panelCurrent, t))
+      ->Array.concat([diagramOf(p.panelCurrent, t, d.drawnDiagram)])
+    Html.section([Html.id(p.panelId)], parts)
+  })
+  Html.section(
+    [Html.id("views")],
+    [
+      Html.h2([], [text("Views")]),
+      Html.div([Html.class("views stack")], panels),
+      mermaidModule(),
+    ],
+  )
+}
+
+// The head of a model's page: its module and function, its title, how far
+// the run went and its problems, and the line `verify` printed.
+let headOf = (l: listed, r: ready): Html.t =>
+  Html.header(
+    [],
+    [
+      crumb(l),
+      Html.h1([], [text(r.readyTitle)]),
+      Html.p([], [extentChip(r), problemsChip(l.listedSlug, r)]),
+      Html.p([Html.class("dim")], [text(r.readySummary)]),
+    ],
+  )
+
+// The tabs of a model's page, plain links that keep the trace and the
+// cursor; the one shown has `aria-current="page"`.
+let tabsOf = (
+  slug: string,
+  asked: array<int>,
+  at: int,
+  tab: string,
+  problems: int,
+): Html.t => {
+  let one = (key: string, label: string): Html.t => {
+    let extra = if key == "problems" && problems > 0 {
+      [text(" "), badge(problems)]
+    } else {
+      []
+    }
+    Html.a(
+      [Html.href(hrefTab(slug, asked, at, key))]
+      ->Array.concat(currentIf(key == tab, "page")),
+      [text(label)]->Array.concat(extra),
+    )
+  }
+  Html.nav(
+    [Html.class("tabs"), Attr.aria("label", "Tabs")],
+    [
+      one("play", "Play"),
+      one("problems", "Problems"),
+      one("rules", "Rules"),
+      one("map", "Map"),
+    ],
+  )
+}
+
+// The line of the Rules and Map tabs on where in the trace the page
+// stands, which the Play tab shows as its strip.
+let whereOf = (at: int, n: int, full: Formal.played): Html.t => {
+  let stands = if at == 0 {
+    `In the first state, ~init (step 0 of ${n} of the trace).`
+  } else {
+    `In the state after step ${at} of ${n} of the trace.`
+  }
+  let stopped = switch full.playStop {
+  | Some((stop, _)) =>
+    ` The trace cannot be replayed at step ${stop}: the Play tab says why.`
+  | None => ""
+  }
+  Html.p([Html.class("dim")], [text(`${stands}${stopped}`)])
+}
+
+// The page of a model at the trace, cursor and tab of `query`.
+let modelPage = (all: array<listed>, l: listed, query: string): Html.t => {
   switch l.listedReady {
   | Error(why) =>
     page(
+      all,
+      l.listedSlug,
       l.listedName,
       [
-        back(),
+        crumb(l),
         Html.h1([], [text(l.listedName)]),
+        Html.p([], [spanOf("chip bad", "unavailable")]),
         Html.p(
           [Html.class("note")],
           [text(`This model check is unavailable: ${why}`)],
@@ -1022,6 +1517,8 @@ let modelPage = (l: listed, query: string): Html.t => {
       ],
     )
   | Ok(r) => {
+    let slug = l.listedSlug
+    let tab = tabOf(query)
     let (asked, bad) = traceOf(query)
     let played = r.readyAt(asked)
     let full: Formal.played = switch (played.playStop, bad) {
@@ -1037,45 +1534,80 @@ let modelPage = (l: listed, query: string): Html.t => {
     let (at, wrong) = cursorOf(query, n)
     let prefix = trace->Array.slice(0, at)
     let v = if at == n { full } else { r.readyAt(prefix) }
-    let mut sections = []
+    let mut content = [
+      headOf(l, r),
+      tabsOf(slug, asked, at, tab, r.readyProblems),
+    ]
     switch wrong {
-    | Some(why) =>
-      sections->Array.push(Html.p([Html.class("note")], [text(why)]))
-    | None => ()
+    | Some(why) if tab != "problems" =>
+      content->Array.push(Html.p([Html.class("note")], [text(why)]))
+    | _ => ()
     }
-    sections->Array.push(stateSection(v))
-    sections->Array.push(rulesSection(r, v))
-    sections->Array.push(problemsSection(l.listedSlug, r))
-    sections->Array.push(actionsSection(l.listedSlug, prefix, v))
-    sections->Array.push(traceSection(l.listedSlug, r, asked, trace, at, full))
-    switch (r.readyStatus, r.readyViews->Array.length) {
-    | (Some(d), 0) => {
-      sections->Array.push(tableSection(l.listedSlug, prefix, v, d.drawnTable))
-      sections->Array.push(diagramSection(v, d.drawnTable, d.drawnDiagram))
+    let drawn = r.readyViews->Array.length > 0
+    if tab == "problems" {
+      content->Array.push(problemsSection(slug, r))
+    } else if tab == "rules" {
+      content->Array.push(whereOf(at, n, full))
+      content->Array.push(rulesSection(r, v))
+    } else if tab == "map" {
+      content->Array.push(whereOf(at, n, full))
+      switch (r.readyStatus, drawn) {
+      | (Some(d), false) => {
+        content->Array.push(tableSection(slug, prefix, v, d.drawnTable))
+        content
+        ->Array.push(diagramSection(v, d.drawnTable, d.drawnDiagram, false))
+      }
+      | (None, false) =>
+        content
+        ->Array.push(
+          Html.p(
+            [Html.class("dim")],
+            [
+              text(
+                "The model has neither ~status nor ~views, so there is no table or diagram to draw.",
+              ),
+            ],
+          ),
+        )
+      | (status, true) =>
+        content->Array.push(viewsSection(slug, prefix, v, status, r.readyViews))
+      }
+    } else {
+      content->Array.push(traceSection(slug, r, asked, trace, at, full))
+      let left = [
+        stateSection(v, hrefTab(slug, asked, at, "rules")),
+        actionsSection(slug, prefix, v),
+      ]
+      let right = switch (r.readyStatus, drawn) {
+      | (Some(d), false) => [
+        diagramSection(v, d.drawnTable, d.drawnDiagram, true),
+      ]
+      | (None, false) => []
+      | (status, true) => [viewsPlaySection(v, status, r.readyViews)]
+      }
+      if right->Array.length == 0 {
+        content->Array.push(Html.fragment(left))
+      } else {
+        content
+        ->Array.push(
+          Html.div(
+            [Html.class("cols")],
+            [Html.div([], left), Html.div([], right)],
+          ),
+        )
+      }
     }
-    | (_, 0) => ()
-    | (status, _) =>
-      sections
-      ->Array.push(viewsSection(l.listedSlug, prefix, v, status, r.readyViews))
-    }
-    page(
-      r.readyTitle,
-      [
-        back(),
-        Html.h1([], [text(r.readyTitle)]),
-        Html.p([Html.class("dim")], [text(r.readySummary)]),
-        Html.main([Html.class("play")], sections),
-      ],
-    )
+    page(all, slug, r.readyTitle, content)
   }
   }
 }
 
-let missing = (slug: string): Html.t =>
+let missing = (all: array<listed>, slug: string): Html.t =>
   page(
+    all,
+    "",
     "Not found",
     [
-      back(),
       Html.h1([], [text("Not found")]),
       Html.p([], [text(`No model check is named "${slug}".`)]),
     ],
@@ -1099,8 +1631,8 @@ let routerOf = (all: array<listed>): Http.router<string> =>
   ->Http.get("/:model", req => {
     let slug = Http.param(req, "model")
     switch all->Array.find((l: listed) => l.listedSlug == slug) {
-    | Some(l) => Ok(Http.html(modelPage(l, Http.queryText(req))))
-    | None => Ok(Http.html(missing(slug), ~status=404))
+    | Some(l) => Ok(Http.html(modelPage(all, l, Http.queryText(req))))
+    | None => Ok(Http.html(missing(all, slug), ~status=404))
     }
   })
 
