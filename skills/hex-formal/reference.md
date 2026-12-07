@@ -366,10 +366,21 @@ interchangeable users) count once.
 ## 4. Change files
 
 A change to a model is written first as a file in `spec/changes/`,
-without code, and moved to `spec/archive/` once applied. `order` names
-them with a number and a slug: `001-late-confirmation.md`. Rules
-are named by the sentence they have in the test file; a rule not named
-under Change or Remove is not weakened or removed by applying the file.
+without code, and moved to `spec/archive/` once applied. A file is named
+`NNN-slug.md`: three digits, one more than the highest in `spec/changes/`
+and `spec/archive/` together, and a few words joined by `-`
+(`001-late-confirmation.md`). It keeps its name, number included, when
+it moves to `spec/archive/`, and a number is never reused (D267 (ac)).
+Rules are named by the sentence they have in the test file; a rule not
+named under Change or Remove is not weakened or removed by applying the
+file.
+
+**When a change file is needed.** Whenever a fact of the spec page
+changes: a table cell, a move, a rule, a witness, an effect. That
+includes a fix of `step`, because product reads the page. A rewrite of
+`step` after which the facts of `hex verify --json` and the goldens are
+identical needs none; the empty comparison is its evidence, and is shown
+in the report.
 
 ```markdown
 # Change: <what changes, in one line>
@@ -392,10 +403,11 @@ action a line, and what is wrong with where it ends.>
 
 - `<action>` on `<status>`: was <old>, now <new>
 - rule "<sentence>": <how it changes>
+- World: <what `~init`, `~actions` or a bound gains>
 
 ### Remove
 
-- <item>, or nothing
+- <item>, or `- nothing`
 
 ## Examples
 
@@ -407,11 +419,31 @@ action a line, and what is wrong with where it ends.>
 <What the change leaves open, pointing to spec/questions.md by number.>
 ```
 
-An empty section is written `- nothing` (as in 001) or left out (as in
-002). Filled in: `order/spec/changes/001-late-confirmation.md`, whose
-Why is the three-step trace that ends with the provider's news
-rejected on a cancelled order. Two of its four Change items, and its
-Examples:
+Items of the format:
+
+- **Empty:** an empty Add, Change or Remove is written `- nothing`, not
+  left out (D267 (ac)), so that "nothing" is said, not forgotten.
+- **World:** a change of a module's world (`~init`, the values of
+  `~actions`, `~within`, `~maxDepth`, `~maxStates`) is a Change item that
+  starts with `World:`, in that module's section. Growing is allowed and
+  reported. Shrinking hides states from every rule, so it needs the
+  user's yes, quoted in the item.
+- **Dead constructors:** a status, action, error or effect that nothing
+  produces any more is a Remove item, and is deleted from the code in
+  the same change; the compiler names every place that still mentions
+  it. It is never kept to keep a table column, because a column nobody
+  can reach says something false.
+- **A module that embeds the changed one** (the root `App`) with no code
+  change of its own: when its facts change (table, views, counts of
+  rules or witnesses), it gets its own section, with items written
+  `follows <Module>: ...`; when the comparison shows no change for it, it
+  gets no section. This keeps every line of the comparison named by an
+  item.
+
+Filled in:
+`order/spec/changes/001-late-confirmation.md`, whose Why is the
+three-step trace that ends with the provider's news rejected on a
+cancelled order. Two of its four Change items, and its Examples:
 
 ```markdown
 ### Change
@@ -431,6 +463,23 @@ Examples:
 The test named in Examples says where it comes from
 (`// The example of spec/changes/001-late-confirmation.md, as written
 there.`), and the code it changed points back (`// (spec/changes/001).`).
+For an arm of `step` that spans lines, the pointer goes above its `|`
+line. A pointer names the folder the file is in: when the file moves to
+`spec/archive/`, its pointers are rewritten to `spec/archive/001` in the
+same step, so that none points to a file that is gone. The examples keep
+their applied files in `spec/changes/` (section 1), so theirs say
+`spec/changes/`.
+
+**A provisional answer** (section 5) is pinned by a test that is an
+Example: listed under Examples, a `test...` function. Its comments come
+in this order, the pointer to the change file first, then a line that
+says `PROVISIONAL` and names the question, so that a search for either
+finds it:
+
+```text
+// The example of spec/changes/NNN-slug.md, as written there.
+// PROVISIONAL (question N of spec/questions.md): <the answer it pins>.
+```
 
 ## 5. Questions file
 
@@ -439,7 +488,11 @@ never answered by a tool or an AI.** When a trace shows a policy nobody
 decided, it is written here, not patched until the rules hold. When the
 model needs an answer for its rules to hold, it gets a provisional one,
 marked `PROVISIONAL` in the code, with a test that pins it, so that the
-answer changes in one place when product decides.
+answer changes in one place when product decides. The provisional
+answer exists only so the work can go on: it is the reading that changes
+least from what the model does today, and when no reading is clearly
+that, the user is asked. It stays a question until the user answers
+(section 4 shows its comments).
 
 Each question has a number and a title; where it came from (a rule
 broken and its trace as `verify` prints it, the compiler, or a choice
@@ -473,6 +526,11 @@ modelled: an order here has a total, not items).
 `jsonstore` writes **What the model does now:** in place of
 **Provisional answer**; both say what the code does, which nobody
 decided.
+
+A question product has answered stays in `spec/questions.md`, with its
+number: the answer and the date it was given are added to it, and the
+rest is kept (D267 (ac)). The answer reaches the model through a change
+file, like any other request.
 
 ## 6. The commands
 

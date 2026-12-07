@@ -7,9 +7,17 @@ belong to the member.
 
 ## Actor
 
+### Add
+
+- nothing
+
 ### Change
 
 - `Guest` becomes `Guest(sessionId)`
+
+### Remove
+
+- nothing
 
 ## Session (new)
 
@@ -18,6 +26,14 @@ belong to the member.
 - statuses `Anonymous`, `LoggedIn(member)`
 - actions `Login(member)`, `Logout`
 - `actor`: the actor is computed from the session, not sent from outside
+
+### Change
+
+- nothing
+
+### Remove
+
+- nothing
 
 ## Order
 
@@ -38,6 +54,10 @@ belong to the member.
 - rule "a guest changes nothing" becomes "a guest touches only their own
   order"
 
+### Remove
+
+- nothing
+
 ## App (new)
 
 ### Add
@@ -48,6 +68,14 @@ belong to the member.
 - rule "a member has at most one open order": open means `Cart` or
   `AwaitingPayment`
 - witness "a guest's cart is paid after login"
+
+### Change
+
+- nothing
+
+### Remove
+
+- nothing
 
 ## Questions for product
 

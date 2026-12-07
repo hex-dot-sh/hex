@@ -859,11 +859,89 @@ berarti langkah `change` skill itu.
     `a_debug_build_is_the_same_on_one_thread_and_on_many` (T451) gagal menaut karena `libhex_runtime.a`
     sedang dibangun ulang sesi lain di checkout ini; diulang sendiri,
     lolos. `cargo fmt` dan `cargo clippy` bersih.
-- [ ] **FV18: Skill `change` dan `apply`.** `change` menulis file
+- [x] **FV18: Skill `change` dan `apply`.** `change` menulis file
   perubahan tanpa kode. `apply` mengubah model dan test, menjalankan
   `hex test`, dan mencocokkan selisih halaman spec dengan file
   perubahan. `apply` tidak boleh melemahkan atau menghapus aturan yang
   tidak disebut di Ubah atau Hapus.
+
+  Catatan hasil FV18 (2026-12-07; ditulis subagent Opus dalam dua
+  putaran; diuji subagent Sonnet, sekitar 120 ribu token; `SKILL.md`,
+  `change.md` dan `apply.md` dibaca utuh di sesi ini, `reference.md`
+  lewat diff-nya):
+  - **`skills/hex-formal/SKILL.md`** (86 baris): kapan skill dipakai,
+    tabel langkah (`counterexample`, `model`, `wire` ditandai belum
+    ditulis, dengan apa yang diikuti sampai ada), alurnya, dan enam
+    aturan keras, masing-masing dengan alasannya: pertanyaan produk
+    tidak dijawab; aturan tidak dilemahkan dan batas tidak dikecilkan;
+    tiap klaim membawa batasnya; `step` murni; file perubahan sebelum
+    kode; mulai dari `hex test` yang hijau.
+  - **`change.md`** (141 baris): baca dulu (modul, halaman spec, sel
+    tabel tiap status dan aksi yang disebut permintaan, pertanyaan dan
+    perubahan yang sedang berjalan), nomor dan nama, isi tiap bagian,
+    kapan sebuah pilihan menjadi pertanyaan produk, yang dilarang, dan
+    laporan. Tidak menulis kode.
+  - **`apply.md`** (180 baris): simpan "sebelum" di
+    `target/formal-before/`; ubah tipe, `step`, aturan dan test; penjaga
+    (aturan lama masih ada dengan kalimat dan daftar yang sama, badan
+    fungsi aturan tidak berubah, batas tidak mengecil); bandingkan
+    fakta; golden; arsip; laporan. Perbandingannya program `jq` atas
+    `hex verify --json`, satu baris per fakta (aturan, saksi,
+    peringatan, status, perpindahan, penolakan, tampilan), lalu `diff`:
+    tiap baris selisih harus disebut sebuah butir file perubahan, dan
+    tiap butir harus muncul sebagai baris selisih atau test Contoh.
+    Penolakan dibaca dari teks tabel, karena JSON-nya tidak punya field
+    untuk itu.
+  - **`reference.md`** (549 baris) mendapat konvensi yang dipakai kedua
+    langkah: tiga yang dijawab (D267 (ac)), dan yang dipilih di tugas
+    ini (di bawah).
+  - **Uji coba:** agen Sonnet yang hanya diberi folder skill dan
+    permintaan "a paid order may be cancelled until it ships, money
+    back", pada salinan `examples/formal/order`. Ia menulis
+    `003-cancel-a-paid-order.md`, menaikkan pertanyaan 4 ("May an admin
+    cancel a paid order?", jawaban sementara: ya, dipaku satu test),
+    mengubah `(Paid, Cancel(_))` menjadi `RefundDue` dengan efek
+    `PayBack`, menghapus error `AlreadyPaid`, menambah aturan "a shipped
+    order is never cancelled" dan saksi "a paid order can be cancelled
+    and paid back", empat test, lalu mengarsipkan filenya. Diperiksa di
+    sesi ini: `hex test` lolos (12 test); `Formal.verify checked every
+    reachable state, 12 states and 672 steps, at most 5 deep: 11 rules
+    hold, 5 witnesses reached` untuk `Order` (tadinya 10 aturan, 4
+    saksi); `App` tetap 4 aturan, 1 saksi; tidak ada aturan lama yang
+    berubah. Perbandingan fakta versi akhir, dijalankan pada sebelum
+    dan sesudah uji itu, memberi enam baris: perpindahan `Paid
+    -[Cancel]-> RefundDue` di `Order` dan di kedua tampilan pesanan
+    `App`, penolakan `AlreadyPaid` yang hilang, satu aturan dan satu
+    saksi baru.
+  - **Gesekan dari uji coba, diperbaiki di putaran kedua** (12 butir):
+    kapan sebuah pilihan adalah pertanyaan; aturan "tidak pernah" butuh
+    saksi; modul yang membungkus modul yang berubah (`App`); test yang
+    memaku jawaban sementara dan urutan komentarnya; konstruktor yang
+    tidak dihasilkan lagi; folder "sebelum" yang hilang antar perintah
+    shell; penolakan tidak ada di perbandingan; tiap potongan selisih
+    golden harus disebut sebuah butir; angka di README yang basi;
+    `target/` tanpa `.gitignore`; sel tabel dikutip di butir Ubah;
+    mulai dari `hex test` yang hijau. Putaran kedua belum diuji ulang
+    oleh agen baru; hanya perintahnya yang dijalankan.
+  - **Konvensi yang dipilih di tugas ini, belum ditanyakan** (ditulis
+    di `reference.md` §4 dan §5, bisa diubah): jawaban sementara adalah
+    bacaan yang paling sedikit mengubah perilaku sekarang, dan kalau
+    tidak ada yang jelas begitu, tanya; test yang memakunya adalah
+    Contoh; perubahan dunia ditulis sebagai butir `World:`, dan
+    mengecilkannya butuh "ya" pengguna yang dikutip; konstruktor mati
+    dihapus di perubahan yang sama; modul pembungkus mendapat bagian
+    `follows <Modul>: ...` hanya kalau faktanya berubah; perbaikan
+    `step` butuh file perubahan kalau ada fakta yang berubah, dan tidak
+    kalau perbandingannya kosong.
+  - **`examples/formal/order/spec/changes/002-guest-login.md`** kini
+    menulis `- nothing` di bagian kosong, seperti 001.
+  - **Kelemahan yang diketahui:** program `jq` memungut nama error dari
+    teks sel tabel dengan pola; error yang nilainya memuat `|` atau
+    kurung bersarang akan terpotong salah. `apply.md` dan `change.md`
+    lebih panjang dari yang diniatkan (sekitar 120 baris).
+  - **Cek:** hanya file Markdown yang berubah, jadi `cargo test` tidak
+    dijalankan; tidak ada test yang membaca `skills/` atau file
+    perubahan contoh.
 - [ ] **FV19: Skill `counterexample`.** Membedakan bug di `step` dari
   pertanyaan produk; yang kedua masuk `spec/questions.md` dengan
   jejaknya dan pilihannya, dan tidak diputuskan skill.

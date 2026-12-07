@@ -146,7 +146,7 @@ Masih di sini (2026-11-14):
 | D260 | diputuskan | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi ditulis `Search({q: ?None})` (T218); sesuai usulan (Damaera, 2026-12-01): tetap, pesan error menyarankan `?None`, kalimat di reference §7; konstruktor tanpa record dibahas di M7; diubah D331: di M7 `{}` adalah record di tempat yang mengharapkan record dengan semua field opsional (T429) |
 | D265 | diputuskan | `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234 selesai) |
 | D266 | diputuskan | panggilan tanpa argumen bawaan `bool` memakai instance tanpa parameter itu (T233 selesai); lima belas parameter di stdlib ikut |
-| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard`, (w): `~status` dan `~title` di `Formal.verify` untuk `hex verify`, dan (x): arti dari doc comment menyusul bersama FV8, dan (y): `~views` di `Formal.verify` untuk reducer akar (Damaera, 2026-12-04), dan (z): sebuah tampilan hanya menggambar perpindahannya sendiri (Damaera, 2026-12-05), dan (aa) sampai (ac): `Formal.sample` mengembalikan `report` yang sama dan tidak menyimpan jejak, dan satu skill `hex-formal` dengan rujukannya di `skills/hex-formal/` (Damaera, 2026-12-05); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9, FV10, FV12, FV13, FV14 (a), (b), FV15, FV17, dan dari F6 FV22, FV23, FV25 sampai FV27, FV27b dan FV29 selesai (2026-12-05; sketsanya sekarang `examples/formal/`); belum: FV8 dan FV13b (menunggu M7), FV16, FV18 sampai FV20; FV28 (halaman statis) menyusul kalau diminta |
+| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard`, (w): `~status` dan `~title` di `Formal.verify` untuk `hex verify`, dan (x): arti dari doc comment menyusul bersama FV8, dan (y): `~views` di `Formal.verify` untuk reducer akar (Damaera, 2026-12-04), dan (z): sebuah tampilan hanya menggambar perpindahannya sendiri (Damaera, 2026-12-05), dan (aa) sampai (ac): `Formal.sample` mengembalikan `report` yang sama dan tidak menyimpan jejak, dan satu skill `hex-formal` dengan rujukannya di `skills/hex-formal/` (Damaera, 2026-12-05); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9, FV10, FV12, FV13, FV14 (a), (b), FV15, FV17, FV18, dan dari F6 FV22, FV23, FV25 sampai FV27, FV27b dan FV29 selesai (2026-12-07; sketsanya sekarang `examples/formal/`); belum: FV8 dan FV13b (menunggu M7), FV16, FV19 dan FV20; FV28 (halaman statis) menyusul kalau diminta |
 | D268 | diputuskan | file test tidak bisa membaca field tipe `opaque` milik modulnya, padahal stdlib §7 berkata file test melihat item privat modulnya (ditemukan di `sketch/order/`); (A), compiler diubah supaya boleh (Damaera, 2026-12-01); selesai di FV9 (2026-12-04) untuk field, record dan pola; belum: alias `opaque` di file test, dan `hex lsp` yang masih memeriksa file test sendirian |
 | D270 | diputuskan | state `hx-live` hilang saat elemennya di-morph (percobaan pertama T232 gagal apa adanya); (A): state client komponen hanya `data-live-*` dengan `morphIgnore` (Damaera, 2026-12-01) |
 | D271 | diputuskan | bentuk API komponen T232: nama modul, nilai komponen, tanda tangan `update`, pemasangan ke router, CSRF |
@@ -9910,6 +9910,19 @@ Masih di sini (2026-11-14):
   dimuat, bukan lima yang mirip; memasangnya satu folder. Langkahnya
   disebut sebagai argumen (`/hex-formal change ...`) atau dipilih dari
   permintaannya.
+  Tiga konvensi yang FV17 tinggalkan terbuka, sesuai usul (Damaera,
+  2026-12-07, "Ya, FV18"): file perubahan bernama `NNN-slug.md` dan
+  nomornya tetap saat pindah ke `spec/archive/`; bagian kosong ditulis
+  `- nothing`, tidak dibuang; pertanyaan yang sudah dijawab produk tetap
+  di `spec/questions.md`, ditandai dengan jawabannya dan tanggalnya.
+  Dipilih saat menulis FV18 dan belum ditanyakan (2026-12-07; ditulis
+  di `skills/hex-formal/reference.md` §4 dan §5, daftarnya di catatan
+  hasil FV18 `docs/plan-formal.md`): jawaban sementara adalah bacaan
+  yang paling sedikit mengubah perilaku sekarang; perubahan dunia
+  sebagai butir `World:`; konstruktor mati dihapus di perubahan yang
+  sama; modul pembungkus mendapat bagian `follows` hanya kalau faktanya
+  berubah; perbaikan `step` butuh file perubahan kalau ada fakta yang
+  berubah.
 
 ## [2026-12-01] D268. File test dan field tipe `opaque` milik modulnya (stdlib §7 lawan compiler)
 - **Konteks:** stdlib §7: file test "sees its private items". Reference
