@@ -71,6 +71,9 @@ with its test name, and every question it points to (open them in
 
 ## 3. Edit the model and its tests
 
+A `## <Module> (new)` section is written with `model.md`, inside this
+step: its facts are all Add items of this comparison.
+
 1. Types: the new constructors of `status`, `action`, `error`, `effect`.
    `@noWildcard` makes the compiler name each `switch` that must decide
    a new constructor; decide each, never with `_`. A case the change file

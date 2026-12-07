@@ -1075,6 +1075,51 @@ berarti langkah `change` skill itu.
     stdlib kalau (af) = (A); FV20c, contoh `order` disambungkan di repo
     dari sketsa ini; FV20d, langkah `wire` dan uji cobanya.
 
+  Keempat keputusan dijawab sesuai usul (D267 (ad) sampai (ag),
+  2026-12-07), jadi keempat tugas itu berlaku.
+
+  Catatan hasil FV20a, langkah `model` (2026-12-07; ditulis subagent
+  Opus yang sama dalam dua putaran; diuji subagent Sonnet, sekitar 110
+  ribu token; `model.md` dibaca utuh di sesi ini):
+  - **`skills/hex-formal/model.md`** (148 baris): dua pemakaian (bagian
+    `## <Modul> (new)` di dalam `apply`, atau model pertama sebuah
+    proyek, tanpa "sebelum" dan tanpa perbandingan); sebelum menulis;
+    urutan kerja dengan cek tiap bagian (tipe, `step`, aturan, saksi,
+    dunia, `~status` dan `~canon`, golden); cek mutasi; yang dibutuhkan
+    penyambungan; bergabung ke `App`; larangan; laporan.
+  - **Cek mutasi adalah gerbang langkah ini:** untuk tiap aturan, `step`
+    dirusak dengan sengaja, aturannya harus patah dengan jejak, lalu
+    file dipulihkan (`cp`, `cmp`). Aturan yang tidak bisa dipatahkan
+    mutasi apa pun tetap di daftar dan disebut di laporan.
+  - **`reference.md` §2** (583 baris) mendapat yang diputuskan (ad),
+    (ae), (ag): efek membawa sasarannya; dunia sebagai `pub let` di
+    file test; pembaca field dan `restore` ditulis hanya ketika `wire`
+    memintanya; aksi adalah data biasa.
+  - **Uji coba:** proyek kosong dan permintaan "tiket dukungan" dalam
+    prosa, dengan tiga kalimat "must always hold" dan beberapa hal yang
+    sengaja tidak diputuskan. Agen menulis modul `Ticket` (113 baris)
+    dan test-nya (162 baris): `Formal.verify checked every reachable
+    state, 6 states and 72 steps, at most 3 deep: 3 rules hold, 6
+    witnesses reached`, 7 test lolos, tanpa `_`. Ketiga aturan dari
+    kalimat pemilik produk; empat pertanyaan dinaikkan dengan jawaban
+    sementara (ditolak, keadaan tetap); tiap aturan patah oleh satu
+    mutasi. Diperiksa di sesi ini.
+  - **Gesekan, diperbaiki di putaran kedua** (8 butir): `App` untuk
+    proyek satu modul; jawaban sementara ketika belum ada "sekarang";
+    apa yang menjadi aturan dan apa yang menjadi test; bentuk saksi
+    aturan akses; `mkdir -p target` dan `hex fmt` sebelum mutasi; doc
+    comment di konstruktor (compiler memberi peringatan, D267 (x) belum
+    dibuat); `spec/questions.md` yang masih rintisan; halaman dibaca
+    sebelum `-update` menulisnya. Putaran kedua belum diuji ulang.
+  - **Konvensi yang dipilih di tugas ini, belum ditanyakan:** proyek
+    satu modul belum punya `App`; pasangan status dan aksi yang tidak
+    diputuskan sumber mana pun ditolak sementara tanpa berhenti,
+    kecuali kalau menolak itu sendiri kebijakan yang terasa (uang,
+    akses); hanya kalimat "selalu" atau "tidak pernah" yang menjadi
+    aturan, perilaku dalam prosa menjadi `step` dan test.
+  - **Belum diuji:** pemakaian (1), modul baru di dalam `apply` dengan
+    bagian `## App`.
+
 ### F6. Pemain: mesin keadaan yang bisa diklik
 
 Diminta Damaera pada 2026-12-04 ("outputnya bisa playable, clickable,

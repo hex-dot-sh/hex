@@ -29,19 +29,21 @@ else chosen from the request. Read only that step's file.
 | `change` | product asks for a new or different behaviour, or a trace shows one is needed; write the change file, no code | `change.md` |
 | `apply` | a change file in `spec/changes/` is ready to become code | `apply.md` |
 | `counterexample` | `hex test` fails on a `verify...` check, or `hex verify` reports a problem (a broken rule, a witness not reached, a panic, too many states) | `counterexample.md` |
-| `model` | a new concept needs a module of its own | `model.md` (not written yet) |
+| `model` | a new concept needs a module of its own: a `## <Module> (new)` section of a change file, or the first model of a project | `model.md` |
 | `wire` | a model needs routes, storage and the clients that run its effects | `wire.md` (not written yet) |
 
-`model.md` and `wire.md` do not exist yet. Until they do, follow
-`reference.md` (sections 1 and 2) and the hard rules below, and say in
-your report that the step had no file of its own.
+`wire.md` does not exist yet. Until it does, follow `reference.md`
+(sections 1 and 2) and the hard rules below, and say in your report that
+the step had no file of its own.
 
 ## The loop
 
 1. **change**: a request or a trace becomes `spec/changes/NNN-slug.md`.
 2. **apply**: the change file becomes types, `step`, rules and tests;
    `hex test` passes and the spec page differs from before exactly as the
-   file says; the file moves to `spec/archive/`.
+   file says; the file moves to `spec/archive/`. A new module is written
+   with `model` inside this step; the first model of a project is
+   `model` alone, with nothing to compare.
 3. **counterexample**, whenever a check reports a problem, during apply
    or later: classified by sources, a bug in `step` is fixed, and a rule
    that disagrees with a source or a step nobody decided becomes a
@@ -54,12 +56,15 @@ your report that the step had no file of its own.
    options; the model gets at most a provisional answer, marked
    `PROVISIONAL` in the code, with a test that pins it. Pick one only so
    the work can go on, and only the reading that changes least from what
-   the model does today; when none is clearly that, stop and ask. It
-   stays an open question until the user answers; when the user cannot
-   be reached, the question written and the stop reported are the
-   finished work of the step. Why: the rules are
-   worth something only if product decided them, and a patched policy
-   looks decided.
+   the model does today; when none is clearly that, stop and ask. Where
+   there is no today (a pair of status and action no source covers in a
+   new module), it is to reject the action and leave the state as it
+   is, without stopping, unless rejecting is itself a policy somebody
+   would notice (money, access): then stop and ask. It stays an open
+   question until the user answers; when the user cannot be reached, the
+   question written and the stop reported are the finished work of the
+   step. Why: the rules are worth something only if product decided
+   them, and a patched policy looks decided.
 2. **Never weaken a rule to pass.** A rule or witness not named under
    Change or Remove of the change file being applied is not weakened,
    renamed, moved to another list or removed; a bound (`~within`,

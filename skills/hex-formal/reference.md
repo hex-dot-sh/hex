@@ -67,7 +67,10 @@ Moving a file between folders changes no code.
 `spec/questions.md` and `order`'s `spec/changes/` follow it, but `src/`
 is flat (`src/Order.hex`, `src/App.hex`), there is no `spec/archive/`,
 and there are no clients and no shell: they are models only, with a
-`main.hex` that does nothing. Read `src/` there as `src/domain/`.
+`main.hex` that does nothing. Read `src/` there as `src/domain/`. Their
+effects do not carry their target (`order`'s `Charge(int)`) and their
+worlds are private `let`s: both predate section 2, and `order` will be
+changed through a change file.
 
 ## 2. Shape of a model
 
@@ -129,8 +132,27 @@ pub type outcome = result<(t, array<effect>), error>
 ```
 
 `opaque` means a state is born only from `make` and `step`, so what
-`verify` checked is every state the program can have. The test file
-still reads its module's fields (D268).
+`verify` checked is every state the program can have; `restore` (below)
+is the one exception. The test file still reads its module's fields
+(D268).
+
+- **An effect carries its target** (D267 (ag)): everything its client
+  needs to act, including which thing it is about: `Charge(order,
+  amount)`, not `Charge(amount)`, so the shell adds nothing from the
+  request.
+- **Actions are plain data,** with no functions inside, so that routes
+  and tests can build and print them.
+- **Comments on constructors are `//` for now.** A `/** */` above a
+  constructor of a variant gets the warning "this doc comment is not
+  followed by an item", because meanings from constructor doc comments
+  are not built yet (D267 (x)). Use `/** */` on types, functions and
+  rules.
+
+**Reading a state back.** Storage reads a state through field accessors
+and one `restore` function of the module (D267 (ae)). They are written
+only when the `wire` step asks for them. `restore`'s doc comment says
+that only storage calls it: it is a third way to make a state, outside
+what the checker saw, and the gate of `wire` is what covers it.
 
 ### One `step`, total and pure
 
@@ -206,6 +228,12 @@ let formalStep = ((s, _): checked, a: action): outcome => step(s, a)
 
 let forget = ((s, _): checked): checked => (s, [])
 ```
+
+**The world is public** (D267 (ad)): the `~init` value, `~actions`, the
+wrapped `step`, `~canon` and `~views` are named `pub let` values (and
+`pub type checked`) in the module's `.test.hex`, because the gate of
+`wire` reads them from another test file, as `Order.actions` and
+`Order.start`. The examples' are private (section 1).
 
 ### Rules
 

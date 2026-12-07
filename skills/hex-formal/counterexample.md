@@ -59,10 +59,11 @@ state) and ask what it should do. Answer only from a **source**:
 something product agreed to or the project states: a change file in
 `spec/changes/` or `spec/archive/`; an answered question in
 `spec/questions.md`; an Example test; another rule with its doc comment;
-the committed spec page (the goldens as in git); a doc comment on a type
-or field. "It is obviously wrong" is not a source. The broken rule is
-one only when it leaves `step` a single thing to do; most say what must
-not happen, not what `step` should do instead.
+the committed spec page (the goldens as in git); a doc comment on a
+type, or a comment on a field or constructor. "It is obviously wrong" is
+not a source. The broken rule is one only when it leaves `step` a single
+thing to do; most say what must not happen, not what `step` should do
+instead.
 
 - **(a) Bug in `step`.** A source says what the last step should do,
   and `step` does otherwise. Fix `step`, nothing else, and cite the
