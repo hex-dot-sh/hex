@@ -1120,6 +1120,64 @@ berarti langkah `change` skill itu.
   - **Belum diuji:** pemakaian (1), modul baru di dalam `apply` dengan
     bagian `## App`.
 
+  Catatan hasil FV20b, `Formal.follow` (2026-12-07; subagent Opus,
+  sekitar 220 ribu token; fungsi dan teks spec-nya dibaca di sesi ini):
+  - **`Formal.follow(report, ~start, ~send, ~expect, ~status=?)`** di
+    `lib/hex/Formal.hex`, dengan tipe `difference`. Ia memutar urutan
+    `paths`, satu sistem baru per urutan, membandingkan apa yang
+    diberikan `~send` dengan apa yang dikatakan `~expect` sesudah tiap
+    langkah, dan di tiap keadaan yang belum pernah diperiksa mengirim
+    tiap aksi yang ditolak model (probe). `None` dari `~send` berarti
+    sistem tidak punya pintu: selisih kalau model menerima aksinya.
+    Laporan dengan tampilan tanpa status diikuti menurut semua tampilan
+    sekaligus; tanpa keduanya, panic dengan pesan yang mengatakan apa
+    yang harus diberikan.
+  - **Yang dicetak:** satu baris ringkasan, selalu (`Formal.follow sent
+    6 sequences (19 steps) and probed 9 states with 41 rejected actions:
+    the system did what the model says`, atau `: 2 of 6 sequences
+    differ`, dengan catatan kalau report-nya punya masalah, tidak
+    lengkap atau sebuah sampel), lalu dua selisih terpendek: langkah
+    sebelumnya dan apa yang diubah tiap langkah, langkah atau probe-nya,
+    di mana kedua sisi berbeda (`model → system: saved.locked: false →
+    true`, dengan mesin yang sama dengan jejak `verify`), dan kedua sisi
+    utuh.
+  - **Diubah dari bentuk yang diusulkan:** batas `'s: Show` ditambah
+    (jejaknya mencetak keadaan); idiom test menjadi
+    `Test.equal(Formal.follow(...)->Array.length, 0)`, karena
+    `Test.equal(..., [])` mencetak tiap selisih utuh saat gagal (1,8 MB
+    untuk satu bug di sketsa). Badan `paths` pindah tanpa perubahan ke
+    `sequencesOf`, yang dipakai keduanya.
+  - **Spec:** stdlib §7 (tipe, tanda tangan, butir `Formal.follow`; dan
+    untuk (ad), item `pub` file test terlihat dari file test lain);
+    reference §9 (untuk (ae), derive yang membuat nilai membuka tipe
+    `opaque`; dicek dengan `@deriving(Json)` saja).
+  - **Test:** `formal_follow_finds_where_a_system_differs_from_its_model`
+    dengan enam snapshot: sistem yang mengikuti model (dan report
+    dengan `~maxDepth`), bug yang hanya ditemukan probe, keadaan yang
+    salah tersimpan, aksi tanpa pintu, report dengan tampilan, dan
+    pesan panic. Snapshot pesan panic memuat nomor baris `Formal.hex`.
+  - **Pada sketsa:** gerbang dengan `follow` 53 baris baru (file
+    tersendiri sekitar 128 baris, lawan 225), hitungan yang sama (693
+    urutan, 5855 langkah, 1256 keadaan diperiksa, 0 selisih), dan bug
+    "handler cancel menulis `Cancelled` sendiri" tertangkap di probe
+    pertama: `answer.0: 403 → 200`, `saved.orders[1].status: Cart →
+    Cancelled`.
+  - **Temuan, belum dikerjakan:** (1) `hex test` mengompilasi file
+    biasa yang menyebut item `pub` sebuah file test; hanya `hex build`
+    yang menolaknya. Spec mengatakannya apa adanya; menolaknya di `hex
+    test` adalah tugas tersendiri (FV20e). (2) `hex fmt` tidak memotong
+    klausa `where`, jadi tipe hasil `follow` tidak ditulis di sumbernya
+    supaya barisnya di bawah 80 kolom. (3) `~canon` yang menamai ulang
+    (simetri) akan membuat sistem yang benar tampak berbeda; butir spec
+    mengatakannya.
+  - **Cek sebelum commit:** macOS `cargo test` penuh 1260 lolos, 1
+    gagal: `json::tests::a_key_seen_twice_keeps_its_first_place_and_its_last_value`
+    di `hex-runtime` (menghitung objek yang tersisa: "an object is
+    left", 1 lawan 0), file yang tidak disentuh tugas ini; diulang
+    sendiri, lolos. Belum ditelusuri. `cargo fmt` dan `cargo clippy`
+    bersih. Tidak ada perubahan runtime atau codegen, jadi tanpa
+    penjaga benchmark dan tanpa Linux.
+
 ### F6. Pemain: mesin keadaan yang bisa diklik
 
 Diminta Damaera pada 2026-12-04 ("outputnya bisa playable, clickable,

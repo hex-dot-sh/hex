@@ -561,6 +561,8 @@ let p = Vec.add({x: 1.0, y: 0.0}, {x: 0.0, y: 2.0})
 
 The test file of a module (`Geometry.test.hex`, Standard library, section 7) sees inside its module's `opaque` types as the module does: it reads and builds their fields and builds and matches their constructors; every other file, including another module's test file, does not.
 
+A derive that builds values opens an `opaque` type all the same (D267 (ae)): `@deriving(Json)` on a `pub opaque type` lets every module that can name the type build its values through the derived functions, with whatever fields the JSON holds, past the module's own functions and what they check (`Json.Codec.fromJson` gives a `Money.t` of `-5` cents when `Money.make` refuses one). `opaque` hides the representation from other code, not from what its module derives, so a type whose functions guard what its values may hold derives no trait that builds them, and is stored through functions of its module.
+
 - Folders only keep files in order: `src/net/Http.hex` is `Http`, and `Net.Http` is an error that says so. A module inside a module is written with `module X = { ... }` in a file.
 - A module name is used once in a package. Two files that give the same name (`admin/Users.hex` and `api/Users.hex`, or `Http.hex` and `http.hex`) are an error that names both; the fix is a more exact name, such as `AdminUsers.hex`.
 - A folder named `testdata` is never read for modules.

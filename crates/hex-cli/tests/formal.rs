@@ -7,7 +7,8 @@
 //! shop, with what each step changed (FV14). A test runs `hex test` in
 //! the two examples of `examples/formal/` (FV6) with both backends. The
 //! last ones run `hex verify` (FV13): the pages and the JSON of a door's
-//! model checks, its errors, and the pages of the two examples.
+//! model checks, its errors, and the pages of the two examples. The last
+//! one follows a system with `Formal.follow` (D267 (af)).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -2776,5 +2777,196 @@ fn hex_verify_writes_and_plays_a_sample() {
     let text = page_text(&reset);
     assert!(text.contains("Broken here: no reset at the top"), "{text}");
     drop(player);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A door that opens, shuts, locks and unlocks, for `Formal.follow`.
+const LOCK: &str = r#"pub type t = {shut: bool, locked: bool}
+
+pub type action = Open | Close | Lock | Unlock
+
+pub type error =
+  | Locked
+  | NotShut
+  | AlreadyOpen
+  | AlreadyShut
+  | NotLocked
+  | AlreadyLocked
+
+pub let make = (): t => {shut: true, locked: false}
+
+pub let step = (d: t, a: action): result<t, error> =>
+  switch a {
+  | Open if d.locked => Error(Locked)
+  | Open if !d.shut => Error(AlreadyOpen)
+  | Open => Ok({...d, shut: false})
+  | Close if d.shut => Error(AlreadyShut)
+  | Close => Ok({...d, shut: true})
+  | Lock if !d.shut => Error(NotShut)
+  | Lock if d.locked => Error(AlreadyLocked)
+  | Lock => Ok({...d, locked: true})
+  | Unlock if !d.locked => Error(NotLocked)
+  | Unlock => Ok({...d, locked: false})
+  }
+"#;
+
+/// The door in a `Shared` cell as a system, with a bug or none, followed
+/// with `Formal.follow` (D267 (af)).
+const LOCK_FOLLOW: &str = r#"// A door in a `Shared` cell as the system: each action is a door of its
+// own, which answers and saves. `bug` names what the system does wrong.
+type bug = NoBug | LocksOpenDoors | ForgetsUnlocking | NoUnlockDoor
+
+type seen = {answer: string, saved: t}
+
+let doorOf = (bug: bug, a: action): option<(t, action) => result<t, error>> =>
+  switch (bug, a) {
+  | (NoUnlockDoor, Unlock) => None
+  | (LocksOpenDoors, Lock) =>
+    Some(
+      (d, _) =>
+        if d.locked { Error(AlreadyLocked) } else { Ok({...d, locked: true}) },
+    )
+  | (ForgetsUnlocking, Unlock) => Some((d, a) => step(d, a)->Result.map(_ => d))
+  | _ => Some(step)
+  }
+
+let sendWith = (bug: bug) =>
+  (cell: Shared.t<t>, a: action): option<seen> =>
+    doorOf(bug, a)->Option.map(door => {
+      let answer = switch door(Shared.get(cell), a) {
+      | Ok(after) => {
+        let _ = cell->Shared.update(_ => after)
+        "ok"
+      }
+      | Error(e) => `${e}`
+      }
+      {answer, saved: Shared.get(cell)}
+    })
+
+let expect = (before: t, _a: action, after: result<t, error>): seen =>
+  switch after {
+  | Ok(d) => {answer: "ok", saved: d}
+  | Error(e) => {answer: `${e}`, saved: before}
+  }
+
+let start = () => Shared.make(make())
+
+let actions = [Open, Close, Lock, Unlock]
+
+let status = (d: t) =>
+  if d.locked { "Locked" } else if d.shut { "Shut" } else { "Open" }
+
+let follow = (bug: bug) => {
+  let report = Formal.verify(~init=make(), ~actions, ~step, ~status)
+  Formal.follow(report, ~start, ~send=sendWith(bug), ~expect)
+}
+
+// What a test checks of each difference.
+let short = (ds: array<Formal.difference>) =>
+  ds->Array.map(d => (d.steps, d.trace, d.probe, d.action, d.system))
+
+let testTheDoorDoesWhatTheModelSays = () => {
+  Test.equal(follow(NoBug)->Array.length, 0)
+  // A report that is not complete says so.
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~status,
+    ~maxDepth=1,
+  )
+  let found = Formal.follow(report, ~start, ~send=sendWith(NoBug), ~expect)
+  Test.equal(found->Array.length, 0)
+}
+
+let lockedOpen = Some("{answer: \"ok\", saved: {shut: false, locked: true}}")
+
+let testOnlyAProbeFindsALockOnAnOpenDoor = () =>
+  Test.equal(
+    short(follow(LocksOpenDoors)),
+    [(1, ["Open"], true, "Lock", lockedOpen)],
+  )
+
+let testAWrongStateSaved = () => {
+  let found = follow(ForgetsUnlocking)
+  let trace = ["Open", "Close", "Lock"]
+  let saved = Some("{answer: \"ok\", saved: {shut: true, locked: true}}")
+  Test.equal(short(found), [(3, trace, false, "Unlock", saved)])
+  Test.equal(
+    found->Array.map(d => d.model),
+    ["{answer: \"ok\", saved: {shut: true, locked: false}}"],
+  )
+}
+
+let testNoDoorForAnActionTheModelAccepts = () => {
+  let trace = ["Open", "Close", "Lock"]
+  Test.equal(short(follow(NoUnlockDoor)), [(3, trace, false, "Unlock", None)])
+}
+
+let testEveryViewAtOnce = () => {
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~views=[
+      ("lock", d => if d.locked { "Locked" } else { "Unlocked" }),
+      ("leaf", d => if d.shut { "Shut" } else { "Open" }),
+    ],
+  )
+  let found = Formal.follow(
+    report,
+    ~start,
+    ~send=sendWith(LocksOpenDoors),
+    ~expect,
+  )
+  Test.equal(short(found), [(1, ["Open"], true, "Lock", lockedOpen)])
+}
+
+let testNeitherStatusNorViews = () => {
+  let report = Formal.verify(~init=make(), ~actions, ~step)
+  let _ = Formal.follow(report, ~start, ~send=sendWith(NoBug), ~expect)
+}
+"#;
+
+#[test]
+fn formal_follow_finds_where_a_system_differs_from_its_model() {
+    // D267 (af): `Formal.follow` sends the sequences of `paths` to a
+    // system, probes each state with the actions the model rejects there,
+    // and prints one line and the shortest differences.
+    let dir = package(
+        "formal-follow",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/lock.hex", LOCK),
+            ("src/lock.test.hex", LOCK_FOLLOW),
+        ],
+    );
+    let run = |test: &str| hex_test_with(&dir, &["-run", test]);
+    // A system that does what the model says; a report that is not
+    // complete says so.
+    let follows = run("testTheDoorDoesWhatTheModelSays");
+    assert_eq!(follows.stderr, "");
+    assert_eq!(follows.status, 0, "{}", follows.stdout);
+    insta::assert_snapshot!("follow_no_bug", follows.stdout);
+    // Locking an open door: no sequence sends it, only a probe does.
+    let probe = run("testOnlyAProbeFindsALockOnAnOpenDoor");
+    assert_eq!(probe.status, 0, "{}", probe.stdout);
+    insta::assert_snapshot!("follow_probe", probe.stdout);
+    // An unlock that answers "ok" but saves nothing.
+    let saved = run("testAWrongStateSaved");
+    assert_eq!(saved.status, 0, "{}", saved.stdout);
+    insta::assert_snapshot!("follow_wrong_state", saved.stdout);
+    // No door for an action the model accepts.
+    let door = run("testNoDoorForAnActionTheModelAccepts");
+    assert_eq!(door.status, 0, "{}", door.stdout);
+    insta::assert_snapshot!("follow_no_door", door.stdout);
+    // Views and no status: every view at once.
+    let views = run("testEveryViewAtOnce");
+    assert_eq!(views.status, 0, "{}", views.stdout);
+    insta::assert_snapshot!("follow_views", views.stdout);
+    // Neither: a panic that says what to pass.
+    let neither = run("testNeitherStatusNorViews");
+    assert_eq!(neither.status, 1, "{}", neither.stdout);
+    insta::assert_snapshot!("follow_neither", neither.stdout);
     let _ = std::fs::remove_dir_all(&dir);
 }

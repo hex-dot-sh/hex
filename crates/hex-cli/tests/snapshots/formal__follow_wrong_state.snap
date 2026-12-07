@@ -1,0 +1,16 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: saved.stdout
+---
+Formal.verify checked every reachable state, 3 states and 12 steps, at most 1 deep: no rules, no witnesses
+Formal.follow sent 1 sequence (4 steps) and probed 3 states with 8 rejected actions: 1 of 1 sequence differs
+
+sequence 1 differs at step 4:
+    1. Open    shut: true → false
+    2. Close   shut: false → true
+    3. Lock    locked: false → true
+    step 4: Unlock
+    model → system: saved.locked: false → true
+    model: {answer: "ok", saved: {shut: true, locked: false}}
+    system: {answer: "ok", saved: {shut: true, locked: true}}
+ok    formal-follow  1 test  <t>

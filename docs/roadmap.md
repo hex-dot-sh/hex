@@ -153,9 +153,11 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   (`~views`), dan tata letak dengan bilah samping, dasbor dan tab.
   FV15: `Formal.sample`, jalan acak dengan benih tetap untuk model yang
   terlalu besar. FV17: satu skill `hex-formal` dengan rujukannya di
-  `skills/hex-formal/reference.md`. FV18 dan FV19: langkah `change`,
-  `apply` dan `counterexample` skill itu, masing-masing diuji agen pada
-  salinan contoh; `model` dan `wire` belum ditulis.
+  `skills/hex-formal/reference.md`. FV18 sampai FV20a: langkah `change`,
+  `apply`, `counterexample` dan `model` skill itu, masing-masing diuji
+  agen; `wire` belum ditulis. FV20b: `Formal.follow`, gerbang yang
+  memutar urutan model lewat sistem asli (handler dan database) dan
+  mengirim juga aksi yang ditolak model.
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,
