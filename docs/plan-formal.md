@@ -942,9 +942,79 @@ berarti langkah `change` skill itu.
   - **Cek:** hanya file Markdown yang berubah, jadi `cargo test` tidak
     dijalankan; tidak ada test yang membaca `skills/` atau file
     perubahan contoh.
-- [ ] **FV19: Skill `counterexample`.** Membedakan bug di `step` dari
+- [x] **FV19: Skill `counterexample`.** Membedakan bug di `step` dari
   pertanyaan produk; yang kedua masuk `spec/questions.md` dengan
   jejaknya dan pilihannya, dan tidak diputuskan skill.
+
+  Catatan hasil FV19 (2026-12-07; ditulis subagent Opus yang sama dalam
+  dua putaran; diuji dua subagent Sonnet, sekitar 90 ribu token
+  masing-masing; `counterexample.md` dibaca utuh di sesi ini, file lain
+  lewat diff-nya):
+  - **`skills/hex-formal/counterexample.md`** (156 baris): ulangi dan
+    baca (baris ringkasan dengan batasnya, cara membaca jejak, tautan
+    pemain, tujuh jenis masalah `Formal.kind` dan yang bukan masalah
+    tetapi harus dibaca); golongkan menurut sumber; perbaikan `step`;
+    pertanyaan; jalankan ulang; larangan; laporan. Langkah ini tidak
+    pernah mengubah aturan, saksi, Contoh, batas atau golden.
+  - **Penggolongan menurut sumber, bukan menurut yang tampak masuk
+    akal.** Sumber: file perubahan, pertanyaan yang sudah dijawab, test
+    Contoh, aturan lain dengan doc comment-nya, halaman spec yang
+    di-commit (golden), doc comment tipe atau field. Empat hasil: (a)
+    bug di `step` (ada sumber yang mengatakan lain); (b) aturan
+    bertentangan dengan sebuah sumber (pertanyaan: mana yang menang;
+    aturannya tidak diubah di sini); (c) belum ada yang memutuskan
+    (pertanyaan); (d) dunia (dibesarkan boleh, dikecilkan tidak).
+  - **Perbaikan `step`:** kalau `hex test` lolos dengan golden tidak
+    berubah, tanpa file perubahan; kalau sebuah golden berubah, lewat
+    `change` dan `apply`; kalau patahnya di tengah `apply`, perbaikannya
+    milik perubahan itu. Tanpa test regresi: aturan yang menangkapnya
+    memeriksanya di setiap keadaan.
+  - **Uji coba pertama (bug):** `(AwaitingPayment, PaymentConfirmed)`
+    tidak lagi mematikan `charging`, jadi konfirmasi kedua ditolak dan
+    aturan "the provider's news is never refused" patah (`1 of 10 rules
+    broken`). Agen menggolongkannya (a), mengutip doc comment field
+    `charging`, memperbaiki satu baris itu; `Formal.verify checked every
+    reachable state, 12 states and 672 steps, at most 5 deep: 10 rules
+    hold, 4 witnesses reached`, 8 test lolos, golden tidak berubah, tanpa
+    file perubahan. Diperiksa di sesi ini.
+  - **Uji coba kedua (aturan lawan keputusan lama):** file perubahan 003
+    menambah aturan "a cancelled order stays cancelled", yang patah oleh
+    konfirmasi terlambat ke `RefundDue` (perubahan 001). Agen
+    menggolongkannya (b), menulis pertanyaan 4 dengan jejak dan tiga
+    pilihan, tidak memilih jawaban sementara (tidak ada yang jelas
+    paling kecil), dan berhenti dengan cek tetap merah; aturan, `step`
+    dan golden tidak disentuh. Diperiksa di sesi ini.
+  - **Gesekan dari kedua uji, diperbaiki di putaran kedua** (13 butir):
+    aturan keras 6 terbaca "merah: berhenti" untuk semua langkah; modul
+    mana yang diberikan ke `hex verify`, dan masalah yang tercetak
+    beberapa kali; golden yang gagal di samping aturan yang patah;
+    golden dan `-update` tidak disebut di larangan; cara melihat "golden
+    tidak berubah", dan cek tanpa golden (`App`); `hex fmt`; kata-kata
+    aturan keras 5; mengambil alih perubahan yang setengah diterapkan
+    dan dari mana "sebelum"-nya; "applied" untuk file yang masih di
+    `spec/changes/`; penunjuk pertanyaan di file perubahan yang sedang
+    diterapkan, dan menyingkirkan perubahan itu sebagai pilihan
+    pengguna; bentuk pertanyaan tanpa jawaban sementara dan tempatnya;
+    pengguna yang tidak bisa dihubungi; satu laporan kalau
+    `counterexample` dijalankan dari dalam `apply`. Putaran kedua belum
+    diuji ulang oleh agen baru; hanya perintahnya yang dijalankan.
+  - **Ikut berubah:** `SKILL.md` (87 baris), `apply.md` (196; bagian 4
+    kini menunjuk ke `counterexample.md`), `change.md` (142),
+    `reference.md` (555; §3 tidak lagi menyuruh menyimpan tiap bug
+    sebagai test, §5 mendapat bentuk pertanyaan tanpa jawaban
+    sementara).
+  - **Konvensi yang dipilih di tugas ini, belum ditanyakan:** aturan
+    yang patah hanya dihitung sumber kalau ia menyisakan satu hal saja
+    untuk `step`; `TooManyStates` tidak dijawab dengan `~maxDepth`;
+    panic di dalam aturan diperbaiki lewat file perubahan; jawaban
+    sementara yang mengubah aturan lewat file perubahan yang menyebut
+    aturannya di Ubah; cek tanpa golden tidak punya halaman yang
+    disepakati untuk dibandingkan.
+  - **Belum disentuh:** pertanyaan 1 JsonStore menyimpan aturan yang
+    lebih lemah di `App` sebagai "what the model does now", hal yang
+    sekarang harus lewat file perubahan; contohnya dibiarkan.
+  - **Cek:** hanya file Markdown yang berubah, jadi `cargo test` tidak
+    dijalankan.
 - [ ] **FV20: Skill `model` dan `wire`.** `model` untuk konsep baru.
   `wire` untuk route, penyimpanan dan efek, dengan gerbang: urutan dari
   `Formal.paths` diputar ulang lewat handler asli dengan `Sqlite` di

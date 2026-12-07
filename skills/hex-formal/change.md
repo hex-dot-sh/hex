@@ -29,8 +29,9 @@ section 5 (the questions file) before writing.
 5. From a trace: replay it on the page or with `hex verify --play`, and
    decide whether it shows a bug in `step` (the rules say what should
    happen and `step` does otherwise) or a policy nobody decided (the
-   rules do not say). A bug belongs to the `counterexample` step (see
-   `SKILL.md`); a policy is a question for product (Questions, below).
+   rules do not say), as `counterexample.md` section 2 does it, by
+   sources. A bug goes back to that step; a question goes under
+   Questions, below.
 
 ## 2. Number and name
 

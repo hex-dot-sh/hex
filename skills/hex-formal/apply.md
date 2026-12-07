@@ -7,8 +7,14 @@ the spec page changed exactly as it says. Work in the package folder
 ## 1. Before any edit
 
 1. Run `hex test`. If it fails, stop (`SKILL.md` hard rule 6): a red
-   model is the `counterexample` step's work or a bug to report, not part
-   of this change.
+   model is the `counterexample` step's work, not part of this change.
+   One exception: a change file whose Why is the trace of the failing
+   check (`counterexample.md` section 3) starts on that red check, and
+   only that one. A change that is half applied (its code or rule already
+   in the tree, `hex test` red) counts as a rule broken in the middle of
+   `apply`: go to `counterexample.md` with this change file as the first
+   source, and take "before" from the last commit without the change
+   (below).
 2. `hex test` writes `target/`. If `git status --porcelain target` prints
    `?? target/`, add a line `target/` to `.gitignore`, and say so in the
    report: build output does not belong in the change.
@@ -45,6 +51,18 @@ cat > target/formal-before/facts.jq <<'EOF'
 EOF
 ```
 
+For a half-applied change, run the block above with these two lines in
+place of its second and third, from the package folder, where
+`<commit>` is the last commit without the change (`HEAD` when its edits
+are not committed); when no such commit exists, say in the report that
+the comparison has no "before", and run `hex test -update` (section 6)
+only with the user's yes:
+
+```sh
+mkdir -p target/formal-before/tree && git archive <commit> | tar -x -C target/formal-before/tree
+(cd target/formal-before/tree && hex verify --json > ../verify.json) && cp -R target/formal-before/tree/src target/formal-before/src
+```
+
 ## 2. Read the change file
 
 List per module every item under Add, Change and Remove, every Example
@@ -72,6 +90,7 @@ with its test name, and every question it points to (open them in
    An Example that pins a provisional answer has the `PROVISIONAL` line
    after it (`reference.md` section 4).
 6. A world changes only by a `World:` item of the change file.
+7. Run `hex fmt` after editing code, so the diffs show only the change.
 
 **The guard.** Check, and keep the result for the report:
 
@@ -93,17 +112,11 @@ patch.
 Only `Test.golden` failures are expected now (the spec page changed).
 For any other failure:
 
-- **A broken rule.** Do not weaken it. Read its trace and decide which:
-  - a bug in `step`: the rules and the change file say what should
-    happen, and `step` does otherwise. Fix `step`.
-  - a question: nothing decided what should happen. Write it to
-    `spec/questions.md` (`reference.md` section 5) with the trace as
-    printed and the options; a provisional answer only as `SKILL.md`
-    hard rule 1 allows, pinned by an Example.
+- **A problem of a check** (a broken rule, a witness not reached, a
+  panic): follow `counterexample.md`, with this change file as the first
+  source. A fix of `step` belongs to this change: no new change file.
 - **A failing Example test.** `step` is wrong, or the Example is, and
   an Example changes only through the change file: say which.
-
-A rule is reported once, so one bug can hide another: rerun after each fix.
 
 ## 5. Compare the facts
 
@@ -174,6 +187,9 @@ list. Never edit the change file to fit the code.
   number, and any provisional answer with its Example).
 - The prose counts fixed, and `.gitignore` if you changed it.
 - What was not done: a section skipped or stopped, the file not archived.
+
+When `counterexample` ran from inside this step, this is the only
+report, and it carries `counterexample.md` section 7's lines per problem.
 
 A rewrite of `step` that changes no fact needs no change file
 (`reference.md` section 4): run sections 1, 5 and 6.2 alone, and show the

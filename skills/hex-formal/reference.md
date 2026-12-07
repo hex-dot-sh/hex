@@ -340,9 +340,11 @@ interchangeable users) count once.
   cut are still checked, not expanded.
 - **Test the rules themselves.** A rule `if A then B` passes untested
   when `A` never happens, so give it a branch witness in `~reachMove`
-  ("a late confirmation is paid back"). Keep each bug the checker found
-  as a test that pins its shortest trace (`testEntriesOutOfTimeOrder` in
-  `Trail.test.hex`). A bug matrix goes further: `step` takes a set of
+  ("a late confirmation is paid back"). A bug the checker found needs
+  no test of its own: the rule that caught it checks it in every state
+  of the world (`counterexample.md` section 3). JsonStore's tests that
+  pin its first bugs' traces (`testEntriesOutOfTimeOrder` in
+  `Trail.test.hex`) predate this. A bug matrix goes further: `step` takes a set of
   bugs to put back, and each must break the expected rule at the
   expected length; such a test calls `Formal.verify` in a `test...`
   function and compares `Formal.problems(report)`, as
@@ -523,9 +525,13 @@ Other answers: the older cart wins; both are kept and the rule changes
 modelled: an order here has a total, not items).
 ```
 
-`jsonstore` writes **What the model does now:** in place of
-**Provisional answer**; both say what the code does, which nobody
-decided.
+**Provisional answer** says what the code does, which nobody decided.
+A question the model carries no answer for is written
+`**Provisional answer:** none; <check> stays red until this is
+answered`. `jsonstore` writes **What the model does now:** in place of
+**Provisional answer**, from before this was settled; a new question
+uses **Provisional answer**. A new question takes the next number and
+goes after the last numbered one, before "Not modelled yet".
 
 A question product has answered stays in `spec/questions.md`, with its
 number: the answer and the date it was given are added to it, and the
