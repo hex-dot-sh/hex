@@ -1021,6 +1021,60 @@ berarti langkah `change` skill itu.
   memori dan hasilnya dibandingkan dengan model. Bagian ini belum
   pernah dicoba; FV20 dimulai dengan sketsa, dan boleh menambah tugas.
 
+  Catatan sketsa FV20 (2026-12-07; subagent Opus, sekitar 220 ribu
+  token; gerbang dan route dibaca utuh di sesi ini, dan satu bug ditanam
+  ulang di sini). Sketsanya di luar repo; salinannya sebagai bundle git
+  di `target/formal-wire-sketch.bundle` (7 commit).
+  - **Jawabannya ya:** dengan Hex sekarang, model `order` bisa
+    disambungkan ke route bertipe (`@deriving(Http.Route)`) dan SQLite
+    di memori, dan sebuah test bisa memutar urutan model lewat router
+    asli (`Http.test`) dan membandingkan tiga hal sesudah tiap langkah:
+    jawabannya, keadaan yang dimuat dari database, dan apa yang diminta
+    dari klien pembayaran tiruan. `ok order 10 tests 6.20s`; `gate: 693
+    sequences, 5855 steps, 1256 states probed, 27010 requests, 0
+    sequences differ`.
+  - **Susunan:** model pindah ke `src/domain/` tanpa perubahan kode
+    (golden ikut ke `src/domain/testdata/`); `clients/Payments.hex` (27
+    baris, record satu fungsi, dengan yang asli dan yang merekam);
+    `shell/Tables.hex`, `Store.hex`, `Routes.hex` (25, 83, 148 baris);
+    gerbang `shell/Routes.test.hex` (225 baris). `step`, aturan, dunia
+    dan golden tidak berubah.
+  - **Handler:** satu `apply` memuat, memanggil `App.step`, menyimpan
+    (satu transaksi), menjalankan efek, lalu menjawab; `App.error` ke
+    kode status dalam satu `switch` tanpa `_`. Seluruh `App` dimuat dan
+    disimpan per permintaan.
+  - **Lima bug shell yang ditanam, semuanya tertangkap:** field
+    `charging` tidak disimpan; handler cancel menulis `Cancelled`
+    sendiri; webhook `failed` membuat `PaymentConfirmed`; efek tidak
+    dijalankan; efek dijalankan dua kali. Yang kedua **lolos** kalau
+    gerbang hanya memakai `Formal.paths`: tiap cancel di urutan itu
+    diterima model, dan jalan pintasnya memberi keadaan yang sama. Ia
+    tertangkap setelah gerbang juga mengirim tiap aksi yang ditolak
+    model di tiap keadaan yang dilewati (D267 (af)).
+  - **`Formal.paths` untuk `App`:** butuh status, dan `App` hanya punya
+    tampilan; sketsa menggabung semua tampilan menjadi satu status.
+    Varian per tampilan: 35 urutan, 1530 permintaan, 2,0 detik, dan
+    menangkap empat bug yang dicoba padanya.
+  - **Tiga cara menyimpan** dicoba (D267 (ae)); yang dipakai: pembaca
+    field dan `restore`.
+  - **Yang kurang di Hex atau stdlib:** `paths` tanpa penolakan, dan
+    tidak ada cara mendaftar keadaan sebuah report; `opaque` lawan
+    penyimpanan; `pub` di file test tidak disebut spec, dan file test
+    domain tidak bisa menyebut modul shell (siklus, 96 error untuk satu
+    siklus); `Json.toJson` tidak ada (`Json.Codec.toJson` ada); pesan
+    bantuan yang salah saat `App.t` men-derive `Json`; `Query` tanpa
+    upsert; `Formal.verify` mencetak barisnya juga tanpa aturan; `hex
+    build` menulis binary ke akar paket.
+  - **Belum dicoba:** membuat sesi dan pesanan (model tidak punya
+    aksinya); cookie bertanda tangan dan tanda tangan webhook;
+    kegagalan provider, pengulangan dan idempotensi efek; dua
+    permintaan yang berlomba; `--release` dan Linux.
+  - **Usul tugas sesudah (ad) sampai (ag) dijawab:** FV20a, langkah
+    `model` (termasuk yang dibutuhkan penyambungan: efek membawa
+    sasaran, dunia yang bisa dipakai gerbang); FV20b, fungsi gerbang di
+    stdlib kalau (af) = (A); FV20c, contoh `order` disambungkan di repo
+    dari sketsa ini; FV20d, langkah `wire` dan uji cobanya.
+
 ### F6. Pemain: mesin keadaan yang bisa diklik
 
 Diminta Damaera pada 2026-12-04 ("outputnya bisa playable, clickable,

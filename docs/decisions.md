@@ -9927,6 +9927,43 @@ Masih di sini (2026-11-14):
   langkah `counterexample` tidak pernah mengubah aturan, saksi, Contoh,
   batas atau golden; tanpa test regresi untuk bug yang ditangkap
   aturan.
+  Tambahan dari sketsa FV20 (2026-12-07; model `order` disambungkan ke
+  route bertipe dan SQLite di memori, dengan gerbang yang memutar urutan
+  model lewat router asli; catatan hasilnya di `docs/plan-formal.md`),
+  terbuka:
+  - **(ad) Tempat dunia model, supaya gerbang bisa memakainya.** Gerbang
+    di `shell/` butuh `~init`, `~actions`, `step` yang dibungkus, `~canon`
+    dan `~views` yang sekarang privat di `App.test.hex`. (A) `pub let` di
+    file test, terlihat dari file test lain: sudah jalan dengan compiler
+    sekarang, tetapi spec tidak mengatakannya; ditulis di stdlib §7.
+    (B) Modul biasa `domain/World.hex`: ikut terbawa ke binary. (C) Nilai
+    `Formal.world` yang diterima `verify` dan gerbang: perubahan API.
+    Usul: (A).
+  - **(ae) Menyimpan keadaan yang `opaque`.** (A) Modul domain memberi
+    pembaca field dan `restore`, dan gerbang wajib: kolom biasa yang bisa
+    di-query, tetapi `restore` adalah cara ketiga membuat keadaan, jadi
+    `opaque` tidak lagi menjamin; gerbanglah yang mengikat shell ke
+    model. (B) `@deriving(Json)` dan kolom JSON: membuka tipe ke semua
+    modul lewat `Json.Codec.fromJson` (spec tidak menyebutnya), tidak
+    bisa di-query, dan `App.t` tidak bisa (`Map` tidak punya bentuk
+    JSON). (C) Log aksi yang dilipat dengan `step`: `opaque` utuh, tetapi
+    tiap muat memutar seluruh riwayat, dan mengubah `step` mengubah arti
+    riwayat lama. Usul: (A); dan spec mengatakan bahwa derive pada tipe
+    `opaque` membukanya.
+  - **(af) Gerbang harus mencakup penolakan.** `Formal.paths` hanya
+    berisi langkah yang diterima; handler yang memotong jalan melewati
+    `step` lolos dari urutan itu, dan baru tertangkap ketika gerbang juga
+    mengirim tiap aksi yang ditolak model di tiap keadaan yang
+    dilewatinya. (A) Fungsi stdlib untuk gerbang: diberi report, cara
+    memulai sistem dan cara mengirim satu aksi, ia berjalan, mengirim
+    yang ditolak juga, dan mencetak selisihnya (gerbang sketsa, 225
+    baris, sebagai purwarupa). (B) `Formal.paths(~rejections=true)` saja.
+    (C) Tiap proyek menulis sendiri, menurut `wire.md`. Usul: (A).
+  - **(ag) Efek membawa sasarannya.** `Charge(int)` tidak menyebut
+    pesanannya, jadi shell menambahkan id dari permintaannya. (A)
+    Konvensi model: efek membawa semua yang dibutuhkan klien
+    (`Charge(order, amount)`); contoh `order` diubah lewat file
+    perubahan. (B) Shell yang melengkapi. Usul: (A).
 
 ## [2026-12-01] D268. File test dan field tipe `opaque` milik modulnya (stdlib §7 lawan compiler)
 - **Konteks:** stdlib §7: file test "sees its private items". Reference
