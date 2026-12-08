@@ -1,0 +1,23 @@
+/***
+The payment provider, as a value the shell is given: the real one in
+`main`, a fake that records what it was asked in the tests.
+
+An `Order.effect` says which order it is about (`Charge(order, amount)`),
+so the client needs nothing but the effect.
+*/
+
+pub type t = {run: Order.effect => unit}
+
+/** The real provider. There is none yet: it only logs. */
+pub let real: t = {
+  run: effect => Log.info("payments", ~fields=[("effect", `${effect}`)]),
+}
+
+/**
+A provider that does nothing and keeps each request in `asked`, for tests.
+*/
+pub let recording = (asked: Shared.t<array<Order.effect>>): t => {
+  run: effect => {
+    let _ = asked->Shared.update(all => Array.concat(all, [effect]))
+  },
+}

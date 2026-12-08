@@ -26,6 +26,8 @@ pub type owner = BySession(string) | ByMember(int)
 
 /** An order. Outside this file only `make` and `step` make one. */
 pub opaque type t = {
+  // The number the order is known by; it never changes.
+  id: int,
   owner: owner,
   status: status,
   total: int,
@@ -59,12 +61,16 @@ pub type error =
   | AlreadyShipped
   | Closed
 
-/** What the outer layer must do once the new state is saved. */
-pub type effect = Charge(int) | PayBack(int)
+/**
+What the outer layer must do once the new state is saved. Each says which
+order it is about (its id) and how much (spec/archive/003).
+*/
+pub type effect = Charge(int, int) | PayBack(int, int)
 
 pub type outcome = result<(t, array<effect>), error>
 
-pub let make = (~owner: owner, ~total: int): t => {
+pub let make = (~id: int, ~owner: owner, ~total: int): t => {
+  id,
   owner,
   status: Cart,
   total,
@@ -73,9 +79,38 @@ pub let make = (~owner: owner, ~total: int): t => {
   refunded: 0,
 }
 
+pub let id = (s: t): int => s.id
+
 pub let status = (s: t): status => s.status
 
 pub let owner = (s: t): owner => s.owner
+
+// For storage (shell/Store.hex): the rest of the fields, and `restore`,
+// which builds an order from them.
+
+pub let total = (s: t): int => s.total
+
+pub let charging = (s: t): bool => s.charging
+
+pub let captured = (s: t): int => s.captured
+
+pub let refunded = (s: t): int => s.refunded
+
+/**
+Storage only: the order whose fields were saved. It is a third way to make
+an order, beside `make` and `step`, and what `Formal.verify` checked does
+not cover it: the gate of `Routes.test.hex` does, by loading every state
+the model reaches through it.
+*/
+pub let restore = (
+  ~id: int,
+  ~owner: owner,
+  ~status: status,
+  ~total: int,
+  ~charging: bool,
+  ~captured: int,
+  ~refunded: int,
+): t => {id, owner, status, total, charging, captured, refunded}
 
 /** Who does action `a`. */
 pub let actor = (a: action): Actor.t =>
@@ -140,8 +175,14 @@ action is written, without `_`.
 pub let step = (s: t, a: action): outcome => {
   allowed(s, a)?
   switch (s.status, a) {
+  // (spec/archive/003).
   | (Cart, Checkout(_)) =>
-    Ok(({...s, status: AwaitingPayment, charging: true}, [Charge(s.total)]))
+    Ok(
+      (
+        {...s, status: AwaitingPayment, charging: true},
+        [Charge(s.id, s.total)],
+      ),
+    )
   | (Cart, Cancel(_)) => Ok(({...s, status: Cancelled}, []))
   | (Cart, Expire(_)) => Error(NotAwaitingPayment)
   | (Cart, Ship(_)) => Error(NotPaid)
@@ -173,7 +214,7 @@ pub let step = (s: t, a: action): outcome => {
 
   // The order is closed, but its charge may still be running: the
   // provider's news is still taken, and money already taken goes back
-  // (spec/changes/001).
+  // (spec/archive/001).
   | (Cancelled | Expired, Checkout(_) | Cancel(_) | Expire(_) | Ship(_)) =>
     Error(Closed)
   | (Cancelled | Expired, PaymentConfirmed(_)) =>
@@ -181,7 +222,7 @@ pub let step = (s: t, a: action): outcome => {
       Ok(
         (
           {...s, status: RefundDue, charging: false, captured: s.total},
-          [PayBack(s.total)],
+          [PayBack(s.id, s.total)],
         ),
       )
     } else {

@@ -1,2 +1,8 @@
-// This package is a model and its checks; `hex test` runs them.
-pub let main = () => ()
+// The server: the app in `app.db`, the provider that only logs. Not run
+// by the sketch; `hex test` drives the router with `Http.test`.
+pub let main = (_: array<string>): result<unit, Error.t> => {
+  let db = Sqlite.connect("sqlite:app.db")?
+  db->Query.migrate(Tables.schema)?
+  Http.serve(Routes.router({db, payments: Payments.real}), ~port=8080)?
+  Ok()
+}

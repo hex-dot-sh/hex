@@ -1053,7 +1053,7 @@ fn formal_examples_pass_with_both_backends() {
     // golden spec pages included, with Cranelift and with LLVM. The two
     // packages run at the same time.
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/formal");
-    let runs: Vec<_> = [("order", 8), ("jsonstore", 11)]
+    let runs: Vec<_> = [("order", 12), ("jsonstore", 11)]
         .into_iter()
         .map(|(name, tests)| {
             let source = examples.join(name);
@@ -1330,7 +1330,7 @@ fn hex_verify_on_the_examples() {
         (
             "order",
             vec!["Order", "Session"],
-            "Order.spec.golden",
+            "domain/testdata/Order.spec.golden",
             vec![
                 "# App: verifyRulesHoldInEveryReachableApp",
                 "# Order",
@@ -1340,7 +1340,7 @@ fn hex_verify_on_the_examples() {
         (
             "jsonstore",
             vec!["Billing", "Session"],
-            "Billing.spec.golden",
+            "testdata/Billing.spec.golden",
             vec![
                 "# ApiKey: verifyRulesHoldForEveryKey",
                 "# App: verifyRulesHoldAcrossModules",
@@ -1379,7 +1379,7 @@ fn hex_verify_on_the_examples() {
             assert_eq!(run.status, 0, "{name}: {}", run.stderr);
             // The first page is the one its test keeps as a golden file,
             // where `Order` adds a table per actor below it.
-            let golden = std::fs::read_to_string(dir.join("src/testdata").join(golden)).unwrap();
+            let golden = std::fs::read_to_string(dir.join("src").join(golden)).unwrap();
             let first = run.stdout.split("\n\n# ").next().unwrap();
             assert!(golden.starts_with(first), "{name}: {first}");
             let _ = std::fs::remove_dir_all(&dir);

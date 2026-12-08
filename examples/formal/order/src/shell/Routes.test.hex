@@ -1,0 +1,117 @@
+// The gate: the shell is checked against the model with `Formal.follow`.
+// The system is the real router over a database in memory and a provider
+// that records what it is asked; `Formal.follow` walks every sequence of
+// actions the model can take in the world of App.test.hex, sends each to
+// the system as a request, and compares what the system shows with what
+// `App.step` says: the answer, the state saved, and what the provider was
+// asked. It also sends each action the model rejects, once per state, which
+// must be refused the same way and change nothing.
+
+// The request a door of the shell makes of action `a`, or `None` when the
+// shell has no door for it (then the model must reject it).
+let requestOf = (a: App.action): option<Http.request> => {
+  let as_ = (session: string, route: Routes.t) =>
+    Http.Request.post(
+      Http.href(route),
+      ~headers=[("cookie", `session=${session}`)],
+    )
+  let hook = (order: int, event: string) => {
+    let w: Routes.webhook = {order, event}
+    Http.Request.post(
+      Http.href(Routes.PaymentWebhook),
+      ~body=Json.print(Json.Codec.toJson(w)),
+      ~headers=[("content-type", "application/json")],
+    )
+  }
+  switch a {
+  | App.Browser(s, App.InSession(Session.Login(m))) =>
+    Some(
+      Http.Request.post(
+        Http.href(Routes.Login),
+        ~form=Form.fromEntries([("member", `${m}`)]),
+        ~headers=[("cookie", `session=${s}`)],
+      ),
+    )
+  | App.Browser(s, App.InSession(Session.Logout)) => Some(as_(s, Routes.Logout))
+  | App.Browser(s, App.OnOrder(id, App.Checkout)) =>
+    Some(as_(s, Routes.Checkout({id: id})))
+  | App.Browser(s, App.OnOrder(id, App.Cancel)) =>
+    Some(as_(s, Routes.Cancel({id: id})))
+  | App.System(App.OnOrder(id, App.Expire)) =>
+    Some(Http.Request.post(Http.href(Routes.Expire({id: id}))))
+  | App.Provider(App.OnOrder(id, App.PaymentConfirmed)) =>
+    Some(hook(id, "confirmed"))
+  | App.Provider(App.OnOrder(id, App.PaymentFailed)) => Some(hook(id, "failed"))
+  | App.Provider(App.OnOrder(id, App.RefundDone)) => Some(hook(id, "refunded"))
+  | _ => None
+  }
+}
+
+// What the shell must answer for the model's outcome.
+let expected = (r: App.outcome): (int, string) =>
+  switch r {
+  | Ok(_) => (200, "accepted")
+  | Error(e) => (Routes.status(e), `${e}`)
+  }
+
+let effectsOf = (r: App.outcome): array<Order.effect> =>
+  switch r {
+  | Ok((_, effects)) => effects
+  | Error(_) => []
+  }
+
+let orFail = (r: result<'a, Sql.sqlError>): 'a =>
+  switch r {
+  | Ok(v) => v
+  | Error(e) => panic(Sql.message(e))
+  }
+
+// The system is a router over a
+// database in memory and a recording provider; what is observed after a
+// request is the answer, the state saved and what the provider was asked.
+type system = {
+  app: Http.router<Routes.appError>,
+  db: Sqlite.t,
+  asked: Shared.t<array<Order.effect>>,
+}
+
+type seen = {answer: (int, string), saved: App.t, asked: array<Order.effect>}
+
+let startSystem = (): system => {
+  let db = orFail(Store.memory(App.start()))
+  let asked = Shared.make([])
+  {app: Routes.router({db, payments: Payments.recording(asked)}), db, asked}
+}
+
+let send = (s: system, a: App.action): option<seen> =>
+  requestOf(a)->Option.map(req => {
+    let res = Http.test(s.app, req)
+    let ran = Shared.get(s.asked)
+    let _ = s.asked->Shared.update(_ => [])
+    {
+      answer: (res.status, res->Http.Response.text),
+      saved: orFail(Store.load(s.db)),
+      asked: ran,
+    }
+  })
+
+let expect = (
+  (before, _): App.checked,
+  a: App.action,
+  r: App.outcome,
+): seen => {answer: expected(r), saved: switch r {
+| Ok((next, _)) => next
+| Error(_) => before
+}, asked: effectsOf(r)}
+
+let testTheShellFollowsTheModel = () => {
+  let report = Formal.verify(
+    ~init=(App.start(), []),
+    ~actions=App.actions,
+    ~step=App.formalStep,
+    ~canon=App.forget,
+    ~views=App.views,
+  )
+  let found = Formal.follow(report, ~start=startSystem, ~send, ~expect)
+  Test.equal(found->Array.length, 0)
+}

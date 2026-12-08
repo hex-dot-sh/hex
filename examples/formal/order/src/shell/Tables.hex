@@ -1,0 +1,25 @@
+// The tables the app is saved in: one row per session and per order. A
+// variant with a payload is no column (D179), so `Session.status` and
+// `Order.owner` are each two optional columns.
+
+/** A browser's session; `member` is set when someone logged in on it. */
+@deriving(Query.Table)
+@name("sessions")
+pub type session = {@primary id: string, member?: int}
+
+/** An order; exactly one of `ownerSession` and `ownerMember` is set. */
+@deriving(Query.Table)
+@name("orders")
+pub type order = {
+  @primary id: int,
+  ownerSession?: string,
+  ownerMember?: int,
+  status: Order.status,
+  total: int,
+  charging: bool,
+  captured: int,
+  refunded: int,
+}
+
+/** The app's database, in SQLite. */
+pub let schema = Sqlite.schema("app", [sessions, orders])

@@ -1,0 +1,131 @@
+{
+  "dialect": "sqlite",
+  "hexSnapshot": 1,
+  "schema": "app",
+  "tables": [
+    {
+      "columns": [
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "id",
+          "nullable": false,
+          "primary": true,
+          "references": null,
+          "type": "text",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "member",
+          "nullable": true,
+          "primary": false,
+          "references": null,
+          "type": "integer",
+          "unique": false
+        }
+      ],
+      "indexes": [],
+      "name": "sessions"
+    },
+    {
+      "columns": [
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "id",
+          "nullable": false,
+          "primary": true,
+          "references": null,
+          "type": "integer",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "owner_session",
+          "nullable": true,
+          "primary": false,
+          "references": null,
+          "type": "text",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "owner_member",
+          "nullable": true,
+          "primary": false,
+          "references": null,
+          "type": "integer",
+          "unique": false
+        },
+        {
+          "checks": [
+            "\"status\" in ('Cart', 'AwaitingPayment', 'Paid', 'Shipped', 'Cancelled', 'Expired', 'RefundDue', 'Refunded')"
+          ],
+          "default": null,
+          "identity": false,
+          "name": "status",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "text",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "total",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "integer",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "charging",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "integer",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "captured",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "integer",
+          "unique": false
+        },
+        {
+          "checks": [],
+          "default": null,
+          "identity": false,
+          "name": "refunded",
+          "nullable": false,
+          "primary": false,
+          "references": null,
+          "type": "integer",
+          "unique": false
+        }
+      ],
+      "indexes": [],
+      "name": "orders"
+    }
+  ]
+}

@@ -1,0 +1,132 @@
+// The routes, and the handlers that turn a request into an `App.action`,
+// load the app, call `App.step`, save, run the effects and answer. They
+// decide nothing `App.step` decides: which actions a door offers is all.
+
+/** Each door into the app. */
+@deriving(Http.Route)
+pub type t =
+  // A browser, in its session (the cookie `session`).
+  | @Http.Route.post("/session/login") Login
+  | @Http.Route.post("/session/logout") Logout
+  | @Http.Route.post("/orders/:id/checkout") Checkout({id: int})
+  | @Http.Route.post("/orders/:id/cancel") Cancel({id: int})
+  // The payment provider: `{"order": 1, "event": "confirmed"}`.
+  | @Http.Route.post("/webhooks/payments") PaymentWebhook
+  // The system's clock.
+  | @Http.Route.post("/clock/orders/:id/expire") Expire({id: int})
+
+/** What the provider posts. */
+@deriving(Json)
+pub type webhook = {order: int, event: string}
+
+pub type config<'d> = {db: Sql.t<'d>, payments: Payments.t}
+
+pub type appError =
+  | Database(Sql.sqlError)
+  | BadRequest(string)
+  | NoSessionCookie
+
+let toResponse = (e: appError): Http.response =>
+  switch e {
+  | Database(e) => {
+    Log.error("database", ~fields=[("error", Sql.message(e))])
+    Http.text("internal server error", ~status=500)
+  }
+  | BadRequest(why) => Http.text(why, ~status=400)
+  | NoSessionCookie => Http.text("no session", ~status=401)
+  }
+
+/** The status of each rejection: one `switch`, every error named. */
+pub let status = (e: App.error): int =>
+  switch e {
+  | App.NoSuchSession => 401
+  | App.NoSuchOrder => 404
+  | App.NotABrowser => 403
+  | App.SessionError(Session.AlreadyLoggedIn | Session.NotLoggedIn) => 409
+  | App.OrderError(Order.NotAllowed) => 403
+  | App.OrderError(Order.LoginRequired) => 401
+  | App.OrderError(
+    Order.AlreadyCheckedOut | Order.NotAwaitingPayment | Order.NoChargeRunning | Order.NoRefundRunning | Order.NotPaid | Order.AlreadyPaid | Order.AlreadyShipped | Order.Closed,
+  ) => 409
+  }
+
+// Load, step, save in one transaction; then the effects, then the answer.
+let apply = (
+  config: config<'d>,
+  action: App.action,
+): result<Http.response, appError> => {
+  let outcome =
+    Sql.transaction(config.db, tx => {
+      let app = Store.load(tx)?
+      switch App.step(app, action) {
+      | Ok((next, effects)) => {
+        Store.save(tx, next)?
+        Ok(Ok(effects))
+      }
+      | Error(e) => Ok(Error(e))
+      }
+    })
+    ->Result.flatMap(r => r)
+    ->Result.mapError(e => Database(e))?
+  switch outcome {
+  | Ok(effects) => {
+    for e in effects { config.payments.run(e) }
+    Ok(Http.text("accepted"))
+  }
+  | Error(e) => Ok(Http.text(`${e}`, ~status=status(e)))
+  }
+}
+
+let sessionOf = (req: Http.request): result<string, appError> =>
+  Http.Cookie.get(req, "session")->Option.okOr(NoSessionCookie)
+
+let browser = (
+  config: config<'d>,
+  req: Http.request,
+  r: App.request,
+): result<Http.response, appError> =>
+  apply(config, App.Browser(sessionOf(req)?, r))
+
+let login = (
+  config: config<'d>,
+  req: Http.request,
+): result<Http.response, appError> => {
+  let form =
+    req->Http.Request.formData->Result.mapError(e => BadRequest(`${e}`))?
+  let member =
+    form
+    ->Form.get("member")
+    ->Option.flatMap(Int.parse(_))
+    ->Option.okOr(BadRequest("member: a number"))?
+  // The password would be checked here, before `Login` is sent.
+  browser(config, req, App.InSession(Session.Login(member)))
+}
+
+let webhook = (
+  config: config<'d>,
+  req: Http.request,
+): result<Http.response, appError> => {
+  let w: webhook =
+    req->Http.Request.jsonAs->Result.mapError(e => BadRequest(`${e}`))?
+  let r = switch w.event {
+  | "confirmed" => App.PaymentConfirmed
+  | "failed" => App.PaymentFailed
+  | "refunded" => App.RefundDone
+  | other => return Error(BadRequest(`unknown event ${other}`))
+  }
+  apply(config, App.Provider(App.OnOrder(w.order, r)))
+}
+
+/** The app's router. */
+pub let router = (config: config<'d>): Http.router<appError> => {
+  let handle = (req: Http.request, route: t) =>
+    switch route {
+    | Login => login(config, req)
+    | Logout => browser(config, req, App.InSession(Session.Logout))
+    | Checkout({id}) => browser(config, req, App.OnOrder(id, App.Checkout))
+    | Cancel({id}) => browser(config, req, App.OnOrder(id, App.Cancel))
+    | PaymentWebhook => webhook(config, req)
+    | Expire({id}) => apply(config, App.System(App.OnOrder(id, App.Expire)))
+    }
+  Http.router(~onError=toResponse)->Http.routes(handle)
+}

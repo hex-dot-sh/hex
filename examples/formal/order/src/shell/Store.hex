@@ -1,0 +1,81 @@
+// Saving the state `App.step` works on, and reading it back: option (a),
+// the domain's accessors out and `Order.restore`, `Session.restore` and
+// `App.make` back in. The whole app is one state, so it is read whole and
+// written whole, inside the request's transaction.
+
+let sessionRow = (s: Session.t): Tables.sessionInsert =>
+  switch Session.status(s) {
+  | Session.Anonymous => {id: Session.id(s)}
+  | Session.LoggedIn(m) => {id: Session.id(s), member: m}
+  }
+
+let orderRow = (o: Order.t): Tables.orderInsert => {
+  let (ownerSession, ownerMember) = switch Order.owner(o) {
+  | Order.BySession(s) => (Some(s), None)
+  | Order.ByMember(m) => (None, Some(m))
+  }
+  {
+    id: Order.id(o),
+    ownerSession: ?ownerSession,
+    ownerMember: ?ownerMember,
+    status: Order.status(o),
+    total: Order.total(o),
+    charging: Order.charging(o),
+    captured: Order.captured(o),
+    refunded: Order.refunded(o),
+  }
+}
+
+let session = (r: Tables.session): Session.t =>
+  switch r.member {
+  | Some(m) => Session.restore(r.id, Session.LoggedIn(m))
+  | None => Session.restore(r.id, Session.Anonymous)
+  }
+
+let order = (r: Tables.order): result<Order.t, Sql.sqlError> => {
+  let owner = switch (r.ownerSession, r.ownerMember) {
+  | (Some(s), None) => Order.BySession(s)
+  | (None, Some(m)) => Order.ByMember(m)
+  | _ => return Error(Sql.Decode(`order ${r.id}: one owner, not two or none`))
+  }
+  Ok(
+    Order.restore(
+      ~id=r.id,
+      ~owner,
+      ~status=r.status,
+      ~total=r.total,
+      ~charging=r.charging,
+      ~captured=r.captured,
+      ~refunded=r.refunded,
+    ),
+  )
+}
+
+/** The whole app, as saved. */
+pub let load = (db: Sql.t<'d>): result<App.t, Sql.sqlError> => {
+  let sessions = db->Query.all(Tables.sessions)?->Array.map(session)
+  let mut orders = []
+  for r in db->Query.all(Tables.orders)? { orders->Array.push(order(r)?) }
+  Ok(App.make(sessions, orders))
+}
+
+/** Writes the whole app over what was saved. */
+pub let save = (db: Sql.t<'d>, app: App.t): result<unit, Sql.sqlError> => {
+  let _ = db->Query.run(Tables.sessions->Query.delete)?
+  let _ = db->Query.run(Tables.orders->Query.delete)?
+  for s in App.sessions(app) {
+    let _ = db->Query.run(Query.insert(Tables.sessions, sessionRow(s)))?
+  }
+  for o in App.orders(app) {
+    let _ = db->Query.run(Query.insert(Tables.orders, orderRow(o)))?
+  }
+  Ok()
+}
+
+/** A database in memory with the tables, holding `app`. */
+pub let memory = (app: App.t): result<Sqlite.t, Sql.sqlError> => {
+  let db = Sqlite.connect("sqlite::memory:")?
+  db->Query.migrate(Tables.schema)?
+  save(db, app)?
+  Ok(db)
+}

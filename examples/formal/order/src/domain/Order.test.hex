@@ -38,7 +38,7 @@ let actions: array<action> = {
 // about steps (`~moves`), which see what `step` returned.
 type checked = (t, array<effect>)
 
-let start: checked = (make(~owner=BySession("s1"), ~total=100), [])
+let start: checked = (make(~id=1, ~owner=BySession("s1"), ~total=100), [])
 
 let formalStep = ((s, _): checked, a: action): outcome => step(s, a)
 
@@ -94,8 +94,8 @@ let oneChargeAtATime = (s: t, _: action, r: outcome): bool =>
     !s.charging
       || !effects->Array.some(e =>
         switch e {
-        | Charge(_) => true
-        | PayBack(_) => false
+        | Charge(_, _) => true
+        | PayBack(_, _) => false
         })
   | Error(_) => true
   }
@@ -226,9 +226,9 @@ let testEveryMoveHasAnExample = () => {
   }
 }
 
-// The example of spec/changes/001-late-confirmation.md, as written there.
+// The example of spec/archive/001-late-confirmation.md, as written there.
 let testALateConfirmationIsPaidBack = () => {
-  let order = make(~owner=ByMember(1), ~total=100)
+  let order = make(~id=1, ~owner=ByMember(1), ~total=100)
   let Ok((order, _)) = step(order, Checkout(Actor.Member(1))) else {
     return Test.fatal("checkout rejected")
   }
@@ -240,9 +240,29 @@ let testALateConfirmationIsPaidBack = () => {
     PaymentConfirmed(Actor.Provider),
   ) else { return Test.fatal("the provider's news was rejected") }
   Test.equal(status(order), RefundDue)
-  Test.equal(effects, [PayBack(100)])
+  Test.equal(effects, [PayBack(1, 100)])
   let Ok((order, _)) = step(order, RefundDone(Actor.Provider)) else {
     return Test.fatal("the refund's news was rejected")
   }
   Test.equal(status(order), Refunded)
+}
+
+// The example of spec/archive/003-effects-name-their-order.md, as written there.
+let testCheckoutChargesTheOrderItIsAbout = () => {
+  let order = make(~id=1, ~owner=ByMember(1), ~total=100)
+  let Ok((order, effects)) = step(order, Checkout(Actor.Member(1))) else {
+    return Test.fatal("checkout rejected")
+  }
+  Test.equal(status(order), AwaitingPayment)
+  Test.equal(effects, [Charge(1, 100)])
+}
+
+// The example of spec/archive/003-effects-name-their-order.md, as written there.
+let testAnOrderKnowsItsId = () => {
+  let order = make(~id=5, ~owner=ByMember(1), ~total=100)
+  Test.equal(id(order), 5)
+  let Ok((order, _)) = step(order, Checkout(Actor.Member(1))) else {
+    return Test.fatal("checkout rejected")
+  }
+  Test.equal(id(order), 5)
 }

@@ -23,6 +23,14 @@ pub let id = (s: t): string => s.id
 
 pub let status = (s: t): status => s.status
 
+/**
+Storage only: the session whose fields were saved. It is a third way to
+make a session, beside `make` and `step`, and what `Formal.verify` checked
+does not cover it: the gate of `Routes.test.hex` does, by loading every
+state the model reaches through it.
+*/
+pub let restore = (id: string, status: status): t => {id, status}
+
 /** The actor of the next action from session `s`. */
 pub let actor = (s: t): Actor.t =>
   switch s.status {

@@ -7,13 +7,37 @@ its product rules are plain functions, and `Formal.verify` tries every
 action in every state a small world can reach and checks each rule there
 (stdlib §7, "Formal models").
 
+The model is wired to a program as well: a payments client, SQLite
+storage and typed routes, and a gate test checks the handlers against the
+model with `Formal.follow`.
+
+## Layout
+
+```text
+hex.toml
+migrations/app/        the SQLite schema, written by `hex db generate`
+spec/
+  archive/             the three change files, applied
+  questions.md         what product has not decided
+src/
+  main.hex             the server: `app.db`, the provider that only logs
+  domain/              the model, pure: Actor, Session, Order, App,
+                       their .test.hex files and testdata/
+  clients/Payments.hex the payment provider, as a value the shell is given
+  shell/               Tables, Store, Routes, and the gate Routes.test.hex
+```
+
+The domain names neither `clients/` nor `shell/`; the shell names both.
+Folders are not namespaces (a module is its file's name), so moving a
+file between them changes no code.
+
 ## The model
 
 | Module | State | Actions | Checked in |
 | --- | --- | --- | --- |
 | `Actor` | who acts: `Guest(session)`, `Member(id)`, `Admin`, `System`, `Provider` | | |
 | `Session` | a browser's session: `Anonymous` or `LoggedIn(member)` | `Login(member)`, `Logout` | `Session.test.hex` |
-| `Order` | one order: owner, status, total, the charge running, money taken and paid back | `Checkout`, `Cancel`, `Expire`, `Ship`, `PaymentConfirmed`, `PaymentFailed`, `RefundDone`, `Claim`, each with who does it | `Order.test.hex` |
+| `Order` | one order: id, owner, status, total, the charge running, money taken and paid back | `Checkout`, `Cancel`, `Expire`, `Ship`, `PaymentConfirmed`, `PaymentFailed`, `RefundDone`, `Claim`, each with who does it | `Order.test.hex` |
 | `App` | every session and every order | where an action came from: `Browser(session, request)`, `System(request)`, `Provider(request)` | `App.test.hex` |
 
 The status and action variants of each module, and `App`'s `action`,
@@ -29,8 +53,8 @@ leaves the actor to `allowed`, which names every actor.
 orders are handed to the member (`Claim`). `Claim` cannot be sent from
 outside: `App`'s requests have no such thing.
 
-`Order.step` returns its effects (`Charge(100)`, `PayBack(100)`) instead of
-running them. `Formal` knows no effects, so the state it checks is the pair
+`Order.step` returns its effects (`Charge(1, 100)`, `PayBack(1, 100)`: the
+order's id, then the amount) instead of running them. `Formal` knows no effects, so the state it checks is the pair
 (order, effects of the last step), and `~canon` forgets the effects so that
 one order is one state; the rule "one charge at a time" is a rule about
 steps, which see what `step` returned.
@@ -73,10 +97,67 @@ worlds*: in `App` there is no admin, so "can still be closed" counts a paid
 order as closed. They do not show that it gets there: a step that is never
 taken (the provider never answers) is outside what `Formal` checks.
 
+## The shell
+
+`shell/Routes.hex` has one route for each door into the app: a browser's
+login, logout, checkout and cancel (in the session named by the cookie
+`session`), the provider's webhook, and the system's clock for `Expire`.
+A handler builds an `App.action` from the request and does the same four
+things for every door: loads the whole app in a transaction
+(`Store.load`), calls `App.step`, saves what it returned (`Store.save`),
+and then runs the effects through the client (`Payments.run(effect)`, which
+needs nothing but the effect, because it says which order it is about) and
+answers. The answer's status for a rejection is one `switch` over
+`App.error` (`Routes.status`). Nothing here decides what `App.step`
+decides; a door only offers some of its actions: there are none for `Ship`
+or `Claim`.
+
+`shell/Store.hex` is option (a) of storage: the app is read whole and
+written whole, with the accessors of the domain (`Order.total`, `App.orders`,
+...) on the way out and `Order.restore`, `Session.restore` and `App.make` on
+the way in. `restore` is a third way to make a state, beside `make` and
+`step`, and what `Formal.verify` checked does not cover it; its doc comment
+says that only storage calls it, and the gate covers it. The tables are in
+`shell/Tables.hex`; their migration is in `migrations/app/`.
+
+## The gate
+
+`shell/Routes.test.hex` runs `testTheShellFollowsTheModel`. It takes the
+world of `App.test.hex` (`App.start`, `App.actions`, which are public for
+this), and `Formal.follow` walks every sequence of actions the model can
+take in it. For each step it sends the action as a request to the real
+router, over a SQLite database in memory and a provider that records what
+it is asked, and compares, by `==`, what the model says with what the
+system shows:
+
+- the answer: status and body (`200 accepted`, or the status of the
+  rejection and its name);
+- the state saved, read back through `Store.load`, against the state
+  `App.step` returned (or the one before, when it rejected);
+- what the provider was asked, against the effects `App.step` returned.
+
+An action the shell has no door for must be one the model rejects. The
+sequences hold only accepted steps, so a handler that goes around `App.step`
+would pass them; `Formal.follow` therefore also *probes*: in each state no
+earlier sequence probed, it sends every action of the world that the model
+rejects there, which must be refused the same way and change nothing. It
+prints one line, as `Formal.verify` does:
+
+```text
+Formal.follow sent 693 sequences (5855 steps) and probed 1256 states with 78931 rejected actions: the system did what the model says
+```
+
+and the test fails when a sequence differs, after printing the two
+shortest differences with the steps before them. A handler that writes
+`Cancelled` itself instead of calling `App.step` fails here, at a probe of
+the very first state: another browser's `Cancel`, which the model refuses
+(`NotAllowed`), is accepted. The gate checks the shell against the model in this
+small world, as `Formal.verify` checks the rules: not for every size.
+
 ## Running it
 
 ```sh
-hex test                 # Cranelift, about 0.4 s of tests
+hex test                 # Cranelift, about 6 s of tests, the gate most of it
 hex test -release        # LLVM
 hex test -update         # write the golden files again after a change
 ```
@@ -88,6 +169,9 @@ Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 
 Formal.verify checked every reachable state, 3064 states and 208352 steps, at most 14 deep: 4 rules hold, 1 witness reached
 ```
 
+The gate runs a `Formal.verify` with no rules of its own to get the
+reachable states, so it prints `no rules, no witnesses` once.
+
 Each world is checked by a `verify...` function of its test file
 (`verifyRulesHoldInEveryReachableOrder`, say), which returns the report of
 `Formal.verify`; `hex test` fails it when a rule is broken, under the
@@ -95,7 +179,7 @@ shortest trace to it that `verify` printed.
 
 ## The spec page
 
-`src/testdata/Order.spec.golden` is the page `Formal.page` writes, kept by
+`src/domain/testdata/Order.spec.golden` is the page `Formal.page` writes, kept by
 `Test.golden`, so that a change to the model shows in the diff:
 
 - the line above, with the bounds;
@@ -109,7 +193,7 @@ shortest trace to it that `verify` printed.
   reads better than the one table where almost every cell says
   `NotAllowed`: the Provider's table, say, shows only the provider's news.
 
-`src/testdata/Order.diagram.golden` is the diagram with who does each step,
+`src/domain/testdata/Order.diagram.golden` is the diagram with who does each step,
 for a Mermaid viewer.
 
 ## hex verify
@@ -171,8 +255,10 @@ side by side, with its own table and diagram.
 
 See [spec/questions.md](spec/questions.md): what happens when a member
 logs in from a second browser with a cart in it. `App` has a provisional answer so that
-the rules hold, marked `PROVISIONAL` in `App.hex` and `App.test.hex`; it is
-not a decision.
+the rules hold, marked `PROVISIONAL` in `domain/App.hex` and
+`domain/App.test.hex`; it is not a decision.
 
-`spec/changes/` holds the two changes made to the model so far, each with
-the trace that led to it.
+`spec/archive/` holds the three changes made to the model so far, each
+applied: the first two with the trace that led to them, and the third (an
+effect says which order it is about, and an order knows its own id) from a
+request.

@@ -44,12 +44,18 @@ pub type error =
 
 pub type outcome = result<(t, array<Order.effect>), error>
 
-pub let make = (
-  sessions: array<Session.t>,
-  orders: array<(int, Order.t)>,
-): t => {
+// For storage (shell/Store.hex): what `make` takes, back out. `make` itself
+// is how the store builds an app again.
+
+/** Every session. */
+pub let sessions = (app: t): array<Session.t> => app.sessions->Map.values
+
+/** Every order, each with its own id. */
+pub let orders = (app: t): array<Order.t> => app.orders->Map.values
+
+pub let make = (sessions: array<Session.t>, orders: array<Order.t>): t => {
   sessions: Map.fromEntries(sessions->Array.map(s => (Session.id(s), s))),
-  orders: Map.fromEntries(orders),
+  orders: Map.fromEntries(orders->Array.map(o => (Order.id(o), o))),
 }
 
 // The action of `Order` for request `r` by `who`.

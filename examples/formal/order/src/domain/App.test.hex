@@ -23,7 +23,7 @@ let requests: array<request> = {
   all
 }
 
-let actions: array<action> = {
+pub let actions: array<action> = {
   let mut all = []
   for r in requests {
     all->Array.push(Browser("s1", r))
@@ -34,22 +34,22 @@ let actions: array<action> = {
   all
 }
 
-let start = (): t =>
+pub let start = (): t =>
   make(
     [Session.make("s1"), Session.make("s2")],
     [
-      (1, Order.make(~owner=Order.BySession("s1"), ~total=100)),
-      (2, Order.make(~owner=Order.BySession("s2"), ~total=100)),
+      Order.make(~id=1, ~owner=Order.BySession("s1"), ~total=100),
+      Order.make(~id=2, ~owner=Order.BySession("s2"), ~total=100),
     ],
   )
 
 // As in Order.test.hex: the state checked is the app with the effects of
 // the last step, which `~canon` forgets.
-type checked = (t, array<Order.effect>)
+pub type checked = (t, array<Order.effect>)
 
-let formalStep = ((app, _): checked, a: action): outcome => step(app, a)
+pub let formalStep = ((app, _): checked, a: action): outcome => step(app, a)
 
-let forget = ((app, _): checked): checked => (app, [])
+pub let forget = ((app, _): checked): checked => (app, [])
 
 let whole = (rule: t => bool) => ((app, _): checked) => rule(app)
 
@@ -143,7 +143,7 @@ let sessionOf = (app: t, id: string): string =>
 
 // Each order and each session of the world, as a table and a diagram of
 // its own on the page.
-let views = [
+pub let views = [
   ("order 1", ((app, _): checked) => statusOf(app, 1)),
   ("order 2", ((app, _): checked) => statusOf(app, 2)),
   ("session s1", ((app, _): checked) => sessionOf(app, "s1")),
@@ -221,4 +221,16 @@ let testAChargeThatFailsAfterTheSecondLogin = () => {
     (statusOf(confirmed, 1), statusOf(confirmed, 2)),
     ("RefundDue", "Cart"),
   )
+}
+
+// The example of spec/archive/003-effects-name-their-order.md, as written there.
+let testAnEffectNamesItsOrder = () => {
+  let Ok((app, _)) = step(
+    start(),
+    Browser("s2", InSession(Session.Login(7))),
+  ) else { return Test.fatal("login rejected") }
+  let Ok((_, effects)) = step(app, Browser("s2", OnOrder(2, Checkout))) else {
+    return Test.fatal("checkout rejected")
+  }
+  Test.equal(effects, [Order.Charge(2, 100)])
 }
