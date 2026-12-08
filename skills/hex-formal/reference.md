@@ -63,14 +63,16 @@ Module names are unique in a package, so `domain/Order.hex` and
 `shell/Order.hex` cannot both exist; name the second `OrderRoutes.hex`.
 Moving a file between folders changes no code.
 
-**Where the examples differ.** Both examples predate this layout. Their
-`spec/questions.md` and `order`'s `spec/changes/` follow it, but `src/`
-is flat (`src/Order.hex`, `src/App.hex`), there is no `spec/archive/`,
-and there are no clients and no shell: they are models only, with a
-`main.hex` that does nothing. Read `src/` there as `src/domain/`. Their
-effects do not carry their target (`order`'s `Charge(int)`) and their
-worlds are private `let`s: both predate section 2, and `order` will be
-changed through a change file.
+**Where the examples differ.** `order` follows this layout and is
+wired (`wire.md`): its models are in `src/domain/`, its applied change
+files in `spec/archive/` (001 to 003), its payment client in
+`src/clients/Payments.hex`, and its shell in `src/shell/` (`Tables.hex`,
+`Store.hex`, `Routes.hex`, and the gate in `Routes.test.hex`), with the
+migrations `hex db generate` wrote in `migrations/app/`. `jsonstore`
+predates the layout: it is a model only, with a flat `src/`
+(`src/Trail.hex`, `src/App.hex`), no clients, no shell and a `main.hex`
+that does nothing, and its worlds are private `let`s. Read its `src/` as
+`src/domain/`.
 
 ## 2. Shape of a model
 
@@ -103,8 +105,8 @@ let onTrail = (app: t, a: Trail.action): result<t, error> =>
 
 A model module has a `status` and an `action` variant, both marked
 `@noWildcard`, an opaque `t`, an `error` variant, and when it has
-effects an `effect` variant and an `outcome` (`order/src/Order.hex`,
-shortened):
+effects an `effect` variant and an `outcome`
+(`order/src/domain/Order.hex`, shortened):
 
 ```hex
 @noWildcard
@@ -126,7 +128,8 @@ pub opaque type t = {
 }
 
 /** What the outer layer must do once the new state is saved. */
-pub type effect = Charge(int) | PayBack(int)
+// Each carries the order's id, then the amount.
+pub type effect = Charge(int, int) | PayBack(int, int)
 
 pub type outcome = result<(t, array<effect>), error>
 ```
@@ -150,7 +153,7 @@ is the one exception. The test file still reads its module's fields
 
 **Reading a state back.** Storage reads a state through field accessors
 and one `restore` function of the module (D267 (ae)). They are written
-only when the `wire` step asks for them. `restore`'s doc comment says
+only by the `wire` step (`wire.md` section 2). `restore`'s doc comment says
 that only storage calls it: it is a third way to make a state, outside
 what the checker saw, and the gate of `wire` is what covers it.
 
@@ -166,10 +169,10 @@ pub let step = (s: t, a: action): result<t, error> =>
   }
 ```
 
-(`order/src/Session.hex`.) Every pair of status and action is written.
-`@noWildcard` on `status` and `action` (D267 (v)) makes the compiler
-refuse `| _ =>` over them, and a binding name that is not used, in any
-`switch` outside the test files, so a constructor added later must be
+(`order/src/domain/Session.hex`.) Every pair of status and action is
+written. `@noWildcard` on `status` and `action` (D267 (v)) makes the
+compiler refuse `| _ =>` over them, and a binding name that is not used,
+in any `switch` outside the test files, so a constructor added later must be
 decided wherever it is matched. Error types and `Actor.t` are not
 marked. The compiler finds product questions this way: marking
 `Session.action` made `App.step` name `Login` and `Logout` for the
@@ -183,7 +186,7 @@ no tool tells you.
 - **Rejections are variants,** `Error(LoginRequired)`, not strings, so
   they show in the spec table.
 - **Effects are returned, not run.** `step` returns the new state and
-  what the shell must do (`Charge(s.total)`); the answer comes back as
+  what the shell must do (`Charge(s.id, s.total)`); the answer comes back as
   an action (`PaymentConfirmed`, `PaymentFailed`).
 - **Time and randomness are data.** The clock is part of the state
   (`Trail`'s `Tick`) or of an action; a draw is made by the shell and
@@ -192,7 +195,7 @@ no tool tells you.
   table of odds is an ordinary test.
 - **The actor is computed, not sent.** An action says where it came
   from, and `step` works out who acts from the state. Nobody sends "I
-  am member 7" (`order/src/App.hex`):
+  am member 7" (`order/src/domain/App.hex`):
 
 ```hex
 @noWildcard
@@ -217,12 +220,13 @@ outside.
 `Formal` knows no effects (D267 (e)). A model with effects checks the
 pair (state, effects of the last step), and `~canon` forgets the effects
 so that one state is one state. A rule about effects is a rule of
-`~moves`, which sees what `step` returned (`order/src/Order.test.hex`):
+`~moves`, which sees what `step` returned
+(`order/src/domain/Order.test.hex`):
 
 ```hex
 type checked = (t, array<effect>)
 
-let start: checked = (make(~owner=BySession("s1"), ~total=100), [])
+let start: checked = (make(~id=1, ~owner=BySession("s1"), ~total=100), [])
 
 let formalStep = ((s, _): checked, a: action): outcome => step(s, a)
 
@@ -232,8 +236,9 @@ let forget = ((s, _): checked): checked => (s, [])
 **The world is public** (D267 (ad)): the `~init` value, `~actions`, the
 wrapped `step`, `~canon` and `~views` are named `pub let` values (and
 `pub type checked`) in the module's `.test.hex`, because the gate of
-`wire` reads them from another test file, as `Order.actions` and
-`Order.start`. The examples' are private (section 1).
+`wire` reads them from another test file, as `App.actions` and
+`App.start` (`wire.md` section 3). `jsonstore`'s are private
+(section 1).
 
 ### Rules
 
@@ -272,7 +277,7 @@ paid" is a rule of `~moves`, and a deadline is a counter in the state.
 A model check is a function of the test file whose name starts with
 `verify`, takes nothing and returns the report (D267 (u)). `hex test`
 fails it when the report has a problem. `Formal.verify` is always
-written with its module name (`order/src/Session.test.hex`):
+written with its module name (`order/src/domain/Session.test.hex`):
 
 ```hex
 let verifyRulesHoldInEverySession = () => {
@@ -304,10 +309,10 @@ the diff: `Test.golden("Billing.spec", Formal.page(report))` before
   the bounds.
 - **`~views`** is for the root reducer, which has no one status: one
   view per machine, each drawing only the steps that change it (D267
-  (y), (z)). From `order/src/App.test.hex`:
+  (y), (z)). From `order/src/domain/App.test.hex`:
 
 ```hex
-let views = [
+pub let views = [
   ("order 1", ((app, _): checked) => statusOf(app, 1)),
   ("order 2", ((app, _): checked) => statusOf(app, 2)),
   ("session s1", ((app, _): checked) => sessionOf(app, "s1")),
@@ -457,7 +462,19 @@ Items of the format:
   `~actions`, `~within`, `~maxDepth`, `~maxStates`) is a Change item that
   starts with `World:`, in that module's section. Growing is allowed and
   reported. Shrinking hides states from every rule, so it needs the
-  user's yes, quoted in the item.
+  user's yes, quoted in the item. A world built another way that holds
+  the same states (a `make` with a new argument) is a `World:` item too,
+  saying that nothing is added or removed.
+- **A field:** a field a state gains or loses is an Add or Remove item,
+  as a constructor is (``field `id` of an order: the number it is known
+  by``).
+- **A rule whose body changes and whose meaning does not** (a pattern
+  that follows a constructor's new shape) is still named under Change,
+  with "the meaning does not change": the guard of `apply` reads every
+  rule body that changed, and an unnamed one stops it.
+- **An Example of an earlier change** whose test must change is a Change
+  item that names the test and the change file it came from; Examples
+  change only through a change file.
 - **Dead constructors:** a status, action, error or effect that nothing
   produces any more is a Remove item, and is deleted from the code in
   the same change; the compiler names every place that still mentions
@@ -468,10 +485,12 @@ Items of the format:
   rules or witnesses), it gets its own section, with items written
   `follows <Module>: ...`; when the comparison shows no change for it, it
   gets no section. This keeps every line of the comparison named by an
-  item.
+  item. When its own code must change with it (a `make` that takes other
+  arguments), those are ordinary Change items of its section, beside the
+  `follows` items.
 
 Filled in:
-`order/spec/changes/001-late-confirmation.md`, whose Why is the
+`order/spec/archive/001-late-confirmation.md`, whose Why is the
 three-step trace that ends with the provider's news rejected on a
 cancelled order. Two of its four Change items, and its Examples:
 
@@ -570,14 +589,16 @@ file, like any other request.
 
 | Command | What it does | In the workflow |
 | --- | --- | --- |
-| `hex test` | runs every test, and each `verify...` function as a test that fails on a problem, under the shortest trace `verify` printed; `-update` rewrites goldens, `-release` builds with LLVM | the gate: after every change to a model, and in CI |
+| `hex test` | runs every test, and each `verify...` function as a test that fails on a problem, under the shortest trace `verify` printed; `-update` rewrites goldens, `-release` builds with LLVM | after every change to a model, and in CI; in a wired project it runs the `Formal.follow` gate too (`wire.md` section 3) |
 | `hex verify [Module...]` | runs only the `verify...` functions and writes each spec page as Markdown: bounds, rules, witnesses, problems, table, diagram, views; status 1 when a report has a problem | the page a product person reads; its diff is what a change file is compared with |
 | `hex verify --json` | the same as one JSON document (`version: 1`), the same each time | for programs and skills |
 | `hex verify --play` | serves a player on `http://127.0.0.1:4173`: click through the model with the real `step`; the trace is in the URL | to show a trace or a question to someone, or to explore |
+| `hex db generate` | compares each schema with its `snapshot.json` and writes the next migration in `migrations/<name>/`; `--check` fails when a schema changed and no migration says so | in `wire`, and whenever a change adds a column |
 
 The line each check prints is the honest summary; keep it in what you
 report:
 
 ```text
 Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 deep: 10 rules hold, 4 witnesses reached
+Formal.follow sent 693 sequences (5855 steps) and probed 1256 states with 78931 rejected actions: the system did what the model says
 ```

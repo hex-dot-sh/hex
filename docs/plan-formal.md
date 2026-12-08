@@ -1178,6 +1178,90 @@ berarti langkah `change` skill itu.
     bersih. Tidak ada perubahan runtime atau codegen, jadi tanpa
     penjaga benchmark dan tanpa Linux.
 
+  Catatan hasil FV20c, contoh `order` disambungkan (2026-12-08; subagent
+  Sonnet, sekitar 165 ribu token; `hex test` dijalankan ulang di sesi
+  ini):
+  - **Perubahan model lewat skill:** file perubahan
+    `spec/archive/003-effects-name-their-order.md` (langkah `change`
+    lalu `apply`): `Order.t` mendapat `id`, efek menjadi `Charge(order,
+    amount)` dan `PayBack(order, amount)` (D267 (ag)), `App.make`
+    menerima pesanan saja dan menyimpannya menurut id-nya. Perbandingan
+    fakta `apply` kosong (221 baris di kedua sisi), golden tidak
+    berubah, tidak ada aturan atau saksi yang bertambah atau hilang;
+    empat test Contoh. 001 dan 002 ikut pindah ke `spec/archive/`.
+  - **Susunan:** `src/domain/` (model dan golden), `src/clients/
+    Payments.hex` (23 baris), `src/shell/Tables.hex`, `Store.hex`,
+    `Routes.hex` (25, 81, 132 baris), gerbang `src/shell/
+    Routes.test.hex` (117 baris, hanya `Formal.follow`), `migrations/
+    app/` dari `hex db generate`, dan `main` yang sebenarnya. Penyimpanan
+    cara (c) dan gerbang tulisan tangan tidak dibawa.
+  - **`hex test`:** 12 test; `Formal.follow sent 693 sequences (5855
+    steps) and probed 1256 states with 78931 rejected actions: the
+    system did what the model says`; sekitar 6 detik, sebagian besar
+    gerbangnya. Bug yang ditanam sekali di tempat (handler cancel
+    menulis `Cancelled` lewat `Order.restore`): `557 of 693 sequences
+    differ`, pertama di probe keadaan awal; dikembalikan.
+  - **`crates/hex-cli/tests/formal.rs`:** jumlah test `order` 8 menjadi
+    12, dan jalur golden relatif ke `src/`. Tidak ada snapshot yang
+    berubah.
+  - **Gesekan skill saat menerapkan 003** (13 butir); lima diperbaiki
+    langsung di `reference.md` §4 dan `change.md`: field baru sebagai
+    butir; modul pembungkus yang kodenya ikut berubah; aturan yang
+    badannya berubah tanpa mengubah arti; Contoh dari perubahan lama
+    yang harus berubah; dunia yang dibangun dengan cara lain.
+
+  Catatan hasil FV20d, langkah `wire` (2026-12-08; subagent Opus
+  berkonteks baru, sekitar 145 ribu token; `wire.md` dibaca utuh di sesi
+  ini):
+  - **`skills/hex-formal/wire.md`** (208 baris): kapan dan prasyaratnya;
+    aturan shell (handler tidak memutuskan apa pun yang diputuskan
+    `step`, dan cara melihat pelanggarannya saat meninjau); urutan kerja
+    dengan cek tiap butir (susunan, dunia `pub`, klien, tabel dan
+    migration, `restore` dan `Store`, route, satu `apply`, pemetaan
+    error, `main`); gerbang (`~start`, `~send`, `~expect`, catatan
+    pengamatan `{answer, saved, asked}`); cek gerbang itu sendiri (tiga
+    bug ditanam, tiap-tiapnya harus membuat gerbang gagal); selisih yang
+    muncul kemudian; larangan dan batas; laporan.
+  - **Dijalankan penulisnya pada salinan sketsa:** penyimpanan yang
+    membuang `refunded` (`192 of 693`), `Logout` yang menjawab tanpa
+    `step` (`440 of 693`, pertama di probe), efek yang tidak dijalankan
+    (`666 of 693`). **Temuan baru:** bug di pemetaan error ke kode
+    status lolos, karena `~expect` memakai `Routes.status` yang sama;
+    ditulis sebagai batas.
+  - **Ikut berubah:** `SKILL.md` (kelima langkah kini punya filenya;
+    aturan keras 3 menyebut `Formal.follow`), `apply.md`, `model.md`,
+    `reference.md` (§1: `order` kini mengikuti susunan dan tersambung;
+    jalur `order/src/domain/...`; §6 mendapat `hex db generate`).
+  - **Uji coba oleh agen baru TIDAK sampai ke `wire`:** pada model
+    `Ticket` dengan permintaan "buat tiket ini jalan" (cookie `customer`
+    dan `agent=yes`), agen berhenti di langkah `change` menurut aturan
+    keras 1: browser yang mengirim kedua cookie adalah kebijakan akses
+    yang belum diputuskan. Ia menulis file perubahan untuk `App` (belum
+    siap diterapkan) dan tiga pertanyaan (kedua cookie; siapa boleh
+    membaca tiket; bagaimana tiket dibuka). Jadi `wire.md` belum pernah
+    diikuti agen yang hanya membacanya.
+  - **Gesekan dari uji itu, belum diperbaiki:** `SKILL.md` tidak
+    mengatakan bahwa satu permintaan bisa merantai `change`, `model`,
+    `apply`, lalu `wire`; file perubahan dengan butir yang belum
+    diputuskan tidak punya bentuk; route yang hanya membaca tidak
+    dibahas di mana pun (siapa boleh melihat apa tidak lewat `step`);
+    membuat mesin baru (membuka tiket) adalah batas yang langsung
+    terkena; apa yang dibawa efek kalau klien butuh lebih dari id
+    (alamat email).
+  - **Konvensi yang dipilih di tugas ini, belum ditanyakan:** proyek
+    satu modul mendapat `App` lewat `change` sebelum `wire`; kode
+    penyambungan (pembaca field, `restore`, dunia `pub`) tanpa file
+    perubahan karena tidak mengubah fakta halaman; efek dijalankan
+    sesudah transaksi commit; penolakan dijawab dengan status hasil
+    pemetaan dan error-nya; seluruh `App` dimuat dan disimpan per
+    permintaan sebagai batas, bukan aturan.
+  - **Cek sebelum commit (FV20c dan FV20d bersama):** macOS `cargo
+    test` penuh 1261 lolos, 0 gagal; `cargo fmt` dan `cargo clippy`
+    bersih. Tidak ada perubahan runtime atau codegen.
+  - **Sisa FV20:** uji `wire.md` oleh agen baru sampai gerbangnya;
+    gesekan di atas; FV20e (`hex test` menolak file biasa yang menyebut
+    item `pub` file test).
+
 ### F6. Pemain: mesin keadaan yang bisa diklik
 
 Diminta Damaera pada 2026-12-04 ("outputnya bisa playable, clickable,

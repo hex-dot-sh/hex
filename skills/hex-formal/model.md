@@ -105,27 +105,28 @@ so: deleting it would be hard rule 2.
 
 ## 4. What wiring will need
 
-`wire` reads the model from outside the domain; the formats are in
-`reference.md` section 2:
+`wire` (`wire.md`) reads the model from outside the domain; the formats
+are in `reference.md` section 2:
 
 - an effect carries everything its client needs, its target included
   (`Charge(order, amount)`, not `Charge(amount)`);
 - the world (`~init`, `~actions`, the wrapped `step`, `~canon`,
   `~views`) is `pub let` in the test file;
 - actions are plain data, with no functions inside;
-- field accessors and one `restore` are written only when `wire` asks
-  (`reference.md` section 2, Reading a state back).
+- field accessors and one `restore` are written only by `wire`
+  (`wire.md` section 2, item 5).
 
 ## 5. Join the root reducer
 
 A project with one model module has no `App`: that module is its own
-root. `App` is written when a second machine arrives, or when `wire`
-asks for it (it reads the root's world). From then on, a new module joins `App`: its state in `App.t`, its actions in
-`App.action`, a view in `App`'s `~views`, and the new machine in `App`'s
-world. `App` passes actions on and holds only what concerns two machines
-at once (`reference.md` section 2, Modules). In (1) the change file has
-an `## App` section for this; if it has none and `App` must change,
-stop: the change file has a gap, back to `change`.
+root. `App` is written when a second machine arrives, or before `wire`
+(`wire.md`, "Before starting"). From then on, a new module joins `App`:
+its state in `App.t`, its actions in `App.action`, a view in `App`'s
+`~views`, and the new machine in `App`'s world. `App` passes actions on
+and holds only what concerns two machines at once (`reference.md`
+section 2, Modules). In (1) the change file has an `## App` section for
+this; if it has none and `App` must change, stop: the change file has a
+gap, back to `change`.
 
 ## 6. Do not
 

@@ -120,6 +120,11 @@ For any other failure:
   source. A fix of `step` belongs to this change: no new change file.
 - **A failing Example test.** `step` is wrong, or the Example is, and
   an Example changes only through the change file: say which.
+- **A difference of the gate** (`Formal.follow`, in a wired project):
+  the shell does not yet do what the changed model says. Do the items of
+  `wire.md` section 2 the change touches (and its section 4 for what
+  they add), and read the difference as `wire.md` section 5 says; the
+  model is not edited to fit the shell.
 
 ## 5. Compare the facts
 
@@ -188,6 +193,8 @@ list. Never edit the change file to fit the code.
 - The comparison and the golden hunks: matched, or what did not match.
 - Each rule that broke: a bug in `step` (fixed how) or a question (its
   number, and any provisional answer with its Example).
+- In a wired project, the gate's summary line as printed, and what the
+  shell needed (`wire.md` section 7).
 - The prose counts fixed, and `.gitignore` if you changed it.
 - What was not done: a section skipped or stopped, the file not archived.
 

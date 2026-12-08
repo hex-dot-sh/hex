@@ -155,9 +155,11 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   terlalu besar. FV17: satu skill `hex-formal` dengan rujukannya di
   `skills/hex-formal/reference.md`. FV18 sampai FV20a: langkah `change`,
   `apply`, `counterexample` dan `model` skill itu, masing-masing diuji
-  agen; `wire` belum ditulis. FV20b: `Formal.follow`, gerbang yang
+  agen. FV20b: `Formal.follow`, gerbang yang
   memutar urutan model lewat sistem asli (handler dan database) dan
-  mengirim juga aksi yang ditolak model.
+  mengirim juga aksi yang ditolak model. FV20c dan FV20d: contoh
+  `order` tersambung ke route dan SQLite dengan gerbang itu, dan
+  langkah `wire` ditulis (belum diuji agen sampai gerbangnya).
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,

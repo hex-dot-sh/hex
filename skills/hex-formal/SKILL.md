@@ -1,6 +1,6 @@
 ---
 name: hex-formal
-description: Change, apply, check and wire product rules modelled with Hex's built-in `Formal` module (a `step` per module, rules in `verify...` functions, `spec/changes/` and `spec/questions.md`). Use it for a request to change a product rule or flow of such a model, to apply a change file, to model a new concept, to wire a model to routes and storage, and when a `verify...` check or `hex verify` fails with a trace.
+description: Change, apply, check and wire product rules modelled with Hex's built-in `Formal` module (a `step` per module, rules in `verify...` functions, `spec/changes/` and `spec/questions.md`). Use it for a request to change a product rule or flow of such a model, to apply a change file, to model a new concept, to wire a model to routes and storage, and when a `verify...` check or `hex verify` fails with a trace, or the gate (`Formal.follow`) reports a difference.
 ---
 
 # hex-formal
@@ -30,11 +30,7 @@ else chosen from the request. Read only that step's file.
 | `apply` | a change file in `spec/changes/` is ready to become code | `apply.md` |
 | `counterexample` | `hex test` fails on a `verify...` check, or `hex verify` reports a problem (a broken rule, a witness not reached, a panic, too many states) | `counterexample.md` |
 | `model` | a new concept needs a module of its own: a `## <Module> (new)` section of a change file, or the first model of a project | `model.md` |
-| `wire` | a model needs routes, storage and the clients that run its effects | `wire.md` (not written yet) |
-
-`wire.md` does not exist yet. Until it does, follow `reference.md`
-(sections 1 and 2) and the hard rules below, and say in your report that
-the step had no file of its own.
+| `wire` | a model needs routes, storage and the clients that run its effects, with a gate test (`Formal.follow`) that the program does what the model says; or that gate reports a difference | `wire.md` |
 
 ## The loop
 
@@ -48,6 +44,11 @@ the step had no file of its own.
    or later: classified by sources, a bug in `step` is fixed, and a rule
    that disagrees with a source or a step nobody decided becomes a
    question. A fix that changes the page goes back to 1.
+4. **wire**, once a model must run: clients, tables and routes, and a
+   gate in `hex test` that sends the model's sequences through the real
+   routes. From then on every `apply` runs the gate, and a difference it
+   reports is fixed in the shell, never in the model unless a change
+   file says so.
 
 ## Hard rules (every step)
 
@@ -73,9 +74,10 @@ the step had no file of its own.
    (`reference.md` section 4). Why: a passing check over a weaker rule or
    a smaller world reads the same as a real pass.
 3. **Every claim about a check carries its bounds**: quote the line
-   `Formal.verify` or `Formal.sample` printed, never "verified" alone.
-   Why: this is an exhaustive check of a small world, not a proof for
-   every size, and a sample covers only the states its runs met.
+   `Formal.verify`, `Formal.sample` or `Formal.follow` printed, never
+   "verified" alone. Why: this is an exhaustive check of a small world,
+   not a proof for every size, a sample covers only the states its runs
+   met, and the gate only the states its report reached.
 4. **`step` stays pure**: no clock, file, database, network or random
    draw in `step` or in a rule; effects are returned, time and draws are
    data (`reference.md` section 2). Why: nothing checks it, and an impure

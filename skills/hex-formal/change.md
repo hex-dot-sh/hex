@@ -66,8 +66,8 @@ it on the page, so:
   (`PaymentConfirmed`, `RefundDone`); give the actor (`by the Provider`)
   and the statuses it goes from and to;
 - an error says why a step is refused (`LoginRequired`, `NoRefundRunning`);
-- an effect says what the shell must do (`Charge(amount)`,
-  `PayBack(amount)`);
+- an effect says what the shell must do, and to what (`Charge(order,
+  amount)`, `PayBack(order, amount)`);
 - a rule or witness is named by its sentence, in quotes, exactly as it
   is (or will be) written in the `Formal.verify` list: "money taken has a
   purpose", witness "an order can be shipped".
@@ -81,7 +81,10 @@ here when none does.
 
 **Change.** Every behaviour that changes, as `` `<action>` on `<status>`:
 was <old>, now <new> ``, and **every existing rule or witness whose
-meaning, sentence or list changes**, by its current sentence, with how.
+meaning, sentence, list or body changes**, by its current sentence, with
+how (`reference.md` section 4, Items of the format, for a body that
+changes and a meaning that does not, and for an Example of an earlier
+change).
 `apply` may touch no rule that is not named here or under Remove, so a
 rule left out here cannot change. A change of world is a `World:` item
 (`reference.md` section 4, Items of the format); shrinking one needs the
