@@ -10315,6 +10315,84 @@ fn hex_doc_renders_doc_comments_as_markdown() {
 }
 
 #[test]
+fn hex_doc_shows_derives_written_in_hex() {
+    // T411 (D329): the page of a module shows its `pub` derives, with the
+    // `where` and the attributes of each and its comment, and the page of
+    // a type shows the `impl` a derive written in Hex gives it, right
+    // after the type.
+    let dir = workdir("hexdoc-derive");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("hex.toml"),
+        "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/codec.hex"),
+        r#"/** Writes a value as text. */
+pub trait Encode = { let encode: self => string }
+
+impl Encode for int = { let encode = n => Int.toString(n) }
+
+/** Each field as `name=value`, in order. */
+pub derive Encode for record where 'field: Encode = {
+  /** The name to write in place of the field's. */
+  @attribute(Field)
+  let rename: string => string = name => name
+
+  let encode = value =>
+    Fields.fold(value, "", (text, f) => `${text}${f.name}=${Encode.encode(f.value)} `)
+}
+
+derive Encode for variant = {
+  let encode = value => Constructors.match(value, c => c.name)
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/shapes.hex"),
+        "/** A point. */\n@deriving(Codec.Encode)\npub type point = {x: int, @rename(\"why\") y: int}\n\n\
+         pub let origin: point = {x: 0, y: 0}\n",
+    )
+    .unwrap();
+    let raw = doc_json_text(&dir);
+    let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let modules = json["modules"].as_array().unwrap();
+    let items = |name: &str| {
+        let module = modules
+            .iter()
+            .find(|m| m["group"] == "shapes" && m["module"] == name)
+            .unwrap_or_else(|| panic!("no module {name}: {raw}"));
+        let items = module["items"].as_array().unwrap();
+        items
+            .iter()
+            .map(|item| {
+                format!(
+                    "{} {} | {} | {}",
+                    item["kind"].as_str().unwrap(),
+                    item["name"].as_str().unwrap(),
+                    item["signature"].as_str().unwrap(),
+                    item["doc"].as_str().unwrap_or("-")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    insta::assert_snapshot!(format!("{}\n--\n{}", items("Codec"), items("Shapes")));
+    let output = hex_doc_in(&dir, &[]);
+    assert_eq!(output.status.code(), Some(0), "{:?}", text(&output));
+    let page = std::fs::read_to_string(dir.join("target/doc/shapes/Codec.html")).unwrap();
+    assert!(page.contains("<h2 id=\"derive.Encode.record\">"), "{page}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn hex_doc_says_what_a_shipped_module_is() {
     // The page of a built-in module shows its path under its name, and a
     // core module says that it is one. A module of the package that has

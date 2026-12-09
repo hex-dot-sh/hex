@@ -1,0 +1,20 @@
+---
+source: crates/hex-types/tests/complete.rs
+expression: "completions(&format!(\"{CHECK}@deriving(Check, Json)\\ntype t = {{@$0 a: int}}\\n\"))"
+---
+attribute (function): decorator of the language
+case (function): attribute of Json
+default (function): attribute of Json
+deriving (function): decorator of the language
+givesBack (function): decorator of the language
+inout (function): decorator of the language
+key (function): attribute of Json
+min (function): attribute of Check: 'field => 'field
+noEq (function): decorator of the language
+noShow (function): decorator of the language
+noWildcard (function): decorator of the language
+onTask (function): decorator of the language
+skip (function): attribute of Json
+stores (function): decorator of the language
+string (function): attribute of Json
+title (function): attribute of Check: string => string

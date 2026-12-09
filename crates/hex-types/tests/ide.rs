@@ -613,3 +613,49 @@ fn references_of_a_value_are_not_its_module() {
     assert_eq!(hover(&analysis, origin).unwrap().text, "int");
     assert_eq!(hover(&analysis, origin).unwrap().origin, None);
 }
+
+#[test]
+fn definition_and_hover_of_a_derive_written_in_hex() {
+    // T411 (D329): in `@deriving(Check)`, a derive written in Hex goes to
+    // its block for the type's shape; its attribute, short or in full,
+    // goes to the attribute's `let`, and its hover shows that `let`.
+    let source = "pub trait Check = { let check: self => int }\n\
+                  pub derive Check for record = {\n  \
+                  /** The least the field may be. */\n  \
+                  @attribute(Field)\n  let min: 'field => 'field = x => x\n  \
+                  let check = _ => 0\n}\n\
+                  pub derive Check for variant = {\n  let check = _ => 1\n}\n\
+                  @deriving(Check)\ntype t = {@min(1) a: int, @Check.min(2) b: int}\n\
+                  @deriving(Check)\ntype v = A | B\n";
+    let file = SourceFile::new("test.hex", source);
+    let analysis = analyze(file, &mut NoFiles);
+    let slice = |offset: u32| {
+        let def = definition(&analysis, offset).expect("a definition");
+        let text = analysis
+            .source(def.file)
+            .unwrap()
+            .slice(def.span)
+            .to_string();
+        (def.span.start, text)
+    };
+    let on_record = source.find("@deriving(Check)\ntype t").unwrap() as u32 + 11;
+    let (_, head) = slice(on_record);
+    assert_eq!(head, "derive Check for record");
+    let on_variant = source.find("@deriving(Check)\ntype v").unwrap() as u32 + 11;
+    let (_, head) = slice(on_variant);
+    assert_eq!(head, "derive Check for variant");
+    let shown = hover(&analysis, on_record).expect("a derive");
+    assert_eq!(shown.text, "derive Check for record");
+    let declared = source.find("let min").unwrap() as u32 + 4;
+    let short = source.find("@min(1)").unwrap() as u32 + 2;
+    assert_eq!(slice(short), (declared, "min".to_string()));
+    let full = source.find("Check.min(2)").unwrap() as u32 + 7;
+    assert_eq!(slice(full), (declared, "min".to_string()));
+    let shown = hover(&analysis, short).expect("an attribute");
+    assert_eq!(shown.text, "@attribute(Field)\nlet min: 'field => 'field");
+    assert_eq!(
+        shown.origin.as_deref(),
+        Some("attribute `@Check.min` of `@deriving(Check)`")
+    );
+    assert_eq!(shown.doc.as_deref(), Some("The least the field may be."));
+}

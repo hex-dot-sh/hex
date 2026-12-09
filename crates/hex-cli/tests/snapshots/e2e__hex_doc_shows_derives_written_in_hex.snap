@@ -1,0 +1,12 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: "format!(\"{}\\n--\\n{}\", items(\"Codec\"), items(\"Shapes\"))"
+---
+trait Encode | trait Encode | Writes a value as text.
+let Encode.encode | let encode: self => string where self: Codec.Encode | -
+derive derive.Encode.record | derive Encode for record where 'field: Encode
+  @attribute(Field) let rename: string => string | Each field as `name=value`, in order.
+--
+type point | type point = { x: int, y: int } | A point.
+impl impl.Encode.point | impl Encode for point | From `@deriving(Codec.Encode)`.
+let origin | let origin: Shapes.point | -

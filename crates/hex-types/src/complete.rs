@@ -13,7 +13,8 @@ use hex_syntax::{parse, SourceFile, Span};
 use crate::check::check;
 use crate::ide::{print_scheme, print_type, Analysis, SymbolKind};
 use crate::loader::Loader;
-use crate::resolve::{resolve_program_at, DefId, DefKind, ModuleOrigin, TEST_MODULES};
+use crate::reflect::LANGUAGE_DECORATORS;
+use crate::resolve::{resolve_program_at, DefId, DefKind, Derive, ModuleOrigin, TEST_MODULES};
 use crate::types::{substitute, DeclBody, Param, TyCon, Type};
 use hex_syntax::ast::Visibility;
 
@@ -62,6 +63,11 @@ enum Context {
     Field(u32),
     /// After `value->`: the value ends at this offset.
     Pipe(u32),
+    /// In the parentheses of `@deriving(...)` (T411).
+    Deriving,
+    /// After `@`: a decorator, or an attribute of the derives named in the
+    /// `@deriving(...)` that starts at this offset, if any (T411).
+    Attribute(Option<u32>),
 }
 
 fn is_name_char(c: char) -> bool {
@@ -113,6 +119,8 @@ pub fn complete(
         Context::Module(path) => module_items(&analysis, path),
         Context::Field(end) => field_items(&analysis, *end),
         Context::Pipe(end) => pipe_items(&analysis, *end),
+        Context::Deriving => deriving_items(&analysis),
+        Context::Attribute(deriving) => attribute_items(&analysis, *deriving, offset as u32),
     };
     let lower = prefix.to_lowercase();
     out.retain(|item| item.label.to_lowercase().starts_with(&lower) && item.label != PLACEHOLDER);
@@ -125,6 +133,17 @@ pub fn complete(
 /// asks for.
 fn context(text: &str, start: usize) -> Context {
     let before = &text[..start];
+    if before.ends_with('@') {
+        return Context::Attribute(deriving_above(before));
+    }
+    if let Some(open) = before.rfind("@deriving(") {
+        let inside = &before[open + "@deriving(".len()..];
+        let names = inside.chars().all(|c| is_name_char(c) || ", .".contains(c));
+        let at_name = inside.trim_end().is_empty() || inside.trim_end().ends_with(',');
+        if !inside.contains(')') && names && at_name {
+            return Context::Deriving;
+        }
+    }
     if let Some(rest) = before.trim_end().strip_suffix("->") {
         return Context::Pipe(rest.trim_end().len() as u32);
     }
@@ -232,6 +251,124 @@ fn scope_items(analysis: &Analysis, modules: &[ModuleName]) -> Vec<Completion> {
             detail: Some(detail),
             insert: module.to_string(),
         });
+    }
+    out
+}
+
+/// Where the `@deriving(` of the type item an `@` at the end of `before`
+/// is in starts: the last one above it, with at most one `type` between
+/// them, which is that item's.
+fn deriving_above(before: &str) -> Option<u32> {
+    let open = before.rfind("@deriving(")?;
+    let types = before[open..]
+        .lines()
+        .skip(1)
+        .filter(|line| {
+            let line = line.trim_start();
+            let line = line.strip_prefix("pub ").unwrap_or(line);
+            let line = line.strip_prefix("opaque ").unwrap_or(line);
+            line.starts_with("type ")
+        })
+        .count();
+    (types <= 1).then_some(open as u32)
+}
+
+/// The derives `@deriving(...)` may name (T411): the built-in ones, and
+/// the traits with a derive written in Hex.
+fn deriving_items(analysis: &Analysis) -> Vec<Completion> {
+    let mut out: Vec<Completion> = (Derive::ALL.iter())
+        .map(|derive| Completion {
+            label: derive.name().to_string(),
+            kind: SymbolKind::Trait,
+            detail: Some("built-in derive".to_string()),
+            insert: derive.name().to_string(),
+        })
+        .collect();
+    let res = &analysis.resolution;
+    let mut traits: Vec<DefId> = (res.user_derives.values())
+        .filter(|d| d.file == 0 || d.visibility != Visibility::Private)
+        .filter_map(|d| d.trait_def)
+        .collect();
+    traits.sort();
+    traits.dedup();
+    for trait_def in traits {
+        let def = res.def(trait_def);
+        let name = if def.file == 0 {
+            def.name.clone()
+        } else {
+            match res.file_modules.get(def.file as usize) {
+                Some(module) if !module.is_empty() => format!("{module}.{}", def.name),
+                _ => def.name.clone(),
+            }
+        };
+        let shapes: Vec<&str> = (res.derive_blocks(trait_def).iter())
+            .map(|b| b.shape.word())
+            .collect();
+        out.push(Completion {
+            label: name.clone(),
+            kind: SymbolKind::Trait,
+            detail: Some(format!("derive {} for {}", def.name, shapes.join(" and "))),
+            insert: name,
+        });
+    }
+    out
+}
+
+/// What may follow `@` (T411): the decorators of the language, and the
+/// attributes of the derives that the `@deriving(...)` at `deriving`
+/// names, short.
+fn attribute_items(analysis: &Analysis, deriving: Option<u32>, offset: u32) -> Vec<Completion> {
+    let mut out: Vec<Completion> = (LANGUAGE_DECORATORS.iter())
+        .map(|name| Completion {
+            label: name.to_string(),
+            kind: SymbolKind::Function,
+            detail: Some("decorator of the language".to_string()),
+            insert: name.to_string(),
+        })
+        .collect();
+    let Some(open) = deriving else {
+        return out;
+    };
+    let res = &analysis.resolution;
+    let mut named: Vec<(Span, DefId)> = (res.derive_uses.iter())
+        .filter(|(span, _)| open <= span.start && span.end <= offset)
+        .map(|(span, id)| (*span, *id))
+        .collect();
+    named.sort_by_key(|(span, _)| span.start);
+    for (_, id) in named {
+        let Some(derive) = res.derive_of(id) else {
+            continue;
+        };
+        match derive {
+            Derive::User(trait_def) => {
+                let trait_name = res.def(trait_def).name.clone();
+                for block in res.derive_blocks(trait_def) {
+                    for attr in &block.attributes {
+                        let ty = (analysis.checked.def_types.get(&attr.def))
+                            .map(|scheme| print_scheme(analysis, scheme));
+                        out.push(Completion {
+                            label: attr.name.clone(),
+                            kind: SymbolKind::Function,
+                            detail: Some(match ty {
+                                Some(ty) => format!("attribute of {trait_name}: {ty}"),
+                                None => format!("attribute of {trait_name}"),
+                            }),
+                            insert: attr.name.clone(),
+                        });
+                    }
+                }
+            }
+            builtin => {
+                for schema in builtin.attributes() {
+                    out.push(Completion {
+                        label: schema.name.to_string(),
+                        kind: SymbolKind::Function,
+                        detail: Some(format!("attribute of {}", builtin.name())),
+                        insert: schema.name.to_string(),
+                    });
+                }
+            }
+        }
     }
     out
 }

@@ -100,7 +100,8 @@ fn capabilities(encoding: Encoding) -> ServerCapabilities {
         document_symbol_provider: Some(OneOf::Left(true)),
         document_formatting_provider: Some(OneOf::Left(true)),
         completion_provider: Some(lsp_types::CompletionOptions {
-            trigger_characters: Some(vec![".".to_string(), ">".to_string()]),
+            // `@` for decorators and the attributes of derives (T411).
+            trigger_characters: Some(vec![".".to_string(), ">".to_string(), "@".to_string()]),
             ..lsp_types::CompletionOptions::default()
         }),
         rename_provider: Some(OneOf::Left(true)),
@@ -1512,6 +1513,100 @@ mod tests {
         thread.join().unwrap().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn derives_written_in_hex_in_an_editor() {
+        // T411 (D329): `@deriving(Check)` leads to the derive's block, an
+        // attribute to its `let`, with its hover; `@` offers the
+        // attributes; and an error of a field the derive's `where` does
+        // not meet is published at the field.
+        let dir = std::env::temp_dir().join(format!("hex-lsp-derive-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("main.hex");
+        let uri = file_uri(&path).unwrap();
+        let text = "pub trait Check = { let check: self => int }\n\
+                    impl Check for int = { let check = n => n }\n\
+                    pub derive Check for record where 'field: Check = {\n  \
+                    @attribute(Field)\n  let min: 'field => 'field = x => x\n  \
+                    let check = value => Fields.fold(value, 0, (n, f) => n + Check.check(f.value))\n}\n\
+                    @deriving(Check)\ntype t = {@min(1) a: int, s: string}\n";
+        let line_of = |needle: &str| {
+            let at = text.find(needle).unwrap();
+            let line = text[..at].matches('\n').count() as u32;
+            let column = (at - text[..at].rfind('\n').map_or(0, |n| n + 1)) as u32;
+            (line, column)
+        };
+
+        let (client, server) = pair();
+        let thread = std::thread::spawn(move || serve(server));
+        ask(&client, 1, "initialize", json!({ "capabilities": {} }));
+        client.send(Message::Notification(Notification::new(
+            "initialized".into(),
+            json!({}),
+        )));
+        client.send(Message::Notification(Notification::new(
+            "textDocument/didOpen".into(),
+            json!({
+                "textDocument": { "uri": uri, "languageId": "hex", "version": 1, "text": text }
+            }),
+        )));
+        let published = match client.recv() {
+            Message::Notification(note) => note,
+            other => panic!("expected diagnostics, got {other:?}"),
+        };
+        let published: PublishDiagnosticsParams = serde_json::from_value(published.params).unwrap();
+        let (line, column) = line_of("s: string");
+        let field = (published.diagnostics.iter())
+            .find(|d| d.message.contains("which has no `Check`"))
+            .unwrap_or_else(|| panic!("{:?}", published.diagnostics));
+        assert_eq!(
+            (field.range.start.line, field.range.start.character),
+            (line, column)
+        );
+
+        let at = |needle: &str, plus: u32| {
+            let (line, column) = line_of(needle);
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": column + plus }
+            })
+        };
+        let found = ask(&client, 2, "textDocument/definition", at("Check)\ntype", 1));
+        assert_eq!(
+            found["range"]["start"]["line"],
+            json!(line_of("derive Check").0)
+        );
+        let found = ask(&client, 3, "textDocument/definition", at("min(1)", 1));
+        let (line, column) = line_of("min: 'field");
+        assert_eq!(
+            found["range"]["start"],
+            json!({ "line": line, "character": column })
+        );
+        let hover = ask(&client, 4, "textDocument/hover", at("min(1)", 1));
+        let value = hover["contents"]["value"].as_str().unwrap();
+        assert!(value.contains("let min: 'field => 'field"), "{value}");
+        assert!(
+            value.contains("`@Check.min` of `@deriving(Check)`"),
+            "{value}"
+        );
+        let items = ask(&client, 5, "textDocument/completion", at("min(1)", 0));
+        let labels: Vec<&str> = (items.as_array().unwrap().iter())
+            .filter_map(|item| item["label"].as_str())
+            .collect();
+        assert!(
+            labels.contains(&"min") && labels.contains(&"deriving"),
+            "{labels:?}"
+        );
+
+        ask(&client, 6, "shutdown", json!(null));
+        client.send(Message::Notification(Notification::new(
+            "exit".into(),
+            json!(null),
+        )));
+        thread.join().unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Sends request `id` and gives its result.
     fn ask(client: &Client, id: i32, method: &str, params: serde_json::Value) -> serde_json::Value {
         client.send(Message::Request(Request::new(

@@ -426,9 +426,10 @@ pub struct Resolution {
     /// each short one, such as `@key`, that one derive of its type has
     /// (D177).
     pub attribute_uses: HashMap<Span, DefId>,
-    /// The derive each short attribute of the file being analyzed belongs
-    /// to, such as `Json` for `@key` (D177), by the span of its name: for
-    /// an editor, as `module_uses` has the `Json` of `@Json.key`.
+    /// The derive each attribute of the file being analyzed belongs to, by
+    /// the span of its name: `Json` for `key` in `@key` (D177) and in
+    /// `@Json.key` (T411). For an editor, as `module_uses` has the `Json`
+    /// of `@Json.key`.
     pub short_attributes: HashMap<Span, DefId>,
     /// The functions `@deriving(Json)` writes, with the span of their
     /// type's name and whether they write JSON (`toJson`) or read it
@@ -3304,6 +3305,10 @@ impl<'a> Resolver<'a> {
                     self.type_args(decorator, id);
                     if matches!(self.res.derive_of(id), None | Some(Derive::User(_))) {
                         self.attribute_args(decorator);
+                    }
+                    if self.file == 0 {
+                        let name = segments.last().expect("namespaced");
+                        self.res.short_attributes.insert(name.span, id);
                     }
                 }
                 continue;
