@@ -227,7 +227,7 @@ struct Page {
 
 struct DocItem {
     anchor: String,
-    /// `let`, `type`, `trait` or `module`.
+    /// `let`, `type`, `trait`, `module`, `derive` or `impl`.
     kind: &'static str,
     signature: String,
     doc: Option<String>,
@@ -264,6 +264,7 @@ fn pages(
         let module_examples = examples.remove("").unwrap_or_default();
         let mut items = Vec::new();
         render_members(res, checked, members, &examples, "", &mut items);
+        render_derives(res, checked, loaded, &mut items);
         if items.is_empty() && module_examples.is_empty() {
             continue;
         }
@@ -389,6 +390,95 @@ fn render_members(
                 examples: own_examples,
             }),
         }
+    }
+}
+
+/// The `pub` derives written in Hex at the top of the file of `loaded`,
+/// each with its `where` and its attributes, and the `impl` that a derive
+/// written in Hex gives each `pub` type of the file, after the type (T411).
+fn render_derives(
+    res: &Resolution,
+    checked: &Checked,
+    loaded: &hex_types::resolve::LoadedFile,
+    out: &mut Vec<DocItem>,
+) {
+    let label = |id: DefId| type_label(res, id);
+    let mut printer = Printer::new(&label).with_names(checked.var_names.clone());
+    for item in &loaded.module.items {
+        let ItemKind::Derive(derive) = &item.kind else {
+            continue;
+        };
+        if item.visibility != Visibility::Public {
+            continue;
+        }
+        let end = derive.bounds.last().map_or(derive.head.end, |b| b.span.end);
+        let mut signature = loaded
+            .file
+            .slice(Span::new(derive.head.start, end))
+            .to_string();
+        for member in &derive.items {
+            let Some(marker) = (member.decorators.iter())
+                .find(|d| matches!(d.name.segments.as_slice(), [n] if n.text == "attribute"))
+            else {
+                continue;
+            };
+            let ItemKind::Let(binding) = &member.kind else {
+                continue;
+            };
+            let hex_syntax::ast::PatternKind::Var(name) = &binding.pattern.kind else {
+                continue;
+            };
+            let ty = (res.bindings.get(&name.span))
+                .and_then(|id| checked.def_types.get(id))
+                .map(|scheme| format!(": {}", printer.print_scheme(scheme)))
+                .unwrap_or_default();
+            signature.push_str(&format!(
+                "\n  {} let {}{ty}",
+                loaded.file.slice(marker.span),
+                name.text
+            ));
+        }
+        out.push(DocItem {
+            anchor: format!(
+                "derive.{}.{}",
+                derive.trait_ref.path.last().text,
+                derive.shape.word()
+            ),
+            kind: "derive",
+            signature,
+            doc: item.doc.map(|span| doc_text(&loaded.file, span)),
+            examples: Vec::new(),
+        });
+    }
+    for record in checked.impls.iter().filter(|i| i.self_var.is_some()) {
+        let Type::Con(hex_types::TyCon::Named(type_def), _) = &record.for_type else {
+            continue;
+        };
+        let def = res.def(*type_def);
+        if def.file != loaded.id || def.visibility != Visibility::Public {
+            continue;
+        }
+        let trait_name = res.def(record.trait_def).name.clone();
+        let derive_name = res
+            .files
+            .iter()
+            .find(|f| f.id == def.file)
+            .map(|f| f.file.slice(record.span).to_string())
+            .unwrap_or_else(|| trait_name.clone());
+        let item = DocItem {
+            anchor: format!("impl.{trait_name}.{}", def.name),
+            kind: "impl",
+            signature: format!("impl {trait_name} for {}", def.name),
+            doc: Some(format!("From `@deriving({derive_name})`.")),
+            examples: Vec::new(),
+        };
+        // Right after its type.
+        let at = (out
+            .iter()
+            .position(|i| i.kind == "type" && i.anchor == def.name))
+        .map_or(out.len(), |i| i + 1);
+        let at = at + out[at..].iter().take_while(|i| i.kind == "impl").count();
+        out.insert(at, item);
     }
 }
 

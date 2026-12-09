@@ -12,7 +12,10 @@ use hex_syntax::{parse, Diagnostic, SourceFile, Span};
 
 use crate::check::{check, check_main, Checked};
 use crate::loader::Loader;
-use crate::resolve::{resolve_program, DefId, DefKind, ModuleUse, Resolution, PRELUDE_FILE};
+use crate::resolve::{
+    resolve_program, DefId, DefKind, Derive, DeriveAttr, DeriveDecl, ModuleUse, Resolution,
+    PRELUDE_FILE,
+};
 use crate::types::{DeclBody, Printer, Scheme, TyCon, Type};
 
 /// One check of a file and the modules it uses, plus the messages an
@@ -159,6 +162,9 @@ pub fn hover(analysis: &Analysis, offset: u32) -> Option<Hover> {
     if let Some((span, id)) = short_attribute_at(analysis, offset) {
         return short_attribute_hover(analysis, span, id);
     }
+    if let Some((span, block)) = user_derive_at(analysis, offset) {
+        return derive_hover(analysis, span, block);
+    }
     // A module name is the tightest thing at its place: the path it starts
     // is an expression around it.
     if let Some(hover) = module_at(analysis, offset).and_then(|at| module_hover(analysis, at)) {
@@ -185,8 +191,18 @@ pub fn hover(analysis: &Analysis, offset: u32) -> Option<Hover> {
 /// is not on a name, or the definition has no source (the prelude, or a
 /// dependency named without one of its modules).
 pub fn definition(analysis: &Analysis, offset: u32) -> Option<SourceLoc> {
-    if let Some((_, id)) = short_attribute_at(analysis, offset) {
+    if let Some((span, id)) = short_attribute_at(analysis, offset) {
+        // One of a derive written in Hex: its `let` (T411).
+        if let Some(attr) = user_attribute(analysis, span, id) {
+            return loc_of_def(analysis, attr.def);
+        }
         return module_loc(analysis, id);
+    }
+    if let Some((_, block)) = user_derive_at(analysis, offset) {
+        return Some(SourceLoc {
+            file: block.file,
+            span: block.span,
+        });
     }
     if let Some((_, used)) = module_at(analysis, offset) {
         return module_loc(analysis, used.def?);
@@ -208,6 +224,9 @@ fn short_attribute_at(analysis: &Analysis, offset: u32) -> Option<(Span, DefId)>
 /// A short attribute names its derive in full: `attribute `@Json.key``,
 /// with the documentation of the derive's module or trait.
 fn short_attribute_hover(analysis: &Analysis, span: Span, id: DefId) -> Option<Hover> {
+    if let Some(attr) = user_attribute(analysis, span, id) {
+        return user_attribute_hover(analysis, span, id, &attr);
+    }
     let derive = analysis.resolution.derive_of(id)?;
     let written = analysis.file.slice(span);
     let doc = match analysis.resolution.def(id).kind {
@@ -223,6 +242,84 @@ fn short_attribute_hover(analysis: &Analysis, span: Span, id: DefId) -> Option<H
         ),
         origin: None,
         doc,
+    })
+}
+
+/// The attribute named at `span`, of the derive written in Hex that `id`
+/// names (T411).
+fn user_attribute(analysis: &Analysis, span: Span, id: DefId) -> Option<DeriveAttr> {
+    let Some(Derive::User(trait_def)) = analysis.resolution.derive_of(id) else {
+        return None;
+    };
+    let name = analysis.file.slice(span);
+    let found = analysis.resolution.user_attributes(trait_def, name);
+    found.into_iter().next().map(|(_, attr)| attr)
+}
+
+/// An attribute of a derive written in Hex: its `let` as its block has
+/// it, and the derive it belongs to.
+fn user_attribute_hover(
+    analysis: &Analysis,
+    span: Span,
+    id: DefId,
+    attr: &DeriveAttr,
+) -> Option<Hover> {
+    let Some(Derive::User(trait_def)) = analysis.resolution.derive_of(id) else {
+        return None;
+    };
+    let trait_name = &analysis.resolution.def(trait_def).name;
+    let places: Vec<&str> = attr.places.iter().map(|p| p.word()).collect();
+    let ty = (analysis.checked.def_types.get(&attr.def))
+        .map(|scheme| format!(": {}", print_scheme(analysis, scheme)))
+        .unwrap_or_default();
+    Some(Hover {
+        span,
+        text: format!("@attribute({})\nlet {}{ty}", places.join(", "), attr.name),
+        origin: Some(format!(
+            "attribute `@{trait_name}.{}` of `@deriving({trait_name})`",
+            attr.name
+        )),
+        doc: doc_text(analysis, attr.def),
+    })
+}
+
+/// The name of a derive written in Hex in `@deriving(...)` at `offset`,
+/// with the block of it for the type that asks for it (T411).
+fn user_derive_at(analysis: &Analysis, offset: u32) -> Option<(Span, DeriveDecl)> {
+    let res = &analysis.resolution;
+    let (&span, &id) =
+        (res.derive_uses.iter()).find(|(span, _)| span.start <= offset && offset <= span.end)?;
+    let Some(Derive::User(trait_def)) = res.derive_of(id) else {
+        return None;
+    };
+    // The shape of the type, from the `impl` the derive gives it.
+    let shape = (analysis.checked.impls.iter())
+        .find(|i| i.span == span && i.self_var.is_some())
+        .and_then(|i| match &i.for_type {
+            Type::Con(TyCon::Named(t), _) => analysis.checked.types.get(t),
+            _ => None,
+        })
+        .map(|decl| match decl.body {
+            DeclBody::Variant(_) => DeriveShape::Variant,
+            _ => DeriveShape::Record,
+        });
+    let blocks = res.derive_blocks(trait_def);
+    let block = (blocks.iter())
+        .find(|b| Some(b.shape) == shape)
+        .or(blocks.first())?;
+    Some((span, (*block).clone()))
+}
+
+/// A derive written in Hex: the head of its block, and the trait's doc.
+fn derive_hover(analysis: &Analysis, span: Span, block: DeriveDecl) -> Option<Hover> {
+    let head = analysis.source(block.file)?.slice(block.span).to_string();
+    let trait_def = block.trait_def?;
+    let file = analysis.resolution.file_names.get(block.file as usize);
+    Some(Hover {
+        span,
+        text: head,
+        origin: file.map(|f| format!("derive written in Hex, in `{f}`")),
+        doc: doc_text(analysis, trait_def),
     })
 }
 

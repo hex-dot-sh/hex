@@ -322,3 +322,30 @@ fn quick_fixes_are_certain_fixes() {
     fixes.sort();
     insta::assert_snapshot!(fixes.join("\n"));
 }
+
+const CHECK: &str = "pub trait Check = { let check: self => int }\n\
+                     pub derive Check for record = {\n  \
+                     @attribute(Field)\n  let min: 'field => 'field = x => x\n  \
+                     @attribute(Type)\n  let title: string => string = s => s\n  \
+                     let check = _ => 0\n}\n";
+
+#[test]
+fn derive_names_are_completed_in_deriving() {
+    // T411: in `@deriving(...)`, the built-in derives and the traits with
+    // a derive written in Hex.
+    insta::assert_snapshot!(completions(&format!(
+        "{CHECK}@deriving(Json, $0)\ntype t = {{a: int}}\n"
+    )));
+}
+
+#[test]
+fn attributes_are_completed_after_an_at() {
+    // T411: after `@`, the decorators of the language and the attributes
+    // of the derives the type names, short; a type further down sees none.
+    insta::assert_snapshot!(completions(&format!(
+        "{CHECK}@deriving(Check, Json)\ntype t = {{@$0 a: int}}\n"
+    )));
+    insta::assert_snapshot!(completions(&format!(
+        "{CHECK}@deriving(Check)\ntype t = {{a: int}}\ntype u = {{@$0 a: int}}\n"
+    )));
+}

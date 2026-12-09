@@ -1,0 +1,13 @@
+---
+source: crates/hex-types/tests/complete.rs
+expression: "completions(&format!(\"{CHECK}@deriving(Check)\\ntype t = {{a: int}}\\ntype u = {{@$0 a: int}}\\n\"))"
+---
+attribute (function): decorator of the language
+deriving (function): decorator of the language
+givesBack (function): decorator of the language
+inout (function): decorator of the language
+noEq (function): decorator of the language
+noShow (function): decorator of the language
+noWildcard (function): decorator of the language
+onTask (function): decorator of the language
+stores (function): decorator of the language

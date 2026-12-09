@@ -827,11 +827,40 @@ Satu per satu: semuanya menyentuh `hex-types`.
     dengan load 33–38. Selisihnya −6% sampai +4%, di dalam rentang.
   - `bench/check.sh --stats-only` tanpa regresi (sesudah T409; T410
     tidak mengubah kode compiler).
-- [ ] **T411: Tooling.** LSP: hover dan go-to-definition dari
+- [x] **T411: Tooling.** LSP: hover dan go-to-definition dari
   `@deriving(Nama)` dan atributnya ke deklarasi derive, completion nama
   derive dan atribut, dan diagnostik dari kode derive. `hex doc`
   menampilkan derive sebuah modul dan `impl` yang datang dari derive.
   Test: test LSP dan snapshot `hex doc`.
+  Catatan hasil (2026-12-09):
+  - **Go-to-definition dan hover:** nama di `@deriving(Check)` menuju
+    blok `derive Check for record` atau `for variant`, sesuai bentuk
+    tipenya (dibaca dari `impl` yang diberikan derive). Hover-nya
+    menampilkan kepala blok dan komentar trait. Atribut derive buatan
+    pengguna, pendek (`@min`) atau lengkap (`@Check.min`), menuju `let`
+    atributnya. Hover-nya menampilkan `@attribute(...)`, tipe `let` itu,
+    derive pemiliknya dan komentarnya. Resolver kini mencatat nama
+    atribut bentuk lengkap juga di `short_attributes`, jadi `key` di
+    `@Json.key` mendapat hover atribut bawaan seperti `@key`.
+  - **Completion:** di dalam `@deriving(...)`, derive bawaan dan trait
+    yang punya derive buatan pengguna (dengan bentuk blok-bloknya).
+    Sesudah `@`, dekorator bahasa dan atribut derive yang disebut
+    `@deriving(...)` tipe itu. Tipe lain di bawahnya tidak melihat
+    atribut tersebut. Server LSP memicu completion pada `@`.
+  - **Diagnostik:** error kode derive sudah lewat `analyze` sejak T407.
+    Test LSP memeriksa bahwa error "field ... has no `Check`" terbit di
+    field-nya.
+  - **`hex doc`:** derive `pub` tampil di halaman modulnya (jenis
+    `derive`, anchor `derive.Trait.bentuk`), dengan `where`, atributnya
+    dan komentarnya. `impl` dari derive buatan pengguna tampil tepat
+    sesudah tipenya (jenis `impl`, "From `@deriving(...)`"), di HTML dan
+    `--json`. Derive bawaan tidak memberi item `impl`, seperti
+    sebelumnya; itu ikut T413–T415 kalau derive-nya pindah ke Hex.
+  - Test: `ide.rs` `definition_and_hover_of_a_derive_written_in_hex`,
+    `complete.rs` (dua snapshot), test server LSP
+    `derives_written_in_hex_in_an_editor`, dan e2e
+    `hex_doc_shows_derives_written_in_hex` (snapshot JSON dan anchor
+    HTML).
 - [ ] **T412: Derive di paket.** Derive `pub` dipakai dari paket lain
   (path, registry, git, workspace), aturan izin untuk field privat dan
   tipe `opaque` menurut T401, dan `hex publish` membawa derive seperti
