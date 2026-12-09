@@ -1,0 +1,192 @@
+/***
+Every small value of a type (D267 (ah)): `Values.all` lists them, for
+the world of a formal model (`Formal.values`) or the choices of a form.
+A type asks for it with `@deriving(Values)`, and so must every type
+inside it. Constructors come in the order they are declared, and within
+one the first field changes slowest. An `int` or a `string` takes its
+values from `~ints` or `~strings`, the same ones wherever it is in the
+type.
+
+## Examples
+
+```hex
+let flags: array<option<bool>> = Values.all()
+flags == [None, Some(false), Some(true)]
+```
+
+```hex ignore
+@deriving(Values)
+pub type actor = Customer(int) | Agent
+
+let actors: array<actor> = Values.all(~ints=[1, 2])
+actors == [Customer(1), Customer(2), Agent]
+```
+*/
+
+/**
+The values tried for the leaves of a type: `ints` for every `int` and
+`strings` for every `string` in it.
+*/
+pub type domain = {ints: array<int>, strings: array<string>}
+
+/**
+A type whose values can be counted and numbered in a `domain`:
+`@deriving(Values)` implements it for a record or a variant, and `bool`,
+`int`, `string` and `option` of such a type have it. `Values.all` is
+what a program calls.
+
+## Examples
+
+```hex
+let witness: Type.t<bool> = Type.make()
+let d: Values.domain = {ints: [], strings: []}
+Values.Values.count(witness, d) == 2
+Values.Values.nth(witness, d, 1) == true
+```
+*/
+pub trait Values = {
+  /** `count(witness, d)` returns how many values the type has in `d`. */
+  let count: (Type.t<self>, domain) => int
+  /** `nth(witness, d, i)` returns value `i`, from 0, as `all` orders them. */
+  let nth: (Type.t<self>, domain, int) => self
+}
+
+let pick = (xs: array<'a>, i: int): 'a =>
+  switch xs->Array.get(i) {
+  | Some(x) => x
+  | None => panic(`Values: no value ${i} of ${xs->Array.length}`)
+  }
+
+impl Values for bool = {
+  let count = (_, _) => 2
+  let nth = (_, _, i) => i == 1
+}
+
+impl Values for int = {
+  let count = (_, d) =>
+    if d.ints->Array.length == 0 {
+      panic(
+        "`Values.all` met an `int`, and `~ints` is empty: give the ints to try, as in `~ints=[1, 2]`",
+      )
+    } else {
+      d.ints->Array.length
+    }
+  let nth = (_, d, i) => pick(d.ints, i)
+}
+
+impl Values for string = {
+  let count = (_, d) =>
+    if d.strings->Array.length == 0 {
+      panic(
+        "`Values.all` met a `string`, and `~strings` is empty: give the strings to try, as in `~strings=[\"a\"]`",
+      )
+    } else {
+      d.strings->Array.length
+    }
+  let nth = (_, d, i) => pick(d.strings, i)
+}
+
+impl Values for option<'a> where 'a: Values = {
+  let count = (_, d) => {
+    let w: Type.t<'a> = Type.make()
+    1 + Values.count(w, d)
+  }
+  let nth = (_, d, i) =>
+    if i == 0 {
+      None
+    } else {
+      let w: Type.t<'a> = Type.make()
+      Some(Values.nth(w, d, i - 1))
+    }
+}
+
+// For each field, the product of the counts after it: the first field
+// changes slowest.
+let strides = (counts: array<int>): array<int> =>
+  Array.fromInitializer(counts->Array.length, k => {
+    let mut acc = 1
+    for j in k + 1 to counts->Array.length - 1 { acc = acc * pick(counts, j) }
+    acc
+  })
+
+let product = (counts: array<int>): int =>
+  counts->Array.reduce(1, (a, b) => a * b)
+
+// The index in field `k` of combination `i`.
+let place = (counts: array<int>, steps: array<int>, i: int, k: int): int =>
+  i / pick(steps, k) % pick(counts, k)
+
+/**
+`@deriving(Values)` on a record: every combination of its fields' values,
+the first field changing slowest. An optional field `note?: t` is left
+out first, then each value of `t`.
+*/
+pub derive Values for record where 'field: Values = {
+  let count = (_, d) => product(Fields.list(f => Values.count(f.type, d)))
+  let nth = (_, d, i) => {
+    let counts = Fields.list(f => Values.count(f.type, d))
+    let steps = strides(counts)
+    Fields.build(f => Values.nth(f.type, d, place(counts, steps, i, f.index)))
+  }
+}
+
+/**
+`@deriving(Values)` on a variant: the values of each constructor in the
+order they are declared, its payload as the fields of a record.
+*/
+pub derive Values for variant where 'field: Values = {
+  let count = (_, d) =>
+    Constructors.list(
+      c => product(Fields.list(c, f => Values.count(f.type, d))),
+    )
+    ->Array.reduce(0, (a, b) => a + b)
+  let nth = (_, d, i) => {
+    let mut rest = i
+    let built = Constructors.list(c => {
+      let counts = Fields.list(c, f => Values.count(f.type, d))
+      let j = rest
+      rest = rest - product(counts)
+      if j >= 0 && rest < 0 {
+        let steps = strides(counts)
+        Some(
+          Fields.build(
+            c,
+            f => Values.nth(f.type, d, place(counts, steps, j, f.index)),
+          ),
+        )
+      } else {
+        None
+      }
+    })
+    switch built->Array.find(Option.isSome) {
+    | Some(Some(v)) => v
+    | _ => panic(`Values: no value ${i} of ${self.name}`)
+    }
+  }
+}
+
+/**
+`all(~ints, ~strings)` returns every value of the type its annotation
+names: constructors in the order they are declared, the first field
+changing slowest. Every `int` in it takes each of `~ints` and every
+`string` each of `~strings`; a type that holds one when its list is empty
+panics, so that no constructor is dropped without a word. The type and
+every type inside it need `@deriving(Values)`.
+
+## Examples
+
+```hex
+let bools: array<bool> = Values.all()
+bools == [false, true]
+let counts: array<option<int>> = Values.all(~ints=[1, 2])
+counts == [None, Some(1), Some(2)]
+```
+*/
+pub let all = (
+  ~ints: array<int>=[],
+  ~strings: array<string>=[],
+): array<'a> where 'a: Values => {
+  let w: Type.t<'a> = Type.make()
+  let d = {ints, strings}
+  Array.fromInitializer(Values.count(w, d), i => Values.nth(w, d, i))
+}

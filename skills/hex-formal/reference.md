@@ -65,7 +65,7 @@ Moving a file between folders changes no code.
 
 **Where the examples differ.** `order` follows this layout and is
 wired (`wire.md`): its models are in `src/domain/`, its applied change
-files in `spec/archive/` (001 to 003), its payment client in
+files in `spec/archive/` (001 to 004), its payment client in
 `src/clients/Payments.hex`, and its shell in `src/shell/` (`Tables.hex`,
 `Store.hex`, `Routes.hex`, and the gate in `Routes.test.hex`), with the
 migrations `hex db generate` wrote in `migrations/app/`. `jsonstore`
@@ -333,7 +333,31 @@ names a state of the Mermaid diagram.
 The world is `~init` and the actions in `~actions`: keep both small
 (two users, two orders, one amount). When the states are finite, as in
 every `order` world, no bound is needed and every reachable state is
-checked. Otherwise:
+checked. Otherwise the bounds below.
+
+**List the actions by their type** where that is the whole list:
+`Formal.values` gives every value of a type that has `@deriving(Values)`
+(written in the production module, on the type and on every type inside
+it), in the order its constructors are declared, so a constructor added
+later cannot be missing from the world. An `int` takes each of `~ints`
+and a `string` each of `~strings`, the same ones everywhere in the type.
+A place that needs other values is composed by hand from the type
+inside it (`order/src/domain/App.test.hex`):
+
+```hex
+let onOrder: array<orderRequest> = Formal.values()
+for order in [1, 2] {
+  for r in onOrder { all->Array.push(OnOrder(order, r)) }
+}
+```
+
+Adding the derive and listing the same actions this way is a `World:`
+item that says nothing is added or removed (section 4;
+`order/spec/archive/004-the-world-is-listed-by-the-type.md`). A
+constructor of the outer type written by hand (`OnOrder` here) is still
+yours to remember.
+
+The bounds:
 
 - **`~within`** keeps a clock or a counter finite: a state outside it is
   checked by every rule but not expanded.
@@ -527,8 +551,9 @@ there.`), and the code it changed points back (`// (spec/changes/001).`).
 For an arm of `step` that spans lines, the pointer goes above its `|`
 line; for an item with a `/** */`, above the doc comment, never between
 it and the item. A pointer names the folder the file is in: when the
-file moves to `spec/archive/`, its pointers are rewritten to `spec/archive/001` in the
-same step, so that none points to a file that is gone. The examples keep
+file moves to `spec/archive/`, its pointers are rewritten to
+`spec/archive/001` in the same step, so that none points to a file that
+is gone. The examples keep
 their applied files in `spec/changes/` (section 1), so theirs say
 `spec/changes/`.
 

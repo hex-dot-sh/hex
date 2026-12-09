@@ -3271,6 +3271,18 @@ fn variants_that_ask_for_a_derive_are_checked_at_their_payloads() {
 }
 
 #[test]
+fn values_needs_the_derive_on_every_type_inside() {
+    // FV8, D267 (ah): `@deriving(Values)` of the core module `Values` is
+    // written on every type inside the one listed; a type inside without
+    // it is an error at the payload that holds it.
+    insta::assert_snapshot!(dump(
+        "type actor = Customer(int) | Agent\n\
+         @deriving(Values)\ntype action = Answer(actor) | Close\n\
+         let all: array<action> = Values.all(~ints=[1, 2])\n"
+    ));
+}
+
+#[test]
 fn types_that_ask_for_a_derive_are_checked_at_their_fields() {
     // T407 (D329): each field of a type that asks for a derive written in
     // Hex has what the derive's `where` asks, and the error points at the

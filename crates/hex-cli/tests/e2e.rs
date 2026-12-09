@@ -9439,7 +9439,8 @@ fn hex_doc_json_writes_one_file_with_the_modules_of_the_html() {
     for module in modules {
         for item in module["items"].as_array().unwrap() {
             assert!(
-                ["let", "type", "trait", "module"].contains(&item["kind"].as_str().unwrap()),
+                ["let", "type", "trait", "module", "derive"]
+                    .contains(&item["kind"].as_str().unwrap()),
                 "{item}"
             );
             let signature = item["signature"].as_str().unwrap();
@@ -23662,6 +23663,238 @@ pub let main = (_args: array<string>): result<unit, string> => {
         )
     );
     assert_eq!(run.status, 0);
+}
+
+/// The types `Values.all` is tried on (D267 (ah)): nested variants,
+/// payloads by position and as a record, a record, an option, an
+/// optional field, a type of another module, a generic one, and strings.
+const VALUES_DOMAIN: &str = r#"@deriving(Values)
+pub type actor = Customer(int) | Agent
+
+@deriving(Values)
+pub type action = Answer(actor) | Reply(actor) | Close(actor) | Reopen(actor)
+
+@deriving(Values)
+pub type email = Owner | A | B
+
+@deriving(Values)
+pub type mailbox = Mb0 | Mb1
+
+@deriving(Values)
+pub type act = SignOut | Invite(email) | Accept(email, mailbox, bool) | Pay(int)
+
+@deriving(Values)
+pub type move = Stay | Move({from: int, dest: int})
+
+@deriving(Values)
+pub type flag = {id: int, on: bool}
+
+@deriving(Values)
+pub type opts = {maybe: option<bool>, note?: string}
+
+@deriving(Values)
+pub type order = OnOrder(int, Shop.request) | Browse(Shop.page<bool>)
+
+@deriving(Values)
+pub type named = Browser(string, Shop.request) | System
+"#;
+
+/// A module beside it: a type used inside `Domain`'s, and a generic one.
+const VALUES_SHOP: &str = r#"@deriving(Values)
+pub type request = Checkout | Cancel
+
+@deriving(Values)
+pub type page<'a> = {items: 'a, more: bool}
+"#;
+
+/// An opaque type whose module asks for the derive.
+const VALUES_SECRET: &str = r#"@deriving(Values)
+pub opaque type t = Hidden(int) | Shown
+
+pub let show = (s: t): string =>
+  switch s {
+  | Hidden(n) => `Hidden(${n})`
+  | Shown => "Shown"
+  }
+"#;
+
+const VALUES_TESTS: &str = r#"let testNestedVariants = () => {
+  let xs: array<action> = Values.all(~ints=[1, 2])
+  Test.equal(
+    xs,
+    [
+      Answer(Customer(1)),
+      Answer(Customer(2)),
+      Answer(Agent),
+      Reply(Customer(1)),
+      Reply(Customer(2)),
+      Reply(Agent),
+      Close(Customer(1)),
+      Close(Customer(2)),
+      Close(Agent),
+      Reopen(Customer(1)),
+      Reopen(Customer(2)),
+      Reopen(Agent),
+    ],
+  )
+}
+
+let testPayloadsByPosition = () => {
+  let xs: array<act> = Values.all(~ints=[5])
+  // 1 + 3 + 3 x 2 x 2 + 1
+  Test.equal(xs->Array.length, 17)
+  Test.equal(
+    xs->Array.slice(0, 7),
+    [
+      SignOut,
+      Invite(Owner),
+      Invite(A),
+      Invite(B),
+      Accept(Owner, Mb0, false),
+      Accept(Owner, Mb0, true),
+      Accept(Owner, Mb1, false),
+    ],
+  )
+  Test.equal(xs->Array.slice(15, 17), [Accept(B, Mb1, true), Pay(5)])
+}
+
+let testRecordPayload = () => {
+  let xs: array<move> = Values.all(~ints=[1, 2])
+  Test.equal(
+    xs,
+    [
+      Stay,
+      Move({from: 1, dest: 1}),
+      Move({from: 1, dest: 2}),
+      Move({from: 2, dest: 1}),
+      Move({from: 2, dest: 2}),
+    ],
+  )
+}
+
+let testRecord = () => {
+  let xs: array<flag> = Values.all(~ints=[1, 2])
+  Test.equal(
+    xs,
+    [
+      {id: 1, on: false},
+      {id: 1, on: true},
+      {id: 2, on: false},
+      {id: 2, on: true},
+    ],
+  )
+}
+
+let testOptionAndOptionalField = () => {
+  let bools: array<option<bool>> = Values.all()
+  Test.equal(bools, [None, Some(false), Some(true)])
+  let xs: array<opts> = Values.all(~strings=["x"])
+  Test.equal(
+    xs,
+    [
+      {maybe: None},
+      {maybe: None, note: "x"},
+      {maybe: Some(false)},
+      {maybe: Some(false), note: "x"},
+      {maybe: Some(true)},
+      {maybe: Some(true), note: "x"},
+    ],
+  )
+}
+
+let testOtherModuleAndGeneric = () => {
+  let xs: array<order> = Values.all(~ints=[1, 2])
+  Test.equal(
+    xs,
+    [
+      OnOrder(1, Shop.Checkout),
+      OnOrder(1, Shop.Cancel),
+      OnOrder(2, Shop.Checkout),
+      OnOrder(2, Shop.Cancel),
+      Browse({items: false, more: false}),
+      Browse({items: false, more: true}),
+      Browse({items: true, more: false}),
+      Browse({items: true, more: true}),
+    ],
+  )
+}
+
+let testStrings = () => {
+  let xs: array<named> = Values.all(~strings=["s1", "s2"])
+  Test.equal(
+    xs,
+    [
+      Browser("s1", Shop.Checkout),
+      Browser("s1", Shop.Cancel),
+      Browser("s2", Shop.Checkout),
+      Browser("s2", Shop.Cancel),
+      System,
+    ],
+  )
+}
+
+let testOpaque = () => {
+  let xs: array<Secret.t> = Values.all(~ints=[1, 2])
+  Test.equal(xs->Array.map(Secret.show), ["Hidden(1)", "Hidden(2)", "Shown"])
+}
+
+// A type without an int needs no ints, and the trait can be called alone.
+let testCountAndNth = () => {
+  let w: Type.t<act> = Type.make()
+  let d: Values.domain = {ints: [5], strings: []}
+  Test.equal(Values.Values.count(w, d), 17)
+  Test.equal(Values.Values.nth(w, d, 16), Pay(5))
+  let requests: array<Shop.request> = Values.all()
+  Test.equal(requests, [Shop.Checkout, Shop.Cancel])
+}
+"#;
+
+#[test]
+fn values_lists_every_small_value_of_a_type() {
+    // FV8, D267 (ah), (ai): `Values.all`, a derive written in Hex in a
+    // core module, lists every value of a type that asks for
+    // `@deriving(Values)`: constructors in the order they are declared,
+    // the first field changing slowest, ints and strings from the lists
+    // given.
+    let run = hex_test(
+        "values-all",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/Domain.hex", VALUES_DOMAIN),
+            ("src/Shop.hex", VALUES_SHOP),
+            ("src/Secret.hex", VALUES_SECRET),
+            ("src/Domain.test.hex", VALUES_TESTS),
+        ],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+    assert_eq!(run.stdout, "ok    values-all  9 tests  <t>\n");
+}
+
+#[test]
+fn values_with_an_empty_list_panics_with_what_to_pass() {
+    // FV8: an `int` met with `~ints` empty would drop every constructor
+    // that holds one, so it panics and says what to pass.
+    let run = run(
+        "values_empty",
+        r#"@deriving(Values)
+type actor = Customer(int) | Agent
+
+pub let main = (_args: array<string>): result<unit, string> => {
+  let xs: array<actor> = Values.all()
+  Console.log(xs)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stdout, "");
+    assert_eq!(run.status, 101, "{}", run.stderr);
+    insta::assert_snapshot!(run.stderr);
 }
 
 #[test]

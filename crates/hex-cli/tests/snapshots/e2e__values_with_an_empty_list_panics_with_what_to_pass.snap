@@ -1,0 +1,6 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stderr
+---
+panic: `Values.all` met an `int`, and `~ints` is empty: give the ints to try, as in `~ints=[1, 2]`
+  at core/Values.hex:68:7

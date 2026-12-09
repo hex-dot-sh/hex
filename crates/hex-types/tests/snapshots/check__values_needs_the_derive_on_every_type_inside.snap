@@ -1,0 +1,15 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type actor = Customer(int) | Agent\\n\\\n         @deriving(Values)\\ntype action = Answer(actor) | Close\\n\\\n         let all: array<action> = Values.all(~ints=[1, 2])\\n\")"
+---
+all: array<action>
+
+error: value `0` of `Answer` is an `actor`, which has no `Values`
+ --> test.hex:3:22
+  |
+2 | @deriving(Values)
+  |           ------ the derive of `Values` asks it of every value of every constructor
+3 | type action = Answer(actor) | Close
+  |                      ^^^^^ `actor` does not implement `Values`
+  |
+  = help: add `@deriving(Values)` to `actor`

@@ -67,6 +67,8 @@ checks the rules once the `verify...` function of item 6 exists.
    (`reference.md` section 2, The world is public): the smallest that can
    break each rule. Two of each kind of actor when a rule compares actors
    (the owner and a stranger), one more than a limit when a rule counts.
+   List the actions with `Formal.values` where the type allows it, so
+   that no constructor is forgotten (`reference.md` section 2, Bounds).
    Write what it leaves out under "Not modelled yet" in
    `spec/questions.md`. A `spec/questions.md` that holds only a stub
    ("None yet.") gets the stub replaced by the first question; an empty

@@ -162,6 +162,9 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   langkah `wire` ditulis. FV20e: `hex test` menolak file biasa yang
   menyebut item `pub` file test; langkah `wire` diikuti agen baru sampai
   gerbangnya pada model `Ticket`, jadi FV20 selesai (2026-12-09).
+  FV8: modul inti `Values` (`@deriving(Values)`, semua nilai kecil
+  sebuah tipe) dan `Formal.values` untuk daftar aksi sebuah model,
+  ditulis sebagai derive dalam Hex di atas F1 M7.
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,

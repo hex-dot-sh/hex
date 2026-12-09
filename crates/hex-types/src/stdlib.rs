@@ -121,6 +121,11 @@ const CORE: &[(&str, &str, &str)] = &[
         "core/Constructors.hex",
         include_str!("../../../lib/core/Constructors.hex"),
     ),
+    (
+        "Values",
+        "core/Values.hex",
+        include_str!("../../../lib/core/Values.hex"),
+    ),
 ];
 
 /// The built-in modules, each with a path of its own: `Http` is

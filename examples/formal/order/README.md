@@ -17,7 +17,7 @@ model with `Formal.follow`.
 hex.toml
 migrations/app/        the SQLite schema, written by `hex db generate`
 spec/
-  archive/             the three change files, applied
+  archive/             the four change files, applied
   questions.md         what product has not decided
 src/
   main.hex             the server: `app.db`, the provider that only logs
@@ -258,7 +258,8 @@ logs in from a second browser with a cart in it. `App` has a provisional answer 
 the rules hold, marked `PROVISIONAL` in `domain/App.hex` and
 `domain/App.test.hex`; it is not a decision.
 
-`spec/archive/` holds the three changes made to the model so far, each
-applied: the first two with the trace that led to them, and the third (an
+`spec/archive/` holds the four changes made to the model so far, each
+applied: the first two with the trace that led to them, the third (an
 effect says which order it is about, and an order knows its own id) from a
-request.
+request, and the fourth (`App`'s order requests listed by their type with
+`Formal.values`, the same world) from a new function of `Formal`.

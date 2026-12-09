@@ -2534,6 +2534,26 @@ pub let replay = (
   Ok(state)
 }
 
+/**
+`values(~ints, ~strings)` returns every value of the action type its annotation names, for `~actions`: constructors in the order they are declared, the first field changing slowest, each `int` taking every one of `~ints` and each `string` every one of `~strings`. It is `Values.all` (stdlib §3), so the type and every type inside it need `@deriving(Values)`, written where the type is declared; a type that holds an `int` or a `string` whose list is empty panics. A place that needs other values than the rest, such as the orders `[1, 2]` beside members `[7, 8]`, is composed by hand from the values of the type inside it.
+
+## Examples
+
+```hex ignore
+// Door.hex: @deriving(Values) pub type action = Open | Close | Lock | Unlock
+let actions: array<Door.action> = Formal.values()
+
+// App.hex: @deriving(Values) pub type request = Checkout | Cancel
+let requests: array<request> = Formal.values()
+let onOrders =
+  [1, 2]->Array.flatMap(o => requests->Array.map(r => OnOrder(o, r)))
+```
+*/
+pub let values = (
+  ~ints: array<int>=[],
+  ~strings: array<string>=[],
+): array<'a> where 'a: Values.Values => Values.all(~ints, ~strings)
+
 // Each status once in the order first reached, from the status of each
 // visit: see `statusesOf`.
 let rowsOf = (g: graph, each: array<string>): array<string> => {

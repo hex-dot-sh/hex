@@ -146,7 +146,7 @@ Masih di sini (2026-11-14):
 | D260 | diputuskan | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi ditulis `Search({q: ?None})` (T218); sesuai usulan (Damaera, 2026-12-01): tetap, pesan error menyarankan `?None`, kalimat di reference §7; konstruktor tanpa record dibahas di M7; diubah D331: di M7 `{}` adalah record di tempat yang mengharapkan record dengan semua field opsional (T429) |
 | D265 | diputuskan | `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234 selesai) |
 | D266 | diputuskan | panggilan tanpa argumen bawaan `bool` memakai instance tanpa parameter itu (T233 selesai); lima belas parameter di stdlib ikut |
-| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard`, (w): `~status` dan `~title` di `Formal.verify` untuk `hex verify`, dan (x): arti dari doc comment menyusul bersama FV8, dan (y): `~views` di `Formal.verify` untuk reducer akar (Damaera, 2026-12-04), dan (z): sebuah tampilan hanya menggambar perpindahannya sendiri (Damaera, 2026-12-05), dan (aa) sampai (ac): `Formal.sample` mengembalikan `report` yang sama dan tidak menyimpan jejak, dan satu skill `hex-formal` dengan rujukannya di `skills/hex-formal/` (Damaera, 2026-12-05), dan (ad) sampai (ag) dari sketsa penyambungan: dunia model `pub` di file test, `restore` dengan gerbang yang wajib, fungsi gerbang `Formal.follow` di stdlib, dan efek yang membawa sasarannya (Damaera, 2026-12-07); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9, FV10, FV12, FV13, FV14 (a), (b), FV15, FV17 sampai FV20, dan dari F6 FV22, FV23, FV25 sampai FV27, FV27b dan FV29 selesai (2026-12-09; sketsanya sekarang `examples/formal/`); belum: FV8 dan FV13b (menunggu M7), FV14 (c) sampai (f), FV16; FV28 (halaman statis) menyusul kalau diminta |
+| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard`, (w): `~status` dan `~title` di `Formal.verify` untuk `hex verify`, dan (x): arti dari doc comment menyusul bersama FV8, dan (y): `~views` di `Formal.verify` untuk reducer akar (Damaera, 2026-12-04), dan (z): sebuah tampilan hanya menggambar perpindahannya sendiri (Damaera, 2026-12-05), dan (aa) sampai (ac): `Formal.sample` mengembalikan `report` yang sama dan tidak menyimpan jejak, dan satu skill `hex-formal` dengan rujukannya di `skills/hex-formal/` (Damaera, 2026-12-05), dan (ad) sampai (ag) dari sketsa penyambungan: dunia model `pub` di file test, `restore` dengan gerbang yang wajib, fungsi gerbang `Formal.follow` di stdlib, dan efek yang membawa sasarannya (Damaera, 2026-12-07); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9, FV10, FV12, FV13, FV14 (a), (b), FV15, FV17 sampai FV20, dan dari F6 FV22, FV23, FV25 sampai FV27, FV27b dan FV29 selesai (2026-12-09; sketsanya sekarang `examples/formal/`); FV8 selesai 2026-12-09 ((ah), (ai): derive `Values` di modul inti); belum: FV13b (butuh doc comment konstruktor), FV14 (c) sampai (f), FV16; FV28 (halaman statis) menyusul kalau diminta |
 | D268 | diputuskan | file test tidak bisa membaca field tipe `opaque` milik modulnya, padahal stdlib §7 berkata file test melihat item privat modulnya (ditemukan di `sketch/order/`); (A), compiler diubah supaya boleh (Damaera, 2026-12-01); selesai di FV9 (2026-12-04) untuk field, record dan pola; belum: alias `opaque` di file test, dan `hex lsp` yang masih memeriksa file test sendirian |
 | D270 | diputuskan | state `hx-live` hilang saat elemennya di-morph (percobaan pertama T232 gagal apa adanya); (A): state client komponen hanya `data-live-*` dengan `morphIgnore` (Damaera, 2026-12-01) |
 | D271 | diputuskan | bentuk API komponen T232: nama modul, nilai komponen, tanda tangan `update`, pemasangan ke router, CSRF |
@@ -10009,6 +10009,46 @@ Masih di sini (2026-11-14):
   dicari klien dari id-nya. (6) Pembaca field yang dibaca aturan atau
   tampilan modul lain adalah bagian model (butir Add), bukan kode
   penyambungan.
+  - **(ah) Tempat `Formal.values` (FV8; sketsa 2026-12-09).** "Semua
+    nilai kecil sebuah tipe" bisa ditulis hari ini sebagai derive dalam
+    Hex di atas F1 M7, tanpa perubahan compiler: trait dengan `count`,
+    `nth` dan `values` atas `Type.t<self>` dan domain `{ints, strings}`,
+    derive untuk record dan varian (`Fields.list`, `Fields.build`,
+    `Constructors.list`), dan impl untuk `bool`, `int`, `string` dan
+    `option`. Dicoba pada sembilan tipe (varian bersarang, payload
+    posisi dan record, field opsional, tipe modul lain, generik,
+    `opaque`): jumlah dan urutannya tepat; 1000 nilai dalam kurang dari
+    1 ms, kompilasi bertambah 0,1 sampai 0,2 detik. Yang tidak ia
+    punya adalah tempat: `Formal` hanya ada di file test, jadi
+    `@deriving(Formal.Values)` pada tipe produksi ditolak ("`Formal` is
+    only available in `.test.hex` files"); `@deriving` harus ada di
+    deklarasi tipe; dan file test tidak boleh menulis `impl` untuk tipe
+    modulnya ("this `impl` is in neither the module of ... nor of ...").
+    Setiap tipe di dalamnya juga harus meminta derive itu sendiri.
+    **Opsi:** (A) Trait di modul yang bukan khusus test (modul inti,
+    misalnya `Values`), `@deriving(Values)` ditulis pada tipe produksi,
+    dan `Formal.values(~ints, ~strings)` di file test hanya
+    memanggilnya. Hanya `lib/`, bisa sekarang, dan berguna di luar test
+    (semua status untuk sebuah pilihan di form); tetapi tipe produksi
+    mendapat derive demi test, dan ini fitur stdlib baru. (B) Dibuat
+    compiler seperti `Fuzz` (deskripsi tipe yang dibaca runtime, D124):
+    tidak ada yang ditulis pada tipe produksi, tetapi menyentuh
+    `hex-types`, codegen dan runtime, di tempat F2 M7 sedang bekerja.
+    (C) File test boleh meminta derive untuk tipe modulnya: trait tetap
+    di `Formal`, produksi tidak disentuh, tetapi butuh sintaks baru dan
+    perubahan aturan koherensi di `hex-types`. Usul: (A).
+  - **(ai) Domain per tempat.** Domain menurut tipe terlalu kasar untuk
+    model nyata: di `order`, anggota (7, 8) dan pesanan (1, 2) sama-sama
+    `int`. **Opsi:** (A) Domain hanya menurut tipe (`~ints`,
+    `~strings`); tempat yang butuh domain lain disusun dengan tangan
+    dari `values` tipe dalamnya (`[1, 2]->Array.flatMap(o =>
+    requests->Array.map(r => OnOrder(o, r)))`). (B) Atribut pada
+    konstruktor di tipe produksi (`@ints([7, 8]) Login(int)`): jalan di
+    sketsa, tetapi data dunia test masuk ke deklarasi tipe produksi.
+    Usul: (A).
+  Dijawab Damaera (2026-12-09), keduanya sesuai usul: (ah) = (A), trait
+  di modul inti dan `@deriving` pada tipe produksi; (ai) = (A), domain
+  hanya menurut tipe dan tempat lain disusun dengan tangan.
 
 ## [2026-12-01] D268. File test dan field tipe `opaque` milik modulnya (stdlib §7 lawan compiler)
 - **Konteks:** stdlib §7: file test "sees its private items". Reference

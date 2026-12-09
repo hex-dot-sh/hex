@@ -1092,6 +1092,69 @@ fn formal_examples_pass_with_both_backends() {
     }
 }
 
+/// Two model checks of the door, one with its actions by hand and one with
+/// `Formal.values`, and a test that the two lists are the same.
+const BY_TYPE: &str = r#"
+let byHand = [Open, Close, Lock, Unlock, Kick(1), Kick(2)]
+
+let byType: array<action> = Formal.values(~ints=[1, 2])
+
+let testTheSameActions = () => Test.equal(byType, byHand)
+
+let verifyByHand = () =>
+  Formal.verify(
+    ~init=make(),
+    ~actions=byHand,
+    ~step,
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~within=fewOpens,
+  )
+
+let verifyByType = () =>
+  Formal.verify(
+    ~init=make(),
+    ~actions=byType,
+    ~step,
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~within=fewOpens,
+  )
+"#;
+
+#[test]
+fn formal_values_gives_the_world_the_list_by_hand_gives() {
+    // FV8, D267 (ah): `~actions` written with `Formal.values` of a type
+    // that asks for `@deriving(Values)` holds the actions of the list by
+    // hand, in its order, so `verify` prints the same summary.
+    let door = DOOR.replace("pub type action =", "@deriving(Values)\npub type action =");
+    let tests = format!("{WORLD}{BY_TYPE}");
+    let dir = package(
+        "formal-values",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", &door),
+            ("src/door.test.hex", &tests),
+        ],
+    );
+    let same = hex_test_with(&dir, &["-run", "testTheSameActions"]);
+    assert_eq!(same.stderr, "");
+    assert_eq!(same.status, 0, "{}", same.stdout);
+    let by_hand = hex_test_with(&dir, &["-run", "verifyByHand"]);
+    let by_type = hex_test_with(&dir, &["-run", "verifyByType"]);
+    assert_eq!(by_hand.status, 0, "{}", by_hand.stdout);
+    assert_eq!(by_type.stderr, "");
+    assert_eq!(by_type.stdout, by_hand.stdout);
+    assert!(
+        by_type
+            .stdout
+            .starts_with("Formal.verify checked every reachable state within ~within"),
+        "{}",
+        by_type.stdout
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `hex verify` with `args` in the package `dir`: what it wrote on each
 /// stream, as they are.
 fn hex_verify(dir: &Path, args: &[&str]) -> Run {

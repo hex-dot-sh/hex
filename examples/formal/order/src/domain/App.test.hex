@@ -9,16 +9,9 @@ let requests: array<request> = {
     InSession(Session.Login(8)),
     InSession(Session.Logout),
   ]
+  let onOrder: array<orderRequest> = Formal.values()
   for order in [1, 2] {
-    for r in [
-      Checkout,
-      Cancel,
-      Expire,
-      Ship,
-      PaymentConfirmed,
-      PaymentFailed,
-      RefundDone,
-    ] { all->Array.push(OnOrder(order, r)) }
+    for r in onOrder { all->Array.push(OnOrder(order, r)) }
   }
   all
 }

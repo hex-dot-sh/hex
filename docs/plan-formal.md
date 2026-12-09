@@ -511,13 +511,83 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
     sekarang pemeriksaan model (dicatat di D267 (u)). Dengan `-v`,
     pemeriksaan model didaftar sesudah semua `test...`, bukan menurut
     urutan di file.
-- [ ] **FV8: `Formal.values`.** Semua nilai kecil sebuah tipe, di atas
+- [x] **FV8: `Formal.values`.** Semua nilai kecil sebuah tipe, di atas
   mesin yang sudah membuat nilai dari tipe untuk `Fuzz` (D124); isi
   seperti `int` dan `string` diberi domainnya oleh pemanggil. Kalau
   bentuknya derive, ia mengikuti aturan derive (D150–D152) dan boleh
   menunggu M7 (D112). Cek: variant bersarang, record, `option`.
   Kebutuhannya nyata: di contoh-mail 21 aksi Quint menjadi 74 aksi
   konkret yang didaftar dengan tangan.
+
+  Catatan hasil (2026-12-09; sketsa oleh subagent Opus, sekitar 136
+  ribu token dan 8 menit; implementasi oleh subagent Opus, sekitar 186
+  ribu token dan 28 menit, sebagian besar menunggu build sesudah
+  `target/` terhapus; kodenya dibaca dan test-nya dijalankan di sesi
+  ini):
+  - **Bentuknya derive dalam Hex, bukan mesin `Fuzz`** (D267 (ah),
+    (ai), dijawab Damaera 2026-12-09). F1 M7 (T406–T412) masuk ke `main`
+    hari itu juga, jadi FV8 tidak menunggu lagi. Sketsanya menunjukkan
+    derive itu bisa ditulis tanpa perubahan compiler; yang tidak ia
+    punya adalah tempat (`Formal` hanya ada di file test, dan
+    `@deriving` harus di deklarasi tipe), jadi trait-nya di modul inti.
+  - **`lib/core/Values.hex`** (modul inti baru): `domain = {ints,
+    strings}`; trait `Values` dengan `count` dan `nth` atas
+    `Type.t<self>`; impl untuk `bool`, `int`, `string` dan `option`;
+    `derive Values for record` dan `for variant` (hitungan per field
+    dari `Fields.list`, indeks kombinasi dibaca sebagai basis campuran,
+    nilai dibangun `Fields.build`); dan `Values.all(~ints, ~strings)`,
+    yang tipenya datang dari anotasi pemanggil. Urutan: konstruktor
+    seperti dideklarasikan, field pertama berubah paling lambat. Linear
+    (versi pertama sketsa, yang mengambil `values` tiap field per
+    kombinasi, kuadratik: 598 ms untuk 3000 nilai bersarang). `int` atau
+    `string` yang dibutuhkan dengan daftar kosong panic dengan pesan
+    yang mengatakan apa yang harus diberi, supaya tidak ada konstruktor
+    yang hilang diam-diam. Compiler hanya mendaftarkan modulnya
+    (`stdlib.rs`, `resolve.rs`).
+  - **`Formal.values(~ints, ~strings)`** di `lib/hex/Formal.hex`: satu
+    baris yang memanggil `Values.all`.
+  - **Spec:** stdlib §3 (baris `Values`), §7 (tanda tangan dan butir
+    "The world by its type"), reference §8 (baris `@deriving(Values)`).
+  - **Contoh `order` memakainya:** `orderRequest` mendapat
+    `@deriving(Values)`, dan tujuh permintaan pesanan di dunianya
+    datang dari `Formal.values()`. Dunia yang sama (68 aksi, urutan
+    sama): baris ringkasan `hex test` sama persis dan tidak ada golden
+    yang berubah. File perubahan `spec/archive/004-the-world-is-listed-
+    by-the-type.md` (butir `World:`, tidak ada yang bertambah atau
+    hilang).
+  - **Test:** e2e `values_lists_every_small_value_of_a_type` (9 test:
+    varian bersarang, payload posisi dan record, record, `option`,
+    field opsional, tipe modul lain, generik, `opaque`),
+    `values_with_an_empty_list_panics_with_what_to_pass` (status 101,
+    snapshot), `values_needs_the_derive_on_every_type_inside` (snapshot
+    error compile), dan `formal_values_gives_the_world_the_list_by_hand_gives`
+    di `formal.rs` (baris ringkasan sama dengan daftar tangan). Tiga
+    snapshot bergeser hanya oleh nomor baris `Formal.hex`, daftar modul
+    inti yang dimuat, dan halaman `std/Values` di situs dokumentasi.
+  - **Skill:** `reference.md` §2 (Bounds) dan `model.md` menyebut
+    `Formal.values`.
+  - **Batas dan temuan:** (1) domain hanya menurut tipe; tempat yang
+    butuh nilai lain disusun dengan tangan, dan konstruktor tipe luar
+    yang ditulis tangan tetap bisa terlupa. (2) Tiap tipe di dalamnya
+    butuh `@deriving(Values)` sendiri; error-nya menunjuk payload dan
+    menyarankannya. (3) Dari luar modulnya trait itu ditulis
+    `Values.Values`. (4) File test tidak boleh menulis `impl` untuk tipe
+    modulnya, juga untuk trait yang dideklarasikan di file test itu
+    sendiri ("this `impl` is in neither the module of ... nor of ...");
+    tampaknya bug di cek koherensi (`check.rs`), belum ditelusuri.
+    (5) `to` tidak bisa jadi nama field (kata kunci).
+  - **Cek sebelum commit:** macOS `cargo test` penuh berhenti di
+    `e2e` dengan dua gagal: `hex_doc_json_writes_one_file_with_the_modules_of_the_html`
+    (tes itu belum mengenal jenis item `derive` dari T411, dan `Values`
+    adalah derive `pub` pertama di stdlib; daftar jenisnya ditambah) dan
+    `a_long_literal_of_constants_builds_in_seconds` (tes waktu, mesin
+    sedang dipakai sesi lain; diulang sendiri, lolos di debug dan
+    release). Sisanya dijalankan sesudah itu: target `hex-cli` yang lain
+    dan semua crate lain, 961 lolos dan 1 gagal:
+    `every_source_file_parses_without_an_error_node` (grammar
+    tree-sitter) pada `lib/hex/PageTest.hex` baris 1468, file dari T424,
+    bukan dari tugas ini; tidak diperbaiki di sini. `cargo fmt` dan
+    `cargo clippy` bersih. Tidak ada perubahan runtime atau codegen.
 - [x] **FV9: File test dan field `opaque`** (D268). Sesudah ini aturan
   pindah dari modul produksi ke file test di kedua contoh.
 
