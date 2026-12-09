@@ -390,6 +390,9 @@ pub struct Resolution {
     pub files: Vec<LoadedFile>,
     /// The name of each file by id; 0 is the file given to [`resolve`].
     pub file_names: Vec<String>,
+    /// The package of each file, by file id. `0` is the program being
+    /// built (T103).
+    pub file_packages: Vec<u32>,
     /// The module name of each file by id, such as `Geometry`; empty for a
     /// file resolved alone and for the prelude.
     pub file_modules: Vec<String>,
@@ -888,7 +891,7 @@ pub fn resolve_program_at(
     }
     if editing_stdlib {
         resolver.res.stdlib_files.insert(0);
-        resolver.file_packages[0] = STDLIB_PACKAGE;
+        resolver.res.file_packages[0] = STDLIB_PACKAGE;
     }
     // The main file is a module too, so a file it uses cannot use it back.
     // The prelude has no such module name. Known before the prelude is
@@ -1162,9 +1165,6 @@ struct Resolver<'a> {
     visibility: Visibility,
     /// What each module path in the root directory turned out to be.
     file_state: HashMap<Vec<String>, FileState>,
-    /// The package of each file, by file id. `0` is the program being
-    /// built (T103).
-    file_packages: Vec<u32>,
     /// The files being resolved, outermost first, with where each was
     /// named.
     stack: Vec<(Vec<String>, Option<Span>)>,
@@ -1274,6 +1274,7 @@ impl<'a> Resolver<'a> {
     fn new(loader: &'a mut dyn Loader, file_name: String, next_base: u32) -> Resolver<'a> {
         let res = Resolution {
             file_names: vec![file_name],
+            file_packages: vec![0],
             ..Resolution::default()
         };
         Resolver {
@@ -1284,7 +1285,6 @@ impl<'a> Resolver<'a> {
             file: 0,
             visibility: Visibility::Private,
             file_state: HashMap::new(),
-            file_packages: vec![0],
             stack: Vec::new(),
             next_base,
             opaque_constructors: HashSet::new(),
@@ -2190,7 +2190,11 @@ impl<'a> Resolver<'a> {
         if file == PRELUDE_FILE {
             return STDLIB_PACKAGE;
         }
-        self.file_packages.get(file as usize).copied().unwrap_or(0)
+        self.res
+            .file_packages
+            .get(file as usize)
+            .copied()
+            .unwrap_or(0)
     }
 
     fn private(&self, id: DefId, ns: Ns, name: &Name) -> Diagnostic {
@@ -2369,7 +2373,7 @@ impl<'a> Resolver<'a> {
         } else {
             self.loader.package(path)
         };
-        self.file_packages.push(package);
+        self.res.file_packages.push(package);
         if stdlib {
             self.res.stdlib_files.insert(id);
         }
@@ -2408,7 +2412,7 @@ impl<'a> Resolver<'a> {
             self.res.file_names.push(name);
             self.res.file_modules.push(path.join("."));
             // Its module's package: every file id has one.
-            self.file_packages.push(package);
+            self.res.file_packages.push(package);
             self.test_files.push((test_file.full_span(), test_id));
             let parsed = parse(&test_file);
             self.res.diagnostics.extend(parsed.diagnostics);
@@ -2551,7 +2555,7 @@ impl<'a> Resolver<'a> {
         let id = self.res.file_names.len() as u32;
         self.res.file_names.push(copy.name().to_string());
         self.res.file_modules.push(format!("{name}.examples"));
-        self.file_packages.push(0);
+        self.res.file_packages.push(0);
         self.res.diagnostics.extend(found.diagnostics);
 
         let outer_file = std::mem::replace(&mut self.file, id);
