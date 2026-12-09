@@ -2096,6 +2096,26 @@ let madeWith = (
   | (body, None) => made(method, target, body->Option.getOr(""), headers)
   }
 
+// The target of `req`, its path with its query, for `PageTest.fetch`.
+pub(package) let targetOf = (req: request): string => {
+  let query = rawQuery(req.raw)
+  if query == "" { req.path } else { `${req.path}?${query}` }
+}
+
+// `req` made again with `name: value` among its headers, for
+// `PageTest.fetch`, which sends a request written by hand with the
+// session's cookies.
+pub(package) let withHeader = (
+  req: request,
+  name: string,
+  value: string,
+): request => {
+  let names = rawHeaders(req.raw, true)
+  let values = rawHeaders(req.raw, false)
+  let pairs = Array.concat(Array.zip(names, values), [(name, value)])
+  madeBytes(req.method, targetOf(req), rawBodyBytes(req.raw), Some(pairs))
+}
+
 /** Reading a request, and making one for `Http.test`. */
 pub module Request = {
   // A form's body that the server left for the handler (T215) is read

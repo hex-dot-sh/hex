@@ -130,6 +130,10 @@ pub type locator =
   | Text(string)
   | Css(Html.Css.Selector.t)
 
+// A cookie the session keeps: until `expires`, milliseconds since 1970 on
+// the task's clock, or for the whole session.
+type cookie = {name: string, value: string, path: string, expires: option<int>}
+
 /**
 A session: one visitor of one router. It holds the page as a tree, the
 address, the last answer and the steps taken; `visit` makes one, and each
@@ -151,6 +155,9 @@ pub opaque type t = {
   page: option<array<Html.Node.t>>,
   scope: option<array<int>>,
   steps: array<string>,
+  cookies: array<cookie>,
+  // The files of file fields, by their place in the page (`attach`).
+  files: array<(array<int>, Form.file)>,
 }
 
 // ---- Roles ----------------------------------------------------------------
@@ -826,6 +833,17 @@ let search = (v: view, l: locator): array<el> =>
   | Css(selector) => v.elements->Array.filter(e => matches(selector, e.me, e.ups))
   }
 
+// Whether `address` is outside the app: one with a scheme, or `//host`.
+let outside = (address: string): bool =>
+  address->String.startsWith("//")
+    || switch address->String.indexOf(":") {
+    | Some(i) => {
+      let slash = address->String.indexOf("/")->Option.getOr(String.length(address))
+      i < slash
+    }
+    | None => false
+    }
+
 // ---- Messages -------------------------------------------------------------
 
 let quoted = (text: string): string => {
@@ -955,13 +973,12 @@ let noPage = (s: t, l: locator, at: string): unit => {
     Http.Headers.get(s.answer.headers, "content-type")
     ->Option.map(c => ` (${c})`)
     ->Option.getOr("")
-  fail(
-    s,
-    [
-      `cannot look for ${l}: the last answer is no page${kind}, only an answer made with Http.html is one`,
-    ],
-    at,
-  )
+  let why = if outside(s.address) {
+    `the session left the app for ${s.address}, and PageTest sees only the app's pages`
+  } else {
+    `the last answer is no page${kind}, only an answer made with Http.html is one`
+  }
+  fail(s, [`cannot look for ${l}: ${why}`], at)
 }
 
 // The text of the scope of `s`, when a message says what text is there.
@@ -1050,6 +1067,269 @@ let rec rebuild = (nodes: array<Html.Node.t>): array<Html.t> =>
       )
     })
 
+// ---- Cookies --------------------------------------------------------------
+
+let nowMs = (): int => Time.now()->Time.toDate->Date.getTime
+
+let months = [
+  "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov",
+  "dec",
+]
+
+// The time of an `Expires`, as a server writes it: `Thu, 01 Jan 1970
+// 00:00:00 GMT`.
+let httpDate = (text: string): option<int> => {
+  let parts = collapse(text)->String.split(" ")
+  switch (
+    parts->Array.get(1),
+    parts->Array.get(2),
+    parts->Array.get(3),
+    parts->Array.get(4),
+  ) {
+  | (Some(day), Some(month), Some(year), Some(clock)) =>
+    switch months->Array.findIndex(m => m == String.toLowerCase(month)) {
+    | Some(i) => {
+      let mm = `${i + 1}`->String.padStart(2, "0")
+      let dd = day->String.padStart(2, "0")
+      Date.fromString(`${year}-${mm}-${dd}T${clock}Z`)->Option.map(Date.getTime)
+    }
+    | None => None
+    }
+  | _ => None
+  }
+}
+
+// The folder of `path`, which a cookie with no `Path` is kept for.
+let folderOf = (path: string): string => {
+  let bare = path->String.split("?")->Array.get(0)->Option.getOr(path)
+  switch bare->String.lastIndexOf("/") {
+  | Some(i) if i > 0 => bare->String.slice(0, i)
+  | _ => "/"
+  }
+}
+
+// Whether a cookie kept for `path` goes with a request for `target`.
+let onPath = (path: string, target: string): bool => {
+  let bare = target->String.split("?")->Array.get(0)->Option.getOr(target)
+  bare == path
+    || bare->String.startsWith(path)
+    && (
+      path->String.endsWith("/")
+        || bare->String.slice(String.length(path), String.length(path) + 1)
+        == "/"
+    )
+}
+
+// `jar` with what the `set-cookie` header `header` says, for an answer to
+// `target`: a cookie kept, replaced, or taken away.
+let setFrom = (jar: array<cookie>, header: string, target: string): array<cookie> => {
+  let parts = header->String.split(";")->Array.map(String.trim)
+  let Some(first) = parts->Array.get(0) else { return jar }
+  let Some(eq) = first->String.indexOf("=") else { return jar }
+  let name = first->String.slice(0, eq)->String.trim
+  let value = first->String.slice(eq + 1, String.length(first))->String.trim
+  if name == "" { return jar }
+  let mut path = folderOf(target)
+  let mut maxAge: option<int> = None
+  let mut expires: option<int> = None
+  for part in parts->Array.slice(1, Array.length(parts)) {
+    let (key, rest) = switch part->String.indexOf("=") {
+    | Some(i) => (
+      part->String.slice(0, i)->String.trim->String.toLowerCase,
+      part->String.slice(i + 1, String.length(part))->String.trim,
+    )
+    | None => (part->String.toLowerCase, "")
+    }
+    if key == "path" && rest->String.startsWith("/") { path = rest }
+    if key == "max-age" { maxAge = Int.parse(rest) }
+    if key == "expires" { expires = httpDate(rest) }
+  }
+  let now = nowMs()
+  let until = switch maxAge {
+  | Some(seconds) => Some(now + seconds * 1000)
+  | None => expires
+  }
+  let kept = jar->Array.filter(c => !(c.name == name && c.path == path))
+  switch until {
+  | Some(t) if t <= now => kept
+  | _ => Array.concat(kept, [{name, value, path, expires: until}])
+  }
+}
+
+// The cookies of `jar` that are still alive on the task's clock.
+let alive = (jar: array<cookie>): array<cookie> => {
+  let now = nowMs()
+  jar->Array.filter(c =>
+    switch c.expires {
+    | Some(t) => t > now
+    | None => true
+    })
+}
+
+// The `cookie` header of a request for `target`, the longest path first.
+let cookieHeader = (jar: array<cookie>, target: string): option<string> => {
+  let sent =
+    alive(jar)
+    ->Array.filter(c => onPath(c.path, target))
+    ->Array.toSorted((a, b) => String.length(b.path) - String.length(a.path))
+    ->Array.map(c => `${c.name}=${c.value}`)
+  if Array.length(sent) == 0 { None } else { Some(sent->Array.join("; ")) }
+}
+
+// ---- Requests -------------------------------------------------------------
+
+// A request the session sends: what it is made again from, for each
+// redirect and with the cookies at the time.
+type ask = {
+  method: string,
+  target: string,
+  form: option<Form.t>,
+  headers: array<(string, string)>,
+}
+
+let requestOf = (jar: array<cookie>, a: ask): Http.request => {
+  let headers = switch cookieHeader(jar, a.target) {
+  | Some(c) => Array.concat(a.headers, [("cookie", c)])
+  | None => a.headers
+  }
+  switch (a.method, a.form) {
+  | ("GET", _) => Http.Request.get(a.target, ~headers)
+  | ("DELETE", _) => Http.Request.delete(a.target, ~headers)
+  | ("POST", Some(form)) => Http.Request.post(a.target, ~form, ~headers)
+  | ("POST", None) => Http.Request.post(a.target, ~headers)
+  | ("PUT", Some(form)) => Http.Request.put(a.target, ~form, ~headers)
+  | ("PUT", None) => Http.Request.put(a.target, ~headers)
+  | ("PATCH", Some(form)) => Http.Request.patch(a.target, ~form, ~headers)
+  | ("PATCH", None) => Http.Request.patch(a.target, ~headers)
+  | (_, Some(form)) => Http.Request.query(a.target, ~form, ~headers)
+  | (_, None) => Http.Request.query(a.target, ~headers)
+  }
+}
+
+// `href` read from the page at `base`, as a browser reads it.
+let resolve = (base: string, href: string): string => {
+  let bare = base->String.split("#")->Array.get(0)->Option.getOr(base)
+  let path = bare->String.split("?")->Array.get(0)->Option.getOr(bare)
+  if href == "" {
+    bare
+  } else if outside(href) || href->String.startsWith("/") {
+    href
+  } else if href->String.startsWith("?") {
+    `${path}${href}`
+  } else if href->String.startsWith("#") {
+    `${bare}${href}`
+  } else {
+    let mut parts = path->String.split("/")
+    let _ = parts->Array.pop
+    for piece in href->String.split("/") {
+      if piece == ".." {
+        if Array.length(parts) > 1 { let _ = parts->Array.pop }
+      } else if piece != "." {
+        parts->Array.push(piece)
+      }
+    }
+    parts->Array.join("/")
+  }
+}
+
+// ---- Changing the page ----------------------------------------------------
+
+// `page` with the node at `at` given to `f`.
+let rec change = (
+  nodes: array<Html.Node.t>,
+  at: array<int>,
+  f: Html.Node.t => Html.Node.t,
+): array<Html.Node.t> =>
+  switch at->Array.get(0) {
+  | None => nodes
+  | Some(i) => {
+    let rest = at->Array.slice(1, Array.length(at))
+    nodes->Array.mapWithIndex((n, k) =>
+      if k != i {
+        n
+      } else if Array.length(rest) == 0 {
+        f(n)
+      } else {
+        switch n {
+        | Html.Node.Element({tag, attributes, children}) =>
+          Html.Node.Element({tag, attributes, children: change(children, rest, f)})
+        | other => other
+        }
+      })
+  }
+  }
+
+// An element with the attribute `name` set to `value`, or taken away.
+let setAttr = (n: Html.Node.t, name: string, value: option<string>): Html.Node.t =>
+  switch n {
+  | Html.Node.Element({tag, attributes, children}) => {
+    let others = attributes->Array.filter(((k, _)) => k != name)
+    let attributes = switch value {
+    | Some(v) =>
+      if has(attributes, name) {
+        attributes->Array.map(((k, old)) => if k == name { (k, v) } else { (k, old) })
+      } else {
+        Array.concat(attributes, [(name, v)])
+      }
+    | None => others
+    }
+    Html.Node.Element({tag, attributes, children})
+  }
+  | other => other
+  }
+
+let setChildren = (n: Html.Node.t, children: array<Html.Node.t>): Html.Node.t =>
+  switch n {
+  | Html.Node.Element({tag, attributes}) =>
+    Html.Node.Element({tag, attributes, children})
+  | other => other
+  }
+
+// ---- Forms ----------------------------------------------------------------
+
+// Every element of `nodes`, the unseen too (a hidden field goes with its
+// form), but not what a `template` holds.
+let rec every = (
+  nodes: array<Html.Node.t>,
+  at: array<int>,
+  ups: array<info>,
+): array<el> => {
+  let mut found = []
+  for (i, me) in infos(nodes) {
+    if me.tag != "template" {
+      let here = Array.concat(at, [i])
+      found->Array.push({at: here, me, ups})
+      for e in every(children(me.node), here, Array.concat(ups, [me])) {
+        found->Array.push(e)
+      }
+    }
+  }
+  found
+}
+
+// The place of the form `e` belongs to: its `form` attribute's, else the
+// form around it.
+let formOf = (all: array<el>, e: el): option<el> =>
+  switch attr(e.me.attributes, "form") {
+  | Some(id) =>
+    all->Array.find(f => f.me.tag == "form" && attr(f.me.attributes, "id") == Some(id))
+  | None => {
+    let mut found = None
+    let mut k = Array.length(e.ups) - 1
+    while found == None && k >= 0 {
+      switch e.ups->Array.get(k) {
+      | Some(u) if u.tag == "form" => {
+        let place = e.at->Array.slice(0, k + 1)
+        found = all->Array.find(f => f.at == place)
+      }
+      | _ => ()
+      }
+      k = k - 1
+    }
+    found
+  }
+  }
+
 // ---- Sessions -------------------------------------------------------------
 
 // The session after `res`, the answer to `asked`, at `address`.
@@ -1066,8 +1346,62 @@ let answered = (
   }
   let mut steps = s.steps
   steps->Array.push(step)
-  {...s, address, answer: res, asked, page, scope: None, steps}
+  {...s, address, answer: res, asked, page, scope: None, steps, files: []}
 }
+
+// ---- Navigating -----------------------------------------------------------
+
+let redirects = [301, 302, 303, 307, 308]
+
+// The session after sending `a`, with the cookies the answer sets, and the
+// redirects it leads to followed as a browser follows them; `hops` are the
+// addresses so far.
+let rec follow = (
+  s: t,
+  a: ask,
+  step: string,
+  hops: array<string>,
+  at: string,
+): t => {
+  let res = s.send(requestOf(s.cookies, a))
+  let jar =
+    Http.Headers.entries(res.headers)
+    ->Array.filter(((n, _)) => String.toLowerCase(n) == "set-cookie")
+    ->Array.reduce(s.cookies, (j, (_, v)) => setFrom(j, v, a.target))
+  let now = answered({...s, cookies: jar}, `${a.method} ${a.target}`, a.target, res, step)
+  let location = Http.Headers.get(res.headers, "location")
+  switch location {
+  | Some(loc) if redirects->Array.includes(res.status) => {
+    let next = resolve(a.target, loc)
+    if outside(next) {
+      return {...now, address: next, page: None}
+    }
+    if Array.length(hops) >= 20 {
+      let trail = Array.concat(hops, [next])->Array.join(" > ")
+      fail(now, [`more than 20 redirects in a row: ${trail}`], at)
+      return now
+    }
+    let keep = res.status == 307 || res.status == 308
+    let method = if keep || a.method == "HEAD" { a.method } else { "GET" }
+    let form = if keep { a.form } else { None }
+    let again = {...now, steps: s.steps}
+    follow(again, {...a, method, target: next, form}, step, Array.concat(hops, [next]), at)
+  }
+  | _ => now
+  }
+}
+
+// The session after opening `target`, as a browser given the address does.
+let open_ = (s: t, target: string, step: string, at: string): t =>
+  if outside(target) {
+    let mut steps = s.steps
+    steps->Array.push(step)
+    {...s, address: target, page: None, scope: None, steps}
+  } else {
+    follow(s, {method: "GET", target, form: None, headers: []}, step, [target], at)
+  }
+
+
 
 /**
 `visit(app, path)` returns a new visitor of the router `app`, with no
@@ -1086,19 +1420,20 @@ s->PageTest.expect(PageTest.Role(PageTest.Heading, "Hi"))
 */
 pub let visit: (Http.router<'e>, string) => t where 'e: Show
 
-let visitAt = (app: Http.router<'e>, path: string, _at: string): t where 'e: Show => {
+let visitAt = (app: Http.router<'e>, path: string, at: string): t where 'e: Show => {
   let send = (req: Http.request): Http.response => Http.test(app, req)
-  let res = send(Http.Request.get(path))
   let start = {
     send,
     address: path,
-    answer: res,
-    asked: `GET ${path}`,
+    answer: Http.text(""),
+    asked: "",
     page: None,
     scope: None,
     steps: [],
+    cookies: [],
+    files: [],
   }
-  answered(start, `GET ${path}`, path, res, `visit ${path}`)
+  open_(start, path, `visit ${path}`, at)
 }
 
 /**
@@ -1120,10 +1455,8 @@ about->PageTest.expect(PageTest.Role(PageTest.Heading, "About"))
 */
 pub let goto: (t, string) => t
 
-let gotoAt = (s: t, path: string, _at: string): t => {
-  let res = s.send(Http.Request.get(path))
-  answered(s, `GET ${path}`, path, res, `goto ${path}`)
-}
+let gotoAt = (s: t, path: string, at: string): t =>
+  open_(s, path, `goto ${path}`, at)
 
 /**
 `within(s, locator)` returns the session narrowed to the one element that
@@ -1349,3 +1682,535 @@ let findAt = (s: t, l: locator, at: string): array<Html.Node.t> =>
   }
   | Some(v) => search(v, l)->Array.map(e => e.me.node)
   }
+// ---- Acting ---------------------------------------------------------------
+
+// The one element `l` finds, with what the search saw.
+let one = (s: t, l: locator, at: string): option<(view, el)> =>
+  switch found(s, l, true, at)->Option.flatMap(all => all->Array.get(0)) {
+  | Some(e) =>
+    switch viewOf(s) {
+    | Some(v) => Some((v, e))
+    | None => None
+    }
+  | None => None
+  }
+
+// The session with its page changed by `f` and the step `step`; the scope
+// stays.
+let changed = (
+  s: t,
+  step: string,
+  f: array<Html.Node.t> => array<Html.Node.t>,
+): t => {
+  let mut steps = s.steps
+  steps->Array.push(step)
+  {...s, page: s.page->Option.map(f), steps}
+}
+
+let typeOf = (e: el): string => lower(e.me.attributes, "type")
+
+// The query of a form sent with `GET`, as `Http.Request.post` writes the
+// body of one.
+let formQuery = (f: Form.t): string => {
+  let enc = (text: string) =>
+    Url.encodeURIComponent(text)->String.replaceAll("%20", "+")
+  Form.entries(f)->Array.map(((n, v)) => `${enc(n)}=${enc(v)}`)->Array.join("&")
+}
+
+// What a form sends for `field`: its name and value, or a file.
+type sent = Pair(string, string) | Upload(Form.file) | Nothing
+
+// The value of an `option`: its `value`, else its text.
+let optionValue = (o: el): string =>
+  switch attr(o.me.attributes, "value") {
+  | Some(v) => v
+  | None => collapse(textOf(children(o.me.node), false, true))
+  }
+
+// The session after sending the form `form`, by `submitter` if a button
+// sent it, as a browser sends it.
+let sendForm = (
+  s: t,
+  form: el,
+  submitter: option<el>,
+  step: string,
+  at: string,
+): t => {
+  let page = s.page->Option.getOr([])
+  let all = every(page, [], [])
+  let mine = (f: el): bool =>
+    formOf(all, f)->Option.map(x => x.at) == Some(form.at)
+  let fields =
+    all
+    ->Array.filter(
+      f =>
+        ["input", "select", "textarea", "button"]->Array.includes(f.me.tag)
+          && mine(f)
+          && !has(f.me.attributes, "disabled"),
+    )
+  let by = (name: string): option<string> =>
+    switch submitter->Option.flatMap(b => attr(b.me.attributes, name)) {
+    | Some(v) => Some(v)
+    | None => None
+    }
+  let method = switch by("formmethod") {
+  | Some(m) => String.toUpperCase(m)
+  | None => attr(form.me.attributes, "method")->Option.getOr("get")->String.toUpperCase
+  }
+  let verb = if method == "POST" { "POST" } else { "GET" }
+  let enctype = switch by("formenctype") {
+  | Some(e) => e
+  | None => lower(form.me.attributes, "enctype")
+  }
+  let multipart = verb == "POST" && enctype == "multipart/form-data"
+  let isSubmitter = (f: el): bool =>
+    submitter->Option.map(b => b.at) == Some(f.at)
+  let sentOf = (f: el): array<sent> => {
+    let attrs = f.me.attributes
+    let Some(name) = attr(attrs, "name") else { return [] }
+    if name == "" { return [] }
+    let value = attr(attrs, "value")
+    switch f.me.tag {
+    | "textarea" => [Pair(name, textOf(children(f.me.node), false, true))]
+    | "select" => {
+      let options = every(children(f.me.node), f.at, [])->Array.filter(o => o.me.tag == "option")
+      let chosen = options->Array.filter(o => has(o.me.attributes, "selected"))
+      let picked = if Array.length(chosen) == 0 && !has(attrs, "multiple") {
+        options->Array.slice(0, 1)
+      } else {
+        chosen
+      }
+      picked->Array.map(o => Pair(name, optionValue(o)))
+    }
+    | "button" =>
+      if isSubmitter(f) { [Pair(name, value->Option.getOr(""))] } else { [] }
+    | _ =>
+      switch typeOf(f) {
+      | "checkbox" | "radio" =>
+        if has(attrs, "checked") { [Pair(name, value->Option.getOr("on"))] } else {
+          []
+        }
+      | "submit" | "button" | "reset" =>
+        if isSubmitter(f) { [Pair(name, value->Option.getOr(""))] } else { [] }
+      | "image" =>
+        if isSubmitter(f) { [Pair(`${name}.x`, "0"), Pair(`${name}.y`, "0")] } else {
+          []
+        }
+      | "file" =>
+        switch s.files->Array.find(((p, _)) => p == f.at) {
+        | Some((_, file)) => [Upload(file)]
+        | None =>
+          if multipart {
+            [Upload(Form.makeFile(name, Bytes.alloc(0), ~filename=""))]
+          } else {
+            [Pair(name, "")]
+          }
+        }
+      | _ => [Pair(name, value->Option.getOr(""))]
+      }
+    }
+  }
+  let parts = fields->Array.flatMap(sentOf)
+  let pairs = parts->Array.filterMap(p =>
+    switch p {
+    | Pair(n, v) => Some((n, v))
+    | _ => None
+    })
+  let uploads = parts->Array.filterMap(p =>
+    switch p {
+    | Upload(f) => Some(f)
+    | _ => None
+    })
+  let action = switch by("formaction") {
+  | Some(a) => a
+  | None => attr(form.me.attributes, "action")->Option.getOr("")
+  }
+  let target = resolve(s.address, action)
+  if verb == "GET" {
+    let bare = target->String.split("?")->Array.get(0)->Option.getOr(target)
+    let query = Form.fromEntries(pairs)->formQuery
+    open_(s, `${bare}?${query}`, step, at)
+  } else {
+    let body = uploads->Array.reduce(Form.fromEntries(pairs), Form.appendFile)
+    follow(s, {method: verb, target, form: Some(body), headers: []}, step, [target], at)
+  }
+}
+
+// The form an element of `s` belongs to.
+let formFor = (s: t, e: el): option<el> =>
+  formOf(every(s.page->Option.getOr([]), [], []), e)
+
+// The radio buttons that go with `e`: the same name, in the same form.
+let group = (s: t, e: el): array<el> => {
+  let all = every(s.page->Option.getOr([]), [], [])
+  let mine = formOf(all, e)->Option.map(f => f.at)
+  let name = attr(e.me.attributes, "name")
+  all->Array.filter(r =>
+    r.me.tag == "input"
+      && typeOf(r) == "radio"
+      && name != None
+      && attr(r.me.attributes, "name") == name
+      && formOf(all, r)->Option.map(f => f.at) == mine
+  )
+}
+
+// The session with the checkbox or radio button `e` checked or not.
+let checked = (s: t, e: el, on: bool, step: string): t =>
+  if on && typeOf(e) == "radio" {
+    let others = group(s, e)
+    changed(s, step, page =>
+      others->Array.reduce(page, (p, r) =>
+        change(p, r.at, n =>
+          setAttr(n, "checked", if r.at == e.at { Some("") } else { None })
+        )
+      )
+    )
+  } else {
+    changed(s, step, page =>
+      change(page, e.at, n =>
+        setAttr(n, "checked", if on { Some("") } else { None })
+      )
+    )
+  }
+
+/**
+`click(s, locator)` returns the session after clicking the one element
+`locator` finds: a link is followed, a submit button sends its form, and a
+checkbox or a radio button is checked (a checkbox that was is unchecked).
+A click on anything else does nothing a test can see, since no JavaScript
+runs, and is a failure.
+
+## Examples
+
+```hex ignore
+let page = (t: string) => Html.a([Html.href("/b")], [Html.text(t)])
+let app =
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(page("Next"))))
+  ->Http.get("/b", _ => Ok(Http.html(page("Again"))))
+let s = PageTest.visit(app, "/")->PageTest.click(PageTest.Role(PageTest.Link, "Next"))
+PageTest.path(s) == "/b"
+```
+*/
+pub let click: (t, locator) => t
+
+let clickAt = (s: t, l: locator, at: string): t => {
+  let step = `click ${l}`
+  let Some((v, e)) = one(s, l, at) else { return s }
+  let attrs = e.me.attributes
+  let submits = switch (e.me.tag, typeOf(e)) {
+  | ("button", "" | "submit") => true
+  | ("input", "submit" | "image") => true
+  | _ => false
+  }
+  switch (e.me.tag, typeOf(e)) {
+  | ("a" | "area", _) if has(attrs, "href") => {
+    let href = attr(attrs, "href")->Option.getOr("")
+    let target = resolve(s.address, href)
+    if href->String.startsWith("#") {
+      let mut steps = s.steps
+      steps->Array.push(step)
+      {...s, address: target, steps}
+    } else {
+      open_(s, target, step, at)
+    }
+  }
+  | ("input", "checkbox") => checked(s, e, !has(attrs, "checked"), step)
+  | ("input", "radio") => checked(s, e, true, step)
+  | _ if submits =>
+    switch formFor(s, e) {
+    | Some(form) => sendForm(s, form, Some(e), step, at)
+    | None => {
+      fail(s, [`${describe(v, e)} is a submit button outside any form, so a click on it sends nothing`], at)
+      s
+    }
+    }
+  | _ => {
+    fail(
+      s,
+      [
+        `a click on ${describe(v, e)} does nothing PageTest can see: it is no link, submit button, checkbox or radio button, and JavaScript is not run`,
+      ],
+      at,
+    )
+    s
+  }
+  }
+}
+
+/**
+`fill(s, locator, text)` returns the session with `text` in the one `input`
+or `textarea` that `locator` finds, as a visitor types it.
+
+## Examples
+
+```hex ignore
+let field = Html.input([Html.name("q"), Html.placeholder("Search")])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(field)))
+let s = PageTest.visit(app, "/")->PageTest.fill(PageTest.Label("Search"), "cats")
+let found = s->PageTest.find(PageTest.Label("Search"))
+Array.length(found) == 1
+```
+*/
+pub let fill: (t, locator, string) => t
+
+let fillAt = (s: t, l: locator, text: string, at: string): t => {
+  let step = `fill ${l}`
+  let Some((v, e)) = one(s, l, at) else { return s }
+  let typed = switch (e.me.tag, typeOf(e)) {
+  | ("textarea", _) => true
+  | ("input", "checkbox" | "radio" | "submit" | "button" | "image" | "reset" | "file" | "hidden") =>
+    false
+  | ("input", _) => true
+  | _ => false
+  }
+  if !typed {
+    fail(s, [`fill sets an input to type in or a textarea, and ${describe(v, e)} is not one`], at)
+    return s
+  }
+  changed(s, step, page =>
+    change(page, e.at, n =>
+      if e.me.tag == "textarea" {
+        setChildren(n, [Html.Node.Text(text)])
+      } else {
+        setAttr(n, "value", Some(text))
+      }
+    )
+  )
+}
+
+// The checkbox or radio button `l` finds, checked or not.
+let checkWith = (s: t, l: locator, on: bool, at: string): t => {
+  let step = if on { `check ${l}` } else { `uncheck ${l}` }
+  let Some((v, e)) = one(s, l, at) else { return s }
+  let kind = typeOf(e)
+  if e.me.tag != "input" || !(kind == "checkbox" || on && kind == "radio") {
+    let what = if on { "check sets a checkbox or a radio button" } else {
+      "uncheck clears a checkbox"
+    }
+    fail(s, [`${what}, and ${describe(v, e)} is not one`], at)
+    return s
+  }
+  checked(s, e, on, step)
+}
+
+/**
+`check(s, locator)` returns the session with the one checkbox or radio
+button `locator` finds checked.
+
+## Examples
+
+```hex ignore
+let box = Html.label([], [Html.input([Html.type_("checkbox")]), Html.text("Done")])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(box)))
+let s = PageTest.visit(app, "/")->PageTest.check(PageTest.Label("Done"))
+PageTest.count(s, PageTest.Css(Html.Css.Selector.Checked)) == 1
+```
+*/
+pub let check: (t, locator) => t
+
+let checkAt = (s: t, l: locator, at: string): t => checkWith(s, l, true, at)
+
+/**
+`uncheck(s, locator)` returns the session with the one checkbox `locator`
+finds not checked.
+
+## Examples
+
+```hex ignore
+let box = Html.label([], [Html.input([Html.type_("checkbox"), Html.checked(true)]), Html.text("Done")])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(box)))
+let s = PageTest.visit(app, "/")->PageTest.uncheck(PageTest.Label("Done"))
+PageTest.count(s, PageTest.Css(Html.Css.Selector.Checked)) == 0
+```
+*/
+pub let uncheck: (t, locator) => t
+
+let uncheckAt = (s: t, l: locator, at: string): t => checkWith(s, l, false, at)
+
+/**
+`select(s, locator, option)` returns the session with the `option` whose
+text is `option` chosen in the one `select` that `locator` finds; in a
+`select` with `multiple`, it is chosen beside the others.
+
+## Examples
+
+```hex ignore
+let opt = (t: string) => Html.option([], [Html.text(t)])
+let field = Html.label([], [Html.text("Size"), Html.select([], [opt("S"), opt("M")])])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(field)))
+let s = PageTest.visit(app, "/")->PageTest.select(PageTest.Label("Size"), "M")
+PageTest.text(s, PageTest.Css(Html.Css.Selector.Checked)) == "M"
+```
+*/
+pub let select: (t, locator, string) => t
+
+let selectAt = (s: t, l: locator, option: string, at: string): t => {
+  let step = `select ${l}`
+  let Some((v, e)) = one(s, l, at) else { return s }
+  if e.me.tag != "select" {
+    fail(s, [`select chooses an option of a select, and ${describe(v, e)} is not one`], at)
+    return s
+  }
+  let options =
+    every(children(e.me.node), e.at, [])->Array.filter(o => o.me.tag == "option")
+  let text = (o: el) => collapse(textOf(children(o.me.node), false, true))
+  let want = collapse(option)
+  switch options->Array.find(o => text(o) == want) {
+  | None => {
+    let here = options->Array.map(o => quoted(text(o)))
+    fail(s, [`${describe(v, e)} has no option ${quoted(option)}`, `options here: ${listOf(here)}`], at)
+    s
+  }
+  | Some(chosen) => {
+    let many = has(e.me.attributes, "multiple")
+    changed(s, step, page =>
+      options->Array.reduce(page, (p, o) =>
+        if o.at == chosen.at {
+          change(p, o.at, n => setAttr(n, "selected", Some("")))
+        } else if many {
+          p
+        } else {
+          change(p, o.at, n => setAttr(n, "selected", None))
+        }
+      )
+    )
+  }
+  }
+}
+
+// The labels in the order of their names (`contentType`, `filename`), as
+// the compiler passes them with the place of the call.
+let attachAt = (
+  s: t,
+  l: locator,
+  bytes: bytes,
+  contentType: string,
+  filename: string,
+  at: string,
+): t => {
+  let step = `attach ${l}`
+  let Some((v, e)) = one(s, l, at) else { return s }
+  if e.me.tag != "input" || typeOf(e) != "file" {
+    fail(s, [`attach puts a file in a file field, and ${describe(v, e)} is not one`], at)
+    return s
+  }
+  let name = attr(e.me.attributes, "name")->Option.getOr("")
+  let file = Form.makeFile(name, bytes, ~filename, ~contentType)
+  let mut files = s.files->Array.filter(((p, _)) => p != e.at)
+  files->Array.push((e.at, file))
+  let mut steps = s.steps
+  steps->Array.push(step)
+  {...s, files, steps}
+}
+
+/**
+`attach(s, locator, bytes, ~filename, ~contentType)` returns the session
+with a file in the one file field that `locator` finds: what its form
+sends, as `multipart/form-data`.
+
+## Examples
+
+```hex ignore
+let field = Html.label([], [Html.text("File"), Html.input([Html.type_("file"), Html.name("f")])])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(field)))
+let bytes = Bytes.fromString("hello")
+let s = PageTest.visit(app, "/")
+let with = s->PageTest.attach(PageTest.Label("File"), bytes, ~filename="a.txt", ~contentType="text/plain")
+PageTest.status(with) == 200
+```
+*/
+pub let attach = (
+  s: t,
+  l: locator,
+  bytes: bytes,
+  ~filename: string,
+  ~contentType: string,
+): t => attachAt(s, l, bytes, contentType, filename, "PageTest.attach")
+
+/**
+`submit(s, locator)` returns the session after sending the one form that
+`locator` finds, or the form of the element it finds, with no button: as
+a visitor who presses Enter in it.
+
+## Examples
+
+```hex ignore
+let form = Html.form([Html.action("/q")], [Html.input([Html.name("q"), Html.placeholder("Find")])])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(form)))->Http.get("/q", _ => Ok(Http.text("found")))
+let s = PageTest.visit(app, "/")->PageTest.fill(PageTest.Label("Find"), "a b")->PageTest.submit(PageTest.Label("Find"))
+PageTest.path(s) == "/q?q=a+b"
+```
+*/
+pub let submit: (t, locator) => t
+
+let submitAt = (s: t, l: locator, at: string): t => {
+  let step = `submit ${l}`
+  let Some((v, e)) = one(s, l, at) else { return s }
+  let form = if e.me.tag == "form" { Some(e) } else { formFor(s, e) }
+  switch form {
+  | Some(f) => sendForm(s, f, None, step, at)
+  | None => {
+    fail(s, [`submit sends a form, and ${describe(v, e)} is no form and is in none`], at)
+    s
+  }
+  }
+}
+
+/**
+`cookies(s)` returns the cookies the session holds now, by name, as an
+answer set them; one past its `Max-Age` or `Expires` on the task's clock is
+gone.
+
+## Examples
+
+```hex ignore
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(Html.p([], []))->Http.Cookie.set("a", "1")))
+PageTest.visit(app, "/")->PageTest.cookies->Map.get("a") == Some("1")
+```
+*/
+pub let cookies = (s: t): Map.t<string, string> => {
+  let mut m = Map.make()
+  for c in alive(s.cookies) { m->Map.set(c.name, c.value) }
+  m
+}
+
+/**
+`setCookie(s, name, value)` returns the session with the cookie `name` set
+to `value` for every path, until the session ends.
+
+## Examples
+
+```hex ignore
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(Html.p([], []))))
+let s = PageTest.visit(app, "/")->PageTest.setCookie("theme", "dark")
+s->PageTest.cookies->Map.get("theme") == Some("dark")
+```
+*/
+pub let setCookie = (s: t, name: string, value: string): t => {
+  let kept = s.cookies->Array.filter(c => !(c.name == name && c.path == "/"))
+  {...s, cookies: Array.concat(kept, [{name, value, path: "/", expires: None}])}
+}
+
+/**
+`fetch(s, request)` sends `request`, written by hand, with the session's
+cookies, and returns the answer as `Http.test` gives it: no redirect is
+followed and the session's page is not changed. It is for what a page
+cannot do, such as a form without its token, or a stream read with
+`Http.Sse.events`.
+
+## Examples
+
+```hex ignore
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(Html.p([], []))->Http.Cookie.set("a", "1")))->Http.get("/who", req => Ok(Http.text(Http.Cookie.get(req, "a")->Option.getOr("nobody"))))
+let s = PageTest.visit(app, "/")
+PageTest.fetch(s, Http.Request.get("/who"))->Http.Response.text == "1"
+```
+*/
+pub let fetch = (s: t, request: Http.request): Http.response => {
+  let target = Http.targetOf(request)
+  switch cookieHeader(s.cookies, target) {
+  | Some(c) => s.send(Http.withHeader(request, "cookie", c))
+  | None => s.send(request)
+  }
+}
