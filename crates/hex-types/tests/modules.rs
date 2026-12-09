@@ -341,6 +341,34 @@ fn test_modules_under_hex_test() {
 }
 
 #[test]
+fn a_test_files_pub_items_are_for_test_files_alone() {
+    // D267 (ad): `Routes.test.hex` names the `pub` value, type and
+    // constructors of `App.test.hex` by its module's name, but not its
+    // private `secret`. Ordinary files may not name them under `hex test`
+    // either, as a build has no test files: `routes.hex` by the module's
+    // name, and `app.hex`, read with its tests, without it.
+    let app_tests = "pub type state = Idle | Busy\n\
+         pub let actions = [Idle, Busy]\n\
+         let secret = 3\n\
+         let testActions = () => Test.equal(Array.length(actions), 2)\n";
+    let route_tests = "let testGate = () => {\n\
+         \x20 let first: App.state = App.Idle\n\
+         \x20 Test.equal(Array.length(App.actions) + App.secret, 2)\n\
+         }\n";
+    let routes = "pub let count = Array.length(App.actions)\n\
+         pub let idle = (s: App.state) => s == App.Idle\n";
+    insta::assert_snapshot!(tests(
+        &[
+            ("app.hex", "pub let all = () => actions\n"),
+            ("App.test.hex", app_tests),
+            ("routes.hex", routes),
+            ("Routes.test.hex", route_tests),
+        ],
+        &["App", "Routes"]
+    ));
+}
+
+#[test]
 fn a_test_file_sees_inside_its_modules_opaque_types() {
     // `Order.test.hex` reads the fields of `Order.t`, builds and updates
     // it, spreads it into a type, and builds and matches the constructors

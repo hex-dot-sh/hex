@@ -8,7 +8,8 @@
 //! the two examples of `examples/formal/` (FV6) with both backends. The
 //! last ones run `hex verify` (FV13): the pages and the JSON of a door's
 //! model checks, its errors, and the pages of the two examples. The last
-//! one follows a system with `Formal.follow` (D267 (af)).
+//! one follows a system with `Formal.follow` (D267 (af)), and the very last
+//! checks who sees the `pub` items of a test file (D267 (ad)).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -2968,5 +2969,43 @@ fn formal_follow_finds_where_a_system_differs_from_its_model() {
     let neither = run("testNeitherStatusNorViews");
     assert_eq!(neither.status, 1, "{}", neither.stdout);
     insta::assert_snapshot!("follow_neither", neither.stdout);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A model's world in `app.test.hex`, for the gate in `routes.test.hex`.
+const APP_TESTS: &str = "pub type state = Idle | Busy\n\
+     pub let actions = [Idle, Busy]\n\
+     let testActions = () => Test.equal(Array.length(actions), 2)\n";
+
+/// The gate: another test file names the world by its module's name.
+const ROUTE_TESTS: &str = "let testGate = () => {\n\
+     \x20 let first: App.state = App.Idle\n\
+     \x20 Test.equal(Array.length(App.actions), if first == App.Busy { 0 } else { 2 })\n\
+     }\n";
+
+#[test]
+fn a_test_files_pub_items_are_for_other_test_files_alone() {
+    // D267 (ad): `routes.test.hex` names the `pub` items of
+    // `app.test.hex` as `App.actions`, `App.state` and `App.Idle`.
+    let files = [
+        ("src/main.hex", MAIN),
+        ("src/app.hex", "pub let start = 0\n"),
+        ("src/app.test.hex", APP_TESTS),
+        ("src/routes.hex", "pub let root = \"/\"\n"),
+        ("src/routes.test.hex", ROUTE_TESTS),
+    ];
+    let dir = package("test-items", &files);
+    let run = hex_test(&dir);
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+    assert_eq!(run.stdout, "ok    test-items  2 tests  <t>\n");
+    // An ordinary file may not, under `hex test` too: a build has no test
+    // files to find them in.
+    let routes = "pub let count = Array.length(App.actions)\n\
+         pub let idle = (s: App.state) => s == App.Idle\n";
+    std::fs::write(dir.join("src/routes.hex"), routes).unwrap();
+    let run = hex_test(&dir);
+    assert_eq!(run.status, 1, "{}", run.stdout);
+    insta::assert_snapshot!("test_items_outside_tests", run.stderr);
     let _ = std::fs::remove_dir_all(&dir);
 }

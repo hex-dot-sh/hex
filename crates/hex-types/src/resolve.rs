@@ -1031,6 +1031,9 @@ struct Resolver<'a> {
     /// The test file being resolved and its module: in it, `Api.routes`
     /// names the module's own `routes` (T77).
     test_file: Option<(Span, Vec<String>)>,
+    /// Every test file read with its module, as its whole span and its
+    /// file id: its `pub` items are for test files alone (D267 (ad)).
+    test_files: Vec<(Span, u32)>,
     /// The modules of the standard library whose examples run too, as
     /// those of the package's own modules do (D114).
     library: Vec<String>,
@@ -1131,6 +1134,7 @@ impl<'a> Resolver<'a> {
             spreading: false,
             tests: false,
             test_file: None,
+            test_files: Vec::new(),
             library: Vec::new(),
             with_examples: Vec::new(),
             self_type: SelfType::Nothing,
@@ -1304,6 +1308,9 @@ impl<'a> Resolver<'a> {
     fn use_name(&mut self, ns: Ns, name: &str, span: Span) {
         match self.find(ns, name) {
             Some(id) => {
+                if let Some(diagnostic) = self.test_item(id, ns, name, span) {
+                    return self.report(diagnostic);
+                }
                 self.res.uses.insert(span, id);
             }
             None => self.unresolved(ns, name, span),
@@ -1358,7 +1365,13 @@ impl<'a> Resolver<'a> {
     fn module(&mut self, segments: &[Name]) -> Option<DefId> {
         let first = segments.first()?;
         let (mut module, consumed) = match self.find(Ns::Module, &first.text) {
-            Some(id) => (id, 1),
+            Some(id) => {
+                if let Some(diagnostic) = self.test_item(id, Ns::Module, &first.text, first.span) {
+                    self.report(diagnostic);
+                    return None;
+                }
+                (id, 1)
+            }
             None => self.root_module(segments)?,
         };
         self.note_module(&segments[consumed - 1], module);
@@ -1947,8 +1960,57 @@ impl<'a> Resolver<'a> {
             self.report(diagnostic);
             return None;
         }
+        if let Some(diagnostic) = self.test_item(id, ns, &name.text, name.span) {
+            self.report(diagnostic);
+            return None;
+        }
         self.res.uses.insert(name.span, id);
         Some(id)
+    }
+
+    /// The error for naming `id` as `text` at `span` when it is an item of
+    /// a test file read with its module and `span` is in no test file:
+    /// only test files see it, as a build has no test files (D267 (ad)).
+    fn test_item(&self, id: DefId, ns: Ns, text: &str, span: Span) -> Option<Diagnostic> {
+        let def = self.res.def(id);
+        self.test_only(def.span?, def.file, ns, text, span)
+    }
+
+    /// [`Self::test_item`] for an item defined at `at`, in the module of
+    /// the file `module`.
+    fn test_only(
+        &self,
+        at: Span,
+        module: u32,
+        ns: Ns,
+        text: &str,
+        span: Span,
+    ) -> Option<Diagnostic> {
+        let within =
+            |outer: &Span, inner: Span| outer.start <= inner.start && inner.end <= outer.end;
+        let &(_, test_id) = self.test_files.iter().find(|(file, _)| within(file, at))?;
+        let in_tests = self.file == 0 && self.root_is_test;
+        if in_tests || self.test_files.iter().any(|(file, _)| within(file, span)) {
+            return None;
+        }
+        let shown = |file: u32| {
+            let name = (self.res.file_names.get(file as usize)).map_or("", String::as_str);
+            name.strip_prefix("./").unwrap_or(name).to_string()
+        };
+        let (tests, module) = (shown(test_id), shown(module));
+        let word = ns.word();
+        Some(
+            Diagnostic::error(
+                format!("{word} `{text}` is an item of the test file `{tests}`"),
+                span,
+            )
+            .with_label("only test files see it")
+            .with_secondary(at, "defined in a test file")
+            .with_help(format!(
+                "move it to `{module}` to use it here, or use it from a test file; a build \
+                 leaves test files out"
+            )),
+        )
     }
 
     /// Whether the current file may use `id` (§9, D29, T103).
@@ -1973,7 +2035,13 @@ impl<'a> Resolver<'a> {
 
     fn private(&self, id: DefId, ns: Ns, name: &Name) -> Diagnostic {
         let def = self.res.def(id);
-        let file = &self.res.file_names[def.file as usize];
+        // An item of a test file is private to that file, not its module's.
+        let tests = (def.span).and_then(|at| {
+            (self.test_files.iter())
+                .find(|(file, _)| file.start <= at.start && at.end <= file.end)
+                .map(|&(_, test_id)| test_id)
+        });
+        let file = &self.res.file_names[tests.unwrap_or(def.file) as usize];
         let text = &name.text;
         let word = ns.word();
         let (secondary, help) = if self.opaque_constructors.contains(&id) {
@@ -2181,6 +2249,7 @@ impl<'a> Resolver<'a> {
             self.res.file_modules.push(path.join("."));
             // Its module's package: every file id has one.
             self.file_packages.push(package);
+            self.test_files.push((test_file.full_span(), test_id));
             let parsed = parse(&test_file);
             self.res.diagnostics.extend(parsed.diagnostics);
             (test_id, test_file, parsed.module)
@@ -2508,6 +2577,10 @@ impl<'a> Resolver<'a> {
     }
 
     fn later_error(&self, ns: Ns, name: &str, span: Span, later: &Later) -> Diagnostic {
+        // A module's own file names an item of its test file (D267 (ad)).
+        if let Some(diagnostic) = self.test_only(later.span, self.file, ns, name, span) {
+            return diagnostic;
+        }
         let inside = later.item.start <= span.start && span.end <= later.item.end;
         let in_else = later
             .else_block

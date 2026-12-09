@@ -1,0 +1,41 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: run.stderr
+---
+error: value `actions` is an item of the test file `src/app.test.hex`
+ --> src/routes.hex:1:34
+  |
+1 | pub let count = Array.length(App.actions)
+  |                                  ^^^^^^^ only test files see it
+ ::: src/app.test.hex:2:9
+  |
+2 | pub let actions = [Idle, Busy]
+  |         ------- defined in a test file
+  |
+  = help: move it to `src/app.hex` to use it here, or use it from a test file; a build leaves test files out
+
+error: type `state` is an item of the test file `src/app.test.hex`
+ --> src/routes.hex:2:24
+  |
+2 | pub let idle = (s: App.state) => s == App.Idle
+  |                        ^^^^^ only test files see it
+ ::: src/app.test.hex:1:10
+  |
+1 | pub type state = Idle | Busy
+  |          ----- defined in a test file
+  |
+  = help: move it to `src/app.hex` to use it here, or use it from a test file; a build leaves test files out
+
+error: constructor `Idle` is an item of the test file `src/app.test.hex`
+ --> src/routes.hex:2:43
+  |
+2 | pub let idle = (s: App.state) => s == App.Idle
+  |                                           ^^^^ only test files see it
+ ::: src/app.test.hex:1:18
+  |
+1 | pub type state = Idle | Busy
+  |                  ---- defined in a test file
+  |
+  = help: move it to `src/app.hex` to use it here, or use it from a test file; a build leaves test files out
+
+hex: could not build `test-items` (3 errors)
