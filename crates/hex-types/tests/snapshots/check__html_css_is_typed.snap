@@ -31,9 +31,9 @@ error: mismatched types
      |
    3 | let c = Html.css({padding: Html.Css.Display.Flex})
      |                            ^^^^^^^^^^^^^^^^^^^^^ expected `Html.Css.length`, found `Html.Css.Display.t`
-    ::: hex/Html.hex:2722:5
+    ::: hex/Html.hex:2810:5
      |
-2722 |     padding?: length,
+2810 |     padding?: length,
      |     ------- the field's type is declared here
 
 error: mismatched types
@@ -41,9 +41,9 @@ error: mismatched types
      |
    4 | let d = Html.css({color: "red"})
      |                          ^^^^^ expected `Html.Css.color`, found `string`
-    ::: hex/Html.hex:2727:5
+    ::: hex/Html.hex:2815:5
      |
-2727 |     color?: color,
+2815 |     color?: color,
      |     ----- the field's type is declared here
 
 error: mismatched types
@@ -51,9 +51,9 @@ error: mismatched types
      |
    5 | let e = Html.css({justifyContent: Html.Css.Align.Center})
      |                                   ^^^^^^^^^^^^^^^^^^^^^ expected `Html.Css.Content.t`, found `Html.Css.Align.t`
-    ::: hex/Html.hex:2699:5
+    ::: hex/Html.hex:2787:5
      |
-2699 |     justifyContent?: Content.t,
+2787 |     justifyContent?: Content.t,
      |     -------------- the field's type is declared here
 
 error: mismatched types

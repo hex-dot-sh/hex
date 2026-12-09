@@ -1271,6 +1271,94 @@ pub(package) let stream = (node: t, flush: string => unit): unit => {
   flush(parts->Array.join(""))
 }
 
+/**
+The public shape of a page (D324, D333): what `Html.nodes` gives, to read a
+page that `Html` made. An element is its tag, its attributes as pairs of
+name and value in the order they were written, and its children; text is
+the text as it was given, unescaped; and `Raw` holds what `Html.raw` was
+given, which is not parsed.
+*/
+pub module Node = {
+  /**
+  A node of a page: an element, text, or raw HTML.
+
+  ## Examples
+
+  ```hex
+  let n = Html.Node.Text("hi")
+  n == Html.Node.Text("hi")
+  ```
+  */
+  pub type rec t =
+    | Element({
+      tag: string,
+      attributes: array<(string, string)>,
+      children: array<t>,
+    })
+    | Text(string)
+    | Raw(string)
+}
+
+// The attributes of an element as names and values: one that is only
+// there (`required`) has the value `""`, and one left out is not listed.
+let pairs = (attrs: array<Attr.t>): array<(string, string)> => {
+  let mut found = []
+  for a in attrs {
+    switch Attr.parts(a) {
+    | Some((name, Some(value))) => found->Array.push((name, value))
+    | Some((name, None)) => found->Array.push((name, ""))
+    | None => ()
+    }
+  }
+  found
+}
+
+// The nodes of `list`: a fragment is no node, so its children take its
+// place.
+let rec convert = (list: array<t>): array<Node.t> => {
+  let mut out = []
+  for node in list {
+    switch node {
+    | Text(s) => out->Array.push(Node.Text(s))
+    | Raw(s) => out->Array.push(Node.Raw(s))
+    | Fragment(children) =>
+      for child in convert(children) { out->Array.push(child) }
+    | Void(tag, attrs) =>
+      out
+      ->Array.push(Node.Element({tag, attributes: pairs(attrs), children: []}))
+    | Element(tag, attrs, children) => {
+      let inner = convert(children)
+      out
+      ->Array.push(
+        Node.Element({tag, attributes: pairs(attrs), children: inner}),
+      )
+    }
+    }
+  }
+  out
+}
+
+/**
+`nodes(page)` returns the nodes of `page` as `Html.Node.t`: the page as a
+tree a program can read, such as a test of a page or a check of its links.
+A fragment is no node, so its children take its place, which is why the
+result is an array. An element that cannot have children (`br`, `input`)
+has none, an attribute that is only there or not (`required`) has the value
+`""`, as `getAttribute` gives it, and one that was left out is not listed.
+The attributes of htmx and of components read as names and values too, and
+what `Html.raw` holds is a `Raw`, not parsed.
+
+## Examples
+
+```hex
+let page = Html.p([Html.id("a")], [Html.text("x < y")])
+Html.nodes(page) == [Html.Node.Element({tag: "p", attributes: [("id", "a")], children: [Html.Node.Text("x < y")]})]
+let two = Html.fragment([Html.br([]), Html.raw("<b>")])
+Html.nodes(two) == [Html.Node.Element({tag: "br", attributes: [], children: []}), Html.Node.Raw("<b>")]
+```
+*/
+pub let nodes = (page: t): array<Node.t> => convert([page])
+
 let isBody = (node: t): bool =>
   switch node {
   | Element("body", _, _) => true

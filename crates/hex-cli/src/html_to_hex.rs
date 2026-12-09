@@ -1128,7 +1128,7 @@ mod tests {
         // listed as left out, so that the two do not drift apart.
         let html = pub_items("Html");
         let not_elements = [
-            "text", "raw", "fragment", "node", "toString", "render", "renderTo", "css",
+            "text", "raw", "fragment", "node", "nodes", "toString", "render", "renderTo", "css",
         ];
         let elements = set(html
             .values

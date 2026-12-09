@@ -5,10 +5,7 @@
 
 let lines = (parts: array<string>): string => `${Array.join(parts, "\n")}\n`
 
-let mk = (path: string, html: Html.t): page => {
-  path: path,
-  html: Html.toString(html),
-}
+let mk = (path: string, html: Html.t): page => {path: path, html: html}
 
 // ---- The scan ------------------------------------------------------------
 
@@ -47,7 +44,7 @@ let testTheScanReadsLinksTextsAndIds = () => {
       ),
     ],
   )
-  let found = scan(Html.toString(page))
+  let found = scan(page)
   Test.equal(found.ids, ["top", "p"])
   Test.equal(
     found.links,
@@ -66,16 +63,14 @@ let testTheScanReadsLinksTextsAndIds = () => {
 // `href` but is not one, are not read as a link.
 let testOnlyHrefAndSrcAreLinksAndOnlyIdIsAnId = () => {
   let found = scan(
-    Html.toString(
-      Html.div(
-        [
-          Html.hidden(true),
-          Html.data("href", "/not-a-link"),
-          Html.aria("labelledby", "nothing"),
-          Html.id("real"),
-        ],
-        [],
-      ),
+    Html.div(
+      [
+        Html.hidden(true),
+        Html.data("href", "/not-a-link"),
+        Html.aria("labelledby", "nothing"),
+        Html.id("real"),
+      ],
+      [],
     ),
   )
   Test.equal(found.links, [])

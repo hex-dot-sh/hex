@@ -24,7 +24,18 @@ let rec publicFiles = (
   Ok(found)
 }
 
-// What each of `paths` answers, as the text the build is about to write. The
+// The page an answer to `path` holds: the tree `Http.html` was given, which
+// the check reads (`Html.nodes`) and the build writes.
+let pageOf = (path: string, answer: Http.response): result<Html.t, string> =>
+  switch answer.body {
+  | Http.Body.Html(page) => Ok(page)
+  | _ =>
+    Error(
+      `cannot check "${path}": its answer is not a page made with Http.html, so its links cannot be read`,
+    )
+  }
+
+// What each of `paths` answers, as the pages the build is about to write. The
 // router answers as `Http.prerender` asks it, so these are those pages.
 let render = (
   app: Http.router<string>,
@@ -38,7 +49,8 @@ let render = (
         `cannot check "${path}": it answered ${answer.status}, and a page is written from what answers 200; the log above has the cause`,
       )
     }
-    let page: Linkcheck.page = {path: path, html: Http.Response.text(answer)}
+    let html = pageOf(path, answer)?
+    let page: Linkcheck.page = {path: path, html: html}
     pages->Array.push(page)
   }
   Ok(pages)
@@ -47,7 +59,7 @@ let render = (
 /** The file that a static host answers an address it does not have with. */
 let notFoundFile = "404.html"
 
-// What the router answers for an address that no route takes, as the text the
+// What the router answers for an address that no route takes, as the page the
 // build is about to write to `404.html`: the page of `Http.notFound`, which
 // must be a 404. It is checked like the pages are, as the address
 // `/404.html`, which no route takes.
@@ -61,7 +73,7 @@ let renderNotFound = (
       `cannot check the page of an address that does not exist: "${path}" answered ${answer.status}, and the router has to answer 404 with the page of Http.notFound`,
     )
   }
-  Ok({path: path, html: Http.Response.text(answer)})
+  Ok({path: path, html: pageOf(path, answer)?})
 }
 
 /**
@@ -122,20 +134,21 @@ pub let build = (
   if !Linkcheck.passes(report) {
     return Error(Error.make(Linkcheck.message(report)))
   }
-  // What is written is the text that was checked, not a second rendering of it.
+  // What is written is the tree that was checked, not a second rendering of
+  // the routes.
   let checked: Http.router<string> =
     pages
     ->Array.reduce(
       Http.router(),
       (router, page) =>
-        router->Http.get(page.path, _ => Ok(Http.html(Html.raw(page.html)))),
+        router->Http.get(page.path, _ => Ok(Http.html(page.html))),
     )
     ->Http.get(
       Http.href(Routes.SearchJson),
       _ => Ok(Http.json(Search.json(found))),
     )
     ->Http.get(Http.href(Routes.Stylesheet), _ => Ok(Stylesheet.response()))
-    ->Http.notFound(_ => Ok(Http.html(Html.raw(missing.html), ~status=404)))
+    ->Http.notFound(_ => Ok(Http.html(missing.html, ~status=404)))
   Http.prerender(
     checked,
     ~paths=Array.concat(

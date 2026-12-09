@@ -827,7 +827,7 @@ tugasnya, bukan ditebak.
     (T423), dan letak akhir tipe `role` bagi `Ui` (T305a).
   - Spec: stdlib §7 "Page tests" dan §5 "Read as data"; test korpus
     spec lolos. Tidak ada kode pustaka.
-- [ ] **T445: Membaca `Html.t`** (D324, D333 (e); sebelum T421). Di
+- [x] **T445: Membaca `Html.t`** (D324, D333 (e); sebelum T421). Di
   `lib/hex/Html.hex`: `Html.Node.t` (`Element({tag, attributes,
   children})`, `Text(string)`, `Raw(string)`) dan `Html.nodes(page):
   array<Html.Node.t>`; `t` tetap hanya bisa dibuat lewat fungsi `Html`,
@@ -837,6 +837,36 @@ tugasnya, bukan ditebak.
   atribut htmx dan komponen D149 terbaca sebagai nama dan nilai, `Raw`
   tidak diurai; pengecek tautan `site/web` pindah dari memindai teks ke
   bentuk ini, dan `docs_site_builds` tetap lolos.
+
+  Catatan hasil (2026-12-09):
+  - **Dibuat:** `pub module Node` dengan `t` persis bentuk D333 (e) dan
+    `Html.nodes`, di `lib/hex/Html.hex` sesudah `toString`. Atribut
+    keluar dalam urutan ditulis, nilainya apa adanya (tanpa escape),
+    teks juga; isi `script` dan `style` adalah `Text` biasa. Satu
+    putaran atas pohon dengan array yang tumbuh di tempat, tanpa salinan
+    per simpul. `Attr.t` tetap tanpa fungsi baca publik (yang dipakai
+    `Attr.parts`, `pub(package)`).
+  - **Pengecek tautan** (`site/web/src/linkcheck.hex`): `Linkcheck.page`
+    sekarang `{path, html: Html.t}` dan `scan` berjalan di atas
+    `Html.nodes`; pemotong teks dan `unescape` hilang. Urutan link sama
+    seperti dulu (link `a` sesudah isinya, seperti tag penutupnya).
+    `Site.build` mengambil pohon dari `Http.Body.Html` jawaban
+    (`pageOf`; jawaban yang bukan halaman menghentikan build dengan
+    pesan), dan router yang menulis halaman memakai pohon yang sama
+    lewat `Http.html`, bukan `Html.raw` atas teksnya.
+  - **Test:** e2e `html_pages_read_as_nodes` (snapshot: tiap macam
+    simpul, fragment di akar dan di tengah, atribut htmx dari route dan
+    komponen D149, `hidden(false)` dan `required(false)` tidak ada);
+    contoh doc `Html.Node.t` dan `Html.nodes` (`hex test -std`); test
+    `site/web` disesuaikan (`treeOf` di `sitelinks.test.hex` dan
+    `searchindex.test.hex`); `docs_site_builds` lolos. `nodes` masuk
+    daftar fungsi yang bukan elemen di `html_to_hex.rs`, dan snapshot
+    `check__html_css_is_typed` bergeser nomor barisnya saja.
+  - Verifikasi: `cargo fmt`, `cargo clippy --all-targets` bersih;
+    `cargo test` penuh lolos.
+  - Spec: stdlib §5 "Read as data" tidak lagi "not built yet".
+  - Batasan: isi `Html.raw` tetap tidak terbaca, jadi tautan di dalam
+    bagian mentah tidak diperiksa pengecek tautan (situs tidak punya).
 - [ ] **T421: Sesi, pencarian dan pemeriksaan** (D333 (a)–(e), (i)).
   `lib/hex/PageTest.hex`, modul test: namanya masuk `TEST_MODULES`
   (`hex-types`), jadi tugas ini tidak sejajar dengan tugas compiler

@@ -4,14 +4,10 @@
 // A page that links to something that is not there stops the build, and the
 // message lists all of them, not the first.
 //
-// `Html.t` is opaque, so its tree cannot be walked from here; the pages are
-// read as the text `Html.toString` writes, which is the text a build writes
-// to disk. That text is regular: a `<` that starts a tag is the only `<` in
-// it (text and values are escaped, `Html.raw` apart: a page that had raw
-// HTML in it could hide a link from this scan; the site has none), a tag
-// ends at the first `>`, and every value of an attribute is in `"` and has
-// no `"` in it. So the scan cuts the text at `<` and reads each piece, with
-// no search for strings in the middle of anything.
+// The pages are read as trees, through `Html.nodes` (D324): the attributes
+// and the text of each element as they were given, with nothing to unescape.
+// What `Html.raw` holds is not parsed, so a page with raw HTML in it could
+// hide a link from the check; the site has none.
 
 /** An `href` or a `src` of a page, with what the reader sees as its text. */
 pub type link = {attr: string, target: string, text: string}
@@ -20,7 +16,7 @@ pub type link = {attr: string, target: string, text: string}
 pub type scanned = {links: array<link>, ids: array<string>}
 
 /** A page as the build writes it: its address, and its HTML. */
-pub type page = {path: string, html: string}
+pub type page = {path: string, html: Html.t}
 
 /**
 An address that is not in a page: one that a file of data holds, such as the
@@ -45,113 +41,82 @@ pub type report = {
   repeated: array<repeat>,
 }
 
-// The text of an attribute value or of text, as it was written.
-let unescape = (text: string): string =>
-  if text->String.includes("&") {
-    text
-    ->String.replaceAll("&lt;", "<")
-    ->String.replaceAll("&gt;", ">")
-    ->String.replaceAll("&quot;", "\"")
-    ->String.replaceAll("&#39;", "'")
-    ->String.replaceAll("&amp;", "&")
-  } else {
-    text
-  }
-
-// The attributes of a tag: `a href="/x" class="y"` has the pieces
-// `a href=`, `/x`, ` class=` and `y`. A value is a piece at an odd place,
-// and its name is the last word before the `=` at the end of the piece
-// before it. A boolean attribute has no value, and is not read.
-let attributes = (tag: string): array<(string, string)> => {
-  let pieces = String.split(tag, "\"")
-  let mut found = []
-  for i in 0 to Array.length(pieces) - 1 {
-    if i % 2 == 1 {
-      let before = Array.get(pieces, i - 1)->Option.getOr("")
-      if String.endsWith(before, "=") {
-        let words = String.split(
-          String.slice(before, 0, String.length(before) - 1),
-          " ",
-        )
-        let name = Array.get(words, Array.length(words) - 1)->Option.getOr("")
-        found
-        ->Array.push((name, unescape(Array.get(pieces, i)->Option.getOr(""))))
-      }
-    }
-  }
-  found
-}
-
 let attribute = (
   attrs: array<(string, string)>,
   name: string,
 ): option<string> =>
   attrs->Array.find(((n, _)) => n == name)->Option.map(((_, v)) => v)
 
+// The text a reader sees in `nodes`: their text, with the tags left out.
+let rec textOf = (nodes: array<Html.Node.t>): string =>
+  nodes
+  ->Array.map(n =>
+    switch n {
+    | Html.Node.Text(s) => s
+    | Html.Node.Element({children}) => textOf(children)
+    | Html.Node.Raw(_) => ""
+    })
+  ->Array.join("")
+
 // What the reader sees for a link: the text inside an `a`, or the alt text
 // of an image, or else the tag itself (a `link` or a `script`).
 let seen = (text: string, tag: string): string => {
-  let trimmed = String.trim(unescape(text))
+  let trimmed = String.trim(text)
   if trimmed == "" { `<${tag}>` } else { trimmed }
 }
 
-/**
-The links and ids of the page `html`, which is the text `Html.toString`
-writes. The text of an `a` is what is between its tags, without the tags.
-*/
-pub let scan = (html: string): scanned => {
-  let pieces = String.split(html, "<")
-  let mut links = []
-  let mut ids = []
-  // The `a` that is current: its address, and the text read since it began.
-  let mut current: option<string> = None
-  let mut text = ""
-  for i in 1 to Array.length(pieces) - 1 {
-    let piece = Array.get(pieces, i)->Option.getOr("")
-    switch String.indexOf(piece, ">") {
-    | None => ()
-    | Some(end) => {
-      let tag = String.slice(piece, 0, end)
-      let after = String.slice(piece, end + 1, String.length(piece))
-      let name = String.split(tag, " ")->Array.get(0)->Option.getOr("")
-      if name == "/a" {
-        switch current {
-        | Some(target) =>
-          links
-          ->Array.push({attr: "href", target: target, text: seen(text, "a")})
-        | None => ()
-        }
-        current = None
-        text = ""
-      } else if !String.startsWith(name, "/") && !String.startsWith(name, "!") {
-        let attrs = attributes(tag)
-        switch attribute(attrs, "id") {
-        | Some(id) => ids->Array.push(id)
-        | None => ()
-        }
-        switch (name, attribute(attrs, "href"), attribute(attrs, "src")) {
-        | ("a", Some(target), _) => {
-          current = Some(target)
-          text = ""
-        }
-        | (_, Some(target), _) =>
-          links->Array.push({attr: "href", target: target, text: `<${name}>`})
-        | (_, None, Some(target)) =>
-          links
-          ->Array.push(
-            {
-              attr: "src",
-              target: target,
-              text: seen(attribute(attrs, "alt")->Option.getOr(""), name),
-            },
-          )
-        | _ => ()
-        }
+// The links and ids of `nodes`, in the order of the page; the link of an
+// `a` comes after what is inside it, as its end tag does.
+let rec walk = (nodes: array<Html.Node.t>): (array<link>, array<string>) => {
+  let mut ls = []
+  let mut is = []
+  for n in nodes {
+    switch n {
+    | Html.Node.Element({tag, attributes, children}) => {
+      switch attribute(attributes, "id") {
+      | Some(id) => is->Array.push(id)
+      | None => ()
       }
-      if Option.isSome(current) { text = `${text}${after}` }
+      let href = attribute(attributes, "href")
+      switch (tag, href, attribute(attributes, "src")) {
+      | ("a", Some(_), _) => ()
+      | (_, Some(target), _) =>
+        ls->Array.push({attr: "href", target: target, text: `<${tag}>`})
+      | (_, None, Some(target)) =>
+        ls
+        ->Array.push(
+          {
+            attr: "src",
+            target: target,
+            text: seen(attribute(attributes, "alt")->Option.getOr(""), tag),
+          },
+        )
+      | _ => ()
+      }
+      let (l, i) = walk(children)
+      for x in l { ls->Array.push(x) }
+      for x in i { is->Array.push(x) }
+      switch (tag, href) {
+      | ("a", Some(target)) =>
+        ls
+        ->Array.push(
+          {attr: "href", target: target, text: seen(textOf(children), "a")},
+        )
+      | _ => ()
+      }
     }
+    | Html.Node.Text(_) | Html.Node.Raw(_) => ()
     }
   }
+  (ls, is)
+}
+
+/**
+The links and ids of the page `html`, read as a tree through `Html.nodes`.
+The text of an `a` is the text inside it, without the tags.
+*/
+pub let scan = (html: Html.t): scanned => {
+  let (links, ids) = walk(Html.nodes(html))
   {links: links, ids: ids}
 }
 
