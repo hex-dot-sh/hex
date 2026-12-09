@@ -921,11 +921,54 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
         tidak membagi saat pemanggilnya hanya menunggu, atau codegen
         yang lebih jarang menaikkan hitungan pada closure aturan).
         Belum menjadi tugas.
-    - [ ] **FV16b: simetri.** Panduan menulis `~canon` untuk id yang
-      bisa ditukar di spec dan skill, pemeriksaan
-      `canon(canon(s)) == canon(s)`, dan jejak yang tetap benar kalau
-      `canon` menamai ulang id. Helper-nya disketsa dulu, lalu
-      ditanyakan lagi.
+    - [ ] **FV16b: simetri.** Sketsanya (2026-12-09, D267 "FV16b,
+      sketsa simetri") menunjukkan bahwa `~canon` yang menamai ulang id
+      membuat jejak yang bukan jalan `step`, jadi simetri mendapat
+      argumennya sendiri (D267 (al)) dan sebuah helper (D267 (am)).
+      Tiga bagian:
+      - [x] **`~symmetry` di `Formal.verify`.** Fungsi yang memberi
+        kunci sebuah keadaan; kelas yang sama dijelajahi sekali, dan
+        yang disimpan, diperiksa, ditampilkan dan dilangkahi adalah
+        keadaan pertama yang ditemukan. `~canon` tetap melupakan dan
+        tidak boleh menamai ulang.
+        - **Catatan hasil (2026-12-09).** Tanpa `~symmetry` jalan lama
+          dipakai apa adanya: hitungan, golden dan kecepatan sama (27
+          detik pada model contoh-mail di salinan, sebelum dan
+          sesudah). Keadaan yang digabung (kunci sudah ada, keadaannya
+          lain) diperiksa: aturan `~always` yang masih berjalan pada
+          setiap keadaan seperti itu, dan pada contoh (64 pertama, lalu
+          setiap ke-1024) juga `~within`, jumlah aksi yang diterima,
+          `~status` dan tiap tampilan. Beda dilaporkan sebagai masalah
+          jenis baru `Symmetry` dengan aturan `~symmetry`, jejak ke
+          keadaan yang digabung dan keadaan yang disimpan untuk
+          kuncinya; paling banyak satu per jalan. Baris ringkasan, chip
+          pemain dan `bounds` (`symmetry: bool`, juga di JSON kalau
+          diberikan) menyebutnya. `paths` mengakhiri urutan pada
+          langkah yang hasilnya keadaan lain dari yang disimpan, dan
+          `follow` tidak menguji keadaan itu; `table` dan `diagram`
+          membaca status dari hasil yang nyata.
+        - **Angka** (model yang sama, `canon` tulisan tangan sebagai
+          `~symmetry`): 191.722 keadaan dan 11.622.638 langkah dalam 7
+          detik, 27 aturan dan 108 saksi seperti tanpa simetri, tanpa
+          masalah `~symmetry`; 412 MB, lawan 900 MB tanpa simetri dan
+          131 MB kalau fungsi yang sama dipakai sebagai `~canon` (cara
+          lama yang jejaknya salah). Memorinya lebih besar karena
+          setiap kelas menyimpan keadaan pertamanya dan juga kuncinya,
+          dan kunci yang menamai ulang tidak berbagi apa pun dengan
+          keadaan itu.
+        - **Yang masih bisa disembunyikan `~symmetry` yang salah:**
+          langkah dari keadaan yang digabung tidak dicoba, jadi aturan
+          `~moves` yang patah hanya di sana, saksi yang hanya ada di
+          sana (terlihat sebagai "never reached"), beda yang baru
+          muncul satu langkah kemudian, dan beda di luar contoh. Spec
+          menyebut syarat model dan batas kedua pemeriksaan itu.
+        - **Mengubah API:** `bounds` mendapat field `symmetry`, jadi
+          kode yang menulis literal `bounds` harus menambahkannya;
+          `kind` mendapat konstruktor `Symmetry`.
+      - [ ] **Modul inti `Symmetry` dan `Formal.symmetric`.**
+        `@deriving(Symmetry)` pada tipe keadaan, dan kunci yang dibuat
+        dari nilai id yang bisa ditukar.
+      - [ ] **Panduan di skill `hex-formal`.**
     - [ ] **FV16c: paralel.** `explore` per tingkat dengan beberapa
       task dan penggabungan berurutan; menyala sendiri, jumlah pekerja
       dari runtime, hasil persis sama dengan satu task.

@@ -426,7 +426,7 @@ let problemsChip = (slug: string, r: ready): Html.t =>
   }
 
 // How far a run went, in a chip: every reachable state, up to a depth, or
-// a sample.
+// a sample; and up to `~symmetry` when it was given one.
 let extentChip = (r: ready): Html.t => {
   let b = r.readyBounds
   let said = switch b.runs {
@@ -437,6 +437,13 @@ let extentChip = (r: ready): Html.t => {
     } else {
       `up to ${counted(b.depth, "step", "steps")}`
     }
+  }
+  let said = if !b.symmetry {
+    said
+  } else if b.complete {
+    `${said} up to ~symmetry`
+  } else {
+    `${said} and ~symmetry`
   }
   spanOf("chip", said)
 }

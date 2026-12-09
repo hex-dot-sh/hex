@@ -1,0 +1,32 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: wrong.stdout
+---
+Formal.verify checked every reachable state within ~within up to ~symmetry, 36 states and 270 steps, at most 9 deep: 1 rule holds, no witnesses
+
+~symmetry gives one key to states that rule "never tickets 1 and 3" tells apart: rule "never tickets 1 and 3" is broken in the state after 4 steps, and holds in the state stored for its key, found first. Give such states different keys: a key may only rename ids that step, the rules, ~within, ~status and ~actions treat alike, and must keep the rest of the state:
+    1. Open(A)    held[A]: + 1, next: 1 → 2
+    2. Open(B)    held[B]: + 2, next: 2 → 3
+    3. Open(C)    held[C]: + 3, next: 3 → 4
+    4. Close(B)   held[B]: - 2
+    state: {held: Map.fromEntries([(A, 1), (C, 3)]), token: None, next: 4}
+    stored for its key: {held: Map.fromEntries([(B, 2), (C, 3)]), token: None, next: 4}
+    replay: Formal.replay(
+      ~init,
+      ~step,
+      ~actions=[Open(A), Open(B), Open(C), Close(B)],
+    )
+Formal.verify checked every reachable state within ~within up to ~symmetry, 98 states and 639 steps, at most 9 deep: 1 of 1 rule broken, no witnesses
+
+rule "never tickets 1 and 3" is broken after 4 steps:
+    1. Open(A)    held[A]: + 1, next: 1 → 2
+    2. Open(B)    held[B]: + 2, next: 2 → 3
+    3. Open(C)    held[C]: + 3, next: 3 → 4
+    4. Close(B)   held[B]: - 2
+    state: {held: Map.fromEntries([(A, 1), (C, 3)]), token: None, next: 4}
+    replay: Formal.replay(
+      ~init,
+      ~step,
+      ~actions=[Open(A), Open(B), Open(C), Close(B)],
+    )
+ok    formal-symmetry  1 test  <t>

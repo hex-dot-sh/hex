@@ -7,7 +7,7 @@
 // own, so a run that does not panic pays nothing for it.
 
 /**
-What kind of problem `verify` found: a rule of `~always` false in a reached state (`Always`), a rule of `~moves` false for a step tried (`Move`), a rule of `~reach` true in no reached state (`Reach`), a rule of `~reachMove` true for no step tried (`ReachMove`), a reached state from which no state where a rule of `~alwaysReach` is true can be reached (`AlwaysReach`), a panic in `step`, a rule, `~within` or `~canon` (`Panic`), or a run that needed more than `~maxStates` states (`TooManyStates`).
+What kind of problem `verify` found: a rule of `~always` false in a reached state (`Always`), a rule of `~moves` false for a step tried (`Move`), a rule of `~reach` true in no reached state (`Reach`), a rule of `~reachMove` true for no step tried (`ReachMove`), a reached state from which no state where a rule of `~alwaysReach` is true can be reached (`AlwaysReach`), a panic in `step`, a rule, `~within`, `~canon` or `~symmetry` (`Panic`), a run that needed more than `~maxStates` states (`TooManyStates`), or a reached state that `~symmetry` gave the key of another state that a rule, `step`, `~within`, `~status` or a view tells apart from it (`Symmetry`).
 */
 pub type kind =
   | Always
@@ -17,9 +17,10 @@ pub type kind =
   | AlwaysReach
   | Panic
   | TooManyStates
+  | Symmetry
 
 /**
-A problem `verify` found. `rule` is the rule's name, or `"step"`, `"~within"` or `"~canon"` for a panic in one of them, and `"~maxStates"`. `trace` is each action from the first state as `Show` writes it, `steps` how many there are, and `state` the state where it happened: for a problem in a step, the state before it. `message` is the whole problem in words, as `verify` prints it: the trace with what each step changed, and the trace as a call of `replay`.
+A problem `verify` found. `rule` is the rule's name, or `"step"`, `"~within"`, `"~canon"` or `"~symmetry"` for a panic in one of them, `"~maxStates"`, and `"~symmetry"` for a problem of its key. `trace` is each action from the first state as `Show` writes it, `steps` how many there are, and `state` the state where it happened: for a problem in a step, the state before it. `message` is the whole problem in words, as `verify` prints it: the trace with what each step changed, and the trace as a call of `replay`.
 */
 pub type problem = {
   rule: string,
@@ -31,7 +32,7 @@ pub type problem = {
 }
 
 /**
-How far a run of `verify` or `sample` went. `states` were stored and `steps` calls of `step` made; every state up to `depth` steps from the first was checked, and `levels` has how many states were first reached at each depth. `complete` is whether every reachable state was checked: `false` when `~maxDepth` left states at that depth unexpanded, or `~maxStates` stopped the run, and always for `sample`. `neverAccepted` has the action constructors `step` accepted in no state. `runs` and `seed` are those of a `sample`, and `None` for `verify`; a sample has no `~maxStates`, and its `maxStates` is 0.
+How far a run of `verify` or `sample` went. `states` were stored and `steps` calls of `step` made; every state up to `depth` steps from the first was checked, and `levels` has how many states were first reached at each depth. `complete` is whether every reachable state was checked: `false` when `~maxDepth` left states at that depth unexpanded, or `~maxStates` stopped the run, and always for `sample`. `neverAccepted` has the action constructors `step` accepted in no state. `runs` and `seed` are those of a `sample`, and `None` for `verify`; a sample has no `~maxStates`, and its `maxStates` is 0. `symmetry` is whether `verify` was given `~symmetry`: each state then stands for every state of its key, and `states` and `levels` count one state per key.
 */
 pub type bounds = {
   states: int,
@@ -44,6 +45,7 @@ pub type bounds = {
   neverAccepted: array<string>,
   runs: option<int>,
   seed: option<int>,
+  symmetry: bool,
 }
 
 // A state found: where it was reached from, by which action, and how many
@@ -53,7 +55,10 @@ type visit<'s> = {state: 's, parent: int, via: int, depth: int}
 
 // A problem as the run finds it: at the visit `at` (-1 for none), by the
 // action `via` (-1 for the state itself), with `detail` the outcome of a
-// step or the message of a panic. It is written out when the run ends.
+// step or the message of a panic. It is written out when the run ends. A
+// `Symmetry` problem is the state the step by `via` from `at` reached, and
+// its `detail` has four lines: the visit stored for that state's key, who
+// tells the two apart, and what it says of each (see `apart`).
 type found = {rule: string, kind: kind, at: int, via: int, detail: string}
 
 // What a run explored, kept for `~alwaysReach` and the readers: each state
@@ -61,13 +66,14 @@ type found = {rule: string, kind: kind, at: int, via: int, detail: string}
 // themselves are not stored, so a run that needs none pays nothing for
 // them. A visit was expanded when it is before `cut` (the first visit met
 // after `~maxStates` stopped the run), not at `~maxDepth`, and within
-// `~within`.
+// `~within`. With `symmetry`, a visit stands for every state of its key.
 type world<'s, 'a, 'e> = {
   visits: array<visit<'s>>,
   actions: array<'a>,
   step: ('s, 'a) => result<'s, 'e>,
   within: option<'s => bool>,
   canon: option<'s => 's>,
+  symmetry: option<'s => 's>,
   maxDepth: option<int>,
   cut: int,
 }
@@ -84,6 +90,7 @@ type model<'s, 'a, 'e> = {
   alwaysReach: array<(string, 's => bool)>,
   within: option<'s => bool>,
   canon: option<'s => 's>,
+  symmetry: option<'s => 's>,
 }
 
 /**
@@ -182,9 +189,11 @@ type source =
   | InStep
   | InWithin
   | InCanon
+  | InSymmetry
 
 // What checking one state found. `movedBy` and `moved` have each step
-// `step` accepted: the action, and the state after it as it is stored.
+// `step` accepted: the action, and the state after it as it is stored;
+// `keys` its key, with `~symmetry`, and is empty without.
 type outcome<'s> = {
   broken: array<int>,
   reached: array<int>,
@@ -192,6 +201,7 @@ type outcome<'s> = {
   expanded: bool,
   movedBy: array<int>,
   moved: array<'s>,
+  keys: array<'s>,
   brokenMoves: array<(int, int, string)>,
   witnessed: array<int>,
   panics: array<(source, int, int, string)>,
@@ -252,6 +262,7 @@ let check = (
   let mut reached = []
   let mut movedBy = []
   let mut moved = []
+  let mut keys = []
   let mut brokenMoves = []
   let mut witnessed = []
   let mut panics = []
@@ -334,15 +345,32 @@ let check = (
       switch r {
       | Ok(next) if safe =>
         switch isolated(() => canonical(m, next)) {
-        | Ok(next) => {
-          movedBy->Array.push(ai)
-          moved->Array.push(next)
-        }
+        | Ok(next) =>
+          switch m.symmetry {
+          | None => {
+            movedBy->Array.push(ai)
+            moved->Array.push(next)
+          }
+          | Some(f) =>
+            switch isolated(() => f(next)) {
+            | Ok(key) => {
+              movedBy->Array.push(ai)
+              moved->Array.push(next)
+              keys->Array.push(key)
+            }
+            | Error(e) => panics->Array.push((InSymmetry, 0, ai, e))
+            }
+          }
         | Error(e) => panics->Array.push((InCanon, 0, ai, e))
         }
       | Ok(next) => {
         movedBy->Array.push(ai)
-        moved->Array.push(canonical(m, next))
+        let stored = canonical(m, next)
+        moved->Array.push(stored)
+        switch m.symmetry {
+        | Some(f) => keys->Array.push(f(stored))
+        | None => ()
+        }
       }
       | Error(_) => ()
       }
@@ -355,6 +383,7 @@ let check = (
     expanded,
     movedBy,
     moved,
+    keys,
     brokenMoves,
     witnessed,
     panics,
@@ -383,6 +412,7 @@ let sourceName = (m: model<'s, 'a, 'e>, from: source, k: int): string =>
   | InStep => "step"
   | InWithin => "~within"
   | InCanon => "~canon"
+  | InSymmetry => "~symmetry"
   }
 
 // How many rules of `~always` and `~moves` there are, by name, and how
@@ -404,14 +434,129 @@ let ruleCount = (m: model<'s, 'a, 'e>, p: pending): (int, int) => {
   (rules, rules - broken->Set.size)
 }
 
+// `f(s)`, or the message of its panic: on a task of its own when `safe`.
+let guarded = (f: 's => 'b, s: 's, safe: bool): result<'b, string> =>
+  if safe { isolated(() => f(s)) } else { Ok(f(s)) }
+
+// How many actions `step` accepts on `state`.
+let acceptedCount = (m: model<'s, 'a, 'e>, state: 's): int => {
+  let mut n = 0
+  for a in m.actions {
+    switch m.step(state, a) {
+    | Ok(_) => n = n + 1
+    | Error(_) => ()
+    }
+  }
+  n
+}
+
+// How many merged states (see `apart`) are compared whole: the first
+// `sampledFirst`, then every `sampledEvery`-th.
+let sampledFirst = 64
+let sampledEvery = 1024
+
+// What tells apart the state `merged` that `~symmetry` gave the key of the
+// visit stored for it, `stored`, a different state: a rule of `~always`
+// still pending (those `p` lists) that does not hold in `merged` and holds
+// in `stored`; and when `whole`, `~within`, how many actions `step`
+// accepts, `~status` and each view of `~views`. The keys of their
+// successors are not compared: a key that leaves two forms of one state
+// apart only costs states. `None` when nothing does; else who tells them
+// apart, and what it says of `merged` and of `stored`, a line each, each
+// to be read after its name ("step", "accepts 3 of the 9 actions"). With
+// `safe`, each call runs on a task of its own: a rule that panics in
+// `merged` and holds in `stored` tells them apart, and a panic in a part
+// compared whole skips that part.
+let apart = (
+  m: model<'s, 'a, 'e>,
+  p: todo,
+  merged: 's,
+  stored: 's,
+  whole: bool,
+  status: option<'s => string>,
+  views: array<(string, 's => string)>,
+  safe: bool,
+): option<string> => {
+  for k in p.always {
+    let (name, rule) = m.always[k]
+    let here = guarded(rule, merged, safe)
+    if here != Ok(true) && guarded(rule, stored, safe) == Ok(true) {
+      let said = switch here {
+      | Error(e) => `panics (${e})`
+      | _ => "is broken"
+      }
+      return Some(`rule "${name}"\n${said}\nholds`)
+    }
+  }
+  if !whole { return None }
+  let inside = (s: 's): string =>
+    switch m.within {
+    | Some(f) => `is ${f(s)}`
+    | None => ""
+    }
+  let accepts = (s: 's): string => {
+    let n = acceptedCount(m, s)
+    `accepts ${n} of the ${m.actions->Array.length} actions`
+  }
+  let mut parts: array<(string, 's => string)> = [
+    ("~within", inside),
+    ("step", accepts),
+  ]
+  switch status {
+  | Some(f) => parts->Array.push(("~status", s => `is "${f(s)}"`))
+  | None => ()
+  }
+  for (name, f) in views {
+    parts->Array.push((`view "${name}"`, s => `is "${f(s)}"`))
+  }
+  for (who, f) in parts {
+    switch (guarded(f, merged, safe), guarded(f, stored, safe)) {
+    | (Ok(here), Ok(there)) if here != there =>
+      return Some(`${who}\n${here}\n${there}`)
+    | _ => ()
+    }
+  }
+  None
+}
+
+// A run that explored nothing, because `~canon` or `~symmetry` panicked on
+// the first state.
+let nothingRun = (m: model<'s, 'a, 'e>, found: array<found>): run<'s> => {
+  visits: [],
+  levels: [],
+  found,
+  steps: 0,
+  complete: false,
+  stopped: -1,
+  cut: 0,
+  accepted: Array.make(m.actions->Array.length, false),
+  pending: {
+    always: [],
+    moves: [],
+    reach: Array.make(m.reach->Array.length, false),
+    reachMove: Array.make(m.reachMove->Array.length, false),
+  },
+  rules: 0,
+  held: 0,
+  witnessed: 0,
+}
+
 // Explores every state reachable from `m.init`. With `safe`, each state is
 // checked on a task of its own, and one that panics is checked again with
-// each call on its own (see `check`).
+// each call on its own (see `check`). With `~symmetry`, a state whose key
+// was seen is not stored: the first state found with a key stands for
+// every state of it, as `step` made it, so that every trace is a run of
+// `step`. A state left out so (a merged state) that is not the one stored
+// is checked against it by `apart`, every one with the rules of `~always`
+// still pending and some whole; what tells them apart is a `Symmetry`
+// problem, reported once. `status` and `views` are only for `apart`.
 let explore = (
   m: model<'s, 'a, 'e>,
   maxStates: int,
   maxDepth: option<int>,
   safe: bool,
+  status: option<'s => string>,
+  views: array<(string, 's => string)>,
 ): run<'s> where 's: Hash, 's: Eq, 'e: Show => {
   let mut found = []
   let first = if safe {
@@ -425,27 +570,26 @@ let explore = (
   } else {
     Some(canonical(m, m.init))
   }
-  let Some(first) = first else {
-    return {
-      visits: [],
-      levels: [],
-      found,
-      steps: 0,
-      complete: false,
-      stopped: -1,
-      cut: 0,
-      accepted: Array.make(m.actions->Array.length, false),
-      pending: {
-        always: [],
-        moves: [],
-        reach: Array.make(m.reach->Array.length, false),
-        reachMove: Array.make(m.reachMove->Array.length, false),
-      },
-      rules: 0,
-      held: 0,
-      witnessed: 0,
+  let Some(first) = first else { return nothingRun(m, found) }
+  let symmetric = m.symmetry->Option.isSome
+  let mut seen = Set.make()
+  // With `~symmetry`, the visit stored for each key.
+  let mut index: Map.t<'s, int> = Map.make()
+  switch m.symmetry {
+  | None => seen->Set.add(first)
+  | Some(f) =>
+    switch guarded(f, first, safe) {
+    | Ok(key) => index->Map.set(key, 0)
+    | Error(e) => {
+      found->Array.push(finding("~symmetry", Panic, -1, -1, e))
+      return nothingRun(m, found)
+    }
     }
   }
+  // How many merged states were met, and whether a `Symmetry` problem is
+  // still to be found.
+  let mut merges = 0
+  let mut watching = symmetric
   let mut p: pending = {
     always: Array.make(m.always->Array.length, true),
     moves: Array.make(m.moves->Array.length, true),
@@ -453,8 +597,6 @@ let explore = (
     reachMove: Array.make(m.reachMove->Array.length, true),
   }
   let mut todo = openOf(p)
-  let mut seen = Set.make()
-  seen->Set.add(first)
   let start: visit<'s> = {state: first, parent: -1, via: -1, depth: 0}
   let mut visits = [start]
   let mut levels = [1]
@@ -537,20 +679,70 @@ let explore = (
       }
     }
     if changed { todo = openOf(p) }
-    for j in 0 to o.moved->Array.length - 1 {
-      let ai = o.movedBy[j]
-      let next = o.moved[j]
-      accepted[ai] = true
-      if stopped < 0 && !seen->Set.has(next) {
-        if visits->Array.length < maxStates {
-          seen->Set.add(next)
-          let v: visit<'s> = {state: next, parent: i, via: ai, depth: depth + 1}
-          visits->Array.push(v)
-          if levels->Array.length <= depth + 1 { levels->Array.push(0) }
-          levels[depth + 1] = levels[depth + 1] + 1
-        } else {
-          stopped = depth
-          complete = false
+    if symmetric {
+      for j in 0 to o.moved->Array.length - 1 {
+        let ai = o.movedBy[j]
+        let next = o.moved[j]
+        accepted[ai] = true
+        if stopped < 0 {
+          switch index->Map.get(o.keys[j]) {
+          | None =>
+            if visits->Array.length < maxStates {
+              index->Map.set(o.keys[j], visits->Array.length)
+              let v: visit<'s> = {
+                state: next,
+                parent: i,
+                via: ai,
+                depth: depth + 1,
+              }
+              visits->Array.push(v)
+              if levels->Array.length <= depth + 1 { levels->Array.push(0) }
+              levels[depth + 1] = levels[depth + 1] + 1
+            } else {
+              stopped = depth
+              complete = false
+            }
+          | Some(at) =>
+            if watching && next != visits[at].state {
+              merges = merges + 1
+              let whole = merges <= sampledFirst || merges % sampledEvery == 0
+              let stored = visits[at].state
+              let still = todo
+              switch apart(m, still, next, stored, whole, status, views, safe) {
+              | Some(what) => {
+                found
+                ->Array.push(
+                  finding("~symmetry", Symmetry, i, ai, `${at}\n${what}`),
+                )
+                watching = false
+              }
+              | None => ()
+              }
+            }
+          }
+        }
+      }
+    } else {
+      for j in 0 to o.moved->Array.length - 1 {
+        let ai = o.movedBy[j]
+        let next = o.moved[j]
+        accepted[ai] = true
+        if stopped < 0 && !seen->Set.has(next) {
+          if visits->Array.length < maxStates {
+            seen->Set.add(next)
+            let v: visit<'s> = {
+              state: next,
+              parent: i,
+              via: ai,
+              depth: depth + 1,
+            }
+            visits->Array.push(v)
+            if levels->Array.length <= depth + 1 { levels->Array.push(0) }
+            levels[depth + 1] = levels[depth + 1] + 1
+          } else {
+            stopped = depth
+            complete = false
+          }
         }
       }
     }
@@ -612,15 +804,25 @@ let constructor = (text: string): string =>
   }
 
 // What a run covered, for its texts: "every reachable state" or "every
-// state up to 10 steps".
-let scope = (b: bounds, stopped: bool, within: bool): string =>
-  if stopped || !b.complete {
+// state up to 10 steps", then " up to ~symmetry" (", up to ~symmetry"
+// after a depth) when it was given one.
+let scope = (b: bounds, stopped: bool, within: bool): string => {
+  let short = stopped || !b.complete
+  let covered = if short {
     `every state up to ${stepsText(b.depth)}`
   } else if within {
     "every reachable state within ~within"
   } else {
     "every reachable state"
   }
+  if !b.symmetry {
+    covered
+  } else if short {
+    `${covered}, up to ~symmetry`
+  } else {
+    `${covered} up to ~symmetry`
+  }
+}
 
 // "A", "A and B", "A, B and C".
 let listed = (names: array<string>): string => {
@@ -741,13 +943,16 @@ let viewsOf = (
 // state not stored (or not looked up, without `links`); -3 when `step` or
 // `~canon` panicked, which `verify` took as rejected. With a `status`, each
 // step has a text: the status after an accepted step, or the error of a
-// rejected one as `Show` writes it.
+// rejected one as `Show` writes it. With `~symmetry` and links, a step is
+// linked to the visit stored for its key, and `merged` has for each step
+// whether it reached another state than that visit's; it is empty without.
 type graph = {
   expanded: array<bool>,
   first: array<int>,
   action: array<int>,
   dest: array<int>,
   text: array<string>,
+  merged: array<bool>,
 }
 
 // `step` on `state`, and the state after it as it is stored.
@@ -773,8 +978,23 @@ let tryAgain = (
 ): graph where 's: Hash, 's: Eq, 'e: Show => {
   let n = w.visits->Array.length
   let mut index: Map.t<'s, int> = Map.make()
-  if links {
-    for i in 0 to n - 1 { index->Map.set(w.visits[i].state, i) }
+  // With `~symmetry`, the visits are found by their keys.
+  let keyed = switch w.symmetry {
+  | Some(f) if links => Some(f)
+  | _ => None
+  }
+  switch keyed {
+  | Some(f) =>
+    for i in 0 to n - 1 {
+      switch guarded(f, w.visits[i].state, safe) {
+      | Ok(key) => index->Map.set(key, i)
+      | Error(_) => ()
+      }
+    }
+  | None =>
+    if links {
+      for i in 0 to n - 1 { index->Map.set(w.visits[i].state, i) }
+    }
   }
   let texts = status->Option.isSome
   let mut expanded = Array.make(n, false)
@@ -782,6 +1002,7 @@ let tryAgain = (
   let mut action = []
   let mut dest = []
   let mut text = []
+  let mut merged = []
   for i in 0 to n - 1 {
     first->Array.push(action->Array.length)
     let here: visit<'s> = w.visits[i]
@@ -818,19 +1039,35 @@ let tryAgain = (
         switch tried {
         | Some(Ok(next)) => {
           let mut j = -2
-          if links { j = index->Map.get(next)->Option.getOr(-2) }
+          switch keyed {
+          | Some(f) =>
+            switch guarded(f, next, safe) {
+            | Ok(key) => {
+              j = index->Map.get(key)->Option.getOr(-2)
+              merged->Array.push(j >= 0 && next != w.visits[j].state)
+            }
+            | Error(_) => {
+              j = -3
+              merged->Array.push(false)
+            }
+            }
+          | None => if links { j = index->Map.get(next)->Option.getOr(-2) }
+          }
           dest->Array.push(j)
           switch status {
+          | Some(_) if j == -3 => text->Array.push("")
           | Some(f) => text->Array.push(f(next))
           | None => ()
           }
         }
         | Some(Error(e)) => {
           dest->Array.push(-1)
+          if keyed->Option.isSome { merged->Array.push(false) }
           if texts { text->Array.push(`${e}`) }
         }
         | None => {
           dest->Array.push(-3)
+          if keyed->Option.isSome { merged->Array.push(false) }
           if texts { text->Array.push("") }
         }
         }
@@ -838,9 +1075,14 @@ let tryAgain = (
     }
   }
   first->Array.push(action->Array.length)
-  let g: graph = {expanded, first, action, dest, text}
+  let g: graph = {expanded, first, action, dest, text, merged}
   g
 }
+
+// Whether the step `e` of `g` reached a state other than the visit it is
+// linked to, which then only has its key (see `graph`).
+let mergedAt = (g: graph, e: int): bool =>
+  g.merged->Array.length > 0 && g.merged[e]
 
 // The steps of `w`, tried again as `tryAgain` says: first all on one task,
 // and only when that panics, each call on its own.
@@ -1594,6 +1836,39 @@ let changesTo = (
   out
 }
 
+// The state of a `Symmetry` problem, the one the step by `f.via` from the
+// visit `f.at` reached, and the problem in words: the trace to it, what
+// tells it apart from the state stored for its key, and that state.
+let mergedOf = (
+  w: world<'s, 'a, 'e>,
+  f: found,
+  trace: array<string>,
+): (string, string) where 's: Show, 's: Eq, 'e: Show => {
+  let parts = f.detail->String.split("\n")
+  let stored = switch Int.parse(parts[0]) {
+  | Some(at) => `${w.visits[at].state}`
+  | None => ""
+  }
+  let a = w.actions[f.via]
+  let state = switch isolated(() => attempt(w, w.visits[f.at].state, a)) {
+  | Ok(Ok(after)) => `${after}`
+  | _ => ""
+  }
+  let n = trace->Array.length
+  let who = parts[1]
+  let here = parts[2]
+  let there = parts[3]
+  let head = `~symmetry gives one key to states that ${who} tells apart: ${who} ${here} in the state after ${stepsText(n)}, and ${there} in the state stored for its key, found first. Give such states different keys: a key may only rename ids that step, the rules, ~within, ~status and ~actions treat alike, and must keep the rest of the state:`
+  let mut lines = [head]
+  for line in stepLines(trace, changesTo(w, f.at, f.via)) {
+    lines->Array.push(line)
+  }
+  lines->Array.push(`    state: ${state}`)
+  lines->Array.push(`    stored for its key: ${stored}`)
+  for line in replayLines(trace) { lines->Array.push(line) }
+  (state, lines->Array.join("\n"))
+}
+
 // What `verify` and `sample` make of what their run found: the bounds,
 // `~alwaysReach`, each problem in words with its trace, the rules by name,
 // and the report; the first line, the warning and the problems are
@@ -1639,6 +1914,7 @@ let finish = (
     neverAccepted: names->Array.filter(n => !taken->Set.has(n)),
     runs: sampled->Option.map(((runs, _, _)) => runs),
     seed: sampled->Option.map(((_, _, seed)) => seed),
+    symmetry: m.symmetry->Option.isSome,
   }
   let w: world<'s, 'a, 'e> = {
     visits: run.visits,
@@ -1646,6 +1922,7 @@ let finish = (
     step: m.step,
     within,
     canon: m.canon,
+    symmetry: m.symmetry,
     maxDepth,
     cut: run.cut,
   }
@@ -1693,13 +1970,20 @@ let finish = (
     } else {
       []
     }
-    let state = if f.at >= 0 { `${run.visits[f.at].state}` } else { "" }
+    let (state, merged) = if f.kind == Symmetry {
+      mergedOf(w, f, trace)
+    } else if f.at >= 0 {
+      (`${run.visits[f.at].state}`, "")
+    } else {
+      ("", "")
+    }
     let n = trace->Array.length
     let story = (label: string): string => {
       let changes = changesTo(w, f.at, f.via)
       traceStory(trace, changes, label, state)
     }
     let message = switch f.kind {
+    | Symmetry => merged
     | Always =>
       `rule "${f.rule}" is broken after ${stepsText(n)}:\n${story("state")}`
     | Move =>
@@ -1830,7 +2114,9 @@ let finish = (
 /**
 `verify(~init, ~actions, ~step, ...)` checks every state reachable from `init` by trying every action of `actions` in every state it reaches, breadth first, and returns its `report`. Each rule is a name and a function, and all are optional: `~always` must be true in every reached state, `~moves` for every step tried, `(before, action, what step returned)`, rejected ones too; `~reach` must be true in at least one reached state, and `~reachMove` for at least one step tried. `~alwaysReach` must be reachable from every reached state: from each, some state where it is true can still be reached, in zero steps or more. One run reports every rule broken, each once, with its own shortest trace; read them with `problems`. A function named `verify...` in a test file that returns the report is a model check, which fails when the report has a problem; in a `test...` function, fail the test with `Test.equal(Formal.problems(report), [])`.
 
-The bounds: a state outside `~within` is checked but not expanded. With `~maxDepth=n` the states `n` steps away are checked but not expanded, and the run says "every state up to n steps". `~maxStates` (1,000,000 when left out) is how many states may be stored; a run that needs more stops with a `TooManyStates` problem. `~canon` is applied to every state before it is compared and stored. A panic in `step`, a rule, `~within` or `~canon` is a `Panic` problem with its trace, and the run goes on. A state that was not expanded may have steps to a goal of `~alwaysReach` that nobody tried, so it is taken as able to reach one: a rule of `~alwaysReach` is broken only when that is certain within what was explored. Only a run given `~alwaysReach` tries the steps a second time, to search back from the goals.
+The bounds: a state outside `~within` is checked but not expanded. With `~maxDepth=n` the states `n` steps away are checked but not expanded, and the run says "every state up to n steps". `~maxStates` (1,000,000 when left out) is how many states may be stored; a run that needs more stops with a `TooManyStates` problem. `~canon` is applied to every state before it is compared and stored: it forgets what no rule reads, such as the effects of the last step, and must not rename ids, since the next step would then name them by their new names and a trace would not be a run of `step`. A panic in `step`, a rule, `~within`, `~canon` or `~symmetry` is a `Panic` problem with its trace, and the run goes on.
+
+`~symmetry` gives a state its key, for ids that are interchangeable (fresh ids no rule names): two states with one key are explored once, and the run says "up to ~symmetry". The first state found with a key stands for every state of it, stored, shown, checked and stepped from as `step` (and `~canon`) made it; the key is never shown or stepped from, so every trace is a run of `step`, and a key that leaves two forms of one state apart only costs states. A key can be written by hand, renaming the ids in an order the state decides (by the ticket each holds, say). It is sound when `step`, the rules, `~within`, `~status` and `~actions` treat the ids it renames alike. Two checks catch a key that is not: every state left out for its key is checked with the rules of `~always` still pending, and some (the first 64, then every 1024th) are compared with the state stored for their key by `~within`, how many actions `step` accepts, `~status` and each view; a difference is a `Symmetry` problem whose rule is `"~symmetry"`, with the trace to the state left out. Steps from a state left out are not tried, so neither check sees a rule of `~moves`, a witness or a step that tells the two apart only later. A state that was not expanded may have steps to a goal of `~alwaysReach` that nobody tried, so it is taken as able to reach one: a rule of `~alwaysReach` is broken only when that is certain within what was explored. Only a run given `~alwaysReach` tries the steps a second time, to search back from the goals.
 
 `~status` names the status of a state and `~title` the model; the report keeps them for `page`, `table`, `diagram` and `paths`, which then need neither, and for `hex verify`, which writes the page of each model check. `~views` names several statuses of one state, each with a name, for a model of several machines, such as an app that keeps many orders in a `Map`: `~views=[("order 1", app => statusOf(app, 1)), ("session s1", app => sessionOf(app, "s1"))]`. The page draws a table and a diagram for each view, after those of `~status`, with only the view's moves: a view is one part of the state, and most steps are another machine's, so a step that leaves the view's status as it was, a rejection and a panic are not drawn. Its columns are named by the constructors in what `Show` writes for the action, without their values (`Browser("s1", OnOrder(1, Checkout))` is `Browser OnOrder Checkout`), and a column that never moves the view is left out. A view's function can be passed to `table`, `diagram` and `paths` as their `~status`, which draw it as a status. Two views of one name, or a view with an empty name, panic. `verify` draws nothing itself, so a view costs `hex test` nothing.
 
@@ -1874,6 +2160,7 @@ pub let verify = (
   ~maxStates: option<int>=?,
   ~maxDepth: option<int>=?,
   ~canon: option<'s => 's>=?,
+  ~symmetry: option<'s => 's>=?,
   ~status: option<'s => string>=?,
   ~views: option<array<(string, 's => string)>>=?,
   ~title: option<string>=?,
@@ -1890,11 +2177,14 @@ pub let verify = (
     alwaysReach: alwaysReach->Option.getOr([]),
     within,
     canon,
+    symmetry,
   }
   let limit = maxStates->Option.getOr(1000000)
-  let run = switch isolated(() => explore(m, limit, maxDepth, false)) {
+  let run = switch isolated(
+    () => explore(m, limit, maxDepth, false, status, views),
+  ) {
   | Ok(run) => run
-  | Error(_) => explore(m, limit, maxDepth, true)
+  | Error(_) => explore(m, limit, maxDepth, true, status, views)
   }
   finish(m, run, maxDepth, limit, None, status, title, views)
 }
@@ -2492,6 +2782,7 @@ pub let sample = (
     alwaysReach: [],
     within,
     canon,
+    symmetry: None,
   }
   let run = switch isolated(() => wander(m, runs, most, seed, false)) {
   | Ok(run) => run
@@ -2501,7 +2792,7 @@ pub let sample = (
 }
 
 /**
-`problems(report)` returns what `verify` found: a run stopped by `~maxStates`, then each rule broken and each panic in the order the search met them, then each rule of `~alwaysReach` broken, then each witness never reached. It is empty when every rule holds within the bounds; `bounds` says what those were.
+`problems(report)` returns what `verify` found: a run stopped by `~maxStates`, then each rule broken, each panic and a problem of `~symmetry` in the order the search met them, then each rule of `~alwaysReach` broken, then each witness never reached. It is empty when every rule holds within the bounds; `bounds` says what those were.
 
 ## Examples
 
@@ -2652,6 +2943,7 @@ let stepsOf = (r: report<'s, 'a, 'e>): graph where 's: Hash, 's: Eq, 'e: Show =>
 
 // The drawing by `status` from the steps of `stepsOf`: what `drawingOf`
 // returns, with `step` called again only for a step to a state not stored,
+// or with `~symmetry` to a state other than the one stored for its key,
 // and drawn as a view when `view` is.
 let drawingFrom = (
   r: report<'s, 'a, 'e>,
@@ -2667,9 +2959,9 @@ let drawingFrom = (
   for i in 0 to n - 1 {
     for e in steps.first[i] to steps.first[i + 1] - 1 {
       let d = steps.dest[e]
-      if d >= 0 {
+      if d >= 0 && !mergedAt(steps, e) {
         text[e] = each[d]
-      } else if d == -2 {
+      } else if d >= 0 || d == -2 {
         let a = w.actions[steps.action[e]]
         switch attempt(w, w.visits[i].state, a) {
         | Ok(next) => text[e] = status(next)
@@ -3147,7 +3439,9 @@ let sequencesOf = (
       taken->Array.push(g.action[e])
       let _ = left
       ->Set.delete(`${each[at]}\n${names[g.action[e]]}\n${g.text[e]}`)
-      at = g.dest[e]
+      // A step into the key of a visit that is another state ends the
+      // sequence, so that it stays a run of `step` (`~symmetry`).
+      at = if mergedAt(g, e) { -1 } else { g.dest[e] }
       e = uncovered(g, each, names, left, at)
     }
     out->Array.push(taken)
@@ -3156,7 +3450,7 @@ let sequencesOf = (
 }
 
 /**
-`paths(report, ~status)` returns sequences of actions from the first state that between them take every move at least once, where a move is a status before, an action constructor and a status after, of a step accepted in a state that was expanded (see `table`). Each sequence replays without a rejection (see `replay`). Each is the shortest trace to the first state with a move not yet taken, then that move and from there more moves not yet taken while there are any. With `~canon`, a sequence is a trace through the states as stored, as each trace `verify` prints is. Without `~status`, the one given to `verify` is used, and with neither `paths` panics.
+`paths(report, ~status)` returns sequences of actions from the first state that between them take every move at least once, where a move is a status before, an action constructor and a status after, of a step accepted in a state that was expanded (see `table`). Each sequence replays without a rejection (see `replay`). Each is the shortest trace to the first state with a move not yet taken, then that move and from there more moves not yet taken while there are any. With `~canon`, a sequence is a trace through the states as stored, as each trace `verify` prints is. With `~symmetry`, a sequence ends with a step to a state that only the key of a stored state stands for, so that each is a run of `step`; its moves are still taken. Without `~status`, the one given to `verify` is used, and with neither `paths` panics.
 
 ## Examples
 
@@ -3404,8 +3698,11 @@ pub let follow = (
         if !same {
           first = Some(differenceOf(k + 1, done, states, false, a, want, got))
         } else {
+          // A step to a state only the key of a visit stands for
+          // (`~symmetry`) is followed as one to a state not stored.
           let next = if v >= 0 && g.expanded[v] {
-            g.dest[g.first[v] + ai]
+            let e = g.first[v] + ai
+            if mergedAt(g, e) { -2 } else { g.dest[e] }
           } else {
             -2
           }
@@ -3600,6 +3897,7 @@ let problemName = (p: problem): string =>
   switch p.kind {
   | Reach | ReachMove => `witness "${p.rule}"`
   | TooManyStates => "~maxStates"
+  | Symmetry => "~symmetry"
   | Panic =>
     if p.rule == "step" || p.rule->String.startsWith("~") {
       `a panic in ${p.rule}`
@@ -3742,20 +4040,22 @@ let checkJson = (
   title: string,
 ): string where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
   let b = r.bounds
-  let bounds = jsonObject(
-    [
-      ("states", `${b.states}`),
-      ("steps", `${b.steps}`),
-      ("depth", `${b.depth}`),
-      ("levels", jsonList(b.levels->Array.map(n => `${n}`))),
-      ("complete", `${b.complete}`),
-      ("maxDepth", jsonOptional(b.maxDepth)),
-      ("maxStates", `${b.maxStates}`),
-      ("neverAccepted", jsonTexts(b.neverAccepted)),
-      ("runs", jsonOptional(b.runs)),
-      ("seed", jsonOptional(b.seed)),
-    ],
-  )
+  let mut boundFields = [
+    ("states", `${b.states}`),
+    ("steps", `${b.steps}`),
+    ("depth", `${b.depth}`),
+    ("levels", jsonList(b.levels->Array.map(n => `${n}`))),
+    ("complete", `${b.complete}`),
+    ("maxDepth", jsonOptional(b.maxDepth)),
+    ("maxStates", `${b.maxStates}`),
+    ("neverAccepted", jsonTexts(b.neverAccepted)),
+    ("runs", jsonOptional(b.runs)),
+    ("seed", jsonOptional(b.seed)),
+  ]
+  // Only a run given `~symmetry` says so, so that the document of one
+  // without is as it was.
+  if b.symmetry { boundFields->Array.push(("symmetry", "true")) }
+  let bounds = jsonObject(boundFields)
   let mut rules = []
   for (k, rule) in r.rules->Array.entries {
     let result = ruleResult(r, rule)
@@ -4125,6 +4425,7 @@ let kindText = (k: kind): string =>
   | AlwaysReach => "~alwaysReach"
   | Panic => "panic"
   | TooManyStates => "~maxStates"
+  | Symmetry => "~symmetry"
   }
 
 // The first line of a problem's message, without the colon before its

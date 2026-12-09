@@ -1,0 +1,12 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: names.stdout
+---
+Formal.verify checked every reachable state within ~within up to ~symmetry, 64 states and 414 steps, at most 9 deep: 1 rule holds, no witnesses
+
+~symmetry gives one key to states that step tells apart: step accepts 3 of the 9 actions in the state after 1 step, and accepts 4 of the 9 actions in the state stored for its key, found first. Give such states different keys: a key may only rename ids that step, the rules, ~within, ~status and ~actions treat alike, and must keep the rest of the state:
+    1. Open(B)   held[B]: + 1, next: 1 → 2
+    state: {held: Map.fromEntries([(B, 1)]), token: None, next: 2}
+    stored for its key: {held: Map.fromEntries([(A, 1)]), token: None, next: 2}
+    replay: Formal.replay(~init, ~step, ~actions=[Open(B)])
+ok    formal-symmetry  1 test  <t>

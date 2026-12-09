@@ -1,0 +1,6 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: "summaries.join(\"\\n\")"
+---
+Formal.verify checked every reachable state within ~within, 500 states and 3069 steps, at most 9 deep: 3 of 5 rules broken, no witnesses
+Formal.verify checked every reachable state within ~within up to ~symmetry, 98 states and 639 steps, at most 9 deep: 3 of 5 rules broken, no witnesses

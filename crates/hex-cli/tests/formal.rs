@@ -170,6 +170,7 @@ let testACorrectDoorHasNoProblems = () => {
       neverAccepted: ["Kick"],
       runs: None,
       seed: None,
+      symmetry: false,
     },
   )
 }
@@ -3032,6 +3033,345 @@ fn formal_follow_finds_where_a_system_differs_from_its_model() {
     let neither = run("testNeitherStatusNorViews");
     assert_eq!(neither.status, 1, "{}", neither.stdout);
     insta::assert_snapshot!("follow_neither", neither.stdout);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Three interchangeable ids, each opened with a fresh ticket and closed
+/// again, for `~symmetry` (D267 (al)): `key` renames them in the order of
+/// their tickets; `keyRenumbers` also renumbers the tickets, which merges
+/// states a rule on tickets tells apart; `stepNamesA` lets only `A` grab.
+const IDS: &str = r#"// Three interchangeable ids, each opened with a fresh ticket and closed
+// again, and a token one held id may grab.
+pub type id = A | B | C
+
+pub type t = {held: Map.t<id, int>, token: option<id>, next: int}
+
+pub type action = Open(id) | Close(id) | Grab(id)
+
+pub type error = AlreadyOpen(id) | NotOpen(id) | Taken
+
+pub let ids = [A, B, C]
+
+pub let init: t = {held: Map.make(), token: None, next: 1}
+
+pub let actions: array<action> =
+  ids
+  ->Array.map(i => Open(i))
+  ->Array.concat(ids->Array.map(i => Close(i)))
+  ->Array.concat(ids->Array.map(i => Grab(i)))
+
+pub let step = (s: t, a: action): result<t, error> =>
+  switch a {
+  | Open(i) =>
+    if s.held->Map.has(i) {
+      Error(AlreadyOpen(i))
+    } else {
+      let mut h = s.held
+      h->Map.set(i, s.next)
+      Ok({...s, held: h, next: s.next + 1})
+    }
+  | Close(i) =>
+    if s.held->Map.has(i) {
+      let mut h = s.held
+      let _ = h->Map.delete(i)
+      let token = if s.token == Some(i) { None } else { s.token }
+      Ok({...s, held: h, token})
+    } else {
+      Error(NotOpen(i))
+    }
+  | Grab(i) =>
+    if !s.held->Map.has(i) {
+      Error(NotOpen(i))
+    } else if s.token != None {
+      Error(Taken)
+    } else {
+      Ok({...s, token: Some(i)})
+    }
+  }
+
+// Only A may take the token: a model that names one id.
+pub let stepNamesA = (s: t, a: action): result<t, error> =>
+  switch a {
+  | Grab(i) if i != A => Error(Taken)
+  | _ => step(s, a)
+  }
+
+pub let within = (s: t): bool => s.next <= 5
+
+let tickets = (s: t): array<int> =>
+  s.held->Map.values->Array.toSorted((x, y) => compare(x, y))
+
+pub let pairTwoThree = (s: t): bool => tickets(s) == [2, 3]
+
+pub let tokenOnTwo = (s: t): bool =>
+  tickets(s) == [2, 3]
+    && switch s.token {
+    | Some(i) => s.held->Map.get(i) == Some(2)
+    | None => false
+    }
+
+pub let tokenHeld = (s: t): bool =>
+  switch s.token {
+  | Some(i) => s.held->Map.has(i)
+  | None => true
+  }
+
+pub let ticketsAtMostThree = (s: t): bool =>
+  tickets(s)->Array.every(v => v <= 3)
+
+let signature = (s: t, i: id): (int, int) =>
+  switch s.held->Map.get(i) {
+  | Some(v) => (0, v)
+  | None => (1, 0)
+  }
+
+let renamed = (s: t, order: array<id>): t => {
+  let rename = (x: id): id =>
+    switch order->Array.indexOf(x) {
+    | Some(k) => ids[k]
+    | None => x
+    }
+  let entries = s.held->Map.entries->Array.map(((k, v)) => (rename(k), v))
+  {...s, held: Map.fromEntries(entries), token: s.token->Option.map(rename)}
+}
+
+// The key: ids renamed in the order of their tickets, free ones last.
+pub let key = (s: t): t => {
+  let order = ids->Array.toSorted((x, y) => compare(signature(s, x), signature(s, y)))
+  if order == ids { s } else { renamed(s, order) }
+}
+
+// A wrong key: it also renumbers the tickets 1, 2, ... in their order,
+// so it merges states that the rule on tickets 2 and 3 tells apart.
+pub let keyRenumbers = (s: t): t => {
+  let k = key(s)
+  let order = tickets(k)
+  let rank = (v: int): int => order->Array.indexOf(v)->Option.getOr(0) + 1
+  let entries = k.held->Map.entries->Array.map(((i, v)) => (i, rank(v)))
+  {...k, held: Map.fromEntries(entries)}
+}
+"#;
+
+/// The checks of `~symmetry` on the ids.
+const IDS_CHECKS: &str = r#"let rules = [
+  ("never tickets 2 and 3", (s: t) => !pairTwoThree(s)),
+  ("never the token on ticket 2 beside 3", (s: t) => !tokenOnTwo(s)),
+  ("no ticket above 3", ticketsAtMostThree),
+  ("token on a held id", tokenHeld),
+]
+
+let allClosed = ("all can be closed", (s: t) => s.held->Map.size == 0)
+
+let status = (s: t) => `held${s.held->Map.size}`
+
+let checkWith = (symmetry: option<t => t>) =>
+  switch symmetry {
+  | Some(f) =>
+    Formal.verify(
+      ~init,
+      ~actions,
+      ~step,
+      ~always=rules,
+      ~alwaysReach=[allClosed],
+      ~within,
+      ~symmetry=f,
+      ~status,
+    )
+  | None =>
+    Formal.verify(
+      ~init,
+      ~actions,
+      ~step,
+      ~always=rules,
+      ~alwaysReach=[allClosed],
+      ~within,
+      ~status,
+    )
+  }
+
+let actionOf = (text: string): action =>
+  switch actions->Array.find(a => `${a}` == text) {
+  | Some(a) => a
+  | None => panic(`no action ${text}`)
+  }
+
+let ruleOf = (name: string): (t => bool) =>
+  switch rules->Array.find(((n, _)) => n == name) {
+  | Some((_, rule)) => rule
+  | None => panic(`no rule ${name}`)
+  }
+
+let testFewerStatesTheSameRulesAndRealTraces = () => {
+  let plain = checkWith(None)
+  let sym = checkWith(Some(key))
+  Test.equal((Formal.bounds(plain).states, Formal.bounds(sym).states), (500, 98))
+  Test.equal(
+    (Formal.bounds(plain).symmetry, Formal.bounds(sym).symmetry),
+    (false, true),
+  )
+  let named = (r: Formal.report<t, action, error>) =>
+    Formal.problems(r)->Array.map(p => (p.rule, p.kind))
+  Test.equal(named(sym), named(plain))
+  Test.equal(named(sym)->Array.length, 3)
+  // Every trace is a run of `step` alone, which ends where its rule is
+  // broken.
+  for p in Formal.problems(sym) {
+    let acts = p.trace->Array.map(actionOf)
+    switch Formal.replay(~init, ~step, ~actions=acts) {
+    | Ok(s) => {
+      Test.equal(ruleOf(p.rule)(s), false)
+      Test.equal(`${s}`, p.state)
+    }
+    | Error(e) => Test.fatal(`${p.rule}: step ${e.at} rejected with ${e.error}`)
+    }
+  }
+}
+
+let testPathsAndFollowAreRunsOfStep = () => {
+  let sym = checkWith(Some(key))
+  let sequences = Formal.paths(sym)
+  Test.equal(sequences->Array.length > 0, true)
+  for actions in sequences {
+    switch Formal.replay(~init, ~step, ~actions) {
+    | Ok(_) => ()
+    | Error(e) => Test.fatal(`${actions}: step ${e.at} rejected with ${e.error}`)
+    }
+  }
+  // A system that is exactly `step`.
+  let start = () => Shared.make(init)
+  let send = (system: Shared.t<t>, a: action): option<string> =>
+    switch step(Shared.get(system), a) {
+    | Ok(next) => {
+      let _ = system->Shared.update(_ => next)
+      Some(`ok ${next}`)
+    }
+    | Error(e) => Some(`error ${e}`)
+    }
+  let expect = (_: t, _: action, after: result<t, error>): string =>
+    switch after {
+    | Ok(s) => `ok ${s}`
+    | Error(e) => `error ${e}`
+    }
+  Test.equal(Formal.follow(sym, ~start, ~send, ~expect), [])
+}
+
+// The rule on tickets 1 and 3 is broken only in states that the wrong key
+// gives the key of a state where it holds, found first.
+let oneAndThree = (
+  "never tickets 1 and 3",
+  (s: t) => s.held->Map.values->Array.toSorted((x, y) => compare(x, y)) != [1, 3],
+)
+
+let testAWrongKeyIsAProblem = () => {
+  let wrong = Formal.verify(
+    ~init,
+    ~actions,
+    ~step,
+    ~always=[oneAndThree],
+    ~within,
+    ~symmetry=keyRenumbers,
+  )
+  let found = Formal.problems(wrong)->Array.map(p => (p.rule, p.kind, p.trace))
+  let trace = ["Open(A)", "Open(B)", "Open(C)", "Close(B)"]
+  Test.equal(found, [("~symmetry", Formal.Symmetry, trace)])
+  // The right key finds the rule broken, with the same trace.
+  let right = Formal.verify(
+    ~init,
+    ~actions,
+    ~step,
+    ~always=[oneAndThree],
+    ~within,
+    ~symmetry=key,
+  )
+  let found = Formal.problems(right)->Array.map(p => (p.rule, p.kind, p.trace))
+  Test.equal(found, [("never tickets 1 and 3", Formal.Always, trace)])
+}
+
+let testAStepThatNamesAnIdIsAProblem = () => {
+  let report = Formal.verify(
+    ~init,
+    ~actions,
+    ~step=stepNamesA,
+    ~always=[("token on a held id", tokenHeld)],
+    ~within,
+    ~symmetry=key,
+    ~status,
+  )
+  let found = Formal.problems(report)->Array.map(p => (p.rule, p.kind, p.trace))
+  Test.equal(found, [("~symmetry", Formal.Symmetry, ["Open(B)"])])
+}
+
+// A model check that holds, for `hex verify`.
+let verifyTheToken = () =>
+  Formal.verify(
+    ~init,
+    ~actions,
+    ~step,
+    ~always=[("token on a held id", tokenHeld)],
+    ~within,
+    ~maxDepth=3,
+    ~symmetry=key,
+    ~status,
+    ~title="Ids",
+  )
+"#;
+
+#[test]
+fn formal_symmetry_explores_one_state_per_key() {
+    // D267 (al): `~symmetry` gives a state its key; the first state found
+    // with a key stands for it, so every trace, sequence and step followed
+    // is a run of `step`, and a wrong key is a problem.
+    let dir = package(
+        "formal-symmetry",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/ids.hex", IDS),
+            ("src/ids.test.hex", IDS_CHECKS),
+        ],
+    );
+    let run = |test: &str| hex_test_with(&dir, &["-run", test]);
+    let fewer = run("testFewerStatesTheSameRulesAndRealTraces");
+    assert_eq!(fewer.stderr, "");
+    assert_eq!(fewer.status, 0, "{}", fewer.stdout);
+    // The summary line says how far the run went, up to `~symmetry`.
+    let summaries: Vec<&str> = fewer
+        .stdout
+        .lines()
+        .filter(|line| line.starts_with("Formal.verify"))
+        .collect();
+    insta::assert_snapshot!("symmetry_summary", summaries.join("\n"));
+    let paths = run("testPathsAndFollowAreRunsOfStep");
+    assert_eq!(paths.status, 0, "{}", paths.stdout);
+    assert!(
+        paths
+            .stdout
+            .contains(": the system did what the model says\n"),
+        "{}",
+        paths.stdout
+    );
+    let wrong = run("testAWrongKeyIsAProblem");
+    assert_eq!(wrong.status, 0, "{}", wrong.stdout);
+    insta::assert_snapshot!("symmetry_wrong_key", wrong.stdout);
+    let names = run("testAStepThatNamesAnIdIsAProblem");
+    assert_eq!(names.status, 0, "{}", names.stdout);
+    insta::assert_snapshot!("symmetry_step_names_an_id", names.stdout);
+    // `hex verify --json` says so in the bounds, and the player in its chip.
+    let json = hex_verify(&dir, &["--json"]);
+    assert_eq!(json.status, 0, "{}", json.stderr);
+    let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    let check = &value["checks"][0];
+    assert_eq!(check["function"], "verifyTheToken");
+    assert_eq!(check["bounds"]["symmetry"], true);
+    assert_eq!(
+        check["summary"],
+        "Formal.verify checked every state up to 3 steps, up to ~symmetry, \
+         10 states and 45 steps: 1 rule holds, no witnesses"
+    );
+    let player = play(&dir, &[]);
+    let (status, page) = get(&player, "/verifyTheToken");
+    assert_eq!(status, 200);
+    assert!(page.contains(">up to 3 steps and ~symmetry<"), "{page}");
+    drop(player);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
