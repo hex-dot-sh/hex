@@ -891,6 +891,12 @@ Satu per satu: semuanya menyentuh `hex-types`.
     workspace) dan `a_derive_of_another_package_on_its_opaque_type`
     (snapshot error).
 
+Cek akhir fase F1 (2026-12-09): `bench/check.sh` penuh di macOS, Linux
+arm64 dan x86-64 penuh, tanpa regresi dari kode. Yang lebih lambat dan
+yang gagal adalah derau, waktu di emulator, atau sifat emulator; satu
+cek ketersediaan Node di test editor diperbaiki. Rinciannya di
+`docs/bench/m7.md`, "Cek akhir fase F1".
+
 ### F2. Derive bawaan pindah ke Hex
 
 Bukti D150 poin 4. Kalau sebuah derive tidak mencapai angka lamanya,

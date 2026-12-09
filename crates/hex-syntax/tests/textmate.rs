@@ -143,10 +143,17 @@ fn grammar_class(scopes: &[String]) -> Class {
     class
 }
 
+/// Whether `command` starts and succeeds. A missing program is not always
+/// an error: under x86-64 emulation in Docker on arm64 it starts and exits
+/// with 127.
+fn runs(command: &mut Command) -> bool {
+    command.output().is_ok_and(|o| o.status.success())
+}
+
 /// Why the grammar cannot be run, if it cannot.
 fn unavailable() -> Option<String> {
     let vscode = root().join("editors/vscode");
-    if Command::new("node").arg("--version").output().is_err() {
+    if !runs(Command::new("node").arg("--version")) {
         return Some("`node` is not installed".to_string());
     }
     if !vscode.join("node_modules/vscode-textmate").exists() {
