@@ -22979,6 +22979,129 @@ pub let main = (_args: array<string>): result<unit, string> => {
 }
 
 #[test]
+fn derived_encode_counts_what_hand_written_encode_counts() {
+    // T410 (D329): a derive written in Hex, unrolled for a record, does
+    // at run time what the same `impl` written by hand does: the counts of
+    // `HEX_STATS` (allocations, bytes, reference counts) are the same, for
+    // a thousand records with a number, a string and an optional field.
+    let common = "pub trait Encode = { let encode: self => Json.t }\n\
+         impl Encode for int = { let encode = n => Json.int(n) }\n\
+         impl Encode for string = { let encode = s => Json.string(s) }\n";
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let mut total = 0\n  \
+         for i in 1 to 1000 {\n    \
+         let u = {id: i, name: `user ${i}`, note: if i % 2 == 0 { Some(\"x\") } else { None }}\n    \
+         total = total + String.length(Json.print(Encode.encode(u)))\n  \
+         }\n  \
+         Console.log(total)\n  Ok()\n}\n";
+    let derived = format!(
+        "{common}pub derive Encode for record where 'field: Encode = {{\n  \
+         let encode = value =>\n    \
+         Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value)),\n      \
+         ~optional=f => (f.name, switch f.value {{ | Some(x) => Encode.encode(x) | None => Json.null }})))\n}}\n\
+         @deriving(Encode)\ntype user = {{id: int, name: string, note: option<string>}}\n{main}"
+    );
+    let hand = format!(
+        "{common}type user = {{id: int, name: string, note: option<string>}}\n\
+         impl Encode for user = {{\n  \
+         let encode = value =>\n    \
+         Json.object([\n      \
+         (\"id\", Encode.encode(value.id)),\n      \
+         (\"name\", Encode.encode(value.name)),\n      \
+         (\"note\", switch value.note {{ | Some(x) => Encode.encode(x) | None => Json.null }}),\n    \
+         ])\n}}\n{main}"
+    );
+    let stats = |name: &str, source: &str| {
+        let dir = workdir(name);
+        let file = dir.join(format!("{name}.hex"));
+        std::fs::write(&file, source).unwrap();
+        let built = hex_build(&dir, &file);
+        assert!(built.status.success(), "{}", text(&built).1);
+        let output = Command::new(dir.join(name))
+            .env("HEX_STATS", "1")
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let (stdout, stderr) = text(&output);
+        assert!(output.status.success(), "{stderr}");
+        (stdout, stderr)
+    };
+    let derived = stats("derived_encode", &derived);
+    let hand = stats("hand_encode", &hand);
+    assert_eq!(derived.0, "39286\n");
+    assert!(derived.1.starts_with("hex stats: "), "{}", derived.1);
+    assert_eq!(derived, hand);
+}
+
+#[test]
+fn changing_a_derive_compiles_its_types_again() {
+    // T410 (D69): the cache keys a function by its code after the derive
+    // is unrolled, so changing a derive in its own module compiles again
+    // the instances of the types that ask for it, in another module, and
+    // a build with nothing changed compiles nothing. Debug builds only:
+    // the cache is Cranelift's.
+    if release() {
+        return;
+    }
+    let dir = workdir("derive-cache");
+    std::fs::write(
+        dir.join("hex.toml"),
+        "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let encode = |name: &str| {
+        format!(
+            "pub trait Encode = {{ let encode: self => Json.t }}\n\
+             impl Encode for int = {{ let encode = n => Json.int(n) }}\n\
+             pub derive Encode for record where 'field: Encode = {{\n  \
+             let encode = value => Json.object(Fields.map(value, f => ({name}, Encode.encode(f.value))))\n}}\n"
+        )
+    };
+    std::fs::write(dir.join("src/codec.hex"), encode("f.name")).unwrap();
+    std::fs::write(
+        dir.join("src/main.hex"),
+        "@deriving(Codec.Encode)\ntype point = {x: int, y: int}\n\
+         @deriving(Codec.Encode)\ntype size = {width: int}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(Json.print(Codec.Encode.encode({x: 1, y: 2})))\n  \
+         Console.log(Json.print(Codec.Encode.encode({width: 3})))\n  Ok()\n}\n",
+    )
+    .unwrap();
+    let build = || {
+        let built = build_command()
+            .current_dir(&dir)
+            .env("HEX_BUILD_STATS", "1")
+            .output()
+            .unwrap();
+        let (_, stderr) = text(&built);
+        assert!(built.status.success(), "{stderr}");
+        let compiled: usize = (stderr.lines())
+            .find_map(|line| line.strip_prefix("hex: shapes: "))
+            .and_then(|line| line.split_whitespace().next())
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("no statistics:\n{stderr}"));
+        let ran = Command::new(dir.join("shapes")).output().unwrap();
+        (compiled, text(&ran).0)
+    };
+    let (first, printed) = build();
+    assert!(first > 0);
+    assert_eq!(printed, "{\"x\":1,\"y\":2}\n{\"width\":3}\n");
+    assert_eq!(build(), (0, printed.clone()));
+    std::fs::write(
+        dir.join("src/codec.hex"),
+        encode("String.toUpperCase(f.name)"),
+    )
+    .unwrap();
+    let (again, printed) = build();
+    assert_eq!(printed, "{\"X\":1,\"Y\":2}\n{\"WIDTH\":3}\n");
+    // The two instances, and nothing like the whole program.
+    assert!((2..first).contains(&again), "{again} of {first}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn derive_attributes_written_in_hex() {
     // T409 (D329): the attributes of a derive written in Hex are read by
     // name where the type writes them, as `Some` of what the call gave, or

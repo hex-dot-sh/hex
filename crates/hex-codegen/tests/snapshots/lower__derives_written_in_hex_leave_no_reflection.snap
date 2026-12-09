@@ -1,0 +1,27 @@
+---
+source: crates/hex-codegen/tests/lower.rs
+expression: derived
+---
+fn Main.Encode[record].encode<user>(v0: borrowed obj) -> obj {
+  v1: obj = str4
+  v2: i64 = field v0.0
+  on panic dec v1
+  v3: obj = call Main.Encode[int].encode(v2)
+  v4: obj = construct #0(v1, v3) drop drop(obj, obj)
+  v5: obj = str5
+  v6: obj = peek v0.1
+  inc v6
+  on panic dec v4, v5
+  v7: obj = call Main.Encode[string].encode(v6)
+  v8: obj = construct #0(v5, v7) drop drop(obj, obj)
+  v9: u64 = 2
+  v10: u64 = 8
+  v11: bool = true
+  v12: obj = runtime hex_array_new(v9, v10, v11)
+  v13: i64 = 0
+  store v12[v13] = v4
+  v14: i64 = 1
+  store v12[v14] = v8
+  v15: obj = call Json.object(v12)
+  return v15
+}
