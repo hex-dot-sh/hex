@@ -7,7 +7,7 @@ expression: run.stdout
       steps: visit /loop/a
       GET /loop/b answered 302
 --- FAIL: testAClickThatDoesNothing
-    src/app.test.hex:99:11: a click on h1 "Sign in" does nothing PageTest can see: it is no link, submit button, checkbox or radio button, and JavaScript is not run
+    src/app.test.hex:99:11: a click on h1 "Sign in" does nothing PageTest can see: it is no link, submit button, checkbox or radio button, sends no request of htmx, and JavaScript is not run
       steps: visit /
       GET / answered 200
 --- FAIL: testAnOptionThatIsNotThere

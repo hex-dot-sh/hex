@@ -17039,6 +17039,465 @@ let testLookingAfterLeaving = () =>
     insta::assert_snapshot!(run.stdout);
 }
 
+const PAGE_HTMX_APP: &str = r##"open Html
+
+let key = switch Http.Cookie.key(Bytes.fromString("0123456789abcdef0123456789abcdef")) {
+| Ok(k) => k
+| Error(_) => panic("a weak key")
+}
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/") Home
+  | @Http.Route.post("/items") Add
+  | @Http.Route.get("/items/:id/edit") Edit({id: int, text?: string})
+  | @Http.Route.put("/items/:id") Save({id: int})
+  | @Http.Route.delete("/items/:id") Remove({id: int})
+  | @Http.Route.get("/later") Later
+  | @Http.Route.get("/search") Search({q?: string})
+  | @Http.Route.get("/boosted") Boosted
+
+@deriving(Json)
+type count = {n: int}
+
+@deriving(Json)
+type countMsg = Up
+
+@deriving(Json)
+type pollMsg = Yes
+
+let counter = (): Htmx.Component.t<count, countMsg, string> => {
+  let update = (_req: Http.request, m: count, _msg: countMsg): result<count, string> =>
+    Ok({n: m.n + 1})
+  let view = (m: count, on: countMsg => Attr.t): Html.t =>
+    span([], [output([], [text(`${m.n}`)]), button([on(Up), Html.aria("label", "Count up")], [text("+")])])
+  Htmx.Component.make(~name="counter", ~update, ~view)
+}
+
+let poll = (): Htmx.Component.t<count, pollMsg, string> => {
+  let update = (_req: Http.request, m: count, _msg: pollMsg): result<count, string> =>
+    Ok({n: m.n + 1})
+  let view = (m: count, on: pollMsg => Attr.t): Html.t =>
+    section([], [
+      p([], [text(`${m.n} votes`)]),
+      button([on(Yes)], [text("Yes")]),
+      Htmx.Component.render(counter(), key, {n: 0}),
+    ])
+  Htmx.Component.make(~name="poll", ~update, ~view)
+}
+
+let item = (id: int, label: string) =>
+  li([Html.id(`item-${id}`)], [
+    span([], [text(label)]),
+    button([
+      Htmx.request(Edit({id, text: label})),
+      Htmx.target(Htmx.Closest(Htmx.Css.Li)),
+      Htmx.swap(Htmx.OuterHTML),
+      Html.aria("label", `Edit ${label}`),
+    ], [text("Edit")]),
+    button([
+      Htmx.request(Remove({id: id})),
+      Htmx.target(Htmx.Closest(Htmx.Css.Li)),
+      Htmx.swap(Htmx.Delete),
+      Html.aria("label", `Delete ${label}`),
+    ], [text("Delete")]),
+  ])
+
+let home = (req: Http.request) => {
+  let token = Http.Request.csrfToken(req)
+  html([lang("en")], [
+    head([], [Html.title([], [text("List")])]),
+    body([Htmx.inherited(Htmx.headers([("x-csrf-token", token)]))], [
+      h1([], [text("List")]),
+      nav([Htmx.inherited(Htmx.boost(true))], [a([href("/boosted")], [text("Boosted")])]),
+      form([
+        Htmx.request(Add),
+        Htmx.target(Htmx.Id("items")),
+        Htmx.swap(Htmx.BeforeEnd),
+        Htmx.status("4xx", ~target=Htmx.Id("error"), ~swap=Htmx.InnerHTML),
+      ], [
+        Html.label([for_("text")], [text("New item")]),
+        input([id("text"), name("text")]),
+        button([], [text("Add")]),
+      ]),
+      p([id("error")], []),
+      p([id("last")], [text("last: none")]),
+      ul([id("items")], [item(1, "milk")]),
+      div([Attr.custom("hx-get", "/later"), Htmx.trigger(Htmx.Load)], [text("Loading")]),
+      div([id("more"), Attr.custom("hx-get", "/later"), Htmx.trigger(Htmx.Revealed)], []),
+      input([
+        type_("search"),
+        name("q"),
+        Htmx.request(Search({q: ?None})),
+        Htmx.trigger(Htmx.Input, ~delay=Duration.milliseconds(200)),
+        Htmx.target(Htmx.Id("found")),
+        Html.aria("label", "Search"),
+      ]),
+      button([
+        Htmx.request(Later),
+        Htmx.target(Htmx.Id("found")),
+        Htmx.select(Htmx.Css.Class("pick")),
+      ], [text("Pick")]),
+      div([id("found")], []),
+      Htmx.Component.render(poll(), key, {n: 0}),
+      button([Attr.custom("hx-on:click", "alert(1)")], [text("Help")]),
+      button([Attr.custom("hx-get", "/later"), Attr.custom("hx-target", "#found ~ p")], [text("Broken")]),
+    ]),
+  ])
+}
+
+pub let app = (): Http.router<string> => {
+  let next = Shared.make(1)
+  let handle = (req: Http.request, r: route): result<Http.response, string> =>
+    switch r {
+    | Home => Ok(Http.html(home(req)))
+    | Add => {
+      let form = req->Http.Request.formData->Result.mapError(e => `${e}`)?
+      let label = form->Form.get("text")->Option.getOr("")->String.trim
+      if label == "" {
+        Ok(Http.html(text("give a text"), ~status=422))
+      } else if label == "milk" {
+        Ok(
+          Http.html(text("milk is there already"))
+          ->Htmx.Response.retarget(Htmx.Id("error"))
+          ->Htmx.Response.reswap(Htmx.InnerHTML),
+        )
+      } else {
+        let n = Shared.update(next, k => k + 1)
+        Ok(Http.html(fragment([
+          item(n, label),
+          span([id("last"), Htmx.swapOob(true)], [text(`last: ${label}`)]),
+          Htmx.partial(Htmx.Id("error"), []),
+        ])))
+      }
+    }
+    | Edit({id, text: label}) => {
+      let old = label->Option.getOr("")
+      Ok(Http.html(li([Html.id(`item-${id}`)], [
+        form([
+          Htmx.request(Save({id: id})),
+          Htmx.target(Htmx.Closest(Htmx.Css.Li)),
+          Htmx.swap(Htmx.OuterHTML),
+        ], [
+          input([name("text"), value(old), Html.aria("label", "Text")]),
+          button([], [text("Save")]),
+        ]),
+      ])))
+    }
+    | Save({id}) => {
+      let form = req->Http.Request.formData->Result.mapError(e => `${e}`)?
+      Ok(Http.html(item(id, form->Form.get("text")->Option.getOr(""))))
+    }
+    | Remove(_) => Ok(Http.html(fragment([])))
+    | Later => Ok(Http.html(fragment([p([class("pick")], [text("Loaded")]), p([], [text("Not picked")])])))
+    | Search({q}) => {
+      let into = Htmx.Request.target(req)->Option.map(e => `${e.tag}#${e.id->Option.getOr("")}`)->Option.getOr("-")
+      let how = if Htmx.Request.isHtmx(req) { "htmx" } else { "page" }
+      Ok(Http.html(p([], [text(`found ${q->Option.getOr("")} (${how}, into ${into})`)])))
+    }
+    | Boosted => {
+      let by = if Htmx.Request.boosted(req) { "by htmx" } else { "by hand" }
+      Ok(Http.html(html([], [body([], [h1([], [text("Boosted")]), p([], [text(`boosted page, ${by}`)])])])))
+    }
+    }
+  Http.router()
+  ->Http.use(Http.Middleware.csrf(key))
+  ->Htmx.Component.mount(poll(), ~key)
+  ->Htmx.Component.mount(counter(), ~key)
+  ->Http.routes(handle)
+}
+"##;
+
+const PAGE_HTMX_MORE: &str = r##"open Html
+
+let withHeader = (res: Http.response, name: string, value: string): Http.response => {
+  let mut h = res.headers
+  h->Http.Headers.set(name, value)
+  {...res, headers: h}
+}
+
+let echo = (req: Http.request): result<Http.response, string> => {
+  let form = req->Http.Request.formData->Result.mapError(e => `${e}`)?
+  let fields =
+    Form.entries(form)->Array.map(((k, v)) => `${k}=${v}`)->Array.join(" ")
+  let header = (n: string) =>
+    Http.Request.headers(req)->Http.Headers.get(n)->Option.getOr("-")
+  let line = `${fields} | x-a=${header("x-a")} x-b=${header("x-b")} type=${header("hx-request-type")} source=${header("hx-source")}`
+  Ok(Http.html(text(line)))
+}
+
+let row = (id: string, label: string) => li([Html.id(id)], [text(label)])
+
+let page = () =>
+  html([], [
+    body([Htmx.inherited(Htmx.headers([("x-a", "1")]))], [
+      h1([], [text("More")]),
+      input([id("extra"), name("extra"), value("yes"), Html.aria("label", "Extra")]),
+      div([Htmx.inherited(Htmx.append(Htmx.headers([("x-b", "2")])))], [
+        button([
+          id("tag"),
+          name("which"),
+          value("tag"),
+          Attr.custom("hx-post", "/echo"),
+          Htmx.include_(Htmx.Id("extra")),
+          Htmx.vals(Json.object([("kind", Json.string("x"))])),
+          Htmx.target(Htmx.Id("echo")),
+          Htmx.swap(Htmx.TextContent),
+        ], [text("Tag")]),
+      ]),
+      p([id("echo")], []),
+      ul([id("rows")], [row("r1", "one"), row("r2", "two")]),
+      button([
+        Attr.custom("hx-get", "/rows"),
+        Htmx.target(Htmx.Id("rows")),
+        Htmx.swap(Htmx.Upsert),
+      ], [text("Upsert")]),
+      section([class("box")], [p([class("note")], [text("first")])]),
+      button([
+        Attr.custom("hx-get", "/top"),
+        Htmx.target(Htmx.Matches(Htmx.Css.Section->Htmx.Css.dot("box")->Htmx.Css.child(Htmx.Css.P))),
+        Htmx.swap(Htmx.BeforeBegin),
+      ], [text("Top")]),
+      button([Attr.custom("hx-get", "/go"), Htmx.target(Htmx.Id("echo"))], [text("Go")]),
+      button([Attr.custom("hx-get", "/push"), Htmx.target(Htmx.Id("echo"))], [text("Push")]),
+      button([Attr.custom("hx-get", "/swapped"), Htmx.target(Htmx.Id("echo"))], [text("Reswap")]),
+      button([Attr.custom("hx-get", "/empty"), Htmx.target(Htmx.Id("echo"))], [text("Nothing")]),
+    ]),
+  ])
+
+pub let app = (): Http.router<string> =>
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(page())))
+  ->Http.post("/echo", echo)
+  ->Http.get("/rows", _ => Ok(Http.html(fragment([row("r2", "TWO"), row("r3", "three")]))))
+  ->Http.get("/top", _ => Ok(Http.html(p([], [text("above")]))))
+  ->Http.get("/go", _ => Ok(Http.html(fragment([]))->withHeader("HX-Redirect", "/done")))
+  ->Http.get("/done", _ => Ok(Http.html(h1([], [text("Done")]))))
+  ->Http.get("/push", _ => Ok(Http.html(text("pushed"))->withHeader("HX-Push-Url", "/pushed")))
+  ->Http.get("/swapped", _ =>
+    Ok(
+      Http.html(span([], [text("swapped")]))
+      ->Htmx.Response.retarget(Htmx.Id("rows"))
+      ->Htmx.Response.reswap(Htmx.AfterBegin),
+    )
+  )
+  ->Http.get("/empty", _ => Ok(Http.text("", ~status=204)))
+"##;
+
+const PAGE_HTMX_SELECTORS: &str = r##"open Html
+module S = {
+  include Html.Css.Selector
+}
+
+// Each selector, with the page part it must find: the element the
+// selector matches holds "here".
+let cases: array<(S.t, Html.t)> = [
+  (S.Class("a-b_c"), div([class("a-b_c")], [text("here")])),
+  (S.Id("x:1"), div([id("x:1")], [text("here")])),
+  (S.Attribute("data-k"), div([Attr.custom("data-k", "")], [text("here")])),
+  (S.AttributeIs("data-k", "a \"q\" b"), div([Attr.custom("data-k", "a \"q\" b")], [text("here")])),
+  (S.And([S.Li, S.Class("done")]), ul([], [li([], []), li([class("done")], [text("here")])])),
+  (S.Descendant(S.Nav, S.A), nav([], [p([], [a([href("/")], [text("here")])])])),
+  (S.Child(S.Ul, S.Li->S.dot("on")), ul([], [li([class("on")], [text("here")])])),
+  (S.Any([S.Section, S.Article]), article([], [text("here")])),
+  (S.Custom("my-box"), Html.node("my-box", [], [text("here")])),
+  (S.And([S.Li, S.FirstChild]), ul([], [li([], [text("here")]), li([], [])])),
+  (S.And([S.Li, S.LastChild]), ul([], [li([], []), li([], [text("here")])])),
+  (S.And([S.Li, S.NthChild(2, 0)]), ul([], [li([], []), li([], [text("here")])])),
+  (S.And([S.Li, S.NthChild(0, 3)]), ul([], [li([], []), li([], []), li([], [text("here")])])),
+  (S.And([S.Li, S.NthChild(-1, 1)]), ul([], [li([], [text("here")]), li([], [])])),
+  (S.And([S.Div, S.Not(S.Class("off"))]), fragment([div([class("off")], []), div([], [text("here")])])),
+  (S.And([S.Div, S.Has(S.Strong)]), fragment([div([], []), div([], [strong([], [text("here")])])])),
+  (S.And([S.Input, S.Checked]), fragment([input([]), input([checked(true)]), p([], [text("here")])])),
+  (S.And([S.Button, S.Disabled]), fragment([button([], []), button([disabled(true)], [text("here")])])),
+  (S.And([S.Div, S.Not(S.Any([S.Class("a"), S.Class("b")]))]), fragment([div([class("a")], []), div([class("b")], []), div([], [text("here")])])),
+]
+
+let page = (k: int): Html.t => {
+  let (sel, part) = cases[k]
+  html([], [body([], [
+    part,
+    button([Attr.custom("hx-get", "/x"), Htmx.target(Htmx.Matches(sel)), Htmx.swap(Htmx.AfterEnd)], [text("Go")]),
+  ])])
+}
+
+pub let app = (): Http.router<string> =>
+  Http.router()
+  ->Http.get("/:k", req => {
+    let k = Http.param(req, "k")->Int.parse(_)->Option.getOr(0)
+    Ok(Http.html(page(k)))
+  })
+  ->Http.get("/x", _ => Ok(Http.html(span([class("got")], [text("got")]))))
+
+pub let total = Array.length(cases)
+"##;
+
+#[test]
+fn page_tests_follow_htmx() {
+    // T423 (stdlib §7, D333 (g), (h)): actions make the events a browser
+    // makes, `load` comes when its element enters the page and `trigger`
+    // makes the rest; the element that waits sends its request as htmx 4
+    // does (form values, `hx-include`, `hx-vals`, `hx-headers` with
+    // `:inherited` and `:append`, the `HX-*` headers), and the answer is
+    // swapped in: a list with add, edit and delete, a 4xx where
+    // `hx-status` says, `hx-swap-oob` and `<hx-partial>`, `hx-select`,
+    // `hx-boost`, a component with one inside it that keeps its model, the
+    // answer headers, and every selector `Html.Css.Selector` writes read
+    // back. The failing tests show the messages: a click that only runs
+    // JavaScript, a selector written by hand that does not read, and a
+    // trigger nothing waits for.
+    let run = hex_test(
+        "pagehtmx",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/app.hex", PAGE_HTMX_APP),
+            (
+                "src/app.test.hex",
+                r##"open PageTest
+
+let testAListWithAddEditAndDelete = () => {
+  let s = PageTest.visit(app(), "/")
+  // The element that waits for `load` has sent its request.
+  s->PageTest.expectNone(Text("Loading"))
+  let added = s->PageTest.fill(Label("New item"), "bread")->PageTest.click(Role(Button, "Add"))
+  Test.equal(added->PageTest.count(Any(ListItem)), 2)
+  added->PageTest.expect(Role(Button, "Edit bread"))
+  // An element of the answer with `hx-swap-oob` goes to its own place.
+  added->PageTest.expect(Text("last: bread"))
+  let editing = added->PageTest.click(Role(Button, "Edit bread"))
+  let saved =
+    editing->PageTest.fill(Label("Text"), "rye bread")->PageTest.click(Role(Button, "Save"))
+  saved->PageTest.expect(Role(Button, "Edit rye bread"))
+  let gone = saved->PageTest.click(Role(Button, "Delete milk"))
+  Test.equal(gone->PageTest.count(Any(ListItem)), 1)
+  gone->PageTest.expectNone(Text("milk"))
+  Test.equal(gone->PageTest.path, "/")
+}
+
+let testAnErrorGoesWhereHxStatusSays = () => {
+  let refused = PageTest.visit(app(), "/")->PageTest.click(Role(Button, "Add"))
+  Test.equal(refused->PageTest.status, 422)
+  Test.equal(refused->PageTest.text(Css(Html.Css.Selector.Id("error"))), "give a text")
+  Test.equal(refused->PageTest.count(Any(ListItem)), 1)
+  let taken = refused->PageTest.fill(Label("New item"), "milk")->PageTest.click(Role(Button, "Add"))
+  Test.equal(taken->PageTest.text(Css(Html.Css.Selector.Id("error"))), "milk is there already")
+  Test.equal(taken->PageTest.count(Any(ListItem)), 1)
+  // A `<hx-partial>` empties the error of the try before.
+  let fine = taken->PageTest.fill(Label("New item"), "eggs")->PageTest.click(Role(Button, "Add"))
+  Test.equal(fine->PageTest.text(Css(Html.Css.Selector.Id("error"))), "")
+}
+
+let testSearchAsYouTypeAndSelect = () => {
+  let s = PageTest.visit(app(), "/")->PageTest.fill(Label("Search"), "socket")
+  s->PageTest.expect(Text("found socket (htmx, into div#found)"))
+  let picked = s->PageTest.click(Role(Button, "Pick"))
+  // `hx-select` keeps only `.pick` of the answer.
+  let found = picked->PageTest.within(Css(Html.Css.Selector.Id("found")))
+  found->PageTest.expect(Text("Loaded"))
+  found->PageTest.expectNone(Text("Not picked"))
+  let more = picked->PageTest.trigger(Css(Html.Css.Selector.Id("more")), Htmx.Revealed)
+  Test.equal(more->PageTest.count(Text("Not picked")), 2)
+}
+
+let testAComponentKeepsItsModel = () => {
+  let s = PageTest.visit(app(), "/")
+  let counted =
+    s->PageTest.click(Role(Button, "Count up"))->PageTest.click(Role(Button, "Count up"))
+  Test.equal(counted->PageTest.text(Css(Html.Css.Selector.Output)), "2")
+  let voted = counted->PageTest.click(Role(Button, "Yes"))
+  voted->PageTest.expect(Text("1 votes"))
+  // The counter inside the poll keeps its own model (`hx-morph-skip`).
+  Test.equal(voted->PageTest.text(Css(Html.Css.Selector.Output)), "2")
+  let again = voted->PageTest.click(Role(Button, "Count up"))
+  Test.equal(again->PageTest.text(Css(Html.Css.Selector.Output)), "3")
+  again->PageTest.expect(Text("1 votes"))
+}
+
+let testABoostedLink = () => {
+  let s = PageTest.visit(app(), "/")->PageTest.click(Role(Link, "Boosted"))
+  Test.equal(s->PageTest.path, "/boosted")
+  s->PageTest.expect(Text("boosted page, by htmx"))
+}
+
+let testAClickThatOnlyRunsJavaScript = () => {
+  let _ = PageTest.visit(app(), "/")->PageTest.click(Role(Button, "Help"))
+}
+
+let testATargetThatDoesNotRead = () => {
+  let _ = PageTest.visit(app(), "/")->PageTest.click(Role(Button, "Broken"))
+}
+
+let testATriggerNothingWaitsFor = () => {
+  let _ = PageTest.visit(app(), "/")->PageTest.trigger(Role(Button, "Pick"), Htmx.Revealed)
+}
+"##,
+            ),
+            ("src/more.hex", PAGE_HTMX_MORE),
+            (
+                "src/more.test.hex",
+                r##"open PageTest
+
+let testWhatARequestCarries = () => {
+  let s = PageTest.visit(More.app(), "/")->PageTest.fill(Label("Extra"), "sure")
+  let sent = s->PageTest.click(Role(Button, "Tag"))
+  Test.equal(
+    sent->PageTest.text(Css(Html.Css.Selector.Id("echo"))),
+    "which=tag extra=sure kind=x | x-a=1 x-b=2 type=partial source=button#tag",
+  )
+}
+
+let testSwapsAndAnswerHeaders = () => {
+  let s = PageTest.visit(More.app(), "/")
+  let up = s->PageTest.click(Role(Button, "Upsert"))
+  Test.equal(up->PageTest.count(Any(ListItem)), 3)
+  up->PageTest.expect(Text("TWO"))
+  up->PageTest.expectNone(Text("two"))
+  let top = s->PageTest.click(Role(Button, "Top"))
+  top->PageTest.expect(Text("above"))
+  let gone = s->PageTest.click(Role(Button, "Go"))
+  Test.equal(gone->PageTest.path, "/done")
+  gone->PageTest.expect(Role(Heading, "Done"))
+  let pushed = s->PageTest.click(Role(Button, "Push"))
+  Test.equal(pushed->PageTest.path, "/pushed")
+  pushed->PageTest.expect(Text("pushed"))
+  let re = s->PageTest.click(Role(Button, "Reswap"))
+  Test.equal(re->PageTest.count(Any(ListItem)), 2)
+  Test.equal(re->PageTest.text(Css(Html.Css.Selector.Id("rows"))), "swapped one two")
+  let none = s->PageTest.click(Role(Button, "Nothing"))
+  Test.equal(none->PageTest.status, 204)
+  none->PageTest.expect(Role(Heading, "More"))
+}
+"##,
+            ),
+            ("src/sel.hex", PAGE_HTMX_SELECTORS),
+            (
+                "src/sel.test.hex",
+                r##"open PageTest
+
+let testSelectorsReadBack = () => {
+  for k in 0 to Sel.total - 1 {
+    let s = PageTest.visit(Sel.app(), `/${k}`)->PageTest.click(Role(Button, "Go"))
+    let html = Html.toString(s->PageTest.html)
+    let span = html->String.indexOf("<span class=\"got\">")->Option.getOr(-1)
+    let before = html->String.slice(0, span)
+    let here = before->String.lastIndexOf("here</")->Option.getOr(-1000)
+    let right = if k == 16 { before->String.endsWith("<input checked=\"\">") } else { span - here < 26 }
+    Test.equal((k, right), (k, true))
+  }
+}
+"##,
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1, "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout);
+}
+
 #[test]
 fn html_values_in_tests() {
     // T128: `Test.equal` on `Html.t` passes for equal pages and shows both
