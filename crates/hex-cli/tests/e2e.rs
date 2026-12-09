@@ -16537,6 +16537,152 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     insta::assert_snapshot!(run.stdout);
 }
 
+/// The router of the tests of `PageTest` (T421): a sign-in page, a room
+/// with lists, a form, two buttons of one name and raw HTML, and an answer
+/// that is no page.
+const PAGE_APP: &str = r##"open Html
+
+let signIn = () =>
+  html([lang("en")], [
+    head([], [Html.title([], [text("Sign in here")])]),
+    body([], [
+      h1([], [text("Sign in")]),
+      form([action("/login"), method("post")], [
+        Html.label([for_("name")], [text("Your name")]),
+        input([id("name"), name("name")]),
+        input([type_("hidden"), name("csrf"), value("t0k3n")]),
+        button([], [text("Sign in")]),
+      ]),
+    ]),
+  ])
+
+let room = () =>
+  html([lang("en")], [
+    body([], [
+      header([], [nav([Html.aria("label", "Main")], [a([href("/")], [text("Home")])])]),
+      main([], [
+        h1([], [text("Room")]),
+        p([], [text("Signed in as "), strong([], [text("ann")])]),
+        ul([id("results")], [li([], [a([href("/n/1")], [text("WebSockets")])]), li([], [text("Two")])]),
+        ul([id("others")], [li([], [text("Three")])]),
+        p([id("note")], [text("  give a\n   title  ")]),
+        Html.label([], [text("Title "), input([name("title"), placeholder("ignored")])]),
+        input([type_("search"), placeholder("Search notes")]),
+        input([type_("submit"), value("Add a note")]),
+        span([id("tag")], [text("Tags")]),
+        input([Html.aria("labelledby", "tag"), name("tags")]),
+        img([src("/a.png"), alt("A cat")]),
+        button([class("a")], [text("Save")]),
+        div([id("box")], [button([class("b")], [text("Save")])]),
+        button([hidden(true)], [text("Ghost")]),
+        div([], [raw("<p>inside raw</p>")]),
+      ]),
+    ]),
+  ])
+
+pub let app = (): Http.router<string> =>
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(signIn())))
+  ->Http.get("/room", _ => Ok(Http.html(room())))
+  ->Http.get("/api", _ => Ok(Http.json(Json.string("hi"))))
+"##;
+
+#[test]
+fn page_tests_find_and_check() {
+    // T421 (stdlib §7, D333 (a) to (e), (i)): `PageTest` sessions, the
+    // locators and the checks. The passing test reads by role, name,
+    // label, text and typed selector; each failing one shows the line of
+    // the call, what was looked for, what the page has, the steps and the
+    // last answer: nothing found, two found, raw HTML, an answer that is
+    // no page, `expectNone`, and `within` that finds nothing.
+    let tests = r##"open PageTest
+
+let testFindsWhatAVisitorSees = () => {
+  let s = PageTest.visit(app(), "/")
+  Test.equal(s->PageTest.path, "/")
+  Test.equal(s->PageTest.status, 200)
+  s->PageTest.expect(Role(Heading, "Sign in"))
+  s->PageTest.expect(Label("Your name"))
+  s->PageTest.expect(Role(Textbox, "Your name"))
+  // The title is in `head`, and a hidden field is not seen.
+  s->PageTest.expectNone(Text("Sign in here"))
+  s->PageTest.expectNone(Css(Html.Css.Selector.AttributeIs("name", "csrf")))
+  let r = s->PageTest.goto("/room")
+  Test.equal(r->PageTest.path, "/room")
+  r->PageTest.expect(Role(Heading, "Room"))
+  r->PageTest.expect(Text("Signed in as ann"))
+  Test.equal(r->PageTest.count(Text("Signed in as ann")), 1)
+  r->PageTest.expect(Role(Navigation, "Main"))
+  r->PageTest.expect(Role(Link, "Home"))
+  r->PageTest.expect(Any(Banner))
+  r->PageTest.expect(Label("Title"))
+  r->PageTest.expect(Role(Searchbox, "Search notes"))
+  r->PageTest.expect(Role(Button, "Add a note"))
+  r->PageTest.expect(Label("Tags"))
+  r->PageTest.expect(Role(Img, "A cat"))
+  r->PageTest.expectNone(Role(Button, "Ghost"))
+  let list = r->PageTest.within(Css(Html.Css.Selector.Id("results")))
+  list->PageTest.expect(Role(Link, "WebSockets"))
+  Test.equal(list->PageTest.count(Any(ListItem)), 2)
+  Test.equal(r->PageTest.count(Any(ListItem)), 3)
+  let li = Html.Css.Selector.Child(Html.Css.Selector.Id("results"), Html.Css.Selector.Li)
+  Test.equal(r->PageTest.count(Css(li)), 2)
+  let first = Html.Css.Selector.And([Html.Css.Selector.Li, Html.Css.Selector.FirstChild])
+  Test.equal(r->PageTest.count(Css(first)), 2)
+  Test.equal(r->PageTest.text(Css(Html.Css.Selector.Id("note"))), "give a title")
+  Test.equal(r->PageTest.find(Any(Link))->Array.length, 2)
+  Test.equal(r->PageTest.within(Css(Html.Css.Selector.Id("box")))->PageTest.text(Role(Button, "Save")), "Save")
+  Test.equal(PageTest.visit(app(), "/api")->PageTest.status, 200)
+  Ok()
+}
+
+let testAButtonThatIsNotThere = () => {
+  let s = PageTest.visit(app(), "/")
+  s->PageTest.expect(Role(Button, "Sign up"))
+}
+
+let testTwoButtonsOfOneName = () => {
+  let r = PageTest.visit(app(), "/")->PageTest.goto("/room")
+  let _ = r->PageTest.text(Role(Button, "Save"))
+}
+
+let testRawHtmlIsNotSearched = () =>
+  PageTest.visit(app(), "/room")->PageTest.expect(Text("inside raw"))
+
+let testAnAnswerThatIsNoPage = () =>
+  PageTest.visit(app(), "/api")->PageTest.expect(Any(Heading))
+
+let testExpectNoneFindsOne = () =>
+  PageTest.visit(app(), "/room")->PageTest.expectNone(Role(Heading, "Room"))
+
+let testWithinFindsNothing = () => {
+  let r = PageTest.visit(app(), "/room")
+  let _ = r->PageTest.within(Css(Html.Css.Selector.Id("missing")))
+}
+
+let testNoFieldOfThatLabel = () =>
+  PageTest.visit(app(), "/")->PageTest.expect(Label("Password"))
+
+let testNoDialog = () =>
+  PageTest.visit(app(), "/")->PageTest.expect(Any(Dialog))
+"##;
+    let run = hex_test(
+        "pagetest",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/app.hex", PAGE_APP),
+            ("src/app.test.hex", tests),
+        ],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1, "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout);
+}
+
 #[test]
 fn html_values_in_tests() {
     // T128: `Test.equal` on `Html.t` passes for equal pages and shows both

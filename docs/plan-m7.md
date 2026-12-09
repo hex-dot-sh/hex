@@ -983,7 +983,7 @@ tugasnya, bukan ditebak.
   - Spec: stdlib §5 "Read as data" tidak lagi "not built yet".
   - Batasan: isi `Html.raw` tetap tidak terbaca, jadi tautan di dalam
     bagian mentah tidak diperiksa pengecek tautan (situs tidak punya).
-- [ ] **T421: Sesi, pencarian dan pemeriksaan** (D333 (a)–(e), (i)).
+- [x] **T421: Sesi, pencarian dan pemeriksaan** (D333 (a)–(e), (i)).
   `lib/hex/PageTest.hex`, modul test: namanya masuk `TEST_MODULES`
   (`hex-types`), jadi tugas ini tidak sejajar dengan tugas compiler
   lain. `visit`, `goto`, `within`, `expect`, `expectNone`, dan
@@ -1000,6 +1000,69 @@ tugasnya, bukan ditebak.
   langkahnya (snapshot); dua elemen yang cocok adalah kegagalan yang
   menyebut keduanya; isi `Html.raw` tidak dicari dan pesannya berkata
   begitu; `PageTest` di luar file test adalah error.
+
+  Catatan hasil (2026-12-09):
+  - **Dibuat:** `lib/hex/PageTest.hex`, modul bawaan `hex/PageTest`
+    (`stdlib.rs`) yang masuk `TEST_MODULES` (`resolve.rs`). Sesi
+    `PageTest.t` opaque: router, alamat, jawaban terakhir, pohon halaman
+    (`Html.nodes`, atau tidak ada kalau jawabannya bukan `Body.Html`),
+    cakupan `within` sebagai tempat elemen di pohon, dan jejak langkah.
+    `visit`, `goto`, `within`, `expect`, `expectNone`, `path`, `status`,
+    `response`, `html`, `text`, `count`, `find`. `role` berisi sekitar 80
+    nama ARIA dan `Other(name)`; `locator` persis D333 (c).
+  - **Tabel peran** (HTML-AAM, di `roleOf`): atribut `role` (kata
+    pertama) menang; `a`/`area` dengan `href` Link; `header`/`footer`
+    Banner/ContentInfo kecuali di dalam `article`, `aside`, `main`, `nav`
+    atau `section`; `section` Region hanya kalau bernama; `select`
+    Listbox kalau `multiple` atau `size` > 1, selain itu Combobox;
+    `input` menurut `type` (teks/email/tel/url Textbox, `search`
+    Searchbox, dengan `list` Combobox, `number` SpinButton, `range`
+    Slider, tombol Button); `img` dengan `alt=""` Presentation; `div`,
+    `span` dan elemen teks biasa Generic; `output` Status; `td` Cell, `th`
+    ColumnHeader, `tr` Row, dan seterusnya.
+  - **Nama** (D333 (d)): `aria-label`, lalu `aria-labelledby`; field
+    form: `label[for]` dan `label` yang membungkusnya, lalu
+    `placeholder`, lalu `title`; `input` tombol: `value`, atau "Submit"
+    dan "Reset" seperti browser; `img`: `alt`; selain itu teksnya, dengan
+    `alt` gambar di dalamnya dan spasi di batas elemen blok. Spasi
+    diciutkan, huruf besar-kecil tetap. `head`, `script`, `style`,
+    `template`, `input` hidden dan `[hidden]` tidak dicari.
+  - **Selector:** `Css` dicocokkan langsung pada pohon (kelas, id,
+    atribut, `And`/`Any`, turunan dan anak, `:first-child`,
+    `:nth-child`, `:not`, `:has`, `:checked`, `:disabled`, nama tag);
+    pseudo-class yang butuh browser (`:hover`, `::before`, dan
+    seterusnya) tidak pernah cocok. `Html.Css.Selector.tag` menjadi
+    `pub(package)` untuk ini.
+  - **Tempat panggilan (D333 (i)):** fungsi `PageTest` yang bisa gagal
+    dideklarasikan tanpa badan; `intrinsics.rs` memanggil fungsi
+    bernama sama dengan akhiran `At` dan menambahkan tempat panggilan
+    sebagai argumen terakhir, seperti `Test.equal`. Kegagalan lewat
+    `Test.failAt` dan menghentikan test.
+  - **Test:** e2e `page_tests_find_and_check` (snapshot): satu test lolos
+    yang membaca lewat peran, nama, label, teks dan selector bertipe,
+    `within`, `count`, `find`, `text`, dan jawaban JSON; delapan
+    kegagalan: tombol yang tidak ada (menyebut baris, yang dicari,
+    tombol yang ada, jejak dan jawaban terakhir), dua tombol bernama sama
+    (keduanya disebut), teks di dalam `Html.raw` (pesannya berkata raw
+    tidak dicari), jawaban yang bukan halaman, `expectNone` yang
+    menemukan satu, `within` yang tidak menemukan apa-apa, label yang
+    tidak ada, dan peran yang tidak ada. `modules`
+    `page_test_is_only_in_test_files` (snapshot); halaman `std/PageTest`
+    masuk snapshot `docs_site_builds`.
+  - Verifikasi: `cargo fmt`, `cargo clippy --all-targets` bersih;
+    `cargo test` penuh lolos; `bench/check.sh --stats-only` tanpa
+    regresi; Linux arm64 `--quick` lolos (test e2e
+    `a_long_literal_of_constants_builds_in_seconds` sekali melewati
+    batas 20 detik karena mesin sibuk, lalu lolos sendiri dalam 11,7
+    detik; crate sesudahnya dan contoh T56 dijalankan ulang dan lolos).
+  - Spec: stdlib §7 tidak lagi menyebut `PageTest` "not built yet";
+    bagian aksi, cookie, redirect dan htmx masih.
+  - Batasan: contoh doc `PageTest` ditulis `hex ignore`, karena contoh
+    doc modul test tidak bisa berjalan di `hex test -std` ("only
+    available in .test.hex files"); kelima belasnya diperiksa dengan
+    menyalinnya ke file test. T424 yang membuatnya berjalan. Konstruktor
+    ditulis dengan awalan (`PageTest.Role`) di luar `open PageTest`
+    sampai D331 dibangun.
 - [ ] **T422: Link dan form** (D333 (f), (g)). `click` (link, tombol
   kirim, checkbox dan radio), `fill`, `check`, `uncheck`, `select`,
   `attach` dan `submit`; form dikirim seperti browser (urlencoded, dan

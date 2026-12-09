@@ -197,6 +197,12 @@ const BUILT_IN: &[(&str, &str, &str)] = &[
         "hex/Formal.hex",
         include_str!("../../../lib/hex/Formal.hex"),
     ),
+    // Tests of whole pages (stdlib §7, T421, D333).
+    (
+        "PageTest",
+        "hex/PageTest.hex",
+        include_str!("../../../lib/hex/PageTest.hex"),
+    ),
     // The player of `hex verify --play` (stdlib §7, FV23): only the
     // program that command builds loads it.
     (

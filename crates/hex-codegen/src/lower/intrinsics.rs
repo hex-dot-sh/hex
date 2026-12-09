@@ -902,6 +902,21 @@ impl Builder<'_, '_> {
                 let func = self.cx.stdlib_instance("Test", "goldenAt", &check, span)?;
                 self.let_(Ty::Unit, Value::Call(func, vec![*name, *output, at]))
             }
+            // `PageTest` (T421, D333 (i)): what can fail gets the place of
+            // its call, as `Test.equal` does. The bodiless `PageTest.x` is
+            // `PageTest.xAt`, with the place after the arguments.
+            (("PageTest", _), _) => {
+                let at = self.call_place(span);
+                let mut params: Vec<Param> = types.iter().cloned().map(Param::positional).collect();
+                params.push(Param::positional(Type::con(TyCon::String)));
+                let with_place = Type::Fun(params, Box::new(ret.clone()));
+                let func =
+                    self.cx
+                        .stdlib_instance("PageTest", &format!("{name}At"), &with_place, span)?;
+                let mut args = args.to_vec();
+                args.push(at);
+                self.let_(stored, Value::Call(func, args))
+            }
             (("Test", "shown"), [value]) => match self.cx.unfold(&types[0]) {
                 Type::Con(TyCon::String | TyCon::Char, _) => {
                     let buf = self.let_(Ty::Obj, Value::Runtime("hex_buf_new", Vec::new()));
@@ -1400,7 +1415,7 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn call_place(&mut self, span: Span) -> VarId {
+    pub(super) fn call_place(&mut self, span: Span) -> VarId {
         let text = self.cx.place_text(span);
         let id = self.cx.string(&text);
         self.let_(Ty::Obj, Value::Const(Const::Str(id)))
