@@ -97,6 +97,7 @@ impl Checker<'_> {
                     args: Vec::new(),
                     members,
                     span,
+                    self_var: None,
                 });
             }
         }

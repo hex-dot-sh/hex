@@ -470,7 +470,11 @@ module.exports = grammar({
         seq(
           field('object', $._expression),
           '.',
-          field('property', choice($.identifier, $.upper_identifier)),
+          // `f.type`: the witness of a field in a derive (D335).
+          field(
+            'property',
+            choice($.identifier, $.upper_identifier, alias('type', $.identifier)),
+          ),
         ),
       ),
 

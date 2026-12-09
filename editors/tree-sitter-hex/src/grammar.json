@@ -2721,6 +2721,15 @@
                 {
                   "type": "SYMBOL",
                   "name": "upper_identifier"
+                },
+                {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "STRING",
+                    "value": "type"
+                  },
+                  "named": true,
+                  "value": "identifier"
                 }
               ]
             }

@@ -22384,3 +22384,134 @@ fn a_debug_build_is_the_same_on_one_thread_and_on_many() {
         built[1].1
     );
 }
+
+#[test]
+fn derives_written_in_hex_encode_and_decode() {
+    // T407 (D329): derives written in Hex give an `impl` to each record
+    // that asks for them, generic ones and nested ones too; each
+    // intrinsic of `Fields` is unrolled for the record's fields, with the
+    // optional ones through `~optional`, `?` leaving its own function, and
+    // a `let mut` changed from a fold.
+    let run = run(
+        "derives_in_hex",
+        r#"pub trait Encode = { let encode: self => Json.t }
+
+impl Encode for int = { let encode = n => Json.int(n) }
+impl Encode for string = { let encode = s => Json.string(s) }
+impl Encode for array<'a> where 'a: Encode = {
+  let encode = xs => Json.array(xs, x => Encode.encode(x))
+}
+
+pub derive Encode for record where 'field: Encode = {
+  let encode = value =>
+    Json.object(
+      Fields.map(
+        value,
+        f => (f.name, Encode.encode(f.value)),
+        ~optional=f =>
+          switch f.value {
+          | Some(x) => (f.name, Encode.encode(x))
+          | None => (f.name, Json.null)
+          },
+      ),
+    )
+}
+
+pub trait Decode = { let decode: string => result<self, string> }
+impl Decode for int = {
+  let decode = s => Int.parse(s)->Option.okOr(`not an int: ${s}`)
+}
+impl Decode for string = { let decode = s => Ok(s) }
+
+pub trait FromRow = { let fromRow: Map.t<string, string> => result<self, string> }
+
+pub derive FromRow for record where 'field: Decode = {
+  let fromRow = row =>
+    Fields.tryBuild(
+      f => {
+        let text = row->Map.get(f.name)->Option.okOr(`missing ${f.name}`)?
+        Decode.decode(text)
+      },
+      ~optional=f =>
+        switch row->Map.get(f.name) {
+        | None => Ok(None)
+        | Some(text) => Decode.decode(text)->Result.map(x => Some(x))
+        },
+    )
+}
+
+pub trait Shape = {
+  let names: Type.t<self> => array<string>
+  let count: self => int
+}
+
+pub derive Shape for record = {
+  let names = _ => Fields.list(f => if f.optional { `${f.name}?` } else { f.name })
+  let count = value => {
+    let mut n = 0
+    Fields.fold(value, (), ((), f) => {
+      n = n + f.index + 1
+    })
+    n
+  }
+}
+
+pub trait Empty = { let empty: () => self }
+impl Empty for int = { let empty = () => 0 }
+impl Empty for string = { let empty = () => "" }
+impl Empty for option<'a> = { let empty = () => None }
+
+pub derive Empty for record where 'field: Empty = {
+  let empty = () => Fields.build(_ => Empty.empty())
+}
+
+@deriving(Encode, FromRow, Shape, Empty)
+type user = {id: int, name: string, age?: int}
+
+@deriving(Encode)
+type page<'a> = {items: array<'a>, total: int}
+
+@deriving(Encode)
+type team = {lead: user, members: array<user>}
+
+pub let main = (_args: array<string>): result<unit, string> => {
+  let ada = {id: 1, name: "Ada", age: 36}
+  Console.log(Json.print(Encode.encode(ada)))
+  Console.log(Json.print(Encode.encode({items: [1, 2], total: 2})))
+  Console.log(Json.print(Encode.encode({lead: ada, members: [{id: 2, name: "Bo"}]})))
+  let mut row = Map.make()
+  row->Map.set("id", "7")
+  row->Map.set("name", "Cy")
+  let cy: user = FromRow.fromRow(row)?
+  Console.log(Json.print(Encode.encode(cy)))
+  let mut other = Map.make()
+  other->Map.set("id", "x")
+  let bad: result<user, string> = FromRow.fromRow(other)
+  Console.log(bad)
+  let witness: Type.t<user> = Type.make()
+  Console.log(Shape.names(witness))
+  Console.log(Shape.count(ada))
+  let blank: user = Empty.empty()
+  Console.log(Json.print(Encode.encode(blank)))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        concat!(
+            "{\"id\":1,\"name\":\"Ada\",\"age\":36}\n",
+            "{\"items\":[1,2],\"total\":2}\n",
+            "{\"lead\":{\"id\":1,\"name\":\"Ada\",\"age\":36},",
+            "\"members\":[{\"id\":2,\"name\":\"Bo\",\"age\":null}]}\n",
+            "{\"id\":7,\"name\":\"Cy\",\"age\":null}\n",
+            "Error(\"not an int: x\")\n",
+            "[\"id\", \"name\", \"age?\"]\n",
+            "6\n",
+            "{\"id\":0,\"name\":\"\",\"age\":null}\n",
+        )
+    );
+    assert_eq!(run.status, 0);
+}

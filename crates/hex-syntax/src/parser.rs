@@ -1657,7 +1657,9 @@ impl Parser<'_> {
 
     fn field_name(&mut self) -> PResult<Name> {
         let token = self.peek();
-        if token.kind == TokenKind::LowerIdent {
+        // `f.type`, the witness of a field's type in a derive (D329).
+        let witness = token.kind == TokenKind::Type && !token.newline_before;
+        if token.kind == TokenKind::LowerIdent || witness {
             return Ok(self.bump_name());
         }
         let mut diagnostic = self.expected_error("a field name after `.`");

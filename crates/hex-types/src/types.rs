@@ -751,6 +751,12 @@ impl Subst {
         self.level
     }
 
+    /// The level of `var`: lower than where it was made once a variable
+    /// made outside that level is bound to a type that holds it.
+    pub fn level_of(&self, var: TyVar) -> u32 {
+        self.vars[var.0 as usize].level
+    }
+
     /// The names of the annotation variables, for [`Printer::with_names`].
     pub fn rigid_names(&self) -> impl Iterator<Item = (TyVar, String)> + '_ {
         self.vars.iter().enumerate().filter_map(|(i, info)| {

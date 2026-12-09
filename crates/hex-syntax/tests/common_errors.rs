@@ -58,7 +58,7 @@ const CASES: &[(&str, &str)] = &[
         "let f = (x = 1) => x\n",
     ),
     ("open as a name", "let f = () => Fs.open(\"app.log\")\n"),
-    ("keyword after a dot", "let f = p => p.type\n"),
+    ("keyword after a dot", "let f = p => p.let\n"),
 ];
 
 #[test]

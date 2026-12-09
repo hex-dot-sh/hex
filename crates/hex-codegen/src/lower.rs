@@ -34,6 +34,7 @@ mod collections;
 mod copies;
 mod derive;
 mod errors;
+mod fields;
 mod flags;
 mod fuzz;
 mod intrinsics;
@@ -331,6 +332,13 @@ impl<'a> Lowerer<'a> {
                     };
                     let name = format!("{}[{head}]", trait_ref.path.last().text);
                     self.index(items, &qualify(&name));
+                }
+                // The operations of a derive written in Hex:
+                // `Encode[record].encode` (F1).
+                ItemKind::Derive(derive) => {
+                    let shape = derive.shape.word();
+                    let name = format!("{}[{shape}]", derive.trait_ref.path.last().text);
+                    self.index(&derive.items, &qualify(&name));
                 }
                 ItemKind::Let(binding) => self.values.push((binding, module.to_string())),
                 _ => {}
@@ -728,6 +736,10 @@ impl<'a> Lowerer<'a> {
                 let (_, operation) = *record.members.iter().find(|(m, _)| *m == member_id)?;
                 let mut subst = HashMap::new();
                 bind(&record.for_type, &ty, &mut subst);
+                // A derive's operations are generic in its `self` (F1).
+                if let Some(var) = record.self_var {
+                    subst.insert(var, ty.clone());
+                }
                 let concrete = substitute(&checked.def_types[&operation].ty, &subst);
                 let func = self.operation_function(operation, subst, &concrete, at);
                 return Some((func, concrete));
@@ -971,6 +983,12 @@ struct Builder<'a, 'b> {
     /// Each copy a read of a `let mut` variable set, with the variable
     /// (see `copies`).
     copies: Vec<(VarId, VarId)>,
+    /// The `f` of each function given to an intrinsic of `Fields` being
+    /// inlined, with the field at hand (see `fields`).
+    field_at: HashMap<DefId, fields::FieldAt>,
+    /// Inside such a function that may leave early: the block a `return`
+    /// leaves, and the variable it sets.
+    exit: Option<(u32, VarId)>,
 }
 
 /// A variable whose object has a known shape, as [`Stmt::Shape`] tells it.
@@ -1003,6 +1021,8 @@ impl<'a, 'b> Builder<'a, 'b> {
             bare: false,
             file: None,
             copies: Vec::new(),
+            field_at: HashMap::new(),
+            exit: None,
         }
     }
 
@@ -1173,6 +1193,10 @@ impl<'a, 'b> Builder<'a, 'b> {
     /// Returns `value`; a closure given to `Shared.modify` returns it with
     /// the last value of its `mut` parameter (D56).
     fn return_(&mut self, value: VarId) -> VarId {
+        if let Some((label, result)) = self.exit {
+            self.push(Stmt::Assign(result, value));
+            return self.leave(Stmt::Exit(label));
+        }
         let Some(id) = self.gives_back else {
             return self.leave(Stmt::Return(value));
         };
@@ -1403,6 +1427,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             ExprKind::Record { spread, fields } => self.record(expr, spread.as_deref(), fields),
             ExprKind::Field { value, name } => {
+                if let Some(found) = self.field_property(value, name) {
+                    return found;
+                }
                 let object = self.expr(value);
                 let ty = self.type_at(value.span);
                 if let Some(storage) = self.record_storage(&ty, name.span) {
@@ -2400,6 +2427,10 @@ impl<'a, 'b> Builder<'a, 'b> {
             // `Postgres.schema(...)`, with the migrations of the build
             // (T228).
             return self.schema_value(expr, schema);
+        }
+        if let Some(call) = self.cx.checked.derive_calls.get(&expr.span) {
+            // An intrinsic of `Fields`, unrolled for each field (F1).
+            return self.derive_call(expr, call, piped, args);
         }
         if let Some(value) = self.call_with_labels(expr, callee, piped, args) {
             return value;

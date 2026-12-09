@@ -8,5 +8,6 @@ Timeout (constructor): taskError
 Tls (module): built-in module `hex/tls`
 Toml (module): built-in module `hex/toml`
 Turso (module): built-in module `hex/turso`
+Type (module): core module
 tally (variable): int
 total (variable): int

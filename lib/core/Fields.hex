@@ -1,0 +1,100 @@
+/***
+The fields of a record, as a derive reads and builds them (reference §8,
+D329). These functions are written only in a `derive` block: there the
+function each is given is unrolled into code for each field of the type
+that asks for the derive, so nothing is left to read while the program
+runs.
+
+Inside the function, `f.name` is the field's name, `f.index` its place,
+`f.optional` whether it is written `name?: t` or has an `option` type,
+`f.value` its value (in `map` and `fold`), and `f.type` a `Type.t` of its
+type. Each function takes `~optional=`, a second function for the optional
+fields, in which `f.value` is an `option` and `'field` is the type inside
+it.
+
+## Examples
+
+```hex ignore
+pub trait Encode = { let encode: self => Json.t }
+
+pub derive Encode for record where 'field: Encode = {
+  let encode = value =>
+    Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))
+}
+```
+*/
+
+/**
+A field and its value, as `Fields.map` and `Fields.fold` give it: `name`,
+`index`, `optional` and `value`, a `'v`, and `type`, a `Type.t<'w>`.
+*/
+pub type field<'v, 'w> = {name: string, index: int, optional: bool, value: 'v}
+
+/**
+A field without a value, as `Fields.build`, `Fields.tryBuild` and
+`Fields.list` give it: `name`, `index`, `optional`, and `type`, a
+`Type.t<'w>`.
+*/
+pub type slot<'w> = {name: string, index: int, optional: bool}
+
+/**
+`map(value, f)` returns an array of `f` of each field of `value`, in
+order. Written only in a derive.
+
+## Examples
+
+```hex ignore
+let names = value => Fields.map(value, f => f.name)
+```
+*/
+pub let map: ('a, field<'f, 'f> => 'b) => array<'b>
+
+/**
+`fold(value, init, f)` returns `init` passed through `f` with each field of
+`value`, in order. Written only in a derive.
+
+## Examples
+
+```hex ignore
+let count = value => Fields.fold(value, 0, (n, _) => n + 1)
+```
+*/
+pub let fold: ('a, 'b, ('b, field<'f, 'f>) => 'b) => 'b
+
+/**
+`build(f)` returns a new value of the type that asks for the derive, with
+`f` of each field as that field's value. Written only in a derive.
+
+## Examples
+
+```hex ignore
+let empty = () => Fields.build(_ => Empty.empty())
+```
+*/
+pub let build: (slot<'f> => 'f) => 'a
+
+/**
+`tryBuild(f)` returns `Ok` of a new value of the type that asks for the
+derive, from `f` of each field, which gives `Ok` of the field's value, or
+the first `Error` it gives. Written only in a derive.
+
+## Examples
+
+```hex ignore
+let decode = json =>
+  Fields.tryBuild(f => Decode.decode(Json.field(json, f.name)))
+```
+*/
+pub let tryBuild: (slot<'f> => result<'f, 'e>) => result<'a, 'e>
+
+/**
+`list(f)` returns an array of `f` of each field, without a value: of
+the fields of the type that asks for the derive. Written only in a derive.
+
+## Examples
+
+```hex ignore
+let names = () => Fields.list(f => f.name)
+```
+*/
+pub let list: (slot<'f> => 'b) => array<'b>

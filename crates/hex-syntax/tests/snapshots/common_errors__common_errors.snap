@@ -214,10 +214,10 @@ error: expected a field name after `.`, found `open`
   = help: `open` is a keyword, so nothing can be named `open`; to open a file, write `Fs.openFile(path)`
 
 === keyword after a dot
-error: expected a field name after `.`, found `type`
+error: expected a field name after `.`, found `let`
  --> main.hex:1:16
   |
-1 | let f = p => p.type
-  |                ^^^^ expected a field name after `.`
+1 | let f = p => p.let
+  |                ^^^ expected a field name after `.`
   |
-  = help: `type` is a keyword, so nothing can be named `type`
+  = help: `let` is a keyword, so nothing can be named `let`

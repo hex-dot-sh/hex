@@ -79,6 +79,12 @@ impl Checker<'_> {
                 continue;
             };
             for (trait_id, derive, span) in self.res.derives(&item.decorators) {
+                if let Derive::User(trait_def) = derive {
+                    for def in &type_item.defs {
+                        self.user_derive_head(trait_def, def, span);
+                    }
+                    continue;
+                }
                 if reflect::deriver(derive).is_none()
                     || self.res.def(trait_id).kind != DefKind::Trait
                 {
@@ -135,6 +141,7 @@ impl Checker<'_> {
             args: Vec::new(),
             members: Vec::new(),
             span,
+            self_var: None,
         });
     }
 
