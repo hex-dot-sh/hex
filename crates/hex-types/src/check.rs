@@ -1379,10 +1379,14 @@ impl Checker<'_> {
                             Derive::Route | Derive::Table => {
                                 self.derive_reflected(item, type_item, derive, span)
                             }
+                            // The `impl` comes with T407.
+                            Derive::User(_) => {}
                         }
                     }
                 }
                 ItemKind::Trait { .. } => {}
+                // Its blocks are checked from T407 on.
+                ItemKind::Derive(_) => {}
                 ItemKind::Impl {
                     trait_ref, items, ..
                 } => self.impl_item(trait_ref, items),
@@ -2026,8 +2030,9 @@ impl Checker<'_> {
                 Diagnostic::error(format!("`{text}` is not a derive"), arg.span)
                     .with_label("a trait without a derive")
                     .with_help(format!(
-                        "implement it by hand with `impl {text} for ... = {{ ... }}`; deriving \
-                         a trait of your own comes later (§8)"
+                        "write one beside the trait, as `derive {text} for record = {{ ... }}`, \
+                         or implement it for this type with `impl {text} for ... = {{ ... }}` \
+                         (§8)"
                     ))
             } else if !stdlib && Derive::ALL.iter().any(|d| d.name() == def.name) {
                 Diagnostic::error(format!("`{text}` is not a derive"), arg.span)
@@ -2042,10 +2047,20 @@ impl Checker<'_> {
                              derive `Hex{text}`"
                         )
                     })
+            } else if def.kind == DefKind::Module && !self.module_derives(id).is_empty() {
+                let traits: Vec<String> = (self.module_derives(id).iter())
+                    .map(|t| format!("`{text}.{}`", self.res.def(*t).name))
+                    .collect();
+                Diagnostic::error(format!("`{text}` is not a derive"), arg.span)
+                    .with_label("a module with the derives of several traits")
+                    .with_help(format!("name one by its trait: {}", or_list(&traits)))
             } else {
                 Diagnostic::error(format!("`{text}` is not a derive"), arg.span)
                     .with_label("a module that declares no derive")
-                    .with_help("Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route` and `Query.Table` (§8)")
+                    .with_help(
+                        "Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route` and \
+                         `Query.Table` (§8)",
+                    )
             };
             self.report(diagnostic);
             return;
@@ -2060,6 +2075,21 @@ impl Checker<'_> {
             return;
         }
         seen.push((id, arg.span));
+    }
+
+    /// The traits whose derives the module `id` declares (D329), in order.
+    fn module_derives(&self, id: DefId) -> Vec<DefId> {
+        let def = self.res.def(id);
+        let mut traits: Vec<DefId> = (self.res.user_derives.values())
+            .filter(|d| match def.span {
+                None => d.file == def.file && d.module.is_none(),
+                Some(_) => d.module == Some(id),
+            })
+            .filter_map(|d| d.trait_def)
+            .collect();
+        traits.sort();
+        traits.dedup();
+        traits
     }
 
     /// An attribute named after a derive, as `@Json.key` (D151), on a type

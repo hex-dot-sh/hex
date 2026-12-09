@@ -75,6 +75,7 @@ fn is_keyword(kind: TokenKind) -> bool {
         And | As
             | Break
             | Continue
+            | Derive
             | Downto
             | Else
             | False

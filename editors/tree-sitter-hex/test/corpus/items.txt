@@ -628,3 +628,55 @@ trait Container<'a> = {
           (self_type)
           (type_path
             (type_identifier)))))))
+
+========================================
+derives
+========================================
+
+pub derive Encode for record where 'field: Encode = {
+  @attribute(Field)
+  let hide = ()
+  let encode = v => v
+}
+
+derive Encode for variant = {}
+
+let record = 1
+
+----------------------------------------
+
+(source_file
+  (derive_declaration
+    (visibility)
+    (trait_reference
+      (module_path
+        (upper_identifier)))
+    (derive_shape)
+    (where_clause
+      (bound
+        (type_variable)
+        (module_path
+          (upper_identifier))))
+    (declaration_list
+      (let_declaration
+        (decorator
+          (decorator_name
+            (identifier))
+          (arguments
+            (upper_identifier)))
+        (identifier)
+        (unit_expression))
+      (let_declaration
+        (identifier)
+        (function_expression
+          (identifier)
+          (identifier)))))
+  (derive_declaration
+    (trait_reference
+      (module_path
+        (upper_identifier)))
+    (derive_shape)
+    (declaration_list))
+  (let_declaration
+    (identifier)
+    (integer)))

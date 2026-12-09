@@ -1,0 +1,31 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"pub trait Encode = {\\n  let encode: self => string\\n}\\n\\\n         pub derive Encode for record where 'field: Encode = {\\n  let encode = _ => \\\"\\\"\\n}\\n\\\n         derive Encode for record = {\\n  let encode = _ => \\\"\\\"\\n}\\n\\\n         derive Encode for variant where 'a: Show = {\\n  let encode = _ => \\\"\\\"\\n}\\n\\\n         derive Missing for record = {}\\n\\\n         @deriving(Encode)\\ntype user = {id: int}\\n\")"
+---
+
+error: `Encode` is derived twice for a record
+ --> test.hex:7:1
+  |
+4 | pub derive Encode for record where 'field: Encode = {
+  |     ------------------------ the first one
+...
+7 | derive Encode for record = {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^ a second block for the same shape
+  |
+  = help: a derive has one block per shape: merge them into one `derive Encode for record`
+
+error: `'a` is not a variable of a derive
+  --> test.hex:10:33
+   |
+10 | derive Encode for variant where 'a: Show = {
+   |                                 ^^ a derive has only `'field`
+   |
+   = help: a derive's `where` says what each field's type needs, as in `where 'field: Encode`
+
+error: cannot find trait `Missing`
+  --> test.hex:13:8
+   |
+13 | derive Missing for record = {}
+   |        ^^^^^^^ not found
+   |
+   = help: the built-in traits are `Eq`, `Ord`, `Hash`, `Show` and `Num`; declare others with `trait Missing = { ... }`

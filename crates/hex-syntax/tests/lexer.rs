@@ -43,8 +43,9 @@ fn dump(text: &str) -> String {
 #[test]
 fn keywords() {
     insta::assert_snapshot!(dump(
-        "and as break continue downto else false for if impl in include let module\n\
-         mut opaque open pub rec return self switch to trait true type where while"
+        "and as break continue derive downto else false for if impl in include let\n\
+         module mut opaque open pub rec return self switch to trait true type where\n\
+         while"
     ));
 }
 

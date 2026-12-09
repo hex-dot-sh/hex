@@ -3180,3 +3180,18 @@ fn json_numbers() {
          let read = numsFromJson\n"
     ));
 }
+
+#[test]
+fn derives_written_in_hex_are_declared() {
+    // T406 (D329): a `derive` for a trait of the same module is found by
+    // `@deriving(Trait)`; one block per shape, `where` names `'field`
+    // only, and the trait must exist.
+    insta::assert_snapshot!(dump(
+        "pub trait Encode = {\n  let encode: self => string\n}\n\
+         pub derive Encode for record where 'field: Encode = {\n  let encode = _ => \"\"\n}\n\
+         derive Encode for record = {\n  let encode = _ => \"\"\n}\n\
+         derive Encode for variant where 'a: Show = {\n  let encode = _ => \"\"\n}\n\
+         derive Missing for record = {}\n\
+         @deriving(Encode)\ntype user = {id: int}\n"
+    ));
+}

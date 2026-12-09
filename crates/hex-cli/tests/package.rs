@@ -824,6 +824,75 @@ fn path_dependencies_are_modules() {
 }
 
 #[test]
+fn a_derive_of_a_dependency() {
+    // T406 (D329, D151): a `pub derive` of a path dependency is named
+    // through the package, by its trait or by its module; one that is not
+    // `pub`, or only `pub(package)`, cannot be asked for from another
+    // package.
+    runtime();
+    let root = TempDir::new("derive-dep");
+    let app = root.path().join("app");
+    let codec = root.path().join("codec");
+    write_pkg(
+        &codec,
+        "codec",
+        "",
+        &[
+            (
+                "src/encode.hex",
+                "pub trait Encode = {\n  let encode: self => string\n}\n\
+                 pub derive Encode for record where 'field: Show = {\n  \
+                 let encode = _ => \"record\"\n}\n",
+            ),
+            (
+                "src/hide.hex",
+                "pub trait Hide = {\n  let hide: self => string\n}\n\
+                 derive Hide for record = {\n  let hide = _ => \"***\"\n}\n",
+            ),
+            (
+                "src/inside.hex",
+                "pub trait Inside = {\n  let inside: self => string\n}\n\
+                 pub(package) derive Inside for record = {\n  let inside = _ => \"\"\n}\n",
+            ),
+        ],
+    );
+    let main = |derives: &str| {
+        format!(
+            "@deriving({derives})\ntype user = {{id: int}}\n\
+             pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+             Console.log({{id: 1}}.id)\n  Ok()\n}}\n"
+        )
+    };
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\ncodec = { path = \"../codec\" }\n",
+        &[("src/main.hex", &main("Codec.Encode.Encode"))],
+    );
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!((status, stdout.as_str()), (Some(0), "1\n"), "{stderr}");
+    // By the module, which declares one derive.
+    std::fs::write(app.join("src/main.hex"), main("Codec.Encode")).unwrap();
+    let (status, stderr) = build_in(&app);
+    assert_eq!(status, Some(0), "{stderr}");
+
+    std::fs::write(
+        app.join("src/main.hex"),
+        main("Codec.Hide, Codec.Inside.Inside"),
+    )
+    .unwrap();
+    let (status, stderr) = build_in(&app);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("the derive `Codec.Hide` is private to")
+            && stderr.contains("its derive is not `pub`")
+            && stderr.contains("the derive `Codec.Inside.Inside` is private to")
+            && stderr.contains("its derive is `pub(package)`"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn each_package_sees_only_its_own_dependencies() {
     // D80: the app does not see `right`, which only `left` declares, so
     // its own `src/right.hex` is no collision; two packages may each have

@@ -594,7 +594,7 @@ T246.
 
 Satu per satu: semuanya menyentuh `hex-types`.
 
-- [ ] **T406: Deklarasi derive.** Sintaks dari T401 di lexer, parser,
+- [x] **T406: Deklarasi derive.** Sintaks dari T401 di lexer, parser,
   AST dan `hex fmt`; resolver mengenal derive buatan pengguna di samping
   `enum Derive`, dan `@deriving(Nama)` menemukannya lewat nama yang
   di-resolve (D151), juga dari paket lain dan lewat `[modules]`. Pesan
@@ -603,6 +603,42 @@ Satu per satu: semuanya menyentuh `hex-types`.
   snapshot parser dan formatter, snapshot error (nama
   yang bukan derive, derive privat dari modul lain), dan test paket
   dengan derive dari dependency.
+
+  Catatan hasil (2026-12-05):
+  - **Keputusan dulu:** yang tidak dijawab spec ditanyakan sebagai D335
+    dan dijawab Damaera hari itu: `derive` kata kunci yang dicadangkan
+    (reference §1); field `?` dan field `option<...>` sama di mana pun
+    (derive, `Fields.list` dengan `~optional=`, JSON tanpa `null`, yang
+    terakhir di T413); `Type.t` dan `Type.make()` di modul inti `Type`;
+    `self.name`; `tryBuild` memberi `result<self, 'e>`. Spec §8 dan
+    stdlib §3 diubah (commit `179d0a6`).
+  - **Sintaks:** token `derive`; `ItemKind::Derive(DeriveItem)` dengan
+    trait, bentuk (`record`/`variant`, kata biasa di tempat lain), `where`,
+    dan item; isinya hanya `let` (error yang lain menunjuk itemnya).
+    `hex fmt` dan cetakan AST mengenalnya. Grammar TextMate (`derive`
+    sebagai kata kunci) dan tree-sitter (`derive_declaration`,
+    `derive_shape`, kueri sorotan, contoh korpus dan sorotan; `src/`
+    di-generate ulang dengan `tree-sitter-cli` 0.25.10, ABI 14).
+  - **Resolver:** `Resolution::user_derives` (per span trait-nya:
+    trait, bentuk, `self` dan `'field` sebagai variabel tipe bersama item
+    blok, modul, file, visibilitas, span kepala); `Derive::User(trait)`
+    di samping enam bawaan, ditemukan `derive_of` dari trait atau dari
+    modul yang mendeklarasikan derive tepat satu trait. Error: derive di
+    luar modul trait-nya, dua blok untuk satu bentuk, `where` atas
+    variabel selain `'field`, derive privat atau `pub(package)` dari
+    modul atau paket lain, dan modul dengan derive beberapa trait
+    (menyebut `Two.A` atau `Two.B`). Pesan D171 poin 3 kini menyarankan
+    `derive X for record = { ... }` atau `impl`.
+  - **Belum di tugas ini:** blok derive belum dicek dan `@deriving` dengan
+    derive buatan pengguna belum memberi `impl` (T407); atribut (T409).
+  - **Test:** snapshot `traits` (deklarasi dan error), `format`
+    (tata letak), `lexer` (kata kunci); `check
+    derives_written_in_hex_are_declared`, `modules
+    derives_of_other_modules`, `check derive_names_are_resolved`
+    (pesan D171 baru); `hex-cli` `package a_derive_of_a_dependency`
+    (dependency path: lewat trait dan lewat modul, privat dan
+    `pub(package)`); test grammar `textmate` dan `treesitter` (dengan
+    `HEX_REQUIRE_TREESITTER=1`); dua entri `SPECIAL` korpus spec dihapus.
 - [ ] **T407: Kode derive untuk record.** Kode derive dicek sekali di
   tempat ia ditulis: tipe field abstrak, hanya lewat trait di `where`.
   Intrinsik baca, lipat dan bangun (juga yang bisa gagal) untuk record,

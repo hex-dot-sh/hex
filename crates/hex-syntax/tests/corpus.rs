@@ -99,18 +99,6 @@ const SPECIAL: &[(&str, &str, Mode, &str)] = &[
     ),
     (
         "reference.md",
-        "pub trait Encode = { let encode",
-        Mode::Skip,
-        "§8 custom deriving: `derive` is parsed from T406 on (D329)",
-    ),
-    (
-        "reference.md",
-        "pub trait Redact = { let redact",
-        Mode::Skip,
-        "§8 attributes of a derive: `derive` is parsed from T406 on (D329)",
-    ),
-    (
-        "reference.md",
         "switch Task.isolate",
         Mode::Statements,
         "§11 a switch on its own",

@@ -119,7 +119,10 @@ fn documented(module: &SourceModule, name: &str) -> Vec<(String, Span)> {
                 | ItemKind::Module { name, .. }
                 | ItemKind::Trait { name, .. } => Some(name.text.as_str()),
                 ItemKind::Type(item) => item.defs.first().map(|def| def.name.text.as_str()),
-                ItemKind::Impl { .. } | ItemKind::Open(_) | ItemKind::Include(_) => continue,
+                ItemKind::Impl { .. }
+                | ItemKind::Derive(_)
+                | ItemKind::Open(_)
+                | ItemKind::Include(_) => continue,
             };
             let name = match own {
                 Some(own) => format!("{prefix}.{own}"),

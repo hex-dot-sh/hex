@@ -311,3 +311,16 @@ fn impls_come_out_in_one_layout() {
     insta::assert_snapshot!(formatted);
     idempotent("impls", &formatted);
 }
+
+#[test]
+fn derives_come_out_in_one_layout() {
+    // T406: a derive's head, its `where`, its attributes and operations.
+    let messy = "/** Writes a record as JSON. */\n\
+                 pub   derive Encode for   record where 'field:Encode = {\n\
+                 @attribute(Field)   let hide = ()\n\
+                 let encode = value =>   Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))\n}\n\
+                 derive Encode for variant = { let encode = v => Json.null }\n";
+    let formatted = fmt(messy);
+    insta::assert_snapshot!(formatted);
+    idempotent("derives", &formatted);
+}

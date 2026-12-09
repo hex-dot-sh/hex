@@ -191,6 +191,25 @@ pub struct ImplInfo {
     pub module: Option<DefId>,
 }
 
+/// A derive written in Hex (D329, T406): `derive Encode for record =
+/// { ... }`, a block of one shape for the trait it names.
+#[derive(Clone, Debug)]
+pub struct DeriveDecl {
+    /// The trait it implements, once found.
+    pub trait_def: Option<DefId>,
+    pub shape: DeriveShape,
+    /// What `self` stands for in it: the type that asks for the derive.
+    pub self_type: DefId,
+    /// `'field`: the type of the field at hand.
+    pub field_type: DefId,
+    /// The `module` it is in, or `None` at the top of its file.
+    pub module: Option<DefId>,
+    pub file: u32,
+    pub visibility: Visibility,
+    /// Its head, `derive Encode for record`, for messages.
+    pub span: Span,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DefKind {
     /// A value bound by `let`, a parameter or a pattern. `mutable` for
@@ -308,6 +327,8 @@ pub struct Resolution {
     pub traits: HashMap<DefId, TraitInfo>,
     /// Each `impl`, by the span of its trait (T99).
     pub impls: HashMap<Span, ImplInfo>,
+    /// Each `derive` item, by the span of its trait (D329, T406).
+    pub user_derives: HashMap<Span, DeriveDecl>,
     /// The `module` that each type, trait and module is declared in, or
     /// `None` at the top of its file: where an `impl` of it may go (§8,
     /// T99), and how a type in a nested module is named (T257).
@@ -424,6 +445,9 @@ pub enum Derive {
     /// `@deriving(Query.Table)` (T179), on the reflection layer too: the
     /// trait `Table` of `hex/query` (D151, D179).
     Table,
+    /// A derive written in Hex (D329, T406), by the trait it implements:
+    /// the blocks of [`Resolution::user_derives`] for that trait.
+    User(DefId),
 }
 
 /// A name a derive added to the module of a type ([`Resolution::derived_names`]).
@@ -465,6 +489,9 @@ impl Derive {
             Derive::Flag => "Flag",
             Derive::Route => "Http.Route",
             Derive::Table => "Query.Table",
+            // Named as the program writes it (`derive_written` in the
+            // checker): never asked for here.
+            Derive::User(_) => "",
         }
     }
 
@@ -477,6 +504,7 @@ impl Derive {
             Derive::Flag => "flags",
             Derive::Route => "route",
             Derive::Table => "table",
+            Derive::User(_) => "",
         }
     }
 
@@ -499,6 +527,8 @@ impl Derive {
             Derive::Flag => FLAG_ATTRIBUTES,
             Derive::Route => crate::reflect::route::ATTRIBUTES,
             Derive::Table => crate::query::table::ATTRIBUTES,
+            // Its attributes are functions of its block (T409).
+            Derive::User(_) => &[],
         }
     }
 
@@ -548,7 +578,7 @@ impl Resolution {
         let def = self.def(id);
         let stdlib = def.file == PRELUDE_FILE || self.stdlib_files.contains(&def.file);
         if !stdlib {
-            return None;
+            return self.user_derive_of(id);
         }
         match (def.kind, def.name.as_str()) {
             (DefKind::Trait, "From") => Some(Derive::From),
@@ -566,8 +596,46 @@ impl Resolution {
             {
                 Some(Derive::Table)
             }
+            _ => self.user_derive_of(id),
+        }
+    }
+
+    /// The derive written in Hex that `id` names (D329): a trait with a
+    /// `derive`, or a module that declares the derives of exactly one
+    /// trait.
+    pub fn user_derive_of(&self, id: DefId) -> Option<Derive> {
+        let def = self.def(id);
+        match def.kind {
+            DefKind::Trait => (self.user_derives.values())
+                .any(|d| d.trait_def == Some(id))
+                .then_some(Derive::User(id)),
+            DefKind::Module => {
+                let mut traits: Vec<DefId> = (self.user_derives.values())
+                    .filter(|d| match def.span {
+                        // The module of a file: its top-level derives.
+                        None => d.file == def.file && d.module.is_none(),
+                        Some(_) => d.module == Some(id),
+                    })
+                    .filter_map(|d| d.trait_def)
+                    .collect();
+                traits.sort();
+                traits.dedup();
+                match traits[..] {
+                    [one] => Some(Derive::User(one)),
+                    _ => None,
+                }
+            }
             _ => None,
         }
+    }
+
+    /// The blocks of the derive of `trait_def`, the record one first.
+    pub fn derive_blocks(&self, trait_def: DefId) -> Vec<&DeriveDecl> {
+        let mut blocks: Vec<&DeriveDecl> = (self.user_derives.values())
+            .filter(|d| d.trait_def == Some(trait_def))
+            .collect();
+        blocks.sort_by_key(|d| (d.shape == DeriveShape::Variant, d.span.start));
+        blocks
     }
 
     /// The derives `@deriving(...)` lists in `decorators`, with the span of
@@ -2863,10 +2931,118 @@ impl<'a> Resolver<'a> {
                 self.items(items, top_level);
                 self.self_type = outer;
             }
+            ItemKind::Derive(derive) => self.derive_item(derive, item.visibility, top_level),
             ItemKind::Open(path) => self.open(path, false),
             ItemKind::Include(path) => self.open(path, true),
         }
         self.visibility = outer;
+    }
+
+    /// `derive Trait for record where 'field: Trait = { ... }` (D329,
+    /// T406): `self` and `'field` are its type variables, shared by its
+    /// items as an `impl`'s are; its items are not members of the module.
+    /// It is written in the module of its trait, one block per shape.
+    fn derive_item(&mut self, derive: &DeriveItem, visibility: Visibility, top_level: bool) {
+        let trait_ref = &derive.trait_ref;
+        self.trait_use(&trait_ref.path);
+        trait_ref.args.iter().for_each(|arg| self.type_expr(arg));
+        let trait_def = self.res.uses.get(&trait_ref.path.last().span).copied();
+        // Written without a declaration, so without a span.
+        let self_id = self.new_def("self", DefKind::TypeVar, None);
+        let field_id = self.new_def("'field", DefKind::TypeVar, None);
+        let outer_vars = std::mem::replace(
+            &mut self.type_vars,
+            TypeVars::Implicit(vec![("'field".to_string(), field_id)]),
+        );
+        for bound in &derive.bounds {
+            if bound.var.text != "'field" {
+                let var = &bound.var.text;
+                self.report(
+                    Diagnostic::error(
+                        format!("`{var}` is not a variable of a derive"),
+                        bound.var.span,
+                    )
+                    .with_label("a derive has only `'field`")
+                    .with_help(
+                        "a derive's `where` says what each field's type needs, as in \
+                         `where 'field: Encode`",
+                    ),
+                );
+                self.trait_use(&bound.trait_name);
+                continue;
+            }
+            self.type_var(&bound.var);
+            self.trait_use(&bound.trait_name);
+        }
+        let head = derive.head;
+        let module = self.module_stack.last().copied();
+        // One written away from its trait counts for no trait.
+        let trait_def = trait_def.filter(|t| self.derive_place(*t, derive, module, head));
+        self.res.user_derives.insert(
+            trait_ref.span,
+            DeriveDecl {
+                trait_def,
+                shape: derive.shape,
+                self_type: self_id,
+                field_type: field_id,
+                module,
+                file: self.file,
+                visibility,
+                span: head,
+            },
+        );
+        let outer = std::mem::replace(&mut self.self_type, SelfType::Impl(self_id));
+        self.items(&derive.items, top_level);
+        self.self_type = outer;
+        self.type_vars = outer_vars;
+    }
+
+    /// A derive goes in the module of its trait (D329 point 6), so two
+    /// derives never implement one trait; and it has one block per shape.
+    /// `false` when it is written away from its trait.
+    fn derive_place(
+        &mut self,
+        trait_def: DefId,
+        derive: &DeriveItem,
+        module: Option<DefId>,
+        head: Span,
+    ) -> bool {
+        let def = self.res.def(trait_def).clone();
+        let name = &derive.trait_ref.path.last().text;
+        let home = def.file == self.file && self.res.enclosing.get(&trait_def) == Some(&module);
+        if !home {
+            let mut diagnostic = Diagnostic::error(
+                format!("a derive of `{name}` is written beside its trait"),
+                head,
+            )
+            .with_label(format!("`{name}` is declared in another module"))
+            .with_help(format!(
+                "move this derive into the module of `trait {name}`; for one type, write \
+                 `impl {name} for ... = {{ ... }}` instead"
+            ));
+            if let Some(span) = def.span {
+                diagnostic = diagnostic.with_secondary(span, "the trait is declared here");
+            }
+            self.report(diagnostic);
+            return false;
+        }
+        let shape = derive.shape;
+        let earlier = (self.res.user_derives.values())
+            .find(|d| d.trait_def == Some(trait_def) && d.shape == shape)
+            .map(|d| d.span);
+        if let Some(first) = earlier {
+            let word = shape.word();
+            self.report(
+                Diagnostic::error(format!("`{name}` is derived twice for a {word}"), head)
+                    .with_label("a second block for the same shape")
+                    .with_secondary(first, "the first one")
+                    .with_help(format!(
+                        "a derive has one block per shape: merge them into one `derive {name} \
+                         for {word}`"
+                    )),
+            );
+        }
+        true
     }
 
     /// Resolves the names in `@deriving(...)` of a type and the derives its
@@ -2878,7 +3054,9 @@ impl<'a> Resolver<'a> {
     fn derive_names(&mut self, item: &Item, type_item: &TypeItem) {
         for path in deriving_paths(&item.decorators) {
             if let Some(id) = self.derive_name(&path.segments) {
-                self.res.derive_uses.insert(path.span, id);
+                if self.derive_visible(id, path) {
+                    self.res.derive_uses.insert(path.span, id);
+                }
             }
         }
         let fields = type_item.defs.iter().flat_map(|def| match &def.body {
@@ -2936,6 +3114,60 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
+    }
+
+    /// Whether this file may ask for the derive written in Hex that `id`
+    /// names, if it is one (D329 point 6): a derive is private to its
+    /// file unless it is `pub(package)` or `pub`, whatever its trait is.
+    /// Reports it when not.
+    fn derive_visible(&mut self, id: DefId, path: &Path) -> bool {
+        let Some(Derive::User(trait_def)) = self.res.user_derive_of(id) else {
+            return true;
+        };
+        let blocks: Vec<DeriveDecl> = (self.res.derive_blocks(trait_def).into_iter())
+            .cloned()
+            .collect();
+        let seen = |r: &Self, d: &DeriveDecl| match d.visibility {
+            _ if d.file == r.file => true,
+            Visibility::Private => false,
+            Visibility::Public => true,
+            Visibility::Package => r.package_of(d.file) == r.package_of(r.file),
+        };
+        if blocks.iter().any(|d| seen(self, d)) {
+            return true;
+        }
+        let Some(first) = blocks.first() else {
+            return true;
+        };
+        let text: Vec<&str> = path.segments.iter().map(|n| n.text.as_str()).collect();
+        let text = text.join(".");
+        let name = &self.res.def(trait_def).name;
+        let file = &self.res.file_names[first.file as usize];
+        let (label, help) = match first.visibility {
+            Visibility::Package => (
+                "its derive is `pub(package)`".to_string(),
+                format!(
+                    "only modules of its package can ask for it; `{file}` can mark it \
+                     `pub derive {name} for ...` to export it"
+                ),
+            ),
+            _ => (
+                "its derive is not `pub`".to_string(),
+                format!(
+                    "`{file}` can mark it `pub derive {name} for ...`; or implement `{name}` \
+                     for this type with `impl`"
+                ),
+            ),
+        };
+        self.report(
+            Diagnostic::error(
+                format!("the derive `{text}` is private to `{file}`"),
+                path.span,
+            )
+            .with_label(label)
+            .with_help(help),
+        );
+        false
     }
 
     /// What the derive name `segments` stands for: a trait or a module,
@@ -3136,7 +3368,7 @@ impl<'a> Resolver<'a> {
                     self.layer_names(item, type_item, derive, id, at);
                     continue;
                 }
-                Derive::From | Derive::Flag | Derive::Route => continue,
+                Derive::From | Derive::Flag | Derive::Route | Derive::User(_) => continue,
             };
             // Named twice is an error (D152), and declares them once.
             if done.contains(&derive) {

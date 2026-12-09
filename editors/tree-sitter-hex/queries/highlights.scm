@@ -43,6 +43,7 @@
   "type"
   "trait"
   "impl"
+  "derive"
   "module"
   "open"
   "include"
@@ -86,6 +87,7 @@
     "f32" "i8" "i16" "i32" "i64" "i128" "u8" "u16" "u32" "u64" "u128"))
 (type_variable) @type.parameter
 (trait_declaration name: (upper_identifier) @type)
+(derive_shape) @keyword
 
 ; Modules
 (type_path (upper_identifier) @module)

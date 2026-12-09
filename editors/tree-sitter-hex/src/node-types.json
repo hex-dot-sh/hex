@@ -625,6 +625,10 @@
       "required": false,
       "types": [
         {
+          "type": "derive_declaration",
+          "named": true
+        },
+        {
           "type": "impl_declaration",
           "named": true
         },
@@ -703,6 +707,65 @@
         }
       ]
     }
+  },
+  {
+    "type": "derive_declaration",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "declaration_list",
+            "named": true
+          }
+        ]
+      },
+      "shape": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "derive_shape",
+            "named": true
+          }
+        ]
+      },
+      "trait": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "trait_reference",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "decorator",
+          "named": true
+        },
+        {
+          "type": "visibility",
+          "named": true
+        },
+        {
+          "type": "where_clause",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "derive_shape",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "field_declaration",
@@ -1835,6 +1898,10 @@
       "required": false,
       "types": [
         {
+          "type": "derive_declaration",
+          "named": true
+        },
+        {
           "type": "impl_declaration",
           "named": true
         },
@@ -2524,6 +2591,10 @@
     "named": true
   },
   {
+    "type": "derive",
+    "named": false
+  },
+  {
     "type": "doc_comment",
     "named": true,
     "extra": true
@@ -2614,6 +2685,10 @@
     "named": false
   },
   {
+    "type": "record",
+    "named": false
+  },
+  {
     "type": "return",
     "named": false
   },
@@ -2660,6 +2735,10 @@
   {
     "type": "upper_identifier",
     "named": true
+  },
+  {
+    "type": "variant",
+    "named": false
   },
   {
     "type": "where",

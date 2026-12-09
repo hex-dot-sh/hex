@@ -1,0 +1,37 @@
+---
+source: crates/hex-syntax/tests/traits.rs
+expression: "dump(\"derive Encode for user = {}\\n\\\n         derive Encode record = {}\\n\\\n         derive Encode for variant = {\\n  type t = int\\n  let encode: self => string\\n}\\n\")"
+---
+(derive Encode for variant
+  (type t = int)
+  (let encode : ((self) => string)))
+
+error: expected `record` or `variant`, found `user`
+ --> test.hex:1:19
+  |
+1 | derive Encode for user = {}
+  |                   ^^^^ expected `record` or `variant`
+  |
+  = help: a derive is written for a shape, not a type: `derive Encode for record = { ... }`, and `for variant` for variants
+
+error: expected `for` and `record` or `variant`, found `record`
+ --> test.hex:2:15
+  |
+2 | derive Encode record = {}
+  |               ^^^^^^ expected `for` and `record` or `variant`
+
+error: a derive holds only `let` definitions
+ --> test.hex:4:3
+  |
+4 |   type t = int
+  |   ^^^^^^^^^^^^ not a `let`
+  |
+  = help: define each operation of the trait with `let`, and each attribute with `@attribute(...) let`
+
+error: a derive holds only `let` definitions
+ --> test.hex:5:3
+  |
+5 |   let encode: self => string
+  |   ^^^^^^^^^^^^^^^^^^^^^^^^^^ a declaration without a value
+  |
+  = help: define each operation of the trait with `let`, and each attribute with `@attribute(...) let`
