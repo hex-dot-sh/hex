@@ -57,7 +57,10 @@ Run `hex fmt` after each edit and `hex test` after each item.
    may only `Log.info` until the service exists) and `recording(asked:
    Shared.t<array<Order.effect>>)`, which appends each request to `asked`.
    The shell is given one in a config record, so the gate can pass the
-   fake and read what it was asked.
+   fake and read what it was asked. A client that needs what the model
+   does not hold (an address, looked up by the id its effect carries)
+   takes that lookup as a client of its own (`Mail.through(accounts)`).
+   The gate sees the effect only, so the lookup gets a test of its own.
 4. **Tables** in `src/shell/Tables.hex`: one `@deriving(Query.Table)`
    record per module, `@name("orders")`, `@primary` on the key, and
    `pub let schema = Sqlite.schema("app", [...])`. A status without
@@ -80,6 +83,28 @@ Run `hex fmt` after each edit and `hex test` after each item.
    the action (section 1). An action of the world with no door (a
    browser cannot `Ship`) is listed in the report; the gate checks that
    the model rejects it.
+   - **A door that creates** (a new order, a new ticket) sends an action
+     like any other, `Open(id, ...)`. The id is in the action, because a
+     draw is data (hard rule 4): `step` rejects an id that exists, and
+     the world lists as many `Open` actions as it needs machines. In the
+     shell the id comes from a function of the config record (`nextId:
+     () => int`; in `main`, one more than the highest id stored). The
+     gate's config hands out the id its action names: `~send` sets it
+     before the request. Two requests at once may draw the same id, and
+     `step` rejects the second: a limit to report. A model with no such
+     action (`order`) has no door that creates; adding one is a change,
+     through `change`.
+   - **A route that only reads** sends no action and saves nothing. It
+     loads `App` and answers from a pure function of the domain,
+     `App.listFor(app, cookies)`, which takes what the request carries,
+     as `step` does, and returns plain rows (`{id: int, status:
+     string}`), so the handler computes no actor and names no status.
+     What an actor may see is decided there, with a rule or tests in
+     the domain, and it is an Add item of a change file like any other
+     function a rule reads. Who may see what is policy: without a
+     source it is a question (hard rule 1). The gate sends actions only,
+     so it does not follow these routes; give each a test through
+     `Http.test`, and say so in the report.
 7. **One `apply`** that every handler calls: load, `App.step` and save in
    one `Sql.transaction`; then the effects, through the client; then the
    answer. Effects run after the commit, so none runs for a state that was
@@ -113,7 +138,9 @@ that names a shell module makes a cycle, which the compiler refuses.
 - **`~expect`** says what the model wants: `Ok((next, effects))` is
   `(200, "accepted")`, `next` and `effects`; `Error(e)` is
   `Routes.status(e)` with the error as `Show` writes it, the state
-  before, and nothing asked.
+  before, and nothing asked. The answer to an accepted action may be
+  anything that depends on the outcome alone (a 303 back to the page);
+  `~expect` then says the same.
 - **The test** builds the report from `App`'s public world, with no
   rules (they change no state reached), and counts the differences:
 
@@ -189,8 +216,8 @@ through `change`.
 
 Limits of this step, to name in the report when they apply:
 
-- creating a new machine (a new order, its id): `order`'s model has no
-  action for it, so this step does not say how its door is written;
+- routes that only read (section 2, item 6) are not followed by the
+  gate, and the worked example has neither one nor a door that creates;
 - signed cookies and webhook signatures are not checked;
 - a client that fails or must be retried, and an effect lost when the
   process stops between the commit and the client;

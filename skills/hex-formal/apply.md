@@ -15,6 +15,8 @@ the spec page changed exactly as it says. Work in the package folder
    `apply`: go to `counterexample.md` with this change file as the first
    source, and take "before" from the last commit without the change
    (below).
+   A change file with a `Status: waits for question N` line is not
+   applied: stop, and name the question.
 2. `hex test` writes `target/`. If `git status --porcelain target` prints
    `?? target/`, add a line `target/` to `.gitignore`, and say so in the
    report: build output does not belong in the change.
@@ -80,7 +82,8 @@ step: its facts are all Add items of this comparison.
    does not decide is a question (hard rule 1), not a guess.
 2. `step`: the behaviours of Add and Change, nothing else. Leave a
    pointer on the code a change made: `// (spec/changes/001).`, above
-   the `|` line of an arm that spans lines (`reference.md` section 4).
+   the `|` line of an arm that spans lines, and above the `/** */` of
+   an item that has one (`reference.md` section 4).
 3. Remove items: delete each constructor named there; the compiler
    names every place that still mentions it. Never keep one alive to
    keep a table column (`reference.md` section 4, dead constructors).
@@ -159,7 +162,10 @@ ways and list every line that does not match:
 
 A check missing from "after" is a difference too. While the list is not
 empty the change is not applied: fix the code, or stop and report the
-list. Never edit the change file to fit the code.
+list. Never edit the change file to fit the code. A gap in the file
+(something the code needs that no item names: an accessor a rule of
+another module reads) is not that: stop the edit, add the item in the
+`change` step before the code that needs it, and say so in the report.
 
 ## 6. Goldens and prose
 

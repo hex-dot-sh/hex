@@ -32,6 +32,14 @@ else chosen from the request. Read only that step's file.
 | `model` | a new concept needs a module of its own: a `## <Module> (new)` section of a change file, or the first model of a project | `model.md` |
 | `wire` | a model needs routes, storage and the clients that run its effects, with a gate test (`Formal.follow`) that the program does what the model says; or that gate reports a difference | `wire.md` |
 
+**One request may need several steps.** "Make the tickets run", on a
+model with no `App`, is `change` (an `## App (new)` section), then
+`apply` with `model` inside it, then `wire`. Do them in the order of the
+loop below, read each step's file when you reach it, and finish each one,
+its checks and its report, before the next. A stop in one step (a hard
+rule, a question that has no provisional answer) ends the chain there:
+report what was finished and which steps were not started.
+
 ## The loop
 
 1. **change**: a request or a trace becomes `spec/changes/NNN-slug.md`.

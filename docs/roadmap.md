@@ -159,7 +159,9 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   memutar urutan model lewat sistem asli (handler dan database) dan
   mengirim juga aksi yang ditolak model. FV20c dan FV20d: contoh
   `order` tersambung ke route dan SQLite dengan gerbang itu, dan
-  langkah `wire` ditulis (belum diuji agen sampai gerbangnya).
+  langkah `wire` ditulis. FV20e: `hex test` menolak file biasa yang
+  menyebut item `pub` file test; langkah `wire` diikuti agen baru sampai
+  gerbangnya pada model `Ticket`, jadi FV20 selesai (2026-12-09).
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,

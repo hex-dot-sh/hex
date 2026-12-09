@@ -113,6 +113,8 @@ are in `reference.md` section 2:
 - the world (`~init`, `~actions`, the wrapped `step`, `~canon`,
   `~views`) is `pub let` in the test file;
 - actions are plain data, with no functions inside;
+- a machine made while the program runs is made by an action that
+  carries its id (`wire.md` section 2, item 6);
 - field accessors and one `restore` are written only by `wire`
   (`wire.md` section 2, item 5).
 

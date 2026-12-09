@@ -111,7 +111,11 @@ how much money moves, what somebody sees), and the model does not
 already answer it (a rule, a table cell, an answered question). Look
 hardest at an existing permission or actor that now reaches a status or
 effect the request did not name: an admin could cancel before, so may an
-admin now cancel a paid order and set off the pay-back? For each:
+admin now cancel a paid order and set off the pay-back? A request that
+names who does a new thing ("a customer opens a ticket") decides it for
+the actors it names; for the others the action is rejected, and the
+report lists that under "read as decided", so the user can say
+otherwise. For each question:
 
 1. Add it to `spec/questions.md` with the next free number, in the format
    of `reference.md` section 5: the title; where it came from (the rule
@@ -121,7 +125,10 @@ admin now cancel a paid order and set off the pay-back? For each:
    answers. Pick the provisional answer as `SKILL.md` hard rule 1 says
    (the smallest change from today, or ask).
 2. In the change file, point to it by number:
-   `question 4 in [questions.md](../questions.md)`.
+   `question 4 in [questions.md](../questions.md)`, and mark the items
+   that rest on it (`reference.md` section 4, "An item nobody decided").
+   A question with no provisional answer makes the file one that waits:
+   its `Status:` line says so, and the report says `apply` cannot start.
 
 A question product has answered stays in `spec/questions.md` under its
 number: add the answer and its date to it, and keep the rest. The answer
@@ -139,7 +146,8 @@ reaches the model through a change file like any other request.
 ## 5. Report
 
 - The path of the file, and its one-line title.
-- The questions it added or points to, by number.
+- The questions it added or points to, by number, and what was read as
+  decided (section 3, Questions).
 - What `apply` will need: the rules named under Change and Remove, the
   tests of Examples, any change of a world, and any provisional answer.
 - Anything the request asked that the file does not cover, and why.

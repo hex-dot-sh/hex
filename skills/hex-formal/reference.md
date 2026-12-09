@@ -139,10 +139,12 @@ pub type outcome = result<(t, array<effect>), error>
 is the one exception. The test file still reads its module's fields
 (D268).
 
-- **An effect carries its target** (D267 (ag)): everything its client
-  needs to act, including which thing it is about: `Charge(order,
-  amount)`, not `Charge(amount)`, so the shell adds nothing from the
-  request.
+- **An effect carries its target** (D267 (ag)): everything `step`
+  decided that its client needs to act, including which thing it is
+  about: `Charge(order, amount)`, not `Charge(amount)`, so the shell adds
+  nothing from the request. What the model does not hold (an email
+  address, a name to print) the client looks up from that id; a value is
+  not added to the state only for an effect to carry it.
 - **Actions are plain data,** with no functions inside, so that routes
   and tests can build and print them.
 - **Comments on constructors are `//` for now.** A `/** */` above a
@@ -153,7 +155,9 @@ is the one exception. The test file still reads its module's fields
 
 **Reading a state back.** Storage reads a state through field accessors
 and one `restore` function of the module (D267 (ae)). They are written
-only by the `wire` step (`wire.md` section 2). `restore`'s doc comment says
+only by the `wire` step (`wire.md` section 2). An accessor that a rule or
+a view of another module reads (`App` reads a ticket's owner) is part of
+the model instead: an Add item of the change. `restore`'s doc comment says
 that only storage calls it: it is a third way to make a state, outside
 what the checker saw, and the gate of `wire` is what covers it.
 
@@ -237,8 +241,9 @@ let forget = ((s, _): checked): checked => (s, [])
 wrapped `step`, `~canon` and `~views` are named `pub let` values (and
 `pub type checked`) in the module's `.test.hex`, because the gate of
 `wire` reads them from another test file, as `App.actions` and
-`App.start` (`wire.md` section 3). `jsonstore`'s are private
-(section 1).
+`App.start` (`wire.md` section 3). `start` returns the state alone
+(`App.t`), and the check wraps it: `~init=(App.start(), [])`.
+`jsonstore`'s are private (section 1).
 
 ### Rules
 
@@ -488,6 +493,13 @@ Items of the format:
   item. When its own code must change with it (a `make` that takes other
   arguments), those are ordinary Change items of its section, beside the
   `follows` items.
+- **An item nobody decided:** an item that rests on a provisional answer
+  ends with `(provisional, question N)`. When the question has no
+  provisional answer (hard rule 1 says stop), the item is written
+  `- undecided (question N): <what is not known>`, and the line under
+  the title is `Status: waits for question N`. `apply` does not start on
+  a file that has a `Status:` line. When the user answers, the item is
+  rewritten as decided and the line removed, in the `change` step.
 
 Filled in:
 `order/spec/archive/001-late-confirmation.md`, whose Why is the
@@ -513,8 +525,9 @@ The test named in Examples says where it comes from
 (`// The example of spec/changes/001-late-confirmation.md, as written
 there.`), and the code it changed points back (`// (spec/changes/001).`).
 For an arm of `step` that spans lines, the pointer goes above its `|`
-line. A pointer names the folder the file is in: when the file moves to
-`spec/archive/`, its pointers are rewritten to `spec/archive/001` in the
+line; for an item with a `/** */`, above the doc comment, never between
+it and the item. A pointer names the folder the file is in: when the
+file moves to `spec/archive/`, its pointers are rewritten to `spec/archive/001` in the
 same step, so that none points to a file that is gone. The examples keep
 their applied files in `spec/changes/` (section 1), so theirs say
 `spec/changes/`.

@@ -1015,7 +1015,7 @@ berarti langkah `change` skill itu.
     sekarang harus lewat file perubahan; contohnya dibiarkan.
   - **Cek:** hanya file Markdown yang berubah, jadi `cargo test` tidak
     dijalankan.
-- [ ] **FV20: Skill `model` dan `wire`.** `model` untuk konsep baru.
+- [x] **FV20: Skill `model` dan `wire`.** `model` untuk konsep baru.
   `wire` untuk route, penyimpanan dan efek, dengan gerbang: urutan dari
   `Formal.paths` diputar ulang lewat handler asli dengan `Sqlite` di
   memori dan hasilnya dibandingkan dengan model. Bagian ini belum
@@ -1261,6 +1261,72 @@ berarti langkah `change` skill itu.
   - **Sisa FV20:** uji `wire.md` oleh agen baru sampai gerbangnya;
     gesekan di atas; FV20e (`hex test` menolak file biasa yang menyebut
     item `pub` file test).
+
+  Catatan hasil penutup FV20 (2026-12-09; FV20e oleh subagent Opus,
+  sekitar 117 ribu token dan 6 menit; uji `wire` oleh subagent Sonnet
+  berkonteks baru, sekitar 174 ribu token dan 9 menit; keduanya sejajar,
+  teks skill diperbaiki langsung di sesi ini):
+  - **FV20e, `hex test` menolak file biasa yang menyebut item file
+    test.** Ternyata (ad) tidak pernah butuh perubahan compiler: `hex
+    test` menambahkan item `X.test.hex` ke modul `X`, jadi item `pub`-
+    nya terlihat dari mana saja. Sekarang `Resolver` (`crates/hex-types/
+    src/resolve.rs`) mencatat rentang tiap file test (`test_files`) dan
+    menolak pemakaian dari luar file test, untuk nilai, tipe,
+    konstruktor dan modul: "value `actions` is an item of the test file
+    `src/app.test.hex`", label "only test files see it", label kedua di
+    tempat definisinya, dan saran memindahkannya ke `src/app.hex`. File
+    modul itu sendiri yang menyebutnya tanpa nama modul mendapat pesan
+    yang sama (dulu "defined later in this file"), dan item privat file
+    test kini disebut privat terhadap file test itu. `hex build` dan
+    LSP tidak berubah. Test: `a_test_files_pub_items_are_for_test_files_alone`
+    di `crates/hex-types/tests/modules.rs` dan
+    `a_test_files_pub_items_are_for_other_test_files_alone` di
+    `crates/hex-cli/tests/formal.rs`, masing-masing satu snapshot.
+    Kalimat stdlib §7 diperbarui. Tiga hal terbuka dicatat di D267.
+  - **Gesekan uji `wire` yang pertama, diperbaiki sebelum uji ulang:**
+    `SKILL.md` kini mengatakan satu permintaan bisa merantai beberapa
+    langkah dan berhenti di mana; `reference.md` §4 mendapat bentuk
+    butir yang belum diputuskan (`Status: waits for question N`, dan
+    `apply` menolaknya); `wire.md` §2 butir 6 mendapat pintu yang
+    membuat mesin baru dan route yang hanya membaca; `reference.md` §2:
+    efek membawa apa yang diputuskan `step`, sisanya dicari klien.
+  - **Uji ulang `wire` SAMPAI ke gerbang.** Pada model `Ticket` dengan
+    permintaan yang kebijakannya sudah diputuskan (cookie `agent=yes`
+    menang; customer membuka tiket lewat form; customer membaca
+    tiketnya sendiri, agen semuanya; email lewat penyedia, alamat dicari
+    dari nomor customer), agen merantai `change`, `apply` dengan `model`
+    di dalamnya, lalu `wire`, tanpa berhenti. Hasilnya, dijalankan ulang
+    di sesi ini: `ok desk 19 tests` (tadinya 7); `App` baru dengan 169
+    keadaan dan 8450 langkah, 2 aturan dan 6 saksi; `Formal.follow sent
+    12 sequences (72 steps) and probed 29 states with 1287 rejected
+    actions: the system did what the model says`. Empat bug ditanam dan
+    semuanya tertangkap: penyimpanan membuang `reopened` (`7 of 12`),
+    handler `Close` tanpa `step` (`11 of 12`, di probe), `apply`
+    menjawab "accepted" pada penolakan (`11 of 12`, di probe), efek
+    tidak dijalankan (`11 of 12`). Handler-nya dibaca di sesi ini: tiap
+    pintu hanya membangun aksi, dan halaman dijawab dari `App.listFor`.
+  - **Gesekan uji ulang (13 butir), yang diperbaiki langsung:** pembaca
+    field yang dibaca aturan modul lain adalah butir Add, bukan kode
+    `wire`; celah di file perubahan yang ketemu saat `apply` kembali ke
+    `change` dulu; penunjuk `// (spec/changes/NNN).` di atas doc
+    comment, bukan di antaranya dan itemnya; `start` mengembalikan
+    keadaan saja; klien yang butuh pencarian (alamat) menerima klien
+    lain dan punya test sendiri; fungsi baca menerima apa yang dibawa
+    permintaan dan mengembalikan baris polos; jawaban boleh apa saja
+    yang hanya bergantung pada hasil (303); `nextId` di `main` adalah
+    satu lebih dari id tertinggi, dan dua permintaan bersamaan adalah
+    batas.
+  - **Tidak diperbaiki, temuan untuk alat:** label aksi dengan record
+    berisi `option` tampil sebagai `Browser Some Some OnTicket Reply` di
+    halaman spec dan di baris `move` `facts.jq` (bersama FV13b); `{x}`
+    satu field dibaca sebagai blok, dan tidak ada spread array.
+  - **Konvensi yang dipilih, belum ditanyakan:** enam butir, di D267;
+    yang paling perlu dilihat: permintaan yang menyebut pelaku sebuah
+    aksi dianggap memutuskan bahwa pelaku lain ditolak.
+  - **Cek sebelum commit:** macOS `cargo test` penuh 1263 lolos, 0
+    gagal; `cargo fmt` dan `cargo clippy` bersih. Hanya `hex-types`
+    (resolver) yang berubah, tanpa runtime atau codegen, jadi tanpa
+    penjaga benchmark dan tanpa Linux.
 
 ### F6. Pemain: mesin keadaan yang bisa diklik
 

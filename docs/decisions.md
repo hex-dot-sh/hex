@@ -146,7 +146,7 @@ Masih di sini (2026-11-14):
 | D260 | diputuskan | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi ditulis `Search({q: ?None})` (T218); sesuai usulan (Damaera, 2026-12-01): tetap, pesan error menyarankan `?None`, kalimat di reference §7; konstruktor tanpa record dibahas di M7; diubah D331: di M7 `{}` adalah record di tempat yang mengharapkan record dengan semua field opsional (T429) |
 | D265 | diputuskan | `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234 selesai) |
 | D266 | diputuskan | panggilan tanpa argumen bawaan `bool` memakai instance tanpa parameter itu (T233 selesai); lima belas parameter di stdlib ikut |
-| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard`, (w): `~status` dan `~title` di `Formal.verify` untuk `hex verify`, dan (x): arti dari doc comment menyusul bersama FV8, dan (y): `~views` di `Formal.verify` untuk reducer akar (Damaera, 2026-12-04), dan (z): sebuah tampilan hanya menggambar perpindahannya sendiri (Damaera, 2026-12-05), dan (aa) sampai (ac): `Formal.sample` mengembalikan `report` yang sama dan tidak menyimpan jejak, dan satu skill `hex-formal` dengan rujukannya di `skills/hex-formal/` (Damaera, 2026-12-05), dan (ad) sampai (ag) dari sketsa penyambungan: dunia model `pub` di file test, `restore` dengan gerbang yang wajib, fungsi gerbang `Formal.follow` di stdlib, dan efek yang membawa sasarannya (Damaera, 2026-12-07); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9, FV10, FV12, FV13, FV14 (a), (b), FV15, FV17 sampai FV19, FV20a sampai FV20d, dan dari F6 FV22, FV23, FV25 sampai FV27, FV27b dan FV29 selesai (2026-12-07; sketsanya sekarang `examples/formal/`); belum: FV8 dan FV13b (menunggu M7), FV16, sisa FV20 (uji `wire` oleh agen, FV20e); FV28 (halaman statis) menyusul kalau diminta |
+| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard`, (w): `~status` dan `~title` di `Formal.verify` untuk `hex verify`, dan (x): arti dari doc comment menyusul bersama FV8, dan (y): `~views` di `Formal.verify` untuk reducer akar (Damaera, 2026-12-04), dan (z): sebuah tampilan hanya menggambar perpindahannya sendiri (Damaera, 2026-12-05), dan (aa) sampai (ac): `Formal.sample` mengembalikan `report` yang sama dan tidak menyimpan jejak, dan satu skill `hex-formal` dengan rujukannya di `skills/hex-formal/` (Damaera, 2026-12-05), dan (ad) sampai (ag) dari sketsa penyambungan: dunia model `pub` di file test, `restore` dengan gerbang yang wajib, fungsi gerbang `Formal.follow` di stdlib, dan efek yang membawa sasarannya (Damaera, 2026-12-07); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9, FV10, FV12, FV13, FV14 (a), (b), FV15, FV17 sampai FV20, dan dari F6 FV22, FV23, FV25 sampai FV27, FV27b dan FV29 selesai (2026-12-09; sketsanya sekarang `examples/formal/`); belum: FV8 dan FV13b (menunggu M7), FV14 (c) sampai (f), FV16; FV28 (halaman statis) menyusul kalau diminta |
 | D268 | diputuskan | file test tidak bisa membaca field tipe `opaque` milik modulnya, padahal stdlib §7 berkata file test melihat item privat modulnya (ditemukan di `sketch/order/`); (A), compiler diubah supaya boleh (Damaera, 2026-12-01); selesai di FV9 (2026-12-04) untuk field, record dan pola; belum: alias `opaque` di file test, dan `hex lsp` yang masih memeriksa file test sendirian |
 | D270 | diputuskan | state `hx-live` hilang saat elemennya di-morph (percobaan pertama T232 gagal apa adanya); (A): state client komponen hanya `data-live-*` dengan `morphIgnore` (Damaera, 2026-12-01) |
 | D271 | diputuskan | bentuk API komponen T232: nama modul, nilai komponen, tanda tangan `update`, pemasangan ke router, CSRF |
@@ -9983,6 +9983,31 @@ Masih di sini (2026-11-14):
   terpendek; mengembalikan daftar selisih, jadi di test:
   `Test.equal(Formal.follow(...), [])`. Dengan tampilan tanpa `~status`,
   ia berjalan menurut semua tampilan sekaligus.
+  FV20e (2026-12-09): `hex test` kini menolak file biasa yang menyebut
+  item file test, sama seperti `hex build`, jadi (ad) dijaga di kedua
+  perintah. Belum diputuskan, dicatat saja: contoh di doc comment file
+  biasa ikut ditolak (ia bukan file test); LSP yang membuka satu file
+  test tidak memuat file test lain, jadi `App.actions` mungkin
+  dilaporkan tidak ada di editor; trait yang didefinisikan di file test
+  dan disebut dari `impl` atau derive tidak diperiksa.
+  Konvensi yang dipilih saat menutup FV20 dan belum ditanyakan
+  (2026-12-09; ditulis di `skills/hex-formal/`): (1) permintaan yang
+  menyebut pelaku sebuah aksi baru ("customer membuka tiket")
+  memutuskannya untuk pelaku itu; untuk pelaku lain aksinya ditolak dan
+  dilaporkan sebagai "dibaca sebagai sudah diputuskan", bukan
+  pertanyaan. Ini menyempitkan pengecualian aturan keras 1 ("akses:
+  berhenti dan tanya"). (2) File perubahan dengan butir yang belum
+  diputuskan dan tanpa jawaban sementara mendapat baris `Status: waits
+  for question N`, dan `apply` tidak memulainya. (3) Pintu yang membuat
+  mesin baru mengirim aksi yang membawa id-nya; id itu diambil shell
+  dari fungsi di config (`nextId`), dan `step` menolak id yang sudah
+  ada. (4) Route yang hanya membaca dijawab dari fungsi murni di domain
+  yang menerima apa yang dibawa permintaan dan mengembalikan baris
+  polos; gerbang tidak mengikutinya. (5) Efek membawa apa yang
+  diputuskan `step`; data yang tidak dipegang model (alamat email)
+  dicari klien dari id-nya. (6) Pembaca field yang dibaca aturan atau
+  tampilan modul lain adalah bagian model (butir Add), bukan kode
+  penyambungan.
 
 ## [2026-12-01] D268. File test dan field tipe `opaque` milik modulnya (stdlib §7 lawan compiler)
 - **Konteks:** stdlib §7: file test "sees its private items". Reference
