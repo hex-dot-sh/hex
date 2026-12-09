@@ -169,8 +169,10 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   (kira-kira dua kali lebih cepat), `~symmetry` di `Formal.verify`
   untuk id yang bisa ditukar (6,8 kali lebih sedikit keadaan di model
   itu, jejak tetap jalan `step`), dan modul inti `Symmetry` dengan
-  `Formal.symmetric` yang membuat kuncinya dari nilai id; paralel
-  menyusul, sidik jari ditunda.
+  `Formal.symmetric` yang membuat kuncinya dari nilai id; tingkat
+  yang lebar diperiksa di 4 task dengan laporan yang sama persis (1,2
+  sampai 1,6 kali lebih cepat, dibatasi hitungan referensi closure yang
+  dipakai bersama); sidik jari ditunda. FV16 selesai (2026-12-09).
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,

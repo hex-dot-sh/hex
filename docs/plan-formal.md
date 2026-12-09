@@ -873,7 +873,9 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
     menemukan masalah tidak ada di laporan, jadi "lebih pendek dari
     jalan asalnya" tidak diperiksa test; memori dibatasi kira-kira oleh
     jalan kali langkah kali jumlah aksi, tanpa `~maxStates`.
-- [ ] **FV16: Skala.** Menyimpan sidik jari sebagai ganti keadaan utuh,
+- [x] **FV16: Skala.** (Selesai 2026-12-09 sebagai FV16a, FV16b dan
+  FV16c di bawah; sidik jari ditunda.) Menyimpan sidik jari sebagai ganti
+  keadaan utuh,
   pekerja paralel dengan `Task`, dan reduksi simetri lewat `~canon`.
   Dimulai dengan angka: model mana, berapa keadaan, berapa lama.
   Angka pertama (contoh-mail, 2026-12-03, build release, satu inti,
@@ -1017,9 +1019,72 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
         menjawabnya (keluarkan id yang disebut dari grupnya, jangan
         mengubah aturan). `model.md`: satu kalimat di langkah 6.
         Belum diuji dengan agen baru.
-    - [ ] **FV16c: paralel.** `explore` per tingkat dengan beberapa
-      task dan penggabungan berurutan; menyala sendiri, jumlah pekerja
-      dari runtime, hasil persis sama dengan satu task.
+    - [x] **FV16c: paralel.** `explore` per tingkat dengan beberapa
+      task dan penggabungan berurutan; menyala sendiri, hasil persis
+      sama dengan satu task.
+      - **Catatan hasil (2026-12-09).** Jalan cepat `explore` memeriksa
+        tingkat yang lebar per kelompok (paling banyak 4 x 256 keadaan)
+        di 4 task dengan `Task.map`. Tiap task menjalankan `check` yang
+        sama dan mengembalikan `outcome` utuh, tanpa menyaring. Task
+        pemanggil lalu menggabung per kunjungan menurut urutan, dengan
+        kode lama, dan dari sebuah `outcome` hanya mengambil apa yang
+        jalan satu task juga akan menemukan: aturan yang masih terbuka,
+        dan langkah hanya kalau belum ada henti `~maxStates`. Jadi
+        kunjungan, induk, jejak, temuan dan urutannya, pemeriksaan
+        `~symmetry` beserta hitungan sampelnya, dan JSON sama persis.
+        Jalan aman (sesudah panic) tetap satu task.
+      - **Angka** (salinan contoh-mail, kedalaman 12, runtime release,
+        mesin 5 inti cepat dan 6 lambat, sedang sibuk): 27 aturan tanpa
+        simetri 25,1 detik dengan satu task, 20,6 dengan 4 (1,2 sampai
+        1,3 kali; memori puncak 912 menjadi 999 MB); dengan `~symmetry`
+        6,3 menjadi 5,0 detik (414 menjadi 470 MB).
+        `examples/formal/jsonstore` 1,24 menjadi 0,76 detik. Laporan
+        dibandingkan byte demi byte dengan yang sebelum FV16c untuk
+        `HEX_WORKERS` 1, 2, 4, 8 dan tanpa.
+      - **Lebih kecil dari sketsa** (26,6 menjadi 13,1 detik dengan 4
+        task): aturan model itu closure yang dibuat saat jalan
+        (`onOk(...)`), dan setiap task menaikturunkan hitungan
+        referensi atomik closure yang sama, jadi waktu CPU 2,4 kali
+        jalan satu task. Dengan aturan yang sama sebagai nilai tingkat
+        atas (abadi, tidak dihitung): 21,1 menjadi 13,0 detik (1,6
+        kali). Membungkus ulang closure per task tidak menolong.
+        Perbaikannya di runtime atau compiler (meminjam nilai yang
+        ditangkap, atau hitungan per thread), bukan tugas rencana ini.
+        Penggabungan serial kira-kira 6 dari 25 detik, jadi batas
+        atasnya sekitar 2,3 kali.
+      - **Jumlah task tetap 4, bukan jumlah pekerja runtime** (lain
+        dari catatan D267 semula): kode Hex tidak bisa menanyakan
+        jumlah inti, dan pada model itu 2 task (29,0 detik) dan 8 task
+        (30,5 detik) lebih lambat dari satu. `HEX_WORKERS` di bawah 4
+        berarti satu task; dengan 8 sekarang 21,2 detik. Di mesin
+        dengan kurang dari 4 inti tanpa `HEX_WORKERS`, jalan paralel
+        tetap dipakai dan bisa sedikit lebih lambat; `Task.workers()`
+        dari runtime akan menutupnya (belum ada, bukan tugas).
+      - **Kapan sebuah tingkat dibagi:** masih ada 64 keadaan, tingkat
+        satu-task terakhir memakan paling sedikit 5 mikrodetik per
+        keadaan, dan sisanya paling sedikit 10 ms. Waktu hanya
+        menentukan kecepatan, tidak pernah laporan. Model murah (0,5
+        mikrodetik per keadaan) tetap satu task; dipaksa paralel ia 13%
+        lebih lambat.
+      - **Yang berubah bagi pengguna:** tidak ada API. Task pekerja
+        menjalankan sebagian pekerjaan yang jalan satu task lewati
+        (aturan yang sudah patah lebih awal di tingkat itu, langkah
+        sesudah henti); kalau itu panic, jalan cepat gagal dan jalan
+        aman mengulang di satu task dengan laporan yang sama, hanya
+        lebih lama. `Time.withFixed` dan `Env.withVars` di sekeliling
+        `Formal.verify` berlaku juga di task pekerja (diwarisi task
+        yang dimulai di dalamnya).
+      - **Test:** `formal_verify_reports_the_same_on_any_number_of_tasks`
+        (aturan patah dan saksi di tingkat lebar, henti `~maxStates` di
+        tengah tingkat, kunci `~symmetry` yang salah, panic di `step`
+        pada task pekerja) membandingkan keluaran `hex test` untuk
+        `HEX_WORKERS` 1, 2, 4, 8 dan `hex verify --json` untuk 1, 4, 8.
+        Test itu tidak memastikan jalan paralel benar-benar dipakai,
+        karena itu ditentukan waktu. `cargo test` penuh: 1305 lolos, 2 gagal: snapshot
+        `formal_is_only_in_test_files` (daftar modul yang dimuat sekarang
+        memuat `hex/Env.hex`, `core/Math.hex` dan `hex/Date.hex`, yang
+        dipakai `Formal`; diterima, lalu lolos) dan test tree-sitter pada
+        `lib/hex/PageTest.hex` (T424, milik sesi lain).
     - **Ditunda: sidik jari**, sampai ada model yang kehabisan memori
       dengan simetri. Butuh hash kedua atau 128 bit, dan pembaca
       laporan yang membangun ulang keadaan dari jejaknya.

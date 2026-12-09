@@ -2,7 +2,7 @@
 source: crates/hex-types/tests/modules.rs
 expression: "program(\"let a = Formal.problems\\nlet b = Store.size\\n\",\n&[(\"store.hex\",\n\"pub let size = 1\\nlet check = () => Formal.verify(~init=0, ~actions=[1], \\\n             ~step=(n, _) => Ok(n))\\n\")],)"
 ---
-loaded: [core/prelude.hex, core/Array.hex, core/Task.hex, core/integer.hex, core/Map.hex, core/Set.hex, core/Option.hex, core/Char.hex, core/String.hex, core/Console.hex, core/Type.hex, core/Fields.hex, core/Constructors.hex, core/Values.hex, core/Symmetry.hex, hex/Test.hex, hex/Formal.hex, store.hex]
+loaded: [core/prelude.hex, core/Array.hex, core/Task.hex, core/integer.hex, core/Map.hex, core/Set.hex, hex/Env.hex, core/Option.hex, core/Math.hex, core/Char.hex, core/String.hex, hex/Date.hex, core/Console.hex, core/Type.hex, core/Fields.hex, core/Constructors.hex, core/Values.hex, core/Symmetry.hex, hex/Test.hex, hex/Formal.hex, store.hex]
 a: _
 b: int
 

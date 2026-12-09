@@ -519,6 +519,61 @@ let apart = (
   None
 }
 
+// FV16c: the fast pass of `explore` checks the states of a wide level on
+// several tasks. `workerCount` is how many: `sharedTasks`, or 1 when
+// `HEX_WORKERS` gives the runtime fewer threads than that. It is 4
+// whatever the cores (Hex code cannot ask the runtime how many it uses):
+// on the model it was measured with, 2 tasks and 8 tasks were both slower
+// than one, since every task counts the references of the same closures.
+// With 1, every state is checked on the calling task, as before.
+let sharedTasks = 4
+
+let workerCount = (): int =>
+  switch Env.get("HEX_WORKERS")->Option.flatMap(t => Int.parse(t)) {
+  | Some(n) if n > 0 && n < sharedTasks => 1
+  | _ => sharedTasks
+  }
+
+// How many states each task checks at most per batch. A level is checked
+// on several tasks when it still has `parallelFrom` states, and the level
+// before took `parallelMicros` a state and would take `parallelMs` for
+// them: handing out a batch, and the reference counts that change
+// atomically once a state is on two tasks, cost more than a smaller level
+// or a cheaper model gains.
+let sliceStates = 256
+let parallelFrom = 64
+let parallelMs = 10
+let parallelMicros = 5
+
+// Checks the visits `from` to `upto` of a level (excluded) on `workers`
+// tasks, each a slice of them in order, as `check` does on the calling
+// task with `p` and `expand`; the outcomes are in the order of the visits.
+// A panic on a task cancels the others and is the caller's panic.
+let checkBatch = (
+  m: model<'s, 'a, 'e>,
+  p: todo,
+  visits: array<visit<'s>>,
+  from: int,
+  upto: int,
+  expand: bool,
+  workers: int,
+): array<outcome<'s>> where 'e: Show => {
+  let size = (upto - from + workers - 1) / workers
+  let mut slices = []
+  let mut at = from
+  while at < upto {
+    let end = Math.min(at + size, upto)
+    slices
+    ->Array.push(
+      visits->Array.slice(at, end)->Array.map((v: visit<'s>) => v.state),
+    )
+    at = end
+  }
+  slices
+  ->Task.map(states => states->Array.map(s => check(m, p, s, expand, false)))
+  ->Array.flat
+}
+
 // A run that explored nothing, because `~canon` or `~symmetry` panicked on
 // the first state.
 let nothingRun = (m: model<'s, 'a, 'e>, found: array<found>): run<'s> => {
@@ -606,8 +661,42 @@ let explore = (
   let mut stopped = -1
   let mut cut = -1
   let mut witnessedCount = 0
+  // The fast pass checks a wide level in batches on several tasks (FV16c):
+  // `ready` has the outcomes of the batch, from the visit `readyFrom`, and
+  // `levelEnd` is the first visit after the level of the visit `i`. A
+  // batch is checked with the rules pending when it starts and expanded
+  // when no stop came before it; the merge below, visit by visit and in
+  // order, keeps of an outcome only what the one-task run would have found
+  // (the rules `p` still has, and steps only when `expanded`), so the run
+  // is the same whatever `workers`.
+  let workers = if safe { 1 } else { workerCount() }
+  let mut ready: array<outcome<'s>> = []
+  let mut readyFrom = 0
+  // The level of the visit `i` ends before `levelEnd`. The last level
+  // checked on the calling task alone took `lastMs` for `lastStates`
+  // states; `shared` is whether a batch of this level went to several
+  // tasks. Only the speed depends on the time.
+  let mut levelStart = 0
+  let mut levelEnd = 1
+  let mut levelMs = if workers > 1 { Date.now() } else { 0 }
+  let mut shared = false
+  let mut lastMs = 0
+  let mut lastStates = 0
   let mut i = 0
   while i < visits->Array.length {
+    if i == levelEnd {
+      if workers > 1 {
+        let now = Date.now()
+        if !shared {
+          lastMs = now - levelMs
+          lastStates = levelEnd - levelStart
+        }
+        levelMs = now
+        shared = false
+      }
+      levelStart = levelEnd
+      levelEnd = visits->Array.length
+    }
     if stopped >= 0 && cut < 0 { cut = i }
     let here: visit<'s> = visits[i]
     let state = here.state
@@ -618,7 +707,22 @@ let explore = (
     }
     let expand = !deep && stopped < 0
     let pending = todo
-    let o = if safe {
+    if workers > 1 && i - readyFrom >= ready->Array.length {
+      let wide =
+        levelEnd - i >= parallelFrom
+          && lastMs > 0
+          && lastMs * 1000 >= parallelMicros * lastStates
+          && lastMs * (levelEnd - i) >= parallelMs * lastStates
+      if wide {
+        shared = true
+        let upto = Math.min(levelEnd, i + workers * sliceStates)
+        ready = checkBatch(m, pending, visits, i, upto, expand, workers)
+        readyFrom = i
+      }
+    }
+    let o = if i - readyFrom < ready->Array.length {
+      ready[i - readyFrom]
+    } else if safe {
       switch isolated(() => check(m, pending, state, expand, false)) {
       | Ok(o) => o
       | Error(_) => check(m, pending, state, expand, true)
@@ -626,35 +730,42 @@ let explore = (
     } else {
       check(m, pending, state, expand, false)
     }
-    let changed =
-      o.broken->Array.length > 0
-        || o.reached->Array.length > 0
-        || o.brokenMoves->Array.length > 0
-        || o.witnessed->Array.length > 0
-        || o.panics->Array.length > 0
+    // An outcome from a batch may have rules that were done since it
+    // started, which `p` no longer has, and steps from a state after the
+    // `~maxStates` stop, which the one-task run does not try.
+    let expanded = o.expanded && expand
+    let mut changed = false
     if o.inside && deep { complete = false }
-    if o.expanded { steps = steps + m.actions->Array.length }
+    if expanded { steps = steps + m.actions->Array.length }
     for k in o.broken {
       let (rule, _) = m.always[k]
       if p.always[k] {
         p.always[k] = false
+        changed = true
         found->Array.push(finding(rule, Always, i, -1, ""))
       }
     }
     for k in o.reached {
-      p.reach[k] = false
-      witnessedCount = witnessedCount + 1
+      if p.reach[k] {
+        p.reach[k] = false
+        changed = true
+        witnessedCount = witnessedCount + 1
+      }
     }
-    for (k, ai, detail) in o.brokenMoves {
+    let brokenMoves = if expanded { o.brokenMoves } else { [] }
+    for (k, ai, detail) in brokenMoves {
       let (rule, _) = m.moves[k]
       if p.moves[k] {
         p.moves[k] = false
+        changed = true
         found->Array.push(finding(rule, Move, i, ai, detail))
       }
     }
-    for k in o.witnessed {
+    let witnessed = if expanded { o.witnessed } else { [] }
+    for k in witnessed {
       if p.reachMove[k] {
         p.reachMove[k] = false
+        changed = true
         witnessedCount = witnessedCount + 1
       }
     }
@@ -675,12 +786,14 @@ let explore = (
         | InReachMove => p.reachMove[k] = false
         | _ => ()
         }
+        changed = true
         found->Array.push(finding(rule, Panic, i, ai, detail))
       }
     }
     if changed { todo = openOf(p) }
+    let movedCount = if expanded { o.moved->Array.length } else { 0 }
     if symmetric {
-      for j in 0 to o.moved->Array.length - 1 {
+      for j in 0 to movedCount - 1 {
         let ai = o.movedBy[j]
         let next = o.moved[j]
         accepted[ai] = true
@@ -723,7 +836,7 @@ let explore = (
         }
       }
     } else {
-      for j in 0 to o.moved->Array.length - 1 {
+      for j in 0 to movedCount - 1 {
         let ai = o.movedBy[j]
         let next = o.moved[j]
         accepted[ai] = true
@@ -746,6 +859,8 @@ let explore = (
         }
       }
     }
+    // The batch is done: its outcomes need not be kept.
+    if i + 1 - readyFrom == ready->Array.length { ready = [] }
     i = i + 1
   }
   let (rules, held) = ruleCount(m, p)
@@ -2112,7 +2227,7 @@ let finish = (
 }
 
 /**
-`verify(~init, ~actions, ~step, ...)` checks every state reachable from `init` by trying every action of `actions` in every state it reaches, breadth first, and returns its `report`. Each rule is a name and a function, and all are optional: `~always` must be true in every reached state, `~moves` for every step tried, `(before, action, what step returned)`, rejected ones too; `~reach` must be true in at least one reached state, and `~reachMove` for at least one step tried. `~alwaysReach` must be reachable from every reached state: from each, some state where it is true can still be reached, in zero steps or more. One run reports every rule broken, each once, with its own shortest trace; read them with `problems`. A function named `verify...` in a test file that returns the report is a model check, which fails when the report has a problem; in a `test...` function, fail the test with `Test.equal(Formal.problems(report), [])`.
+`verify(~init, ~actions, ~step, ...)` checks every state reachable from `init` by trying every action of `actions` in every state it reaches, breadth first, and returns its `report`. A wide level of the search is checked on several of the machine's cores, and the report is the same whatever their number. Each rule is a name and a function, and all are optional: `~always` must be true in every reached state, `~moves` for every step tried, `(before, action, what step returned)`, rejected ones too; `~reach` must be true in at least one reached state, and `~reachMove` for at least one step tried. `~alwaysReach` must be reachable from every reached state: from each, some state where it is true can still be reached, in zero steps or more. One run reports every rule broken, each once, with its own shortest trace; read them with `problems`. A function named `verify...` in a test file that returns the report is a model check, which fails when the report has a problem; in a `test...` function, fail the test with `Test.equal(Formal.problems(report), [])`.
 
 The bounds: a state outside `~within` is checked but not expanded. With `~maxDepth=n` the states `n` steps away are checked but not expanded, and the run says "every state up to n steps". `~maxStates` (1,000,000 when left out) is how many states may be stored; a run that needs more stops with a `TooManyStates` problem. `~canon` is applied to every state before it is compared and stored: it forgets what no rule reads, such as the effects of the last step, and must not rename ids, since the next step would then name them by their new names and a trace would not be a run of `step`. A panic in `step`, a rule, `~within`, `~canon` or `~symmetry` is a `Panic` problem with its trace, and the run goes on.
 

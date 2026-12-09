@@ -3516,3 +3516,205 @@ fn a_test_files_pub_items_are_for_other_test_files_alone() {
     insta::assert_snapshot!("test_items_outside_tests", run.stderr);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Three counters whose levels are wide, and whose states cost enough
+/// (`busy`), for `Formal.verify` to check most levels on several tasks
+/// (FV16c): rules broken and witnesses met inside such a level, a
+/// `~maxStates` stop inside one, a wrong key of `~symmetry`, and a panic
+/// in `step` on a worker task.
+const CUBE: &str = r#"
+// Three counters up to 10: levels of up to 91 states, wide enough for
+// `Formal.verify` to check them on several tasks.
+pub type t = {x: int, y: int, z: int}
+
+pub type action = IncX | IncY | IncZ
+
+pub let top = 10
+
+pub let init: t = {x: 0, y: 0, z: 0}
+
+pub let actions = [IncX, IncY, IncZ]
+
+pub let step = (s: t, a: action): result<t, string> =>
+  switch a {
+  | IncX => if s.x < top { Ok({...s, x: s.x + 1}) } else { Error("x is full") }
+  | IncY => if s.y < top { Ok({...s, y: s.y + 1}) } else { Error("y is full") }
+  | IncZ => if s.z < top { Ok({...s, z: s.z + 1}) } else { Error("z is full") }
+  }
+
+// Work enough for a state to cost a level more than handing it out.
+pub let busy = (s: t): bool => {
+  let mut h = s.x + s.y + s.z
+  for k in 0 to 100000 { h = (h * 31 + k) % 1000003 }
+  h >= 0
+}
+"#;
+
+const CUBE_CHECKS: &str = r#"
+let always = [
+  ("busy", busy),
+  ("x and y stay below 15", (s: t) => s.x + s.y < 15),
+]
+
+let moves = [
+  ("z reaches 8 only with x not 5", (_s: t, a: action, r: result<t, string>) =>
+    switch (a, r) {
+    | (IncZ, Ok(n)) => !(n.z == 8 && n.x == 5)
+    | _ => true
+    }),
+]
+
+let reach = [
+  ("x and y are 7", (s: t) => s.x == 7 && s.y == 7),
+  ("x is past the top", (s: t) => s.x > top),
+]
+
+let reachMove = [("y reaches 9", (_s: t, a: action, r: result<t, string>) =>
+  switch (a, r) {
+  | (IncY, Ok(n)) => n.y == 9
+  | _ => false
+  })]
+
+let status = (s: t) => if s.x > s.y { "x ahead" } else { "y ahead" }
+
+let verifyCubeRules = () =>
+  Formal.verify(
+    ~init,
+    ~actions,
+    ~step,
+    ~always,
+    ~moves,
+    ~reach,
+    ~reachMove,
+    ~status,
+  )
+
+let verifyCubeStopped = () =>
+  Formal.verify(
+    ~init,
+    ~actions,
+    ~step,
+    ~always,
+    ~moves,
+    ~reach,
+    ~reachMove,
+    ~maxStates=600,
+  )
+
+// Wrong: x and y are told apart by `status`.
+let swapped = (s: t): t =>
+  if s.x >= 5 && s.y >= 5 && s.y < s.x { {...s, x: s.y, y: s.x} } else { s }
+
+let verifyCubeSwapped = () =>
+  Formal.verify(
+    ~init,
+    ~actions,
+    ~step,
+    ~always,
+    ~moves,
+    ~reach,
+    ~reachMove,
+    ~symmetry=swapped,
+    ~status,
+  )
+
+let verifyCubePanics = () =>
+  Formal.verify(
+    ~init,
+    ~actions,
+    ~step=(s, a) =>
+      if s.x == 4 && s.y == 6 && s.z == 3 && a == IncZ {
+        panic("boom")
+      } else {
+        step(s, a)
+      },
+    ~always,
+    ~reach,
+  )
+
+// The four, one after the other, so that what they print comes in order.
+let testTheFourInOrder = () => {
+  let found = [
+    verifyCubeRules(),
+    verifyCubeStopped(),
+    verifyCubeSwapped(),
+    verifyCubePanics(),
+  ]->Array.map(r => Formal.problems(r)->Array.length)
+  Test.equal(found, [3, 3, 4, 3])
+}
+"#;
+
+/// `hex <args>` in the package `dir` on `workers` worker threads, with the
+/// time on the package's line written `<t>`, as `hex_test_with` does.
+fn hex_on_workers(dir: &Path, args: &[&str], workers: &str) -> Run {
+    runtime();
+    let output = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(args)
+        .current_dir(dir)
+        .env("HEX_LEAK_CHECK", "1")
+        .env("HEX_WORKERS", workers)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| match line.rsplit_once("  ") {
+            Some((before, time)) if time.ends_with('s') && line.starts_with(['o', 'F']) => {
+                format!("{before}  <t>\n")
+            }
+            _ => format!("{line}\n"),
+        })
+        .collect();
+    Run {
+        status: output.status.code().unwrap_or(-1),
+        stdout,
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+#[test]
+fn formal_verify_reports_the_same_on_any_number_of_tasks() {
+    // FV16c: the fast pass checks a wide level in batches on several tasks
+    // and merges them in order, so what `verify` prints and what `hex
+    // verify --json` writes are the same, byte for byte, whatever
+    // `HEX_WORKERS` is.
+    let dir = package(
+        "formal-wide",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/cube.hex", CUBE),
+            ("src/cube.test.hex", CUBE_CHECKS),
+        ],
+    );
+    // One test runs the four model checks in order: `hex test` runs tests
+    // at the same time, and would print their reports in any order.
+    let test = ["test", "-run", "testTheFourInOrder"];
+    let one = hex_on_workers(&dir, &test, "1");
+    assert_eq!(one.status, 0, "{}", one.stdout);
+    assert_eq!(one.stderr, "");
+    for says in [
+        "rule \"x and y stay below 15\" is broken after 15 steps",
+        "stopped at ~maxStates=600 states",
+        "~symmetry gives one key to states that ~status tells apart",
+        "step panicked after 14 steps: boom",
+    ] {
+        assert!(one.stdout.contains(says), "{}", one.stdout);
+    }
+    // Under 4 threads `verify` stays on one task; 4 and 8 share a level.
+    for workers in ["2", "4", "8"] {
+        let many = hex_on_workers(&dir, &test, workers);
+        assert_eq!(many.status, one.status, "on {workers}");
+        assert_eq!(many.stderr, one.stderr, "on {workers}");
+        assert_eq!(many.stdout, one.stdout, "on {workers}");
+    }
+    let one = hex_on_workers(&dir, &["verify", "--json"], "1");
+    assert_eq!(one.status, 1, "{}", one.stderr);
+    let value: serde_json::Value = serde_json::from_str(&one.stdout).unwrap();
+    assert_eq!(value["checks"].as_array().map(Vec::len), Some(4));
+    for workers in ["4", "8"] {
+        let many = hex_on_workers(&dir, &["verify", "--json"], workers);
+        assert_eq!(many.status, one.status, "--json on {workers}");
+        assert_eq!(many.stderr, one.stderr, "--json on {workers}");
+        assert_eq!(many.stdout, one.stdout, "--json on {workers}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
