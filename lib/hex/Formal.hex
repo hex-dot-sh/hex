@@ -146,6 +146,32 @@ type pending = {
   mut reachMove: array<bool>,
 }
 
+// The indexes of the rules `pending` has true, in order, per kind: what
+// `check` loops over, so a rule that is done costs nothing per step.
+type todo = {
+  always: array<int>,
+  moves: array<int>,
+  reach: array<int>,
+  reachMove: array<int>,
+}
+
+// The indexes where `flags` is true, in order.
+let trueAt = (flags: array<bool>): array<int> => {
+  let mut out = []
+  for k in 0 to flags->Array.length - 1 {
+    if flags[k] { out->Array.push(k) }
+  }
+  out
+}
+
+// The rules `p` has pending, as `check` loops over them.
+let openOf = (p: pending): todo => {
+  always: trueAt(p.always),
+  moves: trueAt(p.moves),
+  reach: trueAt(p.reach),
+  reachMove: trueAt(p.reachMove),
+}
+
 // Where a panic came from, in the order `model` has them; with the rule's
 // index for a rule.
 type source =
@@ -211,12 +237,13 @@ let outcomeText = (r: result<'s, 'e>): string where 'e: Show =>
   | Error(e) => `rejected with ${e}`
   }
 
-// Checks `state` with the rules still pending, and with `expand` tries
-// every action on it. With `safe`, each call of the model's functions runs
-// on a task of its own, and a panic is recorded instead of stopping the run.
+// Checks `state` with the rules still pending, those `p` lists, and with
+// `expand` tries every action on it. With `safe`, each call of the model's
+// functions runs on a task of its own, and a panic is recorded instead of
+// stopping the run.
 let check = (
   m: model<'s, 'a, 'e>,
-  p: pending,
+  p: todo,
   state: 's,
   expand: bool,
   safe: bool,
@@ -228,32 +255,28 @@ let check = (
   let mut brokenMoves = []
   let mut witnessed = []
   let mut panics = []
-  for k in 0 to m.always->Array.length - 1 {
+  for k in p.always {
     let (_, rule) = m.always[k]
-    if p.always[k] {
-      if safe {
-        switch isolated(() => rule(state)) {
-        | Ok(true) => ()
-        | Ok(false) => broken->Array.push(k)
-        | Error(e) => panics->Array.push((InAlways, k, -1, e))
-        }
-      } else if !rule(state) {
-        broken->Array.push(k)
+    if safe {
+      switch isolated(() => rule(state)) {
+      | Ok(true) => ()
+      | Ok(false) => broken->Array.push(k)
+      | Error(e) => panics->Array.push((InAlways, k, -1, e))
       }
+    } else if !rule(state) {
+      broken->Array.push(k)
     }
   }
-  for k in 0 to m.reach->Array.length - 1 {
+  for k in p.reach {
     let (_, want) = m.reach[k]
-    if p.reach[k] {
-      if safe {
-        switch isolated(() => want(state)) {
-        | Ok(true) => reached->Array.push(k)
-        | Ok(false) => ()
-        | Error(e) => panics->Array.push((InReach, k, -1, e))
-        }
-      } else if want(state) {
-        reached->Array.push(k)
+    if safe {
+      switch isolated(() => want(state)) {
+      | Ok(true) => reached->Array.push(k)
+      | Ok(false) => ()
+      | Error(e) => panics->Array.push((InReach, k, -1, e))
       }
+    } else if want(state) {
+      reached->Array.push(k)
     }
   }
   let inside = switch m.within {
@@ -284,32 +307,28 @@ let check = (
         Some(m.step(state, a))
       }
       let Some(r) = tried else { continue }
-      for k in 0 to m.moves->Array.length - 1 {
+      for k in p.moves {
         let (_, rule) = m.moves[k]
-        if p.moves[k] {
-          if safe {
-            switch isolated(() => rule(state, a, r)) {
-            | Ok(true) => ()
-            | Ok(false) => brokenMoves->Array.push((k, ai, outcomeText(r)))
-            | Error(e) => panics->Array.push((InMoves, k, ai, e))
-            }
-          } else if !rule(state, a, r) {
-            brokenMoves->Array.push((k, ai, outcomeText(r)))
+        if safe {
+          switch isolated(() => rule(state, a, r)) {
+          | Ok(true) => ()
+          | Ok(false) => brokenMoves->Array.push((k, ai, outcomeText(r)))
+          | Error(e) => panics->Array.push((InMoves, k, ai, e))
           }
+        } else if !rule(state, a, r) {
+          brokenMoves->Array.push((k, ai, outcomeText(r)))
         }
       }
-      for k in 0 to m.reachMove->Array.length - 1 {
+      for k in p.reachMove {
         let (_, want) = m.reachMove[k]
-        if p.reachMove[k] {
-          if safe {
-            switch isolated(() => want(state, a, r)) {
-            | Ok(true) => witnessed->Array.push(k)
-            | Ok(false) => ()
-            | Error(e) => panics->Array.push((InReachMove, k, ai, e))
-            }
-          } else if want(state, a, r) {
-            witnessed->Array.push(k)
+        if safe {
+          switch isolated(() => want(state, a, r)) {
+          | Ok(true) => witnessed->Array.push(k)
+          | Ok(false) => ()
+          | Error(e) => panics->Array.push((InReachMove, k, ai, e))
           }
+        } else if want(state, a, r) {
+          witnessed->Array.push(k)
         }
       }
       switch r {
@@ -433,6 +452,7 @@ let explore = (
     reach: Array.make(m.reach->Array.length, true),
     reachMove: Array.make(m.reachMove->Array.length, true),
   }
+  let mut todo = openOf(p)
   let mut seen = Set.make()
   seen->Set.add(first)
   let start: visit<'s> = {state: first, parent: -1, via: -1, depth: 0}
@@ -455,7 +475,7 @@ let explore = (
     | None => false
     }
     let expand = !deep && stopped < 0
-    let pending = p
+    let pending = todo
     let o = if safe {
       switch isolated(() => check(m, pending, state, expand, false)) {
       | Ok(o) => o
@@ -464,6 +484,12 @@ let explore = (
     } else {
       check(m, pending, state, expand, false)
     }
+    let changed =
+      o.broken->Array.length > 0
+        || o.reached->Array.length > 0
+        || o.brokenMoves->Array.length > 0
+        || o.witnessed->Array.length > 0
+        || o.panics->Array.length > 0
     if o.inside && deep { complete = false }
     if o.expanded { steps = steps + m.actions->Array.length }
     for k in o.broken {
@@ -510,6 +536,7 @@ let explore = (
         found->Array.push(finding(rule, Panic, i, ai, detail))
       }
     }
+    if changed { todo = openOf(p) }
     for j in 0 to o.moved->Array.length - 1 {
       let ai = o.movedBy[j]
       let next = o.moved[j]
@@ -1888,7 +1915,7 @@ let randomBelow = (x: int, n: int): int =>
 // only when that panics, as `explore` checks a state.
 let checked = (
   m: model<'s, 'a, 'e>,
-  p: pending,
+  p: todo,
   state: 's,
   expand: bool,
   safe: bool,
@@ -2204,7 +2231,6 @@ let wander = (
       witnessed: 0,
     }
   }
-  let silent = Array.make(m.always->Array.length, false)
   let mut index: Map.t<'s, int> = Map.make()
   index->Map.set(first, 0)
   let start: visit<'s> = {state: first, parent: -1, via: -1, depth: 0}
@@ -2215,12 +2241,12 @@ let wander = (
   let mut nextAt: array<array<int>> = [[]]
   let mut accepted = Array.make(n, false)
   let mut steps = 0
-  let pending = p
-  let o = checked(m, pending, first, false, safe)
+  let o = checked(m, openOf(p), first, false, safe)
   let (q, f, s) = absorb(m, p, found, sources, o, 0)
   p = q
   found = f
   sources = s
+  let mut todo = openOf(p)
   inside[0] = o.inside
   let mut random = nextRandom(seed)
   let mut r = 0
@@ -2257,14 +2283,15 @@ let wander = (
       }
       if !expanded[cur] {
         let here = visits[cur].state
-        let quiet: pending = {
-          always: silent,
-          moves: p.moves,
+        let quiet: todo = {
+          always: [],
+          moves: todo.moves,
           reach: [],
           reachMove: [],
         }
         let o = checked(m, quiet, here, true, safe)
         let (q, f, s) = absorb(m, p, found, sources, o, cur)
+        if f->Array.length > found->Array.length { todo = openOf(q) }
         p = q
         found = f
         sources = s
@@ -2289,9 +2316,9 @@ let wander = (
             expanded->Array.push(false)
             nextBy->Array.push([])
             nextAt->Array.push([])
-            let pending = p
-            let o = checked(m, pending, next, false, safe)
+            let o = checked(m, todo, next, false, safe)
             let (q, f, s) = absorb(m, p, found, sources, o, v)
+            if f->Array.length > found->Array.length { todo = openOf(q) }
             p = q
             found = f
             sources = s

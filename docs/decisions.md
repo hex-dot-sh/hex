@@ -10049,6 +10049,150 @@ Masih di sini (2026-11-14):
   Dijawab Damaera (2026-12-09), keduanya sesuai usul: (ah) = (A), trait
   di modul inti dan `@deriving` pada tipe produksi; (ai) = (A), domain
   hanya menurut tipe dan tempat lain disusun dengan tangan.
+- **FV16, angka dulu (2026-12-09).** Model contoh-mail diukur di salinan
+  (repo-nya tidak disentuh), build release dengan runtime release, mesin
+  sedang sibuk (waktu bisa meleset sampai 1,5 kali). Model itu diperluas
+  2026-12-08, jadi angka 2026-12-03 tidak bisa diulang: tanpa batas
+  kedalaman ruangnya melewati 5 juta keadaan di kedalaman 18, juga
+  dengan reduksi simetri. Semua angka di bawah pada kedalaman 12, seperti
+  `check.sh`-nya: 1.307.125 keadaan, 69.987.838 langkah, 27 aturan dan
+  108 saksi.
+  - `Formal.verify` memberi keadaan, langkah dan tingkat yang persis
+    sama dengan pemeriksa milik model itu: 59 detik dan 930 MB (712 byte
+    per keadaan); tanpa aturan 10 detik. Jadi 80% waktunya ada di
+    aturan, bukan di pencarian.
+  - **Perbaikan murah (FV16a, tanpa keputusan):** `check` membaca tuple
+    setiap aturan di setiap langkah, juga yang sudah selesai, dan
+    `verify` menjalankan `explore` di dalam `Task.isolate`, yang membuat
+    hitungan rujukan model jadi atomik. Keduanya diperbaiki di salinan:
+    59 menjadi kira-kira 30 detik, hasil sama.
+  - **Hash `Map` lemah (bug, FV16a):** `Map.hashOf` menjumlah
+    `31 * hash(kunci) + hash(nilai)`, jadi dua map yang menukar nilai
+    antar kunci punya hash sama. Sebagai sidik jari, `hash(state)`
+    kehilangan 131.095 dari 1.307.125 keadaan.
+  - **Simetri:** id kotak surat anggota dan id orang bisa ditukar. Satu
+    `~canon` yang mengurut dan menamai ulang keduanya: 191.722 keadaan
+    (6,8 kali lebih sedikit), 12 detik, 139 MB, semua aturan dan saksi
+    tetap. Jebakan: `canon` yang selalu membangun ulang map memutus
+    berbagi memori dengan keadaan induk (490 MB); kalau penamaannya
+    identitas, kembalikan keadaan apa adanya. Belum dicek: apakah setiap
+    bug masih ditemukan di kedalaman terpendek yang sama.
+  - **Paralel:** Hex memakai beberapa inti. Satu tingkat BFS dibagi ke
+    beberapa task, digabung satu task menurut urutan, jadi kunjungan,
+    tingkat dan jejak persis sama dengan satu task: 26,6 detik dengan 1
+    pekerja, 16,4 dengan 2, 13,1 dengan 4, tidak lebih baik dengan 8
+    (mesin punya 5 inti cepat; penggabungan serial 4 sampai 5 detik).
+    Memori naik kira-kira 10%.
+  - **Sidik jari:** dengan sidik jari yang benar (dibuat khusus model
+    itu) dan keadaan hanya untuk dua tingkat terakhir: 615 sampai 697 MB
+    lawan 750 sampai 856 MB, dan lebih lambat. Hematnya kecil karena dua
+    tingkat terakhir adalah 82% keadaan. Semua pembaca laporan (`table`,
+    `diagram`, `paths`, `~alwaysReach`, pemain) harus membangun ulang
+    keadaan dari jejaknya (kira-kira +25% per pembaca kalau berjalan
+    menurut urutan BFS), dan sidik jari bisa kehilangan keadaan (peluang
+    kira-kira N kuadrat per 2 pangkat 64), yang menyentuh aturan keras
+    3. Hex belum punya hash kedua atau hash 128 bit.
+  - **(aj) Isi FV16 sesudah FV16a.** Rencana menyebut sidik jari sebagai
+    langkah pertama; angkanya tidak mendukung itu. **Opsi:** (A) Simetri
+    lalu paralel; sidik jari ditunda sampai ada model yang butuh, dan
+    dicatat di rencana dengan alasannya. (B) Simetri saja. (C) Semuanya,
+    termasuk sidik jari sebagai pilihan (`~fingerprints`), dengan baris
+    ringkasan yang menyebut peluang kehilangan keadaan. (D) Berhenti di
+    FV16a. Usul: (A).
+  - **(ak) Bentuk simetri.** `~canon` sudah ada. **Opsi:** (A) Panduan
+    dulu: spec dan skill menjelaskan cara menulis `~canon` untuk id yang
+    bisa ditukar dan kedua jebakannya, `Formal.verify` memeriksa bahwa
+    `canon(canon(s)) == canon(s)`, dan sebuah helper (derive yang
+    menamai ulang semua nilai satu tipe di dalam keadaan) disketsa
+    dulu, lalu ditanyakan lagi dengan sketsanya. (B) Panduan saja.
+    (C) Helper langsung, tanpa sketsa. Usul: (A). Catatan: `~canon` yang
+    salah menyembunyikan keadaan tanpa tanda; pemeriksaan idempoten
+    menangkap sebagian kesalahan, tidak semuanya.
+  Dijawab Damaera (2026-12-09), keduanya sesuai usul: (aj) = (A),
+  simetri lalu paralel, sidik jari ditunda; (ak) = (A), panduan dan
+  pemeriksaan idempoten dulu, helper disketsa lalu ditanyakan lagi.
+- **FV16b, sketsa simetri (2026-12-09).** Di luar repo, dengan salinan
+  `Formal` dari HEAD.
+  - **Temuan: `~canon` yang menamai ulang id membuat jejak yang bukan
+    jalan `step`.** Keadaan yang disimpan adalah `canon(step(s, a))`,
+    jadi aksi berikutnya menyebut id menurut nama kanonik. Model
+    terkecil (tiga id A, B, C; `Open`, `Close`, `Grab`): jejak yang
+    dilaporkan `[Open(A), Open(B), Open(C), Close(A), Grab(A)]`, padahal
+    `step` saja menolak langkah 5 dengan `NotOpen(A)`. Dengan `step`
+    yang longgar jejak itu diterima dan berakhir di keadaan lain, jadi
+    test regresi dari baris `replay:` lolos diam-diam. Yang rusak:
+    jejak dan perubahan yang dicetak, baris `replay:`, `paths` (1 dari
+    4 urutan ditolak), `follow` (perbedaan palsu terhadap sistem yang
+    persis `step`), pemain, JSON `hex verify`, dan penyusutan `sample`.
+    Putusan aturan, `table` dan `diagram` tetap benar. `~canon` yang
+    hanya melupakan (efek langkah terakhir), seperti di contoh dan
+    skill sekarang, tidak kena.
+  - **Helper jalan dengan bahasa hari ini,** lewat pohon umum: trait
+    dengan `toU`/`fromU`, derive untuk record dan variant, dan penamaan
+    ulang, tanda tangan tiap id dan pemilihan bentuk terkecil sebagai
+    kode Hex biasa. Di salinan contoh-mail: 191.722 keadaan, persis
+    seperti `canon` tulisan tangan, memori sama, waktu kira-kira 1,3
+    kali. Mencoba setiap permutasi (cara TLC) 8 kali lebih lambat. Yang
+    diminta dari model: id yang bisa ditukar punya tipe sendiri
+    (`Order(int)`, bukan `int`), dan derive pada setiap tipe di dalam
+    keadaan (tipe produksi, seperti `Values`).
+  - **Yang menghalangi derive yang lebih langsung:** derive tidak bisa
+    membangun ulang nilai dari nilainya sendiri (`Fields.build` tidak
+    memberi nilai field; tidak ada peta `'field => 'field`), dan
+    koherensi mengabaikan parameter tipe trait (`impl Rename<mbid> for
+    mbid` bersama `impl Rename<pid> for mbid` ditolak sebagai dua
+    `impl`). Dengan intrinsic seperti `Fields.update`, penamaan ulang
+    bisa berbagi field yang tidak berubah.
+  - **(al) Bagaimana simetri masuk ke `Formal.verify`.** **Opsi:**
+    (A) Argumen baru `~symmetry: 's => 's` yang hanya menjadi kunci:
+    dua keadaan dengan kunci sama dijelajahi sekali, dan yang disimpan
+    adalah keadaan pertama yang ditemukan, apa adanya. Jejak adalah
+    jalan `step` karena dibangun begitu, kunci tidak perlu kanonik
+    sempurna, dan `~canon` tetap seperti sekarang (melupakan, tidak
+    menamai ulang). Begitu juga cara TLC. Biayanya: `paths` harus
+    berhati-hati saat sebuah urutan masuk ke kelas yang wakilnya lain.
+    (B) Tetap satu `~canon`, dan jejak nyata dicari ulang saat laporan
+    (di tiap langkah dicari aksi yang hasilnya sama sesudah `canon`).
+    Butuh `canon` yang kanonik sempurna: `canon` tulisan tangan dengan
+    seri (seperti di salinan contoh-mail) memberi alarm palsu.
+    (C) Tidak diubah; didokumentasikan bahwa jejak memakai nama
+    kanonik. `follow` tetap rusak. Usul: (A).
+  - **(am) Helper.** **Opsi:** (A) Sekarang, di atas pohon umum: modul
+    inti `Symmetry` dengan `@deriving(Symmetry)` pada tipe keadaan, dan
+    `Formal.symmetric([...])` yang menerima nilai id yang bisa ditukar
+    dan mengembalikan `~symmetry`. (B) Menunggu intrinsic derive
+    (`Fields.update`, pekerjaan compiler di wilayah M7); sekarang hanya
+    `~symmetry` tulisan tangan dengan panduannya. (C) Tanpa helper.
+    Usul: (A), dengan (B) sebagai lanjutan untuk kecepatan.
+  Dijawab Damaera (2026-12-09), keduanya sesuai usul: (al) = (A),
+  argumen baru `~symmetry` yang hanya menjadi kunci; (am) = (A), helper
+  sekarang di atas pohon umum.
+  - **Dipilih tanpa ditanyakan untuk (al) (A) (boleh dibalik):** baris
+    ringkasan menyebut simetri ("... up to `~symmetry`"), supaya batas
+    klaimnya terlihat (aturan keras 3); aturan `~always` yang masih
+    berjalan diperiksa juga pada setiap keadaan yang digabung ke kelas
+    yang wakilnya lain, supaya pelanggaran tidak bisa bersembunyi di
+    balik penggabungan (di sketsa kira-kira +35% waktu); pada contoh
+    pasangan yang digabung, jumlah aksi yang diterima dan status
+    keduanya dibandingkan, dan beda dilaporkan sebagai masalah
+    `~symmetry` (model yang menyebut satu id sering tertangkap
+    begitu). Kunci penerus tidak dibandingkan: kunci yang tidak
+    kanonik sempurna (tulisan tangan dengan seri) akan memberi alarm
+    palsu. `paths` mengakhiri sebuah urutan saat langkahnya masuk ke
+    kelas yang wakilnya keadaan lain, supaya setiap urutan tetap jalan
+    `step`. `Formal.sample` tidak mendapat `~symmetry`.
+  - **Dipilih tanpa ditanyakan (boleh dibalik):** paralel, kalau
+    dikerjakan, menyala sendiri dengan jumlah pekerja dari runtime
+    (`HEX_WORKERS`) karena hasilnya persis sama dengan satu task; tanpa
+    argumen baru.
+  - **Di luar `Formal`, belum ditangani:** `hex build --release` dari
+    `target/debug/hex` menautkan runtime debug (6 kali lebih lambat)
+    tanpa peringatan; `Formal` hanya ada di file test, jadi `hex prof`
+    tidak bisa memprofil sebuah pemeriksaan model; tipe pengguna bernama
+    `result` menutupi yang bawaan dengan pesan yang membingungkan;
+    literal record dengan field sama seperti tipe privat modul lain
+    disebut ambigu ("this could be `visit`, `visit`, ..."); `Set`/`Map`
+    tidak bisa menerima hash yang sudah dihitung.
 
 ## [2026-12-01] D268. File test dan field tipe `opaque` milik modulnya (stdlib §7 lawan compiler)
 - **Konteks:** stdlib §7: file test "sees its private items". Reference

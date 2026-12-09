@@ -882,6 +882,56 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   kira-kira 500 byte per keadaan. Dengan satu bug dipasang ruangnya
   melewati 3 juta keadaan. Jadi yang pertama habis adalah memori, di
   sekitar beberapa juta keadaan, dan sidik jari adalah langkah pertama.
+  - **Angka 2026-12-09 (D267, "FV16, angka dulu").** Model contoh-mail
+    sesudah diperluas 2026-12-08, di salinan, kedalaman 12: 1.307.125
+    keadaan dan 69.987.838 langkah, 27 aturan dan 108 saksi.
+    `Formal.verify` memberi hitungan yang persis sama dengan pemeriksa
+    milik model itu, dalam 59 detik dan 930 MB; tanpa aturan 10 detik.
+    Simetri lewat `~canon` tulisan tangan: 191.722 keadaan, 12 detik,
+    139 MB. Paralel per tingkat: 2 kali lebih cepat dengan 4 pekerja,
+    urutan dan jejak tetap. Sidik jari: hemat memori kira-kira 15%
+    saja (dua tingkat terakhir adalah 82% keadaan), lebih lambat,
+    mematikan pembaca laporan dan bisa kehilangan keadaan. Jadi
+    kesimpulan 2026-12-03 di atas tidak berlaku lagi: sidik jari bukan
+    langkah pertama.
+  - **Pembagian (Damaera, 2026-12-09; D267 (aj), (ak)):**
+    - [x] **FV16a: perbaikan murah.** Aturan yang sudah selesai tidak
+      dibaca lagi di tiap langkah, biaya `Task.isolate` di jalan biasa,
+      dan `Map.hashOf` yang mencampur kunci dengan nilainya. Hasil
+      `Formal.verify` tidak berubah.
+      - **Catatan hasil (2026-12-09).** `check` dan `checked` sekarang
+        menerima daftar indeks aturan yang masih berjalan (`todo`),
+        yang dibangun ulang hanya saat sebuah aturan patah, saksi
+        tercapai atau ada panic; `explore` dan `wander` memakainya.
+        Urutan temuan dan semua hitungan tetap. `Map.hashOf` menjumlah
+        `hash((kode kunci, nilai))` per entri, jadi nilai yang ditukar
+        antar kunci tidak lagi ber-hash sama, dan hash tetap tidak
+        bergantung pada urutan isi; `Set` ikut karena ia `Map`.
+      - **Angka** (model contoh-mail di salinan, kedalaman 12, mesin
+        sibuk, tiga kali jalan berselang): dengan aturan 94 / 87 / 76
+        detik menjadi 41 / 37 / 38 detik; di mesin yang lebih tenang
+        34 / 28 / 29 detik. Tanpa aturan tetap kira-kira 10 detik.
+        Keadaan, langkah, tingkat dan baris ringkasan sama di setiap
+        jalan. Golden `examples/formal/` tidak berubah.
+      - **Tidak dikerjakan: biaya `Task.isolate`.** Sesudah perbaikan
+        di atas masih 6 sampai 7 detik (kira-kira 20%): menyerahkan
+        closure ke task menandai model sebagai dibagi, dan hitungan
+        rujukannya jadi atomik. Tidak bisa dihilangkan dari
+        `Formal.hex` saja; butuh pekerjaan runtime (`Task.isolate` yang
+        tidak membagi saat pemanggilnya hanya menunggu, atau codegen
+        yang lebih jarang menaikkan hitungan pada closure aturan).
+        Belum menjadi tugas.
+    - [ ] **FV16b: simetri.** Panduan menulis `~canon` untuk id yang
+      bisa ditukar di spec dan skill, pemeriksaan
+      `canon(canon(s)) == canon(s)`, dan jejak yang tetap benar kalau
+      `canon` menamai ulang id. Helper-nya disketsa dulu, lalu
+      ditanyakan lagi.
+    - [ ] **FV16c: paralel.** `explore` per tingkat dengan beberapa
+      task dan penggabungan berurutan; menyala sendiri, jumlah pekerja
+      dari runtime, hasil persis sama dengan satu task.
+    - **Ditunda: sidik jari**, sampai ada model yang kehabisan memori
+      dengan simetri. Butuh hash kedua atau 128 bit, dan pembaca
+      laporan yang membangun ulang keadaan dari jejaknya.
 
 ### F5. Alur kerja
 

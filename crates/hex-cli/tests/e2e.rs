@@ -5380,6 +5380,10 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   s->Set.add(1)
   check("set history", same(Set.fromArray([1, 2, 3]), s))
   check("unequal", up != Map.fromEntries([(1, "a"), (2, "b")]) && up != Map.fromEntries([(1, "a"), (2, "b"), (3, "d")]))
+  // FV16a: values swapped between keys hash differently.
+  let ab = Map.fromEntries([("a", 1), ("b", 0)])
+  let ba = Map.fromEntries([("a", 0), ("b", 1)])
+  check("swapped", ab != ba && hash(ab) != hash(ba) && same(ab, Map.fromEntries([("b", 0), ("a", 1)])))
 
   // Growth past a resize and back.
   let mut big = Map.make()
@@ -5421,7 +5425,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     assert_eq!(
         run.stdout,
         "map order true\nset order true\nmap history true\nset history true\n\
-         unequal true\nmap resize true\nset resize true\nlarge true\n\
+         unequal true\nswapped true\nmap resize true\nset resize true\nlarge true\n\
          map in set true\nset in map true\nrecord true\nrecords in set true\n\
          record unequal true\n"
     );

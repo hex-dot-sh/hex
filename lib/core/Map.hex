@@ -475,13 +475,15 @@ let byKey = (left: ('k, 'v), right: ('k, 'v)): int where 'k: Ord => {
 let order = (a: t<'k, 'v>, b: t<'k, 'v>): int where 'k: Ord, 'v: Ord =>
   compare(entries(a)->Array.toSorted(byKey), entries(b)->Array.toSorted(byKey))
 
-// Adding each entry's hash is independent of insertion order, like `same`.
+// Each entry's key and value are mixed as a tuple's parts are, so values
+// swapped between keys hash differently; adding the entries is independent
+// of insertion order, like `same`.
 let hashOf = (map: t<'k, 'v>): int where 'k: Hash, 'v: Hash => {
   let mut acc = 0
   let n = Array.length(map.codes)
   for i in 0 to n - 1 {
     let code = map.codes[i]
-    if code >= 0 { acc = acc +% code *% 31 +% hash(map.values[i]) }
+    if code >= 0 { acc = acc +% hash((code, map.values[i])) }
   }
   acc +% map.count
 }
