@@ -3375,6 +3375,110 @@ fn formal_symmetry_explores_one_state_per_key() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The checks of the ids with the key `Formal.symmetric` makes from their
+/// values (D267 (am)), beside the key written by hand.
+const IDS_SYMMETRIC: &str = r#"
+let derived: t => t = Formal.symmetric([Symmetry.ids(ids)])
+
+let testTheDerivedKeyGivesTheStatesOfTheKeyByHand = () => {
+  let byHand = checkWith(Some(key))
+  let sym = checkWith(Some(derived))
+  Test.equal(Formal.bounds(sym).states, 98)
+  Test.equal(
+    (Formal.bounds(sym).states, Formal.bounds(sym).steps),
+    (Formal.bounds(byHand).states, Formal.bounds(byHand).steps),
+  )
+  let named = (r: Formal.report<t, action, error>) =>
+    Formal.problems(r)->Array.map(p => (p.rule, p.kind, p.steps))
+  Test.equal(named(sym), named(byHand))
+  Test.equal(named(sym)->Array.length, 3)
+  // Every trace is a run of `step` alone, which ends where its rule is
+  // broken.
+  for p in Formal.problems(sym) {
+    let acts = p.trace->Array.map(actionOf)
+    switch Formal.replay(~init, ~step, ~actions=acts) {
+    | Ok(s) => {
+      Test.equal(ruleOf(p.rule)(s), false)
+      Test.equal(`${s}`, p.state)
+    }
+    | Error(e) => Test.fatal(`${p.rule}: step ${e.at} rejected with ${e.error}`)
+    }
+  }
+  for actions in Formal.paths(sym) {
+    switch Formal.replay(~init, ~step, ~actions) {
+    | Ok(_) => ()
+    | Error(e) => Test.fatal(`${actions}: step ${e.at} rejected with ${e.error}`)
+    }
+  }
+}
+
+let verifyTheTokenByHand = () =>
+  Formal.verify(
+    ~init,
+    ~actions,
+    ~step,
+    ~always=rules,
+    ~within,
+    ~symmetry=key,
+    ~status,
+  )
+
+let verifyTheTokenDerived = () =>
+  Formal.verify(
+    ~init,
+    ~actions,
+    ~step,
+    ~always=rules,
+    ~within,
+    ~symmetry=derived,
+    ~status,
+  )
+"#;
+
+#[test]
+fn formal_symmetric_gives_the_states_of_the_key_by_hand() {
+    // FV16b, D267 (am): `Formal.symmetric([Symmetry.ids(ids)])` in place of
+    // the key written by hand, with `@deriving(Symmetry)` on the types of
+    // the state: the same states and steps, the same rules broken with the
+    // same traces, each a run of `step` alone, and the same report.
+    let ids = IDS
+        .replace(
+            "pub type id = A | B | C",
+            "@deriving(Symmetry)\npub type id = A | B | C",
+        )
+        .replace("pub type t = {", "@deriving(Symmetry)\npub type t = {");
+    let tests = format!("{IDS_CHECKS}{IDS_SYMMETRIC}");
+    let dir = package(
+        "formal-symmetric",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/ids.hex", &ids),
+            ("src/ids.test.hex", &tests),
+        ],
+    );
+    let run = |test: &str| hex_test_with(&dir, &["-run", test]);
+    let same = run("testTheDerivedKeyGivesTheStatesOfTheKeyByHand");
+    assert_eq!(same.stderr, "");
+    assert_eq!(same.status, 0, "{}", same.stdout);
+    let by_hand = run("verifyTheTokenByHand");
+    let derived = run("verifyTheTokenDerived");
+    assert_eq!(derived.stderr, "");
+    assert_eq!(derived.status, 1, "{}", derived.stdout);
+    assert_eq!(by_hand.status, 1, "{}", by_hand.stdout);
+    // The report is the same; only the name and line of the test differ.
+    let report = |stdout: &str| stdout.split("--- FAIL").next().unwrap_or("").to_string();
+    assert_eq!(report(&derived.stdout), report(&by_hand.stdout));
+    assert!(
+        derived.stdout.starts_with(
+            "Formal.verify checked every reachable state within ~within up to ~symmetry, \
+             98 states and 639 steps"
+        ),
+        "{}",
+        derived.stdout
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A model's world in `app.test.hex`, for the gate in `routes.test.hex`.
 const APP_TESTS: &str = "pub type state = Idle | Busy\n\
      pub let actions = [Idle, Busy]\n\

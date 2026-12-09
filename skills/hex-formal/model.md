@@ -76,7 +76,9 @@ checks the rules once the `verify...` function of item 6 exists.
    first model has no change file.
 6. **`~status`** (one word per status), **`~canon`** when the state
    carries what no rule reads (the effects of the last step), `~title`,
-   and the `verify...` function.
+   and the `verify...` function. `~canon` never renames an id; ids that
+   are interchangeable are `~symmetry`'s, and only when the count of
+   states asks for it (`reference.md` section 2, Bounds).
 7. **The spec page golden**, `Test.golden("<Module>.spec",
    Formal.page(report))` in the `verify...` function. In (1), `apply`
    section 6 writes it; in (2), once section 3 below passes, read the

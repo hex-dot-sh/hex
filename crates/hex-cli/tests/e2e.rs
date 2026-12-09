@@ -23901,6 +23901,281 @@ pub let main = (_args: array<string>): result<unit, string> => {
     insta::assert_snapshot!(run.stderr);
 }
 
+/// The types of a state for `Symmetry` (D267 (am)): every built-in type it
+/// supports, a recursive variant, a generic record with an optional field,
+/// and two groups of ids, members and orders.
+const SYMMETRY_DOMAIN: &str = r##"@deriving(Symmetry)
+pub type member = M1 | M2 | M3
+
+@deriving(Symmetry)
+pub type order = Order(int)
+
+@deriving(Symmetry)
+pub type rec node = Leaf(member) | Branch(array<node>)
+
+@deriving(Symmetry)
+pub type box<'a> = {item: 'a, note?: string}
+
+@deriving(Symmetry)
+pub type t = {
+  held: Map.t<member, int>,
+  token: option<member>,
+  owners: Map.t<order, member>,
+  pairs: Set.t<(member, order)>,
+  last: (member, string, float),
+  outcome: result<member, string>,
+  flags: array<bool>,
+  done: unit,
+  tree: node,
+  boxed: box<order>,
+}
+
+pub let members = [M1, M2, M3]
+
+pub let orders = [Order(1), Order(2)]
+"##;
+
+/// The round trip of each type, and the key of every renaming of a state.
+const SYMMETRY_TESTS: &str = r##"let back = (value: 'a): 'a where 'a: Symmetry.Rename => {
+  let w: Type.t<'a> = Type.make()
+  Symmetry.Rename.fromTree(w, Symmetry.Rename.toTree(value))
+}
+
+let state: t = {
+  held: Map.fromEntries([(M2, 1), (M3, 2)]),
+  token: Some(M3),
+  owners: Map.fromEntries([(Order(2), M3), (Order(1), M2)]),
+  pairs: Set.fromArray([(M2, Order(2)), (M3, Order(1))]),
+  last: (M3, "x", 1.5),
+  outcome: Ok(M2),
+  flags: [true, false],
+  done: (),
+  tree: Branch([Leaf(M3), Branch([Leaf(M2)])]),
+  boxed: {item: Order(2), note: "n"},
+}
+
+// Every value comes back equal from its tree.
+let testRoundTrip = () => {
+  Test.equal(back(7), 7)
+  Test.equal(back(-1.25), -1.25)
+  Test.equal(back(Float.nan), Float.nan)
+  Test.equal(back(true), true)
+  Test.equal(back("ä b"), "ä b")
+  Test.equal(back(()), ())
+  Test.equal(back(Some(M2)), Some(M2))
+  let none: option<member> = None
+  Test.equal(back(none), none)
+  let bad: result<int, string> = Error("e")
+  Test.equal(back(bad), bad)
+  Test.equal(back([Order(3), Order(1)]), [Order(3), Order(1)])
+  Test.equal(back((M1, 2)), (M1, 2))
+  Test.equal(back((M1, "a", false)), (M1, "a", false))
+  Test.equal(back(Set.fromArray([M3, M1])), Set.fromArray([M1, M3]))
+  Test.equal(back(Map.fromEntries([(M2, "b")])), Map.fromEntries([(M2, "b")]))
+  let plain: box<int> = {item: 1}
+  Test.equal(back(plain), plain)
+  Test.equal(back(state), state)
+}
+
+let rec renamedNode = (n: node, m: member => member): node =>
+  switch n {
+  | Leaf(x) => Leaf(m(x))
+  | Branch(xs) => Branch(xs->Array.map(x => renamedNode(x, m)))
+  }
+
+// `state` with the members renamed by `m` and the orders by `o`.
+let renamedBy = (s: t, m: member => member, o: order => order): t => {
+  held: Map.fromEntries(s.held->Map.entries->Array.map(((k, v)) => (m(k), v))),
+  token: s.token->Option.map(m),
+  owners: Map.fromEntries(
+    s.owners->Map.entries->Array.map(((k, v)) => (o(k), m(v))),
+  ),
+  pairs: Set.fromArray(s.pairs->Set.values->Array.map(((a, b)) => (m(a), o(b)))),
+  last: {
+    let (a, b, c) = s.last
+    (m(a), b, c)
+  },
+  outcome: s.outcome->Result.map(m),
+  flags: s.flags,
+  done: s.done,
+  tree: renamedNode(s.tree, m),
+  boxed: {...s.boxed, item: o(s.boxed.item)},
+}
+
+// `xs[i]` becomes `xs[order[i]]`.
+let by = (xs: array<'a>, order: array<int>): ('a => 'a) where 'a: Eq => x =>
+  switch xs->Array.indexOf(x) {
+  | Some(i) => xs[order[i]]
+  | None => x
+  }
+
+let memberOrders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+
+let groups = [Symmetry.ids(members), Symmetry.ids(orders)]
+
+// Members that sit alike, which only trying both orders tells apart: the
+// pairs say which order each holds.
+let tied: t = {
+  ...state,
+  held: Map.fromEntries([(M1, 5), (M3, 5)]),
+  token: None,
+  owners: Map.make(),
+  pairs: Set.fromArray([(M1, Order(2)), (M3, Order(1))]),
+  last: (M2, "x", 1.5),
+  outcome: Error("e"),
+  tree: Branch([]),
+}
+
+// Every renaming of the members and the orders gives one form, which is
+// a renaming of the state, and its own form.
+let testOneFormForEveryRenaming = () => {
+  let key: t => t = Symmetry.key(groups)
+  for start in [state, tied] {
+    let first = key(start)
+    let mut forms = []
+    for mo in memberOrders {
+      for oo in [[0, 1], [1, 0]] {
+        let s = renamedBy(start, by(members, mo), by(orders, oo))
+        forms->Array.push(key(s))
+        Test.equal(Symmetry.canonical(s, groups), first)
+      }
+    }
+    Test.equal(forms->Array.every(f => f == first), true)
+    Test.equal(key(first), first)
+    let isRenaming = memberOrders->Array.some(mo =>
+      [[0, 1], [1, 0]]->Array.some(oo =>
+        renamedBy(start, by(members, mo), by(orders, oo)) == first))
+    Test.equal(isRenaming, true)
+  }
+}
+
+// A state that is its own form comes back as it is; one that holds no id
+// too.
+let testNothingRenamed = () => {
+  let key: t => t = Symmetry.key(groups)
+  let form = key(state)
+  Test.equal(Symmetry.canonical(form, groups), form)
+  let empty: t = {
+    held: Map.make(),
+    token: None,
+    owners: Map.make(),
+    pairs: Set.make(),
+    last: (M1, "", 0.0),
+    outcome: Error("none"),
+    flags: [],
+    done: (),
+    tree: Branch([]),
+    boxed: {item: Order(9)},
+  }
+  Test.equal(key(empty), {...empty, last: (M1, "", 0.0)})
+}
+
+// Two groups at once: each is renamed on its own, so two states that need
+// different renamings of the members and of the orders get one key, and
+// two that differ in what an order holds do not.
+let testTwoGroups = () => {
+  let key: t => t = Formal.symmetric(groups)
+  let a = renamedBy(state, by(members, [2, 0, 1]), by(orders, [0, 1]))
+  let b = renamedBy(state, by(members, [1, 2, 0]), by(orders, [1, 0]))
+  Test.equal(key(a), key(b))
+  let c = {...state, owners: Map.fromEntries([(Order(1), M3), (Order(2), M3)])}
+  Test.equal(key(c) == key(state), false)
+  let onlyMembers: t => t = Formal.symmetric([Symmetry.ids(members)])
+  Test.equal(onlyMembers(a) == onlyMembers(b), false)
+}
+"##;
+
+/// Two types named `id`, in two modules.
+const SYMMETRY_LEFT: &str = "@deriving(Symmetry)\npub type id = X | Y\n";
+const SYMMETRY_RIGHT: &str = "@deriving(Symmetry)\npub type id = P | Q\n";
+
+/// Each mistake in the groups, and what it panics with.
+const SYMMETRY_ERRORS: &str = r##"@deriving(Symmetry)
+type both = {left: Left.id, right: Right.id}
+
+@deriving(Symmetry)
+type few = {held: array<Domain.member>}
+
+// What each mistake panics with, one a line.
+let testMistakes = () => {
+  let says = (what: string, f: () => 'a) =>
+    switch Task.isolate(f) {
+    | Ok(_) => Console.log(`${what}: no panic`)
+    | Error(e) => Console.log(`${what}: ${e.message}`)
+    }
+  let none: array<Domain.member> = []
+  says("empty", () => Symmetry.ids(none))
+  says("twice", () => Symmetry.ids([Domain.Order(1), Domain.Order(1)]))
+  says("int", () => Symmetry.ids([1, 2]))
+  says("option", () => Symmetry.ids([Some(Domain.M1), None]))
+  says("two groups", () => {
+    let key: Domain.t => Domain.t = Formal.symmetric([
+      Symmetry.ids([Domain.M1, Domain.M2]),
+      Symmetry.ids([Domain.M2, Domain.M3]),
+    ])
+    key
+  })
+  says("not held", () => {
+    let key: few => few = Formal.symmetric([Symmetry.ids(Domain.orders)])
+    key
+  })
+  says("one name", () => {
+    let key: both => both = Formal.symmetric([Symmetry.ids([Left.X, Left.Y])])
+    key
+  })
+}
+"##;
+
+#[test]
+fn symmetry_gives_one_form_to_every_renaming() {
+    // FV16b, D267 (am): `Symmetry`, a derive written in Hex in a core
+    // module, turns a value into a tree and back (every supported type
+    // comes back equal), and `Symmetry.canonical` gives every renaming of
+    // the ids of its groups one form, a renaming of the state, which is
+    // its own form; members that sit alike are told apart by trying both
+    // orders. Two groups are renamed each on its own.
+    let run = hex_test(
+        "symmetry-key",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/Domain.hex", SYMMETRY_DOMAIN),
+            ("src/Domain.test.hex", SYMMETRY_TESTS),
+        ],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+    assert_eq!(run.stdout, "ok    symmetry-key  4 tests  <t>\n");
+}
+
+#[test]
+fn symmetry_mistakes_panic_with_what_to_change() {
+    // FV16b: an empty group, an id given twice, a value of a built-in type,
+    // an id in two groups, a group the state cannot hold, and two types of
+    // one name in the state each panic with what to change; `Symmetry`
+    // tells types apart by name only, so the last is never a silent merge.
+    let run = hex_test(
+        "symmetry-mistakes",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/Domain.hex", SYMMETRY_DOMAIN),
+            ("src/Left.hex", SYMMETRY_LEFT),
+            ("src/Right.hex", SYMMETRY_RIGHT),
+            ("src/Errors.test.hex", SYMMETRY_ERRORS),
+        ],
+        &["-run", "testMistakes"],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout);
+}
+
 #[test]
 fn derives_written_in_hex_round_trip_variants() {
     // T408: a value encoded and decoded again by derives written in Hex is

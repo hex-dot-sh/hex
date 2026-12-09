@@ -2116,7 +2116,7 @@ let finish = (
 
 The bounds: a state outside `~within` is checked but not expanded. With `~maxDepth=n` the states `n` steps away are checked but not expanded, and the run says "every state up to n steps". `~maxStates` (1,000,000 when left out) is how many states may be stored; a run that needs more stops with a `TooManyStates` problem. `~canon` is applied to every state before it is compared and stored: it forgets what no rule reads, such as the effects of the last step, and must not rename ids, since the next step would then name them by their new names and a trace would not be a run of `step`. A panic in `step`, a rule, `~within`, `~canon` or `~symmetry` is a `Panic` problem with its trace, and the run goes on.
 
-`~symmetry` gives a state its key, for ids that are interchangeable (fresh ids no rule names): two states with one key are explored once, and the run says "up to ~symmetry". The first state found with a key stands for every state of it, stored, shown, checked and stepped from as `step` (and `~canon`) made it; the key is never shown or stepped from, so every trace is a run of `step`, and a key that leaves two forms of one state apart only costs states. A key can be written by hand, renaming the ids in an order the state decides (by the ticket each holds, say). It is sound when `step`, the rules, `~within`, `~status` and `~actions` treat the ids it renames alike. Two checks catch a key that is not: every state left out for its key is checked with the rules of `~always` still pending, and some (the first 64, then every 1024th) are compared with the state stored for their key by `~within`, how many actions `step` accepts, `~status` and each view; a difference is a `Symmetry` problem whose rule is `"~symmetry"`, with the trace to the state left out. Steps from a state left out are not tried, so neither check sees a rule of `~moves`, a witness or a step that tells the two apart only later. A state that was not expanded may have steps to a goal of `~alwaysReach` that nobody tried, so it is taken as able to reach one: a rule of `~alwaysReach` is broken only when that is certain within what was explored. Only a run given `~alwaysReach` tries the steps a second time, to search back from the goals.
+`~symmetry` gives a state its key, for ids that are interchangeable (fresh ids no rule names): two states with one key are explored once, and the run says "up to ~symmetry". The first state found with a key stands for every state of it, stored, shown, checked and stepped from as `step` (and `~canon`) made it; the key is never shown or stepped from, so every trace is a run of `step`, and a key that leaves two forms of one state apart only costs states. `Formal.symmetric([Symmetry.ids([M1, M2]), ...])` makes the key from the values of the ids, which need a type of their own (an `int` that is an id cannot be told from a count); a key can also be written by hand, renaming the ids in an order the state decides (by the ticket each holds, say). Either is sound when `step`, the rules, `~within`, `~status` and `~actions` treat the ids it renames alike. Two checks catch a key that is not: every state left out for its key is checked with the rules of `~always` still pending, and some (the first 64, then every 1024th) are compared with the state stored for their key by `~within`, how many actions `step` accepts, `~status` and each view; a difference is a `Symmetry` problem whose rule is `"~symmetry"`, with the trace to the state left out. Steps from a state left out are not tried, so neither check sees a rule of `~moves`, a witness or a step that tells the two apart only later. A state that was not expanded may have steps to a goal of `~alwaysReach` that nobody tried, so it is taken as able to reach one: a rule of `~alwaysReach` is broken only when that is certain within what was explored. Only a run given `~alwaysReach` tries the steps a second time, to search back from the goals.
 
 `~status` names the status of a state and `~title` the model; the report keeps them for `page`, `table`, `diagram` and `paths`, which then need neither, and for `hex verify`, which writes the page of each model check. `~views` names several statuses of one state, each with a name, for a model of several machines, such as an app that keeps many orders in a `Map`: `~views=[("order 1", app => statusOf(app, 1)), ("session s1", app => sessionOf(app, "s1"))]`. The page draws a table and a diagram for each view, after those of `~status`, with only the view's moves: a view is one part of the state, and most steps are another machine's, so a step that leaves the view's status as it was, a rejection and a panic are not drawn. Its columns are named by the constructors in what `Show` writes for the action, without their values (`Browser("s1", OnOrder(1, Checkout))` is `Browser OnOrder Checkout`), and a column that never moves the view is left out. A view's function can be passed to `table`, `diagram` and `paths` as their `~status`, which draw it as a status. Two views of one name, or a view with an empty name, panic. `verify` draws nothing itself, so a view costs `hex test` nothing.
 
@@ -2871,6 +2871,29 @@ pub let values = (
   ~ints: array<int>=[],
   ~strings: array<string>=[],
 ): array<'a> where 'a: Values.Values => Values.all(~ints, ~strings)
+
+/**
+`symmetric(groups)` returns the key for `~symmetry` that the groups of interchangeable ids give: each state is renamed so that every renaming of the ids of each group gives one form. It is `Symmetry.key` (stdlib §3): the state's type and every type inside it need `@deriving(Symmetry)`, written where the type is declared, and each group is `Symmetry.ids` of values of a type of their own (`Mb1`, `Order(1)`, not an `int`), which no rule, action, status or view tells apart; what is interchangeable is said here, in the test file. It panics with what to change for a value in two groups, a group whose type the state cannot hold, and two types of the group's name inside the state. The key is right by construction; the model must still be symmetric in those ids, which the checks of `~symmetry` look for.
+
+## Examples
+
+```hex ignore
+// App.hex: @deriving(Symmetry) on mbid, pid and the state t
+Formal.verify(
+  ~init,
+  ~actions,
+  ~step,
+  ~always,
+  ~symmetry=Formal.symmetric([
+    Symmetry.ids([Mb1, Mb2, Mb3]),
+    Symmetry.ids([PA, PB, PC]),
+  ]),
+)
+```
+*/
+pub let symmetric = (
+  groups: array<Symmetry.group>,
+): ('s => 's) where 's: Symmetry.Rename => Symmetry.key(groups)
 
 // Each status once in the order first reached, from the status of each
 // visit: see `statusesOf`.

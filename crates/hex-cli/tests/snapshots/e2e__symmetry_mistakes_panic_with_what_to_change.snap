@@ -1,0 +1,12 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+empty: `Symmetry.ids` was given no ids: list the values that are interchangeable, as in `Symmetry.ids([M1, M2])`
+twice: `Symmetry.ids` was given `Order(1)` twice: list each id once
+int: `Symmetry.ids` was given `1`, a value of a built-in type, which could not be told from the same value elsewhere in the state (a count, a name): an id needs a type of its own with `@deriving(Symmetry)`, such as `type order = Order(int)`
+option: `Symmetry.ids` was given `Some(M1)`, a value of a built-in type, which could not be told from the same value elsewhere in the state (a count, a name): an id needs a type of its own with `@deriving(Symmetry)`, such as `type order = Order(int)`
+two groups: `M2` is in two groups of `Symmetry.ids`: give each id one group
+not held: the state holds no `order`, so the group of `Order(1)` renames nothing: give `Symmetry.ids` the ids the state holds
+one name: the state holds two types named `id` (`X | Y` and `P | Q`), which `Symmetry` tells apart only by name: rename one of them
+ok    symmetry-mistakes  1 test  <t>

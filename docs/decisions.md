@@ -10167,6 +10167,13 @@ Masih di sini (2026-11-14):
   Dijawab Damaera (2026-12-09), keduanya sesuai usul: (al) = (A),
   argumen baru `~symmetry` yang hanya menjadi kunci; (am) = (A), helper
   sekarang di atas pohon umum.
+  - **Dipilih saat mengerjakan (am) (boleh dibalik):** tanpa atribut
+    `@id` pada tipe produksi (id disebut lewat nilainya di file test);
+    trait bernama `Symmetry.Rename` karena batas 80 kolom di `lib/`;
+    tipe dikenali dari nama polosnya. Pesan compiler untuk derive
+    buatan pengguna yang hilang masih salah (nama kosong, atau nama
+    trait sebagai ganti nama yang ditulis di `@deriving`); itu wilayah
+    F1 M7 dan belum diperbaiki (catatan hasil FV16b di rencana).
   - **Dipilih tanpa ditanyakan untuk (al) (A) (boleh dibalik):** baris
     ringkasan menyebut simetri ("... up to `~symmetry`"), supaya batas
     klaimnya terlihat (aturan keras 3); aturan `~always` yang masih

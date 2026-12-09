@@ -1,0 +1,804 @@
+/***
+Interchangeable ids (D267 (am)): `Symmetry.canonical` gives a state the
+same form for every renaming of the ids of its groups, which is the key
+`Formal.verify` takes as `~symmetry` (`Formal.symmetric`). A type asks
+for it with `@deriving(Symmetry)`, and so must every type inside it. An
+id is a value of such a type: a constructor without a payload (`Mb1`) or
+one with its own number (`Order(1)`). `Symmetry.ids` names a group of
+them by their values, where the model is checked, so the production
+types carry only the derive. Types are told apart by their names alone
+(`t`, not `Order.t`); `Symmetry.key` checks that this cannot mix up two
+of them.
+
+## Examples
+
+```hex ignore
+@deriving(Symmetry)
+pub type member = M1 | M2 | M3
+
+@deriving(Symmetry)
+pub type t = {held: Map.t<member, int>, token: option<member>}
+
+let key: t => t = Symmetry.key([Symmetry.ids([M1, M2, M3])])
+let a: t = {held: Map.fromEntries([(M2, 1)]), token: Some(M2)}
+let b: t = {held: Map.fromEntries([(M3, 1)]), token: Some(M3)}
+key(a) == key(b)
+```
+*/
+
+/**
+A value as `Symmetry` sees it: what `Symmetry.Rename.toTree` gives and
+`fromTree` reads. A value of a type with `@deriving(Symmetry)` is a node
+with the name of its type, the index of its constructor and its fields,
+or an atom for a constructor without a payload; the elements of a set
+and the entries of a map are sorted, so that they compare by contents.
+*/
+pub opaque type rec tree =
+  | AnInt(int)
+  | AFloat(float)
+  | ABool(bool)
+  | AString(string)
+  | Atom(string, int)
+  | Node(string, int, array<tree>)
+  | Nothing
+  | Tag(int, array<tree>)
+  | Items(array<tree>)
+  | SetOf(array<tree>)
+  | MapOf(array<(tree, tree)>)
+
+/**
+The types inside a type, which `Symmetry.Rename.types` walks: each with
+its name and its shape (its constructors and fields), and the types on
+the way to the one at hand, so that a recursive type ends.
+*/
+pub opaque type walk = {path: array<string>, found: array<(string, string)>}
+
+/**
+A type `Symmetry` can rename the ids in: `@deriving(Symmetry)` implements
+it for a record or a variant, and `int`, `float`, `bool`, `string`,
+`unit`, `option`, `result`, `array`, pairs and tuples of three, `Set.t`
+and `Map.t` of such types have it. `Symmetry.ids`, `Symmetry.key` and
+`Symmetry.canonical` are what a program calls; the functions here are
+what the derive writes for each type.
+
+## Examples
+
+```hex
+let tree = Symmetry.Rename.toTree(Some(1))
+let witness: Type.t<option<int>> = Type.make()
+Symmetry.Rename.fromTree(witness, tree) == Some(1)
+```
+*/
+pub trait Rename = {
+  /** `toTree(value)` returns the value as a `tree`. */
+  let toTree: self => tree
+  /** `fromTree(witness, tree)` returns the value `toTree` gave as `tree`. */
+  let fromTree: (Type.t<self>, tree) => self
+  /** `types(witness, walk)` adds the type and each type inside it. */
+  let types: (Type.t<self>, walk) => walk
+}
+
+let bad = (what: string, x: tree): 'a =>
+  panic(`Symmetry: expected ${what}, found ${x}`)
+
+impl Rename for int = {
+  let toTree = n => AnInt(n)
+  let fromTree = (_, x) =>
+    switch x {
+    | AnInt(n) => n
+    | _ => bad("an int", x)
+    }
+  let types = (_, w) => w
+}
+
+impl Rename for float = {
+  let toTree = n => AFloat(n)
+  let fromTree = (_, x) =>
+    switch x {
+    | AFloat(n) => n
+    | _ => bad("a float", x)
+    }
+  let types = (_, w) => w
+}
+
+impl Rename for bool = {
+  let toTree = b => ABool(b)
+  let fromTree = (_, x) =>
+    switch x {
+    | ABool(b) => b
+    | _ => bad("a bool", x)
+    }
+  let types = (_, w) => w
+}
+
+impl Rename for string = {
+  let toTree = s => AString(s)
+  let fromTree = (_, x) =>
+    switch x {
+    | AString(s) => s
+    | _ => bad("a string", x)
+    }
+  let types = (_, w) => w
+}
+
+impl Rename for unit = {
+  let toTree = _ => Nothing
+  let fromTree = (_, _) => ()
+  let types = (_, w) => w
+}
+
+impl Rename for option<'a> where 'a: Rename = {
+  let toTree = o =>
+    switch o {
+    | None => Nothing
+    | Some(v) => Tag(1, [Rename.toTree(v)])
+    }
+  let fromTree = (_, x) =>
+    switch x {
+    | Nothing => None
+    | Tag(_, [v]) => {
+      let w: Type.t<'a> = Type.make()
+      Some(Rename.fromTree(w, v))
+    }
+    | _ => bad("an option", x)
+    }
+  let types = (_, w) => {
+    let a: Type.t<'a> = Type.make()
+    Rename.types(a, w)
+  }
+}
+
+impl Rename for result<'a, 'b> where 'a: Rename, 'b: Rename = {
+  let toTree = r =>
+    switch r {
+    | Ok(v) => Tag(0, [Rename.toTree(v)])
+    | Error(e) => Tag(1, [Rename.toTree(e)])
+    }
+  let fromTree = (_, x) =>
+    switch x {
+    | Tag(0, [v]) => {
+      let w: Type.t<'a> = Type.make()
+      Ok(Rename.fromTree(w, v))
+    }
+    | Tag(_, [e]) => {
+      let w: Type.t<'b> = Type.make()
+      Error(Rename.fromTree(w, e))
+    }
+    | _ => bad("a result", x)
+    }
+  let types = (_, w) => {
+    let a: Type.t<'a> = Type.make()
+    let b: Type.t<'b> = Type.make()
+    Rename.types(b, Rename.types(a, w))
+  }
+}
+
+impl Rename for array<'a> where 'a: Rename = {
+  let toTree = xs => Items(xs->Array.map(v => Rename.toTree(v)))
+  let fromTree = (_, x) =>
+    switch x {
+    | Items(xs) => {
+      let w: Type.t<'a> = Type.make()
+      xs->Array.map(v => Rename.fromTree(w, v))
+    }
+    | _ => bad("an array", x)
+    }
+  let types = (_, w) => {
+    let a: Type.t<'a> = Type.make()
+    Rename.types(a, w)
+  }
+}
+
+impl Rename for ('a, 'b) where 'a: Rename, 'b: Rename = {
+  let toTree = ((a, b)) => Tag(0, [Rename.toTree(a), Rename.toTree(b)])
+  let fromTree = (_, x) =>
+    switch x {
+    | Tag(_, [a, b]) => {
+      let wa: Type.t<'a> = Type.make()
+      let wb: Type.t<'b> = Type.make()
+      (Rename.fromTree(wa, a), Rename.fromTree(wb, b))
+    }
+    | _ => bad("a pair", x)
+    }
+  let types = (_, w) => {
+    let a: Type.t<'a> = Type.make()
+    let b: Type.t<'b> = Type.make()
+    Rename.types(b, Rename.types(a, w))
+  }
+}
+
+impl Rename for ('a, 'b, 'c) where 'a: Rename, 'b: Rename, 'c: Rename = {
+  let toTree = ((a, b, c)) =>
+    Tag(0, [Rename.toTree(a), Rename.toTree(b), Rename.toTree(c)])
+  let fromTree = (_, x) =>
+    switch x {
+    | Tag(_, [a, b, c]) => {
+      let wa: Type.t<'a> = Type.make()
+      let wb: Type.t<'b> = Type.make()
+      let wc: Type.t<'c> = Type.make()
+      (Rename.fromTree(wa, a), Rename.fromTree(wb, b), Rename.fromTree(wc, c))
+    }
+    | _ => bad("a tuple of three", x)
+    }
+  let types = (_, w) => {
+    let a: Type.t<'a> = Type.make()
+    let b: Type.t<'b> = Type.make()
+    let c: Type.t<'c> = Type.make()
+    Rename.types(c, Rename.types(b, Rename.types(a, w)))
+  }
+}
+
+impl Rename for Set.t<'a> where 'a: Rename, 'a: Eq, 'a: Hash = {
+  let toTree = s =>
+    SetOf(
+      s->Set.values->Array.map(v => Rename.toTree(v))->Array.toSorted(compare),
+    )
+  let fromTree = (_, x) =>
+    switch x {
+    | SetOf(xs) => {
+      let w: Type.t<'a> = Type.make()
+      Set.fromArray(xs->Array.map(v => Rename.fromTree(w, v)))
+    }
+    | _ => bad("a set", x)
+    }
+  let types = (_, w) => {
+    let a: Type.t<'a> = Type.make()
+    Rename.types(a, w)
+  }
+}
+
+impl Rename for Map.t<'k, 'v> where 'k: Rename, 'k: Eq, 'k: Hash, 'v: Rename = {
+  let toTree = m =>
+    MapOf(
+      m
+      ->Map.entries
+      ->Array.map(((k, v)) => (Rename.toTree(k), Rename.toTree(v)))
+      ->Array.toSorted(compare),
+    )
+  let fromTree = (_, x) =>
+    switch x {
+    | MapOf(es) => {
+      let wk: Type.t<'k> = Type.make()
+      let wv: Type.t<'v> = Type.make()
+      Map.fromEntries(
+        es
+        ->Array.map(
+          ((k, v)) => (Rename.fromTree(wk, k), Rename.fromTree(wv, v)),
+        ),
+      )
+    }
+    | _ => bad("a map", x)
+    }
+  let types = (_, w) => {
+    let k: Type.t<'k> = Type.make()
+    let v: Type.t<'v> = Type.make()
+    Rename.types(v, Rename.types(k, w))
+  }
+}
+
+// A walk that enters the type `name` of shape `shape`: `None` when it is
+// on the way to the type at hand already (a recursive type).
+let enter = (w: walk, name: string, shape: string): option<walk> => {
+  let key = `${name} ${shape}`
+  if w.path->Array.includes(key) {
+    None
+  } else {
+    let mut found = w.found
+    if !found->Array.includes((name, shape)) {
+      found->Array.push((name, shape))
+    }
+    let mut path = w.path
+    path->Array.push(key)
+    let inner: walk = {path, found}
+    Some(inner)
+  }
+}
+
+// A constructor as a shape says it: `Order(0)`, `Leaf`.
+let constructorShape = (name: string, fields: array<string>): string =>
+  if fields->Array.length == 0 {
+    name
+  } else {
+    `${name}(${fields->Array.join(", ")})`
+  }
+
+// A walk that has met nothing.
+let start: walk = {path: [], found: []}
+
+// The walk `inner` back on the way of `outer`.
+let leave = (inner: walk, outer: walk): walk => {...inner, path: outer.path}
+
+/**
+`@deriving(Symmetry)` on a record: a node of its fields, in the order
+they are declared.
+*/
+pub derive Rename for record where 'field: Rename = {
+  let toTree = value =>
+    Node(self.name, 0, Fields.map(value, f => Rename.toTree(f.value)))
+  let fromTree = (_, x) =>
+    switch x {
+    | Node(_, _, fs) => Fields.build(f => Rename.fromTree(f.type, fs[f.index]))
+    | _ => bad(self.name, x)
+    }
+  let types = (_, w) => {
+    let shape = `{${Fields.list(f => f.name)->Array.join(", ")}}`
+    switch enter(w, self.name, shape) {
+    | None => w
+    | Some(inner) => {
+      let mut acc = inner
+      let _ = Fields.list(f => {
+        acc = Rename.types(f.type, acc)
+      })
+      leave(acc, w)
+    }
+    }
+  }
+}
+
+/**
+`@deriving(Symmetry)` on a variant: a node of its constructor's index and
+payload. A value of it can be an id of `Symmetry.ids`.
+*/
+pub derive Rename for variant where 'field: Rename = {
+  let toTree = value =>
+    Constructors.match(
+      value,
+      c =>
+        if c.payload == Constructors.None {
+          Atom(self.name, c.index)
+        } else {
+          Node(self.name, c.index, Fields.map(c, f => Rename.toTree(f.value)))
+        },
+    )
+  let fromTree = (_, x) => {
+    let (k, fs) = switch x {
+    | Atom(_, k) => (k, [])
+    | Node(_, k, fs) => (k, fs)
+    | _ => bad(self.name, x)
+    }
+    let mut out = None
+    let _ = Constructors.list(
+      c =>
+        if c.index == k {
+          out = Some(Fields.build(c, f => Rename.fromTree(f.type, fs[f.index])))
+        },
+    )
+    switch out {
+    | Some(v) => v
+    | None => bad(self.name, x)
+    }
+  }
+  let types = (_, w) => {
+    let shape = Constructors.list(
+      c => constructorShape(c.name, Fields.list(c, f => f.name)),
+    )
+    ->Array.join(" | ")
+    switch enter(w, self.name, shape) {
+    | None => w
+    | Some(inner) => {
+      let mut acc = inner
+      let _ = Constructors.list(c => Fields.list(c, f => {
+        acc = Rename.types(f.type, acc)
+      }))
+      leave(acc, w)
+    }
+    }
+  }
+}
+
+/**
+A group of interchangeable ids, which `Symmetry.ids` makes: the values of
+one type that `step`, the rules and the rest of a model treat alike.
+*/
+pub opaque type group = {
+  name: string,
+  shape: string,
+  values: array<tree>,
+  shown: array<string>,
+}
+
+let mix = (a: int, b: int): int => a *% 1000003 +% b
+
+// The group and the place in it of the node `x` of the type `name`, when
+// it is an id of a group.
+let idOf = (gs: array<group>, name: string, x: tree): option<(int, int)> => {
+  for gi in 0 to gs->Array.length - 1 {
+    let g = gs[gi]
+    if g.name == name {
+      switch g.values->Array.indexOf(x) {
+      | Some(vi) => return Some((gi, vi))
+      | None => ()
+      }
+    }
+  }
+  None
+}
+
+// A hash of `x` with every id of the groups forgotten (an id hashes as its
+// group): the same for every renaming of `x`.
+let rec shapeOf = (x: tree, gs: array<group>): int =>
+  switch x {
+  | AnInt(n) => mix(1, n)
+  | AFloat(f) => mix(2, hash(f))
+  | ABool(b) => if b { 3 } else { 4 }
+  | AString(s) => mix(5, hash(s))
+  | Atom(name, k) =>
+    switch idOf(gs, name, x) {
+    | Some((gi, _)) => mix(6, gi)
+    | None => mix(7, k)
+    }
+  | Node(name, k, fs) =>
+    switch idOf(gs, name, x) {
+    | Some((gi, _)) => mix(6, gi)
+    | None => fs->Array.reduce(mix(7, k), (h, f) => mix(h, shapeOf(f, gs)))
+    }
+  | Nothing => 12
+  | Tag(k, fs) => fs->Array.reduce(mix(8, k), (h, f) => mix(h, shapeOf(f, gs)))
+  | Items(xs) => xs->Array.reduce(9, (h, v) => mix(h, shapeOf(v, gs)))
+  | SetOf(xs) =>
+    xs
+    ->Array.map(v => shapeOf(v, gs))
+    ->Array.toSorted(compare)
+    ->Array.reduce(10, (h, v) => mix(h, v))
+  | MapOf(es) =>
+    es
+    ->Array.map(((k, v)) => mix(shapeOf(k, gs), shapeOf(v, gs)))
+    ->Array.toSorted(compare)
+    ->Array.reduce(11, (h, v) => mix(h, v))
+  }
+
+// Each id of the groups in `x` with a code of where it sits, as (group,
+// place in it, code): the path of fields and constructors to it, and the
+// shape of the set element or map entry it is in. A code never depends on
+// which ids are where.
+let rec placesOf = (
+  x: tree,
+  gs: array<group>,
+  at: int,
+  acc: array<(int, int, int)>,
+): array<(int, int, int)> =>
+  switch x {
+  | Atom(name, _) =>
+    switch idOf(gs, name, x) {
+    | Some((gi, vi)) => {
+      let mut out = acc
+      out->Array.push((gi, vi, at))
+      out
+    }
+    | None => acc
+    }
+  | Node(name, k, fs) =>
+    switch idOf(gs, name, x) {
+    | Some((gi, vi)) => {
+      let mut out = acc
+      out->Array.push((gi, vi, at))
+      out
+    }
+    | None => {
+      let mut out = acc
+      let base = mix(at, 7 + k)
+      for i in 0 to fs->Array.length - 1 {
+        out = placesOf(fs[i], gs, mix(base, i), out)
+      }
+      out
+    }
+    }
+  | Tag(k, fs) => {
+    let mut out = acc
+    let base = mix(at, 1000 + k)
+    for i in 0 to fs->Array.length - 1 {
+      out = placesOf(fs[i], gs, mix(base, i), out)
+    }
+    out
+  }
+  | Items(xs) => {
+    let mut out = acc
+    for i in 0 to xs->Array.length - 1 {
+      out = placesOf(xs[i], gs, mix(mix(at, 11), i), out)
+    }
+    out
+  }
+  | SetOf(xs) => {
+    let mut out = acc
+    for v in xs { out = placesOf(v, gs, mix(mix(at, 13), shapeOf(v, gs)), out) }
+    out
+  }
+  | MapOf(es) => {
+    let mut out = acc
+    for (k, v) in es {
+      out = placesOf(k, gs, mix(mix(at, 17), shapeOf(v, gs)), out)
+      out = placesOf(v, gs, mix(mix(at, 19), shapeOf(k, gs)), out)
+    }
+    out
+  }
+  | _ => acc
+  }
+
+// `x` with each id of group `gi` at place `vi` renamed to the id at place
+// `onto[gi][vi]`; sets and maps are sorted again.
+let rec renamed = (x: tree, gs: array<group>, onto: array<array<int>>): tree =>
+  switch x {
+  | Atom(name, _) =>
+    switch idOf(gs, name, x) {
+    | Some((gi, vi)) => gs[gi].values[onto[gi][vi]]
+    | None => x
+    }
+  | Node(name, k, fs) =>
+    switch idOf(gs, name, x) {
+    | Some((gi, vi)) => gs[gi].values[onto[gi][vi]]
+    | None => Node(name, k, fs->Array.map(f => renamed(f, gs, onto)))
+    }
+  | Tag(k, fs) => Tag(k, fs->Array.map(f => renamed(f, gs, onto)))
+  | Items(xs) => Items(xs->Array.map(v => renamed(v, gs, onto)))
+  | SetOf(xs) =>
+    SetOf(xs->Array.map(v => renamed(v, gs, onto))->Array.toSorted(compare))
+  | MapOf(es) =>
+    MapOf(
+      es
+      ->Array.map(((k, v)) => (renamed(k, gs, onto), renamed(v, gs, onto)))
+      ->Array.toSorted(compare),
+    )
+  | other => other
+  }
+
+// The order of ids by the codes of their places: ids the state holds
+// first, by their codes, and the others last.
+let byPlaces = (a: array<int>, b: array<int>): int =>
+  switch (a->Array.length == 0, b->Array.length == 0) {
+  | (false, true) => -1
+  | (true, false) => 1
+  | _ => compare(a, b)
+  }
+
+// Every order of `xs`.
+let rec orders = (xs: array<int>): array<array<int>> =>
+  if xs->Array.length <= 1 {
+    [xs]
+  } else {
+    xs->Array.flatMap(x => {
+      let rest = xs->Array.filter(y => y != x)
+      orders(rest)->Array.map(p => [x]->Array.concat(p))
+    })
+  }
+
+/**
+`canonical(state, groups)` returns the state with the ids of each group
+renamed so that every renaming of them gives one form: the ids are put in
+order by where they sit in the state, and ids that sit alike are tried in
+every order, the smallest result kept. The state itself, sharing its
+memory, when that renames nothing. It does not check the types of
+`state` against `groups`; `Symmetry.key` does, once. The type of the
+state and every type inside it need `@deriving(Symmetry)`.
+
+## Examples
+
+```hex ignore
+@deriving(Symmetry)
+pub type member = M1 | M2
+
+let groups = [Symmetry.ids([M1, M2])]
+Symmetry.canonical([M2], groups) == [M1]
+Symmetry.canonical([M2, M1], groups) == [M1, M2]
+```
+*/
+pub let canonical = (state: 's, groups: array<group>): 's where 's: Rename => {
+  let x = Rename.toTree(state)
+  let places = placesOf(x, groups, 0, [])
+  if places->Array.length == 0 { return state }
+  // The places by group, id and code, so that the codes of each id come
+  // together and in order.
+  let byId = places->Array.toSorted(compare)
+  let mut at = 0
+  let mut onto: array<array<int>> = []
+  // For each run of ids that sit alike: its group and its places.
+  let mut ties: array<(int, array<int>)> = []
+  let mut moved = false
+  for gi in 0 to groups->Array.length - 1 {
+    let n = groups[gi].values->Array.length
+    let mut sorted: array<array<int>> = []
+    for vi in 0 to n - 1 {
+      let mut each: array<int> = []
+      let mut more = true
+      while more && at < byId->Array.length {
+        let (g, v, code) = byId[at]
+        if g == gi && v == vi {
+          each->Array.push(code)
+          at = at + 1
+        } else {
+          more = false
+        }
+      }
+      sorted->Array.push(each)
+    }
+    let order = Array.fromInitializer(n, i => i)
+    ->Array.toSorted((i, j) => byPlaces(sorted[i], sorted[j]))
+    // The id `order[p]` gets the place `p`; ids the state does not hold
+    // come last, and renaming them changes nothing.
+    let mut into = Array.fromInitializer(n, i => i)
+    for p in 0 to n - 1 {
+      into[order[p]] = p
+      if order[p] != p && sorted[order[p]]->Array.length > 0 { moved = true }
+    }
+    onto->Array.push(into)
+    let mut p = 0
+    while p < n {
+      let mut q = p + 1
+      while q < n && sorted[order[q]] == sorted[order[p]] { q = q + 1 }
+      if q - p > 1 && sorted[order[p]]->Array.length > 0 {
+        ties->Array.push((gi, Array.fromInitializer(q - p, i => p + i)))
+      }
+      p = q
+    }
+  }
+  if !moved && ties->Array.length == 0 { return state }
+  let base = if moved { renamed(x, groups, onto) } else { x }
+  let w: Type.t<'s> = Type.make()
+  // Without ties, an id the state holds was moved, so `base` is another
+  // tree than `x`.
+  if ties->Array.length == 0 { return Rename.fromTree(w, base) }
+  let mut best = base
+  let identity = groups
+  ->Array.map(g => Array.fromInitializer(g.values->Array.length, i => i))
+  let tries = ties
+  ->Array.reduce(
+    [identity],
+    (acc, (gi, run)) =>
+      acc->Array.flatMap(into => orders(run)->Array.map(order => {
+        let mut next = into
+        let mut row = next[gi]
+        for i in 0 to run->Array.length - 1 { row[run[i]] = order[i] }
+        next[gi] = row
+        next
+      })),
+  )
+  for into in tries {
+    let y = renamed(base, groups, into)
+    if compare(y, best) < 0 { best = y }
+  }
+  if best == x { state } else { Rename.fromTree(w, best) }
+}
+
+/**
+`ids(values)` returns the group of the ids `values`, which a model treats
+alike: `Symmetry.ids([M1, M2, M3])`, `Symmetry.ids([Order(1), Order(2)])`.
+Their type needs `@deriving(Symmetry)`, and an id is a value of its own
+type, not an `int` or a `string`: one that is an id could not be told
+from a count. An empty list, a value given twice and a value of a
+built-in type panic with what to change.
+
+## Examples
+
+```hex ignore
+@deriving(Symmetry)
+pub type order = Order(int)
+
+let orders = Symmetry.ids([Order(1), Order(2)])
+```
+*/
+pub let ids = (values: array<'i>): group where 'i: Rename, 'i: Show => {
+  if values->Array.length == 0 {
+    panic(
+      "`Symmetry.ids` was given no ids: list the values that are interchangeable, as in `Symmetry.ids([M1, M2])`",
+    )
+  }
+  let trees = values->Array.map(v => Rename.toTree(v))
+  let name = switch trees[0] {
+  | Atom(n, _) => n
+  | Node(n, _, _) => n
+  | _ =>
+    panic(
+      [
+        "`Symmetry.ids` was given `",
+        `${values[0]}`,
+        "`, a value of a built-in type, which could not be told from the same value elsewhere in the state (a count, a name): an id needs a type of its own with `@deriving(Symmetry)`, such as `type order = Order(int)`",
+      ]
+      ->Array.join(""),
+    )
+  }
+  for i in 0 to trees->Array.length - 1 {
+    if trees->Array.indexOf(trees[i]) != Some(i) {
+      panic(
+        [
+          "`Symmetry.ids` was given `",
+          `${values[i]}`,
+          "` twice: list each id once",
+        ]
+        ->Array.join(""),
+      )
+    }
+  }
+  let w: Type.t<'i> = Type.make()
+  let walked = Rename.types(w, start)
+  let shape = switch walked.found->Array.get(0) {
+  | Some((_, s)) => s
+  | None => ""
+  }
+  let g: group = {
+    name,
+    shape,
+    values: trees,
+    shown: values->Array.map(v => `${v}`),
+  }
+  g
+}
+
+let quoted = (text: string): string => ["`", text, "`"]->Array.join("")
+
+// What is wrong with `groups` for a state of type `'s`, in words.
+let problemOf = (
+  w: Type.t<'s>,
+  groups: array<group>,
+): option<string> where 's: Rename => {
+  let inside = Rename.types(w, start).found
+  for gi in 0 to groups->Array.length - 1 {
+    let g = groups[gi]
+    for hi in gi + 1 to groups->Array.length - 1 {
+      let h = groups[hi]
+      if h.name == g.name {
+        for vi in 0 to g.values->Array.length - 1 {
+          if h.values->Array.includes(g.values[vi]) {
+            return Some(
+              [
+                "`",
+                g.shown[vi],
+                "` is in two groups of `Symmetry.ids`: give each id one group",
+              ]
+              ->Array.join(""),
+            )
+          }
+        }
+      }
+    }
+    let named = inside->Array.filter(((n, _)) => n == g.name)
+    if named->Array.length == 0 {
+      return Some(
+        [
+          "the state holds no `",
+          g.name,
+          "`, so the group of `",
+          g.shown[0],
+          "` renames nothing: give `Symmetry.ids` the ids the state holds",
+        ]
+        ->Array.join(""),
+      )
+    }
+    if named->Array.some(((_, s)) => s != g.shape) {
+      let shapes = named->Array.map(((_, s)) => quoted(s))->Array.join(" and ")
+      return Some(
+        [
+          "the state holds two types named `",
+          g.name,
+          "` (",
+          shapes,
+          "), which `Symmetry` tells apart only by name: rename one of them",
+        ]
+        ->Array.join(""),
+      )
+    }
+  }
+  None
+}
+
+/**
+`key(groups)` returns the function that gives a state its key,
+`canonical(state, groups)`, for `Formal.verify`'s `~symmetry`
+(`Formal.symmetric` is the same). It first checks the groups against the
+type of the state, and panics with what to change when a value is in two
+groups, when the state cannot hold an id of a group, or when the state
+holds two types of one name, one of which is a group's: `Symmetry` tells
+types apart by their names only.
+
+## Examples
+
+```hex ignore
+let key: t => t = Symmetry.key([Symmetry.ids([M1, M2, M3])])
+```
+*/
+pub let key = (groups: array<group>): ('s => 's) where 's: Rename => {
+  let w: Type.t<'s> = Type.make()
+  switch problemOf(w, groups) {
+  | Some(message) => panic(message)
+  | None => ()
+  }
+  s => canonical(s, groups)
+}

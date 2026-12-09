@@ -3283,6 +3283,20 @@ fn values_needs_the_derive_on_every_type_inside() {
 }
 
 #[test]
+fn symmetry_needs_the_derive_on_every_type_inside() {
+    // FV16b, D267 (am): `@deriving(Symmetry)` of the core module `Symmetry`
+    // is written on every type inside a state; a type inside without it is
+    // an error at the field that holds it, and so is a state type without
+    // it given to `Symmetry.key`.
+    insta::assert_snapshot!(dump(
+        "type member = M1 | M2\n\
+         @deriving(Symmetry)\ntype t = {who: member, held: Map.t<member, int>}\n\
+         type bare = {count: int}\n\
+         let key: bare => bare = Symmetry.key([])\n"
+    ));
+}
+
+#[test]
 fn types_that_ask_for_a_derive_are_checked_at_their_fields() {
     // T407 (D329): each field of a type that asks for a derive written in
     // Hex has what the derive's `where` asks, and the error points at the

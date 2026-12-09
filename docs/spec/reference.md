@@ -339,6 +339,7 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 | `@deriving(Http.Schema)` | The trait `Http.Schema`: the schema of the type's JSON, for `hex api` (not built yet) |
 | `@deriving(Validate)` | The trait `Validate.Rules`: checks of a value's contents, from rules written as attributes (Standard library, section 6; not built yet) |
 | `@deriving(Values)` | The trait `Values.Values`: every small value of the type, listed by `Values.all` and `Formal.values` (Standard library, sections 3 and 7; D267 (ah)) |
+| `@deriving(Symmetry)` | The trait `Symmetry.Rename`: the value as a tree and back, so that `Symmetry.canonical` and `Formal.symmetric` rename the interchangeable ids inside it, found by value (Standard library, sections 3 and 7; D267 (am)) |
 
 A derive is named by what declares it, and the name is looked for like any other (section 9): a trait, such as `From`, or a module that declares exactly one derive, such as `Json`, whose derive implements `Json.Codec`. A module that declares several is named by trait (D329). A name that `[modules]` gives a built-in module works too (`@deriving(HexSql)`), and a module of the package named `Json` hides the core one. The attributes of a derive are named after it: `@Json.key` belongs to `@deriving(Json)` (D151).
 

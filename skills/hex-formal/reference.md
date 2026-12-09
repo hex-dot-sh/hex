@@ -385,8 +385,51 @@ world of its own with no cut, as `Trail.test.hex` does in
 `Formal.replay`, then stopped).
 
 **`~canon`** maps a state to the one stored, so that states that differ
-only in what does not matter (the effects of the last step, the names of
-interchangeable users) count once.
+only in what no rule reads (the effects of the last step) count once. It
+forgets; it must never rename an id. The state stored is
+`canon(step(s, a))`, so after a renaming the next action of a trace
+would name the ids by their new names, and the trace would no longer be
+a run of `step`: its `replay:` line, `Formal.paths` and `Formal.follow`
+would be wrong with it.
+
+**`~symmetry`** is for interchangeable ids: fresh ids (the second
+member, the third mailbox) that `step`, every rule, `~within`,
+`~status`, each view and the list of actions treat alike. It gives a
+state a key; states with one key are explored once, and the first one
+found stands for the rest, so traces stay runs of `step`. Build the key
+from the ids by value, in the test file:
+
+```hex
+pub let alike: App.t => App.t = Formal.symmetric([
+  Symmetry.ids([Member(2), Member(3)]),
+  Symmetry.ids([Mb1, Mb2, Mb3]),
+])
+// ...
+  ~symmetry=alike,
+```
+
+- The state's type and every type inside it carry
+  `@deriving(Symmetry)`, where each is declared. That is an Add item of
+  the change file when the types are agreed code.
+- An id needs a type of its own (`type member = Member(int)`,
+  `type mbid = Mb0 | Mb1 | Mb2`). An `int` that is an id cannot be told
+  from a count; a model with `int` ids wraps them first, which is a
+  change to its types and so a change file of its own.
+- Leave out of a group every id that anything names: the owner's
+  mailbox when a rule says `Mb0`, the admin when `step` compares with
+  it. A group of one id is no group.
+- The summary line then says "up to ~symmetry", and so does the page.
+  Keep it in the report: it is a bound of the claim (hard rule 3).
+- `Formal.verify` checks the key as it goes (a state merged into
+  another is checked with the rules, and some of them against the state
+  stored), and reports a `Symmetry` problem when they differ. That
+  catches a rule or a `step` that names an id; it does not catch every
+  such mistake, because the steps from a merged state are not tried.
+  So when the world without `~symmetry` is small enough to check, run it
+  once without and compare: the same rules hold and the same witnesses
+  are reached. Say in the report whether that was done.
+- Use it when the count of states is the problem, not before: a world
+  small enough without it stays without it.
 
 ## 3. What was learned writing models
 

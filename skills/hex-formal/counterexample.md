@@ -41,7 +41,8 @@ What a report can carry (stdlib section 7, `Formal.kind`):
 | `AlwaysReach` | from the last state of the trace, no state where the rule holds can be reached: a dead end |
 | `Reach` | no reached state makes the witness true: the situation never happens in this world |
 | `ReachMove` | no step tried makes the witness true |
-| `Panic` | `step`, a rule, `~within` or `~canon` panicked (the problem's rule says which), with the trace to it |
+| `Panic` | `step`, a rule, `~within`, `~canon` or `~symmetry` panicked (the problem's rule says which), with the trace to it |
+| `Symmetry` | `~symmetry` gave one key to two states that a rule, `step`, `~within`, `~status` or a view tells apart; it shows the state merged, with its trace, and the state stored for its key |
 | `TooManyStates` | the run needed more than `~maxStates` states; it says to which depth every state was checked |
 
 Not problems, but read them: the warning of actions `step` accepted in no
@@ -93,6 +94,16 @@ instead.
 
 A panic in a rule, `~within` or `~canon` is a bug of the test file: it is
 fixed only through a change file that names the rule under Change.
+
+A `Symmetry` problem says the ids given to `~symmetry` are not
+interchangeable: something names one of them. Read what tells the two
+states apart (a rule, `step`, `~status`), find the id it names, and take
+that id out of its group in `Formal.symmetric`; if a group is left with
+one id, remove the group. Never answer it by changing the rule or the
+status so that they agree: that would be hard rule 2. A `~canon` that
+renames ids is the same mistake in another place: its traces are not
+runs of `step`, so move the renaming to `~symmetry`
+(`reference.md` section 2, Bounds).
 
 ## 3. Fixing `step` (a)
 

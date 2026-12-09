@@ -965,10 +965,58 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
         - **Mengubah API:** `bounds` mendapat field `symmetry`, jadi
           kode yang menulis literal `bounds` harus menambahkannya;
           `kind` mendapat konstruktor `Symmetry`.
-      - [ ] **Modul inti `Symmetry` dan `Formal.symmetric`.**
+      - [x] **Modul inti `Symmetry` dan `Formal.symmetric`.**
         `@deriving(Symmetry)` pada tipe keadaan, dan kunci yang dibuat
         dari nilai id yang bisa ditukar.
-      - [ ] **Panduan di skill `hex-formal`.**
+        - **Catatan hasil (2026-12-09).** `lib/core/Symmetry.hex`:
+          nilai menjadi pohon satu tipe dan kembali (trait
+          `Symmetry.Rename`, derive untuk record dan variant, `impl`
+          untuk `int`, `float`, `bool`, `string`, `unit`, `option`,
+          `result`, `array`, pasangan, tuple tiga, `Set.t` dan `Map.t`),
+          lalu `Symmetry.ids(nilai)`, `Symmetry.canonical(keadaan,
+          grup)` dan `Symmetry.key(grup)`; `Formal.symmetric` adalah
+          `Symmetry.key`. Tanpa atribut pada tipe produksi: tiap simpul
+          pohon membawa nama tipenya, dan id adalah nilai apa pun dari
+          tipe ber-derive (`Mb1`, `Order(1)`), disebut lewat nilainya
+          di file test. Id diurut menurut tempat mereka berada, yang
+          tidak dipakai paling akhir; id yang seri dicoba di setiap
+          urutan. Keadaan yang sudah berbentuk kanonik dikembalikan apa
+          adanya, jadi memorinya dibagi.
+        - **Angka** (model contoh-mail di salinan, kedalaman 12):
+          191.722 keadaan dan 11.622.638 langkah, persis seperti kunci
+          tulisan tangan, dengan laporan yang sama; 8,6 detik lawan 6,8
+          detik (1,27 kali), dan 160 MB lawan 413 MB, karena urutannya
+          mengikuti urutan id baru dipakai sehingga kebanyakan keadaan
+          adalah kuncinya sendiri.
+        - **Batas:** tuple empat ke atas, `char`, angka berlebar tetap,
+          `Date`, `bytes` dan fungsi tidak didukung (bungkus dalam
+          record); id `int` polos ditolak dengan pesan, modelnya harus
+          memberi id tipe sendiri; tipe dikenali dari nama polosnya,
+          jadi dua tipe senama dengan bentuk berbeda di dalam satu
+          keadaan ditolak, dan yang bentuknya sama tidak terbedakan.
+        - **Nama trait `Rename`, bukan `Symmetry`:** `hex fmt` tidak
+          memecah kepala `impl`, dan `impl Symmetry for Map.t<'k, 'v>
+          where ...` melewati 80 kolom. Akibatnya terlihat di pesan
+          compiler, lihat di bawah.
+        - **Pesan compiler yang salah, belum diperbaiki (wilayah F1
+          M7, `crates/hex-types/src/check.rs` dan `resolve.rs`):**
+          derive buatan pengguna tidak punya nama di pesan
+          (`Derive::User` memberi teks kosong), jadi tipe tanpa derive
+          mendapat "does not implement ``" dan "add `@deriving()`"
+          (juga untuk `Values.all`); field tanpa derive mendapat "add
+          `@deriving(Rename)`", padahal yang ditulis pengguna
+          `@deriving(Symmetry)`; dan field `Map.t<member, int>`
+          mendapat saran tentang `impl` di "another package". Snapshot
+          `check__symmetry_needs_the_derive_on_every_type_inside`
+          memuat pesan itu seperti adanya sekarang.
+      - [x] **Panduan di skill `hex-formal`.** `reference.md` bagian 2
+        (Bounds): `~canon` melupakan dan tidak pernah menamai ulang;
+        `~symmetry` dengan `Formal.symmetric`, syaratnya, dan
+        pembandingan sekali dengan jalan tanpa simetri kalau dunianya
+        cukup kecil. `counterexample.md`: jenis `Symmetry` dan cara
+        menjawabnya (keluarkan id yang disebut dari grupnya, jangan
+        mengubah aturan). `model.md`: satu kalimat di langkah 6.
+        Belum diuji dengan agen baru.
     - [ ] **FV16c: paralel.** `explore` per tingkat dengan beberapa
       task dan penggabungan berurutan; menyala sendiri, jumlah pekerja
       dari runtime, hasil persis sama dengan satu task.
