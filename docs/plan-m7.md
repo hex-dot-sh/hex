@@ -1148,7 +1148,7 @@ tugasnya, bukan ditebak.
     menyalinnya ke file test. T424 yang membuatnya berjalan. Konstruktor
     ditulis dengan awalan (`PageTest.Role`) di luar `open PageTest`
     sampai D331 dibangun.
-- [ ] **T422: Link dan form** (D333 (f), (g)). `click` (link, tombol
+- [x] **T422: Link dan form** (D333 (f), (g)). `click` (link, tombol
   kirim, checkbox dan radio), `fill`, `check`, `uncheck`, `select`,
   `attach` dan `submit`; form dikirim seperti browser (urlencoded, dan
   multipart dengan field file, T215), dengan field tersembunyinya, jadi
@@ -1159,6 +1159,53 @@ tugasnya, bukan ditebak.
   dengan cookie bertanda tangan (T212); sesi yang berakhir sesudah dua
   belas jam di bawah `Time.withFixed`; form tanpa token, dikirim dengan
   `fetch`, ditolak middleware CSRF; redirect yang berputar.
+
+  Catatan hasil (2026-12-09):
+  - **Dibuat** (`lib/hex/PageTest.hex`): `click` (link, juga `#...`
+    yang hanya mengubah alamat; tombol kirim dengan `formaction`,
+    `formmethod` dan `formenctype`; checkbox dibalik; radio dengan
+    grupnya), `fill`, `check`, `uncheck`, `select` (juga `multiple`),
+    `attach`, `submit`, `cookies`, `setCookie` dan `fetch`. Form dikirim
+    seperti browser: field tersembunyi, checkbox tercentang, tombol
+    pengirim (dan `x`/`y` untuk `image`), `select` dengan pilihan atau
+    opsi pertama, `textarea`; `GET` menjadi query, `POST` urlencoded,
+    atau multipart kalau `enctype`-nya begitu (file kosong kalau field
+    file tidak diisi). Isian disimpan di pohon sesi (atribut `value`,
+    `checked`, `selected`, isi `textarea`), jadi `html`, `find` dan
+    `Css(Checked)` melihatnya.
+  - **Redirect dan cookie:** 301/302/303 menjadi `GET`, 307/308 membawa
+    method dan form-nya; paling banyak 20, dan alamat di luar aplikasi
+    mengakhiri sesi dengan alamat itu sebagai `path` (mencari elemen
+    sesudahnya gagal dengan pesan itu). Cookie disimpan menurut `Path`
+    (tanpa `Path`: folder alamatnya), `Max-Age` menang atas `Expires`,
+    dan masa berlakunya dibaca dari jam task (`Time.now`), jadi
+    `Time.withFixed` dan `Time.advance` mengakhirinya; cookie dikirim
+    dengan path terpanjang dulu. `fetch` menambah header `cookie` lewat
+    `Http.withHeader` (`pub(package)`, baru, dengan `Http.targetOf`).
+  - **Compiler:** `attach` punya label, dan tipe fungsi tanpa badan tidak
+    boleh berlabel, jadi `attach` ditulis dengan badan dan `calls.rs`
+    (`page_test_at`) mengalihkan panggilan berlabel ke `attachAt` dengan
+    argumen menurut urutan `canonical` dan tempat panggilan di
+    belakangnya, seperti `intrinsics.rs` untuk fungsi tanpa badan.
+  - **Test:** e2e `page_tests_follow_links_and_send_forms` (snapshot):
+    masuk dan keluar dengan cookie bertanda tangan di belakang
+    `Http.Middleware.csrf` (sesi sebelum keluar tetap masuk: sesi adalah
+    nilai); sesi yang berakhir sesudah dua belas jam di bawah
+    `Time.withFixed`; form tanpa token lewat `fetch` dapat 403, dan
+    cookie palsu lewat `setCookie` ditolak; alamat di luar aplikasi;
+    form `GET` dengan checkbox, form multipart dengan file, `select`,
+    radio dan `textarea`, form tanpa tombol lewat `submit`, 307 yang
+    membawa form-nya; cookie menurut `Path`. Lima kegagalan dengan
+    pesannya: redirect berputar, klik yang tidak berbuat apa-apa, opsi
+    yang tidak ada, `fill` pada tombol, dan mencari sesudah keluar
+    aplikasi. Kesepuluh contoh doc baru diperiksa dengan menyalinnya ke
+    file test (tetap `hex ignore` sampai T424).
+  - Spec: stdlib §7 hanya menyebut htmx "not built yet".
+  - Batasan: `Domain`, `Secure` dan `SameSite` tidak dibaca (spec); tombol
+    `reset` dan validasi browser tidak dijalankan.
+  - Verifikasi: `cargo fmt`, `cargo clippy --all-targets` bersih;
+    `cargo test` penuh lolos; `bench/check.sh --stats-only` tanpa
+    regresi; Linux arm64 `--quick` lolos.
 - [ ] **T423: Aksi htmx** (D333 (g), (h)). Aksi menghasilkan `click`,
   `submit`, `input` dan `change`, `load` datang saat elemennya masuk
   halaman, dan `trigger` memicu sisanya; elemen yang menunggunya

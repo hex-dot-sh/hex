@@ -1,0 +1,26 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+--- FAIL: testARedirectLoop
+    src/app.test.hex:95:11: more than 20 redirects in a row: /loop/a > /loop/b > /loop/a > /loop/b > /loop/a > /loop/b > /loop/a > /loop/b > /loop/a > /loop/b > /loop/a > /loop/b > /loop/a > /loop/b > /loop/a > /loop/b > /loop/a > /loop/b > /loop/a > /loop/b > /loop/a
+      steps: visit /loop/a
+      GET /loop/b answered 302
+--- FAIL: testAClickThatDoesNothing
+    src/app.test.hex:99:11: a click on h1 "Sign in" does nothing PageTest can see: it is no link, submit button, checkbox or radio button, and JavaScript is not run
+      steps: visit /
+      GET / answered 200
+--- FAIL: testAnOptionThatIsNotThere
+    src/app.test.hex:103:11: select#kind[name=kind] "Kind" has no option "Video"
+      options here: "Note", "Picture"
+      steps: visit /
+      GET / answered 200
+--- FAIL: testFillingAButton
+    src/app.test.hex:107:11: fill sets an input to type in or a textarea, and button "Send" is not one
+      steps: visit /
+      GET / answered 200
+--- FAIL: testLookingAfterLeaving
+    src/app.test.hex:111:3: cannot look for Any(Heading): the session left the app for https://example.com/x, and PageTest sees only the app's pages
+      steps: visit /away
+      GET /away answered 302
+FAIL  pageforms  5 of 11 tests failed  <t>

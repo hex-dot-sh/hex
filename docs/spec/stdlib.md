@@ -799,7 +799,7 @@ let testRemovesCompressedLogs = () => {
 
 ### Page tests
 
-`PageTest` tests whole pages as Phoenix's tests do, in the program, with no browser (D188, D333; the actions, cookies, redirects and htmx below are not built yet). A session is one visitor: the page as a tree, the cookies, the address and the last answer. It is a plain value, passed on with `->`: each action returns the next session, and an earlier one can still be used; only what the server keeps is shared. `PageTest` exists only in test files, as `Test` does.
+`PageTest` tests whole pages as Phoenix's tests do, in the program, with no browser (D188, D333; what htmx does below is not built yet). A session is one visitor: the page as a tree, the cookies, the address and the last answer. It is a plain value, passed on with `->`: each action returns the next session, and an earlier one can still be used; only what the server keeps is shared. `PageTest` exists only in test files, as `Test` does.
 
 ```rescript
 // App.test.hex

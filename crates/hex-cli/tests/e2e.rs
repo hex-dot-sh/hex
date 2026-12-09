@@ -16761,6 +16761,284 @@ let testNoDialog = () =>
     insta::assert_snapshot!(run.stdout);
 }
 
+/// The routers of the tests of `PageTest`'s actions (T422): sign in and out
+/// with a signed cookie behind the CSRF middleware, redirects that loop and
+/// that leave the app, and forms of every kind of field.
+const PAGE_FORMS_APP: &str = r##"open Html
+
+let key = switch Http.Cookie.key(Bytes.fromString("0123456789abcdef0123456789abcdef")) {
+| Ok(k) => k
+| Error(_) => panic("a weak key")
+}
+
+let goTo = (status: int, path: string): Http.response => {
+  ...Http.text("", ~status),
+  headers: Http.Headers.fromArray([("location", path)]),
+}
+
+let page = (title: string, content: array<Html.t>) =>
+  html([lang("en")], [head([], [Html.title([], [text(title)])]), body([], content)])
+
+let home = (req: Http.request): Http.response => {
+  let token = Http.Request.csrfToken(req)
+  switch Http.Cookie.getSigned(req, key, "session") {
+  | Some(who) =>
+    Http.html(page("Room", [
+      h1([], [text("Room")]),
+      p([], [text(`Signed in as ${who}`)]),
+      form([method("post"), action("/logout")], [
+        input([type_("hidden"), name("_csrf"), value(token)]),
+        button([], [text("Sign out")]),
+      ]),
+    ]))
+  | None =>
+    Http.html(page("Sign in", [
+      h1([], [text("Sign in")]),
+      form([method("post"), action("/login")], [
+        input([type_("hidden"), name("_csrf"), value(token)]),
+        Html.label([for_("name")], [text("Your name")]),
+        input([id("name"), name("name")]),
+        button([], [text("Sign in")]),
+      ]),
+    ]))
+  }
+}
+
+let login = (req: Http.request): result<Http.response, string> => {
+  let form = req->Http.Request.formData->Result.mapError(e => `${e}`)?
+  let who = form->Form.get("name")->Option.getOr("")->String.trim
+  if who == "" {
+    return Ok(Http.html(page("Sign in", [p([], [text("give a name")])]), ~status=400))
+  }
+  Ok(
+    goTo(303, "/")->Http.Cookie.setSigned(key, "session", who, ~maxAge=Duration.seconds(12 * 3600)),
+  )
+}
+
+pub let app = (): Http.router<string> =>
+  Http.router()
+  ->Http.use(Http.Middleware.csrf(key))
+  ->Http.get("/", req => Ok(home(req)))
+  ->Http.post("/login", login)
+  ->Http.post("/logout", _ => Ok(goTo(303, "/")->Http.Cookie.delete("session")))
+  ->Http.get("/loop/a", _ => Ok(goTo(302, "/loop/b")))
+  ->Http.get("/loop/b", _ => Ok(goTo(302, "/loop/a")))
+  ->Http.get("/away", _ => Ok(goTo(302, "https://example.com/x")))
+
+let formsPage = () =>
+  page("Forms", [
+    h1([], [text("Forms")]),
+    form([action("/search")], [
+      Html.label([for_("q")], [text("Search")]),
+      input([id("q"), name("q"), type_("search")]),
+      Html.label([], [input([type_("checkbox"), name("tags"), value("a"), checked(true)]), text("Tag a")]),
+      Html.label([], [input([type_("checkbox"), name("tags"), value("b")]), text("Tag b")]),
+      button([], [text("Find")]),
+    ]),
+    form([method("post"), action("/upload"), enctype("multipart/form-data")], [
+      Html.label([for_("doc")], [text("Document")]),
+      input([id("doc"), name("doc"), type_("file")]),
+      Html.label([for_("kind")], [text("Kind")]),
+      select([id("kind"), name("kind")], [
+        option([value("note")], [text("Note")]),
+        option([value("pic")], [text("Picture")]),
+      ]),
+      Html.label([], [input([type_("radio"), name("size"), value("s"), checked(true)]), text("Small")]),
+      Html.label([], [input([type_("radio"), name("size"), value("l")]), text("Large")]),
+      Html.label([for_("about")], [text("About")]),
+      textarea([id("about"), name("about")], [text("nothing yet")]),
+      button([], [text("Send")]),
+    ]),
+    form([method("post"), action("/echo")], [
+      input([name("x"), value("1"), Html.aria("label", "X")]),
+      input([type_("hidden"), name("y"), value("2")]),
+    ]),
+    form([method("post"), action("/moved")], [
+      input([name("x"), value("3"), Html.aria("label", "Z")]),
+    ]),
+    a([href("/admin/")], [text("Admin")]),
+  ])
+
+let got = (fields: array<(string, string)>) =>
+  page("Got", [
+    h1([], [text("Got")]),
+    ul([], fields->Array.map(((k, v)) => li([], [text(`${k}=${v}`)]))),
+  ])
+
+let upload = (req: Http.request): result<Http.response, string> => {
+  let form = req->Http.Request.formData->Result.mapError(e => `${e}`)?
+  let doc = switch form->Form.getFile("doc") {
+  | Some(f) => {
+    let body = switch Form.bytes(f) {
+    | Ok(b) => Bytes.toString(b)->Result.getOr("?")
+    | Error(_) => "?"
+    }
+    `${f.filename} ${f.contentType} ${body}`
+  }
+  | None => "none"
+  }
+  let fields = ["kind", "size", "about"]->Array.map(k => (k, form->Form.get(k)->Option.getOr("-")))
+  Ok(Http.html(got(Array.concat(fields, [("doc", doc)]))))
+}
+
+let echo = (req: Http.request): result<Http.response, string> => {
+  let form = req->Http.Request.formData->Result.mapError(e => `${e}`)?
+  Ok(Http.html(got(["x", "y"]->Array.map(k => (k, form->Form.get(k)->Option.getOr("-"))))))
+}
+
+pub let forms = (): Http.router<string> =>
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(formsPage())))
+  ->Http.get("/search", _ => Ok(Http.html(page("Found", [h1([], [text("Found")])]))))
+  ->Http.post("/upload", upload)
+  ->Http.post("/echo", echo)
+  ->Http.post("/moved", _ => Ok(goTo(307, "/echo")))
+  ->Http.get("/admin/", _ =>
+    Ok(Http.html(page("Admin", [h1([], [text("Admin")])]))->Http.Cookie.set("admin", "1", ~path="/admin")))
+  ->Http.get("/admin/who", req => Ok(Http.text(Http.Cookie.get(req, "admin")->Option.getOr("nobody"))))
+  ->Http.get("/who", req => Ok(Http.text(Http.Cookie.get(req, "admin")->Option.getOr("nobody"))))
+"##;
+
+#[test]
+fn page_tests_follow_links_and_send_forms() {
+    // T422 (stdlib §7, D333 (f), (g)): `click`, `fill`, `check`,
+    // `uncheck`, `select`, `attach` and `submit`; forms sent as a browser
+    // sends them, with their hidden fields (the CSRF token), urlencoded,
+    // multipart and by `GET`; redirects followed, 307 with its form, at
+    // most 20, and an address outside the app ends the session; cookies
+    // kept by their `Path` and until they expire on the task's clock;
+    // `cookies`, `setCookie` and `fetch`. The failing tests show the
+    // messages: a redirect loop, a click that does nothing, a missing
+    // option, `fill` on a button, and looking after leaving the app.
+    let tests = r##"open PageTest
+
+let signIn = (app: Http.router<string>, who: string): PageTest.t =>
+  PageTest.visit(app, "/")
+  ->PageTest.fill(Label("Your name"), who)
+  ->PageTest.click(Role(Button, "Sign in"))
+
+let testSignInAndOut = () => {
+  let room = signIn(app(), "ann")
+  Test.equal(room->PageTest.path, "/")
+  room->PageTest.expect(Role(Heading, "Room"))
+  room->PageTest.expect(Text("Signed in as ann"))
+  Test.equal(room->PageTest.cookies->Map.has("session"), true)
+  let out = room->PageTest.click(Role(Button, "Sign out"))
+  Test.equal(out->PageTest.path, "/")
+  out->PageTest.expect(Role(Heading, "Sign in"))
+  Test.equal(out->PageTest.cookies->Map.has("session"), false)
+  // The session before is still signed in: a session is a value.
+  room->PageTest.goto("/")->PageTest.expect(Role(Heading, "Room"))
+}
+
+let testTheSessionEndsAfterTwelveHours = () =>
+  Time.withFixed(Time.now(), () => {
+    let room = signIn(app(), "ann")
+    Time.advance(Duration.seconds(11 * 3600))
+    room->PageTest.goto("/")->PageTest.expect(Role(Heading, "Room"))
+    Time.advance(Duration.seconds(3600))
+    room->PageTest.goto("/")->PageTest.expect(Role(Heading, "Sign in"))
+    Test.equal(room->PageTest.cookies->Map.has("session"), false)
+  })
+
+let testAFormWithoutItsTokenIsRefused = () => {
+  let s = PageTest.visit(app(), "/")
+  Test.equal(s->PageTest.cookies->Map.has("csrf"), true)
+  let form = Form.fromEntries([("name", "eve")])
+  let forged = Http.Request.post("/login", ~form=form)
+  let (answer, _) = Log.collect(() => s->PageTest.fetch(forged))
+  Test.equal(answer.status, 403)
+  // The page is as it was.
+  s->PageTest.expect(Role(Heading, "Sign in"))
+  let unsigned = s->PageTest.setCookie("session", "eve")->PageTest.goto("/")
+  unsigned->PageTest.expect(Role(Heading, "Sign in"))
+}
+
+let testAnAddressOutsideEndsTheSession = () => {
+  let s = PageTest.visit(app(), "/away")
+  Test.equal(s->PageTest.path, "https://example.com/x")
+  Test.equal(s->PageTest.status, 302)
+}
+
+let testFormsAreSentAsABrowserSendsThem = () => {
+  let s = PageTest.visit(forms(), "/")
+  let found =
+    s
+    ->PageTest.fill(Label("Search"), "web sockets")
+    ->PageTest.click(Role(Checkbox, "Tag b"))
+    ->PageTest.uncheck(Label("Tag a"))
+    ->PageTest.click(Role(Button, "Find"))
+  Test.equal(found->PageTest.path, "/search?q=web+sockets&tags=b")
+  found->PageTest.expect(Role(Heading, "Found"))
+  let sent =
+    s
+    ->PageTest.attach(Label("Document"), Bytes.fromString("hello"), ~filename="a.txt", ~contentType="text/plain")
+    ->PageTest.select(Label("Kind"), "Picture")
+    ->PageTest.check(Role(Radio, "Large"))
+    ->PageTest.fill(Label("About"), "a cat")
+    ->PageTest.click(Role(Button, "Send"))
+  sent->PageTest.expect(Text("kind=pic"))
+  sent->PageTest.expect(Text("size=l"))
+  sent->PageTest.expect(Text("about=a cat"))
+  sent->PageTest.expect(Text("doc=a.txt text/plain hello"))
+  let plain = s->PageTest.submit(Label("X"))
+  plain->PageTest.expect(Text("x=1"))
+  plain->PageTest.expect(Text("y=2"))
+  // A 307 sends the form again, to where it points.
+  let moved = s->PageTest.submit(Label("Z"))
+  Test.equal(moved->PageTest.path, "/echo")
+  moved->PageTest.expect(Text("x=3"))
+  let empty = s->PageTest.click(Role(Button, "Send"))
+  empty->PageTest.expect(Text("kind=note"))
+  empty->PageTest.expect(Text("about=nothing yet"))
+}
+
+let testACookieGoesByItsPath = () => {
+  let admin = PageTest.visit(forms(), "/")->PageTest.click(Role(Link, "Admin"))
+  Test.equal(admin->PageTest.path, "/admin/")
+  Test.equal(admin->PageTest.cookies->Map.get("admin"), Some("1"))
+  let ask = (path: string) =>
+    admin->PageTest.fetch(Http.Request.get(path))->Http.Response.text
+  Test.equal(ask("/admin/who"), "1")
+  Test.equal(ask("/who"), "nobody")
+}
+
+let testARedirectLoop = () => {
+  let _ = PageTest.visit(app(), "/loop/a")
+}
+
+let testAClickThatDoesNothing = () => {
+  let _ = PageTest.visit(app(), "/")->PageTest.click(Role(Heading, "Sign in"))
+}
+
+let testAnOptionThatIsNotThere = () => {
+  let _ = PageTest.visit(forms(), "/")->PageTest.select(Label("Kind"), "Video")
+}
+
+let testFillingAButton = () => {
+  let _ = PageTest.visit(forms(), "/")->PageTest.fill(Role(Button, "Send"), "x")
+}
+
+let testLookingAfterLeaving = () =>
+  PageTest.visit(app(), "/away")->PageTest.expect(Any(Heading))
+"##;
+    let run = hex_test(
+        "pageforms",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/app.hex", PAGE_FORMS_APP),
+            ("src/app.test.hex", tests),
+        ],
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 1, "{}", run.stdout);
+    insta::assert_snapshot!(run.stdout);
+}
+
 #[test]
 fn html_values_in_tests() {
     // T128: `Test.equal` on `Html.t` passes for equal pages and shows both

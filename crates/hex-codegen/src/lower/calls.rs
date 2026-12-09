@@ -258,10 +258,54 @@ impl Builder<'_, '_> {
         }
         let ret_ty = self.cx.ty(&ret, expr.span);
         if full.iter().all(Option::is_some) {
-            let args = canonical(&params).into_iter().map(|i| full[i]).collect();
+            let args: Vec<Option<VarId>> =
+                canonical(&params).into_iter().map(|i| full[i]).collect();
+            if let Some(func) = self.page_test_at(callee, &params, &ret, expr.span) {
+                let mut args: Vec<VarId> = args.into_iter().map(|a| a.expect("given")).collect();
+                args.push(self.call_place(expr.span));
+                return Some(self.let_(ret_ty, Value::Call(func, args)));
+            }
             return Some(self.call_target(target, args, ret_ty));
         }
         Some(self.partial(expr, target, &params, &full, ret_ty))
+    }
+
+    /// A function of `PageTest` called with labels (T421, D333 (i)), such
+    /// as `attach`: `PageTest.xAt`, which takes the arguments in the order
+    /// of `canonical` and the place of the call after them, as a bodiless
+    /// `PageTest.x` gets it (`intrinsic`). A type of a bodiless function
+    /// cannot have labels, so these have a body, which a use as a value
+    /// calls.
+    fn page_test_at(
+        &mut self,
+        callee: &Expr,
+        params: &[Param],
+        ret: &Type,
+        span: Span,
+    ) -> Option<FuncId> {
+        let ExprKind::Var(path) = &callee.kind else {
+            return None;
+        };
+        let id = *self.cx.res.uses.get(&path.last().span)?;
+        if !self.cx.in_stdlib_module(id, "PageTest") {
+            return None;
+        }
+        let name = format!("{}At", self.cx.res.def(id).name);
+        let mut taken: Vec<Param> = canonical(params)
+            .into_iter()
+            .map(|i| {
+                let ty = params[i].ty.clone();
+                if params[i].optional {
+                    Param::positional(Type::Con(hex_types::TyCon::Option, vec![ty]))
+                } else {
+                    Param::positional(ty)
+                }
+            })
+            .collect();
+        taken.push(Param::positional(Type::con(hex_types::TyCon::String)));
+        let with_place = Type::Fun(taken, Box::new(ret.clone()));
+        self.cx
+            .stdlib_instance("PageTest", &name, &with_place, span)
     }
 
     /// What `callee` calls: a function with a body, called directly, or a
