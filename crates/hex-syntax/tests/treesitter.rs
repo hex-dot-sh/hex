@@ -40,15 +40,22 @@ fn cli() -> PathBuf {
     grammar_dir().join("node_modules/.bin/tree-sitter")
 }
 
+/// Whether `command` starts and succeeds. A missing program is not always
+/// an error: under x86-64 emulation in Docker on arm64 it starts and exits
+/// with 127.
+fn runs(command: &mut Command) -> bool {
+    command.output().is_ok_and(|o| o.status.success())
+}
+
 /// Why the grammar cannot be run, if it cannot.
 fn unavailable() -> Option<String> {
-    if Command::new("node").arg("--version").output().is_err() {
+    if !runs(Command::new("node").arg("--version")) {
         return Some("`node` is not installed".to_string());
     }
     if !cli().exists() {
         return Some("run `npm ci` in editors/tree-sitter-hex first".to_string());
     }
-    if Command::new("cc").arg("--version").output().is_err() {
+    if !runs(Command::new("cc").arg("--version")) {
         return Some("there is no C compiler (`cc`)".to_string());
     }
     None
