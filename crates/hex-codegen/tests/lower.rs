@@ -713,3 +713,51 @@ fn long_literals_of_constants_are_tables() {
         function("Main.colors")
     ));
 }
+
+/// The functions of `ir(text)` whose name starts with `prefix`, each from
+/// its first line to its closing brace.
+fn functions(text: &str, prefix: &str) -> String {
+    let program = ir(text);
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in program.lines() {
+        if let Some(name) = line.strip_prefix("fn ") {
+            inside = name.starts_with(prefix);
+        }
+        if inside {
+            out.push(line);
+            inside = line != "}";
+        }
+    }
+    out.join("\n")
+}
+
+#[test]
+fn derives_written_in_hex_leave_no_reflection() {
+    // T410 (D329): a derive written in Hex is unrolled for the record
+    // that asks for it. The instance reads each field in its slot and
+    // calls the field type's `encode`; nothing of `Fields`, no array of
+    // fields and no closure is left when the program runs, and the code
+    // is the code of the same `impl` written by hand.
+    let derive = "pub trait Encode = { let encode: self => Json.t }\n\
+         impl Encode for int = { let encode = n => Json.int(n) }\n\
+         impl Encode for string = { let encode = s => Json.string(s) }\n\
+         pub derive Encode for record where 'field: Encode = {\n  \
+         let encode = value => Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))\n}\n\
+         @deriving(Encode)\ntype user = {id: int, name: string}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(Json.print(Encode.encode({id: 1, name: \"Ada\"})))\n  Ok()\n}\n";
+    let derived = functions(derive, "Main.Encode[record].encode");
+    insta::assert_snapshot!(derived);
+    let hand = "pub trait Encode = { let encode: self => Json.t }\n\
+         impl Encode for int = { let encode = n => Json.int(n) }\n\
+         impl Encode for string = { let encode = s => Json.string(s) }\n\
+         type user = {id: int, name: string}\n\
+         impl Encode for user = {\n  \
+         let encode = value => Json.object([(\"id\", Encode.encode(value.id)), (\"name\", Encode.encode(value.name))])\n}\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         Console.log(Json.print(Encode.encode({id: 1, name: \"Ada\"})))\n  Ok()\n}\n";
+    let written = functions(hand, "Main.Encode[user].encode");
+    let body = |text: &str| text.lines().skip(1).collect::<Vec<_>>().join("\n");
+    assert_eq!(body(&derived), body(&written), "{derived}\n\n{written}");
+}

@@ -784,7 +784,7 @@ Satu per satu: semuanya menyentuh `hex-types`.
     `derive_attributes_are_declared_and_read_by_name`, parser
     `the_attributes_of_another_derive_are_read_by_its_name`, e2e
     `derive_attributes_written_in_hex` (Cranelift dan LLVM).
-- [ ] **T410: Codegen dan cache.** Operasi per field dibuka saat generik
+- [x] **T410: Codegen dan cache.** Operasi per field dibuka saat generik
   dijadikan konkret dan di-inline (T200), dengan Cranelift dan LLVM;
   kunci cache compile (D69) ikut berubah kalau kode derive berubah.
   Test: e2e dengan kedua backend; snapshot IR yang menunjukkan tidak ada
@@ -795,6 +795,38 @@ Satu per satu: semuanya menyentuh `hex-types`.
   file diubah, untuk `examples/m6/` dan `site/web`, dicatat sebelum
   tugas ini sebagai angka dasar di `docs/bench/m7.md`, dan diukur lagi
   di sini dengan satu derive buatan pengguna pada tipe yang sama.
+  Catatan hasil (2026-12-09):
+  - **Dibuka saat diturunkan ke IR:** sudah begitu sejak T407 dan T408.
+    Fungsi yang diberikan ke intrinsik di-inline per field atau per
+    konstruktor, untuk Cranelift dan LLVM. Tidak ada kode baru di T410.
+    Snapshot `lower.rs` `derives_written_in_hex_leave_no_reflection`
+    memperlihatkan instance `Encode[record].encode<user>`: baca field di
+    slot-nya, panggilan `encode` tipe field, dan array biasa. Tidak ada
+    sisa `Fields` atau closure. Badannya sama baris demi baris dengan
+    `impl Encode for user` tulisan tangan (diuji di test yang sama).
+  - **`HEX_STATS` sama:** e2e
+    `derived_encode_counts_what_hand_written_encode_counts`. Seribu
+    record dengan `int`, `string` dan field `option`; derive lawan
+    tulisan tangan; hitungan sama persis di kedua backend.
+  - **Cache (D69):** kuncinya kode CLIF tiap fungsi sesudah derive
+    dibuka, jadi tidak perlu diubah. Mengubah derive di modulnya
+    meng-compile ulang dua instance di modul lain, dan build tanpa
+    perubahan meng-compile 0 fungsi (e2e
+    `changing_a_derive_compiles_its_types_again`, `HEX_BUILD_STATS`,
+    debug saja karena cache milik Cranelift).
+  - **"+1 `inc`/`dec` per elemen array" dari T401 tidak muncul lagi.**
+    Tiga bentuk diuji dengan compiler sekarang: `impl Decode for
+    array<'a>` generik lawan fungsi konkret dengan badan yang sama
+    (`Array.concat`), lalu dengan `Array.push`, lalu helper `read`
+    generik per field. Ketiganya memberi hitungan yang sama persis. Sisi
+    tulisan tangan di T401 berbentuk lain (`hField` memberi `Ok(v)` lalu
+    `?`), jadi selisih itu datang dari bentuk kodenya, bukan dari
+    generik. T444 tidak perlu membawanya.
+  - **Waktu compile:** angka dasar dan angka dengan satu derive ada di
+    `docs/bench/m7.md` (T410). CPU, lima putaran bergantian, di mesin
+    dengan load 33–38. Selisihnya −6% sampai +4%, di dalam rentang.
+  - `bench/check.sh --stats-only` tanpa regresi (sesudah T409; T410
+    tidak mengubah kode compiler).
 - [ ] **T411: Tooling.** LSP: hover dan go-to-definition dari
   `@deriving(Nama)` dan atributnya ke deklarasi derive, completion nama
   derive dan atribut, dan diagnostik dari kode derive. `hex doc`
