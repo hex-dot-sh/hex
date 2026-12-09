@@ -205,6 +205,8 @@ pub struct DeriveDecl {
     /// The `module` it is in, or `None` at the top of its file.
     pub module: Option<DefId>,
     pub file: u32,
+    /// The package of its file, for who may read its attributes.
+    pub package: u32,
     pub visibility: Visibility,
     /// Its head, `derive Encode for record`, for messages.
     pub span: Span,
@@ -213,6 +215,51 @@ pub struct DeriveDecl {
     pub members: Vec<(String, DefId)>,
     /// The traits its `where` asks of `'field`.
     pub bounds: Vec<DefId>,
+    /// Its attributes: the `let`s marked `@attribute(...)` (T409).
+    pub attributes: Vec<DeriveAttr>,
+}
+
+/// An attribute of a derive written in Hex: a function of its block, or a
+/// value, marked `@attribute(...)` with the places it goes (D329 point 4).
+#[derive(Clone, Debug)]
+pub struct DeriveAttr {
+    pub name: String,
+    pub def: DefId,
+    pub places: Vec<AttrPlace>,
+    /// Its name where it is declared.
+    pub span: Span,
+}
+
+/// Where an attribute of a derive written in Hex goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttrPlace {
+    Type,
+    Constructor,
+    Field,
+    /// A field written `name?: t` or of an `option` type, where `'field`
+    /// is the type inside it.
+    OptionalField,
+}
+
+impl AttrPlace {
+    fn of(name: &str) -> Option<AttrPlace> {
+        Some(match name {
+            "Type" => AttrPlace::Type,
+            "Constructor" => AttrPlace::Constructor,
+            "Field" => AttrPlace::Field,
+            "OptionalField" => AttrPlace::OptionalField,
+            _ => return None,
+        })
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            AttrPlace::Type => "Type",
+            AttrPlace::Constructor => "Constructor",
+            AttrPlace::Field => "Field",
+            AttrPlace::OptionalField => "OptionalField",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -371,6 +418,9 @@ pub struct Resolution {
     /// path (D151): a trait, or a module that may declare a derive. A name
     /// that is not found is absent, and was reported.
     pub derive_uses: HashMap<Span, DefId>,
+    /// `Json` in `f.attrs.Json.key` in a derive block: the derive whose
+    /// attributes are read, by the span of its name (T409).
+    pub attr_derive_uses: HashMap<Span, DefId>,
     /// The derive that each attribute named after one, such as
     /// `@Json.key`, belongs to, by the span of the attribute (D151); also
     /// each short one, such as `@key`, that one derive of its type has
@@ -663,16 +713,40 @@ impl Resolution {
     /// attribute such as `@key` may belong to (D177). One is its owner;
     /// more is ambiguous, and the checker says so.
     pub fn short_owners(
+        &self,
         derives: &[(DefId, Derive, Span)],
         name: &str,
     ) -> Vec<(DefId, Derive, Span)> {
         let mut out: Vec<(DefId, Derive, Span)> = Vec::new();
         for &(id, derive, span) in derives {
-            if derive.has_attribute(name) && !out.iter().any(|(_, d, _)| *d == derive) {
+            if self.derive_has_attribute(derive, name) && !out.iter().any(|(_, d, _)| *d == derive)
+            {
                 out.push((id, derive, span));
             }
         }
         out
+    }
+
+    /// Whether `derive` has an attribute named `name`: in its schema, or
+    /// among the attributes of its blocks for a derive written in Hex.
+    pub fn derive_has_attribute(&self, derive: Derive, name: &str) -> bool {
+        match derive {
+            Derive::User(trait_def) => (self.derive_blocks(trait_def).iter())
+                .any(|b| b.attributes.iter().any(|a| a.name == name)),
+            _ => derive.has_attribute(name),
+        }
+    }
+
+    /// The attributes named `name` of the derive written in Hex for
+    /// `trait_def`, one per block that has it.
+    pub fn user_attributes(&self, trait_def: DefId, name: &str) -> Vec<(DeriveShape, DeriveAttr)> {
+        (self.derive_blocks(trait_def).into_iter())
+            .flat_map(|b| {
+                (b.attributes.iter())
+                    .filter(|a| a.name == name)
+                    .map(|a| (b.shape, a.clone()))
+            })
+            .collect()
     }
 
     /// The derive and the name of the attribute `decorator`, as in
@@ -1143,6 +1217,12 @@ struct Resolver<'a> {
     /// the last item, so a table may name one declared below it in the
     /// same file (D186).
     deferred_types: Vec<Vec<Path>>,
+    /// `Json` of `f.attrs.Json.key` in the derive block being read, named
+    /// once the list of items around the block is read, so the derive may
+    /// be declared below (T409).
+    deferred_derives: Vec<Name>,
+    /// Those names, for each list of items being read.
+    later_derives: Vec<Vec<Name>>,
 }
 
 /// What `self` names in a type.
@@ -1223,6 +1303,8 @@ impl<'a> Resolver<'a> {
             loading_prelude: false,
             std_copy: false,
             deferred_types: Vec::new(),
+            deferred_derives: Vec::new(),
+            later_derives: Vec::new(),
         }
     }
 
@@ -2776,11 +2858,17 @@ impl<'a> Resolver<'a> {
             self.collect_later(item);
         }
         self.deferred_types.push(Vec::new());
+        self.later_derives.push(Vec::new());
         for item in items {
             self.item(item, top_level);
         }
         for path in self.deferred_types.pop().expect("pushed above") {
             self.use_path(Ns::Type, &path);
+        }
+        for name in self.later_derives.pop().expect("pushed above") {
+            if let Some(id) = self.derive_name(std::slice::from_ref(&name)) {
+                self.res.attr_derive_uses.insert(name.span, id);
+            }
         }
         self.scopes.pop().expect("pushed above").members()
     }
@@ -2989,8 +3077,13 @@ impl<'a> Resolver<'a> {
         let trait_def = trait_def.filter(|t| self.derive_place(*t, derive, module, head));
         let outer = std::mem::replace(&mut self.self_type, SelfType::Impl(self_id));
         let outer_derive = std::mem::replace(&mut self.in_derive, true);
+        let outer_names = std::mem::take(&mut self.deferred_derives);
         self.items(&derive.items, top_level);
         self.in_derive = outer_derive;
+        let names = std::mem::replace(&mut self.deferred_derives, outer_names);
+        if let Some(deferred) = self.later_derives.last_mut() {
+            deferred.extend(names);
+        }
         self.self_type = outer;
         self.type_vars = outer_vars;
         let members = (derive.items.iter())
@@ -3010,6 +3103,7 @@ impl<'a> Resolver<'a> {
             .filter(|b| b.var.text == "'field")
             .filter_map(|b| self.res.uses.get(&b.trait_name.last().span).copied())
             .collect();
+        let attributes = self.derive_attributes(derive);
         self.res.user_derives.insert(
             trait_ref.span,
             DeriveDecl {
@@ -3019,12 +3113,90 @@ impl<'a> Resolver<'a> {
                 field_type: field_id,
                 module,
                 file: self.file,
+                package: self.package_of(self.file),
                 visibility,
                 span: head,
                 members,
                 bounds,
+                attributes,
             },
         );
+    }
+
+    /// The attributes of a derive block: its `let`s marked
+    /// `@attribute(Type)`, `Constructor`, `Field` or `OptionalField`
+    /// (D329 point 4), none named like a decorator of the language (D178).
+    fn derive_attributes(&mut self, derive: &DeriveItem) -> Vec<DeriveAttr> {
+        let mut out: Vec<DeriveAttr> = Vec::new();
+        for item in &derive.items {
+            let Some(marker) = (item.decorators.iter())
+                .find(|d| matches!(d.name.segments.as_slice(), [n] if n.text == "attribute"))
+            else {
+                continue;
+            };
+            let ItemKind::Let(Let {
+                pattern:
+                    Pattern {
+                        kind: PatternKind::Var(name),
+                        ..
+                    },
+                ..
+            }) = &item.kind
+            else {
+                continue;
+            };
+            let Some(&def) = self.res.bindings.get(&name.span) else {
+                continue;
+            };
+            let mut places = Vec::new();
+            for arg in marker.args.iter().flatten() {
+                let place = match &arg.kind {
+                    ExprKind::Constructor(path) if path.segments.len() == 1 => {
+                        AttrPlace::of(&path.last().text)
+                    }
+                    _ => None,
+                };
+                match place {
+                    Some(place) if !places.contains(&place) => places.push(place),
+                    Some(_) => {}
+                    None => self.report(
+                        Diagnostic::error("`@attribute` names the places it goes", arg.span)
+                            .with_label("not a place")
+                            .with_help(
+                                "write `Type`, `Constructor`, `Field` or `OptionalField`, as in \
+                                 `@attribute(Field)`",
+                            ),
+                    ),
+                }
+            }
+            if marker.args.as_ref().is_none_or(|a| a.is_empty()) {
+                self.report(
+                    Diagnostic::error("`@attribute` needs the places it goes", marker.span)
+                        .with_label("no place given")
+                        .with_help("write `@attribute(Field)`, or `Type`, `Constructor` or `OptionalField`"),
+                );
+                continue;
+            }
+            let text = &name.text;
+            if is_language_decorator(text) {
+                self.report(
+                    Diagnostic::error(
+                        format!("an attribute cannot be named `{text}`"),
+                        name.span,
+                    )
+                    .with_label(format!("`@{text}` is a decorator of the language"))
+                    .with_help("give the attribute another name: `@` with this name always means the language's (D178)"),
+                );
+                continue;
+            }
+            out.push(DeriveAttr {
+                name: text.clone(),
+                def,
+                places,
+                span: name.span,
+            });
+        }
+        out
     }
 
     /// A derive goes in the module of its trait (D329 point 6), so two
@@ -3118,6 +3290,11 @@ impl<'a> Resolver<'a> {
             .chain(field_decorators.flatten())
             .collect();
         let derives = self.res.derives(&item.decorators);
+        // A derive written in Hex, or one not known yet: its attributes
+        // are calls, whose arguments are expressions (T409).
+        let user = (deriving_paths(&item.decorators))
+            .filter_map(|path| self.res.derive_uses.get(&path.span))
+            .any(|id| matches!(self.res.derive_of(*id), None | Some(Derive::User(_))));
         for decorator in decorators {
             let segments = &decorator.name.segments;
             if is_namespaced(decorator) {
@@ -3125,6 +3302,9 @@ impl<'a> Resolver<'a> {
                 if let Some(id) = self.derive_name(namespace) {
                     self.res.attribute_uses.insert(decorator.span, id);
                     self.type_args(decorator, id);
+                    if matches!(self.res.derive_of(id), None | Some(Derive::User(_))) {
+                        self.attribute_args(decorator);
+                    }
                 }
                 continue;
             }
@@ -3136,13 +3316,27 @@ impl<'a> Resolver<'a> {
             if is_language_decorator(&name.text) {
                 continue;
             }
-            if let [(id, _, _)] = Resolution::short_owners(&derives, &name.text)[..] {
+            let owners = self.res.short_owners(&derives, &name.text);
+            let builtin = (owners.iter()).any(|(_, d, _)| !matches!(d, Derive::User(_)));
+            if let [(id, _, _)] = owners[..] {
                 self.res.attribute_uses.insert(decorator.span, id);
                 self.type_args(decorator, id);
                 if self.file == 0 {
                     self.res.short_attributes.insert(name.span, id);
                 }
             }
+            if user && !builtin {
+                self.attribute_args(decorator);
+            }
+        }
+    }
+
+    /// The arguments of an attribute of a derive written in Hex, which is
+    /// checked as a call (D329 point 4): names in them are values, as in
+    /// `@check(isEmail)`.
+    fn attribute_args(&mut self, decorator: &Decorator) {
+        for arg in decorator.args.iter().flatten() {
+            self.expr(arg);
         }
     }
 
@@ -3960,6 +4154,15 @@ impl<'a> Resolver<'a> {
             }
             // `self.name` in a derive: the checker reads it (T408).
             ExprKind::Field { value, .. } if self.in_derive && is_self(value) => {}
+            // `f.attrs.Json.key` in a derive: the attributes of another
+            // derive, named like it is in `@deriving` (T409).
+            ExprKind::Field { value, .. } if self.in_derive && attrs_of_derive(value).is_some() => {
+                let (base, name) = attrs_of_derive(value).expect("checked");
+                if !is_self(base) {
+                    self.expr(base);
+                }
+                self.deferred_derives.push(name.clone());
+            }
             ExprKind::Field { value, name } if is_self(value) => {
                 let text = &name.text;
                 self.report(
@@ -4543,6 +4746,23 @@ pub(crate) fn suggested_name(help: &str) -> Option<String> {
 /// Whether `decorator` is `@deriving(...)`.
 pub fn is_deriving(decorator: &Decorator) -> bool {
     matches!(decorator.name.segments.as_slice(), [n] if n.text == "deriving")
+}
+
+/// `f.attrs.Json` in `f.attrs.Json.key`: `f` and `Json`, the name of a
+/// derive, which starts with a capital.
+pub fn attrs_of_derive(expr: &Expr) -> Option<(&Expr, &Name)> {
+    let ExprKind::Field { value, name } = &expr.kind else {
+        return None;
+    };
+    let ExprKind::Field {
+        value: base,
+        name: attrs,
+    } = &value.kind
+    else {
+        return None;
+    };
+    let capital = name.text.starts_with(|c: char| c.is_ascii_uppercase());
+    (attrs.text == "attrs" && capital).then_some((base, name))
 }
 
 /// The names in the `@deriving(...)` of `decorators` that start with a

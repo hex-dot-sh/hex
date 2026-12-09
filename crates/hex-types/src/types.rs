@@ -1204,7 +1204,7 @@ impl Subst {
     }
 
     /// A fresh variable for each of `scheme`'s, with its bounds.
-    fn fresh_map(&mut self, scheme: &Scheme, span: Option<Span>) -> HashMap<TyVar, Type> {
+    pub fn fresh_map(&mut self, scheme: &Scheme, span: Option<Span>) -> HashMap<TyVar, Type> {
         let fresh: HashMap<TyVar, Type> = scheme.vars.iter().map(|v| (*v, self.fresh())).collect();
         for (var, traits) in &scheme.bounds {
             if let Some(Type::Var(new)) = fresh.get(var) {

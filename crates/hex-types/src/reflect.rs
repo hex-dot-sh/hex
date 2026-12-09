@@ -128,6 +128,8 @@ pub const LANGUAGE_DECORATORS: &[&str] = &[
     "givesBack",
     "stores",
     "onTask",
+    // What marks the attributes of a derive written in Hex (D329).
+    "attribute",
 ];
 
 /// Whether `name` is one of [`LANGUAGE_DECORATORS`].

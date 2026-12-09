@@ -1622,7 +1622,16 @@ impl Parser<'_> {
                 }
                 TokenKind::Dot if same_line => {
                     self.bump();
-                    let name = self.field_name()?;
+                    // `f.attrs.Json.key`: the attributes of another derive,
+                    // named like it is in `@deriving` (D329).
+                    let derive = matches!(&expr.kind, ExprKind::Field { name, .. } if name.text == "attrs")
+                        && self.at(TokenKind::UpperIdent)
+                        && !self.peek().newline_before;
+                    let name = if derive {
+                        self.bump_name()
+                    } else {
+                        self.field_name()?
+                    };
                     ExprKind::Field {
                         value: Box::new(expr),
                         name,

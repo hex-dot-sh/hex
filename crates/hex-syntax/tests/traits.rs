@@ -95,6 +95,16 @@ fn the_witness_of_a_field_is_read_after_a_dot() {
 }
 
 #[test]
+fn the_attributes_of_another_derive_are_read_by_its_name() {
+    // T409, D329: after `.attrs`, a capital names a derive, as in
+    // `f.attrs.Json.key`; elsewhere a field name after `.` is lowercase.
+    insta::assert_snapshot!(dump(
+        "let key = f => f.attrs.Json.key\n\
+         let bad = x => x.Json\n"
+    ));
+}
+
+#[test]
 fn derive_declaration_errors() {
     // A derive is written for a shape, and holds only `let` definitions.
     insta::assert_snapshot!(dump(

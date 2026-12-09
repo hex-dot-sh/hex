@@ -1,0 +1,69 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"pub trait Check = { let check: self => array<string> }\npub derive Check for record = {\n  @attribute\n  let bare = ()\n  @attribute(Field, Somewhere)\n  let odd = ()\n  @attribute(Field)\n  let noEq = ()\n  @attribute(Field)\n  let min: 'field => 'field = x => x\n  @attribute(Type)\n  let title: string => string = s => s\n  let check = value => Fields.map(value, f => {\n    let a = f.attrs.nope\n    let b = f.attrs.title\n    let c = self.attrs.Json.key\n    let d = f.attrs.Other.x\n    let e: option<int> = f.attrs.min\n    f.name\n  })\n}\npub trait Other = { let other: self => int }\npub derive Other for variant = {\n  @attribute(Constructor)\n  let x = ()\n  let other = _ => 0\n}\n\"#)"
+---
+
+error: `@attribute` needs the places it goes
+ --> test.hex:3:3
+  |
+3 |   @attribute
+  |   ^^^^^^^^^^ no place given
+  |
+  = help: write `@attribute(Field)`, or `Type`, `Constructor` or `OptionalField`
+
+error: `@attribute` names the places it goes
+ --> test.hex:5:21
+  |
+5 |   @attribute(Field, Somewhere)
+  |                     ^^^^^^^^^ not a place
+  |
+  = help: write `Type`, `Constructor`, `Field` or `OptionalField`, as in `@attribute(Field)`
+
+error: an attribute cannot be named `noEq`
+ --> test.hex:8:7
+  |
+8 |   let noEq = ()
+  |       ^^^^ `@noEq` is a decorator of the language
+  |
+  = help: give the attribute another name: `@` with this name always means the language's (D178)
+
+error: this derive of `Check` has no attribute `nope`
+  --> test.hex:14:21
+   |
+14 |     let a = f.attrs.nope
+   |                     ^^^^ not an attribute of this block
+   |
+   = help: the attributes of this derive are `odd`, `min` and `title`
+
+error: `title` cannot be read here
+  --> test.hex:15:21
+   |
+15 |     let b = f.attrs.title
+   |                     ^^^^^ `@title` goes on the type, not on a field
+   |
+   = help: read it as `self.attrs.title`
+
+error: `Json` is not a derive written in Hex
+  --> test.hex:16:24
+   |
+16 |     let c = self.attrs.Json.key
+   |                        ^^^^ its attributes cannot be read here
+   |
+   = help: `Json` is built into the compiler, and its attributes are read only by it
+
+error: `Other` has no derive for a record
+  --> test.hex:17:21
+   |
+17 |     let d = f.attrs.Other.x
+   |                     ^^^^^ so no type that asks for this derive has its attributes
+   |
+   = help: read the attributes of a derive with a `for record` block
+
+error: mismatched types
+  --> test.hex:18:26
+   |
+18 |     let e: option<int> = f.attrs.min
+   |            ----------- expected because of this annotation
+   |                          ^^^^^^^^^^^ expected `option<int>`, found `option<'field>`
+   |
+   = help: `'field` stands for any type the caller chooses, so the code cannot assume it is `int`; write `int` instead of `'field` if only `int` is meant
