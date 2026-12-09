@@ -1011,6 +1011,11 @@ pub fn is_test_name(name: &str) -> bool {
     prefixed(name, "test")
 }
 
+/// The usual name of the module at `path`: its last part.
+fn loaded_module_name(path: &[String]) -> &str {
+    path.last().map_or("", String::as_str)
+}
+
 /// Whether `name` names a checked example: `example`, then nothing or an
 /// uppercase letter, a digit or `_`, as in `exampleSplit` (stdlib §7, T112).
 pub fn is_example_name(name: &str) -> bool {
@@ -1188,6 +1193,9 @@ struct Resolver<'a> {
     /// The files in [`Resolution::files`] whose doc comments have
     /// examples to read, once every module asked for is loaded.
     with_examples: Vec<usize>,
+    /// The examples of the standard library's modules for test files
+    /// (`PageTest`), which name those modules as a test file does (T424).
+    test_examples: Vec<u32>,
     /// Where `self` may name a type: in a trait, the trait's `self`; in an
     /// `impl`, the type it is for (T99).
     self_type: SelfType,
@@ -1294,6 +1302,7 @@ impl<'a> Resolver<'a> {
             test_files: Vec::new(),
             library: Vec::new(),
             with_examples: Vec::new(),
+            test_examples: Vec::new(),
             self_type: SelfType::Nothing,
             in_derive: false,
             module_stack: Vec::new(),
@@ -1624,7 +1633,10 @@ impl<'a> Resolver<'a> {
         if !TEST_MODULES.contains(&built_in.as_str()) {
             return None;
         }
-        if self.package_of(self.file) == STDLIB_PACKAGE || self.in_test_file(name.span) {
+        if self.package_of(self.file) == STDLIB_PACKAGE
+            || self.in_test_file(name.span)
+            || self.test_examples.contains(&self.file)
+        {
             return None;
         }
         let current = (self.res.file_names.get(self.file as usize)).map_or("", String::as_str);
@@ -2556,6 +2568,11 @@ impl<'a> Resolver<'a> {
         self.res.file_names.push(copy.name().to_string());
         self.res.file_modules.push(format!("{name}.examples"));
         self.res.file_packages.push(0);
+        let of_tests = self.res.stdlib_files.contains(&self.res.files[index].id)
+            && TEST_MODULES.contains(&loaded_module_name(&path));
+        if of_tests {
+            self.test_examples.push(id);
+        }
         self.res.diagnostics.extend(found.diagnostics);
 
         let outer_file = std::mem::replace(&mut self.file, id);

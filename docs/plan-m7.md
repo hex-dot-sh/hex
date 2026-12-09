@@ -1285,12 +1285,43 @@ tugasnya, bukan ditebak.
     `page_test_is_only_in_test_files` diperbarui: pesan klik menyebut
     htmx, dan `PageTest` kini memuat `Htmx`); tanpa `bench/check.sh` dan
     Linux karena hanya `lib/` dan test yang berubah.
-- [ ] **T424: Dipakai.** `examples/m6/web` mendapat test tingkat
+- [x] **T424: Dipakai.** `examples/m6/web` mendapat test tingkat
   halaman di samping `app.test.hex`: empat alur percobaan T420 (masuk
   dan keluar, catatan, poll, unggah), dan contoh di doc comment
   `PageTest` dijalankan `hex test`. Konstruktor ditulis tanpa awalan
   kalau T430 sudah selesai, kalau belum dengan `PageTest.Role`. Test:
   `hex test` di contoh itu.
+
+  Catatan hasil (2026-12-09):
+  - **Test halaman:** `examples/m6/web/src/main.test.hex`, empat alur:
+    masuk dan keluar (dan nama yang ditolak, pesannya di `alert`);
+    mencari sambil mengetik ke `#results`, membuka catatan di `#detail`,
+    catatan tanpa judul yang 400-nya ke `#note-error` lalu catatan yang
+    masuk dan mengosongkan galat; poll yang penghitung di dalamnya tetap
+    memegang modelnya sesudah suara dan pertanyaan berikutnya; unggahan
+    tanpa file (400 ke `#upload-error`) lalu dengan file lewat `attach`,
+    disimpan di `Fs.withMemory`. Konstruktor ditulis `PageTest.Role`
+    (T430 belum selesai). File-nya milik `Main`, bukan `Pages` di samping
+    `app.test.hex`: test sebuah modul ikut modulnya dalam urutan
+    pemeriksaan, dan `Pages` tidak boleh memakai `App`, yang memakai
+    `Pages` (siklus); `Main` memakai semuanya. `m6_acceptance` kini
+    mengharap `web 25 tests` (dan 26 dengan dependency git); README m6
+    menyebutnya.
+  - **Contoh doc:** 26 contoh `PageTest` tidak lagi `hex ignore` dan
+    dijalankan `hex test -std`. `hex-types` (`resolve.rs`): contoh dari
+    modul pustaka standar yang hanya untuk file test (`test_examples`)
+    dibaca seperti file test, jadi boleh memakai modul itu; contoh di
+    modul paket sendiri tetap ditolak. Spec stdlib §7 (Examples in doc
+    comments) mendapat satu kalimat tentang itu. Contoh `Test` dan yang
+    lain dibiarkan `hex ignore` (di luar tugas ini).
+  - **Test:** `hex test` di `examples/m6/web` (25 test);
+    `the_examples_of_the_standard_library_run` memeriksa
+    `PageTest.click`; e2e baru
+    `only_the_standard_library_s_test_modules_use_them_in_examples`.
+  - Verifikasi: `cargo fmt`, `cargo clippy --all-targets` bersih;
+    `cargo test` penuh lolos; tanpa `bench/check.sh` dan Linux karena
+    yang berubah hanya resolver `hex-types`, `lib/`, contoh dan test
+    (tidak ada codegen atau runtime).
 
 ### F5. Kontrak route (D143)
 

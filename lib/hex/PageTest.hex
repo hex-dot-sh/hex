@@ -26,7 +26,7 @@ is `Other(name)`, with its name as ARIA writes it.
 
 ## Examples
 
-```hex ignore
+```hex
 let link = PageTest.Link
 link == PageTest.Link
 ```
@@ -125,7 +125,7 @@ collapsed and its case kept.
 
 ## Examples
 
-```hex ignore
+```hex
 let save = PageTest.Role(PageTest.Button, "Save")
 save != PageTest.Any(PageTest.Button)
 ```
@@ -148,7 +148,7 @@ action returns the next.
 
 ## Examples
 
-```hex ignore
+```hex
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(Html.p([], []))))
 let s: PageTest.t = PageTest.visit(app, "/")
 PageTest.status(s) == 200
@@ -2930,7 +2930,7 @@ asks for it. Every request of the session goes through `Http.test`.
 
 ## Examples
 
-```hex ignore
+```hex
 let page = Html.h1([], [Html.text("Hi")])
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
 let s = PageTest.visit(app, "/")
@@ -2962,7 +2962,7 @@ after asking for `path` as a browser that was given it does.
 
 ## Examples
 
-```hex ignore
+```hex
 let page = (title: string) => Html.h1([], [Html.text(title)])
 let app =
   Http.router()
@@ -2986,7 +2986,7 @@ more than one, is a failure.
 
 ## Examples
 
-```hex ignore
+```hex
 let item = (t: string) => Html.li([], [Html.text(t)])
 let page = Html.div([], [
   Html.ul([Html.id("a")], [item("one"), item("two")]),
@@ -3018,7 +3018,7 @@ steps of the session and its last answer.
 
 ## Examples
 
-```hex ignore
+```hex
 let page = Html.button([], [Html.text("Save")])
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
 PageTest.visit(app, "/")->PageTest.expect(PageTest.Role(PageTest.Button, "Save"))
@@ -3036,7 +3036,7 @@ the test otherwise, with the elements it found.
 
 ## Examples
 
-```hex ignore
+```hex
 let page = Html.button([], [Html.text("Save")])
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
 PageTest.visit(app, "/")->PageTest.expectNone(PageTest.Role(PageTest.Button, "Delete"))
@@ -3072,7 +3072,7 @@ let expectNoneAt = (s: t, l: locator, at: string): unit =>
 
 ## Examples
 
-```hex ignore
+```hex
 let app = Http.router()->Http.get("/a", _ => Ok(Http.html(Html.p([], []))))
 PageTest.visit(app, "/a?x=1")->PageTest.path == "/a?x=1"
 ```
@@ -3084,7 +3084,7 @@ pub let path = (s: t): string => s.address
 
 ## Examples
 
-```hex ignore
+```hex
 let app = Http.router()
 PageTest.visit(app, "/nowhere")->PageTest.status == 404
 ```
@@ -3096,7 +3096,7 @@ pub let status = (s: t): int => s.answer.status
 
 ## Examples
 
-```hex ignore
+```hex
 let app = Http.router()->Http.get("/", _ => Ok(Http.text("hello")))
 PageTest.visit(app, "/")->PageTest.response->Http.Response.text == "hello"
 ```
@@ -3109,7 +3109,7 @@ session changed in it. An answer that is no page fails the test.
 
 ## Examples
 
-```hex ignore
+```hex
 let page = Html.p([Html.id("x")], [Html.text("hi")])
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
 PageTest.visit(app, "/")->PageTest.html->Html.toString == "<p id=\"x\">hi</p>"
@@ -3139,7 +3139,7 @@ failure.
 
 ## Examples
 
-```hex ignore
+```hex
 let page = Html.p([Html.id("note")], [Html.text("  a\n  b ")])
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
 let s = PageTest.visit(app, "/")
@@ -3160,7 +3160,7 @@ not a failure. An answer that is no page is one.
 
 ## Examples
 
-```hex ignore
+```hex
 let item = (t: string) => Html.li([], [Html.text(t)])
 let page = Html.ul([], [item("a"), item("b")])
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
@@ -3185,7 +3185,7 @@ is one.
 
 ## Examples
 
-```hex ignore
+```hex
 let page = Html.a([Html.href("/x")], [Html.text("X")])
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
 let links = PageTest.visit(app, "/")->PageTest.find(PageTest.Any(PageTest.Link))
@@ -3393,7 +3393,7 @@ no JavaScript runs, and is a failure.
 
 ## Examples
 
-```hex ignore
+```hex
 let page = (t: string) => Html.a([Html.href("/b")], [Html.text(t)])
 let app =
   Http.router()
@@ -3472,7 +3472,7 @@ or `textarea` that `locator` finds, as a visitor types it.
 
 ## Examples
 
-```hex ignore
+```hex
 let field = Html.input([Html.name("q"), Html.placeholder("Search")])
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(field)))
 let s = PageTest.visit(app, "/")->PageTest.fill(PageTest.Label("Search"), "cats")
@@ -3535,7 +3535,7 @@ button `locator` finds checked.
 
 ## Examples
 
-```hex ignore
+```hex
 let box = Html.label([], [Html.input([Html.type_("checkbox")]), Html.text("Done")])
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(box)))
 let s = PageTest.visit(app, "/")->PageTest.check(PageTest.Label("Done"))
@@ -3552,7 +3552,7 @@ finds not checked.
 
 ## Examples
 
-```hex ignore
+```hex
 let box = Html.label([], [Html.input([Html.type_("checkbox"), Html.checked(true)]), Html.text("Done")])
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(box)))
 let s = PageTest.visit(app, "/")->PageTest.uncheck(PageTest.Label("Done"))
@@ -3570,7 +3570,7 @@ text is `option` chosen in the one `select` that `locator` finds; in a
 
 ## Examples
 
-```hex ignore
+```hex
 let opt = (t: string) => Html.option([], [Html.text(t)])
 let field = Html.label([], [Html.text("Size"), Html.select([], [opt("S"), opt("M")])])
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(field)))
@@ -3648,7 +3648,7 @@ sends, as `multipart/form-data`.
 
 ## Examples
 
-```hex ignore
+```hex
 let field = Html.label([], [Html.text("File"), Html.input([Html.type_("file"), Html.name("f")])])
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(field)))
 let bytes = Bytes.fromString("hello")
@@ -3672,7 +3672,7 @@ a visitor who presses Enter in it.
 
 ## Examples
 
-```hex ignore
+```hex
 let form = Html.form([Html.action("/q")], [Html.input([Html.name("q"), Html.placeholder("Find")])])
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(form)))->Http.get("/q", _ => Ok(Http.text("found")))
 let s = PageTest.visit(app, "/")->PageTest.fill(PageTest.Label("Find"), "a b")->PageTest.submit(PageTest.Label("Find"))
@@ -3702,7 +3702,7 @@ an `Event(...)` of the page, and a trigger with `from:`.
 
 ## Examples
 
-```hex ignore
+```hex
 let more = Html.div([Attr.custom("hx-get", "/more"), Htmx.trigger(Htmx.Revealed)], [])
 let app =
   Http.router()
@@ -3752,7 +3752,7 @@ gone.
 
 ## Examples
 
-```hex ignore
+```hex
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(Html.p([], []))->Http.Cookie.set("a", "1")))
 PageTest.visit(app, "/")->PageTest.cookies->Map.get("a") == Some("1")
 ```
@@ -3769,7 +3769,7 @@ to `value` for every path, until the session ends.
 
 ## Examples
 
-```hex ignore
+```hex
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(Html.p([], []))))
 let s = PageTest.visit(app, "/")->PageTest.setCookie("theme", "dark")
 s->PageTest.cookies->Map.get("theme") == Some("dark")
@@ -3789,7 +3789,7 @@ cannot do, such as a form without its token, or a stream read with
 
 ## Examples
 
-```hex ignore
+```hex
 let app = Http.router()->Http.get("/", _ => Ok(Http.html(Html.p([], []))->Http.Cookie.set("a", "1")))->Http.get("/who", req => Ok(Http.text(Http.Cookie.get(req, "a")->Option.getOr("nobody"))))
 let s = PageTest.visit(app, "/")
 PageTest.fetch(s, Http.Request.get("/who"))->Http.Response.text == "1"

@@ -148,6 +148,12 @@ berakhir sesudah dua belas jam; `Process.withMock` untuk `tar`; dan
 sebuah server PostgreSQL, seperti yang dijalankan `scripts/postgres.sh`
 di Docker; ia membuat database `m6_notes` sendiri di server itu.
 
+`web/src/main.test.hex` menguji aplikasi seperti pengunjung melihatnya,
+dengan `PageTest` (D333): masuk dan keluar, mencari dan menambah
+catatan, poll dengan penghitung di dalamnya, dan unggahan. Halaman
+dibaca sebagai pohon, form dan htmx diikuti seperti di browser, semuanya
+lewat `Http.test` tanpa browser.
+
 Test e2e `m6_acceptance` (`crates/hex-cli/tests/e2e.rs`) menyalin folder
 ini, mem-build-nya dengan kedua backend, membandingkan `./web report`
 dengan teks di atas, menjalankan server-nya dan mencoba setiap bagian

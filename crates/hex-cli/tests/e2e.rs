@@ -8812,6 +8812,34 @@ fn an_example_that_does_not_compile_stops_hex_test() {
 }
 
 #[test]
+fn only_the_standard_library_s_test_modules_use_them_in_examples() {
+    // T424: the examples of `PageTest` use it (above), but an example in a
+    // package's own module is no test file, so `PageTest` is refused there.
+    let shelf = "/**\n`size` is one.\n\n## Examples\n\n```hex\n\
+                 let l = PageTest.Any(PageTest.Button)\nsize == 1\n```\n*/\n\
+                 pub let size = 1\n";
+    let run = hex_test_raw(
+        "examples-page-test",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/shelf.hex", shelf),
+        ],
+        &[],
+    );
+    assert_eq!(run.status, 1, "{}", run.stdout);
+    assert!(
+        run.stderr.contains(
+            "error: `PageTest` is only available in `.test.hex` files\n --> src/shelf.hex:7:9"
+        ),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
 fn the_examples_of_the_standard_library_run() {
     // D114: the examples in the doc comments of `lib/core` and `lib/hex`
     // are run here, by `hex test -std`, and in no package's `hex test`:
@@ -8829,6 +8857,8 @@ fn the_examples_of_the_standard_library_run() {
         "Option.forEach",
         "Result",
         "Result.all",
+        // A module for test files runs its examples too (T424).
+        "PageTest.click",
     ] {
         assert!(passed(name), "`{name}` did not run:\n{}", run.stdout);
     }
@@ -23223,7 +23253,7 @@ fn m6_acceptance() {
     for line in [
         "ok    contract  1 test",
         "ok    api  3 tests",
-        "ok    web  21 tests",
+        "ok    web  25 tests",
     ] {
         assert!(stdout.contains(line), "{stdout}");
     }
@@ -23286,7 +23316,7 @@ fn m6_acceptance() {
     let tested = hex(&["test", "-p", "web"], &dir);
     let (stdout, stderr) = text(&tested);
     assert!(tested.status.success(), "{stdout}{stderr}");
-    assert!(stdout.contains("ok    web  22 tests"), "{stdout}");
+    assert!(stdout.contains("ok    web  26 tests"), "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

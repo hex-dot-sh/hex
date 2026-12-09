@@ -1,0 +1,144 @@
+// The app as a visitor sees it (`PageTest`, D333): pages read as trees,
+// forms and htmx followed as a browser follows them, through the router
+// with no browser and no socket. `app.test.hex` tests the same routes one
+// request at a time. The tests are `Main`'s, which uses every module: the
+// tests of `Pages` could not name `App`, which uses `Pages`.
+
+module S = {
+  include Html.Css.Selector
+}
+
+let secret = Bytes.fromString("a test secret of 32 bytes or more")
+
+// A database in memory, migrated, with the first notes.
+let database = (): Sqlite.t => {
+  let at = Date.utc(2026, 11, ~day=4, ~hours=9)
+  let made = Sqlite.connect("sqlite::memory:")->Result.flatMap(db => {
+    db->Query.migrate(Api.Schemas.sqlite)?
+    let _ = Api.Seed.run(db, ~at)?
+    Ok(db)
+  })
+  switch made {
+  | Ok(db) => db
+  | Error(e) => panic(Sql.message(e))
+  }
+}
+
+// The app, with a fresh database, store and room.
+let app = (): Http.router<App.appError> => {
+  let Ok(key) = Http.Cookie.key(secret) else { panic("the test key") }
+  App.routes(
+    {
+      db: database(),
+      key,
+      uploads: Uploads.make(),
+      folder: "uploads",
+      hub: Chat.make(),
+      stepMs: 0,
+    },
+  )
+}
+
+// `f`, with the log of each request kept out of the test's output.
+let quiet = (f: () => unit) => {
+  let _ = Log.collect(f)
+}
+
+let signIn = (name: string): PageTest.t =>
+  PageTest.visit(app(), "/")
+  ->PageTest.fill(PageTest.Label("Your name"), name)
+  ->PageTest.click(PageTest.Role(PageTest.Button, "Sign in"))
+
+let testSignInAndOut = () =>
+  quiet(() => {
+    let room = signIn("ann")
+    Test.equal(room->PageTest.path, "/")
+    room->PageTest.expect(PageTest.Role(PageTest.Heading, "Room"))
+    room->PageTest.expect(PageTest.Text("Signed in as ann"))
+    let out = room->PageTest.click(PageTest.Role(PageTest.Button, "Sign out"))
+    out->PageTest.expect(PageTest.Role(PageTest.Heading, "Sign in"))
+    Test.equal(out->PageTest.cookies->Map.has("session"), false)
+    // A name that is no name is refused on the page itself.
+    let refused = signIn("1 2")
+    Test.equal(refused->PageTest.status, 400)
+    let alert = PageTest.Any(PageTest.Alert)
+    Test.equal(refused->PageTest.text(alert), "a name is a letter, then up to 19 letters, digits, - or _")
+  })
+
+let testSearchAndAddANote = () =>
+  quiet(() => {
+    let room = signIn("ann")
+    let results = PageTest.Css(S.Id("results"))
+    // The form asks with hx-get on `input`; the answer goes into #results.
+    let found = room->PageTest.fill(PageTest.Any(PageTest.Searchbox), "socket")
+    let list = found->PageTest.within(results)
+    list->PageTest.expect(PageTest.Role(PageTest.Link, "WebSockets"))
+    Test.equal(list->PageTest.count(PageTest.Any(PageTest.ListItem)), 1)
+    // A note found opens in #detail.
+    let shown = found->PageTest.click(PageTest.Role(PageTest.Link, "WebSockets"))
+    let detail = shown->PageTest.within(PageTest.Css(S.Id("detail")))
+    detail->PageTest.expect(PageTest.Role(PageTest.Heading, "WebSockets"))
+    Test.equal(shown->PageTest.path, "/")
+    // An hx-post whose 400 is swapped where hx-status says.
+    let refused =
+      room
+      ->PageTest.fill(PageTest.Label("Title"), " ")
+      ->PageTest.click(PageTest.Role(PageTest.Button, "Add a note"))
+    Test.equal(refused->PageTest.status, 400)
+    let error = PageTest.Css(S.Id("note-error"))
+    Test.equal(refused->PageTest.text(error), "give a title of 1 to 80 characters")
+    // The next try adds the note to the list and empties the error.
+    let added =
+      refused
+      ->PageTest.fill(PageTest.Label("Title"), "Sockets")
+      ->PageTest.click(PageTest.Role(PageTest.Button, "Add a note"))
+    Test.equal(added->PageTest.text(error), "")
+    added->PageTest.within(results)->PageTest.expect(PageTest.Role(PageTest.Link, "Sockets"))
+  })
+
+let testThePollKeepsItsCounter = () =>
+  quiet(() => {
+    let poll = PageTest.visit(app(), "/poll")
+    poll->PageTest.expect(PageTest.Role(PageTest.Heading, "Tabs or spaces?"))
+    let sure =
+      poll
+      ->PageTest.click(PageTest.Role(PageTest.Button, "+"))
+      ->PageTest.click(PageTest.Role(PageTest.Button, "+"))
+    let count = PageTest.Any(PageTest.Status)
+    Test.equal(sure->PageTest.text(count), "2")
+    let voted = sure->PageTest.click(PageTest.Role(PageTest.Button, "yes 0"))
+    voted->PageTest.expect(PageTest.Role(PageTest.Button, "yes 1"))
+    // The counter inside the poll keeps its own model (D273).
+    Test.equal(voted->PageTest.text(count), "2")
+    let next = voted->PageTest.click(PageTest.Role(PageTest.Button, "next question"))
+    next->PageTest.expect(PageTest.Role(PageTest.Heading, "Vim or Emacs?"))
+    next->PageTest.expect(PageTest.Role(PageTest.Button, "yes 0"))
+    Test.equal(next->PageTest.text(count), "2")
+  })
+
+let uploadAFile = () => {
+  let room = signIn("ann")
+  let field = PageTest.Css(S.AttributeIs("name", "file"))
+  let upload = PageTest.Role(PageTest.Button, "Upload")
+  let error = PageTest.Css(S.Id("upload-error"))
+  // A form sent with no file is refused where hx-status says.
+  let none = room->PageTest.click(upload)
+  Test.equal(none->PageTest.status, 400)
+  Test.equal(none->PageTest.text(error), "choose a file to upload")
+  let lines = Bytes.fromString("one\ntwo\nthree")
+  let sent =
+    none
+    ->PageTest.attach(field, lines, ~filename="lines.txt", ~contentType="text/plain")
+    ->PageTest.click(upload)
+  Test.equal(sent->PageTest.status, 200)
+  Test.equal(sent->PageTest.text(error), "")
+  let list = sent->PageTest.within(PageTest.Css(S.Id("uploads")))
+  list->PageTest.expect(PageTest.Text("lines.txt"))
+  list->PageTest.expect(PageTest.Text("13 bytes"))
+}
+
+let testAnUpload = () =>
+  quiet(() => {
+    let (_, files) = Fs.withMemory(Map.make(), uploadAFile)
+    Test.equal(files->Map.get("uploads/1-lines.txt"), Some("one\ntwo\nthree"))
+  })
