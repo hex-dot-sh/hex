@@ -206,6 +206,9 @@ impl Lowerer<'_> {
     /// ones that live in a box.
     pub(super) fn find_boxed(&mut self) {
         let mut boxed = HashSet::new();
+        // The functions given to intrinsics are inlined, so what they
+        // change needs no box (F1).
+        let unrolled = self.unrolled();
         for (function, _) in self.bodies.values() {
             walk(&function.body, &mut |node| {
                 if let Node::Expr(
@@ -215,6 +218,9 @@ impl Lowerer<'_> {
                     },
                 ) = node
                 {
+                    if unrolled.contains(&closure.span) {
+                        return;
+                    }
                     for id in self.changed(&f.body) {
                         let outside = self
                             .res

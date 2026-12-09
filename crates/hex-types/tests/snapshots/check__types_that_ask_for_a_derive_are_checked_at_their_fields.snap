@@ -1,0 +1,43 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"pub trait Encode = {\\n  let encode: self => Json.t\\n}\\n\\\n         impl Encode for int = {\\n  let encode = n => Json.int(n)\\n}\\n\\\n         pub derive Encode for record where 'field: Encode = {\\n\\\n         \\x20 let encode = value =>\\n\\\n         \\x20   Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))\\n\\\n         }\\n\\\n         pub derive Encode for variant = {\\n  let encode = _ => Json.null\\n}\\n\\\n         type secret = Secret(string)\\n\\\n         @deriving(Encode)\\ntype user = {id: int, s: secret, note?: string}\\n\\\n         @deriving(Encode)\\ntype page<'a> = {items: array<'a>}\\n\\\n         @deriving(Encode)\\ntype id = int\\n\\\n         let ok = (u: user) => Encode.encode(u)\\n\")"
+---
+ok: user => Json.t
+
+error: `@deriving(Encode)` needs a record or a variant
+  --> test.hex:20:6
+   |
+20 | type id = int
+   |      ^^ `id` is another name for a type
+   |
+   = help: derive `Encode` for the type it names instead
+
+error: field `s` of `user` is a `secret`, which has no `Encode`
+  --> test.hex:16:23
+   |
+15 | @deriving(Encode)
+   |           ------ the derive of `Encode` asks it of every field
+16 | type user = {id: int, s: secret, note?: string}
+   |                       ^ `secret` does not implement `Encode`
+   |
+   = help: add `@deriving(Encode)` to `secret`
+
+error: field `note` of `user` is an `option<string>`, which has no `Encode`
+  --> test.hex:16:34
+   |
+15 | @deriving(Encode)
+   |           ------ the derive of `Encode` asks it of every field
+16 | type user = {id: int, s: secret, note?: string}
+   |                                  ^^^^ `option<string>` does not implement `Encode`
+   |
+   = help: implement it with `impl Encode for option<string> = { ... }`, or give `note` a type that has it
+
+error: field `items` of `page` is an `array<'a>`, which has no `Encode`
+  --> test.hex:18:18
+   |
+17 | @deriving(Encode)
+   |           ------ the derive of `Encode` asks it of every field
+18 | type page<'a> = {items: array<'a>}
+   |                  ^^^^^ `array<'a>` does not implement `Encode`
+   |
+   = help: implement it with `impl Encode for array<'a> = { ... }`, or give `items` a type that has it

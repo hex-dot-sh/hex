@@ -1,0 +1,7 @@
+---
+source: crates/hex-syntax/tests/traits.rs
+expression: "dump(\"let schema = () => Fields.list(f => Describe.of(f.type))\\n\\\n         let a = x.y\\n\\\n         type t = int\\n\")"
+---
+(let schema (fn [] (call Fields.list (fn [f] (call Describe.of (. f type))))))
+(let a (. x y))
+(type t = int)

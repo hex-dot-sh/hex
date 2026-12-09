@@ -639,7 +639,7 @@ Satu per satu: semuanya menyentuh `hex-types`.
     (dependency path: lewat trait dan lewat modul, privat dan
     `pub(package)`); test grammar `textmate` dan `treesitter` (dengan
     `HEX_REQUIRE_TREESITTER=1`); dua entri `SPECIAL` korpus spec dihapus.
-- [ ] **T407: Kode derive untuk record.** Kode derive dicek sekali di
+- [x] **T407: Kode derive untuk record.** Kode derive dicek sekali di
   tempat ia ditulis: tipe field abstrak, hanya lewat trait di `where`.
   Intrinsik baca, lipat dan bangun (juga yang bisa gagal) untuk record,
   menurut D329: `Fields.map`, `fold`, `build`, `tryBuild`, dan `list`
@@ -650,6 +650,50 @@ Satu per satu: semuanya menyentuh `hex-types`.
   di kode derive (memakai field di luar trait-nya) dan di tipe pemakai
   (field yang tipenya tidak punya trait itu, menunjuk field-nya dan
   menyarankan `@deriving` di tipe field).
+
+  Catatan hasil (2026-12-09):
+  - **Modul inti:** `Fields` (`field<'v, 'w>`, `slot<'w>`, dan `map`,
+    `fold`, `build`, `tryBuild`, `list`) dan `Type` (`t<'a>`, `make`).
+    Nama field `Fields.field` tidak ikut daftar yang dipakai `x.name`
+    tanpa tipe, jadi kode lain tidak berubah. `f.type` dibaca setelah
+    titik walau `type` kata kunci (contoh common_errors kini `p.let`),
+    juga di grammar tree-sitter (`member_expression`).
+  - **Dicek sekali:** blok derive dicek seperti `impl`, dengan `self`
+    sebuah variabel kaku. Tiap fungsi yang diberikan ke intrinsik punya
+    `'field` sendiri, dengan sifat dari `where` saja, di satu level di
+    dalam blok. Kalau `'field` terikat ke variabel di luar, levelnya turun
+    dan itu error "the type of a field leaves this function". `let` di
+    dalamnya tidak menggeneralisasi `'field`. Fungsi harus ditulis di
+    tempat. `value.id` pada `self` memberi pesan dari spec. Intrinsik di
+    luar derive juga error. Saran `where` menyebut kepala derive.
+  - **Tipe pemakai:** `@deriving` dengan derive buatan pengguna memberi
+    `ImplHead` dan `ImplRecord` (dengan `self_var` baru) yang generik
+    dalam parameter tipenya, dengan syarat `where` (D152). Tiap field
+    dicek terhadap `where` setelah semua blok dicek. Field opsional
+    dicek sebagai `option` kalau ada intrinsik tanpa `~optional`, dan
+    sebagai isinya kalau ada yang dengan `~optional` (D335). Error-nya
+    menunjuk field, dengan saran `@deriving(X)` kalau tipenya milik
+    program dan trait-nya punya derive. Alias (juga `opaque`) ditolak di
+    `@deriving` dengan pesan yang sama dengan `Json`. `opaque` record
+    jalan.
+  - **Codegen dasar:** blok derive diindeks seperti `impl`
+    (`Encode[record].encode`). `builtin_operation` mengikat `self`.
+    Panggilan intrinsik dibuka per field: `'field` diganti tipe field,
+    `f.name`, `f.index`, dan `f.optional` menjadi konstanta, `f.value`
+    membaca slot field-nya, dan `f.type` menjadi `()`. `f` menjadi
+    record hanya kalau dipakai utuh atau ditangkap closure. Fungsi
+    yang bisa keluar lebih awal (`return`, `?`) dibungkus `Block`/`Exit`.
+    `tryBuild` keluar di `Error` pertama. Fungsi yang dibuka tidak membuat
+    `let mut` di luarnya masuk box. Varian menunggu T408 (error
+    sementara di `@deriving`).
+  - **Test:** e2e `derives_written_in_hex_encode_and_decode` (`Encode`
+    dengan `~optional`, `FromRow` dengan `tryBuild` dan `?`, `fold`
+    dengan `let mut`, `list` lewat `Type.t`, `build`, `page<'a>`
+    generik, record bersarang), dengan kedua backend; snapshot `check`
+    `derive_code_is_checked_once` dan
+    `types_that_ask_for_a_derive_are_checked_at_their_fields`; `traits`
+    `the_witness_of_a_field_is_read_after_a_dot`; contoh `Type.make`
+    jalan di `hex test -std`.
 - [ ] **T408: Kode derive untuk varian.** Konstruktor mana, payload-nya
   (tanpa payload, satu nilai, record), dan membangun dari nama
   konstruktor (`Constructors.match`, `find` dan `list`, D329). Test: bolak-balik encode dan decode untuk varian

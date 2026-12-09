@@ -70,6 +70,7 @@ use std::collections::{HashMap, HashSet};
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
+pub mod derives;
 mod flags;
 mod fuzz;
 mod json;
@@ -191,6 +192,9 @@ pub struct Checked {
     /// The schemas of `Postgres.schema` and `Sqlite.schema` (D140 point 6,
     /// T183), in the order checked, for `hex db`.
     pub schemas: Vec<SchemaInfo>,
+    /// The calls of the intrinsics of `Fields` in derive blocks, by span,
+    /// which the code generator unrolls for each field (F1).
+    pub derive_calls: HashMap<Span, derives::DeriveCall>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -215,6 +219,9 @@ pub struct ImplRecord {
     pub members: Vec<(DefId, DefId)>,
     /// The trait in `impl Trait for type`.
     pub span: Span,
+    /// For an `impl` a derive written in Hex gives, the `self` of its
+    /// block, which the type it is for replaces (F1).
+    pub self_var: Option<TyVar>,
 }
 
 /// A value the runtime keeps, which has no Eq, Ord or Hash.
@@ -270,6 +277,11 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         wildcard_types: HashMap::new(),
         name_types: HashMap::new(),
         wildcard_switches: Vec::new(),
+        derive: None,
+        derive_selves: HashMap::new(),
+        derive_fields: HashSet::new(),
+        derive_optional: HashMap::new(),
+        derive_requests: Vec::new(),
     };
     checker.prelude();
     // Each file after the files it uses (D14); `opaque` aliases match their
@@ -284,6 +296,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
     checker.subst.transparent.clear();
     checker.items(&module.items);
     checker.exposed(&module.items, Visibility::Public);
+    checker.derive_requests();
     checker.read_lambdas(module);
     let closures = escape::analyze(module, res);
     let mut checked = checker.finish();
@@ -494,6 +507,21 @@ struct Checker<'a> {
     /// The `switch`es with a `_`, checked for `@noWildcard` once every
     /// type is known (D267 (v)).
     wildcard_switches: Vec<wildcard::WildcardSwitch>,
+    /// The derive block being checked (F1).
+    derive: Option<derives::DeriveState>,
+    /// The `self` of each derive block, by the definition of its `self`,
+    /// shared by the block and the `impl`s it gives.
+    derive_selves: HashMap<DefId, TyVar>,
+    /// The `'field` of each function given to an intrinsic, which no `let`
+    /// generalizes.
+    derive_fields: HashSet<TyVar>,
+    /// For each derive block, by its trait's span: whether some intrinsic
+    /// takes optional fields whole, and whether some takes them through
+    /// `~optional`.
+    derive_optional: HashMap<Span, (bool, bool)>,
+    /// The types that ask for a derive written in Hex, whose fields are
+    /// checked against its `where` once every block is checked.
+    derive_requests: Vec<derives::DeriveRequest>,
 }
 
 /// What [`Checker::impl_head`] leaves for [`Checker::impl_item`].
@@ -735,7 +763,9 @@ impl Checker<'_> {
                     diagnostic = diagnostic.with_secondary(origin.span, origin.label);
                 }
                 let help = if rigid {
-                    let place = if self.in_impl {
+                    let place = if self.derive.is_some() {
+                        "after the head of the derive"
+                    } else if self.in_impl {
                         "after the type of the `impl`"
                     } else {
                         "to the function's signature"
@@ -1070,7 +1100,9 @@ impl Checker<'_> {
     fn trait_help(&mut self, ty: &Type, missing: Trait, op: Option<BinaryOp>) -> String {
         if self.is_rigid(ty) && missing != Trait::Integer {
             let [name] = self.show(&[ty]).try_into().expect("one");
-            let place = if self.in_impl {
+            let place = if self.derive.is_some() {
+                "after the head of the derive"
+            } else if self.in_impl {
                 "after the type of the `impl`"
             } else {
                 "to the function's signature"
@@ -1379,14 +1411,13 @@ impl Checker<'_> {
                             Derive::Route | Derive::Table => {
                                 self.derive_reflected(item, type_item, derive, span)
                             }
-                            // The `impl` comes with T407.
+                            // Its `impl` came with the heads.
                             Derive::User(_) => {}
                         }
                     }
                 }
                 ItemKind::Trait { .. } => {}
-                // Its blocks are checked from T407 on.
-                ItemKind::Derive(_) => {}
+                ItemKind::Derive(derive) => self.derive_block(derive),
                 ItemKind::Impl {
                     trait_ref, items, ..
                 } => self.impl_item(trait_ref, items),
@@ -1584,6 +1615,7 @@ impl Checker<'_> {
             args: trait_args,
             members: Vec::new(),
             span: trait_ref.span,
+            self_var: None,
         });
     }
 
@@ -2655,6 +2687,14 @@ impl Checker<'_> {
     /// generic, since `where` has no way to say so.
     fn generalize_type(&mut self, ty: &Type) -> Scheme {
         let mut scheme = self.subst.generalize(ty);
+        // The `'field` of an intrinsic's function is one type per field,
+        // not a parameter of a `let` inside it.
+        if !self.derive_fields.is_empty() {
+            let fields = &self.derive_fields;
+            scheme.vars.retain(|v| !fields.contains(v));
+            scheme.bounds.retain(|(v, _)| !fields.contains(v));
+            scheme.declared.retain(|(v, _, _)| !fields.contains(v));
+        }
         self.generic.extend(&scheme.vars);
         for (var, traits) in &mut scheme.bounds {
             if !traits.contains(Trait::Integer) {
@@ -3736,7 +3776,14 @@ impl Checker<'_> {
             TypeBody::Alias(_) => {}
             TypeBody::Record(entries) => {
                 let fields = self.field_types(entries);
-                for field in &fields {
+                // The fields of `Fields.field` are read only from the `f`
+                // of a derive, whose type is known, so `x.name` elsewhere
+                // never finds them.
+                let file = self.res.def(id).file;
+                let derive_only = self.res.stdlib_files.contains(&file)
+                    && self.res.file_modules.get(file as usize).map(String::as_str)
+                        == Some("Fields");
+                for field in fields.iter().filter(|_| !derive_only) {
                     self.fields.entry(field.name.clone()).or_default().push(id);
                 }
                 self.set_body(id, DeclBody::Record(fields));
@@ -5091,6 +5138,9 @@ impl Checker<'_> {
     /// not known yet, the record type is the one that declares `name`, which
     /// must be unique (§7).
     fn field(&mut self, ty: &Type, name: &Name) -> Type {
+        if let Some(found) = self.derive_field(ty, name) {
+            return found;
+        }
         let text = &name.text;
         let (id, args) = match self.subst.shallow(ty) {
             Type::Error => return Type::Error,
@@ -5404,10 +5454,17 @@ impl Checker<'_> {
                 Type::Con(TyCon::Array, vec![element])
             }
             ExprKind::Call { callee, args } => {
+                if let Some(intrinsic) = self.derive_intrinsic(callee) {
+                    return self.derive_call(expr.span, callee, intrinsic, None, args);
+                }
                 let callee_ty = self.expr(callee);
                 self.call(expr.span, callee, callee_ty, None, args)
             }
             ExprKind::Pipe { value, func, args } => {
+                if let Some(intrinsic) = self.derive_intrinsic(func) {
+                    let args = args.as_deref().unwrap_or_default();
+                    return self.derive_call(expr.span, func, intrinsic, Some(value), args);
+                }
                 let value_ty = self.expr(value);
                 let func_ty = self.expr(func);
                 let args = args.as_deref().unwrap_or_default();

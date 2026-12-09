@@ -3195,3 +3195,51 @@ fn derives_written_in_hex_are_declared() {
          @deriving(Encode)\ntype user = {id: int}\n"
     ));
 }
+
+#[test]
+fn derive_code_is_checked_once() {
+    // T407 (D329): a derive's code is checked where it is written, with
+    // `self` and `'field` abstract: no field of `self` by name, a field's
+    // value only through the traits of `where`, no `'field` leaving the
+    // function, which is written in place; and the intrinsics only in a
+    // derive.
+    insta::assert_snapshot!(dump(
+        "pub trait Encode = {\n  let encode: self => Json.t\n}\n\
+         pub derive Encode for record where 'field: Encode = {\n\
+         \x20 let encode = value => {\n\
+         \x20   let _ = value.id\n\
+         \x20   let _ = Fields.map(value, f => f.value + 1)\n\
+         \x20   let _ = Fields.map(value, f => f.value)\n\
+         \x20   let g = f => Json.null\n\
+         \x20   let _ = Fields.map(value, g)\n\
+         \x20   let _ = Fields.map(value, f => (f.name, Encode.encode(f.value)))\n\
+         \x20   Json.null\n\
+         \x20 }\n\
+         \x20 let extra = 1\n\
+         }\n\
+         pub trait Two = {\n  let one: self => int\n  let two: self => int\n}\n\
+         derive Two for record = {\n  let one = _ => Fields.list(f => f.index)->Array.length\n}\n\
+         let outside = (x: int) => Fields.list(f => 1)\n"
+    ));
+}
+
+#[test]
+fn types_that_ask_for_a_derive_are_checked_at_their_fields() {
+    // T407 (D329): each field of a type that asks for a derive written in
+    // Hex has what the derive's `where` asks, and the error points at the
+    // field; an alias and a shape without a block are errors at the type.
+    insta::assert_snapshot!(dump(
+        "pub trait Encode = {\n  let encode: self => Json.t\n}\n\
+         impl Encode for int = {\n  let encode = n => Json.int(n)\n}\n\
+         pub derive Encode for record where 'field: Encode = {\n\
+         \x20 let encode = value =>\n\
+         \x20   Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))\n\
+         }\n\
+         pub derive Encode for variant = {\n  let encode = _ => Json.null\n}\n\
+         type secret = Secret(string)\n\
+         @deriving(Encode)\ntype user = {id: int, s: secret, note?: string}\n\
+         @deriving(Encode)\ntype page<'a> = {items: array<'a>}\n\
+         @deriving(Encode)\ntype id = int\n\
+         let ok = (u: user) => Encode.encode(u)\n"
+    ));
+}

@@ -1,0 +1,32 @@
+/***
+Witnesses of types (reference §8, D335). A `Type.t<'a>` holds nothing when
+the program runs: it names the type `'a`, so that a trait function that
+takes no value, such as `let schema: Type.t<self> => Schema.t`, can be
+called for a type. A derive gets one for each field as `f.type`.
+
+## Examples
+
+```hex ignore
+pub trait Describe = { let describe: Type.t<self> => string }
+
+let witness: Type.t<user> = Type.make()
+Describe.describe(witness)
+```
+*/
+
+/**
+A witness of the type `'a`, which holds nothing when the program runs.
+*/
+pub opaque type t<'a> = unit
+
+/**
+`make()` returns the witness of the type its annotation names.
+
+## Examples
+
+```hex
+let witness: Type.t<int> = Type.make()
+witness == Type.make()
+```
+*/
+pub let make = (): t<'a> => ()

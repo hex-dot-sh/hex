@@ -117,6 +117,27 @@ let c = Float.pi
       (identifier))))
 
 ========================================
+the witness of a field
+========================================
+
+let w = f.type
+type t = int
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (member_expression
+      (identifier)
+      (identifier)))
+  (type_declaration
+    (type_definition
+      (type_identifier)
+      (type_path
+        (type_identifier)))))
+
+========================================
 pipes
 ========================================
 

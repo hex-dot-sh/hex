@@ -106,6 +106,16 @@ const CORE: &[(&str, &str, &str)] = &[
         "core/Iter.hex",
         include_str!("../../../lib/core/Iter.hex"),
     ),
+    (
+        "Type",
+        "core/Type.hex",
+        include_str!("../../../lib/core/Type.hex"),
+    ),
+    (
+        "Fields",
+        "core/Fields.hex",
+        include_str!("../../../lib/core/Fields.hex"),
+    ),
 ];
 
 /// The built-in modules, each with a path of its own: `Http` is

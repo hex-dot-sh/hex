@@ -37,7 +37,7 @@ pub const STDLIB_MODULES: &[&str] = &[
     "Fs", "File", "Path", "Env", "Process", "Time", "Duration", "Console", "Log", "Net", "Dns",
     "Dgram", "Http", "Tls", "Url", "Html", "Attr", "Htmx", "Form", "Json", "Toml", "Mime", "Regex",
     "Compress", "Crypto", "Flag", "Test", "Bench", "Sql", "Task", "Shared", "Channel", "Arena",
-    "SharedMap",
+    "SharedMap", "Type", "Fields",
 ];
 
 /// The modules of the standard library that only a test file may name:
@@ -208,6 +208,11 @@ pub struct DeriveDecl {
     pub visibility: Visibility,
     /// Its head, `derive Encode for record`, for messages.
     pub span: Span,
+    /// The `let`s of its block, by name: the operations of the trait and
+    /// its attributes.
+    pub members: Vec<(String, DefId)>,
+    /// The traits its `where` asks of `'field`.
+    pub bounds: Vec<DefId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2978,6 +2983,27 @@ impl<'a> Resolver<'a> {
         let module = self.module_stack.last().copied();
         // One written away from its trait counts for no trait.
         let trait_def = trait_def.filter(|t| self.derive_place(*t, derive, module, head));
+        let outer = std::mem::replace(&mut self.self_type, SelfType::Impl(self_id));
+        self.items(&derive.items, top_level);
+        self.self_type = outer;
+        self.type_vars = outer_vars;
+        let members = (derive.items.iter())
+            .filter_map(|item| match &item.kind {
+                ItemKind::Let(Let {
+                    pattern:
+                        Pattern {
+                            kind: PatternKind::Var(name),
+                            ..
+                        },
+                    ..
+                }) => (self.res.bindings.get(&name.span)).map(|id| (name.text.clone(), *id)),
+                _ => None,
+            })
+            .collect();
+        let bounds = (derive.bounds.iter())
+            .filter(|b| b.var.text == "'field")
+            .filter_map(|b| self.res.uses.get(&b.trait_name.last().span).copied())
+            .collect();
         self.res.user_derives.insert(
             trait_ref.span,
             DeriveDecl {
@@ -2989,12 +3015,10 @@ impl<'a> Resolver<'a> {
                 file: self.file,
                 visibility,
                 span: head,
+                members,
+                bounds,
             },
         );
-        let outer = std::mem::replace(&mut self.self_type, SelfType::Impl(self_id));
-        self.items(&derive.items, top_level);
-        self.self_type = outer;
-        self.type_vars = outer_vars;
     }
 
     /// A derive goes in the module of its trait (D329 point 6), so two

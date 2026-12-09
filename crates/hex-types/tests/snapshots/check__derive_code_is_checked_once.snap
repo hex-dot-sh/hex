@@ -1,0 +1,62 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"pub trait Encode = {\\n  let encode: self => Json.t\\n}\\n\\\n         pub derive Encode for record where 'field: Encode = {\\n\\\n         \\x20 let encode = value => {\\n\\\n         \\x20   let _ = value.id\\n\\\n         \\x20   let _ = Fields.map(value, f => f.value + 1)\\n\\\n         \\x20   let _ = Fields.map(value, f => f.value)\\n\\\n         \\x20   let g = f => Json.null\\n\\\n         \\x20   let _ = Fields.map(value, g)\\n\\\n         \\x20   let _ = Fields.map(value, f => (f.name, Encode.encode(f.value)))\\n\\\n         \\x20   Json.null\\n\\\n         \\x20 }\\n\\\n         \\x20 let extra = 1\\n\\\n         }\\n\\\n         pub trait Two = {\\n  let one: self => int\\n  let two: self => int\\n}\\n\\\n         derive Two for record = {\\n  let one = _ => Fields.list(f => f.index)->Array.length\\n}\\n\\\n         let outside = (x: int) => Fields.list(f => 1)\\n\")"
+---
+outside: int => _
+
+error: a derive is written for every record, so it cannot name a field
+ --> test.hex:6:19
+  |
+6 |     let _ = value.id
+  |                   ^^ `id` is a field of some records only
+  |
+  = help: read the fields through `Fields.map(value, f => ...)` or `Fields.fold`, where `f.name` and `f.value` are each field's
+
+error: cannot use `+` on `'field`
+ --> test.hex:7:36
+  |
+7 |     let _ = Fields.map(value, f => f.value + 1)
+  |                                    ^^^^^^^ `'field` might not implement `Num`
+  |                                            - `+` needs `Num`
+  |
+  = help: add `where 'field: Num` after the head of the derive
+
+error: the type of a field leaves this function
+ --> test.hex:8:31
+  |
+8 |     let _ = Fields.map(value, f => f.value)
+  |                               ^^^^^^^^^^^^ a `'field` would be kept outside it
+  |
+  = help: each field has its own type, so a `'field` stays inside the function: turn it into one type through the trait in `where`, as in `Encode.encode(f.value)`
+
+error: the function given to `Fields.map` is written in place
+  --> test.hex:10:31
+   |
+10 |     let _ = Fields.map(value, g)
+   |                               ^ a function written elsewhere
+   |
+   = help: write it here, as in `Fields.map(value, f => ...)`: it is unrolled for each field
+
+error: `extra` is not an operation of `Encode`
+  --> test.hex:14:7
+   |
+14 |   let extra = 1
+   |       ^^^^^ `Encode` declares no `extra`
+   |
+   = help: the operations of `Encode` are `encode`; mark an attribute with `@attribute(Field)`, and move a helper outside the derive
+
+error: `derive Two for record` does not define `two`
+  --> test.hex:20:1
+   |
+20 | derive Two for record = {
+   | ^^^^^^^^^^^^^^^^^^^^^ `two` is missing
+   |
+   = help: add `let two = ...`, of type `self => int`
+
+error: `Fields.list` is written only in a derive
+  --> test.hex:23:27
+   |
+23 | let outside = (x: int) => Fields.list(f => 1)
+   |                           ^^^^^^^^^^^ not in a `derive` block
+   |
+   = help: it reads the fields of the type that asks for a derive: write it in `derive Trait for record = { ... }`, beside the trait

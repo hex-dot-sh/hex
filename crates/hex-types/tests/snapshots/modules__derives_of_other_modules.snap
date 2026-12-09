@@ -31,3 +31,13 @@ error: `Two` is not a derive
   |           ^^^ a module with the derives of several traits
   |
   = help: name one by its trait: `Two.A` or `Two.B`
+
+error: field `id` of `user` is an `int`, which has no `Encode`
+ --> main.hex:2:14
+  |
+1 | @deriving(Codec.Encode, Slug)
+  |           ------------ the derive of `Encode` asks it of every field
+2 | type user = {id: int}
+  |              ^^ `int` does not implement `Encode`
+  |
+  = help: implement it with `impl Encode for int = { ... }`, or give `id` a type that has it

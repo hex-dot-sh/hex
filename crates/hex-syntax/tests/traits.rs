@@ -84,6 +84,17 @@ fn derive_declarations() {
 }
 
 #[test]
+fn the_witness_of_a_field_is_read_after_a_dot() {
+    // T407, D329: `f.type` is a field read, though `type` is a keyword; on
+    // a new line `type` still starts a type item.
+    insta::assert_snapshot!(dump(
+        "let schema = () => Fields.list(f => Describe.of(f.type))\n\
+         let a = x.y\n\
+         type t = int\n"
+    ));
+}
+
+#[test]
 fn derive_declaration_errors() {
     // A derive is written for a shape, and holds only `let` definitions.
     insta::assert_snapshot!(dump(
