@@ -2,9 +2,11 @@
 //! where it is written, with `self` and `'field` abstract: each function
 //! given to an intrinsic of `Fields` gets a `'field` of its own, which has
 //! what the derive's `where` asks and nothing more, and which may not
-//! leave the function. A type that asks for the derive gets an `impl` of
-//! the trait whose operations are the block's, generic in `self`; the code
-//! generator unrolls each intrinsic for the fields of that type.
+//! leave the function. In a derive for a variant, the functions given to
+//! `Constructors` get a constructor `c`, whose payload `Fields` reads and
+//! builds. A type that asks for the derive gets an `impl` of the trait
+//! whose operations are the block's, generic in `self`; the code generator
+//! unrolls each intrinsic for the fields or constructors of that type.
 
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, Span};
@@ -12,11 +14,12 @@ use hex_syntax::{Diagnostic, Span};
 use super::{Checker, ImplRecord, ITEM_LEVEL};
 use crate::resolve::Ns;
 use crate::types::{
-    substitute, DeclBody, ImplHead, Mismatch, Param, Scheme, Traits, TyCon, TyVar, Type,
+    substitute, CtorPayload, DeclBody, ImplHead, Mismatch, Param, Scheme, Traits, TyCon, TyVar,
+    Type,
 };
 use crate::DefId;
 
-/// An intrinsic of `Fields` (D329).
+/// An intrinsic of `Fields` or `Constructors` (D329).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Intrinsic {
     Map,
@@ -24,16 +27,25 @@ pub enum Intrinsic {
     Build,
     TryBuild,
     List,
+    /// `Constructors.match`.
+    Match,
+    /// `Constructors.find`.
+    Find,
+    /// `Constructors.list`.
+    Each,
 }
 
 impl Intrinsic {
-    fn of(name: &str) -> Option<Intrinsic> {
-        Some(match name {
-            "map" => Intrinsic::Map,
-            "fold" => Intrinsic::Fold,
-            "build" => Intrinsic::Build,
-            "tryBuild" => Intrinsic::TryBuild,
-            "list" => Intrinsic::List,
+    fn of(module: &str, name: &str) -> Option<Intrinsic> {
+        Some(match (module, name) {
+            ("Fields", "map") => Intrinsic::Map,
+            ("Fields", "fold") => Intrinsic::Fold,
+            ("Fields", "build") => Intrinsic::Build,
+            ("Fields", "tryBuild") => Intrinsic::TryBuild,
+            ("Fields", "list") => Intrinsic::List,
+            ("Constructors", "match") => Intrinsic::Match,
+            ("Constructors", "find") => Intrinsic::Find,
+            ("Constructors", "list") => Intrinsic::Each,
             _ => return None,
         })
     }
@@ -44,7 +56,23 @@ impl Intrinsic {
             Intrinsic::Fold => "fold",
             Intrinsic::Build => "build",
             Intrinsic::TryBuild => "tryBuild",
-            Intrinsic::List => "list",
+            Intrinsic::List | Intrinsic::Each => "list",
+            Intrinsic::Match => "match",
+            Intrinsic::Find => "find",
+        }
+    }
+
+    /// Whether it is an intrinsic of `Constructors`, which walks the
+    /// constructors of a variant.
+    pub fn on_constructors(self) -> bool {
+        matches!(self, Intrinsic::Match | Intrinsic::Find | Intrinsic::Each)
+    }
+
+    fn module(self) -> &'static str {
+        if self.on_constructors() {
+            "Constructors"
+        } else {
+            "Fields"
         }
     }
 
@@ -53,25 +81,51 @@ impl Intrinsic {
         matches!(self, Intrinsic::Map | Intrinsic::Fold)
     }
 
-    /// How it is written, for messages.
-    fn example(self) -> &'static str {
-        match self {
-            Intrinsic::Map => "Fields.map(value, f => ...)",
-            Intrinsic::Fold => "Fields.fold(value, init, (acc, f) => ...)",
-            Intrinsic::Build => "Fields.build(f => ...)",
-            Intrinsic::TryBuild => "Fields.tryBuild(f => ...)",
-            Intrinsic::List => "Fields.list(f => ...)",
+    /// How it is written, for messages: in a derive for a variant, the
+    /// intrinsics of `Fields` read the payload of a constructor `c`.
+    fn example(self, variant: bool) -> &'static str {
+        match (self, variant) {
+            (Intrinsic::Map, false) => "Fields.map(value, f => ...)",
+            (Intrinsic::Map, true) => "Fields.map(c, f => ...)",
+            (Intrinsic::Fold, false) => "Fields.fold(value, init, (acc, f) => ...)",
+            (Intrinsic::Fold, true) => "Fields.fold(c, init, (acc, f) => ...)",
+            (Intrinsic::Build, false) => "Fields.build(f => ...)",
+            (Intrinsic::Build, true) => "Fields.build(c, f => ...)",
+            (Intrinsic::TryBuild, false) => "Fields.tryBuild(f => ...)",
+            (Intrinsic::TryBuild, true) => "Fields.tryBuild(c, f => ...)",
+            (Intrinsic::List, false) => "Fields.list(f => ...)",
+            (Intrinsic::List, true) => "Fields.list(c, f => ...)",
+            (Intrinsic::Match, _) => "Constructors.match(value, c => ...)",
+            (Intrinsic::Find, _) => "Constructors.find(name, c => ...)",
+            (Intrinsic::Each, _) => "Constructors.list(c => ...)",
         }
     }
 
-    /// How many positional arguments it takes.
-    fn arity(self) -> usize {
-        match self {
-            Intrinsic::Map => 2,
+    /// How many positional arguments it takes: in a derive for a variant,
+    /// one of `Fields` takes the constructor first.
+    fn arity(self, variant: bool) -> usize {
+        let given_c = variant && !self.on_constructors() && !self.reads();
+        let own = match self {
+            Intrinsic::Map | Intrinsic::Match | Intrinsic::Find => 2,
             Intrinsic::Fold => 3,
-            Intrinsic::Build | Intrinsic::TryBuild | Intrinsic::List => 1,
-        }
+            Intrinsic::Build | Intrinsic::TryBuild | Intrinsic::List | Intrinsic::Each => 1,
+        };
+        own + usize::from(given_c)
     }
+}
+
+/// What a function in a derive block is given to, which the code generator
+/// unrolls (T408).
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Unroll {
+    /// An intrinsic of `Fields`, once per field.
+    Field,
+    /// An intrinsic of `Constructors`, once per constructor, with its
+    /// parameter `c`.
+    Constructor {
+        param: Option<DefId>,
+        intrinsic: Intrinsic,
+    },
 }
 
 /// A call of an intrinsic in a derive block, which the code generator
@@ -85,12 +139,17 @@ pub struct DeriveCall {
     pub each: Option<(Span, TyVar)>,
     /// The function given as `~optional=`, for the optional fields.
     pub optional: Option<(Span, TyVar)>,
+    /// In a derive for a variant, the constructor `c` whose payload an
+    /// intrinsic of `Fields` reads or builds, and the span of the argument
+    /// that names it.
+    pub on: Option<(DefId, Span)>,
 }
 
 /// The derive block being checked.
 #[derive(Clone)]
 pub(super) struct DeriveState {
     self_var: TyVar,
+    shape: DeriveShape,
     /// The definition of its `'field`.
     field_def: DefId,
     /// The traits its `where` asks of `'field`.
@@ -106,6 +165,21 @@ pub(super) struct DeriveRequest {
     /// The block that gives its `impl`, by the span of its trait.
     key: Span,
     span: Span,
+    /// For a variant, where each constructor's values by position are
+    /// written, in order.
+    payloads: Vec<Vec<Span>>,
+}
+
+/// A field as a derive sees it: of a record, of a constructor's inline
+/// record, or a value of a constructor by position.
+struct Seen {
+    name: String,
+    span: Span,
+    optional: bool,
+    ty: Type,
+    /// The constructor it belongs to, and whether it is a value by
+    /// position.
+    of: Option<(String, bool)>,
 }
 
 impl Checker<'_> {
@@ -138,10 +212,10 @@ impl Checker<'_> {
         let id = *self.res.uses.get(&path.last().span)?;
         let def = self.res.def(id);
         let module = self.res.file_modules.get(def.file as usize)?;
-        if module != "Fields" || !self.res.stdlib_files.contains(&def.file) {
+        if !self.res.stdlib_files.contains(&def.file) {
             return None;
         }
-        Intrinsic::of(&def.name)
+        Intrinsic::of(module, &def.name)
     }
 
     /// A `derive Trait for record` or `for variant` block (D329): each
@@ -173,6 +247,7 @@ impl Checker<'_> {
         map.insert(sig.self_var, Type::Var(self_var));
         self.derive = Some(DeriveState {
             self_var,
+            shape: decl.shape,
             field_def: decl.field_type,
             bounds: decl.bounds.clone(),
             key: derive.trait_ref.span,
@@ -270,7 +345,8 @@ impl Checker<'_> {
         piped: Option<&Expr>,
         args: &[Arg],
     ) -> Type {
-        let name = format!("Fields.{}", intrinsic.name());
+        let name = format!("{}.{}", intrinsic.module(), intrinsic.name());
+        let variant = (self.derive.as_ref()).is_some_and(|d| d.shape == DeriveShape::Variant);
         let mut given: Vec<&Expr> = piped.into_iter().collect();
         let mut optional = None;
         let mut wrong = false;
@@ -280,43 +356,72 @@ impl Checker<'_> {
                 ArgKind::Labeled {
                     label,
                     value: Some(value),
-                } if label.text == "optional" && optional.is_none() => optional = Some(value),
+                } if label.text == "optional"
+                    && optional.is_none()
+                    && !intrinsic.on_constructors() =>
+                {
+                    optional = Some(value)
+                }
                 _ => {
+                    let help = if intrinsic.on_constructors() {
+                        format!("write `{}`", intrinsic.example(variant))
+                    } else {
+                        format!(
+                            "write `{}`, with `~optional=f => ...` for the optional fields",
+                            intrinsic.example(variant)
+                        )
+                    };
                     self.report(
                         Diagnostic::error(format!("`{name}` takes no such argument"), arg.span)
                             .with_label("not an argument of it")
-                            .with_help(format!(
-                                "write `{}`, with `~optional=f => ...` for the optional fields",
-                                intrinsic.example()
-                            )),
+                            .with_help(help),
                     );
                     wrong = true;
                 }
             }
         }
         let Some(state) = self.derive.clone() else {
+            let (reads, block) = if intrinsic.on_constructors() {
+                ("the constructors", "derive Trait for variant = { ... }")
+            } else {
+                ("the fields", "derive Trait for record = { ... }")
+            };
             self.report(
                 Diagnostic::error(format!("`{name}` is written only in a derive"), callee.span)
                     .with_label("not in a `derive` block")
-                    .with_help(
-                        "it reads the fields of the type that asks for a derive: write it in \
-                         `derive Trait for record = { ... }`, beside the trait",
-                    ),
+                    .with_help(format!(
+                        "it reads {reads} of the type that asks for a derive: write it in \
+                         `{block}`, beside the trait"
+                    )),
             );
             for value in given.into_iter().chain(optional) {
                 self.expr(value);
             }
             return Type::Error;
         };
-        if given.len() != intrinsic.arity() {
-            let wanted = match intrinsic.arity() {
+        if intrinsic.on_constructors() && !variant {
+            self.report(
+                Diagnostic::error(
+                    format!("`{name}` is written in a derive for a variant"),
+                    callee.span,
+                )
+                .with_label("this derive is for a record")
+                .with_help(
+                    "a record has fields and no constructors: read them with \
+                     `Fields.map(value, f => ...)`",
+                ),
+            );
+            wrong = true;
+        }
+        if given.len() != intrinsic.arity(variant) && !wrong {
+            let wanted = match intrinsic.arity(variant) {
                 1 => "1 argument".to_string(),
                 n => format!("{n} arguments"),
             };
             self.report(
                 Diagnostic::error(format!("`{name}` takes {wanted}"), span)
                     .with_label(format!("{} given", given.len()))
-                    .with_help(format!("write `{}`", intrinsic.example())),
+                    .with_help(format!("write `{}`", intrinsic.example(variant))),
             );
             wrong = true;
         }
@@ -328,7 +433,20 @@ impl Checker<'_> {
         }
         let itself = Type::Var(state.self_var);
         let mut rest = given.into_iter();
-        if intrinsic.reads() {
+        if intrinsic.on_constructors() {
+            return self.constructors_call(span, callee, intrinsic, &state, &mut rest);
+        }
+        let mut on = None;
+        // Its functions are checked all the same, so that `f` has a type.
+        let mut known = true;
+        if variant {
+            let c = rest.next().expect("counted");
+            self.expr(c);
+            match self.derive_constructor(c, intrinsic, &name) {
+                Some(id) => on = Some((id, c.span)),
+                None => known = false,
+            }
+        } else if intrinsic.reads() {
             let value = rest.next().expect("counted");
             let ty = self.expr(value);
             let origin = super::Origin::new(
@@ -349,7 +467,6 @@ impl Checker<'_> {
         // What the functions give: one type for every field.
         let out = match intrinsic {
             Intrinsic::Fold => acc.clone().expect("a fold"),
-            Intrinsic::TryBuild => self.subst.fresh(),
             _ => self.subst.fresh(),
         };
         let each = (self.field_function(&state, &name, each, intrinsic, &out, false))
@@ -363,6 +480,9 @@ impl Checker<'_> {
         } else {
             entry.0 = true;
         }
+        if !known {
+            return Type::Error;
+        }
         self.out.derive_calls.insert(
             span,
             DeriveCall {
@@ -370,6 +490,7 @@ impl Checker<'_> {
                 self_var: state.self_var,
                 each,
                 optional,
+                on,
             },
         );
         match intrinsic {
@@ -377,7 +498,183 @@ impl Checker<'_> {
             Intrinsic::Fold => out,
             Intrinsic::Build => itself,
             Intrinsic::TryBuild => Type::Con(TyCon::Result, vec![itself, out]),
+            Intrinsic::Match | Intrinsic::Find | Intrinsic::Each => {
+                unreachable!("checked by `constructors_call`")
+            }
         }
+    }
+
+    /// `Constructors.match(...)` and the others, at `span`, with the
+    /// arguments `rest`, counted (T408).
+    fn constructors_call<'e>(
+        &mut self,
+        span: Span,
+        callee: &Expr,
+        intrinsic: Intrinsic,
+        state: &DeriveState,
+        rest: &mut impl Iterator<Item = &'e Expr>,
+    ) -> Type {
+        match intrinsic {
+            Intrinsic::Match => {
+                let value = rest.next().expect("counted");
+                let ty = self.expr(value);
+                let origin = super::Origin::new(
+                    callee.span,
+                    "an intrinsic reads a value of the type that asks for the derive",
+                );
+                self.expect(&ty, value.span, &Type::Var(state.self_var), origin);
+            }
+            Intrinsic::Find => {
+                let name = rest.next().expect("counted");
+                let ty = self.expr(name);
+                let origin = super::Origin::new(callee.span, "a constructor is found by its name");
+                self.expect(
+                    &ty,
+                    name.span,
+                    &Type::Con(TyCon::String, Vec::new()),
+                    origin,
+                );
+            }
+            _ => {}
+        }
+        let function = rest.next().expect("counted");
+        let out = self.subst.fresh();
+        let name = format!("Constructors.{}", intrinsic.name());
+        let each = if let ExprKind::Function(lambda) = &function.kind {
+            let param = match lambda.params.first().map(|p| &p.kind) {
+                Some(ParamKind::Positional { pattern, .. }) => match &pattern.kind {
+                    PatternKind::Var(name) => self.res.bindings.get(&name.span).copied(),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let constructor = match self.core_def("Constructors", Ns::Type, "constructor") {
+                Some(id) => Type::Con(TyCon::Named(id), Vec::new()),
+                None => Type::Error,
+            };
+            let expected = Type::Fun(vec![Param::positional(constructor)], Box::new(out.clone()));
+            self.derive_next = Some(Unroll::Constructor { param, intrinsic });
+            let found = self.expr_hinted(function, &expected);
+            self.derive_next = None;
+            self.expect(&found, function.span, &expected, None);
+            Some((function.span, state.self_var))
+        } else {
+            self.report(
+                Diagnostic::error(
+                    format!("the function given to `{name}` is written in place"),
+                    function.span,
+                )
+                .with_label("a function written elsewhere")
+                .with_help(format!(
+                    "write it here, as in `{}`: it is unrolled for each constructor",
+                    intrinsic.example(true)
+                )),
+            );
+            self.expr(function);
+            None
+        };
+        self.out.derive_calls.insert(
+            span,
+            DeriveCall {
+                intrinsic,
+                self_var: state.self_var,
+                each,
+                optional: None,
+                on: None,
+            },
+        );
+        match intrinsic {
+            Intrinsic::Match => out,
+            Intrinsic::Find => Type::Con(TyCon::Option, vec![out]),
+            _ => Type::Con(TyCon::Array, vec![out]),
+        }
+    }
+
+    /// The constructor `c` that an intrinsic of `Fields` reads or builds in
+    /// a derive for a variant: the parameter of a function given to
+    /// `Constructors`, with no ordinary function between them, so that it
+    /// is known where the code is unrolled.
+    fn derive_constructor(&mut self, c: &Expr, intrinsic: Intrinsic, name: &str) -> Option<DefId> {
+        let id = match &c.kind {
+            ExprKind::Var(path) if path.segments.len() == 1 => {
+                self.res.uses.get(&path.last().span).copied()
+            }
+            _ => None,
+        };
+        let mut found = None;
+        for scope in self.derive_scopes.iter().rev() {
+            match scope {
+                Some(Unroll::Field) => {}
+                Some(Unroll::Constructor { param, intrinsic }) => {
+                    if id.is_some() && *param == id {
+                        found = Some(*intrinsic);
+                        break;
+                    }
+                }
+                None => break,
+            }
+        }
+        let Some(walked) = found else {
+            self.report(
+                Diagnostic::error(
+                    format!("`{name}` reads the payload of a constructor here"),
+                    c.span,
+                )
+                .with_label("not the `c` of a function given to `Constructors`")
+                .with_help(format!(
+                    "a variant's fields are those of each constructor: write \
+                     `Constructors.match(value, c => {})`, with no other function between them",
+                    intrinsic.example(true)
+                )),
+            );
+            return None;
+        };
+        if intrinsic.reads() && walked != Intrinsic::Match {
+            self.report(
+                Diagnostic::error(
+                    format!(
+                        "`{name}` reads a value, and the `c` of `Constructors.{}` has none",
+                        walked.name()
+                    ),
+                    c.span,
+                )
+                .with_label("a constructor without a value")
+                .with_help(format!(
+                    "read the payload in `Constructors.match(value, c => {})`",
+                    intrinsic.example(true)
+                )),
+            );
+            return None;
+        }
+        id
+    }
+
+    /// `self.name` in a derive block: the name of the type that asks for
+    /// the derive (T408). `None` where `value` is not `self` there.
+    pub(super) fn derive_self_field(
+        &mut self,
+        span: Span,
+        value: &Expr,
+        name: &Name,
+    ) -> Option<Type> {
+        let state = self.derive.as_ref()?;
+        if !crate::resolve::is_self(value) {
+            return None;
+        }
+        if name.text == "name" {
+            self.out.derive_names.insert(span, state.self_var);
+            return Some(Type::Con(TyCon::String, Vec::new()));
+        }
+        let text = &name.text;
+        self.report(
+            Diagnostic::error(format!("`self` has no `{text}`"), name.span)
+                .with_label("not a property of the type")
+                .with_help(
+                    "`self.name` is the name of the type that asks for the derive; its values \
+                     are read through `Fields` and `Constructors`",
+                ),
+        );
+        Some(Type::Error)
     }
 
     /// The function `function` given to an intrinsic, checked with a
@@ -402,7 +699,7 @@ impl Checker<'_> {
                 .with_label("a function written elsewhere")
                 .with_help(format!(
                     "write it here, as in `{}`: it is unrolled for each field",
-                    intrinsic.example()
+                    intrinsic.example(state.shape == DeriveShape::Variant)
                 )),
             );
             self.expr(function);
@@ -440,6 +737,9 @@ impl Checker<'_> {
             Intrinsic::Map | Intrinsic::List | Intrinsic::Fold => out.clone(),
             Intrinsic::Build => held,
             Intrinsic::TryBuild => Type::Con(TyCon::Result, vec![held, out.clone()]),
+            Intrinsic::Match | Intrinsic::Find | Intrinsic::Each => {
+                unreachable!("a function of `Constructors` takes a constructor")
+            }
         };
         let mut params = Vec::new();
         if intrinsic == Intrinsic::Fold {
@@ -448,7 +748,9 @@ impl Checker<'_> {
         params.push(Param::positional(param));
         let expected = Type::Fun(params, Box::new(ret));
         let errors = self.out.diagnostics.len();
+        self.derive_next = Some(Unroll::Field);
         let found = self.expr_hinted(function, &expected);
+        self.derive_next = None;
         self.expect(&found, function.span, &expected, None);
         match outer {
             Some(outer) => self.type_vars.insert(state.field_def, outer),
@@ -486,7 +788,17 @@ impl Checker<'_> {
         if let (Some(state), Type::Var(var)) = (&self.derive, &ty) {
             if *var == state.self_var {
                 let text = &name.text;
-                self.report(
+                let diagnostic = if state.shape == DeriveShape::Variant {
+                    Diagnostic::error(
+                        "a derive is written for every variant, so it cannot name a field",
+                        name.span,
+                    )
+                    .with_label(format!("`{text}` is not a field of a variant"))
+                    .with_help(
+                        "read each constructor's payload through \
+                         `Constructors.match(value, c => Fields.map(c, f => ...))`",
+                    )
+                } else {
                     Diagnostic::error(
                         "a derive is written for every record, so it cannot name a field",
                         name.span,
@@ -495,8 +807,9 @@ impl Checker<'_> {
                     .with_help(
                         "read the fields through `Fields.map(value, f => ...)` or \
                          `Fields.fold`, where `f.name` and `f.value` are each field's",
-                    ),
-                );
+                    )
+                };
+                self.report(diagnostic);
                 return Some(Type::Error);
             }
         }
@@ -565,17 +878,6 @@ impl Checker<'_> {
             );
             return;
         };
-        if shape == DeriveShape::Variant {
-            self.report(
-                Diagnostic::error(
-                    format!("a derive of `{trait_name}` for a variant cannot be used yet"),
-                    span,
-                )
-                .with_label("derives for variants come with T408")
-                .with_help("the compiler is still being built; see docs/plan-m7.md"),
-            );
-            return;
-        }
         let params: Vec<Type> = (def.params.iter())
             .map(|p| self.subst.fresh_rigid(&p.text, ITEM_LEVEL))
             .collect();
@@ -662,7 +964,17 @@ impl Checker<'_> {
             span,
             self_var: Some(self_var),
         });
+        let payloads = match &def.body {
+            TypeBody::Variant(ctors) => (ctors.iter())
+                .map(|c| match &c.payload {
+                    Some(Payload::Tuple(types)) => types.iter().map(|t| t.span).collect(),
+                    _ => Vec::new(),
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         self.derive_requests.push(DeriveRequest {
+            payloads,
             type_def: id,
             trait_def,
             key: (self.res.user_derives.iter())
@@ -686,8 +998,56 @@ impl Checker<'_> {
             let Some(type_decl) = self.out.types.get(&request.type_def).cloned() else {
                 continue;
             };
-            let DeclBody::Record(fields) = &type_decl.body else {
-                continue;
+            let fields: Vec<Seen> = match &type_decl.body {
+                DeclBody::Record(fields) => (fields.iter())
+                    .map(|f| Seen {
+                        name: f.name.clone(),
+                        span: f.span,
+                        optional: f.optional,
+                        ty: f.ty.clone(),
+                        of: None,
+                    })
+                    .collect(),
+                DeclBody::Variant(ctors) => {
+                    let mut seen = Vec::new();
+                    for (k, ctor) in ctors.iter().enumerate() {
+                        match &ctor.payload {
+                            CtorPayload::None => {}
+                            CtorPayload::Tuple(types) => {
+                                for (i, ty) in types.iter().enumerate() {
+                                    let span = (request.payloads.get(k))
+                                        .and_then(|spans| spans.get(i).copied())
+                                        .unwrap_or(request.span);
+                                    seen.push(Seen {
+                                        name: i.to_string(),
+                                        span,
+                                        optional: false,
+                                        ty: ty.clone(),
+                                        of: Some((ctor.name.clone(), true)),
+                                    });
+                                }
+                            }
+                            CtorPayload::Record => {
+                                let Some(DeclBody::Record(fields)) =
+                                    self.out.types.get(&ctor.id).map(|d| d.body.clone())
+                                else {
+                                    continue;
+                                };
+                                for f in fields {
+                                    seen.push(Seen {
+                                        name: f.name.clone(),
+                                        span: f.span,
+                                        optional: f.optional,
+                                        ty: f.ty.clone(),
+                                        of: Some((ctor.name.clone(), false)),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    seen
+                }
+                DeclBody::Alias(_) => continue,
             };
             let (whole, inner) = self
                 .derive_optional
@@ -715,7 +1075,7 @@ impl Checker<'_> {
                 })
                 .collect();
             let mut missing = Vec::new();
-            'fields: for field in fields {
+            'fields: for field in &fields {
                 let ty = substitute(&field.ty, &map);
                 let held = match &ty {
                     Type::Con(TyCon::Option, args) if args.len() == 1 => Some(args[0].clone()),
@@ -758,7 +1118,7 @@ impl Checker<'_> {
                             // Shown now: the rollback forgets its variables.
                             let [shown] = self.show(&[&ty]).try_into().expect("one");
                             let ty = self.subst.resolve(&ty);
-                            missing.push((field.clone(), ty, shown, t));
+                            missing.push((field, ty, shown, t));
                             continue 'fields;
                         }
                     }
@@ -776,21 +1136,32 @@ impl Checker<'_> {
                     }
                     _ => false,
                 };
+                let what = match &field.of {
+                    None => format!("field `{}` of `{type_name}`", field.name),
+                    Some((ctor, false)) => format!("field `{}` of `{ctor}`", field.name),
+                    Some((ctor, true)) => format!("value `{}` of `{ctor}`", field.name),
+                };
                 let help = if own {
                     format!("add `@deriving({trait_name})` to `{shown}`")
                 } else {
+                    let other = match &field.of {
+                        Some((ctor, true)) => format!("`{ctor}`"),
+                        _ => format!("`{}`", field.name),
+                    };
                     format!(
                         "implement it with `impl {trait_name} for {shown} = {{ ... }}`, or give \
-                         `{}` a type that has it",
-                        field.name
+                         {other} a type that has it"
                     )
+                };
+                let every = if field.of.is_some() {
+                    "every value of every constructor"
+                } else {
+                    "every field"
                 };
                 self.report(
                     Diagnostic::error(
                         format!(
-                            "field `{}` of `{type_name}` is {} `{shown}`, which has no \
-                             `{trait_name}`",
-                            field.name,
+                            "{what} is {} `{shown}`, which has no `{trait_name}`",
                             article(&shown)
                         ),
                         field.span,
@@ -798,7 +1169,7 @@ impl Checker<'_> {
                     .with_label(format!("`{shown}` does not implement `{trait_name}`"))
                     .with_secondary(
                         request.span,
-                        format!("the derive of `{asked}` asks it of every field"),
+                        format!("the derive of `{asked}` asks it of {every}"),
                     )
                     .with_help(help),
                 );

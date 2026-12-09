@@ -22515,3 +22515,319 @@ pub let main = (_args: array<string>): result<unit, string> => {
     );
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn derives_written_in_hex_for_variants() {
+    // T408 (D329): `Constructors.match`, `find` and `list` unrolled for
+    // each constructor, its payload read and built as fields (by position
+    // and as an inline record, optional ones too), `c.name`, `c.index`,
+    // `c.payload` and `self.name`, a generic variant and variants nested
+    // in a record.
+    let run = run(
+        "derives_in_hex_variants",
+        r#"pub trait Encode = { let encode: self => Json.t }
+
+impl Encode for int = { let encode = n => Json.int(n) }
+impl Encode for string = { let encode = s => Json.string(s) }
+impl Encode for option<'a> where 'a: Encode = {
+  let encode = o =>
+    switch o {
+    | Some(x) => Encode.encode(x)
+    | None => Json.null
+    }
+}
+
+pub derive Encode for record where 'field: Encode = {
+  let encode = value =>
+    Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))
+}
+
+pub derive Encode for variant where 'field: Encode = {
+  let encode = value =>
+    Constructors.match(value, c =>
+      switch c.payload {
+      | Constructors.None => Json.string(c.name)
+      | Constructors.Tuple =>
+        Json.object([
+          ("tag", Json.string(c.name)),
+          ("value", Json.array(Fields.map(c, f => Encode.encode(f.value)), x => x)),
+        ])
+      | Constructors.Record =>
+        Json.object([
+          ("tag", Json.string(c.name)),
+          ("value", Json.object(Fields.map(c, f => (f.name, Encode.encode(f.value))))),
+        ])
+      })
+}
+
+pub trait Named = {
+  let typeName: Type.t<self> => string
+  let names: Type.t<self> => array<string>
+  let index: self => int
+}
+
+pub derive Named for variant = {
+  let typeName = _ => self.name
+  let names = _ => Constructors.list(c => `${c.name}/${Int.toString(c.index)}`)
+  let index = value => Constructors.match(value, c => c.index)
+}
+
+pub trait Empty = { let empty: () => self }
+impl Empty for int = { let empty = () => 0 }
+impl Empty for string = { let empty = () => "" }
+impl Empty for option<'a> = { let empty = () => None }
+
+pub trait Make = { let make: string => option<self> }
+
+pub derive Make for variant where 'field: Empty = {
+  let make = name => Constructors.find(name, c => Fields.build(c, _ => Empty.empty()))
+}
+
+pub trait Decode = { let decode: string => result<self, string> }
+impl Decode for int = {
+  let decode = s => Int.parse(s)->Option.okOr(`not an int: ${s}`)
+}
+impl Decode for string = { let decode = s => Ok(s) }
+
+pub trait Parse = { let parse: (string, array<string>) => result<self, string> }
+
+pub derive Parse for variant where 'field: Decode = {
+  let parse = (name, texts) => {
+    let found = Constructors.find(name, c =>
+      Fields.tryBuild(c, f => {
+        let i = Int.parse(f.name)->Option.getOr(0)
+        let text = texts->Array.at(i)->Option.okOr(`missing ${f.name} of ${c.name}`)?
+        Decode.decode(text)
+      }, ~optional=_ => Ok(None)))
+    switch found {
+    | Some(r) => r
+    | None => Error(`no ${name} in ${self.name}`)
+    }
+  }
+}
+
+
+@deriving(Encode, Named, Make, Parse)
+type shape =
+  | Dot
+  | Circle(int)
+  | Rect(int, int)
+  | Label({text: string, size?: int})
+
+@deriving(Encode)
+type box<'a> = Empty | Full('a)
+
+@deriving(Encode)
+type scene = {shapes: array<shape>, first: box<shape>}
+
+impl Encode for array<'a> where 'a: Encode = {
+  let encode = xs => Json.array(xs, x => Encode.encode(x))
+}
+
+pub let main = (_args: array<string>): result<unit, string> => {
+  let shapes = [Dot, Circle(2), Rect(3, 4), Label({text: "hi"}), Label({text: "yo", size: 9})]
+  for s in shapes {
+    Console.log(Json.print(Encode.encode(s)))
+  }
+  Console.log(Json.print(Encode.encode({shapes: [Dot], first: Full(Circle(1))})))
+  let w: Type.t<shape> = Type.make()
+  Console.log(Named.typeName(w))
+  Console.log(Named.names(w))
+  Console.log(Named.index(Rect(1, 2)))
+  let made: option<shape> = Make.make("Rect")
+  Console.log(made->Option.map(s => Json.print(Encode.encode(s))))
+  let none: option<shape> = Make.make("Hexagon")
+  Console.log(none->Option.isSome)
+  let parsed: result<shape, string> = Parse.parse("Rect", ["5", "6"])
+  Console.log(parsed->Result.map(s => Json.print(Encode.encode(s))))
+  let bad: result<shape, string> = Parse.parse("Rect", ["5"])
+  Console.log(bad)
+  let wrong: result<shape, string> = Parse.parse("Nope", [])
+  Console.log(wrong)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        concat!(
+            "\"Dot\"\n",
+            "{\"tag\":\"Circle\",\"value\":[2]}\n",
+            "{\"tag\":\"Rect\",\"value\":[3,4]}\n",
+            "{\"tag\":\"Label\",\"value\":{\"text\":\"hi\",\"size\":null}}\n",
+            "{\"tag\":\"Label\",\"value\":{\"text\":\"yo\",\"size\":9}}\n",
+            "{\"shapes\":[\"Dot\"],\"first\":{\"tag\":\"Full\",\"value\":",
+            "[{\"tag\":\"Circle\",\"value\":[1]}]}}\n",
+            "shape\n",
+            "[\"Dot/0\", \"Circle/1\", \"Rect/2\", \"Label/3\"]\n",
+            "2\n",
+            "Some(\"{\\\"tag\\\":\\\"Rect\\\",\\\"value\\\":[0,0]}\")\n",
+            "false\n",
+            "Ok(\"{\\\"tag\\\":\\\"Rect\\\",\\\"value\\\":[5,6]}\")\n",
+            "Error(\"missing 1 of Rect\")\n",
+            "Error(\"no Nope in shape\")\n",
+        )
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn derives_written_in_hex_round_trip_variants() {
+    // T408: a value encoded and decoded again by derives written in Hex is
+    // the same value: nested variants, `option`, a generic `box<'a>`, and a
+    // recursive variant; and decoding says where it failed.
+    let run = run(
+        "derives_in_hex_round_trip",
+        r#"type rec value =
+  | Num(int)
+  | Text(string)
+  | List(array<value>)
+  | Obj(array<(string, value)>)
+  | Tag(string, array<value>)
+
+pub trait Encode = { let encode: self => value }
+pub trait Decode = { let decode: value => result<self, string> }
+
+impl Encode for int = { let encode = n => Num(n) }
+impl Encode for string = { let encode = s => Text(s) }
+impl Encode for array<'a> where 'a: Encode = {
+  let encode = xs => List(xs->Array.map(x => Encode.encode(x)))
+}
+impl Encode for option<'a> where 'a: Encode = {
+  let encode = o =>
+    switch o {
+    | Some(x) => Tag("Some", [Encode.encode(x)])
+    | None => Tag("None", [])
+    }
+}
+
+impl Decode for int = {
+  let decode = v =>
+    switch v {
+    | Num(n) => Ok(n)
+    | _ => Error("expected a number")
+    }
+}
+impl Decode for string = {
+  let decode = v =>
+    switch v {
+    | Text(s) => Ok(s)
+    | _ => Error("expected a text")
+    }
+}
+impl Decode for array<'a> where 'a: Decode = {
+  let decode = v =>
+    switch v {
+    | List(xs) => xs->Array.map(x => Decode.decode(x))->Result.all
+    | _ => Error("expected a list")
+    }
+}
+impl Decode for option<'a> where 'a: Decode = {
+  let decode = v =>
+    switch v {
+    | Tag("None", []) => Ok(None)
+    | Tag("Some", [x]) => Decode.decode(x)->Result.map(x => Some(x))
+    | _ => Error("expected an option")
+    }
+}
+
+let lookup = (pairs: array<(string, value)>, name: string): option<value> =>
+  pairs->Array.find(((k, _)) => k == name)->Option.map(((_, v)) => v)
+
+pub derive Encode for record where 'field: Encode = {
+  let encode = value => Obj(Fields.map(value, f => (f.name, Encode.encode(f.value))))
+}
+
+pub derive Decode for record where 'field: Decode = {
+  let decode = v =>
+    switch v {
+    | Obj(pairs) =>
+      Fields.tryBuild(f => {
+        let found = lookup(pairs, f.name)->Option.okOr(`${self.name}: no ${f.name}`)?
+        Decode.decode(found)
+      })
+    | _ => Error(`${self.name}: expected an object`)
+    }
+}
+
+pub derive Encode for variant where 'field: Encode = {
+  let encode = value =>
+    Constructors.match(value, c => Tag(c.name, Fields.map(c, f => Encode.encode(f.value))))
+}
+
+pub derive Decode for variant where 'field: Decode = {
+  let decode = v =>
+    switch v {
+    | Tag(name, args) => {
+        let found = Constructors.find(name, c =>
+          Fields.tryBuild(c, f => {
+            let arg = args->Array.at(f.index)->Option.okOr(`${c.name}: no ${f.name}`)?
+            Decode.decode(arg)
+          }))
+        found->Option.getOr(Error(`${self.name}: no constructor ${name}`))
+      }
+    | _ => Error(`${self.name}: expected a tag`)
+    }
+}
+
+@deriving(Encode, Decode)
+type color = Red | Green | Rgb(int, int, int)
+
+@deriving(Encode, Decode)
+type rec shape =
+  | Dot
+  | Circle({radius: int, color: color})
+  | Group(array<shape>)
+  | Label({text: string, size: option<int>})
+
+@deriving(Encode, Decode)
+type box<'a> = Empty | Full('a)
+
+@deriving(Encode, Decode)
+type scene = {name: string, shapes: array<shape>, focus: box<shape>, note: option<string>}
+
+pub let main = (_args: array<string>): result<unit, string> => {
+  let scene = {
+    name: "s",
+    shapes: [
+      Dot,
+      Circle({radius: 2, color: Rgb(1, 2, 3)}),
+      Group([Dot, Circle({radius: 1, color: Red})]),
+      Label({text: "hi", size: None}),
+      Label({text: "yo", size: Some(9)}),
+    ],
+    focus: Full(Group([])),
+    note: Some("n"),
+  }
+  let encoded = Encode.encode(scene)
+  let back: scene = Decode.decode(encoded)?
+  Console.log(back == scene)
+  let boxes: array<box<color>> = [Empty, Full(Green)]
+  let again: array<box<color>> = Decode.decode(Encode.encode(boxes))?
+  Console.log(again == boxes)
+  let bad: result<shape, string> = Decode.decode(Tag("Circle", [Num(1)]))
+  Console.log(bad)
+  let unknown: result<color, string> = Decode.decode(Tag("Blue", []))
+  Console.log(unknown)
+  let missing: result<scene, string> = Decode.decode(Obj([("name", Text("x"))]))
+  Console.log(missing)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        concat!(
+            "true\n",
+            "true\n",
+            "Error(\"Circle: no color\")\n",
+            "Error(\"color: no constructor Blue\")\n",
+            "Error(\"scene: no shapes\")\n",
+        )
+    );
+    assert_eq!(run.status, 0);
+}

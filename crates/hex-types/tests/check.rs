@@ -3224,6 +3224,53 @@ fn derive_code_is_checked_once() {
 }
 
 #[test]
+fn derive_code_for_variants_is_checked_once() {
+    // T408 (D329): `Constructors` only in a derive for a variant, whose
+    // fields are those of a constructor `c`: `Fields` reads the `c` of a
+    // function given to `Constructors` with no other function between,
+    // and only `match` has a value; `self.name` is the only property of
+    // `self`, and only in a derive.
+    insta::assert_snapshot!(dump(
+        "pub trait Encode = {\n  let encode: self => Json.t\n}\n\
+         pub derive Encode for record = {\n\
+         \x20 let encode = value => Constructors.match(value, c => Json.null)\n\
+         }\n\
+         pub derive Encode for variant = {\n\
+         \x20 let encode = value => {\n\
+         \x20   let _ = Fields.map(value, f => f.name)\n\
+         \x20   let _ = Constructors.match(value, c => [1]->Array.map(_ => Fields.list(c, f => f.name)))\n\
+         \x20   let _ = Constructors.find(\"Dot\", c => Fields.map(c, f => f.name))\n\
+         \x20   let _ = Constructors.find(1, c => c.name)\n\
+         \x20   let _ = value.radius\n\
+         \x20   let _ = self.size\n\
+         \x20   let _ = Constructors.match(value, c => (c.name, c.index, Fields.list(c, f => f.name)))\n\
+         \x20   Json.string(self.name)\n\
+         \x20 }\n\
+         }\n\
+         let outside = (x: int) => self.name\n"
+    ));
+}
+
+#[test]
+fn variants_that_ask_for_a_derive_are_checked_at_their_payloads() {
+    // T408: each value of each constructor has what the derive's `where`
+    // asks, and the error points at it: a value by position at its type,
+    // a field of an inline record at the field.
+    insta::assert_snapshot!(dump(
+        "pub trait Encode = {\n  let encode: self => Json.t\n}\n\
+         impl Encode for int = {\n  let encode = n => Json.int(n)\n}\n\
+         pub derive Encode for variant where 'field: Encode = {\n\
+         \x20 let encode = value =>\n\
+         \x20   Constructors.match(value, c => Json.array(Fields.map(c, f => Encode.encode(f.value)), x => x))\n\
+         }\n\
+         type secret = Secret(string)\n\
+         @deriving(Encode)\ntype shape = Dot | Circle(int, secret) | Label({text: string})\n\
+         @deriving(Encode)\ntype ok = Num(int) | None2\n\
+         @deriving(Encode)\ntype user = {id: int}\n"
+    ));
+}
+
+#[test]
 fn types_that_ask_for_a_derive_are_checked_at_their_fields() {
     // T407 (D329): each field of a type that asks for a derive written in
     // Hex has what the derive's `where` asks, and the error points at the

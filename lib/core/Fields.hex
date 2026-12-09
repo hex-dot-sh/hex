@@ -10,7 +10,9 @@ Inside the function, `f.name` is the field's name, `f.index` its place,
 `f.value` its value (in `map` and `fold`), and `f.type` a `Type.t` of its
 type. Each function takes `~optional=`, a second function for the optional
 fields, in which `f.value` is an `option` and `'field` is the type inside
-it.
+it. In a derive for a variant, each reads or builds the payload of a
+constructor `c` of `Constructors`, given first: `Fields.map(c, f => ...)`,
+`Fields.build(c, f => ...)`.
 
 ## Examples
 

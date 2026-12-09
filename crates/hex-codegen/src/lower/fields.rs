@@ -1,10 +1,12 @@
-//! The intrinsics of `Fields` in a derive written in Hex (D329, F1). The
-//! type checker checked each one once, with `'field` abstract; here, where
-//! the type that asks for the derive is concrete, its function is inlined
-//! once for each field, with `'field` that field's type. `f.name`,
-//! `f.index` and `f.optional` become constants, `f.value` reads the field
-//! and `f.type` is `()`, so nothing is left to reflect on while the program
-//! runs. `f` becomes a record only where it is used as a whole.
+//! The intrinsics of `Fields` and `Constructors` in a derive written in Hex
+//! (D329, F1). The type checker checked each one once, with `'field`
+//! abstract; here, where the type that asks for the derive is concrete, its
+//! function is inlined once for each field, with `'field` that field's
+//! type, or once for each constructor. `f.name`, `f.index`, `f.optional`,
+//! `c.name`, `c.index` and `c.payload` become constants, `f.value` reads
+//! the field and `f.type` is `()`, so nothing is left to reflect on while
+//! the program runs. `f` and `c` become records only where they are used
+//! as a whole.
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,7 +17,7 @@ use hex_types::{DefId, TyCon, TyVar, Type};
 
 use super::arrays::I64;
 use super::closures::{walk, Node};
-use super::{slots, Builder, Lowerer};
+use super::{slots, Builder, FieldInfo, Lowerer};
 use crate::ir::{CmpOp, Const, Stmt, Ty, Value, VarId};
 
 const I32: Ty = Ty::Int {
@@ -34,6 +36,29 @@ pub(super) struct FieldAt {
     value: Option<(VarId, Option<u32>, Ty)>,
     /// How the fields of the value are stored, told before each read.
     storage: Vec<Ty>,
+}
+
+/// The constructor at hand, while a function given to an intrinsic of
+/// `Constructors` is inlined for it (T408).
+#[derive(Clone)]
+pub(super) struct CtorAt {
+    name: String,
+    index: usize,
+    /// The tag of its `Constructors.payload`: `None`, `Tuple` or `Record`.
+    payload: u32,
+    /// The constructor's own tag.
+    tag: u32,
+    /// Its payload, as fields: by name for an inline record, `"0"`, `"1"`
+    /// and so on by position.
+    fields: Vec<FieldInfo>,
+    /// The value it was matched in, for `Fields.map(c, ...)`.
+    value: Option<VarId>,
+}
+
+/// What the parameter of an inlined function is.
+enum Given {
+    Field(FieldAt),
+    Constructor(CtorAt),
 }
 
 /// One field of the type that asks for the derive, as an intrinsic sees it.
@@ -83,17 +108,29 @@ impl Builder<'_, '_> {
             }
         }
         let self_ty = substitute_var(call.self_var, &self.subst);
-        let Some((tag, infos)) = self.cx.record(&self_ty) else {
-            self.cx
-                .unsupported("a derive for this type", "T408", expr.span);
-            return self.unit();
-        };
+        if call.intrinsic.on_constructors() {
+            return self.constructors_call(expr, call, &self_ty, &given);
+        }
         let mut rest = given.into_iter();
-        let object = if call.intrinsic.reads() {
-            let value = rest.next().expect("checked");
-            Some(self.expr(value))
+        let (tag, infos, object) = if let Some((c, _)) = call.on {
+            // The payload of the constructor at hand: `c` is not a value.
+            rest.next();
+            let Some(at) = self.ctor_at.get(&c).cloned() else {
+                return self.unit();
+            };
+            let object = at.value.filter(|_| call.intrinsic.reads());
+            (at.tag, at.fields, object)
         } else {
-            None
+            let Some((tag, infos)) = self.cx.record(&self_ty) else {
+                return self.unit();
+            };
+            let object = if call.intrinsic.reads() {
+                let value = rest.next().expect("checked");
+                Some(self.expr(value))
+            } else {
+                None
+            };
+            (tag, infos, object)
         };
         let init = if call.intrinsic == Intrinsic::Fold {
             Some(self.expr(rest.next().expect("checked")))
@@ -165,7 +202,149 @@ impl Builder<'_, '_> {
                 self.construct_fields(tag, parts)
             }
             Intrinsic::TryBuild => self.try_build(expr, tag, &fields),
+            Intrinsic::Match | Intrinsic::Find | Intrinsic::Each => {
+                unreachable!("lowered by `constructors_call`")
+            }
         }
+    }
+
+    /// `Constructors.match(...)` and the others at `expr`, unrolled for the
+    /// constructors of `self_ty` (T408).
+    fn constructors_call(
+        &mut self,
+        expr: &Expr,
+        call: &DeriveCall,
+        self_ty: &Type,
+        given: &[&Expr],
+    ) -> VarId {
+        let (Some(function_expr), Some((span, _))) = (given.last(), call.each) else {
+            return self.unit();
+        };
+        let ExprKind::Function(function) = &function_expr.kind else {
+            return self.unit();
+        };
+        let first = match call.intrinsic {
+            Intrinsic::Each => None,
+            _ => Some(self.expr(given[0])),
+        };
+        let ctors = self.cx.constructors(self_ty);
+        let mut at: Vec<CtorAt> = Vec::new();
+        for (index, &ctor) in ctors.iter().enumerate() {
+            let (fields, word) = self.ctor_fields(ctor, self_ty, expr.span);
+            at.push(CtorAt {
+                name: self.cx.res.def(ctor).name.clone(),
+                index,
+                payload: self.payload_tag(word),
+                tag: self.cx.tags.get(&ctor).copied().unwrap_or(0),
+                fields,
+                value: None,
+            });
+        }
+        let ty = self.type_at(expr.span);
+        match call.intrinsic {
+            Intrinsic::Each => {
+                let values = (at.into_iter())
+                    .map(|c| self.inline_function(function, span, None, Given::Constructor(c)))
+                    .collect();
+                let element = self.cx.element_type(&ty).unwrap_or(Type::Error);
+                self.array_of(&element, values, expr.span)
+            }
+            Intrinsic::Match => {
+                let value = first.expect("a value");
+                let stored = self.cx.ty(&ty, expr.span);
+                let result = self.var(stored);
+                let label = self.label();
+                let (body, _) = self.nested(|s| {
+                    let tag = s.tag_of(value, self_ty, expr.span);
+                    for mut c in at {
+                        let want = s.let_(I32, Value::Const(Const::Int(c.tag.into())));
+                        let is = s.let_(Ty::Bool, Value::Compare(CmpOp::Eq, tag, want));
+                        c.value = Some(value);
+                        let (then, _) = s.nested(|s| {
+                            let out =
+                                s.inline_function(function, span, None, Given::Constructor(c));
+                            s.push(Stmt::Assign(result, out));
+                            s.leave(Stmt::Exit(label));
+                        });
+                        s.push(Stmt::If {
+                            cond: is,
+                            then,
+                            else_: Vec::new(),
+                        });
+                    }
+                    s.leave(Stmt::Unreachable);
+                });
+                self.push(Stmt::Block { label, body });
+                result
+            }
+            Intrinsic::Find => {
+                let name = first.expect("a name");
+                let result = self.var(Ty::Obj);
+                let label = self.label();
+                let (body, _) = self.nested(|s| {
+                    for c in at {
+                        let text = s.cx.string(&c.name);
+                        let want = s.let_(Ty::Obj, Value::Const(Const::Str(text)));
+                        let same =
+                            s.let_(Ty::Bool, Value::Runtime("hex_string_eq", vec![name, want]));
+                        let (then, _) = s.nested(|s| {
+                            let out =
+                                s.inline_function(function, span, None, Given::Constructor(c));
+                            let some = s.some_of(&ty, out, expr.span);
+                            s.push(Stmt::Assign(result, some));
+                            s.leave(Stmt::Exit(label));
+                        });
+                        s.push(Stmt::If {
+                            cond: same,
+                            then,
+                            else_: Vec::new(),
+                        });
+                    }
+                    let none = s.none_of(&ty, expr.span);
+                    s.push(Stmt::Assign(result, none));
+                });
+                self.push(Stmt::Block { label, body });
+                result
+            }
+            _ => unreachable!("an intrinsic of `Constructors`"),
+        }
+    }
+
+    /// The payload of constructor `ctor` in a value of `ty`, as fields, and
+    /// which `Constructors.payload` it is.
+    fn ctor_fields(&mut self, ctor: DefId, ty: &Type, at: Span) -> (Vec<FieldInfo>, &'static str) {
+        let types = self.payload_types(ctor, ty);
+        if self.cx.checked.types.contains_key(&ctor) {
+            if let Some((_, fields)) = types.first().and_then(|t| self.cx.record(t)) {
+                return (fields, "Record");
+            }
+        }
+        let _ = at;
+        if types.is_empty() {
+            return (Vec::new(), "None");
+        }
+        let fields = (types.into_iter().enumerate())
+            .map(|(i, ty)| FieldInfo {
+                name: i.to_string(),
+                optional: false,
+                ty,
+            })
+            .collect();
+        (fields, "Tuple")
+    }
+
+    /// The tag of the constructor `word` of `Constructors.payload`.
+    fn payload_tag(&self, word: &str) -> u32 {
+        let res = self.cx.res;
+        (res.defs.iter().enumerate())
+            .find(|(_, d)| {
+                d.name == word
+                    && res.stdlib_files.contains(&d.file)
+                    && res.file_modules.get(d.file as usize).map(String::as_str)
+                        == Some("Constructors")
+            })
+            .and_then(|(i, _)| self.cx.tags.get(&DefId(i as u32)).copied())
+            .unwrap_or(0)
     }
 
     /// `Fields.tryBuild(...)`: each field's result in order, leaving with
@@ -213,12 +392,34 @@ impl Builder<'_, '_> {
     /// The function of `field` inlined for it, after `acc` for a fold.
     fn inline(&mut self, field: &Unrolled, acc: Option<VarId>) -> VarId {
         let outer = self.subst.insert(field.var, field.field_ty.clone());
-        let function_ty = self.type_at(field.span);
+        let value = self.inline_function(
+            field.function,
+            field.span,
+            acc,
+            Given::Field(field.at.clone()),
+        );
+        match outer {
+            Some(outer) => self.subst.insert(field.var, outer),
+            None => self.subst.remove(&field.var),
+        };
+        value
+    }
+
+    /// `function`, written at `span`, inlined with its parameter `given`,
+    /// after `acc` for a fold.
+    fn inline_function(
+        &mut self,
+        function: &Function,
+        span: Span,
+        acc: Option<VarId>,
+        given: Given,
+    ) -> VarId {
+        let function_ty = self.type_at(span);
         let (param_tys, ret) = match self.cx.unfold(&function_ty) {
             Type::Fun(params, ret) => (params.into_iter().map(|p| p.ty).collect(), *ret),
             _ => (Vec::new(), Type::Error),
         };
-        let patterns: Vec<&Pattern> = (field.function.params.iter())
+        let patterns: Vec<&Pattern> = (function.params.iter())
             .filter_map(|p| match &p.kind {
                 ParamKind::Positional { pattern, .. } => Some(pattern),
                 _ => None,
@@ -240,26 +441,37 @@ impl Builder<'_, '_> {
                 _ => None,
             };
             match id {
-                Some(id) if !whole(&field.function.body, id, self.cx) => {
-                    self.field_at.insert(id, field.at.clone());
+                Some(id) if !whole(&function.body, id, self.cx) => {
+                    match given {
+                        Given::Field(at) => self.field_at.insert(id, at).is_some(),
+                        Given::Constructor(at) => self.ctor_at.insert(id, at).is_some(),
+                    };
                     bound = Some(id);
                 }
                 _ if matches!(pattern.kind, PatternKind::Wildcard) => {}
                 _ => {
                     let ty = param_tys.last().cloned().unwrap_or(Type::Error);
-                    let record = self.field_record(&field.at, pattern.span);
+                    let record = match &given {
+                        Given::Field(at) => self.field_record(at, pattern.span),
+                        Given::Constructor(at) => self.ctor_record(at),
+                    };
                     self.bind_pattern(pattern, record, &ty);
+                    if let (Some(id), Given::Constructor(at)) = (id, given) {
+                        // Still known, for `Fields.map(c, ...)`.
+                        self.ctor_at.insert(id, at);
+                        bound = Some(id);
+                    }
                 }
             }
         }
-        let value = if leaves(&field.function.body) {
-            let ret_ty = self.cx.ty(&ret, field.span);
+        let value = if leaves(&function.body) {
+            let ret_ty = self.cx.ty(&ret, span);
             let result = self.var(ret_ty);
             let label = self.label();
             let outer_exit = self.exit.replace((label, result));
             let outer_ret = std::mem::replace(&mut self.ret, ret);
             let (body, _) = self.nested(|s| {
-                let value = s.expr(&field.function.body);
+                let value = s.expr(&function.body);
                 s.push(Stmt::Assign(result, value));
             });
             self.push(Stmt::Block { label, body });
@@ -267,16 +479,23 @@ impl Builder<'_, '_> {
             self.ret = outer_ret;
             result
         } else {
-            self.expr(&field.function.body)
+            self.expr(&function.body)
         };
         if let Some(id) = bound {
             self.field_at.remove(&id);
+            self.ctor_at.remove(&id);
         }
-        match outer {
-            Some(outer) => self.subst.insert(field.var, outer),
-            None => self.subst.remove(&field.var),
-        };
         value
+    }
+
+    /// `c` as a record of `Constructors.constructor`, for code that uses it
+    /// whole.
+    fn ctor_record(&mut self, at: &CtorAt) -> VarId {
+        let id = self.cx.string(&at.name);
+        let name = self.let_(Ty::Obj, Value::Const(Const::Str(id)));
+        let index = self.let_(I64, Value::Const(Const::Int(at.index as i128)));
+        let payload = self.construct_fields(at.payload, Vec::new());
+        self.construct_fields(0, vec![name, index, payload])
     }
 
     /// `f` as a record of `Fields.field` or `Fields.slot`, for code that
@@ -302,6 +521,17 @@ impl Builder<'_, '_> {
             return None;
         };
         let id = self.cx.res.uses.get(&path.last().span)?;
+        if let Some(at) = self.ctor_at.get(id).cloned() {
+            return Some(match name.text.as_str() {
+                "name" => {
+                    let text = self.cx.string(&at.name);
+                    self.let_(Ty::Obj, Value::Const(Const::Str(text)))
+                }
+                "index" => self.let_(I64, Value::Const(Const::Int(at.index as i128))),
+                "payload" => self.construct_fields(at.payload, Vec::new()),
+                _ => self.unit(),
+            });
+        }
         let at = self.field_at.get(id)?.clone();
         Some(match name.text.as_str() {
             "name" => {
@@ -327,15 +557,21 @@ fn substitute_var(var: TyVar, subst: &HashMap<TyVar, Type>) -> Type {
     subst.get(&var).cloned().unwrap_or(Type::Error)
 }
 
-/// Whether `body` uses the variable `id` other than as `id.name`: whole,
-/// or inside a closure, which captures it.
+/// Whether `body` uses the variable `id` other than as `id.name`, or as the
+/// `c` an intrinsic reads: whole, or inside a closure, which captures it.
+/// The functions given to intrinsics are inlined, so they are no closures.
 fn whole(body: &Expr, id: DefId, cx: &Lowerer) -> bool {
     let mut closures = Vec::new();
-    let mut bases = HashSet::new();
+    let mut bases: HashSet<Span> = (cx.checked.derive_calls.values())
+        .filter_map(|call| call.on)
+        .filter(|(c, _)| *c == id)
+        .map(|(_, span)| span)
+        .collect();
+    let unrolled = cx.unrolled();
     let mut uses = Vec::new();
     walk(body, &mut |node| match node {
         Node::Expr(expr) => match &expr.kind {
-            ExprKind::Function(_) => closures.push(expr.span),
+            ExprKind::Function(_) if !unrolled.contains(&expr.span) => closures.push(expr.span),
             ExprKind::Field { value, .. } => {
                 bases.insert(value.span);
             }

@@ -886,6 +886,7 @@ impl<'a> Lowerer<'a> {
 }
 
 /// A field of a record type, at a concrete type.
+#[derive(Clone)]
 struct FieldInfo {
     name: String,
     optional: bool,
@@ -986,6 +987,9 @@ struct Builder<'a, 'b> {
     /// The `f` of each function given to an intrinsic of `Fields` being
     /// inlined, with the field at hand (see `fields`).
     field_at: HashMap<DefId, fields::FieldAt>,
+    /// The `c` of each function given to an intrinsic of `Constructors`
+    /// being inlined, with the constructor at hand.
+    ctor_at: HashMap<DefId, fields::CtorAt>,
     /// Inside such a function that may leave early: the block a `return`
     /// leaves, and the variable it sets.
     exit: Option<(u32, VarId)>,
@@ -1022,6 +1026,7 @@ impl<'a, 'b> Builder<'a, 'b> {
             file: None,
             copies: Vec::new(),
             field_at: HashMap::new(),
+            ctor_at: HashMap::new(),
             exit: None,
         }
     }
@@ -1429,6 +1434,15 @@ impl<'a, 'b> Builder<'a, 'b> {
             ExprKind::Field { value, name } => {
                 if let Some(found) = self.field_property(value, name) {
                     return found;
+                }
+                if let Some(&var) = self.cx.checked.derive_names.get(&expr.span) {
+                    // `self.name` in a derive (T408): the type's name.
+                    let name = match self.subst.get(&var).map(|t| self.cx.unfold(t)) {
+                        Some(Type::Con(TyCon::Named(id), _)) => self.cx.res.def(id).name.clone(),
+                        _ => String::new(),
+                    };
+                    let text = self.cx.string(&name);
+                    return self.let_(Ty::Obj, Value::Const(Const::Str(text)));
                 }
                 let object = self.expr(value);
                 let ty = self.type_at(value.span);
