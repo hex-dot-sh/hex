@@ -81,7 +81,7 @@ impl Checker<'_> {
             for (trait_id, derive, span) in self.res.derives(&item.decorators) {
                 if let Derive::User(trait_def) = derive {
                     for def in &type_item.defs {
-                        self.user_derive_head(trait_def, def, span);
+                        self.user_derive_head(trait_def, def, &item.decorators, span);
                     }
                     continue;
                 }

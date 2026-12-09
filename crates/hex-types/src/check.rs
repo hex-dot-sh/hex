@@ -198,6 +198,12 @@ pub struct Checked {
     /// `self.name` in derive blocks, by span, with the block's `self`
     /// (T408).
     pub derive_names: HashMap<Span, TyVar>,
+    /// The attributes of derives written in Hex on each type that asks for
+    /// one, by the type (T409).
+    pub derive_attrs: HashMap<DefId, Vec<derives::AttrRecord>>,
+    /// `f.attrs.min`, `c.attrs.x` and `self.attrs.x` in derive blocks, by
+    /// span (T409).
+    pub derive_attr_reads: HashMap<Span, derives::AttrRead>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -287,6 +293,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         derive_requests: Vec::new(),
         derive_scopes: Vec::new(),
         derive_next: None,
+        derive_attr_vars: HashMap::new(),
     };
     checker.prelude();
     // Each file after the files it uses (D14); `opaque` aliases match their
@@ -533,6 +540,9 @@ struct Checker<'a> {
     derive_scopes: Vec<Option<derives::Unroll>>,
     /// What the next function checked is given to.
     derive_next: Option<derives::Unroll>,
+    /// The `'field` of each attribute of a derive written in Hex, by its
+    /// definition: what a use of the attribute makes the field's type.
+    derive_attr_vars: HashMap<DefId, TyVar>,
 }
 
 /// What [`Checker::impl_head`] leaves for [`Checker::impl_item`].
@@ -2151,7 +2161,7 @@ impl Checker<'_> {
         let attribute = segments.last().map(|n| n.text.as_str()).unwrap_or("");
         let derives = self.res.derives(decorators);
         if segments.len() == 1 {
-            let owners = Resolution::short_owners(&derives, attribute);
+            let owners = self.res.short_owners(&derives, attribute);
             match owners.as_slice() {
                 [] => self.short_attribute_unowned(attribute, decorators, &derives, span),
                 [(_, derive, at)] => {
@@ -2327,6 +2337,10 @@ impl Checker<'_> {
         span: Span,
     ) {
         let attribute = written.rsplit('.').next().unwrap_or(written);
+        if let Derive::User(trait_def) = derive {
+            self.user_attribute_place(written, namespace, trait_def, place, span);
+            return;
+        }
         let known = derive.attributes();
         let here = match place {
             Place::Type => "not on the type",
@@ -5558,6 +5572,9 @@ impl Checker<'_> {
                 self.record(expr.span, spread.as_deref(), fields, hint)
             }
             ExprKind::Field { value, name } => {
+                if let Some(ty) = self.derive_attr_read(expr.span, value, name) {
+                    return ty;
+                }
                 if let Some(ty) = self.derive_self_field(expr.span, value, name) {
                     return ty;
                 }
@@ -6026,7 +6043,10 @@ impl Checker<'_> {
             let used = signature
                 .iter()
                 .any(|span| self.res.uses.get(span) == self.res.uses.get(&bound.var.span));
-            if !used {
+            // An attribute of a derive asks its `where` of the field it is
+            // on, which its signature need not show (T409).
+            let field = self.derive.is_some() && var == "'field";
+            if !used && !field {
                 self.report(
                     Diagnostic::error(
                         format!("`{var}` does not appear in the function's signature"),

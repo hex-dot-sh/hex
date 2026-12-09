@@ -22831,3 +22831,132 @@ pub let main = (_args: array<string>): result<unit, string> => {
     );
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn derive_attributes_written_in_hex() {
+    // T409 (D329): the attributes of a derive written in Hex are read by
+    // name where the type writes them, as `Some` of what the call gave, or
+    // `None`: on the type (`self.attrs`), a field, an optional field
+    // (`~optional`), a constructor (`c.attrs`) and a field of its inline
+    // record; a function as an argument; a generic record; and those of
+    // another derive, `f.attrs.Check.key`.
+    let run = run(
+        "derive_attributes",
+        r#"pub trait Encode = { let encode: self => Json.t }
+impl Encode for int = { let encode = n => Json.int(n) }
+impl Encode for string = { let encode = s => Json.string(s) }
+
+pub trait Check = { let check: self => array<string> }
+
+pub derive Check for record where 'field: Encode = {
+  @attribute(Field)
+  let min: 'field => 'field = x => x
+
+  @attribute(Field)
+  let rule: ('field => bool) => ('field => bool) = f => f
+
+  @attribute(OptionalField)
+  let fallback: 'field => 'field = x => x
+
+  @attribute(Type)
+  let title: string => string = s => s
+
+  @attribute(Field)
+  let key: string => string = s => s
+
+  let check = value => {
+    let head = switch self.attrs.title { | Some(t) => t | None => self.name }
+    Fields.map(
+      value,
+      f => {
+        let ok = switch f.attrs.rule { | Some(r) => r(f.value) | None => true }
+        let named = switch f.attrs.key { | Some(k) => k | None => f.name }
+        `${head}.${named}: ${if ok { "ok" } else { "bad" }}`
+      },
+      ~optional=f =>
+        switch f.value {
+        | Some(_) => `${head}.${f.name}: set`
+        | None => switch f.attrs.fallback {
+          | Some(x) => `${head}.${f.name}: fallback ${Json.print(Encode.encode(x))}`
+          | None => `${head}.${f.name}: none`
+          }
+        },
+    )
+  }
+}
+
+pub trait Tags = { let tags: self => array<string> }
+
+pub derive Tags for record = {
+  let tags = value => Fields.map(value, f => switch f.attrs.Check.key { | Some(k) => k | None => "-" })
+}
+
+pub derive Tags for variant = {
+  @attribute(Constructor)
+  let label: string => string = s => s
+
+  let tags = value => Constructors.match(value, c => [switch c.attrs.label { | Some(l) => l | None => c.name }])
+}
+
+let isEmail = (s: string) => String.includes(s, "@")
+
+@deriving(Check, Tags)
+@title("Login")
+type login = {
+  @rule(isEmail) @key("mail") email: string,
+  @min(3) age: int,
+  @fallback(7) level?: int,
+  nick?: string,
+}
+
+@deriving(Check)
+type box<'a> = {@key("v") value: 'a, count: int}
+
+@deriving(Tags)
+type shape = | @label("round") Circle(int) | Square(int)
+
+pub derive Check for variant = {
+  @attribute(Field)
+  let key: string => string = s => s
+
+  let check = value =>
+    Constructors.match(value, c =>
+      Fields.map(c, f => {
+        let named = switch f.attrs.key { | Some(k) => k | None => f.name }
+        `${c.name}.${named}`
+      }))
+}
+
+@deriving(Check)
+type event = | Moved({@key("dx") x: int, y: int}) | Stopped
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Check.check({email: "a@b", age: 4}))
+  Console.log(Check.check({email: "ab", age: 4, level: 2, nick: "x"}))
+  Console.log(Check.check({value: "s", count: 1}))
+  Console.log(Tags.tags({email: "a@b", age: 4}))
+  Console.log(Tags.tags(Circle(1)))
+  Console.log(Tags.tags(Square(1)))
+  Console.log(Check.check(Moved({x: 1, y: 2})))
+  Console.log(Check.check(Stopped))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        concat!(
+            "[\"Login.mail: ok\", \"Login.age: ok\", \"Login.level: fallback 7\", \"Login.nick: none\"]\n",
+            "[\"Login.mail: bad\", \"Login.age: ok\", \"Login.level: set\", \"Login.nick: set\"]\n",
+            "[\"box.v: ok\", \"box.count: ok\"]\n",
+            "[\"mail\", \"-\", \"-\", \"-\"]\n",
+            "[\"round\"]\n",
+            "[\"Square\"]\n",
+            "[\"Moved.dx\", \"Moved.y\"]\n",
+            "[]\n",
+        )
+    );
+    assert_eq!(run.status, 0);
+}

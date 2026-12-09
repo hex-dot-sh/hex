@@ -6,7 +6,8 @@ unrolled into code for each constructor of the type that asks for the
 derive, so nothing is left to read while the program runs.
 
 Inside the function, `c.name` is the constructor's name, `c.index` its
-place, and `c.payload` what it carries: `None`, `Tuple` or `Record`. Its
+place, `c.payload` what it carries: `None`, `Tuple` or `Record`, and
+`c.attrs.x` an `option` of the derive's attribute `@x` on it. Its
 payload is read and built as fields: `Fields.map(c, f => ...)` and
 `Fields.fold(c, ...)` in `match`, and `Fields.build(c, f => ...)` and
 `Fields.tryBuild(c, ...)`, which give a value of the variant made with

@@ -1432,6 +1432,9 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             ExprKind::Record { spread, fields } => self.record(expr, spread.as_deref(), fields),
             ExprKind::Field { value, name } => {
+                if let Some(&read) = self.cx.checked.derive_attr_reads.get(&expr.span) {
+                    return self.attr_read(expr, read);
+                }
                 if let Some(found) = self.field_property(value, name) {
                     return found;
                 }

@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use hex_syntax::ast::*;
 use hex_syntax::Span;
-use hex_types::check::derives::{DeriveCall, Intrinsic};
+use hex_types::check::derives::{AttrOwner, AttrRead, DeriveCall, Intrinsic};
 use hex_types::{DefId, TyCon, TyVar, Type};
 
 use super::arrays::I64;
@@ -30,6 +30,8 @@ const I32: Ty = Ty::Int {
 #[derive(Clone)]
 pub(super) struct FieldAt {
     name: String,
+    /// The constructor whose payload it is in, for its attributes.
+    ctor: Option<String>,
     index: usize,
     optional: bool,
     /// The value read from, its field's slot and storage: for `f.value`.
@@ -112,14 +114,14 @@ impl Builder<'_, '_> {
             return self.constructors_call(expr, call, &self_ty, &given);
         }
         let mut rest = given.into_iter();
-        let (tag, infos, object) = if let Some((c, _)) = call.on {
+        let (tag, infos, object, ctor) = if let Some((c, _)) = call.on {
             // The payload of the constructor at hand: `c` is not a value.
             rest.next();
             let Some(at) = self.ctor_at.get(&c).cloned() else {
                 return self.unit();
             };
             let object = at.value.filter(|_| call.intrinsic.reads());
-            (at.tag, at.fields, object)
+            (at.tag, at.fields, object, Some(at.name))
         } else {
             let Some((tag, infos)) = self.cx.record(&self_ty) else {
                 return self.unit();
@@ -130,7 +132,7 @@ impl Builder<'_, '_> {
             } else {
                 None
             };
-            (tag, infos, object)
+            (tag, infos, object, None)
         };
         let init = if call.intrinsic == Intrinsic::Fold {
             Some(self.expr(rest.next().expect("checked")))
@@ -167,6 +169,7 @@ impl Builder<'_, '_> {
             fields.push(Unrolled {
                 at: FieldAt {
                     name: info.name.clone(),
+                    ctor: ctor.clone(),
                     index,
                     optional: is_optional,
                     value: object.map(|o| (o, places[index], storage[index])),
@@ -456,9 +459,12 @@ impl Builder<'_, '_> {
                         Given::Constructor(at) => self.ctor_record(at),
                     };
                     self.bind_pattern(pattern, record, &ty);
-                    if let (Some(id), Given::Constructor(at)) = (id, given) {
-                        // Still known, for `Fields.map(c, ...)`.
-                        self.ctor_at.insert(id, at);
+                    // Still known, for `Fields.map(c, ...)` and `f.attrs`.
+                    if let Some(id) = id {
+                        match given {
+                            Given::Field(at) => self.field_at.insert(id, at).is_some(),
+                            Given::Constructor(at) => self.ctor_at.insert(id, at).is_some(),
+                        };
                         bound = Some(id);
                     }
                 }
@@ -549,6 +555,71 @@ impl Builder<'_, '_> {
             },
             _ => self.unit(),
         })
+    }
+}
+
+impl Builder<'_, '_> {
+    /// `f.attrs.x`, `c.attrs.x` or `self.attrs.x` (T409): `Some` of what
+    /// the attribute gives where the type that asks for the derive writes
+    /// it, worked out here, or `None` where it is not written.
+    pub(super) fn attr_read(&mut self, expr: &Expr, read: AttrRead) -> VarId {
+        let ty = self.type_at(expr.span);
+        let self_ty = substitute_var(read.self_var, &self.subst);
+        let (type_def, type_args) = match self.cx.unfold(&self_ty) {
+            Type::Con(TyCon::Named(id), args) => (id, args),
+            _ => return self.none_of(&ty, expr.span),
+        };
+        let owner = match read.of {
+            None => AttrOwner::Type,
+            Some(id) => {
+                if let Some(at) = self.field_at.get(&id) {
+                    AttrOwner::Field {
+                        ctor: at.ctor.clone(),
+                        field: at.name.clone(),
+                    }
+                } else if let Some(at) = self.ctor_at.get(&id) {
+                    AttrOwner::Constructor(at.name.clone())
+                } else {
+                    return self.none_of(&ty, expr.span);
+                }
+            }
+        };
+        let record = (self.cx.checked.derive_attrs.get(&type_def))
+            .and_then(|records| {
+                records.iter().find(|r| {
+                    r.trait_def == read.trait_def && r.attr == read.attr && r.owner == owner
+                })
+            })
+            .cloned();
+        let Some(record) = record else {
+            return self.none_of(&ty, expr.span);
+        };
+        // The type's parameters, as this instance has them.
+        let mut subst = self.subst.clone();
+        for (var, arg) in record.params.iter().zip(&type_args) {
+            subst.insert(*var, arg.clone());
+        }
+        let outer = std::mem::replace(&mut self.subst, subst);
+        let value = if self.cx.bodies.contains_key(&record.attr) {
+            let scheme = self.cx.checked.def_types[&record.attr].clone();
+            let used = hex_types::types::substitute(&record.ty, &self.subst);
+            let mut types = HashMap::new();
+            super::bind(&scheme.ty, &used, &mut types);
+            let func = self.cx.instance(record.attr, types, record.span);
+            let args: Vec<VarId> = record.args.iter().map(|a| self.expr(a)).collect();
+            let ret = match self.cx.unfold(&used) {
+                Type::Fun(_, ret) => self.cx.ty(&ret, record.span),
+                other => self.cx.ty(&other, record.span),
+            };
+            self.let_(ret, Value::Call(func, args))
+        } else if let Some(&global) = self.cx.globals.get(&record.attr) {
+            let stored = self.cx.ty(&record.ty, record.span);
+            self.let_(stored, Value::Global(global))
+        } else {
+            self.unit()
+        };
+        self.subst = outer;
+        self.some_of(&ty, value, expr.span)
     }
 }
 

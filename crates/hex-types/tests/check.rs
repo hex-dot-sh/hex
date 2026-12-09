@@ -3290,3 +3290,88 @@ fn types_that_ask_for_a_derive_are_checked_at_their_fields() {
          let ok = (u: user) => Encode.encode(u)\n"
     ));
 }
+
+#[test]
+fn derive_attributes_are_checked_where_they_are_written() {
+    // T409 (D329): an attribute of a derive written in Hex is checked as a
+    // call where the type writes it, with `'field` the field's type: an
+    // attribute in a place it does not go, an argument of the wrong type,
+    // and a field whose type does not meet the attribute's `where`, each
+    // pointing at the attribute; and the rules of the built-in derives
+    // (D177, D178).
+    insta::assert_snapshot!(dump(
+        r#"pub trait Size = { let size: self => int }
+impl Size for string = { let size = s => String.length(s) }
+pub trait Check = { let check: self => array<string> }
+pub derive Check for record = {
+  @attribute(Field)
+  let min: 'field => 'field = x => x
+  @attribute(Field)
+  let maxLength = (n: int): int where 'field: Size => n
+  @attribute(OptionalField)
+  let fallback: 'field => 'field = x => x
+  @attribute(Type)
+  let title: string => string = s => s
+  let check = value => Fields.map(value, f => f.name)
+}
+pub trait Order = { let order: self => int }
+pub derive Order for record = {
+  @attribute(Field)
+  let min: int => int = n => n
+  let order = _ => 0
+}
+@deriving(Check)
+@min(1)
+type user = {
+  @title("x") email: string,
+  @Check.min("three") age: int,
+  @maxLength(1) count: int,
+  @maxLength(2) name: string,
+  @fallback(1) level: int,
+  @fallback(1) rank?: int,
+  @Check.min(1) @Check.min(2) score: int,
+  @Check.max(1) other: int,
+}
+@deriving(Check, Order)
+type both = {@min(1) a: int, @Order.min(1) b: int}
+"#
+    ));
+}
+
+#[test]
+fn derive_attributes_are_declared_and_read_by_name() {
+    // T409 (D329): `@attribute(...)` names the places an attribute goes,
+    // and no attribute is named like a decorator of the language (D178);
+    // `f.attrs.x` reads one of its own block in its place, and
+    // `f.attrs.Other.x` one of another derive written in Hex.
+    insta::assert_snapshot!(dump(
+        r#"pub trait Check = { let check: self => array<string> }
+pub derive Check for record = {
+  @attribute
+  let bare = ()
+  @attribute(Field, Somewhere)
+  let odd = ()
+  @attribute(Field)
+  let noEq = ()
+  @attribute(Field)
+  let min: 'field => 'field = x => x
+  @attribute(Type)
+  let title: string => string = s => s
+  let check = value => Fields.map(value, f => {
+    let a = f.attrs.nope
+    let b = f.attrs.title
+    let c = self.attrs.Json.key
+    let d = f.attrs.Other.x
+    let e: option<int> = f.attrs.min
+    f.name
+  })
+}
+pub trait Other = { let other: self => int }
+pub derive Other for variant = {
+  @attribute(Constructor)
+  let x = ()
+  let other = _ => 0
+}
+"#
+    ));
+}

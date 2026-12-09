@@ -738,7 +738,7 @@ Satu per satu: semuanya menyentuh `hex-types`.
     varian rekursif, dan error decode), dengan kedua backend; snapshot
     `check` `derive_code_for_variants_is_checked_once` dan
     `variants_that_ask_for_a_derive_are_checked_at_their_payloads`.
-- [ ] **T409: Atribut buatan pengguna.** Skema atribut dideklarasikan
+- [x] **T409: Atribut buatan pengguna.** Skema atribut dideklarasikan
   derive (nama, tempat, tipe argumen) dan dicek lapisan refleksi; bentuk
   pendek (D177) dan nama dekorator bahasa yang dilindungi (D178) berlaku
   sebagai error di deklarasi derive. Argumen yang menyebut tipe, nilai
@@ -752,6 +752,38 @@ Satu per satu: semuanya menyentuh `hex-types`.
   error untuk atribut di tempat yang
   salah, argumen bertipe salah, dan atribut pada tipe field yang tidak
   memenuhi syaratnya (menunjuk atributnya).
+  Catatan hasil (2026-12-09):
+  - **Deklarasi:** `let` di blok derive yang diberi `@attribute(Type)`,
+    `Constructor`, `Field` atau `OptionalField` (boleh lebih dari satu).
+    Error: `@attribute` tanpa tempat, tempat yang tidak dikenal, dan nama
+    dekorator bahasa (D178; `attribute` masuk daftar itu). Atribut punya
+    `'field` sendiri. `where 'field: Size` boleh ditulis walau `'field`
+    tidak ada di tanda tangannya, dan tetap ada di skemanya, jadi tiap
+    pemakaian memintanya dari tipe field.
+  - **Di tipe:** dicek sebagai panggilan di tempatnya, dengan `'field`
+    tipe field (di `OptionalField`, tipe di dalam `option`) dan `self`
+    tipenya. Argumennya di-resolve sebagai ekspresi, jadi `@rule(isEmail)`
+    jalan. Bentuk pendek, dua derive yang sama-sama punya atributnya, dan
+    atribut yang ditulis dua kali memakai aturan derive bawaan (D177).
+    Error baru: tempat yang salah, atribut yang tidak ada di blok untuk
+    bentuk tipenya, dan `OptionalField` pada field yang tidak opsional.
+  - **Dibaca:** `f.attrs.x`, `c.attrs.x`, `self.attrs.x` bertipe
+    `option<R>`. Codegen menghitungnya di tempat (memanggil fungsi atribut
+    dengan argumen yang ditulis di tipe) atau memberi `None`, untuk kedua
+    backend. `f.attrs.Other.x` membaca atribut derive lain yang tertulis
+    dalam Hex. Parser menerima huruf besar setelah `.attrs`. Namanya
+    di-resolve setelah daftar item selesai dibaca, jadi derive itu boleh
+    ditulis di bawah. Derive itu harus terlihat (`pub`, `pub(package)` di
+    paket yang sama, atau file yang sama). Derive bawaan seperti `Json`
+    error dulu ("built into the compiler") sampai T413 memindahkannya ke
+    Hex.
+  - **Bertanya trait sebuah field** tidak dibuat: D154 memilih `@nested`
+    terang. **Jalur field** dibangun kode derive dari `f.name` (spec §8).
+  - Test: snapshot check `derive_attributes_are_checked_where_they_are_written`
+    (tiga error yang diminta, menunjuk atributnya) dan
+    `derive_attributes_are_declared_and_read_by_name`, parser
+    `the_attributes_of_another_derive_are_read_by_its_name`, e2e
+    `derive_attributes_written_in_hex` (Cranelift dan LLVM).
 - [ ] **T410: Codegen dan cache.** Operasi per field dibuka saat generik
   dijadikan konkret dan di-inline (T200), dengan Cranelift dan LLVM;
   kunci cache compile (D69) ikut berubah kalau kode derive berubah.

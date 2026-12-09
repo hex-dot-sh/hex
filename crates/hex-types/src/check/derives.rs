@@ -12,10 +12,12 @@ use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, Span};
 
 use super::{Checker, ImplRecord, ITEM_LEVEL};
-use crate::resolve::Ns;
+use crate::reflect::is_language_decorator;
+use crate::resolve::{AttrPlace, Ns, Place};
+use crate::resolve::{Derive, DeriveDecl};
 use crate::types::{
     substitute, CtorPayload, DeclBody, ImplHead, Mismatch, Param, Scheme, Traits, TyCon, TyVar,
-    Type,
+    Type, TypeDecl,
 };
 use crate::DefId;
 
@@ -118,8 +120,13 @@ impl Intrinsic {
 /// unrolls (T408).
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Unroll {
-    /// An intrinsic of `Fields`, once per field.
-    Field,
+    /// An intrinsic of `Fields`, once per field, with its parameter `f`,
+    /// its `'field`, and whether it is the `~optional` one.
+    Field {
+        param: Option<DefId>,
+        var: TyVar,
+        optional: bool,
+    },
     /// An intrinsic of `Constructors`, once per constructor, with its
     /// parameter `c`.
     Constructor {
@@ -150,6 +157,7 @@ pub struct DeriveCall {
 pub(super) struct DeriveState {
     self_var: TyVar,
     shape: DeriveShape,
+    trait_def: DefId,
     /// The definition of its `'field`.
     field_def: DefId,
     /// The traits its `where` asks of `'field`.
@@ -168,6 +176,51 @@ pub(super) struct DeriveRequest {
     /// For a variant, where each constructor's values by position are
     /// written, in order.
     payloads: Vec<Vec<Span>>,
+    /// The decorators of the type item, and those on the type's
+    /// constructors and fields, with where each is.
+    decorators: Vec<Decorator>,
+    uses: Vec<(AttrOwner, Decorator)>,
+}
+
+/// Where an attribute is written on a type (T409).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum AttrOwner {
+    Type,
+    Constructor(String),
+    /// A field, of the record or of a constructor's inline record.
+    Field {
+        ctor: Option<String>,
+        field: String,
+    },
+}
+
+/// An attribute of a derive written in Hex on a type, checked as a call
+/// (T409): what the code generator evaluates for `f.attrs.x`.
+#[derive(Clone, Debug)]
+pub struct AttrRecord {
+    pub trait_def: DefId,
+    pub owner: AttrOwner,
+    /// The attribute's definition, a function or a value of the block.
+    pub attr: DefId,
+    pub span: Span,
+    /// Its arguments, as written.
+    pub args: Vec<Expr>,
+    /// The attribute's type at this use: a function's, or the value's.
+    pub ty: Type,
+    /// The variables that stand for the type's parameters in `ty` and in
+    /// the types of `args`, in order.
+    pub params: Vec<TyVar>,
+}
+
+/// `f.attrs.x` and the others in a derive block (T409).
+#[derive(Clone, Copy, Debug)]
+pub struct AttrRead {
+    pub attr: DefId,
+    pub trait_def: DefId,
+    /// The `f` or `c` read from; `None` for `self`.
+    pub of: Option<DefId>,
+    /// The derive's `self`, the type that asks for it.
+    pub self_var: TyVar,
 }
 
 /// A field as a derive sees it: of a record, of a constructor's inline
@@ -248,6 +301,7 @@ impl Checker<'_> {
         self.derive = Some(DeriveState {
             self_var,
             shape: decl.shape,
+            trait_def,
             field_def: decl.field_type,
             bounds: decl.bounds.clone(),
             key: derive.trait_ref.span,
@@ -279,6 +333,37 @@ impl Checker<'_> {
                 .iter()
                 .any(|d| d.name.segments.len() == 1 && d.name.last().text == "attribute");
             let Some((member, ty)) = member else {
+                if attribute {
+                    // Generic in its own `'field`, which a use makes the
+                    // field's type (T409).
+                    self.type_vars.remove(&decl.field_type);
+                    self.let_binding(binding);
+                    let id = self.res.bindings.get(&name.span).copied();
+                    if let (Some(id), Some(Type::Var(var))) =
+                        (id, self.type_vars.get(&decl.field_type))
+                    {
+                        let var = *var;
+                        self.derive_attr_vars.insert(id, var);
+                        // A `where 'field: Size` of an attribute that its
+                        // signature does not show is kept in its scheme, so
+                        // each use asks it of the field's type.
+                        let traits = self.subst.traits(var);
+                        let declared = self.subst.declared(var).to_vec();
+                        if let Some(scheme) = self.out.def_types.get_mut(&id) {
+                            if !scheme.vars.contains(&var) {
+                                scheme.vars.push(var);
+                                if !traits.is_empty() {
+                                    scheme.bounds.push((var, traits));
+                                }
+                                for (t, args) in declared {
+                                    scheme.declared.push((var, t, args));
+                                }
+                            }
+                        }
+                    }
+                    self.type_vars.remove(&decl.field_type);
+                    continue;
+                }
                 if !attribute {
                     let names: Vec<String> = (sig.members.iter())
                         .map(|(id, _)| format!("`{}`", self.res.def(*id).name))
@@ -604,7 +689,7 @@ impl Checker<'_> {
         let mut found = None;
         for scope in self.derive_scopes.iter().rev() {
             match scope {
-                Some(Unroll::Field) => {}
+                Some(Unroll::Field { .. }) => {}
                 Some(Unroll::Constructor { param, intrinsic }) => {
                     if id.is_some() && *param == id {
                         found = Some(*intrinsic);
@@ -748,7 +833,24 @@ impl Checker<'_> {
         params.push(Param::positional(param));
         let expected = Type::Fun(params, Box::new(ret));
         let errors = self.out.diagnostics.len();
-        self.derive_next = Some(Unroll::Field);
+        let f = match &function.kind {
+            ExprKind::Function(lambda) => (lambda.params.iter())
+                .rev()
+                .find_map(|p| match &p.kind {
+                    ParamKind::Positional { pattern, .. } => Some(pattern),
+                    _ => None,
+                })
+                .and_then(|pattern| match &pattern.kind {
+                    PatternKind::Var(name) => self.res.bindings.get(&name.span).copied(),
+                    _ => None,
+                }),
+            _ => None,
+        };
+        self.derive_next = Some(Unroll::Field {
+            param: f,
+            var: field,
+            optional,
+        });
         let found = self.expr_hinted(function, &expected);
         self.derive_next = None;
         self.expect(&found, function.span, &expected, None);
@@ -833,7 +935,13 @@ impl Checker<'_> {
     /// The `impl` of `trait_def` that `@deriving` at `span` asks for the
     /// type `def`, from the derive written in Hex: generic in the type's
     /// parameters, which need what the derive's `where` asks (D152).
-    pub(super) fn user_derive_head(&mut self, trait_def: DefId, def: &TypeDef, span: Span) {
+    pub(super) fn user_derive_head(
+        &mut self,
+        trait_def: DefId,
+        def: &TypeDef,
+        decorators: &[Decorator],
+        span: Span,
+    ) {
         let Some(&id) = self.res.bindings.get(&def.name.span) else {
             return;
         };
@@ -973,8 +1081,44 @@ impl Checker<'_> {
                 .collect(),
             _ => Vec::new(),
         };
+        let mut uses: Vec<(AttrOwner, Decorator)> = (decorators.iter())
+            .map(|d| (AttrOwner::Type, d.clone()))
+            .collect();
+        let fields_of = |entries: &[RecordEntry], ctor: Option<String>| {
+            (entries.iter())
+                .filter_map(|e| match e {
+                    RecordEntry::Field(field) => Some(field),
+                    _ => None,
+                })
+                .flat_map(|field| {
+                    let ctor = ctor.clone();
+                    (field.decorators.iter()).map(move |d| {
+                        let owner = AttrOwner::Field {
+                            ctor: ctor.clone(),
+                            field: field.name.text.clone(),
+                        };
+                        (owner, d.clone())
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        match &def.body {
+            TypeBody::Record(entries) => uses.extend(fields_of(entries, None)),
+            TypeBody::Variant(ctors) => {
+                for c in ctors {
+                    let owner = AttrOwner::Constructor(c.name.text.clone());
+                    uses.extend((c.decorators.iter()).map(|d| (owner.clone(), d.clone())));
+                    if let Some(Payload::Record(entries)) = &c.payload {
+                        uses.extend(fields_of(entries, Some(c.name.text.clone())));
+                    }
+                }
+            }
+            TypeBody::Alias(_) => {}
+        }
         self.derive_requests.push(DeriveRequest {
             payloads,
+            decorators: decorators.to_vec(),
+            uses,
             type_def: id,
             trait_def,
             key: (self.res.user_derives.iter())
@@ -998,6 +1142,7 @@ impl Checker<'_> {
             let Some(type_decl) = self.out.types.get(&request.type_def).cloned() else {
                 continue;
             };
+            self.attribute_uses(&request, &decl, &type_decl);
             let fields: Vec<Seen> = match &type_decl.body {
                 DeclBody::Record(fields) => (fields.iter())
                     .map(|f| Seen {
@@ -1175,6 +1320,551 @@ impl Checker<'_> {
                 );
             }
         }
+    }
+
+    /// `@written` at `place`, an attribute of the derive written in Hex for
+    /// `trait_def` (T409): one of its block has it, for this place. Whether
+    /// an `OptionalField` one is on an optional field is checked with the
+    /// fields (see `derive_requests`).
+    pub(super) fn user_attribute_place(
+        &mut self,
+        written: &str,
+        namespace: &str,
+        trait_def: DefId,
+        place: Place,
+        span: Span,
+    ) {
+        let attribute = written.rsplit('.').next().unwrap_or(written);
+        let found = self.res.user_attributes(trait_def, attribute);
+        if found.is_empty() {
+            let mut names: Vec<String> = Vec::new();
+            for block in self.res.derive_blocks(trait_def) {
+                for a in &block.attributes {
+                    let name = format!("`@{namespace}.{}`", a.name);
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+            }
+            let help = match names.as_slice() {
+                [] => format!("`{namespace}` has no attributes"),
+                [one] => format!("its attribute is {one}"),
+                [init @ .., last] => format!("its attributes are {} and {last}", init.join(", ")),
+            };
+            self.report(
+                Diagnostic::error(format!("unknown attribute `@{written}`"), span)
+                    .with_label(format!("not an attribute of `{namespace}`"))
+                    .with_help(help),
+            );
+            return;
+        }
+        let fits = |p: &AttrPlace| match place {
+            Place::Type => *p == AttrPlace::Type,
+            Place::Constructor => *p == AttrPlace::Constructor,
+            Place::Field => matches!(p, AttrPlace::Field | AttrPlace::OptionalField),
+        };
+        if (found.iter()).any(|(_, a)| a.places.iter().any(fits)) {
+            return;
+        }
+        let here = match place {
+            Place::Type => "not on the type",
+            Place::Constructor => "not on a constructor",
+            Place::Field => "not on a field",
+        };
+        let first = found[0]
+            .1
+            .places
+            .first()
+            .copied()
+            .unwrap_or(AttrPlace::Field);
+        let (goes, help) = match first {
+            AttrPlace::Type => (
+                "goes on the type".to_string(),
+                format!("write `@{written}` on the line above the type"),
+            ),
+            AttrPlace::Constructor => (
+                "goes on a constructor".to_string(),
+                format!("write it before a constructor, as in `| @{written} Home`"),
+            ),
+            AttrPlace::Field | AttrPlace::OptionalField => (
+                "goes on a field".to_string(),
+                format!("write it before a field, as in `@{written} name: t`"),
+            ),
+        };
+        self.report(
+            Diagnostic::error(format!("`@{written}` {goes}"), span)
+                .with_label(here)
+                .with_help(help),
+        );
+    }
+
+    /// The attributes of the derive of `request` on its type (T409): each
+    /// is in a place its `@attribute` names, once, and is checked as a
+    /// call where it is written, with `'field` the field's type and `self`
+    /// the type; the code generator evaluates it for `f.attrs.x`.
+    fn attribute_uses(&mut self, request: &DeriveRequest, decl: &DeriveDecl, type_decl: &TypeDecl) {
+        let trait_def = request.trait_def;
+        let derives = self.res.derives(&request.decorators);
+        let params: Vec<TyVar> = (type_decl.params.iter())
+            .map(|p| {
+                let [name] = self.show(&[&Type::Var(*p)]).try_into().expect("one");
+                let Type::Var(var) = self.subst.fresh_rigid(&name, ITEM_LEVEL) else {
+                    unreachable!("a variable");
+                };
+                var
+            })
+            .collect();
+        let map: std::collections::HashMap<TyVar, Type> = (type_decl.params.iter().copied())
+            .zip(params.iter().map(|v| Type::Var(*v)))
+            .collect();
+        let for_type = Type::Con(
+            TyCon::Named(request.type_def),
+            params.iter().map(|v| Type::Var(*v)).collect(),
+        );
+        let mut seen: Vec<(AttrOwner, DefId)> = Vec::new();
+        for (owner, decorator) in &request.uses {
+            let segments = &decorator.name.segments;
+            let name = segments.last().map(|n| n.text.as_str()).unwrap_or("");
+            let ours = if crate::resolve::is_namespaced(decorator) {
+                (self.res.attribute_uses.get(&decorator.span))
+                    .and_then(|id| self.res.derive_of(*id))
+                    == Some(Derive::User(trait_def))
+            } else if segments.len() == 1 && !is_language_decorator(name) {
+                matches!(
+                    self.res.short_owners(&derives, name)[..],
+                    [(_, Derive::User(t), _)] if t == trait_def
+                )
+            } else {
+                false
+            };
+            if !ours {
+                continue;
+            }
+            let Some(attr) = (decl.attributes.iter()).find(|a| a.name == name).cloned() else {
+                if self.res.user_attributes(trait_def, name).is_empty() {
+                    // No block has it: reported as unknown.
+                    continue;
+                }
+                let trait_name = self.res.def(trait_def).name.clone();
+                let shape = decl.shape.word();
+                self.report(
+                    Diagnostic::error(
+                        format!("`@{name}` is not an attribute of `derive {trait_name} for {shape}`"),
+                        decorator.span,
+                    )
+                    .with_label(format!("`{}` is a {shape}", type_decl.name))
+                    .with_help(format!(
+                        "the derive of `{trait_name}` for another shape has `@{name}`; remove it here"
+                    )),
+                );
+                continue;
+            };
+            // In a place it does not go: reported with the decorators.
+            let fits = match owner {
+                AttrOwner::Type => attr.places.contains(&AttrPlace::Type),
+                AttrOwner::Constructor(_) => attr.places.contains(&AttrPlace::Constructor),
+                AttrOwner::Field { .. } => (attr.places.iter())
+                    .any(|p| matches!(p, AttrPlace::Field | AttrPlace::OptionalField)),
+            };
+            if !fits {
+                continue;
+            }
+            // The field's type, as the attribute sees it.
+            let mut field_ty = None;
+            if let AttrOwner::Field { ctor, field } = owner {
+                let Some(found) = self.field_of_owner(type_decl, ctor.as_deref(), field) else {
+                    continue;
+                };
+                let ty = substitute(&found.ty, &map);
+                let held = match &ty {
+                    Type::Con(TyCon::Option, args) if args.len() == 1 && !found.optional => {
+                        Some(args[0].clone())
+                    }
+                    _ if found.optional => Some(ty.clone()),
+                    _ => None,
+                };
+                let whole = if found.optional {
+                    Type::Con(TyCon::Option, vec![ty.clone()])
+                } else {
+                    ty
+                };
+                let place = match (&held, attr.places.contains(&AttrPlace::OptionalField)) {
+                    (Some(_), true) => AttrPlace::OptionalField,
+                    _ if attr.places.contains(&AttrPlace::Field) => AttrPlace::Field,
+                    _ => AttrPlace::OptionalField,
+                };
+                field_ty = match (place, held) {
+                    (AttrPlace::OptionalField, Some(held)) => Some(held),
+                    (AttrPlace::OptionalField, None) => {
+                        self.report(
+                            Diagnostic::error(
+                                format!("`@{name}` goes on an optional field"),
+                                decorator.span,
+                            )
+                            .with_label(format!("`{field}` is not optional"))
+                            .with_help(format!(
+                                "write it on a field `{field}?: t` or of an `option` type"
+                            )),
+                        );
+                        continue;
+                    }
+                    _ => Some(whole),
+                };
+            }
+            if seen.contains(&(owner.clone(), attr.def)) {
+                self.report(
+                    Diagnostic::error(format!("`@{name}` is written twice here"), decorator.span)
+                        .with_label("written again")
+                        .with_help("remove one of them"),
+                );
+                continue;
+            }
+            seen.push((owner.clone(), attr.def));
+            let Some(scheme) = self.out.def_types.get(&attr.def).cloned() else {
+                continue;
+            };
+            let mut fresh = self.subst.fresh_map(&scheme, Some(decorator.span));
+            if let Some(&self_var) = self.derive_selves.get(&decl.self_type) {
+                fresh.insert(self_var, for_type.clone());
+            }
+            let ty = substitute(&scheme.ty, &fresh);
+            if let (Some(field_ty), Some(var)) = (&field_ty, self.derive_attr_vars.get(&attr.def)) {
+                let wanted = fresh.get(var).cloned().unwrap_or(Type::Var(*var));
+                let origin = super::Origin::new(
+                    attr.span,
+                    "the attribute's `'field` is the type of the field it is on",
+                );
+                self.expect(field_ty, decorator.span, &wanted, origin);
+            }
+            let args = decorator.args.clone().unwrap_or_default();
+            match self.subst.shallow(&ty) {
+                Type::Fun(params, _) => {
+                    let positional: Vec<&Param> =
+                        params.iter().filter(|p| p.label.is_none()).collect();
+                    let required = params.iter().filter(|p| !p.optional && p.label.is_none());
+                    if decorator.args.is_none()
+                        || args.len() < required.count()
+                        || args.len() > positional.len()
+                    {
+                        let wanted = positional.len();
+                        self.report(
+                            Diagnostic::error(
+                                format!(
+                                    "`@{name}` takes {wanted} argument{}",
+                                    if wanted == 1 { "" } else { "s" }
+                                ),
+                                decorator.span,
+                            )
+                            .with_label(format!("{} given", args.len()))
+                            .with_help(format!(
+                                "write `@{name}(...)` with the arguments of `{name}` in the derive"
+                            )),
+                        );
+                        for arg in &args {
+                            self.expr(arg);
+                        }
+                        continue;
+                    }
+                    for (arg, param) in args.iter().zip(positional) {
+                        let found = self.expr_hinted(arg, &param.ty);
+                        let origin = super::Origin::new(attr.span, "the attribute's parameter");
+                        self.expect(&found, arg.span, &param.ty, origin);
+                    }
+                }
+                _ if !args.is_empty() || decorator.args.is_some() => {
+                    self.report(
+                        Diagnostic::error(format!("`@{name}` takes no arguments"), decorator.span)
+                            .with_label("nothing goes in the parentheses")
+                            .with_help(format!(
+                                "write `@{name}` alone: it is a value of the derive"
+                            )),
+                    );
+                    for arg in &args {
+                        self.expr(arg);
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            let ty = self.subst.resolve(&ty);
+            self.out
+                .derive_attrs
+                .entry(request.type_def)
+                .or_default()
+                .push(AttrRecord {
+                    trait_def,
+                    owner: owner.clone(),
+                    attr: attr.def,
+                    span: decorator.span,
+                    args,
+                    ty,
+                    params: params.clone(),
+                });
+        }
+    }
+
+    /// The field `field` of the type `type_decl`, or of its constructor
+    /// `ctor`'s inline record.
+    fn field_of_owner(
+        &self,
+        type_decl: &TypeDecl,
+        ctor: Option<&str>,
+        field: &str,
+    ) -> Option<crate::types::FieldType> {
+        let fields = match (ctor, &type_decl.body) {
+            (None, DeclBody::Record(fields)) => fields.clone(),
+            (Some(ctor), DeclBody::Variant(ctors)) => {
+                let id = ctors.iter().find(|c| c.name == ctor)?.id;
+                match &self.out.types.get(&id)?.body {
+                    DeclBody::Record(fields) => fields.clone(),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        fields.into_iter().find(|f| f.name == field)
+    }
+
+    /// `f.attrs.x`, `c.attrs.x` or `self.attrs.x` at `span` in a derive
+    /// block (T409): an `option` of what the attribute `x` of this derive
+    /// gives where it is written, `None` where it is not. `None` (of Rust)
+    /// where `value` is not `attrs` of one of them.
+    pub(super) fn derive_attr_read(
+        &mut self,
+        span: Span,
+        value: &Expr,
+        name: &Name,
+    ) -> Option<Type> {
+        let state = self.derive.clone()?;
+        // `f.attrs.x`, or `f.attrs.Json.x` for the attributes of another
+        // derive.
+        let (base, other) = match crate::resolve::attrs_of_derive(value) {
+            Some((base, derive)) => (base, Some(derive)),
+            None => {
+                let ExprKind::Field {
+                    value: base,
+                    name: attrs,
+                } = &value.kind
+                else {
+                    return None;
+                };
+                if attrs.text != "attrs" {
+                    return None;
+                }
+                (&**base, None)
+            }
+        };
+        // Who reads: `self`, or the `f` or `c` of an unrolled function.
+        let (of, place, field) = if crate::resolve::is_self(base) {
+            (None, AttrPlace::Type, None)
+        } else {
+            let ExprKind::Var(path) = &base.kind else {
+                return None;
+            };
+            let id = *self.res.uses.get(&path.last().span)?;
+            let mut found = None;
+            for scope in self.derive_scopes.iter().rev() {
+                match scope {
+                    Some(Unroll::Field {
+                        param,
+                        var,
+                        optional,
+                    }) if *param == Some(id) => {
+                        found = Some((AttrPlace::Field, Some((*var, *optional))));
+                        break;
+                    }
+                    Some(Unroll::Constructor { param, .. }) if *param == Some(id) => {
+                        found = Some((AttrPlace::Constructor, None));
+                        break;
+                    }
+                    Some(_) => {}
+                    None => break,
+                }
+            }
+            let Some((place, field)) = found else {
+                // Not the parameter of a function given to an intrinsic,
+                // or used in another function: the field lookup says so.
+                return None;
+            };
+            (Some(id), place, field)
+        };
+        let own = self.res.user_derives.get(&state.key).cloned()?;
+        let (decl, trait_def) = match other {
+            None => (own, state.trait_def),
+            Some(derive) => match self.other_derive(&own, derive) {
+                Some(found) => found,
+                None => return Some(Type::Error),
+            },
+        };
+        let text = &name.text;
+        let Some(attr) = decl.attributes.iter().find(|a| a.name == *text).cloned() else {
+            let trait_name = self.res.def(trait_def).name.clone();
+            let names: Vec<String> = decl
+                .attributes
+                .iter()
+                .map(|a| format!("`{}`", a.name))
+                .collect();
+            let help = match names.as_slice() {
+                [] => format!(
+                    "declare it in this block: `@attribute(Field)` before `let {text} = ...`"
+                ),
+                [one] => format!("the attribute of this derive is {one}"),
+                [init @ .., last] => format!(
+                    "the attributes of this derive are {} and {last}",
+                    init.join(", ")
+                ),
+            };
+            self.report(
+                Diagnostic::error(
+                    format!("this derive of `{trait_name}` has no attribute `{text}`"),
+                    name.span,
+                )
+                .with_label("not an attribute of this block")
+                .with_help(help),
+            );
+            return Some(Type::Error);
+        };
+        let fits = match place {
+            AttrPlace::Field => attr
+                .places
+                .iter()
+                .any(|p| matches!(p, AttrPlace::Field | AttrPlace::OptionalField)),
+            other => attr.places.contains(&other),
+        };
+        let only_optional = !attr.places.contains(&AttrPlace::Field)
+            && attr.places.contains(&AttrPlace::OptionalField);
+        let wrong = if !fits {
+            let goes: Vec<&str> = (attr.places.iter())
+                .map(|p| match p {
+                    AttrPlace::Type => "the type",
+                    AttrPlace::Constructor => "a constructor",
+                    AttrPlace::Field => "a field",
+                    AttrPlace::OptionalField => "an optional field",
+                })
+                .collect();
+            let here = match place {
+                AttrPlace::Type => "the type",
+                AttrPlace::Constructor => "a constructor",
+                _ => "a field",
+            };
+            Some(format!(
+                "`@{text}` goes on {}, not on {here}",
+                goes.join(" or ")
+            ))
+        } else if only_optional && matches!(field, Some((_, false))) {
+            Some(format!(
+                "`@{text}` goes on an optional field, which `~optional=f => ...` is given"
+            ))
+        } else {
+            None
+        };
+        if let Some(label) = wrong {
+            self.report(
+                Diagnostic::error(format!("`{text}` cannot be read here"), name.span)
+                    .with_label(label)
+                    .with_help(match attr.places.first() {
+                        Some(AttrPlace::Type) => format!("read it as `self.attrs.{text}`"),
+                        Some(AttrPlace::Constructor) => format!(
+                            "read it as `c.attrs.{text}`, in a function given to `Constructors`"
+                        ),
+                        Some(AttrPlace::OptionalField) => format!(
+                            "read it as `f.attrs.{text}`, in the function given to `~optional=`"
+                        ),
+                        _ => {
+                            format!("read it as `f.attrs.{text}`, in a function given to `Fields`")
+                        }
+                    }),
+            );
+            return Some(Type::Error);
+        }
+        let scheme = self.out.def_types.get(&attr.def).cloned()?;
+        let mut fresh = self.subst.fresh_map(&scheme, None);
+        if let Some(&var) = self.derive_selves.get(&decl.self_type) {
+            fresh.insert(var, Type::Var(state.self_var));
+        }
+        if let (Some((var, optional)), Some(attr_var)) =
+            (field, self.derive_attr_vars.get(&attr.def).copied())
+        {
+            let held = Type::Var(var);
+            let seen = if optional && !only_optional {
+                Type::Con(TyCon::Option, vec![held])
+            } else {
+                held
+            };
+            fresh.insert(attr_var, seen);
+        }
+        let ty = substitute(&scheme.ty, &fresh);
+        let given = match ty {
+            Type::Fun(_, ret) => *ret,
+            other => other,
+        };
+        self.out.derive_attr_reads.insert(
+            span,
+            AttrRead {
+                attr: attr.def,
+                trait_def,
+                of,
+                self_var: state.self_var,
+            },
+        );
+        Some(Type::Con(TyCon::Option, vec![given]))
+    }
+
+    /// The block of the derive named `name` in `f.attrs.Json.x`, for the
+    /// shape of `own`, and its trait (T409): a derive written in Hex that
+    /// `own` may see, as it would be seen in `@deriving`.
+    fn other_derive(&mut self, own: &DeriveDecl, name: &Name) -> Option<(DeriveDecl, DefId)> {
+        // Not found: the resolver reported it.
+        let id = *self.res.attr_derive_uses.get(&name.span)?;
+        let text = &name.text;
+        let Some(Derive::User(trait_def)) = self.res.derive_of(id) else {
+            let help = match self.res.derive_of(id) {
+                Some(_) => format!(
+                    "`{text}` is built into the compiler, and its attributes are read only by it"
+                ),
+                None => format!("`{text}` declares no derive; name one as `@deriving` does"),
+            };
+            self.report(
+                Diagnostic::error(
+                    format!("`{text}` is not a derive written in Hex"),
+                    name.span,
+                )
+                .with_label("its attributes cannot be read here")
+                .with_help(help),
+            );
+            return None;
+        };
+        let blocks: Vec<DeriveDecl> = (self.res.derive_blocks(trait_def).into_iter())
+            .filter(|d| d.shape == own.shape)
+            .cloned()
+            .collect();
+        let Some(block) = blocks.first().cloned() else {
+            let shape = own.shape.word();
+            self.report(
+                Diagnostic::error(format!("`{text}` has no derive for a {shape}"), name.span)
+                    .with_label("so no type that asks for this derive has its attributes")
+                    .with_help(format!(
+                        "read the attributes of a derive with a `for {shape}` block"
+                    )),
+            );
+            return None;
+        };
+        let seen = block.file == own.file
+            || block.visibility == Visibility::Public
+            || (block.visibility == Visibility::Package && block.package == own.package);
+        if !seen {
+            self.report(
+                Diagnostic::error(format!("the derive of `{text}` is private"), name.span)
+                    .with_label("its attributes are read only where it can be asked for")
+                    .with_help(format!(
+                        "mark it `pub derive {} for {}` to let other derives read them",
+                        self.res.def(trait_def).name,
+                        own.shape.word()
+                    )),
+            );
+            return None;
+        }
+        Some((block, trait_def))
     }
 }
 
