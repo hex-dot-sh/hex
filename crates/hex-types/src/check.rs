@@ -195,6 +195,9 @@ pub struct Checked {
     /// The calls of the intrinsics of `Fields` in derive blocks, by span,
     /// which the code generator unrolls for each field (F1).
     pub derive_calls: HashMap<Span, derives::DeriveCall>,
+    /// `self.name` in derive blocks, by span, with the block's `self`
+    /// (T408).
+    pub derive_names: HashMap<Span, TyVar>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -282,6 +285,8 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         derive_fields: HashSet::new(),
         derive_optional: HashMap::new(),
         derive_requests: Vec::new(),
+        derive_scopes: Vec::new(),
+        derive_next: None,
     };
     checker.prelude();
     // Each file after the files it uses (D14); `opaque` aliases match their
@@ -522,6 +527,12 @@ struct Checker<'a> {
     /// The types that ask for a derive written in Hex, whose fields are
     /// checked against its `where` once every block is checked.
     derive_requests: Vec<derives::DeriveRequest>,
+    /// In a derive block, one entry per function being checked: what it
+    /// is given to, or `None` for an ordinary function, which the code
+    /// generator does not unroll (T408).
+    derive_scopes: Vec<Option<derives::Unroll>>,
+    /// What the next function checked is given to.
+    derive_next: Option<derives::Unroll>,
 }
 
 /// What [`Checker::impl_head`] leaves for [`Checker::impl_item`].
@@ -3776,13 +3787,15 @@ impl Checker<'_> {
             TypeBody::Alias(_) => {}
             TypeBody::Record(entries) => {
                 let fields = self.field_types(entries);
-                // The fields of `Fields.field` are read only from the `f`
-                // of a derive, whose type is known, so `x.name` elsewhere
-                // never finds them.
+                // The fields of `Fields.field` and `Constructors.constructor`
+                // are read only from the `f` and `c` of a derive, whose type
+                // is known, so `x.name` elsewhere never finds them.
                 let file = self.res.def(id).file;
                 let derive_only = self.res.stdlib_files.contains(&file)
-                    && self.res.file_modules.get(file as usize).map(String::as_str)
-                        == Some("Fields");
+                    && matches!(
+                        self.res.file_modules.get(file as usize).map(String::as_str),
+                        Some("Fields" | "Constructors")
+                    );
                 for field in fields.iter().filter(|_| !derive_only) {
                     self.fields.entry(field.name.clone()).or_default().push(id);
                 }
@@ -5545,6 +5558,9 @@ impl Checker<'_> {
                 self.record(expr.span, spread.as_deref(), fields, hint)
             }
             ExprKind::Field { value, name } => {
+                if let Some(ty) = self.derive_self_field(expr.span, value, name) {
+                    return ty;
+                }
                 let ty = self.expr(value);
                 self.field(&ty, name)
             }
@@ -5816,6 +5832,18 @@ impl Checker<'_> {
     /// whose parameter type is known, unannotated parameters and the body
     /// take their types from it, so the body can already use them.
     fn function(&mut self, function: &Function, hint: Option<Type>) -> Type {
+        if self.derive.is_none() {
+            return self.function_body(function, hint);
+        }
+        let unroll = self.derive_next.take();
+        self.derive_scopes.push(unroll);
+        let ty = self.function_body(function, hint);
+        self.derive_scopes.pop();
+        ty
+    }
+
+    /// [`Checker::function`], in or out of a derive block.
+    fn function_body(&mut self, function: &Function, hint: Option<Type>) -> Type {
         // Only the outermost function: closures in a test are not tests.
         let test = std::mem::take(&mut self.test_function);
         self.bounds(function);

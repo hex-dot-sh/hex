@@ -37,7 +37,7 @@ pub const STDLIB_MODULES: &[&str] = &[
     "Fs", "File", "Path", "Env", "Process", "Time", "Duration", "Console", "Log", "Net", "Dns",
     "Dgram", "Http", "Tls", "Url", "Html", "Attr", "Htmx", "Form", "Json", "Toml", "Mime", "Regex",
     "Compress", "Crypto", "Flag", "Test", "Bench", "Sql", "Task", "Shared", "Channel", "Arena",
-    "SharedMap", "Type", "Fields",
+    "SharedMap", "Type", "Fields", "Constructors",
 ];
 
 /// The modules of the standard library that only a test file may name:
@@ -1116,6 +1116,9 @@ struct Resolver<'a> {
     /// Where `self` may name a type: in a trait, the trait's `self`; in an
     /// `impl`, the type it is for (T99).
     self_type: SelfType,
+    /// Inside a derive block, where `self.name` reads the name of the type
+    /// that asks for the derive (T408).
+    in_derive: bool,
     /// The `module` items being resolved, innermost last.
     module_stack: Vec<DefId>,
     /// The offset in the main file whose scope completion asks for.
@@ -1211,6 +1214,7 @@ impl<'a> Resolver<'a> {
             library: Vec::new(),
             with_examples: Vec::new(),
             self_type: SelfType::Nothing,
+            in_derive: false,
             module_stack: Vec::new(),
             probe: None,
             root_is_prelude: false,
@@ -2984,7 +2988,9 @@ impl<'a> Resolver<'a> {
         // One written away from its trait counts for no trait.
         let trait_def = trait_def.filter(|t| self.derive_place(*t, derive, module, head));
         let outer = std::mem::replace(&mut self.self_type, SelfType::Impl(self_id));
+        let outer_derive = std::mem::replace(&mut self.in_derive, true);
         self.items(&derive.items, top_level);
+        self.in_derive = outer_derive;
         self.self_type = outer;
         self.type_vars = outer_vars;
         let members = (derive.items.iter())
@@ -3952,6 +3958,22 @@ impl<'a> Resolver<'a> {
                 self.expr(callee);
                 self.args(args);
             }
+            // `self.name` in a derive: the checker reads it (T408).
+            ExprKind::Field { value, .. } if self.in_derive && is_self(value) => {}
+            ExprKind::Field { value, name } if is_self(value) => {
+                let text = &name.text;
+                self.report(
+                    Diagnostic::error(
+                        format!("`self.{text}` is read only in a derive"),
+                        value.span,
+                    )
+                    .with_label("`self` is a type here, not a value")
+                    .with_help(
+                        "`self.name` is the name of the type that asks for a derive, \
+                             inside a `derive` block; elsewhere, write the name itself",
+                    ),
+                );
+            }
             ExprKind::Field { value, .. } | ExprKind::Try(value) => self.expr(value),
             ExprKind::Index { value, index } => {
                 self.expr(value);
@@ -4546,4 +4568,9 @@ pub fn is_namespaced(decorator: &Decorator) -> bool {
             .chars()
             .next()
             .is_some_and(|c| c.is_ascii_uppercase())
+}
+
+/// Whether `expr` is `self`, as in `self.name` in a derive block.
+pub fn is_self(expr: &Expr) -> bool {
+    matches!(&expr.kind, ExprKind::Var(path) if path.segments.len() == 1 && path.last().text == "self")
 }

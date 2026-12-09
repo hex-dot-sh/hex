@@ -1,0 +1,80 @@
+/***
+The constructors of a variant, as a derive reads and builds them
+(reference §8, D329). These functions are written only in a
+`derive ... for variant` block: there the function each is given is
+unrolled into code for each constructor of the type that asks for the
+derive, so nothing is left to read while the program runs.
+
+Inside the function, `c.name` is the constructor's name, `c.index` its
+place, and `c.payload` what it carries: `None`, `Tuple` or `Record`. Its
+payload is read and built as fields: `Fields.map(c, f => ...)` and
+`Fields.fold(c, ...)` in `match`, and `Fields.build(c, f => ...)` and
+`Fields.tryBuild(c, ...)`, which give a value of the variant made with
+`c`. The values of a payload by position are named `"0"`, `"1"` and so
+on.
+
+## Examples
+
+```hex ignore
+pub trait Encode = { let encode: self => Json.t }
+
+pub derive Encode for variant where 'field: Encode = {
+  let encode = value =>
+    Constructors.match(value, c =>
+      Json.object([
+        ("tag", Json.string(c.name)),
+        ("value", Json.array(Fields.map(c, f => Encode.encode(f.value)), x => x)),
+      ]))
+}
+```
+*/
+
+/**
+What a constructor carries: nothing, values by position, or a record.
+*/
+pub type payload = None | Tuple | Record
+
+/**
+A constructor, as the functions of this module give it: `name`, `index`
+and `payload`.
+*/
+pub type constructor = {name: string, index: int, payload: payload}
+
+/**
+`match(value, c)` returns `c` of the constructor of `value`, in which
+`Fields.map(c, ...)` and `Fields.fold(c, ...)` read its payload. Written
+only in a derive.
+
+## Examples
+
+```hex ignore
+let tag = value => Constructors.match(value, c => c.name)
+```
+*/
+pub let match: ('a, constructor => 'b) => 'b
+
+/**
+`find(name, c)` returns `Some` of `c` of the constructor named `name`, in
+which `Fields.build(c, ...)` and `Fields.tryBuild(c, ...)` make a value
+with it, or `None` when no constructor has that name. Written only in a
+derive.
+
+## Examples
+
+```hex ignore
+let ofName = name => Constructors.find(name, c => Fields.build(c, _ => Empty.empty()))
+```
+*/
+pub let find: (string, constructor => 'b) => option<'b>
+
+/**
+`list(c)` returns an array of `c` of each constructor, without a value.
+Written only in a derive.
+
+## Examples
+
+```hex ignore
+let names = () => Constructors.list(c => c.name)
+```
+*/
+pub let list: (constructor => 'b) => array<'b>

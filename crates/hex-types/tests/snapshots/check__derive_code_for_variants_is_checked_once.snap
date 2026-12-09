@@ -1,0 +1,68 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"pub trait Encode = {\\n  let encode: self => Json.t\\n}\\n\\\n         pub derive Encode for record = {\\n\\\n         \\x20 let encode = value => Constructors.match(value, c => Json.null)\\n\\\n         }\\n\\\n         pub derive Encode for variant = {\\n\\\n         \\x20 let encode = value => {\\n\\\n         \\x20   let _ = Fields.map(value, f => f.name)\\n\\\n         \\x20   let _ = Constructors.match(value, c => [1]->Array.map(_ => Fields.list(c, f => f.name)))\\n\\\n         \\x20   let _ = Constructors.find(\\\"Dot\\\", c => Fields.map(c, f => f.name))\\n\\\n         \\x20   let _ = Constructors.find(1, c => c.name)\\n\\\n         \\x20   let _ = value.radius\\n\\\n         \\x20   let _ = self.size\\n\\\n         \\x20   let _ = Constructors.match(value, c => (c.name, c.index, Fields.list(c, f => f.name)))\\n\\\n         \\x20   Json.string(self.name)\\n\\\n         \\x20 }\\n\\\n         }\\n\\\n         let outside = (x: int) => self.name\\n\")"
+---
+outside: int => _
+
+error: `self.name` is read only in a derive
+  --> test.hex:19:27
+   |
+19 | let outside = (x: int) => self.name
+   |                           ^^^^ `self` is a type here, not a value
+   |
+   = help: `self.name` is the name of the type that asks for a derive, inside a `derive` block; elsewhere, write the name itself
+
+error: `Constructors.match` is written in a derive for a variant
+ --> test.hex:5:25
+  |
+5 |   let encode = value => Constructors.match(value, c => Json.null)
+  |                         ^^^^^^^^^^^^^^^^^^ this derive is for a record
+  |
+  = help: a record has fields and no constructors: read them with `Fields.map(value, f => ...)`
+
+error: `Fields.map` reads the payload of a constructor here
+ --> test.hex:9:24
+  |
+9 |     let _ = Fields.map(value, f => f.name)
+  |                        ^^^^^ not the `c` of a function given to `Constructors`
+  |
+  = help: a variant's fields are those of each constructor: write `Constructors.match(value, c => Fields.map(c, f => ...))`, with no other function between them
+
+error: `Fields.list` reads the payload of a constructor here
+  --> test.hex:10:76
+   |
+10 |     let _ = Constructors.match(value, c => [1]->Array.map(_ => Fields.list(c, f => f.name)))
+   |                                                                            ^ not the `c` of a function given to `Constructors`
+   |
+   = help: a variant's fields are those of each constructor: write `Constructors.match(value, c => Fields.list(c, f => ...))`, with no other function between them
+
+error: `Fields.map` reads a value, and the `c` of `Constructors.find` has none
+  --> test.hex:11:54
+   |
+11 |     let _ = Constructors.find("Dot", c => Fields.map(c, f => f.name))
+   |                                                      ^ a constructor without a value
+   |
+   = help: read the payload in `Constructors.match(value, c => Fields.map(c, f => ...))`
+
+error: mismatched types
+  --> test.hex:12:31
+   |
+12 |     let _ = Constructors.find(1, c => c.name)
+   |             ----------------- a constructor is found by its name
+   |                               ^ expected `string`, found `int`
+
+error: a derive is written for every variant, so it cannot name a field
+  --> test.hex:13:19
+   |
+13 |     let _ = value.radius
+   |                   ^^^^^^ `radius` is not a field of a variant
+   |
+   = help: read each constructor's payload through `Constructors.match(value, c => Fields.map(c, f => ...))`
+
+error: `self` has no `size`
+  --> test.hex:14:18
+   |
+14 |     let _ = self.size
+   |                  ^^^^ not a property of the type
+   |
+   = help: `self.name` is the name of the type that asks for the derive; its values are read through `Fields` and `Constructors`

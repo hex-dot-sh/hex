@@ -694,10 +694,50 @@ Satu per satu: semuanya menyentuh `hex-types`.
     `types_that_ask_for_a_derive_are_checked_at_their_fields`; `traits`
     `the_witness_of_a_field_is_read_after_a_dot`; contoh `Type.make`
     jalan di `hex test -std`.
-- [ ] **T408: Kode derive untuk varian.** Konstruktor mana, payload-nya
+- [x] **T408: Kode derive untuk varian.** Konstruktor mana, payload-nya
   (tanpa payload, satu nilai, record), dan membangun dari nama
   konstruktor (`Constructors.match`, `find` dan `list`, D329). Test: bolak-balik encode dan decode untuk varian
   bersarang, `option` dan tipe generik (`t<'a>`); snapshot error.
+
+  Catatan hasil (2026-12-09):
+  - **Modul inti `Constructors`:** `payload` (`None | Tuple | Record`),
+    `constructor` (`name`, `index`, `payload`), dan `match`, `find`,
+    `list`. Field `constructor` tidak ikut daftar `x.name` tanpa tipe,
+    sama dengan `Fields`. Karena konstruktor dari tipe yang diharapkan
+    (T430) belum ada, `switch c.payload` ditulis dengan
+    `Constructors.None` dan seterusnya. Nama modul memilih seperti biasa,
+    jadi ini sesuai spec, dan nanti bisa ditulis pendek setelah T430.
+  - **Dicek sekali:** fungsi yang diberikan ke `Constructors` mendapat
+    `c` bertipe `Constructors.constructor`. Di derive untuk varian,
+    `Fields.*` menerima `c` lebih dulu (`Fields.map(c, f => ...)`,
+    `Fields.build(c, f => ...)`). `c` itu harus parameter fungsi
+    `Constructors` tanpa fungsi biasa di antaranya, supaya diketahui saat
+    dibuka. `map`/`fold` hanya untuk `c` dari `match` (yang punya nilai).
+    `Constructors` di derive untuk record, `Fields.map(value, ...)` di
+    derive untuk varian, dan `value.x` masing-masing punya pesan sendiri.
+    `self.name` dibaca di blok derive (parser menerima `self` sebelum
+    titik, resolver melewatinya di derive, dan error di luar derive).
+    Properti `self` yang lain juga error.
+  - **Tipe pemakai:** varian mendapat `impl` seperti record (error
+    sementara T407 dibuang). Tiap nilai tiap konstruktor dicek terhadap
+    `where`: nilai menurut posisi menunjuk tipenya ("value `1` of
+    `Circle`"), field record inline menunjuk field-nya.
+  - **Codegen:** `match` membaca tag (juga untuk `option` tanpa objek,
+    D132) dan membuka fungsinya per konstruktor dalam `Block`/`Exit`.
+    `find` membandingkan nama per konstruktor dan memberi `Some`/`None`
+    lewat `some_of`/`none_of`. `list` menjadi array. `c.name`, `c.index`
+    dan `c.payload` menjadi konstanta. `Fields.*(c, ...)` membaca slot
+    payload dari nilai `match`, atau membangun dengan tag konstruktornya.
+    `c` menjadi record hanya kalau dipakai utuh. Fungsi yang dibuka tidak
+    dihitung sebagai closure di `whole`.
+  - **Test:** e2e `derives_written_in_hex_for_variants` (payload kosong,
+    posisi, record inline dengan field `?`, `box<'a>` generik, varian
+    dalam record, `self.name`, `list`, `find` dengan `build` dan
+    `tryBuild`) dan `derives_written_in_hex_round_trip_variants`
+    (bolak-balik `scene` dengan varian bersarang, `option`, `box<shape>`,
+    varian rekursif, dan error decode), dengan kedua backend; snapshot
+    `check` `derive_code_for_variants_is_checked_once` dan
+    `variants_that_ask_for_a_derive_are_checked_at_their_payloads`.
 - [ ] **T409: Atribut buatan pengguna.** Skema atribut dideklarasikan
   derive (nama, tempat, tipe argumen) dan dicek lapisan refleksi; bentuk
   pendek (D177) dan nama dekorator bahasa yang dilindungi (D178) berlaku

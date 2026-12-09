@@ -1,0 +1,32 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"pub trait Encode = {\\n  let encode: self => Json.t\\n}\\n\\\n         impl Encode for int = {\\n  let encode = n => Json.int(n)\\n}\\n\\\n         pub derive Encode for variant where 'field: Encode = {\\n\\\n         \\x20 let encode = value =>\\n\\\n         \\x20   Constructors.match(value, c => Json.array(Fields.map(c, f => Encode.encode(f.value)), x => x))\\n\\\n         }\\n\\\n         type secret = Secret(string)\\n\\\n         @deriving(Encode)\\ntype shape = Dot | Circle(int, secret) | Label({text: string})\\n\\\n         @deriving(Encode)\\ntype ok = Num(int) | None2\\n\\\n         @deriving(Encode)\\ntype user = {id: int}\\n\")"
+---
+
+error: `Encode` has no derive for a record
+  --> test.hex:16:11
+   |
+16 | @deriving(Encode)
+   |           ^^^^^^ `user` is a record; `Encode` derives variants only
+   |
+   = help: implement it by hand: `impl Encode for user = { ... }`
+
+error: value `1` of `Circle` is a `secret`, which has no `Encode`
+  --> test.hex:13:32
+   |
+12 | @deriving(Encode)
+   |           ------ the derive of `Encode` asks it of every value of every constructor
+13 | type shape = Dot | Circle(int, secret) | Label({text: string})
+   |                                ^^^^^^ `secret` does not implement `Encode`
+   |
+   = help: add `@deriving(Encode)` to `secret`
+
+error: field `text` of `Label` is a `string`, which has no `Encode`
+  --> test.hex:13:49
+   |
+12 | @deriving(Encode)
+   |           ------ the derive of `Encode` asks it of every value of every constructor
+13 | type shape = Dot | Circle(int, secret) | Label({text: string})
+   |                                                 ^^^^ `string` does not implement `Encode`
+   |
+   = help: implement it with `impl Encode for string = { ... }`, or give `text` a type that has it

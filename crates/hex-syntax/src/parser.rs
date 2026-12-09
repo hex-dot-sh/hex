@@ -2073,6 +2073,14 @@ impl Parser<'_> {
                     span: token.span,
                 })
             }
+            // `self.name` in a derive (T408); `self` alone is a type.
+            TokenKind::SelfValue if self.nth(1).kind == TokenKind::Dot => {
+                self.bump();
+                ExprKind::Var(Path {
+                    segments: vec![self.name(token)],
+                    span: token.span,
+                })
+            }
             TokenKind::UpperIdent => self.upper_path(),
             TokenKind::LParen => {
                 return self.with_newlines(false, |p| p.paren());
