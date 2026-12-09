@@ -1206,7 +1206,7 @@ tugasnya, bukan ditebak.
   - Verifikasi: `cargo fmt`, `cargo clippy --all-targets` bersih;
     `cargo test` penuh lolos; `bench/check.sh --stats-only` tanpa
     regresi; Linux arm64 `--quick` lolos.
-- [ ] **T423: Aksi htmx** (D333 (g), (h)). Aksi menghasilkan `click`,
+- [x] **T423: Aksi htmx** (D333 (g), (h)). Aksi menghasilkan `click`,
   `submit`, `input` dan `change`, `load` datang saat elemennya masuk
   halaman, dan `trigger` memicu sisanya; elemen yang menunggunya
   mengirim request seperti htmx 4 (method dan path, nilai form,
@@ -1225,6 +1225,66 @@ tugasnya, bukan ditebak.
   komponen D149 (T232) dari awal sampai akhir, dengan komponen di
   dalamnya yang tetap memegang modelnya; selector tulisan tangan yang
   tidak terbaca.
+
+  Catatan hasil (2026-12-09):
+  - **Dibuat** (`lib/hex/PageTest.hex`): pembaca selector (kebalikan
+    penulis `Html.Css.Selector`: tag sebagai `Custom`, kelas, id, atribut
+    dengan escape `\3a `, `And`, `Descendant`, `Child`, daftar `a, b`
+    dan `:is(...)`, `:not`, `:has`, `:nth-child(an+b)` dan pseudo-class
+    lain); nilai htmx dengan `:inherited`, `:append` dan
+    `:inherited:append` (objek JSON `hx-vals`/`hx-headers` digabung);
+    trigger (bawaan menurut tag, `changed`, `from:` dan event yang tidak
+    dibuat aksi hanya lewat `trigger`); request htmx 4 (method dan path
+    dari `hx-get` sampai `hx-query` atau `hx-action`/`hx-method`, nilai
+    form sekitarnya untuk method berbadan, nilai elemen sendiri,
+    `hx-include`, `hx-vals`, `model` komponen dari `data-model` akar
+    terdekat, `HX-Request`, `HX-Request-Type`, `HX-Source`, `HX-Target`
+    kalau ada `hx-target`, `HX-Current-URL`, `HX-Boosted` untuk boost,
+    `hx-headers`), dikirim lewat `Http.test` dengan cookie dan redirect
+    seperti T422; jawaban ditukar dengan semua gaya `Htmx.swap`
+    (`download` diabaikan), morph yang menjaga `hx-morph-skip`,
+    `hx-target`, `hx-select`, `hx-status` (pola paling tepat), header
+    `HX-Retarget`/`HX-Reswap`/`HX-Reselect`, `<hx-partial>` dan
+    `hx-swap-oob` di tempatnya masing-masing, jawaban yang hanya berisi
+    bagian, 204/304 tidak ditukar, `HX-Redirect`/`HX-Location`/
+    `HX-Refresh` membuka halaman, `HX-Push-Url`/`HX-Replace-Url` dan
+    `hx-push-url`/`hx-replace-url` mengubah `path`. `load` ditandai saat
+    elemennya masuk halaman (juga halaman pertama) dan dijalankan di akhir
+    tiap aksi, paling banyak 20 berturut-turut. Aksi membuat event:
+    `click` (klik checkbox: `click` lalu `change`; tombol kirim memicu
+    `submit` form dengan tombol itu sebagai pengirim; link dan form di
+    bawah `hx-boost` lewat htmx), `fill` (`input` lalu `change`, dengan
+    `changed` dari nilai lama), `check`/`uncheck`/`select`/`attach`
+    (`change`), `submit`. `trigger(s, locator, t)` baru (tanpa badan,
+    lewat `intrinsics.rs` yang sudah ada). Klik yang hanya punya `hx-on:`
+    atau `hx-live` gagal dengan pesan bahwa JavaScript tidak dijalankan;
+    selector yang tidak terbaca gagal dengan selector-nya dan saran
+    memakai selector bertipe. Daftar yang tidak tertangkap (D333 (h)) ada
+    di kepala modul; `sentOf` T422 menjadi `fieldParts` di tingkat atas.
+  - **Test:** e2e `page_tests_follow_htmx` (snapshot): daftar dengan
+    tambah, ubah dan hapus (`load`, `hx-swap-oob`, `closest li`,
+    `outerHTML`, `delete`); 422 ke `#error` menurut `hx-status`,
+    `HX-Retarget`/`HX-Reswap`, dan `<hx-partial>` yang mengosongkannya;
+    cari sambil mengetik (`input delay:200ms`, `HX-Target`), `hx-select`,
+    `trigger` untuk `revealed`; komponen poll dengan penghitung di
+    dalamnya yang tetap memegang modelnya; link `hx-boost`; isi request
+    (`hx-include`, `hx-vals`, `hx-headers:inherited` dan
+    `:inherited:append`, `HX-Request-Type`, `HX-Source`); `upsert`,
+    `beforebegin` dengan selector majemuk, `HX-Redirect`, `HX-Push-Url`,
+    `afterbegin` lewat `HX-Reswap`, 204; sembilan belas selector yang
+    ditulis `Html.Css.Selector` dibaca kembali dan menemukan elemen yang
+    benar. Tiga kegagalan dengan pesannya: klik yang hanya menjalankan
+    JavaScript, `#found ~ p` tulisan tangan, dan `trigger` yang tidak
+    ditunggu. Contoh doc `trigger` diperiksa lewat file test (tetap
+    `hex ignore` sampai T424).
+  - Spec: catatan "not built yet" di stdlib §7 dihapus.
+  - Batasan (spec): `delay`/`throttle` tidak ditunggu, `hx-sync`,
+    `hx-indicator`, history, `HX-Trigger` dan JavaScript tidak dilihat.
+  - Verifikasi: `cargo fmt`, `cargo clippy --all-targets` bersih;
+    `cargo test` penuh lolos (snapshot T422 dan
+    `page_test_is_only_in_test_files` diperbarui: pesan klik menyebut
+    htmx, dan `PageTest` kini memuat `Htmx`); tanpa `bench/check.sh` dan
+    Linux karena hanya `lib/` dan test yang berubah.
 - [ ] **T424: Dipakai.** `examples/m6/web` mendapat test tingkat
   halaman di samping `app.test.hex`: empat alur percobaan T420 (masuk
   dan keluar, catatan, poll, unggah), dan contoh di doc comment

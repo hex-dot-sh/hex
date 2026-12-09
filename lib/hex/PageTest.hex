@@ -9,6 +9,13 @@
 // compiler calls the function of the same name with `At` after it, with
 // the place of the call in the test as its last argument, as it does for
 // `Test.equal` (D333 (i)). A failure stops the test through `Test.failAt`.
+//
+// htmx is followed as htmx 4 does it, from its attributes: each action
+// makes the events a browser makes, and the element that waits for one
+// sends its request, whose answer is swapped into the page tree. What runs
+// as JavaScript is not seen (D333 (h)): `hx-on:`, `hx-live`, `HX-Trigger`,
+// CSS, `hx-sync`, `hx-indicator`, `hx-preload`, history, `delay` and
+// `throttle`, and the swap `download`.
 
 /**
 The role of an element, by the names of ARIA. An element's role is its
@@ -1330,6 +1337,34 @@ let formOf = (all: array<el>, e: el): option<el> =>
   }
   }
 
+let verbs = ["get", "post", "put", "patch", "delete", "query"]
+
+// The mark of an element with a `load` trigger that has just entered the
+// page and has not sent its request yet.
+let loadMark = "data-pagetest-load"
+
+// `nodes` with each element that waits for `load` marked.
+let rec marked = (nodes: array<Html.Node.t>): array<Html.Node.t> =>
+  nodes->Array.map(n =>
+    switch n {
+    | Html.Node.Element({tag, attributes, children}) => {
+      let waits =
+        attr(attributes, "hx-trigger")
+        ->Option.getOr("")
+        ->String.split(",")
+        ->Array.some(t => String.trim(t)->String.split(" ")->Array.get(0) == Some("load"))
+      let sends = verbs->Array.some(v => has(attributes, `hx-${v}`)) || has(attributes, "hx-action")
+      let attributes = if waits && sends {
+        Array.concat(attributes, [(loadMark, "")])
+      } else {
+        attributes
+      }
+      Html.Node.Element({tag, attributes, children: marked(children)})
+    }
+    | other => other
+    }
+  )
+
 // ---- Sessions -------------------------------------------------------------
 
 // The session after `res`, the answer to `asked`, at `address`.
@@ -1341,7 +1376,7 @@ let answered = (
   step: string,
 ): t => {
   let page = switch res.body {
-  | Http.Body.Html(p) => Some(Html.nodes(p))
+  | Http.Body.Html(p) => Some(marked(Html.nodes(p)))
   | _ => None
   }
   let mut steps = s.steps
@@ -1402,6 +1437,1491 @@ let open_ = (s: t, target: string, step: string, at: string): t =>
   }
 
 
+// ---- Fields ---------------------------------------------------------------
+
+let typeOf = (e: el): string => lower(e.me.attributes, "type")
+
+// The query of a form sent with `GET`, as `Http.Request.post` writes the
+// body of one.
+let formQuery = (f: Form.t): string => {
+  let enc = (text: string) =>
+    Url.encodeURIComponent(text)->String.replaceAll("%20", "+")
+  Form.entries(f)->Array.map(((n, v)) => `${enc(n)}=${enc(v)}`)->Array.join("&")
+}
+
+// What a form sends for `field`: its name and value, or a file.
+type sent = Pair(string, string) | Upload(Form.file) | Nothing
+
+// The value of an `option`: its `value`, else its text.
+let optionValue = (o: el): string =>
+  switch attr(o.me.attributes, "value") {
+  | Some(v) => v
+  | None => collapse(textOf(children(o.me.node), false, true))
+  }
+
+// What a form sends for the field `f`, sent by `submitter` if a button
+// sent it; a file field with no file sends an empty file when the form is
+// `multipart`.
+let fieldParts = (s: t, f: el, submitter: option<el>, multipart: bool): array<sent> => {
+  let isSubmitter = submitter->Option.map(b => b.at) == Some(f.at)
+  let attrs = f.me.attributes
+  let Some(name) = attr(attrs, "name") else { return [] }
+  if name == "" { return [] }
+  let value = attr(attrs, "value")
+  switch f.me.tag {
+  | "textarea" => [Pair(name, textOf(children(f.me.node), false, true))]
+  | "select" => {
+    let options = every(children(f.me.node), f.at, [])->Array.filter(o => o.me.tag == "option")
+    let chosen = options->Array.filter(o => has(o.me.attributes, "selected"))
+    let picked = if Array.length(chosen) == 0 && !has(attrs, "multiple") {
+      options->Array.slice(0, 1)
+    } else {
+      chosen
+    }
+    picked->Array.map(o => Pair(name, optionValue(o)))
+  }
+  | "button" =>
+    if isSubmitter { [Pair(name, value->Option.getOr(""))] } else { [] }
+  | _ =>
+    switch typeOf(f) {
+    | "checkbox" | "radio" =>
+      if has(attrs, "checked") { [Pair(name, value->Option.getOr("on"))] } else {
+        []
+      }
+    | "submit" | "button" | "reset" =>
+      if isSubmitter { [Pair(name, value->Option.getOr(""))] } else { [] }
+    | "image" =>
+      if isSubmitter { [Pair(`${name}.x`, "0"), Pair(`${name}.y`, "0")] } else {
+        []
+      }
+    | "file" =>
+      switch s.files->Array.find(((p, _)) => p == f.at) {
+      | Some((_, file)) => [Upload(file)]
+      | None =>
+        if multipart {
+          [Upload(Form.makeFile(name, Bytes.alloc(0), ~filename=""))]
+        } else {
+          [Pair(name, "")]
+        }
+      }
+    | _ => [Pair(name, value->Option.getOr(""))]
+    }
+  }
+}
+
+// ---- Reading selectors -----------------------------------------------------
+
+// A selector read back from the text `Html.Css.Selector` writes: a tag is
+// read as `Custom`, which matches by the element's name. Each reader takes
+// the characters and a place, and gives what it read and the place after it.
+
+let codeAt = (cs: array<int>, i: int): int => cs->Array.get(i)->Option.getOr(-1)
+
+let isSpace = (n: int): bool =>
+  n == 32 || n == 9 || n == 10 || n == 13 || n == 12
+
+let spaces = (cs: array<int>, i: int): int => {
+  let mut j = i
+  while isSpace(codeAt(cs, j)) { j = j + 1 }
+  j
+}
+
+let nameChar = (n: int): bool =>
+  n >= 97 && n <= 122
+    || n >= 65 && n <= 90
+    || n >= 48 && n <= 57
+    || n == 45
+    || n == 95
+    || n >= 128
+
+let hexValue = (n: int): option<int> =>
+  if n >= 48 && n <= 57 {
+    Some(n - 48)
+  } else if n >= 97 && n <= 102 {
+    Some(n - 87)
+  } else if n >= 65 && n <= 70 {
+    Some(n - 55)
+  } else {
+    None
+  }
+
+// The character of the escape at `i` (a `\`): `\3a ` and `\:` are `:`.
+let escaped = (cs: array<int>, i: int): option<(int, int)> => {
+  let mut j = i + 1
+  let mut value = 0
+  let mut digits = 0
+  let mut more = true
+  while more && digits < 6 {
+    switch hexValue(codeAt(cs, j)) {
+    | Some(d) => {
+      value = value * 16 + d
+      digits = digits + 1
+      j = j + 1
+    }
+    | None => more = false
+    }
+  }
+  if digits > 0 {
+    let after = if isSpace(codeAt(cs, j)) { j + 1 } else { j }
+    Some((value, after))
+  } else if codeAt(cs, j) < 0 {
+    None
+  } else {
+    Some((codeAt(cs, j), j + 1))
+  }
+}
+
+let textOfCodes = (codes: array<int>): string =>
+  codes
+  ->Array.map(n => String.fromCodePoint(n)->Option.getOr(""))
+  ->Array.join("")
+
+// A name: letters, digits, `-`, `_`, and escapes.
+let readName = (cs: array<int>, i: int): option<(string, int)> => {
+  let mut out = []
+  let mut j = i
+  let mut ok = true
+  while ok && (nameChar(codeAt(cs, j)) || codeAt(cs, j) == 92) {
+    if codeAt(cs, j) == 92 {
+      switch escaped(cs, j) {
+      | Some((n, next)) => {
+        out->Array.push(n)
+        j = next
+      }
+      | None => ok = false
+      }
+    } else {
+      out->Array.push(codeAt(cs, j))
+      j = j + 1
+    }
+  }
+  if ok && Array.length(out) > 0 { Some((textOfCodes(out), j)) } else { None }
+}
+
+// A quoted value, `"..."` or `'...'`.
+let readQuoted = (cs: array<int>, i: int): option<(string, int)> => {
+  let quote = codeAt(cs, i)
+  let mut out = []
+  let mut j = i + 1
+  let mut result = None
+  let mut going = true
+  while going {
+    let n = codeAt(cs, j)
+    if n < 0 {
+      going = false
+    } else if n == quote {
+      result = Some((textOfCodes(out), j + 1))
+      going = false
+    } else if n == 92 {
+      switch escaped(cs, j) {
+      | Some((c, next)) => {
+        out->Array.push(c)
+        j = next
+      }
+      | None => going = false
+      }
+    } else {
+      out->Array.push(n)
+      j = j + 1
+    }
+  }
+  result
+}
+
+// The `an+b` of `:nth-child`.
+let readStep = (text: string): option<(int, int)> => {
+  let t = text->String.replaceAll(" ", "")
+  switch t->String.indexOf("n") {
+  | None => Int.parse(t)->Option.map(b => (0, b))
+  | Some(i) => {
+    let head = t->String.slice(0, i)
+    let a = switch head {
+    | "" | "+" => Some(1)
+    | "-" => Some(-1)
+    | _ => Int.parse(head)
+    }
+    let tail = t->String.slice(i + 1, String.length(t))
+    let b = if tail == "" {
+      Some(0)
+    } else if tail->String.startsWith("+") {
+      Int.parse(tail->String.slice(1, String.length(tail)))
+    } else {
+      Int.parse(tail)
+    }
+    switch (a, b) {
+    | (Some(a), Some(b)) => Some((a, b))
+    | _ => None
+    }
+  }
+  }
+}
+
+let pseudo = (name: string): option<Html.Css.Selector.t> =>
+  switch name {
+  | "root" => Some(Html.Css.Selector.Root)
+  | "hover" => Some(Html.Css.Selector.Hover)
+  | "focus" => Some(Html.Css.Selector.Focus)
+  | "focus-visible" => Some(Html.Css.Selector.FocusVisible)
+  | "focus-within" => Some(Html.Css.Selector.FocusWithin)
+  | "active" => Some(Html.Css.Selector.Active)
+  | "visited" => Some(Html.Css.Selector.Visited)
+  | "checked" => Some(Html.Css.Selector.Checked)
+  | "disabled" => Some(Html.Css.Selector.Disabled)
+  | "first-child" => Some(Html.Css.Selector.FirstChild)
+  | "last-child" => Some(Html.Css.Selector.LastChild)
+  | _ => None
+  }
+
+// One of `parts`, or all of them on one element.
+let together = (parts: array<Html.Css.Selector.t>): Html.Css.Selector.t =>
+  if Array.length(parts) == 1 { parts[0] } else { Html.Css.Selector.And(parts) }
+
+// A list (`a, b`), a selector of combinators (`a > b c`), and a compound
+// (`li.done[data-id="1"]:first-child`).
+let rec readList = (
+  cs: array<int>,
+  i: int,
+): option<(Html.Css.Selector.t, int)> => {
+  let mut all = []
+  let mut j = i
+  let mut ok = true
+  let mut more = true
+  while ok && more {
+    switch readComplex(cs, spaces(cs, j)) {
+    | Some((s, next)) => {
+      all->Array.push(s)
+      j = spaces(cs, next)
+      if codeAt(cs, j) == 44 { j = j + 1 } else { more = false }
+    }
+    | None => ok = false
+    }
+  }
+  if !ok {
+    None
+  } else if Array.length(all) == 1 {
+    all->Array.get(0)->Option.map(s => (s, j))
+  } else {
+    Some((Html.Css.Selector.Any(all), j))
+  }
+}
+
+and readComplex = (
+  cs: array<int>,
+  i: int,
+): option<(Html.Css.Selector.t, int)> => {
+  let Some((first, start)) = readCompound(cs, i) else { return None }
+  let mut s = first
+  let mut j = start
+  let mut ok = true
+  let mut more = true
+  while ok && more {
+    let k = spaces(cs, j)
+    let n = codeAt(cs, k)
+    if n == 62 {
+      switch readCompound(cs, spaces(cs, k + 1)) {
+      | Some((inner, next)) => {
+        s = Html.Css.Selector.Child(s, inner)
+        j = next
+      }
+      | None => ok = false
+      }
+    } else if k > j && n >= 0 && n != 44 && n != 41 {
+      switch readCompound(cs, k) {
+      | Some((inner, next)) => {
+        s = Html.Css.Selector.Descendant(s, inner)
+        j = next
+      }
+      | None => ok = false
+      }
+    } else {
+      more = false
+    }
+  }
+  if ok { Some((s, j)) } else { None }
+}
+
+and readCompound = (
+  cs: array<int>,
+  i: int,
+): option<(Html.Css.Selector.t, int)> => {
+  let mut parts = []
+  let mut j = i
+  let mut ok = true
+  let mut more = true
+  if codeAt(cs, j) == 42 {
+    parts->Array.push(Html.Css.Selector.Universal)
+    j = j + 1
+  } else if nameChar(codeAt(cs, j)) || codeAt(cs, j) == 92 {
+    switch readName(cs, j) {
+    | Some((tag, next)) => {
+      parts->Array.push(Html.Css.Selector.Custom(String.toLowerCase(tag)))
+      j = next
+    }
+    | None => ok = false
+    }
+  }
+  while ok && more {
+    let n = codeAt(cs, j)
+    if n == 46 || n == 35 {
+      switch readName(cs, j + 1) {
+      | Some((name, next)) => {
+        parts->Array.push(
+          if n == 46 {
+            Html.Css.Selector.Class(name)
+          } else {
+            Html.Css.Selector.Id(name)
+          },
+        )
+        j = next
+      }
+      | None => ok = false
+      }
+    } else if n == 91 {
+      switch readAttribute(cs, j + 1) {
+      | Some((a, next)) => {
+        parts->Array.push(a)
+        j = next
+      }
+      | None => ok = false
+      }
+    } else if n == 58 {
+      switch readPseudo(cs, j + 1) {
+      | Some((p, next)) => {
+        parts->Array.push(p)
+        j = next
+      }
+      | None => ok = false
+      }
+    } else {
+      more = false
+    }
+  }
+  if ok && Array.length(parts) > 0 { Some((together(parts), j)) } else { None }
+}
+
+// `[name]` or `[name="value"]`, after its `[`.
+and readAttribute = (
+  cs: array<int>,
+  i: int,
+): option<(Html.Css.Selector.t, int)> => {
+  let Some((name, after)) = readName(cs, spaces(cs, i)) else { return None }
+  let j = spaces(cs, after)
+  if codeAt(cs, j) == 93 {
+    return Some((Html.Css.Selector.Attribute(name), j + 1))
+  }
+  if codeAt(cs, j) != 61 { return None }
+  let k = spaces(cs, j + 1)
+  let quoted = codeAt(cs, k) == 34 || codeAt(cs, k) == 39
+  let read = if quoted { readQuoted(cs, k) } else { readName(cs, k) }
+  switch read {
+  | Some((value, next)) => {
+    let end = spaces(cs, next)
+    if codeAt(cs, end) == 93 {
+      Some((Html.Css.Selector.AttributeIs(name, value), end + 1))
+    } else {
+      None
+    }
+  }
+  | None => None
+  }
+}
+
+// A pseudo-class after its `:`, or a pseudo-element after `::`, which
+// matches no element of a page.
+and readPseudo = (
+  cs: array<int>,
+  i: int,
+): option<(Html.Css.Selector.t, int)> => {
+  if codeAt(cs, i) == 58 {
+    return readName(cs, i + 1)->Option.map(((_, next)) =>
+      (Html.Css.Selector.Before, next)
+    )
+  }
+  let Some((name, after)) = readName(cs, i) else { return None }
+  if codeAt(cs, after) != 40 {
+    return pseudo(name)->Option.map(p => (p, after))
+  }
+  switch name {
+  | "is" | "not" | "has" =>
+    switch readList(cs, after + 1) {
+    | Some((inner, next)) if codeAt(cs, next) == 41 => {
+      let s = switch name {
+      | "not" => Html.Css.Selector.Not(inner)
+      | "has" => Html.Css.Selector.Has(inner)
+      | _ => inner
+      }
+      Some((s, next + 1))
+    }
+    | _ => None
+    }
+  | "nth-child" => {
+    let mut j = after + 1
+    while codeAt(cs, j) >= 0 && codeAt(cs, j) != 41 { j = j + 1 }
+    let inside = textOfCodes(cs->Array.slice(after + 1, j))
+    switch readStep(inside) {
+    | Some((a, b)) if codeAt(cs, j) == 41 =>
+      Some((Html.Css.Selector.NthChild(a, b), j + 1))
+    | _ => None
+    }
+  }
+  | _ => None
+  }
+}
+
+let codesOf = (text: string): array<int> =>
+  text->String.chars->Array.map(Char.codePoint)
+
+// `text` read as a whole selector, or `None`.
+let readSelector = (text: string): option<Html.Css.Selector.t> => {
+  let cs = codesOf(text)
+  switch readList(cs, 0) {
+  | Some((s, next)) =>
+    if spaces(cs, next) == Array.length(cs) { Some(s) } else { None }
+  | None => None
+  }
+}
+
+// ---- Values of htmx --------------------------------------------------------
+
+// The members of a JSON object, each value as text: a string as it is, a
+// number, `true`, `false` and `null` as written, and an array or object as
+// its JSON. `hx-vals` and `hx-headers` are written this way (`Json.print`).
+let rec jsonEnd = (cs: array<int>, i: int): int => {
+  let n = codeAt(cs, i)
+  if n == 34 {
+    let mut j = i + 1
+    while codeAt(cs, j) >= 0 && codeAt(cs, j) != 34 {
+      j = if codeAt(cs, j) == 92 { j + 2 } else { j + 1 }
+    }
+    j + 1
+  } else if n == 123 || n == 91 {
+    let mut depth = 0
+    let mut j = i
+    let mut going = true
+    while going && codeAt(cs, j) >= 0 {
+      let c = codeAt(cs, j)
+      if c == 34 {
+        j = jsonEnd(cs, j)
+      } else {
+        if c == 123 || c == 91 { depth = depth + 1 }
+        if c == 125 || c == 93 { depth = depth - 1 }
+        j = j + 1
+        if depth == 0 { going = false }
+      }
+    }
+    j
+  } else {
+    let mut j = i
+    while codeAt(cs, j) >= 0 && codeAt(cs, j) != 44 && codeAt(cs, j) != 125 && !isSpace(codeAt(cs, j)) {
+      j = j + 1
+    }
+    j
+  }
+}
+
+// The text of a JSON string at `i`, with its escapes read.
+let jsonString = (cs: array<int>, i: int): string => {
+  let mut out = []
+  let mut j = i + 1
+  while codeAt(cs, j) >= 0 && codeAt(cs, j) != 34 {
+    let c = codeAt(cs, j)
+    if c == 92 {
+      let e = codeAt(cs, j + 1)
+      if e == 117 {
+        let digits = textOfCodes(cs->Array.slice(j + 2, j + 6))
+        out->Array.push(Int.parse(digits, ~radix=16)->Option.getOr(65533))
+        j = j + 6
+      } else {
+        out->Array.push(
+          switch e {
+          | 110 => 10
+          | 116 => 9
+          | 114 => 13
+          | 98 => 8
+          | 102 => 12
+          | other => other
+          },
+        )
+        j = j + 2
+      }
+    } else {
+      out->Array.push(c)
+      j = j + 1
+    }
+  }
+  textOfCodes(out)
+}
+
+let jsonPairs = (text: string): array<(string, string)> => {
+  let cs = codesOf(text)
+  let mut out = []
+  let mut i = spaces(cs, 0)
+  if codeAt(cs, i) != 123 { return [] }
+  i = spaces(cs, i + 1)
+  while codeAt(cs, i) == 34 {
+    let keyEnd = jsonEnd(cs, i)
+    let key = jsonString(cs, i)
+    let v = spaces(cs, spaces(cs, keyEnd) + 1)
+    let valueEnd = jsonEnd(cs, v)
+    let value = if codeAt(cs, v) == 34 {
+      jsonString(cs, v)
+    } else {
+      textOfCodes(cs->Array.slice(v, valueEnd))
+    }
+    out->Array.push((key, value))
+    i = spaces(cs, valueEnd)
+    if codeAt(cs, i) == 44 { i = spaces(cs, i + 1) }
+  }
+  out
+}
+
+// The pairs of `hx-vals` or `hx-headers` with those of `more` after them,
+// the later winning, as one JSON object.
+let mergeJson = (base: string, more: string): string => {
+  let mut pairs = jsonPairs(base)
+  for (k, v) in jsonPairs(more) {
+    pairs = pairs->Array.filter(((n, _)) => n != k)
+    pairs->Array.push((k, v))
+  }
+  Json.print(Json.object(pairs->Array.map(((k, v)) => (k, Json.string(v)))))
+}
+
+// The value of the htmx attribute `name` for `e`, with the place of the
+// element it was written on: its own, else what an element around it passes
+// down with `:inherited`; `:append` adds to what is passed down (JSON
+// objects are merged, other values joined with a comma).
+let htmxAttr = (e: el, name: string): option<(string, array<int>)> => {
+  let join = (before: option<(string, array<int>)>, v: string, place: array<int>) =>
+    switch before {
+    | Some((b, _)) =>
+      if name == "hx-vals" || name == "hx-headers" {
+        Some((mergeJson(b, v), place))
+      } else {
+        Some((`${b}, ${v}`, place))
+      }
+    | None => Some((v, place))
+    }
+  let mut found: option<(string, array<int>)> = None
+  let line = Array.concat(e.ups, [e.me])
+  let last = Array.length(line) - 1
+  for (k, u) in line->Array.entries {
+    let place = e.at->Array.slice(0, k + 1)
+    let attrs = u.attributes
+    switch attr(attrs, `${name}:inherited`) {
+    | Some(v) => found = Some((v, place))
+    | None => ()
+    }
+    switch attr(attrs, `${name}:inherited:append`) {
+    | Some(v) => found = join(found, v, place)
+    | None => ()
+    }
+    if k == last {
+      switch attr(attrs, name) {
+      | Some(v) => found = Some((v, place))
+      | None => ()
+      }
+      switch attr(attrs, `${name}:append`) {
+      | Some(v) => found = join(found, v, place)
+      | None => ()
+      }
+    }
+  }
+  found
+}
+
+let htmxValue = (e: el, name: string): option<string> =>
+  htmxAttr(e, name)->Option.map(((v, _)) => v)
+
+// ---- Triggers --------------------------------------------------------------
+
+// One event an element waits for: its name, whether it comes only when the
+// value changed (`changed`), and whether it comes only by `trigger`
+// (`from:`, and the events no action makes).
+type wait = {event: string, changed: bool, byHand: bool}
+
+let selfEvents = ["click", "submit", "input", "change", "load"]
+
+let waitsOf = (e: el): array<wait> =>
+  switch htmxValue(e, "hx-trigger") {
+  | Some(text) =>
+    text
+    ->String.split(",")
+    ->Array.map(String.trim)
+    ->Array.filter(t => t != "")
+    ->Array.map(t => {
+      let words = t->String.split(" ")->Array.filter(w => w != "")
+      let event = words->Array.get(0)->Option.getOr("")
+      let from = words->Array.some(w => w->String.startsWith("from:"))
+      {
+        event,
+        changed: words->Array.includes("changed"),
+        byHand: from || !selfEvents->Array.includes(event),
+      }
+    })
+  | None => {
+    let event = switch e.me.tag {
+    | "form" => "submit"
+    | "input" | "select" | "textarea" => "change"
+    | _ => "click"
+    }
+    [{event, changed: false, byHand: false}]
+  }
+  }
+
+// The method and path of the request `e` sends, if it sends one.
+let requestAttr = (e: el): option<(string, string)> => {
+  let own =
+    verbs
+    ->Array.filterMap(v =>
+      htmxValue(e, `hx-${v}`)->Option.map(p => (String.toUpperCase(v), p))
+    )
+    ->Array.get(0)
+  switch own {
+  | Some(r) => Some(r)
+  | None =>
+    switch htmxValue(e, "hx-action") {
+    | Some(path) => {
+      let m = htmxValue(e, "hx-method")->Option.getOr("get")
+      Some((String.toUpperCase(m), path))
+    }
+    | None => None
+    }
+  }
+}
+
+// Whether `e` is in a part of the page that `hx-boost` loads through htmx.
+let boosted = (e: el): bool => htmxValue(e, "hx-boost") == Some("true")
+
+// ---- Targets ---------------------------------------------------------------
+
+// Whether the element `x` is what `s` names.
+let isA = (s: Html.Css.Selector.t, x: el): bool => matches(s, x.me, x.ups)
+
+// The element at the place `place` among `all`.
+let at_ = (all: array<el>, place: array<int>): option<el> =>
+  all->Array.find(x => x.at == place)
+
+// The first element of `xs`, as an array of one or none.
+let first = (xs: array<el>): array<el> => xs->Array.slice(0, 1)
+
+// The elements `text` names for `e` (`hx-target`, `hx-include`), read as
+// htmx 4 reads them: `this` (the element at `own`, where the attribute is
+// written), `closest`, `find`, `next`, `previous`, or a selector of the
+// page (its first match, or every match when `many`). `Error` with the
+// selector that does not read.
+let targetsOf = (
+  all: array<el>,
+  e: el,
+  own: array<int>,
+  text: string,
+  many: bool,
+): result<array<el>, string> => {
+  let t = String.trim(text)
+  let word = (w: string): option<string> =>
+    if t->String.startsWith(`${w} `) {
+      Some(String.trim(t->String.slice(String.length(w) + 1, String.length(t))))
+    } else {
+      None
+    }
+  let read = (sel: string): result<Html.Css.Selector.t, string> =>
+    readSelector(sel)->Option.okOr(sel)
+  let index = all->Array.findIndex(x => x.at == e.at)->Option.getOr(0)
+  if t == "this" {
+    return Ok(all->Array.filter(x => x.at == own))
+  }
+  switch (word("closest"), word("find"), word("next"), word("previous")) {
+  | (Some(sel), _, _, _) => {
+    let s = read(sel)?
+    Ok(
+      all
+      ->Array.filter(x => (x.at == e.at || inside(e.at, x.at)) && isA(s, x))
+      ->Array.toReversed
+      ->first,
+    )
+  }
+  | (_, Some(sel), _, _) => {
+    let s = read(sel)?
+    Ok(all->Array.filter(x => inside(x.at, e.at) && isA(s, x))->first)
+  }
+  | (_, _, Some(sel), _) => {
+    let s = read(sel)?
+    Ok(all->Array.slice(index + 1, Array.length(all))->Array.filter(x => isA(s, x))->first)
+  }
+  | (_, _, _, Some(sel)) => {
+    let s = read(sel)?
+    Ok(all->Array.slice(0, index)->Array.toReversed->Array.filter(x => isA(s, x))->first)
+  }
+  | _ => {
+    let s = read(t)?
+    let found = all->Array.filter(x => isA(s, x))
+    if many { Ok(found) } else { Ok(first(found)) }
+  }
+  }
+}
+
+// ---- Requests of htmx ------------------------------------------------------
+
+// The `HX-Source` and `HX-Target` of an element: its tag, then `#` and its
+// id, as `Htmx.Request` reads them.
+let elementText = (x: el): string =>
+  switch attr(x.me.attributes, "id") {
+  | Some(id) => `${x.me.tag}#${Url.encodeURIComponent(id)}`
+  | None => x.me.tag
+  }
+
+// `e` as a failure names it: as `describe` does when the page is one.
+let shown = (s: t, e: el): string =>
+  switch viewOf(s) {
+  | Some(v) => describe(v, e)
+  | None => elementText(e)
+  }
+
+// The lines of a failure for the selector `bad`, written in the attribute
+// `name` of `e`, that does not read.
+let unread = (s: t, e: el, name: string, bad: string): array<string> => [
+  `the ${name} of ${shown(s, e)} has "${bad}", a selector PageTest cannot read`,
+  "PageTest reads a selector as Html.Css.Selector writes one: give it typed, as Htmx.target and Htmx.select take it",
+]
+
+let fieldTags = ["input", "select", "textarea", "button"]
+
+let enabledField = (f: el): bool =>
+  fieldTags->Array.includes(f.me.tag) && !has(f.me.attributes, "disabled")
+
+// The fields of the form at `form`.
+let fieldsOfForm = (all: array<el>, form: el): array<el> =>
+  all->Array.filter(f =>
+    enabledField(f) && formOf(all, f)->Option.map(x => x.at) == Some(form.at)
+  )
+
+// The fields an element names with `hx-include`: a form's fields, a
+// field, or the fields inside it.
+let fieldsOf = (all: array<el>, x: el): array<el> =>
+  if x.me.tag == "form" {
+    fieldsOfForm(all, x)
+  } else if enabledField(x) {
+    [x]
+  } else {
+    all->Array.filter(f => enabledField(f) && inside(f.at, x.at))
+  }
+
+// The pairs of an `hx-status` or `hx-swap-oob` value written as htmx 4's
+// `key:value` list.
+let hconPairs = (text: string): array<(string, string)> => {
+  let cs = codesOf(text)
+  let mut out = []
+  let mut i = spaces(cs, 0)
+  while i < Array.length(cs) {
+    let start = i
+    while codeAt(cs, i) >= 0 && codeAt(cs, i) != 58 && !isSpace(codeAt(cs, i)) {
+      i = i + 1
+    }
+    let key = textOfCodes(cs->Array.slice(start, i))
+    if codeAt(cs, i) == 58 {
+      let v = i + 1
+      if codeAt(cs, v) == 39 || codeAt(cs, v) == 34 {
+        let quote = codeAt(cs, v)
+        let mut j = v + 1
+        while codeAt(cs, j) >= 0 && codeAt(cs, j) != quote { j = j + 1 }
+        out->Array.push((key, textOfCodes(cs->Array.slice(v + 1, j))))
+        i = j + 1
+      } else {
+        let mut j = v
+        while codeAt(cs, j) >= 0 && !isSpace(codeAt(cs, j)) { j = j + 1 }
+        out->Array.push((key, textOfCodes(cs->Array.slice(v, j))))
+        i = j
+      }
+    } else {
+      out->Array.push((key, ""))
+    }
+    i = spaces(cs, i)
+  }
+  out
+}
+
+// How exactly the pattern of `hx-status` names `status`: 3 for `404`, 2
+// for `40x`, 1 for `4xx`, 0 when it does not.
+let statusScore = (pattern: string, status: int): int => {
+  let s = Int.toString(status)
+  let p = pattern->String.split("")
+  let d = s->String.split("")
+  if Array.length(p) != 3 || Array.length(d) != 3 { return 0 }
+  let mut score = 0
+  let mut ok = true
+  for k in 0 to 2 {
+    if p[k] == d[k] {
+      score = score + 1
+    } else if p[k] != "x" {
+      ok = false
+    }
+  }
+  if ok { score + 1 } else { 0 }
+}
+
+// What `hx-status:<pattern>` says for an answer of `status`, the most exact
+// pattern winning, with the place of the element it is written on.
+let statusRule = (e: el, status: int): option<(array<(string, string)>, array<int>)> => {
+  let line = Array.concat(e.ups, [e.me])
+  let last = Array.length(line) - 1
+  let mut best: option<(int, array<(string, string)>, array<int>)> = None
+  for (k, u) in line->Array.entries {
+    for (name, value) in u.attributes {
+      if name->String.startsWith("hx-status:") {
+        let rest = name->String.slice(10, String.length(name))
+        let inherited = rest->String.endsWith(":inherited")
+        let pattern = if inherited { rest->String.slice(0, String.length(rest) - 10) } else { rest }
+        let score = statusScore(pattern, status)
+        let applies = inherited || k == last
+        let better = switch best {
+        | Some((b, _, _)) => score >= b
+        | None => true
+        }
+        if applies && score > 0 && better {
+          best = Some((score, hconPairs(value), e.at->Array.slice(0, k + 1)))
+        }
+      }
+    }
+  }
+  best->Option.map(((_, pairs, place)) => (pairs, place))
+}
+
+// The model a component's request carries (D272): the `data-model` of the
+// first element in the nearest component root around `e`.
+let modelOf = (all: array<el>, e: el): option<string> => {
+  let roots =
+    all->Array.filter(x =>
+      has(x.me.attributes, "data-component") && (x.at == e.at || inside(e.at, x.at))
+    )
+  switch roots->Array.toReversed->Array.get(0) {
+  | Some(root) =>
+    infos(children(root.me.node))
+    ->Array.get(0)
+    ->Option.flatMap(((_, first)) => attr(first.attributes, "data-model"))
+  | None => None
+  }
+}
+
+// What happened to a request: its answer, with the cookies after it and
+// the request it was in the end; or the address outside the app a redirect
+// went to; or a failure, already reported.
+type outcome =
+  | Answer(array<cookie>, ask, Http.response)
+  | Left(array<cookie>, string, Http.response)
+  | Failed
+
+// Sends `a`, keeps the cookies of each answer, and follows redirects as
+// `follow` does, without opening the answer as a page.
+let rec exchange = (s: t, a: ask, hops: array<string>, at: string): outcome => {
+  let res = s.send(requestOf(s.cookies, a))
+  let jar =
+    Http.Headers.entries(res.headers)
+    ->Array.filter(((n, _)) => String.toLowerCase(n) == "set-cookie")
+    ->Array.reduce(s.cookies, (j, (_, v)) => setFrom(j, v, a.target))
+  let location = Http.Headers.get(res.headers, "location")
+  switch location {
+  | Some(loc) if redirects->Array.includes(res.status) => {
+    let next = resolve(a.target, loc)
+    if outside(next) {
+      Left(jar, next, res)
+    } else if Array.length(hops) >= 20 {
+      let trail = Array.concat(hops, [next])->Array.join(" > ")
+      fail(s, [`more than 20 redirects in a row: ${trail}`], at)
+      Failed
+    } else {
+      let keep = res.status == 307 || res.status == 308
+      let method = if keep { a.method } else { "GET" }
+      let form = if keep { a.form } else { None }
+      let again = {...a, method, target: next, form}
+      exchange({...s, cookies: jar}, again, Array.concat(hops, [next]), at)
+    }
+  }
+  | _ => Answer(jar, a, res)
+  }
+}
+
+// ---- Swapping --------------------------------------------------------------
+
+// `nodes` with the siblings of the place `at` given to `f`, with the index
+// of `at` among them.
+let edit = (
+  nodes: array<Html.Node.t>,
+  at: array<int>,
+  f: (array<Html.Node.t>, int) => array<Html.Node.t>,
+): array<Html.Node.t> => {
+  let n = Array.length(at)
+  if n == 0 { return nodes }
+  let last = at[n - 1]
+  if n == 1 {
+    f(nodes, last)
+  } else {
+    change(nodes, at->Array.slice(0, n - 1), parent =>
+      setChildren(parent, f(children(parent), last))
+    )
+  }
+}
+
+// `xs` with `drop` nodes at `i` replaced by `put`.
+let spliced = (
+  xs: array<Html.Node.t>,
+  i: int,
+  put: array<Html.Node.t>,
+  drop: int,
+): array<Html.Node.t> =>
+  Array.concat(
+    Array.concat(xs->Array.slice(0, i), put),
+    xs->Array.slice(i + drop, Array.length(xs)),
+  )
+
+// The elements marked `hx-morph-skip` in `nodes`, in order, not looking
+// inside them.
+let rec skipped = (nodes: array<Html.Node.t>): array<Html.Node.t> => {
+  let mut out = []
+  for n in nodes {
+    switch n {
+    | Html.Node.Element({attributes, children}) =>
+      if has(attributes, "hx-morph-skip") {
+        out->Array.push(n)
+      } else {
+        for x in skipped(children) { out->Array.push(x) }
+      }
+    | _ => ()
+    }
+  }
+  out
+}
+
+// `nodes`, each element marked `hx-morph-skip` replaced by the one the page
+// had at the same turn among them (`old`, from `from` on), as a morph
+// leaves it (D273); and the turn after them.
+let rec kept = (
+  nodes: array<Html.Node.t>,
+  old: array<Html.Node.t>,
+  from: int,
+): (array<Html.Node.t>, int) => {
+  let mut k = from
+  let mut out = []
+  for n in nodes {
+    switch n {
+    | Html.Node.Element({tag, attributes, children}) =>
+      if has(attributes, "hx-morph-skip") {
+        out->Array.push(old->Array.get(k)->Option.getOr(n))
+        k = k + 1
+      } else {
+        let (inner, next) = kept(children, old, k)
+        k = next
+        out->Array.push(Html.Node.Element({tag, attributes, children: inner}))
+      }
+    | other => out->Array.push(other)
+    }
+  }
+  (out, k)
+}
+
+// `nodes` morphed in where `before` was: what is inside each element keeps
+// the parts marked `hx-morph-skip`, the elements themselves are new.
+let morphed = (
+  nodes: array<Html.Node.t>,
+  before: array<Html.Node.t>,
+): array<Html.Node.t> => {
+  let old = before->Array.flatMap(n => skipped(children(n)))
+  let mut k = 0
+  let mut out = []
+  for n in nodes {
+    switch n {
+    | Html.Node.Element({tag, attributes, children}) => {
+      let (inner, next) = kept(children, old, k)
+      k = next
+      out->Array.push(Html.Node.Element({tag, attributes, children: inner}))
+    }
+    | other => out->Array.push(other)
+    }
+  }
+  out
+}
+
+let idOf = (n: Html.Node.t): option<string> =>
+  switch n {
+  | Html.Node.Element({attributes}) => attr(attributes, "id")
+  | _ => None
+  }
+
+// `upsert`: each element of `nodes` with an id replaces the child with that
+// id, and the rest are added at the end.
+let upserted = (
+  old: array<Html.Node.t>,
+  nodes: array<Html.Node.t>,
+): array<Html.Node.t> => {
+  let mut out = old
+  for n in nodes {
+    let place = switch idOf(n) {
+    | Some(id) => out->Array.findIndex(o => idOf(o) == Some(id))
+    | None => None
+    }
+    switch place {
+    | Some(i) => out = spliced(out, i, [n], 1)
+    | None => out->Array.push(n)
+    }
+  }
+  out
+}
+
+let swapStyles = [
+  "innerHTML", "outerHTML", "beforebegin", "afterbegin", "beforeend",
+  "afterend", "textContent", "innerMorph", "outerMorph", "outerSync",
+  "delete", "none", "upsert", "download",
+]
+
+// The style of an `hx-swap`: its first word.
+let styleOf = (text: string): string =>
+  text->String.trim->String.split(" ")->Array.get(0)->Option.getOr("innerHTML")
+
+// `page` with `nodes` swapped in at the element `x` by `how`.
+let swapped = (
+  page: array<Html.Node.t>,
+  x: el,
+  how: string,
+  nodes: array<Html.Node.t>,
+): array<Html.Node.t> =>
+  switch how {
+  | "innerHTML" => change(page, x.at, n => setChildren(n, nodes))
+  | "innerMorph" =>
+    change(page, x.at, n => {
+      let (inner, _) = kept(nodes, skipped(children(n)), 0)
+      setChildren(n, inner)
+    })
+  | "outerHTML" => edit(page, x.at, (xs, i) => spliced(xs, i, nodes, 1))
+  | "outerMorph" | "outerSync" =>
+    edit(page, x.at, (xs, i) => spliced(xs, i, morphed(nodes, xs->Array.slice(i, i + 1)), 1))
+  | "beforebegin" => edit(page, x.at, (xs, i) => spliced(xs, i, nodes, 0))
+  | "afterend" => edit(page, x.at, (xs, i) => spliced(xs, i + 1, nodes, 0))
+  | "afterbegin" => change(page, x.at, n => setChildren(n, Array.concat(nodes, children(n))))
+  | "beforeend" => change(page, x.at, n => setChildren(n, Array.concat(children(n), nodes)))
+  | "textContent" =>
+    change(page, x.at, n => setChildren(n, [Html.Node.Text(textOf(nodes, false, false))]))
+  | "delete" => edit(page, x.at, (xs, i) => spliced(xs, i, [], 1))
+  | "upsert" => change(page, x.at, n => setChildren(n, upserted(children(n), nodes)))
+  | _ => page
+  }
+
+// ---- Sending with htmx -----------------------------------------------------
+
+// The nodes an answer gives: its page, or its text as text when it has no
+// tag; `Error` with its kind when it is HTML PageTest cannot read.
+let answerNodes = (res: Http.response): result<array<Html.Node.t>, string> =>
+  switch res.body {
+  | Http.Body.Html(p) => Ok(Html.nodes(p))
+  | Http.Body.Full(bytes) => {
+    let text = Bytes.toString(bytes)->Result.getOr("")
+    if String.trim(text) == "" {
+      Ok([])
+    } else if !text->String.includes("<") {
+      Ok([Html.Node.Text(text)])
+    } else {
+      let kind =
+        Http.Headers.get(res.headers, "content-type")
+        ->Option.map(c => ` (${c})`)
+        ->Option.getOr("")
+      Error(kind)
+    }
+  }
+  | _ => Error(" (a stream)")
+  }
+
+let isPartial = (n: Html.Node.t): bool =>
+  switch n {
+  | Html.Node.Element({tag}) => tag == "hx-partial"
+  | _ => false
+  }
+
+let isOob = (n: Html.Node.t): bool =>
+  switch n {
+  | Html.Node.Element({attributes}) => has(attributes, "hx-swap-oob")
+  | _ => false
+  }
+
+let blank = (n: Html.Node.t): bool =>
+  switch n {
+  | Html.Node.Text(t) => String.trim(t) == ""
+  | _ => false
+  }
+
+// What a session does with one swap: where, how, and what.
+type swap = {target: el, how: string, nodes: array<Html.Node.t>}
+
+// The session after `swaps`, one after another, each finding its element
+// again by its place in the page as the swaps before it left it.
+let applied = (page: array<Html.Node.t>, swaps: array<swap>): array<Html.Node.t> =>
+  swaps->Array.reduce(page, (p, w) =>
+    if w.how == "none" || w.how == "download" {
+      p
+    } else {
+      swapped(p, w.target, w.how, marked(w.nodes))
+    }
+  )
+
+// The element at `place` of `s`'s page, as an element of it.
+let refind = (s: t, place: array<int>): option<el> =>
+  every(s.page->Option.getOr([]), [], [])->Array.find(x => x.at == place)
+
+// The session after the answer `res` to `a`, sent by `e` with htmx, is
+// swapped in as htmx 4 swaps it.
+let answerHtmx = (
+  s: t,
+  e: el,
+  target: option<el>,
+  boost: bool,
+  a: ask,
+  res: Http.response,
+  step: string,
+  at: string,
+): t => {
+  let all = every(s.page->Option.getOr([]), [], [])
+  let asked = `${a.method} ${a.target}`
+  let mut steps = s.steps
+  steps->Array.push(step)
+  let after = {...s, answer: res, asked, steps, scope: None}
+  let header = (name: string) => Http.Headers.get(res.headers, name)
+  let page = (dest: string) => open_({...after, steps: s.steps}, resolve(s.address, dest), step, at)
+  switch header("hx-redirect") {
+  | Some(dest) => return page(dest)
+  | None => ()
+  }
+  switch header("hx-location") {
+  | Some(loc) => {
+    let dest = if String.trim(loc)->String.startsWith("{") {
+      jsonPairs(loc)->Array.find(((k, _)) => k == "path")->Option.map(((_, v)) => v)->Option.getOr("/")
+    } else {
+      loc
+    }
+    return page(dest)
+  }
+  | None => ()
+  }
+  if header("hx-refresh") == Some("true") { return page(s.address) }
+  let pushed = switch (header("hx-push-url"), header("hx-replace-url")) {
+  | (Some(u), _) if u != "false" => Some(resolve(s.address, u))
+  | (_, Some(u)) if u != "false" => Some(resolve(s.address, u))
+  | _ =>
+    switch (htmxValue(e, "hx-push-url"), htmxValue(e, "hx-replace-url")) {
+    | (Some("true"), _) | (_, Some("true")) => Some(a.target)
+    | (Some(u), _) if u != "false" => Some(resolve(s.address, u))
+    | (_, Some(u)) if u != "false" => Some(resolve(s.address, u))
+    | _ => if boost { Some(a.target) } else { None }
+    }
+  }
+  let address = pushed->Option.getOr(s.address)
+  if res.status == 204 || res.status == 304 { return {...after, address} }
+  let nodes = switch answerNodes(res) {
+  | Ok(n) => n
+  | Error(kind) => {
+    fail(after, [`the answer to ${asked} is HTML in text${kind}, which PageTest cannot read: it reads pages made with Http.html`], at)
+    return after
+  }
+  }
+  let rule = statusRule(e, res.status)
+  let ruled = (key: string): option<(string, array<int>)> =>
+    rule->Option.flatMap(((pairs, place)) =>
+      pairs->Array.find(((k, _)) => k == key)->Option.map(((_, v)) => (v, place))
+    )
+  let swapText = switch (header("hx-reswap"), ruled("swap")) {
+  | (Some(v), _) => v
+  | (None, Some((v, _))) => v
+  | _ => htmxValue(e, "hx-swap")->Option.getOr("innerHTML")
+  }
+  let how = styleOf(swapText)
+  if !swapStyles->Array.includes(how) {
+    fail(after, [`the swap of ${shown(s, e)} is "${how}", which htmx 4 does not have`], at)
+    return after
+  }
+  let placeOf = (text: string, place: array<int>): option<el> =>
+    switch targetsOf(all, e, place, text, false) {
+    | Ok(found) => found->Array.get(0)
+    | Error(bad) => {
+      fail(after, unread(s, e, "target", bad), at)
+      None
+    }
+    }
+  let into = switch (header("hx-retarget"), ruled("target")) {
+  | (Some(text), _) => placeOf(text, e.at)
+  | (None, Some((text, place))) => placeOf(text, place)
+  | _ => target
+  }
+  let selectText = switch (header("hx-reselect"), ruled("select")) {
+  | (Some(v), _) => Some(v)
+  | (None, Some((v, _))) => Some(v)
+  | _ => htmxValue(e, "hx-select")
+  }
+  let partials = nodes->Array.filter(isPartial)
+  let oobs = nodes->Array.filter(n => isOob(n) && !isPartial(n))
+  let main = nodes->Array.filter(n => !isPartial(n) && !isOob(n))
+  let partsOnly =
+    Array.length(partials) + Array.length(oobs) > 0 && main->Array.every(blank)
+  let mainNodes = if boost {
+    switch every(main, [], [])->Array.find(x => x.me.tag == "body") {
+    | Some(b) => children(b.me.node)
+    | None => main
+    }
+  } else {
+    main
+  }
+  let picked = switch selectText {
+  | None => mainNodes
+  | Some(text) =>
+    switch readSelector(text) {
+    | Some(sel) => {
+      let hits = every(mainNodes, [], [])->Array.filter(x => isA(sel, x))
+      hits
+      ->Array.filter(x => !hits->Array.some(y => inside(x.at, y.at)))
+      ->Array.map(x => x.me.node)
+    }
+    | None => {
+      fail(after, unread(s, e, "hx-select", text), at)
+      return after
+    }
+    }
+  }
+  let mut swaps = []
+  if !partsOnly {
+    switch into {
+    | Some(x) => swaps->Array.push({target: x, how, nodes: picked})
+    | None => {
+      fail(after, [`${shown(s, e)} has no target on the page to swap the answer into`], at)
+      return after
+    }
+    }
+  }
+  let mut nowPage = applied(s.page->Option.getOr([]), swaps)
+  // The parts that go to their own places, each found in the page as the
+  // swap before it left it.
+  for n in Array.concat(oobs, partials) {
+    let here = every(nowPage, [], [])
+    let (how, place, content) = switch n {
+    | Html.Node.Element({tag, attributes, children}) =>
+      if tag == "hx-partial" {
+        let how = attr(attributes, "hx-swap")->Option.map(styleOf)->Option.getOr("innerHTML")
+        let t = attr(attributes, "hx-target")->Option.getOr("")
+        (how, targetsOf(here, e, e.at, t, false), children)
+      } else {
+        let value = attr(attributes, "hx-swap-oob")->Option.getOr("true")
+        let words = value->String.split(":")
+        let style = if value == "true" || value == "" { "outerHTML" } else { styleOf(words[0]) }
+        let rest = words->Array.slice(1, Array.length(words))->Array.join(":")
+        let found = if rest != "" {
+          targetsOf(here, e, e.at, rest, false)
+        } else {
+          switch attr(attributes, "id") {
+          | Some(id) => Ok(here->Array.filter(x => attr(x.me.attributes, "id") == Some(id))->first)
+          | None => Ok([])
+          }
+        }
+        let bare = attributes->Array.filter(((k, _)) => k != "hx-swap-oob")
+        let content = if style == "outerHTML" || style == "outerMorph" {
+          [Html.Node.Element({tag, attributes: bare, children})]
+        } else {
+          children
+        }
+        (style, found, content)
+      }
+    | other => ("none", Ok([]), [other])
+    }
+    switch place {
+    | Ok(found) =>
+      switch found->Array.get(0) {
+      | Some(x) => nowPage = applied(nowPage, [{target: x, how, nodes: content}])
+      | None => ()
+      }
+    | Error(bad) => {
+      fail(after, [`a part of the answer to ${asked} has the target "${bad}", a selector PageTest cannot read`], at)
+      return after
+    }
+    }
+  }
+  {...after, page: Some(nowPage), address}
+}
+
+// The request of `e`, sent as htmx 4 sends it: its method and path, the
+// values of its form and its own, `hx-include`, `hx-vals`, a component's
+// model, and the `HX-*` headers with `hx-headers`. `submitter` is the button
+// that sent a form.
+let sendHtmx = (
+  s: t,
+  e: el,
+  request: (string, string),
+  boost: bool,
+  submitter: option<el>,
+  step: string,
+  at: string,
+): t => {
+  let all = every(s.page->Option.getOr([]), [], [])
+  let (method, path) = request
+  let base = resolve(s.address, path)
+  let body = ["POST", "PUT", "PATCH", "QUERY"]->Array.includes(method)
+  let form = if e.me.tag == "form" {
+    Some(e)
+  } else if body {
+    formOf(all, e)
+  } else {
+    None
+  }
+  let multipart = switch form {
+  | Some(f) => lower(f.me.attributes, "enctype") == "multipart/form-data"
+  | None => false
+  }
+  let mut fields = form->Option.map(f => fieldsOfForm(all, f))->Option.getOr([])
+  let add = (fs: array<el>, f: el): array<el> =>
+    if fs->Array.some(g => g.at == f.at) { fs } else { Array.concat(fs, [f]) }
+  if enabledField(e) { fields = add(fields, e) }
+  switch htmxAttr(e, "hx-include") {
+  | Some((text, place)) =>
+    switch targetsOf(all, e, place, text, true) {
+    | Ok(xs) => for x in xs { for f in fieldsOf(all, x) { fields = add(fields, f) } }
+    | Error(bad) => {
+      fail(s, unread(s, e, "hx-include", bad), at)
+      return s
+    }
+    }
+  | None => ()
+  }
+  let parts = fields->Array.flatMap(f => fieldParts(s, f, submitter, multipart))
+  let mut pairs = parts->Array.filterMap(p =>
+    switch p {
+    | Pair(n, v) => Some((n, v))
+    | _ => None
+    })
+  let uploads = parts->Array.filterMap(p =>
+    switch p {
+    | Upload(f) => Some(f)
+    | _ => None
+    })
+  let put = (ps: array<(string, string)>, k: string, v: string) =>
+    Array.concat(ps->Array.filter(((n, _)) => n != k), [(k, v)])
+  for (k, v) in jsonPairs(htmxValue(e, "hx-vals")->Option.getOr("")) {
+    pairs = put(pairs, k, v)
+  }
+  switch modelOf(all, e) {
+  | Some(m) => pairs = put(pairs, "model", m)
+  | None => ()
+  }
+  let named = htmxAttr(e, "hx-target")
+  let target = if boost {
+    all->Array.find(x => x.me.tag == "body")
+  } else {
+    switch named {
+    | Some((text, place)) =>
+      switch targetsOf(all, e, place, text, false) {
+      | Ok(found) =>
+        switch found->Array.get(0) {
+        | Some(x) => Some(x)
+        | None => {
+          fail(s, [`the hx-target "${text}" of ${shown(s, e)} names no element of the page`], at)
+          return s
+        }
+        }
+      | Error(bad) => {
+        fail(s, unread(s, e, "hx-target", bad), at)
+        return s
+      }
+      }
+    | None => Some(e)
+    }
+  }
+  let full = boost || htmxValue(e, "hx-select") != None
+  let mut headers = [
+    ("HX-Request", "true"),
+    ("HX-Request-Type", if full { "full" } else { "partial" }),
+    ("HX-Source", elementText(e)),
+    ("HX-Current-URL", s.address),
+  ]
+  switch (named, target) {
+  | (Some(_), Some(x)) => headers->Array.push(("HX-Target", elementText(x)))
+  | _ => ()
+  }
+  if boost { headers->Array.push(("HX-Boosted", "true")) }
+  for (k, v) in jsonPairs(htmxValue(e, "hx-headers")->Option.getOr("")) {
+    headers->Array.push((k, v))
+  }
+  let a = if body {
+    let f = uploads->Array.reduce(Form.fromEntries(pairs), Form.appendFile)
+    {method, target: base, form: Some(f), headers}
+  } else {
+    let query = Form.fromEntries(pairs)->formQuery
+    let joined = if query == "" {
+      base
+    } else if base->String.includes("?") {
+      `${base}&${query}`
+    } else {
+      `${base}?${query}`
+    }
+    {method, target: joined, form: None, headers}
+  }
+  switch exchange(s, a, [a.target], at) {
+  | Failed => s
+  | Left(jar, address, res) => {
+    let mut steps = s.steps
+    steps->Array.push(step)
+    {...s, cookies: jar, address, answer: res, asked: `${a.method} ${a.target}`, page: None, scope: None, steps}
+  }
+  | Answer(jar, final, res) =>
+    answerHtmx({...s, cookies: jar}, e, target, boost, final, res, step, at)
+  }
+}
+
+// The session after each element that entered the page waiting for `load`
+// has sent its request, 20 in a row at most.
+let rec settle = (s: t, count: int, at: string): t => {
+  let all = every(s.page->Option.getOr([]), [], [])
+  switch all->Array.find(x => has(x.me.attributes, loadMark)) {
+  | None => s
+  | Some(x) => {
+    let page = change(s.page->Option.getOr([]), x.at, n => setAttr(n, loadMark, None))
+    let clean = {...s, page: Some(page)}
+    if count >= 20 {
+      fail(clean, ["more than 20 requests in a row came from elements that wait for load"], at)
+      return clean
+    }
+    switch (refind(clean, x.at), refind(clean, x.at)->Option.flatMap(requestAttr)) {
+    | (Some(e), Some(request)) =>
+      settle(sendHtmx(clean, e, request, false, None, `load ${elementText(e)}`, at), count + 1, at)
+    | _ => settle(clean, count, at)
+    }
+  }
+  }
+}
+
+// The listener of `event` that came from `e`: `e` or an element around it
+// that sends a request when the event comes, the nearest first.
+let listener = (e: el, event: string, valueChanged: bool, all: array<el>): option<el> => {
+  let line = Array.concat(e.ups->Array.mapWithIndex((_, k) => e.at->Array.slice(0, k + 1)), [e.at])
+  line
+  ->Array.toReversed
+  ->Array.filterMap(place => all->Array.find(x => x.at == place))
+  ->Array.filter(x =>
+    requestAttr(x) != None
+      && waitsOf(x)->Array.some(w => w.event == event && !w.byHand && (!w.changed || valueChanged))
+  )
+  ->Array.get(0)
+}
+
+// The session after `event` came from the element at `place`, if an element
+// sent a request for it; `None` when none did.
+let fire = (
+  s: t,
+  place: array<int>,
+  event: string,
+  valueChanged: bool,
+  step: string,
+  at: string,
+): option<t> => {
+  let all = every(s.page->Option.getOr([]), [], [])
+  let Some(e) = all->Array.find(x => x.at == place) else { return None }
+  switch listener(e, event, valueChanged, all) {
+  | Some(x) =>
+    requestAttr(x)->Option.map(request =>
+      sendHtmx(s, x, request, false, if fieldTags->Array.includes(e.me.tag) { Some(e) } else { None }, step, at)
+    )
+  | None => None
+  }
+}
 
 /**
 `visit(app, path)` returns a new visitor of the router `app`, with no
@@ -1433,7 +2953,7 @@ let visitAt = (app: Http.router<'e>, path: string, at: string): t where 'e: Show
     cookies: [],
     files: [],
   }
-  open_(start, path, `visit ${path}`, at)
+  settle(open_(start, path, `visit ${path}`, at), 0, at)
 }
 
 /**
@@ -1456,7 +2976,7 @@ about->PageTest.expect(PageTest.Role(PageTest.Heading, "About"))
 pub let goto: (t, string) => t
 
 let gotoAt = (s: t, path: string, at: string): t =>
-  open_(s, path, `goto ${path}`, at)
+  settle(open_(s, path, `goto ${path}`, at), 0, at)
 
 /**
 `within(s, locator)` returns the session narrowed to the one element that
@@ -1707,26 +3227,6 @@ let changed = (
   {...s, page: s.page->Option.map(f), steps}
 }
 
-let typeOf = (e: el): string => lower(e.me.attributes, "type")
-
-// The query of a form sent with `GET`, as `Http.Request.post` writes the
-// body of one.
-let formQuery = (f: Form.t): string => {
-  let enc = (text: string) =>
-    Url.encodeURIComponent(text)->String.replaceAll("%20", "+")
-  Form.entries(f)->Array.map(((n, v)) => `${enc(n)}=${enc(v)}`)->Array.join("&")
-}
-
-// What a form sends for `field`: its name and value, or a file.
-type sent = Pair(string, string) | Upload(Form.file) | Nothing
-
-// The value of an `option`: its `value`, else its text.
-let optionValue = (o: el): string =>
-  switch attr(o.me.attributes, "value") {
-  | Some(v) => v
-  | None => collapse(textOf(children(o.me.node), false, true))
-  }
-
 // The session after sending the form `form`, by `submitter` if a button
 // sent it, as a browser sends it.
 let sendForm = (
@@ -1763,54 +3263,7 @@ let sendForm = (
   | None => lower(form.me.attributes, "enctype")
   }
   let multipart = verb == "POST" && enctype == "multipart/form-data"
-  let isSubmitter = (f: el): bool =>
-    submitter->Option.map(b => b.at) == Some(f.at)
-  let sentOf = (f: el): array<sent> => {
-    let attrs = f.me.attributes
-    let Some(name) = attr(attrs, "name") else { return [] }
-    if name == "" { return [] }
-    let value = attr(attrs, "value")
-    switch f.me.tag {
-    | "textarea" => [Pair(name, textOf(children(f.me.node), false, true))]
-    | "select" => {
-      let options = every(children(f.me.node), f.at, [])->Array.filter(o => o.me.tag == "option")
-      let chosen = options->Array.filter(o => has(o.me.attributes, "selected"))
-      let picked = if Array.length(chosen) == 0 && !has(attrs, "multiple") {
-        options->Array.slice(0, 1)
-      } else {
-        chosen
-      }
-      picked->Array.map(o => Pair(name, optionValue(o)))
-    }
-    | "button" =>
-      if isSubmitter(f) { [Pair(name, value->Option.getOr(""))] } else { [] }
-    | _ =>
-      switch typeOf(f) {
-      | "checkbox" | "radio" =>
-        if has(attrs, "checked") { [Pair(name, value->Option.getOr("on"))] } else {
-          []
-        }
-      | "submit" | "button" | "reset" =>
-        if isSubmitter(f) { [Pair(name, value->Option.getOr(""))] } else { [] }
-      | "image" =>
-        if isSubmitter(f) { [Pair(`${name}.x`, "0"), Pair(`${name}.y`, "0")] } else {
-          []
-        }
-      | "file" =>
-        switch s.files->Array.find(((p, _)) => p == f.at) {
-        | Some((_, file)) => [Upload(file)]
-        | None =>
-          if multipart {
-            [Upload(Form.makeFile(name, Bytes.alloc(0), ~filename=""))]
-          } else {
-            [Pair(name, "")]
-          }
-        }
-      | _ => [Pair(name, value->Option.getOr(""))]
-      }
-    }
-  }
-  let parts = fields->Array.flatMap(sentOf)
+  let parts = fields->Array.flatMap(f => fieldParts(s, f, submitter, multipart))
   let pairs = parts->Array.filterMap(p =>
     switch p {
     | Pair(n, v) => Some((n, v))
@@ -1873,12 +3326,70 @@ let checked = (s: t, e: el, on: bool, step: string): t =>
     )
   }
 
+// What JavaScript an element runs that PageTest does not: `hx-on:` and
+// `hx-live` attributes, for the message of a click that does nothing.
+let scripted = (e: el): option<string> =>
+  e.me.attributes
+  ->Array.find(((k, _)) => k->String.startsWith("hx-on") || k->String.startsWith("hx-live"))
+  ->Option.map(((k, _)) => k)
+
+// The session after a form is sent by its `submit` event: by htmx when the
+// form waits for it or is boosted, else as a browser sends it.
+let submitted = (
+  s: t,
+  form: el,
+  submitter: option<el>,
+  step: string,
+  at: string,
+): t => {
+  let all = every(s.page->Option.getOr([]), [], [])
+  let sends =
+    listener(form, "submit", true, all)->Option.flatMap(x =>
+      requestAttr(x)->Option.map(r => (x, r))
+    )
+  switch sends {
+  | Some((x, request)) => sendHtmx(s, x, request, false, submitter, step, at)
+  | None =>
+    if boosted(form) {
+      let method = attr(form.me.attributes, "method")->Option.getOr("get")->String.toUpperCase
+      let path = attr(form.me.attributes, "action")->Option.getOr(s.address)
+      sendHtmx(s, form, (method, path), true, submitter, step, at)
+    } else {
+      sendForm(s, form, submitter, step, at)
+    }
+  }
+}
+
+// The session `after` an action on the element at `place` changed it, with
+// the request of the first element waiting for one of `events`, then of
+// what entered the page waiting for `load`; `s` is the session before.
+let fired = (
+  s: t,
+  after: t,
+  place: array<int>,
+  events: array<string>,
+  valueChanged: bool,
+  step: string,
+  at: string,
+): t => {
+  let quiet = {...after, steps: s.steps}
+  let mut sent: option<t> = None
+  for event in events {
+    sent = switch sent {
+    | Some(r) => Some(r)
+    | None => fire(quiet, place, event, valueChanged, step, at)
+    }
+  }
+  settle(sent->Option.getOr(after), 0, at)
+}
+
 /**
 `click(s, locator)` returns the session after clicking the one element
-`locator` finds: a link is followed, a submit button sends its form, and a
-checkbox or a radio button is checked (a checkbox that was is unchecked).
-A click on anything else does nothing a test can see, since no JavaScript
-runs, and is a failure.
+`locator` finds: an element that waits for the click, it or one around it,
+sends its request of htmx; else a link is followed, a submit button sends
+its form, and a checkbox or a radio button is checked (a checkbox that was
+is unchecked). A click on anything else does nothing a test can see, since
+no JavaScript runs, and is a failure.
 
 ## Examples
 
@@ -1903,39 +3414,56 @@ let clickAt = (s: t, l: locator, at: string): t => {
   | ("input", "submit" | "image") => true
   | _ => false
   }
-  switch (e.me.tag, typeOf(e)) {
-  | ("a" | "area", _) if has(attrs, "href") => {
+  let after = switch (e.me.tag, typeOf(e)) {
+  | ("input", "checkbox") => Some(checked(s, e, !has(attrs, "checked"), step))
+  | ("input", "radio") => Some(checked(s, e, true, step))
+  | _ => None
+  }
+  switch after {
+  | Some(toggled) => return fired(s, toggled, e.at, ["click", "change"], true, step, at)
+  | None => ()
+  }
+  switch fire(s, e.at, "click", true, step, at) {
+  | Some(r) => return settle(r, 0, at)
+  | None => ()
+  }
+  let result = switch e.me.tag {
+  | "a" | "area" if has(attrs, "href") => {
     let href = attr(attrs, "href")->Option.getOr("")
     let target = resolve(s.address, href)
     if href->String.startsWith("#") {
       let mut steps = s.steps
       steps->Array.push(step)
       {...s, address: target, steps}
+    } else if boosted(e) {
+      sendHtmx(s, e, ("GET", href), true, None, step, at)
     } else {
       open_(s, target, step, at)
     }
   }
-  | ("input", "checkbox") => checked(s, e, !has(attrs, "checked"), step)
-  | ("input", "radio") => checked(s, e, true, step)
   | _ if submits =>
     switch formFor(s, e) {
-    | Some(form) => sendForm(s, form, Some(e), step, at)
+    | Some(form) => submitted(s, form, Some(e), step, at)
     | None => {
-      fail(s, [`${describe(v, e)} is a submit button outside any form, so a click on it sends nothing`], at)
+      let why = switch scripted(e) {
+      | Some(name) =>
+        `a click on ${describe(v, e)} does nothing PageTest can see: its ${name} is JavaScript, which PageTest does not run`
+      | None => `${describe(v, e)} is a submit button outside any form, so a click on it sends nothing`
+      }
+      fail(s, [why], at)
       s
     }
     }
   | _ => {
-    fail(
-      s,
-      [
-        `a click on ${describe(v, e)} does nothing PageTest can see: it is no link, submit button, checkbox or radio button, and JavaScript is not run`,
-      ],
-      at,
-    )
+    let why = switch scripted(e) {
+    | Some(name) => `its ${name} is JavaScript, which PageTest does not run`
+    | None => "it is no link, submit button, checkbox or radio button, sends no request of htmx, and JavaScript is not run"
+    }
+    fail(s, [`a click on ${describe(v, e)} does nothing PageTest can see: ${why}`], at)
     s
   }
   }
+  settle(result, 0, at)
 }
 
 /**
@@ -1968,7 +3496,12 @@ let fillAt = (s: t, l: locator, text: string, at: string): t => {
     fail(s, [`fill sets an input to type in or a textarea, and ${describe(v, e)} is not one`], at)
     return s
   }
-  changed(s, step, page =>
+  let before = if e.me.tag == "textarea" {
+    textOf(children(e.me.node), false, true)
+  } else {
+    attr(e.me.attributes, "value")->Option.getOr("")
+  }
+  let after = changed(s, step, page =>
     change(page, e.at, n =>
       if e.me.tag == "textarea" {
         setChildren(n, [Html.Node.Text(text)])
@@ -1977,6 +3510,7 @@ let fillAt = (s: t, l: locator, text: string, at: string): t => {
       }
     )
   )
+  fired(s, after, e.at, ["input", "change"], before != text, step, at)
 }
 
 // The checkbox or radio button `l` finds, checked or not.
@@ -1991,7 +3525,8 @@ let checkWith = (s: t, l: locator, on: bool, at: string): t => {
     fail(s, [`${what}, and ${describe(v, e)} is not one`], at)
     return s
   }
-  checked(s, e, on, step)
+  let was = has(e.me.attributes, "checked")
+  fired(s, checked(s, e, on, step), e.at, ["click", "change"], was != on, step, at)
 }
 
 /**
@@ -2064,7 +3599,8 @@ let selectAt = (s: t, l: locator, option: string, at: string): t => {
   }
   | Some(chosen) => {
     let many = has(e.me.attributes, "multiple")
-    changed(s, step, page =>
+    let was = has(chosen.me.attributes, "selected")
+    let after = changed(s, step, page =>
       options->Array.reduce(page, (p, o) =>
         if o.at == chosen.at {
           change(p, o.at, n => setAttr(n, "selected", Some("")))
@@ -2075,6 +3611,7 @@ let selectAt = (s: t, l: locator, option: string, at: string): t => {
         }
       )
     )
+    fired(s, after, e.at, ["input", "change"], !was, step, at)
   }
   }
 }
@@ -2101,7 +3638,7 @@ let attachAt = (
   files->Array.push((e.at, file))
   let mut steps = s.steps
   steps->Array.push(step)
-  {...s, files, steps}
+  fired(s, {...s, files, steps}, e.at, ["input", "change"], true, step, at)
 }
 
 /**
@@ -2149,9 +3686,60 @@ let submitAt = (s: t, l: locator, at: string): t => {
   let Some((v, e)) = one(s, l, at) else { return s }
   let form = if e.me.tag == "form" { Some(e) } else { formFor(s, e) }
   switch form {
-  | Some(f) => sendForm(s, f, None, step, at)
+  | Some(f) => settle(submitted(s, f, None, step, at), 0, at)
   | None => {
     fail(s, [`submit sends a form, and ${describe(v, e)} is no form and is in none`], at)
+    s
+  }
+  }
+}
+
+/**
+`trigger(s, locator, t)` returns the session after the event `t` came to
+the one element `locator` finds, which then sends its request as htmx 4
+does. It is for what no action makes: `Every`, `Revealed`, `Intersect`,
+an `Event(...)` of the page, and a trigger with `from:`.
+
+## Examples
+
+```hex ignore
+let more = Html.div([Attr.custom("hx-get", "/more"), Htmx.trigger(Htmx.Revealed)], [])
+let app =
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(more)))
+  ->Http.get("/more", _ => Ok(Http.html(Html.p([], [Html.text("More")]))))
+let div = PageTest.Css(Html.Css.Selector.Div)
+let shown = PageTest.visit(app, "/")->PageTest.trigger(div, Htmx.Revealed)
+shown->PageTest.expect(PageTest.Text("More"))
+```
+*/
+pub let trigger: (t, locator, Htmx.trigger) => t
+
+let triggerAt = (s: t, l: locator, t: Htmx.trigger, at: string): t => {
+  let event = switch t {
+  | Htmx.Click => "click"
+  | Htmx.Submit => "submit"
+  | Htmx.Change => "change"
+  | Htmx.Input => "input"
+  | Htmx.Load => "load"
+  | Htmx.Revealed => "revealed"
+  | Htmx.Intersect => "intersect"
+  | Htmx.Every(_) => "every"
+  | Htmx.Event(name) => name
+  }
+  let step = `trigger ${l} ${event}`
+  let Some((v, e)) = one(s, l, at) else { return s }
+  let waits = waitsOf(e)
+  switch requestAttr(e) {
+  | Some(request) if waits->Array.some(w => w.event == event) =>
+    settle(sendHtmx(s, e, request, false, None, step, at), 0, at)
+  | Some(_) => {
+    let names = waits->Array.map(w => w.event)->Array.join(", ")
+    fail(s, [`${describe(v, e)} does not wait for ${event}: it waits for ${names}`], at)
+    s
+  }
+  | None => {
+    fail(s, [`${describe(v, e)} sends no request of htmx, so ${event} does nothing PageTest can see`], at)
     s
   }
   }

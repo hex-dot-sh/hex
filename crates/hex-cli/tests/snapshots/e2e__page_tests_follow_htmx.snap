@@ -1,0 +1,18 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+--- FAIL: testAClickThatOnlyRunsJavaScript
+    src/app.test.hex:68:11: a click on button "Help" does nothing PageTest can see: its hx-on:click is JavaScript, which PageTest does not run
+      steps: visit / > load div
+      GET /later answered 200
+--- FAIL: testATargetThatDoesNotRead
+    src/app.test.hex:72:11: the hx-target of button "Broken" has "#found ~ p", a selector PageTest cannot read
+      PageTest reads a selector as Html.Css.Selector writes one: give it typed, as Htmx.target and Htmx.select take it
+      steps: visit / > load div
+      GET /later answered 200
+--- FAIL: testATriggerNothingWaitsFor
+    src/app.test.hex:76:11: button "Pick" does not wait for revealed: it waits for click
+      steps: visit / > load div
+      GET /later answered 200
+FAIL  pagehtmx  3 of 11 tests failed  <t>
