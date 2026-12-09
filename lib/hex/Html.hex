@@ -1577,7 +1577,7 @@ pub module Css = {
       | Meter
 
     // The name of an element, or `None` for the other constructors.
-    let tag = (s: t): option<string> =>
+    pub(package) let tag = (s: t): option<string> =>
       switch s {
       | Html => Some("html")
       | Head => Some("head")

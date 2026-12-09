@@ -715,7 +715,7 @@ let onboard = (url: string): result<unit, Sql.sqlError> => {
 
 ## 7. Testing
 
-Testing follows Go: test files sit beside the code, functions are found by name, and `hex test` runs everything. `Test`, `Bench`, `Fuzz`, `Formal` and `PageTest` (not built yet) exist only in test files; naming one elsewhere is an error. Tests run in parallel by default, because data races cannot compile.
+Testing follows Go: test files sit beside the code, functions are found by name, and `hex test` runs everything. `Test`, `Bench`, `Fuzz`, `Formal` and `PageTest` exist only in test files; naming one elsewhere is an error. Tests run in parallel by default, because data races cannot compile.
 
 | Name prefix | Signature | Runs as |
 | --- | --- | --- |
@@ -799,7 +799,7 @@ let testRemovesCompressedLogs = () => {
 
 ### Page tests
 
-`PageTest` tests whole pages as Phoenix's tests do, in the program, with no browser (D188, D333; not built yet). A session is one visitor: the page as a tree, the cookies, the address and the last answer. It is a plain value, passed on with `->`: each action returns the next session, and an earlier one can still be used; only what the server keeps is shared. `PageTest` exists only in test files, as `Test` does.
+`PageTest` tests whole pages as Phoenix's tests do, in the program, with no browser (D188, D333; the actions, cookies, redirects and htmx below are not built yet). A session is one visitor: the page as a tree, the cookies, the address and the last answer. It is a plain value, passed on with `->`: each action returns the next session, and an earlier one can still be used; only what the server keeps is shared. `PageTest` exists only in test files, as `Test` does.
 
 ```rescript
 // App.test.hex

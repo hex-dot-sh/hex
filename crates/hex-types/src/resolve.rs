@@ -42,7 +42,7 @@ pub const STDLIB_MODULES: &[&str] = &[
 
 /// The modules of the standard library that only a test file may name:
 /// what `hex test` runs is written with them (stdlib §7).
-pub const TEST_MODULES: &[&str] = &["Test", "Bench", "Fuzz", "Formal", "FormalPlay"];
+pub const TEST_MODULES: &[&str] = &["Test", "Bench", "Fuzz", "Formal", "FormalPlay", "PageTest"];
 
 /// The file `file_name` without its folders, and its test file:
 /// `store.hex` and `store.test.hex` for `src/store.hex`.

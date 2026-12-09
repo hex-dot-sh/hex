@@ -1,0 +1,1351 @@
+// PageTest (stdlib §7, D188, D333): tests of whole pages, as Phoenix's
+// tests do them, in the program and with no browser. A session is one
+// visitor: the page as a tree (`Html.nodes`), the address, the last answer
+// and the steps so far. It is a plain value: each action returns the next
+// session, and an earlier one can still be used. Every request goes
+// through `Http.test`.
+//
+// The functions that can fail are declared here with no body; the
+// compiler calls the function of the same name with `At` after it, with
+// the place of the call in the test as its last argument, as it does for
+// `Test.equal` (D333 (i)). A failure stops the test through `Test.failAt`.
+
+/**
+The role of an element, by the names of ARIA. An element's role is its
+`role` attribute, else what its tag and attributes give: an `a` with `href`
+is a `Link`, an `input` of type `search` a `Searchbox`, an `output` a
+`Status`, a `div` or a `span` `Generic`. A role ARIA has that is not listed
+is `Other(name)`, with its name as ARIA writes it.
+
+## Examples
+
+```hex ignore
+let link = PageTest.Link
+link == PageTest.Link
+```
+*/
+pub type role =
+  | Alert
+  | AlertDialog
+  | Application
+  | Article
+  | Banner
+  | Blockquote
+  | Button
+  | Caption
+  | Cell
+  | Checkbox
+  | Code
+  | ColumnHeader
+  | Combobox
+  | Complementary
+  | ContentInfo
+  | Definition
+  | Deletion
+  | Dialog
+  | Document
+  | Emphasis
+  | Feed
+  | Figure
+  | Form
+  | Generic
+  | Grid
+  | GridCell
+  | Group
+  | Heading
+  | Img
+  | Insertion
+  | Link
+  | List
+  | Listbox
+  | ListItem
+  | Log
+  | Main
+  | Mark
+  | Marquee
+  | Math
+  | Menu
+  | MenuBar
+  | MenuItem
+  | MenuItemCheckbox
+  | MenuItemRadio
+  | Meter
+  | Navigation
+  | Note
+  | Option
+  | Paragraph
+  | Presentation
+  | Progressbar
+  | Radio
+  | RadioGroup
+  | Region
+  | Row
+  | RowGroup
+  | RowHeader
+  | Scrollbar
+  | Search
+  | Searchbox
+  | Separator
+  | Slider
+  | SpinButton
+  | Status
+  | Strong
+  | Subscript
+  | Superscript
+  | Switch
+  | Tab
+  | Table
+  | TabList
+  | TabPanel
+  | Term
+  | Textbox
+  | Time
+  | Timer
+  | Toolbar
+  | Tooltip
+  | Tree
+  | TreeGrid
+  | TreeItem
+  | Other(string)
+
+/**
+What to look for on a page. `Role(role, name)` is the element with that
+role and that name, `Any(role)` one with that role whatever its name,
+`Label(name)` the form field with that name whatever its role, `Text(text)`
+the innermost element whose text holds `text`, and `Css(selector)` what a
+typed selector matches. A name must match whole, with its white space
+collapsed and its case kept.
+
+## Examples
+
+```hex ignore
+let save = PageTest.Role(PageTest.Button, "Save")
+save != PageTest.Any(PageTest.Button)
+```
+*/
+pub type locator =
+  | Role(role, string)
+  | Any(role)
+  | Label(string)
+  | Text(string)
+  | Css(Html.Css.Selector.t)
+
+/**
+A session: one visitor of one router. It holds the page as a tree, the
+address, the last answer and the steps taken; `visit` makes one, and each
+action returns the next.
+
+## Examples
+
+```hex ignore
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(Html.p([], []))))
+let s: PageTest.t = PageTest.visit(app, "/")
+PageTest.status(s) == 200
+```
+*/
+pub opaque type t = {
+  send: Http.request => Http.response,
+  address: string,
+  answer: Http.response,
+  asked: string,
+  page: option<array<Html.Node.t>>,
+  scope: option<array<int>>,
+  steps: array<string>,
+}
+
+// ---- Roles ----------------------------------------------------------------
+
+// The name ARIA gives `r`.
+let ariaName = (r: role): string =>
+  switch r {
+  | Alert => "alert"
+  | AlertDialog => "alertdialog"
+  | Application => "application"
+  | Article => "article"
+  | Banner => "banner"
+  | Blockquote => "blockquote"
+  | Button => "button"
+  | Caption => "caption"
+  | Cell => "cell"
+  | Checkbox => "checkbox"
+  | Code => "code"
+  | ColumnHeader => "columnheader"
+  | Combobox => "combobox"
+  | Complementary => "complementary"
+  | ContentInfo => "contentinfo"
+  | Definition => "definition"
+  | Deletion => "deletion"
+  | Dialog => "dialog"
+  | Document => "document"
+  | Emphasis => "emphasis"
+  | Feed => "feed"
+  | Figure => "figure"
+  | Form => "form"
+  | Generic => "generic"
+  | Grid => "grid"
+  | GridCell => "gridcell"
+  | Group => "group"
+  | Heading => "heading"
+  | Img => "img"
+  | Insertion => "insertion"
+  | Link => "link"
+  | List => "list"
+  | Listbox => "listbox"
+  | ListItem => "listitem"
+  | Log => "log"
+  | Main => "main"
+  | Mark => "mark"
+  | Marquee => "marquee"
+  | Math => "math"
+  | Menu => "menu"
+  | MenuBar => "menubar"
+  | MenuItem => "menuitem"
+  | MenuItemCheckbox => "menuitemcheckbox"
+  | MenuItemRadio => "menuitemradio"
+  | Meter => "meter"
+  | Navigation => "navigation"
+  | Note => "note"
+  | Option => "option"
+  | Paragraph => "paragraph"
+  | Presentation => "presentation"
+  | Progressbar => "progressbar"
+  | Radio => "radio"
+  | RadioGroup => "radiogroup"
+  | Region => "region"
+  | Row => "row"
+  | RowGroup => "rowgroup"
+  | RowHeader => "rowheader"
+  | Scrollbar => "scrollbar"
+  | Search => "search"
+  | Searchbox => "searchbox"
+  | Separator => "separator"
+  | Slider => "slider"
+  | SpinButton => "spinbutton"
+  | Status => "status"
+  | Strong => "strong"
+  | Subscript => "subscript"
+  | Superscript => "superscript"
+  | Switch => "switch"
+  | Tab => "tab"
+  | Table => "table"
+  | TabList => "tablist"
+  | TabPanel => "tabpanel"
+  | Term => "term"
+  | Textbox => "textbox"
+  | Time => "time"
+  | Timer => "timer"
+  | Toolbar => "toolbar"
+  | Tooltip => "tooltip"
+  | Tree => "tree"
+  | TreeGrid => "treegrid"
+  | TreeItem => "treeitem"
+  | Other(name) => name
+  }
+
+// Every role but `Other`, to read a `role` attribute by.
+let named = [
+  Alert, AlertDialog, Application, Article, Banner, Blockquote, Button,
+  Caption, Cell, Checkbox, Code, ColumnHeader, Combobox, Complementary,
+  ContentInfo, Definition, Deletion, Dialog, Document, Emphasis, Feed,
+  Figure, Form, Generic, Grid, GridCell, Group, Heading, Img, Insertion,
+  Link, List, Listbox, ListItem, Log, Main, Mark, Marquee, Math, Menu,
+  MenuBar, MenuItem, MenuItemCheckbox, MenuItemRadio, Meter, Navigation,
+  Note, Option, Paragraph, Presentation, Progressbar, Radio, RadioGroup,
+  Region, Row, RowGroup, RowHeader, Scrollbar, Search, Searchbox, Separator,
+  Slider, SpinButton, Status, Strong, Subscript, Superscript, Switch, Tab,
+  Table, TabList, TabPanel, Term, Textbox, Time, Timer, Toolbar, Tooltip,
+  Tree, TreeGrid, TreeItem,
+]
+
+// The role ARIA calls `name`; `none` is `presentation`, as ARIA has it.
+let fromAria = (name: string): role =>
+  if name == "none" {
+    Presentation
+  } else {
+    named->Array.find(r => ariaName(r) == name)->Option.getOr(Other(name))
+  }
+
+// How a message names `r`: `button`, `list item`, `column header`.
+let spoken = (r: role): string =>
+  switch r {
+  | AlertDialog => "alert dialog"
+  | ColumnHeader => "column header"
+  | ContentInfo => "content info"
+  | GridCell => "grid cell"
+  | ListItem => "list item"
+  | MenuBar => "menu bar"
+  | MenuItem => "menu item"
+  | MenuItemCheckbox => "menu item checkbox"
+  | MenuItemRadio => "menu item radio"
+  | RadioGroup => "radio group"
+  | RowGroup => "row group"
+  | RowHeader => "row header"
+  | SpinButton => "spin button"
+  | TabList => "tab list"
+  | TabPanel => "tab panel"
+  | TreeGrid => "tree grid"
+  | TreeItem => "tree item"
+  | Other(name) => `element of the role "${name}"`
+  | other => ariaName(other)
+  }
+
+let spokenMany = (r: role): string =>
+  switch r {
+  | Other(name) => `elements of the role "${name}"`
+  | other => {
+    let one = spoken(other)
+    if one->String.endsWith("x") || one->String.endsWith("ch") {
+      `${one}es`
+    } else {
+      `${one}s`
+    }
+  }
+  }
+
+// ---- The page as elements -------------------------------------------------
+
+// An element, with its place among the elements beside it (from 1).
+type info = {
+  node: Html.Node.t,
+  tag: string,
+  attributes: array<(string, string)>,
+  index: int,
+  count: int,
+}
+
+// An element where a search can find it: its place in the page, as the
+// index of each node on the way, and the elements around it, the
+// outermost first.
+type el = {at: array<int>, me: info, ups: array<info>}
+
+let attr = (attrs: array<(string, string)>, name: string): option<string> =>
+  attrs->Array.find(((n, _)) => n == name)->Option.map(((_, v)) => v)
+
+let has = (attrs: array<(string, string)>, name: string): bool =>
+  attrs->Array.some(((n, _)) => n == name)
+
+let lower = (attrs: array<(string, string)>, name: string): string =>
+  attr(attrs, name)->Option.getOr("")->String.trim->String.toLowerCase
+
+// Whether a search passes an element by, with what is inside it: what the
+// visitor does not see.
+let unseen = (tag: string, attrs: array<(string, string)>): bool =>
+  tag == "head"
+    || tag == "script"
+    || tag == "style"
+    || tag == "template"
+    || tag == "input" && lower(attrs, "type") == "hidden"
+    || has(attrs, "hidden")
+
+// The infos of the elements of `nodes`, each with its place among them.
+let infos = (nodes: array<Html.Node.t>): array<(int, info)> => {
+  let count =
+    nodes
+    ->Array.filter(
+      n =>
+        switch n {
+        | Html.Node.Element(_) => true
+        | _ => false
+        },
+    )
+    ->Array.length
+  let mut out = []
+  let mut index = 0
+  let mut i = 0
+  for n in nodes {
+    switch n {
+    | Html.Node.Element({tag, attributes}) => {
+      index = index + 1
+      out->Array.push((i, {node: n, tag, attributes, index, count}))
+    }
+    | _ => ()
+    }
+    i = i + 1
+  }
+  out
+}
+
+// The elements of `nodes` that a search sees, in the order of the page,
+// and the places of the raw parts among them.
+let rec collect = (
+  nodes: array<Html.Node.t>,
+  at: array<int>,
+  ups: array<info>,
+): (array<el>, array<array<int>>) => {
+  let mut found = []
+  let mut raws = []
+  let mut i = 0
+  for n in nodes {
+    switch n {
+    | Html.Node.Raw(_) => raws->Array.push(Array.concat(at, [i]))
+    | _ => ()
+    }
+    i = i + 1
+  }
+  for (i, me) in infos(nodes) {
+    if !unseen(me.tag, me.attributes) {
+      let here = Array.concat(at, [i])
+      found->Array.push({at: here, me, ups})
+      switch me.node {
+      | Html.Node.Element({children}) => {
+        let (inner, innerRaws) = collect(children, here, Array.concat(ups, [me]))
+        for e in inner { found->Array.push(e) }
+        for r in innerRaws { raws->Array.push(r) }
+      }
+      | _ => ()
+      }
+    }
+  }
+  (found, raws)
+}
+
+// Whether `at` is inside the element at `scope`.
+let inside = (at: array<int>, scope: array<int>): bool =>
+  Array.length(at) > Array.length(scope)
+    && at->Array.slice(0, Array.length(scope)) == scope
+
+// ---- Text and names -------------------------------------------------------
+
+// `text` with each run of white space as one space, and none at its ends.
+let collapse = (text: string): string =>
+  text
+  ->String.replaceAll("\n", " ")
+  ->String.replaceAll("\t", " ")
+  ->String.replaceAll("\u{d}", " ")
+  ->String.split(" ")
+  ->Array.filter(w => w != "")
+  ->Array.join(" ")
+
+let isField = (tag: string, attrs: array<(string, string)>): bool =>
+  switch tag {
+  | "select" | "textarea" => true
+  | "input" =>
+    switch lower(attrs, "type") {
+    | "hidden" | "submit" | "reset" | "button" | "image" => false
+    | _ => true
+    }
+  | _ => false
+  }
+
+// The elements whose text stands apart from the text around them.
+let blocks = [
+  "address", "article", "aside", "blockquote", "br", "button", "dd", "details",
+  "dialog", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer",
+  "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "li",
+  "main", "nav", "ol", "option", "output", "p", "pre", "section", "summary",
+  "table", "td", "th", "tr", "ul",
+]
+
+// The text of `nodes` as a visitor reads it; with `alts`, an image gives
+// its `alt` (a name that comes from what is inside), and with `fields`
+// false, a form field inside gives nothing (the text of a `label`).
+let rec textOf = (
+  nodes: array<Html.Node.t>,
+  alts: bool,
+  fields: bool,
+): string =>
+  nodes
+  ->Array.map(
+    n =>
+      switch n {
+      | Html.Node.Text(s) => s
+      | Html.Node.Raw(_) => ""
+      | Html.Node.Element({tag, attributes, children}) =>
+        if unseen(tag, attributes) {
+          ""
+        } else if !fields && isField(tag, attributes) {
+          ""
+        } else if alts && tag == "img" {
+          attr(attributes, "alt")->Option.getOr("")
+        } else if blocks->Array.includes(tag) {
+          // A block stands apart from its neighbours, as `innerText` has it.
+          ` ${textOf(children, alts, fields)} `
+        } else {
+          textOf(children, alts, fields)
+        }
+      },
+  )
+  ->Array.join("")
+
+let children = (n: Html.Node.t): array<Html.Node.t> =>
+  switch n {
+  | Html.Node.Element({children}) => children
+  | _ => []
+  }
+
+// What the whole page holds by id, and the text of each `label` with a
+// `for`, to name elements by.
+type names = {ids: Map.t<string, Html.Node.t>, labels: Map.t<string, string>}
+
+// The ids of `nodes` with their elements, and the text of each `label`
+// with a `for`, with the id it is for.
+let rec labelled = (
+  nodes: array<Html.Node.t>,
+): (array<(string, Html.Node.t)>, array<(string, string)>) => {
+  let mut ids = []
+  let mut labels = []
+  for n in nodes {
+    switch n {
+    | Html.Node.Element({tag, attributes, children}) => {
+      switch attr(attributes, "id") {
+      | Some(id) => ids->Array.push((id, n))
+      | None => ()
+      }
+      switch (tag, attr(attributes, "for")) {
+      | ("label", Some(target)) =>
+        labels->Array.push((target, collapse(textOf(children, true, false))))
+      | _ => ()
+      }
+      let (i, l) = labelled(children)
+      for x in i { ids->Array.push(x) }
+      for x in l { labels->Array.push(x) }
+    }
+    | _ => ()
+    }
+  }
+  (ids, labels)
+}
+
+let namesOf = (page: array<Html.Node.t>): names => {
+  let (idList, labelList) = labelled(page)
+  let mut ids = Map.make()
+  for (id, n) in idList {
+    if !ids->Map.has(id) { ids->Map.set(id, n) }
+  }
+  let mut labels = Map.make()
+  for (target, text) in labelList {
+    let joined = switch labels->Map.get(target) {
+    | Some(before) => `${before} ${text}`
+    | None => text
+    }
+    labels->Map.set(target, joined)
+  }
+  {ids, labels}
+}
+
+// The role of an element: its `role` attribute, else what its tag and
+// attributes give (HTML-AAM); `None` for an element with no role.
+let roleOf = (e: el): option<role> => {
+  let attrs = e.me.attributes
+  let given = lower(attrs, "role")
+  if given != "" {
+    let first = given->String.split(" ")->Array.get(0)->Option.getOr(given)
+    return Some(fromAria(first))
+  }
+  let named = has(attrs, "aria-label") || has(attrs, "aria-labelledby")
+  // `header` and `footer` are the page's own, unless they are inside a
+  // part of it.
+  let sectioned =
+    e.ups
+    ->Array.some(
+      u =>
+        u.tag == "article"
+          || u.tag == "aside"
+          || u.tag == "main"
+          || u.tag == "nav"
+          || u.tag == "section",
+    )
+  switch e.me.tag {
+  | "a" | "area" => if has(attrs, "href") { Some(Link) } else { None }
+  | "article" => Some(Article)
+  | "aside" => Some(Complementary)
+  | "blockquote" => Some(Blockquote)
+  | "button" => Some(Button)
+  | "caption" => Some(Caption)
+  | "code" => Some(Code)
+  | "datalist" => Some(Listbox)
+  | "dd" => Some(Definition)
+  | "del" => Some(Deletion)
+  | "details" | "fieldset" | "optgroup" | "address" | "hgroup" =>
+    Some(Group)
+  | "dfn" | "dt" => Some(Term)
+  | "dialog" => Some(Dialog)
+  | "div" | "span" | "pre" | "b" | "i" | "u" | "s" | "small" | "samp" =>
+    Some(Generic)
+  | "em" => Some(Emphasis)
+  | "figure" => Some(Figure)
+  | "footer" => if sectioned { Some(Generic) } else { Some(ContentInfo) }
+  | "form" => Some(Form)
+  | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => Some(Heading)
+  | "header" => if sectioned { Some(Generic) } else { Some(Banner) }
+  | "hr" => Some(Separator)
+  | "html" => Some(Document)
+  | "img" =>
+    if attr(attrs, "alt") == Some("") { Some(Presentation) } else { Some(Img) }
+  | "input" => {
+    let listed = has(attrs, "list")
+    switch lower(attrs, "type") {
+    | "" | "text" | "email" | "tel" | "url" =>
+      if listed { Some(Combobox) } else { Some(Textbox) }
+    | "search" => if listed { Some(Combobox) } else { Some(Searchbox) }
+    | "checkbox" => Some(Checkbox)
+    | "radio" => Some(Radio)
+    | "button" | "submit" | "reset" | "image" => Some(Button)
+    | "number" => Some(SpinButton)
+    | "range" => Some(Slider)
+    | _ => None
+    }
+  }
+  | "ins" => Some(Insertion)
+  | "li" => Some(ListItem)
+  | "main" => Some(Main)
+  | "mark" => Some(Mark)
+  | "math" => Some(Math)
+  | "menu" | "ol" | "ul" => Some(List)
+  | "meter" => Some(Meter)
+  | "nav" => Some(Navigation)
+  | "option" => Some(Option)
+  | "output" => Some(Status)
+  | "p" => Some(Paragraph)
+  | "progress" => Some(Progressbar)
+  | "search" => Some(Search)
+  | "section" => if named { Some(Region) } else { Some(Generic) }
+  | "select" => {
+    let size = attr(attrs, "size")->Option.flatMap(n => Int.parse(n))
+    if has(attrs, "multiple") || size->Option.getOr(1) > 1 {
+      Some(Listbox)
+    } else {
+      Some(Combobox)
+    }
+  }
+  | "strong" => Some(Strong)
+  | "sub" => Some(Subscript)
+  | "sup" => Some(Superscript)
+  | "table" => Some(Table)
+  | "tbody" | "thead" | "tfoot" => Some(RowGroup)
+  | "td" => Some(Cell)
+  | "textarea" => Some(Textbox)
+  | "th" =>
+    if lower(attrs, "scope") == "row" { Some(RowHeader) } else {
+      Some(ColumnHeader)
+    }
+  | "time" => Some(Time)
+  | "tr" => Some(Row)
+  | _ => None
+  }
+}
+
+// The name of an element: its `aria-label`, else what `aria-labelledby`
+// points at; for a form field its `label`, then its `placeholder`, then
+// its `title`; for a button made with `input`, its `value`; for an image
+// its `alt`; else its text.
+let nameOf = (names: names, e: el): string => {
+  let attrs = e.me.attributes
+  let given = collapse(attr(attrs, "aria-label")->Option.getOr(""))
+  if given != "" { return given }
+  switch attr(attrs, "aria-labelledby") {
+  | Some(ids) => {
+    let parts =
+      ids
+      ->String.split(" ")
+      ->Array.filterMap(id => names.ids->Map.get(id))
+      ->Array.map(n => collapse(textOf(children(n), true, true)))
+    let joined = parts->Array.join(" ")->collapse
+    if joined != "" { return joined }
+  }
+  | None => ()
+  }
+  let tag = e.me.tag
+  if isField(tag, attrs) {
+    let byFor =
+      attr(attrs, "id")
+      ->Option.flatMap(id => names.labels->Map.get(id))
+      ->Option.getOr("")
+    let wrapping =
+      e.ups
+      ->Array.filter(u => u.tag == "label")
+      ->Array.map(u => collapse(textOf(children(u.node), true, false)))
+      ->Array.join(" ")
+    let label = collapse(`${byFor} ${wrapping}`)
+    if label != "" { return label }
+    let placeholder = collapse(attr(attrs, "placeholder")->Option.getOr(""))
+    if placeholder != "" { return placeholder }
+    return collapse(attr(attrs, "title")->Option.getOr(""))
+  }
+  if tag == "input" {
+    let value = collapse(attr(attrs, "value")->Option.getOr(""))
+    if value != "" { return value }
+    return switch lower(attrs, "type") {
+    | "submit" => "Submit"
+    | "reset" => "Reset"
+    | "image" => collapse(attr(attrs, "alt")->Option.getOr(""))
+    | _ => ""
+    }
+  }
+  if tag == "img" { return collapse(attr(attrs, "alt")->Option.getOr("")) }
+  collapse(textOf(children(e.me.node), true, true))
+}
+
+// ---- Selectors ------------------------------------------------------------
+
+let classes = (attrs: array<(string, string)>): array<string> =>
+  attr(attrs, "class")
+  ->Option.getOr("")
+  ->collapse
+  ->String.split(" ")
+  ->Array.filter(c => c != "")
+
+// Whether `me`, with `ups` around it, is what `s` names.
+let rec matches = (
+  s: Html.Css.Selector.t,
+  me: info,
+  ups: array<info>,
+): bool =>
+  switch s {
+  | Html.Css.Selector.Class(c) => classes(me.attributes)->Array.includes(c)
+  | Html.Css.Selector.Id(id) => attr(me.attributes, "id") == Some(id)
+  | Html.Css.Selector.Attribute(name) => has(me.attributes, name)
+  | Html.Css.Selector.AttributeIs(name, value) =>
+    attr(me.attributes, name) == Some(value)
+  | Html.Css.Selector.And(all) => all->Array.every(p => matches(p, me, ups))
+  | Html.Css.Selector.Any(all) => all->Array.some(p => matches(p, me, ups))
+  | Html.Css.Selector.Descendant(outer, inner) =>
+    matches(inner, me, ups) && around(outer, ups)
+  | Html.Css.Selector.Child(outer, inner) => {
+    let n = Array.length(ups)
+    if n > 0 && matches(inner, me, ups) {
+      switch ups->Array.get(n - 1) {
+      | Some(parent) => matches(outer, parent, ups->Array.slice(0, n - 1))
+      | None => false
+      }
+    } else {
+      false
+    }
+  }
+  | Html.Css.Selector.Custom(name) => me.tag == name
+  | Html.Css.Selector.Root => me.tag == "html" && Array.length(ups) == 0
+  | Html.Css.Selector.Universal => true
+  | Html.Css.Selector.Checked =>
+    has(me.attributes, "checked") || has(me.attributes, "selected")
+  | Html.Css.Selector.Disabled => has(me.attributes, "disabled")
+  | Html.Css.Selector.FirstChild => me.index == 1
+  | Html.Css.Selector.LastChild => me.index == me.count
+  | Html.Css.Selector.NthChild(a, b) =>
+    if a == 0 {
+      me.index == b
+    } else {
+      let d = me.index - b
+      d % a == 0 && d / a >= 0
+    }
+  | Html.Css.Selector.Not(inner) => !matches(inner, me, ups)
+  | Html.Css.Selector.Has(inner) => holdsInside(inner, me, ups)
+  // What a browser has and a tree does not: none of it matches.
+  | Html.Css.Selector.Hover => false
+  | Html.Css.Selector.Focus => false
+  | Html.Css.Selector.FocusVisible => false
+  | Html.Css.Selector.FocusWithin => false
+  | Html.Css.Selector.Active => false
+  | Html.Css.Selector.Visited => false
+  | Html.Css.Selector.Before => false
+  | Html.Css.Selector.After => false
+  | Html.Css.Selector.Placeholder => false
+  | Html.Css.Selector.Selection => false
+  | Html.Css.Selector.Marker => false
+  | Html.Css.Selector.Backdrop => false
+  | element => Html.Css.Selector.tag(element) == Some(me.tag)
+  }
+
+// Whether one of `ups` is what `s` names, with those around it.
+and around = (s: Html.Css.Selector.t, ups: array<info>): bool => {
+  let mut found = false
+  let mut k = Array.length(ups) - 1
+  while !found && k >= 0 {
+    switch ups->Array.get(k) {
+    | Some(u) => if matches(s, u, ups->Array.slice(0, k)) { found = true }
+    | None => ()
+    }
+    k = k - 1
+  }
+  found
+}
+
+// Whether an element inside `me` is what `s` names (`:has`).
+and holdsInside = (
+  s: Html.Css.Selector.t,
+  me: info,
+  ups: array<info>,
+): bool => {
+  let path = Array.concat(ups, [me])
+  infos(children(me.node))
+  ->Array.some(
+    ((_, child)) => matches(s, child, path) || holdsInside(s, child, path),
+  )
+}
+
+// ---- Looking --------------------------------------------------------------
+
+// What a search of `s` sees: the elements inside its scope, the raw parts
+// there, and the names of the page.
+type view = {elements: array<el>, raws: int, names: names}
+
+let viewOf = (s: t): option<view> =>
+  switch s.page {
+  | None => None
+  | Some(page) => {
+    let (all, raws) = collect(page, [], [])
+    let (elements, rawsIn) = switch s.scope {
+    | None => (all, raws)
+    | Some(scope) => (
+      all->Array.filter(e => inside(e.at, scope)),
+      raws->Array.filter(r => inside(r, scope)),
+    )
+    }
+    Some({elements, raws: Array.length(rawsIn), names: namesOf(page)})
+  }
+  }
+
+// The elements of `v` that `l` names.
+let search = (v: view, l: locator): array<el> =>
+  switch l {
+  | Role(r, name) => {
+    let want = collapse(name)
+    v.elements
+    ->Array.filter(e => roleOf(e) == Some(r) && nameOf(v.names, e) == want)
+  }
+  | Any(r) => v.elements->Array.filter(e => roleOf(e) == Some(r))
+  | Label(name) => {
+    let want = collapse(name)
+    v.elements
+    ->Array.filter(
+      e => isField(e.me.tag, e.me.attributes) && nameOf(v.names, e) == want,
+    )
+  }
+  | Text(text) => {
+    let want = collapse(text)
+    let holds = (n: Html.Node.t) =>
+      collapse(textOf(children(n), false, true))->String.includes(want)
+    v.elements
+    ->Array.filter(
+      e =>
+        holds(e.me.node)
+          && !(infos(children(e.me.node))->Array.some(((_, c)) =>
+            !unseen(c.tag, c.attributes) && holds(c.node)
+          )),
+    )
+  }
+  | Css(selector) => v.elements->Array.filter(e => matches(selector, e.me, e.ups))
+  }
+
+// ---- Messages -------------------------------------------------------------
+
+let quoted = (text: string): string => {
+  let short = if String.length(text) > 60 {
+    `${String.slice(text, 0, 57)}...`
+  } else {
+    text
+  }
+  `"${short}"`
+}
+
+// An element as a message shows it: `button#save.primary "Save"`, and the
+// nearest element around it that has an id.
+let describe = (v: view, e: el): string => {
+  let attrs = e.me.attributes
+  let id = attr(attrs, "id")->Option.map(i => `#${i}`)->Option.getOr("")
+  let cls = classes(attrs)->Array.map(c => `.${c}`)->Array.join("")
+  let field = attr(attrs, "name")->Option.map(n => `[name=${n}]`)->Option.getOr("")
+  let name = nameOf(v.names, e)
+  let named = if name == "" { "" } else { ` ${quoted(name)}` }
+  let around =
+    e.ups
+    ->Array.findLast(u => has(u.attributes, "id"))
+    ->Option.map(
+      u => ` in ${u.tag}#${attr(u.attributes, "id")->Option.getOr("")}`,
+    )
+    ->Option.getOr("")
+  `${e.me.tag}${id}${cls}${field}${named}${around}`
+}
+
+// The element `within` narrowed `s` to, as a message shows it.
+let scopeText = (s: t): string =>
+  switch (s.scope, s.page) {
+  | (Some(scope), Some(page)) => {
+    let (all, _) = collect(page, [], [])
+    let names = namesOf(page)
+    switch all->Array.find(e => e.at == scope) {
+    | Some(e) => ` inside ${describe({elements: [], raws: 0, names}, e)}`
+    | None => " inside the element within narrowed to"
+    }
+  }
+  | _ => ""
+  }
+
+let listOf = (items: array<string>): string => {
+  let shown = items->Array.slice(0, 20)
+  let more = Array.length(items) - Array.length(shown)
+  let text = shown->Array.join(", ")
+  if more > 0 { `${text} and ${more} more` } else { text }
+}
+
+let unique = (items: array<string>): array<string> => {
+  let mut out = []
+  for i in items { if !out->Array.includes(i) { out->Array.push(i) } }
+  out
+}
+
+// What a message says the page has, for what `l` looks for.
+let present = (v: view, l: locator): string =>
+  switch l {
+  | Role(r, _) | Any(r) => {
+    let here = v.elements->Array.filter(e => roleOf(e) == Some(r))
+    if Array.length(here) == 0 {
+      let roles =
+        v.elements
+        ->Array.filterMap(roleOf)
+        ->Array.filter(x => x != Generic)
+        ->Array.map(spoken)
+        ->unique
+      if Array.length(roles) == 0 {
+        `no ${spokenMany(r)} here, and no other roles`
+      } else {
+        `no ${spokenMany(r)} here; roles here: ${listOf(roles)}`
+      }
+    } else {
+      let names = here->Array.map(e => quoted(nameOf(v.names, e)))
+      `${spokenMany(r)} here: ${listOf(names)}`
+    }
+  }
+  | Label(_) => {
+    let fields =
+      v.elements
+      ->Array.filter(e => isField(e.me.tag, e.me.attributes))
+      ->Array.map(e => quoted(nameOf(v.names, e)))
+    if Array.length(fields) == 0 {
+      "no form fields here"
+    } else {
+      `form fields here: ${listOf(fields)}`
+    }
+  }
+  | Text(_) => ""
+  | Css(_) => {
+    let ids =
+      v.elements
+      ->Array.filterMap(e => attr(e.me.attributes, "id"))
+      ->Array.map(i => `#${i}`)
+    if Array.length(ids) == 0 {
+      "no element here has an id"
+    } else {
+      `ids here: ${listOf(ids)}`
+    }
+  }
+  }
+
+// What `l` looks for, as the first line of a message that found nothing.
+let wanted = (l: locator): string =>
+  switch l {
+  | Role(r, name) => `no ${spoken(r)} named ${quoted(name)}`
+  | Any(r) => `no ${spoken(r)}`
+  | Label(name) => `no form field named ${quoted(name)}`
+  | Text(text) => `no element with the text ${quoted(text)}`
+  | Css(_) => `nothing matches ${l}`
+  }
+
+// The lines every failure ends with: the steps so far, and the last answer.
+let trail = (s: t): array<string> => [
+  `steps: ${s.steps->Array.join(" > ")}`,
+  `${s.asked} answered ${s.answer.status}`,
+]
+
+let fail = (s: t, lines: array<string>, at: string): unit =>
+  Test.failAt(Array.concat(lines, trail(s))->Array.join("\n"), at, true)
+
+// The failure of a session whose last answer is no page.
+let noPage = (s: t, l: locator, at: string): unit => {
+  let kind =
+    Http.Headers.get(s.answer.headers, "content-type")
+    ->Option.map(c => ` (${c})`)
+    ->Option.getOr("")
+  fail(
+    s,
+    [
+      `cannot look for ${l}: the last answer is no page${kind}, only an answer made with Http.html is one`,
+    ],
+    at,
+  )
+}
+
+// The text of the scope of `s`, when a message says what text is there.
+let textHere = (s: t): string =>
+  switch (s.scope, s.page) {
+  | (Some(scope), Some(page)) => {
+    let (all, _) = collect(page, [], [])
+    switch all->Array.find(e => e.at == scope) {
+    | Some(e) => collapse(textOf(children(e.me.node), false, true))
+    | None => ""
+    }
+  }
+  | (None, Some(page)) => collapse(textOf(page, false, true))
+  | _ => ""
+  }
+
+// The failure of finding nothing for `l`.
+let notFound = (s: t, v: view, l: locator, at: string): unit => {
+  let here = switch l {
+  | Text(_) => {
+    let text = textHere(s)
+    if text == "" { "no text here" } else {
+      let short = if String.length(text) > 200 {
+        `${String.slice(text, 0, 197)}...`
+      } else {
+        text
+      }
+      `text here: "${short}"`
+    }
+  }
+  | other => present(v, other)
+  }
+  let raw = if v.raws > 0 {
+    [
+      "the page has raw HTML (Html.raw), which is not searched: what it holds cannot be found",
+    ]
+  } else {
+    []
+  }
+  fail(s, Array.concat([`${wanted(l)}${scopeText(s)}`, here], raw), at)
+}
+
+// What `s` finds for `l`, failing the test when it finds nothing, or more
+// than one when `one` is true; `None` after a failure.
+let found = (s: t, l: locator, one: bool, at: string): option<array<el>> =>
+  switch viewOf(s) {
+  | None => {
+    noPage(s, l, at)
+    None
+  }
+  | Some(v) => {
+    let all = search(v, l)
+    let n = Array.length(all)
+    if n == 0 {
+      notFound(s, v, l, at)
+      None
+    } else if one && n > 1 {
+      let lines = all->Array.map(e => `  ${describe(v, e)}`)
+      fail(
+        s,
+        Array.concat(
+          [`${n} elements match ${l}${scopeText(s)}, and one is needed:`],
+          lines,
+        ),
+        at,
+      )
+      None
+    } else {
+      Some(all)
+    }
+  }
+  }
+
+// ---- Building a page again ------------------------------------------------
+
+let rec rebuild = (nodes: array<Html.Node.t>): array<Html.t> =>
+  nodes->Array.map(n =>
+    switch n {
+    | Html.Node.Text(s) => Html.text(s)
+    | Html.Node.Raw(s) => Html.raw(s)
+    | Html.Node.Element({tag, attributes, children}) =>
+      Html.node(
+        tag,
+        attributes->Array.map(((name, value)) => Attr.custom(name, value)),
+        rebuild(children),
+      )
+    })
+
+// ---- Sessions -------------------------------------------------------------
+
+// The session after `res`, the answer to `asked`, at `address`.
+let answered = (
+  s: t,
+  asked: string,
+  address: string,
+  res: Http.response,
+  step: string,
+): t => {
+  let page = switch res.body {
+  | Http.Body.Html(p) => Some(Html.nodes(p))
+  | _ => None
+  }
+  let mut steps = s.steps
+  steps->Array.push(step)
+  {...s, address, answer: res, asked, page, scope: None, steps}
+}
+
+/**
+`visit(app, path)` returns a new visitor of the router `app`, with no
+cookies, who has opened `path`, as a browser that was given the address
+asks for it. Every request of the session goes through `Http.test`.
+
+## Examples
+
+```hex ignore
+let page = Html.h1([], [Html.text("Hi")])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
+let s = PageTest.visit(app, "/")
+PageTest.path(s) == "/"
+s->PageTest.expect(PageTest.Role(PageTest.Heading, "Hi"))
+```
+*/
+pub let visit: (Http.router<'e>, string) => t where 'e: Show
+
+let visitAt = (app: Http.router<'e>, path: string, _at: string): t where 'e: Show => {
+  let send = (req: Http.request): Http.response => Http.test(app, req)
+  let res = send(Http.Request.get(path))
+  let start = {
+    send,
+    address: path,
+    answer: res,
+    asked: `GET ${path}`,
+    page: None,
+    scope: None,
+    steps: [],
+  }
+  answered(start, `GET ${path}`, path, res, `visit ${path}`)
+}
+
+/**
+`goto(s, path)` returns the same visitor at another address: the session
+after asking for `path` as a browser that was given it does.
+
+## Examples
+
+```hex ignore
+let page = (title: string) => Html.h1([], [Html.text(title)])
+let app =
+  Http.router()
+  ->Http.get("/", _ => Ok(Http.html(page("Home"))))
+  ->Http.get("/about", _ => Ok(Http.html(page("About"))))
+let about = PageTest.visit(app, "/")->PageTest.goto("/about")
+PageTest.path(about) == "/about"
+about->PageTest.expect(PageTest.Role(PageTest.Heading, "About"))
+```
+*/
+pub let goto: (t, string) => t
+
+let gotoAt = (s: t, path: string, _at: string): t => {
+  let res = s.send(Http.Request.get(path))
+  answered(s, `GET ${path}`, path, res, `goto ${path}`)
+}
+
+/**
+`within(s, locator)` returns the session narrowed to the one element that
+`locator` finds: what is looked for after it is looked for inside that
+element. The page is still whole, and `s` is still wide. No element, or
+more than one, is a failure.
+
+## Examples
+
+```hex ignore
+let item = (t: string) => Html.li([], [Html.text(t)])
+let page = Html.div([], [
+  Html.ul([Html.id("a")], [item("one"), item("two")]),
+  Html.ul([Html.id("b")], [item("three")]),
+])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
+let s = PageTest.visit(app, "/")
+let b = s->PageTest.within(PageTest.Css(Html.Css.Selector.Id("b")))
+b->PageTest.count(PageTest.Any(PageTest.ListItem)) == 1
+s->PageTest.count(PageTest.Any(PageTest.ListItem)) == 3
+```
+*/
+pub let within: (t, locator) => t
+
+let withinAt = (s: t, l: locator, at: string): t =>
+  switch found(s, l, true, at)->Option.flatMap(all => all->Array.get(0)) {
+  | Some(e) => {
+    let mut steps = s.steps
+    steps->Array.push(`within ${l}`)
+    {...s, scope: Some(e.at), steps}
+  }
+  | None => s
+  }
+
+/**
+`expect(s, locator)` passes when `locator` finds at least one element, and
+fails the test otherwise, with what was looked for, what the page has, the
+steps of the session and its last answer.
+
+## Examples
+
+```hex ignore
+let page = Html.button([], [Html.text("Save")])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
+PageTest.visit(app, "/")->PageTest.expect(PageTest.Role(PageTest.Button, "Save"))
+```
+*/
+pub let expect: (t, locator) => unit
+
+let expectAt = (s: t, l: locator, at: string): unit => {
+  let _ = found(s, l, false, at)
+}
+
+/**
+`expectNone(s, locator)` passes when `locator` finds no element, and fails
+the test otherwise, with the elements it found.
+
+## Examples
+
+```hex ignore
+let page = Html.button([], [Html.text("Save")])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
+PageTest.visit(app, "/")->PageTest.expectNone(PageTest.Role(PageTest.Button, "Delete"))
+```
+*/
+pub let expectNone: (t, locator) => unit
+
+let expectNoneAt = (s: t, l: locator, at: string): unit =>
+  switch viewOf(s) {
+  | None => noPage(s, l, at)
+  | Some(v) => {
+    let all = search(v, l)
+    if Array.length(all) > 0 {
+      let lines = all->Array.map(e => `  ${describe(v, e)}`)
+      let n = Array.length(all)
+      let what = if n == 1 { "1 element matches" } else {
+        `${n} elements match`
+      }
+      fail(
+        s,
+        Array.concat(
+          [`${what} ${l}${scopeText(s)}, and none should:`],
+          lines,
+        ),
+        at,
+      )
+    }
+  }
+  }
+
+/**
+`path(s)` returns the address of the session's page, with its query.
+
+## Examples
+
+```hex ignore
+let app = Http.router()->Http.get("/a", _ => Ok(Http.html(Html.p([], []))))
+PageTest.visit(app, "/a?x=1")->PageTest.path == "/a?x=1"
+```
+*/
+pub let path = (s: t): string => s.address
+
+/**
+`status(s)` returns the status of the session's last answer.
+
+## Examples
+
+```hex ignore
+let app = Http.router()
+PageTest.visit(app, "/nowhere")->PageTest.status == 404
+```
+*/
+pub let status = (s: t): int => s.answer.status
+
+/**
+`response(s)` returns the session's last answer, as `Http.test` gave it.
+
+## Examples
+
+```hex ignore
+let app = Http.router()->Http.get("/", _ => Ok(Http.text("hello")))
+PageTest.visit(app, "/")->PageTest.response->Http.Response.text == "hello"
+```
+*/
+pub let response = (s: t): Http.response => s.answer
+
+/**
+`html(s)` returns the page as it stands, as an `Html.t`, with what the
+session changed in it. An answer that is no page fails the test.
+
+## Examples
+
+```hex ignore
+let page = Html.p([Html.id("x")], [Html.text("hi")])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
+PageTest.visit(app, "/")->PageTest.html->Html.toString == "<p id=\"x\">hi</p>"
+```
+*/
+pub let html: t => Html.t
+
+let htmlAt = (s: t, at: string): Html.t =>
+  switch s.page {
+  | Some(page) => Html.fragment(rebuild(page))
+  | None => {
+    fail(
+      s,
+      [
+        "the last answer is no page: only an answer made with Http.html is one",
+      ],
+      at,
+    )
+    Html.fragment([])
+  }
+  }
+
+/**
+`text(s, locator)` returns the text of the one element `locator` finds,
+with its white space collapsed. No element, or more than one, is a
+failure.
+
+## Examples
+
+```hex ignore
+let page = Html.p([Html.id("note")], [Html.text("  a\n  b ")])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
+let s = PageTest.visit(app, "/")
+s->PageTest.text(PageTest.Css(Html.Css.Selector.Id("note"))) == "a b"
+```
+*/
+pub let text: (t, locator) => string
+
+let textAt = (s: t, l: locator, at: string): string =>
+  switch found(s, l, true, at)->Option.flatMap(all => all->Array.get(0)) {
+  | Some(e) => collapse(textOf(children(e.me.node), false, true))
+  | None => ""
+  }
+
+/**
+`count(s, locator)` returns how many elements `locator` finds; none is
+not a failure. An answer that is no page is one.
+
+## Examples
+
+```hex ignore
+let item = (t: string) => Html.li([], [Html.text(t)])
+let page = Html.ul([], [item("a"), item("b")])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
+PageTest.visit(app, "/")->PageTest.count(PageTest.Any(PageTest.ListItem)) == 2
+```
+*/
+pub let count: (t, locator) => int
+
+let countAt = (s: t, l: locator, at: string): int =>
+  switch viewOf(s) {
+  | None => {
+    noPage(s, l, at)
+    0
+  }
+  | Some(v) => Array.length(search(v, l))
+  }
+
+/**
+`find(s, locator)` returns the elements `locator` finds, as `Html.Node.t`,
+in the order of the page; none is not a failure. An answer that is no page
+is one.
+
+## Examples
+
+```hex ignore
+let page = Html.a([Html.href("/x")], [Html.text("X")])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
+let links = PageTest.visit(app, "/")->PageTest.find(PageTest.Any(PageTest.Link))
+Array.length(links) == 1
+```
+*/
+pub let find: (t, locator) => array<Html.Node.t>
+
+let findAt = (s: t, l: locator, at: string): array<Html.Node.t> =>
+  switch viewOf(s) {
+  | None => {
+    noPage(s, l, at)
+    []
+  }
+  | Some(v) => search(v, l)->Array.map(e => e.me.node)
+  }

@@ -1,0 +1,47 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+--- FAIL: testAButtonThatIsNotThere
+    src/app.test.hex:44:3: no button named "Sign up"
+      buttons here: "Sign in"
+      steps: visit /
+      GET / answered 200
+--- FAIL: testTwoButtonsOfOneName
+    src/app.test.hex:49:11: 2 elements match Role(Button, "Save"), and one is needed:
+        button.a "Save"
+        button.b "Save" in div#box
+      steps: visit / > goto /room
+      GET /room answered 200
+--- FAIL: testRawHtmlIsNotSearched
+    src/app.test.hex:53:3: no element with the text "inside raw"
+      text here: "Home Room Signed in as ann WebSockets Two Three give a title Title Tags Save Save"
+      the page has raw HTML (Html.raw), which is not searched: what it holds cannot be found
+      steps: visit /room
+      GET /room answered 200
+--- FAIL: testAnAnswerThatIsNoPage
+    src/app.test.hex:56:3: cannot look for Any(Heading): the last answer is no page (application/json), only an answer made with Http.html is one
+      steps: visit /api
+      GET /api answered 200
+--- FAIL: testExpectNoneFindsOne
+    src/app.test.hex:59:3: 1 element matches Role(Heading, "Room"), and none should:
+        h1 "Room"
+      steps: visit /room
+      GET /room answered 200
+--- FAIL: testWithinFindsNothing
+    src/app.test.hex:63:11: nothing matches Css(Id("missing"))
+      ids here: #results, #others, #note, #tag, #box
+      the page has raw HTML (Html.raw), which is not searched: what it holds cannot be found
+      steps: visit /room
+      GET /room answered 200
+--- FAIL: testNoFieldOfThatLabel
+    src/app.test.hex:67:3: no form field named "Password"
+      form fields here: "Your name"
+      steps: visit /
+      GET / answered 200
+--- FAIL: testNoDialog
+    src/app.test.hex:70:3: no dialog
+      no dialogs here; roles here: document, heading, form, textbox, button
+      steps: visit /
+      GET / answered 200
+FAIL  pagetest  8 of 9 tests failed  <t>
