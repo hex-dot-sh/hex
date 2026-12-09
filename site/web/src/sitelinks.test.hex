@@ -153,6 +153,16 @@ let testAFileOfAFolderOfPublicIsLinkable = () => {
 
 // ---- The real site ---------------------------------------------------------
 
+// The tree of the page that `path` answers with, as the build reads it.
+let treeOf = (app: Http.router<string>, path: string): Html.t =>
+  switch Http.test(app, Http.Request.get(path)).body {
+  | Http.Body.Html(page) => page
+  | _ => {
+    Test.fatal(`${path} did not answer with a page`)
+    Html.fragment([])
+  }
+  }
+
 // The pages of the real spec and the real `doc.json`, as a build asks them.
 let realPages = (): array<Linkcheck.page> => {
   let books = switch Speclinks.loadAll("../../docs/spec") {
@@ -171,10 +181,7 @@ let realPages = (): array<Linkcheck.page> => {
   }
   let app = App.routes(sources, Spec.loaded(books), Api.loaded(api))
   App.paths(books, api)->Array.map(path => {
-    let page: Linkcheck.page = {
-      path: path,
-      html: Http.Response.text(Http.test(app, Http.Request.get(path))),
-    }
+    let page: Linkcheck.page = {path: path, html: treeOf(app, path)}
     page
   })
 }

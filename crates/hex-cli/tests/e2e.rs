@@ -16459,6 +16459,85 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn html_pages_read_as_nodes() {
+    // T445 (D324, D333 (e)): `Html.nodes` gives the public shape of a
+    // page, `Html.Node.t`, while `Html.t` stays opaque. Each kind of node:
+    // an element with its attributes in order, text unescaped, raw HTML not
+    // parsed; a fragment melts into its parent, an element with no content
+    // has no children, a boolean attribute is `""` and one left out is not
+    // there; the attributes of htmx and of a component (D149) read as names
+    // and values.
+    let run = run(
+        "htmlnodes",
+        r##"open Html
+
+@deriving(Http.Route)
+type route = | @Http.Route.post("/todos") AddTodo
+
+let show = (n: Html.Node.t): string =>
+  switch n {
+  | Html.Node.Element({tag, attributes, children}) =>
+    `<${tag} ${attributes->Array.map(((k, v)) => `${k}=${v}`)->Array.join(" ")}> ${children->Array.length}`
+  | Html.Node.Text(s) => `text ${s}`
+  | Html.Node.Raw(s) => `raw ${s}`
+  }
+
+let rec walk = (nodes: array<Html.Node.t>, depth: int): unit =>
+  for n in nodes {
+    Console.log(`${String.repeat("  ", depth)}${show(n)}`)
+    switch n {
+    | Html.Node.Element({children}) => walk(children, depth + 1)
+    | _ => ()
+    }
+  }
+
+let update = (_req: Http.request, _m: Json.t, msg: Json.t): result<Json.t, string> => Ok(msg)
+let view = (m: Json.t, on: Json.t => Attr.t): Html.t =>
+  button([on(Json.string("b"))], [text(Json.print(m))])
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let page = div([id("top"), class("a b"), hidden(false)], [
+    fragment([text("a < b & c"), fragment([]), raw("<b>not <i>parsed</b>")]),
+    input([type_("checkbox"), checked(true), required(false), name("x")]),
+    br([]),
+    form([Htmx.request(AddTodo), Htmx.target(Htmx.Id("list")), Htmx.swap(Htmx.BeforeEnd)], [
+      Html.node("my-widget", [Attr.data("n", "1")], []),
+    ]),
+    script([], [text("if (a < b) {}")]),
+  ])
+  walk(Html.nodes(page), 0)
+  // A fragment at the root gives its children; nothing gives nothing.
+  Console.log(Html.nodes(fragment([text("x"), br([])]))->Array.length)
+  Console.log(Html.nodes(fragment([]))->Array.length)
+  Console.log(Html.nodes(text("x")) == [Html.Node.Text("x")])
+  let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
+  let Ok(key) = Http.Cookie.key(secret) else { return Ok() }
+  let picker = Htmx.Component.make(~name="picker", ~update, ~view)
+  let component = Htmx.Component.render(picker, key, Json.string("a"))
+  // The model is signed, so only its name is shown.
+  let rec names = (nodes: array<Html.Node.t>, depth: int): unit =>
+    for n in nodes {
+      switch n {
+      | Html.Node.Element({tag, attributes, children}) => {
+        let shown = attributes->Array.map(((k, v)) =>
+          if k == "data-model" { k } else if k == "hx-on:htmx:before:request" { `${k}=...` } else { `${k}=${v}` })
+        Console.log(`${String.repeat("  ", depth)}<${tag} ${shown->Array.join(" ")}>`)
+        names(children, depth + 1)
+      }
+      | other => Console.log(`${String.repeat("  ", depth)}${show(other)}`)
+      }
+    }
+  names(Html.nodes(component), 0)
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
 fn html_values_in_tests() {
     // T128: `Test.equal` on `Html.t` passes for equal pages and shows both
     // pages rendered when they differ.

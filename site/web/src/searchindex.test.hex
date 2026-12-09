@@ -259,7 +259,7 @@ let testTheIndexIsJsonThatReadsBack = () => {
 let testAnAddressThatGoesNowhereIsBroken = () => {
   let page: Linkcheck.page = {
     path: "/std/Array",
-    html: "<h2 id=\"length\"></h2>",
+    html: Html.h2([Html.id("length")], []),
   }
   let extra = (text: string, target: string): Linkcheck.extra => {
     source: "/search.json",
@@ -451,6 +451,16 @@ let testTheRealIndexHasOneEntryPerItemAndHeading = () => {
   Ok()
 }
 
+// The tree of the page that `path` answers with, as the build reads it.
+let treeOf = (app: Http.router<string>, path: string): Html.t =>
+  switch Http.test(app, Http.Request.get(path)).body {
+  | Http.Body.Html(page) => page
+  | _ => {
+    Test.fatal(`${path} did not answer with a page`)
+    Html.fragment([])
+  }
+  }
+
 // The pages of the real site, and every address of the real index checked
 // with them as the build checks it.
 let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
@@ -458,10 +468,7 @@ let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
   let api = realApi()
   let app = App.routes(sources, Spec.loaded(books), Api.loaded(api))
   let pages = App.paths(books, api)->Array.map(path => {
-    let page: Linkcheck.page = {
-      path: path,
-      html: Http.Response.text(Http.test(app, Http.Request.get(path))),
-    }
+    let page: Linkcheck.page = {path: path, html: treeOf(app, path)}
     page
   })
   let extra = Search.entries(realList(books), api)->Array.map(e => {

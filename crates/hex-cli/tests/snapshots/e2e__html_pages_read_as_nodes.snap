@@ -1,0 +1,20 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+<div id=top class=a b> 6
+  text a < b & c
+  raw <b>not <i>parsed</b>
+  <input type=checkbox checked= name=x> 0
+  <br > 0
+  <form hx-post=/todos hx-target=#list hx-swap=beforeend> 1
+    <my-widget data-n=1> 0
+  <script > 1
+    text if (a < b) {}
+2
+0
+true
+<div data-component=picker hx-target:inherited=this hx-swap:inherited=innerMorph hx-sync:inherited=this:queue all hx-morph-skip= hx-on:htmx:before:request=...>
+  <div data-model>
+    <button hx-post=/_component/picker/%22b%22>
+      text "a"
