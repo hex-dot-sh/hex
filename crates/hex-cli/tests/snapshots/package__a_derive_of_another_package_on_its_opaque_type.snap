@@ -1,0 +1,15 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: "stderr.replace(&root.path().display().to_string(), \"<root>\")"
+---
+error: field `secret` of `login` is a `Codec.Secret.t`, which has no `Encode`
+ --> ./src/main.hex:2:29
+  |
+1 | @deriving(Codec.Encode.Encode)
+  |           ------------------- the derive of `Encode` asks it of every field
+2 | type login = {user: string, secret: Codec.Secret.t}
+  |                             ^^^^^^ `Codec.Secret.t` does not implement `Encode`
+  |
+  = help: give `secret` a type that has `Encode`: an `impl` is written in the module of `Encode` or of `Codec.Secret.t`, and both are of another package
+
+hex: could not build `./src/main.hex` (1 error)

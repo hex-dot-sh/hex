@@ -1274,9 +1274,16 @@ impl Checker<'_> {
                 let trait_name = self.res.def(t).name.clone();
                 let type_name = type_decl.name.clone();
                 let asked = self.res.def(request.trait_def).name.clone();
+                // A type of this package, which may ask for the derive; one
+                // of the standard library or of another package may not
+                // (T412).
+                let package = |file: u32| self.res.file_packages.get(file as usize).copied();
+                let here = package(self.res.def(request.type_def).file);
                 let own = match &ty {
                     Type::Con(TyCon::Named(id), _) => {
-                        !self.res.stdlib_files.contains(&self.res.def(*id).file)
+                        let file = self.res.def(*id).file;
+                        !self.res.stdlib_files.contains(&file)
+                            && package(file) == here
                             && self.res.user_derive_of(t).is_some()
                     }
                     _ => false,
@@ -1286,13 +1293,27 @@ impl Checker<'_> {
                     Some((ctor, false)) => format!("field `{}` of `{ctor}`", field.name),
                     Some((ctor, true)) => format!("value `{}` of `{ctor}`", field.name),
                 };
+                // An `impl` lives in the module of the trait or of the type
+                // (coherence): with both in other packages, none can be
+                // written here.
+                let elsewhere = package(self.res.def(t).file) != here
+                    && match &ty {
+                        Type::Con(TyCon::Named(id), _) => package(self.res.def(*id).file) != here,
+                        _ => true,
+                    };
+                let other = match &field.of {
+                    Some((ctor, true)) => format!("`{ctor}`"),
+                    _ => format!("`{}`", field.name),
+                };
                 let help = if own {
                     format!("add `@deriving({trait_name})` to `{shown}`")
+                } else if elsewhere {
+                    format!(
+                        "give {other} a type that has `{trait_name}`: an `impl` is written in \
+                         the module of `{trait_name}` or of `{shown}`, and both are of another \
+                         package"
+                    )
                 } else {
-                    let other = match &field.of {
-                        Some((ctor, true)) => format!("`{ctor}`"),
-                        _ => format!("`{}`", field.name),
-                    };
                     format!(
                         "implement it with `impl {trait_name} for {shown} = {{ ... }}`, or give \
                          {other} a type that has it"

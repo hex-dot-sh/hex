@@ -861,11 +861,35 @@ Satu per satu: semuanya menyentuh `hex-types`.
     `derives_written_in_hex_in_an_editor`, dan e2e
     `hex_doc_shows_derives_written_in_hex` (snapshot JSON dan anchor
     HTML).
-- [ ] **T412: Derive di paket.** Derive `pub` dipakai dari paket lain
+- [x] **T412: Derive di paket.** Derive `pub` dipakai dari paket lain
   (path, registry, git, workspace), aturan izin untuk field privat dan
   tipe `opaque` menurut T401, dan `hex publish` membawa derive seperti
   item lain. Test: test paket dan workspace; snapshot error untuk tipe
   `opaque` dari paket lain.
+  Catatan hasil (2026-12-09):
+  - **Sudah jalan tanpa kode baru:** derive `pub` paket lain dipakai
+    lewat nama paketnya (`@deriving(Codec.Encode.Encode)`), juga dengan
+    nama dari `as` (`C.Encode.Encode`), dari registry sesudah `hex
+    publish`, dan dari anggota workspace lain. Derive itu membaca field
+    tipe `opaque` milik program yang memintanya, dengan atribut yang
+    ditulis di sana (`@rename("key")`, `f.attrs.rename`). Semuanya lewat
+    loader yang sama, dan `hex publish` mengemas file, jadi derive ikut
+    seperti item lain. Git memakai loader yang sama dengan path dan
+    registry (`git.rs`), jadi tidak dites terpisah. Izin `pub`,
+    `pub(package)` dan privat sudah dites di T406
+    (`a_derive_of_a_dependency`).
+  - **Diperbaiki: saran error untuk tipe paket lain.** Field bertipe
+    `opaque` paket lain (`Codec.Secret.t`) yang tidak punya trait-nya
+    dulu mendapat saran `add @deriving(Encode) to Codec.Secret.t`. Itu
+    tidak mungkin, karena deklarasinya bukan milik program. Saran itu
+    kini hanya untuk tipe paket sendiri (`Resolution.file_packages`,
+    dipindah dari resolver). Kalau trait dan tipenya sama-sama dari paket
+    lain, saran `impl` juga tidak mungkin (coherence: `impl` ditulis di
+    modul trait atau modul tipe). Sarannya kini: beri field itu tipe yang
+    punya trait-nya.
+  - Test: `package.rs` `derives_of_other_packages` (path, `as`, registry,
+    workspace) dan `a_derive_of_another_package_on_its_opaque_type`
+    (snapshot error).
 
 ### F2. Derive bawaan pindah ke Hex
 

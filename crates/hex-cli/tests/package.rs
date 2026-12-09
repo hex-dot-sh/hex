@@ -892,6 +892,209 @@ fn a_derive_of_a_dependency() {
     );
 }
 
+/// A package `codec` with a `pub` derive that reads an attribute, and an
+/// `opaque` type without `Encode` (T412).
+const CODEC_ENCODE: &str = "pub trait Encode = { let encode: self => string }\n\
+impl Encode for int = { let encode = n => Int.toString(n) }\n\
+impl Encode for string = { let encode = s => s }\n\
+\n\
+pub derive Encode for record where 'field: Encode = {\n  \
+  /** The name written in place of the field's. */\n  \
+  @attribute(Field)\n  \
+  let rename: string => string = name => name\n\
+\n  \
+  let encode = value =>\n    \
+    Fields.fold(value, \"\", (text, f) => {\n      \
+      let name = f.attrs.rename->Option.getOr(f.name)\n      \
+      `${text}${name}=${Encode.encode(f.value)};`\n    \
+    })\n\
+}\n\
+\n\
+pub derive Encode for variant = {\n  \
+  let encode = value => Constructors.match(value, c => c.name)\n\
+}\n";
+
+const CODEC_SECRET: &str = "pub opaque type t = {raw: string}\n\
+pub let make = (raw: string): t => {raw: raw}\n";
+
+/// A program of `app` whose types ask for `derive` (`Codec.Encode`, or the
+/// name the dependency is given), one of them `opaque`.
+fn derive_app(derive: &str) -> [(&'static str, String); 2] {
+    [
+        (
+            "src/token.hex",
+            format!(
+                "@deriving({derive})\npub opaque type t = {{id: int, @rename(\"key\") raw: string}}\n\
+                 pub let make = (raw: string): t => {{id: 7, raw}}\n"
+            ),
+        ),
+        (
+            "src/main.hex",
+            format!(
+                "@deriving({derive})\ntype color = Red | Green\n\
+                 pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
+                 Console.log({derive}.encode(Token.make(\"s3\")))\n  \
+                 Console.log({derive}.encode(Green))\n  Ok()\n}}\n"
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn derives_of_other_packages() {
+    // T412 (D329): a `pub` derive of another package, by path, from a
+    // registry after `hex publish`, by another name (`as`), and from a
+    // member of the same workspace, reads the fields of an `opaque` type
+    // whose module asks for it, with the attributes written there.
+    runtime();
+    let root = TempDir::new("derive-pkg");
+    let codec = root.path().join("codec");
+    write_pkg(
+        &codec,
+        "codec",
+        "",
+        &[
+            ("src/encode.hex", CODEC_ENCODE),
+            ("src/secret.hex", CODEC_SECRET),
+        ],
+    );
+    let expected = "id=7;key=s3;\nGreen\n";
+    let app = root.path().join("app");
+    let files = derive_app("Codec.Encode.Encode");
+    let files: Vec<(&str, &str)> = files.iter().map(|(f, t)| (*f, t.as_str())).collect();
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\ncodec = { path = \"../codec\" }\n",
+        &files,
+    );
+    let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+    assert_eq!((status, stdout.as_str()), (Some(0), expected), "{stderr}");
+
+    // By another name.
+    let renamed = root.path().join("renamed");
+    let files = derive_app("C.Encode.Encode");
+    let files: Vec<(&str, &str)> = files.iter().map(|(f, t)| (*f, t.as_str())).collect();
+    write_pkg(
+        &renamed,
+        "renamed",
+        "\n[dependencies]\ncodec = { path = \"../codec\", as = \"C\" }\n",
+        &files,
+    );
+    let (status, stdout, stderr) = build_and_run(&renamed, "renamed", &[]);
+    assert_eq!((status, stdout.as_str()), (Some(0), expected), "{stderr}");
+
+    // From a registry: `hex publish` carries the derive like any item.
+    let registry = root.path().join("registry");
+    let cache = root.path().join("cache");
+    let published = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args([
+            "publish",
+            "--registry",
+            registry.to_str().unwrap(),
+            "--name",
+            "test/codec",
+        ])
+        .current_dir(&codec)
+        .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
+    assert!(
+        published.status.success(),
+        "{}",
+        String::from_utf8_lossy(&published.stderr)
+    );
+    let remote = root.path().join("remote");
+    let files = derive_app("Codec.Encode.Encode");
+    let files: Vec<(&str, &str)> = files.iter().map(|(f, t)| (*f, t.as_str())).collect();
+    write_pkg(
+        &remote,
+        "remote",
+        &format!(
+            "\n[registry]\npath = \"{}\"\n\n[dependencies]\n\"test/codec\" = \"0.1\"\n",
+            registry.display()
+        ),
+        &files,
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&remote)
+        .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(remote.join("remote")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), expected);
+
+    // A member of a workspace, from another member.
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(
+        work.join("hex.toml"),
+        "[workspace]\nmembers = [\"codec\", \"app\"]\n",
+    )
+    .unwrap();
+    write_pkg(
+        &work.join("codec"),
+        "codec",
+        "",
+        &[
+            ("src/encode.hex", CODEC_ENCODE),
+            ("src/secret.hex", CODEC_SECRET),
+        ],
+    );
+    let files = derive_app("Codec.Encode.Encode");
+    let files: Vec<(&str, &str)> = files.iter().map(|(f, t)| (*f, t.as_str())).collect();
+    write_pkg(
+        &work.join("app"),
+        "app",
+        "\n[dependencies]\ncodec = { path = \"../codec\" }\n",
+        &files,
+    );
+    let (status, stdout, stderr) = build_and_run(&work.join("app"), "app", &[]);
+    assert_eq!((status, stdout.as_str()), (Some(0), expected), "{stderr}");
+}
+
+#[test]
+fn a_derive_of_another_package_on_its_opaque_type() {
+    // T412: a field whose type is an `opaque` type of another package,
+    // which has no `impl` of the derive's trait, is an error at the
+    // field. Its package is not this one, so the help does not ask for
+    // `@deriving` on it.
+    runtime();
+    let root = TempDir::new("derive-opaque");
+    let codec = root.path().join("codec");
+    write_pkg(
+        &codec,
+        "codec",
+        "",
+        &[
+            ("src/encode.hex", CODEC_ENCODE),
+            ("src/secret.hex", CODEC_SECRET),
+        ],
+    );
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\ncodec = { path = \"../codec\" }\n",
+        &[(
+            "src/main.hex",
+            "@deriving(Codec.Encode.Encode)\ntype login = {user: string, secret: Codec.Secret.t}\n\
+             pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+        )],
+    );
+    let (status, stderr) = build_in(&app);
+    assert_eq!(status, Some(1), "{stderr}");
+    let root_path = root.path().canonicalize().unwrap();
+    let stderr = stderr.replace(&root_path.display().to_string(), "<root>");
+    insta::assert_snapshot!(stderr.replace(&root.path().display().to_string(), "<root>"));
+}
+
 #[test]
 fn each_package_sees_only_its_own_dependencies() {
     // D80: the app does not see `right`, which only `left` declares, so
