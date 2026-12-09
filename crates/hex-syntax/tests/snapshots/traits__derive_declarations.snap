@@ -1,0 +1,11 @@
+---
+source: crates/hex-syntax/tests/traits.rs
+expression: "dump(\"pub derive Encode for record where 'field: Encode = {\\n  \\\n         @attribute(Field)\\n  let hide = ()\\n  \\\n         let encode = value => Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))\\n}\\n\\\n         derive Encode for variant = { let encode = v => Json.null }\\n\\\n         pub(package) derive From<dbError> for record where 'field: Show, 'field: Eq = {}\\n\")"
+---
+(derive pub Encode for record (where 'field: Encode)
+  @attribute(Field)
+  (let hide ())
+  (let encode (fn [value] (call Json.object (call Fields.map value (fn [f] (tuple (. f name) (call Encode.encode (. f value)))))))))
+(derive Encode for variant
+  (let encode (fn [v] Json.null)))
+(derive pub(package) From<dbError> for record (where 'field: Show) (where 'field: Eq))

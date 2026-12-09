@@ -126,6 +126,7 @@ const ITEM_STARTS: &[TokenKind] = &[
     TokenKind::Include,
     TokenKind::Trait,
     TokenKind::Impl,
+    TokenKind::Derive,
 ];
 
 impl Parser<'_> {
@@ -414,6 +415,7 @@ impl Parser<'_> {
             TokenKind::Module => self.module_item()?,
             TokenKind::Trait => self.trait_item()?,
             TokenKind::Impl => self.impl_item()?,
+            TokenKind::Derive => self.derive_item()?,
             TokenKind::Open | TokenKind::Include => {
                 let keyword = self.bump();
                 if visibility != Visibility::Private {
@@ -1226,6 +1228,53 @@ impl Parser<'_> {
             bounds,
             items,
         })
+    }
+
+    /// `derive Trait for record where 'field: Trait = { let ... }`, or
+    /// `for variant` (D329).
+    fn derive_item(&mut self) -> PResult<ItemKind> {
+        let start = self.bump().span;
+        let trait_ref = self.trait_ref()?;
+        self.expect(TokenKind::For, "`for` and `record` or `variant`")?;
+        let token = self.peek();
+        let shape = match (token.kind, self.text(token)) {
+            (TokenKind::LowerIdent, "record") => DeriveShape::Record,
+            (TokenKind::LowerIdent, "variant") => DeriveShape::Variant,
+            _ => {
+                let diagnostic = self.expected_error("`record` or `variant`").with_help(
+                    "a derive is written for a shape, not a type: `derive Encode for \
+                         record = { ... }`, and `for variant` for variants",
+                );
+                return Err(self.report(diagnostic));
+            }
+        };
+        let shape_span = self.bump().span;
+        let bounds = self.where_clause()?;
+        let items = self.item_body("derive", start.to(shape_span))?;
+        for item in &items {
+            if !matches!(item.kind, ItemKind::Let(_) | ItemKind::LetRec(_)) {
+                let label = match item.kind {
+                    ItemKind::LetDecl { .. } => "a declaration without a value",
+                    _ => "not a `let`",
+                };
+                self.report(
+                    Diagnostic::error("a derive holds only `let` definitions", item.span)
+                        .with_label(label)
+                        .with_help(
+                            "define each operation of the trait with `let`, and each \
+                             attribute with `@attribute(...) let`",
+                        ),
+                );
+            }
+        }
+        Ok(ItemKind::Derive(DeriveItem {
+            trait_ref,
+            shape,
+            shape_span,
+            head: start.to(shape_span),
+            bounds,
+            items,
+        }))
     }
 
     /// `Show`, `Http.Handler`, `From<dbError>`.

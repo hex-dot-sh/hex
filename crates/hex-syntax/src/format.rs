@@ -612,6 +612,25 @@ impl Formatter<'_> {
                     self.item_block(items, item.span.end),
                 ])
             }
+            ItemKind::Derive(derive) => {
+                let args: Vec<String> = (derive.trait_ref.args.iter())
+                    .map(|t| self.type_expr(t, true))
+                    .collect();
+                let args = if args.is_empty() {
+                    String::new()
+                } else {
+                    format!("<{}>", args.join(", "))
+                };
+                concat(vec![
+                    text(format!(
+                        "{vis}derive {}{args} for {}{} = ",
+                        path_text(&derive.trait_ref.path),
+                        derive.shape.word(),
+                        bounds_text(&derive.bounds)
+                    )),
+                    self.item_block(&derive.items, item.span.end),
+                ])
+            }
             ItemKind::Open(path) => text(format!("open {}", path_text(path))),
             ItemKind::Include(path) => text(format!("include {}", path_text(path))),
         });
@@ -1451,7 +1470,8 @@ fn strip_item(item: &mut Item) {
         ItemKind::LetRec(bindings) => bindings.iter_mut().for_each(|b| strip_expr(&mut b.value)),
         ItemKind::Module { items, .. }
         | ItemKind::Trait { members: items, .. }
-        | ItemKind::Impl { items, .. } => items.iter_mut().for_each(strip_item),
+        | ItemKind::Impl { items, .. }
+        | ItemKind::Derive(DeriveItem { items, .. }) => items.iter_mut().for_each(strip_item),
         ItemKind::LetDecl { .. } | ItemKind::Type(_) | ItemKind::Open(_) | ItemKind::Include(_) => {
         }
     }

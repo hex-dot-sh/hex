@@ -1,0 +1,14 @@
+---
+source: crates/hex-syntax/tests/format.rs
+expression: formatted
+---
+/** Writes a record as JSON. */
+pub derive Encode for record where 'field: Encode = {
+  @attribute(Field)
+  let hide = ()
+  let encode = value =>
+    Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))
+}
+derive Encode for variant = {
+  let encode = v => Json.null
+}

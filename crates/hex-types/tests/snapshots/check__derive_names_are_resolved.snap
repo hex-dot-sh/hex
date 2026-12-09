@@ -27,7 +27,7 @@ error: `Describe` is not a derive
 6 | @deriving(Describe, Http, Eq, "Json")
   |           ^^^^^^^^ a trait without a derive
   |
-  = help: implement it by hand with `impl Describe for ... = { ... }`; deriving a trait of your own comes later (§8)
+  = help: write one beside the trait, as `derive Describe for record = { ... }`, or implement it for this type with `impl Describe for ... = { ... }` (§8)
 
 error: `Http` is not a derive
  --> test.hex:6:21

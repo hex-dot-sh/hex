@@ -24,6 +24,10 @@ type rec tree<'a> = Leaf | Node(tree<'a>, 'a, tree<'a>)
 @Json.key("id")
 @noShow
 pub trait Shape = {}
+pub derive Shape for record where 'field: Show = {
+  @attribute(Field)
+  let hide = ()
+}
 
 module Vec = {
   pub let add = (a, b) => a +% b -% a *% b

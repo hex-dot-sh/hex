@@ -1,33 +1,34 @@
 ---
 source: crates/hex-syntax/tests/lexer.rs
-expression: "dump(\"and as break continue downto else false for if impl in include let module\\n\\\n         mut opaque open pub rec return self switch to trait true type where while\")"
+expression: "dump(\"and as break continue derive downto else false for if impl in include let\\n\\\n         module mut opaque open pub rec return self switch to trait true type where\\n\\\n         while\")"
 ---
 1:1       And              and
 1:5       As               as
 1:8       Break            break
 1:14      Continue         continue
-1:23      Downto           downto
-1:30      Else             else
-1:35      False            false
-1:41      For              for
-1:45      If               if
-1:48      Impl             impl
-1:53      In               in
-1:56      Include          include
-1:64      Let              let
-1:68      Module           module
-2:1    nl Mut              mut
-2:5       Opaque           opaque
-2:12      Open             open
-2:17      Pub              pub
-2:21      Rec              rec
-2:25      Return           return
-2:32      SelfValue        self
-2:37      Switch           switch
-2:44      To               to
-2:47      Trait            trait
-2:53      True             true
-2:58      Type             type
-2:63      Where            where
-2:69      While            while
-2:74      Eof
+1:23      Derive           derive
+1:30      Downto           downto
+1:37      Else             else
+1:42      False            false
+1:48      For              for
+1:52      If               if
+1:55      Impl             impl
+1:60      In               in
+1:63      Include          include
+1:71      Let              let
+2:1    nl Module           module
+2:8       Mut              mut
+2:12      Opaque           opaque
+2:19      Open             open
+2:24      Pub              pub
+2:28      Rec              rec
+2:32      Return           return
+2:39      SelfValue        self
+2:44      Switch           switch
+2:51      To               to
+2:54      Trait            trait
+2:60      True             true
+2:65      Type             type
+2:70      Where            where
+3:1    nl While            while
+3:6       Eof

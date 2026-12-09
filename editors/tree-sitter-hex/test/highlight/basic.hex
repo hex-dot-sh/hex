@@ -99,6 +99,14 @@ let main = () => {
   Ok(())
 //^ @constructor
 }
+derive Show for record where 'field: Show = {
+// <- @keyword
+//     ^ @type
+//          ^ @keyword
+//              ^ @keyword
+//                     ^ @keyword
+//                                   ^ @type
+}
 impl Show for point where 'a: Ord = {
 // <- @keyword
 //   ^ @type

@@ -69,3 +69,26 @@ fn trait_and_impl_errors() {
          impl Show for point = {\n  let show = x => x\n"
     ));
 }
+
+#[test]
+fn derive_declarations() {
+    // T406, D329: one block per shape, with `where 'field: ...` and
+    // attributes as functions of the block.
+    insta::assert_snapshot!(dump(
+        "pub derive Encode for record where 'field: Encode = {\n  \
+         @attribute(Field)\n  let hide = ()\n  \
+         let encode = value => Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))\n}\n\
+         derive Encode for variant = { let encode = v => Json.null }\n\
+         pub(package) derive From<dbError> for record where 'field: Show, 'field: Eq = {}\n"
+    ));
+}
+
+#[test]
+fn derive_declaration_errors() {
+    // A derive is written for a shape, and holds only `let` definitions.
+    insta::assert_snapshot!(dump(
+        "derive Encode for user = {}\n\
+         derive Encode record = {}\n\
+         derive Encode for variant = {\n  type t = int\n  let encode: self => string\n}\n"
+    ));
+}

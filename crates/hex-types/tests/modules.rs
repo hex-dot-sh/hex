@@ -743,3 +743,40 @@ fn a_file_is_in_a_package_when_it_is_under_its_src() {
     assert_eq!(src("app/src/inner/Lib.hex"), None);
     assert_eq!(src("loose/x.hex"), None);
 }
+
+#[test]
+fn derives_of_other_modules() {
+    // T406 (D329 point 6, D151): a derive of another module is named by
+    // its trait or by a module with one derive, and must be `pub` there;
+    // a module with the derives of two traits is named by trait; and a
+    // derive is written beside its trait.
+    insta::assert_snapshot!(program(
+        "@deriving(Codec.Encode, Slug)\ntype user = {id: int}\n\
+         @deriving(Secret.Hide)\ntype login = {name: string}\n\
+         @deriving(Two)\ntype both = {id: int}\n\
+         derive Codec.Encode for record = {}\n",
+        &[
+            (
+                "codec.hex",
+                "pub trait Encode = {\n  let encode: self => string\n}\n\
+                 pub derive Encode for record where 'field: Encode = {\n  let encode = _ => \"\"\n}\n",
+            ),
+            (
+                "slug.hex",
+                "pub trait Slugify = {\n  let slug: self => string\n}\n\
+                 pub(package) derive Slugify for record = {\n  let slug = _ => \"\"\n}\n",
+            ),
+            (
+                "secret.hex",
+                "pub trait Hide = {\n  let hide: self => string\n}\n\
+                 derive Hide for record = {\n  let hide = _ => \"***\"\n}\n",
+            ),
+            (
+                "two.hex",
+                "pub trait A = {\n  let a: self => int\n}\npub trait B = {\n  let b: self => int\n}\n\
+                 pub derive A for record = {\n  let a = _ => 1\n}\n\
+                 pub derive B for record = {\n  let b = _ => 2\n}\n",
+            ),
+        ],
+    ));
+}

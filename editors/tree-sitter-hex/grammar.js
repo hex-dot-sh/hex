@@ -103,6 +103,7 @@ module.exports = grammar({
         $.module_declaration,
         $.trait_declaration,
         $.impl_declaration,
+        $.derive_declaration,
         $.open_statement,
         $.include_statement,
       ),
@@ -197,6 +198,22 @@ module.exports = grammar({
         '=',
         field('body', $.declaration_list),
       ),
+
+    // `derive Encode for record where 'field: Encode = { ... }` (D329):
+    // `record` and `variant` are words only here, not keywords.
+    derive_declaration: ($) =>
+      seq(
+        ...head($),
+        'derive',
+        field('trait', $.trait_reference),
+        'for',
+        field('shape', $.derive_shape),
+        optional($.where_clause),
+        '=',
+        field('body', $.declaration_list),
+      ),
+
+    derive_shape: ($) => choice('record', 'variant'),
 
     trait_reference: ($) =>
       seq(

@@ -252,6 +252,8 @@ impl Walker<'_> {
                 ItemKind::LetDecl { .. }
                 | ItemKind::Type(_)
                 | ItemKind::Trait { .. }
+                // Checked and lowered from T407 on.
+                | ItemKind::Derive(_)
                 | ItemKind::Open(_)
                 | ItemKind::Include(_) => {}
             }

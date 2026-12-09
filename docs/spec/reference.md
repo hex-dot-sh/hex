@@ -16,8 +16,9 @@ Source files are UTF-8 text with the `.hex` extension. Newlines and whitespace s
 Reserved keywords:
 
 ```
-and as break continue downto else false for if impl in include let module
-mut opaque open pub rec return self switch to trait true type where while
+and as break continue derive downto else false for if impl in include let
+module mut opaque open pub rec return self switch to trait true type where
+while
 ```
 
 ## 2. Primitive types and literals
@@ -482,15 +483,15 @@ The intrinsics are in the core modules `Fields` and `Constructors`:
 | `Fields.map(v, f => x)` | An array of one result per field of `v`, in order |
 | `Fields.fold(v, init, (acc, f) => acc)` | The fields of `v` folded in order |
 | `Fields.build(f => x)` | A new value; the lambda gives each field's value, a `'field` |
-| `Fields.tryBuild(f => r)` | The same from a lambda that gives a `result<'field, 'e>`, stopping at the first `Error` |
-| `Fields.list(f => x)` | The fields walked without a value |
+| `Fields.tryBuild(f => r)` | The same from a lambda that gives a `result<'field, 'e>`: a `result<self, 'e>`, stopping at the first `Error` |
+| `Fields.list(f => x)` | The fields walked without a value: an array of one result per field |
 | `Constructors.match(v, c => x)` | Which constructor `v` is; its payload is read with `Fields.map(c, ...)` and `Fields.fold(c, ...)` |
 | `Constructors.find(name, c => x)` | An `option`: the constructor of that name, whose value `Fields.build(c, ...)` and `Fields.tryBuild(c, ...)` build inside it |
-| `Constructors.list(c => x)` | The constructors walked without a value |
+| `Constructors.list(c => x)` | The constructors walked without a value: an array of one result per constructor |
 
-- **A field** `f` has `f.name`, `f.index`, `f.optional`, `f.value` (not in `build` and `list`), `f.attrs` (below) and `f.type`, a witness of its type (`Type.t<'field>`), so a trait function that takes no value, such as `let schema: Type.t<self> => Http.Schema.t`, can be called for a field's type. **A constructor** `c` has `c.name`, `c.index`, `c.payload` (`None`, `Tuple` or `Record`) and `c.attrs`, and `self.attrs` holds the attributes of the type. All of them are literals once unrolled, and a branch over them that cannot be taken is dropped.
+- **A field** `f` has `f.name`, `f.index`, `f.optional`, `f.value` (not in `build` and `list`), `f.attrs` (below) and `f.type`, a witness of its type (`Type.t<'field>`), so a trait function that takes no value, such as `let schema: Type.t<self> => Http.Schema.t`, can be called for a field's type. The core module `Type` has the type `Type.t<'a>`, which holds nothing when the program runs, and `Type.make()`, whose type comes from an annotation, for code outside a derive: `let w: Type.t<user> = Type.make()` (D335). **A constructor** `c` has `c.name`, `c.index`, `c.payload` (`None`, `Tuple` or `Record`) and `c.attrs`; `self.name` is the type's name as its module writes it (`user`, `t`), and `self.attrs` holds the attributes of the type. All of them are literals once unrolled, and a branch over them that cannot be taken is dropped.
 - **Payloads** are read as fields: by name for a record payload, and as `"0"`, `"1"` and so on for one by position.
-- **Optional fields** (`age?: int`): `Fields.map`, `fold`, `build` and `tryBuild` take `~optional=`, a second lambda for them, in which `f.value` is an `option<'field>` and `'field` is the type written (`int`); in `build` it gives an `option<'field>`. Without `~optional`, such a field goes to the first lambda as an `option<int>`.
+- **Optional fields:** a field written `age?: int` and one of type `age: option<int>` are the same to a derive (D335): `f.optional` is `true` for both. `Fields.map`, `fold`, `build`, `tryBuild` and `list` take `~optional=`, a second lambda for them, in which `f.value` is an `option<'field>` and `'field` is the type inside the option (`int`); in `build` it gives an `option<'field>`, and in `list` `f.type` is a `Type.t<int>`. Without `~optional`, such a field goes to the first lambda as an `option<int>`.
 
 **Attributes** of a derive are functions of its block marked `@attribute(...)` with the places they go: `Type`, `Constructor`, `Field` or `OptionalField`. One written on a type is checked as a call where it is written: `@min(0)` on `priority: int` is the call `min(0)` with `'field` as `int`, so its argument has the field's type, and one whose `where` the field's type does not meet, as `@maxLength(1)` on an `int`, is an ordinary trait error that points at the attribute. An attribute that takes nothing is a value: `let skip = ()`.
 

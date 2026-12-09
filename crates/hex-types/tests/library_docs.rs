@@ -96,7 +96,10 @@ fn problems(file: &SourceFile, items: &[Item], out: &mut BTreeSet<(u32, String)>
             },
             ItemKind::Module { name, .. } => (Kind::Other, "module", name),
             ItemKind::Trait { name, .. } => (Kind::Other, "trait", name),
-            ItemKind::Impl { .. } | ItemKind::Open(_) | ItemKind::Include(_) => continue,
+            ItemKind::Impl { .. }
+            | ItemKind::Derive(_)
+            | ItemKind::Open(_)
+            | ItemKind::Include(_) => continue,
         };
         let doc = item.doc.map(|span| file.slice(span));
         if let Some(lack) = missing(kind, &name.text, doc) {

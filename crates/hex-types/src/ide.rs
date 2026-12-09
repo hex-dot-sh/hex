@@ -634,6 +634,17 @@ fn item_symbol(file: &SourceFile, item: &Item) -> Vec<Symbol> {
             selection: trait_ref.span,
             children: item_symbols(file, items),
         }],
+        ItemKind::Derive(derive) => vec![Symbol {
+            name: format!(
+                "{} for {}",
+                file.slice(derive.trait_ref.span),
+                derive.shape.word()
+            ),
+            kind: SymbolKind::Impl,
+            span: item.span,
+            selection: derive.trait_ref.span,
+            children: item_symbols(file, &derive.items),
+        }],
         ItemKind::Open(_) | ItemKind::Include(_) => Vec::new(),
     }
 }

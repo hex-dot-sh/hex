@@ -103,10 +103,46 @@ pub enum ItemKind {
         bounds: Vec<Bound>,
         items: Vec<Item>,
     },
+    /// `derive Encode for record where 'field: Encode = { let ... }`: a
+    /// trait implemented from the shape of a type, for every type that
+    /// asks for it with `@deriving(Encode)` (reference §8, D329).
+    Derive(DeriveItem),
     /// `open Geometry`
     Open(Path),
     /// `include Base`
     Include(Path),
+}
+
+/// `derive Trait for record where 'field: Trait = { ... }`, or `for
+/// variant` (D329).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeriveItem {
+    pub trait_ref: TraitRef,
+    pub shape: DeriveShape,
+    /// The word `record` or `variant` after `for`.
+    pub shape_span: Span,
+    /// From `derive` to the shape: `derive Encode for record`.
+    pub head: Span,
+    /// `where 'field: Encode`.
+    pub bounds: Vec<Bound>,
+    /// The operations of the trait, and the attributes of the derive.
+    pub items: Vec<Item>,
+}
+
+/// The shape a block of a derive is written for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DeriveShape {
+    Record,
+    Variant,
+}
+
+impl DeriveShape {
+    pub fn word(self) -> &'static str {
+        match self {
+            DeriveShape::Record => "record",
+            DeriveShape::Variant => "variant",
+        }
+    }
 }
 
 /// `let pattern: t = value`, `let mut name = value`, or

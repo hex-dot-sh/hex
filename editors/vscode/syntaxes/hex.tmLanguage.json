@@ -207,7 +207,7 @@
         },
         {
           "name": "keyword.other.hex",
-          "match": "(?<![\\p{L}\\p{N}_])(?:and|as|downto|impl|in|include|let|module|mut|opaque|open|pub|rec|to|trait|type|where)(?![\\p{L}\\p{N}_])"
+          "match": "(?<![\\p{L}\\p{N}_])(?:and|as|derive|downto|impl|in|include|let|module|mut|opaque|open|pub|rec|to|trait|type|where)(?![\\p{L}\\p{N}_])"
         }
       ]
     },

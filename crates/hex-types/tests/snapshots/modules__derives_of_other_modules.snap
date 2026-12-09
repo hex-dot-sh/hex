@@ -1,0 +1,33 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"@deriving(Codec.Encode, Slug)\\ntype user = {id: int}\\n\\\n         @deriving(Secret.Hide)\\ntype login = {name: string}\\n\\\n         @deriving(Two)\\ntype both = {id: int}\\n\\\n         derive Codec.Encode for record = {}\\n\",\n&[(\"codec.hex\",\n\"pub trait Encode = {\\n  let encode: self => string\\n}\\n\\\n                 pub derive Encode for record where 'field: Encode = {\\n  let encode = _ => \\\"\\\"\\n}\\n\",),\n(\"slug.hex\",\n\"pub trait Slugify = {\\n  let slug: self => string\\n}\\n\\\n                 pub(package) derive Slugify for record = {\\n  let slug = _ => \\\"\\\"\\n}\\n\",),\n(\"secret.hex\",\n\"pub trait Hide = {\\n  let hide: self => string\\n}\\n\\\n                 derive Hide for record = {\\n  let hide = _ => \\\"***\\\"\\n}\\n\",),\n(\"two.hex\",\n\"pub trait A = {\\n  let a: self => int\\n}\\npub trait B = {\\n  let b: self => int\\n}\\n\\\n                 pub derive A for record = {\\n  let a = _ => 1\\n}\\n\\\n                 pub derive B for record = {\\n  let b = _ => 2\\n}\\n\",),],)"
+---
+loaded: [core/prelude.hex, codec.hex, slug.hex, secret.hex, two.hex]
+
+error: the derive `Secret.Hide` is private to `secret.hex`
+ --> main.hex:3:11
+  |
+3 | @deriving(Secret.Hide)
+  |           ^^^^^^^^^^^ its derive is not `pub`
+  |
+  = help: `secret.hex` can mark it `pub derive Hide for ...`; or implement `Hide` for this type with `impl`
+
+error: a derive of `Encode` is written beside its trait
+ --> main.hex:7:1
+  |
+7 | derive Codec.Encode for record = {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Encode` is declared in another module
+ ::: codec.hex:1:11
+  |
+1 | pub trait Encode = {
+  |           ------ the trait is declared here
+  |
+  = help: move this derive into the module of `trait Encode`; for one type, write `impl Encode for ... = { ... }` instead
+
+error: `Two` is not a derive
+ --> main.hex:5:11
+  |
+5 | @deriving(Two)
+  |           ^^^ a module with the derives of several traits
+  |
+  = help: name one by its trait: `Two.A` or `Two.B`

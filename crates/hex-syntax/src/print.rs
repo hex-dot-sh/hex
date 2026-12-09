@@ -89,6 +89,24 @@ fn print_item(out: &mut String, item: &Item, indent: usize) {
             print_items(out, items, indent);
             writeln!(out, ")")
         }
+        ItemKind::Derive(derive) => {
+            let mut head = path(&derive.trait_ref.path);
+            if !derive.trait_ref.args.is_empty() {
+                let args: Vec<String> = derive.trait_ref.args.iter().map(type_expr).collect();
+                head.push_str(&format!("<{}>", args.join(", ")));
+            }
+            let _ = write!(out, "{pad}(derive{vis} {head} for {}", derive.shape.word());
+            for bound in &derive.bounds {
+                let _ = write!(
+                    out,
+                    " (where {}: {})",
+                    bound.var.text,
+                    path(&bound.trait_name)
+                );
+            }
+            print_items(out, &derive.items, indent);
+            writeln!(out, ")")
+        }
         ItemKind::Open(p) => writeln!(out, "{pad}(open{vis} {})", path(p)),
         ItemKind::Include(p) => writeln!(out, "{pad}(include{vis} {})", path(p)),
     };
