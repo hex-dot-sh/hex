@@ -434,14 +434,9 @@ pub struct Resolution {
     /// `@Json.key` (T411). For an editor, as `module_uses` has the `Json`
     /// of `@Json.key`.
     pub short_attributes: HashMap<Span, DefId>,
-    /// The functions `@deriving(Json)` writes, with the span of their
-    /// type's name and whether they write JSON (`toJson`) or read it
-    /// (`fromJson`).
-    pub json_values: HashMap<DefId, (Span, bool)>,
-    /// The `Json` module, once a type derives `Json` (T61).
-    pub json_module: Option<DefId>,
     /// The functions `@deriving(Sql)` writes (T132): `toSql` and `fromSql`,
-    /// as `json_values` has them.
+    /// with the span of their type's name and whether they write SQL
+    /// (`toSql`) or read it (`fromSql`).
     pub sql_values: HashMap<DefId, (Span, bool)>,
     /// The `Sql` module, once a type derives `Sql`.
     pub sql_module: Option<DefId>,
@@ -495,7 +490,6 @@ pub struct Resolution {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Derive {
     From,
-    Json,
     Sql,
     Flag,
     /// `@deriving(Http.Route)` (T172), written on the reflection layer
@@ -530,9 +524,35 @@ pub enum Place {
 }
 
 impl Derive {
-    pub const ALL: [Derive; 6] = [
+    /// The names of the derives that come with Hex, as `@deriving(...)`
+    /// writes them: those below, and `Json`, written in Hex (T413).
+    pub const NAMES: [&'static str; 6] =
+        ["From", "Json", "Sql", "Flag", "Http.Route", "Query.Table"];
+
+    /// The derive that was written `old` before D151 (`json`), by its name
+    /// now.
+    pub fn renamed(old: &str) -> Option<&'static str> {
+        match old {
+            "json" => Some("Json"),
+            _ => (Derive::ALL.into_iter())
+                .find(|d| d.old_name() == old)
+                .map(Derive::name),
+        }
+    }
+
+    /// The derive whose attributes were in the namespace `old` before
+    /// D151 (`@json.key`), by its name now.
+    pub fn renamed_namespace(old: &str) -> Option<&'static str> {
+        match old {
+            "json" => Some("Json"),
+            _ => (Derive::ALL.into_iter())
+                .find(|d| d.old_namespace() == old)
+                .map(Derive::name),
+        }
+    }
+
+    pub const ALL: [Derive; 5] = [
         Derive::From,
-        Derive::Json,
         Derive::Sql,
         Derive::Flag,
         Derive::Route,
@@ -543,7 +563,6 @@ impl Derive {
     pub fn name(self) -> &'static str {
         match self {
             Derive::From => "From",
-            Derive::Json => "Json",
             Derive::Sql => "Sql",
             Derive::Flag => "Flag",
             Derive::Route => "Http.Route",
@@ -558,7 +577,6 @@ impl Derive {
     pub fn old_name(self) -> &'static str {
         match self {
             Derive::From => "from",
-            Derive::Json => "json",
             Derive::Sql => "sql",
             Derive::Flag => "flags",
             Derive::Route => "route",
@@ -581,7 +599,6 @@ impl Derive {
     pub fn attributes(self) -> &'static [AttrSchema] {
         match self {
             Derive::From => &[],
-            Derive::Json => JSON_ATTRIBUTES,
             Derive::Sql => SQL_ATTRIBUTES,
             Derive::Flag => FLAG_ATTRIBUTES,
             Derive::Route => crate::reflect::route::ATTRIBUTES,
@@ -601,13 +618,6 @@ const fn on(name: &'static str, place: Place) -> AttrSchema {
     AttrSchema::unchecked(name, place)
 }
 
-const JSON_ATTRIBUTES: &[AttrSchema] = &[
-    on("case", Place::Type),
-    on("key", Place::Field),
-    on("skip", Place::Field),
-    on("default", Place::Field),
-    on("string", Place::Field),
-];
 const SQL_ATTRIBUTES: &[AttrSchema] = &[on("case", Place::Type), on("column", Place::Field)];
 const FLAG_ATTRIBUTES: &[AttrSchema] = &[
     on("name", Place::Field),
@@ -620,7 +630,6 @@ const FLAG_ATTRIBUTES: &[AttrSchema] = &[
 // `@noShow` on a type with derives is always the language's (D177).
 const _: () = {
     use crate::reflect::language_name_in;
-    assert!(language_name_in(JSON_ATTRIBUTES).is_none());
     assert!(language_name_in(SQL_ATTRIBUTES).is_none());
     assert!(language_name_in(FLAG_ATTRIBUTES).is_none());
     assert!(language_name_in(crate::reflect::route::ATTRIBUTES).is_none());
@@ -641,7 +650,6 @@ impl Resolution {
         }
         match (def.kind, def.name.as_str()) {
             (DefKind::Trait, "From") => Some(Derive::From),
-            (DefKind::Module, "Json") if def.span.is_none() => Some(Derive::Json),
             (DefKind::Module, "Sql") if def.span.is_none() => Some(Derive::Sql),
             (DefKind::Module, "Flag") if def.span.is_none() => Some(Derive::Flag),
             (DefKind::Trait, "Route")
@@ -656,6 +664,37 @@ impl Resolution {
                 Some(Derive::Table)
             }
             _ => self.user_derive_of(id),
+        }
+    }
+
+    /// Whether `t` is `Json.Codec`, whose derive is `@deriving(Json)`
+    /// (T413).
+    pub fn is_json_codec(&self, t: DefId) -> bool {
+        let def = self.def(t);
+        def.kind == DefKind::Trait
+            && def.name == "Codec"
+            && self.stdlib_files.contains(&def.file)
+            && self.file_modules.get(def.file as usize).map(String::as_str) == Some("Json")
+    }
+
+    /// How a message names the trait `t`: `Json.Codec` for the trait of
+    /// `@deriving(Json)`, whose bare name says little (T413), and its name
+    /// otherwise.
+    pub fn trait_label(&self, t: DefId) -> String {
+        if self.is_json_codec(t) {
+            "Json.Codec".to_string()
+        } else {
+            self.def(t).name.clone()
+        }
+    }
+
+    /// How `@deriving(...)` names the derive of the trait `t`: `Json` for
+    /// `Json.Codec`, and the trait's name otherwise.
+    pub fn deriving_label(&self, t: DefId) -> String {
+        if self.is_json_codec(t) {
+            "Json".to_string()
+        } else {
+            self.def(t).name.clone()
         }
     }
 
@@ -2056,6 +2095,15 @@ impl<'a> Resolver<'a> {
                 self.report(diagnostic);
                 return None;
             }
+            if ns == Ns::Value {
+                if let Some(diagnostic) = removed_json(text, name.span) {
+                    // `Todo.toJson` (D329): the fix replaces the whole path.
+                    let start = path.first().map_or(name.span.start, |m| m.span.start);
+                    let whole = Span::new(start, name.span.end);
+                    self.report(diagnostic.with_whole(whole));
+                    return None;
+                }
+            }
             if stdlib && module_text == "Math" && text == "random" {
                 let diagnostic = diagnostic.with_help(
                     "there is no `Math.random`: use `Crypto.randomInt(min, max)`, which is \
@@ -2680,6 +2728,12 @@ impl<'a> Resolver<'a> {
         if let Some(diagnostic) = self.moved_error(ns, name, span) {
             self.report(diagnostic);
             return;
+        }
+        if ns == Ns::Value {
+            if let Some(diagnostic) = removed_json(name, span) {
+                self.report(diagnostic.with_whole(span));
+                return;
+            }
         }
         let mut diagnostic = Diagnostic::error(format!("cannot find {word} `{name}`"), span)
             .with_label("not found in this scope");
@@ -3450,7 +3504,7 @@ impl<'a> Resolver<'a> {
                 }
                 FileState::Missing => {
                     let text = &name.text;
-                    let mut candidates: Vec<&str> = Derive::ALL.iter().map(|d| d.name()).collect();
+                    let mut candidates: Vec<&str> = Derive::NAMES.to_vec();
                     candidates.extend(
                         self.scopes
                             .iter()
@@ -3603,16 +3657,15 @@ impl<'a> Resolver<'a> {
         );
     }
 
-    /// The functions `@deriving(Json)` writes (§8): `toJson` and `fromJson`
-    /// for a type `t`, `createToJson` and `createFromJson` for `create`;
-    /// those of `@deriving(Sql)`: `toSql` and `fromSql` (T132). The
-    /// checker gives them their types (T61). Their module is the one the
-    /// derive names, loaded by [`Resolver::derive_names`].
+    /// The functions `@deriving(Sql)` writes (T132): `toSql` and `fromSql`
+    /// for a type `t`, `createToSql` and `createFromSql` for `create`. The
+    /// checker gives them their types. Their module is the one the derive
+    /// names, loaded by [`Resolver::derive_names`]. `@deriving(Json)` wrote
+    /// such functions too until D329.
     fn derived_values(&mut self, item: &Item, type_item: &TypeItem) {
         let mut done = Vec::new();
         for (id, derive, at) in self.res.derives(&item.decorators) {
             let (to, from) = match derive {
-                Derive::Json => ("ToJson", "FromJson"),
                 Derive::Sql => ("ToSql", "FromSql"),
                 Derive::Table => {
                     self.layer_names(item, type_item, derive, id, at);
@@ -3625,10 +3678,7 @@ impl<'a> Resolver<'a> {
                 continue;
             }
             done.push(derive);
-            match derive {
-                Derive::Json => self.res.json_module = Some(id),
-                _ => self.res.sql_module = Some(id),
-            }
+            self.res.sql_module = Some(id);
             for def in &type_item.defs {
                 let prefix = if def.name.text == "t" {
                     ""
@@ -3649,12 +3699,7 @@ impl<'a> Resolver<'a> {
                     };
                     self.derived_clash(&name, def.name.span, Some((derive, at)));
                     let id = self.new_def(&name, kind, None);
-                    let values = if derive == Derive::Json {
-                        &mut self.res.json_values
-                    } else {
-                        &mut self.res.sql_values
-                    };
-                    values.insert(id, (def.name.span, writes));
+                    self.res.sql_values.insert(id, (def.name.span, writes));
                     self.scope().values.push((name, id));
                 }
             }
@@ -4429,9 +4474,7 @@ impl<'a> Resolver<'a> {
             return;
         };
         let derived = |id: &DefId| {
-            if self.res.json_values.contains_key(id) {
-                Some(Derive::Json)
-            } else if self.res.sql_values.contains_key(id) {
+            if self.res.sql_values.contains_key(id) {
                 Some(Derive::Sql)
             } else {
                 self.res.derived_names.get(id).map(|n| n.derive)
@@ -4820,4 +4863,54 @@ pub fn is_namespaced(decorator: &Decorator) -> bool {
 /// Whether `expr` is `self`, as in `self.name` in a derive block.
 pub fn is_self(expr: &Expr) -> bool {
     matches!(&expr.kind, ExprKind::Var(path) if path.segments.len() == 1 && path.last().text == "self")
+}
+
+/// The error for `toJson`, `userToJson`, `fromJson` or `userFromJson`,
+/// which `@deriving(Json)` wrote until D329: they are `Json.toJson` and
+/// `Json.fromJson` now. Its fix comes from [`RemovedJson::with_whole`].
+fn removed_json(name: &str, span: Span) -> Option<RemovedJson> {
+    let writes = if name == "toJson" || name.ends_with("ToJson") {
+        true
+    } else if name == "fromJson" || name.ends_with("FromJson") {
+        false
+    } else {
+        return None;
+    };
+    let prefix = name.trim_end_matches(if writes { "ToJson" } else { "FromJson" });
+    if !prefix.is_empty() && !prefix.starts_with(|c: char| c.is_ascii_lowercase()) {
+        return None;
+    }
+    let (new, help) = if writes {
+        (
+            "Json.toJson",
+            "write `Json.toJson(value)`, which works for every type with `@deriving(Json)`",
+        )
+    } else {
+        (
+            "Json.fromJson",
+            "write `Json.fromJson(json)` where the type is known, as in \
+             `let user: user = Json.fromJson(json)?`",
+        )
+    };
+    let diagnostic = Diagnostic::error(
+        format!("`{name}` is gone: `@deriving(Json)` no longer writes named functions"),
+        span,
+    )
+    .with_label(format!("use `{new}`"))
+    .with_help(help);
+    Some(RemovedJson { diagnostic, new })
+}
+
+/// [`removed_json`]'s error, before its fix knows what it replaces.
+struct RemovedJson {
+    diagnostic: Diagnostic,
+    new: &'static str,
+}
+
+impl RemovedJson {
+    /// The error, with a fix that writes the new name over `whole`.
+    fn with_whole(self, whole: Span) -> Diagnostic {
+        let new = self.new;
+        (self.diagnostic).with_fix(format!("Change to `{new}`"), vec![(whole, new.to_string())])
+    }
 }

@@ -1,5 +1,5 @@
-// @deriving(Json) membuat Todo.toJson / Todo.fromJson untuk `t`,
-// dan Todo.createFromJson / Todo.patchFromJson untuk tipe lainnya.
+// @deriving(Json) memberi tiap tipe `Json.Codec`: `Json.toJson(todo)`,
+// dan `Json.fromJson(json)` dengan tipe dari anotasinya.
 
 @deriving(Json)
 pub type t = {id: int, title: string, done: bool}

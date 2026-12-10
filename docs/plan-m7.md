@@ -902,7 +902,7 @@ cek ketersediaan Node di test editor diperbaiki. Rinciannya di
 Bukti D150 poin 4. Kalau sebuah derive tidak mencapai angka lamanya,
 ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
 
-- [ ] **T413: `@deriving(Json)` dalam Hex.** Ditulis ulang di
+- [x] **T413: `@deriving(Json)` dalam Hex.** Ditulis ulang di
   `lib/core/Json.hex` di atas F1, dengan perilaku yang sama: `@key`,
   `@string`, `@default`, semua tipe angka (D209), bentuk error dan
   jalurnya, dan `Json.Codec` (D207). `check/json.rs` dihapus. Fungsi
@@ -922,6 +922,78 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
   (D322): kalau lebih lambat dari batas yang ditulis di sana, sebabnya
   dicari sebelum `check/json.rs` dihapus, dan kalau tidak teratasi itu
   ditanyakan seperti angka benchmark.
+  Catatan hasil (2026-12-10), keputusannya D336 butir (1)–(3) (Damaera,
+  semuanya sesuai usulan). Penggabungan: Damaera menjawab "Ya, gabung
+  sendiri (Recommended)" (2026-12-10) untuk T413, T444, T414 dan T415,
+  masing-masing sesudah verifikasinya lolos, dengan rebase ke `main`
+  terbaru dan test derive dijalankan ulang; berhenti dan lapor dulu
+  kalau Hex lebih lambat atau mengalokasi lebih banyak tanpa bisa
+  ditutup, atau ada perubahan perilaku yang terlihat pengguna.
+  - **Derive:** `pub derive Codec for record` dan `for variant` di
+    `lib/core/Json.hex`, dengan atribut `@case`, `@key`, `@skip`,
+    `@default` dan `@string` sebagai `@attribute(...)`, `impl Codec` untuk
+    `Json.t`, `string`, `bool`, semua angka, `array<'a>` dan
+    `option<'a>`, dan `Json.toJson`/`Json.fromJson` generik.
+    `@deriving(Json)` menjadi `Derive::User(Json.Codec)` lewat aturan
+    modul (D329); `Derive::Json`, `check/json.rs`, `json_values` dan
+    penulis JSON di codegen dihapus. `lower/json.rs` tinggal untuk skema
+    `Fuzz` dan kunci `Flag`, yang memanggil `impl` Hex itu.
+  - **Tetap di compiler** (D336 (1)(a)): pembacaan `@case`, `@key` dan
+    `@skip` untuk dua pemeriksaan (`@Json.case("shout")`, kunci ganda)
+    dan untuk kunci yang dipakai `Fuzz`/`Flag`, sekitar 100 baris di
+    `check/derives.rs`.
+  - **Ejaan lama:** `toJson`, `userToJson`, `Todo.createFromJson` dan
+    seterusnya kini error "`userToJson` is gone" dengan perbaikan
+    `Json.toJson`/`Json.fromJson` (snapshot
+    `json_named_functions_are_gone`). Pemakaian diganti di
+    `examples/todo-api`, `site/web`, `bench/micro/json`, `bench/update`,
+    contoh Linguist dan test Rust (`e2e.rs`, `check.rs`, `modules.rs`,
+    `formal.rs`). Di `lib/` tidak ada yang memakai ejaan lama.
+  - **Perbaikan mekanisme F1 yang ditemukan di sini:** atribut field
+    yang disalin type spread (D28) kini dibaca `f.attrs.x` (`{...base}`
+    dengan `@Json.key("ID")`); lookup `stdlib_instance` tidak lagi
+    memilih anggota derive atau atribut bernama sama dari `HashMap`
+    (build `site/web` kadang gagal "a type is not known here"); atribut
+    fungsi tanpa parameter boleh ditulis tanpa kurung (`@Json.string`);
+    `Array.length(Fields.list(...))` menjadi konstanta di dalam derive;
+    reuse tidak lagi membuat parameter derive menjadi milik (inc/dec
+    tambahan); pesan error menyebut `Json.Codec` dan `@deriving(Json)`
+    (`trait_label`, `deriving_label`), juga di hover dan completion;
+    "did you mean `@key`?" membaca atribut derive Hex; derive Hex yang
+    disebut dua kali tidak lagi juga dilaporkan sebagai `impl` tangan;
+    saran `impl` untuk trait dan tipe pustaka standar (dilarang
+    coherence) diganti.
+  - **Snapshot yang berubah, satu per satu:**
+    `json_deriving_errors` (pesan F1, D336 (2); kunci ganda dan
+    `@Json.case` tetap; `box<'a>` kini boleh, D336 (3));
+    `json_deriving_signatures`, `json_numbers`,
+    `no_wildcard_placement_errors`, `short_derive_attributes`,
+    `derives_on_one_type` (ejaan baru; `@Json.case(...)` di saran),
+    `derived_function_names_clash` (kini `Sql`, karena `Json` tidak
+    menulis nama), `derive_attributes_are_declared_and_read_by_name`
+    (`self.attrs.Json.key` kini error tempat), `derive_attributes_are_
+    checked_where_they_are_written` (`@min(...)`, `@title(...)` di
+    saran), `short_derive_attributes_errors` (`@key(...)` di saran),
+    completion `attributes_are_completed_after_an_at` (tipe atribut di
+    detail), enam snapshot `modules__*` (`Fields.hex` dan
+    `Constructors.hex` ikut dimuat; `modules_across_files` memakai ejaan
+    baru), dan test hover di `ide.rs` (hover `Json` kini kepala blok
+    derive, hover `@key` kini `let`-nya).
+  - **D335:** field `option<...>` tanpa `?` tidak lagi ditulis `null`,
+    dan kunci yang hilang dibaca `None`. Tiga test e2e berubah karena
+    itu saja (`json_numbers_of_every_type`, `json_deriving_round_trip`,
+    `json_decode_errors_name_the_same_paths`), juga golden
+    `site/web/src/testdata/search-small.golden` (kunci `itemKind`,
+    `signature` dan `summary` yang `None` tidak ditulis lagi;
+    `public/search.js` memakainya hanya sebagai nilai benar/salah dan di
+    `join`, jadi kunci yang hilang sama dengan `null`); reference §8 dan
+    stdlib.md diperbarui.
+  - **Angka** (`docs/bench/m7.md`, T413): `bench/micro/json` decode
+    −8,8% instruksi dan encode −0,4%, alokasi sama atau lebih sedikit di
+    semua bentuk, di release dan debug; decode variant −25% sampai −62%; JSON di `bench/update` decode −6,5%;
+    `bench/check.sh --stats-only` tanpa regresi. Waktu compile: build
+    bersih `examples/m6` +3,1% dan `site/web` +2,8% instruksi, di dalam
+    ±6% T410; build ulang satu file sama.
 - [ ] **T444: `Json.Codec` untuk tipe bawaan** (D323, kalau dijawab
   ya; sesudah T413). `impl Codec` di `lib/core/Json.hex` untuk tipe
   dalam daftar keputusannya, dipakai derive T413 untuk field, dan

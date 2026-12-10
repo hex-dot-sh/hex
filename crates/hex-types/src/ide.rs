@@ -267,7 +267,8 @@ fn user_attribute_hover(
     let Some(Derive::User(trait_def)) = analysis.resolution.derive_of(id) else {
         return None;
     };
-    let trait_name = &analysis.resolution.def(trait_def).name;
+    // `Json` for `Json.Codec`, as `@deriving(...)` names it (T413).
+    let trait_name = analysis.resolution.deriving_label(trait_def);
     let places: Vec<&str> = attr.places.iter().map(|p| p.word()).collect();
     let ty = (analysis.checked.def_types.get(&attr.def))
         .map(|scheme| format!(": {}", print_scheme(analysis, scheme)))

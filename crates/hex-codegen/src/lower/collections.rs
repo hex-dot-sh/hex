@@ -27,11 +27,7 @@ impl Lowerer<'_> {
         concrete: &Type,
         at: Span,
     ) -> Option<crate::ir::FuncId> {
-        let id = self.bodies.iter().find_map(|(id, _)| {
-            let def = self.res.def(*id);
-            let same = def.name == name && self.in_stdlib_module(*id, module);
-            same.then_some(*id)
-        })?;
+        let id = self.stdlib_def(module, name)?;
         let scheme = self.checked.def_types.get(&id)?.clone();
         let mut subst = std::collections::HashMap::new();
         bind(&scheme.ty, concrete, &mut subst);
@@ -40,12 +36,24 @@ impl Lowerer<'_> {
 
     /// The type of the stdlib's `module.name`, when the program has it.
     pub(super) fn stdlib_scheme(&self, module: &str, name: &str) -> Option<Type> {
-        let id = self.bodies.iter().find_map(|(id, _)| {
-            let def = self.res.def(*id);
-            let same = def.name == name && self.in_stdlib_module(*id, module);
-            same.then_some(*id)
-        })?;
+        let id = self.stdlib_def(module, name)?;
         Some(self.checked.def_types.get(&id)?.ty.clone())
+    }
+
+    /// The function `name` of the stdlib's `module`: one of the module,
+    /// not an operation or attribute of a derive in it, as the attribute
+    /// `string` of `Json.Codec` beside `Json.string` (T413).
+    fn stdlib_def(&self, module: &str, name: &str) -> Option<DefId> {
+        let in_derive = |id: DefId| {
+            (self.res.user_derives.values()).any(|d| {
+                d.members.iter().any(|(_, m)| *m == id) || d.attributes.iter().any(|a| a.def == id)
+            })
+        };
+        (self.bodies.keys())
+            .copied()
+            .filter(|id| self.res.def(*id).name == name && self.in_stdlib_module(*id, module))
+            .filter(|id| !in_derive(*id))
+            .min()
     }
 
     /// Whether `id` is defined in the stdlib's module `module`: in that

@@ -1820,11 +1820,13 @@ type nums = {
 
 let read = (text: string) =>
   switch Json.parse(text) {
-  | Ok(json) =>
-    switch numsFromJson(json) {
-    | Ok(v) => Console.log(Json.print(numsToJson(v)))
+  | Ok(json) => {
+    let read: result<nums, Json.decodeError> = Json.fromJson(json)
+    switch read {
+    | Ok(v) => Console.log(Json.print(Json.toJson(v)))
     | Error(e) => Console.log(e)
     }
+  }
   | Error(e) => Console.log(e)
   }
 
@@ -1874,15 +1876,17 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     r: U64.maxValue,
   }
   for v in [lo, hi, odd] {
-    let text = Json.print(numsToJson(v))
+    let text = Json.print(Json.toJson(v))
     Console.log(text)
-    let back = Json.parse(text)->Result.flatMap(numsFromJson)
+    let back: result<nums, Json.decodeError> = Json.parse(text)->Result.flatMap(Json.fromJson)
     Console.log(back == Ok(v) && codec(v) == Ok(v))
   }
   // Above `Int.maxValue`, which a `u64` holds and an `int` does not.
   let mid = {...lo, q: 9223372036854775808u64, r: 9223372036854775807u64}
-  Console.log(Json.print(numsToJson(mid)))
-  Console.log(Json.parse(Json.print(numsToJson(mid)))->Result.flatMap(numsFromJson) == Ok(mid))
+  Console.log(Json.print(Json.toJson(mid)))
+  let again: result<nums, Json.decodeError> =
+    Json.parse(Json.print(Json.toJson(mid)))->Result.flatMap(Json.fromJson)
+  Console.log(again == Ok(mid))
   let rest = `"h":"1","i":"1","j":1,"k":"1","n":[],"o":null,"p":"1","q":1,"r":"1"`
   let ints = (a: string, d: string, e: string) =>
     `{"a":${a},"b":1,"c":1,"d":${d},"e":${e},"f":1,"g":1,${rest}}`
@@ -1923,10 +1927,10 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
               \"e\":255,\"f\":65535,\"g\":4294967295,\
               \"h\":\"170141183460469231731687303715884105727\",\
               \"i\":\"340282366920938463463374607431768211455\",\"j\":3.4028235e38,\
-              \"k\":\"255\",\"l\":2,\"n\":[4294967295,1],\"o\":null,\"p\":\"-0.3\",\
+              \"k\":\"255\",\"l\":2,\"n\":[4294967295,1],\"p\":\"-0.3\",\
               \"q\":18446744073709551615,\"r\":\"18446744073709551615\"}";
     let read = "{\"a\":1,\"b\":1,\"c\":1,\"d\":1,\"e\":1,\"f\":1,\"g\":1,\"h\":\"1\",\
-                \"i\":\"1\",\"j\":1.0,\"k\":\"1\",\"l\":7,\"n\":[],\"o\":null,\"p\":\"1.0\",\
+                \"i\":\"1\",\"j\":1.0,\"k\":\"1\",\"l\":7,\"n\":[],\"p\":\"1.0\",\
                 \"q\":1,\"r\":\"1\"}";
     let errors = [
         "expected i8 (-128 to 127) at $.a, found 128",
@@ -6431,15 +6435,18 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     extra: Json.object([("k", Json.null)]),
     nick: None,
   }
-  let j = userToJson(u)
+  let j = Json.toJson(u)
   Console.log(j)
-  show(userFromJson(j))
+  show(Json.fromJson(j))
   for s in [Loading, Failed("boom"), Done({at: 1}), Done({at: 2, note: "n"})] {
-    Console.log(`${statusToJson(s)} ${statusFromJson(statusToJson(s))}`)
+    let back: result<status, Json.decodeError> = Json.fromJson(Json.toJson(s))
+    Console.log(`${Json.toJson(s)} ${back}`)
   }
   let t = Node(Node(Leaf, 1, Leaf), 2, Leaf)
-  Console.log(`${treeToJson(t)} ${treeFromJson(treeToJson(t)) == Ok(t)}`)
-  Console.log(`${itemToJson({id: 1, label: "x"})} ${itemFromJson(Json.parse("{\"ID\": 2, \"label\": \"y\"}")?)}`)
+  Console.log(`${Json.toJson(t)} ${Json.fromJson(Json.toJson(t)) == Ok(t)}`)
+  let x: item = {id: 1, label: "x"}
+  let y: result<item, Json.decodeError> = Json.fromJson(Json.parse("{\"ID\": 2, \"label\": \"y\"}")?)
+  Console.log(`${Json.toJson(x)} ${y}`)
   let base = "\"user_id\": 1, \"full_name\": \"B\", \"tags\": [], \"scores\": [], \"extra\": 1, \"nick\": null"
   let cases = [
     `{${base}, "big_id": "12", "status": "Loading"}`,
@@ -6453,7 +6460,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     `{${base}, "big_id": "1"}`,
     "[]",
   ]
-  for c in cases { show(userFromJson(Json.parse(c)?)) }
+  for c in cases { show(Json.fromJson(Json.parse(c)?)) }
   Ok()
 }
 "#,
@@ -6462,7 +6469,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     assert_eq!(run.stderr, "");
     assert_eq!(
         run.stdout,
-        r#"{"user_id":7,"full_name":"Ada","admin":true,"big_id":"9007199254740993","tags":["a","b"],"scores":[1.5,null,2.0],"status":{"tag":"Moved","value":[3,"x"]},"extra":{"k":null},"nick":null}
+        r#"{"user_id":7,"full_name":"Ada","admin":true,"big_id":"9007199254740993","tags":["a","b"],"scores":[1.5,null,2.0],"status":{"tag":"Moved","value":[3,"x"]},"extra":{"k":null}}
 {userId: 7, name: "Ada", password: None, admin: true, bigId: 9007199254740993, tags: ["a", "b"], scores: [Some(1.5), None, Some(2.0)], status: Moved(3, "x"), extra: {"k":null}, nick: None}
 "Loading" Ok(Loading)
 {"tag":"Failed","value":"boom"} Ok(Failed("boom"))
@@ -6546,6 +6553,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     `{"last": 9, "note": "n", "rank": 5, ${kind}, ${parent}, ${tags}, ${at}, ${id}}`,
     `{"z": 0, ${id}, "z": 1, ${at}, "tags": [], ${parent}, ${kind}, "last": 9, "w": []}`,
     `{${id}, ${at}, ${tags}, ${parent}, ${kind}, "last": 9}`,
+    // Without `parent`, an `option` field, which then reads as `None` (D335).
     `{${id}, ${at}, ${tags}, ${kind}, "last": 9}`,
     // The first of two keys of one name.
     `{${id}, "id": "x", ${at}, ${tags}, ${parent}, ${kind}, "last": 9}`,
@@ -6581,7 +6589,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     `[]`,
     `"item"`,
   ]
-  for text in items { show(itemFromJson(Json.parse(text)?)) }
+  for text in items { show(Json.fromJson(Json.parse(text)?)) }
   let first = `{${id}, ${at}, ${tags}, ${parent}, ${kind}, "last": 9}`
   let pages = [
     `{"items": [${first}, ${first}], "next": null}`,
@@ -6591,7 +6599,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     `{"items": [${first}, 7]}`,
     `{"next": null}`,
   ]
-  for text in pages { showPage(pageFromJson(Json.parse(text)?)) }
+  for text in pages { showPage(Json.fromJson(Json.parse(text)?)) }
   // `Json.parse` keeps the last of two keys of one name; `Json.object` keeps
   // both, and a read takes the first.
   let pt = Json.object([("x", Json.int(1)), ("y", Json.int(2))])
@@ -6606,13 +6614,13 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   ]
   let one = ("id", Json.int(1))
   let text = ("id", Json.string("x"))
-  show(itemFromJson(Json.object(Array.concat([one, text], rest))))
-  show(itemFromJson(Json.object(Array.concat([text, one], rest))))
-  show(itemFromJson(Json.object(Array.concat([one, ("at", Json.int(1))], rest))))
-  show(itemFromJson(Json.object(Array.concat([one], Array.concat(rest, [("last", Json.string("s")), ("at", Json.int(2))])))))
-  show(itemFromJson(Json.object(Array.concat([one, ("last", Json.string("s"))], rest))))
-  show(itemFromJson(Json.object(Array.concat([("last", Json.int(8)), one, ("last", Json.string("s")), ("kind", Json.int(1))], rest))))
-  show(itemFromJson(Json.object(Array.concat([("kind", Json.string("Nope")), one], rest))))
+  show(Json.fromJson(Json.object(Array.concat([one, text], rest))))
+  show(Json.fromJson(Json.object(Array.concat([text, one], rest))))
+  show(Json.fromJson(Json.object(Array.concat([one, ("at", Json.int(1))], rest))))
+  show(Json.fromJson(Json.object(Array.concat([one], Array.concat(rest, [("last", Json.string("s")), ("at", Json.int(2))])))))
+  show(Json.fromJson(Json.object(Array.concat([one, ("last", Json.string("s"))], rest))))
+  show(Json.fromJson(Json.object(Array.concat([("last", Json.int(8)), one, ("last", Json.string("s")), ("kind", Json.int(1))], rest))))
+  show(Json.fromJson(Json.object(Array.concat([("kind", Json.string("Nope")), one], rest))))
   Ok()
 }
 "#,
@@ -6625,7 +6633,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 {id: 1, at: {x: 1, y: 2}, tags: [{name: "a", weight: Some(2)}, {name: "b", weight: None}], parent: None, kind: Dot({x: 3, y: 4}), rank: 5, note: Some("n"), last: 9}
 {id: 1, at: {x: 1, y: 2}, tags: [], parent: None, kind: Dot({x: 3, y: 4}), rank: 1, note: None, last: 9}
 {id: 1, at: {x: 1, y: 2}, tags: [{name: "a", weight: Some(2)}, {name: "b", weight: None}], parent: None, kind: Dot({x: 3, y: 4}), rank: 1, note: None, last: 9}
-error: missing field "parent" at $
+{id: 1, at: {x: 1, y: 2}, tags: [{name: "a", weight: Some(2)}, {name: "b", weight: None}], parent: None, kind: Dot({x: 3, y: 4}), rank: 1, note: None, last: 9}
 error: expected int at $.id, found string
 {id: 1, at: {x: 1, y: 2}, tags: [{name: "a", weight: Some(2)}, {name: "b", weight: None}], parent: None, kind: Dot({x: 3, y: 4}), rank: 1, note: None, last: 9}
 error: expected int at $.at.x, found string
@@ -6676,8 +6684,8 @@ error: unknown variant "Nope" at $.kind
 
 #[test]
 fn json_deriving_todo_example() {
-    // `examples/todo-api/src/todo.hex` as written: `Todo.toJson`,
-    // `Todo.fromJson`, `Todo.createFromJson` and `Todo.patchFromJson` (T61).
+    // `examples/todo-api/src/todo.hex` as written, through `Json.toJson`
+    // and `Json.fromJson` (T61, D329).
     let todo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/todo-api/src/todo.hex");
     let dir = workdir("jsontodo");
     std::fs::copy(&todo, dir.join("todo.hex")).unwrap();
@@ -6686,14 +6694,17 @@ fn json_deriving_todo_example() {
         &main,
         r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
   let todo: Todo.t = {id: 1, title: "Write the parser", done: false}
-  Console.log(Todo.toJson(todo))
-  Console.log(Json.array([todo], Todo.toJson))
-  Console.log(Todo.fromJson(Todo.toJson(todo)) == Ok(todo))
-  let input = Json.parse(`{"title": "  Ship v0.1  "}`)?->Todo.createFromJson?
+  Console.log(Json.toJson(todo))
+  Console.log(Json.toJson([todo]))
+  Console.log(Json.fromJson(Json.toJson(todo)) == Ok(todo))
+  let input: Todo.create = Json.parse(`{"title": "  Ship v0.1  "}`)?->Json.fromJson?
   Console.log(Todo.validTitle(input.title))
-  Console.log(Todo.createFromJson(Json.parse("{}")?))
-  Console.log(Todo.patchFromJson(Json.parse(`{"done": true}`)?))
-  Console.log(Todo.patchFromJson(Json.parse(`{"done": "yes"}`)?))
+  let empty: result<Todo.create, Json.decodeError> = Json.fromJson(Json.parse("{}")?)
+  Console.log(empty)
+  let done: result<Todo.patch, Json.decodeError> = Json.fromJson(Json.parse(`{"done": true}`)?)
+  Console.log(done)
+  let wrong: result<Todo.patch, Json.decodeError> = Json.fromJson(Json.parse(`{"done": "yes"}`)?)
+  Console.log(wrong)
   Ok()
 }
 "#,
@@ -9649,8 +9660,9 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   let text = Fs.readText(Array.get(args, 0)->Option.getOr("doc.json"))?
   switch Json.parse(text) {
   | Error(e) => Console.log(e)
-  | Ok(json) =>
-    switch docFileFromJson(json) {
+  | Ok(json) => {
+    let read: result<docFile, Json.decodeError> = Json.fromJson(json)
+    switch read {
     | Error(e) => Console.log(e)
     | Ok(file) => {
       Console.log(check(file))
@@ -9661,6 +9673,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
       }
     }
     }
+  }
   }
   Ok()
 }
@@ -16691,8 +16704,9 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   show("done", Http.Request.post("/todos/3/done"))
   show("wrong method", Http.Request.get("/todos/3/done"))
   Console.log(Http.href(Done({id: 3})))
-  Console.log(Json.print(userToJson({userId: 1, name: "Ada", password: "x"})))
-  let back = userFromJson(Json.parse(`{"user_id": 2, "full_name": "Bo"}`)?)?
+  let ada: user = {userId: 1, name: "Ada", password: "x"}
+  Console.log(Json.print(Json.toJson(ada)))
+  let back: user = Json.fromJson(Json.parse(`{"user_id": 2, "full_name": "Bo"}`)?)?
   Console.log(`${back.userId} ${back.name} ${back.password}`)
   for (name, _) in rowToSql({id: 1, lastSeen: 2.5}) {
     Console.log(name)
@@ -20187,8 +20201,10 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   let ada = {name: "Ada", nick: "countess"}
   let bob = {name: "Bob", age: 41}
   Console.log(`${ada} ${bob} ${ada.nick} ${bob.nick} ${bob.age}`)
-  Console.log(`${userToJson(ada)->Json.print} ${userToJson(bob)->Json.print}`)
-  switch Json.parse(`{"name":"Cy","nick":"c"}`)->Result.flatMap(userFromJson) {
+  Console.log(`${Json.toJson(ada)->Json.print} ${Json.toJson(bob)->Json.print}`)
+  let cy: result<user, Json.decodeError> =
+    Json.parse(`{"name":"Cy","nick":"c"}`)->Result.flatMap(Json.fromJson)
+  switch cy {
   | Ok(cy) => Console.log(`${cy.nick} ${cy.age}`)
   | Error(e) => Console.log(e)
   }

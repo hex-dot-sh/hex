@@ -1,0 +1,59 @@
+---
+source: crates/hex-types/tests/check.rs
+assertion_line: 1183
+expression: "dump(\"@deriving(Json)\\ntype t = {id: int}\\n\\\n         @deriving(Json)\\ntype user = {name: string}\\n\\\n         module Todo = {\\n  @deriving(Json)\\n  pub type t = {title: string}\\n}\\n\\\n         let a = toJson({id: 1})\\n\\\n         let b = fromJson(Json.null)\\n\\\n         let c = userToJson({name: \\\"Ada\\\"})\\n\\\n         let d = userFromJson(Json.null)\\n\\\n         let e = Todo.toJson\\n\\\n         let f = Todo.createFromJson\\n\")"
+---
+a: _
+b: _
+c: _
+d: _
+e: _
+f: _
+
+error: `toJson` is gone: `@deriving(Json)` no longer writes named functions
+ --> test.hex:9:9
+  |
+9 | let a = toJson({id: 1})
+  |         ^^^^^^ use `Json.toJson`
+  |
+  = help: write `Json.toJson(value)`, which works for every type with `@deriving(Json)`
+
+error: `fromJson` is gone: `@deriving(Json)` no longer writes named functions
+  --> test.hex:10:9
+   |
+10 | let b = fromJson(Json.null)
+   |         ^^^^^^^^ use `Json.fromJson`
+   |
+   = help: write `Json.fromJson(json)` where the type is known, as in `let user: user = Json.fromJson(json)?`
+
+error: `userToJson` is gone: `@deriving(Json)` no longer writes named functions
+  --> test.hex:11:9
+   |
+11 | let c = userToJson({name: "Ada"})
+   |         ^^^^^^^^^^ use `Json.toJson`
+   |
+   = help: write `Json.toJson(value)`, which works for every type with `@deriving(Json)`
+
+error: `userFromJson` is gone: `@deriving(Json)` no longer writes named functions
+  --> test.hex:12:9
+   |
+12 | let d = userFromJson(Json.null)
+   |         ^^^^^^^^^^^^ use `Json.fromJson`
+   |
+   = help: write `Json.fromJson(json)` where the type is known, as in `let user: user = Json.fromJson(json)?`
+
+error: `toJson` is gone: `@deriving(Json)` no longer writes named functions
+  --> test.hex:13:14
+   |
+13 | let e = Todo.toJson
+   |              ^^^^^^ use `Json.toJson`
+   |
+   = help: write `Json.toJson(value)`, which works for every type with `@deriving(Json)`
+
+error: `createFromJson` is gone: `@deriving(Json)` no longer writes named functions
+  --> test.hex:14:14
+   |
+14 | let f = Todo.createFromJson
+   |              ^^^^^^^^^^^^^^ use `Json.fromJson`
+   |
+   = help: write `Json.fromJson(json)` where the type is known, as in `let user: user = Json.fromJson(json)?`

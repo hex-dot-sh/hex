@@ -1,20 +1,22 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"let userToJson = 1\\n\\\n         @deriving(Json, Sql)\\ntype user = {id: int}\\n\\\n         let userToSql = 2\\n\\\n         let inner = () => {\\n  let userFromJson = 3\\n  userFromJson\\n}\\n\")"
+assertion_line: 2533
+expression: "dump(\"let userFromSql = 1\\n\\\n         @deriving(Json, Sql)\\ntype user = {id: int}\\n\\\n         let userToSql = 2\\n\\\n         let userToJson = 4\\n\\\n         let inner = () => {\\n  let userFromSql = 3\\n  userFromSql\\n}\\n\")"
 ---
-userToJson: int
+userFromSql: int
 userToSql: int
+userToJson: int
 inner: () => int
 
-error: `@deriving(Json)` writes `userToJson`, defined above
- --> test.hex:2:11
+error: `@deriving(Sql)` writes `userFromSql`, defined above
+ --> test.hex:2:17
   |
-1 | let userToJson = 1
-  |     ---------- defined here
+1 | let userFromSql = 1
+  |     ----------- defined here
 2 | @deriving(Json, Sql)
-  |           ^^^^ writes `userToJson`
+  |                 ^^^ writes `userFromSql`
   |
-  = help: rename that `userToJson`: the derive writes it for its type
+  = help: rename that `userFromSql`: the derive writes it for its type
 
 error: `userToSql` is already written by `@deriving(Sql)`
  --> test.hex:4:5

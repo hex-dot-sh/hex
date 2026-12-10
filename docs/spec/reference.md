@@ -313,7 +313,7 @@ type appError = Database(dbError) | Network(Http.httpError)
 | `Iterable<'a>` | `for x in ...` | Collections, ranges, channels; other types by `impl` |
 | `From<'a>` | Error conversion used by `?` | `@deriving(From)`, or `impl` |
 | `Http.Route` | Routing, links and htmx attributes from a value | `@deriving(Http.Route)` |
-| `Json.Codec` | A value's JSON form, both ways | `@deriving(Json)`; `Json.t` itself, `string`, `bool`, the numbers, and `array`, `option` and `Map.t<string, 'a>` of such types (D323, not built yet) |
+| `Json.Codec` | A value's JSON form, both ways | `@deriving(Json)`; `Json.t` itself, `string`, `bool`, the numbers, and `array`, `option` and `Map.t<string, 'a>` of such types (D323; `Map.t` not built yet) |
 | `Query.Table` | A record as a table that `Query` reads and writes | `@deriving(Query.Table)` |
 | `Validate.Rules` | Checks of a value's contents, run by `Validate.check` (not built yet) | `@deriving(Validate)` |
 | `Http.Schema` | The schema of a type's JSON, for `hex api` (not built yet) | `@deriving(Http.Schema)`; the built-in types beside the trait, as for `Json.Codec` |
@@ -341,7 +341,7 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 
 | Annotation | Writes |
 | --- | --- |
-| `@deriving(Json)` | The trait `Json.Codec`, so `Json.toJson(value)`, `Json.fromJson(json)` (its type from an annotation), `Http.json` and `Http.Request.jsonAs` take the type (D207; D329, not built yet) |
+| `@deriving(Json)` | The trait `Json.Codec`, so `Json.toJson(value)`, `Json.fromJson(json)` (its type from an annotation), `Http.json` and `Http.Request.jsonAs` take the type (D207, D329); written in Hex, in `Json` |
 | `@deriving(From)` | `From` implementations for each wrapped error, so `?` converts errors |
 | `@deriving(Flag)` | A command-line parser for a record (`--port 8080`) |
 | `@deriving(Sql)` | Conversion between database rows and a record |
@@ -362,14 +362,14 @@ On a type with derives, and on its constructors and fields, an attribute may als
 - **Errors:** a derive named twice on one type; a derive together with an `impl` of the same trait written by hand for the type; an attribute whose derive the type does not have, such as `@Json.key`, or `@key`, without `@deriving(Json)`; and a short attribute that more than one derive of the type has.
 - **Nothing implied:** a derive never turns on another one. What the annotations of a type say is all that happens to it.
 
-`@deriving(Json)` maps a type field by field with fixed rules. Every field's type must also implement `Json.Codec`, or compilation fails.
+`@deriving(Json)` maps a type field by field with fixed rules. Every field's type must also implement `Json.Codec`, or compilation fails; a type with parameters gets the trait where its parameters have it (`type page<'a> = {items: array<'a>}` is JSON when `'a` is). It writes no functions by name: `Json.toJson(user)` and `Json.fromJson(json)` work for every type with the trait, and the old `userToJson` and `userFromJson` are errors that name them (D329).
 
 | Hex type | JSON |
 | --- | --- |
 | `int`, `float` and other numbers | number, a `u64` exactly up to its largest; `i128` and `u128` as strings; NaN and infinity as `null`; an `f32` by its shortest text (`0.1f32` is `0.1`) |
 | `string` | string |
 | `bool` | `true` or `false` |
-| `option` | The value, or `null` for `None` |
+| `option` | The value, or `null` for `None`; a field of an `option` type is like an optional field: its key is left out when `None`, and a missing key decodes as `None` (D335) |
 | Optional field (`age?: int`) | Key left out when `None`; a missing key decodes as `None` |
 | `array` | array |
 | Record | object, with field names as keys |
@@ -390,11 +390,11 @@ type user = {
 ```
 
 - `@Json.case` renames every key of a type: `"snake_case"`, `"camelCase"` or `"kebab-case"`.
-- `@Json.key(name)` renames one field; `@Json.skip` leaves an optional field out; `@Json.default(value)` fills a missing key, with a literal of the field's type (`@Json.default(0u8)` for a `u8`, D209).
-- `@Json.string` sends a number as a string, for 64-bit ids read by JavaScript clients, which lose precision above 2^53. It works on every number type.
+- `@Json.key(name)` renames one field; `@Json.skip` leaves an optional field out; `@Json.default(value)` fills a missing key of a required field, with a value of the field's type (`@Json.default(0u8)` for a `u8`, D209).
+- `@Json.string` sends a number as a string, for 64-bit ids read by JavaScript clients, which lose precision above 2^53. It works on every number type, and on an `option` of one.
 - A number outside its type's range, a fraction for an integer type, or a number beyond the range of `f32` does not decode: the error names the type, its range and the number, as in `expected u8 (0 to 255) at $.age, found 300` (D209).
 
-**`Json.Codec` for the built-in types** (D323, not built yet). `Json` implements the trait for `string`, `bool` and every number type, and, where `'a` implements it, for `array<'a>`, `option<'a>` and `Map.t<string, 'a>`. A field of these types is read and written through them, and a value of them goes where a `Json.Codec` is expected: `Http.json(notes)` takes an `array<note>`, and `let ids: array<int> = Json.fromJson(json)?` reads one. `Set`, tuples and `result` have none.
+**`Json.Codec` for the built-in types** (D323; `Map.t` not built yet). `Json` implements the trait for `string`, `bool` and every number type, and, where `'a` implements it, for `array<'a>`, `option<'a>` and `Map.t<string, 'a>`. A field of these types is read and written through them, and a value of them goes where a `Json.Codec` is expected: `Http.json(notes)` takes an `array<note>`, and `let ids: array<int> = Json.fromJson(json)?` reads one. `Set`, tuples and `result` have none.
 
 ```rescript
 @deriving(Json)

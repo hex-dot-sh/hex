@@ -1378,14 +1378,16 @@ let rawModules = (): array<rawModule> => {
       Test.fatal(`${path} is not JSON: ${e}`)
       []
     }
-    | Ok(json) =>
-      switch rawFileFromJson(json) {
+    | Ok(json) => {
+      let read: result<rawFile, Json.decodeError> = Json.fromJson(json)
+      switch read {
       | Ok(file) => file.modules
       | Error(e) => {
         Test.fatal(`${path} is not doc.json: ${e}`)
         []
       }
       }
+    }
     }
   }
 }

@@ -16,8 +16,8 @@ use crate::reflect::is_language_decorator;
 use crate::resolve::{AttrPlace, Ns, Place};
 use crate::resolve::{Derive, DeriveDecl};
 use crate::types::{
-    substitute, CtorPayload, DeclBody, ImplHead, Mismatch, Param, Scheme, Traits, TyCon, TyVar,
-    Type, TypeDecl,
+    substitute, CtorPayload, DeclBody, ImplHead, JsonField, Mismatch, Param, Scheme, Traits, TyCon,
+    TyVar, Type, TypeDecl,
 };
 use crate::DefId;
 
@@ -180,6 +180,9 @@ pub(super) struct DeriveRequest {
     /// constructors and fields, with where each is.
     decorators: Vec<Decorator>,
     uses: Vec<(AttrOwner, Decorator)>,
+    /// The fields the type writes itself, by constructor; the others come
+    /// from a type spread, with their attributes (D28).
+    own: Vec<(Option<String>, String)>,
 }
 
 /// Where an attribute is written on a type (T409).
@@ -945,7 +948,7 @@ impl Checker<'_> {
         let Some(&id) = self.res.bindings.get(&def.name.span) else {
             return;
         };
-        let trait_name = self.res.def(trait_def).name.clone();
+        let trait_name = self.res.deriving_label(trait_def);
         let shape = match &def.body {
             TypeBody::Record(_) => DeriveShape::Record,
             TypeBody::Variant(_) => DeriveShape::Variant,
@@ -999,6 +1002,13 @@ impl Checker<'_> {
                     && matches!(&i.for_type, Type::Con(TyCon::Named(t), _) if *t == id)
             })
             .map(|i| i.span);
+        // The `impl` of the same derive named twice is no hand's: that is
+        // reported as a derive named twice.
+        if hand
+            .is_some_and(|hand| crate::resolve::deriving_paths(decorators).any(|p| p.span == hand))
+        {
+            return;
+        }
         if let Some(hand) = hand {
             self.report(
                 Diagnostic::error(
@@ -1102,14 +1112,27 @@ impl Checker<'_> {
                 })
                 .collect::<Vec<_>>()
         };
+        let names = |entries: &[RecordEntry], ctor: Option<String>| {
+            (entries.iter())
+                .filter_map(|e| match e {
+                    RecordEntry::Field(field) => Some((ctor.clone(), field.name.text.clone())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut own = Vec::new();
         match &def.body {
-            TypeBody::Record(entries) => uses.extend(fields_of(entries, None)),
+            TypeBody::Record(entries) => {
+                uses.extend(fields_of(entries, None));
+                own.extend(names(entries, None));
+            }
             TypeBody::Variant(ctors) => {
                 for c in ctors {
                     let owner = AttrOwner::Constructor(c.name.text.clone());
                     uses.extend((c.decorators.iter()).map(|d| (owner.clone(), d.clone())));
                     if let Some(Payload::Record(entries)) = &c.payload {
                         uses.extend(fields_of(entries, Some(c.name.text.clone())));
+                        own.extend(names(entries, Some(c.name.text.clone())));
                     }
                 }
             }
@@ -1119,6 +1142,7 @@ impl Checker<'_> {
             payloads,
             decorators: decorators.to_vec(),
             uses,
+            own,
             type_def: id,
             trait_def,
             key: (self.res.user_derives.iter())
@@ -1143,6 +1167,7 @@ impl Checker<'_> {
                 continue;
             };
             self.attribute_uses(&request, &decl, &type_decl);
+            self.spread_attribute_uses(&request, &decl, &type_decl);
             let fields: Vec<Seen> = match &type_decl.body {
                 DeclBody::Record(fields) => (fields.iter())
                     .map(|f| Seen {
@@ -1271,9 +1296,10 @@ impl Checker<'_> {
             }
             self.subst.rollback(snapshot);
             for (field, ty, shown, t) in missing {
-                let trait_name = self.res.def(t).name.clone();
+                let trait_name = self.res.trait_label(t);
+                let deriving = self.res.deriving_label(t);
                 let type_name = type_decl.name.clone();
-                let asked = self.res.def(request.trait_def).name.clone();
+                let asked = self.res.deriving_label(request.trait_def);
                 // A type of this package, which may ask for the derive; one
                 // of the standard library or of another package may not
                 // (T412).
@@ -1306,7 +1332,12 @@ impl Checker<'_> {
                     _ => format!("`{}`", field.name),
                 };
                 let help = if own {
-                    format!("add `@deriving({trait_name})` to `{shown}`")
+                    format!("add `@deriving({deriving})` to `{shown}`")
+                } else if elsewhere && self.res.is_json_codec(t) {
+                    // What has a JSON form, as before T413.
+                    "use a number, `bool`, `string`, `option`, `array`, `Json.t`, or a type with \
+                     `@deriving(Json)`"
+                        .to_string()
                 } else if elsewhere {
                     format!(
                         "give {other} a type that has `{trait_name}`: an `impl` is written in \
@@ -1398,18 +1429,28 @@ impl Checker<'_> {
             .first()
             .copied()
             .unwrap_or(AttrPlace::Field);
+        // `(...)` for an attribute that takes values, as `@key(...)`.
+        let takes = (self.out.def_types.get(&found[0].1.def)).is_some_and(|scheme| {
+            matches!(&scheme.ty, Type::Fun(params, _)
+                if params.iter().any(|p| !p.optional && p.label.is_none()))
+        });
+        let shown = if takes {
+            format!("{written}(...)")
+        } else {
+            written.to_string()
+        };
         let (goes, help) = match first {
             AttrPlace::Type => (
                 "goes on the type".to_string(),
-                format!("write `@{written}` on the line above the type"),
+                format!("write `@{shown}` on the line above the type"),
             ),
             AttrPlace::Constructor => (
                 "goes on a constructor".to_string(),
-                format!("write it before a constructor, as in `| @{written} Home`"),
+                format!("write it before a constructor, as in `| @{shown} Home`"),
             ),
             AttrPlace::Field | AttrPlace::OptionalField => (
                 "goes on a field".to_string(),
-                format!("write it before a field, as in `@{written} name: t`"),
+                format!("write it before a field, as in `@{shown} name: t`"),
             ),
         };
         self.report(
@@ -1466,7 +1507,7 @@ impl Checker<'_> {
                     // No block has it: reported as unknown.
                     continue;
                 }
-                let trait_name = self.res.def(trait_def).name.clone();
+                let trait_name = self.res.trait_label(trait_def);
                 let shape = decl.shape.word();
                 self.report(
                     Diagnostic::error(
@@ -1563,7 +1604,9 @@ impl Checker<'_> {
                     let positional: Vec<&Param> =
                         params.iter().filter(|p| p.label.is_none()).collect();
                     let required = params.iter().filter(|p| !p.optional && p.label.is_none());
-                    if decorator.args.is_none()
+                    // A function with no parameters may be written alone,
+                    // as `@string` (T413, D336 (4)).
+                    if (decorator.args.is_none() && !positional.is_empty())
                         || args.len() < required.count()
                         || args.len() > positional.len()
                     {
@@ -1621,6 +1664,69 @@ impl Checker<'_> {
                     ty,
                     params: params.clone(),
                 });
+        }
+    }
+
+    /// The attributes of the fields a type spread copies into the type of
+    /// `request` (D28), as the type that declares them writes them: read
+    /// by `f.attrs.x` as the type's own. What is wrong with one is
+    /// reported where it is written, once.
+    fn spread_attribute_uses(
+        &mut self,
+        request: &DeriveRequest,
+        decl: &DeriveDecl,
+        type_decl: &TypeDecl,
+    ) {
+        let mut records: Vec<(Option<String>, Vec<crate::types::FieldType>)> = Vec::new();
+        match &type_decl.body {
+            DeclBody::Record(fields) => records.push((None, fields.clone())),
+            DeclBody::Variant(ctors) => {
+                for c in ctors {
+                    if let Some(DeclBody::Record(fields)) =
+                        self.out.types.get(&c.id).map(|t| &t.body)
+                    {
+                        records.push((Some(c.name.clone()), fields.clone()));
+                    }
+                }
+            }
+            DeclBody::Alias(_) => {}
+        }
+        let mut uses = Vec::new();
+        for (ctor, fields) in records {
+            for field in fields {
+                if request.own.contains(&(ctor.clone(), field.name.clone())) {
+                    continue;
+                }
+                let owner = AttrOwner::Field {
+                    ctor: ctor.clone(),
+                    field: field.name.clone(),
+                };
+                uses.extend(field.attributes.iter().map(|d| (owner.clone(), d.clone())));
+            }
+        }
+        if uses.is_empty() {
+            return;
+        }
+        let copied = DeriveRequest {
+            type_def: request.type_def,
+            trait_def: request.trait_def,
+            key: request.key,
+            span: request.span,
+            payloads: Vec::new(),
+            decorators: request.decorators.clone(),
+            uses,
+            own: Vec::new(),
+        };
+        let before = self.out.diagnostics.len();
+        self.attribute_uses(&copied, decl, type_decl);
+        let added = self.out.diagnostics.split_off(before);
+        for diagnostic in added {
+            let again = (self.out.diagnostics.iter()).any(|d| {
+                d.message == diagnostic.message && d.primary.span == diagnostic.primary.span
+            });
+            if !again {
+                self.out.diagnostics.push(diagnostic);
+            }
         }
     }
 
@@ -1895,4 +2001,155 @@ fn article(shown: &str) -> &'static str {
         Some('a' | 'e' | 'i' | 'o' | 'u' | 'A' | 'E' | 'I' | 'O' | 'U') => "an",
         _ => "a",
     }
+}
+
+/// The names `@Json.case` accepts.
+const JSON_CASES: [&str; 3] = ["snake_case", "camelCase", "kebab-case"];
+
+impl Checker<'_> {
+    /// For a type with `@deriving(Json)`, which `lib/core/Json.hex` derives
+    /// in Hex (T413): what the compiler still reads of its attributes
+    /// (D336 (1)). It reports what a derive written in Hex cannot, a
+    /// `@Json.case` it does not know and two fields with one JSON key, and
+    /// keeps the key of each field for `Fuzz` and `Flag`.
+    pub(super) fn json_keys(&mut self, item: &Item, type_item: &TypeItem) {
+        let case = self.json_case(&item.decorators);
+        for def in &type_item.defs {
+            let Some(&id) = self.res.bindings.get(&def.name.span) else {
+                continue;
+            };
+            let Some(decl) = self.out.types.get(&id).cloned() else {
+                continue;
+            };
+            match &decl.body {
+                DeclBody::Record(fields) => {
+                    let keys = self.json_fields(fields, case.as_deref());
+                    self.out.json.insert(id, keys);
+                }
+                DeclBody::Variant(ctors) => {
+                    self.out.json.insert(id, Vec::new());
+                    for ctor in ctors.iter().filter(|c| c.payload == CtorPayload::Record) {
+                        let Some(DeclBody::Record(fields)) =
+                            self.out.types.get(&ctor.id).map(|d| d.body.clone())
+                        else {
+                            continue;
+                        };
+                        let keys = self.json_fields(&fields, case.as_deref());
+                        self.out.json.insert(ctor.id, keys);
+                    }
+                }
+                DeclBody::Alias(_) => {}
+            }
+        }
+    }
+
+    /// Whether `decorator` is the attribute `name` of `Json`.
+    fn json_attribute(&self, decorator: &Decorator, name: &str) -> bool {
+        matches!(
+            self.res.attribute(decorator),
+            Some((Derive::User(t), n)) if n == name && self.res.is_json_codec(t)
+        )
+    }
+
+    /// The `@Json.case` of a type, checked.
+    fn json_case(&mut self, decorators: &[Decorator]) -> Option<String> {
+        let decorator = (decorators.iter()).find(|d| self.json_attribute(d, "case"))?;
+        match string_arg(decorator) {
+            Some(case) if JSON_CASES.contains(&case.as_str()) => Some(case),
+            _ => {
+                self.report(
+                    Diagnostic::error("`@Json.case` needs a case name", decorator.span)
+                        .with_label("expected one string")
+                        .with_help(
+                            "write `@Json.case(\"snake_case\")`, `\"camelCase\"` or \
+                             `\"kebab-case\"`",
+                        ),
+                );
+                None
+            }
+        }
+    }
+
+    /// The JSON key of each field of a record, after `@Json.case` and
+    /// `@Json.key`, and whether it has `@Json.skip`; two fields with one
+    /// key are an error. A `@Json.key` that is not a string literal is
+    /// known only when the program runs: its field keeps its name here.
+    fn json_fields(
+        &mut self,
+        fields: &[crate::types::FieldType],
+        case: Option<&str>,
+    ) -> Vec<JsonField> {
+        let mut out: Vec<JsonField> = Vec::new();
+        let mut keys: Vec<(String, Span, String)> = Vec::new();
+        for field in fields {
+            let mut json = JsonField {
+                name: field.name.clone(),
+                key: rename(&field.name, case),
+                skip: false,
+            };
+            let mut literal = true;
+            for decorator in &field.attributes {
+                if self.json_attribute(decorator, "key") {
+                    match string_arg(decorator) {
+                        Some(key) => json.key = key,
+                        None => literal = false,
+                    }
+                } else if self.json_attribute(decorator, "skip") {
+                    json.skip = true;
+                }
+            }
+            let earlier = (keys.iter())
+                .find_map(|(key, span, name)| (*key == json.key).then_some((*span, name.clone())));
+            if let (true, Some((first, previous))) = (literal, earlier) {
+                self.report(
+                    Diagnostic::error(
+                        format!(
+                            "`{previous}` and `{}` both use the JSON key `{}`",
+                            field.name, json.key
+                        ),
+                        field.span,
+                    )
+                    .with_label("this key is already used")
+                    .with_secondary(first, format!("`{previous}` uses `{}` too", json.key))
+                    .with_help("give one of them another key with `@Json.key(\"...\")`"),
+                );
+            }
+            if literal {
+                keys.push((json.key.clone(), field.span, field.name.clone()));
+            }
+            out.push(json);
+        }
+        out
+    }
+}
+
+/// The only argument of `decorator`, a string literal.
+pub(super) fn string_arg(decorator: &Decorator) -> Option<String> {
+    match decorator.args.as_deref() {
+        Some(
+            [Expr {
+                kind: ExprKind::String(text),
+                ..
+            }],
+        ) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// `name` in the case of `@Json.case` or `@Sql.case`. Field names are
+/// camelCase.
+pub(super) fn rename(name: &str, case: Option<&str>) -> String {
+    let separator = match case {
+        Some("snake_case") => '_',
+        Some("kebab-case") => '-',
+        _ => return name.to_string(),
+    };
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_ascii_uppercase() && i > 0 {
+            out.push(separator);
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
 }

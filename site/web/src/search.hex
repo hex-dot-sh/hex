@@ -129,7 +129,7 @@ pub let entries = (books: array<Spec.book>, api: Api.t): array<entry> =>
   Array.concat(ofBooks(books), ofLibrary(api))
 
 /** The entries as JSON: an array of objects, what the script reads. */
-pub let json = (found: array<entry>): Json.t => Json.array(found, entryToJson)
+pub let json = (found: array<entry>): Json.t => Json.toJson(found)
 
 /** The text of the file `search.json`. */
 pub let text = (found: array<entry>): string => Json.print(json(found))

@@ -244,11 +244,13 @@ let testTheIndexIsJsonThatReadsBack = () => {
   Test.equal(String.startsWith(text, "[{"), true)
   switch Json.parse(`{"entries":${text}}`) {
   | Error(_) => Test.fatal("search.json is not JSON")
-  | Ok(json) =>
-    switch indexFileFromJson(json) {
+  | Ok(json) => {
+    let read: result<indexFile, Json.decodeError> = Json.fromJson(json)
+    switch read {
     | Error(_) => Test.fatal("search.json does not hold entries")
     | Ok(file) => Test.equal(file.entries, found)
     }
+  }
   }
   Ok()
 }
@@ -358,14 +360,16 @@ let rawModules = (): array<rawModule> => {
       Test.fatal(`${path} is not JSON: ${e}`)
       []
     }
-    | Ok(json) =>
-      switch rawFileFromJson(json) {
+    | Ok(json) => {
+      let read: result<rawFile, Json.decodeError> = Json.fromJson(json)
+      switch read {
       | Ok(file) => file.modules
       | Error(e) => {
         Test.fatal(`${path} is not doc.json: ${e}`)
         []
       }
       }
+    }
     }
   }
 }

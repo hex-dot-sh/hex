@@ -191,7 +191,7 @@ impl Builder<'_, '_> {
             let address = self.let_(super::arrays::U64, Value::FuncAddr(code));
             self.construct_fields(0, vec![address])
         };
-        let read = self.reader_closure(&values, false, span);
+        let read = self.reader_closure(&values, span);
         let text = |s: &mut Self, t: &str| {
             let id = s.cx.string(t);
             s.let_(Ty::Obj, Value::Const(Const::Str(id)))

@@ -11,7 +11,7 @@
 use hex_syntax::ast::{Decorator, TypeItem};
 use hex_syntax::{Diagnostic, Span};
 
-use super::json::string_arg;
+use super::derives::string_arg;
 use super::Checker;
 use crate::resolve::Derive;
 use crate::types::{flag_name, CtorPayload, DeclBody, FieldType, FlagField, TyCon, Type};

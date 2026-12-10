@@ -32,28 +32,27 @@ pub let routes = (store: Store.t): Http.router<error> =>
   ->Http.use(Http.Middleware.logger)
 
   // GET /todos
-  ->Http.get("/todos", _ =>
-      Ok(Http.json(store->Store.all->Json.array(Todo.toJson))))
+  ->Http.get("/todos", _ => Ok(Http.json(store->Store.all)))
 
   // GET /todos/:id
   ->Http.get("/todos/:id", req => {
       let id = idParam(req)?
       let Some(todo) = store->Store.get(id) else { return Error(NotFound(id)) }
-      Ok(Http.json(Todo.toJson(todo)))
+      Ok(Http.json(todo))
     })
 
   // POST /todos  {"title": "..."}
   ->Http.post("/todos", req => {
-      let input = req->Http.Request.json?->Todo.createFromJson?
+      let input: Todo.create = req->Http.Request.json?->Json.fromJson?
       let title = Todo.validTitle(input.title)?
       let todo = store->Store.add(title)
-      Ok(Http.json(Todo.toJson(todo), ~status=201))
+      Ok(Http.json(todo, ~status=201))
     })
 
   // PATCH /todos/:id  {"title": "...", "done": true}, keduanya opsional
   ->Http.patch("/todos/:id", req => {
       let id = idParam(req)?
-      let changes = req->Http.Request.json?->Todo.patchFromJson?
+      let changes: Todo.patch = req->Http.Request.json?->Json.fromJson?
       let title = switch changes.title {
       | Some(t) => Some(Todo.validTitle(t)?)
       | None => None
@@ -64,7 +63,7 @@ pub let routes = (store: Store.t): Http.router<error> =>
         done: changes.done->Option.getOr(todo.done),
       })
       let Some(todo) = updated else { return Error(NotFound(id)) }
-      Ok(Http.json(Todo.toJson(todo)))
+      Ok(Http.json(todo))
     })
 
   // DELETE /todos/:id

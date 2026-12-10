@@ -36,8 +36,6 @@ pub(super) struct FieldAt {
     optional: bool,
     /// The value read from, its field's slot and storage: for `f.value`.
     value: Option<(VarId, Option<u32>, Ty)>,
-    /// How the fields of the value are stored, told before each read.
-    storage: Vec<Ty>,
 }
 
 /// The constructor at hand, while a function given to an intrinsic of
@@ -154,9 +152,7 @@ impl Builder<'_, '_> {
         let each = rest.next().map(|e| (e, call.each));
         let optional = optional.map(|e| (e, call.optional));
         let storage: Vec<Ty> = infos.iter().map(|f| self.cx.ty(&f.ty, expr.span)).collect();
-        if let Some(object) = object {
-            self.shape(object, &storage);
-        }
+        // The shape of the value read is not told (see `field_property`).
         let places = slots(&storage);
         let mut fields = Vec::new();
         for (index, info) in infos.iter().enumerate() {
@@ -185,7 +181,6 @@ impl Builder<'_, '_> {
                     index,
                     optional: is_optional,
                     value: object.map(|o| (o, places[index], storage[index])),
-                    storage: storage.clone(),
                 },
                 function: lambda,
                 span,
@@ -219,6 +214,40 @@ impl Builder<'_, '_> {
             Intrinsic::TryBuild => self.try_build(expr, tag, &fields),
             Intrinsic::Match | Intrinsic::Find | Intrinsic::Each => {
                 unreachable!("lowered by `constructors_call`")
+            }
+        }
+    }
+
+    /// The length of the `Fields.list(...)` or `Fields.map(...)` at `expr`
+    /// when nothing but its length is needed: the number of fields, with
+    /// no array built (T413). Only when building it would do nothing
+    /// else: the value it reads, if any, is a name, and its functions
+    /// only read `f` and constants.
+    pub(super) fn derive_length(&mut self, expr: &Expr) -> Option<usize> {
+        let call = self.cx.checked.derive_calls.get(&expr.span)?;
+        if !matches!(call.intrinsic, Intrinsic::Map | Intrinsic::List) {
+            return None;
+        }
+        let args: Vec<&Expr> = match &expr.kind {
+            ExprKind::Call { args, .. } => args.iter().filter_map(arg_value).collect(),
+            ExprKind::Pipe { value, args, .. } => std::iter::once(&**value)
+                .chain(args.iter().flatten().filter_map(arg_value))
+                .collect(),
+            _ => return None,
+        };
+        let quiet = |e: &Expr| match &e.kind {
+            ExprKind::Var(_) => true,
+            ExprKind::Function(function) => only_reads(&function.body),
+            _ => false,
+        };
+        if !args.into_iter().all(quiet) {
+            return None;
+        }
+        match call.on {
+            Some((c, _)) => self.ctor_at.get(&c).map(|at| at.fields.len()),
+            None => {
+                let self_ty = substitute_var(call.self_var, &self.subst);
+                self.cx.record(&self_ty).map(|(_, infos)| infos.len())
             }
         }
     }
@@ -441,6 +470,10 @@ impl Builder<'_, '_> {
                 _ => None,
             })
             .collect();
+        // The names the function binds are its own each time it is
+        // inlined: a field of another type gets other variables, as a
+        // `switch` reuses the variable a name already has (or-patterns).
+        let outer_locals = self.locals.clone();
         let (acc_pattern, f_pattern) = match (acc, patterns.as_slice()) {
             (Some(_), [acc, f]) => (Some(*acc), Some(*f)),
             (None, [f]) => (None, Some(*f)),
@@ -504,6 +537,7 @@ impl Builder<'_, '_> {
             self.field_at.remove(&id);
             self.ctor_at.remove(&id);
         }
+        self.locals = outer_locals;
         value
     }
 
@@ -542,7 +576,6 @@ impl Builder<'_, '_> {
         let optional = self.let_(Ty::Bool, Value::Const(Const::Bool(at.optional)));
         let mut parts = vec![name, index, optional];
         if let Some((object, slot, stored)) = at.value {
-            self.shape(object, &at.storage);
             parts.push(self.field(object, slot, stored));
         }
         let _ = span;
@@ -577,10 +610,11 @@ impl Builder<'_, '_> {
             "index" => self.let_(I64, Value::Const(Const::Int(at.index as i128))),
             "optional" => self.let_(Ty::Bool, Value::Const(Const::Bool(at.optional))),
             "value" => match at.value {
-                Some((object, slot, stored)) => {
-                    self.shape(object, &at.storage);
-                    self.field(object, slot, stored)
-                }
+                // Its shape is not told (T413): with it, reuse (T84) would
+                // build what the derive returns, a `Json.t` of the same
+                // size, in the memory of the value, and a parameter reset
+                // is owned, so each caller counts it once more.
+                Some((object, slot, stored)) => self.field(object, slot, stored),
                 None => self.unit(),
             },
             _ => self.unit(),
@@ -707,4 +741,31 @@ fn leaves(body: &Expr) -> bool {
         }
     });
     found
+}
+
+/// The value an argument gives, positional or labelled.
+fn arg_value(arg: &Arg) -> Option<&Expr> {
+    match &arg.kind {
+        ArgKind::Positional(value) => Some(value),
+        ArgKind::Labeled { value, .. } => value.as_ref(),
+        ArgKind::Placeholder | ArgKind::Partial => None,
+    }
+}
+
+/// Whether `body` only reads names, fields and constants, so leaving it
+/// out changes nothing but the value (T413).
+fn only_reads(body: &Expr) -> bool {
+    match &body.kind {
+        ExprKind::Int { .. }
+        | ExprKind::Float { .. }
+        | ExprKind::String(_)
+        | ExprKind::Char(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Unit
+        | ExprKind::Var(_)
+        | ExprKind::Constructor(_) => true,
+        ExprKind::Field { value, .. } => only_reads(value),
+        ExprKind::Tuple(items) => items.iter().all(only_reads),
+        _ => false,
+    }
 }

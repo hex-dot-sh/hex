@@ -84,7 +84,7 @@ fn modules_across_files() {
          let near = close(1.0, 1.0)\n\
          let first = Http.port\n\
          let total = Math.pi\n\
-         let json = (User.toJson, User.fromJson, User.createFromJson)\n",
+         let json = (u: User.t, c: User.create) => (Json.toJson(u), Json.toJson(c))\n",
         &[
             ("geometry.hex", GEOMETRY),
             (
