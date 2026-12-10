@@ -229,6 +229,10 @@ pub struct FieldDecl {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConstructorDecl {
     pub decorators: Vec<Decorator>,
+    /// The `/** */` comment directly above this constructor's `|`, or above
+    /// its attributes or name when it is first and has no `|`, markers
+    /// included. `None` when it has no doc comment.
+    pub doc: Option<Span>,
     pub name: Name,
     pub payload: Option<Payload>,
     pub span: Span,

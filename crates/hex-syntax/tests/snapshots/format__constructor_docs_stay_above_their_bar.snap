@@ -1,0 +1,28 @@
+---
+source: crates/hex-syntax/tests/format.rs
+expression: once
+---
+pub type status =
+  /** Nothing is paid yet. */
+  | Cart
+  /** Asked to charge. */
+  | AwaitingPayment
+  | Paid
+type t =
+  /**
+   * Two
+   * lines.
+   */
+  | A(int)
+  /** On the next. */
+  | B({x: int}) // after B
+  /** After the bar. */
+  | C
+  /** Detached. */
+
+  | D
+type route =
+  /** Home. */
+  | @Http.Route.get("/") Home
+  | @Http.Route.get("/a") /** Not a doc. */ About
+type plain = A | B

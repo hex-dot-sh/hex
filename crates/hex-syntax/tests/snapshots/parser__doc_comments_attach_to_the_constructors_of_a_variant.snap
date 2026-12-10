@@ -1,0 +1,59 @@
+---
+source: crates/hex-syntax/tests/parser.rs
+expression: "docs(\"\\\n/** The state of an order. */\npub type status =\n  /** Nothing is paid yet. */\n  Cart\n  /**\n   * The provider was asked to charge,\n   * and has not answered.\n   */\n  | AwaitingPayment\n  | Paid\n  /** Sent, with its tracking code. */\n  | Shipped(string)\n  /** Taken back. */\n  | Returned({reason: string})\n\n/** The pages. */\ntype route =\n  /** The home page. */\n  @Http.Route.get(\\\"/\\\") Home\n  /** The about page. */\n  | @Http.Route.get(\\\"/about\\\") About\n\ntype gap =\n  /** A blank line is in between. */\n\n  | Far\n  | /** After the bar, the same place. */ Near\n  | @Http.Route.get(\\\"/\\\") /** After the attribute: not a doc. */ Attributed\n  | Plain(/** Inside the payload. */ int)\n\ntype flat = /** On one line. */ A | /** Same line. */ B\n\")"
+---
+DOC pub type status =
+/** The state of an order. */
+  DOC | Cart
+  /** Nothing is paid yet. */
+  DOC | AwaitingPayment
+  /**
+   * The provider was asked to charge,
+   * and has not answered.
+   */
+  (no doc) | Paid
+  DOC | Shipped(string)
+  /** Sent, with its tracking code. */
+  DOC | Returned({reason: string})
+  /** Taken back. */
+DOC type route =
+/** The pages. */
+  DOC | @Http.Route.get("/") Home
+  /** The home page. */
+  DOC | @Http.Route.get("/about") About
+  /** The about page. */
+(no doc) type gap =
+  (no doc) | Far
+  DOC | Near
+  /** After the bar, the same place. */
+  (no doc) | @Http.Route.get("/") /** After the attribute: not a doc. */ Attributed
+  (no doc) | Plain(/** Inside the payload. */ int)
+(no doc) type flat = /** On one line. */ A | /** Same line. */ B
+  DOC | A
+  /** On one line. */
+  DOC | B
+  /** Same line. */
+
+warning: this doc comment is not followed by an item or a constructor
+  --> test.hex:24:3
+   |
+24 |   /** A blank line is in between. */
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing for this comment to document
+   |
+   = help: put it on the line above the item or constructor it documents, with no blank line in between; `/* */` is a comment that documents nothing
+
+warning: this doc comment is not followed by an item or a constructor
+  --> test.hex:28:26
+   |
+28 |   | @Http.Route.get("/") /** After the attribute: not a doc. */ Attributed
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing for this comment to document
+   |
+   = help: put it on the line above the item or constructor it documents, with no blank line in between; `/* */` is a comment that documents nothing
+
+warning: this doc comment is not followed by an item or a constructor
+  --> test.hex:29:11
+   |
+29 |   | Plain(/** Inside the payload. */ int)
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing for this comment to document
+   |
+   = help: put it on the line above the item or constructor it documents, with no blank line in between; `/* */` is a comment that documents nothing

@@ -10269,6 +10269,63 @@ Masih di sini (2026-11-14):
   nama derive dan argumennya ditanyakan lagi sebelum dibangun; (ap) =
   (A), panduan `replay` ditambah `Test.equal` di skill, fitur compiler
   menunggu penjelas ekspresi untuk `Test`.
+- **FV13b, bentuknya (2026-12-10).** Tiga langkah: bahasa, refleksi,
+  `Formal`.
+  - **Dipilih tanpa ditanyakan untuk langkah bahasa (boleh dibalik):**
+    doc comment ditulis tepat di atas konstruktornya, sebelum `|`-nya,
+    dengan aturan kedekatan yang sama seperti item (tanpa baris kosong);
+    hanya konstruktor, field record tidak ikut; `hex fmt` menulis
+    variant yang punya doc konstruktor satu konstruktor per baris; hover
+    dan `hex doc` menampilkannya; contoh di dalamnya dijalankan `hex
+    test` kalau perubahannya kecil. Untuk refleksi: `c.doc` bertipe
+    `option<string>` (D92), `None` kalau tidak ditulis.
+  - **(aq) Bentuk di `Formal`.** `Formal` sudah bekerja dengan nama
+    konstruktor sebagai teks (kolom tabel adalah nama konstruktor aksi),
+    dan `~status` mengembalikan `string`. Supaya `Formal` tetap tidak
+    tahu soal refleksi, arti diberikan sebagai fungsi, dan sebuah derive
+    inti mengisinya:
+
+    ```hex
+    @deriving(Doc)
+    pub type status =
+      /** Nothing is paid yet; the cart can still change. */
+      | Cart
+      ...
+    // file test
+    Formal.verify(
+      ...
+      ~status=((s, _)) => `${status(s)}`,
+      ~statusDoc=((s, _)) => Doc.of(status(s)),
+      ~actionDoc=Doc.of,
+    )
+    ```
+
+    `Doc.of(nilai)` memberi doc konstruktor nilai itu sebagai
+    `option<string>`. `Formal` mengingat arti tiap status dan tiap
+    konstruktor aksi saat pertama bertemu, dan menampilkannya di halaman
+    (`hex verify`: bagian status dan aksi dengan artinya), di `--json`
+    dan di pemain. Teks jejak yang dicetak `verify` tidak berubah, jadi
+    golden lama tetap. **Pertanyaan 1, nama derive dan modulnya:** (A)
+    `Doc` (`@deriving(Doc)`, `Doc.of`, `~statusDoc`, `~actionDoc`): kata
+    yang sama dengan "doc comment" dan `hex doc`. (B) `Meaning`
+    (`Meaning.of`, `~statusMeaning`, `~actionMeaning`): menyebut gunanya
+    bagi pembaca halaman. (C) `Describe` (`Describe.of`,
+    `~describeStatus`, `~describeAction`): seperti `describeStatus` di
+    sketsa. Usul: (A). **Pertanyaan 2, error:** tabel menulis penolakan
+    dengan nama konstruktor error (`rejected: LoginRequired`). (A)
+    `~errorDoc` juga, supaya halaman bisa menjelaskan tiap penolakan;
+    (B) hanya status dan aksi, seperti bunyi (j). Usul: (A): biayanya
+    satu argumen dan satu bagian halaman, dan penolakan adalah bagian
+    yang paling sering ditanyakan pembaca produk.
+  Dijawab Damaera (2026-12-10), keduanya sesuai usul: nama `Doc`
+  (`@deriving(Doc)`, `Doc.of`, `~statusDoc`, `~actionDoc`), dan arti
+  error ikut lewat `~errorDoc`.
+  - **Hasil langkah bahasa (FV13b-1, 2026-12-10), lain dari pilihan di
+    atas di satu hal:** doc di antara `|` dan nama konstruktor juga
+    diterima, dan `hex fmt` memindahkannya ke atas `|`. Menolaknya akan
+    membuat `hex fmt` diam-diam mengubah komentar yang diperingatkan
+    menjadi doc. JSON `hex doc` membawa `constructors` hanya pada tipe
+    yang punya doc konstruktor (boleh dibalik).
 
 ## [2026-12-01] D268. File test dan field tipe `opaque` milik modulnya (stdlib §7 lawan compiler)
 - **Konteks:** stdlib §7: file test "sees its private items". Reference

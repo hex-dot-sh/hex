@@ -229,6 +229,38 @@ let plain = 2
 }
 
 #[test]
+fn hover_shows_the_doc_of_a_constructor() {
+    // FV13b: where it is declared, built and matched.
+    insta::assert_snapshot!(dump(
+        "\
+type status =
+  /** Nothing is paid yet. */
+  Cart
+  ^decl
+  /**
+   * The provider was asked to charge,
+   * and has not answered.
+   */
+  | AwaitingPayment(int)
+    ^payload
+  | Paid
+    ^bare
+let start = AwaitingPayment(1)
+            ^expr
+let paid = (s: status): bool =>
+  switch s {
+  | Cart => false
+    ^pattern
+  | AwaitingPayment(_) => false
+  | Paid => true
+  }
+let empty = Cart
+            ^value
+",
+    ));
+}
+
+#[test]
 fn traits_in_the_editor() {
     // T98: a trait, its operations with their types, its parameters and
     // `self`, which goes to the trait.

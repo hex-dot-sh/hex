@@ -1,6 +1,6 @@
 //! Snapshot tests for the parser.
 
-use hex_syntax::ast::{Item, ItemKind};
+use hex_syntax::ast::{Item, ItemKind, TypeBody};
 use hex_syntax::print::print_module;
 use hex_syntax::{parse, SourceFile};
 
@@ -143,6 +143,21 @@ fn docs(text: &str) -> String {
                 ItemKind::Module { items, .. }
                 | ItemKind::Trait { members: items, .. }
                 | ItemKind::Impl { items, .. } => walk(file, items, out),
+                ItemKind::Type(item) => {
+                    for def in &item.defs {
+                        let TypeBody::Variant(constructors) = &def.body else {
+                            continue;
+                        };
+                        for constructor in constructors {
+                            let head = file.slice(constructor.span);
+                            match constructor.doc {
+                                Some(span) => out
+                                    .push_str(&format!("  DOC | {head}\n  {}\n", file.slice(span))),
+                                None => out.push_str(&format!("  (no doc) | {head}\n")),
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -199,6 +214,45 @@ let twice = 3
 
 /*** not at the top */
 /** detached */
+"
+    ));
+}
+
+#[test]
+fn doc_comments_attach_to_the_constructors_of_a_variant() {
+    insta::assert_snapshot!(docs(
+        "\
+/** The state of an order. */
+pub type status =
+  /** Nothing is paid yet. */
+  Cart
+  /**
+   * The provider was asked to charge,
+   * and has not answered.
+   */
+  | AwaitingPayment
+  | Paid
+  /** Sent, with its tracking code. */
+  | Shipped(string)
+  /** Taken back. */
+  | Returned({reason: string})
+
+/** The pages. */
+type route =
+  /** The home page. */
+  @Http.Route.get(\"/\") Home
+  /** The about page. */
+  | @Http.Route.get(\"/about\") About
+
+type gap =
+  /** A blank line is in between. */
+
+  | Far
+  | /** After the bar, the same place. */ Near
+  | @Http.Route.get(\"/\") /** After the attribute: not a doc. */ Attributed
+  | Plain(/** Inside the payload. */ int)
+
+type flat = /** On one line. */ A | /** Same line. */ B
 "
     ));
 }

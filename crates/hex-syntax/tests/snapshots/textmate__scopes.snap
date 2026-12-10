@@ -372,3 +372,24 @@ expression: out
 67:14   "a"                                          string.quoted.double.hex
 67:15   "\""                                         string.quoted.double.hex
 67:18   "0"                                          constant.numeric.integer.hex
+68:1    "type"                                       keyword.other.hex
+68:6    "status"                                     entity.name.type.hex
+68:13   "="                                          keyword.operator.hex
+69:3    "/**"                                        comment.block.documentation.hex
+69:6    " Nothing is paid yet. "                     comment.block.documentation.hex
+69:28   "*/"                                         comment.block.documentation.hex
+70:3    "|"                                          keyword.operator.hex
+70:5    "Cart"                                       entity.name.type.hex
+71:3    "/**"                                        comment.block.documentation.hex
+71:6    ""                                           comment.block.documentation.hex
+72:1    "   * Asked to charge."                      comment.block.documentation.hex
+73:1    "   "                                        comment.block.documentation.hex
+73:4    "*/"                                         comment.block.documentation.hex
+74:3    "|"                                          keyword.operator.hex
+74:5    "@"                                          punctuation.definition.decorator.hex
+74:6    "Http.Route.get"                             entity.name.function.decorator.hex
+74:21   "\""                                         string.quoted.double.hex
+74:22   "/"                                          string.quoted.double.hex
+74:23   "\""                                         string.quoted.double.hex
+74:26   "Paying"                                     entity.name.type.hex
+74:33   "int"                                        support.type.hex

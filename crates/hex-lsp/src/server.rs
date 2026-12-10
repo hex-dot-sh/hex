@@ -1445,7 +1445,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("main.hex");
         let uri = file_uri(&path).unwrap();
-        let text = "/** The port. */\nlet port = 8080\n/** nowhere */\n";
+        let text = "/** The port. */\nlet port = 8080\ntype t =\n  /** The first. */\n  | First\n\
+                    let first = First\n/** nowhere */\n";
         let column = "let port".find("port").unwrap() as u32;
 
         let (client, server) = pair();
@@ -1500,8 +1501,23 @@ mod tests {
         assert!(value.contains("\n\nThe port."), "{value}");
         assert!(!value.contains("/**"), "{value}");
 
+        // The doc of a constructor, where it is used (FV13b).
+        let column = "let first = First".rfind("First").unwrap() as u32;
         client.send(Message::Request(Request::new(
             RequestId::from(3),
+            "textDocument/hover".into(),
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": 5, "character": column }
+            }),
+        )));
+        let hover = response(client.recv()).response_result.unwrap();
+        let value = hover["contents"]["value"].as_str().unwrap();
+        assert!(value.contains("```hex\nt\n```"), "{value}");
+        assert!(value.contains("\n\nThe first."), "{value}");
+
+        client.send(Message::Request(Request::new(
+            RequestId::from(4),
             "shutdown".into(),
             json!(null),
         )));

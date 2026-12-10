@@ -519,14 +519,15 @@ impl Parser<'_> {
                 continue;
             }
             let diagnostic = match comment.kind {
-                CommentKind::Doc => {
-                    Diagnostic::warning("this doc comment is not followed by an item", comment.span)
-                        .with_label("nothing for this comment to document")
-                        .with_help(
-                            "put it on the line above the item it documents, with no blank line \
-                             in between; `/* */` is a comment that documents nothing",
-                        )
-                }
+                CommentKind::Doc => Diagnostic::warning(
+                    "this doc comment is not followed by an item or a constructor",
+                    comment.span,
+                )
+                .with_label("nothing for this comment to document")
+                .with_help(
+                    "put it on the line above the item or constructor it documents, with \
+                         no blank line in between; `/* */` is a comment that documents nothing",
+                ),
                 CommentKind::ModuleDoc => Diagnostic::warning(
                     "this module doc comment is not at the top of the file",
                     comment.span,
@@ -1013,13 +1014,34 @@ impl Parser<'_> {
     }
 
     /// `| A | B(int) | C({x: int})`; the first `|` is optional.
+    /// A constructor's doc comment sits directly before it: above its `|`,
+    /// or between the `|` and its attributes or name, which `hex fmt` moves
+    /// above the `|`.
     fn constructors(&mut self) -> PResult<Vec<ConstructorDecl>> {
-        self.eat(TokenKind::Pipe);
-        let mut constructors = vec![self.constructor_decl()?];
-        while self.eat(TokenKind::Pipe).is_some() {
-            constructors.push(self.constructor_decl()?);
+        let mut constructors = Vec::new();
+        loop {
+            let at = self.peek().span.start;
+            let piped = self.eat(TokenKind::Pipe).is_some();
+            if !piped && !constructors.is_empty() {
+                return Ok(constructors);
+            }
+            let head = self.peek().span.start;
+            let doc = self.find_doc(at).or_else(|| {
+                if head == at {
+                    None
+                } else {
+                    self.find_doc(head)
+                }
+            });
+            let mut constructor = self.constructor_decl()?;
+            if let Some((span, indexes)) = doc {
+                for index in indexes {
+                    self.doc_used[index] = true;
+                }
+                constructor.doc = Some(span);
+            }
+            constructors.push(constructor);
         }
-        Ok(constructors)
     }
 
     /// `Leaf`, `Node(tree<'a>, 'a, tree<'a>)` or `Circle({radius: float})`,
@@ -1049,6 +1071,7 @@ impl Parser<'_> {
         Ok(ConstructorDecl {
             span: self.since(start),
             decorators,
+            doc: None,
             name,
             payload,
         })

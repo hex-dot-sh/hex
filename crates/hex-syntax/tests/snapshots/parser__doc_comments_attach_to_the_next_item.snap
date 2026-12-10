@@ -26,21 +26,21 @@ DOC let main = () => {
 DOC let twice = 3
 /** second wins */
 
-warning: this doc comment is not followed by an item
+warning: this doc comment is not followed by an item or a constructor
   --> test.hex:28:3
    |
 28 |   /** inside */
    |   ^^^^^^^^^^^^^ nothing for this comment to document
    |
-   = help: put it on the line above the item it documents, with no blank line in between; `/* */` is a comment that documents nothing
+   = help: put it on the line above the item or constructor it documents, with no blank line in between; `/* */` is a comment that documents nothing
 
-warning: this doc comment is not followed by an item
+warning: this doc comment is not followed by an item or a constructor
   --> test.hex:32:1
    |
 32 | /** first */
    | ^^^^^^^^^^^^ nothing for this comment to document
    |
-   = help: put it on the line above the item it documents, with no blank line in between; `/* */` is a comment that documents nothing
+   = help: put it on the line above the item or constructor it documents, with no blank line in between; `/* */` is a comment that documents nothing
 
 warning: this module doc comment is not at the top of the file
   --> test.hex:36:1
@@ -50,10 +50,10 @@ warning: this module doc comment is not at the top of the file
    |
    = help: move it above the first item of the file, or write `/** */` to document the item below it
 
-warning: this doc comment is not followed by an item
+warning: this doc comment is not followed by an item or a constructor
   --> test.hex:37:1
    |
 37 | /** detached */
    | ^^^^^^^^^^^^^^^ nothing for this comment to document
    |
-   = help: put it on the line above the item it documents, with no blank line in between; `/* */` is a comment that documents nothing
+   = help: put it on the line above the item or constructor it documents, with no blank line in between; `/* */` is a comment that documents nothing

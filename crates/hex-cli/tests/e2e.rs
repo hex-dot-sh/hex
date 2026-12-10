@@ -8745,6 +8745,73 @@ fn hex_test_runs_the_examples_of_doc_comments() {
 }
 
 #[test]
+fn hex_test_runs_the_examples_of_a_constructor_s_doc() {
+    // FV13b: the doc comment of a constructor of a `pub` type is read as
+    // an item's is; its examples are tests named as it is written in
+    // another file. Those of an opaque type's constructors, which no other
+    // file sees, are not.
+    let orders = "\
+pub type status =
+  /**
+   * Nothing is paid yet.
+   *
+   * ## Examples
+   *
+   * ```hex
+   * Orders.isOpen(Orders.Cart)
+   * ```
+   */
+  | Cart
+  /**
+  Paid in full.
+
+  ## Examples
+
+  ```hex
+  !Orders.isOpen(Orders.Paid(10))
+  Orders.isOpen(Orders.Paid(0)) == false
+  ```
+  */
+  | Paid(int)
+
+pub opaque type id =
+  /**
+  ## Examples
+
+  ```hex
+  false
+  ```
+  */
+  | Id(int)
+
+pub let isOpen = (s: status): bool =>
+  switch s {
+  | Cart => true
+  | Paid(_) => false
+  }
+";
+    let main = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n";
+    let files = [("src/main.hex", main), ("src/Orders.hex", orders)];
+    let run = hex_test("orders", &files, &["-v"]);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "--- PASS: Orders.Cart\n--- PASS: Orders.Paid\nok    orders  2 tests  <t>\n"
+    );
+    assert_eq!(run.status, 0);
+
+    let failing = orders.replace(
+        "!Orders.isOpen(Orders.Paid(10))",
+        "Orders.isOpen(Orders.Paid(10))",
+    );
+    let files = [files[0], ("src/Orders.hex", &*failing)];
+    let run = hex_test("orders-fails", &files, &[]);
+    assert_eq!(run.status, 1, "{}", run.stdout);
+    assert!(run.stdout.contains("Orders.Paid"), "{}", run.stdout);
+    assert!(run.stdout.contains("src/Orders.hex:18:"), "{}", run.stdout);
+}
+
+#[test]
 fn hex_test_reports_the_failed_line_of_an_example() {
     // A line that is `false` fails its example at the line in the doc
     // comment, with the expression; `a == b` shows both values. The
@@ -10346,6 +10413,76 @@ fn hex_doc_renders_doc_comments_as_markdown() {
     // An empty comment is no comment in the JSON, as before.
     assert_eq!(doc_of("empty"), serde_json::Value::Null);
     assert_eq!(doc_of("plain"), serde_json::Value::Null);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hex_doc_shows_the_docs_of_constructors() {
+    // FV13b: the page of a type lists its documented constructors, each
+    // with its doc as an item's is shown, under the type's own doc. A type
+    // with none, and an opaque one, show only their signature, as before.
+    // `hex doc --json` has them in the type's `constructors`.
+    let dir = workdir("hexdoc-constructors");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("hex.toml"),
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/Orders.hex"),
+        r#"pub type note = Note(string) | NoNote
+
+/** Where an order is. */
+pub type status =
+  /** Nothing is paid yet; the cart can still change. */
+  | Cart
+  /**
+   * The provider was asked to charge, and has not answered:
+   * see `Paid`.
+   */
+  | AwaitingPayment({since: int})
+  | Paid(int, note)
+  /** Sent, with *its* code. */
+  | Shipped(string)
+
+pub opaque type id =
+  /** Hidden with the type. */
+  | Id(int)
+"#,
+    )
+    .unwrap();
+    let output = hex_doc_in(&dir, &[]);
+    assert_eq!(output.status.code(), Some(0), "{:?}", text(&output));
+    let page = std::fs::read_to_string(dir.join("target/doc/shop/Orders.html")).unwrap();
+    let body = &page[page.find("<h1>").unwrap()..];
+    insta::assert_snapshot!(body);
+    assert!(!page.contains("Hidden with the type"), "{page}");
+
+    let raw = doc_json_text(&dir);
+    let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let module = (json["modules"].as_array().unwrap().iter())
+        .find(|m| m["group"] == "shop" && m["module"] == "Orders")
+        .unwrap();
+    let items = module["items"].as_array().unwrap();
+    let item = |name: &str| items.iter().find(|item| item["name"] == name).unwrap();
+    assert_eq!(
+        item("status")["constructors"],
+        serde_json::json!([
+            {"name": "Cart", "signature": "Cart",
+             "doc": "Nothing is paid yet; the cart can still change."},
+            {"name": "AwaitingPayment", "signature": "AwaitingPayment({ since: int })",
+             "doc": "The provider was asked to charge, and has not answered:\nsee `Paid`."},
+            {"name": "Shipped", "signature": "Shipped(string)", "doc": "Sent, with *its* code."},
+        ])
+    );
+    assert!(item("note").get("constructors").is_none(), "{raw}");
+    assert!(item("id").get("constructors").is_none(), "{raw}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

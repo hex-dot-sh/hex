@@ -1,6 +1,7 @@
 //! Examples in doc comments (stdlib §7): each fence tagged `hex` under
-//! `## Examples`, in the `/** */` of an item other files see or in the
-//! `/*** */` of a module, is a test that `hex test` runs.
+//! `## Examples`, in the `/** */` of an item other files see or of a
+//! constructor of one, or in the `/*** */` of a module, is a test that
+//! `hex test` runs.
 //!
 //! An example is read as the body of a function of its own, in a module
 //! apart from the one it documents, so it sees that module as another
@@ -131,8 +132,24 @@ fn documented(module: &SourceModule, name: &str) -> Vec<(String, Span)> {
             if let Some(doc) = item.doc {
                 out.push((name.clone(), doc));
             }
-            if let ItemKind::Module { items, .. } = &item.kind {
-                walk(items, &name, out);
+            match &item.kind {
+                ItemKind::Module { items, .. } => walk(items, &name, out),
+                // The constructors of a type other files see, named as
+                // they are written there: `Orders.Cart`.
+                ItemKind::Type(type_item) if !type_item.opaque => {
+                    for def in &type_item.defs {
+                        let TypeBody::Variant(constructors) = &def.body else {
+                            continue;
+                        };
+                        for constructor in constructors {
+                            if let Some(doc) = constructor.doc {
+                                let name = format!("{prefix}.{}", constructor.name.text);
+                                out.push((name, doc));
+                            }
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }

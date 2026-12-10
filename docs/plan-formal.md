@@ -735,7 +735,65 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
     field antar modul.
 - [ ] **FV13b: Arti status dan aksi** dari doc comment pada konstruktor
   variant (D267 (j), (x)). Butuh refleksi tipe; menyusul sesudah M7,
-  bersama FV8.
+  bersama FV8. Dimulai 2026-12-10 (D267 (ao), (aq)), tiga langkah,
+  bersama FV14 (d) dan separuh kedua FV24:
+  - [x] **FV13b-1: bahasa.** `/** */` di atas sebuah konstruktor adalah
+    doc comment-nya.
+    - **Catatan hasil (2026-12-10; subagent Opus, sekitar 197 ribu
+      token; diff-nya dibaca dan format, peringatan serta JSON `hex doc`
+      dicoba di sesi ini).** `ConstructorDecl.doc` di AST; parser
+      mencarinya tepat sebelum `|` konstruktor itu, atau sebelum atribut
+      atau namanya kalau yang pertama ditulis tanpa `|`, dengan aturan
+      kedekatan item (tanpa baris kosong). Field record tidak ikut.
+    - **Dua tempat diterima, satu yang dicetak:** doc di antara `|` dan
+      nama juga dihitung (aturan kedekatannya sama, dan `hex fmt` memang
+      sudah memindahkan komentar dari sana ke atas `|`), dan `hex fmt`
+      selalu menulisnya di atas `|`. Tetap peringatan: doc sesudah
+      atribut konstruktor, doc yang dipisah baris kosong, doc di dalam
+      payload, doc pada field record. Teks peringatannya sekarang "not
+      followed by an item or a constructor".
+    - **`hex fmt`:** variant yang punya doc konstruktor ditulis satu
+      konstruktor per baris. Tiga hal diperbaiki di `fn variant`: doc
+      yang ditulis sesudah konstruktor sebelumnya di baris yang sama
+      dulu dicetak di ujung baris itu; baris kosong di bawah sebuah doc
+      comment sekarang dijaga (supaya format tidak menempelkan doc yang
+      lepas); komentar di antara atribut dan nama tetap di tempatnya
+      (dulu pindah dan format tidak idempoten).
+    - **Hover:** doc konstruktor masuk tabel yang sama dengan doc item
+      (satu baris di `resolve.rs`), jadi hover menampilkannya di
+      deklarasi, di ekspresi dan di pola. Completion dan simbol dokumen
+      memang tidak menampilkan doc apa pun.
+    - **`hex doc`:** di halaman tipe, sesudah doc tipenya, daftar `<dl
+      class="constructors">` dengan satu butir per konstruktor yang
+      punya doc (jangkar `tipe.Konstruktor`). JSON: item tipe mendapat
+      `"constructors": [{name, signature, doc}]` hanya kalau ada yang
+      punya doc, jadi keluaran yang ada tidak berubah. Tipe `opaque`
+      tidak menampilkan apa-apa.
+    - **Contoh di doc konstruktor** dijalankan `hex test` seperti contoh
+      item, dengan nama seperti ditulis di file lain (`Orders.Cart`);
+      milik tipe `opaque` tidak dijalankan.
+    - **Editor:** kasus baru di corpus tree-sitter dan fixture TextMate;
+      keduanya sudah memperlakukannya sebagai komentar doc.
+    - **Spec:** reference bagian 1 (butir doc comment dan satu contoh),
+      stdlib bagian 7 (contoh di doc comment).
+    - **Test:** parser, format (idempoten), hover (`hex-types` dan LSP),
+      `hex doc` (HTML dan JSON), contoh yang dijalankan. Snapshot lama
+      yang berubah: dua karena teks peringatan, dan `textmate__scopes`
+      (baris baru saja). `cargo test` penuh: 1310 lolos, 2 gagal:
+      `division_by_zero_panics` (gagal menaut karena
+      `libhex_runtime.a` sedang dibangun ulang sesi lain; lolos saat
+      diulang sendiri) dan test tree-sitter pada `lib/hex/PageTest.hex`
+      (T424, milik sesi lain).
+    - **Belum / terbuka:** apakah JSON `hex doc` sebaiknya selalu
+      membawa `constructors` pada item tipe (sekarang hanya kalau ada);
+      `fn variant` membuang baris kosong di antara konstruktor (sudah
+      begitu sebelumnya); `docs/plan-m4.md` masih mengutip teks
+      peringatan lama.
+  - [ ] **FV13b-2: refleksi.** `c.doc` (`option<string>`) di derive, dan
+    modul inti `Doc` dengan `@deriving(Doc)` dan `Doc.of`.
+  - [ ] **FV13b-3: `Formal`.** `~statusDoc`, `~actionDoc` dan
+    `~errorDoc` di `Formal.verify`; artinya di halaman, `--json` dan
+    pemain.
 - [x] **FV14: Jejak yang enak dibaca.** (Selesai 2026-12-10 kecuali
   (d), yang dikerjakan sebagai FV13b; (c) tidak dikerjakan.) Sekarang
   pemeriksa mencetak

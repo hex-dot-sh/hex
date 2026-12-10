@@ -730,11 +730,25 @@ impl Formatter<'_> {
     fn variant(&mut self, ctors: &[ConstructorDecl], end: u32) -> Doc {
         let mut inner = Vec::new();
         for (i, ctor) in ctors.iter().enumerate() {
-            let limit = ctors.get(i + 1).map_or(end, |next| next.span.start);
+            // The doc of the next constructor goes above it, not at the end
+            // of this one's line.
+            let limit = ctors.get(i + 1).map_or(end, |next| {
+                next.doc
+                    .map_or(next.span.start, |doc| doc.start.min(next.span.start))
+            });
             inner.push(line());
             while let Some(c) = self.comment_before(ctor.span.start) {
                 inner.push(self.comment_doc(&c));
                 inner.push(hard());
+                // A blank line under a doc comment keeps it from documenting
+                // the constructor, so it stays.
+                let after = self
+                    .comments
+                    .get(self.next + 1)
+                    .map_or(ctor.span.start, |next| next.span.start.min(ctor.span.start));
+                if c.kind == CommentKind::Doc && self.blank_between(c.span.end, after) {
+                    inner.push(hard());
+                }
                 inner.push(break_parent());
                 self.next += 1;
             }
@@ -748,6 +762,16 @@ impl Formatter<'_> {
                 inner.push(text(self.decorator_text(d)));
                 inner.push(text(" "));
                 inner.push(break_parent());
+            }
+            // Comments between the attributes and the name stay there.
+            while let Some(c) = self.comment_before(ctor.name.span.start) {
+                inner.push(self.comment_doc(&c));
+                if c.kind == CommentKind::Line || self.file.slice(c.span).contains('\n') {
+                    inner.push(hard());
+                } else {
+                    inner.push(text(" "));
+                }
+                self.next += 1;
             }
             inner.push(text(&ctor.name.text));
             match &ctor.payload {

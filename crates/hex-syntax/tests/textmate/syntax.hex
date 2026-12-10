@@ -65,3 +65,10 @@ let y = x? == true or false and a <= b % c / d
 let Some(z) = maybe else { return Error(Failed("no")) }
 impl Show for user {}
 let t = (1, "a")[0]
+type status =
+  /** Nothing is paid yet. */
+  | Cart
+  /**
+   * Asked to charge.
+   */
+  | @Http.Route.get("/") Paying(int)

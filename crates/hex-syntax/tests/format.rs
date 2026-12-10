@@ -324,3 +324,33 @@ fn derives_come_out_in_one_layout() {
     insta::assert_snapshot!(formatted);
     idempotent("derives", &formatted);
 }
+
+#[test]
+fn constructor_docs_stay_above_their_bar() {
+    // FV13b: a documented constructor is on a line of its own, its doc on
+    // the lines above its `|`. A doc after the `|` moves above it; a blank
+    // line under a doc, which keeps it from documenting, stays.
+    let messy = "\
+pub type status = /** Nothing is paid yet. */ Cart | /** Asked to charge. */ AwaitingPayment | Paid
+type t =
+      /**
+       * Two
+       * lines.
+       */
+  | A(int) /** On the next. */ | B({x: int}) // after B
+  | /** After the bar. */ C
+
+  /** Detached. */
+
+  | D
+type route = /** Home. */ @Http.Route.get(\"/\") Home | @Http.Route.get(\"/a\") /** Not a doc. */ About
+type plain = A | B
+";
+    let once = fmt(messy);
+    insta::assert_snapshot!(once);
+    idempotent("constructor docs", &once);
+    let parsed = parse(&SourceFile::new("once.hex", &once));
+    let warnings: Vec<_> = parsed.diagnostics.iter().map(|d| &d.message).collect();
+    // Only "Detached." and "Not a doc." document nothing, as before.
+    assert_eq!(warnings.len(), 2, "{once}");
+}

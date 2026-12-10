@@ -73,13 +73,13 @@ expression: "dump(\"\\\n/**\nThe identity function.\nIt gives its argument back.
   refs:
     test.hex:27:5-27:10
 diagnostics:
-warning: this doc comment is not followed by an item
+warning: this doc comment is not followed by an item or a constructor
   --> test.hex:23:1
    |
 23 | /** Not attached. */
    | ^^^^^^^^^^^^^^^^^^^^ nothing for this comment to document
    |
-   = help: put it on the line above the item it documents, with no blank line in between; `/* */` is a comment that documents nothing
+   = help: put it on the line above the item or constructor it documents, with no blank line in between; `/* */` is a comment that documents nothing
 
 symbols:
 function id 11:5 id

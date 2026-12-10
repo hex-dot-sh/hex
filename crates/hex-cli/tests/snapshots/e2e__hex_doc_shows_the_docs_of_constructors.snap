@@ -1,0 +1,40 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: body
+---
+<h1>Orders</h1>
+<h2 id="note">type note =
+  | Note(string)
+  | NoNote</h2>
+<h2 id="status">type status =
+  | Cart
+  | AwaitingPayment({ since: int })
+  | Paid(int, <a href="#note">Orders.note</a>)
+  | Shipped(string)</h2>
+<div class="doc">
+<p>Where an order is.</p>
+</div>
+<dl class="constructors">
+<dt id="status.Cart"><code>Cart</code></dt>
+<dd>
+<div class="doc">
+<p>Nothing is paid yet; the cart can still change.</p>
+</div>
+</dd>
+<dt id="status.AwaitingPayment"><code>AwaitingPayment({ since: int })</code></dt>
+<dd>
+<div class="doc">
+<p>The provider was asked to charge, and has not answered:
+see <code>Paid</code>.</p>
+</div>
+</dd>
+<dt id="status.Shipped"><code>Shipped(string)</code></dt>
+<dd>
+<div class="doc">
+<p>Sent, with <em>its</em> code.</p>
+</div>
+</dd>
+</dl>
+<h2 id="id">opaque type id</h2>
+</body>
+</html>

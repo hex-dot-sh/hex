@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use hex_syntax::ast::{Item, ItemKind, Visibility};
+use hex_syntax::ast::{Item, ItemKind, TypeBody, Visibility};
 use hex_syntax::{Diagnostic, SourceFile, Span};
 use hex_types::loader::DepRoot;
 use hex_types::resolve::{ModuleOrigin, PRELUDE_FILE};
@@ -51,7 +51,9 @@ from the module's `.test.hex` (`exampleSplit` belongs to `split`).
     `hex/http` for builtin and null otherwise), hidden, doc (Markdown or
     null), examples (array of source text), items
   item: name (also its anchor), kind (`let`, `type`, `trait` or
-    `module`), signature (text), links, doc, examples
+    `module`), signature (text), links, doc, examples, and for a type
+    with a constructor that has a doc comment, constructors
+  constructor: name, signature (`Paid(int)`), doc (Markdown)
   link: start and end (byte offsets into `signature`, as `String.slice`
     counts them), group, module, item: the item the name points to
 ";
@@ -232,6 +234,16 @@ struct DocItem {
     signature: String,
     doc: Option<String>,
     examples: Vec<String>,
+    /// The constructors of a variant that have a doc comment, in order.
+    constructors: Vec<DocConstructor>,
+}
+
+/// A documented constructor of a type on the page.
+struct DocConstructor {
+    name: String,
+    /// `Paid(int)`, as the type's signature shows it.
+    signature: String,
+    doc: String,
 }
 
 fn pages(
@@ -356,11 +368,18 @@ fn render_members(
         // selectors of `Htmx.Css`) is declared in another file: its comment
         // is read from that file, not from the page's.
         let declared = res.files.iter().find(|f| f.id == def.file).unwrap();
-        let doc = def
+        let item = def
             .span
-            .and_then(|span| find_item(&declared.module.items, span))
+            .and_then(|span| find_item(&declared.module.items, span));
+        let doc = item
             .and_then(|item| item.doc)
             .map(|span| doc_text(&declared.file, span));
+        let constructors = match (def.kind, item) {
+            (hex_types::DefKind::Type, Some(item)) => {
+                documented_constructors(&declared.file, item, &def.name, &signature)
+            }
+            _ => Vec::new(),
+        };
         // The file of a nested item is the enclosing file module. `def.file`
         // points at it for items declared there.
         let own_examples = examples.get(&def.name).cloned().unwrap_or_default();
@@ -372,6 +391,7 @@ fn render_members(
                     signature,
                     doc,
                     examples: own_examples,
+                    constructors,
                 });
                 if let Some(inner) = res.modules.get(&id) {
                     let nested = if prefix.is_empty() {
@@ -388,6 +408,7 @@ fn render_members(
                 signature,
                 doc,
                 examples: own_examples,
+                constructors,
             }),
         }
     }
@@ -448,6 +469,7 @@ fn render_derives(
             signature,
             doc: item.doc.map(|span| doc_text(&loaded.file, span)),
             examples: Vec::new(),
+            constructors: Vec::new(),
         });
     }
     for record in checked.impls.iter().filter(|i| i.self_var.is_some()) {
@@ -471,6 +493,7 @@ fn render_derives(
             signature: format!("impl {trait_name} for {}", def.name),
             doc: Some(format!("From `@deriving({derive_name})`.")),
             examples: Vec::new(),
+            constructors: Vec::new(),
         };
         // Right after its type.
         let at = (out
@@ -495,6 +518,52 @@ fn find_item(items: &[Item], span: Span) -> Option<&Item> {
         }
     }
     None
+}
+
+/// The constructors of the type `name`, declared in `item`, that have a
+/// doc comment that shows something, each with its line of the type's
+/// `signature` (`| Paid(int)`) without the `|`. An opaque type shows none.
+fn documented_constructors(
+    file: &SourceFile,
+    item: &Item,
+    name: &str,
+    signature: &str,
+) -> Vec<DocConstructor> {
+    let ItemKind::Type(type_item) = &item.kind else {
+        return Vec::new();
+    };
+    if type_item.opaque {
+        return Vec::new();
+    }
+    let Some(def) = type_item.defs.iter().find(|def| def.name.text == name) else {
+        return Vec::new();
+    };
+    let TypeBody::Variant(ctors) = &def.body else {
+        return Vec::new();
+    };
+    let lines: Vec<&str> = signature
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("| "))
+        .collect();
+    ctors
+        .iter()
+        .filter_map(|ctor| {
+            let doc = doc_text(file, ctor.doc?);
+            if doc.is_empty() {
+                return None;
+            }
+            let own = ctor.name.text.as_str();
+            let shown = lines.iter().find(|line| {
+                line.strip_prefix(own)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('('))
+            });
+            Some(DocConstructor {
+                name: own.to_string(),
+                signature: shown.map_or_else(|| own.to_string(), |line| line.to_string()),
+                doc,
+            })
+        })
+        .collect()
 }
 
 fn doc_text(file: &SourceFile, span: Span) -> String {
@@ -715,6 +784,19 @@ fn page_html(package: &str, page: &Page, pages: &[Page]) -> String {
         if let Some(doc) = &item.doc {
             push_doc(&mut out, doc, &item.anchor);
         }
+        // The documented constructors of a type, each with its doc.
+        if !item.constructors.is_empty() {
+            out.push_str("<dl class=\"constructors\">\n");
+            for ctor in &item.constructors {
+                let anchor = format!("{}.{}", item.anchor, ctor.name);
+                out.push_str(&format!("<dt id=\"{}\"><code>", escape(&anchor)));
+                out.push_str(&linkify(&ctor.signature, &page.group, &page.file, &links));
+                out.push_str("</code></dt>\n<dd>\n");
+                push_doc(&mut out, &ctor.doc, &anchor);
+                out.push_str("</dd>\n");
+            }
+            out.push_str("</dl>\n");
+        }
         for source in &item.examples {
             out.push_str("<pre class=\"example\">");
             out.push_str(&escape(source));
@@ -929,14 +1011,26 @@ fn json_text(package: &str, pages: &[Page]) -> String {
                         ])
                     });
                     let doc = item.doc.clone().filter(|doc| !doc.is_empty());
-                    Json::Object(vec![
+                    let mut fields = vec![
                         ("name", Json::Str(item.anchor.clone())),
                         ("kind", Json::Str(item.kind.to_string())),
                         ("signature", Json::Str(item.signature.clone())),
                         ("links", Json::Array(spans.collect())),
                         ("doc", Json::text(&doc)),
                         ("examples", Json::strings(&item.examples)),
-                    ])
+                    ];
+                    // Only a type with a documented constructor has them.
+                    if !item.constructors.is_empty() {
+                        let constructors = item.constructors.iter().map(|ctor| {
+                            Json::Object(vec![
+                                ("name", Json::Str(ctor.name.clone())),
+                                ("signature", Json::Str(ctor.signature.clone())),
+                                ("doc", Json::Str(ctor.doc.clone())),
+                            ])
+                        });
+                        fields.push(("constructors", Json::Array(constructors.collect())));
+                    }
+                    Json::Object(fields)
                 })
                 .collect();
             Json::Object(vec![

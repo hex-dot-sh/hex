@@ -3887,6 +3887,7 @@ impl<'a> Resolver<'a> {
                         &constructor.name,
                         DefKind::Constructor,
                     );
+                    self.note_doc(id, constructor.doc);
                     if type_item.opaque {
                         self.opaque_constructors.insert(id);
                     }
