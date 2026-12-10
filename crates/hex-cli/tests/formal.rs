@@ -3718,3 +3718,265 @@ fn formal_verify_reports_the_same_on_any_number_of_tasks() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A shop whose status, action and error types have doc comments on their
+/// constructors (D267 (aq)): one of each has none, one has two paragraphs,
+/// and two have text that HTML and a Markdown table would read.
+const SHOP_DOCS: &str = r#"@deriving(Doc)
+pub type status =
+  /** Nothing is paid yet; the <cart> can | still change. */
+  | Cart
+  /**
+  The order is paid
+  and waits.
+
+  This second paragraph is not shown.
+  */
+  | Paid
+  | Gone
+
+@deriving(Doc)
+pub type action =
+  /** Pay for the order. */
+  | Pay
+  /** Throw it away. */
+  | Drop(int)
+  | Wait
+
+@deriving(Doc)
+pub type error =
+  /** It was paid already. */
+  | AlreadyPaid
+  /** The order is <gone> | lost. */
+  | Missing
+  | Busy
+
+pub let step = (s: status, a: action): result<status, error> =>
+  switch (s, a) {
+  | (Cart, Pay) => Ok(Paid)
+  | (Paid, Pay) => Error(AlreadyPaid)
+  | (Cart | Paid, Drop(_)) => Ok(Gone)
+  | (Cart | Paid, Wait) => Error(Busy)
+  | (Gone, _) => Error(Missing)
+  }
+"#;
+
+/// The shop checked with the three doc functions, with only `~actionDoc`
+/// (which gives nothing for `Drop(1)`, so `Drop(2)` gives the meaning),
+/// with views only, and as a sample.
+const SHOP_DOCS_CHECKS: &str = r###"
+let actions = [Pay, Drop(1), Drop(2), Wait]
+
+let shown = (s: status) => `${s}`
+
+let verifyShop = () =>
+  Formal.verify(
+    ~init=Cart,
+    ~actions,
+    ~step,
+    ~title="Shop",
+    ~status=shown,
+    ~statusDoc=Doc.of,
+    ~actionDoc=Doc.of,
+    ~errorDoc=Doc.of,
+  )
+
+let verifyActionsOnly = () =>
+  Formal.verify(
+    ~init=Cart,
+    ~actions,
+    ~step,
+    ~title="Actions only",
+    ~status=shown,
+    ~actionDoc=(a: action) =>
+      switch a {
+      | Drop(1) => None
+      | _ => Doc.of(a)
+      },
+  )
+
+let verifyViewsOnly = () =>
+  Formal.verify(
+    ~init=Cart,
+    ~actions,
+    ~step,
+    ~title="Views only",
+    ~views=[("shop", shown)],
+    ~statusDoc=Doc.of,
+    ~actionDoc=Doc.of,
+    ~errorDoc=Doc.of,
+  )
+
+let verifySample = () =>
+  Formal.sample(
+    ~init=Cart,
+    ~actions,
+    ~step,
+    ~title="Sample",
+    ~status=shown,
+    ~statusDoc=Doc.of,
+    ~actionDoc=Doc.of,
+    ~errorDoc=Doc.of,
+    ~runs=5,
+    ~steps=3,
+  )
+
+// What `verify` prints, `table` and `diagram` do not change with the
+// meanings.
+let testTheMeaningsChangeOnlyThePage = () => {
+  let plain = Formal.verify(~init=Cart, ~actions, ~step, ~status=shown)
+  let meant = verifyShop()
+  Test.equal(Formal.table(meant), Formal.table(plain))
+  Test.equal(Formal.diagram(meant), Formal.diagram(plain))
+  Test.equal(Formal.paths(meant), Formal.paths(plain))
+  Test.equal(Formal.page(plain)->String.includes("## Statuses"), false)
+  Test.equal(Formal.page(meant)->String.includes("## Statuses"), true)
+}
+"###;
+
+#[test]
+fn formal_shows_the_meanings_of_statuses_actions_and_errors() {
+    // FV13b, D267 (aq): `~statusDoc`, `~actionDoc` and `~errorDoc` give the
+    // meanings that the page, `--json` and the player show, each the first
+    // paragraph of a doc comment; a name with none has an empty meaning.
+    let dir = package(
+        "formal-meanings",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/shop.hex", SHOP_DOCS),
+            ("src/shop.test.hex", SHOP_DOCS_CHECKS),
+        ],
+    );
+    let run = hex_test(&dir);
+    assert_eq!(run.status, 0, "{}{}", run.stdout, run.stderr);
+    let pages = hex_verify(&dir, &[]);
+    assert_eq!(pages.status, 0, "{}", pages.stderr);
+    insta::assert_snapshot!("meanings_pages", pages.stdout);
+    let json = hex_verify(&dir, &["--json"]);
+    assert_eq!(json.status, 0, "{}", json.stderr);
+    let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    let docs = |k: usize| {
+        let check = &value["checks"][k];
+        serde_json::json!({
+            "function": check["function"],
+            "statusDocs": check["statusDocs"],
+            "actionDocs": check["actionDocs"],
+            "errorDocs": check["errorDocs"],
+        })
+    };
+    let shop = serde_json::json!({
+        "function": "verifyShop",
+        "statusDocs": [
+            {"name": "Cart", "doc": "Nothing is paid yet; the <cart> can | still change."},
+            {"name": "Paid", "doc": "The order is paid and waits."},
+            {"name": "Gone", "doc": null},
+        ],
+        "actionDocs": [
+            {"name": "Pay", "doc": "Pay for the order."},
+            {"name": "Drop", "doc": "Throw it away."},
+            {"name": "Wait", "doc": null},
+        ],
+        "errorDocs": [
+            {"name": "AlreadyPaid", "doc": "It was paid already."},
+            {"name": "Busy", "doc": null},
+            {"name": "Missing", "doc": "The order is <gone> | lost."},
+        ],
+    });
+    assert_eq!(docs(0), shop);
+    assert_eq!(docs(1)["statusDocs"], serde_json::Value::Null);
+    assert_eq!(docs(1)["actionDocs"], shop["actionDocs"]);
+    assert_eq!(docs(1)["errorDocs"], serde_json::Value::Null);
+    // Views have no meanings of their own: no statuses.
+    assert_eq!(docs(2)["statusDocs"], serde_json::json!([]));
+    assert_eq!(docs(2)["actionDocs"], shop["actionDocs"]);
+    assert_eq!(docs(2)["errorDocs"], shop["errorDocs"]);
+    // A sample carries them as `verify` does.
+    assert_eq!(docs(3)["function"], "verifySample");
+    assert_eq!(docs(3)["statusDocs"], shop["statusDocs"]);
+    assert_eq!(docs(3)["actionDocs"], shop["actionDocs"]);
+    assert_eq!(docs(3)["errorDocs"], shop["errorDocs"]);
+
+    // The player: the status's meaning under it, each action's in its
+    // tooltip and under its group, each error's in its tooltip and listed,
+    // all escaped.
+    let player = play(&dir, &[]);
+    let (status, start) = get(&player, "/verifyShop");
+    assert_eq!(status, 200);
+    let state = section(&start, "state");
+    assert!(
+        state.contains(r#"<p class="dim meaning">Nothing is paid yet; the &lt;cart&gt; can | still change.</p>"#),
+        "{state}"
+    );
+    let actions = section(&start, "actions");
+    for says in [
+        r#"<span class="name" title="Pay for the order.">Pay<span class="dim"> 1/1</span></span>"#,
+        "<a class=\"action mono\" href=\"/verifyShop?t=0\" title=\"Cart → Paid\nPay for the order.\">Pay</a>",
+        r#"<span class="meaning dim">Throw it away.</span>"#,
+        // `Wait` and `Busy` have no meaning, so they are as they were.
+        r#"<span class="name">Wait<span class="dim"> 0/1</span></span><span class="action rejected"><code>Wait</code><span class="dim"> rejected: Busy</span></span>"#,
+    ] {
+        assert!(actions.contains(says), "{says}: {actions}");
+    }
+    let (_, gone) = get(&player, "/verifyShop?t=1");
+    let state = section(&gone, "state");
+    assert!(!state.contains("meaning"), "{state}");
+    let actions = section(&gone, "actions");
+    for says in [
+        r#"<span class="action rejected" title="Pay for the order."><code>Pay</code><span class="dim"> rejected: </span><span class="dim" title="The order is &lt;gone&gt; | lost.">Missing</span></span>"#,
+        r#"<dl class="fields"><dt><code>Missing</code></dt><dd>The order is &lt;gone&gt; | lost.</dd></dl>"#,
+    ] {
+        assert!(actions.contains(says), "{says}: {actions}");
+    }
+    // The Map tab: the three lists of the page, then the table, whose
+    // headings and cells have the meanings in their tooltips.
+    let (_, map) = get(&player, "/verifyShop?tab=map");
+    insta::assert_snapshot!(
+        "meanings_play_map",
+        [
+            section(&map, "meaning-statuses"),
+            section(&map, "meaning-actions"),
+            section(&map, "meaning-rejections"),
+            section(&map, "table"),
+        ]
+        .join("\n")
+    );
+    assert!(
+        map.find(r#"<section id="meaning-rejections">"#) < map.find(r#"<section id="table">"#),
+        "{map}"
+    );
+    // Only `~actionDoc`: one list, and no tooltip of a status or an error.
+    let (_, map) = get(&player, "/verifyActionsOnly?tab=map");
+    assert!(!map.contains(r#"id="meaning-statuses""#), "{map}");
+    assert!(!map.contains(r#"id="meaning-rejections""#), "{map}");
+    let table = section(&map, "table");
+    assert!(
+        table.contains(r#"<th scope="col" title="Throw it away.">Drop</th>"#),
+        "{table}"
+    );
+    assert!(
+        table.contains("<td title=\"rejected: Missing\">"),
+        "{table}"
+    );
+    let (_, start) = get(&player, "/verifyActionsOnly");
+    assert!(!section(&start, "state").contains("meaning"), "{start}");
+    // Views only: actions and errors, no statuses, before the views.
+    let (_, map) = get(&player, "/verifyViewsOnly?tab=map");
+    assert!(!map.contains(r#"id="meaning-statuses""#), "{map}");
+    assert!(
+        section(&map, "meaning-actions").contains("<td>Throw it away.</td>"),
+        "{map}"
+    );
+    assert!(
+        map.find(r#"<section id="meaning-rejections">"#) < map.find(r#"<section id="views">"#),
+        "{map}"
+    );
+    let (_, start) = get(&player, "/verifyViewsOnly");
+    assert!(!section(&start, "state").contains("meaning"), "{start}");
+    let (_, sample) = get(&player, "/verifySample?tab=map");
+    assert_eq!(
+        section(&sample, "meaning-statuses"),
+        section(&get(&player, "/verifyShop?tab=map").1, "meaning-statuses")
+    );
+    drop(player);
+    let _ = std::fs::remove_dir_all(&dir);
+}

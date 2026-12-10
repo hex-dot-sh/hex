@@ -11,14 +11,23 @@ app the actor is never sent: `App.step` computes it from the session.
 */
 
 @noWildcard
+@deriving(Doc)
 pub type status =
+  /** The order is in the cart: it is not checked out and nothing is charged. */
   | Cart
+  /** The order is checked out and the provider was asked to charge it. */
   | AwaitingPayment
+  /** The provider confirmed the payment, and the order waits to be shipped. */
   | Paid
+  /** The order was shipped. */
   | Shipped
+  /** The order was cancelled before it was paid. */
   | Cancelled
+  /** The system closed the order while it was still waiting for payment. */
   | Expired
+  /** A payment came in after the order was closed; the money goes back. */
   | RefundDue
+  /** The money taken for the closed order was paid back in full. */
   | Refunded
 
 /** Who owns an order: the session of a guest, or a member. */
@@ -38,27 +47,46 @@ pub opaque type t = {
 }
 
 @noWildcard
+@deriving(Doc)
 pub type action =
+  /** The member who owns it checks out; the provider is asked to charge it. */
   | Checkout(Actor.t)
+  /** The owner or an admin cancels the order before it is paid. */
   | Cancel(Actor.t)
+  /** The system closes an order that is still waiting for payment. */
   | Expire(Actor.t)
+  /** An admin ships a paid order. */
   | Ship(Actor.t)
+  /** The payment provider says the charge went through. */
   | PaymentConfirmed(Actor.t)
+  /** The payment provider says the charge failed. */
   | PaymentFailed(Actor.t)
+  /** The payment provider says the money was paid back. */
   | RefundDone(Actor.t)
-  // A guest's session hands its order to the member who just logged in.
+  /** A guest's session hands its order to the member who just logged in. */
   | Claim(Actor.t, int)
 
+@deriving(Doc)
 pub type error =
+  /** The one who asked may not do this to this order. */
   | NotAllowed
+  /** A guest must log in before checking out. */
   | LoginRequired
+  /** The order was already checked out. */
   | AlreadyCheckedOut
+  /** The order is not waiting for payment, so it cannot expire. */
   | NotAwaitingPayment
+  /** No charge is running for the order, so no payment news is taken. */
   | NoChargeRunning
+  /** No refund is running for the order, so no refund news is taken. */
   | NoRefundRunning
+  /** The order is not paid, so it cannot be shipped. */
   | NotPaid
+  /** The order is paid, so it can no longer be cancelled. */
   | AlreadyPaid
+  /** The order was already shipped. */
   | AlreadyShipped
+  /** The order is closed, so it cannot be checked out, cancelled or shipped. */
   | Closed
 
 /**

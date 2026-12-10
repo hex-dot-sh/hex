@@ -190,6 +190,9 @@ let verifyRulesHoldInEveryReachableOrder = () =>
     ],
     ~title="Order",
     ~status=statusOf,
+    ~statusDoc=((s, _): checked) => Doc.of(status(s)),
+    ~actionDoc=Doc.of,
+    ~errorDoc=Doc.of,
   )
 
 let byKind = (kind: string) => (a: action) => Actor.kind(actor(a)) == kind

@@ -42,7 +42,9 @@ checks the rules once the `verify...` function of item 6 exists.
    `error`, `effect` and `outcome` when there are effects, the state as
    `pub opaque type t`, and `make`. Check: an effect carries what its
    client needs, an action is plain data (`reference.md` section 2,
-   Types).
+   Types). `status`, `action` and `error` carry `@deriving(Doc)`, and
+   each of their constructors a doc comment of one sentence from the
+   sources (`reference.md` section 2, Status and views, Meanings).
 2. **`step`**, over every pair of status and action, with no `_` arm:
    the compiler refuses one over a `@noWildcard` type and names each pair
    left out. A pair no source decides is a question, not a guess; its
@@ -74,9 +76,10 @@ checks the rules once the `verify...` function of item 6 exists.
    ("None yet.") gets the stub replaced by the first question; an empty
    `spec/changes/` and a missing `spec/archive/` are left alone, since a
    first model has no change file.
-6. **`~status`** (one word per status), **`~canon`** when the state
-   carries what no rule reads (the effects of the last step), `~title`,
-   and the `verify...` function. `~canon` never renames an id; ids that
+6. **`~status`** (one word per status), `~statusDoc`, `~actionDoc` and
+   `~errorDoc` (the meanings, from the doc comments of item 1),
+   **`~canon`** when the state carries what no rule reads (the effects
+   of the last step), `~title`, and the `verify...` function. `~canon` never renames an id; ids that
    are interchangeable are `~symmetry`'s, and only when the count of
    states asks for it (`reference.md` section 2, Bounds).
 7. **The spec page golden**, `Test.golden("<Module>.spec",

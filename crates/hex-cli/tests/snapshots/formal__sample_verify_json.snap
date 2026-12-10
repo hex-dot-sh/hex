@@ -3,6 +3,7 @@ source: crates/hex-cli/tests/formal.rs
 expression: "serde_json::to_string_pretty(meter).unwrap()"
 ---
 {
+  "actionDocs": null,
   "at": "src/meter.test.hex:12:5",
   "bounds": {
     "complete": false,
@@ -31,6 +32,7 @@ expression: "serde_json::to_string_pretty(meter).unwrap()"
     "steps": 378
   },
   "diagram": "stateDiagram-v2\n  direction LR\n  %% Not complete: a sample of 1000 random runs of up to 50 steps (seed 0), so statuses and steps the runs did not take may be missing.\n  [*] --> Empty\n  Empty --> Filling: Up\n  Empty --> Empty: Tick, Reset\n  Filling --> Filling: Up, Tick, Down\n  Filling --> Empty: Down, Reset\n",
+  "errorDocs": null,
   "function": "verifyMeter",
   "holds": false,
   "module": "Meter",
@@ -121,6 +123,7 @@ expression: "serde_json::to_string_pretty(meter).unwrap()"
       "result": "broken by step 6"
     }
   ],
+  "statusDocs": null,
   "statuses": [
     "Empty",
     "Filling"

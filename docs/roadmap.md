@@ -173,6 +173,11 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   yang lebar diperiksa di 4 task dengan laporan yang sama persis (1,2
   sampai 1,6 kali lebih cepat, dibatasi hitungan referensi closure yang
   dipakai bersama); sidik jari ditunda. FV16 selesai (2026-12-09).
+  FV13b dan FV14 (2026-12-10): doc comment di atas konstruktor
+  variant (parser, `hex fmt`, hover, `hex doc`), `c.doc` di derive,
+  modul inti `Doc` (`@deriving(Doc)`, `Doc.of`), dan `~statusDoc`,
+  `~actionDoc`, `~errorDoc` di `Formal.verify`, yang artinya tampil
+  di halaman spec, `--json` dan pemain.
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,

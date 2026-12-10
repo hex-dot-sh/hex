@@ -733,7 +733,7 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
     workspace hanya dicoba dengan tangan, tanpa test otomatis; field
     laporan terpaksa bernama `givenStatus` karena bug ambiguitas nama
     field antar modul.
-- [ ] **FV13b: Arti status dan aksi** dari doc comment pada konstruktor
+- [x] **FV13b: Arti status dan aksi** dari doc comment pada konstruktor
   variant (D267 (j), (x)). Butuh refleksi tipe; menyusul sesudah M7,
   bersama FV8. Dimulai 2026-12-10 (D267 (ao), (aq)), tiga langkah,
   bersama FV14 (d) dan separuh kedua FV24:
@@ -829,9 +829,74 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
       perbaikannya ada di branch `claude/relaxed-sanderson-afbda9`
       (6c2c6b8), belum di-merge, dan snapshot itu akan berubah saat
       merge.
-  - [ ] **FV13b-3: `Formal`.** `~statusDoc`, `~actionDoc` dan
+  - [x] **FV13b-3: `Formal`.** `~statusDoc`, `~actionDoc` dan
     `~errorDoc` di `Formal.verify`; artinya di halaman, `--json` dan
     pemain.
+    - **Catatan hasil (2026-12-10; subagent Opus, sekitar 253 ribu
+      token; diff contoh dibaca, kedua contoh dijalankan ulang dan
+      pemain dilihat di browser di sesi ini).** Tiga argumen pilihan di
+      `Formal.verify` dan `Formal.sample`, masing-masing fungsi ke
+      `option<string>`, diingat laporan. `Formal` tidak menyebut `Doc`
+      dan tidak menambah syarat `where`.
+    - **Arti** adalah paragraf pertama teks yang diberikan fungsinya,
+      barisnya digabung dengan satu spasi. Status: `~statusDoc` pada
+      keadaan tersimpan pertama dengan status itu. Aksi: per nama
+      konstruktor (kolom tabel), aksi pertama di `~actions` yang punya
+      arti. Error: per teks sesudah `rejected:`, error pertama yang
+      punya arti.
+    - **Biaya:** `explore` tidak disentuh. Arti dikumpulkan pembaca
+      (`pageText`, JSON, pemain) dari gambar yang memang sudah mereka
+      bangun; error saat langkah dicoba ulang. `table`, `diagram`,
+      `paths` dan `follow` tidak berubah, dan teks yang dicetak
+      `verify` juga tidak. Waktu `hex test` contoh `order` tidak
+      bergerak (5,8 detik).
+    - **Halaman (`Formal.page`, `hex verify`):** bagian `## Statuses`,
+      `## Actions` dan `## Rejections` tepat sebelum `## Table`, tiap
+      bagian hanya kalau fungsinya diberikan, dengan sel kosong untuk
+      nama tanpa arti. Bagian yang tidak punya nama dibuang. Laporan
+      dengan tampilan saja: tanpa Statuses; Actions dan Rejections
+      sekali, sebelum tampilan pertama.
+    - **`--json`:** `statusDocs`, `actionDocs`, `errorDocs` di tiap
+      pemeriksaan: `null` kalau fungsinya tidak diberikan, kalau diberi
+      daftar `{name, doc}` dengan `doc: null` untuk yang tanpa arti.
+      Snapshot JSON lama berubah hanya di tiga field itu.
+    - **Pemain:** arti status di bawah `status X` di tab Play; tiap
+      kelompok aksi dengan arti konstruktornya (satu baris redup dan
+      `title`); penolakan dengan arti error-nya, dan daftar "The errors
+      here, and what they mean" di bawah aksi (tambahan subagent, supaya
+      terlihat tanpa hover); tab Map dengan tiga daftar yang sama
+      sebelum tabel.
+    - **Contoh `order`:** `Order.status`, `action` dan `error` mendapat
+      `@deriving(Doc)` dan satu kalimat per konstruktor (26 kalimat,
+      ditulis subagent dari komentar dan aturan file itu; tidak ada
+      perilaku yang berubah). `Order.spec.golden` bertambah 41 baris,
+      tiga bagian itu; golden lain tidak berubah. `jsonstore` tidak
+      disentuh.
+    - **Skill `hex-formal`:** `reference.md` bagian 2 ("Meanings") dan
+      `model.md` langkah 1 dan 6. Konvensi yang dipilih di sana dan
+      belum ditanyakan: setiap konstruktor `status`, `action` dan
+      `error` sebuah model punya doc comment, dan artinya berasal dari
+      sumber seperti fakta lain di halaman. Belum diikuti agen baru.
+    - **Test:** `formal_shows_the_meanings_of_statuses_actions_and_
+      errors` (halaman, JSON, pemain, sampel, satu fungsi saja, tampilan
+      saja, dan bahwa `table`, `diagram`, `paths` tidak berubah).
+      `cargo test` penuh: 1314 lolos, 2 gagal:
+      `formatting_twice_changes_nothing` (satu kepala fungsi di
+      `Formal.hex` lewat 80 kolom; diperbaiki di sesi ini dengan alias
+      tipe `drawnAll`, lalu test `format`, `formal`, `docs_site`,
+      `modules` dan contoh stdlib diulang dan lolos) dan test
+      tree-sitter pada `lib/hex/PageTest.hex` (T424, milik sesi lain).
+    - **Terbuka, tidak ditanyakan:** status yang hanya dicapai keadaan
+      yang tidak tersimpan (run yang terpotong) tidak punya arti di
+      halaman; `page(report, ~status=lain)` memakai `~statusDoc` pada
+      keadaan pertama tiap nama status lain itu; panic di salah satu
+      fungsi arti tidak ditangkap di halaman dan JSON (sama seperti
+      `~status`), pemain menangkapnya. Kalimat contoh yang subagent
+      ragukan: `Cancelled` (tidak menyebut pembayaran yang terlambat),
+      `Closed`, `NoChargeRunning`, `NoRefundRunning`, `NotAllowed`,
+      `Checkout`. Label aksi tampilan dengan `option` (`Browser Some
+      Some OnTicket Reply`) tidak diubah: membuang `Some` dan `None`
+      bisa menyatukan kolom yang berbeda.
 - [x] **FV14: Jejak yang enak dibaca.** (Selesai 2026-12-10 kecuali
   (d), yang dikerjakan sebagai FV13b; (c) tidak dikerjakan.) Sekarang
   pemeriksa mencetak
@@ -1844,8 +1909,11 @@ Cara kerjanya (D267 (r) sampai (t)):
     ditulis di file test walaupun isinya `pub(package)`; `--play` di
     akar workspace butuh `-p`; halaman tidak punya test `Http.test`,
     hanya e2e lewat soket.
-- [ ] **FV24: Selisih dan arti.** Field yang berubah disorot (FV14
+- [x] **FV24: Selisih dan arti.** Field yang berubah disorot (FV14
   (a)); arti status dan aksi dari doc comment (D267 (j), FV13).
+  Separuh pertama ikut FV22 dan FV23; separuh kedua selesai bersama
+  FV13b-3 (2026-12-10): arti status, aksi dan error di tab Play dan
+  Map.
 - [x] **FV25: Diagram dan tabel yang ikut.** Status sekarang disorot;
   sel tabel bisa diklik.
 - [x] **FV26: Pelanggaran bisa diputar.** Tautan per pelanggaran,

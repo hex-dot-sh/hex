@@ -5,6 +5,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
 {
   "checks": [
     {
+      "actionDocs": null,
       "at": "src/door.test.hex:23:5",
       "bounds": {
         "complete": true,
@@ -28,6 +29,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
         "steps": 48
       },
       "diagram": "stateDiagram-v2\n  direction LR\n  [*] --> Shut\n  Shut --> Open: Open\n  Shut --> Shut: Lock, Unlock\n  Open --> Shut: Close\n",
+      "errorDocs": null,
       "function": "verifyDoor",
       "holds": true,
       "module": "Door",
@@ -74,6 +76,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
           "result": "holds"
         }
       ],
+      "statusDocs": null,
       "statuses": [
         "Shut",
         "Open"
@@ -95,6 +98,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       ]
     },
     {
+      "actionDocs": null,
       "at": "src/door.test.hex:37:5",
       "bounds": {
         "complete": false,
@@ -115,6 +119,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
         "steps": 18
       },
       "diagram": null,
+      "errorDocs": null,
       "function": "verifyDoorWithoutAStatus",
       "holds": true,
       "module": "Door",
@@ -128,6 +133,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
           "result": "holds"
         }
       ],
+      "statusDocs": null,
       "statuses": null,
       "summary": "Formal.verify checked every state up to 2 steps, 4 states and 18 steps: 1 rule holds, no witnesses",
       "table": null,
@@ -139,6 +145,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       "witnesses": []
     },
     {
+      "actionDocs": null,
       "at": "src/lock.test.hex:4:5",
       "bounds": {
         "complete": true,
@@ -159,6 +166,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
         "steps": 24
       },
       "diagram": "stateDiagram-v2\n  direction LR\n  [*] --> Unlocked\n  Unlocked --> Unlocked: Open, Close\n  Unlocked --> Locked: Lock\n  Locked --> Locked: Open, Lock, Close\n  Locked --> Unlocked: Unlock\n",
+      "errorDocs": null,
       "function": "verifyBuggyLock",
       "holds": false,
       "module": "Lock",
@@ -220,6 +228,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
           "result": "broken after 2 steps"
         }
       ],
+      "statusDocs": null,
       "statuses": [
         "Unlocked",
         "Locked"

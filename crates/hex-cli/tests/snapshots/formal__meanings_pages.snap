@@ -1,0 +1,194 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: pages.stdout
+---
+# Shop
+
+Formal.verify checked every reachable state, 3 states and 12 steps, at most 1 deep: no rules, no witnesses
+
+## Warnings
+
+- step rejected Wait in every state; the world may be too small, or a guard wrong
+
+## Statuses
+
+| Name | Meaning |
+|---|---|
+| Cart | Nothing is paid yet; the <cart> can \| still change. |
+| Paid | The order is paid and waits. |
+| Gone |  |
+
+## Actions
+
+| Name | Meaning |
+|---|---|
+| Pay | Pay for the order. |
+| Drop | Throw it away. |
+| Wait |  |
+
+## Rejections
+
+| Name | Meaning |
+|---|---|
+| AlreadyPaid | It was paid already. |
+| Busy |  |
+| Missing | The order is <gone> \| lost. |
+
+## Table
+
+| | Pay | Drop | Wait |
+|---|---|---|---|
+| Cart | to Paid | to Gone | rejected: Busy |
+| Paid | rejected: AlreadyPaid | to Gone | rejected: Busy |
+| Gone | rejected: Missing | rejected: Missing | rejected: Missing |
+
+## Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Cart
+  Cart --> Paid: Pay
+  Cart --> Gone: Drop
+  Paid --> Gone: Drop
+  Gone --> [*]
+```
+
+# Actions only
+
+Formal.verify checked every reachable state, 3 states and 12 steps, at most 1 deep: no rules, no witnesses
+
+## Warnings
+
+- step rejected Wait in every state; the world may be too small, or a guard wrong
+
+## Actions
+
+| Name | Meaning |
+|---|---|
+| Pay | Pay for the order. |
+| Drop | Throw it away. |
+| Wait |  |
+
+## Table
+
+| | Pay | Drop | Wait |
+|---|---|---|---|
+| Cart | to Paid | to Gone | rejected: Busy |
+| Paid | rejected: AlreadyPaid | to Gone | rejected: Busy |
+| Gone | rejected: Missing | rejected: Missing | rejected: Missing |
+
+## Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Cart
+  Cart --> Paid: Pay
+  Cart --> Gone: Drop
+  Paid --> Gone: Drop
+  Gone --> [*]
+```
+
+# Views only
+
+Formal.verify checked every reachable state, 3 states and 12 steps, at most 1 deep: no rules, no witnesses
+
+## Warnings
+
+- step rejected Wait in every state; the world may be too small, or a guard wrong
+
+## Actions
+
+| Name | Meaning |
+|---|---|
+| Pay | Pay for the order. |
+| Drop | Throw it away. |
+| Wait |  |
+
+## Rejections
+
+| Name | Meaning |
+|---|---|
+| AlreadyPaid | It was paid already. |
+| Busy |  |
+| Missing | The order is <gone> \| lost. |
+
+## View: shop
+
+### Table
+
+| | Pay | Drop |
+|---|---|---|
+| Cart | to Paid | to Gone |
+| Paid |  | to Gone |
+| Gone |  |  |
+
+### Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Cart
+  Cart --> Paid: Pay
+  Cart --> Gone: Drop
+  Paid --> Gone: Drop
+  Gone --> [*]
+```
+
+# Sample
+
+Formal.sample checked 5 random runs of up to 3 steps (seed 0), 3 states and 12 steps: no rules
+
+**Not complete:** this is a sample of 5 random runs of up to 3 steps (seed 0): a rule that holds here held in every state those runs met, and the table and diagram may miss statuses and steps the runs did not take.
+
+## Warnings
+
+- step rejected Wait in every state the runs tried; the runs may be too few or too short, the world too small, or a guard wrong
+
+## Statuses
+
+| Name | Meaning |
+|---|---|
+| Cart | Nothing is paid yet; the <cart> can \| still change. |
+| Paid | The order is paid and waits. |
+| Gone |  |
+
+## Actions
+
+| Name | Meaning |
+|---|---|
+| Pay | Pay for the order. |
+| Drop | Throw it away. |
+| Wait |  |
+
+## Rejections
+
+| Name | Meaning |
+|---|---|
+| AlreadyPaid | It was paid already. |
+| Busy |  |
+| Missing | The order is <gone> \| lost. |
+
+## Table
+
+| | Pay | Drop | Wait |
+|---|---|---|---|
+| Cart | to Paid | to Gone | rejected: Busy |
+| Paid | rejected: AlreadyPaid | to Gone | rejected: Busy |
+| Gone | rejected: Missing | rejected: Missing | rejected: Missing |
+
+Not complete: a sample of 5 random runs of up to 3 steps (seed 0), so statuses and steps the runs did not take may be missing.
+
+## Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  %% Not complete: a sample of 5 random runs of up to 3 steps (seed 0), so statuses and steps the runs did not take may be missing.
+  [*] --> Cart
+  Cart --> Paid: Pay
+  Cart --> Gone: Drop
+  Paid --> Gone: Drop
+  Gone --> [*]
+```

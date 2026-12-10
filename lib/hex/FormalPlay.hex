@@ -22,6 +22,7 @@ pub(package) opaque type ready = {
   readyViews: array<Formal.drawn>,
   readyBounds: Formal.bounds,
   readyCovered: string,
+  readyMeanings: Formal.meanings,
 }
 
 // A model check, before its report is computed.
@@ -52,7 +53,7 @@ pub(package) let add = (
 ): array<check> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
   let run = (): ready => {
     let r = f()
-    let (status, views) = Formal.drawnOf(r)
+    let (status, views, meanings) = Formal.drawnOf(r)
     let done: ready = {
       readyTitle: Formal.titleOf(r, name, at),
       readyProblems: Formal.problemCount(r),
@@ -65,6 +66,7 @@ pub(package) let add = (
       readyViews: views,
       readyBounds: Formal.bounds(r),
       readyCovered: Formal.coveredOf(r),
+      readyMeanings: meanings,
     }
     done
   }
@@ -262,6 +264,8 @@ let style = [
   ".fields dd { margin: 0; }",
   ".group { margin: .4rem 0; }",
   ".group > .name { display: inline-block; min-width: 10rem; font-weight: 600; }",
+  ".group > .meaning { display: block; font-size: .85em; }",
+  ".meaning { margin: .15rem 0 .35rem; }",
   ".action { display: inline-block; margin: .15rem .3rem .15rem 0; padding: .1rem .5rem;",
   "  border: 1px solid var(--line); border-radius: .4rem; text-decoration: none; }",
   "a.action { background: var(--soft); }",
@@ -322,6 +326,27 @@ let badge = (n: int): Html.t =>
     [Html.class("badge"), Attr.title(counted(n, "problem", "problems"))],
     [text(`${n}`)],
   )
+
+// The meaning of `name` in a list of `Formal.meanings`, if it has one.
+let meaningIn = (
+  list: option<array<(string, option<string>)>>,
+  name: string,
+): option<string> =>
+  switch list {
+  | Some(names) =>
+    switch names->Array.find(((n, _)) => n == name) {
+    | Some((_, meaning)) => meaning
+    | None => None
+    }
+  | None => None
+  }
+
+// A `title` with `tip` when it has one.
+let titled = (tip: option<string>): array<Attr.t> =>
+  switch tip {
+  | Some(t) => [Attr.title(t)]
+  | None => []
+  }
 
 // The side bar of every page (FV29): the player's name, a link to `/`, and
 // each model check under its module, the one shown (`current`, a slug, or
@@ -569,6 +594,11 @@ let stateSection = (v: Formal.played, rulesHref: string): Html.t => {
     )
   | None => ()
   }
+  switch (v.playStatus, v.playStatusDoc) {
+  | (Some(_), Some(meaning)) =>
+    parts->Array.push(Html.p([Html.class("dim meaning")], [text(meaning)]))
+  | _ => ()
+  }
   for (name, status) in v.playViews {
     parts
     ->Array.push(
@@ -725,7 +755,11 @@ let rulesSection = (r: ready, v: Formal.played): Html.t => {
 }
 
 // The actions, by constructor in the order of `~actions`: an accepted one
-// links to the trace with it, a rejected one is dimmed with its error.
+// links to the trace with it, a rejected one is dimmed with its error. With
+// `~actionDoc`, a group has the meaning of its constructor under it, and
+// each action has it in its tooltip; with `~errorDoc`, an error has its
+// meaning as its tooltip, and the errors met here are listed under the
+// groups with their meanings (D267 (aq)).
 let actionsSection = (
   slug: string,
   trace: array<int>,
@@ -740,38 +774,55 @@ let actionsSection = (
     let mut chips = []
     let mut accepted = 0
     let mut total = 0
+    // The meaning of the constructor: that of its first action that has
+    // one, as on the page.
+    let mut meant = None
+    for (k, (shown, _, _)) in v.playActions->Array.entries {
+      if constructorOf(shown) == name && meant == None {
+        meant = v.playActionDocs[k]
+      }
+    }
     for (k, (shown, kind, detail)) in v.playActions->Array.entries {
       if constructorOf(shown) == name {
         total = total + 1
         if kind == 0 {
           accepted = accepted + 1
+          let tip = switch meant {
+          | Some(meaning) if detail == "" => meaning
+          | Some(meaning) => `${detail}\n${meaning}`
+          | None => detail
+          }
           chips
           ->Array.push(
             Html.a(
               [
                 Html.class("action mono"),
                 Html.href(hrefOf(slug, trace->Array.concat([k]))),
-                Attr.title(detail),
+                Attr.title(tip),
               ],
               [text(shown)],
             ),
           )
         } else if kind == 1 {
+          let error = switch v.playErrorDocs[k] {
+          | Some(meaning) => [
+            spanOf("dim", " rejected: "),
+            Html.span([Html.class("dim"), Attr.title(meaning)], [text(detail)]),
+          ]
+          | None => [spanOf("dim", ` rejected: ${detail}`)]
+          }
           chips
           ->Array.push(
             Html.span(
-              [Html.class("action rejected")],
-              [
-                Html.code([], [text(shown)]),
-                spanOf("dim", ` rejected: ${detail}`),
-              ],
+              [Html.class("action rejected")]->Array.concat(titled(meant)),
+              [Html.code([], [text(shown)])]->Array.concat(error),
             ),
           )
         } else {
           chips
           ->Array.push(
             Html.span(
-              [Html.class("action panicked")],
+              [Html.class("action panicked")]->Array.concat(titled(meant)),
               [
                 Html.code([], [text(shown)]),
                 spanOf("bad", ` panicked: ${detail}`),
@@ -781,17 +832,49 @@ let actionsSection = (
         }
       }
     }
+    let under = switch meant {
+    | Some(meaning) => [spanOf("meaning dim", meaning)]
+    | None => []
+    }
     Html.div(
       [Html.class("group")],
       [
         Html.span(
-          [Html.class("name")],
+          [Html.class("name")]->Array.concat(titled(meant)),
           [text(name), spanOf("dim", ` ${accepted}/${total}`)],
         ),
         Html.fragment(chips),
-      ],
+      ]
+      ->Array.concat(under),
     )
   })
+  // Each error met here once, in the order of its text, with its meaning.
+  let mut errors = []
+  let mut seen = []
+  for (k, (_, kind, detail)) in v.playActions->Array.entries {
+    switch v.playErrorDocs[k] {
+    | Some(meaning) if kind == 1 && !seen->Array.includes(detail) => {
+      seen->Array.push(detail)
+      errors->Array.push((detail, meaning))
+    }
+    | _ => ()
+    }
+  }
+  let mut why = []
+  if errors->Array.length > 0 {
+    let mut items = []
+    for (detail, meaning) in errors->Array.toSorted(compare) {
+      items->Array.push(Html.dt([], [Html.code([], [text(detail)])]))
+      items->Array.push(Html.dd([], [text(meaning)]))
+    }
+    why = [
+      Html.p(
+        [Html.class("dim")],
+        [text("The errors here, and what they mean:")],
+      ),
+      Html.dl([Html.class("fields")], items),
+    ]
+  }
   Html.section(
     [Html.id("actions")],
     [
@@ -805,7 +888,8 @@ let actionsSection = (
         ],
       ),
       Html.fragment(groups),
-    ],
+    ]
+    ->Array.concat(why),
   )
 }
 
@@ -1081,6 +1165,8 @@ let actionInto = (
 // With `here` (the row of the current status), a status that the first
 // action of `column` reaches from this state is a link that takes it. A
 // view's cells have no errors and no panic (D267 (z)), so no tooltip.
+// With `~errorDoc`, the tooltip has a line with the meaning of each error
+// that has one (D267 (aq)).
 let cellOf = (
   slug: string,
   tab: string,
@@ -1092,6 +1178,7 @@ let cellOf = (
   at: int,
   column: string,
   here: bool,
+  docs: option<Formal.meanings>,
 ): Html.t => {
   let mut parts = []
   for (j, target) in t.cellTo[at]->Array.entries {
@@ -1117,7 +1204,18 @@ let cellOf = (
   if parts->Array.length == 0 { parts->Array.push(spanOf("dim", "·")) }
   let rejected = t.cellRejected[at]->Array.toSorted(compare)
   let attrs = if rejected->Array.length > 0 {
-    [Attr.title(`rejected: ${rejected->Array.join(", ")}`)]
+    let mut tip = `rejected: ${rejected->Array.join(", ")}`
+    for error in rejected {
+      let meaning = switch docs {
+      | Some(m) => meaningIn(m.meantRejections, error)
+      | None => None
+      }
+      switch meaning {
+      | Some(meaning) => tip = `${tip}\n${error}: ${meaning}`
+      | None => ()
+      }
+    }
+    [Attr.title(tip)]
   } else {
     []
   }
@@ -1127,7 +1225,9 @@ let cellOf = (
 // A table of where each status leads, with the row of the current status
 // marked, also in its header: a note when no row is, the table, and its
 // note. `next` has the status after each action, by the status drawn, and
-// `naming` names the column of an action as `Show` writes it.
+// `naming` names the column of an action as `Show` writes it. With `docs`,
+// a row's and a column's heading have the meaning of their status and
+// action constructor as their tooltip.
 let tableParts = (
   slug: string,
   tab: string,
@@ -1137,7 +1237,18 @@ let tableParts = (
   next: array<option<string>>,
   naming: string => string,
   t: Formal.cells,
+  docs: option<Formal.meanings>,
 ): array<Html.t> => {
+  let statusDoc = (name: string): option<string> =>
+    switch docs {
+    | Some(m) => meaningIn(m.meantStatuses, name)
+    | None => None
+    }
+  let actionDoc = (name: string): option<string> =>
+    switch docs {
+    | Some(m) => meaningIn(m.meantActions, name)
+    | None => None
+    }
   let width = t.cellColumns->Array.length
   let marked = t.cellRows->Array.includes(current)
   let rows =
@@ -1161,6 +1272,7 @@ let tableParts = (
               k * width + c,
               column,
               here,
+              docs,
             ),
         )
       let mark = if here {
@@ -1168,7 +1280,10 @@ let tableParts = (
       } else {
         []
       }
-      let header = mark->Array.concat([Attr.custom("scope", "row")])
+      let header =
+        mark
+        ->Array.concat([Attr.custom("scope", "row")])
+        ->Array.concat(titled(statusDoc(row)))
       Html.tr(mark, [Html.th(header, [text(row)]), Html.fragment(cells)])
     })
   let mut parts = []
@@ -1200,7 +1315,12 @@ let tableParts = (
                 Html.fragment(
                   t.cellColumns
                   ->Array.map(
-                    c => Html.th([Attr.custom("scope", "col")], [text(c)]),
+                    c =>
+                      Html.th(
+                        [Attr.custom("scope", "col")]
+                        ->Array.concat(titled(actionDoc(c))),
+                        [text(c)],
+                      ),
                   ),
                 ),
               ],
@@ -1230,6 +1350,7 @@ let tableSection = (
   prefix: array<int>,
   v: Formal.played,
   t: Formal.cells,
+  docs: Formal.meanings,
 ): Html.t => {
   let current = v.playStatus->Option.getOr("")
   let parts = [
@@ -1238,9 +1359,70 @@ let tableSection = (
   ]
   let all = parts
   ->Array.concat(
-    tableParts(slug, "map", prefix, v, current, v.playNext, constructorOf, t),
+    tableParts(
+      slug,
+      "map",
+      prefix,
+      v,
+      current,
+      v.playNext,
+      constructorOf,
+      t,
+      Some(docs),
+    ),
   )
   Html.section([Html.id("table")], all)
+}
+
+// The meanings of statuses, actions and errors on the Map tab, the lists
+// the page writes (D267 (aq)): a section for each list of a function given,
+// with a row per name and an empty cell for one with no meaning.
+let meaningsSections = (m: Formal.meanings): array<Html.t> => {
+  let one = (
+    id: string,
+    heading: string,
+    list: option<array<(string, option<string>)>>,
+  ): array<Html.t> =>
+    switch list {
+    | Some(names) if names->Array.length > 0 => {
+      let rows = names
+      ->Array.map(
+        ((name, meaning)) =>
+          Html.tr(
+            [],
+            [
+              Html.th([Attr.custom("scope", "row")], [text(name)]),
+              Html.td([], [text(meaning->Option.getOr(""))]),
+            ],
+          ),
+      )
+      let head = Html.thead(
+        [],
+        [
+          Html.tr(
+            [],
+            [
+              Html.th([Attr.custom("scope", "col")], [text("Name")]),
+              Html.th([Attr.custom("scope", "col")], [text("Meaning")]),
+            ],
+          ),
+        ],
+      )
+      [
+        Html.section(
+          [Html.id(id)],
+          [
+            Html.h2([], [text(heading)]),
+            Html.table([], [head, Html.tbody([], rows)]),
+          ],
+        ),
+      ]
+    }
+    | _ => []
+    }
+  one("meaning-statuses", "Statuses", m.meantStatuses)
+  ->Array.concat(one("meaning-actions", "Actions", m.meantActions))
+  ->Array.concat(one("meaning-rejections", "Rejections", m.meantRejections))
 }
 
 // The script that draws the diagrams: the one request a page makes, and
@@ -1366,6 +1548,7 @@ let viewsSection = (
   v: Formal.played,
   status: option<Formal.drawn>,
   views: array<Formal.drawn>,
+  docs: Formal.meanings,
 ): Html.t => {
   let panels = panelsOf(v, status, views)->Array.map((p: panel) => {
     let d = p.panelDrawn
@@ -1395,6 +1578,7 @@ let viewsSection = (
           p.panelNext,
           naming,
           t,
+          if p.panelView { None } else { Some(docs) },
         ),
       )
       ->Array.concat([diagramOf(p.panelCurrent, t, d.drawnDiagram)])
@@ -1558,9 +1742,15 @@ let modelPage = (all: array<listed>, l: listed, query: string): Html.t => {
       content->Array.push(rulesSection(r, v))
     } else if tab == "map" {
       content->Array.push(whereOf(at, n, full))
+      for section in meaningsSections(r.readyMeanings) {
+        content->Array.push(section)
+      }
       switch (r.readyStatus, drawn) {
       | (Some(d), false) => {
-        content->Array.push(tableSection(slug, prefix, v, d.drawnTable))
+        content
+        ->Array.push(
+          tableSection(slug, prefix, v, d.drawnTable, r.readyMeanings),
+        )
         content
         ->Array.push(diagramSection(v, d.drawnTable, d.drawnDiagram, false))
       }
@@ -1577,7 +1767,10 @@ let modelPage = (all: array<listed>, l: listed, query: string): Html.t => {
           ),
         )
       | (status, true) =>
-        content->Array.push(viewsSection(slug, prefix, v, status, r.readyViews))
+        content
+        ->Array.push(
+          viewsSection(slug, prefix, v, status, r.readyViews, r.readyMeanings),
+        )
       }
     } else {
       content->Array.push(traceSection(slug, r, asked, trace, at, full))

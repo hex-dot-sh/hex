@@ -328,6 +328,47 @@ pub let views = [
 A status is one word (`Member7`, not `logged in as 7`), because it
 names a state of the Mermaid diagram.
 
+**Meanings.** The page names a status, an action and a rejection by a
+constructor's name, which a product person cannot read alone. Each
+constructor of `status`, `action` and `error` has a doc comment above
+it, one sentence saying what it is, and the three types carry
+`@deriving(Doc)`:
+
+```hex
+@noWildcard
+@deriving(Doc)
+pub type status =
+  /** The order is in the cart: nothing is charged. */
+  | Cart
+  /** The order is checked out and the provider was asked to charge. */
+  | AwaitingPayment
+  ...
+```
+
+The check passes them on (`order/src/domain/Order.test.hex`):
+
+```hex
+  ~statusDoc=((s, _): checked) => Doc.of(status(s)),
+  ~actionDoc=Doc.of,
+  ~errorDoc=Doc.of,
+```
+
+- The page then has `## Statuses`, `## Actions` and `## Rejections`
+  before its table, `--json` has `statusDocs`, `actionDocs` and
+  `errorDocs`, and the player shows a meaning where it shows the name.
+- The meaning is the first paragraph of the doc comment. An empty
+  Meaning cell is a constructor without one.
+- A meaning is a sentence of the spec page, so it comes from a source
+  like every other fact (`counterexample.md` section 2): say what the
+  constructor is in the words the change file uses, and do not write
+  policy into it that no source states. When no source says what a
+  constructor means, that is a question.
+- `Doc.of` gives the doc of the outermost constructor. For the root
+  reducer, whose action wraps another (`Browser(id, OnOrder(order,
+  r))`), pass a function that reaches the constructor meant, or leave
+  `App` without them: its views show the machines, and each machine's
+  own page carries its meanings.
+
 ### Bounds
 
 The world is `~init` and the actions in `~actions`: keep both small
