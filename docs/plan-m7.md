@@ -994,7 +994,7 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
     `bench/check.sh --stats-only` tanpa regresi. Waktu compile: build
     bersih `examples/m6` +3,1% dan `site/web` +2,8% instruksi, di dalam
     ±6% T410; build ulang satu file sama.
-- [ ] **T444: `Json.Codec` untuk tipe bawaan** (D323, kalau dijawab
+- [x] **T444: `Json.Codec` untuk tipe bawaan** (D323, kalau dijawab
   ya; sesudah T413). `impl Codec` di `lib/core/Json.hex` untuk tipe
   dalam daftar keputusannya, dipakai derive T413 untuk field, dan
   diterima `Http.json`, `Http.Request.jsonAs` dan klien bertipe (T426).
@@ -1003,6 +1003,40 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
   `jsonAs` atas array lewat `Http.test`; snapshot error untuk
   `array<t>` yang `t`-nya tanpa `Codec` (menunjuk `t` dan menyarankan
   `@deriving(Json)`); A/B `bench/json`.
+  Catatan hasil (2026-12-10):
+  - **Sudah dari T413:** `impl Codec` untuk `Json.t`, `string`, `bool`,
+    semua angka, `array<'a>` dan `option<'a>`, karena derive Hex
+    memakainya untuk field. Yang baru di sini `impl Codec for
+    Map.t<string, 'a> where 'a: Codec`: objek yang anggotanya entri
+    map, menurut urutan map; anggota yang salah diberi path `.kunci`.
+    Reference §8 dan stdlib.md tidak lagi menyebut "`Map.t` not built
+    yet"; §8 menambah bentuk JSON `Map.t` dan `option` di tingkat atas
+    (nilainya atau `null`), yang diputuskan percobaan T401.
+  - **`jsonAs` memakai `Json.fromJson`**, bukan `Json.Codec.fromJson`:
+    tanpa itu error untuk array atau angka di tingkat atas tidak punya
+    `$` ("expected array at , found object"). Sama alokasinya, +0,07%
+    instruksi pada 200.000 `jsonAs` sebuah record.
+  - **Pesan:** "`secret` does not implement ``" dan `@deriving()` untuk
+    derive yang ditulis dalam Hex (bug F1: `Derive::User` tidak punya
+    nama statis), kini `Json.Codec`/`@deriving(Json)`, `Encode`/
+    `@deriving(Encode)`; dua snapshot dari `main` yang menyimpan nama
+    kosong itu ikut benar (`doc_of_needs_the_derive_on_a_variant`,
+    `symmetry_needs_the_derive_on_every_type_inside`). Tipe pustaka
+    standar tanpa `Codec` (`Map.t<int, note>`) tidak lagi disarankan
+    `@deriving(Json)` di atas `type Map.t<...>`, tetapi diberi saran
+    coherence. Daftar di saran field tanpa `Codec` menyebut
+    `Map.t<string, ...>` (`json_deriving_errors`; sisanya di snapshot itu
+    hanya nomor baris `Json.hex`).
+  - **Test:** e2e `json_codecs_for_built_in_types` (bolak-balik tiap
+    tipe, `array<option<note>>`, `Map.t<string, array<note>>` sebagai
+    field, path error lewat ketiganya, `Http.json(notes)` dan `jsonAs`
+    atas array lewat `Http.test`); snapshot
+    `json_codecs_of_built_in_types_need_a_codec_inside`; contoh doc
+    `Json.toJson`/`Json.fromJson` untuk `Map.t`.
+  - **A/B:** `bench/micro/json` sama dengan T413 (alokasi sama persis,
+    instruksi dalam derau), `bench/json` (`parse_print`) sama dengan
+    sebelum T413 (775.025 alokasi, 789–796M instruksi di kedua sisi).
+    `Json.print`, `Json.parse` dan derive tidak berubah.
 - [ ] **T414: `From`, `Flag` dan `Sql`.** Masing-masing dipindah ke Hex
   kalau tingkat 1 cukup, atau tinggal di Rust dengan alasan tertulis
   (misalnya `Flag` yang juga menulis teks bantuan saat compile). Test:

@@ -762,11 +762,11 @@ impl Checker<'_> {
                 // it: `Http.Route` (D151).
                 let derive = self.res.derive_of(missing);
                 let (trait_name, deriving) = match derive {
-                    Some(derive) => (derive.name().to_string(), derive.name().to_string()),
-                    None => (
+                    Some(Derive::User(_)) | None => (
                         self.res.trait_label(missing),
                         self.res.deriving_label(missing),
                     ),
+                    Some(derive) => (derive.name().to_string(), derive.name().to_string()),
                 };
                 let rigid = self.is_rigid(&ty);
                 let message = if rigid {
@@ -794,6 +794,7 @@ impl Checker<'_> {
                     format!("add `where {name}: {trait_name}` {place}")
                 } else if derive.is_some()
                     && matches!(self.subst.shallow(&ty), Type::Con(TyCon::Named(_), _))
+                    && self.own_type(&ty)
                 {
                     // Nothing derives it for the type unasked (D152).
                     format!("add `@deriving({deriving})` above `type {name}`")
@@ -802,6 +803,16 @@ impl Checker<'_> {
                     format!(
                         "a function never implements `{trait_name}`; if this is a constructor, \
                          give it its payload: `Name(...)`"
+                    )
+                } else if self.res.stdlib_files.contains(&self.res.def(missing).file)
+                    && matches!(self.subst.shallow(&ty), Type::Con(TyCon::Named(_), _))
+                    && !self.own_type(&ty)
+                {
+                    // `Map.t<int, note>` for `Json.Codec` (T444): no derive
+                    // or `impl` can be written for it.
+                    format!(
+                        "`{trait_name}` and `{name}` are both of the standard library, so no \
+                         `impl` can be written here; use a type that has `{trait_name}`"
                     )
                 } else if derive.is_some() {
                     // A derive's trait is for a type of one's own (T210).
