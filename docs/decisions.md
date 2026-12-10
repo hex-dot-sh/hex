@@ -146,7 +146,7 @@ Masih di sini (2026-11-14):
 | D260 | diputuskan | route dengan record yang semua field-nya opsional (`Search({q?: string})`) tanpa parameter: `Search({})` dibaca sebagai `unit`, jadi ditulis `Search({q: ?None})` (T218); sesuai usulan (Damaera, 2026-12-01): tetap, pesan error menyarankan `?None`, kalimat di reference §7; konstruktor tanpa record dibahas di M7; diubah D331: di M7 `{}` adalah record di tempat yang mengharapkan record dengan semua field opsional (T429) |
 | D265 | diputuskan | `Http.fetch` membuka gzip, deflate dan brotli: rincian (T234 selesai) |
 | D266 | diputuskan | panggilan tanpa argumen bawaan `bool` memakai instance tanpa parameter itu (T233 selesai); lima belas parameter di stdlib ikut |
-| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard`, (w): `~status` dan `~title` di `Formal.verify` untuk `hex verify`, dan (x): arti dari doc comment menyusul bersama FV8, dan (y): `~views` di `Formal.verify` untuk reducer akar (Damaera, 2026-12-04), dan (z): sebuah tampilan hanya menggambar perpindahannya sendiri (Damaera, 2026-12-05), dan (aa) sampai (ac): `Formal.sample` mengembalikan `report` yang sama dan tidak menyimpan jejak, dan satu skill `hex-formal` dengan rujukannya di `skills/hex-formal/` (Damaera, 2026-12-05), dan (ad) sampai (ag) dari sketsa penyambungan: dunia model `pub` di file test, `restore` dengan gerbang yang wajib, fungsi gerbang `Formal.follow` di stdlib, dan efek yang membawa sasarannya (Damaera, 2026-12-07); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9, FV10, FV12, FV13, FV14 (a), (b), FV15, FV17 sampai FV20, dan dari F6 FV22, FV23, FV25 sampai FV27, FV27b dan FV29 selesai (2026-12-09; sketsanya sekarang `examples/formal/`); FV8 selesai 2026-12-09 ((ah), (ai): derive `Values` di modul inti); FV16 selesai 2026-12-09 ((aj) sampai (am): aturan yang selesai dilewati, `~symmetry`, modul inti `Symmetry`, tingkat lebar di 4 task; sidik jari ditunda); belum: FV13b (butuh doc comment konstruktor), FV14 (c) sampai (f); FV28 (halaman statis) menyusul kalau diminta |
+| D267 | diputuskan | `Formal`: aturan produk yang diperiksa habis di dunia kecil, dengan pemeriksa gaya TLC di stdlib (`docs/plan-formal.md`, disetujui 2026-12-04); sesuai usulan kecuali (h): kemurnian `step` tidak dijaga (Damaera, 2026-12-01); tambahan (k) sampai (o) dari contoh-mail sesuai usulan (Damaera, 2026-12-04); (p), keluaran `verify` yang lolos: selalu tampil, dan (u): hanya awalan `verify`, tanpa `rule` dan `reach`, dan (v): larangan `_` ditandai pada tipe dengan `@noWildcard`, (w): `~status` dan `~title` di `Formal.verify` untuk `hex verify`, dan (x): arti dari doc comment menyusul bersama FV8, dan (y): `~views` di `Formal.verify` untuk reducer akar (Damaera, 2026-12-04), dan (z): sebuah tampilan hanya menggambar perpindahannya sendiri (Damaera, 2026-12-05), dan (aa) sampai (ac): `Formal.sample` mengembalikan `report` yang sama dan tidak menyimpan jejak, dan satu skill `hex-formal` dengan rujukannya di `skills/hex-formal/` (Damaera, 2026-12-05), dan (ad) sampai (ag) dari sketsa penyambungan: dunia model `pub` di file test, `restore` dengan gerbang yang wajib, fungsi gerbang `Formal.follow` di stdlib, dan efek yang membawa sasarannya (Damaera, 2026-12-07); (q) sampai (t), pemain yang bisa diklik, sesuai usulan (Damaera, 2026-12-04); FV2 sampai FV7, FV9, FV10, FV12, FV13, FV14 (a), (b), FV15, FV17 sampai FV20, dan dari F6 FV22, FV23, FV25 sampai FV27, FV27b dan FV29 selesai (2026-12-09; sketsanya sekarang `examples/formal/`); FV8 selesai 2026-12-09 ((ah), (ai): derive `Values` di modul inti); FV16 selesai 2026-12-09 ((aj) sampai (am): aturan yang selesai dilewati, `~symmetry`, modul inti `Symmetry`, tingkat lebar di 4 task; sidik jari ditunda); FV14 selesai 2026-12-10 kecuali (d) ((an) sampai (ap): diagram urutan tidak dikerjakan, nilai bagian aturan dan coverage sebagai panduan di skill); belum: FV13b bersama FV14 (d) (doc comment konstruktor, sedang dikerjakan); FV28 (halaman statis) menyusul kalau diminta |
 | D268 | diputuskan | file test tidak bisa membaca field tipe `opaque` milik modulnya, padahal stdlib §7 berkata file test melihat item privat modulnya (ditemukan di `sketch/order/`); (A), compiler diubah supaya boleh (Damaera, 2026-12-01); selesai di FV9 (2026-12-04) untuk field, record dan pola; belum: alias `opaque` di file test, dan `hex lsp` yang masih memeriksa file test sendirian |
 | D270 | diputuskan | state `hx-live` hilang saat elemennya di-morph (percobaan pertama T232 gagal apa adanya); (A): state client komponen hanya `data-live-*` dengan `morphIgnore` (Damaera, 2026-12-01) |
 | D271 | diputuskan | bentuk API komponen T232: nama modul, nilai komponen, tanda tangan `update`, pemasangan ke router, CSRF |
@@ -10207,6 +10207,68 @@ Masih di sini (2026-11-14):
     literal record dengan field sama seperti tipe privat modul lain
     disebut ambigu ("this could be `visit`, `visit`, ..."); `Set`/`Map`
     tidak bisa menerima hash yang sudah dihitung.
+- **FV14 (c) sampai (f), keadaan dan tiga pertanyaan (2026-12-10).**
+  Dibaca dari rencana, spec dan kode hari ini:
+  - **(f) tidak butuh keputusan.** `hex test -cover -run verify` sudah
+    mengukur pernyataan reducer mana yang dijalankan pemeriksaan model,
+    dan `-coverprofile` menyebut bloknya. Pada contoh `order`:
+    `App.inSession` 88%, `Order.owns` 83,3%, dengan blok yang tidak
+    pernah jalan di `App.hex:99`, `:119`, `:132` dan `Order.hex:131`.
+    Blok seperti itu berarti dunianya terlalu kecil atau kodenya tidak
+    terjangkau. Dikerjakan sebagai panduan di skill `hex-formal`, tanpa
+    fitur baru.
+  - **(an) (c), diagram urutan per pelaku.** `Formal` tidak tahu soal
+    pelaku (D267 (e)), jadi butuh fungsi publik baru dan fungsi dari
+    pengguna yang memberi pelaku sebuah aksi. Sejak ditunda (2026-12-04)
+    pemain sudah ada dan menunjukkan sebuah jejak langkah demi langkah
+    dengan selisihnya. **Opsi:** (A) Tidak dikerjakan; keluar dari FV14
+    dan kembali kalau diminta, seperti FV28. (B) `Formal.sequence(report,
+    problem, ~actor)` yang mengembalikan teks Mermaid `sequenceDiagram`
+    untuk satu jejak: satu garis hidup per pelaku dan satu untuk model,
+    panah per langkah, panah balik untuk penolakan. (C) Hanya di pemain,
+    di kartu tiap masalah, dengan `~actor` di `Formal.verify`.
+    Usul: (A).
+  - **(ao) (d), arti aksi dari doc comment konstruktor** (bersama FV13b
+    dan separuh kedua FV24; arahnya sudah diputuskan di (j) dan (x)).
+    Yang belum ada: doc comment pada konstruktor variant di bahasa (AST
+    hanya menyimpan doc untuk item dan modul), dan `doc` di refleksi
+    derive (`Constructors.list` memberi `name`, `index`, `payload`).
+    Syarat (x), refleksi M7, sudah terpenuhi sejak F1 M7 selesai (FV8
+    dibangun di atasnya). Pekerjaannya di `hex-syntax` (parser, `hex
+    fmt`, tata bahasa editor), `hex-types` (refleksi), `hex doc`, hover
+    LSP, reference bagian 1, lalu `Formal`. Bentuk yang diusulkan untuk
+    `Formal`: derive inti yang memberi arti sebuah nilai dari doc
+    konstruktornya, dan dua argumen pilihan di `Formal.verify` (arti
+    aksi, arti status) yang menerima fungsi itu, jadi `Formal` tetap
+    tidak tahu soal refleksi. **Opsi:** (A) Sekarang, sebagai tugas
+    FV13b: bahasa dulu, lalu refleksi, lalu `Formal`; nama derive dan
+    argumennya disketsa lalu ditanyakan sebelum dibangun. (B) Menunggu
+    M7 selesai seluruhnya, supaya tidak bersinggungan dengan sesi M7 di
+    `hex-syntax` dan `hex-types`. (C) Argumen `Formal.verify`-nya saja
+    sekarang, diisi fungsi tulisan tangan (`switch` lengkap, seperti
+    `describeStatus` di sketsa); doc comment dan derive menyusul dan
+    mengisi argumen yang sama. Usul: (A).
+  - **(ap) (e), nilai tiap bagian aturan.** Aturan adalah `(nama, 's =>
+    bool)`: saat jalan, closure-nya tidak bisa dibuka, dan `Test` tidak
+    punya penjelas ekspresi (hanya `Test.equal`). Menampilkan teks
+    aturan dan nilai tiap bagiannya butuh fitur compiler baru yang
+    tidak ada di spec (bentuk kedua tiap closure aturan yang mencatat
+    nilai), yang paling besar dari keempatnya. Kebutuhannya sudah bisa
+    dipenuhi tanpa fitur: laporan mencetak baris `replay:` siap tempel,
+    dan `Test.equal(kiri, kanan)` pada hasilnya mencetak selisih kedua
+    sisi aturan. **Opsi:** (A) Tidak sekarang: cara `replay` ditambah
+    `Test.equal` ditulis di skill (`counterexample.md`), dan (e)
+    menunggu sampai ada penjelas ekspresi untuk `Test` secara umum. (B)
+    Tanpa compiler: argumen `~explain` di `Formal.verify`, per nama
+    aturan sebuah fungsi `'s => string` yang teksnya dicetak di bawah
+    aturan yang patah, dan `Formal.differ(a, b)` yang membuka pembaca
+    selisih dari (a). (C) Fitur compiler sekarang. Usul: (A).
+  Dijawab Damaera (2026-12-10), ketiganya sesuai usul: (an) = (A),
+  diagram urutan tidak dikerjakan dan keluar dari FV14; (ao) = (A),
+  FV13b sekarang, bahasa dulu, lalu refleksi, lalu `Formal`, dengan
+  nama derive dan argumennya ditanyakan lagi sebelum dibangun; (ap) =
+  (A), panduan `replay` ditambah `Test.equal` di skill, fitur compiler
+  menunggu penjelas ekspresi untuk `Test`.
 
 ## [2026-12-01] D268. File test dan field tipe `opaque` milik modulnya (stdlib §7 lawan compiler)
 - **Konteks:** stdlib §7: file test "sees its private items". Reference

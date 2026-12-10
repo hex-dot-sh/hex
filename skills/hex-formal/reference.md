@@ -431,6 +431,34 @@ pub let alike: App.t => App.t = Formal.symmetric([
 - Use it when the count of states is the problem, not before: a world
   small enough without it stays without it.
 
+**What the world never runs.** A check that passes says nothing about a
+branch of `step` that no step of the world entered. Measure it with the
+coverage `hex test` already has, on the model checks alone:
+
+```sh
+hex test -cover -run verify               # a share per function
+hex test -coverprofile c.out -run verify  # and each block, in c.out
+```
+
+Read the functions of the domain modules that `step` runs: one below
+100% has a branch never entered. In `c.out`, a line that ends in ` 0`
+is such a block: `src/domain/Order.hex:131.5,131.10 1 0` is line 131,
+columns 5 to 10. For each block, one of two is true, and the report
+says which:
+
+- The world is too small: an action or a value is missing from
+  `~actions` or `~init` (no action by an admin, no second order). Add
+  it, and the block runs.
+- No action can reach it: an error `step` returns for a state it never
+  builds, a pair the types allow and the reducer rules out. Leave the
+  code, name the block in the report; removing it is a change of its
+  own.
+
+Accessors, `restore` and everything in `clients/` and `shell/` show 0%
+under `-run verify`: a model check does not run them, and that is not a
+finding. `-run` takes a part of the name, so this runs every function
+whose name has `verify` in it.
+
 ## 3. What was learned writing models
 
 - **No history in the state.** `~moves` already sees the state before,
@@ -673,6 +701,7 @@ file, like any other request.
 | `hex test` | runs every test, and each `verify...` function as a test that fails on a problem, under the shortest trace `verify` printed; `-update` rewrites goldens, `-release` builds with LLVM | after every change to a model, and in CI; in a wired project it runs the `Formal.follow` gate too (`wire.md` section 3) |
 | `hex verify [Module...]` | runs only the `verify...` functions and writes each spec page as Markdown: bounds, rules, witnesses, problems, table, diagram, views; status 1 when a report has a problem | the page a product person reads; its diff is what a change file is compared with |
 | `hex verify --json` | the same as one JSON document (`version: 1`), the same each time | for programs and skills |
+| `hex test -cover -run verify` | the share of each function's statements the model checks ran; `-coverprofile c.out` lists the blocks | after a model passes, to find the branches of `step` its world never enters (section 2, Bounds) |
 | `hex verify --play` | serves a player on `http://127.0.0.1:4173`: click through the model with the real `step`; the trace is in the URL | to show a trace or a question to someone, or to explore |
 | `hex db generate` | compares each schema with its `snapshot.json` and writes the next migration in `migrations/<name>/`; `--check` fails when a schema changed and no migration says so | in `wire`, and whenever a change adds a column |
 

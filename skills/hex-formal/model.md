@@ -151,5 +151,8 @@ gap, back to `change`.
 - The rules and witnesses, by sentence, and where each came from.
 - The world, and what it leaves out.
 - The mutations, as rule and mutation, and any rule none could break.
+- The branches of `step` that no step of the world ran (`hex test -cover
+  -run verify`; `reference.md` section 2, Bounds), each as a world too
+  small, with what was added, or as code no action reaches.
 - The questions raised, by number, and any rule suggested, not added.
 - What was not done; in (2), that nothing was compared.

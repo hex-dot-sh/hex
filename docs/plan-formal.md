@@ -736,7 +736,9 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
 - [ ] **FV13b: Arti status dan aksi** dari doc comment pada konstruktor
   variant (D267 (j), (x)). Butuh refleksi tipe; menyusul sesudah M7,
   bersama FV8.
-- [ ] **FV14: Jejak yang enak dibaca.** Sekarang pemeriksa mencetak
+- [x] **FV14: Jejak yang enak dibaca.** (Selesai 2026-12-10 kecuali
+  (d), yang dikerjakan sebagai FV13b; (c) tidak dikerjakan.) Sekarang
+  pemeriksa mencetak
   aksi demi aksi dan satu keadaan utuh di akhir. Yang dituju
   (dibicarakan 2026-12-03):
 
@@ -795,6 +797,29 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   - **Gesekan `hex fmt`:** `return -1` membuatnya menolak file, dan
     komentar sebelum `and` di grup `let rec` dipindahkannya ke daftar
     parameter.
+
+  Catatan (c) sampai (f) (2026-12-10; D267 (an) sampai (ap), dijawab
+  Damaera hari itu):
+  - **(c) tidak dikerjakan.** `Formal` tidak tahu soal pelaku, dan
+    pemain sudah menunjukkan sebuah jejak langkah demi langkah. Kembali
+    kalau diminta.
+  - **(d) dikerjakan sebagai FV13b** (di atas): doc comment pada
+    konstruktor di bahasa, `doc` di refleksi derive, lalu `Formal`.
+  - **(e) panduan saja:** `counterexample.md` bagian 1 langkah 5: tempel
+    panggilan `replay:` ke sebuah test dan bandingkan kedua sisi aturan
+    dengan `Test.equal`, yang mencetak keduanya. Dicoba di sesi ini pada
+    salinan `order` (jejak yang ditolak mencetak penolakannya; yang
+    diterima mencetak `got` dan `want`). Fitur compiler (teks aturan dan
+    nilai tiap bagiannya) menunggu penjelas ekspresi untuk `Test`
+    secara umum.
+  - **(f) panduan saja, dari `-cover` yang ada:** `reference.md` bagian
+    2 ("What the world never runs") dan satu baris di tabel perintah;
+    `model.md` bagian 7 memintanya di laporan. `hex test -cover -run
+    verify` memberi bagian tiap fungsi, `-coverprofile` bloknya. Pada
+    contoh `order`: `App.inSession` 88%, `Order.owns` 83,3%; blok yang
+    tidak pernah jalan di `App.hex:99`, `:119`, `:132`, `:147` dan
+    `Order.hex:131`. Contoh itu sendiri tidak diubah.
+  - **Belum:** kedua panduan itu belum diikuti agen baru.
 
 ### F4. Saat ada model yang terlalu besar
 

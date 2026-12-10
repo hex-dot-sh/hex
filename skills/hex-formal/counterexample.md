@@ -31,6 +31,26 @@ never edits a rule, a witness, an Example, a bound or a golden**;
    trace and to each step of it (`?t=49.2.9&at=2`: positions in
    `~actions` from 0, and how many steps were taken). Stop the server when
    done (Ctrl-C, or kill the process listening on its port).
+5. A report names the rule that is false, not the part of it that is.
+   To see the part, paste the `replay:` call into a test of the same
+   test file and compare the two sides of the rule with `Test.equal`,
+   which prints both:
+
+   ```hex
+   let testWhatDiffers = () => {
+     let replayed = Formal.replay(~init, ~step, ~actions=[Tick, Sweep])
+     let Ok(c) = replayed else {
+       return Test.fatal(`the trace is rejected: ${replayed}`)
+     }
+     Test.equal(c.summary, summarize(c.entries))
+   }
+   ```
+
+   Run it alone (`hex test -run testWhatDiffers`). For a rule of
+   `~moves` the trace ends before the step: call `step` on the state
+   replayed with the last action, and compare what the rule compares.
+   Delete the test once the problem is classified, unless it is the
+   example of the fix (`apply.md`).
 
 What a report can carry (stdlib section 7, `Formal.kind`):
 
