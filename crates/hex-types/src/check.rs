@@ -761,12 +761,19 @@ impl Checker<'_> {
             }
             Err(Mismatch::Declared { ty, missing }) => {
                 let [name, found] = self.show(&[&ty, found]).try_into().expect("two");
-                // A trait a derive implements is named as `@deriving` names
-                // it: `Http.Route` (D151).
+                // A trait a built-in derive implements is named as
+                // `@deriving` names it: `Http.Route` (D151). One with a
+                // derive written in Hex is named by its path, as
+                // `Symmetry.Rename`, and the help names its derive as
+                // `@deriving` does, `Symmetry` (`derive_name`).
                 let derive = self.res.derive_of(missing);
-                let trait_name = match derive {
-                    Some(derive) => derive.name().to_string(),
-                    None => self.res.def(missing).name.clone(),
+                let (trait_name, derive_name) = match derive {
+                    Some(Derive::User(_)) => (
+                        self.res.type_path(missing, self.file),
+                        self.res.derive_name(missing, self.file),
+                    ),
+                    Some(derive) => (derive.name().to_string(), derive.name().to_string()),
+                    None => (self.res.def(missing).name.clone(), String::new()),
                 };
                 let rigid = self.is_rigid(&ty);
                 let message = if rigid {
@@ -796,7 +803,7 @@ impl Checker<'_> {
                     && matches!(self.subst.shallow(&ty), Type::Con(TyCon::Named(_), _))
                 {
                     // Nothing derives it for the type unasked (D152).
-                    format!("add `@deriving({trait_name})` above `type {name}`")
+                    format!("add `@deriving({derive_name})` above `type {name}`")
                 } else if derive.is_some() && matches!(self.subst.shallow(&ty), Type::Fun(..)) {
                     // A constructor named without its payload (T210).
                     format!(
@@ -806,7 +813,7 @@ impl Checker<'_> {
                 } else if derive.is_some() {
                     // A derive's trait is for a type of one's own (T210).
                     format!(
-                        "`@deriving({trait_name})` goes above a type of your own; give a value \
+                        "`@deriving({derive_name})` goes above a type of your own; give a value \
                          of one"
                     )
                 } else {

@@ -34,7 +34,7 @@ error: field `id` of `user` is an `int`, which has no `Encode`
   --> test.hex:15:14
    |
 14 | @deriving(Encode)
-   |           ------ the derive of `Encode` asks it of every field
+   |           ------ `@deriving(Encode)` asks it of every field
 15 | type user = {id: int}
    |              ^^ `int` does not implement `Encode`
    |

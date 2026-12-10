@@ -4,12 +4,12 @@ expression: "dump(\"type actor = Customer(int) | Agent\\n\\\n         @deriving(
 ---
 all: array<action>
 
-error: value `0` of `Answer` is an `actor`, which has no `Values`
+error: value `0` of `Answer` is an `actor`, which has no `Values.Values`
  --> test.hex:3:22
   |
 2 | @deriving(Values)
-  |           ------ the derive of `Values` asks it of every value of every constructor
+  |           ------ `@deriving(Values)` asks it of every value of every constructor
 3 | type action = Answer(actor) | Close
-  |                      ^^^^^ `actor` does not implement `Values`
+  |                      ^^^^^ `actor` does not implement `Values.Values`
   |
   = help: add `@deriving(Values)` to `actor`
