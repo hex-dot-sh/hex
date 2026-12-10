@@ -1,0 +1,63 @@
+/***
+The doc comments of constructors, read while the program runs (D267
+(aq)): `Doc.of(value)` returns the `/** */` comment written above the
+constructor `value` was built with, without its markers, the way a
+hover shows it. A variant asks for it with `@deriving(Doc)`; the types
+inside it need nothing. Only the outermost constructor counts:
+`Doc.of(Wrap(Cart))` is the doc of `Wrap`.
+
+## Examples
+
+```hex ignore
+@deriving(Doc)
+pub type status =
+  /** Nothing is paid yet; the cart can still change. */
+  | Cart
+  | Paid
+
+Doc.of(Cart) == Some("Nothing is paid yet; the cart can still change.")
+Doc.of(Paid) == None
+```
+*/
+
+/**
+A variant whose constructors' doc comments can be read:
+`@deriving(Doc)` implements it. `Doc.of` is what a program calls.
+*/
+pub trait Documented = {
+  /**
+  `doc(value)` returns the doc comment of the constructor of `value`, or
+  `None` when it has none.
+  */
+  let doc: self => option<string>
+}
+
+/**
+`@deriving(Doc)` on a variant: the doc comment of each constructor, as
+`c.doc` gives it.
+*/
+pub derive Documented for variant = {
+  let doc = value => Constructors.match(value, c => c.doc)
+}
+
+/**
+`of(value)` returns `Some` of the doc comment written above the
+constructor `value` was built with, without its `/**` and `*/` and the
+`*` that starts each line, or `None` when it has none. The type needs
+`@deriving(Doc)`.
+
+## Examples
+
+```hex ignore
+@deriving(Doc)
+pub type shape =
+  /** A point, with no size. */
+  | Dot
+  | Square(float)
+
+Doc.of(Dot) == Some("A point, with no size.")
+Doc.of(Square(2.0)) == None
+```
+*/
+pub let of = (value: 'a): option<string> where 'a: Documented =>
+  Documented.doc(value)

@@ -789,8 +789,46 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
       `fn variant` membuang baris kosong di antara konstruktor (sudah
       begitu sebelumnya); `docs/plan-m4.md` masih mengutip teks
       peringatan lama.
-  - [ ] **FV13b-2: refleksi.** `c.doc` (`option<string>`) di derive, dan
+  - [x] **FV13b-2: refleksi.** `c.doc` (`option<string>`) di derive, dan
     modul inti `Doc` dengan `@deriving(Doc)` dan `Doc.of`.
+    - **Catatan hasil (2026-12-10; subagent Opus, sekitar 164 ribu
+      token; diff-nya dibaca dan `Doc.of` dicoba di sesi ini, termasuk
+      mengubah sebuah doc comment lalu membangun ulang).** `c.doc` di
+      `Constructors.match`, `find` dan `list`: `Some` teks doc comment
+      konstruktor tanpa penandanya (seluruh Markdown-nya, seperti di
+      hover), `None` kalau tidak ditulis atau kosong. `c` yang dipakai
+      utuh membawa field `doc` juga (`Constructors.constructor`).
+    - **Caranya:** `lower/fields.rs` membaca tabel doc resolver
+      (`Resolution::docs`, yang diisi langkah 1) dan memotong teksnya
+      dari file sumber yang dimuat, lalu menulisnya sebagai konstanta.
+      Itu terjadi sebelum backend bercabang, jadi Cranelift dan LLVM
+      sama; program yang tidak membaca `c.doc` tidak mendapat string
+      apa pun. Tipe dari dependency `path` jalan di debug dan release.
+    - **Modul inti `Doc`** (`lib/core/Doc.hex`): trait `Doc.Documented`
+      dengan fungsi `doc`, derive untuk variant saja (tanpa syarat pada
+      tipe di dalamnya), dan `Doc.of(nilai): option<string>`. Hanya
+      konstruktor terluar: `Doc.of(Wrap(Cart))` adalah doc `Wrap`.
+      `@deriving(Doc)` pada record adalah kesalahan compile.
+    - **Spec:** reference bagian 8 (`c.doc`, baris `@deriving(Doc)`),
+      stdlib bagian 3 (baris `Doc`).
+    - **Test:** e2e `doc_of_reads_the_doc_comment_of_a_constructor`
+      (satu baris, banyak baris, awalan `*`, doc kosong, payload, tipe
+      `opaque`, variant generik, modul lain, dependency) dan
+      `derives_written_in_hex_read_the_doc_of_a_constructor`; di
+      `check.rs`, `doc_of_needs_the_derive_on_a_variant`. Dijalankan
+      subagent juga dengan `HEX_E2E_RELEASE=1` (LLVM). `cargo test`
+      penuh: 1314 lolos, 1 gagal (test tree-sitter pada
+      `lib/hex/PageTest.hex`, T424, milik sesi lain). `bench/check.sh --stats-only`: tanpa regresi (`hex` release
+      dibangun ulang dulu, karena `target/release/hex` tidak ada).
+    - **Belum / celah:** kedua contoh di `Doc.hex` ditulis `hex ignore`
+      dan tidak dijalankan `hex test -std`: sebuah contoh adalah badan
+      fungsi, jadi tidak bisa mendeklarasikan tipe dengan
+      `@deriving(Doc)`, dan belum ada tipe stdlib yang memakainya.
+      Snapshot pesan kesalahannya memuat pesan compiler yang sudah
+      diketahui salah (nama trait kosong, "add `@deriving()`");
+      perbaikannya ada di branch `claude/relaxed-sanderson-afbda9`
+      (6c2c6b8), belum di-merge, dan snapshot itu akan berubah saat
+      merge.
   - [ ] **FV13b-3: `Formal`.** `~statusDoc`, `~actionDoc` dan
     `~errorDoc` di `Formal.verify`; artinya di halaman, `--json` dan
     pemain.

@@ -24038,6 +24038,200 @@ pub let main = (_args: array<string>): result<unit, string> => {
     insta::assert_snapshot!(run.stderr);
 }
 
+/// Builds the package `dir` with `hex build`, `--release` in the
+/// suite's release run, and runs its binary `name`; the directory goes.
+fn build_package_and_run(dir: &Path, name: &str) -> Run {
+    let built = build_command().current_dir(dir).output().unwrap();
+    let (_, stderr) = text(&built);
+    assert!(built.status.success(), "hex build failed:\n{stderr}");
+    let output = Command::new(dir.join(name))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .expect("the program runs");
+    let (stdout, stderr) = text(&output);
+    let _ = std::fs::remove_dir_all(dir);
+    Run {
+        status: output.status.code().unwrap_or(-1),
+        stdout,
+        stderr,
+    }
+}
+
+const DOC_ORDERS: &str = r#"/** The state of an order. */
+@deriving(Doc)
+pub type status =
+  /** Nothing is paid yet; the cart can still change. */
+  | Cart
+  | Paid
+  /**
+   * Shipped, with its tracking code.
+   *
+   * See `track`.
+   */
+  | Shipped(string)
+  /**
+    Returned, and why:
+      in the customer's words.
+  */
+  | Returned({why: string})
+  /**   */
+  | Lost
+
+/** Only this module builds one. */
+@deriving(Doc)
+pub opaque type ticket =
+  /** Opened by a customer. */
+  | Opened
+  | Closed
+
+pub let opened = Opened
+pub let ticketDoc = (t: ticket) => Doc.of(t)
+"#;
+
+const DOC_SHAPES: &str = r#"@deriving(Doc)
+pub type shape =
+  /** A point, with no size. */
+  | Dot
+  | Square(float)
+"#;
+
+const DOC_MAIN: &str = r#"@deriving(Doc)
+type box<'a> =
+  /** A box with one thing in it. */
+  | Full('a)
+  | Empty
+
+let show = (doc: option<string>) => Console.log(doc)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  show(Doc.of(Orders.Cart))
+  show(Doc.of(Orders.Paid))
+  show(Doc.of(Orders.Shipped("ab12")))
+  show(Doc.of(Orders.Returned({why: "too small"})))
+  show(Doc.of(Orders.Lost))
+  show(Orders.ticketDoc(Orders.opened))
+  show(Doc.of(Orders.opened))
+  show(Doc.of(Full(Orders.Paid)))
+  show(Doc.of(Full(1)))
+  let empty: box<string> = Empty
+  show(Doc.of(empty))
+  show(Doc.of(Side.Shapes.Dot))
+  show(Doc.of(Side.Shapes.Square(2.0)))
+  Ok()
+}
+"#;
+
+#[test]
+fn doc_of_reads_the_doc_comment_of_a_constructor() {
+    // FV13b, D267 (j), (aq): `Doc.of(value)`, a derive written in Hex in a core
+    // module, gives the doc comment of the outermost constructor of a
+    // value, as a hover shows it: on one line, on several, with `*` line
+    // starts, with a payload, of a generic variant, of a type of another
+    // module, of an opaque one, and of one in a dependency. Without one,
+    // or with an empty one, it is `None`.
+    let dir = test_package(
+        "doc-of",
+        &[
+            ("src/main.hex", DOC_MAIN),
+            ("src/Orders.hex", DOC_ORDERS),
+            (
+                "side/hex.toml",
+                "[package]\nname = \"side\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+            ),
+            ("side/src/Shapes.hex", DOC_SHAPES),
+        ],
+    );
+    let toml = std::fs::read_to_string(dir.join("hex.toml")).unwrap();
+    std::fs::write(
+        dir.join("hex.toml"),
+        format!("{toml}\n[dependencies]\nside = {{ path = \"side\" }}\n"),
+    )
+    .unwrap();
+    let run = build_package_and_run(&dir, "doc-of");
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        concat!(
+            "Some(\"Nothing is paid yet; the cart can still change.\")\n",
+            "None\n",
+            "Some(\"Shipped, with its tracking code.\\n\\nSee `track`.\")\n",
+            "Some(\"Returned, and why:\\n  in the customer's words.\")\n",
+            "None\n",
+            "Some(\"Opened by a customer.\")\n",
+            "Some(\"Opened by a customer.\")\n",
+            "Some(\"A box with one thing in it.\")\n",
+            "Some(\"A box with one thing in it.\")\n",
+            "None\n",
+            "Some(\"A point, with no size.\")\n",
+            "None\n",
+        )
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn derives_written_in_hex_read_the_doc_of_a_constructor() {
+    // FV13b, D267 (j), (aq): `c.doc` in a derive written in Hex, read as a
+    // property in `Constructors.list`, `find` and `match`, and with `c`
+    // used whole, as a `Constructors.constructor`; a type of another
+    // module and a generic one.
+    let run = run(
+        "derive_reads_doc",
+        r#"pub trait Described = {
+  let docs: Type.t<self> => array<(string, option<string>)>
+  let docOf: (Type.t<self>, string) => option<option<string>>
+  let whole: self => Constructors.constructor
+  let all: Type.t<self> => array<Constructors.constructor>
+}
+
+pub derive Described for variant = {
+  let docs = _ => Constructors.list(c => (c.name, c.doc))
+  let docOf = (_, name) => Constructors.find(name, c => c.doc)
+  let whole = value => Constructors.match(value, c => c)
+  let all = _ => Constructors.list(c => c)
+}
+
+@deriving(Described)
+type light<'a> =
+  /** Stop. */
+  | Red
+  /**
+   * Go, at
+   * a speed.
+   */
+  | Green('a)
+  | Off
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let w: Type.t<light<int>> = Type.make()
+  Console.log(Described.docs(w))
+  Console.log(Described.docOf(w, "Green"))
+  Console.log(Described.docOf(w, "Off"))
+  Console.log(Described.docOf(w, "Blue"))
+  let c = Described.whole(Green(3))
+  Console.log(`${c.name} ${Int.toString(c.index)} ${c.doc->Option.getOr("-")}`)
+  Console.log(Described.all(w)->Array.map(c => c.doc))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        concat!(
+            "[(\"Red\", Some(\"Stop.\")), (\"Green\", Some(\"Go, at\\na speed.\")), ",
+            "(\"Off\", None)]\n",
+            "Some(Some(\"Go, at\\na speed.\"))\n",
+            "Some(None)\n",
+            "None\n",
+            "Green 1 Go, at\na speed.\n",
+            "[Some(\"Stop.\"), Some(\"Go, at\\na speed.\"), None]\n",
+        )
+    );
+    assert_eq!(run.status, 0);
+}
+
 /// The types of a state for `Symmetry` (D267 (am)): every built-in type it
 /// supports, a recursive variant, a generic record with an optional field,
 /// and two groups of ids, members and orders.

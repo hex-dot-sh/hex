@@ -6,7 +6,8 @@ unrolled into code for each constructor of the type that asks for the
 derive, so nothing is left to read while the program runs.
 
 Inside the function, `c.name` is the constructor's name, `c.index` its
-place, `c.payload` what it carries: `None`, `Tuple` or `Record`, and
+place, `c.payload` what it carries: `None`, `Tuple` or `Record`, `c.doc`
+its doc comment without the markers, `Some` when it has one, and
 `c.attrs.x` an `option` of the derive's attribute `@x` on it. Its
 payload is read and built as fields: `Fields.map(c, f => ...)` and
 `Fields.fold(c, ...)` in `match`, and `Fields.build(c, f => ...)` and
@@ -36,10 +37,15 @@ What a constructor carries: nothing, values by position, or a record.
 pub type payload = None | Tuple | Record
 
 /**
-A constructor, as the functions of this module give it: `name`, `index`
-and `payload`.
+A constructor, as the functions of this module give it: `name`, `index`,
+`payload` and `doc`, the text of its doc comment.
 */
-pub type constructor = {name: string, index: int, payload: payload}
+pub type constructor = {
+  name: string,
+  index: int,
+  payload: payload,
+  doc: option<string>,
+}
 
 /**
 `match(value, c)` returns `c` of the constructor of `value`, in which

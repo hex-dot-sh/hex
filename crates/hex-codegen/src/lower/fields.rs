@@ -3,10 +3,10 @@
 //! abstract; here, where the type that asks for the derive is concrete, its
 //! function is inlined once for each field, with `'field` that field's
 //! type, or once for each constructor. `f.name`, `f.index`, `f.optional`,
-//! `c.name`, `c.index` and `c.payload` become constants, `f.value` reads
-//! the field and `f.type` is `()`, so nothing is left to reflect on while
-//! the program runs. `f` and `c` become records only where they are used
-//! as a whole.
+//! `c.name`, `c.index`, `c.payload` and `c.doc` become constants,
+//! `f.value` reads the field and `f.type` is `()`, so nothing is left to
+//! reflect on while the program runs. `f` and `c` become records only
+//! where they are used as a whole.
 
 use std::collections::{HashMap, HashSet};
 
@@ -55,6 +55,8 @@ pub(super) struct CtorAt {
     fields: Vec<FieldInfo>,
     /// The value it was matched in, for `Fields.map(c, ...)`.
     value: Option<VarId>,
+    /// Its definition, for `c.doc`.
+    def: DefId,
 }
 
 /// What the parameter of an inlined function is.
@@ -77,6 +79,16 @@ struct Unrolled<'e> {
 }
 
 impl Lowerer<'_> {
+    /// The doc comment of constructor `ctor` without its markers, as a
+    /// hover shows it, or `None` when it has none or the text is empty:
+    /// what `c.doc` gives. Every file the program loads is here, those of
+    /// dependencies and of the standard library too.
+    fn ctor_doc_text(&self, ctor: DefId) -> Option<String> {
+        let span = *self.res.docs.get(&ctor)?;
+        let text = hex_syntax::doc_text(self.file_of(span).slice(span));
+        (!text.is_empty()).then_some(text)
+    }
+
     /// The spans of the functions given to intrinsics, which are inlined
     /// and so never closures.
     pub(super) fn unrolled(&self) -> HashSet<Span> {
@@ -241,6 +253,7 @@ impl Builder<'_, '_> {
                 tag: self.cx.tags.get(&ctor).copied().unwrap_or(0),
                 fields,
                 value: None,
+                def: ctor,
             });
         }
         let ty = self.type_at(expr.span);
@@ -456,7 +469,7 @@ impl Builder<'_, '_> {
                     let ty = param_tys.last().cloned().unwrap_or(Type::Error);
                     let record = match &given {
                         Given::Field(at) => self.field_record(at, pattern.span),
-                        Given::Constructor(at) => self.ctor_record(at),
+                        Given::Constructor(at) => self.ctor_record(at, pattern.span),
                     };
                     self.bind_pattern(pattern, record, &ty);
                     // Still known, for `Fields.map(c, ...)` and `f.attrs`.
@@ -496,12 +509,28 @@ impl Builder<'_, '_> {
 
     /// `c` as a record of `Constructors.constructor`, for code that uses it
     /// whole.
-    fn ctor_record(&mut self, at: &CtorAt) -> VarId {
+    fn ctor_record(&mut self, at: &CtorAt, span: Span) -> VarId {
         let id = self.cx.string(&at.name);
         let name = self.let_(Ty::Obj, Value::Const(Const::Str(id)));
         let index = self.let_(I64, Value::Const(Const::Int(at.index as i128)));
         let payload = self.construct_fields(at.payload, Vec::new());
-        self.construct_fields(0, vec![name, index, payload])
+        let doc = self.ctor_doc(at, span);
+        self.construct_fields(0, vec![name, index, payload, doc])
+    }
+
+    /// `c.doc`: `Some` of the doc comment of the constructor at hand, or
+    /// `None`. The text is a constant, written into the program only
+    /// where `c.doc` is read or `c` is used whole.
+    fn ctor_doc(&mut self, at: &CtorAt, span: Span) -> VarId {
+        let ty = Type::Con(TyCon::Option, vec![Type::Con(TyCon::String, Vec::new())]);
+        match self.cx.ctor_doc_text(at.def) {
+            Some(doc) => {
+                let id = self.cx.string(&doc);
+                let text = self.let_(Ty::Obj, Value::Const(Const::Str(id)));
+                self.some_of(&ty, text, span)
+            }
+            None => self.none_of(&ty, span),
+        }
     }
 
     /// `f` as a record of `Fields.field` or `Fields.slot`, for code that
@@ -535,6 +564,7 @@ impl Builder<'_, '_> {
                 }
                 "index" => self.let_(I64, Value::Const(Const::Int(at.index as i128))),
                 "payload" => self.construct_fields(at.payload, Vec::new()),
+                "doc" => self.ctor_doc(&at, value.span),
                 _ => self.unit(),
             });
         }

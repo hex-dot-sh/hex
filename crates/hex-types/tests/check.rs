@@ -3283,6 +3283,21 @@ fn values_needs_the_derive_on_every_type_inside() {
 }
 
 #[test]
+fn doc_of_needs_the_derive_on_a_variant() {
+    // FV13b, D267 (j), (aq): `Doc.of` reads the doc comment of a constructor of
+    // a type with `@deriving(Doc)`; a record, or a variant without the
+    // derive, is an error where it is given, and so is the derive on a
+    // record.
+    insta::assert_snapshot!(dump(
+        "type point = {x: int}\n\
+         type status = /** Open. */ Open | Closed\n\
+         @deriving(Doc)\ntype pair = {a: int}\n\
+         let a = Doc.of({x: 1})\n\
+         let b = Doc.of(Open)\n"
+    ));
+}
+
+#[test]
 fn symmetry_needs_the_derive_on_every_type_inside() {
     // FV16b, D267 (am): `@deriving(Symmetry)` of the core module `Symmetry`
     // is written on every type inside a state; a type inside without it is
