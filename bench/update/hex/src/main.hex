@@ -19,12 +19,12 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   let port = args->Array.get(0)->Option.getOr("8080")->Int.parse->Option.getOr(8080)
   let app =
     Http.router()->Http.post("/update", req => {
-      let item =
+      let item: item =
         req->Http.Request.json?
-        ->itemFromJson
+        ->Json.fromJson
         ->Result.mapError(e => Http.InvalidJson(`${e}`))?
       let item = {...item, count: item.count + 1, name: `${item.name}!`}
-      Ok(Http.json(item->itemToJson))
+      Ok(Http.json(item))
     })
   Http.serve(app, ~port)->Error.context("serving")?
   Ok()

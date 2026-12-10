@@ -1,5 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
+assertion_line: 3392
 expression: "dump(r#\"pub trait Check = { let check: self => array<string> }\npub derive Check for record = {\n  @attribute\n  let bare = ()\n  @attribute(Field, Somewhere)\n  let odd = ()\n  @attribute(Field)\n  let noEq = ()\n  @attribute(Field)\n  let min: 'field => 'field = x => x\n  @attribute(Type)\n  let title: string => string = s => s\n  let check = value => Fields.map(value, f => {\n    let a = f.attrs.nope\n    let b = f.attrs.title\n    let c = self.attrs.Json.key\n    let d = f.attrs.Other.x\n    let e: option<int> = f.attrs.min\n    f.name\n  })\n}\npub trait Other = { let other: self => int }\npub derive Other for variant = {\n  @attribute(Constructor)\n  let x = ()\n  let other = _ => 0\n}\n\"#)"
 ---
 
@@ -43,13 +44,13 @@ error: `title` cannot be read here
    |
    = help: read it as `self.attrs.title`
 
-error: `Json` is not a derive written in Hex
-  --> test.hex:16:24
+error: `key` cannot be read here
+  --> test.hex:16:29
    |
 16 |     let c = self.attrs.Json.key
-   |                        ^^^^ its attributes cannot be read here
+   |                             ^^^ `@key` goes on a field, not on the type
    |
-   = help: `Json` is built into the compiler, and its attributes are read only by it
+   = help: read it as `f.attrs.key`, in a function given to `Fields`
 
 error: `Other` has no derive for a record
   --> test.hex:17:21

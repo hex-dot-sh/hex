@@ -462,8 +462,12 @@ fn definition_of_a_derive_and_of_its_attributes() {
     assert_eq!(text, "From");
     let (key, _) = place(source.find("Json.key").unwrap() + 1);
     assert!(key.ends_with("core/Json.hex"), "{key}");
-    let hover = hover(&analysis, source.find("Json").unwrap() as u32).expect("a module");
-    assert_eq!(hover.text, "module Json");
+    // `Json` is a derive written in Hex (T413): its hover is the head of
+    // the block for the type's shape.
+    let hover = hover(&analysis, source.find("Json").unwrap() as u32).expect("a derive");
+    assert_eq!(hover.text, "derive Codec for variant");
+    let origin = hover.origin.expect("its file");
+    assert!(origin.ends_with("core/Json.hex`"), "{origin}");
 }
 
 #[test]
@@ -480,7 +484,11 @@ fn definition_and_hover_of_a_short_attribute() {
     let name = analysis.file_name(def.file).unwrap();
     assert!(name.ends_with("core/Json.hex"), "{name}");
     let shown = hover(&analysis, key).expect("an attribute");
-    assert_eq!(shown.text, "attribute `@Json.key` of `@deriving(Json)`");
+    assert_eq!(shown.text, "@attribute(Field)\nlet key: string => string");
+    assert_eq!(
+        shown.origin.as_deref(),
+        Some("attribute `@Json.key` of `@deriving(Json)`")
+    );
     let get = source.find("get").unwrap() as u32;
     let def = definition(&analysis, get).expect("the derive of `@get`");
     let name = analysis.file_name(def.file).unwrap();

@@ -73,7 +73,6 @@ use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 pub mod derives;
 mod flags;
 mod fuzz;
-mod json;
 pub mod lambdas;
 mod reflect;
 mod schema;
@@ -148,12 +147,10 @@ pub struct Checked {
     /// Their fields as flags, after their attributes (D126, T140).
     pub flag_fields: HashMap<DefId, Vec<crate::types::FlagField>>,
     /// Types with `@deriving(Json)`, and the inline records of their
-    /// constructors, with the JSON form of each field of a record; a
-    /// variant has none (T61).
+    /// constructors, with the JSON key of each field of a record; a
+    /// variant has none (T413, D336 (1)). For `Fuzz` and `Flag`, whose
+    /// readers name the keys.
     pub json: HashMap<DefId, Vec<crate::types::JsonField>>,
-    /// The functions `@deriving(Json)` writes, with their type and whether
-    /// they write JSON (`toJson`) or read it (`fromJson`).
-    pub json_values: HashMap<DefId, (DefId, bool)>,
     /// Records with `@deriving(Sql)` and their columns (T132).
     pub sql: HashMap<DefId, Vec<crate::types::SqlField>>,
     /// The functions `@deriving(Sql)` writes, with their type and whether
@@ -678,7 +675,7 @@ impl Checker<'_> {
             let needs = match first {
                 Ok(Trait::Integer) => "an integer type".to_string(),
                 Ok(t) => format!("a type that implements `{}`", t.name()),
-                Err(t) => format!("a type that implements `{}`", self.res.def(t).name),
+                Err(t) => format!("a type that implements `{}`", self.res.trait_label(t)),
             };
             self.report(
                 Diagnostic::error("cannot tell which type this is", span)
@@ -764,9 +761,12 @@ impl Checker<'_> {
                 // A trait a derive implements is named as `@deriving` names
                 // it: `Http.Route` (D151).
                 let derive = self.res.derive_of(missing);
-                let trait_name = match derive {
-                    Some(derive) => derive.name().to_string(),
-                    None => self.res.def(missing).name.clone(),
+                let (trait_name, deriving) = match derive {
+                    Some(derive) => (derive.name().to_string(), derive.name().to_string()),
+                    None => (
+                        self.res.trait_label(missing),
+                        self.res.deriving_label(missing),
+                    ),
                 };
                 let rigid = self.is_rigid(&ty);
                 let message = if rigid {
@@ -796,7 +796,7 @@ impl Checker<'_> {
                     && matches!(self.subst.shallow(&ty), Type::Con(TyCon::Named(_), _))
                 {
                     // Nothing derives it for the type unasked (D152).
-                    format!("add `@deriving({trait_name})` above `type {name}`")
+                    format!("add `@deriving({deriving})` above `type {name}`")
                 } else if derive.is_some() && matches!(self.subst.shallow(&ty), Type::Fun(..)) {
                     // A constructor named without its payload (T210).
                     format!(
@@ -806,8 +806,17 @@ impl Checker<'_> {
                 } else if derive.is_some() {
                     // A derive's trait is for a type of one's own (T210).
                     format!(
-                        "`@deriving({trait_name})` goes above a type of your own; give a value \
+                        "`@deriving({deriving})` goes above a type of your own; give a value \
                          of one"
+                    )
+                } else if self.res.stdlib_files.contains(&self.res.def(missing).file)
+                    && !self.own_type(&ty)
+                {
+                    // Coherence: an `impl` lives in the module of the trait
+                    // or of the type, and neither is of this package.
+                    format!(
+                        "`{trait_name}` and `{name}` are both of the standard library, so no \
+                         `impl` can be written here; use a type that has `{trait_name}`"
                     )
                 } else {
                     // A trait with parameters gets a place for them (B7).
@@ -1113,6 +1122,19 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether an `impl` for `ty` may be written outside the standard
+    /// library: a named type of a package, or a type not known yet.
+    fn own_type(&mut self, ty: &Type) -> bool {
+        match self.subst.shallow(ty) {
+            Type::Con(TyCon::Named(id), _) => {
+                let file = self.res.def(id).file;
+                file != PRELUDE_FILE && !self.res.stdlib_files.contains(&file)
+            }
+            Type::Var(_) => true,
+            _ => false,
+        }
+    }
+
     fn is_rigid(&mut self, ty: &Type) -> bool {
         matches!(self.subst.shallow(ty), Type::Var(var) if self.subst.is_rigid(var))
     }
@@ -1342,7 +1364,6 @@ impl Checker<'_> {
         }
         self.type_vars.clear();
         self.derived_impl_heads(items);
-        self.json_impl_heads(items);
         if items
             .iter()
             .any(|item| matches!(item.kind, ItemKind::Impl { .. }))
@@ -1425,14 +1446,17 @@ impl Checker<'_> {
                         }
                         done.push(derive);
                         match derive {
-                            Derive::Json => self.derive_json(item, type_item),
                             Derive::Sql => self.derive_sql(item, type_item),
                             Derive::From => self.derive_from(type_item, span),
                             Derive::Flag => self.check_flags(type_item),
                             Derive::Route | Derive::Table => {
                                 self.derive_reflected(item, type_item, derive, span)
                             }
-                            // Its `impl` came with the heads.
+                            // Its `impl` came with the heads; `Json`
+                            // has its keys read too (T413).
+                            Derive::User(t) if self.res.is_json_codec(t) => {
+                                self.json_keys(item, type_item)
+                            }
                             Derive::User(_) => {}
                         }
                     }
@@ -2025,9 +2049,7 @@ impl Checker<'_> {
             ExprKind::Constructor(path) => path,
             ExprKind::Var(path) => {
                 let text = path.last().text.as_str();
-                let old = Derive::ALL.into_iter().find(|d| d.old_name() == text);
-                let diagnostic = if let Some(derive) = old {
-                    let new = derive.name();
+                let diagnostic = if let Some(new) = Derive::renamed(text) {
                     Diagnostic::error(format!("unknown derive `{text}`"), arg.span)
                         .with_label(format!("now written `{new}`"))
                         .with_help(format!(
@@ -2087,7 +2109,7 @@ impl Checker<'_> {
                          or implement it for this type with `impl {text} for ... = {{ ... }}` \
                          (§8)"
                     ))
-            } else if !stdlib && Derive::ALL.iter().any(|d| d.name() == def.name) {
+            } else if !stdlib && Derive::NAMES.contains(&def.name.as_str()) {
                 Diagnostic::error(format!("`{text}` is not a derive"), arg.span)
                     .with_label("a module of this package, which declares no derive")
                     .with_help(if def.name == "Json" {
@@ -2196,17 +2218,15 @@ impl Checker<'_> {
         }
         if !is_namespaced(decorator) {
             let first = segments[0].text.as_str();
-            let old = Derive::ALL.into_iter().find(|d| d.old_namespace() == first);
-            let diagnostic = match old {
-                Some(derive) if segments.len() == 2 => {
-                    let new = format!("@{}.{attribute}", derive.name());
-                    let help = if derives.iter().any(|(_, d, _)| *d == derive) {
+            let diagnostic = match Derive::renamed_namespace(first) {
+                Some(name) if segments.len() == 2 => {
+                    let new = format!("@{name}.{attribute}");
+                    let derived =
+                        (derives.iter()).any(|(_, d, _)| self.builtin_name(*d) == Some(name));
+                    let help = if derived {
                         format!("write `{new}`: an attribute is named after its derive (§8)")
                     } else {
-                        format!(
-                            "write `{new}`, with `@deriving({})` above the type",
-                            derive.name()
-                        )
+                        format!("write `{new}`, with `@deriving({name})` above the type")
                     };
                     Diagnostic::error(format!("`@{written}` belongs to no derive here"), span)
                         .with_label(format!("now written `{new}`"))
@@ -2248,6 +2268,17 @@ impl Checker<'_> {
         self.attribute_place(&written, namespace, derive, place, span);
     }
 
+    /// The name a derive that comes with Hex is written with, as
+    /// `Json` for the derive of `Json.Codec` (T413); `None` for one a
+    /// program or package wrote.
+    fn builtin_name(&self, derive: Derive) -> Option<&'static str> {
+        match derive {
+            Derive::User(t) if self.res.is_json_codec(t) => Some("Json"),
+            Derive::User(_) => None,
+            other => Some(other.name()),
+        }
+    }
+
     /// A short attribute, as `@key`, that no derive of the type has (D177).
     /// The help names the derives that have it, if any.
     fn short_attribute_unowned(
@@ -2257,18 +2288,21 @@ impl Checker<'_> {
         derives: &[(DefId, Derive, Span)],
         span: Span,
     ) {
-        let elsewhere: Vec<Derive> = Derive::ALL
-            .into_iter()
-            .filter(|d| d.has_attribute(attribute))
+        // `Json`, written in Hex, among the others (T413).
+        let json = (self.res.user_derives.values())
+            .filter(|d| d.trait_def.is_some_and(|t| self.res.is_json_codec(t)))
+            .any(|d| d.attributes.iter().any(|a| a.name == attribute));
+        let elsewhere: Vec<&str> = (json.then_some("Json").into_iter())
+            .chain(
+                (Derive::ALL.into_iter())
+                    .filter(|d| d.has_attribute(attribute))
+                    .map(Derive::name),
+            )
             .collect();
         let diagnostic = if !elsewhere.is_empty() {
-            let names: Vec<String> = elsewhere
-                .iter()
-                .map(|d| format!("`{}`", d.name()))
-                .collect();
-            let adds: Vec<String> = elsewhere
-                .iter()
-                .map(|d| format!("`@deriving({})`", d.name()))
+            let names: Vec<String> = elsewhere.iter().map(|d| format!("`{d}`")).collect();
+            let adds: Vec<String> = (elsewhere.iter())
+                .map(|d| format!("`@deriving({d})`"))
                 .collect();
             let label = if derives.is_empty() {
                 "this type has no derive".to_string()
@@ -2285,21 +2319,25 @@ impl Checker<'_> {
                 ))
         } else {
             // The attributes of the derives the type has, to choose from.
-            let mut known: Vec<String> = Vec::new();
+            // Those of a derive written in Hex, as `Json`, too (T413).
+            let mut own: Vec<String> = Vec::new();
             for (_, derive, _) in derives {
-                for schema in derive.attributes() {
-                    let name = format!("`@{}`", schema.name);
-                    if !known.contains(&name) {
-                        known.push(name);
+                let names: Vec<String> = match derive {
+                    Derive::User(t) => (self.res.derive_blocks(*t).iter())
+                        .flat_map(|b| b.attributes.iter().map(|a| a.name.clone()))
+                        .collect(),
+                    other => (other.attributes().iter())
+                        .map(|schema| schema.name.to_string())
+                        .collect(),
+                };
+                for name in names {
+                    if !own.contains(&name) {
+                        own.push(name);
                     }
                 }
             }
-            let near = closest(
-                attribute,
-                derives
-                    .iter()
-                    .flat_map(|(_, d, _)| d.attributes().iter().map(|schema| schema.name)),
-            );
+            let known: Vec<String> = own.iter().map(|name| format!("`@{name}`")).collect();
+            let near = closest(attribute, own.iter().map(String::as_str));
             let help = match (near, known.as_slice()) {
                 (Some(near), _) => format!("did you mean `@{near}`?"),
                 (None, []) => "Hex has `@deriving(...)`, `@noShow`, `@noEq` and `@noWildcard`, \

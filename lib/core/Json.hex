@@ -411,10 +411,11 @@ pub let parse = (source: string): result<t, decodeError> => {
 }
 
 /**
-A type that has a JSON form: `@deriving(Json)` implements it with the
-type's `toJson` and `fromJson`, and `Json.t` is its own form. A function
-that takes any such type, as `Http.json` and `Http.Request.jsonAs` do, is
-written `where 'a: Json.Codec` (D207).
+A type that has a JSON form. `@deriving(Json)` implements it for a record
+or a variant (reference §8), and `Json.t`, `string`, `bool`, every number,
+`array` and `option` have it already. A function that takes any such
+type, as `Http.json` and `Http.Request.jsonAs` do, is written
+`where 'a: Json.Codec` (D207); `Json.toJson` and `Json.fromJson` call it.
 
 ## Examples
 
@@ -439,11 +440,6 @@ pub trait Codec = {
   let toJson: self => t
   /** `fromJson(json)` reads `json` into the type, or says which field is wrong. */
   let fromJson: t => result<self, decodeError>
-}
-
-impl Codec for t = {
-  let toJson = (json: t): t => json
-  let fromJson = (json: t): result<t, decodeError> => Ok(json)
 }
 
 // Show of `decodeError` (D48).
@@ -565,15 +561,31 @@ let kind = (json: node): string =>
 let wrong = (expected: string, json: node): decodeError =>
   WrongType({path: "", expected, found: kind(json)})
 
+// `path` with `step` (`.title`, `[2]`) after its `$`, and a `$` in front
+// when it has none; a `step` that starts with `$` takes the place of that
+// `$`. A derived reader gives its errors a path from `$` (T413).
+let placed = (path: string, step: string): string => {
+  let rest = if String.startsWith(path, "$") {
+    String.slice(path, 1, String.length(path))
+  } else {
+    path
+  }
+  if String.startsWith(step, "$") { `${step}${rest}` } else { `$${step}${rest}` }
+}
+
+// `step` in front of `path`, or after its `$` when it has one.
+let within = (path: string, step: string): string =>
+  if String.startsWith(path, "$") { placed(path, step) } else { `${step}${path}` }
+
 // `error` with `step` (`.title`, `[2]`, `$`) in front of its path.
 let inside = (error: decodeError, step: string): decodeError =>
   switch error {
   | Syntax(_) => error
-  | MissingField({path, field}) => MissingField({path: `${step}${path}`, field})
+  | MissingField({path, field}) => MissingField({path: within(path, step), field})
   | WrongType({path, expected, found}) =>
-    WrongType({path: `${step}${path}`, expected, found})
+    WrongType({path: within(path, step), expected, found})
   | UnknownVariant({path, tag}) =>
-    UnknownVariant({path: `${step}${path}`, tag})
+    UnknownVariant({path: within(path, step), tag})
   }
 
 let fieldError = (error: decodeError, key: string): decodeError =>
@@ -979,3 +991,556 @@ let itemAt = (
   }
 
 let unknownTag = (tag: string): decodeError => UnknownVariant({path: "", tag})
+
+impl Codec for t = {
+  let toJson = (json: t): t => json
+  let fromJson = (json: t): result<t, decodeError> => Ok(json)
+}
+impl Codec for int = {
+  let toJson = (value: int): t => int(value)
+  let fromJson = (json: t): result<int, decodeError> => intAt(json)
+}
+impl Codec for float = {
+  let toJson = (value: float): t => float(value)
+  let fromJson = (json: t): result<float, decodeError> => floatAt(json)
+}
+impl Codec for i8 = {
+  let toJson = (value: i8): t => i8(value)
+  let fromJson = (json: t): result<i8, decodeError> => i8At(json)
+}
+impl Codec for i16 = {
+  let toJson = (value: i16): t => i16(value)
+  let fromJson = (json: t): result<i16, decodeError> => i16At(json)
+}
+impl Codec for i32 = {
+  let toJson = (value: i32): t => i32(value)
+  let fromJson = (json: t): result<i32, decodeError> => i32At(json)
+}
+impl Codec for i64 = {
+  let toJson = (value: i64): t => i64(value)
+  let fromJson = (json: t): result<i64, decodeError> => i64At(json)
+}
+impl Codec for u8 = {
+  let toJson = (value: u8): t => u8(value)
+  let fromJson = (json: t): result<u8, decodeError> => u8At(json)
+}
+impl Codec for u16 = {
+  let toJson = (value: u16): t => u16(value)
+  let fromJson = (json: t): result<u16, decodeError> => u16At(json)
+}
+impl Codec for u32 = {
+  let toJson = (value: u32): t => u32(value)
+  let fromJson = (json: t): result<u32, decodeError> => u32At(json)
+}
+impl Codec for u64 = {
+  let toJson = (value: u64): t => u64(value)
+  let fromJson = (json: t): result<u64, decodeError> => u64At(json)
+}
+impl Codec for i128 = {
+  let toJson = (value: i128): t => i128(value)
+  let fromJson = (json: t): result<i128, decodeError> => i128At(json)
+}
+impl Codec for u128 = {
+  let toJson = (value: u128): t => u128(value)
+  let fromJson = (json: t): result<u128, decodeError> => u128At(json)
+}
+impl Codec for f32 = {
+  let toJson = (value: f32): t => f32(value)
+  let fromJson = (json: t): result<f32, decodeError> => f32At(json)
+}
+impl Codec for bool = {
+  let toJson = (value: bool): t => bool(value)
+  let fromJson = (json: t): result<bool, decodeError> => boolAt(json)
+}
+impl Codec for string = {
+  let toJson = (value: string): t => string(value)
+  let fromJson = (json: t): result<string, decodeError> => textAt(json)
+}
+impl Codec for array<'a> where 'a: Codec = {
+  let toJson = (xs: array<'a>): t => List(xs->Array.map(Codec.toJson))
+  let fromJson = (json: t): result<array<'a>, decodeError> =>
+    arrayAt(json, Codec.fromJson)
+}
+impl Codec for option<'a> where 'a: Codec = {
+  let toJson = (value: option<'a>): t =>
+    switch value {
+    | Some(x) => Codec.toJson(x)
+    | None => Null
+    }
+  let fromJson = (json: t): result<option<'a>, decodeError> =>
+    optionAt(json, Codec.fromJson)
+}
+
+// A constructor without a payload: its name.
+let named = (name: string): t => Text(name)
+
+// A number as digits in a string: `@string` (reference §8). `i128` and
+// `u128` are digits in a string already.
+trait Digits = {
+  let toText: self => t
+  let fromText: t => result<self, decodeError>
+}
+
+impl Digits for int = {
+  let toText = (value: int): t => intText(value)
+  let fromText = (json: t): result<int, decodeError> => intTextAt(json)
+}
+impl Digits for float = {
+  let toText = (value: float): t => floatText(value)
+  let fromText = (json: t): result<float, decodeError> => floatTextAt(json)
+}
+impl Digits for i8 = {
+  let toText = (value: i8): t => i8Text(value)
+  let fromText = (json: t): result<i8, decodeError> => i8TextAt(json)
+}
+impl Digits for i16 = {
+  let toText = (value: i16): t => i16Text(value)
+  let fromText = (json: t): result<i16, decodeError> => i16TextAt(json)
+}
+impl Digits for i32 = {
+  let toText = (value: i32): t => i32Text(value)
+  let fromText = (json: t): result<i32, decodeError> => i32TextAt(json)
+}
+impl Digits for i64 = {
+  let toText = (value: i64): t => i64Text(value)
+  let fromText = (json: t): result<i64, decodeError> => i64TextAt(json)
+}
+impl Digits for u8 = {
+  let toText = (value: u8): t => u8Text(value)
+  let fromText = (json: t): result<u8, decodeError> => u8TextAt(json)
+}
+impl Digits for u16 = {
+  let toText = (value: u16): t => u16Text(value)
+  let fromText = (json: t): result<u16, decodeError> => u16TextAt(json)
+}
+impl Digits for u32 = {
+  let toText = (value: u32): t => u32Text(value)
+  let fromText = (json: t): result<u32, decodeError> => u32TextAt(json)
+}
+impl Digits for u64 = {
+  let toText = (value: u64): t => u64Text(value)
+  let fromText = (json: t): result<u64, decodeError> => u64TextAt(json)
+}
+impl Digits for i128 = {
+  let toText = (value: i128): t => i128(value)
+  let fromText = (json: t): result<i128, decodeError> => i128At(json)
+}
+impl Digits for u128 = {
+  let toText = (value: u128): t => u128(value)
+  let fromText = (json: t): result<u128, decodeError> => u128At(json)
+}
+impl Digits for f32 = {
+  let toText = (value: f32): t => f32Text(value)
+  let fromText = (json: t): result<f32, decodeError> => f32TextAt(json)
+}
+impl Digits for option<'a> where 'a: Digits = {
+  let toText = (value: option<'a>): t =>
+    switch value {
+    | Some(x) => Digits.toText(x)
+    | None => Null
+    }
+  let fromText = (json: t): result<option<'a>, decodeError> =>
+    optionAt(json, Digits.fromText)
+}
+
+// What `@string` gives a derive: the writer and reader of a number as
+// digits.
+type digits<'a> = {write: 'a => t, read: t => result<'a, decodeError>}
+
+// `@deriving(Json)` (T413, D329): `Codec` derived in Hex. A derived reader
+// gives its errors a path from `$`; the reader of a field puts its own
+// step after that `$` (`under`) only when an error comes back, so a read
+// that succeeds builds no path (T255).
+
+
+let under = (error: decodeError, step: string): decodeError =>
+  switch error {
+  | Syntax(_) => error
+  | MissingField({path, field}) => MissingField({path: placed(path, step), field})
+  | WrongType({path, expected, found}) =>
+    WrongType({path: placed(path, step), expected, found})
+  | UnknownVariant({path, tag}) => UnknownVariant({path: placed(path, step), tag})
+  }
+
+// `name` in the case `@case` names; field names are camelCase.
+let renamed = (name: string, case: string): string => {
+  let separator = switch case {
+  | "snake_case" => "_"
+  | "kebab-case" => "-"
+  | _ => ""
+  }
+  if separator == "" { return name }
+  let mut out = ""
+  let mut first = true
+  for c in String.chars(name) {
+    if !first && c >= 'A' && c <= 'Z' { out = `${out}${separator}` }
+    out = `${out}${c}`
+    first = false
+  }
+  String.toLowerCase(out)
+}
+
+pub derive Codec for record where 'field: Codec = {
+  @attribute(Type)
+  let case = (name: string): string => name
+  @attribute(Field)
+  let key = (name: string): string => name
+  @attribute(OptionalField)
+  let skip = ()
+  @attribute(Field)
+  let default = (value: 'field): 'field => value
+  @attribute(Field)
+  let string = (): digits<'field> where 'field: Digits =>
+    {write: Digits.toText, read: Digits.fromText}
+
+  let toJson = value =>
+    Fields.fold(
+      value,
+      members(),
+      (acc, f) => {
+        let key = switch f.attrs.key {
+        | Some(k) => k
+        | None =>
+          switch self.attrs.case {
+          | Some(c) => renamed(f.name, c)
+          | None => f.name
+          }
+        }
+        let json = switch f.attrs.string {
+        | Some(d) => d.write(f.value)
+        | None => Codec.toJson(f.value)
+        }
+        put(acc, key, json)
+      },
+      ~optional=(acc, f) =>
+        switch (f.attrs.skip, f.value) {
+        | (Some(_), _) | (None, None) => acc
+        | (None, Some(x)) => {
+          let key = switch f.attrs.key {
+          | Some(k) => k
+          | None =>
+            switch self.attrs.case {
+            | Some(c) => renamed(f.name, c)
+            | None => f.name
+            }
+          }
+          let json = switch f.attrs.string {
+          | Some(d) => d.write(f.value)
+          | None => Codec.toJson(x)
+          }
+          put(acc, key, json)
+        }
+        },
+    )->finish
+
+  let fromJson = json => {
+    let fields = switch json {
+    | Fields(fields) => fields
+    | other =>
+      return Error(WrongType({path: "$", expected: "object", found: kind(other)}))
+    }
+    let mut cursor = 0
+    Fields.tryBuild(
+      f => {
+        let key = switch f.attrs.key {
+        | Some(k) => k
+        | None =>
+          switch self.attrs.case {
+          | Some(c) => renamed(f.name, c)
+          | None => f.name
+          }
+        }
+        let found = find(fields, key, cursor)
+        cursor = advance(found, cursor)
+        if found < 0 {
+          return switch f.attrs.default {
+          | Some(value) => Ok(value)
+          | None => Error(MissingField({path: "$", field: key}))
+          }
+        }
+        // Each read is matched where it is made, so that a reader of a
+        // number or a string gives its result unboxed (T249).
+        let item = valueAt(fields, found)
+        switch f.attrs.string {
+        | Some(d) =>
+          switch d.read(item) {
+          | Ok(v) => Ok(v)
+          | Error(e) => Error(under(e, `.${key}`))
+          }
+        | None =>
+          switch Codec.fromJson(item) {
+          | Ok(v) => Ok(v)
+          | Error(e) => Error(under(e, `.${key}`))
+          }
+        }
+      },
+      ~optional=f => {
+        if Option.isSome(f.attrs.skip) { return Ok(None) }
+        let key = switch f.attrs.key {
+        | Some(k) => k
+        | None =>
+          switch self.attrs.case {
+          | Some(c) => renamed(f.name, c)
+          | None => f.name
+          }
+        }
+        let found = find(fields, key, cursor)
+        cursor = advance(found, cursor)
+        if found < 0 { return Ok(None) }
+        switch valueAt(fields, found) {
+        | Null => Ok(None)
+        | item =>
+          switch f.attrs.string {
+          | Some(d) =>
+            switch d.read(item) {
+            | Error(e) => Error(under(e, `.${key}`))
+            | read => read
+            }
+          | None =>
+            switch Codec.fromJson(item) {
+            | Ok(x) => Ok(Some(x))
+            | Error(e) => Error(under(e, `.${key}`))
+            }
+          }
+        }
+      },
+    )
+  }
+}
+
+pub derive Codec for variant where 'field: Codec = {
+  @attribute(Type)
+  let case = (name: string): string => name
+  @attribute(Field)
+  let key = (name: string): string => name
+  @attribute(OptionalField)
+  let skip = ()
+  @attribute(Field)
+  let default = (value: 'field): 'field => value
+  @attribute(Field)
+  let string = (): digits<'field> where 'field: Digits =>
+    {write: Digits.toText, read: Digits.fromText}
+
+  let toJson = value =>
+    Constructors.match(
+      value,
+      c =>
+        switch c.payload {
+        | Constructors.None => named(c.name)
+        | Constructors.Tuple =>
+          if Array.length(Fields.list(c, f => f.index)) == 1 {
+            tagged(c.name, Fields.fold(c, Null, (_, f) => Codec.toJson(f.value)))
+          } else {
+            tagged(c.name, List(Fields.map(c, f => Codec.toJson(f.value))))
+          }
+        | Constructors.Record =>
+          tagged(
+            c.name,
+            Fields.fold(
+              c,
+              members(),
+              (acc, f) => {
+                let key = switch f.attrs.key {
+                | Some(k) => k
+                | None =>
+                  switch self.attrs.case {
+                  | Some(c) => renamed(f.name, c)
+                  | None => f.name
+                  }
+                }
+                let json = switch f.attrs.string {
+                | Some(d) => d.write(f.value)
+                | None => Codec.toJson(f.value)
+                }
+                put(acc, key, json)
+              },
+              ~optional=(acc, f) =>
+                switch (f.attrs.skip, f.value) {
+                | (Some(_), _) | (None, None) => acc
+                | (None, Some(x)) => {
+                  let key = switch f.attrs.key {
+                  | Some(k) => k
+                  | None =>
+                    switch self.attrs.case {
+                    | Some(c) => renamed(f.name, c)
+                    | None => f.name
+                    }
+                  }
+                  let json = switch f.attrs.string {
+                  | Some(d) => d.write(f.value)
+                  | None => Codec.toJson(x)
+                  }
+                  put(acc, key, json)
+                }
+                },
+            )->finish,
+          )
+        },
+    )
+
+  let fromJson = json => {
+    // The tag read here, not through `tagAt`: a constructor without a
+    // payload is a string, read without a `result` around it.
+    let (tag, value) = switch json {
+    | Text(tag) => (tag, None)
+    | Fields(fields) =>
+      switch lookup(fields, "tag") {
+      | Some(Text(tag)) => (tag, lookup(fields, "value"))
+      | Some(other) => return Error(under(inside(wrong("string", other), ".tag"), "$"))
+      | None => return Error(under(missing("tag"), "$"))
+      }
+    | other => return Error(under(wrong("string or object", other), "$"))
+    }
+    {
+      // `None` when no constructor is named `tag`.
+      switch Constructors.find(
+        tag,
+        c => {
+          switch c.payload {
+          | Constructors.None => Fields.tryBuild(c, _ => Error(unknownTag("")))
+          | Constructors.Tuple => {
+            let count = Array.length(Fields.list(c, f => f.index))
+            if count == 1 {
+              Fields.tryBuild(c, _ => {
+                let Some(item) = value else {
+                  return Error(MissingField({path: "$", field: "value"}))
+                }
+                let read = Codec.fromJson(item)
+                switch read {
+                | Ok(v) => Ok(v)
+                | Error(e) => Error(under(e, ".value"))
+                }
+              })
+            } else {
+              switch payloadItems(value, count) {
+              | Error(e) => Error(under(e, "$"))
+              | Ok(items) =>
+                Fields.tryBuild(c, f => {
+                  let read = Codec.fromJson(items[f.index])
+                  switch read {
+                  | Ok(v) => Ok(v)
+                  | Error(e) => Error(under(e, `.value[${f.index}]`))
+                  }
+                })
+              }
+            }
+          }
+          | Constructors.Record =>
+            switch value {
+            | None => Error(MissingField({path: "$", field: "value"}))
+            | Some(Fields(fields)) => {
+              let mut cursor = 0
+              Fields.tryBuild(
+                c,
+                f => {
+                  let key = switch f.attrs.key {
+                  | Some(k) => k
+                  | None =>
+                    switch self.attrs.case {
+                    | Some(c) => renamed(f.name, c)
+                    | None => f.name
+                    }
+                  }
+                  let found = find(fields, key, cursor)
+                  cursor = advance(found, cursor)
+                  if found < 0 {
+                    return switch f.attrs.default {
+                    | Some(value) => Ok(value)
+                    | None => Error(MissingField({path: "$.value", field: key}))
+                    }
+                  }
+                  // Each read is matched where it is made, so that a reader of a
+                  // number or a string gives its result unboxed (T249).
+                  let item = valueAt(fields, found)
+                  switch f.attrs.string {
+                  | Some(d) =>
+                    switch d.read(item) {
+                    | Ok(v) => Ok(v)
+                    | Error(e) => Error(under(e, `.value.${key}`))
+                    }
+                  | None =>
+                    switch Codec.fromJson(item) {
+                    | Ok(v) => Ok(v)
+                    | Error(e) => Error(under(e, `.value.${key}`))
+                    }
+                  }
+                },
+                ~optional=f => {
+                  if Option.isSome(f.attrs.skip) { return Ok(None) }
+                  let key = switch f.attrs.key {
+                  | Some(k) => k
+                  | None =>
+                    switch self.attrs.case {
+                    | Some(c) => renamed(f.name, c)
+                    | None => f.name
+                    }
+                  }
+                  let found = find(fields, key, cursor)
+                  cursor = advance(found, cursor)
+                  if found < 0 { return Ok(None) }
+                  switch valueAt(fields, found) {
+                  | Null => Ok(None)
+                  | item =>
+                    switch f.attrs.string {
+                    | Some(d) =>
+                      switch d.read(item) {
+                      | Error(e) => Error(under(e, `.value.${key}`))
+                      | read => read
+                      }
+                    | None =>
+                      switch Codec.fromJson(item) {
+                      | Ok(x) => Ok(Some(x))
+                      | Error(e) => Error(under(e, `.value.${key}`))
+                      }
+                    }
+                  }
+                },
+              )
+            }
+            | Some(other) =>
+              Error(
+                WrongType({path: "$.value", expected: "object", found: kind(other)}),
+              )
+            }
+          }
+        },
+      ) {
+      | Some(Ok(v)) => Ok(v)
+      | Some(Error(e)) => Error(e)
+      | None => Error(UnknownVariant({path: "$", tag}))
+      }
+    }
+  }
+}
+
+/**
+`toJson(value)` returns the JSON form of `value`, of any type with a
+`Codec`: one with `@deriving(Json)`, or a built-in one (D329).
+
+## Examples
+
+```hex
+Json.print(Json.toJson([1, 2])) == "[1,2]"
+Json.print(Json.toJson(Some("a"))) == "\"a\""
+```
+*/
+pub let toJson = (value: 'a): t where 'a: Codec => Codec.toJson(value)
+
+/**
+`fromJson(json)` reads `json` into the type the result is used as, or
+returns where it is wrong, with a path from `$` (D329).
+
+## Examples
+
+```hex
+let n: result<int, Json.decodeError> = Json.fromJson(Json.int(3))
+n == Ok(3)
+let xs: result<array<int>, Json.decodeError> = Json.fromJson(Json.int(3))
+xs == Error(Json.WrongType({path: "$", expected: "array", found: "number"}))
+```
+*/
+pub let fromJson = (json: t): result<'a, decodeError> where 'a: Codec =>
+  switch Codec.fromJson(json) {
+  | Error(e) => Error(under(e, "$"))
+  | read => read
+  }

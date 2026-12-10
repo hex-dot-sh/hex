@@ -629,21 +629,6 @@ impl Builder<'_, '_> {
             let address = self.let_(U64, Value::FuncAddr(code));
             return self.construct_fields(0, vec![address]);
         }
-        if let Some(&(ty, writes)) = self.cx.checked.json_values.get(&id) {
-            // `Json.array(todos, Todo.toJson)`: the derived function's code.
-            let func = self.cx.json_function(ty, writes, expr.span);
-            let param = if writes {
-                self.cx.ty(
-                    &Type::Con(hex_types::TyCon::Named(ty), Vec::new()),
-                    expr.span,
-                )
-            } else {
-                Ty::Obj
-            };
-            let code = self.cx.function_code(func, &[param], Ty::Obj);
-            let address = self.let_(U64, Value::FuncAddr(code));
-            return self.construct_fields(0, vec![address]);
-        }
         if let Some(&(ty, writes)) = self.cx.checked.sql_values.get(&id) {
             // `users->Array.map(userToSql)`: the derived function's code.
             let func = self.cx.sql_function(ty, writes, expr.span);

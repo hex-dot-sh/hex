@@ -338,8 +338,8 @@ fn con_traits(con: TyCon) -> Traits {
     }
 }
 
-/// How `@deriving(Json)` writes and reads one field of a record (T61).
-#[derive(Clone, Debug, PartialEq)]
+/// The JSON key of one field of a record with `@deriving(Json)` (T413).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JsonField {
     /// The field's name in Hex.
     pub name: String,
@@ -347,10 +347,6 @@ pub struct JsonField {
     pub key: String,
     /// `@Json.skip`: never written, and read as `None`.
     pub skip: bool,
-    /// `@Json.default(value)`: the value when the key is missing.
-    pub default: Option<JsonDefault>,
-    /// `@Json.string`: a number sent as a string.
-    pub as_string: bool,
 }
 
 /// A field of a record with `@deriving(Sql)` (T132).
@@ -360,15 +356,6 @@ pub struct SqlField {
     pub name: String,
     /// Its column, after `@Sql.case` and `@Sql.column`.
     pub column: String,
-}
-
-/// The literal of a `@Json.default`.
-#[derive(Clone, Debug, PartialEq)]
-pub enum JsonDefault {
-    Int(i128),
-    Float(f64),
-    Bool(bool),
-    String(String),
 }
 
 /// Whether `ty` holds a function: directly, inside its arguments, or

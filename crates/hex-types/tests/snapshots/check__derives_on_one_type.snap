@@ -1,6 +1,7 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"@deriving(Sql)\\n@deriving(Json)\\ntype a = {id: int}\\n\\\n         let both = (v: a) => (aToJson(v), aToSql(v))\\n\\\n         @deriving(Json, Sql)\\ntype b = {id: int, tags: array<string>}\\n\\\n         let one = (v: b) => bToJson(v)\\n\\\n         @deriving(Json, Sql)\\n@deriving(Json)\\ntype c = {id: int}\\n\\\n         @Sql.case(\\\"snake_case\\\")\\n@deriving(Json)\\ntype d = {@Json.key(\\\"y\\\") x: int, @Sql.column(\\\"z\\\") w: int}\\n\\\n         @deriving(Json)\\n@Json.key(\\\"t\\\")\\ntype e = {@Json.case(\\\"snake_case\\\") x: int}\\n\\\n         type dbError = Timeout\\n\\\n         @deriving(From)\\ntype appError = Db(dbError)\\n\\\n         impl From<string> for appError = {\\n  let from = _ => Db(Timeout)\\n}\\n\")"
+assertion_line: 2414
+expression: "dump(\"@deriving(Sql)\\n@deriving(Json)\\ntype a = {id: int}\\n\\\n         let both = (v: a) => (Json.toJson(v), aToSql(v))\\n\\\n         @deriving(Json, Sql)\\ntype b = {id: int, tags: array<string>}\\n\\\n         let one = (v: b) => Json.toJson(v)\\n\\\n         @deriving(Json, Sql)\\n@deriving(Json)\\ntype c = {id: int}\\n\\\n         @Sql.case(\\\"snake_case\\\")\\n@deriving(Json)\\ntype d = {@Json.key(\\\"y\\\") x: int, @Sql.column(\\\"z\\\") w: int}\\n\\\n         @deriving(Json)\\n@Json.key(\\\"t\\\")\\ntype e = {@Json.case(\\\"snake_case\\\") x: int}\\n\\\n         type dbError = Timeout\\n\\\n         @deriving(From)\\ntype appError = Db(dbError)\\n\\\n         impl From<string> for appError = {\\n  let from = _ => Db(Timeout)\\n}\\n\")"
 ---
 both: a => (Json.t, array<(string, Sql.value)>)
 one: b => Json.t
@@ -53,7 +54,7 @@ error: `@Json.case` goes on the type
 16 | type e = {@Json.case("snake_case") x: int}
    |           ^^^^^^^^^^^^^^^^^^^^^^^^ not on a field
    |
-   = help: write `@Json.case` on the line above the type
+   = help: write `@Json.case(...)` on the line above the type
 
 error: `From` is both derived and implemented by hand for `appError`
   --> test.hex:20:6

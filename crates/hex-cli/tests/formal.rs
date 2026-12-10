@@ -708,7 +708,7 @@ fn no_wildcard_holds_step_to_naming_each_constructor() {
     };
     let tests = "let isOpen = (s: state) =>\n  switch s {\n  | Open => true\n  | _ => false\n  }\n\n\
                  let testStep = () => {\n  Test.equal(step(Closed, Push)->Result.map(isOpen), Ok(true))\n  \
-                 Test.equal(Json.print(stateToJson(Locked)), \"\\\"Locked\\\"\")\n}\n";
+                 Test.equal(Json.print(Json.toJson(Locked)), \"\\\"Locked\\\"\")\n}\n";
     let wild = door("| _");
     let dir = package(
         "formal-no-wildcard",

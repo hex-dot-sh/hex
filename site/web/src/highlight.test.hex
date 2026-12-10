@@ -311,14 +311,16 @@ let testTheExamplesOfTheDocCommentsAreKeptWhole = () => {
     Test.fatal(`${path} is not JSON: ${e}`)
     {version: 0, modules: []}
   }
-  | Ok(json) =>
-    switch docFileFromJson(json) {
+  | Ok(json) => {
+    let read: result<docFile, Json.decodeError> = Json.fromJson(json)
+    switch read {
     | Error(e) => {
       Test.fatal(`${path} is not the doc.json of D211: ${e}`)
       {version: 0, modules: []}
     }
     | Ok(file) => file
     }
+  }
   }
   Test.equal(file.version, 1)
   // The doc comments of the modules and of their items.

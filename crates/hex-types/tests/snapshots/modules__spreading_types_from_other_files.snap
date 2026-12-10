@@ -1,9 +1,9 @@
 ---
 source: crates/hex-types/tests/modules.rs
-assertion_line: 471
+assertion_line: 591
 expression: "program(\"type admin = {...Users.user, perms: array<string>}\\n\\\n         type secret = {...Users.token, note: string}\\n\\\n         let ada: admin = {id: 1, name: \\\"Ada\\\", perms: []}\\n\",\n&[(\"users.hex\",\n\"pub type user = {id: int, @Json.key(\\\"full_name\\\") name: string}\\n\\\n             pub opaque type token = {value: string}\\n\",)],)"
 ---
-loaded: [core/prelude.hex, core/Array.hex, core/Char.hex, core/Option.hex, core/String.hex, core/integer.hex, core/integer.hex, core/Math.hex, core/float.hex, core/Map.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/float.hex, core/integer.hex, core/integer.hex, core/Bytes.hex, core/Result.hex, core/Json.hex, users.hex]
+loaded: [core/prelude.hex, core/Array.hex, core/Char.hex, core/Option.hex, core/String.hex, core/integer.hex, core/integer.hex, core/Math.hex, core/float.hex, core/Map.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/float.hex, core/integer.hex, core/integer.hex, core/Bytes.hex, core/Result.hex, core/Fields.hex, core/Constructors.hex, core/Json.hex, users.hex]
 ada: admin
 
 error: `@Json.key` belongs to no derive here

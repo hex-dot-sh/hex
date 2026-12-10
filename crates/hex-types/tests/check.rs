@@ -1168,11 +1168,28 @@ fn json_deriving_signatures() {
         "@deriving(Json)\ntype t = {id: int, title: string}\n\
          @deriving(Json)\ntype patch = {title?: string}\n\
          @deriving(Json)\ntype rec tree = Leaf | Node(tree, int, tree)\n\
-         let write = toJson\n\
-         let read = fromJson\n\
-         let patched = patchFromJson(Json.null)\n\
-         let all = (xs: array<t>) => Json.array(xs, toJson)\n\
-         let leaf = treeToJson(Leaf)\n"
+         let write = (v: t) => Json.toJson(v)\n\
+         let read = (j: Json.t): result<t, Json.decodeError> => Json.fromJson(j)\n\
+         let patched: result<patch, Json.decodeError> = Json.fromJson(Json.null)\n\
+         let all = (xs: array<t>) => Json.toJson(xs)\n\
+         let leaf = Json.toJson(Leaf)\n"
+    ));
+}
+
+#[test]
+fn json_named_functions_are_gone() {
+    // D329 (T413): `@deriving(Json)` writes no functions by name; the old
+    // spelling is an error that names `Json.toJson` or `Json.fromJson`.
+    insta::assert_snapshot!(dump(
+        "@deriving(Json)\ntype t = {id: int}\n\
+         @deriving(Json)\ntype user = {name: string}\n\
+         module Todo = {\n  @deriving(Json)\n  pub type t = {title: string}\n}\n\
+         let a = toJson({id: 1})\n\
+         let b = fromJson(Json.null)\n\
+         let c = userToJson({name: \"Ada\"})\n\
+         let d = userFromJson(Json.null)\n\
+         let e = Todo.toJson\n\
+         let f = Todo.createFromJson\n"
     ));
 }
 
@@ -1892,8 +1909,8 @@ fn no_wildcard_placement_errors() {
          @noEq\n\
          pub opaque type kind = Small | Large(int)\n\
          let size = (k: kind) => switch k {\n  | Small => 0\n  | Large(n) => n\n}\n\
-         let text = (k: kind) => kindToJson(k)\n\
-         let back = (j: Json.t) => kindFromJson(j)\n"
+         let text = (k: kind) => Json.toJson(k)\n\
+         let back = (j: Json.t): result<kind, Json.decodeError> => Json.fromJson(j)\n"
     ));
 }
 
@@ -2396,9 +2413,9 @@ fn derives_on_one_type() {
     // `impl` of the same trait by hand are errors.
     insta::assert_snapshot!(dump(
         "@deriving(Sql)\n@deriving(Json)\ntype a = {id: int}\n\
-         let both = (v: a) => (aToJson(v), aToSql(v))\n\
+         let both = (v: a) => (Json.toJson(v), aToSql(v))\n\
          @deriving(Json, Sql)\ntype b = {id: int, tags: array<string>}\n\
-         let one = (v: b) => bToJson(v)\n\
+         let one = (v: b) => Json.toJson(v)\n\
          @deriving(Json, Sql)\n@deriving(Json)\ntype c = {id: int}\n\
          @Sql.case(\"snake_case\")\n@deriving(Json)\ntype d = {@Json.key(\"y\") x: int, @Sql.column(\"z\") w: int}\n\
          @deriving(Json)\n@Json.key(\"t\")\ntype e = {@Json.case(\"snake_case\") x: int}\n\
@@ -2443,7 +2460,7 @@ type options = {@short("p") @Flag.help("the port") port: int, @name("max-conn") 
 @Sql.case("snake_case")
 type both = {@key("k") @column("c") value: int}
 let link = Http.href(User({id: 3}))
-let json = userToJson({userId: 1, name: "Ada", admin: true})
+let json = Json.toJson({userId: 1, name: "Ada", admin: true})
 let sql = rowToSql({id: 1, name: "a"})
 "#
     ));
@@ -2509,14 +2526,16 @@ type c = {x: int}
 
 #[test]
 fn derived_function_names_clash() {
-    // D152 point 6: while `Json` and `Sql` write functions by name, a
-    // value of the same scope with one of those names is an error, before
-    // the type or after it; one inside a function hides it as usual.
+    // D152 point 6: while `Sql` writes functions by name, a value of the
+    // same scope with one of those names is an error, before the type or
+    // after it; one inside a function hides it as usual. `Json` writes
+    // none since D329, so `userToJson` is a name like any other.
     insta::assert_snapshot!(dump(
-        "let userToJson = 1\n\
+        "let userFromSql = 1\n\
          @deriving(Json, Sql)\ntype user = {id: int}\n\
          let userToSql = 2\n\
-         let inner = () => {\n  let userFromJson = 3\n  userFromJson\n}\n"
+         let userToJson = 4\n\
+         let inner = () => {\n  let userFromSql = 3\n  userFromSql\n}\n"
     ));
 }
 
@@ -3176,8 +3195,8 @@ fn json_numbers() {
          j: u128, k: f32, l: array<u16>, m?: i64, n: option<f32>, @Json.string o: u32, \
          @Json.string p: f32, @Json.default(-1i8) q: i8, @Json.default(2.5f32) r: f32, \
          @Json.default(255u8) s: u8}\n\
-         let write = numsToJson\n\
-         let read = numsFromJson\n"
+         let write = (v: nums) => Json.toJson(v)\n\
+         let read = (j: Json.t): result<nums, Json.decodeError> => Json.fromJson(j)\n"
     ));
 }
 

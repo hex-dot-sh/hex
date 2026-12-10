@@ -276,18 +276,20 @@ fn deriving_above(before: &str) -> Option<u32> {
 /// The derives `@deriving(...)` may name (T411): the built-in ones, and
 /// the traits with a derive written in Hex.
 fn deriving_items(analysis: &Analysis) -> Vec<Completion> {
-    let mut out: Vec<Completion> = (Derive::ALL.iter())
-        .map(|derive| Completion {
-            label: derive.name().to_string(),
+    let mut out: Vec<Completion> = (Derive::NAMES.iter())
+        .map(|name| Completion {
+            label: name.to_string(),
             kind: SymbolKind::Trait,
             detail: Some("built-in derive".to_string()),
-            insert: derive.name().to_string(),
+            insert: name.to_string(),
         })
         .collect();
     let res = &analysis.resolution;
     let mut traits: Vec<DefId> = (res.user_derives.values())
         .filter(|d| d.file == 0 || d.visibility != Visibility::Private)
         .filter_map(|d| d.trait_def)
+        // `Json` is above (T413).
+        .filter(|t| !res.is_json_codec(*t))
         .collect();
     traits.sort();
     traits.dedup();
@@ -341,7 +343,7 @@ fn attribute_items(analysis: &Analysis, deriving: Option<u32>, offset: u32) -> V
         };
         match derive {
             Derive::User(trait_def) => {
-                let trait_name = res.def(trait_def).name.clone();
+                let trait_name = res.deriving_label(trait_def);
                 for block in res.derive_blocks(trait_def) {
                     for attr in &block.attributes {
                         let ty = (analysis.checked.def_types.get(&attr.def))

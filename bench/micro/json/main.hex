@@ -52,7 +52,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   let mode = args->Array.get(0)->Option.getOr("both")
   let rounds = args->Array.get(1)->Option.flatMap(t => Int.parse(t))->Option.getOr(1)
   let doc = {orders: Array.fromInitializer(1000, i => makeOrder(i)), next: Some("/orders?page=2"), count: 1000}
-  let text = Json.print(pageToJson(doc))
+  let text = Json.print(Json.toJson(doc))
   if mode == "write" {
     Fs.writeText("doc.json", text)->Error.context("writing")?
     return Ok()
@@ -61,21 +61,21 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   for _ in 1 to rounds {
     switch mode {
     | "decode" => {
-        let p = Json.parse(text)->Error.context("parse")?->pageFromJson->Error.context("decode")?
+        let p: page = Json.parse(text)->Error.context("parse")?->Json.fromJson->Error.context("decode")?
         total = total + Array.length(p.orders) + p.count
       }
-    | "encode" => total = total + String.length(Json.print(pageToJson(doc)))
+    | "encode" => total = total + String.length(Json.print(Json.toJson(doc)))
     | "parse" => {
         let j = Json.parse(text)->Error.context("parse")?
         total = total + (if j == Json.null { 0 } else { 1 })
       }
     | "print" => {
-        let j = pageToJson(doc)
+        let j = Json.toJson(doc)
         total = total + (if j == Json.null { 0 } else { 1 })
       }
     | _ => {
-        let p = Json.parse(text)->Error.context("parse")?->pageFromJson->Error.context("decode")?
-        total = total + String.length(Json.print(pageToJson(p)))
+        let p: page = Json.parse(text)->Error.context("parse")?->Json.fromJson->Error.context("decode")?
+        total = total + String.length(Json.print(Json.toJson(p)))
       }
     }
   }

@@ -11,7 +11,7 @@
 use hex_syntax::ast::*;
 use hex_syntax::Diagnostic;
 
-use super::json::{rename, string_arg};
+use super::derives::{rename, string_arg};
 use super::Checker;
 use crate::resolve::Derive;
 use crate::resolve::{DefId, Ns};

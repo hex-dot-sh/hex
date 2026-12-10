@@ -1,15 +1,25 @@
 ---
 source: crates/hex-types/tests/check.rs
-assertion_line: 1181
+assertion_line: 1198
 expression: "dump(\"type plain = {x: int}\\n\\\n         @deriving(Json)\\n@Json.case(\\\"shout\\\")\\n\\\n         type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, \\\n         @Json.default(\\\"x\\\") d: int, @Json.default(1) o?: int, @Json.string w: string, \\\n         @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, \\\n         @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}\\n\\\n         @deriving(Json)\\ntype same = {a: int, @Json.key(\\\"a\\\") b: int}\\n\\\n         @deriving(Json)\\ntype box<'a> = {value: 'a}\\n\\\n         @deriving(Json)\\ntype id = int\\n\\\n         @deriving(Json)\\ntype shape = Circle(plain) | Square({side: plain})\\n\\\n         type loose = {@Json.key(\\\"x\\\") y: int}\\n\\\n         let missing = plainToJson\\n\")"
 ---
 missing: _
 
-error: cannot find value `plainToJson`
+error: `plainToJson` is gone: `@deriving(Json)` no longer writes named functions
   --> test.hex:14:15
    |
 14 | let missing = plainToJson
-   |               ^^^^^^^^^^^ not found in this scope
+   |               ^^^^^^^^^^^ use `Json.toJson`
+   |
+   = help: write `Json.toJson(value)`, which works for every type with `@deriving(Json)`
+
+error: `@deriving(Json)` needs a record or a variant
+  --> test.hex:10:6
+   |
+10 | type id = int
+   |      ^^ `id` is another name for a type
+   |
+   = help: derive `Json` for the type it names instead
 
 error: unknown attribute `@Json.nope`
  --> test.hex:4:160
@@ -27,94 +37,6 @@ error: `@Json.case` needs a case name
   |
   = help: write `@Json.case("snake_case")`, `"camelCase"` or `"kebab-case"`
 
-error: field `p` cannot be converted to JSON
- --> test.hex:4:13
-  |
-4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
-  |             ^ `plain` has no JSON form
-  |
-  = help: add `@deriving(Json)` above `type plain`
-
-error: field `f` cannot be converted to JSON
- --> test.hex:4:23
-  |
-4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
-  |                       ^ `int => int` has no JSON form
-  |
-  = help: use a number, `bool`, `string`, `option`, `array`, `Json.t`, or a type with `@deriving(Json)`
-
-error: field `pair` cannot be converted to JSON
- --> test.hex:4:46
-  |
-4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
-  |                                              ^^^^ `(int, int)` has no JSON form
-  |
-  = help: use a number, `bool`, `string`, `option`, `array`, `Json.t`, or a type with `@deriving(Json)`
-
-error: `@Json.skip` needs an optional field
- --> test.hex:4:64
-  |
-4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
-  |                                                                ^^^^^^^^^^ `s` must always have a value
-  |
-  = help: write `s?: ...`, so a skipped field reads as `None`
-
-error: `@Json.default` needs a literal of the field's type
- --> test.hex:4:83
-  |
-4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
-  |                                                                                   ^^^^^^^^^^^^^^^^^^ expected one `int` literal
-  |
-  = help: write a literal such as `@Json.default(false)` or `@Json.default(0)`
-
-error: `@Json.default` is for a field that is not optional
- --> test.hex:4:110
-  |
-4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
-  |                                                                                                              ^^^^^^^^^^^^^^^^ an optional field is already `None` when its key is missing
-  |
-  = help: remove `@Json.default`, or make the field required
-
-error: `@Json.string` is for a number field
- --> test.hex:4:136
-  |
-4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
-  |                                                                                                                                        ^^^^^^^^^^^^ `w` is not a number
-  |
-  = help: remove it; only numbers are sent as strings
-
-error: `@Json.key` needs the key
- --> test.hex:4:179
-  |
-4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
-  |                                                                                                                                                                                   ^^^^^^^^^^^^ expected one string
-  |
-  = help: write `@Json.key("full_name")`
-
-error: `@Json.default` needs a literal of the field's type
- --> test.hex:4:200
-  |
-4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
-  |                                                                                                                                                                                                        ^^^^^^^^^^^^^^^^ expected one `u8` literal
-  |
-  = help: write the literal with its suffix, as in `@Json.default(0u8)`
-
-error: integer literal out of range for `u8`
- --> test.hex:4:238
-  |
-4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
-  |                                                                                                                                                                                                                                              ^^^^^ `u8` holds values from 0 to 255
-  |
-  = help: use a wider type, such as `300u16`
-
-error: `@Json.default` needs a literal of the field's type
- --> test.hex:4:252
-  |
-4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
-  |                                                                                                                                                                                                                                                            ^^^^^^^^^^^^^^^^^^ expected one `f32` literal
-  |
-  = help: write the literal with its suffix, as in `@Json.default(0.0f32)`
-
 error: `a` and `b` both use the JSON key `a`
  --> test.hex:6:37
   |
@@ -124,38 +46,6 @@ error: `a` and `b` both use the JSON key `a`
   |
   = help: give one of them another key with `@Json.key("...")`
 
-error: `@deriving(Json)` does not allow type parameters
- --> test.hex:8:6
-  |
-8 | type box<'a> = {value: 'a}
-  |      ^^^ `box` has type parameters
-  |
-  = help: derive `Json` for a concrete type, as in `type todo = {id: int}`
-
-error: `@deriving(Json)` needs a record or a variant
-  --> test.hex:10:6
-   |
-10 | type id = int
-   |      ^^ `id` is another name for a type
-   |
-   = help: derive `Json` for the type it names instead
-
-error: the payload of `Circle` cannot be converted to JSON
-  --> test.hex:12:21
-   |
-12 | type shape = Circle(plain) | Square({side: plain})
-   |                     ^^^^^ `plain` has no JSON form
-   |
-   = help: add `@deriving(Json)` above `type plain`
-
-error: field `side` cannot be converted to JSON
-  --> test.hex:12:38
-   |
-12 | type shape = Circle(plain) | Square({side: plain})
-   |                                      ^^^^ `plain` has no JSON form
-   |
-   = help: add `@deriving(Json)` above `type plain`
-
 error: `@Json.key` belongs to no derive here
   --> test.hex:13:15
    |
@@ -163,3 +53,138 @@ error: `@Json.key` belongs to no derive here
    |               ^^^^^^^^^^^^^^ this type does not derive `Json`
    |
    = help: add `@deriving(Json)` above the type, or remove the attribute
+
+error: `@skip` goes on an optional field
+ --> test.hex:4:64
+  |
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
+  |                                                                ^^^^^^^^^^ `s` is not optional
+  |
+  = help: write it on a field `s?: t` or of an `option` type
+
+error: mismatched types
+    --> test.hex:4:97
+     |
+   4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
+     |                                                                                                 ^^^ expected `int`, found `string`
+    ::: core/Json.hex:1191:7
+     |
+1191 |   let default = (value: 'field): 'field => value
+     |       ------- the attribute's parameter
+
+error: mismatched types
+    --> test.hex:4:124
+     |
+   4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
+     |                                                                                                                            ^ expected `option<int>`, found `int`
+    ::: core/Json.hex:1191:7
+     |
+1191 |   let default = (value: 'field): 'field => value
+     |       ------- the attribute's parameter
+
+error: `string` does not implement `Digits`
+    --> test.hex:4:136
+     |
+   4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
+     |                                                                                                                                        ^^^^^^^^^^^^ expected a type that implements `Digits`, found `string`
+    ::: core/Json.hex:1193:7
+     |
+1193 |   let string = (): digits<'field> where 'field: Digits =>
+     |       ------ the attribute's `'field` is the type of the field it is on
+     |
+     = help: `Digits` and `string` are both of the standard library, so no `impl` can be written here; use a type that has `Digits`
+
+error: mismatched types
+    --> test.hex:4:189
+     |
+   4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
+     |                                                                                                                                                                                             ^ expected `string`, found `int`
+    ::: core/Json.hex:1187:7
+     |
+1187 |   let key = (name: string): string => name
+     |       --- the attribute's parameter
+
+error: mismatched types
+    --> test.hex:4:214
+     |
+   4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
+     |                                                                                                                                                                                                                      ^ expected `u8`, found `int`
+    ::: core/Json.hex:1191:7
+     |
+1191 |   let default = (value: 'field): 'field => value
+     |       ------- the attribute's parameter
+     |
+     = help: for `u8`, write `1u8`
+
+error: integer literal out of range for `u8`
+ --> test.hex:4:238
+  |
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
+  |                                                                                                                                                                                                                                              ^^^^^ `u8` holds values from 0 to 255
+  |
+  = help: use a wider type, such as `300u16`
+
+error: mismatched types
+    --> test.hex:4:266
+     |
+   4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
+     |                                                                                                                                                                                                                                                                          ^^^ expected `f32`, found `float`
+    ::: core/Json.hex:1191:7
+     |
+1191 |   let default = (value: 'field): 'field => value
+     |       ------- the attribute's parameter
+     |
+     = help: for `f32`, write `1.5f32`
+
+error: field `p` of `bad` is a `plain`, which has no `Json.Codec`
+ --> test.hex:4:13
+  |
+2 | @deriving(Json)
+  |           ---- the derive of `Json` asks it of every field
+...
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
+  |             ^ `plain` does not implement `Json.Codec`
+  |
+  = help: add `@deriving(Json)` to `plain`
+
+error: field `f` of `bad` is an `int => int`, which has no `Json.Codec`
+ --> test.hex:4:23
+  |
+2 | @deriving(Json)
+  |           ---- the derive of `Json` asks it of every field
+...
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
+  |                       ^ `int => int` does not implement `Json.Codec`
+  |
+  = help: use a number, `bool`, `string`, `option`, `array`, `Json.t`, or a type with `@deriving(Json)`
+
+error: field `pair` of `bad` is a `(int, int)`, which has no `Json.Codec`
+ --> test.hex:4:46
+  |
+2 | @deriving(Json)
+  |           ---- the derive of `Json` asks it of every field
+...
+4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
+  |                                              ^^^^ `(int, int)` does not implement `Json.Codec`
+  |
+  = help: use a number, `bool`, `string`, `option`, `array`, `Json.t`, or a type with `@deriving(Json)`
+
+error: value `0` of `Circle` is a `plain`, which has no `Json.Codec`
+  --> test.hex:12:21
+   |
+11 | @deriving(Json)
+   |           ---- the derive of `Json` asks it of every value of every constructor
+12 | type shape = Circle(plain) | Square({side: plain})
+   |                     ^^^^^ `plain` does not implement `Json.Codec`
+   |
+   = help: add `@deriving(Json)` to `plain`
+
+error: field `side` of `Square` is a `plain`, which has no `Json.Codec`
+  --> test.hex:12:38
+   |
+11 | @deriving(Json)
+   |           ---- the derive of `Json` asks it of every value of every constructor
+12 | type shape = Circle(plain) | Square({side: plain})
+   |                                      ^^^^ `plain` does not implement `Json.Codec`
+   |
+   = help: add `@deriving(Json)` to `plain`

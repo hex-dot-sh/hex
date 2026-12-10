@@ -71,7 +71,7 @@ impl Builder<'_, '_> {
             list = self.let_(Ty::Obj, Value::Call(add, values));
         }
         let (json, decode_error) = self.cx.json_types();
-        let write = self.writer_closure(&record, false, span);
+        let write = self.writer_closure(&record, span);
         let Some(object_at) = self
             .cx
             .stdlib_instance("Json", "objectAt", &Type::Error, span)
@@ -80,7 +80,7 @@ impl Builder<'_, '_> {
             return self.unit();
         };
         let fields = self.closure_of(object_at, &[Ty::Obj, Ty::Obj]);
-        let read = self.reader_closure(&record, false, span);
+        let read = self.reader_closure(&record, span);
         let string = Type::Con(TyCon::String, Vec::new());
         let pairs = Type::Con(
             TyCon::Array,

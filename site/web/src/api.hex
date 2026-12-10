@@ -107,8 +107,9 @@ says what to do.
 pub let parse = (path: string, text: string): result<t, string> =>
   switch Json.parse(text) {
   | Error(e) => Error(`${path} is not JSON (${e}); ${again}`)
-  | Ok(json) =>
-    switch docFileFromJson(json) {
+  | Ok(json) => {
+    let read: result<docFile, Json.decodeError> = Json.fromJson(json)
+    switch read {
     | Error(e) =>
       Error(
         `${path} is not the file \"hex doc --json\" writes (${e}); ${again}`,
@@ -122,6 +123,7 @@ pub let parse = (path: string, text: string): result<t, string> =>
         refuseHidden(path, make(file))
       }
     }
+  }
   }
 
 let reason = (why: Fs.fsError): string =>

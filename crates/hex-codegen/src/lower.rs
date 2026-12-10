@@ -249,9 +249,9 @@ struct Lowerer<'a> {
     drops: HashMap<Vec<Ty>, FuncId>,
     /// The derived Eq, Ord, Show and Hash functions, by kind and type.
     derived: HashMap<(derive::Derive, String), FuncId>,
-    /// The writers and readers of `@deriving(Json)` (T61), by role,
-    /// `@Json.string` and type.
-    json_codecs: HashMap<(u8, bool, String), FuncId>,
+    /// The JSON writers and readers of `Fuzz` and `Flag` (T61, T413), by
+    /// role and type.
+    json_codecs: HashMap<(u8, String), FuncId>,
     /// The writers and readers of `@deriving(Sql)` (T132), by role and type.
     sql_codecs: HashMap<(sql::Role, String), FuncId>,
     /// The functions giving the SQL of a query, one per dialect the
@@ -2471,6 +2471,16 @@ impl<'a, 'b> Builder<'a, 'b> {
             return self.call_value(expr, callee, &values);
         }
         let def = self.cx.res.def(id);
+        if self.cx.in_stdlib_module(id, "Array") && def.name == "length" {
+            // `Array.length(Fields.list(c, f => f.index))`: the number of
+            // fields, with no array built (T413).
+            if let [list] = values[..] {
+                if let Some(count) = self.derive_length(list) {
+                    let ret = self.ty_at(expr.span);
+                    return self.let_(ret, Value::Const(Const::Int(count as i128)));
+                }
+            }
+        }
         if def.span.is_none() && def.name == "panic" {
             // `panic(message)` never returns (D21.6).
             let message = self.expr(values[0]);
@@ -2506,12 +2516,6 @@ impl<'a, 'b> Builder<'a, 'b> {
                 else_: Vec::new(),
             });
             return value;
-        }
-        if let Some(&(ty, writes)) = self.cx.checked.json_values.get(&id) {
-            // `toJson` or `fromJson` of a type with `@deriving(Json)`.
-            let func = self.cx.json_function(ty, writes, callee.span);
-            let args: Vec<VarId> = values.iter().map(|v| self.expr(v)).collect();
-            return self.let_(ret, Value::Call(func, args));
         }
         if let Some(&(ty, writes)) = self.cx.checked.sql_values.get(&id) {
             // `toSql` or `fromSql` of a record with `@deriving(Sql)`.

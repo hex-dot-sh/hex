@@ -1,9 +1,9 @@
 ---
 source: crates/hex-types/tests/modules.rs
-assertion_line: 387
+assertion_line: 507
 expression: "program(\"let own = Array.pair(1)\\n\\\n         let core = [1, 2]->Array.length\\n\\\n         let near = Array.pairs(1)\\n\\\n         let port = Http.port\\n\\\n         let server = Http.serve\\n\\\n         let other = Json.parse\\n\",\n&[(\"array.hex\", \"pub let pair = (n: int) => (n, n)\\n\"),\n(\"web/Http.hex\", \"pub let port = 8080\\n\"),],)"
 ---
-loaded: [core/prelude.hex, array.hex, web/Http.hex, core/Array.hex, core/Char.hex, core/Option.hex, core/String.hex, core/integer.hex, core/integer.hex, core/Math.hex, core/float.hex, core/Map.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/float.hex, core/integer.hex, core/integer.hex, core/Bytes.hex, core/Result.hex, core/Json.hex]
+loaded: [core/prelude.hex, array.hex, web/Http.hex, core/Array.hex, core/Char.hex, core/Option.hex, core/String.hex, core/integer.hex, core/integer.hex, core/Math.hex, core/float.hex, core/Map.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/float.hex, core/integer.hex, core/integer.hex, core/Bytes.hex, core/Result.hex, core/Fields.hex, core/Constructors.hex, core/Json.hex]
 own: (int, int)
 core: _
 near: _
