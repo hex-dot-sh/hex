@@ -1037,16 +1037,57 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
     instruksi dalam derau), `bench/json` (`parse_print`) sama dengan
     sebelum T413 (775.025 alokasi, 789–796M instruksi di kedua sisi).
     `Json.print`, `Json.parse` dan derive tidak berubah.
-- [ ] **T414: `From`, `Flag` dan `Sql`.** Masing-masing dipindah ke Hex
+- [x] **T414: `From`, `Flag` dan `Sql`.** Masing-masing dipindah ke Hex
   kalau tingkat 1 cukup, atau tinggal di Rust dengan alasan tertulis
   (misalnya `Flag` yang juga menulis teks bantuan saat compile). Test:
   test yang ada lolos tanpa diubah; A/B pada `bench/db` untuk `Sql`.
-- [ ] **T415: Tinjauan D137.** Dengan tingkat 1 terbuka dan `Query`
+  Catatan hasil (2026-12-10): ketiganya tinggal di Rust. Tidak ada kode
+  yang berubah, jadi test yang ada lolos tanpa diubah dan `bench/db`
+  tidak perlu diukur. Alasannya, per derive:
+  - **`From`** tidak bisa ditulis di tingkat 1: derive adalah cetakan
+    satu `impl` per tipe, sedangkan `@deriving(From)` membuat satu
+    `impl From<p>` untuk setiap konstruktor dengan satu payload, dengan
+    kepala `impl` dari tipe payload-nya, dan memeriksa dua konstruktor
+    yang membungkus tipe yang sama (`?` jadi ambigu, D16). Kodenya kecil
+    (`derive_from` sekitar 60 baris di `check.rs`).
+  - **`Flag`** bisa ditulis sebagai trait dengan `Fields.list` atas
+    atribut `@Flag.name`, `@Flag.short`, `@Flag.help` dan `@Flag.rest`,
+    tetapi dengan dua perubahan yang terlihat pengguna: field berupa
+    pilihan (varian tanpa payload) sekarang tidak butuh derive apa pun,
+    sedangkan derive Hex butuh `'field: ...` yang hanya dipenuhi varian
+    yang ikut `@deriving(...)`; dan pemeriksaan saat compile (flag atau
+    flag pendek yang dipakai dua field, `@Flag.rest` di field yang bukan
+    `array<string>`, tipe field yang bukan flag) pindah ke saat jalan
+    atau tetap di compiler seperti D336 (1)(a). Pembacaannya sudah
+    Hex (`Flag.run` di `hex/Flag.hex`); yang di Rust hanya spesifikasi
+    per field (`lower/flags.rs`, 179 baris) dan cek di
+    `check/flags.rs` (287 baris).
+  - **`Sql`** juga bisa ditulis di tingkat 1 (`Fields.tryBuild` dengan
+    pencarian kolom per nama, `Constructors.find` untuk varian tanpa
+    payload sebagai teks), dengan tiga perubahan yang terlihat:
+    `userToSql` dan `userFromSql` hilang seperti fungsi `Json` di D329
+    (`Sql.rows` lalu memakai trait); varian tanpa payload sebagai kolom
+    butuh `@deriving(...)` sendiri, seperti di `Flag`; dan error "has no
+    SQL form" menjadi error trait per field. Pemakainya satu contoh
+    (`examples/m5/links`); jalan utama ke database adalah `Query.Table`
+    (D140), yang memakai tingkat 2 dan 3.
+  - Rencana ini memindah derive "kalau tingkat 1 cukup"; untuk perilaku
+    yang sama tidak cukup, jadi tidak ada entri keputusan baru. Kalau
+    Damaera ingin `Sql` atau `Flag` tetap dipindah dengan perubahan di
+    atas, itu tugas dan keputusan sendiri.
+- [x] **T415: Tinjauan D137.** Dengan tingkat 1 terbuka dan `Query`
   masih memakai tingkat 3 dan 4: apakah penerjemah `Query` dan dialek
   bisa pindah ke pustaka, apa yang harus dibuka untuk itu, dan apa
   harganya (SQL tidak lagi konstanta build). Hasilnya satu entri
   keputusan dengan usulan; tidak ada kode, dan pemindahannya sendiri
   bukan bagian M7.
+  Catatan hasil (2026-12-10): D337 (terbuka), usulan (a): D137 (c)
+  tetap sampai sesudah v0.1. `Query` memakai tingkat 4 (lambda sebagai
+  pohon), 3 (`users`, `userInsert`) dan 2 (nama tabel dan kolom, DDL
+  `hex db`); tingkat 1 tidak membuka satu pun. Yang bisa dipindah
+  sekarang hanya dialek sebagai trait Hex yang merender pohon SQL netral
+  saat jalan, dengan harga SQL bukan konstanta build dan error dialek
+  saat jalan (mengubah D102), demi dialek ketiga yang belum direncanakan.
 
 ### F3. `Validate` dan `Env`
 

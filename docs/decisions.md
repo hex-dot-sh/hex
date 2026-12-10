@@ -184,6 +184,7 @@ Masih di sini (2026-11-14):
 | D333 | diputuskan | Damaera 2026-12-04, semua sesuai usulan; bentuk API pustaka test halaman (T420, D188): modul test `PageTest`, sesi sebagai nilai (`visit`, `goto`), pemeriksaan yang mengembalikan `unit`, pencarian `Role`, `Any`, `Label`, `Text` dan `Css` bertipe, halaman dibaca dari `Html.t` lewat `Html.nodes` (D324), cookie, redirect dan CSRF seperti browser, pemicu, swap dan header htmx 4, baris kegagalan dari compiler, kosakata bersama `Ui` (M7, T445, T421–T424; M8, T305a) |
 | D334 | diputuskan | Damaera 2026-12-05, semua sesuai usulan; bentuk replikasi di atas Turso (T431, D312): log logis MVCC yang ditangkap di io penulis dan diterapkan replica lewat `turso_sync_engine`; driver ke `turso_core` (mengubah D198 P2); `~replication` saat `connect`; token wajib, TLS kalau diminta; salinan awal otomatis; tulis di replica ditolak; `Turso.position` dan `waitFor`; asinkron; ganti penulis lewat nyala ulang (M7, T432–T434) |
 | D335 | diputuskan | Damaera 2026-12-05; rincian deriving buatan pengguna (F1): `derive` kata kunci; field `?` dan field `option<...>` sama di mana pun (derive, JSON tanpa `null`), `Fields.list` dengan `~optional=`; modul inti `Type` dengan `Type.make()`; `self.name`; `tryBuild` memberi `result<self, 'e>` |
+| D337 | terbuka | tinjauan D137 (T415): penerjemah `Query` dan dialek tetap di compiler atau pindah ke pustaka |
 
 ---
 
@@ -13094,3 +13095,64 @@ Masih di sini (2026-11-14):
     'e>`.
 - **Status:** diputuskan (Damaera, 2026-12-05). Dibangun di T406 (kata
   kunci) dan T407–T409
+
+## [2026-12-10] D337. Tinjauan D137: penerjemah `Query` dan dialek di pustaka? (T415, D137, D140, D150)
+- **Konteks:** D137 (c) menaruh penerjemah `Query` di compiler sebagai
+  modul sendiri (`hex-types/src/query`) yang hanya memakai lapisan
+  refleksi, dengan setiap dialek di belakang satu antarmuka (trait Rust
+  `Dialect`: kutipan nama, tipe kolom, `returning`, placeholder, fungsi,
+  `limit`/`offset`, DDL), dan menunda "pindah ke `hex/query`" ke M7.
+  D140 (5) menambah: teks SQL per dialek ditulis saat generik dijadikan
+  konkret, jadi `Query.sqlOf` menjadi satu fungsi per dialek berisi
+  pencarian biner atas nomor query lalu konstanta string. Ukurannya
+  sekarang: `query/` 5656 baris (`lambdas.rs` 1473, `table.rs` 1596,
+  `migrate.rs` 1081, `dialect.rs` 649, `sql.rs` 495, `tree.rs` 362),
+  `reflect/lambda.rs` 244 dan `lower/query.rs` 586; dua dialek (Postgres,
+  SQLite; Turso memakai SQLite) dan satu dialek tiruan di test.
+  M7 membuka tingkat 1 saja (D329): derive membaca dan membangun field
+  dan varian lewat kode yang dijadikan konkret per tipe. Tingkat 2
+  (menghitung saat compile), 3 (tipe baru) dan 4 (membaca ekspresi)
+  tetap kemampuan internal lapisan refleksi.
+- **Yang dipakai `Query` dan apa yang harus dibuka untuk memindahkannya:**
+  - **Tingkat 4** untuk lambda `filter`, `sortBy`, `map` dan seterusnya:
+    pustaka harus menerima lambda sebagai pohon ekspresi bertipe. Itu
+    fitur bahasa baru (parameter yang menerima kutipan, tipe pohonnya,
+    dan error di ekspresi yang tidak bisa diterjemahkan dengan span
+    sebagai data); spec belum punya apa pun untuk itu (§14
+    "compile-time reflection later").
+  - **Tingkat 3** untuk nilai `users` dan tipe `userInsert`: associated
+    type (overview: masih terbuka; D179 poin 3).
+  - **Tingkat 2** untuk nama tabel dan kolom (D179 poin 2) dan untuk DDL
+    `hex db generate`/`push` (D140): `hex-cli` menulis migration dari
+    tabel saat build. Dengan dialek di pustaka, `hex-cli` harus
+    menjalankan kode Hex saat compile, atau membangun dan menjalankan
+    program pembantu.
+  - **Dialek saja** sebagai trait Hex (dipilih dari `'d` di `Sql.t<'d>`)
+    sudah bisa ditulis di tingkat 1 kalau penerjemah mengeluarkan pohon
+    SQL netral dan dialek merendernya saat jalan.
+- **Harganya** (untuk semua opsi yang memindah sesuatu): SQL bukan lagi
+  konstanta build tetapi dirender saat program mulai atau saat query
+  pertama di setiap tempat, dengan cache (T184 mengukur selisih di bawah
+  2% justru karena teksnya konstan; `bench/db` diukur ulang); error yang
+  hanya untuk satu dialek muncul saat jalan, bukan saat build (mengubah
+  D102); dan setiap binary yang memakai `Query` membawa perender dialek.
+- **Opsi:**
+  - (a) **D137 (c) tetap** sampai sesudah v0.1: penerjemah, dialek dan
+    DDL di compiler. Ditinjau lagi saat tingkat 2 dan 4 diputuskan
+    (masing-masing keputusan sendiri, D150 poin 4).
+  - (b) **Dialek ke pustaka, penerjemah tetap:** compiler mengeluarkan
+    pohon SQL netral sebagai konstanta, trait `Sql.Dialect` dalam Hex
+    merendernya sekali per tempat query saat jalan; DDL untuk `hex db`
+    tetap di compiler atau dibuat lewat program pembantu. Dialek ketiga
+    tidak butuh rilis compiler; harga di atas berlaku penuh.
+  - (c) **D137 (b) penuh:** penerjemah dan dialek di `hex/query`, setelah
+    tingkat 2, 3 dan 4 dibuka untuk pustaka. Pekerjaan beberapa tugas
+    besar dan perubahan spec, di luar M7.
+- **Usulan:** (a). Tingkat 1 tidak membuka satu pun yang dipakai `Query`,
+  jadi M7 tidak mengubah jawaban D137. Satu-satunya keuntungan yang
+  bisa diambil sekarang, (b), adalah dialek ketiga tanpa rilis compiler,
+  dan tidak ada dialek ketiga yang direncanakan (Turso memakai SQLite);
+  untuk itu (b) menukar SQL konstanta dan error dialek saat build dengan
+  render saat jalan. Kalau dialek ketiga (MySQL) masuk rencana, (b)
+  ditanyakan lagi dengan angka `bench/db`. Tidak ada kode di T415.
+- **Status:** terbuka (2026-12-10), ditanyakan bersama laporan F2.
