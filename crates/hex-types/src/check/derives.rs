@@ -1334,9 +1334,9 @@ impl Checker<'_> {
                 let help = if own {
                     format!("add `@deriving({deriving})` to `{shown}`")
                 } else if elsewhere && self.res.is_json_codec(t) {
-                    // What has a JSON form, as before T413.
-                    "use a number, `bool`, `string`, `option`, `array`, `Json.t`, or a type with \
-                     `@deriving(Json)`"
+                    // What has a JSON form (D323).
+                    "use a number, `bool`, `string`, `option`, `array`, `Map.t<string, ...>`, \
+                     `Json.t`, or a type with `@deriving(Json)`"
                         .to_string()
                 } else if elsewhere {
                     format!(

@@ -1070,6 +1070,27 @@ impl Codec for option<'a> where 'a: Codec = {
   let fromJson = (json: t): result<option<'a>, decodeError> =>
     optionAt(json, Codec.fromJson)
 }
+// An object with any keys, in the map's order (D323). `parse` keeps one
+// member per key (D48), so each member becomes an entry.
+impl Codec for Map.t<string, 'a> where 'a: Codec = {
+  let toJson = (map: Map.t<string, 'a>): t => {
+    let mut fields = []
+    map->Map.forEach((value, key) => fields->Array.push((key, Codec.toJson(value))))
+    Fields(fields)
+  }
+  let fromJson = (json: t): result<Map.t<string, 'a>, decodeError> => {
+    let Fields(fields) = json else { return Error(wrong("object", json)) }
+    let mut out = Map.make()
+    for field in fields {
+      let (key, value) = field
+      switch Codec.fromJson(value) {
+      | Ok(x) => out->Map.set(key, x)
+      | Error(e) => return Error(inside(e, `.${key}`))
+      }
+    }
+    Ok(out)
+  }
+}
 
 // A constructor without a payload: its name.
 let named = (name: string): t => Text(name)
@@ -1522,6 +1543,7 @@ pub derive Codec for variant where 'field: Codec = {
 ```hex
 Json.print(Json.toJson([1, 2])) == "[1,2]"
 Json.print(Json.toJson(Some("a"))) == "\"a\""
+Json.print(Json.toJson(Map.fromEntries([("b", 1), ("a", 2)]))) == "{\"b\":1,\"a\":2}"
 ```
 */
 pub let toJson = (value: 'a): t where 'a: Codec => Codec.toJson(value)
@@ -1537,6 +1559,9 @@ let n: result<int, Json.decodeError> = Json.fromJson(Json.int(3))
 n == Ok(3)
 let xs: result<array<int>, Json.decodeError> = Json.fromJson(Json.int(3))
 xs == Error(Json.WrongType({path: "$", expected: "array", found: "number"}))
+let m: result<Map.t<string, int>, Json.decodeError> =
+  Json.fromJson(Json.object([("a", Json.string("x"))]))
+m == Error(Json.WrongType({path: "$.a", expected: "int", found: "string"}))
 ```
 */
 pub let fromJson = (json: t): result<'a, decodeError> where 'a: Codec =>

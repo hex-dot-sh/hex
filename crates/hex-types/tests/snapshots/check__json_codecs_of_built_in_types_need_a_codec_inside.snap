@@ -1,0 +1,58 @@
+---
+source: crates/hex-types/tests/check.rs
+assertion_line: 1202
+expression: "dump(\"type secret = {pin: int}\\n\\\n         @deriving(Json)\\ntype note = {title: string}\\n\\\n         let s: secret = {pin: 1}\\n\\\n         let n: note = {title: \\\"x\\\"}\\n\\\n         let a = Json.toJson([s])\\n\\\n         let b: result<array<option<secret>>, Json.decodeError> = Json.fromJson(Json.null)\\n\\\n         let c = Json.toJson(Map.fromEntries([(\\\"k\\\", s)]))\\n\\\n         let d = Json.toJson(Map.fromEntries([(1, n)]))\\n\\\n         let ok = Json.toJson(Map.fromEntries([(\\\"k\\\", [Some(n)])]))\\n\\\n         pub trait Encode = {\\n  let encode: self => string\\n}\\n\\\n         pub derive Encode for record = {\\n  let encode = _ => \\\"\\\"\\n}\\n\\\n         let e = Encode.encode(s)\\n\")"
+---
+s: secret
+n: note
+a: Json.t
+b: result<array<option<secret>>, Json.decodeError>
+c: Json.t
+d: Json.t
+ok: Json.t
+e: string
+
+error: `secret` does not implement `Json.Codec`
+ --> test.hex:6:21
+  |
+6 | let a = Json.toJson([s])
+  |         ----------- the parameter's type comes from here
+  |                     ^^^ this needs `secret` to implement `Json.Codec`
+  |
+  = help: add `@deriving(Json)` above `type secret`
+
+error: `secret` does not implement `Json.Codec`
+ --> test.hex:7:58
+  |
+7 | let b: result<array<option<secret>>, Json.decodeError> = Json.fromJson(Json.null)
+  |        ----------------------------------------------- expected because of this annotation
+  |                                                          ^^^^^^^^^^^^^^^^^^^^^^^^ this needs `secret` to implement `Json.Codec`
+  |
+  = help: add `@deriving(Json)` above `type secret`
+
+error: `secret` does not implement `Json.Codec`
+ --> test.hex:8:21
+  |
+8 | let c = Json.toJson(Map.fromEntries([("k", s)]))
+  |         ----------- the parameter's type comes from here
+  |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ this needs `secret` to implement `Json.Codec`
+  |
+  = help: add `@deriving(Json)` above `type secret`
+
+error: `Map.t<int, note>` does not implement `Json.Codec`
+ --> test.hex:9:21
+  |
+9 | let d = Json.toJson(Map.fromEntries([(1, n)]))
+  |         ----------- the parameter's type comes from here
+  |                     ^^^^^^^^^^^^^^^^^^^^^^^^^ expected a type that implements `Json.Codec`, found `Map.t<int, note>`
+  |
+  = help: `Json.Codec` and `Map.t<int, note>` are both of the standard library, so no `impl` can be written here; use a type that has `Json.Codec`
+
+error: `secret` does not implement `Encode`
+  --> test.hex:17:23
+   |
+17 | let e = Encode.encode(s)
+   |         ------------- the parameter's type comes from here
+   |                       ^ expected a type that implements `Encode`, found `secret`
+   |
+   = help: add `@deriving(Encode)` above `type secret`

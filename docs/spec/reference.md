@@ -313,7 +313,7 @@ type appError = Database(dbError) | Network(Http.httpError)
 | `Iterable<'a>` | `for x in ...` | Collections, ranges, channels; other types by `impl` |
 | `From<'a>` | Error conversion used by `?` | `@deriving(From)`, or `impl` |
 | `Http.Route` | Routing, links and htmx attributes from a value | `@deriving(Http.Route)` |
-| `Json.Codec` | A value's JSON form, both ways | `@deriving(Json)`; `Json.t` itself, `string`, `bool`, the numbers, and `array`, `option` and `Map.t<string, 'a>` of such types (D323; `Map.t` not built yet) |
+| `Json.Codec` | A value's JSON form, both ways | `@deriving(Json)`; `Json.t` itself, `string`, `bool`, the numbers, and `array`, `option` and `Map.t<string, 'a>` of such types (D323) |
 | `Query.Table` | A record as a table that `Query` reads and writes | `@deriving(Query.Table)` |
 | `Validate.Rules` | Checks of a value's contents, run by `Validate.check` (not built yet) | `@deriving(Validate)` |
 | `Http.Schema` | The schema of a type's JSON, for `hex api` (not built yet) | `@deriving(Http.Schema)`; the built-in types beside the trait, as for `Json.Codec` |
@@ -394,7 +394,7 @@ type user = {
 - `@Json.string` sends a number as a string, for 64-bit ids read by JavaScript clients, which lose precision above 2^53. It works on every number type, and on an `option` of one.
 - A number outside its type's range, a fraction for an integer type, or a number beyond the range of `f32` does not decode: the error names the type, its range and the number, as in `expected u8 (0 to 255) at $.age, found 300` (D209).
 
-**`Json.Codec` for the built-in types** (D323; `Map.t` not built yet). `Json` implements the trait for `string`, `bool` and every number type, and, where `'a` implements it, for `array<'a>`, `option<'a>` and `Map.t<string, 'a>`. A field of these types is read and written through them, and a value of them goes where a `Json.Codec` is expected: `Http.json(notes)` takes an `array<note>`, and `let ids: array<int> = Json.fromJson(json)?` reads one. `Set`, tuples and `result` have none.
+**`Json.Codec` for the built-in types** (D323). `Json` implements the trait for `string`, `bool` and every number type, and, where `'a` implements it, for `array<'a>`, `option<'a>` and `Map.t<string, 'a>`. A field of these types is read and written through them, and a value of them goes where a `Json.Codec` is expected: `Http.json(notes)` takes an `array<note>`, and `let ids: array<int> = Json.fromJson(json)?` reads one. A `Map.t<string, 'a>` is an object whose members are its entries, in the map's order, and an `option` that is not a field is its value or `null`. `Set`, tuples and `result` have none.
 
 ```rescript
 @deriving(Json)

@@ -6493,6 +6493,99 @@ error: expected object at $, found array
 }
 
 #[test]
+fn json_codecs_for_built_in_types() {
+    // T444 (D323): `Json.Codec` for the numbers, `bool`, `string`, and
+    // `array`, `option` and `Map.t<string, 'a>` of such types, both ways
+    // and nested, as fields and alone; errors name the path through them,
+    // and `Http.json` and `jsonAs` take them.
+    let run = run(
+        "jsoncodecs",
+        r#"@deriving(Json)
+type note = {title: string, done?: bool}
+
+@deriving(Json)
+type board = {name: string, columns: Map.t<string, array<note>>}
+
+let back = (json: Json.t): string => Json.print(json)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  // Each built-in type, both ways.
+  let i: result<int, Json.decodeError> = Json.fromJson(Json.toJson(7))
+  let f: result<float, Json.decodeError> = Json.fromJson(Json.toJson(1.5))
+  let u: result<u8, Json.decodeError> = Json.fromJson(Json.toJson(200u8))
+  let b: result<bool, Json.decodeError> = Json.fromJson(Json.toJson(true))
+  let s: result<string, Json.decodeError> = Json.fromJson(Json.toJson("a\"b"))
+  Console.log(`${i} ${f} ${u} ${b} ${s}`)
+  let xs = [Some({title: "a"}), None, Some({title: "b", done: true})]
+  Console.log(back(Json.toJson(xs)))
+  let ys: result<array<option<note>>, Json.decodeError> = Json.fromJson(Json.toJson(xs))
+  Console.log(`${ys} ${ys == Ok(xs)}`)
+  let none: option<int> = None
+  Console.log(`${back(Json.toJson(none))} ${back(Json.toJson(Some(3)))}`)
+  let m = Map.fromEntries([("z", 1), ("a", 2)])
+  Console.log(back(Json.toJson(m)))
+  let n: result<Map.t<string, int>, Json.decodeError> = Json.fromJson(Json.toJson(m))
+  Console.log(n->Result.map(Map.entries))
+  let board: board = {
+    name: "work",
+    columns: Map.fromEntries([("todo", [{title: "x"}]), ("done", [])]),
+  }
+  let text = back(Json.toJson(board))
+  Console.log(text)
+  let again: board = Json.parse(text)?->Json.fromJson->Error.context("board")?
+  Console.log(again.columns->Map.entries)
+  // Errors name the path through each.
+  let cases = [
+    "{\"name\": \"w\", \"columns\": {\"todo\": [{\"title\": 1}]}}",
+    "{\"name\": \"w\", \"columns\": []}",
+    "{\"name\": \"w\", \"columns\": {\"a\": [], \"b\": {}}}",
+  ]
+  for c in cases {
+    let r: result<board, Json.decodeError> = Json.fromJson(Json.parse(c)?)
+    Console.log(r->Result.map(_ => "ok"))
+  }
+  let deep: result<array<option<note>>, Json.decodeError> =
+    Json.fromJson(Json.parse("[null, {\"title\": \"a\", \"done\": 1}]")?)
+  Console.log(deep)
+  // `Http.json` and `jsonAs` take them too.
+  let answer = (e: Http.httpError) => Http.text(`${e}`, ~status=Http.errorStatus(e))
+  let app = Http.router(~onError=answer)->Http.post("/notes", req => {
+    let notes: array<note> = req->Http.Request.jsonAs?
+    Ok(Http.json(notes->Array.map(n => {...n, done: true})))
+  })
+  let headers = [("content-type", "application/json")]
+  let reply = Http.test(app, Http.Request.post("/notes", ~body="[{\"title\": \"a\"}]", ~headers=headers))
+  Console.log(`${reply.status} ${reply->Http.Response.text}`)
+  let wrong = Http.test(app, Http.Request.post("/notes", ~body="{}", ~headers=headers))
+  Console.log(`${wrong.status} ${wrong->Http.Response.text}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        r#"Ok(7) Ok(1.5) Ok(200) Ok(true) Ok("a\"b")
+[{"title":"a"},null,{"title":"b","done":true}]
+Ok([Some({title: "a", done: None}), None, Some({title: "b", done: Some(true)})]) true
+null 3
+{"z":1,"a":2}
+Ok([("z", 1), ("a", 2)])
+{"name":"work","columns":{"todo":[{"title":"x"}],"done":[]}}
+[("todo", [{title: "x", done: None}]), ("done", [])]
+Error(expected string at $.columns.todo[0].title, found number)
+Error(expected object at $.columns, found array)
+Error(expected array at $.columns.b, found object)
+Error(expected bool at $[1].done, found number)
+200 [{"title":"a","done":true}]
+400 JsonBody(expected array at $, found object)
+"#
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn json_decode_errors_name_the_same_paths() {
     // T255: a read that succeeds builds no path, and an error gets its path
     // from the readers it passes through. Fields are found in one pass

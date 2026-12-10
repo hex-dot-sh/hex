@@ -1,17 +1,18 @@
 ---
 source: crates/hex-types/tests/check.rs
+assertion_line: 3347
 expression: "dump(\"type member = M1 | M2\\n\\\n         @deriving(Symmetry)\\ntype t = {who: member, held: Map.t<member, int>}\\n\\\n         type bare = {count: int}\\n\\\n         let key: bare => bare = Symmetry.key([])\\n\")"
 ---
 key: bare => bare
 
-error: `bare` does not implement ``
+error: `bare` does not implement `Rename`
  --> test.hex:5:25
   |
 5 | let key: bare => bare = Symmetry.key([])
   |          ------------ expected because of this annotation
-  |                         ^^^^^^^^^^^^^^^^ this needs `bare` to implement ``
+  |                         ^^^^^^^^^^^^^^^^ this needs `bare` to implement `Rename`
   |
-  = help: add `@deriving()` above `type bare`
+  = help: add `@deriving(Rename)` above `type bare`
 
 error: field `who` of `t` is a `member`, which has no `Rename`
  --> test.hex:3:11

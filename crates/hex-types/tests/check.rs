@@ -1194,6 +1194,28 @@ fn json_named_functions_are_gone() {
 }
 
 #[test]
+fn json_codecs_of_built_in_types_need_a_codec_inside() {
+    // T444 (D323): `array`, `option` and `Map.t<string, 'a>` implement
+    // `Json.Codec` where `'a` does; a type inside without one is named,
+    // with `@deriving(Json)` to add. A derive written in Hex is named the
+    // same way.
+    insta::assert_snapshot!(dump(
+        "type secret = {pin: int}\n\
+         @deriving(Json)\ntype note = {title: string}\n\
+         let s: secret = {pin: 1}\n\
+         let n: note = {title: \"x\"}\n\
+         let a = Json.toJson([s])\n\
+         let b: result<array<option<secret>>, Json.decodeError> = Json.fromJson(Json.null)\n\
+         let c = Json.toJson(Map.fromEntries([(\"k\", s)]))\n\
+         let d = Json.toJson(Map.fromEntries([(1, n)]))\n\
+         let ok = Json.toJson(Map.fromEntries([(\"k\", [Some(n)])]))\n\
+         pub trait Encode = {\n  let encode: self => string\n}\n\
+         pub derive Encode for record = {\n  let encode = _ => \"\"\n}\n\
+         let e = Encode.encode(s)\n"
+    ));
+}
+
+#[test]
 fn json_deriving_errors() {
     insta::assert_snapshot!(dump(
         "type plain = {x: int}\n\

@@ -2426,7 +2426,9 @@ pub module Request = {
     switch Json.parse(lossy(body)) {
     | Error(e) => Error(JsonBody(e))
     | Ok(json) =>
-      switch Json.Codec.fromJson(json) {
+      // `Json.fromJson`, for the `$` in front of the path of an array or a
+      // number, as well as of a type with `@deriving(Json)` (T444).
+      switch Json.fromJson(json) {
       | Ok(value) => Ok(value)
       | Error(e) => Error(JsonBody(e))
       }
