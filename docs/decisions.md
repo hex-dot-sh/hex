@@ -185,6 +185,7 @@ Masih di sini (2026-11-14):
 | D334 | diputuskan | Damaera 2026-12-05, semua sesuai usulan; bentuk replikasi di atas Turso (T431, D312): log logis MVCC yang ditangkap di io penulis dan diterapkan replica lewat `turso_sync_engine`; driver ke `turso_core` (mengubah D198 P2); `~replication` saat `connect`; token wajib, TLS kalau diminta; salinan awal otomatis; tulis di replica ditolak; `Turso.position` dan `waitFor`; asinkron; ganti penulis lewat nyala ulang (M7, T432–T434) |
 | D335 | diputuskan | Damaera 2026-12-05; rincian deriving buatan pengguna (F1): `derive` kata kunci; field `?` dan field `option<...>` sama di mana pun (derive, JSON tanpa `null`), `Fields.list` dengan `~optional=`; modul inti `Type` dengan `Type.make()`; `self.name`; `tryBuild` memberi `result<self, 'e>` |
 | D338 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; rincian `hex/validate` (T416): `~message=` di atribut (parser menolak, codegen gagal), `@with` bernama pada tipe, argumen `pattern`, panjang string, nama di `path` |
+| D339 | terbuka | tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
 
 ---
 
@@ -13194,3 +13195,47 @@ Masih di sini (2026-11-14):
   dikerjakan sebagai T458 sebelum T416; (b) (1); (c) (1); (d) (1); (e)
   (1); (f) seperti ditulis.
 - **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T458 dan T416
+
+## [2026-12-11] D339. Tipe error `Env.load` (T418, D156)
+- **Konteks:** D156 dan stdlib §4 menulis apa yang dilaporkan `Env.load`
+  (error baca yang pertama dengan nama variabelnya, atau semua error
+  `Validate` dengan nama variabelnya) dan `let config: config =
+  Env.load()?` di `main`, tapi bukan tipenya; catatan T405 menyerahkannya
+  ke T418. `?` di `main` mengubah error apa pun yang punya `Show` menjadi
+  `Error.t` dengan pesan dari `Show` (D16), jadi `Show` tipe ini adalah
+  yang dibaca orang saat program gagal jalan.
+- **Opsi:**
+  - (a) `pub type loadError = Unreadable({variable: string, message:
+    string}) | Invalid(array<Validate.error>)`, dengan `path` tiap error
+    `Validate` diganti nama variabelnya (`PORT`), dan `impl Show` yang
+    menulis satu baris per error: `PORT: must be at least 1`,
+    `DATABASE_URL: missing`. Program bisa membedakan "tidak terbaca" dari
+    "tidak lolos aturan".
+  - (b) `Validate.errors` saja: error baca menjadi satu `Validate.error`
+    dengan `rule` `"read"`. Satu tipe untuk form dan env, tapi `Show`
+    array record tidak enak dibaca di terminal, dan `Show` tidak bisa
+    diganti untuk alias.
+  - (c) `Error.t` langsung (`Error.make` dengan pesan yang sama). Paling
+    sederhana untuk `main`, tapi program tidak bisa membaca variabel mana
+    yang salah.
+- **Usulan:** (a). Pesan `Show`: `environment: ` lalu baris-baris error,
+  misalnya `environment: PORT: expected int, found "80a"` untuk error
+  baca, dan untuk aturan `environment: PORT: must be at least 1;
+  DATABASE_URL: must be an http or https URL`. Error baca yang menyebut
+  field menulis nama variabelnya (`DATABASE_URL`), bukan jalur JSON
+  (`$.databaseUrl`).
+- **Rincian lain T418 (usulan, tidak ditanyakan satu per satu):**
+  - Hanya variabel yang namanya huruf besar, angka dan `_` dipakai, dan
+    namanya diubah ke camelCase (`DATABASE_URL` menjadi `databaseUrl`);
+    yang lain tidak dilihat `load`, jadi `database_url` tidak bertabrakan.
+    Field dengan `@key` atau `@case` dari `Json` dibaca dengan kunci itu,
+    seperti JSON; pesannya tetap menyebut nama variabel dari kunci itu.
+  - `Env.all()` mengurutkan menurut nama, supaya `Map` yang sama di tiap
+    jalan; satu primitif runtime baru (`env.rs`, `hex-ffi`) yang memberi
+    semua variabel, atau yang diberi `Env.withVars`.
+  - Mode teks T417 tidak punya pembuat publik di `Json`
+    (`Json.unread` dan `Json.unreadObject` `pub(package)`), jadi tabel
+    nilai yang diterima dan ditolak T417 diuji lewat `Env.load` di T418.
+- **Yang harus diubah kalau diputuskan:** stdlib §4 (`Env.load` dan tipe
+  errornya).
+- **Status:** terbuka
