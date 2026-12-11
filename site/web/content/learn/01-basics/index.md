@@ -1,3 +1,3 @@
 # Basics
 
-This part is a placeholder for the test of the site; LRN5 replaces it.
+The first lessons: write a program, name values, and write functions.

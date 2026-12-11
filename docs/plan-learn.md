@@ -163,7 +163,9 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
 
 ### F2. Tour (sesudah F1), satu batch per kelompok, dibaca dulu
 
-- [ ] **LRN5: Dasar 1–7.**
+- [ ] **LRN5: Dasar 1–7.** Batch 1 (2026-12-12, Sonnet 5.5): pelajaran 1–3
+  (Hello, Values, Functions) di `content/learn/01-basics/`, menunggu dibaca
+  Damaera; 4–7 belum.
 - [ ] **LRN6: Dasar 8–13.**
 - [ ] **LRN7: Kode yang lebih besar 14–19.**
 - [ ] **LRN8: Bersamaan dan di luar 20–24.**

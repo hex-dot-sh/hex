@@ -1,8 +1,6 @@
 # Hello
 
-This lesson is a placeholder for the test of the site; LRN5 replaces it.
-
-A Hex program is a file with a `main` function. It prints with `Console.log`.
+A Hex program is one file with a `main` function. This one prints a line.
 
 ```hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
@@ -11,14 +9,24 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 ```
 
-Build it with `hex build hello.hex` and run `./hello`:
+Save it as `hello.hex`. Build it with `hex build hello.hex`, then run `./hello`:
 
 ```text
 Hello, Hex!
 ```
 
-## What main returns
+`hex build` makes one static binary.
 
-`main` returns a `result`: `Ok()` when it worked.
+## What main is
+
+`main` takes the command line arguments, an `array<string>`. This program does not use them, so the name starts with `_`.
+
+`main` returns a `result`. `Ok()` means it worked. A program that has nothing to report returns `Ok()` at the end.
+
+`pub` exports `main`, so the program can start there.
+
+## Rebuilding on save
+
+`hex dev` builds the program, runs it, and does it again on every save. Use it while you write.
 
 Next: values.
