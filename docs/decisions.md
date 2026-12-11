@@ -188,6 +188,7 @@ Masih di sini (2026-11-14):
 | D339 | diputuskan | Damaera 2026-12-11, sesuai usulan; tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
 | D340 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`): perubahan nyata di contoh `order`, run hijau tanpa keluaran test, `~expect`, `~neverAccepted`, `~column`, aturan langkah diterima sebagai pola di skill; `~x=?v` dan run setiap keadaan ditunda |
 | D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
+| D342 | terbuka | rincian `~expect`, `~neverAccepted`, `~column` (FV35–FV37, D340) |
 
 ---
 
@@ -13363,3 +13364,63 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   kosong berarti tidak ada; 2 (a), yang pertama dipakai. Rincian lain
   sesuai usulan.
 - **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T419
+
+## [2026-12-11] D342. Rincian `~expect`, `~neverAccepted` dan `~column` (FV35–FV37, D340 (c), (d), (e))
+- **Konteks:** D340 memutuskan arahnya; spec stdlib §7 belum menulis
+  rinciannya, dan beberapa pilihan mengubah apa yang dilihat pemakai
+  (`problems`, halaman, JSON, test yang sudah ada). Usulan di tiap butir;
+  yang bertanda * mengubah test atau golden yang ada.
+- **(a) `~expect` (FV35).** `~expect: array<(string, int)>=?` di
+  `verify` saja (bukan `sample`, yang jejaknya diperpendek, bukan
+  terpendek). Satu pasangan cocok dengan satu masalah lewat `rule`
+  (nama aturan, saksi, atau `"step"` untuk panik `step`) dan `steps`.
+  - (a1) Apa isi `Formal.problems(report)`? (A) Hanya masalah yang tidak
+    diharapkan, ditambah satu masalah jenis baru `Expected` per harapan
+    yang tidak terpenuhi ("rule "x" was expected broken after 3 steps,
+    but holds" / "...is broken after 4"); yang terpenuhi tidak di sana,
+    jadi `Test.equal(Formal.problems(r), [])` dan model check `verify...`
+    hijau kalau dan hanya kalau matriksnya benar. (B) Semua masalah,
+    dengan field baru `expected: bool` di `problem` (mengubah tipe
+    publik dan setiap `Test.equal` atas `problem`). Usul: (A); yang
+    terpenuhi tetap ada di laporan untuk halaman, JSON dan pemain.
+  - (a2) Keluaran dan halaman. Baris ringkasan: `1 of 27 rules broken,
+    as expected` (atau `6 of 27 ... (6 as expected)` kalau ada yang tidak
+    diharapkan); jejak yang diharapkan tetap dicetak (ditahan kalau
+    lolos, FV33) dengan judul `rule "x" is broken after 3 steps, as
+    expected:`. Halaman: aturannya "broken after 3 steps, as expected".
+    JSON: `rules[].result` sama dengan halaman, dan `holds` laporan
+    `true` kalau `problems` kosong. Pemain: masalah yang diharapkan di
+    tab Problems dengan tanda "as expected", tanpa lencana merah.
+- **(b) `~neverAccepted` (FV36, mengubah D267 (m)).**
+  `~neverAccepted: array<string>=?` di `verify` dan `sample`.
+  - (b1) Masalahnya: jenis baru `NeverAccepted`, `rule` nama
+    konstruktornya, `steps` 0, pesan "step accepted Kick in no state up
+    to 5 steps: list it in ~neverAccepted if no state should accept it,
+    or the world is too small or a guard wrong". Juga pada run yang tidak
+    lengkap (seperti saksi yang tidak tercapai). (Alternatif D340: `ReachMove`
+    dengan nama konstruktor.) Usul: jenis baru.
+  - (b2) Nama di `~neverAccepted` yang ternyata diterima (aksi bug
+    saat bug-nya dipasang): (A) tidak apa-apa, "boleh" tidak pernah
+    diterima; (B) masalah. Usul: (A), supaya matriks bug tidak perlu
+    `~expect` tambahan.
+  - (b3) `sample`: (A) sama dengan `verify` (masalah); (B) tetap
+    peringatan, karena sampel tidak mencoba setiap keadaan. Usul: (B).
+  - (b4)* Test yang ada: contoh `order` dan `jsonstore` dan test `formal`
+    yang sekarang mencetak peringatan (pintu: `Kick`, `Close` dan
+    `Unlock`) mendapat `~neverAccepted` atau aksinya diperbaiki. Nama di
+    `~neverAccepted` yang bukan konstruktor aksi mana pun di `~actions`
+    membuat `verify` panik dengan pesan (salah ketik).
+- **(c) `~column` (FV37, mengubah D267 (z)).** `~column: 'a => string=?`
+  di `verify` dan `sample`, disimpan di laporan.
+  - (c1) Dipakai di mana: kolom `table` dan tampilan (`~views`), label
+    `diagram` (`~label` milik `diagram` menang kalau diberikan), bagian
+    `## Actions` halaman dan `actionDocs` JSON (arti per kolom: aksi
+    pertama kolom itu yang punya arti), dan kelompok aksi pemain. Tidak
+    dipakai untuk `neverAccepted` dan `~neverAccepted`, yang tetap per
+    konstruktor. Usul: begitu.
+  - (c2) Panik di `~column` adalah masalah `Panic` dengan `rule`
+    `"~column"`, seperti `~canon`. Usul: begitu.
+- **Usulan:** (a1) (A), (a2) seperti tertulis, (b1) jenis baru, (b2)
+  (A), (b3) (B), (b4) seperti tertulis, (c1) dan (c2) seperti tertulis.
+- **Status:** terbuka (2026-12-11), menunggu Damaera. FV35–FV37 menunggu
+  ini.
