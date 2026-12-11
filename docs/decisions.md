@@ -184,6 +184,7 @@ Masih di sini (2026-11-14):
 | D333 | diputuskan | Damaera 2026-12-04, semua sesuai usulan; bentuk API pustaka test halaman (T420, D188): modul test `PageTest`, sesi sebagai nilai (`visit`, `goto`), pemeriksaan yang mengembalikan `unit`, pencarian `Role`, `Any`, `Label`, `Text` dan `Css` bertipe, halaman dibaca dari `Html.t` lewat `Html.nodes` (D324), cookie, redirect dan CSRF seperti browser, pemicu, swap dan header htmx 4, baris kegagalan dari compiler, kosakata bersama `Ui` (M7, T445, T421–T424; M8, T305a) |
 | D334 | diputuskan | Damaera 2026-12-05, semua sesuai usulan; bentuk replikasi di atas Turso (T431, D312): log logis MVCC yang ditangkap di io penulis dan diterapkan replica lewat `turso_sync_engine`; driver ke `turso_core` (mengubah D198 P2); `~replication` saat `connect`; token wajib, TLS kalau diminta; salinan awal otomatis; tulis di replica ditolak; `Turso.position` dan `waitFor`; asinkron; ganti penulis lewat nyala ulang (M7, T432–T434) |
 | D335 | diputuskan | Damaera 2026-12-05; rincian deriving buatan pengguna (F1): `derive` kata kunci; field `?` dan field `option<...>` sama di mana pun (derive, JSON tanpa `null`), `Fields.list` dengan `~optional=`; modul inti `Type` dengan `Type.make()`; `self.name`; `tryBuild` memberi `result<self, 'e>` |
+| D338 | terbuka | rincian `hex/validate` (T416): `~message=` di atribut (parser menolak, codegen gagal), `@with` bernama pada tipe, argumen `pattern`, panjang string, nama di `path` |
 
 ---
 
@@ -13094,3 +13095,99 @@ Masih di sini (2026-11-14):
     'e>`.
 - **Status:** diputuskan (Damaera, 2026-12-05). Dibangun di T406 (kata
   kunci) dan T407–T409
+
+## [2026-12-11] D338. Rincian `hex/validate` yang tidak dijawab D154 dan spec (T416)
+- **Konteks:** T405 membiarkan dua hal D154 untuk T416 (tipe argumen
+  `pattern`, dan nama field form di `formAs`, yang masuk T419). Percobaan
+  `Validate` kecil di atas derive buatan pengguna (F1) menemukan tiga hal
+  lagi yang tidak bisa ditulis di Hex saja, dan beberapa rincian yang
+  tidak disebut spec. Yang sudah jalan dalam percobaan: aturan sebagai
+  atribut yang mengembalikan fungsi pemeriksa (`@min(n)` memberi
+  `'field => option<string>` dengan `where 'field: Ord` di atributnya,
+  jadi badan derive tidak butuh `Ord`), dan `@with` dengan satu atribut
+  `@attribute(Type, Field)`.
+- **(a) `~message=` di atribut.** Spec stdlib §6: tiap aturan punya pesan
+  yang diganti `~message=`. Hari ini:
+  - parser menolak `@min(1, ~message="...")` ("expected an expression,
+    found `~`"): argumen decorator hanya ekspresi tanpa label;
+  - atribut yang fungsinya punya parameter berlabel opsional
+    (`let min = (n: 'field, ~message: string="...")`) lolos checker, lalu
+    Cranelift gagal ("mismatched argument count ... got 1, expected 2"):
+    codegen membaca `f.attrs.min` dengan argumen yang tertulis saja, tanpa
+    mengisi bawaan. Ini bug lapisan F1, ada atau tidak ada `~message`.
+  - Opsi:
+    - (1) Argumen berlabel di atribut derive buatan pengguna: parser
+      menerima `~label=expr` di argumen decorator, checker mencocokkan
+      dengan parameter berlabel, codegen mengisi bawaannya. Satu tugas
+      kecil di `hex-syntax`, `hex-types` dan `hex-codegen` (lapisan F1),
+      sebelum T416 selesai.
+    - (2) Tanpa `~message` di M7: pesan bawaan saja, dan aturan sendiri
+      lewat `@with`; spec diubah. Bug codegen tetap diperbaiki (atau
+      parameter opsional di atribut ditolak dengan error yang jelas).
+  - **Usulan:** (1), dengan bug codegen diperbaiki di tugas yang sama.
+- **(b) `@with(f)` pada tipe, dengan `f` bernama.** `f` menerima seluruh
+  record, jadi ditulis sesudah tipenya; atribut tipe menyebut `f`
+  sebelum ia didefinisikan, dan itu error "`same` is defined later in
+  this file". Yang jalan: lambda bertipe di atributnya,
+  `@with((s: signup) => samePassword(s.password, s.confirm))`, atau `f`
+  dari modul lain.
+  - (1) Begitu saja; spec dan doc menulis contoh dengan lambda.
+  - (2) Argumen atribut boleh menyebut nama yang didefinisikan lebih
+    bawah di file (aturan khusus di checker untuk decorator).
+  - **Usulan:** (1). Aturan urutan definisi tetap satu untuk semua.
+- **(c) Tipe argumen `pattern`.** Atribut dihitung tiap kali dibaca
+  (codegen memanggil fungsinya di tiap `f.attrs.x`), jadi:
+  - (1) `@pattern("^[a-z-]+$")`, teks: dikompilasi `Regex.make` tiap
+    pemeriksaan; pola yang tidak sah adalah `panic` (bug) saat diperiksa,
+    dengan pesan `Regex`-nya.
+  - (2) `@pattern(re)` dengan `re: Regex.t`: pengguna menulis nilai
+    modul, tapi `Regex.make` memberi `result` dan stdlib tidak punya
+    `getExn`, jadi menulisnya canggung.
+  - **Usulan:** (1). Ongkos kompilasi per pemeriksaan dicatat; cache bisa
+    menyusul tanpa mengubah API.
+- **(d) Panjang string untuk `minLength`, `maxLength`.** `String.length`
+  menghitung byte (D13); class-validator dan zod menghitung unit UTF-16
+  (JS); `varchar(n)` Postgres menghitung karakter.
+  - (1) Karakter (code point), seperti Postgres dan yang dilihat orang.
+  - (2) Byte, seperti `String.length`.
+  - **Usulan:** (1), dan pesannya menyebut "characters". Untuk `array`
+    panjangnya jumlah isi. `nonEmpty` sama untuk keduanya.
+- **(e) Nama di `path`.** Spec: `path` "seperti di `Json.decodeError`".
+  Pesan `Json` memakai kunci JSON (`@key`, `@case`).
+  - (1) Nama field Hex (`$.databaseUrl`), apa pun kunci JSON-nya.
+  - (2) Kunci JSON kalau tipenya juga `@deriving(Json)` (dibaca lewat
+    `f.attrs.Json.key` dan `self.attrs.Json.case`, D329), supaya jawaban
+    422 menyebut nama yang dikirim klien.
+  - **Usulan:** (1) untuk T416: `Validate` tidak bergantung pada derive
+    lain, dan `@case` hanya bisa dihitung dengan fungsi privat `Json`.
+    Ditinjau lagi kalau kontrak route (T425) atau form htmx (T419)
+    butuh kunci JSON.
+- **(f) Rincian kecil (usulan, tidak ditanyakan satu per satu):**
+  - Trait `Validate.Rules = { let rules: (self, string) => errors }`:
+    argumen kedua adalah jalur nilai itu (`$`, `$.tags[2]`). Pengguna
+    bisa menulis `impl` sendiri.
+  - `type error = {path: string, rule: string, message: string}` dengan
+    `@deriving(Json)`, dan `type errors = array<error>`. `rule` adalah
+    nama aturannya (`"min"`, `"with"`, ...).
+  - `impl Rules for array<'a> where 'a: Rules` (jalur `[i]`), supaya
+    `@nested` pada `array<tag>` cukup menuntut `Rules` dari tipe
+    field. `option` lewat lambda `~optional=` (D335).
+  - Urutan untuk satu field: `nonEmpty`, `minLength`, `maxLength`,
+    `min`, `max`, `pattern`, `email`, `url`, `oneOf`, `with`, lalu
+    `@nested`. `@with` pada tipe sesudah semua field, dengan jalur `$`.
+  - `email`: bentuk `input type=email` HTML (WHATWG), tanpa nama tampilan
+    dan tanpa cek domain. `url`: `Url.parse` berhasil dan skemanya `http`
+    atau `https`.
+  - Pesan bawaan, gaya class-validator: `must be at least 1`, `must be at
+    most 5`, `must be at least 3 characters`, `must not be empty`,
+    `must match ^[a-z-]+$`, `must be an email address`, `must be an http
+    or https URL`, `must be one of "a", "b"`. Nilai dalam pesan lewat
+    `Show`.
+  - Panjang dituntut lewat trait `Validate.Length` (`string`, `array`),
+    jadi `@maxLength(1)` pada `int` adalah error trait yang menunjuk
+    atributnya ("`int` has no `Validate.Length`").
+- **Yang harus diubah kalau diputuskan:** stdlib §6 (Validation: pesan,
+  urutan, panjang dalam karakter, contoh `@with` pada tipe); untuk (a)
+  (1) reference §8 (argumen berlabel di atribut) dan satu tugas di
+  `docs/plan-m7.md` sebelum T416.
+- **Status:** terbuka
