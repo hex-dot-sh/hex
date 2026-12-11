@@ -1,0 +1,24 @@
+---
+source: crates/hex-syntax/tests/traits.rs
+expression: "dump(\"@deriving(Validate)\\n\\\n         type form = {\\n  @min(1, ~message=\\\"too small\\\") a: int,\\n  \\\n         @check(~code=7, ~message=`m ${x}`) b: int,\\n  \\\n         @nonEmpty() c: string,\\n}\\n\\\n         type bad = {@min(~message=\\\"m\\\", 1) a: int}\\n\\\n         type alone = {@min(1, ~message) a: int}\\n\")"
+---
+@deriving(Validate)
+(type form = {@min(1, ~message="too small") a: int, @check(~code=7, ~message=(template "m " x)) b: int, @nonEmpty() c: string})
+(type bad = {@min(1, ~message="m") a: int})
+
+error: a positional argument after a labeled one
+ --> test.hex:7:32
+  |
+7 | type bad = {@min(~message="m", 1) a: int}
+  |                  ------------ labeled
+  |                                ^ positional
+  |
+  = help: write the labeled arguments last, as in `@min(0, ~message="...")`
+
+error: expected `=` after the label, found `)`
+ --> test.hex:8:31
+  |
+8 | type alone = {@min(1, ~message) a: int}
+  |                               ^ expected `=` after the label
+  |
+  = help: write `~message=value`; a decorator does not take `~message` alone

@@ -1104,7 +1104,7 @@ kalau Damaera memintanya.
 
 ### F3. `Validate` dan `Env`
 
-- [ ] **T458: Argumen berlabel di atribut derive buatan pengguna**
+- [x] **T458: Argumen berlabel di atribut derive buatan pengguna**
   (D338 (a)), sebelum T416: parser menerima `~label=expr` di argumen
   decorator, checker mencocokkannya dengan parameter berlabel fungsi
   atribut (label yang tidak ada dan yang ditulis dua kali adalah error
@@ -1114,6 +1114,27 @@ kalau Damaera memintanya.
   expected 2"). Menyentuh `hex-syntax`, `hex-types` dan `hex-codegen`
   (lapisan F1). Test: snapshot parser, snapshot error, e2e dengan dan
   tanpa label, reference §8.
+  - **Hasil (2026-12-11):** `Decorator.labeled` di AST, sesudah argumen
+    posisional (posisional sesudah berlabel, dan `~label` tanpa `=`,
+    adalah error parser); `hex fmt` dan printer menulisnya. Resolver
+    menolak argumen berlabel di dekorator bahasa dan atribut derive
+    bawaan ("takes no labeled arguments"); checker derive mencocokkan
+    label (tidak dikenal, dua kali, tipe salah, wajib yang tidak ditulis);
+    codegen mengisi parameter opsional yang ditinggalkan dengan `None`,
+    jadi fungsinya menghitung bawaan (bug Cranelift hilang). **Bug kedua
+    yang ditemukan dan diperbaiki:** atribut `@attribute(Field,
+    OptionalField)` dicek dengan tipe di dalam `option` di tempat ia
+    ditulis, tapi dibaca sebagai `option<...>` di `~optional=`; kini
+    keduanya tipe di dalamnya (`Validate` butuh ini untuk aturan pada
+    field opsional). Reference §8 menyebut keduanya. Test:
+    `traits::decorators_take_labeled_arguments`,
+    `format::labeled_attribute_arguments_come_out_in_one_layout`,
+    `check::labeled_attribute_arguments_are_checked`, e2e
+    `derive_attributes_take_labeled_arguments`. `cargo test` penuh
+    (`HEX_REQUIRE_TEXTMATE=1`): lolos kecuali
+    `package::a_version_is_fetched_from_the_local_registry`, yang lolos
+    saat diulang sendiri (registry sementara yang bertabrakan saat load
+    tinggi). `bench/check.sh --stats-only`: tanpa regresi. Runtime tidak tersentuh, jadi tanpa Linux `--quick`.
 - [ ] **T416: `hex/validate`** (D154), `lib/hex/Validate.hex`,
   seluruhnya dalam Hex: trait `Validate`, `Validate.check`,
   `Validate.errors` yang mengumpulkan semua error dengan jalurnya dan

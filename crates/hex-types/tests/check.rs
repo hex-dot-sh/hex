@@ -3432,6 +3432,46 @@ type both = {@min(1) a: int, @Order.min(1) b: int}
 }
 
 #[test]
+fn labeled_attribute_arguments_are_checked() {
+    // T458 (D338 (a)): a labeled argument of an attribute is one of its
+    // function's labels, given once, with a value of its type; a labeled
+    // parameter that is not optional must be given; and the language's
+    // decorators and the attributes of built-in derives take none. An
+    // attribute for fields and optional fields reads the type inside the
+    // `option` in `~optional=`, as where it is written.
+    insta::assert_snapshot!(dump(
+        r#"pub trait Check = { let check: self => array<string> }
+pub derive Check for record = {
+  @attribute(Field, OptionalField)
+  let min = (n: 'field, ~message: string="small"): ('field => bool) where 'field: Ord => v => v >= n
+  @attribute(Type)
+  let title = (~name: string) => name
+  let check = value => Fields.fold(value, [], (out, f) => out, ~optional=(out, f) =>
+    switch (f.attrs.min, f.value) {
+    | (Some(ok), Some(v)) => if ok(v) { out } else { Array.concat(out, [f.name]) }
+    | _ => out
+    })
+}
+@deriving(Check)
+@title
+type form = {
+  @min(1, ~mesage="a") a: int,
+  @min(1, ~message="a", ~message="b") b: int,
+  @min(1, ~message=2) c: int,
+  @min(1, ~message="ok") d?: int,
+}
+@deriving(Check)
+@title(~name="t", ~size=2)
+type other = {a: int}
+@noShow(~x=1)
+type secret = Secret(string)
+@deriving(Http.Route)
+type route = | @get("/", ~x=1) Home
+"#
+    ));
+}
+
+#[test]
 fn derive_attributes_are_declared_and_read_by_name() {
     // T409 (D329): `@attribute(...)` names the places an attribute goes,
     // and no attribute is named like a decorator of the language (D178);

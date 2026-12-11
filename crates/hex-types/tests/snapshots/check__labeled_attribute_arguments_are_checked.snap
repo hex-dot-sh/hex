@@ -1,0 +1,67 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"pub trait Check = { let check: self => array<string> }\npub derive Check for record = {\n  @attribute(Field, OptionalField)\n  let min = (n: 'field, ~message: string=\"small\"): ('field => bool) where 'field: Ord => v => v >= n\n  @attribute(Type)\n  let title = (~name: string) => name\n  let check = value => Fields.fold(value, [], (out, f) => out, ~optional=(out, f) =>\n    switch (f.attrs.min, f.value) {\n    | (Some(ok), Some(v)) => if ok(v) { out } else { Array.concat(out, [f.name]) }\n    | _ => out\n    })\n}\n@deriving(Check)\n@title\ntype form = {\n  @min(1, ~mesage=\"a\") a: int,\n  @min(1, ~message=\"a\", ~message=\"b\") b: int,\n  @min(1, ~message=2) c: int,\n  @min(1, ~message=\"ok\") d?: int,\n}\n@deriving(Check)\n@title(~name=\"t\", ~size=2)\ntype other = {a: int}\n@noShow(~x=1)\ntype secret = Secret(string)\n@deriving(Http.Route)\ntype route = | @get(\"/\", ~x=1) Home\n\"#)"
+---
+
+error: `@noShow` takes no labeled arguments
+  --> test.hex:24:9
+   |
+24 | @noShow(~x=1)
+   |         ^^^^ a labeled argument
+   |
+   = help: only an attribute of a derive written in Hex takes labeled arguments; remove it
+
+error: `@get` takes no labeled arguments
+  --> test.hex:27:26
+   |
+27 | type route = | @get("/", ~x=1) Home
+   |                          ^^^^ a labeled argument
+   |
+   = help: only an attribute of a derive written in Hex takes labeled arguments; remove it
+
+error: `@noShow` takes no arguments
+  --> test.hex:24:1
+   |
+24 | @noShow(~x=1)
+   | ^^^^^^^^^^^^^ nothing goes in the parentheses
+   |
+   = help: write `@noShow` above the type
+
+error: `@title` needs `~name`
+  --> test.hex:14:1
+   |
+14 | @title
+   | ^^^^^^ `~name` is missing
+   |
+   = help: write `~name=...` in its parentheses
+
+error: `@min` has no label `~mesage`
+  --> test.hex:16:12
+   |
+16 |   @min(1, ~mesage="a") a: int,
+   |            ^^^^^^ unknown label
+   |
+   = help: its label is `~message`
+
+error: `~message` is given twice
+  --> test.hex:17:25
+   |
+17 |   @min(1, ~message="a", ~message="b") b: int,
+   |                         ^^^^^^^^^^^^ given again
+   |
+   = help: remove one of them
+
+error: mismatched types
+  --> test.hex:18:20
+   |
+18 |   @min(1, ~message=2) c: int,
+   |            ------- the attribute's parameter
+   |                    ^ expected `string`, found `int`
+
+error: `@title` has no label `~size`
+  --> test.hex:22:20
+   |
+22 | @title(~name="t", ~size=2)
+   |                    ^^^^ unknown label
+   |
+   = help: its label is `~name`

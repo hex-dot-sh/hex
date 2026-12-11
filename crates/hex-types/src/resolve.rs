@@ -1308,6 +1308,10 @@ struct Resolver<'a> {
     deferred_derives: Vec<Name>,
     /// Those names, for each list of items being read.
     later_derives: Vec<Vec<Name>>,
+    /// The decorators whose labeled arguments were read as those of an
+    /// attribute of a derive written in Hex (T458); any other decorator
+    /// with one is an error.
+    labeled_ok: HashSet<Span>,
 }
 
 /// What `self` names in a type.
@@ -1362,6 +1366,7 @@ impl<'a> Resolver<'a> {
             ..Resolution::default()
         };
         Resolver {
+            labeled_ok: HashSet::new(),
             res,
             scopes: Vec::new(),
             type_vars: TypeVars::Implicit(Vec::new()),
@@ -3145,6 +3150,7 @@ impl<'a> Resolver<'a> {
             ItemKind::Open(path) => self.open(path, false),
             ItemKind::Include(path) => self.open(path, true),
         }
+        self.labeled_args(item);
         self.visibility = outer;
     }
 
@@ -3454,6 +3460,62 @@ impl<'a> Resolver<'a> {
     fn attribute_args(&mut self, decorator: &Decorator) {
         for arg in decorator.args.iter().flatten() {
             self.expr(arg);
+        }
+        for arg in &decorator.labeled {
+            self.expr(&arg.value);
+        }
+        self.labeled_ok.insert(decorator.span);
+    }
+
+    /// A labeled argument in a decorator that is not an attribute of a
+    /// derive written in Hex (T458): the language's decorators and the
+    /// attributes of built-in derives take none.
+    fn labeled_args(&mut self, item: &Item) {
+        let mut decorators: Vec<&Decorator> = item.decorators.iter().collect();
+        if let ItemKind::Type(type_item) = &item.kind {
+            for def in &type_item.defs {
+                let entries: Vec<&RecordEntry> = match &def.body {
+                    TypeBody::Record(entries) => entries.iter().collect(),
+                    TypeBody::Variant(constructors) => {
+                        for c in constructors {
+                            decorators.extend(&c.decorators);
+                        }
+                        (constructors.iter())
+                            .filter_map(|c| match &c.payload {
+                                Some(Payload::Record(entries)) => Some(entries),
+                                _ => None,
+                            })
+                            .flatten()
+                            .collect()
+                    }
+                    TypeBody::Alias(_) => Vec::new(),
+                };
+                for entry in entries {
+                    if let RecordEntry::Field(field) = entry {
+                        decorators.extend(&field.decorators);
+                    }
+                }
+            }
+        }
+        for decorator in decorators {
+            let Some(first) = decorator.labeled.first() else {
+                continue;
+            };
+            if self.labeled_ok.contains(&decorator.span) {
+                continue;
+            }
+            let name: Vec<&str> = (decorator.name.segments.iter())
+                .map(|n| n.text.as_str())
+                .collect();
+            let name = name.join(".");
+            self.report(
+                Diagnostic::error(format!("`@{name}` takes no labeled arguments"), first.span)
+                    .with_label("a labeled argument")
+                    .with_help(
+                        "only an attribute of a derive written in Hex takes labeled arguments; \
+                         remove it",
+                    ),
+            );
         }
     }
 

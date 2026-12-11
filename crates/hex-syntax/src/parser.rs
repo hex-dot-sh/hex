@@ -579,17 +579,66 @@ impl Parser<'_> {
                 .to(segments.last().expect("one segment").span),
             segments,
         };
+        let mut labeled: Vec<LabeledArg> = Vec::new();
         let args = if self.at(TokenKind::LParen) && self.same_line() {
             let open = self.bump();
-            Some(self.comma_list(TokenKind::RParen, "`)`", open, Self::expr)?)
+            let items = self.comma_list(TokenKind::RParen, "`)`", open, Self::decorator_arg)?;
+            let mut args = Vec::new();
+            for item in items {
+                match item {
+                    Ok(arg) => {
+                        if let Some(before) = labeled.last() {
+                            let diagnostic = Diagnostic::error(
+                                "a positional argument after a labeled one",
+                                arg.span,
+                            )
+                            .with_label("positional")
+                            .with_secondary(before.span, "labeled")
+                            .with_help(
+                                "write the labeled arguments last, as in `@min(0, ~message=\"...\")`",
+                            );
+                            self.report(diagnostic);
+                        }
+                        args.push(arg);
+                    }
+                    Err(arg) => labeled.push(arg),
+                }
+            }
+            Some(args)
         } else {
             None
         };
         Ok(Decorator {
             name,
             args,
+            labeled,
             span: self.since(at.span),
         })
+    }
+
+    /// One argument of a decorator: an expression, or `~label=value`
+    /// (T458).
+    fn decorator_arg(&mut self) -> PResult<Result<Expr, LabeledArg>> {
+        if !self.at(TokenKind::Tilde) {
+            return Ok(Ok(self.expr()?));
+        }
+        let start = self.bump().span;
+        let label = self.lower_name("a label name after `~`")?;
+        if self.eat(TokenKind::Eq).is_none() {
+            let diagnostic = self
+                .expected_error("`=` after the label")
+                .with_help(format!(
+                    "write `~{0}=value`; a decorator does not take `~{0}` alone",
+                    label.text
+                ));
+            return Err(self.report(diagnostic));
+        }
+        let value = self.expr()?;
+        Ok(Err(LabeledArg {
+            label,
+            value,
+            span: self.since(start),
+        }))
     }
 
     fn decorator_segment(&mut self, expected: &str) -> PResult<Name> {

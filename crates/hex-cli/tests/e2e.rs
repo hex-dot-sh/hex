@@ -24899,6 +24899,77 @@ fn changing_a_derive_compiles_its_types_again() {
 }
 
 #[test]
+fn derive_attributes_take_labeled_arguments() {
+    // T458 (D338 (a)): an attribute's function may have labeled
+    // parameters, given as `~label=value` after the positional ones; an
+    // optional one left out takes its default, computed in the function,
+    // and one given in any order goes to its parameter. Before T458 the
+    // default was not filled, and Cranelift refused the call.
+    let run = run(
+        "derive_labeled_attributes",
+        r#"pub trait Check = { let check: self => array<string> }
+
+pub derive Check for record = {
+  @attribute(Field, OptionalField)
+  let min = (n: 'field, ~message: string="too small", ~code: int=0): ('field => option<string>)
+    where 'field: Ord =>
+    v => if v < n { Some(`${message} (${Int.toString(code)})`) } else { None }
+
+  @attribute(Type)
+  let title = (~name: string) => name
+
+  let check = value => {
+    let head = switch self.attrs.title { | Some(t) => t | None => self.name }
+    Fields.fold(
+      value,
+      [],
+      (out, f) =>
+        switch f.attrs.min {
+        | Some(rule) =>
+          switch rule(f.value) { | Some(m) => Array.concat(out, [`${head}.${f.name}: ${m}`]) | None => out }
+        | None => out
+        },
+      ~optional=(out, f) =>
+        switch (f.attrs.min, f.value) {
+        | (Some(rule), Some(v)) =>
+          switch rule(v) { | Some(m) => Array.concat(out, [`${head}.${f.name}: ${m}`]) | None => out }
+        | _ => out
+        },
+    )
+  }
+}
+
+@deriving(Check)
+@title(~name="Form")
+type form = {
+  @min(1) a: int,
+  @min(1, ~message="a port") b: int,
+  @min(1, ~code=7, ~message="both") c: int,
+  @min("m", ~code=2) d: string,
+  @min(5, ~message="optional") e?: int,
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Check.check({a: 0, b: 0, c: 0, d: "a", e: 1}))
+  Console.log(Check.check({a: 1, b: 1, c: 1, d: "z"}))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        concat!(
+            "[\"Form.a: too small (0)\", \"Form.b: a port (0)\", \"Form.c: both (7)\", ",
+            "\"Form.d: too small (2)\", \"Form.e: optional (0)\"]\n",
+            "[]\n",
+        )
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn derive_attributes_written_in_hex() {
     // T409 (D329): the attributes of a derive written in Hex are read by
     // name where the type writes them, as `Some` of what the call gave, or

@@ -651,7 +651,10 @@ impl Formatter<'_> {
     fn decorator_text(&mut self, d: &Decorator) -> String {
         let mut s = format!("@{}", path_text(&d.name));
         if let Some(args) = &d.args {
-            let args: Vec<String> = args.iter().map(|a| self.flat(a)).collect();
+            let mut args: Vec<String> = args.iter().map(|a| self.flat(a)).collect();
+            for arg in &d.labeled {
+                args.push(format!("~{}={}", arg.label.text, self.flat(&arg.value)));
+            }
             s.push_str(&format!("({})", args.join(", ")));
         }
         s

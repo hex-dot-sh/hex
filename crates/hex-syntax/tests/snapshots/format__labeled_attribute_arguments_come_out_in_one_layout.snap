@@ -1,0 +1,7 @@
+---
+source: crates/hex-syntax/tests/format.rs
+expression: formatted
+---
+@deriving(Validate)
+@title(~name="Form")
+type form = {@min(1, ~message="too small") a: int, @max(9, ~code=2) b: int}

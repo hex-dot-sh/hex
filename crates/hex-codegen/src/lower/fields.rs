@@ -670,11 +670,11 @@ impl Builder<'_, '_> {
             let mut types = HashMap::new();
             super::bind(&scheme.ty, &used, &mut types);
             let func = self.cx.instance(record.attr, types, record.span);
-            let args: Vec<VarId> = record.args.iter().map(|a| self.expr(a)).collect();
-            let ret = match self.cx.unfold(&used) {
-                Type::Fun(_, ret) => self.cx.ty(&ret, record.span),
-                other => self.cx.ty(&other, record.span),
+            let (params, ret) = match self.cx.unfold(&used) {
+                Type::Fun(params, ret) => (params, self.cx.ty(&ret, record.span)),
+                other => (Vec::new(), self.cx.ty(&other, record.span)),
             };
+            let args = self.attribute_call_args(&record, &params);
             self.let_(ret, Value::Call(func, args))
         } else if let Some(&global) = self.cx.globals.get(&record.attr) {
             let stored = self.cx.ty(&record.ty, record.span);
@@ -684,6 +684,45 @@ impl Builder<'_, '_> {
         };
         self.subst = outer;
         self.some_of(&ty, value, expr.span)
+    }
+
+    /// The arguments of the call that gives the value of an attribute, in
+    /// the order its function takes them (`calls::canonical`), computed in
+    /// the order they are written: the positional ones, then the labeled
+    /// ones (T458). An optional parameter is passed as an `option`, `None`
+    /// when the attribute leaves it out, so the function computes its
+    /// default.
+    fn attribute_call_args(
+        &mut self,
+        record: &hex_types::check::derives::AttrRecord,
+        params: &[hex_types::types::Param],
+    ) -> Vec<VarId> {
+        let mut positional = record
+            .args
+            .iter()
+            .map(|a| self.expr(a))
+            .collect::<Vec<_>>()
+            .into_iter();
+        let labeled: Vec<(String, VarId)> = (record.labeled.iter())
+            .map(|(label, value)| (label.clone(), self.expr(value)))
+            .collect();
+        let mut full = Vec::new();
+        for param in params {
+            let given = match &param.label {
+                None => positional.next(),
+                Some(label) => (labeled.iter()).find(|(l, _)| l == label).map(|(_, v)| *v),
+            };
+            let option = Type::Con(hex_types::TyCon::Option, vec![param.ty.clone()]);
+            full.push(match given {
+                Some(value) if param.optional => self.some_of(&option, value, record.span),
+                Some(value) => value,
+                None => self.none_of(&option, record.span),
+            });
+        }
+        super::calls::canonical(params)
+            .into_iter()
+            .map(|i| full[i])
+            .collect()
     }
 }
 
