@@ -185,6 +185,7 @@ Masih di sini (2026-11-14):
 | D334 | diputuskan | Damaera 2026-12-05, semua sesuai usulan; bentuk replikasi di atas Turso (T431, D312): log logis MVCC yang ditangkap di io penulis dan diterapkan replica lewat `turso_sync_engine`; driver ke `turso_core` (mengubah D198 P2); `~replication` saat `connect`; token wajib, TLS kalau diminta; salinan awal otomatis; tulis di replica ditolak; `Turso.position` dan `waitFor`; asinkron; ganti penulis lewat nyala ulang (M7, T432–T434) |
 | D335 | diputuskan | Damaera 2026-12-05; rincian deriving buatan pengguna (F1): `derive` kata kunci; field `?` dan field `option<...>` sama di mana pun (derive, JSON tanpa `null`), `Fields.list` dengan `~optional=`; modul inti `Type` dengan `Type.make()`; `self.name`; `tryBuild` memberi `result<self, 'e>` |
 | D337 | terbuka | tinjauan D137 (T415): penerjemah `Query` dan dialek tetap di compiler atau pindah ke pustaka |
+| D340 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`): perubahan nyata di contoh `order`, run hijau tanpa keluaran test, `~expect`, `~neverAccepted`, `~column`, aturan langkah diterima sebagai pola di skill; `~x=?v` dan run setiap keadaan ditunda |
 
 ---
 
