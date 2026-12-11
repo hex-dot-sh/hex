@@ -296,6 +296,95 @@ let testAnActionNeverAcceptedIsAProblem = () => {
   Test.equal(Formal.problems(listed), [])
 }
 
+let buggyRun = (expect: array<(string, int)>) =>
+  Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step=buggy,
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~reach=[("opened three times", d => d.opens == 3)],
+    ~maxDepth=2,
+    ~expect,
+  )
+
+let testExpectedProblemsAreNoProblems = () => {
+  // Kick is never accepted, but a run given `~expect` does not say so.
+  let report = buggyRun(
+    [
+      ("only an unlocked door opens", 2),
+      ("a locked door is shut", 2),
+      ("opened three times", 0),
+    ],
+  )
+  Test.equal(Formal.problems(report), [])
+  // An empty `~expect` expects nothing, so Kick is a problem again.
+  Test.equal(
+    found(buggyRun([]))->Array.map(((rule, kind, _, _)) => (rule, kind)),
+    [
+      ("only an unlocked door opens", Formal.Move),
+      ("a locked door is shut", Formal.Always),
+      ("opened three times", Formal.Reach),
+      ("Kick", Formal.NeverAccepted),
+    ],
+  )
+  let page = Formal.page(report)
+  Test.equal(
+    page->String.includes(": 2 of 2 rules broken, as expected, 1 of 1 witness not reached, as expected\n"),
+    true,
+  )
+  Test.equal(
+    page->String.includes("| only an unlocked door opens | broken by step 2, as expected |"),
+    true,
+  )
+  Test.equal(page->String.includes("| opened three times | not reached, as expected |"), true)
+  Test.equal(
+    page->String.includes("rule \"a locked door is shut\" is broken after 2 steps, as expected:\n"),
+    true,
+  )
+}
+
+let testAnExpectationNotMetIsAProblem = () => {
+  let report = buggyRun([("a locked door is shut", 3), ("only an unlocked door opens", 2)])
+  Test.equal(
+    found(report),
+    [("a locked door is shut", Formal.Expected, 2, ["Open", "Lock"]), ("opened three times", Formal.Reach, 0, [])],
+  )
+  Test.equal(
+    Formal.problems(report)[0].message->String.startsWith(
+      "rule \"a locked door is shut\" was expected broken after 3 steps, but rule \"a locked door is shut\" is broken after 2 steps:\n",
+    ),
+    true,
+  )
+  let held = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~always=[lockedIsShut],
+    ~reach=[("the door can be locked", d => d.locked)],
+    ~expect=[("a locked door is shut", 2), ("the door can be locked", 0), ("step", 1)],
+    ~within=fewOpens,
+  )
+  Test.equal(
+    Formal.problems(held)->Array.map(p => p.message),
+    [
+      "rule \"a locked door is shut\" was expected broken after 2 steps, but holds",
+      "witness \"the door can be locked\" was expected never reached, but is reached",
+      "step was expected to panic after 1 step, but did not",
+    ],
+  )
+}
+
+let testAMisspeltExpectationPanics = () =>
+  Test.equal(
+    Task.isolate(() => buggyRun([("a locked dor is shut", 2)]))
+    ->Result.map(_ => ())
+    ->Result.mapError(p => p.message),
+    Error(
+      "Formal.verify: ~expect names \"a locked dor is shut\", which is no rule or witness of this check, nor \"step\": check its spelling",
+    ),
+  )
+
 let testASampleOnlyWarns = () => {
   let warned = Formal.sample(~init=make(), ~actions, ~step, ~runs=5, ~steps=3)
   Test.equal(Formal.problems(warned), [])
@@ -544,7 +633,7 @@ fn formal_verify_finds_what_it_should() {
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 0, "{}", run.stdout);
     assert!(
-        run.stdout.ends_with("ok    formal  18 tests  <t>\n"),
+        run.stdout.ends_with("ok    formal  21 tests  <t>\n"),
         "{}",
         run.stdout
     );
@@ -1757,6 +1846,89 @@ fn page_text(html: &str) -> String {
         }
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The buggy door as one line of a bug matrix: the problems it should
+/// find, given to `~expect`.
+const VERIFY_EXPECTED: &str = r#"
+let verifyBuggyDoorAsExpected = () =>
+  Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step=buggy,
+    ~always=[lockedIsShut],
+    ~moves=[opensUnlocked],
+    ~maxDepth=2,
+    ~expect=[("only an unlocked door opens", 2), ("a locked door is shut", 2)],
+    ~title="Buggy door",
+    ~status,
+  )
+"#;
+
+#[test]
+fn hex_verify_shows_what_was_expected() {
+    // FV35, D342 (a), D344 (C): a model check whose problems are all
+    // expected passes, and every reader says "as expected".
+    let tests = format!("{WORLD}{VERIFY_EXPECTED}");
+    let dir = package(
+        "formal-expected",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", DOOR),
+            ("src/door.test.hex", &tests),
+        ],
+    );
+    let tested = hex_test(&dir);
+    assert_eq!(tested.status, 0, "{}", tested.stdout);
+    assert_eq!(
+        tested.stdout,
+        "Formal.verify checked every state up to 2 steps, 5 states and 18 steps: \
+         2 of 2 rules broken, as expected, no witnesses\n\
+         ok    formal-expected  1 test  <t>\n",
+    );
+    let verbose = hex_test_with(&dir, &["-v"]);
+    assert!(
+        verbose
+            .stdout
+            .contains("\nrule \"a locked door is shut\" is broken after 2 steps, as expected:\n"),
+        "{}",
+        verbose.stdout
+    );
+    let page = hex_verify(&dir, &[]);
+    assert_eq!(page.status, 0, "{}", page.stderr);
+    assert_eq!(
+        page.stderr,
+        "ok    formal-expected  1 model check, no problems\n"
+    );
+    for want in [
+        "| a locked door is shut | broken after 2 steps, as expected |",
+        "\n## Expected problems\n",
+    ] {
+        assert!(page.stdout.contains(want), "{want}\n{}", page.stdout);
+    }
+    assert!(!page.stdout.contains("## Problems"), "{}", page.stdout);
+    let json = hex_verify(&dir, &["--json"]);
+    let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    let check = &value["checks"][0];
+    assert_eq!(check["holds"], true);
+    assert_eq!(check["problems"].as_array().unwrap().len(), 0);
+    assert_eq!(check["expected"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        check["rules"][0]["result"],
+        "broken after 2 steps, as expected"
+    );
+    // The player shows the expected problems, not as problems.
+    let player = play(&dir, &[]);
+    let (_, problems) = get(&player, "/verifyBuggyDoorAsExpected?tab=problems");
+    assert!(!problems.contains(r#"class="badge""#), "{problems}");
+    assert!(
+        problems.contains(
+            r#"<p class="ok">rule "a locked door is shut" is broken after 2 steps, as expected</p>"#
+        ),
+        "{problems}"
+    );
+    drop(player);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

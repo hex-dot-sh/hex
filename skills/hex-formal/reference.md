@@ -505,6 +505,18 @@ constructor of `~actions` panics. `Formal.sample` only warns.
   ~neverAccepted=["PreviewAsInvitee"],
 ```
 
+**A bug matrix as model checks.** Each planted bug is a `verify...`
+function given `~expect`: the rules it breaks with the length of each
+shortest trace, and the depth of the deepest (`~maxDepth`). The check
+passes when and only when the run finds exactly those, so the matrix is
+in `hex verify`, `--json` and the player, and a run cut at a bug's depth
+does not need its actions listed in `~neverAccepted`.
+
+```hex
+let verifyBug5 = () =>
+  check(~bugs=[B5], ~maxDepth=Some(9), ~expect=[("lockedPersonInactive", 9)])
+```
+
 **What the world never runs.** A check that passes says nothing about a
 branch of `step` that no step of the world entered. Measure it with the
 coverage `hex test` already has, on the model checks alone:

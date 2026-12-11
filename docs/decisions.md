@@ -190,7 +190,7 @@ Masih di sini (2026-11-14):
 | D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
 | D342 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; rincian `~expect`, `~neverAccepted`, `~column` (FV35–FV37, D340) |
 | D343 | diputuskan | Damaera 2026-12-11; pemain: pohon langkah yang bisa diklik, judul app dari nama paket, peta tingkat tinggi lewat `~screen` (FV42–FV44) |
-| D344 | terbuka | `NeverAccepted` pada run matriks bug yang sengaja dangkal (FV36, FV35, D342 (b1)) |
+| D344 | diputuskan | Damaera 2026-12-11, (C); run yang diberi `~expect` tidak memeriksa aksi yang tidak pernah diterima (FV35, FV36, D342 (b1)) |
 
 ---
 
@@ -13507,5 +13507,9 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
 - **Usulan:** (C): tidak ada argumen baru, run desain tetap diperiksa,
   dan matriks FV35 hijau kalau dan hanya kalau aturan dan panjangnya
   sesuai. Spec stdlib §7 dan doc comment `verify` menyebutnya di FV35.
-- **Status:** terbuka (2026-12-11), menunggu Damaera. FV36 selesai tanpa
-  ini (salinan contoh-mail menyaring seperti (A)); FV35 menunggu ini.
+- **Status:** diputuskan (C) oleh Damaera 2026-12-11. FV36 selesai tanpa
+  ini (salinan contoh-mail menyaring seperti (A)); dibuat di FV35.
+  Di FV35 (C) berlaku untuk `~expect` yang berisi pasangan; `~expect=[]`
+  sama dengan tidak diberi, karena `option` tidak bisa diteruskan ke
+  `=?` (D340 (g)) dan pembungkus seperti `check` contoh-mail menulis
+  `~expect=expect->Option.getOr([])` juga untuk run desainnya.

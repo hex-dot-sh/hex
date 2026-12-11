@@ -2353,10 +2353,58 @@ terdalam tiap bug.
     pesan stats, modul berubah dibangun ulang, cache rusak diabaikan;
     `hex_verify_writes_the_page_of_each_model_check` (formal): `hex
     verify --release` kedua memakai cache dengan halaman yang sama.
-- [ ] **FV35: Laporan yang diharapkan bermasalah** (D340 (c)). Bukti:
+- [x] **FV35: Laporan yang diharapkan bermasalah** (D340 (c)). Bukti:
   matriks 21 bug hanya di `test...` dan README. Cek: matriks contoh-mail
   sebagai pemeriksaan model yang hijau kalau dan hanya kalau aturan dan
   jejak terpendeknya sesuai; muncul di `hex verify` dan `--json`.
+
+  Catatan hasil FV35 (2026-12-11; D342 (a) dan D344 (C) seperti
+  diputuskan): `~expect: array<(string, int)>=?` di `verify` saja.
+  Pasangan cocok dengan masalah lewat nama (aturan, saksi, atau
+  `"step"`) dan `steps`. Laporan menyimpan semua masalah (`actual`);
+  `problems` hanya yang tidak diharapkan ditambah satu masalah `Expected`
+  per pasangan yang tidak cocok ("rule "x" was expected broken after 3
+  steps, but holds"; untuk saksi "..., but is reached", untuk `"step"`
+  "..., but did not"). Masalah bernama sama dengan panjang lain diganti
+  masalah `Expected` di tempatnya, pesannya harapan lalu masalah itu
+  ("..., but rule "x" is broken after 4 steps:" dan jejaknya).
+  - **Pembaca:** baris ringkasan `6 of 27 rules broken, as expected` (`(5
+    as expected)` kalau sebagian; begitu juga saksi); yang diharapkan
+    tetap dicetak dengan baris pertama berakhir `, as expected` (ditahan
+    kalau lolos); halaman: hasil aturan `broken after 3 steps, as
+    expected` dan bagian `## Expected problems`; `--json`: `rules[].result`
+    sama dengan halaman, dan `expected` (bentuk `problems`) hanya di check
+    yang punya masalah yang diharapkan, supaya dokumen lain tidak
+    berubah; pemain: kartu di Problems bertanda `ok`, chip `~expect`,
+    tanpa lencana.
+  - **Tambahan di luar teks keputusan:** nama di `~expect` yang bukan
+    aturan, saksi, atau `"step"` panik sebelum run ("check its
+    spelling"), seperti `~neverAccepted`. D344 (C) berlaku untuk
+    `~expect` yang **berisi** pasangan: `~expect=[]` sama dengan tidak
+    diberi. Alasannya D340 (g): `option` tidak bisa diteruskan ke `=?`,
+    jadi pembungkus seperti `check` di contoh-mail menulis
+    `~expect=expect->Option.getOr([])`, dan run desain yang benar lewat
+    pembungkus itu akan kehilangan pemeriksaan `NeverAccepted` kalau
+    daftar kosong dihitung "diberi".
+  - **Test:** `testExpectedProblemsAreNoProblems` (juga `~expect=[]`
+    yang mengembalikan `NeverAccepted`), `testAnExpectationNotMetIsAProblem`,
+    `testAMisspeltExpectationPanics`, dan e2e baru
+    `hex_verify_shows_what_was_expected` (`hex test`, `-v`, halaman,
+    `--json`, tab Problems pemain). Snapshot lain hanya nomor baris panic
+    (`follow_neither`).
+  - **contoh-mail** (salinan FV36, tidak di-commit): `testEachBugAlone`
+    diganti 21 model check `verifyBug1` sampai `verifyBug21` lewat
+    `check(..., ~expect=...)`, dengan panjang tiap aturan dari run
+    matriks lama. `hex test` lolos, 23 test, 66 detik (matriks lama 123
+    detik, kini paralel per model check), tiap baris
+    `N of 27 rules broken, as expected`. `hex verify --json`: 22 model
+    check, semuanya `holds`, 42 masalah di `expected` (jumlah pasangan
+    matriks), tanpa peringatan; stderr `22 model checks, no problems`.
+    Dibalik: B5 diharapkan 8 langkah menjadi `~expect
+    "lockedPersonInactive"` "was expected broken after 8 steps, but
+    rule "lockedPersonInactive" is broken after 9 steps"; B1 tanpa
+    `inviteAcceptedByInvitee` gagal dengan aturan itu sebagai masalah,
+    lima lainnya tetap `as expected`.
 - [x] **FV36: Aksi yang tidak pernah diterima** (D340 (d), mengubah
   D267 (m)). Bukti: peringatan untuk tiga aksi bug di setiap run hijau,
   dan 40 saksi `never_*` beserta `covered` dan `name`. Cek: model

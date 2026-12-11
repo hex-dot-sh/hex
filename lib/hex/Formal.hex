@@ -7,7 +7,7 @@
 // own, so a run that does not panic pays nothing for it.
 
 /**
-What kind of problem `verify` found: a rule of `~always` false in a reached state (`Always`), a rule of `~moves` false for a step tried (`Move`), a rule of `~reach` true in no reached state (`Reach`), a rule of `~reachMove` true for no step tried (`ReachMove`), a reached state from which no state where a rule of `~alwaysReach` is true can be reached (`AlwaysReach`), a panic in `step`, a rule, `~within`, `~canon` or `~symmetry` (`Panic`), a run that needed more than `~maxStates` states (`TooManyStates`), a reached state that `~symmetry` gave the key of another state that a rule, `step`, `~within`, `~status` or a view tells apart from it (`Symmetry`), or an action constructor that `step` accepted in no state and `~neverAccepted` does not list (`NeverAccepted`).
+What kind of problem `verify` found: a rule of `~always` false in a reached state (`Always`), a rule of `~moves` false for a step tried (`Move`), a rule of `~reach` true in no reached state (`Reach`), a rule of `~reachMove` true for no step tried (`ReachMove`), a reached state from which no state where a rule of `~alwaysReach` is true can be reached (`AlwaysReach`), a panic in `step`, a rule, `~within`, `~canon` or `~symmetry` (`Panic`), a run that needed more than `~maxStates` states (`TooManyStates`), a reached state that `~symmetry` gave the key of another state that a rule, `step`, `~within`, `~status` or a view tells apart from it (`Symmetry`), an action constructor that `step` accepted in no state and `~neverAccepted` does not list (`NeverAccepted`), or a pair of `~expect` that no problem found matches (`Expected`).
 */
 pub type kind =
   | Always
@@ -19,9 +19,10 @@ pub type kind =
   | TooManyStates
   | Symmetry
   | NeverAccepted
+  | Expected
 
 /**
-A problem `verify` found. `rule` is the rule's name, or `"step"`, `"~within"`, `"~canon"` or `"~symmetry"` for a panic in one of them, `"~maxStates"`, `"~symmetry"` for a problem of its key, and the constructor for an action never accepted. `trace` is each action from the first state as `Show` writes it, `steps` how many there are, and `state` the state where it happened: for a problem in a step, the state before it. `message` is the whole problem in words, as `verify` prints it: the trace with what each step changed, and the trace as a call of `replay`.
+A problem `verify` found. `rule` is the rule's name, or `"step"`, `"~within"`, `"~canon"` or `"~symmetry"` for a panic in one of them, `"~maxStates"`, `"~symmetry"` for a problem of its key, the constructor for an action never accepted, and the name of the pair for one of `~expect` not met. `trace` is each action from the first state as `Show` writes it, `steps` how many there are, and `state` the state where it happened: for a problem in a step, the state before it. `message` is the whole problem in words, as `verify` prints it: the trace with what each step changed, and the trace as a call of `replay`.
 */
 pub type problem = {
   rule: string,
@@ -132,6 +133,12 @@ pub opaque type report<'s, 'a, 'e> = {
   // (-1 for none) and the action of the step (-1 for the state itself),
   // so that the player can load its trace.
   foundAt: array<(int, int)>,
+  // Every problem the run found, `~expect` or not, with where each was
+  // found, for the results of rules and witnesses; and the problems
+  // `~expect` matched (D342 (a)), with their messages saying so.
+  actual: array<problem>,
+  metProblems: array<problem>,
+  metAt: array<(int, int)>,
 }
 
 // A `found`, built by a function so that the record is never taken for
@@ -985,6 +992,42 @@ let listed = (names: array<string>): string => {
 let count = (n: int, one: string, many: string): string =>
   if n == 1 { `1 ${one}` } else { `${n} ${many}` }
 
+// `~expect`, after checking that each pair names a rule, a witness or
+// `"step"`, before the run, since a misspelt name would only say that it
+// holds.
+let expectOf = (
+  m: model<'s, 'a, 'e>,
+  given: option<array<(string, int)>>,
+): option<array<(string, int)>> => {
+  let mut names = ["step"]
+  for (name, _) in m.always { names->Array.push(name) }
+  for (name, _) in m.moves { names->Array.push(name) }
+  for (name, _) in m.alwaysReach { names->Array.push(name) }
+  for (name, _) in m.reach { names->Array.push(name) }
+  for (name, _) in m.reachMove { names->Array.push(name) }
+  for (name, _) in given->Option.getOr([]) {
+    if !names->Array.includes(name) {
+      panic(
+        `Formal.verify: ~expect names "${name}", which is no rule or witness of this check, nor "step": check its spelling`,
+      )
+    }
+  }
+  given
+}
+
+// A problem's message as `verify` prints it when `~expect` matched it: its
+// first line says so, before the colon that opens its trace.
+let markedExpected = (message: string): string => {
+  let mut lines = message->String.split("\n")
+  let first = lines[0]
+  lines[0] = if first->String.endsWith(":") {
+    `${first->String.slice(0, String.length(first) - 1)}, as expected:`
+  } else {
+    `${first}, as expected`
+  }
+  lines->Array.join("\n")
+}
+
 // The warning `sample` prints for the action constructors never accepted
 // that `~neverAccepted` does not list; `verify` makes each a problem
 // instead (D342 (b3)).
@@ -1022,9 +1065,22 @@ let allowedOf = (
   allowed
 }
 
+// What follows a count of rules broken or witnesses not reached when
+// `~expect` matched `met` of those `failed` (D342 (a2)): ", as expected"
+// when it matched all of them, " (1 as expected)" when only some.
+let asExpected = (failed: int, met: int): string =>
+  if met == 0 {
+    ""
+  } else if met == failed {
+    ", as expected"
+  } else {
+    ` (${met} as expected)`
+  }
+
 // How many rules hold, for the first line: "2 rules hold", "1 of 2 rules
-// broken"; `after` is said after the rules that hold.
-let rulesText = (rules: int, held: int, after: string): string =>
+// broken"; `after` is said after the rules that hold, and `met` is how
+// many of those broken `~expect` matched.
+let rulesText = (rules: int, held: int, after: string, met: int): string =>
   if rules == 0 {
     "no rules"
   } else if held == rules {
@@ -1034,7 +1090,8 @@ let rulesText = (rules: int, held: int, after: string): string =>
       `${rules} rules hold${after}`
     }
   } else {
-    `${rules - held} of ${count(rules, "rule", "rules")} broken`
+    let broken = rules - held
+    `${broken} of ${count(rules, "rule", "rules")} broken${asExpected(broken, met)}`
   }
 
 // The first line `verify` prints: the bounds, how many rules hold and how
@@ -1046,14 +1103,17 @@ let summaryLine = (
   held: int,
   witnesses: int,
   witnessed: int,
+  metRules: int,
+  metWitnesses: int,
 ): string => {
-  let ruleText = rulesText(rules, held, "")
+  let ruleText = rulesText(rules, held, "", metRules)
   let witnessText = if witnesses == 0 {
     "no witnesses"
   } else if witnessed == witnesses {
     `${count(witnesses, "witness", "witnesses")} reached`
   } else {
-    `${witnesses - witnessed} of ${count(witnesses, "witness", "witnesses")} not reached`
+    let missed = witnesses - witnessed
+    `${missed} of ${count(witnesses, "witness", "witnesses")} not reached${asExpected(missed, metWitnesses)}`
   }
   let size = `${count(b.states, "state", "states")} and ${count(b.steps, "step", "steps")}`
   let deep = if b.complete {
@@ -1078,7 +1138,7 @@ let sampleLine = (
   held: int,
 ): string => {
   let size = `${count(b.states, "state", "states")} and ${count(b.steps, "step", "steps")}`
-  `Formal.sample checked ${covered}, ${size}: ${rulesText(rules, held, " in them")}`
+  `Formal.sample checked ${covered}, ${size}: ${rulesText(rules, held, " in them", 0)}`
 }
 
 // `~views`, or a panic of `fn` (`Formal.verify`, `Formal.sample`) that
@@ -2126,6 +2186,7 @@ let finish = (
   screen: option<'s => string>,
   docs: docs<'s, 'a, 'e>,
   allowed: array<string>,
+  expect: option<array<(string, int)>>,
 ): report<'s, 'a, 'e> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
   let actions = m.actions
   let within = m.within
@@ -2292,7 +2353,11 @@ let finish = (
       foundAt->Array.push((-1, -1))
     }
   }
-  if sampled->Option.isNone {
+  // A run that expects problems is one with a planted bug, often cut
+  // short at its deepest problem, and reaching every action is the fixed
+  // design's check (D344 (C)). An empty `~expect` expects none.
+  let planted = expect->Option.getOr([])->Array.length > 0
+  if sampled->Option.isNone && !planted {
     for name in bounds.neverAccepted {
       if !allowed->Array.includes(name) {
         let message = `action ${name} is never accepted: step rejected it in ${covered}. List it in ~neverAccepted if no state should accept it; otherwise the world may be too small, or a guard wrong`
@@ -2325,6 +2390,80 @@ let finish = (
     ruleNames->Array.push(name)
     ruleKinds->Array.push("alwaysReach")
   }
+  // `~expect` (D342 (a)): a problem a pair matches by name and steps is
+  // left out of `problems`, and a pair that matches none is a problem of
+  // its own, which takes the place of a problem of its name, if any.
+  let pairs = expect->Option.getOr([])
+  let mut used = pairs->Array.map(_ => false)
+  let mut kept: array<problem> = []
+  let mut keptAt: array<(int, int)> = []
+  let mut met: array<problem> = []
+  let mut metAt: array<(int, int)> = []
+  let mut printed: array<string> = []
+  let wanted = (name: string, n: int): string =>
+    if name == "step" {
+      `step was expected to panic after ${stepsText(n)}`
+    } else if witnessNames->Array.includes(name) {
+      `witness "${name}" was expected never reached`
+    } else {
+      `rule "${name}" was expected broken after ${stepsText(n)}`
+    }
+  for (k, p) in problems->Array.entries {
+    let exact =
+      pairs
+      ->Array.entries
+      ->Array.findIndex(
+        ((j, (name, n))) => !used[j] && name == p.rule && n == p.steps,
+      )
+    let named =
+      pairs
+      ->Array.entries
+      ->Array.findIndex(((j, (name, _))) => !used[j] && name == p.rule)
+    switch (exact, named) {
+    | (Some(j), _) => {
+      used[j] = true
+      let q = {...p, message: markedExpected(p.message)}
+      met->Array.push(q)
+      metAt->Array.push(foundAt[k])
+      printed->Array.push(q.message)
+    }
+    | (None, Some(j)) => {
+      used[j] = true
+      let (name, n) = pairs[j]
+      let message = `${wanted(name, n)}, but ${p.message}`
+      kept
+      ->Array.push(
+        problemOf(name, Expected, p.steps, p.trace, p.state, message),
+      )
+      keptAt->Array.push(foundAt[k])
+      printed->Array.push(message)
+    }
+    | (None, None) => {
+      kept->Array.push(p)
+      keptAt->Array.push(foundAt[k])
+      printed->Array.push(p.message)
+    }
+    }
+  }
+  for (j, (name, n)) in pairs->Array.entries {
+    if !used[j] {
+      let but = if name == "step" {
+        "did not"
+      } else if witnessNames->Array.includes(name) {
+        "is reached"
+      } else {
+        "holds"
+      }
+      let message = `${wanted(name, n)}, but ${but}`
+      kept->Array.push(noState(name, Expected, message))
+      keptAt->Array.push((-1, -1))
+      printed->Array.push(message)
+    }
+  }
+  let metRules =
+    met->Array.filter(p => ruleNames->Array.includes(p.rule))->Array.length
+  let metWitnesses =
+    met->Array.filter(p => witnessNames->Array.includes(p.rule))->Array.length
   let summary = switch sampled {
   | Some(_) => sampleLine(bounds, covered, run.rules, run.held)
   | None =>
@@ -2335,6 +2474,8 @@ let finish = (
       run.held + reachRules - reachBroken,
       witnessNames->Array.length,
       run.witnessed,
+      metRules,
+      metWitnesses,
     )
   }
   // The line with the bounds is shown when the test passes too (D267 (p));
@@ -2344,14 +2485,14 @@ let finish = (
   for line in warnings(bounds, allowed) {
     lines->Array.push(`  warning: ${line}`)
   }
-  for p in problems {
+  for message in printed {
     lines->Array.push("")
-    lines->Array.push(p.message)
+    lines->Array.push(message)
   }
   if lines->Array.length > 0 { Console.log(lines->Array.join("\n")) }
   let report: report<'s, 'a, 'e> = {
     world: w,
-    problems,
+    problems: kept,
     bounds,
     rules: ruleNames,
     ruleKinds,
@@ -2368,7 +2509,10 @@ let finish = (
     givenActionDoc: docs.docsAction,
     givenErrorDoc: docs.docsError,
     givenModel: m,
-    foundAt,
+    foundAt: keptAt,
+    actual: problems,
+    metProblems: met,
+    metAt,
   }
   report
 }
@@ -2379,6 +2523,8 @@ let finish = (
 The bounds: a state outside `~within` is checked but not expanded. With `~maxDepth=n` the states `n` steps away are checked but not expanded, and the run says "every state up to n steps". `~maxStates` (1,000,000 when left out) is how many states may be stored; a run that needs more stops with a `TooManyStates` problem. `~canon` is applied to every state before it is compared and stored: it forgets what no rule reads, such as the effects of the last step, and must not rename ids, since the next step would then name them by their new names and a trace would not be a run of `step`. A panic in `step`, a rule, `~within`, `~canon` or `~symmetry` is a `Panic` problem with its trace, and the run goes on.
 
 An action constructor (what `Show` writes for an action before the first `(`) that `step` accepted in no state is a `NeverAccepted` problem, also in a run that did not check every reachable state: the world may be too small, or a guard wrong. `~neverAccepted` lists the constructors no state should accept, such as an action that only a bug planted in `step` accepts; one listed may still be accepted, so a bug matrix needs nothing more. A name in `~neverAccepted` that is no constructor of `~actions` panics.
+
+`~expect` lists the problems a run should find, for a bug planted in `step` (a bug matrix): each pair is the name of a rule, a witness, or `"step"` for a panic in `step`, and the steps of its problem, 0 for a witness never reached. A problem a pair matches by name and steps is not in `problems`, so `Test.equal(Formal.problems(report), [])` and a model check pass when and only when the run finds what was expected; it is printed (when the test fails, or with `-v`) and on the page with ", as expected", the first line says "1 of 27 rules broken, as expected", and the player shows it without the mark of a problem. A pair that matches nothing is an `Expected` problem: "rule "x" was expected broken after 3 steps, but holds", or, when a problem of that name was found with other steps, followed by it ("..., but rule "x" is broken after 4 steps:"), in its place. A run whose `~expect` has a pair makes no `NeverAccepted` problems, since a run cut at the depth of its bug need not reach every action; an empty `~expect` is as none. A name in `~expect` that is no rule or witness of the run, nor `"step"`, panics.
 
 `~symmetry` gives a state its key, for ids that are interchangeable (fresh ids no rule names): two states with one key are explored once, and the run says "up to ~symmetry". The first state found with a key stands for every state of it, stored, shown, checked and stepped from as `step` (and `~canon`) made it; the key is never shown or stepped from, so every trace is a run of `step`, and a key that leaves two forms of one state apart only costs states. `Formal.symmetric([Symmetry.ids([M1, M2]), ...])` makes the key from the values of the ids, which need a type of their own (an `int` that is an id cannot be told from a count); a key can also be written by hand, renaming the ids in an order the state decides (by the ticket each holds, say). Either is sound when `step`, the rules, `~within`, `~status` and `~actions` treat the ids it renames alike. Two checks catch a key that is not: every state left out for its key is checked with the rules of `~always` still pending, and some (the first 64, then every 1024th) are compared with the state stored for their key by `~within`, how many actions `step` accepts, `~status` and each view; a difference is a `Symmetry` problem whose rule is `"~symmetry"`, with the trace to the state left out. Steps from a state left out are not tried, so neither check sees a rule of `~moves`, a witness or a step that tells the two apart only later. A state that was not expanded may have steps to a goal of `~alwaysReach` that nobody tried, so it is taken as able to reach one: a rule of `~alwaysReach` is broken only when that is certain within what was explored. Only a run given `~alwaysReach` tries the steps a second time, to search back from the goals.
 
@@ -2428,6 +2574,7 @@ pub let verify = (
   ~canon: option<'s => 's>=?,
   ~symmetry: option<'s => 's>=?,
   ~neverAccepted: option<array<string>>=?,
+  ~expect: option<array<(string, int)>>=?,
   ~status: option<'s => string>=?,
   ~views: option<array<(string, 's => string)>>=?,
   ~screen: option<'s => string>=?,
@@ -2451,6 +2598,7 @@ pub let verify = (
     canon,
     symmetry,
   }
+  let expected = expectOf(m, expect)
   let limit = maxStates->Option.getOr(1000000)
   let run = switch isolated(
     () => explore(m, limit, maxDepth, false, status, views),
@@ -2475,6 +2623,7 @@ pub let verify = (
     screen,
     docs,
     allowed,
+    expected,
   )
 }
 
@@ -3089,11 +3238,24 @@ pub let sample = (
     docsError: errorDoc,
   }
   let sampled = Some((runs, most, seed))
-  finish(m, run, None, 0, sampled, status, title, views, screen, docs, allowed)
+  finish(
+    m,
+    run,
+    None,
+    0,
+    sampled,
+    status,
+    title,
+    views,
+    screen,
+    docs,
+    allowed,
+    None,
+  )
 }
 
 /**
-`problems(report)` returns what `verify` found: a run stopped by `~maxStates`, then each rule broken, each panic and a problem of `~symmetry` in the order the search met them, then each rule of `~alwaysReach` broken, then each witness never reached, then each action constructor never accepted that `~neverAccepted` does not list. It is empty when every rule holds within the bounds; `bounds` says what those were.
+`problems(report)` returns what `verify` found: a run stopped by `~maxStates`, then each rule broken, each panic and a problem of `~symmetry` in the order the search met them, then each rule of `~alwaysReach` broken, then each witness never reached, then each action constructor never accepted that `~neverAccepted` does not list, then each pair of `~expect` that matched no problem; a problem `~expect` matched is not there, and one of a name `~expect` gave other steps is in the place of its `Expected` problem. It is empty when every rule holds within the bounds; `bounds` says what those were.
 
 ## Examples
 
@@ -4185,6 +4347,14 @@ pub let follow = (
   out
 }
 
+// ", as expected" after the result of a problem `~expect` matched.
+let metText = (r: report<'s, 'a, 'e>, p: problem): string =>
+  if r.metProblems->Array.some(q => q.rule == p.rule && q.kind == p.kind) {
+    ", as expected"
+  } else {
+    ""
+  }
+
 // What a rule's or a witness's line of `page` says.
 let ruleResult = (r: report<'s, 'a, 'e>, name: string): string => {
   let mine = (p: problem) =>
@@ -4193,13 +4363,15 @@ let ruleResult = (r: report<'s, 'a, 'e>, name: string): string => {
         || p.kind == Move
         || p.kind == AlwaysReach
         || p.kind == Panic)
-  switch r.problems->Array.find(mine) {
-  | Some(p) =>
-    switch p.kind {
+  switch r.actual->Array.find(mine) {
+  | Some(p) => {
+    let result = switch p.kind {
     | Move => `broken by step ${p.steps}`
     | Panic => `panicked after ${stepsText(p.steps)}`
     | _ => `broken after ${stepsText(p.steps)}`
     }
+    `${result}${metText(r, p)}`
+  }
   | None => "holds"
   }
 }
@@ -4208,9 +4380,9 @@ let witnessResult = (r: report<'s, 'a, 'e>, name: string): string => {
   let mine = (p: problem) =>
     p.rule == name
       && (p.kind == Reach || p.kind == ReachMove || p.kind == Panic)
-  switch r.problems->Array.find(mine) {
-  | Some(p) if p.kind == Panic => "panicked"
-  | Some(_) => "not reached"
+  switch r.actual->Array.find(mine) {
+  | Some(p) if p.kind == Panic => `panicked${metText(r, p)}`
+  | Some(p) => `not reached${metText(r, p)}`
   | None => "reached"
   }
 }
@@ -4320,6 +4492,16 @@ let pageText = (
       lines->Array.push("```")
     }
   }
+  if r.metProblems->Array.length > 0 {
+    lines->Array.push("")
+    lines->Array.push("## Expected problems")
+    for p in r.metProblems {
+      lines->Array.push("")
+      lines->Array.push("```text")
+      lines->Array.push(p.message)
+      lines->Array.push("```")
+    }
+  }
   // The meanings come right before the table they explain: that of the
   // status, or else the first view's.
   for line in meaningsLines(meaningsOf(r, main, views)) {
@@ -4367,6 +4549,7 @@ let problemName = (p: problem): string =>
   | TooManyStates => "~maxStates"
   | Symmetry => "~symmetry"
   | NeverAccepted => `action ${p.rule}`
+  | Expected => `~expect "${p.rule}"`
   | Panic =>
     if p.rule == "step" || p.rule->String.startsWith("~") {
       `a panic in ${p.rule}`
@@ -4569,20 +4752,18 @@ let checkJson = (
       ),
     )
   }
-  let problems = r.problems
-  ->Array.map(
-    p =>
-      jsonObject(
-        [
-          ("rule", jsonText(p.rule)),
-          ("kind", jsonText(`${p.kind}`)),
-          ("steps", `${p.steps}`),
-          ("trace", jsonTexts(p.trace)),
-          ("state", jsonText(p.state)),
-          ("message", jsonText(p.message)),
-        ],
-      ),
-  )
+  let problemJson = (p: problem): string =>
+    jsonObject(
+      [
+        ("rule", jsonText(p.rule)),
+        ("kind", jsonText(`${p.kind}`)),
+        ("steps", `${p.steps}`),
+        ("trace", jsonTexts(p.trace)),
+        ("state", jsonText(p.state)),
+        ("message", jsonText(p.message)),
+      ],
+    )
+  let problems = r.problems->Array.map(problemJson)
   let mut fields = [
     ("module", jsonText(moduleAt(at))),
     ("function", jsonText(name)),
@@ -4596,6 +4777,12 @@ let checkJson = (
     ("warnings", jsonTexts(warnings(b, r.givenNeverAccepted))),
     ("problems", jsonList(problems)),
   ]
+  // Only a report with problems `~expect` matched has them, so that the
+  // document of one without is as it was.
+  if r.metProblems->Array.length > 0 {
+    fields
+    ->Array.push(("expected", jsonList(r.metProblems->Array.map(problemJson))))
+  }
   let (main, views) = drawingsOf(r, r.givenStatus)
   switch main {
   | Some(by) => for field in drawingJson(r, by) { fields->Array.push(field) }
@@ -4938,6 +5125,7 @@ let kindText = (k: kind): string =>
   | TooManyStates => "~maxStates"
   | Symmetry => "~symmetry"
   | NeverAccepted => "~neverAccepted"
+  | Expected => "~expect"
   }
 
 // The first line of a problem's message, without the colon before its
@@ -5028,6 +5216,26 @@ pub(package) let tracesOf = (
         kindText(p.kind),
         headline(p.message),
         true,
+        trace,
+        failing,
+      ),
+    )
+  }
+  // A problem `~expect` matched is shown, but not as a problem (D342 (a2)).
+  for (k, p) in r.metProblems->Array.entries {
+    let (at, via) = r.metAt[k]
+    let (trace, failing) = if at >= 0 {
+      traceWith(w, at, via)
+    } else {
+      (None, None)
+    }
+    out
+    ->Array.push(
+      tracedOf(
+        problemName(p),
+        kindText(p.kind),
+        headline(p.message),
+        false,
         trace,
         failing,
       ),

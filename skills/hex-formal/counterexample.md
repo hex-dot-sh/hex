@@ -67,6 +67,7 @@ What a report can carry (stdlib section 7, `Formal.kind`):
 | `Panic` | `step`, a rule, `~within`, `~canon` or `~symmetry` panicked (the problem's rule says which), with the trace to it |
 | `Symmetry` | `~symmetry` gave one key to two states that a rule, `step`, `~within`, `~status` or a view tells apart; it shows the state merged, with its trace, and the state stored for its key |
 | `TooManyStates` | the run needed more than `~maxStates` states; it says to which depth every state was checked |
+| `Expected` | a pair of `~expect` (a bug matrix) did not match: the rule holds, or broke at another length; the message gives the expectation, then what was found |
 | `NeverAccepted` | `step` accepted this action constructor in no state: a guard too strict, a world too small, or an action no state should accept, which then goes in `~neverAccepted` (an action only a planted bug accepts, say) |
 
 Not problems, but read them: the warning of a sample for actions it never
