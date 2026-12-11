@@ -1063,7 +1063,7 @@ fn formal_examples_pass_with_both_backends() {
     // golden spec pages included, with Cranelift and with LLVM. The two
     // packages run at the same time.
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/formal");
-    let runs: Vec<_> = [("order", 12), ("jsonstore", 11)]
+    let runs: Vec<_> = [("order", 15), ("jsonstore", 11)]
         .into_iter()
         .map(|(name, tests)| {
             let source = examples.join(name);

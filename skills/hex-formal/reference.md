@@ -750,6 +750,6 @@ The line each check prints is the honest summary; keep it in what you
 report:
 
 ```text
-Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 deep: 10 rules hold, 4 witnesses reached
-Formal.follow sent 693 sequences (5855 steps) and probed 1256 states with 78931 rejected actions: the system did what the model says
+Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 deep: 11 rules hold, 5 witnesses reached
+Formal.follow sent 724 sequences (6137 steps) and probed 1272 states with 79698 rejected actions: the system did what the model says
 ```

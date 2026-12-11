@@ -2231,12 +2231,55 @@ terdalam tiap bug.
   2026-12-04, sebelum FV20c (SQLite dan gerbang `follow`), FV8, FV13b
   dan FV16c (task paralel); x86-64 belum pernah. Cek: test `formal`
   lolos di keduanya.
-- [ ] **FV31: Satu perubahan produk nyata lewat `change` dan `apply`,
+- [x] **FV31: Satu perubahan produk nyata lewat `change` dan `apply`,
   di-commit.** Tempatnya D340 (a). Bukti: di repo hanya 003 dan 004,
   keduanya tanpa fakta yang berubah. Cek: file perubahan di
   `spec/archive/`, perbandingan fakta `apply` yang tidak kosong dan
   semuanya disebut butir file itu, tidak ada aturan lama yang berubah
   tanpa butir Ubah, `hex test` lolos.
+
+  Catatan hasil FV31 (2026-12-11; langkah `change` lalu `apply` diikuti
+  di sesi ini, tiap bagian `change.md` dan `apply.md` berurutan):
+  permintaan D340 (a), "a paid order may be cancelled until it ships,
+  money back", menjadi `examples/formal/order/spec/archive/
+  005-cancel-a-paid-order.md`.
+  - **File perubahan:** `Cancel` pada `Paid` oleh pemilik dan oleh admin
+    menjadi `RefundDue` dengan `PayBack(order, captured)` (tadinya
+    ditolak `AlreadyPaid`); arti `Cancel` dan `RefundDue` berubah; aturan
+    baru "a shipped order is never cancelled" dan saksi "a paid order
+    can be cancelled and paid back"; error `AlreadyPaid` dihapus (juga
+    barisnya di kode status `shell/Routes.hex`); bagian `App` dengan
+    dua butir `follows Order`; tiga Contoh. Pertanyaan 4 baru di
+    `spec/questions.md`: "May an admin cancel a paid order?", jawaban
+    sementara ya (seperti sebelum dibayar), dipaku
+    `testAnAdminCancelsAPaidOrder` (`PROVISIONAL`).
+  - **Penjaga:** utuh: tidak ada aturan atau saksi lama yang berubah
+    kalimat, daftar atau badannya (baris `-` di `.test.hex` hanya daftar
+    `~reachMove` yang ditulis ulang untuk menambah satu); tidak ada batas
+    yang mengecil.
+  - **Perbandingan fakta** (`facts.jq` atas `hex verify --json`), enam
+    baris, semuanya disebut butir: perpindahan `Paid -[Cancel]->
+    RefundDue` di `Order` dan di tampilan "order 1" dan "order 2" `App`,
+    penolakan `Paid -[Cancel]-> AlreadyPaid` yang hilang, satu aturan,
+    satu saksi. Potongan golden (`Order.spec`, `Order.diagram`) juga
+    semuanya disebut butir.
+  - **Ringkasan:** `Order` dari `10 rules hold, 4 witnesses reached`
+    menjadi `Formal.verify checked every reachable state, 12 states and
+    672 steps, at most 5 deep: 11 rules hold, 5 witnesses reached`;
+    `App` tetap `3064 states and 208352 steps, at most 14 deep: 4 rules
+    hold, 1 witness reached`; gerbang `Formal.follow sent 724 sequences
+    (6137 steps) and probed 1272 states with 79698 rejected actions: the
+    system did what the model says` (tadinya 693). `hex test`: `ok order
+    15 tests`.
+  - **Angka basi diperbaiki:** README contoh (tabel dunia dan baris
+    ringkasan), `skills/hex-formal/reference.md` (baris ringkasan dan
+    gerbang), dan contoh `AlreadyPaid` di `change.md` dan `apply.md`
+    (kini `AlreadyShipped`). Test `formal`: contoh `order` 15 test,
+    snapshot `play_order_actions` (`Cancel 2/7` pada pesanan yang
+    dibayar) dan `verify_example_order`.
+  - **Cek:** `cargo test` penuh di macOS (67 suite, 1.331 lolos),
+    `cargo fmt`, `cargo clippy`.
+  - **Untuk Damaera:** pertanyaan 4 menunggu jawaban produk.
 - [ ] **FV32: `hex test` menolak `Formal` di file biasa,** seperti `hex
   build` (dan `Test`, `Bench`, `Fuzz`, yang sama celahnya). Bukti: file
   `Use.hex` yang memanggil `Formal.verify` lolos `hex test`, ditolak
@@ -2276,7 +2319,11 @@ terdalam tiap bug.
     modul termuat (`hex/Test.hex` kini dimuat sebelum `core/Console.hex`).
   - **Cek:** `cargo test` penuh di macOS (dengan perbaikan test di atas
     dijalankan ulang satu per satu), `bench/check.sh --stats-only` tanpa
-    regresi.
+    regresi. Linux arm64 `--quick` (Docker, klon commit 1442e4c): 350
+    lolos, 2 gagal karena waktu pada load sekitar 58–75
+    (`router_routes_errors_and_middleware` connection reset,
+    `timeout_sleep_and_isolate` urutan `fast`/`slow`); keduanya lolos
+    saat dijalankan ulang sendiri.
 - [x] **FV34: Cache build release** untuk `hex test -release` dan `hex
   verify --release`. Bukti: 45–62 detik build LLVM di setiap run
   contoh-mail, juga tanpa perubahan sumber; `hex verify --release` 117
