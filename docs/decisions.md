@@ -13229,4 +13229,8 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   Tetap ditunda sampai ada aturan produk yang butuh run setiap keadaan;
   angkanya dicatat. (B) Mulai sekarang: memori per kelas `~symmetry`
   dulu (kunci dan keadaan disimpan berdua), lalu sidik jari. Usul: (A).
-- **Status:** terbuka (2026-12-11), ditanyakan bersama usulan F7.
+- **Keputusan (Damaera, 2026-12-11):** semua sesuai usulan: (a) (A);
+  (b) (A); (c) (A); (d) (A); (e) (A); (f) (A); (g) (A); (h) (A).
+- **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di F7
+  `docs/plan-formal.md` (FV31, FV33, FV35–FV37, FV40); (g) dicatat
+  untuk milestone berikutnya; (h) tetap ditunda.

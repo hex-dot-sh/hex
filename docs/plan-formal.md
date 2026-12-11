@@ -2537,8 +2537,7 @@ yang sama (hitungan sama); `Formal.symmetric` jalan tanpa masalah
   keluaran untuk mesin; FV17 boleh lebih awal.
 - **F6 sesudah FV13 dan FV14 (a),** jadi sekarang bisa dimulai. FV21
   sudah dijawab.
-- **F7 (disetujui 2026-12-11); FV31, FV33, FV35, FV36 dan FV37
-  menunggu D340.** FV30,
+- **F7 (disetujui 2026-12-11; D340 diputuskan sesuai usulan).** FV30,
   FV32, FV34, FV38, FV39 dan FV41 tidak butuh keputusan dan boleh
   sejajar kecuali FV32 dan FV41 (keduanya di `hex-syntax`/`hex-types`,
   wilayah sesi M7). FV40 terakhir, sesudah FV35 dan FV36.
