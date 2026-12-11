@@ -829,6 +829,23 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
       perbaikannya ada di branch `claude/relaxed-sanderson-afbda9`
       (6c2c6b8), belum di-merge, dan snapshot itu akan berubah saat
       merge.
+    - **Sesudah merge (2026-12-11, 1f06807, atas kata Damaera).** T444
+      di `main` sudah memperbaiki pesan yang sama dengan cara lain
+      (`trait_label`, `deriving_label`, khusus `Json`), jadi merge-nya
+      konflik di `check.rs`, `check/derives.rs`, `tests/check.rs` dan
+      satu snapshot. Yang dipakai: penamaan branch (`type_path`,
+      `derive_name`) untuk setiap derive yang ditulis dalam Hex, dan
+      bantuan T444 untuk codec JSON dari paket lain. Pesannya sekarang
+      "`status` does not implement `Doc.Documented`" dengan bantuan
+      "add `@deriving(Doc)` above `type status`". Snapshot
+      `json_deriving_errors` berubah di satu label ("`@deriving(Json)`
+      asks it of every field"). Merge di-commit sesudah test
+      `hex-types`, `package` dan e2e derive lolos, sebelum suite penuh,
+      supaya checkout bersama tidak lama berada di tengah merge; suite
+      penuh sesudahnya: 1320 lolos, 1 gagal (test tree-sitter pada
+      `lib/hex/PageTest.hex`, T424). Belum disatukan: `deriving_label`
+      di tiga tempat lain (derive pada bentuk yang salah, completion,
+      hover) masih menulis `Documented`, bukan `Doc`.
   - [x] **FV13b-3: `Formal`.** `~statusDoc`, `~actionDoc` dan
     `~errorDoc` di `Formal.verify`; artinya di halaman, `--json` dan
     pemain.
