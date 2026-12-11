@@ -44,9 +44,9 @@ error: value `printNode` is private to `core/Json.hex`
     |
  11 | let private = Json.printNode
     |                    ^^^^^^^^^ private
-   ::: core/Json.hex:108:5
+   ::: core/Json.hex:114:5
     |
-108 | let printNode: node => string
+114 | let printNode: node => string
     |     --------- defined here without `pub`
     |
     = help: to use it from other files, mark it `pub let`

@@ -13,6 +13,12 @@ type rec node =
   // A whole number above `Int.maxValue` that fits in a `u64`, so a `u64`
   // reads back exactly (D209). Only `parse` and a `u64`'s writer make one.
   | Unsigned(u64)
+  // A text not read yet: an environment variable or a form field, which
+  // the readers of the basic types read strictly (D156 (3), T417). Only
+  // `unread` and `unreadObject` make one, and it never leaves this module:
+  // the reader of `t` gives it as `Text`, so the runtime's printer never
+  // sees it.
+  | Unread(string)
 
 /** A JSON value. Make one with `null`, `bool`, `int`, `float`, `string`, `array` and `object`, or read one with `parse`. */
 pub opaque type t = node
@@ -556,6 +562,90 @@ let kind = (json: node): string =>
   | Text(_) => "string"
   | List(_) => "array"
   | Fields(_) => "object"
+  | Unread(_) => "text, from which only a number, a bool or a string is read"
+  }
+
+// Text mode (D156 (3), T417): an environment variable (`Env.load`) or a
+// form field (`Http.Request.formAs`), given to a reader as JSON that holds
+// texts not read yet. A number, a `bool` and a `string` are read from one
+// strictly; an array, a record and a variant are not.
+
+/** `unread(text)` is a value that the reader of a number, a `bool` or a
+`string` reads from `text` by the strict rules of D156 (3). */
+pub(package) let unread = (text: string): t => Unread(text)
+
+/** `unreadObject(pairs)` is an object whose members are texts not read
+yet, for `Env.load` and `Http.Request.formAs`. */
+pub(package) let unreadObject = (pairs: array<(string, string)>): t =>
+  Fields(Array.map(pairs, ((key, text)) => (key, Unread(text))))
+
+let isDigit = (c: char): bool => c >= '0' && c <= '9'
+
+// A whole number as plain decimal: an optional `-`, then `0` or a digit
+// from 1 to 9 and more digits. `"08080"`, `"+1"`, `"1e3"` and `"8080 "`
+// are not.
+let isDecimal = (text: string): bool => {
+  let cs = String.chars(text)
+  let n = Array.length(cs)
+  let start = if n > 0 && cs[0] == '-' { 1 } else { 0 }
+  if start == n { return false }
+  if cs[start] == '0' && n > start + 1 { return false }
+  for i in start to n - 1 {
+    if !isDigit(cs[i]) { return false }
+  }
+  true
+}
+
+// A number as JSON writes one (RFC 8259): `-`, a whole part without
+// leading zeros, then an optional fraction and exponent.
+let isNumberText = (text: string): bool => {
+  let cs = String.chars(text)
+  let n = Array.length(cs)
+  let mut i = 0
+  if i < n && cs[i] == '-' { i = i + 1 }
+  if i == n || !isDigit(cs[i]) { return false }
+  if cs[i] == '0' {
+    i = i + 1
+  } else {
+    while i < n && isDigit(cs[i]) { i = i + 1 }
+  }
+  if i < n && cs[i] == '.' {
+    i = i + 1
+    if i == n || !isDigit(cs[i]) { return false }
+    while i < n && isDigit(cs[i]) { i = i + 1 }
+  }
+  if i < n && (cs[i] == 'e' || cs[i] == 'E') {
+    i = i + 1
+    if i < n && (cs[i] == '+' || cs[i] == '-') { i = i + 1 }
+    if i == n || !isDigit(cs[i]) { return false }
+    while i < n && isDigit(cs[i]) { i = i + 1 }
+  }
+  i == n
+}
+
+// The text as it is written in a message: `"08080"`.
+let quoted = (text: string): string => printNode(Text(text))
+
+// A whole number from a text: plain decimal, within `int`.
+let unreadWhole = (text: string, expected: string): result<int, decodeError> =>
+  if isDecimal(text) {
+    switch Int.parse(text) {
+    | Some(x) => Ok(x)
+    | None => Error(WrongType({path: "", expected, found: quoted(text)}))
+    }
+  } else {
+    Error(WrongType({path: "", expected, found: quoted(text)}))
+  }
+
+// A float from a text: a JSON number that is finite as a `float`.
+let unreadFloat = (text: string, expected: string): result<float, decodeError> =>
+  if isNumberText(text) {
+    switch Float.parse(text) {
+    | Some(x) if Float.isFinite(x) => Ok(x)
+    | _ => Error(WrongType({path: "", expected, found: quoted(text)}))
+    }
+  } else {
+    Error(WrongType({path: "", expected, found: quoted(text)}))
   }
 
 let wrong = (expected: string, json: node): decodeError =>
@@ -695,6 +785,7 @@ let defaultIn = (
 let intAt = (json: t): result<int, decodeError> =>
   switch json {
   | Integer(value) => Ok(value)
+  | Unread(text) => unreadWhole(text, "int")
   | other => Error(wrong("int", other))
   }
 
@@ -704,18 +795,23 @@ let floatAt = (json: t): result<float, decodeError> =>
   | Integer(value) => Ok(Int.toFloat(value))
   | Number(value) => Ok(value)
   | Unsigned(value) => Ok(Float.parse(`${value}`)->Option.getOr(0.0))
+  | Unread(text) => unreadFloat(text, "float")
   | other => Error(wrong("float", other))
   }
 
 let boolAt = (json: t): result<bool, decodeError> =>
   switch json {
   | Boolean(value) => Ok(value)
+  | Unread("true") => Ok(true)
+  | Unread("false") => Ok(false)
+  | Unread(text) =>
+    Error(WrongType({path: "", expected: "bool (true or false)", found: quoted(text)}))
   | other => Error(wrong("bool", other))
   }
 
 let textAt = (json: t): result<string, decodeError> =>
   switch json {
-  | Text(value) => Ok(value)
+  | Text(value) | Unread(value) => Ok(value)
   | other => Error(wrong("string", other))
   }
 
@@ -760,6 +856,15 @@ let wholeAt = (
     }
   | Number(_) | Unsigned(_) =>
     Error(WrongType({path: "", expected, found: printNode(json)}))
+  | Unread(text) =>
+    switch unreadWhole(text, expected) {
+    | Ok(value) =>
+      switch from(value) {
+      | Some(x) => Ok(x)
+      | None => Error(WrongType({path: "", expected, found: quoted(text)}))
+      }
+    | Error(e) => Error(e)
+    }
   | other => Error(wrong(expected, other))
   }
 
@@ -774,6 +879,11 @@ let parsedAt = (
     switch from(text) {
     | Some(x) => Ok(x)
     | None => Error(WrongType({path: "", expected, found: "string"}))
+    }
+  | Unread(text) =>
+    switch from(text) {
+    | Some(x) => Ok(x)
+    | None => Error(WrongType({path: "", expected, found: quoted(text)}))
     }
   | other => Error(wrong(expected, other))
   }
@@ -821,14 +931,29 @@ let u32TextAt = (json: t): result<u32, decodeError> =>
 let u64At = (json: t): result<u64, decodeError> =>
   switch json {
   | Unsigned(value) => Ok(value)
+  | Unread(text) if isDecimal(text) =>
+    switch U64.parse(text) {
+    | Some(x) => Ok(x)
+    | None => Error(WrongType({path: "", expected: "u64", found: quoted(text)}))
+    }
   | other => wholeAt(other, "u64", x => U64.fromInt(x))
   }
 let u64TextAt = (json: t): result<u64, decodeError> =>
   parsedAt(json, "a u64 in a string", text => U64.parse(text))
 let i128At = (json: t): result<i128, decodeError> =>
-  parsedAt(json, "an i128 in a string", text => I128.parse(text))
+  switch json {
+  | Unread(text) if !isDecimal(text) =>
+    Error(WrongType({path: "", expected: "i128", found: quoted(text)}))
+  | Unread(text) => parsedAt(json, "i128", t => I128.parse(t))
+  | _ => parsedAt(json, "an i128 in a string", text => I128.parse(text))
+  }
 let u128At = (json: t): result<u128, decodeError> =>
-  parsedAt(json, "a u128 in a string", text => U128.parse(text))
+  switch json {
+  | Unread(text) if !isDecimal(text) =>
+    Error(WrongType({path: "", expected: "u128", found: quoted(text)}))
+  | Unread(text) => parsedAt(json, "u128", t => U128.parse(t))
+  | _ => parsedAt(json, "a u128 in a string", text => U128.parse(text))
+  }
 
 // The `f32` nearest the number; one beyond the range of `f32` is an error.
 let f32At = (json: t): result<f32, decodeError> =>
@@ -843,6 +968,18 @@ let f32At = (json: t): result<f32, decodeError> =>
       } else {
         Error(WrongType({path: "", expected: "f32", found: printNode(json)}))
       }
+    }
+  | Unread(text) =>
+    switch unreadFloat(text, "f32") {
+    | Ok(value) => {
+      let x = F32.fromFloat(value)
+      if F32.isFinite(x) {
+        Ok(x)
+      } else {
+        Error(WrongType({path: "", expected: "f32", found: quoted(text)}))
+      }
+    }
+    | Error(e) => Error(e)
     }
   | other => Error(wrong("f32", other))
   }
@@ -994,7 +1131,12 @@ let unknownTag = (tag: string): decodeError => UnknownVariant({path: "", tag})
 
 impl Codec for t = {
   let toJson = (json: t): t => json
-  let fromJson = (json: t): result<t, decodeError> => Ok(json)
+  // A text not read yet is a string here, so it never leaves `Json`.
+  let fromJson = (json: t): result<t, decodeError> =>
+    switch json {
+    | Unread(text) => Ok(Text(text))
+    | other => Ok(other)
+    }
 }
 impl Codec for int = {
   let toJson = (value: int): t => int(value)
