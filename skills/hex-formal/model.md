@@ -118,7 +118,7 @@ are in `reference.md` section 2:
 - an effect carries everything its client needs, its target included
   (`Charge(order, amount)`, not `Charge(amount)`);
 - the world (`~init`, `~actions`, the wrapped `step`, `~canon`,
-  `~views`) is `pub let` in the test file;
+  `~views`, `~screen`) is `pub let` in the test file;
 - actions are plain data, with no functions inside;
 - a machine made while the program runs is made by an action that
   carries its id (`wire.md` section 2, item 6);
@@ -129,9 +129,14 @@ are in `reference.md` section 2:
 
 A project with one model module has no `App`: that module is its own
 root. `App` is written when a second machine arrives, or before `wire`
-(`wire.md`, "Before starting"). From then on, a new module joins `App`:
-its state in `App.t`, its actions in `App.action`, a view in `App`'s
-`~views`, and the new machine in `App`'s world. `App` passes actions on
+(`wire.md`, "Before starting"). From then on the project is one app made
+of several models: `App` is the root, each module keeps its own model
+check, and `App`'s `~screen` gives the map a reader starts from
+(`reference.md` section 2, "Status and views"). A new module joins
+`App`: its state in `App.t`, its actions in `App.action`, a view in
+`App`'s `~views`, the new machine in `App`'s world, and, when a user
+can be said to be in it, a screen in `App`'s `~screen` named exactly as
+the module, so that the map links to its model. `App` passes actions on
 and holds only what concerns two machines at once (`reference.md`
 section 2, Modules). In (1) the change file has an `## App` section for
 this; if it has none and `App` must change, stop: the change file has a

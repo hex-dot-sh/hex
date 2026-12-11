@@ -328,6 +328,26 @@ pub let views = [
 A status is one word (`Member7`, not `logged in as 7`), because it
 names a state of the Mermaid diagram.
 
+- **`~screen`** is the high-level map of an app of several models, on
+  the root reducer only: where one user is, named by the module that
+  handles it, so that the player opens on `Session -> [Login] -> Trail`
+  and each screen links to that module's own model check (D343 (c)).
+  Name a screen exactly as the module (`"Session"`, not `"login page"`)
+  when it has one; a screen with no module is plain text. Only the
+  player draws it; the page, goldens and `--json` do not change. From
+  `jsonstore/src/App.test.hex`:
+
+```hex
+let screen = (app: t): string =>
+  switch userOf(app, "b1") {
+  | Some(_) => "Trail"
+  | None => "Session"
+  }
+```
+
+The views stay for the detail of each machine; the player folds them
+under the screen map.
+
 **Meanings.** The page names a status, an action and a rejection by a
 constructor's name, which a product person cannot read alone. Each
 constructor of `status`, `action` and `error` has a doc comment above
@@ -743,7 +763,7 @@ file, like any other request.
 | `hex verify [Module...]` | runs only the `verify...` functions and writes each spec page as Markdown: bounds, rules, witnesses, problems, table, diagram, views; status 1 when a report has a problem | the page a product person reads; its diff is what a change file is compared with |
 | `hex verify --json` | the same as one JSON document (`version: 1`), the same each time | for programs and skills |
 | `hex test -cover -run verify` | the share of each function's statements the model checks ran; `-coverprofile c.out` lists the blocks | after a model passes, to find the branches of `step` its world never enters (section 2, Bounds) |
-| `hex verify --play` | serves a player on `http://127.0.0.1:4173`: click through the model with the real `step`, as a tree of steps with what each state accepts (rejections and their errors on the Map tab); the trace is in the URL | to show a trace or a question to someone, or to explore |
+| `hex verify --play` | serves a player on `http://127.0.0.1:4173`: click through the model with the real `step`, as a tree of steps with what each state accepts (rejections and their errors on the Map tab); the trace is in the URL. With `~screen` on `App`, `/` opens on the app's screens, each a link to its module's model | to show a trace or a question to someone, or to explore |
 | `hex db generate` | compares each schema with its `snapshot.json` and writes the next migration in `migrations/<name>/`; `--check` fails when a schema changed and no migration says so | in `wire`, and whenever a change adds a column |
 
 The line each check prints is the honest summary; keep it in what you

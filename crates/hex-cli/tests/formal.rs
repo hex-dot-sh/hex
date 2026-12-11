@@ -2660,6 +2660,44 @@ fn hex_verify_play_on_the_examples() {
             let actions = section(&map, "actions").replace("><", ">\n<");
             insta::assert_snapshot!("play_order_actions", actions);
         }
+        // D343 (c): `order` has no `~screen`, so `/` is the list of models;
+        // `jsonstore`'s `App` has one, so `/` opens on its screens, each a
+        // link to the model of its module, and its page has the map with
+        // the screen it stands on.
+        if name == "order" {
+            assert!(list.contains("<h1>Models</h1>"), "{list}");
+            assert!(!list.contains(r#"id="screen""#), "{list}");
+        } else {
+            let screens = section(&list, "screen");
+            for want in [
+                r#"<h1>jsonstore</h1>"#,
+                r#"<details class="more"><summary>All models (5)</summary>"#,
+            ] {
+                assert!(list.contains(want), "{want}: {list}");
+            }
+            for want in [
+                r#"<li class="now"><span class="screen"><a href="/verifyRulesHoldInEverySession">Session</a></span> <span class="chip">start</span><ul><li><code>[Login]</code><span class="dim"> → </span><a href="/verifyRulesHold">Trail</a></li></ul></li>"#,
+                r#"<li><span class="screen"><a href="/verifyRulesHold">Trail</a></span><ul><li><code>[Logout]</code><span class="dim"> → </span><a href="/verifyRulesHoldInEverySession">Session</a></li></ul></li>"#,
+                "  Session --&gt; Trail: Login\n  Trail --&gt; Session: Logout\n",
+            ] {
+                assert!(screens.contains(want), "{want}: {screens}");
+            }
+            let (_, app) = get(&player, "/verifyRulesHoldAcrossModules?t=0");
+            assert!(page_text(&app).contains("screen Trail"), "{app}");
+            let screen = section(&app, "screen");
+            for want in [
+                r#"<h2>Screen <span class="chip">Trail</span></h2>"#,
+                r#"<li class="now"><span class="screen"><a href="/verifyRulesHold">Trail</a></span> <span class="chip">here</span>"#,
+                r#"<details class="more"><summary class="dim">Status and views</summary>"#,
+            ] {
+                assert!(screen.contains(want), "{want}: {screen}");
+            }
+            let (_, app_map) = get(&player, "/verifyRulesHoldAcrossModules?tab=map");
+            assert!(
+                app_map.find(r#"<section id="screen">"#) < app_map.find(r#"<section id="views">"#),
+                "{app_map}"
+            );
+        }
         let (status, page) = get(&player, &format!("/{slug}{join}tab=rules"));
         assert_eq!(status, 200, "{name}");
         let text = page_text(section(&page, "rules"));

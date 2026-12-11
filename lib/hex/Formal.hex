@@ -115,6 +115,8 @@ pub opaque type report<'s, 'a, 'e> = {
   givenStatus: option<'s => string>,
   givenTitle: option<string>,
   givenViews: array<(string, 's => string)>,
+  // The screen of a state, for the map the player opens on (D343 (c)).
+  givenScreen: option<'s => string>,
   // The doc functions of statuses, actions and errors (D267 (aq)), read
   // only by the readers, which collect the meanings as they walk the steps.
   givenStatusDoc: option<'s => option<string>>,
@@ -1491,6 +1493,14 @@ pub(package) let constructorPath = (text: string): string => {
   }
 }
 
+// The last constructor of an action's constructor path, what the screen
+// map names a move by (D343 (c)): `Browser("s1", OnSession(Login(7)))` is
+// `Login`.
+pub(package) let lastConstructor = (text: string): string => {
+  let path = constructorPath(text)->String.split(" ")
+  path[path->Array.length - 1]
+}
+
 // What a constructor applied to `args` is: `Map.fromEntries` and
 // `Set.fromArray` are how `Show` writes a `Map` and a `Set`.
 let applied = (name: string, text: string, args: array<shape>): shape => {
@@ -2088,6 +2098,7 @@ let finish = (
   status: option<'s => string>,
   title: option<string>,
   views: array<(string, 's => string)>,
+  screen: option<'s => string>,
   docs: docs<'s, 'a, 'e>,
 ): report<'s, 'a, 'e> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
   let actions = m.actions
@@ -2314,6 +2325,7 @@ let finish = (
     givenStatus: status,
     givenTitle: title,
     givenViews: views,
+    givenScreen: screen,
     givenStatusDoc: docs.docsStatus,
     givenActionDoc: docs.docsAction,
     givenErrorDoc: docs.docsError,
@@ -2330,7 +2342,7 @@ The bounds: a state outside `~within` is checked but not expanded. With `~maxDep
 
 `~symmetry` gives a state its key, for ids that are interchangeable (fresh ids no rule names): two states with one key are explored once, and the run says "up to ~symmetry". The first state found with a key stands for every state of it, stored, shown, checked and stepped from as `step` (and `~canon`) made it; the key is never shown or stepped from, so every trace is a run of `step`, and a key that leaves two forms of one state apart only costs states. `Formal.symmetric([Symmetry.ids([M1, M2]), ...])` makes the key from the values of the ids, which need a type of their own (an `int` that is an id cannot be told from a count); a key can also be written by hand, renaming the ids in an order the state decides (by the ticket each holds, say). Either is sound when `step`, the rules, `~within`, `~status` and `~actions` treat the ids it renames alike. Two checks catch a key that is not: every state left out for its key is checked with the rules of `~always` still pending, and some (the first 64, then every 1024th) are compared with the state stored for their key by `~within`, how many actions `step` accepts, `~status` and each view; a difference is a `Symmetry` problem whose rule is `"~symmetry"`, with the trace to the state left out. Steps from a state left out are not tried, so neither check sees a rule of `~moves`, a witness or a step that tells the two apart only later. A state that was not expanded may have steps to a goal of `~alwaysReach` that nobody tried, so it is taken as able to reach one: a rule of `~alwaysReach` is broken only when that is certain within what was explored. Only a run given `~alwaysReach` tries the steps a second time, to search back from the goals.
 
-`~status` names the status of a state and `~title` the model; the report keeps them for `page`, `table`, `diagram` and `paths`, which then need neither, and for `hex verify`, which writes the page of each model check. `~views` names several statuses of one state, each with a name, for a model of several machines, such as an app that keeps many orders in a `Map`: `~views=[("order 1", app => statusOf(app, 1)), ("session s1", app => sessionOf(app, "s1"))]`. The page draws a table and a diagram for each view, after those of `~status`, with only the view's moves: a view is one part of the state, and most steps are another machine's, so a step that leaves the view's status as it was, a rejection and a panic are not drawn. Its columns are named by the constructors in what `Show` writes for the action, without their values (`Browser("s1", OnOrder(1, Checkout))` is `Browser OnOrder Checkout`), and a column that never moves the view is left out. A view's function can be passed to `table`, `diagram` and `paths` as their `~status`, which draw it as a status. Two views of one name, or a view with an empty name, panic. `verify` draws nothing itself, so a view costs `hex test` nothing.
+`~status` names the status of a state and `~title` the model; the report keeps them for `page`, `table`, `diagram` and `paths`, which then need neither, and for `hex verify`, which writes the page of each model check. `~views` names several statuses of one state, each with a name, for a model of several machines, such as an app that keeps many orders in a `Map`: `~views=[("order 1", app => statusOf(app, 1)), ("session s1", app => sessionOf(app, "s1"))]`. The page draws a table and a diagram for each view, after those of `~status`, with only the view's moves: a view is one part of the state, and most steps are another machine's, so a step that leaves the view's status as it was, a rejection and a panic are not drawn. Its columns are named by the constructors in what `Show` writes for the action, without their values (`Browser("s1", OnOrder(1, Checkout))` is `Browser OnOrder Checkout`), and a column that never moves the view is left out. A view's function can be passed to `table`, `diagram` and `paths` as their `~status`, which draw it as a status. Two views of one name, or a view with an empty name, panic. `verify` draws nothing itself, so a view costs `hex test` nothing. `~screen` names the screen of a state, for the map `hex verify --play` opens on when the root reducer of an app joins several models (`~screen=app => if loggedIn(app) { "Trail" } else { "Session" }`): drawn as a view, its moves named by the last constructor of the action, and each screen named as a module linking to that module's model check; nothing else reads it.
 
 `~statusDoc`, `~actionDoc` and `~errorDoc` give the meanings of the statuses, actions and errors the page names, for a reader who does not read the code (D267 (aq)): each returns the doc of a state, an action or an error, as `Doc.of` does for a variant with `@deriving(Doc)`: `~statusDoc=s => Doc.of(statusOf(s))`, `~actionDoc=Doc.of`, `~errorDoc=Doc.of`. A meaning is the first paragraph of that doc, up to its first blank line, its lines joined with one space; `None`, or an empty paragraph, is none. A status's is that of the first state stored with the text `~status` gives, an action's that of the first action of `~actions` with that constructor that has one, and an error's that of the first error with that text that has one. `page`, `hex verify`, `--json` and `hex verify --play` show them; `verify` only keeps the functions, which the readers call as they draw, so they cost a run nothing, and what `verify` prints, `table`, `diagram` and `paths` stay as they are.
 
@@ -2377,6 +2389,7 @@ pub let verify = (
   ~symmetry: option<'s => 's>=?,
   ~status: option<'s => string>=?,
   ~views: option<array<(string, 's => string)>>=?,
+  ~screen: option<'s => string>=?,
   ~title: option<string>=?,
   ~statusDoc: option<'s => option<string>>=?,
   ~actionDoc: option<'a => option<string>>=?,
@@ -2408,7 +2421,7 @@ pub let verify = (
     docsAction: actionDoc,
     docsError: errorDoc,
   }
-  finish(m, run, maxDepth, limit, None, status, title, views, docs)
+  finish(m, run, maxDepth, limit, None, status, title, views, screen, docs)
 }
 
 // `sample` (FV15, D267 (aa), (ab)): random runs with a fixed seed, for a
@@ -2974,6 +2987,7 @@ pub let sample = (
   ~canon: option<'s => 's>=?,
   ~status: option<'s => string>=?,
   ~views: option<array<(string, 's => string)>>=?,
+  ~screen: option<'s => string>=?,
   ~title: option<string>=?,
   ~statusDoc: option<'s => option<string>>=?,
   ~actionDoc: option<'a => option<string>>=?,
@@ -3019,7 +3033,7 @@ pub let sample = (
     docsError: errorDoc,
   }
   let sampled = Some((runs, most, seed))
-  finish(m, run, None, 0, sampled, status, title, views, docs)
+  finish(m, run, None, 0, sampled, status, title, views, screen, docs)
 }
 
 /**
@@ -3172,6 +3186,7 @@ type drawing = {
   drawingEach: array<string>,
   drawingRows: array<string>,
   drawingView: bool,
+  drawingScreen: bool,
 }
 
 let drawingOf = (
@@ -3185,6 +3200,7 @@ let drawingOf = (
     drawingEach: each,
     drawingRows: rows,
     drawingView: false,
+    drawingScreen: false,
   }
   d
 }
@@ -3230,6 +3246,7 @@ let drawingFrom = (
     drawingEach: each,
     drawingRows: rowsOf(g, each),
     drawingView: view,
+    drawingScreen: false,
   }
   out
 }
@@ -3271,7 +3288,9 @@ let columnNames = (
   actions: array<'a>,
   by: drawing,
 ): array<string> where 'a: Show =>
-  if by.drawingView {
+  if by.drawingScreen {
+    actions->Array.map(a => lastConstructor(`${a}`))
+  } else if by.drawingView {
     actions->Array.map(a => constructorPath(`${a}`))
   } else {
     constructors(actions)
@@ -3641,6 +3660,7 @@ let diagramLines = (
     let a = w.actions[i]
     names->Array.push(switch label {
     | Some(f) => f(a)
+    | None if by.drawingScreen => lastConstructor(`${a}`)
     | None if view => constructorPath(`${a}`)
     | None => constructor(`${a}`)
     })
@@ -4595,7 +4615,8 @@ pub(package) let actionTexts = (
 // error when it rejects it, 2 and the message when it panics. `playNext`
 // has, for each action, the status after it when `step` accepts it and the
 // report has a status. `playViews` has the name and the status of each view
-// of `~views`, and `playViewNext` for each view what `playNext` has for the
+// of `~views`, `playScreen` the screen `~screen` gives (D343 (c)), and
+// `playViewNext` for each view what `playNext` has for the
 // status (D267 (y)). `playStatusDoc` has the meaning `~statusDoc` gives the
 // state, `playActionDocs` the one `~actionDoc` gives each action, and
 // `playErrorDocs` the one `~errorDoc` gives the error of each action
@@ -4613,6 +4634,7 @@ pub(package) type played = {
   playActions: array<(string, int, string)>,
   playNext: array<option<string>>,
   playViews: array<(string, string)>,
+  playScreen: option<string>,
   playViewNext: array<array<option<string>>>,
   playStatusDoc: option<string>,
   playActionDocs: array<option<string>>,
@@ -4694,6 +4716,10 @@ pub(package) let playAt = (
   | None => None
   }
   let views = r.givenViews->Array.map(((name, f)) => (name, statusNow(f, now)))
+  let screen = switch r.givenScreen {
+  | Some(f) => Some(statusNow(f, now))
+  | None => None
+  }
   let note = switch m.within {
   | Some(f) =>
     switch isolated(() => f(now)) {
@@ -4782,6 +4808,7 @@ pub(package) let playAt = (
     playActions: actions,
     playNext: next,
     playViews: views,
+    playScreen: screen,
     playViewNext: viewNext,
     playStatusDoc: meaningNow(r.givenStatusDoc, now),
     playActionDocs: m.actions->Array.map(a => meaningNow(r.givenActionDoc, a)),
@@ -5012,13 +5039,19 @@ let drawnFrom = (
   out
 }
 
-// What `drawnOf` gives: the status's drawing, each view's, the meanings.
-pub(package) type drawnAll = (option<drawn>, array<drawn>, meanings)
+// What `drawnOf` gives: the status's drawing, each view's, the meanings,
+// and the screen's.
+pub(package) type drawnAll = {
+  allStatus: option<drawn>,
+  allViews: array<drawn>,
+  allMeanings: meanings,
+  allScreen: option<drawn>,
+}
 
 // What the report's status draws, or `None` when `verify` was given no
 // `~status`; then what each view of `~views` draws, in the order given;
-// then the meanings the page lists. The steps are tried again once for all
-// of them.
+// then the meanings the page lists, and what `~screen` draws. The steps
+// are tried again once for all but the screen.
 pub(package) let drawnOf = (
   r: report<'s, 'a, 'e>,
 ): drawnAll where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
@@ -5028,7 +5061,22 @@ pub(package) let drawnOf = (
   | None => None
   }
   let drawnViews = views->Array.map(((name, by)) => drawnFrom(r, name, by))
-  (status, drawnViews, meaningsOf(r, main, views))
+  // The screen is drawn as a view, with its moves named by their last
+  // constructor (D343 (c)); its steps are tried again on their own.
+  let screen = switch r.givenScreen {
+  | Some(f) => {
+    let by = drawingFrom(r, stepsOf(r), f, true)
+    Some(drawnFrom(r, "screen", {...by, drawingScreen: true}))
+  }
+  | None => None
+  }
+  let all: drawnAll = {
+    allStatus: status,
+    allViews: drawnViews,
+    allMeanings: meaningsOf(r, main, views),
+    allScreen: screen,
+  }
+  all
 }
 
 // What `hex verify` does with the report of each model check: in the

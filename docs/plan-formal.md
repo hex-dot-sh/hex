@@ -2473,12 +2473,48 @@ terdalam tiap bug.
   - **Cek:** `cargo test` penuh di macOS (1.330 lolos; test arti yang
     masih membaca `#actions` dari Play diperbaiki lalu dijalankan ulang),
     `cargo fmt`, `cargo clippy`.
-- [ ] **FV44: Peta `~screen`** (D343 (c)). Bukti: model akar gabungan
+- [x] **FV44: Peta `~screen`** (D343 (c)). Bukti: model akar gabungan
   hanya bisa digambar lengkap (semua `~views`). Cek: contoh `jsonstore`
   `App` memberi `~screen`; `/` pemain dibuka dengan peta layar itu,
   simpulnya tautan ke halaman model modul yang sama namanya, label panah
   konstruktor terakhir; `hex verify`, golden `.spec` dan `--json` tidak
   berubah.
+
+  Catatan hasil FV44 (2026-12-11): `~screen: 's => string` baru di
+  `Formal.verify` dan `Formal.sample`, disimpan di laporan
+  (`givenScreen`, lewat `finish`). `drawnOf` menggambarnya seperti view
+  dengan `drawingScreen`, kolom dan label panah konstruktor terakhir
+  (`lastConstructor`: `Browser("b1", Login(1))` menjadi `Login`);
+  langkahnya dicoba ulang sendiri, hanya kalau `~screen` diberikan.
+  `playAt` memberi `playScreen`. Di pemain (`FormalPlay`): `/` dibuka
+  dengan peta layar model check pertama yang memberi `~screen`
+  (`homePage`): nama paket sebagai judul, kotak per layar dengan
+  geraknya (`[Login] → Trail`), layar pertama `start`, nama layar
+  tautan ke model check pertama di modul bernama sama (`screenName`),
+  diagramnya, lalu angka dan kartu semua model terlipat di
+  `All models (n)`; tanpa `~screen`, `/` tetap daftar. Di halaman model:
+  keadaan menyebut `screen` paling atas; Play kanan menampilkan `#screen`
+  dengan layar sekarang `here`, diagram/views terlipat di bawahnya
+  (`Status and views`); tab Map menaruh layar sesudah aksi. `hex verify`,
+  halaman, golden dan `--json` tidak berubah. Contoh `jsonstore` `App`
+  memberi `~screen` (browser b1: `Session` sampai login, lalu `Trail`).
+  Spec stdlib §7 (Screens, `/`, keadaan, Play, Map), doc comment `verify`,
+  dan skill (`model.md` §4 dan §5: satu app dari beberapa model, layar
+  dinamai persis seperti modul; `reference.md` "Status and views" dan
+  baris `hex verify --play`) diperbarui.
+  - **Dilihat** di browser Orca: `/` `jsonstore` dengan dua kotak
+    `Session` (start) dan `Trail` dan diagramnya; halaman `App` setelah
+    `Login` dengan `screen Trail` dan peta yang menandai `Trail`.
+  - **Test:** `hex_verify_play_on_the_examples` memeriksa `/` `order`
+    (tetap daftar) dan `jsonstore` (judul, kotak, tautan ke `Session` dan
+    `Trail`, diagram, kartu terlipat), dan halaman `App` (layar di
+    keadaan, `#screen` dengan `here`, views terlipat, urutan tab Map).
+    Snapshot `follow_neither` hanya nomor baris panic.
+  - **Cek:** `cargo test` penuh di macOS (1.330 lolos; satu gagal,
+    `formatting_twice_changes_nothing`: tipe tuple `drawnAll` 83 kolom,
+    kini record `allStatus`/`allViews`/`allMeanings`/`allScreen`; test
+    format dan seluruh `formal` dijalankan ulang, lolos), `cargo fmt`,
+    `cargo clippy`.
 
 **FV28 tidak dikerjakan sekarang.** Pemain lewat server sudah jalan
 untuk 387 ribu keadaan, dan model nyata terkecil yang berguna (233 ribu

@@ -20,6 +20,7 @@ pub(package) opaque type ready = {
   readyTraced: array<Formal.traced>,
   readyStatus: option<Formal.drawn>,
   readyViews: array<Formal.drawn>,
+  readyScreen: option<Formal.drawn>,
   readyBounds: Formal.bounds,
   readyCovered: string,
   readyMeanings: Formal.meanings,
@@ -53,7 +54,7 @@ pub(package) let add = (
 ): array<check> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
   let run = (): ready => {
     let r = f()
-    let (status, views, meanings) = Formal.drawnOf(r)
+    let drawn = Formal.drawnOf(r)
     let done: ready = {
       readyTitle: Formal.titleOf(r, name, at),
       readyProblems: Formal.problemCount(r),
@@ -62,11 +63,12 @@ pub(package) let add = (
       readyActions: Formal.actionTexts(r),
       readyAt: trace => Formal.playAt(r, trace),
       readyTraced: Formal.tracesOf(r),
-      readyStatus: status,
-      readyViews: views,
+      readyStatus: drawn.allStatus,
+      readyViews: drawn.allViews,
+      readyScreen: drawn.allScreen,
       readyBounds: Formal.bounds(r),
       readyCovered: Formal.coveredOf(r),
-      readyMeanings: meanings,
+      readyMeanings: drawn.allMeanings,
     }
     done
   }
@@ -261,6 +263,15 @@ let style = [
   "ol.strip li.now > * { border-color: var(--link); box-shadow: inset 0 0 0 1px var(--link); font-weight: 600; }",
   "ol.strip li.ahead { opacity: .55; }",
   "ol.strip li.fails > * { border-color: var(--bad); color: var(--bad); }",
+  "ol.screens { list-style: none; padding: 0; margin: .5rem 0; display: grid;",
+  "  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .75rem; }",
+  "ol.screens > li { border: 1px solid var(--line); border-radius: .5rem; padding: .6rem .8rem; }",
+  "ol.screens > li.now { border-color: var(--link); box-shadow: inset 0 0 0 1px var(--link); }",
+  "ol.screens .screen { font-weight: 600; font-size: 1.05rem; }",
+  "ol.screens ul { list-style: none; padding: 0; margin: .4rem 0 0; }",
+  "ol.screens ul li { margin: .2rem 0; }",
+  "details.more { margin-top: 1rem; }",
+  "details.more > summary { cursor: pointer; }",
   ".headline { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }",
   ".headline h1 { margin: 0 .25rem 0 0; }",
   "details.about { margin: .35rem 0 .75rem; }",
@@ -540,7 +551,7 @@ let stat = (num: string, label: string): Html.t =>
 // `/`, the dashboard: the numbers of every report, then a card per model
 // check. No line joins the cards: the report does not say how the
 // modules relate.
-let listPage = (all: array<listed>): Html.t => {
+let dashboardOf = (all: array<listed>): (Html.t, Html.t) => {
   let mut problems = 0
   let mut troubled = 0
   let mut rules = 0
@@ -600,6 +611,20 @@ let listPage = (all: array<listed>): Html.t => {
     }
     Html.article([Html.class("card")], [crumb(l)]->Array.concat(rest))
   })
+  let stats = Html.div(
+    [Html.class("stats")],
+    [
+      stat(`${problems}`, problemLabel),
+      stat(`${held}/${rules}`, "rules hold"),
+      stat(`${reached}/${witnesses}`, "witnesses reached"),
+      stat(`${n}`, modelLabel),
+    ],
+  )
+  (stats, Html.div([Html.class("cards")], cards))
+}
+
+let listPage = (all: array<listed>): Html.t => {
+  let (stats, cards) = dashboardOf(all)
   page(
     all,
     "/",
@@ -614,16 +639,8 @@ let listPage = (all: array<listed>): Html.t => {
           ),
         ],
       ),
-      Html.div(
-        [Html.class("stats")],
-        [
-          stat(`${problems}`, problemLabel),
-          stat(`${held}/${rules}`, "rules hold"),
-          stat(`${reached}/${witnesses}`, "witnesses reached"),
-          stat(`${n}`, modelLabel),
-        ],
-      ),
-      Html.div([Html.class("cards")], cards),
+      stats,
+      cards,
     ],
   )
 }
@@ -632,6 +649,14 @@ let listPage = (all: array<listed>): Html.t => {
 // and what the last step changed.
 let stateSection = (v: Formal.played, rulesHref: string): Html.t => {
   let mut parts = [Html.h2([], [text("State")])]
+  switch v.playScreen {
+  | Some(screen) =>
+    parts
+    ->Array.push(
+      Html.p([], [spanOf("dim", "screen "), Html.strong([], [text(screen)])]),
+    )
+  | None => ()
+  }
   switch v.playStatus {
   | Some(status) =>
     parts
@@ -1891,6 +1916,164 @@ let headOf = (l: listed, r: ready): Html.t =>
     ],
   )
 
+// A screen of the map: a link to the page of the first model check of the
+// module of that name, or the name as plain text when there is none
+// (D343 (c)).
+let screenName = (all: array<listed>, name: string): Html.t =>
+  switch all->Array.find((l: listed) => l.listedModule == name) {
+  | Some(l) => link(`/${l.listedSlug}`, name)
+  | None => text(name)
+  }
+
+// The map of the screens `~screen` names (D343 (c)): a box per screen,
+// `current` marked with `mark`, each with its moves, `[Login] → Trail`,
+// the actions by their last constructor and the screens they lead to;
+// then the diagram, with the Mermaid script unless the page has it from
+// another section (`script`).
+let screenMap = (
+  all: array<listed>,
+  d: Formal.drawn,
+  current: string,
+  mark: string,
+  script: bool,
+): array<Html.t> => {
+  let t = d.drawnTable
+  let width = t.cellColumns->Array.length
+  let boxes =
+    t.cellRows
+    ->Array.entries
+    ->Array.map(((k, row)) => {
+      let mut moves = []
+      for c in 0 to width - 1 {
+        for into in t.cellTo[k * width + c] {
+          moves
+          ->Array.push(
+            Html.li(
+              [],
+              [
+                Html.code([], [text(`[${t.cellColumns[c]}]`)]),
+                spanOf("dim", " → "),
+                screenName(all, into),
+              ],
+            ),
+          )
+        }
+      }
+      let head = if row == current {
+        [
+          Html.span([Html.class("screen")], [screenName(all, row)]),
+          text(" "),
+          spanOf("chip", mark),
+        ]
+      } else {
+        [Html.span([Html.class("screen")], [screenName(all, row)])]
+      }
+      let body = if moves->Array.length == 0 {
+        [Html.p([Html.class("dim")], [text("No action leaves it.")])]
+      } else {
+        [Html.ul([], moves)]
+      }
+      let attrs = if row == current { [Html.class("now")] } else { [] }
+      Html.li(attrs, head->Array.concat(body))
+    })
+  let drawing = [
+    Html.ol([Html.class("screens")], boxes),
+    diagramOf(current, t, d.drawnDiagram),
+  ]
+  if script { drawing->Array.concat([mermaidModule()]) } else { drawing }
+}
+
+// The screen on the Play tab: the map with this state's screen marked,
+// and the drawings by `~status` or `~views` folded under it.
+let screenPlaySection = (
+  all: array<listed>,
+  v: Formal.played,
+  d: Formal.drawn,
+  rest: array<Html.t>,
+): Html.t => {
+  let current = v.playScreen->Option.getOr("")
+  let more = if rest->Array.length == 0 {
+    []
+  } else {
+    [
+      Html.details(
+        [Html.class("more")],
+        [Html.summary([Html.class("dim")], [text("Status and views")])]
+        ->Array.concat(rest),
+      ),
+    ]
+  }
+  Html.section(
+    [Html.id("screen")],
+    [Html.h2([], [text("Screen "), spanOf("chip", current)])]
+    ->Array.concat(screenMap(all, d, current, "here", rest->Array.length == 0))
+    ->Array.concat(more),
+  )
+}
+
+// The first model check with `~screen`, its report and the screen's
+// drawing.
+let appOf = (all: array<listed>): option<(listed, ready, Formal.drawn)> => {
+  for l in all {
+    switch l.listedReady {
+    | Ok(r) =>
+      switch r.readyScreen {
+      | Some(d) => return Some((l, r, d))
+      | None => ()
+      }
+    | Error(_) => ()
+    }
+  }
+  None
+}
+
+// `/` (D343 (c)): the screens of the app, the first model check with
+// `~screen`, each a link to the model of its module, with the numbers and
+// the cards of every model folded under them; without one, the list.
+let homePage = (all: array<listed>): Html.t =>
+  switch appOf(all) {
+  | Some((l, r, d)) => {
+    let (stats, cards) = dashboardOf(all)
+    let first = d.drawnTable.cellRows[0]
+    // The package's name heads the page, else the check's title.
+    let named = appName()->Option.getOr(r.readyTitle)
+    page(
+      all,
+      "/",
+      "Screens",
+      [
+        Html.div(
+          [Html.class("headline")],
+          [Html.h1([], [text(named)]), problemsChip(l.listedSlug, r)],
+        ),
+        Html.p(
+          [Html.class("dim")],
+          [
+            text(
+              "The screens of the app and the actions that lead from one to another. A screen with a model of its own opens it; or ",
+            ),
+            link(`/${l.listedSlug}`, "play the whole app"),
+            text("."),
+          ],
+        ),
+        Html.section(
+          [Html.id("screen")],
+          screenMap(all, d, first, "start", true),
+        ),
+        Html.details(
+          [Html.class("more")],
+          [
+            Html.summary([], [text(`All models (${all->Array.length})`)]),
+            stats,
+            cards,
+          ],
+        ),
+      ],
+    )
+  }
+  | None => listPage(all)
+  }
+
 // The tabs of a model's page, plain links that keep the trace and the
 // cursor; the one shown has `aria-current="page"`.
 let tabsOf = (
@@ -1993,6 +2176,20 @@ let modelPage = (all: array<listed>, l: listed, query: string): Html.t => {
     } else if tab == "map" {
       content->Array.push(whereOf(at, n, full))
       content->Array.push(actionsSection(slug, prefix, v))
+      switch r.readyScreen {
+      | Some(d) => {
+        let current = v.playScreen->Option.getOr("")
+        content
+        ->Array.push(
+          Html.section(
+            [Html.id("screen")],
+            [Html.h2([], [text("Screens")])]
+            ->Array.concat(screenMap(all, d, current, "here", false)),
+          ),
+        )
+      }
+      | None => ()
+      }
       for section in meaningsSections(r.readyMeanings) {
         content->Array.push(section)
       }
@@ -2032,8 +2229,12 @@ let modelPage = (all: array<listed>, l: listed, query: string): Html.t => {
       | (None, false) => []
       | (status, true) => [viewsPlaySection(v, status, r.readyViews)]
       }
+      let shown = switch r.readyScreen {
+      | Some(d) => [screenPlaySection(all, v, d, drawing)]
+      | None => drawing
+      }
       let right = [stateSection(v, hrefTab(slug, asked, at, "rules"))]
-      ->Array.concat(drawing)
+      ->Array.concat(shown)
       content
       ->Array.push(
         Html.div(
@@ -2072,7 +2273,7 @@ let slugs = (all: array<check>): array<string> => all->Array.map((c: check) => {
 // The pages of the model checks `all`.
 let routerOf = (all: array<listed>): Http.router<string> =>
   Http.router()
-  ->Http.get("/", _ => Ok(Http.html(listPage(all))))
+  ->Http.get("/", _ => Ok(Http.html(homePage(all))))
   ->Http.get("/:model", req => {
     let slug = Http.param(req, "model")
     switch all->Array.find((l: listed) => l.listedSlug == slug) {
