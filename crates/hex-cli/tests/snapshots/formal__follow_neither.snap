@@ -5,5 +5,5 @@ expression: neither.stdout
 Formal.verify checked every reachable state, 3 states and 12 steps, at most 1 deep: no rules, no witnesses
 --- FAIL: testNeitherStatusNorViews
     panic: Formal.follow needs the status of a state to choose its sequences by, as Formal.paths does: pass ~status to Formal.verify or to Formal.follow, or ~views to Formal.verify to follow every view at once
-      at hex/Formal.hex:3880:5
+      at hex/Formal.hex:3936:5
 FAIL  formal-follow  1 of 1 test failed  <t>

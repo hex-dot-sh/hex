@@ -5,7 +5,6 @@ expression: follows.stdout
 Formal.verify checked every reachable state, 3 states and 12 steps, at most 1 deep: no rules, no witnesses
 Formal.follow sent 1 sequence (4 steps) and probed 3 states with 8 rejected actions: the system did what the model says
 Formal.verify checked every state up to 1 step, 3 states and 4 steps: no rules, no witnesses
-  warning: step rejected Close and Unlock in every state; the world may be too small, or a guard wrong
 Formal.follow sent 2 sequences (2 steps) and probed 1 state with 2 rejected actions (the report is not complete: it checked only every state up to 1 step): the system did what the model says
 --- PASS: testTheDoorDoesWhatTheModelSays
 ok    formal-follow  1 test  <t>

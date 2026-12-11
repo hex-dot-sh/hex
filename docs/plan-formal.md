@@ -2357,11 +2357,54 @@ terdalam tiap bug.
   matriks 21 bug hanya di `test...` dan README. Cek: matriks contoh-mail
   sebagai pemeriksaan model yang hijau kalau dan hanya kalau aturan dan
   jejak terpendeknya sesuai; muncul di `hex verify` dan `--json`.
-- [ ] **FV36: Aksi yang tidak pernah diterima** (D340 (d), mengubah
+- [x] **FV36: Aksi yang tidak pernah diterima** (D340 (d), mengubah
   D267 (m)). Bukti: peringatan untuk tiga aksi bug di setiap run hijau,
   dan 40 saksi `never_*` beserta `covered` dan `name`. Cek: model
   contoh-mail tanpa saksi `never_*` menangkap mutan yang sama (116 dari
   137, sama per mutan) dan run hijaunya tanpa peringatan.
+
+  Catatan hasil FV36 (2026-12-11; D342 (b) seperti diputuskan):
+  `~neverAccepted: array<string>=?` di `verify` dan `sample`. Di
+  `verify`, setiap konstruktor yang tidak pernah diterima dan tidak
+  didaftar menjadi masalah jenis baru `NeverAccepted` (`rule` nama
+  konstruktornya, `steps` 0, sesudah saksi), juga pada run yang tidak
+  lengkap: "action Kick is never accepted: step rejected it in every
+  reachable state. List it in ~neverAccepted if no state should accept
+  it; otherwise the world may be too small, or a guard wrong". Yang
+  didaftar boleh tetap diterima (b2). Nama yang bukan konstruktor
+  `~actions` panik ("check its spelling"). `sample` tetap memberi
+  peringatan, tanpa nama yang didaftar (b3); `verify` tidak lagi punya
+  peringatan. `bounds.neverAccepted` tetap fakta (semua yang tidak pernah
+  diterima). Laporan menyimpan daftarnya (`givenNeverAccepted`) untuk
+  halaman dan `--json`; pemain menampilkan masalahnya seperti masalah
+  tanpa jejak, dengan chip `~neverAccepted`, dan kegagalan model check
+  menyebutnya `action Kick`. Spec stdlib §7 (tipe, tanda tangan, "Actions
+  never accepted", Output, page, JSON, tab Problems), doc comment, skill
+  `counterexample.md` (tabel jenis) dan `reference.md` ("Actions never
+  accepted") diperbarui.
+  - **Test (b4):** model pintu di test `formal` mendaftar `Kick` (dan
+    `Close` atau `Unlock` di run yang `step`-nya atau kedalamannya memang
+    tidak menerimanya); toko dengan arti mendaftar `Wait`. Sengaja tidak
+    didaftar, supaya snapshot menunjukkan masalah baru: pintu buggy di
+    laporan cetak, halaman `buggy.page` dan `verifyBuggyDoor`, dan
+    `verifyChecksItsReport` (kedalaman 1). Baru: `testAnActionNeverAcceptedIsAProblem`,
+    `testASampleOnlyWarns`, `testAMisspeltNameNeverAcceptedPanics`.
+    Snapshot yang berubah hanya kehilangan peringatan, mendapat masalah
+    itu, atau nomor barisnya. Contoh `order` dan `jsonstore` tidak
+    berubah (tidak ada aksi yang tidak pernah diterima).
+  - **contoh-mail** (salinan 2026-12-11 di
+    `target/small-email-formal-2026-12-11.tar.gz`, tidak di-commit):
+    `covered` dan 39 saksi `never_*` dihapus (`reachStep` hanya saksi
+    bernama; 69 saksi, bukan 108), `~neverAccepted` tiga aksi bug. `hex
+    test` lolos, 123 detik; `-v -run verifyFixedDesign` tanpa
+    peringatan. Uji mutasi (skrip yang juga membaca `action X is never
+    accepted` sebagai saksi `never_x` yang hilang): 116 dari 137, sama
+    per mutan termasuk daftar saksi yang hilang (1.346 detik pada load
+    sekitar 20, lawan 554). `name` tetap dipakai saksi bernama.
+  - **Temuan, D344 (terbuka):** matriks bug memeriksa tiap bug sampai
+    pelanggaran terdalamnya, dan di kedalaman itu banyak aksi belum
+    diterima (B21, 6 langkah: lima). Salinan contoh-mail menyaring
+    `NeverAccepted` di `testEachBugAlone`; FV35 menunggu D344.
 - [ ] **FV37: Kolom tampilan** (D340 (e), mengubah D267 (z)). Bukti:
   tampilan `sending` contoh-mail 11 kolom, 8 di antaranya
   `BounceSpike`/`ComplaintSpike` per mailbox. Cek: tampilan itu 5 kolom;

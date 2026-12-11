@@ -146,6 +146,7 @@ let testACorrectDoorHasNoProblems = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -179,6 +180,7 @@ let testEachBrokenRuleOnceWithItsShortestTrace = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step=buggy,
     // A name in both lists is one rule.
     ~always=[lockedIsShut, ("only an unlocked door opens", _ => true)],
@@ -203,6 +205,7 @@ let testARuleInBothListsReportsItsShorterTrace = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[("tidy", d => !d.locked)],
     ~moves=[("tidy", (d, a, _) => !(a == Close && !d.shut))],
@@ -220,6 +223,7 @@ let testAStepRuleSeesRejectedSteps = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~moves=[("a kick is accepted", kicks)],
     ~within=fewOpens,
@@ -235,6 +239,7 @@ let testAWitnessNeverReached = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~reach=[("opened three times", d => d.opens == 3), ("open", d => !d.shut)],
     ~within=d => d.opens < 2,
@@ -250,6 +255,7 @@ let testAStepWitnessNeverReached = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~reachMove=[
       ("a kick is accepted", (_, a, r) => a == Kick(1) && Result.isOk(r)),
@@ -264,10 +270,68 @@ let testAStepWitnessNeverReached = () => {
   )
 }
 
+let testAnActionNeverAcceptedIsAProblem = () => {
+  let report = Formal.verify(~init=make(), ~actions, ~step, ~maxDepth=1)
+  Test.equal(
+    found(report),
+    [
+      ("Close", Formal.NeverAccepted, 0, []),
+      ("Unlock", Formal.NeverAccepted, 0, []),
+      ("Kick", Formal.NeverAccepted, 0, []),
+    ],
+  )
+  Test.equal(
+    Formal.problems(report)[2].message,
+    "action Kick is never accepted: step rejected it in every state up to 1 step. List it in ~neverAccepted if no state should accept it; otherwise the world may be too small, or a guard wrong",
+  )
+  Test.equal(Formal.bounds(report).neverAccepted, ["Close", "Unlock", "Kick"])
+  // A constructor listed may still be accepted, by a planted bug say.
+  let listed = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~neverAccepted=["Open", "Close", "Unlock", "Kick"],
+    ~maxDepth=1,
+  )
+  Test.equal(Formal.problems(listed), [])
+}
+
+let testASampleOnlyWarns = () => {
+  let warned = Formal.sample(~init=make(), ~actions, ~step, ~runs=5, ~steps=3)
+  Test.equal(Formal.problems(warned), [])
+  Test.equal(
+    Formal.page(warned)
+    ->String.includes("- step rejected Kick in every state the runs tried"),
+    true,
+  )
+  let listed = Formal.sample(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~neverAccepted=["Kick"],
+    ~runs=5,
+    ~steps=3,
+  )
+  Test.equal(Formal.page(listed)->String.includes("Warnings"), false)
+}
+
+let testAMisspeltNameNeverAcceptedPanics = () =>
+  Test.equal(
+    Task.isolate(
+      () => Formal.verify(~init=make(), ~actions, ~step, ~neverAccepted=["Kik"]),
+    )
+    ->Result.map(_ => ())
+    ->Result.mapError(p => p.message),
+    Error(
+      "Formal.verify: ~neverAccepted names Kik, which is no action constructor of ~actions (Open, Close, Lock, Unlock, Kick): check its spelling",
+    ),
+  )
+
 let testPanicsAreProblemsWithTheirTrace = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Close", "Kick"],
     ~step=(d, a) =>
       if a == Close && d.opens == 1 { panic("no closing") } else { step(d, a) },
     ~always=[
@@ -291,6 +355,7 @@ let testMaxDepthChecksEveryStateUpToIt = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~maxDepth=2,
@@ -302,7 +367,13 @@ let testMaxDepthChecksEveryStateUpToIt = () => {
 }
 
 let testMaxStatesFailsAndSaysHowDeep = () => {
-  let report = Formal.verify(~init=make(), ~actions, ~step, ~maxStates=4)
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~neverAccepted=["Kick"],
+    ~step,
+    ~maxStates=4,
+  )
   Test.equal(found(report), [("~maxStates", Formal.TooManyStates, 0, [])])
   Test.equal(
     Formal.problems(report)[0].message,
@@ -318,6 +389,7 @@ let testCanonMakesStatesOne = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[("opens forgotten", d => d.opens == 0)],
     ~canon=d => {...d, opens: 0},
@@ -332,6 +404,7 @@ let testAlwaysReachFindsADeadEnd = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Unlock", "Kick"],
     ~step=(d, a) => if d.locked && a == Unlock { Error(Never) } else { step(d, a) },
     ~always=[lockedIsShut],
     ~alwaysReach=[("can be opened", d => !d.shut)],
@@ -348,6 +421,7 @@ let testAlwaysReachHolds = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~alwaysReach=[("can be opened", d => !d.shut), ("can be locked", d => d.locked)],
     ~within=fewOpens,
@@ -362,6 +436,7 @@ let testAlwaysReachKnowsItsBounds = () => {
   let all = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~alwaysReach=[neverOpened],
     ~canon=d => if d.opens > 1 { {...d, opens: 1} } else { d },
@@ -371,6 +446,7 @@ let testAlwaysReachKnowsItsBounds = () => {
   let deep = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Close", "Unlock", "Kick"],
     ~step,
     ~alwaysReach=[neverOpened],
     ~maxDepth=1,
@@ -379,6 +455,7 @@ let testAlwaysReachKnowsItsBounds = () => {
   let within = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Close", "Kick"],
     ~step,
     ~alwaysReach=[neverOpened],
     ~within=d => d.opens < 1,
@@ -388,6 +465,7 @@ let testAlwaysReachKnowsItsBounds = () => {
   let stopped = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Close", "Unlock", "Kick"],
     ~step,
     ~alwaysReach=[neverOpened],
     ~maxStates=2,
@@ -466,7 +544,7 @@ fn formal_verify_finds_what_it_should() {
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 0, "{}", run.stdout);
     assert!(
-        run.stdout.ends_with("ok    formal  15 tests  <t>\n"),
+        run.stdout.ends_with("ok    formal  18 tests  <t>\n"),
         "{}",
         run.stdout
     );
@@ -477,6 +555,7 @@ let testReport = () => {
   let _ = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -486,14 +565,22 @@ let testReport = () => {
   let _ = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~maxDepth=2,
   )
-  let _ = Formal.verify(~init=make(), ~actions, ~step, ~maxStates=4)
   let _ = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
+    ~step,
+    ~maxStates=4,
+  )
+  let _ = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~neverAccepted=["Kick"],
     ~step=(d, a) => if d.locked && a == Unlock { Error(Never) } else { step(d, a) },
     ~alwaysReach=[("can be opened", d => !d.shut), ("can be shut", d => d.shut)],
     ~within=fewOpens,
@@ -535,6 +622,7 @@ let testDrawings = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -604,6 +692,7 @@ let verifyDoor = () =>
   Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -631,6 +720,7 @@ let testBuggyDoorUnchecked = () => {
   let _ = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step=buggy,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -667,12 +757,11 @@ fn formal_verify_functions_are_model_checks() {
          steps, at most 5 deep: 2 rules hold, 1 witness reached\n\
          ok    formal-checks  1 test  <t>\n",
     );
-    // The rest of what it printed shows with `-v` (FV33, D340 (b)).
+    // With `-v` only the line of the test is added: a kick listed in
+    // `~neverAccepted` is no warning (FV33, FV36, D342 (b)).
     let verbose = hex_test_with(&dir, &["-v", "-run", "verifyDoor"]);
     assert!(
-        verbose
-            .stdout
-            .contains("\n  warning: step rejected Kick in every state"),
+        verbose.stdout.contains("--- PASS: verifyDoor") && !verbose.stdout.contains("warning"),
         "{}",
         verbose.stdout
     );
@@ -1114,6 +1203,7 @@ let verifyByHand = () =>
   Formal.verify(
     ~init=make(),
     ~actions=byHand,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -1124,6 +1214,7 @@ let verifyByType = () =>
   Formal.verify(
     ~init=make(),
     ~actions=byType,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -1196,6 +1287,7 @@ let verifyDoor = () =>
   Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Kick"],
     ~step,
     ~always=[lockedIsShut],
     ~moves=[opensUnlocked],
@@ -1207,7 +1299,14 @@ let verifyDoor = () =>
   )
 
 let verifyDoorWithoutAStatus = () =>
-  Formal.verify(~init=make(), ~actions, ~step, ~always=[lockedIsShut], ~maxDepth=2)
+  Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~neverAccepted=["Kick"],
+    ~step,
+    ~always=[lockedIsShut],
+    ~maxDepth=2,
+  )
 
 let testNotUnderVerify = () => Console.log("a test ran")
 
@@ -1611,6 +1710,7 @@ let verifyKicks = () =>
   Formal.verify(
     ~init=Door.make(),
     ~actions=[Door.Open, Door.Close, Door.Kick(1)],
+    ~neverAccepted=["Kick"],
     ~step=Door.step,
     ~moves=[
       (
@@ -3027,6 +3127,7 @@ let testTheDoorDoesWhatTheModelSays = () => {
   let report = Formal.verify(
     ~init=make(),
     ~actions,
+    ~neverAccepted=["Close", "Unlock"],
     ~step,
     ~status,
     ~maxDepth=1,
@@ -3867,6 +3968,7 @@ let verifyShop = () =>
   Formal.verify(
     ~init=Cart,
     ~actions,
+    ~neverAccepted=["Wait"],
     ~step,
     ~title="Shop",
     ~status=shown,
@@ -3879,6 +3981,7 @@ let verifyActionsOnly = () =>
   Formal.verify(
     ~init=Cart,
     ~actions,
+    ~neverAccepted=["Wait"],
     ~step,
     ~title="Actions only",
     ~status=shown,
@@ -3893,6 +3996,7 @@ let verifyViewsOnly = () =>
   Formal.verify(
     ~init=Cart,
     ~actions,
+    ~neverAccepted=["Wait"],
     ~step,
     ~title="Views only",
     ~views=[("shop", shown)],

@@ -188,8 +188,9 @@ Masih di sini (2026-11-14):
 | D339 | diputuskan | Damaera 2026-12-11, sesuai usulan; tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
 | D340 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`): perubahan nyata di contoh `order`, run hijau tanpa keluaran test, `~expect`, `~neverAccepted`, `~column`, aturan langkah diterima sebagai pola di skill; `~x=?v` dan run setiap keadaan ditunda |
 | D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
-| D342 | terbuka | rincian `~expect`, `~neverAccepted`, `~column` (FV35–FV37, D340) |
+| D342 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; rincian `~expect`, `~neverAccepted`, `~column` (FV35–FV37, D340) |
 | D343 | diputuskan | Damaera 2026-12-11; pemain: pohon langkah yang bisa diklik, judul app dari nama paket, peta tingkat tinggi lewat `~screen` (FV42–FV44) |
+| D344 | terbuka | `NeverAccepted` pada run matriks bug yang sengaja dangkal (FV36, FV35, D342 (b1)) |
 
 ---
 
@@ -13423,8 +13424,9 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
     `"~column"`, seperti `~canon`. Usul: begitu.
 - **Usulan:** (a1) (A), (a2) seperti tertulis, (b1) jenis baru, (b2)
   (A), (b3) (B), (b4) seperti tertulis, (c1) dan (c2) seperti tertulis.
-- **Status:** terbuka (2026-12-11), menunggu Damaera. FV35–FV37 menunggu
-  ini.
+- **Status:** diputuskan sesuai usulan oleh Damaera 2026-12-11: (a1)
+  (A), (a2) seperti tertulis, (b1) jenis baru `NeverAccepted`, (b2) (A),
+  (b3) (B), (b4) seperti tertulis, (c1) dan (c2) seperti tertulis.
 
 ## [2026-12-11] D343. Pemain: judul app, pohon langkah, peta `~screen` (FV42–FV44)
 - **Konteks:** Damaera (2026-12-11), sesudah memakai pemain: "untuk next
@@ -13473,3 +13475,37 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   lain teks biasa.
 - **Status:** diputuskan (a), (b), (c) oleh Damaera 2026-12-11; rincian
   "usul sesi" di atas belum dibantah.
+
+## [2026-12-11] D344. `NeverAccepted` pada run matriks bug yang dangkal (FV36, FV35, D342 (b1))
+- **Konteks:** D342 (b1) menjadikan aksi yang tidak pernah diterima
+  masalah `NeverAccepted`, juga pada run yang tidak lengkap. Dicoba pada
+  contoh-mail (salinan 2026-12-11, FV36): run desain yang benar (10
+  langkah) hijau tanpa saksi `never_*`, tetapi matriks bug memeriksa tiap
+  bug hanya sampai pelanggaran terdalamnya (`~maxDepth=bugDepth`, 2 sampai
+  10 langkah, dan `witnesses=false` karena alasan yang sama). Di
+  kedalaman itu banyak aksi belum pernah diterima: B21 (6 langkah)
+  mendapat lima masalah `NeverAccepted` (`LockPerson`, `UnlockPerson`,
+  `RemovePerson`, `PauseMemberSending`, `ResumeMemberSending`) di samping
+  aturan yang memang patah, jadi perbandingan matriksnya gagal. Dengan
+  FV35 (`~expect`, (a1) (A)) masalah itu juga tidak diharapkan, sehingga
+  matriks sebagai model check tidak bisa hijau.
+- **Opsi:**
+  - (A) Tetap seperti sekarang; matriks menyaring sendiri
+    (`->Array.filter(p => p.kind != Formal.NeverAccepted)`), dan untuk
+    FV35 menulis setiap aksi yang belum diterima di `~neverAccepted` per
+    bug. Panjang dan rapuh: daftarnya berubah dengan kedalaman.
+  - (B) Argumen baru untuk mematikannya, misalnya
+    `~checkAccepted=false`. Jelas, tapi satu argumen lagi.
+  - (C) Run yang diberi `~expect` (FV35) tidak memeriksa aksi yang tidak
+    pernah diterima: run dengan masalah yang diharapkan adalah run bug
+    yang ditanam, dan menjangkau setiap aksi adalah urusan run desain
+    yang benar. `bounds.neverAccepted` tetap terisi. Sampai FV35 ada,
+    matriks menyaring seperti (A).
+  - (D) `NeverAccepted` hanya untuk run tanpa `~maxDepth`. Mengubah
+    D342 (b1), dan run desain contoh-mail (`~maxDepth=10`) kehilangan
+    pemeriksaannya, padahal di situ ia menggantikan 39 saksi.
+- **Usulan:** (C): tidak ada argumen baru, run desain tetap diperiksa,
+  dan matriks FV35 hijau kalau dan hanya kalau aturan dan panjangnya
+  sesuai. Spec stdlib §7 dan doc comment `verify` menyebutnya di FV35.
+- **Status:** terbuka (2026-12-11), menunggu Damaera. FV36 selesai tanpa
+  ini (salinan contoh-mail menyaring seperti (A)); FV35 menunggu ini.

@@ -492,6 +492,19 @@ pub let alike: App.t => App.t = Formal.symmetric([
 - Use it when the count of states is the problem, not before: a world
   small enough without it stays without it.
 
+**Actions never accepted.** An action constructor of `~actions` that
+`step` accepts in no state fails `verify` with a `NeverAccepted`
+problem: a guard is too strict, or the world too small to reach the
+state that allows it. An action that no state should accept, such as
+one only a planted bug accepts, goes in `~neverAccepted`; one listed
+may still be accepted, so a bug matrix needs no second list, and no
+`never_*` witnesses are needed for it. A name there that is no
+constructor of `~actions` panics. `Formal.sample` only warns.
+
+```hex
+  ~neverAccepted=["PreviewAsInvitee"],
+```
+
 **What the world never runs.** A check that passes says nothing about a
 branch of `step` that no step of the world entered. Measure it with the
 coverage `hex test` already has, on the model checks alone:

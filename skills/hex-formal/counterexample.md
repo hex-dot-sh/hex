@@ -67,9 +67,10 @@ What a report can carry (stdlib section 7, `Formal.kind`):
 | `Panic` | `step`, a rule, `~within`, `~canon` or `~symmetry` panicked (the problem's rule says which), with the trace to it |
 | `Symmetry` | `~symmetry` gave one key to two states that a rule, `step`, `~within`, `~status` or a view tells apart; it shows the state merged, with its trace, and the state stored for its key |
 | `TooManyStates` | the run needed more than `~maxStates` states; it says to which depth every state was checked |
+| `NeverAccepted` | `step` accepted this action constructor in no state: a guard too strict, a world too small, or an action no state should accept, which then goes in `~neverAccepted` (an action only a planted bug accepts, say) |
 
-Not problems, but read them: the warning of actions `step` accepted in no
-state (`neverAccepted`); a run that is not complete ("every state up to
+Not problems, but read them: the warning of a sample for actions it never
+saw accepted; a run that is not complete ("every state up to
 n steps", or a sample); a world cut by `~within`, under which
 `~alwaysReach` passes too easily (`reference.md` section 2, Bounds).
 A `TooManyStates` after a change is often a bug that makes equal states

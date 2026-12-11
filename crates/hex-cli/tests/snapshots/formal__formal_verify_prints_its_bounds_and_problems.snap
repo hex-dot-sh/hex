@@ -3,22 +3,19 @@ source: crates/hex-cli/tests/formal.rs
 expression: run.stdout
 ---
 Formal.verify checked every reachable state within ~within, 9 states and 48 steps, at most 5 deep: 2 rules hold, 1 witness reached
-  warning: step rejected Kick in every state; the world may be too small, or a guard wrong
 Formal.verify checked every state up to 2 steps, 4 states and 18 steps: 1 rule holds, no witnesses
-  warning: step rejected Kick in every state; the world may be too small, or a guard wrong
 Formal.verify checked every state up to 2 steps, 4 states and 24 steps: no rules, no witnesses
-  warning: step rejected Kick in every state; the world may be too small, or a guard wrong
 
 stopped at ~maxStates=4 states: every state up to 2 steps was checked, but not every reachable state. Shrink the world (fewer actions or values, or a tighter ~within), raise ~maxStates, or pass ~maxDepth=2 to check every state up to 2 steps
 Formal.verify checked every reachable state within ~within, 9 states and 48 steps, at most 5 deep: 1 of 2 rules broken, no witnesses
-  warning: step rejected Unlock and Kick in every state; the world may be too small, or a guard wrong
 
 rule "can be opened" is broken after 1 step: from this state no state where it is true can be reached:
     1. Lock   locked: false → true
     state: {shut: true, locked: true, opens: 0}
     replay: Formal.replay(~init, ~step, ~actions=[Lock])
+
+action Unlock is never accepted: step rejected it in every reachable state within ~within. List it in ~neverAccepted if no state should accept it; otherwise the world may be too small, or a guard wrong
 Formal.verify checked every reachable state within ~within, 8 states and 48 steps, at most 4 deep: 2 of 2 rules broken, 2 of 2 witnesses not reached
-  warning: step rejected Kick in every state; the world may be too small, or a guard wrong
 
 rule "only an unlocked door opens" is broken by step 2, which was accepted:
     1. Lock   locked: false → true
@@ -43,9 +40,11 @@ step panicked after 4 steps: stuck
 witness "opened three times" is never reached: it is false in every reachable state within ~within
 
 witness "a kick is accepted" never happens: it is false for every step from every reachable state within ~within
+
+action Kick is never accepted: step rejected it in every reachable state within ~within. List it in ~neverAccepted if no state should accept it; otherwise the world may be too small, or a guard wrong
 --- FAIL: testReport
-    src/door.test.hex:58:3: Test.equal
-      got:  [("only an unlocked door opens", Move, 2, ["Lock", "Open"]), ("a locked door is shut", Always, 2, ["Open", "Lock"]), ("step", Panic, 4, ["Open", "Close", "Open", "Close"]), ("opened three times", Reach, 0, []), ("a kick is accepted", ReachMove, 0, [])]
+    src/door.test.hex:67:3: Test.equal
+      got:  [("only an unlocked door opens", Move, 2, ["Lock", "Open"]), ("a locked door is shut", Always, 2, ["Open", "Lock"]), ("step", Panic, 4, ["Open", "Close", "Open", "Close"]), ("opened three times", Reach, 0, []), ("a kick is accepted", ReachMove, 0, []), ("Kick", NeverAccepted, 0, [])]
       want: []
              ^
 FAIL  formal-report  1 of 1 test failed  <t>
