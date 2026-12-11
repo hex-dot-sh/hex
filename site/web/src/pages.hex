@@ -44,7 +44,9 @@ pub let home = () =>
           Layout.routeLink("the text", Routes.Stdlib),
           text(" about how it is put together. "),
           Layout.routeLink("All items", Routes.StdAll),
-          text(" lists each one by name."),
+          text(" lists each one by name. "),
+          Layout.routeLink("The guides", Routes.Guides),
+          text(" show how to use one area of it."),
         ],
       ),
     ],
@@ -244,22 +246,64 @@ let contentSide = (
   )
 }
 
-// The list of the pages of a group, numbered in the order they are read.
-let contentList = (group: Content.group, pages: array<Content.page>): Html.t =>
-  ol(
-    [class("chapters")],
-    pages
-    ->Array.map(
-      p =>
-        li([], [a([href(Http.href(Links.page(group, p.slug)))], [text(p.title)])]),
-    ),
+// The headings of the parts of a tour in its side column: each one stands
+// before the first page of its part (`contentSide` puts the page that opens
+// the group in front of the pages, hence the shift).
+let sideParts = (group: Content.group, pages: array<Content.page>): array<(int, string)> => {
+  let shift = switch Links.groupIndex(group) {
+  | Some(_) => 1
+  | None => 0
+  }
+  pages
+  ->Array.mapWithIndex(
+    (p, i) =>
+      if p.part != "" && (i == 0 || Array.get(pages, i - 1)->Option.map(q => q.part) != Some(p.part)) {
+        Some((i + shift, p.part))
+      } else {
+        None
+      },
   )
+  ->Array.filterMap(found => found)
+}
+
+let contentItem = (group: Content.group, p: Content.page): Html.t =>
+  li([], [a([href(Http.href(Links.page(group, p.slug)))], [text(p.title)])])
+
+// The list of the pages of a group, numbered in the order they are read; a
+// tour in parts has a heading and a list for each part, the numbers going on.
+let contentList = (group: Content.group, pages: array<Content.page>): Html.t => {
+  let opens = (i: int): bool =>
+    switch Array.get(pages, i) {
+    | Some(p) => p.part != "" && (i == 0 || Array.get(pages, i - 1)->Option.map(q => q.part) != Some(p.part))
+    | None => false
+    }
+  let total = Array.length(pages)
+  // The first index of each run: 0, and where a part opens.
+  let starts = Array.concat(
+    [0],
+    Array.fromInitializer(total, i => i)->Array.filter(i => i > 0 && opens(i)),
+  )
+  let blocks = starts->Array.mapWithIndex((start, k) => {
+    let stop = Array.get(starts, k + 1)->Option.getOr(total)
+    let run = pages->Array.slice(start, stop)
+    let list = ol(
+      [class("chapters"), Attr.custom("start", Int.toString(start + 1))],
+      run->Array.map(p => contentItem(group, p)),
+    )
+    switch Array.get(run, 0) {
+    | Some(first) if first.part != "" => fragment([h2([], [text(first.part)]), list])
+    | _ => list
+    }
+  })
+  fragment(blocks)
+}
 
 /** `/learn`: what the tour is, its lessons, and the way to the project. */
 pub let learn = (lessons: array<Content.page>, steps: array<Content.page>): Html.t =>
   Layout.page(
     ~title="Learn",
     ~side=contentSide(Content.Learn, lessons),
+    ~parts=sideParts(Content.Learn, lessons),
     ~here=Http.href(Routes.Learn),
     [
       h1([], [text("Learn")]),
@@ -274,6 +318,19 @@ pub let learn = (lessons: array<Content.page>, steps: array<Content.page>): Html
           text(` has ${Array.length(steps)} steps.`),
         ],
       ),
+    ],
+  )
+
+/** `/guides`: the guides, each one about an area of the library. */
+pub let guides = (pages: array<Content.page>): Html.t =>
+  Layout.page(
+    ~title="Guides",
+    ~side=contentSide(Content.Guides, pages),
+    ~here=Http.href(Routes.Guides),
+    [
+      h1([], [text("Guides")]),
+      p([], [text("Each guide shows how to use one area of the library.")]),
+      contentList(Content.Guides, pages),
     ],
   )
 
@@ -335,6 +392,7 @@ pub let contentPage = (
   Layout.page(
     ~title=`${p.title} (${Content.label(group)})`,
     ~side=contentSide(group, pages),
+    ~parts=sideParts(group, pages),
     ~here=Http.href(Links.page(group, p.slug)),
     ~contents=p.entries,
     Array.concat(

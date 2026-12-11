@@ -24,7 +24,8 @@ referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
 | `/learn/:lesson` | `Routes.Lesson({lesson})` (satu file `content/learn/NN-slug.md`) |
 | `/learn/project` | `Routes.Project` (daftar langkah proyek) |
 | `/learn/project/:step` | `Routes.ProjectStep({step})` (satu file `content/project/NN-slug.md`) |
-| `/guides/:area` | `Routes.Guide({area})` (satu file `content/guides/slug.md`; belum ada halaman `/guides`, D342) |
+| `/guides` | `Routes.Guides` (daftar panduan; D342) |
+| `/guides/:area` | `Routes.Guide({area})` (satu file `content/guides/slug.md`) |
 | `/overview` | `Routes.Overview` (pengantar `overview.md` dan daftar babnya) |
 | `/overview/:chapter` | `Routes.OverviewChapter({chapter})` (satu `##`) |
 | `/reference` | `Routes.Reference` |
@@ -105,7 +106,7 @@ pesan yang menyebut keduanya. Semua tautan di kode lewat `Http.href(Routes....)`
 
 | Folder | Nama file | Urutan | Alamat |
 | --- | --- | --- | --- |
-| `content/learn/` | `NN-slug.md` | angka `NN` (sebagai angka: 10 sesudah 2) | `/learn/slug` |
+| `content/learn/` | `NN-slug.md`, atau `NN-bagian/NN-slug.md` | angka `NN` (sebagai angka: 10 sesudah 2); folder bagian dulu | `/learn/slug` |
 | `content/project/` | `NN-slug.md` | angka `NN` | `/learn/project/slug` |
 | `content/guides/` | `slug.md` | nama file | `/guides/slug` |
 
@@ -119,8 +120,14 @@ yang tidak ada, dan dua file dengan slug yang sama (keduanya disebut).
 Isinya digambar seperti bab spec (`Pages.content`, kode berwarna, nama di
 backtick menjadi tautan ke perpustakaan), dengan tautan sebelumnya dan
 berikutnya (`Pages.contentPager`; pelajaran pertama kembali ke `/learn`).
-Kolom samping tiap bagian mendaftar halamannya; belum ada nama bagian di
-dalamnya, dan panduan belum punya halaman pembuka (D342). Build membaca
+Kolom samping tiap bagian mendaftar halamannya. Tour boleh dibagi menjadi
+bagian (D342): folder `NN-bagian/` berisi `index.md` (`#`-nya adalah nama
+bagian) dan pelajarannya; alamat pelajaran tetap `/learn/slug`. Nama bagian
+menjadi judul kecil di kolom samping (`Layout.page ~parts`) dan `h2` di
+`/learn`, dengan daftar bernomor yang lanjut (`start`). Kalau ada folder
+bagian, setiap pelajaran harus di dalam satu (file lepas adalah error), dan
+folder tanpa `index.md` juga error. Proyek dan panduan tidak punya bagian.
+`/guides` membuka panduan (`Pages.guides`) dan ditaut dari `/docs`. Build membaca
 semuanya sekali (`Content.loadAll`) dan server di tiap request.
 
 **Contoh yang dicek** (LRN2, D305 (b), (d)): test e2e `learn_examples`

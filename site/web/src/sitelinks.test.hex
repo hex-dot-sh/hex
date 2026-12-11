@@ -129,7 +129,7 @@ let testTheMendedSiteBuilds = () => {
   )
   Test.equal(failure(built), "")
   let summary = built->Result.getOr({pages: 0, inside: 0, outside: 0})
-  Test.equal(summary.pages, 25)
+  Test.equal(summary.pages, 26)
   // Two in the spec, and the three links of the fonts on every page.
   Test.equal(summary.outside, 2 + 3 * summary.pages)
   Test.equal(summary.inside > 100, true)

@@ -70,10 +70,10 @@ pub let page = (group: Content.group, slug: string): Routes.t =>
   | Content.Guides => Routes.Guide({area: slug})
   }
 
-/** The route of the page that opens a group, if it has one: the tour and the project do, the guides do not (yet). */
+/** The route of the page that opens a group: `/learn`, `/learn/project` or `/guides`. */
 pub let groupIndex = (group: Content.group): option<Routes.t> =>
   switch group {
   | Content.Learn => Some(Routes.Learn)
   | Content.Project => Some(Routes.Project)
-  | Content.Guides => None
+  | Content.Guides => Some(Routes.Guides)
   }

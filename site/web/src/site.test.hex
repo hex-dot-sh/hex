@@ -386,6 +386,7 @@ let testTheBuildWritesEveryPage = () => {
       "dist/aurelle.css",
       "dist/design/index.html",
       "dist/docs/index.html",
+      "dist/guides/index.html",
       "dist/guides/web/index.html",
       "dist/index.html",
       "dist/install/index.html",

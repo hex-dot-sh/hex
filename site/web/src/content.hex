@@ -2,6 +2,8 @@
 // D305 (a)): Markdown files in three folders of `content/`.
 //
 //   content/learn/NN-slug.md     a lesson of the tour, in the order of NN
+//   content/learn/NN-part/       or the lessons in parts: the folder's NN
+//                                orders the parts, `index.md` names one (D342)
 //   content/project/NN-slug.md   a step of the guided project, in the order of NN
 //   content/guides/slug.md       a guide, in the order of the file names
 //
@@ -17,7 +19,8 @@ pub type group = Learn | Project | Guides
 One file of `content/`. `file` is its name, for the message of an error;
 `slug` its address; `heading` the inline text of its `#` and `title` the same
 without markup; `id` is the id Markdown gave the heading; `blocks` is the rest
-of the file; `entries` its `##` headings.
+of the file; `entries` its `##` headings; `part` is the name of the part of
+the tour it is in, or "" (no part).
 */
 pub type page = {
   file: string,
@@ -27,6 +30,7 @@ pub type page = {
   heading: array<Markdown.inline>,
   blocks: Markdown.t,
   entries: array<Spec.entry>,
+  part: string,
 }
 
 /** All three groups, as a build reads them. */
@@ -152,6 +156,7 @@ pub let parse = (
         heading: heading,
         blocks: blocks,
         entries: entriesOf(blocks),
+        part: "",
       },
     )
   }
@@ -191,7 +196,65 @@ let checkAddresses = (
   }
 }
 
-/** Reads and parses the pages of `group`, in `base` (the folder that holds `learn/`, `project/` and `guides/`). */
+// One Markdown file of a folder: its place in the order and its page. `part`
+// is the name of the part it is in ("" for none).
+let readPage = (
+  group: group,
+  entry: Fs.entry,
+  part: string,
+): result<(int, page), string> => {
+  let stem = String.slice(entry.name, 0, String.length(entry.name) - 3)
+  let (number, slug) = nameOf(group, entry.path, stem)?
+  checkSlug(entry.path, slug)?
+  reserved(group, entry.path, slug)?
+  let text = switch Fs.readText(entry.path) {
+  | Ok(text) => text
+  | Error(why) => return Error(`cannot read ${entry.path} (${reason(why)})`)
+  }
+  let page = parse(entry.path, entry.name, slug, text)?
+  Ok((number, {...page, part: part}))
+}
+
+let isMarkdown = (entry: Fs.entry): bool =>
+  !entry.isDir && String.endsWith(entry.name, ".md")
+
+// The name of a part: the `#` of the `index.md` of its folder.
+let partName = (dir: Fs.entry): result<string, string> => {
+  let path = Path.join([dir.path, "index.md"])
+  let text = switch Fs.readText(path) {
+  | Ok(text) => text
+  | Error(_) =>
+    return Error(`${dir.path}: a part needs an index.md whose "# title" is its name`)
+  }
+  Ok(parse(path, "index.md", "index", text)?.title)
+}
+
+// The pages of a part of the tour, as (number of the part, number, page).
+let readPart = (
+  group: group,
+  dir: Fs.entry,
+): result<array<(int, int, page)>, string> => {
+  let (partNumber, _) = nameOf(group, dir.path, dir.name)?
+  let name = partName(dir)?
+  let files = switch Fs.readDir(dir.path) {
+  | Ok(files) => files
+  | Error(why) => return Error(`cannot read ${dir.path}/ (${reason(why)})`)
+  }
+  let mut found = []
+  for file in files {
+    if isMarkdown(file) && file.name != "index.md" {
+      let (number, page) = readPage(group, file, name)?
+      found->Array.push((partNumber, number, page))
+    }
+  }
+  Ok(found)
+}
+
+/**
+Reads and parses the pages of `group`, in `base` (the folder that holds `learn/`, `project/` and `guides/`).
+The tour may be in parts: folders `NN-part/` each with an `index.md` and the
+lessons; then it has no lesson outside a folder.
+*/
 pub let load = (base: string, group: group): result<array<page>, string> => {
   let dir = Path.join([base, folder(group)])
   let entries = switch Fs.readDir(dir) {
@@ -201,28 +264,34 @@ pub let load = (base: string, group: group): result<array<page>, string> => {
       `cannot read ${dir}/ (${reason(why)}); it holds the Markdown files of "${label(group)}"`,
     )
   }
-  let mut found: array<(int, page)> = []
-  for entry in entries {
-    if !entry.isDir && String.endsWith(entry.name, ".md") {
-      let stem = String.slice(entry.name, 0, String.length(entry.name) - 3)
-      let (number, slug) = nameOf(group, entry.path, stem)?
-      checkSlug(entry.path, slug)?
-      reserved(group, entry.path, slug)?
-      let text = switch Fs.readText(entry.path) {
-      | Ok(text) => text
-      | Error(why) =>
-        return Error(`cannot read ${entry.path} (${reason(why)})`)
-      }
-      found->Array.push((number, parse(entry.path, entry.name, slug, text)?))
+  let parts = if group == Learn { entries->Array.filter(e => e.isDir) } else { [] }
+  let files = entries->Array.filter(isMarkdown)
+  switch (parts, files) {
+  | ([], _) => ()
+  | (_, [first, ..._]) =>
+    return Error(
+      `${first.path}: the tour is in parts (folders), so every lesson goes in a part; move this file into one`,
+    )
+  | _ => ()
+  }
+  let mut found: array<(int, int, page)> = []
+  for entry in files {
+    let (number, page) = readPage(group, entry, "")?
+    found->Array.push((0, number, page))
+  }
+  for part in parts {
+    for one in readPart(group, part)? {
+      found->Array.push(one)
     }
   }
   let ordered = found->Array.toSorted((a, b) => {
-    let (na, pa) = a
-    let (nb, pb) = b
+    let (pa, na, xa) = a
+    let (pb, nb, xb) = b
+    let byPart = compare(pa, pb)
     let byNumber = compare(na, nb)
-    if byNumber != 0 { byNumber } else { compare(pa.file, pb.file) }
+    if byPart != 0 { byPart } else if byNumber != 0 { byNumber } else { compare(xa.file, xb.file) }
   })
-  let pages = ordered->Array.map(((_, p)) => p)
+  let pages = ordered->Array.map(((_, _, p)) => p)
   checkAddresses(dir, pages)?
   Ok(pages)
 }

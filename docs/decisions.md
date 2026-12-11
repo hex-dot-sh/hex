@@ -188,7 +188,7 @@ Masih di sini (2026-11-14):
 | D339 | diputuskan | Damaera 2026-12-11, sesuai usulan; tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
 | D340 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`): perubahan nyata di contoh `order`, run hijau tanpa keluaran test, `~expect`, `~neverAccepted`, `~column`, aturan langkah diterima sebagai pola di skill; `~x=?v` dan run setiap keadaan ditunda |
 | D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
-| D342 | terbuka | Learn (LRN1): bagian di kolom samping tour (Dasar, Kode yang lebih besar, ...) dan halaman yang membuka panduan (`/guides`); sementara kolom samping datar dan panduan tanpa halaman pembuka |
+| D342 | diputuskan | Damaera 2026-12-12, sesuai usulan; Learn (LRN1): bagian tour = subfolder `NN-bagian/` dengan `index.md` (nama dari `#`), halaman `/guides` membuka panduan, `/guides` di bawah Library di header |
 
 ---
 
@@ -13391,5 +13391,7 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   folder itu, karena memakai aturan penomoran yang sama dan tanpa sintaks
   baru; (b1), karena `/docs` (LRN3) perlu satu tautan ke panduan dan
   `/learn` serta `/learn/project` sudah punya halaman pembuka.
-- **Status:** terbuka. Nomor ini mungkin diganti saat merge, karena cabang
-  M7 dan Formal juga mengambil nomor.
+- **Status:** diputuskan, Damaera 2026-12-12 ("Setuju"): (a1) dengan nama
+  dari `index.md`, (b1), dan `/guides` di bawah Library di header. Nomor ini
+  mungkin diganti saat merge, karena cabang M7 dan Formal juga mengambil
+  nomor.

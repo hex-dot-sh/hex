@@ -212,18 +212,96 @@ let testALessonHasItsSideContentsAndNeighbours = () => {
   Ok()
 }
 
-let testTheGuidesHaveNoPageThatOpensThem = () => {
+let testTheGuidesHaveAPageThatOpensThem = () => {
   withFiles(app => {
-    // The first guide has nothing before it, the last nothing after it.
+    // The first guide has `/guides` before it, the last nothing after it.
     let first = get(app, "/guides/data")->Http.Response.text
-    Test.equal(first->String.includes("rel=\"prev\""), false)
+    Test.equal(first->String.includes(`<a class="prev" rel="prev" href="/guides">`), true)
     Test.equal(first->String.includes("rel=\"next\""), true)
+    let index = get(app, "/guides")->Http.Response.text
+    Test.equal(index->String.includes("<h1>Guides</h1>"), true)
+    Test.equal(index->String.includes(`<a href="/guides/data">Data</a>`), true)
+    Test.equal(index->String.includes(`<a href="/guides/web">Web</a>`), true)
     let html = get(app, "/guides/web")->Http.Response.text
     Test.equal(html->String.includes("rel=\"prev\""), true)
     Test.equal(html->String.includes("rel=\"next\""), false)
-    // The side column lists the guides by their file names: data, then web.
-    Test.equal(html->String.includes(`<li><a href="/guides/data">Data</a></li><li><a href="/guides/web" aria-current="page">Web</a></li>`), true)
+    // The side column opens with the page of the guides, then lists them by their file names: data, then web.
+    Test.equal(html->String.includes(`<li><a href="/guides">Guides</a></li><li><a href="/guides/data">Data</a></li><li><a href="/guides/web" aria-current="page">Web</a></li>`), true)
   })
+  Ok()
+}
+
+// ---- The tour in parts (D342) ------------------------------------------------
+
+let partFiles = (): array<(string, string)> => [
+  ("content/learn/01-basics/index.md", "# Basics\n\nIgnored text.\n"),
+  ("content/learn/01-basics/01-hello.md", "# Hello\n\nA lesson.\n"),
+  ("content/learn/01-basics/02-values.md", "# Values\n\nAnother.\n"),
+  ("content/learn/02-bigger/index.md", "# Bigger code\n"),
+  ("content/learn/02-bigger/01-modules.md", "# Modules\n\nA third.\n"),
+]
+
+// A site whose tour is in parts: the flat lessons of `files` are left out.
+let partsSite = (): Map.t<string, string> =>
+  Map.fromEntries(
+    Array.concat(
+      Map.entries(siteFiles([]))->Array.filter(((name, _)) => !String.startsWith(name, "content/learn/")),
+      partFiles(),
+    ),
+  )
+
+let testAPartHasANameAndItsNumberOrdersTheTour = () => {
+  let (learn, _) = Fs.withMemory(
+    Map.fromEntries(partFiles()),
+    () => Content.load("content", Content.Learn),
+  )
+  let pages = learn->Result.getOr([])
+  Test.equal(slugs(learn), ["hello", "values", "modules"])
+  Test.equal(pages->Array.map(p => p.part), ["Basics", "Basics", "Bigger code"])
+  Ok()
+}
+
+let learnError = (entries: array<(string, string)>): string => {
+  let (read, _) = Fs.withMemory(
+    Map.fromEntries(entries),
+    () => Content.load("content", Content.Learn),
+  )
+  switch read {
+  | Ok(_) => ""
+  | Error(message) => message
+  }
+}
+
+let testAPartWithoutAnIndexAndALessonOutsideAPartAreNamed = () => {
+  Test.equal(
+    learnError([("content/learn/03-empty/01-x.md", "# X\n")]),
+    "content/learn/03-empty: a part needs an index.md whose \"# title\" is its name",
+  )
+  Test.equal(
+    learnError(Array.concat(partFiles(), [("content/learn/03-loose.md", "# Loose\n")])),
+    "content/learn/03-loose.md: the tour is in parts (folders), so every lesson goes in a part; move this file into one",
+  )
+  Test.equal(
+    learnError([("content/learn/x-part/index.md", "# P\n")]),
+    "content/learn/x-part: the name must start with the number that orders it; write NN-slug.md",
+  )
+  Ok()
+}
+
+let testThePartsAreHeadingsInTheSideColumnAndTheList = () => {
+  let (got, _) = Fs.withMemory(
+    partsSite(),
+    () => (
+      Http.test(Site.router(sources), Http.Request.get("/learn/values"))->Http.Response.text,
+      Http.test(Site.router(sources), Http.Request.get("/learn"))->Http.Response.text,
+    ),
+  )
+  let (lesson, learn) = got
+  Test.equal(lesson->String.includes(`<li class="part">Basics</li><li><a href="/learn/hello">Hello</a></li>`), true)
+  Test.equal(lesson->String.includes(`<li class="part">Bigger code</li><li><a href="/learn/modules">Modules</a></li>`), true)
+  // The list on `/learn` has a heading and a list for each part, numbered on.
+  Test.equal(learn->String.includes(`<h2>Basics</h2><ol class="chapters" start="1">`), true)
+  Test.equal(learn->String.includes(`<h2>Bigger code</h2><ol class="chapters" start="3">`), true)
   Ok()
 }
 

@@ -15,7 +15,7 @@
 //
 // `/learn` is the tour and `/learn/:lesson` one lesson of it;
 // `/learn/project` and `/learn/project/:step` are the guided project; a guide
-// to one area of the library is `/guides/:area` (LRN1, D304 (b)). Their text
+// to one area of the library is `/guides/:area`, and `/guides` opens them (LRN1, D304 (b), D342). Their text
 // is in `content/` (`Content`).
 
 /** The routes of the site. */
@@ -39,5 +39,6 @@ pub type t =
   | @Http.Route.get("/learn/project") Project
   | @Http.Route.get("/learn/project/:step") ProjectStep({step: string})
   | @Http.Route.get("/learn/:lesson") Lesson({lesson: string})
+  | @Http.Route.get("/guides") Guides
   | @Http.Route.get("/guides/:area") Guide({area: string})
   | @Http.Route.get("/search.json") SearchJson

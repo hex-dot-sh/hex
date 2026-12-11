@@ -100,6 +100,7 @@ pub let routes = (
     | Routes.Project => page(Pages.project(content(Content.Project)?))
     | Routes.ProjectStep({step: slug}) =>
       contentPage(content, loadApi, Content.Project, slug)
+    | Routes.Guides => page(Pages.guides(content(Content.Guides)?))
     | Routes.Guide({area: slug}) =>
       contentPage(content, loadApi, Content.Guides, slug)
     | Routes.SearchJson => {
@@ -138,7 +139,7 @@ let bookRoutes = (book: Spec.book): array<Routes.t> =>
 // project, then each page.
 let contentRoutes = (all: Content.all): array<Routes.t> =>
   Array.concat(
-    [Routes.Learn, Routes.Project],
+    [Routes.Learn, Routes.Project, Routes.Guides],
     Array.concat(
       Array.concat(
         all.learn->Array.map(p => Links.page(Content.Learn, p.slug)),

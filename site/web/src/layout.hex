@@ -22,7 +22,33 @@ let sideItem = (here: string, label: string, route: Routes.t) => {
   )
 }
 
-let sideLinks = (here: string, side: array<(string, Routes.t)>) =>
+// The heading of a part of the tour, in the list of the side column.
+let sidePart = (name: string) => li([class("part")], [text(name)])
+
+// The items of the side column; a heading of `parts` (the index of the item it
+// comes before, its name) stands in front of its item.
+let sideItems = (
+  here: string,
+  side: array<(string, Routes.t)>,
+  parts: array<(int, string)>,
+): array<Html.t> => {
+  let mut items = []
+  let mut index = 0
+  for (label, route) in side {
+    for (at, name) in parts {
+      if at == index { items->Array.push(sidePart(name)) }
+    }
+    items->Array.push(sideItem(here, label, route))
+    index = index + 1
+  }
+  items
+}
+
+let sideLinks = (
+  here: string,
+  side: array<(string, Routes.t)>,
+  parts: array<(int, string)>,
+) =>
   switch side {
   | [] => fragment([])
   | _ =>
@@ -34,7 +60,7 @@ let sideLinks = (here: string, side: array<(string, Routes.t)>) =>
           [
             ul(
               [],
-              side->Array.map(((label, route)) => sideItem(here, label, route)),
+              sideItems(here, side, parts),
             ),
           ],
         ),
@@ -90,6 +116,7 @@ of the page among them), the `contents` of the page, and its content.
 pub let page = (
   ~title: string,
   ~side: array<(string, Routes.t)>,
+  ~parts: array<(int, string)>=[],
   ~here: string="",
   ~contents: array<Spec.entry>=[],
   children: array<Html.t>,
@@ -102,7 +129,7 @@ pub let page = (
       div(
         [class("page")],
         [
-          sideLinks(here, side),
+          sideLinks(here, side, parts),
           contentsLinks(contents),
           div([class(`docs-main ${Aurelle.Prose.proseClass}`)], children),
         ],

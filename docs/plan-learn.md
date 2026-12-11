@@ -133,7 +133,8 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   `/guides/:area`); isi sementara (2 pelajaran, 2 langkah, 1 panduan)
   untuk LRN5, LRN10 dan LRN16; `hex test` di `site/web` 100 test (12 baru
   di `src/lessons.test.hex`), `docs_site_builds` lolos (121 halaman).
-  Terbuka: nama bagian di kolom samping dan halaman `/guides` (D342).
+  D342 (bagian dan `/guides`) diputuskan 2026-12-12 dan dikerjakan
+  sesudahnya: lihat catatan di bawah LRN3.
 - [x] **LRN2: Contoh yang dicek** (D305 (b), (d)): test e2e
   `learn_examples` yang mengambil setiap pagar `hex` dari `content/`,
   mem-build dan menjalankannya, dan membandingkan keluarannya dengan pagar
@@ -150,6 +151,11 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   berisi Docs dan Design system; `Layout.sectionOf` menandai halaman
   `/overview` di bawah Language dan `/stdlib` dan `/guides` di bawah
   Library (penempatan panduan ikut D342). `hex test` di `site/web`: 103.
+  Sesudahnya D342 dikerjakan (2026-12-12): tour boleh berbagian
+  (`content/learn/NN-bagian/` dengan `index.md`; nama bagian di kolom
+  samping dan `/learn`), `/guides` membuka panduan dan ditaut dari
+  `/docs`, `/guides` tetap di bawah Library; isi sementara pindah ke
+  `01-basics/`. `hex test` di `site/web`: 106.
 - **LRN4: `/play`** batal (D313, 2026-12-02): tidak ada playground dulu,
   jadi tidak ada halaman `/play` dan tidak ada alamat itu di route.
   Semula (D306 (a)): halaman yang jujur tentang status playground,
