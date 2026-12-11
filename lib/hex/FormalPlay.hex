@@ -263,7 +263,14 @@ let style = [
   ".fields dt { color: var(--dim); }",
   ".fields dd { margin: 0; }",
   ".group { margin: .4rem 0; }",
-  ".group > .name { display: inline-block; min-width: 10rem; font-weight: 600; }",
+  ".group > .name, .group > summary > .name { display: inline-block; min-width: 10rem; font-weight: 600; }",
+  "details.group > summary { cursor: pointer; }",
+  "details.group > summary .dim { font-weight: normal; }",
+  "details.rest { display: inline; }",
+  "details.rest > summary { display: inline-block; cursor: pointer; margin: .15rem 0; }",
+  "details.rest[open] > summary { display: block; }",
+  "details.rest > summary::before { content: \"▸ \"; }",
+  "details.rest[open] > summary::before { content: \"▾ \"; }",
   ".group > .meaning { display: block; font-size: .85em; }",
   ".meaning { margin: .15rem 0 .35rem; }",
   ".action { display: inline-block; margin: .15rem .3rem .15rem 0; padding: .1rem .5rem;",
@@ -755,7 +762,11 @@ let rulesSection = (r: ready, v: Formal.played): Html.t => {
 }
 
 // The actions, by constructor in the order of `~actions`: an accepted one
-// links to the trace with it, a rejected one is dimmed with its error. With
+// links to the trace with it, a rejected one is dimmed with its error. The
+// groups with an accepted or panicking action come first, accepted ones at
+// their front and its rejected ones folded after them; a group whose
+// actions are all rejected comes after them, folded in a `<details>` whose
+// summary has its count and errors (FV38). With
 // `~actionDoc`, a group has the meaning of its constructor under it, and
 // each action has it in its tooltip; with `~errorDoc`, an error has its
 // meaning as its tooltip, and the errors met here are listed under the
@@ -770,8 +781,15 @@ let actionsSection = (
     let name = constructorOf(shown)
     if !names->Array.includes(name) { names->Array.push(name) }
   }
-  let groups = names->Array.map(name => {
+  // A group with an action `step` accepts or panics on comes first; a
+  // group whose actions are all rejected is folded under its name, with
+  // how many and their errors (FV38).
+  let mut active = []
+  let mut folded = []
+  for name in names {
     let mut chips = []
+    let mut rejectedChips = []
+    let mut errorsHere = []
     let mut accepted = 0
     let mut total = 0
     // The meaning of the constructor: that of its first action that has
@@ -804,6 +822,7 @@ let actionsSection = (
             ),
           )
         } else if kind == 1 {
+          if !errorsHere->Array.includes(detail) { errorsHere->Array.push(detail) }
           let error = switch v.playErrorDocs[k] {
           | Some(meaning) => [
             spanOf("dim", " rejected: "),
@@ -811,7 +830,7 @@ let actionsSection = (
           ]
           | None => [spanOf("dim", ` rejected: ${detail}`)]
           }
-          chips
+          rejectedChips
           ->Array.push(
             Html.span(
               [Html.class("action rejected")]->Array.concat(titled(meant)),
@@ -836,18 +855,53 @@ let actionsSection = (
     | Some(meaning) => [spanOf("meaning dim", meaning)]
     | None => []
     }
-    Html.div(
-      [Html.class("group")],
-      [
-        Html.span(
-          [Html.class("name")]->Array.concat(titled(meant)),
-          [text(name), spanOf("dim", ` ${accepted}/${total}`)],
-        ),
-        Html.fragment(chips),
-      ]
-      ->Array.concat(under),
+    let label = Html.span(
+      [Html.class("name")]->Array.concat(titled(meant)),
+      [text(name), spanOf("dim", ` ${accepted}/${total}`)],
     )
-  })
+    if chips->Array.length == 0 {
+      let why = spanOf("dim", ` rejected: ${errorsHere->Array.join(", ")}`)
+      folded
+      ->Array.push(
+        Html.details(
+          [Html.class("group")],
+          [
+            Html.summary([], [label, why]),
+            Html.fragment(rejectedChips),
+          ]
+          ->Array.concat(under),
+        ),
+      )
+    } else {
+      // The rejected ones of a group that has others are folded after
+      // them, with how many and their errors.
+      let rest = if rejectedChips->Array.length == 0 {
+        []
+      } else {
+        let n = rejectedChips->Array.length
+        [
+          Html.details(
+            [Html.class("rest")],
+            [
+              Html.summary(
+                [Html.class("dim")],
+                [text(`${n} rejected: ${errorsHere->Array.join(", ")}`)],
+              ),
+              Html.fragment(rejectedChips),
+            ],
+          ),
+        ]
+      }
+      active
+      ->Array.push(
+        Html.div(
+          [Html.class("group")],
+          [label, Html.fragment(chips)]->Array.concat(rest)->Array.concat(under),
+        ),
+      )
+    }
+  }
+  let groups = active->Array.concat(folded)
   // Each error met here once, in the order of its text, with its meaning.
   let mut errors = []
   let mut seen = []

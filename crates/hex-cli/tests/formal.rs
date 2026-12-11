@@ -2619,6 +2619,12 @@ fn hex_verify_play_on_the_examples() {
         for want in wants {
             assert!(text.contains(want), "{name}: {want}: {text}");
         }
+        // FV38: the actions of a paid order, those accepted first and the
+        // groups that are all rejected folded.
+        if name == "order" {
+            let actions = section(&page, "actions").replace("><", ">\n<");
+            insta::assert_snapshot!("play_order_actions", actions);
+        }
         let join = if slug.contains('?') { '&' } else { '?' };
         let (status, page) = get(&player, &format!("/{slug}{join}tab=rules"));
         assert_eq!(status, 200, "{name}");
@@ -3925,8 +3931,9 @@ fn formal_shows_the_meanings_of_statuses_actions_and_errors() {
         r#"<span class="name" title="Pay for the order.">Pay<span class="dim"> 1/1</span></span>"#,
         "<a class=\"action mono\" href=\"/verifyShop?t=0\" title=\"Cart → Paid\nPay for the order.\">Pay</a>",
         r#"<span class="meaning dim">Throw it away.</span>"#,
-        // `Wait` and `Busy` have no meaning, so they are as they were.
-        r#"<span class="name">Wait<span class="dim"> 0/1</span></span><span class="action rejected"><code>Wait</code><span class="dim"> rejected: Busy</span></span>"#,
+        // `Wait` and `Busy` have no meaning, so they are as they were,
+        // folded as a group whose actions are all rejected (FV38).
+        r#"<summary><span class="name">Wait<span class="dim"> 0/1</span></span><span class="dim"> rejected: Busy</span></summary><span class="action rejected"><code>Wait</code><span class="dim"> rejected: Busy</span></span>"#,
     ] {
         assert!(actions.contains(says), "{says}: {actions}");
     }

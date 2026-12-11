@@ -2287,11 +2287,31 @@ terdalam tiap bug.
   tampilan `sending` contoh-mail 11 kolom, 8 di antaranya
   `BounceSpike`/`ComplaintSpike` per mailbox. Cek: tampilan itu 5 kolom;
   golden contoh tidak berubah kecuali yang disebut keputusannya.
-- [ ] **FV38: Bagian Actions pemain untuk model besar.** Aksi yang
+- [x] **FV38: Bagian Actions pemain untuk model besar.** Aksi yang
   diterima di atas; kelompok yang semuanya ditolak dilipat (`<details>`)
   dengan jumlah dan error-nya. Bukti: 164 aksi per keadaan, 27 baris
   `AcceptInvite`. Cek: snapshot pemain contoh `order`, dan halaman
   contoh-mail di browser.
+
+  Catatan hasil FV38 (2026-12-11): `actionsSection` di
+  `lib/hex/FormalPlay.hex`. Kelompok yang punya aksi diterima (atau
+  panik) di atas, urutan `~actions` tetap; kelompok yang semuanya
+  ditolak sesudahnya, masing-masing `<details class="group">` dengan
+  ringkasan nama, `0/n` dan error-nya (berbeda, urutan pertama muncul).
+  Tambahan di luar teks tugas, karena kasus `AcceptInvite` 27 baris
+  adalah kelompok campuran: aksi yang ditolak di kelompok campuran juga
+  dilipat sesudah yang diterima, `<details class="rest">` "6 rejected:
+  NotAllowed" (▸/▾ lewat CSS). Arti (`~actionDoc`) tetap di bawah
+  kelompok. Spec stdlib §7 (pemain, "The actions") menyebutnya.
+  - **Snapshot:** baru `play_order_actions` (bagian Actions pesanan
+    yang dibayar: `Ship 1/7` satu tautan dan "6 rejected: NotAllowed",
+    kelompok lain terlipat); `play_door_opened`, `play_door_cursor` dan
+    `play_buggy_lock_broken` berubah di bagian itu saja.
+  - **contoh-mail di browser** (pemain Orca, `DEPTH=4 hex verify
+    --play`, keadaan pertama): 4 kelompok terbuka (`OwnerSignIn`,
+    `DnsBreaks`, `BounceSpike 1/4` dan `ComplaintSpike 1/4` dengan "3
+    rejected: no mailbox") dan 38 baris terlipat, lawan 164 aksi
+    sebelumnya; lipatan dibuka dan ditutup dengan benar.
 - [x] **FV39: Jejak yang terbaca untuk keadaan besar.** Baris `state:`
   satu field per baris kalau melewati 80 kolom (seperti pemain). Bukti:
   sekitar 900 karakter per baris di contoh-mail. Cek: snapshot jejak;
