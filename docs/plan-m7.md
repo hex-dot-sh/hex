@@ -1081,13 +1081,25 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
   harganya (SQL tidak lagi konstanta build). Hasilnya satu entri
   keputusan dengan usulan; tidak ada kode, dan pemindahannya sendiri
   bukan bagian M7.
-  Catatan hasil (2026-12-10): D337 (terbuka), usulan (a): D137 (c)
-  tetap sampai sesudah v0.1. `Query` memakai tingkat 4 (lambda sebagai
+  Catatan hasil (2026-12-10): D337, usulan (a): D137 (c)
+  tetap sampai sesudah v0.1; diputuskan Damaera 2026-12-11 sesuai
+  usulan ("Ya, tetap di compiler (Recommended)"), lalu dipindah ke
+  `docs/decisions/m5.md`. `Query` memakai tingkat 4 (lambda sebagai
   pohon), 3 (`users`, `userInsert`) dan 2 (nama tabel dan kolom, DDL
   `hex db`); tingkat 1 tidak membuka satu pun. Yang bisa dipindah
   sekarang hanya dialek sebagai trait Hex yang merender pohon SQL netral
   saat jalan, dengan harga SQL bukan konstanta build dan error dialek
   saat jalan (mengubah D102), demi dialek ketiga yang belum direncanakan.
+
+Cek akhir fase F2: masih terutang. Damaera memilih "Nanti, sesudah
+disk dan mesin lega (Recommended)" (2026-12-11): saat F2 selesai disk
+hanya sekitar 7,6 GB bebas dan load mesin sekitar 7, terlalu sesak
+untuk `bench/check.sh` penuh yang tenang dan untuk build Linux arm64
+dan x86-64 penuh di Docker. Per tugas sudah lolos: `cargo test`
+penuh, `bench/check.sh --stats-only` tanpa regresi, dan A/B
+`bench/micro/json` (`docs/bench/m7.md`, T413 dan T444); runtime tidak
+tersentuh, jadi tidak ada Linux `--quick`. Cek penuhnya dijalankan
+kalau Damaera memintanya.
 
 ### F3. `Validate` dan `Env`
 
