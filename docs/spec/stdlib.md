@@ -146,7 +146,7 @@ Log.info(`invoice due ${due->Date.toISOString}`)
 - **Named time zones** (D107, D170): `Date.toLocaleString(~timeZone="Asia/Jakarta")` and the getters that take a zone (`Date.getHours(d, ~timeZone=z)`, with `z` from `Date.zone("Asia/Jakarta")`) read the system's zone database, `TZDIR` or `/usr/share/zoneinfo`. Names are read as `Intl` reads them: IANA names in any case, `UTC`, and offsets such as `+07:00`. `[build] tzdata = true` in `hex.toml` puts a copy of the database in the binary, used where the system has none, such as a `scratch` container. Without that line the binary does not grow, and a named zone on a machine with no database is an `Error` (`Date.NoDatabase`) that suggests it.
 - **`Path` and `Process`** follow POSIX and Unix for now; Windows comes with the Windows port (D113).
 
-**Configuration from the environment (D156, not built yet).** `Env.all()` is a `Map.t<string, string>` of every variable, a value that is not UTF-8 read with U+FFFD as `Env.get` reads it. `Env.load()` reads them into a record with `@deriving(Json, Validate)`, whose type comes from an annotation, and checks it (section 6, Validation):
+**Configuration from the environment (D156, D339).** `Env.all()` is a `Map.t<string, string>` of every variable, sorted by name, a name or value that is not UTF-8 read with U+FFFD as `Env.get` reads it. `Env.load()` reads them into a record with `@deriving(Json, Validate)`, whose type comes from an annotation, and checks it (section 6, Validation):
 
 ```rescript
 @deriving(Json, Validate)
@@ -162,9 +162,9 @@ pub let main = _ => {
 }
 ```
 
-- **Names:** a field is read from the variable of its name in upper snake case: `databaseUrl` from `DATABASE_URL`. A variable that is empty (`PORT=`) is taken as not set.
+- **Names:** a field is read from the variable of its name in upper snake case: `databaseUrl` from `DATABASE_URL`, `http2Port` from `HTTP2_PORT`. Only names in upper snake case are read, so `database_url` is not. A variable that is empty (`PORT=`) is taken as not set.
 - **Text, strictly:** an integer is plain decimal (`"8080"`, `"-1"`; not `"08080"`, `"1e3"` or `"8080 "`), and one outside its type's range is refused, not cut or turned into a float (`"300"` for a `u8`); a float is a JSON number, and NaN, infinity and a number too large for a float are refused, while `"-0"` is valid; a `bool` is `"true"` or `"false"`; a `string` is taken as it is. A missing optional field is `None`, a missing required one an error. An array, a nested record or a variant cannot be read from a variable, and is an error that says so. The `Json.Codec` of the built-in types reads these texts (Language reference, section 8), so the type's own `@deriving(Json)` reads the variables as it reads JSON.
-- **Errors:** reading stops at the first variable that is missing or malformed, and names it; once all are read, every rule of `Validate` that fails is reported, each with its variable's name. With `?` in `main`, the program stops with a status other than 0 before it serves anything; a `panic` stays for bugs.
+- **Errors:** `Env.load()` gives `result<'a, Env.loadError>`. Reading stops at the first variable that is missing or malformed, `Unreadable({variable, message})`; once all are read, every rule of `Validate` that fails is reported, `Invalid(errors)`, each `Validate.error` with its variable's name as its `path`. Its Show is one line, as `environment: PORT: must be at least 1; DATABASE_URL: must be an http or https URL`, so with `?` in `main` the program prints it and stops with a status other than 0 before it serves anything; a `panic` stays for bugs.
 - **Tests:** `Env.load` reads `Env.all`, so `Env.withVars` (section 7) sets what it sees.
 
 ## 5. Network modules

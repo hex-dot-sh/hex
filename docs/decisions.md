@@ -185,7 +185,7 @@ Masih di sini (2026-11-14):
 | D334 | diputuskan | Damaera 2026-12-05, semua sesuai usulan; bentuk replikasi di atas Turso (T431, D312): log logis MVCC yang ditangkap di io penulis dan diterapkan replica lewat `turso_sync_engine`; driver ke `turso_core` (mengubah D198 P2); `~replication` saat `connect`; token wajib, TLS kalau diminta; salinan awal otomatis; tulis di replica ditolak; `Turso.position` dan `waitFor`; asinkron; ganti penulis lewat nyala ulang (M7, T432–T434) |
 | D335 | diputuskan | Damaera 2026-12-05; rincian deriving buatan pengguna (F1): `derive` kata kunci; field `?` dan field `option<...>` sama di mana pun (derive, JSON tanpa `null`), `Fields.list` dengan `~optional=`; modul inti `Type` dengan `Type.make()`; `self.name`; `tryBuild` memberi `result<self, 'e>` |
 | D338 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; rincian `hex/validate` (T416): `~message=` di atribut (parser menolak, codegen gagal), `@with` bernama pada tipe, argumen `pattern`, panjang string, nama di `path` |
-| D339 | terbuka | tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
+| D339 | diputuskan | Damaera 2026-12-11, sesuai usulan; tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
 
 ---
 
@@ -13238,4 +13238,6 @@ Masih di sini (2026-11-14):
     nilai yang diterima dan ditolak T417 diuji lewat `Env.load` di T418.
 - **Yang harus diubah kalau diputuskan:** stdlib §4 (`Env.load` dan tipe
   errornya).
-- **Status:** terbuka
+- **Keputusan (Damaera, 2026-12-11):** (a), dan rincian lain sesuai
+  usulan.
+- **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T417 dan T418

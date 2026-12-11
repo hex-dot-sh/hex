@@ -9034,7 +9034,8 @@ fn the_examples_of_the_standard_library_run() {
         "Result.all",
         // A module for test files runs its examples too (T424).
         "PageTest.click",
-        // `hex/validate` (T416).
+        // `Env.all` (T418) and `hex/validate` (T416).
+        "Env.all",
         "Validate.Length",
         "Validate.isEmail",
         "Validate.isUrl",
@@ -24902,6 +24903,244 @@ fn changing_a_derive_compiles_its_types_again() {
     // The two instances, and nothing like the whole program.
     assert!((2..first).contains(&again), "{again} of {first}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn env_load_reads_text_strictly() {
+    // T417 (D156 (3)) through T418: the readers of the basic types read a
+    // variable's text strictly. A whole number is plain decimal within its
+    // type's range (each type's edges), a float a JSON number that is
+    // finite (`NaN`, infinities and `1e999` refused, `-0` kept), a `bool`
+    // `true` or `false`, a `string` as it is, and a `Json.t` a string. An
+    // empty variable is not set; an array, a nested record and a variant
+    // are not read from text.
+    let run = run(
+        "env_load_text",
+        r#"@deriving(Json, Validate)
+type one<'a> = {value: 'a}
+
+@deriving(Json, Validate)
+type opt = {value?: int}
+
+@deriving(Json)
+type inner = {a: int}
+
+@deriving(Json, Validate)
+type nested = {value: inner}
+
+@deriving(Json, Validate)
+type list = {value: array<int>}
+
+@deriving(Json)
+type mode = Fast | Slow
+
+@deriving(Json, Validate)
+type pick = {value: mode}
+
+let load = (text: string): result<'a, Env.loadError> where 'a: Json.Codec, 'a: Validate.Rules =>
+  Env.withVars([("VALUE", text)], () => Env.load())
+
+let row = (label: string, text: string, r: result<one<'a>, Env.loadError>) where 'a: Show =>
+  switch r {
+  | Ok(o) => Console.log(`${label} ${text}: ${o.value}`)
+  | Error(e) => Console.log(`${label} ${text}: ${e}`)
+  }
+
+let int = (t: string): result<one<int>, Env.loadError> => load(t)
+let float = (t: string): result<one<float>, Env.loadError> => load(t)
+let f32 = (t: string): result<one<f32>, Env.loadError> => load(t)
+let bool = (t: string): result<one<bool>, Env.loadError> => load(t)
+let string = (t: string): result<one<string>, Env.loadError> => load(t)
+let i8 = (t: string): result<one<i8>, Env.loadError> => load(t)
+let u8 = (t: string): result<one<u8>, Env.loadError> => load(t)
+let i16 = (t: string): result<one<i16>, Env.loadError> => load(t)
+let u16 = (t: string): result<one<u16>, Env.loadError> => load(t)
+let i32 = (t: string): result<one<i32>, Env.loadError> => load(t)
+let u32 = (t: string): result<one<u32>, Env.loadError> => load(t)
+let i64 = (t: string): result<one<i64>, Env.loadError> => load(t)
+let u64 = (t: string): result<one<u64>, Env.loadError> => load(t)
+let i128 = (t: string): result<one<i128>, Env.loadError> => load(t)
+let u128 = (t: string): result<one<u128>, Env.loadError> => load(t)
+let json = (t: string): result<one<Json.t>, Env.loadError> => load(t)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for t in ["8080", "-1", "0", "-0", "9223372036854775807", "08080", "1e3", "8080 ", " 1", "+1", "1.0", "", "-", "99999999999999999999"] { row("int", t, int(t)) }
+  for t in ["1.5", "-0", "1e3", "2E-2", "0.1", "NaN", "Infinity", "-Infinity", "1e999", ".5", "1.", "01", "0x10", "1 "] { row("float", t, float(t)) }
+  for t in ["1.5", "3.5e38", "1e39"] { row("f32", t, f32(t)) }
+  for t in ["true", "false", "TRUE", "1", "yes"] { row("bool", t, bool(t)) }
+  for t in [" a b ", "08080", "true"] { row("string", t, string(t)) }
+  for t in ["-128", "127", "-129", "128"] { row("i8", t, i8(t)) }
+  for t in ["0", "255", "256", "-1", "300"] { row("u8", t, u8(t)) }
+  for t in ["-32768", "32767", "32768"] { row("i16", t, i16(t)) }
+  for t in ["65535", "65536"] { row("u16", t, u16(t)) }
+  for t in ["-2147483648", "2147483648"] { row("i32", t, i32(t)) }
+  for t in ["4294967295", "4294967296"] { row("u32", t, u32(t)) }
+  for t in ["-9223372036854775808", "9223372036854775808"] { row("i64", t, i64(t)) }
+  for t in ["18446744073709551615", "18446744073709551616", "-1", "010"] { row("u64", t, u64(t)) }
+  for t in ["-170141183460469231731687303715884105728", "170141183460469231731687303715884105728", "1e3"] { row("i128", t, i128(t)) }
+  for t in ["340282366920938463463374607431768211455", "340282366920938463463374607431768211456", "-1"] { row("u128", t, u128(t)) }
+  for t in ["x", "{\"a\":1}"] { row("Json.t", t, json(t)) }
+  let none: result<opt, Env.loadError> = Env.withVars([], () => Env.load())
+  Console.log(`opt unset: ${none}`)
+  let empty: result<opt, Env.loadError> = Env.withVars([("VALUE", "")], () => Env.load())
+  Console.log(`opt empty: ${empty}`)
+  let n: result<nested, Env.loadError> = load("1")
+  Console.log(`nested: ${n}`)
+  let l: result<list, Env.loadError> = load("1,2")
+  Console.log(`array: ${l}`)
+  let p: result<pick, Env.loadError> = load("Fast")
+  Console.log(`variant: ${p}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        concat!(
+            "int 8080: 8080\n",
+            "int -1: -1\n",
+            "int 0: 0\n",
+            "int -0: 0\n",
+            "int 9223372036854775807: 9223372036854775807\n",
+            "int 08080: environment: VALUE: expected int, found \"08080\"\n",
+            "int 1e3: environment: VALUE: expected int, found \"1e3\"\n",
+            "int 8080 : environment: VALUE: expected int, found \"8080 \"\n",
+            "int  1: environment: VALUE: expected int, found \" 1\"\n",
+            "int +1: environment: VALUE: expected int, found \"+1\"\n",
+            "int 1.0: environment: VALUE: expected int, found \"1.0\"\n",
+            "int : environment: VALUE: missing\n",
+            "int -: environment: VALUE: expected int, found \"-\"\n",
+            "int 99999999999999999999: environment: VALUE: expected int, found \"99999999999999999999\"\n",
+            "float 1.5: 1.5\n",
+            "float -0: -0.0\n",
+            "float 1e3: 1000.0\n",
+            "float 2E-2: 0.02\n",
+            "float 0.1: 0.1\n",
+            "float NaN: environment: VALUE: expected float, found \"NaN\"\n",
+            "float Infinity: environment: VALUE: expected float, found \"Infinity\"\n",
+            "float -Infinity: environment: VALUE: expected float, found \"-Infinity\"\n",
+            "float 1e999: environment: VALUE: expected float, found \"1e999\"\n",
+            "float .5: environment: VALUE: expected float, found \".5\"\n",
+            "float 1.: environment: VALUE: expected float, found \"1.\"\n",
+            "float 01: environment: VALUE: expected float, found \"01\"\n",
+            "float 0x10: environment: VALUE: expected float, found \"0x10\"\n",
+            "float 1 : environment: VALUE: expected float, found \"1 \"\n",
+            "f32 1.5: 1.5\n",
+            "f32 3.5e38: environment: VALUE: expected f32, found \"3.5e38\"\n",
+            "f32 1e39: environment: VALUE: expected f32, found \"1e39\"\n",
+            "bool true: true\n",
+            "bool false: false\n",
+            "bool TRUE: environment: VALUE: expected bool (true or false), found \"TRUE\"\n",
+            "bool 1: environment: VALUE: expected bool (true or false), found \"1\"\n",
+            "bool yes: environment: VALUE: expected bool (true or false), found \"yes\"\n",
+            "string  a b :  a b \n",
+            "string 08080: 08080\n",
+            "string true: true\n",
+            "i8 -128: -128\n",
+            "i8 127: 127\n",
+            "i8 -129: environment: VALUE: expected i8 (-128 to 127), found \"-129\"\n",
+            "i8 128: environment: VALUE: expected i8 (-128 to 127), found \"128\"\n",
+            "u8 0: 0\n",
+            "u8 255: 255\n",
+            "u8 256: environment: VALUE: expected u8 (0 to 255), found \"256\"\n",
+            "u8 -1: environment: VALUE: expected u8 (0 to 255), found \"-1\"\n",
+            "u8 300: environment: VALUE: expected u8 (0 to 255), found \"300\"\n",
+            "i16 -32768: -32768\n",
+            "i16 32767: 32767\n",
+            "i16 32768: environment: VALUE: expected i16 (-32768 to 32767), found \"32768\"\n",
+            "u16 65535: 65535\n",
+            "u16 65536: environment: VALUE: expected u16 (0 to 65535), found \"65536\"\n",
+            "i32 -2147483648: -2147483648\n",
+            "i32 2147483648: environment: VALUE: expected i32 (-2147483648 to 2147483647), found \"2147483648\"\n",
+            "u32 4294967295: 4294967295\n",
+            "u32 4294967296: environment: VALUE: expected u32 (0 to 4294967295), found \"4294967296\"\n",
+            "i64 -9223372036854775808: -9223372036854775808\n",
+            "i64 9223372036854775808: environment: VALUE: expected i64, found \"9223372036854775808\"\n",
+            "u64 18446744073709551615: 18446744073709551615\n",
+            "u64 18446744073709551616: environment: VALUE: expected u64, found \"18446744073709551616\"\n",
+            "u64 -1: environment: VALUE: expected u64, found \"-1\"\n",
+            "u64 010: environment: VALUE: expected u64, found \"010\"\n",
+            "i128 -170141183460469231731687303715884105728: -170141183460469231731687303715884105728\n",
+            "i128 170141183460469231731687303715884105728: environment: VALUE: expected i128, found \"170141183460469231731687303715884105728\"\n",
+            "i128 1e3: environment: VALUE: expected i128, found \"1e3\"\n",
+            "u128 340282366920938463463374607431768211455: 340282366920938463463374607431768211455\n",
+            "u128 340282366920938463463374607431768211456: environment: VALUE: expected u128, found \"340282366920938463463374607431768211456\"\n",
+            "u128 -1: environment: VALUE: expected u128, found \"-1\"\n",
+            "Json.t x: \"x\"\n",
+            "Json.t {\"a\":1}: \"{\\\"a\\\":1}\"\n",
+            "opt unset: Ok({value: None})\n",
+            "opt empty: Ok({value: None})\n",
+            "nested: Error(environment: VALUE: expected object, found text, from which only a number, a bool or a string is read)\n",
+            "array: Error(environment: VALUE: expected array, found text, from which only a number, a bool or a string is read)\n",
+            "variant: Error(environment: VALUE: expected string or object, found text, from which only a number, a bool or a string is read)\n",
+        )
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn env_load_reports_and_stops() {
+    // T418 (D156, D339): `Env.all` sorted, through `withVars`; `Env.load`
+    // with names in upper snake case (others not seen), the first read
+    // error, then every rule broken, each with its variable; and a
+    // program whose `main` stops at `Env.load()?` with status 1 before
+    // it serves anything.
+    let source = r#"@deriving(Json, Validate)
+type config = {
+  @min(1) @max(65535) port: int,
+  @url databaseUrl: string,
+  @minLength(2) http2Name?: string,
+  debug?: bool,
+}
+
+let try = (vars: array<(string, string)>) => {
+  let r: result<config, Env.loadError> = Env.withVars(vars, () => Env.load())
+  switch r {
+  | Ok(c) => Console.log(c)
+  | Error(Env.Invalid(errors)) => Console.log(`invalid ${Array.length(errors)}: ${Env.Invalid(errors)}`)
+  | Error(e) => Console.log(`${e}`)
+  }
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Env.withVars([("B", "2"), ("A", "1"), ("a", "3")], () => Env.all()))
+  try([("PORT", "8080"), ("DATABASE_URL", "https://db"), ("DEBUG", "true"), ("port", "1"), ("HTTP2_NAME", "ab")])
+  try([("PORT", "8080"), ("database_url", "https://db")])
+  try([("PORT", "x"), ("DATABASE_URL", "")])
+  try([("PORT", "0"), ("DATABASE_URL", "db"), ("HTTP2_NAME", "a"), ("DEBUG", "")])
+  let config: config = Env.load()?
+  Console.log(`serving on ${config.port}`)
+  Ok()
+}
+"#;
+    let dir = workdir("env_load_stops");
+    let file = dir.join("env_load_stops.hex");
+    std::fs::write(&file, source).unwrap();
+    let run = run_built_env(
+        &dir,
+        &file,
+        &[],
+        &[],
+        &[("PORT", "70000"), ("DATABASE_URL", "https://db")],
+    );
+    assert_eq!(
+        run.stdout,
+        concat!(
+            "Map.fromEntries([(\"A\", \"1\"), (\"B\", \"2\"), (\"a\", \"3\")])\n",
+            "{port: 8080, databaseUrl: \"https://db\", http2Name: Some(\"ab\"), debug: Some(true)}\n",
+            "environment: DATABASE_URL: missing\n",
+            "environment: PORT: expected int, found \"x\"\n",
+            "invalid 3: environment: PORT: must be at least 1; ",
+            "DATABASE_URL: must be an http or https URL; HTTP2_NAME: must have at least 2 characters\n",
+        )
+    );
+    assert_eq!(
+        run.stderr,
+        "error: environment: PORT: must be at most 65535\n"
+    );
+    assert_eq!(run.status, 1);
 }
 
 #[test]

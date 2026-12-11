@@ -1,5 +1,6 @@
 ---
 source: crates/hex-cli/tests/e2e.rs
+assertion_line: 9597
 expression: "serde_json::to_string_pretty(env).unwrap()"
 ---
 {
@@ -31,6 +32,68 @@ expression: "serde_json::to_string_pretty(env).unwrap()"
       "links": [],
       "name": "withVars",
       "signature": "let withVars: (array<(string, string)>, () => 'a) => 'a"
+    },
+    {
+      "doc": "`all()` returns every environment variable, sorted by name, as Node's\n`process.env` holds them; inside `withVars`, those it gives. A name or\nvalue that is not UTF-8 is read with U+FFFD in its place.\n\n## Examples\n\n```hex\nlet vars = [(\"B\", \"2\"), (\"A\", \"1\")]\nEnv.withVars(vars, () => Env.all()->Map.keys) == [\"A\", \"B\"]\nEnv.withVars(vars, () => Env.all()->Map.get(\"B\")) == Some(\"2\")\n```",
+      "examples": [],
+      "kind": "let",
+      "links": [
+        {
+          "end": 20,
+          "group": "std",
+          "item": "t",
+          "module": "Map",
+          "start": 15
+        }
+      ],
+      "name": "all",
+      "signature": "let all: () => Map.t<string, string>"
+    },
+    {
+      "doc": "Why `load` could not give a configuration (D156, D339): a variable that\nis missing or cannot be read as its field's type, the first one found; or\nevery rule of `Validate` that the values break, each with the name of its\nvariable as its `path`. Shown one per line after `environment:`, as `?`\nin `main` prints it.",
+      "examples": [],
+      "kind": "type",
+      "links": [
+        {
+          "end": 103,
+          "group": "std",
+          "item": "error",
+          "module": "Validate",
+          "start": 89
+        }
+      ],
+      "name": "loadError",
+      "signature": "type loadError =\n  | Unreadable({ variable: string, message: string })\n  | Invalid(array<Validate.error>)"
+    },
+    {
+      "doc": "`load()` reads the environment into a configuration, a record with\n`@deriving(Json, Validate)` whose type comes from an annotation, and\nchecks it (D156). A field is read from the variable of its name in upper\nsnake case (`databaseUrl` from `DATABASE_URL`), an empty variable is not\nset, and each value is read strictly from its text: an `int` as plain\ndecimal within its range, a `float` as a JSON number that is finite, a\n`bool` as `true` or `false`, and a `string` as it is. A missing optional\nfield is `None`; an array, a nested record or a variant is not read from\na variable. Reading stops at the first variable that is missing or wrong,\nand then every rule of `Validate` the values break is given. It reads\n`Env.all`, so `withVars` sets what it sees.\n\n## Examples\n\n```hex ignore\n@deriving(Json, Validate)\ntype config = {\n  @min(1) @max(65535) port: int,\n  @url databaseUrl: string,\n  debug?: bool,\n}\n\npub let main = _ => {\n  let config: config = Env.load()?   // PORT, DATABASE_URL and DEBUG\n  Server.run(config)\n}\n```",
+      "examples": [],
+      "kind": "let",
+      "links": [
+        {
+          "end": 40,
+          "group": "std",
+          "item": "loadError",
+          "module": "Env",
+          "start": 27
+        },
+        {
+          "end": 62,
+          "group": "std",
+          "item": "Codec",
+          "module": "Json",
+          "start": 52
+        },
+        {
+          "end": 82,
+          "group": "std",
+          "item": "Rules",
+          "module": "Validate",
+          "start": 68
+        }
+      ],
+      "name": "load",
+      "signature": "let load: () => result<'a, Env.loadError> where 'a: Json.Codec, 'a: Validate.Rules"
     }
   ],
   "module": "Env",

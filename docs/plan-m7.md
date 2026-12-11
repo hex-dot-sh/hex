@@ -1181,13 +1181,25 @@ kalau Damaera memintanya.
     `package::a_version_is_fetched_from_the_local_registry`, yang lolos
     saat diulang sendiri. Hanya `lib/` dan satu baris `stdlib.rs`: tanpa
     `--stats-only` dan Linux.
-- [ ] **T417: Mode teks decoder `Json`** (D156 poin 3), sebagai nilai
+- [x] **T417: Mode teks decoder `Json`** (D156 poin 3), sebagai nilai
   `Json.t` khusus yang dibaca `impl Json.Codec` tipe dasar: `int`, `float`,
   `bool` dan `string` dari teks dengan aturan ketat, field `?` yang
   tidak ada menjadi `None`, dan error "tidak didukung dari env" untuk
   array, record bersarang dan varian. Test: tabel nilai yang diterima
   dan ditolak, termasuk di luar jangkauan tiap tipe angka.
-- [ ] **T418: `Env.all` dan `Env.load`** (D156): nama `DATABASE_URL`
+  - **Hasil (2026-12-11):** kasus tersembunyi `Unread(string)` di `node`
+    (`lib/core/Json.hex`), dibuat hanya lewat `Json.unread` dan
+    `Json.unreadObject` yang `pub(package)` (D339): pembaca `int` dan
+    tipe bulat lain (desimal polos, jangkauan tipenya, `u64`, `i128`,
+    `u128` dengan jangkauan penuh), `float` dan `f32` (angka JSON yang
+    terhingga), `bool`, `string`, dan `option`; `Json.t` membacanya
+    sebagai string, jadi `Unread` tidak pernah keluar dari `Json` dan
+    printer runtime tidak melihatnya (runtime tidak berubah). Array,
+    record dan varian: `expected array, found text, from which only a
+    number, a bool or a string is read`. Doc example tidak bisa memakai
+    item `pub(package)`, jadi tabelnya diuji lewat `Env.load`: e2e
+    `env_load_reads_text_strictly` (T418), di kedua backend.
+- [x] **T418: `Env.all` dan `Env.load`** (D156): nama `DATABASE_URL`
   menjadi `databaseUrl`, decode mode teks, lalu `Validate.check`; error
   baca yang pertama, atau semua error aturan, dengan nama variabelnya;
   variabel kosong dianggap tidak ada; keduanya membaca
@@ -1195,6 +1207,31 @@ kalau Damaera memintanya.
   bentuk (yang pertama disebut), beberapa aturan yang dilanggar (pesan
   menyebut semuanya), dan program yang keluar dengan status
   bukan nol sebelum melayani apa pun.
+  - **Hasil (2026-12-11):** `Env.all()` (urut nama) lewat satu primitif
+    runtime baru, `env_all` di `env.rs` (`#[export]`, record `Variable`,
+    memakai variabel `Env.withVars` kalau ada) dan satu baris di tabel
+    intrinsik codegen. `Env.load()` dan `Env.loadError` (D339:
+    `Unreadable({variable, message})` atau `Invalid(array<Validate.
+    error>)` dengan `path` nama variabel, `Show` satu baris `environment:
+    PORT: ...; DATABASE_URL: ...`): hanya nama huruf besar snake case,
+    diubah ke camelCase (`HTTP2_NAME` ke `http2Name`), variabel kosong
+    dibuang, error baca yang pertama lalu semua error aturan. Spec stdlib
+    §4 tidak lagi "not built yet". Test: e2e
+    `env_load_reads_text_strictly` dan `env_load_reports_and_stops`
+    (keluar status 1 dengan `error: environment: PORT: must be at most
+    65535` sebelum mencetak apa pun sesudahnya), contoh doc `Env.all`, dan
+    snapshot `hex doc` untuk `Env`. `Env.hex` kini memuat `Json`,
+    `Validate`, `Url` dan `Regex` untuk tiap program yang menyebut `Env`
+    (juga lewat `Date` dan `Test`; snapshot `modules` ikut): A/B dengan
+    `hex` release sebelum dan sesudah, minimum 10 build program yang
+    memakai `Env.get`: 0,14 lawan 0,17 detik (resolusi 10 ms, load
+    tinggi), ukuran binary sama (`load` generik, tidak dibangun kalau
+    tidak dipanggil). `open Validate` di `Env.hex` supaya signature
+    `load` muat 80 kolom (formatter tidak memotong `where` fungsi tanpa
+    parameter). `cargo test` penuh: lolos kecuali
+    `a_program_migrates_turso_databases` (`hex_migrations already
+    exists` sekali, lolos diulang sendiri); `bench/check.sh --stats-only`
+    tanpa regresi; Linux arm64 `--quick`: lihat di bawah.
 - [ ] **T419: `Validate` di jalur web,** menurut jawaban T402: form
   dibaca ke record dengan `Http.Request.formAs` (mode teks T417), dan
   `Validate.errors` sebagai jawaban 422 lewat `Http.json` di

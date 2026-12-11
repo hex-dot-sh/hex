@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use hex_ffi::{export, opaque, HexOpaque};
+use hex_ffi::{export, opaque, record, HexOpaque};
 
 use crate::object::Header;
 use crate::scope::Overrides;
@@ -104,4 +104,35 @@ pub extern "C" fn hex_env_cwd() -> *mut Header {
         .unwrap_or_else(|_| "/".to_string());
     // SAFETY: valid UTF-8 of that length.
     unsafe { hex_string_new(dir.as_ptr(), dir.len() as u64) }
+}
+
+/// A variable, for `Env.all`.
+#[record]
+#[derive(Debug, PartialEq, Clone)]
+pub struct Variable {
+    pub name: String,
+    pub value: String,
+}
+
+/// Every variable, sorted by name (D156, T418): those of the
+/// `Env.withVars` the caller is in, or the process's. A name or value that
+/// is not UTF-8 is read with U+FFFD in its place.
+#[export]
+pub fn env_all() -> Vec<Variable> {
+    let mut all: Vec<Variable> = match VARS.find::<Vars>() {
+        Some(vars) => (vars.0.iter())
+            .map(|(name, value)| Variable {
+                name: name.clone(),
+                value: value.clone(),
+            })
+            .collect(),
+        None => std::env::vars_os()
+            .map(|(name, value)| Variable {
+                name: name.to_string_lossy().into_owned(),
+                value: value.to_string_lossy().into_owned(),
+            })
+            .collect(),
+    };
+    all.sort_by(|a, b| a.name.cmp(&b.name));
+    all
 }

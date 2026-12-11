@@ -1,5 +1,6 @@
 ---
 source: crates/hex-cli/tests/e2e.rs
+assertion_line: 10719
 expression: "page(\"std/Env.html\")"
 ---
 <!DOCTYPE html>
@@ -52,6 +53,54 @@ the real ones. It returns what <code>f</code> returns.</p>
 Env.withVars(vars, () =&gt; Env.get(&quot;HEX_MODE&quot;)) == Some(&quot;test&quot;)
 Env.withVars(vars, () =&gt; Env.get(&quot;PATH&quot;)) == None
 Env.get(&quot;HEX_MODE&quot;) == None
+</code></pre>
+</div>
+<h2 id="all">let all: () =&gt; <a href="../std/Map.html#t">Map.t</a>&lt;string, string&gt;</h2>
+<div class="doc">
+<p><code>all()</code> returns every environment variable, sorted by name, as Node's
+<code>process.env</code> holds them; inside <code>withVars</code>, those it gives. A name or
+value that is not UTF-8 is read with U+FFFD in its place.</p>
+<h4>Examples</h4>
+<pre><code class="language-hex">let vars = [(&quot;B&quot;, &quot;2&quot;), (&quot;A&quot;, &quot;1&quot;)]
+Env.withVars(vars, () =&gt; Env.all()-&gt;Map.keys) == [&quot;A&quot;, &quot;B&quot;]
+Env.withVars(vars, () =&gt; Env.all()-&gt;Map.get(&quot;B&quot;)) == Some(&quot;2&quot;)
+</code></pre>
+</div>
+<h2 id="loadError">type loadError =
+  | Unreadable({ variable: string, message: string })
+  | Invalid(array&lt;<a href="../std/Validate.html#error">Validate.error</a>&gt;)</h2>
+<div class="doc">
+<p>Why <code>load</code> could not give a configuration (D156, D339): a variable that
+is missing or cannot be read as its field's type, the first one found; or
+every rule of <code>Validate</code> that the values break, each with the name of its
+variable as its <code>path</code>. Shown one per line after <code>environment:</code>, as <code>?</code>
+in <code>main</code> prints it.</p>
+</div>
+<h2 id="load">let load: () =&gt; result&lt;'a, <a href="#loadError">Env.loadError</a>&gt; where 'a: <a href="../std/Json.html#Codec">Json.Codec</a>, 'a: <a href="../std/Validate.html#Rules">Validate.Rules</a></h2>
+<div class="doc">
+<p><code>load()</code> reads the environment into a configuration, a record with
+<code>@deriving(Json, Validate)</code> whose type comes from an annotation, and
+checks it (D156). A field is read from the variable of its name in upper
+snake case (<code>databaseUrl</code> from <code>DATABASE_URL</code>), an empty variable is not
+set, and each value is read strictly from its text: an <code>int</code> as plain
+decimal within its range, a <code>float</code> as a JSON number that is finite, a
+<code>bool</code> as <code>true</code> or <code>false</code>, and a <code>string</code> as it is. A missing optional
+field is <code>None</code>; an array, a nested record or a variant is not read from
+a variable. Reading stops at the first variable that is missing or wrong,
+and then every rule of <code>Validate</code> the values break is given. It reads
+<code>Env.all</code>, so <code>withVars</code> sets what it sees.</p>
+<h4>Examples</h4>
+<pre><code class="language-hex">@deriving(Json, Validate)
+type config = {
+  @min(1) @max(65535) port: int,
+  @url databaseUrl: string,
+  debug?: bool,
+}
+
+pub let main = _ =&gt; {
+  let config: config = Env.load()?   // PORT, DATABASE_URL and DEBUG
+  Server.run(config)
+}
 </code></pre>
 </div>
 </body>
