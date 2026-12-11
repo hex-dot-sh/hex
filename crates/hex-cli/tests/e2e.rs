@@ -16754,6 +16754,59 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn empty_record_builds_an_all_optional_payload() {
+    // T429 (D331 (1)): where a record whose fields are all optional is
+    // expected, `{}` is that record, every field `None`. A typed route
+    // with only optional query parameters links to its bare path through
+    // `Http.href`, reads back equal, and answers through `Http.test`; the
+    // same `{}` under an annotation, as an argument, as a field and as a
+    // function's result is the record too, and elsewhere still `unit`.
+    let run = run(
+        "emptyrecord",
+        r##"@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/") Home
+  | @Http.Route.get("/search") Search({q?: string, page?: i32})
+
+let handle = (_req: Http.request, route: route) =>
+  switch route {
+  | Home => Ok(Http.text("home"))
+  | Search({q, page}) => Ok(Http.text(`search ${q} ${page}`))
+  }
+
+let app: Http.router<string> = Http.router()->Http.routes(handle)
+
+type opts = {limit?: int, verbose?: bool}
+type outer = {inner: opts, label: string}
+
+let render = (o: opts) => `${o.limit->Option.getOr(10)} ${o.verbose}`
+let defaults = (): opts => {}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let path = Http.href(Search({}))
+  let parsed = Http.Route.parse(Http.Request.get(path))
+  Console.log(`${path} reads back: ${parsed == Some(Search({}))}`)
+  Console.log(`same as ?None: ${Search({}) == Search({q: ?None})}`)
+  let res = Http.test(app, Http.Request.get(Http.href(Search({}))))
+  Console.log(`${res.status} ${Http.Response.text(res)}`)
+  let o: opts = {}
+  let nested: outer = {inner: {}, label: "x"}
+  Console.log(render(o))
+  Console.log(render({}))
+  Console.log(render(nested.inner))
+  Console.log(render(defaults()))
+  let u = {}
+  Console.log(`${u}`)
+  Ok()
+}
+"##,
+        &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
 fn short_derive_attributes_run() {
     // T238 (D177): attributes written without their derive's name do what
     // the full form does: routes of `@get` and `@post` answer through

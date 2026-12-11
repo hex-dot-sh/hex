@@ -2036,21 +2036,34 @@ let attr = Htmx.request(Search({q: "a"}))
 }
 
 #[test]
-fn an_empty_block_is_no_record() {
-    // D260 (T218): `{}` is an empty block, `unit`, also where a record is
-    // expected. A record whose fields are all optional is written with one
-    // of them as `?None`, which the message suggests; for another record it
-    // names the fields it needs. `{q: ?None}` itself checks.
+fn an_empty_block_is_a_record_where_one_is_expected() {
+    // D331 (1), T429: where a record whose fields are all optional is
+    // expected, `{}` is that record, every field `None`: as a constructor's
+    // payload, under an annotation, as an argument, as a field and as a
+    // function's result. Anywhere else it is an empty block, `unit`, also
+    // inside `Some` with no expected type. A record with a required field
+    // still gets the message of D260, which names its fields; a `{}` that
+    // is `unit` by the time it meets a record gets no help.
     insta::assert_snapshot!(dump(
         r#"@deriving(Http.Route)
 type route =
   | @Http.Route.get("/") Home
   | @Http.Route.get("/search") Search({q?: string, page?: int})
+type opts = {limit?: int, verbose?: bool}
 type user = {name: string, age?: int, email: string}
+type outer = {inner: opts, label: string}
+let render = (o: opts) => o.limit->Option.getOr(10)
+let defaults = (): opts => {}
 let link = Http.href(Search({}))
 let fine = Http.href(Search({q: ?None}))
+let o: opts = {}
+let n = render({})
+let nested: outer = {inner: {}, label: "x"}
+let u = {}
+let s = Some({})
 let ann: user = {}
 let unit_given: user = ()
+let later: opts = u
 "#
     ));
 }

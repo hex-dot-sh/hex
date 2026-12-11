@@ -201,6 +201,10 @@ pub struct Checked {
     /// `f.attrs.min`, `c.attrs.x` and `self.attrs.x` in derive blocks, by
     /// span (T409).
     pub derive_attr_reads: HashMap<Span, derives::AttrRead>,
+    /// The `{}` that are records, by span: where a record whose fields are
+    /// all optional is expected, `{}` is that record, every field `None`
+    /// (D331 (1), T429). Elsewhere `{}` is an empty block.
+    pub empty_records: HashSet<Span>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -5085,6 +5089,20 @@ impl Checker<'_> {
         true
     }
 
+    /// Whether `hint` is a record type whose fields are all optional, which
+    /// `{}` builds (D331 (1)).
+    fn all_optional_record(&mut self, hint: Option<&Type>) -> bool {
+        let Some(Type::Con(TyCon::Named(id), _)) = hint.map(|t| self.subst.shallow(t)) else {
+            return false;
+        };
+        match self.out.types.get(&id).map(|d| &d.body) {
+            Some(DeclBody::Record(fields)) => {
+                !fields.is_empty() && fields.iter().all(|f| f.optional)
+            }
+            _ => false,
+        }
+    }
+
     fn is_record(&self, id: DefId) -> bool {
         matches!(
             self.out.types.get(&id).map(|d| &d.body),
@@ -5516,6 +5534,10 @@ impl Checker<'_> {
             ExprKind::Constructor(path) => self.name(path),
             ExprKind::Block(stmts) => {
                 if stmts.is_empty() {
+                    if self.all_optional_record(hint.as_ref()) {
+                        self.out.empty_records.insert(expr.span);
+                        return self.record(expr.span, None, &[], hint);
+                    }
                     self.empty_blocks.insert(expr.span);
                 }
                 self.block(stmts, hint)
@@ -5685,9 +5707,9 @@ impl Checker<'_> {
         ))
     }
 
-    /// How to write a record where `{}` was given (D260): `{}` is an empty
-    /// block, so a record whose fields are all optional names one of them
-    /// with `?None`, and another names the fields it needs.
+    /// How to write a record where `{}` was given (D260, D331 (1)): `{}` is
+    /// a record only where one whose fields are all optional is expected,
+    /// so a record with required fields names them.
     fn empty_record_help(&mut self, span: Span, expected: &Type) -> Option<String> {
         if !self.empty_blocks.contains(&span) {
             return None;
@@ -5698,24 +5720,18 @@ impl Checker<'_> {
         let DeclBody::Record(fields) = &self.out.types.get(&id)?.body else {
             return None;
         };
-        let first = fields.first()?;
-        if fields.iter().all(|f| f.optional) {
-            Some(format!(
-                "`{{}}` is an empty block, of type `unit`, not a record; to leave out every \
-                 field, give one as `?None`: `{{{}: ?None}}`",
-                first.name
-            ))
-        } else {
-            let needed: Vec<String> = fields
-                .iter()
-                .filter(|f| !f.optional)
-                .map(|f| format!("{}: ...", f.name))
-                .collect();
-            Some(format!(
-                "`{{}}` is an empty block, of type `unit`, not a record; give its fields: `{{{}}}`",
-                needed.join(", ")
-            ))
+        let needed: Vec<String> = fields
+            .iter()
+            .filter(|f| !f.optional)
+            .map(|f| format!("{}: ...", f.name))
+            .collect();
+        if needed.is_empty() {
+            return None;
         }
+        Some(format!(
+            "`{{}}` is an empty block, of type `unit`, not a record; give its fields: `{{{}}}`",
+            needed.join(", ")
+        ))
     }
 
     /// How to write a CSS selector given as a string where `Htmx` takes a

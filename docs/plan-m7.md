@@ -1651,7 +1651,7 @@ tugasnya, bukan ditebak.
 
 Menyentuh checker; tidak sejajar dengan F1 dan F2.
 
-- [ ] **T429: `{}` sebagai record yang semua field-nya opsional**
+- [x] **T429: `{}` sebagai record yang semua field-nya opsional**
   (D331, menggantikan D260 (C)), menurut T404: di tempat yang
   mengharapkan record seperti itu `{}` adalah record itu, jadi
   `Search({})` sama dengan `Search({q: ?None})`; di tempat lain tetap
@@ -1660,6 +1660,34 @@ Menyentuh checker; tidak sejajar dengan F1 dan F2.
   (`empty_record_help`) tinggal untuk record yang punya field wajib. Test: snapshot checker dan error; route bertipe dengan
   parameter query yang semuanya opsional, lewat `Http.href` dan
   `Http.test`.
+
+  Catatan hasil (2026-12-11):
+  - Checker: `{}` yang petunjuk tipenya (`hint`) record dengan semua
+    field opsional (dan paling sedikit satu field) dicek sebagai literal
+    record tanpa field, dan span-nya dicatat di `Checked::empty_records`;
+    codegen menurunkannya sebagai record yang semua field-nya `None`.
+    Bentuk blok tidak berubah di parser, `hex fmt` dan grammar editor
+    (tidak ada sintaks baru, jadi kedua grammar tidak disentuh).
+  - Tempat yang memberi petunjuk, dicoba di test: payload konstruktor
+    (`Search({})`), anotasi, argumen fungsi, field record, dan tipe hasil
+    fungsi yang ditulis (`(): opts => {}`). `Html.Css.rule(s, {})` juga
+    jalan.
+  - Tidak dijangkau: argumen konstruktor generik, `let x: option<opts> =
+    Some({})` tetap `option<unit>` dan error, karena tipe hasil sebuah
+    panggilan belum menjadi petunjuk bagi argumennya. T430 akan menambah
+    petunjuk itu untuk konstruktor (rancangannya); kalau jadi, kasus ini
+    ikut jalan.
+  - `empty_record_help` tinggal untuk record yang punya field wajib;
+    `{}` yang sudah `unit` saat bertemu record yang semua field-nya
+    opsional (`let u = {}` lalu `let o: opts = u`) tidak diberi saran.
+  - Test: snapshot checker `an_empty_block_is_a_record_where_one_is_expected`
+    (menggantikan `an_empty_block_is_no_record` dari D260 (A)), e2e
+    `empty_record_builds_an_all_optional_payload` (`Http.href`,
+    `Http.Route.parse`, `Http.test`, `{}` di anotasi, argumen, field dan
+    hasil fungsi, `let u = {}` tetap `()`), dan `hex fmt` tidak mengubah
+    `{}` (`an_empty_record_keeps_its_form`). Reference §7 tidak lagi
+    menulis "not built yet" untuk `{}`; contoh `Http.href` di stdlib
+    memakai `Search({})`.
 - [ ] **T430: Konstruktor dari tipe yang diharapkan** (D276 (C)),
   menurut T404: dua tipe di satu modul boleh punya konstruktor bernama
   sama, dan checker memilih dari tipe yang diharapkan. Test: snapshot
