@@ -72,6 +72,7 @@ use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
 mod ctors;
 pub mod derives;
+mod embed;
 mod flags;
 mod fuzz;
 pub mod lambdas;
@@ -80,6 +81,7 @@ mod schema;
 mod sql;
 mod wildcard;
 
+pub use embed::{Embed, EMBED_LIMIT};
 pub use schema::{SchemaDialect, SchemaInfo};
 
 use crate::escape;
@@ -214,6 +216,9 @@ pub struct Checked {
     /// `resolve_program_at`, where the name being typed is, if known; the
     /// constructors offered there are that type's (D331 (2)).
     pub expected_at: Option<Type>,
+    /// The calls of `Fs.embedText` and `Fs.embedBytes`, whose files `hex
+    /// build` reads into them (D326, D346, T447).
+    pub embeds: Vec<Embed>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -302,6 +307,8 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         rows_calls: Vec::new(),
         rows_refs: Vec::new(),
         rows_callees: HashSet::new(),
+        embed_refs: Vec::new(),
+        embed_callees: HashSet::new(),
         pending: HashMap::new(),
         visiting: Vec::new(),
         frames: vec![Frame {
@@ -512,6 +519,10 @@ struct Checker<'a> {
     rows_calls: Vec<Span>,
     rows_refs: Vec<Span>,
     rows_callees: HashSet<Span>,
+    /// Every mention of `Fs.embedText` and `Fs.embedBytes` (with whether
+    /// it is `embedBytes`), and the callees of their calls (T447).
+    embed_refs: Vec<(Span, bool)>,
+    embed_callees: HashSet<Span>,
     /// The records and variants of the `type` item being declared whose
     /// bodies are not read yet; a type spread reads its source first.
     pending: HashMap<DefId, TypeDef>,
@@ -662,6 +673,7 @@ impl Checker<'_> {
         self.check_wildcards();
         self.check_flag_calls();
         self.check_rows_calls();
+        self.check_embed_refs();
         self.default_leftovers();
         if let Some(ty) = self.out.expected_at.take() {
             self.out.expected_at = Some(self.subst.resolve(&ty));
@@ -5566,6 +5578,9 @@ impl Checker<'_> {
                 if self.is_stdlib(expr, "Sql", "rows") {
                     self.rows_refs.push(expr.span);
                 }
+                if let Some(bytes) = self.embed_function(expr) {
+                    self.embed_refs.push((expr.span, bytes));
+                }
                 self.name(path)
             }
             ExprKind::Constructor(path) => self.constructor(path, hint.as_ref()),
@@ -6304,6 +6319,7 @@ impl Checker<'_> {
             }));
             self.schema_call(span, dialect, &given);
         }
+        let first_value = first.as_ref().map(|(value, _)| *value);
         let mut piped = first;
         if !piped_into_hole {
             if let Some((value, ty)) = piped.take() {
@@ -6588,6 +6604,16 @@ impl Checker<'_> {
                 if self.is_stdlib(callee, "Sql", "rows") {
                     self.rows_calls.push(span);
                     self.rows_callees.insert(callee.span);
+                }
+                if let Some(bytes) = self.embed_function(callee) {
+                    self.embed_callees.insert(callee.span);
+                    let path = first_value.or_else(|| {
+                        args.iter().find_map(|arg| match &arg.kind {
+                            ArgKind::Positional(value) => Some(value),
+                            _ => None,
+                        })
+                    });
+                    self.embed_call(span, bytes, path);
                 }
                 ret
             }

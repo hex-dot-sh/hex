@@ -25684,3 +25684,116 @@ let testTheFormMarksEachWrongField = () => {
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 0, "{}", run.stdout);
 }
+
+#[test]
+fn files_read_when_building() {
+    // D326, D346, T447: `Fs.embedText` and `Fs.embedBytes` put a file of
+    // the package in the program, as a string and as bytes (any bytes),
+    // from the folder of `hex.toml` whatever folder the call is in; a file
+    // built alone reads from its own folder. A changed file is in the next
+    // build, which compiles no function again (D69); `hex test` reads them
+    // too.
+    let dir = test_package(
+        "embed",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                 Console.log(Pages.home)\n  \
+                 let logo = Fs.embedBytes(\"assets/logo.bin\")\n  \
+                 Console.log(`${Bytes.length(logo)} ${Bytes.toHex(logo)}`)\n  \
+                 Ok()\n}\n",
+            ),
+            (
+                "src/web/pages.hex",
+                "pub let home = Fs.embedText(`content/home.md`)\n",
+            ),
+            (
+                "src/pages.test.hex",
+                "let testHome = () => {\n  \
+                 Test.equal(Pages.home, \"# Home\\n\\nlines kept\\n\")\n  Ok()\n}\n",
+            ),
+            ("content/home.md", "# Home\n\nlines kept\n"),
+        ],
+    );
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("assets/logo.bin"), [0x89u8, 0, 0xff, b'P']).unwrap();
+    let build = || {
+        let built = build_command()
+            .current_dir(&dir)
+            .env("HEX_BUILD_STATS", "1")
+            .output()
+            .unwrap();
+        let (stdout, stderr) = text(&built);
+        assert!(built.status.success(), "{stdout}{stderr}");
+        let ran = Command::new(dir.join("embed"))
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        let (stdout, ran_err) = text(&ran);
+        assert!(ran.status.success(), "{stdout}{ran_err}");
+        (stdout, stderr)
+    };
+    let (first, _) = build();
+    assert_eq!(first, "# Home\n\nlines kept\n\n4 8900ff50\n");
+    std::fs::write(dir.join("content/home.md"), "# Changed\n").unwrap();
+    let (second, stats) = build();
+    assert_eq!(second, "# Changed\n\n4 8900ff50\n");
+    if !release() {
+        assert!(stats.contains("embed: 0 functions compiled"), "{stats}");
+    }
+    std::fs::write(dir.join("content/home.md"), "# Home\n\nlines kept\n").unwrap();
+    let tested = hex_test_dir(&dir, &[]);
+    assert_eq!(tested.status, 0, "{}{}", tested.stdout, tested.stderr);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // A file in no package reads beside itself.
+    let run = {
+        let dir = workdir("embed-alone");
+        std::fs::write(dir.join("note.txt"), "beside").unwrap();
+        let file = dir.join("alone.hex");
+        std::fs::write(
+            &file,
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(Fs.embedText(\"note.txt\"))\n  Ok()\n}\n",
+        )
+        .unwrap();
+        run_file(&dir, &file, &[])
+    };
+    assert_eq!(run.stdout, "beside\n");
+}
+
+#[test]
+fn files_read_when_building_that_cannot_be() {
+    // T447: a file that is not there, a folder, text that is not UTF-8, a
+    // file over 16 MiB and a symlink out of the package are errors at the
+    // call, with what to do.
+    let dir = test_package(
+        "embed-errors",
+        &[(
+            "src/main.hex",
+            "let missing = Fs.embedText(\"content/nope.md\")\n\
+             let folder = Fs.embedBytes(\"content\")\n\
+             let binary = Fs.embedText(\"content/b.bin\")\n\
+             let big = Fs.embedBytes(\"content/big.bin\")\n\
+             let outside = Fs.embedText(\"content/link.txt\")\n\
+             pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+        )],
+    );
+    std::fs::create_dir_all(dir.join("content")).unwrap();
+    std::fs::write(dir.join("content/b.bin"), [0xffu8, 0xfe]).unwrap();
+    let big = std::fs::File::create(dir.join("content/big.bin")).unwrap();
+    big.set_len((16 << 20) + 1).unwrap();
+    let elsewhere = workdir("embed-elsewhere");
+    std::fs::write(elsewhere.join("secret.txt"), "secret").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(elsewhere.join("secret.txt"), dir.join("content/link.txt")).unwrap();
+    let built = build_command().current_dir(&dir).output().unwrap();
+    assert_eq!(built.status.code(), Some(1));
+    let (_, stderr) = text(&built);
+    let folder = dir.canonicalize().unwrap();
+    let stderr = stderr.replace(&folder.display().to_string(), "<package>");
+    insta::assert_snapshot!(stderr);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&elsewhere);
+}

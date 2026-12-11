@@ -410,6 +410,12 @@ fn compile(
         .as_ref()
         .map(|(dir, name)| (dir.as_path(), name.as_str()));
     crate::migrations::embed(&mut checked, own, mounts).map_err(fail)?;
+    // The files of `Fs.embedText` and `Fs.embedBytes` (T447).
+    let embedded = crate::embeds::read(&mut checked, &file, &res);
+    if !embedded.is_empty() {
+        let errors = report(&embedded.iter().collect::<Vec<_>>(), &files);
+        return Err(failed(path, errors));
+    }
 
     let lower = match opt {
         Opt::None => hex_codegen::lower,

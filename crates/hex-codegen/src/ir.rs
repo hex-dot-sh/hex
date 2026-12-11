@@ -66,8 +66,10 @@ pub enum Ty {
 #[derive(Debug, Default)]
 pub struct Program {
     pub functions: Vec<Function>,
-    /// The string literals, stored as static objects.
-    pub strings: Vec<String>,
+    /// The string literals, stored as static objects, and the contents of
+    /// the files read when building (`Fs.embedBytes`, T447), which have the
+    /// same layout and need not be UTF-8.
+    pub strings: Vec<Vec<u8>>,
     /// The places that can panic.
     pub locations: Vec<Location>,
     /// The top-level values (T51, D15): their names and how they are
@@ -691,7 +693,7 @@ impl fmt::Display for Ty {
 impl fmt::Display for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (i, s) in self.strings.iter().enumerate() {
-            writeln!(f, "str{i} = {s:?}")?;
+            writeln!(f, "str{i} = {:?}", String::from_utf8_lossy(s))?;
         }
         for (i, (name, ty)) in self.globals.iter().enumerate() {
             writeln!(f, "g{i}: {ty} = {name}")?;

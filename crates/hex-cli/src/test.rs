@@ -555,6 +555,12 @@ pub(crate) fn build_tests(
         eprintln!("hex: {message}");
         FAILED
     })?;
+    // The files of `Fs.embedText` and `Fs.embedBytes` (T447).
+    let embedded = crate::embeds::read(&mut checked, &root, &res);
+    if !embedded.is_empty() {
+        let errors = build::report(&embedded.iter().collect::<Vec<_>>(), &files);
+        return Err(build::failed(label, errors));
+    }
     // What `-cover` measures: the package's own files that the tests
     // load, not the test files, nor the standard library or dependencies
     // (D167).

@@ -454,7 +454,7 @@ pub(crate) fn table_bytes(program: &Program, table: &Table) -> (Vec<u8>, Vec<(us
         let at = bytes.len();
         match (element, table.ty) {
             (Const::Str(id), _) => {
-                let text = program.strings[id.0 as usize].as_bytes();
+                let text = program.strings[id.0 as usize].as_slice();
                 match hex_runtime::string::inline_word(text) {
                     // A short string is its value (D131).
                     Some(word) => bytes.extend_from_slice(&word.to_le_bytes()),
@@ -589,7 +589,7 @@ impl Backend {
             bytes.extend_from_slice(&0u64.to_le_bytes());
             bytes.extend_from_slice(&0u64.to_le_bytes());
             bytes.extend_from_slice(&(text.len() as u64).to_le_bytes());
-            bytes.extend_from_slice(text.as_bytes());
+            bytes.extend_from_slice(text);
             let mut data = DataDescription::new();
             data.define(bytes.into_boxed_slice());
             data.set_align(8);
@@ -1739,7 +1739,7 @@ impl Emit<'_> {
                 (Const::Bool(v), Some(t)) => Some(b.ins().iconst(t, i64::from(*v))),
                 (Const::Char(c), Some(t)) => Some(b.ins().iconst(t, *c as i64)),
                 (Const::Str(id), Some(t)) => {
-                    let text = self.program.strings[id.0 as usize].as_bytes();
+                    let text = self.program.strings[id.0 as usize].as_slice();
                     match hex_runtime::string::inline_word(text) {
                         // A short string is its value (D131).
                         Some(word) => Some(b.ins().iconst(t, word as i64)),

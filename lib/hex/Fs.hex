@@ -222,6 +222,43 @@ wrote == Ok(png)
 pub let writeBytes = (path: string, b: bytes): result<unit, fsError> =>
   finish(writeBytesRaw(path, b))->Result.map(_ => ())
 
+/**
+`embedText(path)` is the text of the UTF-8 file at `path`, read when the
+program is built and kept in the binary, as Rust's `include_str!` and Go's
+`//go:embed`. The path is a string written in the call, from the folder of
+the package's `hex.toml` (or of the file, for one built alone); a path
+outside that folder is refused. A file that is not there, is not UTF-8 or
+is over 16 MiB is a compile error at the call. A change to the file is in
+the next build, `hex dev` rebuilds when it changes, and `hex publish` puts
+it in the archive. `Fs.withMemory` does not change it. For a file named
+only when the program runs, use `readText`.
+
+## Examples
+
+```hex ignore
+let hello = Fs.embedText("samples/hello.hex")
+Console.log(hello)
+```
+*/
+pub let embedText = (path: string): string =>
+  panic(`Fs.embedText("${path}") is read by \`hex build\``)
+
+/**
+`embedBytes(path)` is the contents of the file at `path`, read when the
+program is built and kept in the binary, as Rust's `include_bytes!`. The
+path follows the rules of `embedText`, and the file may hold any bytes.
+For a file named only when the program runs, use `readBytes`.
+
+## Examples
+
+```hex ignore
+let logo = Fs.embedBytes("assets/logo.png")
+Console.log(`${Bytes.length(logo)} bytes`)
+```
+*/
+pub let embedBytes = (path: string): bytes =>
+  panic(`Fs.embedBytes("${path}") is read by \`hex build\``)
+
 let flag = (b: bool): int => if b { 1 } else { 0 }
 
 /**

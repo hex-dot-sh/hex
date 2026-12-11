@@ -244,7 +244,7 @@ struct Lowerer<'a> {
     /// Instances still to lower, with their type arguments and the
     /// defaulted parameters they take as their defaults (see `instance`).
     queue: VecDeque<Queued>,
-    strings: HashMap<String, StrId>,
+    strings: HashMap<Vec<u8>, StrId>,
     /// The drop function for each list of field types.
     drops: HashMap<Vec<Ty>, FuncId>,
     /// The derived Eq, Ord, Show and Hash functions, by kind and type.
@@ -574,12 +574,19 @@ impl<'a> Lowerer<'a> {
     }
 
     fn string(&mut self, text: &str) -> StrId {
-        if let Some(id) = self.strings.get(text) {
+        self.blob(text.as_bytes())
+    }
+
+    /// A static object with the layout of a string and the bytes `bytes`,
+    /// which need not be UTF-8: a string's text, or the contents of a file
+    /// for `Fs.embedBytes` (T447).
+    fn blob(&mut self, bytes: &[u8]) -> StrId {
+        if let Some(id) = self.strings.get(bytes) {
             return *id;
         }
         let id = StrId(self.program.strings.len() as u32);
-        self.program.strings.push(text.to_string());
-        self.strings.insert(text.to_string(), id);
+        self.program.strings.push(bytes.to_vec());
+        self.strings.insert(bytes.to_vec(), id);
         id
     }
 
@@ -1350,6 +1357,9 @@ impl<'a, 'b> Builder<'a, 'b> {
                 let subst = self.subst.clone();
                 self.closure(expr.span, function, None, subst)
             }
+            ExprKind::Call { .. } | ExprKind::Pipe { .. } if self.embed_at(expr.span).is_some() => {
+                self.embed(expr)
+            }
             ExprKind::Call { callee, args } => self.call(expr, callee, None, args),
             ExprKind::Pipe { value, func, args } => {
                 self.call(expr, func, Some(value), args.as_deref().unwrap_or_default())
@@ -1905,6 +1915,35 @@ impl<'a, 'b> Builder<'a, 'b> {
             }
             (_, Some(op)) => self.let_(Ty::Bool, Value::Compare(op, a, b)),
             _ => unreachable!("checked above"),
+        }
+    }
+
+    /// The call of `Fs.embedText` or `Fs.embedBytes` at `span`, if it is
+    /// one (T447).
+    fn embed_at(&self, span: Span) -> Option<&'a hex_types::check::Embed> {
+        let checked: &'a Checked = self.cx.checked;
+        checked.embeds.iter().find(|embed| embed.call == span)
+    }
+
+    /// `Fs.embedText("x")` and `Fs.embedBytes("x")` (D326, T447): the
+    /// contents of the file, which the build read, as a static string, and
+    /// for `bytes` a buffer made from it.
+    fn embed(&mut self, expr: &Expr) -> VarId {
+        let embed = self.embed_at(expr.span).expect("an embed");
+        let Some(contents) = &embed.contents else {
+            self.cx.unsupported(
+                "a file read when building, outside `hex build` and `hex test`",
+                "T447",
+                expr.span,
+            );
+            return self.unit();
+        };
+        let id = self.cx.blob(contents);
+        let text = self.let_(Ty::Obj, Value::Const(Const::Str(id)));
+        if embed.bytes {
+            self.let_(Ty::Obj, Value::Runtime("hex_bytes_from_string", vec![text]))
+        } else {
+            text
         }
     }
 

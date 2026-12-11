@@ -3647,3 +3647,26 @@ let side = (x: textAlign) =>
 "#
     ));
 }
+
+#[test]
+fn files_read_when_building() {
+    // D326, D346, T447: `Fs.embedText` and `Fs.embedBytes` take a path
+    // written in the call, as a string or a template with no `${ }`, also
+    // through `->`. A path held in a value, an absolute one, one whose `..`
+    // leaves the package's folder, one with no file name, and the function
+    // named as a value are errors at the call.
+    insta::assert_snapshot!(dump(
+        r#"let text: string = Fs.embedText("samples/hello.hex")
+let logo: bytes = Fs.embedBytes(`assets/./logo.png`)
+let piped = "notes/../readme.md"->Fs.embedText
+let name = "a.txt"
+let fromValue = Fs.embedText(name)
+let fromTemplate = Fs.embedText(`${name}`)
+let absolute = Fs.embedBytes("/etc/hosts")
+let above = Fs.embedText("assets/../../secret.txt")
+let folder = Fs.embedText("assets/..")
+let asValue = Fs.embedText
+let partly = Fs.embedBytes(...)
+"#
+    ));
+}

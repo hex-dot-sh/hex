@@ -25,7 +25,8 @@ belongs to the compiler: a name in it is not published. Publishing the
 same checksum again does nothing. A different checksum for that version
 is an error: publish a new version.
 
-The archive is `hex.toml`, `src/` and the `[native]` crate, if there is
+The archive is `hex.toml`, `src/`, the files its sources read with
+`Fs.embedText` and `Fs.embedBytes`, and the `[native]` crate, if there is
 one. Its sha256 is the checksum.
 
 Options:

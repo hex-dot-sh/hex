@@ -5460,3 +5460,89 @@ fn error_types_of_built_in_modules_under_other_names() {
         "{stderr}"
     );
 }
+
+#[test]
+fn files_read_when_building_go_with_the_package() {
+    // D326, T447: `hex publish` puts the files a package's sources read
+    // with `Fs.embedText` and `Fs.embedBytes` in the archive, and a program
+    // that uses the package reads them from the package's folder, not its
+    // own. A call in a comment, and a path that is no file, add nothing.
+    runtime();
+    let root = TempDir::new("embed-publish");
+    let (greet, reg, cache) = (
+        root.path().join("greet"),
+        root.path().join("reg"),
+        root.path().join("cache"),
+    );
+    write_pkg(
+        &greet,
+        "greet",
+        "",
+        &[(
+            "src/hi.hex",
+            "// Fs.embedText(\"src/old.txt\")\n\
+             pub let hi = (): string => Fs.embedText(\"text/hi.txt\")\n\
+             pub let size = (): int => Bytes.length(\"./bin/../bin/b.bin\"->Fs.embedBytes)\n",
+        )],
+    );
+    std::fs::write(
+        greet.join("hex.toml"),
+        "[package]\nname = \"greet\"\nversion = \"1.0.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(greet.join("text")).unwrap();
+    std::fs::create_dir_all(greet.join("bin")).unwrap();
+    std::fs::write(greet.join("text/hi.txt"), "hi from a file of greet").unwrap();
+    std::fs::write(greet.join("bin/b.bin"), [0u8, 255, 7]).unwrap();
+    std::fs::write(greet.join("unused.txt"), "not read").unwrap();
+    publish(&greet, &reg);
+    let archive = reg.join("greet/1.0.0.tar.gz");
+    let listed = Command::new("tar")
+        .arg("tzf")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    let mut names: Vec<&str> = listed.lines().collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["bin/b.bin", "hex.toml", "src/hi.hex", "text/hi.txt"],
+        "{listed}"
+    );
+
+    // The program's own folder has a `text/hi.txt` too: the package's is
+    // the one read.
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\ngreet = \"1.0\"\n\n[registry]\npath = \"../reg\"\n",
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(`${Greet.Hi.hi()} ${Greet.Hi.size()}`)\n  Ok()\n}\n",
+        )],
+    );
+    std::fs::create_dir_all(app.join("text")).unwrap();
+    std::fs::write(app.join("text/hi.txt"), "the app's own").unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "hi from a file of greet 3\n"
+    );
+}

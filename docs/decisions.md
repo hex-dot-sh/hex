@@ -188,6 +188,8 @@ Masih di sini (2026-11-14):
 | D339 | diputuskan | Damaera 2026-12-11, sesuai usulan; tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
 | D340 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`): perubahan nyata di contoh `order`, run hijau tanpa keluaran test, `~expect`, `~neverAccepted`, `~column`, aturan langkah diterima sebagai pola di skill; `~x=?v` dan run setiap keadaan ditunda |
 | D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
+| D345 | diputuskan | (a), Damaera 2026-12-12; `` \` `` dan `\$` sebagai escape di template string saja (T446) |
+| D346 | diputuskan | Damaera 2026-12-12, sesuai usulan; `Fs.embedText` dan `Fs.embedBytes`, 16 MiB per file (D326, T447) |
 
 ---
 
@@ -13392,3 +13394,43 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   kalimat; kedua grammar editor dan pewarna situs mengenalnya.
 - **Keputusan (Damaera, 2026-12-12):** (a), seperti usulan.
 - **Status:** diputuskan (Damaera, 2026-12-12). Dibangun di T446
+
+## [2026-12-12] D346. Nama, modul dan batas ukuran isi file saat compile (T447, D326)
+- **Konteks:** D326 (a) memutuskan fungsi dengan jalur literal yang
+  dibaca saat build, satu file per panggilan, sebagai `string` atau
+  `bytes`, dan menunda nama, modul dan batas ukurannya sampai sebelum
+  T447. JS tidak punya padanan (D92); Rust punya `include_str!` dan
+  `include_bytes!`, Go `//go:embed`, Zig `@embedFile`, Bun dan Vite
+  `import ... with {type: "text"}` dan `?raw`. Di stdlib, `Fs` sudah
+  punya pasangan `Fs.readText` dan `Fs.readBytes` yang membaca saat
+  program jalan.
+- **Pertanyaan:**
+  1. Nama dan modulnya.
+  2. Batas ukuran satu file.
+  3. (rincian) Isi yang bukan UTF-8 di versi teks; jalur untuk file
+     yang di-build sendiri tanpa `hex.toml`.
+- **Opsi untuk 1:**
+  - (a) `Fs.embedText("samples/hello.hex")` dan `Fs.embedBytes(...)`,
+    sepasang dengan `Fs.readText` dan `Fs.readBytes`, tanpa modul baru;
+  - (b) modul inti baru `Embed`: `Embed.text(...)` dan `Embed.bytes(...)`;
+  - (c) `Build.text` dan `Build.bytes`.
+- **Opsi untuk 2:**
+  - (a) 16 MiB per file; lebih dari itu error compile di panggilannya,
+    yang menyarankan `Fs.readBytes` saat program jalan;
+  - (b) 64 MiB per file;
+  - (c) tidak ada batas.
+- **Usulan:** 1 (a): orang yang mencari cara membaca file melihat `Fs`,
+  dan namanya menjelaskan bedanya dengan `readText`; `Fs.withMemory`
+  tidak berlaku untuknya (isinya sudah di binary). 2 (a): cukup untuk
+  CSS, font, gambar dan contoh kode, dan menjaga waktu build serta
+  memori compiler (terutama LLVM) tetap wajar. 3: `embedText` atas file
+  yang bukan UTF-8 adalah error compile yang menyarankan `embedBytes`;
+  file `.hex` yang di-build sendiri tanpa paket membaca jalur dari
+  foldernya sendiri. Jalur harus string literal tanpa `${ }`; jalur
+  absolut, dan jalur yang keluar dari folder paket lewat `..` atau
+  symlink, ditolak. Di paket dependency, jalur dihitung dari folder
+  paket itu. `hex dev` ikut memuat ulang kalau file itu berubah.
+- **Keputusan (Damaera, 2026-12-12):** seperti usulan: 1 (a)
+  `Fs.embedText` dan `Fs.embedBytes`; 2 (a) 16 MiB per file; rincian 3
+  semuanya.
+- **Status:** diputuskan (Damaera, 2026-12-12). Dibangun di T447

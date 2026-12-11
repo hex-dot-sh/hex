@@ -1826,13 +1826,36 @@ T447 checker dan build, T448 hanya `hex-cli`, T449 pesan checker.
     template beberapa baris (dengan ``\` `` dan `\${`) dan fungsi
     `lines` dihapus; golden `design` tidak berubah. `hello` dan
     `errors` di landing page dipindah ke `samples/` oleh T447.
-- [ ] **T447: Isi file saat compile** (D326). Menurut keputusannya:
+- [x] **T447: Isi file saat compile** (D326). Menurut keputusannya:
   jalur literal dari folder paket, dibaca saat build. Test: e2e dengan
   kedua backend untuk teks dan byte; snapshot error (file tidak ada,
   jalur bukan literal, jalur keluar dari paket), semuanya menunjuk
   panggilannya; mengubah file meng-compile ulang pemakainya
   (`HEX_BUILD_STATS`); `hex publish` membawa filenya; program di landing
   page dibaca dari `samples/` dan test pembandingnya dihapus.
+
+  Catatan hasil (2026-12-12), keputusan D346:
+  - **Bahasa:** `Fs.embedText(path)` dan `Fs.embedBytes(path)` di
+    `lib/hex/Fs.hex`, juga dalam bentuk `"x"->Fs.embedText`. Checker
+    (`check/embed.rs`) mencatat setiap panggilan; jalur harus string
+    atau template tanpa `${ }`, tidak absolut dan tidak keluar lewat
+    `..`. Menyebut fungsinya tanpa memanggil juga error.
+  - **Build:** `hex build` dan `hex test` (`hex-cli/src/embeds.rs`)
+    membaca file dari folder `hex.toml` paket file pemanggilnya (atau
+    folder file itu sendiri tanpa paket) dan melaporkan di panggilannya:
+    file tidak ada, folder, bukan UTF-8 untuk `embedText`, lebih dari
+    16 MiB (dengan ukurannya), dan symlink yang keluar dari paket.
+    Isinya menjadi objek statis berbentuk string (`Program.strings`
+    sekarang byte, jadi `embedBytes` boleh berisi apa saja); kode yang
+    memakainya menyebut objek itu, bukan isinya, jadi file yang berubah
+    tidak meng-compile ulang fungsi apa pun (cache D69 tetap kena).
+  - **`hex dev`** ikut mengawasi file yang dibaca build terakhir, juga
+    yang belum ada. **`hex publish`** memasukkan file yang disebut di
+    token sumber `src/` (bukan di komentar) ke arsip; paket dependency
+    membaca dari foldernya sendiri.
+  - **`site/web`:** `Landing.hello` dan `Landing.errors` sekarang
+    `Fs.embedText("samples/...")`; fungsi `lines` dan test
+    pembandingnya dihapus; golden situs tidak berubah.
 - [x] **T448: `hex new` dan `hex init`** (D327). Menurut keputusannya.
   Test: e2e yang membuat paket lalu menjalankan `hex build`, `hex test`
   dan `hex fmt --check` di dalamnya, untuk program dan `--lib`; snapshot

@@ -155,6 +155,13 @@ pub fn publish(
     let tmp = pkg_dir.join(format!("{version}.tar.gz.partial"));
     let _ = std::fs::remove_file(&tmp);
     let mut files = package_files(dir, parsed.native.as_deref())?;
+    // The files the sources read when building (T447, D326).
+    for rel in embedded_files(dir, &files) {
+        if !files.contains(&rel) {
+            files.push(rel);
+        }
+    }
+    files.sort();
     // A package that took lines from its workspace goes into the archive
     // with those lines written out: the archive has no workspace (T189).
     let toml_stage = pkg_dir.join(format!("{version}.stage"));
@@ -1961,6 +1968,71 @@ fn package_files(package: &Path, native: Option<&str>) -> Result<Vec<String>, St
     }
     files.sort();
     Ok(files)
+}
+
+/// The files of the package in `dir` that its sources in `files` read
+/// when building, with `Fs.embedText("x")`, `Fs.embedBytes("x")` and
+/// `"x"->Fs.embedText`, as `hex publish` puts them in the archive (D326,
+/// T447). They are found in the tokens, so a call in a comment is not
+/// one; a path that is not a file in the package is left out, as the
+/// build reports it.
+fn embedded_files(dir: &Path, files: &[String]) -> Vec<String> {
+    use hex_syntax::TokenKind as K;
+    let Ok(root) = dir.canonicalize() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for rel in files {
+        if !(rel.starts_with("src/") && rel.ends_with(".hex")) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(dir.join(rel)) else {
+            continue;
+        };
+        let file = hex_syntax::SourceFile::new(rel.as_str(), text);
+        let tokens = hex_syntax::lex(&file).tokens;
+        let is = |i: usize, kind: K, text: Option<&str>| {
+            tokens.get(i).is_some_and(|t| {
+                t.kind == kind && text.is_none_or(|text| file.slice(t.span) == text)
+            })
+        };
+        let embed = |i: usize| {
+            is(i, K::UpperIdent, Some("Fs"))
+                && is(i + 1, K::Dot, None)
+                && (is(i + 2, K::LowerIdent, Some("embedText"))
+                    || is(i + 2, K::LowerIdent, Some("embedBytes")))
+        };
+        let literal = |i: usize| is(i, K::String, None) || is(i, K::Template, None);
+        for i in 0..tokens.len() {
+            let at = if embed(i) && is(i + 3, K::LParen, None) && literal(i + 4) {
+                i + 4
+            } else if literal(i) && is(i + 1, K::Arrow, None) && embed(i + 2) {
+                i
+            } else {
+                continue;
+            };
+            let path = hex_syntax::unquote(file.slice(tokens[at].span));
+            let mut parts: Vec<&str> = Vec::new();
+            let mut above = false;
+            for part in path.split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => above |= parts.pop().is_none(),
+                    _ => parts.push(part),
+                }
+            }
+            if path.starts_with('/') || parts.is_empty() || above {
+                continue;
+            }
+            let rel = parts.join("/");
+            let inside = (dir.join(&rel).canonicalize())
+                .is_ok_and(|real| real.starts_with(&root) && real.is_file());
+            if inside && !found.contains(&rel) {
+                found.push(rel);
+            }
+        }
+    }
+    found
 }
 
 fn tar_create(

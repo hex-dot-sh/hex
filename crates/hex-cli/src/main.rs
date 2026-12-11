@@ -15,6 +15,7 @@ mod cli;
 mod db;
 mod dev;
 mod doc;
+mod embeds;
 mod fetch;
 mod fmt;
 mod html_to_hex;

@@ -1,51 +1,17 @@
 // The landing page of hex.sh, `/` (WEB11). The pitch and the six ideas are
 // Damaera's (2026-12-02); "Easy to check" is the direction of
 // `docs/plan-formal.md`, a draft, so it says "built for", not "does". The
-// rest is in the spec (`docs/spec/overview.md`), and the two programs are the files of
-// `samples/`, which `docs_site_builds` compiles and a test of the site
-// compares with the text here.
+// rest is in the spec (`docs/spec/overview.md`), and the two programs are the
+// files of `samples/`, read when the site is built (T447), which
+// `docs_site_builds` compiles.
 
 open Html
 
-let lines = (all: array<string>): string => `${Array.join(all, "\n")}\n`
-
 /** `samples/hello.hex`: a web server in one file. */
-pub let hello = lines([
-  "// A web server in one file: `hex build hello.hex`, then `./hello`.",
-  "let app = Http.router()",
-  "  ->Http.get(\"/\", _ => Ok(Http.text(\"Hello from Hex\")))",
-  "  ->Http.get(\"/hi/:name\", req => Ok(Http.text(`Hi, ${Http.param(req, \"name\")}!`)))",
-  "",
-  "pub let main = (_args: array<string>): result<unit, Error.t> => {",
-  "  Console.log(\"listening on :8080\")",
-  "  Http.serve(app, ~port=8080)->Error.context(\"serving\")?",
-  "  Ok()",
-  "}",
-])
+pub let hello = Fs.embedText("samples/hello.hex")
 
 /** `samples/errors.hex`: failure as a value, and `?`. */
-pub let errors = lines([
-  "@deriving(From)",
-  "type loadError = ReadFailed(Fs.fsError) | NotANumber(string)",
-  "",
-  "// `?` returns the error early, made a loadError by `From`.",
-  "let readPort = (path: string): result<int, loadError> => {",
-  "  let text = Fs.readText(path)?",
-  "  switch Int.parse(String.trim(text)) {",
-  "  | Some(port) => Ok(port)",
-  "  | None => Error(NotANumber(text))",
-  "  }",
-  "}",
-  "",
-  "pub let main = (_args: array<string>): result<unit, Error.t> => {",
-  "  switch readPort(\"port.txt\") {",
-  "  | Ok(port) => Console.log(`port ${port}`)",
-  "  | Error(ReadFailed(_)) => Console.log(\"no port.txt\")",
-  "  | Error(NotANumber(text)) => Console.log(`not a port: ${text}`)",
-  "  }",
-  "  Ok()",
-  "}",
-])
+pub let errors = Fs.embedText("samples/errors.hex")
 
 let code = (~title: string, source: string) =>
   Aurelle.Code.block(~title, ~lang="hex", [Highlight.forLanguage("hex", source)])

@@ -1665,18 +1665,6 @@ let testTheStyleSheetIsServedAsCss = () => {
   Ok()
 }
 
-// WEB11: the programs on the landing page are the files of `samples/`, which
-// `docs_site_builds` compiles, so the page shows code that builds.
-let testTheSamplesOfTheLandingPageAreTheFiles = () => {
-  for (file, shown) in [("samples/hello.hex", Landing.hello), ("samples/errors.hex", Landing.errors)] {
-    switch Fs.readText(file) {
-    | Ok(text) => Test.equal((file, shown), (file, text))
-    | Error(_) => Test.fatal(`cannot read ${file}: run the tests from site/web/`)
-    }
-  }
-  Ok()
-}
-
 // WEB12: `/install` is the Markdown of `content/install.md`, its code
 // coloured, and a missing file is a page that says which.
 let testTheInstallPageIsTheMarkdownOfItsFile = () => {
