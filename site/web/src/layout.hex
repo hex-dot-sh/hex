@@ -68,14 +68,17 @@ let contentsLinks = (contents: array<Spec.entry>) =>
   }
 
 // The link of the header that a page of the documentation is under, from
-// its address.
+// its address: the tour and the project are under Learn, the overview and
+// the reference under Language, the library text, the modules and the guides
+// under Library. A page that is under none (`/docs`) gets `Routes.Docs`,
+// which the header does not have, so no link is marked.
 let sectionOf = (here: string): Routes.t =>
-  if here->String.startsWith("/std") && !(here->String.startsWith("/stdlib")) {
-    Routes.StdIndex
-  } else if here->String.startsWith("/reference") {
-    Routes.Reference
-  } else if here->String.startsWith("/learn") {
+  if here->String.startsWith("/learn") {
     Routes.Learn
+  } else if here->String.startsWith("/reference") || here->String.startsWith("/overview") {
+    Routes.Reference
+  } else if here->String.startsWith("/std") || here->String.startsWith("/guides") {
+    Routes.StdIndex
   } else {
     Routes.Docs
   }

@@ -15,10 +15,9 @@
 <header class="au-header">
 <nav class="au-nav" aria-label="Site">
 <a class="au-nav__brand" href="/">Hex</a>
-<a class="au-nav__link" href="/docs">Docs</a>
+<a class="au-nav__link" href="/learn">Learn</a>
 <a class="au-nav__link" href="/reference" aria-current="page">Language</a>
 <a class="au-nav__link" href="/std">Library</a>
-<a class="au-nav__link" href="/design">Design</a>
 <div class="au-nav__end">
 <form class="search" role="search" action="/std/all" method="get">
 <label for="search-q">Search</label>

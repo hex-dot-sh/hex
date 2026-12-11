@@ -243,6 +243,42 @@ let testOnlyAProgramIsLabelledChecked = () => {
   Ok()
 }
 
+// ---- The header and /docs (LRN3) ---------------------------------------------
+
+let testTheDocsPageLeadsToTheThreeWaysIn = () => {
+  withFiles(app => {
+    let html = get(app, "/docs")->Http.Response.text
+    Test.equal(html->String.includes("<h1>Documentation</h1>"), true)
+    // One heading for each way, the same three as the header.
+    for way in ["/learn\">Learn", "/reference\">Language", "/std\">Library"] {
+      Test.equal(html->String.includes(`<h2><a href="${way}</a></h2>`), true)
+    }
+    // And the books that sit under them.
+    for place in ["/overview", "/stdlib", "/std/all"] {
+      Test.equal(html->String.includes(`href="${place}"`), true)
+    }
+  })
+  Ok()
+}
+
+let testThePageOfAWayIsMarkedInTheHeader = () => {
+  withFiles(app => {
+    let marked = (path: string, label: string) =>
+      get(app, path)
+      ->Http.Response.text
+      ->String.includes(`aria-current="page">${label}</a><a class="au-nav__link"`)
+        || get(app, path)->Http.Response.text->String.includes(`aria-current="page">${label}</a><div class="au-nav__end">`)
+    Test.equal(marked("/learn/first", "Learn"), true)
+    Test.equal(marked("/learn/project/start", "Learn"), true)
+    Test.equal(marked("/reference", "Language"), true)
+    Test.equal(marked("/overview", "Language"), true)
+    Test.equal(marked("/std/Array", "Library"), true)
+    Test.equal(marked("/stdlib", "Library"), true)
+    Test.equal(marked("/guides/web", "Library"), true)
+  })
+  Ok()
+}
+
 // ---- Search and build ------------------------------------------------------------
 
 let testTheSearchFindsLessonsStepsAndGuides = () => {

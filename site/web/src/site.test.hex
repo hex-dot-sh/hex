@@ -143,7 +143,7 @@ let expectPage = (
 
 let testEveryRouteAnswers = () => {
   withSmallSpec(app => {
-    expectPage(app, Routes.Docs, "<h1>Hex</h1>")
+    expectPage(app, Routes.Docs, "<h1>Documentation</h1>")
     expectPage(app, Routes.Home, "Failure is a value")
     expectPage(app, Routes.Install, "<h1 id=\"install\">Install</h1>")
     expectPage(app, Routes.Overview, "<h1>Tiny overview</h1>")
@@ -200,11 +200,22 @@ let testAChapterPageHasTheFrame = () => {
     Test.equal(home->String.includes(`<a class="au-nav__link" href="/std">Library</a>`), true)
     Test.equal(home->String.includes(`<main class="docs">`), true)
     Test.equal(home->String.includes(`<a class="au-nav__link" href="/reference">Language</a>`), true)
-    // The docs home is under "Docs" in the header.
+    // The header has the three ways in, in this order, and nothing else
+    // (D304 (a), D313): no Play, and Design is in the footer.
     Test.equal(
-      home->String.includes(`<a class="au-nav__link" href="/docs" aria-current="page">Docs</a>`),
+      home->String.includes(`<a class="au-nav__link" href="/learn">Learn</a><a class="au-nav__link" href="/reference">Language</a><a class="au-nav__link" href="/std">Library</a>`),
       true,
     )
+    Test.equal(home->String.includes("Play"), false)
+    let header = String.split(home, "</header>")->Array.get(0)->Option.getOr("")
+    Test.equal(header->String.includes("/design"), false)
+    Test.equal(header->String.includes("/docs"), false)
+    Test.equal(
+      home->String.includes(`<a class="au-link" href="/design">Design system</a>`),
+      true,
+    )
+    // The docs home is under none of them: no link is marked.
+    Test.equal(header->String.includes("aria-current"), false)
     let page = ask(
       app,
       Routes.ReferenceChapter({chapter: "1-lexical-structure"}),

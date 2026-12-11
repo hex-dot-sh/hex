@@ -17,8 +17,8 @@ referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
 | --- | --- |
 | `/` | `Routes.Home` (landing page, `src/landing.hex`; WEB11) |
 | `/install` | `Routes.Install` (Markdown `content/install.md`, digambar seperti halaman bab; WEB12) |
-| `/docs` | `Routes.Docs` (beranda dokumentasi; dulu `/`, D288 (b)) |
-| `/design` | `Routes.Design` (semua komponen design system Aurelle, `src/design.hex`; WEB9) |
+| `/docs` | `Routes.Docs` (pusat dokumentasi: Learn, Language dan Library masing-masing dengan satu kalimat dan tautannya; dulu `/`, D288 (b); LRN3) |
+| `/design` | `Routes.Design` (semua komponen design system Aurelle, `src/design.hex`; WEB9; tautannya di footer) |
 | `/aurelle.css` | `Routes.Stylesheet` (stylesheet Aurelle dan warna pewarna situs, ditulis `Html.Css`, `src/stylesheet.hex`; file seperti `search.json`, bukan halaman) |
 | `/learn` | `Routes.Learn` (tour: daftar pelajaran dan tautan ke proyek; LRN1) |
 | `/learn/:lesson` | `Routes.Lesson({lesson})` (satu file `content/learn/NN-slug.md`) |
@@ -308,11 +308,11 @@ memberi `<span class="tok-...">` untuk pagar `hex`, `hex ignore` dan
 
 Semua halaman memakai design system Aurelle (`site/aurelle`, D290):
 `src/frame.hex` adalah bingkai setiap halaman (`head` dengan font dan
-`/aurelle.css`, header dengan pill dan kotak cari, `main`, footer), dan
+`/aurelle.css`, header dengan pill (Learn, Language, Library; D304 (a), D313: tanpa Play, dan Docs serta Design ada di footer) dan kotak cari, `main`, footer), dan
 `src/layout.hex` adalah grid dokumentasi di dalamnya (kolom samping, "On
 this page", isi sebagai `Aurelle.Prose`). Aturan khusus dokumentasi (grid,
 kotak cari dan hasilnya, pager, daftar modul, item) ada di
 `src/stylesheet.hex`, ditulis dengan `Html.Css`; tidak ada file CSS yang
-ditulis tangan (`public/style.css` dihapus di WEB10). Di layar ponsel pill
+ditulis tangan (`public/style.css` dihapus di WEB10). `Layout.sectionOf` menandai satu tautan header menurut alamat halaman: `/learn` Learn; `/overview` dan `/reference` Language; `/std`, `/stdlib` dan `/guides` Library; halaman lain (`/docs`, `/install`, `/design`) tidak menandai apa pun. Di layar ponsel pill
 header membungkus dan kotak cari mendapat barisnya sendiri.
 Halaman bab memakainya sejak DOC8.

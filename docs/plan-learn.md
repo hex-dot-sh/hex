@@ -143,9 +143,13 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   gagal menyebut file, baris dan pagar, pembaca pagar); label di
   `Pages.codeBlock` untuk halaman `content/` saja; `hex file=` dan
   `hex ignore` diatur di README `site/web`.
-- [ ] **LRN3: Header dan `/docs`** (D304, D313): Learn, Language dan
+- [x] **LRN3: Header dan `/docs`** (D304, D313): Learn, Language dan
   Library di header, tanpa Play; Design ke footer, `/docs` menjadi pusat
-  dengan tiga jalan itu.
+  dengan tiga jalan itu. Selesai 2026-12-11: header Learn, Language,
+  Library; `/docs` berjudul "Documentation" dengan tiga jalan; footer
+  berisi Docs dan Design system; `Layout.sectionOf` menandai halaman
+  `/overview` di bawah Language dan `/stdlib` dan `/guides` di bawah
+  Library (penempatan panduan ikut D342). `hex test` di `site/web`: 103.
 - **LRN4: `/play`** batal (D313, 2026-12-02): tidak ada playground dulu,
   jadi tidak ada halaman `/play` dan tidak ada alamat itu di route.
   Semula (D306 (a)): halaman yang jujur tentang status playground,

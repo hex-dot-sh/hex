@@ -7,27 +7,44 @@
 
 open Html
 
-/** The start of the documentation, at `/docs`. */
+/**
+The start of the documentation, at `/docs` (D304 (a), LRN3): the three ways
+into it, the ones of the header, each with a sentence and where it leads.
+*/
 pub let home = () =>
   Layout.page(
-    ~title="Home",
+    ~title="Documentation",
     ~side=[],
     [
-      h1([], [text("Hex")]),
+      h1([], [text("Documentation")]),
+      p([], [text("Learn Hex, look up the language, or look up the library.")]),
+      h2([], [Layout.routeLink("Learn", Routes.Learn)]),
       p(
         [],
-        [text("Documentation for the Hex language and its standard library.")],
+        [
+          text("Short lessons, one idea each, then a small web app built step by step. Start with "),
+          Layout.routeLink("the lessons", Routes.Learn),
+          text("."),
+        ],
       ),
-      ul(
+      h2([], [Layout.routeLink("Language", Routes.Reference)]),
+      p(
         [],
         [
-          li([], [Layout.routeLink("Overview", Routes.Overview)]),
-          li([], [Layout.routeLink("Language reference", Routes.Reference)]),
-          li([], [Layout.routeLink("Library text", Routes.Stdlib)]),
-          li(
-            [],
-            [Layout.routeLink("Standard library modules", Routes.StdIndex)],
-          ),
+          text("The reference for the language: types, traits, modules, errors, concurrency and packages. "),
+          Layout.routeLink("The overview", Routes.Overview),
+          text(" is the short version."),
+        ],
+      ),
+      h2([], [Layout.routeLink("Library", Routes.StdIndex)]),
+      p(
+        [],
+        [
+          text("Every module of the standard library, with signatures and docs, and "),
+          Layout.routeLink("the text", Routes.Stdlib),
+          text(" about how it is put together. "),
+          Layout.routeLink("All items", Routes.StdAll),
+          text(" lists each one by name."),
         ],
       ),
     ],
