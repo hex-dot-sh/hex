@@ -21,6 +21,41 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 The type after the parameters, `: int`, is what the function returns. The body is one expression, and its value is the result.
 
+## You may leave the types out
+
+The types above are optional. Hex works them out from the body.
+
+```hex
+let add = (a, b) => a + b
+
+let double = x => x * 2
+
+let describe = (name, ~times=1) => `${name} x${times}`
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(add(2, 3))
+  Console.log(add(1.5, 2.0))
+  Console.log(double(21))
+  Console.log(describe("tea"))
+  Console.log(describe("tea", ~times=3))
+  Ok()
+}
+```
+
+```text
+5
+3.5
+42
+tea x1
+tea x3
+```
+
+`add` has no types, and it works on `int` and on `float`. The `+` in its body asks only that both values are numbers of one type. Hex keeps `add` general, and each call gets the type it needs. A later lesson on generics explains how.
+
+`describe` shows the other direction. The default `1` tells Hex that `~times` is an `int`.
+
+Write the types when they help a reader: on a function other files use, or when you want the compiler to check your intent. Leave them out for short helpers.
+
 ## Labeled arguments
 
 A parameter that starts with `~` has a label. The caller writes the label, so the call says what each value is.
