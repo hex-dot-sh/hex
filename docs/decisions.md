@@ -188,6 +188,7 @@ Masih di sini (2026-11-14):
 | D339 | diputuskan | Damaera 2026-12-11, sesuai usulan; tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
 | D340 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`): perubahan nyata di contoh `order`, run hijau tanpa keluaran test, `~expect`, `~neverAccepted`, `~column`, aturan langkah diterima sebagai pola di skill; `~x=?v` dan run setiap keadaan ditunda |
 | D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
+| D342 | diputuskan | Damaera 2026-12-12, semua sesuai usulan; model desain Hex yang diperiksa `Formal` (`docs/plan-model.md`): `models/<nama>/`, gerbang e2e di `cargo test`, kepala file runtime menyebut modelnya, bug dari model menjadi tugas `MD`, model replikasi (MD4) sebelum T432 |
 
 ---
 
@@ -13363,3 +13364,68 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   kosong berarti tidak ada; 2 (a), yang pertama dipakai. Rincian lain
   sesuai usulan.
 - **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T419
+
+## [2026-12-11] D342. Model desain Hex yang diperiksa `Formal` (`docs/plan-model.md`)
+- **Konteks:** Damaera (2026-12-11): Hex perlu formal verification, dan
+  yang diperiksa adalah desainnya, dengan `Formal` dan `hex` yang sudah
+  terpasang. Sketsa `sketch/shared-lock/` (belum di-commit) memodelkan
+  kunci sel `Shared` (D321) dan menemukan wakeup yang hilang saat waiter
+  yang dibangunkan dengan `FREED` dibatalkan bersamaan (angka dan jejak di
+  `docs/plan-model.md`, "Titik awal"). Spec dan `docs/plan-formal.md` tidak
+  menyebut model desain Hex sendiri; `docs/plan-formal.md` hanya untuk
+  aturan produk program Hex. Daftar model dan tugasnya ada di
+  `docs/plan-model.md` (draf); yang di bawah adalah yang perlu diputuskan.
+- **(a) Letak model.**
+  - (1) `models/<nama>/` di akar repo, satu paket Hex per model,
+    seperti `examples/formal/`.
+  - (2) Di samping kodenya: `crates/hex-runtime/models/<nama>/`. Model
+    komponen (D149) dan migration tidak masuk runtime, jadi letaknya
+    terbelah.
+  - (3) `docs/models/`, sebagai dokumen.
+  - **Usulan:** (1): satu tempat untuk semua desain, dan gerbangnya satu.
+- **(b) Gerbang.**
+  - (1) Test e2e `crates/hex-cli/tests/models.rs` menjalankan `hex test`
+    di setiap model dengan `hex` hasil build, bagian `cargo test`, seperti
+    `formal.rs` untuk `examples/formal/`. Sketsa: 2 detik untuk tiga run.
+  - (2) Skrip sendiri (seperti `bench/check.sh`), dijalankan di akhir fase.
+  - **Usulan:** (1). Model yang ternyata lambat diberi `~maxDepth` di
+    gerbang dan run penuhnya di skrip, dengan persetujuan (aturan keras 2
+    skill `hex-formal`).
+- **(c) Menjaga model tetap sama dengan kode.**
+  - (1) Kepala file runtime yang dimodelkan menyebut modelnya, dan aturan
+    kerja: tugas yang mengubah fungsi yang dimodelkan mengubah modelnya
+    dulu.
+  - (2) (1), ditambah test yang gagal kalau file yang dimodelkan berubah
+    sesudah commit terakhir modelnya. Gagal juga untuk perubahan yang
+    tidak menyentuh desainnya.
+  - **Usulan:** (1).
+- **(d) Bug yang ditemukan model.**
+  - (1) Menjadi tugas di `docs/plan-model.md`, di fase modelnya, dengan
+    jejaknya. Model "seperti ditulis" tetap ada dengan `~expect` (D340
+    (c), FV35; sebelum FV35 ada, lewat `Formal.problems` di fungsi
+    `test...`) sampai perbaikannya masuk, lalu dibuang.
+  - (2) Menjadi butir R di rencana milestone yang sedang berjalan.
+    `docs/plan-m7.md` tidak punya bagian "Perbaikan di luar fase".
+  - **Usulan:** (1).
+- **(e) Awalan tugas.** `MD` (model desain); `FV`, `DOC`, `LRN`, `WEB`, `R`
+  dan `B` sudah dipakai.
+- **(f) Urutan, dan replikasi.** T432–T434 (`docs/plan-m7.md` F7, D334)
+  belum dimulai.
+  - (1) F1 (kunci `Shared` dan perbaikannya), lalu F2 (model replikasi)
+    sebelum T432, lalu F3; T432 menunggu MD4.
+  - (2) F2 tidak menahan T432; modelnya ditulis bersamaan.
+  - **Usulan:** (1): mengubah desain replikasi sebelum kodenya paling
+    murah, dan D334 penuh dengan aturan yang bisa dipatahkan urutan
+    (posisi dalam transaksi yang sama, checkpoint ditahan selama
+    menyalin, frame penulis lain).
+- **Yang harus diubah kalau diputuskan:** `docs/plan-model.md` (status);
+  `docs/plan-m7.md` F7 (catatan bahwa T432 menunggu MD4, kalau (f) (1));
+  `docs/roadmap.md` (rencana ini disebut, seperti `docs/plan-formal.md`).
+- **Keputusan (Damaera, 2026-12-12):** semua sesuai usulan: (a) (1),
+  `models/<nama>/` di akar repo; (b) (1), test e2e `models.rs` di `cargo
+  test`; (c) (1), kepala file runtime menyebut modelnya, dan tugas yang
+  mengubah desain mengubah modelnya dulu; (d) (1), bug dari model menjadi
+  tugas di `docs/plan-model.md`; (e) awalan `MD`; (f) (1), F1, lalu F2
+  sebelum T432, lalu F3.
+- **Status:** diputuskan (Damaera, 2026-12-12). Dibangun di
+  `docs/plan-model.md` (MD2 dan seterusnya).

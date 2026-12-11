@@ -1874,6 +1874,10 @@ tidak sepadan, fase ini berakhir di keputusannya dengan alasan tertulis,
 dan itu ditanyakan dulu. Ditanyakan di T431: fase ini lanjut (D334 (l),
 Damaera 2026-12-05).
 
+T432 menunggu MD4 di `docs/plan-model.md` (D342 (f), Damaera
+2026-12-12): desain D334 diperiksa sebagai model `Formal` dulu, dan
+pertanyaan yang ditemukan model dijawab sebelum kodenya.
+
 - [x] **T431: Percobaan dan bentuk replikasi,** sebelum kode, seperti
   T246, dimulai dari catatan T246 di D198. Program kecil di luar repo.
   Dicatat sebagai keputusan dan ditanyakan:

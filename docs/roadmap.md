@@ -178,6 +178,13 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   modul inti `Doc` (`@deriving(Doc)`, `Doc.of`), dan `~statusDoc`,
   `~actionDoc`, `~errorDoc` di `Formal.verify`, yang artinya tampil
   di halaman spec, `--json` dan pemain.
+- Desain Hex yang diperiksa `Formal` (`docs/plan-model.md`, disetujui
+  2026-12-12; D342): protokol runtime, server dan replikasi ditulis
+  sebagai model kecil dalam Hex di `models/`, dijalankan `cargo test`.
+  Terpisah dari milestone, tugas berawalan `MD`. Sketsa pertamanya,
+  kunci sel `Shared` (D321), menemukan wakeup yang hilang saat waiter
+  yang dibangunkan dibatalkan bersamaan (MD2, MD3); model replikasi
+  Turso (MD4) ditulis sebelum T432.
 - Modul bawaan `Markdown` (D192): CommonMark + GFM lewat `pulldown-cmark`,
   dengan tipe `Markdown.t` dan `Markdown.toHtml` ke `Html.t`; spec-nya
   di stdlib §6 (DOC2). Dimajukan ke rencana dokumentasi (DOC2–DOC4,
