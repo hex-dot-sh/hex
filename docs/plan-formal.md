@@ -2422,6 +2422,31 @@ terdalam tiap bug.
 - [ ] **FV41: `hex fmt` memotong klausa `where`** yang membuat baris
   lewat 80 kolom. Bukti: dicoba 2026-12-11, baris 81 dan 87 kolom
   dibiarkan. Cek: test format, idempoten.
+- [x] **FV42: Judul app di pemain** (D343 (b)). Bukti: bilah samping
+  hanya `hex verify --play`, tanpa nama paket. Cek: snapshot halaman
+  dengan nama paket di bilah samping dan `<title>`.
+
+  Catatan hasil FV42 (2026-12-11): `hex verify --play` memberi pemain
+  nama paket (anggota dengan `-p`) lewat `HEX_VERIFY_PLAY_NAME`, seperti
+  port; `appName` di `FormalPlay` membacanya. Bilah samping menulis nama
+  itu besar di atas `hex verify --play` yang redup, dan `<title>` setiap
+  halaman `judul - nama paket` (tanpa nama, seperti dulu). Spec stdlib §7
+  (`hex verify --play`) menyebutnya.
+  - **Test:** `hex_verify_play_serves_a_player_of_each_model_check`
+    memeriksa `<title>Models - formal-play</title>` dan bilah sampingnya;
+    empat snapshot `play_*` hanya berubah di baris itu.
+  - **Cek:** `cargo test` penuh di macOS, `cargo fmt`, `cargo clippy`.
+- [ ] **FV43: Pohon langkah di Play** (D343 (a)). Bukti: Play
+  menampilkan semua aksi, juga yang ditolak (164 kelompok di
+  contoh-mail sebelum FV38). Cek: snapshot Play contoh `order` dengan
+  pohon; cabang di simpul yang sudah lewat menuju jejak bercabang; aksi
+  yang ditolak ada di tab Map.
+- [ ] **FV44: Peta `~screen`** (D343 (c)). Bukti: model akar gabungan
+  hanya bisa digambar lengkap (semua `~views`). Cek: contoh `jsonstore`
+  `App` memberi `~screen`; `/` pemain dibuka dengan peta layar itu,
+  simpulnya tautan ke halaman model modul yang sama namanya, label panah
+  konstruktor terakhir; `hex verify`, golden `.spec` dan `--json` tidak
+  berubah.
 
 **FV28 tidak dikerjakan sekarang.** Pemain lewat server sudah jalan
 untuk 387 ribu keadaan, dan model nyata terkecil yang berguna (233 ribu

@@ -189,6 +189,7 @@ Masih di sini (2026-11-14):
 | D340 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`): perubahan nyata di contoh `order`, run hijau tanpa keluaran test, `~expect`, `~neverAccepted`, `~column`, aturan langkah diterima sebagai pola di skill; `~x=?v` dan run setiap keadaan ditunda |
 | D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
 | D342 | terbuka | rincian `~expect`, `~neverAccepted`, `~column` (FV35–FV37, D340) |
+| D343 | diputuskan | Damaera 2026-12-11; pemain: pohon langkah yang bisa diklik, judul app dari nama paket, peta tingkat tinggi lewat `~screen` (FV42–FV44) |
 
 ---
 
@@ -13424,3 +13425,51 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   (A), (b3) (B), (b4) seperti tertulis, (c1) dan (c2) seperti tertulis.
 - **Status:** terbuka (2026-12-11), menunggu Damaera. FV35–FV37 menunggu
   ini.
+
+## [2026-12-11] D343. Pemain: judul app, pohon langkah, peta `~screen` (FV42–FV44)
+- **Konteks:** Damaera (2026-12-11), sesudah memakai pemain: "untuk next
+  step, hanya nampilin yang bisa dipilih saja atau jadi sebuah click
+  able tree, start -> click A -> [opsi 1] [opsi 2] [opsi 3]"; "harus ada
+  judul app nya"; dan untuk model akar gabungan (`App` dari `Session`,
+  `Billing`, `Dashboard`) "ga perlu di tampilin semua nya, cukup high
+  level view, misal Session -> [sign in] -> Dashboard". Ditanya balik,
+  dijawab: (a) pohon penuh, (b) di pemain saja, (c) lewat fungsi
+  `~screen` baru.
+- **(a) Pohon langkah (FV43).** Tab Play memakai pohon menggantikan
+  strip jejak dan bagian aksi: `start` lalu tiap langkah jejak, dan di
+  bawah setiap simpul aksi yang diterima `step` di keadaan itu sebagai
+  cabang; yang diambil jejak ditandai, yang lain tautan ke cabang baru
+  (langkah sebelumnya ditambah aksi itu). Simpul yang sudah lewat
+  dilipat (`<details>`, dibuka untuk melihat cabangnya), simpul tempat
+  halaman berdiri terbuka dengan pilihannya. Cabang dikelompokkan per
+  konstruktor seperti FV38. Usul sesi: aksi yang ditolak dan yang panik
+  tidak di pohon; bagian aksi lengkap (FV38, dengan galat dan artinya)
+  pindah ke tab Map untuk keadaan halaman, dan aksi yang panik tetap
+  disebut di pohon (itu masalah). Navigasi awal/mundur/maju/akhir dan
+  "step 2 of 3" tetap.
+- **(b) Judul app (FV42).** `hex verify --play` memberi tahu pemain nama
+  paket (`name` di `hex.toml`, juga untuk anggota workspace lewat `-p`);
+  bilah samping memakainya sebagai judul di atas `hex verify --play`,
+  dan `<title>` setiap halaman `judul model · nama paket`. Mengubah
+  kalimat spec "The player is not told the package's name".
+- **(c) `~screen` (FV44).** `~screen: 's => string=?` di `verify` dan
+  `sample`: nama "layar" sebuah keadaan, peta tingkat tinggi untuk model
+  akar gabungan. Hanya pemain yang menggambarnya (`hex verify`, golden
+  `.spec` dan `--json` tidak berubah). Usul sesi: digambar seperti view
+  (D267 (z): hanya langkah yang mengganti layarnya, tanpa panah ke diri
+  sendiri), tapi labelnya konstruktor terakhir aksi (`Login`, bukan
+  `Browser OnSession Login`), dengan jalur lengkap dan artinya sebagai
+  tooltip. Kalau ada `~screen`: tab Play kanan menampilkan peta layar
+  dengan layar sekarang ditandai, dan diagram `~status`/`~views` dilipat
+  di bawahnya; keadaan menyebut layar paling atas; tab Map menaruh panel
+  layar pertama. Tanpa `~screen` semua seperti sekarang.
+  Diperjelas Damaera (2026-12-11): "harusnya awalnya kita dikasih view
+  highlevelnya, App.hex? terus kita bisa ngeklik session/dashboard,
+  dimana nanti pindah ke session/dashboard model page sendiri". Jadi
+  halaman awal `/` pemain dibuka dengan peta layar model yang memberi
+  `~screen` (yang pertama, kalau ada beberapa), kartu model di bawahnya
+  terlipat; simpul peta yang namanya sama dengan modul sebuah model check
+  adalah tautan ke halaman model itu (yang pertama di modul itu), simpul
+  lain teks biasa.
+- **Status:** diputuskan (a), (b), (c) oleh Damaera 2026-12-11; rincian
+  "usul sesi" di atas belum dibantah.

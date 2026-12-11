@@ -205,6 +205,8 @@ let style = [
   "nav.side { background: var(--soft); border-right: 1px solid var(--line); padding: 1rem .75rem;",
   "  position: sticky; top: 0; height: 100vh; overflow-y: auto; box-sizing: border-box; }",
   "nav.side .brand { margin: 0 .5rem .75rem; }",
+  "nav.side .brand .app { display: block; font-size: 1.15rem; }",
+  "nav.side .brand .dim { font-size: .8rem; }",
   "nav.side .mod { color: var(--dim); font-size: .8rem; margin: 1rem .5rem .25rem; }",
   "nav.side ul { list-style: none; padding: 0; margin: 0; }",
   "nav.side a { display: flex; justify-content: space-between; gap: .5rem; padding: .2rem .5rem;",
@@ -355,9 +357,17 @@ let titled = (tip: option<string>): array<Attr.t> =>
   | None => []
   }
 
-// The side bar of every page (FV29): the player's name, a link to `/`, and
-// each model check under its module, the one shown (`current`, a slug, or
-// "/" for the list) marked.
+// The name of the package played, which `hex verify --play` passes in
+// `HEX_VERIFY_PLAY_NAME` (FV42, D343 (b)), or `None` when it is not given.
+let appName = (): option<string> =>
+  switch Env.get("HEX_VERIFY_PLAY_NAME") {
+  | Some(name) if name != "" => Some(name)
+  | _ => None
+  }
+
+// The side bar of every page (FV29): the package's name and the player's,
+// a link to `/`, and each model check under its module, the one shown
+// (`current`, a slug, or "/" for the list) marked.
 let sideBar = (all: array<listed>, current: string): Html.t => {
   let mut modules = []
   for l in all {
@@ -391,10 +401,21 @@ let sideBar = (all: array<listed>, current: string): Html.t => {
   Html.nav(
     [Html.class("side"), Attr.aria("label", "Models")],
     [
-      Html.p(
-        [Html.class("brand")],
-        [Html.strong([], [text("hex verify --play")])],
-      ),
+      switch appName() {
+      | Some(name) =>
+        Html.p(
+          [Html.class("brand")],
+          [
+            Html.strong([Html.class("app")], [text(name)]),
+            Html.span([Html.class("dim")], [text("hex verify --play")]),
+          ],
+        )
+      | None =>
+        Html.p(
+          [Html.class("brand")],
+          [Html.strong([], [text("hex verify --play")])],
+        )
+      },
       Html.a(
         [Html.href("/")]->Array.concat(currentIf(current == "/", "page")),
         [text("Models")],
@@ -428,7 +449,15 @@ let page = (
                   Html.content("width=device-width, initial-scale=1"),
                 ],
               ),
-              Html.title([], [Html.text(`${title} - hex verify --play`)]),
+              Html.title(
+                [],
+                [
+                  Html.text(switch appName() {
+                  | Some(name) => `${title} - ${name}`
+                  | None => `${title} - hex verify --play`
+                  }),
+                ],
+              ),
               Html.style([], [Html.text(style)]),
               Html.script([], [Html.text(keepPlaceScript)]),
             ],

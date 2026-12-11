@@ -420,6 +420,7 @@ fn run_player(binary: &Path, name: &str, port: u16) -> ExitCode {
     let status = Command::new(binary)
         .args(["-package", name, "-verify", "play"])
         .env("HEX_VERIFY_PLAY_PORT", port.to_string())
+        .env("HEX_VERIFY_PLAY_NAME", name)
         .status();
     match status {
         Ok(status) => match status.code() {

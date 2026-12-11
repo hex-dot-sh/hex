@@ -1705,7 +1705,9 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     for want in [
         // The side bar: the player, `/` marked, each check under its
         // module, a badge of its problems, an unavailable one said.
-        r#"<nav class="side" aria-label="Models"><p class="brand"><strong>hex verify --play</strong></p><a href="/" aria-current="page">Models</a><p class="mod">Door</p>"#,
+        // FV42: the package's name above the player's, and in the title.
+        r#"<title>Models - formal-play</title>"#,
+        r#"<nav class="side" aria-label="Models"><p class="brand"><strong class="app">formal-play</strong><span class="dim">hex verify --play</span></p><a href="/" aria-current="page">Models</a><p class="mod">Door</p>"#,
         r#"<a href="/verifyBuggyLock"><span>Buggy lock</span><span class="badge" title="1 problem">1</span></a>"#,
         r#"<a href="/verifyChecksItsReport"><span>verifyChecksItsReport</span><span class="dim">unavailable</span></a>"#,
         // The number cards.
