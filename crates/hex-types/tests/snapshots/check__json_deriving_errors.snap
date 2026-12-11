@@ -67,9 +67,9 @@ error: mismatched types
      |
    4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
      |                                                                                                 ^^^ expected `int`, found `string`
-    ::: core/Json.hex:1354:7
+    ::: core/Json.hex:1358:7
      |
-1354 |   let default = (value: 'field): 'field => value
+1358 |   let default = (value: 'field): 'field => value
      |       ------- the attribute's parameter
 
 error: mismatched types
@@ -77,9 +77,9 @@ error: mismatched types
      |
    4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
      |                                                                                                                            ^ expected `option<int>`, found `int`
-    ::: core/Json.hex:1354:7
+    ::: core/Json.hex:1358:7
      |
-1354 |   let default = (value: 'field): 'field => value
+1358 |   let default = (value: 'field): 'field => value
      |       ------- the attribute's parameter
 
 error: `string` does not implement `Digits`
@@ -87,9 +87,9 @@ error: `string` does not implement `Digits`
      |
    4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
      |                                                                                                                                        ^^^^^^^^^^^^ expected a type that implements `Digits`, found `string`
-    ::: core/Json.hex:1356:7
+    ::: core/Json.hex:1360:7
      |
-1356 |   let string = (): digits<'field> where 'field: Digits =>
+1360 |   let string = (): digits<'field> where 'field: Digits =>
      |       ------ the attribute's `'field` is the type of the field it is on
      |
      = help: `Digits` and `string` are both of the standard library, so no `impl` can be written here; use a type that has `Digits`
@@ -99,9 +99,9 @@ error: mismatched types
      |
    4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
      |                                                                                                                                                                                             ^ expected `string`, found `int`
-    ::: core/Json.hex:1350:7
+    ::: core/Json.hex:1354:7
      |
-1350 |   let key = (name: string): string => name
+1354 |   let key = (name: string): string => name
      |       --- the attribute's parameter
 
 error: mismatched types
@@ -109,9 +109,9 @@ error: mismatched types
      |
    4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
      |                                                                                                                                                                                                                      ^ expected `u8`, found `int`
-    ::: core/Json.hex:1354:7
+    ::: core/Json.hex:1358:7
      |
-1354 |   let default = (value: 'field): 'field => value
+1358 |   let default = (value: 'field): 'field => value
      |       ------- the attribute's parameter
      |
      = help: for `u8`, write `1u8`
@@ -129,9 +129,9 @@ error: mismatched types
      |
    4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
      |                                                                                                                                                                                                                                                                          ^^^ expected `f32`, found `float`
-    ::: core/Json.hex:1354:7
+    ::: core/Json.hex:1358:7
      |
-1354 |   let default = (value: 'field): 'field => value
+1358 |   let default = (value: 'field): 'field => value
      |       ------- the attribute's parameter
      |
      = help: for `f32`, write `1.5f32`

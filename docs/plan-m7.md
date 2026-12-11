@@ -265,6 +265,7 @@ ditulis, dari `docs/decisions.md` saat itu:
 | D327 | diputuskan (c), 2026-12-04 | `hex new` dan `hex init`: isi paket baru dan templatnya (T443, lalu T448) |
 | D335 (rincian F1) | diputuskan, 2026-12-05 | `derive` kata kunci; field `?` sama dengan field `option<...>` di mana pun (derive, `Fields.list` dengan `~optional=`, JSON tanpa `null`); `Type.t` dan `Type.make()` di modul inti `Type`; `self.name`; `tryBuild` memberi `result<self, 'e>` (T406–T409, T413) |
 | D338 (rincian `Validate`) | diputuskan, 2026-12-11 | argumen berlabel di atribut (T458), `@with` pada tipe lewat lambda, `@pattern` teks, panjang string dalam karakter, `path` dengan nama field Hex (T416) |
+| D340 (`formAs`) | diputuskan, 2026-12-11 | teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama (T419) |
 | letak grammar tree-sitter | diputuskan, 2026-12-05 | di repo ini (`editors/tree-sitter-hex/`), `src/parser.c` di-commit (ABI 14), `tree-sitter-cli` 0.25.10 sebagai devDependency di folder itu (T440; T441) |
 | nama penerbit ekstensi | belum ditulis | publisher di Marketplace dan Open VSX, lisensi dan ikon (T439) |
 
@@ -1231,13 +1232,38 @@ kalau Damaera memintanya.
     parameter). `cargo test` penuh: lolos kecuali
     `a_program_migrates_turso_databases` (`hex_migrations already
     exists` sekali, lolos diulang sendiri); `bench/check.sh --stats-only`
-    tanpa regresi; Linux arm64 `--quick`: lihat di bawah.
-- [ ] **T419: `Validate` di jalur web,** menurut jawaban T402: form
+    tanpa regresi; Linux arm64 `--quick`: dijalankan bersama T419 (lihat
+    di sana).
+- [x] **T419: `Validate` di jalur web,** menurut jawaban T402: form
   dibaca ke record dengan `Http.Request.formAs` (mode teks T417), dan
   `Validate.errors` sebagai jawaban 422 lewat `Http.json` di
   `toResponse` aplikasi. Test:
   e2e dengan `Http.test` untuk JSON dan form, dan satu form htmx yang
   menandai setiap field yang salah.
+  - **Hasil (2026-12-11):** D340 (teks kosong berarti tidak ada, seperti
+    `Env.load`; nama berulang memakai yang pertama). `Http.Request.
+    formAs(req, ~maxBytes=10 MB)` di `lib/hex/Http.hex`: membaca lewat
+    `formData` (jenis isi, batas dan error-nya sama), field file tidak
+    dibaca, lalu `Json.unreadObject` dan `Json.Codec.fromJson`; teks yang
+    tidak terbaca atau field yang hilang menjadi `JsonBody` dengan
+    jalurnya (400). Perbaikan T417: `Json.t` yang dibaca dari objek teks
+    yang belum dibaca kini mengubah anggotanya juga menjadi teks (dulu
+    `Unread` sampai ke printer runtime dan memicu `unreachable`). Spec
+    stdlib §5 tidak lagi "not built yet". Test: e2e
+    `validate_on_the_web_path` (`hex test` dengan `PageTest`: JSON dan
+    form dengan 422 dari `toResponse` aplikasi, 400 dengan jalur field,
+    415, `_csrf` diabaikan, nama berulang, field kosong; form htmx dengan
+    `Htmx.status("422")` yang memberi `aria-invalid` dan pesan pada tiap
+    field yang salah, lalu lolos setelah diperbaiki), contoh doc
+    `Http.Request.formAs`, dan dua snapshot bergeser (baris
+    `Json.hex`; `Http` kini memuat `Set`). `cargo test` penuh: lolos
+    kecuali `tls_clients_check_certificates` (`EINVAL` lawan
+    `ECONNREFUSED`, di debug dan di run release), lolos diulang sendiri
+    di keduanya. Tidak menyentuh codegen atau runtime, jadi tanpa
+    `--stats-only`; Linux arm64 `--quick` (juga untuk T418): lolos
+    (1328 test, 67 binary; jalan pertama gagal sekali di
+    `a_program_migrates_turso_databases`, `hex_migrations already exists`,
+    yang juga muncul sekali di macOS saat T418, lalu lolos diulang).
 
 ### F4. Pustaka test tingkat halaman (D188)
 

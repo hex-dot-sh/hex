@@ -1129,14 +1129,18 @@ let itemAt = (
 
 let unknownTag = (tag: string): decodeError => UnknownVariant({path: "", tag})
 
+// A text not read yet is a string here, also inside an object, so it
+// never leaves `Json`.
+let rec settled = (json: node): node =>
+  switch json {
+  | Unread(text) => Text(text)
+  | Fields(pairs) => Fields(Array.map(pairs, ((key, value)) => (key, settled(value))))
+  | other => other
+  }
+
 impl Codec for t = {
   let toJson = (json: t): t => json
-  // A text not read yet is a string here, so it never leaves `Json`.
-  let fromJson = (json: t): result<t, decodeError> =>
-    switch json {
-    | Unread(text) => Ok(Text(text))
-    | other => Ok(other)
-    }
+  let fromJson = (json: t): result<t, decodeError> => Ok(settled(json))
 }
 impl Codec for int = {
   let toJson = (value: int): t => int(value)

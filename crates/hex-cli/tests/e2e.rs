@@ -9034,8 +9034,9 @@ fn the_examples_of_the_standard_library_run() {
         "Result.all",
         // A module for test files runs its examples too (T424).
         "PageTest.click",
-        // `Env.all` (T418) and `hex/validate` (T416).
+        // `Env.all` (T418), `formAs` (T419) and `hex/validate` (T416).
         "Env.all",
+        "Http.Request.formAs",
         "Validate.Length",
         "Validate.isEmail",
         "Validate.isUrl",
@@ -25457,4 +25458,176 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
         )
     );
     assert_eq!(run.status, 0);
+}
+
+/// The app of T419: one signup read from JSON, from a form and from an htmx
+/// form, checked with `Validate`.
+const SIGNUP_APP: &str = r##"open Html
+
+@deriving(Json, Validate)
+type signup = {
+  @minLength(2) name: string,
+  @email email: string,
+  @min(13) age: int,
+  news?: bool,
+}
+
+pub type appError =
+  | Bad(Http.httpError)
+  | Invalid(Validate.errors)
+
+// The 422 is the app's (D154): `Validate.errors` as JSON.
+let toResponse = (e: appError): Http.response =>
+  switch e {
+  | Bad(e) => Http.text(`${e}`, ~status=Http.errorStatus(e))
+  | Invalid(errors) => Http.json(errors, ~status=422)
+  }
+
+let checked = (read: result<signup, Http.httpError>): result<signup, appError> => {
+  let s = read->Result.mapError(e => Bad(e))?
+  Validate.check(s)->Result.mapError(errors => Invalid(errors))
+}
+
+let welcome = (s: signup): Http.response =>
+  Http.text(`welcome ${s.name}, ${s.age}, ${s.news}`, ~status=201)
+
+// One field of the htmx form, with what was sent: marked `aria-invalid`
+// with its message when `Validate` names it.
+let field = (key: string, label: string, kind: string, sent: string, errors: Validate.errors) => {
+  let mine = errors->Array.filter(e => e.path == `$.${key}`)
+  let marks = if Array.length(mine) > 0 {
+    [Html.aria("invalid", "true"), Html.aria("describedby", `${key}-error`)]
+  } else {
+    []
+  }
+  div([], [
+    Html.label([for_(key)], [text(label)]),
+    input(Array.concat([id(key), name(key), type_(kind), value(sent)], marks)),
+    p([id(`${key}-error`)], mine->Array.map(e => text(e.message))),
+  ])
+}
+
+let signupForm = (sent: signup, errors: Validate.errors) =>
+  form([
+    id("signup"),
+    Attr.custom("hx-post", "/page"),
+    Htmx.target(Htmx.Id("signup")),
+    Htmx.swap(Htmx.OuterHTML),
+    Htmx.status("422", ~target=Htmx.Id("signup"), ~swap=Htmx.OuterHTML),
+  ], [
+    field("name", "Name", "text", sent.name, errors),
+    field("email", "Email", "email", sent.email, errors),
+    field("age", "Age", "number", `${sent.age}`, errors),
+    button([], [text("Sign up")]),
+  ])
+
+pub let app = (): Http.router<appError> =>
+  Http.router(~onError=toResponse)
+  ->Http.post("/api", req => Ok(welcome(checked(req->Http.Request.jsonAs)?)))
+  ->Http.post("/form", req => Ok(welcome(checked(req->Http.Request.formAs)?)))
+  ->Http.get("/", _ => Ok(Http.html(html([lang("en")], [body([], [h1([], [text("Sign up")]), signupForm({name: "", email: "", age: 18}, [])])]))))
+  ->Http.post("/page", req => {
+    let sent: signup = req->Http.Request.formAs->Result.mapError(e => Bad(e))?
+    switch Validate.check(sent) {
+    | Ok(s) => Ok(Http.html(p([id("signup")], [text(`welcome ${s.name}`)])))
+    | Error(errors) => Ok(Http.html(signupForm(sent, errors), ~status=422))
+    }
+  })
+"##;
+
+#[test]
+fn validate_on_the_web_path() {
+    // T419 (D154, D340): a JSON body read with `jsonAs` and a form read
+    // with `formAs` (text mode of `Env.load`: an empty field is not sent,
+    // a name sent twice gives its first text, `_csrf` left alone), then
+    // `Validate.check`, with its errors as the app's 422 in `toResponse`;
+    // a text that does not read is a 400 with its path. And an htmx form
+    // whose 422 is swapped in, marking each wrong field.
+    let tests = r##"open PageTest
+
+let json = [("content-type", "application/json")]
+
+let post = (path: string, pairs: array<(string, string)>) =>
+  Http.test(app(), Http.Request.post(path, ~form=Form.fromEntries(pairs)))
+
+let testJson = () => {
+  let good = Http.Request.post("/api", ~body="{\"name\":\"ana\",\"email\":\"ana@example.com\",\"age\":30}", ~headers=json)
+  let res = Http.test(app(), good)
+  Test.equal(res.status, 201)
+  Test.equal(res->Http.Response.text, "welcome ana, 30, None")
+  let bad = Http.Request.post("/api", ~body="{\"name\":\"a\",\"email\":\"ana\",\"age\":9}", ~headers=json)
+  let res = Http.test(app(), bad)
+  Test.equal(res.status, 422)
+  let errors = [
+    "{\"path\":\"$.name\",\"rule\":\"minLength\",\"message\":\"must have at least 2 characters\"}",
+    "{\"path\":\"$.email\",\"rule\":\"email\",\"message\":\"must be an email address\"}",
+    "{\"path\":\"$.age\",\"rule\":\"min\",\"message\":\"must be at least 13\"}",
+  ]
+  Test.equal(res->Http.Response.text, `[${errors->Array.join(",")}]`)
+  let wrong = Http.Request.post("/api", ~body="{\"name\":\"ana\",\"email\":\"a@b.c\",\"age\":\"x\"}", ~headers=json)
+  Test.equal(Http.test(app(), wrong).status, 400)
+  Ok()
+}
+
+let testForm = () => {
+  let res = post("/form", [("_csrf", "t"), ("name", "ana"), ("email", "ana@example.com"), ("age", "30"), ("news", "true"), ("age", "x")])
+  Test.equal(res.status, 201)
+  Test.equal(res->Http.Response.text, "welcome ana, 30, Some(true)")
+  let res = post("/form", [("name", "ana"), ("email", "ana@example.com"), ("age", "30"), ("news", "")])
+  Test.equal(res->Http.Response.text, "welcome ana, 30, None")
+  let res = post("/form", [("name", "a"), ("email", "ana"), ("age", "9")])
+  Test.equal(res.status, 422)
+  let read: result<array<Validate.error>, Json.decodeError> = Json.fromJson(Json.parse(res->Http.Response.text)?)
+  Test.equal(read->Result.map(es => es->Array.map(e => e.path)), Ok(["$.name", "$.email", "$.age"]))
+  let res = post("/form", [("name", "ana"), ("email", "ana@example.com"), ("age", "thirty")])
+  Test.equal(res.status, 400)
+  Test.equal(res->Http.Response.text, "JsonBody(expected int at $.age, found \"thirty\")")
+  let res = post("/form", [("name", ""), ("email", "ana@example.com"), ("age", "30")])
+  Test.equal(res.status, 400)
+  Test.equal(res->Http.Response.text, "JsonBody(missing field \"name\" at $)")
+  let res = Http.test(app(), Http.Request.post("/form", ~body="name=ana", ~headers=json))
+  Test.equal(res.status, 415)
+  Ok()
+}
+
+let testTheFormMarksEachWrongField = () => {
+  let marked = Css(Html.Css.Selector.AttributeIs("aria-invalid", "true"))
+  let page = PageTest.visit(app(), "/")
+  page->PageTest.expect(Role(Heading, "Sign up"))
+  Test.equal(page->PageTest.count(marked), 0)
+  let wrong =
+    page
+    ->PageTest.fill(Label("Name"), "a")
+    ->PageTest.fill(Label("Email"), "ana@example.com")
+    ->PageTest.fill(Label("Age"), "9")
+    ->PageTest.click(Role(Button, "Sign up"))
+  Test.equal(wrong->PageTest.status, 422)
+  Test.equal(wrong->PageTest.count(marked), 2)
+  Test.equal(wrong->PageTest.text(Css(Html.Css.Selector.Id("name-error"))), "must have at least 2 characters")
+  Test.equal(wrong->PageTest.text(Css(Html.Css.Selector.Id("email-error"))), "")
+  Test.equal(wrong->PageTest.text(Css(Html.Css.Selector.Id("age-error"))), "must be at least 13")
+  let right =
+    wrong
+    ->PageTest.fill(Label("Name"), "ana")
+    ->PageTest.fill(Label("Age"), "30")
+    ->PageTest.click(Role(Button, "Sign up"))
+  right->PageTest.expect(Text("welcome ana"))
+  right->PageTest.expectNone(Role(Button, "Sign up"))
+  Ok()
+}
+"##;
+    let run = hex_test(
+        "validate_web",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/app.hex", SIGNUP_APP),
+            ("src/app.test.hex", tests),
+        ],
+        &["-v"],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
 }

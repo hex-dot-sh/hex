@@ -186,6 +186,7 @@ Masih di sini (2026-11-14):
 | D335 | diputuskan | Damaera 2026-12-05; rincian deriving buatan pengguna (F1): `derive` kata kunci; field `?` dan field `option<...>` sama di mana pun (derive, JSON tanpa `null`), `Fields.list` dengan `~optional=`; modul inti `Type` dengan `Type.make()`; `self.name`; `tryBuild` memberi `result<self, 'e>` |
 | D338 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; rincian `hex/validate` (T416): `~message=` di atribut (parser menolak, codegen gagal), `@with` bernama pada tipe, argumen `pattern`, panjang string, nama di `path` |
 | D339 | diputuskan | Damaera 2026-12-11, sesuai usulan; tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
+| D340 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
 
 ---
 
@@ -13241,3 +13242,45 @@ Masih di sini (2026-11-14):
 - **Keputusan (Damaera, 2026-12-11):** (a), dan rincian lain sesuai
   usulan.
 - **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T417 dan T418
+
+## [2026-12-11] D340. Teks kosong dan nama berulang di `Http.Request.formAs` (T419, D154)
+- **Konteks:** D154 memutuskan `formAs(req): result<'a, httpError> where
+  'a: Json.Codec`, "dengan aturan teks yang sama dengan `Env.load`"
+  (stdlib §5: "Each text is read by the rules of `Env.load`"). `Env.load`
+  menganggap variabel kosong tidak ada (D156). Di form, setiap input teks
+  selalu terkirim, juga yang dibiarkan kosong (`title=`). Kalau kosong
+  berarti tidak ada, field `title: string` dengan `@nonEmpty` yang
+  dikosongkan menjadi `JsonBody(MissingField)` (400), bukan
+  `Validate.error` di `title` (422), jadi form htmx tidak bisa menandai
+  field itu. Spec juga tidak menyebut nama yang muncul lebih dari sekali
+  (kotak centang dengan nama sama, `<select multiple>`).
+- **Pertanyaan 1: teks kosong.**
+  - (a) Seperti `Env.load`: kosong berarti tidak ada. Satu aturan untuk
+    keduanya; field wajib yang kosong menjadi 400 `MissingField`, field
+    `option` menjadi `None`.
+  - (b) Kosong tetap teks kosong: `string` membacanya `""` (jadi
+    `@nonEmpty` dan `@minLength` yang menolak, 422 di field-nya),
+    `option<...>` membacanya `None`, tipe lain menolak seperti teks yang
+    salah (`expected int at $.age, found ""`, 400). Pembaca `option` di
+    `Json` mengenali teks kosong yang belum dibaca; `Env.load` tidak
+    berubah karena tidak pernah memberi teks kosong.
+- **Pertanyaan 2: nama berulang.**
+  - (a) Yang pertama dipakai, seperti `Form.get`; sisanya diabaikan.
+  - (b) Ditolak sebagai `InvalidForm`.
+  - (c) Dibaca sebagai `array<...>`. Menambah aturan baru di mode teks
+    (D156 menolak array), di luar spec.
+- **Rincian lain (usulan, tidak ditanyakan satu per satu):** jenis isi dan
+  batas sama dengan `formData` (urlencoded atau multipart,
+  `~maxBytes=10 MB`, error-nya juga); field file tidak dibaca; nama yang
+  tidak ada di tipe (`_csrf`) diabaikan, seperti `jsonAs`; teks yang tidak
+  terbaca menjadi `JsonBody(Json.decodeError)` dengan jalur field-nya
+  (400), sama dengan `jsonAs`; `formAs` tidak menjalankan `Validate`
+  (422 tetap di aplikasi, D154). Kotak centang untuk `bool` ditulis
+  `value="true"`, karena mode teks hanya menerima `true` dan `false`.
+- **Usulan:** 1 (b), 2 (a).
+- **Yang harus diubah kalau diputuskan:** stdlib §5 (kalimat `formAs`),
+  `lib/core/Json.hex` (pembaca `option`) kalau 1 (b).
+- **Keputusan (Damaera, 2026-12-11):** 1 (a), seperti `Env.load`: teks
+  kosong berarti tidak ada; 2 (a), yang pertama dipakai. Rincian lain
+  sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T419

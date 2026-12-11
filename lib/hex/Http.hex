@@ -2436,6 +2436,60 @@ pub module Request = {
   }
 
   /**
+  `formAs(req, ~maxBytes=10 MB)` reads the text fields of a form into a type with `@deriving(Json)` (any `Json.Codec`), as `jsonAs` reads JSON, named by the type the result is given: `let input: create = req->Http.Request.formAs?` (D154). The form is read as `formData` reads it, urlencoded or multipart, and a file field is not read.
+
+  Each text is read by the rules of `Env.load` (D156, D340): an `int` field takes `42`, a `bool` field `true` or `false` (a checkbox for one is written `value="true"`), and a `string` field the text as it is. A field sent empty is as one not sent: `None` for an `option`, a missing field for another type. A name sent more than once gives its first text, as `Form.get`; names the type does not have, as `_csrf`, are left alone. Nested records, arrays and variants with fields are not read from a form.
+
+  Errors: those of `formData`, and `JsonBody` for a text that does not read as its field's type, or a field that is missing; its path names the field (`$.age`). `formAs` does not check `Validate` rules: an app does that, and answers their errors with a 422 itself.
+
+  ## Examples
+
+  ```hex
+  let app = Http.router()->Http.post("/n", req => {
+    let read: Json.t = req->Http.Request.formAs?
+    Ok(Http.json(read))
+  })
+  let form = Form.fromEntries([("count", "3"), ("note", ""), ("count", "4")])
+  let res = Http.test(app, Http.Request.post("/n", ~form=form))
+  res->Http.Response.text == "{\"count\":\"3\"}"
+  ```
+
+  ```hex ignore
+  @deriving(Json)
+  type note = {count: int, note?: string}
+
+  let app = Http.router()->Http.post("/n", req => {
+    let n: note = req->Http.Request.formAs?
+    Ok(Http.text(`${n.count} ${n.note}`))
+  })
+  let form = Form.fromEntries([("count", "3"), ("note", "")])
+  Http.test(app, Http.Request.post("/n", ~form=form))->Http.Response.text == "3 None"
+  let bad = Form.fromEntries([("count", "three")])
+  Http.test(app, Http.Request.post("/n", ~form=bad)).status == 400
+  ```
+  */
+  pub let formAs = (
+    req: request,
+    ~maxBytes: int=10485760,
+  ): result<'a, httpError> where 'a: Json.Codec => {
+    let form = formData(req, ~maxBytes=maxBytes)?
+    let mut seen = Set.make()
+    let mut pairs = []
+    for (name, text) in Form.entries(form) {
+      if !Set.has(seen, name) {
+        seen->Set.add(name)
+        if text != "" {
+          pairs->Array.push((name, text))
+        }
+      }
+    }
+    switch Json.Codec.fromJson(Json.unreadObject(pairs)) {
+    | Ok(value) => Ok(value)
+    | Error(e) => Error(JsonBody(e))
+    }
+  }
+
+  /**
   `get(target, ~headers=?)` returns a `GET` request for `Http.test`: the target is a path, with its query if any, and `headers` are the request's.
 
   ## Examples
