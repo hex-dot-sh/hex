@@ -186,7 +186,7 @@ Masih di sini (2026-11-14):
 | D335 | diputuskan | Damaera 2026-12-05; rincian deriving buatan pengguna (F1): `derive` kata kunci; field `?` dan field `option<...>` sama di mana pun (derive, JSON tanpa `null`), `Fields.list` dengan `~optional=`; modul inti `Type` dengan `Type.make()`; `self.name`; `tryBuild` memberi `result<self, 'e>` |
 | D338 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; rincian `hex/validate` (T416): `~message=` di atribut (parser menolak, codegen gagal), `@with` bernama pada tipe, argumen `pattern`, panjang string, nama di `path` |
 | D339 | diputuskan | Damaera 2026-12-11, sesuai usulan; tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
-| D340 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
+| D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
 
 ---
 
@@ -13243,7 +13243,7 @@ Masih di sini (2026-11-14):
   usulan.
 - **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T417 dan T418
 
-## [2026-12-11] D340. Teks kosong dan nama berulang di `Http.Request.formAs` (T419, D154)
+## [2026-12-11] D341. Teks kosong dan nama berulang di `Http.Request.formAs` (T419, D154)
 - **Konteks:** D154 memutuskan `formAs(req): result<'a, httpError> where
   'a: Json.Codec`, "dengan aturan teks yang sama dengan `Env.load`"
   (stdlib §5: "Each text is read by the rules of `Env.load`"). `Env.load`
