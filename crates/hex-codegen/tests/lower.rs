@@ -9,8 +9,8 @@ fn ir(text: &str) -> String {
     let file = SourceFile::new("main.hex", text);
     let parsed = parse(&file);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let res = resolve_program(&file, &parsed.module, &mut NoFiles);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &mut res);
     let errors: Vec<_> = res.diagnostics.iter().chain(&checked.diagnostics).collect();
     assert!(errors.is_empty(), "{errors:?}");
     match lower(&file, &parsed.module, &res, &checked) {
@@ -369,8 +369,8 @@ fn a_release_build_runs_a_for_loop_in_chunks() {
          for i in 10 downto 1 {\n    Console.log(`${i}`)\n  }\n  Ok()\n}\n",
     );
     let parsed = parse(&file);
-    let res = resolve_program(&file, &parsed.module, &mut NoFiles);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &mut res);
     let mut program = lower(&file, &parsed.module, &res, &checked).expect("lowers");
     let main = (program.functions.iter())
         .position(|f| f.name == "Main.main")
@@ -388,8 +388,8 @@ fn release_function(text: &str, name: &str) -> String {
     let file = SourceFile::new("main.hex", text);
     let parsed = parse(&file);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let res = resolve_program(&file, &parsed.module, &mut NoFiles);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &mut res);
     let errors: Vec<_> = res.diagnostics.iter().chain(&checked.diagnostics).collect();
     assert!(errors.is_empty(), "{errors:?}");
     let program = hex_codegen::lower_release(&file, &parsed.module, &res, &checked)

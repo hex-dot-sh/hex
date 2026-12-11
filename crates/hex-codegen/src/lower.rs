@@ -1321,6 +1321,12 @@ impl<'a, 'b> Builder<'a, 'b> {
             } => self.binary(expr, *op, *op_span, lhs, rhs),
             ExprKind::Char(c) => self.let_(Ty::Char, Value::Const(Const::Char(*c))),
             ExprKind::Unit => self.unit(),
+            // `{}` where a record whose fields are all optional is expected
+            // (D331 (1)).
+            ExprKind::Block(stmts) if self.cx.checked.empty_records.contains(&expr.span) => {
+                debug_assert!(stmts.is_empty());
+                self.record(expr, None, &[])
+            }
             ExprKind::Block(stmts) => self.block(stmts),
             ExprKind::Var(path) => match self.cx.res.uses.get(&path.last().span) {
                 Some(&id) => self.value_of(expr, id),

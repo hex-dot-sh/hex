@@ -944,7 +944,7 @@ pub let routes = (
 ```hex ignore
 // with the type `t` of `Http.Route` above
 Http.href(User({id: 7})) == "/users/7"
-Http.href(Search({q: ?None})) == "/search"
+Http.href(Search({})) == "/search"
 Html.a([Attr.href(Http.href(User({id: 7})))], [Html.text("Ana")])
 ```
 */

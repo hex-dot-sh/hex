@@ -9,8 +9,8 @@ use hex_types::{check, resolve_program, NoFiles};
 fn compile(text: &str, opt: Opt) -> Vec<u8> {
     let file = SourceFile::new("main.hex", text);
     let parsed = parse(&file);
-    let res = resolve_program(&file, &parsed.module, &mut NoFiles);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &mut res);
     let program = lower(&file, &parsed.module, &res, &checked).expect("lowers");
     object(&program, "main", opt).expect("compiles")
 }
@@ -79,8 +79,8 @@ fn m1_examples() -> Vec<String> {
 fn lowered(text: &str) -> hex_codegen::ir::Program {
     let file = SourceFile::new("main.hex", text);
     let parsed = parse(&file);
-    let res = resolve_program(&file, &parsed.module, &mut NoFiles);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &mut res);
     lower(&file, &parsed.module, &res, &checked).expect("lowers")
 }
 

@@ -117,13 +117,13 @@ fn write(pkg: &Package, json: bool) -> Result<String, u8> {
 
     let root = SourceFile::new("<doc>", "");
     let mut loader = PackageLoader::new(src, &pkg.mounts);
-    let res = resolve_modules(&root, &mut loader, &modules);
+    let mut res = resolve_modules(&root, &mut loader, &modules);
     let checked = check(
         &hex_syntax::ast::SourceModule {
             doc: None,
             items: Vec::new(),
         },
-        &res,
+        &mut res,
     );
     let files: Vec<&SourceFile> = std::iter::once(&root)
         .chain(res.files.iter().map(|file| &file.file))

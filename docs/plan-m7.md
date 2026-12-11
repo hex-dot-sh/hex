@@ -1651,7 +1651,7 @@ tugasnya, bukan ditebak.
 
 Menyentuh checker; tidak sejajar dengan F1 dan F2.
 
-- [ ] **T429: `{}` sebagai record yang semua field-nya opsional**
+- [x] **T429: `{}` sebagai record yang semua field-nya opsional**
   (D331, menggantikan D260 (C)), menurut T404: di tempat yang
   mengharapkan record seperti itu `{}` adalah record itu, jadi
   `Search({})` sama dengan `Search({q: ?None})`; di tempat lain tetap
@@ -1660,7 +1660,35 @@ Menyentuh checker; tidak sejajar dengan F1 dan F2.
   (`empty_record_help`) tinggal untuk record yang punya field wajib. Test: snapshot checker dan error; route bertipe dengan
   parameter query yang semuanya opsional, lewat `Http.href` dan
   `Http.test`.
-- [ ] **T430: Konstruktor dari tipe yang diharapkan** (D276 (C)),
+
+  Catatan hasil (2026-12-11):
+  - Checker: `{}` yang petunjuk tipenya (`hint`) record dengan semua
+    field opsional (dan paling sedikit satu field) dicek sebagai literal
+    record tanpa field, dan span-nya dicatat di `Checked::empty_records`;
+    codegen menurunkannya sebagai record yang semua field-nya `None`.
+    Bentuk blok tidak berubah di parser, `hex fmt` dan grammar editor
+    (tidak ada sintaks baru, jadi kedua grammar tidak disentuh).
+  - Tempat yang memberi petunjuk, dicoba di test: payload konstruktor
+    (`Search({})`), anotasi, argumen fungsi, field record, dan tipe hasil
+    fungsi yang ditulis (`(): opts => {}`). `Html.Css.rule(s, {})` juga
+    jalan.
+  - Tidak dijangkau saat T429: argumen konstruktor generik, `let x:
+    option<opts> = Some({})` tetap `option<unit>` dan error, karena tipe
+    hasil sebuah panggilan belum menjadi petunjuk bagi argumennya. T430
+    menambah petunjuk itu untuk konstruktor, dan sejak itu kasus ini
+    jalan.
+  - `empty_record_help` tinggal untuk record yang punya field wajib;
+    `{}` yang sudah `unit` saat bertemu record yang semua field-nya
+    opsional (`let u = {}` lalu `let o: opts = u`) tidak diberi saran.
+  - Test: snapshot checker `an_empty_block_is_a_record_where_one_is_expected`
+    (menggantikan `an_empty_block_is_no_record` dari D260 (A)), e2e
+    `empty_record_builds_an_all_optional_payload` (`Http.href`,
+    `Http.Route.parse`, `Http.test`, `{}` di anotasi, argumen, field dan
+    hasil fungsi, `let u = {}` tetap `()`), dan `hex fmt` tidak mengubah
+    `{}` (`an_empty_record_keeps_its_form`). Reference §7 tidak lagi
+    menulis "not built yet" untuk `{}`; contoh `Http.href` di stdlib
+    memakai `Search({})`.
+- [x] **T430: Konstruktor dari tipe yang diharapkan** (D276 (C)),
   menurut T404: dua tipe di satu modul boleh punya konstruktor bernama
   sama, dan checker memilih dari tipe yang diharapkan. Test: snapshot
   untuk tempat tanpa tipe yang diharapkan (error menyebut calonnya dan
@@ -1671,6 +1699,79 @@ Menyentuh checker; tidak sejajar dengan F1 dan F2.
   lain di `switch` atas nilai yang tipenya sudah diketahui (DOC4,
   `Routes.Home`), dan `open Html.Css.Selector` di samping konstruktor
   lokal bernama sama (WEB7), menurut jawaban T404.
+
+  Catatan hasil (2026-12-11; rancangan disetujui Damaera di chat hari
+  itu):
+  - Resolver: nama konstruktor unik per tipe; kembar dalam satu tipe
+    tetap error, di dua tipe tidak lagi. Untuk nama tanpa awalan,
+    calonnya di scope terdalam yang punya nama itu: definisi sendiri, kalau
+    tidak ada, `open` yang paling belakang (`opened_names` sekarang
+    menyimpan nomor `open`). Satu calon masuk `uses` seperti dulu; lebih
+    dari satu masuk `Resolution::ctor_candidates`; nama yang tidak
+    terlihat tetap mendapat error "cannot find constructor" (atau "used
+    before its definition" kalau konstruktor bernama itu baru didefinisikan
+    di bawah), dengan indeksnya di `ctor_unresolved`. Checker menarik
+    error itu kalau aturan 1 menjawabnya: `Html.css({padding: Px(8)})` di
+    atas `type length = Px(int) | Auto` lokal memakai `Px` milik
+    `Html.Css` (ada di test).
+  - Checker (`check/ctors.rs`): aturan 1 (tipe yang diharapkan berupa
+    variant, `option` atau `result`, juga konstruktor yang tidak terlihat,
+    kecuali tipe `opaque` dari file lain), aturan 2 (calon tunggal), aturan
+    3 (error yang menyebut tipe calonnya dan menyarankan anotasi, dan
+    `Modul.Nama` kalau tipenya dari modul lain). Pilihan checker disimpan
+    di `Checked::ctor_uses`; `check` sekarang menerima `&mut Resolution`,
+    menulis pilihan itu ke `res.uses` dan membuang error resolver yang
+    terjawab, sebelum `escape::analyze`. Codegen, LSP dan pemakai lain
+    tidak berubah. 28 pemanggil `check` diubah dari `&res` ke `&mut res`
+    secara mekanis, juga di 9 file test (isi test tidak berubah).
+  - Petunjuk tipe yang sudah ada dan dipakai: anotasi, parameter fungsi
+    (posisional dan berlabel), field record, tipe hasil yang ditulis dan
+    `return`, cabang `if`/`switch`, pattern `switch` dan payload di
+    dalamnya, assignment. Yang ditambah: callee konstruktor memakai
+    petunjuk panggilannya (`Px(8)`); argumen konstruktor generik membaca
+    petunjuk dari tipe hasil yang diharapkan dengan mencocokkan struktur
+    tanpa unify (`Some(Center)`, `Ok(Center)`, dan `Some({})` dari T429
+    ikut jalan); sisi kanan perbandingan dari sisi kiri, dan sisi kiri
+    dari kanan kalau hanya kiri yang konstruktor yang belum bisa dipilih;
+    elemen array dari `array<T>` yang diharapkan atau dari elemen
+    sebelumnya. Petunjuk baru ini hanya diberikan ke konstruktor tanpa
+    awalan, panggilannya, dan `{}`, supaya kode lain tidak berubah.
+  - Tidak dijangkau petunjuk (aturan 2 dan 3 yang berlaku, bukan pilihan
+    diam-diam): nilai di kiri `->` (`Center->f`); konstruktor sebagai nilai
+    fungsi kalau tipe hasil fungsi yang diharapkan belum diketahui
+    (`Array.map(xs, Search)`; kalau sudah diketahui, dipakai); argumen ke
+    callee yang tipenya belum diketahui; elemen tuple; argumen fungsi
+    generik biasa selain lewat tipe yang sudah terikat oleh argumen
+    sebelumnya. Completion di posisi pattern butuh paling sedikit satu
+    huruf, seperti sebelumnya.
+  - Pesan: `switch` tidak lengkap menulis "`Center` of `align`" kalau nama
+    itu dimiliki lebih dari satu konstruktor yang terlihat di file itu
+    (`Resolution::shared_ctor_names`). Completion: checker mencatat tipe
+    yang diharapkan di posisi probe (`Checked::expected_at`); untuk
+    variant, `option` dan `result` hanya konstruktor tipe itu yang
+    ditawarkan, termasuk yang tidak terlihat.
+  - Snapshot lama yang berubah, keduanya karena keputusannya, sudah
+    diselidiki: `resolve__duplicate_types_and_constructors` (`Red` di dua
+    tipe tidak lagi error; bantuan untuk `C | C` menjadi "the constructors
+    of one type need different names") dan
+    `check__error_types_that_moved_to_their_modules` (`Error(NotFound(_))`
+    atas `result<string, Fs.fsError>` sekarang sah menurut (i) (a); kasus
+    tanpa tipe ditambahkan supaya pesan "moved" untuk pattern tetap
+    teruji). Tidak ada snapshot lain yang berubah.
+  - Test baru: `constructors_are_found_from_the_expected_type`,
+    `a_shared_constructor_without_an_expected_type_names_its_types`,
+    `a_missing_shared_constructor_names_its_type` (checker);
+    `constructors_of_another_module_from_the_switched_type` (DOC4,
+    `Routes.Home`) dan `an_opened_constructor_beside_a_local_one` (WEB7,
+    `open Html.Css.Selector` dengan `Small` lokal) (modules);
+    `constructors_filtered_by_the_expected_type` (completion). Tidak ada
+    sintaks baru, jadi kedua grammar editor tidak berubah. Spec: penanda
+    "not built yet" untuk D331 dibuang, dan daftar tempat tipe diketahui
+    di reference §7 ditambah elemen array dan payload konstruktor.
+  - Waktu compile: build hangat `examples/m6` (cache compile, jadi
+    sebagian besar parse, resolve, check dan link), binary debug, 8
+    putaran berselang-seling pada load sekitar 11: median 2,09 detik
+    sebelum, 2,13 detik sesudah (sekitar 2%, dalam batas derau).
 
 ### F6b. Bahasa dan alat kecil (D322)
 

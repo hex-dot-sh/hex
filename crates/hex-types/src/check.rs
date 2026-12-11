@@ -70,6 +70,7 @@ use std::collections::{HashMap, HashSet};
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
+mod ctors;
 pub mod derives;
 mod flags;
 mod fuzz;
@@ -201,6 +202,18 @@ pub struct Checked {
     /// `f.attrs.min`, `c.attrs.x` and `self.attrs.x` in derive blocks, by
     /// span (T409).
     pub derive_attr_reads: HashMap<Span, derives::AttrRead>,
+    /// The `{}` that are records, by span: where a record whose fields are
+    /// all optional is expected, `{}` is that record, every field `None`
+    /// (D331 (1), T429). Elsewhere `{}` is an empty block.
+    pub empty_records: HashSet<Span>,
+    /// The constructors the checker chose from the expected type, by the
+    /// span of the name, where the resolver chose another or none (D331
+    /// (2)); [`check`] writes them into `Resolution::uses`.
+    pub ctor_uses: HashMap<Span, DefId>,
+    /// For completion: the type expected at the probe of
+    /// `resolve_program_at`, where the name being typed is, if known; the
+    /// constructors offered there are that type's (D331 (2)).
+    pub expected_at: Option<Type>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -237,7 +250,30 @@ enum Handle {
     Channel,
 }
 
-pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
+/// Checks `module` and the files it uses. The constructors the checker
+/// chooses from expected types are written into `res.uses`, and the
+/// resolver's errors for names they answer are taken back (D331 (2)).
+pub fn check(module: &SourceModule, res: &mut Resolution) -> Checked {
+    let mut checked = check_with(module, res);
+    let mut taken_back: Vec<usize> = Vec::new();
+    for (span, id) in &checked.ctor_uses {
+        res.uses.insert(*span, *id);
+        if let Some(index) = res.ctor_unresolved.get(span) {
+            taken_back.push(*index);
+        }
+    }
+    taken_back.sort_unstable();
+    for index in taken_back.into_iter().rev() {
+        res.diagnostics.remove(index);
+    }
+    res.ctor_unresolved.clear();
+    let closures = escape::analyze(module, res);
+    checked.keeps = closures.keeps;
+    checked.diagnostics.extend(closures.diagnostics);
+    checked
+}
+
+fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
     let mut checker = Checker {
         res,
         file: 0,
@@ -252,6 +288,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
         fields: HashMap::new(),
         inline_records: HashSet::new(),
         hint: None,
+        call_hint: None,
         in_or_alternative: false,
         ctor_of: HashMap::new(),
         record_patterns: HashMap::new(),
@@ -307,11 +344,7 @@ pub fn check(module: &SourceModule, res: &Resolution) -> Checked {
     checker.exposed(&module.items, Visibility::Public);
     checker.derive_requests();
     checker.read_lambdas(module);
-    let closures = escape::analyze(module, res);
-    let mut checked = checker.finish();
-    checked.keeps = closures.keeps;
-    checked.diagnostics.extend(closures.diagnostics);
-    checked
+    checker.finish()
 }
 
 /// A positional argument of a call: a value, or the `_` a new function
@@ -448,6 +481,9 @@ struct Checker<'a> {
     /// pick its type (§7); [`Checker::infer`] takes it, so it never reaches
     /// a subexpression by accident.
     hint: Option<Type>,
+    /// What a call of a generic constructor is expected to give, for its
+    /// arguments' hints (D331 (2)); [`Checker::call`] takes it.
+    call_hint: Option<Type>,
     /// Inside the second or later alternative of an or-pattern, whose names
     /// are the first alternative's (the resolver links them).
     in_or_alternative: bool,
@@ -627,6 +663,9 @@ impl Checker<'_> {
         self.check_flag_calls();
         self.check_rows_calls();
         self.default_leftovers();
+        if let Some(ty) = self.out.expected_at.take() {
+            self.out.expected_at = Some(self.subst.resolve(&ty));
+        }
         let types: Vec<(Span, Type)> = self.out.expr_types.drain().collect();
         for (span, ty) in types {
             let ty = self.subst.resolve(&ty);
@@ -3039,12 +3078,11 @@ impl Checker<'_> {
                 checker.bind_names_unknown(arg);
             }
         };
+        self.note_expected_at(path, Some(ty));
         let name = path.last();
         let Some(scheme) = self
-            .res
-            .uses
-            .get(&name.span)
-            .and_then(|id| self.out.def_types.get(id))
+            .choose_ctor(path, Some(ty))
+            .and_then(|id| self.out.def_types.get(&id))
             .cloned()
         else {
             return unknown(self);
@@ -3260,7 +3298,8 @@ impl Checker<'_> {
                     .collect::<Option<Vec<_>>>()?,
             ),
             PatternKind::Constructor { path, args } => {
-                let id = self.res.uses.get(&path.last().span)?;
+                let span = path.last().span;
+                let id = (self.out.ctor_uses.get(&span)).or_else(|| self.res.uses.get(&span))?;
                 let (index, all) = self.variant_family(*id)?;
                 let arity = all[index].1;
                 let args = match args {
@@ -3444,8 +3483,9 @@ impl Checker<'_> {
                 rows.push(vec![pat]);
             }
         }
-        let missing = self.missing_cases(rows);
+        let mut missing = self.missing_cases(rows);
         if !missing.is_empty() {
+            self.name_shared_types(value, &mut missing);
             let plural = if missing.len() == 1 { "case" } else { "cases" };
             self.report(
                 Diagnostic::error("`switch` does not handle every case", value.span)
@@ -5085,6 +5125,20 @@ impl Checker<'_> {
         true
     }
 
+    /// Whether `hint` is a record type whose fields are all optional, which
+    /// `{}` builds (D331 (1)).
+    fn all_optional_record(&mut self, hint: Option<&Type>) -> bool {
+        let Some(Type::Con(TyCon::Named(id), _)) = hint.map(|t| self.subst.shallow(t)) else {
+            return false;
+        };
+        match self.out.types.get(&id).map(|d| &d.body) {
+            Some(DeclBody::Record(fields)) => {
+                !fields.is_empty() && fields.iter().all(|f| f.optional)
+            }
+            _ => false,
+        }
+    }
+
     fn is_record(&self, id: DefId) -> bool {
         matches!(
             self.out.types.get(&id).map(|d| &d.body),
@@ -5505,6 +5559,7 @@ impl Checker<'_> {
             ExprKind::Bool(_) => Type::bool(),
             ExprKind::Unit => Type::unit(),
             ExprKind::Var(path) => {
+                self.note_expected_at(path, hint.as_ref());
                 if self.is_flag_parse(expr) {
                     self.flag_refs.push(expr.span);
                 }
@@ -5513,9 +5568,13 @@ impl Checker<'_> {
                 }
                 self.name(path)
             }
-            ExprKind::Constructor(path) => self.name(path),
+            ExprKind::Constructor(path) => self.constructor(path, hint.as_ref()),
             ExprKind::Block(stmts) => {
                 if stmts.is_empty() {
+                    if self.all_optional_record(hint.as_ref()) {
+                        self.out.empty_records.insert(expr.span);
+                        return self.record(expr.span, None, &[], hint);
+                    }
                     self.empty_blocks.insert(expr.span);
                 }
                 self.block(stmts, hint)
@@ -5525,9 +5584,19 @@ impl Checker<'_> {
             }
             ExprKind::Array(elements) => {
                 let element = self.subst.fresh();
+                // A bare constructor or `{}` takes the expected element
+                // type, else that of the elements before it (D331).
+                let expected = match hint.as_ref().map(|h| self.subst.shallow(h)) {
+                    Some(Type::Con(TyCon::Array, args)) => args[0].clone(),
+                    _ => element.clone(),
+                };
                 let mut first: Option<Span> = None;
                 for e in elements {
-                    let ty = self.expr(e);
+                    let ty = if Self::wants_hint(e) {
+                        self.expr_hinted(e, &expected)
+                    } else {
+                        self.expr(e)
+                    };
                     let origin = first.and_then(|span| {
                         Origin::new(span, "the first element sets the element type")
                     });
@@ -5540,7 +5609,17 @@ impl Checker<'_> {
                 if let Some(intrinsic) = self.derive_intrinsic(callee) {
                     return self.derive_call(expr.span, callee, intrinsic, None, args);
                 }
-                let callee_ty = self.expr(callee);
+                let callee_ty = match &callee.kind {
+                    // `Center(...)`, `Px(8)` and `Some(Center)` take the
+                    // expected type of the call (D331 (2)).
+                    ExprKind::Constructor(path) => {
+                        let ty = self.constructor(path, hint.as_ref());
+                        self.out.expr_types.insert(callee.span, ty.clone());
+                        self.call_hint = hint;
+                        ty
+                    }
+                    _ => self.expr(callee),
+                };
                 self.call(expr.span, callee, callee_ty, None, args)
             }
             ExprKind::Pipe { value, func, args } => {
@@ -5685,9 +5764,9 @@ impl Checker<'_> {
         ))
     }
 
-    /// How to write a record where `{}` was given (D260): `{}` is an empty
-    /// block, so a record whose fields are all optional names one of them
-    /// with `?None`, and another names the fields it needs.
+    /// How to write a record where `{}` was given (D260, D331 (1)): `{}` is
+    /// a record only where one whose fields are all optional is expected,
+    /// so a record with required fields names them.
     fn empty_record_help(&mut self, span: Span, expected: &Type) -> Option<String> {
         if !self.empty_blocks.contains(&span) {
             return None;
@@ -5698,24 +5777,18 @@ impl Checker<'_> {
         let DeclBody::Record(fields) = &self.out.types.get(&id)?.body else {
             return None;
         };
-        let first = fields.first()?;
-        if fields.iter().all(|f| f.optional) {
-            Some(format!(
-                "`{{}}` is an empty block, of type `unit`, not a record; to leave out every \
-                 field, give one as `?None`: `{{{}: ?None}}`",
-                first.name
-            ))
-        } else {
-            let needed: Vec<String> = fields
-                .iter()
-                .filter(|f| !f.optional)
-                .map(|f| format!("{}: ...", f.name))
-                .collect();
-            Some(format!(
-                "`{{}}` is an empty block, of type `unit`, not a record; give its fields: `{{{}}}`",
-                needed.join(", ")
-            ))
+        let needed: Vec<String> = fields
+            .iter()
+            .filter(|f| !f.optional)
+            .map(|f| format!("{}: ...", f.name))
+            .collect();
+        if needed.is_empty() {
+            return None;
         }
+        Some(format!(
+            "`{{}}` is an empty block, of type `unit`, not a record; give its fields: `{{{}}}`",
+            needed.join(", ")
+        ))
     }
 
     /// How to write a CSS selector given as a string where `Htmx` takes a
@@ -5815,6 +5888,20 @@ impl Checker<'_> {
         match self.out.def_types.get(id).cloned() {
             Some(scheme) => self.subst.instantiate(&scheme, name.span),
             // A constructor of a declared type (T24).
+            None => Type::Error,
+        }
+    }
+
+    /// A constructor in an expression, chosen from the expected type when
+    /// it is written without its module (D331 (2)).
+    fn constructor(&mut self, path: &Path, hint: Option<&Type>) -> Type {
+        self.note_expected_at(path, hint);
+        let name = path.last();
+        let Some(id) = self.choose_ctor(path, hint) else {
+            return Type::Error;
+        };
+        match self.out.def_types.get(&id).cloned() {
+            Some(scheme) => self.subst.instantiate(&scheme, name.span),
             None => Type::Error,
         }
     }
@@ -6183,9 +6270,16 @@ impl Checker<'_> {
             .filter(|a| matches!(a.kind, ArgKind::Placeholder))
             .map(|a| a.span)
             .collect();
+        let call_hint = self.call_hint.take();
         let fun = self.subst.represent(&callee_ty);
         let params = match &fun {
             Type::Fun(params, _) => Some(params.clone()),
+            _ => None,
+        };
+        // What a generic constructor's arguments take from the expected
+        // result: `Some(Center)` where an `option<align>` is expected.
+        let result_hint = match (&fun, call_hint) {
+            (Type::Fun(_, ret), Some(hint)) => Some(((**ret).clone(), hint)),
             _ => None,
         };
         let hint_error = matches!(fun, Type::Error);
@@ -6239,6 +6333,10 @@ impl Checker<'_> {
                             if matches!(value.kind, ExprKind::Function(_) | ExprKind::Record { .. })
                             {
                                 self.hint_after(&slots, &positional_params, &p.ty)
+                            } else if let (Some((ret, hint)), true) =
+                                (&result_hint, Self::wants_hint(value))
+                            {
+                                self.arg_hint(&p.ty, ret, hint)
                             } else {
                                 p.ty.clone()
                             }
@@ -6906,8 +7004,24 @@ impl Checker<'_> {
     /// Operators. Their trait constraints (`Num`, `Eq`, `Ord`) come in
     /// T22; for now both sides just have one type.
     fn binary(&mut self, op: BinaryOp, op_span: Span, lhs: &Expr, rhs: &Expr) -> Type {
-        let lhs_ty = self.expr(lhs);
-        let rhs_ty = self.expr(rhs);
+        // A bare constructor takes its type from the other side of a
+        // comparison (D331 (2)): the left side's, or the right side's when
+        // only the left needs one.
+        let (lhs_ty, rhs_ty) =
+            if op.is_comparison() && self.needs_type(lhs) && !Self::wants_hint(rhs) {
+                let rhs_ty = self.expr(rhs);
+                (self.expr_hinted(lhs, &rhs_ty), rhs_ty)
+            } else {
+                let lhs_ty = self.expr(lhs);
+                // A plain name ignores the hint, but completion reads it there.
+                let named = matches!(rhs.kind, ExprKind::Var(_));
+                let rhs_ty = if op.is_comparison() && (Self::wants_hint(rhs) || named) {
+                    self.expr_hinted(rhs, &lhs_ty)
+                } else {
+                    self.expr(rhs)
+                };
+                (lhs_ty, rhs_ty)
+            };
         match op {
             BinaryOp::And | BinaryOp::Or => {
                 let text = op.as_str();

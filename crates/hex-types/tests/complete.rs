@@ -349,3 +349,35 @@ fn attributes_are_completed_after_an_at() {
         "{CHECK}@deriving(Check)\ntype t = {{a: int}}\ntype u = {{@$0 a: int}}\n"
     )));
 }
+
+#[test]
+fn constructors_filtered_by_the_expected_type() {
+    // D331 (2), T430: where a variant is expected, completion offers that
+    // type's constructors and no others, also one not in scope; with no
+    // expected type, every constructor in scope, from either type.
+    let source = "type align = Start | Center | End\n\
+                  type textAlign = Left | Center | Right\n\
+                  let a: textAlign = $0\n";
+    assert_eq!(constructors(source), ["Center", "Left", "Right"]);
+    let source = "type align = Start | Center | End\n\
+                  let f = (x: option<align>) => x == $0\n";
+    assert_eq!(constructors(source), ["None", "Some"]);
+    let source = "let f = (s: Html.Css.Display.t) => s == Fl$0\n";
+    assert_eq!(constructors(source), ["Flex"]);
+    let source = "type align = Start | Center | End\n\
+                  type textAlign = Left | Center | Right\n\
+                  let a = $0\n";
+    let found = constructors(source);
+    for name in ["Start", "End", "Left", "Right", "Center", "Some", "None"] {
+        assert!(found.iter().any(|f| f == name), "{name} in {found:?}");
+    }
+}
+
+/// The labels of the constructors offered at `$0`.
+fn constructors(source: &str) -> Vec<String> {
+    completions(source)
+        .lines()
+        .filter(|line| line.contains(" (constructor)"))
+        .map(|line| line.split(' ').next().unwrap_or("").to_string())
+        .collect()
+}

@@ -23,8 +23,8 @@ fn program_with(name: &str, main: &str, loader: &mut dyn Loader) -> String {
     if let Some(d) = parsed.diagnostics.first() {
         panic!("parse error:\n{}", d.render(&root));
     }
-    let res = resolve_program(&root, &parsed.module, loader);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve_program(&root, &parsed.module, loader);
+    let checked = check(&parsed.module, &mut res);
     let type_name = |id| {
         let def = res.def(id);
         match res.file_modules.get(def.file as usize) {
@@ -279,8 +279,8 @@ fn tests(files: &[(&str, &str)], tested: &[&str]) -> String {
     let root = SourceFile::new("<tests>", "");
     let parsed = parse(&root);
     let modules: Vec<Vec<String>> = tested.iter().map(|m| vec![m.to_string()]).collect();
-    let res = hex_types::resolve_tests(&root, &mut loader, &modules);
-    let checked = check(&parsed.module, &res);
+    let mut res = hex_types::resolve_tests(&root, &mut loader, &modules);
+    let checked = check(&parsed.module, &mut res);
     let names = |ids: &[hex_types::DefId]| -> String {
         let names: Vec<&str> = ids.iter().map(|id| res.def(*id).name.as_str()).collect();
         names.join(", ")
@@ -821,5 +821,60 @@ fn derives_of_other_modules() {
                  pub derive B for record = {\n  let b = _ => 2\n}\n",
             ),
         ],
+    ));
+}
+
+#[test]
+fn constructors_of_another_module_from_the_switched_type() {
+    // DOC4 (D322 point 3, D331 (2) (i) (a), T430): a `switch` over a value
+    // whose type is known finds that type's constructors without `open`
+    // and without the module's name, in a pattern and in an expression
+    // where the type is expected. With no expected type the name is still
+    // not visible.
+    insta::assert_snapshot!(program(
+        r#"let title = (route: Routes.t) =>
+  switch route {
+  | Home => "home"
+  | Post({id}) => `post ${id}`
+  | About => "about"
+  }
+let home: Routes.t = Home
+let link = Routes.href(Post({id: 3}))
+let lost = About
+"#,
+        &[(
+            "routes.hex",
+            r#"pub type t = Home | Post({id: int}) | About
+pub let href = (r: t) =>
+  switch r {
+  | Home => "/"
+  | Post({id}) => `/posts/${id}`
+  | About => "/about"
+  }
+"#,
+        )],
+    ));
+}
+
+#[test]
+fn an_opened_constructor_beside_a_local_one() {
+    // WEB7 (D322 point 3, D331 (2) (ii), T430): a name `open` brings is no
+    // definition of the module, so the module may define its own `Small`.
+    // With no expected type the module's own wins; where a selector is
+    // expected, the selector's `Small` is taken.
+    insta::assert_snapshot!(program(
+        r#"open Html.Css.Selector
+type size = Small | Large
+let mine = Small
+let tag: Html.Css.Selector.t = Small
+let rule = Html.Css.rule(Small, {})
+let both = (s: size) =>
+  switch s {
+  | Small => 1
+  | Large => 2
+  }
+let picked = Form
+"#,
+        &[],
     ));
 }

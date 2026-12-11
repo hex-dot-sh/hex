@@ -1,0 +1,22 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type align = Start | Center | End\ntype textAlign = Left | Center | Right\ntype box = {align: align, text: textAlign}\nlet a: align = Center\nlet t: textAlign = Center\nlet takes = (x: textAlign) => x\nlet passed = takes(Center)\nlet b: box = {align: Center, text: Center}\nlet gives = (): align => Center\nlet same = (x: textAlign) => x == Center\nlet flipped = (x: align) => Center == x\nlet both: array<textAlign> = [Left, Center]\nlet later = (x: textAlign) => [x, Center]\nlet some: option<align> = Some(Center)\nlet ok: result<textAlign, string> = Ok(Center)\nlet name = (x: align) =>\n  switch x {\n  | Start => \"start\"\n  | Center => \"center\"\n  | End => \"end\"\n  }\nlet side = (x: textAlign) =>\n  switch x {\n  | Left => \"left\"\n  | Center => \"center\"\n  | Right => \"right\"\n  }\nlet pair = (x: (align, textAlign)) =>\n  switch x {\n  | (Center, Center) => true\n  | _ => false\n  }\nlet style = Html.css({display: Flex, alignItems: Center, padding: Px(8)})\ntype length = Px(int) | Auto\ntype gap = Px(int) | Wide\nlet toLength: int => length = Px\nlet gaps: array<gap> = [Wide, Px(2)]\n\"#)"
+---
+a: align
+t: textAlign
+takes: textAlign => textAlign
+passed: textAlign
+b: box
+gives: () => align
+same: textAlign => bool
+flipped: align => bool
+both: array<textAlign>
+later: textAlign => array<textAlign>
+some: option<align>
+ok: result<textAlign, string>
+name: align => string
+side: textAlign => string
+pair: ((align, textAlign)) => bool
+style: Attr.t
+toLength: int => length
+gaps: array<gap>

@@ -13,17 +13,6 @@ error: type `color` is defined twice
   |
   = help: rename one of them
 
-error: constructor `Red` is defined twice
- --> test.hex:3:14
-  |
-1 | type color = Red | Green
-  |              --- first defined here
-...
-3 | type light = Red | Off
-  |              ^^^ defined again here
-  |
-  = help: rename one of them; constructors in one module need different names
-
 error: type `t` is defined twice
  --> test.hex:5:5
   |
@@ -41,4 +30,4 @@ error: constructor `C` is defined twice
   |          - first defined here
   |              ^ defined again here
   |
-  = help: rename one of them; constructors in one module need different names
+  = help: rename one of them; the constructors of one type need different names
