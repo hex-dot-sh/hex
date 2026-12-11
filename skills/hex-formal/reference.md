@@ -743,7 +743,7 @@ file, like any other request.
 | `hex verify [Module...]` | runs only the `verify...` functions and writes each spec page as Markdown: bounds, rules, witnesses, problems, table, diagram, views; status 1 when a report has a problem | the page a product person reads; its diff is what a change file is compared with |
 | `hex verify --json` | the same as one JSON document (`version: 1`), the same each time | for programs and skills |
 | `hex test -cover -run verify` | the share of each function's statements the model checks ran; `-coverprofile c.out` lists the blocks | after a model passes, to find the branches of `step` its world never enters (section 2, Bounds) |
-| `hex verify --play` | serves a player on `http://127.0.0.1:4173`: click through the model with the real `step`; the trace is in the URL | to show a trace or a question to someone, or to explore |
+| `hex verify --play` | serves a player on `http://127.0.0.1:4173`: click through the model with the real `step`, as a tree of steps with what each state accepts (rejections and their errors on the Map tab); the trace is in the URL | to show a trace or a question to someone, or to explore |
 | `hex db generate` | compares each schema with its `snapshot.json` and writes the next migration in `migrations/<name>/`; `--check` fails when a schema changed and no migration says so | in `wire`, and whenever a change adds a column |
 
 The line each check prints is the honest summary; keep it in what you

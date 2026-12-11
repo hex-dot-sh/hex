@@ -237,9 +237,9 @@ let style = [
   "@media (max-width: 1100px) {",
   "  .cols { grid-template-columns: minmax(0, 1fr); }",
   "  .cols > div { display: contents; }",
-  "  .cols #state { order: 1; }",
-  "  .cols #diagram, .cols #views { order: 2; }",
-  "  .cols #actions { order: 3; }",
+  "  .cols #trace { order: 1; }",
+  "  .cols #state { order: 2; }",
+  "  .cols #diagram, .cols #views { order: 3; }",
   "}",
   "@media (max-width: 800px) {",
   "  body { grid-template-columns: minmax(0, 1fr); }",
@@ -261,6 +261,26 @@ let style = [
   "ol.strip li.now > * { border-color: var(--link); box-shadow: inset 0 0 0 1px var(--link); font-weight: 600; }",
   "ol.strip li.ahead { opacity: .55; }",
   "ol.strip li.fails > * { border-color: var(--bad); color: var(--bad); }",
+  ".headline { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }",
+  ".headline h1 { margin: 0 .25rem 0 0; }",
+  "details.about { margin: .35rem 0 .75rem; }",
+  "details.about > summary { cursor: pointer; font-size: .85rem; }",
+  "details.about p { margin: .3rem 0; }",
+  "ol.tree { list-style: none; padding: 0; margin: .5rem 0; }",
+  "ol.tree > li { position: relative; padding: 0 0 .25rem 1.1rem; border-left: 2px solid var(--line); }",
+  "ol.tree > li:last-child { border-left-color: transparent; }",
+  "ol.tree > li::before { content: \"\"; position: absolute; left: -.4rem; top: .55rem; width: .6rem; height: .6rem;",
+  "  border-radius: 50%; background: var(--line); }",
+  "ol.tree > li.now::before { background: var(--link); }",
+  "ol.tree > li.ahead { opacity: .55; }",
+  "ol.tree summary { cursor: pointer; list-style: none; }",
+  "ol.tree summary::-webkit-details-marker { display: none; }",
+  "ol.tree summary > a { display: inline-flex; gap: .35rem; align-items: baseline; padding: .1rem .5rem;",
+  "  border: 1px solid var(--line); border-radius: .4rem; background: var(--soft); text-decoration: none; }",
+  "ol.tree li.now summary > a { border-color: var(--link); box-shadow: inset 0 0 0 1px var(--link); font-weight: 600; }",
+  "ol.tree .n { color: var(--dim); font-size: .8em; font-variant-numeric: tabular-nums; }",
+  "ol.tree .branches { margin: .25rem 0 .5rem; }",
+  ".action.taken { border-color: var(--link); box-shadow: inset 0 0 0 1px var(--link); }",
   ".fields { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1rem; margin: 0; }",
   ".fields dt { color: var(--dim); }",
   ".fields dd { margin: 0; }",
@@ -398,24 +418,17 @@ let sideBar = (all: array<listed>, current: string): Html.t => {
       })
     Html.fragment([Html.p([Html.class("mod")], [text(m)]), Html.ul([], items)])
   })
+  let brand = switch appName() {
+  | Some(name) => [
+    Html.strong([Html.class("app")], [text(name)]),
+    Html.span([Html.class("dim")], [text("hex verify --play")]),
+  ]
+  | None => [Html.strong([], [text("hex verify --play")])]
+  }
   Html.nav(
     [Html.class("side"), Attr.aria("label", "Models")],
     [
-      switch appName() {
-      | Some(name) =>
-        Html.p(
-          [Html.class("brand")],
-          [
-            Html.strong([Html.class("app")], [text(name)]),
-            Html.span([Html.class("dim")], [text("hex verify --play")]),
-          ],
-        )
-      | None =>
-        Html.p(
-          [Html.class("brand")],
-          [Html.strong([], [text("hex verify --play")])],
-        )
-      },
+      Html.p([Html.class("brand")], brand),
       Html.a(
         [Html.href("/")]->Array.concat(currentIf(current == "/", "page")),
         [text("Models")],
@@ -432,7 +445,11 @@ let page = (
   current: string,
   title: string,
   content: array<Html.t>,
-): Html.t =>
+): Html.t => {
+  let named = switch appName() {
+  | Some(name) => `${title} - ${name}`
+  | None => `${title} - hex verify --play`
+  }
   Html.fragment(
     [
       Html.raw("<!DOCTYPE html>\n"),
@@ -449,15 +466,7 @@ let page = (
                   Html.content("width=device-width, initial-scale=1"),
                 ],
               ),
-              Html.title(
-                [],
-                [
-                  Html.text(switch appName() {
-                  | Some(name) => `${title} - ${name}`
-                  | None => `${title} - hex verify --play`
-                  }),
-                ],
-              ),
+              Html.title([], [Html.text(named)]),
               Html.style([], [Html.text(style)]),
               Html.script([], [Html.text(keepPlaceScript)]),
             ],
@@ -473,6 +482,7 @@ let page = (
       ),
     ],
   )
+}
 
 // The chip of a report's problems: a link to its Problems tab when it has
 // any.
@@ -851,7 +861,9 @@ let actionsSection = (
             ),
           )
         } else if kind == 1 {
-          if !errorsHere->Array.includes(detail) { errorsHere->Array.push(detail) }
+          if !errorsHere->Array.includes(detail) {
+            errorsHere->Array.push(detail)
+          }
           let error = switch v.playErrorDocs[k] {
           | Some(meaning) => [
             spanOf("dim", " rejected: "),
@@ -894,10 +906,7 @@ let actionsSection = (
       ->Array.push(
         Html.details(
           [Html.class("group")],
-          [
-            Html.summary([], [label, why]),
-            Html.fragment(rejectedChips),
-          ]
+          [Html.summary([], [label, why]), Html.fragment(rejectedChips)]
           ->Array.concat(under),
         ),
       )
@@ -925,7 +934,9 @@ let actionsSection = (
       ->Array.push(
         Html.div(
           [Html.class("group")],
-          [label, Html.fragment(chips)]->Array.concat(rest)->Array.concat(under),
+          [label, Html.fragment(chips)]
+          ->Array.concat(rest)
+          ->Array.concat(under),
         ),
       )
     }
@@ -1064,8 +1075,8 @@ let traceStrip = (
 // The Problems tab (FV29): a card for each problem of the report and each
 // witness it reached, with its trace as a strip and a link that loads it on
 // the Play tab: to the end, where the state names the rule broken, or for a
-// step problem to the state before the step, where the actions show it
-// rejected or panicking.
+// step problem to the state before the step, where the steps show it
+// panicking, or the actions of the Map tab rejected.
 let problemsSection = (slug: string, r: ready): Html.t => {
   let cards = r.readyTraced->Array.map((t: Formal.traced) => {
     let cls = if t.tracedProblem { "bad" } else { "ok" }
@@ -1113,11 +1124,168 @@ let problemsSection = (slug: string, r: ready): Html.t => {
 let moveLink = (on: bool, href: string, t: string): Html.t =>
   if on { link(href, t) } else { spanOf("dim", t) }
 
-// The trace on the Play tab: the start, then every step of the URL's trace
-// that replays, as a strip of numbered steps, each a link to the state
-// after it with what it changed as its tooltip; the one the page stands on
-// is marked, and the ones after it are dimmed as ahead. Then why the rest
-// could not be replayed.
+// The branches of one state of the tree (FV43, D343 (a)): the actions
+// `step` accepts there, by constructor in the order of `~actions`, each a
+// link to the trace `before` and that action, the one the trace takes next
+// (`taken`) marked and leading along the trace instead; an action that
+// panics is said, since it is a problem. Rejected ones are not here: the
+// Map tab lists every action of the page's state with its error.
+let branchesOf = (
+  slug: string,
+  trace: array<int>,
+  before: array<int>,
+  k: int,
+  taken: option<int>,
+  v: Formal.played,
+): array<Html.t> => {
+  let mut names = []
+  for (shown, kind, _) in v.playActions {
+    let name = constructorOf(shown)
+    if kind != 1 && !names->Array.includes(name) { names->Array.push(name) }
+  }
+  names->Array.map(name => {
+    let mut meant = None
+    for (i, (shown, _, _)) in v.playActions->Array.entries {
+      if constructorOf(shown) == name && meant == None {
+        meant = v.playActionDocs[i]
+      }
+    }
+    let mut chips = []
+    for (i, (shown, kind, detail)) in v.playActions->Array.entries {
+      if constructorOf(shown) == name {
+        let tip = switch meant {
+        | Some(meaning) if detail == "" => meaning
+        | Some(meaning) => `${detail}\n${meaning}`
+        | None => detail
+        }
+        if kind == 0 && taken == Some(i) {
+          chips
+          ->Array.push(
+            Html.a(
+              [
+                Html.class("action mono taken"),
+                Html.href(hrefAt(slug, trace, k + 1)),
+                Attr.title(tip),
+              ],
+              [text(shown)],
+            ),
+          )
+        } else if kind == 0 {
+          chips
+          ->Array.push(
+            Html.a(
+              [
+                Html.class("action mono"),
+                Html.href(hrefOf(slug, before->Array.concat([i]))),
+                Attr.title(tip),
+              ],
+              [text(shown)],
+            ),
+          )
+        } else if kind == 2 {
+          chips
+          ->Array.push(
+            Html.span(
+              [Html.class("action panicked")]->Array.concat(titled(meant)),
+              [
+                Html.code([], [text(shown)]),
+                spanOf("bad", ` panicked: ${detail}`),
+              ],
+            ),
+          )
+        }
+      }
+    }
+    Html.div(
+      [Html.class("group")],
+      [
+        Html.span(
+          [Html.class("name")]->Array.concat(titled(meant)),
+          [text(name)],
+        ),
+        Html.fragment(chips),
+      ],
+    )
+  })
+}
+
+// How many actions `step` accepts on the state of `v`.
+let acceptedIn = (v: Formal.played): int =>
+  v.playActions->Array.filter(((_, kind, _)) => kind == 0)->Array.length
+
+// The tree of the Play tab (FV43, D343 (a)): `start` and each step of the
+// trace that replays, one node each, a link to the page after it with what
+// it changed as its tooltip; under each node its branches, the actions
+// `step` accepts in that state, the one the trace takes marked. The node
+// the page stands on is open; the others are folded and open to show
+// their branches, and the ones after it are dimmed as ahead.
+let treeOf = (
+  slug: string,
+  r: ready,
+  trace: array<int>,
+  at: int,
+  full: Formal.played,
+): Html.t => {
+  let n = full.playSteps->Array.length
+  let mut nodes = []
+  for k in 0 to n {
+    let before = trace->Array.slice(0, k)
+    let here = if k == n { full } else { r.readyAt(before) }
+    let (label, tip) = if k == 0 {
+      (text("start"), "")
+    } else {
+      let (_, action, changes) = full.playSteps[k - 1]
+      (Html.code([], [text(action)]), changes->Array.join("; "))
+    }
+    let cls = if k == at {
+      "node now"
+    } else if k > at {
+      "node ahead"
+    } else {
+      "node"
+    }
+    let taken = if k < n { Some(trace[k]) } else { None }
+    let branches = branchesOf(slug, trace, before, k, taken, here)
+    let count = acceptedIn(here)
+    let choices = if count == 1 { "1 choice" } else { `${count} choices` }
+    let mut linkAttrs = [Html.href(hrefAt(slug, trace, k))]
+    if tip != "" { linkAttrs = linkAttrs->Array.concat([Attr.title(tip)]) }
+    if k == at {
+      linkAttrs = linkAttrs->Array.concat([Attr.aria("current", "step")])
+    }
+    let body = if branches->Array.length == 0 {
+      [Html.p([Html.class("dim")], [text("step accepts no action here.")])]
+    } else {
+      branches
+    }
+    nodes
+    ->Array.push(
+      Html.li(
+        [Html.class(cls)],
+        [
+          Html.details(
+            [Attr.open_(k == at)],
+            [
+              Html.summary(
+                [],
+                [
+                  Html.a(linkAttrs, [spanOf("n", `${k}`), label]),
+                  spanOf("dim", ` ${choices}`),
+                ],
+              ),
+              Html.div([Html.class("branches")], body),
+            ],
+          ),
+        ],
+      ),
+    )
+  }
+  Html.ol([Html.class("tree")], nodes)
+}
+
+// The trace on the Play tab: the moves along it, then the tree of its
+// steps that replay with the branches of each (FV43, D343 (a)). Then why
+// the rest could not be replayed.
 let traceSection = (
   slug: string,
   r: ready,
@@ -1127,32 +1295,7 @@ let traceSection = (
   full: Formal.played,
 ): Html.t => {
   let n = full.playSteps->Array.length
-  let placed = (k: int): array<Attr.t> =>
-    if k == at {
-      [Html.class("now"), Attr.aria("current", "step")]
-    } else if k > at {
-      [Html.class("ahead")]
-    } else {
-      [Html.class("step")]
-    }
-  let steps =
-    full.playSteps
-    ->Array.entries
-    ->Array.map(
-      ((k, (_, action, changes))) =>
-        stripItem(
-          placed(k + 1),
-          k + 1,
-          Html.code([], [text(action)]),
-          hrefAt(slug, trace, k + 1),
-          changes->Array.join("; "),
-        ),
-    )
-  let items = [
-    stripItem(placed(0), 0, text("start"), hrefAt(slug, trace, 0), ""),
-  ]
-  ->Array.concat(steps)
-  let mut parts = [Html.h2([], [text("Trace")])]
+  let mut parts = [Html.h2([], [text("Steps")])]
   // A trace that is a problem's or a witness's says so, so that a link
   // explains itself.
   let named =
@@ -1180,10 +1323,21 @@ let traceSection = (
             spanOf("dim", `step ${at} of ${n}`),
           ],
         ),
-        Html.ol([Html.class("strip")], items),
       ],
     ),
   )
+  parts
+  ->Array.push(
+    Html.p(
+      [Html.class("dim")],
+      [
+        text(
+          "Each step of the trace, and under it what step accepts there: pick one to branch off.",
+        ),
+      ],
+    ),
+  )
+  parts->Array.push(treeOf(slug, r, trace, at, full))
   switch full.playStop {
   | Some((stop, why)) => {
     let shown = if at == n {
@@ -1711,16 +1865,29 @@ let viewsPlaySection = (
   )
 }
 
-// The head of a model's page: its module and function, its title, how far
-// the run went and its problems, and the line `verify` printed.
+// The head of a model's page: its title, its problems and how far the run
+// went; its module and function and the line `verify` printed are folded
+// under "About this check" (D343).
 let headOf = (l: listed, r: ready): Html.t =>
   Html.header(
     [],
     [
-      crumb(l),
-      Html.h1([], [text(r.readyTitle)]),
-      Html.p([], [extentChip(r), problemsChip(l.listedSlug, r)]),
-      Html.p([Html.class("dim")], [text(r.readySummary)]),
+      Html.div(
+        [Html.class("headline")],
+        [
+          Html.h1([], [text(r.readyTitle)]),
+          problemsChip(l.listedSlug, r),
+          extentChip(r),
+        ],
+      ),
+      Html.details(
+        [Html.class("about")],
+        [
+          Html.summary([Html.class("dim")], [text("About this check")]),
+          crumb(l),
+          Html.p([Html.class("dim")], [text(r.readySummary)]),
+        ],
+      ),
     ],
   )
 
@@ -1825,6 +1992,7 @@ let modelPage = (all: array<listed>, l: listed, query: string): Html.t => {
       content->Array.push(rulesSection(r, v))
     } else if tab == "map" {
       content->Array.push(whereOf(at, n, full))
+      content->Array.push(actionsSection(slug, prefix, v))
       for section in meaningsSections(r.readyMeanings) {
         content->Array.push(section)
       }
@@ -1856,29 +2024,23 @@ let modelPage = (all: array<listed>, l: listed, query: string): Html.t => {
         )
       }
     } else {
-      content->Array.push(traceSection(slug, r, asked, trace, at, full))
-      let left = [
-        stateSection(v, hrefTab(slug, asked, at, "rules")),
-        actionsSection(slug, prefix, v),
-      ]
-      let right = switch (r.readyStatus, drawn) {
+      let left = [traceSection(slug, r, asked, trace, at, full)]
+      let drawing = switch (r.readyStatus, drawn) {
       | (Some(d), false) => [
         diagramSection(v, d.drawnTable, d.drawnDiagram, true),
       ]
       | (None, false) => []
       | (status, true) => [viewsPlaySection(v, status, r.readyViews)]
       }
-      if right->Array.length == 0 {
-        content->Array.push(Html.fragment(left))
-      } else {
-        content
-        ->Array.push(
-          Html.div(
-            [Html.class("cols")],
-            [Html.div([], left), Html.div([], right)],
-          ),
-        )
-      }
+      let right = [stateSection(v, hrefTab(slug, asked, at, "rules"))]
+      ->Array.concat(drawing)
+      content
+      ->Array.push(
+        Html.div(
+          [Html.class("cols")],
+          [Html.div([], left), Html.div([], right)],
+        ),
+      )
     }
     page(all, slug, r.readyTitle, content)
   }

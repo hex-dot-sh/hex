@@ -29,8 +29,11 @@ never edits a rule, a witness, an Example, a bound or a golden**;
 4. To stand at a step: `hex verify --play <Module>`, open the model's
    Problems tab (`/<function>?tab=problems`); each problem links to its
    trace and to each step of it (`?t=49.2.9&at=2`: positions in
-   `~actions` from 0, and how many steps were taken). Stop the server when
-   done (Ctrl-C, or kill the process listening on its port).
+   `~actions` from 0, and how many steps were taken). The Play tab shows
+   the trace as a tree of steps, each with the actions `step` accepts
+   there, to branch off; the Map tab lists every action of that state
+   with the error of each one rejected. Stop the server when done
+   (Ctrl-C, or kill the process listening on its port).
 5. A report names the rule that is false, not the part of it that is.
    To see the part, paste the `replay:` call into a test of the same
    test file and compare the two sides of the rule with `Test.equal`,

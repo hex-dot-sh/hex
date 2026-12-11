@@ -2436,11 +2436,43 @@ terdalam tiap bug.
     memeriksa `<title>Models - formal-play</title>` dan bilah sampingnya;
     empat snapshot `play_*` hanya berubah di baris itu.
   - **Cek:** `cargo test` penuh di macOS, `cargo fmt`, `cargo clippy`.
-- [ ] **FV43: Pohon langkah di Play** (D343 (a)). Bukti: Play
+- [x] **FV43: Pohon langkah di Play** (D343 (a)). Bukti: Play
   menampilkan semua aksi, juga yang ditolak (164 kelompok di
   contoh-mail sebelum FV38). Cek: snapshot Play contoh `order` dengan
   pohon; cabang di simpul yang sudah lewat menuju jejak bercabang; aksi
   yang ditolak ada di tab Map.
+
+  Catatan hasil FV43 (2026-12-11): bagian `#trace` tab Play kini
+  "Steps": navigasi awal/mundur/maju/akhir seperti dulu, lalu pohon
+  (`treeOf`): `start` dan tiap langkah yang bisa diputar ulang, satu
+  simpul masing-masing dengan jumlah pilihannya (`3 choices`), dan di
+  bawahnya cabang (`branchesOf`): aksi yang diterima `step` di keadaan
+  itu, per konstruktor, tautan ke jejak sampai simpul itu ditambah aksi
+  itu; aksi yang diambil jejak berikutnya ditandai `taken` dan menuju
+  sepanjang jejak. Simpul tempat halaman berdiri terbuka, yang lain
+  `<details>` terlipat, yang di depan redup. Aksi yang panik tetap di
+  pohon; yang ditolak tidak. Bagian aksi lengkap FV38 (dengan galat dan
+  artinya) pindah ke tab Map, paling atas. Tata letak Play: kiri
+  langkah, kanan keadaan lalu diagram/views. Atas permintaan Damaera
+  ("kepala terlalu teknis"), kepala halaman model kini judul dengan chip
+  masalah dan cakupan; modul, fungsi dan baris `verify` dilipat di bawah
+  `About this check`. Spec stdlib §7 (kepala, Play, langkah, aksi, Map,
+  Problems) diperbarui; skill `counterexample.md` dan `reference.md`
+  menyebut pohon dan tab Map.
+  - **Dilihat** di browser Orca pada contoh `order`
+    (`?t=49.2.9.34&at=2`): simpul 2 terbuka dengan `Cancel`, `Expire`,
+    `PaymentConfirmed`, `PaymentFailed`, langkah 3 dan 4 redup.
+  - **Test:** `hex_verify_play_serves_a_player_of_each_model_check`
+    memeriksa pohon (simpul terlipat, terbuka, di depan, cabang `taken`,
+    cabang baru dari simpul aktif), kepala baru, dan aksi yang ditolak di
+    tab Map (juga `Kick(1) rejected: Never` dan escape `Tags`); snapshot
+    baru `play_order_steps`; `play_order_actions` kini dari tab Map dan
+    tidak berubah; tiga snapshot `play_door_*`/`play_buggy_lock_broken`;
+    `formal_shows_the_meanings_of_statuses_actions_and_errors` membaca
+    arti di cabang pohon, dan aksi dengan galatnya dari tab Map.
+  - **Cek:** `cargo test` penuh di macOS (1.330 lolos; test arti yang
+    masih membaca `#actions` dari Play diperbaiki lalu dijalankan ulang),
+    `cargo fmt`, `cargo clippy`.
 - [ ] **FV44: Peta `~screen`** (D343 (c)). Bukti: model akar gabungan
   hanya bisa digambar lengkap (semua `~views`). Cek: contoh `jsonstore`
   `App` memberi `~screen`; `/` pemain dibuka dengan peta layar itu,
