@@ -315,7 +315,7 @@ type appError = Database(dbError) | Network(Http.httpError)
 | `Http.Route` | Routing, links and htmx attributes from a value | `@deriving(Http.Route)` |
 | `Json.Codec` | A value's JSON form, both ways | `@deriving(Json)`; `Json.t` itself, `string`, `bool`, the numbers, and `array`, `option` and `Map.t<string, 'a>` of such types (D323) |
 | `Query.Table` | A record as a table that `Query` reads and writes | `@deriving(Query.Table)` |
-| `Validate.Rules` | Checks of a value's contents, run by `Validate.check` (not built yet) | `@deriving(Validate)` |
+| `Validate.Rules` | Checks of a value's contents, run by `Validate.check` | `@deriving(Validate)` |
 | `Http.Schema` | The schema of a type's JSON, for `hex api` (not built yet) | `@deriving(Http.Schema)`; the built-in types beside the trait, as for `Json.Codec` |
 | `Http.Contract` | A record as the contract of routes: the body and the answer of each (not built yet) | `@deriving(Http.Contract)` |
 
@@ -349,7 +349,7 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 | `@deriving(Http.Route)` | Routing and links for a variant of HTTP routes |
 | `@deriving(Http.Contract)` | For a record of routes: the body and answer of each, the type of their handlers and a typed client (Standard library, section 5; not built yet) |
 | `@deriving(Http.Schema)` | The trait `Http.Schema`: the schema of the type's JSON, for `hex api` (not built yet) |
-| `@deriving(Validate)` | The trait `Validate.Rules`: checks of a value's contents, from rules written as attributes (Standard library, section 6; not built yet) |
+| `@deriving(Validate)` | The trait `Validate.Rules`: checks of a value's contents, from rules written as attributes (Standard library, section 6) |
 | `@deriving(Values)` | The trait `Values.Values`: every small value of the type, listed by `Values.all` and `Formal.values` (Standard library, sections 3 and 7; D267 (ah)) |
 | `@deriving(Symmetry)` | The trait `Symmetry.Rename`: the value as a tree and back, so that `Symmetry.canonical` and `Formal.symmetric` rename the interchangeable ids inside it, found by value (Standard library, sections 3 and 7; D267 (am)) |
 | `@deriving(Doc)` | The trait `Doc.Documented`, on a variant: `Doc.of(value)` gives the doc comment of the constructor `value` was built with, as `c.doc` does (Standard library, section 3; D267 (j), (aq)) |

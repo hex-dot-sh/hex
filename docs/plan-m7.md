@@ -1135,7 +1135,7 @@ kalau Damaera memintanya.
     `package::a_version_is_fetched_from_the_local_registry`, yang lolos
     saat diulang sendiri (registry sementara yang bertabrakan saat load
     tinggi). `bench/check.sh --stats-only`: tanpa regresi. Runtime tidak tersentuh, jadi tanpa Linux `--quick`.
-- [ ] **T416: `hex/validate`** (D154), `lib/hex/Validate.hex`,
+- [x] **T416: `hex/validate`** (D154), `lib/hex/Validate.hex`,
   seluruhnya dalam Hex: trait `Validate`, `Validate.check`,
   `Validate.errors` yang mengumpulkan semua error dengan jalurnya dan
   punya `@deriving(Json)`, aturan bawaan (`min`, `max`, `minLength`,
@@ -1146,6 +1146,41 @@ kalau Damaera memintanya.
   aturan, urutan dan jalur error, snapshot error compile
   (`@maxLength(1)` pada `int`, `@nested` pada tipe tanpa aturan), dan
   contoh di doc comment.
+  - **Hasil (2026-12-11):** `lib/hex/Validate.hex` (D338), tanpa
+    aturan khusus di compiler selain T458: tiap aturan adalah atribut
+    `@attribute(Field, OptionalField)` yang memberi fungsi pemeriksa
+    (`'field => option<string>`), dengan `where` aturan itu (`Ord`,
+    `Eq`, `Show`, `Validate.Length`, `Validate.Text`, `Validate.Rules`)
+    dicek di tempat atribut ditulis, jadi badan derive tidak butuh trait
+    field. `@with` satu atribut untuk tipe dan field. `Validate.error`
+    (`@deriving(Json)`), `errors = array<error>`, trait `Rules` (dengan
+    `impl` untuk `array<'a>`, jalur `[i]`), `Length` (`string` dalam
+    code point, `array` dalam item, dan `unit` untuk pesan), `Text`,
+    `isEmail` (bentuk WHATWG, ditulis tangan tanpa `Regex`) dan `isUrl`.
+    Pesan bawaan: `must have at least 2 characters`, `must have at most 2
+    items`, `must be at least 13`, `must be one of "a", "b"`, dan
+    seterusnya. Spec stdlib §6 dan reference §8 tidak lagi "not built
+    yet"; stdlib §6 menulis urutan, panjang dalam karakter, `@with` pada
+    tipe sebagai lambda, dan `Length`/`Text`. **Temuan, tidak ditambal:**
+    alias tipe di signature trait (`let rules: (self, string) => errors`)
+    tidak dibuka checker ("expected `array<'a>`, found `errors`"), jadi
+    trait-nya menulis `array<error>`; dan error trait menyebut `Length`
+    dan `Text` tanpa `Validate.` (sedang `Validate.Rules` lengkap), juga
+    "`Rules` has no derive for a variant". Keduanya untuk "Perbaikan di
+    luar fase". Test: e2e `validate_checks_every_rule` (semua aturan,
+    `~message`, urutan, jalur, `@nested` ke record, `array` dan `option`,
+    field opsional, `@with` pada tipe, JSON errors), snapshot
+    `check::validate_rules_are_checked_where_they_are_written`, contoh doc
+    di `the_examples_of_the_standard_library_run`, dan snapshot
+    `docs_site` (halaman `std/Validate`). `hex doc --json` kini punya
+    item `impl` di stdlib (`impl Codec for error`, T411), jadi
+    `hex_doc_json_writes_one_file_with_the_modules_of_the_html` menerima
+    jenis itu. `cargo test` penuh (`HEX_REQUIRE_TEXTMATE=1`), juga e2e
+    `--release`: lolos, kecuali `fetch_like_whatwg` (EINVAL lawan
+    ECONNREFUSED saat load tinggi) dan
+    `package::a_version_is_fetched_from_the_local_registry`, yang lolos
+    saat diulang sendiri. Hanya `lib/` dan satu baris `stdlib.rs`: tanpa
+    `--stats-only` dan Linux.
 - [ ] **T417: Mode teks decoder `Json`** (D156 poin 3), sebagai nilai
   `Json.t` khusus yang dibaca `impl Json.Codec` tipe dasar: `int`, `float`,
   `bool` dan `string` dari teks dengan aturan ketat, field `?` yang

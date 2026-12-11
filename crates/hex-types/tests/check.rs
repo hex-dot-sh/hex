@@ -3432,6 +3432,29 @@ type both = {@min(1) a: int, @Order.min(1) b: int}
 }
 
 #[test]
+fn validate_rules_are_checked_where_they_are_written() {
+    // T416 (D154, D338): a rule of `@deriving(Validate)` is checked as a
+    // call at its attribute: `@maxLength` needs `Validate.Length`, `@email`
+    // `Validate.Text`, `@min` an argument of the field's type, `@nested`
+    // a field whose type (or what its `array` holds) has `Validate.Rules`;
+    // and the derive is for records only.
+    insta::assert_snapshot!(dump(
+        r#"type plain = {name: string}
+@deriving(Validate)
+type form = {
+  @maxLength(1) count: int,
+  @nested inner: plain,
+  @min("x") n: int,
+  @email age: int,
+  @nested items: array<plain>,
+}
+@deriving(Validate)
+type shape = Circle(int) | Square(int)
+"#
+    ));
+}
+
+#[test]
 fn labeled_attribute_arguments_are_checked() {
     // T458 (D338 (a)): a labeled argument of an attribute is one of its
     // function's labels, given once, with a value of its type; a labeled

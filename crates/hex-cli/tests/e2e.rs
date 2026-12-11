@@ -9034,6 +9034,10 @@ fn the_examples_of_the_standard_library_run() {
         "Result.all",
         // A module for test files runs its examples too (T424).
         "PageTest.click",
+        // `hex/validate` (T416).
+        "Validate.Length",
+        "Validate.isEmail",
+        "Validate.isUrl",
     ] {
         assert!(passed(name), "`{name}` did not run:\n{}", run.stdout);
     }
@@ -9614,7 +9618,9 @@ fn hex_doc_json_writes_one_file_with_the_modules_of_the_html() {
     for module in modules {
         for item in module["items"].as_array().unwrap() {
             assert!(
-                ["let", "type", "trait", "module", "derive"]
+                // `impl` for a type of the module with a derive written
+                // in Hex, as `Validate.error` (T411, T416).
+                ["let", "type", "trait", "module", "derive", "impl"]
                     .contains(&item["kind"].as_str().unwrap()),
                 "{item}"
             );
@@ -24896,6 +24902,122 @@ fn changing_a_derive_compiles_its_types_again() {
     // The two instances, and nothing like the whole program.
     assert!((2..first).contains(&again), "{again} of {first}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn validate_checks_every_rule() {
+    // T416 (D154, D338): `@deriving(Validate)` from `hex/validate`, a
+    // derive written in Hex. Every rule, with its default message and one
+    // replaced by `~message=`; every error collected, in the order of the
+    // fields and, for one field, of the rules in `Validate`; a `@with`
+    // on the type last, at `$`; `@nested` into a record, an `array` (with
+    // `[i]`) and an `option`; an optional field checked only when it holds
+    // a value; lengths in characters; and the errors as JSON.
+    let run = run(
+        "validate_rules",
+        r#"@deriving(Json, Validate)
+type tag = {@minLength(2) name: string}
+
+let slug = (s: string): result<unit, string> =>
+  if String.includes(s, " ") { Error("no spaces") } else { Ok() }
+
+@deriving(Json, Validate)
+@with((s: signup) =>
+  if s.password == s.confirm { Ok() } else { Error("passwords differ") })
+type signup = {
+  @nonEmpty @minLength(2) @maxLength(5) name: string,
+  @min(13, ~message="too young") @max(130) age: int,
+  @min(0.5) @max(2.0) ratio: float,
+  @email contact?: string,
+  @url site?: string,
+  @pattern("^[a-z-]+$") @with(slug) handle: string,
+  @oneOf(["a", "b"]) kind: string,
+  @oneOf([1, 2]) level: int,
+  @maxLength(2) @nested tags: array<tag>,
+  @nested main?: tag,
+  @nonEmpty(~message="say something") note?: string,
+  password: string,
+  confirm: string,
+}
+
+@deriving(Validate)
+type tagged = {@nested tags: array<tag>}
+
+let show = (r: result<signup, Validate.errors>) =>
+  switch r {
+  | Ok(_) => Console.log("ok")
+  | Error(errors) => for e in errors { Console.log(`${e.path} ${e.rule}: ${e.message}`) }
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  show(Validate.check({
+    name: "",
+    age: 9,
+    ratio: 3.0,
+    contact: "ana@",
+    site: "ftp://example.com",
+    handle: "A b",
+    kind: "c",
+    level: 3,
+    tags: [{name: "ok"}, {name: "x"}, {name: "éé"}],
+    main: {name: "y"},
+    note: "",
+    password: "a",
+    confirm: "b",
+  }))
+  Console.log("--")
+  show(Validate.check({
+    name: "héllo",
+    age: 13,
+    ratio: 0.5,
+    contact: "ana@example.com",
+    site: "https://example.com",
+    handle: "a-b",
+    kind: "a",
+    level: 2,
+    tags: [],
+    password: "p",
+    confirm: "p",
+  }))
+  let one: tagged = {tags: [{name: ""}]}
+  let errors = switch Validate.check(one) {
+  | Ok(_) => []
+  | Error(e) => e
+  }
+  Console.log(Json.print(Json.toJson(errors)))
+  Console.log(Validate.isEmail("a.b+c@example.co") && !Validate.isEmail("a@b@c"))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        concat!(
+            "$.name nonEmpty: must not be empty\n",
+            "$.name minLength: must have at least 2 characters\n",
+            "$.age min: too young\n",
+            "$.ratio max: must be at most 2.0\n",
+            "$.contact email: must be an email address\n",
+            "$.site url: must be an http or https URL\n",
+            "$.handle pattern: must match ^[a-z-]+$\n",
+            "$.handle with: no spaces\n",
+            "$.kind oneOf: must be one of \"a\", \"b\"\n",
+            "$.level oneOf: must be one of 1, 2\n",
+            "$.tags maxLength: must have at most 2 items\n",
+            "$.tags[1].name minLength: must have at least 2 characters\n",
+            "$.main.name minLength: must have at least 2 characters\n",
+            "$.note nonEmpty: say something\n",
+            "$ with: passwords differ\n",
+            "--\n",
+            "ok\n",
+            "[{\"path\":\"$.tags[0].name\",\"rule\":\"minLength\",",
+            "\"message\":\"must have at least 2 characters\"}]\n",
+            "true\n",
+        )
+    );
+    assert_eq!(run.status, 0);
 }
 
 #[test]

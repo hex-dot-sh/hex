@@ -1,0 +1,70 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type plain = {name: string}\n@deriving(Validate)\ntype form = {\n  @maxLength(1) count: int,\n  @nested inner: plain,\n  @min(\"x\") n: int,\n  @email age: int,\n  @nested items: array<plain>,\n}\n@deriving(Validate)\ntype shape = Circle(int) | Square(int)\n\"#)"
+---
+
+error: `Rules` has no derive for a variant
+  --> test.hex:10:11
+   |
+10 | @deriving(Validate)
+   |           ^^^^^^^^ `shape` is a variant; `Rules` derives records only
+   |
+   = help: implement it by hand: `impl Rules for shape = { ... }`
+
+error: `int` does not implement `Length`
+   --> test.hex:4:3
+    |
+  4 |   @maxLength(1) count: int,
+    |   ^^^^^^^^^^^^^ expected a type that implements `Length`, found `int`
+   ::: hex/Validate.hex:258:7
+    |
+258 |   let maxLength = (n: int, ~message: option<string>=?): check<'field>
+    |       --------- the attribute's `'field` is the type of the field it is on
+    |
+    = help: `Length` and `int` are both of the standard library, so no `impl` can be written here; use a type that has `Length`
+
+error: `plain` does not implement `Validate.Rules`
+   --> test.hex:5:3
+    |
+  5 |   @nested inner: plain,
+    |   ^^^^^^^ expected a type that implements `Validate.Rules`, found `plain`
+   ::: hex/Validate.hex:329:7
+    |
+329 |   let nested = (): nest<'field> where 'field: Rules =>
+    |       ------ the attribute's `'field` is the type of the field it is on
+    |
+    = help: add `@deriving(Validate)` above `type plain`
+
+error: mismatched types
+   --> test.hex:6:8
+    |
+  6 |   @min("x") n: int,
+    |        ^^^ expected `int`, found `string`
+   ::: hex/Validate.hex:269:7
+    |
+269 |   let min = (n: 'field, ~message: string=`must be at least ${n}`): check<'field>
+    |       --- the attribute's parameter
+
+error: `int` does not implement `Text`
+   --> test.hex:7:3
+    |
+  7 |   @email age: int,
+    |   ^^^^^^ expected a type that implements `Text`, found `int`
+   ::: hex/Validate.hex:296:7
+    |
+296 |   let email = (~message: string="must be an email address"): check<'field>
+    |       ----- the attribute's `'field` is the type of the field it is on
+    |
+    = help: `Text` and `int` are both of the standard library, so no `impl` can be written here; use a type that has `Text`
+
+error: `plain` does not implement `Validate.Rules`
+   --> test.hex:8:3
+    |
+  8 |   @nested items: array<plain>,
+    |   ^^^^^^^ this needs `plain` to implement `Validate.Rules`
+   ::: hex/Validate.hex:329:7
+    |
+329 |   let nested = (): nest<'field> where 'field: Rules =>
+    |       ------ the attribute's `'field` is the type of the field it is on
+    |
+    = help: add `@deriving(Validate)` above `type plain`
