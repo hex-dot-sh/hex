@@ -33,13 +33,23 @@ pub let home = () =>
     ],
   )
 
+/** What the page says under a program that `learn_examples` builds and runs (D305 (d)). */
+pub let checkedLabel = "Checked when the site is built"
+
 // A block of code in colour for `hex`, `hex ignore` and `rescript` (what
-// `Highlight` knows), as it is for any other language and for none.
-let codeBlock = (lang: option<string>, info: string, code: string): Html.t =>
+// `Highlight` knows), as it is for any other language and for none. On a
+// page of `content/` (`checked`), a block labelled just `hex` is a program
+// the test of the examples builds and runs, and says so under it.
+let codeBlock = (
+  checked: bool,
+  lang: option<string>,
+  info: string,
+  code: string,
+): Html.t =>
   switch lang {
   | None => pre([], [Html.code([], [text(code)])])
-  | Some(language) =>
-    pre(
+  | Some(language) => {
+    let block = pre(
       [],
       [
         Html.code(
@@ -48,6 +58,15 @@ let codeBlock = (lang: option<string>, info: string, code: string): Html.t =>
         ),
       ],
     )
+    if checked && info == "hex" {
+      figure(
+        [class("example")],
+        [block, figcaption([class("checked")], [text(checkedLabel)])],
+      )
+    } else {
+      block
+    }
+  }
   }
 
 // A page is read under its own `h1`, so a heading of a text goes `shift`
@@ -76,6 +95,7 @@ let lowered = (shift: int, ids: bool, block: Markdown.block): Markdown.block =>
 let content = (
   ~shift: int=-1,
   ~ids: bool=true,
+  ~checked: bool=false,
   blocks: Markdown.t,
 ): array<Html.t> => {
   let mut out = []
@@ -87,7 +107,7 @@ let content = (
         out->Array.push(Markdown.toHtml(run))
         run = []
       }
-      out->Array.push(codeBlock(lang, info, code))
+      out->Array.push(codeBlock(checked, lang, info, code))
     }
     | other => run->Array.push(lowered(shift, ids, other))
     }
@@ -303,7 +323,7 @@ pub let contentPage = (
     Array.concat(
       Array.concat(
         [title(1, p.id, p.heading)],
-        content(~shift=0, Autolink.blocks(api, p.blocks)),
+        content(~shift=0, ~checked=true, Autolink.blocks(api, p.blocks)),
       ),
       [contentPager(group, pages, i)],
     ),

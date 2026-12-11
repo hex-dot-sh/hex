@@ -123,6 +123,21 @@ Kolom samping tiap bagian mendaftar halamannya; belum ada nama bagian di
 dalamnya, dan panduan belum punya halaman pembuka (D342). Build membaca
 semuanya sekali (`Content.loadAll`) dan server di tiap request.
 
+**Contoh yang dicek** (LRN2, D305 (b), (d)): test e2e `learn_examples`
+(`crates/hex-cli/tests/learn_examples.rs`) mengambil setiap pagar dengan label
+`hex` di semua file `content/`, mem-build-nya dengan `hex build` dan
+menjalankannya (20 detik paling lama, status harus 0); keluarannya harus
+sama dengan pagar berikutnya kalau itu `text` (spasi dan baris kosong di
+ujung diabaikan). Pagar `hex ignore` tidak dijalankan dan harus didahului
+satu kalimat (alasannya); `hex file=<path>` adalah potongan proyek (D305
+(c), LRN9, belum dicek); label lain yang berawalan `hex` (salah ketik)
+ditolak. Gagalnya menyebut `file:baris (```label)`, dan untuk keluaran yang
+beda, kedua teksnya. Di halaman, pagar `hex` pada halaman `content/` digambar
+dalam `figure.example` dengan keterangan "Checked when the site is built"
+(`Pages.checkedLabel`; bab spec dan dokumen modul tidak, karena kodenya tidak
+dijalankan test ini). Test dijalankan dengan
+`cargo test -p hex-cli --test learn_examples` (Cranelift; LLVM di LRN17).
+
 Isi folder-folder itu sekarang **sementara**: dua pelajaran, dua langkah dan
 satu panduan yang menyebut dirinya "placeholder", cukup untuk test; LRN5,
 LRN10 dan LRN16 menggantinya.

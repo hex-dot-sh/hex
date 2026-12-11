@@ -91,6 +91,10 @@ let docs = (): array<Html.Css.rule> => [
   rule(docsMain->descendant(Th->attrIs("align", "right")->or(Td->attrIs("align", "right"))), {textAlign: TextAlign.Right}),
   rule(Attribute("id"), empty->unsafe("scroll-margin-top", "88px")),
   rule(Ul->dot("chapters"), {listStyleType: ListStyleType.None, paddingLeft: Zero}),
+  // A program that the test of the examples builds and runs, with its label.
+  rule(Class("example"), {margin: Raw("1.25em 0")}),
+  rule(Class("example")->child(Pre), {margin: Zero}),
+  rule(Class("checked"), {...muted, margin: Raw("6px 2px 0")}),
   rule(
     Class("pager"),
     {

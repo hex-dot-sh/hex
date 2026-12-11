@@ -190,6 +190,9 @@ let testALessonHasItsSideContentsAndNeighbours = () => {
     // The contents of the page are its `##`.
     Test.equal(html->String.includes(`<a href="#first-part">First part</a>`), true)
     Test.equal(html->String.includes(`<h2 id="second-part">Second part</h2>`), true)
+    // A program is labelled as checked (D305 (d)); other code is not.
+    Test.equal(html->String.includes(`<figure class="example"><pre><code class="language-hex">`), true)
+    Test.equal(html->String.includes(`<figcaption class="checked">Checked when the site is built</figcaption></figure>`), true)
     // Code of Hex is coloured, and a heading is not lowered.
     Test.equal(html->String.includes(`<code class="language-hex">`), true)
     Test.equal(html->String.includes(`<span class="tok-keyword">let</span>`), true)
@@ -221,6 +224,22 @@ let testTheGuidesHaveNoPageThatOpensThem = () => {
     // The side column lists the guides by their file names: data, then web.
     Test.equal(html->String.includes(`<li><a href="/guides/data">Data</a></li><li><a href="/guides/web" aria-current="page">Web</a></li>`), true)
   })
+  Ok()
+}
+
+let testOnlyAProgramIsLabelledChecked = () => {
+  let text = `# T\n\nText.\n\n${fence}hex ignore\nlet a = 1\n${fence}\n\n${fence}text\nout\n${fence}\n\n${fence}hex\nlet b = 2\n${fence}\n`
+  let (got, _) = Fs.withMemory(
+    siteFiles([("content/guides/t.md", text)]),
+    () => Http.test(Site.router(sources), Http.Request.get("/guides/t")),
+  )
+  let html = got->Http.Response.text
+  // One label, for the one fence that is just `hex`.
+  Test.equal(Array.length(String.split(html, "Checked when the site is built")), 2)
+  Test.equal(html->String.includes(`<pre><code class="language-hex"><span class="tok-keyword">let</span> a`), true)
+  // A chapter of the spec is not one of those: its code is not run.
+  let (spec, _) = Fs.withMemory(siteFiles([]), () => Http.test(Site.router(sources), Http.Request.get("/reference/one")))
+  Test.equal(spec->Http.Response.text->String.includes("Checked when"), false)
   Ok()
 }
 

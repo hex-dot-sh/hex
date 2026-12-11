@@ -134,11 +134,15 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   untuk LRN5, LRN10 dan LRN16; `hex test` di `site/web` 100 test (12 baru
   di `src/lessons.test.hex`), `docs_site_builds` lolos (121 halaman).
   Terbuka: nama bagian di kolom samping dan halaman `/guides` (D342).
-- [ ] **LRN2: Contoh yang dicek** (D305 (b), (d)): test e2e
+- [x] **LRN2: Contoh yang dicek** (D305 (b), (d)): test e2e
   `learn_examples` yang mengambil setiap pagar `hex` dari `content/`,
   mem-build dan menjalankannya, dan membandingkan keluarannya dengan pagar
   `text` berikutnya; pesan gagal menyebut file, baris dan pagarnya; label
-  "Checked" di halaman.
+  "Checked" di halaman. Selesai 2026-12-11:
+  `crates/hex-cli/tests/learn_examples.rs` (3 test: isi `content/`, pesan
+  gagal menyebut file, baris dan pagar, pembaca pagar); label di
+  `Pages.codeBlock` untuk halaman `content/` saja; `hex file=` dan
+  `hex ignore` diatur di README `site/web`.
 - [ ] **LRN3: Header dan `/docs`** (D304, D313): Learn, Language dan
   Library di header, tanpa Play; Design ke footer, `/docs` menjadi pusat
   dengan tiga jalan itu.
