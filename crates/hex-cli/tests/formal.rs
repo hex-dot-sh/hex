@@ -2878,6 +2878,185 @@ fn formal_views_draw_only_their_moves() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The desk with `~column`: a ticket opened or closed from the front or
+/// the back is one column, and the closing's meaning is the back's, the
+/// first of its actions that has one.
+const DESK_COLUMNS: &str = r###"
+let column = (a: action): string => {
+  let request = switch a {
+  | Front(_, r) => r
+  | Back(r) => r
+  }
+  switch request {
+  | OnTicket(_, Open) => "Open"
+  | OnTicket(_, Close) => "Close"
+  | Say(_) => "Say"
+  }
+}
+
+let doc = (a: action): option<string> =>
+  switch a {
+  | Back(OnTicket(_, Close)) => Some("Closes a ticket")
+  | _ => None
+  }
+
+let verifyColumns = () =>
+  Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~status=d => if d.one { "One" } else { "None" },
+    ~views=[
+      ("ticket 1", d => if d.one { "Open" } else { "Shut" }),
+      ("chat", d => if d.said { "Said" } else { "Quiet" }),
+    ],
+    ~column,
+    ~actionDoc=doc,
+    ~title="Columns",
+  )
+
+let said = (d: t) => if d.said { "Said" } else { "Quiet" }
+
+let testAPanicInColumnIsAProblem = () => {
+  let report = Formal.verify(
+    ~init=make(),
+    ~actions,
+    ~step,
+    ~column=a => if a == Back(Say("X")) { panic("no column") } else { column(a) },
+  )
+  Test.equal(
+    Formal.problems(report)->Array.map(p => (p.rule, p.kind, p.message)),
+    [
+      (
+        "~column",
+        Formal.Panic,
+        "~column panicked on action Back(Say(\"X\")): no column",
+      ),
+    ],
+  )
+  // The action it panicked on keeps its constructor.
+  let table = Formal.table(report, ~status=said)
+  Test.equal(table->String.startsWith("| | Open | Close | Say | Back |\n"), true)
+  Test.equal(Formal.bounds(report).neverAccepted, [])
+}
+
+let testALabelWinsOverColumn = () => {
+  let report = Formal.verify(~init=make(), ~actions, ~step, ~column)
+  let drawn = Formal.diagram(report, ~status=said)
+  Test.equal(drawn->String.includes("Quiet --> Said: Say\n"), true)
+  let labelled = Formal.diagram(report, ~status=said, ~label=_ => "any")
+  Test.equal(labelled->String.includes("Quiet --> Said: any\n"), true)
+}
+
+let testASampleHasColumns = () => {
+  let report = Formal.sample(~init=make(), ~actions, ~step, ~column, ~runs=5)
+  let table = Formal.table(report, ~status=said)
+  Test.equal(table->String.startsWith("| | Open | Close | Say |\n"), true)
+}
+"###;
+
+#[test]
+fn formal_column_names_the_columns_of_actions() {
+    // FV37, D342 (c): `~column` names each action's column in the table of
+    // `~status` and in each view, the arrows of the diagrams, the page's
+    // `## Actions` with the first meaning of each column, the JSON, and
+    // the groups and links of the player. A panic in it is a problem.
+    let tests = format!("{VERIFY_DESK}{DESK_COLUMNS}");
+    let dir = package(
+        "formal-desk-columns",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/desk.hex", DESK),
+            ("src/desk.test.hex", &tests),
+        ],
+    );
+    let run = hex_test(&dir);
+    assert_eq!(run.status, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("ok    formal-desk-columns  5 tests"),
+        "{}",
+        run.stdout
+    );
+    let pages = hex_verify(&dir, &[]);
+    assert_eq!(pages.status, 0, "{}", pages.stderr);
+    let at = pages
+        .stdout
+        .find("# Columns")
+        .expect("the page of verifyColumns");
+    let page = &pages.stdout[at..];
+    insta::assert_snapshot!("verify_columns", page);
+    // Without `~column`, the desk is drawn as before.
+    assert!(
+        pages.stdout[..at]
+            .contains("| | Front OnTicket Open | Front OnTicket Close | Back OnTicket Close |\n"),
+        "{}",
+        pages.stdout
+    );
+    assert!(page.contains("| | Open | Close | Say |\n"), "{page}");
+    assert!(page.contains("| | Open | Close |\n"), "{page}");
+    assert!(page.contains("| Close | Closes a ticket |\n"), "{page}");
+    assert!(page.contains("  Open --> Shut: Close\n"), "{page}");
+    let json = hex_verify(&dir, &["--json"]);
+    assert_eq!(json.status, 0, "{}", json.stderr);
+    let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    let check = &value["checks"][1];
+    assert_eq!(check["function"], "verifyColumns");
+    assert_eq!(
+        check["views"][0]["moves"],
+        serde_json::json!([
+            {"from": "Shut", "action": "Open", "to": "Open"},
+            {"from": "Open", "action": "Close", "to": "Shut"},
+        ])
+    );
+    assert_eq!(
+        check["actionDocs"],
+        serde_json::json!([
+            {"name": "Open", "doc": null},
+            {"name": "Close", "doc": "Closes a ticket"},
+            {"name": "Say", "doc": null},
+        ])
+    );
+    assert_eq!(check["bounds"]["neverAccepted"], serde_json::json!([]));
+    // The player groups the actions by column, and a link of a column
+    // takes the first of its actions that moves the view so: ticket 1's
+    // closing is action 2, from the front.
+    let player = play(&dir, &[]);
+    let (status, map) = get(&player, "/verifyColumns?t=1&tab=map");
+    assert_eq!(status, 200);
+    let actions = section(&map, "actions");
+    assert!(actions.contains("grouped by ~column."), "{actions}");
+    assert!(
+        actions.contains(r#"<span class="name" title="Closes a ticket">Close<span class="dim"> 2/2</span></span>"#),
+        "{actions}"
+    );
+    let ticket = section(&map, "view-0");
+    assert!(ticket.contains(r#"<th scope="col">Close</th>"#), "{ticket}");
+    assert!(
+        ticket.contains(r#"<td><a href="/verifyColumns?t=1.2&amp;tab=map">Shut</a></td>"#),
+        "{ticket}"
+    );
+    let status_panel = section(&map, "view-status");
+    assert!(
+        status_panel.contains(r#"<th scope="col" title="Closes a ticket">Close</th>"#),
+        "{status_panel}"
+    );
+    let (_, start) = get(&player, "/verifyColumns");
+    let tree = section(&start, "trace");
+    assert!(tree.contains(r#"<span class="name">Open</span>"#), "{tree}");
+    assert!(
+        !tree.contains(r#"<span class="name">Front</span>"#),
+        "{tree}"
+    );
+    // The desk without `~column` still groups by constructor.
+    let (_, desk) = get(&player, "/verifyDesk?tab=map");
+    assert!(
+        section(&desk, "actions").contains("grouped by constructor."),
+        "{desk}"
+    );
+    drop(player);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn hex_verify_play_on_the_examples() {
     // FV23: both examples start and serve the list and a model's page.

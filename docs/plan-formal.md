@@ -2453,10 +2453,48 @@ terdalam tiap bug.
     pelanggaran terdalamnya, dan di kedalaman itu banyak aksi belum
     diterima (B21, 6 langkah: lima). Salinan contoh-mail menyaring
     `NeverAccepted` di `testEachBugAlone`; FV35 menunggu D344.
-- [ ] **FV37: Kolom tampilan** (D340 (e), mengubah D267 (z)). Bukti:
+- [x] **FV37: Kolom tampilan** (D340 (e), mengubah D267 (z)). Bukti:
   tampilan `sending` contoh-mail 11 kolom, 8 di antaranya
   `BounceSpike`/`ComplaintSpike` per mailbox. Cek: tampilan itu 5 kolom;
   golden contoh tidak berubah kecuali yang disebut keputusannya.
+
+  Catatan hasil FV37 (2026-12-12; D342 (c1), (c2) seperti diputuskan):
+  `~column: 'a => string=?` di `verify` dan `sample`. `verify` memanggilnya
+  sekali per aksi sebelum run (semua dalam satu task, satu per satu hanya
+  kalau panik) dan laporan menyimpan namanya (`givenColumns`), jadi
+  pembaca tidak memanggilnya lagi dan pemain tidak perlu teks aksi untuk
+  menamai kolom. Panik adalah masalah `Panic` dengan `rule` `"~column"`,
+  "~column panicked on action Back(Say("X")): no column", tanpa jejak,
+  dan aksi itu memakai kolomnya tanpa `~column`.
+  - **Yang memakainya:** kolom tabel `~status` dan tiap tampilan
+    (`columnNames`), panah `diagram` (`~label` menang), `action` di
+    `moves` `--json` (status dan tampilan, karena itu kolom tabelnya),
+    `## Actions` dan `actionDocs` (arti nama = arti aksi pertama yang
+    punya), dan di pemain kelompok aksi di Map, cabang pohon di Play,
+    kolom tabel dan tautannya. Pemain kini membaca nama kolom tiap aksi
+    dari `cells.cellNames` dan kelompoknya dari `played.playGroups`,
+    bukan dari teks aksi; `constructorOf` di `FormalPlay` dibuang dan
+    `constructorPath` tidak lagi `pub(package)`. Kalimat bagian Actions
+    menjadi "grouped by ~column." hanya kalau `~column` memberi nama.
+  - **Yang tidak:** `bounds.neverAccepted`, `~neverAccepted` dan
+    peringatannya, `paths` dan `follow` (D342 (c1)); peta `~screen` tetap
+    konstruktor terakhir (D343 (c) datang sesudah D342 dan tidak
+    menyebut `~column`; ditulis di spec).
+  - **Spec:** signature `verify` dan `sample` juga mendapat `~screen`, yang
+    terlewat di FV44.
+  - **Test:** e2e baru `formal_column_names_the_columns_of_actions` di
+    model meja FV27b (buka/tutup tiket dari depan atau belakang menjadi
+    satu kolom): snapshot halaman `verify_columns`, JSON, pemain (kelompok,
+    tautan sel `t=1.2`, tooltip arti, pohon), panik di `~column`, `~label`
+    menang, `sample`. Snapshot lain hanya nomor baris panic
+    (`follow_neither`); golden contoh tidak berubah.
+  - **contoh-mail** (salinan FV35 di `/tmp/se-fv36/formal4`, tidak
+    di-commit): ``~column=a => `${a}`->String.split("(")[0]`` di kedua
+    panggilan `verify`. `hex verify Prototype`: 22 model check, tanpa
+    masalah; tampilan `sending` 5 kolom (`Downgrade`, `EditSetupDomain`,
+    `ResumeSending`, `BounceSpike`, `ComplaintSpike`), sebelumnya 11;
+    `plan`, `domain` dan `SES tenant` tidak berubah. Yang berubah di
+    halaman hanya tabel dan diagram `sending` (16 halaman).
 - [x] **FV38: Bagian Actions pemain untuk model besar.** Aksi yang
   diterima di atas; kelompok yang semuanya ditolak dilipat (`<details>`)
   dengan jumlah dan error-nya. Bukti: 164 aksi per keadaan, 27 baris

@@ -24,6 +24,7 @@ pub(package) opaque type ready = {
   readyBounds: Formal.bounds,
   readyCovered: string,
   readyMeanings: Formal.meanings,
+  readyColumn: bool,
 }
 
 // A model check, before its report is computed.
@@ -69,6 +70,7 @@ pub(package) let add = (
       readyBounds: Formal.bounds(r),
       readyCovered: Formal.coveredOf(r),
       readyMeanings: drawn.allMeanings,
+      readyColumn: Formal.columned(r),
     }
     done
   }
@@ -78,13 +80,6 @@ pub(package) let add = (
 
 // The port the player listens on when `--port` is not given.
 let defaultPort = 4173
-
-// The constructor of an action as `Show` writes it: up to the first `(`.
-let constructorOf = (text: string): string =>
-  switch text->String.indexOf("(") {
-  | Some(at) => text->String.slice(0, at)
-  | None => text
-  }
 
 // A trace as the URL writes it, `0.3.5`.
 let traceText = (trace: array<int>): string =>
@@ -825,8 +820,9 @@ let rulesSection = (r: ready, v: Formal.played): Html.t => {
   Html.section([Html.id("rules")], out)
 }
 
-// The actions, by constructor in the order of `~actions`: an accepted one
-// links to the trace with it, a rejected one is dimmed with its error. The
+// The actions, by group (their constructor, or the column `~column` gives
+// them) in the order of `~actions`: an accepted one links to the trace
+// with it, a rejected one is dimmed with its error. The
 // groups with an accepted or panicking action come first, accepted ones at
 // their front and its rejected ones folded after them; a group whose
 // actions are all rejected comes after them, folded in a `<details>` whose
@@ -834,15 +830,16 @@ let rulesSection = (r: ready, v: Formal.played): Html.t => {
 // `~actionDoc`, a group has the meaning of its constructor under it, and
 // each action has it in its tooltip; with `~errorDoc`, an error has its
 // meaning as its tooltip, and the errors met here are listed under the
-// groups with their meanings (D267 (aq)).
+// groups with their meanings (D267 (aq)). `column` is whether a group is
+// what `~column` names.
 let actionsSection = (
   slug: string,
   trace: array<int>,
   v: Formal.played,
+  column: bool,
 ): Html.t => {
   let mut names = []
-  for (shown, _, _) in v.playActions {
-    let name = constructorOf(shown)
+  for name in v.playGroups {
     if !names->Array.includes(name) { names->Array.push(name) }
   }
   // A group with an action `step` accepts or panics on comes first; a
@@ -856,16 +853,14 @@ let actionsSection = (
     let mut errorsHere = []
     let mut accepted = 0
     let mut total = 0
-    // The meaning of the constructor: that of its first action that has
-    // one, as on the page.
+    // The meaning of the group: that of its first action that has one, as
+    // on the page.
     let mut meant = None
-    for (k, (shown, _, _)) in v.playActions->Array.entries {
-      if constructorOf(shown) == name && meant == None {
-        meant = v.playActionDocs[k]
-      }
+    for (k, group) in v.playGroups->Array.entries {
+      if group == name && meant == None { meant = v.playActionDocs[k] }
     }
     for (k, (shown, kind, detail)) in v.playActions->Array.entries {
-      if constructorOf(shown) == name {
+      if v.playGroups[k] == name {
         total = total + 1
         if kind == 0 {
           accepted = accepted + 1
@@ -1002,7 +997,11 @@ let actionsSection = (
         [Html.class("dim")],
         [
           text(
-            "Each action of ~actions, tried with step on this state, grouped by constructor.",
+            if column {
+              "Each action of ~actions, tried with step on this state, grouped by ~column."
+            } else {
+              "Each action of ~actions, tried with step on this state, grouped by constructor."
+            },
           ),
         ],
       ),
@@ -1150,7 +1149,7 @@ let moveLink = (on: bool, href: string, t: string): Html.t =>
   if on { link(href, t) } else { spanOf("dim", t) }
 
 // The branches of one state of the tree (FV43, D343 (a)): the actions
-// `step` accepts there, by constructor in the order of `~actions`, each a
+// `step` accepts there, by group in the order of `~actions`, each a
 // link to the trace `before` and that action, the one the trace takes next
 // (`taken`) marked and leading along the trace instead; an action that
 // panics is said, since it is a problem. Rejected ones are not here: the
@@ -1164,20 +1163,18 @@ let branchesOf = (
   v: Formal.played,
 ): array<Html.t> => {
   let mut names = []
-  for (shown, kind, _) in v.playActions {
-    let name = constructorOf(shown)
+  for (i, (_, kind, _)) in v.playActions->Array.entries {
+    let name = v.playGroups[i]
     if kind != 1 && !names->Array.includes(name) { names->Array.push(name) }
   }
   names->Array.map(name => {
     let mut meant = None
-    for (i, (shown, _, _)) in v.playActions->Array.entries {
-      if constructorOf(shown) == name && meant == None {
-        meant = v.playActionDocs[i]
-      }
+    for (i, group) in v.playGroups->Array.entries {
+      if group == name && meant == None { meant = v.playActionDocs[i] }
     }
     let mut chips = []
     for (i, (shown, kind, detail)) in v.playActions->Array.entries {
-      if constructorOf(shown) == name {
+      if v.playGroups[i] == name {
         let tip = switch meant {
         | Some(meaning) if detail == "" => meaning
         | Some(meaning) => `${detail}\n${meaning}`
@@ -1398,21 +1395,22 @@ let traceSection = (
   Html.section([Html.id("trace")], parts)
 }
 
-// The first action of `~actions` whose column is `column`, as `naming`
-// names it, that `step` accepts here into status `into`, by its position;
-// `next` has the status after each action, by the status drawn.
+// The first action of `~actions` whose column is `column`, as `names`
+// has the column of each, that `step` accepts here into status `into`, by
+// its position; `next` has the status after each action, by the status
+// drawn.
 let actionInto = (
   v: Formal.played,
   next: array<option<string>>,
-  naming: string => string,
+  names: array<string>,
   column: string,
   into: string,
 ): option<int> => {
   let mut found = None
-  for (k, (shown, kind, _)) in v.playActions->Array.entries {
+  for (k, (_, kind, _)) in v.playActions->Array.entries {
     if found == None
       && kind == 0
-      && naming(shown) == column
+      && names[k] == column
       && next[k] == Some(into) {
       found = Some(k)
     }
@@ -1435,7 +1433,6 @@ let cellOf = (
   prefix: array<int>,
   v: Formal.played,
   next: array<option<string>>,
-  naming: string => string,
   t: Formal.cells,
   at: int,
   column: string,
@@ -1446,7 +1443,7 @@ let cellOf = (
   for (j, target) in t.cellTo[at]->Array.entries {
     if j > 0 { parts->Array.push(text(", ")) }
     let found = if here {
-      actionInto(v, next, naming, column, target)
+      actionInto(v, next, t.cellNames, column, target)
     } else {
       None
     }
@@ -1486,10 +1483,9 @@ let cellOf = (
 
 // A table of where each status leads, with the row of the current status
 // marked, also in its header: a note when no row is, the table, and its
-// note. `next` has the status after each action, by the status drawn, and
-// `naming` names the column of an action as `Show` writes it. With `docs`,
-// a row's and a column's heading have the meaning of their status and
-// action constructor as their tooltip.
+// note. `next` has the status after each action, by the status drawn. With
+// `docs`, a row's and a column's heading have the meaning of their status
+// and action group as their tooltip.
 let tableParts = (
   slug: string,
   tab: string,
@@ -1497,7 +1493,6 @@ let tableParts = (
   v: Formal.played,
   current: string,
   next: array<option<string>>,
-  naming: string => string,
   t: Formal.cells,
   docs: option<Formal.meanings>,
 ): array<Html.t> => {
@@ -1529,7 +1524,6 @@ let tableParts = (
               prefix,
               v,
               next,
-              naming,
               t,
               k * width + c,
               column,
@@ -1621,17 +1615,7 @@ let tableSection = (
   ]
   let all = parts
   ->Array.concat(
-    tableParts(
-      slug,
-      "map",
-      prefix,
-      v,
-      current,
-      v.playNext,
-      constructorOf,
-      t,
-      Some(docs),
-    ),
+    tableParts(slug, "map", prefix, v, current, v.playNext, t, Some(docs)),
   )
   Html.section([Html.id("table")], all)
 }
@@ -1822,11 +1806,6 @@ let viewsSection = (
     } else {
       [Html.p([Html.class("dim")], [text(tableIntro)])]
     }
-    let naming = if p.panelView {
-      Formal.constructorPath
-    } else {
-      constructorOf
-    }
     let parts =
       [Html.h3([], [text(d.drawnName)])]
       ->Array.concat(intro)
@@ -1838,7 +1817,6 @@ let viewsSection = (
           v,
           p.panelCurrent,
           p.panelNext,
-          naming,
           t,
           if p.panelView { None } else { Some(docs) },
         ),
@@ -2175,7 +2153,7 @@ let modelPage = (all: array<listed>, l: listed, query: string): Html.t => {
       content->Array.push(rulesSection(r, v))
     } else if tab == "map" {
       content->Array.push(whereOf(at, n, full))
-      content->Array.push(actionsSection(slug, prefix, v))
+      content->Array.push(actionsSection(slug, prefix, v, r.readyColumn))
       switch r.readyScreen {
       | Some(d) => {
         let current = v.playScreen->Option.getOr("")

@@ -7,7 +7,7 @@
 // own, so a run that does not panic pays nothing for it.
 
 /**
-What kind of problem `verify` found: a rule of `~always` false in a reached state (`Always`), a rule of `~moves` false for a step tried (`Move`), a rule of `~reach` true in no reached state (`Reach`), a rule of `~reachMove` true for no step tried (`ReachMove`), a reached state from which no state where a rule of `~alwaysReach` is true can be reached (`AlwaysReach`), a panic in `step`, a rule, `~within`, `~canon` or `~symmetry` (`Panic`), a run that needed more than `~maxStates` states (`TooManyStates`), a reached state that `~symmetry` gave the key of another state that a rule, `step`, `~within`, `~status` or a view tells apart from it (`Symmetry`), an action constructor that `step` accepted in no state and `~neverAccepted` does not list (`NeverAccepted`), or a pair of `~expect` that no problem found matches (`Expected`).
+What kind of problem `verify` found: a rule of `~always` false in a reached state (`Always`), a rule of `~moves` false for a step tried (`Move`), a rule of `~reach` true in no reached state (`Reach`), a rule of `~reachMove` true for no step tried (`ReachMove`), a reached state from which no state where a rule of `~alwaysReach` is true can be reached (`AlwaysReach`), a panic in `step`, a rule, `~within`, `~canon`, `~symmetry` or `~column` (`Panic`), a run that needed more than `~maxStates` states (`TooManyStates`), a reached state that `~symmetry` gave the key of another state that a rule, `step`, `~within`, `~status` or a view tells apart from it (`Symmetry`), an action constructor that `step` accepted in no state and `~neverAccepted` does not list (`NeverAccepted`), or a pair of `~expect` that no problem found matches (`Expected`).
 */
 pub type kind =
   | Always
@@ -22,7 +22,7 @@ pub type kind =
   | Expected
 
 /**
-A problem `verify` found. `rule` is the rule's name, or `"step"`, `"~within"`, `"~canon"` or `"~symmetry"` for a panic in one of them, `"~maxStates"`, `"~symmetry"` for a problem of its key, the constructor for an action never accepted, and the name of the pair for one of `~expect` not met. `trace` is each action from the first state as `Show` writes it, `steps` how many there are, and `state` the state where it happened: for a problem in a step, the state before it. `message` is the whole problem in words, as `verify` prints it: the trace with what each step changed, and the trace as a call of `replay`.
+A problem `verify` found. `rule` is the rule's name, or `"step"`, `"~within"`, `"~canon"` `"~symmetry"` or `"~column"` for a panic in one of them, `"~maxStates"`, `"~symmetry"` for a problem of its key, the constructor for an action never accepted, and the name of the pair for one of `~expect` not met. `trace` is each action from the first state as `Show` writes it, `steps` how many there are, and `state` the state where it happened: for a problem in a step, the state before it. `message` is the whole problem in words, as `verify` prints it: the trace with what each step changed, and the trace as a call of `replay`.
 */
 pub type problem = {
   rule: string,
@@ -121,6 +121,10 @@ pub opaque type report<'s, 'a, 'e> = {
   givenScreen: option<'s => string>,
   // The action constructors `~neverAccepted` lists (D342 (b)).
   givenNeverAccepted: array<string>,
+  // The column `~column` gave each action, in the order of `~actions`
+  // (D342 (c)): `None` without it, and for an action it panicked on, which
+  // keeps the column it has without it.
+  givenColumns: array<option<string>>,
   // The doc functions of statuses, actions and errors (D267 (aq)), read
   // only by the readers, which collect the meanings as they walk the steps.
   givenStatusDoc: option<'s => option<string>>,
@@ -1065,6 +1069,36 @@ let allowedOf = (
   allowed
 }
 
+// The column `~column` gives each action (D342 (c)), all on one task, and
+// each call on its own only when that panics, as `explore` checks a state:
+// `None` for every action without `~column`, and for one it panics on,
+// which keeps its column; with the first such action and the panic's
+// message.
+let columnsGiven = (
+  actions: array<'a>,
+  column: option<'a => string>,
+): (array<option<string>>, option<(string, string)>) where 'a: Show => {
+  let none: option<string> = None
+  let Some(f) = column else { return (actions->Array.map(_ => none), None) }
+  switch isolated(() => actions->Array.map(a => Some(f(a)))) {
+  | Ok(names) => (names, None)
+  | Error(_) => {
+    let mut names = []
+    let mut first = None
+    for a in actions {
+      switch isolated(() => f(a)) {
+      | Ok(name) => names->Array.push(Some(name))
+      | Error(e) => {
+        names->Array.push(none)
+        if first == None { first = Some((`${a}`, e)) }
+      }
+      }
+    }
+    (names, first)
+  }
+  }
+}
+
 // What follows a count of rules broken or witnesses not reached when
 // `~expect` matched `met` of those `failed` (D342 (a2)): ", as expected"
 // when it matched all of them, " (1 as expected)" when only some.
@@ -1534,14 +1568,14 @@ let quotedEnd = (s: shown, at: int): option<int> => {
 }
 
 // The constructor path of an action, what a view of `~views` names its
-// columns by (D267 (z)): every constructor in what `Show` writes for it, in
+// columns by without `~column` (D267 (z)): every constructor in what `Show` writes for it, in
 // order and apart by a space, without the values they carry, so that
 // `Browser("s1", OnOrder(1, Checkout))` is `Browser OnOrder Checkout`. A
 // constructor is a name that starts with an upper case letter, outside a
 // string or a character; `Map.fromEntries` and `Set.fromArray`, how `Show`
 // writes a `Map` and a `Set`, and the floats `NaN` and `Infinity` are not
 // constructors. A text with none is named by `constructor`.
-pub(package) let constructorPath = (text: string): string => {
+let constructorPath = (text: string): string => {
   let s = shownOf(text)
   let n = s.chars->Array.length
   let mut names = []
@@ -2187,6 +2221,7 @@ let finish = (
   docs: docs<'s, 'a, 'e>,
   allowed: array<string>,
   expect: option<array<(string, int)>>,
+  columns: (array<option<string>>, option<(string, string)>),
 ): report<'s, 'a, 'e> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
   let actions = m.actions
   let within = m.within
@@ -2267,6 +2302,15 @@ let finish = (
     problems
     ->Array.push(problemOf("~maxStates", TooManyStates, 0, [], "", message))
     foundAt->Array.push((-1, -1))
+  }
+  let (given, columnPanic) = columns
+  switch columnPanic {
+  | Some((action, e)) => {
+    let message = `~column panicked on action ${action}: ${e}`
+    problems->Array.push(problemOf("~column", Panic, 0, [], "", message))
+    foundAt->Array.push((-1, -1))
+  }
+  | None => ()
   }
   for f in found {
     let trace = if f.at >= 0 {
@@ -2505,6 +2549,7 @@ let finish = (
     givenViews: views,
     givenScreen: screen,
     givenNeverAccepted: allowed,
+    givenColumns: given,
     givenStatusDoc: docs.docsStatus,
     givenActionDoc: docs.docsAction,
     givenErrorDoc: docs.docsError,
@@ -2528,7 +2573,7 @@ An action constructor (what `Show` writes for an action before the first `(`) th
 
 `~symmetry` gives a state its key, for ids that are interchangeable (fresh ids no rule names): two states with one key are explored once, and the run says "up to ~symmetry". The first state found with a key stands for every state of it, stored, shown, checked and stepped from as `step` (and `~canon`) made it; the key is never shown or stepped from, so every trace is a run of `step`, and a key that leaves two forms of one state apart only costs states. `Formal.symmetric([Symmetry.ids([M1, M2]), ...])` makes the key from the values of the ids, which need a type of their own (an `int` that is an id cannot be told from a count); a key can also be written by hand, renaming the ids in an order the state decides (by the ticket each holds, say). Either is sound when `step`, the rules, `~within`, `~status` and `~actions` treat the ids it renames alike. Two checks catch a key that is not: every state left out for its key is checked with the rules of `~always` still pending, and some (the first 64, then every 1024th) are compared with the state stored for their key by `~within`, how many actions `step` accepts, `~status` and each view; a difference is a `Symmetry` problem whose rule is `"~symmetry"`, with the trace to the state left out. Steps from a state left out are not tried, so neither check sees a rule of `~moves`, a witness or a step that tells the two apart only later. A state that was not expanded may have steps to a goal of `~alwaysReach` that nobody tried, so it is taken as able to reach one: a rule of `~alwaysReach` is broken only when that is certain within what was explored. Only a run given `~alwaysReach` tries the steps a second time, to search back from the goals.
 
-`~status` names the status of a state and `~title` the model; the report keeps them for `page`, `table`, `diagram` and `paths`, which then need neither, and for `hex verify`, which writes the page of each model check. `~views` names several statuses of one state, each with a name, for a model of several machines, such as an app that keeps many orders in a `Map`: `~views=[("order 1", app => statusOf(app, 1)), ("session s1", app => sessionOf(app, "s1"))]`. The page draws a table and a diagram for each view, after those of `~status`, with only the view's moves: a view is one part of the state, and most steps are another machine's, so a step that leaves the view's status as it was, a rejection and a panic are not drawn. Its columns are named by the constructors in what `Show` writes for the action, without their values (`Browser("s1", OnOrder(1, Checkout))` is `Browser OnOrder Checkout`), and a column that never moves the view is left out. A view's function can be passed to `table`, `diagram` and `paths` as their `~status`, which draw it as a status. Two views of one name, or a view with an empty name, panic. `verify` draws nothing itself, so a view costs `hex test` nothing. `~screen` names the screen of a state, for the map `hex verify --play` opens on when the root reducer of an app joins several models (`~screen=app => if loggedIn(app) { "Trail" } else { "Session" }`): drawn as a view, its moves named by the last constructor of the action, and each screen named as a module linking to that module's model check; nothing else reads it.
+`~status` names the status of a state and `~title` the model; the report keeps them for `page`, `table`, `diagram` and `paths`, which then need neither, and for `hex verify`, which writes the page of each model check. `~views` names several statuses of one state, each with a name, for a model of several machines, such as an app that keeps many orders in a `Map`: `~views=[("order 1", app => statusOf(app, 1)), ("session s1", app => sessionOf(app, "s1"))]`. The page draws a table and a diagram for each view, after those of `~status`, with only the view's moves: a view is one part of the state, and most steps are another machine's, so a step that leaves the view's status as it was, a rejection and a panic are not drawn. Its columns are named by the constructors in what `Show` writes for the action, without their values (`Browser("s1", OnOrder(1, Checkout))` is `Browser OnOrder Checkout`), and a column that never moves the view is left out. `~column` names the column of each action instead, in the table of `~status` and in each view, for actions that hold an id as a constructor (`BounceSpike(Mb0)` is a column per id without it): `~column=a => switch a { | BounceSpike(_) => "BounceSpike" | Send(_, _) => "Send" }`. Actions given one name share a column. It also names the arrows of `diagram` (its `~label` wins), the actions of the page's `## Actions`, each with the meaning of the first of its actions that has one, and the groups of the player's actions; `paths`, `follow`, `bounds.neverAccepted` and `~neverAccepted` stay by constructor, and the screens by the last one. `verify` calls it once per action; a panic in it is a `Panic` problem whose rule is `"~column"`, and the action keeps its column. A view's function can be passed to `table`, `diagram` and `paths` as their `~status`, which draw it as a status. Two views of one name, or a view with an empty name, panic. `verify` draws nothing itself, so a view costs `hex test` nothing. `~screen` names the screen of a state, for the map `hex verify --play` opens on when the root reducer of an app joins several models (`~screen=app => if loggedIn(app) { "Trail" } else { "Session" }`): drawn as a view, its moves named by the last constructor of the action, and each screen named as a module linking to that module's model check; nothing else reads it.
 
 `~statusDoc`, `~actionDoc` and `~errorDoc` give the meanings of the statuses, actions and errors the page names, for a reader who does not read the code (D267 (aq)): each returns the doc of a state, an action or an error, as `Doc.of` does for a variant with `@deriving(Doc)`: `~statusDoc=s => Doc.of(statusOf(s))`, `~actionDoc=Doc.of`, `~errorDoc=Doc.of`. A meaning is the first paragraph of that doc, up to its first blank line, its lines joined with one space; `None`, or an empty paragraph, is none. A status's is that of the first state stored with the text `~status` gives, an action's that of the first action of `~actions` with that constructor that has one, and an error's that of the first error with that text that has one. `page`, `hex verify`, `--json` and `hex verify --play` show them; `verify` only keeps the functions, which the readers call as they draw, so they cost a run nothing, and what `verify` prints, `table`, `diagram` and `paths` stay as they are.
 
@@ -2577,6 +2622,7 @@ pub let verify = (
   ~expect: option<array<(string, int)>>=?,
   ~status: option<'s => string>=?,
   ~views: option<array<(string, 's => string)>>=?,
+  ~column: option<'a => string>=?,
   ~screen: option<'s => string>=?,
   ~title: option<string>=?,
   ~statusDoc: option<'s => option<string>>=?,
@@ -2624,6 +2670,7 @@ pub let verify = (
     docs,
     allowed,
     expected,
+    columnsGiven(actions, column),
   )
 }
 
@@ -3191,6 +3238,7 @@ pub let sample = (
   ~neverAccepted: option<array<string>>=?,
   ~status: option<'s => string>=?,
   ~views: option<array<(string, 's => string)>>=?,
+  ~column: option<'a => string>=?,
   ~screen: option<'s => string>=?,
   ~title: option<string>=?,
   ~statusDoc: option<'s => option<string>>=?,
@@ -3251,6 +3299,7 @@ pub let sample = (
     docs,
     allowed,
     None,
+    columnsGiven(actions, column),
   )
 }
 
@@ -3398,7 +3447,8 @@ let statusesOf = (
 // and each status once (see `statusesOf`). `drawingView` is whether it is
 // a view of `~views`, which draws only the steps that move it, with its
 // columns named by `constructorPath` (D267 (z)); else every step is drawn,
-// with its columns named by `constructor`.
+// with its columns named by `constructor`. `~column` names both (see
+// `columnNames`).
 type drawing = {
   drawingGraph: graph,
   drawingEach: array<string>,
@@ -3500,24 +3550,45 @@ let constructors = (actions: array<'a>): array<string> where 'a: Show => {
   out
 }
 
-// The name of each action's column in `by`: its constructor, or its
-// constructor path in a view.
-let columnNames = (
-  actions: array<'a>,
-  by: drawing,
+// The group of each action: the column `~column` gave it (D342 (c)), else
+// its constructor. The table of a status names its columns by it, and the
+// page's `## Actions` and the player's actions group by it.
+pub(package) let groupNames = (
+  r: report<'s, 'a, 'e>,
 ): array<string> where 'a: Show =>
+  r.world.actions
+  ->Array.entries
+  ->Array.map(((i, a)) => r.givenColumns[i]->Option.getOr(constructor(`${a}`)))
+
+// Whether `~column` named an action's group.
+pub(package) let columned = (r: report<'s, 'a, 'e>): bool =>
+  r.givenColumns->Array.some(Option.isSome)
+
+// The name of each action's column in `by`: its group, or in a view the
+// column `~column` gave it, else its constructor path. A screen's are the
+// last constructor, whatever `~column` gives (D343 (c)).
+let columnNames = (
+  r: report<'s, 'a, 'e>,
+  by: drawing,
+): array<string> where 'a: Show => {
+  let actions = r.world.actions
   if by.drawingScreen {
     actions->Array.map(a => lastConstructor(`${a}`))
   } else if by.drawingView {
-    actions->Array.map(a => constructorPath(`${a}`))
+    actions
+    ->Array.entries
+    ->Array.map(
+      ((i, a)) => r.givenColumns[i]->Option.getOr(constructorPath(`${a}`)),
+    )
   } else {
-    constructors(actions)
+    groupNames(r)
   }
+}
 
 // The meanings of the names the tables of a page have (D267 (aq)), each
 // list `None` when its function was not given to `verify`: each status of
-// the drawing by `~status`, in the order of its rows; each action
-// constructor, in the order of `~actions`; and each error text a step was
+// the drawing by `~status`, in the order of its rows; each action group
+// (see `groupNames`), in the order of `~actions`; and each error text a step was
 // rejected with, in the order of that text. A name with no meaning has
 // `None`. A page with views and no status has no statuses, and its actions
 // and errors are those of all the steps.
@@ -3530,7 +3601,7 @@ pub(package) type meanings = {
 // The meanings of the page drawn as `main` and `views`, read from the
 // drawings the readers made anyway: `~statusDoc` is called once per status,
 // on the first visit of that status; `~actionDoc` on the actions until each
-// constructor has a meaning; the errors' meanings were collected when the
+// group (see `groupNames`) has a meaning; the errors' meanings were collected when the
 // steps were tried again (see `tryAgain`). Without the functions, nothing
 // is called.
 let meaningsOf = (
@@ -3580,7 +3651,7 @@ let meaningsOf = (
   | None => None
   | Some(_) if drawn->Option.isNone => Some([])
   | Some(f) => {
-    let names = constructors(w.actions)
+    let names = groupNames(r)
     let mut order = []
     let mut meant: Map.t<string, string> = Map.make()
     for (i, name) in names->Array.entries {
@@ -3691,15 +3762,19 @@ let statusFor = (
   }
 
 // What `table` draws, and `hex verify --play` too: a row per status, a
-// column per action constructor, and for the cell of row `k` and column
-// `c`, at `k * width + c`, the statuses a step went to, the errors it was
-// rejected with, and whether one panicked. `cellNote` says when the run
-// was not complete. In a view, a cell has only the statuses a step went to
-// other than its row's, none rejected or panicked, and a column none of
-// whose steps moves the view is left out (D267 (z)).
+// column per action constructor (or per column `~column` gives), and for
+// the cell of row `k` and column `c`, at `k * width + c`, the statuses a
+// step went to, the errors it was rejected with, and whether one
+// panicked. `cellNote` says when the run was not complete. In a view, a
+// cell has only the statuses a step went to other than its row's, none
+// rejected or panicked, and a column none of whose steps moves the view is
+// left out (D267 (z)). `cellNames` has the column of each action of
+// `~actions`, by position, so that a link of a column takes one of its
+// actions.
 pub(package) type cells = {
   cellRows: array<string>,
   cellColumns: array<string>,
+  cellNames: array<string>,
   cellTo: array<array<string>>,
   cellRejected: array<array<string>>,
   cellPanicked: array<bool>,
@@ -3716,7 +3791,7 @@ let cellsOf = (
   let each = by.drawingEach
   let rows = by.drawingRows
   let view = by.drawingView
-  let names = columnNames(w.actions, by)
+  let names = columnNames(r, by)
   let mut columns = []
   // The column of each action, or -1 for one `only` leaves out.
   let mut columnOf = []
@@ -3799,6 +3874,7 @@ let cellsOf = (
   let out: cells = {
     cellRows: rows,
     cellColumns: keep->Array.map(c => columns[c]),
+    cellNames: names,
     cellTo: went,
     cellRejected: no,
     cellPanicked: panics,
@@ -3841,7 +3917,7 @@ let tableLines = (
 }
 
 /**
-`table(report, ~status)` draws what every action did in every status as a Markdown table: a row per status, in the order first reached, and a column per action constructor (what `Show` writes before the first `(`), in the order of `~actions`. `status` names the status of a state, and many states may share one. A cell has every outcome the pair had, each once and grouped: `to S` with each status a step was accepted into, in the order first met, then `rejected: E` with each error a step was rejected with as `Show` writes it, in the order of that text, then `panicked`, as in `to AwaitingPayment; rejected: LoginRequired, NotAllowed`. Two outcomes in one cell say that the status alone does not decide the action. An empty cell is a pair never tried: no state of that status was expanded. With `~only`, the columns are the actions for which it is true, so that a model whose actor is part of its action can have a table per actor. When the run did not check every reachable state, a line under the table says so. Without `~status`, the one given to `verify` is used, and with neither `table` panics.
+`table(report, ~status)` draws what every action did in every status as a Markdown table: a row per status, in the order first reached, and a column per action constructor (what `Show` writes before the first `(`), or per name the `~column` given to `verify` gives, in the order of `~actions`. `status` names the status of a state, and many states may share one. A cell has every outcome the pair had, each once and grouped: `to S` with each status a step was accepted into, in the order first met, then `rejected: E` with each error a step was rejected with as `Show` writes it, in the order of that text, then `panicked`, as in `to AwaitingPayment; rejected: LoginRequired, NotAllowed`. Two outcomes in one cell say that the status alone does not decide the action. An empty cell is a pair never tried: no state of that status was expanded. With `~only`, the columns are the actions for which it is true, so that a model whose actor is part of its action can have a table per actor. When the run did not check every reachable state, a line under the table says so. Without `~status`, the one given to `verify` is used, and with neither `table` panics.
 
 ## Examples
 
@@ -3873,15 +3949,9 @@ let diagramLines = (
   let each = by.drawingEach
   let rows = by.drawingRows
   let view = by.drawingView
-  let mut names = []
-  for i in 0 to w.actions->Array.length - 1 {
-    let a = w.actions[i]
-    names->Array.push(switch label {
-    | Some(f) => f(a)
-    | None if by.drawingScreen => lastConstructor(`${a}`)
-    | None if view => constructorPath(`${a}`)
-    | None => constructor(`${a}`)
-    })
+  let names = switch label {
+  | Some(f) => w.actions->Array.map(f)
+  | None => columnNames(r, by)
   }
   // Each pair of statuses a step of an action `only` keeps went between,
   // with the names of its actions; the statuses a step of any action left;
@@ -3951,7 +4021,7 @@ let diagramLines = (
 }
 
 /**
-`diagram(report, ~status)` draws the steps that were accepted as a Mermaid `stateDiagram-v2`, by status (see `table`): `[*]` into the status of the first state, one arrow per pair of statuses a step went between, a step that stays in its status included, with the names of its actions, and an arrow to `[*]` from a status no accepted step leaves, when every state of it was expanded. An action is named by its constructor, or by `~label`. With `~only`, the arrows are those of the actions for which it is true; an arrow to `[*]` still means that no accepted step of any action leaves the status, and is drawn for the statuses an arrow goes from or to. A status is a Mermaid state name, so write it as one word. When the run did not check every reachable state, a `%%` comment in the diagram says so. Without `~status`, the one given to `verify` is used, and with neither `diagram` panics.
+`diagram(report, ~status)` draws the steps that were accepted as a Mermaid `stateDiagram-v2`, by status (see `table`): `[*]` into the status of the first state, one arrow per pair of statuses a step went between, a step that stays in its status included, with the names of its actions, and an arrow to `[*]` from a status no accepted step leaves, when every state of it was expanded. An action is named by its constructor, or by the `~column` given to `verify`, or by `~label`, which wins. With `~only`, the arrows are those of the actions for which it is true; an arrow to `[*]` still means that no accepted step of any action leaves the status, and is drawn for the statuses an arrow goes from or to. A status is a Mermaid state name, so write it as one word. When the run did not check every reachable state, a `%%` comment in the diagram says so. Without `~status`, the one given to `verify` is used, and with neither `diagram` panics.
 
 ## Examples
 
@@ -4588,7 +4658,7 @@ let movesOf = (
   let w = r.world
   let g = by.drawingGraph
   let each = by.drawingEach
-  let names = columnNames(w.actions, by)
+  let names = columnNames(r, by)
   let mut seen: Set.t<string> = Set.make()
   let mut out = []
   for i in 0 to each->Array.length - 1 {
@@ -4865,7 +4935,7 @@ pub(package) let actionTexts = (
 // state, `playActionDocs` the one `~actionDoc` gives each action, and
 // `playErrorDocs` the one `~errorDoc` gives the error of each action
 // `step` rejects here (D267 (aq)); `None` without the function, or when it
-// panics.
+// panics. `playGroups` has the group of each action (see `groupNames`).
 pub(package) type played = {
   playSteps: array<(int, string, array<string>)>,
   playStop: option<(int, string)>,
@@ -4883,6 +4953,7 @@ pub(package) type played = {
   playStatusDoc: option<string>,
   playActionDocs: array<option<string>>,
   playErrorDocs: array<option<string>>,
+  playGroups: array<string>,
 }
 
 // The status `f` gives a state the player shows, or what it panicked with.
@@ -5057,6 +5128,7 @@ pub(package) let playAt = (
     playStatusDoc: meaningNow(r.givenStatusDoc, now),
     playActionDocs: m.actions->Array.map(a => meaningNow(r.givenActionDoc, a)),
     playErrorDocs: errorDocs,
+    playGroups: groupNames(r),
   }
   view
 }

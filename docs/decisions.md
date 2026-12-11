@@ -13427,6 +13427,9 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
 - **Status:** diputuskan sesuai usulan oleh Damaera 2026-12-11: (a1)
   (A), (a2) seperti tertulis, (b1) jenis baru `NeverAccepted`, (b2) (A),
   (b3) (B), (b4) seperti tertulis, (c1) dan (c2) seperti tertulis.
+  Dibangun: (b) di FV36, (a) di FV35 (dengan D344 (C)), (c) di FV37; peta
+  `~screen` (D343 (c), sesudahnya) tetap memakai konstruktor terakhir,
+  karena (c1) tidak menyebutnya.
 
 ## [2026-12-11] D343. Pemain: judul app, pohon langkah, peta `~screen` (FV42–FV44)
 - **Konteks:** Damaera (2026-12-11), sesudah memakai pemain: "untuk next

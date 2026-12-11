@@ -328,6 +328,15 @@ pub let views = [
 A status is one word (`Member7`, not `logged in as 7`), because it
 names a state of the Mermaid diagram.
 
+- **`~column`** names an action's column when the action holds an id as
+  a constructor: a view names its columns by constructor path, so
+  `BounceSpike(Mb0)` to `BounceSpike(Mb3)` are four columns of the same
+  move. ``~column=a => `${a}`->String.split("(")[0]`` names each by its
+  constructor; any text will do, and actions given one name share a
+  column, in the tables, the diagrams, the page's `## Actions` and the
+  player's groups (D342 (c)). `~neverAccepted`, `paths` and `follow`
+  stay by constructor.
+
 - **`~screen`** is the high-level map of an app of several models, on
   the root reducer only: where one user is, named by the module that
   handles it, so that the player opens on `Session -> [Login] -> Trail`
