@@ -3339,6 +3339,17 @@ fn doc_of_needs_the_derive_on_a_variant() {
 }
 
 #[test]
+fn values_names_its_derive_for_a_type_without_it() {
+    // `Values.all` on a type without `@deriving(Values)` names the trait
+    // by its path and the derive as `@deriving` names it, the module
+    // `Values` (`Resolution::derive_name`).
+    insta::assert_snapshot!(dump(
+        "type actor = Customer | Agent\n\
+         let all: array<actor> = Values.all()\n"
+    ));
+}
+
+#[test]
 fn symmetry_needs_the_derive_on_every_type_inside() {
     // FV16b, D267 (am): `@deriving(Symmetry)` of the core module `Symmetry`
     // is written on every type inside a state; a type inside without it is

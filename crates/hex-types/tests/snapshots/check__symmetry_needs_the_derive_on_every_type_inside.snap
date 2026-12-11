@@ -5,31 +5,31 @@ expression: "dump(\"type member = M1 | M2\\n\\\n         @deriving(Symmetry)\\nt
 ---
 key: bare => bare
 
-error: `bare` does not implement `Rename`
+error: `bare` does not implement `Symmetry.Rename`
  --> test.hex:5:25
   |
 5 | let key: bare => bare = Symmetry.key([])
   |          ------------ expected because of this annotation
-  |                         ^^^^^^^^^^^^^^^^ this needs `bare` to implement `Rename`
+  |                         ^^^^^^^^^^^^^^^^ this needs `bare` to implement `Symmetry.Rename`
   |
-  = help: add `@deriving(Rename)` above `type bare`
+  = help: add `@deriving(Symmetry)` above `type bare`
 
-error: field `who` of `t` is a `member`, which has no `Rename`
+error: field `who` of `t` is a `member`, which has no `Symmetry.Rename`
  --> test.hex:3:11
   |
 2 | @deriving(Symmetry)
-  |           -------- the derive of `Rename` asks it of every field
+  |           -------- `@deriving(Symmetry)` asks it of every field
 3 | type t = {who: member, held: Map.t<member, int>}
-  |           ^^^ `member` does not implement `Rename`
+  |           ^^^ `member` does not implement `Symmetry.Rename`
   |
-  = help: add `@deriving(Rename)` to `member`
+  = help: add `@deriving(Symmetry)` to `member`
 
-error: field `held` of `t` is a `Map.t<member, int>`, which has no `Rename`
+error: field `held` of `t` is a `Map.t<member, int>`, which has no `Symmetry.Rename`
  --> test.hex:3:24
   |
 2 | @deriving(Symmetry)
-  |           -------- the derive of `Rename` asks it of every field
+  |           -------- `@deriving(Symmetry)` asks it of every field
 3 | type t = {who: member, held: Map.t<member, int>}
-  |                        ^^^^ `Map.t<member, int>` does not implement `Rename`
+  |                        ^^^^ `member` does not implement `Symmetry.Rename`
   |
-  = help: give `held` a type that has `Rename`: an `impl` is written in the module of `Rename` or of `Map.t<member, int>`, and both are of another package
+  = help: add `@deriving(Symmetry)` to `member`, the type inside `Map.t<member, int>`

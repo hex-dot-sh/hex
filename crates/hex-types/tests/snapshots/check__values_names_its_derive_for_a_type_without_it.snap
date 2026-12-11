@@ -1,0 +1,14 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"type actor = Customer | Agent\\n\\\n         let all: array<actor> = Values.all()\\n\")"
+---
+all: array<actor>
+
+error: `actor` does not implement `Values.Values`
+ --> test.hex:2:25
+  |
+2 | let all: array<actor> = Values.all()
+  |          ------------ expected because of this annotation
+  |                         ^^^^^^^^^^^^ this needs `actor` to implement `Values.Values`
+  |
+  = help: add `@deriving(Values)` above `type actor`

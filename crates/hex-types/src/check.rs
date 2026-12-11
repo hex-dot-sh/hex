@@ -758,15 +758,22 @@ impl Checker<'_> {
             }
             Err(Mismatch::Declared { ty, missing }) => {
                 let [name, found] = self.show(&[&ty, found]).try_into().expect("two");
-                // A trait a derive implements is named as `@deriving` names
-                // it: `Http.Route` (D151).
+                // A trait a built-in derive implements is named as
+                // `@deriving` names it: `Http.Route` (D151). One with a
+                // derive written in Hex is named by its path, as
+                // `Symmetry.Rename`, and the help names its derive as
+                // `@deriving` does, `Symmetry` (`derive_name`).
                 let derive = self.res.derive_of(missing);
                 let (trait_name, deriving) = match derive {
-                    Some(Derive::User(_)) | None => (
+                    Some(Derive::User(_)) => (
+                        self.res.type_path(missing, self.file),
+                        self.res.derive_name(missing, self.file),
+                    ),
+                    Some(derive) => (derive.name().to_string(), derive.name().to_string()),
+                    None => (
                         self.res.trait_label(missing),
                         self.res.deriving_label(missing),
                     ),
-                    Some(derive) => (derive.name().to_string(), derive.name().to_string()),
                 };
                 let rigid = self.is_rigid(&ty);
                 let message = if rigid {

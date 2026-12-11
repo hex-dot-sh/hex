@@ -1,6 +1,5 @@
 ---
 source: crates/hex-types/tests/check.rs
-assertion_line: 1220
 expression: "dump(\"type plain = {x: int}\\n\\\n         @deriving(Json)\\n@Json.case(\\\"shout\\\")\\n\\\n         type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, \\\n         @Json.default(\\\"x\\\") d: int, @Json.default(1) o?: int, @Json.string w: string, \\\n         @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, \\\n         @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}\\n\\\n         @deriving(Json)\\ntype same = {a: int, @Json.key(\\\"a\\\") b: int}\\n\\\n         @deriving(Json)\\ntype box<'a> = {value: 'a}\\n\\\n         @deriving(Json)\\ntype id = int\\n\\\n         @deriving(Json)\\ntype shape = Circle(plain) | Square({side: plain})\\n\\\n         type loose = {@Json.key(\\\"x\\\") y: int}\\n\\\n         let missing = plainToJson\\n\")"
 ---
 missing: _
@@ -140,7 +139,7 @@ error: field `p` of `bad` is a `plain`, which has no `Json.Codec`
  --> test.hex:4:13
   |
 2 | @deriving(Json)
-  |           ---- the derive of `Json` asks it of every field
+  |           ---- `@deriving(Json)` asks it of every field
 ...
 4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
   |             ^ `plain` does not implement `Json.Codec`
@@ -151,7 +150,7 @@ error: field `f` of `bad` is an `int => int`, which has no `Json.Codec`
  --> test.hex:4:23
   |
 2 | @deriving(Json)
-  |           ---- the derive of `Json` asks it of every field
+  |           ---- `@deriving(Json)` asks it of every field
 ...
 4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
   |                       ^ `int => int` does not implement `Json.Codec`
@@ -162,7 +161,7 @@ error: field `pair` of `bad` is a `(int, int)`, which has no `Json.Codec`
  --> test.hex:4:46
   |
 2 | @deriving(Json)
-  |           ---- the derive of `Json` asks it of every field
+  |           ---- `@deriving(Json)` asks it of every field
 ...
 4 | type bad = {p: plain, f: int => int, n: i32, pair: (int, int), @Json.skip s: int, @Json.default("x") d: int, @Json.default(1) o?: int, @Json.string w: string, @Json.nope q: int, @Json.key(1) k: int, @Json.default(1) u: u8, @Json.default(300u8) v: u8, @Json.default(1.5) x: f32, @Json.string ok: u64}
   |                                              ^^^^ `(int, int)` does not implement `Json.Codec`
@@ -173,7 +172,7 @@ error: value `0` of `Circle` is a `plain`, which has no `Json.Codec`
   --> test.hex:12:21
    |
 11 | @deriving(Json)
-   |           ---- the derive of `Json` asks it of every value of every constructor
+   |           ---- `@deriving(Json)` asks it of every value of every constructor
 12 | type shape = Circle(plain) | Square({side: plain})
    |                     ^^^^^ `plain` does not implement `Json.Codec`
    |
@@ -183,7 +182,7 @@ error: field `side` of `Square` is a `plain`, which has no `Json.Codec`
   --> test.hex:12:38
    |
 11 | @deriving(Json)
-   |           ---- the derive of `Json` asks it of every value of every constructor
+   |           ---- `@deriving(Json)` asks it of every value of every constructor
 12 | type shape = Circle(plain) | Square({side: plain})
    |                                      ^^^^ `plain` does not implement `Json.Codec`
    |

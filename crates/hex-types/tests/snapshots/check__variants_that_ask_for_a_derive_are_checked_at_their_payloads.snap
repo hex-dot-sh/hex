@@ -15,7 +15,7 @@ error: value `1` of `Circle` is a `secret`, which has no `Encode`
   --> test.hex:13:32
    |
 12 | @deriving(Encode)
-   |           ------ the derive of `Encode` asks it of every value of every constructor
+   |           ------ `@deriving(Encode)` asks it of every value of every constructor
 13 | type shape = Dot | Circle(int, secret) | Label({text: string})
    |                                ^^^^^^ `secret` does not implement `Encode`
    |
@@ -25,7 +25,7 @@ error: field `text` of `Label` is a `string`, which has no `Encode`
   --> test.hex:13:49
    |
 12 | @deriving(Encode)
-   |           ------ the derive of `Encode` asks it of every value of every constructor
+   |           ------ `@deriving(Encode)` asks it of every value of every constructor
 13 | type shape = Dot | Circle(int, secret) | Label({text: string})
    |                                                 ^^^^ `string` does not implement `Encode`
    |

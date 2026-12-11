@@ -757,6 +757,37 @@ fn a_file_is_in_a_package_when_it_is_under_its_src() {
 }
 
 #[test]
+fn messages_name_a_derive_of_another_module_as_deriving_does() {
+    // A missing derive written in Hex is named in messages as `@deriving`
+    // names it from the file (`Resolution::derive_name`): by its module
+    // when that module declares only it (`Codec`), by its trait when the
+    // module declares more (`Two.A`), and in both cases the trait by its
+    // path; the help names the type inside the field that lacks it.
+    insta::assert_snapshot!(program(
+        "type member = M1 | M2\n\
+         @deriving(Codec)\ntype user = {who: member, all: array<member>}\n\
+         @deriving(Two.A)\ntype both = {who: member}\n\
+         type bare = {id: int}\n\
+         let a = (b: bare): int => Two.A.a(b)\n\
+         let e = (b: bare): string => Codec.Encode.encode(b)\n",
+        &[
+            (
+                "codec.hex",
+                "pub trait Encode = {\n  let encode: self => string\n}\n\
+                 impl Encode for array<'a> where 'a: Encode = {\n  let encode = _ => \"\"\n}\n\
+                 pub derive Encode for record where 'field: Encode = {\n  let encode = _ => \"\"\n}\n",
+            ),
+            (
+                "two.hex",
+                "pub trait A = {\n  let a: self => int\n}\npub trait B = {\n  let b: self => int\n}\n\
+                 pub derive A for record where 'field: A = {\n  let a = _ => 1\n}\n\
+                 pub derive B for record = {\n  let b = _ => 2\n}\n",
+            ),
+        ],
+    ));
+}
+
+#[test]
 fn derives_of_other_modules() {
     // T406 (D329 point 6, D151): a derive of another module is named by
     // its trait or by a module with one derive, and must be `pub` there;

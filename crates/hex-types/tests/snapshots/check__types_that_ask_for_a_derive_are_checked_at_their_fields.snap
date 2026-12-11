@@ -16,7 +16,7 @@ error: field `s` of `user` is a `secret`, which has no `Encode`
   --> test.hex:16:23
    |
 15 | @deriving(Encode)
-   |           ------ the derive of `Encode` asks it of every field
+   |           ------ `@deriving(Encode)` asks it of every field
 16 | type user = {id: int, s: secret, note?: string}
    |                       ^ `secret` does not implement `Encode`
    |
@@ -26,7 +26,7 @@ error: field `note` of `user` is an `option<string>`, which has no `Encode`
   --> test.hex:16:34
    |
 15 | @deriving(Encode)
-   |           ------ the derive of `Encode` asks it of every field
+   |           ------ `@deriving(Encode)` asks it of every field
 16 | type user = {id: int, s: secret, note?: string}
    |                                  ^^^^ `option<string>` does not implement `Encode`
    |
@@ -36,7 +36,7 @@ error: field `items` of `page` is an `array<'a>`, which has no `Encode`
   --> test.hex:18:18
    |
 17 | @deriving(Encode)
-   |           ------ the derive of `Encode` asks it of every field
+   |           ------ `@deriving(Encode)` asks it of every field
 18 | type page<'a> = {items: array<'a>}
    |                  ^^^^^ `array<'a>` does not implement `Encode`
    |

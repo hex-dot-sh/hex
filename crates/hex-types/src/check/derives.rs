@@ -1271,35 +1271,57 @@ impl Checker<'_> {
                 }
                 for ty in seen {
                     for &t in &decl.bounds {
-                        let ok = match self.builtin_trait(t) {
-                            Some(builtin) => {
-                                (self.subst.require(&ty, Traits::of(&[builtin]), field.span))
-                                    .is_ok()
-                            }
+                        // The type that lacks it: the field's, or one
+                        // inside it, as `member` in `Map.t<member, int>`,
+                        // whose `impl` asks it of its types inside.
+                        let lacking = match self.builtin_trait(t) {
+                            Some(builtin) => (self.subst)
+                                .require(&ty, Traits::of(&[builtin]), field.span)
+                                .err()
+                                .map(|_| ty.clone()),
                             None => {
                                 let args = self.bound_args(t);
-                                !matches!(
-                                    self.subst.require_declared(&ty, t, &args, None),
-                                    Err(Mismatch::Declared { .. } | Mismatch::Ambiguous { .. })
-                                )
+                                match self.subst.require_declared(&ty, t, &args, None) {
+                                    Err(Mismatch::Declared { ty: inner, missing })
+                                        if missing == t =>
+                                    {
+                                        Some(inner)
+                                    }
+                                    Err(Mismatch::Declared { .. } | Mismatch::Ambiguous { .. }) => {
+                                        Some(ty.clone())
+                                    }
+                                    _ => None,
+                                }
                             }
                         };
-                        if !ok {
+                        if let Some(inner) = lacking {
                             // Shown now: the rollback forgets its variables.
-                            let [shown] = self.show(&[&ty]).try_into().expect("one");
-                            let ty = self.subst.resolve(&ty);
-                            missing.push((field, ty, shown, t));
+                            let [shown, inner_shown] =
+                                self.show(&[&ty, &inner]).try_into().expect("two");
+                            let inner = self.subst.resolve(&inner);
+                            missing.push((field, shown, inner, inner_shown, t));
                             continue 'fields;
                         }
                     }
                 }
             }
             self.subst.rollback(snapshot);
-            for (field, ty, shown, t) in missing {
-                let trait_name = self.res.trait_label(t);
-                let deriving = self.res.deriving_label(t);
+            for (field, shown, ty, inner_shown, t) in missing {
+                // A trait with a derive written in Hex is named by its path
+                // and the derive as `@deriving` names it (`derive_name`):
+                // `Symmetry.Rename` and `Symmetry`.
+                let trait_name = match self.res.user_derive_of(t) {
+                    Some(_) => self.res.type_path(t, self.file),
+                    None => self.res.def(t).name.clone(),
+                };
+                let derive_name = self.res.derive_name(t, self.file);
                 let type_name = type_decl.name.clone();
-                let asked = self.res.deriving_label(request.trait_def);
+                let asked = self.res.derive_name(request.trait_def, self.file);
+                // The type to change, when it is inside the field's.
+                let inside = (inner_shown != shown).then(|| format!(", the type inside `{shown}`"));
+                let inside = inside.unwrap_or_default();
+                let shown_field = shown;
+                let shown = inner_shown;
                 // A type of this package, which may ask for the derive; one
                 // of the standard library or of another package may not
                 // (T412).
@@ -1332,7 +1354,7 @@ impl Checker<'_> {
                     _ => format!("`{}`", field.name),
                 };
                 let help = if own {
-                    format!("add `@deriving({deriving})` to `{shown}`")
+                    format!("add `@deriving({derive_name})` to `{shown}`{inside}")
                 } else if elsewhere && self.res.is_json_codec(t) {
                     // What has a JSON form (D323).
                     "use a number, `bool`, `string`, `option`, `array`, `Map.t<string, ...>`, \
@@ -1341,12 +1363,15 @@ impl Checker<'_> {
                 } else if elsewhere {
                     format!(
                         "give {other} a type that has `{trait_name}`: an `impl` is written in \
-                         the module of `{trait_name}` or of `{shown}`, and both are of another \
-                         package"
+                         the module of `{trait_name}` or of `{shown}`{inside}, and both are of \
+                         another package"
                     )
                 } else {
+                    // Written in the module of the trait or of the type,
+                    // where the trait is named alone.
+                    let head = &self.res.def(t).name;
                     format!(
-                        "implement it with `impl {trait_name} for {shown} = {{ ... }}`, or give \
+                        "implement it with `impl {head} for {shown} = {{ ... }}`{inside}, or give \
                          {other} a type that has it"
                     )
                 };
@@ -1358,15 +1383,15 @@ impl Checker<'_> {
                 self.report(
                     Diagnostic::error(
                         format!(
-                            "{what} is {} `{shown}`, which has no `{trait_name}`",
-                            article(&shown)
+                            "{what} is {} `{shown_field}`, which has no `{trait_name}`",
+                            article(&shown_field)
                         ),
                         field.span,
                     )
                     .with_label(format!("`{shown}` does not implement `{trait_name}`"))
                     .with_secondary(
                         request.span,
-                        format!("the derive of `{asked}` asks it of {every}"),
+                        format!("`@deriving({asked})` asks it of {every}"),
                     )
                     .with_help(help),
                 );

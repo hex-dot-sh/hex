@@ -1,6 +1,5 @@
 ---
 source: crates/hex-types/tests/check.rs
-assertion_line: 3332
 expression: "dump(\"type point = {x: int}\\n\\\n         type status = /** Open. */ Open | Closed\\n\\\n         @deriving(Doc)\\ntype pair = {a: int}\\n\\\n         let a = Doc.of({x: 1})\\n\\\n         let b = Doc.of(Open)\\n\")"
 ---
 a: option<string>
@@ -14,20 +13,20 @@ error: `Documented` has no derive for a record
   |
   = help: implement it by hand: `impl Documented for pair = { ... }`
 
-error: `point` does not implement `Documented`
+error: `point` does not implement `Doc.Documented`
  --> test.hex:5:16
   |
 5 | let a = Doc.of({x: 1})
   |         ------ the parameter's type comes from here
-  |                ^^^^^^ expected a type that implements `Documented`, found `point`
+  |                ^^^^^^ expected a type that implements `Doc.Documented`, found `point`
   |
-  = help: add `@deriving(Documented)` above `type point`
+  = help: add `@deriving(Doc)` above `type point`
 
-error: `status` does not implement `Documented`
+error: `status` does not implement `Doc.Documented`
  --> test.hex:6:16
   |
 6 | let b = Doc.of(Open)
   |         ------ the parameter's type comes from here
-  |                ^^^^ expected a type that implements `Documented`, found `status`
+  |                ^^^^ expected a type that implements `Doc.Documented`, found `status`
   |
-  = help: add `@deriving(Documented)` above `type status`
+  = help: add `@deriving(Doc)` above `type status`

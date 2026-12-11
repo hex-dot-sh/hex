@@ -1,0 +1,55 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(\"type member = M1 | M2\\n\\\n         @deriving(Codec)\\ntype user = {who: member, all: array<member>}\\n\\\n         @deriving(Two.A)\\ntype both = {who: member}\\n\\\n         type bare = {id: int}\\n\\\n         let a = (b: bare): int => Two.A.a(b)\\n\\\n         let e = (b: bare): string => Codec.Encode.encode(b)\\n\",\n&[(\"codec.hex\",\n\"pub trait Encode = {\\n  let encode: self => string\\n}\\n\\\n                 impl Encode for array<'a> where 'a: Encode = {\\n  let encode = _ => \\\"\\\"\\n}\\n\\\n                 pub derive Encode for record where 'field: Encode = {\\n  let encode = _ => \\\"\\\"\\n}\\n\",),\n(\"two.hex\",\n\"pub trait A = {\\n  let a: self => int\\n}\\npub trait B = {\\n  let b: self => int\\n}\\n\\\n                 pub derive A for record where 'field: A = {\\n  let a = _ => 1\\n}\\n\\\n                 pub derive B for record = {\\n  let b = _ => 2\\n}\\n\",),],)"
+---
+loaded: [core/prelude.hex, codec.hex, two.hex]
+a: bare => int
+e: bare => string
+
+error: `bare` does not implement `Two.A`
+ --> main.hex:7:35
+  |
+7 | let a = (b: bare): int => Two.A.a(b)
+  |                           ------- the parameter's type comes from here
+  |                                   ^ expected a type that implements `Two.A`, found `bare`
+  |
+  = help: add `@deriving(Two.A)` above `type bare`
+
+error: `bare` does not implement `Codec.Encode`
+ --> main.hex:8:50
+  |
+8 | let e = (b: bare): string => Codec.Encode.encode(b)
+  |                              ------------------- the parameter's type comes from here
+  |                                                  ^ expected a type that implements `Codec.Encode`, found `bare`
+  |
+  = help: add `@deriving(Codec)` above `type bare`
+
+error: field `who` of `user` is a `member`, which has no `Codec.Encode`
+ --> main.hex:3:14
+  |
+2 | @deriving(Codec)
+  |           ----- `@deriving(Codec)` asks it of every field
+3 | type user = {who: member, all: array<member>}
+  |              ^^^ `member` does not implement `Codec.Encode`
+  |
+  = help: add `@deriving(Codec)` to `member`
+
+error: field `all` of `user` is an `array<member>`, which has no `Codec.Encode`
+ --> main.hex:3:27
+  |
+2 | @deriving(Codec)
+  |           ----- `@deriving(Codec)` asks it of every field
+3 | type user = {who: member, all: array<member>}
+  |                           ^^^ `member` does not implement `Codec.Encode`
+  |
+  = help: add `@deriving(Codec)` to `member`, the type inside `array<member>`
+
+error: field `who` of `both` is a `member`, which has no `Two.A`
+ --> main.hex:5:14
+  |
+4 | @deriving(Two.A)
+  |           ----- `@deriving(Two.A)` asks it of every field
+5 | type both = {who: member}
+  |              ^^^ `member` does not implement `Two.A`
+  |
+  = help: add `@deriving(Two.A)` to `member`

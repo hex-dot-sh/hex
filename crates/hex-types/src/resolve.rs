@@ -567,8 +567,8 @@ impl Derive {
             Derive::Flag => "Flag",
             Derive::Route => "Http.Route",
             Derive::Table => "Query.Table",
-            // Named as the program writes it (`derive_written` in the
-            // checker): never asked for here.
+            // Named by where it is declared and from where it is named:
+            // `Resolution::derive_name`, never here.
             Derive::User(_) => "",
         }
     }
@@ -725,6 +725,43 @@ impl Resolution {
             }
             _ => None,
         }
+    }
+
+    /// The derive written in Hex of `trait_def` as `@deriving(...)` in
+    /// `file` names it, for messages (§8 "Naming it", D329). The rule:
+    ///
+    /// - When the module that declares the derive declares the derives of
+    ///   no other trait, the module names it (see
+    ///   [`Resolution::user_derive_of`]): `Symmetry` for `Symmetry.Rename`,
+    ///   `Codec` for a derive of `codec.hex`, `Slugify.Encode` for the
+    ///   module `Encode` of the package `Slugify`. A module is named by its
+    ///   path from `file`, as [`Resolution::type_path`] writes it: its file
+    ///   module, unless that is `file`, and the modules around it.
+    /// - Otherwise, and for a derive at the top of `file` itself, which has
+    ///   no module name there, the trait names it, by its path from `file`
+    ///   in the same way: `Encode`, `Two.A`, `Codec.Encode.Encode`.
+    pub fn derive_name(&self, trait_def: DefId, file: u32) -> String {
+        let Some(block) = self.derive_blocks(trait_def).into_iter().next() else {
+            return self.type_path(trait_def, file);
+        };
+        let (home_file, home_module) = (block.file, block.module);
+        let alone = (self.user_derives.values())
+            .filter(|d| d.file == home_file && d.module == home_module)
+            .filter_map(|d| d.trait_def)
+            .all(|t| t == trait_def);
+        if alone {
+            match home_module {
+                Some(module) => return self.type_path(module, file),
+                None if home_file != file => {
+                    let module = self.file_modules.get(home_file as usize);
+                    if let Some(module) = module.filter(|m| !m.is_empty()) {
+                        return module.clone();
+                    }
+                }
+                None => {}
+            }
+        }
+        self.type_path(trait_def, file)
     }
 
     /// The blocks of the derive of `trait_def`, the record one first.
