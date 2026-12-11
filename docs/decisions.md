@@ -184,7 +184,7 @@ Masih di sini (2026-11-14):
 | D333 | diputuskan | Damaera 2026-12-04, semua sesuai usulan; bentuk API pustaka test halaman (T420, D188): modul test `PageTest`, sesi sebagai nilai (`visit`, `goto`), pemeriksaan yang mengembalikan `unit`, pencarian `Role`, `Any`, `Label`, `Text` dan `Css` bertipe, halaman dibaca dari `Html.t` lewat `Html.nodes` (D324), cookie, redirect dan CSRF seperti browser, pemicu, swap dan header htmx 4, baris kegagalan dari compiler, kosakata bersama `Ui` (M7, T445, T421–T424; M8, T305a) |
 | D334 | diputuskan | Damaera 2026-12-05, semua sesuai usulan; bentuk replikasi di atas Turso (T431, D312): log logis MVCC yang ditangkap di io penulis dan diterapkan replica lewat `turso_sync_engine`; driver ke `turso_core` (mengubah D198 P2); `~replication` saat `connect`; token wajib, TLS kalau diminta; salinan awal otomatis; tulis di replica ditolak; `Turso.position` dan `waitFor`; asinkron; ganti penulis lewat nyala ulang (M7, T432–T434) |
 | D335 | diputuskan | Damaera 2026-12-05; rincian deriving buatan pengguna (F1): `derive` kata kunci; field `?` dan field `option<...>` sama di mana pun (derive, JSON tanpa `null`), `Fields.list` dengan `~optional=`; modul inti `Type` dengan `Type.make()`; `self.name`; `tryBuild` memberi `result<self, 'e>` |
-| D338 | terbuka | rincian `hex/validate` (T416): `~message=` di atribut (parser menolak, codegen gagal), `@with` bernama pada tipe, argumen `pattern`, panjang string, nama di `path` |
+| D338 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; rincian `hex/validate` (T416): `~message=` di atribut (parser menolak, codegen gagal), `@with` bernama pada tipe, argumen `pattern`, panjang string, nama di `path` |
 
 ---
 
@@ -13190,4 +13190,7 @@ Masih di sini (2026-11-14):
   urutan, panjang dalam karakter, contoh `@with` pada tipe); untuk (a)
   (1) reference §8 (argumen berlabel di atribut) dan satu tugas di
   `docs/plan-m7.md` sebelum T416.
-- **Status:** terbuka
+- **Keputusan (Damaera, 2026-12-11):** semua sesuai usulan: (a) (1),
+  dikerjakan sebagai T458 sebelum T416; (b) (1); (c) (1); (d) (1); (e)
+  (1); (f) seperti ditulis.
+- **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T458 dan T416

@@ -264,6 +264,7 @@ ditulis, dari `docs/decisions.md` saat itu:
 | D326 | diputuskan (a), 2026-12-04 | isi file saat compile: nama, modul, satu file atau folder (T443, lalu T447) |
 | D327 | diputuskan (c), 2026-12-04 | `hex new` dan `hex init`: isi paket baru dan templatnya (T443, lalu T448) |
 | D335 (rincian F1) | diputuskan, 2026-12-05 | `derive` kata kunci; field `?` sama dengan field `option<...>` di mana pun (derive, `Fields.list` dengan `~optional=`, JSON tanpa `null`); `Type.t` dan `Type.make()` di modul inti `Type`; `self.name`; `tryBuild` memberi `result<self, 'e>` (T406–T409, T413) |
+| D338 (rincian `Validate`) | diputuskan, 2026-12-11 | argumen berlabel di atribut (T458), `@with` pada tipe lewat lambda, `@pattern` teks, panjang string dalam karakter, `path` dengan nama field Hex (T416) |
 | letak grammar tree-sitter | diputuskan, 2026-12-05 | di repo ini (`editors/tree-sitter-hex/`), `src/parser.c` di-commit (ABI 14), `tree-sitter-cli` 0.25.10 sebagai devDependency di folder itu (T440; T441) |
 | nama penerbit ekstensi | belum ditulis | publisher di Marketplace dan Open VSX, lisensi dan ikon (T439) |
 
@@ -1103,6 +1104,16 @@ kalau Damaera memintanya.
 
 ### F3. `Validate` dan `Env`
 
+- [ ] **T458: Argumen berlabel di atribut derive buatan pengguna**
+  (D338 (a)), sebelum T416: parser menerima `~label=expr` di argumen
+  decorator, checker mencocokkannya dengan parameter berlabel fungsi
+  atribut (label yang tidak ada dan yang ditulis dua kali adalah error
+  yang menunjuk argumennya), dan codegen mengisi bawaan parameter
+  opsional yang tidak ditulis. Hari ini atribut dengan parameter
+  berlabel opsional lolos checker lalu gagal di Cranelift ("got 1,
+  expected 2"). Menyentuh `hex-syntax`, `hex-types` dan `hex-codegen`
+  (lapisan F1). Test: snapshot parser, snapshot error, e2e dengan dan
+  tanpa label, reference §8.
 - [ ] **T416: `hex/validate`** (D154), `lib/hex/Validate.hex`,
   seluruhnya dalam Hex: trait `Validate`, `Validate.check`,
   `Validate.errors` yang mengumpulkan semua error dengan jalurnya dan
