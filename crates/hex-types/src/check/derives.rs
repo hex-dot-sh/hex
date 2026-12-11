@@ -208,6 +208,8 @@ pub struct AttrRecord {
     pub span: Span,
     /// Its arguments, as written.
     pub args: Vec<Expr>,
+    /// Its labeled arguments, as written (T458).
+    pub labeled: Vec<(String, Expr)>,
     /// The attribute's type at this use: a function's, or the value's.
     pub ty: Type,
     /// The variables that stand for the type's parameters in `ty` and in
@@ -1659,6 +1661,9 @@ impl Checker<'_> {
                         let origin = super::Origin::new(attr.span, "the attribute's parameter");
                         self.expect(&found, arg.span, &param.ty, origin);
                     }
+                    if !self.labeled_attribute_args(name, decorator, &params) {
+                        continue;
+                    }
                 }
                 _ if !args.is_empty() || decorator.args.is_some() => {
                     self.report(
@@ -1686,10 +1691,74 @@ impl Checker<'_> {
                     attr: attr.def,
                     span: decorator.span,
                     args,
+                    labeled: (decorator.labeled.iter())
+                        .map(|a| (a.label.text.clone(), a.value.clone()))
+                        .collect(),
                     ty,
                     params: params.clone(),
                 });
         }
+    }
+
+    /// The labeled arguments of the attribute `name` written as
+    /// `decorator`, against the parameters `params` of its function
+    /// (T458): each label is one of a parameter, written once, with a value
+    /// of its type, and a labeled parameter that is not optional is given.
+    /// False when one is wrong, reported.
+    fn labeled_attribute_args(
+        &mut self,
+        name: &str,
+        decorator: &Decorator,
+        params: &[Param],
+    ) -> bool {
+        let mut ok = true;
+        let mut given: Vec<&str> = Vec::new();
+        for arg in &decorator.labeled {
+            let label = arg.label.text.as_str();
+            let Some(param) = params.iter().find(|p| p.label.as_deref() == Some(label)) else {
+                let labels: Vec<String> = (params.iter())
+                    .filter_map(|p| p.label.as_ref().map(|l| format!("`~{l}`")))
+                    .collect();
+                let help = match labels.as_slice() {
+                    [] => format!("`@{name}` takes no labeled arguments; remove it"),
+                    [one] => format!("its label is {one}"),
+                    [init @ .., last] => format!("its labels are {} and {last}", init.join(", ")),
+                };
+                self.report(
+                    Diagnostic::error(format!("`@{name}` has no label `~{label}`"), arg.label.span)
+                        .with_label("unknown label")
+                        .with_help(help),
+                );
+                self.expr(&arg.value);
+                ok = false;
+                continue;
+            };
+            if given.contains(&label) {
+                self.report(
+                    Diagnostic::error(format!("`~{label}` is given twice"), arg.span)
+                        .with_label("given again")
+                        .with_help("remove one of them"),
+                );
+                ok = false;
+                continue;
+            }
+            given.push(label);
+            let found = self.expr_hinted(&arg.value, &param.ty);
+            let origin = super::Origin::new(arg.label.span, "the attribute's parameter");
+            self.expect(&found, arg.value.span, &param.ty, origin);
+        }
+        for param in params {
+            let Some(label) = &param.label else { continue };
+            if !param.optional && !given.contains(&label.as_str()) {
+                self.report(
+                    Diagnostic::error(format!("`@{name}` needs `~{label}`"), decorator.span)
+                        .with_label(format!("`~{label}` is missing"))
+                        .with_help(format!("write `~{label}=...` in its parentheses")),
+                );
+                ok = false;
+            }
+        }
+        ok
     }
 
     /// The attributes of the fields a type spread copies into the type of
@@ -1937,8 +2006,11 @@ impl Checker<'_> {
         if let (Some((var, optional)), Some(attr_var)) =
             (field, self.derive_attr_vars.get(&attr.def).copied())
         {
+            // As where the attribute is written: on an optional field, one
+            // that may go there sees the type inside the `option`, and one
+            // only for fields the whole `option` (T458).
             let held = Type::Var(var);
-            let seen = if optional && !only_optional {
+            let seen = if optional && !attr.places.contains(&AttrPlace::OptionalField) {
                 Type::Con(TyCon::Option, vec![held])
             } else {
                 held

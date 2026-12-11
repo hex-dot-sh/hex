@@ -166,7 +166,10 @@ fn print_items(out: &mut String, items: &[Item], indent: usize) {
 fn decorator(decorator: &Decorator) -> String {
     let mut out = format!("@{}", path(&decorator.name));
     if let Some(args) = &decorator.args {
-        let args: Vec<String> = args.iter().map(expr).collect();
+        let mut args: Vec<String> = args.iter().map(expr).collect();
+        for arg in &decorator.labeled {
+            args.push(format!("~{}={}", arg.label.text, expr(&arg.value)));
+        }
         out.push_str(&format!("({})", args.join(", ")));
     }
     out

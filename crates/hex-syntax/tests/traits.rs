@@ -113,3 +113,18 @@ fn derive_declaration_errors() {
          derive Encode for variant = {\n  type t = int\n  let encode: self => string\n}\n"
     ));
 }
+
+#[test]
+fn decorators_take_labeled_arguments() {
+    // T458 (D338 (a)): `~label=value` after the positional arguments of a
+    // decorator; one before a positional argument, and `~label` alone, are
+    // errors.
+    insta::assert_snapshot!(dump(
+        "@deriving(Validate)\n\
+         type form = {\n  @min(1, ~message=\"too small\") a: int,\n  \
+         @check(~code=7, ~message=`m ${x}`) b: int,\n  \
+         @nonEmpty() c: string,\n}\n\
+         type bad = {@min(~message=\"m\", 1) a: int}\n\
+         type alone = {@min(1, ~message) a: int}\n"
+    ));
+}

@@ -1,0 +1,403 @@
+// Validate: checks of what a value holds, as class-validator does in
+// TypeScript (stdlib §6, D154, D338), written in Hex as a derive
+// (reference §8). Each rule is an attribute that gives a function that
+// checks one value: the rule's `where` (`Ord`, `Length`, `Text`) is
+// checked where the attribute is written, so the derive's body needs no
+// trait of the field. Nothing is changed or converted: a value is only
+// checked.
+
+/** One rule a value breaks: where, as `$.tags[2].name`, the name of the
+rule (`"min"`, `"with"`), and its message. */
+@deriving(Json)
+pub type error = {path: string, rule: string, message: string}
+
+/**
+Every rule a value breaks, in the order of its fields, and for one field
+in the order of the rules in `Validate`: `nonEmpty`, `minLength`,
+`maxLength`, `min`, `max`, `pattern`, `email`, `url`, `oneOf`, `with`,
+then what `@nested` finds. A `@with` on the type comes last, at `$`.
+*/
+pub type errors = array<error>
+
+/**
+A type whose contents can be checked. `@deriving(Validate)` implements it
+for a record from the rules written as attributes of its fields; `array`
+has it when what it holds has it. `rules(value, path)` returns what
+`value` breaks, each path starting with `path` (`$` for the whole value).
+
+## Examples
+
+```hex ignore
+@deriving(Validate)
+type tag = {@minLength(1) name: string}
+
+Validate.Rules.rules({name: ""}, "$")
+  == [{path: "$.name", rule: "minLength",
+       message: "must have at least 1 character"}]
+```
+*/
+pub trait Rules = {
+  /** `rules(value, path)` returns the rules `value` breaks. */
+  let rules: (self, string) => array<error>
+}
+
+/**
+What `@minLength`, `@maxLength` and `@nonEmpty` measure: a `string` in
+characters (code points, as Postgres counts `varchar`), and an `array` in
+items.
+
+## Examples
+
+```hex
+Validate.Length.length("héllo") == 5
+Validate.Length.length([1, 2]) == 2
+```
+*/
+pub trait Length = {
+  /** `length(value)` returns how long `value` is. */
+  let length: self => int
+  /** `unit(value)` names what `length` counts, for messages:
+  `"character"`, `"item"`. */
+  let unit: self => string
+}
+
+impl Length for string = {
+  let length = s => Array.length(String.chars(s))
+  let unit = _ => "character"
+}
+
+impl Length for array<'a> = {
+  let length = items => Array.length(items)
+  let unit = _ => "item"
+}
+
+// `3 characters`, `1 item`.
+let counted = (n: int, unit: string): string =>
+  if n == 1 { `1 ${unit}` } else { `${Int.toString(n)} ${unit}s` }
+
+/**
+What `@pattern`, `@email` and `@url` read: the text of a value. `string`
+has it, and so may a type of a program, as an `opaque` slug.
+
+## Examples
+
+```hex
+Validate.Text.text("a") == "a"
+```
+*/
+pub trait Text = {
+  /** `text(value)` returns the text that is checked. */
+  let text: self => string
+}
+
+impl Text for string = {
+  let text = s => s
+}
+
+impl Rules for array<'a> where 'a: Rules = {
+  let rules = (items, path) => {
+    let mut out = []
+    for i in 0 to Array.length(items) - 1 {
+      let found = Rules.rules(items[i], `${path}[${Int.toString(i)}]`)
+      if Array.length(found) > 0 { out = Array.concat(out, found) }
+    }
+    out
+  }
+}
+
+/** A rule as an attribute gives it: `None` when the value keeps it, or
+`Some` of the message. */
+type check<'a> = 'a => option<string>
+
+// What `@nested` gives: the rules of the field's value, under its path.
+type nest<'a> = ('a, string) => errors
+
+// `out` with the error of `rule` if `value` breaks it.
+let step = (
+  out: errors,
+  path: string,
+  name: string,
+  rule: string,
+  check: option<check<'a>>,
+  value: 'a,
+): errors =>
+  switch check {
+  | None => out
+  | Some(check) =>
+    switch check(value) {
+    | None => out
+    | Some(message) =>
+      Array.concat(out, [{path: `${path}.${name}`, rule, message}])
+    }
+  }
+
+// `out` with what `@nested` finds in `value`.
+let inner = (
+  out: errors,
+  path: string,
+  name: string,
+  nest: option<nest<'a>>,
+  value: 'a,
+): errors =>
+  switch nest {
+  | None => out
+  | Some(nest) => {
+    let found = nest(value, `${path}.${name}`)
+    if Array.length(found) == 0 { out } else { Array.concat(out, found) }
+  }
+  }
+
+let isLetterOrDigit = (c: char): bool =>
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+
+// A character of the part before `@` in HTML's `input type=email`.
+let isLocal = (c: char): bool =>
+  isLetterOrDigit(c) || String.includes(".!#$%&'*+/=?^_`{|}~-", `${c}`)
+
+// One label of a domain: 1 to 63 letters, digits and `-`, neither first
+// nor last a `-`.
+let isLabel = (label: string): bool => {
+  let cs = String.chars(label)
+  let n = Array.length(cs)
+  if n == 0 || n > 63 || cs[0] == '-' || cs[n - 1] == '-' { return false }
+  Array.every(cs, c => isLetterOrDigit(c) || c == '-')
+}
+
+/**
+`isEmail(text)` is whether `text` is an email address as HTML's `input
+type=email` reads one (WHATWG): no display name, and the domain is not
+looked up. `@email` checks with it.
+
+## Examples
+
+```hex
+Validate.isEmail("ana@example.com") == true
+Validate.isEmail("ana@localhost") == true
+Validate.isEmail("Ana <ana@example.com>") == false
+Validate.isEmail("ana@-example.com") == false
+```
+*/
+pub let isEmail = (text: string): bool => {
+  let parts = String.split(text, "@")
+  if Array.length(parts) != 2 { return false }
+  let local = String.chars(parts[0])
+  if Array.length(local) == 0 || !Array.every(local, isLocal) { return false }
+  Array.every(String.split(parts[1], "."), isLabel)
+}
+
+/**
+`isUrl(text)` is whether `text` is an `http` or `https` URL that
+`Url.parse` reads. `@url` checks with it.
+
+## Examples
+
+```hex
+Validate.isUrl("https://example.com/a?b=1") == true
+Validate.isUrl("ftp://example.com") == false
+Validate.isUrl("example.com") == false
+```
+*/
+pub let isUrl = (text: string): bool =>
+  switch Url.parse(text) {
+  | Ok(u) => {
+    let p = Url.protocol(u)
+    (p == "http:" || p == "https:") && Url.hostname(u) != ""
+  }
+  | Error(_) => false
+  }
+
+// A list of values for a message: `"a", "b"`.
+let listed = (values: array<'a>): string where 'a: Show => {
+  let shown = `${values}`
+  String.slice(shown, 1, String.length(shown) - 1)
+}
+
+/**
+`@deriving(Validate)`: `Rules` for a record, from the rules written as
+attributes of its fields, each with a message of its own that
+`~message=` replaces. On an optional field a rule checks the value when
+there is one.
+
+## Examples
+
+```hex ignore
+@deriving(Json, Validate)
+@with((s: signup) =>
+  if s.password == s.confirm { Ok() } else { Error("passwords differ") })
+type signup = {
+  @minLength(1) @maxLength(40) name: string,
+  @min(13, ~message="too young") age: int,
+  @email contact?: string,
+  @with(Slug.check) slug: string,
+  @nested tags: array<tag>,
+  password: string,
+  confirm: string,
+}
+```
+*/
+pub derive Rules for record = {
+  /** `@nonEmpty`: a `string` or `array` that is not empty. */
+  @attribute(Field, OptionalField)
+  let nonEmpty = (~message: string="must not be empty"): check<'field>
+    where 'field: Length =>
+    v => if Length.length(v) == 0 { Some(message) } else { None }
+
+  /** `@minLength(n)`: at least `n` characters, or items. */
+  @attribute(Field, OptionalField)
+  let minLength = (n: int, ~message: option<string>=?): check<'field>
+    where 'field: Length =>
+    v =>
+      if Length.length(v) >= n {
+        None
+      } else {
+        Some(Option.getOr(message, `must have at least ${counted(n, Length.unit(v))}`))
+      }
+
+  /** `@maxLength(n)`: at most `n` characters, or items. */
+  @attribute(Field, OptionalField)
+  let maxLength = (n: int, ~message: option<string>=?): check<'field>
+    where 'field: Length =>
+    v =>
+      if Length.length(v) <= n {
+        None
+      } else {
+        Some(Option.getOr(message, `must have at most ${counted(n, Length.unit(v))}`))
+      }
+
+  /** `@min(n)`: `n` or more, by the field's `Ord`. */
+  @attribute(Field, OptionalField)
+  let min = (n: 'field, ~message: string=`must be at least ${n}`): check<'field>
+    where 'field: Ord, 'field: Show =>
+    v => if v < n { Some(message) } else { None }
+
+  /** `@max(n)`: `n` or less, by the field's `Ord`. */
+  @attribute(Field, OptionalField)
+  let max = (n: 'field, ~message: string=`must be at most ${n}`): check<'field>
+    where 'field: Ord, 'field: Show =>
+    v => if v > n { Some(message) } else { None }
+
+  /** `@pattern(source)`: text that the regular expression `source`
+  matches somewhere, so write `^` and `$` to match all of it. A
+  `source` that is not a regular expression is a bug: a `panic` when a
+  value is checked. */
+  @attribute(Field, OptionalField)
+  let pattern = (source: string, ~message: string=`must match ${source}`): check<'field>
+    where 'field: Text =>
+    v => {
+      let re = switch Regex.make(source) {
+      | Ok(re) => re
+      | Error(e) => panic(`@pattern(${source}): ${Regex.message(e)}`)
+      }
+      if Regex.test(re, Text.text(v)) { None } else { Some(message) }
+    }
+
+  /** `@email`: an email address, as `Validate.isEmail` reads one. */
+  @attribute(Field, OptionalField)
+  let email = (~message: string="must be an email address"): check<'field>
+    where 'field: Text =>
+    v => if isEmail(Text.text(v)) { None } else { Some(message) }
+
+  /** `@url`: an `http` or `https` URL, as `Validate.isUrl` reads one. */
+  @attribute(Field, OptionalField)
+  let url = (~message: string="must be an http or https URL"): check<'field>
+    where 'field: Text =>
+    v => if isUrl(Text.text(v)) { None } else { Some(message) }
+
+  /** `@oneOf(values)`: one of `values`, by the field's `Eq`. */
+  @attribute(Field, OptionalField)
+  let oneOf = (
+    values: array<'field>,
+    ~message: string=`must be one of ${listed(values)}`,
+  ): check<'field> where 'field: Eq, 'field: Show =>
+    v => if Array.includes(values, v) { None } else { Some(message) }
+
+  /** `@with(f)`: a rule of your own, `f: 'field => result<unit, string>`,
+  whose `Error` is the message. On the type, `f` takes the whole record,
+  for a rule across fields, and is written as a lambda: a function that
+  takes the record is declared after it. */
+  @attribute(Type, Field, OptionalField)
+  let with = (f: 'field => result<unit, string>): check<'field> =>
+    v =>
+      switch f(v) {
+      | Ok() => None
+      | Error(message) => Some(message)
+      }
+
+  /** `@nested`: the field's own rules, or those of what its `array` or
+  `option` holds, under the field's path. */
+  @attribute(Field, OptionalField)
+  let nested = (): nest<'field> where 'field: Rules =>
+    (v, path) => Rules.rules(v, path)
+
+  let rules = (value, path) => {
+    let mut out = []
+    Fields.fold(
+      value,
+      (),
+      (_, f) => {
+        let v = f.value
+        out = step(out, path, f.name, "nonEmpty", f.attrs.nonEmpty, v)
+        out = step(out, path, f.name, "minLength", f.attrs.minLength, v)
+        out = step(out, path, f.name, "maxLength", f.attrs.maxLength, v)
+        out = step(out, path, f.name, "min", f.attrs.min, v)
+        out = step(out, path, f.name, "max", f.attrs.max, v)
+        out = step(out, path, f.name, "pattern", f.attrs.pattern, v)
+        out = step(out, path, f.name, "email", f.attrs.email, v)
+        out = step(out, path, f.name, "url", f.attrs.url, v)
+        out = step(out, path, f.name, "oneOf", f.attrs.oneOf, v)
+        out = step(out, path, f.name, "with", f.attrs.with, v)
+        out = inner(out, path, f.name, f.attrs.nested, v)
+      },
+      ~optional=(_, f) =>
+        switch f.value {
+        | None => ()
+        | Some(v) => {
+          out = step(out, path, f.name, "nonEmpty", f.attrs.nonEmpty, v)
+          out = step(out, path, f.name, "minLength", f.attrs.minLength, v)
+          out = step(out, path, f.name, "maxLength", f.attrs.maxLength, v)
+          out = step(out, path, f.name, "min", f.attrs.min, v)
+          out = step(out, path, f.name, "max", f.attrs.max, v)
+          out = step(out, path, f.name, "pattern", f.attrs.pattern, v)
+          out = step(out, path, f.name, "email", f.attrs.email, v)
+          out = step(out, path, f.name, "url", f.attrs.url, v)
+          out = step(out, path, f.name, "oneOf", f.attrs.oneOf, v)
+          out = step(out, path, f.name, "with", f.attrs.with, v)
+          out = inner(out, path, f.name, f.attrs.nested, v)
+        }
+        },
+    )
+    switch self.attrs.with {
+    | None => out
+    | Some(check) =>
+      switch check(value) {
+      | None => out
+      | Some(message) => Array.concat(out, [{path, rule: "with", message}])
+      }
+    }
+  }
+}
+
+/**
+`check(value)` returns `value` unchanged when it keeps every rule of its
+type, or every rule it breaks, not only the first, so that a form can mark
+each field. `Validate.errors` has `Json.Codec`, so it can be the body of a
+422 answer: `Http.json(errors, ~status=422)`.
+
+## Examples
+
+```hex ignore
+@deriving(Json, Validate)
+type create = {@minLength(1) title: string, @min(0) @max(5) priority: int}
+
+let input: create = req->Http.Request.jsonAs?->Validate.check?
+Validate.check({title: "", priority: 9}) == Error([
+  {path: "$.title", rule: "minLength",
+   message: "must have at least 1 character"},
+  {path: "$.priority", rule: "max", message: "must be at most 5"},
+])
+```
+*/
+pub let check = (value: 'a): result<'a, errors> where 'a: Rules => {
+  let found = Rules.rules(value, "$")
+  if Array.length(found) == 0 { Ok(value) } else { Error(found) }
+}

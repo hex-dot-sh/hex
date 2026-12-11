@@ -184,8 +184,10 @@ Masih di sini (2026-11-14):
 | D333 | diputuskan | Damaera 2026-12-04, semua sesuai usulan; bentuk API pustaka test halaman (T420, D188): modul test `PageTest`, sesi sebagai nilai (`visit`, `goto`), pemeriksaan yang mengembalikan `unit`, pencarian `Role`, `Any`, `Label`, `Text` dan `Css` bertipe, halaman dibaca dari `Html.t` lewat `Html.nodes` (D324), cookie, redirect dan CSRF seperti browser, pemicu, swap dan header htmx 4, baris kegagalan dari compiler, kosakata bersama `Ui` (M7, T445, T421–T424; M8, T305a) |
 | D334 | diputuskan | Damaera 2026-12-05, semua sesuai usulan; bentuk replikasi di atas Turso (T431, D312): log logis MVCC yang ditangkap di io penulis dan diterapkan replica lewat `turso_sync_engine`; driver ke `turso_core` (mengubah D198 P2); `~replication` saat `connect`; token wajib, TLS kalau diminta; salinan awal otomatis; tulis di replica ditolak; `Turso.position` dan `waitFor`; asinkron; ganti penulis lewat nyala ulang (M7, T432–T434) |
 | D335 | diputuskan | Damaera 2026-12-05; rincian deriving buatan pengguna (F1): `derive` kata kunci; field `?` dan field `option<...>` sama di mana pun (derive, JSON tanpa `null`), `Fields.list` dengan `~optional=`; modul inti `Type` dengan `Type.make()`; `self.name`; `tryBuild` memberi `result<self, 'e>` |
-| D337 | terbuka | tinjauan D137 (T415): penerjemah `Query` dan dialek tetap di compiler atau pindah ke pustaka |
+| D338 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; rincian `hex/validate` (T416): `~message=` di atribut (parser menolak, codegen gagal), `@with` bernama pada tipe, argumen `pattern`, panjang string, nama di `path` |
+| D339 | diputuskan | Damaera 2026-12-11, sesuai usulan; tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
 | D340 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`): perubahan nyata di contoh `order`, run hijau tanpa keluaran test, `~expect`, `~neverAccepted`, `~column`, aturan langkah diterima sebagai pola di skill; `~x=?v` dan run setiap keadaan ditunda |
+| D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
 
 ---
 
@@ -13097,66 +13099,150 @@ Masih di sini (2026-11-14):
 - **Status:** diputuskan (Damaera, 2026-12-05). Dibangun di T406 (kata
   kunci) dan T407–T409
 
-## [2026-12-10] D337. Tinjauan D137: penerjemah `Query` dan dialek di pustaka? (T415, D137, D140, D150)
-- **Konteks:** D137 (c) menaruh penerjemah `Query` di compiler sebagai
-  modul sendiri (`hex-types/src/query`) yang hanya memakai lapisan
-  refleksi, dengan setiap dialek di belakang satu antarmuka (trait Rust
-  `Dialect`: kutipan nama, tipe kolom, `returning`, placeholder, fungsi,
-  `limit`/`offset`, DDL), dan menunda "pindah ke `hex/query`" ke M7.
-  D140 (5) menambah: teks SQL per dialek ditulis saat generik dijadikan
-  konkret, jadi `Query.sqlOf` menjadi satu fungsi per dialek berisi
-  pencarian biner atas nomor query lalu konstanta string. Ukurannya
-  sekarang: `query/` 5656 baris (`lambdas.rs` 1473, `table.rs` 1596,
-  `migrate.rs` 1081, `dialect.rs` 649, `sql.rs` 495, `tree.rs` 362),
-  `reflect/lambda.rs` 244 dan `lower/query.rs` 586; dua dialek (Postgres,
-  SQLite; Turso memakai SQLite) dan satu dialek tiruan di test.
-  M7 membuka tingkat 1 saja (D329): derive membaca dan membangun field
-  dan varian lewat kode yang dijadikan konkret per tipe. Tingkat 2
-  (menghitung saat compile), 3 (tipe baru) dan 4 (membaca ekspresi)
-  tetap kemampuan internal lapisan refleksi.
-- **Yang dipakai `Query` dan apa yang harus dibuka untuk memindahkannya:**
-  - **Tingkat 4** untuk lambda `filter`, `sortBy`, `map` dan seterusnya:
-    pustaka harus menerima lambda sebagai pohon ekspresi bertipe. Itu
-    fitur bahasa baru (parameter yang menerima kutipan, tipe pohonnya,
-    dan error di ekspresi yang tidak bisa diterjemahkan dengan span
-    sebagai data); spec belum punya apa pun untuk itu (§14
-    "compile-time reflection later").
-  - **Tingkat 3** untuk nilai `users` dan tipe `userInsert`: associated
-    type (overview: masih terbuka; D179 poin 3).
-  - **Tingkat 2** untuk nama tabel dan kolom (D179 poin 2) dan untuk DDL
-    `hex db generate`/`push` (D140): `hex-cli` menulis migration dari
-    tabel saat build. Dengan dialek di pustaka, `hex-cli` harus
-    menjalankan kode Hex saat compile, atau membangun dan menjalankan
-    program pembantu.
-  - **Dialek saja** sebagai trait Hex (dipilih dari `'d` di `Sql.t<'d>`)
-    sudah bisa ditulis di tingkat 1 kalau penerjemah mengeluarkan pohon
-    SQL netral dan dialek merendernya saat jalan.
-- **Harganya** (untuk semua opsi yang memindah sesuatu): SQL bukan lagi
-  konstanta build tetapi dirender saat program mulai atau saat query
-  pertama di setiap tempat, dengan cache (T184 mengukur selisih di bawah
-  2% justru karena teksnya konstan; `bench/db` diukur ulang); error yang
-  hanya untuk satu dialek muncul saat jalan, bukan saat build (mengubah
-  D102); dan setiap binary yang memakai `Query` membawa perender dialek.
+## [2026-12-11] D338. Rincian `hex/validate` yang tidak dijawab D154 dan spec (T416)
+- **Konteks:** T405 membiarkan dua hal D154 untuk T416 (tipe argumen
+  `pattern`, dan nama field form di `formAs`, yang masuk T419). Percobaan
+  `Validate` kecil di atas derive buatan pengguna (F1) menemukan tiga hal
+  lagi yang tidak bisa ditulis di Hex saja, dan beberapa rincian yang
+  tidak disebut spec. Yang sudah jalan dalam percobaan: aturan sebagai
+  atribut yang mengembalikan fungsi pemeriksa (`@min(n)` memberi
+  `'field => option<string>` dengan `where 'field: Ord` di atributnya,
+  jadi badan derive tidak butuh `Ord`), dan `@with` dengan satu atribut
+  `@attribute(Type, Field)`.
+- **(a) `~message=` di atribut.** Spec stdlib §6: tiap aturan punya pesan
+  yang diganti `~message=`. Hari ini:
+  - parser menolak `@min(1, ~message="...")` ("expected an expression,
+    found `~`"): argumen decorator hanya ekspresi tanpa label;
+  - atribut yang fungsinya punya parameter berlabel opsional
+    (`let min = (n: 'field, ~message: string="...")`) lolos checker, lalu
+    Cranelift gagal ("mismatched argument count ... got 1, expected 2"):
+    codegen membaca `f.attrs.min` dengan argumen yang tertulis saja, tanpa
+    mengisi bawaan. Ini bug lapisan F1, ada atau tidak ada `~message`.
+  - Opsi:
+    - (1) Argumen berlabel di atribut derive buatan pengguna: parser
+      menerima `~label=expr` di argumen decorator, checker mencocokkan
+      dengan parameter berlabel, codegen mengisi bawaannya. Satu tugas
+      kecil di `hex-syntax`, `hex-types` dan `hex-codegen` (lapisan F1),
+      sebelum T416 selesai.
+    - (2) Tanpa `~message` di M7: pesan bawaan saja, dan aturan sendiri
+      lewat `@with`; spec diubah. Bug codegen tetap diperbaiki (atau
+      parameter opsional di atribut ditolak dengan error yang jelas).
+  - **Usulan:** (1), dengan bug codegen diperbaiki di tugas yang sama.
+- **(b) `@with(f)` pada tipe, dengan `f` bernama.** `f` menerima seluruh
+  record, jadi ditulis sesudah tipenya; atribut tipe menyebut `f`
+  sebelum ia didefinisikan, dan itu error "`same` is defined later in
+  this file". Yang jalan: lambda bertipe di atributnya,
+  `@with((s: signup) => samePassword(s.password, s.confirm))`, atau `f`
+  dari modul lain.
+  - (1) Begitu saja; spec dan doc menulis contoh dengan lambda.
+  - (2) Argumen atribut boleh menyebut nama yang didefinisikan lebih
+    bawah di file (aturan khusus di checker untuk decorator).
+  - **Usulan:** (1). Aturan urutan definisi tetap satu untuk semua.
+- **(c) Tipe argumen `pattern`.** Atribut dihitung tiap kali dibaca
+  (codegen memanggil fungsinya di tiap `f.attrs.x`), jadi:
+  - (1) `@pattern("^[a-z-]+$")`, teks: dikompilasi `Regex.make` tiap
+    pemeriksaan; pola yang tidak sah adalah `panic` (bug) saat diperiksa,
+    dengan pesan `Regex`-nya.
+  - (2) `@pattern(re)` dengan `re: Regex.t`: pengguna menulis nilai
+    modul, tapi `Regex.make` memberi `result` dan stdlib tidak punya
+    `getExn`, jadi menulisnya canggung.
+  - **Usulan:** (1). Ongkos kompilasi per pemeriksaan dicatat; cache bisa
+    menyusul tanpa mengubah API.
+- **(d) Panjang string untuk `minLength`, `maxLength`.** `String.length`
+  menghitung byte (D13); class-validator dan zod menghitung unit UTF-16
+  (JS); `varchar(n)` Postgres menghitung karakter.
+  - (1) Karakter (code point), seperti Postgres dan yang dilihat orang.
+  - (2) Byte, seperti `String.length`.
+  - **Usulan:** (1), dan pesannya menyebut "characters". Untuk `array`
+    panjangnya jumlah isi. `nonEmpty` sama untuk keduanya.
+- **(e) Nama di `path`.** Spec: `path` "seperti di `Json.decodeError`".
+  Pesan `Json` memakai kunci JSON (`@key`, `@case`).
+  - (1) Nama field Hex (`$.databaseUrl`), apa pun kunci JSON-nya.
+  - (2) Kunci JSON kalau tipenya juga `@deriving(Json)` (dibaca lewat
+    `f.attrs.Json.key` dan `self.attrs.Json.case`, D329), supaya jawaban
+    422 menyebut nama yang dikirim klien.
+  - **Usulan:** (1) untuk T416: `Validate` tidak bergantung pada derive
+    lain, dan `@case` hanya bisa dihitung dengan fungsi privat `Json`.
+    Ditinjau lagi kalau kontrak route (T425) atau form htmx (T419)
+    butuh kunci JSON.
+- **(f) Rincian kecil (usulan, tidak ditanyakan satu per satu):**
+  - Trait `Validate.Rules = { let rules: (self, string) => errors }`:
+    argumen kedua adalah jalur nilai itu (`$`, `$.tags[2]`). Pengguna
+    bisa menulis `impl` sendiri.
+  - `type error = {path: string, rule: string, message: string}` dengan
+    `@deriving(Json)`, dan `type errors = array<error>`. `rule` adalah
+    nama aturannya (`"min"`, `"with"`, ...).
+  - `impl Rules for array<'a> where 'a: Rules` (jalur `[i]`), supaya
+    `@nested` pada `array<tag>` cukup menuntut `Rules` dari tipe
+    field. `option` lewat lambda `~optional=` (D335).
+  - Urutan untuk satu field: `nonEmpty`, `minLength`, `maxLength`,
+    `min`, `max`, `pattern`, `email`, `url`, `oneOf`, `with`, lalu
+    `@nested`. `@with` pada tipe sesudah semua field, dengan jalur `$`.
+  - `email`: bentuk `input type=email` HTML (WHATWG), tanpa nama tampilan
+    dan tanpa cek domain. `url`: `Url.parse` berhasil dan skemanya `http`
+    atau `https`.
+  - Pesan bawaan, gaya class-validator: `must be at least 1`, `must be at
+    most 5`, `must be at least 3 characters`, `must not be empty`,
+    `must match ^[a-z-]+$`, `must be an email address`, `must be an http
+    or https URL`, `must be one of "a", "b"`. Nilai dalam pesan lewat
+    `Show`.
+  - Panjang dituntut lewat trait `Validate.Length` (`string`, `array`),
+    jadi `@maxLength(1)` pada `int` adalah error trait yang menunjuk
+    atributnya ("`int` has no `Validate.Length`").
+- **Yang harus diubah kalau diputuskan:** stdlib §6 (Validation: pesan,
+  urutan, panjang dalam karakter, contoh `@with` pada tipe); untuk (a)
+  (1) reference §8 (argumen berlabel di atribut) dan satu tugas di
+  `docs/plan-m7.md` sebelum T416.
+- **Keputusan (Damaera, 2026-12-11):** semua sesuai usulan: (a) (1),
+  dikerjakan sebagai T458 sebelum T416; (b) (1); (c) (1); (d) (1); (e)
+  (1); (f) seperti ditulis.
+- **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T458 dan T416
+
+## [2026-12-11] D339. Tipe error `Env.load` (T418, D156)
+- **Konteks:** D156 dan stdlib §4 menulis apa yang dilaporkan `Env.load`
+  (error baca yang pertama dengan nama variabelnya, atau semua error
+  `Validate` dengan nama variabelnya) dan `let config: config =
+  Env.load()?` di `main`, tapi bukan tipenya; catatan T405 menyerahkannya
+  ke T418. `?` di `main` mengubah error apa pun yang punya `Show` menjadi
+  `Error.t` dengan pesan dari `Show` (D16), jadi `Show` tipe ini adalah
+  yang dibaca orang saat program gagal jalan.
 - **Opsi:**
-  - (a) **D137 (c) tetap** sampai sesudah v0.1: penerjemah, dialek dan
-    DDL di compiler. Ditinjau lagi saat tingkat 2 dan 4 diputuskan
-    (masing-masing keputusan sendiri, D150 poin 4).
-  - (b) **Dialek ke pustaka, penerjemah tetap:** compiler mengeluarkan
-    pohon SQL netral sebagai konstanta, trait `Sql.Dialect` dalam Hex
-    merendernya sekali per tempat query saat jalan; DDL untuk `hex db`
-    tetap di compiler atau dibuat lewat program pembantu. Dialek ketiga
-    tidak butuh rilis compiler; harga di atas berlaku penuh.
-  - (c) **D137 (b) penuh:** penerjemah dan dialek di `hex/query`, setelah
-    tingkat 2, 3 dan 4 dibuka untuk pustaka. Pekerjaan beberapa tugas
-    besar dan perubahan spec, di luar M7.
-- **Usulan:** (a). Tingkat 1 tidak membuka satu pun yang dipakai `Query`,
-  jadi M7 tidak mengubah jawaban D137. Satu-satunya keuntungan yang
-  bisa diambil sekarang, (b), adalah dialek ketiga tanpa rilis compiler,
-  dan tidak ada dialek ketiga yang direncanakan (Turso memakai SQLite);
-  untuk itu (b) menukar SQL konstanta dan error dialek saat build dengan
-  render saat jalan. Kalau dialek ketiga (MySQL) masuk rencana, (b)
-  ditanyakan lagi dengan angka `bench/db`. Tidak ada kode di T415.
-- **Status:** terbuka (2026-12-10), ditanyakan bersama laporan F2.
+  - (a) `pub type loadError = Unreadable({variable: string, message:
+    string}) | Invalid(array<Validate.error>)`, dengan `path` tiap error
+    `Validate` diganti nama variabelnya (`PORT`), dan `impl Show` yang
+    menulis satu baris per error: `PORT: must be at least 1`,
+    `DATABASE_URL: missing`. Program bisa membedakan "tidak terbaca" dari
+    "tidak lolos aturan".
+  - (b) `Validate.errors` saja: error baca menjadi satu `Validate.error`
+    dengan `rule` `"read"`. Satu tipe untuk form dan env, tapi `Show`
+    array record tidak enak dibaca di terminal, dan `Show` tidak bisa
+    diganti untuk alias.
+  - (c) `Error.t` langsung (`Error.make` dengan pesan yang sama). Paling
+    sederhana untuk `main`, tapi program tidak bisa membaca variabel mana
+    yang salah.
+- **Usulan:** (a). Pesan `Show`: `environment: ` lalu baris-baris error,
+  misalnya `environment: PORT: expected int, found "80a"` untuk error
+  baca, dan untuk aturan `environment: PORT: must be at least 1;
+  DATABASE_URL: must be an http or https URL`. Error baca yang menyebut
+  field menulis nama variabelnya (`DATABASE_URL`), bukan jalur JSON
+  (`$.databaseUrl`).
+- **Rincian lain T418 (usulan, tidak ditanyakan satu per satu):**
+  - Hanya variabel yang namanya huruf besar, angka dan `_` dipakai, dan
+    namanya diubah ke camelCase (`DATABASE_URL` menjadi `databaseUrl`);
+    yang lain tidak dilihat `load`, jadi `database_url` tidak bertabrakan.
+    Field dengan `@key` atau `@case` dari `Json` dibaca dengan kunci itu,
+    seperti JSON; pesannya tetap menyebut nama variabel dari kunci itu.
+  - `Env.all()` mengurutkan menurut nama, supaya `Map` yang sama di tiap
+    jalan; satu primitif runtime baru (`env.rs`, `hex-ffi`) yang memberi
+    semua variabel, atau yang diberi `Env.withVars`.
+  - Mode teks T417 tidak punya pembuat publik di `Json`
+    (`Json.unread` dan `Json.unreadObject` `pub(package)`), jadi tabel
+    nilai yang diterima dan ditolak T417 diuji lewat `Env.load` di T418.
+- **Yang harus diubah kalau diputuskan:** stdlib §4 (`Env.load` dan tipe
+  errornya).
+- **Keputusan (Damaera, 2026-12-11):** (a), dan rincian lain sesuai
+  usulan.
+- **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T417 dan T418
 
 ## [2026-12-11] D340. `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`; D267)
 
@@ -13235,3 +13321,45 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
 - **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di F7
   `docs/plan-formal.md` (FV31, FV33, FV35–FV37, FV40); (g) dicatat
   untuk milestone berikutnya; (h) tetap ditunda.
+
+## [2026-12-11] D341. Teks kosong dan nama berulang di `Http.Request.formAs` (T419, D154)
+- **Konteks:** D154 memutuskan `formAs(req): result<'a, httpError> where
+  'a: Json.Codec`, "dengan aturan teks yang sama dengan `Env.load`"
+  (stdlib §5: "Each text is read by the rules of `Env.load`"). `Env.load`
+  menganggap variabel kosong tidak ada (D156). Di form, setiap input teks
+  selalu terkirim, juga yang dibiarkan kosong (`title=`). Kalau kosong
+  berarti tidak ada, field `title: string` dengan `@nonEmpty` yang
+  dikosongkan menjadi `JsonBody(MissingField)` (400), bukan
+  `Validate.error` di `title` (422), jadi form htmx tidak bisa menandai
+  field itu. Spec juga tidak menyebut nama yang muncul lebih dari sekali
+  (kotak centang dengan nama sama, `<select multiple>`).
+- **Pertanyaan 1: teks kosong.**
+  - (a) Seperti `Env.load`: kosong berarti tidak ada. Satu aturan untuk
+    keduanya; field wajib yang kosong menjadi 400 `MissingField`, field
+    `option` menjadi `None`.
+  - (b) Kosong tetap teks kosong: `string` membacanya `""` (jadi
+    `@nonEmpty` dan `@minLength` yang menolak, 422 di field-nya),
+    `option<...>` membacanya `None`, tipe lain menolak seperti teks yang
+    salah (`expected int at $.age, found ""`, 400). Pembaca `option` di
+    `Json` mengenali teks kosong yang belum dibaca; `Env.load` tidak
+    berubah karena tidak pernah memberi teks kosong.
+- **Pertanyaan 2: nama berulang.**
+  - (a) Yang pertama dipakai, seperti `Form.get`; sisanya diabaikan.
+  - (b) Ditolak sebagai `InvalidForm`.
+  - (c) Dibaca sebagai `array<...>`. Menambah aturan baru di mode teks
+    (D156 menolak array), di luar spec.
+- **Rincian lain (usulan, tidak ditanyakan satu per satu):** jenis isi dan
+  batas sama dengan `formData` (urlencoded atau multipart,
+  `~maxBytes=10 MB`, error-nya juga); field file tidak dibaca; nama yang
+  tidak ada di tipe (`_csrf`) diabaikan, seperti `jsonAs`; teks yang tidak
+  terbaca menjadi `JsonBody(Json.decodeError)` dengan jalur field-nya
+  (400), sama dengan `jsonAs`; `formAs` tidak menjalankan `Validate`
+  (422 tetap di aplikasi, D154). Kotak centang untuk `bool` ditulis
+  `value="true"`, karena mode teks hanya menerima `true` dan `false`.
+- **Usulan:** 1 (b), 2 (a).
+- **Yang harus diubah kalau diputuskan:** stdlib §5 (kalimat `formAs`),
+  `lib/core/Json.hex` (pembaca `option`) kalau 1 (b).
+- **Keputusan (Damaera, 2026-12-11):** 1 (a), seperti `Env.load`: teks
+  kosong berarti tidak ada; 2 (a), yang pertama dipakai. Rincian lain
+  sesuai usulan.
+- **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T419

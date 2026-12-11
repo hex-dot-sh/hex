@@ -9034,6 +9034,12 @@ fn the_examples_of_the_standard_library_run() {
         "Result.all",
         // A module for test files runs its examples too (T424).
         "PageTest.click",
+        // `Env.all` (T418), `formAs` (T419) and `hex/validate` (T416).
+        "Env.all",
+        "Http.Request.formAs",
+        "Validate.Length",
+        "Validate.isEmail",
+        "Validate.isUrl",
     ] {
         assert!(passed(name), "`{name}` did not run:\n{}", run.stdout);
     }
@@ -9614,7 +9620,9 @@ fn hex_doc_json_writes_one_file_with_the_modules_of_the_html() {
     for module in modules {
         for item in module["items"].as_array().unwrap() {
             assert!(
-                ["let", "type", "trait", "module", "derive"]
+                // `impl` for a type of the module with a derive written
+                // in Hex, as `Validate.error` (T411, T416).
+                ["let", "type", "trait", "module", "derive", "impl"]
                     .contains(&item["kind"].as_str().unwrap()),
                 "{item}"
             );
@@ -24899,6 +24907,431 @@ fn changing_a_derive_compiles_its_types_again() {
 }
 
 #[test]
+fn env_load_reads_text_strictly() {
+    // T417 (D156 (3)) through T418: the readers of the basic types read a
+    // variable's text strictly. A whole number is plain decimal within its
+    // type's range (each type's edges), a float a JSON number that is
+    // finite (`NaN`, infinities and `1e999` refused, `-0` kept), a `bool`
+    // `true` or `false`, a `string` as it is, and a `Json.t` a string. An
+    // empty variable is not set; an array, a nested record and a variant
+    // are not read from text.
+    let run = run(
+        "env_load_text",
+        r#"@deriving(Json, Validate)
+type one<'a> = {value: 'a}
+
+@deriving(Json, Validate)
+type opt = {value?: int}
+
+@deriving(Json)
+type inner = {a: int}
+
+@deriving(Json, Validate)
+type nested = {value: inner}
+
+@deriving(Json, Validate)
+type list = {value: array<int>}
+
+@deriving(Json)
+type mode = Fast | Slow
+
+@deriving(Json, Validate)
+type pick = {value: mode}
+
+let load = (text: string): result<'a, Env.loadError> where 'a: Json.Codec, 'a: Validate.Rules =>
+  Env.withVars([("VALUE", text)], () => Env.load())
+
+let row = (label: string, text: string, r: result<one<'a>, Env.loadError>) where 'a: Show =>
+  switch r {
+  | Ok(o) => Console.log(`${label} ${text}: ${o.value}`)
+  | Error(e) => Console.log(`${label} ${text}: ${e}`)
+  }
+
+let int = (t: string): result<one<int>, Env.loadError> => load(t)
+let float = (t: string): result<one<float>, Env.loadError> => load(t)
+let f32 = (t: string): result<one<f32>, Env.loadError> => load(t)
+let bool = (t: string): result<one<bool>, Env.loadError> => load(t)
+let string = (t: string): result<one<string>, Env.loadError> => load(t)
+let i8 = (t: string): result<one<i8>, Env.loadError> => load(t)
+let u8 = (t: string): result<one<u8>, Env.loadError> => load(t)
+let i16 = (t: string): result<one<i16>, Env.loadError> => load(t)
+let u16 = (t: string): result<one<u16>, Env.loadError> => load(t)
+let i32 = (t: string): result<one<i32>, Env.loadError> => load(t)
+let u32 = (t: string): result<one<u32>, Env.loadError> => load(t)
+let i64 = (t: string): result<one<i64>, Env.loadError> => load(t)
+let u64 = (t: string): result<one<u64>, Env.loadError> => load(t)
+let i128 = (t: string): result<one<i128>, Env.loadError> => load(t)
+let u128 = (t: string): result<one<u128>, Env.loadError> => load(t)
+let json = (t: string): result<one<Json.t>, Env.loadError> => load(t)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  for t in ["8080", "-1", "0", "-0", "9223372036854775807", "08080", "1e3", "8080 ", " 1", "+1", "1.0", "", "-", "99999999999999999999"] { row("int", t, int(t)) }
+  for t in ["1.5", "-0", "1e3", "2E-2", "0.1", "NaN", "Infinity", "-Infinity", "1e999", ".5", "1.", "01", "0x10", "1 "] { row("float", t, float(t)) }
+  for t in ["1.5", "3.5e38", "1e39"] { row("f32", t, f32(t)) }
+  for t in ["true", "false", "TRUE", "1", "yes"] { row("bool", t, bool(t)) }
+  for t in [" a b ", "08080", "true"] { row("string", t, string(t)) }
+  for t in ["-128", "127", "-129", "128"] { row("i8", t, i8(t)) }
+  for t in ["0", "255", "256", "-1", "300"] { row("u8", t, u8(t)) }
+  for t in ["-32768", "32767", "32768"] { row("i16", t, i16(t)) }
+  for t in ["65535", "65536"] { row("u16", t, u16(t)) }
+  for t in ["-2147483648", "2147483648"] { row("i32", t, i32(t)) }
+  for t in ["4294967295", "4294967296"] { row("u32", t, u32(t)) }
+  for t in ["-9223372036854775808", "9223372036854775808"] { row("i64", t, i64(t)) }
+  for t in ["18446744073709551615", "18446744073709551616", "-1", "010"] { row("u64", t, u64(t)) }
+  for t in ["-170141183460469231731687303715884105728", "170141183460469231731687303715884105728", "1e3"] { row("i128", t, i128(t)) }
+  for t in ["340282366920938463463374607431768211455", "340282366920938463463374607431768211456", "-1"] { row("u128", t, u128(t)) }
+  for t in ["x", "{\"a\":1}"] { row("Json.t", t, json(t)) }
+  let none: result<opt, Env.loadError> = Env.withVars([], () => Env.load())
+  Console.log(`opt unset: ${none}`)
+  let empty: result<opt, Env.loadError> = Env.withVars([("VALUE", "")], () => Env.load())
+  Console.log(`opt empty: ${empty}`)
+  let n: result<nested, Env.loadError> = load("1")
+  Console.log(`nested: ${n}`)
+  let l: result<list, Env.loadError> = load("1,2")
+  Console.log(`array: ${l}`)
+  let p: result<pick, Env.loadError> = load("Fast")
+  Console.log(`variant: ${p}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        concat!(
+            "int 8080: 8080\n",
+            "int -1: -1\n",
+            "int 0: 0\n",
+            "int -0: 0\n",
+            "int 9223372036854775807: 9223372036854775807\n",
+            "int 08080: environment: VALUE: expected int, found \"08080\"\n",
+            "int 1e3: environment: VALUE: expected int, found \"1e3\"\n",
+            "int 8080 : environment: VALUE: expected int, found \"8080 \"\n",
+            "int  1: environment: VALUE: expected int, found \" 1\"\n",
+            "int +1: environment: VALUE: expected int, found \"+1\"\n",
+            "int 1.0: environment: VALUE: expected int, found \"1.0\"\n",
+            "int : environment: VALUE: missing\n",
+            "int -: environment: VALUE: expected int, found \"-\"\n",
+            "int 99999999999999999999: environment: VALUE: expected int, found \"99999999999999999999\"\n",
+            "float 1.5: 1.5\n",
+            "float -0: -0.0\n",
+            "float 1e3: 1000.0\n",
+            "float 2E-2: 0.02\n",
+            "float 0.1: 0.1\n",
+            "float NaN: environment: VALUE: expected float, found \"NaN\"\n",
+            "float Infinity: environment: VALUE: expected float, found \"Infinity\"\n",
+            "float -Infinity: environment: VALUE: expected float, found \"-Infinity\"\n",
+            "float 1e999: environment: VALUE: expected float, found \"1e999\"\n",
+            "float .5: environment: VALUE: expected float, found \".5\"\n",
+            "float 1.: environment: VALUE: expected float, found \"1.\"\n",
+            "float 01: environment: VALUE: expected float, found \"01\"\n",
+            "float 0x10: environment: VALUE: expected float, found \"0x10\"\n",
+            "float 1 : environment: VALUE: expected float, found \"1 \"\n",
+            "f32 1.5: 1.5\n",
+            "f32 3.5e38: environment: VALUE: expected f32, found \"3.5e38\"\n",
+            "f32 1e39: environment: VALUE: expected f32, found \"1e39\"\n",
+            "bool true: true\n",
+            "bool false: false\n",
+            "bool TRUE: environment: VALUE: expected bool (true or false), found \"TRUE\"\n",
+            "bool 1: environment: VALUE: expected bool (true or false), found \"1\"\n",
+            "bool yes: environment: VALUE: expected bool (true or false), found \"yes\"\n",
+            "string  a b :  a b \n",
+            "string 08080: 08080\n",
+            "string true: true\n",
+            "i8 -128: -128\n",
+            "i8 127: 127\n",
+            "i8 -129: environment: VALUE: expected i8 (-128 to 127), found \"-129\"\n",
+            "i8 128: environment: VALUE: expected i8 (-128 to 127), found \"128\"\n",
+            "u8 0: 0\n",
+            "u8 255: 255\n",
+            "u8 256: environment: VALUE: expected u8 (0 to 255), found \"256\"\n",
+            "u8 -1: environment: VALUE: expected u8 (0 to 255), found \"-1\"\n",
+            "u8 300: environment: VALUE: expected u8 (0 to 255), found \"300\"\n",
+            "i16 -32768: -32768\n",
+            "i16 32767: 32767\n",
+            "i16 32768: environment: VALUE: expected i16 (-32768 to 32767), found \"32768\"\n",
+            "u16 65535: 65535\n",
+            "u16 65536: environment: VALUE: expected u16 (0 to 65535), found \"65536\"\n",
+            "i32 -2147483648: -2147483648\n",
+            "i32 2147483648: environment: VALUE: expected i32 (-2147483648 to 2147483647), found \"2147483648\"\n",
+            "u32 4294967295: 4294967295\n",
+            "u32 4294967296: environment: VALUE: expected u32 (0 to 4294967295), found \"4294967296\"\n",
+            "i64 -9223372036854775808: -9223372036854775808\n",
+            "i64 9223372036854775808: environment: VALUE: expected i64, found \"9223372036854775808\"\n",
+            "u64 18446744073709551615: 18446744073709551615\n",
+            "u64 18446744073709551616: environment: VALUE: expected u64, found \"18446744073709551616\"\n",
+            "u64 -1: environment: VALUE: expected u64, found \"-1\"\n",
+            "u64 010: environment: VALUE: expected u64, found \"010\"\n",
+            "i128 -170141183460469231731687303715884105728: -170141183460469231731687303715884105728\n",
+            "i128 170141183460469231731687303715884105728: environment: VALUE: expected i128, found \"170141183460469231731687303715884105728\"\n",
+            "i128 1e3: environment: VALUE: expected i128, found \"1e3\"\n",
+            "u128 340282366920938463463374607431768211455: 340282366920938463463374607431768211455\n",
+            "u128 340282366920938463463374607431768211456: environment: VALUE: expected u128, found \"340282366920938463463374607431768211456\"\n",
+            "u128 -1: environment: VALUE: expected u128, found \"-1\"\n",
+            "Json.t x: \"x\"\n",
+            "Json.t {\"a\":1}: \"{\\\"a\\\":1}\"\n",
+            "opt unset: Ok({value: None})\n",
+            "opt empty: Ok({value: None})\n",
+            "nested: Error(environment: VALUE: expected object, found text, from which only a number, a bool or a string is read)\n",
+            "array: Error(environment: VALUE: expected array, found text, from which only a number, a bool or a string is read)\n",
+            "variant: Error(environment: VALUE: expected string or object, found text, from which only a number, a bool or a string is read)\n",
+        )
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn env_load_reports_and_stops() {
+    // T418 (D156, D339): `Env.all` sorted, through `withVars`; `Env.load`
+    // with names in upper snake case (others not seen), the first read
+    // error, then every rule broken, each with its variable; and a
+    // program whose `main` stops at `Env.load()?` with status 1 before
+    // it serves anything.
+    let source = r#"@deriving(Json, Validate)
+type config = {
+  @min(1) @max(65535) port: int,
+  @url databaseUrl: string,
+  @minLength(2) http2Name?: string,
+  debug?: bool,
+}
+
+let try = (vars: array<(string, string)>) => {
+  let r: result<config, Env.loadError> = Env.withVars(vars, () => Env.load())
+  switch r {
+  | Ok(c) => Console.log(c)
+  | Error(Env.Invalid(errors)) => Console.log(`invalid ${Array.length(errors)}: ${Env.Invalid(errors)}`)
+  | Error(e) => Console.log(`${e}`)
+  }
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Env.withVars([("B", "2"), ("A", "1"), ("a", "3")], () => Env.all()))
+  try([("PORT", "8080"), ("DATABASE_URL", "https://db"), ("DEBUG", "true"), ("port", "1"), ("HTTP2_NAME", "ab")])
+  try([("PORT", "8080"), ("database_url", "https://db")])
+  try([("PORT", "x"), ("DATABASE_URL", "")])
+  try([("PORT", "0"), ("DATABASE_URL", "db"), ("HTTP2_NAME", "a"), ("DEBUG", "")])
+  let config: config = Env.load()?
+  Console.log(`serving on ${config.port}`)
+  Ok()
+}
+"#;
+    let dir = workdir("env_load_stops");
+    let file = dir.join("env_load_stops.hex");
+    std::fs::write(&file, source).unwrap();
+    let run = run_built_env(
+        &dir,
+        &file,
+        &[],
+        &[],
+        &[("PORT", "70000"), ("DATABASE_URL", "https://db")],
+    );
+    assert_eq!(
+        run.stdout,
+        concat!(
+            "Map.fromEntries([(\"A\", \"1\"), (\"B\", \"2\"), (\"a\", \"3\")])\n",
+            "{port: 8080, databaseUrl: \"https://db\", http2Name: Some(\"ab\"), debug: Some(true)}\n",
+            "environment: DATABASE_URL: missing\n",
+            "environment: PORT: expected int, found \"x\"\n",
+            "invalid 3: environment: PORT: must be at least 1; ",
+            "DATABASE_URL: must be an http or https URL; HTTP2_NAME: must have at least 2 characters\n",
+        )
+    );
+    assert_eq!(
+        run.stderr,
+        "error: environment: PORT: must be at most 65535\n"
+    );
+    assert_eq!(run.status, 1);
+}
+
+#[test]
+fn validate_checks_every_rule() {
+    // T416 (D154, D338): `@deriving(Validate)` from `hex/validate`, a
+    // derive written in Hex. Every rule, with its default message and one
+    // replaced by `~message=`; every error collected, in the order of the
+    // fields and, for one field, of the rules in `Validate`; a `@with`
+    // on the type last, at `$`; `@nested` into a record, an `array` (with
+    // `[i]`) and an `option`; an optional field checked only when it holds
+    // a value; lengths in characters; and the errors as JSON.
+    let run = run(
+        "validate_rules",
+        r#"@deriving(Json, Validate)
+type tag = {@minLength(2) name: string}
+
+let slug = (s: string): result<unit, string> =>
+  if String.includes(s, " ") { Error("no spaces") } else { Ok() }
+
+@deriving(Json, Validate)
+@with((s: signup) =>
+  if s.password == s.confirm { Ok() } else { Error("passwords differ") })
+type signup = {
+  @nonEmpty @minLength(2) @maxLength(5) name: string,
+  @min(13, ~message="too young") @max(130) age: int,
+  @min(0.5) @max(2.0) ratio: float,
+  @email contact?: string,
+  @url site?: string,
+  @pattern("^[a-z-]+$") @with(slug) handle: string,
+  @oneOf(["a", "b"]) kind: string,
+  @oneOf([1, 2]) level: int,
+  @maxLength(2) @nested tags: array<tag>,
+  @nested main?: tag,
+  @nonEmpty(~message="say something") note?: string,
+  password: string,
+  confirm: string,
+}
+
+@deriving(Validate)
+type tagged = {@nested tags: array<tag>}
+
+let show = (r: result<signup, Validate.errors>) =>
+  switch r {
+  | Ok(_) => Console.log("ok")
+  | Error(errors) => for e in errors { Console.log(`${e.path} ${e.rule}: ${e.message}`) }
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  show(Validate.check({
+    name: "",
+    age: 9,
+    ratio: 3.0,
+    contact: "ana@",
+    site: "ftp://example.com",
+    handle: "A b",
+    kind: "c",
+    level: 3,
+    tags: [{name: "ok"}, {name: "x"}, {name: "éé"}],
+    main: {name: "y"},
+    note: "",
+    password: "a",
+    confirm: "b",
+  }))
+  Console.log("--")
+  show(Validate.check({
+    name: "héllo",
+    age: 13,
+    ratio: 0.5,
+    contact: "ana@example.com",
+    site: "https://example.com",
+    handle: "a-b",
+    kind: "a",
+    level: 2,
+    tags: [],
+    password: "p",
+    confirm: "p",
+  }))
+  let one: tagged = {tags: [{name: ""}]}
+  let errors = switch Validate.check(one) {
+  | Ok(_) => []
+  | Error(e) => e
+  }
+  Console.log(Json.print(Json.toJson(errors)))
+  Console.log(Validate.isEmail("a.b+c@example.co") && !Validate.isEmail("a@b@c"))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        concat!(
+            "$.name nonEmpty: must not be empty\n",
+            "$.name minLength: must have at least 2 characters\n",
+            "$.age min: too young\n",
+            "$.ratio max: must be at most 2.0\n",
+            "$.contact email: must be an email address\n",
+            "$.site url: must be an http or https URL\n",
+            "$.handle pattern: must match ^[a-z-]+$\n",
+            "$.handle with: no spaces\n",
+            "$.kind oneOf: must be one of \"a\", \"b\"\n",
+            "$.level oneOf: must be one of 1, 2\n",
+            "$.tags maxLength: must have at most 2 items\n",
+            "$.tags[1].name minLength: must have at least 2 characters\n",
+            "$.main.name minLength: must have at least 2 characters\n",
+            "$.note nonEmpty: say something\n",
+            "$ with: passwords differ\n",
+            "--\n",
+            "ok\n",
+            "[{\"path\":\"$.tags[0].name\",\"rule\":\"minLength\",",
+            "\"message\":\"must have at least 2 characters\"}]\n",
+            "true\n",
+        )
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn derive_attributes_take_labeled_arguments() {
+    // T458 (D338 (a)): an attribute's function may have labeled
+    // parameters, given as `~label=value` after the positional ones; an
+    // optional one left out takes its default, computed in the function,
+    // and one given in any order goes to its parameter. Before T458 the
+    // default was not filled, and Cranelift refused the call.
+    let run = run(
+        "derive_labeled_attributes",
+        r#"pub trait Check = { let check: self => array<string> }
+
+pub derive Check for record = {
+  @attribute(Field, OptionalField)
+  let min = (n: 'field, ~message: string="too small", ~code: int=0): ('field => option<string>)
+    where 'field: Ord =>
+    v => if v < n { Some(`${message} (${Int.toString(code)})`) } else { None }
+
+  @attribute(Type)
+  let title = (~name: string) => name
+
+  let check = value => {
+    let head = switch self.attrs.title { | Some(t) => t | None => self.name }
+    Fields.fold(
+      value,
+      [],
+      (out, f) =>
+        switch f.attrs.min {
+        | Some(rule) =>
+          switch rule(f.value) { | Some(m) => Array.concat(out, [`${head}.${f.name}: ${m}`]) | None => out }
+        | None => out
+        },
+      ~optional=(out, f) =>
+        switch (f.attrs.min, f.value) {
+        | (Some(rule), Some(v)) =>
+          switch rule(v) { | Some(m) => Array.concat(out, [`${head}.${f.name}: ${m}`]) | None => out }
+        | _ => out
+        },
+    )
+  }
+}
+
+@deriving(Check)
+@title(~name="Form")
+type form = {
+  @min(1) a: int,
+  @min(1, ~message="a port") b: int,
+  @min(1, ~code=7, ~message="both") c: int,
+  @min("m", ~code=2) d: string,
+  @min(5, ~message="optional") e?: int,
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Check.check({a: 0, b: 0, c: 0, d: "a", e: 1}))
+  Console.log(Check.check({a: 1, b: 1, c: 1, d: "z"}))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        concat!(
+            "[\"Form.a: too small (0)\", \"Form.b: a port (0)\", \"Form.c: both (7)\", ",
+            "\"Form.d: too small (2)\", \"Form.e: optional (0)\"]\n",
+            "[]\n",
+        )
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn derive_attributes_written_in_hex() {
     // T409 (D329): the attributes of a derive written in Hex are read by
     // name where the type writes them, as `Some` of what the call gave, or
@@ -25025,4 +25458,176 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
         )
     );
     assert_eq!(run.status, 0);
+}
+
+/// The app of T419: one signup read from JSON, from a form and from an htmx
+/// form, checked with `Validate`.
+const SIGNUP_APP: &str = r##"open Html
+
+@deriving(Json, Validate)
+type signup = {
+  @minLength(2) name: string,
+  @email email: string,
+  @min(13) age: int,
+  news?: bool,
+}
+
+pub type appError =
+  | Bad(Http.httpError)
+  | Invalid(Validate.errors)
+
+// The 422 is the app's (D154): `Validate.errors` as JSON.
+let toResponse = (e: appError): Http.response =>
+  switch e {
+  | Bad(e) => Http.text(`${e}`, ~status=Http.errorStatus(e))
+  | Invalid(errors) => Http.json(errors, ~status=422)
+  }
+
+let checked = (read: result<signup, Http.httpError>): result<signup, appError> => {
+  let s = read->Result.mapError(e => Bad(e))?
+  Validate.check(s)->Result.mapError(errors => Invalid(errors))
+}
+
+let welcome = (s: signup): Http.response =>
+  Http.text(`welcome ${s.name}, ${s.age}, ${s.news}`, ~status=201)
+
+// One field of the htmx form, with what was sent: marked `aria-invalid`
+// with its message when `Validate` names it.
+let field = (key: string, label: string, kind: string, sent: string, errors: Validate.errors) => {
+  let mine = errors->Array.filter(e => e.path == `$.${key}`)
+  let marks = if Array.length(mine) > 0 {
+    [Html.aria("invalid", "true"), Html.aria("describedby", `${key}-error`)]
+  } else {
+    []
+  }
+  div([], [
+    Html.label([for_(key)], [text(label)]),
+    input(Array.concat([id(key), name(key), type_(kind), value(sent)], marks)),
+    p([id(`${key}-error`)], mine->Array.map(e => text(e.message))),
+  ])
+}
+
+let signupForm = (sent: signup, errors: Validate.errors) =>
+  form([
+    id("signup"),
+    Attr.custom("hx-post", "/page"),
+    Htmx.target(Htmx.Id("signup")),
+    Htmx.swap(Htmx.OuterHTML),
+    Htmx.status("422", ~target=Htmx.Id("signup"), ~swap=Htmx.OuterHTML),
+  ], [
+    field("name", "Name", "text", sent.name, errors),
+    field("email", "Email", "email", sent.email, errors),
+    field("age", "Age", "number", `${sent.age}`, errors),
+    button([], [text("Sign up")]),
+  ])
+
+pub let app = (): Http.router<appError> =>
+  Http.router(~onError=toResponse)
+  ->Http.post("/api", req => Ok(welcome(checked(req->Http.Request.jsonAs)?)))
+  ->Http.post("/form", req => Ok(welcome(checked(req->Http.Request.formAs)?)))
+  ->Http.get("/", _ => Ok(Http.html(html([lang("en")], [body([], [h1([], [text("Sign up")]), signupForm({name: "", email: "", age: 18}, [])])]))))
+  ->Http.post("/page", req => {
+    let sent: signup = req->Http.Request.formAs->Result.mapError(e => Bad(e))?
+    switch Validate.check(sent) {
+    | Ok(s) => Ok(Http.html(p([id("signup")], [text(`welcome ${s.name}`)])))
+    | Error(errors) => Ok(Http.html(signupForm(sent, errors), ~status=422))
+    }
+  })
+"##;
+
+#[test]
+fn validate_on_the_web_path() {
+    // T419 (D154, D341): a JSON body read with `jsonAs` and a form read
+    // with `formAs` (text mode of `Env.load`: an empty field is not sent,
+    // a name sent twice gives its first text, `_csrf` left alone), then
+    // `Validate.check`, with its errors as the app's 422 in `toResponse`;
+    // a text that does not read is a 400 with its path. And an htmx form
+    // whose 422 is swapped in, marking each wrong field.
+    let tests = r##"open PageTest
+
+let json = [("content-type", "application/json")]
+
+let post = (path: string, pairs: array<(string, string)>) =>
+  Http.test(app(), Http.Request.post(path, ~form=Form.fromEntries(pairs)))
+
+let testJson = () => {
+  let good = Http.Request.post("/api", ~body="{\"name\":\"ana\",\"email\":\"ana@example.com\",\"age\":30}", ~headers=json)
+  let res = Http.test(app(), good)
+  Test.equal(res.status, 201)
+  Test.equal(res->Http.Response.text, "welcome ana, 30, None")
+  let bad = Http.Request.post("/api", ~body="{\"name\":\"a\",\"email\":\"ana\",\"age\":9}", ~headers=json)
+  let res = Http.test(app(), bad)
+  Test.equal(res.status, 422)
+  let errors = [
+    "{\"path\":\"$.name\",\"rule\":\"minLength\",\"message\":\"must have at least 2 characters\"}",
+    "{\"path\":\"$.email\",\"rule\":\"email\",\"message\":\"must be an email address\"}",
+    "{\"path\":\"$.age\",\"rule\":\"min\",\"message\":\"must be at least 13\"}",
+  ]
+  Test.equal(res->Http.Response.text, `[${errors->Array.join(",")}]`)
+  let wrong = Http.Request.post("/api", ~body="{\"name\":\"ana\",\"email\":\"a@b.c\",\"age\":\"x\"}", ~headers=json)
+  Test.equal(Http.test(app(), wrong).status, 400)
+  Ok()
+}
+
+let testForm = () => {
+  let res = post("/form", [("_csrf", "t"), ("name", "ana"), ("email", "ana@example.com"), ("age", "30"), ("news", "true"), ("age", "x")])
+  Test.equal(res.status, 201)
+  Test.equal(res->Http.Response.text, "welcome ana, 30, Some(true)")
+  let res = post("/form", [("name", "ana"), ("email", "ana@example.com"), ("age", "30"), ("news", "")])
+  Test.equal(res->Http.Response.text, "welcome ana, 30, None")
+  let res = post("/form", [("name", "a"), ("email", "ana"), ("age", "9")])
+  Test.equal(res.status, 422)
+  let read: result<array<Validate.error>, Json.decodeError> = Json.fromJson(Json.parse(res->Http.Response.text)?)
+  Test.equal(read->Result.map(es => es->Array.map(e => e.path)), Ok(["$.name", "$.email", "$.age"]))
+  let res = post("/form", [("name", "ana"), ("email", "ana@example.com"), ("age", "thirty")])
+  Test.equal(res.status, 400)
+  Test.equal(res->Http.Response.text, "JsonBody(expected int at $.age, found \"thirty\")")
+  let res = post("/form", [("name", ""), ("email", "ana@example.com"), ("age", "30")])
+  Test.equal(res.status, 400)
+  Test.equal(res->Http.Response.text, "JsonBody(missing field \"name\" at $)")
+  let res = Http.test(app(), Http.Request.post("/form", ~body="name=ana", ~headers=json))
+  Test.equal(res.status, 415)
+  Ok()
+}
+
+let testTheFormMarksEachWrongField = () => {
+  let marked = Css(Html.Css.Selector.AttributeIs("aria-invalid", "true"))
+  let page = PageTest.visit(app(), "/")
+  page->PageTest.expect(Role(Heading, "Sign up"))
+  Test.equal(page->PageTest.count(marked), 0)
+  let wrong =
+    page
+    ->PageTest.fill(Label("Name"), "a")
+    ->PageTest.fill(Label("Email"), "ana@example.com")
+    ->PageTest.fill(Label("Age"), "9")
+    ->PageTest.click(Role(Button, "Sign up"))
+  Test.equal(wrong->PageTest.status, 422)
+  Test.equal(wrong->PageTest.count(marked), 2)
+  Test.equal(wrong->PageTest.text(Css(Html.Css.Selector.Id("name-error"))), "must have at least 2 characters")
+  Test.equal(wrong->PageTest.text(Css(Html.Css.Selector.Id("email-error"))), "")
+  Test.equal(wrong->PageTest.text(Css(Html.Css.Selector.Id("age-error"))), "must be at least 13")
+  let right =
+    wrong
+    ->PageTest.fill(Label("Name"), "ana")
+    ->PageTest.fill(Label("Age"), "30")
+    ->PageTest.click(Role(Button, "Sign up"))
+  right->PageTest.expect(Text("welcome ana"))
+  right->PageTest.expectNone(Role(Button, "Sign up"))
+  Ok()
+}
+"##;
+    let run = hex_test(
+        "validate_web",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+            ),
+            ("src/app.hex", SIGNUP_APP),
+            ("src/app.test.hex", tests),
+        ],
+        &["-v"],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.status, 0, "{}", run.stdout);
 }

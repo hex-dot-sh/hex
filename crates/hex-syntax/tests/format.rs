@@ -326,6 +326,16 @@ fn derives_come_out_in_one_layout() {
 }
 
 #[test]
+fn labeled_attribute_arguments_come_out_in_one_layout() {
+    // T458: labeled arguments of a decorator after its positional ones.
+    let messy = "@deriving(Validate)\n@title( ~name = \"Form\" )\n\
+                 type form = {@min( 1,~message=\"too small\" ) a: int, @max(9 , ~code = 2) b: int}\n";
+    let formatted = fmt(messy);
+    insta::assert_snapshot!(formatted);
+    idempotent("labeled attributes", &formatted);
+}
+
+#[test]
 fn constructor_docs_stay_above_their_bar() {
     // FV13b: a documented constructor is on a line of its own, its doc on
     // the lines above its `|`. A doc after the `|` moves above it; a blank

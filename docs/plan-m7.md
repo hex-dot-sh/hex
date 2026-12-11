@@ -264,6 +264,8 @@ ditulis, dari `docs/decisions.md` saat itu:
 | D326 | diputuskan (a), 2026-12-04 | isi file saat compile: nama, modul, satu file atau folder (T443, lalu T447) |
 | D327 | diputuskan (c), 2026-12-04 | `hex new` dan `hex init`: isi paket baru dan templatnya (T443, lalu T448) |
 | D335 (rincian F1) | diputuskan, 2026-12-05 | `derive` kata kunci; field `?` sama dengan field `option<...>` di mana pun (derive, `Fields.list` dengan `~optional=`, JSON tanpa `null`); `Type.t` dan `Type.make()` di modul inti `Type`; `self.name`; `tryBuild` memberi `result<self, 'e>` (T406–T409, T413) |
+| D338 (rincian `Validate`) | diputuskan, 2026-12-11 | argumen berlabel di atribut (T458), `@with` pada tipe lewat lambda, `@pattern` teks, panjang string dalam karakter, `path` dengan nama field Hex (T416) |
+| D341 (`formAs`) | diputuskan, 2026-12-11 | teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama (T419) |
 | letak grammar tree-sitter | diputuskan, 2026-12-05 | di repo ini (`editors/tree-sitter-hex/`), `src/parser.c` di-commit (ABI 14), `tree-sitter-cli` 0.25.10 sebagai devDependency di folder itu (T440; T441) |
 | nama penerbit ekstensi | belum ditulis | publisher di Marketplace dan Open VSX, lisensi dan ikon (T439) |
 
@@ -1081,17 +1083,60 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
   harganya (SQL tidak lagi konstanta build). Hasilnya satu entri
   keputusan dengan usulan; tidak ada kode, dan pemindahannya sendiri
   bukan bagian M7.
-  Catatan hasil (2026-12-10): D337 (terbuka), usulan (a): D137 (c)
-  tetap sampai sesudah v0.1. `Query` memakai tingkat 4 (lambda sebagai
+  Catatan hasil (2026-12-10): D337, usulan (a): D137 (c)
+  tetap sampai sesudah v0.1; diputuskan Damaera 2026-12-11 sesuai
+  usulan ("Ya, tetap di compiler (Recommended)"), lalu dipindah ke
+  `docs/decisions/m5.md`. `Query` memakai tingkat 4 (lambda sebagai
   pohon), 3 (`users`, `userInsert`) dan 2 (nama tabel dan kolom, DDL
   `hex db`); tingkat 1 tidak membuka satu pun. Yang bisa dipindah
   sekarang hanya dialek sebagai trait Hex yang merender pohon SQL netral
   saat jalan, dengan harga SQL bukan konstanta build dan error dialek
   saat jalan (mengubah D102), demi dialek ketiga yang belum direncanakan.
 
+Cek akhir fase F2: masih terutang. Damaera memilih "Nanti, sesudah
+disk dan mesin lega (Recommended)" (2026-12-11): saat F2 selesai disk
+hanya sekitar 7,6 GB bebas dan load mesin sekitar 7, terlalu sesak
+untuk `bench/check.sh` penuh yang tenang dan untuk build Linux arm64
+dan x86-64 penuh di Docker. Per tugas sudah lolos: `cargo test`
+penuh, `bench/check.sh --stats-only` tanpa regresi, dan A/B
+`bench/micro/json` (`docs/bench/m7.md`, T413 dan T444); runtime tidak
+tersentuh, jadi tidak ada Linux `--quick`. Cek penuhnya dijalankan
+kalau Damaera memintanya.
+
 ### F3. `Validate` dan `Env`
 
-- [ ] **T416: `hex/validate`** (D154), `lib/hex/Validate.hex`,
+- [x] **T458: Argumen berlabel di atribut derive buatan pengguna**
+  (D338 (a)), sebelum T416: parser menerima `~label=expr` di argumen
+  decorator, checker mencocokkannya dengan parameter berlabel fungsi
+  atribut (label yang tidak ada dan yang ditulis dua kali adalah error
+  yang menunjuk argumennya), dan codegen mengisi bawaan parameter
+  opsional yang tidak ditulis. Hari ini atribut dengan parameter
+  berlabel opsional lolos checker lalu gagal di Cranelift ("got 1,
+  expected 2"). Menyentuh `hex-syntax`, `hex-types` dan `hex-codegen`
+  (lapisan F1). Test: snapshot parser, snapshot error, e2e dengan dan
+  tanpa label, reference §8.
+  - **Hasil (2026-12-11):** `Decorator.labeled` di AST, sesudah argumen
+    posisional (posisional sesudah berlabel, dan `~label` tanpa `=`,
+    adalah error parser); `hex fmt` dan printer menulisnya. Resolver
+    menolak argumen berlabel di dekorator bahasa dan atribut derive
+    bawaan ("takes no labeled arguments"); checker derive mencocokkan
+    label (tidak dikenal, dua kali, tipe salah, wajib yang tidak ditulis);
+    codegen mengisi parameter opsional yang ditinggalkan dengan `None`,
+    jadi fungsinya menghitung bawaan (bug Cranelift hilang). **Bug kedua
+    yang ditemukan dan diperbaiki:** atribut `@attribute(Field,
+    OptionalField)` dicek dengan tipe di dalam `option` di tempat ia
+    ditulis, tapi dibaca sebagai `option<...>` di `~optional=`; kini
+    keduanya tipe di dalamnya (`Validate` butuh ini untuk aturan pada
+    field opsional). Reference §8 menyebut keduanya. Test:
+    `traits::decorators_take_labeled_arguments`,
+    `format::labeled_attribute_arguments_come_out_in_one_layout`,
+    `check::labeled_attribute_arguments_are_checked`, e2e
+    `derive_attributes_take_labeled_arguments`. `cargo test` penuh
+    (`HEX_REQUIRE_TEXTMATE=1`): lolos kecuali
+    `package::a_version_is_fetched_from_the_local_registry`, yang lolos
+    saat diulang sendiri (registry sementara yang bertabrakan saat load
+    tinggi). `bench/check.sh --stats-only`: tanpa regresi. Runtime tidak tersentuh, jadi tanpa Linux `--quick`.
+- [x] **T416: `hex/validate`** (D154), `lib/hex/Validate.hex`,
   seluruhnya dalam Hex: trait `Validate`, `Validate.check`,
   `Validate.errors` yang mengumpulkan semua error dengan jalurnya dan
   punya `@deriving(Json)`, aturan bawaan (`min`, `max`, `minLength`,
@@ -1102,13 +1147,60 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
   aturan, urutan dan jalur error, snapshot error compile
   (`@maxLength(1)` pada `int`, `@nested` pada tipe tanpa aturan), dan
   contoh di doc comment.
-- [ ] **T417: Mode teks decoder `Json`** (D156 poin 3), sebagai nilai
+  - **Hasil (2026-12-11):** `lib/hex/Validate.hex` (D338), tanpa
+    aturan khusus di compiler selain T458: tiap aturan adalah atribut
+    `@attribute(Field, OptionalField)` yang memberi fungsi pemeriksa
+    (`'field => option<string>`), dengan `where` aturan itu (`Ord`,
+    `Eq`, `Show`, `Validate.Length`, `Validate.Text`, `Validate.Rules`)
+    dicek di tempat atribut ditulis, jadi badan derive tidak butuh trait
+    field. `@with` satu atribut untuk tipe dan field. `Validate.error`
+    (`@deriving(Json)`), `errors = array<error>`, trait `Rules` (dengan
+    `impl` untuk `array<'a>`, jalur `[i]`), `Length` (`string` dalam
+    code point, `array` dalam item, dan `unit` untuk pesan), `Text`,
+    `isEmail` (bentuk WHATWG, ditulis tangan tanpa `Regex`) dan `isUrl`.
+    Pesan bawaan: `must have at least 2 characters`, `must have at most 2
+    items`, `must be at least 13`, `must be one of "a", "b"`, dan
+    seterusnya. Spec stdlib §6 dan reference §8 tidak lagi "not built
+    yet"; stdlib §6 menulis urutan, panjang dalam karakter, `@with` pada
+    tipe sebagai lambda, dan `Length`/`Text`. **Temuan, tidak ditambal:**
+    alias tipe di signature trait (`let rules: (self, string) => errors`)
+    tidak dibuka checker ("expected `array<'a>`, found `errors`"), jadi
+    trait-nya menulis `array<error>`; dan error trait menyebut `Length`
+    dan `Text` tanpa `Validate.` (sedang `Validate.Rules` lengkap), juga
+    "`Rules` has no derive for a variant". Keduanya untuk "Perbaikan di
+    luar fase". Test: e2e `validate_checks_every_rule` (semua aturan,
+    `~message`, urutan, jalur, `@nested` ke record, `array` dan `option`,
+    field opsional, `@with` pada tipe, JSON errors), snapshot
+    `check::validate_rules_are_checked_where_they_are_written`, contoh doc
+    di `the_examples_of_the_standard_library_run`, dan snapshot
+    `docs_site` (halaman `std/Validate`). `hex doc --json` kini punya
+    item `impl` di stdlib (`impl Codec for error`, T411), jadi
+    `hex_doc_json_writes_one_file_with_the_modules_of_the_html` menerima
+    jenis itu. `cargo test` penuh (`HEX_REQUIRE_TEXTMATE=1`), juga e2e
+    `--release`: lolos, kecuali `fetch_like_whatwg` (EINVAL lawan
+    ECONNREFUSED saat load tinggi) dan
+    `package::a_version_is_fetched_from_the_local_registry`, yang lolos
+    saat diulang sendiri. Hanya `lib/` dan satu baris `stdlib.rs`: tanpa
+    `--stats-only` dan Linux.
+- [x] **T417: Mode teks decoder `Json`** (D156 poin 3), sebagai nilai
   `Json.t` khusus yang dibaca `impl Json.Codec` tipe dasar: `int`, `float`,
   `bool` dan `string` dari teks dengan aturan ketat, field `?` yang
   tidak ada menjadi `None`, dan error "tidak didukung dari env" untuk
   array, record bersarang dan varian. Test: tabel nilai yang diterima
   dan ditolak, termasuk di luar jangkauan tiap tipe angka.
-- [ ] **T418: `Env.all` dan `Env.load`** (D156): nama `DATABASE_URL`
+  - **Hasil (2026-12-11):** kasus tersembunyi `Unread(string)` di `node`
+    (`lib/core/Json.hex`), dibuat hanya lewat `Json.unread` dan
+    `Json.unreadObject` yang `pub(package)` (D339): pembaca `int` dan
+    tipe bulat lain (desimal polos, jangkauan tipenya, `u64`, `i128`,
+    `u128` dengan jangkauan penuh), `float` dan `f32` (angka JSON yang
+    terhingga), `bool`, `string`, dan `option`; `Json.t` membacanya
+    sebagai string, jadi `Unread` tidak pernah keluar dari `Json` dan
+    printer runtime tidak melihatnya (runtime tidak berubah). Array,
+    record dan varian: `expected array, found text, from which only a
+    number, a bool or a string is read`. Doc example tidak bisa memakai
+    item `pub(package)`, jadi tabelnya diuji lewat `Env.load`: e2e
+    `env_load_reads_text_strictly` (T418), di kedua backend.
+- [x] **T418: `Env.all` dan `Env.load`** (D156): nama `DATABASE_URL`
   menjadi `databaseUrl`, decode mode teks, lalu `Validate.check`; error
   baca yang pertama, atau semua error aturan, dengan nama variabelnya;
   variabel kosong dianggap tidak ada; keduanya membaca
@@ -1116,12 +1208,62 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
   bentuk (yang pertama disebut), beberapa aturan yang dilanggar (pesan
   menyebut semuanya), dan program yang keluar dengan status
   bukan nol sebelum melayani apa pun.
-- [ ] **T419: `Validate` di jalur web,** menurut jawaban T402: form
+  - **Hasil (2026-12-11):** `Env.all()` (urut nama) lewat satu primitif
+    runtime baru, `env_all` di `env.rs` (`#[export]`, record `Variable`,
+    memakai variabel `Env.withVars` kalau ada) dan satu baris di tabel
+    intrinsik codegen. `Env.load()` dan `Env.loadError` (D339:
+    `Unreadable({variable, message})` atau `Invalid(array<Validate.
+    error>)` dengan `path` nama variabel, `Show` satu baris `environment:
+    PORT: ...; DATABASE_URL: ...`): hanya nama huruf besar snake case,
+    diubah ke camelCase (`HTTP2_NAME` ke `http2Name`), variabel kosong
+    dibuang, error baca yang pertama lalu semua error aturan. Spec stdlib
+    §4 tidak lagi "not built yet". Test: e2e
+    `env_load_reads_text_strictly` dan `env_load_reports_and_stops`
+    (keluar status 1 dengan `error: environment: PORT: must be at most
+    65535` sebelum mencetak apa pun sesudahnya), contoh doc `Env.all`, dan
+    snapshot `hex doc` untuk `Env`. `Env.hex` kini memuat `Json`,
+    `Validate`, `Url` dan `Regex` untuk tiap program yang menyebut `Env`
+    (juga lewat `Date` dan `Test`; snapshot `modules` ikut): A/B dengan
+    `hex` release sebelum dan sesudah, minimum 10 build program yang
+    memakai `Env.get`: 0,14 lawan 0,17 detik (resolusi 10 ms, load
+    tinggi), ukuran binary sama (`load` generik, tidak dibangun kalau
+    tidak dipanggil). `open Validate` di `Env.hex` supaya signature
+    `load` muat 80 kolom (formatter tidak memotong `where` fungsi tanpa
+    parameter). `cargo test` penuh: lolos kecuali
+    `a_program_migrates_turso_databases` (`hex_migrations already
+    exists` sekali, lolos diulang sendiri); `bench/check.sh --stats-only`
+    tanpa regresi; Linux arm64 `--quick`: dijalankan bersama T419 (lihat
+    di sana).
+- [x] **T419: `Validate` di jalur web,** menurut jawaban T402: form
   dibaca ke record dengan `Http.Request.formAs` (mode teks T417), dan
   `Validate.errors` sebagai jawaban 422 lewat `Http.json` di
   `toResponse` aplikasi. Test:
   e2e dengan `Http.test` untuk JSON dan form, dan satu form htmx yang
   menandai setiap field yang salah.
+  - **Hasil (2026-12-11):** D341 (teks kosong berarti tidak ada, seperti
+    `Env.load`; nama berulang memakai yang pertama). `Http.Request.
+    formAs(req, ~maxBytes=10 MB)` di `lib/hex/Http.hex`: membaca lewat
+    `formData` (jenis isi, batas dan error-nya sama), field file tidak
+    dibaca, lalu `Json.unreadObject` dan `Json.Codec.fromJson`; teks yang
+    tidak terbaca atau field yang hilang menjadi `JsonBody` dengan
+    jalurnya (400). Perbaikan T417: `Json.t` yang dibaca dari objek teks
+    yang belum dibaca kini mengubah anggotanya juga menjadi teks (dulu
+    `Unread` sampai ke printer runtime dan memicu `unreachable`). Spec
+    stdlib §5 tidak lagi "not built yet". Test: e2e
+    `validate_on_the_web_path` (`hex test` dengan `PageTest`: JSON dan
+    form dengan 422 dari `toResponse` aplikasi, 400 dengan jalur field,
+    415, `_csrf` diabaikan, nama berulang, field kosong; form htmx dengan
+    `Htmx.status("422")` yang memberi `aria-invalid` dan pesan pada tiap
+    field yang salah, lalu lolos setelah diperbaiki), contoh doc
+    `Http.Request.formAs`, dan dua snapshot bergeser (baris
+    `Json.hex`; `Http` kini memuat `Set`). `cargo test` penuh: lolos
+    kecuali `tls_clients_check_certificates` (`EINVAL` lawan
+    `ECONNREFUSED`, di debug dan di run release), lolos diulang sendiri
+    di keduanya. Tidak menyentuh codegen atau runtime, jadi tanpa
+    `--stats-only`; Linux arm64 `--quick` (juga untuk T418): lolos
+    (1328 test, 67 binary; jalan pertama gagal sekali di
+    `a_program_migrates_turso_databases`, `hex_migrations already exists`,
+    yang juga muncul sekali di macOS saat T418, lalu lolos diulang).
 
 ### F4. Pustaka test tingkat halaman (D188)
 

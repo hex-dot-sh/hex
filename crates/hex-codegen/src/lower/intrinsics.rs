@@ -170,6 +170,8 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Time", "fixedNew", "hex_export_hex_runtime_timeFixedNew"),
     ("Time", "advanceRaw", "hex_time_advance"),
     ("Env", "varsNew", "hex_export_hex_runtime_envVarsNew"),
+    // `Env.all` (T418).
+    ("Env", "allRaw", "hex_export_hex_runtime_envAll"),
     (
         "Log",
         "collectorNew",

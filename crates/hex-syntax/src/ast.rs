@@ -62,8 +62,21 @@ pub enum Visibility {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Decorator {
     pub name: Path,
-    /// `None` without parentheses, `Some(vec![])` for `@name()`.
+    /// `None` without parentheses, `Some(vec![])` for `@name()`. The
+    /// positional arguments only; the labeled ones are in `labeled`.
     pub args: Option<Vec<Expr>>,
+    /// `~message="..."` after the positional arguments, as in
+    /// `@min(0, ~message="...")`: only an attribute of a derive written in
+    /// Hex takes them (T458, D338).
+    pub labeled: Vec<LabeledArg>,
+    pub span: Span,
+}
+
+/// `~label=value` in the parentheses of a decorator.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabeledArg {
+    pub label: Name,
+    pub value: Expr,
     pub span: Span,
 }
 

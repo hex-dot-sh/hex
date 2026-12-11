@@ -315,7 +315,7 @@ type appError = Database(dbError) | Network(Http.httpError)
 | `Http.Route` | Routing, links and htmx attributes from a value | `@deriving(Http.Route)` |
 | `Json.Codec` | A value's JSON form, both ways | `@deriving(Json)`; `Json.t` itself, `string`, `bool`, the numbers, and `array`, `option` and `Map.t<string, 'a>` of such types (D323) |
 | `Query.Table` | A record as a table that `Query` reads and writes | `@deriving(Query.Table)` |
-| `Validate.Rules` | Checks of a value's contents, run by `Validate.check` (not built yet) | `@deriving(Validate)` |
+| `Validate.Rules` | Checks of a value's contents, run by `Validate.check` | `@deriving(Validate)` |
 | `Http.Schema` | The schema of a type's JSON, for `hex api` (not built yet) | `@deriving(Http.Schema)`; the built-in types beside the trait, as for `Json.Codec` |
 | `Http.Contract` | A record as the contract of routes: the body and the answer of each (not built yet) | `@deriving(Http.Contract)` |
 
@@ -349,7 +349,7 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 | `@deriving(Http.Route)` | Routing and links for a variant of HTTP routes |
 | `@deriving(Http.Contract)` | For a record of routes: the body and answer of each, the type of their handlers and a typed client (Standard library, section 5; not built yet) |
 | `@deriving(Http.Schema)` | The trait `Http.Schema`: the schema of the type's JSON, for `hex api` (not built yet) |
-| `@deriving(Validate)` | The trait `Validate.Rules`: checks of a value's contents, from rules written as attributes (Standard library, section 6; not built yet) |
+| `@deriving(Validate)` | The trait `Validate.Rules`: checks of a value's contents, from rules written as attributes (Standard library, section 6) |
 | `@deriving(Values)` | The trait `Values.Values`: every small value of the type, listed by `Values.all` and `Formal.values` (Standard library, sections 3 and 7; D267 (ah)) |
 | `@deriving(Symmetry)` | The trait `Symmetry.Rename`: the value as a tree and back, so that `Symmetry.canonical` and `Formal.symmetric` rename the interchangeable ids inside it, found by value (Standard library, sections 3 and 7; D267 (am)) |
 | `@deriving(Doc)` | The trait `Doc.Documented`, on a variant: `Doc.of(value)` gives the doc comment of the constructor `value` was built with, as `c.doc` does (Standard library, section 3; D267 (j), (aq)) |
@@ -508,7 +508,7 @@ The intrinsics are in the core modules `Fields` and `Constructors`:
 - **Payloads** are read as fields: by name for a record payload, and as `"0"`, `"1"` and so on for one by position.
 - **Optional fields:** a field written `age?: int` and one of type `age: option<int>` are the same to a derive (D335): `f.optional` is `true` for both. `Fields.map`, `fold`, `build`, `tryBuild` and `list` take `~optional=`, a second lambda for them, in which `f.value` is an `option<'field>` and `'field` is the type inside the option (`int`); in `build` it gives an `option<'field>`, and in `list` `f.type` is a `Type.t<int>`. Without `~optional`, such a field goes to the first lambda as an `option<int>`.
 
-**Attributes** of a derive are functions of its block marked `@attribute(...)` with the places they go: `Type`, `Constructor`, `Field` or `OptionalField`. One written on a type is checked as a call where it is written: `@min(0)` on `priority: int` is the call `min(0)` with `'field` as `int`, so its argument has the field's type, and one whose `where` the field's type does not meet, as `@maxLength(1)` on an `int`, is an ordinary trait error that points at the attribute. An attribute that takes nothing is a value: `let skip = ()`.
+**Attributes** of a derive are functions of its block marked `@attribute(...)` with the places they go: `Type`, `Constructor`, `Field` or `OptionalField`. One written on a type is checked as a call where it is written: `@min(0)` on `priority: int` is the call `min(0)` with `'field` as `int`, so its argument has the field's type, and one whose `where` the field's type does not meet, as `@maxLength(1)` on an `int`, is an ordinary trait error that points at the attribute. Its labeled parameters are given after the positional arguments, as `@min(0, ~message="must be positive")`, and an optional one left out takes its default (D338); the decorators of the language and the attributes of the built-in derives take no labeled arguments. On an optional field, an attribute that may go on one (`OptionalField`) has `'field` as the type inside the `option`, and one only for `Field` the whole `option`, where it is written and where it is read. An attribute that takes nothing is a value: `let skip = ()`.
 
 - **Reading them.** The derive reads its attributes by name: `f.attrs.min` is an `option` of what the call gave, `Some` or `None` as known when the type is unrolled. It reads the attributes of another derive that is `pub` by that derive's name, `f.attrs.Json.key`, which is `None` when the type does not ask for that derive; writing attributes follows the rules above (D152).
 - **The same rules** as for the built-in derives: the short form (`@min` for `@Validate.min`), the decorators of the language, and an attribute written twice (D177, D178). An attribute that names a type, as `@Query.Table.references(user)`, is for built-in derives only.
