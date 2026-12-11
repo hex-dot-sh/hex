@@ -69,7 +69,7 @@
     return loading;
   }
 
-  var KIND_ORDER = { module: 0, item: 1, chapter: 2, section: 3 };
+  var KIND_ORDER = { module: 0, item: 1, chapter: 2, lesson: 2, guide: 2, section: 3 };
 
   // How well an entry fits the query `q` (lower case, one space between the
   // words `terms`): 0 is the best, -1 is no match.

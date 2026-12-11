@@ -7,7 +7,7 @@ Semua halaman memakai design system Aurelle dari paket `site/aurelle`
 (D290), dependency `path`.
 
 Selain `src/` dan `public/`, paket ini punya `content/` (prosa sebagai
-Markdown: `install.md`) dan `samples/` (program yang tampil di landing page;
+Markdown: `install.md`, dan folder `learn/`, `project/` dan `guides/`) dan `samples/` (program yang tampil di landing page;
 test situs membandingkan teksnya dengan halaman, dan `docs_site_builds`
 mem-build masing-masing). Dokumentasinya:
 referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
@@ -20,6 +20,11 @@ referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
 | `/docs` | `Routes.Docs` (beranda dokumentasi; dulu `/`, D288 (b)) |
 | `/design` | `Routes.Design` (semua komponen design system Aurelle, `src/design.hex`; WEB9) |
 | `/aurelle.css` | `Routes.Stylesheet` (stylesheet Aurelle dan warna pewarna situs, ditulis `Html.Css`, `src/stylesheet.hex`; file seperti `search.json`, bukan halaman) |
+| `/learn` | `Routes.Learn` (tour: daftar pelajaran dan tautan ke proyek; LRN1) |
+| `/learn/:lesson` | `Routes.Lesson({lesson})` (satu file `content/learn/NN-slug.md`) |
+| `/learn/project` | `Routes.Project` (daftar langkah proyek) |
+| `/learn/project/:step` | `Routes.ProjectStep({step})` (satu file `content/project/NN-slug.md`) |
+| `/guides/:area` | `Routes.Guide({area})` (satu file `content/guides/slug.md`; belum ada halaman `/guides`, D342) |
 | `/overview` | `Routes.Overview` (pengantar `overview.md` dan daftar babnya) |
 | `/overview/:chapter` | `Routes.OverviewChapter({chapter})` (satu `##`) |
 | `/reference` | `Routes.Reference` |
@@ -93,10 +98,40 @@ pesan yang menyebut keduanya. Semua tautan di kode lewat `Http.href(Routes....)`
 - `public/` dilayani `Http.static` saat `serve`; build menyalinnya. Path
   tanpa file di `public/` diteruskan ke route bertipe.
 
+## Pelajaran, langkah dan panduan
+
+`src/content.hex` (LRN1, D304, D305 (a)) membaca tiga folder `content/`
+(relatif terhadap folder situs, seperti `content/install.md`):
+
+| Folder | Nama file | Urutan | Alamat |
+| --- | --- | --- | --- |
+| `content/learn/` | `NN-slug.md` | angka `NN` (sebagai angka: 10 sesudah 2) | `/learn/slug` |
+| `content/project/` | `NN-slug.md` | angka `NN` | `/learn/project/slug` |
+| `content/guides/` | `slug.md` | nama file | `/guides/slug` |
+
+Judul halaman adalah `#` pertama di file, dan daftar isi di kolom samping
+adalah `##`-nya (jadi `##` menjadi `h2`; judul tidak turun, beda dengan bab
+spec). File selain `.md` dan subfolder diabaikan. Yang menghentikan build dan
+server, dengan pesan yang menyebut file dan cara menulisnya: nama tanpa angka
+(tour dan proyek), slug kosong atau yang bukan alamat (huruf besar, spasi),
+pelajaran yang bernama `project` (itu alamat proyek), file tanpa `#`, folder
+yang tidak ada, dan dua file dengan slug yang sama (keduanya disebut).
+Isinya digambar seperti bab spec (`Pages.content`, kode berwarna, nama di
+backtick menjadi tautan ke perpustakaan), dengan tautan sebelumnya dan
+berikutnya (`Pages.contentPager`; pelajaran pertama kembali ke `/learn`).
+Kolom samping tiap bagian mendaftar halamannya; belum ada nama bagian di
+dalamnya, dan panduan belum punya halaman pembuka (D342). Build membaca
+semuanya sekali (`Content.loadAll`) dan server di tiap request.
+
+Isi folder-folder itu sekarang **sementara**: dua pelajaran, dua langkah dan
+satu panduan yang menyebut dirinya "placeholder", cukup untuk test; LRN5,
+LRN10 dan LRN16 menggantinya.
+
 ## Pencarian
 
 `src/search.hex` (DOC12, D210 (c)) menulis `search.json`: satu entri untuk
-tiap item `pub` stdlib, tiap modul, tiap bab `##` spec dan tiap `###` di
+tiap item `pub` stdlib, tiap modul, tiap pelajaran, langkah dan panduan (dan
+`##`-nya), tiap bab `##` spec dan tiap `###` di
 dalamnya. Semua modul di `doc.json` ikut: satu yang `hidden` (modul stdlib yang
 tertutup modul paket situs bernama sama) menghentikan build dan server, lihat
 "Halaman 404 dan modul `hidden`". Bentuknya (JSON dari
@@ -109,8 +144,10 @@ tertutup modul paket situs bernama sama) menghentikan build dan server, lihat
  "url":"/std/Http#router-2"}
 ```
 
-`kind` adalah `item`, `module`, `chapter` atau `section`; `parent` adalah
-modulnya (item), buku (bab) atau babnya (section); `url` dibuat dari id item
+`kind` adalah `item`, `module`, `chapter`, `lesson`, `guide` atau
+`section`; `lesson` adalah halaman tour atau proyek (`parent` "Learn" atau
+"Project") dan `guide` halaman panduan (`parent` "Guides"; `Search.ofContent`);
+`parent` adalah modulnya (item), buku (bab) atau babnya (section); `url` dibuat dari id item
 (`Pages.itemIds`, jadi tipe dan nilai bernama sama punya dua alamat), bukan
 dari namanya. Build mengecek setiap `url` seperti mengecek tautan (halaman
 ada, `#id` ada di halaman itu; `Linkcheck.checkAll`), menghitungnya di

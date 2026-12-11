@@ -1,0 +1,250 @@
+// The lessons, the steps of the project and the guides, as pages (LRN1, D304,
+// D305 (a)): Markdown files in three folders of `content/`.
+//
+//   content/learn/NN-slug.md     a lesson of the tour, in the order of NN
+//   content/project/NN-slug.md   a step of the guided project, in the order of NN
+//   content/guides/slug.md       a guide, in the order of the file names
+//
+// The title of a page is its `#` heading, and its address is the slug in the
+// name of the file (`01-hello.md` is `/learn/hello`). The `##` headings of a
+// page are its contents. Nothing of the text is in the code: a page keeps the
+// blocks Markdown gave it, as a chapter of the spec does (`Spec`).
+
+/** The three folders, each one a part of the site. */
+pub type group = Learn | Project | Guides
+
+/**
+One file of `content/`. `file` is its name, for the message of an error;
+`slug` its address; `heading` the inline text of its `#` and `title` the same
+without markup; `id` is the id Markdown gave the heading; `blocks` is the rest
+of the file; `entries` its `##` headings.
+*/
+pub type page = {
+  file: string,
+  slug: string,
+  title: string,
+  id: string,
+  heading: array<Markdown.inline>,
+  blocks: Markdown.t,
+  entries: array<Spec.entry>,
+}
+
+/** All three groups, as a build reads them. */
+pub type all = {learn: array<page>, project: array<page>, guides: array<page>}
+
+/** Where the pages come from: the files on every call, or ones read already. */
+pub type loader = group => result<array<page>, string>
+
+/** The folder that holds the three of them, from the folder of the site. */
+pub let root = "content"
+
+/** The three groups, in the order of the site. */
+pub let groups = (): array<group> => [Learn, Project, Guides]
+
+/** The name of the folder of a group. */
+pub let folder = (group: group): string =>
+  switch group {
+  | Learn => "learn"
+  | Project => "project"
+  | Guides => "guides"
+  }
+
+/** What the site calls a group. */
+pub let label = (group: group): string =>
+  switch group {
+  | Learn => "Learn"
+  | Project => "Project"
+  | Guides => "Guides"
+  }
+
+/** No page at all, for a router that has no content to show. */
+pub let none = (): all => {learn: [], project: [], guides: []}
+
+/** The pages of `group` in `all`. */
+pub let pagesOf = (all: all, group: group): array<page> =>
+  switch group {
+  | Learn => all.learn
+  | Project => all.project
+  | Guides => all.guides
+  }
+
+// A slug that `Markdown.slug` would not leave as it is (capitals, spaces,
+// punctuation) is not an address a link can be written to by guessing.
+let checkSlug = (path: string, slug: string): result<unit, string> =>
+  if slug == "" {
+    Error(`${path}: the name has nothing after the number; write NN-slug.md`)
+  } else if Markdown.slug(slug) != slug {
+    Error(
+      `${path}: "${slug}" is not an address; use lower case letters, digits and "-" (${Markdown.slug(slug)})`,
+    )
+  } else {
+    Ok()
+  }
+
+// What `/learn/:lesson` and `/learn/project` would share: a lesson called
+// `project` would hide the first.
+let reserved = (group: group, path: string, slug: string): result<unit, string> =>
+  if group == Learn && slug == "project" {
+    Error(`${path}: "project" is the address of the project (/learn/project); name the lesson otherwise`)
+  } else {
+    Ok()
+  }
+
+// The order and the slug a file name gives: `03-strings.md` is (3, "strings")
+// for the tour and the project, and `web.md` is (0, "web") for the guides.
+let nameOf = (group: group, path: string, stem: string): result<(int, string), string> =>
+  switch group {
+  | Guides => Ok((0, stem))
+  | _ =>
+    switch String.indexOf(stem, "-") {
+    | Some(cut) =>
+      switch Int.parse(String.slice(stem, 0, cut)) {
+      | Some(number) => Ok((number, String.slice(stem, cut + 1, String.length(stem))))
+      | None =>
+        Error(`${path}: the name must start with the number that orders it; write NN-slug.md`)
+      }
+    | None =>
+      Error(`${path}: the name must start with the number that orders it; write NN-slug.md`)
+    }
+  }
+
+// The inline text and the block index of the first `#` of a file.
+let titleOf = (doc: Markdown.t): option<(int, string, array<Markdown.inline>)> =>
+  doc
+  ->Array.mapWithIndex((block, i) =>
+    switch block {
+    | Markdown.Heading({level: 1, id: id, children: children}) =>
+      Some((i, id, children))
+    | _ => None
+    })
+  ->Array.filterMap(found => found)
+  ->Array.get(0)
+
+let entriesOf = (blocks: Markdown.t): array<Spec.entry> =>
+  blocks->Array.filterMap(block =>
+    switch block {
+    | Markdown.Heading({level: 2, id: id, children: children}) =>
+      Some({id: id, title: Spec.plain(children)})
+    | _ => None
+    })
+
+/** The page `text` makes. `path` is only for the message of an error; `file` and `slug` are what the page is called. */
+pub let parse = (
+  path: string,
+  file: string,
+  slug: string,
+  text: string,
+): result<page, string> => {
+  let doc = Markdown.parse(text)
+  switch titleOf(doc) {
+  | None => Error(`${path}: the file has no "# title" line; its title is the first # heading`)
+  | Some((at, id, heading)) => {
+    let blocks = Array.concat(
+      doc->Array.slice(0, at),
+      doc->Array.slice(at + 1, Array.length(doc)),
+    )
+    Ok(
+      {
+        file: file,
+        slug: slug,
+        title: Spec.plain(heading),
+        id: id,
+        heading: heading,
+        blocks: blocks,
+        entries: entriesOf(blocks),
+      },
+    )
+  }
+  }
+}
+
+let reason = (why: Fs.fsError): string =>
+  switch why {
+  | Fs.NotFound(_) => "no such folder"
+  | Fs.PermissionDenied(_) => "permission denied"
+  | Fs.Other(problem) => problem
+  }
+
+// Two files with one slug would be written to one address: the build stops
+// and names both.
+let checkAddresses = (
+  dir: string,
+  pages: array<page>,
+): result<unit, string> => {
+  let clash =
+    pages
+    ->Array.mapWithIndex(
+      (p, i) =>
+        pages
+        ->Array.slice(0, i)
+        ->Array.find(earlier => earlier.slug == p.slug)
+        ->Option.map(earlier => (earlier, p)),
+    )
+    ->Array.filterMap(found => found)
+    ->Array.get(0)
+  switch clash {
+  | Some((first, second)) =>
+    Error(
+      `${dir}: the files "${first.file}" and "${second.file}" both give the address "${first.slug}"; rename one of them`,
+    )
+  | None => Ok()
+  }
+}
+
+/** Reads and parses the pages of `group`, in `base` (the folder that holds `learn/`, `project/` and `guides/`). */
+pub let load = (base: string, group: group): result<array<page>, string> => {
+  let dir = Path.join([base, folder(group)])
+  let entries = switch Fs.readDir(dir) {
+  | Ok(entries) => entries
+  | Error(why) =>
+    return Error(
+      `cannot read ${dir}/ (${reason(why)}); it holds the Markdown files of "${label(group)}"`,
+    )
+  }
+  let mut found: array<(int, page)> = []
+  for entry in entries {
+    if !entry.isDir && String.endsWith(entry.name, ".md") {
+      let stem = String.slice(entry.name, 0, String.length(entry.name) - 3)
+      let (number, slug) = nameOf(group, entry.path, stem)?
+      checkSlug(entry.path, slug)?
+      reserved(group, entry.path, slug)?
+      let text = switch Fs.readText(entry.path) {
+      | Ok(text) => text
+      | Error(why) =>
+        return Error(`cannot read ${entry.path} (${reason(why)})`)
+      }
+      found->Array.push((number, parse(entry.path, entry.name, slug, text)?))
+    }
+  }
+  let ordered = found->Array.toSorted((a, b) => {
+    let (na, pa) = a
+    let (nb, pb) = b
+    let byNumber = compare(na, nb)
+    if byNumber != 0 { byNumber } else { compare(pa.file, pb.file) }
+  })
+  let pages = ordered->Array.map(((_, p)) => p)
+  checkAddresses(dir, pages)?
+  Ok(pages)
+}
+
+/** The pages read from `base` at each call, so a server shows a file as it is now. */
+pub let reader = (base: string): loader => group => load(base, group)
+
+/** Reads all three groups, once: the first that cannot be read is the error. */
+pub let loadAll = (base: string): result<all, string> => {
+  let learn = load(base, Learn)?
+  let project = load(base, Project)?
+  let guides = load(base, Guides)?
+  Ok({learn: learn, project: project, guides: guides})
+}
+
+/** The pages of `all`, as a loader that reads nothing. */
+pub let loaded = (all: all): loader => group => Ok(pagesOf(all, group))
+
+/** Every group with its pages, as the search and the build take them. */
+pub let grouped = (all: all): array<(group, array<page>)> =>
+  groups()->Array.map(group => (group, pagesOf(all, group)))
+
+/** The page of `group` at the address `slug`, if there is one. */
+pub let find = (pages: array<page>, slug: string): option<page> =>
+  pages->Array.find(p => p.slug == slug)

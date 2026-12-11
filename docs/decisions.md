@@ -188,6 +188,7 @@ Masih di sini (2026-11-14):
 | D339 | diputuskan | Damaera 2026-12-11, sesuai usulan; tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
 | D340 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`): perubahan nyata di contoh `order`, run hijau tanpa keluaran test, `~expect`, `~neverAccepted`, `~column`, aturan langkah diterima sebagai pola di skill; `~x=?v` dan run setiap keadaan ditunda |
 | D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
+| D342 | terbuka | Learn (LRN1): bagian di kolom samping tour (Dasar, Kode yang lebih besar, ...) dan halaman yang membuka panduan (`/guides`); sementara kolom samping datar dan panduan tanpa halaman pembuka |
 
 ---
 
@@ -13363,3 +13364,32 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   kosong berarti tidak ada; 2 (a), yang pertama dipakai. Rincian lain
   sesuai usulan.
 - **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T419
+
+## [2026-12-11] D342. Bagian di kolom samping Learn dan halaman pembuka panduan (LRN1, D304, D305)
+- **Konteks:** `docs/plan-learn.md` mengelompokkan 24 pelajaran menjadi tiga
+  bagian ("Kelompok menjadi bagian di kolom samping"), tetapi D305 (a) hanya
+  menamai file `content/learn/NN-slug.md`: tidak ada tempat untuk nama
+  bagian. D304 (b) juga tidak menyebut halaman yang membuka panduan
+  (`/guides` tanpa `:area`), sedangkan `/learn` dan `/learn/project` ada.
+  LRN1 dibangun tanpa keduanya: kolom samping tour datar (judul tiap
+  pelajaran) dan panduan hanya punya `/guides/:area`, dengan kolom samping
+  daftar panduan.
+- **Pertanyaan dan opsi:**
+  - (a) **Nama bagian:** (a1) subfolder: `content/learn/01-basics/01-hello.md`;
+    nomor folder mengurutkan bagian, nomor file mengurutkan pelajaran di
+    dalamnya, nama bagian dari nama folder (`basics` jadi "Basics") atau
+    dari file `content/learn/01-basics/index.md`; alamat tetap
+    `/learn/hello`; (a2) satu file `content/learn/parts.md` berisi daftar
+    `## Nama bagian` dan di bawahnya slug pelajarannya; (a3) tetap datar,
+    bagian hanya ada di halaman `/learn` sebagai judul `##` di sekitar
+    daftar (ditulis tangan di kode).
+  - (b) **Panduan:** (b1) `/guides` membuka panduan dengan daftar enam
+    area, kalimat pembuka dari kode; (b2) tidak ada halaman itu: panduan
+    ditaut dari `/docs` (LRN3) dan dari halaman modul yang bersangkutan;
+    kolom samping tiap panduan sudah mendaftar yang lain.
+- **Usulan:** (a1) dengan nama bagian dari judul `#` file `index.md` di
+  folder itu, karena memakai aturan penomoran yang sama dan tanpa sintaks
+  baru; (b1), karena `/docs` (LRN3) perlu satu tautan ke panduan dan
+  `/learn` serta `/learn/project` sudah punya halaman pembuka.
+- **Status:** terbuka. Nomor ini mungkin diganti saat merge, karena cabang
+  M7 dan Formal juga mengambil nomor.

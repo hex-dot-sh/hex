@@ -80,6 +80,9 @@ let site = (
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
+      ("content/learn/01-hello.md", Learnfiles.lesson),
+      ("content/project/01-start.md", Learnfiles.step),
+      ("content/guides/web.md", Learnfiles.guide),
       ("spec/overview.md", overview),
       ("spec/reference.md", reference),
       ("spec/stdlib.md", stdlib),
@@ -126,7 +129,7 @@ let testTheMendedSiteBuilds = () => {
   )
   Test.equal(failure(built), "")
   let summary = built->Result.getOr({pages: 0, inside: 0, outside: 0})
-  Test.equal(summary.pages, 20)
+  Test.equal(summary.pages, 25)
   // Two in the spec, and the three links of the fonts on every page.
   Test.equal(summary.outside, 2 + 3 * summary.pages)
   Test.equal(summary.inside > 100, true)
@@ -179,8 +182,15 @@ let realPages = (): array<Linkcheck.page> => {
     return []
   }
   }
+  let content = switch Content.loadAll(Content.root) {
+  | Ok(content) => content
+  | Error(message) => {
+    Test.fatal(message)
+    return []
+  }
+  }
   let app = App.routes(sources, Spec.loaded(books), Api.loaded(api))
-  App.paths(books, api)->Array.map(path => {
+  App.paths(books, api, ~content=content)->Array.map(path => {
     let page: Linkcheck.page = {path: path, html: treeOf(app, path)}
     page
   })

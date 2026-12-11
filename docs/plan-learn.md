@@ -122,12 +122,18 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
 
 ### F1. Kerangka (sesudah LRN0)
 
-- [ ] **LRN1: Isi sebagai halaman.** Pembaca `content/learn/`,
+- [x] **LRN1: Isi sebagai halaman.** Pembaca `content/learn/`,
   `content/project/` dan `content/guides/` (urutan dari nomor, judul dari
   `#`, alamat dari slug, dua slug sama adalah error yang menyebut
   keduanya), route `Learn`, `Lesson`, `Project`, `ProjectStep`, `Guide`,
   kolom samping per bagian, tautan sebelumnya dan berikutnya, cek
   tautan, dan pencarian (`search.json`) untuk pelajaran dan panduan.
+  Selesai 2026-12-11: `src/content.hex` dan lima route (`/learn`,
+  `/learn/:lesson`, `/learn/project`, `/learn/project/:step`,
+  `/guides/:area`); isi sementara (2 pelajaran, 2 langkah, 1 panduan)
+  untuk LRN5, LRN10 dan LRN16; `hex test` di `site/web` 100 test (12 baru
+  di `src/lessons.test.hex`), `docs_site_builds` lolos (121 halaman).
+  Terbuka: nama bagian di kolom samping dan halaman `/guides` (D342).
 - [ ] **LRN2: Contoh yang dicek** (D305 (b), (d)): test e2e
   `learn_examples` yang mengambil setiap pagar `hex` dari `content/`,
   mem-build dan menjalankannya, dan membandingkan keluarannya dengan pagar

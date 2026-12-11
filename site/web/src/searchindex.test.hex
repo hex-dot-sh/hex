@@ -65,6 +65,9 @@ let smallFiles = (): Map.t<string, string> =>
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
+      ("content/learn/01-hello.md", Learnfiles.lesson),
+      ("content/project/01-start.md", Learnfiles.step),
+      ("content/guides/web.md", Learnfiles.guide),
       ("spec/overview.md", smallOverview),
       ("spec/reference.md", smallReference),
       ("spec/stdlib.md", smallStdlib),
@@ -208,7 +211,7 @@ let testTheBuildWritesTheIndexItChecked = () => {
     () => Site.build(sources, "dist"),
   )
   Test.equal(Result.isOk(built), true)
-  let expected = Search.text(Search.entries(smallBooks(), apiOf(docSmall())))
+  let expected = Search.text(Search.all(smallBooks(), Learnfiles.groups(), apiOf(docSmall())))
   Test.equal(Map.get(files, "dist/search.json"), Some(expected))
   // The script is copied beside the pages, as `public/` is.
   Test.equal(Map.get(files, "dist/search.js"), Some("run()"))
@@ -227,7 +230,7 @@ let testTheServerAnswersTheIndex = () => {
   )
   Test.equal(
     answer->Http.Response.text,
-    Search.text(Search.entries(smallBooks(), apiOf(docSmall()))),
+    Search.text(Search.all(smallBooks(), Learnfiles.groups(), apiOf(docSmall()))),
   )
   Ok()
 }
@@ -392,6 +395,15 @@ let realBooks = (): Spec.books =>
   }
   }
 
+let realContent = (): Content.all =>
+  switch Content.loadAll(Content.root) {
+  | Ok(content) => content
+  | Error(message) => {
+    Test.fatal(message)
+    panic(message)
+  }
+  }
+
 let realList = (books: Spec.books): array<Spec.book> => [
   books.overview,
   books.reference,
@@ -471,11 +483,12 @@ let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
   let books = realBooks()
   let api = realApi()
   let app = App.routes(sources, Spec.loaded(books), Api.loaded(api))
-  let pages = App.paths(books, api)->Array.map(path => {
+  let content = realContent()
+  let pages = App.paths(books, api, ~content=content)->Array.map(path => {
     let page: Linkcheck.page = {path: path, html: treeOf(app, path)}
     page
   })
-  let extra = Search.entries(realList(books), api)->Array.map(e => {
+  let extra = Search.all(realList(books), Content.grouped(content), api)->Array.map(e => {
     let found: Linkcheck.extra = {
       source: "/search.json",
       text: `${e.kind} ${e.name}`,

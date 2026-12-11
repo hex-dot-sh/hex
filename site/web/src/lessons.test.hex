@@ -1,0 +1,263 @@
+// The lessons, the steps of the project and the guides (LRN1): how the files
+// of `content/` become pages, their order and addresses, what a mistake in a
+// name or a title says, and the routes that show them. The files are written
+// to memory with `Fs.withMemory`; the real ones are read by `testTheRealContent`.
+
+let fence = "```"
+
+let files = (extra: array<(string, string)>): Map.t<string, string> =>
+  Map.fromEntries(
+    Array.concat(
+      [
+        ("content/install.md", "# Install\n\nText.\n"),
+        ("content/learn/10-last.md", "# The last one\n\nThe end, see `Option`.\n"),
+        (
+          "content/learn/02-second.md",
+          `# Second\n\nText.\n\n## First part\n\nA.\n\n${fence}hex\nlet x = 1\n${fence}\n\n## Second part\n\nB.\n`,
+        ),
+        ("content/learn/01-first.md", "# First\n\nText.\n"),
+        ("content/learn/notes.txt", "not a page"),
+        ("content/project/01-start.md", "# Start `it`\n\nStep one.\n"),
+        ("content/project/02-more.md", "# More\n\nStep two.\n"),
+        ("content/guides/web.md", "# Web\n\nA guide.\n\n## Routes\n\nText.\n"),
+        ("content/guides/data.md", "# Data\n\nAnother guide.\n"),
+      ],
+      extra,
+    ),
+  )
+
+let sources: Sources.t = {specDir: "spec", docJson: "target/doc/doc.json"}
+
+let docSmall = (): string =>
+  switch Fs.readText("src/testdata/doc-small.json") {
+  | Ok(text) => text
+  | Error(_) => {
+    Test.fatal("cannot read src/testdata/doc-small.json: run the tests from site/web/")
+    ""
+  }
+  }
+
+// What a site needs besides `content/`: three spec files, `doc.json` and `public/`.
+let siteFiles = (extra: array<(string, string)>): Map.t<string, string> =>
+  Map.fromEntries(
+    Array.concat(
+      [
+        ("spec/overview.md", "# Overview\n\n## One\n\nText.\n"),
+        ("spec/reference.md", "# Reference\n\n## One\n\nText.\n"),
+        ("spec/stdlib.md", "# Library\n\n## One\n\nText.\n"),
+        ("target/doc/doc.json", docSmall()),
+        ("public/search.js", "run()"),
+      ],
+      Map.entries(files(extra)),
+    ),
+  )
+
+let slugs = (pages: result<array<Content.page>, string>): array<string> =>
+  switch pages {
+  | Ok(found) => found->Array.map(p => p.slug)
+  | Error(message) => [message]
+  }
+
+// ---- Reading the files ------------------------------------------------------
+
+let testTheNumberOrdersTheTourAndTheNameTheGuides = () => {
+  let (learn, _) = Fs.withMemory(files([]), () => Content.load("content", Content.Learn))
+  // 10 is after 2, as a number and not as text; `notes.txt` is not a page.
+  Test.equal(slugs(learn), ["first", "second", "last"])
+  let (guides, _) = Fs.withMemory(files([]), () => Content.load("content", Content.Guides))
+  Test.equal(slugs(guides), ["data", "web"])
+  let (project, _) = Fs.withMemory(files([]), () => Content.load("content", Content.Project))
+  Test.equal(slugs(project), ["start", "more"])
+  Ok()
+}
+
+let testATitleIsTheHeadingAndTheContentsAreTheTwos = () => {
+  let (learn, _) = Fs.withMemory(files([]), () => Content.load("content", Content.Learn))
+  let pages = learn->Result.getOr([])
+  let second = Content.find(pages, "second")
+  Test.equal(second->Option.map(p => p.title), Some("Second"))
+  Test.equal(
+    second->Option.map(p => p.entries->Array.map(e => e.title)),
+    Some(["First part", "Second part"]),
+  )
+  Test.equal(second->Option.map(p => p.entries->Array.map(e => e.id)), Some(["first-part", "second-part"]))
+  // The title is not among the blocks of the page.
+  Test.equal(second->Option.map(p => Array.length(p.blocks)), Some(6))
+  let (project, _) = Fs.withMemory(files([]), () => Content.load("content", Content.Project))
+  // Code in a heading is text in the title.
+  Test.equal(project->Result.getOr([])->Array.get(0)->Option.map(p => p.title), Some("Start it"))
+  Ok()
+}
+
+let readError = (extra: array<(string, string)>, group: Content.group): string => {
+  let (read, _) = Fs.withMemory(files(extra), () => Content.load("content", group))
+  switch read {
+  | Ok(_) => ""
+  | Error(message) => message
+  }
+}
+
+let testTwoFilesWithOneSlugStopTheBuildAndAreNamed = () => {
+  Test.equal(
+    readError([("content/learn/03-first.md", "# Again\n")], Content.Learn),
+    "content/learn: the files \"01-first.md\" and \"03-first.md\" both give the address \"first\"; rename one of them",
+  )
+  Ok()
+}
+
+let testAMistakeInANameSaysHowToWriteIt = () => {
+  Test.equal(
+    readError([("content/learn/intro.md", "# Intro\n")], Content.Learn),
+    "content/learn/intro.md: the name must start with the number that orders it; write NN-slug.md",
+  )
+  Test.equal(
+    readError([("content/learn/03-.md", "# Intro\n")], Content.Learn),
+    "content/learn/03-.md: the name has nothing after the number; write NN-slug.md",
+  )
+  Test.equal(
+    readError([("content/learn/03-Big Ideas.md", "# Intro\n")], Content.Learn),
+    "content/learn/03-Big Ideas.md: \"Big Ideas\" is not an address; use lower case letters, digits and \"-\" (big-ideas)",
+  )
+  Test.equal(
+    readError([("content/learn/03-project.md", "# Intro\n")], Content.Learn),
+    "content/learn/03-project.md: \"project\" is the address of the project (/learn/project); name the lesson otherwise",
+  )
+  // A step may be called `project`: it lives under /learn/project/.
+  Test.equal(readError([("content/project/03-project.md", "# The project\n")], Content.Project), "")
+  Ok()
+}
+
+let testAFileWithoutATitleIsNamed = () => {
+  Test.equal(
+    readError([("content/guides/empty.md", "Just text.\n")], Content.Guides),
+    "content/guides/empty.md: the file has no \"# title\" line; its title is the first # heading",
+  )
+  Ok()
+}
+
+let testAMissingFolderSaysWhichAndWhatItHolds = () => {
+  let (read, _) = Fs.withMemory(Map.make(), () => Content.load("content", Content.Project))
+  Test.equal(
+    read->Result.isError && (switch read {
+    | Error(message) => message
+    | Ok(_) => ""
+    }) == "cannot read content/project/ (no such folder); it holds the Markdown files of \"Project\"",
+    true,
+  )
+  Ok()
+}
+
+// ---- The pages ----------------------------------------------------------------
+
+let withFiles = (f: Http.router<string> => 'a): 'a => {
+  let (got, _) = Fs.withMemory(siteFiles([]), () => f(Site.router(sources)))
+  got
+}
+
+let get = (app: Http.router<string>, path: string) => Http.test(app, Http.Request.get(path))
+
+let testTheRoutesAnswerAndTheProjectIsNotALesson = () => {
+  withFiles(app => {
+    let learn = get(app, "/learn")->Http.Response.text
+    Test.equal(learn->String.includes("<h1>Learn</h1>"), true)
+    Test.equal(learn->String.includes(`<a href="/learn/first">First</a>`), true)
+    Test.equal(learn->String.includes(`<a href="/learn/project">the project</a>`), true)
+    // `/learn/project` is the project, and a lesson of another name is a lesson.
+    let project = get(app, "/learn/project")
+    Test.equal(project.status, 200)
+    Test.equal(project->Http.Response.text->String.includes("<h1>Project</h1>"), true)
+    Test.equal(get(app, "/learn/second").status, 200)
+    Test.equal(get(app, "/learn/project/more").status, 200)
+    Test.equal(get(app, "/guides/web").status, 200)
+    // An address with no file is a page that is not there.
+    Test.equal(get(app, "/learn/nothing").status, 404)
+    Test.equal(get(app, "/learn/project/nothing").status, 404)
+    Test.equal(get(app, "/guides/nothing").status, 404)
+    // The slug is the address, not the title.
+    Test.equal(get(app, "/learn/the-last-one").status, 404)
+  })
+  Ok()
+}
+
+let testALessonHasItsSideContentsAndNeighbours = () => {
+  withFiles(app => {
+    let html = get(app, "/learn/second")->Http.Response.text
+    Test.equal(html->String.includes("<title>Second (Learn) | Hex</title>"), true)
+    Test.equal(html->String.includes("<h1 id=\"second\">Second</h1>"), true)
+    // The side column: the tour, then its lessons; this one is the page.
+    Test.equal(html->String.includes(`<li><a href="/learn">Learn</a></li>`), true)
+    Test.equal(html->String.includes(`<a href="/learn/second" aria-current="page">Second</a>`), true)
+    // The contents of the page are its `##`.
+    Test.equal(html->String.includes(`<a href="#first-part">First part</a>`), true)
+    Test.equal(html->String.includes(`<h2 id="second-part">Second part</h2>`), true)
+    // Code of Hex is coloured, and a heading is not lowered.
+    Test.equal(html->String.includes(`<code class="language-hex">`), true)
+    Test.equal(html->String.includes(`<span class="tok-keyword">let</span>`), true)
+    // Before and after.
+    Test.equal(html->String.includes(`<a class="prev" rel="prev" href="/learn/first"><span>Previous</span>First</a>`), true)
+    Test.equal(html->String.includes(`<a class="next" rel="next" href="/learn/last"><span>Next</span>The last one</a>`), true)
+    // The first one goes back to the tour, the last has nothing after it.
+    let first = get(app, "/learn/first")->Http.Response.text
+    Test.equal(first->String.includes(`<a class="prev" rel="prev" href="/learn"><span>Previous</span>Learn</a>`), true)
+    let last = get(app, "/learn/last")->Http.Response.text
+    Test.equal(last->String.includes(`rel="next"`), false)
+    // A name in backticks that the library has is a link, as in a chapter.
+    Test.equal(last->String.includes(`<a href="/std/Option"><code>Option</code></a>`), true)
+    // The page is under "Learn" in the header... of the pages of the tour.
+    Test.equal(html->String.includes(`<main class="docs">`), true)
+  })
+  Ok()
+}
+
+let testTheGuidesHaveNoPageThatOpensThem = () => {
+  withFiles(app => {
+    // The first guide has nothing before it, the last nothing after it.
+    let first = get(app, "/guides/data")->Http.Response.text
+    Test.equal(first->String.includes("rel=\"prev\""), false)
+    Test.equal(first->String.includes("rel=\"next\""), true)
+    let html = get(app, "/guides/web")->Http.Response.text
+    Test.equal(html->String.includes("rel=\"prev\""), true)
+    Test.equal(html->String.includes("rel=\"next\""), false)
+    // The side column lists the guides by their file names: data, then web.
+    Test.equal(html->String.includes(`<li><a href="/guides/data">Data</a></li><li><a href="/guides/web" aria-current="page">Web</a></li>`), true)
+  })
+  Ok()
+}
+
+// ---- Search and build ------------------------------------------------------------
+
+let testTheSearchFindsLessonsStepsAndGuides = () => {
+  let found = Search.ofContent(Learnfiles.groups())
+  Test.equal(
+    found->Array.map(e => (e.kind, e.name, e.parent, e.url)),
+    [
+      ("lesson", "Hello", Some("Learn"), "/learn/hello"),
+      ("section", "Part", Some("Hello"), "/learn/hello#part"),
+      ("lesson", "Start", Some("Project"), "/learn/project/start"),
+      ("guide", "Web", Some("Guides"), "/guides/web"),
+    ],
+  )
+  Ok()
+}
+
+let testABrokenLinkInALessonStopsTheBuild = () => {
+  let (built, written) = Fs.withMemory(
+    siteFiles([("content/learn/01-first.md", "# First\n\nSee [the guide](/guides/nothing).\n")]),
+    () => Site.build(sources, "dist"),
+  )
+  Test.equal(built->Result.isError, true)
+  Test.equal(written->Map.keys->Array.some(name => String.startsWith(name, "dist/")), false)
+  Ok()
+}
+
+let testTheRealContentIsRead = () => {
+  switch Content.loadAll(Content.root) {
+  | Ok(all) => {
+    Test.equal(Array.length(all.learn) > 0, true)
+    Test.equal(Array.length(all.project) > 0, true)
+    Test.equal(Array.length(all.guides) > 0, true)
+  }
+  | Error(message) => Test.fatal(message)
+  }
+  Ok()
+}

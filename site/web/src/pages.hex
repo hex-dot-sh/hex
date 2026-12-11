@@ -191,6 +191,125 @@ pub let chapter = (api: Api.t, book: Spec.book, c: Spec.chapter): Html.t => {
   )
 }
 
+// The side column of a group of `content/`: the page that opens it (the tour
+// and the project have one), then its pages.
+let contentSide = (
+  group: Content.group,
+  pages: array<Content.page>,
+): array<(string, Routes.t)> => {
+  let first = switch Links.groupIndex(group) {
+  | Some(route) => [(Content.label(group), route)]
+  | None => []
+  }
+  Array.concat(
+    first,
+    pages->Array.map(p => (p.title, Links.page(group, p.slug))),
+  )
+}
+
+// The list of the pages of a group, numbered in the order they are read.
+let contentList = (group: Content.group, pages: array<Content.page>): Html.t =>
+  ol(
+    [class("chapters")],
+    pages
+    ->Array.map(
+      p =>
+        li([], [a([href(Http.href(Links.page(group, p.slug)))], [text(p.title)])]),
+    ),
+  )
+
+/** `/learn`: what the tour is, its lessons, and the way to the project. */
+pub let learn = (lessons: array<Content.page>, steps: array<Content.page>): Html.t =>
+  Layout.page(
+    ~title="Learn",
+    ~side=contentSide(Content.Learn, lessons),
+    ~here=Http.href(Routes.Learn),
+    [
+      h1([], [text("Learn")]),
+      p([], [text("Short lessons, one idea each, read in order.")]),
+      contentList(Content.Learn, lessons),
+      h2([], [text("Project")]),
+      p(
+        [],
+        [
+          text("Then build a small web app, one step at a time: "),
+          Layout.routeLink("the project", Routes.Project),
+          text(` has ${Array.length(steps)} steps.`),
+        ],
+      ),
+    ],
+  )
+
+/** `/learn/project`: the steps of the guided project. */
+pub let project = (steps: array<Content.page>): Html.t =>
+  Layout.page(
+    ~title="Project",
+    ~side=contentSide(Content.Project, steps),
+    ~here=Http.href(Routes.Project),
+    [
+      h1([], [text("Project")]),
+      p([], [text("Build a small web app, one step at a time.")]),
+      contentList(Content.Project, steps),
+      p([], [Layout.routeLink("Back to the lessons", Routes.Learn)]),
+    ],
+  )
+
+// The links to the pages on each side of page `i` of a group: the one before
+// the first is the page that opens the group, when it has one.
+let contentPager = (
+  group: Content.group,
+  pages: array<Content.page>,
+  i: int,
+): Html.t => {
+  let link = (kind: string, label: string, route: Routes.t) =>
+    a(
+      [class(kind), rel(kind), href(Http.href(route))],
+      [
+        span([], [text(if kind == "prev" { "Previous" } else { "Next" })]),
+        text(label),
+      ],
+    )
+  let before = if i == 0 {
+    switch Links.groupIndex(group) {
+    | Some(route) => [link("prev", Content.label(group), route)]
+    | None => []
+    }
+  } else {
+    switch Array.get(pages, i - 1) {
+    | Some(p) => [link("prev", p.title, Links.page(group, p.slug))]
+    | None => []
+    }
+  }
+  let after = switch Array.get(pages, i + 1) {
+  | Some(p) => [link("next", p.title, Links.page(group, p.slug))]
+  | None => []
+  }
+  nav([class("pager"), aria("label", "Pages")], Array.concat(before, after))
+}
+
+/** The page `p` of a group of `content/`: a lesson, a step or a guide. */
+pub let contentPage = (
+  api: Api.t,
+  group: Content.group,
+  pages: array<Content.page>,
+  p: Content.page,
+): Html.t => {
+  let i = Array.findIndex(pages, other => other.slug == p.slug)->Option.getOr(0)
+  Layout.page(
+    ~title=`${p.title} (${Content.label(group)})`,
+    ~side=contentSide(group, pages),
+    ~here=Http.href(Links.page(group, p.slug)),
+    ~contents=p.entries,
+    Array.concat(
+      Array.concat(
+        [title(1, p.id, p.heading)],
+        content(~shift=0, Autolink.blocks(api, p.blocks)),
+      ),
+      [contentPager(group, pages, i)],
+    ),
+  )
+}
+
 // What a module is, from where `hex doc --json` found it.
 let originLine = (origin: option<Api.origin>): array<Html.t> =>
   switch origin {

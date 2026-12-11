@@ -6,8 +6,15 @@ expression: "names.join(\"\\n\")"
 aurelle.css
 design/index.html
 docs/index.html
+guides/web/index.html
 index.html
 install/index.html
+learn/hello/index.html
+learn/index.html
+learn/project/first-page/index.html
+learn/project/index.html
+learn/project/start/index.html
+learn/values/index.html
 overview/compiler-performance-and-tooling/index.html
 overview/concurrency/index.html
 overview/errors/index.html

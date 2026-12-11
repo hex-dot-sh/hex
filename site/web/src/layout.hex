@@ -74,6 +74,8 @@ let sectionOf = (here: string): Routes.t =>
     Routes.StdIndex
   } else if here->String.startsWith("/reference") {
     Routes.Reference
+  } else if here->String.startsWith("/learn") {
+    Routes.Learn
   } else {
     Routes.Docs
   }

@@ -4,4 +4,4 @@ the pages have broken links or repeated ids:
   /overview/first: "no such file" -> /missing.css: no page or file of the site has this address
   /overview/first: "no such heading" -> /reference/2-types#nope: /reference/2-types has no element with the id "nope"
   /stdlib/1-principles: "one that is wrong" -> /stdlib/2-principles: no page or file of the site has this address
-5 broken links in 20 pages; nothing was written
+5 broken links in 25 pages; nothing was written

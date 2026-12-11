@@ -12,6 +12,11 @@
 // install Hex, from `content/install.md` (WEB12). `/design` shows every component of the
 // design system (WEB9), and `/aurelle.css` is its style sheet, with the
 // site's own rules; like `search.json`, it is a file, not a page.
+//
+// `/learn` is the tour and `/learn/:lesson` one lesson of it;
+// `/learn/project` and `/learn/project/:step` are the guided project; a guide
+// to one area of the library is `/guides/:area` (LRN1, D304 (b)). Their text
+// is in `content/` (`Content`).
 
 /** The routes of the site. */
 @deriving(Http.Route)
@@ -30,4 +35,9 @@ pub type t =
   | @Http.Route.get("/std") StdIndex
   | @Http.Route.get("/std/all") StdAll
   | @Http.Route.get("/std/:name") Std({name: string})
+  | @Http.Route.get("/learn") Learn
+  | @Http.Route.get("/learn/project") Project
+  | @Http.Route.get("/learn/project/:step") ProjectStep({step: string})
+  | @Http.Route.get("/learn/:lesson") Lesson({lesson: string})
+  | @Http.Route.get("/guides/:area") Guide({area: string})
   | @Http.Route.get("/search.json") SearchJson
