@@ -2206,6 +2206,87 @@ F6 butuh FV13 (perintah `hex verify`), FV7 (fungsi `verify...`
 ditemukan), FV14 (a) dan FV5. Ia bukan syarat selesai rencana ini
 (D267 (q)).
 
+### F7. Sesudah pemakai nyata pertama (diusulkan 2026-12-11, belum disetujui)
+
+Dari cek "Kapan selesai" dan percobaan contoh-mail di atas `Formal`
+(bagian "Cek "Kapan selesai" dan contoh-mail", nomor temuan di sana).
+FV30 sampai FV32 menutup butir "Kapan selesai" yang belum terpenuhi;
+sisanya dari contoh-mail. Yang butuh keputusan ditanyakan di D340.
+Pembanding tiap tugas yang menyebut contoh-mail: salinan model
+2026-12-08, tulisan tangan (`orig/`) dan `Formal` (`formal/`, dengan
+`RUN.md` dan `mutants-formal.mjs`), di
+`target/small-email-formal-2026-12-11.tar.gz` worktree `formal-verify`
+(tidak di-commit: kode proyek lain).
+
+contoh-mail memakai `Formal` sejak 2026-12-11 (commit `fa90ed8` di
+sana, disetujui Damaera): `Check.hex` dan `main.hex` dihapus,
+`pnpm spec:check` memakai `hex test` dan lolos dalam 6 menit dengan
+Hex `51e8927` di `~/.hex/bin` (hasil mutasi sama per mutan). Matriks
+bug tidak lagi diperiksa sampai 12 langkah, tetapi sampai pelanggaran
+terdalam tiap bug.
+
+- [ ] **FV30: Linux untuk `Formal`.** Test `formal` (`crates/hex-cli/
+  tests/formal.rs`, termasuk kedua contoh dengan kedua backend) di
+  Linux arm64 (`--quick`, Docker) dan x86-64. Bukti: run Linux terakhir
+  2026-12-04, sebelum FV20c (SQLite dan gerbang `follow`), FV8, FV13b
+  dan FV16c (task paralel); x86-64 belum pernah. Cek: test `formal`
+  lolos di keduanya.
+- [ ] **FV31: Satu perubahan produk nyata lewat `change` dan `apply`,
+  di-commit.** Tempatnya D340 (a). Bukti: di repo hanya 003 dan 004,
+  keduanya tanpa fakta yang berubah. Cek: file perubahan di
+  `spec/archive/`, perbandingan fakta `apply` yang tidak kosong dan
+  semuanya disebut butir file itu, tidak ada aturan lama yang berubah
+  tanpa butir Ubah, `hex test` lolos.
+- [ ] **FV32: `hex test` menolak `Formal` di file biasa,** seperti `hex
+  build` (dan `Test`, `Bench`, `Fuzz`, yang sama celahnya). Bukti: file
+  `Use.hex` yang memanggil `Formal.verify` lolos `hex test`, ditolak
+  `hex build`. Cek: snapshot pesan yang sama dengan `hex build`.
+- [ ] **FV33: Run yang hijau tidak mencetak masalah yang diharapkan**
+  (D340 (b)). Bukti: 1.127 baris untuk `ok prototype 2 tests`. Cek:
+  `hex test` contoh-mail yang lolos mencetak baris ringkasan `Formal`
+  saja (D267 (p)); test yang gagal tetap mencetak semuanya.
+- [ ] **FV34: Cache build release** untuk `hex test -release` dan `hex
+  verify --release`. Bukti: 45–62 detik build LLVM di setiap run
+  contoh-mail, juga tanpa perubahan sumber; `hex verify --release` 117
+  detik. Cek: run kedua tanpa perubahan tidak membangun ulang (waktu
+  build di bawah 2 detik), dan perubahan satu file membangun ulang.
+- [ ] **FV35: Laporan yang diharapkan bermasalah** (D340 (c)). Bukti:
+  matriks 21 bug hanya di `test...` dan README. Cek: matriks contoh-mail
+  sebagai pemeriksaan model yang hijau kalau dan hanya kalau aturan dan
+  jejak terpendeknya sesuai; muncul di `hex verify` dan `--json`.
+- [ ] **FV36: Aksi yang tidak pernah diterima** (D340 (d), mengubah
+  D267 (m)). Bukti: peringatan untuk tiga aksi bug di setiap run hijau,
+  dan 40 saksi `never_*` beserta `covered` dan `name`. Cek: model
+  contoh-mail tanpa saksi `never_*` menangkap mutan yang sama (116 dari
+  137, sama per mutan) dan run hijaunya tanpa peringatan.
+- [ ] **FV37: Kolom tampilan** (D340 (e), mengubah D267 (z)). Bukti:
+  tampilan `sending` contoh-mail 11 kolom, 8 di antaranya
+  `BounceSpike`/`ComplaintSpike` per mailbox. Cek: tampilan itu 5 kolom;
+  golden contoh tidak berubah kecuali yang disebut keputusannya.
+- [ ] **FV38: Bagian Actions pemain untuk model besar.** Aksi yang
+  diterima di atas; kelompok yang semuanya ditolak dilipat (`<details>`)
+  dengan jumlah dan error-nya. Bukti: 164 aksi per keadaan, 27 baris
+  `AcceptInvite`. Cek: snapshot pemain contoh `order`, dan halaman
+  contoh-mail di browser.
+- [ ] **FV39: Jejak yang terbaca untuk keadaan besar.** Baris `state:`
+  satu field per baris kalau melewati 80 kolom (seperti pemain). Bukti:
+  sekitar 900 karakter per baris di contoh-mail. Cek: snapshot jejak;
+  golden contoh hanya berubah di baris itu.
+- [ ] **FV40: Skill dari contoh-mail.** `reference.md` dan `model.md`:
+  run dalam lewat variabel lingkungan dan `-run`; pola aturan yang hanya
+  untuk langkah yang diterima (kalau D340 (f) = (A)); matriks bug
+  (sesudah FV35); uji mutasi yang membaca `hex verify --json`, dengan
+  skripnya; `Formal.sample` bukan pengganti `verify` (B13 tidak
+  ketemu). Cek: dibaca dan diikuti satu agen baru pada contoh `order`.
+- [ ] **FV41: `hex fmt` memotong klausa `where`** yang membuat baris
+  lewat 80 kolom. Bukti: dicoba 2026-12-11, baris 81 dan 87 kolom
+  dibiarkan. Cek: test format, idempoten.
+
+**FV28 tidak dikerjakan sekarang.** Pemain lewat server sudah jalan
+untuk 387 ribu keadaan, dan model nyata terkecil yang berguna (233 ribu
+keadaan di 10 langkah, 56 ribu dengan simetri) jauh di atas "35 ribu
+muat" yang dibayangkan FV28. Tetap menyusul kalau diminta.
+
 ## Temuan dari sketsa
 
 - **Jumlah keadaan turun saat bug diperbaiki** (JsonStore: 140 ribu, 75
@@ -2334,6 +2415,112 @@ semuanya sesuai usulan (D267 (k) sampai (o), tabel di "Keputusan"):
    verify` selalu release) diganti sebelum ditanyakan: uji mutasi
    contoh-mail bergantung pada build debug yang 0,4 detik.
 
+## Cek "Kapan selesai" dan contoh-mail di atas `Formal` (2026-12-11)
+
+Dijalankan di cabang `formal-verify` (51e8927) dengan `hex` debug yang
+dibangun di sana; angka release memakai runtime release yang dibangun
+2026-12-10 22:14 di checkout utama (sumber runtime tidak berubah sejak
+2026-12-04). Mesin dipakai sesi lain (load 10 sampai 70); angka waktu
+yang dibandingkan diambil berpasangan pada load sekitar 10.
+
+**"Kapan selesai":**
+
+| Butir | Hasil | Bukti |
+| --- | --- | --- |
+| `Formal` bawaan, spec, doc comment, contoh, hanya di file test | sebagian | spec stdlib §7; 12 nama `pub` punya doc comment, contohnya `hex ignore` (tidak dijalankan). `hex build` menolak `Formal` di file biasa ("`Formal` is only available in `.test.hex` files"); `hex test` menerimanya tanpa error, seperti `Test` |
+| Aturan yang dilanggar menggagalkan `hex test`, jejak terpendek, batas selalu tercetak | terpenuhi | penghitung yang sengaja salah: `rule "at most 3" is broken after 4 steps`, selisih per langkah, `replay:`, `--- FAIL`, status 1; setiap baris ringkasan menyebut keadaan, langkah dan kedalaman |
+| `hex verify`: halaman dan bentuk mesin | terpenuhi | `order`: 3 halaman (aturan, saksi, arti, tabel, diagram, batas), `--json` versi 1; `ok order 3 model checks, no problems` |
+| Dua contoh, kedua backend, macOS dan Linux, test e2e | sebagian | macOS: `order` 12 test (debug 6,0 detik, `-release` 1,0), `jsonstore` 11 test (2,0 detik); `formal_examples_pass_with_both_backends` lolos (65 detik). Linux: tercatat hanya arm64, dua kali pada 2026-12-04 (FV13, FV22/23); sesudah FV20c, FV8, FV13b dan FV16c tidak ada run Linux, dan x86-64 tidak pernah |
+| Satu perubahan produk nyata lewat `change` dan `apply` | sebagian | di repo hanya 003 (efek membawa id, perbandingan fakta kosong) dan 004 (dunia dari tipe, tanpa fakta berubah); 001 dan 002 ditulis FV6 sebelum skill ada. Perubahan produk sungguhan lewat skill (membatalkan pesanan yang sudah dibayar, FV18; tiket, FV20) hanya di salinan, tidak di-commit |
+
+**contoh-mail** (`apps/prototype/spec/` disalin ke luar kedua repo; model
+2026-12-08: 27 aturan, 108 saksi, 21 bug, 137 mutan). `Check.hex` dan
+`main.hex` dihapus; `Prototype.hex` hanya kehilangan `check` dan mendapat
+`@deriving(Symmetry)` (16 tipe) dan `@deriving(Values)` (6 tipe); file
+test 121 menjadi 240 baris (dengan pilihan lewat variabel lingkungan,
+simetri, dunia dari tipe dan sampel).
+
+| Pemeriksaan | Tulisan tangan | `Formal` |
+| --- | --- | --- |
+| `hex test` debug (10 langkah dengan `reads`, lalu 21 bug) | 387.215 keadaan, 19.328.930 langkah; 74,6 detik, 670 MB; 1 baris keluaran | hitungan sama; 52,7 detik, 627 MB; 1.127 baris keluaran |
+| Sama, dengan `~symmetry` (PA–PC, Mb1–Mb3, A dan B) | | 56.254 kelas; 18,5 detik, 137 MB; aturan, saksi dan matriks sama |
+| Release, 10 langkah | 233.151 keadaan, 11.851.106 langkah; 5,7–5,8 detik, 176 MB | sama; 4,4–5,1 detik dengan 1 task, 3,5–4,2 dengan 4; 173 dan 201 MB |
+| Release, 12 langkah | 1.307.125 keadaan, 69.987.838 langkah; 36,0–36,8 detik, 900–916 MB | sama; 25,6–30,2 detik dengan 1 task, 25,5–28,4 dengan 4; 896–914 dan 1.019 MB |
+| Release, 12 langkah, `~symmetry` | | 115.955 kelas; 3,5 detik, 117 MB |
+| Setiap keadaan | tidak muat: berhenti di 3 juta keadaan, habis sampai 13 langkah; 155 detik, 2,0 GB | dengan `~symmetry` juga tidak: `TooManyStates` di 3 juta kelas, habis sampai 18 langkah; 192 detik, 4,3 GB (1,45 KB per kelas, lawan 0,66 KB per keadaan) |
+| 21 bug, aturan dan jejak terpendek | tabel README | sama untuk ke-21 (`Test.equal`), juga dengan `~symmetry`; hitungan 9 bug yang dibandingkan sama persis |
+| Uji mutasi, 10 langkah | 116 dari 137 mati, 522 detik | 116 dari 137, sama per mutan (aturan dan panjang); 554 detik pada load lebih tinggi |
+| Build release | `hex build --release` sekali (22 detik), lalu `./prototype` berkali-kali | setiap `hex test -release` 45–62 detik build LLVM; `hex verify --release` 12 langkah 117 detik |
+| `hex verify` | tidak ada | debug 23 detik, 248 baris, 4 tampilan; `--json` 17 KB |
+| `hex verify --play` | tidak ada | siap 28 detik; halaman 1–35 KB, tab Problems 153 KB dalam 0,2 detik |
+| `Formal.sample` (2000 jalan, 30 langkah) | tidak ada | B5 (9 langkah, terpendek 9), B17 (12, terpendek 10), B20 (9, 9); B13 (10) tidak ketemu |
+
+Yang kurang, janggal atau lambat (bukti dari run di atas; nomor tugas di
+F7):
+
+1. **Run yang hijau mencetak 1.127 baris.** Setiap `Formal.verify` di
+   matriks bug mencetak masalah yang memang diharapkan, dengan jejak dan
+   keadaan utuh, walaupun test-nya lolos. Tulisan tangan: satu baris.
+   (FV33, D340 (b))
+2. **Build release tidak di-cache.** Run dalam yang dulu satu perintah
+   (`./prototype fixed 12`) sekarang build LLVM ulang tiap kali.
+   Parameter (`fixed 12`, `bug B5 12`) menjadi variabel lingkungan
+   (`DEPTH`, `SYMMETRY`, `READS`, `WORLD`). (FV34)
+3. **Matriks bug bukan pemeriksaan model.** Laporan yang memang berisi
+   masalah hanya bisa diuji di fungsi `test...`, jadi matriks yang
+   ditulis tangan di README tidak muncul di `hex verify`, `--json` atau
+   pemain. (FV35, D340 (c))
+4. **Peringatan aksi yang tidak pernah diterima** menyebut
+   `PreviewAsInvitee`, `FlipToAdminViaSignup` dan `OpenMessageByUrl` di
+   setiap run yang hijau dan di halaman: ketiganya memang hanya diterima
+   saat bug-nya dipasang. Sebaliknya, karena peringatan tidak
+   menggagalkan, model tetap butuh 40 saksi `never_*`, daftar `covered`
+   dan fungsi `name` (sekitar 90 baris) untuk hal yang sama. (FV36, D340
+   (d))
+5. **Aturan langkah hanya untuk langkah yang diterima** harus dibungkus:
+   `Formal` memberi `result`, pemeriksa tulisan tangan memberi keadaan
+   sesudah. 17 aturan dan 60 saksi memakai satu fungsi pembungkus 10
+   baris. (D340 (f))
+6. **`option` tidak bisa diteruskan ke argumen `=?`** (`~maxDepth?` error
+   parse): "semua keadaan" ditulis `~maxDepth=1000000`, dan panggilan
+   `Formal.verify` ditulis dua kali (dengan dan tanpa `~symmetry`).
+   Soal bahasa, bukan `Formal`. (D340 (g))
+7. **Kolom tampilan dipecah per id:** `BounceSpike Mb0` sampai `Mb3`
+   menjadi 8 kolom yang bisa 2 (celah (2) FV27b, sekarang di model
+   nyata). (FV37, D340 (e))
+8. **Bagian Actions pemain** mendaftar 164 aksi per keadaan, kebanyakan
+   ditolak; `AcceptInvite` saja 27 baris. (FV38)
+9. **Baris `state:` di jejak** satu baris sekitar 900 karakter; baris
+   `replay:` memakai `~init, ~step`, padahal `step` model ini dibungkus.
+   (FV39)
+10. **Memori dengan `~symmetry`** 2,2 kali per kelas dibanding tulisan
+    tangan per keadaan, dan model yang diperluas tidak muat untuk run
+    setiap keadaan. Syarat penundaan sidik jari (FV16, "model yang
+    kehabisan memori dengan simetri") secara harfiah terpenuhi, tetapi
+    pemilik model tidak menjalankan run itu lagi sejak 2026-12-03.
+    (D340 (h))
+11. **Paralel tidak menolong di 12 langkah** (25,5 lawan 25,6 detik,
+    +100 MB): biaya hitungan referensi closure aturan (FV16c). Pekerjaan
+    runtime, bukan rencana ini.
+12. **`Formal.sample` bukan pengganti:** B13 tidak ketemu. (FV40)
+13. **Pemeriksaan tulisan tangan bisa, `Formal` tidak:** dijalankan
+    sebagai program biasa dengan argumen (dari `main.hex`); uji mutasi
+    membaca keluarannya. Versi `Formal` membaca teks `hex test`
+    (`rule "x" is broken after N`); `hex verify --json` akan lebih kokoh.
+    (FV40)
+14. **Dua temuan FV20:** `hex fmt` masih tidak memotong klausa `where`
+    (dicoba: baris 81 dan 87 kolom dibiarkan; FV41). `~canon` yang
+    menamai ulang masih tidak dideteksi, tetapi sekarang ada jalan yang
+    benar (`~symmetry`, FV16b) dan spec melarangnya; tidak ada tugas.
+15. **Di luar `Formal`:** `name` di model punya lengan `| Downgrade |
+    Pay(_)` sesudah `| Downgrade`, dan compiler tidak memperingatkan
+    alternatif pola yang tidak tercapai.
+
+Yang lancar: `Formal.values` dengan saringan enam baris memberi dunia
+yang sama (hitungan sama); `Formal.symmetric` jalan tanpa masalah
+`Symmetry` pada bug mana pun; halaman, JSON dan pemain cukup cepat untuk
+387 ribu keadaan.
+
 ## Urutan dan ketergantungan
 
 - **FV1 selesai, dan rencana ini disetujui 2026-12-04.** FV2 sampai FV6
@@ -2350,6 +2537,10 @@ semuanya sesuai usulan (D267 (k) sampai (o), tabel di "Keputusan"):
   keluaran untuk mesin; FV17 boleh lebih awal.
 - **F6 sesudah FV13 dan FV14 (a),** jadi sekarang bisa dimulai. FV21
   sudah dijawab.
+- **F7 (diusulkan 2026-12-11) menunggu persetujuan dan D340.** FV30,
+  FV32, FV34, FV38, FV39 dan FV41 tidak butuh keputusan dan boleh
+  sejajar kecuali FV32 dan FV41 (keduanya di `hex-syntax`/`hex-types`,
+  wilayah sesi M7). FV40 terakhir, sesudah FV35 dan FV36.
 
 ## Tidak termasuk
 

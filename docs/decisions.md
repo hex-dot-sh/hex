@@ -13156,3 +13156,77 @@ Masih di sini (2026-11-14):
   render saat jalan. Kalau dialek ketiga (MySQL) masuk rencana, (b)
   ditanyakan lagi dengan angka `bench/db`. Tidak ada kode di T415.
 - **Status:** terbuka (2026-12-10), ditanyakan bersama laporan F2.
+
+## [2026-12-11] D340. `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`; D267)
+
+Nomor: D337 yang terakhir di file ini, D338 sudah dipakai cabang T416.
+Konteks: cek "Kapan selesai" dan contoh-mail dipindah ke `Formal` di
+salinan (2026-12-11; angka dan temuan bernomor di `docs/plan-formal.md`,
+bagian "Cek "Kapan selesai" dan contoh-mail"). Hitungan, aturan, saksi,
+matriks 21 bug dan uji mutasi (116 dari 137, sama per mutan) sama
+dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
+
+- **(a) Perubahan produk nyata untuk "Kapan selesai" (FV31).** (A) Di
+  contoh `order`, diulang dari uji FV18 ("a paid order may be cancelled
+  until it ships, money back"), di-commit dengan file perubahannya. (B)
+  Di contoh-mail, sesudah ia pindah ke `Formal`, oleh sesi di repo itu.
+  (C) Keduanya. Usul: (A) sekarang, (B) kalau contoh-mail pindah:
+  repo itu sedang dipakai sesi lain, dan (A) cukup untuk butirnya.
+- **(b) Keluaran run yang hijau (FV33).** Matriks bug mencetak 1.127
+  baris di `hex test` yang lolos. (A) Runner menahan keluaran tiap test
+  dan mencetaknya hanya kalau test itu gagal, kecuali baris ringkasan
+  `Formal` (yang sudah dibayangkan D267 (p), dan sesuai bantuan `hex
+  test`: "Only failures are printed"); berlaku untuk semua test. (B)
+  Hanya `Formal`: masalah dicetak oleh fungsi `verify...` dan saat test
+  gagal; `Formal.verify` di dalam `test...` mencetak ringkasannya saja.
+  (C) Tetap. Usul: (A); `-v` tetap mencetak semuanya.
+- **(c) Laporan yang diharapkan bermasalah (FV35).** (A) `~expect` di
+  `Formal.verify`: `[(aturan, panjang jejak terpendek)]`; laporannya
+  hijau kalau tepat aturan itu yang patah dengan panjang itu, dan
+  halaman serta JSON menulis "broken after 3 steps, as expected". Jadi
+  matriks bug adalah 21 fungsi `verify...` (atau satu per bug lewat
+  `Test.run`). (B) Tetap di `test...` dengan `Formal.problems`, dan
+  skill menunjukkan polanya; matriks tidak ada di halaman. Usul: (A):
+  satu argumen, dan tabel bug yang sekarang ditulis tangan di README
+  contoh-mail lahir dari halaman.
+- **(d) Aksi yang tidak pernah diterima (FV36; mengubah D267 (m)).**
+  Hari ini peringatan, tidak menggagalkan. contoh-mail tetap menulis 40
+  saksi `never_*` (dengan `covered` dan `name`, sekitar 90 baris) supaya
+  gagal, dan peringatannya muncul untuk tiga aksi yang memang hanya ada
+  saat bug dipasang. (A) `~neverAccepted=["PreviewAsInvitee", ...]`:
+  konstruktor yang boleh tidak pernah diterima; yang lain dan tidak
+  pernah diterima menjadi masalah (jenis baru, atau `ReachMove` dengan
+  nama konstruktornya). (B) Seperti (A), tetapi tetap peringatan, hanya
+  yang disebut tidak diperingatkan. (C) Tetap. Usul: (A); run dengan
+  `~maxDepth` kecil tetap bisa memberi daftar itu.
+- **(e) Kolom tampilan (FV37; mengubah D267 (z)).** Konstruktor tanpa
+  muatan di dalam muatan aksi bisa aksi (`Checkout` di
+  `Browser OnOrder Checkout`) atau id (`Mb0` di `BounceSpike Mb0`);
+  dari teks `Show` keduanya sama. (A) `~column: 'a => string` di
+  `Formal.verify`: nama kolom sebuah aksi; tanpa itu seperti sekarang.
+  (B) Konstruktor tanpa muatan di dalam muatan tidak dihitung, kecuali
+  yang terakhir dan satu-satunya di posisinya (aturan teks, lebih
+  rapuh). (C) Tetap. Usul: (A).
+- **(f) Aturan atas langkah yang diterima.** `~moves` dan `~reachMove`
+  menerima `result`; contoh-mail membungkus 17 aturan dan 60 saksi
+  dengan satu fungsi 10 baris, contoh `order` dan `jsonstore` menulis
+  `| Error(_) => true` di tiga aturan. (A) Tanpa nama baru: pola itu
+  ditulis di skill (FV40). (B) `Formal.accepted(rules)` dan
+  `Formal.acceptedWitness(rules)` (dua nama baru di daftar D267 (b)).
+  Usul: (A).
+- **(g) Meneruskan `option` ke argumen `=?` (bahasa).** `~maxDepth?`
+  adalah error parse, jadi kode yang memilih batas saat jalan menulis
+  `~maxDepth=1000000` dan memanggil `Formal.verify` dua kali untuk
+  `~symmetry` ada atau tidak. ReScript punya `~maxDepth=?depth`. (A)
+  Calon fitur bahasa, dicatat untuk milestone berikut, bukan F7. (B)
+  Sekarang. (C) Tidak. Usul: (A).
+- **(h) Run setiap keadaan pada model yang besar.** Model contoh-mail
+  yang diperluas tidak muat: tulisan tangan berhenti di 3 juta keadaan
+  (13 langkah, 2,0 GB), `Formal` dengan `~symmetry` di 3 juta kelas (18
+  langkah, 4,3 GB, 1,45 KB per kelas). Syarat penundaan sidik jari (FV16)
+  terpenuhi secara harfiah, tetapi run itu tidak dipakai pemilik model
+  sejak 2026-12-03, dan pemeriksaan hariannya 10 sampai 12 langkah. (A)
+  Tetap ditunda sampai ada aturan produk yang butuh run setiap keadaan;
+  angkanya dicatat. (B) Mulai sekarang: memori per kelas `~symmetry`
+  dulu (kunci dan keadaan disimpan berdua), lalu sidik jari. Usul: (A).
+- **Status:** terbuka (2026-12-11), ditanyakan bersama usulan F7.
