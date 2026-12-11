@@ -10,7 +10,9 @@
 //! A Cranelift build keeps its compiled functions in
 //! `target/cache/<binary>` at the program's root, the package's directory
 //! or the file's, and a rebuild compiles only the functions that changed
-//! (T95, D69).
+//! (T95, D69). A `--release` build keeps the object of its last build in
+//! `target/cache/<binary>-release` and takes it when the program is the
+//! same (FV34).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -46,7 +48,9 @@ that Cargo crate and links it; `src/native.hex` is the generated bindings.
 
 A build without `--release` keeps what it compiled in `target/cache/`, in
 the package's directory or the file's, and the next build compiles only
-the functions that changed. Deleting `target/` is always safe.
+the functions that changed. A `--release` build keeps the program it
+compiled there too, and compiles it again only when the program changed.
+Deleting `target/` is always safe.
 
 In a workspace (a `hex.toml` with `[workspace]`), `hex build` in the root
 builds every member that has `src/main.hex`, each binary in its member's
@@ -608,7 +612,14 @@ pub(crate) fn emit_for(
             };
             object
         }
-        Opt::Speed => release_object(program, stem, target)?,
+        Opt::Speed => {
+            let path = if target.native {
+                cache_path(root, &format!("{stem}-release"))
+            } else {
+                cache_path(root, &format!("{stem}-release-{}", target.name()))
+            };
+            release_cached(program, stem, target, &path)?
+        }
     };
     let temp = cli::TempDir::new("hex-build")
         .map_err(|e| format!("cannot create a temporary directory: {}", cli::io_text(&e)))?;
@@ -621,6 +632,118 @@ pub(crate) fn emit_for(
         )
     })?;
     crate::link::link(target, &object_path, &runtime, natives, output)
+}
+
+/// The object of a `--release` build through the cache at `path` (FV34):
+/// LLVM compiles the whole program at once, so the cache keeps the object
+/// of the last build, with a key of the program after lowering, the
+/// binary's name, the target and this `hex` executable. A build whose key
+/// is the same takes the object as it is; any other compiles it again and
+/// writes the cache.
+fn release_cached(
+    program: &hex_codegen::ir::Program,
+    stem: &str,
+    target: Target,
+    path: &Path,
+) -> Result<Vec<u8>, String> {
+    let key = release_key(program, stem, target);
+    if let Some(object) = (std::fs::read(path).ok()).and_then(|bytes| cached_object(bytes, &key)) {
+        release_stats(stem, false);
+        return Ok(object);
+    }
+    let object = release_object(program, stem, target)?;
+    release_stats(stem, true);
+    if let Err(e) = write_release_cache(path, &key, &object) {
+        eprintln!(
+            "hex: cannot write the build cache `{}`: {}; the next build \
+             compiles everything again",
+            path.display(),
+            cli::io_text(&e)
+        );
+    }
+    Ok(object)
+}
+
+/// The start of a release cache file, with the format's version.
+const RELEASE_MAGIC: &[u8; 8] = b"HEXRELO1";
+
+type ReleaseKey = [u8; 16];
+
+/// The object in a release cache file `bytes` when it was written with
+/// `key`.
+fn cached_object(mut bytes: Vec<u8>, key: &ReleaseKey) -> Option<Vec<u8>> {
+    let head = RELEASE_MAGIC.len() + key.len();
+    if bytes.len() <= head || &bytes[..8] != RELEASE_MAGIC || &bytes[8..head] != key {
+        return None;
+    }
+    Some(bytes.split_off(head))
+}
+
+/// Writes the release cache through a rename, so that a build that stops
+/// halfway leaves the old file.
+fn write_release_cache(path: &Path, key: &ReleaseKey, object: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut bytes = Vec::with_capacity(RELEASE_MAGIC.len() + key.len() + object.len());
+    bytes.extend_from_slice(RELEASE_MAGIC);
+    bytes.extend_from_slice(key);
+    bytes.extend_from_slice(object);
+    let temp = path.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&temp, bytes)?;
+    std::fs::rename(&temp, path)
+}
+
+/// The key of a release build: two independent 64-bit hashes of the
+/// program's lowered form, the binary's name, the target, and the
+/// version, size and time of this `hex`, so that a `hex` built again with
+/// another backend does not take an object of the old one.
+fn release_key(program: &hex_codegen::ir::Program, stem: &str, target: Target) -> ReleaseKey {
+    use std::fmt::Write as _;
+    use std::hash::Hasher;
+
+    struct Feed([std::hash::DefaultHasher; 2]);
+    impl std::fmt::Write for Feed {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            for hasher in &mut self.0 {
+                hasher.write(s.as_bytes());
+            }
+            Ok(())
+        }
+    }
+    let mut feed = Feed([
+        std::hash::DefaultHasher::new(),
+        std::hash::DefaultHasher::new(),
+    ]);
+    // Different starts make the two hashes independent.
+    feed.0[1].write(b"second");
+    let exe = std::env::current_exe()
+        .and_then(std::fs::metadata)
+        .ok()
+        .map(|m| (m.len(), m.modified().ok()));
+    let _ = write!(
+        feed,
+        "hex {} {exe:?}\0{stem}\0{}\0{}\0{program:?}",
+        env!("CARGO_PKG_VERSION"),
+        target.name(),
+        target.native
+    );
+    let [a, b] = feed.0.map(|h| h.finish());
+    let mut key = [0; 16];
+    key[..8].copy_from_slice(&a.to_le_bytes());
+    key[8..].copy_from_slice(&b.to_le_bytes());
+    key
+}
+
+/// With `HEX_BUILD_STATS` set, says whether a `--release` build compiled
+/// the program or took it from the cache.
+fn release_stats(stem: &str, compiled: bool) {
+    if std::env::var_os("HEX_BUILD_STATS").is_some() {
+        match compiled {
+            true => eprintln!("hex: {stem}: compiled with LLVM"),
+            false => eprintln!("hex: {stem}: taken from the release cache"),
+        }
+    }
 }
 
 /// Why `--release` fails in a `hex` built without LLVM (D60).

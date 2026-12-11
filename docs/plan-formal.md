@@ -2245,11 +2245,35 @@ terdalam tiap bug.
   (D340 (b)). Bukti: 1.127 baris untuk `ok prototype 2 tests`. Cek:
   `hex test` contoh-mail yang lolos mencetak baris ringkasan `Formal`
   saja (D267 (p)); test yang gagal tetap mencetak semuanya.
-- [ ] **FV34: Cache build release** untuk `hex test -release` dan `hex
+- [x] **FV34: Cache build release** untuk `hex test -release` dan `hex
   verify --release`. Bukti: 45–62 detik build LLVM di setiap run
   contoh-mail, juga tanpa perubahan sumber; `hex verify --release` 117
   detik. Cek: run kedua tanpa perubahan tidak membangun ulang (waktu
   build di bawah 2 detik), dan perubahan satu file membangun ulang.
+
+  Catatan hasil FV34 (2026-12-11): build `--release` (juga `hex build
+  --release`) menyimpan objek LLVM build terakhirnya di
+  `target/cache/<binary>-release` (`-<target>` untuk target lain), dengan
+  kunci dua hash 64-bit atas bentuk program sesudah lowering (teks
+  `Debug` IR), nama binary, target, dan versi, ukuran dan waktu
+  executable `hex` (supaya `hex` yang dibangun ulang tidak memakai objek
+  lama). Kunci sama: objek dipakai apa adanya, lalu hanya link. File
+  ditulis lewat rename; file rusak atau dari format lain dihitung tidak
+  ada. `HEX_BUILD_STATS` menyebut "compiled with LLVM" atau "taken from
+  the release cache". Bantuan `hex build` menyebutnya.
+  - **contoh-mail** (salinan 2026-12-11, `hex` release dari cabang ini,
+    `DEPTH=1 READS=0 hex test -release -run verifyFixedDesign`, load
+    sekitar 7): run pertama 35,9 detik (build LLVM), run kedua dan
+    ketiga 0,74 dan 0,71 detik seluruhnya; satu baris ditambah di
+    `Prototype.hex` membangun ulang ("compiled with LLVM", 36,0 detik
+    dengan `hex` debug). `DEPTH=12` dari cache: 22,0 detik seluruhnya,
+    21,3 di antaranya pemeriksaan. Cache `-test` dan `-verify` terpisah
+    (4,3 dan 4,0 MB).
+  - **Test:** `rebuilds_use_the_build_cache` (e2e) kini juga di run
+    release (`HEX_E2E_RELEASE`): file cache, binary sama dari cache,
+    pesan stats, modul berubah dibangun ulang, cache rusak diabaikan;
+    `hex_verify_writes_the_page_of_each_model_check` (formal): `hex
+    verify --release` kedua memakai cache dengan halaman yang sama.
 - [ ] **FV35: Laporan yang diharapkan bermasalah** (D340 (c)). Bukti:
   matriks 21 bug hanya di `test...` dan README. Cek: matriks contoh-mail
   sebagai pemeriksaan model yang hijau kalau dan hanya kalau aturan dan

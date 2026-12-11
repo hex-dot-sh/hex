@@ -267,8 +267,8 @@ fn build_and_run(dir: &Path, file: &str) -> String {
 
 #[test]
 fn rebuilds_use_the_build_cache() {
-    // T95, D69: `target/cache/<binary>` at the program's root, for
-    // Cranelift builds only.
+    // T95, D69: `target/cache/<binary>` at the program's root; a
+    // `--release` build keeps its object in `<binary>-release` (FV34).
     let dir = workdir("cache");
     let greeting =
         |word: &str| format!("pub let say = (s: string) => Console.log(`{word} ${{s}}`)\n");
@@ -279,19 +279,26 @@ fn rebuilds_use_the_build_cache() {
          Greeting.say(\"cache\")\n  Ok()\n}\n",
     )
     .unwrap();
-    let cache = dir.join("target/cache/app");
+    let cache = match release() {
+        true => dir.join("target/cache/app-release"),
+        false => dir.join("target/cache/app"),
+    };
     assert_eq!(build_and_run(&dir, "app.hex"), "hello cache\n");
-    if release() {
-        assert!(!dir.join("target").exists(), "`--release` keeps no cache");
-        let _ = std::fs::remove_dir_all(&dir);
-        return;
-    }
     assert!(cache.is_file(), "the first build writes the cache");
     let first = std::fs::read(dir.join("app")).unwrap();
 
     // From the cache, the same binary.
     assert_eq!(build_and_run(&dir, "app.hex"), "hello cache\n");
     assert_eq!(std::fs::read(dir.join("app")).unwrap(), first);
+    if release() {
+        let built = build_command()
+            .arg("app.hex")
+            .env("HEX_BUILD_STATS", "1")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(text(&built).1, "hex: app: taken from the release cache\n");
+    }
 
     // A changed module is compiled again.
     std::fs::write(dir.join("greeting.hex"), greeting("goodbye")).unwrap();
@@ -319,7 +326,11 @@ fn rebuilds_use_the_build_cache() {
     .unwrap();
     let built = build_command().current_dir(&dir).output().unwrap();
     assert!(built.status.success(), "{}", text(&built).1);
-    assert!(dir.join("target/cache/cached").is_file());
+    let cache = match release() {
+        true => "target/cache/cached-release",
+        false => "target/cache/cached",
+    };
+    assert!(dir.join(cache).is_file());
     assert!(!dir.join("src/target").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }

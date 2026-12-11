@@ -1344,6 +1344,19 @@ fn hex_verify_writes_the_page_of_each_model_check() {
         assert_eq!(release.status, 1, "{}", release.stderr);
         assert_eq!(release.stdout, all.stdout);
         assert_eq!(release.stderr, all.stderr);
+        // FV34: the second build takes the object from the release cache.
+        let again = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(["verify", "--release"])
+            .current_dir(&dir)
+            .env("HEX_BUILD_STATS", "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&again.stderr);
+        assert!(
+            stderr.starts_with("hex: formal-verify-verify: taken from the release cache\n"),
+            "{stderr}"
+        );
+        assert_eq!(String::from_utf8_lossy(&again.stdout), all.stdout);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
