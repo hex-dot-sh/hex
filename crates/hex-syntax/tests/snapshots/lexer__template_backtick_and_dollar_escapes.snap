@@ -1,0 +1,41 @@
+---
+source: crates/hex-syntax/tests/lexer.rs
+expression: "dump(\"let a = \\\"\\\\`\\\"\\nlet b = '\\\\$'\\nlet c = `\\\\q`\\n\")"
+---
+1:1       Let              let
+1:5       LowerIdent       a
+1:7       Eq               =
+1:9       String           "\`"
+2:1    nl Let              let
+2:5       LowerIdent       b
+2:7       Eq               =
+2:9       Char             '\$'
+3:1    nl Let              let
+3:5       LowerIdent       c
+3:7       Eq               =
+3:9       Template         `\q`
+4:1    nl Eof
+
+error: unknown escape `\``
+ --> test.hex:1:10
+  |
+1 | let a = "\`"
+  |          ^^ not a valid escape
+  |
+  = help: the escapes are `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}`
+
+error: unknown escape `\$`
+ --> test.hex:2:10
+  |
+2 | let b = '\$'
+  |          ^^ not a valid escape
+  |
+  = help: the escapes are `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}`
+
+error: unknown escape `\q`
+ --> test.hex:3:10
+  |
+3 | let c = `\q`
+  |          ^^ not a valid escape
+  |
+  = help: the escapes are `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}`, and in a template string `` \` `` and `\$`

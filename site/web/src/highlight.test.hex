@@ -188,6 +188,18 @@ let testTheKindsWithOddEdges = () => {
       (TemplateLit, "`"),
     ],
   )
+  // A template string may span lines (D325): its text runs on to the
+  // closing backtick, line breaks included.
+  Test.equal(
+    pairs("`<ul>\n  <li>${x}</li>\n</ul>`"),
+    [
+      (TemplateLit, "`<ul>\n  <li>"),
+      (Interp, "${"),
+      (Plain, "x"),
+      (Interp, "}"),
+      (TemplateLit, "</li>\n</ul>`"),
+    ],
+  )
   // Non-ASCII text is cut at the right bytes.
   Test.equal(
     pairs("\"héj\" // ö"),

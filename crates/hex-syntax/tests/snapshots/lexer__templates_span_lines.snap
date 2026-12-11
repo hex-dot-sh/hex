@@ -1,0 +1,29 @@
+---
+source: crates/hex-syntax/tests/lexer.rs
+expression: "dump(\"let page = `<ul>\\n  <li>${a}</li>\\n</ul>`\\nlet s = \\\"one\\nlet t = 2\\n\")"
+---
+1:1       Let              let
+1:5       LowerIdent       page
+1:10      Eq               =
+1:12      TemplateHead     `<ul>
+  <li>${
+2:9       LowerIdent       a
+2:10      TemplateTail     }</li>
+</ul>`
+4:1    nl Let              let
+4:5       LowerIdent       s
+4:7       Eq               =
+4:9       String           "one
+5:1    nl Let              let
+5:5       LowerIdent       t
+5:7       Eq               =
+5:9       Int(None)        2
+6:1    nl Eof
+
+error: unclosed string literal
+ --> test.hex:4:9
+  |
+4 | let s = "one
+  |         ^ this string literal is never closed
+  |
+  = help: close it with `"` on the same line; for a line break, write `\n`

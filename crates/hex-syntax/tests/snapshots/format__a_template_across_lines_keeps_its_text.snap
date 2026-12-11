@@ -1,0 +1,12 @@
+---
+source: crates/hex-syntax/tests/format.rs
+expression: once
+---
+let page = (name: string) => {
+  let body = `<main>
+  <h1>${String.length(name) + 1}</h1>  
+</main>`
+  Console.log(`a
+    b`)
+  body
+}

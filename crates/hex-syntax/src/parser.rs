@@ -33,6 +33,7 @@ pub fn parse(file: &SourceFile) -> Parsed {
 
 fn parse_here(file: &SourceFile) -> Parsed {
     let lexed = lex(file);
+    let multiline = lexed.multiline;
     let lex_errors = lexed.diagnostics.iter().map(|d| d.primary.span).collect();
     let comments = lexed.comments;
     let doc_used = vec![false; comments.len()];
@@ -55,10 +56,45 @@ fn parse_here(file: &SourceFile) -> Parsed {
     let doc = parser.module_doc();
     let items = parser.items(false);
     parser.warn_unused_docs();
+    let mut diagnostics = parser.diagnostics;
+    note_open_backtick(file, &multiline, &mut diagnostics);
     Parsed {
         module: SourceModule { doc, items },
-        diagnostics: parser.diagnostics,
+        diagnostics,
     }
+}
+
+/// A template string that is never closed takes the next backtick as its
+/// end (D325), so the first error is often on that backtick's line, after
+/// it. The first error of the file then names where the template opens,
+/// which is where its closing backtick is missing.
+fn note_open_backtick(
+    file: &SourceFile,
+    multiline: &[(Span, Span)],
+    diagnostics: &mut [Diagnostic],
+) {
+    use crate::diagnostic::Severity;
+    let Some(first) = (diagnostics.iter_mut())
+        .filter(|d| d.severity == Severity::Error)
+        .min_by_key(|d| d.primary.span.start)
+    else {
+        return;
+    };
+    let at = first.primary.span.start;
+    let line = file.line_col(at).line;
+    let Some((open, _)) = (multiline.iter())
+        .rfind(|(_, close)| close.end <= at && file.line_col(close.start).line == line)
+    else {
+        return;
+    };
+    let opened = file.line_col(open.start).line;
+    first.secondary.push(crate::diagnostic::Label {
+        span: *open,
+        message: format!(
+            "this template string runs to the backtick on line {line}; if it ends on line \
+             {opened}, its closing backtick is missing"
+        ),
+    });
 }
 
 /// How deeply expressions, patterns and types may nest: far beyond real

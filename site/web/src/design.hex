@@ -54,34 +54,30 @@ let part = (~id: string, ~label: string, ~title: string, children: array<Html.t>
     ],
   )
 
-let lines = (all: array<string>): string => `${Array.join(all, "\n")}\n`
+let sample = `// Greets each name it is given, one per line.
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  for name in args {
+    Console.log(\`Hello, \${name}!\`)
+  }
+  Ok()
+}
+`
 
-let sample = lines([
-  "// Greets each name it is given, one per line.",
-  "pub let main = (args: array<string>): result<unit, Error.t> => {",
-  "  for name in args {",
-  "    Console.log(`Hello, ${name}!`)",
-  "  }",
-  "  Ok()",
-  "}",
-])
+let prose = `## Long text
 
-let prose = lines([
-  "## Long text",
-  "",
-  "Text from **Markdown** keeps its look without classes: a [link](/docs),",
-  "`inline code`, and lists.",
-  "",
-  "- One thing",
-  "- Another",
-  "",
-  "> A quote, set apart with a gold rule.",
-  "",
-  "| Name | Kind |",
-  "| --- | --- |",
-  "| `Array.map` | let |",
-  "| `option` | type |",
-])
+Text from **Markdown** keeps its look without classes: a [link](/docs),
+\`inline code\`, and lists.
+
+- One thing
+- Another
+
+> A quote, set apart with a gold rule.
+
+| Name | Kind |
+| --- | --- |
+| \`Array.map\` | let |
+| \`option\` | type |
+`
 
 pub let page = () =>
   Frame.page(

@@ -178,7 +178,9 @@ bool tree_sitter_hex_external_scanner_scan(void *payload, TSLexer *lexer,
     return false;
   }
 
-  if (valid_symbols[CALL_START] && !newline &&
+  // After `return`, a `(` or `[` on the same line starts its value: a bare
+  // `return` is never called or indexed.
+  if (valid_symbols[CALL_START] && !newline && !valid_symbols[VALUE_START] &&
       (lexer->lookahead == '(' || lexer->lookahead == '[')) {
     lexer->result_symbol = CALL_START;
     lexer->mark_end(lexer);

@@ -5,12 +5,9 @@ expression: "dump(\"`a ${ `b ${ c\\nlet d = {}\\n\")"
 1:1       TemplateHead     `a ${
 1:7       TemplateHead     `b ${
 1:13      LowerIdent       c
-2:1    nl Let              let
-2:5       LowerIdent       d
-2:7       Eq               =
-2:9       LBrace           {
-2:10      RBrace           }
-3:1    nl Eof
+1:14      TemplateTail     
+let d = {}
+3:1       Eof
 
 error: unclosed interpolation
  --> test.hex:1:4
@@ -19,4 +16,4 @@ error: unclosed interpolation
   | - in this template string
   |    ^^ this `${` is never closed
   |
-  = help: close it with `}` and end the template string with a backtick, on the same line
+  = help: close it with `}` on the same line: the code in `${ }` stays on one line

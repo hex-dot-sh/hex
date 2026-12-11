@@ -13363,3 +13363,32 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   kosong berarti tidak ada; 2 (a), yang pertama dipakai. Rincian lain
   sesuai usulan.
 - **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T419
+
+## [2026-12-12] D345. Backtick dan `${` sebagai teks di template string (T446, D325)
+- **Konteks:** D325 (a) membolehkan template string melintasi baris,
+  "seperti ReScript dan JS". Spec (reference §2) hanya punya escape `\n`,
+  `\t`, `\\`, `\"`, `\'` dan `\u{...}`; tidak ada cara menulis backtick
+  atau `${` sebagai teks di dalam template string selain lewat
+  interpolasi (`${"`"}`, `${"${"}`). JS punya `` \` `` dan `\${`, ReScript
+  juga `` \` `` dan `\$`. T446 meminta contoh kode di `site/web` yang
+  sekarang berupa array baris ditulis ulang sebagai template string, dan
+  keempatnya memuat backtick atau `${`: `hello` dan `errors` di
+  `landing.hex` (yang T447 pindahkan ke `samples/`), `sample` dan `prose`
+  di `design.hex` (kode Hex dengan template, dan Markdown dengan
+  `` `kode` ``). Tanpa escape, teks seperti itu, alasan utama D325 (WEB9,
+  DOC8), tidak bisa ditulis sebagai template string beberapa baris.
+- **Pertanyaan:** bagaimana menulis backtick dan `${` sebagai teks di
+  template string?
+- **Opsi:**
+  - (a) escape `` \` `` dan `\$` di template string saja, seperti JS
+    (`\${` adalah `\$` lalu `{`); `"..."` dan char tidak berubah, dan
+    `` \` `` di sana tetap "unknown escape";
+  - (b) tidak ada escape baru: `${"`"}` dan `${"${"}`. Contoh di
+    `design.hex` tetap array baris; `landing.hex` lewat T447;
+  - (c) `` \` `` dan `\$` di semua literal (string, template, char).
+- **Usulan:** (a): sama dengan JS dan ReScript, yang disebut D325, dan
+  hanya di tempat yang membutuhkannya. `hex fmt` tidak mengubah escape
+  yang ditulis. Spec reference §2 (baris "Escapes") ditambah satu
+  kalimat; kedua grammar editor dan pewarna situs mengenalnya.
+- **Keputusan (Damaera, 2026-12-12):** (a), seperti usulan.
+- **Status:** diputuskan (Damaera, 2026-12-12). Dibangun di T446

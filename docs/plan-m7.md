@@ -1779,13 +1779,53 @@ Ditambahkan 2026-12-04. Setiap tugas hanya jalan kalau keputusannya
 dijawab ya di T443, dan specnya sudah masuk T405. T446 menyentuh lexer,
 T447 checker dan build, T448 hanya `hex-cli`, T449 pesan checker.
 
-- [ ] **T446: Template string beberapa baris** (D325). Lexer, parser
+- [x] **T446: Template string beberapa baris** (D325). Lexer, parser
   dan `hex fmt` (isi tidak disentuh); pesan D23 untuk `"..."` tetap, dan
   backtick yang lupa ditutup dilaporkan di baris pembukanya. Kedua
   grammar editor ikut (T438, T440), juga pewarnaan `hex doc`. Test:
   snapshot lexer dan formatter; snapshot error (backtick tidak ditutup,
   `${` tidak ditutup); contoh kode di `site/web` yang sekarang berupa
   array baris ditulis ulang dan halamannya tidak berubah satu byte pun.
+
+  Catatan hasil (2026-12-12), lexer, parser, kedua grammar editor dan
+  `site/web`:
+  - **Lexer:** baris baru di teks template string menjadi bagian
+    teksnya (`\r\n` dibaca sebagai `\n`). Baris baru di dalam `${ }`
+    tetap error, dan pesannya sekarang menyarankan menutup `}` di
+    baris yang sama; lexer lalu melanjutkan template dari baris baru
+    itu, jadi backtick yang sama tidak dilaporkan dua kali. Pesan D23
+    untuk `"..."` tidak berubah.
+  - **Backtick yang lupa ditutup:** kalau template berjalan sampai akhir
+    file, errornya di baris pembukanya, dengan help "a template string
+    may span lines, so it ends at the next backtick". Ada catatan kedua
+    kalau template sebelumnya juga berbeda baris, karena mungkin
+    template itu yang kehilangan backtick-nya. Kalau backtick yang
+    hilang membuat template berikutnya tertukar (template ditutup oleh
+    pembuka template berikutnya), error pertama parser diberi catatan
+    "this template string runs to the backtick on line N; if it ends on
+    line M, its closing backtick is missing".
+  - **D345 (diputuskan (a) oleh Damaera, 2026-12-12):** ``\` `` dan `\$`
+    adalah escape di template string, seperti di JavaScript; di `"..."`
+    keduanya tetap escape yang tidak dikenal, dan pesan escape di
+    template menyebut keduanya. Spec reference §2 ikut.
+  - **`hex fmt`:** tidak perlu diubah; teks template disalin apa adanya,
+    termasuk spasi di akhir baris (test baru).
+  - **Editor:** TextMate tidak lagi menutup template di akhir baris dan
+    mewarnai ``\` `` dan `\$` sebagai escape (fixture dan snapshot
+    scope ikut). Tree-sitter sudah membaca template beberapa baris;
+    corpus ditambah ``\` ``. Test tree-sitter atas semua file sumber
+    juga menemukan celah lama yang tidak terlihat karena test itu
+    terlewati tanpa `node_modules`: `return []` dan `return (x)` dibaca
+    sebagai `return` yang di-index atau dipanggil (`PageTest.hex`, dari
+    T422–T424). Scanner sekarang memulai nilai `return` pada `(` dan
+    `[` di baris yang sama; corpus ditambah.
+  - **Pewarnaan:** highlighter situs (yang juga dipakai halaman `hex
+    doc` di situs) sudah menerima baris baru dan escape; test pasangan
+    token untuk template beberapa baris ditambah.
+  - **`site/web`:** `sample` dan `prose` di `design.hex` sekarang
+    template beberapa baris (dengan ``\` `` dan `\${`) dan fungsi
+    `lines` dihapus; golden `design` tidak berubah. `hello` dan
+    `errors` di landing page dipindah ke `samples/` oleh T447.
 - [ ] **T447: Isi file saat compile** (D326). Menurut keputusannya:
   jalur literal dari folder paket, dibaca saat build. Test: e2e dengan
   kedua backend untuk teks dan byte; snapshot error (file tidak ada,

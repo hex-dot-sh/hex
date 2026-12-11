@@ -49,8 +49,8 @@ Hex has fixed-size numeric types, `bool`, `char`, immutable UTF-8 `string` and `
 | `char` | 32-bit Unicode scalar | `'a'`, `'\n'`, `'\u{1F600}'` |  |
 | `string` | Pointer + byte length, UTF-8 | `"hi"`, `` `total: ${n}` `` | Backtick strings interpolate any `Show` value |
 
-- **Escapes:** `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}` work in char and string literals.
-- **Lines:** a template string may span lines, and its text is kept as written, line breaks and indentation included, as in JavaScript; a `"..."` string, and the code inside `${ }`, stay on one line. A backtick that is never closed is reported at the line that opens it, and `hex fmt` leaves the text inside unchanged (D325, not built yet).
+- **Escapes:** `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}` work in char and string literals. In a template string, ``\` `` is a backtick and `\$` a dollar sign, so `` `a \` b \${c}` `` is the text ``a ` b ${c}`` (D345).
+- **Lines:** a template string may span lines, and its text is kept as written, line breaks and indentation included, as in JavaScript; a `"..."` string, and the code inside `${ }`, stay on one line. A backtick that is never closed is reported at the line that opens it, and `hex fmt` leaves the text inside unchanged (D325).
 - **Conversions:** widening is a total function (`Int.toFloat(n)`); narrowing returns `option` (`I32.fromInt(n)`).
 - **Overflow:** integer overflow panics in every build. `+%`, `-%` and `*%` wrap on purpose, and `Int.checkedAdd` returns `option`.
 - **Division:** integer `/` truncates toward zero, and dividing by zero panics. Floats follow IEEE 754, so `0.0 / 0.0` is NaN; for `==`, ordering and hashing, every NaN equals every other NaN, `0.0` equals `-0.0`, and NaN sorts after infinity (section 8).

@@ -1,0 +1,59 @@
+---
+source: crates/hex-syntax/tests/common_errors.rs
+expression: out
+---
+=== runs to the end
+error: unclosed template string
+ --> main.hex:1:9
+  |
+1 | let a = `no end
+  |         ^ this template string is never closed
+  |
+  = help: close it with a backtick; a template string may span lines, so it ends at the next backtick
+
+=== closed by the next backtick
+error: unexpected character `$`
+ --> main.hex:2:12
+  |
+2 | let b = `x ${y} y`
+  |            ^
+error: unclosed template string
+ --> main.hex:2:18
+  |
+1 | let a = `forgot
+  |         - or this one, which spans lines, is the one missing its backtick
+2 | let b = `x ${y} y`
+  |                  ^ this template string is never closed
+  |
+  = help: close it with a backtick; a template string may span lines, so it ends at the next backtick
+error: expected a new line after this item, found `x`
+ --> main.hex:2:10
+  |
+1 | let a = `forgot
+  |         - this template string runs to the backtick on line 2; if it ends on line 1, its closing backtick is missing
+2 | let b = `x ${y} y`
+  |          ^ expected a new line after this item
+  |
+  = help: start the next item on its own line
+
+=== an earlier one spans lines
+error: unclosed template string
+ --> main.hex:3:9
+  |
+1 | let a = `one
+  |         - or this one, which spans lines, is the one missing its backtick
+...
+3 | let b = `three
+  |         ^ this template string is never closed
+  |
+  = help: close it with a backtick; a template string may span lines, so it ends at the next backtick
+
+=== interpolation across lines
+error: unclosed interpolation
+ --> main.hex:1:15
+  |
+1 | let d = `open ${ f(x)
+  |         - in this template string
+  |               ^^ this `${` is never closed
+  |
+  = help: close it with `}` on the same line: the code in `${ }` stays on one line
