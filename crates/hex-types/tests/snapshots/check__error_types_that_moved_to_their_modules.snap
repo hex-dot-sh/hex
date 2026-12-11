@@ -1,8 +1,9 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(r#\"let read = (path: string): result<string, fsError> => Fs.readText(path)\nlet kind = (r: result<string, Fs.fsError>) =>\n  switch r {\n  | Ok(_) => \"ok\"\n  | Error(NotFound(_)) => \"missing\"\n  | Error(Fs.PermissionDenied(_)) => \"locked\"\n  | Error(_) => \"other\"\n  }\nlet parsed = (e: flagError) => `${e}`\nlet help = Help(\"usage\")\nlet sent = (e: httpError) => `${e}`\nlet json = InvalidJson(\"x\")\nlet opened = (e: Http.httpError) => {\n  open Http\n  switch e {\n  | TimedOut => \"slow\"\n  | _ => \"other\"\n  }\n}\nlet shown = `${Flag.MissingFlag(\"--port\")}`\n\"#)"
+expression: "dump(r#\"let read = (path: string): result<string, fsError> => Fs.readText(path)\nlet untyped = e =>\n  switch e {\n  | NotFound(_) => 1\n  | _ => 0\n  }\nlet kind = (r: result<string, Fs.fsError>) =>\n  switch r {\n  | Ok(_) => \"ok\"\n  | Error(NotFound(_)) => \"missing\"\n  | Error(Fs.PermissionDenied(_)) => \"locked\"\n  | Error(_) => \"other\"\n  }\nlet parsed = (e: flagError) => `${e}`\nlet help = Help(\"usage\")\nlet sent = (e: httpError) => `${e}`\nlet json = InvalidJson(\"x\")\nlet opened = (e: Http.httpError) => {\n  open Http\n  switch e {\n  | TimedOut => \"slow\"\n  | _ => \"other\"\n  }\n}\nlet shown = `${Flag.MissingFlag(\"--port\")}`\n\"#)"
 ---
 read: string => result<string, _>
+untyped: 'a => int
 kind: result<string, Fs.fsError> => string
 parsed: _ => string
 help: _
@@ -20,41 +21,41 @@ error: cannot find type `fsError`
   = help: `fsError` moved to the built-in module `Fs`: write `Fs.fsError`
 
 error: cannot find constructor `NotFound`
- --> test.hex:5:11
+ --> test.hex:4:5
   |
-5 |   | Error(NotFound(_)) => "missing"
-  |           ^^^^^^^^ now in `Fs`
+4 |   | NotFound(_) => 1
+  |     ^^^^^^^^ now in `Fs`
   |
   = help: `NotFound` moved to the built-in module `Fs` with its type, `fsError`: write `Fs.NotFound`, or put `open Fs` above
 
 error: cannot find type `flagError`
- --> test.hex:9:18
-  |
-9 | let parsed = (e: flagError) => `${e}`
-  |                  ^^^^^^^^^ now in `Flag`
-  |
-  = help: `flagError` moved to the built-in module `Flag`: write `Flag.flagError`
+  --> test.hex:14:18
+   |
+14 | let parsed = (e: flagError) => `${e}`
+   |                  ^^^^^^^^^ now in `Flag`
+   |
+   = help: `flagError` moved to the built-in module `Flag`: write `Flag.flagError`
 
 error: cannot find constructor `Help`
-  --> test.hex:10:12
+  --> test.hex:15:12
    |
-10 | let help = Help("usage")
+15 | let help = Help("usage")
    |            ^^^^ now in `Flag`
    |
    = help: `Help` moved to the built-in module `Flag` with its type, `flagError`: write `Flag.Help`, or put `open Flag` above
 
 error: cannot find type `httpError`
-  --> test.hex:11:16
+  --> test.hex:16:16
    |
-11 | let sent = (e: httpError) => `${e}`
+16 | let sent = (e: httpError) => `${e}`
    |                ^^^^^^^^^ now in `Http`
    |
    = help: `httpError` moved to the built-in module `Http`: write `Http.httpError`
 
 error: cannot find constructor `InvalidJson`
-  --> test.hex:12:12
+  --> test.hex:17:12
    |
-12 | let json = InvalidJson("x")
+17 | let json = InvalidJson("x")
    |            ^^^^^^^^^^^ now in `Http`
    |
    = help: `InvalidJson` moved to the built-in module `Http` with its type, `httpError`: write `Http.InvalidJson`, or put `open Http` above

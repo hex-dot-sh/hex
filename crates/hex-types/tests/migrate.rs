@@ -17,8 +17,8 @@ fn snapshot(text: &str, dialect: &dyn Dialect) -> Snapshot {
     let text = text.replace("DB.", &format!("{module}."));
     let file = SourceFile::new("test.hex", text);
     let parsed = parse(&file);
-    let res = resolve(&parsed.module);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve(&parsed.module);
+    let checked = check(&parsed.module, &mut res);
     let errors: Vec<String> = (parsed.diagnostics.iter())
         .chain(&res.diagnostics)
         .chain(&checked.diagnostics)

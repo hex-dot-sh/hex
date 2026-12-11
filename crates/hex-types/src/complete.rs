@@ -178,8 +178,8 @@ fn analyze_at(
 ) -> Analysis {
     let file = SourceFile::new(name, text);
     let parsed = parse(&file);
-    let resolution = resolve_program_at(&file, &parsed.module, loader, Some(probe), preload);
-    let checked = check(&parsed.module, &resolution);
+    let mut resolution = resolve_program_at(&file, &parsed.module, loader, Some(probe), preload);
+    let checked = check(&parsed.module, &mut resolution);
     Analysis {
         file,
         module: parsed.module,
@@ -222,12 +222,21 @@ fn item(analysis: &Analysis, label: &str, id: DefId, insert: String) -> Completi
 /// built-in module with its path, or a core module.
 fn scope_items(analysis: &Analysis, modules: &[ModuleName]) -> Vec<Completion> {
     let mut out = Vec::new();
+    // Where a variant is expected, its constructors and no others, also
+    // those not in scope (D331 (2)).
+    let expected = expected_ctors(analysis);
     for (name, id) in analysis.resolution.scope_at.iter().flatten() {
         let def = analysis.resolution.def(*id);
         if matches!(def.kind, DefKind::TypeVar | DefKind::Type) {
             continue;
         }
+        if def.kind == DefKind::Constructor && expected.is_some() {
+            continue;
+        }
         out.push(item(analysis, name, *id, name.clone()));
+    }
+    for (name, id) in expected.into_iter().flatten() {
+        out.push(item(analysis, &name, id, name.clone()));
     }
     // `Test` and `Bench` are modules in a test file only.
     let tests = crate::loader::is_test_file(analysis.file.name());
@@ -253,6 +262,32 @@ fn scope_items(analysis: &Analysis, modules: &[ModuleName]) -> Vec<Completion> {
         });
     }
     out
+}
+
+/// The constructors of the variant expected where the name is typed, if
+/// one is: a declared variant whose constructors the file may name,
+/// `option` or `result`.
+fn expected_ctors(analysis: &Analysis) -> Option<Vec<(String, DefId)>> {
+    let prelude = |name: &str| {
+        let defs = &analysis.resolution.defs;
+        let index = (defs.iter()).position(|d| d.span.is_none() && d.name == name)?;
+        Some((name.to_string(), DefId(index as u32)))
+    };
+    match analysis.checked.expected_at.as_ref()? {
+        Type::Con(TyCon::Named(id), _) => {
+            let decl = analysis.checked.types.get(id)?;
+            let DeclBody::Variant(ctors) = &decl.body else {
+                return None;
+            };
+            if decl.opaque && analysis.resolution.def(*id).file != 0 {
+                return None;
+            }
+            Some(ctors.iter().map(|c| (c.name.clone(), c.id)).collect())
+        }
+        Type::Con(TyCon::Option, _) => ["Some", "None"].iter().map(|n| prelude(n)).collect(),
+        Type::Con(TyCon::Result, _) => ["Ok", "Error"].iter().map(|n| prelude(n)).collect(),
+        _ => None,
+    }
 }
 
 /// Where the `@deriving(` of the type item an `@` at the end of `before`

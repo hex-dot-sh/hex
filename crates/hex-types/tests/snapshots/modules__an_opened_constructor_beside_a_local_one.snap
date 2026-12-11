@@ -1,0 +1,10 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(r#\"open Html.Css.Selector\ntype size = Small | Large\nlet mine = Small\nlet tag: Html.Css.Selector.t = Small\nlet rule = Html.Css.rule(Small, {})\nlet both = (s: size) =>\n  switch s {\n  | Small => 1\n  | Large => 2\n  }\nlet picked = Form\n\"#,\n&[],)"
+---
+loaded: [core/prelude.hex, core/Array.hex, core/Char.hex, core/Option.hex, core/String.hex, core/Bytes.hex, core/Result.hex, hex/Attr.hex, core/integer.hex, core/Math.hex, core/float.hex, hex/Html.hex]
+mine: size
+tag: Html.t
+rule: Html.rule
+both: size => int
+picked: Html.t
