@@ -2206,7 +2206,7 @@ F6 butuh FV13 (perintah `hex verify`), FV7 (fungsi `verify...`
 ditemukan), FV14 (a) dan FV5. Ia bukan syarat selesai rencana ini
 (D267 (q)).
 
-### F7. Sesudah pemakai nyata pertama (diusulkan 2026-12-11, belum disetujui)
+### F7. Sesudah pemakai nyata pertama (disetujui Damaera 2026-12-11)
 
 Dari cek "Kapan selesai" dan percobaan contoh-mail di atas `Formal`
 (bagian "Cek "Kapan selesai" dan contoh-mail", nomor temuan di sana).
@@ -2537,7 +2537,8 @@ yang sama (hitungan sama); `Formal.symmetric` jalan tanpa masalah
   keluaran untuk mesin; FV17 boleh lebih awal.
 - **F6 sesudah FV13 dan FV14 (a),** jadi sekarang bisa dimulai. FV21
   sudah dijawab.
-- **F7 (diusulkan 2026-12-11) menunggu persetujuan dan D340.** FV30,
+- **F7 (disetujui 2026-12-11); FV31, FV33, FV35, FV36 dan FV37
+  menunggu D340.** FV30,
   FV32, FV34, FV38, FV39 dan FV41 tidak butuh keputusan dan boleh
   sejajar kecuali FV32 dan FV41 (keduanya di `hex-syntax`/`hex-types`,
   wilayah sesi M7). FV40 terakhir, sesudah FV35 dan FV36.
