@@ -9451,6 +9451,64 @@ let testTable = () => {
 }
 
 #[test]
+fn hex_test_prints_what_a_test_wrote_only_when_it_fails() {
+    // FV33, D340 (b), stdlib §7: what a test prints is held, and printed
+    // above its failure, or with `-v` above its pass; a subtest's goes with
+    // its own result.
+    let tests = r#"let testQuiet = () => {
+  Console.log("quiet 1")
+  Console.log("quiet 2")
+}
+
+let testLoud = () => {
+  Console.log("loud before")
+  Test.equal(1 + 1, 3)
+}
+
+let testParts = () => {
+  Console.log("parts")
+  Test.run("good", () => Console.log("good part"))
+  Test.run("bad", () => {
+    Console.log("bad part")
+    Test.equal("a", "b")
+  })
+}
+"#;
+    let files = [
+        ("src/main.hex", CALC_MAIN),
+        ("src/calc.hex", CALC),
+        ("src/calc.test.hex", tests),
+    ];
+    let run = hex_test("calcquiet", &files, &[]);
+    assert_eq!(run.stderr, "");
+    assert!(!run.stdout.contains("quiet 1"), "{}", run.stdout);
+    assert!(!run.stdout.contains("good part"), "{}", run.stdout);
+    assert!(
+        run.stdout.contains("loud before\n--- FAIL: testLoud\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .contains("parts\nbad part\n--- FAIL: testParts/bad\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .ends_with("FAIL  calcquiet  2 of 3 tests failed (2 subtests)  <t>\n"),
+        "{}",
+        run.stdout
+    );
+    // `-v` prints it for every test, passed or not.
+    let verbose = hex_test("calcquiet-v", &files, &["-v", "-run", "testQuiet"]);
+    assert_eq!(
+        verbose.stdout,
+        "quiet 1\nquiet 2\n--- PASS: testQuiet\nok    calcquiet-v  1 test  <t>\n"
+    );
+}
+
+#[test]
 fn hex_test_runs_tests_at_the_same_time() {
     let tests: String = (0..4)
         .map(|i| format!("let testSleep{i} = () => Task.sleep(~ms=400)\n"))
@@ -24628,7 +24686,8 @@ fn symmetry_mistakes_panic_with_what_to_change() {
             ("src/Right.hex", SYMMETRY_RIGHT),
             ("src/Errors.test.hex", SYMMETRY_ERRORS),
         ],
-        &["-run", "testMistakes"],
+        // The test passes and prints each panic: `-v` shows them (FV33).
+        &["-v", "-run", "testMistakes"],
     );
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 0, "{}", run.stdout);

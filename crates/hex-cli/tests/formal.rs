@@ -664,10 +664,17 @@ fn formal_verify_functions_are_model_checks() {
     assert_eq!(
         passing.stdout,
         "Formal.verify checked every reachable state within ~within, 9 states and 48 \
-         steps, at most 5 deep: 2 rules hold, 1 witness reached\n  \
-         warning: step rejected Kick in every state; the world may be too small, or a \
-         guard wrong\n\
+         steps, at most 5 deep: 2 rules hold, 1 witness reached\n\
          ok    formal-checks  1 test  <t>\n",
+    );
+    // The rest of what it printed shows with `-v` (FV33, D340 (b)).
+    let verbose = hex_test_with(&dir, &["-v", "-run", "verifyDoor"]);
+    assert!(
+        verbose
+            .stdout
+            .contains("\n  warning: step rejected Kick in every state"),
+        "{}",
+        verbose.stdout
     );
     let failing = hex_test_with(&dir, &["-run", "verifyBuggyDoor"]);
     assert_eq!(failing.stderr, "");
@@ -1023,7 +1030,8 @@ fn formal_traces_show_what_each_step_changed() {
             ("src/shop.test.hex", TRACES),
         ],
     );
-    let run = hex_test(&dir);
+    // The traces are printed by tests that pass: `-v` shows them (FV33).
+    let run = hex_test_with(&dir, &["-v"]);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 0, "{}", run.stdout);
@@ -1276,8 +1284,8 @@ fn hex_verify_writes_the_page_of_each_model_check() {
         ],
     );
     // `hex test` runs them all as before: the two door model checks pass,
-    // the lock's fail.
-    let tested = hex_test(&dir);
+    // the lock's fail. `-v` shows what the tests that pass printed.
+    let tested = hex_test_with(&dir, &["-v"]);
     assert_eq!(tested.status, 1, "{}", tested.stdout);
     assert!(tested.stdout.contains("a test ran"), "{}", tested.stdout);
     assert!(
@@ -3025,7 +3033,8 @@ fn formal_follow_finds_where_a_system_differs_from_its_model() {
             ("src/lock.test.hex", LOCK_FOLLOW),
         ],
     );
-    let run = |test: &str| hex_test_with(&dir, &["-run", test]);
+    // The tests pass and print what `follow` found: `-v` shows it (FV33).
+    let run = |test: &str| hex_test_with(&dir, &["-v", "-run", test]);
     // A system that does what the model says; a report that is not
     // complete says so.
     let follows = run("testTheDoorDoesWhatTheModelSays");
@@ -3368,10 +3377,11 @@ fn formal_symmetry_explores_one_state_per_key() {
         "{}",
         paths.stdout
     );
-    let wrong = run("testAWrongKeyIsAProblem");
+    // These pass and print the problems they look at: `-v` shows them.
+    let wrong = hex_test_with(&dir, &["-v", "-run", "testAWrongKeyIsAProblem"]);
     assert_eq!(wrong.status, 0, "{}", wrong.stdout);
     insta::assert_snapshot!("symmetry_wrong_key", wrong.stdout);
-    let names = run("testAStepThatNamesAnIdIsAProblem");
+    let names = hex_test_with(&dir, &["-v", "-run", "testAStepThatNamesAnIdIsAProblem"]);
     assert_eq!(names.status, 0, "{}", names.stdout);
     insta::assert_snapshot!("symmetry_step_names_an_id", names.stdout);
     // `hex verify --json` says so in the bounds, and the player in its chip.
@@ -3706,7 +3716,8 @@ fn formal_verify_reports_the_same_on_any_number_of_tasks() {
     );
     // One test runs the four model checks in order: `hex test` runs tests
     // at the same time, and would print their reports in any order.
-    let test = ["test", "-run", "testTheFourInOrder"];
+    // The test passes, so `-v` shows what they printed (FV33).
+    let test = ["test", "-v", "-run", "testTheFourInOrder"];
     let one = hex_on_workers(&dir, &test, "1");
     assert_eq!(one.status, 0, "{}", one.stdout);
     assert_eq!(one.stderr, "");

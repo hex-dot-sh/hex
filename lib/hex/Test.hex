@@ -141,6 +141,10 @@ let exampleTrue = (holds: bool, line: string, at: string): unit =>
 // report has a problem, and the runner writes the documents in order.
 pub(package) let verifyMode: string => int
 pub(package) let document: (string, bool) => unit
+// `Console.log`, but shown when the test passes too, which hides the rest
+// of what it printed (D267 (p), FV33): the line with the bounds of
+// `Formal.verify`.
+pub(package) let logAlways: string => unit
 // What the last subtest of that name of the running test failed with, a
 // line each, or "" when it passed: `hex verify --play` runs each model
 // check as a subtest and lists one that failed as unavailable.

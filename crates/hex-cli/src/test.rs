@@ -50,7 +50,9 @@ it is written as code in another file would be, and every line that is a
 `bool` must be `true`. A block fenced with ```hex ignore is not run.
 Tests run at the same time, but for those that call `Test.serial()`, which
 wait for each other. Only failures are printed, then one line for the
-package; the exit status is 1 when a test failed.
+package; the exit status is 1 when a test failed. What a test prints with
+`Console.log` is shown above its failure, or with `-v`; a test that passes
+shows only the line with the bounds of each `Formal.verify`.
 `Test.golden(name, output)` compares `output` with the file
 `testdata/<name>.golden` in the folder of the test file; it fails when the
 file differs or is missing. `-update` writes those files instead.
@@ -75,7 +77,7 @@ line for each function and file gives its share, and the package line
 the share in all, as `go test -cover` does.
 
 Options:
-  -v               Print every test, passed or not
+  -v               Print every test, passed or not, with what it printed
   -update          Write the golden files of `Test.golden`, new and
                    changed, and print each one written
   -release         Build the tests with LLVM, as `hex build --release`

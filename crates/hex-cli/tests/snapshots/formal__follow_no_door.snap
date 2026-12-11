@@ -13,4 +13,5 @@ sequence 1 differs at step 4:
     the system has no door for it, and the model accepts it
     model: {answer: "ok", saved: {shut: true, locked: false}}
     system: no door
+--- PASS: testNoDoorForAnActionTheModelAccepts
 ok    formal-follow  1 test  <t>

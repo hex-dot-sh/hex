@@ -174,4 +174,5 @@ rule "below 1" is broken after 1 step:
     1. Up   now: level 1 of 5
     state: level 1 of 5
     replay: Formal.replay(~init, ~step, ~actions=[Up])
+--- PASS: testTraces
 ok    formal-traces  1 test  <t>

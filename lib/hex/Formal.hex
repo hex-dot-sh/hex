@@ -2291,13 +2291,16 @@ let finish = (
       run.witnessed,
     )
   }
-  let mut lines = [summary]
+  // The line with the bounds is shown when the test passes too (D267 (p));
+  // the rest only when it fails, or with `-v` (FV33).
+  Test.logAlways(summary)
+  let mut lines = []
   for line in warnings(bounds) { lines->Array.push(`  warning: ${line}`) }
   for p in problems {
     lines->Array.push("")
     lines->Array.push(p.message)
   }
-  Console.log(lines->Array.join("\n"))
+  if lines->Array.length > 0 { Console.log(lines->Array.join("\n")) }
   let report: report<'s, 'a, 'e> = {
     world: w,
     problems,
@@ -4085,7 +4088,9 @@ pub let follow = (
     }
   }
   let shortest = out->Array.toSorted((x, y) => compare(x.steps, y.steps))
-  let mut lines = [
+  // Its first line is shown when the test passes too, as that of
+  // `verify` (D267 (p), FV33).
+  Test.logAlways(
     followLine(
       r,
       sequences->Array.length,
@@ -4094,12 +4099,13 @@ pub let follow = (
       statesProbed,
       out->Array.length,
     ),
-  ]
+  )
+  let mut lines = []
   for d in shortest->Array.slice(0, 2) {
     lines->Array.push("")
     lines->Array.push(d.message)
   }
-  Console.log(lines->Array.join("\n"))
+  if lines->Array.length > 0 { Console.log(lines->Array.join("\n")) }
   out
 }
 

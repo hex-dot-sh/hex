@@ -2241,10 +2241,42 @@ terdalam tiap bug.
   build` (dan `Test`, `Bench`, `Fuzz`, yang sama celahnya). Bukti: file
   `Use.hex` yang memanggil `Formal.verify` lolos `hex test`, ditolak
   `hex build`. Cek: snapshot pesan yang sama dengan `hex build`.
-- [ ] **FV33: Run yang hijau tidak mencetak masalah yang diharapkan**
+- [x] **FV33: Run yang hijau tidak mencetak masalah yang diharapkan**
   (D340 (b)). Bukti: 1.127 baris untuk `ok prototype 2 tests`. Cek:
   `hex test` contoh-mail yang lolos mencetak baris ringkasan `Formal`
   saja (D267 (p)); test yang gagal tetap mencetak semuanya.
+
+  Catatan hasil FV33 (2026-12-11): runner (`hex-runtime/src/test.rs`)
+  menahan `Console.log` setiap test, subtest dan input korpus fuzz
+  (`capture`, yang dulu hanya untuk contoh dan `hex verify`), lalu
+  mencetaknya tepat di atas `--- FAIL:` kalau kasus itu (atau subtest-nya)
+  gagal, atau di atas `--- PASS:` dengan `-v`. Kasus yang lolos hanya
+  mencetak baris yang ditulis lewat intrinsik baru `Test.logAlways`
+  (pub(package), `hex_test_log_always`; di luar test sama dengan
+  `Console.log`): baris ringkasan `Formal.verify`/`sample` dan baris
+  pertama `Formal.follow` (sama-sama "berapa jauh pemeriksaannya";
+  peringatan dan masalah ikut ditahan). Urutan keluaran kini mengikuti
+  urutan test, bukan urutan selesai. `hex verify` tetap menaruh yang
+  dicetak di bawah kegagalannya ("printed:"). Spec stdlib §7 (Output,
+  tanpa "not built yet") dan bantuan `hex test` menyebutnya.
+  - **contoh-mail** (`hex test` debug, model 2026-12-08): lolos, 23
+    baris (22 ringkasan `Formal.verify` dan baris paket), lawan 1.127;
+    127 detik pada load sekitar 13–50. Harapan B2 diubah (3 jadi 4):
+    status 1, keluaran utuh B2 (ringkasan, peringatan, jejak) di atas
+    `--- FAIL: testEachBugAlone/B2`, subtest lain yang lolos satu baris.
+  - **Test:** baru `hex_test_prints_what_a_test_wrote_only_when_it_fails`
+    (e2e: lolos diam, gagal di atas `--- FAIL`, subtest dengan hasilnya
+    sendiri, `-v`). Test `formal` yang memeriksa jejak dari `test...`
+    yang lolos kini memakai `-v` (snapshot hanya bertambah `--- PASS:`);
+    `formal_verify_functions_are_model_checks` memeriksa bahwa peringatan
+    hanya muncul dengan `-v`. `follow_neither` hanya nomor baris panic.
+    Test lain yang membaca cetakan test yang lolos ikut memakai `-v`
+    (`docs_site_builds`, `symmetry_mistakes_panic_with_what_to_change`);
+    snapshot `hex-types` `formal_is_only_in_test_files` hanya urutan
+    modul termuat (`hex/Test.hex` kini dimuat sebelum `core/Console.hex`).
+  - **Cek:** `cargo test` penuh di macOS (dengan perbaikan test di atas
+    dijalankan ulang satu per satu), `bench/check.sh --stats-only` tanpa
+    regresi.
 - [x] **FV34: Cache build release** untuk `hex test -release` dan `hex
   verify --release`. Bukti: 45–62 detik build LLVM di setiap run
   contoh-mail, juga tanpa perubahan sumber; `hex verify --release` 117

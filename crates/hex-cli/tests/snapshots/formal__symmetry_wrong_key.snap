@@ -32,4 +32,5 @@ rule "never tickets 1 and 3" is broken after 4 steps:
       ~step,
       ~actions=[Open(A), Open(B), Open(C), Close(B)],
     )
+--- PASS: testAWrongKeyIsAProblem
 ok    formal-symmetry  1 test  <t>
