@@ -1959,6 +1959,32 @@ let replayLines = (actions: array<string>): array<string> => {
 
 // The trace of a problem in words: each step with what it changed, the
 // state, and the call of `replay` that runs it again.
+// The fields of a state's text, one a line, when it reads as a record or a
+// tuple; none otherwise.
+let fieldsOf = (text: string): array<(string, string)> =>
+  switch shapeOf(text) {
+  | Some(ShowRecord(_, fields)) =>
+    fields->Array.map(((name, value)) => (name, shapeText(value)))
+  | Some(ShowTuple(_, items)) =>
+    items->Array.entries->Array.map(((k, value)) => (`${k}`, shapeText(value)))
+  | _ => []
+  }
+
+// The lines of a trace that show `state` after `label`: one line when it
+// fits in 80 columns, and else, when the state reads as a record or a
+// tuple, the label alone and one field a line under it (FV39).
+let stateLines = (label: string, state: string): array<string> => {
+  let one = `    ${label}: ${state}`
+  let fields = if one->String.length > 80 { fieldsOf(state) } else { [] }
+  if fields->Array.length == 0 {
+    [one]
+  } else {
+    let mut lines = [`    ${label}:`]
+    for (name, value) in fields { lines->Array.push(`      ${name}: ${value}`) }
+    lines
+  }
+}
+
 let traceStory = (
   trace: array<string>,
   changes: array<array<string>>,
@@ -1966,7 +1992,7 @@ let traceStory = (
   state: string,
 ): string => {
   let mut lines = stepLines(trace, changes)
-  lines->Array.push(`    ${label}: ${state}`)
+  for line in stateLines(label, state) { lines->Array.push(line) }
   if trace->Array.length > 0 {
     for line in replayLines(trace) { lines->Array.push(line) }
   }
@@ -2032,8 +2058,10 @@ let mergedOf = (
   for line in stepLines(trace, changesTo(w, f.at, f.via)) {
     lines->Array.push(line)
   }
-  lines->Array.push(`    state: ${state}`)
-  lines->Array.push(`    stored for its key: ${stored}`)
+  for line in stateLines("state", state) { lines->Array.push(line) }
+  for line in stateLines("stored for its key", stored) {
+    lines->Array.push(line)
+  }
   for line in replayLines(trace) { lines->Array.push(line) }
   (state, lines->Array.join("\n"))
 }
@@ -2303,7 +2331,7 @@ The bounds: a state outside `~within` is checked but not expanded. With `~maxDep
 
 `~statusDoc`, `~actionDoc` and `~errorDoc` give the meanings of the statuses, actions and errors the page names, for a reader who does not read the code (D267 (aq)): each returns the doc of a state, an action or an error, as `Doc.of` does for a variant with `@deriving(Doc)`: `~statusDoc=s => Doc.of(statusOf(s))`, `~actionDoc=Doc.of`, `~errorDoc=Doc.of`. A meaning is the first paragraph of that doc, up to its first blank line, its lines joined with one space; `None`, or an empty paragraph, is none. A status's is that of the first state stored with the text `~status` gives, an action's that of the first action of `~actions` with that constructor that has one, and an error's that of the first error with that text that has one. `page`, `hex verify`, `--json` and `hex verify --play` show them; `verify` only keeps the functions, which the readers call as they draw, so they cost a run nothing, and what `verify` prints, `table`, `diagram` and `paths` stay as they are.
 
-It prints one line with its bounds and how many rules hold, a warning for the action constructors `step` accepted in no state (what `Show` writes before the first `(`), and each problem with its numbered trace. Each step of a trace shows what it changed in the state, read from what `Show` writes before and after it (`opens: 0 → 1`, `items: + x`, `stock["fig"]: + 5`), and under the state one line gives the trace as a call to paste into a test, `replay: Formal.replay(~init, ~step, ~actions=[...])`. It checks a small world, not every size, and only says something about production when `step` and the rules are pure: no clock, files, database, network or random values.
+It prints one line with its bounds and how many rules hold, a warning for the action constructors `step` accepted in no state (what `Show` writes before the first `(`), and each problem with its numbered trace. Each step of a trace shows what it changed in the state, read from what `Show` writes before and after it (`opens: 0 → 1`, `items: + x`, `stock["fig"]: + 5`), the state is one line, or one field a line when that line would pass 80 columns and the state is a record or a tuple, and under it one line gives the trace as a call to paste into a test, `replay: Formal.replay(~init, ~step, ~actions=[...])`. It checks a small world, not every size, and only says something about production when `step` and the rules are pure: no clock, files, database, network or random values.
 
 ## Examples
 
@@ -4617,17 +4645,6 @@ let verdict = (r: result<bool, string>): string =>
   | Ok(true) => "holds"
   | Ok(false) => "broken"
   | Error(e) => `panicked: ${e}`
-  }
-
-// The fields of a state's text, one a line, when it reads as a record or a
-// tuple; none otherwise.
-let fieldsOf = (text: string): array<(string, string)> =>
-  switch shapeOf(text) {
-  | Some(ShowRecord(_, fields)) =>
-    fields->Array.map(((name, value)) => (name, shapeText(value)))
-  | Some(ShowTuple(_, items)) =>
-    items->Array.entries->Array.map(((k, value)) => (`${k}`, shapeText(value)))
-  | _ => []
   }
 
 // Replays `trace`, positions in `~actions`, from `~init` through `step`

@@ -2292,10 +2292,28 @@ terdalam tiap bug.
   dengan jumlah dan error-nya. Bukti: 164 aksi per keadaan, 27 baris
   `AcceptInvite`. Cek: snapshot pemain contoh `order`, dan halaman
   contoh-mail di browser.
-- [ ] **FV39: Jejak yang terbaca untuk keadaan besar.** Baris `state:`
+- [x] **FV39: Jejak yang terbaca untuk keadaan besar.** Baris `state:`
   satu field per baris kalau melewati 80 kolom (seperti pemain). Bukti:
   sekitar 900 karakter per baris di contoh-mail. Cek: snapshot jejak;
   golden contoh hanya berubah di baris itu.
+
+  Catatan hasil FV39 (2026-12-11): `stateLines` di `lib/hex/Formal.hex`
+  menulis `    state: ...` (juga `state before it:` dan `stored for its
+  key:` pada masalah `~symmetry`) dalam satu baris kalau muat 80 kolom;
+  kalau tidak dan keadaannya terbaca sebagai record atau tuple, labelnya
+  sendiri lalu satu field per baris dengan indentasi 6, lewat `fieldsOf`
+  yang sama dengan pemain (dipindah ke atas). Keadaan `impl Show` tetap
+  satu baris. Spec stdlib §7 (Output) dan doc comment `verify`
+  menyebutnya.
+  - **Snapshot:** `formal_traces_show_what_each_step_changed` (lima
+    keadaan pesanan dipecah, tuple dan keadaan pendek tetap satu baris)
+    dan `symmetry_wrong_key` (`stored for its key:`); `follow_neither`
+    hanya nomor baris panic. Golden contoh `order` dan `jsonstore` tidak
+    berubah (keadaannya di bawah 80 kolom).
+  - **contoh-mail** (`-run testEachBugAlone/B2`): baris terpanjang di
+    bawah `state before it:` kini 112 karakter (satu field `persons`),
+    bukan sekitar 900; yang masih panjang adalah baris peringatan aksi
+    yang tidak pernah diterima (406), urusan FV36.
 - [ ] **FV40: Skill dari contoh-mail.** `reference.md` dan `model.md`:
   run dalam lewat variabel lingkungan dan `-run`; pola aturan yang hanya
   untuk langkah yang diterima (kalau D340 (f) = (A)); matriks bug
