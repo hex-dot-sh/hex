@@ -163,9 +163,12 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
 
 ### F2. Tour (sesudah F1), satu batch per kelompok, dibaca dulu
 
-- [ ] **LRN5: Dasar 1–7.** Batch 1 (2026-12-12, Sonnet 5.5): pelajaran 1–3
-  (Hello, Values, Functions) di `content/learn/01-basics/`, menunggu dibaca
-  Damaera; 4–7 belum.
+- [x] **LRN5: Dasar 1–7.** Selesai 2026-12-12 (Sonnet 5.5): Hello,
+  Values, Functions, Strings, Choices, Records dan Variants di
+  `content/learn/01-basics/`; tiap program di-build dan dijalankan
+  `learn_examples`; keluaran dan pesan error disalin dari `hex`. Batch 1
+  (1–3) direvisi atas catatan Damaera: inferensi tipe, `let mut` dan tipe
+  angka berukuran. Menunggu Damaera membaca 4–7 di browser.
 - [ ] **LRN6: Dasar 8–13.**
 - [ ] **LRN7: Kode yang lebih besar 14–19.**
 - [ ] **LRN8: Bersamaan dan di luar 20–24.**
