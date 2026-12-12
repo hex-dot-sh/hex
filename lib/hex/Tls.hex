@@ -208,8 +208,8 @@ let nameOf = (lines: string): Map.t<string, string> => {
       pairs
       ->Array.push(
         (
-          line->String.slice(0, i),
-          line->String.slice(i + 1, String.length(line)),
+          line->String.unsafeSlice(0, i),
+          line->String.unsafeSlice(i + 1, String.length(line)),
         ),
       )
     | None => ()

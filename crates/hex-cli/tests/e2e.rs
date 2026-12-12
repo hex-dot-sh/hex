@@ -2047,7 +2047,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let mut ys = [10, 20, 30]
   ys[k] = {
     k = 2
-    ys[k]
+    ys->Array.unsafeGet(k)
   }
   Console.log(`${zs} ${i} ${ys} ${k}`)
   let mut name = "ada"
@@ -2255,8 +2255,18 @@ fn compile_time_grows_with_the_size_of_the_program() {
             "g(\"k77\")",
             "77",
         ),
-        ("table", table(4_000), "table[3999]", "11997"),
-        ("made", made(2_000), "names[1999]->String.length", "5"),
+        (
+            "table",
+            table(4_000),
+            "table->Array.unsafeGet(3999)",
+            "11997",
+        ),
+        (
+            "made",
+            made(2_000),
+            "names->Array.unsafeGet(1999)->String.length",
+            "5",
+        ),
     ];
     for (name, definitions, call, expected) in cases {
         let dir = workdir(&format!("grows-{name}"));
@@ -2307,7 +2317,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {{
   | Error(p) => Console.log(`panicked: ${{p.message}}`)
   }}
   let ok = [{ok}]
-  Console.log(`${{ok->Array.length}} ${{ok[0]}} ${{ok[199]}}`)
+  Console.log(`${{ok->Array.length}} ${{ok->Array.unsafeGet(0)}} ${{ok->Array.unsafeGet(199)}}`)
   Ok()
 }}
 "#,
@@ -2340,37 +2350,37 @@ let show = (c: color) => switch c {{ | Red => "r" | Green => "g" | Blue => "b" }
 let ints = () => [{ints}]
 pub let main = (_args: array<string>): result<unit, Error.t> => {{
   let words = [{words}]
-  Console.log(`${{words[0]}} ${{words[1]}} ${{words[69]}} ${{words->Array.join("")->String.length}}`)
+  Console.log(`${{words->Array.unsafeGet(0)}} ${{words->Array.unsafeGet(1)}} ${{words->Array.unsafeGet(69)}} ${{words->Array.join("")->String.length}}`)
   let colors = [{colors}]
   Console.log(colors->Array.map(show)->Array.join(""))
   let none: array<option<string>> = [{none}]
-  Console.log(`${{none->Array.length}} ${{none[69] == None}}`)
+  Console.log(`${{none->Array.length}} ${{none->Array.unsafeGet(69) == None}}`)
   let floats = [{floats}]
-  Console.log(`${{floats[0]}} ${{floats[1]}} ${{floats[69]}}`)
+  Console.log(`${{floats->Array.unsafeGet(0)}} ${{floats->Array.unsafeGet(1)}} ${{floats->Array.unsafeGet(69)}}`)
   let bools = [{bools}]
-  Console.log(`${{bools[0]}} ${{bools[1]}} ${{bools[69]}}`)
+  Console.log(`${{bools->Array.unsafeGet(0)}} ${{bools->Array.unsafeGet(1)}} ${{bools->Array.unsafeGet(69)}}`)
   let chars = [{chars}]
-  Console.log(`${{chars[0]}} ${{chars[69]}}`)
+  Console.log(`${{chars->Array.unsafeGet(0)}} ${{chars->Array.unsafeGet(69)}}`)
   let bytes = [{bytes}]
-  Console.log(`${{bytes[1]}} ${{bytes[69]}}`)
+  Console.log(`${{bytes->Array.unsafeGet(1)}} ${{bytes->Array.unsafeGet(69)}}`)
   let smalls = [{smalls}]
-  Console.log(`${{smalls[1]}} ${{smalls[69]}}`)
+  Console.log(`${{smalls->Array.unsafeGet(1)}} ${{smalls->Array.unsafeGet(69)}}`)
   let wide = [{wide}]
-  Console.log(`${{wide[0]}} ${{wide[69]}}`)
+  Console.log(`${{wide->Array.unsafeGet(0)}} ${{wide->Array.unsafeGet(69)}}`)
   let mut total = 0
   for i in 0 to 9 {{
     let mut xs = ints()
-    xs[0] = xs[0] + i
+    xs[0] = xs->Array.unsafeGet(0) + i
     let mut ys = [{ints}]
-    ys[69] = ys[69] + i
-    total = total + xs[0] + ys[69]
+    ys[69] = ys->Array.unsafeGet(69) + i
+    total = total + xs->Array.unsafeGet(0) + ys->Array.unsafeGet(69)
   }}
   let kept = ints()
   let mut changed = ints()
   changed[1] = 0
   let mut longer = kept
   longer->Array.push(1)
-  Console.log(`${{total}} ${{kept[1]}} ${{changed[1]}} ${{kept->Array.length}} ${{longer->Array.length}}`)
+  Console.log(`${{total}} ${{kept->Array.unsafeGet(1)}} ${{changed->Array.unsafeGet(1)}} ${{kept->Array.length}} ${{longer->Array.length}}`)
   Ok()
 }}
 "#,
@@ -2430,7 +2440,7 @@ fn a_long_literal_of_constants_builds_in_seconds() {
     let source = format!(
         "let table = () => [{items}]\n\
          pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
-         let xs = table()\n  Console.log(`${{xs->Array.length}} ${{xs[19999]}}`)\n  Ok()\n}}\n"
+         let xs = table()\n  Console.log(`${{xs->Array.length}} ${{xs->Array.unsafeGet(19999)}}`)\n  Ok()\n}}\n"
     );
     std::fs::write(&file, source).unwrap();
     // The runtime first, which the first build of the suite makes.
@@ -2872,7 +2882,7 @@ let describe = (xs: array<string>) => switch xs {
 }
 
 let normalize = (mut v: array<float>) => {
-  for i in 0 to Array.length(v) - 1 { v[i] = v[i] * 2.0 }
+  for i in 0 to Array.length(v) - 1 { v[i] = v->Array.unsafeGet(i) * 2.0 }
   v
 }
 
@@ -2904,7 +2914,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   Console.log([Some('a'), None])
   Console.log([(), ()])
   let bytes = [1u8, 255u8]
-  Console.log(`${bytes} ${bytes[1]}`)
+  Console.log(`${bytes} ${bytes->Array.unsafeGet(1)}`)
   Ok()
 }
 "#,
@@ -2946,7 +2956,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(count(many, 0))
   let copy = many
   many[0] = "zero"
-  Console.log(`${many[0]} ${copy[0]} ${many == copy} ${compare(copy, many)}`)
+  Console.log(`${many->Array.unsafeGet(0)} ${copy->Array.unsafeGet(0)} ${many == copy} ${compare(copy, many)}`)
   Ok()
 }
 "#,
@@ -2970,7 +2980,7 @@ fn arrays_change_in_place_only_when_unique() {
         r#"type point = {mut x: int, mut y: int}
 
 let bump = (mut xs: array<int>) => {
-  for i in 0 to Array.length(xs) - 1 { xs[i] = xs[i] + 1 }
+  for i in 0 to Array.length(xs) - 1 { xs[i] = xs->Array.unsafeGet(i) + 1 }
   xs
 }
 
@@ -3053,7 +3063,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let shared = [0, 0, 0]
   let (a, b) = Task.both(() => {
     let mut mine = shared
-    for i in 0 to 99 { mine[i % 3] = mine[i % 3] + 1 }
+    for i in 0 to 99 { mine[i % 3] = mine->Array.unsafeGet(i % 3) + 1 }
     mine->Array.push(1)
     mine
   }, () => {
@@ -3067,7 +3077,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let mut m = [0, 0]
   let mut snaps = []
   for r in 0 to 2 {
-    for i in 0 to 1 { m[i] = m[i] + r }
+    for i in 0 to 1 { m[i] = m->Array.unsafeGet(i) + r }
     snaps->Array.push(m)
   }
   let frozen = m
@@ -3120,27 +3130,27 @@ fn element_fields_are_read_and_changed_without_counting() {
 type box = {mut name: string, mut items: array<point>}
 
 let update = (mut xs: array<point>): array<point> => {
-  for i in 0 to Array.length(xs) - 1 { xs[i].y = (xs[i].y + xs[i].x) % 1000 }
+  for i in 0 to Array.length(xs) - 1 { xs[i].y = (xs->Array.unsafeGet(i).y + xs->Array.unsafeGet(i).x) % 1000 }
   xs
 }
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let mut xs = [{id: 0, x: 1, y: 2}, {id: 1, x: 3, y: 4}, {id: 2, x: 5, y: 6}]
   // Held outside the array: `p` keeps its `y`.
-  let p = xs[1]
+  let p = xs->Array.unsafeGet(1)
   xs[1].y = 1
-  Console.log(`${p.y} ${xs[1].y}`)
+  Console.log(`${p.y} ${xs->Array.unsafeGet(1).y}`)
   // A field read, then the array changed, then the value used.
-  let before = xs[0].y
+  let before = xs->Array.unsafeGet(0).y
   xs[0].y = before + 100
   xs->Array.push({id: 3, x: 0, y: 0})
-  Console.log(`${before} ${xs[0].y} ${Array.length(xs)}`)
+  Console.log(`${before} ${xs->Array.unsafeGet(0).y} ${Array.length(xs)}`)
   // An element read as a value and kept, then changed in the array.
   let mut kept = []
   for i in 0 to Array.length(xs) - 1 {
-    let q = xs[i]
+    let q = xs->Array.unsafeGet(i)
     kept->Array.push(q)
-    xs[i].y = xs[i].y + q.x
+    xs[i].y = xs->Array.unsafeGet(i).y + q.x
   }
   Console.log(`${kept} ${xs}`)
   // Read and written in one statement, many times, with a copy taken.
@@ -3149,15 +3159,15 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(`${copy} ${ys}`)
   // A record in a record in an array, and an array in a record.
   let mut boxes = [{name: "a", items: [{id: 9, x: 1, y: 1}]}]
-  let b0 = boxes[0]
-  boxes[0].items[0].y = boxes[0].items[0].y + boxes[0].items[0].x + 40
-  boxes[0].name = `${boxes[0].name}!`
+  let b0 = boxes->Array.unsafeGet(0)
+  boxes[0].items[0].y = boxes->Array.unsafeGet(0).items->Array.unsafeGet(0).y + boxes->Array.unsafeGet(0).items->Array.unsafeGet(0).x + 40
+  boxes[0].name = `${boxes->Array.unsafeGet(0).name}!`
   Console.log(`${boxes} ${b0}`)
   // In an arena: the older array is copied in before it changes.
   let mut old = [{id: 0, x: 1, y: 2}]
   let made = Arena.scope(() => {
     let mut mine = old
-    for _ in 1 to 3 { mine[0].y = mine[0].y + mine[0].x }
+    for _ in 1 to 3 { mine[0].y = mine->Array.unsafeGet(0).y + mine->Array.unsafeGet(0).x }
     mine
   })
   old[0].x = 7
@@ -3168,7 +3178,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   got[0].y = 50
   let _ = cell->Shared.update(a => {
     let mut b = a
-    b[0].y = b[0].y + b[0].x
+    b[0].y = b->Array.unsafeGet(0).y + b->Array.unsafeGet(0).x
     b
   })
   Console.log(`${got} ${cell->Shared.get}`)
@@ -3176,12 +3186,12 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let start = [{id: 0, x: 1, y: 0}, {id: 1, x: 2, y: 0}]
   let (l, r) = Task.both(() => update(start), () => {
     let mut mine = start
-    for i in 0 to 99 { mine[i % 2].y = mine[i % 2].y + 1 }
+    for i in 0 to 99 { mine[i % 2].y = mine->Array.unsafeGet(i % 2).y + 1 }
     mine
   })
   Console.log(`${l} ${r} ${start}`)
   ys[0].y = 0
-  Console.log(ys[0])
+  Console.log(ys->Array.unsafeGet(0))
   Ok()
 }
 "#;
@@ -3333,7 +3343,7 @@ fn indexing_outside_an_array_panics() {
     let message = "index 3 out of bounds for array of length 3";
     panics(
         "index_past",
-        "  let xs = [1, 2, 3]\n  let _ = xs[3]",
+        "  let xs = [1, 2, 3]\n  let _ = xs->Array.unsafeGet(3)",
         message,
         11,
     );
@@ -3344,6 +3354,23 @@ fn indexing_outside_an_array_panics() {
         message,
         3,
     );
+}
+
+#[test]
+fn indexing_outside_an_array_is_none() {
+    // D343: a read is `None` outside the array. A negative index is
+    // outside it, not from the end (`Array.at` counts that way).
+    let source = "\
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log([1, 2, 3][3])
+  Console.log([1, 2][-1])
+  Console.log([10, 20][1])
+  Ok()
+}
+";
+    let run = run("index_none", source, &[]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "None\nNone\nSome(20)\n");
 }
 
 #[test]
@@ -3701,6 +3728,7 @@ fn int_float_and_string() {
         r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log([Int.parse("42"), Int.parse("-7"), Int.parse("+3"), Int.parse(""), Int.parse("1_000"), Int.parse("9223372036854775808")])
   Console.log(`${Int.toFloat(3)} ${Int.checkedAdd(1, 2)} ${Int.checkedAdd(9223372036854775807, 1)} ${Int.checkedAdd(-9223372036854775807, -1)} ${Int.checkedAdd(-9223372036854775807, -2)}`)
+  Console.log((Int.checkedPow(2, 3), Int.checkedPow(2, -1), Int.checkedAbs(-3), Int.checkedAbs(Int.minValue), Int.checkedShiftLeft(3, 1), Int.checkedShiftLeft(1, -1), Int.checkedShiftRight(8, 1), Int.checkedShiftRight(1, 64)))
   Console.log(`${Math.pi} ${Float.nan} ${Math.sqrt(2.0)} ${Float.isNaN(Float.nan)} ${Float.isNaN(1.0)}`)
   Console.log(`${Float.ieeeEqual(Float.nan, Float.nan)} ${Float.nan == Float.nan} ${Float.ieeeEqual(0.0, -0.0)}`)
   Console.log([Float.parse("1.5"), Float.parse("-2e3"), Float.parse("Infinity"), Float.parse("inf"), Float.parse("x")])
@@ -3722,6 +3750,7 @@ fn int_float_and_string() {
         run.stdout,
         r#"[Some(42), Some(-7), Some(3), None, None, None]
 3.0 Some(3) None Some(-9223372036854775808) None
+(Some(8), None, Some(3), None, Some(6), None, Some(4), None)
 3.141592653589793 NaN 1.4142135623730951 true false
 false true true
 [Some(1.5), Some(-2000.0), Some(Infinity), None, None]
@@ -3730,7 +3759,7 @@ false true true
 ["h", "é", "l", "l", "o"]
 true true false
 ['h', 'é', 'l', 'l', 'o']
-h|é|
+Some("h")|Some("é")|Some("")
 [Some(1), None, Some(3)]
 "#
     );
@@ -3739,8 +3768,8 @@ h|é|
 
 #[test]
 fn strings_like_javascript() {
-    // T151 (D92, D93): the `String` functions of JS, with byte offsets
-    // (D13) and padding counted in characters.
+    // T151 (D92, D93, D344): the `String` functions of JS, with byte offsets
+    // (D13) and padding counted in characters. `slice` is `option`.
     let run = run(
         "strings",
         r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
@@ -3767,7 +3796,7 @@ fn strings_like_javascript() {
 ("STRASSE", "σας", "ababab", "")
 ("007", "  é", "abxyx", "long", "a")
 (Some("😀"), None, None)
-("é", "llo", "héllo", "", "h")
+(Some("é"), Some("llo"), Some("héllo"), Some(""), Some("h"))
 "#
     );
     assert_eq!(run.status, 0);
@@ -3775,10 +3804,10 @@ fn strings_like_javascript() {
 
 #[test]
 fn integer_text_and_substrings_at_their_edges() {
-    // T254: `Int.toString`, `Int.parse`, `String.indexOf` and `slice` at
-    // the ends of their ranges: the two ends of every width, signs, a
-    // radix, text that is no number, short strings (kept in their value)
-    // and long ones, multibyte text, and indexes past either end.
+    // T254, D344: `Int.toString`, `Int.parse`, `String.indexOf` and `slice`
+    // at the ends of their ranges: `Some` on a character boundary, including
+    // an empty range. A bound inside a character is `None`
+    // (`slicing_inside_a_character_is_none`); `unsafeSlice` panics there.
     let run = run(
         "text_edges",
         r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
@@ -3801,6 +3830,7 @@ fn integer_text_and_substrings_at_their_edges() {
   let hay = `${String.repeat("abcdefghij", 100)}needle${String.repeat("xyz", 10)}`
   Console.log((hay->String.indexOf("needle"), hay->String.indexOf("zzzz"), hay->String.indexOf("j"), hay->String.indexOf("jneedlex"), hay->String.indexOf("xyzxyz"), hay->String.indexOf(""), hay->String.indexOf(hay), hay->String.indexOf(`${hay}x`)))
   Console.log((""->String.indexOf(""), ""->String.indexOf("a"), "a"->String.indexOf("ab"), "日本語のテキスト"->String.indexOf("テ"), "日本語のテキスト"->String.indexOf("本語"), "a😀b😀c"->String.indexOf("😀c"), "héllo, wörld"->String.indexOf("ö")))
+  Console.log(("é"->String.slice(0, 1), "é"->String.slice(0, 2)))
   Ok()
 }
 "#,
@@ -3812,12 +3842,41 @@ fn integer_text_and_substrings_at_their_edges() {
 }
 
 #[test]
-fn slicing_a_string_wrongly_panics_at_the_call() {
-    let body = |range: &str| format!("  let s = \"héllo\"\n  let _ = s->String.slice({range})");
+fn unsafe_slice_inside_a_character_panics_at_the_call() {
+    // D344: `slice` is `None` here (`slicing_inside_a_character_is_none`).
+    // `unsafeSlice` panics at the call, with the bound already resolved.
+    let body =
+        |range: &str| format!("  let s = \"héllo\"\n  let _ = s->String.unsafeSlice({range})");
     let message = "slice 0..2 cuts the character at byte 2";
     panics("slice_inside", &body("0, 2"), message, 11);
     // A negative index counts from the end (D92), and may cut one too.
     panics("slice_negative", &body("0, -4"), message, 11);
+}
+
+#[test]
+fn slicing_inside_a_character_is_none() {
+    // D344: a bound that cuts a character is `None`. A bound on a
+    // character, and an empty range, are `Some`.
+    let source = "\
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(\"é\"->String.slice(0, 1))
+  Console.log(\"é\"->String.slice(0, 2))
+  Console.log(\"hello\"->String.slice(1, 3))
+  Console.log([1, 2, 3]->Array.with(1, 20))
+  Console.log([1, 2, 3]->Array.with(9, 0))
+  Console.log([1, 2]->Array.with(-3, 0))
+  let b = Bytes.fromString(\"hello\")
+  Console.log(Bytes.unsafeGet(b, 0))
+  Console.log((Int.checkedPow(2, 3), Int.checkedPow(2, -1), Int.checkedAbs(Int.minValue), Int.checkedShiftLeft(1, -1)))
+  Ok()
+}
+";
+    let run = run("partial_none", source, &[]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        "None\nSome(\"é\")\nSome(\"el\")\nSome([1, 20, 3])\nNone\nNone\n104\n(Some(8), None, None, None)\n"
+    );
 }
 
 #[test]
@@ -3841,7 +3900,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let mut sorted = big
   sorted->Array.sort(compare)
   let mut ok = true
-  for i in 1 to Array.length(sorted) - 1 { if sorted[i - 1] > sorted[i] { ok = false } }
+  for i in 1 to Array.length(sorted) - 1 { if sorted->Array.unsafeGet(i - 1) > sorted->Array.unsafeGet(i) { ok = false } }
   Console.log(`${ok} ${Array.length(sorted)}`)
   Console.log(`${Some(2)->Option.map(x => x * 10)} ${None->Option.map(x => x * 10)} ${Some(2)->Option.flatMap(x => if x > 1 { Some(x) } else { None })} ${None->Option.getOr(7)} ${Some(1)->Option.okOr("missing")} ${None->Option.okOr("missing")}`)
   let good: result<int, string> = Ok(2)
@@ -3932,7 +3991,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let ints = Array.fromInitializer(5000, i => (i * 7919) % 5003 - 2500)
   let sorted = ints->Array.toSorted(compare)
   let mut ordered = true
-  for i in 1 to 4999 { if sorted[i - 1] > sorted[i] { ordered = false } }
+  for i in 1 to 4999 { if sorted->Array.unsafeGet(i - 1) > sorted->Array.unsafeGet(i) { ordered = false } }
   Console.log((ordered, sorted->Array.reduce(0, (a, x) => a + x) == ints->Array.reduce(0, (a, x) => a + x)))
 
   // A panic in the insertion runs and one in a merge pass.
@@ -4079,7 +4138,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 (None, None, [])
 (Some("b"), ["z", "a"])
 (["fig", "pear", "apple"], true)
-(Some(3), None, Some(3), [8, 5, 3, 3, 1], [3, 1, 8, 3, 5], [5, 3, 8, 1, 0], [5, 3, 8, 1, 3])
+(Some(3), None, Some(3), [8, 5, 3, 3, 1], [3, 1, 8, 3, 5], Some([5, 3, 8, 1, 0]), [5, 3, 8, 1, 3])
 ([3, 8], [1, 3], [], [(0, 5), (1, 3), (2, 8), (3, 1), (4, 3)])
 (Some(0), Some(3), None, Some(1), Some(4), true)
 (true, true, true, true)
@@ -4097,7 +4156,7 @@ ok 1
 
     let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
   switch args->Array.get(0) {
-  | Some("with") => Console.log([1, 2]->Array.with(2, 0))
+  | Some("unsafeWith") => Console.log([1, 2]->Array.unsafeWith(2, 0))
   | Some("chunk") => Console.log([1, 2]->Array.chunk(0))
   | _ => ()
   }
@@ -4105,7 +4164,7 @@ ok 1
 }
 "#;
     for (arg, message) in [
-        ("with", "index 2 out of bounds for array of length 2"),
+        ("unsafeWith", "index 2 out of bounds for array of length 2"),
         ("chunk", "chunk size 0 must be positive"),
     ] {
         let failed = self::run("arraypanics", source, &[arg]);
@@ -4470,7 +4529,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   for line in disk { Console.log(line) }
   Console.log(disk == memory)
   for i in 0 to Array.length(disk) - 1 {
-    if disk[i] != memory[i] { Console.log(`memory: ${memory[i]}`) }
+    if disk->Array.unsafeGet(i) != memory->Array.unsafeGet(i) { Console.log(`memory: ${memory->Array.unsafeGet(i)}`) }
   }
   Console.log(Fs.copy(`${dir}/../locked`, `${dir}/../copied`))
   Ok()
@@ -4925,7 +4984,7 @@ fn process_mocks_stay_in_their_task() {
   let (got, calls) = Process.withMock([("hex-tool", Process.output("1.0\n"))], version)
   Test.equal(got, Ok("1.0"))
   Test.equal(Array.length(calls), 1)
-  Test.equal(calls[0].args, ["--version"])
+  Test.equal(calls->Array.unsafeGet(0).args, ["--version"])
 }
 
 let testB = () => {
@@ -4955,7 +5014,7 @@ let testSpawned = () => {
     Process.wait(c)
   })
   Test.equal(got->Result.map(o => o.stdout), Ok("hi"))
-  Test.equal(calls[0].stdin, "one ")
+  Test.equal(calls->Array.unsafeGet(0).stdin, "one ")
   let (other, _) = Process.withMock([("hex-tool", Process.output(""))], () => Process.run("make", []))
   Test.equal(other, Error(Process.NotFound("make")))
 }
@@ -5006,7 +5065,7 @@ fn time_env_and_log_overrides_stay_in_their_task() {
 pub let app = (): Http.router<string> =>
   Http.router()->Http.get("/boom", _ => {
     let xs = [1]
-    Ok(Http.text(`${xs[5]}`))
+    Ok(Http.text(`${xs->Array.unsafeGet(5)}`))
   })
 "#;
     let tests = r#"let at = (ms: int): Time.t => Time.fromDate(Date.fromTime(ms))
@@ -5169,7 +5228,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 #[test]
 fn a_panic_before_main_exits_with_101() {
-    let source = "let xs = [1, 2]\nlet third = xs[2]\n\
+    let source = "let xs = [1, 2]\nlet third = xs->Array.unsafeGet(2)\n\
                   pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
                   Console.log(third)\n  Ok()\n}\n";
     for (build, run) in runs("init_panic", source, &[]) {
@@ -5239,9 +5298,9 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(`${saved} ${cow}`)
   let mut xs = [Map.make()]
   xs[0]->Map.set(1, "a")
-  let shared = xs[0]
+  let shared = xs->Array.unsafeGet(0)
   xs[0]->Map.set(2, "b")
-  Console.log(`${shared} ${xs[0]}`)
+  Console.log(`${shared} ${xs->Array.unsafeGet(0)}`)
   let mut boxes = Map.make()
   boxes->Map.set({n: 0.0}, "z")
   boxes->Map.set({n: -0.0}, "zz")
@@ -5357,7 +5416,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let up = Map.fromEntries([(1, "a"), (2, "b"), (3, "c")])
   let down = Map.fromEntries([(3, "c"), (2, "b"), (1, "a")])
   let mut middle = Map.make()
-  for k in [2, 3, 1] { middle->Map.set(k, ["a", "b", "c"][k - 1]) }
+  for k in [2, 3, 1] { middle->Map.set(k, ["a", "b", "c"]->Array.unsafeGet(k - 1)) }
   check("map order", same(up, down) && same(up, middle) && compare(up, down) == 0)
   check("set order", same(Set.fromArray([1, 2, 3]), Set.fromArray([3, 1, 2])))
 
@@ -5375,7 +5434,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   again->Map.set(3, "c")
   let mut cleared = Map.fromEntries([(7, "q"), (1, "z")])
   cleared->Map.clear
-  for k in [3, 2, 1] { cleared->Map.set(k, ["a", "b", "c"][k - 1]) }
+  for k in [3, 2, 1] { cleared->Map.set(k, ["a", "b", "c"]->Array.unsafeGet(k - 1)) }
   check("map history", same(up, deleted) && same(up, again) && same(up, cleared))
   let mut s = Set.fromArray([5, 4, 3, 2, 1])
   let _ = s->Set.delete(5)
@@ -5393,7 +5452,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let mut big = Map.make()
   for k in 1 to 5000 { big->Map.set(5001 - k, "x") }
   for k in 4 to 5000 { let _ = big->Map.delete(k) }
-  for k in 1 to 3 { big->Map.set(k, ["a", "b", "c"][k - 1]) }
+  for k in 1 to 3 { big->Map.set(k, ["a", "b", "c"]->Array.unsafeGet(k - 1)) }
   check("map resize", same(up, big))
   let mut bigSet = Set.make()
   for k in 1 to 5000 { bigSet->Set.add(k) }
@@ -5487,10 +5546,10 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   }
   Console.log(`${old} ${holder}`)
   let mut maps = [Map.fromEntries([(1, "a long text value here")])]
-  let kept = maps[0]
+  let kept = maps->Array.unsafeGet(0)
   let _ = maps[0]->Map.update(1, "", s => `${s}!`)
   let _ = maps[0]->Map.update(2, "fresh", s => `${s} value`)
-  Console.log(`${kept} ${maps[0]}`)
+  Console.log(`${kept} ${maps->Array.unsafeGet(0)}`)
   let mut points = Map.make()
   let _ = points->Map.update("p", {x: 1.5, y: 0.0}, p => {...p, y: p.y + 2.0})
   let _ = points->Map.update("p", {x: 0.0, y: 0.0}, p => {...p, x: p.x * 2.0})
@@ -5561,7 +5620,7 @@ fn map_update_groups_without_copying() {
     let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
   let n = 20000
   let mut m: Map.t<int, array<int>> = Map.make()
-  if args[0] == "update" {
+  if args->Array.unsafeGet(0) == "update" {
     for i in 0 to n - 1 {
       let _ = m->Map.update(i % 10, [], (mut xs) => {
         xs->Array.push(i)
@@ -5665,7 +5724,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(shown(Task.isolate(() => hits->SharedMap.update(3, 0, n => if n > 0 { panic("in f") } else { n }))))
   Console.log(hits->SharedMap.get(3))
   let pairs = hits->SharedMap.entries->Array.toSorted(compare)
-  Console.log(`${hits} ${pairs->Array.length} ${pairs[0]} ${pairs[9]}`)
+  Console.log(`${hits} ${pairs->Array.length} ${pairs->Array.unsafeGet(0)} ${pairs->Array.unsafeGet(9)}`)
   Ok()
 }
 "#,
@@ -5759,7 +5818,7 @@ fn hash_map_edges_keep_insertion_order() {
   let mut ok = g->Map.size == 5000 && !(g->Map.has(1))
   let keys = g->Map.keys
   for i in 0 to 4999 {
-    if g->Map.get(i * 1024 - 2500000) != Some(i) || keys[i] != i * 1024 - 2500000 {
+    if g->Map.get(i * 1024 - 2500000) != Some(i) || keys->Array.unsafeGet(i) != i * 1024 - 2500000 {
       ok = false
     }
   }
@@ -6205,7 +6264,7 @@ fn json_fuzz_print_parses_back() {
     let run = run(
         "jsonfuzz",
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let inputs = Fs.readText(args[0])?->String.split("\u{1}")
+  let inputs = Fs.readText(args->Array.unsafeGet(0))?->String.split("\u{1}")
   let mut parsed = 0
   let mut refused = 0
   for input in inputs {
@@ -6353,7 +6412,7 @@ fn json_parse_in_the_runtime_reads_as_the_stdlib_parser() {
   }
   let mut read = 0
   let mut same = 0
-  for input in Fs.readText(args[0])?->String.split("\u{1}") {
+  for input in Fs.readText(args->Array.unsafeGet(0))?->String.split("\u{1}") {
     switch Json.parse(input) {
     | Ok(json) => {
         read = read + 1
@@ -6880,12 +6939,12 @@ fn a_panic_unwinds_and_releases_what_each_frame_holds() {
                   let names = [\"a\", \"b\"]\n  \
                   let shout = (s: string) => `${s}!`\n  \
                   Console.log(label)\n  \
-                  let n = switch args[0] {\n  \
+                  let n = switch args->Array.unsafeGet(0) {\n  \
                   | \"deep\" => deep(5, names)\n  \
                   | \"div\" => divide(1, args->Array.length - 1, names)\n  \
                   | \"overflow\" => grow(1000000, names)\n  \
                   | \"stack\" => down(0, names)\n  \
-                  | \"index\" => names[args->Array.length + 4]->String.length\n  \
+                  | \"index\" => names->Array.unsafeGet(args->Array.length + 4)->String.length\n  \
                   | _ => names->Array.map(n => if n == \"b\" { panic(shout(n)) } else { 1 })->Array.length\n  \
                   }\n  \
                   Console.log(`${n} ${shout(label)}`)\n  \
@@ -6934,7 +6993,7 @@ fn tasks_run_at_the_same_time() {
                   Console.log(total)\n  \
                   let squares = Array.make(500, 3)->Task.map(n => [1, 2]->Task.map(m => n * m))\n  \
                   Console.log(squares->Array.length)\n  \
-                  Console.log(squares[499])\n  \
+                  Console.log(squares->Array.unsafeGet(499))\n  \
                   Ok()\n}\n";
     let run = run("tasks", source, &[]);
     assert_eq!(
@@ -6958,7 +7017,7 @@ fn a_panic_in_a_task_fails_its_scope() {
                   n * 2\n}\n\
                   pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
                   let names = [\"x\", \"y\"]\n  \
-                  switch args[0] {\n  \
+                  switch args->Array.unsafeGet(0) {\n  \
                   | \"map\" => Console.log([5, 6, 7, 8, 9]->Task.map(check))\n  \
                   | \"both\" => Console.log(Task.both(() => check(1), () => check(7)))\n  \
                   | \"spawn\" => Task.scope(s => {\n      \
@@ -7228,7 +7287,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   | Error(Timeout) => Console.log("timed out")
   }
   Console.log(Task.isolate(() => [1, 2]->Array.length))
-  switch Task.isolate(() => [1, 2][5]) {
+  switch Task.isolate(() => [1, 2]->Array.unsafeGet(5)) {
   | Ok(n) => Console.log(n)
   | Error(panic) => Console.log(`isolated: ${panic.message}`)
   }
@@ -7385,12 +7444,12 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     for w in 0 to 7 {
       s->Task.spawn(() => {
         for i in 0 to 999 {
-          let _ = added->Shared.update(t => t + xs[i % 3] * 2 + r.hits - (if w > 3 { 1 } else { 0 }))
+          let _ = added->Shared.update(t => t + xs->Array.unsafeGet(i % 3) * 2 + r.hits - (if w > 3 { 1 } else { 0 }))
         }
       })
     }
   })
-  Console.log(`${added->Shared.get} ${shown(Task.isolate(() => added->Shared.update(t => t + xs[7])))} ${added->Shared.get}`)
+  Console.log(`${added->Shared.get} ${shown(Task.isolate(() => added->Shared.update(t => t + xs->Array.unsafeGet(7))))} ${added->Shared.get}`)
   Ok()
 }
 "#;
@@ -7502,7 +7561,7 @@ let report = (r: result<'a, taskError>) =>
   }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  switch args[0] {
+  switch args->Array.unsafeGet(0) {
   | "busy" => report(Task.timeout(~ms=50, () => busy("a")))
   | "sleep" => report(Task.timeout(~ms=50, () => sleepy("a")))
   // The tasks of a scope inside the timeout are cancelled with it.
@@ -8244,7 +8303,7 @@ let tag = (name: string): Http.middleware => (req, next) => {
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let app =
     Http.router(~onError=toResponse)
     ->Http.use(Http.Middleware.logger)
@@ -8319,7 +8378,7 @@ fn router_without_on_error_logs_and_hides_errors() {
     // stdlib §3: an `Error.t` no `~onError` maps is logged with its whole
     // chain, and the client gets a plain 500.
     let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let app =
     Http.router()
     ->Http.get("/config", _ => {
@@ -8348,15 +8407,15 @@ fn router_mistakes_panic_and_bind_errors_return() {
     // The same route twice panics as the router is built; a port in use is
     // `Error(Bind(...))`.
     let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  if args[0] == "twice" {
+  if args->Array.unsafeGet(0) == "twice" {
     let _ = Http.router()
       ->Http.get("/users/:id", _ => Ok(Http.text("a")))
       ->Http.get("/users/:name", _ => Ok(Http.text("b")))
   }
-  if args[0] == "pattern" {
+  if args->Array.unsafeGet(0) == "pattern" {
     let _ = Http.router()->Http.get("users", _ => Ok(Http.text("a")))
   }
-  let port = args[1]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(1)->Int.parse->Option.getOr(0)
   let result = Http.serve(Http.router()->Http.get("/", _ => Ok(Http.text("a"))), ~port)
   switch result {
   | Error(Http.Bind({port: p, message: _})) => Console.log(`cannot bind ${p}`)
@@ -9363,7 +9422,7 @@ let testReturnsOk = (): result<unit, string> => Ok()
 
 let testPanics = () => {
   let xs = [1]
-  Test.equal(xs[3], 1)
+  Test.equal(xs->Array.unsafeGet(3), 1)
 }
 
 let testInTask = () => {
@@ -9687,7 +9746,8 @@ fn hex_doc_json_writes_one_file_with_the_modules_of_the_html() {
 fn hex_doc_json_is_read_by_a_hex_program() {
     // DOC5: `doc.json` is what `@deriving(Json)` reads back. The reader
     // counts what the file holds and cuts each signature at its links
-    // with `String.slice`, which counts bytes as the file does.
+    // with `String.unsafeSlice`: the offsets are character boundaries, and
+    // `String.slice` counts the same bytes and returns `option`.
     let dir = guide_package("hexdoc-json-read");
     let raw = doc_json_text(&dir);
     let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -9748,7 +9808,7 @@ let check = (file: docFile): string => {
       examples = examples + Array.length(item.examples)
       for l in item.links {
         links = links + 1
-        if String.slice(item.signature, l.start, l.stop) == `${l.moduleName}.${l.item}` {
+        if String.unsafeSlice(item.signature, l.start, l.stop) == `${l.moduleName}.${l.item}` {
           cut = cut + 1
         }
       }
@@ -10302,7 +10362,7 @@ let testFails = () => Test.equal(describe(9), "small 19")
 
 let testPanics = () => {
   let items: array<int> = []
-  Test.equal(items[sum([1])], 1)
+  Test.equal(items->Array.unsafeGet(sum([1])), 1)
 }
 
 let exampleSum = () => {
@@ -10947,7 +11007,7 @@ let testMissing = () => {
 let testPanicGoesOn = () => {
   let _ = Fs.withMemory(Map.make(), () => {
     let xs = [1]
-    xs[2]
+    xs->Array.unsafeGet(2)
   })
 }
 "#;
@@ -10994,7 +11054,7 @@ fn http_test_turns_a_panic_into_500() {
   Http.router()
   ->Http.get("/boom", _ => {
       let xs = [1]
-      Ok(Http.text(`${xs[5]}`))
+      Ok(Http.text(`${xs->Array.unsafeGet(5)}`))
     })
   ->Http.get("/hi/:name", req => Ok(Http.text(`hi ${req->Http.param("name")}`)))
 "#;
@@ -11209,7 +11269,7 @@ None
 const M5_CLIENT: &str = r#"let form = [("content-type", "application/x-www-form-urlencoded")]
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let base = `https://localhost:${port}`
   let home = Http.fetch(base)?
   let page = home->Http.Response.text
@@ -11218,13 +11278,13 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   let refused = Http.fetch(`${base}/links`, ~method="POST", ~headers=form, ~body)?
   Console.log(`${refused.status} ${refused->Http.Response.text}`)
   let cookie = home.headers->Http.Headers.get("set-cookie")->Option.getOr("")->String.split(";")
-  let signed = Array.concat(form, [("cookie", cookie[0])])
+  let signed = Array.concat(form, [("cookie", cookie->Array.unsafeGet(0))])
   let saved = Http.fetch(`${base}/links`, ~method="POST", ~headers=signed, ~body)?
   let item = saved->Http.Response.text
   Console.log(`${saved.status} ${item->String.includes(`<a href="${base}/">Links</a>`)}`)
   let again = Http.fetch(base)?->Http.Response.text
   Console.log(`${again->String.includes("<h1>1 links</h1>")} ${again->String.includes("<h2>localhost</h2>")}`)
-  let ca = Fs.readText(`${args[1]}/ca.pem`)?
+  let ca = Fs.readText(`${args->Array.unsafeGet(1)}/ca.pem`)?
   let socket = Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["h2", "http/1.1"])?
   Console.log(socket->Tls.Socket.alpnProtocol)
   Ok()
@@ -11601,11 +11661,11 @@ let busy = (word: string): int => {
 let app = (): Http.router<string> =>
   Http.router()->Http.get("/boom", _ => {
     let names = ["a", "b"]
-    Ok(Http.text(names[spin(names, 3)]))
+    Ok(Http.text(names->Array.unsafeGet(spin(names, 3))))
   })
 
 pub let main = (_args: array<string>): result<unit, Error.t> => {
-  Console.log(Task.isolate(() => spin(["x", "y"], 3) + [1][4]))
+  Console.log(Task.isolate(() => spin(["x", "y"], 3) + [1]->Array.unsafeGet(4)))
   Console.log(Task.timeout(~ms=30, () => busy("a")))
   Console.log(Task.timeout(~ms=30, () => Task.both(() => busy("b"), () => busy("c"))))
   let (tx, rx) = Channel.bounded(1)
@@ -11711,7 +11771,7 @@ fn a_string_a_variable_alone_holds_grows_in_place() {
                   s = `${s}ab`\n    \
                   t = `${t}${i},`\n  \
                   }\n  \
-                  Console.log(`${String.length(s)} ${String.length(t)} ${String.slice(t, 0, 12)}`)\n  \
+                  Console.log(`${String.length(s)} ${String.length(t)} ${String.unsafeSlice(t, 0, 12)}`)\n  \
                   let mut total = 0\n  \
                   for i in 1 to 1000 { total = total + String.length(line(i, \"milk\", i % 2 == 0, 1.5)) }\n  \
                   Console.log(`${total} ${line(-7, \"a\", false, -0.0)}`)\n  \
@@ -11720,9 +11780,9 @@ fn a_string_a_variable_alone_holds_grows_in_place() {
                   grown = `${grown}+`\n  \
                   grown = `${grown}+`\n  \
                   let words = [`w${1}`, \"lit\"]\n  \
-                  let mut first = words[0]\n  \
+                  let mut first = words->Array.unsafeGet(0)\n  \
                   first = `${first}${first}?`\n  \
-                  let mut lit = words[1]\n  \
+                  let mut lit = words->Array.unsafeGet(1)\n  \
                   lit = `${lit}${2}`\n  \
                   let mut e = {text: `e${1}`}\n  \
                   let before = e.text\n  \
@@ -11817,7 +11877,7 @@ fn elements_only_read_are_not_counted() {
                   }\n  \
                   }\n  \
                   let mut grown = make(2)\n  \
-                  let first = grown[0]\n  \
+                  let first = grown->Array.unsafeGet(0)\n  \
                   let name = first.name\n  \
                   grown->Array.push({name: `${name}!`, tags: first.tags})\n  \
                   grown[0] = {name: \"new\", tags: []}\n  \
@@ -11870,7 +11930,7 @@ fn top_level_values_are_never_counted() {
                   for _ in 1 to 4 {\n      \
                   s->Task.spawn(() => {\n        \
                   for i in 1 to 1000 {\n          \
-                  let _ = total->Shared.update(t => t + config.limits[i % 3] + String.length(config.name) + Array.length(words))\n        \
+                  let _ = total->Shared.update(t => t + config.limits->Array.unsafeGet(i % 3) + String.length(config.name) + Array.length(words))\n        \
                   }\n      \
                   })\n    \
                   }\n  \
@@ -11935,7 +11995,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   let _ = Arena.scope(() => {
     let items = build(2)
     let _ = cache->Shared.update(old => Array.concat(old, items))
-    tx->Channel.send(items[1])
+    tx->Channel.send(items->Array.unsafeGet(1))
   })
   Console.log(cache->Shared.get)
   Console.log(Task.timeout(~ms=1000, () => for got in rx { Console.log(got) }))
@@ -12009,7 +12069,7 @@ fn each_request_allocates_in_an_arena() {
     let source = r#"type item = {id: string, tags: array<string>}
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let seen = Shared.make([])
   let app =
     Http.router()
@@ -12179,8 +12239,8 @@ fn values_no_other_task_holds_change_in_place() {
                   s->Task.spawn(() => for i in 1 to 100 { tx->Channel.send(Array.make(1000, i)) })\n    \
                   s->Task.spawn(() => for got in rx {\n      \
                   let mut a = got\n      \
-                  for j in 0 to 999 { a[j] = a[j] + 1 }\n      \
-                  let _ = total->Shared.update(t => t + a[0] + a[999])\n    \
+                  for j in 0 to 999 { a[j] = a->Array.unsafeGet(j) + 1 }\n      \
+                  let _ = total->Shared.update(t => t + a->Array.unsafeGet(0) + a->Array.unsafeGet(999))\n    \
                   })\n  \
                   })\n  \
                   let kept = Array.make(1000, 5)\n  \
@@ -12190,14 +12250,14 @@ fn values_no_other_task_holds_change_in_place() {
                   s->Task.spawn(() => {\n      \
                   let mut b = big\n      \
                   b[0] = 7\n      \
-                  Console.log(b[0] + b[1])\n    \
+                  Console.log(b->Array.unsafeGet(0) + b->Array.unsafeGet(1))\n    \
                   })\n    \
                   s->Task.spawn(() => {\n      \
                   let mut k = kept\n      \
                   k[0] = 9\n      \
-                  Console.log(k[0] * 10)\n    \
+                  Console.log(k->Array.unsafeGet(0) * 10)\n    \
                   })\n    \
-                  kept[0]\n  \
+                  kept->Array.unsafeGet(0)\n  \
                   })\n  \
                   Console.log((total->Shared.get, seen))\n  \
                   Ok()\n}\n";
@@ -13111,11 +13171,11 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let ints = Array.fromInitializer(2000, _ => Crypto.randomInt(-2, 3))
   Console.log(`${ints->Array.every(n => n >= -2 && n < 3)} ${ints->Array.includes(-2)} ${ints->Array.includes(2)}`)
   let id = Crypto.uuid()
-  Console.log(`${id->String.length} ${id->String.slice(14, 15)} ${id != Crypto.uuid()}`)
+  Console.log(`${id->String.length} ${id->String.unsafeSlice(14, 15)} ${id != Crypto.uuid()}`)
   Console.log(Crypto.randomBytes(0)->Bytes.length)
 
   let first = Crypto.withSeed(42, draw)
-  let second = Crypto.withSeed(42, () => Task.map([0], _ => draw())[0])
+  let second = Crypto.withSeed(42, () => Task.map([0], _ => draw())->Array.unsafeGet(0))
   let other = Crypto.withSeed(43, draw)
   Console.log(`${first == second} ${first != other} ${first != draw()}`)
   Ok()
@@ -13371,7 +13431,7 @@ fn http_serves_over_tls() {
     let served = Served::start_with(
         "httpstls",
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
   let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
   let app =
@@ -13420,12 +13480,12 @@ fn http_serves_over_tls() {
   let text = got->Bytes.toString->Result.getOr("")
   let lines = text->String.split("\u{d}\n")
   let body = lines->Array.at(-1)->Option.getOr("")
-  Ok(`${lines[0]} | ${body} | ${text->String.includes("connection: close")}`)
+  Ok(`${lines->Array.unsafeGet(0)} | ${body} | ${text->String.includes("connection: close")}`)
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
-  let dir = args[1]
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let dir = args->Array.unsafeGet(1)
   let ca = Fs.readText(`${dir}/ca.pem`)?
   switch Tls.connect(~host="localhost", ~port, ~ca=Fs.readText(`${dir}/other-ca.pem`)?) {
   | Ok(_) => Console.log("other CA: connected")
@@ -13681,7 +13741,7 @@ fn fetch_opens_gzip_deflate_and_brotli() {
   }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let base = `http://127.0.0.1:${args[0]}/enc`
+  let base = `http://127.0.0.1:${args->Array.unsafeGet(0)}/enc`
   let say = (name: string, r: result<Http.response, Http.httpError>) => Console.log(`${name}: ${shown(r)}`)
   for kind in ["gzip", "x-gzip", "deflate", "raw", "br", "both", "identity", "zstd", "empty", "bad", "cut"] {
     say(kind, Http.fetch(`${base}/${kind}`))
@@ -13746,7 +13806,7 @@ fn fetch_like_whatwg() {
   }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let base = `http://127.0.0.1:${args[0]}`
+  let base = `http://127.0.0.1:${args->Array.unsafeGet(0)}`
   let say = (name: string, r: result<Http.response, Http.httpError>) => Console.log(`${name}: ${shown(r)}`)
   say("hello", Http.fetch(`${base}/hello`))
   say("hello", Http.fetch(`${base}/hello#top`))
@@ -13782,11 +13842,11 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   say("garbage", Http.fetch(`${base}/garbage`))
   say("timeout", Http.fetch(`${base}/slow`, ~timeout=Duration.milliseconds(300)))
   Console.log(Task.timeout(~ms=300, () => shown(Http.fetch(`${base}/slow`))))
-  say("closed", Http.fetch(`http://127.0.0.1:${args[1]}/`))
+  say("closed", Http.fetch(`http://127.0.0.1:${args->Array.unsafeGet(1)}/`))
   say("unknown", Http.fetch("http://no-such-host.invalid/"))
   say("url", Http.fetch("not a url"))
   say("scheme", Http.fetch("ftp://example.com/x"))
-  say("user", Http.fetch(`http://me:pw@127.0.0.1:${args[0]}/hello`))
+  say("user", Http.fetch(`http://me:pw@127.0.0.1:${args->Array.unsafeGet(0)}/hello`))
   say("count", Http.fetch(`${base}/count`))
   let panics = (f: () => result<Http.response, Http.httpError>) =>
     switch Task.isolate(f) {
@@ -13870,7 +13930,7 @@ fn fetch_over_https() {
     let served = Served::start_with(
         "fetchtlsserver",
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
   let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
   let app =
@@ -13890,12 +13950,12 @@ fn fetch_over_https() {
     let run = run_with_env(
         "fetchtls",
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let home = Http.fetch(`https://localhost:${args[0]}/`)?
+  let home = Http.fetch(`https://localhost:${args->Array.unsafeGet(0)}/`)?
   Console.log(`${home.status} ${home->Http.Response.text} ${home.url}`)
-  let json = Http.fetch(`https://127.0.0.1:${args[0]}/json`, ~method="POST", ~body=Http.Json(Json.array([1, 2], Json.int)))?
+  let json = Http.fetch(`https://127.0.0.1:${args->Array.unsafeGet(0)}/json`, ~method="POST", ~body=Http.Json(Json.array([1, 2], Json.int)))?
   Console.log(json->Http.Response.json)
-  Console.log(Http.fetch(`https://localhost:${args[1]}/`))
-  Console.log(Http.fetch(`http://localhost:${args[0]}/`))
+  Console.log(Http.fetch(`https://localhost:${args->Array.unsafeGet(1)}/`))
+  Console.log(Http.fetch(`http://localhost:${args->Array.unsafeGet(0)}/`))
   Ok()
 }
 "#,
@@ -13944,9 +14004,9 @@ fn http_with_mock_is_per_task() {
   let (got, sent) = Http.withMock([("https://api.example.com/version", Http.text("1.0"))], version)
   Test.equal(got, Ok("1.0"))
   Test.equal(Array.length(sent), 1)
-  Test.equal(sent[0].method, "GET")
-  Test.equal(sent[0].url, "https://api.example.com/version")
-  Test.equal(sent[0].headers->Http.Headers.get("Authorization"), Some("token"))
+  Test.equal(sent->Array.unsafeGet(0).method, "GET")
+  Test.equal(sent->Array.unsafeGet(0).url, "https://api.example.com/version")
+  Test.equal(sent->Array.unsafeGet(0).headers->Http.Headers.get("Authorization"), Some("token"))
 }
 
 let testB = () => {
@@ -14066,7 +14126,7 @@ fn http2_serves_and_fetches_over_one_connection() {
     let served = Served::start_with(
         "h2server",
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
   let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
   let arrived = Shared.make(0)
@@ -14097,7 +14157,7 @@ fn http2_serves_and_fetches_over_one_connection() {
     let run = run_with_env(
         "h2client",
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let base = `https://localhost:${args[0]}`
+  let base = `https://localhost:${args->Array.unsafeGet(0)}`
   let ns = Array.fromInitializer(20, i => i)
   let answers = ns->Task.map(n => Http.fetch(`${base}/n/${n}`))
   let mut texts = []
@@ -14108,8 +14168,8 @@ fn http2_serves_and_fetches_over_one_connection() {
     }
   }
   Console.log(`parallel: ${texts->Array.every(t => !t->String.endsWith(" alone"))}`)
-  Console.log(texts[0])
-  Console.log(texts[19])
+  Console.log(texts->Array.unsafeGet(0))
+  Console.log(texts->Array.unsafeGet(19))
   Console.log(texts->Array.filter(t => t->String.startsWith("200 ")) ->Array.length)
   let big = Http.fetch(`${base}/big`)?
   Console.log(`${big.status} ${big->Http.Response.bytes->Bytes.length} ${big.headers->Http.Headers.get("content-length")}`)
@@ -14126,11 +14186,11 @@ fn http2_serves_and_fetches_over_one_connection() {
     let h1 = run_with_env(
         "h2fallback",
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let dir = args[1]
+  let dir = args->Array.unsafeGet(1)
   let ca = Fs.readText(`${dir}/ca.pem`)?
-  let s = Tls.connect(~host="localhost", ~port=args[0]->Int.parse->Option.getOr(0), ~ca, ~alpnProtocols=["http/1.1"])?
+  let s = Tls.connect(~host="localhost", ~port=args->Array.unsafeGet(0)->Int.parse->Option.getOr(0), ~ca, ~alpnProtocols=["http/1.1"])?
   Console.log(s->Tls.Socket.alpnProtocol)
-  let h2 = Tls.connect(~host="localhost", ~port=args[0]->Int.parse->Option.getOr(0), ~ca, ~alpnProtocols=["h2", "http/1.1"])?
+  let h2 = Tls.connect(~host="localhost", ~port=args->Array.unsafeGet(0)->Int.parse->Option.getOr(0), ~ca, ~alpnProtocols=["h2", "http/1.1"])?
   Console.log(h2->Tls.Socket.alpnProtocol)
   Ok()
 }
@@ -14689,7 +14749,7 @@ let panics = (f: () => 'a) =>
 
 // The request a browser sends back for the cookies a response set.
 let back = (res: Http.response): Http.request => {
-  let pairs = headersOf(res)->Array.map(h => h->String.split(";")[0])
+  let pairs = headersOf(res)->Array.map(h => h->String.split(";")->Array.unsafeGet(0))
   Http.Request.get("/", ~headers=[("cookie", pairs->Array.join("; "))])
 }
 
@@ -14737,16 +14797,16 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(Http.Cookie.getSigned(back(timed), k, "user", ~now=1059999))
   Console.log(Http.Cookie.getSigned(back(timed), k, "user", ~now=1060000))
   Console.log("-- altered")
-  let line = headersOf(signed)[0]->String.split(";")[0]
+  let line = headersOf(signed)->Array.unsafeGet(0)->String.split(";")->Array.unsafeGet(0)
   let tamper = (cookie: string) => Http.Request.get("/", ~headers=[("cookie", cookie)])
   Console.log(Http.Cookie.getSigned(tamper(line->String.replace("ann", "bob")), k, "user"))
   Console.log(Http.Cookie.getSigned(tamper(line->String.replace("user=", "user=1.")), k, "user"))
   let lastDot = line->String.lastIndexOf(".")->Option.getOr(0)
-  let cut = line->String.slice(0, lastDot + 5)
+  let cut = line->String.unsafeSlice(0, lastDot + 5)
   Console.log(Http.Cookie.getSigned(tamper(cut), k, "user"))
-  let last = String.slice(line, String.length(line) - 1, String.length(line))
+  let last = String.unsafeSlice(line, String.length(line) - 1, String.length(line))
   let swapped = if last == "A" { "B" } else { "A" }
-  let flipped = String.slice(line, 0, String.length(line) - 1)
+  let flipped = String.unsafeSlice(line, 0, String.length(line) - 1)
   Console.log(Http.Cookie.getSigned(tamper(`${flipped}${swapped}`), k, "user"))
   Console.log(Http.Cookie.getSigned(tamper("user=garbage"), k, "user"))
   Console.log(Http.Cookie.getSigned(tamper("user=a.b.c"), k, "user"))
@@ -14976,7 +15036,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   ->Array.forEach(showPart)
   Console.log("on the wire:")
   let res = Http.test(app, get("/feed"))
-  let boundary = Http.Headers.get(res.headers, "content-type")->Option.getOr("")->String.split("boundary=")[1]
+  let boundary = Http.Headers.get(res.headers, "content-type")->Option.getOr("")->String.split("boundary=")->Array.unsafeGet(1)
   Http.Response.parts(res, ~count=10)
   ->Array.forEach(part => Console.log(`  ${shown(part)->String.replaceAll(boundary, "BOUNDARY")}`))
 
@@ -15078,7 +15138,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 const EVENT_SERVER: &str = r##"open Html
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let keepAlive = Duration.milliseconds(50)
   let ticks = Shared.make(0)
   let subscribers: Shared.t<array<Channel.sender<Http.Sse.event>>> = Shared.make([])
@@ -15771,7 +15831,7 @@ const WS_SERVER: &str = r##"let echo = (conn: Http.WebSocket.conn): unit => {
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let held = Shared.make(0)
   let ids = Shared.make(0)
   let room: Shared.t<array<(int, Channel.sender<string>)>> = Shared.make([])
@@ -16032,7 +16092,7 @@ fn websockets_over_tls() {
     let served = Served::start_with(
         "wsstls",
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
   let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
   let app = Http.router()->Http.get("/echo", req => Ok(Http.WebSocket.upgrade(req, conn => {
@@ -16078,8 +16138,8 @@ let exchange = (s: Tls.socket, frame: string, n: int): result<string, Tls.tlsErr
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
-  let ca = Fs.readText(`${args[1]}/ca.pem`)?
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  let ca = Fs.readText(`${args->Array.unsafeGet(1)}/ca.pem`)?
   let s = Tls.connect(~host="localhost", ~port, ~ca, ~alpnProtocols=["http/1.1"])?
   let crlf = "\u{d}\n"
   let lines = [
@@ -16094,7 +16154,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     | None => head = `${head}${crlf}${crlf}`
     }
   }
-  Console.log(head->String.split(crlf)[0])
+  Console.log(head->String.split(crlf)->Array.unsafeGet(0))
   Console.log(head->String.includes("sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="))
   Console.log(exchange(s, "818600000000736563757265", 8)?)
   Console.log(exchange(s, "89810000000070", 3)?)
@@ -17654,7 +17714,7 @@ let cases: array<(S.t, Html.t)> = [
 ]
 
 let page = (k: int): Html.t => {
-  let (sel, part) = cases[k]
+  let (sel, part) = cases->Array.unsafeGet(k)
   html([], [body([], [
     part,
     button([Attr.custom("hx-get", "/x"), Htmx.target(Htmx.Matches(sel)), Htmx.swap(Htmx.AfterEnd)], [text("Go")]),
@@ -17822,7 +17882,7 @@ let testSelectorsReadBack = () => {
     let s = PageTest.visit(Sel.app(), `/${k}`)->PageTest.click(Role(Button, "Go"))
     let html = Html.toString(s->PageTest.html)
     let span = html->String.indexOf("<span class=\"got\">")->Option.getOr(-1)
-    let before = html->String.slice(0, span)
+    let before = html->String.unsafeSlice(0, span)
     let here = before->String.lastIndexOf("here</")->Option.getOr(-1000)
     let right = if k == 16 { before->String.endsWith("<input checked=\"\">") } else { span - here < 26 }
     Test.equal((k, right), (k, true))
@@ -17891,7 +17951,7 @@ let fields = (req: Http.request): result<Http.response, Http.httpError> => {
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let app =
     Http.router(~onError=(e: Http.httpError) => Http.text(`${e}`, ~status=400))
     ->Http.get("/big", _ => Ok(Http.html(rows(30000))))
@@ -18408,7 +18468,7 @@ let handle = (req: Http.request, r: route): result<Http.response, Http.httpError
   }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let app =
     Http.router(~onError=answer)
     ->Http.post("/raw", req => Ok(Http.text(`raw ${Bytes.length(Http.Request.bytes(req))}`)))
@@ -18828,7 +18888,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let panicked = Task.isolate(() => db->Sql.transaction(tx => {
     let _ = tx->Sql.execute("insert", [Sql.Text("eve")])
     let xs = [1]
-    Ok(xs[3])
+    Ok(xs->Array.unsafeGet(3))
   }))
   Console.log(panicked->Result.map(_ => "no panic")->Result.mapError(p => p.message))
   Console.log(names(db))
@@ -18885,7 +18945,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   ])
   let users: array<user> = good->Sql.rows?
   Console.log(users)
-  Console.log(users[0] == ann)
+  Console.log(users->Array.unsafeGet(0) == ann)
   let missing: result<array<user>, Sql.sqlError> = rs(["id"], [[Sql.Int(1)]])->Sql.rows
   Console.log(missing)
   let nulled: result<array<user>, Sql.sqlError> = rs(cols, [[Sql.Int(1), Sql.Null, Sql.Null, Sql.Null, Sql.Int(1), Sql.Blob(Bytes.alloc(0)), Sql.Text("Active"), Sql.Int(1)]])->Sql.rows
@@ -18986,14 +19046,14 @@ fn hex_prof_shows_the_hot_function_first() {
 
 let grow = (a: array<int>): array<int> => {
   let mut b = a
-  b[0] = b[0] + 1
+  b[0] = b->Array.unsafeGet(0) + 1
   b
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let big = Array.make(100000, 1)
   let mut total = 0
-  for _ in 0 to 49 { total = total + grow(big)[0] }
+  for _ in 0 to 49 { total = total + grow(big)->Array.unsafeGet(0) }
   let n = args->Array.at(0)->Option.flatMap(s => Int.parse(s))->Option.getOr(0)
   Console.log(`${spin(n, 1)} ${total}`)
   Ok()
@@ -19761,7 +19821,7 @@ fn a_server_at_its_connection_limit_closes_idle_ones() {
     // closed after the header time (10 s), not the idle time (60 s).
     use std::io::{Read, Write};
     let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let app = Http.router()->Http.get("/", _ => Ok(Http.text("ok")))
   Http.serve(app, ~port)->Error.context("serving")?
   Ok()
@@ -19890,7 +19950,7 @@ fn fetch_gives_up_on_answers_without_end() {
         }
     });
     let source = r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let base = args[0]
+  let base = args->Array.unsafeGet(0)
   for path in ["/fine", "/silent", "/stall", "/length", "/chunked", "/close", "/early"] {
     switch Http.fetch(`${base}${path}`) {
     | Ok(res) => Console.log(`${path}: ${res.status}`)
@@ -19935,7 +19995,7 @@ fn fetch_over_http2_keeps_the_body_limit() {
     let served = Served::start_with(
         "h2limit",
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let dir = Env.get("HEX_TLS_DIR")->Option.getOr(".")
   let tls = Tls.fromFiles(`${dir}/server.pem`, `${dir}/server-key.pem`)?
   let app =
@@ -19952,7 +20012,7 @@ fn fetch_over_http2_keeps_the_body_limit() {
     let run = run_with_env(
         "h2limitclient",
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let base = `https://localhost:${args[0]}`
+  let base = `https://localhost:${args->Array.unsafeGet(0)}`
   for path in ["/small", "/big"] {
     switch Http.fetch(`${base}${path}`) {
     | Ok(res) => Console.log(`${path}: ${res.status} ${res->Http.Response.text->String.length}`)
@@ -20256,7 +20316,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
   let mut kept = []
   for i in 1 to rounds {
     kept = [Leaf]
-    total = total + size(kept[0]) + Option.getOr(half(1), 1)
+    total = total + size(kept->Array.unsafeGet(0)) + Option.getOr(half(1), 1)
     if done(i) == Ok() && name(Red) == "red" { total = total + 1 }
   }
   Console.log(total)
@@ -20435,20 +20495,20 @@ fn bounds_checks_that_can_fail_still_panic() {
     // the ones of a debug build.
     let source = r#"let sum = (xs: array<int>): int => {
   let mut t = 0
-  for i in 0 to Array.length(xs) - 1 { t = t + xs[i] }
-  for i in Array.length(xs) - 1 downto 0 { t = t + xs[i] * 2 }
+  for i in 0 to Array.length(xs) - 1 { t = t + xs->Array.unsafeGet(i) }
+  for i in Array.length(xs) - 1 downto 0 { t = t + xs->Array.unsafeGet(i) * 2 }
   t
 }
 let pastEnd = (xs: array<int>): int => {
   let mut t = 0
-  for i in 0 to Array.length(xs) { t = t + xs[i] }
+  for i in 0 to Array.length(xs) { t = t + xs->Array.unsafeGet(i) }
   t
 }
 let shrinks = (xs: array<int>): int => {
   let mut xs = xs
   let mut t = 0
   for i in 0 to Array.length(xs) - 1 {
-    t = t + xs[i]
+    t = t + xs->Array.unsafeGet(i)
     let _ = xs->Array.pop
   }
   t
@@ -20457,19 +20517,19 @@ let replaced = (xs: array<int>): int => {
   let mut xs = xs
   let mut t = 0
   for i in 0 to Array.length(xs) - 1 {
-    t = t + xs[i]
+    t = t + xs->Array.unsafeGet(i)
     xs = [t]
   }
   t
 }
 let other = (xs: array<int>, ys: array<int>): int => {
   let mut t = 0
-  for i in 0 to Array.length(xs) - 1 { t = t + ys[i] }
+  for i in 0 to Array.length(xs) - 1 { t = t + ys->Array.unsafeGet(i) }
   t
 }
 let below = (xs: array<int>): int => {
   let mut t = 0
-  for i in -1 to Array.length(xs) - 1 { t = t + xs[i] }
+  for i in -1 to Array.length(xs) - 1 { t = t + xs->Array.unsafeGet(i) }
   t
 }
 
@@ -20574,7 +20634,7 @@ let c6 = (n: int): int => {
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let n = args->Array.get(0)->Option.flatMap(text => Int.parse(text))->Option.getOr(10)
   let fs = [c0, c1, c2, c3, c4, c5, c6]
-  Console.log(fs[Array.length(args) - 1](n))
+  Console.log(fs->Array.unsafeGet(Array.length(args) - 1)(n))
   Ok(())
 }
 "#;
@@ -21045,7 +21105,7 @@ let rows = (n: int) =>
 let big = "abcdefgh "->String.repeat(400)
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let app =
     Http.router()
     ->Http.get("/page", _ => Ok(Http.html(rows(20000))))
@@ -21184,7 +21244,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 fn small_server(serve: &str) -> String {
     format!(
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {{
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let app = Http.router()->Http.get("/", _ => Ok(Http.text("abcdefgh "->String.repeat(400))))
   Http.serve(app, ~port{serve})?
   Ok()
@@ -21789,7 +21849,7 @@ fn markdown_parses_every_kind_of_block_and_inline() {
     std::fs::write(
         &file,
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let doc = Markdown.parse(Fs.readText(args[0])?)
+  let doc = Markdown.parse(Fs.readText(args->Array.unsafeGet(0))?)
   for block in doc {
     Console.log(`${block}`)
   }
@@ -22356,7 +22416,7 @@ fn static_files_over_the_wire() {
     let served = Served::start_with(
         "staticwire",
         r##"pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let app =
     Http.router()
     ->Http.static(Env.get("SITE")->Option.getOr("site"))
@@ -22718,7 +22778,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let page = Http.test(site, Http.Request.get("/form"))
   let setCookie = Http.Headers.get(page.headers, "set-cookie")->Option.getOr("")
   let parts = setCookie->String.split("; ")
-  Console.log(`csrf cookie: ${parts->Array.slice(1, Array.length(parts))->Array.join("; ")} name ${parts[0]->String.startsWith("csrf=")}`)
+  Console.log(`csrf cookie: ${parts->Array.slice(1, Array.length(parts))->Array.join("; ")} name ${parts->Array.unsafeGet(0)->String.startsWith("csrf=")}`)
   let cookie = cookieOf(page)
   let token = Http.Response.text(page)
   let again = Http.test(site, Http.Request.get("/form", ~headers=[("cookie", cookie)]))
@@ -22730,8 +22790,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   say("csrf no token", () => Http.test(site, Http.Request.post("/save", ~form=form([("title", "milk")]), ~headers=withCookie)))
   say("csrf bad token", () => Http.test(site, Http.Request.post("/save", ~form=form([("_csrf", "x"), ("title", "milk")]), ~headers=withCookie)))
   // A character in the middle: the last one also carries unused bits.
-  let middle = if token->String.slice(40, 41) == "A" { "B" } else { "A" }
-  let tampered = `${token->String.slice(0, 40)}${middle}${token->String.slice(41, 86)}`
+  let middle = if token->String.unsafeSlice(40, 41) == "A" { "B" } else { "A" }
+  let tampered = `${token->String.unsafeSlice(0, 40)}${middle}${token->String.unsafeSlice(41, 86)}`
   say("csrf changed token", () => Http.test(site, Http.Request.post("/save", ~form=form([("_csrf", tampered)]), ~headers=withCookie)))
   say("csrf no cookie", () => Http.test(site, Http.Request.post("/save", ~form=form([("_csrf", token)]))))
   let foreign = Http.test(Http.router()->Http.use(Http.Middleware.csrf(other))->Http.get("/form", _ => Ok(Http.text(""))), Http.Request.get("/form"))
@@ -22865,7 +22925,7 @@ fn middleware_over_the_wire() {
   Http.Request.headers(req)->Http.Headers.get("x-key")->Option.getOr("anon")
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let port = args[0]->Int.parse->Option.getOr(0)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
   let Ok(k) = Http.Cookie.key(Bytes.fromString("0123456789abcdef0123456789abcdef")) else { return Ok() }
   let app = Http.router()
     ->Http.use(Http.Middleware.logger)
@@ -24506,7 +24566,7 @@ let renamedBy = (s: t, m: member => member, o: order => order): t => {
 // `xs[i]` becomes `xs[order[i]]`.
 let by = (xs: array<'a>, order: array<int>): ('a => 'a) where 'a: Eq => x =>
   switch xs->Array.indexOf(x) {
-  | Some(i) => xs[order[i]]
+  | Some(i) => xs->Array.unsafeGet(order->Array.unsafeGet(i))
   | None => x
   }
 

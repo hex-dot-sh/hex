@@ -189,6 +189,8 @@ Masih di sini (2026-11-14):
 | D340 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`): perubahan nyata di contoh `order`, run hijau tanpa keluaran test, `~expect`, `~neverAccepted`, `~column`, aturan langkah diterima sebagai pola di skill; `~x=?v` dan run setiap keadaan ditunda |
 | D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
 | D342 | diputuskan | Damaera 2026-12-12, semua sesuai usulan; model desain Hex yang diperiksa `Formal` (`docs/plan-model.md`): `models/<nama>/`, gerbang e2e di `cargo test`, kepala file runtime menyebut modelnya, bug dari model menjadi tugas `MD`, model replikasi (MD4) sebelum T432 |
+| D343 | diputuskan | Damaera 2026-12-12; `a[i]` mengembalikan `option`; `Array.unsafeGet` dan `a[i] = v` panic |
+| D344 | diputuskan | Damaera 2026-12-12; `String.slice` dan `Array.with` mengembalikan `option`, yang panic adalah `unsafeSlice` dan `unsafeWith`; `Bytes.unsafeGet` panic; `checkedPow`, `checkedAbs`, `checkedShiftLeft`, `checkedShiftRight` |
 
 ---
 
@@ -381,7 +383,9 @@ Masih di sini (2026-11-14):
     dari belakang), dan `slice` memotong rentang yang keluar batas tanpa
     panic. `String.slice` tetap panic kalau batasnya jatuh di tengah
     karakter (offset byte, D13). Ini mengubah D12, yang memutuskan panic
-    di luar batas.
+    di luar batas. D344 mengubah yang ini: `String.slice` mengembalikan
+    `option` (`None` di tengah karakter) dan `String.unsafeSlice` yang
+    panic.
   - (b) Tetap panic di luar batas, tanpa indeks negatif.
   - **Usulan:** (a).
 
@@ -573,7 +577,7 @@ Masih di sini (2026-11-14):
       `unshift`, `sort(xs, cmp)`, `reverse`, `fill`.
     - Mengembalikan baru:
       - `toSorted(xs, cmp)` (pengganti `sort` ✓ dan `sortBy` ✓),
-        `toReversed`, `with(xs, i, v)`.
+        `toReversed`, `with(xs, i, v)` (D344: `option`; `unsafeWith` panic).
       - `concat` ✓, `slice`, `flat`, `flatMap`, `join` ✓.
     - Menelusuri: `map` ✓, `filter` ✓, `forEach` ✓,
       `reduce(xs, init, f)` ✓, `reduceRight`, `mapWithIndex`,
@@ -13429,3 +13433,53 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   sebelum T432, lalu F3.
 - **Status:** diputuskan (Damaera, 2026-12-12). Dibangun di
   `docs/plan-model.md` (MD2 dan seterusnya).
+
+## [2026-12-12] D343. `a[i]` mengembalikan `option`; baca yang panic adalah `unsafeGet`
+- **Konteks:** reference §7 dan §14: `a[i]` panic di luar batas, `Array.get`
+  dan `Array.at` mengembalikan `option`. Pemakai ingin bentuk yang sering
+  ditulis tidak panic. Panic tetap untuk bug, yaitu indeks yang diklaim ada.
+- **Opsi:**
+  - (a) **`a[i]` adalah `option`.** Negatif dan di luar panjang adalah
+    `None`, sama dengan `Array.get` (bukan `at`: negatif tidak dihitung dari
+    belakang). `Array.unsafeGet(xs, i)` mengembalikan elemen dan panic kalau
+    `i` bukan indeks, yaitu perilaku `a[i]` yang lama. `a[i] = v` tetap
+    panic: penulisan menamai slot yang harus ada, dan tidak ada `option`
+    yang bisa dikembalikan; panic terjadi sebelum nilai dikeluarkan dari
+    tempatnya (R6).
+  - (b) `a[i]` dan `a[i] = v` sama-sama `option` atau tidak panic. Penulisan
+    yang di luar batas tidak punya hasil yang jujur selain diam-diam tidak
+    menulis.
+  - (c) Tetap panic, dan pemakai memakai `Array.get`.
+- **Usulan:** (a).
+- **Keputusan:** (a). `a[i]` mengembalikan `option`. `Array.unsafeGet` dan
+  `a[i] = v` panic di luar batas. Indeks yang menjadi tempat (kiri `=`, atau
+  argumen `@inout`) tetap bertipe elemen. `unsafeGet` diturunkan di tempat
+  pemanggilan, jadi penghapusan pemeriksaan batas (T203) dan penjumlahan
+  atomik `Shared.update` tetap berlaku.
+- **Status:** diputuskan (Damaera, 2026-12-12).
+
+## [2026-12-12] D344. `slice` dan `with` mengembalikan `option`; yang panic bernama `unsafe`
+- **Konteks:** D343 membuat baca `a[i]` menjadi `option` dan menyisakan panic
+  pada `Array.unsafeGet`. Beberapa operasi lain masih panic pada data yang
+  sah untuk tidak ada: `String.slice` di tengah karakter, `Array.with` di
+  luar array, dan `Bytes` yang byte-nya diambil tanpa `option`. `pow`,
+  `abs` pada `minValue`, dan shift di luar lebar sudah punya pola
+  `checkedAdd`: hasilnya `option`, dan operator atau fungsi yang lama
+  tetap panic.
+- **Opsi:**
+  - (a) **Pasangan `unsafe` untuk yang bentuknya ambil bagian, `checked`
+    untuk bilangan.** `String.slice` mengembalikan `option<string>`,
+    `None` kalau batas memotong karakter; `String.unsafeSlice` panic di
+    sana (perilaku `slice` yang lama). `Array.with` mengembalikan
+    `option<array<'a>>`, `None` di luar array; `Array.unsafeWith` panic.
+    `Bytes.get` tetap `option`; `Bytes.unsafeGet` panic di luar. `pow`,
+    `abs`, `shiftLeft` dan `shiftRight` tetap panic; `checkedPow`,
+    `checkedAbs`, `checkedShiftLeft` dan `checkedShiftRight` mengembalikan
+    `option`. Kontrak yang salah (ukuran `chunk`, radix, rute HTTP) tetap
+    panic: tidak ada nilai yang jujur untuk dikembalikan.
+  - (b) Semua fungsi yang panic diganti namanya menjadi `unsafe`, termasuk
+    kontrak yang salah.
+  - (c) `slice` dan `with` tetap panic.
+- **Usulan:** (a).
+- **Keputusan:** (a).
+- **Status:** diputuskan (Damaera, 2026-12-12).

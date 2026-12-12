@@ -79,8 +79,32 @@ switch hello {
 | Ok(re) => re->Regex.test("Hello, world")
 | Error(_) => false
 }
-Regex.make("(a)\\1")->Result.isError == true
+switch Regex.make("(a)\\1") {
+| Error(e) =>
+  `${e}` == "the backreference `\\1` at index 3 needs backtracking, and Hex regexes run in linear time (RE2); capture the group and compare its text in Hex after the match"
+| Ok(_) => false
+}
 Regex.make("a{")->Result.isError == true
+switch Regex.make("^a", ~multiline=true) {
+| Ok(re) => re->Regex.test("b\na") && `${re}` == "/^a/m"
+| Error(_) => false
+}
+switch Regex.make("a.b", ~dotAll=true) {
+| Ok(re) => re->Regex.test("a\nb") && `${re}` == "/a.b/s"
+| Error(_) => false
+}
+switch Regex.make("") {
+| Ok(re) => `${re}` == "/(?:)/"
+| Error(_) => false
+}
+switch (Regex.make("a+"), Regex.make("a+")) {
+| (Ok(a), Ok(b)) => a == b
+| _ => false
+}
+switch (Regex.make("a+"), Regex.make("b")) {
+| (Ok(a), Ok(b)) => !(a == b)
+| _ => false
+}
 ```
 */
 pub let make = (
@@ -146,21 +170,21 @@ let found = (re: t, text: string, at: array<int>, first: int): match => {
   let mut groups = Map.make()
   let count = Array.length(re.names)
   for i in 1 to count {
-    let start = at[first + 2 * i]
+    let start = at->Array.unsafeGet(first + 2 * i)
     let captured = if start < 0 {
       None
     } else {
-      Some(text->String.slice(start, at[first + 2 * i + 1]))
+      Some(text->String.unsafeSlice(start, at->Array.unsafeGet(first + 2 * i + 1)))
     }
     captures->Array.push(captured)
-    let name = re.names[i - 1]
+    let name = re.names->Array.unsafeGet(i - 1)
     switch captured {
     | Some(s) if name != "" => groups->Map.set(name, s)
     | _ => ()
     }
   }
-  let index = at[first]
-  {text: text->String.slice(index, at[first + 1]), index, captures, groups}
+  let index = at->Array.unsafeGet(first)
+  {text: text->String.unsafeSlice(index, at->Array.unsafeGet(first + 1)), index, captures, groups}
 }
 
 /**
@@ -180,6 +204,11 @@ switch date {
     m.groups->Map.get("year") == Some("2026")
   | None => false
   }
+| Error(_) => false
+}
+switch Regex.make("a(b)?") {
+| Ok(re) =>
+  re->Regex.exec("a")->Option.map(m => m.captures) == Some([None]) && re->Regex.exec("z") == None
 | Error(_) => false
 }
 ```

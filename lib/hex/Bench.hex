@@ -18,6 +18,12 @@ benchmark, under `hex test -bench`.
 ```hex ignore
 let benchSum = () => Bench.loop(() => [1, 2, 3]->Array.length)
 ```
+
+```hex
+Task.isolate(() => Bench.loop(() => 1)) == Error({
+  message: "Bench.loop runs only in a benchmark, under \"hex test -bench\"",
+})
+```
 */
 pub let loop = (f: () => 'a): unit => {
   let mut n = next()
@@ -25,9 +31,11 @@ pub let loop = (f: () => 'a): unit => {
     panic(`Bench.loop runs only in a benchmark, under "hex test -bench"`)
   }
   while n > 0 {
-    for _ in 1 to n {
-      let _ = f()
-    }
+    for _ in 1 to n { let _ = f() }
     n = next()
   }
 }
+
+// One round when `hex test -std` is asked for benchmarks, so the loop
+// above is run. A package's own `hex test -bench` does not register it.
+let benchCover = () => loop(() => 1)

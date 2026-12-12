@@ -193,8 +193,8 @@ let testEachBrokenRuleOnceWithItsShortestTrace = () => {
     ],
   )
   let problems = Formal.problems(report)
-  Test.equal(problems[0].state, "{shut: true, locked: true, opens: 0}")
-  Test.equal(problems[1].state, "{shut: false, locked: true, opens: 1}")
+  Test.equal(problems->Array.unsafeGet(0).state, "{shut: true, locked: true, opens: 0}")
+  Test.equal(problems->Array.unsafeGet(1).state, "{shut: false, locked: true, opens: 1}")
 }
 
 let testARuleInBothListsReportsItsShorterTrace = () => {
@@ -226,7 +226,7 @@ let testAStepRuleSeesRejectedSteps = () => {
   )
   Test.equal(found(report), [("a kick is accepted", Formal.Move, 1, ["Kick(1)"])])
   Test.equal(
-    Formal.problems(report)[0].message,
+    Formal.problems(report)->Array.unsafeGet(0).message,
     "rule \"a kick is accepted\" is broken by step 1, which was rejected with Never:\n    1. Kick(1)   rejected: Never\n    state before it: {shut: true, locked: false, opens: 0}\n    replay: Formal.replay(~init, ~step, ~actions=[Kick(1)])",
   )
 }
@@ -241,7 +241,7 @@ let testAWitnessNeverReached = () => {
   )
   Test.equal(found(report), [("opened three times", Formal.Reach, 0, [])])
   Test.equal(
-    Formal.problems(report)[0].message,
+    Formal.problems(report)->Array.unsafeGet(0).message,
     "witness \"opened three times\" is never reached: it is false in every reachable state within ~within",
   )
 }
@@ -259,7 +259,7 @@ let testAStepWitnessNeverReached = () => {
   )
   Test.equal(found(report), [("a kick is accepted", Formal.ReachMove, 0, [])])
   Test.equal(
-    Formal.problems(report)[0].message,
+    Formal.problems(report)->Array.unsafeGet(0).message,
     "witness \"a kick is accepted\" never happens: it is false for every step from every state up to 3 steps",
   )
 }
@@ -305,7 +305,7 @@ let testMaxStatesFailsAndSaysHowDeep = () => {
   let report = Formal.verify(~init=make(), ~actions, ~step, ~maxStates=4)
   Test.equal(found(report), [("~maxStates", Formal.TooManyStates, 0, [])])
   Test.equal(
-    Formal.problems(report)[0].message,
+    Formal.problems(report)->Array.unsafeGet(0).message,
     "stopped at ~maxStates=4 states: every state up to 2 steps was checked, but not every reachable state. Shrink the world (fewer actions or values, or a tighter ~within), raise ~maxStates, or pass ~maxDepth=2 to check every state up to 2 steps",
   )
   let b = Formal.bounds(report)
@@ -339,7 +339,7 @@ let testAlwaysReachFindsADeadEnd = () => {
   )
   Test.equal(found(report), [("can be opened", Formal.AlwaysReach, 1, ["Lock"])])
   Test.equal(
-    Formal.problems(report)[0].message,
+    Formal.problems(report)->Array.unsafeGet(0).message,
     "rule \"can be opened\" is broken after 1 step: from this state no state where it is true can be reached:\n    1. Lock   locked: false → true\n    state: {shut: true, locked: true, opens: 0}\n    replay: Formal.replay(~init, ~step, ~actions=[Lock])",
   )
 }
@@ -410,7 +410,7 @@ let testReplayToTheEndAndToARejection = () => {
   }
 }
 
-let constructorOf = (a: action) => `${a}`->String.split("(")[0]
+let constructorOf = (a: action) => `${a}`->String.split("(")->Array.unsafeGet(0)
 
 let testPathsTakeEveryMoveOfTheTable = () => {
   let report = Formal.verify(~init=make(), ~actions, ~step, ~within=fewOpens)
@@ -432,12 +432,12 @@ let testPathsTakeEveryMoveOfTheTable = () => {
   let mut moves = []
   for line in Formal.table(report, ~status)->String.split("\n") {
     if line->String.startsWith("| ") && !line->String.startsWith("| |") {
-      let cells = line->String.slice(2, String.length(line) - 2)->String.split(" | ")
+      let cells = line->String.unsafeSlice(2, String.length(line) - 2)->String.split(" | ")
       for c in 1 to cells->Array.length - 1 {
-        for group in cells[c]->String.split("; ") {
+        for group in cells->Array.unsafeGet(c)->String.split("; ") {
           if group->String.startsWith("to ") {
-            for after in group->String.slice(3, String.length(group))->String.split(", ") {
-              moves->Array.push(`${cells[0]} ${columns[c - 1]} ${after}`)
+            for after in group->String.unsafeSlice(3, String.length(group))->String.split(", ") {
+              moves->Array.push(`${cells->Array.unsafeGet(0)} ${columns->Array.unsafeGet(c - 1)} ${after}`)
             }
           }
         }
@@ -818,7 +818,7 @@ pub let step = (s: t, a: action): result<t, error> =>
     stock->Map.set(sku, left - 1)
     let mut items = s.items
     switch items->Array.findIndex(i => i.sku == sku) {
-    | Some(k) => items[k] = {...items[k], qty: items[k].qty + 1}
+    | Some(k) => items[k] = {...items->Array.unsafeGet(k), qty: items->Array.unsafeGet(k).qty + 1}
     | None => items->Array.push({sku, qty: 1})
     }
     Ok({...s, items, stock})
@@ -922,7 +922,7 @@ const TRACES: &str = r#"let testTraces = () => {
         s =>
           !(s.owner.address.city == "Bergen"
             && s.items->Array.length == 2
-            && s.items[0].qty == 2),
+            && s.items->Array.unsafeGet(0).qty == 2),
       ),
     ],
   )
@@ -3128,7 +3128,7 @@ let signature = (s: t, i: id): (int, int) =>
 let renamed = (s: t, order: array<id>): t => {
   let rename = (x: id): id =>
     switch order->Array.indexOf(x) {
-    | Some(k) => ids[k]
+    | Some(k) => ids->Array.unsafeGet(k)
     | None => x
     }
   let entries = s.held->Map.entries->Array.map(((k, v)) => (rename(k), v))

@@ -65,18 +65,18 @@ let keysOf = (n: int): array<string> => Array.fromInitializer(n, i => `key-${i *
 let strInsert = (n: int): int => {
   let keys = keysOf(n)
   let mut m = Map.make()
-  for i in 0 to n - 1 { m->Map.set(keys[i], i) }
+  for i in 0 to n - 1 { m->Map.set(keys->Array.unsafeGet(i), i) }
   Map.size(m)
 }
 
 let strLookup = (n: int): int => {
   let keys = keysOf(n)
   let mut m = Map.make()
-  for i in 0 to n - 1 { m->Map.set(keys[i], i) }
+  for i in 0 to n - 1 { m->Map.set(keys->Array.unsafeGet(i), i) }
   let mut total = 0
   for _ in 0 to 4 {
     for i in 0 to n - 1 {
-      switch m->Map.get(keys[i]) {
+      switch m->Map.get(keys->Array.unsafeGet(i)) {
       | Some(v) => total = total + v % 3
       | None => total = total + 1
       }
@@ -89,7 +89,7 @@ let strCounter = (n: int): int => {
   let keys = keysOf(1000)
   let mut m = Map.make()
   for i in 0 to n - 1 {
-    let k = keys[(i * 7919) % 1000]
+    let k = keys->Array.unsafeGet((i * 7919) % 1000)
     m->Map.set(k, m->Map.get(k)->Option.getOr(0) + 1)
   }
   m->Map.get("key-217")->Option.getOr(0) + Map.size(m)
@@ -124,9 +124,9 @@ let setAdd = (n: int): int => {
 let setStr = (n: int): int => {
   let keys = keysOf(n)
   let mut s = Set.make()
-  for i in 0 to n - 1 { s->Set.add(keys[i]) }
+  for i in 0 to n - 1 { s->Set.add(keys->Array.unsafeGet(i)) }
   let mut total = 0
-  for i in 0 to n - 1 { if s->Set.has(keys[(i * 3) % n]) { total = total + 1 } }
+  for i in 0 to n - 1 { if s->Set.has(keys->Array.unsafeGet((i * 3) % n)) { total = total + 1 } }
   total + Set.size(s)
 }
 

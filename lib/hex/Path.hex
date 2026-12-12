@@ -10,7 +10,13 @@
 The parts of a path, as `Path.parse` returns them: `/a/b.txt` is
 `{root: "/", dir: "/a", base: "b.txt", ext: ".txt", name: "b"}`.
 */
-pub type parsed = {root: string, dir: string, base: string, ext: string, name: string}
+pub type parsed = {
+  root: string,
+  dir: string,
+  base: string,
+  ext: string,
+  name: string,
+}
 
 /**
 `sep` is the separator between the parts of a path, `"/"`.
@@ -29,16 +35,14 @@ let lastSlash = (p: string): int => p->String.lastIndexOf("/")->Option.getOr(-1)
 // The text without the `/` at its end.
 let stripEnd = (p: string): string => {
   let mut end = String.length(p)
-  while end > 0 && p->String.slice(end - 1, end) == "/" {
-    end = end - 1
-  }
-  p->String.slice(0, end)
+  while end > 0 && p->String.unsafeSlice(end - 1, end) == "/" { end = end - 1 }
+  p->String.unsafeSlice(0, end)
 }
 
 // The last part of the path, without a suffix.
 let baseOf = (p: string): string => {
   let s = stripEnd(p)
-  s->String.slice(lastSlash(s) + 1, String.length(s))
+  s->String.unsafeSlice(lastSlash(s) + 1, String.length(s))
 }
 
 // The extension of a last part: from its last `.`, but not for `.`, `..`
@@ -48,11 +52,7 @@ let extOf = (base: string): string =>
     ""
   } else {
     let at = base->String.lastIndexOf(".")->Option.getOr(-1)
-    if at <= 0 {
-      ""
-    } else {
-      base->String.slice(at, String.length(base))
-    }
+    if at <= 0 { "" } else { base->String.unsafeSlice(at, String.length(base)) }
   }
 
 // The parts of a path with `.` and empty parts dropped and `..` taking its
@@ -104,6 +104,9 @@ Path.normalize("/foo/bar//baz/asdf/quux/..") == "/foo/bar/baz/asdf"
 Path.normalize("a/./b/../c/") == "a/c/"
 Path.normalize("../../a") == "../../a"
 Path.normalize("") == "."
+Path.normalize("/") == "/"
+Path.normalize("./") == "./"
+Path.normalize(".") == "."
 ```
 */
 pub let normalize = (p: string): string => {
@@ -114,24 +117,10 @@ pub let normalize = (p: string): string => {
     let trailing = p->String.endsWith("/")
     let body = normalizedParts(p, !absolute)->Array.join("/")
     if String.length(body) == 0 {
-      if absolute {
-        "/"
-      } else if trailing {
-        "./"
-      } else {
-        "."
-      }
+      if absolute { "/" } else if trailing { "./" } else { "." }
     } else {
-      let closed = if trailing {
-        `${body}/`
-      } else {
-        body
-      }
-      if absolute {
-        `/${closed}`
-      } else {
-        closed
-      }
+      let closed = if trailing { `${body}/` } else { body }
+      if absolute { `/${closed}` } else { closed }
     }
   }
 }
@@ -150,11 +139,7 @@ Path.join([]) == "."
 */
 pub let join = (parts: array<string>): string => {
   let used = parts->Array.filter(part => String.length(part) > 0)
-  if Array.length(used) == 0 {
-    "."
-  } else {
-    normalize(used->Array.join("/"))
-  }
+  if Array.length(used) == 0 { "." } else { normalize(used->Array.join("/")) }
 }
 
 /**
@@ -180,18 +165,12 @@ pub let resolve = (parts: array<string>): string => {
   while i >= 0 && !absolute {
     let part = parts->Array.get(i)->Option.getOr("")
     if String.length(part) > 0 {
-      acc = if String.length(acc) == 0 {
-        part
-      } else {
-        `${part}/${acc}`
-      }
+      acc = if String.length(acc) == 0 { part } else { `${part}/${acc}` }
       absolute = isAbsolute(part)
     }
     i = i - 1
   }
-  if !absolute {
-    acc = `${Env.cwd()}/${acc}`
-  }
+  if !absolute { acc = `${Env.cwd()}/${acc}` }
   `/${normalizedParts(acc, false)->Array.join("/")}`
 }
 
@@ -214,9 +193,9 @@ pub let relative = (source: string, target: string): string => {
   let a = normalizedParts(resolve([source]), false)
   let b = normalizedParts(resolve([target]), false)
   let mut common = 0
-  while common < Array.length(a) && common < Array.length(b) && a->Array.get(common) == b->Array.get(common) {
-    common = common + 1
-  }
+  while common < Array.length(a)
+    && common < Array.length(b)
+    && a->Array.get(common) == b->Array.get(common) { common = common + 1 }
   let mut out: array<string> = []
   let mut up = Array.length(a) - common
   while up > 0 {
@@ -242,6 +221,8 @@ Path.dirname("/foo/bar/baz/asdf/quux") == "/foo/bar/baz/asdf"
 Path.dirname("file.txt") == "."
 Path.dirname("/file.txt") == "/"
 Path.dirname("a/b/") == "a"
+Path.dirname("") == "."
+Path.dirname("//foo") == "//"
 ```
 */
 pub let dirname = (p: string): string => {
@@ -251,15 +232,11 @@ pub let dirname = (p: string): string => {
     let absolute = isAbsolute(p)
     let at = lastSlash(stripEnd(p))
     if at < 1 {
-      if absolute {
-        "/"
-      } else {
-        "."
-      }
+      if absolute { "/" } else { "." }
     } else if absolute && at == 1 {
       "//"
     } else {
-      p->String.slice(0, at)
+      p->String.unsafeSlice(0, at)
     }
   }
 }
@@ -276,6 +253,8 @@ Path.basename("/foo/bar/baz/asdf/quux.html") == "quux.html"
 Path.basename("/foo/bar/quux.html", ~suffix=".html") == "quux"
 Path.basename("a/b/") == "b"
 Path.basename("/") == ""
+Path.basename("file.txt", ~suffix="file.txt") == ""
+Path.basename("file.txt", ~suffix=".md") == "file.txt"
 ```
 */
 pub let basename = (p: string, ~suffix: option<string>=?): string => {
@@ -285,8 +264,10 @@ pub let basename = (p: string, ~suffix: option<string>=?): string => {
   | Some(ending) =>
     if p == ending {
       ""
-    } else if String.length(ending) > 0 && base != ending && base->String.endsWith(ending) {
-      base->String.slice(0, String.length(base) - String.length(ending))
+    } else if String.length(ending) > 0
+      && base != ending
+      && base->String.endsWith(ending) {
+      base->String.unsafeSlice(0, String.length(base) - String.length(ending))
     } else {
       base
     }
@@ -306,6 +287,8 @@ Path.extname("index.coffee.md") == ".md"
 Path.extname("index.") == "."
 Path.extname("index") == ""
 Path.extname(".index") == ""
+Path.extname(".") == ""
+Path.extname("..") == ""
 ```
 */
 pub let extname = (p: string): string => extOf(baseOf(p))
@@ -323,35 +306,35 @@ p.dir == "/home/user/dir"
 p.base == "file.txt"
 p.ext == ".txt"
 p.name == "file"
+let rel = Path.parse("file.txt")
+rel.root == ""
+rel.dir == ""
+rel.base == "file.txt"
+rel.name == "file"
+let top = Path.parse("/file.txt")
+top.dir == "/"
+top.name == "file"
 ```
 */
 pub let parse = (p: string): parsed => {
   let absolute = isAbsolute(p)
   let stripped = stripEnd(p)
   let at = lastSlash(stripped)
-  let start = if absolute {
-    1
-  } else {
-    0
-  }
-  let base = stripped->String.slice(at + 1, String.length(stripped))
+  let start = if absolute { 1 } else { 0 }
+  let base = stripped->String.unsafeSlice(at + 1, String.length(stripped))
   let ext = extOf(base)
   let dir = if at >= start && at >= 0 {
-    p->String.slice(0, at)
+    p->String.unsafeSlice(0, at)
   } else if absolute {
     "/"
   } else {
     ""
   }
   {
-    root: if absolute {
-      "/"
-    } else {
-      ""
-    },
+    root: if absolute { "/" } else { "" },
     dir,
     base,
     ext,
-    name: base->String.slice(0, String.length(base) - String.length(ext)),
+    name: base->String.unsafeSlice(0, String.length(base) - String.length(ext)),
   }
 }

@@ -328,6 +328,8 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         derive_scopes: Vec::new(),
         derive_next: None,
         derive_attr_vars: HashMap::new(),
+        in_place: false,
+        index_reads: HashSet::new(),
     };
     checker.prelude();
     // Each file after the files it uses (D14); `opaque` aliases match their
@@ -576,6 +578,12 @@ struct Checker<'a> {
     /// The `'field` of each attribute of a derive written in Hex, by its
     /// definition: what a use of the attribute makes the field's type.
     derive_attr_vars: HashMap<DefId, TyVar>,
+    /// While the target of an assignment, or an `@inout` argument, is
+    /// checked: `xs[i]` there is the element, which that code changes
+    /// (D343). A read is an `option`.
+    in_place: bool,
+    /// Reads `xs[i]`, whose type is `option`, for the mismatch help (D343).
+    index_reads: HashSet<Span>,
 }
 
 /// What [`Checker::impl_head`] leaves for [`Checker::impl_item`].
@@ -757,6 +765,7 @@ impl Checker<'_> {
                     _ => self
                         .number_help(span, expected, found)
                         .or_else(|| self.optional_help(expected, found))
+                        .or_else(|| self.index_help(span, found))
                         .or_else(|| self.schema_help(expected, found))
                         .or_else(|| self.selector_help(span, expected, found))
                         .or_else(|| self.empty_record_help(span, expected)),
@@ -1365,7 +1374,9 @@ impl Checker<'_> {
             Trait::Integer => "an integer type".to_string(),
             t => format!("`{}`", t.name()),
         };
-        let help = self.trait_help(&inner, missing, binary);
+        let help = self
+            .index_help(span, ty)
+            .unwrap_or_else(|| self.trait_help(&inner, missing, binary));
         let mut diagnostic =
             Diagnostic::error(format!("cannot use `{op}` on `{outer}`"), span).with_label(label);
         if op_span != span {
@@ -5627,14 +5638,29 @@ impl Checker<'_> {
                     let args = args.as_deref().unwrap_or_default();
                     return self.derive_call(expr.span, func, intrinsic, Some(value), args);
                 }
+                // `xs[i]->Array.push(v)`: the piped value is the place (D9).
+                let saved = self.in_place;
+                if self.inout_arg(func, 0) {
+                    self.in_place = true;
+                }
                 let value_ty = self.expr(value);
+                self.in_place = saved;
                 let func_ty = self.expr(func);
                 let args = args.as_deref().unwrap_or_default();
                 self.call(expr.span, func, func_ty, Some((value, value_ty)), args)
             }
             ExprKind::Index { value, index } => {
+                // `xs[i] = v` and `xs[i]->Array.push` name the element. A
+                // read is `option`, `None` outside the array (D343).
+                let as_place = self.in_place;
                 let value_ty = self.expr(value);
-                let index_ty = self.expr(index);
+                let index_ty = {
+                    let saved = self.in_place;
+                    self.in_place = false;
+                    let ty = self.expr(index);
+                    self.in_place = saved;
+                    ty
+                };
                 let element = self.subst.fresh();
                 let array = Type::Con(TyCon::Array, vec![element.clone()]);
                 let origin = Origin::new(index.span, "indexing needs an array");
@@ -5644,7 +5670,12 @@ impl Checker<'_> {
                 let int = Type::con(TyCon::Int);
                 let origin = Origin::new(value.span, "array indexes are `int`");
                 self.expect(&index_ty, index.span, &int, origin);
-                element
+                if as_place {
+                    element
+                } else {
+                    self.index_reads.insert(expr.span);
+                    Type::Con(TyCon::Option, vec![element])
+                }
             }
             ExprKind::Function(function) => self.function(function, hint),
             ExprKind::Unary { op, operand } => {
@@ -5673,7 +5704,10 @@ impl Checker<'_> {
                 rhs,
             } => self.binary(*op, *op_span, lhs, rhs),
             ExprKind::Assign { target, value } => {
+                let saved = self.in_place;
+                self.in_place = true;
                 let target_ty = self.expr(target);
+                self.in_place = saved;
                 self.assign_target(target);
                 let value_ty = self.expr_hinted(value, &target_ty);
                 let origin = Origin::new(target.span, "this is what is assigned to");
@@ -5732,6 +5766,22 @@ impl Checker<'_> {
         let sign = if negative { "-" } else { "" };
         let text = format!("{sign}{digits}");
         self.literals.insert(span, NumberLiteral { text, float });
+    }
+
+    /// `xs[i]` is an `option` (D343). Where the element is expected, the
+    /// read that panics is `Array.unsafeGet`.
+    fn index_help(&mut self, span: Span, found: &Type) -> Option<String> {
+        if !self.index_reads.contains(&span) {
+            return None;
+        }
+        let Type::Con(TyCon::Option, _) = self.subst.shallow(found) else {
+            return None;
+        };
+        Some(
+            "`xs[i]` is an `option`, `None` when `i` is outside the array; use \
+             `xs->Array.unsafeGet(i)` when `i` is an index of it"
+                .to_string(),
+        )
     }
 
     /// How to fix a mismatch between two number types (§2: nothing converts
@@ -6348,7 +6398,16 @@ impl Checker<'_> {
                         .flatten();
                     let ty = match tables {
                         Some(ty) => ty,
-                        None => self.maybe_hinted(value, hint.as_ref()),
+                        None => {
+                            // `Array.push(xs, v)`: argument 0 is the place.
+                            let saved = self.in_place;
+                            if self.inout_arg(callee, slots.len()) {
+                                self.in_place = true;
+                            }
+                            let ty = self.maybe_hinted(value, hint.as_ref());
+                            self.in_place = saved;
+                            ty
+                        }
                     };
                     if let Some(insert) = &insert {
                         self.expect(&ty, value.span, insert, None);
@@ -6897,8 +6956,18 @@ impl Checker<'_> {
                 == Some(module)
     }
 
-    /// Reports a label `callee` does not take; returns the label it
-    /// suggests instead, if any.
+    /// Whether argument `index` of `callee` is changed in place (D9).
+    fn inout_arg(&self, callee: &Expr, index: usize) -> bool {
+        let ExprKind::Var(path) = &callee.kind else {
+            return false;
+        };
+        self.res
+            .uses
+            .get(&path.last().span)
+            .and_then(|id| self.res.inout.get(id))
+            .is_some_and(|indices| indices.contains(&index))
+    }
+
     /// Checks that the arguments a stdlib function changes in place, such
     /// as the array of `Array.push`, are places that can change (D9).
     fn inout_args(&mut self, callee: &Expr, args: &[Option<&Expr>]) {
@@ -6928,6 +6997,8 @@ impl Checker<'_> {
         self.new_form = None;
     }
 
+    /// Reports a label `callee` does not take; returns the label it
+    /// suggests instead, if any.
     fn unknown_label(&mut self, callee: &Expr, label: &Name, params: &[Param]) -> Option<String> {
         let text = &label.text;
         let labels: Vec<&str> = params.iter().filter_map(|p| p.label.as_deref()).collect();

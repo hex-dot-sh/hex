@@ -124,7 +124,7 @@ let byline = (n: Api.Store.found) => {
   let name = n.author->Option.map(u => u.name)->Option.getOr("?")
   small(
     [],
-    [text(`${name}, ${n.added->Date.toISOString->String.slice(0, 10)}`)],
+    [text(`${name}, ${n.added->Date.toISOString->String.unsafeSlice(0, 10)}`)],
   )
 }
 

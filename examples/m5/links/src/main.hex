@@ -38,7 +38,7 @@ let report = (): result<unit, Error.t> => {
   Console.log(header)
   let back = Http.Request.get(
     "/",
-    ~headers=[("cookie", header->String.split(";")[0])],
+    ~headers=[("cookie", header->String.split(";")->Array.unsafeGet(0))],
   )
   Console.log(Http.Cookie.getSigned(back, key, "session", ~now))
   Console.log(

@@ -35,8 +35,8 @@ module Scram = {
     ->Array.map(part =>
       switch part->String.indexOf("=") {
       | Some(i) => (
-        part->String.slice(0, i),
-        part->String.slice(i + 1, String.length(part)),
+        part->String.unsafeSlice(0, i),
+        part->String.unsafeSlice(i + 1, String.length(part)),
       )
       | None => (part, "")
       })
@@ -85,7 +85,7 @@ module Scram = {
     let clientKey = Crypto.hmacSha256(salted, Bytes.fromString("Client Key"))
     let storedKey = Crypto.sha256(clientKey)
     let withoutProof = `c=biws,r=${nonce}`
-    let firstBare = s.message->String.slice(3, String.length(s.message))
+    let firstBare = s.message->String.unsafeSlice(3, String.length(s.message))
     let auth = Bytes.fromString(`${firstBare},${serverFirst},${withoutProof}`)
     let signature = Crypto.hmacSha256(storedKey, auth)
     let proof = xor(clientKey, signature)->Bytes.toBase64
@@ -470,7 +470,7 @@ module Config = {
     let user = decoded(u->Url.username)
     let user = if user == "" { "postgres" } else { user }
     let path = u->Url.pathname
-    let database = decoded(path->String.slice(1, String.length(path)))
+    let database = decoded(path->String.unsafeSlice(1, String.length(path)))
     let host = decoded(u->Url.hostname)
     let ca = switch param("sslrootcert") {
     | Some(file) =>
@@ -783,7 +783,7 @@ module Connection = {
     } else if oid == 16 {
       Sql.Bool(s == "t")
     } else if oid == 17 && s->String.startsWith("\\x") {
-      switch Bytes.fromHex(s->String.slice(2, String.length(s))) {
+      switch Bytes.fromHex(s->String.unsafeSlice(2, String.length(s))) {
       | Ok(b) => Sql.Blob(b)
       | Error(_) => Sql.Text(s)
       }

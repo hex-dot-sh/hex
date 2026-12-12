@@ -132,7 +132,18 @@ let joined: (array<'a>, array<'a>) => array<'a>
 let smaller = (a: int, b: int): int => if a < b { a } else { b }
 
 /**
-`get(xs, i)` returns the element at `i`, or `None` when `i` is not an index of `xs`, where `xs[i]` would panic.
+`unsafeGet(xs, i)` returns the element at `i`. Panics when `i` is not an index of `xs`, where `xs[i]` is `None`.
+
+## Examples
+
+```hex
+[10, 20]->Array.unsafeGet(1) == 20
+```
+*/
+pub let unsafeGet: (array<'a>, int) => 'a
+
+/**
+`get(xs, i)` returns the element at `i`, or `None` when `i` is not an index of `xs`. `xs[i]` is the same.
 
 ## Examples
 
@@ -140,10 +151,12 @@ let smaller = (a: int, b: int): int => if a < b { a } else { b }
 [10, 20]->Array.get(1) == Some(20)
 [10, 20]->Array.get(2) == None
 [10, 20]->Array.get(-1) == None
+[10, 20][1] == Some(20)
+[10, 20][2] == None
 ```
 */
 pub let get = (xs: array<'a>, i: int): option<'a> =>
-  if i >= 0 && i < length(xs) { Some(xs[i]) } else { None }
+  if i >= 0 && i < length(xs) { Some(unsafeGet(xs, i)) } else { None }
 
 /**
 `at(xs, i)` returns the element at `i`, counting from the end when `i` is negative: `xs->Array.at(-1)` is the last one. `None` outside the array.
@@ -292,7 +305,7 @@ pub let reduceRight = (xs: array<'a>, init: 'b, f: ('b, 'a) => 'b): 'b => {
   let mut acc = init
   let mut i = length(xs) - 1
   while i >= 0 {
-    acc = f(acc, xs[i])
+    acc = f(acc, unsafeGet(xs, i))
     i = i - 1
   }
   acc
@@ -341,7 +354,8 @@ pub let forEachWithIndex = (xs: array<'a>, f: ('a, int) => unit): unit => {
 ["a", "b"]->Array.entries == [(0, "a"), (1, "b")]
 ```
 */
-pub let entries = (xs: array<'a>): array<(int, 'a)> => mapWithIndex(xs, (x, i) => (i, x))
+pub let entries = (xs: array<'a>): array<(int, 'a)> =>
+  mapWithIndex(xs, (x, i) => (i, x))
 
 /**
 `concat(xs, ys)` returns the elements of `xs`, then those of `ys`.
@@ -437,7 +451,7 @@ pub let findIndex = (xs: array<'a>, test: 'a => bool): option<int> => {
 pub let findLastIndex = (xs: array<'a>, test: 'a => bool): option<int> => {
   let mut i = length(xs) - 1
   while i >= 0 {
-    if test(xs[i]) { return Some(i) }
+    if test(unsafeGet(xs, i)) { return Some(i) }
     i = i - 1
   }
   None
@@ -455,7 +469,7 @@ pub let findLastIndex = (xs: array<'a>, test: 'a => bool): option<int> => {
 */
 pub let findLast = (xs: array<'a>, test: 'a => bool): option<'a> =>
   switch findLastIndex(xs, test) {
-  | Some(i) => Some(xs[i])
+  | Some(i) => Some(unsafeGet(xs, i))
   | None => None
   }
 
@@ -526,7 +540,8 @@ pub let some = (xs: array<'a>, test: 'a => bool): bool =>
 [1, 2, 3]->Array.every(x => x > 1) == false
 ```
 */
-pub let every = (xs: array<'a>, test: 'a => bool): bool => !some(xs, x => !test(x))
+pub let every = (xs: array<'a>, test: 'a => bool): bool =>
+  !some(xs, x => !test(x))
 
 /**
 `toSorted(xs, cmp)` returns a new array sorted by `cmp`, with `compare`'s convention; the sort is a merge sort and stable: equal elements keep their order.
@@ -535,6 +550,25 @@ pub let every = (xs: array<'a>, test: 'a => bool): bool => !some(xs, x => !test(
 
 ```hex
 [3, 1, 2]->Array.toSorted(compare) == [1, 2, 3]
+[0, 2, 4, 6, 8, 10, 12, 14, 1, 3, 5, 7, 9, 11, 13, 15, 16]->Array.toSorted(compare) == [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13,
+  14,
+  15,
+  16,
+]
 [(1, "b"), (0, "z"), (1, "a")]->Array.toSorted((p, q) => {
   let (a, _) = p
   let (b, _) = q
@@ -555,10 +589,10 @@ pub let toSorted = (xs: array<'a>, cmp: ('a, 'a) => int): array<'a> => {
     let end = smaller(run + 8, n)
     let mut a = run + 1
     while a < end {
-      let x = from[a]
+      let x = unsafeGet(from, a)
       let mut b = a
-      while b > run && cmp(x, from[b - 1]) < 0 {
-        from[b] = from[b - 1]
+      while b > run && cmp(x, unsafeGet(from, b - 1)) < 0 {
+        from[b] = unsafeGet(from, b - 1)
         b = b - 1
       }
       from[b] = x
@@ -578,22 +612,22 @@ pub let toSorted = (xs: array<'a>, cmp: ('a, 'a) => int): array<'a> => {
       let mut k = start
       while i < middle && j < end {
         // Only a strictly smaller element from the right run goes first.
-        if cmp(from[j], from[i]) < 0 {
-          into[k] = from[j]
+        if cmp(unsafeGet(from, j), unsafeGet(from, i)) < 0 {
+          into[k] = unsafeGet(from, j)
           j = j + 1
         } else {
-          into[k] = from[i]
+          into[k] = unsafeGet(from, i)
           i = i + 1
         }
         k = k + 1
       }
       while i < middle {
-        into[k] = from[i]
+        into[k] = unsafeGet(from, i)
         i = i + 1
         k = k + 1
       }
       while j < end {
-        into[k] = from[j]
+        into[k] = unsafeGet(from, j)
         j = j + 1
         k = k + 1
       }
@@ -620,23 +654,23 @@ pub let toReversed = (xs: array<'a>): array<'a> => {
   let mut out = withCapacity(length(xs))
   let mut i = length(xs) - 1
   while i >= 0 {
-    out->push(xs[i])
+    out->push(unsafeGet(xs, i))
     i = i - 1
   }
   out
 }
 
 /**
-`with(xs, i, value)` returns a new array with `value` at `i`, counting from the end when negative; panics outside the array, where JS throws a RangeError.
+`unsafeWith(xs, i, value)` returns a new array with `value` at `i`, counting from the end when negative. Panics outside the array, where `with` is `None`.
 
 ## Examples
 
 ```hex
-[1, 2, 3]->Array.with(1, 20) == [1, 20, 3]
-[1, 2, 3]->Array.with(-1, 30) == [1, 2, 30]
+[1, 2, 3]->Array.unsafeWith(1, 20) == [1, 20, 3]
+[1, 2, 3]->Array.unsafeWith(-1, 30) == [1, 2, 30]
 ```
 */
-pub let with = (xs: array<'a>, i: int, value: 'a): array<'a> => {
+pub let unsafeWith = (xs: array<'a>, i: int, value: 'a): array<'a> => {
   let n = length(xs)
   let at = if i < 0 { n + i } else { i }
   if at < 0 || at >= n {
@@ -645,6 +679,24 @@ pub let with = (xs: array<'a>, i: int, value: 'a): array<'a> => {
   let mut out = xs
   out[at] = value
   out
+}
+
+/**
+`with(xs, i, value)` returns a new array with `value` at `i`, counting from the end when negative, or `None` outside the array.
+
+## Examples
+
+```hex
+[1, 2, 3]->Array.with(1, 20) == Some([1, 20, 3])
+[1, 2, 3]->Array.with(-1, 30) == Some([1, 2, 30])
+[1, 2, 3]->Array.with(9, 0) == None
+[1, 2, 3]->Array.with(-9, 0) == None
+```
+*/
+pub let with = (xs: array<'a>, i: int, value: 'a): option<array<'a>> => {
+  let n = length(xs)
+  let at = if i < 0 { n + i } else { i }
+  if at < 0 || at >= n { None } else { Some(unsafeWith(xs, i, value)) }
 }
 
 // An index as JS's `slice` reads it: from the end when negative, and
@@ -666,6 +718,7 @@ let indexIn = (index: int, n: int): int =>
 ```hex
 [1, 2, 3, 4]->Array.slice(1, 3) == [2, 3]
 [1, 2, 3, 4]->Array.slice(-2, 4) == [3, 4]
+[1, 2, 3, 4]->Array.slice(-5, 2) == [1, 2]
 [1, 2, 3, 4]->Array.slice(2, 99) == [3, 4]
 ```
 */
@@ -687,7 +740,7 @@ pub let slice = (xs: array<'a>, start: int, end: int): array<'a> => {
 pub let zip = (xs: array<'a>, ys: array<'b>): array<('a, 'b)> => {
   let n = smaller(length(xs), length(ys))
   let mut out = withCapacity(n)
-  for i in 0 to n - 1 { out->push((xs[i], ys[i])) }
+  for i in 0 to n - 1 { out->push((unsafeGet(xs, i), unsafeGet(ys, i))) }
   out
 }
 
@@ -701,9 +754,7 @@ pub let zip = (xs: array<'a>, ys: array<'b>): array<('a, 'b)> => {
 ```
 */
 pub let chunk = (xs: array<'a>, size: int): array<array<'a>> => {
-  if size <= 0 {
-    panic(`chunk size ${size} must be positive`)
-  }
+  if size <= 0 { panic(`chunk size ${size} must be positive`) }
   let mut out = []
   let mut start = 0
   while start < length(xs) {

@@ -149,6 +149,7 @@ let database = (db: Native.database): t => {
 
 ```hex
 Sqlite.connect("sqlite::memory:")->Result.isOk == true
+Sqlite.connect("/no/such/dir/app.db")->Result.isError == true
 ```
 */
 pub let connect = (url: string): result<t, Sql.sqlError> =>

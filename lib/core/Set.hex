@@ -135,6 +135,10 @@ pub let forEach = (set: t<'a>, f: 'a => unit): unit =>
 
 ```hex
 Set.fromArray([1, 2, 1])->Set.values == [1, 2]
+`${Set.fromArray([1, 2])}` == "Set.fromArray([1, 2])"
+let mut n = 0
+for value in Set.fromArray([1, 2]) { n = n + value }
+n == 3
 ```
 */
 pub let fromArray = (values: array<'a>): t<'a> where 'a: Hash, 'a: Eq => {

@@ -2642,6 +2642,24 @@ impl<'a> Resolver<'a> {
         if self.tests && runs && crate::examples::any(&file, &parsed.module) {
             self.with_examples.push(self.res.files.len());
         }
+        // `hex test -std -bench` measures `Bench.loop`. A `bench...` in that
+        // module is a benchmark only for the library's own run (T239): a
+        // package's `hex test -bench` does not load it.
+        if self.tests && runs && path == ["Bench"] {
+            for item in &parsed.module.items {
+                let ItemKind::Let(binding) = &item.kind else {
+                    continue;
+                };
+                let PatternKind::Var(name) = &binding.pattern.kind else {
+                    continue;
+                };
+                if is_function(binding) && is_bench_name(&name.text) {
+                    if let Some(&id) = self.res.bindings.get(&name.span) {
+                        self.res.benches.push(id);
+                    }
+                }
+            }
+        }
         self.res.files.push(LoadedFile {
             id,
             path: path.to_vec(),

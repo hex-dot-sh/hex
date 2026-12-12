@@ -57,6 +57,13 @@ pub(package) let failure = (code: int, message: string): netError =>
 ```hex
 let e = Net.ConnectionRefused("connect ECONNREFUSED 127.0.0.1:8080")
 Net.message(e) == "connect ECONNREFUSED 127.0.0.1:8080"
+Net.message(Net.ConnectionReset("reset")) == "reset"
+Net.message(Net.TimedOut("timed out")) == "timed out"
+Net.message(Net.AddressInUse("in use")) == "in use"
+Net.message(Net.NotFound("missing")) == "missing"
+Net.message(Net.BrokenPipe("broken")) == "broken"
+Net.message(Net.Unreachable("unreachable")) == "unreachable"
+`${Net.Other("other")}` == "other"
 ```
 */
 pub let message = (e: netError): string =>
@@ -117,8 +124,45 @@ let setKeepAliveRaw: (socket, bool, Duration.t) => unit
 
 ## Examples
 
-```hex ignore
-let server = Net.listen(~port=0)
+```hex
+switch Net.listen(~port=0, ~host="127.0.0.1") {
+| Ok(server) => {
+  let at = Net.Server.address(server)
+  let busy = Net.listen(~port=at.port, ~host="127.0.0.1")
+  let badHost = Net.listen(~port=0, ~host="256.0.0.1")
+  let (accepted, sent) = Task.both(
+    () => Net.Server.accept(server),
+    () => {
+      switch Net.connect(~host="127.0.0.1", ~port=at.port) {
+      | Ok(client) => {
+        Net.Socket.setNoDelay(client, true)
+        Net.Socket.setKeepAlive(client, true, ~initialDelay=Duration.seconds(30))
+        Net.Socket.setKeepAlive(client, false)
+        Net.Socket.setTimeout(client, Duration.seconds(5))
+        let mine = Net.Socket.localAddress(client)
+        let peer = Net.Socket.remoteAddress(client)
+        let wrote = Net.Socket.write(client, Bytes.fromString("ping"))
+        Net.Socket.end(client)
+        wrote->Result.isOk && mine.family == 4 && peer.port == at.port
+      }
+      | Error(_) => false
+      }
+    },
+  )
+  switch (accepted, sent) {
+  | (Ok(conn), true) =>
+    switch Net.Socket.read(conn) {
+    | Ok(Some(data)) => {
+      let again = Net.Socket.read(conn)
+      Bytes.toString(data) == Ok("ping") && again == Ok(None) && busy->Result.isError && badHost->Result.isError
+    }
+    | _ => false
+    }
+  | _ => false
+  }
+}
+| Error(_) => false
+}
 ```
 */
 pub let listen = (~port: int, ~host: option<string>=?): result<server, netError> => {
@@ -167,8 +211,11 @@ pub let serve = (
 
 ## Examples
 
-```hex ignore
-let socket = Net.connect(~port=7000)
+```hex
+switch Net.connect(~host="127.0.0.1", ~port=1, ~timeout=Duration.milliseconds(200)) {
+| Error(e) => Net.code(e) == "ECONNREFUSED"
+| Ok(_) => false
+}
 ```
 */
 pub let connect = (

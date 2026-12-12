@@ -14,6 +14,8 @@ pub type cryptoError = InvalidKey(string) | DecryptionFailed
 ```hex
 Crypto.message(Crypto.InvalidKey("short")) == "short"
 Crypto.message(Crypto.DecryptionFailed)->String.includes("unable to authenticate") == true
+`${Crypto.InvalidKey("short")}` == "short"
+`${Crypto.DecryptionFailed}` == Crypto.message(Crypto.DecryptionFailed)
 ```
 */
 pub let message = (e: cryptoError): string =>
@@ -125,6 +127,12 @@ pub let hmacSha512 = (key: bytes, data: bytes): bytes => hmac(key, data, 1)
 let password = Bytes.fromString("password")
 let salt = Bytes.fromString("salt")
 Crypto.pbkdf2Sha256(password, salt, ~iterations=1, ~length=20)->Bytes.toHex == "120fb6cffcf8b32c43e7225256c4f837a86548c9"
+Task.isolate(() => Crypto.pbkdf2Sha256(password, salt, ~iterations=0, ~length=1)) == Error({
+  message: "iterations 0 must be from 1 to 4294967295",
+})
+Task.isolate(() => Crypto.pbkdf2Sha256(password, salt, ~iterations=1, ~length=0 - 1)) == Error({
+  message: "length -1 must not be negative",
+})
 ```
 */
 pub let pbkdf2Sha256 = (
@@ -148,6 +156,9 @@ pub let pbkdf2Sha256 = (
 ```hex
 Crypto.randomBytes(16)->Bytes.length == 16
 Crypto.randomBytes(0)->Bytes.length == 0
+Task.isolate(() => Crypto.randomBytes(0 - 1)) == Error({
+  message: "size -1 must not be negative",
+})
 ```
 */
 pub let randomBytes = (n: int): bytes => {
@@ -163,6 +174,9 @@ pub let randomBytes = (n: int): bytes => {
 ```hex
 let n = Crypto.randomInt(5, 10)
 n >= 5 && n < 10
+Task.isolate(() => Crypto.randomInt(5, 5)) == Error({
+  message: "max 5 must be greater than min 5",
+})
 ```
 */
 pub let randomInt = (min: int, max: int): int => {
@@ -203,6 +217,7 @@ pub let equal: (bytes, bytes) => bool
 
 ```hex
 Crypto.keyBytes(Crypto.generateKey())->Bytes.length == 32
+`${Crypto.generateKey()}` == "<AES-256 key>"
 ```
 */
 pub let generateKey = (): key => Key(randomRaw(32))
@@ -287,6 +302,8 @@ pub let unseal = (
 ```hex
 let pair = Crypto.ed25519KeyPair()
 Crypto.publicKeyBytes(pair.publicKey)->Bytes.length == 32
+`${pair.publicKey}` == "<Ed25519 public key>"
+`${pair.privateKey}` == "<Ed25519 private key>"
 ```
 */
 pub let ed25519KeyPair = (): keyPair => {
@@ -416,6 +433,7 @@ let unwind: () => 'a
 let next = () => Crypto.uuid()
 Crypto.withSeed(7, next) == Crypto.withSeed(7, next)
 Crypto.withSeed(7, next) != Crypto.withSeed(8, next)
+Task.isolate(() => Crypto.withSeed(1, () => panic("boom"))) == Error({message: "boom"})
 ```
 */
 pub let withSeed = (seed: int, f: () => 'a): 'a =>

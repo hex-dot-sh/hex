@@ -34,21 +34,21 @@ let absolute = (url: string): bool =>
     || switch String.indexOf(url, ":") {
     | Some(i) =>
       i > 0
-        && !String.includes(String.slice(url, 0, i), "/")
-        && !String.includes(String.slice(url, 0, i), "#")
+        && !String.includes(String.unsafeSlice(url, 0, i), "/")
+        && !String.includes(String.unsafeSlice(url, 0, i), "#")
     | None => false
     }
 
 let understand = (url: string): target => {
   let (path, fragment) = switch String.indexOf(url, "#") {
   | Some(i) => (
-    String.slice(url, 0, i),
-    Some(String.slice(url, i + 1, String.length(url))),
+    String.unsafeSlice(url, 0, i),
+    Some(String.unsafeSlice(url, i + 1, String.length(url))),
   )
   | None => (url, None)
   }
   let file = if String.startsWith(path, "./") {
-    String.slice(path, 2, String.length(path))
+    String.unsafeSlice(path, 2, String.length(path))
   } else {
     path
   }

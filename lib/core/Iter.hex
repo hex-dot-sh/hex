@@ -30,14 +30,13 @@ pub opaque type t<'a> = ('a => bool) => bool
 
 ```hex
 Iter.fromArray([1, 2, 3])->Iter.map(x => x * 2)->Iter.toArray == [2, 4, 6]
+Iter.fromArray([1, 2, 3])->Iter.take(1)->Iter.toArray == [1]
 ```
 */
 pub let fromArray = (xs: array<'a>): t<'a> =>
   body => {
     for x in xs {
-      if !body(x) {
-        return false
-      }
+      if !body(x) { return false }
     }
     true
   }
@@ -57,9 +56,7 @@ Iter.range(3, 1)->Iter.toArray == []
 pub let range = (start: int, end: int): t<int> =>
   body => {
     for i in start to end {
-      if !body(i) {
-        return false
-      }
+      if !body(i) { return false }
     }
     true
   }
@@ -73,14 +70,13 @@ order they were inserted. The pairs are read when the iterator runs.
 ```hex
 let m = Map.fromEntries([("a", 1), ("b", 2)])
 Iter.fromMap(m)->Iter.map(((k, v)) => `${k}${v}`)->Iter.toArray == ["a1", "b2"]
+Iter.fromMap(m)->Iter.take(1)->Iter.toArray == [("a", 1)]
 ```
 */
 pub let fromMap = (map: Map.t<'k, 'v>): t<('k, 'v)> =>
   body => {
     for pair in map->Map.entries {
-      if !body(pair) {
-        return false
-      }
+      if !body(pair) { return false }
     }
     true
   }
@@ -93,14 +89,13 @@ inserted.
 
 ```hex
 Iter.fromSet(Set.fromArray([3, 1, 3]))->Iter.toArray == [3, 1]
+Iter.fromSet(Set.fromArray([3, 1]))->Iter.take(1)->Iter.toArray == [3]
 ```
 */
 pub let fromSet = (set: Set.t<'a>): t<'a> =>
   body => {
     for x in set->Set.values {
-      if !body(x) {
-        return false
-      }
+      if !body(x) { return false }
     }
     true
   }
@@ -118,14 +113,16 @@ let (tx, rx) = Channel.bounded(2)
 tx->Channel.send(1)
 tx->Channel.send(2)
 Iter.fromChannel(rx)->Iter.map(x => x + 1)->Iter.take(2)->Iter.toArray == [2, 3]
+let (done, rest) = Channel.bounded(2)
+done->Channel.send(1)
+done->Channel.send(2)
+Iter.fromChannel(rest)->Iter.toArray == [1, 2]
 ```
 */
 pub let fromChannel = (rx: Channel.receiver<'a>): t<'a> =>
   body => {
     for x in rx {
-      if !body(x) {
-        return false
-      }
+      if !body(x) { return false }
     }
     true
   }
@@ -167,6 +164,7 @@ there: the rest is never made. A `count` of zero or less gives nothing.
 ```hex
 Iter.range(1, 1000000)->Iter.take(3)->Iter.toArray == [1, 2, 3]
 Iter.range(1, 2)->Iter.take(5)->Iter.toArray == [1, 2]
+Iter.range(1, 3)->Iter.take(0)->Iter.toArray == []
 ```
 */
 pub let take = (it: t<'a>, count: int): t<'a> =>
@@ -204,8 +202,7 @@ pub let skip = (it: t<'a>, count: int): t<'a> =>
         true
       } else {
         body(x)
-      }
-    )
+      })
   }
 
 /**
@@ -228,8 +225,7 @@ pub let takeWhile = (it: t<'a>, test: 'a => bool): t<'a> =>
         going
       } else {
         false
-      }
-    )
+      })
     going
   }
 
@@ -257,6 +253,7 @@ array `others` at the same place, and stops at the shorter of the two.
 ```hex
 let zipped = Iter.range(1, 5)->Iter.zip(["a", "b"])->Iter.toArray
 zipped == [(1, "a"), (2, "b")]
+Iter.range(1, 3)->Iter.zip([])->Iter.toArray == []
 ```
 */
 pub let zip = (it: t<'a>, others: array<'b>): t<('a, 'b)> =>
@@ -265,14 +262,13 @@ pub let zip = (it: t<'a>, others: array<'b>): t<('a, 'b)> =>
     let mut going = true
     let _ = it(x =>
       if at < Array.length(others) {
-        let other = others[at]
+        let other = others->Array.unsafeGet(at)
         at = at + 1
         going = body((x, other))
         going && at < Array.length(others)
       } else {
         false
-      }
-    )
+      })
     going
   }
 
@@ -356,8 +352,7 @@ pub let find = (it: t<'a>, test: 'a => bool): option<'a> => {
       false
     } else {
       true
-    }
-  )
+    })
   found
 }
 
@@ -395,6 +390,11 @@ pub let every = (it: t<'a>, test: 'a => bool): bool => it(x => test(x))
 
 ```hex
 Iter.range(1, 3)->Iter.toArray == [1, 2, 3]
+let mut n = 0
+for x in Iter.range(1, 3) {
+  n = n + x
+}
+n == 6
 ```
 */
 pub let toArray = (it: t<'a>): array<'a> => {

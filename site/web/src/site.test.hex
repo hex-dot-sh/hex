@@ -685,12 +685,12 @@ let outlineOf = (text: string): array<outline> => {
   for line in String.split(text, "\n") {
     if String.startsWith(line, fence) {
       if !inFence {
-        let info = String.trim(String.slice(line, 3, String.length(line)))
+        let info = String.trim(String.unsafeSlice(line, 3, String.length(line)))
         let n = Array.length(chapters)
         if n > 0 {
           chapters[n - 1] = {
-            ...chapters[n - 1],
-            langs: Array.concat(chapters[n - 1].langs, [info]),
+            ...chapters->Array.unsafeGet(n - 1),
+            langs: Array.concat(chapters->Array.unsafeGet(n - 1).langs, [info]),
           }
         }
       }
@@ -699,7 +699,7 @@ let outlineOf = (text: string): array<outline> => {
       chapters
       ->Array.push(
         {
-          title: String.trim(String.slice(line, 3, String.length(line))),
+          title: String.trim(String.unsafeSlice(line, 3, String.length(line))),
           subs: [],
           langs: [],
         },
@@ -708,10 +708,10 @@ let outlineOf = (text: string): array<outline> => {
       let n = Array.length(chapters)
       if n > 0 {
         chapters[n - 1] = {
-          ...chapters[n - 1],
+          ...chapters->Array.unsafeGet(n - 1),
           subs: Array.concat(
-            chapters[n - 1].subs,
-            [String.trim(String.slice(line, 4, String.length(line)))],
+            chapters->Array.unsafeGet(n - 1).subs,
+            [String.trim(String.unsafeSlice(line, 4, String.length(line)))],
           ),
         }
       }
@@ -957,7 +957,7 @@ let testABadDocJsonStopsTheBuild = () => {
     "version 2",
     text => String.replace(text, "\"version\": 1", "\"version\": 2"),
   )
-  mutate("is not JSON", text => String.slice(text, 0, 40))
+  mutate("is not JSON", text => String.unsafeSlice(text, 0, 40))
   Ok()
 }
 
@@ -1410,7 +1410,7 @@ let untag = (html: string): string =>
       part
     } else {
       switch String.indexOf(part, ">") {
-      | Some(j) => String.slice(part, j + 1, String.length(part))
+      | Some(j) => String.unsafeSlice(part, j + 1, String.length(part))
       | None => part
       }
     })
@@ -1561,7 +1561,7 @@ let testEveryLinkIntoTheLibraryPointsAtAnId = () => {
         switch String.indexOf(part, "\">") {
         | Some(i) =>
           String.startsWith(
-            String.slice(part, i, String.length(part)),
+            String.unsafeSlice(part, i, String.length(part)),
             "\"><code>",
           )
         | None => false

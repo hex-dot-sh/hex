@@ -221,7 +221,7 @@ let parts = (b: bytes, sep: int): array<bytes> => {
 // Whether the last label of a host is a number, so the host is IPv4.
 let endsInNumber = (host: bytes): bool => {
   let mut labels = parts(host, 46)
-  if Array.length(labels) > 1 && Bytes.length(labels[Array.length(labels) - 1]) == 0 {
+  if Array.length(labels) > 1 && Bytes.length(labels->Array.unsafeGet(Array.length(labels) - 1)) == 0 {
     let _ = labels->Array.pop
   }
   switch labels->Array.at(-1) {
@@ -238,7 +238,7 @@ let endsInNumber = (host: bytes): bool => {
 
 let ipv4 = (host: bytes): option<string> => {
   let mut labels = parts(host, 46)
-  if Array.length(labels) > 1 && Bytes.length(labels[Array.length(labels) - 1]) == 0 {
+  if Array.length(labels) > 1 && Bytes.length(labels->Array.unsafeGet(Array.length(labels) - 1)) == 0 {
     let _ = labels->Array.pop
   }
   let count = Array.length(labels)
@@ -250,7 +250,7 @@ let ipv4 = (host: bytes): option<string> => {
     return None
   }
   for i in 0 to count - 2 {
-    if numbers[i] > 255 {
+    if numbers->Array.unsafeGet(i) > 255 {
       return None
     }
   }
@@ -258,16 +258,16 @@ let ipv4 = (host: bytes): option<string> => {
   for _ in 1 to 5 - count {
     limit = limit * 256
   }
-  if numbers[count - 1] >= limit {
+  if numbers->Array.unsafeGet(count - 1) >= limit {
     return None
   }
-  let mut value = numbers[count - 1]
+  let mut value = numbers->Array.unsafeGet(count - 1)
   for i in 0 to count - 2 {
     let mut weight = 1
     for _ in 1 to 3 - i {
       weight = weight * 256
     }
-    value = value + numbers[i] * weight
+    value = value + numbers->Array.unsafeGet(i) * weight
   }
   Some(`${value / 16777216}.${value / 65536 % 256}.${value / 256 % 256}.${value % 256}`)
 }
@@ -341,7 +341,7 @@ let ipv6Pieces = (b: bytes): option<array<int>> => {
           }
           at = at + 1
         }
-        address[piece] = address[piece] * 256 + part
+        address[piece] = address->Array.unsafeGet(piece) * 256 + part
         seen = seen + 1
         if seen == 2 || seen == 4 {
           piece = piece + 1
@@ -369,8 +369,8 @@ let ipv6Pieces = (b: bytes): option<array<int>> => {
     piece = 7
     while piece != 0 && swaps > 0 {
       let other = compress + swaps - 1
-      let kept = address[piece]
-      address[piece] = address[other]
+      let kept = address->Array.unsafeGet(piece)
+      address[piece] = address->Array.unsafeGet(other)
       address[other] = kept
       piece = piece - 1
       swaps = swaps - 1
@@ -388,9 +388,9 @@ let ipv6Text = (address: array<int>): string => {
   let mut bestLength = 1
   let mut i = 0
   while i < 8 {
-    if address[i] == 0 {
+    if address->Array.unsafeGet(i) == 0 {
       let mut j = i
-      while j < 8 && address[j] == 0 {
+      while j < 8 && address->Array.unsafeGet(j) == 0 {
         j = j + 1
       }
       if j - i > bestLength {
@@ -409,7 +409,7 @@ let ipv6Text = (address: array<int>): string => {
       out->Array.push(if k == 0 { "::" } else { ":" })
       k = k + bestLength
     } else {
-      out->Array.push(Int.toString(address[k], ~radix=16))
+      out->Array.push(Int.toString(address->Array.unsafeGet(k), ~radix=16))
       if k < 7 {
         out->Array.push(":")
       }
@@ -759,6 +759,29 @@ let parsed = (b: bytes, base: option<t>): option<t> => {
 ```hex
 Url.parse("../c", ~base="https://example.com/a/b/")->Result.map(Url.href) == Ok("https://example.com/a/c")
 Url.parse("not a url") == Error(Url.InvalidUrl("not a url"))
+Url.parse("HTTP://Example.COM/A")->Result.map(Url.href) == Ok("http://example.com/A")
+Url.parse("http://127.0.0.1/")->Result.map(Url.href) == Ok("http://127.0.0.1/")
+Url.parse("http://127.1/")->Result.map(Url.href) == Ok("http://127.0.0.1/")
+Url.parse("http://0x7f.0.0.1/")->Result.map(Url.href) == Ok("http://127.0.0.1/")
+Url.parse("http://0X7F000001/")->Result.map(Url.href) == Ok("http://127.0.0.1/")
+Url.parse("http://0177.0.0.1/")->Result.map(Url.href) == Ok("http://127.0.0.1/")
+Url.parse("http://[::1]/")->Result.map(Url.href) == Ok("http://[::1]/")
+Url.parse("http://[2001:db8::1]/")->Result.map(Url.href) == Ok("http://[2001:db8::1]/")
+Url.parse("http://[::ffff:127.0.0.1]/")->Result.map(Url.href) == Ok("http://[::ffff:7f00:1]/")
+Url.parse("http://münchen.de/")->Result.map(Url.href) == Ok("http://xn--mnchen-3ya.de/")
+Url.parse("http://ü.de/")->Result.map(Url.href) == Ok("http://xn--tda.de/")
+Url.parse("ftp://example.com/")->Result.map(Url.href) == Ok("ftp://example.com/")
+Url.parse("ws://example.com/")->Result.map(Url.href) == Ok("ws://example.com/")
+Url.parse("wss://example.com/")->Result.map(Url.href) == Ok("wss://example.com/")
+Url.parse("http://example.com:80/")->Result.map(Url.href) == Ok("http://example.com/")
+Url.parse("https://example.com:443/")->Result.map(Url.href) == Ok("https://example.com/")
+Url.parse("ftp://example.com:21/")->Result.map(Url.href) == Ok("ftp://example.com/")
+Url.parse("http://1.2.3.4.5/")->Result.isError == true
+Url.parse("http://[:::1]/")->Result.isError == true
+switch Url.parse("https://example.com/") {
+| Ok(u) => `${u}` == "https://example.com/"
+| Error(_) => false
+}
 ```
 */
 pub let parse = (input: string, ~base: option<string>=?): result<t, urlError> => {
@@ -954,7 +977,7 @@ pub let href = (u: t): string => {
   | None =>
     switch u.path {
     | Segments(s) =>
-      if Array.length(s) > 1 && s[0] == "" {
+      if Array.length(s) > 1 && s->Array.unsafeGet(0) == "" {
         out->Array.push("/.")
       }
     | Opaque(_) => ()
@@ -1073,7 +1096,7 @@ let withPathname = (u: t, value: string): t =>
   }
 
 let withSearch = (u: t, value: string): t => {
-  let text = if value->String.startsWith("?") { value->String.slice(1, String.length(value)) } else { value }
+  let text = if value->String.startsWith("?") { value->String.unsafeSlice(1, String.length(value)) } else { value }
   if value == "" {
     {...u, query: None}
   } else {
@@ -1082,7 +1105,7 @@ let withSearch = (u: t, value: string): t => {
 }
 
 let withHash = (u: t, value: string): t => {
-  let text = if value->String.startsWith("#") { value->String.slice(1, String.length(value)) } else { value }
+  let text = if value->String.startsWith("#") { value->String.unsafeSlice(1, String.length(value)) } else { value }
   if value == "" { {...u, fragment: None} } else { {...u, fragment: Some(encode(text, inFragmentSet))} }
 }
 

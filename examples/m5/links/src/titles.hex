@@ -4,9 +4,9 @@
 pub let find = (page: string): option<string> =>
   switch page->String.indexOf("<title>") {
   | Some(start) => {
-    let rest = page->String.slice(start + 7, String.length(page))
+    let rest = page->String.unsafeSlice(start + 7, String.length(page))
     switch rest->String.indexOf("</title>") {
-    | Some(end) => Some(rest->String.slice(0, end)->String.trim)
+    | Some(end) => Some(rest->String.unsafeSlice(0, end)->String.trim)
     | None => None
     }
   }

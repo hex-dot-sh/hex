@@ -36,13 +36,13 @@ Core holds the modules every file sees. `Json`, `Console`, `Task`, `Shared`, `Sh
 
 | Module | Contents |
 | --- | --- |
-| `Int`, `Float`, `I32`, `U8`, ... | Like JS `Number`: `parse`, `toString`, `toFixed`, `isNaN`, `isFinite`; plus checked arithmetic, bit operations and conversions |
+| `Int`, `Float`, `I32`, `U8`, ... | Like JS `Number`: `parse`, `toString`, `toFixed`, `isNaN`, `isFinite`; plus checked arithmetic (`checkedAdd`, `checkedPow`, `checkedAbs`, `checkedShiftLeft`, `checkedShiftRight`), bit operations and conversions |
 | `Math` | Like JS `Math`: `floor`, `ceil`, `round`, `trunc`, `abs`, `sqrt`, `pow`, `log`, trigonometry, `min`, `max`, `pi`; plus `clamp` |
 | `Char` | Code points, Unicode categories, case mapping |
-| `String` | Like JS `String`: `split`, `trim`, `includes`, `indexOf`, `replaceAll`, `padStart`, `toUpperCase`, `slice`; plus `chars`. Joining is `Array.join`; UTF-8 validation is `Bytes.toString` |
+| `String` | Like JS `String`: `split`, `trim`, `includes`, `indexOf`, `replaceAll`, `padStart`, `toUpperCase`, `slice` (`option`, `None` inside a character; `unsafeSlice` panics); plus `chars`. Joining is `Array.join`; UTF-8 validation is `Bytes.toString` |
 | `Bytes` | Like Node `Buffer`: immutable byte buffers with `slice` (shared, no copy), `at`, `concat`, `indexOf`, `readUInt32BE` and the other binary reads; `alloc`, `push`, `append` and `writeUInt32BE` change a `let mut` buffer in place; base64, base64url and hex with the JS names `toBase64`, `fromBase64`, `toHex`, `fromHex`; UTF-8, UTF-16 and Latin-1 through `fromString` and `toString` (D94) |
 | `Option`, `Result` | `map`, `flatMap`, `getOr`, `okOr`, `mapError`, `all`, `isSome`, `isOk` |
-| `Array` | Like JS `Array`: `map`, `filter`, `reduce`, `find`, `findLast`, `includes`, `at`, `slice`, `toSorted`, `join`; `push`, `pop`, `sort` change a `let mut` array in place; plus `zip`, `chunk` |
+| `Array` | Like JS `Array`: `map`, `filter`, `reduce`, `find`, `findLast`, `includes`, `at`, `slice`, `toSorted`, `join`, `with` (`option` outside the array; `unsafeWith` panics); `push`, `pop`, `sort` change a `let mut` array in place; plus `zip`, `chunk` |
 | `Map`, `Set` | Like JS `Map` and `Set`: hash tables in insertion order, changed in place through `let mut`; keys use the built-in `Hash` and `Eq`. Two maps or two sets with the same contents are `==` and hash the same, whatever order they were filled in and whatever was deleted on the way; only Show keeps the insertion order. Plus `Map.update(m, key, default, f)`, which JS lacks: one lookup, and `f` gets the value with no other holder, so `(mut xs) => { xs->Array.push(x); xs }` groups in linear time (D319) |
 | `Iter` | Lazy iterators, fused into plain loops in a release build. Sources: `fromArray`, `fromMap`, `fromSet`, `range`, `fromChannel`; stages: `map`, `filter`, `take`, `skip`, `takeWhile`, `flatMap`, `zip` (with an array), `enumerate`; ends, which run the iterator: `forEach`, `reduce`, `find`, `some`, `every`, `toArray`, and `for x in` (D157) |
 | Standard traits | `Eq`, `Ord`, `Hash`, `Show`, `Num`, `Iterable`, `From` (Language reference, section 8) |
@@ -69,8 +69,8 @@ Primitive modules use the JavaScript name and behaviour for everything JavaScrip
 | `Math.random()` | Secure random in `Crypto` (section 6) | Core has no source of randomness; tests seed `Crypto` with `Crypto.withSeed` |
 | Object as a dictionary | `Map` | Records have fixed fields |
 
-- **In place or new.** As in JavaScript, `push`, `pop`, `shift`, `unshift`, `sort`, `reverse` and `fill` change the array, and `Date` setters change the date, while `toSorted`, `toReversed` and `with` return a new array. The changing forms need a `let mut` variable; on a plain `let` the compiler suggests `let mut` or the `to...` form.
-- **Indexes** work as in JavaScript: `at` and `slice` count negative indexes from the end, and `slice` clamps a range that runs past either end. `String.slice` still panics on a byte offset inside a character.
+- **In place or new.** As in JavaScript, `push`, `pop`, `shift`, `unshift`, `sort`, `reverse` and `fill` change the array, and `Date` setters change the date, while `toSorted`, `toReversed` and `with` return a new array (`with` is `None` when the index is outside; `unsafeWith` panics). The changing forms need a `let mut` variable; on a plain `let` the compiler suggests `let mut` or the `to...` form.
+- **Indexes** work as in JavaScript: `at` and `slice` count negative indexes from the end, and `slice` clamps a range that runs past either end. `a[i]` and `Array.get` return `option` (`None` outside the array, and a negative index is outside it); `Array.unsafeGet` panics there, and so does `a[i] = v`. `Bytes.get` is the same for one byte, and `Bytes.unsafeGet` panics outside. `String.slice` returns `option`, `None` when a bound falls inside a character; `String.unsafeSlice` panics there.
 - **Names are lowercase,** because values must be (Language reference, section 1): `Math.pi`, `Int.maxValue`.
 - **Tuples** stand where JavaScript uses two-element arrays: `Map.entries`, `Array.entries` and `Array.zip` give `(a, b)` pairs, destructured with `let (k, v) = pair` or `for (k, v) in ...`.
 

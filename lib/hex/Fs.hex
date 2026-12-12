@@ -101,7 +101,7 @@ pub let withMemory = (
   let texts = memoryTexts(memory)
   let mut pairs = []
   for i in 0 to Array.length(paths) - 1 {
-    pairs->Array.push((paths[i], texts[i]))
+    pairs->Array.push((paths->Array.unsafeGet(i), texts->Array.unsafeGet(i)))
   }
   (value, Map.fromEntries(pairs))
 }
@@ -255,7 +255,7 @@ folder. A symlink is not a folder, as with Node's `Dirent.isDirectory()`.
 ```hex
 let files = Map.fromEntries([("logs/a.gz", "")])
 let (got, _) = Fs.withMemory(files, () => Fs.readDir("logs"))
-let first = got->Result.map(es => es[0])
+let first = got->Result.map(es => es->Array.unsafeGet(0))
 first == Ok({name: "a.gz", path: "logs/a.gz", isDir: false})
 ```
 */

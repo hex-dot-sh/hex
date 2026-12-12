@@ -25,11 +25,7 @@ let (_, entries) = Log.collect(() => Log.warn("slow", ~fields=[("ms", "9")]))
 entries == [{level: "WARN", msg: "slow", fields: [("ms", "9")]}]
 ```
 */
-pub type entry = {
-  level: string,
-  msg: string,
-  fields: array<(string, string)>,
-}
+pub type entry = {level: string, msg: string, fields: array<(string, string)>}
 
 // `collect` (T162, D165): the runtime's collector, an entry as it keeps
 // it, and how `collectRun` went, as in `Fs.withMemory`.
@@ -139,7 +135,8 @@ let (n, entries) = Log.collect(() => {
 })
 n == 42
 entries->Array.map(e => e.level) == ["INFO", "ERROR"]
-entries[1].fields == [("code", "7")]
+entries->Array.unsafeGet(1).fields == [("code", "7")]
+Task.isolate(() => Log.collect(() => panic("boom"))) == Error({message: "boom"})
 ```
 */
 pub let collect = (f: () => 'a): ('a, array<entry>) => {

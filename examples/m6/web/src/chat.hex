@@ -71,7 +71,7 @@ let said = (m: Http.WebSocket.message): option<string> => {
   | Ok(f) => f.text->String.trim
   | Error(_) => ""
   }
-  if text == "" { None } else { Some(text->String.slice(0, 500)) }
+  if text == "" { None } else { Some(text->String.unsafeSlice(0, 500)) }
 }
 
 /**

@@ -22,7 +22,7 @@ let rec build = (depth: int, seed: int): expr =>
 let rec eval = (e: expr, env: array<int>): int =>
   switch e {
   | Num(n) => n
-  | Var(i) => env[i]
+  | Var(i) => env->Array.unsafeGet(i)
   | Add(a, b) => (eval(a, env) + eval(b, env)) % 1000003
   | Mul(a, b) => eval(a, env) * eval(b, env) % 1000003
   | Neg(a) => 0 - eval(a, env)
@@ -105,7 +105,7 @@ let closureCall = (n: int): int => {
   let fs = [makeAdder(1), makeAdder(2), makeAdder(3), x => x * 2 % 1000]
   let mut total = 0
   for i in 0 to n - 1 {
-    let f = fs[i % 4]
+    let f = fs->Array.unsafeGet(i % 4)
     total = f(total) % 1000003
   }
   total
@@ -179,7 +179,7 @@ let sumArr = (n: int): int => {
   let xs = Array.fromInitializer(n, i => i % 1000)
   let mut total = 0
   for _ in 0 to 99 {
-    for i in 0 to n - 1 { total = total + xs[i] }
+    for i in 0 to n - 1 { total = total + xs->Array.unsafeGet(i) }
   }
   total
 }

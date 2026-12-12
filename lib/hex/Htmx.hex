@@ -224,10 +224,10 @@ let validStatus = (pattern: string): bool => {
   let c = pattern->String.split("")
   let digit = (s: string) => s >= "0" && s <= "9"
   Array.length(c) == 3
-    && c[0] >= "1"
-    && c[0] <= "5"
-    && (digit(c[1]) && (digit(c[2]) || c[2] == "x")
-      || c[1] == "x" && c[2] == "x")
+    && c->Array.unsafeGet(0) >= "1"
+    && c->Array.unsafeGet(0) <= "5"
+    && (digit(c->Array.unsafeGet(1)) && (digit(c->Array.unsafeGet(2)) || c->Array.unsafeGet(2) == "x")
+      || c->Array.unsafeGet(1) == "x" && c->Array.unsafeGet(2) == "x")
 }
 
 /**
@@ -621,7 +621,7 @@ Htmx.inherited(Htmx.boost(true)) == Attr.custom("hx-boost:inherited", "true")
 pub let inherited = (a: Attr.t): Attr.t => {
   let (name, value) = htmxName(a, "Htmx.inherited")
   if name->String.endsWith(":append") {
-    let base = name->String.slice(0, String.length(name) - 7)
+    let base = name->String.unsafeSlice(0, String.length(name) - 7)
     renamed(`${base}:inherited:append`, value)
   } else {
     renamed(`${name}:inherited`, value)
@@ -688,9 +688,9 @@ pub module Request = {
   let elementOf = (text: string): element =>
     switch text->String.indexOf("#") {
     | Some(at) => {
-      let raw = text->String.slice(at + 1, String.length(text))
+      let raw = text->String.unsafeSlice(at + 1, String.length(text))
       let id = Url.decodeURI(raw)->Result.getOr(raw)
-      {tag: text->String.slice(0, at), id: Some(id)}
+      {tag: text->String.unsafeSlice(0, at), id: Some(id)}
     }
     | None => {tag: text, id: None}
     }
@@ -827,7 +827,7 @@ pub module Response = {
   // as it is so far: a JSON object, or names joined by commas.
   let triggerMembers = (text: string): string =>
     if text->String.startsWith("{") {
-      text->String.slice(1, String.length(text) - 1)
+      text->String.unsafeSlice(1, String.length(text) - 1)
     } else {
       text
       ->String.split(",")
@@ -1059,15 +1059,15 @@ let jsonSpace = (c: char): bool =>
 
 let jsonSkip = (cs: array<char>, at: int): int => {
   let mut i = at
-  while i < Array.length(cs) && jsonSpace(cs[i]) { i = i + 1 }
+  while i < Array.length(cs) && jsonSpace(cs->Array.unsafeGet(i)) { i = i + 1 }
   i
 }
 
 // Just after the string whose opening quote is at `at`.
 let jsonStringEnd = (cs: array<char>, at: int): int => {
   let mut i = at + 1
-  while i < Array.length(cs) && cs[i] != '"' {
-    i = if cs[i] == '\\' { i + 2 } else { i + 1 }
+  while i < Array.length(cs) && cs->Array.unsafeGet(i) != '"' {
+    i = if cs->Array.unsafeGet(i) == '\\' { i + 2 } else { i + 1 }
   }
   i + 1
 }
@@ -1079,7 +1079,7 @@ let jsonValueEnd = (cs: array<char>, at: int): int => {
   let mut depth = 0
   let mut done = false
   while !done && i < n {
-    let c = cs[i]
+    let c = cs->Array.unsafeGet(i)
     if c == '"' {
       i = jsonStringEnd(cs, i)
       done = depth == 0
@@ -1107,7 +1107,7 @@ let jsonValueEnd = (cs: array<char>, at: int): int => {
 let jsonHex = (cs: array<char>, at: int): int => {
   let mut value = 0
   for i in at to at + 3 {
-    let code = Char.codePoint(cs[i])
+    let code = Char.codePoint(cs->Array.unsafeGet(i))
     let digit = if code >= 97 {
       code - 87
     } else if code >= 65 {
@@ -1126,11 +1126,11 @@ let jsonText = (cs: array<char>, from: int, until: int): string => {
   let mut out = []
   let mut i = from
   while i < until {
-    let c = cs[i]
+    let c = cs->Array.unsafeGet(i)
     if c != '\\' {
       out->Array.push(`${c}`)
       i = i + 1
-    } else if cs[i + 1] == 'u' {
+    } else if cs->Array.unsafeGet(i + 1) == 'u' {
       let high = jsonHex(cs, i + 2)
       let paired = high >= 55296 && high <= 56319 && i + 11 < until
       let code = if paired {
@@ -1142,7 +1142,7 @@ let jsonText = (cs: array<char>, from: int, until: int): string => {
       i = i + if paired { 12 } else { 6 }
     } else {
       out->Array.push(
-        switch cs[i + 1] {
+        switch cs->Array.unsafeGet(i + 1) {
         | 'n' => "\n"
         | 't' => "\t"
         | 'r' => "\u{d}"
@@ -1171,17 +1171,17 @@ let jsonMembers = (text: string): option<array<(string, string)>> => {
   let cs = String.chars(text)
   let n = Array.length(cs)
   let mut i = jsonSkip(cs, 0)
-  if i >= n || cs[i] != '{' { return None }
+  if i >= n || cs->Array.unsafeGet(i) != '{' { return None }
   i = jsonSkip(cs, i + 1)
   let mut out = []
-  while i < n && cs[i] == '"' {
+  while i < n && cs->Array.unsafeGet(i) == '"' {
     let nameEnd = jsonStringEnd(cs, i)
     let name = jsonText(cs, i + 1, nameEnd - 1)
     let start = jsonSkip(cs, jsonSkip(cs, nameEnd) + 1)
     let end = jsonValueEnd(cs, start)
     out->Array.push((name, jsonPiece(cs, start, end)))
     i = jsonSkip(cs, end)
-    if i < n && cs[i] == ',' { i = jsonSkip(cs, i + 1) }
+    if i < n && cs->Array.unsafeGet(i) == ',' { i = jsonSkip(cs, i + 1) }
   }
   Some(out)
 }
@@ -1298,7 +1298,7 @@ pub module Ws = {
             for (header, value) in jsonMembers(raw)->Option.getOr([]) {
               let cs = String.chars(value)
               let n = Array.length(cs)
-              if n >= 2 && cs[0] == '"' { headers->Array.push((header, jsonText(cs, 1, n - 1))) }
+              if n >= 2 && cs->Array.unsafeGet(0) == '"' { headers->Array.push((header, jsonText(cs, 1, n - 1))) }
             }
           } else {
             switch Json.parse(raw) {

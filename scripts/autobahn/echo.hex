@@ -12,7 +12,7 @@ let echo = (conn: Http.WebSocket.conn): unit => {
 }
 
 pub let main = (args: array<string>): result<unit, Http.httpError> => {
-  let port = args[0]->Int.parse->Option.getOr(9001)
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(9001)
   let app = Http.router()
     ->Http.get("/", req => Ok(Http.WebSocket.upgrade(req, echo, ~maxMessage=16777216)))
   Console.log(`listening on ${port}`)

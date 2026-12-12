@@ -155,24 +155,24 @@ ids == ["a", "a-1"]
 
 ```hex
 let table = Markdown.parse("| L | C | R | N |\n| :-- | :-: | --: | --- |\n| a | b |\n")
-switch table[0] {
+switch table->Array.unsafeGet(0) {
 | Markdown.Table({align, rows}) =>
   align == [Some(Markdown.Left), Some(Markdown.Center), Some(Markdown.Right), None]
     && Array.length(rows) == 1
 | _ => false
 }
 let fenced = Markdown.parse("```hex ignore\nlet a = 1\n```\n")
-switch fenced[0] {
+switch fenced->Array.unsafeGet(0) {
 | Markdown.CodeBlock({lang, info}) => lang == Some("hex") && info == "hex ignore"
 | _ => false
 }
 let indented = Markdown.parse("    code\n")
-switch indented[0] {
+switch indented->Array.unsafeGet(0) {
 | Markdown.CodeBlock({lang: None}) => true
 | _ => false
 }
 let numbered = Markdown.parse("3. three\n")
-switch numbered[0] {
+switch numbered->Array.unsafeGet(0) {
 | Markdown.List({start: Some(3)}) => true
 | _ => false
 }
@@ -252,7 +252,7 @@ pub let parse = (text: string): t => {
     | _ => frames->Array.push(opened(s))
     }
   }
-  frames[0].blocks
+  frames->Array.unsafeGet(0).blocks
 }
 
 /**
@@ -632,8 +632,8 @@ let renderAll = (
   if Array.length(order) == 0 { return main }
   let mut items = [nl]
   for (i, label) in order->Array.entries {
-    let links = backrefs(label, i + 1, counts[i])
-    let body = noteBody(bodies[i], links, allowHtml, note)
+    let links = backrefs(label, i + 1, counts->Array.unsafeGet(i))
+    let body = noteBody(bodies->Array.unsafeGet(i), links, allowHtml, note)
     items->Array.push(Html.li([Attr.id(`fn-${hrefOf(label)}`)], [nl, body]))
     items->Array.push(nl)
   }
@@ -836,16 +836,16 @@ pub let toHtml = (doc: t, ~allowHtml: bool=false): Html.t => {
   let mut counts = []
   let mut k = 0
   while k < Array.length(pending) {
-    let label = pending[k]
+    let label = pending->Array.unsafeGet(k)
     switch labels->Array.indexOf(label) {
     | None => ()
     | Some(d) =>
       switch order->Array.indexOf(label) {
-      | Some(i) => counts[i] = counts[i] + 1
+      | Some(i) => counts[i] = counts->Array.unsafeGet(i) + 1
       | None => {
         order->Array.push(label)
         counts->Array.push(1)
-        pending = Array.concat(pending, blockRefs(found[d]))
+        pending = Array.concat(pending, blockRefs(found->Array.unsafeGet(d)))
       }
       }
     }
@@ -853,7 +853,7 @@ pub let toHtml = (doc: t, ~allowHtml: bool=false): Html.t => {
   }
   let bodies = order->Array.map(label =>
     switch labels->Array.indexOf(label) {
-    | Some(d) => found[d]
+    | Some(d) => found->Array.unsafeGet(d)
     | None => []
     })
   let mut seen = Array.make(Array.length(order), 0)
@@ -861,8 +861,8 @@ pub let toHtml = (doc: t, ~allowHtml: bool=false): Html.t => {
     switch order->Array.indexOf(label) {
     | None => Html.text(`[^${label}]`)
     | Some(i) => {
-      seen[i] = seen[i] + 1
-      referenceNode(label, i + 1, seen[i])
+      seen[i] = seen->Array.unsafeGet(i) + 1
+      referenceNode(label, i + 1, seen->Array.unsafeGet(i))
     }
     })
 }

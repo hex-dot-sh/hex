@@ -85,7 +85,7 @@ impl Show for stringifyError = {
 
 // The value that starts at `items[at]`, and where the next one starts.
 let rec build = (items: array<item>, at: int): (node, int) =>
-  switch items[at] {
+  switch items->Array.unsafeGet(at) {
   | Str(s) => (Text(s), at + 1)
   | Int(n) => (Integer(n), at + 1)
   | Float(f) => (Number(f), at + 1)
@@ -112,7 +112,7 @@ let rec build = (items: array<item>, at: int): (node, int) =>
     let mut next = at + 1
     let mut left = n
     while left > 0 {
-      let key = switch items[next] {
+      let key = switch items->Array.unsafeGet(next) {
       | Key(k) => k
       | _ => ""
       }
@@ -256,7 +256,7 @@ impl Show for t = {
       }
     | _ =>
       switch stringifyRaw(flatten([], Fields([("v", toml)]))) {
-      | Ok(text) => text->String.slice(4, String.length(text) - 1)
+      | Ok(text) => text->String.unsafeSlice(4, String.length(text) - 1)
       | Error(_) => ""
       }
     }

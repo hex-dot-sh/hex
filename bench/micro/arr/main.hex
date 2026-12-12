@@ -18,7 +18,7 @@ let push = (n: int): int => {
   for round in 0 to 9 {
     let mut xs = []
     for i in 0 to n - 1 { xs->Array.push(i + round) }
-    total = total + Array.length(xs) + xs[n / 2]
+    total = total + Array.length(xs) + xs->Array.unsafeGet(n / 2)
   }
   total
 }
@@ -46,8 +46,8 @@ let index = (n: int): int => {
   let mut xs = Array.make(n, 0)
   let mut total = 0
   for round in 0 to 49 {
-    for i in 0 to n - 1 { xs[i] = xs[i] + i % 5 + round }
-    for i in 0 to n - 1 { total = total + xs[(i * 7) % n] % 3 }
+    for i in 0 to n - 1 { xs[i] = xs->Array.unsafeGet(i) + i % 5 + round }
+    for i in 0 to n - 1 { total = total + xs->Array.unsafeGet((i * 7) % n) % 3 }
   }
   total
 }
@@ -55,25 +55,25 @@ let index = (n: int): int => {
 let sortInt = (n: int): int => {
   let xs = randoms(n)
   let sorted = xs->Array.toSorted((a, b) => compare(a, b))
-  sorted[0] % 1000 + sorted[n / 2] % 1000 + sorted[n - 1] % 1000
+  sorted->Array.unsafeGet(0) % 1000 + sorted->Array.unsafeGet(n / 2) % 1000 + sorted->Array.unsafeGet(n - 1) % 1000
 }
 
 let sortInPlace = (n: int): int => {
   let mut xs = randoms(n)
   xs->Array.sort((a, b) => compare(a, b))
-  xs[0] % 1000 + xs[n / 2] % 1000 + xs[n - 1] % 1000
+  xs->Array.unsafeGet(0) % 1000 + xs->Array.unsafeGet(n / 2) % 1000 + xs->Array.unsafeGet(n - 1) % 1000
 }
 
 let sortStr = (n: int): int => {
   let xs = randoms(n)->Array.map(x => `key-${x % 100000}`)
   let sorted = xs->Array.toSorted((a, b) => compare(a, b))
-  String.length(sorted[0]) + String.length(sorted[n / 2]) + String.length(sorted[n - 1])
+  String.length(sorted->Array.unsafeGet(0)) + String.length(sorted->Array.unsafeGet(n / 2)) + String.length(sorted->Array.unsafeGet(n - 1))
 }
 
 let sortRec = (n: int): int => {
   let xs = randoms(n)->Array.mapWithIndex((x, i) => {id: i, name: `user${i % 100}`, score: x % 10000})
   let sorted = xs->Array.toSorted((a, b) => compare(a.score, b.score))
-  sorted[0].id + sorted[n / 2].id + sorted[n - 1].id
+  sorted->Array.unsafeGet(0).id + sorted->Array.unsafeGet(n / 2).id + sorted->Array.unsafeGet(n - 1).id
 }
 
 let concat = (n: int): int => {
@@ -82,7 +82,7 @@ let concat = (n: int): int => {
   let mut total = 0
   for _ in 0 to 19 {
     let zs = Array.concat(xs, ys)
-    total = total + Array.length(zs) + zs[n] % 10
+    total = total + Array.length(zs) + zs->Array.unsafeGet(n) % 10
   }
   total
 }
@@ -101,7 +101,7 @@ let includesStr = (n: int): int => {
   let xs = Array.fromInitializer(100, i => `name-${i * 3}`)
   let mut total = 0
   for i in 0 to n - 1 {
-    if xs->Array.includes(xs[(i * 7) % 100]) { total = total + 1 }
+    if xs->Array.includes(xs->Array.unsafeGet((i * 7) % 100)) { total = total + 1 }
     if xs->Array.includes("name-zzzz") { total = total + 1 }
   }
   total
@@ -111,11 +111,11 @@ let grid = (n: int): int => {
   let mut g = Array.fromInitializer(n, _ => Array.make(n, 0))
   for round in 0 to 19 {
     for y in 0 to n - 1 {
-      for x in 0 to n - 1 { g[y][x] = g[y][x] + x + y + round }
+      for x in 0 to n - 1 { g[y][x] = g->Array.unsafeGet(y)->Array.unsafeGet(x) + x + y + round }
     }
   }
   let mut total = 0
-  for y in 0 to n - 1 { total = total + g[y][(y * 3) % n] }
+  for y in 0 to n - 1 { total = total + g->Array.unsafeGet(y)->Array.unsafeGet((y * 3) % n) }
   total
 }
 
@@ -124,7 +124,7 @@ let slice = (n: int): int => {
   let mut total = 0
   for i in 0 to n - 1 {
     let part = xs->Array.slice(i % 500, i % 500 + 100)
-    total = total + part[50] % 10
+    total = total + part->Array.unsafeGet(50) % 10
   }
   total
 }

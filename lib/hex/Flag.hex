@@ -24,11 +24,13 @@ impl Show for flagError = {
   let show = e => {
     let hint = "; run with --help to see the flags"
     switch e {
-    | UnknownFlag({flag, suggestion: Some(other)}) => `unknown flag ${flag}; did you mean ${other}?`
+    | UnknownFlag({flag, suggestion: Some(other)}) =>
+      `unknown flag ${flag}; did you mean ${other}?`
     | UnknownFlag({flag, suggestion: None}) => `unknown flag ${flag}${hint}`
     | MissingFlag(flag) => `${flag} is required${hint}`
     | MissingValue(flag) => `${flag} needs a value${hint}`
-    | InvalidValue({flag, value, expected}) => `${flag} needs ${expected}, not "${value}"`
+    | InvalidValue({flag, value, expected}) =>
+      `${flag} needs ${expected}, not "${value}"`
     | UnexpectedArgument(arg) => `unexpected argument "${arg}"${hint}`
     | Help(text) => text
     }
@@ -74,10 +76,13 @@ let addSpec = (
   if choices != "" {
     for choice in choices->String.split("|") {
       let parts = choice->String.split("=")
-      pairs->Array.push((parts[0], parts[1]))
+      pairs->Array.push((parts->Array.unsafeGet(0), parts->Array.unsafeGet(1)))
     }
   }
-  xs->Array.push({key, name, short, help, kind, choices: pairs, many, optional, rest})
+  xs
+  ->Array.push(
+    {key, name, short, help, kind, choices: pairs, many, optional, rest},
+  )
   xs
 }
 
@@ -93,7 +98,8 @@ let pending: () => string
 // standard output with status 0; any other error is `error: ...` with 1.
 let reportMain = (text: string): int => {
   let help = pending()
-  if help != "" && (text == help || text->String.endsWith(`caused by: ${help}`)) {
+  if help != ""
+    && (text == help || text->String.endsWith(`caused by: ${help}`)) {
     Console.log(help)
     0
   } else {
@@ -102,11 +108,10 @@ let reportMain = (text: string): int => {
   }
 }
 
-let words = (s: spec): array<string> =>
-  s.choices->Array.map(pair => {
-    let (_, word) = pair
-    word
-  })
+let words = (s: spec): array<string> => s.choices->Array.map(pair => {
+  let (_, word) = pair
+  word
+})
 
 // How a choice's constructor is written.
 let wordOf = (s: spec, ctor: string): string => {
@@ -137,7 +142,10 @@ let lookup = (pairs: array<(string, Json.t)>, key: string): option<Json.t> => {
 }
 
 // A default worth showing: not `false`, `None` or `[]`.
-let shownDefault = (s: spec, defaults: array<(string, Json.t)>): option<string> =>
+let shownDefault = (
+  s: spec,
+  defaults: array<(string, Json.t)>,
+): option<string> =>
   switch lookup(defaults, s.key) {
   | None => None
   | Some(value) => {
@@ -145,7 +153,7 @@ let shownDefault = (s: spec, defaults: array<(string, Json.t)>): option<string> 
     if text == "false" || text == "null" || text == "[]" {
       None
     } else if s.kind == "choice" {
-      Some(wordOf(s, text->String.slice(1, String.length(text) - 1)))
+      Some(wordOf(s, text->String.unsafeSlice(1, String.length(text) - 1)))
     } else {
       Some(text)
     }
@@ -162,7 +170,11 @@ let help = (specs: array<spec>, defaults: array<(string, Json.t)>): string => {
     if s.rest {
       usage = `${usage} [${s.name}...]`
     } else {
-      let left = if s.short == "" { `    --${s.name}` } else { `-${s.short}, --${s.name}` }
+      let left = if s.short == "" {
+        `    --${s.name}`
+      } else {
+        `-${s.short}, --${s.name}`
+      }
       let mut notes = []
       if s.help != "" { notes->Array.push(s.help) }
       switch shownDefault(s, defaults) {
@@ -170,7 +182,9 @@ let help = (specs: array<spec>, defaults: array<(string, Json.t)>): string => {
         notes->Array.push(`(default true; --no-${s.name} turns it off)`)
       | Some(text) => notes->Array.push(`(default ${text})`)
       | None =>
-        if required(s) && lookup(defaults, s.key) == None { notes->Array.push("(required)") }
+        if required(s) && lookup(defaults, s.key) == None {
+          notes->Array.push("(required)")
+        }
       }
       rows->Array.push((`${left}${placeholder(s)}`, notes->Array.join(" ")))
     }
@@ -184,7 +198,10 @@ let help = (specs: array<spec>, defaults: array<(string, Json.t)>): string => {
   let mut lines = [usage, "", "Flags:"]
   for row in rows {
     let (left, right) = row
-    lines->Array.push(`  ${left->String.padEnd(width + 2, " ")}${right}`->String.trimEnd)
+    lines
+    ->Array.push(
+      `  ${left->String.padEnd(width + 2, " ")}${right}`->String.trimEnd,
+    )
   }
   lines->Array.join("\n")
 }
@@ -205,14 +222,27 @@ let distance = (a: string, b: string): int => {
     let mut next = [i]
     let mut j = 1
     while j <= n {
-      let cost = if xs[i - 1] == ys[j - 1] { 0 } else { 1 }
-      next->Array.push(Math.min(Math.min(row[j] + 1, next[j - 1] + 1), row[j - 1] + cost))
+      let cost = if xs->Array.unsafeGet(i - 1) == ys->Array.unsafeGet(j - 1) {
+        0
+      } else {
+        1
+      }
+      next
+      ->Array.push(
+        Math.min(
+          Math.min(
+            row->Array.unsafeGet(j) + 1,
+            next->Array.unsafeGet(j - 1) + 1,
+          ),
+          row->Array.unsafeGet(j - 1) + cost,
+        ),
+      )
       j = j + 1
     }
     row = next
     i = i + 1
   }
-  row[n]
+  row->Array.unsafeGet(n)
 }
 
 // The closest flag to the unknown long flag `name`, if one is close.
@@ -239,7 +269,9 @@ let long = (specs: array<spec>, name: string): option<(int, bool)> => {
   let mut k = 0
   for s in specs {
     if !s.rest && s.name == name { return Some((k, false)) }
-    if s.kind == "bool" && !s.rest && `no-${s.name}` == name { return Some((k, true)) }
+    if s.kind == "bool" && !s.rest && `no-${s.name}` == name {
+      return Some((k, true))
+    }
     k = k + 1
   }
   None
@@ -259,18 +291,26 @@ let isDigit = (c: char): bool => c >= '0' && c <= '9'
 // `-p` or `-p=8080`, but not `-`, `-5` or `-.5`.
 let isShort = (arg: string): bool => {
   let cs = arg->String.chars
-  Array.length(cs) >= 2 && cs[0] == '-' && cs[1] != '-' && !isDigit(cs[1]) && cs[1] != '.'
+  Array.length(cs) >= 2
+    && cs->Array.unsafeGet(0) == '-'
+    && cs->Array.unsafeGet(1) != '-'
+    && !isDigit(cs->Array.unsafeGet(1))
+    && cs->Array.unsafeGet(1) != '.'
 }
 
 // Whether the argument after a flag that needs a value can be that value.
 let takesAsValue = (specs: array<spec>, arg: string): bool => {
   if arg == "--" || arg->String.startsWith("--") { return false }
   if arg == "-h" { return false }
-  !(isShort(arg) && short(specs, arg->String.slice(1, 2)) != None)
+  !(isShort(arg) && short(specs, arg->String.unsafeSlice(1, 2)) != None)
 }
 
 // The value `text` of the flag `flag`, in the record's JSON form.
-let valueOf = (s: spec, flag: string, text: string): result<Json.t, flagError> => {
+let valueOf = (
+  s: spec,
+  flag: string,
+  text: string,
+): result<Json.t, flagError> => {
   let invalid = (expected: string): result<Json.t, flagError> =>
     Error(InvalidValue({flag, value: text, expected}))
   if s.kind == "int" {
@@ -333,7 +373,7 @@ let run = (
   let mut i = 0
   let mut flags = true
   while i < n {
-    let arg = args[i]
+    let arg = args->Array.unsafeGet(i)
     i = i + 1
     let isLong = flags && arg->String.startsWith("--") && arg != "--"
     if flags && arg == "--" {
@@ -342,11 +382,14 @@ let run = (
       let text = help(specs, base)
       asked(text)
       return Error(Help(text))
-    } else if isLong || (flags && isShort(arg)) {
+    } else if isLong || flags && isShort(arg) {
       let start = if isLong { 2 } else { 1 }
-      let body = arg->String.slice(start, String.length(arg))
+      let body = arg->String.unsafeSlice(start, String.length(arg))
       let (name, value) = switch body->String.indexOf("=") {
-      | Some(at) => (body->String.slice(0, at), Some(body->String.slice(at + 1, String.length(body))))
+      | Some(at) => (
+        body->String.unsafeSlice(0, at),
+        Some(body->String.unsafeSlice(at + 1, String.length(body))),
+      )
       | None => (body, None)
       }
       let flag = if isLong { `--${name}` } else { `-${name}` }
@@ -359,10 +402,11 @@ let run = (
       | Some(hit) => hit
       | None => return Error(unknown(specs, flag, name))
       }
-      let s = specs[k]
+      let s = specs->Array.unsafeGet(k)
       let json = if negated {
         switch value {
-        | Some(text) => return Error(InvalidValue({flag, value: text, expected: "no value"}))
+        | Some(text) =>
+          return Error(InvalidValue({flag, value: text, expected: "no value"}))
         | None => Json.bool(false)
         }
       } else if s.kind == "bool" {
@@ -378,11 +422,11 @@ let run = (
         let text = switch value {
         | Some(text) => text
         | None => {
-          if i >= n || !takesAsValue(specs, args[i]) {
+          if i >= n || !takesAsValue(specs, args->Array.unsafeGet(i)) {
             return Error(MissingValue(flag))
           }
           i = i + 1
-          args[i - 1]
+          args->Array.unsafeGet(i - 1)
         }
         }
         switch valueOf(s, flag, text) {
@@ -391,13 +435,14 @@ let run = (
         }
       }
       if s.many {
-        lists[k] = lists[k]->Array.concat([json])
+        lists[k] = lists->Array.unsafeGet(k)->Array.concat([json])
       } else {
         given[k] = Some(json)
       }
     } else {
       switch rest {
-      | Some(r) => lists[r] = lists[r]->Array.concat([Json.string(arg)])
+      | Some(r) =>
+        lists[r] = lists->Array.unsafeGet(r)->Array.concat([Json.string(arg)])
       | None => return Error(UnexpectedArgument(arg))
       }
     }
@@ -407,13 +452,14 @@ let run = (
   for s in specs {
     let fallback = lookup(base, s.key)
     if s.many {
-      if Array.length(lists[k]) > 0 || fallback == None {
-        pairs->Array.push((s.key, Json.array(lists[k], identity)))
+      if Array.length(lists->Array.unsafeGet(k)) > 0 || fallback == None {
+        pairs
+        ->Array.push((s.key, Json.array(lists->Array.unsafeGet(k), identity)))
       } else {
         pairs->Array.push((s.key, fallback->Option.getOr(Json.null)))
       }
     } else {
-      switch (given[k], fallback) {
+      switch (given->Array.unsafeGet(k), fallback) {
       | (Some(json), _) => pairs->Array.push((s.key, json))
       | (None, Some(json)) => pairs->Array.push((s.key, json))
       | (None, None) =>
@@ -443,10 +489,118 @@ let read: (array<string>, option<'a>) => result<'a, flagError>
 
 ## Examples
 
-```hex ignore
+```hex
+type level = Quiet | Loud
 @deriving(Flag)
-type options = {port: int, verbose: bool}
-Flag.parse(["--port", "8080", "--verbose"]) == Ok({port: 8080, verbose: true})
+type options = {
+  @Flag.short("p") @Flag.help("listen port") port: int,
+  rate: float,
+  verbose: bool,
+  label: option<string>,
+  level: level,
+  tag: array<string>,
+  @Flag.rest files: array<string>,
+}
+@deriving(Flag)
+type needed = {port: int}
+let defaults = {
+  port: 80,
+  rate: 1.0,
+  verbose: true,
+  label: None,
+  level: Quiet,
+  tag: ["keep"],
+  files: [],
+}
+switch Flag.parse(
+  ["-p", "8080", "--rate=1.5", "--no-verbose", "--level", "loud", "--tag", "a", "notes.txt"],
+  ~defaults,
+) {
+| Ok(o) =>
+  o.port == 8080 &&
+    o.rate == 1.5 &&
+    o.verbose == false &&
+    o.label == None &&
+    o.level == Loud &&
+    o.tag == ["a"] &&
+    o.files == ["notes.txt"]
+| Error(_) => false
+}
+switch Flag.parse(["--port", "-5", "--label", "ada"], ~defaults) {
+| Ok(o) => o.port == 0 - 5 && o.label == Some("ada") && o.tag == ["keep"]
+| Error(_) => false
+}
+switch Flag.parse(["--"], ~defaults) {
+| Ok(o) => o.files == [] && o.port == 80
+| Error(_) => false
+}
+switch Flag.parse(["--", "--port"], ~defaults) {
+| Ok(o) => o.files == ["--port"] && o.port == 80
+| Error(_) => false
+}
+switch Flag.parse(["-h"], ~defaults) {
+| Error(Flag.Help(text)) =>
+  text->String.includes("Usage:") &&
+    text->String.includes("--port") &&
+    text->String.includes("listen port") &&
+    text->String.includes("--help") &&
+    text->String.includes("default true")
+| _ => false
+}
+switch Flag.parse(["--help"], ~defaults) {
+| Error(Flag.Help(_)) => true
+| _ => false
+}
+switch Flag.parse(["--prot"], ~defaults) {
+| Error(e) => `${e}` == "unknown flag --prot; did you mean --port?"
+| Ok(_) => false
+}
+switch Flag.parse(["--zzzz"], ~defaults) {
+| Error(e) => `${e}` == "unknown flag --zzzz; run with --help to see the flags"
+| Ok(_) => false
+}
+switch Flag.parse(["-z"], ~defaults) {
+| Error(e) => `${e}`->String.startsWith("unknown flag -z")
+| Ok(_) => false
+}
+switch Flag.parse(["--port"], ~defaults) {
+| Error(e) => `${e}` == "--port needs a value; run with --help to see the flags"
+| Ok(_) => false
+}
+switch Flag.parse(["--port", "--verbose"], ~defaults) {
+| Error(e) => `${e}`->String.includes("needs a value")
+| Ok(_) => false
+}
+switch Flag.parse(["--port", "nope"], ~defaults) {
+| Error(e) => `${e}` == "--port needs an int, not \"nope\""
+| Ok(_) => false
+}
+switch Flag.parse(["--rate", "nope"], ~defaults) {
+| Error(e) => `${e}` == "--rate needs a float, not \"nope\""
+| Ok(_) => false
+}
+switch Flag.parse(["--verbose=maybe"], ~defaults) {
+| Error(e) => `${e}` == "--verbose needs true or false, not \"maybe\""
+| Ok(_) => false
+}
+switch Flag.parse(["--no-verbose=1"], ~defaults) {
+| Error(e) => `${e}` == "--no-verbose needs no value, not \"1\""
+| Ok(_) => false
+}
+switch Flag.parse(["--level", "huge"], ~defaults) {
+| Error(e) => `${e}` == "--level needs one of quiet, loud, not \"huge\""
+| Ok(_) => false
+}
+let missing: result<needed, Flag.flagError> = Flag.parse([])
+switch missing {
+| Error(e) => `${e}` == "--port is required; run with --help to see the flags"
+| Ok(_) => false
+}
+let plain: result<needed, Flag.flagError> = Flag.parse(["extra"])
+switch plain {
+| Error(e) => `${e}` == "unexpected argument \"extra\"; run with --help to see the flags"
+| Ok(_) => false
+}
 ```
 */
 pub let parse = (

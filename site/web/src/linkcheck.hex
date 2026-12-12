@@ -127,7 +127,7 @@ let schemeOf = (target: string): option<string> =>
   switch String.indexOf(target, ":") {
   | None => None
   | Some(i) => {
-    let scheme = String.toLowerCase(String.slice(target, 0, i))
+    let scheme = String.toLowerCase(String.unsafeSlice(target, 0, i))
     let chars = String.split(scheme, "")
     let letters = chars
     ->Array.every(
@@ -163,7 +163,7 @@ let decoded = (text: string): string =>
 let addressOf = (path: string): string => {
   let bare = String.split(path, "?")->Array.get(0)->Option.getOr(path)
   let trimmed = if String.length(bare) > 1 && String.endsWith(bare, "/") {
-    String.slice(bare, 0, String.length(bare) - 1)
+    String.unsafeSlice(bare, 0, String.length(bare) - 1)
   } else {
     bare
   }
@@ -188,7 +188,7 @@ let classify = (world: world, here: string, target: string): kind =>
     | Some(_) => Outside
     | None =>
       if String.startsWith(target, "#") {
-        let id = decoded(String.slice(target, 1, String.length(target)))
+        let id = decoded(String.unsafeSlice(target, 1, String.length(target)))
         let known = world.pages->Map.get(here)->Option.getOr(Set.make())
         if id == "" || known->Set.has(id) {
           Inside
@@ -198,8 +198,8 @@ let classify = (world: world, here: string, target: string): kind =>
       } else if String.startsWith(target, "/") {
         let (path, fragment) = switch String.indexOf(target, "#") {
         | Some(i) => (
-          String.slice(target, 0, i),
-          decoded(String.slice(target, i + 1, String.length(target))),
+          String.unsafeSlice(target, 0, i),
+          decoded(String.unsafeSlice(target, i + 1, String.length(target))),
         )
         | None => (target, "")
         }
@@ -325,7 +325,7 @@ let plural = (n: int, one: string, many: string): string =>
 // A text that is too long for a line of a message.
 let shortened = (text: string): string =>
   if String.length(text) > 60 {
-    `${String.slice(text, 0, 57)}...`
+    `${String.unsafeSlice(text, 0, 57)}...`
   } else {
     text
   }

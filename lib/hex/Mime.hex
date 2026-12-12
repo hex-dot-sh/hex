@@ -101,10 +101,10 @@ let extensionFor = (mime: string): option<string> =>
 let extOf = (path: string): string => {
   let from =
     path->String.lastIndexOf("/")->Option.map(i => i + 1)->Option.getOr(0)
-  let name = path->String.slice(from, String.length(path))
+  let name = path->String.unsafeSlice(from, String.length(path))
   switch name->String.lastIndexOf(".") {
   | Some(i) if i > 0 =>
-    name->String.slice(i + 1, String.length(name))->String.toLowerCase
+    name->String.unsafeSlice(i + 1, String.length(name))->String.toLowerCase
   | _ => ""
   }
 }
@@ -217,7 +217,7 @@ ext("video/webm", "webm")
 */
 pub let extension = (mime: string): option<string> => {
   let essence = switch mime->String.indexOf(";") {
-  | Some(i) => mime->String.slice(0, i)
+  | Some(i) => mime->String.unsafeSlice(0, i)
   | None => mime
   }
   let wanted = essence->String.trim->String.toLowerCase

@@ -130,7 +130,7 @@ fn arrays_and_places() {
          let tag = (mut u: user, s: string) => {\n  u.tags->Array.push(s)\n  u.tags[0] = s\n  u\n}\n\
          pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
          let xs = [\"a\", \"b\"]\n  let mut n = 0\n  for x in xs { n = n + 1 }\n  \
-         let _ = first(xs)\n  let _ = tag({name: \"ada\", tags: []}, xs[1])\n  Ok()\n}\n"
+         let _ = first(xs)\n  let _ = tag({name: \"ada\", tags: []}, xs->Array.unsafeGet(1))\n  Ok()\n}\n"
     ));
 }
 
@@ -221,7 +221,7 @@ fn shared_additions_without_calls() {
          pub let main = (_args: array<string>): result<unit, string> => {\n  \
          let s = Shared.make(0)\n  \
          let xs = [1, 2]\n  \
-         let _ = s->Shared.update(n => n + xs[1] * 2)\n  \
+         let _ = s->Shared.update(n => n + xs->Array.unsafeGet(1) * 2)\n  \
          let _ = s->Shared.update(n => n + work(2))\n  \
          Ok()\n}\n"));
 }
@@ -347,7 +347,7 @@ fn reads_from_an_owned_object_are_lent() {
          for t in it.tags { sum = sum + String.length(t) }\n  }\n  sum\n}\n\
          let found = (n: int) => {\n  let xs = [`a${n}`]\n  \
          for x in xs {\n    if String.length(x) > 1 {\n      Console.log(x)\n      break\n    }\n  }\n}\n\
-         let grown = (n: int) => {\n  let mut xs = [`a${n}`]\n  let x = xs[0]\n  \
+         let grown = (n: int) => {\n  let mut xs = [`a${n}`]\n  let x = xs->Array.unsafeGet(0)\n  \
          xs->Array.push(x)\n  String.length(x) + Array.length(xs)\n}\n\
          let longest = (n: int) => {\n  let xs = [`a${n}`, `bb${n}`]\n  let mut best = \"\"\n  \
          for x in xs { if String.length(x) > String.length(best) { best = x } }\n  best\n}\n\
@@ -507,10 +507,10 @@ fn a_release_build_drops_the_bounds_checks_that_cannot_fail() {
     // `zs` is changed in the loop.
     let text = "let both = (xs: array<int>, ys: array<int>): int => {\n  \
          let n = Array.length(xs)\n  let mut t = 0\n  \
-         for i in 0 to n - 1 { t = t +% xs[i] *% ys[i] }\n  \
-         for i in Array.length(xs) - 1 downto 0 { t = t +% xs[i] }\n  t\n}\n\
+         for i in 0 to n - 1 { t = t +% xs->Array.unsafeGet(i) *% ys->Array.unsafeGet(i) }\n  \
+         for i in Array.length(xs) - 1 downto 0 { t = t +% xs->Array.unsafeGet(i) }\n  t\n}\n\
          let grows = (zs: array<int>): int => {\n  let mut zs = zs\n  let mut t = 0\n  \
-         for i in 0 to Array.length(zs) - 1 {\n    t = t +% zs[i]\n    \
+         for i in 0 to Array.length(zs) - 1 {\n    t = t +% zs->Array.unsafeGet(i)\n    \
          if t < 0 { zs->Array.push(t) }\n  }\n  t\n}\n\
          pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
          Console.log(both([1, 2], [3, 4]) + grows([5]))\n  Ok()\n}\n";
@@ -531,7 +531,7 @@ fn a_release_build_makes_an_array_unique_once_per_loop() {
     // is only pushed to, and is tested once.
     let text = "let fill = (n: int): array<int> => {\n  \
          let mut xs = [0]\n  \
-         for i in 0 to n - 1 { xs[0] = xs[0] + i\n    xs->Array.push(i) }\n  xs\n}\n\
+         for i in 0 to n - 1 { xs[0] = xs->Array.unsafeGet(0) + i\n    xs->Array.push(i) }\n  xs\n}\n\
          let keeps = (n: int): int => {\n  let mut ys = [0]\n  let mut kept = []\n  \
          for i in 0 to n - 1 { ys[0] = i\n    kept->Array.push(ys) }\n  \
          Array.length(kept)\n}\n\
@@ -560,9 +560,9 @@ fn a_release_build_reads_and_changes_element_fields_without_counting() {
     let update = release_function(
         "type point = {id: int, x: int, mut y: int}\n\
          let update = (mut xs: array<point>, n: int): array<point> => {\n  \
-         for i in 0 to n - 1 { xs[i].y = (xs[i].y + xs[i].x) % 1000 }\n  xs\n}\n\
+         for i in 0 to n - 1 { xs[i].y = (xs->Array.unsafeGet(i).y + xs->Array.unsafeGet(i).x) % 1000 }\n  xs\n}\n\
          pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
-         Console.log(update([{id: 1, x: 2, y: 3}], 1)[0].y)\n  Ok()\n}\n",
+         Console.log(update([{id: 1, x: 2, y: 3}], 1)->Array.unsafeGet(0).y)\n  Ok()\n}\n",
         "Main.update",
     );
     let start = update.find("loop").expect("the loop");
@@ -597,7 +597,7 @@ fn a_release_build_reads_and_changes_element_fields_without_counting() {
          let sorted = (xs: array<point>): array<point> =>\n  \
          xs->Array.toSorted((a, b) => compare(a.key, b.key))\n\
          pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
-         Console.log(sorted([{id: 1, key: 2}])[0].id)\n  Ok()\n}\n";
+         Console.log(sorted([{id: 1, key: 2}])->Array.unsafeGet(0).id)\n  Ok()\n}\n";
     let sorted = release_function(text, "Main.sorted");
     let copy = "Array.toSorted<point> (for Main.sorted.closure@3:22)";
     assert!(sorted.contains(&format!("call {copy}(")), "{sorted}");

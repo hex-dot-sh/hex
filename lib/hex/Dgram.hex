@@ -33,29 +33,42 @@ let boundPort: socket => int
 
 ## Examples
 
-```hex ignore
-let s = Dgram.createSocket(Udp4)
+```hex
+let s = Dgram.createSocket(Dgram.Udp4)
+let v6 = Dgram.createSocket(Dgram.Udp6)
+Dgram.address(s).port == 0 && Dgram.address(v6).port == 0
 ```
 */
-pub let createSocket = (kind: kind): socket =>
-  createRaw(
-    switch kind {
-    | Udp6 => true
-    | Udp4 => false
-    },
-  )
+pub let createSocket = (kind: kind): socket => createRaw(switch kind {
+| Udp6 => true
+| Udp4 => false
+})
 
 /**
 `bind(s, ~port, ~address=?)` binds the socket to `port` (0 for a free one) on `address`, or on every address without it.
 
 ## Examples
 
-```hex ignore
-let s = Dgram.createSocket(Udp4)
-let bound = s->Dgram.bind(~port=0)
+```hex
+let s = Dgram.createSocket(Dgram.Udp4)
+switch s->Dgram.bind(~port=0, ~address="127.0.0.1") {
+| Ok() => {
+  let at = Dgram.address(s)
+  at.port > 0 && at.address == "127.0.0.1" && at.family == 4
+}
+| Error(_) => false
+}
+switch s->Dgram.bind(~port=0) {
+| Error(e) => Net.code(e) == "ERR_SOCKET_ALREADY_BOUND"
+| Ok() => false
+}
 ```
 */
-pub let bind = (s: socket, ~port: int, ~address: option<string>=?): result<unit, Net.netError> => {
+pub let bind = (
+  s: socket,
+  ~port: int,
+  ~address: option<string>=?,
+): result<unit, Net.netError> => {
   bindRaw(s, address->Option.getOr(""), port)
   let code = status()
   if cancelled() { stop() }
@@ -67,9 +80,17 @@ pub let bind = (s: socket, ~port: int, ~address: option<string>=?): result<unit,
 
 ## Examples
 
-```hex ignore
-let s = Dgram.createSocket(Udp4)
-let sent = s->Dgram.send(Bytes.fromString("hi"), ~port=9000)
+```hex
+let a = Dgram.createSocket(Dgram.Udp4)
+let b = Dgram.createSocket(Dgram.Udp4)
+switch a->Dgram.bind(~port=0, ~address="127.0.0.1") {
+| Ok() =>
+  switch b->Dgram.send(Bytes.fromString("ping"), ~port=Dgram.address(a).port, ~address="127.0.0.1") {
+  | Ok() => true
+  | Error(_) => false
+  }
+| Error(_) => false
+}
 ```
 */
 pub let send = (
@@ -89,9 +110,28 @@ pub let send = (
 
 ## Examples
 
-```hex ignore
-let s = Dgram.createSocket(Udp4)
-let got = Dgram.receive(s)
+```hex
+let a = Dgram.createSocket(Dgram.Udp4)
+let b = Dgram.createSocket(Dgram.Udp4)
+switch a->Dgram.bind(~port=0, ~address="127.0.0.1") {
+| Ok() => {
+  let sent = b->Dgram.send(
+    Bytes.fromString("ping"),
+    ~port=Dgram.address(a).port,
+    ~address="127.0.0.1",
+  )
+  switch (sent, a->Dgram.receive) {
+  | (Ok(), Ok((msg, from))) =>
+    msg->Bytes.toString == Ok("ping") &&
+      from.address == "127.0.0.1" &&
+      from.family == 4 &&
+      from.size == 4 &&
+      from.port == Dgram.address(b).port
+  | _ => false
+  }
+}
+| Error(_) => false
+}
 ```
 */
 pub let receive = (s: socket): result<(bytes, remoteInfo), Net.netError> => {
@@ -100,11 +140,19 @@ pub let receive = (s: socket): result<(bytes, remoteInfo), Net.netError> => {
   let host = senderHost()
   let port = senderPort()
   if cancelled() { stop() }
-  if code != 0 {
-    return Error(Net.failure(code, problem()))
-  }
+  if code != 0 { return Error(Net.failure(code, problem())) }
   let from = Net.addressOf(host, port)
-  Ok((msg, {address: from.address, family: from.family, port, size: Bytes.length(msg)}))
+  Ok(
+    (
+      msg,
+      {
+        address: from.address,
+        family: from.family,
+        port,
+        size: Bytes.length(msg),
+      },
+    ),
+  )
 }
 
 /**
@@ -112,9 +160,14 @@ pub let receive = (s: socket): result<(bytes, remoteInfo), Net.netError> => {
 
 ## Examples
 
-```hex ignore
-let s = Dgram.createSocket(Udp4)
-let where = Dgram.address(s)
+```hex
+let s = Dgram.createSocket(Dgram.Udp4)
+let before = Dgram.address(s)
+switch s->Dgram.bind(~port=0, ~address="127.0.0.1") {
+| Ok() => before.port == 0 && Dgram.address(s).port > 0
+| Error(_) => false
+}
 ```
 */
-pub let address = (s: socket): Net.address => Net.addressOf(boundHost(s), boundPort(s))
+pub let address = (s: socket): Net.address =>
+  Net.addressOf(boundHost(s), boundPort(s))

@@ -82,7 +82,7 @@ Diusulkan (bisa diubah saat disetujui):
 
 ### F0. Ukur dengan benar
 
-- [ ] **T236: skrip coverage tunggal.** `scripts/coverage.sh` menjalankan
+- [x] **T236: skrip coverage tunggal.** `scripts/coverage.sh` menjalankan
   `cargo llvm-cov --workspace --summary-only` dan `hex test -std -cover`
   (dari paket di `target/` atau folder sementara) dan mencetak ringkasan
   per crate dan per modul. Test: skrip gagal kalau salah satu gagal.
@@ -99,12 +99,12 @@ Diusulkan (bisa diubah saat disetujui):
 Satu tugas per kelompok modul. Tiap tugas menutup modul yang belum
 tercakup dan menambah contoh di doc comment-nya.
 
-- [ ] **T239: modul tanpa tes.** `Bench`, `Flag`, `Dgram`, `Dns`:
+- [x] **T239: modul tanpa tes.** `Bench`, `Flag`, `Dgram`, `Dns`:
   contoh dan `.test.hex` sampai di atas 70%. `Dgram` dan `Dns` memakai
   socket UDP lokal.
-- [ ] **T240: `Json` dan `Url`.** Semua `with*`, `hexOf`, `Show` dan jalur
+- [x] **T240: `Json` dan `Url`.** Semua `with*`, `hexOf`, `Show` dan jalur
   error `parse` di `Url`; `Json` sampai 70% (parser dan encoder).
-- [ ] **T241: `Sql`, `Sqlite` dan `Postgres`.** `Sqlite` memakai file
+- [x] **T241: `Sql`, `Sqlite` dan `Postgres`.** `Sqlite` memakai file
   sementara. `Postgres` memakai server lokal bila ada; kalau tidak, tes
   dilewati dengan pesan jelas dan modul dicatat di "Dikecualikan" sampai
   keputusan 3 diambil.
@@ -151,6 +151,12 @@ tercakup dan menambah contoh di doc comment-nya.
 4. **Pengukuran runtime (T237).** Kalau penyebabnya terbukti, angka
    `hex-runtime` naik tanpa satu tes pun. Ini perlu dicatat sebagai
    keputusan karena mengubah cara angka dibaca.
+
+## Dikecualikan
+
+| Modul | Alasan |
+| --- | --- |
+| `hex/Postgres` | Tidak ada server lokal (port 5432 dan 55432 kosong, `HEX_TEST_POSTGRES` tidak di-set) pada 2026-12-12. Keputusan 3 mengusulkan tes Postgres hanya di mesin yang punya server. `Sql` 88,3% dan `Sqlite` 92,3% lewat `sqlite::memory:`. |
 
 ## Belum di fase ini
 

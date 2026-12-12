@@ -145,9 +145,9 @@ pub let who = (a: action): int =>
   ) | Cancel(i) => i
   }
 
-let set = (s: t, i: int, x: task): t => {...s, tasks: s.tasks->Array.with(i, x)}
+let set = (s: t, i: int, x: task): t => {...s, tasks: s.tasks->Array.unsafeWith(i, x)}
 
-let move = (s: t, i: int, pc: pc): t => set(s, i, {...s.tasks[i], pc})
+let move = (s: t, i: int, pc: pc): t => set(s, i, {...s.tasks->Array.unsafeGet(i), pc})
 
 let at = (x: task, pc: pc): result<unit, error> =>
   if x.pc == pc { Ok(()) } else { Error(NotNow) }
@@ -158,7 +158,7 @@ let mutexFree = (s: t): result<unit, error> =>
 /** One atomic step of the task that does `a`. */
 pub let step = (s: t, a: action): result<t, error> => {
   let i = who(a)
-  let me = s.tasks[i]
+  let me = s.tasks->Array.unsafeGet(i)
   switch a {
   | Cancel(_) =>
     if me.pc == Ended || me.cancelled || s.cancels == 0 {
@@ -231,7 +231,7 @@ pub let step = (s: t, a: action): result<t, error> => {
         let queued = if queue->Array.length == 0 { false } else { s.queued }
         Ok(
           {
-            ...set(ended, next, {...ended.tasks[next], turn: Freed}),
+            ...set(ended, next, {...ended.tasks->Array.unsafeGet(next), turn: Freed}),
             queue,
             queued,
           },
@@ -284,7 +284,7 @@ pub let step = (s: t, a: action): result<t, error> => {
       let turn = if hand { Handed } else { Freed }
       Ok(
         {
-          ...set(done, next, {...done.tasks[next], turn}),
+          ...set(done, next, {...done.tasks->Array.unsafeGet(next), turn}),
           queue,
           locked: hand,
           queued: more,

@@ -64,9 +64,9 @@ let aReleaseFindsTheWaiters = (s: t): bool =>
 
 /** The queue holds exactly the tasks still waiting for a turn. */
 let theQueueIsTheWaiters = (s: t): bool =>
-  s.queue->Array.every(j => waits(s.tasks[j]))
+  s.queue->Array.every(j => waits(s.tasks->Array.unsafeGet(j)))
     && range(s.tasks->Array.length)
-    ->Array.every(j => !waits(s.tasks[j]) || s.queue->Array.includes(j))
+    ->Array.every(j => !waits(s.tasks->Array.unsafeGet(j)) || s.queue->Array.includes(j))
 
 /** A task that ends without running its `f` was cancelled. */
 let onlyACancelledTaskSkips = (s: t): bool =>
@@ -89,14 +89,14 @@ let handed = (s: t, a: action, r: outcome): bool =>
 let passedOn = (s: t, a: action, r: outcome): bool =>
   switch (a, r) {
   | (ReadTurn(i), Ok(_)) =>
-    s.tasks[i].pc == Woken(false) && s.tasks[i].turn == Handed
+    s.tasks->Array.unsafeGet(i).pc == Woken(false) && s.tasks->Array.unsafeGet(i).turn == Handed
   | _ => false
   }
 
 /** A task woken with the lock freed finds it taken, and waits again. */
 let waitsAgain = (s: t, a: action, r: outcome): bool =>
   switch (a, r) {
-  | (Decide(i), Ok(next)) => s.tasks[i].again && next.tasks[i].pc == Parked
+  | (Decide(i), Ok(next)) => s.tasks->Array.unsafeGet(i).again && next.tasks->Array.unsafeGet(i).pc == Parked
   | _ => false
   }
 
@@ -104,7 +104,7 @@ let waitsAgain = (s: t, a: action, r: outcome): bool =>
 let backToTheFront = (s: t, a: action, r: outcome): bool =>
   switch (a, r) {
   | (Decide(i), Ok(next)) =>
-    s.tasks[i].again
+    s.tasks->Array.unsafeGet(i).again
       && s.queue->Array.length > 0
       && next.queue->Array.at(0) == Some(i)
   | _ => false

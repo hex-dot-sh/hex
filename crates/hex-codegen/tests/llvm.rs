@@ -213,7 +213,7 @@ fn objects_lengths_and_the_runtime_are_described_to_llvm() {
     let text = "type shape = Circle(int) | Square(int)\n\
                 let side = (s: shape): int =>\n  switch s {\n  | Circle(r) => r\n  | Square(a) => a\n  }\n\
                 let pick = (items: array<string>, shapes: array<shape>): string =>\n  \
-                if Array.length(items) > side(shapes[0]) { items[1] } else { \"none\" }\n\
+                if Array.length(items) > side(shapes->Array.unsafeGet(0)) { items->Array.unsafeGet(1) } else { \"none\" }\n\
                 pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
                 Console.log(pick(args, [Circle(1), Square(2)]))\n  Ok()\n}\n";
     let ir = ir(text);

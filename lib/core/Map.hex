@@ -64,14 +64,14 @@ let find = (map: t<'k, 'v>, key: 'k): int where 'k: Hash, 'k: Eq => {
   let code = hash(key)
   let tag = tagOf(code)
   let mut i = Int.bitAnd(code, mask)
-  let mut at = map.slots[i]
+  let mut at = map.slots->Array.unsafeGet(i)
   while at != -1 {
     if tagOf(at) == tag {
       let index = indexOf(at)
-      if map.keys[index] == key { return index }
+      if map.keys->Array.unsafeGet(index) == key { return index }
     }
     i = Int.bitAnd(i + 1, mask)
-    at = map.slots[i]
+    at = map.slots->Array.unsafeGet(i)
   }
   at
 }
@@ -89,16 +89,16 @@ let locate = (
   let tag = tagOf(code)
   let mut i = Int.bitAnd(code, mask)
   let mut tomb = -1
-  let mut at = map.slots[i]
+  let mut at = map.slots->Array.unsafeGet(i)
   while at != -1 {
     if at == -2 {
       if tomb < 0 { tomb = i }
     } else if tagOf(at) == tag {
       let index = indexOf(at)
-      if map.keys[index] == key { return (i, index, code) }
+      if map.keys->Array.unsafeGet(index) == key { return (i, index, code) }
     }
     i = Int.bitAnd(i + 1, mask)
-    at = map.slots[i]
+    at = map.slots->Array.unsafeGet(i)
   }
   if tomb >= 0 { (tomb, -1, code) } else { (i, -1, code) }
 }
@@ -115,10 +115,10 @@ let rehash = (mut map: t<'k, 'v>, cap: int): t<'k, 'v> => {
     let mut values = []
     let mut codes = []
     for i in 0 to n - 1 {
-      let code = map.codes[i]
+      let code = map.codes->Array.unsafeGet(i)
       if code < 0 { continue }
-      keys->Array.push(map.keys[i])
-      values->Array.push(map.values[i])
+      keys->Array.push(map.keys->Array.unsafeGet(i))
+      values->Array.push(map.values->Array.unsafeGet(i))
       codes->Array.push(code)
     }
     map.keys = keys
@@ -132,7 +132,7 @@ let rehash = (mut map: t<'k, 'v>, cap: int): t<'k, 'v> => {
   let mut at = 0
   for code in map.codes {
     let mut slot = Int.bitAnd(code, mask)
-    while slots[slot] != -1 { slot = Int.bitAnd(slot + 1, mask) }
+    while slots->Array.unsafeGet(slot) != -1 { slot = Int.bitAnd(slot + 1, mask) }
     slots[slot] = Int.bitOr(tagOf(code), at)
     at = at + 1
   }
@@ -173,7 +173,7 @@ let put = (
   map.keys->Array.push(key)
   map.values->Array.push(value)
   map.codes->Array.push(code)
-  let previous = map.slots[slot]
+  let previous = map.slots->Array.unsafeGet(slot)
   map.slots[slot] = Int.bitOr(tagOf(code), at)
   map.count = map.count + 1
   if previous == -1 { map.used = map.used + 1 }
@@ -195,7 +195,7 @@ let updated = (
   map = ensure(map)
   let (slot, index, code) = locate(map, key)
   if index >= 0 {
-    let old = map.values[index]
+    let old = map.values->Array.unsafeGet(index)
     map.values[index] = blank()
     let value = f(old)
     map.values[index] = value
@@ -206,7 +206,7 @@ let updated = (
   map.keys->Array.push(key)
   map.values->Array.push(value)
   map.codes->Array.push(code)
-  let previous = map.slots[slot]
+  let previous = map.slots->Array.unsafeGet(slot)
   map.slots[slot] = Int.bitOr(tagOf(code), at)
   map.count = map.count + 1
   if previous == -1 { map.used = map.used + 1 }
@@ -251,7 +251,7 @@ m->Map.get("b") == None
 */
 pub let get = (map: t<'k, 'v>, key: 'k): option<'v> where 'k: Hash, 'k: Eq => {
   let index = find(map, key)
-  if index < 0 { None } else { Some(map.values[index]) }
+  if index < 0 { None } else { Some(map.values->Array.unsafeGet(index)) }
 }
 
 /**
@@ -391,7 +391,7 @@ pub let keys = (map: t<'k, 'v>): array<'k> => {
   let mut out = []
   let mut i = 0
   for key in map.keys {
-    if map.codes[i] >= 0 { out->Array.push(key) }
+    if map.codes->Array.unsafeGet(i) >= 0 { out->Array.push(key) }
     i = i + 1
   }
   out
@@ -414,7 +414,7 @@ pub let values = (map: t<'k, 'v>): array<'v> => {
   let mut out = []
   let mut i = 0
   for value in map.values {
-    if map.codes[i] >= 0 { out->Array.push(value) }
+    if map.codes->Array.unsafeGet(i) >= 0 { out->Array.push(value) }
     i = i + 1
   }
   out
@@ -433,7 +433,7 @@ pub let entries = (map: t<'k, 'v>): array<('k, 'v)> => {
   let mut out = []
   let n = Array.length(map.codes)
   for i in 0 to n - 1 {
-    if map.codes[i] >= 0 { out->Array.push((map.keys[i], map.values[i])) }
+    if map.codes->Array.unsafeGet(i) >= 0 { out->Array.push((map.keys->Array.unsafeGet(i), map.values->Array.unsafeGet(i))) }
   }
   out
 }
@@ -453,7 +453,7 @@ total == 3
 pub let forEach = (map: t<'k, 'v>, f: ('v, 'k) => unit): unit => {
   let n = Array.length(map.codes)
   for i in 0 to n - 1 {
-    if map.codes[i] >= 0 { f(map.values[i], map.keys[i]) }
+    if map.codes->Array.unsafeGet(i) >= 0 { f(map.values->Array.unsafeGet(i), map.keys->Array.unsafeGet(i)) }
   }
 }
 
@@ -517,9 +517,9 @@ let same = (
   if a.count != b.count { return false }
   let n = Array.length(a.codes)
   for i in 0 to n - 1 {
-    if a.codes[i] < 0 { continue }
-    switch get(b, a.keys[i]) {
-    | Some(value) if value == a.values[i] => ()
+    if a.codes->Array.unsafeGet(i) < 0 { continue }
+    switch get(b, a.keys->Array.unsafeGet(i)) {
+    | Some(value) if value == a.values->Array.unsafeGet(i) => ()
     | _ => return false
     }
   }
@@ -543,8 +543,8 @@ let hashOf = (map: t<'k, 'v>): int where 'k: Hash, 'v: Hash => {
   let mut acc = 0
   let n = Array.length(map.codes)
   for i in 0 to n - 1 {
-    let code = map.codes[i]
-    if code >= 0 { acc = acc +% hash((code, map.values[i])) }
+    let code = map.codes->Array.unsafeGet(i)
+    if code >= 0 { acc = acc +% hash((code, map.values->Array.unsafeGet(i))) }
   }
   acc +% map.count
 }

@@ -21,6 +21,10 @@ pub type compressError = InvalidData(string) | UnexpectedEnd | TooLarge(int)
 ```hex
 Compress.message(Compress.UnexpectedEnd) == "unexpected end of file"
 Compress.message(Compress.TooLarge(5)) == "more than 5 bytes"
+Compress.message(Compress.InvalidData("incorrect header check")) == "incorrect header check"
+`${Compress.InvalidData("incorrect header check")}` == "incorrect header check"
+`${Compress.UnexpectedEnd}` == "unexpected end of file"
+`${Compress.TooLarge(5)}` == "more than 5 bytes"
 ```
 */
 pub let message = (e: compressError): string =>
@@ -127,6 +131,11 @@ pub module Compressor = {
   let b = c->Compress.Compressor.end
   let back = Compress.gunzip(Bytes.concat([a, b]))
   back == Ok(Bytes.fromString("hello "))
+  Task.isolate(() => {
+    let done = Compress.createGzip()
+    let _ = done->Compress.Compressor.end
+    done->Compress.Compressor.write(Bytes.fromString("a"))
+  }) == Error({message: "Compress.Compressor.write: the stream has ended"})
   ```
   */
   pub let write = (c: t, chunk: bytes): bytes => run(c, chunk, 0, "write")
@@ -200,6 +209,13 @@ pub module Decompressor = {
   let last = d->Compress.Decompressor.end
   let all = Result.all([first, second, last])->Result.map(Bytes.concat)
   all == Ok(Bytes.fromString("hello"))
+  Task.isolate(() => {
+    let done = Compress.createGunzip()
+    let _ = done->Compress.Decompressor.end
+    done->Compress.Decompressor.write(Bytes.alloc(0))
+  }) == Error({
+    message: "Compress.Decompressor.write: the stream has already ended",
+  })
   ```
   */
   pub let write = (d: t, chunk: bytes): result<bytes, compressError> =>
@@ -236,6 +252,12 @@ pub module Decompressor = {
 let c = Compress.createGzip(~level=9)
 let packed = c->Compress.Compressor.end
 Compress.gunzip(packed) == Ok(Bytes.alloc(0))
+`${c}` == "Compress.Compressor(gzip)"
+let standard = Compress.createGzip(~level=-1)
+Compress.gunzip(standard->Compress.Compressor.end) == Ok(Bytes.alloc(0))
+Task.isolate(() => Compress.createGzip(~level=10)) == Error({
+  message: "level 10 must be from -1 to 9",
+})
 ```
 */
 pub let createGzip = (~level: int=6): Compressor.t =>
@@ -250,6 +272,7 @@ with zlib's header and checksum. `~level` is as for `createGzip`.
 ```hex
 let c = Compress.createDeflate()
 Compress.inflate(c->Compress.Compressor.end) == Ok(Bytes.alloc(0))
+`${c}` == "Compress.Compressor(deflate)"
 ```
 */
 pub let createDeflate = (~level: int=6): Compressor.t =>
@@ -264,6 +287,7 @@ deflate, with no header or checksum. `~level` is as for `createGzip`.
 ```hex
 let c = Compress.createDeflateRaw()
 Compress.inflateRaw(c->Compress.Compressor.end) == Ok(Bytes.alloc(0))
+`${c}` == "Compress.Compressor(deflateRaw)"
 ```
 */
 pub let createDeflateRaw = (~level: int=6): Compressor.t =>
@@ -279,6 +303,10 @@ brotli. `~quality` is from 0 (fastest) to 11 (smallest, Node's default).
 let c = Compress.createBrotliCompress(~quality=4)
 let packed = c->Compress.Compressor.end
 Compress.brotliDecompress(packed) == Ok(Bytes.alloc(0))
+`${c}` == "Compress.Compressor(brotli)"
+Task.isolate(() => Compress.createBrotliCompress(~quality=12)) == Error({
+  message: "quality 12 must be from 0 to 11",
+})
 ```
 */
 pub let createBrotliCompress = (~quality: int=11): Compressor.t =>
@@ -295,6 +323,10 @@ data. More than `~maxOutputLength` bytes in all is `TooLarge`.
 let d = Compress.createGunzip(~maxOutputLength=1)
 let packed = Compress.gzip(Bytes.fromString("ab"))
 d->Compress.Decompressor.write(packed) == Error(Compress.TooLarge(1))
+`${d}` == "Compress.Decompressor(gzip)"
+Task.isolate(() => Compress.createGunzip(~maxOutputLength=0)) == Error({
+  message: "maxOutputLength 0 must be at least 1",
+})
 ```
 */
 pub let createGunzip = (~maxOutputLength: option<int>=?): Decompressor.t =>
