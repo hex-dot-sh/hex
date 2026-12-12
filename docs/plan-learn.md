@@ -194,11 +194,19 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
 
 ### F3. Proyek (sesudah LRN5, sejajar dengan sisa F2)
 
-- [ ] **LRN9: `examples/learn-notes/`** (D305 (c)): paket utuh yang
-  di-build dan di-test, lalu dipotong menjadi langkah 1–7; test
-  membandingkan pagar di pelajaran dengan filenya.
-- [ ] **LRN10: Langkah 1–4.**
-- [ ] **LRN11: Langkah 5–7.**
+- [x] **LRN9: `examples/learn-notes/`** (D305 (c)). Selesai 2026-12-12
+  (Sonnet 5.5): paket `notes` (route bertipe, SQLite lewat `Query` dengan
+  migration, form, htmx, 4 test, `--release`), di-build dan di-test; test
+  `learn_project` merakit paket tiap langkah dari pagar
+  `<bahasa> file=<path>`, menjalankan `hex build`, `hex test` dan pagar
+  `text run`, dan mencocokkan langkah terakhir dengan folder, file demi
+  file. Halaman menampilkan path file dan tanda "Checked". Alur htmx
+  (tambah, galat, hapus) dicoba di browser sungguhan.
+- [x] **LRN10: Langkah 1–4** (Start the package, Routes and links, A
+  database, A form). Ditulis bersama LRN9, 2026-12-12; menunggu dibaca
+  Damaera.
+- [x] **LRN11: Langkah 5–7** (Without reloading, Tests, One binary).
+  Ditulis bersama LRN9, 2026-12-12; menunggu dibaca Damaera.
 
 ### F4. Standard library (sejajar dengan F2, tidak menyentuh `content/`)
 

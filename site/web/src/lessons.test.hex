@@ -321,6 +321,22 @@ let testOnlyAProgramIsLabelledChecked = () => {
   Ok()
 }
 
+// A fence of the project says the file it is written to (D305 (c)); the test
+// of the project builds it, so it is labelled checked, and Hex in it is coloured.
+let testAProjectFileSaysItsPathAndIsChecked = () => {
+  let text = `# T\n\nText.\n\n${fence}hex file=src/a.hex\nlet a = 1\n${fence}\n\n${fence}toml file=hex.toml\nx = 1\n${fence}\n\n${fence}sh\nhex build\n${fence}\n`
+  let (got, _) = Fs.withMemory(
+    siteFiles([("content/guides/t.md", text)]),
+    () => Http.test(Site.router(sources), Http.Request.get("/guides/t")),
+  )
+  let html = got->Http.Response.text
+  Test.equal(html->String.includes(`<figure class="example"><div class="file">src/a.hex</div><pre><code class="language-hex"><span class="tok-keyword">let</span> a`), true)
+  Test.equal(html->String.includes(`<div class="file">hex.toml</div><pre><code class="language-toml">x = 1`), true)
+  // One label for each of the two files, none for the shell.
+  Test.equal(Array.length(String.split(html, "Checked when the site is built")), 3)
+  Ok()
+}
+
 // ---- The header and /docs (LRN3) ---------------------------------------------
 
 let testTheDocsPageLeadsToTheThreeWaysIn = () => {

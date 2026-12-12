@@ -136,18 +136,30 @@ semuanya sekali (`Content.loadAll`) dan server di tiap request.
 menjalankannya (20 detik paling lama, status harus 0); keluarannya harus
 sama dengan pagar berikutnya kalau itu `text` (spasi dan baris kosong di
 ujung diabaikan). Pagar `hex ignore` tidak dijalankan dan harus didahului
-satu kalimat (alasannya); `hex file=<path>` adalah potongan proyek (D305
-(c), LRN9, belum dicek); label lain yang berawalan `hex` (salah ketik)
-ditolak. Gagalnya menyebut `file:baris (```label)`, dan untuk keluaran yang
+satu kalimat (alasannya); `hex file=<path>` (juga `toml file=`, `sql file=`)
+adalah file proyek, dicek oleh `learn_project` (di bawah); label lain yang
+berawalan `hex` (salah ketik) ditolak. Gagalnya menyebut `file:baris (```label)`, dan untuk keluaran yang
 beda, kedua teksnya. Di halaman, pagar `hex` pada halaman `content/` digambar
 dalam `figure.example` dengan keterangan "Checked when the site is built"
 (`Pages.checkedLabel`; bab spec dan dokumen modul tidak, karena kodenya tidak
 dijalankan test ini). Test dijalankan dengan
 `cargo test -p hex-cli --test learn_examples` (Cranelift; LLVM di LRN17).
 
-Isi folder-folder itu sekarang **sementara**: dua pelajaran, dua langkah dan
-satu panduan yang menyebut dirinya "placeholder", cukup untuk test; LRN5,
-LRN10 dan LRN16 menggantinya.
+**Proyek** (LRN9, D305 (c)): `content/project/NN-slug.md` menulis paket
+`examples/learn-notes/` dengan pagar `<bahasa> file=<path>`; satu file yang
+berubah ditulis ulang utuh di langkah yang mengubahnya. Test `learn_project`
+(di file yang sama) merakit paket tiap langkah dari pagar sampai langkah itu
+(pagar yang lebih akhir menggantikan yang awal), menjalankan `hex build`,
+`hex test` kalau ada file `.test.hex`, dan program untuk tiap pagar
+` ```text run ` (keluarannya harus sama), lalu mencocokkan paket langkah
+terakhir dengan folder `examples/learn-notes/`, file demi file
+(`migrations/notes/snapshot.json` dan `README.md` tidak ditampilkan; folder
+dicek dengan `hex db generate --check`). Di halaman, pagar file diberi path
+di atasnya (`div.file`), diwarnai kalau Hex, dan diberi keterangan "Checked
+when the site is built" (`Pages.projectFile`).
+
+Isi folder-folder itu: tour dan proyek sudah ditulis (LRN5 sampai LRN11);
+satu panduan masih menyebut dirinya "placeholder" dan diganti LRN16.
 
 ## Pencarian
 

@@ -4,7 +4,7 @@
 //! be what the fence after it says, if that one is a ```` ```text ```` fence.
 //! A `hex ignore` fence is not built, and has a sentence before it (it is the
 //! reader's reason); a `hex file=...` fence is a piece of the project
-//! (D305 (c), LRN9) and is checked by the test of that task. Any other fence
+//! (D305 (c)) and is checked by `learn_project`. Any other fence
 //! that starts with `hex` is refused, so that a misspelt label does not make
 //! an example that nothing checks.
 //!
@@ -182,7 +182,13 @@ fn run_program(dir: &Path, source: &str) -> Result<String, String> {
             String::from_utf8_lossy(&built.stderr)
         ));
     }
-    let mut child = Command::new(dir.join("example"))
+    run_binary(dir, "example")
+}
+
+/// Runs the program `name` built in `dir` and gives what it printed; a program
+/// of a lesson ends by itself.
+fn run_binary(dir: &Path, name: &str) -> Result<String, String> {
+    let mut child = Command::new(dir.join(name))
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -303,6 +309,192 @@ fn markdown_files(dir: &Path, site: &Path) -> Vec<(String, String)> {
     found
 }
 
+/// A step of the guided project: the files its fences write (path, text), in
+/// order, and the outputs it promises for the program of that step.
+struct Step {
+    label: String,
+    files: Vec<(String, String)>,
+    /// (line, what the program must print): from the fences ```` ```text run ````.
+    runs: Vec<(usize, String)>,
+}
+
+/// The path a fence writes, from a label such as `hex file=src/a.hex` or
+/// `toml file=hex.toml`.
+fn written_path(info: &str) -> Option<&str> {
+    let (language, path) = info.split_once(" file=")?;
+    (!language.contains(' ') && !path.trim().is_empty()).then(|| path.trim())
+}
+
+fn step_of(label: &str, markdown: &str) -> Step {
+    let mut step = Step {
+        label: label.to_string(),
+        files: Vec::new(),
+        runs: Vec::new(),
+    };
+    for fence in fences(markdown) {
+        if let Some(path) = written_path(&fence.info) {
+            step.files.push((path.to_string(), fence.text.clone()));
+        } else if fence.info == "text run" {
+            step.runs.push((fence.line, fence.text.clone()));
+        }
+    }
+    step
+}
+
+/// The name of the package in a `hex.toml`.
+fn package_name(toml: &str) -> Option<String> {
+    toml.lines()
+        .find_map(|l| l.strip_prefix("name = \""))
+        .and_then(|rest| rest.strip_suffix('"'))
+        .map(str::to_string)
+}
+
+fn hex(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if out.status.success() {
+        Ok(said)
+    } else {
+        Err(format!("hex {} failed:\n{said}", args.join(" ")))
+    }
+}
+
+/// Files under `dir` (path from `dir`, text) that the project is made of:
+/// not the build output, the program, or the notes about the folder.
+fn project_files(dir: &Path, skip: &[&str]) -> std::collections::BTreeMap<String, String> {
+    fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<String, String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "target" {
+                    walk(root, &path, out);
+                }
+            } else if let Ok(text) = std::fs::read_to_string(&path) {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                out.insert(rel, text);
+            }
+        }
+    }
+    let mut all = std::collections::BTreeMap::new();
+    walk(dir, dir, &mut all);
+    all.retain(|path, _| !skip.contains(&path.as_str()));
+    all
+}
+
+/// What `examples/learn-notes/` has that no step shows (it is written by
+/// `hex db generate`, and the test below runs that with `--check`).
+const NOT_SHOWN: &[&str] = &["README.md", "migrations/notes/snapshot.json"];
+
+/// Builds the package of each step from the fences of the steps up to it (a
+/// later fence of a path replaces an earlier one), runs `hex test` where the
+/// package has tests, and runs the program where the step says what it
+/// prints. The package of the last step must be the folder `examples`, file
+/// for file. Returns the failures.
+fn check_project(steps: &[Step], examples: &Path, work: &Path) -> Vec<String> {
+    let mut failures = Vec::new();
+    let mut state = std::collections::BTreeMap::new();
+    let mut packages = Vec::new();
+    for step in steps {
+        for (path, text) in &step.files {
+            state.insert(path.clone(), text.clone());
+        }
+        packages.push(state.clone());
+    }
+    let results = std::sync::Mutex::new(Vec::new());
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                let Some(step) = steps.get(i) else { break };
+                let files = &packages[i];
+                let dir = work.join(format!("step{}", i + 1));
+                let _ = std::fs::remove_dir_all(&dir);
+                for (path, text) in files {
+                    let at = dir.join(path);
+                    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                    std::fs::write(at, text).unwrap();
+                }
+                let mut said = Vec::new();
+                let built = hex(&dir, &["build"]);
+                if let Err(why) = &built {
+                    said.push(format!("{}: {why}", step.label));
+                }
+                if built.is_ok() && files.keys().any(|p| p.ends_with(".test.hex")) {
+                    if let Err(why) = hex(&dir, &["test"]) {
+                        said.push(format!("{}: {why}", step.label));
+                    }
+                }
+                if built.is_ok() {
+                    let name = files
+                        .get("hex.toml")
+                        .and_then(|t| package_name(t))
+                        .unwrap_or_default();
+                    for (line, expected) in &step.runs {
+                        match run_binary(&dir, &name) {
+                            Err(why) => said.push(format!("{}:{line}: {why}", step.label)),
+                            Ok(printed) if !same_output(expected, &printed) => said.push(format!(
+                                "{}:{line}: the program printed\n{}but the page says\n{}",
+                                step.label,
+                                indent(&printed),
+                                indent(expected)
+                            )),
+                            Ok(_) => {}
+                        }
+                    }
+                }
+                if !said.is_empty() {
+                    results.lock().unwrap().push((i, said.join("\n")));
+                }
+            });
+        }
+    });
+    let mut results = results.into_inner().unwrap();
+    results.sort();
+    failures.extend(results.into_iter().map(|(_, said)| said));
+
+    // The last step is the folder.
+    let shown = packages.last().cloned().unwrap_or_default();
+    let folder = project_files(examples, NOT_SHOWN);
+    for (path, text) in &folder {
+        match shown.get(path) {
+            None => failures.push(format!(
+                "{} has {path}, and no step writes it with a ```` ```<language> file={path} ```` fence",
+                examples.display()
+            )),
+            Some(page) if page != text => failures.push(format!(
+                "the last step writes {path} differently from {}:\n{}\nversus\n{}",
+                examples.display(),
+                indent(page),
+                indent(text)
+            )),
+            Some(_) => {}
+        }
+    }
+    for path in shown.keys() {
+        if !folder.contains_key(path) {
+            failures.push(format!(
+                "a step writes {path}, and {} does not have it",
+                examples.display()
+            ));
+        }
+    }
+    failures
+}
+
 #[test]
 fn learn_examples() {
     runtime();
@@ -381,4 +573,80 @@ fn fences_are_read_with_their_lines() {
     assert!(mistakes.is_empty(), "{mistakes:?}");
     assert_eq!(examples.len(), 1);
     assert_eq!(examples[0].expected.as_deref(), Some("b\n"));
+}
+
+#[test]
+fn learn_project() {
+    runtime();
+    let site = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/web");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/learn-notes");
+    let steps: Vec<Step> = markdown_files(&site.join("content/project"), &site)
+        .iter()
+        .map(|(label, text)| step_of(label, text))
+        .collect();
+    assert!(
+        steps.iter().any(|s| !s.files.is_empty()),
+        "no ```hex file=... fence under site/web/content/project/"
+    );
+    let work = workdir("project");
+    let failures = check_project(&steps, &examples, &work);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    // The migrations are the ones `hex db generate` writes for the tables:
+    // the folder is checked as it is, with its `snapshot.json`.
+    let copy = work.join("folder");
+    for (path, text) in project_files(&examples, &[]) {
+        let at = copy.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+    if let Err(why) = hex(&copy, &["db", "generate", "--check"]) {
+        panic!("{why}");
+    }
+}
+
+#[test]
+fn learn_project_names_the_step_the_line_and_the_file() {
+    runtime();
+    let toml = "[package]\nname = \"p\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n";
+    let main = "pub let main = (_a: array<string>): result<unit, Error.t> => {\n  Console.log(\"hi\")\n  Ok()\n}\n";
+    let good = format!(
+        "# One\n\nText.\n\n```toml file=hex.toml\n{toml}```\n\n```hex file=src/main.hex\n{main}```\n\n```text run\nhi\n```\n"
+    );
+    let wrong = good.replace("\nhi\n```\n", "\nho\n```\n");
+    let broken = format!(
+        "# Two\n\nText.\n\n```toml file=hex.toml\n{toml}```\n\n```hex file=src/main.hex\npub let main = 1 +\n```\n"
+    );
+    let folder = workdir("project-folder");
+    std::fs::write(folder.join("hex.toml"), toml).unwrap();
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(folder.join("src/main.hex"), main).unwrap();
+    std::fs::write(folder.join("src/extra.hex"), "let x = 1\n").unwrap();
+
+    let steps = [step_of("content/project/01-one.md", &good)];
+    let all = check_project(&steps, &folder, &workdir("project-good")).join("\n");
+    assert!(!all.contains("01-one.md"), "{all}");
+    // A file only the folder has is named.
+    assert!(
+        all.contains("src/extra.hex, and no step writes it"),
+        "{all}"
+    );
+
+    let steps = [step_of("content/project/01-one.md", &wrong)];
+    let all = check_project(&steps, &folder, &workdir("project-wrong")).join("\n");
+    assert!(
+        all.contains("content/project/01-one.md:19: the program printed\n    | hi\nbut the page says\n    | ho"),
+        "{all}"
+    );
+
+    let steps = [step_of("content/project/02-two.md", &broken)];
+    let all = check_project(&steps, &folder, &workdir("project-broken")).join("\n");
+    assert!(
+        all.contains("content/project/02-two.md: hex build failed"),
+        "{all}"
+    );
+    assert!(
+        all.contains("the last step writes src/main.hex differently"),
+        "{all}"
+    );
 }

@@ -1,0 +1,2 @@
+/** The database of the app: one table. */
+pub let notes = Sqlite.schema("notes", [Tables.notes])

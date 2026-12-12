@@ -99,6 +99,8 @@ let docs = (): array<Html.Css.rule> => [
   rule(Class("example"), {margin: Raw("1.25em 0")}),
   rule(Class("example")->child(Pre), {margin: Zero}),
   rule(Class("checked"), {...muted, margin: Raw("6px 2px 0")}),
+  // The file of the project a block is written to.
+  rule(Class("file"), {...muted, margin: Raw("0 2px 6px")}),
   rule(
     Class("pager"),
     {

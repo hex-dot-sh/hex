@@ -1,0 +1,63 @@
+pub type appError =
+  | Database(Sql.sqlError)
+  | Form(Http.httpError)
+  | Invalid(string)
+
+// What the visitor sees when something fails. A bad form says why, as text
+// htmx puts beside the form; what went wrong inside goes to the log.
+let toResponse = (e: appError): Http.response =>
+  switch e {
+  | Invalid(why) => Http.html(Html.text(why), ~status=400)
+  | Form(e) => Http.html(Html.text(`${e}`), ~status=Http.errorStatus(e))
+  | Database(e) => {
+    Log.error("database", ~fields=[("error", Sql.message(e))])
+    Http.html(Html.text("internal server error"), ~status=500)
+  }
+  }
+
+let database = (r: result<'a, Sql.sqlError>): result<'a, appError> =>
+  r->Result.mapError(e => Database(e))
+
+let home = (db: Sql.t<'d>): result<Http.response, appError> => {
+  let notes = Store.all(db)->database?
+  Ok(Http.html(Pages.home(notes)))
+}
+
+// A title is 1 to 80 characters, as the table keeps it.
+let validTitle = (title: string): result<string, appError> => {
+  let t = title->String.trim
+  if t == "" || String.length(t) > 80 {
+    Error(Invalid("a title has 1 to 80 characters"))
+  } else {
+    Ok(t)
+  }
+}
+
+// The answer is the new note, which htmx puts at the top of the list.
+let addNote = (
+  db: Sql.t<'d>,
+  req: Http.request,
+): result<Http.response, appError> => {
+  let form = req->Http.Request.formData->Result.mapError(e => Form(e))?
+  let title = validTitle(form->Form.get("title")->Option.getOr(""))?
+  let body = form->Form.get("body")->Option.getOr("")->String.trim
+  let saved = Store.add(db, title, body)->database?
+  Ok(Http.html(Pages.added(saved)))
+}
+
+// An empty answer: htmx takes the note out of the page.
+let deleteNote = (db: Sql.t<'d>, id: int): result<Http.response, appError> => {
+  Store.remove(db, id)->database?
+  Ok(Http.text(""))
+}
+
+/** The router of the app, over any database. */
+pub let routes = (db: Sql.t<'d>): Http.router<appError> => {
+  let handle = (req: Http.request, route: Routes.t) =>
+    switch route {
+    | Routes.Home => home(db)
+    | Routes.AddNote => addNote(db, req)
+    | Routes.DeleteNote({id}) => deleteNote(db, id)
+    }
+  Http.router(~onError=toResponse)->Http.routes(handle)
+}

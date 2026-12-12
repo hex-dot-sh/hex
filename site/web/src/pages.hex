@@ -55,10 +55,20 @@ pub let home = () =>
 /** What the page says under a program that `learn_examples` builds and runs (D305 (d)). */
 pub let checkedLabel = "Checked when the site is built"
 
+// A fence of the project, such as `hex file=src/a.hex`: the language and the
+// file it is written to (D305 (c)). A fence of another kind is none.
+let projectFile = (info: string): option<(string, string)> =>
+  switch info->String.split(" file=") {
+  | [language, path] => Some((language, path))
+  | _ => None
+  }
+
 // A block of code in colour for `hex`, `hex ignore` and `rescript` (what
 // `Highlight` knows), as it is for any other language and for none. On a
 // page of `content/` (`checked`), a block labelled just `hex` is a program
-// the test of the examples builds and runs, and says so under it.
+// the test of the examples builds and runs, and a block of a file of the
+// project is built by the test of the project; each says so under it, and
+// the file also says its path above it.
 let codeBlock = (
   checked: bool,
   lang: option<string>,
@@ -68,19 +78,31 @@ let codeBlock = (
   switch lang {
   | None => pre([], [Html.code([], [text(code)])])
   | Some(language) => {
+    let file = projectFile(info)
+    let shown = switch file {
+    | Some((fileLanguage, _)) => fileLanguage
+    | None => info
+    }
     let block = pre(
       [],
       [
         Html.code(
           [class(`language-${language}`)],
-          [Highlight.forLanguage(info, code)],
+          [Highlight.forLanguage(shown, code)],
         ),
       ],
     )
+    let label = figcaption([class("checked")], [text(checkedLabel)])
     if checked && info == "hex" {
+      figure([class("example")], [block, label])
+    } else if checked && file != None {
+      let path = switch file {
+      | Some((_, path)) => path
+      | None => ""
+      }
       figure(
         [class("example")],
-        [block, figcaption([class("checked")], [text(checkedLabel)])],
+        [div([class("file")], [text(path)]), block, label],
       )
     } else {
       block
