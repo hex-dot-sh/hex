@@ -127,10 +127,14 @@ pub let hmacSha512 = (key: bytes, data: bytes): bytes => hmac(key, data, 1)
 let password = Bytes.fromString("password")
 let salt = Bytes.fromString("salt")
 Crypto.pbkdf2Sha256(password, salt, ~iterations=1, ~length=20)->Bytes.toHex == "120fb6cffcf8b32c43e7225256c4f837a86548c9"
-Task.isolate(() => Crypto.pbkdf2Sha256(password, salt, ~iterations=0, ~length=1)) == Error({
+Task.isolate(() =>
+  Crypto.pbkdf2Sha256(password, salt, ~iterations=0, ~length=1)
+) == Error({
   message: "iterations 0 must be from 1 to 4294967295",
 })
-Task.isolate(() => Crypto.pbkdf2Sha256(password, salt, ~iterations=1, ~length=0 - 1)) == Error({
+Task.isolate(() =>
+  Crypto.pbkdf2Sha256(password, salt, ~iterations=1, ~length=0 - 1)
+) == Error({
   message: "length -1 must not be negative",
 })
 ```

@@ -4800,9 +4800,19 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     );
     let _ = std::fs::remove_dir_all(&files);
     assert_eq!(run.stderr, "");
-    assert_eq!(
-        run.stdout,
-        r#"Ok("abc123\n")
+    // A shell listing `/dev/fd` also prints descriptors it opened to read
+    // that directory. On this macOS those are 3 and 4, so the list is
+    // whatever the same command prints by itself. The file and the socket
+    // this program holds are not in it.
+    let listed = Command::new("sh")
+        .arg("-c")
+        .arg(
+            r#"for f in /dev/fd/*; do [ -e "$f" ] && [ ! -d "$f" ] && echo "${f##*/}"; done; true"#,
+        )
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{}", text(&listed).1);
+    let mut expected = r#"Ok("abc123\n")
 [{program: "git", args: ["rev-parse", "HEAD"], stdin: ""}]
 true
 (3001, 3001)
@@ -4813,13 +4823,11 @@ Ok({stdout: "", stderr: "", status: Some(0), signal: None})
 1 none
 
 Ok({stdout: "y\n", stderr: "", status: Some(0), signal: None})
-0
-1
-2
-
-true
 "#
-    );
+    .to_string();
+    expected.push_str(&String::from_utf8(listed.stdout).unwrap());
+    expected.push_str("\ntrue\n");
+    assert_eq!(run.stdout, expected);
     assert_eq!(run.status, 0);
 }
 

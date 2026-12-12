@@ -136,7 +136,11 @@ switch Net.listen(~port=0, ~host="127.0.0.1") {
       switch Net.connect(~host="127.0.0.1", ~port=at.port) {
       | Ok(client) => {
         Net.Socket.setNoDelay(client, true)
-        Net.Socket.setKeepAlive(client, true, ~initialDelay=Duration.seconds(30))
+        Net.Socket.setKeepAlive(
+          client,
+          true,
+          ~initialDelay=Duration.seconds(30),
+        )
         Net.Socket.setKeepAlive(client, false)
         Net.Socket.setTimeout(client, Duration.seconds(5))
         let mine = Net.Socket.localAddress(client)

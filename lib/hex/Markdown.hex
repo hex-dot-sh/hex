@@ -157,7 +157,12 @@ ids == ["a", "a-1"]
 let table = Markdown.parse("| L | C | R | N |\n| :-- | :-: | --: | --- |\n| a | b |\n")
 switch table->Array.unsafeGet(0) {
 | Markdown.Table({align, rows}) =>
-  align == [Some(Markdown.Left), Some(Markdown.Center), Some(Markdown.Right), None]
+  align == [
+    Some(Markdown.Left),
+    Some(Markdown.Center),
+    Some(Markdown.Right),
+    None,
+  ]
     && Array.length(rows) == 1
 | _ => false
 }

@@ -1,6 +1,6 @@
 ---
 source: crates/hex-cli/tests/e2e.rs
-assertion_line: 10774
+assertion_line: 10788
 expression: "page(\"std/Env.html\")"
 ---
 <!DOCTYPE html>
@@ -202,7 +202,9 @@ shown([
   (&quot;MARK&quot;, &quot;syntax&quot;),
 ]) == &quot;environment: invalid JSON at line 1, column 2: bad&quot;
 
-let rows: result&lt;array&lt;config&gt;, Env.loadError&gt; = Env.withVars([], () =&gt; Env.load())
+let rows: result&lt;array&lt;config&gt;, Env.loadError&gt; = Env.withVars([], () =&gt;
+  Env.load()
+)
 switch rows {
 | Error(e) =&gt; `${e}` == &quot;environment: expected array, found object&quot;
 | Ok(_) =&gt; false

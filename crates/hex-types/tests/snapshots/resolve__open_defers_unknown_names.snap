@@ -1,9 +1,10 @@
 ---
 source: crates/hex-types/tests/resolve.rs
+assertion_line: 182
 expression: "dump(\"let a = {\\n  open Math\\n  pi\\n}\\nlet b = pi\\nopen Int\\nlet c = parse(\\\"1\\\")\\n\")"
 ---
 3:3 pi -> value core/Math.hex:14:9
-7:9 parse -> value core/integer.hex:63:9
+7:9 parse -> value core/integer.hex:67:9
 
 error: cannot find value `pi`
  --> test.hex:5:9
