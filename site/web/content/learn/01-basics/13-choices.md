@@ -200,4 +200,4 @@ None
 
 `firstEven` gives an `option`: `Some(6)` when there is an even number, and `None` when there is none. A later lesson is about `option`.
 
-Next: results and errors.
+Next: the pipe.

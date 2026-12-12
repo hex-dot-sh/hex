@@ -175,10 +175,11 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   `learn_examples`; keluaran dan pesan error disalin dari `hex`. Batch 1
   (1–3) direvisi atas catatan Damaera: inferensi tipe, `let mut` dan tipe
   angka berukuran. Menunggu Damaera membaca 4–7 di browser.
-- [ ] **LRN6: Dasar 10, 11 dan 14–16** (Arrays, Maps and sets, Pipe,
-  Pattern matching, Changing data). Urutan Dasar mengikuti manual ReScript
-  sejak 2026-12-12; 1–9, 12, 13 dan 17 (Option, Results and errors) sudah
-  ada, menunggu dibaca Damaera.
+- [x] **LRN6: Dasar 9–11 dan 14–17** (Option, Arrays, Maps and sets, Pipe,
+  Pattern matching, Changing data, Results and errors). Selesai
+  2026-12-12 (Sonnet 5.5): semua Dasar (1–17) ada di
+  `content/learn/01-basics/` dalam urutan manual ReScript; contoh di-build
+  dan dijalankan `learn_examples`. Menunggu Damaera membaca.
 - [ ] **LRN7: Kode yang lebih besar 18–23.**
 - [ ] **LRN8: Bersamaan dan di luar 24–28.**
 
