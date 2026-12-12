@@ -2565,12 +2565,40 @@ terdalam tiap bug.
     bawah `state before it:` kini 112 karakter (satu field `persons`),
     bukan sekitar 900; yang masih panjang adalah baris peringatan aksi
     yang tidak pernah diterima (406), urusan FV36.
-- [ ] **FV40: Skill dari contoh-mail.** `reference.md` dan `model.md`:
+- [x] **FV40: Skill dari contoh-mail.** `reference.md` dan `model.md`:
   run dalam lewat variabel lingkungan dan `-run`; pola aturan yang hanya
   untuk langkah yang diterima (kalau D340 (f) = (A)); matriks bug
   (sesudah FV35); uji mutasi yang membaca `hex verify --json`, dengan
   skripnya; `Formal.sample` bukan pengganti `verify` (B13 tidak
   ketemu). Cek: dibaca dan diikuti satu agen baru pada contoh `order`.
+
+  Catatan hasil FV40 (2026-12-12): `reference.md` dan `model.md`, plus
+  `skills/hex-formal/mutants.mjs`. Run dalam adalah pemeriksaan hijau
+  yang sama: `depth()` membaca `Env.get("DEPTH")` (`Some("all") => None`,
+  teks lain `Int.parse`, tanpa variabel `Some(10)`), lalu
+  `~maxDepth=depth()->Option.getOr(1000000)` karena `~maxDepth?` tidak
+  terurai (D340 (g)). Perintahnya `DEPTH=12 hex test -release -run`
+  dengan nama fungsi hijau; `-run verify` ikut menjalankan matriks bug.
+  `SYMMETRY=1` memilih salah satu dari dua panggilan `Formal.verify`.
+  Aturan untuk langkah yang diterima (D340 (f) = (A)): tidak ada nama
+  `Formal.accepted`. Sedikit aturan menulis `| Error(_) => true`, seperti
+  `keepsItsSession`; saksi `~reachMove` menulis `false`; banyak aturan
+  dibungkus sekali lewat `onAccepted`. Tiap bug matriks fungsi
+  `verify...` sendiri, dan pemeriksaan hijau tidak punya `~expect`.
+  Skrip mutasi menyalin paket, menjalankan `hex verify <Modul> --json`
+  (`version: 1`), dan menghakimi hanya `CHECK`. Mutan terbunuh kalau
+  `problems` tidak kosong, atau saksi yang tercapai pada run dasar tidak
+  lagi tercapai. `Formal.sample` bukan pemeriksaan ini: pada model yang
+  lebih besar dari `order`, bug berjejak terpendek 10 langkah luput dari
+  2000 run sampel 30 langkah dan ketemu `verify`.
+  - **Cek:** satu agen baru membaca `SKILL.md`, lalu `model.md` dan
+    bagian 2 `reference.md`. Pada salinan `examples/formal/order` ia
+    menandai lengan login di `src/domain/Session.hex`
+    (`// @m memberCanLogIn`) dan menjalankan
+    `CHECK=verifyRulesHoldInEverySession ONLY=memberCanLogIn` dengan
+    `target/debug/hex`. Keluarannya: `memberCanLogIn killed: a member can
+    log in (0), Login (0), Logout (0)`, lalu `1/1 mutants killed`.
+    Status 0. Contoh `order` di repo tidak berubah.
 - [x] **FV41: `hex fmt` memotong klausa `where`** yang membuat baris
   lewat 80 kolom. Bukti: dicoba 2026-12-11, baris 81 dan 87 kolom
   dibiarkan. Cek: test format, idempoten.

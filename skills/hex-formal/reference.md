@@ -273,6 +273,43 @@ let onlyAdminShips = (_: t, a: action, r: outcome): bool =>
   }
 ```
 
+`~moves` and `~reachMove` see every step that was tried, a rejection
+included, as a `result`. A rule about a step that was accepted treats a
+rejection as not its case. With a few such rules, write that in the
+rule. `order` does (`Session.test.hex`, `keepsItsSession`): a rejection
+does not break the rule, so the `Error` arm is `true`.
+
+```hex
+let keepsItsSession = (s: t, _: action, r: result<t, error>): bool =>
+  switch r {
+  | Ok(next) => id(next) == id(s)
+  | Error(_) => true
+  }
+```
+
+On a `~reachMove` witness the same arm is `false`: a rejection is not
+the step the witness is looking for. With many such rules, wrap the
+list once and keep the rules themselves on the state after an accepted
+step. There is no `Formal.accepted`. This wrapper is the pattern.
+
+```hex
+let onAccepted = (
+  rules: array<(string, (t, action, t) => bool)>,
+  rejected: bool,
+): array<(string, (t, action, result<t, error>) => bool)> =>
+  rules->Array.map(((name, rule)) => (
+    name,
+    (before, action, result) =>
+      switch result {
+      | Ok(after) => rule(before, action, after)
+      | Error(_) => rejected
+      },
+  ))
+```
+
+Pass `onAccepted(moves, true)` as `~moves` and `onAccepted(witnesses,
+false)` as `~reachMove`.
+
 `_` is allowed here: rules live in the test file, where `@noWildcard`
 does not apply. There are no temporal operators; "shipped only after
 paid" is a rule of `~moves`, and a deadline is a counter in the state.
@@ -446,6 +483,40 @@ The bounds:
   ~maxStates=50000,
 ```
 
+**A deeper run** is the same green check with a larger `~maxDepth`, not
+a second model and not a sample. The check reads the depth from the
+environment, so the daily run and a deep one are one function. Say the
+variables in the first comment of the test file.
+
+```hex
+let depth = (): option<int> =>
+  switch Env.get("DEPTH") {
+  | Some("all") => None
+  | Some(text) => Int.parse(text)
+  | None => Some(10)
+  }
+```
+
+`~maxDepth?` does not parse, so a missing depth is a number no run
+reaches: `~maxDepth=depth()->Option.getOr(1000000)`. `DEPTH=all` is
+every state the other bounds allow, until `~maxStates`. Run that one
+function, and use `-release` when the world is large:
+
+```sh
+hex test -run verifyRulesHold                    # the daily depth
+DEPTH=12 hex test -release -run verifyRulesHold  # deeper
+DEPTH=all hex test -release -run verifyRulesHold # no depth bound
+```
+
+`-run` matches any part of the name. Pass the green check's name. A
+pattern of `verify` also runs the bug matrix.
+
+`SYMMETRY=1` is the same for `~symmetry`. An `option` cannot be passed
+to `~symmetry=?`, so the function contains two calls of
+`Formal.verify`, one with `~symmetry` and one without, and
+`Env.get("SYMMETRY") == Some("1")` picks. A world small enough without
+it stays without it.
+
 **`~alwaysReach` is weak under a bound.** A state that was not expanded
 counts as able to reach any goal, so when every state can step into the
 `~within` edge, the rule passes whatever the model does. Use `~canon`,
@@ -526,6 +597,11 @@ let verifyBug5 = () =>
   check(~bugs=[B5], ~maxDepth=Some(9), ~expect=[("lockedPersonInactive", 9)])
 ```
 
+Each planted bug is its own `verify...` function, so
+`hex test -run verifyBug5` runs that one. The green check is the
+function without `~expect`. Running the matrix is not a deeper run of
+the green check.
+
 **What the world never runs.** A check that passes says nothing about a
 branch of `step` that no step of the world entered. Measure it with the
 coverage `hex test` already has, on the model checks alone:
@@ -553,6 +629,15 @@ Accessors, `restore` and everything in `clients/` and `shell/` show 0%
 under `-run verify`: a model check does not run them, and that is not a
 finding. `-run` takes a part of the name, so this runs every function
 whose name has `verify` in it.
+
+**A sample does not stand in for verify.** `Formal.sample` checks only the
+states its runs met, and it cannot carry `~reach`, `~reachMove` or
+`~alwaysReach`. On a model larger than `order`, a bug whose shortest
+trace was 10 steps was found by `verify` at that depth and missed by a
+sample of 2000 runs of 30 steps. A green sample is not evidence that a
+rule holds, and it is not how a bug matrix or a mutation run is
+checked. Use it only when `verify` does not fit, and quote its line,
+which never says "every reachable state".
 
 ## 3. What was learned writing models
 
@@ -795,8 +880,10 @@ file, like any other request.
 | --- | --- | --- |
 | `hex test` | runs every test, and each `verify...` function as a test that fails on a problem, under the shortest trace `verify` printed; `-update` rewrites goldens, `-release` builds with LLVM | after every change to a model, and in CI; in a wired project it runs the `Formal.follow` gate too (`wire.md` section 3) |
 | `hex verify [Module...]` | runs only the `verify...` functions and writes each spec page as Markdown: bounds, rules, witnesses, problems, table, diagram, views; status 1 when a report has a problem | the page a product person reads; its diff is what a change file is compared with |
-| `hex verify --json` | the same as one JSON document (`version: 1`), the same each time | for programs and skills |
+| `hex verify --json` | the same as one JSON document (`version: 1`), the same each time | for programs and skills; the mutation script reads this, not the text of `hex test` |
+| `DEPTH=12 hex test -release -run <verify...>` | the green check, at that depth; `DEPTH=all` drops `~maxDepth`; `SYMMETRY=1` turns `~symmetry` on when the check reads it | a deeper run of the check that already passes (section 2, Bounds) |
 | `hex test -cover -run verify` | the share of each function's statements the model checks ran; `-coverprofile c.out` lists the blocks | after a model passes, to find the branches of `step` its world never enters (section 2, Bounds) |
+| `node mutants.mjs <file.hex>` | one mutant of a tagged `step` at a time, judged from `hex verify --json` | when the rules of that `step` pass (`model.md` section 3); the script is `mutants.mjs` beside this file |
 | `hex verify --play` | serves a player on `http://127.0.0.1:4173`: click through the model with the real `step`, as a tree of steps with what each state accepts (rejections and their errors on the Map tab); the trace is in the URL. With `~screen` on `App`, `/` opens on the app's screens, each a link to its module's model | to show a trace or a question to someone, or to explore |
 | `hex db generate` | compares each schema with its `snapshot.json` and writes the next migration in `migrations/<name>/`; `--check` fails when a schema changed and no migration says so | in `wire`, and whenever a change adds a column |
 
