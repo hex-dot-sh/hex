@@ -2225,12 +2225,20 @@ Hex `51e8927` di `~/.hex/bin` (hasil mutasi sama per mutan). Matriks
 bug tidak lagi diperiksa sampai 12 langkah, tetapi sampai pelanggaran
 terdalam tiap bug.
 
-- [ ] **FV30: Linux untuk `Formal`.** Test `formal` (`crates/hex-cli/
+- [x] **FV30: Linux untuk `Formal`.** Test `formal` (`crates/hex-cli/
   tests/formal.rs`, termasuk kedua contoh dengan kedua backend) di
   Linux arm64 (`--quick`, Docker) dan x86-64. Bukti: run Linux terakhir
   2026-12-04, sebelum FV20c (SQLite dan gerbang `follow`), FV8, FV13b
   dan FV16c (task paralel); x86-64 belum pernah. Cek: test `formal`
   lolos di keduanya.
+
+  Catatan hasil FV30 (2026-12-12): `scripts/linux.sh cargo test -p
+  hex-cli --test formal`, 25 test, 0 gagal.
+  - **arm64** (native): lolos, 364 detik. Termasuk
+    `formal_examples_pass_with_both_backends` (contoh `order` dan
+    `jsonstore`, Cranelift dan LLVM).
+  - **x86-64** (`--platform linux/amd64`, ditiru): lolos, 574 detik,
+    image `hex-linux:amd64`. x86-64 belum pernah menjalankan test ini.
 - [x] **FV31: Satu perubahan produk nyata lewat `change` dan `apply`,
   di-commit.** Tempatnya D340 (a). Bukti: di repo hanya 003 dan 004,
   keduanya tanpa fakta yang berubah. Cek: file perubahan di
