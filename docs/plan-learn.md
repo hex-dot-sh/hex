@@ -180,8 +180,17 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   2026-12-12 (Sonnet 5.5): semua Dasar (1–17) ada di
   `content/learn/01-basics/` dalam urutan manual ReScript; contoh di-build
   dan dijalankan `learn_examples`. Menunggu Damaera membaca.
-- [ ] **LRN7: Kode yang lebih besar 18–23.**
-- [ ] **LRN8: Bersamaan dan di luar 24–28.**
+- [x] **LRN7: Kode yang lebih besar 18–23.** Selesai 2026-12-12 (Sonnet 5.5):
+  Modules, Packages, Generics, Traits, JSON dan Testing di
+  `content/learn/02-bigger-code/`. Contoh satu file di-build dan
+  dijalankan `learn_examples`; yang butuh paket (dua file, `hex test`)
+  ditulis `hex ignore` dengan kalimat pembuka, dan keluarannya disalin
+  dari paket contoh yang dijalankan sungguhan. Menunggu dibaca Damaera.
+- [x] **LRN8: Bersamaan dan di luar 24–28.** Selesai 2026-12-12 (Sonnet 5.5):
+  Tasks, Shared and channels, Panics, Files and flags dan A web server di
+  `content/learn/03-at-the-same-time/`. Server web diuji lewat
+  `Http.test` supaya contohnya selesai; `Http.serve` ditulis `hex ignore`.
+  Menunggu dibaca Damaera.
 
 ### F3. Proyek (sesudah LRN5, sejajar dengan sisa F2)
 
