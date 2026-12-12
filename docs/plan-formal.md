@@ -2571,9 +2571,25 @@ terdalam tiap bug.
   (sesudah FV35); uji mutasi yang membaca `hex verify --json`, dengan
   skripnya; `Formal.sample` bukan pengganti `verify` (B13 tidak
   ketemu). Cek: dibaca dan diikuti satu agen baru pada contoh `order`.
-- [ ] **FV41: `hex fmt` memotong klausa `where`** yang membuat baris
+- [x] **FV41: `hex fmt` memotong klausa `where`** yang membuat baris
   lewat 80 kolom. Bukti: dicoba 2026-12-11, baris 81 dan 87 kolom
   dibiarkan. Cek: test format, idempoten.
+
+  Catatan hasil FV41 (2026-12-12): klausa `where` dulu satu teks, jadi
+  tidak punya tempat putus. Kini diputus sebelum `where` kalau barisnya
+  lewat 80 kolom, dan tiap batasnya sendiri kalau satu baris batas masih
+  lewat; `=>` atau ` = {` tetap di baris batas terakhir. Yang muat,
+  termasuk baris pas 80, tidak berubah. Badan yang sudah mengakhiri
+  baris (seperti `if` dengan blok) tidak membuat klausanya pindah.
+  Berlaku pada fungsi, `impl`, `derive` dan deklarasi `let`. Spec
+  reference §4 satu kalimat. Test `where_clauses_break_past_eighty_columns`
+  (yang muat, yang putus sebelum `where`, batas yang putus per baris)
+  dan idempoten lewat test format yang sudah ada.
+  - **Cek:** `cargo fmt`, `cargo clippy -p hex-syntax`, `cargo test` penuh
+    di macOS. Satu kegagalan, `tls_clients_check_certificates` (dan
+    `every_test_passes_with_release_builds` yang menyertakannya): di bawah
+    beban `connect` memberi `EINVAL`, bukan `ECONNREFUSED`. Diulang
+    sendiri, lolos. Format tidak menyentuh tes itu.
 - [x] **FV42: Judul app di pemain** (D343 (b)). Bukti: bilah samping
   hanya `hex verify --play`, tanpa nama paket. Cek: snapshot halaman
   dengan nama paket di bilah samping dan `<title>`.
