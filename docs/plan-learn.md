@@ -73,33 +73,37 @@ samping.
 
 | # | Pelajaran | Isi |
 | --- | --- | --- |
-| **Dasar** | | |
-| 1 | Hello | `pub let main`, `Console.log`, `hex build`, `hex dev` |
-| 2 | Values | `let`, `int`, `float`, `string`, `bool`, tanpa null |
-| 3 | Functions | fungsi, argumen berlabel `~port`, `->` |
-| 4 | Strings | template `` `${x}` ``, `String.*` dengan nama JS |
-| 5 | Choices | `if`, `switch` dan guard |
-| 6 | Records | record, field opsional, spread `{...r, x}` |
-| 7 | Variants | variant dan pencocokan lengkap |
-| 8 | Option | `option`, `Some`, `None`, `Option.*` |
-| 9 | Results | `result`, `?`, `@deriving(From)`, `let ... else` |
+| **Dasar** (urutan manual ReScript, 2026-12-12) | | |
+| 1 | Hello | `pub let main`, `Console.log`, komentar, `hex build`, `hex dev` |
+| 2 | Values | `let`, blok, shadowing, `let mut`, copy-on-write |
+| 3 | Types | inferensi, anotasi, `type` dan alias |
+| 4 | Numbers and booleans | `int`, `float`, tipe berukuran, operator, `&&` `\|\|` `!`, `==` |
+| 5 | Strings | template `` `${x}` ``, `String.*` dengan nama JS, `->` |
+| 6 | Tuples | tuple dan membongkarnya |
+| 7 | Records | record, field opsional, spread `{...r, x}` |
+| 8 | Variants | variant dan pencocokan lengkap |
+| 9 | Option | `option`, `Some`, `None`, `Option.*` |
 | 10 | Arrays | array, `Array.map`, `filter`, `reduce` |
 | 11 | Maps and sets | `Map`, `Set` |
-| 12 | Changing data | `let mut`, field `mut`, copy-on-write |
-| 13 | Loops | `for`, `while`, `return` |
+| 12 | Functions | fungsi, argumen berlabel dan opsional, `let rec`, `...` |
+| 13 | Choices and loops | `if`, `switch` dasar, `for`, `while`, `return` |
+| 14 | Pipe | `->` dan rantai pemanggilan |
+| 15 | Pattern matching | `switch` penuh: `\|`, bersarang, array, alias, guard |
+| 16 | Changing data | field `mut`, `let mut` pada record dan array |
+| 17 | Results and errors | `result`, `?`, `@deriving(From)`, `let ... else`, `panic` |
 | **Kode yang lebih besar** | | |
-| 14 | Modules | file sebagai modul, `pub`, `pub(package)`, `opaque` |
-| 15 | Packages | `hex.toml`, `src/`, `hex test`, file `.test.hex` |
-| 16 | Generics | `'a`, `option<'a>` |
-| 17 | Traits | `Eq`, `Ord`, `Hash`, `Show`, `@deriving` |
-| 18 | JSON | `@deriving(Json)`, `Json.parse` |
-| 19 | Testing | `Test.*`, contoh di doc comment, `Fs.withMemory` |
+| 18 | Modules | file sebagai modul, `pub`, `pub(package)`, `opaque` |
+| 19 | Packages | `hex.toml`, `src/`, `hex test`, file `.test.hex` |
+| 20 | Generics | `'a`, `option<'a>` |
+| 21 | Traits | `Eq`, `Ord`, `Hash`, `Show`, `@deriving` |
+| 22 | JSON | `@deriving(Json)`, `Json.parse` |
+| 23 | Testing | `Test.*`, contoh di doc comment, `Fs.withMemory` |
 | **Bersamaan dan di luar** | | |
-| 20 | Tasks | `Task.spawn`, `Task.scope`, tanpa async |
-| 21 | Shared and channels | `Shared`, `Channel` |
-| 22 | Panics | `panic` hanya untuk bug, status 101 |
-| 23 | Files and flags | `Fs`, `Path`, `@deriving(Flag)` |
-| 24 | A web server | `Http.router`, route bertipe, `Http.serve` |
+| 24 | Tasks | `Task.spawn`, `Task.scope`, tanpa async |
+| 25 | Shared and channels | `Shared`, `Channel` |
+| 26 | Panics | `panic` hanya untuk bug, status 101 |
+| 27 | Files and flags | `Fs`, `Path`, `@deriving(Flag)` |
+| 28 | A web server | `Http.router`, route bertipe, `Http.serve` |
 
 Proyek terpandu, "Notes" (aplikasi web satu binary):
 
@@ -163,15 +167,19 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
 
 ### F2. Tour (sesudah F1), satu batch per kelompok, dibaca dulu
 
-- [x] **LRN5: Dasar 1–7.** Selesai 2026-12-12 (Sonnet 5.5): Hello,
-  Values, Functions, Strings, Choices, Records dan Variants di
+- [x] **LRN5: Dasar 1–7.** Selesai 2026-12-12 (Sonnet 5.5); urutan lalu
+  diubah mengikuti manual ReScript (Hello, Values, Types, Numbers and
+  booleans, Strings, Tuples, Records, Variants, Functions, Choices and
+  loops) di
   `content/learn/01-basics/`; tiap program di-build dan dijalankan
   `learn_examples`; keluaran dan pesan error disalin dari `hex`. Batch 1
   (1–3) direvisi atas catatan Damaera: inferensi tipe, `let mut` dan tipe
   angka berukuran. Menunggu Damaera membaca 4–7 di browser.
-- [ ] **LRN6: Dasar 8–13.**
-- [ ] **LRN7: Kode yang lebih besar 14–19.**
-- [ ] **LRN8: Bersamaan dan di luar 20–24.**
+- [ ] **LRN6: Dasar 9–11 dan 14–17** (Option, Arrays, Maps and sets, Pipe,
+  Pattern matching, Changing data, Results and errors). Urutan Dasar
+  mengikuti manual ReScript sejak 2026-12-12; 1–8, 12 dan 13 sudah ada.
+- [ ] **LRN7: Kode yang lebih besar 18–23.**
+- [ ] **LRN8: Bersamaan dan di luar 24–28.**
 
 ### F3. Proyek (sesudah LRN5, sejajar dengan sisa F2)
 

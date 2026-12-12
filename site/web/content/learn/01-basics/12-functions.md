@@ -105,4 +105,44 @@ error: this function takes 2 arguments, but 1 was given
   = help: pass the missing arguments, or write `...` last for partial application
 ```
 
-Next: strings.
+## A function that calls itself
+
+A function can use its own name only if it is made with `let rec`. Two functions that call each other are joined with `and`.
+
+```hex
+let rec factorial = (n: int): int => if n <= 1 { 1 } else { n * factorial(n - 1) }
+
+let rec isEven = (n: int): bool => n == 0 || isOdd(n - 1)
+and isOdd = (n: int): bool => n != 0 && isEven(n - 1)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(factorial(5))
+  Console.log(isEven(10))
+  Ok()
+}
+```
+
+```text
+120
+true
+```
+
+## Giving only some arguments
+
+To fix the first arguments of a function and get a new function, write `...` last. It must be written: leaving arguments out by mistake stays an error.
+
+```hex
+let add = (a: int, b: int): int => a + b
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let add10 = add(10, ...)
+  Console.log(add10(5))
+  Ok()
+}
+```
+
+```text
+15
+```
+
+Next: choices and loops.

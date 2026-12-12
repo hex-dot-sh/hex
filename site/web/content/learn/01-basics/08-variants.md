@@ -2,6 +2,8 @@
 
 A variant is a value that is one of several named cases. A case may carry data.
 
+The programs here take a variant apart with `switch`, and put the code in a function. Both have their own lessons: for now, read `switch` as "do the line of the case that matches".
+
 ```hex
 type shape = Circle({radius: float}) | Square(float) | Rect(float, float)
 
@@ -78,6 +80,10 @@ Red
 Rgb(1, 2, 3)
 ```
 
-Variants you already met: `option` is `Some(x)` or `None`, and `result` is `Ok(x)` or `Error(e)`. They are variants, and you take them apart with `switch` too.
+## Use a variant instead of a string
 
-The tour continues with them in the next lessons.
+A string can say "red" or "reed" and nothing stops the typo. A variant has a fixed set of cases, so a typo is an error when you build, and `switch` checks that you handled every case.
+
+You have already seen variants: `option` is `Some(x)` or `None`, and `result` is `Ok(x)` or `Error(e)`.
+
+Next: option.

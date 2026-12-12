@@ -1,3 +1,3 @@
 # Basics
 
-The first lessons: write a program, name values, and write functions.
+Values, types, numbers, strings, tuples, records, variants, functions and choices.
