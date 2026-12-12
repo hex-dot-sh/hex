@@ -3,11 +3,13 @@
 //! constructor of one, or in the `/*** */` of a module, is a test that
 //! `hex test` runs.
 //!
-//! An example is read as the body of a function of its own, in a module
-//! apart from the one it documents, so it sees that module as another
-//! file of the package does. The function is parsed from the comment's
-//! own text at the comment's own place, so every span in it is a place
-//! in the comment, and an error or a failed line points there.
+//! An example is code in another file, so it sees the module it documents
+//! as another file of the package does. A `type`, an `impl` or another
+//! declaration at the start is an item of that file; the lines after it
+//! are the body of a function. Both are parsed from the comment's own
+//! text at the comment's own place, so every span is a place in the
+//! comment, and an error or a failed line points there. The examples of
+//! one file share that module, so a declaration's name is the file's.
 
 use std::collections::HashMap;
 
@@ -221,6 +223,354 @@ pub(crate) fn of_module(
     out
 }
 
+/// A line of an example: a declaration, the blank or comment above one,
+/// or a line of the function.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LineKind {
+    Item,
+    Gap,
+    Statement,
+}
+
+/// Whether the line is still inside a declaration that started above it.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Mode {
+    #[default]
+    Code,
+    Template,
+    Block,
+}
+
+#[derive(Default)]
+struct Scan {
+    paren: i32,
+    bracket: i32,
+    brace: i32,
+    mode: Mode,
+    /// The brace depth at which a `` `${` `` returns to its template.
+    interp: Vec<i32>,
+}
+
+impl Scan {
+    fn inside(&self) -> bool {
+        self.mode == Mode::Block
+            || self.paren > 0
+            || self.bracket > 0
+            || self.brace > 0
+            || !self.interp.is_empty()
+    }
+
+    fn feed(&mut self, line: &str) {
+        let mut i = 0;
+        while i < line.len() {
+            match self.mode {
+                Mode::Block => {
+                    if line[i..].starts_with("*/") {
+                        self.mode = Mode::Code;
+                        i += 2;
+                    } else {
+                        i += line[i..].chars().next().map_or(1, char::len_utf8);
+                    }
+                }
+                Mode::Template => {
+                    let Some((c, next)) = next_char(line, i) else {
+                        break;
+                    };
+                    if c == '\\' {
+                        i = skip_escaped(line, next);
+                    } else if c == '`' {
+                        self.mode = Mode::Code;
+                        i = next;
+                    } else if c == '$' && line[next..].starts_with('{') {
+                        self.brace += 1;
+                        self.interp.push(self.brace - 1);
+                        self.mode = Mode::Code;
+                        i = next + 1;
+                    } else {
+                        i = next;
+                    }
+                }
+                Mode::Code => {
+                    let Some((c, next)) = next_char(line, i) else {
+                        break;
+                    };
+                    if c == '/' && line[next..].starts_with('/') {
+                        break;
+                    }
+                    if c == '/' && line[next..].starts_with('*') {
+                        self.mode = Mode::Block;
+                        i = next + 1;
+                        continue;
+                    }
+                    if c == '"' {
+                        i = skip_string(line, next);
+                        continue;
+                    }
+                    if c == '\'' {
+                        i = skip_quote(line, next);
+                        continue;
+                    }
+                    if c == '`' {
+                        self.mode = Mode::Template;
+                        i = next;
+                        continue;
+                    }
+                    match c {
+                        '(' => self.paren += 1,
+                        ')' => self.paren = (self.paren - 1).max(0),
+                        '[' => self.bracket += 1,
+                        ']' => self.bracket = (self.bracket - 1).max(0),
+                        '{' => self.brace += 1,
+                        '}' => {
+                            self.brace = (self.brace - 1).max(0);
+                            if self.interp.last().copied() == Some(self.brace) {
+                                self.interp.pop();
+                                self.mode = Mode::Template;
+                            }
+                        }
+                        _ => {}
+                    }
+                    i = next;
+                }
+            }
+        }
+        // A template ends at the line, as the lexer reads it. An
+        // interpolation is code, so it may continue on the next line.
+        if self.mode == Mode::Template {
+            self.mode = Mode::Code;
+        }
+    }
+}
+
+fn next_char(line: &str, i: usize) -> Option<(char, usize)> {
+    let c = line[i..].chars().next()?;
+    Some((c, i + c.len_utf8()))
+}
+
+fn skip_escaped(line: &str, i: usize) -> usize {
+    let Some((c, next)) = next_char(line, i) else {
+        return i;
+    };
+    if c == 'u' && line[next..].starts_with('{') {
+        if let Some(end) = line[next..].find('}') {
+            return next + end + 1;
+        }
+    }
+    next
+}
+
+fn skip_string(line: &str, mut i: usize) -> usize {
+    while i < line.len() {
+        let Some((c, next)) = next_char(line, i) else {
+            return i;
+        };
+        if c == '\\' {
+            i = skip_escaped(line, next);
+            continue;
+        }
+        if c == '"' {
+            return next;
+        }
+        i = next;
+    }
+    i
+}
+
+/// A character literal or a type variable, from the character after `'`.
+fn skip_quote(line: &str, i: usize) -> usize {
+    let Some((first, after)) = next_char(line, i) else {
+        return i;
+    };
+    let second = next_char(line, after).map(|(c, _)| c);
+    if (first.is_alphabetic() || first == '_') && second != Some('\'') {
+        let mut j = after;
+        while let Some((c, next)) = next_char(line, j) {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                j = next;
+            } else {
+                break;
+            }
+        }
+        return j;
+    }
+    let j = if first == '\\' {
+        skip_escaped(line, after)
+    } else {
+        after
+    };
+    if line[j..].starts_with('\'') {
+        j + 1
+    } else {
+        j
+    }
+}
+
+fn ident_continue(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '\''
+}
+
+fn keyword_at(text: &str, keyword: &str) -> bool {
+    let Some(rest) = text.strip_prefix(keyword) else {
+        return false;
+    };
+    !rest.chars().next().is_some_and(ident_continue)
+}
+
+/// A declaration. `open` and `let` are statements of the function: the
+/// examples of one file share a module, and an `open` hoisted out of each
+/// of them would mix their names.
+fn is_item_start(text: &str) -> bool {
+    let text = text.trim_start();
+    if text.starts_with('@') {
+        return true;
+    }
+    const ITEM: &[&str] = &["type", "opaque", "impl", "module", "trait", "derive"];
+    if ITEM.iter().any(|keyword| keyword_at(text, keyword)) {
+        return true;
+    }
+    if keyword_at(text, "pub") {
+        let rest = text["pub".len()..].trim_start();
+        const PUB: &[&str] = &["type", "opaque", "impl", "module", "trait", "derive"];
+        return PUB.iter().any(|keyword| keyword_at(rest, keyword));
+    }
+    false
+}
+
+enum Preface {
+    Gap,
+    Item,
+    Statement,
+}
+
+/// What a line at depth zero starts, ignoring a comment around it.
+fn preface(line: &str) -> Preface {
+    let mut i = 0;
+    while i < line.len() {
+        let Some((c, next)) = next_char(line, i) else {
+            break;
+        };
+        if c.is_whitespace() {
+            i = next;
+            continue;
+        }
+        if c == '/' && line[next..].starts_with('/') {
+            return Preface::Gap;
+        }
+        if c == '/' && line[next..].starts_with('*') {
+            if let Some(end) = line[next + 1..].find("*/") {
+                i = next + 1 + end + 2;
+                continue;
+            }
+            return Preface::Gap;
+        }
+        return if is_item_start(&line[i..]) {
+            Preface::Item
+        } else {
+            Preface::Statement
+        };
+    }
+    Preface::Gap
+}
+
+/// The kind of each line. A declaration runs until its brackets close, so
+/// the `let` inside an `impl` stays with the `impl`.
+fn line_kinds(lines: &[(usize, &str)]) -> Vec<LineKind> {
+    let mut scan = Scan::default();
+    let mut leading = true;
+    let mut kinds = Vec::with_capacity(lines.len());
+    for (_, line) in lines {
+        if !leading {
+            kinds.push(LineKind::Statement);
+            continue;
+        }
+        if scan.inside() {
+            kinds.push(LineKind::Item);
+            scan.feed(line);
+            continue;
+        }
+        match preface(line) {
+            Preface::Gap => {
+                kinds.push(LineKind::Gap);
+                scan.feed(line);
+            }
+            Preface::Item => {
+                kinds.push(LineKind::Item);
+                scan.feed(line);
+            }
+            Preface::Statement => {
+                leading = false;
+                kinds.push(LineKind::Statement);
+            }
+        }
+    }
+    kinds
+}
+
+fn spaced(copy: &SourceFile, from: usize, to: usize) -> Vec<u8> {
+    copy.text().as_bytes()[from..to]
+        .iter()
+        .map(|&byte| match byte {
+            b'\n' | b'\r' => byte,
+            _ => b' ',
+        })
+        .collect()
+}
+
+/// Copies the lines of `kind` into `body`, which is spaces the width of
+/// the example. `items` keeps declarations and the gaps between them;
+/// the function keeps only its own lines. Either way a line stays at its
+/// own place, so a span in the parse is that place in the comment.
+fn write_lines(
+    body: &mut [u8],
+    comment_at: usize,
+    from: usize,
+    fence: &Fence,
+    kinds: &[LineKind],
+    items: bool,
+) {
+    for ((at, line), kind) in fence.lines.iter().zip(kinds) {
+        let keep = if items {
+            *kind != LineKind::Statement
+        } else {
+            *kind == LineKind::Statement
+        };
+        if !keep {
+            continue;
+        }
+        let at = comment_at + at - from;
+        body[at..at + line.len()].copy_from_slice(line.as_bytes());
+    }
+}
+
+/// Reports `diagnostics` that fall in the example, and a bracket the
+/// example leaves open as its own error. True when there was one.
+fn rejected(diagnostics: Vec<Diagnostic>, region: Span, out: &mut Examples) -> bool {
+    if diagnostics.is_empty() {
+        return false;
+    }
+    // An error at the braces put around the lines is about a bracket the
+    // lines leave open, or close without opening it.
+    let inside =
+        |d: &Diagnostic| region.start <= d.primary.span.start && d.primary.span.start < region.end;
+    let around = !diagnostics.iter().all(inside);
+    out.diagnostics
+        .extend(diagnostics.into_iter().filter(inside));
+    if around {
+        out.diagnostics.push(
+            Diagnostic::error(
+                "the brackets of this example do not pair up",
+                Span::new(region.end, region.end + 3),
+            )
+            .with_label("the example ends here")
+            .with_help(
+                "an example is the lines of a block: close every `(`, `[` and `{` that \
+                 it opens, and none that it does not",
+            ),
+        );
+    }
+    true
+}
+
 /// Adds the function of the example in `fence` to `out`, or says why it
 /// is not one.
 fn function(
@@ -248,47 +598,35 @@ fn function(
     let Some(start) = from.checked_sub(HEAD.len()) else {
         return;
     };
-    let mut body: Vec<u8> = copy.text().as_bytes()[from..to]
-        .iter()
-        .map(|&byte| match byte {
-            b'\n' | b'\r' => byte,
-            _ => b' ',
-        })
-        .collect();
-    for (at, line) in &fence.lines {
-        let at = comment_at + at - from;
-        body[at..at + line.len()].copy_from_slice(line.as_bytes());
-    }
+    let kinds = line_kinds(&fence.lines);
+    let has_item = kinds.contains(&LineKind::Item);
+    let region = Span::new(copy.base() + from as u32, copy.base() + to as u32);
+    let hoisted = if has_item {
+        let mut body = spaced(copy, from, to);
+        write_lines(&mut body, comment_at, from, fence, &kinds, true);
+        let Ok(body) = String::from_utf8(body) else {
+            return;
+        };
+        // The declarations have no `HEAD` in front: their spans are the
+        // comment's own bytes, not the function's shifted ones.
+        let source = SourceFile::with_base(copy.name(), body, copy.base() + from as u32);
+        let parsed = parse(&source);
+        if rejected(parsed.diagnostics, region, out) {
+            return;
+        }
+        parsed.module.items
+    } else {
+        Vec::new()
+    };
+    let mut body = spaced(copy, from, to);
+    write_lines(&mut body, comment_at, from, fence, &kinds, false);
     let Ok(body) = String::from_utf8(body) else {
         return;
     };
     let text = format!("{HEAD}{body}}}");
     let source = SourceFile::with_base(copy.name(), text, copy.base() + start as u32);
     let parsed = parse(&source);
-    if !parsed.diagnostics.is_empty() {
-        // An error at the braces put around the lines is about a bracket
-        // the lines leave open, or close without opening it: it is said
-        // in the example's own words.
-        let lines = Span::new(copy.base() + from as u32, copy.base() + to as u32);
-        let inside = |d: &Diagnostic| {
-            lines.start <= d.primary.span.start && d.primary.span.start < lines.end
-        };
-        let around = !parsed.diagnostics.iter().all(inside);
-        out.diagnostics
-            .extend(parsed.diagnostics.into_iter().filter(inside));
-        if around {
-            out.diagnostics.push(
-                Diagnostic::error(
-                    "the brackets of this example do not pair up",
-                    Span::new(lines.end, lines.end + 3),
-                )
-                .with_label("the example ends here")
-                .with_help(
-                    "an example is the lines of a block: close every `(`, `[` and `{` that \
-                     it opens, and none that it does not",
-                ),
-            );
-        }
+    if rejected(parsed.diagnostics, region, out) {
         return;
     }
     let mut items = parsed.module.items;
@@ -302,7 +640,8 @@ fn function(
                 .with_label("a `}` in it closes a block that it did not open")
                 .with_help(
                     "write the lines as inside a function: `let` for what the example needs, \
-                     then the expressions that must be `true`",
+                     then the expressions that must be `true`. A `type` or an `impl` goes \
+                     before those lines",
                 ),
         );
         return;
@@ -326,6 +665,7 @@ fn function(
             }
         }
     }
+    out.items.extend(hoisted);
     out.lines.extend(lines);
     out.items.push(item);
 }
@@ -395,5 +735,77 @@ mod tests {
         // A deeper heading stays in the section.
         let found = fences("/**\n## Examples\n### More\n```hex\ntrue\n```\n*/");
         assert!(found[0].examples);
+    }
+
+    fn parse_examples(text: &str) -> (SourceFile, Examples) {
+        let file = SourceFile::new("demo.hex", text);
+        let parsed = parse(&file);
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        let found = of_module(&file, &parsed.module, file.base(), "Demo");
+        (file, found)
+    }
+
+    #[test]
+    fn an_example_may_declare_a_type_before_its_lines() {
+        let (file, found) = parse_examples(
+            "/**\n## Examples\n\n```hex\ntype mode = | On | Off\nlet picked = On\n\
+             picked == On\n```\n*/\npub let flag = true\n",
+        );
+        assert!(found.diagnostics.is_empty(), "{:?}", found.diagnostics);
+        assert_eq!(found.items.len(), 2);
+        let ItemKind::Type(ty) = &found.items[0].kind else {
+            panic!("the type is an item, not a line of the function");
+        };
+        assert_eq!(file.slice(ty.defs[0].name.span), "mode");
+        assert_eq!(file.slice(found.lines[0]), "picked == On");
+    }
+
+    #[test]
+    fn a_declaration_keeps_its_brackets_and_the_lines_after_it() {
+        let (file, found) = parse_examples(
+            "/**\n## Examples\n\n```hex\n@deriving(\n  Eq,\n)\ntype marker = {n: int}\n\
+             impl Show for marker = {\n  let show = _ => \"{\"\n}\nlet m = {n: 1}\n\
+             m.n == 1\n```\n*/\npub let flag = true\n",
+        );
+        assert!(found.diagnostics.is_empty(), "{:?}", found.diagnostics);
+        assert_eq!(found.items.len(), 3);
+        assert!(file
+            .slice(found.items[0].decorators[0].span)
+            .starts_with("@deriving"));
+        assert!(matches!(found.items[1].kind, ItemKind::Impl { .. }));
+        assert_eq!(file.slice(found.lines[0]), "m.n == 1");
+    }
+
+    #[test]
+    fn open_stays_a_statement_of_the_function() {
+        let (_, found) = parse_examples(
+            "/**\n## Examples\n\n```hex\nopen M\nlet n = 1\nn == 1\n```\n*/\n\
+             pub let flag = true\n",
+        );
+        assert!(found.diagnostics.is_empty(), "{:?}", found.diagnostics);
+        assert_eq!(found.items.len(), 1);
+        let ItemKind::Let(binding) = &found.items[0].kind else {
+            panic!("open is not its own item");
+        };
+        let ExprKind::Function(function) = &binding.value.kind else {
+            panic!("the example is a function");
+        };
+        let ExprKind::Block(stmts) = &function.body.kind else {
+            panic!("the example is a block");
+        };
+        assert!(matches!(stmts[1].kind, StmtKind::Open(_)));
+    }
+
+    #[test]
+    fn a_type_after_a_statement_is_not_hoisted() {
+        let (_, found) = parse_examples(
+            "/**\n## Examples\n\n```hex\nlet n = 1\ntype mode = | On | Off\nn == 1\n```\n*/\n\
+             pub let flag = true\n",
+        );
+        assert!(!found.diagnostics.is_empty(), "{:?}", found.diagnostics);
+        assert!(found
+            .items
+            .iter()
+            .all(|item| !matches!(item.kind, ItemKind::Type(_))));
     }
 }

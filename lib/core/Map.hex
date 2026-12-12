@@ -266,6 +266,19 @@ m->Map.set("a", 2)
 m->Map.get("a") == Some(2)
 Map.size(m) == 1
 ```
+
+The table grows as entries are added, and a later `set` of the same key still replaces its value.
+
+```hex
+let mut grown = Map.make()
+// Enough entries that the table grows several times.
+for i in 0 to 180 { grown->Map.set(i, i) }
+Map.size(grown) == 181
+grown->Map.get(0) == Some(0)
+grown->Map.get(180) == Some(180)
+grown->Map.set(0, 7)
+grown->Map.get(0) == Some(7)
+```
 */
 @inout(0)
 pub let set: (t<'k, 'v>, 'k, 'v) => unit where 'k: Hash, 'k: Eq
@@ -305,6 +318,27 @@ let mut m = Map.fromEntries([("a", 1)])
 m->Map.delete("a") == true
 m->Map.delete("a") == false
 Map.size(m) == 0
+```
+
+Removed entries leave the others in place. Once the removed ones outnumber the entries left, the table is compacted.
+
+```hex
+let mut crowded = Map.make()
+for i in 0 to 11 { crowded->Map.set(i, i) }
+for i in 0 to 4 { crowded->Map.delete(i) }
+crowded->Map.set(100, 1)
+Map.size(crowded) == 8
+crowded->Map.get(100) == Some(1)
+crowded->Map.get(11) == Some(11)
+crowded->Map.get(0) == None
+
+let mut packed = Map.make()
+for i in 0 to 17 { packed->Map.set(i, i) }
+for i in 0 to 9 { packed->Map.delete(i) }
+Map.size(packed) == 8
+packed->Map.keys == [10, 11, 12, 13, 14, 15, 16, 17]
+packed->Map.get(9) == None
+packed->Map.get(10) == Some(10)
 ```
 */
 @inout(0)
@@ -346,6 +380,9 @@ pub let has = (map: t<'k, 'v>, key: 'k): bool where 'k: Hash, 'k: Eq => {
 
 ```hex
 Map.fromEntries([("b", 1), ("a", 2)])->Map.keys == ["b", "a"]
+let mut m = Map.fromEntries([("a", 1), ("b", 2), ("c", 3)])
+m->Map.delete("b")
+m->Map.keys == ["a", "c"]
 ```
 */
 pub let keys = (map: t<'k, 'v>): array<'k> => {
@@ -367,6 +404,9 @@ pub let keys = (map: t<'k, 'v>): array<'k> => {
 
 ```hex
 Map.fromEntries([("b", 1), ("a", 2)])->Map.values == [1, 2]
+let mut m = Map.fromEntries([("a", 1), ("b", 2), ("c", 3)])
+m->Map.delete("b")
+m->Map.values == [1, 3]
 ```
 */
 pub let values = (map: t<'k, 'v>): array<'v> => {
@@ -429,7 +469,7 @@ Map.size(Map.fromEntries([("a", 1), ("b", 2)])) == 2
 pub let size = (map: t<'k, 'v>): int => map.count
 
 /**
-`fromEntries(pairs)` returns a map of the `(key, value)` pairs. A later pair with the same key replaces the value and keeps the first one's place (`new Map(pairs)` in JS).
+`fromEntries(pairs)` returns a map of the `(key, value)` pairs. A later pair with the same key replaces the value and keeps the first one's place (`new Map(pairs)` in JS). Two maps are equal when they hold the same keys and values, whatever the insertion order; shown, they keep that order.
 
 ## Examples
 
@@ -437,6 +477,27 @@ pub let size = (map: t<'k, 'v>): int => map.count
 let m = Map.fromEntries([("a", 1), ("b", 2), ("a", 3)])
 Map.keys(m) == ["a", "b"]
 Map.get(m, "a") == Some(3)
+
+let left = Map.fromEntries([("a", 1), ("b", 2)])
+let right = Map.fromEntries([("b", 2), ("a", 1)])
+left == right
+let mut holed = Map.fromEntries([("b", 2), ("c", 9), ("a", 1)])
+holed->Map.delete("c")
+holed == left
+let mismatch = Map.fromEntries([("a", 1)]) == Map.fromEntries([("a", 2)])
+mismatch == false
+let shorter = Map.fromEntries([("a", 1)]) == Map.fromEntries([("a", 1), ("b", 2)])
+shorter == false
+Map.fromEntries([("b", 1), ("a", 0)]) < Map.fromEntries([("c", 1), ("a", 0)])
+let backwards = Map.fromEntries([("c", 1), ("a", 0)]) < Map.fromEntries([("b", 1), ("a", 0)])
+backwards == false
+
+let mut found = Map.make()
+found->Map.set(left, "same")
+found->Map.get(right) == Some("same")
+found->Map.get(holed) == Some("same")
+
+`${Map.fromEntries([(1, "a")])}` == "Map.fromEntries([(1, \"a\")])"
 ```
 */
 pub let fromEntries = (

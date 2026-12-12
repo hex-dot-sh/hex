@@ -65,6 +65,7 @@ let datetimeRaw: string => result<item, string>
 ```hex
 let e: Toml.parseError = {line: 2, column: 5, message: "expected a value"}
 Toml.message(e) == "invalid TOML at line 2, column 5: expected a value"
+`${e}` == "invalid TOML at line 2, column 5: expected a value"
 ```
 */
 pub let message = (e: parseError): string =>
@@ -95,33 +96,33 @@ let rec build = (items: array<item>, at: int): (node, int) =>
   | Clock(s) => (Moment(LocalTime(s)), at + 1)
   | Key(_) => (Fields([]), at + 1)
   | Array(n) => {
-      let mut xs = []
-      let mut next = at + 1
-      let mut left = n
-      while left > 0 {
-        let (x, after) = build(items, next)
-        xs->Array.push(x)
-        next = after
-        left = left - 1
-      }
-      (List(xs), next)
+    let mut xs = []
+    let mut next = at + 1
+    let mut left = n
+    while left > 0 {
+      let (x, after) = build(items, next)
+      xs->Array.push(x)
+      next = after
+      left = left - 1
     }
+    (List(xs), next)
+  }
   | Table(n) => {
-      let mut pairs = []
-      let mut next = at + 1
-      let mut left = n
-      while left > 0 {
-        let key = switch items[next] {
-        | Key(k) => k
-        | _ => ""
-        }
-        let (x, after) = build(items, next + 1)
-        pairs->Array.push((key, x))
-        next = after
-        left = left - 1
+    let mut pairs = []
+    let mut next = at + 1
+    let mut left = n
+    while left > 0 {
+      let key = switch items[next] {
+      | Key(k) => k
+      | _ => ""
       }
-      (Fields(pairs), next)
+      let (x, after) = build(items, next + 1)
+      pairs->Array.push((key, x))
+      next = after
+      left = left - 1
     }
+    (Fields(pairs), next)
+  }
   }
 
 /**
@@ -139,6 +140,17 @@ switch Toml.parse("name = \"hex\"\n[owner]\nage = 3\n") {
 | Error(_) => false
 }
 Toml.parse("name = ")->Result.isError == true
+switch Toml.parse("n = 1.5\nok = true\nwhen = 1979-05-27T07:32:00Z\nlocal = 1979-05-27T07:32:00\nday = 1979-05-27\nclock = 07:32:00\nxs = [1, 2]\n") {
+| Ok(doc) =>
+  doc->Toml.get("n")->Option.flatMap(Toml.asFloat) == Some(1.5) &&
+  doc->Toml.get("ok")->Option.flatMap(Toml.asBool) == Some(true) &&
+  doc->Toml.get("when")->Option.flatMap(Toml.asDatetime) == Some(Toml.OffsetDateTime("1979-05-27T07:32:00Z")) &&
+  doc->Toml.get("local")->Option.flatMap(Toml.asDatetime) == Some(Toml.LocalDateTime("1979-05-27T07:32:00")) &&
+  doc->Toml.get("day")->Option.flatMap(Toml.asDatetime) == Some(Toml.LocalDate("1979-05-27")) &&
+  doc->Toml.get("clock")->Option.flatMap(Toml.asDatetime) == Some(Toml.LocalTime("07:32:00")) &&
+  doc->Toml.get("xs")->Option.flatMap(Toml.asArray)->Option.map(Array.length) == Some(2)
+| Error(_) => false
+}
 ```
 */
 pub let parse = (text: string): result<t, parseError> => {
@@ -165,24 +177,23 @@ let rec flatten = (out: array<item>, node: node): array<item> =>
   | Moment(LocalDate(s)) => add(out, Day(s))
   | Moment(LocalTime(s)) => add(out, Clock(s))
   | List(xs) => {
-      let mut all = add(out, Array(Array.length(xs)))
-      for x in xs { all = flatten(all, x) }
-      all
-    }
+    let mut all = add(out, Array(Array.length(xs)))
+    for x in xs { all = flatten(all, x) }
+    all
+  }
   | Fields(pairs) => {
-      let mut all = add(out, Table(Array.length(pairs)))
-      for (key, x) in pairs {
-        all = flatten(add(all, Key(key)), x)
-      }
-      all
-    }
+    let mut all = add(out, Table(Array.length(pairs)))
+    for (key, x) in pairs { all = flatten(add(all, Key(key)), x) }
+    all
+  }
   }
 
 /**
 `stringify(toml)` writes a table as a TOML document, keys in the order of
 the table. The root must be a table (`NotATable` otherwise), and a table
 may not have one key twice (`DuplicateKey`). `parse` reads back what
-`stringify` writes.
+`stringify` writes. Shown, a table is that document and any other value is
+the text after `=`. A value that cannot be written shows as empty.
 
 ## Examples
 
@@ -190,6 +201,37 @@ may not have one key twice (`DuplicateKey`). `parse` reads back what
 let doc = Toml.table([("name", Toml.string("hex")), ("tags", Toml.array(["a", "b"], Toml.string))])
 Toml.stringify(doc) == Ok("name = \"hex\"\ntags = [\"a\", \"b\"]\n")
 Toml.stringify(Toml.int(1)) == Error(Toml.NotATable)
+`${Toml.NotATable}` == "a TOML document is a table, and this value is not"
+let twice = Toml.table([("name", Toml.int(1)), ("name", Toml.int(2))])
+Toml.stringify(twice) == Error(Toml.DuplicateKey("name"))
+`${Toml.DuplicateKey("name")}` == "the key \"name\" is in a table twice"
+`${twice}` == ""
+`${Toml.table([("name", Toml.string("hex"))])}` == "name = \"hex\"\n"
+`${Toml.int(1)}` == "1"
+`${Toml.array([twice], x => x)}` == ""
+switch (
+  Toml.datetime("1979-05-27T07:32:00Z"),
+  Toml.datetime("1979-05-27T07:32:00"),
+  Toml.datetime("1979-05-27"),
+  Toml.datetime("07:32:00"),
+) {
+| (Ok(when), Ok(local), Ok(day), Ok(clock)) =>
+  Toml.stringify(
+    Toml.table([
+      ("n", Toml.int(1)),
+      ("f", Toml.float(1.5)),
+      ("ok", Toml.bool(true)),
+      ("no", Toml.bool(false)),
+      ("when", when),
+      ("local", local),
+      ("day", day),
+      ("clock", clock),
+    ]),
+  ) == Ok(
+    "n = 1\nf = 1.5\nok = true\nno = false\nwhen = 1979-05-27T07:32:00Z\nlocal = 1979-05-27T07:32:00\nday = 1979-05-27\nclock = 07:32:00\n",
+  )
+| _ => false
+}
 ```
 */
 pub let stringify = (toml: t): result<string, stringifyError> =>
@@ -278,6 +320,18 @@ switch Toml.datetime("1979-05-27") {
 | Error(_) => false
 }
 Toml.datetime("1979-13-27")->Result.isError == true
+switch Toml.datetime("1979-05-27T07:32:00Z") {
+| Ok(d) => d->Toml.asDatetime == Some(Toml.OffsetDateTime("1979-05-27T07:32:00Z"))
+| Error(_) => false
+}
+switch Toml.datetime("1979-05-27 07:32:00") {
+| Ok(d) => d->Toml.asDatetime == Some(Toml.LocalDateTime("1979-05-27T07:32:00"))
+| Error(_) => false
+}
+switch Toml.datetime("07:32") {
+| Ok(d) => d->Toml.asDatetime == Some(Toml.LocalTime("07:32:00"))
+| Error(_) => false
+}
 ```
 */
 pub let datetime = (text: string): result<t, string> =>
@@ -328,12 +382,12 @@ Toml.int(1)->Toml.get("a")->Option.isNone == true
 pub let get = (toml: t, key: string): option<t> =>
   switch toml {
   | Fields(pairs) => {
-      let mut found = None
-      for (k, x) in pairs {
-        if found == None && k == key { found = Some(x) }
-      }
-      found
+    let mut found = None
+    for (k, x) in pairs {
+      if found == None && k == key { found = Some(x) }
     }
+    found
+  }
   | _ => None
   }
 
