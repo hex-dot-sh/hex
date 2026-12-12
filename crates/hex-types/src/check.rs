@@ -76,12 +76,14 @@ mod embed;
 mod flags;
 mod fuzz;
 pub mod lambdas;
+mod opens;
 mod reflect;
 mod schema;
 mod sql;
 mod wildcard;
 
 pub use embed::{Embed, EMBED_LIMIT};
+use opens::callee_name;
 pub use schema::{SchemaDialect, SchemaInfo};
 
 use crate::escape;
@@ -309,6 +311,7 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         rows_callees: HashSet::new(),
         embed_refs: Vec::new(),
         embed_callees: HashSet::new(),
+        open_uses: Vec::new(),
         pending: HashMap::new(),
         visiting: Vec::new(),
         frames: vec![Frame {
@@ -523,6 +526,10 @@ struct Checker<'a> {
     /// it is `embedBytes`), and the callees of their calls (T447).
     embed_refs: Vec<(Span, bool)>,
     embed_callees: HashSet<Span>,
+    /// The uses of a value from `open` that the file defines itself below
+    /// them, each with the code an error about it may be in: the name, or
+    /// the call it is the callee of (T449).
+    open_uses: Vec<(Span, Span)>,
     /// The records and variants of the `type` item being declared whose
     /// bodies are not read yet; a type spread reads its source first.
     pending: HashMap<DefId, TypeDef>,
@@ -674,6 +681,7 @@ impl Checker<'_> {
         self.check_flag_calls();
         self.check_rows_calls();
         self.check_embed_refs();
+        self.explain_opens();
         self.default_leftovers();
         if let Some(ty) = self.out.expected_at.take() {
             self.out.expected_at = Some(self.subst.resolve(&ty));
@@ -5581,6 +5589,7 @@ impl Checker<'_> {
                 if let Some(bytes) = self.embed_function(expr) {
                     self.embed_refs.push((expr.span, bytes));
                 }
+                self.note_open_use(callee_name(expr), expr.span);
                 self.name(path)
             }
             ExprKind::Constructor(path) => self.constructor(path, hint.as_ref()),
@@ -6286,6 +6295,7 @@ impl Checker<'_> {
             .map(|a| a.span)
             .collect();
         let call_hint = self.call_hint.take();
+        self.note_open_use(callee_name(callee), span);
         let fun = self.subst.represent(&callee_ty);
         let params = match &fun {
             Type::Fun(params, _) => Some(params.clone()),

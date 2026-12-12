@@ -498,6 +498,16 @@ pub struct Resolution {
     /// each file, by file: a missing case of a `switch` names its type
     /// beside it (D331 (2)).
     pub shared_ctor_names: HashMap<u32, HashSet<String>>,
+    /// The uses of a value that an `open` brought, by span, where the
+    /// scope defines its own value of that name further down (or the use
+    /// is inside that definition): the `open`'s path, and the span of the
+    /// own name. An error at such a use names both (T449, WEB12).
+    pub open_before_own: HashMap<Span, (OpenPath, Span)>,
+    /// The bare constructors that are the scope's own where an `open` also
+    /// brings constructors of the name, by span: those, and the path of
+    /// the last such `open`. A type error at such a use names the `open`
+    /// (T449, WEB7, D331 (2) (ii)).
+    pub ctor_shadowed: HashMap<Span, (Vec<DefId>, OpenPath)>,
     /// For completion: the offset in the main file that
     /// [`resolve_program_at`] probes, where the checker notes the expected
     /// type ([`crate::check::Checked::expected_at`]).
@@ -1174,6 +1184,13 @@ enum FileState {
     Missing,
 }
 
+/// The path of an `open`, as written: `Html.Css.Selector`.
+#[derive(Clone, Debug)]
+pub struct OpenPath {
+    pub span: Span,
+    pub text: String,
+}
+
 /// A name defined further down a file or block, for "defined later" errors.
 struct Later {
     ns: Ns,
@@ -1202,6 +1219,9 @@ struct Scope {
     opened_names: HashMap<DefId, u32>,
     /// How many `open`s this scope has seen.
     opens: u32,
+    /// The path of each `open` here, in order: that of number `n` is at
+    /// `n - 1`.
+    open_paths: Vec<OpenPath>,
     /// An `open` of a stdlib module here brings in names that are not known
     /// until T33.
     opened: bool,
@@ -1575,7 +1595,9 @@ impl<'a> Resolver<'a> {
     /// The constructors a bare `name` could be (D331 (2)): in the innermost
     /// scope that has one, the scope's own definitions, else those of its
     /// last `open`. More than one when two types share the name.
-    fn ctor_candidates(&self, name: &str) -> Vec<DefId> {
+    /// With them, the constructors of the name that an `open` brought and
+    /// the scope's own hide, and the path of the last such `open`.
+    fn ctor_candidates(&self, name: &str) -> (Vec<DefId>, Option<(Vec<DefId>, OpenPath)>) {
         for scope in self.scopes.iter().rev() {
             let mut found: Vec<DefId> = Vec::new();
             for (n, id) in &scope.constructors {
@@ -1590,21 +1612,41 @@ impl<'a> Resolver<'a> {
                 .filter(|id| !scope.opened_names.contains_key(id))
                 .collect();
             if !own.is_empty() {
-                return own;
+                return (own, shadowed_by(scope, &found));
             }
             let last = found.iter().map(|id| scope.opened_names[id]).max();
-            return found
+            let last = found
                 .into_iter()
                 .filter(|id| Some(scope.opened_names[id]) == last)
                 .collect();
+            return (last, None);
         }
-        Vec::new()
+        (Vec::new(), None)
+    }
+
+    /// Where the value `id`, found for a use of `name` at `span`, came from
+    /// an `open` while its scope defines its own `name` below the use, or
+    /// is defining it around the use: the span of the `open`'s path and of
+    /// the own name (T449).
+    fn open_before_own(&self, name: &str, id: DefId, span: Span) -> Option<(OpenPath, Span)> {
+        let scope = (self.scopes.iter().rev())
+            .find(|scope| scope.values.iter().any(|(n, i)| n == name && *i == id))?;
+        let seq = *scope.opened_names.get(&id)?;
+        let open = scope.open_paths.get(seq as usize - 1)?.clone();
+        let own = scope.later.iter().find(|l| {
+            let inside = l.item.start <= span.start && span.end <= l.item.end;
+            l.ns == Ns::Value && l.name == name && (l.span.start > span.start || inside)
+        })?;
+        Some((open, own.span))
     }
 
     /// Resolves a use of `name`, or reports why it cannot be found.
     fn use_name(&mut self, ns: Ns, name: &str, span: Span) {
         if ns == Ns::Constructor {
-            let candidates = self.ctor_candidates(name);
+            let (candidates, shadowed) = self.ctor_candidates(name);
+            if let Some(shadowed) = shadowed {
+                self.res.ctor_shadowed.insert(span, shadowed);
+            }
             match candidates.as_slice() {
                 [] => {
                     // Not visible here, or defined further down: an error
@@ -1632,6 +1674,11 @@ impl<'a> Resolver<'a> {
             Some(id) => {
                 if let Some(diagnostic) = self.test_item(id, ns, name, span) {
                     return self.report(diagnostic);
+                }
+                if ns == Ns::Value {
+                    if let Some(found) = self.open_before_own(name, id, span) {
+                        self.res.open_before_own.insert(span, found);
+                    }
                 }
                 self.res.uses.insert(span, id);
             }
@@ -4020,6 +4067,13 @@ impl<'a> Resolver<'a> {
         let seq = {
             let scope = self.scope();
             scope.opens += 1;
+            scope.open_paths.push(OpenPath {
+                span: path.span,
+                text: (path.segments.iter())
+                    .map(|s| s.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("."),
+            });
             scope.opens
         };
         for ns in [Ns::Value, Ns::Type, Ns::Constructor, Ns::Module] {
@@ -4975,6 +5029,17 @@ fn closes_function(file: &SourceFile, from: u32, to: u32) -> bool {
 }
 
 /// Whether `binding` binds a function, as in `let f = x => ...`.
+/// The constructors among `found` that an `open` of `scope` brought, and
+/// the path of the last such `open`, when there are any (T449).
+fn shadowed_by(scope: &Scope, found: &[DefId]) -> Option<(Vec<DefId>, OpenPath)> {
+    let opened: Vec<DefId> = (found.iter().copied())
+        .filter(|id| scope.opened_names.contains_key(id))
+        .collect();
+    let last = opened.iter().map(|id| scope.opened_names[id]).max()?;
+    let path = scope.open_paths.get(last as usize - 1)?.clone();
+    Some((opened, path))
+}
+
 fn is_function(binding: &Let) -> bool {
     matches!(binding.value.kind, ExprKind::Function(_))
 }

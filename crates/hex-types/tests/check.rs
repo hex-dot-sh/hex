@@ -3670,3 +3670,46 @@ let partly = Fs.embedBytes(...)
 "#
     ));
 }
+
+#[test]
+fn errors_around_open_name_both() {
+    // T449 (D322 item 7, WEB12): `open Html` brings `content`, and the
+    // file's own `content`, further down as in `site/web`'s pages, is not
+    // visible yet; the first error at the use names both. A `let` that
+    // calls its own name without `rec` gets the `open`'s too.
+    insta::assert_snapshot!(dump(
+        r#"open Html
+
+let page = (blocks: array<string>): array<Html.t> => content(~shift=0, blocks)
+
+let content = (~shift: int=-1, blocks: array<string>): array<Html.t> =>
+  blocks->Array.map(b => text(`${shift} ${b}`))
+
+let title = (t: string): string => title(t)
+"#
+    ));
+}
+
+#[test]
+fn errors_around_open_name_the_constructor_it_brings() {
+    // T449 (WEB7, D331 (2) (ii)): Aurelle's button opens
+    // `Html.Css.Selector` and has its own `Small`, which wins where no type
+    // is expected; a mismatch that expected the selector names the `open`
+    // and the way to write the other one.
+    insta::assert_snapshot!(dump(
+        r#"open Html.Css.Selector
+open Html.Css
+
+type size = Small | Regular | Roomy
+
+let sized = (s: size): string =>
+  switch s {
+  | Small => "au-btn--s"
+  | Regular => ""
+  | Roomy => "au-btn--l"
+  }
+
+let smallRule = (): rule => Small->rule({fontSize: Px(14)})
+"#
+    ));
+}

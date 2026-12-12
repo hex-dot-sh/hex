@@ -1,0 +1,66 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"open Html\n\nlet page = (blocks: array<string>): array<Html.t> => content(~shift=0, blocks)\n\nlet content = (~shift: int=-1, blocks: array<string>): array<Html.t> =>\n  blocks->Array.map(b => text(`${shift} ${b}`))\n\nlet title = (t: string): string => title(t)\n\"#)"
+---
+page: array<string> => array<Html.t>
+content: (~shift?: int, array<string>) => array<Html.t>
+title: string => string
+
+error: mismatched types
+ --> test.hex:3:72
+  |
+1 | open Html
+  |      ---- `content` comes from this `open`
+...
+3 | let page = (blocks: array<string>): array<Html.t> => content(~shift=0, blocks)
+  |                                                      ------- the parameter's type comes from here
+  |                                                                        ^^^^^^ expected `string`, found `array<string>`
+...
+5 | let content = (~shift: int=-1, blocks: array<string>): array<Html.t> =>
+  |     ------- this file's `content`, defined below the use
+  |
+  = help: `content` here is the one `open Html` brings: this file's `content` is visible only below its definition; move it above this use, or give it another name
+
+error: `content` has no parameter `~shift`
+ --> test.hex:3:63
+  |
+3 | let page = (blocks: array<string>): array<Html.t> => content(~shift=0, blocks)
+  |                                                               ^^^^^ unknown label
+  |
+  = help: `content` takes no labeled arguments; pass the value without `~shift=`
+
+error: mismatched types
+ --> test.hex:3:54
+  |
+3 | let page = (blocks: array<string>): array<Html.t> => content(~shift=0, blocks)
+  |                                     ------------- the return type is declared here
+  |                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^ expected `array<Html.t>`, found `Attr.t`
+
+error: mismatched types
+ --> test.hex:8:42
+  |
+1 | open Html
+  |      ---- `title` comes from this `open`
+...
+8 | let title = (t: string): string => title(t)
+  |     ----- this file's `title`, which does not see itself without `rec`
+  |                                    ----- the parameter's type comes from here
+  |                                          ^ expected `array<Attr.t>`, found `string`
+  |
+  = help: `title` here is the one `open Html` brings: a `let` sees its own name only with `let rec`; write `let rec title = ...` to call this file's
+
+error: this function takes 2 arguments, but 1 was given
+ --> test.hex:8:36
+  |
+8 | let title = (t: string): string => title(t)
+  |                                    ^^^^^^^^ 1 argument
+  |                                    ----- takes 2 arguments
+  |
+  = help: pass the missing arguments, or write `...` last for partial application
+
+error: mismatched types
+ --> test.hex:8:36
+  |
+8 | let title = (t: string): string => title(t)
+  |                          ------ the return type is declared here
+  |                                    ^^^^^^^^ expected `string`, found `Html.t`

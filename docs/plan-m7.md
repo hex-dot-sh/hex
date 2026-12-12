@@ -1918,7 +1918,7 @@ T447 checker dan build, T448 hanya `hex-cli`, T449 pesan checker.
     `cargo test --no-fail-fast` penuh lolos semua, termasuk
     `docs_site_builds`; tanpa codegen atau runtime, jadi tanpa guard
     benchmark dan tanpa cek Linux. Satu build debug, tanpa `--release`.
-- [ ] **T449: Pesan error di sekitar `open`** (D322 butir 7; WEB7,
+- [x] **T449: Pesan error di sekitar `open`** (D322 butir 7; WEB7,
   WEB12). Tanpa aturan baru: kalau sebuah nama yang dipakai datang dari
   `open` dan modul itu sendiri mendefinisikan nama yang sama lebih bawah
   di file, pesan errornya menyebut keduanya dengan barisnya (sekarang:
@@ -1927,6 +1927,26 @@ T447 checker dan build, T448 hanya `hex-cli`, T449 pesan checker.
   menyebut `open` yang membawanya. Kalau T404 mengubah aturannya,
   pesannya mengikuti. Test: snapshot untuk kedua kasus, diambil dari
   kode `site/web` yang menemukannya.
+
+  Catatan hasil (2026-12-12), hanya `hex-types` (`resolve.rs`,
+  `check/opens.rs`), tanpa aturan baru:
+  - **Nilai dari `open`:** resolver mencatat pemakaian nilai yang dibawa
+    `open` kalau scope yang sama mendefinisikan nama itu sendiri lebih
+    bawah, atau sedang mendefinisikannya di sekitar pemakaian (`let title
+    = ... title(t)` tanpa `rec`). Error pertama di panggilan itu (atau di
+    nama itu) diberi label di path `open` dan di nama milik file, dan
+    help-nya diganti: pindahkan definisinya ke atas atau beri nama lain,
+    atau `let rec` untuk kasus kedua. Error berikutnya di panggilan yang
+    sama tidak diubah.
+  - **Konstruktor:** sesudah T430 konstruktor milik file menang atas yang
+    dari `open` (D331 (2) (ii)), jadi tabrakannya tidak lagi error. Yang
+    tersisa adalah tempat tanpa tipe yang diharapkan (`Small->rule(...)`,
+    `id(Small)`): "mismatched types" yang mengharapkan tipe konstruktor
+    dari `open` sekarang menunjuk `open` itu dan menyarankan
+    `Html.Css.Selector.Small`.
+  - **Test:** dua snapshot checker dengan kode dari `site/web`
+    (`content(~shift=...)` di halaman) dan Aurelle (`Small` di
+    `button.hex`).
 
 ### F7. Replikasi di atas Turso (D312)
 

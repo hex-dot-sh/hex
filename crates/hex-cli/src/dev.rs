@@ -510,7 +510,10 @@ mod tests {
             "{beside:?}"
         );
         std::fs::write(dir.join("net/http.hex"), "let b = 333\n").unwrap();
-        assert_eq!(snapshot_dev(std::slice::from_ref(&dir), &[], &[], false), beside);
+        assert_eq!(
+            snapshot_dev(std::slice::from_ref(&dir), &[], &[], false),
+            beside
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
