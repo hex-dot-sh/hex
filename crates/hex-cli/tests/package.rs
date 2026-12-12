@@ -4967,8 +4967,13 @@ fn test_modules_are_only_in_test_files() {
                 "src/main.hex",
                 &program(
                     "  Test.equal(Store.size, 2)\n  Test.equal(Fuzz.seed, 7)\n  \
-                     Lib.Timing.run(() => ())\n",
+                     Lib.Timing.run(() => ())\n  Use.run()\n",
                 ),
+            ),
+            (
+                "src/Use.hex",
+                "pub let run = (): unit => {\n  \
+                 let _ = Formal.verify(~init=0, ~actions=[1], ~step=(n, _) => Ok(n))\n}\n",
             ),
             (
                 "src/Store.hex",
@@ -4987,9 +4992,21 @@ fn test_modules_are_only_in_test_files() {
     let (status, stdout, tested) = hex_in(&app, &["test"]);
     assert_eq!((status, stdout.as_str()), (Some(1), ""), "{tested}");
     let lib = root.path().join("lib");
-    let built = built
-        .replace(&lib.canonicalize().unwrap().display().to_string(), "<lib>")
-        .replace(&lib.display().to_string(), "<lib>");
+    let hide = |text: String| {
+        text.replace(&lib.canonicalize().unwrap().display().to_string(), "<lib>")
+            .replace(&lib.display().to_string(), "<lib>")
+    };
+    let (built, tested) = (hide(built), hide(tested));
+    // FV32: the same words as `hex build`, for `Test`, `Bench` and `Formal`.
+    for message in [
+        "`Test` is only available in `.test.hex` files",
+        "`Bench` is only available in `.test.hex` files",
+        "`Formal` is only available in `.test.hex` files",
+        "move the code that uses `Formal` to a test file: `Use.test.hex` holds the tests of `Use.hex`",
+    ] {
+        assert!(built.contains(message), "{message}\n{built}");
+        assert!(tested.contains(message), "{message}\n{tested}");
+    }
     insta::assert_snapshot!(format!("{built}\n{tested}"));
 }
 

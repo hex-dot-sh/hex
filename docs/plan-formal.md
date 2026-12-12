@@ -2288,10 +2288,25 @@ terdalam tiap bug.
   - **Cek:** `cargo test` penuh di macOS (67 suite, 1.331 lolos),
     `cargo fmt`, `cargo clippy`.
   - **Untuk Damaera:** pertanyaan 4 menunggu jawaban produk.
-- [ ] **FV32: `hex test` menolak `Formal` di file biasa,** seperti `hex
+- [x] **FV32: `hex test` menolak `Formal` di file biasa,** seperti `hex
   build` (dan `Test`, `Bench`, `Fuzz`, yang sama celahnya). Bukti: file
   `Use.hex` yang memanggil `Formal.verify` lolos `hex test`, ditolak
   `hex build`. Cek: snapshot pesan yang sama dengan `hex build`.
+
+  Catatan hasil FV32 (2026-12-12): `hex test` hanya menyusun modul yang
+  punya `.test.hex` atau contoh di doc comment, jadi `Use.hex` yang
+  hanya dijangkau dari `src/main.hex` tidak pernah dimuat. `build_tests`
+  kini juga menyusun program dari `src/main.hex` (loader yang sama) dan
+  mencetak diagnostik `outside_tests` untuk file yang belum ada di
+  resolusi test; file yang sudah disusun test dilaporkan sekali. Berkas
+  itu tidak masuk binary test. `hex verify` memakai `build_tests`, jadi
+  sama. Spec stdlib §7 satu kalimat. Test: `Use.hex` (`Formal.verify`)
+  dipanggil dari `main` di `test_modules_are_only_in_test_files`; pesan
+  `Test`, `Bench` dan `Formal` sama dengan `hex build` (jalur `./src`
+  dan `src` sudah berbeda sebelumnya); pengganti `<lib>` juga pada
+  stderr test.
+  - **Cek:** `cargo fmt`, `cargo clippy -p hex-cli`, `cargo test` penuh
+    di macOS (67 suite, 1.333 lolos, 2 diabaikan).
 - [x] **FV33: Run yang hijau tidak mencetak masalah yang diharapkan**
   (D340 (b)). Bukti: 1.127 baris untuk `ok prototype 2 tests`. Cek:
   `hex test` contoh-mail yang lolos mencetak baris ringkasan `Formal`

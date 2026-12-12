@@ -719,7 +719,7 @@ let onboard = (url: string): result<unit, Sql.sqlError> => {
 
 ## 7. Testing
 
-Testing follows Go: test files sit beside the code, functions are found by name, and `hex test` runs everything. `Test`, `Bench`, `Fuzz`, `Formal` and `PageTest` exist only in test files; naming one elsewhere is an error. Tests run in parallel by default, because data races cannot compile.
+Testing follows Go: test files sit beside the code, functions are found by name, and `hex test` runs everything. `Test`, `Bench`, `Fuzz`, `Formal` and `PageTest` exist only in test files; naming one elsewhere is an error. `hex test` checks that in the program too, from `src/main.hex`, as `hex build` does, so a module or a dependency the tests never reach is still an error. Tests run in parallel by default, because data races cannot compile.
 
 | Name prefix | Signature | Runs as |
 | --- | --- | --- |
