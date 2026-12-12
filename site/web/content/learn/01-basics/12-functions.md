@@ -105,6 +105,38 @@ error: this function takes 2 arguments, but 1 was given
   = help: pass the missing arguments, or write `...` last for partial application
 ```
 
+## Functions are values
+
+A function is a value like any other. It can be passed to another function, and a function can give one back. A short function with no name, written in place, is common as an argument.
+
+```hex
+let twice = (f: int => int, x: int): int => f(f(x))
+
+let makeAdder = (n: int): (int => int) => x => x + n
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log([1, 2, 3]->Array.map(x => x * 2))
+  Console.log(twice(x => x + 3, 10))
+  let factor = 3
+  let times = n => n * factor
+  Console.log(times(5))
+  let add5 = makeAdder(5)
+  Console.log(add5(1))
+  Ok()
+}
+```
+
+```text
+[2, 4, 6]
+16
+15
+6
+```
+
+- `x => x * 2` is a function with one parameter. With two or more, or none, write the parentheses: `(a, b) => a + b`, `() => "hi"`.
+- `int => int` is the type of a function from an `int` to an `int`.
+- `times` uses `factor`, which is outside it. A function keeps the values it uses, so `makeAdder(5)` gives a function that still has its `5`.
+
 ## A function that calls itself
 
 A function can use its own name only if it is made with `let rec`. Two functions that call each other are joined with `and`.
