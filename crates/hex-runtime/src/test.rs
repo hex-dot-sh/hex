@@ -406,15 +406,19 @@ struct Options {
     /// `-coverprofile`: where a program built with `-cover` writes its
     /// counters (T164).
     coverprofile: Option<String>,
-    /// `-verify page` or `-verify json`: the program runs for `hex
-    /// verify`, as [`VERIFY_PAGE`] or [`VERIFY_JSON`].
+    /// `-verify page`, `-verify json` or `-verify html`: the program runs
+    /// for `hex verify`, as [`VERIFY_PAGE`], [`VERIFY_JSON`] or
+    /// [`VERIFY_HTML`].
     verify: i64,
 }
 
-/// What `-verify` asks for: the page of each model check, or one JSON
-/// document. Model checks read it with `Test.verifyMode`; 0 is `hex test`.
+/// What `-verify` asks for: the page of each model check, one JSON
+/// document, or static HTML written by the program itself. Model checks
+/// read it with `Test.verifyMode`; 0 is `hex test`. `html` is not a mode
+/// they read: the pages are files, and a failure is a test failure.
 const VERIFY_PAGE: i64 = 1;
 const VERIFY_JSON: i64 = 2;
+const VERIFY_HTML: i64 = 3;
 
 static VERIFY: AtomicI64 = AtomicI64::new(0);
 
@@ -441,6 +445,7 @@ fn options() -> Options {
             "-verify" => {
                 options.verify = match args.next().as_deref() {
                     Some("json") => VERIFY_JSON,
+                    Some("html") => VERIFY_HTML,
                     _ => VERIFY_PAGE,
                 }
             }
@@ -542,6 +547,14 @@ pub extern "C" fn hex_test_main() -> i32 {
     }
     crate::scope::park_until(|| left.load(Ordering::Acquire) == 0);
     drop(waiter.lock().unwrap_or_else(|e| e.into_inner()));
+    if options.verify == VERIFY_HTML {
+        release_fuzzes(fuzzes);
+        // The pages are files. A report with a problem, or a check that
+        // failed, is a failure of the one test that wrote them.
+        let (text, failed, _) = failures(&cases, false);
+        crate::io::write_stderr(text.as_bytes());
+        return i32::from(failed > 0);
+    }
     if options.verify != 0 {
         release_fuzzes(fuzzes);
         return documents(&options, &cases);

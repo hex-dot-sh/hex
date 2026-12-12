@@ -1,0 +1,585 @@
+// FormalHtml (stdlib §7, D267 (r), FV28): the static pages of
+// `hex verify --html <folder>`. Only the program that command builds
+// loads this module. It runs each model check once and writes one
+// self-contained HTML file per check, plus `index.html`. A file is the
+// spec page as HTML, and the graph the run stored, so a link opens a
+// stored state and nothing calls `step`. A world of more than 35,000
+// stored states is the page without that graph.
+
+// A model check whose page is written.
+type ready = {
+  readyTitle: string,
+  readyPage: string,
+  readyGraph: Formal.staticGraph,
+  readyProblems: int,
+  readySummary: string,
+}
+
+// A model check, before its report is computed.
+pub(package) opaque type check = {
+  checkName: string,
+  checkAt: string,
+  checkRun: () => ready,
+}
+
+// A model check as the index lists it.
+type listed = {
+  listedSlug: string,
+  listedName: string,
+  listedModule: string,
+  listedReady: result<ready, string>,
+}
+
+// What the compiler starts from.
+pub(package) let models = (): array<check> => []
+
+// The model check `name` at `at`, which returns the report of `f`.
+pub(package) let add = (
+  all: array<check>,
+  name: string,
+  f: () => Formal.report<'s, 'a, 'e>,
+  at: string,
+): array<check> where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
+  let run = (): ready => {
+    let r = f()
+    let done: ready = {
+      readyTitle: Formal.titleOf(r, name, at),
+      readyPage: Formal.page(r, ~title=Formal.titleOf(r, name, at)),
+      readyGraph: Formal.explored(r),
+      readyProblems: Formal.problemCount(r),
+      readySummary: Formal.summaryOf(r),
+    }
+    done
+  }
+  let one: check = {checkName: name, checkAt: at, checkRun: run}
+  all->Array.concat([one])
+}
+
+// The cells of a Markdown table row. A `\|` in a cell is a `|`.
+let splitCells = (line: string): array<string> => {
+  let mut cells = []
+  let mut buf = []
+  let mut i = if line->String.startsWith("|") { 1 } else { 0 }
+  let n = String.length(line)
+  while i < n {
+    let c = line->String.slice(i, i + 1)
+    let escaped = c == "\\" && line->String.slice(i + 1, i + 2) == "|"
+    if escaped {
+      buf->Array.push("|")
+      i = i + 2
+    } else if c == "|" {
+      cells->Array.push(buf->Array.join("")->String.trim)
+      buf = []
+      i = i + 1
+    } else {
+      buf->Array.push(c)
+      i = i + 1
+    }
+  }
+  if !line->String.endsWith("|") {
+    cells->Array.push(buf->Array.join("")->String.trim)
+  }
+  cells
+}
+
+// A separator row of a Markdown table: `|---|---|`.
+let separator = (cells: array<string>): bool => {
+  if cells->Array.length == 0 {
+    false
+  } else {
+    let mut dashes = true
+    for cell in cells {
+      let n = String.length(cell)
+      if n == 0 { dashes = false }
+      for k in 0 to n - 1 {
+        let c = cell->String.slice(k, k + 1)
+        if c != "-" && c != ":" && c != " " { dashes = false }
+      }
+    }
+    dashes
+  }
+}
+
+// `**bold**` in a line of the page, as `Formal.page` writes a note.
+let rich = (line: string): array<Html.t> => {
+  let parts = line->String.split("**")
+  let mut out = []
+  for (k, part) in parts->Array.entries {
+    if part != "" {
+      let node = if k % 2 == 1 {
+        Html.strong([], [Html.text(part)])
+      } else {
+        Html.text(part)
+      }
+      out->Array.push(node)
+    }
+  }
+  out
+}
+
+let tableOf = (rows: array<array<string>>): Html.t => {
+  if rows->Array.length == 0 {
+    Html.table([], [])
+  } else {
+    let head = Html.tr(
+      [],
+      rows[0]->Array.map(cell => Html.th([], [Html.text(cell)])),
+    )
+    let mut body = []
+    for i in 1 to rows->Array.length - 1 {
+      let row = Html.tr(
+        [],
+        rows[i]->Array.map(cell => Html.td([], [Html.text(cell)])),
+      )
+      body->Array.push(row)
+    }
+    Html.table([], [Html.thead([], [head]), Html.tbody([], body)])
+  }
+}
+
+// The Markdown of `Formal.page` as HTML. The second value says a diagram
+// was written, which is the only reason to ask the network for mermaid.
+let render = (markdown: string): (array<Html.t>, bool) => {
+  let lines = markdown->String.split("\n")
+  let mut out = []
+  let mut mermaid = false
+  let mut i = 0
+  let n = lines->Array.length
+  while i < n {
+    let line = lines[i]
+    if line->String.startsWith("```") {
+      let kind = line->String.slice(3, String.length(line))
+      i = i + 1
+      let mut body = []
+      while i < n && lines[i] != "```" {
+        body->Array.push(lines[i])
+        i = i + 1
+      }
+      if i < n { i = i + 1 }
+      let text = body->Array.join("\n")
+      let cls = if kind == "mermaid" {
+        mermaid = true
+        [Html.class("mermaid")]
+      } else {
+        []
+      }
+      out->Array.push(Html.pre(cls, [Html.text(text)]))
+    } else if line->String.startsWith("|") {
+      let mut rows = []
+      while i < n && lines[i]->String.startsWith("|") {
+        let cells = splitCells(lines[i])
+        if !separator(cells) { rows->Array.push(cells) }
+        i = i + 1
+      }
+      out->Array.push(tableOf(rows))
+    } else if line->String.startsWith("### ") {
+      let text = line->String.slice(4, String.length(line))
+      out->Array.push(Html.h3([], [Html.text(text)]))
+      i = i + 1
+    } else if line->String.startsWith("## ") {
+      let text = line->String.slice(3, String.length(line))
+      out->Array.push(Html.h2([], [Html.text(text)]))
+      i = i + 1
+    } else if line->String.startsWith("# ") {
+      let text = line->String.slice(2, String.length(line))
+      out->Array.push(Html.h1([], [Html.text(text)]))
+      i = i + 1
+    } else if line->String.startsWith("- ") {
+      let mut items = []
+      while i < n && lines[i]->String.startsWith("- ") {
+        let text = lines[i]->String.slice(2, String.length(lines[i]))
+        items->Array.push(Html.li([], [Html.text(text)]))
+        i = i + 1
+      }
+      out->Array.push(Html.ul([], items))
+    } else if line != "" {
+      out->Array.push(Html.p([], rich(line)))
+      i = i + 1
+    } else {
+      i = i + 1
+    }
+  }
+  (out, mermaid)
+}
+
+let style = [
+  ":root { color-scheme: light dark;",
+  "--fg: #1a1a1a; --bg: #fff; --dim: #5c6570;",
+  "--line: #d5dbe3; --soft: #f4f6f8; --link: #0b57d0; }",
+  "@media (prefers-color-scheme: dark) {",
+  ":root { --fg: #e8eaed; --bg: #1b1d21; --dim: #9aa0a6;",
+  "--line: #3c4043; --soft: #282a2d; --link: #8ab4f8; } }",
+  "body { margin: 0 auto; max-width: 52rem; padding: 1.25rem;",
+  "font: 16px/1.5 system-ui, sans-serif;",
+  "color: var(--fg); background: var(--bg); }",
+  "a { color: var(--link); }",
+  ".dim { color: var(--dim); }",
+  "table { border-collapse: collapse; }",
+  "td, th { text-align: left; vertical-align: top;",
+  "padding: .25rem .75rem .25rem 0;",
+  "border-bottom: 1px solid var(--line); }",
+  "pre { background: var(--soft); padding: .5rem .75rem;",
+  "overflow-x: auto; }",
+  "#explored .state { display: none; }",
+  "#explored .state:target { display: block; }",
+  "#explored:not(:has(.state:target)) #s-0 { display: block; }",
+  "a.action, span.action { display: inline-block;",
+  "margin: .15rem .35rem .15rem 0; padding: .1rem .5rem;",
+  "border: 1px solid var(--line); border-radius: .4rem;",
+  "text-decoration: none; }",
+  "a.action { background: var(--soft); }",
+  ".rejected, .panicked, .unstored { color: var(--dim); }",
+  "nav.top { margin-bottom: 1rem; }",
+  "ul.models { list-style: none; padding: 0; }",
+  "ul.models li { margin: .75rem 0; }",
+]
+->Array.join("\n")
+
+// The one request a page with a diagram makes (D267 (t)). Without the
+// network the diagram stays the Mermaid text.
+let mermaidScript = [
+  "import mermaid from \"https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs\";",
+  "const dark = window.matchMedia(\"(prefers-color-scheme: dark)\").matches;",
+  "mermaid.initialize({startOnLoad: true, theme: dark ? \"dark\" : \"default\"});",
+]
+->Array.join("\n")
+
+let pageTitle = (title: string): string =>
+  switch Env.get("HEX_VERIFY_HTML_NAME") {
+  | Some(name) => `${title} - ${name}`
+  | None => title
+  }
+
+let document = (title: string, body: array<Html.t>, diagram: bool): string => {
+  let mut head = [
+    Html.meta([Html.charset("utf-8")]),
+    Html.meta(
+      [
+        Html.name("viewport"),
+        Html.content("width=device-width, initial-scale=1"),
+      ],
+    ),
+    Html.title([], [Html.text(pageTitle(title))]),
+    Html.style([], [Html.text(style)]),
+  ]
+  if diagram {
+    head
+    ->Array.push(
+      Html.script([Attr.type_("module")], [Html.text(mermaidScript)]),
+    )
+  }
+  Html.html([Html.lang("en")], [Html.head([], head), Html.body([], body)])
+  ->Html.toString
+}
+
+let problemsOf = (n: int): string =>
+  if n == 0 {
+    "no problems"
+  } else if n == 1 {
+    "1 problem"
+  } else {
+    `${n} problems`
+  }
+
+// What one action of state `from` shows. A stored state is a link in
+// this file; nothing else is, because `step` is not called.
+let actionOf = (edge: Formal.staticEdge): Html.t => {
+  let name = edge.staticAction
+  if edge.staticDest >= 0 {
+    let went = if edge.staticDetail == "" {
+      ""
+    } else {
+      ` to ${edge.staticDetail}`
+    }
+    Html.a(
+      [Html.class("action"), Html.href(`#s-${edge.staticDest}`)],
+      [Html.text(`${name}${went}`)],
+    )
+  } else if edge.staticDest == -1 {
+    Html.span(
+      [Html.class("action rejected")],
+      [Html.text(`${name} rejected: ${edge.staticDetail}`)],
+    )
+  } else if edge.staticDest == -3 {
+    let why = if edge.staticDetail == "" {
+      ""
+    } else {
+      `: ${edge.staticDetail}`
+    }
+    Html.span(
+      [Html.class("action panicked")],
+      [Html.text(`${name} panicked${why}`)],
+    )
+  } else {
+    Html.span(
+      [Html.class("action unstored")],
+      [Html.text(`${name} accepted, to a state this run did not store`)],
+    )
+  }
+}
+
+let stateOf = (
+  node: Formal.staticNode,
+  i: int,
+  edges: array<Formal.staticEdge>,
+): Html.t => {
+  let mut head = [`state ${i}`, `depth ${node.staticDepth}`]
+  if node.staticParent >= 0 { head->Array.push(`reached by ${node.staticVia}`) }
+  let mut body = [
+    Html.p([Html.class("dim")], [Html.text(head->Array.join(" · "))]),
+  ]
+  if node.staticParent >= 0 {
+    body
+    ->Array.push(
+      Html.p(
+        [],
+        [Html.a([Html.href(`#s-${node.staticParent}`)], [Html.text("back")])],
+      ),
+    )
+  }
+  if node.staticStatus != "" {
+    body->Array.push(Html.p([], [Html.text(`status ${node.staticStatus}`)]))
+  }
+  body->Array.push(Html.pre([], [Html.text(node.staticState)]))
+  if node.staticExpanded {
+    let mut actions = []
+    for edge in edges { actions->Array.push(actionOf(edge)) }
+    body->Array.push(Html.div([], actions))
+  } else {
+    body
+    ->Array.push(
+      Html.p(
+        [Html.class("dim")],
+        [Html.text("Checked, not expanded: its actions were not tried.")],
+      ),
+    )
+  }
+  Html.section([Html.class("state"), Html.id(`s-${i}`)], body)
+}
+
+// The explored graph, or the line that says it does not fit.
+let graphOf = (g: Formal.staticGraph): Html.t => {
+  let mut body = [Html.h2([], [Html.text("Explored graph")])]
+  if !g.staticFits {
+    let note = [
+      `The explored graph has ${g.staticStates} states.`,
+      "A static page includes it for a world of at most 35,000 states,",
+      "which fits in one file; a larger one does not.",
+    ]
+    ->Array.join(" ")
+    body->Array.push(Html.p([], [Html.text(note)]))
+  } else if g.staticNodes->Array.length == 0 {
+    body->Array.push(Html.p([], [Html.text("This run stored no state.")]))
+  } else {
+    let note = [
+      "Each state this run stored.",
+      "An accepted action opens the stored state it reached.",
+      "This file does not call step.",
+    ]
+    ->Array.join(" ")
+    body->Array.push(Html.p([Html.class("dim")], [Html.text(note)]))
+    if g.staticSymmetry {
+      body
+      ->Array.push(
+        Html.p(
+          [Html.class("dim")],
+          [
+            Html.text(
+              "Up to ~symmetry: each state stands for every state of its key.",
+            ),
+          ],
+        ),
+      )
+    }
+    let mut at = 0
+    let edges = g.staticEdges
+    let total = edges->Array.length
+    for (i, node) in g.staticNodes->Array.entries {
+      let mut mine = []
+      while at < total && edges[at].staticFrom == i {
+        mine->Array.push(edges[at])
+        at = at + 1
+      }
+      body->Array.push(stateOf(node, i, mine))
+    }
+  }
+  Html.section([Html.id("explored")], body)
+}
+
+let modelFile = (ready: ready): string => {
+  let (spec, diagram) = render(ready.readyPage)
+  let body =
+    [
+      Html.nav(
+        [Html.class("top")],
+        [Html.a([Html.href("index.html")], [Html.text("Models")])],
+      ),
+    ]
+    ->Array.concat(spec)
+    ->Array.concat([graphOf(ready.readyGraph)])
+  document(ready.readyTitle, body, diagram)
+}
+
+let failedFile = (name: string, why: string): string =>
+  document(
+    name,
+    [
+      Html.nav(
+        [Html.class("top")],
+        [Html.a([Html.href("index.html")], [Html.text("Models")])],
+      ),
+      Html.h1([], [Html.text(name)]),
+      Html.p([], [Html.text("unavailable")]),
+      Html.pre([], [Html.text(why)]),
+    ],
+    false,
+  )
+
+let indexFile = (all: array<listed>): string => {
+  let mut items = []
+  for l in all {
+    let item = switch l.listedReady {
+    | Ok(r) =>
+      Html.li(
+        [],
+        [
+          Html.a(
+            [Html.href(`${l.listedSlug}.html`)],
+            [Html.text(r.readyTitle)],
+          ),
+          Html.p(
+            [Html.class("dim")],
+            [
+              Html.text(
+                `${l.listedModule} · ${l.listedName} · ${problemsOf(r.readyProblems)}`,
+              ),
+            ],
+          ),
+          Html.p([Html.class("dim")], [Html.text(r.readySummary)]),
+        ],
+      )
+    | Error(_) =>
+      Html.li(
+        [],
+        [
+          Html.a(
+            [Html.href(`${l.listedSlug}.html`)],
+            [Html.text(l.listedName)],
+          ),
+          Html.p([Html.class("dim")], [Html.text("unavailable")]),
+        ],
+      )
+    }
+    items->Array.push(item)
+  }
+  document(
+    "Models",
+    [
+      Html.h1([], [Html.text("Models")]),
+      Html.p(
+        [Html.class("dim")],
+        [
+          Html.text(
+            "Each file is one model check: its spec page, and the graph that check stored.",
+          ),
+        ],
+      ),
+      Html.ul([Html.class("models")], items),
+    ],
+    false,
+  )
+}
+
+let whyOf = (e: Fs.fsError): string =>
+  switch e {
+  | Fs.NotFound(path) => `not found: ${path}`
+  | Fs.PermissionDenied(path) => `permission denied: ${path}`
+  | Fs.Other(text) => text
+  }
+
+let write = (path: string, text: string): bool =>
+  switch Fs.writeText(path, text) {
+  | Ok(_) => true
+  | Error(e) => {
+    Console.error(`hex verify: cannot write ${path}: ${whyOf(e)}`)
+    false
+  }
+  }
+
+// The name of each model check in its file: its function's name, or the
+// module and the name when two modules have a check of that name.
+let slugs = (all: array<check>): array<string> => all->Array.map((c: check) => {
+  let same = all->Array.filter((o: check) => o.checkName == c.checkName)
+  if same->Array.length > 1 {
+    `${Formal.moduleAt(c.checkAt)}.${c.checkName}`
+  } else {
+    c.checkName
+  }
+})
+
+// Writes the folder and fails the test when a report has a problem or a
+// check failed, so `hex verify` exits 1, as it does for the Markdown.
+let writeAll = (dir: string, all: array<check>): unit => {
+  let names = slugs(all)
+  let mut list: array<listed> = []
+  let mut problems = 0
+  let mut failed = 0
+  let mut wrote = true
+  for (k, c) in all->Array.entries {
+    let slot: Shared.t<option<ready>> = Shared.make(None)
+    Test.run(c.checkName, () => {
+      let done = c.checkRun()
+      let _ = Shared.update(slot, _ => Some(done))
+    })
+    let failure = Test.subtestFailure(c.checkName)
+    let got = switch Shared.get(slot) {
+    | Some(r) if failure == "" => Ok(r)
+    | _ => {
+      let why = if failure == "" { "it gave no report" } else { failure }
+      Console.error(
+        `hex verify: ${c.checkName} (${c.checkAt}) is unavailable: ${why}`,
+      )
+      failed = failed + 1
+      Error(why)
+    }
+    }
+    let slug = names[k]
+    let text = switch got {
+    | Ok(r) => {
+      if r.readyProblems > 0 { problems = problems + 1 }
+      modelFile(r)
+    }
+    | Error(why) => failedFile(c.checkName, why)
+    }
+    if !write(Path.join([dir, `${slug}.html`]), text) { wrote = false }
+    let one: listed = {
+      listedSlug: slug,
+      listedName: c.checkName,
+      listedModule: Formal.moduleAt(c.checkAt),
+      listedReady: got,
+    }
+    list->Array.push(one)
+  }
+  if !write(Path.join([dir, "index.html"]), indexFile(list)) { wrote = false }
+  let n = list->Array.length
+  let what = if n == 1 { "1 model check" } else { `${n} model checks` }
+  Console.error(`hex verify: wrote ${what} to ${dir}`)
+  let mut bits = []
+  if !wrote { bits->Array.push("a page could not be written") }
+  if problems > 0 { bits->Array.push(`${problems} with problems`) }
+  if failed > 0 { bits->Array.push(`${failed} failed`) }
+  if bits->Array.length > 0 { Test.error(bits->Array.join(", ")) }
+}
+
+// Registers the test that writes the folder `HEX_VERIFY_HTML` names.
+pub(package) let serve = (all: array<check>): unit =>
+  Test.registerUnit("pages", () => {
+    switch Env.get("HEX_VERIFY_HTML") {
+    | Some(dir) =>
+      switch Fs.mkdir(dir, ~recursive=true) {
+      | Ok(_) => writeAll(dir, all)
+      | Error(e) => Test.error(`hex verify: cannot create ${dir}: ${whyOf(e)}`)
+      }
+    | None => Test.error("hex verify --html did not say which folder to write")
+    }
+  })

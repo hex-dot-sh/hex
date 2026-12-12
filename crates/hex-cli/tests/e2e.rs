@@ -1123,6 +1123,19 @@ fn command_line_errors() {
         (vec!["prof", "-o"], "`-o` needs a file"),
         (vec!["prof", "a.hex", "b.hex"], "give one file"),
         (vec!["verify", "--fast"], "unknown argument `--fast`"),
+        (vec!["verify", "--html"], "`--html` needs a folder"),
+        (
+            vec!["verify", "--html", "--json"],
+            "`--html` needs a folder",
+        ),
+        (
+            vec!["verify", "--html", "out", "--json"],
+            "`--html` writes a folder: give it without `--json` or `--play`",
+        ),
+        (
+            vec!["verify", "--play", "--html", "out"],
+            "`--html` writes a folder: give it without `--json` or `--play`",
+        ),
         (
             vec!["verify", "--play", "--json"],
             "`--play` serves pages and `--json` writes a document",

@@ -2106,10 +2106,39 @@ Cara kerjanya (D267 (r) sampai (t)):
     digulir di dalam panel; (4) bagian aksi pemain masih dikelompokkan
     per konstruktor terluar (`Browser 5/34`); celah (3) sampai (5) FV27
     tetap.
-- [ ] **FV28: Halaman statis** (`hex verify --html <folder>`): halaman
+- [x] **FV28: Halaman statis** (`hex verify --html <folder>`): halaman
   spec sebagai HTML, dan graf yang sudah dijelajah supaya bisa diklik
   di dalam batasnya tanpa server. Hanya untuk dunia kecil (35 ribu
   keadaan muat, 1,9 juta tidak). Menyusul, kalau diminta (D267 (r)).
+
+  Catatan hasil FV28 (2026-12-12): `hex verify --html <folder>` menulis
+  `index.html` dan satu berkas per pemeriksaan model (`<fungsi>.html`,
+  atau `Modul.fungsi` kalau dua modul berbagi nama). Berkasnya halaman
+  `Formal.page` sebagai HTML, lalu graf yang run simpan: tiap keadaan,
+  dan tiap aksi yang dicoba pada keadaan yang diperluas. Aksi yang
+  diterima tautan ke keadaan tersimpan (`#s-N` di berkas yang sama);
+  yang ditolak menampilkan errornya; keadaan yang tidak diperluas
+  berkata begitu dan tidak punya aksi. Membuka berkas dan mengikuti
+  tautan tidak memanggil `step` dan tidak butuh server: yang bisa
+  dibuka salinan graf yang run simpan. Lebih dari 35.000 keadaan
+  tersimpan: halamannya tetap, grafnya tidak, dengan kalimat yang
+  menyebut jumlahnya. Diagram tetap `mermaid.js` dari CDN, seperti
+  pemain; tabel dan graf tidak butuh jaringan. Status 1 kalau laporan
+  punya masalah atau pemeriksaan gagal, dan berkas yang sempat dihitung
+  tetap ditulis. Modulnya `FormalHtml`, hanya dimuat build `--html`.
+  - **Test:** `hex_verify_html_writes_the_page_and_the_explored_graph`
+    (pintu: spec, tabel, tautan `#s-N` ke keadaan yang ada, status 0),
+    `hex_verify_html_writes_a_broken_model_and_an_unavailable_check`
+    (status 1, halaman masalah, pemeriksaan yang gagal disebut
+    unavailable), dan
+    `hex_verify_html_omits_a_graph_past_thirty_five_thousand_states`
+    (rantai 35.001 keadaan: kalimat batas, tanpa `#s-0`).
+  - **Cek:** `cargo fmt`, `cargo clippy`, `cargo test` penuh di macOS.
+    Satu gagal, `formal_follow_finds_where_a_system_differs_from_its_model`:
+    `hex fmt` sempat merapikan tanda tangan fungsi yang tidak terkait,
+    jadi nomor baris panic-nya bergeser. Rapikan itu dikembalikan;
+    snapshot tidak berubah. Tes itu dan tes `--html` dijalankan ulang,
+    lolos. `bench/check.sh --stats-only` tanpa regresi.
 - [x] **FV29: Tata letak pemain seperti Quint Studio.** Diminta Damaera
   (2026-12-05: "uinya kalau bisa dimiripin dengan ui nya quint.sh,
   layoutnya aja, bukan themenya"), sesudah melihat video demo di
@@ -2712,10 +2741,10 @@ terdalam tiap bug.
     format dan seluruh `formal` dijalankan ulang, lolos), `cargo fmt`,
     `cargo clippy`.
 
-**FV28 tidak dikerjakan sekarang.** Pemain lewat server sudah jalan
-untuk 387 ribu keadaan, dan model nyata terkecil yang berguna (233 ribu
-keadaan di 10 langkah, 56 ribu dengan simetri) jauh di atas "35 ribu
-muat" yang dibayangkan FV28. Tetap menyusul kalau diminta.
+**FV28 selesai** (2026-12-12). Model nyata terkecil yang berguna (233
+ribu keadaan di 10 langkah, 56 ribu dengan simetri) tetap di atas batas
+35 ribu keadaan halaman statis, jadi pemain lewat server yang dipakai
+untuk model itu. Halaman statis untuk dunia yang muat di satu berkas.
 
 ## Temuan dari sketsa
 
@@ -2997,14 +3026,11 @@ yang sama (hitungan sama); `Formal.symmetric` jalan tanpa masalah
   yang direplikasi). Dibicarakan 2026-11-29; state tetap di database.
 - **Aplikasi grafis** seperti Quint Studio, di luar pemain di F6
   (D267 (q)). Halaman spec adalah teks dari `hex verify`.
-- **Keluaran HTML** (`hex verify --html`): tidak dulu (Damaera,
-  2026-12-01); pada 2026-12-04 Damaera meminta pemain yang bisa diklik
-  direncanakan, dan itu sekarang F6: server dulu, halaman statis
-  (FV28) menyusul kalau diminta (D267 (q) sampai (t)). Diagram tetap
-  teks Mermaid dari `Formal.diagram`, yang
-  dibaca GitHub, editor dan alat lain. Kalau nanti diinginkan,
-  halamannya mudah dengan `Html`; yang perlu diputuskan adalah cara
-  menggambar grafnya (`mermaid.js` dari CDN, disertakan di `hex`, atau
-  tata letak sendiri ke SVG).
+- **Menggambar diagram tanpa jaringan.** `hex verify --html` (FV28,
+  2026-12-12) menulis halaman spec dan graf yang sudah dijelajah;
+  diagramnya tetap `mermaid.js` dari CDN, seperti pemain (D267 (t)).
+  Menyertakan `mermaid.js` di `hex`, atau tata letak sendiri ke SVG,
+  tetap di luar. Teks Mermaid dari `Formal.diagram` tetap bisa dibaca
+  GitHub, editor dan alat lain.
 - **Modul AI di dalam Hex.** AI tinggal di luar, dan memakai keluaran
   `hex verify` dan `hex test`.

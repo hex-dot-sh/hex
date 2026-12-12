@@ -44,7 +44,8 @@ Usage:
   hex dev [<file.hex>] [-- args...]   Run, and rebuild and restart on every save
   hex test [-p <member>] [-v] [-run <pattern>]
                                      Run the package's tests
-  hex verify [--json] [<Module>...]  Write the spec pages of the model checks
+  hex verify [--json | --html <dir>] [<Module>...]
+                                     Write the spec pages of the model checks
   hex db generate|migrate|push       Write and run the migrations of schemas
   hex prof [<file.hex>] [-- args...]  Profile a program: time, allocations, copies
   hex doc                            Write HTML docs to target/doc/

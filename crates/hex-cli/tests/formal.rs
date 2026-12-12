@@ -1932,6 +1932,124 @@ fn hex_verify_shows_what_was_expected() {
 }
 
 #[test]
+fn hex_verify_html_writes_the_page_and_the_explored_graph() {
+    // FV28, D267 (r): one file per model check, the spec page as HTML,
+    // and links that stay inside the graph the run stored.
+    let tests = format!("{WORLD}{VERIFY_DOOR}");
+    let dir = package(
+        "formal-html",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", DOOR),
+            ("src/door.test.hex", &tests),
+        ],
+    );
+    let run = hex_verify(&dir, &["--html", "site"]);
+    assert_eq!(run.status, 0, "{}\n{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr
+            .contains("hex verify: wrote 2 model checks to site"),
+        "{}",
+        run.stderr
+    );
+    let index = std::fs::read_to_string(dir.join("site/index.html")).unwrap();
+    assert!(index.contains("href=\"verifyDoor.html\""), "{index}");
+    assert!(
+        index.contains("href=\"verifyDoorWithoutAStatus.html\""),
+        "{index}"
+    );
+    assert!(index.contains("no problems"), "{index}");
+    let page = std::fs::read_to_string(dir.join("site/verifyDoor.html")).unwrap();
+    assert!(page.starts_with("<!DOCTYPE html>"), "{page}");
+    for want in [
+        ">Door<",
+        "a locked door is shut",
+        "holds",
+        "stateDiagram-v2",
+        "id=\"s-0\"",
+        "id=\"explored\"",
+        "rejected:",
+        "cdn.jsdelivr.net",
+        "does not call step",
+    ] {
+        assert!(page.contains(want), "{want} missing:\n{page}");
+    }
+    assert!(!page.contains("---"), "{page}");
+    let mut linked = false;
+    let mut rest = page.as_str();
+    while let Some(at) = rest.find("href=\"#s-") {
+        let tail = &rest[at + "href=\"#s-".len()..];
+        let id: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+        assert!(!id.is_empty(), "{page}");
+        assert!(
+            page.contains(&format!("id=\"s-{id}\"")),
+            "link to missing state {id}"
+        );
+        linked = true;
+        rest = &tail[id.len()..];
+    }
+    assert!(linked, "{page}");
+    let bounded = std::fs::read_to_string(dir.join("site/verifyDoorWithoutAStatus.html")).unwrap();
+    assert!(bounded.contains("Not complete"), "{bounded}");
+    assert!(bounded.contains("id=\"s-0\""), "{bounded}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hex_verify_html_writes_a_broken_model_and_an_unavailable_check() {
+    let dir = package(
+        "formal-html-lock",
+        &[
+            ("src/main.hex", MAIN),
+            ("src/door.hex", DOOR),
+            ("src/lock.test.hex", VERIFY_LOCK),
+        ],
+    );
+    let run = hex_verify(&dir, &["--html", "site"]);
+    assert_eq!(run.status, 1, "{}\n{}", run.stdout, run.stderr);
+    assert!(run.stderr.contains("is unavailable:"), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("1 with problems, 1 failed"),
+        "{}",
+        run.stderr
+    );
+    let page = std::fs::read_to_string(dir.join("site/verifyBuggyLock.html")).unwrap();
+    assert!(page.contains("broken"), "{page}");
+    assert!(page.contains("id=\"s-0\""), "{page}");
+    let missing = std::fs::read_to_string(dir.join("site/verifyChecksItsReport.html")).unwrap();
+    assert!(missing.contains("unavailable"), "{missing}");
+    let index = std::fs::read_to_string(dir.join("site/index.html")).unwrap();
+    assert!(index.contains("unavailable"), "{index}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hex_verify_html_omits_a_graph_past_thirty_five_thousand_states() {
+    // 35,000 stored states fit in the file; 35,001 do not (FV28).
+    let src = r#"
+let verifyChain = () =>
+  Formal.verify(
+    ~init=0,
+    ~actions=[0],
+    ~step=(n, _) => Ok(n + 1),
+    ~within=n => n < 35000,
+    ~title="Chain",
+  )
+"#;
+    let dir = package(
+        "formal-html-chain",
+        &[("src/main.hex", MAIN), ("src/chain.test.hex", src)],
+    );
+    let run = hex_verify(&dir, &["--html", "site"]);
+    assert_eq!(run.status, 0, "{}\n{}", run.stdout, run.stderr);
+    let page = std::fs::read_to_string(dir.join("site/verifyChain.html")).unwrap();
+    assert!(page.contains("at most 35,000 states"), "{page}");
+    assert!(page.contains("35001 states"), "{page}");
+    assert!(!page.contains("id=\"s-0\""), "{page}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn hex_verify_play_serves_a_player_of_each_model_check() {
     // FV23, D267 (r), (s): the player calls the real `step` on every page,
     // and the trace is in the URL.

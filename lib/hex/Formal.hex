@@ -4990,6 +4990,113 @@ let verdict = (r: result<bool, string>): string =>
   | Error(e) => `panicked: ${e}`
   }
 
+// How many stored states a static page includes the graph of. One file
+// holds 35,000; it does not hold 1.9 million (FV28, D267 (r)).
+let staticLimit = 35000
+
+// One stored state of that graph. `staticVia` is the action that reached
+// it, "" for the first, and `staticParent` is -1 there.
+pub(package) type staticNode = {
+  staticState: string,
+  staticStatus: string,
+  staticDepth: int,
+  staticParent: int,
+  staticVia: string,
+  staticExpanded: bool,
+}
+
+// One action tried on `staticFrom`. `staticDest` is the stored state it
+// reached, -1 when rejected, -2 when accepted to a state the run did not
+// store, and -3 when `step` or `~canon` panicked.
+pub(package) type staticEdge = {
+  staticFrom: int,
+  staticAction: string,
+  staticDest: int,
+  staticDetail: string,
+}
+
+// The graph a static page can hold. Above `staticLimit`, `staticFits` is
+// false and the nodes and edges are empty, so the actions are not tried
+// again: that is the limit.
+pub(package) type staticGraph = {
+  staticFits: bool,
+  staticStates: int,
+  staticSymmetry: bool,
+  staticNodes: array<staticNode>,
+  staticEdges: array<staticEdge>,
+}
+
+// The states `verify` stored, and every action it tried on one it
+// expanded, for `hex verify --html`. An accepted action points at the
+// stored state, which with `~symmetry` is the one kept for that key.
+pub(package) let explored = (
+  r: report<'s, 'a, 'e>,
+): staticGraph where 's: Hash, 's: Eq, 's: Show, 'a: Show, 'e: Show => {
+  let w = r.world
+  let n = w.visits->Array.length
+  let symmetry = w.symmetry->Option.isSome
+  let empty: staticGraph = {
+    staticFits: n <= staticLimit,
+    staticStates: n,
+    staticSymmetry: symmetry,
+    staticNodes: [],
+    staticEdges: [],
+  }
+  if n > staticLimit {
+    empty
+  } else {
+    let blank = (_s: 's): string => ""
+    let asking = switch r.givenStatus {
+    | Some(f) => Some(f)
+    | None => Some(blank)
+    }
+    let g = graphOf(w, true, asking, None)
+    let mut nodes = []
+    let mut edges = []
+    for i in 0 to n - 1 {
+      let v = w.visits[i]
+      let via = if v.via < 0 {
+        ""
+      } else {
+        `${w.actions[v.via]}`
+      }
+      let status = switch r.givenStatus {
+      | Some(f) => statusNow(f, v.state)
+      | None => ""
+      }
+      let node: staticNode = {
+        staticState: `${v.state}`,
+        staticStatus: status,
+        staticDepth: v.depth,
+        staticParent: v.parent,
+        staticVia: via,
+        staticExpanded: g.expanded[i],
+      }
+      nodes->Array.push(node)
+      if g.expanded[i] {
+        let mut e = g.first[i]
+        let upto = g.first[i + 1]
+        while e < upto {
+          let detail = if e < g.text->Array.length {
+            g.text[e]
+          } else {
+            ""
+          }
+          let edge: staticEdge = {
+            staticFrom: i,
+            staticAction: `${w.actions[g.action[e]]}`,
+            staticDest: g.dest[e],
+            staticDetail: detail,
+          }
+          edges->Array.push(edge)
+          e = e + 1
+        }
+      }
+    }
+    {...empty, staticNodes: nodes, staticEdges: edges}
+  }
+}
+
 // Replays `trace`, positions in `~actions`, from `~init` through `step`
 // as it returns states: `~canon` is not applied, so the player follows
 // what the code does, not what the search stored.
