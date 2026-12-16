@@ -49,6 +49,7 @@ Usage:
   hex verify [--json] [<Module>...]  Write the spec pages of the model checks
   hex db generate|migrate|push       Write and run the migrations of schemas
   hex api openapi [-o <file>]        Write the OpenAPI document of a route contract
+  hex api ts [-o <file>]             Write a TypeScript client of a route contract
   hex prof [<file.hex>] [-- args...]  Profile a program: time, allocations, copies
   hex doc                            Write HTML docs to target/doc/
   hex publish --registry <dir>       Write this package to a local registry

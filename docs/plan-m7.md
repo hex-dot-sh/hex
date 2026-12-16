@@ -1743,10 +1743,41 @@ tugasnya, bukan ditebak.
     sebagai dev-dependency, salinan rusak yang ditolak, dan pesan untuk
     paket tanpa kontrak atau dengan dua), snapshot error checker. Debug
     dan release memberi dokumen yang sama.
-- [ ] **T428: `hex api ts`.** Tipe TypeScript dan klien `fetch` kecil
+- [x] **T428: `hex api ts`.** Tipe TypeScript dan klien `fetch` kecil
   untuk route berkontrak, dari skema yang sama dengan T427. Test: `Test.golden`; keluaran dicek dengan
   `tsc --noEmit` di mesin yang punya `tsc`, dan dilewati dengan pesan
   di mesin yang tidak.
+  - **Hasil (2026-12-16):** `hex api ts [-p] [-o] [--contract]` memakai
+    langkah yang sama dengan `openapi` (build `main` buatan, jalankan),
+    lalu menerjemahkan dokumen OpenAPI-nya ke TypeScript di Rust
+    (`crates/hex-cli/src/api/typescript.rs`, dengan pembaca JSON kecil
+    yang menjaga urutan kunci). Jadi aturan JSON dan skema tetap satu
+    tempat, di `Http.Schema` dalam Hex; yang di Rust hanya pemetaan skema
+    ke tipe (`$ref` ke nama komponen dalam Pascal case, `const`/`enum` ke
+    literal, `oneOf`/`anyOf` ke union, `prefixItems` ke tuple,
+    `additionalProperties` ke `Record`, `{}` ke `unknown`). Tanpa `-o`
+    ke stdout, seperti `openapi` (pertanyaan D330 yang tersisa).
+  - **Klien:** `Result<T, E>`, `CallError` (`transport`, `status`,
+    `decode`, seperti `Http.callError`), tipe `Client` dan
+    `createClient(baseUrl, fetchFn = globalThis.fetch)`: satu fungsi per
+    operasi, parameter sebagai satu objek (opsional kalau semua
+    parameternya opsional) lalu body; jawaban `result` kembali utuh di
+    dalam `ok: true`, error-nya body 422; 422 yang bukan JSON adalah
+    `status`. Path dengan `encodeURIComponent`, query dengan
+    `URLSearchParams` (`+` dibaca sebagai spasi oleh
+    `Url.SearchParams`). Nama yang dipakai file itu sendiri (`Result`,
+    `Client`, `Array`, ...) tidak diambil komponen; bentrok diberi angka.
+  - **Test:** bukan `Test.golden`, karena generatornya di Rust:
+    `tests/api.rs` mencocokkan keluaran dengan
+    `tests/openapi/client.ts` (juga lewat `-o`), menjalankan `tsc
+    --noEmit --strict --exactOptionalPropertyTypes` atas klien dan
+    program yang memakainya, dan atas salinan yang salah yang harus
+    ditolak; `tsc` dicari di PATH lalu di `editors/vscode/node_modules`,
+    dan test-nya dilewati dengan pesan kalau tidak ada. Satu paket lagi
+    dengan `option`, `Map.t`, `Json.t`, `i128`, variant dengan tuple dan
+    record, kunci yang bukan identifier dan `oneOf` angka (snapshot).
+    Percobaan sekali dengan node dan `fetch` tiruan: 200, 422 sebagai
+    error route, 422 bukan JSON, 404, JSON rusak, dan transport.
 
 ### F6. Konstruktor (D260 (C), D276 (C))
 

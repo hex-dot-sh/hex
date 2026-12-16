@@ -295,7 +295,7 @@ let add = Html.form([Htmx.request(Routes.AddTodo)], [])
 
 ### Route contracts
 
-A contract is a record type with `@deriving(Http.Contract)` that names the routes of a variant with `@routes` and gives each of them its answer: a table of types, beside the routes and apart from them (D143, D330; `hex api ts` is not built yet). Below, it is a member `contract` of a workspace, which the server `api` and the client `web` both depend on.
+A contract is a record type with `@deriving(Http.Contract)` that names the routes of a variant with `@routes` and gives each of them its answer: a table of types, beside the routes and apart from them (D143, D330). Below, it is a member `contract` of a workspace, which the server `api` and the client `web` both depend on.
 
 ```rescript
 // contract/src/Api.hex
@@ -337,7 +337,7 @@ hex api openapi --contract Api      # in a package with more than one contract
 ```
 
 - **`hex api openapi [-p <member>] [-o <file>]`** builds the package with a `main` of its own that prints the document, and runs it: OpenAPI 3.1 as JSON, on standard output unless `-o` names a file. Paths and parameters come from the routes, the `requestBody` and the answer with 200 from the contract, and an answer that is a `result` adds its 422 with its error's schema; the schemas are in `components`, named after their types: a type `t` after its module (`Note`), and two types of one name with their modules (`Note.tag`, `Todo.tag`; `self.moduleName`, D347). A route without a contract is not in the document. The title and version are the package's; the document is what `Http.Contract.openapi(witness, ~title, ~version)` writes, indented.
-- **`hex api ts [-p <member>] [-o <file>]`** (not built yet) writes one `.ts` file from the same schemas: their types, and `createClient(baseUrl, fetch?)` with one function per field of the contract.
+- **`hex api ts [-p <member>] [-o <file>]`** writes one TypeScript file from the same document, on standard output unless `-o` names a file: a type for each schema of `components`, named after it in Pascal case (`Note.tag` is `NoteTag`), and `createClient(baseUrl, fetch?)` with one function per field of the contract. A function takes the route's parameters as one object, then its body, as `Http.client` does, and gives a promise of `Result<answer, CallError>`, where `Result<T, E>` is `{ok: true, value: T} | {ok: false, error: E}` and `CallError` is `Http.callError` (`kind` `"transport"`, `"status"` or `"decode"`); an answer that is a `result` comes back whole inside `ok: true`, its error being the body of a 422.
 - **`--contract <Module>`** chooses the contract in a package that has more than one.
 
 ### HTML pages

@@ -1,5 +1,6 @@
-//! `hex api openapi`: the OpenAPI 3.1 document of a route contract (D330,
-//! D347, T427).
+//! `hex api openapi` and `hex api ts`: the OpenAPI 3.1 document of a
+//! route contract, and a TypeScript client of it (D330, D347, T427,
+//! T428).
 //!
 //! The document is written in Hex, by `Http.Contract.openapi`. The
 //! command checks the package, with every module of its `src/`, to find
@@ -7,6 +8,7 @@
 //! those of the packages it uses), builds the package with a `main` of
 //! its own that prints the document of the one chosen, runs it, and
 //! writes what it printed, indented, to standard output or to a file.
+//! `ts` writes the client from that document instead (`typescript`).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -19,12 +21,15 @@ use crate::cli::{self, FAILED};
 use crate::package;
 use crate::workspace::{self, Plan};
 
-const USAGE: &str = "hex api openapi [-p <member>] [-o <file>] [--contract <Module>]";
+mod typescript;
+
+const USAGE: &str = "hex api openapi|ts [-p <member>] [-o <file>] [--contract <Module>]";
 
 pub const HELP: &str = "\
-hex api - write the document of a route contract
+hex api - write the document or the client of a route contract
 
 Usage: hex api openapi [-p <member>] [-o <file>] [--contract <Module>]
+       hex api ts [-p <member>] [-o <file>] [--contract <Module>]
 
 Writes the OpenAPI 3.1 document of the package's route contract, the type
 with `@deriving(Http.Contract)`, as JSON: paths and parameters from its
@@ -40,6 +45,13 @@ the member `contract` of a workspace that `api` and `web` depend on.
 The command builds the package with a `main` of its own that prints the
 document, and runs it.
 
+`ts` writes a TypeScript client from the same document: a type for each
+schema of `components`, named after it in Pascal case (`Note.tag` is
+`NoteTag`), and `createClient(baseUrl, fetch?)` with one function per
+field of the contract, which takes the route's parameters, then its body,
+and gives a `Result` with the answer or a `CallError`, as `Http.client`
+does in Hex.
+
 Options:
   -o <file>             Write the document to <file> rather than to
                         standard output
@@ -53,9 +65,12 @@ pub fn run(args: &[String]) -> ExitCode {
         return cli::help(HELP);
     }
     match args.first().map(String::as_str) {
-        Some("openapi") => openapi(&args[1..]),
-        Some(other) => usage(&format!("unknown subcommand `{other}`; it is `openapi`")),
-        None => usage("name what to write: `openapi`"),
+        Some("openapi") => write(Kind::OpenApi, &args[1..]),
+        Some("ts") => write(Kind::TypeScript, &args[1..]),
+        Some(other) => usage(&format!(
+            "unknown subcommand `{other}`; it is `openapi` or `ts`"
+        )),
+        None => usage("name what to write: `openapi` or `ts`"),
     }
 }
 
@@ -63,13 +78,21 @@ fn usage(message: &str) -> ExitCode {
     cli::usage_error("api", message, USAGE)
 }
 
+/// What the command writes.
+#[derive(Clone, Copy)]
+enum Kind {
+    OpenApi,
+    TypeScript,
+}
+
 /// What the command line asks for, once `-p` is taken out.
 struct Wanted {
+    kind: Kind,
     output: Option<PathBuf>,
     contract: Option<String>,
 }
 
-fn openapi(args: &[String]) -> ExitCode {
+fn write(kind: Kind, args: &[String]) -> ExitCode {
     let plan = match workspace::plan("api", args, false) {
         Ok(plan) => plan,
         Err(status) => return status,
@@ -84,6 +107,7 @@ fn openapi(args: &[String]) -> ExitCode {
         }
     };
     let mut wanted = Wanted {
+        kind,
         output: None,
         contract: None,
     };
@@ -185,7 +209,20 @@ fn here(wanted: &Wanted) -> ExitCode {
         eprintln!("hex api: the program that writes the document failed");
         return ExitCode::from(FAILED);
     }
-    let document = indented(String::from_utf8_lossy(&ran.stdout).trim());
+    let printed = String::from_utf8_lossy(&ran.stdout);
+    let document = match wanted.kind {
+        Kind::OpenApi => indented(printed.trim()),
+        Kind::TypeScript => match typescript::parse(printed.trim()) {
+            Ok(json) => {
+                let client = typescript::client(&json, &chosen.path, name, &version);
+                client.trim_end().to_string()
+            }
+            Err(problem) => {
+                eprintln!("hex api: the document does not read as JSON: {problem}");
+                return ExitCode::from(FAILED);
+            }
+        },
+    };
     match &wanted.output {
         None => {
             println!("{document}");

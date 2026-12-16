@@ -2,6 +2,8 @@
 //! `tests/openapi`, checked against `tests/openapi/openapi.json` and
 //! against the official OpenAPI 3.1 schema in `tests/testdata/openapi-3.1`,
 //! and what the command says when a package has no contract or several.
+//! `hex api ts` (T428): its client, checked against
+//! `tests/openapi/client.ts` and with `tsc --noEmit` where `tsc` is.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -202,14 +204,14 @@ fn the_command_says_which_contract_to_choose() {
     assert_eq!(out.status.code(), Some(2));
     insta::assert_snapshot!(text(&out.stderr), @r"
     hex api: `p` has 2 contracts, in `Admin`, `Public`: choose one with `--contract <Module>`
-    usage: hex api openapi [-p <member>] [-o <file>] [--contract <Module>]
+    usage: hex api openapi|ts [-p <member>] [-o <file>] [--contract <Module>]
     run `hex api --help` for more
     ");
     let out = hex(&["api", "openapi", "--contract", "Nope"], dir);
     assert_eq!(out.status.code(), Some(2));
     insta::assert_snapshot!(text(&out.stderr), @r"
     hex api: no contract in a module `Nope`; the contracts are in `Admin`, `Public`
-    usage: hex api openapi [-p <member>] [-o <file>] [--contract <Module>]
+    usage: hex api openapi|ts [-p <member>] [-o <file>] [--contract <Module>]
     run `hex api --help` for more
     ");
     let out = hex(&["api", "openapi", "--contract", "Admin"], dir);
@@ -224,4 +226,162 @@ fn the_command_says_which_contract_to_choose() {
         document["components"]["schemas"]["user"]["required"],
         serde_json::json!(["id"])
     );
+}
+
+/// `tsc`: on the PATH, or the one of the VS Code extension
+/// (`editors/vscode`, after `npm install` there).
+fn tsc() -> Option<PathBuf> {
+    let on_path = Command::new("tsc").arg("--version").output();
+    if on_path.is_ok_and(|out| out.status.success()) {
+        return Some(PathBuf::from("tsc"));
+    }
+    let local = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../editors/vscode/node_modules/.bin/tsc")
+        .canonicalize()
+        .ok()?;
+    local.is_file().then_some(local)
+}
+
+/// What `tsc` says of the TypeScript files `files` in `dir`, as strict as
+/// it can be; `None` when it finds nothing wrong.
+fn typescript_problems(tsc: &Path, dir: &Path, files: &[&str]) -> Option<String> {
+    let out = Command::new(tsc)
+        .args([
+            "--noEmit",
+            "--strict",
+            "--noUnusedLocals",
+            "--noUnusedParameters",
+            "--exactOptionalPropertyTypes",
+            "--target",
+            "es2020",
+            "--lib",
+            "es2020,dom",
+        ])
+        .args(files)
+        .current_dir(dir)
+        .output()
+        .expect("tsc runs");
+    (!out.status.success()).then(|| format!("{}{}", text(&out.stdout), text(&out.stderr)))
+}
+
+#[test]
+fn the_client_of_a_contract_is_typescript() {
+    runtime();
+    let temp = TempDir::new("client");
+    let dir = temp.path().join("todo");
+    copy_tree(&tests_dir().join("openapi"), &dir);
+    let _ = std::fs::remove_file(dir.join("client.ts"));
+
+    let out = hex(&["api", "ts"], &dir);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let expected = std::fs::read_to_string(tests_dir().join("openapi/client.ts")).unwrap();
+    assert_eq!(
+        text(&out.stdout),
+        expected,
+        "the client changed: if that is right, write it again with \
+         `hex api ts -o client.ts` in crates/hex-cli/tests/openapi"
+    );
+    let out = hex(&["api", "ts", "-o", "client.ts"], &dir);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("client.ts")).unwrap(),
+        expected
+    );
+
+    // A program that uses it: each function takes the route's parameters,
+    // then its body, and a `result` answer comes back inside `ok: true`.
+    write(
+        &dir.join("use.ts"),
+        "import { createClient, type Result, type Rejected, type Todo } from \"./client\";\n\
+         export async function use(): Promise<string> {\n\
+         \x20 const api = createClient(\"http://localhost:8080/\");\n\
+         \x20 const user = await api.user({ id: 3 });\n\
+         \x20 await api.todos();\n\
+         \x20 await api.todos({ q: \"milk\" });\n\
+         \x20 await api.rename({ id: 3 }, { title: \"Eggs\", priority: 1, list: \"home\" });\n\
+         \x20 const added = await api.addTodo({ title: \"\", priority: 0, list: \"work\" });\n\
+         \x20 if (!added.ok) return added.error.kind;\n\
+         \x20 const answer: Result<Todo, Rejected> = added.value;\n\
+         \x20 if (!answer.ok) return typeof answer.error === \"string\" ? answer.error : answer.error.tag;\n\
+         \x20 return user.ok ? user.value.display_name : answer.value.title;\n\
+         }\n",
+    );
+    // The same with a mistake: a body without its `list`.
+    write(
+        &dir.join("wrong.ts"),
+        "import { createClient } from \"./client\";\n\
+         export const added = createClient(\"http://localhost\").addTodo({ title: \"\", priority: 0 });\n",
+    );
+
+    let Some(tsc) = tsc() else {
+        eprintln!(
+            "skipped: no `tsc`, on the PATH or in editors/vscode/node_modules, \
+             to check the client with"
+        );
+        return;
+    };
+    assert_eq!(
+        typescript_problems(&tsc, &dir, &["client.ts", "use.ts"]),
+        None
+    );
+    let problems = typescript_problems(&tsc, &dir, &["client.ts", "wrong.ts"]);
+    assert!(
+        problems.as_deref().is_some_and(|p| p.contains("list")),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn every_schema_has_its_typescript_type() {
+    runtime();
+    let temp = TempDir::new("shapes");
+    let dir = temp.path();
+    write(&dir.join("hex.toml"), PACKAGE);
+    write(
+        &dir.join("src/main.hex"),
+        "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+    );
+    write(
+        &dir.join("src/shapes.hex"),
+        "@deriving(Json, Http.Schema)\n\
+         pub type kind = Circle(float) | Pair(int, string) | Box({w: int, h: int}) | Empty\n\n\
+         @deriving(Json, Validate, Http.Schema)\n\
+         pub type t = {\n\
+         \x20 maybe: option<int>,\n\
+         \x20 counts: Map.t<string, int>,\n\
+         \x20 raw: Json.t,\n\
+         \x20 kinds: array<kind>,\n\
+         \x20 nested: array<option<kind>>,\n\
+         \x20 @Json.key(\"two words\") twoWords: bool,\n\
+         \x20 big: i128,\n\
+         \x20 @Validate.oneOf([1, 2]) small: int,\n\
+         }\n\n\
+         @deriving(Http.Route)\n\
+         pub type route = | @Http.Route.get(\"/shapes/:name\") Get({name: string, at?: float})\n\
+         \x20 | @Http.Route.post(\"/shapes\") Put\n\n\
+         @deriving(Http.Contract)\n\
+         @routes(route)\n\
+         pub type api = {get: t, put: option<t> => result<array<t>, kind>}\n",
+    );
+    let out = hex(&["api", "ts"], dir);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let client = text(&out.stdout);
+    let types: String = client
+        .split("/** The answer of a call")
+        .next()
+        .unwrap()
+        .to_string();
+    insta::assert_snapshot!(types);
+    let calls: Vec<&str> = (client.lines())
+        .filter(|line| {
+            line.starts_with("  get(")
+                || line.starts_with("  put(")
+                || line.starts_with("      call<")
+        })
+        .collect();
+    insta::assert_snapshot!(calls.join("\n"));
+    if let Some(tsc) = tsc() {
+        write(&dir.join("client.ts"), &client);
+        assert_eq!(typescript_problems(&tsc, dir, &["client.ts"]), None);
+    }
 }

@@ -154,7 +154,7 @@ The compiler, runtime and tooling are written in Rust, which gives native access
 | `hex add` | Package manager with a lockfile: packages from a versioned registry, a folder or a git repository; `hex fetch` downloads them ahead, `hex update` moves branches |
 | `hex publish` | Writes the package to a registry, with prebuilt native code for each target on request (`--native-targets`) |
 | `hex db` | Database migrations from the schemas written in code: `generate`, `migrate`, `push` |
-| `hex api` | From a package's route contracts: `openapi` writes the OpenAPI 3.1 document, `ts` a TypeScript client (D330; `ts` not built yet) |
+| `hex api` | From a package's route contracts: `openapi` writes the OpenAPI 3.1 document, `ts` a TypeScript client (D330) |
 | `hex doc` | Documentation generated from pub items and doc comments |
 | `hex doc --json` | The same modules and items as one file, `target/doc/doc.json`, for programs to read (D211); its shape is in `hex help doc`, with `version: 1`, and may change before v0.1 |
 | `hex lsp` | Language server for editors |
