@@ -27,12 +27,15 @@
 <input id="search-q" type="search" name="q" placeholder="Search the docs" autocomplete="off" class="au-input">
 <button type="submit" class="search-go">Search</button>
 </form>
+<a class="au-btn au-btn--outline au-btn--s" href="/install">Install</a>
 </div>
 </nav>
 </header>
 <main class="docs">
 <div class="page">
 <aside aria-label="In this section">
+<input id="side-toggle" class="side-toggle" type="checkbox" aria-label="Show the pages of this section">
+<label for="side-toggle" class="side-label">2. Types</label>
 <nav>
 <ul>
 <li>

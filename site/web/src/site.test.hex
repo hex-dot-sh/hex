@@ -1106,7 +1106,25 @@ let testAMissingDocJsonStopsTheBuild = () => {
 
 let testTheModulesAreListedInGroups = () => {
   withSmallSpec(app => {
-    let page = ask(app, Routes.StdIndex)->Http.Response.text
+    let whole = ask(app, Routes.StdIndex)->Http.Response.text
+    // The side column lists the modules too, in the same groups, with the
+    // guides: the list of the library is on its first page.
+    let sideEnd = String.indexOf(whole, "</aside>")->Option.getOr(0)
+    let column = String.slice(whole, 0, sideEnd)
+    Test.equal(
+      column
+      ->String.includes(`<a href="/std" aria-current="page">All modules</a>`),
+      true,
+    )
+    Test.equal(column->String.includes(`<a href="/guides">Guides</a>`), true)
+    Test.equal(
+      column
+      ->String.includes(
+        `<li class="part">Core</li><li><a href="/std/Array">Array</a></li>`,
+      ),
+      true,
+    )
+    let page = String.slice(whole, sideEnd, String.length(whole))
     let core = String.indexOf(page, "<h2>Core modules</h2>")->Option.getOr(-1)
     let builtin = String.indexOf(page, "<h2>Built-in modules</h2>")
     ->Option.getOr(-1)

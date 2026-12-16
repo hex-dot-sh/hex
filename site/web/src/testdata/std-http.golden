@@ -27,17 +27,24 @@
 <input id="search-q" type="search" name="q" placeholder="Search the docs" autocomplete="off" class="au-input">
 <button type="submit" class="search-go">Search</button>
 </form>
+<a class="au-btn au-btn--outline au-btn--s" href="/install">Install</a>
 </div>
 </nav>
 </header>
 <main class="docs">
 <div class="page">
 <aside aria-label="In this section">
+<input id="side-toggle" class="side-toggle" type="checkbox" aria-label="Show the pages of this section">
+<label for="side-toggle" class="side-label">Http</label>
 <nav>
 <ul>
 <li>
 <a href="/std">All modules</a>
 </li>
+<li>
+<a href="/guides">Guides</a>
+</li>
+<li class="part">Core</li>
 <li>
 <a href="/std/Array">Array</a>
 </li>
@@ -45,11 +52,13 @@
 <a href="/std/Error">Error</a>
 </li>
 <li>
-<a href="/std/Http" aria-current="page">Http</a>
-</li>
-<li>
 <a href="/std/Option">Option</a>
 </li>
+<li class="part">Built-in</li>
+<li>
+<a href="/std/Http" aria-current="page">Http</a>
+</li>
+<li class="part">Test files</li>
 <li>
 <a href="/std/Test">Test</a>
 </li>

@@ -412,14 +412,58 @@ let contentList = (
   fragment(blocks)
 }
 
+/** The links of a side column, and the headings of its parts (`Layout.page`). */
+pub type sideColumn = {
+  side: array<(string, Routes.t)>,
+  parts: array<(int, string)>,
+}
+
+// The guides for readers of another language: `from-<language>.md`.
+let fromGuides = (guides: array<Content.page>): array<Content.page> =>
+  guides->Array.filter(g => g.slug->String.startsWith("from-"))
+
+/**
+The side column of everything under Learn, the same on each of its pages:
+the guides for readers of another language, the lessons in their parts, and
+the steps of the project.
+*/
+pub let learnSide = (
+  lessons: array<Content.page>,
+  steps: array<Content.page>,
+  guides: array<Content.page>,
+): sideColumn => {
+  let from = fromGuides(guides)
+  let mut side = [(Content.label(Content.Learn), Routes.Learn)]
+  let mut parts = []
+  if Array.length(from) > 0 { parts->Array.push((1, "Start here")) }
+  for g in from {
+    side->Array.push((g.title, Links.page(Content.Guides, g.slug)))
+  }
+  let shift = Array.length(side) - 1
+  for (at, name) in sideParts(Content.Learn, lessons) {
+    parts->Array.push((at + shift, name))
+  }
+  for l in lessons {
+    side->Array.push((l.title, Links.page(Content.Learn, l.slug)))
+  }
+  if Array.length(steps) > 0 {
+    parts->Array.push((Array.length(side), Content.label(Content.Project)))
+    side->Array.push(("About the project", Routes.Project))
+    for step in steps {
+      side->Array.push((step.title, Links.page(Content.Project, step.slug)))
+    }
+  }
+  {side: side, parts: parts}
+}
+
 /** `/learn`: what the tour is, its lessons, and the way to the project. */
 pub let learn = (
   lessons: array<Content.page>,
   steps: array<Content.page>,
   guides: array<Content.page>,
 ): Html.t => {
-  // The guides for readers of another language: `from-<language>.md`.
-  let from = guides->Array.filter(g => g.slug->String.startsWith("from-"))
+  let from = fromGuides(guides)
+  let around = learnSide(lessons, steps, guides)
   let comingFrom = if Array.length(from) == 0 {
     fragment([])
   } else {
@@ -443,8 +487,8 @@ pub let learn = (
   }
   Layout.page(
     ~title="Learn",
-    ~side=contentSide(Content.Learn, lessons),
-    ~parts=sideParts(Content.Learn, lessons),
+    ~side=around.side,
+    ~parts=around.parts,
     ~here=Http.href(Routes.Learn),
     [
       h1([], [text("Learn")]),
@@ -478,18 +522,16 @@ pub let guides = (pages: array<Content.page>): Html.t =>
   )
 
 /** `/learn/project`: the steps of the guided project. */
-pub let project = (steps: array<Content.page>): Html.t =>
-  Layout.page(
-    ~title="Project",
-    ~side=contentSide(Content.Project, steps),
-    ~here=Http.href(Routes.Project),
-    [
-      h1([], [text("Project")]),
-      p([], [text("Build a small web app, one step at a time.")]),
-      contentList(Content.Project, steps),
-      p([], [Layout.routeLink("Back to the lessons", Routes.Learn)]),
-    ],
-  )
+pub let project = (
+  steps: array<Content.page>,
+  ~around: option<sideColumn>=None,
+): Html.t => Layout.page(~title="Project", ~side=switch around {
+| Some(column) => column.side
+| None => contentSide(Content.Project, steps)
+}, ~parts=switch around {
+| Some(column) => column.parts
+| None => []
+}, ~here=Http.href(Routes.Project), [h1([], [text("Project")]), p([], [text("Build a small web app, one step at a time.")]), contentList(Content.Project, steps), p([], [Layout.routeLink("Back to the lessons", Routes.Learn)])])
 
 // The links to the pages on each side of page `i` of a group: the one before
 // the first is the page that opens the group, when it has one.
@@ -593,13 +635,20 @@ pub let contentPage = (
   group: Content.group,
   pages: array<Content.page>,
   p: Content.page,
+  ~around: option<sideColumn>=None,
 ): Html.t => {
   let i = Array.findIndex(pages, other => other.slug == p.slug)->Option.getOr(0)
   let earlier = if group == Content.Project { carried(pages, i) } else { [] }
   Layout.page(
     ~title=`${p.title} (${Content.label(group)})`,
-    ~side=contentSide(group, pages),
-    ~parts=sideParts(group, pages),
+    ~side=switch around {
+    | Some(column) => column.side
+    | None => contentSide(group, pages)
+    },
+    ~parts=switch around {
+    | Some(column) => column.parts
+    | None => sideParts(group, pages)
+    },
     ~here=Http.href(Links.page(group, p.slug)),
     ~contents=p.entries,
     Array.concat(
@@ -714,6 +763,31 @@ let ofKind = (api: Api.t, kind: string): array<Api.docModule> =>
     | None => false
     })
 
+// The side column of the library, on the list of modules and on each
+// module: the list, the guides, then the modules by where they come from.
+let stdSide = (api: Api.t): sideColumn => {
+  let mut side = [("All modules", Routes.StdIndex), ("Guides", Routes.Guides)]
+  let mut parts = []
+  let known = ["core", "builtin", "tests"]
+  let groups = [
+    ("Core", ofKind(api, "core")),
+    ("Built-in", ofKind(api, "builtin")),
+    ("Test files", ofKind(api, "tests")),
+    ("Other", api.modules->Array.filter(m =>
+      switch m.origin {
+      | Some(origin) => !known->Array.includes(origin.kind)
+      | None => true
+      })),
+  ]
+  for (name, modules) in groups {
+    if Array.length(modules) > 0 {
+      parts->Array.push((Array.length(side), name))
+      for m in modules { side->Array.push((m.name, moduleRoute(m.name))) }
+    }
+  }
+  {side: side, parts: parts}
+}
+
 /** The page of the list of modules: core, built-in, and those of test files. */
 pub let stdIndex = (api: Api.t): Html.t => {
   let known = ["core", "builtin", "tests"]
@@ -722,9 +796,12 @@ pub let stdIndex = (api: Api.t): Html.t => {
     | Some(origin) => !known->Array.includes(origin.kind)
     | None => true
     })
+  let column = stdSide(api)
   Layout.page(
     ~title="Modules",
-    ~side=[],
+    ~side=column.side,
+    ~parts=column.parts,
+    ~here=Http.href(Routes.StdIndex),
     [
       h1([], [text("Modules")]),
       p(
@@ -877,12 +954,11 @@ let moduleEntries = (m: Api.docModule): array<Spec.entry> => {
 /** The page of the module `m`: its doc, then each item with its signature and doc. */
 pub let std = (api: Api.t, m: Api.docModule): Html.t => {
   let ids = itemIds(m.items)
+  let column = stdSide(api)
   Layout.page(
     ~title=m.name,
-    ~side=Array.concat(
-      [("All modules", Routes.StdIndex)],
-      api.modules->Array.map(other => (other.name, moduleRoute(other.name))),
-    ),
+    ~side=column.side,
+    ~parts=column.parts,
     ~here=Http.href(moduleRoute(m.name)),
     ~contents=moduleEntries(m),
     Array.concat(

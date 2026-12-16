@@ -44,6 +44,15 @@ let sideItems = (
   items
 }
 
+// The name of the page that is open, among the links of the side column.
+let sideHere = (here: string, side: array<(string, Routes.t)>): string => {
+  let mut name = "Pages"
+  for (label, route) in side {
+    if Http.href(route) == here { name = label }
+  }
+  name
+}
+
 let sideLinks = (
   here: string,
   side: array<(string, Routes.t)>,
@@ -51,11 +60,23 @@ let sideLinks = (
 ) =>
   switch side {
   | [] => fragment([])
-  | _ =>
-    aside(
-      [aria("label", "In this section")],
-      [nav([], [ul([], sideItems(here, side, parts))])],
-    )
+  | _ => aside([aria("label", "In this section")], [
+    // On a phone the list is closed, and this box opens it with no
+    // script. Its label is the page that is open.
+    input(
+      [
+        id("side-toggle"),
+        class("side-toggle"),
+        type_("checkbox"),
+        aria("label", "Show the pages of this section"),
+      ],
+    ),
+    label(
+      [for_("side-toggle"), class("side-label")],
+      [text(sideHere(here, side))],
+    ),
+    nav([], [ul([], sideItems(here, side, parts))]),
+  ])
   }
 
 // The `###` headings of the page, as links to their ids in the page.
@@ -89,7 +110,8 @@ let contentsLinks = (contents: array<Spec.entry>) =>
 // under Library. A page that is under none (`/docs`) gets `Routes.Docs`,
 // which the header does not have, so no link is marked.
 let sectionOf = (here: string): Routes.t =>
-  if here->String.startsWith("/learn") {
+  if here->String.startsWith("/learn")
+    || here->String.startsWith("/guides/from-") {
     Routes.Learn
   } else if here->String.startsWith("/reference")
     || here->String.startsWith("/overview") {

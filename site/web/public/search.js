@@ -34,7 +34,8 @@
 
   // What is searched in an entry: the name alone (a chapter without its
   // number), the name with its module (`array.map`), and the rest, which
-  // is the signature, the summary and what the entry is in.
+  // is the signature, the summary, what the entry is in, and the address,
+  // so `from-rust` finds the page at `/guides/from-rust`.
   function prepare(entry) {
     var name = lower(entry.name).replace(/^\d+\.\s+/, "");
     var full =
@@ -46,7 +47,13 @@
       name: name,
       full: full,
       rest: lower(
-        [entry.signature, entry.summary, entry.parent, entry.itemKind].join(" ")
+        [
+          entry.signature,
+          entry.summary,
+          entry.parent,
+          entry.itemKind,
+          entry.url,
+        ].join(" ")
       ),
     };
   }

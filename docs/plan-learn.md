@@ -272,9 +272,13 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   dicek `learn_examples`, dan pelajaran yang dibaca atau dilewati.
   `/learn` menaut panduan `from-*` yang ada (`Pages.learn`). Menunggu
   dibaca Damaera.
-- [ ] **LRN24: "Coming from Rust" dan "Coming from Go".** Sesudah bentuk
-  LRN23 disetujui.
-- [ ] **LRN25: Proyek menandai baris yang berubah.** Renderer
+- [x] **LRN24: "Coming from Rust" dan "Coming from Go".** Selesai
+  2026-12-16. `content/guides/from-rust.md` (enam contoh) dan
+  `from-go.md` (lima contoh), bentuknya sama dengan halaman JavaScript;
+  semua dicek `learn_examples`. `/learn` menaut ketiganya.
+- [ ] **LRN25: Proyek menandai baris yang berubah.** Menunggu D346:
+  sejak D343 file langkah adalah editor, barisnya tidak bisa disorot.
+  Renderer
   membandingkan pagar `file=` dengan versi file itu di langkah
   sebelumnya dan menyorot baris baru; sumber tetap salinan persis
   (D305).

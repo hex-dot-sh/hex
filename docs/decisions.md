@@ -192,6 +192,7 @@ Masih di sini (2026-11-14):
 | D343 | diputuskan | playground ada (Damaera, 2026-12-13; mengubah D313): (a1) layanan Run memanggil `hex`, (b1) program, error compile, paket, dan ekspresi doc, (c1) tugas di rencana Learn; `Http.serve` di-build dan tidak dijalankan |
 | D344 | diputuskan | nama tetap Hex, domain `hex.sh` dimiliki; pemasangan `curl -fsSL https://hex.sh/install.sh \| sh` (Damaera, 2026-12-13). Menutup pertanyaan nama di overview dan sisa "apakah domain dimiliki" di D251 dan D315 |
 | D345 | diputuskan | Damaera 2026-12-16, sesuai usulan; Learn: pembaca dianggap sudah bisa satu bahasa (tanpa jalur dari nol); urutan tour mengikuti tour Gleam (dasar, fungsi dan alur, data, koleksi), bukan lagi manual ReScript; halaman `from-<bahasa>` di `content/guides/` (JS/TS dulu, Rust dan Go menyusul) ditaut dari `/learn` |
+| D346 | terbuka | LRN25: langkah proyek menandai baris yang berubah, padahal sejak D343 file langkah adalah editor Run (`textarea`), yang barisnya tidak bisa disorot. Usulan: (a) satu baris keterangan di atas editor ("New file" atau "New: lines 12-18"), dihitung renderer dari versi langkah sebelumnya |
 
 ---
 
@@ -13565,3 +13566,26 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
     dan folder bagian.
 - **Status:** diputuskan (Damaera, 2026-12-16). Tugasnya LRN22 dan
   LRN23 di `docs/plan-learn.md`; LRN24 (Rust, Go) menunggu.
+
+## [2026-12-16] D346. Langkah proyek menandai baris yang berubah, sesudah file langkah menjadi editor (LRN25, D305, D343)
+
+**Pertanyaan.** LRN25 ditulis sebagai "renderer menyorot baris baru" di
+pagar `file=` langkah proyek. Sejak D343 pagar itu adalah editor Run,
+sebuah `textarea`: barisnya tidak bisa diberi warna, dan isinya boleh
+diubah pembaca. Bagaimana pembaca tahu bagian mana yang baru?
+
+**Opsi.**
+- (a) Satu baris keterangan di atas editor, dihitung renderer dari versi
+  file itu di langkah sebelumnya: "New file", atau "New: lines 12-18".
+  Tanpa skrip dan tanpa CSS baru; sumber tetap salinan persis (D305).
+- (b) Tanda di tepi kiri editor untuk baris baru. Perlu lapisan di atas
+  `textarea` dan skrip; tandanya salah begitu pembaca mengetik.
+- (c) Di langkah proyek, file yang berubah ditampilkan sebagai kode
+  berwarna dengan baris baru disorot, dan tombol Run membuka editornya.
+  Paling jelas dibaca, tetapi mengubah bentuk Run di halaman proyek.
+- (d) Tidak dikerjakan; LRN25 dicoret.
+
+**Usulan.** (a): murah, benar selama sumbernya benar, dan tidak
+menyentuh Run. (c) kalau sorotan baris dianggap perlu.
+
+**Status.** Terbuka, menunggu Damaera. Nomor D bisa berubah saat merge.

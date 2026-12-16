@@ -132,7 +132,16 @@ bagian, setiap pelajaran harus di dalam satu (file lepas adalah error), dan
 folder tanpa `index.md` juga error. Proyek dan panduan tidak punya bagian.
 `/guides` membuka panduan (`Pages.guides`) dan ditaut dari `/docs`. Panduan
 yang slug-nya berawalan `from-` (`from-javascript.md`) adalah halaman untuk
-pembaca bahasa lain, dan `/learn` menaut setiap yang ada (D345). Tour punya
+pembaca bahasa lain, dan `/learn` menaut setiap yang ada (D345). Semua yang
+di bawah Learn punya satu kolom samping (`Pages.learnSide`): "Start here"
+(panduan `from-`), keenam bagian tour, lalu "Project" dengan langkahnya;
+panduan `from-` ditandai Learn di header. Library juga punya kolom samping
+di `/std` dan tiap modul (`stdSide`: All modules, Guides, lalu modul per
+asal). Di ponsel kolom samping adalah satu baris yang membuka daftarnya
+(kotak centang, tanpa skrip), "On this page" hanya di layar lebar, dan
+header tidak menempel. Editor Run adalah `textarea` di atas kode berwarna
+yang sama; `play.js` mewarnai ulang saat diketik dengan aturan
+`Highlight.tokens`. Tour punya
 enam bagian: `01-basics`, `02-functions-and-flow`, `03-data`,
 `04-collections`, `05-bigger-code` dan `06-at-the-same-time`. Build membaca
 semuanya sekali (`Content.loadAll`) dan server di tiap request.

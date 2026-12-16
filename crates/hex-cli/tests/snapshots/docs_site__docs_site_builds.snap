@@ -6,7 +6,9 @@ expression: "names.join(\"\\n\")"
 aurelle.css
 design/index.html
 docs/index.html
+guides/from-go/index.html
 guides/from-javascript/index.html
+guides/from-rust/index.html
 guides/index.html
 guides/web/index.html
 index.html

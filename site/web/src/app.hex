@@ -44,8 +44,21 @@ let contentPage = (
 ) => {
   let api = loadApi()?
   let pages = loadContent(group)?
+  // Everything under Learn has one side column: the lessons, the steps, and
+  // the guides for readers of another language.
+  let around = if group != Content.Guides || String.startsWith(slug, "from-") {
+    Some(
+      Pages.learnSide(
+        loadContent(Content.Learn)?,
+        loadContent(Content.Project)?,
+        loadContent(Content.Guides)?,
+      ),
+    )
+  } else {
+    None
+  }
   switch Content.find(pages, slug) {
-  | Some(found) => page(Pages.contentPage(api, group, pages, found))
+  | Some(found) => page(Pages.contentPage(api, group, pages, found, ~around))
   | None => notFound()
   }
 }
@@ -102,7 +115,17 @@ pub let routes = (
     }
     | Routes.Lesson({lesson: slug}) =>
       contentPage(content, loadApi, Content.Learn, slug)
-    | Routes.Project => page(Pages.project(content(Content.Project)?))
+    | Routes.Project => {
+      let lessons = content(Content.Learn)?
+      let steps = content(Content.Project)?
+      let guides = content(Content.Guides)?
+      page(
+        Pages.project(
+          steps,
+          ~around=Some(Pages.learnSide(lessons, steps, guides)),
+        ),
+      )
+    }
     | Routes.ProjectStep({step: slug}) =>
       contentPage(content, loadApi, Content.Project, slug)
     | Routes.Guides => page(Pages.guides(content(Content.Guides)?))

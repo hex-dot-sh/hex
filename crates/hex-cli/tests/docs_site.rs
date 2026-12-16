@@ -425,8 +425,10 @@ fn docs_site_builds() {
         .find(|(name, _)| name == "reference/8-traits/index.html")
         .map(|(_, body)| body)
         .expect("a page for `## 8. Traits`");
-    // An example that can be run is an editor of Run (D343), not coloured text.
+    // An example that can be run is an editor of Run (D343), over the same
+    // code in colour.
     assert!(traits.contains("<textarea class=\"run-code\""), "{traits}");
+    assert!(traits.contains("<span class=\"tok-keyword\">"), "{traits}");
     // The style sheet is written by the program, with `Html.Css` (WEB10):
     // Aurelle, and the colors of the classes of the highlighter.
     let css = files

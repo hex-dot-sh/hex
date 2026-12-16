@@ -36,25 +36,48 @@ pub let editor = (
   if group != "" { area->Array.push(data("group", group)) }
   let mut box = [class("example run"), data("mode", mode)]
   if group != "" { box->Array.push(data("group", group)) }
-  figure(
-    box,
-    [
-      div(
-        [class("run-bar")],
-        [span([class("file")], [text(path)]), runButton()],
-      ),
-      textarea(area, [text(code)]),
-      pre(
-        [class("run-out"), hidden(true), aria("live", "polite")],
-        [Html.code([], [])],
-      ),
-      if caption == "" {
-        fragment([])
-      } else {
-        figcaption([class("checked")], [text(caption)])
-      },
-    ],
-  )
+  figure(box, [
+    div([class("run-bar")], [span([class("file")], [text(path)]), runButton()]),
+    // The coloured code is under the editor, whose own text is not
+    // drawn. `play.js` colours it again on every change; without the
+    // script only the coloured code is shown.
+    div(
+      [class("run-edit")],
+      [
+        div(
+          [class("run-layer")],
+          [
+            pre(
+              [class("run-view"), aria("hidden", "true")],
+              [
+                Html.code(
+                  [],
+                  [
+                    if String.endsWith(path, ".hex") {
+                      Highlight.toHtml(code)
+                    } else {
+                      text(code)
+                    },
+                    text("\n"),
+                  ],
+                ),
+              ],
+            ),
+            textarea(area, [text(code)]),
+          ],
+        ),
+      ],
+    ),
+    pre(
+      [class("run-out"), hidden(true), aria("live", "polite")],
+      [Html.code([], [])],
+    ),
+    if caption == "" {
+      fragment([])
+    } else {
+      figcaption([class("checked")], [text(caption)])
+    },
+  ])
 }
 
 /** A file of a package that an earlier step wrote, sent with Run and not shown. */

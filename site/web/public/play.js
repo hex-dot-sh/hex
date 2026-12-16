@@ -2,12 +2,279 @@
 //
 // Each figure.example.run is a program. Its button sends the text of the
 // editors in its group to POST /run and writes the output under the button.
-// Without this script the program is still on the page. Nothing is written
-// with HTML: the output is textContent.
+// The editor is a textarea over the same code in colour, which this script
+// colours again as it is typed. Without this script the program is still on
+// the page, in colour. Nothing is written with HTML: the output and the
+// colours are text nodes.
 (function () {
   "use strict";
 
   if (!window.fetch) return;
+
+  // The colours of the editor. This is `Highlight.tokens` of the site
+  // (src/highlight.hex) again, for the text as it is typed: the same
+  // kinds, the same classes. What it does not know is plain text.
+  var KEYWORDS = {};
+  "and as break continue downto else false for if impl in include let module mut opaque open pub rec return self switch to trait true type where while"
+    .split(" ")
+    .forEach(function (word) {
+      KEYWORDS[word] = true;
+    });
+
+  function isDigit(c) {
+    return c >= "0" && c <= "9";
+  }
+  function isHexDigit(c) {
+    return isDigit(c) || (c >= "a" && c <= "f") || (c >= "A" && c <= "F");
+  }
+  function isIdentStart(c) {
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_";
+  }
+  function isIdentPart(c) {
+    return isIdentStart(c) || isDigit(c);
+  }
+
+  function tokens(code) {
+    var n = code.length;
+    function at(i) {
+      return i >= 0 && i < n ? code.charAt(i) : "\u0000";
+    }
+    function nameEnd(i) {
+      while (isIdentPart(at(i))) i++;
+      return i;
+    }
+    function blockCommentEnd(i) {
+      var depth = 1;
+      var j = i + 2;
+      while (depth > 0 && j < n) {
+        if (at(j) === "/" && at(j + 1) === "*") {
+          depth++;
+          j += 2;
+        } else if (at(j) === "*" && at(j + 1) === "/") {
+          depth--;
+          j += 2;
+        } else {
+          j++;
+        }
+      }
+      return j > n ? n : j;
+    }
+    function stringEnd(i) {
+      var j = i + 1;
+      while (j < n) {
+        var c = at(j);
+        if (c === "\\") {
+          j += 2;
+        } else if (c === '"') {
+          return j + 1;
+        } else {
+          j++;
+        }
+      }
+      return n;
+    }
+    // Where this part of a template ends, and whether a `${` follows.
+    function templateEnd(i, first) {
+      var j = first ? i + 1 : i;
+      while (j < n) {
+        var c = at(j);
+        if (c === "\\") {
+          j += 2;
+        } else if (c === "`") {
+          return [j + 1, false];
+        } else if (c === "$" && at(j + 1) === "{") {
+          return [j, true];
+        } else {
+          j++;
+        }
+      }
+      return [n, false];
+    }
+    function numberEnd(i) {
+      var marker = at(i + 1);
+      var j = i;
+      if (at(i) === "0" && (marker === "x" || marker === "o" || marker === "b")) {
+        j = i + 2;
+        while (
+          (marker === "x" && isHexDigit(at(j))) ||
+          (marker !== "x" && isDigit(at(j))) ||
+          at(j) === "_"
+        )
+          j++;
+      } else {
+        while (isDigit(at(j)) || at(j) === "_") j++;
+        if (at(j) === "." && isDigit(at(j + 1))) {
+          j++;
+          while (isDigit(at(j)) || at(j) === "_") j++;
+        }
+        var e = at(j);
+        if (e === "e" || e === "E") {
+          var sign = at(j + 1);
+          var k = sign === "+" || sign === "-" ? j + 2 : j + 1;
+          if (isDigit(at(k))) {
+            j = k;
+            while (isDigit(at(j)) || at(j) === "_") j++;
+          }
+        }
+      }
+      var ending = at(j);
+      if (
+        (ending === "i" || ending === "u" || ending === "f") &&
+        isDigit(at(j + 1))
+      ) {
+        j++;
+        while (isDigit(at(j))) j++;
+      }
+      return j;
+    }
+    function scan(i) {
+      var c = at(i);
+      var next = at(i + 1);
+      var j;
+      if (c === "/" && next === "/") {
+        j = i;
+        while (j < n && at(j) !== "\n") j++;
+        return ["comment", j];
+      }
+      if (c === "/" && next === "*") {
+        var doc = at(i + 2) === "*" && at(i + 3) !== "/";
+        return [doc ? "doc" : "comment", blockCommentEnd(i)];
+      }
+      if (c === '"') return ["string", stringEnd(i)];
+      if (isDigit(c)) return ["number", numberEnd(i)];
+      if (isIdentStart(c)) {
+        var stop = nameEnd(i);
+        if (Object.prototype.hasOwnProperty.call(KEYWORDS, code.slice(i, stop)))
+          return ["keyword", stop];
+        if (c >= "A" && c <= "Z") return ["upper", stop];
+        return ["", stop];
+      }
+      if (c === "@" && isIdentStart(next)) {
+        j = i + 1;
+        while (isIdentPart(at(j)) || (at(j) === "." && isIdentStart(at(j + 1))))
+          j++;
+        return ["attr", j];
+      }
+      if (c === "'") {
+        if (next === "\\") {
+          j = i + 2;
+          if (at(j) === "u" && at(j + 1) === "{") {
+            while (j < n && at(j) !== "}") j++;
+          }
+          j++;
+          return at(j) === "'" ? ["char", j + 1] : ["", i + 1];
+        }
+        if (next !== "'" && next !== "\n" && i + 2 < n && at(i + 2) === "'")
+          return ["char", i + 3];
+        if (isIdentStart(next)) return ["typevar", nameEnd(i + 1)];
+        return ["", i + 1];
+      }
+      return ["", i + 1];
+    }
+
+    var out = [];
+    var i = 0;
+    var plain = -1;
+    var inTemplate = false;
+    var firstPart = false;
+    var openTokens = [];
+    var openAt = [];
+    var openBraces = [];
+    function flush(stop) {
+      if (plain >= 0) {
+        out.push(["", code.slice(plain, stop)]);
+        plain = -1;
+      }
+    }
+    while (i < n) {
+      if (inTemplate) {
+        var part = templateEnd(i, firstPart);
+        out.push(["template", code.slice(i, part[0])]);
+        i = part[0];
+        inTemplate = false;
+        if (part[1]) {
+          openTokens.push(out.length);
+          openAt.push(i);
+          openBraces.push(0);
+          out.push(["interp", code.slice(i, i + 2)]);
+          i += 2;
+        }
+        continue;
+      }
+      var c = at(i);
+      var depth = openBraces.length;
+      if (c === "`") {
+        flush(i);
+        inTemplate = true;
+        firstPart = true;
+      } else if (depth > 0 && c === "}" && openBraces[depth - 1] === 0) {
+        flush(i);
+        out.push(["interp", "}"]);
+        openTokens.pop();
+        openAt.pop();
+        openBraces.pop();
+        i++;
+        inTemplate = true;
+        firstPart = false;
+      } else {
+        var found = scan(i);
+        if (depth > 0 && c === "{") openBraces[depth - 1]++;
+        else if (depth > 0 && c === "}") openBraces[depth - 1]--;
+        if (found[0] === "") {
+          if (plain < 0) plain = i;
+        } else {
+          flush(i);
+          out.push([found[0], code.slice(i, found[1])]);
+        }
+        i = found[1];
+      }
+    }
+    if (openTokens.length > 0) {
+      out = out.slice(0, openTokens[0]);
+      out.push(["template", code.slice(openAt[0])]);
+    } else {
+      flush(n);
+    }
+    return out;
+  }
+
+  // Writes the text of an editor, coloured, under it. Only text nodes and
+  // spans with a class are made: nothing is written as HTML.
+  function paint(area) {
+    var layer = area.parentNode;
+    var view = layer ? layer.querySelector("pre.run-view code") : null;
+    if (!view) return;
+    var path = area.getAttribute("data-path") || "";
+    var parts = /\.hex$/.test(path) ? tokens(area.value) : [["", area.value]];
+    var fresh = document.createDocumentFragment();
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i][0] === "") {
+        fresh.appendChild(document.createTextNode(parts[i][1]));
+      } else {
+        var span = document.createElement("span");
+        span.className = "tok-" + parts[i][0];
+        span.textContent = parts[i][1];
+        fresh.appendChild(span);
+      }
+    }
+    // A last line that is empty still has its height.
+    fresh.appendChild(document.createTextNode("\n"));
+    view.textContent = "";
+    view.appendChild(fresh);
+  }
+
+  // With the script the editor is over the coloured code.
+  var figures = document.querySelectorAll("figure.run");
+  for (var f = 0; f < figures.length; f++) {
+    figures[f].classList.add("live");
+  }
+
+  document.addEventListener("input", function (event) {
+    var area = event.target;
+    if (area && area.classList && area.classList.contains("run-code")) {
+      paint(area);
+    }
+  });
 
   function groupOf(figure) {
     return figure.getAttribute("data-group") || "";

@@ -27,17 +27,24 @@
 <input id="search-q" type="search" name="q" placeholder="Search the docs" autocomplete="off" class="au-input">
 <button type="submit" class="search-go">Search</button>
 </form>
+<a class="au-btn au-btn--outline au-btn--s" href="/install">Install</a>
 </div>
 </nav>
 </header>
 <main class="docs">
 <div class="page">
 <aside aria-label="In this section">
+<input id="side-toggle" class="side-toggle" type="checkbox" aria-label="Show the pages of this section">
+<label for="side-toggle" class="side-label">Option</label>
 <nav>
 <ul>
 <li>
 <a href="/std">All modules</a>
 </li>
+<li>
+<a href="/guides">Guides</a>
+</li>
+<li class="part">Core</li>
 <li>
 <a href="/std/Array">Array</a>
 </li>
@@ -45,11 +52,13 @@
 <a href="/std/Error">Error</a>
 </li>
 <li>
-<a href="/std/Http">Http</a>
-</li>
-<li>
 <a href="/std/Option" aria-current="page">Option</a>
 </li>
+<li class="part">Built-in</li>
+<li>
+<a href="/std/Http">Http</a>
+</li>
+<li class="part">Test files</li>
 <li>
 <a href="/std/Test">Test</a>
 </li>
@@ -79,8 +88,18 @@
 <span class="file">example.hex</span>
 <button class="au-btn au-btn--outline au-btn--s run" type="button">Run</button>
 </div>
+<div class="run-edit">
+<div class="run-layer">
+<pre class="run-view" aria-hidden="true">
+<code>
+<span class="tok-upper">Some</span>(<span class="tok-number">1</span>)-&gt;<span class="tok-upper">Option</span>.map(x =&gt; x + <span class="tok-number">1</span>) == <span class="tok-upper">Some</span>(<span class="tok-number">2</span>)
+
+</code>
+</pre>
 <textarea class="run-code" spellcheck="false" data-path="example.hex" rows="6">Some(1)-&gt;Option.map(x =&gt; x + 1) == Some(2)
 </textarea>
+</div>
+</div>
 <pre class="run-out" hidden aria-live="polite">
 <code>
 </code>
@@ -109,8 +128,18 @@
 <span class="file">example.hex</span>
 <button class="au-btn au-btn--outline au-btn--s run" type="button">Run</button>
 </div>
+<div class="run-edit">
+<div class="run-layer">
+<pre class="run-view" aria-hidden="true">
+<code>
+<span class="tok-upper">Some</span>(<span class="tok-number">1</span>)-&gt;<span class="tok-upper">Option</span>.map(x =&gt; x + <span class="tok-number">1</span>) == <span class="tok-upper">Some</span>(<span class="tok-number">2</span>)
+
+</code>
+</pre>
 <textarea class="run-code" spellcheck="false" data-path="example.hex" rows="6">Some(1)-&gt;Option.map(x =&gt; x + 1) == Some(2)
 </textarea>
+</div>
+</div>
 <pre class="run-out" hidden aria-live="polite">
 <code>
 </code>

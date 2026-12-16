@@ -27,12 +27,15 @@
 <input id="search-q" type="search" name="q" placeholder="Search the docs" autocomplete="off" class="au-input">
 <button type="submit" class="search-go">Search</button>
 </form>
+<a class="au-btn au-btn--outline au-btn--s" href="/install">Install</a>
 </div>
 </nav>
 </header>
 <main class="docs">
 <div class="page">
 <aside aria-label="In this section">
+<input id="side-toggle" class="side-toggle" type="checkbox" aria-label="Show the pages of this section">
+<label for="side-toggle" class="side-label">1. Lexical structure</label>
 <nav>
 <ul>
 <li>
@@ -69,8 +72,18 @@
 <span class="file">example.hex</span>
 <button class="au-btn au-btn--outline au-btn--s run" type="button">Run</button>
 </div>
+<div class="run-edit">
+<div class="run-layer">
+<pre class="run-view" aria-hidden="true">
+<code>
+<span class="tok-keyword">let</span> x = <span class="tok-number">1</span> <span class="tok-comment">// one</span>
+
+</code>
+</pre>
 <textarea class="run-code" spellcheck="false" data-path="example.hex" rows="6">let x = 1 // one
 </textarea>
+</div>
+</div>
 <pre class="run-out" hidden aria-live="polite">
 <code>
 </code>

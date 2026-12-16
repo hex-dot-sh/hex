@@ -97,7 +97,15 @@ pub let page = (
             | Some(route) => Http.href(route)
             | None => ""
             },
-            ~trailing=[searchBox()],
+            ~trailing=[
+              searchBox(),
+              Aurelle.Button.link(
+                ~kind=Aurelle.Button.Outline,
+                ~size=Aurelle.Button.Compact,
+                ~href=Http.href(Routes.Install),
+                [text("Install")],
+              ),
+            ],
           ),
           Html.main(main, children),
           Aurelle.Page.footer(
