@@ -317,7 +317,7 @@ type appError = Database(dbError) | Network(Http.httpError)
 | `Query.Table` | A record as a table that `Query` reads and writes | `@deriving(Query.Table)` |
 | `Validate.Rules` | Checks of a value's contents, run by `Validate.check` | `@deriving(Validate)` |
 | `Http.Schema` | The schema of a type's JSON, for `hex api` (not built yet) | `@deriving(Http.Schema)`; the built-in types beside the trait, as for `Json.Codec` |
-| `Http.Contract` | A record as the contract of routes: the body and the answer of each (not built yet) | `@deriving(Http.Contract)` |
+| `Http.Contract` | A record as the contract of routes: the body and the answer of each | `@deriving(Http.Contract)` |
 
 - **Overriding:** an `impl` of an automatic trait replaces the structural one, for example to compare users by id only. A type with its own `Eq` needs its own `Ord` and `Hash` too before it is ordered or used as a key. A type with only its own `Ord`, to sort by name for example, keeps the structural `==`: two values may then be neither less nor greater than each other and still not be equal.
 - **Opting out:** `@noShow` prints a type as `<hidden>`, useful for secrets; `@noEq` removes equality, ordering and hashing. (`@noWildcard`, the third bare attribute of a type, is about `switch`; see section 6.)
@@ -347,7 +347,7 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 | `@deriving(Sql)` | Conversion between database rows and a record |
 | `@deriving(Query.Table)` | A table for typed queries, its value, and the type of a row to insert |
 | `@deriving(Http.Route)` | Routing and links for a variant of HTTP routes |
-| `@deriving(Http.Contract)` | For a record of routes: the body and answer of each, the type of their handlers and a typed client (Standard library, section 5; not built yet) |
+| `@deriving(Http.Contract)` | For a record of routes: the body and answer of each, the type of their handlers and a typed client (Standard library, section 5; the client is not built yet) |
 | `@deriving(Http.Schema)` | The trait `Http.Schema`: the schema of the type's JSON, for `hex api` (not built yet) |
 | `@deriving(Validate)` | The trait `Validate.Rules`: checks of a value's contents, from rules written as attributes (Standard library, section 6) |
 | `@deriving(Values)` | The trait `Values.Values`: every small value of the type, listed by `Values.all` and `Formal.values` (Standard library, sections 3 and 7; D267 (ah)) |
@@ -765,7 +765,7 @@ pub let main = (args: array<string>): result<unit, appError> => {
 - If `main` returns an `Error`, Hex prints it through `Show` and exits with status 1; if `main` itself panics, the program exits with status 101.
 - Tests live in `.test.hex` files beside the code they test and run with `hex test`; the Standard library, section 7, gives the conventions.
 - `hex.toml` pins the language version, so new editions never silently change old code.
-- **Files read when building** (D326, not built yet): a program can hold the contents of a file, read when it is built, through a function of the standard library that takes a literal path and gives one file, as a `string` or as `Bytes`. The path starts at the package's folder, and one outside it is refused; a file that is not there is a compile error at the call. A change to the file rebuilds what uses it, and `hex publish` puts the file in the archive.
+- **Files read when building** (D326): a program can hold the contents of a file, read when it is built, through a function of the standard library that takes a literal path and gives one file, as a `string` or as `Bytes`. The path starts at the package's folder, and one outside it is refused; a file that is not there is a compile error at the call. A change to the file rebuilds what uses it, and `hex publish` puts the file in the archive.
 
 ### hex.toml
 

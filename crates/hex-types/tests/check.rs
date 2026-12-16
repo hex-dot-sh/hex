@@ -3713,3 +3713,107 @@ let smallRule = (): rule => Small->rule({fontSize: Px(14)})
 "#
     ));
 }
+
+#[test]
+fn contracts_give_their_handlers_types() {
+    // D330, T425: `@deriving(Http.Contract)` writes `handlers<'e>` beside
+    // a contract `t` (`apiHandlers` beside `api`): per route, the request,
+    // the route's record when it carries one and the body when it takes
+    // one, to `result<answer, 'e>`. `Http.contract` and
+    // `Http.Contract.handle` take the error and the routes of the handlers.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Json)
+type user = {id: int, name: string}
+@deriving(Json)
+type todo = {title: string}
+@deriving(Json)
+type rejected = TitleEmpty
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.get("/") Home
+
+@deriving(Http.Contract)
+@routes(route)
+type api = {
+  user: user,
+  addTodo: todo => result<todo, rejected>,
+}
+
+let handlers: apiHandlers<string> = {
+  user: (_req, {id}) => Ok({id, name: "Ana"}),
+  addTodo: (_req, t) => Ok(Ok(t)),
+}
+let userOf = handlers.user
+let app = Http.router()->Http.contract(handlers)
+let pages = (req: Http.request, r: route) =>
+  switch r {
+  | Home => Ok(Http.text("home"))
+  | User(_) | AddTodo => Http.Contract.handle(handlers, req, r)
+  }
+"#
+    ));
+}
+
+#[test]
+fn contracts_check_their_routes_and_handlers() {
+    // T425: a field with no route of its name, a body on a `GET`, a type
+    // with no `Json.Codec`, routes that are not a type with
+    // `@deriving(Http.Route)`, no `@routes` at all; then a handler left
+    // out, one answering another type, and handlers of another type given
+    // to `Http.contract` or for a route of another type to `handle`.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Json)
+type user = {id: int, name: string}
+type secret = {key: string}
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.get("/") Home
+
+@deriving(Http.Route)
+type other = | @Http.Route.get("/x") X
+
+@deriving(Http.Contract)
+@routes(route)
+type api = {
+  usr: user,
+  home: user => user,
+  addTodo: secret,
+}
+
+type plain = {name: string}
+
+@deriving(Http.Contract)
+@routes(plain)
+type notRoutes = {name: string}
+
+@deriving(Http.Contract)
+type bare = {home: string}
+
+@deriving(Http.Contract)
+@routes(route)
+type good = {user: user, addTodo: user => user}
+
+let missing: goodHandlers<string> = {
+  user: (_req, {id}) => Ok({id, name: "x"}),
+}
+let wrongAnswer: goodHandlers<string> = {
+  user: (_req, {id}) => Ok("no"),
+  addTodo: (_req, u) => Ok(u),
+}
+let given: plain = {name: "x"}
+let notHandlers = Http.router()->Http.contract(given)
+let handlers: goodHandlers<string> = {
+  user: (_req, {id}) => Ok({id, name: "x"}),
+  addTodo: (_req, u) => Ok(u),
+}
+let otherError: Http.router<int> = Http.router()->Http.contract(handlers)
+let otherRoute = (req: Http.request) => Http.Contract.handle(handlers, req, X)
+"#
+    ));
+}

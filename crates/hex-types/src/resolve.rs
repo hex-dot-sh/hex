@@ -528,6 +528,9 @@ pub enum Derive {
     /// `@deriving(Query.Table)` (T179), on the reflection layer too: the
     /// trait `Table` of `hex/query` (D151, D179).
     Table,
+    /// `@deriving(Http.Contract)` (T425, D330): the trait `Contract` of
+    /// `hex/http`, a record as the contract of routes.
+    Contract,
     /// A derive written in Hex (D329, T406), by the trait it implements:
     /// the blocks of [`Resolution::user_derives`] for that trait.
     User(DefId),
@@ -556,8 +559,15 @@ pub enum Place {
 impl Derive {
     /// The names of the derives that come with Hex, as `@deriving(...)`
     /// writes them: those below, and `Json`, written in Hex (T413).
-    pub const NAMES: [&'static str; 6] =
-        ["From", "Json", "Sql", "Flag", "Http.Route", "Query.Table"];
+    pub const NAMES: [&'static str; 7] = [
+        "From",
+        "Json",
+        "Sql",
+        "Flag",
+        "Http.Route",
+        "Query.Table",
+        "Http.Contract",
+    ];
 
     /// The derive that was written `old` before D151 (`json`), by its name
     /// now.
@@ -581,12 +591,13 @@ impl Derive {
         }
     }
 
-    pub const ALL: [Derive; 5] = [
+    pub const ALL: [Derive; 6] = [
         Derive::From,
         Derive::Sql,
         Derive::Flag,
         Derive::Route,
         Derive::Table,
+        Derive::Contract,
     ];
 
     /// The name it is declared with, and written with in `@deriving(...)`.
@@ -597,6 +608,7 @@ impl Derive {
             Derive::Flag => "Flag",
             Derive::Route => "Http.Route",
             Derive::Table => "Query.Table",
+            Derive::Contract => "Http.Contract",
             // Named by where it is declared and from where it is named:
             // `Resolution::derive_name`, never here.
             Derive::User(_) => "",
@@ -611,6 +623,8 @@ impl Derive {
             Derive::Flag => "flags",
             Derive::Route => "route",
             Derive::Table => "table",
+            // Came after D151: no older spelling.
+            Derive::Contract => "",
             Derive::User(_) => "",
         }
     }
@@ -633,6 +647,7 @@ impl Derive {
             Derive::Flag => FLAG_ATTRIBUTES,
             Derive::Route => crate::reflect::route::ATTRIBUTES,
             Derive::Table => crate::query::table::ATTRIBUTES,
+            Derive::Contract => crate::reflect::contract::ATTRIBUTES,
             // Its attributes are functions of its block (T409).
             Derive::User(_) => &[],
         }
@@ -664,6 +679,7 @@ const _: () = {
     assert!(language_name_in(FLAG_ATTRIBUTES).is_none());
     assert!(language_name_in(crate::reflect::route::ATTRIBUTES).is_none());
     assert!(language_name_in(crate::query::table::ATTRIBUTES).is_none());
+    assert!(language_name_in(crate::reflect::contract::ATTRIBUTES).is_none());
 };
 
 impl Resolution {
@@ -692,6 +708,11 @@ impl Resolution {
                     == Some("Query") =>
             {
                 Some(Derive::Table)
+            }
+            (DefKind::Module, "Contract")
+                if self.file_modules.get(def.file as usize).map(String::as_str) == Some("Http") =>
+            {
+                Some(Derive::Contract)
             }
             _ => self.user_derive_of(id),
         }
@@ -3759,8 +3780,8 @@ impl<'a> Resolver<'a> {
                     );
                     let help = match closest(text, candidates) {
                         Some(c) => format!("did you mean `{c}`?"),
-                        None => "the derives are `From`, `Json`, `Sql`, `Flag`, `Http.Route` and \
-                             `Query.Table` (§8)"
+                        None => "the derives are `From`, `Json`, `Sql`, `Flag`, `Http.Route`, \
+                             `Query.Table` and `Http.Contract` (§8)"
                             .to_string(),
                     };
                     self.report(
@@ -3912,7 +3933,7 @@ impl<'a> Resolver<'a> {
         for (id, derive, at) in self.res.derives(&item.decorators) {
             let (to, from) = match derive {
                 Derive::Sql => ("ToSql", "FromSql"),
-                Derive::Table => {
+                Derive::Table | Derive::Contract => {
                     self.layer_names(item, type_item, derive, id, at);
                     continue;
                 }

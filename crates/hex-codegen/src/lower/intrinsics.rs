@@ -602,6 +602,11 @@ impl Builder<'_, '_> {
             // type, and its values read and written by field as text.
             (("Http", "routeTable"), _) => self.computed_value("routeTable", ret, span),
             (("Query", "tableOf"), _) => self.computed_value("tableOf", ret, span),
+            // `@deriving(Http.Contract)` (T425): the handlers of a contract
+            // called by route.
+            (("Http", "contractCall" | "contractServe" | "contractReads"), _) => {
+                self.contract_intrinsic(name, args, types, ret, span)
+            }
             // `Query` (T180): the SQL of a query in the dialect of the
             // database, and its rows read by position.
             (("Query", "sqlOf"), [_, _, _]) => self.query_sql(&types[0], args, span),

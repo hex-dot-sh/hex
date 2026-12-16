@@ -70,6 +70,7 @@ use std::collections::{HashMap, HashSet};
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
+mod contract;
 mod ctors;
 pub mod derives;
 mod embed;
@@ -82,6 +83,7 @@ mod schema;
 mod sql;
 mod wildcard;
 
+pub use contract::{Contract, ContractEntry};
 pub use embed::{Embed, EMBED_LIMIT};
 use opens::callee_name;
 pub use schema::{SchemaDialect, SchemaInfo};
@@ -176,6 +178,9 @@ pub struct Checked {
     /// The tables of `@deriving(Query.Table)` (T179), by their type, for
     /// the `Query` translator and the dialects (D137).
     pub tables: HashMap<DefId, crate::query::Table>,
+    /// The contracts of `@deriving(Http.Contract)` (T425), by the type of
+    /// their handlers, for the code generator.
+    pub contracts: HashMap<DefId, Contract>,
     /// The types a derive of the reflection layer adds (D150 tier 3), by
     /// the type it ran on and their role: `(user, "insert")` is
     /// `userInsert`.
@@ -1517,7 +1522,7 @@ impl Checker<'_> {
                     // Each derive on its own, in no order, and only those
                     // written (D152): one that fails leaves the others.
                     let mut done = Vec::new();
-                    for (_, derive, span) in self.res.derives(&item.decorators) {
+                    for (derive_id, derive, span) in self.res.derives(&item.decorators) {
                         if done.contains(&derive) {
                             continue;
                         }
@@ -1528,6 +1533,9 @@ impl Checker<'_> {
                             Derive::Flag => self.check_flags(type_item),
                             Derive::Route | Derive::Table => {
                                 self.derive_reflected(item, type_item, derive, span)
+                            }
+                            Derive::Contract => {
+                                self.derive_contract(item, type_item, derive_id, span)
                             }
                             // Its `impl` came with the heads; `Json`
                             // has its keys read too (T413).
@@ -2143,7 +2151,7 @@ impl Checker<'_> {
                         .with_help(
                             "a derive is named by its trait or module, as in \
                              `@deriving(Json)`; Hex derives `From`, `Json`, `Sql`, `Flag`, \
-                             `Http.Route` and `Query.Table` (§8)",
+                             `Http.Route`, `Query.Table` and `Http.Contract` (§8)",
                         )
                 };
                 self.report(diagnostic);
@@ -2210,8 +2218,8 @@ impl Checker<'_> {
                 Diagnostic::error(format!("`{text}` is not a derive"), arg.span)
                     .with_label("a module that declares no derive")
                     .with_help(
-                        "Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route` and \
-                         `Query.Table` (§8)",
+                        "Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route`, \
+                         `Query.Table` and `Http.Contract` (§8)",
                     )
             };
             self.report(diagnostic);
@@ -2328,7 +2336,10 @@ impl Checker<'_> {
             self.report(
                 Diagnostic::error(format!("unknown attribute `@{written}`"), span)
                     .with_label(format!("`{namespace}` is not a derive"))
-                    .with_help("Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route` and `Query.Table` (§8)"),
+                    .with_help(
+                        "Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route`, `Query.Table` \
+                         and `Http.Contract` (§8)",
+                    ),
             );
             return;
         };
@@ -6614,6 +6625,15 @@ impl Checker<'_> {
                 if self.is_stdlib(callee, "Sql", "rows") {
                     self.rows_calls.push(span);
                     self.rows_callees.insert(callee.span);
+                }
+                if let Some(which) = self.serving(callee) {
+                    let values: Vec<&Expr> = (first_value.into_iter())
+                        .chain(args.iter().filter_map(|arg| match &arg.kind {
+                            ArgKind::Positional(value) => Some(value),
+                            _ => None,
+                        }))
+                        .collect();
+                    self.serving_call(which, &values, &ret);
                 }
                 if let Some(bytes) = self.embed_function(callee) {
                     self.embed_callees.insert(callee.span);

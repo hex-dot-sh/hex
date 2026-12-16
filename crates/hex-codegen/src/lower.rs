@@ -31,6 +31,7 @@ mod bytes;
 mod calls;
 mod closures;
 mod collections;
+mod contract;
 mod copies;
 mod derive;
 mod errors;

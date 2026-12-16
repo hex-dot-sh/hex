@@ -35,7 +35,7 @@ error: `Http` is not a derive
 6 | @deriving(Describe, Http, Eq, "Json")
   |                     ^^^^ a module that declares no derive
   |
-  = help: Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route` and `Query.Table` (§8)
+  = help: Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route`, `Query.Table` and `Http.Contract` (§8)
 
 error: `Eq` needs no deriving
  --> test.hex:6:27
@@ -75,7 +75,7 @@ error: unknown attribute `@Http.get`
 12 | type e = {@Jsn.key("y") x: int, @Http.get w: int}
    |                                 ^^^^^^^^^ `Http` is not a derive
    |
-   = help: Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route` and `Query.Table` (§8)
+   = help: Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route`, `Query.Table` and `Http.Contract` (§8)
 
 error: unknown attribute `@Json.key`
   --> test.hex:13:1

@@ -25797,3 +25797,92 @@ fn files_read_when_building_that_cannot_be() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&elsewhere);
 }
+
+#[test]
+fn contracts_answer_their_routes() {
+    // D330, T425: `Http.contract(handlers)` answers the routes of a
+    // contract with JSON: 200, or for an answer that is a `result`, 422 for
+    // `Error`; a handler's own `Error` goes to `~onError`; a body that does
+    // not read is 400, or 415 for another media type; another method is
+    // still 405, and the other routes go on to `Http.routes`. Without it,
+    // the `switch` of `Http.routes` hands them to `Http.Contract.handle`.
+    let run = run(
+        "contracts",
+        r#"@deriving(Json)
+type user = {id: int, name: string}
+@deriving(Json)
+type todoInput = {title: string}
+@deriving(Json)
+type todo = {title: string}
+@deriving(Json)
+type rejected = TitleEmpty
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.get("/") Home
+
+@deriving(Http.Contract)
+@routes(route)
+type api = {
+  user: user,
+  addTodo: todoInput => result<todo, rejected>,
+}
+
+let handlers: apiHandlers<string> = {
+  user: (_req, {id}) => if id == 0 { Error("no user 0") } else { Ok({id, name: "Ana"}) },
+  addTodo: (_req, input) => Ok(if input.title == "" { Error(TitleEmpty) } else { { let t: todo = {title: input.title}
+    Ok(t) } }),
+}
+
+let pages = (req: Http.request, r: route) =>
+  switch r {
+  | Home => Ok(Http.text("home"))
+  | User(_) | AddTodo => Http.Contract.handle(handlers, req, r)
+  }
+
+let app = Http.router(~onError=(e: string) => Http.text(e, ~status=500))->Http.contract(handlers)->Http.routes(pages)
+
+// Without `Http.contract`, the `switch` passes the routes with a contract
+// on to `Http.Contract.handle`.
+let handled = Http.router(~onError=(e: string) => Http.text(e, ~status=500))->Http.routes(pages)
+
+let show = (label: string, res: Http.response) =>
+  Console.log(`${label}: ${res.status} ${res->Http.Response.text}`)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let json = [("content-type", "application/json")]
+  show("home", Http.test(app, Http.Request.get("/")))
+  show("user", Http.test(app, Http.Request.get("/users/7")))
+  show("user0", Http.test(app, Http.Request.get("/users/0")))
+  show("add", Http.test(app, Http.Request.post("/todos", ~body="{\"title\":\"Milk\"}", ~headers=json)))
+  show("empty", Http.test(app, Http.Request.post("/todos", ~body="{\"title\":\"\"}", ~headers=json)))
+  show("bad", Http.test(app, Http.Request.post("/todos", ~body="{\"title\":1}", ~headers=json)))
+  show("type", Http.test(app, Http.Request.post("/todos", ~body="x")))
+  show("405", Http.test(app, Http.Request.post("/users/7")))
+  show("handled", Http.test(handled, Http.Request.get("/users/3")))
+  show("handled", Http.test(handled, Http.Request.post("/todos", ~body="{\"title\":\"\"}", ~headers=json)))
+  show("handled", Http.test(handled, Http.Request.get("/")))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "home: 200 home\n\
+         user: 200 {\"id\":7,\"name\":\"Ana\"}\n\
+         user0: 500 no user 0\n\
+         add: 200 {\"title\":\"Milk\"}\n\
+         empty: 422 \"TitleEmpty\"\n\
+         bad: 400 JsonBody(expected string at $.title, found number)\n\
+         type: 415 UnsupportedMediaType(\"\")\n\
+         405: 405 method not allowed\n\
+         handled: 200 {\"id\":3,\"name\":\"Ana\"}\n\
+         handled: 422 \"TitleEmpty\"\n\
+         handled: 200 home\n"
+    );
+    assert_eq!(run.status, 0);
+}

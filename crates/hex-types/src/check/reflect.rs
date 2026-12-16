@@ -235,7 +235,7 @@ impl Checker<'_> {
     /// (tier 3), with their role, each given its type: a value the type of
     /// the trait's module applied to the type, and a new record type with
     /// no fields until the derive gives them ([`Checker::new_type_fields`]).
-    fn declare_derived_names(
+    pub(super) fn declare_derived_names(
         &mut self,
         id: DefId,
         def: &TypeDef,

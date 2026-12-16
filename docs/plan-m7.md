@@ -1620,7 +1620,7 @@ tugasnya, bukan ditebak.
 
 ### F5. Kontrak route (D143)
 
-- [ ] **T425: Kontrak.** Menurut T403 (D330): tipe record sebagai tabel
+- [x] **T425: Kontrak.** Menurut T403 (D330): tipe record sebagai tabel
   dengan `@deriving(Http.Contract)` dan `@routes`, yang memberi
   `handlers<'e>` di samping tipe; `Http.contract` dan
   `Http.Contract.handle`; jawaban bertipe `result` dikirim 200 atau 422.
@@ -1629,6 +1629,34 @@ tugasnya, bukan ditebak.
   terhadapnya. Route tanpa kontrak tetap seperti di M6. Test: snapshot
   error (jawaban bertipe lain, kontrak untuk route yang tidak ada, route
   berkontrak tanpa handler), dan e2e lewat `Http.test`.
+
+  Catatan hasil (2026-12-16), `hex-types` (`reflect/contract.rs`,
+  `check/contract.rs`), `hex-codegen` (`lower/contract.rs`) dan
+  `lib/hex/Http.hex`:
+  - **Derive:** `Http.Contract` adalah modul stdlib, seperti derive `Sql`
+    dan `Flag`, dan berjalan di lapisan refleksi seperti `Query.Table`:
+    ia hanya menambah tipe `handlers` (untuk tipe `t`) atau
+    `{tipe}Handlers`, generik di `'e`. Checker mengecek: tipe record
+    tanpa parameter, `@routes(R)` dengan `R` variant ber-`Http.Route`,
+    tiap field punya konstruktor (``no route `Usr` in `route` ``, dengan
+    nama terdekat), tanpa field opsional, fungsi satu parameter untuk
+    body, `GET` tanpa body, payload route berupa record, dan `Json.Codec`
+    untuk tiap tipe yang dikirim (kedua sisi jawaban `result`).
+  - **Tanpa trait:** batas `'h: Handlers<'r, 'e>` tidak bisa ditulis
+    (bound tidak punya argumen tipe), jadi hubungan `handlers<'e>` dengan
+    router dan routes-nya dicek checker di panggilan `Http.contract` dan
+    `Http.Contract.handle` ("`Http.contract` takes the handlers of a
+    contract"), dan codegen membuat fungsinya per tipe handlers lewat
+    intrinsic `contractCall`, `contractServe` dan `contractReads` di
+    `Http.hex`, yang memanggil `routeParse`, `contractBody` dan
+    `contractReply` dalam Hex.
+  - **Jawaban:** body dibaca seperti `Http.Request.jsonAs`; yang gagal
+    dijawab dengan status dari `errorStatus` (400, 413, 415) dan teks
+    error-nya. `Contract.handle` untuk route tanpa kontrak panic.
+  - **Belum:** cek `Http.Schema` menunggu trait-nya di T427, `client` di
+    T426; spec menandainya begitu.
+  - **Test:** dua snapshot checker (tipe `handlers` dan sepuluh error),
+    dan e2e `contracts_answer_their_routes` dengan kedua backend.
 - [ ] **T426: Klien bertipe.** Layanan Hex memanggil layanan Hex lain
   dengan route dan kontrak dari paket bersama: body dan jawaban lewat
   `Json.Codec`, error menurut T403, di atas `Http.fetch`. Test:

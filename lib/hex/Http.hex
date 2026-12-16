@@ -2619,6 +2619,117 @@ pub module Request = {
   ): request => madeWith("QUERY", "query", target, body, form, headers)
 }
 
+// Written by the compiler for the handlers of a contract (T425; see
+// `hex-codegen/src/lower/contract.rs`), which knows their routes: the
+// answer of a route's handler, or `None` for a route without a contract;
+// the same for the route a request asks for, or `None` when it asks for
+// none of the contract; and whether it asks for one.
+let contractCall: ('h, request, 'r) => option<result<response, 'e>>
+let contractServe: ('h, request) => option<result<response, 'e>>
+let contractReads: ('h, request) => bool
+
+// What `contractCall` calls for a route: the body, read as `jsonAs` reads
+// it, or the answer to a body that does not read; and the handler's
+// answer as JSON, 200, or for a `result`, 200 or 422.
+let contractBody = (req: request): result<'b, response> where 'b: Json.Codec =>
+  switch Request.jsonAs(req) {
+  | Ok(body) => Ok(body)
+  | Error(e) => Error(text(`${e}`, ~status=errorStatus(e)))
+  }
+
+let contractReply = (answer: result<'a, 'e>): result<response, 'e> where 'a: Json.Codec =>
+  switch answer {
+  | Ok(value) => Ok(json(value))
+  | Error(e) => Error(e)
+  }
+
+let contractResultReply = (
+  answer: result<result<'a, 'x>, 'e>,
+): result<response, 'e> where 'a: Json.Codec, 'x: Json.Codec =>
+  switch answer {
+  | Ok(Ok(value)) => Ok(json(value))
+  | Ok(Error(rejected)) => Ok(json(rejected, ~status=422))
+  | Error(e) => Error(e)
+  }
+
+/**
+The contract of routes (D143, D330): `@deriving(Http.Contract)` on a record type whose fields are routes of a variant with `@deriving(Http.Route)`, named with `@routes`, gives each route its answer, and a function type its body and then its answer. Beside the type, the derive writes `handlers<'e>`, with one function per field.
+
+## Examples
+
+```hex ignore
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.get("/") Home
+
+@deriving(Http.Contract)
+@routes(route)
+type api = {
+  user: user,
+  addTodo: todoInput => result<todo, rejected>,
+}
+
+let handlers: apiHandlers<appError> = {
+  user: (_req, {id}) => Ok({id, name: "Ana"}),
+  addTodo: (_req, input) => Ok(if input.title == "" { Error(TitleEmpty) } else { Ok({title: input.title}) }),
+}
+let pages = (req: Http.request, r: route) =>
+  switch r {
+  | Home => Ok(Http.text("home"))
+  | User(_) | AddTodo => Http.Contract.handle(handlers, req, r)
+  }
+let app = Http.router()->Http.contract(handlers)->Http.routes(pages)
+```
+*/
+pub module Contract = {
+  /**
+  `handle(handlers, req, route)` answers `route`, a route of the contract `handlers` belongs to, with its handler: for a `switch` over routes that has some with a contract, which `Http.contract` answers before `Http.routes` does. A route without a contract panics.
+
+  ## Examples
+
+  ```hex ignore
+  // with `handlers` of `Http.Contract` above
+  let pages = (req: Http.request, r: route) =>
+    switch r {
+    | Home => Ok(Http.text("home"))
+    | User(_) | AddTodo => Http.Contract.handle(handlers, req, r)
+    }
+  ```
+  */
+  pub let handle = (
+    handlers: 'h,
+    req: request,
+    route: 'r,
+  ): result<response, 'e> =>
+    switch contractCall(handlers, req, route) {
+    | Some(answer) => answer
+    | None => panic("Http.Contract.handle: this route has no contract")
+    }
+}
+
+/**
+`contract(r, handlers)` answers the routes of a contract with its handlers (D330): the body is read as `Http.Request.jsonAs` reads it, so one that does not read is answered with 400, or 415 for another media type, and the answer is JSON with 200; an answer that is a `result` is sent with 200 for `Ok` and 422 for `Error`. A handler's own `Error` goes to the router's `~onError`. Add it before `Http.routes`, which then answers the other routes.
+
+## Examples
+
+```hex ignore
+// with `handlers` and `pages` of `Http.Contract` above
+let app = Http.router()->Http.contract(handlers)->Http.routes(pages)
+Http.test(app, Http.Request.get("/users/7"))->Http.Response.text == "{\"id\":7,\"name\":\"Ana\"}"
+```
+*/
+@stores(1)
+pub let contract = (
+  r: router<'e>,
+  handlers: 'h,
+): router<'e> => {
+  let answer = (req: request) => contractServe(handlers, req)
+  let reads = (req: request) => contractReads(handlers, req)
+  {...r, typed: Array.concat(r.typed, [{answer, reads}])}
+}
+
 /** Reading an answer: `ok`, `text`, `json` and `bytes`. */
 pub module Response = {
   /** An answer, as `Http.response`. */

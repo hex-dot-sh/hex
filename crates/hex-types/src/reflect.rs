@@ -35,6 +35,7 @@
 //! derives (`Json`, `Sql`, `Flag`, `From`) are not on this layer yet
 //! (D112).
 
+pub mod contract;
 pub mod lambda;
 pub mod route;
 
@@ -596,6 +597,7 @@ pub fn deriver(derive: crate::resolve::Derive) -> Option<&'static dyn Deriver> {
     match derive {
         crate::resolve::Derive::Route => Some(&route::Route),
         crate::resolve::Derive::Table => Some(&crate::query::table::TableDerive),
+        crate::resolve::Derive::Contract => Some(&contract::ContractDerive),
         _ => None,
     }
 }
