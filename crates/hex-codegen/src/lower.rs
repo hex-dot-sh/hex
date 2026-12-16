@@ -1456,8 +1456,26 @@ impl<'a, 'b> Builder<'a, 'b> {
                     return found;
                 }
                 if let Some(&var) = self.cx.checked.derive_names.get(&expr.span) {
-                    // `self.name` in a derive (T408): the type's name.
+                    // `self.name` in a derive (T408): the type's name; and
+                    // `self.moduleName`, the modules it is in (D347).
                     let name = match self.subst.get(&var).map(|t| self.cx.unfold(t)) {
+                        Some(Type::Con(TyCon::Named(id), _)) if name.text == "moduleName" => {
+                            // As its own package names it: its file's
+                            // module, then those it is nested in.
+                            let res = &self.cx.res;
+                            let file = res.def(id).file;
+                            let own = (res.file_modules.get(file as usize))
+                                .and_then(|m| m.rsplit('.').next())
+                                .unwrap_or("");
+                            let nested = res.type_path(id, file);
+                            let nested = nested.rsplit_once('.').map(|(m, _)| m);
+                            match (own, nested) {
+                                ("", Some(nested)) => nested.to_string(),
+                                ("", None) => String::new(),
+                                (own, Some(nested)) => format!("{own}.{nested}"),
+                                (own, None) => own.to_string(),
+                            }
+                        }
                         Some(Type::Con(TyCon::Named(id), _)) => self.cx.res.def(id).name.clone(),
                         _ => String::new(),
                     };

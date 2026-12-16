@@ -225,6 +225,18 @@ impl Checker<'_> {
         let codec = (0..self.res.defs.len() as u32)
             .map(DefId)
             .find(|&t| self.res.is_json_codec(t));
+        let schema = (0..self.res.defs.len() as u32).map(DefId).find(|&t| {
+            let def = self.res.def(t);
+            def.kind == crate::resolve::DefKind::Trait
+                && def.name == "Schema"
+                && self.res.stdlib_files.contains(&def.file)
+                && self
+                    .res
+                    .file_modules
+                    .get(def.file as usize)
+                    .map(String::as_str)
+                    == Some("Http")
+        });
         let mut entries = Vec::new();
         let mut failed = false;
         for field in &fields {
@@ -324,9 +336,12 @@ impl Checker<'_> {
                 }
                 other => sent.push(("answer", other.clone())),
             }
+            let mut without_codec = Vec::new();
             if let Some(codec) = codec {
-                for (what, ty) in sent {
+                for (what, ty) in &sent {
+                    let (what, ty) = (*what, ty.clone());
                     if self.lacks_codec(codec, &ty) {
+                        without_codec.push(what);
                         let [shown] = self.show(&[&ty]).try_into().expect("one");
                         self.report(
                             Diagnostic::error(
@@ -341,6 +356,35 @@ impl Checker<'_> {
                             .with_help(format!(
                                 "add `@deriving(Json)` to `{shown}`, or implement `Json.Codec` \
                                  for it"
+                            )),
+                        );
+                        failed = true;
+                    }
+                }
+            }
+            // And its schema, for `hex api openapi` (D330 (4) (a)): a
+            // derive turns on no other, so the type says it.
+            // A type without `Json.Codec` has its error already.
+            if let Some(schema) = schema {
+                for (what, ty) in sent {
+                    if !without_codec.contains(&what) && self.lacks_codec(schema, &ty) {
+                        let [shown] = self.show(&[&ty]).try_into().expect("one");
+                        self.report(
+                            Diagnostic::error(
+                                format!(
+                                    "the {what} of `{}` is `{shown}`, which has no `Http.Schema`",
+                                    field.name
+                                ),
+                                field.span,
+                            )
+                            .with_label(format!("`{shown}` does not implement `Http.Schema`"))
+                            .with_secondary(
+                                span,
+                                "`@deriving(Http.Contract)` describes it in `hex api openapi`",
+                            )
+                            .with_help(format!(
+                                "add `Http.Schema` to the derives of `{shown}`, as in \
+                                 `@deriving(Json, Http.Schema)`"
                             )),
                         );
                         failed = true;
@@ -367,7 +411,8 @@ impl Checker<'_> {
         })
     }
 
-    /// Whether `ty` has no `Json.Codec`.
+    /// Whether `ty` does not implement the trait `codec` (`Json.Codec` or
+    /// `Http.Schema`).
     fn lacks_codec(&mut self, codec: DefId, ty: &Type) -> bool {
         let snapshot = self.subst.snapshot();
         let args = self.bound_args(codec);

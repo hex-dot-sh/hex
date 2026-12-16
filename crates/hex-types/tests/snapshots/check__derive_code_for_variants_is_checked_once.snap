@@ -65,4 +65,4 @@ error: `self` has no `size`
 14 |     let _ = self.size
    |                  ^^^^ not a property of the type
    |
-   = help: `self.name` is the name of the type that asks for the derive; its values are read through `Fields` and `Constructors`
+   = help: `self.name` is the name of the type that asks for the derive and `self.moduleName` its module; its values are read through `Fields` and `Constructors`

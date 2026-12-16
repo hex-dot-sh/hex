@@ -1,0 +1,13 @@
+// A user, and a tag of theirs: `Note.t` is `Note` in `components`, and
+// `Note.tag` is named whole, as `Todo` has a `tag` too.
+@deriving(Json, Http.Schema)
+pub type tag = {label: string}
+
+@deriving(Json, Validate, Http.Schema)
+@Json.case("snake_case")
+pub type t = {
+  id: int,
+  @Validate.minLength(1) @Validate.maxLength(40) displayName: string,
+  @Validate.email contact?: string,
+  tags: array<tag>,
+}

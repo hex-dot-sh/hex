@@ -740,7 +740,8 @@ impl Checker<'_> {
     }
 
     /// `self.name` in a derive block: the name of the type that asks for
-    /// the derive (T408). `None` where `value` is not `self` there.
+    /// the derive (T408), and `self.moduleName`, the module it is in (D347).
+    /// `None` where `value` is not `self` there.
     pub(super) fn derive_self_field(
         &mut self,
         span: Span,
@@ -751,7 +752,7 @@ impl Checker<'_> {
         if !crate::resolve::is_self(value) {
             return None;
         }
-        if name.text == "name" {
+        if name.text == "name" || name.text == "moduleName" {
             self.out.derive_names.insert(span, state.self_var);
             return Some(Type::Con(TyCon::String, Vec::new()));
         }
@@ -760,8 +761,9 @@ impl Checker<'_> {
             Diagnostic::error(format!("`self` has no `{text}`"), name.span)
                 .with_label("not a property of the type")
                 .with_help(
-                    "`self.name` is the name of the type that asks for the derive; its values \
-                     are read through `Fields` and `Constructors`",
+                    "`self.name` is the name of the type that asks for the derive and \
+                     `self.moduleName` its module; its values are read through `Fields` and \
+                     `Constructors`",
                 ),
         );
         Some(Type::Error)

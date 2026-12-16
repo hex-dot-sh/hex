@@ -25808,13 +25808,13 @@ fn contracts_answer_their_routes() {
     // the `switch` of `Http.routes` hands them to `Http.Contract.handle`.
     let run = run(
         "contracts",
-        r#"@deriving(Json)
+        r#"@deriving(Json, Http.Schema)
 type user = {id: int, name: string}
-@deriving(Json)
+@deriving(Json, Http.Schema)
 type todoInput = {title: string}
-@deriving(Json)
+@deriving(Json, Http.Schema)
 type todo = {title: string}
-@deriving(Json)
+@deriving(Json, Http.Schema)
 type rejected = TitleEmpty
 
 @deriving(Http.Route)
@@ -25896,13 +25896,13 @@ fn clients_read_the_answers_of_their_contract() {
     // 422 is `Ok(Error(...))`.
     let run = run(
         "clients",
-        r#"@deriving(Json)
+        r#"@deriving(Json, Http.Schema)
 type user = {id: int, name: string}
-@deriving(Json)
+@deriving(Json, Http.Schema)
 type todoInput = {title: string}
-@deriving(Json)
+@deriving(Json, Http.Schema)
 type todo = {title: string}
-@deriving(Json)
+@deriving(Json, Http.Schema)
 type rejected = TitleEmpty
 
 @deriving(Http.Route)
@@ -25982,13 +25982,13 @@ const CONTRACT_WORKSPACE: &[(&str, &str)] = &[
     ),
     (
         "contract/src/note.hex",
-        r#"@deriving(Json)
+        r#"@deriving(Json, Http.Schema)
 pub type user = {id: int, name: string}
-@deriving(Json)
+@deriving(Json, Http.Schema)
 pub type create = {title: string}
-@deriving(Json)
+@deriving(Json, Http.Schema)
 pub type todo = {id: int, title: string}
-@deriving(Json)
+@deriving(Json, Http.Schema)
 pub type rejected = TitleEmpty | TitleTooLong(int)
 "#,
     ),

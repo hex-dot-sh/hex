@@ -1,0 +1,8 @@
+@deriving(Http.Route)
+pub type t =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.get("/todos") Todos({q?: string, page?: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.put("/todos/:id") Rename({id: int})
+  | @Http.Route.delete("/todos/:id") Remove({id: int})
+  | @Http.Route.get("/") Home

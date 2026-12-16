@@ -3722,11 +3722,11 @@ fn contracts_give_their_handlers_types() {
     // one, to `result<answer, 'e>`. `Http.contract` and
     // `Http.Contract.handle` take the error and the routes of the handlers.
     insta::assert_snapshot!(dump(
-        r#"@deriving(Json)
+        r#"@deriving(Json, Http.Schema)
 type user = {id: int, name: string}
-@deriving(Json)
+@deriving(Json, Http.Schema)
 type todo = {title: string}
-@deriving(Json)
+@deriving(Json, Http.Schema)
 type rejected = TitleEmpty
 
 @deriving(Http.Route)
@@ -3765,11 +3765,11 @@ fn clients_call_the_routes_of_their_contract() {
     // Http.callError>`. `Http.client` gives one when its type is known to be
     // one; a body of another type is a type error at the call.
     insta::assert_snapshot!(dump(
-        r#"@deriving(Json)
+        r#"@deriving(Json, Http.Schema)
 type user = {id: int, name: string}
-@deriving(Json)
+@deriving(Json, Http.Schema)
 type todo = {title: string}
-@deriving(Json)
+@deriving(Json, Http.Schema)
 type rejected = TitleEmpty
 
 @deriving(Http.Route)
@@ -3804,12 +3804,13 @@ let notOne: int = Http.client("http://localhost:8080")
 #[test]
 fn contracts_check_their_routes_and_handlers() {
     // T425: a field with no route of its name, a body on a `GET`, a type
-    // with no `Json.Codec`, routes that are not a type with
+    // with no `Json.Codec`, one with no `Http.Schema` (T427), routes that
+    // are not a type with
     // `@deriving(Http.Route)`, no `@routes` at all; then a handler left
     // out, one answering another type, and handlers of another type given
     // to `Http.contract` or for a route of another type to `handle`.
     insta::assert_snapshot!(dump(
-        r#"@deriving(Json)
+        r#"@deriving(Json, Http.Schema)
 type user = {id: int, name: string}
 type secret = {key: string}
 
@@ -3838,6 +3839,13 @@ type notRoutes = {name: string}
 
 @deriving(Http.Contract)
 type bare = {home: string}
+
+@deriving(Json)
+type unschemed = {id: int}
+
+@deriving(Http.Contract)
+@routes(route)
+type noSchema = {user: unschemed}
 
 @deriving(Http.Contract)
 @routes(route)

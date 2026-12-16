@@ -605,6 +605,9 @@ impl Builder<'_, '_> {
             // `@deriving(Http.Contract)` (T425): the handlers of a contract
             // called by route.
             (("Http", "contractClient"), _) => self.client_intrinsic(args, ret, span),
+            (("Http", "contractTable" | "contractEntry" | "contractField"), _) => {
+                self.doc_intrinsic(name, args, types, ret, span)
+            }
             (("Http", "contractCall" | "contractServe" | "contractReads"), _) => {
                 self.contract_intrinsic(name, args, types, ret, span)
             }

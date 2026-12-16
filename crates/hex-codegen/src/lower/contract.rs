@@ -19,6 +19,12 @@
 //! and the JSON of the body from `Http.clientBody`, and reads the answer
 //! with `Http.clientAnswer`, or `Http.clientResultAnswer`.
 //!
+//! For `Http.Contract.openapi` (T427), on the contract type itself:
+//! `contractTable` gives the table of its routes, `contractEntry(i)` the
+//! field `i` (its name, its route's constructor, and the schemas of its
+//! body, answer and error, from `Http.docSchema`), and `contractField(i,
+//! k)` the field `k` of the parameters of that route.
+//!
 //! The checker gives the contract ([`hex_types::check::Contract`]); the
 //! rest is written in Hex, in `lib/hex/Http.hex`.
 
@@ -41,6 +47,18 @@ const U64: Ty = Ty::Int {
     bits: 64,
     signed: false,
 };
+
+const I64: Ty = Ty::Int {
+    bits: 64,
+    signed: true,
+};
+
+/// What [`Lowerer::doc_function`] writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Doc {
+    Entry,
+    Field,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
@@ -165,6 +183,57 @@ impl Lowerer<'_> {
         target.vars = vars;
         target.body = body;
         func
+    }
+
+    /// The contract whose type is `table`, the record with the derive.
+    fn contract_by_table(&self, table: &Type) -> Option<Contract> {
+        let Type::Con(TyCon::Named(id), _) = self.unfold(table) else {
+            return None;
+        };
+        (self.checked.contracts.values())
+            .find(|c| c.table == id)
+            .cloned()
+    }
+
+    /// `contractEntry` or `contractField` for the contract type `table`,
+    /// which give `ret`, written the first time: it takes the index of
+    /// the field, and for `contractField` that of the parameter.
+    fn doc_function(&mut self, part: Doc, table: &Type, ret: &Type, at: Span) -> Option<FuncId> {
+        let table = self.unfold(table);
+        let key = format!("contract doc {part:?} {table:?}");
+        if let Some(func) = self.wrappers.get(&key) {
+            return Some(*func);
+        }
+        let contract = self.contract_by_table(&table)?;
+        let vars = match part {
+            Doc::Entry => vec![I64],
+            Doc::Field => vec![I64, I64],
+        };
+        let name = format!("{part:?}({})", self.show(&table));
+        let func = self.add(Function {
+            name: name.clone(),
+            export: None,
+            conv: Conv::Hex,
+            params: (0..vars.len() as u32).map(VarId).collect(),
+            ret: Ty::Obj,
+            vars: Vec::new(),
+            body: Vec::new(),
+            entry_cleanup: Vec::new(),
+            parts: Vec::new(),
+            borrowed: Vec::new(),
+        });
+        self.wrappers.insert(key, func);
+        let mut builder = Builder::new(self, name, HashMap::new());
+        builder.vars = vars;
+        match part {
+            Doc::Entry => builder.doc_entry_body(&contract, &table, ret, at),
+            Doc::Field => builder.doc_field_body(&contract, ret, at),
+        }
+        let (vars, body) = builder.into_parts();
+        let target = &mut self.program.functions[func.0 as usize];
+        target.vars = vars;
+        target.body = body;
+        Some(func)
     }
 
     /// The function writing `part` for the handlers type `handlers`, with
@@ -334,6 +403,162 @@ impl Builder<'_, '_> {
         };
         let answer = self.let_(Ty::Obj, Value::Call(read_fn, vec![sent]));
         self.leave(Stmt::Return(answer));
+    }
+
+    /// `Http.contractTable`, `Http.contractEntry` or `Http.contractField`
+    /// on `args`, whose types are `types`: the first is `Type.t<'c>`.
+    pub(super) fn doc_intrinsic(
+        &mut self,
+        name: &str,
+        args: &[VarId],
+        types: &[Type],
+        ret: &Type,
+        at: Span,
+    ) -> VarId {
+        // `Type.t<'c>` is opaque: its argument, not what it stands for.
+        let table = match &types[0] {
+            Type::Con(_, inner) if inner.len() == 1 => inner[0].clone(),
+            _ => Type::Error,
+        };
+        let Some(contract) = self.cx.contract_by_table(&table) else {
+            let shown = self.cx.show(&table);
+            self.cx.unsupported(
+                &format!("`Http.{name}` for `{shown}`, which is not a contract"),
+                "T427",
+                at,
+            );
+            return self.unit();
+        };
+        if name == "contractTable" {
+            // The table of the routes; its type parameter only names them.
+            let routes = Type::Con(TyCon::Named(contract.routes), Vec::new());
+            let wanted = match self.cx.unfold(ret) {
+                Type::Con(con, _) => Type::Con(con, vec![routes]),
+                other => other,
+            };
+            return self.computed_value("routeTable", &wanted, at);
+        }
+        let (part, given) = match name {
+            "contractEntry" => (Doc::Entry, vec![args[1]]),
+            _ => (Doc::Field, vec![args[1], args[2]]),
+        };
+        match self.cx.doc_function(part, &table, ret, at) {
+            Some(func) => self.let_(Ty::Obj, Value::Call(func, given)),
+            None => self.unit(),
+        }
+    }
+
+    /// The schema of `ty`, from `Http.docSchema`, whose result is of type
+    /// `schema`.
+    fn doc_schema(&mut self, ty: &Type, schema: &Type, at: Span) -> VarId {
+        let opt = Type::Con(TyCon::Option, vec![ty.clone()]);
+        let typed = fun(vec![opt.clone()], schema.clone());
+        let Some(func) = self.cx.stdlib_instance("Http", "docSchema", &typed, at) else {
+            return self.unit();
+        };
+        let none = self.none_of(&opt, at);
+        self.let_(Ty::Obj, Value::Call(func, vec![none]))
+    }
+
+    /// `if VarId(0) == index { then }`, and `VarId(1) == inner` too when
+    /// it is given.
+    fn doc_when(&mut self, index: usize, inner: Option<usize>, then: impl FnOnce(&mut Self)) {
+        let want = self.let_(I64, Value::Const(Const::Int(index as i128)));
+        let is = self.let_(Ty::Bool, Value::Compare(CmpOp::Eq, VarId(0), want));
+        match inner {
+            None => self.contract_when(is, then),
+            Some(inner) => self.contract_when(is, |s| {
+                let want = s.let_(I64, Value::Const(Const::Int(inner as i128)));
+                let is = s.let_(Ty::Bool, Value::Compare(CmpOp::Eq, VarId(1), want));
+                s.contract_when(is, then);
+            }),
+        }
+    }
+
+    /// `contractEntry(i)`: `Some` of the `docEntry` of the field `i`.
+    fn doc_entry_body(&mut self, contract: &Contract, table: &Type, ret: &Type, at: Span) {
+        let entry_ty = match self.cx.unfold(ret) {
+            Type::Con(TyCon::Option, args) => args[0].clone(),
+            _ => Type::Error,
+        };
+        let Some((tag, parts)) = self.cx.record(&entry_ty) else {
+            return;
+        };
+        let (body_opt, schema) = (parts[2].ty.clone(), parts[3].ty.clone());
+        let names: Vec<String> = (self.cx.record(table).map(|(_, fields)| fields))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| f.name)
+            .collect();
+        for (i, entry) in contract.entries.iter().enumerate() {
+            let field = names.get(i).cloned().unwrap_or_default();
+            self.doc_when(i, None, |s| {
+                let name = s.text_const(&field);
+                let tag_of = s.cx.tags[&entry.constructor];
+                let constructor = s.let_(I64, Value::Const(Const::Int(tag_of.into())));
+                let body = match &entry.body {
+                    Some(body) => {
+                        let made = s.doc_schema(body, &schema, at);
+                        s.some_of(&body_opt, made, at)
+                    }
+                    None => s.none_of(&body_opt, at),
+                };
+                let (answer, error) = match s.cx.unfold(&entry.answer) {
+                    Type::Con(TyCon::Result, args) => {
+                        let answer = s.doc_schema(&args[0], &schema, at);
+                        let error = s.doc_schema(&args[1], &schema, at);
+                        (answer, s.some_of(&body_opt, error, at))
+                    }
+                    other => {
+                        let answer = s.doc_schema(&other, &schema, at);
+                        (answer, s.none_of(&body_opt, at))
+                    }
+                };
+                let made = s.construct_fields(tag, vec![name, constructor, body, answer, error]);
+                let some = s.some_of(ret, made, at);
+                s.leave(Stmt::Return(some));
+            });
+        }
+        let none = self.none_of(ret, at);
+        self.leave(Stmt::Return(none));
+    }
+
+    /// `contractField(i, k)`: `Some` of the `docField` of the parameter
+    /// `k` of the route of the field `i`.
+    fn doc_field_body(&mut self, contract: &Contract, ret: &Type, at: Span) {
+        let field_ty = match self.cx.unfold(ret) {
+            Type::Con(TyCon::Option, args) => args[0].clone(),
+            _ => Type::Error,
+        };
+        let Some((tag, parts)) = self.cx.record(&field_ty) else {
+            return;
+        };
+        let schema = parts[1].ty.clone();
+        for (i, entry) in contract.entries.iter().enumerate() {
+            if !entry.params {
+                continue;
+            }
+            let params = Type::Con(TyCon::Named(entry.constructor), Vec::new());
+            let fields = (self.cx.record(&params).map(|(_, fields)| fields)).unwrap_or_default();
+            for (k, field) in fields.iter().enumerate() {
+                // An optional parameter, `q?: string` or `q: option<string>`,
+                // has the schema of what it holds.
+                let (inner, optional) = match self.cx.unfold(&field.ty) {
+                    Type::Con(TyCon::Option, args) => (args[0].clone(), true),
+                    other => (other, field.optional),
+                };
+                self.doc_when(i, Some(k), |s| {
+                    let name = s.text_const(&field.name);
+                    let made = s.doc_schema(&inner, &schema, at);
+                    let optional = s.let_(Ty::Bool, Value::Const(Const::Bool(optional)));
+                    let made = s.construct_fields(tag, vec![name, made, optional]);
+                    let some = s.some_of(ret, made, at);
+                    s.leave(Stmt::Return(some));
+                });
+            }
+        }
+        let none = self.none_of(ret, at);
+        self.leave(Stmt::Return(none));
     }
 
     /// `contractCall(handlers, req, route)`.

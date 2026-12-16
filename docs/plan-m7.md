@@ -1686,7 +1686,7 @@ tugasnya, bukan ditebak.
     `a_client_calls_a_service_of_its_workspace` (workspace `contract`,
     `api`, `web`; server yang tidak ada adalah `Transport`), dengan kedua
     backend.
-- [ ] **T427: `hex api openapi`.** Ditulis dalam Hex (D329, D330): trait
+- [x] **T427: `hex api openapi`.** Ditulis dalam Hex (D329, D330): trait
   `Http.Schema` dengan derive tingkat 1 di `lib/hex/Http.hex`, dan
   perintah yang mem-build paket dengan `main` buatan lalu
   menjalankannya. Dokumen OpenAPI 3.1 dari route dan
@@ -1694,6 +1694,55 @@ tugasnya, bukan ditebak.
   `@deriving(Json)` (termasuk `@key` dan field opsional), dan batasan
   dari aturan `Validate`. Test: `Test.golden` untuk dokumen contoh, dan
   cek bentuk terhadap skema OpenAPI yang disimpan di `testdata/`.
+
+  Catatan hasil (2026-12-16); keputusan D347 (batas `Validate`, nama
+  komponen, cek bentuk; susulannya `self.moduleName` dan `Http.schema`):
+  - **`self.moduleName`** di blok derive: modul tipe seperti paketnya
+    sendiri menamainya (`Note`, `Note.Inner`), literal seperti
+    `self.name` (checker `derive_self_field`, codegen di samping
+    `self.name`).
+  - **`Validate`:** atribut aturan memberi `Validate.rule<'field> =
+    {check, bound}` dengan `Validate.bound<'a> = Value | Values | Count
+    | Text | Nothing`; perilaku `Validate` tidak berubah (`@with` tetap
+    memberi check saja).
+  - **`Http.Schema`** di `lib/hex/Http.hex`: trait `let schema:
+    Type.t<self> => Http.schema`; `Http.schema = {members, refs}` (anggota
+    objek JSON Schema, karena `Json.t` opaque dari luar `Json`) dan
+    `schemaRef = {name, moduleName, made}` yang dibuat malas, jadi tipe
+    rekursif tidak berputar. `impl` untuk tipe bawaan (`int` dan
+    teman-temannya, `i128`/`u128` sebagai digit, `array`, `option`
+    sebagai `anyOf` dengan `null`, `Map.t<string, 'a>`, `Json.t`) dan
+    `Validate.error` (ditulis di `Http.hex`, karena `Validate` tidak
+    boleh memakai `Http`, yang memakainya). Derive record dan varian
+    tingkat 1 membaca `f.attrs.Json.key`/`skip`/`string`/`default`,
+    `self.attrs.Json.case` (fungsi nama kunci disalin dari `Json`, yang
+    privat di `lib/core`) dan sembilan aturan `Validate`. Tanpa
+    `additionalProperties: false`, karena pembaca JSON Hex mengabaikan
+    kunci yang tidak dikenalnya.
+  - **Kontrak:** tipe yang dikirim tanpa `Http.Schema` adalah error di
+    field tabelnya (sekali per tipe; yang tanpa `Json.Codec` sudah punya
+    errornya sendiri). Test T425 dan T426 kini memakai `@deriving(Json,
+    Http.Schema)`.
+  - **Dokumen:** `Http.Contract.openapi(witness, ~title, ~version)`
+    ditulis dalam Hex di atas intrinsic `contractTable`, `contractEntry`
+    dan `contractField` (codegen `lower/contract.rs`); kunci
+    `components` dipilih di akhir dan `$ref` sementara (`Modul.nama`)
+    diganti di teksnya. Fungsi itu `pub`, karena `main` buatan perintah
+    dikompilasi di paket pengguna.
+  - **Perintah:** `crates/hex-cli/src/api.rs`: cek paket dengan semua
+    modul `src/` untuk mencari kontrak (juga dari dependency, seperti
+    member `contract` workspace), pilih dengan `--contract`, build `main`
+    buatan lewat `build::build_source` (bagian kedua `compile` yang
+    dipisah), jalankan, lalu indentasi JSON-nya di Rust (tanpa
+    `preserve_order` serde_json, supaya urutan JSON perintah lain tidak
+    berubah).
+  - **Test:** paket contoh `crates/hex-cli/tests/openapi` dengan
+    `Test.golden` dokumennya (`hex test`), `tests/api.rs` (dokumen sama
+    dengan `openapi.json`, sah menurut skema resmi OpenAPI 3.1
+    `schema-base` di `tests/testdata/openapi-3.1/` lewat `jsonschema`
+    sebagai dev-dependency, salinan rusak yang ditolak, dan pesan untuk
+    paket tanpa kontrak atau dengan dua), snapshot error checker. Debug
+    dan release memberi dokumen yang sama.
 - [ ] **T428: `hex api ts`.** Tipe TypeScript dan klien `fetch` kecil
   untuk route berkontrak, dari skema yang sama dengan T427. Test: `Test.golden`; keluaran dicek dengan
   `tsc --noEmit` di mesin yang punya `tsc`, dan dilewati dengan pesan

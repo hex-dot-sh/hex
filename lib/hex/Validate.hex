@@ -107,13 +107,25 @@ impl Rules for array<'a> where 'a: Rules = {
 
 /** A rule as an attribute gives it: `None` when the value keeps it, or
 `Some` of the message. */
-type check<'a> = 'a => option<string>
+pub type check<'a> = 'a => option<string>
+
+/**
+What a rule bounds, for another derive that reads it, as `Http.Schema`
+does (D347): the value of `@min` and `@max` (`Value`), the values of
+`@oneOf` (`Values`), the count of `@minLength`, `@maxLength` and
+`@nonEmpty` (`Count`), the source of `@pattern` (`Text`), or `Nothing`
+for `@email` and `@url`, whose name says it all.
+*/
+pub type bound<'a> = Value('a) | Values(array<'a>) | Count(int) | Text(string) | Nothing
+
+/** What a rule attribute gives: its check, and what it bounds. */
+pub type rule<'a> = {check: check<'a>, bound: bound<'a>}
 
 // What `@nested` gives: the rules of the field's value, under its path.
 type nest<'a> = ('a, string) => errors
 
-// `out` with the error of `rule` if `value` breaks it.
-let step = (
+// The same for a check alone, as `@with` gives it.
+let checked = (
   out: errors,
   path: string,
   name: string,
@@ -129,6 +141,20 @@ let step = (
     | Some(message) =>
       Array.concat(out, [{path: `${path}.${name}`, rule, message}])
     }
+  }
+
+// `out` with the error of `rule` if `value` breaks it.
+let step = (
+  out: errors,
+  path: string,
+  name: string,
+  rule: string,
+  given: option<rule<'a>>,
+  value: 'a,
+): errors =>
+  switch given {
+  | None => out
+  | Some(given) => checked(out, path, name, rule, Some(given.check), value)
   }
 
 // `out` with what `@nested` finds in `value`.
@@ -238,78 +264,96 @@ type signup = {
 pub derive Rules for record = {
   /** `@nonEmpty`: a `string` or `array` that is not empty. */
   @attribute(Field, OptionalField)
-  let nonEmpty = (~message: string="must not be empty"): check<'field>
-    where 'field: Length =>
-    v => if Length.length(v) == 0 { Some(message) } else { None }
+  let nonEmpty = (~message: string="must not be empty"): rule<'field>
+    where 'field: Length => {
+    check: v => if Length.length(v) == 0 { Some(message) } else { None },
+    bound: Count(1),
+  }
 
   /** `@minLength(n)`: at least `n` characters, or items. */
   @attribute(Field, OptionalField)
-  let minLength = (n: int, ~message: option<string>=?): check<'field>
-    where 'field: Length =>
-    v =>
+  let minLength = (n: int, ~message: option<string>=?): rule<'field>
+    where 'field: Length => {
+    check: v =>
       if Length.length(v) >= n {
         None
       } else {
         Some(Option.getOr(message, `must have at least ${counted(n, Length.unit(v))}`))
-      }
+      },
+    bound: Count(n),
+  }
 
   /** `@maxLength(n)`: at most `n` characters, or items. */
   @attribute(Field, OptionalField)
-  let maxLength = (n: int, ~message: option<string>=?): check<'field>
-    where 'field: Length =>
-    v =>
+  let maxLength = (n: int, ~message: option<string>=?): rule<'field>
+    where 'field: Length => {
+    check: v =>
       if Length.length(v) <= n {
         None
       } else {
         Some(Option.getOr(message, `must have at most ${counted(n, Length.unit(v))}`))
-      }
+      },
+    bound: Count(n),
+  }
 
   /** `@min(n)`: `n` or more, by the field's `Ord`. */
   @attribute(Field, OptionalField)
-  let min = (n: 'field, ~message: string=`must be at least ${n}`): check<'field>
-    where 'field: Ord, 'field: Show =>
-    v => if v < n { Some(message) } else { None }
+  let min = (n: 'field, ~message: string=`must be at least ${n}`): rule<'field>
+    where 'field: Ord, 'field: Show => {
+    check: v => if v < n { Some(message) } else { None },
+    bound: Value(n),
+  }
 
   /** `@max(n)`: `n` or less, by the field's `Ord`. */
   @attribute(Field, OptionalField)
-  let max = (n: 'field, ~message: string=`must be at most ${n}`): check<'field>
-    where 'field: Ord, 'field: Show =>
-    v => if v > n { Some(message) } else { None }
+  let max = (n: 'field, ~message: string=`must be at most ${n}`): rule<'field>
+    where 'field: Ord, 'field: Show => {
+    check: v => if v > n { Some(message) } else { None },
+    bound: Value(n),
+  }
 
   /** `@pattern(source)`: text that the regular expression `source`
   matches somewhere, so write `^` and `$` to match all of it. A
   `source` that is not a regular expression is a bug: a `panic` when a
   value is checked. */
   @attribute(Field, OptionalField)
-  let pattern = (source: string, ~message: string=`must match ${source}`): check<'field>
-    where 'field: Text =>
-    v => {
+  let pattern = (source: string, ~message: string=`must match ${source}`): rule<'field>
+    where 'field: Text => {
+    check: v => {
       let re = switch Regex.make(source) {
       | Ok(re) => re
       | Error(e) => panic(`@pattern(${source}): ${Regex.message(e)}`)
       }
       if Regex.test(re, Text.text(v)) { None } else { Some(message) }
-    }
+    },
+    bound: Text(source),
+  }
 
   /** `@email`: an email address, as `Validate.isEmail` reads one. */
   @attribute(Field, OptionalField)
-  let email = (~message: string="must be an email address"): check<'field>
-    where 'field: Text =>
-    v => if isEmail(Text.text(v)) { None } else { Some(message) }
+  let email = (~message: string="must be an email address"): rule<'field>
+    where 'field: Text => {
+    check: v => if isEmail(Text.text(v)) { None } else { Some(message) },
+    bound: Nothing,
+  }
 
   /** `@url`: an `http` or `https` URL, as `Validate.isUrl` reads one. */
   @attribute(Field, OptionalField)
-  let url = (~message: string="must be an http or https URL"): check<'field>
-    where 'field: Text =>
-    v => if isUrl(Text.text(v)) { None } else { Some(message) }
+  let url = (~message: string="must be an http or https URL"): rule<'field>
+    where 'field: Text => {
+    check: v => if isUrl(Text.text(v)) { None } else { Some(message) },
+    bound: Nothing,
+  }
 
   /** `@oneOf(values)`: one of `values`, by the field's `Eq`. */
   @attribute(Field, OptionalField)
   let oneOf = (
     values: array<'field>,
     ~message: string=`must be one of ${listed(values)}`,
-  ): check<'field> where 'field: Eq, 'field: Show =>
-    v => if Array.includes(values, v) { None } else { Some(message) }
+  ): rule<'field> where 'field: Eq, 'field: Show => {
+    check: v => if Array.includes(values, v) { None } else { Some(message) },
+    bound: Values(values),
+  }
 
   /** `@with(f)`: a rule of your own, `f: 'field => result<unit, string>`,
   whose `Error` is the message. On the type, `f` takes the whole record,
@@ -345,7 +389,7 @@ pub derive Rules for record = {
         out = step(out, path, f.name, "email", f.attrs.email, v)
         out = step(out, path, f.name, "url", f.attrs.url, v)
         out = step(out, path, f.name, "oneOf", f.attrs.oneOf, v)
-        out = step(out, path, f.name, "with", f.attrs.with, v)
+        out = checked(out, path, f.name, "with", f.attrs.with, v)
         out = inner(out, path, f.name, f.attrs.nested, v)
       },
       ~optional=(_, f) =>
@@ -361,7 +405,7 @@ pub derive Rules for record = {
           out = step(out, path, f.name, "email", f.attrs.email, v)
           out = step(out, path, f.name, "url", f.attrs.url, v)
           out = step(out, path, f.name, "oneOf", f.attrs.oneOf, v)
-          out = step(out, path, f.name, "with", f.attrs.with, v)
+          out = checked(out, path, f.name, "with", f.attrs.with, v)
           out = inner(out, path, f.name, f.attrs.nested, v)
         }
         },

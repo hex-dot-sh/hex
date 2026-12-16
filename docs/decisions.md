@@ -190,6 +190,7 @@ Masih di sini (2026-11-14):
 | D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
 | D345 | diputuskan | (a), Damaera 2026-12-12; `` \` `` dan `\$` sebagai escape di template string saja (T446) |
 | D346 | diputuskan | Damaera 2026-12-12, sesuai usulan; `Fs.embedText` dan `Fs.embedBytes`, 16 MiB per file (D326, T447) |
+| D347 | diputuskan | Damaera 2026-12-16, sesuai usulan; atribut `Validate` memberi `{check, bound}`, `self.moduleName` untuk nama komponen, `jsonschema` sebagai dev-dependency test (D330, T427) |
 
 ---
 
@@ -13434,3 +13435,63 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   `Fs.embedText` dan `Fs.embedBytes`; 2 (a) 16 MiB per file; rincian 3
   semuanya.
 - **Status:** diputuskan (Damaera, 2026-12-12). Dibangun di T447
+
+## [2026-12-16] D347. Skema `Http.Schema`: batas `Validate`, nama komponen, cek bentuk (T427, D330)
+- **Konteks:** D330 (4) memutuskan trait `Http.Schema` (`let schema:
+  Type.t<self> => Http.Schema.t`) dengan derive tingkat 1 di
+  `lib/hex/Http.hex` yang membaca `f.attrs.Json.key` dan aturan
+  `Validate` yang punya padanan (`min`, `max`, `minLength`, `maxLength`,
+  `pattern`, `email`, `url`, `oneOf`), dan `hex api openapi` dengan skema
+  di `components` "dengan nama tipe". Tiga hal tidak bisa dibangun
+  seperti tertulis:
+  1. Atribut `Validate` mengembalikan closure (`@min(n)` memberi
+     `check<'field> = 'field => option<string>`), jadi `f.attrs.Validate.min`
+     adalah `Some(closure)` dan `n` tidak bisa dibaca derive lain.
+  2. `self.name` adalah nama tipe seperti ditulis modulnya, jadi
+     `Note.t` dan `Todo.t` sama-sama `t` di `components`.
+  3. Plan T427 meminta cek bentuk "terhadap skema OpenAPI yang disimpan
+     di `testdata/`". Skema resmi OpenAPI 3.1 memakai JSON Schema
+     2020-12 (`$dynamicRef`, `unevaluatedProperties`); crates.io punya
+     `jsonschema`, tetapi itu dependency besar.
+- **Opsi untuk 1:**
+  - (a) Atribut aturan mengembalikan record `rule<'field> = {check:
+    check<'field>, bound: bound<'field>}` dengan `bound<'a> = Value('a)
+    | Values(array<'a>) | Count(int) | Text(string) | Nothing`; perilaku
+    `Validate` tidak berubah. Derive `Http.Schema` memakai `where
+    'field: Http.Schema, 'field: Json.Codec`, dan menulis `Value(n)`
+    sebagai `Json.toJson(n)`.
+  - (b) `Http.Schema` punya atribut sendiri (`@Http.Schema.minimum(0)`),
+    ditulis terpisah dari `Validate`; menyimpang dari D330.
+  - (c) Batas `Validate` tidak masuk skema di M7, dicatat "belum".
+- **Opsi untuk 2:**
+  - (a) Derive mendapat `self.module`, nama modul tipe seperti ditulis
+    pemakainya (`Note`), literal seperti `self.name`. Kuncinya: nama
+    modul untuk tipe `t` (`Note`), nama tipe untuk yang lain (`user`),
+    dan `Modul.tipe` kalau dua tipe berbeda bertabrakan.
+  - (b) Tanpa perubahan compiler: tabrakan diberi nomor (`t`, `t2`).
+  - (c) Atribut `@Http.Schema.name("Note")`, dan tabrakan adalah error
+    saat dokumen dibuat.
+- **Opsi untuk 3:**
+  - (a) `jsonschema` sebagai dev-dependency `hex-cli` saja, tanpa
+    default features, dengan skema resmi di `testdata/`.
+  - (b) Skema resmi di `testdata/` dan validator kecil di test untuk
+    bagian JSON Schema yang dipakainya; `$dynamicRef` dan
+    `unevaluatedProperties` didekati.
+  - (c) Skema ringkas buatan sendiri di `testdata/` (bagian OpenAPI yang
+    dipakai dokumen Hex), dicek dengan validator kecil yang sama.
+- **Usulan:** 1 (a), karena D330 meminta batasnya dibaca dari `Validate`
+  dan tipe kontrak sudah punya `Json.Codec`. 2 (a), karena nama `t`
+  adalah kebiasaan di Hex dan `components` harus unik. 3 (a), karena
+  hanya validator penuh yang benar-benar mengecek terhadap skema resmi,
+  dan dependency itu hanya untuk test.
+- **Keputusan (Damaera, 2026-12-16):** seperti usulan: 1 (a) record
+  `{check, bound}`; 2 (a) `self.module`; 3 (a) `jsonschema` sebagai
+  dev-dependency `hex-cli`.
+- **Susulan (Damaera, 2026-12-16):** `module` adalah kata kunci, jadi
+  `self.module` tidak bisa di-parse; namanya `self.moduleName`, tanpa
+  perubahan parser. Trait dan modul di satu modul tidak boleh bernama
+  sama, jadi `Http.Schema.t` tidak bisa ada di samping trait
+  `Http.Schema`; tipenya `Http.schema` (`let schema: Type.t<self> =>
+  Http.schema`), seperti `Http.request`.
+- **Status:** diputuskan (Damaera, 2026-12-16). Dibangun di T427
+
