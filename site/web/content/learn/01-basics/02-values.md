@@ -98,16 +98,15 @@ Some values change as the program runs: a total, a counter. Write `let mut` for 
 ```hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let mut total = 0
-  for x in [1, 2, 3] {
-    total = total + x
-  }
+  total = total + 5
+  total = total * 2
   Console.log(total)
   Ok()
 }
 ```
 
 ```text
-6
+10
 ```
 
 `let mut` is a choice you make for one name. Everything else stays fixed, so a reader knows where to look for changes: only at the `let mut` names.
@@ -152,8 +151,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 [1, 2, 3]
 ```
 
-`b` still holds `[1, 2, 3]`. You never have to ask whether some other part of the program changed your value.
+`a->Array.push(4)` adds `4` to the array that `a` holds. `b` still holds `[1, 2, 3]`. You never have to ask whether some other part of the program changed your value.
 
-A `let mut` name stays inside its function: it cannot be returned as a variable, only its current value can. Records get a second rule, `mut` fields, in a later lesson.
+Records get a second rule, `mut` fields, in the lesson on changing data.
 
 Next: types.

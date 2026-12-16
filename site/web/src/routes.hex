@@ -9,10 +9,12 @@
 // reader without JavaScript), and `/search.json` is what the script of the
 // search box reads. `/` is the landing page of hex.sh (WEB11), `/docs` the
 // start of the documentation (D288 (b)) and `/install` how to build and
-// install Hex, from `content/install.md` (WEB12). `/design` shows every component of the
+// install Hex, from `content/install.md` (WEB12). `/install.sh` is the
+// file `public/install.sh`, the command `curl -fsSL https://hex.sh/install.sh | sh`. `/design` shows every component of the
 // design system (WEB9), and `/aurelle.css` is its style sheet, with the
 // site's own rules; like `search.json`, it is a file, not a page.
 //
+// `/play` is the playground and `POST /run` builds and runs a program (D343).
 // `/learn` is the tour and `/learn/:lesson` one lesson of it;
 // `/learn/project` and `/learn/project/:step` are the guided project; a guide
 // to one area of the library is `/guides/:area`, and `/guides` opens them (LRN1, D304 (b), D342). Their text
@@ -25,6 +27,8 @@ pub type t =
   | @Http.Route.get("/docs") Docs
   | @Http.Route.get("/install") Install
   | @Http.Route.get("/design") Design
+  | @Http.Route.get("/play") Play
+  | @Http.Route.post("/run") Run
   | @Http.Route.get("/aurelle.css") Stylesheet
   | @Http.Route.get("/overview") Overview
   | @Http.Route.get("/overview/:chapter") OverviewChapter({chapter: string})

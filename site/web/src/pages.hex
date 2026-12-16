@@ -8,7 +8,7 @@
 open Html
 
 /**
-The start of the documentation, at `/docs` (D304 (a), LRN3): the three ways
+The start of the documentation, at `/docs` (D304 (a), LRN3, D343): the ways
 into it, the ones of the header, each with a sentence and where it leads.
 */
 pub let home = () =>
@@ -17,12 +17,21 @@ pub let home = () =>
     ~side=[],
     [
       h1([], [text("Documentation")]),
-      p([], [text("Learn Hex, look up the language, or look up the library.")]),
+      p(
+        [],
+        [
+          text("Learn Hex, look up the language, look up the library, or "),
+          Layout.routeLink("try a program", Routes.Play),
+          text("."),
+        ],
+      ),
       h2([], [Layout.routeLink("Learn", Routes.Learn)]),
       p(
         [],
         [
-          text("Short lessons, one idea each, then a small web app built step by step. Start with "),
+          text(
+            "Short lessons, one idea each, then a small web app built step by step. Start with ",
+          ),
           Layout.routeLink("the lessons", Routes.Learn),
           text("."),
         ],
@@ -31,7 +40,9 @@ pub let home = () =>
       p(
         [],
         [
-          text("The reference for the language: types, traits, modules, errors, concurrency and packages. "),
+          text(
+            "The reference for the language: types, traits, modules, errors, concurrency and packages. ",
+          ),
           Layout.routeLink("The overview", Routes.Overview),
           text(" is the short version."),
         ],
@@ -40,7 +51,9 @@ pub let home = () =>
       p(
         [],
         [
-          text("Every module of the standard library, with signatures and docs, and "),
+          text(
+            "Every module of the standard library, with signatures and docs, and ",
+          ),
           Layout.routeLink("the text", Routes.Stdlib),
           text(" about how it is put together. "),
           Layout.routeLink("All items", Routes.StdAll),
@@ -49,27 +62,85 @@ pub let home = () =>
           text(" show how to use one area of it."),
         ],
       ),
+      h2([], [Layout.routeLink("Play", Routes.Play)]),
+      p(
+        [],
+        [
+          text(
+            "A program you can edit and run, and the same Run button on the examples.",
+          ),
+        ],
+      ),
     ],
   )
 
 /** What the page says under a program that `learn_examples` builds and runs (D305 (d)). */
 pub let checkedLabel = "Checked when the site is built"
 
-// A fence of the project, such as `hex file=src/a.hex`: the language and the
-// file it is written to (D305 (c)). A fence of another kind is none.
-let projectFile = (info: string): option<(string, string)> =>
-  switch info->String.split(" file=") {
-  | [language, path] => Some((language, path))
-  | _ => None
+// What a fence's label says (D305, D343): the language, the file it writes
+// (`file=`), and the package it belongs to (`run=`). `hex ignore` is a
+// program the build does not run.
+type fenceInfo = {
+  language: string,
+  path: option<string>,
+  run: option<string>,
+  ignore: bool,
+}
+
+let fenceInfo = (info: string): fenceInfo =>
+  if info == "hex ignore" {
+    {language: "hex", path: None, run: None, ignore: true}
+  } else {
+    let mut language = ""
+    let mut path = None
+    let mut run = None
+    for part in String.split(info, " ") {
+      if String.startsWith(part, "file=") {
+        path = Some(String.slice(part, 5, String.length(part)))
+      } else if String.startsWith(part, "run=") {
+        run = Some(String.slice(part, 4, String.length(part)))
+      } else if language == "" && part != "" {
+        language = part
+      }
+    }
+    {language, path, run, ignore: false}
   }
+
+// Hex source, including the `rescript` label the language books use.
+let hexSource = (language: string): bool =>
+  language == "hex" || language == "rescript"
+
+// A snippet with `pub let main` is a program. Anything else is wrapped into
+// one when it is run, and its expressions are printed.
+let runMode = (code: string): string =>
+  if String.includes(code, "pub let main") { "run" } else { "expr" }
+
+let editable = (~caption: string, code: string): Html.t => {
+  let mode = runMode(code)
+  let path = if mode == "expr" { "example.hex" } else { "program.hex" }
+  Play.editor(~mode, ~path, ~code, ~caption)
+}
+
+let shownBlock = (language: string, code: string): Html.t =>
+  pre(
+    [],
+    [
+      Html.code(
+        [class(`language-${language}`)],
+        [Highlight.forLanguage(language, code)],
+      ),
+    ],
+  )
 
 // A block of code in colour for `hex`, `hex ignore` and `rescript` (what
 // `Highlight` knows), as it is for any other language and for none. On a
-// page of `content/` (`checked`), a block labelled just `hex` is a program
-// the test of the examples builds and runs, and a block of a file of the
-// project is built by the test of the project; each says so under it, and
-// the file also says its path above it.
+// page of `content/` (`checked`), a program the tests build says so under
+// it. With `play`, Hex source is an editor with Run (D343): a program is
+// run, and a snippet is wrapped. `hex ignore` is the same editor without
+// the checked label. With `expr`, a doc example is that editor too.
 let codeBlock = (
+  ~play: bool,
+  ~expr: bool,
   checked: bool,
   lang: option<string>,
   info: string,
@@ -78,34 +149,41 @@ let codeBlock = (
   switch lang {
   | None => pre([], [Html.code([], [text(code)])])
   | Some(language) => {
-    let file = projectFile(info)
-    let shown = switch file {
-    | Some((fileLanguage, _)) => fileLanguage
-    | None => info
-    }
-    let block = pre(
-      [],
-      [
-        Html.code(
-          [class(`language-${language}`)],
-          [Highlight.forLanguage(shown, code)],
-        ),
-      ],
-    )
-    let label = figcaption([class("checked")], [text(checkedLabel)])
-    if checked && info == "hex" {
-      figure([class("example")], [block, label])
-    } else if checked && file != None {
-      let path = switch file {
-      | Some((_, path)) => path
-      | None => ""
+    let parsed = fenceInfo(info)
+    let caption = if checked { checkedLabel } else { "" }
+    if play {
+      switch (parsed.run, parsed.path) {
+      | (Some(group), Some(path)) =>
+        Play.editor(~mode="run", ~group, ~path, ~code, ~caption)
+      | (_, Some(path)) =>
+        Play.editor(~mode="run", ~group="pkg", ~path, ~code, ~caption)
+      | _ =>
+        if hexSource(parsed.language) {
+          let label = if parsed.ignore { "" } else { caption }
+          editable(~caption=label, code)
+        } else {
+          shownBlock(language, code)
+        }
       }
-      figure(
-        [class("example")],
-        [div([class("file")], [text(path)]), block, label],
-      )
+    } else if expr && hexSource(parsed.language) {
+      editable(~caption="", code)
     } else {
-      block
+      let block = shownBlock(language, code)
+      let label = figcaption([class("checked")], [text(checkedLabel)])
+      if checked && info == "hex" {
+        figure([class("example")], [block, label])
+      } else if checked && parsed.path != None {
+        let path = switch parsed.path {
+        | Some(path) => path
+        | None => ""
+        }
+        figure(
+          [class("example")],
+          [div([class("file")], [text(path)]), block, label],
+        )
+      } else {
+        block
+      }
     }
   }
   }
@@ -137,6 +215,8 @@ let content = (
   ~shift: int=-1,
   ~ids: bool=true,
   ~checked: bool=false,
+  ~play: bool=false,
+  ~expr: bool=false,
   blocks: Markdown.t,
 ): array<Html.t> => {
   let mut out = []
@@ -148,7 +228,7 @@ let content = (
         out->Array.push(Markdown.toHtml(run))
         run = []
       }
-      out->Array.push(codeBlock(checked, lang, info, code))
+      out->Array.push(codeBlock(~play, ~expr, checked, lang, info, code))
     }
     | other => run->Array.push(lowered(shift, ids, other))
     }
@@ -183,7 +263,7 @@ pub let book = (api: Api.t, book: Spec.book): Html.t =>
     Array.concat(
       Array.concat(
         [title(1, "", book.heading)],
-        content(Autolink.blocks(api, book.intro)),
+        content(~play=true, Autolink.blocks(api, book.intro)),
       ),
       [
         h2([], [text("Chapters")]),
@@ -245,7 +325,7 @@ pub let chapter = (api: Api.t, book: Spec.book, c: Spec.chapter): Html.t => {
     Array.concat(
       Array.concat(
         [title(1, c.id, c.heading)],
-        content(Autolink.blocks(api, c.blocks)),
+        content(~play=true, Autolink.blocks(api, c.blocks)),
       ),
       [pager(book, i)],
     ),
@@ -271,7 +351,10 @@ let contentSide = (
 // The headings of the parts of a tour in its side column: each one stands
 // before the first page of its part (`contentSide` puts the page that opens
 // the group in front of the pages, hence the shift).
-let sideParts = (group: Content.group, pages: array<Content.page>): array<(int, string)> => {
+let sideParts = (
+  group: Content.group,
+  pages: array<Content.page>,
+): array<(int, string)> => {
   let shift = switch Links.groupIndex(group) {
   | Some(_) => 1
   | None => 0
@@ -279,7 +362,9 @@ let sideParts = (group: Content.group, pages: array<Content.page>): array<(int, 
   pages
   ->Array.mapWithIndex(
     (p, i) =>
-      if p.part != "" && (i == 0 || Array.get(pages, i - 1)->Option.map(q => q.part) != Some(p.part)) {
+      if p.part != ""
+        && (i == 0
+          || Array.get(pages, i - 1)->Option.map(q => q.part) != Some(p.part)) {
         Some((i + shift, p.part))
       } else {
         None
@@ -293,10 +378,16 @@ let contentItem = (group: Content.group, p: Content.page): Html.t =>
 
 // The list of the pages of a group, numbered in the order they are read; a
 // tour in parts has a heading and a list for each part, the numbers going on.
-let contentList = (group: Content.group, pages: array<Content.page>): Html.t => {
+let contentList = (
+  group: Content.group,
+  pages: array<Content.page>,
+): Html.t => {
   let opens = (i: int): bool =>
     switch Array.get(pages, i) {
-    | Some(p) => p.part != "" && (i == 0 || Array.get(pages, i - 1)->Option.map(q => q.part) != Some(p.part))
+    | Some(p) =>
+      p.part != ""
+        && (i == 0
+          || Array.get(pages, i - 1)->Option.map(q => q.part) != Some(p.part))
     | None => false
     }
   let total = Array.length(pages)
@@ -313,7 +404,8 @@ let contentList = (group: Content.group, pages: array<Content.page>): Html.t => 
       run->Array.map(p => contentItem(group, p)),
     )
     switch Array.get(run, 0) {
-    | Some(first) if first.part != "" => fragment([h2([], [text(first.part)]), list])
+    | Some(first) if first.part != "" =>
+      fragment([h2([], [text(first.part)]), list])
     | _ => list
     }
   })
@@ -321,7 +413,34 @@ let contentList = (group: Content.group, pages: array<Content.page>): Html.t => 
 }
 
 /** `/learn`: what the tour is, its lessons, and the way to the project. */
-pub let learn = (lessons: array<Content.page>, steps: array<Content.page>): Html.t =>
+pub let learn = (
+  lessons: array<Content.page>,
+  steps: array<Content.page>,
+  guides: array<Content.page>,
+): Html.t => {
+  // The guides for readers of another language: `from-<language>.md`.
+  let from = guides->Array.filter(g => g.slug->String.startsWith("from-"))
+  let comingFrom = if Array.length(from) == 0 {
+    fragment([])
+  } else {
+    p(
+      [],
+      Array.concat(
+        [
+          text(
+            "The tour is for people who can program in another language. Start with the page for yours: ",
+          ),
+        ],
+        from->Array.flatMap(g => [
+          a(
+            [href(Http.href(Links.page(Content.Guides, g.slug)))],
+            [text(g.title)],
+          ),
+          text(". "),
+        ]),
+      ),
+    )
+  }
   Layout.page(
     ~title="Learn",
     ~side=contentSide(Content.Learn, lessons),
@@ -330,6 +449,7 @@ pub let learn = (lessons: array<Content.page>, steps: array<Content.page>): Html
     [
       h1([], [text("Learn")]),
       p([], [text("Short lessons, one idea each, read in order.")]),
+      comingFrom,
       contentList(Content.Learn, lessons),
       h2([], [text("Project")]),
       p(
@@ -342,6 +462,7 @@ pub let learn = (lessons: array<Content.page>, steps: array<Content.page>): Html
       ),
     ],
   )
+}
 
 /** `/guides`: the guides, each one about an area of the library. */
 pub let guides = (pages: array<Content.page>): Html.t =>
@@ -403,6 +524,69 @@ let contentPager = (
   nav([class("pager"), aria("label", "Pages")], Array.concat(before, after))
 }
 
+// The files a fence writes (`file=`, and not one of a `run=` group).
+let pathsIn = (blocks: Markdown.t): array<(string, string)> => {
+  let mut out = []
+  for block in blocks {
+    switch block {
+    | Markdown.CodeBlock({info, text}) => {
+      let parsed = fenceInfo(info)
+      switch (parsed.run, parsed.path) {
+      | (None, Some(path)) => out->Array.push((path, text))
+      | _ => ()
+      }
+    }
+    | _ => ()
+    }
+  }
+  out
+}
+
+// Files written by the project steps before `index`, except the ones this
+// step writes again. Run sends them with the editors on the page (D343).
+let carried = (pages: array<Content.page>, index: int): array<Html.t> =>
+  if index <= 0 {
+    []
+  } else {
+    let mut map = Map.make()
+    let mut order = []
+    let mut i = 0
+    while i < index {
+      switch pages->Array.get(i) {
+      | Some(p) =>
+        for (path, text) in pathsIn(p.blocks) {
+          switch Map.get(map, path) {
+          | None => order->Array.push(path)
+          | Some(_) => ()
+          }
+          map->Map.set(path, text)
+        }
+      | None => ()
+      }
+      i = i + 1
+    }
+    let mut current = Set.make()
+    switch pages->Array.get(index) {
+    | Some(p) => for (path, _) in pathsIn(p.blocks) { current->Set.add(path) }
+    | None => ()
+    }
+    let mut kept = []
+    for path in order {
+      if !Set.has(current, path) {
+        switch Map.get(map, path) {
+        | Some(text) =>
+          kept->Array.push(Play.hiddenFile(~group="pkg", ~path, ~code=text))
+        | None => ()
+        }
+      }
+    }
+    if Array.length(kept) == 0 {
+      []
+    } else {
+      [div([hidden(true), class("run-base-files")], kept)]
+    }
+  }
+
 /** The page `p` of a group of `content/`: a lesson, a step or a guide. */
 pub let contentPage = (
   api: Api.t,
@@ -411,6 +595,7 @@ pub let contentPage = (
   p: Content.page,
 ): Html.t => {
   let i = Array.findIndex(pages, other => other.slug == p.slug)->Option.getOr(0)
+  let earlier = if group == Content.Project { carried(pages, i) } else { [] }
   Layout.page(
     ~title=`${p.title} (${Content.label(group)})`,
     ~side=contentSide(group, pages),
@@ -419,8 +604,13 @@ pub let contentPage = (
     ~contents=p.entries,
     Array.concat(
       Array.concat(
-        [title(1, p.id, p.heading)],
-        content(~shift=0, ~checked=true, Autolink.blocks(api, p.blocks)),
+        Array.concat([title(1, p.id, p.heading)], earlier),
+        content(
+          ~shift=0,
+          ~checked=true,
+          ~play=true,
+          Autolink.blocks(api, p.blocks),
+        ),
       ),
       [contentPager(group, pages, i)],
     ),
@@ -648,6 +838,7 @@ let docOf = (api: Api.t, shift: int, doc: option<string>): array<Html.t> =>
       content(
         ~shift=shift,
         ~ids=false,
+        ~expr=true,
         Autolink.blocks(api, Markdown.parse(source)),
       ),
     ),
@@ -745,8 +936,12 @@ pub let install = (markdown: string) =>
     ~title="Install",
     ~section=Routes.Docs,
     [
-      Aurelle.Page.section([
-        Aurelle.Prose.prose(content(~shift=0, Markdown.parse(markdown))),
-      ]),
+      Aurelle.Page.section(
+        [
+          Aurelle.Prose.prose(
+            content(~shift=0, ~play=true, Markdown.parse(markdown)),
+          ),
+        ],
+      ),
     ],
   )

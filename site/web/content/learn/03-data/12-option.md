@@ -108,7 +108,7 @@ After the `let`, `x` and `y` are plain ints. The code below reads as if nothing 
 
 ## From option to result
 
-An `option` says that something is missing, not why. `Option.okOr` turns `None` into an error with the reason you give, which gives a `result`. The next part is about results.
+An `option` says that something is missing, not why. `Option.okOr` turns `None` into an error with the reason you give, which gives a `result`. The next lesson is about results.
 
 ```hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
@@ -125,4 +125,4 @@ Error("not a number")
 
 An optional field of a record, `age?: int`, is read as an `option` too.
 
-Next: arrays.
+Next: results and errors.

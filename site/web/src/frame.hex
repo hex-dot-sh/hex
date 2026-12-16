@@ -8,15 +8,19 @@ open Html
 /** The address of the script of the search box, a file of `public/`. */
 pub let searchScript = "/search.js"
 
+/** The script of Run (D343), a file of `public/`. */
+pub let playScript = "/play.js"
+
 /**
-The sections of the site in the header: label and route (D304 (a), D313):
-the three ways into the documentation. `/docs` and the design system are
+The sections of the site in the header: label and route (D304 (a), D343):
+Learn, Language, Library and Play. `/docs` and the design system are
 in the footer.
 */
 let sections: array<(string, Routes.t)> = [
   ("Learn", Routes.Learn),
   ("Language", Routes.Reference),
   ("Library", Routes.StdIndex),
+  ("Play", Routes.Play),
 ]
 
 // The search box. `search-q` and the class `search` are what `search.js`
@@ -65,7 +69,10 @@ pub let page = (
           [
             meta([charset("utf-8")]),
             meta(
-              [name("viewport"), content("width=device-width, initial-scale=1")],
+              [
+                name("viewport"),
+                content("width=device-width, initial-scale=1"),
+              ],
             ),
             Html.title([], [text(`${title} | Hex`)]),
           ],
@@ -74,6 +81,7 @@ pub let page = (
             [
               link([rel("stylesheet"), href(Http.href(Routes.Stylesheet))]),
               script([src(searchScript), defer(true)], []),
+              script([src(playScript), defer(true)], []),
             ],
           ),
         ),
@@ -83,7 +91,8 @@ pub let page = (
         [
           Aurelle.Nav.header(
             ~brand=Aurelle.Nav.brand(~href=Http.href(Routes.Home), "Hex"),
-            ~links=sections->Array.map(((label, route)) => (label, Http.href(route))),
+            ~links=sections
+            ->Array.map(((label, route)) => (label, Http.href(route))),
             ~here=switch section {
             | Some(route) => Http.href(route)
             | None => ""
@@ -91,13 +100,23 @@ pub let page = (
             ~trailing=[searchBox()],
           ),
           Html.main(main, children),
-          Aurelle.Page.footer([
-            Aurelle.Page.row([
-              text("Written in Hex."),
-              Aurelle.Text.link(~href=Http.href(Routes.Docs), [text("Docs")]),
-              Aurelle.Text.link(~href=Http.href(Routes.Design), [text("Design system")]),
-            ]),
-          ]),
+          Aurelle.Page.footer(
+            [
+              Aurelle.Page.row(
+                [
+                  text("Written in Hex."),
+                  Aurelle.Text.link(
+                    ~href=Http.href(Routes.Docs),
+                    [text("Docs")],
+                  ),
+                  Aurelle.Text.link(
+                    ~href=Http.href(Routes.Design),
+                    [text("Design system")],
+                  ),
+                ],
+              ),
+            ],
+          ),
         ],
       ),
     ],

@@ -2,7 +2,7 @@
 
 A variant is a value that is one of several named cases. A case may carry data.
 
-The programs here take a variant apart with `switch`, and put the code in a function. Both have their own lessons: for now, read `switch` as "do the line of the case that matches".
+The programs here take a variant apart with `switch`, from the lesson on choices.
 
 ```hex
 type shape = Circle({radius: float}) | Square(float) | Rect(float, float)

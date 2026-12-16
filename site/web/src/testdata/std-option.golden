@@ -10,6 +10,8 @@
 <link rel="stylesheet" href="/aurelle.css">
 <script src="/search.js" defer>
 </script>
+<script src="/play.js" defer>
+</script>
 </head>
 <body>
 <header class="au-header">
@@ -18,6 +20,7 @@
 <a class="au-nav__link" href="/learn">Learn</a>
 <a class="au-nav__link" href="/reference">Language</a>
 <a class="au-nav__link" href="/std" aria-current="page">Library</a>
+<a class="au-nav__link" href="/play">Play</a>
 <div class="au-nav__end">
 <form class="search" role="search" action="/std/all" method="get">
 <label for="search-q">Search</label>
@@ -71,11 +74,18 @@
 <div class="doc">
 <p>Functions on options. They keep the code short.</p>
 <h3>Examples</h3>
-<pre>
-<code class="language-hex">
-<span class="tok-upper">Some</span>(<span class="tok-number">1</span>)-&gt;<span class="tok-upper">Option</span>.map(x =&gt; x + <span class="tok-number">1</span>) == <span class="tok-upper">Some</span>(<span class="tok-number">2</span>)
+<figure class="example run" data-mode="expr">
+<div class="run-bar">
+<span class="file">example.hex</span>
+<button class="au-btn au-btn--outline au-btn--s run" type="button">Run</button>
+</div>
+<textarea class="run-code" spellcheck="false" data-path="example.hex" rows="6">Some(1)-&gt;Option.map(x =&gt; x + 1) == Some(2)
+</textarea>
+<pre class="run-out" hidden aria-live="polite">
+<code>
 </code>
 </pre>
+</figure>
 </div>
 <section class="item">
 <h2 id="map">
@@ -94,11 +104,18 @@
 <code>Option</code>
 </a> is the module, <code>Error</code> is a constructor, <code>Option.nothing</code> is nothing, and a name in a code block is not a link.</p>
 <h3>Examples</h3>
-<pre>
-<code class="language-hex">
-<span class="tok-upper">Some</span>(<span class="tok-number">1</span>)-&gt;<span class="tok-upper">Option</span>.map(x =&gt; x + <span class="tok-number">1</span>) == <span class="tok-upper">Some</span>(<span class="tok-number">2</span>)
+<figure class="example run" data-mode="expr">
+<div class="run-bar">
+<span class="file">example.hex</span>
+<button class="au-btn au-btn--outline au-btn--s run" type="button">Run</button>
+</div>
+<textarea class="run-code" spellcheck="false" data-path="example.hex" rows="6">Some(1)-&gt;Option.map(x =&gt; x + 1) == Some(2)
+</textarea>
+<pre class="run-out" hidden aria-live="polite">
+<code>
 </code>
 </pre>
+</figure>
 </div>
 </section>
 <section class="item">

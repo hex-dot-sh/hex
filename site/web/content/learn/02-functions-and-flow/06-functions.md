@@ -177,4 +177,4 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 15
 ```
 
-Next: choices and loops.
+Next: the pipe.

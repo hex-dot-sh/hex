@@ -100,4 +100,4 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 `é` takes two bytes in UTF-8. For this reason a string has no `s[0]`. To go over the characters, use `String.chars`. `String.slice` takes byte positions.
 
-Next: tuples.
+Next: functions.

@@ -167,4 +167,4 @@ A name in a pattern makes a new name; it is not a comparison with a name that al
 
 A `_` that stands for a whole variant hides future cases. If you add a case to the variant later, the `switch` still builds, and the new case goes to `_` without a warning. When you want the compiler to point at each `switch` that needs a new case, name the cases instead of using `_`.
 
-Next: changing data.
+Next: arrays.

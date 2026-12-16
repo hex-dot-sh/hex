@@ -9,7 +9,12 @@ pub let step = "# Start\n\nA step.\n"
 pub let guide = "# Web\n\nA guide.\n"
 
 let parsed = (group: Content.group, file: string, slug: string, text: string) =>
-  switch Content.parse(`content/${Content.folder(group)}/${file}`, file, slug, text) {
+  switch Content.parse(
+    `content/${Content.folder(group)}/${file}`,
+    file,
+    slug,
+    text,
+  ) {
   | Ok(page) => page
   | Error(message) => panic(message)
   }

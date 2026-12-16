@@ -87,33 +87,50 @@ let checkSlug = (path: string, slug: string): result<unit, string> =>
 
 // What `/learn/:lesson` and `/learn/project` would share: a lesson called
 // `project` would hide the first.
-let reserved = (group: group, path: string, slug: string): result<unit, string> =>
+let reserved = (
+  group: group,
+  path: string,
+  slug: string,
+): result<unit, string> =>
   if group == Learn && slug == "project" {
-    Error(`${path}: "project" is the address of the project (/learn/project); name the lesson otherwise`)
+    Error(
+      `${path}: "project" is the address of the project (/learn/project); name the lesson otherwise`,
+    )
   } else {
     Ok()
   }
 
 // The order and the slug a file name gives: `03-strings.md` is (3, "strings")
 // for the tour and the project, and `web.md` is (0, "web") for the guides.
-let nameOf = (group: group, path: string, stem: string): result<(int, string), string> =>
+let nameOf = (
+  group: group,
+  path: string,
+  stem: string,
+): result<(int, string), string> =>
   switch group {
   | Guides => Ok((0, stem))
   | _ =>
     switch String.indexOf(stem, "-") {
     | Some(cut) =>
       switch Int.parse(String.slice(stem, 0, cut)) {
-      | Some(number) => Ok((number, String.slice(stem, cut + 1, String.length(stem))))
+      | Some(number) =>
+        Ok((number, String.slice(stem, cut + 1, String.length(stem))))
       | None =>
-        Error(`${path}: the name must start with the number that orders it; write NN-slug.md`)
+        Error(
+          `${path}: the name must start with the number that orders it; write NN-slug.md`,
+        )
       }
     | None =>
-      Error(`${path}: the name must start with the number that orders it; write NN-slug.md`)
+      Error(
+        `${path}: the name must start with the number that orders it; write NN-slug.md`,
+      )
     }
   }
 
 // The inline text and the block index of the first `#` of a file.
-let titleOf = (doc: Markdown.t): option<(int, string, array<Markdown.inline>)> =>
+let titleOf = (
+  doc: Markdown.t,
+): option<(int, string, array<Markdown.inline>)> =>
   doc
   ->Array.mapWithIndex((block, i) =>
     switch block {
@@ -141,7 +158,10 @@ pub let parse = (
 ): result<page, string> => {
   let doc = Markdown.parse(text)
   switch titleOf(doc) {
-  | None => Error(`${path}: the file has no "# title" line; its title is the first # heading`)
+  | None =>
+    Error(
+      `${path}: the file has no "# title" line; its title is the first # heading`,
+    )
   | Some((at, id, heading)) => {
     let blocks = Array.concat(
       doc->Array.slice(0, at),
@@ -224,7 +244,9 @@ let partName = (dir: Fs.entry): result<string, string> => {
   let text = switch Fs.readText(path) {
   | Ok(text) => text
   | Error(_) =>
-    return Error(`${dir.path}: a part needs an index.md whose "# title" is its name`)
+    return Error(
+      `${dir.path}: a part needs an index.md whose "# title" is its name`,
+    )
   }
   Ok(parse(path, "index.md", "index", text)?.title)
 }
@@ -264,7 +286,11 @@ pub let load = (base: string, group: group): result<array<page>, string> => {
       `cannot read ${dir}/ (${reason(why)}); it holds the Markdown files of "${label(group)}"`,
     )
   }
-  let parts = if group == Learn { entries->Array.filter(e => e.isDir) } else { [] }
+  let parts = if group == Learn {
+    entries->Array.filter(e => e.isDir)
+  } else {
+    []
+  }
   let files = entries->Array.filter(isMarkdown)
   switch (parts, files) {
   | ([], _) => ()
@@ -280,16 +306,20 @@ pub let load = (base: string, group: group): result<array<page>, string> => {
     found->Array.push((0, number, page))
   }
   for part in parts {
-    for one in readPart(group, part)? {
-      found->Array.push(one)
-    }
+    for one in readPart(group, part)? { found->Array.push(one) }
   }
   let ordered = found->Array.toSorted((a, b) => {
     let (pa, na, xa) = a
     let (pb, nb, xb) = b
     let byPart = compare(pa, pb)
     let byNumber = compare(na, nb)
-    if byPart != 0 { byPart } else if byNumber != 0 { byNumber } else { compare(xa.file, xb.file) }
+    if byPart != 0 {
+      byPart
+    } else if byNumber != 0 {
+      byNumber
+    } else {
+      compare(xa.file, xb.file)
+    }
   })
   let pages = ordered->Array.map(((_, _, p)) => p)
   checkAddresses(dir, pages)?

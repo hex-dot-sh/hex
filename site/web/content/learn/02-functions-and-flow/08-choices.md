@@ -68,7 +68,7 @@ These patterns are used above:
 
 ## Matching two values at once
 
-Put the values in a tuple and match the tuple.
+Put the values in a tuple and match the tuple. Tuples are the next lesson.
 
 ```hex
 let fizz = (n: int): string =>
@@ -109,7 +109,7 @@ FizzBuzz
 
 The tuple `(n % 3, n % 5)` is the two values together. The patterns are tuples too, with a number or `_` in each place.
 
-A `switch` can do more than these patterns. The lesson on pattern matching comes after the pipe.
+A `switch` can do more than these patterns. The lesson on pattern matching, after the lessons on data, has the rest.
 
 ## Loops
 
@@ -200,4 +200,4 @@ None
 
 `firstEven` gives an `option`: `Some(6)` when there is an even number, and `None` when there is none. A later lesson is about `option`.
 
-Next: the pipe.
+Next: tuples.

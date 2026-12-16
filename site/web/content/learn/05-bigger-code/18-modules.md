@@ -1,6 +1,6 @@
 # Modules
 
-A program grows past one file. In Hex, every file is a module. The name of the module is the name of the file: `Geometry.hex` is the module `Geometry`.
+A program grows past one file. In Hex, every file is a module. The name of the module is the name of the file, with its first letter made a capital: `geometry.hex` or `Geometry.hex` is the module `Geometry`.
 
 ```text
 src/
@@ -16,9 +16,9 @@ There is no `import`. A module is used by its name, wherever you are in the pack
 
 ## Two files
 
-Here is `src/Geometry.hex`. It is shown, not run, because a page cannot build a package of two files.
+Here is `src/Geometry.hex`. Run builds it together with `src/main.hex`.
 
-```hex ignore
+```hex run=distance file=src/Geometry.hex
 /** A point on a plane. */
 pub type point = {x: float, y: float}
 
@@ -31,7 +31,7 @@ pub let distance = (a: point, b: point): float =>
 
 And `src/main.hex`, which uses it by writing `Geometry.` before each name:
 
-```hex ignore
+```hex run=distance file=src/main.hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let a: Geometry.point = {x: 0.0, y: 0.0}
   let b: Geometry.point = {x: 3.0, y: 4.0}
@@ -52,7 +52,18 @@ Inside `Geometry.hex`, the names are written without `Geometry.`, as `squared` a
 
 Things in a file are private to it unless they are marked. `squared` has no mark, so `main.hex` cannot use it. If it tries:
 
-```hex ignore
+```hex run=private file=src/Geometry.hex
+/** A point on a plane. */
+pub type point = {x: float, y: float}
+
+let squared = (n: float): float => n * n
+
+/** The distance between two points. */
+pub let distance = (a: point, b: point): float =>
+  Math.sqrt(squared(a.x - b.x) + squared(a.y - b.y))
+```
+
+```hex run=private file=src/main.hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   Console.log(Geometry.squared(3.0))
   Ok()
@@ -73,6 +84,8 @@ error: value `squared` is private to `./src/Geometry.hex`
   |     ------- defined here without `pub`
   |
   = help: to use it from other files, mark it `pub let`
+
+hex: could not build `./src/main.hex` (1 error)
 ```
 
 The marks are:
@@ -88,7 +101,9 @@ The marks are:
 
 An opaque type lets a module keep its rules. Outside the file, nobody can build a value by hand, so the only way is through the module's own functions.
 
-```hex ignore
+This is `src/Geometry.hex`. A `money` can never be negative, because `money(-5)` is `None` and there is no other way in.
+
+```hex run=money file=src/Geometry.hex
 pub opaque type money = {cents: int}
 
 pub let money = (cents: int): option<money> =>
@@ -97,16 +112,26 @@ pub let money = (cents: int): option<money> =>
 pub let cents = (m: money): int => m.cents
 ```
 
-This is in `Geometry.hex`. A `money` can never be negative, because `money(-5)` is `None` and there is no other way in. Another file that writes the fields gets an error:
+Another file that writes the fields does not build:
+
+```hex run=money file=src/main.hex
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let made: Geometry.money = {cents: 5}
+  Console.log(made)
+  Ok()
+}
+```
 
 ```text
 error: the fields of `Geometry.money` are private to `./src/Geometry.hex`
- --> ./src/main.hex:4:30
+ --> ./src/main.hex:2:30
   |
-4 |   let made: Geometry.money = {cents: 5}
+2 |   let made: Geometry.money = {cents: 5}
   |                              ^^^^^^^^^^ `Geometry.money` is an opaque type
   |
   = help: use the functions of `Geometry` instead
+
+hex: could not build `./src/main.hex` (1 error)
 ```
 
 ## A module inside a file

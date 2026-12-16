@@ -1,6 +1,6 @@
 # The pipe
 
-You have used `->` in the lessons since the one on strings. This lesson says what it is.
+The lesson on strings showed `->`. This lesson has the rest: chains, and a value that is not the first argument.
 
 `x->f(a)` means `f(x, a)`. The value on the left goes in the first place of the call on the right.
 
@@ -89,4 +89,4 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 `addTo(_, 10)` is a new function that takes the missing argument.
 
-Next: pattern matching.
+Next: choices and loops.

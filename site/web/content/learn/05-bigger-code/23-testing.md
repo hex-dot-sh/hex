@@ -4,7 +4,29 @@ Test files sit beside the code. `Geometry.test.hex` holds the tests of the modul
 
 A test is a function whose name starts with `test`. It checks with `Test.equal`.
 
-```hex ignore
+The module is the one from the lesson on modules.
+
+```hex run=checks file=src/Geometry.hex
+/** A point on a plane. */
+pub type point = {x: float, y: float}
+
+let squared = (n: float): float => n * n
+
+/** The distance between two points. */
+pub let distance = (a: point, b: point): float =>
+  Math.sqrt(squared(a.x - b.x) + squared(a.y - b.y))
+```
+
+```toml run=checks file=hex.toml
+[package]
+name = "shapes"
+version = "0.1.0"
+hex = "0.1"
+```
+
+This is `src/Geometry.test.hex`. It sees `squared`, which is private, because a test file sees its module.
+
+```hex run=checks file=src/Geometry.test.hex
 let testDistance = () => {
   let a: point = {x: 0.0, y: 0.0}
   let b: point = {x: 3.0, y: 4.0}
@@ -14,10 +36,9 @@ let testDistance = () => {
 let testSquared = () => Test.equal(squared(3.0), 9.0)
 ```
 
-This is `src/Geometry.test.hex` of the package from the lesson on modules. It is shown, not run. `hex test` runs it:
+`hex test` runs it:
 
 ```text
-$ hex test
 ok    shapes  2 tests  0.00s
 ```
 
@@ -25,10 +46,10 @@ Only failures are printed, with one line for the package. A failing check says w
 
 ```text
 --- FAIL: testSquared
-    src/Geometry.test.hex:11:27: Test.equal
-      got:  4.0
+    src/Geometry.test.hex:7:25: Test.equal
+      got:  9.0
       want: 5.0
-FAIL  shapes  1 of 4 tests failed  0.00s
+FAIL  shapes  1 of 2 tests failed  0.00s
 ```
 
 `hex test -v` prints every test, passed or not.
@@ -37,7 +58,25 @@ FAIL  shapes  1 of 4 tests failed  0.00s
 
 `Test.run(name, f)` gives each case its own name and result.
 
-```hex ignore
+```hex run=table file=src/Geometry.hex
+/** A point on a plane. */
+pub type point = {x: float, y: float}
+
+let squared = (n: float): float => n * n
+
+/** The distance between two points. */
+pub let distance = (a: point, b: point): float =>
+  Math.sqrt(squared(a.x - b.x) + squared(a.y - b.y))
+```
+
+```toml run=table file=hex.toml
+[package]
+name = "shapes"
+version = "0.1.0"
+hex = "0.1"
+```
+
+```hex run=table file=src/Geometry.test.hex
 let testSquared = () => {
   let cases = [(0.0, 0.0), (3.0, 9.0), (-2.0, 4.0)]
   for (input, want) in cases {
@@ -53,6 +92,7 @@ With `-v`, each case is listed:
 --- PASS: testSquared/squared 0.0
 --- PASS: testSquared/squared 3.0
 --- PASS: testSquared/squared -2.0
+ok    shapes  1 test (3 subtests)  0.00s
 ```
 
 ## Examples in the docs

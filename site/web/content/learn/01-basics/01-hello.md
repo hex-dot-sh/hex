@@ -9,7 +9,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 ```
 
-Save it as `hello.hex`. Build it with `hex build hello.hex`, then run `./hello`:
+To get `hex`, see [Install](/install). Save the program as `hello.hex`. Build it with `hex build hello.hex`, then run `./hello`:
 
 ```text
 Hello, Hex!
@@ -27,7 +27,7 @@ Hello, Hex!
 
 ## Comments
 
-A comment is a note for the reader. The program ignores it. `//` runs to the end of the line, and `/* ... */` can span several lines. A comment that starts with `/**` is documentation for the thing below it.
+`//` runs to the end of the line, and `/* ... */` can span several lines. A comment that starts with `/**` is documentation for the thing below it.
 
 ```hex
 /** Prints a greeting. */

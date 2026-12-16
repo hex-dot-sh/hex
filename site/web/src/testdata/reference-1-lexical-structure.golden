@@ -10,6 +10,8 @@
 <link rel="stylesheet" href="/aurelle.css">
 <script src="/search.js" defer>
 </script>
+<script src="/play.js" defer>
+</script>
 </head>
 <body>
 <header class="au-header">
@@ -18,6 +20,7 @@
 <a class="au-nav__link" href="/learn">Learn</a>
 <a class="au-nav__link" href="/reference" aria-current="page">Language</a>
 <a class="au-nav__link" href="/std">Library</a>
+<a class="au-nav__link" href="/play">Play</a>
 <div class="au-nav__end">
 <form class="search" role="search" action="/std/all" method="get">
 <label for="search-q">Search</label>
@@ -61,11 +64,18 @@
 <p>Source is text.</p>
 <h2 id="comments">Comments</h2>
 <p>Comments run to the end of the line.</p>
-<pre>
-<code class="language-rescript">
-<span class="tok-keyword">let</span> x = <span class="tok-number">1</span> <span class="tok-comment">// one</span>
+<figure class="example run" data-mode="expr">
+<div class="run-bar">
+<span class="file">example.hex</span>
+<button class="au-btn au-btn--outline au-btn--s run" type="button">Run</button>
+</div>
+<textarea class="run-code" spellcheck="false" data-path="example.hex" rows="6">let x = 1 // one
+</textarea>
+<pre class="run-out" hidden aria-live="polite">
+<code>
 </code>
 </pre>
+</figure>
 <pre>
 <code class="language-toml">key = value
 </code>

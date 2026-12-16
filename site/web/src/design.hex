@@ -27,12 +27,14 @@ let swatch = (name: string) =>
     [
       div(
         [
-          Html.css({
-            height: Html.Css.Px(64),
-            borderRadius: Aurelle.Tokens.radiusS,
-            backgroundColor: Html.Css.Var(name),
-            boxShadow: "inset 0 0 0 0.5px var(--stroke-hair)",
-          }),
+          Html.css(
+            {
+              height: Html.Css.Px(64),
+              borderRadius: Aurelle.Tokens.radiusS,
+              backgroundColor: Html.Css.Var(name),
+              boxShadow: "inset 0 0 0 0.5px var(--stroke-hair)",
+            },
+          ),
         ],
         [],
       ),
@@ -41,13 +43,21 @@ let swatch = (name: string) =>
   )
 
 // A section of the page: its name as a small label, a title, then the rest.
-let part = (~id: string, ~label: string, ~title: string, children: array<Html.t>) =>
+let part = (
+  ~id: string,
+  ~label: string,
+  ~title: string,
+  children: array<Html.t>,
+) =>
   Aurelle.Page.section(
     ~id,
     [
       Aurelle.Page.stack(
         Array.concat(
-          [Aurelle.Text.overline([text(label)]), Aurelle.Text.h2([text(title)])],
+          [
+            Aurelle.Text.overline([text(label)]),
+            Aurelle.Text.h2([text(title)]),
+          ],
           children,
         ),
       ),
@@ -56,47 +66,55 @@ let part = (~id: string, ~label: string, ~title: string, children: array<Html.t>
 
 let lines = (all: array<string>): string => `${Array.join(all, "\n")}\n`
 
-let sample = lines([
-  "// Greets each name it is given, one per line.",
-  "pub let main = (args: array<string>): result<unit, Error.t> => {",
-  "  for name in args {",
-  "    Console.log(`Hello, ${name}!`)",
-  "  }",
-  "  Ok()",
-  "}",
-])
+let sample = lines(
+  [
+    "// Greets each name it is given, one per line.",
+    "pub let main = (args: array<string>): result<unit, Error.t> => {",
+    "  for name in args {",
+    "    Console.log(`Hello, ${name}!`)",
+    "  }",
+    "  Ok()",
+    "}",
+  ],
+)
 
-let prose = lines([
-  "## Long text",
-  "",
-  "Text from **Markdown** keeps its look without classes: a [link](/docs),",
-  "`inline code`, and lists.",
-  "",
-  "- One thing",
-  "- Another",
-  "",
-  "> A quote, set apart with a gold rule.",
-  "",
-  "| Name | Kind |",
-  "| --- | --- |",
-  "| `Array.map` | let |",
-  "| `option` | type |",
-])
+let prose = lines(
+  [
+    "## Long text",
+    "",
+    "Text from **Markdown** keeps its look without classes: a [link](/docs),",
+    "`inline code`, and lists.",
+    "",
+    "- One thing",
+    "- Another",
+    "",
+    "> A quote, set apart with a gold rule.",
+    "",
+    "| Name | Kind |",
+    "| --- | --- |",
+    "| `Array.map` | let |",
+    "| `option` | type |",
+  ],
+)
 
 pub let page = () =>
   Frame.page(
     ~title="Design system",
     ~section=Routes.Design,
     [
-      Aurelle.Page.hero([
-        Aurelle.Text.eyebrow([text("Aurelle, in Hex")]),
-        Aurelle.Text.displayLTitle([text("The design system of hex.sh")]),
-        Aurelle.Text.lead([
-          text(
-            "Ivory canvas, layered ink and one champagne accent. Every rule of its style sheet is written with Html.Css, and every class is a constant shared by the markup and the rule.",
+      Aurelle.Page.hero(
+        [
+          Aurelle.Text.eyebrow([text("Aurelle, in Hex")]),
+          Aurelle.Text.displayLTitle([text("The design system of hex.sh")]),
+          Aurelle.Text.lead(
+            [
+              text(
+                "Ivory canvas, layered ink and one champagne accent. Every rule of its style sheet is written with Html.Css, and every class is a constant shared by the markup and the rule.",
+              ),
+            ],
           ),
-        ]),
-      ]),
+        ],
+      ),
       part(
         ~id="color",
         ~label="Color",
@@ -113,12 +131,36 @@ pub let page = () =>
           Aurelle.Text.h1([text("Heading 1")]),
           Aurelle.Text.h2([text("Heading 2")]),
           Aurelle.Text.h3([text("Heading 3")]),
-          Aurelle.Text.lead([text("A lead paragraph opens a section, a little larger and lighter.")]),
-          p([], [text("Body text reads at 16px. "), Aurelle.Text.link(~href="/docs", [text("A link")]), text(", "), Aurelle.Text.code("inline code"), text(" and the key "), Aurelle.Text.kbd("/"), text(".")]),
+          Aurelle.Text.lead(
+            [
+              text(
+                "A lead paragraph opens a section, a little larger and lighter.",
+              ),
+            ],
+          ),
+          p(
+            [],
+            [
+              text("Body text reads at 16px. "),
+              Aurelle.Text.link(~href="/docs", [text("A link")]),
+              text(", "),
+              Aurelle.Text.code("inline code"),
+              text(" and the key "),
+              Aurelle.Text.kbd("/"),
+              text("."),
+            ],
+          ),
           Aurelle.Text.small([text("Small text, for notes under a figure.")]),
           Aurelle.Text.kicker([text("Kicker")]),
           Aurelle.Text.eyebrow([text("Eyebrow")]),
-          p([], [Aurelle.Text.overline([text("Overline")]), text(" "), Aurelle.Text.mono([text("mono 0.1.0")])]),
+          p(
+            [],
+            [
+              Aurelle.Text.overline([text("Overline")]),
+              text(" "),
+              Aurelle.Text.mono([text("mono 0.1.0")]),
+            ],
+          ),
           Aurelle.Text.h2([Aurelle.Text.gold([text("Gold text")])]),
         ],
       ),
@@ -127,17 +169,39 @@ pub let page = () =>
         ~label="Buttons",
         ~title="One strong action per section",
         [
-          Aurelle.Page.row([
-            Aurelle.Button.link(~href="/docs", [text("Primary")]),
-            Aurelle.Button.link(~kind=Aurelle.Button.Outline, ~href="/docs", [text("Outline")]),
-            Aurelle.Button.link(~kind=Aurelle.Button.Glass, ~href="/docs", [text("Glass")]),
-            Aurelle.Button.link(~kind=Aurelle.Button.Ghost, ~href="/docs", [text("Ghost")]),
-          ]),
-          Aurelle.Page.row([
-            Aurelle.Button.button(~size=Aurelle.Button.Compact, [text("Compact")]),
-            Aurelle.Button.button([text("Regular")]),
-            Aurelle.Button.button(~size=Aurelle.Button.Roomy, [text("Roomy")]),
-          ]),
+          Aurelle.Page.row(
+            [
+              Aurelle.Button.link(~href="/docs", [text("Primary")]),
+              Aurelle.Button.link(
+                ~kind=Aurelle.Button.Outline,
+                ~href="/docs",
+                [text("Outline")],
+              ),
+              Aurelle.Button.link(
+                ~kind=Aurelle.Button.Glass,
+                ~href="/docs",
+                [text("Glass")],
+              ),
+              Aurelle.Button.link(
+                ~kind=Aurelle.Button.Ghost,
+                ~href="/docs",
+                [text("Ghost")],
+              ),
+            ],
+          ),
+          Aurelle.Page.row(
+            [
+              Aurelle.Button.button(
+                ~size=Aurelle.Button.Compact,
+                [text("Compact")],
+              ),
+              Aurelle.Button.button([text("Regular")]),
+              Aurelle.Button.button(
+                ~size=Aurelle.Button.Roomy,
+                [text("Roomy")],
+              ),
+            ],
+          ),
         ],
       ),
       part(
@@ -145,15 +209,17 @@ pub let page = () =>
         ~label="Tags",
         ~title="Labels and status",
         [
-          Aurelle.Page.row([
-            Aurelle.Tag.tag("Neutral"),
-            Aurelle.Tag.tag(~tone=Aurelle.Tag.Gold, "Gold"),
-            Aurelle.Tag.tag(~tone=Aurelle.Tag.Ink, "Ink"),
-            Aurelle.Tag.tag(~tone=Aurelle.Tag.Success, "Success"),
-            Aurelle.Tag.tag(~tone=Aurelle.Tag.Info, "Info"),
-            Aurelle.Tag.tag(~tone=Aurelle.Tag.Warning, "Warning"),
-            Aurelle.Tag.tag(~tone=Aurelle.Tag.Error, "Error"),
-          ]),
+          Aurelle.Page.row(
+            [
+              Aurelle.Tag.tag("Neutral"),
+              Aurelle.Tag.tag(~tone=Aurelle.Tag.Gold, "Gold"),
+              Aurelle.Tag.tag(~tone=Aurelle.Tag.Ink, "Ink"),
+              Aurelle.Tag.tag(~tone=Aurelle.Tag.Success, "Success"),
+              Aurelle.Tag.tag(~tone=Aurelle.Tag.Info, "Info"),
+              Aurelle.Tag.tag(~tone=Aurelle.Tag.Warning, "Warning"),
+              Aurelle.Tag.tag(~tone=Aurelle.Tag.Error, "Error"),
+            ],
+          ),
         ],
       ),
       part(
@@ -161,11 +227,43 @@ pub let page = () =>
         ~label="Cards",
         ~title="Hairline cards",
         [
-          Aurelle.Page.grid([
-            Aurelle.Card.card(~title="Fast", [Aurelle.Card.body([text("A native binary, reference counting, no collector to wait for.")])]),
-            Aurelle.Card.card(~title="Safe", [Aurelle.Card.body([text("No null, no exceptions: option, result and ? instead.")])]),
-            Aurelle.Card.linkCard(~href="/docs", ~title="A card that is a link", [Aurelle.Card.body([text("The whole card goes to the documentation.")])]),
-          ]),
+          Aurelle.Page.grid(
+            [
+              Aurelle.Card.card(
+                ~title="Fast",
+                [
+                  Aurelle.Card.body(
+                    [
+                      text(
+                        "A native binary, reference counting, no collector to wait for.",
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              Aurelle.Card.card(
+                ~title="Safe",
+                [
+                  Aurelle.Card.body(
+                    [
+                      text(
+                        "No null, no exceptions: option, result and ? instead.",
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              Aurelle.Card.linkCard(
+                ~href="/docs",
+                ~title="A card that is a link",
+                [
+                  Aurelle.Card.body(
+                    [text("The whole card goes to the documentation.")],
+                  ),
+                ],
+              ),
+            ],
+          ),
         ],
       ),
       part(
@@ -173,10 +271,25 @@ pub let page = () =>
         ~label="Callouts",
         ~title="Notes set apart",
         [
-          Aurelle.Callout.callout(~title="Note", [p([], [text("An info callout, for what is good to know.")])]),
-          Aurelle.Callout.callout(~tone=Aurelle.Callout.Success, ~title="Done", [p([], [text("It worked.")])]),
-          Aurelle.Callout.callout(~tone=Aurelle.Callout.Warning, ~title="Careful", [p([], [text("This changes the file in place.")])]),
-          Aurelle.Callout.callout(~tone=Aurelle.Callout.Error, ~title="Error", [p([], [text("The build stopped before it wrote anything.")])]),
+          Aurelle.Callout.callout(
+            ~title="Note",
+            [p([], [text("An info callout, for what is good to know.")])],
+          ),
+          Aurelle.Callout.callout(
+            ~tone=Aurelle.Callout.Success,
+            ~title="Done",
+            [p([], [text("It worked.")])],
+          ),
+          Aurelle.Callout.callout(
+            ~tone=Aurelle.Callout.Warning,
+            ~title="Careful",
+            [p([], [text("This changes the file in place.")])],
+          ),
+          Aurelle.Callout.callout(
+            ~tone=Aurelle.Callout.Error,
+            ~title="Error",
+            [p([], [text("The build stopped before it wrote anything.")])],
+          ),
         ],
       ),
       part(
@@ -184,7 +297,11 @@ pub let page = () =>
         ~label="Code",
         ~title="Code, coloured by Highlight",
         [
-          Aurelle.Code.block(~title="main.hex", ~lang="hex", [Highlight.forLanguage("hex", sample)]),
+          Aurelle.Code.block(
+            ~title="main.hex",
+            ~lang="hex",
+            [Highlight.forLanguage("hex", sample)],
+          ),
           Aurelle.Code.block([text("hex build && ./hello Ada Grace")]),
         ],
       ),
@@ -196,9 +313,24 @@ pub let page = () =>
           Aurelle.Table.table(
             ~head=["", "Go", "Rust", "Hex"],
             [
-              [text("Memory safety"), text("Tracing GC"), text("Borrow checker"), text("Reference counting")],
-              [text("Null values"), text("nil"), text("Option"), text("option")],
-              [text("Async"), text("Goroutines"), text("async/await"), text("Green threads")],
+              [
+                text("Memory safety"),
+                text("Tracing GC"),
+                text("Borrow checker"),
+                text("Reference counting"),
+              ],
+              [
+                text("Null values"),
+                text("nil"),
+                text("Option"),
+                text("option"),
+              ],
+              [
+                text("Async"),
+                text("Goroutines"),
+                text("async/await"),
+                text("Green threads"),
+              ],
             ],
           ),
         ],
@@ -213,7 +345,16 @@ pub let page = () =>
         ~id="field",
         ~label="Field",
         ~title="A text field",
-        [input([class(Aurelle.Field.inputClass), type_("search"), placeholder("Search the docs"), aria("label", "Search")])],
+        [
+          input(
+            [
+              class(Aurelle.Field.inputClass),
+              type_("search"),
+              placeholder("Search the docs"),
+              aria("label", "Search"),
+            ],
+          ),
+        ],
       ),
     ],
   )

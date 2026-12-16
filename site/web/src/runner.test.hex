@@ -1,0 +1,154 @@
+// The playground runner (D343): what it refuses, how a doc example is wrapped,
+// and that a real program is built and run with the compiler.
+
+let program = (body: string): string =>
+  `pub let main = (_args: array<string>): result<unit, Error.t> => {\n${body}\n  Ok()\n}\n`
+
+let file = (path: string, text: string): Runner.file => {path, text}
+
+let testAPathOutsideTheFolderIsRefused = () => {
+  let answer = Runner.execute(
+    Runner.Run,
+    [file("../secret.hex", "let x = 1\n")],
+  )
+  Test.equal(answer.status, "rejected")
+  Test.equal(answer.ok, false)
+  Ok()
+}
+
+let testAnEmptyRequestIsRefused = () => {
+  let answer = Runner.execute(Runner.Run, [])
+  Test.equal(answer.status, "rejected")
+  Ok()
+}
+
+let testAnExpressionBecomesAProgramThatPrintsIt = () => {
+  let wrapped = Runner.wrapExpr("1 + 1 == 2\n")
+  Test.equal(String.includes(wrapped, "Console.log("), true)
+  Test.equal(String.includes(wrapped, "pub let main"), true)
+  Test.equal(String.includes(wrapped, "1 + 1 == 2"), true)
+  Ok()
+}
+
+let testALetIsNotPrintedAndTheExpressionAfterItIs = () => {
+  let wrapped = Runner.wrapExpr("let n = 1\nn == 1\n")
+  Test.equal(String.includes(wrapped, "  let n = 1\n"), true)
+  Test.equal(String.includes(wrapped, "  Console.log(\n  n == 1\n  )"), true)
+  Test.equal(String.includes(wrapped, "Console.log(\n  let n"), false)
+  Ok()
+}
+
+let testAProgramPrintsWhatItLogs = () => {
+  let answer = Runner.execute(
+    Runner.Run,
+    [file("program.hex", program("  Console.log(\"Hello, Hex!\")"))],
+  )
+  Test.equal(answer.status, "ran")
+  Test.equal(answer.ok, true)
+  Test.equal(answer.stdout, "Hello, Hex!\n")
+  Ok()
+}
+
+let testAMistakeIsTheCompilerMessage = () => {
+  let answer = Runner.execute(
+    Runner.Run,
+    [file("program.hex", program("  let n: int = \"tea\""))],
+  )
+  Test.equal(answer.status, "build-error")
+  Test.equal(answer.ok, false)
+  Test.equal(String.includes(answer.stderr, "mismatched types"), true)
+  Ok()
+}
+
+let testATypeStaysOutsideMainAndTheValueIsPrinted = () => {
+  let source = "type color = Red | Green\nlet name = switch Red {\n| Red => \"red\"\n| Green => \"green\"\n}\nname\n"
+  let wrapped = Runner.wrapExpr(source)
+  Test.equal(String.startsWith(wrapped, "type color = Red | Green\n"), true)
+  Test.equal(String.includes(wrapped, "Console.log(\ntype"), false)
+  let answer = Runner.execute(Runner.Expr, [file("example.hex", source)])
+  Test.equal(answer.status, "ran")
+  Test.equal(answer.ok, true)
+  Test.equal(answer.stdout, "red\n")
+  Ok()
+}
+
+let testAVariantWrittenOnTheNextLinesStaysWithItsType = () => {
+  let wrapped = Runner.wrapExpr("type status =\n  | Cart\n  | Paid\n")
+  Test.equal(
+    String.includes(wrapped, "type status =\n  | Cart\n  | Paid"),
+    true,
+  )
+  let typeAt = String.indexOf(wrapped, "type status")->Option.getOr(9999)
+  let mainAt = String.indexOf(wrapped, "pub let main")->Option.getOr(-1)
+  Test.equal(typeAt < mainAt, true)
+  Ok()
+}
+
+let testAProgramIsNotWrappedAgain = () => {
+  let source = "pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n"
+  Test.equal(Runner.wrapExpr(source), source)
+  Ok()
+}
+
+let testAnExpressionPrintsItsValue = () => {
+  let answer = Runner.execute(
+    Runner.Expr,
+    [file("example.hex", "1 + 1 == 2\n")],
+  )
+  Test.equal(answer.status, "ran")
+  Test.equal(answer.stdout, "true\n")
+  Ok()
+}
+
+let testAProgramThatDoesNotFinishIsStopped = () => {
+  let answer = Runner.execute(
+    Runner.Run,
+    [
+      file(
+        "program.hex",
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  let mut n = 0\n  while true {\n    n = n + 1\n  }\n  Ok()\n}\n",
+      ),
+    ],
+    ~runMs=400,
+  )
+  Test.equal(answer.status, "timeout")
+  Test.equal(answer.ok, false)
+  Ok()
+}
+
+let testALibraryRunsItsTests = () => {
+  let answer = Runner.execute(
+    Runner.Run,
+    [
+      file(
+        "hex.toml",
+        "[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+      ),
+      file("src/Geometry.hex", "let squared = (n: float): float => n * n\n"),
+      file(
+        "src/Geometry.test.hex",
+        "let testSquared = () => Test.equal(squared(3.0), 9.0)\n",
+      ),
+    ],
+  )
+  Test.equal(answer.status, "ran")
+  Test.equal(answer.ok, true)
+  Test.equal(String.includes(answer.stdout, "ok    shapes  1 test"), true)
+  Ok()
+}
+
+let testAServerIsBuiltAndNotStarted = () => {
+  let answer = Runner.execute(
+    Runner.Run,
+    [
+      file(
+        "program.hex",
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  let app = Http.router()\n  Http.serve(app, ~port=9)?\n  Ok()\n}\n",
+      ),
+    ],
+  )
+  Test.equal(answer.status, "built")
+  Test.equal(answer.ok, true)
+  Test.equal(String.includes(answer.stderr, "does not start"), true)
+  Ok()
+}

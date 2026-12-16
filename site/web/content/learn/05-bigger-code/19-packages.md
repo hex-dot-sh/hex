@@ -66,14 +66,30 @@ A package without a `main` is a library that other packages can depend on.
 
 The test file beside it is the module `Main`'s tests. Its name says what it tests, and it can see everything in `main.hex`, private things too.
 
-```hex ignore
+```hex run=greeting file=src/main.hex
+/** The greeting for `name`. */
+pub let greeting = (name: string): string => `Hello, ${name}!`
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(greeting("Hex"))
+  Ok()
+}
+```
+
+```hex run=greeting file=src/main.test.hex
 let testGreeting = () => Test.equal(greeting("Hex"), "Hello, Hex!")
+```
+
+```toml run=greeting file=hex.toml
+[package]
+name = "demo"
+version = "0.1.0"
+hex = "0.1"
 ```
 
 `hex test` runs every function whose name starts with `test`:
 
 ```text
-$ hex test
 ok    demo  1 test  0.00s
 ```
 

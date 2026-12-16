@@ -196,4 +196,4 @@ Reading with `Array.get` gives an `option` instead, so a missing index is not a 
 
 A later lesson covers panics in programs with several tasks.
 
-Next: modules.
+Next: pattern matching.

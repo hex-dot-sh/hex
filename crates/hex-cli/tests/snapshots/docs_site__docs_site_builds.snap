@@ -6,9 +6,11 @@ expression: "names.join(\"\\n\")"
 aurelle.css
 design/index.html
 docs/index.html
+guides/from-javascript/index.html
 guides/index.html
 guides/web/index.html
 index.html
+install.sh
 install/index.html
 learn/arrays/index.html
 learn/changing-data/index.html
@@ -56,6 +58,8 @@ overview/open-questions/index.html
 overview/overview/index.html
 overview/performance-plan/index.html
 overview/syntax-and-type-system/index.html
+play.js
+play/index.html
 reference/1-lexical-structure/index.html
 reference/10-ownership-and-memory/index.html
 reference/11-errors/index.html

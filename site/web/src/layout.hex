@@ -54,17 +54,7 @@ let sideLinks = (
   | _ =>
     aside(
       [aria("label", "In this section")],
-      [
-        nav(
-          [],
-          [
-            ul(
-              [],
-              sideItems(here, side, parts),
-            ),
-          ],
-        ),
-      ],
+      [nav([], [ul([], sideItems(here, side, parts))])],
     )
   }
 
@@ -101,10 +91,14 @@ let contentsLinks = (contents: array<Spec.entry>) =>
 let sectionOf = (here: string): Routes.t =>
   if here->String.startsWith("/learn") {
     Routes.Learn
-  } else if here->String.startsWith("/reference") || here->String.startsWith("/overview") {
+  } else if here->String.startsWith("/reference")
+    || here->String.startsWith("/overview") {
     Routes.Reference
-  } else if here->String.startsWith("/std") || here->String.startsWith("/guides") {
+  } else if here->String.startsWith("/std")
+    || here->String.startsWith("/guides") {
     Routes.StdIndex
+  } else if here->String.startsWith("/play") {
+    Routes.Play
   } else {
     Routes.Docs
   }

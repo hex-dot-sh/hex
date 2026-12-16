@@ -17,8 +17,11 @@ referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
 | --- | --- |
 | `/` | `Routes.Home` (landing page, `src/landing.hex`; WEB11) |
 | `/install` | `Routes.Install` (Markdown `content/install.md`, digambar seperti halaman bab; WEB12) |
+| `/install.sh` | berkas `public/install.sh`: `curl -fsSL https://hex.sh/install.sh \| sh` (D344) |
 | `/docs` | `Routes.Docs` (pusat dokumentasi: Learn, Language dan Library masing-masing dengan satu kalimat dan tautannya; dulu `/`, D288 (b); LRN3) |
 | `/design` | `Routes.Design` (semua komponen design system Aurelle, `src/design.hex`; WEB9; tautannya di footer) |
+| `/play` | `Routes.Play` (program kosong yang bisa dijalankan; D343) |
+| `POST /run` | `Routes.Run` (membangun dan menjalankan program yang dikirim editor; hanya saat situs dilayani, bukan di hasil prerender; D343) |
 | `/aurelle.css` | `Routes.Stylesheet` (stylesheet Aurelle dan warna pewarna situs, ditulis `Html.Css`, `src/stylesheet.hex`; file seperti `search.json`, bukan halaman) |
 | `/learn` | `Routes.Learn` (tour: daftar pelajaran dan tautan ke proyek; LRN1) |
 | `/learn/:lesson` | `Routes.Lesson({lesson})` (satu file `content/learn/NN-slug.md`) |
@@ -127,7 +130,11 @@ menjadi judul kecil di kolom samping (`Layout.page ~parts`) dan `h2` di
 `/learn`, dengan daftar bernomor yang lanjut (`start`). Kalau ada folder
 bagian, setiap pelajaran harus di dalam satu (file lepas adalah error), dan
 folder tanpa `index.md` juga error. Proyek dan panduan tidak punya bagian.
-`/guides` membuka panduan (`Pages.guides`) dan ditaut dari `/docs`. Build membaca
+`/guides` membuka panduan (`Pages.guides`) dan ditaut dari `/docs`. Panduan
+yang slug-nya berawalan `from-` (`from-javascript.md`) adalah halaman untuk
+pembaca bahasa lain, dan `/learn` menaut setiap yang ada (D345). Tour punya
+enam bagian: `01-basics`, `02-functions-and-flow`, `03-data`,
+`04-collections`, `05-bigger-code` dan `06-at-the-same-time`. Build membaca
 semuanya sekali (`Content.loadAll`) dan server di tiap request.
 
 **Contoh yang dicek** (LRN2, D305 (b), (d)): test e2e `learn_examples`
@@ -138,11 +145,16 @@ sama dengan pagar berikutnya kalau itu `text` (spasi dan baris kosong di
 ujung diabaikan). Pagar `hex ignore` tidak dijalankan dan harus didahului
 satu kalimat (alasannya); `hex file=<path>` (juga `toml file=`, `sql file=`)
 adalah file proyek, dicek oleh `learn_project` (di bawah); label lain yang
-berawalan `hex` (salah ketik) ditolak. Gagalnya menyebut `file:baris (```label)`, dan untuk keluaran yang
-beda, kedua teksnya. Di halaman, pagar `hex` pada halaman `content/` digambar
-dalam `figure.example` dengan keterangan "Checked when the site is built"
-(`Pages.checkedLabel`; bab spec dan dokumen modul tidak, karena kodenya tidak
-dijalankan test ini). Test dijalankan dengan
+berawalan `hex` (salah ketik) ditolak. Pagar `hex run=<id> file=<path>`
+(dan `toml run=<id> file=<path>`) adalah satu file dari paket yang di-build
+bersama; pagar `text` berikutnya adalah keluarannya. Yang berawalan `error:`
+harus gagal build dengan teks itu; yang punya `.test.hex` harus lolos
+`hex test` (waktu di ringkasan boleh beda). Gagalnya menyebut `file:baris (```label)`, dan untuk keluaran yang
+beda, kedua teksnya. Di halaman, program itu adalah editor dengan tombol Run
+(`Play.editor`, `public/play.js`, `POST /run`). Keterangan "Checked when the site is built"
+(`Pages.checkedLabel`) tetap pada yang test ini build. Bab spec memakai
+`rescript` dan tidak dijalankan. Ekspresi di dokumen modul dibungkus program
+saat Run. Test dijalankan dengan
 `cargo test -p hex-cli --test learn_examples` (Cranelift; LLVM di LRN17).
 
 **Proyek** (LRN9, D305 (c)): `content/project/NN-slug.md` menulis paket
@@ -195,6 +207,8 @@ menjawabnya di `/search.json`.
   Nama persis atau berawalan didahulukan, lalu yang memuat, lalu yang cocok
   di signature atau kalimat pertama; `Modul.nama` juga dicari. Panah, Enter
   (hasil pertama), Esc, dan `/` untuk ke kotak.
+- `public/play.js`: tombol Run. Mengirim textarea di kelompok yang sama ke
+  `POST /run` dan menulis stdout serta stderr dengan `textContent`.
 - Tanpa JavaScript, form kotak itu (`GET /std/all?q=...`) membuka
   `/std/all`, daftar semua item menurut abjad (`src/listing.hex`), yang juga
   ditaut dari `/std`. Dengan skrip, `?q=` di alamat itu diisikan kembali ke
@@ -265,11 +279,14 @@ hanya tautan font Google di setiap halaman (D290 (d1)) dan rustup di
 | `index.html` | `/` |
 | `docs/index.html` | `/docs` |
 | `install/index.html` | `/install` |
+| `install.sh` | isi `public/`, skrip pemasangan (`curl -fsSL https://hex.sh/install.sh \| sh`) |
 | `design/index.html` | `/design` |
 | `overview/`, `reference/`, `stdlib/` | `index.html` buku itu, dan `<bab>/index.html` untuk tiap `##` |
 | `std/` | `index.html` (daftar modul), `all/index.html` (semua item) dan `<Modul>/index.html` untuk tiap modul |
 | `search.json` | indeks pencarian (394 KB; 64 KB dengan gzip) |
 | `search.js` | isi `public/`, disalin ke akar |
+| `play/index.html` | `/play` |
+| `play.js` | isi `public/`, disalin ke akar |
 | `aurelle.css` | stylesheet yang ditulis program (`Stylesheet`, dengan `Html.Css`) |
 | `404.html` | halaman "Not found" ber-layout, yang dicari host statis untuk alamat yang tidak ada |
 
@@ -327,11 +344,11 @@ memberi `<span class="tok-...">` untuk pagar `hex`, `hex ignore` dan
 
 Semua halaman memakai design system Aurelle (`site/aurelle`, D290):
 `src/frame.hex` adalah bingkai setiap halaman (`head` dengan font dan
-`/aurelle.css`, header dengan pill (Learn, Language, Library; D304 (a), D313: tanpa Play, dan Docs serta Design ada di footer) dan kotak cari, `main`, footer), dan
+`/aurelle.css`, header dengan pill (Learn, Language, Library, Play; D304 (a), D343) dan kotak cari, `main`, footer; Docs serta Design ada di footer), dan
 `src/layout.hex` adalah grid dokumentasi di dalamnya (kolom samping, "On
 this page", isi sebagai `Aurelle.Prose`). Aturan khusus dokumentasi (grid,
 kotak cari dan hasilnya, pager, daftar modul, item) ada di
 `src/stylesheet.hex`, ditulis dengan `Html.Css`; tidak ada file CSS yang
-ditulis tangan (`public/style.css` dihapus di WEB10). `Layout.sectionOf` menandai satu tautan header menurut alamat halaman: `/learn` Learn; `/overview` dan `/reference` Language; `/std`, `/stdlib` dan `/guides` Library; halaman lain (`/docs`, `/install`, `/design`) tidak menandai apa pun. Di layar ponsel pill
+ditulis tangan (`public/style.css` dihapus di WEB10). `Layout.sectionOf` menandai satu tautan header menurut alamat halaman: `/learn` Learn; `/overview` dan `/reference` Language; `/std`, `/stdlib` dan `/guides` Library; `/play` Play; halaman lain (`/docs`, `/install`, `/design`) tidak menandai apa pun. Di layar ponsel pill
 header membungkus dan kotak cari mendapat barisnya sendiri.
 Halaman bab memakainya sejak DOC8.

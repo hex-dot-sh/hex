@@ -1,0 +1,679 @@
+// Runs a program the reader sent (D343). The pages stay as they are built;
+// this is the service behind Run. It calls the Hex compiler, then the
+// binary, in a temporary folder, and stops a program that does not finish.
+//
+// The bound on memory is the size of the source and of the output, and the
+// time limit, which kills the process. Hex has no way to set an address-space
+// limit, and macOS does not enforce one.
+
+/** One file of the program, as a path relative to the package. */
+@deriving(Json)
+pub type file = {path: string, text: string}
+
+/** `Run` builds and runs. `Expr` is lines from a doc comment, wrapped into a program that prints each result. */
+pub type mode = Run | Expr
+
+/** What Run shows. `status` is `ran`, `built`, `build-error`, `timeout` or `rejected`. */
+@deriving(Json)
+pub type answer = {ok: bool, status: string, stdout: string, stderr: string}
+
+/** The most source one request may send, in bytes. */
+pub let maxSource = 65536
+
+/** The most files one request may send. */
+pub let maxFiles = 16
+
+/** How much of the output is kept, in bytes. */
+pub let maxOutput = 32768
+
+/** How long a build may take. */
+pub let buildMs = 20000
+
+/** How long the program may run. */
+pub let runMs = 3000
+
+let cut = (text: string): string =>
+  if String.length(text) <= maxOutput {
+    text
+  } else {
+    `${String.slice(text, 0, maxOutput)}\n… output cut at ${maxOutput} bytes\n`
+  }
+
+let reply = (
+  ~ok: bool,
+  ~status: string,
+  ~stdout: string="",
+  ~stderr: string="",
+): answer => {ok, status, stdout: cut(stdout), stderr: cut(stderr)}
+
+let rejected = (message: string): answer =>
+  reply(~ok=false, ~status="rejected", ~stderr=message)
+
+// A path the reader may write: relative, no `..`, and a source file.
+let safePath = (path: string): bool =>
+  if path == ""
+    || String.startsWith(path, "/")
+    || String.includes(path, "\\")
+    || String.length(path) > 200 {
+    false
+  } else if !(String.endsWith(path, ".hex")
+    || String.endsWith(path, ".sql")
+    || String.endsWith(path, ".toml")) {
+    false
+  } else {
+    let mut ok = true
+    for part in String.split(path, "/") {
+      if part == "" || part == "." || part == ".." { ok = false }
+    }
+    ok
+  }
+
+let sourceBytes = (files: array<file>): int => {
+  let mut n = 0
+  for f in files { n = n + String.length(f.text) }
+  n
+}
+
+// The compiler, not whatever `hex` is on `PATH` (this machine has another
+// program by that name). `HEX` wins; otherwise the `target/debug/hex` of
+// this repo, walking up from the working directory.
+let compiler = (): option<string> => {
+  let mut found = []
+  switch Env.get("HEX") {
+  | Some(path) => if path != "" { found->Array.push(path) }
+  | None => ()
+  }
+  let mut dir = "."
+  let mut step = 0
+  while step < 6 {
+    found->Array.push(Path.join([dir, "target/debug/hex"]))
+    found->Array.push(Path.join([dir, "target/release/hex"]))
+    dir = Path.join([dir, ".."])
+    step = step + 1
+  }
+  found->Array.push("hex")
+  let mut hit = None
+  for candidate in found {
+    if hit == None {
+      let path = if String.includes(candidate, "/") {
+        Path.resolve([candidate])
+      } else {
+        candidate
+      }
+      switch Process.run(path, ["--version"]) {
+      | Ok(out) =>
+        if String.startsWith(String.trim(out.stdout), "hex ") {
+          hit = Some(path)
+        }
+      | Error(_) => ()
+      }
+    }
+  }
+  hit
+}
+
+let workDir = (): string => {
+  let root = switch Env.get("TMPDIR") {
+  | Some(dir) => if dir == "" { "/tmp" } else { dir }
+  | None => "/tmp"
+  }
+  Path.resolve(
+    [root, `hex-play-${Date.now()}-${Crypto.randomInt(0, 1000000000)}`],
+  )
+}
+
+// How `{`, `(`, `[` and their closers change the depth of one line, ignoring
+// the ones inside a string or a line comment. An apostrophe is a type
+// variable (`'a`), not a string.
+let delta = (line: string): int => {
+  let mut depth = 0
+  let mut quote = ""
+  let mut i = 0
+  let n = String.length(line)
+  while i < n {
+    let c = String.slice(line, i, i + 1)
+    let two = String.slice(line, i, i + 2)
+    if quote == "" && two == "//" {
+      i = n
+    } else if quote == "" && (c == "\"" || c == "`") {
+      quote = c
+    } else if quote != "" && c == "\\" {
+      i = i + 1
+    } else if quote != "" && c == quote {
+      quote = ""
+    } else if quote == "" && (c == "{" || c == "(" || c == "[") {
+      depth = depth + 1
+    } else if quote == "" && (c == "}" || c == ")" || c == "]") {
+      depth = depth - 1
+    }
+    i = i + 1
+  }
+  depth
+}
+
+// The line without a `//` comment, so a trailing note does not look like an
+// operator the next line continues.
+let stripLineComment = (line: string): string => {
+  let mut quote = ""
+  let mut i = 0
+  let n = String.length(line)
+  let mut cut = n
+  while i < n {
+    let c = String.slice(line, i, i + 1)
+    let two = String.slice(line, i, i + 2)
+    if quote == "" && two == "//" {
+      cut = i
+      i = n
+    } else if quote == "" && (c == "\"" || c == "`") {
+      quote = c
+    } else if quote != "" && c == "\\" {
+      i = i + 1
+    } else if quote != "" && c == quote {
+      quote = ""
+    }
+    i = i + 1
+  }
+  String.trim(String.slice(line, 0, cut))
+}
+
+// A declaration continues onto the next line when this one ends with an
+// operator or `=`, as `type status =` does. `<` and `>` do not: `array<int>`
+// ends with `>`.
+let endsOpen = (line: string): bool => {
+  let t = stripLineComment(line)
+  String.endsWith(t, "=>")
+    || String.endsWith(t, "->")
+    || String.endsWith(t, ">=")
+    || String.endsWith(t, "<=")
+    || String.endsWith(t, "==")
+    || String.endsWith(t, "!=")
+    || String.endsWith(t, "&&")
+    || String.endsWith(t, "||")
+    || String.endsWith(t, "=")
+    || String.endsWith(t, ",")
+    || String.endsWith(t, "|")
+    || String.endsWith(t, "+")
+    || String.endsWith(t, "-")
+    || String.endsWith(t, "*")
+    || String.endsWith(t, "/")
+    || String.endsWith(t, "%")
+    || String.endsWith(t, "&")
+}
+
+// The next line still belongs to this statement: a variant arm, `and`, or
+// an operator at the start of the line.
+let continuesNext = (line: string): bool => {
+  let t = String.trim(line)
+  if t == "" || String.startsWith(t, "//") {
+    false
+  } else {
+    String.startsWith(t, "|")
+      || String.startsWith(t, "and ")
+      || String.startsWith(t, "else")
+      || String.startsWith(t, "->")
+      || String.startsWith(t, "+")
+      || String.startsWith(t, "-")
+      || String.startsWith(t, "*")
+      || String.startsWith(t, "%")
+      || String.startsWith(t, "&")
+      || String.startsWith(t, "=")
+  }
+}
+
+let isCommentLine = (line: string): bool => {
+  let t = String.trim(line)
+  t == ""
+    || String.startsWith(t, "//")
+    || String.startsWith(t, "/*")
+    || String.startsWith(t, "*")
+    || t == "*/"
+}
+
+let firstCodeLine = (text: string): string => {
+  let mut found = ""
+  for line in String.split(text, "\n") {
+    if found == "" && !isCommentLine(line) { found = String.trim(line) }
+  }
+  found
+}
+
+// A module item cannot sit inside `main`: a type, a `pub` binding, a
+// decorator, a module, a trait, an impl, or a derive.
+let isModuleItem = (line: string): bool =>
+  String.startsWith(line, "type ")
+    || line == "type"
+    || String.startsWith(line, "pub ")
+    || String.startsWith(line, "opaque ")
+    || String.startsWith(line, "module ")
+    || String.startsWith(line, "trait ")
+    || String.startsWith(line, "impl ")
+    || String.startsWith(line, "derive ")
+    || String.startsWith(line, "@")
+
+// A comment or a decorator belongs to the next statement.
+let sticksToNext = (text: string): bool => {
+  let mut only = true
+  let mut code = false
+  let mut decorator = false
+  for line in String.split(text, "\n") {
+    if !isCommentLine(line) {
+      code = true
+      if String.startsWith(String.trim(line), "@") {
+        decorator = true
+      } else {
+        only = false
+      }
+    }
+  }
+  !code || decorator && only
+}
+
+let statementStart = (line: string): bool => {
+  let t = String.trim(line)
+  t != ""
+    && !String.startsWith(t, "//")
+    && !String.startsWith(t, "/*")
+    && !String.startsWith(t, "let ")
+    && !String.startsWith(t, "pub ")
+    && !String.startsWith(t, "type ")
+    && !String.startsWith(t, "open ")
+    && !String.startsWith(t, "module ")
+    && !String.startsWith(t, "for ")
+    && !String.startsWith(t, "while ")
+    && !String.startsWith(t, "@")
+    && t != "}"
+}
+
+let indentBody = (body: array<string>): string => {
+  let inside = body->Array.map(line => {
+    let mut indented = []
+    for part in String.split(line, "\n") { indented->Array.push(`  ${part}`) }
+    Array.join(indented, "\n")
+  })
+  Array.join(inside, "\n")
+}
+
+/**
+`wrapExpr(source)` is `source` inside `main`, and each expression statement
+printed with `Console.log`. A `let`, a loop, and the other statements stay
+as they are. A type and the other module items stay above `main`, because
+they cannot be written inside it. A source that already has `pub let main`
+is returned as it is.
+*/
+pub let wrapExpr = (source: string): string => {
+  if String.includes(source, "pub let main") {
+    source
+  } else {
+    let lines = String.split(source, "\n")
+    let mut i = 0
+    let mut raw = []
+    let n = Array.length(lines)
+    while i < n {
+      let mut depth = 0
+      let mut stmt = []
+      while i < n {
+        let line = lines->Array.get(i)->Option.getOr("")
+        stmt->Array.push(line)
+        depth = depth + delta(line)
+        i = i + 1
+        let next = if i < n {
+          continuesNext(lines->Array.get(i)->Option.getOr(""))
+        } else {
+          false
+        }
+        if depth <= 0 && !endsOpen(line) && !next { break }
+      }
+      raw->Array.push(Array.join(stmt, "\n"))
+    }
+    let mut preamble = []
+    let mut body = []
+    let mut pending = ""
+    let join = (left: string, right: string): string =>
+      if String.trim(left) == "" { right } else { `${left}\n${right}` }
+    for text in raw {
+      if sticksToNext(text) {
+        pending = join(pending, text)
+      } else {
+        let whole = join(pending, text)
+        pending = ""
+        let first = firstCodeLine(whole)
+        if first == "" {
+          ()
+        } else if isModuleItem(first) {
+          preamble->Array.push(whole)
+        } else if statementStart(first) {
+          body->Array.push(`Console.log(\n${whole}\n)`)
+        } else {
+          body->Array.push(whole)
+        }
+      }
+    }
+    if String.trim(pending) != "" { preamble->Array.push(pending) }
+    let head = if Array.length(preamble) == 0 {
+      ""
+    } else {
+      `${Array.join(preamble, "\n")}\n`
+    }
+    `${head}pub let main = (_args: array<string>): result<unit, Error.t> => {\n${indentBody(body)}\n  Ok()\n}\n`
+  }
+}
+
+let packageName = (toml: string): string => {
+  let mut name = "play"
+  for line in String.split(toml, "\n") {
+    let t = String.trim(line)
+    if String.startsWith(t, "name = \"") && String.endsWith(t, "\"") {
+      name = String.slice(t, 8, String.length(t) - 1)
+    }
+  }
+  name
+}
+
+let serves = (files: array<file>): bool => {
+  let mut found = false
+  for f in files {
+    if String.includes(f.text, "Http.serve(") { found = true }
+  }
+  found
+}
+
+let hasTests = (files: array<file>): bool => {
+  let mut found = false
+  for f in files {
+    if String.endsWith(f.path, ".test.hex") { found = true }
+  }
+  found
+}
+
+let verboseTests = (files: array<file>): bool => {
+  let mut found = false
+  for f in files {
+    if String.includes(f.text, "Test.run(") { found = true }
+  }
+  found
+}
+
+let isPackage = (files: array<file>): bool => {
+  let mut found = false
+  for f in files {
+    if f.path == "hex.toml" || String.startsWith(f.path, "src/") {
+      found = true
+    }
+  }
+  found
+}
+
+// A package is a program when it has `src/main.hex`. A single file is one.
+// A package of modules and tests, with no main, is a library: `hex test`
+// builds it, and `hex build` does not.
+let hasProgram = (files: array<file>): bool => {
+  if !isPackage(files) {
+    true
+  } else {
+    let mut found = false
+    for f in files {
+      if f.path == "src/main.hex" { found = true }
+    }
+    found
+  }
+}
+
+let withToml = (files: array<file>): array<file> => {
+  let mut has = false
+  let mut src = false
+  for f in files {
+    if f.path == "hex.toml" { has = true }
+    if String.startsWith(f.path, "src/") { src = true }
+  }
+  if src && !has {
+    Array.concat(
+      files,
+      [
+        {
+          path: "hex.toml",
+          text: "[package]\nname = \"play\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+        },
+      ],
+    )
+  } else {
+    files
+  }
+}
+
+let binaryName = (files: array<file>): string => {
+  let mut name = ""
+  for f in files {
+    if f.path == "hex.toml" { name = packageName(f.text) }
+  }
+  if name != "" {
+    name
+  } else {
+    let mut stem = "program"
+    for f in files {
+      if String.endsWith(f.path, ".hex")
+        && !String.endsWith(f.path, ".test.hex") {
+        stem = Path.basename(f.path, ~suffix=".hex")
+      }
+    }
+    stem
+  }
+}
+
+type ran = {
+  ok: bool,
+  stdout: string,
+  stderr: string,
+  timedOut: bool,
+  missing: string,
+}
+
+let ranOf = (result: result<Process.output, Process.processError>): ran =>
+  switch result {
+  | Ok(out) => {
+    ok: true,
+    stdout: out.stdout,
+    stderr: out.stderr,
+    timedOut: false,
+    missing: "",
+  }
+  | Error(Process.Failed(out)) => {
+    ok: false,
+    stdout: out.stdout,
+    stderr: out.stderr,
+    timedOut: out.signal == Some("SIGKILL"),
+    missing: "",
+  }
+  | Error(Process.NotFound(name)) => {
+    ok: false,
+    stdout: "",
+    stderr: "",
+    timedOut: false,
+    missing: name,
+  }
+  | Error(Process.PermissionDenied(name)) => {
+    ok: false,
+    stdout: "",
+    stderr: "",
+    timedOut: false,
+    missing: name,
+  }
+  | Error(Process.Other(message)) => {
+    ok: false,
+    stdout: "",
+    stderr: message,
+    timedOut: false,
+    missing: "",
+  }
+  }
+
+let runCmd = (cmd: string, args: array<string>, cwd: string, ms: int): ran =>
+  switch Task.timeout(~ms, () => Process.run(cmd, args, ~cwd=cwd)) {
+  | Error(Timeout) => {
+    ok: false,
+    stdout: "",
+    stderr: "",
+    timedOut: true,
+    missing: "",
+  }
+  | Ok(result) => ranOf(result)
+  }
+
+let writeFiles = (dir: string, files: array<file>): result<unit, string> => {
+  for f in files {
+    let parent = Path.dirname(f.path)
+    if parent != "." {
+      switch Fs.mkdir(Path.join([dir, parent]), ~recursive=true) {
+      | Ok(_) => ()
+      | Error(_) => ()
+      }
+    }
+    switch Fs.writeText(Path.join([dir, f.path]), f.text) {
+    | Ok(_) => ()
+    | Error(_) => ()
+    }
+  }
+  // A write that failed is reported by the build, which cannot read the
+  // file. Creating the folder is the part that must have worked.
+  switch Fs.readDir(dir) {
+  | Ok(_) => Ok()
+  | Error(_) => Error("could not write the program to a work folder")
+  }
+}
+
+let fromRun = (done: ran, status: string): answer =>
+  if done.timedOut {
+    reply(
+      ~ok=false,
+      ~status="timeout",
+      ~stdout=done.stdout,
+      ~stderr=if done.stderr == "" {
+        "stopped: it did not finish in time"
+      } else {
+        done.stderr
+      },
+    )
+  } else if done.missing != "" {
+    rejected(`cannot run ${done.missing}`)
+  } else {
+    reply(~ok=done.ok, ~status, ~stdout=done.stdout, ~stderr=done.stderr)
+  }
+
+let go = (
+  hex: string,
+  files: array<file>,
+  buildLimit: int,
+  runLimit: int,
+): answer => {
+  let dir = workDir()
+  let written = switch Fs.mkdir(dir) {
+  | Error(_) => Error("could not make a work folder")
+  | Ok(_) => writeFiles(dir, files)
+  }
+  let answer = switch written {
+  | Error(message) => rejected(message)
+  | Ok(_) => {
+    let runTests = (limit: int): answer => {
+      let args = if verboseTests(files) { ["test", "-v"] } else { ["test"] }
+      let tested = runCmd(hex, args, dir, limit)
+      if serves(files) {
+        reply(
+          ~ok=tested.ok,
+          ~status="ran",
+          ~stdout=tested.stdout,
+          ~stderr=`${tested.stderr}The program also serves until it is stopped, so Run does not start it.\n`,
+        )
+      } else {
+        fromRun(tested, "ran")
+      }
+    }
+    // A library has tests and no program. `hex test` builds it.
+    if hasTests(files) && !hasProgram(files) {
+      runTests(buildLimit)
+    } else {
+      let built = if isPackage(files) {
+        runCmd(hex, ["build"], dir, buildLimit)
+      } else {
+        runCmd(hex, ["build", `${binaryName(files)}.hex`], dir, buildLimit)
+      }
+      if built.timedOut {
+        fromRun(built, "timeout")
+      } else if built.missing != "" {
+        fromRun(built, "rejected")
+      } else if !built.ok {
+        reply(
+          ~ok=false,
+          ~status="build-error",
+          ~stdout=built.stdout,
+          ~stderr=built.stderr,
+        )
+      } else if hasTests(files) {
+        runTests(runLimit)
+      } else if serves(files) {
+        reply(
+          ~ok=true,
+          ~status="built",
+          ~stderr="Built. This program serves until it is stopped, so Run does not start it.\n",
+        )
+      } else {
+        fromRun(
+          runCmd(Path.join([dir, binaryName(files)]), [], dir, runLimit),
+          "ran",
+        )
+      }
+    }
+  }
+  }
+  let _ = Fs.remove(dir, ~recursive=true)
+  answer
+}
+
+/**
+`execute(mode, files)` builds `files` with Hex and runs the program.
+`~buildMs` and `~runMs` are the time limits. A program that calls
+`Http.serve` is built and not started. A package with tests runs `hex test`
+instead of the binary.
+*/
+pub let execute = (
+  mode: mode,
+  files: array<file>,
+  ~buildMs: int=buildMs,
+  ~runMs: int=runMs,
+): answer => {
+  if Array.length(files) == 0 {
+    rejected("Send a program.")
+  } else if Array.length(files) > maxFiles {
+    rejected(`Send at most ${maxFiles} files.`)
+  } else if sourceBytes(files) > maxSource {
+    rejected(`The program is larger than ${maxSource} bytes.`)
+  } else {
+    let mut bad = ""
+    for f in files {
+      if !safePath(f.path) { bad = f.path }
+    }
+    if bad != "" {
+      rejected(`"${bad}" is not a file this page can write.`)
+    } else {
+      let prepared = switch mode {
+      | Expr =>
+        files
+        ->Array.map(
+          f =>
+            if String.endsWith(f.path, ".hex")
+              && !String.endsWith(f.path, ".test.hex") {
+              {path: f.path, text: wrapExpr(f.text)}
+            } else {
+              f
+            },
+        )
+      | Run => files
+      }
+      switch compiler() {
+      | None =>
+        rejected(
+          "This machine has no Hex compiler to run the program. Set HEX to the hex binary.",
+        )
+      | Some(hex) => go(hex, withToml(prepared), buildMs, runMs)
+      }
+    }
+  }
+}

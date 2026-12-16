@@ -129,7 +129,9 @@ An entry for each page of `content/` and each `##` under it: `lesson` for a
 page of the tour or of the project (its `parent` says which), `guide` for a
 guide, and `section` for a heading.
 */
-pub let ofContent = (groups: array<(Content.group, array<Content.page>)>): array<entry> => {
+pub let ofContent = (
+  groups: array<(Content.group, array<Content.page>)>,
+): array<entry> => {
   let mut found = []
   for (group, pages) in groups {
     for p in pages {
@@ -171,10 +173,7 @@ pub let all = (
   groups: array<(Content.group, array<Content.page>)>,
   api: Api.t,
 ): array<entry> =>
-  Array.concat(
-    ofBooks(books),
-    Array.concat(ofContent(groups), ofLibrary(api)),
-  )
+  Array.concat(ofBooks(books), Array.concat(ofContent(groups), ofLibrary(api)))
 
 /** All of the entries: the spec first, then the library. */
 pub let entries = (books: array<Spec.book>, api: Api.t): array<entry> =>

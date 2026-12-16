@@ -101,23 +101,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 `compare` works on any type that can be ordered.
 
-## Going over an array
-
-`for ... in` takes each item in turn.
-
-```hex
-pub let main = (_args: array<string>): result<unit, Error.t> => {
-  for name in ["Ada", "Linus"] {
-    Console.log(name)
-  }
-  Ok()
-}
-```
-
-```text
-Ada
-Linus
-```
+`for name in names { ... }` goes over an array, as in the lesson on choices and loops.
 
 An array never changes unless it is held by a `let mut` name. Adding and changing items is in the lesson on changing data.
 

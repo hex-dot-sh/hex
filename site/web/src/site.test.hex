@@ -96,6 +96,7 @@ let smallFiles = (): Map.t<string, string> =>
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/play.js", "run()"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
       ("content/learn/01-hello.md", Learnfiles.lesson),
       ("content/project/01-start.md", Learnfiles.step),
@@ -197,21 +198,33 @@ let testAChapterPageHasTheFrame = () => {
   withSmallSpec(app => {
     let home = ask(app, Routes.Docs)->Http.Response.text
     Test.equal(home->String.includes(`<html lang="en">`), true)
-    Test.equal(home->String.includes(`<a class="au-nav__link" href="/std">Library</a>`), true)
-    Test.equal(home->String.includes(`<main class="docs">`), true)
-    Test.equal(home->String.includes(`<a class="au-nav__link" href="/reference">Language</a>`), true)
-    // The header has the three ways in, in this order, and nothing else
-    // (D304 (a), D313): no Play, and Design is in the footer.
     Test.equal(
-      home->String.includes(`<a class="au-nav__link" href="/learn">Learn</a><a class="au-nav__link" href="/reference">Language</a><a class="au-nav__link" href="/std">Library</a>`),
+      home->String.includes(`<a class="au-nav__link" href="/std">Library</a>`),
       true,
     )
-    Test.equal(home->String.includes("Play"), false)
+    Test.equal(home->String.includes(`<main class="docs">`), true)
+    Test.equal(
+      home
+      ->String.includes(
+        `<a class="au-nav__link" href="/reference">Language</a>`,
+      ),
+      true,
+    )
+    // The header has the four ways in, in this order (D304 (a), D343).
+    // Design stays in the footer.
+    Test.equal(
+      home
+      ->String.includes(
+        `<a class="au-nav__link" href="/learn">Learn</a><a class="au-nav__link" href="/reference">Language</a><a class="au-nav__link" href="/std">Library</a><a class="au-nav__link" href="/play">Play</a>`,
+      ),
+      true,
+    )
     let header = String.split(home, "</header>")->Array.get(0)->Option.getOr("")
     Test.equal(header->String.includes("/design"), false)
     Test.equal(header->String.includes("/docs"), false)
     Test.equal(
-      home->String.includes(`<a class="au-link" href="/design">Design system</a>`),
+      home
+      ->String.includes(`<a class="au-link" href="/design">Design system</a>`),
       true,
     )
     // The docs home is under none of them: no link is marked.
@@ -287,12 +300,13 @@ let testCodeIsColouredOnlyInTheLanguagesOfHex = () => {
       Routes.ReferenceChapter({chapter: "1-lexical-structure"}),
     )
     ->Http.Response.text
+    // Hex in the language book is an editor. This snippet has no `main`,
+    // so Run wraps it.
+    Test.equal(page->String.includes(`data-mode="expr"`), true)
+    Test.equal(page->String.includes(">let x = 1 // one\n</textarea>"), true)
     Test.equal(
-      page
-      ->String.includes(
-        `<pre><code class="language-rescript"><span class="tok-keyword">let</span> x = <span class="tok-number">1</span> <span class="tok-comment">// one</span>\n</code></pre>`,
-      ),
-      true,
+      page->String.includes(`<pre><code class="language-rescript">`),
+      false,
     )
     // TOML is shown as it is.
     Test.equal(
@@ -397,6 +411,8 @@ let testTheBuildWritesEveryPage = () => {
       "dist/overview/first/index.html",
       "dist/overview/index.html",
       "dist/overview/second-part/index.html",
+      "dist/play.js",
+      "dist/play/index.html",
       "dist/reference/1-lexical-structure/index.html",
       "dist/reference/2-types/index.html",
       "dist/reference/index.html",
@@ -412,6 +428,7 @@ let testTheBuildWritesEveryPage = () => {
       "dist/stdlib/1-principles/index.html",
       "dist/stdlib/index.html",
       "dist/style.css",
+      "public/play.js",
       "public/search.js",
       "public/style.css",
       "spec/overview.md",
@@ -621,6 +638,7 @@ let testTwoHeadingsWithOneAddressStopTheBuild = () => {
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/play.js", "run()"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
       ("content/learn/01-hello.md", Learnfiles.lesson),
       ("content/project/01-start.md", Learnfiles.step),
@@ -664,6 +682,7 @@ let testAMissingSpecFileNamesItsPathAndTheFlag = () => {
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/play.js", "run()"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
       ("content/learn/01-hello.md", Learnfiles.lesson),
       ("content/project/01-start.md", Learnfiles.step),
@@ -823,15 +842,16 @@ let testEveryChapterPageHasItsContents = () => {
   Ok()
 }
 
-let testChaptersWithCodeOfHexAreColoured = () => {
-  let mut coloured = 0
+let testChaptersWithCodeOfHexCanBeRun = () => {
+  let mut runnable = 0
   forEachChapter((_, chapter, page) => {
     if chapter.langs->Array.some(info => info == "rescript") {
-      Test.equal(page->String.includes(`<span class="tok-`), true)
-      coloured = coloured + 1
+      Test.equal(page->String.includes(`<figure class="example run"`), true)
+      Test.equal(page->String.includes(`>Run</button>`), true)
+      runnable = runnable + 1
     }
   })
-  Test.equal(coloured > 10, true)
+  Test.equal(runnable > 10, true)
   Ok()
 }
 
@@ -950,6 +970,7 @@ let testABadDocJsonStopsTheBuild = () => {
       [
         ("public/style.css", "body {}"),
         ("public/search.js", "run()"),
+        ("public/play.js", "run()"),
         ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
         ("content/learn/01-hello.md", Learnfiles.lesson),
         ("content/project/01-start.md", Learnfiles.step),
@@ -1015,6 +1036,7 @@ let testAHiddenModuleStopsTheBuild = () => {
       [
         ("public/style.css", "body {}"),
         ("public/search.js", "run()"),
+        ("public/play.js", "run()"),
         ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
         ("content/learn/01-hello.md", Learnfiles.lesson),
         ("content/project/01-start.md", Learnfiles.step),
@@ -1061,6 +1083,7 @@ let testAMissingDocJsonStopsTheBuild = () => {
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/play.js", "run()"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
       ("content/learn/01-hello.md", Learnfiles.lesson),
       ("content/project/01-start.md", Learnfiles.step),
@@ -1149,9 +1172,11 @@ let testAModulePageHasItsDocAndItsItems = () => {
     Test.equal(page->String.includes("<h3>Examples</h3>"), true)
     Test.equal(page->String.includes("<h2>Examples</h2>"), false)
     Test.equal(page->String.includes(`id="examples"`), false)
-    // Code in a doc is coloured.
+    // An example in a doc is an editor (D343). Its source is the text of
+    // the box, and a name in it is not a link.
+    Test.equal(page->String.includes(`data-mode="expr"`), true)
     Test.equal(
-      page->String.includes(`<span class="tok-upper">Option</span>.map(`),
+      page->String.includes("Some(1)-&gt;Option.map(x =&gt; x + 1) == Some(2)"),
       true,
     )
     // The items are the contents of the page, and the modules its side.
@@ -1314,12 +1339,10 @@ let testNamesInBackticksAreLinksWhenTheLibraryHasThem = () => {
     Test.equal(option->String.includes(`<a href="/std/Error"><code>`), false)
     Test.equal(option->String.includes("<code>Option.nothing</code>"), true)
     Test.equal(option->String.includes(`href="/std/Option#nothing"`), false)
-    // A name in a block of code is not a link.
+    // A name in an example is not a link: it is the text of the editor.
     Test.equal(
       option
-      ->String.includes(
-        `<span class="tok-upper">Option</span>.map(x =&gt; x + `,
-      ),
+      ->String.includes("Some(1)-&gt;Option.map(x =&gt; x + 1) == Some(2)"),
       true,
     )
     Test.equal(option->String.includes(`<code class="language-hex"><a`), false)
@@ -1372,7 +1395,12 @@ let testAnAddressOutsideTheLibraryIsNotAPage = () => {
       missing->Http.Response.text->String.includes("<h1>Not found</h1>"),
       true,
     )
-    Test.equal(missing->Http.Response.text->String.includes(`<header class="au-header">`), true)
+    Test.equal(
+      missing
+      ->Http.Response.text
+      ->String.includes(`<header class="au-header">`),
+      true,
+    )
   })
   Ok()
 }
@@ -1405,9 +1433,7 @@ let rawModules = (): array<rawModule> => {
   let path = Options.defaults().docJson
   switch Fs.readText(path) {
   | Error(_) => {
-    Test.fatal(
-      `cannot read ${path}: run \"hex doc --json\" in site/web/ first`,
-    )
+    Test.fatal(`cannot read ${path}: run \"hex doc --json\" in site/web/ first`)
     []
   }
   | Ok(text) =>
@@ -1683,7 +1709,10 @@ let testTheDesignPageIsTheGolden = () => {
     let answer = ask(app, Routes.Design)
     Test.equal(answer.status, 200)
     let page = answer->Http.Response.text
-    Test.equal(page->String.includes(`<link rel="stylesheet" href="/aurelle.css">`), true)
+    Test.equal(
+      page->String.includes(`<link rel="stylesheet" href="/aurelle.css">`),
+      true,
+    )
     Test.golden("design", page)
   })
   Ok()
@@ -1698,7 +1727,11 @@ let testTheStyleSheetIsServedAsCss = () => {
       Some("text/css; charset=utf-8"),
     )
     Test.equal(answer->Http.Response.text, Stylesheet.text())
-    Test.equal(Stylesheet.text()->String.includes(".tok-keyword {\n  color: var(--code-keyword);\n}"), true)
+    Test.equal(
+      Stylesheet.text()
+      ->String.includes(".tok-keyword {\n  color: var(--code-keyword);\n}"),
+      true,
+    )
   })
   Ok()
 }
@@ -1706,10 +1739,14 @@ let testTheStyleSheetIsServedAsCss = () => {
 // WEB11: the programs on the landing page are the files of `samples/`, which
 // `docs_site_builds` compiles, so the page shows code that builds.
 let testTheSamplesOfTheLandingPageAreTheFiles = () => {
-  for (file, shown) in [("samples/hello.hex", Landing.hello), ("samples/errors.hex", Landing.errors)] {
+  for (file, shown) in [
+    ("samples/hello.hex", Landing.hello),
+    ("samples/errors.hex", Landing.errors),
+  ] {
     switch Fs.readText(file) {
     | Ok(text) => Test.equal((file, shown), (file, text))
-    | Error(_) => Test.fatal(`cannot read ${file}: run the tests from site/web/`)
+    | Error(_) =>
+      Test.fatal(`cannot read ${file}: run the tests from site/web/`)
     }
   }
   Ok()
@@ -1720,11 +1757,17 @@ let testTheSamplesOfTheLandingPageAreTheFiles = () => {
 let testTheInstallPageIsTheMarkdownOfItsFile = () => {
   let app = loadedRouter("../../docs/spec")
   let page = Http.test(app, Http.Request.get("/install"))->Http.Response.text
-  Test.equal(page->String.includes("<h1 id=\"install-hex\">Install Hex</h1>"), true)
-  Test.equal(page->String.includes("<span class=\"tok-keyword\">pub</span>"), true)
+  Test.equal(
+    page->String.includes("<h1 id=\"install-hex\">Install Hex</h1>"),
+    true,
+  )
+  Test.equal(page->String.includes(`data-mode="run"`), true)
+  Test.equal(page->String.includes(">Run</button>"), true)
+  Test.equal(page->String.includes("Hello, Hex!"), true)
   // The router is made before the files are gone: only the text is missing.
-  let (missing, _) = Fs.withMemory(Map.fromEntries([]), () =>
-    Http.test(app, Http.Request.get("/install"))
+  let (missing, _) = Fs.withMemory(
+    Map.fromEntries([]),
+    () => Http.test(app, Http.Request.get("/install")),
   )
   Test.equal(missing.status, 500)
   Ok()

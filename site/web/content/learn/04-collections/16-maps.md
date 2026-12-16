@@ -4,7 +4,7 @@ A `Map` holds values by key. A `Set` holds values with no repeats. Both keep the
 
 ## Map
 
-A map is built empty and then filled, so it is held by a `let mut` name. This is the lesson on changing data in short: `Map.set` changes the map in place.
+A map is built empty and then filled, so it is held by a `let mut` name. `Map.set` changes the map in place. The lesson on changing data, after this one, has the rules.
 
 ```hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
@@ -113,4 +113,4 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 `Set.difference` and `Set.isSubsetOf` are there too.
 
-Next: functions.
+Next: changing data.

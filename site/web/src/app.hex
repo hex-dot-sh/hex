@@ -61,17 +61,21 @@ pub let routes = (
   loadApi: Api.loader,
   ~content: Content.loader=Content.reader(Content.root),
 ): Http.router<string> => {
-  let handle = (_req: Http.request, route: Routes.t) =>
+  let handle = (req: Http.request, route: Routes.t) =>
     switch route {
     | Routes.Home => page(Landing.page())
     | Routes.Install =>
       switch Fs.readText(Pages.installFile) {
       | Ok(markdown) => page(Pages.install(markdown))
       | Error(why) =>
-        Error(`cannot read ${Pages.installFile} (${why}); it is the text of /install`)
+        Error(
+          `cannot read ${Pages.installFile} (${why}); it is the text of /install`,
+        )
       }
     | Routes.Docs => page(Pages.home())
     | Routes.Design => page(Design.page())
+    | Routes.Play => page(Play.page())
+    | Routes.Run => Play.answer(req)
     | Routes.Stylesheet => Ok(Stylesheet.response())
     | Routes.Overview => bookPage(load, loadApi, Spec.Overview)
     | Routes.OverviewChapter({chapter: slug}) =>
@@ -93,7 +97,8 @@ pub let routes = (
     | Routes.Learn => {
       let lessons = content(Content.Learn)?
       let steps = content(Content.Project)?
-      page(Pages.learn(lessons, steps))
+      let guides = content(Content.Guides)?
+      page(Pages.learn(lessons, steps, guides))
     }
     | Routes.Lesson({lesson: slug}) =>
       contentPage(content, loadApi, Content.Learn, slug)
@@ -158,7 +163,7 @@ pub let paths = (
   let routes: array<Routes.t> = Array.concat(
     Array.concat(
       Array.concat(
-        [Routes.Home, Routes.Docs, Routes.Install, Routes.Design],
+        [Routes.Home, Routes.Docs, Routes.Install, Routes.Design, Routes.Play],
         contentRoutes(content),
       ),
       Array.concat(

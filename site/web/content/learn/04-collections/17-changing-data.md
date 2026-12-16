@@ -148,4 +148,4 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 Not every function may do this. A function that is kept for later, such as a route handler or a callback stored in a map, cannot change a `let mut` name: it might run after the code around it is gone. Data that many requests change goes in `Shared`, in a later lesson.
 
-Next: results and errors.
+Next: modules.

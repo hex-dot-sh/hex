@@ -11,6 +11,11 @@ library. Dipilih hari itu: Learn adalah tour dan satu proyek terpandu;
 stdlib didokumentasikan lengkap ditambah panduan per area; playground
 disiapkan sekarang dan tombol Run menyusul WASM.
 
+**Diputuskan (Damaera, 2026-12-13, D343):** (a1) layanan Run memanggil
+`hex`, (b1) program satu file, error compile, paket beberapa file, dan
+ekspresi doc, (c1) tugasnya di rencana ini (LRN18–LRN21). `Http.serve`
+di-build dan tidak dijalankan.
+
 Rencana ini melanjutkan `docs/plan-web.md` (situs, selesai) dan
 `docs/plan-docs.md` (situs dokumentasi; DOC15 host, DOC16 playground,
 DOC19 dan DOC20 masih terbuka). DOC20 pindah ke sini (LRN13), DOC16
@@ -160,10 +165,8 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   samping dan `/learn`), `/guides` membuka panduan dan ditaut dari
   `/docs`, `/guides` tetap di bawah Library; isi sementara pindah ke
   `01-basics/`. `hex test` di `site/web`: 106.
-- **LRN4: `/play`** batal (D313, 2026-12-02): tidak ada playground dulu,
-  jadi tidak ada halaman `/play` dan tidak ada alamat itu di route.
-  Semula (D306 (a)): halaman yang jujur tentang status playground,
-  dengan tautan ke contoh yang sudah dicek.
+- **LRN4: `/play`** batal dulu (D313, 2026-12-02), lalu hidup lagi di
+  D343 sebagai LRN18–LRN21: halaman program, bukan halaman status.
 
 ### F2. Tour (sesudah F1), satu batch per kelompok, dibaca dulu
 
@@ -228,15 +231,64 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   backend, `learn_examples` dengan LLVM, pemeriksaan browser terakhir,
   README `site/web`, temuan dogfooding.
 
+### F6. Playground (D343), sesudah F1
+
+- [x] **LRN18: Layanan Run.** `POST /run` memanggil `hex build` lalu
+  binary-nya, di folder sementara. Batas: sumber 64 KB, 16 file, keluaran
+  32 KB, build 20 detik, jalan 3 detik. `Http.serve` di-build dan tidak
+  dijalankan; paket yang punya test menjalankan `hex test` (dan `-v`
+  kalau ada `Test.run`). Compiler dari `HEX`, atau `target/debug/hex`
+  dan `target/release/hex` di atas direktori kerja, dan baru `hex` di
+  `PATH` kalau `--version`-nya berawalan `hex `.
+- [x] **LRN19: Tombol Run, `/play`, dan header.** Editor di contoh yang
+  bisa dijalankan, halaman `/play` untuk program kosong, dan Play di
+  header sesudah Library. Keluaran ditulis dengan `textContent`.
+- [x] **LRN20: Yang dijalankan.** Pagar `hex` dan `rescript` (buku
+  bahasa, `/install`, beranda); `hex ignore`, termasuk yang tanpa
+  `main` dan yang memanggil `Http.serve` (di-build, tidak dijalankan);
+  paket `run=<id> file=<path>` (dan langkah proyek, dengan file langkah
+  sebelumnya); cuplikan tanpa `pub let main` dan ekspresi doc comment
+  dibungkus program yang mencetak hasilnya, dengan `type` di luar
+  `main`. `learn_examples` mem-build tiap kelompok `run=`.
+- [x] **LRN21: Test.** `runner.test.hex` menolak path di luar folder,
+  menjalankan program, error compile, ekspresi, timeout, paket
+  perpustakaan lewat `hex test`, dan `Http.serve` yang tidak
+  dijalankan. `hex test` di `site/web`: 117. `learn_examples` ikut
+  mem-build tiap kelompok `run=`.
+
+### F7. Pembaca yang sudah bisa satu bahasa (D345)
+
+- [x] **LRN22: Urutan tour mengikuti tour Gleam.** Selesai 2026-12-16.
+  Enam bagian: `01-basics` (1–5), `02-functions-and-flow` (6–8),
+  `03-data` (9–14), `04-collections` (15–17), `05-bigger-code` (18–23),
+  `06-at-the-same-time` (24–28). Alamat `/learn/<slug>` tidak berubah.
+  Kalimat penunjuk antar pelajaran dirapikan; contoh `for` di Arrays
+  dibuang (sudah ada di Choices and loops); Values tidak lagi memakai
+  `for`. Diperbaiki: keluaran test gagal di Testing (dulu tidak cocok
+  dengan contohnya, sekarang disalin dari `hex test`), aturan huruf
+  besar nama modul di Modules, tautan `/install` di Hello.
+- [x] **LRN23: "Coming from JavaScript".** Selesai 2026-12-16.
+  `content/guides/from-javascript.md`: tabel padanan, enam contoh yang
+  dicek `learn_examples`, dan pelajaran yang dibaca atau dilewati.
+  `/learn` menaut panduan `from-*` yang ada (`Pages.learn`). Menunggu
+  dibaca Damaera.
+- [ ] **LRN24: "Coming from Rust" dan "Coming from Go".** Sesudah bentuk
+  LRN23 disetujui.
+- [ ] **LRN25: Proyek menandai baris yang berubah.** Renderer
+  membandingkan pagar `file=` dengan versi file itu di langkah
+  sebelumnya dan menyorot baris baru; sumber tetap salinan persis
+  (D305).
+
 ### Nanti, bukan bagian rencana ini
 
-- **Playground** (D306, D313): tidak dulu, juga halaman `/play` dan
-  tautan Play. Kalau dibuka lagi, paling cepat sesudah T311 di M8;
-  tugasnya ditulis saat itu, dari D306 dan pengukuran di D313.
+- **Sandbox publik** (D251): batas waktu dan ukuran di LRN18 cukup
+  selama situs jalan di mesin ini. Batas memori lewat address space
+  menyusul host.
 
 ## Urutan
 
-LRN0 dulu. F1 berurutan (LRN1, lalu LRN2 dan LRN3; LRN4 batal). F2 dan F4 bisa sejajar di
+LRN0 dulu. F1 berurutan (LRN1, lalu LRN2 dan LRN3; LRN4 hidup lagi sebagai
+LRN18–LRN21). F2 dan F4 bisa sejajar di
 dua sesi, karena F2 hanya menyentuh `site/web/content/` dan F4 hanya
 `lib/`; F3 mulai sesudah LRN5, supaya suara tutorial sudah disetujui.
 LRN17 terakhir.

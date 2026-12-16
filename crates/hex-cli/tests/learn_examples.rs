@@ -4,7 +4,10 @@
 //! be what the fence after it says, if that one is a ```` ```text ```` fence.
 //! A `hex ignore` fence is not built, and has a sentence before it (it is the
 //! reader's reason); a `hex file=...` fence is a piece of the project
-//! (D305 (c)) and is checked by `learn_project`. Any other fence
+//! (D305 (c)) and is checked by `learn_project`. A `hex run=<id> file=<path>`
+//! fence (or `toml run=<id> file=<path>`) is one file of a package the reader
+//! runs as a whole (D343): the files of one id are built together, and the
+//! next `text` fence is what that build or run prints. Any other fence
 //! that starts with `hex` is refused, so that a misspelt label does not make
 //! an example that nothing checks.
 //!
@@ -101,10 +104,43 @@ enum Kind {
     Ignored,
     /// A piece of the guided project (D305 (c)).
     ProjectFile,
+    /// One file of a package the page runs together (D343).
+    RunGroup,
     /// Not Hex.
     Other,
     /// Starts with `hex` but is none of the above.
     Unknown,
+}
+
+/// `hex run=<id> file=<path>` or `toml run=<id> file=<path>`: one file of a
+/// package the page runs as a whole.
+fn run_spec(info: &str) -> Option<(String, String)> {
+    let rest = info
+        .strip_prefix("hex ")
+        .or_else(|| info.strip_prefix("toml "))?;
+    let mut id = None;
+    let mut path = None;
+    for part in rest.split_whitespace() {
+        if part.starts_with("run=") {
+            let v = part.strip_prefix("run=")?;
+            if v.is_empty() {
+                return None;
+            }
+            id = Some(v.to_string());
+        } else if part.starts_with("file=") {
+            let v = part.strip_prefix("file=")?;
+            if v.is_empty() {
+                return None;
+            }
+            path = Some(v.to_string());
+        } else {
+            return None;
+        }
+    }
+    match (id, path) {
+        (Some(id), Some(path)) => Some((id, path)),
+        _ => None,
+    }
 }
 
 fn kind(info: &str) -> Kind {
@@ -112,6 +148,8 @@ fn kind(info: &str) -> Kind {
         Kind::Program
     } else if info == "hex ignore" {
         Kind::Ignored
+    } else if run_spec(info).is_some() {
+        Kind::RunGroup
     } else if info.starts_with("hex file=") {
         Kind::ProjectFile
     } else if info.starts_with("hex ") || info.starts_with("hex(") {
@@ -122,6 +160,7 @@ fn kind(info: &str) -> Kind {
 }
 
 /// An example of a file: the program, and what it must print.
+#[derive(Debug)]
 struct Example {
     label: String,
     source: String,
@@ -155,9 +194,9 @@ fn examples_of(label: &str, markdown: &str) -> (Vec<Example>, Vec<String>) {
                 }
             }
             Kind::Unknown => mistakes.push(format!(
-                "{here}: the label of a fence is `hex` (built and run), `hex ignore` or `hex file=<path>`"
+                "{here}: the label of a fence is `hex` (built and run), `hex ignore`, `hex file=<path>` or `hex run=<id> file=<path>`"
             )),
-            Kind::ProjectFile | Kind::Other => {}
+            Kind::ProjectFile | Kind::RunGroup | Kind::Other => {}
         }
         if fence.info.ends_with("(never closed)") {
             mistakes.push(format!("{here}: the fence is never closed"));
@@ -495,16 +534,228 @@ fn check_project(steps: &[Step], examples: &Path, work: &Path) -> Vec<String> {
     failures
 }
 
+/// The files of one `run=` group, and what the page says that program prints.
+struct Group {
+    label: String,
+    id: String,
+    files: Vec<(String, String)>,
+    expected: Option<String>,
+}
+
+/// The `run=` groups of one file. A group is the fences that share an id,
+/// and it ends at the next `text` fence, which is what running it prints.
+fn groups_of(label: &str, markdown: &str) -> Vec<Group> {
+    let mut groups = Vec::new();
+    let mut open: Option<Group> = None;
+    for fence in fences(markdown) {
+        if let Some((id, path)) = run_spec(&fence.info) {
+            if open.as_ref().is_some_and(|g| g.id != id) {
+                groups.push(open.take().unwrap());
+            }
+            let group = open.get_or_insert_with(|| Group {
+                label: format!("{label}:{} (```{})", fence.line, fence.info),
+                id: id.clone(),
+                files: Vec::new(),
+                expected: None,
+            });
+            group.files.push((path, fence.text.clone()));
+        } else if fence.info == "text" {
+            if let Some(mut group) = open.take() {
+                group.expected = Some(fence.text.clone());
+                groups.push(group);
+            }
+        }
+    }
+    if let Some(group) = open {
+        groups.push(group);
+    }
+    groups
+}
+
+/// A path a fence may write: relative, and with no `..`.
+fn safe_rel(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && Path::new(path)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+/// `0.12s` at the end of a test summary is how long it took, which moves.
+fn normalize_duration(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.trim_end().lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let timed = parts.last().is_some_and(|last| {
+            let body = last.strip_suffix('s').unwrap_or("");
+            !body.is_empty()
+                && body.contains('.')
+                && body.chars().all(|c| c.is_ascii_digit() || c == '.')
+        });
+        if timed {
+            out.push_str(&parts[..parts.len() - 1].join(" "));
+            out.push_str(" 0.00s\n");
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn command_output(dir: &Path, args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.success(), said)
+}
+
+/// Builds one `run=` group the way Run does, and checks what the page says.
+/// A page that starts with `error:` must fail to build with that text. A
+/// package with tests must pass `hex test` (the time on the summary may
+/// differ). Anything else is run, and its stdout is the page's text.
+fn check_one_group(group: &Group, dir: &Path) -> Option<String> {
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).unwrap();
+    let mut files: Vec<(String, String)> = Vec::new();
+    for (path, text) in &group.files {
+        if !safe_rel(path) {
+            return Some(format!("`{path}` is not a path a lesson may write"));
+        }
+        if let Some(found) = files.iter_mut().find(|(p, _)| p == path) {
+            found.1.clone_from(text);
+        } else {
+            files.push((path.clone(), text.clone()));
+        }
+    }
+    let has_toml = files.iter().any(|(p, _)| p == "hex.toml");
+    let has_src = files.iter().any(|(p, _)| p.starts_with("src/"));
+    if has_src && !has_toml {
+        files.push((
+            "hex.toml".to_string(),
+            "[package]\nname = \"play\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n".to_string(),
+        ));
+    }
+    for (path, text) in &files {
+        let at = dir.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+    let has_main = files.iter().any(|(p, _)| p == "src/main.hex");
+    let has_tests = files.iter().any(|(p, _)| p.ends_with(".test.hex"));
+    let expects_error = group
+        .expected
+        .as_deref()
+        .is_some_and(|e| e.trim_start().starts_with("error:"));
+    // A library is tests and modules, with no program. `hex test` builds it;
+    // `hex build` asks for `src/main.hex`.
+    if has_tests && !has_main && !expects_error {
+        let verbose = files.iter().any(|(_, t)| t.contains("Test.run("));
+        let args: &[&str] = if verbose { &["test", "-v"] } else { &["test"] };
+        let (ok, said) = command_output(dir, args);
+        if !ok {
+            return Some(format!("hex {} failed:\n{said}", args.join(" ")));
+        }
+        return group.expected.as_deref().and_then(|expected| {
+            (!same_output(&normalize_duration(expected), &normalize_duration(&said))).then(|| {
+                format!(
+                    "the tests printed\n{}but the page says\n{}",
+                    indent(&said),
+                    indent(expected)
+                )
+            })
+        });
+    }
+    let (built, said) = command_output(dir, &["build"]);
+    if expects_error {
+        if built {
+            return Some("the page shows a compile error, and the package built".into());
+        }
+        return (!same_output(group.expected.as_deref().unwrap_or(""), &said)).then(|| {
+            format!(
+                "the build printed\n{}but the page says\n{}",
+                indent(&said),
+                indent(group.expected.as_deref().unwrap_or(""))
+            )
+        });
+    }
+    if !built {
+        return Some(format!("hex build failed:\n{said}"));
+    }
+    if has_tests {
+        let verbose = files.iter().any(|(_, t)| t.contains("Test.run("));
+        let args: &[&str] = if verbose { &["test", "-v"] } else { &["test"] };
+        let (ok, said) = command_output(dir, args);
+        if !ok {
+            return Some(format!("hex {} failed:\n{said}", args.join(" ")));
+        }
+        return group.expected.as_deref().and_then(|expected| {
+            (!same_output(&normalize_duration(expected), &normalize_duration(&said))).then(|| {
+                format!(
+                    "the tests printed\n{}but the page says\n{}",
+                    indent(&said),
+                    indent(expected)
+                )
+            })
+        });
+    }
+    let name = files
+        .iter()
+        .find(|(p, _)| p == "hex.toml")
+        .and_then(|(_, t)| package_name(t))
+        .unwrap_or_else(|| "program".to_string());
+    match run_binary(dir, &name) {
+        Err(why) => Some(why),
+        Ok(printed) => group.expected.as_deref().and_then(|expected| {
+            (!same_output(expected, &printed)).then(|| {
+                format!(
+                    "the program printed\n{}but the page says\n{}",
+                    indent(&printed),
+                    indent(expected)
+                )
+            })
+        }),
+    }
+}
+
+/// Checks every `run=` group of `files`. Returns the failures, and how many
+/// groups it built.
+fn check_groups(files: &[(String, String)], work: &Path) -> (Vec<String>, usize) {
+    let mut groups = Vec::new();
+    for (label, text) in files {
+        groups.extend(groups_of(label, text));
+    }
+    let mut failures = Vec::new();
+    for (i, group) in groups.iter().enumerate() {
+        if let Some(why) = check_one_group(group, &work.join(format!("g{i}"))) {
+            failures.push(format!("{}: {why}", group.label));
+        }
+    }
+    (failures, groups.len())
+}
+
 #[test]
 fn learn_examples() {
     runtime();
     let site = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/web");
     let files = markdown_files(&site.join("content"), &site);
     let (failures, ran) = check(&files, &workdir("content"));
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    let (group_failures, groups) = check_groups(&files, &workdir("groups"));
+    let mut all = failures;
+    all.extend(group_failures);
+    assert!(all.is_empty(), "{}", all.join("\n"));
     // The content has programs: a site whose lessons were all removed
     // would otherwise pass for having nothing to check.
     assert!(ran >= 1, "no ```hex fence under site/web/content/");
+    assert!(groups >= 1, "no ```hex run= fence under site/web/content/");
 }
 
 #[test]
@@ -573,6 +824,25 @@ fn fences_are_read_with_their_lines() {
     assert!(mistakes.is_empty(), "{mistakes:?}");
     assert_eq!(examples.len(), 1);
     assert_eq!(examples[0].expected.as_deref(), Some("b\n"));
+}
+
+#[test]
+fn a_run_group_is_one_program() {
+    let text = "# T\n\n```hex run=g file=src/a.hex\nlet a = 1\n```\n\n```hex run=g file=src/main.hex\nlet b = 2\n```\n\n```text\nok\n```\n";
+    let groups = groups_of("x.md", text);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].id, "g");
+    assert_eq!(
+        groups[0].files,
+        vec![
+            ("src/a.hex".to_string(), "let a = 1\n".to_string()),
+            ("src/main.hex".to_string(), "let b = 2\n".to_string()),
+        ]
+    );
+    assert_eq!(groups[0].expected.as_deref(), Some("ok\n"));
+    let (examples, mistakes) = examples_of("x.md", text);
+    assert!(examples.is_empty(), "{examples:?}");
+    assert!(mistakes.is_empty(), "{mistakes:?}");
 }
 
 #[test]
