@@ -347,7 +347,7 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 | `@deriving(Sql)` | Conversion between database rows and a record |
 | `@deriving(Query.Table)` | A table for typed queries, its value, and the type of a row to insert |
 | `@deriving(Http.Route)` | Routing and links for a variant of HTTP routes |
-| `@deriving(Http.Contract)` | For a record of routes: the body and answer of each, the type of their handlers and a typed client (Standard library, section 5; the client is not built yet) |
+| `@deriving(Http.Contract)` | For a record of routes: the body and answer of each, the type of their handlers and a typed client (Standard library, section 5) |
 | `@deriving(Http.Schema)` | The trait `Http.Schema`: the schema of the type's JSON, for `hex api` (not built yet) |
 | `@deriving(Validate)` | The trait `Validate.Rules`: checks of a value's contents, from rules written as attributes (Standard library, section 6) |
 | `@deriving(Values)` | The trait `Values.Values`: every small value of the type, listed by `Values.all` and `Formal.values` (Standard library, sections 3 and 7; D267 (ah)) |

@@ -181,6 +181,8 @@ pub struct Checked {
     /// The contracts of `@deriving(Http.Contract)` (T425), by the type of
     /// their handlers, for the code generator.
     pub contracts: HashMap<DefId, Contract>,
+    /// The same contracts by their `client` type (T426).
+    pub clients: HashMap<DefId, Contract>,
     /// The types a derive of the reflection layer adds (D150 tier 3), by
     /// the type it ran on and their role: `(user, "insert")` is
     /// `userInsert`.
@@ -309,6 +311,7 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         new_form: None,
         from_types: HashSet::new(),
         flag_calls: Vec::new(),
+        client_calls: Vec::new(),
         flag_refs: Vec::new(),
         flag_callees: HashSet::new(),
         rows_calls: Vec::new(),
@@ -518,6 +521,9 @@ struct Checker<'a> {
     from_types: HashSet<DefId>,
     /// Calls of `Flag.parse`, checked once their record type is known.
     flag_calls: Vec<Span>,
+    /// The calls of `Http.client`, whose type is checked at the end, once
+    /// the annotation that gives it is known (T426).
+    client_calls: Vec<Span>,
     /// Every mention of `Flag.parse`, and the ones that are called
     /// directly with all their arguments: only those can be compiled.
     flag_refs: Vec<Span>,
@@ -684,6 +690,7 @@ impl Checker<'_> {
     fn finish(mut self) -> Checked {
         self.check_wildcards();
         self.check_flag_calls();
+        self.check_client_calls();
         self.check_rows_calls();
         self.check_embed_refs();
         self.explain_opens();
@@ -6633,7 +6640,7 @@ impl Checker<'_> {
                             _ => None,
                         }))
                         .collect();
-                    self.serving_call(which, &values, &ret);
+                    self.serving_call(which, &values, &ret, span);
                 }
                 if let Some(bytes) = self.embed_function(callee) {
                     self.embed_callees.insert(callee.span);

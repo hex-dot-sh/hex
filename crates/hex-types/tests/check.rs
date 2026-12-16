@@ -3758,6 +3758,50 @@ let pages = (req: Http.request, r: route) =>
 }
 
 #[test]
+fn clients_call_the_routes_of_their_contract() {
+    // D330, T426: `@deriving(Http.Contract)` writes `client` beside a
+    // contract (`apiClient` beside `api`): per route, its record when it
+    // carries one and its body when it takes one, to `result<answer,
+    // Http.callError>`. `Http.client` gives one when its type is known to be
+    // one; a body of another type is a type error at the call.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Json)
+type user = {id: int, name: string}
+@deriving(Json)
+type todo = {title: string}
+@deriving(Json)
+type rejected = TitleEmpty
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.put("/todos/:id") Rename({id: int})
+  | @Http.Route.get("/") Home
+
+@deriving(Http.Contract)
+@routes(route)
+type api = {
+  user: user,
+  addTodo: todo => result<todo, rejected>,
+  rename: todo => todo,
+}
+
+let api: apiClient = Http.client("http://localhost:8080")
+let userCall = api.user
+let addCall = api.addTodo
+let renameCall = api.rename
+let added = api.addTodo({title: "Milk"})
+let wrongBody = api.addTodo(5)
+let wrongParams = api.user({id: "7"})
+let noParams = api.user()
+let unknown = Http.client("http://localhost:8080")
+let notOne: int = Http.client("http://localhost:8080")
+"#
+    ));
+}
+
+#[test]
 fn contracts_check_their_routes_and_handlers() {
     // T425: a field with no route of its name, a body on a `GET`, a type
     // with no `Json.Codec`, routes that are not a type with

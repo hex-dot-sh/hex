@@ -2813,6 +2813,98 @@ pub module Response = {
     }
 }
 
+/**
+Why a call of a contract's client failed (D330): `Transport` when `Http.fetch` fails, `Status` for an answer outside 2xx, or a 422 whose body does not read as the route's error type, with its status and body, and `Decode` for a body that does not read as the route's answer.
+*/
+pub type callError =
+  | Transport(httpError)
+  | Status({status: int, body: string})
+  | Decode(Json.decodeError)
+
+// `Http.client`, which the code generator writes for the client type of a
+// contract (T426): one function per route, over the functions below.
+let contractClient: string => 'c
+
+// The request of a client for `route`, without a body or with the JSON
+// `body`.
+let clientUrl = (base: string, route: 'r): string => {
+  let root = if base->String.endsWith("/") {
+    base->String.slice(0, String.length(base) - 1)
+  } else {
+    base
+  }
+  `${root}${routeHref(route)}`
+}
+let clientSent = (sent: result<response, httpError>): result<response, callError> =>
+  switch sent {
+  | Ok(res) => Ok(res)
+  | Error(e) => Error(Transport(e))
+  }
+let clientFetch = (base: string, route: 'r): result<response, callError> => {
+  let method = routeMethod(route)
+  let headers = [("accept", "application/json")]
+  clientSent(fetch(clientUrl(base, route), ~method, ~headers))
+}
+let clientFetchWith = (base: string, route: 'r, body: Json.t): result<response, callError> => {
+  let method = routeMethod(route)
+  let headers = [("accept", "application/json")]
+  clientSent(fetch(clientUrl(base, route), ~method, ~headers, ~body=Json(body)))
+}
+let clientBody = (body: 'b): Json.t where 'b: Json.Codec => Json.toJson(body)
+
+// The answer of a client's request: the JSON of a 2xx; and for an answer
+// that is a `result`, the error of a 422 as well.
+let clientDecode = (res: response): result<'a, callError> where 'a: Json.Codec =>
+  switch Json.parse(Response.text(res)) {
+  | Ok(json) =>
+    switch Json.fromJson(json) {
+    | Ok(value) => Ok(value)
+    | Error(e) => Error(Decode(e))
+    }
+  | Error(e) => Error(Decode(e))
+  }
+let clientRefused = (res: response): callError =>
+  Status({status: res.status, body: Response.text(res)})
+let clientAnswer = (sent: result<response, callError>): result<'a, callError> where 'a: Json.Codec => {
+  let res = sent?
+  if res.status < 200 || res.status > 299 {
+    return Error(clientRefused(res))
+  }
+  clientDecode(res)
+}
+let clientResultAnswer = (
+  sent: result<response, callError>,
+): result<result<'a, 'x>, callError> where 'a: Json.Codec, 'x: Json.Codec => {
+  let res = sent?
+  if res.status == 422 {
+    return switch clientDecode(res) {
+    | Ok(error) => Ok(Error(error))
+    | Error(_) => Error(clientRefused(res))
+    }
+  }
+  if res.status < 200 || res.status > 299 {
+    return Error(clientRefused(res))
+  }
+  switch clientDecode(res) {
+  | Ok(value) => Ok(Ok(value))
+  | Error(e) => Error(e)
+  }
+}
+
+/**
+`client(baseUrl)` gives the client of a contract, whose type says which (D330): a record with one function per route of the contract, over `Http.fetch`, which takes the route's parameters, then its body, as JSON, and returns `result<answer, Http.callError>`. An answer that is a `result` comes back whole inside `Ok`: `Ok(Error(...))` from a 422.
+
+## Examples
+
+```hex ignore
+// with the contract `api` of `Http.Contract` above
+let api: apiClient = Http.client("http://localhost:8080")
+api.user({id: 7}) == Ok({id: 7, name: "Ana"})
+api.addTodo({title: ""}) == Ok(Error(TitleEmpty))
+```
+*/
+pub let client = (baseUrl: string): 'c => contractClient(baseUrl)
+
 /** HTTP headers, as JS's `Headers`: `fromArray`, `get`, `has`, `entries`, `append`, `set` and `delete`. */
 pub module Headers = {
   /** HTTP headers. */

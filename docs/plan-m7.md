@@ -1657,11 +1657,35 @@ tugasnya, bukan ditebak.
     T426; spec menandainya begitu.
   - **Test:** dua snapshot checker (tipe `handlers` dan sepuluh error),
     dan e2e `contracts_answer_their_routes` dengan kedua backend.
-- [ ] **T426: Klien bertipe.** Layanan Hex memanggil layanan Hex lain
+- [x] **T426: Klien bertipe.** Layanan Hex memanggil layanan Hex lain
   dengan route dan kontrak dari paket bersama: body dan jawaban lewat
   `Json.Codec`, error menurut T403, di atas `Http.fetch`. Test:
   `Http.withMock`; dua program di satu workspace yang saling memanggil;
   snapshot error untuk body bertipe salah.
+
+  Catatan hasil (2026-12-16), di atas T425:
+  - **Tipe:** derive `Http.Contract` juga menambah `client` (untuk tipe
+    `t`) atau `{tipe}Client`: satu fungsi per field, dari parameter route
+    (kalau ada), lalu body (kalau ada), ke `result<jawaban,
+    Http.callError>`. Route yang punya keduanya mengambil parameter dulu
+    (`api.rename({id: 3}, {title: "Eggs"})`), seperti handler; spec hanya
+    menyebut salah satunya, jadi kalimatnya ditambah.
+  - **`Http.client(baseUrl)`:** tipenya harus diketahui di tempat ia
+    dipanggil; aturan checker dicek di akhir (sesudah anotasi `let`
+    menyatukannya): "the type of `Http.client(...)` is not known" atau
+    "`Http.client` gives the client of a contract". Codegen membuat
+    record closure yang menangkap `baseUrl`, lewat intrinsic
+    `contractClient`; isinya ditulis dalam Hex (`clientFetch`,
+    `clientFetchWith`, `clientBody`, `clientAnswer`,
+    `clientResultAnswer`). `/` di akhir `baseUrl` dibuang.
+  - **Error:** `Http.callError` sesuai D330: `Transport` dari `fetch`,
+    `Status` untuk status di luar 2xx dan 422 yang tidak terbaca sebagai
+    tipe errornya, `Decode` untuk body 2xx yang tidak terbaca.
+  - **Test:** snapshot checker (tipe `client` dan lima error), e2e
+    `clients_read_the_answers_of_their_contract` (`Http.withMock`) dan
+    `a_client_calls_a_service_of_its_workspace` (workspace `contract`,
+    `api`, `web`; server yang tidak ada adalah `Transport`), dengan kedua
+    backend.
 - [ ] **T427: `hex api openapi`.** Ditulis dalam Hex (D329, D330): trait
   `Http.Schema` dengan derive tingkat 1 di `lib/hex/Http.hex`, dan
   perintah yang mem-build paket dengan `main` buatan lalu

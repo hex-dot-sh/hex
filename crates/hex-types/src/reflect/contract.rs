@@ -27,6 +27,15 @@ pub struct ContractDerive;
 
 /// The name of the type of the handlers of the contract `type_name`:
 /// `handlers` for `t`, as `Api.handlers`, else `apiHandlers` for `api`.
+/// The name of the client type beside the contract type `type_name`.
+pub fn client_name(type_name: &str) -> String {
+    if type_name == "t" {
+        "client".to_string()
+    } else {
+        format!("{type_name}Client")
+    }
+}
+
 pub fn handlers_name(type_name: &str) -> String {
     if type_name == "t" {
         "handlers".to_string()
@@ -54,10 +63,17 @@ impl Deriver for ContractDerive {
     }
 
     fn new_names(&self, type_name: &str, _attrs: &[Attr]) -> Vec<NewName> {
-        vec![NewName {
-            kind: NewKind::Type,
-            role: "handlers",
-            name: handlers_name(type_name),
-        }]
+        vec![
+            NewName {
+                kind: NewKind::Type,
+                role: "handlers",
+                name: handlers_name(type_name),
+            },
+            NewName {
+                kind: NewKind::Type,
+                role: "client",
+                name: client_name(type_name),
+            },
+        ]
     }
 }

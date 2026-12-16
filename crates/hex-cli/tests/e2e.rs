@@ -25886,3 +25886,243 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     );
     assert_eq!(run.status, 0);
 }
+
+#[test]
+fn clients_read_the_answers_of_their_contract() {
+    // D330, T426: `Http.client` gives the `client` of a contract: each
+    // route is a function over `Http.fetch`, from its parameters, then its
+    // body as JSON, to the answer: `Decode` for a body that does not read,
+    // `Status` for another status, and for an answer that is a `result`, a
+    // 422 is `Ok(Error(...))`.
+    let run = run(
+        "clients",
+        r#"@deriving(Json)
+type user = {id: int, name: string}
+@deriving(Json)
+type todoInput = {title: string}
+@deriving(Json)
+type todo = {title: string}
+@deriving(Json)
+type rejected = TitleEmpty
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.get("/") Home
+
+@deriving(Http.Contract)
+@routes(route)
+type api = {
+  user: user,
+  addTodo: todoInput => result<todo, rejected>,
+}
+
+let api: apiClient = Http.client("http://api.test/")
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let routes = [
+    ("http://api.test/users/7", Http.text("{\"id\":7,\"name\":\"Ana\"}")),
+    ("http://api.test/users/8", Http.text("{\"id\":\"x\"}")),
+    ("http://api.test/users/9", Http.text("gone", ~status=404)),
+    ("http://api.test/todos", Http.text("\"TitleEmpty\"", ~status=422)),
+  ]
+  let (got, sent) = Http.withMock(routes, () => {
+    Console.log(`${api.user({id: 7})}`)
+    Console.log(`${api.user({id: 8})}`)
+    Console.log(`${api.user({id: 9})}`)
+    Console.log(`${api.addTodo({title: ""})}`)
+    1
+  })
+  Console.log(`${got}`)
+  for s in sent {
+    Console.log(`${s.method} ${s.url} ${Bytes.toString(s.body)}`)
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "Ok({id: 7, name: \"Ana\"})\n\
+         Error(Decode(expected int at $.id, found string))\n\
+         Error(Status({status: 404, body: \"gone\"}))\n\
+         Ok(Error(TitleEmpty))\n\
+         1\n\
+         GET http://api.test/users/7 Ok(\"\")\n\
+         GET http://api.test/users/8 Ok(\"\")\n\
+         GET http://api.test/users/9 Ok(\"\")\n\
+         POST http://api.test/todos Ok(\"{\\\"title\\\":\\\"\\\"}\")\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+/// The files of a workspace with a contract shared by a server and its
+/// client (T426).
+const CONTRACT_WORKSPACE: &[(&str, &str)] = &[
+    (
+        "hex.toml",
+        "[workspace]\nmembers = [\"contract\", \"api\", \"web\"]\n",
+    ),
+    (
+        "contract/hex.toml",
+        "[package]\nname = \"contract\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    ),
+    (
+        "api/hex.toml",
+        "[package]\nname = \"api\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+         [dependencies]\ncontract = { workspace = true }\n",
+    ),
+    (
+        "web/hex.toml",
+        "[package]\nname = \"web\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+         [dependencies]\ncontract = { workspace = true }\n",
+    ),
+    (
+        "contract/src/note.hex",
+        r#"@deriving(Json)
+pub type user = {id: int, name: string}
+@deriving(Json)
+pub type create = {title: string}
+@deriving(Json)
+pub type todo = {id: int, title: string}
+@deriving(Json)
+pub type rejected = TitleEmpty | TitleTooLong(int)
+"#,
+    ),
+    (
+        "contract/src/routes.hex",
+        r#"@deriving(Http.Route)
+pub type t =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.put("/todos/:id") Rename({id: int})
+  | @Http.Route.get("/health") Health
+  | @Http.Route.get("/") Home
+"#,
+    ),
+    (
+        "contract/src/api.hex",
+        r#"@deriving(Http.Contract)
+@routes(Routes.t)
+pub type t = {
+  user: Note.user,
+  addTodo: Note.create => result<Note.todo, Note.rejected>,
+  rename: Note.create => Note.todo,
+  health: string,
+}
+"#,
+    ),
+    (
+        "api/src/main.hex",
+        r#"let handlers: Contract.Api.handlers<string> = {
+  user: (_req, {id}) => if id == 0 { Error("no user 0") } else { Ok({id, name: "Ana"}) },
+  addTodo: (_req, input) =>
+    Ok(
+      if input.title == "" {
+        Error(Contract.Note.TitleEmpty)
+      } else if String.length(input.title) > 10 {
+        Error(Contract.Note.TitleTooLong(10))
+      } else {
+        Ok({id: 1, title: input.title})
+      },
+    ),
+  rename: (_req, {id}, input) => Ok({id, title: input.title}),
+  health: _req => Ok("ok"),
+}
+
+let pages = (req: Http.request, r: Contract.Routes.t) =>
+  switch r {
+  | Home => Ok(Http.text("home"))
+  | User(_) | AddTodo | Rename(_) | Health => Http.Contract.handle(handlers, req, r)
+  }
+
+let app =
+  Http.router(~onError=(e: string) => Http.text(e, ~status=500))
+  ->Http.contract(handlers)
+  ->Http.routes(pages)
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args[0]->Int.parse->Option.getOr(0)
+  Http.serve(app, ~port)->Error.context("serving")?
+  Ok()
+}
+"#,
+    ),
+    (
+        "web/src/main.hex",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let api: Contract.Api.client = Http.client(`http://127.0.0.1:${args[0]}`)
+  Console.log(`${api.health()}`)
+  Console.log(`${api.user({id: 7})}`)
+  Console.log(`${api.user({id: 0})}`)
+  Console.log(`${api.addTodo({title: "Milk"})}`)
+  Console.log(`${api.addTodo({title: ""})}`)
+  Console.log(`${api.addTodo({title: "a very long title"})}`)
+  Console.log(`${api.rename({id: 3}, {title: "Eggs"})}`)
+  // No one listens on the second port.
+  let away: Contract.Api.client = Http.client(`http://127.0.0.1:${args[1]}`)
+  switch away.health() {
+  | Error(Http.Transport(_)) => Console.log("transport")
+  | other => Console.log(`${other}`)
+  }
+  Ok()
+}
+"#,
+    ),
+];
+
+#[test]
+fn a_client_calls_a_service_of_its_workspace() {
+    // D330, T426: two programs of one workspace, a server that answers the
+    // routes of a contract with `Http.contract` and a client of it, with
+    // the types of the member `contract`; a server that is not there is
+    // `Transport`.
+    let dir = workdir("contractws");
+    for (name, text) in CONTRACT_WORKSPACE {
+        let file = dir.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    for member in ["api", "web"] {
+        let built = build_command()
+            .current_dir(dir.join(member))
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{member}: {}", text(&built).1);
+    }
+    let port = free_port();
+    let child = Command::new(dir.join("api/api"))
+        .arg(port.to_string())
+        .env("HEX_LEAK_CHECK", "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let server = Served::wait(child, port, dir.join("api"));
+    let away = free_port();
+    let client = Command::new(dir.join("web/web"))
+        .args([port.to_string(), away.to_string()])
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&client);
+    let ended = server.stop();
+    assert_eq!(stderr, "");
+    assert_eq!(
+        stdout,
+        "Ok(\"ok\")\n\
+         Ok({id: 7, name: \"Ana\"})\n\
+         Error(Status({status: 500, body: \"no user 0\"}))\n\
+         Ok(Ok({id: 1, title: \"Milk\"}))\n\
+         Ok(Error(TitleEmpty))\n\
+         Ok(Error(TitleTooLong(10)))\n\
+         Ok({id: 3, title: \"Eggs\"})\n\
+         transport\n"
+    );
+    assert_eq!(client.status.code(), Some(0));
+    assert_eq!(ended.stderr, "");
+    let _ = std::fs::remove_dir_all(&dir);
+}

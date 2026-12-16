@@ -92,9 +92,15 @@ impl Checker<'_> {
             if let Some(decl) = self.out.types.get_mut(&handlers) {
                 decl.params = vec![error_var];
             }
+            let client = (names.iter()).find(|(_, role)| *role == "client");
             if let Some(contract) = self.contract_of(item, def, id, span) {
                 let bodies = self.contract_handlers(&contract, id, &error);
                 self.set_body(handlers, DeclBody::Record(bodies));
+                if let Some(&(client, _)) = client {
+                    let calls = self.contract_client(&contract, id);
+                    self.set_body(client, DeclBody::Record(calls));
+                    self.out.clients.insert(client, contract.clone());
+                }
                 self.out.contracts.insert(handlers, contract);
             }
         }
@@ -413,6 +419,44 @@ impl Checker<'_> {
         out
     }
 
+    /// The fields of `client`: for each route, a function from its
+    /// parameters and its body to `result<answer, Http.callError>`.
+    fn contract_client(&mut self, contract: &Contract, table: DefId) -> Vec<FieldType> {
+        let Some(DeclBody::Record(fields)) = self.out.types.get(&table).map(|d| d.body.clone())
+        else {
+            return Vec::new();
+        };
+        let error = self.http_type("callError");
+        let mut out = Vec::new();
+        for (field, entry) in fields.iter().zip(&contract.entries) {
+            let positional = |ty: Type| Param {
+                label: None,
+                optional: false,
+                ty,
+            };
+            let mut params = Vec::new();
+            if entry.params {
+                params.push(positional(Type::Con(
+                    TyCon::Named(entry.constructor),
+                    Vec::new(),
+                )));
+            }
+            if let Some(body) = &entry.body {
+                params.push(positional(body.clone()));
+            }
+            let ret = Type::Con(TyCon::Result, vec![entry.answer.clone(), error.clone()]);
+            out.push(FieldType {
+                name: field.name.clone(),
+                span: field.span,
+                mutable: false,
+                optional: false,
+                ty: Type::Fun(params, Box::new(ret)),
+                attributes: Vec::new(),
+            });
+        }
+        out
+    }
+
     /// `Http.request`, or an error type when `hex/http` is not loaded.
     fn http_type(&self, name: &str) -> Type {
         let found = (self.res.defs.iter().enumerate()).find(|(_, def)| {
@@ -455,6 +499,7 @@ fn lower_first(name: &str) -> String {
 pub(super) enum Serving {
     Contract,
     Handle,
+    Client,
 }
 
 impl Checker<'_> {
@@ -480,6 +525,8 @@ impl Checker<'_> {
             Some(Serving::Contract)
         } else if self.is_stdlib(callee, "Http", "handle") {
             Some(Serving::Handle)
+        } else if self.is_stdlib(callee, "Http", "client") {
+            Some(Serving::Client)
         } else {
             None
         }
@@ -495,10 +542,12 @@ impl Checker<'_> {
         which: Serving,
         values: &[&hex_syntax::ast::Expr],
         ret: &Type,
+        span: Span,
     ) {
         let (handlers_at, name) = match which {
             Serving::Contract => (1, "Http.contract"),
             Serving::Handle => (0, "Http.Contract.handle"),
+            Serving::Client => return self.client_calls.push(span),
         };
         let Some(handlers) = values.get(handlers_at) else {
             return;
@@ -544,6 +593,41 @@ impl Checker<'_> {
                     let routes = Type::Con(TyCon::Named(routes), Vec::new());
                     self.expect(&found, route.span, &routes, None);
                 }
+            }
+        }
+    }
+}
+
+impl Checker<'_> {
+    /// The calls `Http.client(baseUrl)`: each gives the `client` of a
+    /// contract, which its type must say.
+    pub(super) fn check_client_calls(&mut self) {
+        for span in std::mem::take(&mut self.client_calls) {
+            if let Some(ty) = self.out.expr_types.get(&span).cloned() {
+                self.client_call(&ty, span);
+            }
+        }
+    }
+
+    fn client_call(&mut self, ret: &Type, span: Span) {
+        let ty = self.subst.resolve(ret);
+        let help = "write the client type of a contract, which `@deriving(Http.Contract)` \
+                    writes beside it: `let api: Api.client = Http.client(url)`";
+        match &ty {
+            Type::Con(TyCon::Named(id), _) if self.out.clients.contains_key(id) => {}
+            Type::Error => {}
+            Type::Var(_) => self.report(
+                Diagnostic::error("the type of `Http.client(...)` is not known", span)
+                    .with_label("a client of which contract?")
+                    .with_help(help),
+            ),
+            _ => {
+                let [shown] = self.show(&[&ty]).try_into().expect("one");
+                self.report(
+                    Diagnostic::error("`Http.client` gives the client of a contract", span)
+                        .with_label(format!("`{shown}` is not one"))
+                        .with_help(help),
+                );
             }
         }
     }

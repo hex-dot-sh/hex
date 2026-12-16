@@ -12,6 +12,13 @@
 //! - `contractReads(handlers, req)`: whether `req` asks for a route of the
 //!   contract.
 //!
+//! For the type `client` of a contract (T426), `contractClient(baseUrl)`
+//! gives a record of closures, one per route, which capture `baseUrl`:
+//! each makes the route from its parameters (their own object) or its
+//! constructor, sends it with `Http.clientFetch`, or `Http.clientFetchWith`
+//! and the JSON of the body from `Http.clientBody`, and reads the answer
+//! with `Http.clientAnswer`, or `Http.clientResultAnswer`.
+//!
 //! The checker gives the contract ([`hex_types::check::Contract`]); the
 //! rest is written in Hex, in `lib/hex/Http.hex`.
 
@@ -28,6 +35,11 @@ use crate::ir::{CmpOp, Const, Conv, FuncId, Function, Stmt, Ty, Value, VarId};
 const I32: Ty = Ty::Int {
     bits: 32,
     signed: true,
+};
+
+const U64: Ty = Ty::Int {
+    bits: 64,
+    signed: false,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +73,98 @@ impl Lowerer<'_> {
         };
         let contract = self.checked.contracts.get(&id)?.clone();
         Some((contract, args.first().cloned().unwrap_or(Type::Error)))
+    }
+
+    /// `contractClient(baseUrl)` for the client type `client`, written the
+    /// first time.
+    fn client_function(&mut self, client: &Type, at: Span) -> Option<FuncId> {
+        let client = self.unfold(client);
+        let key = format!("contract client {client:?}");
+        if let Some(func) = self.wrappers.get(&key) {
+            return Some(*func);
+        }
+        let Type::Con(TyCon::Named(id), _) = &client else {
+            return None;
+        };
+        let contract = self.checked.clients.get(id)?.clone();
+        let name = format!("contractClient({})", self.show(&client));
+        let func = self.add(Function {
+            name: name.clone(),
+            export: None,
+            conv: Conv::Hex,
+            params: vec![VarId(0)],
+            ret: Ty::Obj,
+            vars: Vec::new(),
+            body: Vec::new(),
+            entry_cleanup: Vec::new(),
+            parts: Vec::new(),
+            borrowed: Vec::new(),
+        });
+        self.wrappers.insert(key, func);
+        let mut codes = Vec::new();
+        for (i, entry) in contract.entries.iter().enumerate() {
+            codes.push(self.client_call_function(&contract, &client, i, entry, at));
+        }
+        let mut builder = Builder::new(self, name, HashMap::new());
+        builder.vars = vec![Ty::Obj];
+        let base = VarId(0);
+        let mut calls = Vec::new();
+        for code in codes {
+            let address = builder.let_(U64, Value::FuncAddr(code));
+            calls.push(builder.construct_fields(0, vec![address, base]));
+        }
+        let made = builder.construct_fields(0, calls);
+        builder.leave(Stmt::Return(made));
+        let (vars, body) = builder.into_parts();
+        let target = &mut self.program.functions[func.0 as usize];
+        target.vars = vars;
+        target.body = body;
+        Some(func)
+    }
+
+    /// The code of the closure of `client` for the route `entry`, the
+    /// `index`th: it takes the closure, then the route's parameters when
+    /// it carries them, then the body when it takes one.
+    fn client_call_function(
+        &mut self,
+        contract: &Contract,
+        client: &Type,
+        index: usize,
+        entry: &hex_types::check::ContractEntry,
+        at: Span,
+    ) -> FuncId {
+        let routes = Type::Con(TyCon::Named(contract.routes), Vec::new());
+        let route_ty = self.ty(&routes, at);
+        let mut vars = vec![Ty::Obj];
+        if entry.params {
+            vars.push(route_ty);
+        }
+        let body_ty = entry.body.as_ref().map(|body| self.ty(body, at));
+        vars.extend(body_ty);
+        let field = (self.record(client).map(|(_, fields)| fields))
+            .and_then(|fields| fields.get(index).map(|f| f.name.clone()))
+            .unwrap_or_default();
+        let name = format!("contractClient({}).{field}", self.show(client));
+        let func = self.add(Function {
+            name: name.clone(),
+            export: None,
+            conv: Conv::Hex,
+            params: (0..vars.len() as u32).map(VarId).collect(),
+            ret: Ty::Obj,
+            vars: Vec::new(),
+            body: Vec::new(),
+            entry_cleanup: Vec::new(),
+            parts: Vec::new(),
+            borrowed: Vec::new(),
+        });
+        let mut builder = Builder::new(self, name, HashMap::new());
+        builder.vars = vars;
+        builder.client_call_body(entry, &routes, at);
+        let (vars, body) = builder.into_parts();
+        let target = &mut self.program.functions[func.0 as usize];
+        target.vars = vars;
+        target.body = body;
+        func
     }
 
     /// The function writing `part` for the handlers type `handlers`, with
@@ -156,6 +260,80 @@ impl Builder<'_, '_> {
                 self.unit()
             }
         }
+    }
+
+    /// `Http.contractClient(baseUrl)`, whose type is `ret`.
+    pub(super) fn client_intrinsic(&mut self, args: &[VarId], ret: &Type, at: Span) -> VarId {
+        match self.cx.client_function(ret, at) {
+            Some(func) => self.let_(Ty::Obj, Value::Call(func, args.to_vec())),
+            None => {
+                let shown = self.cx.show(ret);
+                self.cx.unsupported(
+                    &format!("`Http.client` for `{shown}`, which is not the client of a contract"),
+                    "T426",
+                    at,
+                );
+                self.unit()
+            }
+        }
+    }
+
+    /// A call of the client's closure for `entry`: see
+    /// [`Lowerer::client_call_function`].
+    fn client_call_body(
+        &mut self,
+        entry: &hex_types::check::ContractEntry,
+        routes: &Type,
+        at: Span,
+    ) {
+        let env = VarId(0);
+        let stored = [U64, Ty::Obj];
+        self.shape(env, &stored);
+        let base = self.field(env, slots(&stored)[1], Ty::Obj);
+        let route = if entry.params {
+            VarId(1)
+        } else {
+            let tag = self.cx.tags[&entry.constructor];
+            self.construct_fields(tag, Vec::new())
+        };
+        let any = Type::Error;
+        let sent = match &entry.body {
+            Some(body) => {
+                let encoder = fun(vec![body.clone()], any.clone());
+                let Some(encode) = self.cx.stdlib_instance("Http", "clientBody", &encoder, at)
+                else {
+                    return;
+                };
+                let value = VarId(if entry.params { 2 } else { 1 });
+                let json = self.let_(Ty::Obj, Value::Call(encode, vec![value]));
+                let fetcher = fun(vec![any.clone(), routes.clone(), any.clone()], any.clone());
+                let Some(fetch) = self
+                    .cx
+                    .stdlib_instance("Http", "clientFetchWith", &fetcher, at)
+                else {
+                    return;
+                };
+                self.let_(Ty::Obj, Value::Call(fetch, vec![base, route, json]))
+            }
+            None => {
+                let fetcher = fun(vec![any.clone(), routes.clone()], any.clone());
+                let Some(fetch) = self.cx.stdlib_instance("Http", "clientFetch", &fetcher, at)
+                else {
+                    return;
+                };
+                self.let_(Ty::Obj, Value::Call(fetch, vec![base, route]))
+            }
+        };
+        let read = match self.cx.unfold(&entry.answer) {
+            Type::Con(TyCon::Result, _) => "clientResultAnswer",
+            _ => "clientAnswer",
+        };
+        let reader = fun(vec![any.clone()], result(entry.answer.clone(), any));
+        let Some(read_fn) = self.cx.stdlib_instance("Http", read, &reader, at) else {
+            return;
+        };
+        let answer = self.let_(Ty::Obj, Value::Call(read_fn, vec![sent]));
+        self.leave(Stmt::Return(answer));
     }
 
     /// `contractCall(handlers, req, route)`.
