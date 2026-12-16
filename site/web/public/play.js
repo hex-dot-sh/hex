@@ -15,7 +15,7 @@
   // (src/highlight.hex) again, for the text as it is typed: the same
   // kinds, the same classes. What it does not know is plain text.
   var KEYWORDS = {};
-  "and as break continue downto else false for if impl in include let module mut opaque open pub rec return self switch to trait true type where while"
+  "and as break continue derive downto else false for if impl in include let module mut opaque open pub rec return self switch to trait true type where while"
     .split(" ")
     .forEach(function (word) {
       KEYWORDS[word] = true;

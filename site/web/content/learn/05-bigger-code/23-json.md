@@ -73,4 +73,4 @@ A web server reads a request body with `Http.Request.jsonAs` and answers with `H
 
 Numbers go in a JSON number and are checked against their type: `300` does not decode to a `u8`.
 
-Next: testing.
+Next: your own derive.

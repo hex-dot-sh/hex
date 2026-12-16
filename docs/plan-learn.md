@@ -283,6 +283,16 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   sebelumnya dan menyorot baris baru; sumber tetap salinan persis
   (D305).
 
+- [x] **LRN26: Deriving, derive buatan sendiri, dan kode Rust.**
+  Selesai 2026-12-16, diminta Damaera. Tiga pelajaran baru di "Bigger
+  code": `deriving` (22: `Validate`, beberapa derive sekaligus, tabel
+  derive bawaan), `your-own-derive` (24: `derive ... for record`, `for
+  variant`, `@attribute`, error per field) dan `rust` (26: `[native]`,
+  `#[export]`, `src/native.hex`, tabel tipe). Tour jadi 31 pelajaran;
+  "At the same time" bernomor 27–31. Paket Rust memakai pagar
+  `check=<id>` (D347): di-build `learn_examples`, ditampilkan tanpa Run.
+  `derive` diwarnai sebagai kata kunci.
+
 ### Nanti, bukan bagian rencana ini
 
 - **Sandbox publik** (D251): batas waktu dan ukuran di LRN18 cukup
@@ -309,3 +319,7 @@ yang tidak bentrok dengan sesi `lib/` lain.
 
 | Tugas | Temuan | Ke mana |
 | --- | --- | --- |
+| LRN26 | Trait dengan `let blank: unit => self` menolak `impl` yang menulis `let blank = () => 0`: "expected `unit => int`, found `() => int`". Pemanggilan `Blank.blank()` juga ditolak ("takes 1 argument, but 0 were given"). Fungsi trait tanpa argumen tidak bisa ditulis dengan cara yang wajar | tanya Damaera; calon tugas M7 (T450) |
+| LRN26 | `hex-ffi`: `i64` Rust menjadi `i64` di Hex, bukan `int`, padahal `int` juga 64 bit bertanda; pemanggil harus menulis `10i64` atau `I64.fromInt`. `bool`, `char`, `isize` dan `usize` ditolak `#[export]` | tanya Damaera; spec bagian 13 belum menyebut `bool` |
+| LRN26 | Spec bagian 8 masih menulis "not built yet" untuk derive buatan sendiri, padahal sudah jalan (`lib/hex/Validate.hex` ditulis dengan itu) | T435 (dokumentasi M7) |
+| LRN18 | Test `runner.test.hex` kena timeout 3 detik kalau mesin sibuk: jalan pertama binary baru di macOS menunggu pemeriksa sistem (`syspolicyd`, XProtect). Lolos kalau mesin tenang | batas waktu Run; belum diputuskan |

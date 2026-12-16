@@ -17,6 +17,7 @@ install/index.html
 learn/arrays/index.html
 learn/changing-data/index.html
 learn/choices/index.html
+learn/deriving/index.html
 learn/files-and-flags/index.html
 learn/functions/index.html
 learn/generics/index.html
@@ -41,6 +42,7 @@ learn/project/start/index.html
 learn/project/tests/index.html
 learn/records/index.html
 learn/results/index.html
+learn/rust/index.html
 learn/shared-and-channels/index.html
 learn/strings/index.html
 learn/tasks/index.html
@@ -51,6 +53,7 @@ learn/types/index.html
 learn/values/index.html
 learn/variants/index.html
 learn/web-server/index.html
+learn/your-own-derive/index.html
 overview/compiler-performance-and-tooling/index.html
 overview/concurrency/index.html
 overview/errors/index.html

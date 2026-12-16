@@ -193,6 +193,7 @@ Masih di sini (2026-11-14):
 | D344 | diputuskan | nama tetap Hex, domain `hex.sh` dimiliki; pemasangan `curl -fsSL https://hex.sh/install.sh \| sh` (Damaera, 2026-12-13). Menutup pertanyaan nama di overview dan sisa "apakah domain dimiliki" di D251 dan D315 |
 | D345 | diputuskan | Damaera 2026-12-16, sesuai usulan; Learn: pembaca dianggap sudah bisa satu bahasa (tanpa jalur dari nol); urutan tour mengikuti tour Gleam (dasar, fungsi dan alur, data, koleksi), bukan lagi manual ReScript; halaman `from-<bahasa>` di `content/guides/` (JS/TS dulu, Rust dan Go menyusul) ditaut dari `/learn` |
 | D346 | terbuka | LRN25: langkah proyek menandai baris yang berubah, padahal sejak D343 file langkah adalah editor Run (`textarea`), yang barisnya tidak bisa disorot. Usulan: (a) satu baris keterangan di atas editor ("New file" atau "New: lines 12-18"), dihitung renderer dari versi langkah sebelumnya |
+| D347 | usulan dijalankan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
 
 ---
 
@@ -13589,3 +13590,25 @@ diubah pembaca. Bagaimana pembaca tahu bagian mana yang baru?
 menyentuh Run. (c) kalau sorotan baris dianggap perlu.
 
 **Status.** Terbuka, menunggu Damaera. Nomor D bisa berubah saat merge.
+
+## [2026-12-16] D347. Paket contoh yang dicek tetapi tidak bisa di-Run: pagar `check=<id>` (LRN26, D305, D343)
+
+**Pertanyaan.** Pelajaran "Code in Rust" butuh paket dengan crate Rust
+(`[native]`). D305 melarang contoh yang tidak di-build. Run (D343) hanya
+menerima `.hex`, `.toml` dan `.sql`, dan tidak pantas menjalankan cargo
+dari halaman web (lama, dan `build.rs` serta proc macro menjalankan kode
+apa saja saat build).
+
+**Opsi.**
+- (a) Pagar `check=<id> file=<path>` di tempat `run=<id>`: `learn_examples`
+  mem-build paketnya dan mencocokkan keluarannya persis seperti `run=`,
+  halaman menampilkannya sebagai kode berwarna dengan nama file dan
+  "Checked when the site is built", tanpa editor dan tanpa Run. Pagar
+  `rust` hanya boleh dengan `check=`.
+- (b) Run diajari mem-build Rust. Ditolak: alasan di atas.
+- (c) Paketnya di `examples/` dengan test sendiri, dan pelajaran menyalin
+  filenya (seperti proyek). Lebih banyak mesin untuk satu pelajaran.
+
+**Usulan, sudah dijalankan.** (a). Menunggu konfirmasi Damaera; kalau
+ditolak, pelajaran `rust` dan pagar itu dicabut bersama. Nomor D bisa
+berubah saat merge.

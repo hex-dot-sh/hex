@@ -79,31 +79,37 @@ pub let checkedLabel = "Checked when the site is built"
 
 // What a fence's label says (D305, D343): the language, the file it writes
 // (`file=`), and the package it belongs to (`run=`). `hex ignore` is a
-// program the build does not run.
+// program the build does not run. `check=` in the place of `run=` is a
+// package the tests build and the page shows without Run (D347): one with
+// Rust in it, which Run does not build.
 type fenceInfo = {
   language: string,
   path: option<string>,
   run: option<string>,
+  shown: bool,
   ignore: bool,
 }
 
 let fenceInfo = (info: string): fenceInfo =>
   if info == "hex ignore" {
-    {language: "hex", path: None, run: None, ignore: true}
+    {language: "hex", path: None, run: None, shown: false, ignore: true}
   } else {
     let mut language = ""
     let mut path = None
     let mut run = None
+    let mut shown = false
     for part in String.split(info, " ") {
       if String.startsWith(part, "file=") {
         path = Some(String.slice(part, 5, String.length(part)))
+      } else if String.startsWith(part, "check=") {
+        shown = true
       } else if String.startsWith(part, "run=") {
         run = Some(String.slice(part, 4, String.length(part)))
       } else if language == "" && part != "" {
         language = part
       }
     }
-    {language, path, run, ignore: false}
+    {language, path, run, shown, ignore: false}
   }
 
 // Hex source, including the `rescript` label the language books use.
@@ -151,7 +157,7 @@ let codeBlock = (
   | Some(language) => {
     let parsed = fenceInfo(info)
     let caption = if checked { checkedLabel } else { "" }
-    if play {
+    if play && !parsed.shown {
       switch (parsed.run, parsed.path) {
       | (Some(group), Some(path)) =>
         Play.editor(~mode="run", ~group, ~path, ~code, ~caption)
@@ -168,7 +174,7 @@ let codeBlock = (
     } else if expr && hexSource(parsed.language) {
       editable(~caption="", code)
     } else {
-      let block = shownBlock(language, code)
+      let block = shownBlock(parsed.language, code)
       let label = figcaption([class("checked")], [text(checkedLabel)])
       if checked && info == "hex" {
         figure([class("example")], [block, label])

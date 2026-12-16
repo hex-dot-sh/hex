@@ -156,7 +156,9 @@ satu kalimat (alasannya); `hex file=<path>` (juga `toml file=`, `sql file=`)
 adalah file proyek, dicek oleh `learn_project` (di bawah); label lain yang
 berawalan `hex` (salah ketik) ditolak. Pagar `hex run=<id> file=<path>`
 (dan `toml run=<id> file=<path>`) adalah satu file dari paket yang di-build
-bersama; pagar `text` berikutnya adalah keluarannya. Yang berawalan `error:`
+bersama; pagar `text` berikutnya adalah keluarannya. `check=<id>` di tempat
+`run=<id>` adalah paket yang sama bagi test, tetapi halaman menampilkannya
+tanpa Run, dan boleh berisi pagar `rust` (D347, pelajaran `rust`). Yang berawalan `error:`
 harus gagal build dengan teks itu; yang punya `.test.hex` harus lolos
 `hex test` (waktu di ringkasan boleh beda). Gagalnya menyebut `file:baris (```label)`, dan untuk keluaran yang
 beda, kedua teksnya. Di halaman, program itu adalah editor dengan tombol Run

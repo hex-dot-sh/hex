@@ -1,3 +1,3 @@
 # Bigger code
 
-Modules, packages, generics, traits, JSON and tests.
+Modules, packages, generics, traits, deriving, JSON, tests and code in Rust.

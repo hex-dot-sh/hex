@@ -513,6 +513,40 @@ let testLearnHasOneSideColumn = () => {
   Ok()
 }
 
+// A `check=` package is built by the tests and shown without Run (D347):
+// Run does not build the Rust of a `[native]` crate.
+let testACheckedPackageIsShownWithoutRun = () => {
+  let text = `# T\n\nText.\n\n${fence}rust check=w file=native/src/lib.rs\npub fn a() {}\n${fence}\n\n${fence}hex check=w file=src/main.hex\nlet b = 2\n${fence}\n`
+  let (got, _) = Fs.withMemory(
+    siteFiles([("content/guides/t.md", text)]),
+    () => Http.test(Site.router(sources), Http.Request.get("/guides/t")),
+  )
+  let html = got->Http.Response.text
+  Test.equal(html->String.includes("<textarea"), false)
+  Test.equal(
+    html->String.includes(`class="au-btn au-btn--outline au-btn--s run"`),
+    false,
+  )
+  Test.equal(
+    html->String.includes(`<div class="file">native/src/lib.rs</div>`),
+    true,
+  )
+  Test.equal(
+    html->String.includes(`<div class="file">src/main.hex</div>`),
+    true,
+  )
+  // The Hex of the package is in colour, and both files say they are checked.
+  Test.equal(
+    html->String.includes(`<span class="tok-keyword">let</span>`),
+    true,
+  )
+  Test.equal(
+    Array.length(String.split(html, "Checked when the site is built")),
+    3,
+  )
+  Ok()
+}
+
 let testOnlyAProgramIsLabelledChecked = () => {
   let text = `# T\n\nText.\n\n${fence}hex ignore\nlet a = 1\n${fence}\n\n${fence}text\nout\n${fence}\n\n${fence}hex\nlet b = 2\n${fence}\n`
   let (got, _) = Fs.withMemory(

@@ -117,4 +117,4 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 The compiler decides which `impl` to use while building, so a call costs the same as one to a plain function.
 
-Next: JSON.
+Next: deriving.

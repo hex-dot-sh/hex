@@ -86,7 +86,7 @@ let cut = (s: source, from: int, stop: int): string =>
 // The reserved keywords (reference §1).
 let isKeyword = (word: string): bool =>
   switch word {
-  | "and" | "as" | "break" | "continue" | "downto" | "else" | "false" | "for" | "if" | "impl" | "in" | "include" | "let" | "module" | "mut" | "opaque" | "open" | "pub" | "rec" | "return" | "self" | "switch" | "to" | "trait" | "true" | "type" | "where" | "while" =>
+  | "and" | "as" | "break" | "continue" | "derive" | "downto" | "else" | "false" | "for" | "if" | "impl" | "in" | "include" | "let" | "module" | "mut" | "opaque" | "open" | "pub" | "rec" | "return" | "self" | "switch" | "to" | "trait" | "true" | "type" | "where" | "while" =>
     true
   | _ => false
   }

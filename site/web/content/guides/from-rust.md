@@ -205,7 +205,7 @@ A scope ends when every task in it has ended, so no task is left running. A prog
 
 - No lifetimes, no borrow checker and no `unsafe`.
 - No `impl` blocks with methods. Functions live in modules, and `->` chains them.
-- No macros.
+- No macros. A derive is written in Hex, from the fields of a type: see [Your own derive](/learn/your-own-derive).
 - No `use` and no `mod`. A file is a module, used by its name.
 
 ## What to read
@@ -213,3 +213,5 @@ A scope ends when every task in it has ended, so no task is left running. A prog
 Skim these, they are close to Rust: [Variants](/learn/variants), [Option](/learn/option), [Results and errors](/learn/results), [Pattern matching](/learn/patterns), [Generics](/learn/generics), [Traits](/learn/traits).
 
 Read these, they are where Hex differs: [Values](/learn/values), [Strings](/learn/strings), [Pipe](/learn/pipe), [Records](/learn/records), [Changing data](/learn/changing-data), [Modules](/learn/modules), [Tasks](/learn/tasks), [Shared data and channels](/learn/shared-and-channels), [Panics](/learn/panics).
+
+To call a crate from Hex, read [Code in Rust](/learn/rust).

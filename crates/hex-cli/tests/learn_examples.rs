@@ -7,7 +7,10 @@
 //! (D305 (c)) and is checked by `learn_project`. A `hex run=<id> file=<path>`
 //! fence (or `toml run=<id> file=<path>`) is one file of a package the reader
 //! runs as a whole (D343): the files of one id are built together, and the
-//! next `text` fence is what that build or run prints. Any other fence
+//! next `text` fence is what that build or run prints. `check=<id>` in the
+//! place of `run=<id>` is the same package for this test, which the page
+//! shows without Run (D347): it may have `rust` fences, the crate of
+//! `[native]`, which Run does not build. Any other fence
 //! that starts with `hex` is refused, so that a misspelt label does not make
 //! an example that nothing checks.
 //!
@@ -113,16 +116,26 @@ enum Kind {
 }
 
 /// `hex run=<id> file=<path>` or `toml run=<id> file=<path>`: one file of a
-/// package the page runs as a whole.
+/// package the page runs as a whole. With `check=<id>` the page only shows
+/// the package, and a `rust` fence may be one of its files.
 fn run_spec(info: &str) -> Option<(String, String)> {
-    let rest = info
-        .strip_prefix("hex ")
-        .or_else(|| info.strip_prefix("toml "))?;
+    let (rest, rust) = match info.strip_prefix("rust ") {
+        Some(rest) => (rest, true),
+        None => (
+            info.strip_prefix("hex ")
+                .or_else(|| info.strip_prefix("toml "))?,
+            false,
+        ),
+    };
     let mut id = None;
     let mut path = None;
     for part in rest.split_whitespace() {
-        if part.starts_with("run=") {
-            let v = part.strip_prefix("run=")?;
+        if part.starts_with("run=") || part.starts_with("check=") {
+            // Run does not build Rust, so a `rust` fence is `check=` only.
+            if rust && part.starts_with("run=") {
+                return None;
+            }
+            let v = part.split_once('=')?.1;
             if v.is_empty() {
                 return None;
             }
@@ -740,6 +753,24 @@ fn check_groups(files: &[(String, String)], work: &Path) -> (Vec<String>, usize)
         }
     }
     (failures, groups.len())
+}
+
+#[test]
+fn a_check_group_may_have_rust() {
+    assert_eq!(
+        run_spec("rust check=w file=native/src/lib.rs"),
+        Some(("w".to_string(), "native/src/lib.rs".to_string()))
+    );
+    assert_eq!(
+        run_spec("hex check=w file=src/main.hex"),
+        Some(("w".to_string(), "src/main.hex".to_string()))
+    );
+    // Run does not build Rust.
+    assert_eq!(run_spec("rust run=w file=native/src/lib.rs"), None);
+    assert!(matches!(
+        kind("hex check=w file=src/main.hex"),
+        Kind::RunGroup
+    ));
 }
 
 #[test]
