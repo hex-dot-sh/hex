@@ -162,6 +162,30 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 Use `open` rarely. A name with its module in front tells the reader where it comes from.
 
+`include` copies the items of another module into this one. `Geometry` below has `square` as if it were written there.
+
+```hex
+module Shape = {
+  pub let square = (n: int): int => n * n
+}
+
+module Geometry = {
+  include Shape
+  pub let cube = (n: int): int => n * square(n)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Geometry.square(3))
+  Console.log(Geometry.cube(3))
+  Ok()
+}
+```
+
+```text
+9
+27
+```
+
 Modules cannot use each other in a circle. If two files need the same thing, it goes in a third.
 
 Next: packages.

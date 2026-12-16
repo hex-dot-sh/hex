@@ -46,6 +46,45 @@ Some(54)
 
 A later lesson explains `option` and how to use it.
 
+When you already hold an `option`, `age: ?value` passes it as it is.
+
+```hex
+type user = {id: int, name: string, age?: int}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let known = Some(36)
+  let ada = {id: 1, name: "Ada", age: ?known}
+  Console.log(ada)
+  Ok()
+}
+```
+
+```text
+{id: 1, name: "Ada", age: Some(36)}
+```
+
+## A type made from another
+
+`...user` in a type copies the fields of `user` into a new record type.
+
+```hex
+type user = {id: int, name: string, age?: int}
+
+type admin = {...user, perms: array<string>}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let root: admin = {id: 2, name: "Linus", perms: ["all"]}
+  Console.log(root)
+  Ok()
+}
+```
+
+```text
+{id: 2, name: "Linus", age: None, perms: ["all"]}
+```
+
+An `admin` is not a `user`. They are two types that share field names, and a function that takes a `user` does not take an `admin`.
+
 ## A record does not change
 
 A field of a record is fixed, like a value made with `let`. To get a record that differs in some fields, copy it with `...`:

@@ -101,6 +101,53 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 Dividing an `int` by zero is a panic.
 
+## Past the limit
+
+A whole number that goes past the limit of its type is a panic. Two other ways are there when you want them. `+%`, `-%` and `*%` wrap around. `Int.checkedAdd` gives an `option`.
+
+```hex
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(250u8 +% 10u8)
+  Console.log(0u8 -% 1u8)
+  Console.log(Int.checkedAdd(1, 2))
+  Console.log(Int.checkedAdd(9_223_372_036_854_775_807, 1))
+  Ok()
+}
+```
+
+```text
+4
+255
+Some(3)
+None
+```
+
+## Not a number
+
+Dividing a `float` by zero is not a panic. `0.0 / 0.0` is NaN, "not a number". In most languages NaN is not equal to itself. In Hex it is, and it sorts after every other number. So floats work as keys of a `Map` and in a sort.
+
+```hex
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let nan = 0.0 / 0.0
+  Console.log(nan == nan)
+  Console.log(0.0 == -0.0)
+  Console.log([3.0, nan, 1.0]->Array.toSorted(compare))
+  Console.log(Float.isNaN(nan))
+  Console.log(Float.ieeeEqual(nan, nan))
+  Ok()
+}
+```
+
+```text
+true
+true
+[1.0, 3.0, NaN]
+true
+false
+```
+
+`Float.ieeeEqual` is the comparison of other languages, for when you need it.
+
 ## Booleans
 
 A `bool` is `true` or `false`. `&&` is "and", `||` is "or", and `!` is "not". The comparisons `==`, `!=`, `<`, `<=`, `>` and `>=` give a `bool`.

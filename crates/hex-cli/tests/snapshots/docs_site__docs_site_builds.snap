@@ -15,8 +15,10 @@ index.html
 install.sh
 install/index.html
 learn/arrays/index.html
+learn/built-in-traits/index.html
 learn/changing-data/index.html
 learn/choices/index.html
+learn/dependencies/index.html
 learn/deriving/index.html
 learn/files-and-flags/index.html
 learn/functions/index.html
@@ -47,6 +49,7 @@ learn/shared-and-channels/index.html
 learn/strings/index.html
 learn/tasks/index.html
 learn/testing/index.html
+learn/tools/index.html
 learn/traits/index.html
 learn/tuples/index.html
 learn/types/index.html

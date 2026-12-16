@@ -79,6 +79,29 @@ Hi, Grace
 
 Labeled arguments can come in any order.
 
+A parameter written with `=?` may be left out too, and has no default. The function gets an `option`: `Some` of what the caller gave, or `None`.
+
+```hex
+let dial = (~host: string, ~port: option<int>=?): string =>
+  switch port {
+  | Some(p) => `${host}:${p}`
+  | None => `${host}:443`
+  }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(dial(~host="hex.sh"))
+  Console.log(dial(~host="hex.sh", ~port=8080))
+  Ok()
+}
+```
+
+```text
+hex.sh:443
+hex.sh:8080
+```
+
+The caller writes `~port=8080`, not `Some(8080)`. A later lesson explains `option`.
+
 ## Too few arguments
 
 A call with too few arguments is an error. Saved as `d.hex`, this program does not build:
@@ -157,6 +180,22 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 ```text
 120
 true
+```
+
+A call that is the last thing a function does takes no room on the stack. So a function that calls itself this way can go round as often as a loop.
+
+```hex
+let rec sumTo = (n: int, total: int): int =>
+  if n == 0 { total } else { sumTo(n - 1, total + n) }
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(sumTo(5_000_000, 0))
+  Ok()
+}
+```
+
+```text
+12500002500000
 ```
 
 ## Giving only some arguments

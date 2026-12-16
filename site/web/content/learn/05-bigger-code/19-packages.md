@@ -31,14 +31,7 @@ hex = "0.1"
 
 `name` and `version` say what the package is. `hex` is the version of the language it is written for.
 
-A package that uses another one lists it:
-
-```toml
-[dependencies]
-slugify = "1.2"
-```
-
-Its modules are then used by name, like your own. A package sees its own dependencies only, not those of the packages it depends on. `hex` writes `hex.lock` with the exact versions it chose.
+A package that uses another one lists it under `[dependencies]`. The next lesson is about that.
 
 ## src/main.hex
 
@@ -105,4 +98,4 @@ Only failures are printed, then one line for the package. The next lessons come 
 | `hex test` | run the tests |
 | `hex fmt` | format the code |
 
-Next: generics.
+Next: dependencies.

@@ -54,6 +54,32 @@ Some(4)
 
 The whole function runs as one step. No other task can look at `stock` in the middle of it.
 
+## A map that many tasks change
+
+A change to a `Shared` map copies the map, so it costs the size of the map. `SharedMap` is a map made for this: a change locks and copies one small part of it.
+
+```hex
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let counts = SharedMap.make()
+  let words = ["a", "b", "a", "c", "a", "b"]
+  let _ = words->Task.map(word => counts->SharedMap.update(word, 0, n => n + 1))
+  Console.log(counts->SharedMap.get("a"))
+  Console.log(counts->SharedMap.get("z"))
+  Console.log(counts->SharedMap.size)
+  Ok()
+}
+```
+
+```text
+Some(3)
+None
+3
+```
+
+`update` takes the key, the value to start from when the key is new, and the change. Six tasks count at once, and no count is lost.
+
+A `SharedMap` changes one key at a time. A change that must cover several keys together belongs in a `Shared`.
+
 ## Channel
 
 A channel is a queue between tasks. `Channel.bounded(n)` makes one that holds at most `n` values, and gives its two ends: one to send, one to receive.
