@@ -62,6 +62,16 @@ const RUNTIME: &[(&str, &str, &str)] = &[
         "openWriterTls",
         "hex_export_hex_runtime_tursoOpenWriterTls",
     ),
+    (
+        "Turso",
+        "openReplica",
+        "hex_export_hex_runtime_tursoOpenReplica",
+    ),
+    (
+        "Turso",
+        "waitMigrations",
+        "hex_export_hex_runtime_tursoWaitMigrations",
+    ),
     ("Turso", "execute", "hex_export_hex_runtime_tursoExecute"),
     (
         "Turso",

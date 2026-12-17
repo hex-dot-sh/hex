@@ -28,6 +28,7 @@
 //!   and a transaction is `BEGIN IMMEDIATE`.
 
 use std::collections::HashMap;
+use std::fs;
 use std::num::NonZero;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,8 +45,10 @@ use turso_core::{
 
 use crate::sqlite::{counted, inserts, path_of, Answer, Failure, Value};
 
+mod replica;
 mod replication;
 
+use replica::Follow;
 use replication::{Log, Serving, WriterIo};
 
 /// Arguments as a statement binds them: by position, or, when a named one
@@ -235,6 +238,8 @@ struct Shared {
     /// The writer of a replication (D334): its log, and the address its
     /// replicas connect to.
     writer: Option<Writer>,
+    /// A replica of a replication (T433): what it follows, and how far.
+    follow: Option<Arc<Follow>>,
 }
 
 struct Writer {
@@ -330,7 +335,23 @@ fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
     }
     // As `Sqlite`'s: references and `on delete` hold (D181).
     connection.execute_batch(KEYS_ON).map_err(failure)?;
+    if shared.follow.is_some() {
+        // A replica's rows come from its writer alone (D334 (f)).
+        connection.inner.set_query_only(true);
+    }
     Ok(connection)
+}
+
+/// A failure as the program sees it: on a replica, a write that Turso
+/// refused for `query_only` is `SQLITE_READONLY`, naming the writer.
+fn told(shared: &Shared, f: Failure) -> Failure {
+    match &shared.follow {
+        Some(follow) if f.message.contains("in query_only mode") => Failure {
+            code: "SQLITE_READONLY".to_string(),
+            message: follow.refused_write(),
+        },
+        _ => f,
+    }
 }
 
 /// A connection of the database's: an idle one, or a new one when every
@@ -691,12 +712,12 @@ pub fn turso_open_writer(
     open(
         &url,
         true,
-        Some(Wanted {
+        Some(Role::Writer(Wanted {
             listen,
             token,
             keep,
             tls: None,
-        }),
+        })),
     )
 }
 
@@ -714,13 +735,65 @@ pub fn turso_open_writer_tls(
     open(
         &url,
         true,
-        Some(Wanted {
+        Some(Role::Writer(Wanted {
             listen,
             token,
             keep,
             tls,
-        }),
+        })),
     )
+}
+
+/// [`turso_open`] in MVCC mode for a replica of the writer at `writer`
+/// (D334, T433), proving `token`; with `tls` 1 the connection is TLS, the
+/// writer's certificate checked against the PEM authorities of `ca` (the
+/// system's when empty) for `servername` (the writer's host when empty).
+#[export(blocking)]
+pub fn turso_open_replica(
+    url: String,
+    writer: String,
+    token: String,
+    tls: i64,
+    ca: String,
+    servername: String,
+) -> Result<Database, Failure> {
+    let trust = if tls == 1 {
+        let config = crate::tls::client_config(&ca, vec![], true).map_err(refused)?;
+        let host = match servername.as_str() {
+            "" => host_of(&writer),
+            name => name.to_string(),
+        };
+        let name = rustls::pki_types::ServerName::try_from(host.clone()).map_err(|_| {
+            refused(format!(
+                "\"{host}\" is not a host name or address, to check the writer's certificate"
+            ))
+        })?;
+        Some(replica::Trust {
+            config: Arc::new(config),
+            name,
+        })
+    } else {
+        None
+    };
+    open(
+        &url,
+        true,
+        Some(Role::Replica(Box::new(Follow::new(writer, token, trust)))),
+    )
+}
+
+/// The host of `host:port`, without the brackets of an IPv6 address.
+fn host_of(address: &str) -> String {
+    let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string()
+}
+
+/// The role `~replication` gives a database.
+enum Role {
+    Writer(Wanted),
+    Replica(Box<Follow>),
 }
 
 /// What `~replication=Turso.Writer(...)` asks for.
@@ -762,7 +835,7 @@ fn hold(database: &Arc<turso_core::Database>) -> Result<Holding, LimboError> {
     Ok(held)
 }
 
-fn open(url: &str, mvcc: bool, replication: Option<Wanted>) -> Result<Database, Failure> {
+fn open(url: &str, mvcc: bool, role: Option<Role>) -> Result<Database, Failure> {
     let path = path_of(url)?;
     let (path, read_only) = match path.strip_prefix("file:").and_then(|p| p.split_once('?')) {
         Some((file, query)) => {
@@ -786,6 +859,19 @@ fn open(url: &str, mvcc: bool, replication: Option<Wanted>) -> Result<Database, 
         }
         None => (path, false),
     };
+    let (replication, follow) = match role {
+        Some(Role::Writer(wanted)) => (Some(wanted), None),
+        Some(Role::Replica(follow)) => (None, Some(follow)),
+        None => (None, None),
+    };
+    if let Some(follow) = follow {
+        if path == ":memory:" || read_only {
+            return Err(refused(format!(
+                "\"{url}\" cannot be replicated: a replica writes what it follows to a file"
+            )));
+        }
+        return open_replica(&path, follow);
+    }
     let mut listener = None;
     let mut log = None;
     if let Some(wanted) = &replication {
@@ -815,47 +901,9 @@ fn open(url: &str, mvcc: bool, replication: Option<Wanted>) -> Result<Database, 
             .map_err(|e| refused(format!("cannot keep the log of {path}: {e}")))?;
         log = Some(Arc::new(opened));
     }
-    let database = open_database(&path, read_only, log.clone()).map_err(|e| {
-        // Turso locks the file for the process that opens it (D202).
-        let text = e.to_string();
-        if text.contains("locked by another process") {
-            return Failure {
-                code: String::new(),
-                message: format!(
-                    "cannot open {path}: another program has it open; Turso lets one \
-                     program open a file at a time"
-                ),
-            };
-        }
-        let (code, message) = match e {
-            LimboError::CompletionError(CompletionError::IOError(..)) => (
-                "SQLITE_CANTOPEN".to_string(),
-                "unable to open database file".to_string(),
-            ),
-            other => {
-                let f = failure(other);
-                (f.code, f.message)
-            }
-        };
-        Failure {
-            code: String::new(),
-            message: format!("cannot open {path}: {message} ({code})"),
-        }
-    })?;
-    let most = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4)
-        .clamp(2, 8);
-    let mut shared = Shared {
-        database,
-        mvcc,
-        most,
-        idle: Mutex::new(Vec::new()),
-        closed: AtomicBool::new(false),
-        writing: Mutex::new(false),
-        written: Condvar::new(),
-        writer: None,
-    };
+    let database =
+        open_database(&path, read_only, log.clone()).map_err(|e| not_opened(&path, e))?;
+    let mut shared = shared_of(database, mvcc, None);
     if let Some(log) = &log {
         // Marks the connections; the address is known once it serves.
         shared.writer = Some(Writer {
@@ -911,6 +959,209 @@ fn open(url: &str, mvcc: bool, replication: Option<Wanted>) -> Result<Database, 
     })
 }
 
+/// Why the file at `path` did not open.
+fn not_opened(path: &str, e: LimboError) -> Failure {
+    // Turso locks the file for the process that opens it (D202).
+    let text = e.to_string();
+    if text.contains("locked by another process") {
+        return Failure {
+            code: String::new(),
+            message: format!(
+                "cannot open {path}: another program has it open; Turso lets one \
+                 program open a file at a time"
+            ),
+        };
+    }
+    let (code, message) = match e {
+        LimboError::CompletionError(CompletionError::IOError(..)) => (
+            "SQLITE_CANTOPEN".to_string(),
+            "unable to open database file".to_string(),
+        ),
+        other => {
+            let f = failure(other);
+            (f.code, f.message)
+        }
+    };
+    Failure {
+        code: String::new(),
+        message: format!("cannot open {path}: {message} ({code})"),
+    }
+}
+
+fn shared_of(
+    database: Arc<turso_core::Database>,
+    mvcc: bool,
+    follow: Option<Arc<Follow>>,
+) -> Shared {
+    let most = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, 8);
+    Shared {
+        database,
+        mvcc,
+        most,
+        idle: Mutex::new(Vec::new()),
+        closed: AtomicBool::new(false),
+        writing: Mutex::new(false),
+        written: Condvar::new(),
+        writer: None,
+        follow,
+    }
+}
+
+/// Opens the replica at `path` (T433): from its place, or from a copy the
+/// writer sends, inside `connect`; then it follows on a thread of its own.
+fn open_replica(path: &str, follow: Box<Follow>) -> Result<Database, Failure> {
+    if follow.token_is_empty() {
+        return Err(refused(
+            "the token of a replication is empty: give both sides the same secret".into(),
+        ));
+    }
+    let file = Path::new(path);
+    // Where it is, from its own file, if it has one.
+    let mut at = None;
+    if fs::metadata(file).is_ok_and(|m| m.len() > 0) {
+        let database = open_database(path, false, None).map_err(|e| not_opened(path, e))?;
+        at = replica::read_place(&database).map_err(failure)?;
+    }
+    let writer = follow.writer.clone();
+    let mut copied = None;
+    let mut first = None;
+    let stream = match follow.reach(at) {
+        Ok((mut stream, id)) => {
+            let message = replication::receive(&mut stream)
+                .map_err(|e| refused(format!("the replica lost its writer at {writer}: {e}")))?;
+            match message {
+                replication::Message::Copy {
+                    generation,
+                    database,
+                    wal,
+                } => {
+                    replica::take_copy(&mut stream, file, database, wal).map_err(|e| {
+                        refused(format!("the replica cannot take a copy from {writer}: {e}"))
+                    })?;
+                    copied = Some((id, generation, 0));
+                }
+                replication::Message::Refused(why) => {
+                    return Err(refused(format!("the writer at {writer} refused: {why}")))
+                }
+                other => first = Some(other),
+            }
+            Some(stream)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Err(refused(format!(
+                "the writer at {writer} refused the replica: {e}"
+            )));
+        }
+        Err(e) if at.is_some() => {
+            // Reads are answered from what it has meanwhile (D334 (h)).
+            eprintln!("hex: the replica cannot reach its writer at {writer} yet: {e}");
+            None
+        }
+        Err(e) => {
+            return Err(refused(format!(
+                "the replica at {path} has no copy of the database yet, and cannot reach \
+                 its writer at {writer}: {e}"
+            )))
+        }
+    };
+    let database = open_database(path, false, None).map_err(|e| not_opened(path, e))?;
+    let setup = database.connect().map_err(failure)?;
+    setup
+        .execute("PRAGMA journal_mode = 'mvcc'")
+        .map_err(failure)?;
+    drop(setup);
+    if let Some(place) = copied {
+        replica::save_place(&database, place).map_err(failure)?;
+        at = Some(place);
+    }
+    follow.state().at = at;
+    let follow: Arc<Follow> = Arc::from(follow);
+    if let Some(replication::Message::Frames {
+        generation,
+        start,
+        seed,
+        bytes,
+    }) = first
+    {
+        replica::apply(&follow, &database, generation, start, seed, &bytes).map_err(refused)?;
+    }
+    if stream.is_some() {
+        follow.mark_connected();
+    }
+    replica::follow(follow.clone(), database.clone(), stream)
+        .map_err(|e| refused(format!("the replica of {writer} cannot follow: {e}")))?;
+    let shared = shared_of(database, true, Some(follow));
+    let first = open_connection(&shared)?;
+    shared
+        .idle
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(first);
+    Ok(Database {
+        shared: Arc::new(shared),
+    })
+}
+
+/// On a replica, which runs no migration (D334 (j)): waits up to 5 s for
+/// the migrations `names` of the schema `key` to come from the writer.
+#[export(blocking)]
+pub fn turso_wait_migrations(
+    db: &Database,
+    key: String,
+    names: Vec<String>,
+) -> Result<i64, Failure> {
+    let Some(follow) = &db.shared.follow else {
+        return Ok(0);
+    };
+    let start = std::time::Instant::now();
+    loop {
+        let mut connection = lend(&db.shared)?;
+        let sql = "select \"name\" from \"hex_migrations\" where \"schema\" = ?";
+        let found = run(
+            &mut connection,
+            sql,
+            Params::Positional(vec![turso_core::Value::from_text(key.clone())]),
+        );
+        give_back(&db.shared, connection);
+        let ran: Vec<String> = match found {
+            Ok(answer) => (answer.rows.iter())
+                .filter_map(|row| match row.first() {
+                    Some(Value::Text(name)) => Some(name.clone()),
+                    _ => None,
+                })
+                .collect(),
+            Err(f) if f.message.contains("no such table") => Vec::new(),
+            Err(f) => return Err(f),
+        };
+        let missing: Vec<&String> = names.iter().filter(|n| !ran.contains(n)).collect();
+        if missing.is_empty() {
+            return Ok(0);
+        }
+        if start.elapsed() >= Duration::from_secs(5) {
+            let listed = (missing.iter())
+                .map(|n| format!("`{n}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(Failure {
+                code: "HEX_MIGRATION".to_string(),
+                message: format!(
+                    "this replica runs no migration, and after 5 s it has not got {listed} \
+                     of `{key}` from its writer at {}; run the program that migrates as the \
+                     writer first",
+                    follow.writer
+                ),
+            });
+        }
+        let state = follow.state();
+        let _ = follow
+            .changed
+            .wait_timeout(state, Duration::from_millis(50));
+    }
+}
+
 /// Runs one statement with positional `args`, and `named` values for the
 /// `:name`, `@name` or `$name` placeholders in `names`.
 #[export(blocking)]
@@ -925,7 +1176,7 @@ pub fn turso_execute(
     let mut connection = lend(&db.shared)?;
     let answer = run_outside(&db.shared, &mut connection, &sql, params);
     give_back(&db.shared, connection);
-    answer
+    answer.map_err(|f| told(&db.shared, f))
 }
 
 /// Runs statements separated by `;`, with no arguments.
@@ -942,7 +1193,7 @@ pub fn turso_execute_multiple(db: &Database, sql: String) -> Result<i64, Failure
         })
     };
     give_back(&db.shared, connection);
-    done.map(|()| 0)
+    done.map(|()| 0).map_err(|f| told(&db.shared, f))
 }
 
 /// A connection inside a transaction: `BEGIN CONCURRENT` in MVCC mode,
@@ -981,7 +1232,7 @@ fn begin(db: &Database, migration: bool) -> Result<Transaction, Failure> {
         if !shared.mvcc {
             free_writer(shared);
         }
-        return Err(failure(e));
+        return Err(told(shared, failure(e)));
     }
     Ok(Transaction {
         shared: shared.clone(),
@@ -1007,7 +1258,7 @@ fn within<T>(
     let Some(connection) = held.connection.as_mut() else {
         return Err(ended());
     };
-    let answer = f(connection);
+    let answer = f(connection).map_err(|f| told(&tx.shared, f));
     let autocommit = connection.is_autocommit();
     if let Err(failure) = &answer {
         if failure.code == BUSY_SNAPSHOT || autocommit {
@@ -1114,6 +1365,9 @@ pub fn turso_close(db: &Database) -> i64 {
     idle.clear();
     if let Some(writer) = &db.shared.writer {
         replication::stop(&writer.log, writer.at);
+    }
+    if let Some(follow) = &db.shared.follow {
+        follow.stop();
     }
     0
 }

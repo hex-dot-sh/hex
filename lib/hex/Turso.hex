@@ -35,6 +35,8 @@ module Native = {
   pub type opened = result<database, failure>
   pub let openWriter: (string, string, string, i64) => opened
   pub let openWriterTls: (string, string, string, i64, Tls.context) => opened
+  pub let openReplica: (string, string, string, i64, string, string) => opened
+  pub let waitMigrations: (database, string, names) => result<i64, failure>
   pub let execute: (database, string, values, names, values) => found
   pub let executeMultiple: (database, string) => result<i64, failure>
   pub let finish: (transaction, i64) => result<i64, failure>
@@ -135,7 +137,7 @@ let begun = (
   | Error(f) => Error(failed(f))
   }
 
-let database = (db: Native.database): t => {
+let database = (db: Native.database, replica: bool): t => {
   dialect: "sqlite",
   execute: (sql, given, named) =>
     answered(Native.execute(db, sql, args(given), names(named), values(named))),
@@ -144,6 +146,13 @@ let database = (db: Native.database): t => {
   // `BEGIN IMMEDIATE`, with foreign keys off on the transaction's
   // connection and checked before it commits, as `Sqlite`'s (T228).
   beginMigration: () => begun(Native.beginMigration(db)),
+  migrated: ?(
+    if replica {
+      Some((key, names) => done(Native.waitMigrations(db, key, names)))
+    } else {
+      None
+    }
+  ),
   close: () => {
     let _ = Native.close(db)
   },
@@ -159,8 +168,18 @@ pub type writer = {
   keep?: int,
 }
 
-/** The role of a database in a replication (D334): `Writer` for now. */
-pub type replication = Writer(writer)
+/**
+How a replica checks the writer's certificate when its connection is TLS: against the PEM authorities of `ca`, or the system's, for `servername`, or the writer's host when it is not given, as `Tls.connect` does.
+*/
+pub type trust = {ca?: string, servername?: string}
+
+/**
+A replica of a replicated database (D334), as `~replication=Turso.Replica({writer, token})` names it: it follows the writer at `writer` (`"10.0.0.1:7000"`), proving `token`. With `tls` the connection is TLS, the writer's certificate checked as `trust` says.
+*/
+pub type replica = {writer: string, token: string, tls?: trust}
+
+/** The role of a database in a replication (D334). */
+pub type replication = Writer(writer) | Replica(replica)
 
 /** 64 MB, the log a writer keeps unless `keep` says otherwise. */
 let kept = 67108864
@@ -202,9 +221,20 @@ pub let connect = (
     | None => Native.openWriter(url, w.listen, w.token, keep)
     }
   }
+  | Some(Replica(r)) => {
+    let (tls, ca, name) = switch r.tls {
+    | Some(t) => (1i64, t.ca->Option.getOr(""), t.servername->Option.getOr(""))
+    | None => (0i64, "", "")
+    }
+    Native.openReplica(url, r.writer, r.token, tls, ca, name)
+  }
+  }
+  let replica = switch replication {
+  | Some(Replica(_)) => true
+  | _ => false
   }
   switch opened {
-  | Ok(db) => Ok(database(db))
+  | Ok(db) => Ok(database(db, replica))
   | Error(f) => Error(failed(f))
   }
 }

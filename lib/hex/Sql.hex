@@ -105,7 +105,10 @@ a driver may leave out, is `begin` for a migration that changes tables:
 SQLite's turns foreign keys off on its connection and checks them all
 before it commits, as SQLite's documentation for changing a table says.
 `Query.migrate` and `hex db` use it, and `begin` when it is left out
-(T228).
+(T228). `migrated`, given by a database that runs no migration of its own,
+as a Turso replica, waits until the database has the migrations named of
+the schema whose key is given, and `Query.migrate` calls it instead of
+running them (D334 (j)).
 */
 pub type rec t<'d> = {
   dialect: string,
@@ -113,6 +116,7 @@ pub type rec t<'d> = {
   executeMultiple: string => result<unit, sqlError>,
   begin: () => result<(t<'d>, bool => result<unit, sqlError>), sqlError>,
   beginMigration?: () => result<(t<'d>, ending), sqlError>,
+  migrated?: (string, array<string>) => result<unit, sqlError>,
   close: () => unit,
 }
 

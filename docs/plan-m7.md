@@ -2297,7 +2297,7 @@ Damaera 2026-12-05).
     belum: run pertama gagal di linker karena disk Mac penuh, lalu
     penyimpanan Docker rusak (I/O error di image `hex-linux:arm64`);
     diulang sesudah Docker dinyalakan ulang, bersama T433 dan T434.
-- [ ] **T433: Replica** (D334 (a), (e), (f), (j)).
+- [x] **T433: Replica** (D334 (a), (e), (f), (j)).
   `Turso.Replica({writer, token, tls})`: salinan awal di dalam
   `connect`; frame diterapkan lewat dekoder dan replay session
   `turso_sync_engine`, beberapa frame per transaksi kalau menumpuk,
@@ -2311,6 +2311,41 @@ Damaera 2026-12-05).
   replica; DDL dan migration yang datang lewat log; tulis di replica;
   replica baru pada penulis yang sudah berisi dan sudah checkpoint;
   baca lokal berjalan selama menerap.
+  - **Catatan hasil (2026-12-17):** `Turso.Replica({writer, token,
+    tls?})`, dengan `tls?: Turso.trust` (`{ca?, servername?}`) dan rincian
+    lain di D349 (terbuka, usulannya dipakai). Kode di
+    `crates/hex-runtime/src/turso/replica.rs`: tempat replica di tabel
+    `hex_replication` filenya, ditulis lewat koneksi replay session
+    sebelum `COMMIT`-nya; salinan diterima ke `app.db.copy` lalu
+    di-rename sebelum Turso membuka file; satu thread `hex-turso-follow`
+    menerima pesan dan menerapkan tiap pesan frame (sampai 1 MB, berapa
+    pun transaksinya) sebagai satu transaksi; transaksi hasil dekode di
+    file memori, bukan di disk. Koneksi program memakai
+    `set_query_only(true)`, dan pesan Turso "in query_only mode" diubah
+    menjadi `SQLITE_READONLY` "this database is a replica: writes go to
+    its writer, at ...". Sesudah mengikuti, pesan `Copy` dari penulis
+    (tempatnya sudah tidak disimpan) atau id penulis lain menghentikan
+    replica dengan alasannya; baca tetap jalan. Penulis yang tidak
+    terjangkau: dicoba lagi tiap 0,1 s sampai 5 s, berlipat dua.
+    `Query.migrate` di replica memanggil field opsional baru
+    `Sql.t.migrated`, yang di runtime menunggu baris `hex_migrations`
+    sampai 5 s (bangun saat replica menerapkan), lalu `HEX_MIGRATION`
+    yang menyebut alamat penulis.
+  - **Test:** `turso/replica/follows.rs` (8: baris, DDL dan checkpoint
+    lewat log; tulis ditolak di luar dan di dalam transaksi; replica
+    lanjut dari tempatnya melewati checkpoint, dan terbuka tanpa
+    penulis; salinan penulis 4.000 baris sesudah checkpoint; empat
+    pembaca selama 2.000 tulis tanpa satu baca gagal dan hitungan tidak
+    pernah mundur; migration lewat log dan batas 5 s; token salah, tanpa
+    file dan tanpa penulis, memori; TLS dengan `ca` dan `servername`, dan
+    nama atau otoritas yang salah), dan `a_replica_waits_for_the_writers_migrations`
+    di `hex-cli/tests/db.rs` (program Hex: penulis dan replica,
+    `Query.migrate` keduanya lewat `Task.both`, baca di replica, tulis
+    ditolak, `~mvcc=false`).
+  - **Verifikasi:** `cargo test` penuh di macOS lolos
+    (`HEX_REQUIRE_TEXTMATE=1`); `cargo fmt`, `cargo clippy --all-targets`
+    bersih; `bench/check.sh --stats-only` tanpa regresi. Linux arm64
+    `--quick` belum (Docker masih rusak, lihat T432).
 - [ ] **T434: Posisi, status dan gagal** (D334 (g), (h), (i)).
   `Turso.position`, `Turso.Position.toString` dan `fromString`,
   `Turso.waitFor(db, position, ~timeout)`; isinya id penulis dan

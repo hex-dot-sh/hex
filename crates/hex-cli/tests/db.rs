@@ -384,6 +384,97 @@ fn a_program_migrates_turso_databases() {
     );
 }
 
+/// A writer and a replica of one Turso database in one program (T433,
+/// D334 (j)): the replica's `Query.migrate` waits for the writer's.
+const REPLICATED: &str = r#"// The first port from 7391 at which the writer listens.
+let writerAt = (url: string): result<(Turso.t, int), Sql.sqlError> => {
+  for port in 7391 to 7490 {
+    let role = Turso.Writer({listen: `127.0.0.1:${port}`, token: "secret"})
+    switch Turso.connect(url, ~replication=role) {
+    | Ok(db) => return Ok((db, port))
+    | Error(e) if `${e}`->String.includes("in use") => ()
+    | Error(e) => return Error(e)
+    }
+  }
+  Error(Sql.Connection("no port free from 7391 to 7490"))
+}
+
+let titles = (db: Turso.t): result<array<string>, Sql.sqlError> => {
+  let all = Tenant.projects->Query.sortBy(p => p.id, Query.Asc)
+  Ok(db->Query.all(all)?->Array.map(p => p.title))
+}
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let dir = args[0]
+  let (writer, port) = writerAt(`file:${dir}/app.db`)?
+  let role = Turso.Replica({writer: `127.0.0.1:${port}`, token: "secret"})
+  let replica = Turso.connect(`file:${dir}/replica.db`, ~replication=role)?
+  // The replica waits for the migration, which the writer runs.
+  let (waited, ran) = Task.both(
+    () => replica->Query.migrate(Tenant.schema),
+    () => {
+      Task.sleep(~ms=200)
+      writer->Query.migrate(Tenant.schema)
+    },
+  )
+  Console.log(`writer: ${ran->Result.isOk}, replica: ${waited->Result.isOk}`)
+  let _ = writer->Query.run(Query.insert(Tenant.projects, {title: "ana"}))?
+  // The rows come a moment later.
+  let mut seen = titles(replica)?
+  let mut tries = 0
+  while Array.length(seen) < 2 && tries < 200 {
+    Task.sleep(~ms=10)
+    seen = titles(replica)?
+    tries = tries + 1
+  }
+  Console.log(`replica reads: ${seen->Array.join(", ")}`)
+  switch replica->Query.run(Query.insert(Tenant.projects, {title: "bo"})) {
+  | Ok(_) => Console.log("replica wrote")
+  | Error(Sql.Database({code, message})) => {
+    let named = message->String.includes(`127.0.0.1:${port}`)
+    Console.log(`replica refused: ${code}, names the writer: ${named}`)
+  }
+  | Error(e) => Console.log(`replica: ${Sql.message(e)}`)
+  }
+  let mvcc = Turso.connect(`file:${dir}/wal.db`, ~mvcc=false, ~replication=role)
+  Console.log(mvcc->Result.isOk)
+  Sql.close(replica)
+  Sql.close(writer)
+  Ok()
+}
+"#;
+
+#[test]
+fn a_replica_waits_for_the_writers_migrations() {
+    runtime();
+    let dir = TempDir::new("replicated");
+    package(
+        dir.path(),
+        "saas",
+        &[
+            ("src/tenant.hex", &version(CLIENT_V1, "Turso", "")),
+            ("src/main.hex", REPLICATED),
+        ],
+    );
+    ok(dir.path(), &["generate"]);
+    append(
+        dir.path(),
+        "tenant",
+        "0001_init.sql",
+        "insert into \"projects\" (\"title\") values ('template');\n",
+    );
+    build(dir.path());
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    assert_eq!(
+        saas(dir.path(), &[&data.display().to_string()]),
+        "writer: true, replica: true\n\
+         replica reads: template, ana\n\
+         replica refused: SQLITE_READONLY, names the writer: true\n\
+         false\n"
+    );
+}
+
 #[test]
 fn urls_of_another_dialect_and_names() {
     // The URL's scheme is checked against the schema's dialect, and never

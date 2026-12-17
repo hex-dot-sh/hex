@@ -69,7 +69,7 @@ const TRAILER: usize = 8;
 const CHUNK: usize = 1 << 20;
 /// How long a replica's connection may be silent before the writer sends
 /// where it is, so a replica knows the writer is there.
-const BEAT: Duration = Duration::from_secs(1);
+pub(crate) const BEAT: Duration = Duration::from_secs(1);
 
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
@@ -179,7 +179,7 @@ pub(crate) enum Piece {
     Gone,
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

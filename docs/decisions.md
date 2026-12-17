@@ -192,6 +192,7 @@ Masih di sini (2026-11-14):
 | D346 | diputuskan | Damaera 2026-12-12, sesuai usulan; `Fs.embedText` dan `Fs.embedBytes`, 16 MiB per file (D326, T447) |
 | D347 | diputuskan | Damaera 2026-12-16, sesuai usulan; atribut `Validate` memberi `{check, bound}`, `self.moduleName` untuk nama komponen, `jsonschema` sebagai dev-dependency test (D330, T427) |
 | D348 | terbuka | rincian `Turso.Writer` yang tidak dijawab spec (T432, D334): `tls?: Tls.context` dan `keep?: int` sebagai field opsional; error `connect` sebagai `Sql.Connection`; file `app.db-replication/`; usulan sudah dipakai di T432, menunggu konfirmasi |
+| D349 | terbuka | rincian `Turso.Replica` yang tidak dijawab spec (T433, D334): `tls?: Turso.trust` (`{ca?, servername?}`, seperti `Tls.connect`); tempat replica di tabel `hex_replication` filenya; replica tanpa file dan tanpa penulis adalah `Error`, dengan file ia buka dan menyusul nanti; field opsional `migrated` di `Sql.t` untuk `Query.migrate`; usulan sudah dipakai di T433, menunggu konfirmasi |
 
 ---
 
@@ -13532,3 +13533,48 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   memuatnya. Usulan: begitu.
 - **Status:** terbuka. Usulan (1) dan (b)–(d) sudah dipakai di T432
   (menunggu konfirmasi Damaera)
+
+## [2026-12-17] D349. Rincian `Turso.Replica` yang tidak dijawab spec (T433, D334)
+- **Konteks:** stdlib §6 menulis `Turso.Replica({writer: "10.0.0.1:7000",
+  token})` dan "With `tls` in either role the connection is TLS", tetapi
+  hanya memberi tipe `tls` untuk penulis (`Tls.context`, D348). Spec juga
+  tidak menyebut di mana replica menyimpan tempatnya, apa yang terjadi
+  kalau penulis tidak terjangkau saat `connect`, dan bagaimana
+  `Query.migrate` tahu ia berjalan di replica.
+- **(a) TLS di replica.**
+  - (1) `tls?: Turso.trust`, dengan `type trust = {ca?: string,
+    servername?: string}`: sertifikat penulis diperiksa terhadap otoritas
+    PEM di `ca` (otoritas sistem kalau tidak diberi), untuk `servername`
+    (host di `writer` kalau tidak diberi), seperti `Tls.connect(~ca,
+    ~servername)`.
+  - (2) `tls?: string`, isinya PEM otoritas; nama tidak bisa diganti, jadi
+    penulis yang dihubungi lewat IP harus punya sertifikat untuk IP itu.
+  - (3) `tls?: bool`, otoritas sistem saja.
+  - **Usulan:** (1). Antar-node biasanya memakai CA sendiri dan alamat IP,
+    jadi `ca` dan `servername` sama-sama perlu, dan namanya sudah dikenal
+    dari `Tls.connect`.
+- **(b) Tempat replica.** Disimpan di tabel `hex_replication` (satu baris:
+  id penulis, generasi, offset) di file replica, ditulis di transaksi yang
+  menerapkan frame-nya, seperti percobaan D334. Tabel itu terlihat di
+  `sqlite_schema` replica, dan ikut kalau replica nanti dijadikan penulis;
+  replica yang mengambil salinan dari penulis itu menimpa barisnya.
+  Usulan: begitu (nama seperti `hex_migrations`).
+- **(c) Penulis tidak terjangkau saat `connect`.** Replica yang sudah punya
+  tempat dibuka dari filenya dan menjawab baca, lalu mencoba lagi dengan
+  jeda yang membesar (0,1 s sampai 5 s). Replica tanpa file tidak punya
+  apa-apa untuk dijawab: `connect` memberi `Sql.Connection` ("has no copy
+  of the database yet, and cannot reach its writer at ..."). Token yang
+  salah selalu `Error` dari `connect`. Usulan: begitu.
+- **(d) `Query.migrate` di replica.** `Sql.t` mendapat field opsional
+  `migrated?: (string, array<string>) => result<unit, sqlError>`, yang
+  diberikan hanya oleh replica Turso; `Query.migrate` memanggilnya
+  dengan kunci skema dan nama migration-nya, bukan menjalankannya.
+  Driver lain tidak berubah (field opsional). Pilihan lain: fungsi
+  `Turso.isReplica` yang dicek `Query` (tetapi `Query` tidak boleh
+  menyebut driver tertentu), atau `beginMigration` yang menunggu (tetapi
+  bentuknya transaksi). Usulan: field opsional.
+- **(e) Salinan.** Diterima ke `app.db.copy` dan `app.db-wal.copy`, di-
+  `fsync`, lalu file lama (termasuk `app.db-log`) dihapus dan salinan
+  di-rename, sebelum Turso membuka filenya. Usulan: begitu.
+- **Status:** terbuka. Usulan (1) dan (b)–(e) sudah dipakai di T433
+  (menunggu konfirmasi Damaera).
