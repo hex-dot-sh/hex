@@ -516,6 +516,17 @@ let testLearnHasOneSideColumn = () => {
   // A guide about an area of the library keeps the column of the guides.
   let web = column("/guides/web")
   Test.equal(web->String.includes(`<a href="/learn/project">`), false)
+  // The guides for readers of another language are under Learn: they are
+  // not beside an area guide, and not in the list of the guides.
+  Test.equal(web->String.includes(`href="/guides/from-go"`), false)
+  let (list, _) = Fs.withMemory(
+    files,
+    () =>
+      Http.test(Site.router(sources), Http.Request.get("/guides"))
+      ->Http.Response.text,
+  )
+  Test.equal(list->String.includes(`href="/guides/web"`), true)
+  Test.equal(list->String.includes(`href="/guides/from-go"`), false)
   Ok()
 }
 

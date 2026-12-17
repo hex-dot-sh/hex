@@ -6,10 +6,15 @@ expression: "names.join(\"\\n\")"
 aurelle.css
 design/index.html
 docs/index.html
+guides/concurrency/index.html
+guides/data/index.html
 guides/from-go/index.html
 guides/from-javascript/index.html
 guides/from-rust/index.html
 guides/index.html
+guides/security/index.html
+guides/system/index.html
+guides/testing/index.html
 guides/web/index.html
 index.html
 install.sh

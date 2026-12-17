@@ -130,7 +130,11 @@ menjadi judul kecil di kolom samping (`Layout.page ~parts`) dan `h2` di
 `/learn`, dengan daftar bernomor yang lanjut (`start`). Kalau ada folder
 bagian, setiap pelajaran harus di dalam satu (file lepas adalah error), dan
 folder tanpa `index.md` juga error. Proyek dan panduan tidak punya bagian.
-`/guides` membuka panduan (`Pages.guides`) dan ditaut dari `/docs`. Panduan
+`/guides` membuka panduan (`Pages.guides`) dan ditaut dari `/docs`: enam
+panduan per area pustaka (`web`, `data`, `system`, `concurrency`, `testing`,
+`security`; LRN16), urut nama file. Daftar itu, kolom samping sebuah panduan
+area, dan tautan sebelum/sesudahnya hanya memuat panduan area
+(`Pages.areaGuides`); panduan `from-` tidak ikut. Panduan
 yang slug-nya berawalan `from-` (`from-javascript.md`) adalah halaman untuk
 pembaca bahasa lain, dan `/learn` menaut setiap yang ada (D345). Semua yang
 di bawah Learn punya satu kolom samping (`Pages.learnSide`): "Start here"

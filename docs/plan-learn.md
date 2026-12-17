@@ -256,7 +256,22 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   Diperbaiki sekalian: contoh `Http.Route` menulis `Search({q:
   Some("a b")})`, yang tidak ter-build; yang benar `Search({q: "a
   b"})`. `doc_guard.missing` tinggal `module Formal`.
-- [ ] **LRN16: Enam panduan per area** (D307 (d)), di `content/guides/`.
+- [x] **LRN16: Enam panduan per area** (D307 (d)), di `content/guides/`.
+  Selesai 2026-12-17: `web` (route bertipe, halaman, form dengan
+  `formAs` dan `Validate`, htmx, middleware), `data` (JSON, TOML, SQL,
+  `Query`, Markdown), `system` (file, path, proses, `Env.load`, flag,
+  jam), `concurrency` (`Task.map`, kumpulan pekerja, cache bersama,
+  pekerjaan yang bisa gagal, tabel pilihan), `testing` (tabel kasus,
+  pengganti untuk test, `PageTest`, benchmark, fuzz, perintah) dan
+  `security` (escaping, kata sandi, cookie bertanda tangan, CSRF,
+  `seal`/`sign`, TLS). 25 contoh `hex` dengan keluaran dan tiga paket
+  `run=` dengan test, semuanya dicek `learn_examples`; yang butuh
+  server, benchmark atau fuzz memakai `hex ignore` dengan keluaran yang
+  disalin dari `hex` yang jalan. `/guides`, kolom samping dan tautan
+  sebelum/sesudah sebuah panduan area kini hanya memuat panduan area
+  (`Pages.areaGuides`). Contoh kata sandi memakai 100.000 putaran
+  PBKDF2 supaya selesai dalam batas Run; teksnya menyebut 600.000 untuk
+  server. Menunggu dibaca Damaera.
 
 ### F5. Penutup
 

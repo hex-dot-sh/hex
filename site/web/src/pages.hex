@@ -438,9 +438,13 @@ pub type sideColumn = {
   parts: array<(int, string)>,
 }
 
-// The guides for readers of another language: `from-<language>.md`.
-let fromGuides = (guides: array<Content.page>): array<Content.page> =>
+/** The guides for readers of another language: `from-<language>.md`. */
+pub let fromGuides = (guides: array<Content.page>): array<Content.page> =>
   guides->Array.filter(g => g.slug->String.startsWith("from-"))
+
+/** The guides about an area of the library: every other guide. */
+pub let areaGuides = (guides: array<Content.page>): array<Content.page> =>
+  guides->Array.filter(g => !g.slug->String.startsWith("from-"))
 
 /**
 The side column of everything under Learn, the same on each of its pages:
@@ -528,8 +532,12 @@ pub let learn = (
   )
 }
 
-/** `/guides`: the guides, each one about an area of the library. */
-pub let guides = (pages: array<Content.page>): Html.t =>
+/**
+`/guides`: the guides, each one about an area of the library. Those for
+readers of another language are under Learn.
+*/
+pub let guides = (all: array<Content.page>): Html.t => {
+  let pages = areaGuides(all)
   Layout.page(
     ~title="Guides",
     ~side=contentSide(Content.Guides, pages),
@@ -540,6 +548,7 @@ pub let guides = (pages: array<Content.page>): Html.t =>
       contentList(Content.Guides, pages),
     ],
   )
+}
 
 /** `/learn/project`: the steps of the guided project. */
 pub let project = (

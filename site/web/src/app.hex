@@ -57,8 +57,17 @@ let contentPage = (
   } else {
     None
   }
+  // A guide stands among the guides of its kind: an area of the library, or
+  // a language the reader comes from.
+  let beside = if group != Content.Guides {
+    pages
+  } else if String.startsWith(slug, "from-") {
+    Pages.fromGuides(pages)
+  } else {
+    Pages.areaGuides(pages)
+  }
   switch Content.find(pages, slug) {
-  | Some(found) => page(Pages.contentPage(api, group, pages, found, ~around))
+  | Some(found) => page(Pages.contentPage(api, group, beside, found, ~around))
   | None => notFound()
   }
 }
