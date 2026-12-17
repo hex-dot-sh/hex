@@ -282,7 +282,8 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   removed", dihitung `src/changes.hex` (baris yang tidak ada di versi
   langkah sebelumnya, lewat urutan bersama terpanjang). Langkah pertama
   tanpa keterangan. Sumber tetap salinan persis (D305); tanpa skrip.
-  Editor belum bernomor baris, jadi pembaca menghitung sendiri.
+  Setiap editor bernomor baris di tepi kiri (2026-12-17), tetap di
+  tempat saat baris panjang digeser, dan mengikuti teks yang diketik.
 
 - [x] **LRN26: Deriving, derive buatan sendiri, dan kode Rust.**
   Selesai 2026-12-16, diminta Damaera. Tiga pelajaran baru di "Bigger

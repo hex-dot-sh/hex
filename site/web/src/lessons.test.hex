@@ -271,6 +271,12 @@ let testALessonHasItsSideContentsAndNeighbours = () => {
     )
     Test.equal(html->String.includes(`<textarea class="run-code"`), true)
     Test.equal(html->String.includes(">let x = 1\n</textarea>"), true)
+    // Its one line is numbered; the empty line after it is not.
+    Test.equal(
+      html
+      ->String.includes(`<div class="run-lines" aria-hidden="true">1</div>`),
+      true,
+    )
     // Before and after.
     Test.equal(
       html

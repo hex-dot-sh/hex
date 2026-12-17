@@ -261,6 +261,22 @@
     fresh.appendChild(document.createTextNode("\n"));
     view.textContent = "";
     view.appendChild(fresh);
+    number(area);
+  }
+
+  // The numbers at the left of an editor, one for each line of its text.
+  function number(area) {
+    var edit = area.parentNode ? area.parentNode.parentNode : null;
+    var lines = edit ? edit.querySelector(".run-lines") : null;
+    if (!lines) return;
+    var count = area.value.split("\n").length;
+    // The empty line after a last line break is not a line.
+    if (count > 1 && /\n$/.test(area.value)) count--;
+    if (lines.getAttribute("data-count") === String(count)) return;
+    var text = [];
+    for (var i = 1; i <= count; i++) text.push(i);
+    lines.textContent = text.join("\n");
+    lines.setAttribute("data-count", String(count));
   }
 
   // With the script the editor is over the coloured code.

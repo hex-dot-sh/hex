@@ -89,6 +89,7 @@
 <button class="au-btn au-btn--outline au-btn--s run" type="button">Run</button>
 </div>
 <div class="run-edit">
+<div class="run-lines" aria-hidden="true">1</div>
 <div class="run-layer">
 <pre class="run-view" aria-hidden="true">
 <code>
@@ -129,6 +130,7 @@
 <button class="au-btn au-btn--outline au-btn--s run" type="button">Run</button>
 </div>
 <div class="run-edit">
+<div class="run-lines" aria-hidden="true">1</div>
 <div class="run-layer">
 <pre class="run-view" aria-hidden="true">
 <code>

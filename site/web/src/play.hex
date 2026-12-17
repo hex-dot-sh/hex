@@ -9,6 +9,22 @@ let rowsOf = (code: string): int => {
   if n < 6 { 6 } else if n > 28 { 28 } else { n }
 }
 
+/**
+The numbers `1` to the last line of `code`, one a line. The empty line
+after a last line break is not a line.
+*/
+pub let lineNumbers = (code: string): string => {
+  let parts = Array.length(String.split(code, "\n"))
+  let last = if parts > 1 && String.endsWith(code, "\n") {
+    parts - 1
+  } else {
+    parts
+  }
+  let mut out = []
+  for i in 1 to last { out->Array.push(Int.toString(i)) }
+  Array.join(out, "\n")
+}
+
 let runButton = () =>
   button(
     [class("au-btn au-btn--outline au-btn--s run"), type_("button")],
@@ -19,7 +35,8 @@ let runButton = () =>
 An editor for `code`, labelled with `path`. `mode` is `run` or `expr`.
 `group` ties several editors into one program; empty means this editor is
 the whole program. `caption` is the line under it, or none. `note` is the
-line above the code that says what a step changed (D346), or none.
+line above the code that says what a step changed (D346), or none. The
+lines are numbered at the left, so that line can be found.
 */
 pub let editor = (
   ~mode: string,
@@ -51,6 +68,10 @@ pub let editor = (
     div(
       [class("run-edit")],
       [
+        div(
+          [class("run-lines"), aria("hidden", "true")],
+          [text(lineNumbers(code))],
+        ),
         div(
           [class("run-layer")],
           [

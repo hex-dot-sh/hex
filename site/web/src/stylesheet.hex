@@ -459,27 +459,50 @@ let play = (): array<Html.Css.rule> => [
   rule(
     Class("run-edit"),
     {
+      display: Display.Flex,
       borderRadius: Aurelle.Tokens.radiusS,
       backgroundColor: Var("fill"),
       overflow: Overflow.Auto,
       maxHeight: Rem(40.0),
     },
   ),
+  // The line numbers stay at the left when a long line is scrolled. The
+  // fill is see-through, so they have the page under it: the code does
+  // not show behind them.
+  rule(
+    Class("run-lines"),
+    {
+      position: Position.Sticky,
+      left: Zero,
+      flexShrink: 0.0,
+      minWidth: Raw("2ch"),
+      padding: Raw("12px 8px 12px 12px"),
+      zIndex: 1,
+      color: Var("ink-tertiary"),
+      fontFamily: Aurelle.Tokens.mono,
+      fontSize: Aurelle.Tokens.bodyS,
+      lineHeight: 1.5,
+      textAlign: TextAlign.Right,
+      whiteSpace: WhiteSpace.Pre,
+    }
+    ->unsafe("letter-spacing", "0")
+    ->unsafe("user-select", "none")
+    ->unsafe("-webkit-user-select", "none")
+    ->unsafe(
+      "background",
+      "linear-gradient(var(--fill), var(--fill)), var(--bg)",
+    ),
+  ),
   rule(
     Class("run-layer"),
-    {
-      position: Position.Relative,
-      display: Display.InlineBlock,
-      minWidth: Percent(100.0),
-      verticalAlign: VerticalAlign.Top,
-    },
+    {position: Position.Relative, flexGrow: 1.0, flexShrink: 0.0},
   ),
   rule(
     Class("run-edit")->descendant(Pre->dot("run-view")),
     {
       display: Display.Block,
       margin: Zero,
-      padding: Px(12),
+      padding: Raw("12px 12px 12px 4px"),
       borderWidth: Zero,
       borderRadius: Zero,
       backgroundColor: Transparent,
@@ -510,7 +533,7 @@ let play = (): array<Html.Css.rule> => [
       width: Percent(100.0),
       height: Percent(100.0),
       margin: Zero,
-      padding: Px(12),
+      padding: Raw("12px 12px 12px 4px"),
       borderWidth: Zero,
       backgroundColor: Transparent,
       color: Transparent,
