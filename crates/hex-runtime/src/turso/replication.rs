@@ -807,7 +807,8 @@ pub(crate) enum Message {
         seed: Option<u32>,
         bytes: Vec<u8>,
     },
-    /// Writer: where its log is, when it has nothing to send.
+    /// Writer: the replica has been sent the whole log up to here, which
+    /// is where the writer is, or was a moment ago.
     At {
         generation: u64,
         offset: u64,
@@ -1025,7 +1026,70 @@ pub(crate) struct Serving {
     /// Opens a transaction that holds off checkpoints, and closes it when
     /// dropped.
     pub(crate) hold: Box<dyn Fn() -> io::Result<Box<dyn Send>> + Send + Sync>,
+    /// The replicas connected, by a number of their connection's: their
+    /// address, and how far they have been sent the log (T434).
+    pub(crate) replicas: Mutex<BTreeMap<u64, Sent>>,
 }
+
+/// A replica's address, and how far it has been sent the log.
+pub(crate) type Sent = (SocketAddr, Option<(u64, u64)>);
+
+/// An offset in a generation as positions compare it: one inside the
+/// header is the generation's start.
+pub(crate) fn settled(offset: u64) -> u64 {
+    if offset <= HEADER {
+        0
+    } else {
+        offset
+    }
+}
+
+impl Serving {
+    pub(crate) fn new(
+        log: Arc<Log>,
+        token: String,
+        tls: Option<Arc<ServerConfig>>,
+        hold: Box<dyn Fn() -> io::Result<Box<dyn Send>> + Send + Sync>,
+    ) -> Serving {
+        Serving {
+            log,
+            token,
+            tls,
+            hold,
+            replicas: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// The replicas connected, and how far each has been sent the log.
+    pub(crate) fn replicas(&self) -> Vec<Sent> {
+        let replicas = self.replicas.lock().unwrap_or_else(|e| e.into_inner());
+        replicas.values().copied().collect()
+    }
+
+    fn note(&self, number: u64, at: Option<(u64, u64)>) {
+        let mut replicas = self.replicas.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = replicas.get_mut(&number) {
+            entry.1 = at.map(|(g, o)| (g, settled(o)));
+        }
+    }
+}
+
+/// A replica's entry in [`Serving::replicas`], removed when its connection
+/// ends.
+struct Connected<'a> {
+    serving: &'a Serving,
+    number: u64,
+}
+
+impl Drop for Connected<'_> {
+    fn drop(&mut self) {
+        let mut replicas = (self.serving.replicas.lock()).unwrap_or_else(|e| e.into_inner());
+        replicas.remove(&self.number);
+    }
+}
+
+/// Numbers the connections of replicas.
+static CONNECTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Listens on `listen`, at once, so that an address in use is the
 /// caller's error; the replicas are served once [`serve`] runs.
@@ -1066,15 +1130,23 @@ pub(crate) fn serve(listener: TcpListener, serving: Arc<Serving>) -> io::Result<
     Ok(at)
 }
 
-/// Ends the thread that accepts: it is woken by a connection of its own.
-pub(crate) fn stop(log: &Log, at: SocketAddr) {
+/// Ends the thread that accepts, which is woken by a connection of its
+/// own, and waits up to 5 s for the replicas to be sent what is left of
+/// the log.
+pub(crate) fn stop(log: &Log, at: SocketAddr, serving: Option<&Serving>) {
     log.stopped.store(true, Ordering::SeqCst);
     log.changed.notify_all();
     let _ = TcpStream::connect_timeout(&at, Duration::from_secs(1));
+    let Some(serving) = serving else { return };
+    let start = std::time::Instant::now();
+    while !serving.replicas().is_empty() && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn serve_one(tcp: TcpStream, serving: &Serving) -> io::Result<()> {
     tcp.set_nodelay(true)?;
+    let peer = tcp.peer_addr()?;
     // The greeting and the proof come at once, or not at all.
     tcp.set_read_timeout(Some(Duration::from_secs(10)))?;
     tcp.set_write_timeout(Some(Duration::from_secs(30)))?;
@@ -1118,16 +1190,24 @@ fn serve_one(tcp: TcpStream, serving: &Serving) -> io::Result<()> {
         Some((writer, generation, offset)) if writer == log.id => Some((generation, offset)),
         _ => None,
     };
+    let number = CONNECTIONS.fetch_add(1, Ordering::SeqCst);
+    (serving.replicas.lock().unwrap_or_else(|e| e.into_inner())).insert(number, (peer, at));
+    let _connected = Connected { serving, number };
     // Whether the replica follows: once it has been sent something, a
     // position the writer no longer has ends the connection rather than
     // sending a copy.
     let mut following = false;
     loop {
         if log.stopped.load(Ordering::SeqCst) {
+            // Stopped: what is left of the log goes first (D334 (i)).
+            if let Some((generation, offset)) = at {
+                return send_rest(&mut stream, log, generation, offset);
+            }
             return Ok(());
         }
         let Some((generation, offset)) = at else {
             at = Some(send_copy(&mut stream, serving)?);
+            serving.note(number, at);
             following = true;
             continue;
         };
@@ -1149,14 +1229,29 @@ fn serve_one(tcp: TcpStream, serving: &Serving) -> io::Result<()> {
                     },
                 )?;
                 at = Some((generation, end));
+                serving.note(number, at);
                 following = true;
             }
-            Piece::Next => at = Some((generation + 1, 0)),
+            // A generation ended: the replica has it all, and is told at
+            // once, so that it is as far as the writer (T434).
+            Piece::Next => {
+                at = Some((generation + 1, 0));
+                serving.note(number, at);
+                send(
+                    &mut stream,
+                    &Message::At {
+                        generation: generation + 1,
+                        offset: 0,
+                    },
+                )?;
+            }
             Piece::Wait => {
                 following = true;
                 log.wait(generation, offset, BEAT);
                 if matches!(log.read(generation, offset)?, Piece::Wait) {
-                    let (generation, offset) = log.position();
+                    // Everything up to here was sent: the replica is as
+                    // far as the writer was when it read.
+                    let offset = settled(offset);
                     send(&mut stream, &Message::At { generation, offset })?;
                 }
             }
@@ -1172,6 +1267,44 @@ fn serve_one(tcp: TcpStream, serving: &Serving) -> io::Result<()> {
                 return Ok(());
             }
             Piece::Gone => at = None,
+        }
+    }
+}
+
+/// Sends the log from `(generation, offset)` to where it is synced, and
+/// where that is, when the writer stops.
+fn send_rest(
+    stream: &mut Box<dyn Stream>,
+    log: &Log,
+    mut generation: u64,
+    mut offset: u64,
+) -> io::Result<()> {
+    loop {
+        match log.read(generation, offset)? {
+            Piece::Frames {
+                generation: g,
+                start,
+                bytes,
+                seed,
+            } => {
+                offset = start + bytes.len() as u64;
+                generation = g;
+                send(
+                    stream,
+                    &Message::Frames {
+                        generation,
+                        start,
+                        seed,
+                        bytes,
+                    },
+                )?;
+            }
+            Piece::Next => (generation, offset) = (generation + 1, 0),
+            Piece::Wait => {
+                let offset = settled(offset);
+                return send(stream, &Message::At { generation, offset });
+            }
+            Piece::Gone => return Ok(()),
         }
     }
 }

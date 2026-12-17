@@ -245,6 +245,8 @@ struct Shared {
 struct Writer {
     log: Arc<Log>,
     at: std::net::SocketAddr,
+    /// What it serves, once it does: the replicas connected.
+    serving: Option<Arc<Serving>>,
 }
 
 fn take_writer(shared: &Shared) -> Result<(), Failure> {
@@ -909,6 +911,7 @@ fn open(url: &str, mvcc: bool, role: Option<Role>) -> Result<Database, Failure> 
         shared.writer = Some(Writer {
             log: log.clone(),
             at: std::net::SocketAddr::from(([0, 0, 0, 0], 0)),
+            serving: None,
         });
     }
     // The first connection sets the mode, which the file keeps: a file in
@@ -933,20 +936,25 @@ fn open(url: &str, mvcc: bool, role: Option<Role>) -> Result<Database, Failure> 
             // replica copies, before any replica is served.
             (first.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")).map_err(failure)?;
         }
-        let database = shared.database.clone();
-        let serving = Serving {
-            log: log.clone(),
-            token: wanted.token,
-            tls: wanted.tls,
-            hold: Box::new(move || {
+        // Weak: the threads that serve replicas do not keep the file open
+        // once the program closes the database.
+        let database = Arc::downgrade(&shared.database);
+        let serving = Arc::new(Serving::new(
+            log.clone(),
+            wanted.token,
+            wanted.tls,
+            Box::new(move || {
+                let database = (database.upgrade())
+                    .ok_or_else(|| std::io::Error::other("the database is closed"))?;
                 let held = hold(&database).map_err(std::io::Error::other)?;
                 Ok(Box::new(held) as Box<dyn Send>)
             }),
-        };
-        let at = replication::serve(listener, Arc::new(serving))
+        ));
+        let at = replication::serve(listener, serving.clone())
             .map_err(|e| refused(format!("the writer of {path} cannot serve: {e}")))?;
         if let Some(writer) = &mut shared.writer {
             writer.at = at;
+            writer.serving = Some(serving);
         }
     }
     shared
@@ -1087,6 +1095,8 @@ fn open_replica(path: &str, follow: Box<Follow>) -> Result<Database, Failure> {
     }) = first
     {
         replica::apply(&follow, &database, generation, start, seed, &bytes).map_err(refused)?;
+    } else if let Some(replication::Message::At { generation, offset }) = first {
+        follow.state().writer_at = Some((generation, replication::settled(offset)));
     }
     if stream.is_some() {
         follow.mark_connected();
@@ -1162,6 +1172,215 @@ pub fn turso_wait_migrations(
     }
 }
 
+// The replication of a database, as `lib/hex/Turso.hex` asks for it
+// (T434): a `Turso.t` is `Sql`'s record of functions, so `Turso.position`,
+// `waitFor` and `replication` run these statements, which Turso never
+// sees.
+
+/// The position of a database as text: the writer's id, the generation
+/// and the offset, `.` between them; the id is empty without replication.
+fn position_text(at: Option<replica::Place>) -> (String, i64, i64) {
+    match at {
+        Some((writer, generation, offset)) => {
+            (replication::hex(&writer), generation as i64, offset as i64)
+        }
+        None => (String::new(), 0, 0),
+    }
+}
+
+/// How far the database is: on the writer what it has committed, on a
+/// replica what it has applied.
+fn position_of(shared: &Shared) -> Option<replica::Place> {
+    if let Some(writer) = &shared.writer {
+        let (generation, offset) = writer.log.position();
+        return Some((writer.log.id, generation, replication::settled(offset)));
+    }
+    shared.follow.as_ref().and_then(|f| f.position())
+}
+
+fn texts(columns: &[&str], rows: Vec<Vec<Value>>) -> Answer {
+    Answer {
+        columns: columns.iter().map(|c| c.to_string()).collect(),
+        rows,
+        changed: 0,
+        inserted: None,
+    }
+}
+
+/// Waits until the database is at `wanted` (the text of a position), for
+/// up to `ms` milliseconds.
+fn wait_for(shared: &Shared, wanted: &str, ms: i64) -> Result<Answer, Failure> {
+    let done = Ok(texts(&[], Vec::new()));
+    let parts: Vec<&str> = wanted.split('.').collect();
+    let parsed = match parts.as_slice() {
+        [id, g, o] => (id.parse::<String>().ok())
+            .zip(g.parse::<u64>().ok())
+            .zip(o.parse::<u64>().ok())
+            .map(|((id, g), o)| (id, g, o)),
+        _ => None,
+    };
+    let Some((id, generation, offset)) = parsed else {
+        return Err(refused(format!(
+            "\"{wanted}\" is not a position of a Turso database"
+        )));
+    };
+    let wanted_at = (generation, replication::settled(offset));
+    if let Some(writer) = &shared.writer {
+        if id == replication::hex(&writer.log.id) || id.is_empty() {
+            return done;
+        }
+        return Err(refused(
+            "the position is another writer's: this database is the writer of its own log".into(),
+        ));
+    }
+    let Some(follow) = &shared.follow else {
+        return done;
+    };
+    if id.is_empty() {
+        return done;
+    }
+    let limit = Duration::from_millis(ms.max(0) as u64);
+    let start = std::time::Instant::now();
+    loop {
+        let at = follow.position();
+        if let Some((writer, g, o)) = at {
+            if replication::hex(&writer) != id {
+                return Err(refused(format!(
+                    "the position is another writer's than the one this replica follows, at {}",
+                    follow.writer
+                )));
+            }
+            if (g, o) >= wanted_at {
+                return done;
+            }
+        }
+        let left = limit.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            let (_, g, o) = position_text(at);
+            return Err(refused(format!(
+                "the replica of {} is at {g}.{o}, and did not reach {generation}.{offset} \
+                 within {ms} ms",
+                follow.writer
+            )));
+        }
+        let state = follow.state();
+        let _ = follow
+            .changed
+            .wait_timeout(state, left.min(Duration::from_millis(100)));
+    }
+}
+
+/// The replication of a database: one row, or none without replication.
+fn status(shared: &Shared) -> Answer {
+    let columns = [
+        "role",
+        "writer",
+        "generation",
+        "offset",
+        "address",
+        "connected",
+        "writer_generation",
+        "writer_offset",
+        "heard_ms",
+        "stopped",
+    ];
+    let (id, generation, offset) = position_text(position_of(shared));
+    let row = |role: &str,
+               address: String,
+               connected: bool,
+               writer_at: Option<(u64, u64)>,
+               heard: Option<i64>,
+               stopped: Option<String>| {
+        let int = |n: Option<i64>| n.map_or(Value::Null, Value::Int);
+        vec![
+            Value::Text(role.into()),
+            Value::Text(id.clone()),
+            Value::Int(generation),
+            Value::Int(offset),
+            Value::Text(address),
+            Value::Int(connected as i64),
+            int(writer_at.map(|(g, _)| g as i64)),
+            int(writer_at.map(|(_, o)| o as i64)),
+            int(heard),
+            stopped.map_or(Value::Null, Value::Text),
+        ]
+    };
+    if let Some(writer) = &shared.writer {
+        let (g, o) = writer.log.position();
+        let at = Some((g, replication::settled(o)));
+        return texts(
+            &columns,
+            vec![row(
+                "writer",
+                writer.at.to_string(),
+                true,
+                at,
+                Some(0),
+                None,
+            )],
+        );
+    }
+    if let Some(follow) = &shared.follow {
+        let state = follow.state();
+        let heard = state.heard.map(|t| t.elapsed().as_millis() as i64);
+        let r = row(
+            "replica",
+            follow.writer.clone(),
+            state.connected,
+            state.writer_at,
+            heard,
+            state.stopped_because.clone(),
+        );
+        return texts(&columns, vec![r]);
+    }
+    texts(&columns, Vec::new())
+}
+
+/// The replicas connected to a writer, and how far each has been sent.
+fn replicas(shared: &Shared) -> Answer {
+    let serving = shared.writer.as_ref().and_then(|w| w.serving.as_ref());
+    let rows = (serving
+        .map(|s| s.replicas())
+        .unwrap_or_default()
+        .into_iter())
+    .map(|(address, at)| {
+        let (g, o) = at.unwrap_or((0, 0));
+        vec![
+            Value::Text(address.to_string()),
+            Value::Int(g as i64),
+            Value::Int(o as i64),
+        ]
+    })
+    .collect();
+    texts(&["address", "generation", "offset"], rows)
+}
+
+/// The statements of replication, or `None` for any other.
+fn replication_statement(
+    shared: &Shared,
+    sql: &str,
+    args: &[Value],
+) -> Option<Result<Answer, Failure>> {
+    Some(match sql {
+        "PRAGMA hex_position" => {
+            let (id, g, o) = position_text(position_of(shared));
+            Ok(texts(
+                &["writer", "generation", "offset"],
+                vec![vec![Value::Text(id), Value::Int(g), Value::Int(o)]],
+            ))
+        }
+        "PRAGMA hex_wait_for" => match args {
+            [Value::Text(wanted), Value::Int(ms)] => wait_for(shared, wanted, *ms),
+            _ => Err(refused(
+                "hex_wait_for takes a position and milliseconds".into(),
+            )),
+        },
+        "PRAGMA hex_replication" => Ok(status(shared)),
+        "PRAGMA hex_replicas" => Ok(replicas(shared)),
+        _ => return None,
+    })
+}
+
 /// Runs one statement with positional `args`, and `named` values for the
 /// `:name`, `@name` or `$name` placeholders in `names`.
 #[export(blocking)]
@@ -1172,6 +1391,9 @@ pub fn turso_execute(
     names: Vec<String>,
     named: Vec<Value>,
 ) -> Result<Answer, Failure> {
+    if let Some(answer) = replication_statement(&db.shared, &sql, &args) {
+        return answer;
+    }
     let params = bound(&sql, args, names, named)?;
     let mut connection = lend(&db.shared)?;
     let answer = run_outside(&db.shared, &mut connection, &sql, params);
@@ -1276,6 +1498,9 @@ pub fn turso_tx_execute(
     names: Vec<String>,
     named: Vec<Value>,
 ) -> Result<Answer, Failure> {
+    if let Some(answer) = replication_statement(&tx.shared, &sql, &args) {
+        return answer;
+    }
     let params = bound(&sql, args, names, named)?;
     within(tx, |connection| run(connection, &sql, params))
 }
@@ -1357,14 +1582,15 @@ pub fn turso_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
     done.map(|()| 0)
 }
 
-/// Closes the idle connections; the others close when they come back.
-#[export]
+/// Closes the idle connections; the others close when they come back. A
+/// writer first sends its replicas what is left of its log.
+#[export(blocking)]
 pub fn turso_close(db: &Database) -> i64 {
     let mut idle = db.shared.idle.lock().unwrap_or_else(|e| e.into_inner());
     db.shared.closed.store(true, Ordering::SeqCst);
     idle.clear();
     if let Some(writer) = &db.shared.writer {
-        replication::stop(&writer.log, writer.at);
+        replication::stop(&writer.log, writer.at, writer.serving.as_deref());
     }
     if let Some(follow) = &db.shared.follow {
         follow.stop();

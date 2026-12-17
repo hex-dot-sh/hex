@@ -2346,7 +2346,7 @@ Damaera 2026-12-05).
     (`HEX_REQUIRE_TEXTMATE=1`); `cargo fmt`, `cargo clippy --all-targets`
     bersih; `bench/check.sh --stats-only` tanpa regresi. Linux arm64
     `--quick` belum (Docker masih rusak, lihat T432).
-- [ ] **T434: Posisi, status dan gagal** (D334 (g), (h), (i)).
+- [x] **T434: Posisi, status dan gagal** (D334 (g), (h), (i)).
   `Turso.position`, `Turso.Position.toString` dan `fromString`,
   `Turso.waitFor(db, position, ~timeout)`; isinya id penulis dan
   `commit_ts` frame, sesudah diperiksa bahwa `commit_ts` naik terus
@@ -2363,6 +2363,44 @@ Damaera 2026-12-05).
   sungguhan; tidak ada baris yang hilang atau ganda sesudah menyambung
   lagi; `waitFor` sesudah tulis di penulis. Cek Linux penuh di akhir
   fase (D47).
+  - **Catatan hasil (2026-12-17):** rinciannya di D350 (terbuka,
+    usulannya dipakai). Posisi adalah id penulis, generasi dan offset,
+    bukan `commit_ts`: generasi sudah disimpan penulis dan naik di setiap
+    checkpoint, jadi ini "penghitung sendiri" D334 (g), dan posisi
+    penulis dan replica langsung bisa dibandingkan. Teksnya
+    `<id>.<generasi>.<offset>`. Pesan `At` penulis sekarang berarti
+    "semua log sampai sini sudah dikirim" (sebelumnya posisi penulis saat
+    itu, yang bisa di depan apa yang dikirim), dan dikirim segera saat
+    generasi berganti, jadi `waitFor` posisi penulis sesudah checkpoint
+    tidak menunggu detak 1 s. `Turso.position`, `waitFor` dan
+    `replication` sampai ke runtime lewat `PRAGMA hex_position`,
+    `hex_wait_for`, `hex_replication` dan `hex_replicas`, yang dicegat
+    `turso_execute` sebelum Turso. Penulis mencatat replica yang
+    tersambung dan sejauh mana dikirimi. Penulis yang ditutup
+    (`Sql.close`) mengirim sisa lognya ke tiap replica dulu, dan `close`
+    menunggunya sampai 5 s (`turso_close` jadi `blocking`); fungsi yang
+    menahan checkpoint memegang database lewat `Weak`, jadi thread
+    replica tidak menahan file sesudah `close`.
+  - **Test:** `turso/replica/fails.rs` (8): `waitFor` sesudah tiap tulis
+    dan sesudah checkpoint (di bawah 500 ms), waktu habis, posisi penulis
+    lain di kedua sisi, status kedua sisi dan daftar replica; penulis
+    ditutup lalu dibuka lagi di alamat yang sama, replica membaca selama
+    itu dan menyambung lagi; replica yang tertinggal melewati `keep` (0)
+    berhenti dengan alasannya dan mengambil salinan saat dinyalakan
+    lagi; penulis lain di alamat yang sama tidak diikuti, dan diikuti
+    dari salinan sesudah nyala ulang; frame yang checksum-nya salah atau
+    terpotong ditolak tanpa mengubah baris atau tempat; penulis di
+    proses sendiri dibunuh `kill -9` dua kali sambil menulis dan
+    dinyalakan lagi, dan replica berakhir dengan semua barisnya, tidak
+    ada yang ganda (`count`, `sum`); penulis yang ditutup mengirim
+    sisanya. Program Hex di `db.rs` memakai `position`,
+    `Position.toString`/`fromString`, `waitFor` dan `replication`.
+  - **Verifikasi:** `cargo test` penuh di macOS lolos
+    (`HEX_REQUIRE_TEXTMATE=1`; satu kegagalan, `pub module Position`
+    tanpa doc, diperbaiki dan test-nya diulang); `cargo fmt`, `cargo
+    clippy --all-targets` bersih; `bench/check.sh --stats-only` tanpa
+    regresi. Linux arm64 `--quick` belum (Docker masih rusak); cek Linux
+    penuh F7 di akhir fase.
 
 ### F7b. Dukungan editor diterbitkan (D314)
 

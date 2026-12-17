@@ -11,14 +11,14 @@ use crate::turso::{
     turso_open_replica, turso_open_writer, turso_tx_execute, turso_wait_migrations, Database,
 };
 
-fn folder(name: &str) -> PathBuf {
+pub(super) fn folder(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("hex-replica-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-fn writer(path: &Path) -> Database {
+pub(super) fn writer(path: &Path) -> Database {
     turso_open_writer(
         format!("file:{}", path.display()),
         "127.0.0.1:0".into(),
@@ -28,11 +28,11 @@ fn writer(path: &Path) -> Database {
     .unwrap_or_else(|f| panic!("{}", f.message))
 }
 
-fn address(db: &Database) -> String {
+pub(super) fn address(db: &Database) -> String {
     db.shared.writer.as_ref().unwrap().at.to_string()
 }
 
-fn replica_of(path: &Path, writer: &str) -> Result<Database, Failure> {
+pub(super) fn replica_of(path: &Path, writer: &str) -> Result<Database, Failure> {
     turso_open_replica(
         format!("file:{}", path.display()),
         writer.into(),
@@ -43,20 +43,20 @@ fn replica_of(path: &Path, writer: &str) -> Result<Database, Failure> {
     )
 }
 
-fn replica(path: &Path, writer: &Database) -> Database {
+pub(super) fn replica(path: &Path, writer: &Database) -> Database {
     replica_of(path, &address(writer)).unwrap_or_else(|f| panic!("{}", f.message))
 }
 
-fn many(db: &Database, sql: &str) {
+pub(super) fn many(db: &Database, sql: &str) {
     turso_execute_multiple(db, sql.into()).unwrap_or_else(|f| panic!("{sql}: {}", f.message));
 }
 
-fn ok(db: &Database, sql: &str) {
+pub(super) fn ok(db: &Database, sql: &str) {
     turso_execute(db, sql.into(), vec![], vec![], vec![])
         .unwrap_or_else(|f| panic!("{sql}: {}", f.message));
 }
 
-fn rows(db: &Database, sql: &str) -> String {
+pub(super) fn rows(db: &Database, sql: &str) -> String {
     let answer = turso_execute(db, sql.into(), vec![], vec![], vec![])
         .unwrap_or_else(|f| panic!("{sql}: {}", f.message));
     format!(
@@ -69,7 +69,7 @@ fn rows(db: &Database, sql: &str) -> String {
     )
 }
 
-fn show(v: &Value) -> String {
+pub(super) fn show(v: &Value) -> String {
     match v {
         Value::Null => "null".into(),
         Value::Int(n) => n.to_string(),
@@ -80,7 +80,7 @@ fn show(v: &Value) -> String {
 }
 
 /// Waits until the replica has applied all the writer has synced.
-fn caught_up(replica: &Database, writer: &Database) {
+pub(super) fn caught_up(replica: &Database, writer: &Database) {
     let follow = replica.shared.follow.as_ref().unwrap();
     let log = writer.shared.writer.as_ref().unwrap().log.clone();
     let start = Instant::now();
@@ -102,7 +102,7 @@ fn caught_up(replica: &Database, writer: &Database) {
     }
 }
 
-fn close(db: Database) {
+pub(super) fn close(db: Database) {
     turso_close(&db);
     drop(db);
 }

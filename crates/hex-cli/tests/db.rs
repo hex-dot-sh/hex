@@ -419,15 +419,31 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
   )
   Console.log(`writer: ${ran->Result.isOk}, replica: ${waited->Result.isOk}`)
   let _ = writer->Query.run(Query.insert(Tenant.projects, {title: "ana"}))?
-  // The rows come a moment later.
-  let mut seen = titles(replica)?
-  let mut tries = 0
-  while Array.length(seen) < 2 && tries < 200 {
-    Task.sleep(~ms=10)
-    seen = titles(replica)?
-    tries = tries + 1
+  // Read after write: the position the writer gives, through text as a
+  // cookie carries it, is waited for on the replica (T434).
+  let cookie = Turso.Position.toString(Turso.position(writer))
+  let Some(at) = Turso.Position.fromString(cookie) else {
+    return Error(Sql.Connection(`${cookie} is not a position`))
   }
-  Console.log(`replica reads: ${seen->Array.join(", ")}`)
+  replica->Turso.waitFor(at)?
+  Console.log(`replica reads: ${titles(replica)?->Array.join(", ")}`)
+  let same = Turso.Position.toString(Turso.position(replica)) == cookie
+  Console.log(`replica at the writer's position: ${same}`)
+  switch (Turso.replication(writer), Turso.replication(replica)) {
+  | (Some(w), Some(r)) => {
+    let roles = `${w.role == Turso.Writing}, ${r.role == Turso.Following}`
+    let connected = Array.length(w.replicas)
+    Console.log(`roles: ${roles}, replicas: ${connected}, connected: ${r.connected}`)
+    Console.log(`writer named: ${r.writer == `127.0.0.1:${port}`}`)
+  }
+  | _ => Console.log("no replication")
+  }
+  let ahead = Turso.Position.fromString(`${cookie->String.split(".")->Array.at(0)->Option.getOr("")}.99.0`)
+  switch ahead {
+  | Some(p) =>
+    Console.log(`ahead: ${replica->Turso.waitFor(p, ~timeout=Duration.milliseconds(50))->Result.isError}`)
+  | None => Console.log("ahead: no position")
+  }
   switch replica->Query.run(Query.insert(Tenant.projects, {title: "bo"})) {
   | Ok(_) => Console.log("replica wrote")
   | Error(Sql.Database({code, message})) => {
@@ -470,6 +486,10 @@ fn a_replica_waits_for_the_writers_migrations() {
         saas(dir.path(), &[&data.display().to_string()]),
         "writer: true, replica: true\n\
          replica reads: template, ana\n\
+         replica at the writer's position: true\n\
+         roles: true, true, replicas: 1, connected: true\n\
+         writer named: true\n\
+         ahead: true\n\
          replica refused: SQLITE_READONLY, names the writer: true\n\
          false\n"
     );

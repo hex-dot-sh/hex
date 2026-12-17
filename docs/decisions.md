@@ -193,6 +193,7 @@ Masih di sini (2026-11-14):
 | D347 | diputuskan | Damaera 2026-12-16, sesuai usulan; atribut `Validate` memberi `{check, bound}`, `self.moduleName` untuk nama komponen, `jsonschema` sebagai dev-dependency test (D330, T427) |
 | D348 | terbuka | rincian `Turso.Writer` yang tidak dijawab spec (T432, D334): `tls?: Tls.context` dan `keep?: int` sebagai field opsional; error `connect` sebagai `Sql.Connection`; file `app.db-replication/`; usulan sudah dipakai di T432, menunggu konfirmasi |
 | D349 | terbuka | rincian `Turso.Replica` yang tidak dijawab spec (T433, D334): `tls?: Turso.trust` (`{ca?, servername?}`, seperti `Tls.connect`); tempat replica di tabel `hex_replication` filenya; replica tanpa file dan tanpa penulis adalah `Error`, dengan file ia buka dan menyusul nanti; field opsional `migrated` di `Sql.t` untuk `Query.migrate`; usulan sudah dipakai di T433, menunggu konfirmasi |
+| D350 | terbuka | rincian posisi dan status replikasi Turso (T434, D334 (g), (h)): posisi adalah id penulis, generasi dan offset log, bukan `commit_ts`; teksnya `<id>.<generasi>.<offset>`; `waitFor` gagal sebagai `Sql.Connection`; `Turso.status` dengan peran `Writing` atau `Following`; fungsi `Turso` sampai ke runtime lewat pernyataan `PRAGMA hex_...` yang dicegat; usulan sudah dipakai di T434, menunggu konfirmasi |
 
 ---
 
@@ -13577,4 +13578,51 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   `fsync`, lalu file lama (termasuk `app.db-log`) dihapus dan salinan
   di-rename, sebelum Turso membuka filenya. Usulan: begitu.
 - **Status:** terbuka. Usulan (1) dan (b)–(e) sudah dipakai di T433
+  (menunggu konfirmasi Damaera).
+
+## [2026-12-17] D350. Posisi dan status replikasi Turso (T434, D334 (g), (h))
+- **Konteks:** D334 (g) menulis posisi sebagai "id penulis dan
+  `commit_ts` frame, sesudah diperiksa bahwa `commit_ts` naik terus
+  melewati checkpoint dan nyala ulang (kalau tidak: penghitung
+  sendiri)", dan (h) mendaftar isi `Turso.replication`, tanpa tipe dan
+  tanpa bentuk teks. `Turso.t` adalah record fungsi `Sql.t`, tanpa
+  pegangan ke database di runtime.
+- **(a) Isi posisi.**
+  - (1) Id penulis, generasi log dan offset di generasi itu: posisi yang
+    sudah dipakai kawat T432 untuk menyambung lagi. Naik terus karena
+    generasi disimpan di `app.db-replication/writer` dan naik di setiap
+    checkpoint yang ada isinya, juga sesudah `kill -9` (test
+    `a_writer_killed_goes_on`). Posisi penulis dan replica langsung bisa
+    dibandingkan, tanpa membaca isi frame.
+  - (2) `commit_ts` dari header frame: harus dibaca dari tiap frame di
+    kedua sisi, dan "naik terus melewati nyala ulang" tergantung pada
+    jam logis Turso yang tidak dijanjikan.
+  - **Usulan:** (1); ini "penghitung sendiri" dari D334 (g). Offset di
+    dalam header (56 byte) sama dengan awal generasi. Pesan `At` penulis
+    sekarang berarti "semua log sampai sini sudah dikirim": replica
+    yang menerimanya sejauh itu, juga di awal generasi baru sesudah
+    checkpoint, yang dikirim segera.
+- **(b) Teks.** `<id hex>.<generasi>.<offset>`; database tanpa replikasi
+  punya posisi `.0.0`, yang ditunggu `waitFor` tanpa menunggu.
+  `Turso.position` tipenya `opaque`. Usulan: begitu.
+- **(c) Gagal `waitFor`.** Waktu habis dan posisi penulis lain adalah
+  `Sql.Connection` dengan pesan yang menyebut posisi replica dan alamat
+  penulis; teks yang bukan posisi juga. Pilihan lain: `Sql.Database`
+  dengan kode sendiri (`HEX_REPLICATION`). Usulan: `Sql.Connection`,
+  seperti error lain dari jaringan replikasi.
+- **(d) `Turso.status`.** `{role, position, writer, connected,
+  writerPosition, heard, replicas, stopped}`; `role` adalah `Writing` atau
+  `Following` (nama `Writer` dan `Replica` sudah dipakai
+  `Turso.replication`); `heard` adalah `Duration.t` sejak penulis
+  terakhir terdengar; `replicas` daftar `{address, position}`; `stopped`
+  alasan replica berhenti mengikuti. Di penulis, `writer` adalah alamat
+  ia mendengarkan, `connected` selalu `true`. Usulan: begitu.
+- **(e) Jalan ke runtime.** `Turso.position`, `waitFor` dan
+  `replication` menjalankan `PRAGMA hex_position`, `hex_wait_for` dan
+  `hex_replication`/`hex_replicas` lewat `Sql.execute`; runtime
+  mencegatnya sebelum Turso (nama yang tidak dikenal Turso). Pilihan
+  lain: field opsional baru di `Sql.t` (seperti `migrated`, D349) untuk
+  tiap fungsi, yang membuat `Sql.t` tahu tentang replikasi. Usulan:
+  pernyataan yang dicegat; tidak terlihat di API.
+- **Status:** terbuka. Usulan (1) dan (b)–(e) sudah dipakai di T434
   (menunggu konfirmasi Damaera).

@@ -48,7 +48,7 @@ use turso_sync_engine::server_proto::{
 use turso_sync_engine::types::{Coro, DatabaseTapeOperation};
 
 use super::replication::{
-    greet, greeted, hex, proof, proves, receive, send, Message, Stream, HEADER,
+    greet, greeted, hex, proof, proves, receive, send, settled, Message, Stream, HEADER,
 };
 
 /// Where a replica is: the writer's id, a generation of its log, and an
@@ -93,7 +93,8 @@ pub(crate) struct Follow {
 pub(crate) struct FollowState {
     pub(crate) at: Option<Place>,
     pub(crate) connected: bool,
-    /// Where the writer last said it was, and when.
+    /// Where the writer last said it was, and when: the replica had been
+    /// sent its whole log up to there.
     pub(crate) writer_at: Option<(u64, u64)>,
     pub(crate) heard: Option<Instant>,
     /// Why the replica stopped following, when it did.
@@ -131,6 +132,18 @@ impl Follow {
     /// The replica reached its writer inside `connect`.
     pub(crate) fn mark_connected(&self) {
         self.heard(None);
+    }
+
+    /// How far the replica is: its place, or where the writer said it had
+    /// been sent everything, when that is further (T434).
+    pub(crate) fn position(&self) -> Option<Place> {
+        let state = self.state();
+        let (writer, generation, offset) = state.at?;
+        let mut at = (generation, settled(offset));
+        if let Some(sent) = state.writer_at {
+            at = at.max(sent);
+        }
+        Some((writer, at.0, at.1))
     }
 
     /// The message of a write refused on this replica.
@@ -511,7 +524,9 @@ fn run(follow: &Follow, database: &Arc<turso_core::Database>, mut stream: Option
                     follow.state().connected = false;
                 }
             },
-            Ok(Message::At { generation, offset }) => follow.heard(Some((generation, offset))),
+            Ok(Message::At { generation, offset }) => {
+                follow.heard(Some((generation, settled(offset))))
+            }
             Ok(Message::Refused(why)) => {
                 stop_following(follow, why);
                 return;
@@ -551,3 +566,6 @@ fn stop_following(follow: &Follow, why: String) {
 
 #[cfg(test)]
 mod follows;
+
+#[cfg(test)]
+mod fails;
