@@ -3279,6 +3279,110 @@ takes `?mode=ro` alone)
     );
 }
 
+const TURSO_WRITER: &str = r#"// The first port from 7391 at which `connect` listens.
+let writerAt = (
+  url: string,
+  writer: (int) => Turso.writer,
+): result<(Turso.t, int), Sql.sqlError> => {
+  for port in 7391 to 7490 {
+    switch Turso.connect(url, ~replication=Turso.Writer(writer(port))) {
+    | Ok(db) => return Ok((db, port))
+    | Error(e) if `${e}`->String.includes("in use") => ()
+    | Error(e) => return Error(e)
+    }
+  }
+  Error(Sql.Connection("no port free from 7391 to 7490"))
+}
+
+// The first bytes a writer sends, plain or over TLS.
+let greeting = (data: option<bytes>): string =>
+  switch data {
+  | Some(d) => {
+    let first = Bytes.toString(Bytes.slice(d, 0, 8))->Result.getOr("?")
+    `${first}, ${Bytes.length(d)} bytes`
+  }
+  | None => "nothing"
+  }
+
+pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
+  let dir = args[0]
+  let (db, port) = writerAt(
+    `file:${dir}/app.db`,
+    port => {listen: `127.0.0.1:${port}`, token: "secret"},
+  )?
+  db->Sql.executeMultiple("create table t (x); insert into t values (1)")?
+  let plain = switch Net.connect(~port) {
+  | Ok(socket) => greeting(Net.Socket.read(socket)->Result.getOr(None))
+  | Error(e) => Net.message(e)
+  }
+  Console.log(`plain: ${plain}`)
+  Console.log(db->Sql.execute("select count(*) from t", [])?.rows)
+  let context = switch Tls.fromFiles(args[1], args[2]) {
+  | Ok(c) => c
+  | Error(e) => return Error(Sql.Connection(Tls.message(e)))
+  }
+  let (_, tlsPort) = writerAt(
+    `file:${dir}/tls.db`,
+    port => {listen: `127.0.0.1:${port}`, token: "secret", tls: context, keep: 0},
+  )?
+  let ca = Fs.readText(args[3])->Result.getOr("")
+  let secured = switch Tls.connect(~host="localhost", ~port=tlsPort, ~ca) {
+  | Ok(socket) => greeting(Tls.Socket.read(socket)->Result.getOr(None))
+  | Error(e) => Tls.message(e)
+  }
+  Console.log(`tls: ${secured}`)
+  let role = Turso.Writer({listen: "127.0.0.1:0", token: "secret"})
+  Console.log(Turso.connect(`file:${dir}/wal.db`, ~mvcc=false, ~replication=role))
+  let empty = Turso.Writer({listen: "127.0.0.1:0", token: ""})
+  Console.log(Turso.connect(`file:${dir}/empty.db`, ~replication=empty))
+  Console.log(Turso.connect("sqlite::memory:", ~replication=role))
+  let taken = Turso.Writer({listen: `127.0.0.1:${port}`, token: "secret"})
+  switch Turso.connect(`file:${dir}/taken.db`, ~replication=taken) {
+  | Error(e) => Console.log(`taken: ${`${e}`->String.includes("cannot listen")}`)
+  | Ok(_) => Console.log("taken: listened twice")
+  }
+  Ok()
+}
+"#;
+
+#[test]
+fn turso_writer_from_hex() {
+    // T432 (D334 (c), (d)): `~replication=Turso.Writer(...)` opens the
+    // database as the writer of a replication, which listens at once and
+    // greets what connects, plain or over TLS with a `Tls.context`; a
+    // replication in WAL mode, with an empty token, in memory, or at an
+    // address in use is an `Error` from `connect`. What crosses the wire
+    // is tested in `turso/replication/writer.rs` of the runtime.
+    runtime();
+    let root = TempDir::new("turso-writer");
+    let tls = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tls");
+    let ran = run_app_with(
+        root.path(),
+        TURSO_WRITER,
+        &[],
+        &[
+            root.path().display().to_string(),
+            tls.join("server.pem").display().to_string(),
+            tls.join("server-key.pem").display().to_string(),
+            tls.join("ca.pem").display().to_string(),
+        ],
+    );
+    let dir = root.path().display();
+    assert_eq!(
+        ran,
+        format!(
+            "plain: HEXTURSO, 44 bytes
+[[Int(1)]]
+tls: HEXTURSO, 44 bytes
+Error(\"file:{dir}/wal.db\" cannot be replicated with ~mvcc=false: a replication is in MVCC mode)
+Error(the token of a replication is empty: give both sides the same secret)
+Error(\"sqlite::memory:\" cannot be replicated: the writer of a replication writes a file)
+taken: true
+"
+        )
+    );
+}
+
 #[test]
 fn turso_and_sqlite_write_the_same_rows() {
     // T247 (D198 P7): `Query` on a `Turso.t` writes SQLite's SQL. The

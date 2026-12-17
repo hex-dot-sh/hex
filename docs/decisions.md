@@ -191,6 +191,7 @@ Masih di sini (2026-11-14):
 | D345 | diputuskan | (a), Damaera 2026-12-12; `` \` `` dan `\$` sebagai escape di template string saja (T446) |
 | D346 | diputuskan | Damaera 2026-12-12, sesuai usulan; `Fs.embedText` dan `Fs.embedBytes`, 16 MiB per file (D326, T447) |
 | D347 | diputuskan | Damaera 2026-12-16, sesuai usulan; atribut `Validate` memberi `{check, bound}`, `self.moduleName` untuk nama komponen, `jsonschema` sebagai dev-dependency test (D330, T427) |
+| D348 | terbuka | rincian `Turso.Writer` yang tidak dijawab spec (T432, D334): `tls?: Tls.context` dan `keep?: int` sebagai field opsional; error `connect` sebagai `Sql.Connection`; file `app.db-replication/`; usulan sudah dipakai di T432, menunggu konfirmasi |
 
 ---
 
@@ -13495,3 +13496,39 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   Http.schema`), seperti `Http.request`.
 - **Status:** diputuskan (Damaera, 2026-12-16). Dibangun di T427
 
+## [2026-12-17] D348. Rincian `Turso.Writer` yang tidak dijawab spec (T432, D334)
+- **Konteks:** stdlib §6 menulis `Turso.Writer({listen: "0.0.0.0:7000",
+  token})`, "with `tls: Some(config)` in either role" dan "up to `keep`
+  bytes (64 MB unless given)", tanpa tipe `config` dan `keep`, dan tanpa
+  bentuk error `connect`. T432 membangun penulisnya; replica (T433)
+  memakai jawaban yang sama untuk sisinya.
+- **(a) Bentuk record.**
+  - (1) `type writer = {listen: string, token: string, tls?: Tls.context,
+    keep?: int}`: `tls` adalah konteks server yang sama dengan
+    `Tls.serve(~context)` (`Tls.createSecureContext` atau
+    `Tls.fromFiles`), ditulis `tls: context`; `keep` dalam byte. Contoh
+    spec `{listen, token}` tetap jalan. Teks spec "`tls: Some(config)`"
+    menjadi "`tls: context`".
+  - (2) `tls: option<Tls.context>` dan `keep: option<int>` sebagai field
+    wajib: contoh spec harus menulis `tls: None, keep: None`.
+  - (3) `tls` sebagai teks PEM (`{cert, key}`), tanpa `Tls.context`.
+  - **Usulan:** (1). Field opsional adalah cara Hex untuk "kalau
+    diberi" (reference §4), dan konteks TLS sudah punya tipenya.
+- **(b) Error `connect`.** `~replication` dengan `~mvcc=false`, dengan
+  `token` kosong, pada `sqlite::memory:` atau `?mode=ro`, dan alamat
+  `listen` yang tidak bisa dipakai (terpakai, tidak terbaca) adalah
+  `Sql.Connection` dengan pesan yang menyebut sebabnya, seperti file
+  yang dipegang program lain (D202). Usulan: begitu.
+- **(c) Varian `Turso.replication`.** Di T432 hanya `Writer(writer)`;
+  `Replica(replica)` ditambahkan T433 bersama perilakunya, supaya tidak
+  ada konstruktor yang belum jalan. Usulan: begitu.
+- **(d) Di disk.** Generasi log yang disimpan ada di folder
+  `app.db-replication/` di samping file (`<nomor>.log`, dan `writer`
+  berisi id penulis, generasi yang berjalan dan salt header-nya, supaya
+  penulis yang dinyalakan lagi mengenali lognya sendiri). Log yang
+  bukan milik penulis ini (ditulis tanpa replikasi atau oleh penulis
+  lain) tidak membawa nama tabel; penulis men-checkpoint-nya ke
+  `app.db` saat `connect`, sebelum melayani, jadi salinan replica
+  memuatnya. Usulan: begitu.
+- **Status:** terbuka. Usulan (1) dan (b)–(d) sudah dipakai di T432
+  (menunggu konfirmasi Damaera)

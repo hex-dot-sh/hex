@@ -1,7 +1,7 @@
 // Turso (stdlib §6, T247, D198, D201): Turso, SQLite written again in
 // Rust, as a `Sql.t<dialect>`, for transactions that write at once (MVCC,
 // `BEGIN CONCURRENT`). Experimental, as Turso is in beta. Turso itself is
-// in the runtime (`crates/hex-runtime/src/turso.rs`, the crate `turso`),
+// in the runtime (`crates/hex-runtime/src/turso.rs`, over `turso_core`),
 // and each call runs off the scheduler. Here the values are turned into
 // `Sql`'s, as `Sqlite` does. A program that does not name `Turso` carries
 // none of Turso's code.
@@ -32,6 +32,9 @@ module Native = {
   pub let beginMigration: database => result<transaction, failure>
   pub let close: database => i64
   pub let openAt: (string, i64) => result<database, failure>
+  pub type opened = result<database, failure>
+  pub let openWriter: (string, string, string, i64) => opened
+  pub let openWriterTls: (string, string, string, i64, Tls.context) => opened
   pub let execute: (database, string, values, names, values) => found
   pub let executeMultiple: (database, string) => result<i64, failure>
   pub let finish: (transaction, i64) => result<i64, failure>
@@ -147,6 +150,22 @@ let database = (db: Native.database): t => {
 }
 
 /**
+The writer of a replicated database (D334), as `~replication=Turso.Writer({listen, token})` names it: it listens at `listen` (`"0.0.0.0:7000"`) for the replicas, which prove `token`, a secret both sides are given, without sending it. With `tls` the connection is TLS, with that context as its server's; without it the rows cross the network as they are, which is for a private network. It keeps `keep` bytes of the log it has sent beside the file, 64 MB unless given, for replicas that come back.
+*/
+pub type writer = {
+  listen: string,
+  token: string,
+  tls?: Tls.context,
+  keep?: int,
+}
+
+/** The role of a database in a replication (D334): `Writer` for now. */
+pub type replication = Writer(writer)
+
+/** 64 MB, the log a writer keeps unless `keep` says otherwise. */
+let kept = 67108864
+
+/**
 `connect(url, ~mvcc=true)` opens the Turso database at `url`, creating its file; the URLs are `Sqlite`'s: `sqlite:app.db`, `file:app.db`, `file:///var/data/app.db`, or `sqlite::memory:` for one in memory, which all its connections share. Turso is SQLite written again in Rust, and in beta, so this module is experimental.
 
 With `mvcc` (the default) transactions write at once (`BEGIN CONCURRENT`): two that change the same row conflict, and the one that finds it fails with `Sql.Database` of code `SQLITE_BUSY_SNAPSHOT`, which `Sql.isConflict` tells and `Sql.transaction(~retries)` runs again. A statement outside a transaction waits for the others. The file keeps the mode, and in MVCC mode the `sqlite3` tool cannot read it. With `~mvcc=false` the file is in WAL mode, as SQLite's: one transaction writes at a time and the others wait, and `sqlite3` reads it. Opening a file in the other mode changes it, keeping its rows.
@@ -160,11 +179,35 @@ Turso.connect("sqlite::memory:")->Result.isOk == true
 Turso.connect("sqlite::memory:", ~mvcc=false)->Result.isOk == true
 ```
 */
-pub let connect = (url: string, ~mvcc: bool=true): result<t, Sql.sqlError> =>
-  switch Native.openAt(url, if mvcc { 1i64 } else { 0i64 }) {
+pub let connect = (
+  url: string,
+  ~mvcc: bool=true,
+  ~replication: option<replication>=?,
+): result<t, Sql.sqlError> => {
+  let opened = switch replication {
+  | None => Native.openAt(url, if mvcc { 1i64 } else { 0i64 })
+  | Some(_) if !mvcc => {
+    // Named, as `Sqlite` has a `failure` of the same shape.
+    let refused: Native.failure = {
+      code: "",
+      message: `"${url}" cannot be replicated with ~mvcc=false: a replication is in MVCC mode`,
+    }
+    Error(refused)
+  }
+  | Some(Writer(w)) => {
+    let keep = I64.fromInt(w.keep->Option.getOr(kept))
+    switch w.tls {
+    | Some(context) =>
+      Native.openWriterTls(url, w.listen, w.token, keep, context)
+    | None => Native.openWriter(url, w.listen, w.token, keep)
+    }
+  }
+  }
+  switch opened {
   | Ok(db) => Ok(database(db))
   | Error(f) => Error(failed(f))
   }
+}
 
 /**
 `schema(name, tables)` is the schema `name` of a Turso database, as `Sqlite.schema` is of a SQLite one: its SQL is SQLite's, and its migrations in `migrations/<name>/` are those a `Sqlite.schema` of the same tables has (D201). `hex db` opens the file in the mode it has. It is the value of a `let` at the top of a module, with the name and the tables written out, and its name is used once in a package.

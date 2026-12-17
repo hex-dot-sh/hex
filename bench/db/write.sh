@@ -5,10 +5,14 @@
 # transaction, and `update` reads one of 10,000 rows and writes it back
 # (running again on a conflict). `Sqlite` (its file in WAL mode) and
 # `Turso` in WAL mode have one writer at a time; `Turso` in MVCC mode
-# writes at once. Both engines keep `synchronous` at FULL.
+# writes at once. Both engines keep `synchronous` at FULL. `turso-writer`
+# is `Turso` in MVCC mode as the writer of a replication with no replica
+# (T432), for the A/B of what capturing its log costs; ENGINES picks the
+# engines (`sqlite turso-wal turso` unless given).
 #
 #   bench/db/write.sh
 #   DURATION=3 ROUNDS=3 WORKERS=8 bench/db/write.sh
+#   ENGINES="turso turso-writer" bench/db/write.sh
 #
 # Prints transactions per second, CPU seconds and peak RSS per engine and
 # test, the median of ROUNDS rounds.
@@ -19,6 +23,7 @@ seconds=${DURATION:-3}
 seconds=${seconds%s}
 rounds=${ROUNDS:-3}
 workers=${WORKERS:-8}
+engines=${ENGINES:-sqlite turso-wal turso}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -33,7 +38,7 @@ binary=$work/bench-db-hex-write
 # One run: transactions, user and system seconds, peak RSS in bytes.
 sample() {
     local engine=$1 test=$2
-    rm -f "$work"/run.db*
+    rm -rf "$work"/run.db*
     local flag=-v
     [[ $(uname -s) == Darwin ]] && flag=-l
     DB_PATH="$work/run.db" /usr/bin/time "$flag" "$binary" "$engine" "$test" "$seconds" "$workers" \
@@ -49,16 +54,16 @@ sample() {
     fi
 }
 
-printf '%-10s %-7s %12s %8s %8s %8s\n' engine test "txn/s" user sys "RSS MB"
+printf '%-12s %-7s %12s %8s %8s %8s\n' engine test "txn/s" user sys "RSS MB"
 for test in insert update; do
-    for engine in sqlite turso-wal turso; do
+    for engine in $engines; do
         rm -f "$work/samples"
         for _ in $(seq 1 "$rounds"); do
             sample "$engine" "$test" >>"$work/samples"
         done
         sort -n "$work/samples" | awk -v r="$rounds" -v s="$seconds" -v e="$engine" -v t="$test" '
             NR == int((r + 1) / 2) {
-                printf "%-10s %-7s %12.0f %8.2f %8.2f %8.1f\n", e, t, $1 / s, $2, $3, $4 / 1048576
+                printf "%-12s %-7s %12.0f %8.2f %8.2f %8.1f\n", e, t, $1 / s, $2, $3, $4 / 1048576
             }'
     done
 done

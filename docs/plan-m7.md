@@ -2148,7 +2148,7 @@ Damaera 2026-12-05).
   - **Tidak dicoba, pindah ke tugas berikutnya:** penulis dimatikan di
     tengah (T434), Linux (T432), TLS dan token (T432), log lama sebagai
     file (T432), `commit_ts` sebagai posisi yang naik terus (T434).
-- [ ] **T432: Driver ke `turso_core`, dan penulis** (D334 (a), (b),
+- [x] **T432: Driver ke `turso_core`, dan penulis** (D334 (a), (b),
   (c), (d), (e), (k)).
   - Dulu, sendiri: `turso.rs` pindah dari crate `turso` ke
     `turso_core` (`prepare`, `bind_at`, `step`) untuk semua database
@@ -2213,6 +2213,90 @@ Damaera 2026-12-05).
     68 binary; image dan volume dibangun ulang dari nol, dengan
     `CARGO_BUILD_JOBS=2` karena linker kehabisan memori). Ukuran di
     `--target aarch64-linux` belum diukur: diukur bersama penulis.
+
+  Catatan hasil (2026-12-17), penulis:
+  - **Bentuk** (D348, usulan dipakai, menunggu konfirmasi):
+    `Turso.Writer({listen, token, tls?, keep?})` dengan `tls` sebuah
+    `Tls.context` (seperti `Tls.serve(~context)`) dan `keep` dalam byte;
+    `Turso.connect(url, ~replication=...)`. `Turso.replication` berisi
+    `Writer` saja; `Replica` datang di T433. Replikasi dengan
+    `~mvcc=false`, di memori, dengan token kosong, atau di alamat yang
+    tidak bisa didengar adalah `Sql.Connection` dari `connect`.
+  - **Log** (`crates/hex-runtime/src/turso/replication.rs`): io pembungkus
+    (`WriterIo`) hanya untuk `app.db-log`; tulis yang selesai dan sync
+    dicatat, dan yang dikirim hanya sampai sync terakhir. Byte dibaca lagi
+    dari file, tidak disalin saat ditulis. Turso membuka file lewat path
+    yang di-canonicalize (`/private/var/...` di macOS), jadi penulis
+    membandingkan path yang sama.
+  - **Generasi:** header dengan salt baru, atau potongan sampai ≤ 56 byte,
+    mengakhiri generasi; frame yang sudah di-sync disalin ke
+    `app.db-replication/<nomor>.log` sebelum Turso memotong, sampai
+    `keep`. File `writer` di sana menyimpan id penulis, generasi dan salt
+    header-nya, jadi penulis yang dinyalakan lagi melanjutkan generasinya.
+    Log yang bukan miliknya (ditulis tanpa replikasi) di-checkpoint saat
+    `connect`: dekoder melewati frame tanpa nama tabel tanpa error, jadi
+    frame itu harus masuk `app.db` dulu.
+  - **Salinan:** transaksi MVCC memegang kunci checkpoint sepanjang
+    umurnya, dan checkpoint otomatis yang tidak mendapat kunci dilewati
+    tanpa error. Salinan `app.db` (dan `app.db-wal`, kosong di luar
+    checkpoint) dikirim langsung dari file di dalam satu transaksi baca,
+    dan replica mulai dari awal generasi yang berjalan.
+  - **Kawat:** salam `HEXTURSO`, versi 1 dan nonce dari kedua sisi; HMAC
+    SHA-256 (`ring`) atas kedua nonce, dua arah; lalu pesan bertanda dan
+    berpanjang. Frame dikirim utuh, sampai 1 MB per pesan, dengan benih
+    CRC frame sebelumnya; kalau diam, posisi penulis tiap 1 s. TLS lewat
+    rustls; `Tls.context` dipinjam fungsi `#[export]` lewat `HexOpaque`
+    baru di `tls.rs`.
+  - **Dependency:** `turso_sync_engine = "=0.8.4"` (juga menyalakan
+    `conn_raw_api` di `turso_core`, yang dibutuhkan tanda portabel) dan
+    `genawaiter` (sekarang hanya test; penerap T433). Keduanya sudah
+    terunduh sejak D334; `Cargo.lock` +78 baris.
+  - **Test** (runtime `turso::replication`, 11 test): pesan dan HMAC;
+    frame utuh; log urut, posisi naik di tiap commit, generasi disimpan
+    saat checkpoint, dan penulis yang dinyalakan lagi melanjutkannya;
+    `keep` 0 membuang generasi; transaksi menahan checkpoint; replica test
+    yang menerapkan lewat `decode_raw_mvcc_logical_log_to_file` dan replay
+    session (DDL, index, `alter`, transaksi beberapa baris, `update`,
+    `delete`, blob, checkpoint, sambung lagi dari posisinya, salinan baru
+    sesudah checkpoint), yang sekaligus mengunci format "lml3" (header
+    versi 3); token salah; TLS; error `connect`; log tanpa replikasi; dua
+    proses (binary test dijalankan lagi sebagai penulis yang menulis dan
+    checkpoint, replica menyambung ulang di tengah; jumlah dan jumlah id
+    sama). hex-cli `turso_writer_from_hex`: API Hex, polos dan TLS.
+  - **Ditemukan:** `apply_logical_transactions_file_..._excluding_client_txns`
+    dengan id client `""` membuang semua transaksi penulis (origin-nya
+    kosong); T433 memakai id lain.
+  - **Biaya tulis** (mesin dipakai sesi lain, load average 15 sampai 24,
+    jadi angkanya kasar): `bench/db/write.sh` dengan `ENGINES="turso
+    turso-writer"` (mesin baru `turso-writer`: penulis tanpa replica),
+    empat kali berselang-seling, 8 worker: `insert` 56,2/54,6/60,8/63,8
+    ribu lawan 51,3/50,8/55,2/55,1 ribu txn/s (penulis 7 sampai 14% lebih
+    lambat di keempatnya), `update` 50,3/55,8/64,9/47,1 lawan
+    54,4/48,3/65,6/50,0 (dalam derau). Satu thread, 3.000 `insert` per
+    jalan, 12 jalan berselang-seling dalam satu proses: median 37,0 µs
+    biasa, 38,5 µs penulis, 38,9 µs koneksi portabel tanpa io pembungkus.
+    Jadi io pembungkus tidak terukur; selisihnya dari log portabel (+42
+    byte per transaksi, jadi checkpoint sekitar sepertiga lebih sering),
+    seperti D334 (87 lawan 90 µs di 4 thread). Diulang di mesin tenang
+    bersama cek akhir F7.
+  - **Ukuran** (`hex build`, macOS arm64; langkah pertama → sekarang):
+    hello debug 2.408.904 → 2.405.560, release 870.440 → 871.112; program
+    `Sqlite` debug 5.616.680 → 5.612.200, release 2.905.432 → 2.906.136;
+    program `Turso` debug 60.675.336 → 63.963.992, release 18.563.352 →
+    19.388.792 (+0,83 MB, kembali ke angka sebelum langkah pertama:
+    `conn_raw_api` dan jalur penulis ikut setiap program `Turso`);
+    program dengan `Writer` 19.406.056. `libhex_runtime.a` release 71,7 →
+    72,1 MB. `--target aarch64-linux` (runtime release, `hex build` tanpa
+    `--release`; sebelum T432 → sekarang): hello 1.485.264 → 1.432.336,
+    `Sqlite` 3.274.720 → 3.221.856, `Turso` 15.585.872 → 15.542.416,
+    `Writer` 15.542.992; arsip runtime 106,0 → 100,8 MB.
+  - **Verifikasi:** `cargo test` penuh di macOS lolos
+    (`HEX_REQUIRE_TEXTMATE=1`; tiga kegagalan run pertama diperbaiki dan
+    diulang); `cargo fmt`, `cargo clippy --all-targets` bersih;
+    `bench/check.sh --stats-only` tanpa regresi. Linux arm64 `--quick`
+    belum: run pertama gagal di linker karena disk Mac penuh, lalu
+    penyimpanan Docker rusak (I/O error di image `hex-linux:arm64`);
+    diulang sesudah Docker dinyalakan ulang, bersama T433 dan T434.
 - [ ] **T433: Replica** (D334 (a), (e), (f), (j)).
   `Turso.Replica({writer, token, tls})`: salinan awal di dalam
   `connect`; frame diterapkan lewat dekoder dan replay session

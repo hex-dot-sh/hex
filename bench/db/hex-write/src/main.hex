@@ -1,6 +1,7 @@
 // Write benchmark for bench/db/write.sh (T247): workers that each run
 // write transactions on one file for a fixed time, through `Sqlite` and
-// through `Turso` in MVCC and in WAL mode. Two tests: `insert`, a
+// through `Turso` in MVCC and in WAL mode, and as the writer of a
+// replication (`turso-writer`, T432). Two tests: `insert`, a
 // transaction that inserts one row (no two touch the same row), and
 // `update`, one that reads a random row of 10,000 and writes it back
 // plus one, run again on a conflict (`~retries`).
@@ -100,6 +101,13 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
     run(db, test, seconds, workers)
   }
   | "turso" => run(Turso.connect(url)->Error.context("connecting")?, test, seconds, workers)
+  // The writer of a replication with no replica (T432): what capturing
+  // its log costs a commit.
+  | "turso-writer" => {
+    let role = Turso.Writer({listen: "127.0.0.1:0", token: "bench"})
+    let db = Turso.connect(url, ~replication=role)->Error.context("connecting")?
+    run(db, test, seconds, workers)
+  }
   | _ =>
     run(
       Turso.connect(url, ~mvcc=false)->Error.context("connecting")?,

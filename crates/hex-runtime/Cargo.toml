@@ -53,6 +53,12 @@ rusqlite = { version = "0.42", features = ["bundled"] }
 # (T432, D334 (k)): the replication marks them and wraps the io. The
 # features are those `turso` had (no fts, no io_uring; AEGIS in Rust).
 turso_core = { version = "=0.8.4", features = ["pure-rust-crypto"] }
+# The replication of `Turso` (T432–T434, D334 (a), (k)): a replica applies
+# the writer's log through Turso's own decoder and replay session; it also
+# turns on `turso_core`'s `conn_raw_api`, which marks a writer's frames
+# portable. `genawaiter` runs its coroutines, as Turso's tests do.
+turso_sync_engine = "=0.8.4"
+genawaiter = { version = "0.99.1", default-features = false }
 # `Regex` (T157, D107): JS patterns, translated and run in linear time.
 regex = "1.13"
 # One-byte `String.indexOf` and `includes` (T260): already here through

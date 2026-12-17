@@ -52,6 +52,16 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Sqlite", "close", "hex_export_hex_runtime_sqliteClose"),
     // `Turso.Native` (T247): `turso.rs` of the runtime, the same shape.
     ("Turso", "openAt", "hex_export_hex_runtime_tursoOpen"),
+    (
+        "Turso",
+        "openWriter",
+        "hex_export_hex_runtime_tursoOpenWriter",
+    ),
+    (
+        "Turso",
+        "openWriterTls",
+        "hex_export_hex_runtime_tursoOpenWriterTls",
+    ),
     ("Turso", "execute", "hex_export_hex_runtime_tursoExecute"),
     (
         "Turso",
