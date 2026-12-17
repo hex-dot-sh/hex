@@ -172,7 +172,9 @@ beda, kedua teksnya. Di halaman, program itu adalah editor dengan tombol Run
 (`Pages.checkedLabel`) tetap pada yang test ini build. Bab spec memakai
 `rescript` dan tidak dijalankan. Ekspresi di dokumen modul dibungkus program
 saat Run. Test dijalankan dengan
-`cargo test -p hex-cli --test learn_examples` (Cranelift; LLVM di LRN17).
+`cargo test -p hex-cli --test learn_examples` (Cranelift). Dengan
+`HEX_LEARN_RELEASE=1` di depannya, setiap build memakai `--release` dan
+setiap `hex test` memakai `-release` (LLVM; LRN17).
 
 **Proyek** (LRN9, D305 (c)): `content/project/NN-slug.md` menulis paket
 `examples/learn-notes/` dengan pagar `<bahasa> file=<path>`; satu file yang

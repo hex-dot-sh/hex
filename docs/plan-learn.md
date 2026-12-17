@@ -275,9 +275,26 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
 
 ### F5. Penutup
 
-- [ ] **LRN17: Penutup.** Cek tautan dan `docs_site_builds` dengan kedua
+- [x] **LRN17: Penutup.** Cek tautan dan `docs_site_builds` dengan kedua
   backend, `learn_examples` dengan LLVM, pemeriksaan browser terakhir,
-  README `site/web`, temuan dogfooding.
+  README `site/web`, temuan dogfooding. Selesai 2026-12-17.
+  - Tautan: situs sungguhan 167 halaman, 17.143 tautan di dalam situs
+    dan 502 ke luar, 0 putus, 0 id berulang (`hex test` di `site/web`,
+    133 test). Pencarian memuat 41 pelajaran dan langkah dan 9 panduan.
+  - `docs_site_builds` lolos dengan Cranelift dan LLVM (keluaran sama).
+  - `learn_examples` dengan LLVM: saklar baru `HEX_LEARN_RELEASE=1`
+    (`--release` untuk build, `-release` untuk `hex test`); 7 test
+    lolos.
+  - Browser: 59 halaman (34 pelajaran, 7 langkah, 9 panduan, dan
+    halaman indeks) dicek di 375 px dan 1100 px tanpa geser ke samping;
+    mode terang dan gelap dilihat pada panduan, langkah proyek dan
+    pelajaran, di kedua lebar.
+  - Penjaga stdlib: `doc_guard.missing` tinggal `module Formal`.
+  - Yang tersisa di luar rencana ini: dokumen modul `Formal` (sesi
+    `formal-verify`); contoh fungsi trait tidak dijalankan test (temuan
+    LRN15); batas Run 3 detik saat mesin sibuk (temuan LRN18). Bagian
+    "Kapan selesai" masih menulis "tidak ada `/play`" menurut D313;
+    D343 kemudian menghidupkan Play (LRN18-LRN21).
 
 ### F6. Playground (D343), sesudah F1
 

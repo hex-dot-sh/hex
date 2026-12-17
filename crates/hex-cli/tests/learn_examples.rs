@@ -15,6 +15,9 @@
 //! an example that nothing checks.
 //!
 //! A failure names the file, the line of the opening fence and the fence.
+//!
+//! With `HEX_LEARN_RELEASE=1` every build is `hex build --release` and every
+//! test run `hex test -release`: the same examples through LLVM (LRN17).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -218,13 +221,47 @@ fn examples_of(label: &str, markdown: &str) -> (Vec<Example>, Vec<String>) {
     (examples, mistakes)
 }
 
+/// The arguments of a `hex` call, with the release flag of its command when
+/// `release` asks for LLVM.
+fn backend_args(args: &[&str], release: bool) -> Vec<String> {
+    let mut out: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    if release {
+        match args.first() {
+            Some(&"build") => out.insert(1, "--release".to_string()),
+            Some(&"test") => out.insert(1, "-release".to_string()),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `backend_args` as `HEX_LEARN_RELEASE=1` asks for it.
+fn with_backend(args: &[&str]) -> Vec<String> {
+    let release = std::env::var_os("HEX_LEARN_RELEASE").is_some_and(|value| value == "1");
+    backend_args(args, release)
+}
+
+#[test]
+fn the_release_switch_adds_the_flag_of_each_command() {
+    assert_eq!(backend_args(&["build", "a.hex"], false), ["build", "a.hex"]);
+    assert_eq!(
+        backend_args(&["build", "a.hex"], true),
+        ["build", "--release", "a.hex"]
+    );
+    assert_eq!(
+        backend_args(&["test", "-v"], true),
+        ["test", "-release", "-v"]
+    );
+    assert_eq!(backend_args(&["doc"], true), ["doc"]);
+}
+
 /// Builds and runs `source` in `dir`, as `hex build example.hex` and
 /// `./example`; the text the program printed, or what went wrong.
 fn run_program(dir: &Path, source: &str) -> Result<String, String> {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join("example.hex"), source).unwrap();
     let built = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .args(["build", "example.hex"])
+        .args(with_backend(&["build", "example.hex"]))
         .current_dir(dir)
         .output()
         .unwrap();
@@ -403,7 +440,7 @@ fn package_name(toml: &str) -> Option<String> {
 
 fn hex(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .args(args)
+        .args(with_backend(args))
         .current_dir(dir)
         .output()
         .unwrap();
@@ -619,7 +656,7 @@ fn normalize_duration(text: &str) -> String {
 
 fn command_output(dir: &Path, args: &[&str]) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .args(args)
+        .args(with_backend(args))
         .current_dir(dir)
         .output()
         .unwrap();
