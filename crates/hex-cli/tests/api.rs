@@ -229,17 +229,21 @@ fn the_command_says_which_contract_to_choose() {
 }
 
 /// `tsc`: on the PATH, or the one of the VS Code extension
-/// (`editors/vscode`, after `npm install` there).
+/// (`editors/vscode`, after `npm install` there), if it runs: the second is
+/// a script for `node`, which a machine (such as the Linux check's
+/// container, which sees the folder) may not have.
 fn tsc() -> Option<PathBuf> {
-    let on_path = Command::new("tsc").arg("--version").output();
-    if on_path.is_ok_and(|out| out.status.success()) {
-        return Some(PathBuf::from("tsc"));
-    }
+    let runs = |tsc: &Path| {
+        let out = Command::new(tsc).arg("--version").output();
+        out.is_ok_and(|out| out.status.success())
+    };
     let local = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../editors/vscode/node_modules/.bin/tsc")
         .canonicalize()
-        .ok()?;
-    local.is_file().then_some(local)
+        .ok();
+    std::iter::once(PathBuf::from("tsc"))
+        .chain(local)
+        .find(|tsc| runs(tsc))
 }
 
 /// What `tsc` says of the TypeScript files `files` in `dir`, as strict as
