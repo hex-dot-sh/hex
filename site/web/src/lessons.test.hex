@@ -593,6 +593,40 @@ let testAProjectFileSaysItsPathAndIsChecked = () => {
   Ok()
 }
 
+// A step of the project says what it changed in each file (D346): nothing in
+// the first step, then `New file` or the lines.
+let testAStepSaysWhatItChanged = () => {
+  let one = `# One\n\nText.\n\n${fence}hex file=src/a.hex\nlet a = 1\nlet b = 2\n${fence}\n`
+  let two = `# Two\n\nText.\n\n${fence}hex file=src/a.hex\nlet a = 1\nlet c = 3\nlet b = 2\n${fence}\n\n${fence}hex file=src/n.hex\nlet n = 0\n${fence}\n`
+  let (pages, _) = Fs.withMemory(
+    siteFiles(
+      [
+        ("content/project/01-start.md", one),
+        ("content/project/02-more.md", two),
+      ],
+    ),
+    () => {
+      let router = Site.router(sources)
+      (
+        Http.test(router, Http.Request.get("/learn/project/start")),
+        Http.test(router, Http.Request.get("/learn/project/more")),
+      )
+    },
+  )
+  let (first, second) = pages
+  Test.equal(
+    first->Http.Response.text->String.includes(`<p class="run-note">`),
+    false,
+  )
+  let html = second->Http.Response.text
+  Test.equal(
+    html->String.includes(`<p class="run-note">Changed: line 2</p>`),
+    true,
+  )
+  Test.equal(html->String.includes(`<p class="run-note">New file</p>`), true)
+  Ok()
+}
+
 // ---- The header and /docs (LRN3) ---------------------------------------------
 
 let testTheDocsPageLeadsToTheThreeWaysIn = () => {

@@ -158,7 +158,9 @@ berawalan `hex` (salah ketik) ditolak. Pagar `hex run=<id> file=<path>`
 (dan `toml run=<id> file=<path>`) adalah satu file dari paket yang di-build
 bersama; pagar `text` berikutnya adalah keluarannya. `check=<id>` di tempat
 `run=<id>` adalah paket yang sama bagi test, tetapi halaman menampilkannya
-tanpa Run, dan boleh berisi pagar `rust` (D347, pelajaran `rust`). Yang berawalan `error:`
+tanpa Run, dan boleh berisi pagar `rust` (D347, pelajaran `rust`). Di langkah proyek, di atas editor setiap file ada satu baris yang
+menyebut apa yang berubah dari langkah sebelumnya ("New file", "Changed:
+lines 9-15"; `src/changes.hex`, D346). Yang berawalan `error:`
 harus gagal build dengan teks itu; yang punya `.test.hex` harus lolos
 `hex test` (waktu di ringkasan boleh beda). Gagalnya menyebut `file:baris (```label)`, dan untuk keluaran yang
 beda, kedua teksnya. Di halaman, program itu adalah editor dengan tombol Run

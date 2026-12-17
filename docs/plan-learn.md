@@ -276,12 +276,13 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   2026-12-16. `content/guides/from-rust.md` (enam contoh) dan
   `from-go.md` (lima contoh), bentuknya sama dengan halaman JavaScript;
   semua dicek `learn_examples`. `/learn` menaut ketiganya.
-- [ ] **LRN25: Proyek menandai baris yang berubah.** Menunggu D346:
-  sejak D343 file langkah adalah editor, barisnya tidak bisa disorot.
-  Renderer
-  membandingkan pagar `file=` dengan versi file itu di langkah
-  sebelumnya dan menyorot baris baru; sumber tetap salinan persis
-  (D305).
+- [x] **LRN25: Proyek menandai baris yang berubah.** Selesai
+  2026-12-17 (D346 (a)). Di atas editor setiap file langkah proyek ada
+  satu baris: "New file", "Changed: lines 9-15, 20" atau "Lines
+  removed", dihitung `src/changes.hex` (baris yang tidak ada di versi
+  langkah sebelumnya, lewat urutan bersama terpanjang). Langkah pertama
+  tanpa keterangan. Sumber tetap salinan persis (D305); tanpa skrip.
+  Editor belum bernomor baris, jadi pembaca menghitung sendiri.
 
 - [x] **LRN26: Deriving, derive buatan sendiri, dan kode Rust.**
   Selesai 2026-12-16, diminta Damaera. Tiga pelajaran baru di "Bigger

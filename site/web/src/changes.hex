@@ -1,0 +1,92 @@
+// What a step of the project changed in a file (D346): one line of text
+// above its editor, worked out from the file as the step before left it.
+
+// The longest run of lines that `a` and `b` share, as a table: `at(i, j)` is
+// its length for `a` from line `i` and `b` from line `j`.
+let table = (a: array<string>, b: array<string>): array<int> => {
+  let n = Array.length(a)
+  let m = Array.length(b)
+  let width = m + 1
+  let mut cells = Array.make((n + 1) * width, 0)
+  for i in n - 1 downto 0 {
+    for j in m - 1 downto 0 {
+      let down = cells[(i + 1) * width + j]
+      let right = cells[i * width + j + 1]
+      cells[i * width + j] = if a[i] == b[j] {
+        cells[(i + 1) * width + j + 1] + 1
+      } else if down >= right {
+        down
+      } else {
+        right
+      }
+    }
+  }
+  cells
+}
+
+/**
+The lines of `after` that are not in `before`, counted from 1 and joined
+into ranges: `[(9, 15), (20, 20)]`.
+*/
+pub let ranges = (before: string, after: string): array<(int, int)> => {
+  let a = String.split(before, "\n")
+  let b = String.split(after, "\n")
+  let n = Array.length(a)
+  let m = Array.length(b)
+  let width = m + 1
+  let cells = table(a, b)
+  let mut out = []
+  let mut start = 0
+  let mut end = 0
+  let mut i = 0
+  let mut j = 0
+  while j < m {
+    if i < n && a[i] == b[j] {
+      i = i + 1
+      j = j + 1
+    } else if i < n && cells[(i + 1) * width + j] >= cells[i * width + j + 1] {
+      i = i + 1
+    } else {
+      if start != 0 && end == j {
+        end = j + 1
+      } else {
+        if start != 0 { out->Array.push((start, end)) }
+        start = j + 1
+        end = j + 1
+      }
+      j = j + 1
+    }
+  }
+  if start != 0 { out->Array.push((start, end)) }
+  out
+}
+
+/**
+The line above the editor of a file: `New file` when no earlier step wrote
+it, `Changed: lines 9-15, 20` for the lines that are new or changed, and
+`Lines removed` when lines only went away. Empty when nothing changed.
+*/
+pub let note = (before: option<string>, after: string): string =>
+  switch before {
+  | None => "New file"
+  | Some(old) =>
+    if old == after {
+      ""
+    } else {
+      let found = ranges(old, after)
+      if Array.length(found) == 0 {
+        "Lines removed"
+      } else {
+        let parts = found
+        ->Array.map(
+          ((first, last)) =>
+            if first == last { `${first}` } else { `${first}-${last}` },
+        )
+        let word = switch found {
+        | [(first, last)] if first == last => "line"
+        | _ => "lines"
+        }
+        `Changed: ${word} ${Array.join(parts, ", ")}`
+      }
+    }
+  }

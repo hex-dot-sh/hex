@@ -147,6 +147,7 @@ let shownBlock = (language: string, code: string): Html.t =>
 let codeBlock = (
   ~play: bool,
   ~expr: bool,
+  ~note: string,
   checked: bool,
   lang: option<string>,
   info: string,
@@ -162,7 +163,7 @@ let codeBlock = (
       | (Some(group), Some(path)) =>
         Play.editor(~mode="run", ~group, ~path, ~code, ~caption)
       | (_, Some(path)) =>
-        Play.editor(~mode="run", ~group="pkg", ~path, ~code, ~caption)
+        Play.editor(~mode="run", ~group="pkg", ~path, ~code, ~caption, ~note)
       | _ =>
         if hexSource(parsed.language) {
           let label = if parsed.ignore { "" } else { caption }
@@ -223,10 +224,14 @@ let content = (
   ~checked: bool=false,
   ~play: bool=false,
   ~expr: bool=false,
+  ~earlier: option<Map.t<string, string>>=None,
   blocks: Markdown.t,
 ): array<Html.t> => {
   let mut out = []
   let mut run = []
+  // The files as the steps before left them, and as this page goes on
+  // (D346): a step of the project says what it changed in each.
+  let mut files = earlier->Option.getOr(Map.make())
   for block in blocks {
     switch block {
     | Markdown.CodeBlock({lang: lang, info: info, text: code}) => {
@@ -234,7 +239,16 @@ let content = (
         out->Array.push(Markdown.toHtml(run))
         run = []
       }
-      out->Array.push(codeBlock(~play, ~expr, checked, lang, info, code))
+      let parsed = fenceInfo(info)
+      let note = switch (earlier, parsed.run, parsed.path) {
+      | (Some(_), None, Some(path)) => {
+        let said = Changes.note(Map.get(files, path), code)
+        files->Map.set(path, code)
+        said
+      }
+      | _ => ""
+      }
+      out->Array.push(codeBlock(~play, ~expr, ~note, checked, lang, info, code))
     }
     | other => run->Array.push(lowered(shift, ids, other))
     }
@@ -635,6 +649,28 @@ let carried = (pages: array<Content.page>, index: int): array<Html.t> =>
     }
   }
 
+// The files as the project steps before `index` left them. The first step
+// has none: everything in it is new, and it says so nowhere.
+let filesBefore = (
+  pages: array<Content.page>,
+  index: int,
+): option<Map.t<string, string>> =>
+  if index <= 0 {
+    None
+  } else {
+    let mut files = Map.make()
+    let mut i = 0
+    while i < index {
+      switch pages->Array.get(i) {
+      | Some(p) =>
+        for (path, text) in pathsIn(p.blocks) { files->Map.set(path, text) }
+      | None => ()
+      }
+      i = i + 1
+    }
+    Some(files)
+  }
+
 /** The page `p` of a group of `content/`: a lesson, a step or a guide. */
 pub let contentPage = (
   api: Api.t,
@@ -664,6 +700,11 @@ pub let contentPage = (
           ~shift=0,
           ~checked=true,
           ~play=true,
+          ~earlier=if group == Content.Project {
+            filesBefore(pages, i)
+          } else {
+            None
+          },
           Autolink.blocks(api, p.blocks),
         ),
       ),

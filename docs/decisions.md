@@ -192,8 +192,8 @@ Masih di sini (2026-11-14):
 | D343 | diputuskan | playground ada (Damaera, 2026-12-13; mengubah D313): (a1) layanan Run memanggil `hex`, (b1) program, error compile, paket, dan ekspresi doc, (c1) tugas di rencana Learn; `Http.serve` di-build dan tidak dijalankan |
 | D344 | diputuskan | nama tetap Hex, domain `hex.sh` dimiliki; pemasangan `curl -fsSL https://hex.sh/install.sh \| sh` (Damaera, 2026-12-13). Menutup pertanyaan nama di overview dan sisa "apakah domain dimiliki" di D251 dan D315 |
 | D345 | diputuskan | Damaera 2026-12-16, sesuai usulan; Learn: pembaca dianggap sudah bisa satu bahasa (tanpa jalur dari nol); urutan tour mengikuti tour Gleam (dasar, fungsi dan alur, data, koleksi), bukan lagi manual ReScript; halaman `from-<bahasa>` di `content/guides/` (JS/TS dulu, Rust dan Go menyusul) ditaut dari `/learn` |
-| D346 | terbuka | LRN25: langkah proyek menandai baris yang berubah, padahal sejak D343 file langkah adalah editor Run (`textarea`), yang barisnya tidak bisa disorot. Usulan: (a) satu baris keterangan di atas editor ("New file" atau "New: lines 12-18"), dihitung renderer dari versi langkah sebelumnya |
-| D347 | usulan dijalankan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
+| D346 | diputuskan | LRN25: langkah proyek menandai baris yang berubah, padahal sejak D343 file langkah adalah editor Run (`textarea`), yang barisnya tidak bisa disorot. Usulan: (a) satu baris keterangan di atas editor ("New file" atau "New: lines 12-18"), dihitung renderer dari versi langkah sebelumnya |
+| D347 | diputuskan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
 
 ---
 
@@ -13589,7 +13589,11 @@ diubah pembaca. Bagaimana pembaca tahu bagian mana yang baru?
 **Usulan.** (a): murah, benar selama sumbernya benar, dan tidak
 menyentuh Run. (c) kalau sorotan baris dianggap perlu.
 
-**Status.** Terbuka, menunggu Damaera. Nomor D bisa berubah saat merge.
+**Keputusan.** (a): satu baris keterangan di atas editor, "New file" atau
+"Changed: lines 9-15, 20"; langkah pertama tanpa keterangan.
+
+**Status.** Diputuskan (Damaera, 2026-12-17); dikerjakan di LRN25. Nomor D
+bisa berubah saat merge.
 
 ## [2026-12-16] D347. Paket contoh yang dicek tetapi tidak bisa di-Run: pagar `check=<id>` (LRN26, D305, D343)
 
@@ -13609,6 +13613,7 @@ apa saja saat build).
 - (c) Paketnya di `examples/` dengan test sendiri, dan pelajaran menyalin
   filenya (seperti proyek). Lebih banyak mesin untuk satu pelajaran.
 
-**Usulan, sudah dijalankan.** (a). Menunggu konfirmasi Damaera; kalau
-ditolak, pelajaran `rust` dan pagar itu dicabut bersama. Nomor D bisa
-berubah saat merge.
+**Keputusan.** (a).
+
+**Status.** Diputuskan (Damaera, 2026-12-17); dikerjakan di LRN26. Nomor D
+bisa berubah saat merge.

@@ -18,7 +18,8 @@ let runButton = () =>
 /**
 An editor for `code`, labelled with `path`. `mode` is `run` or `expr`.
 `group` ties several editors into one program; empty means this editor is
-the whole program. `caption` is the line under it, or none.
+the whole program. `caption` is the line under it, or none. `note` is the
+line above the code that says what a step changed (D346), or none.
 */
 pub let editor = (
   ~mode: string,
@@ -26,6 +27,7 @@ pub let editor = (
   ~path: string,
   ~code: string,
   ~caption: string="",
+  ~note: string="",
 ): Html.t => {
   let mut area = [
     class("run-code"),
@@ -38,6 +40,11 @@ pub let editor = (
   if group != "" { box->Array.push(data("group", group)) }
   figure(box, [
     div([class("run-bar")], [span([class("file")], [text(path)]), runButton()]),
+    if note == "" {
+      fragment([])
+    } else {
+      p([class("run-note")], [text(note)])
+    },
     // The coloured code is under the editor, whose own text is not
     // drawn. `play.js` colours it again on every change; without the
     // script only the coloured code is shown.

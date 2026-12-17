@@ -1,0 +1,22 @@
+let testAFileNoStepWroteIsNew = () =>
+  Test.equal(Changes.note(None, "a\n"), "New file")
+
+let testTheSameTextHasNoNote = () =>
+  Test.equal(Changes.note(Some("a\nb\n"), "a\nb\n"), "")
+
+let testAddedLinesAreARange = () => {
+  Test.equal(Changes.ranges("a\nb\n", "a\nx\ny\nb\n"), [(2, 3)])
+  Test.equal(Changes.note(Some("a\nb\n"), "a\nx\ny\nb\n"), "Changed: lines 2-3")
+}
+
+let testAChangedLineIsNamedAlone = () =>
+  Test.equal(Changes.note(Some("a\nb\nc\n"), "a\nB\nc\n"), "Changed: line 2")
+
+let testSeveralPlacesAreListed = () =>
+  Test.equal(
+    Changes.note(Some("a\nb\nc\nd\n"), "x\na\nb\ny\nz\nc\nd\nw\n"),
+    "Changed: lines 1, 4-5, 8",
+  )
+
+let testOnlyRemovedLinesSaySo = () =>
+  Test.equal(Changes.note(Some("a\nb\nc\n"), "a\nc\n"), "Lines removed")
