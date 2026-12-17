@@ -213,9 +213,17 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
 
 ### F4. Standard library (sejajar dengan F2, tidak menyentuh `content/`)
 
-- [ ] **LRN12: Penjaga** (D307 (c)): test atas `doc.json`, dimulai
+- [x] **LRN12: Penjaga** (D307 (c)): test atas `doc.json`, dimulai
   dengan daftar pengecualian berisi yang kurang sekarang, yang lalu
-  dikosongkan oleh LRN13–LRN16.
+  dikosongkan oleh LRN13–LRN16. Selesai 2026-12-17: test
+  `doc_guard` di `hex-cli` menjalankan `hex doc --json` pada paket
+  `hex new` (5 detik) dan gagal untuk modul tanpa dokumen modul, item
+  tanpa dokumen, atau fungsi tanpa pagar `hex` di dokumennya; juga gagal
+  kalau satu baris daftar sudah tidak benar, jadi daftarnya hanya
+  memendek. Daftar awal (`tests/doc_guard.missing`): 65 modul dari 73
+  tanpa dokumen modul, 2 item tanpa dokumen (`derive` di `Json`), 16
+  fungsi tanpa contoh (semuanya fungsi trait). Angka LRN14 dan LRN15 di
+  bawah sudah lama: dari 92 dan 312 tinggal 2 dan 16.
 - [ ] **LRN13: Dokumen modul untuk 61 modul** (DOC20, D307 (a)), per
   kelompok: inti, sistem, jaringan, data, test.
 - [ ] **LRN14: Dokumen untuk 92 item** (fungsi elemen `Html` dengan satu

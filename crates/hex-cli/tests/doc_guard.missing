@@ -1,0 +1,91 @@
+# What the standard library lacked when the guard was written (LRN12,
+# 2026-12-17). See doc_guard.rs. Lines are only removed.
+
+# Modules with no module doc (LRN13).
+module Arena
+module Array
+module Attr
+module Bench
+module Bytes
+module Channel
+module Char
+module Compress
+module Console
+module Crypto
+module Date
+module Dgram
+module Dns
+module Duration
+module Env
+module Error
+module F32
+module File
+module Flag
+module Float
+module Form
+module Formal
+module Fs
+module Html
+module Htmx
+module Http
+module I128
+module I16
+module I32
+module I64
+module I8
+module Int
+module Iter
+module Json
+module Log
+module Map
+module Markdown
+module Math
+module Mime
+module Net
+module PageTest
+module Path
+module Postgres
+module Process
+module Query
+module Regex
+module Set
+module Shared
+module SharedMap
+module Sql
+module Sqlite
+module String
+module Task
+module Test
+module Time
+module Tls
+module Toml
+module Turso
+module U128
+module U16
+module U32
+module U64
+module U8
+module Url
+module Validate
+
+# Items with no doc (LRN14).
+doc Json.derive.Codec.record
+doc Json.derive.Codec.variant
+
+# Functions with no example (LRN15). All are functions of a trait.
+example Doc.Documented.doc
+example Http.Route.href
+example Http.Route.method
+example Http.Route.parse
+example Json.Codec.fromJson
+example Json.Codec.toJson
+example Query.Table.table
+example Symmetry.Rename.fromTree
+example Symmetry.Rename.toTree
+example Symmetry.Rename.types
+example Validate.Length.length
+example Validate.Length.unit
+example Validate.Rules.rules
+example Validate.Text.text
+example Values.Values.count
+example Values.Values.nth
