@@ -800,15 +800,62 @@ type t =
 
 Http.Route.parse(Http.Request.get("/users/7")) == Some(User({id: 7}))
 Http.Route.method(User({id: 7})) == "GET"
-Http.Route.href(Search({q: Some("a b")})) == "/search?q=a+b"
+Http.Route.href(Search({q: "a b"})) == "/search?q=a+b"
 ```
 */
 pub trait Route = {
-  /** `parse(req)` returns the route `req` asks for, or `None`: a `HEAD` request asks for a `GET` route. */
+  /**
+  `parse(req)` returns the route `req` asks for, or `None`: a `HEAD`
+  request asks for a `GET` route.
+
+  ## Examples
+
+  ```hex ignore
+  @deriving(Http.Route)
+  type t =
+    | @Http.Route.get("/") Home
+    | @Http.Route.get("/users/:id") User({id: int})
+    | @Http.Route.get("/search") Search({q?: string})
+
+  Http.Route.parse(Http.Request.get("/users/7")) == Some(User({id: 7}))
+  Http.Route.parse(Http.Request.get("/none")) == None
+  ```
+  */
   let parse: request => option<self>
-  /** `method(route)` returns the route's method: `GET`, `POST`, `PUT`, `PATCH`, `DELETE` or `QUERY`. */
+  /**
+  `method(route)` returns the route's method: `GET`, `POST`, `PUT`,
+  `PATCH`, `DELETE` or `QUERY`.
+
+  ## Examples
+
+  ```hex ignore
+  @deriving(Http.Route)
+  type t =
+    | @Http.Route.get("/") Home
+    | @Http.Route.get("/users/:id") User({id: int})
+    | @Http.Route.get("/search") Search({q?: string})
+
+  Http.Route.method(User({id: 7})) == "GET"
+  ```
+  */
   let method: self => string
-  /** `href(route)` returns the route's path with its parameters, and its query string when it has one. */
+  /**
+  `href(route)` returns the route's path with its parameters, and its
+  query string when it has one.
+
+  ## Examples
+
+  ```hex ignore
+  @deriving(Http.Route)
+  type t =
+    | @Http.Route.get("/") Home
+    | @Http.Route.get("/users/:id") User({id: int})
+    | @Http.Route.get("/search") Search({q?: string})
+
+  Http.Route.href(User({id: 7})) == "/users/7"
+  Http.Route.href(Search({q: "a b"})) == "/search?q=a+b"
+  ```
+  */
   let href: self => string
 }
 

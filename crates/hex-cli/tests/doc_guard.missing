@@ -4,25 +4,3 @@
 # Modules with no module doc (LRN13). `Formal` waits for the session that
 # is rewriting it.
 module Formal
-
-# Items with no doc (LRN14).
-doc Json.derive.Codec.record
-doc Json.derive.Codec.variant
-
-# Functions with no example (LRN15). All are functions of a trait.
-example Doc.Documented.doc
-example Http.Route.href
-example Http.Route.method
-example Http.Route.parse
-example Json.Codec.fromJson
-example Json.Codec.toJson
-example Query.Table.table
-example Symmetry.Rename.fromTree
-example Symmetry.Rename.toTree
-example Symmetry.Rename.types
-example Validate.Length.length
-example Validate.Length.unit
-example Validate.Rules.rules
-example Validate.Text.text
-example Values.Values.count
-example Values.Values.nth

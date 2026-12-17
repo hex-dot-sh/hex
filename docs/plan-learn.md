@@ -238,11 +238,24 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   snapshot `hex-types`, `hex-codegen` dan `hex-cli` diterima sesudah
   diperiksa hanya berubah di nomor baris atau dokumen modul yang kini
   muncul; test hover `hex-lsp` kini mencocokkan awal teks.
-- [ ] **LRN14: Dokumen untuk 92 item** (fungsi elemen `Html` dengan satu
-  kalimat dan contoh bersama, D307 (b1); `Htmx`).
-- [ ] **LRN15: Contoh untuk 312 item,** per kelompok modul; contoh yang
+- [x] **LRN14: Dokumen untuk 92 item** (fungsi elemen `Html` dengan satu
+  kalimat dan contoh bersama, D307 (b1); `Htmx`). Selesai 2026-12-17:
+  90 sudah ditulis sesi lain sebelumnya; dua yang tersisa adalah
+  `derive Codec for record` dan `for variant` di `Json`, kini dengan
+  dokumen dan contoh (`@case`, `@key`, `@skip`, `@default`; bentuk
+  `tag`/`value` sebuah varian).
+- [x] **LRN15: Contoh untuk 312 item,** per kelompok modul; contoh yang
   tidak bisa dijalankan di test (jaringan sungguhan) memakai test double
   yang sudah ada (`Http.test`, `Fs.withMemory`, `Time.withFixed`).
+  Selesai 2026-12-17: tinggal 16, semuanya fungsi trait (`Json.Codec`,
+  `Http.Route`, `Query.Table`, `Doc.Documented`, `Symmetry.Rename`,
+  `Validate.Rules`/`Length`/`Text`, `Values.Values`). Yang butuh tipe
+  dengan `@deriving` memakai `hex ignore`. Contoh fungsi trait tidak
+  dijalankan test (lihat temuan), jadi semuanya, juga yang `hex
+  ignore`, dibuktikan dengan program yang di-build dan dijalankan.
+  Diperbaiki sekalian: contoh `Http.Route` menulis `Search({q:
+  Some("a b")})`, yang tidak ter-build; yang benar `Search({q: "a
+  b"})`. `doc_guard.missing` tinggal `module Formal`.
 - [ ] **LRN16: Enam panduan per area** (D307 (d)), di `content/guides/`.
 
 ### F5. Penutup
@@ -363,3 +376,4 @@ yang tidak bentrok dengan sesi `lib/` lain.
 | LRN27 | Spec 13 menyebut `[registry]` sebagai "a registry other than the default", tetapi `hex add slugify` tanpa `[registry]` berhenti: "this package has no `[registry]`; add `path` or `url`". Belum ada registry bawaan; pelajaran menulis registry sebagai folder atau URL yang disebut di `hex.toml` | Sesi release / spec |
 | LRN27 | Argumen opsional `~port: option<int>=?` tidak bisa diberi `option` yang sudah ada: `dial(~port=?maybe)` ditolak ("expected an expression, found `?`"), padahal field opsional punya `age: ?maybe`. Pelajaran tidak menunjukkannya | Sesi M7 / spec 5 |
 | LRN18 | Test `runner.test.hex` kena timeout 3 detik kalau mesin sibuk: jalan pertama binary baru di macOS menunggu pemeriksa sistem (`syspolicyd`, XProtect). Lolos kalau mesin tenang | batas waktu Run; belum diputuskan |
+| LRN15 | Contoh di dokumen fungsi sebuah trait tidak dijalankan: `hex test` dan `the_examples_of_the_standard_library_run` menjalankan contoh item, constructor dan modul (`hex-types/src/examples.rs`), tetapi pagar `hex` di atas `let` dalam `pub trait` dilewati. Contoh yang salah di sana tetap lolos | sesi compiler (`hex-types`); 12 contoh LRN15 dibuktikan dengan program terpisah |

@@ -70,11 +70,45 @@ Symmetry.Rename.fromTree(witness, tree) == Some(1)
 ```
 */
 pub trait Rename = {
-  /** `toTree(value)` returns the value as a `tree`. */
+  /**
+  `toTree(value)` returns the value as a `tree`.
+
+  ## Examples
+
+  ```hex
+  Symmetry.Rename.toTree(1) == Symmetry.Rename.toTree(1)
+  Symmetry.Rename.toTree(1) != Symmetry.Rename.toTree(2)
+  ```
+  */
   let toTree: self => tree
-  /** `fromTree(witness, tree)` returns the value `toTree` gave as `tree`. */
+  /**
+  `fromTree(witness, tree)` returns the value `toTree` gave as `tree`.
+
+  ## Examples
+
+  ```hex
+  let tree = Symmetry.Rename.toTree([1, 2])
+  let witness: Type.t<array<int>> = Type.make()
+  Symmetry.Rename.fromTree(witness, tree) == [1, 2]
+  ```
+  */
   let fromTree: (Type.t<self>, tree) => self
-  /** `types(witness, walk)` adds the type and each type inside it. */
+  /**
+  `types(witness, walk)` adds the type and each type inside it. The derive
+  calls it for each field; a program has no `walk` to give it.
+
+  ## Examples
+
+  ```hex ignore
+  type id = Id(int)
+
+  impl Symmetry.Rename for id = {
+    let toTree = (Id(n)) => Symmetry.Rename.toTree(n)
+    let fromTree = (_, tree) => Id(Symmetry.Rename.fromTree(Type.make(), tree))
+    let types = (_, walk) => walk
+  }
+  ```
+  */
   let types: (Type.t<self>, walk) => walk
 }
 

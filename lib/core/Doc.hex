@@ -28,6 +28,19 @@ pub trait Documented = {
   /**
   `doc(value)` returns the doc comment of the constructor of `value`, or
   `None` when it has none.
+
+  ## Examples
+
+  ```hex ignore
+  @deriving(Doc)
+  type status =
+    /** Nothing is paid yet. */
+    | Cart
+    | Paid
+
+  Doc.Documented.doc(Cart) == Some("Nothing is paid yet.")
+  Doc.Documented.doc(Paid) == None
+  ```
   */
   let doc: self => option<string>
 }

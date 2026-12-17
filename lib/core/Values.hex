@@ -45,9 +45,29 @@ Values.Values.nth(witness, d, 1) == true
 ```
 */
 pub trait Values = {
-  /** `count(witness, d)` returns how many values the type has in `d`. */
+  /**
+  `count(witness, d)` returns how many values the type has in `d`.
+
+  ## Examples
+
+  ```hex
+  let witness: Type.t<int> = Type.make()
+  let d: Values.domain = {ints: [1, 2, 3], strings: []}
+  Values.Values.count(witness, d) == 3
+  ```
+  */
   let count: (Type.t<self>, domain) => int
-  /** `nth(witness, d, i)` returns value `i`, from 0, as `all` orders them. */
+  /**
+  `nth(witness, d, i)` returns value `i`, from 0, as `all` orders them.
+
+  ## Examples
+
+  ```hex
+  let witness: Type.t<int> = Type.make()
+  let d: Values.domain = {ints: [1, 2, 3], strings: []}
+  Values.Values.nth(witness, d, 0) == 1
+  ```
+  */
   let nth: (Type.t<self>, domain, int) => self
 }
 

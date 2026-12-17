@@ -456,9 +456,27 @@ read == Error(Json.MissingField({path: "$", field: "title"}))
 ```
 */
 pub trait Codec = {
-  /** `toJson(value)` returns the JSON form of `value`. */
+  /**
+  `toJson(value)` returns the JSON form of `value`.
+
+  ## Examples
+
+  ```hex
+  Json.print(Json.Codec.toJson([1, 2])) == "[1,2]"
+  ```
+  */
   let toJson: self => t
-  /** `fromJson(json)` reads `json` into the type, or says which field is wrong. */
+  /**
+  `fromJson(json)` reads `json` into the type, or says which field is
+  wrong. The type comes from an annotation.
+
+  ## Examples
+
+  ```hex
+  let n: result<int, Json.decodeError> = Json.Codec.fromJson(Json.int(1))
+  n == Ok(1)
+  ```
+  */
   let fromJson: t => result<self, decodeError>
 }
 
@@ -1361,6 +1379,31 @@ let renamed = (name: string, case: string): string => {
   String.toLowerCase(out)
 }
 
+/**
+`@deriving(Json)` on a record: an object with a key for each field. Each
+field's type needs `Json.Codec`. `@case` on the type renames every key
+(`"snake_case"`, `"camelCase"` or `"kebab-case"`) and `@key` renames one.
+`@skip` leaves an optional field out, `@default` fills a missing key, and
+`@string` sends a number as a string.
+
+## Examples
+
+```hex ignore
+@deriving(Json)
+@case("snake_case")
+type user = {
+  id: int,
+  @key("full_name") name: string,
+  @skip password?: string,
+  @default(false) admin: bool,
+  createdAt: string,
+}
+
+let ana = {id: 1, name: "Ana", admin: true, createdAt: "2026"}
+Json.print(Json.toJson(ana))
+  == "{\"id\":1,\"full_name\":\"Ana\",\"admin\":true,\"created_at\":\"2026\"}"
+```
+*/
 pub derive Codec for record where 'field: Codec = {
   @attribute(Type)
   let case = (name: string): string => name
@@ -1489,6 +1532,24 @@ pub derive Codec for record where 'field: Codec = {
   }
 }
 
+/**
+`@deriving(Json)` on a variant: a constructor with no payload is its name
+as a string, and one with a payload is an object with `tag` and `value`.
+The attributes are those of a record.
+
+## Examples
+
+```hex ignore
+@deriving(Json)
+type state =
+  | Loading
+  | Failed(string)
+
+Json.print(Json.toJson(Loading)) == "\"Loading\""
+Json.print(Json.toJson(Failed("no network")))
+  == "{\"tag\":\"Failed\",\"value\":\"no network\"}"
+```
+*/
 pub derive Codec for variant where 'field: Codec = {
   @attribute(Type)
   let case = (name: string): string => name

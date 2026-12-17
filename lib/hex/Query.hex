@@ -96,7 +96,20 @@ let row: userInsert = {email: "ana@example.com"}
 ```
 */
 pub trait Table = {
-  /** `table()` returns the table of the type. */
+  /**
+  `table()` returns the table of the type. The type comes from an
+  annotation.
+
+  ## Examples
+
+  ```hex ignore
+  @deriving(Query.Table)
+  @name("users")
+  type user = {@primary @uuid id: string, @unique email: string}
+
+  let everyone: Query.query<user> = Query.Table.table()
+  ```
+  */
   let table: () => query<self>
 }
 
