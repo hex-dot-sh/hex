@@ -3,6 +3,20 @@
 // through `ring`; this file checks the arguments first. Random values
 // come from the system, or from `Crypto.withSeed` in tests (stdlib §7).
 
+/***
+Hashes, HMAC, PBKDF2, random values, AES-256-GCM and Ed25519. Random values
+come from the system; a test makes them the same on every run with
+`Crypto.withSeed`.
+
+## Examples
+
+```hex
+let abc = Bytes.fromString("abc")
+Crypto.sha256(abc)->Bytes.length == 32
+Crypto.uuid()->String.length == 36
+```
+*/
+
 /** Why a key was refused, or why `unseal` could not open the data. */
 pub type cryptoError = InvalidKey(string) | DecryptionFailed
 

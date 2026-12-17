@@ -8,6 +8,20 @@
 // a `main` that returns it prints the text and exits with 0
 // (`reportMain`).
 
+/***
+Command-line options. A record with `@deriving(Flag)` names them, one field
+each, and `parse` reads the arguments of `main` into it. `-h` and `--help`
+give the help text.
+
+## Examples
+
+```hex ignore
+@deriving(Flag)
+type options = {port: int, verbose: bool}
+Flag.parse(["--port", "8080", "--verbose"]) == Ok({port: 8080, verbose: true})
+```
+*/
+
 /**
 Why `parse` gave no record. `Help` carries the text of `--help`; a `main` that returns it prints the text and exits with 0. The other cases are shown as a sentence, as `main` prints them.
 */

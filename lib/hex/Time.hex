@@ -4,6 +4,24 @@
 // back, gives `since` and orders times: `mono` comes first, so the derived
 // Eq, Ord and Hash go by it. See `hex-runtime/src/clock.rs`.
 
+/***
+A moment, with two clocks. The wall clock gives its text. The monotonic clock,
+which never goes back, orders moments and gives `since`. Use it to measure how
+long something takes; for days and months use `Date`. A test stops the clock
+with `withFixed`.
+
+## Examples
+
+```hex
+let start = Time.now()
+let took = Time.withFixed(start, () => {
+  Task.sleep(~ms=60000)
+  Time.since(start)
+})
+took == Duration.seconds(60)
+```
+*/
+
 /** A moment, with both clocks, as in Go. The wall clock gives its text, RFC 3339 in UTC with milliseconds (`2026-11-05T10:15:02.123Z`). The monotonic clock never goes back, and orders times. */
 pub opaque type t = {mono: int, wall: int}
 

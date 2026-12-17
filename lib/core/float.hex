@@ -7,6 +7,19 @@
 // Names and behaviour follow JavaScript's `Number` (D92). The functions of
 // `Math.floor`, `Math.sqrt` and the like are in `Math`, as in JS.
 
+/***
+Functions on `{t}`, a number with a fraction: reading one from text, writing
+it, and the checks for `nan` and infinity. Rounding, roots and the like are in
+`Math`.
+
+## Examples
+
+```hex
+{M}.parse("1.5") == Some(1.5{s})
+{M}.toString(1.5{s}) == "1.5"
+```
+*/
+
 /**
 `nan` is not a number, as `0.0 / 0.0` gives. Unlike in JS, `==` finds it equal to itself, and it sorts after every other number.
 

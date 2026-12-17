@@ -224,8 +224,20 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   tanpa dokumen modul, 2 item tanpa dokumen (`derive` di `Json`), 16
   fungsi tanpa contoh (semuanya fungsi trait). Angka LRN14 dan LRN15 di
   bawah sudah lama: dari 92 dan 312 tinggal 2 dan 16.
-- [ ] **LRN13: Dokumen modul untuk 61 modul** (DOC20, D307 (a)), per
-  kelompok: inti, sistem, jaringan, data, test.
+- [x] **LRN13: Dokumen modul untuk 61 modul** (DOC20, D307 (a)), per
+  kelompok: inti, sistem, jaringan, data, test. Selesai 2026-12-17,
+  kecuali `Formal`: 53 file `lib/` mendapat `/*** */` (satu paragraf dan
+  satu contoh), yaitu 64 modul, karena `Int`..`U128` dan `Float`/`F32`
+  dibuat dari dua template. Contohnya dijalankan
+  `the_examples_of_the_standard_library_run`; yang butuh jaringan atau
+  server sungguhan (`Net`, `Tls`, `Dgram`, `Dns`, `Postgres`) dan yang
+  hanya berarti di file test atau dengan tipe pengguna (`Test`, `Bench`,
+  `Flag`, `Query`, `Validate`, `Console`) memakai `hex ignore`, seperti
+  contoh fungsinya. `Formal` tetap di `doc_guard.missing`: file itu
+  sedang dirombak di worktree `formal-verify`. Nomor baris bergeser:
+  snapshot `hex-types`, `hex-codegen` dan `hex-cli` diterima sesudah
+  diperiksa hanya berubah di nomor baris atau dokumen modul yang kini
+  muncul; test hover `hex-lsp` kini mencocokkan awal teks.
 - [ ] **LRN14: Dokumen untuk 92 item** (fungsi elemen `Html` dengan satu
   kalimat dan contoh bersama, D307 (b1); `Htmx`).
 - [ ] **LRN15: Contoh untuk 312 item,** per kelompok modul; contoh yang

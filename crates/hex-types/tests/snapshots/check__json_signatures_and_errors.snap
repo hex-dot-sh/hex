@@ -1,6 +1,5 @@
 ---
 source: crates/hex-types/tests/check.rs
-assertion_line: 1150
 expression: "dump(\"let parsed = Json.parse(\\\"[1]\\\")\\n\\\n         let text = Json.print(Json.null)\\n\\\n         let todo = Json.object([(\\\"id\\\", Json.int(1)), (\\\"done\\\", Json.bool(true))])\\n\\\n         let list = Json.array([1.5], Json.float)\\n\\\n         let named = Json.string(\\\"a\\\")\\n\\\n         let message = (e: Json.decodeError) => `${e}`\\n\\\n         let same = parsed == Json.parse(\\\"[1]\\\")\\n\\\n         let wrong = Json.array([1], Json.string)\\n\\\n         let hidden = Json.Null\\n\\\n         let inner = (j: Json.t) => switch j { | Json.Integer(n) => n | _ => 0 }\\n\\\n         let private = Json.printNode\\n\")"
 ---
 parsed: result<Json.t, Json.decodeError>
@@ -16,25 +15,25 @@ inner: Json.t => _
 private: _
 
 error: constructor `Null` is private to `core/Json.hex`
- --> test.hex:9:19
-  |
-9 | let hidden = Json.Null
-  |                   ^^^^ private
- ::: core/Json.hex:6:5
-  |
-6 |   | Null
-  |     ---- defined here without `pub`
-  |
-  = help: to use it from other files, mark it `pub type`
+  --> test.hex:9:19
+   |
+ 9 | let hidden = Json.Null
+   |                   ^^^^ private
+  ::: core/Json.hex:20:5
+   |
+20 |   | Null
+   |     ---- defined here without `pub`
+   |
+   = help: to use it from other files, mark it `pub type`
 
 error: constructor `Integer` is private to `core/Json.hex`
   --> test.hex:10:46
    |
 10 | let inner = (j: Json.t) => switch j { | Json.Integer(n) => n | _ => 0 }
    |                                              ^^^^^^^ private
-  ::: core/Json.hex:8:5
+  ::: core/Json.hex:22:5
    |
- 8 |   | Integer(int)
+22 |   | Integer(int)
    |     ------- defined here without `pub`
    |
    = help: to use it from other files, mark it `pub type`
@@ -44,9 +43,9 @@ error: value `printNode` is private to `core/Json.hex`
     |
  11 | let private = Json.printNode
     |                    ^^^^^^^^^ private
-   ::: core/Json.hex:114:5
+   ::: core/Json.hex:128:5
     |
-114 | let printNode: node => string
+128 | let printNode: node => string
     |     --------- defined here without `pub`
     |
     = help: to use it from other files, mark it `pub let`

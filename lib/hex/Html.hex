@@ -13,6 +13,21 @@
 // values. In `script` and `style`, whose text is not HTML, `text` is
 // written as it is, but `</` becomes `<\/`, so it cannot end the element.
 
+/***
+HTML pages as values. An element is a function of its attributes and its
+children, such as `div([id("k")], [text("x")])`; one with no content, such as
+`br` or `img`, takes only attributes. `text` always escapes, and `Html.raw`
+inserts trusted HTML as it is. `open Html` brings the elements and the
+attributes. `Html.Css` writes a style sheet with types.
+
+## Examples
+
+```hex
+Html.div([Attr.id("k")], [Html.text("x")])->Html.toString == "<div id=\"k\">x</div>"
+Html.text("a < b")->Html.toString == "a &lt; b"
+```
+*/
+
 include Attr.Standard
 
 /** HTML: an element, text, or several of them. */

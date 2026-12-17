@@ -8,6 +8,18 @@
 // right after it, before any Hex function runs, since a task may move to
 // another thread when a function starts (T64).
 
+/***
+TCP, as Node's `net`: `listen` and `serve` accept connections, and `connect`
+opens one. A call waits where Node takes a callback, and each connection of
+`serve` runs on a task of its own. For HTTP use `Http`, and for TLS use `Tls`.
+
+## Examples
+
+```hex ignore
+let server = Net.listen(~port=0)
+```
+*/
+
 /**
 Why a network call failed, with Node's message, such as
 `connect ECONNREFUSED 127.0.0.1:8080`; `Net.code` gives the code.

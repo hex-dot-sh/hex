@@ -4,6 +4,18 @@
 // and each call runs off the scheduler. Here the values are turned into
 // `Sql`'s. A program that does not name `Sqlite` carries no SQLite.
 
+/***
+SQLite, built into the program. `connect` opens a file, or a database in
+memory, and gives a `Sql.t`, on which the functions of `Sql` and `Query` run
+statements.
+
+## Examples
+
+```hex
+Sqlite.connect("sqlite::memory:")->Result.isOk == true
+```
+*/
+
 /** The mark of SQLite's dialect in a database's type. */
 pub opaque type dialect = Dialect
 

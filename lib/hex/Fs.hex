@@ -1,5 +1,20 @@
 // Fs (D12): files as text, and open files for `File` (T160, D161).
 
+/***
+Files and folders: read and write a whole file as text or as bytes, list and
+make folders, copy and remove. `openFile` gives a `File`, to read or write in
+parts. A test runs its code on files in memory with `withMemory`.
+
+## Examples
+
+```hex
+let files = Map.fromEntries([("a.txt", "hi")])
+let (text, after) = Fs.withMemory(files, () => Fs.readText("a.txt"))
+text == Ok("hi")
+Map.size(after) == 1
+```
+*/
+
 /** Why a file could not be read or written. `NotFound` and `PermissionDenied` hold the path, `Other` the path and what went wrong. */
 pub type fsError = NotFound(string) | PermissionDenied(string) | Other(string)
 

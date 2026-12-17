@@ -12,6 +12,21 @@
 // `about:invalid`, as Go's `html/template` does; `Attr.custom` writes any value as it is, only
 // escaped.
 
+/***
+The attributes of HTML elements. Each is a function from its value to an
+`Attr.t`, and the value is escaped when the page is written. `open Html`
+brings them too, except the few named like an element, such as `Attr.title`
+and `Attr.style`. A name that is a keyword ends in `_`: `type_`, `for_`.
+
+## Examples
+
+```hex
+Html.div([Attr.id("k")], [Html.text("x")])->Html.toString == "<div id=\"k\">x</div>"
+let hx = Attr.custom("hx-get", "/x")
+Html.div([hx], [])->Html.toString == "<div hx-get=\"/x\"></div>"
+```
+*/
+
 /**
 An attribute of an element: a name with a value, or a boolean one that
 is there or not.

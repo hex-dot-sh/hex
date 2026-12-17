@@ -17,6 +17,22 @@
 // CSS, `hx-sync`, `hx-indicator`, `hx-preload`, history, `delay` and
 // `throttle`, and the swap `download`.
 
+/***
+Tests of whole pages, with no browser. A session is one visitor: `visit` opens
+a page of a router, `click`, `fill` and `submit` do what the visitor would,
+also through htmx, and `expect` checks what the page shows.
+
+## Examples
+
+```hex
+let page = Html.h1([], [Html.text("Hi")])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
+let s = PageTest.visit(app, "/")
+PageTest.path(s) == "/"
+s->PageTest.expect(PageTest.Role(PageTest.Heading, "Hi"))
+```
+*/
+
 /**
 The role of an element, by the names of ARIA. An element's role is its
 `role` attribute, else what its tag and attributes give: an `a` with `href`

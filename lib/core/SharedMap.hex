@@ -6,6 +6,20 @@
 // and `size`, `entries` and `forEach` read the parts one after another, not
 // one snapshot.
 
+/***
+A map that many tasks read and change. It is cut into parts by key, so tasks
+that change different keys seldom wait for each other. A change covers one
+key. To change several values in one step, use a `Shared` of a `Map`.
+
+## Examples
+
+```hex
+let hits = SharedMap.make()
+hits->SharedMap.update("/", 0, n => n + 1) == 1
+hits->SharedMap.get("/") == Some(1)
+```
+*/
+
 /**
 A map that many tasks read and change. Each key belongs to one of 64 parts, each a `Shared` map, so a change copies and waits for one part only.
 */

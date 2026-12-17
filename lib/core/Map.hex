@@ -14,6 +14,21 @@
 // derived Eq, Ord, Hash and Show (D48, D49): equality ignores insertion
 // order, Show does not.
 
+/***
+A hash map, as JavaScript's `Map`: values by key, in the order the keys were
+added. `set`, `update`, `delete` and `clear` change a `let mut` map. A key
+needs `Hash` and `Eq`.
+
+## Examples
+
+```hex
+let mut m = Map.make()
+m->Map.set("a", 1)
+m->Map.get("a") == Some(1)
+m->Map.get("b") == None
+```
+*/
+
 /** A hash table in insertion order, as JavaScript's `Map`. It is changed in place through `let mut`. */
 pub opaque type t<'k, 'v> = {
   mut slots: array<int>,

@@ -1,5 +1,18 @@
 // Console (D12): any value with Show, on its own line.
 
+/***
+Printing to the terminal: `log` writes to standard output and `error` to
+standard error. Both take any value that has `Show`. For lines with a time and
+a level, use `Log`.
+
+## Examples
+
+```hex ignore
+Console.log("hello")
+Console.log([1, 2])
+```
+*/
+
 /**
 `log(x)` prints `x` on its own line to standard output, as its `Show` text
 (`console.log` in JS).

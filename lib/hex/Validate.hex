@@ -6,6 +6,21 @@
 // trait of the field. Nothing is changed or converted: a value is only
 // checked.
 
+/***
+Rules on the fields of a record, written as attributes: `@minLength(1)`,
+`@min(0)`, `@max(5)`. A type with `@deriving(Validate)` has `Validate.check`,
+which returns the value, or every rule it breaks with the path of the field. A
+value is only checked, never changed.
+
+## Examples
+
+```hex ignore
+@deriving(Json, Validate)
+type create = {@minLength(1) title: string, @min(0) @max(5) priority: int}
+let input: create = req->Http.Request.jsonAs?->Validate.check?
+```
+*/
+
 /** One rule a value breaks: where, as `$.tags[2].name`, the name of the
 rule (`"min"`, `"with"`), and its message. */
 @deriving(Json)

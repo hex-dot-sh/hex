@@ -15,6 +15,20 @@
 // `[build] tzdata = true` carries, and the getters and `toLocaleString`
 // read the date in it, as `Intl` does with `timeZone`.
 
+/***
+A date and a time of day, as JavaScript's `Date`, with its names: a moment in
+milliseconds since 1970, read in local time or in UTC. Months count from 0, as
+in JavaScript. There is no invalid date: `fromString` gives an `option`. To
+measure how long something takes, use `Time`.
+
+## Examples
+
+```hex
+let d = Date.utc(2024, 2, ~day=7, ~hours=10)
+Date.toISOString(d) == "2024-03-07T10:00:00.000Z"
+```
+*/
+
 /**
 A moment as JavaScript's `Date` shows it, in local time or in UTC, as the
 milliseconds since 1970-01-01T00:00:00Z, at most 8.64e15 either way. There is

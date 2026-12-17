@@ -2,6 +2,20 @@
 // `parse` follows RFC 8259 strictly, `print` writes compact text, and Show
 // of `t` and `decodeError` are `print` and `errorText` (D48).
 
+/***
+JSON: `parse` reads text into a `Json.t`, `print` writes one as text, and the
+functions named after the JSON types build one. A type with `@deriving(Json)`
+gets `toJson` and `fromJson`, which is the usual way to read and write
+records.
+
+## Examples
+
+```hex
+Json.parse("[1, 2]")->Result.map(Json.print) == Ok("[1,2]")
+Json.print(Json.object([("a", Json.int(1)), ("b", Json.null)])) == "{\"a\":1,\"b\":null}"
+```
+*/
+
 type rec node =
   | Null
   | Boolean(bool)

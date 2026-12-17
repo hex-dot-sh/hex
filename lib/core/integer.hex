@@ -13,6 +13,19 @@
 // as `NaN` or throws is an `option` here, or a panic for a broken
 // contract (a radix outside 2..36, a shift outside the width).
 
+/***
+Functions on `{t}`, a whole number from `{M}.minValue` to `{M}.maxValue`:
+reading one from text, writing it, arithmetic that says when a result does not
+fit, and the bits.
+
+## Examples
+
+```hex
+{M}.parse("7") == Some({7})
+{M}.toString({7}) == "7"
+```
+*/
+
 /**
 `minValue` is the smallest `{t}`.
 

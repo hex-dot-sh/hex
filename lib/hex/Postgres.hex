@@ -9,6 +9,18 @@
 // exchange), `Wire` (the messages), `Named` (`:name` to `$n`), `Config`
 // (the URL) and `Connection` (one connection).
 
+/***
+PostgreSQL. `connect` gives a `Sql.t`, on which the functions of `Sql` and
+`Query` run statements. Connections come from a pool, opened when needed: 10
+at most, or the `max` of the URL.
+
+## Examples
+
+```hex ignore
+let db = Postgres.connect("postgres://app:secret@localhost:5432/app")
+```
+*/
+
 /** The mark of PostgreSQL's dialect in a database's type. */
 pub opaque type dialect = Dialect
 

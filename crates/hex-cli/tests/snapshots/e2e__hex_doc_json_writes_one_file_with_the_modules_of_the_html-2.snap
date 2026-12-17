@@ -1,10 +1,9 @@
 ---
 source: crates/hex-cli/tests/e2e.rs
-assertion_line: 9597
 expression: "serde_json::to_string_pretty(env).unwrap()"
 ---
 {
-  "doc": null,
+  "doc": "Environment variables and the working directory. `get` reads one variable, and\n`load` reads all the settings of a program into a record and checks them. A\ntest sets variables for one call with `withVars`.\n\n## Examples\n\n```hex\nlet vars = [(\"HEX_MODE\", \"test\")]\nEnv.withVars(vars, () => Env.get(\"HEX_MODE\")) == Some(\"test\")\nEnv.get(\"HEX_MODE\") == None\n```",
   "examples": [],
   "group": "std",
   "hidden": false,

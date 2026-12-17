@@ -1,6 +1,5 @@
 ---
 source: crates/hex-cli/tests/e2e.rs
-assertion_line: 10719
 expression: "page(\"std/Env.html\")"
 ---
 <!DOCTYPE html>
@@ -26,6 +25,16 @@ a { color: #0645ad; }
 <p><a href="../index.html">shop</a> / std</p>
 <h1>Env</h1>
 <p class="origin">Built-in module <code>hex/env</code></p>
+<div class="doc">
+<p>Environment variables and the working directory. <code>get</code> reads one variable, and
+<code>load</code> reads all the settings of a program into a record and checks them. A
+test sets variables for one call with <code>withVars</code>.</p>
+<h4>Examples</h4>
+<pre><code class="language-hex">let vars = [(&quot;HEX_MODE&quot;, &quot;test&quot;)]
+Env.withVars(vars, () =&gt; Env.get(&quot;HEX_MODE&quot;)) == Some(&quot;test&quot;)
+Env.get(&quot;HEX_MODE&quot;) == None
+</code></pre>
+</div>
 <h2 id="cwd">let cwd: () =&gt; string</h2>
 <div class="doc">
 <p><code>cwd()</code> returns the working directory of the process, as Node's <code>process.cwd()</code> does: an absolute path with no trailing <code>/</code> (except the root itself). When the directory was removed and cannot be read, it returns <code>/</code>.</p>

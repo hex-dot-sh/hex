@@ -5,6 +5,20 @@
 // a stream given one chunk, and `createGzip` and the others give the
 // stream itself, for a body that is sent as it is made.
 
+/***
+Compression, as Node's `zlib`: gzip, deflate, raw deflate and brotli. `gzip`
+and its like take all the bytes at once. `createGzip` and its like give a
+stream, for a body that is sent as it is made.
+
+## Examples
+
+```hex
+let data = Bytes.fromString("abc"->String.repeat(100))
+let packed = Compress.gzip(data)
+Bytes.length(packed) < 40 && Compress.gunzip(packed) == Ok(data)
+```
+*/
+
 /**
 Why data could not be decompressed: it is not data of this format, or is
 damaged (`InvalidData`, zlib's `Z_DATA_ERROR`); it stops before its end

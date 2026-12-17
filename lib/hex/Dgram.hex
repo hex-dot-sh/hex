@@ -3,6 +3,19 @@
 // `bind`, or to a free port by its first `send`, as in Node; it closes
 // when its last reference goes.
 
+/***
+UDP, as Node's `dgram`: `createSocket` makes a socket, `send` sends one
+datagram, and `receive` waits for the next one. A socket closes when nothing
+holds it any more.
+
+## Examples
+
+```hex ignore
+let s = Dgram.createSocket(Udp4)
+let sent = s->Dgram.send(Bytes.fromString("hi"), ~port=9000)
+```
+*/
+
 /** Which IP version a socket uses, as Node's `"udp4"` and `"udp6"`. */
 pub type kind = Udp4 | Udp6
 

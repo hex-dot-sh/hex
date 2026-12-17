@@ -10,6 +10,18 @@
 // name, 13 an unknown authority, 14 another TLS failure and 15 a PEM text
 // that cannot be used.
 
+/***
+TLS 1.2 and 1.3, as Node's `tls`, over the sockets of `Net`. `connect` checks
+the server's certificate against the system's authorities. `serve` answers
+with a certificate from `createSecureContext`.
+
+## Examples
+
+```hex ignore
+let socket = Tls.connect(~host="example.com", ~port=443)
+```
+*/
+
 /**
 Why a TLS call failed, with Node's message, such as
 `certificate has expired`.

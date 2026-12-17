@@ -2,6 +2,18 @@
 // JavaScript's `String` (D92); offsets and lengths are in bytes (D13),
 // except the target length of `padStart` and `padEnd` (D93).
 
+/***
+Functions on `string`: text in UTF-8, which does not change. The names follow
+JavaScript's `String`. Offsets and lengths count bytes, not characters.
+
+## Examples
+
+```hex
+"a,b,,c"->String.split(",") == ["a", "b", "", "c"]
+"abc"->String.toUpperCase == "ABC"
+```
+*/
+
 /**
 `length(text)` returns the length of `text` in bytes; `text->String.chars->Array.length` counts characters.
 

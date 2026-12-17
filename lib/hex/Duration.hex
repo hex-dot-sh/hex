@@ -2,6 +2,18 @@
 // ordered as its length; shown as Go shows it: `350µs`, `1.24ms`, `2.5s`,
 // `1m30s`, `0s`.
 
+/***
+A length of time. Two are compared by their length, and one prints as Go
+prints it: `2.5s`, `1m30s`. `Time.since` gives one.
+
+## Examples
+
+```hex
+Duration.seconds(2) == Duration.milliseconds(2000)
+`${Duration.seconds(90)}` == "1m30s"
+```
+*/
+
 /**
 A length of time, in nanoseconds. Two durations are equal and ordered as their lengths, and a duration is shown as Go shows it: `350µs`, `1.24ms`, `2.5s`, `1m30s`, `0s`.
 */

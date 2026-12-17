@@ -5,6 +5,21 @@
 // (D9); every other function returns a new array, such as `toSorted`.
 // Callbacks take no index: the `...WithIndex` forms and `entries` give it.
 
+/***
+Arrays, as JavaScript's `Array`: values of one type, in order. `push`, `pop`,
+`shift`, `unshift`, `sort`, `reverse` and `fill` change a `let mut` array;
+every other function returns a new one.
+
+## Examples
+
+```hex
+[1, 2, 3]->Array.map(x => x * 2) == [2, 4, 6]
+let mut xs = [1, 2]
+xs->Array.push(3)
+xs == [1, 2, 3]
+```
+*/
+
 /**
 `length(xs)` returns the number of elements.
 

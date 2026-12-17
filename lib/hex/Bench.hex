@@ -4,6 +4,18 @@
 // it in each round, from 1 up until a round lasts `-benchtime` (1 s), and
 // reports the last round: the time and the allocations per iteration.
 
+/***
+Benchmarks, for `hex test -bench`. A function named `bench...` in a
+`.test.hex` file calls `Bench.loop` once, with the code to measure. The report
+gives the time and the allocations of one run of that code.
+
+## Examples
+
+```hex ignore
+let benchSum = () => Bench.loop(() => [1, 2, 3]->Array.length)
+```
+*/
+
 // How many iterations the next round runs: 0 when the benchmark has its
 // measure, -1 outside a benchmark.
 let next: () => int

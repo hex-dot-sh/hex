@@ -13,6 +13,20 @@
 // migrations of `migrations/<name>/` in its value, which `migrate` runs
 // (T228).
 
+/***
+Queries with types. A table is a record with `@deriving(Query.Table)`.
+`filter`, `sortBy` and `map` take functions on its rows, which the compiler
+turns into SQL when the program is built, so a wrong column or type does not
+build. `all`, `first` and `run` run a query on a `Sql.t`, and `migrate` runs
+the migrations of a schema.
+
+## Examples
+
+```hex ignore
+let adults = users->Query.filter(u => u.age >= 18 && u.name != None)
+```
+*/
+
 // A query a query value was built on (T181), from the one just inside to
 // the innermost: its number and its parameters. Its text goes where the
 // text of the query around it has `\u{1}`.

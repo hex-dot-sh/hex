@@ -6,6 +6,19 @@
 //
 // `/` is ASCII, so cutting a text at one never cuts a character.
 
+/***
+File paths, as Node's `path.posix`: join, split and normalize them. The
+separator is `/`. Only `resolve` and `relative` read the working directory;
+the others only read the text.
+
+## Examples
+
+```hex
+Path.join(["/foo", "bar", "baz/asdf", "quux", ".."]) == "/foo/bar/baz/asdf"
+Path.basename("/foo/bar/baz/asdf/quux.html") == "quux.html"
+```
+*/
+
 /**
 The parts of a path, as `Path.parse` returns them: `/a/b.txt` is
 `{root: "/", dir: "/a", base: "b.txt", ext: ".txt", name: "b"}`.

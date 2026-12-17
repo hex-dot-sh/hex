@@ -3,6 +3,20 @@
 // functions change a `let mut` buffer in place, as `Array.push` does, and
 // copy it first when something else still holds it.
 
+/***
+A buffer of bytes, as Node's `Buffer`: what a file, a socket or a hash holds
+when it is not text. `push`, `append` and the `write...` functions change a
+`let mut` buffer; every other function returns a new one.
+
+## Examples
+
+```hex
+let b = Bytes.fromString("hi")
+Bytes.length(b) == 2
+Bytes.toString(b) == Ok("hi")
+```
+*/
+
 /** How text is stored as bytes, for `fromString` and `toString`. */
 pub type encoding = Utf8 | Utf16le | Latin1
 

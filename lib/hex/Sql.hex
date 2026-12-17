@@ -11,6 +11,27 @@
 // placeholders their values, which `toSql` of `@deriving(Sql)` writes
 // (T132). Rows come back as values, which `Sql.rows` turns into records.
 
+/***
+One interface for every database. A driver gives a `Sql.t`: `Sqlite.connect`,
+`Postgres.connect`. `execute` runs one statement with its arguments.
+`transaction` and `batch` run several on one connection, and roll back on an
+error. For queries that are checked against the tables, use `Query`.
+
+## Examples
+
+```hex
+switch Sqlite.connect("sqlite::memory:") {
+| Ok(db) => {
+  let _ = Sql.executeMultiple(db, "create table t (id integer, name text)")
+  let insert = "insert into t values (?, ?)"
+  let done = Sql.execute(db, insert, [Sql.Int(1), Sql.Text("a")])
+  done->Result.map(rs => rs.rowsAffected) == Ok(1)
+}
+| Error(_) => false
+}
+```
+*/
+
 /** A value of a column, or of an argument, as Turso's `Value`. */
 pub type value =
   | Null

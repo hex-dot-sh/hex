@@ -9,6 +9,21 @@
 // The text is read as UTF-8 bytes: every delimiter is ASCII, so slicing
 // at one never cuts a character.
 
+/***
+URLs, as the `URL` and `URLSearchParams` of JavaScript. `parse` reads one as a
+browser does: the scheme and the host in lowercase, `.` and `..` resolved, and
+what must be escaped percent-encoded. The parts are read with functions named
+as in JavaScript: `hostname`, `pathname`, `search`.
+
+## Examples
+
+```hex
+let url = Url.parse("https://example.com:8080/a/b?x=1")
+url->Result.map(Url.hostname) == Ok("example.com")
+url->Result.map(Url.pathname) == Ok("/a/b")
+```
+*/
+
 /** Why a text is not a URL (`InvalidUrl`, Node's `ERR_INVALID_URL`), or
 why `decodeURIComponent` could not decode one (`MalformedUri`, JS's
 `URIError`). Each holds the text. */

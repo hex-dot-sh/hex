@@ -6,6 +6,21 @@
 // `Array(n)` and then `n` values), and this file builds and writes it.
 // Keys keep the order of the document.
 
+/***
+TOML 1.1: `parse` reads text into a `Toml.t`, `stringify` writes one, and
+`get` with the `as...` functions reads values out of it. Keys keep the order
+of the document.
+
+## Examples
+
+```hex
+switch Toml.parse("name = \"hex\"\n") {
+| Ok(doc) => doc->Toml.get("name")->Option.flatMap(Toml.asString) == Some("hex")
+| Error(_) => false
+}
+```
+*/
+
 /**
 A date, a time, or both, as TOML writes them, each with the text it was
 written with: `1979-05-27T07:32:00Z`, `1979-05-27T07:32:00`, `1979-05-27`

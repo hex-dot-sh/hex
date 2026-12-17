@@ -2,6 +2,17 @@
 // system's resolver, as a blocking call, so `/etc/hosts` and the
 // system's settings apply.
 
+/***
+Name lookup, as Node's `dns.lookup`, through the system's resolver, so
+`/etc/hosts` and the system's settings apply.
+
+## Examples
+
+```hex ignore
+Dns.lookup("localhost")->Result.isOk == true
+```
+*/
+
 /** An address `Dns.lookup` found; `family` is 4 or 6. */
 pub type lookupAddress = {address: string, family: int}
 

@@ -11,6 +11,20 @@
 // extensions on 2026-11-27). In htmx 4 an attribute applies to its own
 // element only; `inherited` passes it down.
 
+/***
+The attributes of htmx 4, with types, and the headers its requests and answers
+carry. A request names a route of a type with `@deriving(Http.Route)`, so it
+cannot name a path the server does not have. `Htmx.script` is the tag that
+loads htmx.
+
+## Examples
+
+```hex
+let tag = Htmx.script()->Html.toString
+tag->String.includes("htmx.org@4.0.2") == true
+```
+*/
+
 /**
 `version` is the htmx that `Htmx` is written for.
 

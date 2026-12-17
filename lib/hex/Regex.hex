@@ -6,6 +6,22 @@
 // bytes, as in `String` (D13). Where Hex knowingly differs from JS (a
 // group in a repeat, line ends with `~multiline`) is in D158.
 
+/***
+Regular expressions with the syntax of JavaScript's `RegExp`, matched in
+linear time: `make` refuses a pattern that needs backtracking, such as one
+with a backreference. The function says whether one match or all are wanted,
+not a `g` flag. Offsets are bytes.
+
+## Examples
+
+```hex
+switch Regex.make("\\d+") {
+| Ok(re) => re->Regex.test("room 101") && !(re->Regex.test("none"))
+| Error(_) => false
+}
+```
+*/
+
 /** Why `make` refused a pattern. */
 pub type regexError = InvalidPattern(string) | Unsupported(string)
 

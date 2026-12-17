@@ -26,6 +26,22 @@
 // connection to `hex-runtime/src/http/websocket.rs`, which reads and
 // writes frames, and runs the handler beside a task that reads.
 
+/***
+The HTTP server and client. A router maps a method and a path to a handler,
+which returns a `response` or an error. `Http.serve` runs a router, and
+`Http.test` calls one with no network, for tests. Routes can also be a type
+with `@deriving(Http.Route)`, which gives links that are checked
+(`Http.routes`, `Http.href`). `Http.fetch` sends a request to another server.
+
+## Examples
+
+```hex
+let app = Http.router()->Http.get("/hi", _ => Ok(Http.text("hello")))
+Http.test(app, Http.Request.get("/hi"))->Http.Response.text == "hello"
+Http.test(app, Http.Request.get("/none")).status == 404
+```
+*/
+
 /**
 What goes wrong in `Http`: the server's errors, then those of `Http.fetch`.
 Show is the ordinary variant text. Reading a body: `InvalidJson` and

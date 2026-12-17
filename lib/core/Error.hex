@@ -1,6 +1,22 @@
 // Error: application errors, a message with a chain of causes (stdlib §3).
 // Any error with Show converts into `t` through `?` (D16).
 
+/***
+`Error.t` is the error of a program: a message, and the errors that caused it.
+`?` turns any error that has `Show` into one, so `result<'a, Error.t>` is the
+usual return type of `main` and of code that only reports its errors.
+
+## Examples
+
+```hex
+let r: result<int, string> = Error("disk full")
+switch r->Error.context("could not save") {
+| Error(e) => Error.message(e) == "could not save" && Error.causes(e) == ["disk full"]
+| Ok(_) => false
+}
+```
+*/
+
 /** An application error: a message and the chain of causes behind it. */
 pub opaque type t = {message: string, causes: array<string>}
 

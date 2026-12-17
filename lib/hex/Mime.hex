@@ -1,6 +1,18 @@
 // Mime: content types by file name (stdlib §3, T216, D224), written in
 // Hex. A small table in the code (no file, and no data built at start); pure.
 
+/***
+The content type of a file, from its name.
+
+## Examples
+
+```hex
+Mime.fromPath("public/index.html") == Some("text/html")
+Mime.fromPath("/a/b/Logo.PNG") == Some("image/png")
+Mime.fromPath("README") == None
+```
+*/
+
 // The type of an extension, in lowercase. A `switch`, not a table in an
 // array: a table would be built when the program starts, for every program
 // that names `Http`.

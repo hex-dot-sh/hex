@@ -2,6 +2,19 @@
 // take any type with Ord, so they serve integers too. There is no
 // `Math.random`: random numbers come from `Crypto`.
 
+/***
+JavaScript's `Math`, on `float`: rounding, roots, powers, logarithms and
+trigonometry. `min`, `max` and `clamp` take any type with `Ord`, so they work
+on integers too. There is no `Math.random`: random numbers are in `Crypto`.
+
+## Examples
+
+```hex
+Math.floor(2.7) == 2.0
+Math.max(3, 2) == 3
+```
+*/
+
 /**
 `pi` is the ratio of a circle's circumference to its diameter (`Math.PI` in JS).
 

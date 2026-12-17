@@ -6,6 +6,19 @@
 // then `End`; a leaf is one step. `parse` folds them into `t` with a
 // stack of open containers, so a deep document needs no deep recursion.
 
+/***
+Markdown: CommonMark with GitHub's tables, strikethrough, task lists and
+footnotes. `parse` gives the document as a value, and `toHtml` turns it into
+an `Html.t`.
+
+## Examples
+
+```hex
+let page = Markdown.toHtml(Markdown.parse("# Hi\n\nSome *text*.\n"))
+Html.toString(page) == "<h1 id=\"hi\">Hi</h1>\n<p>Some <em>text</em>.</p>\n"
+```
+*/
+
 /**
 The alignment of a table's column, from the colons of its delimiter row:
 `:--` is `Left`, `:-:` is `Center` and `--:` is `Right`. A column without
