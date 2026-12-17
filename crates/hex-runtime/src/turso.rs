@@ -1,14 +1,15 @@
 //! Turso for `hex/turso` (T247, D198): SQLite written again in Rust (the
-//! crate `turso`), whose MVCC mode lets transactions write at once
+//! crate `turso_core`, T432), whose MVCC mode lets transactions write at once
 //! (`BEGIN CONCURRENT`). `lib/hex/Turso.hex` turns these functions into a
 //! `Turso.t`; the values, answers and failures are those of `Sqlite`
 //! ([`crate::sqlite`]). A program that does not name `Turso` calls none of
 //! them, and the linker leaves Turso's code out of it.
 //!
-//! The crate's calls are `Future`s, but its io reads, writes and syncs the
-//! file inside `poll` (T246), so each call here is a blocking one
-//! (`#[export(blocking)]`) that runs its future to the end with
-//! [`block_on`].
+//! A statement runs its io inside `step` (T246), so each call here is a
+//! blocking one (`#[export(blocking)]`) that steps its statement to the end
+//! ([`next`]). The driver is over `turso_core` rather than the crate
+//! `turso`, which does not give its connections out (D334 (k)): the writer
+//! of a replication marks its connections and wraps the io.
 //!
 //! A database lends a connection to each call, and keeps a few for the
 //! next calls; a call opens another when every one is lent, rather than
@@ -26,29 +27,71 @@
 //!   take turns in order on a queue of the database's, as `Sqlite`'s do,
 //!   and a transaction is `BEGIN IMMEDIATE`.
 
-use std::future::Future;
+use std::collections::HashMap;
+use std::num::NonZero;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::task::{Context, Poll, Wake, Waker};
+use std::task::{Wake, Waker};
 use std::time::Duration;
 
 use hex_ffi::{export, opaque, Bytes};
-use turso::{Builder, Connection};
+use turso_core::storage::database::DatabaseFile;
+use turso_core::{
+    CompletionError, DatabaseOpts, IOResult, LimboError, Numeric, OpenDbAsyncState, OpenFlags,
+    OpenOptions, SqliteDialect, Statement, StepResult, IO,
+};
 
 use crate::sqlite::{counted, inserts, path_of, Answer, Failure, Value};
 
-/// Arguments as the crate binds them: by position, or, when a named one is
-/// used, each by its placeholder (`?1`, `:name`).
+/// Arguments as a statement binds them: by position, or, when a named one
+/// is used, each by its placeholder (`?1`, `:name`).
 enum Params {
-    Positional(Vec<turso::Value>),
-    Named(Vec<(String, turso::Value)>),
+    Positional(Vec<turso_core::Value>),
+    Named(Vec<(String, turso_core::Value)>),
 }
 
-/// Runs `future` on this thread to its end. The default io of `turso` does
-/// its work inside `poll`, so a `Pending` comes after the io it waited
-/// for has run (`Statement::step` runs it first): polled again at once, or
-/// after a short park while it keeps waiting, such as for a busy file.
-fn block_on<F: Future>(future: F) -> F::Output {
+/// A connection, and the statements it has prepared, by their text, to run
+/// again rather than prepare again.
+struct Connection {
+    inner: Arc<turso_core::Connection>,
+    prepared: HashMap<String, Statement>,
+}
+
+/// As many prepared statements as a connection keeps.
+const PREPARED: usize = 64;
+
+impl Connection {
+    /// Runs statements separated by `;`, with no arguments.
+    fn execute_batch(&self, sql: &str) -> Result<(), LimboError> {
+        let mut sql = sql;
+        while let Some((mut statement, offset)) = self.inner.consume_stmt(sql)? {
+            let mut waits = 0;
+            while next(&mut statement, &mut waits)? {}
+            sql = &sql[offset..];
+        }
+        Ok(())
+    }
+
+    fn is_autocommit(&self) -> bool {
+        self.inner.get_auto_commit()
+    }
+
+    fn last_insert_rowid(&self) -> i64 {
+        self.inner.last_insert_rowid()
+    }
+}
+
+/// Steps `statement` to its next row (`true`) or its end (`false`). The io
+/// of `turso_core` runs inside `step`: the statement asks for it to be run
+/// (`IO`, `Yield`, `Sleep`), and is stepped again after it, as the crate
+/// `turso` and its `block_on` did before T432: at once the first 64 times
+/// of a statement (`waits`), and after a park of 200 µs from then on, so a
+/// statement that waits for others, such as for a busy file or for an MVCC
+/// commit, does not spin; the statement is stepped with this thread's
+/// waker, so `turso_core` ends the park as soon as what it waits for is
+/// done. Waiting for another connection's lock is also in the busy handler,
+/// inside `step`.
+fn next(statement: &mut Statement, waits: &mut u32) -> Result<bool, LimboError> {
     struct Unpark(std::thread::Thread);
     impl Wake for Unpark {
         fn wake(self: Arc<Self>) {
@@ -59,50 +102,65 @@ fn block_on<F: Future>(future: F) -> F::Output {
         /// This thread's waker, made once rather than for every call.
         static WAKER: Waker = Waker::from(Arc::new(Unpark(std::thread::current())));
     }
-    let mut future = std::pin::pin!(future);
     let waker = WAKER.with(Waker::clone);
-    let mut cx = Context::from_waker(&waker);
-    let mut pending = 0u32;
     loop {
-        match future.as_mut().poll(&mut cx) {
-            Poll::Ready(value) => return value,
-            Poll::Pending if pending < 64 => {
-                pending += 1;
-                std::thread::yield_now();
+        match statement.step_with_waker(&waker)? {
+            StepResult::Row => return Ok(true),
+            StepResult::Done => return Ok(false),
+            StepResult::IO | StepResult::Yield | StepResult::Sleep { .. } => {
+                statement._io().step()?;
+                if *waits < 64 {
+                    *waits += 1;
+                    std::thread::yield_now();
+                } else {
+                    std::thread::park_timeout(Duration::from_micros(200));
+                }
             }
-            Poll::Pending => std::thread::park_timeout(Duration::from_micros(200)),
+            StepResult::Busy => return Err(LimboError::Busy),
+            StepResult::Interrupt => return Err(LimboError::Interrupt),
         }
     }
 }
-
-/// The text by which the crate tells a write-write conflict: the general
-/// `Error` variant, with no code of its own (T246). The test
-/// `a_conflict_is_told_by_its_text` fails when an update changes it.
-const CONFLICT: &str = "Write-write conflict";
 
 /// The code of a conflict, as SQLite's for a snapshot too old to write
 /// (D198 P5).
 const BUSY_SNAPSHOT: &str = "SQLITE_BUSY_SNAPSHOT";
 
-fn failure(e: turso::Error) -> Failure {
+/// SQLite's code for a failure of `turso_core`, with its message, as the
+/// crate `turso` gave them before T432. The test `a_conflict_has_its_own_error`
+/// fails when an update changes how a write-write conflict is told.
+fn failure(e: LimboError) -> Failure {
     let (code, message) = match e {
-        turso::Error::Busy(m) => ("SQLITE_BUSY", m),
-        turso::Error::BusySnapshot(m) => (BUSY_SNAPSHOT, m),
-        turso::Error::Interrupt(m) => ("SQLITE_INTERRUPT", m),
-        turso::Error::Error(m) if m.contains(CONFLICT) => (BUSY_SNAPSHOT, m),
+        LimboError::ForeignKeyConstraint(m) | LimboError::Constraint(m) => (constraint(&m), m),
+        LimboError::Corrupt(m) => ("SQLITE_CORRUPT", m),
+        LimboError::NotADB => ("SQLITE_NOTADB", "file is not a database".to_string()),
+        e @ (LimboError::DatabaseFull | LimboError::SequenceExhausted { .. }) => {
+            ("SQLITE_FULL", e.to_string())
+        }
+        LimboError::ReadOnly => ("SQLITE_READONLY", "database is readonly".to_string()),
+        LimboError::Busy => ("SQLITE_BUSY", "database is locked".to_string()),
+        e @ LimboError::StatementsInProgress(_) => ("SQLITE_BUSY", e.to_string()),
+        LimboError::BusySnapshot => (
+            BUSY_SNAPSHOT,
+            "database snapshot is stale, rollback and retry the transaction".to_string(),
+        ),
+        LimboError::CommitDependencyAborted => (
+            BUSY_SNAPSHOT,
+            "Commit dependency aborted, rollback and retry the whole transaction".to_string(),
+        ),
+        e @ LimboError::WriteWriteConflict => (BUSY_SNAPSHOT, e.to_string()),
+        LimboError::Interrupt => ("SQLITE_INTERRUPT", "interrupted".to_string()),
+        LimboError::CompletionError(CompletionError::IOError(kind, op)) => {
+            ("SQLITE_IOERR", format!("I/O error ({op}): {kind}"))
+        }
         // SQLite's message, without the stage of Turso's that found it.
-        turso::Error::Error(m) => match m.strip_prefix("Parse error: ") {
-            Some(rest) => ("SQLITE_ERROR", rest.to_string()),
-            None => ("SQLITE_ERROR", m),
-        },
-        turso::Error::Misuse(m) => ("SQLITE_MISUSE", m),
-        turso::Error::Constraint(m) => (constraint(&m), m),
-        turso::Error::Readonly(m) => ("SQLITE_READONLY", m),
-        turso::Error::DatabaseFull(m) => ("SQLITE_FULL", m),
-        turso::Error::NotAdb(m) => ("SQLITE_NOTADB", m),
-        turso::Error::Corrupt(m) => ("SQLITE_CORRUPT", m),
-        turso::Error::IoError(..) => ("SQLITE_IOERR", e.to_string()),
-        other => ("SQLITE_MISUSE", other.to_string()),
+        other => {
+            let m = other.to_string();
+            match m.strip_prefix("Parse error: ") {
+                Some(rest) => ("SQLITE_ERROR", rest.to_string()),
+                None => ("SQLITE_ERROR", m),
+            }
+        }
     };
     Failure {
         code: code.to_string(),
@@ -157,7 +215,7 @@ fn ended() -> Failure {
 const WRITE_WAIT: Duration = Duration::from_secs(30);
 
 struct Shared {
-    database: turso::Database,
+    database: Arc<turso_core::Database>,
     /// MVCC (`BEGIN CONCURRENT`), or WAL with one writer at a time.
     mvcc: bool,
     /// As many connections as it keeps when no call has them.
@@ -231,9 +289,9 @@ impl Drop for Transaction {
     fn drop(&mut self) {
         let taken = self.held.get_mut().map(|h| h.connection.take());
         if let Ok(Some(connection)) = taken {
-            let _ = block_on(connection.execute_batch("ROLLBACK"));
+            let _ = connection.execute_batch("ROLLBACK");
             if self.migration {
-                let _ = block_on(connection.execute_batch(KEYS_ON));
+                let _ = connection.execute_batch(KEYS_ON);
             }
             give_back(&self.shared, connection);
             if !self.shared.mvcc {
@@ -248,12 +306,13 @@ impl Drop for Transaction {
 const KEYS_ON: &str = "PRAGMA foreign_keys = ON";
 
 fn open_connection(shared: &Shared) -> Result<Connection, Failure> {
-    let connection = shared.database.connect().map_err(failure)?;
-    connection
-        .busy_timeout(Duration::from_secs(5))
-        .map_err(failure)?;
+    let connection = Connection {
+        inner: shared.database.connect().map_err(failure)?,
+        prepared: HashMap::new(),
+    };
+    connection.inner.set_busy_timeout(Duration::from_secs(5));
     // As `Sqlite`'s: references and `on delete` hold (D181).
-    block_on(connection.execute_batch(KEYS_ON)).map_err(failure)?;
+    connection.execute_batch(KEYS_ON).map_err(failure)?;
     Ok(connection)
 }
 
@@ -364,23 +423,24 @@ fn placeholders(sql: &str) -> (usize, Vec<String>) {
     (most, names.into_iter().map(|(n, _)| n).collect())
 }
 
-fn stored(value: Value) -> turso::Value {
+fn stored(value: Value) -> turso_core::Value {
     match value {
-        Value::Null => turso::Value::Null,
-        Value::Int(n) => turso::Value::Integer(n),
-        Value::Float(f) => turso::Value::Real(f),
-        Value::Text(s) => turso::Value::Text(s),
-        Value::Blob(b) => turso::Value::Blob(b.as_slice().to_vec()),
+        Value::Null => turso_core::Value::Null,
+        Value::Int(n) => turso_core::Value::from_i64(n),
+        // NaN is stored as NULL, as SQLite stores it.
+        Value::Float(f) => turso_core::Value::from_f64(f),
+        Value::Text(s) => turso_core::Value::from_text(s),
+        Value::Blob(b) => turso_core::Value::from_blob(b.as_slice().to_vec()),
     }
 }
 
-fn read(value: turso::Value) -> Value {
+fn read(value: &turso_core::Value) -> Value {
     match value {
-        turso::Value::Null => Value::Null,
-        turso::Value::Integer(n) => Value::Int(n),
-        turso::Value::Real(f) => Value::Float(f),
-        turso::Value::Text(t) => Value::Text(t),
-        turso::Value::Blob(b) => Value::Blob(Bytes::from(b)),
+        turso_core::Value::Null => Value::Null,
+        turso_core::Value::Numeric(Numeric::Integer(n)) => Value::Int(*n),
+        turso_core::Value::Numeric(Numeric::Float(f)) => Value::Float(f64::from(*f)),
+        turso_core::Value::Text(t) => Value::Text(t.as_str().to_string()),
+        turso_core::Value::Blob(b) => Value::Blob(Bytes::from(b.to_vec())),
     }
 }
 
@@ -427,42 +487,84 @@ fn bound(
     Ok(Params::Named(params))
 }
 
-fn run(connection: &Connection, sql: &str, params: Params) -> Result<Answer, Failure> {
-    block_on(async {
-        let mut statement = connection.prepare_cached(sql).await?;
-        let columns = statement.column_names();
-        let width = columns.len();
-        let mut rows = Vec::new();
-        if width == 0 {
-            // A statement that gives no rows, as most writes: run to the
-            // end without reading rows.
-            match params {
-                Params::Positional(p) => statement.execute(p).await?,
-                Params::Named(p) => statement.execute(p).await?,
-            };
-        } else {
-            let mut found = match params {
-                Params::Positional(p) => statement.query(p).await?,
-                Params::Named(p) => statement.query(p).await?,
-            };
-            while let Some(row) = found.next().await? {
-                let mut values = Vec::with_capacity(width);
-                for i in 0..width {
-                    values.push(read(row.get_value(i)?));
-                }
-                rows.push(values);
+/// The statement of `sql` on `connection`: the one prepared before, made
+/// ready to run again, or a new one.
+fn prepare(connection: &mut Connection, sql: &str) -> Result<Statement, LimboError> {
+    match connection.prepared.remove(sql) {
+        Some(mut statement) => {
+            statement.reset()?;
+            statement.clear_bindings();
+            Ok(statement)
+        }
+        None => connection.inner.prepare(sql),
+    }
+}
+
+/// The number of the placeholder `name` (`:a`, `?2`) in `statement`.
+fn position(statement: &Statement, name: &str) -> Result<NonZero<usize>, LimboError> {
+    if let Some(at) = statement.parameter_index(name) {
+        return Ok(at);
+    }
+    let numbered = (name.strip_prefix('?'))
+        .and_then(|n| n.parse::<usize>().ok())
+        .and_then(NonZero::new)
+        .filter(|&at| statement.parameters().is_indexed(at));
+    numbered.ok_or_else(|| LimboError::InvalidArgument(format!("named parameter {name} not found")))
+}
+
+fn bind(statement: &mut Statement, params: Params) -> Result<(), LimboError> {
+    match params {
+        Params::Positional(values) => {
+            for (i, value) in values.into_iter().enumerate() {
+                statement.bind_at(NonZero::new(i + 1).expect("one or more"), value)?;
             }
         }
-        let changed = statement.n_change() as i64;
-        let inserted = (changed > 0 && inserts(sql)).then(|| connection.last_insert_rowid());
-        Ok(Answer {
-            columns,
-            rows,
-            changed,
-            inserted,
-        })
+        Params::Named(values) => {
+            for (name, value) in values {
+                let at = position(statement, &name)?;
+                statement.bind_at(at, value)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn run(connection: &mut Connection, sql: &str, params: Params) -> Result<Answer, Failure> {
+    let mut statement = prepare(connection, sql).map_err(failure)?;
+    let width = statement.num_columns();
+    let columns: Vec<String> = (0..width)
+        .map(|i| statement.get_column_name(i).into_owned())
+        .collect();
+    let mut rows = Vec::new();
+    let ran = bind(&mut statement, params).and_then(|()| {
+        let mut waits = 0;
+        while next(&mut statement, &mut waits)? {
+            if let Some(row) = statement.row() {
+                rows.push(row.get_values().map(read).collect());
+            }
+        }
+        Ok(())
+    });
+    if let Err(e) = ran {
+        // Not kept: a statement that failed is prepared again.
+        statement.reset_best_effort();
+        return Err(failure(e));
+    }
+    let changed = statement.n_change();
+    let inserted = (changed > 0 && inserts(sql)).then(|| connection.last_insert_rowid());
+    // Reset now, so that the connection holds no statement in progress
+    // (which `COMMIT` refuses), and kept for the next time.
+    statement.reset_best_effort();
+    if connection.prepared.len() >= PREPARED {
+        connection.prepared.clear();
+    }
+    connection.prepared.insert(sql.to_string(), statement);
+    Ok(Answer {
+        columns,
+        rows,
+        changed,
+        inserted,
     })
-    .map_err(failure)
 }
 
 /// Whether a statement only reads: it starts with `SELECT`, `VALUES`,
@@ -487,7 +589,7 @@ fn reads(sql: &str) -> bool {
 /// Runs a statement outside a transaction.
 fn run_outside(
     shared: &Shared,
-    connection: &Connection,
+    connection: &mut Connection,
     sql: &str,
     params: Params,
 ) -> Result<Answer, Failure> {
@@ -497,21 +599,50 @@ fn run_outside(
     // In WAL mode a write takes its turn and the write lock first, as
     // `Sqlite`'s does.
     take_writer(shared)?;
-    let answer = block_on(connection.execute_batch("BEGIN IMMEDIATE"))
+    let answer = connection
+        .execute_batch("BEGIN IMMEDIATE")
         .map_err(failure)
         .and_then(|()| {
             let answer = run(connection, sql, params);
             let ended = match answer {
-                Ok(_) => block_on(connection.execute_batch("COMMIT")).map_err(failure),
+                Ok(_) => connection.execute_batch("COMMIT").map_err(failure),
                 Err(_) => Ok(()),
             };
             if answer.is_err() || ended.is_err() {
-                let _ = block_on(connection.execute_batch("ROLLBACK"));
+                let _ = connection.execute_batch("ROLLBACK");
             }
             ended.and(answer)
         });
     free_writer(shared);
     answer
+}
+
+/// Opens the database file at `path`, or one in memory for `:memory:`, as
+/// the crate `turso` did: with the platform's io, and without the
+/// experimental features.
+fn open_database(path: &str, read_only: bool) -> Result<Arc<turso_core::Database>, LimboError> {
+    let io: Arc<dyn IO> = if path == ":memory:" {
+        Arc::new(turso_core::MemoryIO::new())
+    } else {
+        Arc::new(turso_core::PlatformIO::new()?)
+    };
+    let flags = if read_only {
+        OpenFlags::ReadOnly
+    } else {
+        OpenFlags::default()
+    };
+    let file = io.open_file(path, flags, true)?;
+    let options = OpenOptions::new(Arc::new(SqliteDialect))
+        .storage(Arc::new(DatabaseFile::new(file)))
+        .flags(flags)
+        .db_opts(DatabaseOpts::new());
+    let mut state = OpenDbAsyncState::new();
+    loop {
+        match turso_core::Database::open_async(&mut state, io.clone(), path, &options)? {
+            IOResult::Done(database) => return Ok(database),
+            IOResult::IO(waiting) => waiting.wait(io.as_ref())?,
+        }
+    }
 }
 
 /// Opens the database at `url` (`sqlite:` or `file:`, as `Sqlite`'s),
@@ -542,10 +673,10 @@ pub fn turso_open(url: String, mvcc: i64) -> Result<Database, Failure> {
         }
         None => (path, false),
     };
-    let built = block_on(Builder::new_local(&path).read_only(read_only).build());
-    let database = built.map_err(|e| {
+    let database = open_database(&path, read_only).map_err(|e| {
         // Turso locks the file for the process that opens it (D202).
-        if matches!(&e, turso::Error::Error(m) if m.contains("locked by another process")) {
+        let text = e.to_string();
+        if text.contains("locked by another process") {
             return Failure {
                 code: String::new(),
                 message: format!(
@@ -555,7 +686,7 @@ pub fn turso_open(url: String, mvcc: i64) -> Result<Database, Failure> {
             };
         }
         let (code, message) = match e {
-            turso::Error::IoError(..) => (
+            LimboError::CompletionError(CompletionError::IOError(..)) => (
                 "SQLITE_CANTOPEN".to_string(),
                 "unable to open database file".to_string(),
             ),
@@ -587,13 +718,15 @@ pub fn turso_open(url: String, mvcc: i64) -> Result<Database, Failure> {
     let first = open_connection(&shared)?;
     let mode = if shared.mvcc { "'mvcc'" } else { "'wal'" };
     if !read_only {
-        block_on(first.pragma_update("journal_mode", mode)).map_err(failure)?;
+        (first.execute_batch(&format!("PRAGMA journal_mode = {mode}"))).map_err(failure)?;
         // A new database's first page is made by the first transaction,
         // here, before any other connection: in turso 0.8.4 two connections
         // whose first transactions began at once could both make it, and
         // the second failed an assertion (`! self.db_initialized()`), as
         // tasks that migrated a new database did on Linux (T247).
-        block_on(first.execute_batch("BEGIN IMMEDIATE; COMMIT")).map_err(failure)?;
+        first
+            .execute_batch("BEGIN IMMEDIATE; COMMIT")
+            .map_err(failure)?;
     }
     shared
         .idle
@@ -616,8 +749,8 @@ pub fn turso_execute(
     named: Vec<Value>,
 ) -> Result<Answer, Failure> {
     let params = bound(&sql, args, names, named)?;
-    let connection = lend(&db.shared)?;
-    let answer = run_outside(&db.shared, &connection, &sql, params);
+    let mut connection = lend(&db.shared)?;
+    let answer = run_outside(&db.shared, &mut connection, &sql, params);
     give_back(&db.shared, connection);
     answer
 }
@@ -627,10 +760,10 @@ pub fn turso_execute(
 pub fn turso_execute_multiple(db: &Database, sql: String) -> Result<i64, Failure> {
     let connection = lend(&db.shared)?;
     let done = if db.shared.mvcc {
-        block_on(connection.execute_batch(&sql)).map_err(failure)
+        connection.execute_batch(&sql).map_err(failure)
     } else {
         take_writer(&db.shared).and_then(|()| {
-            let done = block_on(connection.execute_batch(&sql)).map_err(failure);
+            let done = connection.execute_batch(&sql).map_err(failure);
             free_writer(&db.shared);
             done
         })
@@ -667,9 +800,9 @@ fn begin(db: &Database, migration: bool) -> Result<Transaction, Failure> {
         (false, true) => "BEGIN CONCURRENT",
         (false, false) => "BEGIN IMMEDIATE",
     };
-    if let Err(e) = block_on(connection.execute_batch(start)) {
+    if let Err(e) = connection.execute_batch(start) {
         if migration {
-            let _ = block_on(connection.execute_batch(KEYS_ON));
+            let _ = connection.execute_batch(KEYS_ON);
         }
         give_back(shared, connection);
         if !shared.mvcc {
@@ -692,18 +825,19 @@ fn begin(db: &Database, migration: bool) -> Result<Transaction, Failure> {
 /// statements after it are refused with it.
 fn within<T>(
     tx: &Transaction,
-    f: impl FnOnce(&Connection) -> Result<T, Failure>,
+    f: impl FnOnce(&mut Connection) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let mut held = tx.held.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(lost) = &held.lost {
         return Err(again(lost));
     }
-    let Some(connection) = &held.connection else {
+    let Some(connection) = held.connection.as_mut() else {
         return Err(ended());
     };
     let answer = f(connection);
+    let autocommit = connection.is_autocommit();
     if let Err(failure) = &answer {
-        if failure.code == BUSY_SNAPSHOT || connection.is_autocommit().unwrap_or(false) {
+        if failure.code == BUSY_SNAPSHOT || autocommit {
             held.lost = Some(again(failure));
         }
     }
@@ -725,14 +859,14 @@ pub fn turso_tx_execute(
 #[export(blocking)]
 pub fn turso_tx_execute_multiple(tx: &Transaction, sql: String) -> Result<i64, Failure> {
     within(tx, |connection| {
-        block_on(connection.execute_batch(&sql)).map_err(failure)?;
+        connection.execute_batch(&sql).map_err(failure)?;
         Ok(0)
     })
 }
 
 /// The references of a migration that name no row, as `PRAGMA
 /// foreign_key_check` finds them.
-fn broken_references(connection: &Connection) -> Result<Vec<String>, Failure> {
+fn broken_references(connection: &mut Connection) -> Result<Vec<String>, Failure> {
     let answer = run(
         connection,
         "PRAGMA foreign_key_check",
@@ -762,21 +896,21 @@ pub fn turso_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
         let mut held = tx.held.lock().unwrap_or_else(|e| e.into_inner());
         (held.connection.take(), held.lost.take())
     };
-    let Some(connection) = taken else {
+    let Some(mut connection) = taken else {
         return Err(ended());
     };
     let done = if let Some(lost) = lost {
-        let _ = block_on(connection.execute_batch("ROLLBACK"));
+        let _ = connection.execute_batch("ROLLBACK");
         Err(lost)
     } else {
         let broken = match (tx.migration, commit == 1) {
-            (true, true) => broken_references(&connection),
+            (true, true) => broken_references(&mut connection),
             _ => Ok(Vec::new()),
         };
         let done = match broken {
             Ok(broken) if broken.is_empty() => {
                 let sql = if commit == 1 { "COMMIT" } else { "ROLLBACK" };
-                block_on(connection.execute_batch(sql)).map_err(failure)
+                connection.execute_batch(sql).map_err(failure)
             }
             Ok(broken) => Err(Failure {
                 code: "SQLITE_CONSTRAINT_FOREIGNKEY".to_string(),
@@ -785,12 +919,12 @@ pub fn turso_finish(tx: &Transaction, commit: i64) -> Result<i64, Failure> {
             Err(f) => Err(f),
         };
         if done.is_err() && commit == 1 {
-            let _ = block_on(connection.execute_batch("ROLLBACK"));
+            let _ = connection.execute_batch("ROLLBACK");
         }
         done
     };
     if tx.migration {
-        let _ = block_on(connection.execute_batch(KEYS_ON));
+        let _ = connection.execute_batch(KEYS_ON);
     }
     give_back(&tx.shared, connection);
     if !tx.shared.mvcc {
@@ -847,28 +981,34 @@ mod tests {
     }
 
     #[test]
-    fn a_conflict_is_told_by_its_text() {
-        // D198 P5: the crate tells a write-write conflict only by the text
-        // of its general error. An update that changes it fails here.
+    fn a_conflict_has_its_own_error() {
+        // D198 P5: `turso_core` tells a write-write conflict by an error of
+        // its own, which `failure` turns into SQLITE_BUSY_SNAPSHOT. An update
+        // that tells it otherwise fails here.
         let path =
             std::env::temp_dir().join(format!("hex-turso-conflict-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let database = block_on(Builder::new_local(path.to_str().unwrap()).build()).unwrap();
-        let a = database.connect().unwrap();
-        let b = database.connect().unwrap();
-        block_on(a.pragma_update("journal_mode", "'mvcc'")).unwrap();
-        block_on(a.execute_batch(
+        let database = open_database(path.to_str().unwrap(), false).unwrap();
+        let connect = || Connection {
+            inner: database.connect().unwrap(),
+            prepared: HashMap::new(),
+        };
+        let (a, b) = (connect(), connect());
+        a.execute_batch("PRAGMA journal_mode = 'mvcc'").unwrap();
+        a.execute_batch(
             "create table t (id integer primary key, n integer); insert into t values (1, 0)",
-        ))
+        )
         .unwrap();
-        block_on(a.execute_batch("BEGIN CONCURRENT")).unwrap();
-        block_on(b.execute_batch("BEGIN CONCURRENT")).unwrap();
-        block_on(a.execute("update t set n = n + 1 where id = 1", ())).unwrap();
-        let second = block_on(b.execute("update t set n = n + 1 where id = 1", ()));
+        a.execute_batch("BEGIN CONCURRENT").unwrap();
+        b.execute_batch("BEGIN CONCURRENT").unwrap();
+        a.execute_batch("update t set n = n + 1 where id = 1")
+            .unwrap();
+        let second = b.execute_batch("update t set n = n + 1 where id = 1");
         assert!(
-            matches!(&second, Err(turso::Error::Error(m)) if m == CONFLICT),
+            matches!(&second, Err(LimboError::WriteWriteConflict)),
             "{second:?}"
         );
+        assert_eq!(failure(second.unwrap_err()).code, BUSY_SNAPSHOT);
         drop((a, b, database));
         for end in ["", "-wal", "-log", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{end}", path.display()));

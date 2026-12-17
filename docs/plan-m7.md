@@ -2173,6 +2173,46 @@ Damaera 2026-12-05).
     di sana; dua proses di satu mesin dengan file masing-masing; token
     salah ditolak; biaya tulis dengan dan tanpa `Writer` sama (A/B);
     Linux arm64 `--quick`.
+
+  Catatan langkah pertama (2026-12-17), driver ke `turso_core`:
+  - `crates/hex-runtime/src/turso.rs` memakai `turso_core` langsung:
+    database dibuka seperti `turso_sdk_kit` membukanya (`PlatformIO`
+    atau `MemoryIO` untuk `:memory:`, `DatabaseFile`, `open_async`,
+    `DatabaseOpts::new()`), statement lewat `prepare`/`consume_stmt`,
+    `bind_at` dan `step_with_waker`. Cache statement per koneksi sendiri
+    (64, di-`reset` sesudah dipakai supaya `COMMIT` tidak melihat
+    statement yang masih berjalan; yang gagal tidak disimpan). Kode
+    error SQLite dipetakan langsung dari `LimboError` dengan teks yang
+    sama dengan `turso` dulu; konflik sekarang dikenali dari variant
+    `WriteWriteConflict`, bukan teksnya (test
+    `a_conflict_has_its_own_error` menggantikan
+    `a_conflict_is_told_by_its_text`).
+  - **Menunggu:** io dijalankan di dalam `step`; seperti `block_on`
+    lama, 64 kali pertama per statement memberi giliran thread, lalu
+    park 200 µs, dan waker thread itu mengakhiri park begitu
+    `turso_core` membangunkannya. Tanpa waker MVCC turun sekitar 15%;
+    tanpa jeda sama sekali CPU tiga kali lipat (berputar).
+  - **Dependency:** `turso` diganti `turso_core = "=0.8.4"` dengan fitur
+    bawaan dan `pure-rust-crypto` (yang dulu dinyalakan `turso_sdk_kit`;
+    tanpa fts dan io_uring). `turso_sdk_kit` dan `turso_sync_sdk_kit`
+    hilang dari build; `turso_sync_engine` ditambahkan saat dipakai.
+  - **Ukuran** (macOS arm64, program dibangun dengan `hex build`):
+    hello debug 2.412.728 → 2.408.904 byte, release 870.488 → 870.440;
+    program `Sqlite` debug 5.633.384 → 5.616.680, release 2.905.624 →
+    2.905.432; program `Turso` debug 62.499.368 → 60.675.336, release
+    19.397.240 → 18.563.352 (−0,8 MB); `libhex_runtime.a` release 75,0
+    → 71,7 MB, debug 441 → 417 MB. Tidak ada yang naik.
+  - **A/B tulis** (`bench/db/write.sh`, 8 worker, 5 putaran × 3 s,
+    median, mesin dipakai sesi lain): Turso MVCC insert 70.651 dan
+    70.525 lawan 64.161 txn/s, update 69.066 dan 69.855 lawan 61.293,
+    CPU setara; Turso WAL dan `Sqlite` dalam derau.
+  - Test T247 (`turso_*` di `tests/package.rs`, dua test migration di
+    `tests/db.rs`) lolos tanpa diubah.
+  - Verifikasi: `cargo test` penuh di macOS lolos; `bench/check.sh
+    --stats-only` tanpa regresi; Linux arm64 `--quick` lolos (1359 test,
+    68 binary; image dan volume dibangun ulang dari nol, dengan
+    `CARGO_BUILD_JOBS=2` karena linker kehabisan memori). Ukuran di
+    `--target aarch64-linux` belum diukur: diukur bersama penulis.
 - [ ] **T433: Replica** (D334 (a), (e), (f), (j)).
   `Turso.Replica({writer, token, tls})`: salinan awal di dalam
   `connect`; frame diterapkan lewat dekoder dan replay session
