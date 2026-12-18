@@ -13813,7 +13813,16 @@ program itu yang melayani. Rinciannya di `docs/plan-deploy.md`.
 **Usulan.** (b) Fly.io. (c) organisasi, privat dulu sampai REL6 dan
 REL7 selesai. (d) menyusul. (e) sekarang, dengan `/install` apa adanya.
 
-**Keputusan.** (a): binary `web` (Damaera, 2026-12-18).
+- (f) Pemasangan: `install.sh` bekerja saat situs terbit, atau
+  `/install` tetap berkata belum dirilis sampai v0.1. Yang pertama
+  berarti binary pratinjau sebelum M7 diterima, dan mengubah D315 (a)
+  ("hanya v0.1, sesudah M7; tanpa pratinjau").
+- (g) Kalau (f) ya: nama versinya dan apa yang dijanjikan. Usulan:
+  `0.1.0-pre.N`, ditandai pratinjau, "belum stabil".
 
-**Status.** (a) diputuskan; (b) sampai (e) terbuka (DEP0). Nomor D bisa
-berubah saat merge.
+**Keputusan.** (a): binary `web`. (f): pemasangan ikut ("Installnya
+juga"). Keduanya Damaera, 2026-12-18. Dengan (f), (e) terjawab
+sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
+
+**Status.** (a) dan (f) diputuskan; (b), (c), (d), (e) dan (g) terbuka
+(DEP0). Nomor D bisa berubah saat merge.

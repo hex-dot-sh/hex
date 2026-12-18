@@ -4,12 +4,17 @@
 `hex.sh` sudah ada, deploy dari GitHub, organisasinya belum ada.
 Diputuskan hari itu (D361 (a)): situs dilayani programnya sendiri,
 binary `web` dari `site/web`, bukan salinan statis `dist/` ("kita kan
-dah buat sitenya pake hex juga"). Yang lain di D361 masih terbuka dan
-dijawab di DEP0.
+dah buat sitenya pake hex juga"), dan (f): pemasangan ikut ("Installnya
+juga"), jadi `curl -fsSL https://hex.sh/install.sh | sh` harus bekerja
+saat situs terbit. Yang lain di D361 masih terbuka dan dijawab di DEP0.
 
 Rencana ini mengisi REL17 di `docs/plan-release.md` (host dan deploy,
-DOC15) dan mengubah dua hal di sana: usulan vendor (dulu GitHub Pages
-dengan `dist/`) dan D251 (dulu "satu skrip dari mesin ini"). Tugasnya
+DOC15) dan mengubah tiga hal di sana: usulan vendor (dulu GitHub Pages
+dengan `dist/`), D251 (dulu "satu skrip dari mesin ini"), dan D315 (a)
+(dulu "hanya v0.1, sesudah M7; tanpa pratinjau"): pemasangan yang
+bekerja sebelum M7 diterima berarti ada binary pratinjau. Tugas `REL`
+yang dibutuhkan untuk itu dikerjakan lebih awal (F4); isinya tetap di
+rencana rilis. Tugasnya
 berawalan `DEP`. Membuat organisasi dan repo di GitHub, akun host, DNS
 dan rahasia (token) dilakukan Damaera; tugas di sini menyiapkan berkas,
 workflow dan perubahan kode, dan mencobanya di mesin ini lebih dulu.
@@ -39,7 +44,9 @@ workflow dan perubahan kode, dan mencobanya di mesin ini lebih dulu.
 dengan TLS; setiap push ke `main` yang lolos CI memperbaruinya tanpa
 tangan; tombol Run bekerja dari mesin yang terpisah dari halaman dan
 terisolasi; cek sesudah deploy membandingkan beberapa alamat dengan
-server lokal dan gagal kalau berbeda.
+server lokal dan gagal kalau berbeda; dan baris `curl` di `/install`
+memasang `hex` yang mem-build dan menjalankan satu program, di macOS
+dan Linux, arm64 dan x86-64.
 
 ## Bentuk
 
@@ -70,6 +77,8 @@ GitHub (push ke main)
 | D361 (c) | Organisasi dan nama repo di GitHub; publik atau privat saat pertama didorong | terbuka, DEP0 (sama dengan pertanyaan REL0) |
 | D361 (d) | Run ikut di peluncuran pertama, atau menyusul | terbuka, DEP0; usulan: menyusul (F3) |
 | D361 (e) | Situs terbit sekarang, sebelum v0.1 (mengubah D251: "terbit bersama rilis") | terbuka, DEP0 |
+| D361 (f) | Pemasangan ikut: `install.sh` bekerja saat situs terbit, dengan binary pratinjau (mengubah D315 (a)) | diputuskan (Damaera, 2026-12-18) |
+| D361 (g) | Nama versi binary pratinjau, dan apa yang dijanjikannya | terbuka, DEP0; usulan: `0.1.0-pre.N`, "belum stabil, bisa berubah tanpa pemberitahuan" |
 | D251 | Dulu: deploy satu skrip dari mesin ini. Diganti deploy dari CI kalau D361 disetujui | diubah oleh D361 |
 
 ## Tugas
@@ -137,20 +146,46 @@ GitHub (push ke main)
   tombol Run berkata layanannya sedang tidak ada. Test di `play.js`
   lewat `PageTest` kalau bisa, kalau tidak dicek di browser.
 
-### F4. Sesudahnya
+### F4. Pemasangan bekerja (D361 (f); F1 rencana rilis tidak menunggu DEP0)
 
-- [ ] **DEP13: `releases/latest` dan registry.** Menyambung REL9,
-  REL11 dan REL16: berkas itu ikut dilayani `web` dari `public/` atau
-  dari folder yang diisi workflow rilis. Menunggu rencana rilis.
-- [ ] **DEP14: Catatan operasi.** `docs/deploy.md`: cara deploy dengan
-  tangan, cara mundur ke image sebelumnya, di mana log dibaca, dan
-  siapa yang memegang akun.
+Tugas `REL` di bawah ini ada di `docs/plan-release.md` dan dicentang di
+sana. Yang ditunda tetap ditunda: Homebrew (REL13), `hex upgrade`
+(REL12), registry (REL15, REL16), notarisasi (REL10, kecuali `curl`
+ternyata terkena Gatekeeper).
+
+- [ ] **DEP13: Binary yang bisa dipindah.** REL1 (`hex --version`
+  dengan commit), REL2 (macOS tanpa pustaka Homebrew), REL3 (Linux:
+  glibc lama atau musl), REL4 (`scripts/release.sh`, susunan arsip),
+  REL5 (uji asap di mesin bersih).
+- [ ] **DEP14: Rilis pratinjau dari CI.** REL9 dengan satu perbedaan:
+  tag `v0.1.0-pre.N` (D361 (g)) menerbitkan rilis yang ditandai
+  pratinjau, bukan draf. Sebelum itu REL8 (CI test). Kalau repo masih
+  privat, arsipnya tidak bisa diunduh `curl` dari GitHub Releases:
+  maka arsip dilayani dari host situs, atau repo dibuka dulu (REL6,
+  REL7). Ini dijawab bersama D361 (c).
+- [ ] **DEP15: `releases/latest` dilayani `web`.** Workflow rilis
+  menulis berkas daftar (baris `version`, lalu `<target> <sha256>
+  <url>`) ke tempat yang dibaca aplikasi halaman, tanpa build ulang
+  image kalau bisa. Sisa REL11: uji Docker dengan arsip sungguhan.
+- [ ] **DEP16: Halaman `/install`.** REL18, dengan kalimat pratinjau:
+  apa yang belum stabil, yang dibutuhkan (`cc`), cara menghapus. Label
+  "HEX 0.1, NOT RELEASED YET" di beranda diganti. Cek sesudah deploy
+  (DEP8) ditambah: unduh `install.sh` dari `hex.sh`, pasang ke folder
+  sementara, `hex --version`.
+
+### F5. Sesudahnya
+
+- [ ] **DEP17: Catatan operasi.** `docs/deploy.md`: cara deploy dengan
+  tangan, cara mundur ke image sebelumnya, cara menarik rilis yang
+  rusak, di mana log dibaca, dan siapa yang memegang akun.
 
 ## Urutan
 
 F1 bisa mulai sekarang dan seluruhnya dicoba di mesin ini. F2 butuh
 jawaban DEP0 dan akun dari Damaera. F3 adalah yang paling berisiko;
-situs bisa diumumkan tanpa itu. F4 mengikuti rencana rilis.
+situs bisa diumumkan tanpa itu. F4 adalah yang paling besar: DEP13
+bisa mulai sekarang, dan situs terbit (F2) sesudah F4 selesai, supaya
+baris `curl` di `/install` tidak menuju ke pesan gagal.
 
 ## Belum di rencana ini
 
