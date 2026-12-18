@@ -66,7 +66,7 @@ const SHORTEST: Duration = Duration::from_millis(100);
 /// an idle writer says where it is every second ([`super::replication::BEAT`]).
 /// A replica suspended with its machine wakes with a connection that may
 /// be dead or stalled; it is given up this soon.
-const SILENT: Duration = Duration::from_secs(3);
+pub(crate) const SILENT: Duration = Duration::from_secs(3);
 /// How long `waitFor` lets a writer be silent before it asks for a new
 /// connection at once, not waiting for [`SILENT`].
 const QUIET: Duration = Duration::from_secs(2);
@@ -114,6 +114,10 @@ pub(crate) struct FollowState {
     /// sent its whole log up to there.
     pub(crate) writer_at: Option<(u64, u64)>,
     pub(crate) heard: Option<Instant>,
+    /// Connected, and told by the writer that it has been sent everything:
+    /// the replica is as far as its writer (D352). False again as soon as
+    /// the connection is lost.
+    pub(crate) ready: bool,
     /// Why the replica stopped following, when it did.
     pub(crate) stopped_because: Option<String>,
 }
@@ -129,6 +133,7 @@ impl Follow {
                 connected: false,
                 writer_at: None,
                 heard: None,
+                ready: false,
                 stopped_because: None,
             }),
             changed: Condvar::new(),
@@ -151,6 +156,11 @@ impl Follow {
     /// The replica reached its writer inside `connect`.
     pub(crate) fn mark_connected(&self) {
         self.heard(None);
+    }
+
+    /// The first message inside `connect` said the replica has it all.
+    pub(crate) fn heard_at(&self, writer_at: (u64, u64)) {
+        self.heard(Some(writer_at));
     }
 
     /// How far the replica is: its place, or where the writer said it had
@@ -273,6 +283,40 @@ impl Follow {
         }
     }
 
+    /// Whether the replica is ready now: told it has everything, on a
+    /// connection the writer spoke on within [`SILENT`]. A replica woken
+    /// from a suspended machine has its old state, connection and all; the
+    /// time since it heard its writer says it is not ready (D352).
+    pub(crate) fn ready(state: &FollowState) -> bool {
+        state.ready && state.heard.is_some_and(|t| t.elapsed() < SILENT)
+    }
+
+    /// Waits until the replica is ready, or `until`: whether it is.
+    pub(crate) fn wait_ready(&self, until: Instant) -> bool {
+        let mut state = self.state();
+        while !state.ready && state.stopped_because.is_none() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            state = self
+                .changed
+                .wait_timeout(state, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        state.ready
+    }
+
+    /// The connection is lost: not connected, not ready.
+    fn lost(&self) {
+        let mut state = self.state();
+        state.connected = false;
+        state.ready = false;
+        drop(state);
+        self.changed.notify_all();
+    }
+
     /// Notes what the writer said of where it is.
     fn heard(&self, writer_at: Option<(u64, u64)>) {
         let mut state = self.state();
@@ -280,6 +324,7 @@ impl Follow {
         state.heard = Some(Instant::now());
         if writer_at.is_some() {
             state.writer_at = writer_at;
+            state.ready = true;
         }
         drop(state);
         self.changed.notify_all();
@@ -599,7 +644,7 @@ fn run(follow: &Follow, database: &Arc<turso_core::Database>, mut stream: Option
                         eprintln!("hex: the replica of {} cannot apply: {e}", follow.writer);
                     }
                     stream = None;
-                    follow.state().connected = false;
+                    follow.lost();
                 }
             },
             Ok(Message::At { generation, offset }) => {
@@ -621,8 +666,7 @@ fn run(follow: &Follow, database: &Arc<turso_core::Database>, mut stream: Option
             }
             Ok(_) | Err(_) => {
                 stream = None;
-                follow.state().connected = false;
-                follow.changed.notify_all();
+                follow.lost();
             }
         }
     }
@@ -637,6 +681,7 @@ fn stop_following(follow: &Follow, why: String) {
     }
     let mut state = follow.state();
     state.connected = false;
+    state.ready = false;
     state.stopped_because = Some(why);
     drop(state);
     follow.changed.notify_all();

@@ -551,3 +551,54 @@ fn a_replica_with_no_copy_waits_for_its_writer_to_start() {
     close(w);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_replica_is_ready_once_it_is_as_far_as_its_writer() {
+    let dir = folder("ready");
+    let listen = format!("127.0.0.1:{}", free_port());
+    let path = dir.join("app.db");
+    let w = writer_at(&path, &listen, 64 << 20);
+    ok(&w, "create table t (x)");
+    assert_eq!(status(&w, "ready"), "1");
+    let r = replica(&dir.join("replica.db"), &w);
+    assert_eq!(status(&r, "ready"), "1");
+    close(r);
+    // Behind by many transactions: `connect` returns once it has them all,
+    // with no `waitFor` (D352).
+    // Some 3 MB: several messages of frames, not one.
+    for i in 0..300 {
+        ok(
+            &w,
+            &format!("insert into t values ({i} || zeroblob(10000))"),
+        );
+    }
+    let r = replica(&dir.join("replica.db"), &w);
+    assert_eq!(status(&r, "ready"), "1");
+    assert_eq!(rows(&r, "select count(*) from t"), "[[\"300\"]]");
+    // The writer gone: not ready, and reads go on.
+    close(w);
+    waits_until("not ready", || status(&r, "ready") == "0");
+    assert_eq!(rows(&r, "select count(*) from t"), "[[\"300\"]]");
+    close(r);
+    // Opened while the writer is away: `connect` waits for it a while, then
+    // serves what it has, not ready.
+    let start = Instant::now();
+    let r =
+        replica_of(&dir.join("replica.db"), &listen).unwrap_or_else(|f| panic!("{}", f.message));
+    assert!(
+        start.elapsed() >= crate::turso::replica::FIRST_REACH,
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(status(&r, "ready"), "0");
+    assert_eq!(rows(&r, "select count(*) from t"), "[[\"300\"]]");
+    // The writer back: ready again.
+    let w = writer_at(&path, &listen, 64 << 20);
+    ok(&w, "insert into t values (300)");
+    waits_until("ready again", || status(&r, "ready") == "1");
+    wait_for(&r, &position(&w), 5000).unwrap_or_else(|f| panic!("{}", f.message));
+    assert_eq!(rows(&r, "select count(*) from t"), "[[\"301\"]]");
+    close(r);
+    close(w);
+    let _ = std::fs::remove_dir_all(&dir);
+}

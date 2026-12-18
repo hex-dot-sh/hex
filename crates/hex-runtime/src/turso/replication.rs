@@ -1197,6 +1197,8 @@ fn serve_one(tcp: TcpStream, serving: &Serving) -> io::Result<()> {
     // position the writer no longer has ends the connection rather than
     // sending a copy.
     let mut following = false;
+    // The last place the replica was told it has everything up to.
+    let mut told: Option<(u64, u64)> = None;
     loop {
         if log.stopped.load(Ordering::SeqCst) {
             // Stopped: what is left of the log goes first (D334 (i)).
@@ -1247,6 +1249,19 @@ fn serve_one(tcp: TcpStream, serving: &Serving) -> io::Result<()> {
             }
             Piece::Wait => {
                 following = true;
+                // Caught up: said at once, not at the next beat, so that a
+                // replica is ready even while the writer is busy (D352).
+                let here = (generation, settled(offset));
+                if told != Some(here) {
+                    send(
+                        &mut stream,
+                        &Message::At {
+                            generation,
+                            offset: here.1,
+                        },
+                    )?;
+                    told = Some(here);
+                }
                 log.wait(generation, offset, BEAT);
                 if matches!(log.read(generation, offset)?, Piece::Wait) {
                     // Everything up to here was sent: the replica is as

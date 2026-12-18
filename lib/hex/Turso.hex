@@ -352,13 +352,14 @@ pub type role = Writing | Following
 pub type replicaAt = {address: string, position: position}
 
 /**
-A replication as `replication` gives it: the role, the position, the writer's address (the address the writer listens at, on the writer), whether the replica is connected, the writer's last known position and how long ago it was heard, on the writer the replicas connected, and on a replica that stopped following, why.
+A replication as `replication` gives it: the role, the position, the writer's address (the address the writer listens at, on the writer), whether the replica is connected, whether it is ready (connected and as far as its writer; the writer always is), the writer's last known position and how long ago it was heard, on the writer the replicas connected, and on a replica that stopped following, why. A health check of a replica answers with `ready`, so that traffic goes elsewhere while it is not.
 */
 pub type status = {
   role: role,
   position: position,
   writer: string,
   connected: bool,
+  ready: bool,
   writerPosition: option<position>,
   heard: option<Duration.t>,
   replicas: array<replicaAt>,
@@ -409,6 +410,7 @@ pub let replication = (db: t): option<status> => {
     },
     writer: textAt(row, 4)->Option.getOr(""),
     connected: intAt(row, 5) == Some(1),
+    ready: intAt(row, 10) == Some(1),
     writerPosition: at(intAt(row, 6), intAt(row, 7)),
     heard: intAt(row, 8)->Option.map(Duration.milliseconds),
     replicas,

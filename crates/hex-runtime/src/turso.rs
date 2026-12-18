@@ -1036,29 +1036,30 @@ fn open_replica(path: &str, follow: Box<Follow>) -> Result<Database, Failure> {
     let writer = follow.writer.clone();
     let mut copied = None;
     let mut first = None;
-    // A replica with no copy waits for its writer a while: the writer may
-    // be starting, or waking from a suspended machine (D351).
+    // A replica waits for its writer a while: the writer may be starting,
+    // or waking from a suspended machine (D351). Then it waits to be as far
+    // as the writer, in the same time (D352), so that the program serves
+    // nothing before the replica is ready.
+    let start = std::time::Instant::now();
+    let until = start + replica::FIRST_REACH;
     let mut reached = follow.reach(at);
-    if at.is_none() {
-        let start = std::time::Instant::now();
-        let mut wait = Duration::from_millis(100);
-        let mut told = false;
-        while let Err(e) = &reached {
-            if !replica::not_there_yet(e) || start.elapsed() >= replica::FIRST_REACH {
-                break;
-            }
-            if !told {
-                eprintln!(
-                    "hex: the replica at {path} has no copy yet and cannot reach its writer at \
-                     {writer}: {e}; trying again for up to {} s",
-                    replica::FIRST_REACH.as_secs()
-                );
-                told = true;
-            }
-            std::thread::sleep(wait.min(replica::FIRST_REACH.saturating_sub(start.elapsed())));
-            wait = (wait * 2).min(Duration::from_secs(5));
-            reached = follow.reach(at);
+    let mut wait = Duration::from_millis(100);
+    let mut told = false;
+    while let Err(e) = &reached {
+        if !replica::not_there_yet(e) || start.elapsed() >= replica::FIRST_REACH {
+            break;
         }
+        if !told {
+            eprintln!(
+                "hex: the replica at {path} cannot reach its writer at {writer} yet: {e}; \
+                 trying again for up to {} s",
+                replica::FIRST_REACH.as_secs()
+            );
+            told = true;
+        }
+        std::thread::sleep(wait.min(replica::FIRST_REACH.saturating_sub(start.elapsed())));
+        wait = (wait * 2).min(Duration::from_secs(5));
+        reached = follow.reach(at);
     }
     let stream = match reached {
         Ok((mut stream, id)) => {
@@ -1088,8 +1089,12 @@ fn open_replica(path: &str, follow: Box<Follow>) -> Result<Database, Failure> {
             )));
         }
         Err(e) if at.is_some() => {
-            // Reads are answered from what it has meanwhile (D334 (h)).
-            eprintln!("hex: the replica cannot reach its writer at {writer} yet: {e}");
+            // Reads are answered from what it has meanwhile (D334 (h)); it
+            // is not ready until it reaches its writer (D352).
+            eprintln!(
+                "hex: the replica cannot reach its writer at {writer}: {e}; it serves what it \
+                 has, and is not ready until it reaches the writer"
+            );
             None
         }
         Err(e) => {
@@ -1111,22 +1116,33 @@ fn open_replica(path: &str, follow: Box<Follow>) -> Result<Database, Failure> {
     }
     follow.state().at = at;
     let follow: Arc<Follow> = Arc::from(follow);
-    if let Some(replication::Message::Frames {
-        generation,
-        start,
-        seed,
-        bytes,
-    }) = first
-    {
-        replica::apply(&follow, &database, generation, start, seed, &bytes).map_err(refused)?;
-    } else if let Some(replication::Message::At { generation, offset }) = first {
-        follow.state().writer_at = Some((generation, replication::settled(offset)));
-    }
-    if stream.is_some() {
+    let reached = stream.is_some();
+    if reached {
         follow.mark_connected();
+    }
+    match first {
+        Some(replication::Message::Frames {
+            generation,
+            start,
+            seed,
+            bytes,
+        }) => {
+            replica::apply(&follow, &database, generation, start, seed, &bytes).map_err(refused)?;
+        }
+        Some(replication::Message::At { generation, offset }) => {
+            follow.heard_at((generation, replication::settled(offset)));
+        }
+        _ => {}
     }
     replica::follow(follow.clone(), database.clone(), stream)
         .map_err(|e| refused(format!("the replica of {writer} cannot follow: {e}")))?;
+    if reached && !follow.wait_ready(until) {
+        eprintln!(
+            "hex: the replica of {writer} did not catch up within {} s; it serves what it has, \
+             and is not ready until it does",
+            replica::FIRST_REACH.as_secs()
+        );
+    }
     let shared = shared_of(database, true, Some(follow));
     let first = open_connection(&shared)?;
     shared
@@ -1309,6 +1325,7 @@ fn status(shared: &Shared) -> Answer {
         "writer_offset",
         "heard_ms",
         "stopped",
+        "ready",
     ];
     let (id, generation, offset) = position_text(position_of(shared));
     let row = |role: &str,
@@ -1316,7 +1333,8 @@ fn status(shared: &Shared) -> Answer {
                connected: bool,
                writer_at: Option<(u64, u64)>,
                heard: Option<i64>,
-               stopped: Option<String>| {
+               stopped: Option<String>,
+               ready: bool| {
         let int = |n: Option<i64>| n.map_or(Value::Null, Value::Int);
         vec![
             Value::Text(role.into()),
@@ -1329,6 +1347,7 @@ fn status(shared: &Shared) -> Answer {
             int(writer_at.map(|(_, o)| o as i64)),
             int(heard),
             stopped.map_or(Value::Null, Value::Text),
+            Value::Int(ready as i64),
         ]
     };
     if let Some(writer) = &shared.writer {
@@ -1343,6 +1362,7 @@ fn status(shared: &Shared) -> Answer {
                 at,
                 Some(0),
                 None,
+                true,
             )],
         );
     }
@@ -1356,6 +1376,7 @@ fn status(shared: &Shared) -> Answer {
             state.writer_at,
             heard,
             state.stopped_because.clone(),
+            Follow::ready(&state),
         );
         return texts(&columns, vec![r]);
     }

@@ -433,7 +433,7 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
   | (Some(w), Some(r)) => {
     let roles = `${w.role == Turso.Writing}, ${r.role == Turso.Following}`
     let connected = Array.length(w.replicas)
-    Console.log(`roles: ${roles}, replicas: ${connected}, connected: ${r.connected}`)
+    Console.log(`roles: ${roles}, replicas: ${connected}, connected: ${r.connected}, ready: ${w.ready}, ${r.ready}`)
     Console.log(`writer named: ${r.writer == `127.0.0.1:${port}`}`)
   }
   | _ => Console.log("no replication")
@@ -487,7 +487,7 @@ fn a_replica_waits_for_the_writers_migrations() {
         "writer: true, replica: true\n\
          replica reads: template, ana\n\
          replica at the writer's position: true\n\
-         roles: true, true, replicas: 1, connected: true\n\
+         roles: true, true, replicas: 1, connected: true, ready: true, true\n\
          writer named: true\n\
          ahead: true\n\
          replica refused: SQLITE_READONLY, names the writer: true\n\

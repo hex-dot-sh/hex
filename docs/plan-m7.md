@@ -2424,6 +2424,26 @@ Damaera 2026-12-05).
     Verifikasi: `cargo test` penuh lolos (`HEX_REQUIRE_TEXTMATE=1`), fmt
     dan clippy bersih, `bench/check.sh --stats-only` tanpa regresi; Linux
     arm64 `--quick` belum (Docker).
+  - **Replica yang belum siap (2026-12-18, D352, diputuskan Damaera):**
+    `connect` di replica kembali setelah replica menyusul writer, dalam
+    batas 30 s D351, jadi program tidak melayani apa-apa sebelum siap;
+    replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan
+    datanya, tidak siap. `Turso.status` mendapat `ready` (tersambung,
+    writer sudah mengatakan semuanya terkirim, dan terdengar dalam 3 s),
+    untuk health check. Writer mengirim `At` begitu replica menyusul ujung
+    lognya, tidak menunggu detak. Test
+    `a_replica_is_ready_once_it_is_as_far_as_its_writer` (sekitar 3 MB
+    tertinggal: siap dan lengkap saat `connect` kembali, gagal kalau
+    penantiannya dimatikan; tidak siap saat writer pergi; dibuka tanpa
+    writer sesudah batasnya, tidak siap; siap lagi saat writer kembali),
+    dan program Hex di `db.rs` membaca `ready`. Di VM platform (demo
+    dengan `/healthz`): replica yang start ulang saat writer tidur
+    menunggu 30 s lalu melayani data lama dengan 503, dan 200 begitu
+    writer bangun. Replica yang di-restore dari suspend sempat melapor
+    siap dari keadaan lamanya; syarat "terdengar dalam 3 s" ditambahkan
+    untuk itu, tetapi belum dicek ulang di gVisor (VM platform dimatikan
+    sesi lain). Verifikasi: `cargo test` penuh lolos, fmt dan clippy
+    bersih, `--stats-only` tanpa regresi; Linux arm64 `--quick` belum.
 
 ### F7b. Dukungan editor diterbitkan (D314)
 
