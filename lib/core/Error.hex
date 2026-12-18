@@ -77,9 +77,18 @@ switch ok->Error.context("could not save") {
 | Ok(n) => n == 1
 | Error(_) => false
 }
+switch wrapped->Error.context("could not write") {
+| Error(e) =>
+  Error.causes(e) == ["could not save", "disk full"] &&
+    `${e}` == "could not write\n  caused by: could not save\n  caused by: disk full"
+| Ok(_) => false
+}
 ```
 */
-pub let context = (r: result<'a, 'e>, message: string): result<'a, t> where 'e: Show =>
+pub let context = (
+  r: result<'a, 'e>,
+  message: string,
+): result<'a, t> where 'e: Show =>
   switch r {
   | Ok(x) => Ok(x)
   | Error(e) => Error(wrap(from(e), message))
@@ -97,9 +106,17 @@ switch r->Error.contextWith(() => "could not save") {
 | Error(e) => Error.message(e) == "could not save"
 | Ok(_) => false
 }
+let ok: result<int, string> = Ok(1)
+switch ok->Error.contextWith(() => "could not save") {
+| Ok(n) => n == 1
+| Error(_) => false
+}
 ```
 */
-pub let contextWith = (r: result<'a, 'e>, describe: () => string): result<'a, t> where 'e: Show =>
+pub let contextWith = (
+  r: result<'a, 'e>,
+  describe: () => string,
+): result<'a, t> where 'e: Show =>
   switch r {
   | Ok(x) => Ok(x)
   | Error(e) => Error(wrap(from(e), describe()))

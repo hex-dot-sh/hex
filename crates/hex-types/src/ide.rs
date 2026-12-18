@@ -101,8 +101,8 @@ impl SymbolKind {
 /// modules the file names.
 pub fn analyze(file: SourceFile, loader: &mut dyn Loader) -> Analysis {
     let parsed = parse(&file);
-    let resolution = resolve_program(&file, &parsed.module, loader);
-    let checked = check(&parsed.module, &resolution);
+    let mut resolution = resolve_program(&file, &parsed.module, loader);
+    let checked = check(&parsed.module, &mut resolution);
     let mut diagnostics = parsed.diagnostics;
     diagnostics.extend(resolution.diagnostics.iter().cloned());
     diagnostics.extend(checked.diagnostics.iter().cloned());

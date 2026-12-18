@@ -45,12 +45,13 @@ pub let className = (kind: kind): string =>
 
 // The code as the scanner reads it: its characters, the byte offset of
 // each (and one for the end), so a token is cut from the text with
-// `String.slice`, which counts bytes.
+// `String.slice`, which counts bytes and returns `option`. The offsets here
+// are character boundaries, so the cut is `unsafeSlice`.
 type source = {code: string, chars: array<char>, offs: array<int>, n: int}
 
 // The character at `i`, or NUL past the end.
 let at = (s: source, i: int): char =>
-  if i >= 0 && i < s.n { s.chars[i] } else { '\u{0}' }
+  if i >= 0 && i < s.n { s.chars->Array.unsafeGet(i) } else { '\u{0}' }
 
 let isDigit = (c: char): bool => c >= '0' && c <= '9'
 
@@ -81,7 +82,7 @@ let makeSource = (code: string): source => {
 
 // The text between the characters `from` and `stop`.
 let cut = (s: source, from: int, stop: int): string =>
-  String.slice(s.code, s.offs[from], s.offs[stop])
+  String.unsafeSlice(s.code, s.offs->Array.unsafeGet(from), s.offs->Array.unsafeGet(stop))
 
 // The reserved keywords (reference §1).
 let isKeyword = (word: string): bool =>
@@ -306,7 +307,7 @@ pub let tokens = (code: string): array<token> => {
         }
         inTemplate = true
         firstPart = true
-      } else if depth > 0 && c == '}' && openBraces[depth - 1] == 0 {
+      } else if depth > 0 && c == '}' && openBraces->Array.unsafeGet(depth - 1) == 0 {
         if plain >= 0 {
           out->Array.push({kind: Plain, text: cut(s, plain, i)})
           plain = -1
@@ -321,9 +322,9 @@ pub let tokens = (code: string): array<token> => {
       } else {
         let (kind, stop) = scanToken(s, i)
         if depth > 0 && c == '{' {
-          openBraces[depth - 1] = openBraces[depth - 1] + 1
+          openBraces[depth - 1] = openBraces->Array.unsafeGet(depth - 1) + 1
         } else if depth > 0 && c == '}' {
-          openBraces[depth - 1] = openBraces[depth - 1] - 1
+          openBraces[depth - 1] = openBraces->Array.unsafeGet(depth - 1) - 1
         }
         if kind == Plain {
           if plain < 0 { plain = i }
@@ -341,8 +342,8 @@ pub let tokens = (code: string): array<token> => {
   if Array.length(openTokens) > 0 {
     // A `${` that never closes: the template is cut at the outermost one,
     // and the rest is a single token.
-    out = out->Array.slice(0, openTokens[0])
-    out->Array.push({kind: TemplateLit, text: cut(s, openAt[0], s.n)})
+    out = out->Array.slice(0, openTokens->Array.unsafeGet(0))
+    out->Array.push({kind: TemplateLit, text: cut(s, openAt->Array.unsafeGet(0), s.n)})
   } else if plain >= 0 {
     out->Array.push({kind: Plain, text: cut(s, plain, s.n)})
   }

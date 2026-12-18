@@ -1,0 +1,22 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type align = Start | Center | End\ntype textAlign = Left | Center | Right\nlet name = (x: align) =>\n  switch x {\n  | Start => \"start\"\n  }\nlet side = (x: textAlign) =>\n  switch x {\n  | Left => \"left\"\n  | Right => \"right\"\n  }\n\"#)"
+---
+name: align => string
+side: textAlign => string
+
+error: `switch` does not handle every case
+ --> test.hex:4:10
+  |
+4 |   switch x {
+  |          ^ missing cases: `Center` of `align` and `End`
+  |
+  = help: add a case for each, or `| _ => ...` for everything else
+
+error: `switch` does not handle every case
+ --> test.hex:8:10
+  |
+8 |   switch x {
+  |          ^ missing case: `Center` of `textAlign`
+  |
+  = help: add a case for each, or `| _ => ...` for everything else

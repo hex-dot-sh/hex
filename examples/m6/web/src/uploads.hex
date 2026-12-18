@@ -43,7 +43,7 @@ pub let add = (s: store, name: string, owner: string, data: bytes): upload => {
     next: shelf.next + 1,
     files: Array.concat(shelf.files, [{id: shelf.next, name, owner, data}]),
   })
-  shelf.files[Array.length(shelf.files) - 1]
+  shelf.files->Array.unsafeGet(Array.length(shelf.files) - 1)
 }
 
 /** The upload with `id`, if there is one. */

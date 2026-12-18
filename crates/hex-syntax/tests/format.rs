@@ -364,3 +364,12 @@ type plain = A | B
     // Only "Detached." and "Not a doc." document nothing, as before.
     assert_eq!(warnings.len(), 2, "{once}");
 }
+
+#[test]
+fn an_empty_record_keeps_its_form() {
+    // T429 (D331 (1)): `{}` that builds a record whose fields are all
+    // optional is written as it was, not as `{q: ?None}` or `()`.
+    let text =
+        "let link = Http.href(Search({}))\nlet o: opts = {}\nlet n = render({})\nlet u = {}\n";
+    assert_eq!(fmt(text), text);
+}

@@ -1,0 +1,40 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Http.Route)\ntype route =\n  | @Http.Route.get(\"/\") Home\n  | @Http.Route.get(\"/search\") Search({q?: string, page?: int})\ntype opts = {limit?: int, verbose?: bool}\ntype user = {name: string, age?: int, email: string}\ntype outer = {inner: opts, label: string}\nlet render = (o: opts) => o.limit->Option.getOr(10)\nlet defaults = (): opts => {}\nlet link = Http.href(Search({}))\nlet fine = Http.href(Search({q: ?None}))\nlet o: opts = {}\nlet n = render({})\nlet nested: outer = {inner: {}, label: \"x\"}\nlet some: option<opts> = Some({})\nlet u = {}\nlet s = Some({})\nlet ann: user = {}\nlet unit_given: user = ()\nlet later: opts = u\n\"#)"
+---
+render: opts => int
+defaults: () => opts
+link: string
+fine: string
+o: opts
+n: int
+nested: outer
+some: option<opts>
+u: unit
+s: option<unit>
+ann: user
+unit_given: user
+later: opts
+
+error: mismatched types
+  --> test.hex:18:17
+   |
+18 | let ann: user = {}
+   |          ---- expected because of this annotation
+   |                 ^^ expected `user`, found `unit`
+   |
+   = help: `{}` is an empty block, of type `unit`, not a record; give its fields: `{name: ..., email: ...}`
+
+error: mismatched types
+  --> test.hex:19:24
+   |
+19 | let unit_given: user = ()
+   |                 ---- expected because of this annotation
+   |                        ^^ expected `user`, found `unit`
+
+error: mismatched types
+  --> test.hex:20:19
+   |
+20 | let later: opts = u
+   |            ---- expected because of this annotation
+   |                   ^ expected `opts`, found `unit`

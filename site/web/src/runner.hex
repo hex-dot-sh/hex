@@ -32,11 +32,23 @@ pub let buildMs = 20000
 /** How long the program may run. */
 pub let runMs = 10000
 
+// The first `most` bytes of `text`, or a few less: a cut inside a character
+// moves back to where the character starts.
+let head = (text: string, most: int): string => {
+  let mut stop = most
+  let mut kept = String.slice(text, 0, stop)
+  while kept == None && stop > 0 {
+    stop = stop - 1
+    kept = String.slice(text, 0, stop)
+  }
+  kept->Option.getOr("")
+}
+
 let cut = (text: string): string =>
   if String.length(text) <= maxOutput {
     text
   } else {
-    `${String.slice(text, 0, maxOutput)}\n… output cut at ${maxOutput} bytes\n`
+    `${head(text, maxOutput)}\n… output cut at ${maxOutput} bytes\n`
   }
 
 let reply = (
@@ -131,8 +143,8 @@ let delta = (line: string): int => {
   let mut i = 0
   let n = String.length(line)
   while i < n {
-    let c = String.slice(line, i, i + 1)
-    let two = String.slice(line, i, i + 2)
+    let c = String.slice(line, i, i + 1)->Option.getOr("")
+    let two = String.slice(line, i, i + 2)->Option.getOr("")
     if quote == "" && two == "//" {
       i = n
     } else if quote == "" && (c == "\"" || c == "`") {
@@ -159,8 +171,8 @@ let stripLineComment = (line: string): string => {
   let n = String.length(line)
   let mut cut = n
   while i < n {
-    let c = String.slice(line, i, i + 1)
-    let two = String.slice(line, i, i + 2)
+    let c = String.slice(line, i, i + 1)->Option.getOr("")
+    let two = String.slice(line, i, i + 2)->Option.getOr("")
     if quote == "" && two == "//" {
       cut = i
       i = n
@@ -173,7 +185,7 @@ let stripLineComment = (line: string): string => {
     }
     i = i + 1
   }
-  String.trim(String.slice(line, 0, cut))
+  String.trim(String.unsafeSlice(line, 0, cut))
 }
 
 // A declaration continues onto the next line when this one ends with an
@@ -363,7 +375,7 @@ let packageName = (toml: string): string => {
   for line in String.split(toml, "\n") {
     let t = String.trim(line)
     if String.startsWith(t, "name = \"") && String.endsWith(t, "\"") {
-      name = String.slice(t, 8, String.length(t) - 1)
+      name = String.unsafeSlice(t, 8, String.length(t) - 1)
     }
   }
   name

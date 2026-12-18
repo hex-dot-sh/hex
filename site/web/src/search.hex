@@ -36,7 +36,7 @@ let shortened = (text: string): string =>
   if String.length(text) <= limit {
     text
   } else {
-    let cut = String.slice(text, 0, limit)
+    let cut = String.unsafeSlice(text, 0, limit)
     let words = String.split(cut, " ")
     let kept = if Array.length(words) > 1 {
       words->Array.slice(0, Array.length(words) - 1)

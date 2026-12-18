@@ -2888,7 +2888,7 @@ fn sqlite_calls_share_the_connections() {
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let memory = Sqlite.connect("sqlite::memory:")?
   Console.log(total(memory, 16, 200))
-  let file = Sqlite.connect(args[0])?
+  let file = Sqlite.connect(args->Array.unsafeGet(0))?
   Console.log(total(file, 16, 200))
   // Closed while a transaction holds the only connection: the call that
   // waits for it is refused, and so is the next.
@@ -3205,7 +3205,7 @@ let code = (r: result<'a, Sql.sqlError>): string =>
   }
 
 pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
-  let db = Turso.connect(`file:${args[0]}/mvcc.db`)?
+  let db = Turso.connect(`file:${args->Array.unsafeGet(0)}/mvcc.db`)?
   let _ = together(db, 8, 10)?
   let _ = together(db, 32, 5)?
   // Two transactions that change one row: the second to write it
@@ -3231,7 +3231,7 @@ pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
   Sql.close(db)
   // In WAL mode a transaction waits for the one that writes: none is
   // open at once, and none conflicts.
-  let wal = Turso.connect(`file:${args[0]}/wal.db`, ~mvcc=false)?
+  let wal = Turso.connect(`file:${args->Array.unsafeGet(0)}/wal.db`, ~mvcc=false)?
   let _ = together(wal, 8, 10)?
   counter(wal, 8, 100, 0)?
   counter(wal, 4, 50, 1)?
@@ -3397,7 +3397,7 @@ fn postgres_conflicts_run_again() {
   }
 
 pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
-  let db = Postgres.connect(`${args[0]}?max=10`)?
+  let db = Postgres.connect(`${args->Array.unsafeGet(0)}?max=10`)?
   db->Sql.executeMultiple("drop table if exists c; create table c (id int primary key, n int not null); insert into c values (1, 0)")?
   let serial = "set transaction isolation level repeatable read"
   // A transaction whose snapshot is older than another's update.

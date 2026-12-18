@@ -167,7 +167,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let page = Http.Response.text(Http.test(app, Http.Request.get("/")))
   let from = page->String.indexOf("<button")->Option.getOr(0)
   let stop = page->String.indexOf("</button>")->Option.getOr(0)
-  Console.log(page->String.slice(from, stop))
+  Console.log(page->String.slice(from, stop)->Option.getOr(""))
   let click = Http.Request.post("/likes", ~headers=[("hx-request", "true")])
   Console.log(Http.Response.text(Http.test(app, click)))
   Ok()

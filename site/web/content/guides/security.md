@@ -109,8 +109,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let site = app(k)
   let login = Http.test(site, Http.Request.post("/login"))
   let header = Http.Headers.get(login.headers, "set-cookie")->Option.getOr("")
-  let cookie = String.split(header, ";")[0]
-  Console.log(header->String.slice(String.length(cookie), String.length(header)))
+  let cookie = String.split(header, ";")[0]->Option.getOr("")
+  Console.log(header->String.replace(cookie, ""))
   Console.log(ask(site, cookie))
   Console.log(ask(site, cookie->String.replace("ada", "root")))
   Console.log(ask(site, "user=root"))
@@ -146,7 +146,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
   let page = Http.test(app, Http.Request.get("/form"))
   let header = Http.Headers.get(page.headers, "set-cookie")->Option.getOr("")
-  let cookie = String.split(header, ";")[0]
+  let cookie = String.split(header, ";")[0]->Option.getOr("")
   let token = Http.Response.text(page)
 
   let send = (fields: array<(string, string)>): int => {

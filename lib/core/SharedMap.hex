@@ -46,7 +46,7 @@ let partOf = (
   map: t<'k, 'v>,
   key: 'k,
 ): Shared.t<Map.t<'k, 'v>> where 'k: Hash =>
-  map.parts[Int.bitAnd(Int.shiftRight(hash(key), 32), 63)]
+  map.parts->Array.unsafeGet(Int.bitAnd(Int.shiftRight(hash(key), 32), 63))
 
 /**
 `get(map, key)` returns `Some(value)` for `key`, and `None` when it is absent. It never waits.

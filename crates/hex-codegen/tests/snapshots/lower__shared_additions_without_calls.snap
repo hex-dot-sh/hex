@@ -1,6 +1,6 @@
 ---
 source: crates/hex-codegen/tests/lower.rs
-expression: "ir(\"let work = (i: int): int => i * 3\\n\\\n         pub let main = (_args: array<string>): result<unit, string> => {\\n  \\\n         let s = Shared.make(0)\\n  \\\n         let xs = [1, 2]\\n  \\\n         let _ = s->Shared.update(n => n + xs[1] * 2)\\n  \\\n         let _ = s->Shared.update(n => n + work(2))\\n  \\\n         Ok()\\n}\\n\")"
+expression: "ir(\"let work = (i: int): int => i * 3\\n\\\n         pub let main = (_args: array<string>): result<unit, string> => {\\n  \\\n         let s = Shared.make(0)\\n  \\\n         let xs = [1, 2]\\n  \\\n         let _ = s->Shared.update(n => n + xs->Array.unsafeGet(1) * 2)\\n  \\\n         let _ = s->Shared.update(n => n + work(2))\\n  \\\n         Ok()\\n}\\n\")"
 ---
 str0 = "error: "
 str1 = "Shared.update is already running on this value in this task: an update or modify inside its own would wait for itself; use the value its function is given"
@@ -33,7 +33,7 @@ fn Main.main(v0: borrowed obj) -> obj {
   v17: i64 = element v8[v11]
   v18: i64 = 2
   on panic dec v2, v8
-  v19: i64 = mul v17, v18 at 5:43
+  v19: i64 = mul v17, v18 at 5:60
   v21: bool = runtime hex_shared_adding(v2)
   if v21 {
     dec v8
@@ -113,7 +113,7 @@ fn Main.main.closure@5:28(v0: obj, v2: i64) -> i64 {
   v9: i64 = element v1[v3]
   dec v1
   v10: i64 = 2
-  v11: i64 = mul v9, v10 at 5:43
+  v11: i64 = mul v9, v10 at 5:60
   v12: i64 = add v2, v11 at 5:35
   return v12
 }

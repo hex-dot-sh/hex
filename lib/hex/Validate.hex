@@ -151,7 +151,7 @@ impl Rules for array<'a> where 'a: Rules = {
   let rules = (items, path) => {
     let mut out = []
     for i in 0 to Array.length(items) - 1 {
-      let found = Rules.rules(items[i], `${path}[${Int.toString(i)}]`)
+      let found = Rules.rules(items->Array.unsafeGet(i), `${path}[${Int.toString(i)}]`)
       if Array.length(found) > 0 { out = Array.concat(out, found) }
     }
     out
@@ -212,7 +212,7 @@ let isLocal = (c: char): bool =>
 let isLabel = (label: string): bool => {
   let cs = String.chars(label)
   let n = Array.length(cs)
-  if n == 0 || n > 63 || cs[0] == '-' || cs[n - 1] == '-' { return false }
+  if n == 0 || n > 63 || cs->Array.unsafeGet(0) == '-' || cs->Array.unsafeGet(n - 1) == '-' { return false }
   Array.every(cs, c => isLetterOrDigit(c) || c == '-')
 }
 
@@ -233,9 +233,9 @@ Validate.isEmail("ana@-example.com") == false
 pub let isEmail = (text: string): bool => {
   let parts = String.split(text, "@")
   if Array.length(parts) != 2 { return false }
-  let local = String.chars(parts[0])
+  let local = String.chars(parts->Array.unsafeGet(0))
   if Array.length(local) == 0 || !Array.every(local, isLocal) { return false }
-  Array.every(String.split(parts[1], "."), isLabel)
+  Array.every(String.split(parts->Array.unsafeGet(1), "."), isLabel)
 }
 
 /**
@@ -262,7 +262,7 @@ pub let isUrl = (text: string): bool =>
 // A list of values for a message: `"a", "b"`.
 let listed = (values: array<'a>): string where 'a: Show => {
   let shown = `${values}`
-  String.slice(shown, 1, String.length(shown) - 1)
+  String.unsafeSlice(shown, 1, String.length(shown) - 1)
 }
 
 /**

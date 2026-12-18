@@ -10,8 +10,9 @@
 //   #from-total, #from-option   whether every `int` fits in the type
 //
 // Names and behaviour follow JavaScript's `Number` (D92); what JS returns
-// as `NaN` or throws is an `option` here, or a panic for a broken
-// contract (a radix outside 2..36, a shift outside the width).
+// as `NaN` or throws is an `option` here (`checkedAdd`, `checkedPow`,
+// `checkedAbs`, `checkedShiftLeft`, `checkedShiftRight`), or a panic for
+// a broken contract (a radix outside 2..36, a shift outside the width).
 
 /***
 Functions on `{t}`, a whole number from `{M}.minValue` to `{M}.maxValue`:
@@ -71,6 +72,9 @@ let parseOf: (string, int) => option<{t}>
 {M}.parse("7px") == None
 {M}.parse("11", ~radix=2) == Some({3})
 {M}.parse("") == None
+Task.isolate(() => {M}.parse("7", ~radix=1)) == Error({
+  message: "radix 1 is outside 2..36",
+})
 ```
 */
 pub let parse = (text: string, ~radix: option<int>=?): option<{t}> => {
@@ -103,6 +107,19 @@ pub let toString = (n: {t}, ~radix: option<int>=?): string => formatted(n, radix
 #signed ```
 #signed */
 #signed pub let abs = (n: {t}): {t} => if n < {z} { -n } else { n }
+#signed /**
+#signed `checkedAbs(n)` returns `n` without its sign, or `None` for `minValue`, which has no positive.
+#signed 
+#signed ## Examples
+#signed 
+#signed ```hex
+#signed {M}.checkedAbs(-{3}) == Some({3})
+#signed {M}.checkedAbs({3}) == Some({3})
+#signed {M}.checkedAbs({M}.minValue) == None
+#signed ```
+#signed */
+#signed pub let checkedAbs = (n: {t}): option<{t}> =>
+#signed   if n == minValue { None } else { Some(if n < {z} { -n } else { n }) }
 #unsigned /**
 #unsigned `abs(n)` returns `n` itself: an unsigned number has no sign.
 #unsigned 
@@ -113,6 +130,16 @@ pub let toString = (n: {t}, ~radix: option<int>=?): string => formatted(n, radix
 #unsigned ```
 #unsigned */
 #unsigned pub let abs = (n: {t}): {t} => n
+#unsigned /**
+#unsigned `checkedAbs(n)` returns `Some(n)`: an unsigned number has no sign.
+#unsigned 
+#unsigned ## Examples
+#unsigned 
+#unsigned ```hex
+#unsigned {M}.checkedAbs({3}) == Some({3})
+#unsigned ```
+#unsigned */
+#unsigned pub let checkedAbs = (n: {t}): option<{t}> => Some(n)
 
 /**
 `pow(n, exp)` returns `n` to the power `exp` (`n ** exp` in JS); panics when the result does not fit, or for a negative `exp`.
@@ -121,6 +148,9 @@ pub let toString = (n: {t}, ~radix: option<int>=?): string => formatted(n, radix
 
 ```hex
 {M}.pow({2}, 3) == {7} + {3} - {2}
+Task.isolate(() => {M}.pow({2}, 0 - 1)) == Error({
+  message: "negative exponent -1",
+})
 ```
 */
 pub let pow = (n: {t}, exp: int): {t} => {
@@ -219,6 +249,8 @@ pub let sum = (xs: array<{t}>): {t} => xs->Array.reduce({z}, (total, x) => total
 ```hex
 {M}.checkedMul({2}, {3}) == Some({3} + {3})
 {M}.checkedMul({M}.maxValue, {2}) == None
+{M}.checkedMul({z}, {3}) == Some({z})
+#signed {M}.checkedMul({M}.minValue, -{o}) == None
 ```
 */
 pub let checkedMul = (a: {t}, b: {t}): option<{t}> =>
@@ -239,6 +271,7 @@ pub let checkedMul = (a: {t}, b: {t}): option<{t}> =>
 ```hex
 {M}.checkedDiv({7}, {2}) == Some({3})
 {M}.checkedDiv({7}, {z}) == None
+#signed {M}.checkedDiv({M}.minValue, -{o}) == None
 ```
 */
 pub let checkedDiv = (a: {t}, b: {t}): option<{t}> =>
@@ -249,6 +282,45 @@ pub let checkedDiv = (a: {t}, b: {t}): option<{t}> =>
   } else {
     Some(a / b)
   }
+
+/**
+`checkedPow(n, exp)` returns `n` to the power `exp`, or `None` when `exp` is negative or the result does not fit.
+
+## Examples
+
+```hex
+{M}.checkedPow({2}, 3) == Some({7} + {3} - {2})
+{M}.checkedPow({z}, 0) == Some({o})
+{M}.checkedPow({2}, 0 - 1) == None
+{M}.checkedPow({M}.maxValue, 2) == None
+```
+*/
+pub let checkedPow = (n: {t}, exp: int): option<{t}> => {
+  if exp < 0 {
+    None
+  } else {
+    let mut result = {o}
+    let mut base = n
+    let mut e = exp
+    let mut fit = true
+    while e > 0 && fit {
+      if e % 2 == 1 {
+        switch checkedMul(result, base) {
+        | None => fit = false
+        | Some(next) => result = next
+        }
+      }
+      e = e / 2
+      if e > 0 && fit {
+        switch checkedMul(base, base) {
+        | None => fit = false
+        | Some(next) => base = next
+        }
+      }
+    }
+    if fit { Some(result) } else { None }
+  }
+}
 
 /**
 `bitAnd(a, b)` returns the bits set in both (`a & b` in JS).
@@ -311,6 +383,9 @@ let placesOf = (places: int): int =>
 
 ```hex
 {M}.shiftLeft({3}, 1) == {3} + {3}
+Task.isolate(() => {M}.shiftLeft({o}, 0 - 1)) == Error({
+  message: "cannot shift {an} {t} by -1 places; use 0 to {last}",
+})
 ```
 */
 pub let shiftLeft = (n: {t}, places: int): {t} => shiftedLeft(n, placesOf(places))
@@ -324,6 +399,31 @@ pub let shiftLeft = (n: {t}, places: int): {t} => shiftedLeft(n, placesOf(places
 ```
 */
 pub let shiftRight = (n: {t}, places: int): {t} => shiftedRight(n, placesOf(places))
+
+/**
+`checkedShiftLeft(n, places)` returns `n` shifted left by `places`, or `None` when `places` is outside 0 to the width minus 1.
+
+## Examples
+
+```hex
+{M}.checkedShiftLeft({3}, 1) == Some({3} + {3})
+{M}.checkedShiftLeft({o}, 0 - 1) == None
+```
+*/
+pub let checkedShiftLeft = (n: {t}, places: int): option<{t}> =>
+  if places < 0 || places >= {bits} { None } else { Some(shiftedLeft(n, places)) }
+/**
+`checkedShiftRight(n, places)` returns `n` shifted right by `places`, or `None` when `places` is outside 0 to the width minus 1.
+
+## Examples
+
+```hex
+{M}.checkedShiftRight({7}, 1) == Some({3})
+{M}.checkedShiftRight({o}, {bits}) == None
+```
+*/
+pub let checkedShiftRight = (n: {t}, places: int): option<{t}> =>
+  if places < 0 || places >= {bits} { None } else { Some(shiftedRight(n, places)) }
 
 #int /**
 #int `toFloat(n)` returns the `float` nearest to `n`.
@@ -357,6 +457,12 @@ pub let shiftRight = (n: {t}, places: int): {t} => shiftedRight(n, placesOf(plac
 #to-option 
 #to-option ```hex
 #to-option {M}.toInt({7}) == Some(7)
+#to-option {M}.toInt({M}.maxValue) == None
+#to-option let shifted = {M}.shiftLeft({M}.shiftLeft({o}, 63), 1)
+#to-option switch {M}.toInt(shifted) {
+#to-option | Some(n) => n == 0
+#to-option | None => true
+#to-option }
 #to-option ```
 #to-option */
 #to-option pub let toInt = (n: {t}): option<int> => {
@@ -383,6 +489,10 @@ pub let shiftRight = (n: {t}, places: int): {t} => shiftedRight(n, placesOf(plac
 #from-option {M}.fromInt(7) == Some({7})
 #from-option #unsigned {M}.fromInt(-1) == None
 #from-option #signed {M}.fromInt(9223372036854775807) == None
+#from-option #unsigned switch {M}.fromInt(9223372036854775807) {
+#from-option #unsigned | Some(n) => {M}.toString(n) == "9223372036854775807"
+#from-option #unsigned | None => true
+#from-option #unsigned }
 #from-option ```
 #from-option */
 #from-option pub let fromInt = (n: int): option<{t}> => {

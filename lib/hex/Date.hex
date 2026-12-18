@@ -125,7 +125,11 @@ let compose = (
   let y = year + floorDiv(month, 12)
   let m = floorMod(month, 12)
   let days = daysFromCivil(y, m, 1) + date - 1
-  days * msPerDay + hours * msPerHour + minutes * msPerMinute + seconds * 1000 + ms
+  days * msPerDay
+    + hours * msPerHour
+    + minutes * msPerMinute
+    + seconds * 1000
+    + ms
 }
 
 let inRange = (time: int): bool => time <= maxMs && time >= 0 - maxMs
@@ -140,13 +144,18 @@ let clip = (time: int): t => {
 let localParts = (d: t): parts => partsOf(d.ms + utcOffset(d.ms))
 
 let fromLocal = (p: parts): t =>
-  clip(localToUtc(compose(p.year, p.month, p.date, p.hours, p.minutes, p.seconds, p.ms)))
+  clip(
+    localToUtc(
+      compose(p.year, p.month, p.date, p.hours, p.minutes, p.seconds, p.ms),
+    ),
+  )
 
 let fromUtc = (p: parts): t =>
   clip(compose(p.year, p.month, p.date, p.hours, p.minutes, p.seconds, p.ms))
 
 // A year from 0 to 99 is 1900 to 1999, as in JavaScript.
-let fullYear = (year: int): int => if year >= 0 && year <= 99 { 1900 + year } else { year }
+let fullYear = (year: int): int =>
+  if year >= 0 && year <= 99 { 1900 + year } else { year }
 
 /**
 Why `zone` refused a name: no zone has it (`UnknownZone`), or this machine
@@ -163,6 +172,10 @@ pub type zoneError = UnknownZone(string) | NoDatabase(string)
 ```hex
 let e = Date.UnknownZone("Mars/Olympus")
 Date.message(e)->String.startsWith("unknown time zone \"Mars/Olympus\"")
+let missing = Date.NoDatabase("Asia/Jakarta")
+Date.message(missing)->String.startsWith("cannot read the time zone \"Asia/Jakarta\"")
+`${e}` == Date.message(e)
+`${missing}` == Date.message(missing)
 ```
 */
 pub let message = (e: zoneError): string =>
@@ -256,6 +269,8 @@ pub let make = (): t => {ms: now()}
 
 ```hex
 Date.fromTime(0)->Date.toISOString == "1970-01-01T00:00:00.000Z"
+Date.fromTime(0 - 1)->Date.toISOString == "1969-12-31T23:59:59.999Z"
+`${Date.fromTime(0)}` == "1970-01-01T00:00:00.000Z"
 ```
 */
 pub let fromTime = (ms: int): t => clip(ms)
@@ -280,7 +295,12 @@ pub let local = (
   ~minutes: int=0,
   ~seconds: int=0,
   ~ms: int=0,
-): t => clip(localToUtc(compose(fullYear(year), month, day, hours, minutes, seconds, ms)))
+): t =>
+  clip(
+    localToUtc(
+      compose(fullYear(year), month, day, hours, minutes, seconds, ms),
+    ),
+  )
 
 /**
 `utc(year, month, ~day=?, ~hours=?, ~minutes=?, ~seconds=?, ~ms=?)` returns the date of a time in UTC, as JavaScript's `Date.UTC(year, month, ...)`, but a date rather than a number.
@@ -323,7 +343,8 @@ let d = Date.local(2024, 2, ~day=7, ~hours=10)
 Date.getFullYear(d) == 2024
 ```
 */
-pub let getFullYear = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).year
+pub let getFullYear = (d: t, ~timeZone: option<zone>=?): int =>
+  partsIn(d, timeZone).year
 /**
 `getMonth(d, ~timeZone=?)` returns the month, from 0 of `d` in local time, or in the zone `timeZone`.
 
@@ -334,7 +355,8 @@ let d = Date.local(2024, 2, ~day=7, ~hours=10)
 Date.getMonth(d) == 2
 ```
 */
-pub let getMonth = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).month
+pub let getMonth = (d: t, ~timeZone: option<zone>=?): int =>
+  partsIn(d, timeZone).month
 /**
 `getDate(d, ~timeZone=?)` returns the day of the month of `d` in local time, or in the zone `timeZone`.
 
@@ -350,7 +372,8 @@ switch Date.zone("Asia/Tokyo") {
 }
 ```
 */
-pub let getDate = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).date
+pub let getDate = (d: t, ~timeZone: option<zone>=?): int =>
+  partsIn(d, timeZone).date
 /**
 `getDay(d, ~timeZone=?)` returns the day of the week, from 0 for Sunday of `d` in local time, or in the zone `timeZone`.
 
@@ -361,7 +384,8 @@ let d = Date.local(2024, 2, ~day=7, ~hours=10)
 Date.getDay(d) == 4
 ```
 */
-pub let getDay = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).day
+pub let getDay = (d: t, ~timeZone: option<zone>=?): int =>
+  partsIn(d, timeZone).day
 /**
 `getHours(d, ~timeZone=?)` returns the hours of `d` in local time, or in the zone `timeZone`.
 
@@ -377,7 +401,8 @@ switch Date.zone("Asia/Kolkata") {
 }
 ```
 */
-pub let getHours = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).hours
+pub let getHours = (d: t, ~timeZone: option<zone>=?): int =>
+  partsIn(d, timeZone).hours
 /**
 `getMinutes(d, ~timeZone=?)` returns the minutes of `d` in local time, or in the zone `timeZone`.
 
@@ -393,7 +418,8 @@ switch Date.zone("Asia/Kolkata") {
 }
 ```
 */
-pub let getMinutes = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).minutes
+pub let getMinutes = (d: t, ~timeZone: option<zone>=?): int =>
+  partsIn(d, timeZone).minutes
 /**
 `getSeconds(d, ~timeZone=?)` returns the seconds of `d` in local time, or in the zone `timeZone`.
 
@@ -404,7 +430,8 @@ let d = Date.local(2024, 2, ~day=7, ~hours=10)
 Date.getSeconds(d) == 0
 ```
 */
-pub let getSeconds = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).seconds
+pub let getSeconds = (d: t, ~timeZone: option<zone>=?): int =>
+  partsIn(d, timeZone).seconds
 /**
 `getMilliseconds(d, ~timeZone=?)` returns the milliseconds of `d` in local time, or in the zone `timeZone`.
 
@@ -415,7 +442,8 @@ let d = Date.local(2024, 2, ~day=7, ~hours=10)
 Date.getMilliseconds(d) == 0
 ```
 */
-pub let getMilliseconds = (d: t, ~timeZone: option<zone>=?): int => partsIn(d, timeZone).ms
+pub let getMilliseconds = (d: t, ~timeZone: option<zone>=?): int =>
+  partsIn(d, timeZone).ms
 
 /**
 `getUTCFullYear(d)` returns the year of `d` in UTC.
@@ -517,6 +545,8 @@ switch Date.zone("-05:00") {
 | Ok(z) => Date.getTimezoneOffset(d, ~timeZone=z) == 300
 | Error(_) => false
 }
+let off = Date.getTimezoneOffset(d)
+off >= 0 - 14 * 60 && off <= 14 * 60
 ```
 */
 pub let getTimezoneOffset = (d: t, ~timeZone: option<zone>=?): int => {
@@ -742,9 +772,12 @@ let withUTCFullYear = (d: t, n: int): t => fromUtc({...partsOf(d.ms), year: n})
 let withUTCMonth = (d: t, n: int): t => fromUtc({...partsOf(d.ms), month: n})
 let withUTCDate = (d: t, n: int): t => fromUtc({...partsOf(d.ms), date: n})
 let withUTCHours = (d: t, n: int): t => fromUtc({...partsOf(d.ms), hours: n})
-let withUTCMinutes = (d: t, n: int): t => fromUtc({...partsOf(d.ms), minutes: n})
-let withUTCSeconds = (d: t, n: int): t => fromUtc({...partsOf(d.ms), seconds: n})
-let withUTCMilliseconds = (d: t, n: int): t => fromUtc({...partsOf(d.ms), ms: n})
+let withUTCMinutes = (d: t, n: int): t =>
+  fromUtc({...partsOf(d.ms), minutes: n})
+let withUTCSeconds = (d: t, n: int): t =>
+  fromUtc({...partsOf(d.ms), seconds: n})
+let withUTCMilliseconds = (d: t, n: int): t =>
+  fromUtc({...partsOf(d.ms), ms: n})
 
 let pad = (n: int, width: int): string => `${n}`->String.padStart(width, "0")
 
@@ -756,6 +789,8 @@ let pad = (n: int, width: int): string => `${n}`->String.padStart(width, "0")
 ```hex
 let d = Date.fromTime(1709806830123)
 Date.toISOString(d) == "2024-03-07T10:20:30.123Z"
+Date.toISOString(Date.fromTime(8640000000000000)) == "+275760-09-13T00:00:00.000Z"
+Date.toISOString(Date.fromTime(0 - 8640000000000000)) == "-271821-04-20T00:00:00.000Z"
 ```
 */
 pub let toISOString = (d: t): string => {
@@ -784,9 +819,24 @@ let d = Date.fromTime(1709806830123)
 Date.toLocaleString(d, ~timeZone="Asia/Jakarta") == Ok("3/7/2024, 5:20:30 PM")
 Date.toLocaleString(d, ~timeZone="UTC") == Ok("3/7/2024, 10:20:30 AM")
 Date.toLocaleString(d, ~timeZone="Mars/Olympus")->Result.isError == true
+switch Date.toLocaleString(d) {
+| Ok(text) => text->String.includes(", ")
+| Error(_) => false
+}
+switch Date.fromString("2024-03-07T12:00:00Z") {
+| Some(noon) => noon->Date.toLocaleString(~timeZone="UTC") == Ok("3/7/2024, 12:00:00 PM")
+| None => false
+}
+switch Date.fromString("-000001-06-15") {
+| Some(bc) => bc->Date.toLocaleString(~timeZone="UTC") == Ok("6/15/2, 12:00:00 AM")
+| None => false
+}
 ```
 */
-pub let toLocaleString = (d: t, ~timeZone: option<string>=?): result<string, zoneError> => {
+pub let toLocaleString = (
+  d: t,
+  ~timeZone: option<string>=?,
+): result<string, zoneError> => {
   let p = switch timeZone {
   | None => localParts(d)
   | Some(name) => partsIn(d, Some(zone(name)?))
@@ -808,15 +858,15 @@ let digitsAt = (cs: array<char>, at: int, count: int): option<int> => {
   let mut n = 0
   let mut i = at
   while i < at + count {
-    if !Char.isDigit(cs[i]) { return None }
-    n = n * 10 + digit(cs[i])
+    if !Char.isDigit(cs->Array.unsafeGet(i)) { return None }
+    n = n * 10 + digit(cs->Array.unsafeGet(i))
     i = i + 1
   }
   Some(n)
 }
 
 let charAt = (cs: array<char>, at: int): option<char> =>
-  if at < Array.length(cs) { Some(cs[at]) } else { None }
+  if at < Array.length(cs) { Some(cs->Array.unsafeGet(at)) } else { None }
 
 /**
 `fromString(text)` returns the date of an ISO 8601 text, as JavaScript reads it: `2024-03-07`, `2024-03`, `2024`, `2024-03-07T10:20`, with `:30`, `.123` and `Z` or an offset such as `+07:00` or `-0230`, and years such as `+002024` or `-000001`. A date alone is UTC; a time without an offset is local. `None` for anything else, or a date outside the range.
@@ -826,8 +876,39 @@ let charAt = (cs: array<char>, at: int): option<char> =>
 ```hex
 Date.fromString("2024-03-07T10:20:30.123Z")->Option.map(Date.getTime) == Some(1709806830123)
 Date.fromString("2024-03-07")->Option.map(Date.getTime) == Some(1709769600000)
+Date.fromString("2024")->Option.map(Date.toISOString) == Some("2024-01-01T00:00:00.000Z")
+Date.fromString("+002024")->Option.map(Date.toISOString) == Some("2024-01-01T00:00:00.000Z")
+Date.fromString("-000001")->Option.map(Date.toISOString) == Some("-000001-01-01T00:00:00.000Z")
+Date.fromString("-000000") == None
+Date.fromString("+2024") == None
 Date.fromString("2024-03-07T10:20:30+07:00")->Option.map(Date.getTime) == Some(1709781630000)
+Date.fromString("2024-03-07T10:20:30-0230")->Option.map(Date.getTime) == Some(1709815830000)
+Date.fromString("2024-03-07T10:20:30.1Z")->Option.map(Date.toISOString) == Some("2024-03-07T10:20:30.100Z")
+Date.fromString("2024-03-07T24:00:00Z")->Option.map(Date.toISOString) == Some("2024-03-08T00:00:00.000Z")
+switch Date.fromString("2024-03-07T10:20:30") {
+| Some(d) =>
+  Date.getHours(d) == 10 && Date.getMinutes(d) == 20 && Date.getSeconds(d) == 30
+| None => false
+}
 Date.fromString("tomorrow") == None
+Date.fromString("2024-") == None
+Date.fromString("2024-03-") == None
+Date.fromString("2024-13-01") == None
+Date.fromString("+275761") == None
+Date.fromString("2024-03-07X10:20:30Z") == None
+Date.fromString("2024-03-07T") == None
+Date.fromString("2024-03-07T10") == None
+Date.fromString("2024-03-07T10:") == None
+Date.fromString("2024-03-07T10:20:") == None
+Date.fromString("2024-03-07T10:20:30.Z") == None
+Date.fromString("2024-03-07T10:60:00Z") == None
+Date.fromString("2024-03-07T24:01:00Z") == None
+Date.fromString("2024-03-07T10:20:30.123ZX") == None
+Date.fromString("2024-03-07T10:20:30+") == None
+Date.fromString("2024-03-07T10:20:30+07:") == None
+Date.fromString("2024-03-07T10:20:30+24:00") == None
+Date.fromString("2024-03-07T10:20:30Q") == None
+Date.fromString("+275761-01-01T00:00:00Z") == None
 ```
 */
 pub let fromString = (text: string): option<t> => {
@@ -837,8 +918,8 @@ pub let fromString = (text: string): option<t> => {
   let (year, at) = switch charAt(cs, 0) {
   | Some('+') | Some('-') => {
     let Some(y) = digitsAt(cs, 1, 6) else { return None }
-    if cs[0] == '-' && y == 0 { return None }
-    (if cs[0] == '-' { 0 - y } else { y }, 7)
+    if cs->Array.unsafeGet(0) == '-' && y == 0 { return None }
+    (if cs->Array.unsafeGet(0) == '-' { 0 - y } else { y }, 7)
   }
   | _ => {
     let Some(y) = digitsAt(cs, 0, 4) else { return None }
@@ -863,7 +944,7 @@ pub let fromString = (text: string): option<t> => {
     let time = compose(year, month - 1, day, 0, 0, 0, 0)
     return if inRange(time) { Some({ms: time}) } else { None }
   }
-  let separator = cs[at]
+  let separator = cs->Array.unsafeGet(at)
   if separator != 'T' && separator != 't' && separator != ' ' { return None }
   let Some(hours) = digitsAt(cs, at + 1, 2) else { return None }
   if charAt(cs, at + 3) != Some(':') { return None }
@@ -878,8 +959,8 @@ pub let fromString = (text: string): option<t> => {
     if charAt(cs, at) == Some('.') {
       at = at + 1
       let start = at
-      while at < n && Char.isDigit(cs[at]) {
-        if at - start < 3 { ms = ms * 10 + digit(cs[at]) }
+      while at < n && Char.isDigit(cs->Array.unsafeGet(at)) {
+        if at - start < 3 { ms = ms * 10 + digit(cs->Array.unsafeGet(at)) }
         at = at + 1
       }
       if at == start { return None }
@@ -891,7 +972,9 @@ pub let fromString = (text: string): option<t> => {
     }
   }
   if minutes > 59 || seconds > 59 { return None }
-  if hours > 24 || (hours == 24 && (minutes > 0 || seconds > 0 || ms > 0)) { return None }
+  if hours > 24 || hours == 24 && (minutes > 0 || seconds > 0 || ms > 0) {
+    return None
+  }
   let wall = compose(year, month - 1, day, hours, minutes, seconds, ms)
   let time = switch charAt(cs, at) {
   | None => localToUtc(wall)
@@ -905,7 +988,7 @@ pub let fromString = (text: string): option<t> => {
     let Some(om) = digitsAt(cs, after, 2) else { return None }
     if after + 2 != n || oh > 23 || om > 59 { return None }
     let offset = oh * msPerHour + om * msPerMinute
-    if cs[at] == '+' { wall - offset } else { wall + offset }
+    if cs->Array.unsafeGet(at) == '+' { wall - offset } else { wall + offset }
   }
   | Some(_) => return None
   }

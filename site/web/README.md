@@ -71,7 +71,7 @@ pesan yang menyebut keduanya. Semua tautan di kode lewat `Http.href(Routes....)`
   800 KB), build sekali. `Pages.std` menggambar satu modul: dokumennya, lalu
   tiap item dengan `id` = namanya (satu tipe dan satu nilai bernama sama:
   tipenya mendapat nama itu, yang lain `nama-2`), signature dengan tautan dari
-  `links` (rentang byte, `String.slice`), dan doc-nya; judul di dalam doc
+  `links` (rentang byte, `String.slice`: `option`, `None` di tengah karakter), dan doc-nya; judul di dalam doc
   (`## Examples`) turun jadi `h3` tanpa id.
 - `src/autolink.hex` mengubah nama di dalam backtick yang ada di `doc.json`
   (`Option`, `Array.map`, `Attr.Standard.id`) menjadi tautan, di halaman modul

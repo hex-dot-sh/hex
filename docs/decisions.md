@@ -188,6 +188,9 @@ Masih di sini (2026-11-14):
 | D339 | diputuskan | Damaera 2026-12-11, sesuai usulan; tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
 | D340 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`): perubahan nyata di contoh `order`, run hijau tanpa keluaran test, `~expect`, `~neverAccepted`, `~column`, aturan langkah diterima sebagai pola di skill; `~x=?v` dan run setiap keadaan ditunda |
 | D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
+| D342 | diputuskan | Damaera 2026-12-12, semua sesuai usulan; model desain Hex yang diperiksa `Formal` (`docs/plan-model.md`): `models/<nama>/`, gerbang e2e di `cargo test`, kepala file runtime menyebut modelnya, bug dari model menjadi tugas `MD`, model replikasi (MD4) sebelum T432 |
+| D343 | diputuskan | Damaera 2026-12-12; `a[i]` mengembalikan `option`; `Array.unsafeGet` dan `a[i] = v` panic |
+| D344 | diputuskan | Damaera 2026-12-12; `String.slice` dan `Array.with` mengembalikan `option`, yang panic adalah `unsafeSlice` dan `unsafeWith`; `Bytes.unsafeGet` panic; `checkedPow`, `checkedAbs`, `checkedShiftLeft`, `checkedShiftRight` |
 | D351 | diputuskan | Damaera 2026-12-12, sesuai usulan; Learn (LRN1): bagian tour = subfolder `NN-bagian/` dengan `index.md` (nama dari `#`), halaman `/guides` membuka panduan, `/guides` di bawah Library di header |
 | D352 | diputuskan | playground ada (Damaera, 2026-12-13; mengubah D313): (a1) layanan Run memanggil `hex`, (b1) program, error compile, paket, dan ekspresi doc, (c1) tugas di rencana Learn; `Http.serve` di-build dan tidak dijalankan |
 | D353 | diputuskan | nama tetap Hex, domain `hex.sh` dimiliki; pemasangan `curl -fsSL https://hex.sh/install.sh \| sh` (Damaera, 2026-12-13). Menutup pertanyaan nama di overview dan sisa "apakah domain dimiliki" di D251 dan D315 |
@@ -386,7 +389,9 @@ Masih di sini (2026-11-14):
     dari belakang), dan `slice` memotong rentang yang keluar batas tanpa
     panic. `String.slice` tetap panic kalau batasnya jatuh di tengah
     karakter (offset byte, D13). Ini mengubah D12, yang memutuskan panic
-    di luar batas.
+    di luar batas. D344 mengubah yang ini: `String.slice` mengembalikan
+    `option` (`None` di tengah karakter) dan `String.unsafeSlice` yang
+    panic.
   - (b) Tetap panic di luar batas, tanpa indeks negatif.
   - **Usulan:** (a).
 
@@ -578,7 +583,7 @@ Masih di sini (2026-11-14):
       `unshift`, `sort(xs, cmp)`, `reverse`, `fill`.
     - Mengembalikan baru:
       - `toSorted(xs, cmp)` (pengganti `sort` ✓ dan `sortBy` ✓),
-        `toReversed`, `with(xs, i, v)`.
+        `toReversed`, `with(xs, i, v)` (D344: `option`; `unsafeWith` panic).
       - `concat` ✓, `slice`, `flat`, `flatMap`, `join` ✓.
     - Menelusuri: `map` ✓, `filter` ✓, `forEach` ✓,
       `reduce(xs, init, f)` ✓, `reduceRight`, `mapWithIndex`,
@@ -13375,6 +13380,121 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   kosong berarti tidak ada; 2 (a), yang pertama dipakai. Rincian lain
   sesuai usulan.
 - **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T419
+
+## [2026-12-11] D342. Model desain Hex yang diperiksa `Formal` (`docs/plan-model.md`)
+- **Konteks:** Damaera (2026-12-11): Hex perlu formal verification, dan
+  yang diperiksa adalah desainnya, dengan `Formal` dan `hex` yang sudah
+  terpasang. Sketsa `sketch/shared-lock/` (belum di-commit) memodelkan
+  kunci sel `Shared` (D321) dan menemukan wakeup yang hilang saat waiter
+  yang dibangunkan dengan `FREED` dibatalkan bersamaan (angka dan jejak di
+  `docs/plan-model.md`, "Titik awal"). Spec dan `docs/plan-formal.md` tidak
+  menyebut model desain Hex sendiri; `docs/plan-formal.md` hanya untuk
+  aturan produk program Hex. Daftar model dan tugasnya ada di
+  `docs/plan-model.md` (draf); yang di bawah adalah yang perlu diputuskan.
+- **(a) Letak model.**
+  - (1) `models/<nama>/` di akar repo, satu paket Hex per model,
+    seperti `examples/formal/`.
+  - (2) Di samping kodenya: `crates/hex-runtime/models/<nama>/`. Model
+    komponen (D149) dan migration tidak masuk runtime, jadi letaknya
+    terbelah.
+  - (3) `docs/models/`, sebagai dokumen.
+  - **Usulan:** (1): satu tempat untuk semua desain, dan gerbangnya satu.
+- **(b) Gerbang.**
+  - (1) Test e2e `crates/hex-cli/tests/models.rs` menjalankan `hex test`
+    di setiap model dengan `hex` hasil build, bagian `cargo test`, seperti
+    `formal.rs` untuk `examples/formal/`. Sketsa: 2 detik untuk tiga run.
+  - (2) Skrip sendiri (seperti `bench/check.sh`), dijalankan di akhir fase.
+  - **Usulan:** (1). Model yang ternyata lambat diberi `~maxDepth` di
+    gerbang dan run penuhnya di skrip, dengan persetujuan (aturan keras 2
+    skill `hex-formal`).
+- **(c) Menjaga model tetap sama dengan kode.**
+  - (1) Kepala file runtime yang dimodelkan menyebut modelnya, dan aturan
+    kerja: tugas yang mengubah fungsi yang dimodelkan mengubah modelnya
+    dulu.
+  - (2) (1), ditambah test yang gagal kalau file yang dimodelkan berubah
+    sesudah commit terakhir modelnya. Gagal juga untuk perubahan yang
+    tidak menyentuh desainnya.
+  - **Usulan:** (1).
+- **(d) Bug yang ditemukan model.**
+  - (1) Menjadi tugas di `docs/plan-model.md`, di fase modelnya, dengan
+    jejaknya. Model "seperti ditulis" tetap ada dengan `~expect` (D340
+    (c), FV35; sebelum FV35 ada, lewat `Formal.problems` di fungsi
+    `test...`) sampai perbaikannya masuk, lalu dibuang.
+  - (2) Menjadi butir R di rencana milestone yang sedang berjalan.
+    `docs/plan-m7.md` tidak punya bagian "Perbaikan di luar fase".
+  - **Usulan:** (1).
+- **(e) Awalan tugas.** `MD` (model desain); `FV`, `DOC`, `LRN`, `WEB`, `R`
+  dan `B` sudah dipakai.
+- **(f) Urutan, dan replikasi.** T432–T434 (`docs/plan-m7.md` F7, D334)
+  belum dimulai.
+  - (1) F1 (kunci `Shared` dan perbaikannya), lalu F2 (model replikasi)
+    sebelum T432, lalu F3; T432 menunggu MD4.
+  - (2) F2 tidak menahan T432; modelnya ditulis bersamaan.
+  - **Usulan:** (1): mengubah desain replikasi sebelum kodenya paling
+    murah, dan D334 penuh dengan aturan yang bisa dipatahkan urutan
+    (posisi dalam transaksi yang sama, checkpoint ditahan selama
+    menyalin, frame penulis lain).
+- **Yang harus diubah kalau diputuskan:** `docs/plan-model.md` (status);
+  `docs/plan-m7.md` F7 (catatan bahwa T432 menunggu MD4, kalau (f) (1));
+  `docs/roadmap.md` (rencana ini disebut, seperti `docs/plan-formal.md`).
+- **Keputusan (Damaera, 2026-12-12):** semua sesuai usulan: (a) (1),
+  `models/<nama>/` di akar repo; (b) (1), test e2e `models.rs` di `cargo
+  test`; (c) (1), kepala file runtime menyebut modelnya, dan tugas yang
+  mengubah desain mengubah modelnya dulu; (d) (1), bug dari model menjadi
+  tugas di `docs/plan-model.md`; (e) awalan `MD`; (f) (1), F1, lalu F2
+  sebelum T432, lalu F3.
+- **Status:** diputuskan (Damaera, 2026-12-12). Dibangun di
+  `docs/plan-model.md` (MD2 dan seterusnya).
+
+## [2026-12-12] D343. `a[i]` mengembalikan `option`; baca yang panic adalah `unsafeGet`
+- **Konteks:** reference §7 dan §14: `a[i]` panic di luar batas, `Array.get`
+  dan `Array.at` mengembalikan `option`. Pemakai ingin bentuk yang sering
+  ditulis tidak panic. Panic tetap untuk bug, yaitu indeks yang diklaim ada.
+- **Opsi:**
+  - (a) **`a[i]` adalah `option`.** Negatif dan di luar panjang adalah
+    `None`, sama dengan `Array.get` (bukan `at`: negatif tidak dihitung dari
+    belakang). `Array.unsafeGet(xs, i)` mengembalikan elemen dan panic kalau
+    `i` bukan indeks, yaitu perilaku `a[i]` yang lama. `a[i] = v` tetap
+    panic: penulisan menamai slot yang harus ada, dan tidak ada `option`
+    yang bisa dikembalikan; panic terjadi sebelum nilai dikeluarkan dari
+    tempatnya (R6).
+  - (b) `a[i]` dan `a[i] = v` sama-sama `option` atau tidak panic. Penulisan
+    yang di luar batas tidak punya hasil yang jujur selain diam-diam tidak
+    menulis.
+  - (c) Tetap panic, dan pemakai memakai `Array.get`.
+- **Usulan:** (a).
+- **Keputusan:** (a). `a[i]` mengembalikan `option`. `Array.unsafeGet` dan
+  `a[i] = v` panic di luar batas. Indeks yang menjadi tempat (kiri `=`, atau
+  argumen `@inout`) tetap bertipe elemen. `unsafeGet` diturunkan di tempat
+  pemanggilan, jadi penghapusan pemeriksaan batas (T203) dan penjumlahan
+  atomik `Shared.update` tetap berlaku.
+- **Status:** diputuskan (Damaera, 2026-12-12).
+
+## [2026-12-12] D344. `slice` dan `with` mengembalikan `option`; yang panic bernama `unsafe`
+- **Konteks:** D343 membuat baca `a[i]` menjadi `option` dan menyisakan panic
+  pada `Array.unsafeGet`. Beberapa operasi lain masih panic pada data yang
+  sah untuk tidak ada: `String.slice` di tengah karakter, `Array.with` di
+  luar array, dan `Bytes` yang byte-nya diambil tanpa `option`. `pow`,
+  `abs` pada `minValue`, dan shift di luar lebar sudah punya pola
+  `checkedAdd`: hasilnya `option`, dan operator atau fungsi yang lama
+  tetap panic.
+- **Opsi:**
+  - (a) **Pasangan `unsafe` untuk yang bentuknya ambil bagian, `checked`
+    untuk bilangan.** `String.slice` mengembalikan `option<string>`,
+    `None` kalau batas memotong karakter; `String.unsafeSlice` panic di
+    sana (perilaku `slice` yang lama). `Array.with` mengembalikan
+    `option<array<'a>>`, `None` di luar array; `Array.unsafeWith` panic.
+    `Bytes.get` tetap `option`; `Bytes.unsafeGet` panic di luar. `pow`,
+    `abs`, `shiftLeft` dan `shiftRight` tetap panic; `checkedPow`,
+    `checkedAbs`, `checkedShiftLeft` dan `checkedShiftRight` mengembalikan
+    `option`. Kontrak yang salah (ukuran `chunk`, radix, rute HTTP) tetap
+    panic: tidak ada nilai yang jujur untuk dikembalikan.
+  - (b) Semua fungsi yang panic diganti namanya menjadi `unsafe`, termasuk
+    kontrak yang salah.
+  - (c) `slice` dan `with` tetap panic.
+- **Usulan:** (a).
+- **Keputusan:** (a).
+- **Status:** diputuskan (Damaera, 2026-12-12).
 
 ## [2026-12-11] D351. Bagian di kolom samping Learn dan halaman pembuka panduan (LRN1, D304, D305)
 - **Konteks:** `docs/plan-learn.md` mengelompokkan 24 pelajaran menjadi tiga

@@ -101,18 +101,18 @@ let flushed = (format: string, data: bytes, option: int): bool => {
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let text = Fs.readText(args[0])->Result.mapError(e => Error.make(`${e}`))?
+  let text = Fs.readText(args->Array.unsafeGet(0))->Result.mapError(e => Error.make(`${e}`))?
   let mut inputs: array<(string, string, bytes)> = []
   for line in text->String.split("\n") {
     if line != "" {
       let fields = line->String.split("\t")
       let (name, format, option, want) = (
-        fields[0],
-        fields[1],
-        fields[2],
-        fields[4],
+        fields->Array.unsafeGet(0),
+        fields->Array.unsafeGet(1),
+        fields->Array.unsafeGet(2),
+        fields->Array.unsafeGet(4),
       )
-      let data = Bytes.fromBase64(fields[3])->Result.getOr(Bytes.alloc(0))
+      let data = Bytes.fromBase64(fields->Array.unsafeGet(3))->Result.getOr(Bytes.alloc(0))
       let limit = if name->String.startsWith("limit") {
         option->Int.parse
       } else {
@@ -129,7 +129,7 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
       }
       if name->String.endsWith("/6")
         || format == "brotli" && name->String.endsWith("/4") {
-        let input = name->String.split("/")[0]
+        let input = name->String.split("/")->Array.unsafeGet(0)
         switch whole(format, data, None) {
         | Ok(original) => inputs->Array.push((input, format, original))
         | Error(_) => ()

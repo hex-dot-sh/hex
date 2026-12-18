@@ -80,7 +80,7 @@ let defaultPort = 4173
 // The constructor of an action as `Show` writes it: up to the first `(`.
 let constructorOf = (text: string): string =>
   switch text->String.indexOf("(") {
-  | Some(at) => text->String.slice(0, at)
+  | Some(at) => text->String.unsafeSlice(0, at)
   | None => text
   }
 
@@ -646,7 +646,7 @@ let stateSection = (v: Formal.played, rulesHref: string): Html.t => {
   }
   let n = v.playSteps->Array.length
   if n > 0 {
-    let (_, action, changes) = v.playSteps[n - 1]
+    let (_, action, changes) = v.playSteps->Array.unsafeGet(n - 1)
     parts
     ->Array.push(
       Html.p(
@@ -779,7 +779,7 @@ let actionsSection = (
     let mut meant = None
     for (k, (shown, _, _)) in v.playActions->Array.entries {
       if constructorOf(shown) == name && meant == None {
-        meant = v.playActionDocs[k]
+        meant = v.playActionDocs->Array.unsafeGet(k)
       }
     }
     for (k, (shown, kind, detail)) in v.playActions->Array.entries {
@@ -804,7 +804,7 @@ let actionsSection = (
             ),
           )
         } else if kind == 1 {
-          let error = switch v.playErrorDocs[k] {
+          let error = switch v.playErrorDocs->Array.unsafeGet(k) {
           | Some(meaning) => [
             spanOf("dim", " rejected: "),
             Html.span([Html.class("dim"), Attr.title(meaning)], [text(detail)]),
@@ -852,7 +852,7 @@ let actionsSection = (
   let mut errors = []
   let mut seen = []
   for (k, (_, kind, detail)) in v.playActions->Array.entries {
-    switch v.playErrorDocs[k] {
+    switch v.playErrorDocs->Array.unsafeGet(k) {
     | Some(meaning) if kind == 1 && !seen->Array.includes(detail) => {
       seen->Array.push(detail)
       errors->Array.push((detail, meaning))
@@ -940,12 +940,12 @@ let traceStrip = (
   ]
   for (k, ai) in trace->Array.entries {
     let label = if ai < r.readyActions->Array.length {
-      r.readyActions[ai]
+      r.readyActions->Array.unsafeGet(ai)
     } else {
       `${ai}`
     }
     let tip = if k < m {
-      let (_, _, changes) = replayed.playSteps[k]
+      let (_, _, changes) = replayed.playSteps->Array.unsafeGet(k)
       changes->Array.join("; ")
     } else {
       ""
@@ -1151,7 +1151,7 @@ let actionInto = (
     if found == None
       && kind == 0
       && naming(shown) == column
-      && next[k] == Some(into) {
+      && next->Array.unsafeGet(k) == Some(into) {
       found = Some(k)
     }
   }
@@ -1181,7 +1181,7 @@ let cellOf = (
   docs: option<Formal.meanings>,
 ): Html.t => {
   let mut parts = []
-  for (j, target) in t.cellTo[at]->Array.entries {
+  for (j, target) in t.cellTo->Array.unsafeGet(at)->Array.entries {
     if j > 0 { parts->Array.push(text(", ")) }
     let found = if here {
       actionInto(v, next, naming, column, target)
@@ -1197,12 +1197,12 @@ let cellOf = (
     | None => parts->Array.push(text(target))
     }
   }
-  if t.cellPanicked[at] {
+  if t.cellPanicked->Array.unsafeGet(at) {
     let lead = if parts->Array.length > 0 { ", panicked" } else { "panicked" }
     parts->Array.push(spanOf("bad", lead))
   }
   if parts->Array.length == 0 { parts->Array.push(spanOf("dim", "·")) }
-  let rejected = t.cellRejected[at]->Array.toSorted(compare)
+  let rejected = t.cellRejected->Array.unsafeGet(at)->Array.toSorted(compare)
   let attrs = if rejected->Array.length > 0 {
     let mut tip = `rejected: ${rejected->Array.join(", ")}`
     for error in rejected {
@@ -1523,14 +1523,14 @@ let panelsOf = (
   | None => ()
   }
   for (k, d) in views->Array.entries {
-    let (_, current) = v.playViews[k]
+    let (_, current) = v.playViews->Array.unsafeGet(k)
     all
     ->Array.push(
       {
         panelId: `view-${k}`,
         panelDrawn: d,
         panelCurrent: current,
-        panelNext: v.playViewNext[k],
+        panelNext: v.playViewNext->Array.unsafeGet(k),
         panelView: true,
       },
     )
@@ -1860,7 +1860,7 @@ pub(package) let serve = (all: array<check>): unit =>
       }
       }
       let one: listed = {
-        listedSlug: names[k],
+        listedSlug: names->Array.unsafeGet(k),
         listedName: c.checkName,
         listedModule: Formal.moduleAt(c.checkAt),
         listedReady: got,

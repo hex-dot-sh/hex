@@ -32,15 +32,15 @@ fn Main.update(v0: obj, v1: i64) -> obj {
         dec v0
         v17: obj = runtime hex_index_message(v5, v14)
         on panic dec v17
-        panic v17 at 3:46
+        panic v17 at 3:63
       }
       v19: obj = peek v0[v5]
       v20: i64 = field v19.1
       on panic dec v0
-      v21: i64 = add v13, v20 at 3:44
+      v21: i64 = add v13, v20 at 3:61
       v22: i64 = 1000
       on panic dec v0
-      v23: i64 = rem v21, v22 at 3:55
+      v23: i64 = rem v21, v22 at 3:89
       v24: u64 = length v0
       v25: u64 = int_to_int v5
       v26: bool = lt v25, v24

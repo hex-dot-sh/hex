@@ -1,0 +1,40 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type align = Start | Center | End\ntype textAlign = Left | Center | Right\nlet x = Center\nlet f = v =>\n  switch v {\n  | Center => 1\n  | _ => 0\n  }\nlet g = Center == Center\nlet fine = Start\n\"#)"
+---
+x: _
+f: 'a => int
+g: bool
+fine: align
+
+error: `Center` is a constructor of `align` and of `textAlign`
+ --> test.hex:3:9
+  |
+3 | let x = Center
+  |         ^^^^^^ no type is expected here to choose one
+  |
+  = help: say which type is meant with an annotation, as in `let x: align = Center`
+
+error: `Center` is a constructor of `align` and of `textAlign`
+ --> test.hex:6:5
+  |
+6 |   | Center => 1
+  |     ^^^^^^ no type is expected here to choose one
+  |
+  = help: say which type is meant with an annotation, as in `let x: align = Center`
+
+error: `Center` is a constructor of `align` and of `textAlign`
+ --> test.hex:9:9
+  |
+9 | let g = Center == Center
+  |         ^^^^^^ no type is expected here to choose one
+  |
+  = help: say which type is meant with an annotation, as in `let x: align = Center`
+
+error: `Center` is a constructor of `align` and of `textAlign`
+ --> test.hex:9:19
+  |
+9 | let g = Center == Center
+  |                   ^^^^^^ no type is expected here to choose one
+  |
+  = help: say which type is meant with an annotation, as in `let x: align = Center`

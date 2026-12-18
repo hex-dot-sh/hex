@@ -1,6 +1,6 @@
 # Panics
 
-A `result` is for failures you expect. A `panic` is for bugs: a rule that the code assumes was broken. You can write one yourself, and some things panic on their own: an index past the end of an array, a division by zero, an `int` that goes too far.
+A `result` is for failures you expect. A `panic` is for bugs: a rule that the code assumes was broken. You can write one yourself, and some things panic on their own: a write to an index past the end of an array, a division by zero, an `int` that goes too far.
 
 ```hex ignore
 pub let main = (_args: array<string>): result<unit, Error.t> => {

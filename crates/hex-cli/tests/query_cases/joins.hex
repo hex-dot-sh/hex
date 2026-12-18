@@ -162,7 +162,7 @@ pub let joins = (db: Sql.t<'d>): result<array<string>, Sql.sqlError> => {
   for i in 1 to 9 {
     let couponId = if i % 4 == 0 { Some(ten.id) } else { None }
     let at = Date.fromTime(1700000000000 + i * 60000)
-    let row: saleInsert = {buyer: buyers[i % 3].id, couponId: ?couponId, total: i * 10, at}
+    let row: saleInsert = {buyer: buyers->Array.unsafeGet(i % 3).id, couponId: ?couponId, total: i * 10, at}
     let _ = db->Query.run(Query.insert(sales, row))?
   }
 

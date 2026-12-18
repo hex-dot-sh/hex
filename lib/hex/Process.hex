@@ -15,7 +15,7 @@ let (commit, calls) = Process.withMock(programs, () => {
   Process.run("git", ["rev-parse", "HEAD"])->Result.map(o => o.stdout)
 })
 commit == Ok("abc\n")
-calls[0].args == ["rev-parse", "HEAD"]
+calls->Array.map(call => call.args) == [["rev-parse", "HEAD"]]
 ```
 */
 
@@ -249,7 +249,7 @@ let (_, calls) = Process.withMock(programs, () => {
   let cat = Process.spawn("cat", [])?
   cat->Process.write("hello")
 })
-calls[0].stdin == "hello"
+calls->Array.unsafeGet(0).stdin == "hello"
 ```
 */
 pub let write = (c: child, text: string): result<unit, processError> =>
@@ -267,7 +267,7 @@ let (_, calls) = Process.withMock(programs, () => {
   let cat = Process.spawn("cat", [])?
   cat->Process.writeBytes(Bytes.fromString("hi"))
 })
-calls[0].stdin == "hi"
+calls->Array.unsafeGet(0).stdin == "hi"
 ```
 */
 pub let writeBytes = (c: child, b: bytes): result<unit, processError> =>
@@ -450,7 +450,7 @@ let (commit, calls) = Process.withMock(programs, () => {
   Process.run("git", ["rev-parse", "HEAD"])->Result.map(o => o.stdout)
 })
 commit == Ok("abc\n")
-calls[0].args == ["rev-parse", "HEAD"]
+calls->Array.unsafeGet(0).args == ["rev-parse", "HEAD"]
 let (missing, _) = Process.withMock([], () => Process.run("make", []))
 missing == Error(Process.NotFound("make"))
 ```

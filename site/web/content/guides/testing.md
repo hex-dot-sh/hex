@@ -49,7 +49,7 @@ This function reads a file, writes one, and asks for the date. A test of it shou
 ```hex run=diary file=src/Diary.hex
 /** Adds a line to today's page of the diary, and returns the page. */
 pub let write = (line: string): result<string, Fs.fsError> => {
-  let day = Date.make()->Date.toISOString->String.slice(0, 10)
+  let day = Date.make()->Date.toISOString->String.unsafeSlice(0, 10)
   let path = Path.join(["diary", `${day}.md`])
   let before = switch Fs.readText(path) {
   | Ok(text) => text

@@ -100,11 +100,11 @@ let fenceInfo = (info: string): fenceInfo =>
     let mut shown = false
     for part in String.split(info, " ") {
       if String.startsWith(part, "file=") {
-        path = Some(String.slice(part, 5, String.length(part)))
+        path = Some(String.unsafeSlice(part, 5, String.length(part)))
       } else if String.startsWith(part, "check=") {
         shown = true
       } else if String.startsWith(part, "run=") {
-        run = Some(String.slice(part, 4, String.length(part)))
+        run = Some(String.unsafeSlice(part, 4, String.length(part)))
       } else if language == "" && part != "" {
         language = part
       }
@@ -754,7 +754,7 @@ pub let firstSentence = (doc: option<string>): string =>
     | Some(Markdown.Paragraph(parts)) => {
       let words = Spec.plain(parts)
       switch String.indexOf(words, ". ") {
-      | Some(i) => String.slice(words, 0, i + 1)
+      | Some(i) => String.unsafeSlice(words, 0, i + 1)
       | None => words
       }
     }
@@ -930,7 +930,9 @@ pub let itemIds = (items: array<Api.item>): array<string> =>
   })
 
 // A signature as text, with each name that is a link in it a link: the bytes
-// of `links` are cut out of the text with `String.slice`, and the text
+// of `links` are cut out of the text with `String.unsafeSlice` (the offsets
+// are character boundaries; `String.slice` is `Some` of the same text), and
+// the text
 // between them is left as it is. A link to something the library does not
 // have is not drawn, so the text is the same either way.
 let signature = (api: Api.t, item: Api.item): Html.t => {
@@ -945,19 +947,19 @@ let signature = (api: Api.t, item: Api.item): Html.t => {
       && l.stop <= size
       && api.known->Set.has(`${l.moduleName}.${l.item}`) {
       if l.start > at {
-        parts->Array.push(text(String.slice(source, at, l.start)))
+        parts->Array.push(text(String.unsafeSlice(source, at, l.start)))
       }
       parts
       ->Array.push(
         a(
           [href(Links.item(l.moduleName, l.item))],
-          [text(String.slice(source, l.start, l.stop))],
+          [text(String.unsafeSlice(source, l.start, l.stop))],
         ),
       )
       at = l.stop
     }
   }
-  if at < size { parts->Array.push(text(String.slice(source, at, size))) }
+  if at < size { parts->Array.push(text(String.unsafeSlice(source, at, size))) }
   pre([class("signature")], [Html.code([], parts)])
 }
 

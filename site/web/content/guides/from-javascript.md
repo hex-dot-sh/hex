@@ -39,9 +39,9 @@ parseInt("abc")       // NaN
 ```hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let names = ["Ada", "Linus"]
-  Console.log(names->Array.get(5))
-  Console.log(names->Array.get(5)->Option.getOr("nobody"))
-  Console.log(names->Array.get(0)->Option.map(String.length))
+  Console.log(names[5])
+  Console.log(names[5]->Option.getOr("nobody"))
+  Console.log(names[0]->Option.map(String.length))
   Console.log(Int.parse("abc"))
   Console.log(String.indexOf("hex", "z"))
   Ok()

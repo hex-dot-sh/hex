@@ -1,0 +1,12 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: run.stdout
+---
+/search reads back: true
+same as ?None: true
+200 search None None
+10 None
+10 None
+10 None
+10 None
+()

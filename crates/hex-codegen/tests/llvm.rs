@@ -10,8 +10,8 @@ fn program(text: &str) -> hex_codegen::ir::Program {
     let file = SourceFile::new("main.hex", text);
     let parsed = parse(&file);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let res = resolve_program(&file, &parsed.module, &mut NoFiles);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &mut res);
     let errors: Vec<_> = res.diagnostics.iter().chain(&checked.diagnostics).collect();
     assert!(errors.is_empty(), "{errors:?}");
     lower(&file, &parsed.module, &res, &checked).expect("lowers")
@@ -126,8 +126,8 @@ fn a_tail_call_that_returns_parts_compiles() {
                 Console.log(Int.toString(a + b))\n  Ok()\n}\n";
     let file = SourceFile::new("main.hex", text);
     let parsed = parse(&file);
-    let res = resolve_program(&file, &parsed.module, &mut NoFiles);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &mut res);
     let program =
         hex_codegen::lower_release(&file, &parsed.module, &res, &checked).expect("lowers");
     assert!(program
@@ -213,7 +213,7 @@ fn objects_lengths_and_the_runtime_are_described_to_llvm() {
     let text = "type shape = Circle(int) | Square(int)\n\
                 let side = (s: shape): int =>\n  switch s {\n  | Circle(r) => r\n  | Square(a) => a\n  }\n\
                 let pick = (items: array<string>, shapes: array<shape>): string =>\n  \
-                if Array.length(items) > side(shapes[0]) { items[1] } else { \"none\" }\n\
+                if Array.length(items) > side(shapes->Array.unsafeGet(0)) { items->Array.unsafeGet(1) } else { \"none\" }\n\
                 pub let main = (args: array<string>): result<unit, Error.t> => {\n  \
                 Console.log(pick(args, [Circle(1), Square(2)]))\n  Ok()\n}\n";
     let ir = ir(text);

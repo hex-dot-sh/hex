@@ -24,12 +24,14 @@ Ada Lovelace
 ADA LOVELACE
 ["Ada", "Lovelace"]
 Ad4 Lovel4ce
-Ada
+Some("Ada")
 ababab
 007
 ```
 
 `String.split` gives an array of strings. Arrays have their own lesson.
+
+`String.slice` answers with `Some("Ada")`, not `"Ada"`. It is an `option`, and the next part says what that is.
 
 ## Yes or no questions
 
@@ -98,6 +100,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 6
 ```
 
-`é` takes two bytes in UTF-8. For this reason a string has no `s[0]`. To go over the characters, use `String.chars`. `String.slice` takes byte positions.
+`é` takes two bytes in UTF-8. For this reason a string has no `s[0]`. To go over the characters, use `String.chars`. `String.slice` takes byte positions. A position inside a character has no text to give, so the answer is `None`.
 
 Next: functions.

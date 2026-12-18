@@ -155,7 +155,7 @@ let isDigit = (c: char): bool => c >= '0' && c <= '9'
 let skip = (cs: array<char>, at: int): int => {
   let mut i = at
   let n = Array.length(cs)
-  while i < n && isSpace(cs[i]) { i = i + 1 }
+  while i < n && isSpace(cs->Array.unsafeGet(i)) { i = i + 1 }
   i
 }
 
@@ -175,7 +175,7 @@ let literal = (
 ): result<(node, int), problem> => {
   let mut i = at
   for c in word->String.chars {
-    if i >= Array.length(cs) || cs[i] != c { return Error((at, "expected value")) }
+    if i >= Array.length(cs) || cs->Array.unsafeGet(i) != c { return Error((at, "expected value")) }
     i = i + 1
   }
   Ok((value, i))
@@ -184,9 +184,9 @@ let literal = (
 let digits = (cs: array<char>, at: int): result<int, problem> => {
   let n = Array.length(cs)
   if at >= n { return Error(ended(cs)) }
-  if !isDigit(cs[at]) { return Error((at, "expected a digit")) }
+  if !isDigit(cs->Array.unsafeGet(at)) { return Error((at, "expected a digit")) }
   let mut i = at
-  while i < n && isDigit(cs[i]) { i = i + 1 }
+  while i < n && isDigit(cs->Array.unsafeGet(i)) { i = i + 1 }
   Ok(i)
 }
 
@@ -196,21 +196,21 @@ let digits = (cs: array<char>, at: int): result<int, problem> => {
 let number = (cs: array<char>, at: int): result<(node, int), problem> => {
   let n = Array.length(cs)
   let mut i = at
-  if cs[i] == '-' { i = i + 1 }
+  if cs->Array.unsafeGet(i) == '-' { i = i + 1 }
   if i >= n { return Error(ended(cs)) }
-  if cs[i] == '0' {
+  if cs->Array.unsafeGet(i) == '0' {
     i = i + 1
   } else {
     i = digits(cs, i)?
   }
   let mut whole = true
-  if i < n && cs[i] == '.' {
+  if i < n && cs->Array.unsafeGet(i) == '.' {
     i = digits(cs, i + 1)?
     whole = false
   }
-  if i < n && (cs[i] == 'e' || cs[i] == 'E') {
+  if i < n && (cs->Array.unsafeGet(i) == 'e' || cs->Array.unsafeGet(i) == 'E') {
     i = i + 1
-    if i < n && (cs[i] == '+' || cs[i] == '-') { i = i + 1 }
+    if i < n && (cs->Array.unsafeGet(i) == '+' || cs->Array.unsafeGet(i) == '-') { i = i + 1 }
     i = digits(cs, i)?
     whole = false
   }
@@ -247,7 +247,7 @@ let hex4 = (cs: array<char>, at: int): result<int, problem> => {
   let mut value = 0
   let mut i = at
   while i < at + 4 {
-    let digit = hexValue(cs[i])
+    let digit = hexValue(cs->Array.unsafeGet(i))
     if digit < 0 { return Error((i, "expected four hex digits after `\\u`")) }
     value = value * 16 + digit
     i = i + 1
@@ -263,7 +263,7 @@ let unicode = (cs: array<char>, at: int): result<(char, int), problem> => {
   }
   if high < 55296 || high > 56319 { return Ok((charOf(high), at + 6)) }
   let next = at + 6
-  let paired = next + 1 < Array.length(cs) && cs[next] == '\\' && cs[next + 1] == 'u'
+  let paired = next + 1 < Array.length(cs) && cs->Array.unsafeGet(next) == '\\' && cs->Array.unsafeGet(next + 1) == 'u'
   if !paired { return Error((at, "a high surrogate needs a low one after it")) }
   let low = hex4(cs, next + 2)?
   if low < 56320 || low > 57343 {
@@ -279,7 +279,7 @@ let quoted = (cs: array<char>, at: int): result<(string, int), problem> => {
   let mut text = []
   let mut i = at
   while i < n {
-    let c = cs[i]
+    let c = cs->Array.unsafeGet(i)
     if c == '"' { return Ok((fromChars(text, 0, Array.length(text)), i + 1)) }
     if codeOf(c) < 32 { return Error((i, "control characters must be escaped in a string")) }
     if c != '\\' {
@@ -288,7 +288,7 @@ let quoted = (cs: array<char>, at: int): result<(string, int), problem> => {
       continue
     }
     if i + 1 >= n { return Error(ended(cs)) }
-    let escape = cs[i + 1]
+    let escape = cs->Array.unsafeGet(i + 1)
     if escape == 'u' {
       let (decoded, after) = unicode(cs, i)?
       text->Array.push(decoded)
@@ -315,7 +315,7 @@ let quoted = (cs: array<char>, at: int): result<(string, int), problem> => {
 let rec value = (cs: array<char>, at: int, depth: int): result<(node, int), problem> => {
   let i = skip(cs, at)
   if i >= Array.length(cs) { return Error(ended(cs)) }
-  let c = cs[i]
+  let c = cs->Array.unsafeGet(i)
   if c == '{' || c == '[' {
     if depth >= deepest { return Error((i, "nested more than 128 levels deep")) }
     if c == '{' { fields(cs, i + 1, depth + 1) } else { list(cs, i + 1, depth + 1) }
@@ -338,14 +338,14 @@ let rec value = (cs: array<char>, at: int, depth: int): result<(node, int), prob
 and list = (cs: array<char>, at: int, depth: int): result<(node, int), problem> => {
   let mut items = []
   let mut i = skip(cs, at)
-  if i < Array.length(cs) && cs[i] == ']' { return Ok((List(items), i + 1)) }
+  if i < Array.length(cs) && cs->Array.unsafeGet(i) == ']' { return Ok((List(items), i + 1)) }
   while true {
     let (item, after) = value(cs, i, depth)?
     items->Array.push(item)
     i = skip(cs, after)
     if i >= Array.length(cs) { return Error(ended(cs)) }
-    if cs[i] == ']' { return Ok((List(items), i + 1)) }
-    if cs[i] != ',' { return Error((i, "expected `,` or `]`")) }
+    if cs->Array.unsafeGet(i) == ']' { return Ok((List(items), i + 1)) }
+    if cs->Array.unsafeGet(i) != ',' { return Error((i, "expected `,` or `]`")) }
     i = i + 1
   }
   Error(ended(cs))
@@ -356,15 +356,15 @@ and fields = (cs: array<char>, at: int, depth: int): result<(node, int), problem
   let mut members = []
   let mut places = Map.make()
   let mut i = skip(cs, at)
-  if i < Array.length(cs) && cs[i] == '}' { return Ok((Fields(members), i + 1)) }
+  if i < Array.length(cs) && cs->Array.unsafeGet(i) == '}' { return Ok((Fields(members), i + 1)) }
   while true {
     i = skip(cs, i)
     if i >= Array.length(cs) { return Error(ended(cs)) }
-    if cs[i] != '"' { return Error((i, "expected a string key")) }
+    if cs->Array.unsafeGet(i) != '"' { return Error((i, "expected a string key")) }
     let (key, afterKey) = quoted(cs, i + 1)?
     i = skip(cs, afterKey)
     if i >= Array.length(cs) { return Error(ended(cs)) }
-    if cs[i] != ':' { return Error((i, "expected `:`")) }
+    if cs->Array.unsafeGet(i) != ':' { return Error((i, "expected `:`")) }
     let (item, after) = value(cs, i + 1, depth)?
     switch places->Map.get(key) {
     | Some(place) => members[place] = (key, item)
@@ -375,8 +375,8 @@ and fields = (cs: array<char>, at: int, depth: int): result<(node, int), problem
     }
     i = skip(cs, after)
     if i >= Array.length(cs) { return Error(ended(cs)) }
-    if cs[i] == '}' { return Ok((Fields(members), i + 1)) }
-    if cs[i] != ',' { return Error((i, "expected `,` or `}`")) }
+    if cs->Array.unsafeGet(i) == '}' { return Ok((Fields(members), i + 1)) }
+    if cs->Array.unsafeGet(i) != ',' { return Error((i, "expected `,` or `}`")) }
     i = i + 1
   }
   Error(ended(cs))
@@ -395,7 +395,7 @@ let located = (cs: array<char>, at: int, message: string): decodeError => {
   let mut start = 0
   let mut i = 0
   while i < at && i < Array.length(cs) {
-    if cs[i] == '\n' {
+    if cs->Array.unsafeGet(i) == '\n' {
       line = line + 1
       start = i + 1
     }
@@ -418,6 +418,53 @@ let parsed: () => bool
 ```hex
 Json.parse("[1, 2]")->Result.map(Json.print) == Ok("[1,2]")
 Json.parse("[1,")->Result.isError == true
+Json.parse("{\"a\":1}")->Result.map(Json.print) == Ok("{\"a\":1}")
+Json.parse("true")->Result.map(Json.print) == Ok("true")
+Json.parse("null")->Result.map(Json.print) == Ok("null")
+Json.parse("-2")->Result.map(Json.print) == Ok("-2")
+Json.parse("0.5")->Result.map(Json.print) == Ok("0.5")
+Json.parse("\"\\u0041\"")->Result.map(Json.print) == Ok("\"A\"")
+Json.parse("{\"a\":1} x")->Result.isError == true
+Json.parse("\"\\u0041\" x")->Result.isError == true
+Json.parse("\"\\uXXXX\"")->Result.isError == true
+Json.parse("01")->Result.isError == true
+Json.parse("true x")->Result.isError == true
+Json.parse("false x")->Result.isError == true
+Json.parse("null x")->Result.isError == true
+Json.parse("{} x")->Result.isError == true
+Json.parse("[] x")->Result.isError == true
+Json.parse("{\"a\":1,\"a\":2} x")->Result.isError == true
+Json.parse("-")->Result.isError == true
+Json.parse("1.")->Result.isError == true
+Json.parse("1e")->Result.isError == true
+Json.parse("1e+")->Result.isError == true
+Json.parse("-0")->Result.map(Json.print) == Ok("0")
+Json.parse("-0.0")->Result.map(Json.print) == Ok("-0.0")
+Json.parse("[1,-0e5]")->Result.map(Json.print) == Ok("[1,-0.0]")
+Json.parse("[9223372036854775808,-0]")->Result.map(Json.print) == Ok("[9223372036854775808,0]")
+Json.parse("[18446744073709551616,-0]")->Result.isOk == true
+Json.parse("[{},[],-0]")->Result.map(Json.print) == Ok("[{},[],0]")
+Json.parse("[\"\\n\\t\\r\\b\\f\\\\\\/\\\"\",-0]")->Result.isOk == true
+Json.parse("[\"\\ud800\\udc00\\u004a\\u004A\",-0]")->Result.isOk == true
+Json.parse("tx")->Result.isError == true
+Json.parse("\"\\q\"")->Result.isError == true
+Json.parse("\"\\\"")->Result.isError == true
+Json.parse("\"abc")->Result.isError == true
+Json.parse("\"\\uDC00\"")->Result.isError == true
+Json.parse("\"\\uD800\"")->Result.isError == true
+Json.parse("\"\\uD800\\u0041\"")->Result.isError == true
+Json.parse("1.x")->Result.isError == true
+Json.parse("{")->Result.isError == true
+Json.parse("{1}")->Result.isError == true
+Json.parse("{\"a\"")->Result.isError == true
+Json.parse("{\"a\" 1}")->Result.isError == true
+Json.parse("{\"a\":1")->Result.isError == true
+Json.parse("{\"a\":1 2}")->Result.isError == true
+Json.parse("[1 2]")->Result.isError == true
+switch Json.parse("[") {
+| Error(e) => `${e}`->String.startsWith("invalid JSON")
+| Ok(_) => false
+}
 ```
 */
 pub let parse = (source: string): result<t, decodeError> => {
@@ -619,11 +666,11 @@ let isDigit = (c: char): bool => c >= '0' && c <= '9'
 let isDecimal = (text: string): bool => {
   let cs = String.chars(text)
   let n = Array.length(cs)
-  let start = if n > 0 && cs[0] == '-' { 1 } else { 0 }
+  let start = if n > 0 && cs->Array.unsafeGet(0) == '-' { 1 } else { 0 }
   if start == n { return false }
-  if cs[start] == '0' && n > start + 1 { return false }
+  if cs->Array.unsafeGet(start) == '0' && n > start + 1 { return false }
   for i in start to n - 1 {
-    if !isDigit(cs[i]) { return false }
+    if !isDigit(cs->Array.unsafeGet(i)) { return false }
   }
   true
 }
@@ -634,23 +681,23 @@ let isNumberText = (text: string): bool => {
   let cs = String.chars(text)
   let n = Array.length(cs)
   let mut i = 0
-  if i < n && cs[i] == '-' { i = i + 1 }
-  if i == n || !isDigit(cs[i]) { return false }
-  if cs[i] == '0' {
+  if i < n && cs->Array.unsafeGet(i) == '-' { i = i + 1 }
+  if i == n || !isDigit(cs->Array.unsafeGet(i)) { return false }
+  if cs->Array.unsafeGet(i) == '0' {
     i = i + 1
   } else {
-    while i < n && isDigit(cs[i]) { i = i + 1 }
+    while i < n && isDigit(cs->Array.unsafeGet(i)) { i = i + 1 }
   }
-  if i < n && cs[i] == '.' {
+  if i < n && cs->Array.unsafeGet(i) == '.' {
     i = i + 1
-    if i == n || !isDigit(cs[i]) { return false }
-    while i < n && isDigit(cs[i]) { i = i + 1 }
+    if i == n || !isDigit(cs->Array.unsafeGet(i)) { return false }
+    while i < n && isDigit(cs->Array.unsafeGet(i)) { i = i + 1 }
   }
-  if i < n && (cs[i] == 'e' || cs[i] == 'E') {
+  if i < n && (cs->Array.unsafeGet(i) == 'e' || cs->Array.unsafeGet(i) == 'E') {
     i = i + 1
-    if i < n && (cs[i] == '+' || cs[i] == '-') { i = i + 1 }
-    if i == n || !isDigit(cs[i]) { return false }
-    while i < n && isDigit(cs[i]) { i = i + 1 }
+    if i < n && (cs->Array.unsafeGet(i) == '+' || cs->Array.unsafeGet(i) == '-') { i = i + 1 }
+    if i == n || !isDigit(cs->Array.unsafeGet(i)) { return false }
+    while i < n && isDigit(cs->Array.unsafeGet(i)) { i = i + 1 }
   }
   i == n
 }
@@ -688,7 +735,7 @@ let wrong = (expected: string, json: node): decodeError =>
 // `$`. A derived reader gives its errors a path from `$` (T413).
 let placed = (path: string, step: string): string => {
   let rest = if String.startsWith(path, "$") {
-    String.slice(path, 1, String.length(path))
+    String.unsafeSlice(path, 1, String.length(path))
   } else {
     path
   }
@@ -747,7 +794,7 @@ let lookup = (fields: array<(string, node)>, key: string): option<node> => {
 let find = (fields: array<(string, node)>, key: string, cursor: int): int => {
   let n = Array.length(fields)
   if cursor >= 0 && cursor < n {
-    let (name, _) = fields[cursor]
+    let (name, _) = fields->Array.unsafeGet(cursor)
     if name == key { return cursor }
   }
   let mut i = 0
@@ -772,7 +819,7 @@ let advance = (found: int, cursor: int): int =>
   }
 
 let valueAt = (fields: array<(string, node)>, index: int): node => {
-  let (_, value) = fields[index]
+  let (_, value) = fields->Array.unsafeGet(index)
   value
 }
 
@@ -1093,7 +1140,7 @@ let charAt = (json: t): result<char, decodeError> =>
   | Text(text) => {
       let chars = text->String.chars
       if Array.length(chars) == 1 {
-        Ok(chars[0])
+        Ok(chars->Array.unsafeGet(0))
       } else {
         Error(WrongType({path: "", expected: "one char", found: "string"}))
       }
@@ -1113,7 +1160,7 @@ let elementAt = (
   index: int,
   f: t => result<'a, decodeError>,
 ): result<'a, decodeError> =>
-  switch f(xs[index]) {
+  switch f(xs->Array.unsafeGet(index)) {
   | Ok(x) => Ok(x)
   | Error(e) => Error(inside(e, `[${index}]`))
   }
@@ -1154,7 +1201,7 @@ let itemAt = (
   index: int,
   f: t => result<'a, decodeError>,
 ): result<'a, decodeError> =>
-  switch f(xs[index]) {
+  switch f(xs->Array.unsafeGet(index)) {
   | Ok(x) => Ok(x)
   | Error(e) => Error(inside(e, `.value[${index}]`))
   }
@@ -1658,7 +1705,7 @@ pub derive Codec for variant where 'field: Codec = {
               | Error(e) => Error(under(e, "$"))
               | Ok(items) =>
                 Fields.tryBuild(c, f => {
-                  let read = Codec.fromJson(items[f.index])
+                  let read = Codec.fromJson(items->Array.unsafeGet(f.index))
                   switch read {
                   | Ok(v) => Ok(v)
                   | Error(e) => Error(under(e, `.value[${f.index}]`))
@@ -1776,6 +1823,37 @@ returns where it is wrong, with a path from `$` (D329).
 ## Examples
 
 ```hex
+@deriving(Json)
+type hue = Red | Blue(int)
+@deriving(Json)
+type swatch = {name: string, hue: hue}
+@deriving(Json)
+@Json.case("snake_case")
+type snake = {maxConn: int, note: option<string>}
+@deriving(Json)
+@Json.case("kebab-case")
+type kebab = {maxConn: int}
+@deriving(Json)
+type withDefault = {@Json.default(80) port: int}
+@deriving(Json)
+type asked = {note?: string}
+@deriving(Json)
+type written = {
+  @Json.string n: int,
+  @Json.string x: float,
+  @Json.string a: i8,
+  @Json.string b: i16,
+  @Json.string c: i32,
+  @Json.string d: i64,
+  @Json.string e: u8,
+  @Json.string f: u16,
+  @Json.string g: u32,
+  @Json.string h: u64,
+  @Json.string i: i128,
+  @Json.string j: u128,
+  @Json.string k: f32,
+  @Json.string o: option<int>,
+}
 let n: result<int, Json.decodeError> = Json.fromJson(Json.int(3))
 n == Ok(3)
 let xs: result<array<int>, Json.decodeError> = Json.fromJson(Json.int(3))
@@ -1783,6 +1861,89 @@ xs == Error(Json.WrongType({path: "$", expected: "array", found: "number"}))
 let m: result<Map.t<string, int>, Json.decodeError> =
   Json.fromJson(Json.object([("a", Json.string("x"))]))
 m == Error(Json.WrongType({path: "$.a", expected: "int", found: "string"}))
+Json.fromJson(Json.toJson(1.5)) == Ok(1.5)
+Json.fromJson(Json.toJson(true)) == Ok(true)
+Json.fromJson(Json.toJson(1i8)) == Ok(1i8)
+Json.fromJson(Json.toJson(1i16)) == Ok(1i16)
+Json.fromJson(Json.toJson(1i32)) == Ok(1i32)
+Json.fromJson(Json.toJson(1i64)) == Ok(1i64)
+Json.fromJson(Json.toJson(1u8)) == Ok(1u8)
+Json.fromJson(Json.toJson(1u16)) == Ok(1u16)
+Json.fromJson(Json.toJson(1u32)) == Ok(1u32)
+Json.fromJson(Json.toJson(1u64)) == Ok(1u64)
+Json.fromJson(Json.toJson(18446744073709551615u64)) == Ok(18446744073709551615u64)
+let asFloat: result<float, Json.decodeError> = Json.fromJson(Json.int(2))
+asFloat == Ok(2.0)
+let row = {
+  n: 7,
+  x: 1.5,
+  a: 1i8,
+  b: 1i16,
+  c: 1i32,
+  d: 1i64,
+  e: 1u8,
+  f: 1u16,
+  g: 1u32,
+  h: 1u64,
+  i: 9223372036854775808i128,
+  j: 1u128,
+  k: 1.5f32,
+  o: Some(3),
+}
+Json.fromJson(Json.toJson(row)) == Ok(row)
+Json.fromJson(Json.toJson({...row, o: None})) == Ok({...row, o: None})
+Json.fromJson(Json.toJson({maxConn: 4, note: None})) == Ok({maxConn: 4, note: None})
+Json.fromJson(Json.toJson({maxConn: 4, note: Some("a")})) == Ok({maxConn: 4, note: Some("a")})
+Json.fromJson(Json.toJson({maxConn: 4})) == Ok({maxConn: 4})
+let fallback: result<withDefault, Json.decodeError> = Json.fromJson(Json.object([]))
+fallback == Ok({port: 80})
+let chosen: result<withDefault, Json.decodeError> = Json.fromJson(Json.object([("port", Json.int(9))]))
+chosen == Ok({port: 9})
+let gone: asked = {note: ?None}
+let kept: asked = {note: "a"}
+Json.fromJson(Json.toJson(gone)) == Ok(gone)
+Json.fromJson(Json.toJson(kept)) == Ok(kept)
+let blank: result<asked, Json.decodeError> = Json.fromJson(Json.object([]))
+blank == Ok(gone)
+let cleared: result<asked, Json.decodeError> = Json.fromJson(Json.object([("note", Json.null)]))
+cleared == Ok(gone)
+Json.fromJson(Json.toJson(9223372036854775808i128)) == Ok(9223372036854775808i128)
+Json.fromJson(Json.toJson(1u128)) == Ok(1u128)
+Json.fromJson(Json.toJson(1.5f32)) == Ok(1.5f32)
+let none: result<option<int>, Json.decodeError> = Json.fromJson(Json.null)
+none == Ok(None)
+let some: result<option<int>, Json.decodeError> = Json.fromJson(Json.int(1))
+some == Ok(Some(1))
+switch Json.parse("{\"name\":\"rose\",\"hue\":\"Red\"}") {
+| Ok(json) => {
+  let read: result<swatch, Json.decodeError> = Json.fromJson(json)
+  switch read {
+  | Ok(s) => s.name == "rose" && s.hue == Red
+  | Error(_) => false
+  }
+}
+| Error(_) => false
+}
+switch Json.parse("{\"name\":\"sky\",\"hue\":{\"tag\":\"Blue\",\"value\":2}}") {
+| Ok(json) => {
+  let read: result<swatch, Json.decodeError> = Json.fromJson(json)
+  switch read {
+  | Ok(s) => s.hue == Blue(2)
+  | Error(_) => false
+  }
+}
+| Error(_) => false
+}
+let missing: result<swatch, Json.decodeError> = Json.fromJson(Json.object([]))
+switch missing {
+| Error(e) => `${e}`->String.includes("missing field")
+| Ok(_) => false
+}
+let other: result<swatch, Json.decodeError> = Json.fromJson(Json.object([("name", Json.string("x")), ("hue", Json.string("Green"))]))
+switch other {
+| Error(e) => `${e}`->String.includes("unknown variant")
+| Ok(_) => false
+}
 ```
 */
 pub let fromJson = (json: t): result<'a, decodeError> where 'a: Codec =>

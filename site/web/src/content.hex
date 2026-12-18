@@ -112,9 +112,9 @@ let nameOf = (
   | _ =>
     switch String.indexOf(stem, "-") {
     | Some(cut) =>
-      switch Int.parse(String.slice(stem, 0, cut)) {
+      switch Int.parse(String.unsafeSlice(stem, 0, cut)) {
       | Some(number) =>
-        Ok((number, String.slice(stem, cut + 1, String.length(stem))))
+        Ok((number, String.unsafeSlice(stem, cut + 1, String.length(stem))))
       | None =>
         Error(
           `${path}: the name must start with the number that orders it; write NN-slug.md`,
@@ -223,7 +223,7 @@ let readPage = (
   entry: Fs.entry,
   part: string,
 ): result<(int, page), string> => {
-  let stem = String.slice(entry.name, 0, String.length(entry.name) - 3)
+  let stem = String.unsafeSlice(entry.name, 0, String.length(entry.name) - 3)
   let (number, slug) = nameOf(group, entry.path, stem)?
   checkSlug(entry.path, slug)?
   reserved(group, entry.path, slug)?

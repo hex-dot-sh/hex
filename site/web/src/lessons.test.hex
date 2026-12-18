@@ -479,7 +479,7 @@ let testLearnHasOneSideColumn = () => {
     )
     let from = String.indexOf(page, "<aside")->Option.getOr(0)
     let stop = String.indexOf(page, "</aside>")->Option.getOr(0)
-    String.slice(page, from, stop)
+    String.unsafeSlice(page, from, stop)
   }
   let learn = column("/learn")
   Test.equal(

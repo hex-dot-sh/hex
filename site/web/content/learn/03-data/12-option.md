@@ -7,8 +7,8 @@ Hex has no `null`. A value that may be missing has the type `option`. It is a va
 ```hex
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let names = ["Ada", "Linus"]
-  Console.log(names->Array.get(0))
-  Console.log(names->Array.get(5))
+  Console.log(names[0])
+  Console.log(names[5])
   Console.log(Int.parse("42"))
   Console.log(Int.parse("forty-two"))
   Ok()
@@ -22,7 +22,7 @@ Some(42)
 None
 ```
 
-`Array.get` and `Int.parse` do not guess. When there is nothing to give, the answer is `None`. This is why the library has no `-1` for "not found", and no `undefined`.
+`names[5]` and `Int.parse` do not guess. When there is nothing to give, the answer is `None`. This is why the library has no `-1` for "not found", and no `undefined`.
 
 ## You must handle None
 

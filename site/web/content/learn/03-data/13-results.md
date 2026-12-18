@@ -177,12 +177,12 @@ error: reading config
 
 ## Bugs are not results
 
-A result is for a failure that can happen when everything is correct: a bad input, a missing file. A bug is different: an index past the end of an array, or a `panic` you write when a rule is broken. A bug stops the program with a message and the status 101.
+A result is for a failure that can happen when everything is correct: a bad input, a missing file. A bug is different: `Array.unsafeGet` with an index past the end of an array, or a `panic` you write when a rule is broken. A bug stops the program with a message and the status 101.
 
 ```hex ignore
 pub let main = (_args: array<string>): result<unit, Error.t> => {
   let xs = [1, 2, 3]
-  Console.log(xs[10])
+  Console.log(xs->Array.unsafeGet(10))
   Ok()
 }
 ```
@@ -192,7 +192,7 @@ panic: index 10 out of bounds for array of length 3
   at panic.hex:3:15
 ```
 
-Reading with `Array.get` gives an `option` instead, so a missing index is not a bug.
+Reading with `xs[10]` gives an `option` instead, so a missing index is not a bug.
 
 A later lesson covers panics in programs with several tasks.
 

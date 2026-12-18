@@ -118,8 +118,8 @@ fn html_of(name: &str, texts: &[String], allow: bool) -> Vec<String> {
     let flag = if allow { "true" } else { "false" };
     let source = format!(
         r#"pub let main = (args: array<string>): result<unit, Error.t> => {{
-  let dir = args[0]
-  let n = Int.parse(args[1])->Option.getOr(0)
+  let dir = args->Array.unsafeGet(0)
+  let n = Int.parse(args->Array.unsafeGet(1))->Option.getOr(0)
   for i in 0 to n - 1 {{
     let text = Fs.readText(`${{dir}}/${{i}}.md`)?
     let page = Markdown.toHtml(Markdown.parse(text), ~allowHtml={flag})

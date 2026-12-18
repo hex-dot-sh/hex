@@ -47,7 +47,25 @@ pub let length: bytes => int
 let byteAt: (bytes, int) => int
 
 /**
-`get(b, i)` returns the byte at `i`, from 0 to 255, or `None` when `i` is outside.
+`unsafeGet(b, i)` returns the byte at `i`, from 0 to 255. Panics when `i` is outside, where `get` is `None`.
+
+## Examples
+
+```hex
+let b = Bytes.fromString("hello")
+Bytes.unsafeGet(b, 0) == 104
+```
+*/
+pub let unsafeGet = (b: bytes, i: int): int => {
+  let n = length(b)
+  if i < 0 || i >= n {
+    panic(`index ${i} out of bounds for bytes of length ${n}`)
+  }
+  byteAt(b, i)
+}
+
+/**
+`get(b, i)` returns the byte at `i`, from 0 to 255, or `None` when `i` is outside. `unsafeGet` panics there.
 
 ## Examples
 
@@ -72,7 +90,8 @@ Bytes.at(b, -1) == Some(111)
 Bytes.at(b, 9) == None
 ```
 */
-pub let at = (b: bytes, i: int): option<int> => get(b, if i < 0 { length(b) + i } else { i })
+pub let at = (b: bytes, i: int): option<int> =>
+  get(b, if i < 0 { length(b) + i } else { i })
 
 let view: (bytes, int, int) => bytes
 
@@ -96,6 +115,7 @@ let indexIn = (index: int, n: int): int =>
 let b = Bytes.fromString("hello")
 Bytes.slice(b, 1, 3) == Bytes.fromString("el")
 Bytes.slice(b, -2, 99) == Bytes.fromString("lo")
+Bytes.slice(b, -10, 2) == Bytes.fromString("he")
 Bytes.slice(b, 3, 1) == Bytes.alloc(0)
 ```
 */
@@ -158,12 +178,13 @@ let zeros: int => bytes
 ```hex
 Bytes.length(Bytes.alloc(4)) == 4
 Bytes.get(Bytes.alloc(4), 2) == Some(0)
+Task.isolate(() => Bytes.alloc(0 - 1)) == Error({
+  message: "size -1 must not be negative",
+})
 ```
 */
 pub let alloc = (n: int): bytes => {
-  if n < 0 {
-    panic(`size ${n} must not be negative`)
-  }
+  if n < 0 { panic(`size ${n} must not be negative`) }
   zeros(n)
 }
 
@@ -208,9 +229,7 @@ Bytes.concat(parts) == Bytes.fromString("abc")
 */
 pub let concat = (parts: array<bytes>): bytes => {
   let mut out = withCapacity(parts->Array.reduce(0, (n, p) => n + length(p)))
-  for p in parts {
-    out->append(p)
-  }
+  for p in parts { out->append(p) }
   out
 }
 
@@ -250,14 +269,28 @@ let decoded: (bytes, int) => string
 ```hex
 Bytes.toString(Bytes.fromString("hi")) == Ok("hi")
 Bytes.toString(Bytes.fromHex("ff")->Result.getOr(Bytes.alloc(0)))->Result.isError == true
+let u = Bytes.fromString("é", ~encoding=Bytes.Utf16le)
+Bytes.toString(u, ~encoding=Bytes.Utf16le) == Ok("é")
+let l = Bytes.fromString("é", ~encoding=Bytes.Latin1)
+Bytes.toString(l, ~encoding=Bytes.Latin1) == Ok("é")
+Bytes.toString(Bytes.fromArray([65u8]), ~encoding=Bytes.Utf16le) == Error(
+  "invalid UTF-16 at byte 0",
+)
 ```
 */
-pub let toString = (b: bytes, ~encoding: option<encoding>=?): result<string, string> =>
+pub let toString = (
+  b: bytes,
+  ~encoding: option<encoding>=?,
+): result<string, string> =>
   switch encoding {
   | Some(Utf16le) => {
-      let at = decodeProblem(b, 1)
-      if at < 0 { Ok(decoded(b, 1)) } else { Error(`invalid UTF-16 at byte ${at}`) }
+    let at = decodeProblem(b, 1)
+    if at < 0 {
+      Ok(decoded(b, 1))
+    } else {
+      Error(`invalid UTF-16 at byte ${at}`)
     }
+  }
   | Some(Latin1) => Ok(decoded(b, 2))
   | _ => if utf8(b) { Ok(text(b)) } else { Error(utf8Message(b)) }
   }
@@ -288,10 +321,18 @@ let readRaw: (bytes, int, int, int) => int
 let readBits: (bytes, int, int) => u64
 
 let read = (b: bytes, offset: int, width: int, flags: int): option<int> =>
-  if offset >= 0 && offset <= length(b) - width { Some(readRaw(b, offset, width, flags)) } else { None }
+  if offset >= 0 && offset <= length(b) - width {
+    Some(readRaw(b, offset, width, flags))
+  } else {
+    None
+  }
 
 let readUnsigned64 = (b: bytes, offset: int, flags: int): option<u64> =>
-  if offset >= 0 && offset <= length(b) - 8 { Some(readBits(b, offset, flags)) } else { None }
+  if offset >= 0 && offset <= length(b) - 8 {
+    Some(readBits(b, offset, flags))
+  } else {
+    None
+  }
 
 /**
 `readUInt8(b, offset)` returns the 1-byte unsigned number at `offset`, or `None` when the bytes are not all there.
@@ -305,7 +346,8 @@ Bytes.readUInt8(b, 0) == Some(200)
 Bytes.readUInt8(b, 8) == None
 ```
 */
-pub let readUInt8 = (b: bytes, offset: int): option<int> => read(b, offset, 1, 0)
+pub let readUInt8 = (b: bytes, offset: int): option<int> =>
+  read(b, offset, 1, 0)
 /**
 `readInt8(b, offset)` returns the 1-byte signed number at `offset`, or `None` when the bytes are not all there.
 
@@ -331,7 +373,8 @@ Bytes.readUInt16BE(b, 0) == Some(40000)
 Bytes.readUInt16BE(b, 8) == None
 ```
 */
-pub let readUInt16BE = (b: bytes, offset: int): option<int> => read(b, offset, 2, 0)
+pub let readUInt16BE = (b: bytes, offset: int): option<int> =>
+  read(b, offset, 2, 0)
 /**
 `readUInt16LE(b, offset)` returns the 2-byte unsigned number at `offset`, little-endian, or `None` when the bytes are not all there.
 
@@ -344,7 +387,8 @@ Bytes.readUInt16LE(b, 0) == Some(40000)
 Bytes.readUInt16LE(b, 8) == None
 ```
 */
-pub let readUInt16LE = (b: bytes, offset: int): option<int> => read(b, offset, 2, 2)
+pub let readUInt16LE = (b: bytes, offset: int): option<int> =>
+  read(b, offset, 2, 2)
 /**
 `readInt16BE(b, offset)` returns the 2-byte signed number at `offset`, big-endian, or `None` when the bytes are not all there.
 
@@ -357,7 +401,8 @@ Bytes.readInt16BE(b, 0) == Some(-300)
 Bytes.readInt16BE(b, 8) == None
 ```
 */
-pub let readInt16BE = (b: bytes, offset: int): option<int> => read(b, offset, 2, 1)
+pub let readInt16BE = (b: bytes, offset: int): option<int> =>
+  read(b, offset, 2, 1)
 /**
 `readInt16LE(b, offset)` returns the 2-byte signed number at `offset`, little-endian, or `None` when the bytes are not all there.
 
@@ -370,7 +415,8 @@ Bytes.readInt16LE(b, 0) == Some(-300)
 Bytes.readInt16LE(b, 8) == None
 ```
 */
-pub let readInt16LE = (b: bytes, offset: int): option<int> => read(b, offset, 2, 3)
+pub let readInt16LE = (b: bytes, offset: int): option<int> =>
+  read(b, offset, 2, 3)
 /**
 `readUInt32BE(b, offset)` returns the 4-byte unsigned number at `offset`, big-endian, or `None` when the bytes are not all there.
 
@@ -383,7 +429,8 @@ Bytes.readUInt32BE(b, 0) == Some(3000000000)
 Bytes.readUInt32BE(b, 8) == None
 ```
 */
-pub let readUInt32BE = (b: bytes, offset: int): option<int> => read(b, offset, 4, 0)
+pub let readUInt32BE = (b: bytes, offset: int): option<int> =>
+  read(b, offset, 4, 0)
 /**
 `readUInt32LE(b, offset)` returns the 4-byte unsigned number at `offset`, little-endian, or `None` when the bytes are not all there.
 
@@ -396,7 +443,8 @@ Bytes.readUInt32LE(b, 0) == Some(3000000000)
 Bytes.readUInt32LE(b, 8) == None
 ```
 */
-pub let readUInt32LE = (b: bytes, offset: int): option<int> => read(b, offset, 4, 2)
+pub let readUInt32LE = (b: bytes, offset: int): option<int> =>
+  read(b, offset, 4, 2)
 /**
 `readInt32BE(b, offset)` returns the 4-byte signed number at `offset`, big-endian, or `None` when the bytes are not all there.
 
@@ -409,7 +457,8 @@ Bytes.readInt32BE(b, 0) == Some(-70000)
 Bytes.readInt32BE(b, 8) == None
 ```
 */
-pub let readInt32BE = (b: bytes, offset: int): option<int> => read(b, offset, 4, 1)
+pub let readInt32BE = (b: bytes, offset: int): option<int> =>
+  read(b, offset, 4, 1)
 /**
 `readInt32LE(b, offset)` returns the 4-byte signed number at `offset`, little-endian, or `None` when the bytes are not all there.
 
@@ -422,7 +471,8 @@ Bytes.readInt32LE(b, 0) == Some(-70000)
 Bytes.readInt32LE(b, 8) == None
 ```
 */
-pub let readInt32LE = (b: bytes, offset: int): option<int> => read(b, offset, 4, 3)
+pub let readInt32LE = (b: bytes, offset: int): option<int> =>
+  read(b, offset, 4, 3)
 /**
 `readUInt64BE(b, offset)` returns the 8-byte unsigned number at `offset`, big-endian, or `None` when the bytes are not all there.
 
@@ -435,7 +485,8 @@ Bytes.readUInt64BE(b, 0) == Some(258u64)
 Bytes.readUInt64BE(b, 8) == None
 ```
 */
-pub let readUInt64BE = (b: bytes, offset: int): option<u64> => readUnsigned64(b, offset, 0)
+pub let readUInt64BE = (b: bytes, offset: int): option<u64> =>
+  readUnsigned64(b, offset, 0)
 /**
 `readUInt64LE(b, offset)` returns the 8-byte unsigned number at `offset`, little-endian, or `None` when the bytes are not all there.
 
@@ -448,7 +499,8 @@ Bytes.readUInt64LE(b, 0) == Some(258u64)
 Bytes.readUInt64LE(b, 8) == None
 ```
 */
-pub let readUInt64LE = (b: bytes, offset: int): option<u64> => readUnsigned64(b, offset, 2)
+pub let readUInt64LE = (b: bytes, offset: int): option<u64> =>
+  readUnsigned64(b, offset, 2)
 /**
 `readInt64BE(b, offset)` returns the 8-byte signed number at `offset`, big-endian, or `None` when the bytes are not all there.
 
@@ -461,7 +513,8 @@ Bytes.readInt64BE(b, 0) == Some(-1234567890123)
 Bytes.readInt64BE(b, 8) == None
 ```
 */
-pub let readInt64BE = (b: bytes, offset: int): option<int> => read(b, offset, 8, 1)
+pub let readInt64BE = (b: bytes, offset: int): option<int> =>
+  read(b, offset, 8, 1)
 /**
 `readInt64LE(b, offset)` returns the 8-byte signed number at `offset`, little-endian, or `None` when the bytes are not all there.
 
@@ -474,7 +527,8 @@ Bytes.readInt64LE(b, 0) == Some(-1234567890123)
 Bytes.readInt64LE(b, 8) == None
 ```
 */
-pub let readInt64LE = (b: bytes, offset: int): option<int> => read(b, offset, 8, 3)
+pub let readInt64LE = (b: bytes, offset: int): option<int> =>
+  read(b, offset, 8, 3)
 
 // Each `write...` changes the caller's buffer in place (D9), and panics
 // when the bytes would not all fit in it or the value does not fit in the
@@ -680,7 +734,11 @@ let urlSafe = (a: option<alphabet>): bool =>
   }
 
 let refused = (problem: int, text: string): encodingError =>
-  if problem == -2 { InvalidLength(String.length(text)) } else { InvalidCharacter(problem) }
+  if problem == -2 {
+    InvalidLength(String.length(text))
+  } else {
+    InvalidCharacter(problem)
+  }
 
 /**
 `toBase64(b, ~alphabet=?, ~omitPadding=?)` returns the bytes in base64, with `=` padding unless `omitPadding=true`.
@@ -711,10 +769,17 @@ Bytes.fromBase64("aGk") == Ok(Bytes.fromString("hi"))
 Bytes.fromBase64("a$") == Error(Bytes.InvalidCharacter(1))
 ```
 */
-pub let fromBase64 = (text: string, ~alphabet: option<alphabet>=?): result<bytes, encodingError> => {
+pub let fromBase64 = (
+  text: string,
+  ~alphabet: option<alphabet>=?,
+): result<bytes, encodingError> => {
   let url = urlSafe(alphabet)
   let problem = base64Problem(text, url)
-  if problem == -1 { Ok(base64Bytes(text, url)) } else { Error(refused(problem, text)) }
+  if problem == -1 {
+    Ok(base64Bytes(text, url))
+  } else {
+    Error(refused(problem, text))
+  }
 }
 
 /**

@@ -260,6 +260,9 @@ pub let getAll = (f: t, name: string): array<string> =>
 let f = Form.fromEntries([("a", "1"), ("b", "2"), ("a", "3")])
 Form.has(f, "b") == true
 Form.has(f, "c") == false
+let file = Form.makeFile("doc", Bytes.fromString("hi"), ~filename="a.txt")
+let uploaded = Form.fromEntries([])->Form.appendFile(file)
+Form.has(uploaded, "doc") == true
 ```
 */
 pub let has = (f: t, name: string): bool => {

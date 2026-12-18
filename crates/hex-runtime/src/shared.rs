@@ -37,6 +37,10 @@
 //!   cell's state first, and a writer that takes the lock marks the state
 //!   [`UPDATING`] and waits for the additions in progress. An addition that
 //!   finds the mark takes the stdlib's `update` instead.
+//!
+//! The lock's design is modelled in `models/shared-lock/` (D342): a change
+//! to [`hex_shared_lock`], [`acquire`], [`take_free`] or [`release`]
+//! changes the model first.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};

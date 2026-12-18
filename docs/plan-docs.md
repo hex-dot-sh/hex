@@ -501,7 +501,7 @@ lib/**/*.hex ─ hex doc --json ┘   (doc tiap item)            │
     mengubah bentuk file): `origin` adalah `null` atau `{"kind":
     "builtin" | "core" | "tests", "path"}`; `links` berisi `start`,
     `end`, `group`, `module`, `item`, dengan `start` dan `end` dalam
-    **byte**, persis yang dipakai `String.slice`; `--json` tidak
+    **byte**, persis yang dipakai `String.slice` (D344: `option`); `--json` tidak
     membersihkan `target/doc/`, sedangkan `hex doc` biasa menghapus
     `doc.json`.
   - **Untuk DOC9:** kunci `module` dan `end` dibaca di Hex dengan

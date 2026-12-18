@@ -79,6 +79,7 @@ Panics for a date before 1678 or after 2261, as Go's `UnixNano`.
 let d = Date.fromTime(1767225600000)
 Time.toDate(Time.fromDate(d)) == d
 Time.fromDate(d) < Time.now()
+`${Time.fromDate(d)}` == "2026-01-01T00:00:00.000Z"
 ```
 */
 pub let fromDate = (d: Date.t): t => {
@@ -106,7 +107,7 @@ let advanceRaw: Duration.t => int
 of `Log` stand still until `advance` moves them. `Task.sleep` lets its
 time pass on that clock at once, and the time of `Task.timeout` is up
 when the clock gets there. No other task sees it. It returns what `f`
-returns.
+returns. A panic inside `f` is still a panic.
 
 ## Examples
 
@@ -120,6 +121,9 @@ took == Duration.seconds(60)
 let d = Date.fromTime(1767225600000)
 let today = Time.withFixed(Time.fromDate(d), Date.make)
 today == d
+Task.isolate(() => Time.withFixed(Time.now(), () => panic("boom"))) == Error({
+  message: "boom",
+})
 ```
 */
 pub let withFixed = (t: t, f: () => 'a): 'a => {
@@ -144,6 +148,12 @@ let late = Time.withFixed(start, () => {
   Time.since(start)
 })
 `${late}` == "1.5s"
+Task.isolate(() => Time.advance(Duration.seconds(1))) == Error({
+  message: "Time.advance moves the clock of Time.withFixed, outside it",
+})
+Task.isolate(() => {
+  Time.withFixed(Time.now(), () => Time.advance(Duration.seconds(0 - 1)))
+}) == Error({message: "Time.advance cannot move the clock back: -1s"})
 ```
 */
 pub let advance = (d: Duration.t): unit =>

@@ -603,7 +603,7 @@ pub let router = (~onError: option<'e => response>=?): router<'e> => {
 let split = (path: string): array<string> => {
   let parts = path->String.split("/")
   let mut segments = []
-  for i in 1 to Array.length(parts) - 1 { segments->Array.push(parts[i]) }
+  for i in 1 to Array.length(parts) - 1 { segments->Array.push(parts->Array.unsafeGet(i)) }
   if path == "/" { [] } else { segments }
 }
 
@@ -615,7 +615,7 @@ let parse = (pattern: string, caller: string): array<segment> => {
   let mut segments = []
   for part in split(pattern) {
     if part->String.startsWith(":") {
-      let name = part->String.slice(1, String.length(part))
+      let name = part->String.unsafeSlice(1, String.length(part))
       if name == "" {
         panic(`${caller}: the route "${pattern}" has a ":" without a name`)
       }
@@ -637,7 +637,7 @@ let sameShape = (a: array<segment>, b: array<segment>): bool => {
   if Array.length(a) != Array.length(b) { return false }
   let mut same = true
   for i in 0 to Array.length(a) - 1 {
-    let alike = switch (a[i], b[i]) {
+    let alike = switch (a->Array.unsafeGet(i), b->Array.unsafeGet(i)) {
     | (Static(x), Static(y)) => x == y
     | (Param(_), Param(_)) => true
     | _ => false
@@ -895,13 +895,13 @@ let routeTry = (
 ): option<'r> => {
   let mut texts = Array.make(entry.fields, None)
   for i in 0 to Array.length(parts) - 1 {
-    let field = entry.params[i]
+    let field = entry.params->Array.unsafeGet(i)
     if field < 0 {
-      if entry.segments[i] != parts[i] { return None }
-    } else if parts[i] == "" {
+      if entry.segments->Array.unsafeGet(i) != parts->Array.unsafeGet(i) { return None }
+    } else if parts->Array.unsafeGet(i) == "" {
       return None
     } else {
-      texts[field] = Some(parts[i])
+      texts[field] = Some(parts->Array.unsafeGet(i))
     }
   }
   for (name, field) in entry.query {
@@ -931,26 +931,26 @@ let routeParse = (req: request): option<'r> => {
 // `Http.Route.method`, as `@deriving(Http.Route)` implements it.
 let routeMethod = (route: 'r): string => {
   let table = routeTable()
-  table.entries[table.byConstructor[constructorOf(table, route)]].method
+  table.entries->Array.unsafeGet(table.byConstructor->Array.unsafeGet(constructorOf(table, route))).method
 }
 
 // `Http.Route.href`, as `@deriving(Http.Route)` implements it.
 let routeHref = (route: 'r): string => {
   let table = routeTable()
-  let entry = table.entries[table.byConstructor[constructorOf(table, route)]]
+  let entry = table.entries->Array.unsafeGet(table.byConstructor->Array.unsafeGet(constructorOf(table, route)))
   let texts = toTexts(table, route)
   let mut parts = []
   for i in 0 to Array.length(entry.segments) - 1 {
-    let field = entry.params[i]
+    let field = entry.params->Array.unsafeGet(i)
     if field < 0 {
-      parts->Array.push(entry.segments[i])
+      parts->Array.push(entry.segments->Array.unsafeGet(i))
     } else {
-      parts->Array.push(Url.encodeURIComponent(texts[field]->Option.getOr("")))
+      parts->Array.push(Url.encodeURIComponent(texts->Array.unsafeGet(field)->Option.getOr("")))
     }
   }
   let mut pairs = []
   for (name, field) in entry.query {
-    switch texts[field] {
+    switch texts->Array.unsafeGet(field) {
     | Some(text) => pairs->Array.push((name, text))
     | None => ()
     }
@@ -1007,7 +1007,7 @@ pub let routes = (
 ```hex ignore
 // with the type `t` of `Http.Route` above
 Http.href(User({id: 7})) == "/users/7"
-Http.href(Search({q: ?None})) == "/search"
+Http.href(Search({})) == "/search"
 Html.a([Attr.href(Http.href(User({id: 7})))], [Html.text("Ana")])
 ```
 */
@@ -1086,14 +1086,14 @@ let matching = (
   let mut params = []
   let mut fits = true
   for i in 0 to Array.length(parts) - 1 {
-    switch segments[i] {
-    | Static(text) => if text != parts[i] { fits = false }
+    switch segments->Array.unsafeGet(i) {
+    | Static(text) => if text != parts->Array.unsafeGet(i) { fits = false }
     // A parameter is never empty, so `/users/` is not `/users/:id`.
     | Param(name) =>
-      if parts[i] == "" {
+      if parts->Array.unsafeGet(i) == "" {
         fits = false
       } else {
-        params->Array.push((name, parts[i]))
+        params->Array.push((name, parts->Array.unsafeGet(i)))
       }
     }
   }
@@ -1107,7 +1107,7 @@ let before = (a: array<segment>, b: array<segment>): bool => {
   let mut result = false
   for i in 0 to Array.length(a) - 1 {
     if !decided {
-      switch (a[i], b[i]) {
+      switch (a->Array.unsafeGet(i), b->Array.unsafeGet(i)) {
       | (Static(_), Param(_)) => {
         decided = true
         result = true
@@ -1246,7 +1246,7 @@ let pipeline = (r: router<'e>): (request => response) where 'e: Show => {
   let mut next = (req: request) => route(r, req)
   let count = Array.length(r.middleware)
   for i in count - 1 downto 0 {
-    let m = r.middleware[i]
+    let m = r.middleware->Array.unsafeGet(i)
     let inner = next
     next = (req: request) => m(req, inner)
   }
@@ -1270,12 +1270,12 @@ let encodingWeights = (req: request): (float, float) => {
   for value in valuesOf(all, "accept-encoding") {
     for item in value->String.split(",") {
       let parts = item->String.split(";")
-      let name = lower(String.trim(parts[0]))
+      let name = lower(String.trim(parts->Array.unsafeGet(0)))
       let mut q = 1.0
       for i in 1 to Array.length(parts) - 1 {
-        let param = String.trim(parts[i])
+        let param = String.trim(parts->Array.unsafeGet(i))
         if lower(param)->String.startsWith("q=") {
-          let text = param->String.slice(2, String.length(param))
+          let text = param->String.unsafeSlice(2, String.length(param))
           q = Float.parse(text)->Option.getOr(0.0)
         }
       }
@@ -1314,7 +1314,7 @@ let textTypes = [
 ]
 
 let compressibleType = (contentType: string): bool => {
-  let base = lower(String.trim(contentType->String.split(";")[0]))
+  let base = lower(String.trim(contentType->String.split(";")->Array.unsafeGet(0)))
   base->String.startsWith("text/")
     || base->String.endsWith("+json")
     || base->String.endsWith("+xml")
@@ -1908,7 +1908,7 @@ let opened = (res: response): result<response, httpError> => {
   }
   if Bytes.length(data) == 0 { return Ok(res) }
   for i in 0 to n - 1 {
-    let name = names[n - 1 - i]
+    let name = names->Array.unsafeGet(n - 1 - i)
     data = switch openedAs(name, data) {
     | Ok(d) => d
     | Error(message) =>
@@ -1998,7 +1998,7 @@ let unwind: () => 'a
 let routes = [("https://example.com/a", Http.text("hi"))]
 let (_, sent) = Http.withMock(routes, () => Http.fetch("https://example.com/a"))
 Array.length(sent) == 1
-sent[0].method == "GET"
+sent->Array.unsafeGet(0).method == "GET"
 ```
 */
 pub let withMock = (
@@ -2323,6 +2323,28 @@ pub module Request = {
   Http.test(app, Http.Request.post("/f", ~form=form))->Http.Response.text == "1 a.txt 5"
   let json = Http.Request.post("/f", ~body="{}", ~headers=[("content-type", "application/json")])
   Http.test(app, json).status == 415
+  let spill = Http.router()->Http.post("/big", req => {
+    let form = req->Http.Request.formData?
+    let Some(file) = form->Form.getFile("doc") else { return Ok(Http.text("missing")) }
+    let read = Form.bytes(file)
+    let dir = switch Env.get("TMPDIR") {
+    | Some(dir) if dir != "" => dir
+    | _ => "/tmp"
+    }
+    let dest = Path.join([dir, "hex-form-example.bin"])
+    let saved = Form.saveTo(file, dest)
+    let back = Fs.readBytes(dest)
+    let _ = Fs.remove(dest)
+    let ok = switch (read, saved, back) {
+    | (Ok(got), Ok(), Ok(bytes)) => Bytes.length(got) == 65537 && bytes == got
+    | _ => false
+    }
+    Ok(Http.text(if ok { "kept" } else { "no" }))
+  })
+  let chunk = Bytes.fromString("x"->String.repeat(65537))
+  let upload = Form.makeFile("doc", chunk, ~filename="big.bin")
+  let sent = Form.fromEntries([])->Form.appendFile(upload)
+  Http.test(spill, Http.Request.post("/big", ~form=sent))->Http.Response.text == "kept"
   ```
   */
   pub let formData = (
@@ -2473,8 +2495,8 @@ pub module Request = {
     let given = rawHeaders(req.raw, true)
     let mut contentType = ""
     for i in 0 to Array.length(given) - 1 {
-      if given[i] == "content-type" && contentType == "" {
-        contentType = rawHeaders(req.raw, false)[i]
+      if given->Array.unsafeGet(i) == "content-type" && contentType == "" {
+        contentType = rawHeaders(req.raw, false)->Array.unsafeGet(i)
       }
     }
     let media = mediaType(contentType)
@@ -2832,7 +2854,7 @@ pub module Headers = {
     for (name, value) in sorted {
       let last = Array.length(out) - 1
       if last >= 0 && name != "set-cookie" {
-        let (previous, joined) = out[last]
+        let (previous, joined) = out->Array.unsafeGet(last)
         if previous == name {
           out[last] = (name, `${joined}, ${value}`)
         } else {
@@ -2998,7 +3020,7 @@ pub module Cookie = {
       if Array.length(keys) == 0 {
         Error(MissingKey(name))
       } else {
-        key(keys[0], ~previous=Array.slice(keys, 1, Array.length(keys)))
+        key(keys->Array.unsafeGet(0), ~previous=Array.slice(keys, 1, Array.length(keys)))
       }
     }
     }
@@ -3036,7 +3058,7 @@ pub module Cookie = {
   pub let sign = (k: key, ~context: string, text: string): string => {
     checkContext("Http.Cookie.sign", context)
     switch k {
-    | Key(keys) => `${text}.${b64(macOf(keys[0], context, text))}`
+    | Key(keys) => `${text}.${b64(macOf(keys->Array.unsafeGet(0), context, text))}`
     }
   }
 
@@ -3063,8 +3085,8 @@ pub module Cookie = {
     switch signed->String.lastIndexOf(".") {
     | None => None
     | Some(dot) => {
-      let text = signed->String.slice(0, dot)
-      let mac = signed->String.slice(dot + 1, String.length(signed))
+      let text = signed->String.unsafeSlice(0, dot)
+      let mac = signed->String.unsafeSlice(dot + 1, String.length(signed))
       switch Bytes.fromBase64(mac, ~alphabet=Bytes.Base64Url) {
       | Error(_) => None
       | Ok(given) =>
@@ -3134,14 +3156,14 @@ pub module Cookie = {
       switch pair->String.indexOf("=") {
       | None => ()
       | Some(i) => {
-        let name = pair->String.slice(0, i)->String.trim
+        let name = pair->String.unsafeSlice(0, i)->String.trim
         let value =
-          pair->String.slice(i + 1, String.length(pair))->String.trim
+          pair->String.unsafeSlice(i + 1, String.length(pair))->String.trim
         let unquoted =
           if String.length(value) >= 2 &&
           value->String.startsWith("\"") &&
           value->String.endsWith("\"") {
-            value->String.slice(1, String.length(value) - 1)
+            value->String.unsafeSlice(1, String.length(value) - 1)
           } else {
             value
           }
@@ -3197,9 +3219,9 @@ pub module Cookie = {
   // domain and path, as `render` writes them.
   let identity = (header: string): string => {
     let parts = header->String.split("; ")
-    let name = switch parts[0]->String.indexOf("=") {
-    | Some(i) => parts[0]->String.slice(0, i)
-    | None => parts[0]
+    let name = switch parts->Array.unsafeGet(0)->String.indexOf("=") {
+    | Some(i) => parts->Array.unsafeGet(0)->String.unsafeSlice(0, i)
+    | None => parts->Array.unsafeGet(0)
     }
     let attribute = (label: string): string =>
       switch parts->Array.find(p => p->String.startsWith(label)) {
@@ -3449,7 +3471,7 @@ pub module Cookie = {
   let res = Http.text("hi")->Http.Cookie.setSigned(k, "user", "ann", ~maxAge=Duration.seconds(60), ~now=1000000)
   let header = Http.Headers.get(res.headers, "set-cookie")->Option.getOr("")
   let pair = header->String.split(";")
-  let req = Http.Request.get("/", ~headers=[("cookie", pair[0])])
+  let req = Http.Request.get("/", ~headers=[("cookie", pair->Array.unsafeGet(0))])
   Http.Cookie.getSigned(req, k, "user", ~now=1000000) == Some("ann")
   Http.Cookie.getSigned(req, k, "user", ~now=1060000) == None
   Http.Cookie.getSigned(req, k, "other", ~now=1000000) == None
@@ -3468,8 +3490,8 @@ pub module Cookie = {
         switch text->String.indexOf(".") {
         | None => None
         | Some(dot) => {
-          let expires = text->String.slice(0, dot)
-          let value = text->String.slice(dot + 1, String.length(text))
+          let expires = text->String.unsafeSlice(0, dot)
+          let value = text->String.unsafeSlice(dot + 1, String.length(text))
           let live = if expires == "" {
             true
           } else {
@@ -3678,13 +3700,13 @@ pub module Sse = {
       if line != "" && !line->String.startsWith(":") {
         let (field, value) = switch line->String.indexOf(":") {
         | Some(at) => {
-          let value = line->String.slice(at + 1, String.length(line))
+          let value = line->String.unsafeSlice(at + 1, String.length(line))
           let value = if value->String.startsWith(" ") {
-            value->String.slice(1, String.length(value))
+            value->String.unsafeSlice(1, String.length(value))
           } else {
             value
           }
-          (line->String.slice(0, at), value)
+          (line->String.unsafeSlice(0, at), value)
         }
         | None => (line, "")
         }
@@ -3729,11 +3751,11 @@ pub module Sse = {
       while more && Array.length(events) < count {
         switch rest->String.indexOf("\n\n") {
         | Some(at) => {
-          switch parse(rest->String.slice(0, at)) {
+          switch parse(rest->String.unsafeSlice(0, at)) {
           | Some(e) => events = Array.concat(events, [e])
           | None => ()
           }
-          rest = rest->String.slice(at + 2, String.length(rest))
+          rest = rest->String.unsafeSlice(at + 2, String.length(rest))
         }
         | None => more = false
         }
@@ -3868,10 +3890,10 @@ pub module Multipart = {
     for piece in contentType->String.split(";") {
       let piece = String.trim(piece)
       if lower(piece)->String.startsWith("boundary=") {
-        let value = piece->String.slice(9, String.length(piece))
+        let value = piece->String.unsafeSlice(9, String.length(piece))
         let n = String.length(value)
         found = if n >= 2 && value->String.startsWith("\"") && value->String.endsWith("\"") {
-          Some(value->String.slice(1, n - 1))
+          Some(value->String.unsafeSlice(1, n - 1))
         } else {
           Some(value)
         }
@@ -3908,8 +3930,8 @@ pub module Multipart = {
           ->Array.filterMap(line =>
             switch line->String.indexOf(":") {
             | Some(i) => {
-              let name = lower(String.trim(line->String.slice(0, i)))
-              Some((name, String.trim(line->String.slice(i + 1, String.length(line)))))
+              let name = lower(String.trim(line->String.unsafeSlice(0, i)))
+              Some((name, String.trim(line->String.unsafeSlice(i + 1, String.length(line)))))
             }
             | None => None
             }
@@ -3964,7 +3986,7 @@ pub module Multipart = {
   })
   let got = Http.Multipart.parts(res, ~count=5)
   got->Array.map(Http.Response.text) == ["a", "b"]
-  Http.Headers.get(got[0].headers, "hx-part-id") == Some("1")
+  Http.Headers.get(got->Array.unsafeGet(0).headers, "hx-part-id") == Some("1")
   ```
   */
   pub let parts = (res: response, ~count: int): array<response> => {
@@ -4044,7 +4066,7 @@ let hostOf = (host: string, scheme: string): string => {
   | _ => ""
   }
   if port != "" && host->String.endsWith(port) {
-    host->String.slice(0, String.length(host) - String.length(port))
+    host->String.unsafeSlice(0, String.length(host) - String.length(port))
   } else {
     host
   }
@@ -4433,17 +4455,17 @@ let digitsOf = (text: string): option<int> =>
 // another form (the two older ones of RFC 9110 are not read).
 let parseHttpDate = (text: string): option<int> => {
   let parts = text->String.trim->String.split(" ")
-  if Array.length(parts) != 6 || parts[5] != "GMT" { return None }
-  let clock = parts[4]->String.split(":")
+  if Array.length(parts) != 6 || parts->Array.unsafeGet(5) != "GMT" { return None }
+  let clock = parts->Array.unsafeGet(4)->String.split(":")
   if Array.length(clock) != 3 { return None }
-  let Some(day) = digitsOf(parts[1]) else { return None }
-  let Some(year) = digitsOf(parts[3]) else { return None }
-  let Some(hours) = digitsOf(clock[0]) else { return None }
-  let Some(minutes) = digitsOf(clock[1]) else { return None }
-  let Some(seconds) = digitsOf(clock[2]) else { return None }
+  let Some(day) = digitsOf(parts->Array.unsafeGet(1)) else { return None }
+  let Some(year) = digitsOf(parts->Array.unsafeGet(3)) else { return None }
+  let Some(hours) = digitsOf(clock->Array.unsafeGet(0)) else { return None }
+  let Some(minutes) = digitsOf(clock->Array.unsafeGet(1)) else { return None }
+  let Some(seconds) = digitsOf(clock->Array.unsafeGet(2)) else { return None }
   let mut month = -1
   for i in 0 to 11 {
-    if httpMonth(i) == parts[2] { month = i }
+    if httpMonth(i) == parts->Array.unsafeGet(2) { month = i }
   }
   if month < 0 { return None }
   let date = Date.utc(year, month, ~day=day, ~hours=hours, ~minutes=minutes, ~seconds=seconds)
@@ -4459,11 +4481,11 @@ type rangeAsked = WholeFile | Span(int, int) | Unsatisfiable
 let parseRange = (header: string, size: int): rangeAsked => {
   let value = String.trim(header)
   if !value->String.startsWith("bytes=") { return WholeFile }
-  let spec = value->String.slice(6, String.length(value))->String.trim
+  let spec = value->String.unsafeSlice(6, String.length(value))->String.trim
   if spec->String.includes(",") { return WholeFile }
   let Some(dash) = spec->String.indexOf("-") else { return WholeFile }
-  let first = spec->String.slice(0, dash)->String.trim
-  let last = spec->String.slice(dash + 1, String.length(spec))->String.trim
+  let first = spec->String.unsafeSlice(0, dash)->String.trim
+  let last = spec->String.unsafeSlice(dash + 1, String.length(spec))->String.trim
   if first == "" {
     let Some(n) = digitsOf(last) else { return WholeFile }
     if n == 0 || size == 0 { return Unsatisfiable }
@@ -4492,7 +4514,7 @@ let noneMatch = (header: string, tag: string): bool => {
   if String.trim(header) == "*" { return true }
   header->String.split(",")->Array.some(item => {
     let item = String.trim(item)
-    let item = if item->String.startsWith("W/") { item->String.slice(2, String.length(item)) } else { item }
+    let item = if item->String.startsWith("W/") { item->String.unsafeSlice(2, String.length(item)) } else { item }
     item == tag
   })
 }
@@ -4517,12 +4539,12 @@ let staticSegments = (rest: string): option<array<string>> => {
   let count = Array.length(parts)
   let mut segments = []
   for i in 0 to count - 1 {
-    if i == count - 1 && parts[i] == "" {
+    if i == count - 1 && parts->Array.unsafeGet(i) == "" {
       ()
-    } else if unsafeSegment(parts[i]) {
+    } else if unsafeSegment(parts->Array.unsafeGet(i)) {
       return None
     } else {
-      segments->Array.push(parts[i])
+      segments->Array.push(parts->Array.unsafeGet(i))
     }
   }
   Some(segments)
@@ -4788,7 +4810,7 @@ pub let static = (
   }
   let mut base = prefix
   while base->String.endsWith("/") {
-    base = base->String.slice(0, String.length(base) - 1)
+    base = base->String.unsafeSlice(0, String.length(base) - 1)
   }
   if r.statics->Array.some(s => s.prefix == base) {
     panic(`Http.static: the prefix "${prefix}" already serves a folder`)
@@ -4798,7 +4820,7 @@ pub let static = (
     if base == "" {
       staticAnswer(dir, cacheControl, path, req)
     } else if path == base || path->String.startsWith(`${base}/`) {
-      staticAnswer(dir, cacheControl, path->String.slice(String.length(base), String.length(path)), req)
+      staticAnswer(dir, cacheControl, path->String.unsafeSlice(String.length(base), String.length(path)), req)
     } else {
       None
     }
@@ -4909,7 +4931,7 @@ pub module Middleware = {
     ->Http.get("/boom", _ => panic("boom"))
   let (res, logged) = Log.collect(() => Http.test(app, Http.Request.get("/boom")))
   res.status == 500
-  logged[0].msg == "request panicked"
+  logged->Array.unsafeGet(0).msg == "request panicked"
   Http.Response.text(res) == "internal server error"
   Http.Headers.has(res.headers, "x-request-id") == true
   ```
@@ -5048,9 +5070,9 @@ pub module Middleware = {
   let cookie = Http.Headers.get(page.headers, "set-cookie")->Option.getOr("")->String.split(";")
   let token = Http.Response.text(page)
   let form = Form.fromEntries([("_csrf", token), ("title", "milk")])
-  let sent = Http.Request.post("/save", ~form=form, ~headers=[("cookie", cookie[0])])
+  let sent = Http.Request.post("/save", ~form=form, ~headers=[("cookie", cookie->Array.unsafeGet(0))])
   Http.test(app, sent)->Http.Response.text == "saved"
-  let forged = Http.Request.post("/save", ~form=Form.fromEntries([("title", "x")]), ~headers=[("cookie", cookie[0])])
+  let forged = Http.Request.post("/save", ~form=Form.fromEntries([("title", "x")]), ~headers=[("cookie", cookie->Array.unsafeGet(0))])
   let (refused, _) = Log.collect(() => Http.test(app, forged))
   refused.status == 403
   ```
@@ -5246,13 +5268,13 @@ let fileSegments = (path: string): result<(array<string>, bool), string> => {
   }
   let raw = split(path)
   let n = Array.length(raw)
-  let trailing = n > 0 && raw[n - 1] == ""
+  let trailing = n > 0 && raw->Array.unsafeGet(n - 1) == ""
   let count = if trailing { n - 1 } else { n }
   let mut names = []
   for i in 0 to count - 1 {
-    let name = switch Url.decodeURIComponent(raw[i]) {
+    let name = switch Url.decodeURIComponent(raw->Array.unsafeGet(i)) {
     | Ok(name) => name
-    | Error(_) => return Error(`"${raw[i]}" is not a valid percent-encoding`)
+    | Error(_) => return Error(`"${raw->Array.unsafeGet(i)}" is not a valid percent-encoding`)
     }
     if name == "" {
       return Error(
@@ -5265,7 +5287,7 @@ let fileSegments = (path: string): result<(array<string>, bool), string> => {
       )
     }
     if name->String.includes("/") || name->String.includes("\\") {
-      return Error(`"${raw[i]}" decodes to a name with a slash in it`)
+      return Error(`"${raw->Array.unsafeGet(i)}" decodes to a name with a slash in it`)
     }
     names->Array.push(name)
   }
@@ -5283,7 +5305,7 @@ let prerenderFile = (
   | Error(reason) => Error(InvalidPath({path, reason}))
   | Ok((names, trailing)) => {
     let n = Array.length(names)
-    let bare = n > 0 && !trailing && Path.extname(names[n - 1]) != ""
+    let bare = n > 0 && !trailing && Path.extname(names->Array.unsafeGet(n - 1)) != ""
     Ok(
       Path.join(
         Array.concat(
