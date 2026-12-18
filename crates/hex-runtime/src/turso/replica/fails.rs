@@ -415,3 +415,139 @@ fn a_writer_that_stops_sends_what_is_left() {
     close(r);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A relay between replicas and a writer whose connections can be frozen:
+/// nothing more goes either way on them, and none of them ends, as with a
+/// machine suspended and woken. New connections go through.
+struct Relay {
+    at: String,
+    accepted: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    frozen: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Relay {
+    fn to(writer: String) -> Relay {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap().to_string();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let frozen = Arc::new(AtomicUsize::new(0));
+        let (count, ice) = (accepted.clone(), frozen.clone());
+        std::thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                let n = count.fetch_add(1, Ordering::SeqCst) + 1;
+                let Ok(server) = std::net::TcpStream::connect(&writer) else {
+                    continue;
+                };
+                for (mut from, mut to) in [
+                    (client.try_clone().unwrap(), server.try_clone().unwrap()),
+                    (server, client),
+                ] {
+                    let ice = ice.clone();
+                    std::thread::spawn(move || {
+                        let mut buffer = [0u8; 65536];
+                        loop {
+                            // Connection n is frozen once n <= frozen.
+                            while n <= ice.load(Ordering::SeqCst) {
+                                std::thread::sleep(Duration::from_millis(20));
+                            }
+                            match from.read(&mut buffer) {
+                                Ok(0) | Err(_) => break,
+                                Ok(k) => {
+                                    if n <= ice.load(Ordering::SeqCst) {
+                                        continue; // read while frozen: lost
+                                    }
+                                    if to.write_all(&buffer[..k]).is_err() {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        let _ = to.shutdown(std::net::Shutdown::Write);
+                    });
+                }
+            }
+        });
+        Relay {
+            at,
+            accepted,
+            frozen,
+        }
+    }
+
+    /// Freezes the connections made so far.
+    fn freeze(&self) {
+        use std::sync::atomic::Ordering;
+        self.frozen
+            .store(self.accepted.load(Ordering::SeqCst), Ordering::SeqCst);
+    }
+
+    fn accepted(&self) -> usize {
+        self.accepted.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn a_replica_with_a_stalled_connection_gets_a_new_one() {
+    let dir = folder("stalled");
+    let w = writer(&dir.join("app.db"));
+    ok(&w, "create table t (x)");
+    let relay = Relay::to(address(&w));
+    let r =
+        replica_of(&dir.join("replica.db"), &relay.at).unwrap_or_else(|f| panic!("{}", f.message));
+    caught_up(&r, &w);
+    // Woken from a suspend: the connection is there and says nothing.
+    // `waitFor` does not wait for it to time out (D351).
+    relay.freeze();
+    ok(&w, "insert into t values (1)");
+    let start = Instant::now();
+    wait_for(&r, &position(&w), 5000).unwrap_or_else(|f| panic!("{}", f.message));
+    assert!(
+        start.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(rows(&r, "select count(*) from t"), "[[\"1\"]]");
+    assert_eq!(relay.accepted(), 2);
+    // With no one waiting, the replica gives the connection up itself.
+    relay.freeze();
+    let start = Instant::now();
+    waits_until("a new connection", || relay.accepted() == 3);
+    assert!(
+        start.elapsed() < Duration::from_secs(6),
+        "{:?}",
+        start.elapsed()
+    );
+    ok(&w, "insert into t values (2)");
+    wait_for(&r, &position(&w), 5000).unwrap_or_else(|f| panic!("{}", f.message));
+    assert_eq!(rows(&r, "select count(*) from t"), "[[\"2\"]]");
+    close(r);
+    close(w);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_replica_with_no_copy_waits_for_its_writer_to_start() {
+    let dir = folder("late");
+    let listen = format!("127.0.0.1:{}", free_port());
+    let path = dir.join("app.db");
+    let (at, file) = (listen.clone(), path.clone());
+    // The writer starts (or wakes) a little after the replica.
+    let later = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let w = writer_at(&file, &at, 64 << 20);
+        ok(&w, "create table t (x)");
+        ok(&w, "insert into t values ('early')");
+        w
+    });
+    let r =
+        replica_of(&dir.join("replica.db"), &listen).unwrap_or_else(|f| panic!("{}", f.message));
+    let w = later.join().unwrap();
+    caught_up(&r, &w);
+    assert_eq!(rows(&r, "select x from t"), "[[\"\\\"early\\\"\"]]");
+    close(r);
+    close(w);
+    let _ = std::fs::remove_dir_all(&dir);
+}

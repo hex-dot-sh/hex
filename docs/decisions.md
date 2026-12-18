@@ -194,6 +194,7 @@ Masih di sini (2026-11-14):
 | D348 | terbuka | rincian `Turso.Writer` yang tidak dijawab spec (T432, D334): `tls?: Tls.context` dan `keep?: int` sebagai field opsional; error `connect` sebagai `Sql.Connection`; file `app.db-replication/`; usulan sudah dipakai di T432, menunggu konfirmasi |
 | D349 | terbuka | rincian `Turso.Replica` yang tidak dijawab spec (T433, D334): `tls?: Turso.trust` (`{ca?, servername?}`, seperti `Tls.connect`); tempat replica di tabel `hex_replication` filenya; replica tanpa file dan tanpa penulis adalah `Error`, dengan file ia buka dan menyusul nanti; field opsional `migrated` di `Sql.t` untuk `Query.migrate`; usulan sudah dipakai di T433, menunggu konfirmasi |
 | D350 | terbuka | rincian posisi dan status replikasi Turso (T434, D334 (g), (h)): posisi adalah id penulis, generasi dan offset log, bukan `commit_ts`; teksnya `<id>.<generasi>.<offset>`; `waitFor` gagal sebagai `Sql.Connection`; `Turso.status` dengan peran `Writing` atau `Following`; fungsi `Turso` sampai ke runtime lewat pernyataan `PRAGMA hex_...` yang dicegat; usulan sudah dipakai di T434, menunggu konfirmasi |
+| D351 | terbuka | replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai, menunggu konfirmasi |
 
 ---
 
@@ -13626,3 +13627,45 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   pernyataan yang dicegat; tidak terlihat di API.
 - **Status:** terbuka. Usulan (1) dan (b)–(e) sudah dipakai di T434
   (menunggu konfirmasi Damaera).
+
+## [2026-12-18] D351. Replica Turso di mesin yang tidur dan bangun (D349 (c), D350)
+- **Konteks:** simulasi autoscale min 0, max 2 di VM platform (dua sandbox
+  gVisor, satu writer dan satu replica, masing-masing dengan volume;
+  proxy yang menyalakan, men-suspend dengan `runsc checkpoint`, dan
+  me-restore). Sekitar 88.000 tulisan yang dijawab 200 dalam mode
+  suspend, stop (SIGTERM) dan kill (SIGKILL): tidak ada yang hilang, dan
+  isi replica sama dengan writer. Dua masalah ketersediaan:
+  - (1) Replica tanpa file yang menyala saat writer tidur: `connect`
+    langsung `Error` (D349 (c)), program keluar, request ke mesin itu
+    gagal sampai ia dinyalakan lagi.
+  - (2) Replica yang tidur 40 s sementara writer menulis: setelah
+    di-restore, koneksi lamanya masih "ada" tetapi macet (retransmisi
+    TCP writer sudah jarang). Replica baru menyerah setelah 10 s tanpa
+    kabar (`SILENT`), jadi `waitFor` (5 s) gagal; terukur sekitar 7 s
+    terlambat.
+- **(a) Replica tanpa file.**
+  - (1) Mencoba lagi dengan jeda 0,1 s sampai 5 s, paling lama 30 s,
+    lalu `Error` seperti dulu. Token atau sertifikat yang salah tetap
+    langsung `Error`.
+  - (2) Mencoba terus tanpa batas: `connect` bisa menggantung selamanya
+    kalau alamatnya salah.
+  - (3) Batasnya diberi pengguna (`wait?` di `Turso.Replica`): menambah
+    API.
+  - **Usulan:** (1). 30 s cukup untuk writer yang sedang start atau
+    bangun, dan alamat yang salah tetap terlihat sebagai `Error`.
+- **(b) Koneksi yang macet.** Writer berbicara setiap detik; replica
+  menganggapnya pergi setelah 3 s diam (dulu 10 s). Selain itu `waitFor`
+  di replica yang tertinggal, dengan writer yang diam 2 s, memutus
+  koneksi itu (atau membangunkan percobaan ulang kalau sedang tidak
+  tersambung) dan replica langsung menyambung lagi; paling sering sekali
+  per 0,5 s. Menyambung ulang tidak kehilangan apa pun: replica
+  melanjutkan dari tempatnya. Usulan: begitu.
+- **(c) Yang bukan urusan runtime.** Koneksi replikasi tidak membangunkan
+  writer yang tidur; di platform dengan autosuspend, writer sebaiknya
+  min 1, atau alamat replikasinya lewat proxy yang bisa membangunkannya.
+  Database writer harus di volume yang tetap ada: rootfs yang dibuang
+  saat stop membuang semua datanya. Dicatat di sini, tidak di spec.
+- **Status:** terbuka. Usulan (a) (1) dan (b) sudah dipakai (test
+  `a_replica_with_no_copy_waits_for_its_writer_to_start` dan
+  `a_replica_with_a_stalled_connection_gets_a_new_one`), menunggu
+  konfirmasi Damaera.

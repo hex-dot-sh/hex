@@ -2401,6 +2401,29 @@ Damaera 2026-12-05).
     clippy --all-targets` bersih; `bench/check.sh --stats-only` tanpa
     regresi. Linux arm64 `--quick` belum (Docker masih rusak); cek Linux
     penuh F7 di akhir fase.
+  - **Perbaikan sesudah simulasi autoscale (2026-12-18, D351):** dua
+    sandbox gVisor di VM platform (writer dan replica, masing-masing
+    dengan volume), min 0 max 2, tidur lewat `runsc checkpoint`, SIGTERM
+    atau SIGKILL. Tidak ada tulisan yang dijawab 200 yang hilang, tetapi
+    replica tanpa file yang menyala saat writer tidur langsung `Error`,
+    dan replica yang tidur 40 s baru menyusul sekitar 7 s sesudah
+    bangun (`waitFor` habis). Sekarang replica tanpa file mencoba writer
+    sampai 30 s; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor`
+    yang tertinggal dengan writer diam 2 s langsung menyambung ulang.
+    Test baru di `fails.rs`: koneksi yang dibekukan relay (seperti mesin
+    yang di-suspend) diganti dalam batas `waitFor`, juga tanpa
+    `waitFor`; writer yang baru start 300 ms sesudah replica tanpa file.
+    Di simulasi, tunggu 40 s turun dari habis-waktu menjadi 117 ms, dan
+    replica baru saat writer tidur (alamat replikasi lewat proxy yang
+    membangunkan) siap dalam 2 s. 11 putaran sesudahnya (sekitar 47.500
+    tulisan, ketiga mode) tanpa tulisan hilang dan dengan isi replica
+    sama dengan writer. Satu putaran mode kill, yang berjalan bersama
+    `cargo test` penuh (load average sekitar 90), punya 7 baca
+    `x-position` yang gagal 500 di tengah burst; isi errornya tidak
+    tercatat, dan 5 ulangan dengan isi error dicatat bersih.
+    Verifikasi: `cargo test` penuh lolos (`HEX_REQUIRE_TEXTMATE=1`), fmt
+    dan clippy bersih, `bench/check.sh --stats-only` tanpa regresi; Linux
+    arm64 `--quick` belum (Docker).
 
 ### F7b. Dukungan editor diterbitkan (D314)
 

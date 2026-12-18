@@ -1036,7 +1036,31 @@ fn open_replica(path: &str, follow: Box<Follow>) -> Result<Database, Failure> {
     let writer = follow.writer.clone();
     let mut copied = None;
     let mut first = None;
-    let stream = match follow.reach(at) {
+    // A replica with no copy waits for its writer a while: the writer may
+    // be starting, or waking from a suspended machine (D351).
+    let mut reached = follow.reach(at);
+    if at.is_none() {
+        let start = std::time::Instant::now();
+        let mut wait = Duration::from_millis(100);
+        let mut told = false;
+        while let Err(e) = &reached {
+            if !replica::not_there_yet(e) || start.elapsed() >= replica::FIRST_REACH {
+                break;
+            }
+            if !told {
+                eprintln!(
+                    "hex: the replica at {path} has no copy yet and cannot reach its writer at \
+                     {writer}: {e}; trying again for up to {} s",
+                    replica::FIRST_REACH.as_secs()
+                );
+                told = true;
+            }
+            std::thread::sleep(wait.min(replica::FIRST_REACH.saturating_sub(start.elapsed())));
+            wait = (wait * 2).min(Duration::from_secs(5));
+            reached = follow.reach(at);
+        }
+    }
+    let stream = match reached {
         Ok((mut stream, id)) => {
             let message = replication::receive(&mut stream)
                 .map_err(|e| refused(format!("the replica lost its writer at {writer}: {e}")))?;
@@ -1263,6 +1287,8 @@ fn wait_for(shared: &Shared, wanted: &str, ms: i64) -> Result<Answer, Failure> {
                 follow.writer
             )));
         }
+        // Behind, with a writer silent for a while: a new connection now.
+        follow.nudge();
         let state = follow.state();
         let _ = follow
             .changed

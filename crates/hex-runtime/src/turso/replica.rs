@@ -63,8 +63,20 @@ const LONGEST: Duration = Duration::from_secs(5);
 /// The first wait, doubled at each try that fails.
 const SHORTEST: Duration = Duration::from_millis(100);
 /// How long a writer may be silent before the replica takes it for gone:
-/// an idle writer says where it is every second.
-const SILENT: Duration = Duration::from_secs(10);
+/// an idle writer says where it is every second ([`super::replication::BEAT`]).
+/// A replica suspended with its machine wakes with a connection that may
+/// be dead or stalled; it is given up this soon.
+const SILENT: Duration = Duration::from_secs(3);
+/// How long `waitFor` lets a writer be silent before it asks for a new
+/// connection at once, not waiting for [`SILENT`].
+const QUIET: Duration = Duration::from_secs(2);
+/// How long `connect` keeps trying to reach the writer of a replica with
+/// no copy yet, before it gives up: a writer may be starting, or waking.
+pub(crate) const FIRST_REACH: Duration = if cfg!(test) {
+    Duration::from_secs(1)
+} else {
+    Duration::from_secs(30)
+};
 
 /// The client side of a replica's connection, when it is TLS.
 pub(crate) struct Trust {
@@ -83,6 +95,11 @@ pub(crate) struct Follow {
     /// stops.
     pub(crate) changed: Condvar,
     pub(crate) stopped: AtomicBool,
+    /// Set by `waitFor` for a replica that is away: try now, not after the
+    /// wait.
+    retry: AtomicBool,
+    /// When `waitFor` last nudged: at most every half second.
+    nudged: Mutex<Option<Instant>>,
     /// The connection to the writer, to end it when the database closes.
     socket: Mutex<Option<TcpStream>>,
     /// The names of the writer's tables by their ids, as its frames give
@@ -116,6 +133,8 @@ impl Follow {
             }),
             changed: Condvar::new(),
             stopped: AtomicBool::new(false),
+            retry: AtomicBool::new(false),
+            nudged: Mutex::new(None),
             socket: Mutex::new(None),
             tables: Mutex::new(BTreeMap::new()),
         }
@@ -220,6 +239,40 @@ impl Follow {
         self.changed.notify_all();
     }
 
+    /// Called by `waitFor` while the replica is behind: a connection the
+    /// writer has been silent on for [`QUIET`] is ended, and a replica that
+    /// is away tries again now. A replica woken from a suspended machine
+    /// gets on in a moment, not when its old connection times out.
+    pub(crate) fn nudge(&self) {
+        let state = self.state();
+        let quiet = state.heard.is_none_or(|t| t.elapsed() >= QUIET);
+        let connected = state.connected;
+        drop(state);
+        if !quiet {
+            return;
+        }
+        {
+            let mut nudged = self.nudged.lock().unwrap_or_else(|e| e.into_inner());
+            if nudged.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+                return;
+            }
+            *nudged = Some(Instant::now());
+        }
+        if connected {
+            if let Some(socket) = self
+                .socket
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+            {
+                let _ = socket.shutdown(Shutdown::Both);
+            }
+        } else {
+            self.retry.store(true, Ordering::SeqCst);
+            self.changed.notify_all();
+        }
+    }
+
     /// Notes what the writer said of where it is.
     fn heard(&self, writer_at: Option<(u64, u64)>) {
         let mut state = self.state();
@@ -231,6 +284,30 @@ impl Follow {
         drop(state);
         self.changed.notify_all();
     }
+}
+
+/// Whether `connect` keeps trying after this error: the writer is not
+/// there yet (refused, unreachable, timed out, its name not known yet), as
+/// opposed to a writer that answered wrongly (a token or certificate).
+pub(crate) fn not_there_yet(e: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    matches!(
+        e.kind(),
+        ConnectionRefused
+            | ConnectionReset
+            | ConnectionAborted
+            | NotConnected
+            | TimedOut
+            | WouldBlock
+            | HostUnreachable
+            | NetworkUnreachable
+            | NetworkDown
+            | AddrNotAvailable
+            | UnexpectedEof
+            | NotFound
+            | Interrupted
+    ) || e.raw_os_error().is_some()
+        && !matches!(e.kind(), PermissionDenied | InvalidData | InvalidInput)
 }
 
 /// Runs a coroutine of `turso_sync_engine`: its io is stepped each time it
@@ -475,10 +552,11 @@ fn run(follow: &Follow, database: &Arc<turso_core::Database>, mut stream: Option
             // Away: tried again, a little later each time.
             {
                 let state = follow.state();
-                let _ = follow
-                    .changed
-                    .wait_timeout_while(state, wait, |_| !follow.stopped.load(Ordering::SeqCst));
+                let _ = follow.changed.wait_timeout_while(state, wait, |_| {
+                    !follow.stopped.load(Ordering::SeqCst) && !follow.retry.load(Ordering::SeqCst)
+                });
             }
+            follow.retry.store(false, Ordering::SeqCst);
             if follow.stopped.load(Ordering::SeqCst) {
                 return;
             }
