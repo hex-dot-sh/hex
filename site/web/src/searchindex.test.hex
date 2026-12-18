@@ -65,6 +65,7 @@ let smallFiles = (): Map.t<string, string> =>
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
       ("public/play.js", "run()"),
+      ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
       ("content/learn/01-hello.md", Learnfiles.lesson),
       ("content/project/01-start.md", Learnfiles.step),
@@ -502,7 +503,7 @@ let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
   })
   let report = Linkcheck.checkAll(
     pages,
-    ["/search.js", "/play.js", "/install.sh", "/aurelle.css"],
+    ["/search.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
     extra,
   )
   Test.equal(report.problems, [])
@@ -510,7 +511,7 @@ let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
   // The addresses were counted among the links of the pages.
   let withoutIndex = Linkcheck.check(
     pages,
-    ["/search.js", "/play.js", "/install.sh", "/aurelle.css"],
+    ["/search.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
   )
   Test.equal(
     report.summary.inside,

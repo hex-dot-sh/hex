@@ -266,6 +266,17 @@ let docs = (): array<Html.Css.rule> => [
   // when its links do not fit, and a box that scrolls cuts what hangs
   // below it: the results. The links of this site fit, so it does not scroll.
   rule(Class(Aurelle.Nav.navClass), {overflowX: Overflow.Visible}),
+  // The mark of Hex sits before the name, in the header. The name is in
+  // italics.
+  rule(
+    Class(Aurelle.Nav.brandClass),
+    {
+      display: Display.InlineFlex,
+      alignItems: Align.Center,
+      gap: Px(7),
+      fontStyle: FontStyle.Italic,
+    },
+  ),
   rule(
     Form->dot("search"),
     {position: Position.Relative, display: Display.Flex, gap: Px(6)},

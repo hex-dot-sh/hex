@@ -207,6 +207,7 @@ fn assert_server_matches(dir: &Path, files: &[(String, String)]) {
             Some("json") => "application/json",
             Some("css") => "text/css",
             Some("js") => "javascript",
+            Some("svg") => "image/svg+xml",
             // `Http.static` has no shell type, so `install.sh` is octets.
             Some("sh") => "application/octet-stream",
             other => panic!("{name}: a file of a kind this test does not know: {other:?}"),

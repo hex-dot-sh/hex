@@ -6,6 +6,7 @@ expression: "names.join(\"\\n\")"
 aurelle.css
 design/index.html
 docs/index.html
+favicon.svg
 guides/concurrency/index.html
 guides/data/index.html
 guides/from-go/index.html

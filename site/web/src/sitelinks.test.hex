@@ -80,6 +80,7 @@ let site = (
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
       ("public/play.js", "run()"),
+      ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
       ("content/learn/01-hello.md", Learnfiles.lesson),
       ("content/project/01-start.md", Learnfiles.step),
@@ -201,7 +202,7 @@ let testTheRealSitePassesTheCheck = () => {
   let pages = realPages()
   let report = Linkcheck.check(
     pages,
-    ["/search.js", "/play.js", "/install.sh", "/aurelle.css"],
+    ["/search.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
   )
   Console.log(
     `real site: ${Linkcheck.line(report.summary)}, ${Array.length(report.problems)} broken, ${Array.length(report.repeated)} repeated ids`,
