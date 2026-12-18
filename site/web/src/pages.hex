@@ -8,7 +8,7 @@
 open Html
 
 /**
-The start of the documentation, at `/docs` (D304 (a), LRN3, D343): the ways
+The start of the documentation, at `/docs` (D304 (a), LRN3, D352): the ways
 into it, the ones of the header, each with a sentence and where it leads.
 */
 pub let home = () =>
@@ -77,10 +77,10 @@ pub let home = () =>
 /** What the page says under a program that `learn_examples` builds and runs (D305 (d)). */
 pub let checkedLabel = "Checked when the site is built"
 
-// What a fence's label says (D305, D343): the language, the file it writes
+// What a fence's label says (D305, D352): the language, the file it writes
 // (`file=`), and the package it belongs to (`run=`). `hex ignore` is a
 // program the build does not run. `check=` in the place of `run=` is a
-// package the tests build and the page shows without Run (D347): one with
+// package the tests build and the page shows without Run (D356): one with
 // Rust in it, which Run does not build.
 type fenceInfo = {
   language: string,
@@ -141,7 +141,7 @@ let shownBlock = (language: string, code: string): Html.t =>
 // A block of code in colour for `hex`, `hex ignore` and `rescript` (what
 // `Highlight` knows), as it is for any other language and for none. On a
 // page of `content/` (`checked`), a program the tests build says so under
-// it. With `play`, Hex source is an editor with Run (D343): a program is
+// it. With `play`, Hex source is an editor with Run (D352): a program is
 // run, and a snippet is wrapped. `hex ignore` is the same editor without
 // the checked label. With `expr`, a doc example is that editor too.
 let codeBlock = (
@@ -230,7 +230,7 @@ let content = (
   let mut out = []
   let mut run = []
   // The files as the steps before left them, and as this page goes on
-  // (D346): a step of the project says what it changed in each.
+  // (D355): a step of the project says what it changed in each.
   let mut files = earlier->Option.getOr(Map.make())
   for block in blocks {
     switch block {
@@ -614,7 +614,7 @@ let pathsIn = (blocks: Markdown.t): array<(string, string)> => {
 }
 
 // Files written by the project steps before `index`, except the ones this
-// step writes again. Run sends them with the editors on the page (D343).
+// step writes again. Run sends them with the editors on the page (D352).
 let carried = (pages: array<Content.page>, index: int): array<Html.t> =>
   if index <= 0 {
     []

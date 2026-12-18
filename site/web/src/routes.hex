@@ -14,10 +14,10 @@
 // design system (WEB9), and `/aurelle.css` is its style sheet, with the
 // site's own rules; like `search.json`, it is a file, not a page.
 //
-// `/play` is the playground and `POST /run` builds and runs a program (D343).
+// `/play` is the playground and `POST /run` builds and runs a program (D352).
 // `/learn` is the tour and `/learn/:lesson` one lesson of it;
 // `/learn/project` and `/learn/project/:step` are the guided project; a guide
-// to one area of the library is `/guides/:area`, and `/guides` opens them (LRN1, D304 (b), D342). Their text
+// to one area of the library is `/guides/:area`, and `/guides` opens them (LRN1, D304 (b), D351). Their text
 // is in `content/` (`Content`).
 
 /** The routes of the site. */

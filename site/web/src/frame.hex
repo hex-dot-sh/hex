@@ -8,11 +8,11 @@ open Html
 /** The address of the script of the search box, a file of `public/`. */
 pub let searchScript = "/search.js"
 
-/** The script of Run (D343), a file of `public/`. */
+/** The script of Run (D352), a file of `public/`. */
 pub let playScript = "/play.js"
 
 /**
-The sections of the site in the header: label and route (D304 (a), D343):
+The sections of the site in the header: label and route (D304 (a), D352):
 Learn, Language, Library and Play. `/docs` and the design system are
 in the footer.
 */

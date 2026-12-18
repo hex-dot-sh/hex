@@ -17,17 +17,17 @@ referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
 | --- | --- |
 | `/` | `Routes.Home` (landing page, `src/landing.hex`; WEB11) |
 | `/install` | `Routes.Install` (Markdown `content/install.md`, digambar seperti halaman bab; WEB12) |
-| `/install.sh` | berkas `public/install.sh`: `curl -fsSL https://hex.sh/install.sh \| sh` (D344) |
+| `/install.sh` | berkas `public/install.sh`: `curl -fsSL https://hex.sh/install.sh \| sh` (D353) |
 | `/docs` | `Routes.Docs` (pusat dokumentasi: Learn, Language dan Library masing-masing dengan satu kalimat dan tautannya; dulu `/`, D288 (b); LRN3) |
 | `/design` | `Routes.Design` (semua komponen design system Aurelle, `src/design.hex`; WEB9; tautannya di footer) |
-| `/play` | `Routes.Play` (program kosong yang bisa dijalankan; D343) |
-| `POST /run` | `Routes.Run` (membangun dan menjalankan program yang dikirim editor; hanya saat situs dilayani, bukan di hasil prerender; D343) |
+| `/play` | `Routes.Play` (program kosong yang bisa dijalankan; D352) |
+| `POST /run` | `Routes.Run` (membangun dan menjalankan program yang dikirim editor; hanya saat situs dilayani, bukan di hasil prerender; D352) |
 | `/aurelle.css` | `Routes.Stylesheet` (stylesheet Aurelle dan warna pewarna situs, ditulis `Html.Css`, `src/stylesheet.hex`; file seperti `search.json`, bukan halaman) |
 | `/learn` | `Routes.Learn` (tour: daftar pelajaran dan tautan ke proyek; LRN1) |
 | `/learn/:lesson` | `Routes.Lesson({lesson})` (satu file `content/learn/NN-slug.md`) |
 | `/learn/project` | `Routes.Project` (daftar langkah proyek) |
 | `/learn/project/:step` | `Routes.ProjectStep({step})` (satu file `content/project/NN-slug.md`) |
-| `/guides` | `Routes.Guides` (daftar panduan; D342) |
+| `/guides` | `Routes.Guides` (daftar panduan; D351) |
 | `/guides/:area` | `Routes.Guide({area})` (satu file `content/guides/slug.md`) |
 | `/overview` | `Routes.Overview` (pengantar `overview.md` dan daftar babnya) |
 | `/overview/:chapter` | `Routes.OverviewChapter({chapter})` (satu `##`) |
@@ -124,7 +124,7 @@ Isinya digambar seperti bab spec (`Pages.content`, kode berwarna, nama di
 backtick menjadi tautan ke perpustakaan), dengan tautan sebelumnya dan
 berikutnya (`Pages.contentPager`; pelajaran pertama kembali ke `/learn`).
 Kolom samping tiap bagian mendaftar halamannya. Tour boleh dibagi menjadi
-bagian (D342): folder `NN-bagian/` berisi `index.md` (`#`-nya adalah nama
+bagian (D351): folder `NN-bagian/` berisi `index.md` (`#`-nya adalah nama
 bagian) dan pelajarannya; alamat pelajaran tetap `/learn/slug`. Nama bagian
 menjadi judul kecil di kolom samping (`Layout.page ~parts`) dan `h2` di
 `/learn`, dengan daftar bernomor yang lanjut (`start`). Kalau ada folder
@@ -136,7 +136,7 @@ panduan per area pustaka (`web`, `data`, `system`, `concurrency`, `testing`,
 area, dan tautan sebelum/sesudahnya hanya memuat panduan area
 (`Pages.areaGuides`); panduan `from-` tidak ikut. Panduan
 yang slug-nya berawalan `from-` (`from-javascript.md`) adalah halaman untuk
-pembaca bahasa lain, dan `/learn` menaut setiap yang ada (D345). Semua yang
+pembaca bahasa lain, dan `/learn` menaut setiap yang ada (D354). Semua yang
 di bawah Learn punya satu kolom samping (`Pages.learnSide`): "Start here"
 (panduan `from-`), keenam bagian tour, lalu "Project" dengan langkahnya;
 panduan `from-` ditandai Learn di header. Library juga punya kolom samping
@@ -162,9 +162,9 @@ berawalan `hex` (salah ketik) ditolak. Pagar `hex run=<id> file=<path>`
 (dan `toml run=<id> file=<path>`) adalah satu file dari paket yang di-build
 bersama; pagar `text` berikutnya adalah keluarannya. `check=<id>` di tempat
 `run=<id>` adalah paket yang sama bagi test, tetapi halaman menampilkannya
-tanpa Run, dan boleh berisi pagar `rust` (D347, pelajaran `rust`). Di langkah proyek, di atas editor setiap file ada satu baris yang
+tanpa Run, dan boleh berisi pagar `rust` (D356, pelajaran `rust`). Di langkah proyek, di atas editor setiap file ada satu baris yang
 menyebut apa yang berubah dari langkah sebelumnya ("New file", "Changed:
-lines 9-15"; `src/changes.hex`, D346). Yang berawalan `error:`
+lines 9-15"; `src/changes.hex`, D355). Yang berawalan `error:`
 harus gagal build dengan teks itu; yang punya `.test.hex` harus lolos
 `hex test` (waktu di ringkasan boleh beda). Gagalnya menyebut `file:baris (```label)`, dan untuk keluaran yang
 beda, kedua teksnya. Di halaman, program itu adalah editor dengan tombol Run
@@ -363,7 +363,7 @@ memberi `<span class="tok-...">` untuk pagar `hex`, `hex ignore` dan
 
 Semua halaman memakai design system Aurelle (`site/aurelle`, D290):
 `src/frame.hex` adalah bingkai setiap halaman (`head` dengan font dan
-`/aurelle.css`, header dengan pill (Learn, Language, Library, Play; D304 (a), D343) dan kotak cari, `main`, footer; Docs serta Design ada di footer), dan
+`/aurelle.css`, header dengan pill (Learn, Language, Library, Play; D304 (a), D352) dan kotak cari, `main`, footer; Docs serta Design ada di footer), dan
 `src/layout.hex` adalah grid dokumentasi di dalamnya (kolom samping, "On
 this page", isi sebagai `Aurelle.Prose`). Aturan khusus dokumentasi (grid,
 kotak cari dan hasilnya, pager, daftar modul, item) ada di

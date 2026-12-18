@@ -1,4 +1,4 @@
-// The playground runner (D343): what it refuses, how a doc example is wrapped,
+// The playground runner (D352): what it refuses, how a doc example is wrapped,
 // and that a real program is built and run with the compiler.
 
 let program = (body: string): string =>

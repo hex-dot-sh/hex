@@ -11,7 +11,7 @@ library. Dipilih hari itu: Learn adalah tour dan satu proyek terpandu;
 stdlib didokumentasikan lengkap ditambah panduan per area; playground
 disiapkan sekarang dan tombol Run menyusul WASM.
 
-**Diputuskan (Damaera, 2026-12-13, D343):** (a1) layanan Run memanggil
+**Diputuskan (Damaera, 2026-12-13, D352):** (a1) layanan Run memanggil
 `hex`, (b1) program satu file, error compile, paket beberapa file, dan
 ekspresi doc, (c1) tugasnya di rencana ini (LRN18–LRN21). `Http.serve`
 di-build dan tidak dijalankan.
@@ -142,7 +142,7 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   `/guides/:area`); isi sementara (2 pelajaran, 2 langkah, 1 panduan)
   untuk LRN5, LRN10 dan LRN16; `hex test` di `site/web` 100 test (12 baru
   di `src/lessons.test.hex`), `docs_site_builds` lolos (121 halaman).
-  D342 (bagian dan `/guides`) diputuskan 2026-12-12 dan dikerjakan
+  D351 (bagian dan `/guides`) diputuskan 2026-12-12 dan dikerjakan
   sesudahnya: lihat catatan di bawah LRN3.
 - [x] **LRN2: Contoh yang dicek** (D305 (b), (d)): test e2e
   `learn_examples` yang mengambil setiap pagar `hex` dari `content/`,
@@ -159,14 +159,14 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   Library; `/docs` berjudul "Documentation" dengan tiga jalan; footer
   berisi Docs dan Design system; `Layout.sectionOf` menandai halaman
   `/overview` di bawah Language dan `/stdlib` dan `/guides` di bawah
-  Library (penempatan panduan ikut D342). `hex test` di `site/web`: 103.
-  Sesudahnya D342 dikerjakan (2026-12-12): tour boleh berbagian
+  Library (penempatan panduan ikut D351). `hex test` di `site/web`: 103.
+  Sesudahnya D351 dikerjakan (2026-12-12): tour boleh berbagian
   (`content/learn/NN-bagian/` dengan `index.md`; nama bagian di kolom
   samping dan `/learn`), `/guides` membuka panduan dan ditaut dari
   `/docs`, `/guides` tetap di bawah Library; isi sementara pindah ke
   `01-basics/`. `hex test` di `site/web`: 106.
 - **LRN4: `/play`** batal dulu (D313, 2026-12-02), lalu hidup lagi di
-  D343 sebagai LRN18–LRN21: halaman program, bukan halaman status.
+  D352 sebagai LRN18–LRN21: halaman program, bukan halaman status.
 
 ### F2. Tour (sesudah F1), satu batch per kelompok, dibaca dulu
 
@@ -295,9 +295,9 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
     LRN15); batas Run 3 detik saat mesin sibuk (temuan LRN18; dinaikkan
     ke 10 detik, Damaera 2026-12-18). Bagian
     "Kapan selesai" masih menulis "tidak ada `/play`" menurut D313;
-    D343 kemudian menghidupkan Play (LRN18-LRN21).
+    D352 kemudian menghidupkan Play (LRN18-LRN21).
 
-### F6. Playground (D343), sesudah F1
+### F6. Playground (D352), sesudah F1
 
 - [x] **LRN18: Layanan Run.** `POST /run` memanggil `hex build` lalu
   binary-nya, di folder sementara. Batas: sumber 64 KB, 16 file, keluaran
@@ -322,7 +322,7 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   dijalankan. `hex test` di `site/web`: 117. `learn_examples` ikut
   mem-build tiap kelompok `run=`.
 
-### F7. Pembaca yang sudah bisa satu bahasa (D345)
+### F7. Pembaca yang sudah bisa satu bahasa (D354)
 
 - [x] **LRN22: Urutan tour mengikuti tour Gleam.** Selesai 2026-12-16.
   Enam bagian: `01-basics` (1–5), `02-functions-and-flow` (6–8),
@@ -343,7 +343,7 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   `from-go.md` (lima contoh), bentuknya sama dengan halaman JavaScript;
   semua dicek `learn_examples`. `/learn` menaut ketiganya.
 - [x] **LRN25: Proyek menandai baris yang berubah.** Selesai
-  2026-12-17 (D346 (a)). Di atas editor setiap file langkah proyek ada
+  2026-12-17 (D355 (a)). Di atas editor setiap file langkah proyek ada
   satu baris: "New file", "Changed: lines 9-15, 20" atau "Lines
   removed", dihitung `src/changes.hex` (baris yang tidak ada di versi
   langkah sebelumnya, lewat urutan bersama terpanjang). Langkah pertama
@@ -358,7 +358,7 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   variant`, `@attribute`, error per field) dan `rust` (26: `[native]`,
   `#[export]`, `src/native.hex`, tabel tipe). Tour jadi 31 pelajaran;
   "At the same time" bernomor 27–31. Paket Rust memakai pagar
-  `check=<id>` (D347): di-build `learn_examples`, ditampilkan tanpa Run.
+  `check=<id>` (D356): di-build `learn_examples`, ditampilkan tanpa Run.
   `derive` diwarnai sebagai kata kunci.
 
 - [x] **LRN27: Fitur bahasa yang belum punya pelajaran.** Selesai

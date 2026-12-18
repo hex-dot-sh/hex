@@ -3,7 +3,7 @@
 //
 //   content/learn/NN-slug.md     a lesson of the tour, in the order of NN
 //   content/learn/NN-part/       or the lessons in parts: the folder's NN
-//                                orders the parts, `index.md` names one (D342)
+//                                orders the parts, `index.md` names one (D351)
 //   content/project/NN-slug.md   a step of the guided project, in the order of NN
 //   content/guides/slug.md       a guide, in the order of the file names
 //

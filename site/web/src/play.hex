@@ -1,4 +1,4 @@
-// The playground (D343): an editor on a program, the page `/play`, and the
+// The playground (D352): an editor on a program, the page `/play`, and the
 // answer of `POST /run`. The script `public/play.js` sends the editor to
 // `/run`. Without the script the program is still there to read.
 
@@ -35,7 +35,7 @@ let runButton = () =>
 An editor for `code`, labelled with `path`. `mode` is `run` or `expr`.
 `group` ties several editors into one program; empty means this editor is
 the whole program. `caption` is the line under it, or none. `note` is the
-line above the code that says what a step changed (D346), or none. The
+line above the code that says what a step changed (D355), or none. The
 lines are numbered at the left, so that line can be found.
 */
 pub let editor = (

@@ -210,7 +210,7 @@ let testAChapterPageHasTheFrame = () => {
       ),
       true,
     )
-    // The header has the four ways in, in this order (D304 (a), D343).
+    // The header has the four ways in, in this order (D304 (a), D352).
     // Design stays in the footer.
     Test.equal(
       home
@@ -1190,7 +1190,7 @@ let testAModulePageHasItsDocAndItsItems = () => {
     Test.equal(page->String.includes("<h3>Examples</h3>"), true)
     Test.equal(page->String.includes("<h2>Examples</h2>"), false)
     Test.equal(page->String.includes(`id="examples"`), false)
-    // An example in a doc is an editor (D343). Its source is the text of
+    // An example in a doc is an editor (D352). Its source is the text of
     // the box, and a name in it is not a link.
     Test.equal(page->String.includes(`data-mode="expr"`), true)
     Test.equal(

@@ -256,7 +256,7 @@ let testALessonHasItsSideContentsAndNeighbours = () => {
       html->String.includes(`<h2 id="second-part">Second part</h2>`),
       true,
     )
-    // A snippet with no `main` is an editor that wraps it (D343). It is
+    // A snippet with no `main` is an editor that wraps it (D352). It is
     // labelled as checked when the build runs that fence.
     Test.equal(
       html->String.includes(`<figure class="example run" data-mode="expr">`),
@@ -342,7 +342,7 @@ let testTheGuidesHaveAPageThatOpensThem = () => {
   Ok()
 }
 
-// ---- The tour in parts (D342) ------------------------------------------------
+// ---- The tour in parts (D351) ------------------------------------------------
 
 let partFiles = (): array<(string, string)> => [
   ("content/learn/01-basics/index.md", "# Basics\n\nIgnored text.\n"),
@@ -530,7 +530,7 @@ let testLearnHasOneSideColumn = () => {
   Ok()
 }
 
-// A `check=` package is built by the tests and shown without Run (D347):
+// A `check=` package is built by the tests and shown without Run (D356):
 // Run does not build the Rust of a `[native]` crate.
 let testACheckedPackageIsShownWithoutRun = () => {
   let text = `# T\n\nText.\n\n${fence}rust check=w file=native/src/lib.rs\npub fn a() {}\n${fence}\n\n${fence}hex check=w file=src/main.hex\nlet b = 2\n${fence}\n`
@@ -610,7 +610,7 @@ let testAProjectFileSaysItsPathAndIsChecked = () => {
   Ok()
 }
 
-// A step of the project says what it changed in each file (D346): nothing in
+// A step of the project says what it changed in each file (D355): nothing in
 // the first step, then `New file` or the lines.
 let testAStepSaysWhatItChanged = () => {
   let one = `# One\n\nText.\n\n${fence}hex file=src/a.hex\nlet a = 1\nlet b = 2\n${fence}\n`

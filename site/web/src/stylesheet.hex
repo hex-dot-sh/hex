@@ -189,7 +189,7 @@ let docs = (): array<Html.Css.rule> => [
   rule(Class("checked"), {...muted, margin: Raw("6px 2px 0")}),
   // The file of the project a block is written to.
   rule(Class("file"), {...muted, margin: Raw("0 2px 6px")}),
-  // What a step of the project changed in the file below (D346).
+  // What a step of the project changed in the file below (D355).
   rule(Class("run-note"), {...muted, margin: Raw("0 2px 6px")}),
   rule(
     Class("pager"),
@@ -433,7 +433,7 @@ let landing = (): array<Html.Css.rule> => {
   ]
 }
 
-// An editor with Run (D343): the text, the button, and the output under it.
+// An editor with Run (D352): the text, the button, and the output under it.
 let play = (): array<Html.Css.rule> => [
   rule(
     Class("run-bar"),

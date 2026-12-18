@@ -168,9 +168,9 @@ Masih di sini (2026-11-14):
 | D310 | diputuskan | cache compile workspace menyimpan entri lama (T262, D291 (b)): batas ukuran, siapa yang membuang, dan apakah paket tunggal ikut; sesuai usulan (Damaera, 2026-12-02), dibuat di T262 |
 | D311 | diputuskan | cakupan M7 (`docs/plan-m7.md`, draf): deriving tingkat 1, `Validate` dan `Env.load`, kontrak route, pustaka test halaman, perubahan bahasa kecil (D260 (C), D276 (C)) dan replikasi Turso; deriving dulu; M7 sebelum v0.1; `examples/m7/` (Damaera, 2026-12-02); belum: rencananya disetujui |
 | D312 | diputuskan | replikasi di atas Turso: fase di M7, bukan M8 (Damaera, 2026-12-02); bentuknya diputuskan di fase itu |
-| D313 | diputuskan | WASM untuk playground: tidak ada playground dulu, tanpa tugas (Damaera, 2026-12-02); bentuk, cakupan dan letak tidak dijawab; parser dan type checker di wasm terukur 0,45 MB brotli, tetapi belum ada yang menjalankan program; `/play` dan tautan Play ikut dibuang (LRN4 batal, LRN3 tanpa Play; D304 dan D306 (a) diubah). Dibuka lagi D343 (2026-12-13): playground ada |
+| D313 | diputuskan | WASM untuk playground: tidak ada playground dulu, tanpa tugas (Damaera, 2026-12-02); bentuk, cakupan dan letak tidak dijawab; parser dan type checker di wasm terukur 0,45 MB brotli, tetapi belum ada yang menjalankan program; `/play` dan tautan Play ikut dibuang (LRN4 batal, LRN3 tanpa Play; D304 dan D306 (a) diubah). Dibuka lagi D352 (2026-12-13): playground ada |
 | D314 | diputuskan | dukungan editor diterbitkan: fase di M7 (F7b, T437–T442); Marketplace VS Code, Open VSX, tree-sitter (Zed, Neovim, Helix) dan Linguist; terbit begitu siap, tidak menunggu rilis publik (Damaera, 2026-12-02); `hex lsp` tetap bagian `hex` |
-| D315 | diputuskan | rilis publik (`docs/plan-release.md`, draf): hanya v0.1, sesudah M7, tanpa pratinjau; repo dibuka di GitHub, binary dari CI di GitHub Releases; skrip install, Homebrew tap dan `hex upgrade`; registry statis di hex.sh yang hanya diisi dari repo ini (Damaera, 2026-12-02); nama dan domain dijawab D344; belum: pemilik dan waktu repo dibuka, host situs, notarisasi, libc Linux |
+| D315 | diputuskan | rilis publik (`docs/plan-release.md`, draf): hanya v0.1, sesudah M7, tanpa pratinjau; repo dibuka di GitHub, binary dari CI di GitHub Releases; skrip install, Homebrew tap dan `hex upgrade`; registry statis di hex.sh yang hanya diisi dari repo ini (Damaera, 2026-12-02); nama dan domain dijawab D353; belum: pemilik dan waktu repo dibuka, host situs, notarisasi, libc Linux |
 | D322 | diputuskan | tambahan pada draf M7 sebelum dimulai: tujuh usulan dari temuan dogfooding dan penerimaan M6 masuk draf sebagai keputusan terbuka, dengan tiga perbaikan cara kerja (Damaera, 2026-12-04); bentuknya di D323–D327, dijawab 2026-12-04 (T443) |
 | D324 | diputuskan | (a), Damaera 2026-12-04; membaca `Html.t` dari luar stdlib: pandangan baca publik, pertanyaan sempit, penjalan pohon, atau tetap tertutup (M7, T420 dan T445) |
 | D325 | diputuskan | (a), Damaera 2026-12-04; string beberapa baris: template string boleh melintasi baris, mengubah D23 (M7, T446) |
@@ -188,12 +188,12 @@ Masih di sini (2026-11-14):
 | D339 | diputuskan | Damaera 2026-12-11, sesuai usulan; tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
 | D340 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`): perubahan nyata di contoh `order`, run hijau tanpa keluaran test, `~expect`, `~neverAccepted`, `~column`, aturan langkah diterima sebagai pola di skill; `~x=?v` dan run setiap keadaan ditunda |
 | D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
-| D342 | diputuskan | Damaera 2026-12-12, sesuai usulan; Learn (LRN1): bagian tour = subfolder `NN-bagian/` dengan `index.md` (nama dari `#`), halaman `/guides` membuka panduan, `/guides` di bawah Library di header |
-| D343 | diputuskan | playground ada (Damaera, 2026-12-13; mengubah D313): (a1) layanan Run memanggil `hex`, (b1) program, error compile, paket, dan ekspresi doc, (c1) tugas di rencana Learn; `Http.serve` di-build dan tidak dijalankan |
-| D344 | diputuskan | nama tetap Hex, domain `hex.sh` dimiliki; pemasangan `curl -fsSL https://hex.sh/install.sh \| sh` (Damaera, 2026-12-13). Menutup pertanyaan nama di overview dan sisa "apakah domain dimiliki" di D251 dan D315 |
-| D345 | diputuskan | Damaera 2026-12-16, sesuai usulan; Learn: pembaca dianggap sudah bisa satu bahasa (tanpa jalur dari nol); urutan tour mengikuti tour Gleam (dasar, fungsi dan alur, data, koleksi), bukan lagi manual ReScript; halaman `from-<bahasa>` di `content/guides/` (JS/TS dulu, Rust dan Go menyusul) ditaut dari `/learn` |
-| D346 | diputuskan | LRN25: langkah proyek menandai baris yang berubah, padahal sejak D343 file langkah adalah editor Run (`textarea`), yang barisnya tidak bisa disorot. Usulan: (a) satu baris keterangan di atas editor ("New file" atau "New: lines 12-18"), dihitung renderer dari versi langkah sebelumnya |
-| D347 | diputuskan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
+| D351 | diputuskan | Damaera 2026-12-12, sesuai usulan; Learn (LRN1): bagian tour = subfolder `NN-bagian/` dengan `index.md` (nama dari `#`), halaman `/guides` membuka panduan, `/guides` di bawah Library di header |
+| D352 | diputuskan | playground ada (Damaera, 2026-12-13; mengubah D313): (a1) layanan Run memanggil `hex`, (b1) program, error compile, paket, dan ekspresi doc, (c1) tugas di rencana Learn; `Http.serve` di-build dan tidak dijalankan |
+| D353 | diputuskan | nama tetap Hex, domain `hex.sh` dimiliki; pemasangan `curl -fsSL https://hex.sh/install.sh \| sh` (Damaera, 2026-12-13). Menutup pertanyaan nama di overview dan sisa "apakah domain dimiliki" di D251 dan D315 |
+| D354 | diputuskan | Damaera 2026-12-16, sesuai usulan; Learn: pembaca dianggap sudah bisa satu bahasa (tanpa jalur dari nol); urutan tour mengikuti tour Gleam (dasar, fungsi dan alur, data, koleksi), bukan lagi manual ReScript; halaman `from-<bahasa>` di `content/guides/` (JS/TS dulu, Rust dan Go menyusul) ditaut dari `/learn` |
+| D355 | diputuskan | LRN25: langkah proyek menandai baris yang berubah, padahal sejak D352 file langkah adalah editor Run (`textarea`), yang barisnya tidak bisa disorot. Usulan: (a) satu baris keterangan di atas editor ("New file" atau "New: lines 12-18"), dihitung renderer dari versi langkah sebelumnya |
+| D356 | diputuskan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
 
 ---
 
@@ -11197,7 +11197,7 @@ Masih di sini (2026-11-14):
   (c) (Damaera, 2026-12-02). Dibuat di LRN1, LRN3. **Diubah D313
   (2026-12-02):** tanpa Play di header dan tanpa alamat `/play`; header
   menjadi Learn, Language, Library, dan `/docs` menaut ketiganya.
-  **Diubah lagi D343 (2026-12-13):** Play kembali ke header, dan `/play`
+  **Diubah lagi D352 (2026-12-13):** Play kembali ke header, dan `/play`
   adalah halaman program.
 
 ## [2026-12-02] D305. Pelajaran dan panduan sebagai Markdown yang contohnya dijalankan (LRN0, D288 (d1))
@@ -11257,7 +11257,7 @@ Masih di sini (2026-11-14):
   sekarang (LRN4); (b) dan (c) saat T311 dimulai. D215 ikut diputuskan.
   **Diubah D313 (2026-12-02):** (a) dibatalkan, tidak ada halaman
   `/play` dan LRN4 batal; tanda pada contoh yang dicek (D305 (d)) tetap.
-  **Diubah lagi D343 (2026-12-13):** playground ada, lewat `hex` di
+  **Diubah lagi D352 (2026-12-13):** playground ada, lewat `hex` di
   server, bukan WASM; `/play` adalah program yang dijalankan.
 
 ## [2026-12-02] D307. Dokumentasi stdlib lengkap dan panduan per area (LRN0, DOC20)
@@ -11551,7 +11551,7 @@ Masih di sini (2026-11-14):
   D306 (a) diubah menurut itu (`docs/plan-learn.md`). Belum ada kode
   untuk keduanya, jadi tidak ada yang dihapus dari `site/web`.
 - **Status:** diputuskan (Damaera, 2026-12-02): ditunda, tanpa tugas.
-  **Dibuka lagi D343 (2026-12-13):** playground ada, dan contoh di setiap
+  **Dibuka lagi D352 (2026-12-13):** playground ada, dan contoh di setiap
   halaman bisa dijalankan pembaca. Bentuk mesin tetap ditanya di sana.
 
 ## [2026-12-02] D314. Menerbitkan dukungan editor: ekstensi VS Code, sintaks dan `hex lsp`
@@ -13376,7 +13376,7 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   sesuai usulan.
 - **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T419
 
-## [2026-12-11] D342. Bagian di kolom samping Learn dan halaman pembuka panduan (LRN1, D304, D305)
+## [2026-12-11] D351. Bagian di kolom samping Learn dan halaman pembuka panduan (LRN1, D304, D305)
 - **Konteks:** `docs/plan-learn.md` mengelompokkan 24 pelajaran menjadi tiga
   bagian ("Kelompok menjadi bagian di kolom samping"), tetapi D305 (a) hanya
   menamai file `content/learn/NN-slug.md`: tidak ada tempat untuk nama
@@ -13407,7 +13407,7 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   mungkin diganti saat merge, karena cabang M7 dan Formal juga mengambil
   nomor.
 
-## [2026-12-13] D343. Playground ada, dan contoh di setiap halaman bisa dijalankan (mengubah D313)
+## [2026-12-13] D352. Playground ada, dan contoh di setiap halaman bisa dijalankan (mengubah D313)
 - **Konteks:** D313 (2026-12-02) menunda playground. Tidak ada `/play`,
   tidak ada tautan Play, dan bentuk mesin tidak dijawab: compile di
   server lalu wasm di browser, interpreter di browser, atau gabungan.
@@ -13498,7 +13498,7 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   dijalankan). Cuplikan tanpa `pub let main` dibungkus seperti ekspresi
   doc; `type` dan item modul lain ditaruh di luar `main`.
 
-## [2026-12-13] D344. Nama Hex, domain hex.sh, dan URL pemasangan
+## [2026-12-13] D353. Nama Hex, domain hex.sh, dan URL pemasangan
 - **Konteks:** Overview masih menanyakan apakah nama Hex dan domain
   hex.sh dipertahankan (bentrok dengan hex.pm milik Elixir, dan `.hex`
   untuk berkas Intel HEX). D251 dan D315 mencatat bahwa belum diketahui
@@ -13529,7 +13529,7 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
 - **Status:** diputuskan (Damaera, 2026-12-13). Skrip dan halamannya
   dibuat; uji Docker dan arsip sungguhan tetap di REL11.
 
-## [2026-12-16] D345. Learn untuk pembaca yang sudah bisa satu bahasa: urutan dan halaman "Coming from" (LRN5, LRN6, D304)
+## [2026-12-16] D354. Learn untuk pembaca yang sudah bisa satu bahasa: urutan dan halaman "Coming from" (LRN5, LRN6, D304)
 - **Konteks:** Tour (pelajaran 1–28) ditulis dalam urutan manual ReScript
   (LRN5, LRN6; permintaan Damaera 2026-12-12). Review 2026-12-16
   menemukan bahwa fungsi dan `switch` baru diajarkan di pelajaran 12 dan
@@ -13570,10 +13570,10 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
 - **Status:** diputuskan (Damaera, 2026-12-16). Tugasnya LRN22 dan
   LRN23 di `docs/plan-learn.md`; LRN24 (Rust, Go) menunggu.
 
-## [2026-12-16] D346. Langkah proyek menandai baris yang berubah, sesudah file langkah menjadi editor (LRN25, D305, D343)
+## [2026-12-16] D355. Langkah proyek menandai baris yang berubah, sesudah file langkah menjadi editor (LRN25, D305, D352)
 
 **Pertanyaan.** LRN25 ditulis sebagai "renderer menyorot baris baru" di
-pagar `file=` langkah proyek. Sejak D343 pagar itu adalah editor Run,
+pagar `file=` langkah proyek. Sejak D352 pagar itu adalah editor Run,
 sebuah `textarea`: barisnya tidak bisa diberi warna, dan isinya boleh
 diubah pembaca. Bagaimana pembaca tahu bagian mana yang baru?
 
@@ -13597,10 +13597,10 @@ menyentuh Run. (c) kalau sorotan baris dianggap perlu.
 **Status.** Diputuskan (Damaera, 2026-12-17); dikerjakan di LRN25. Nomor D
 bisa berubah saat merge.
 
-## [2026-12-16] D347. Paket contoh yang dicek tetapi tidak bisa di-Run: pagar `check=<id>` (LRN26, D305, D343)
+## [2026-12-16] D356. Paket contoh yang dicek tetapi tidak bisa di-Run: pagar `check=<id>` (LRN26, D305, D352)
 
 **Pertanyaan.** Pelajaran "Code in Rust" butuh paket dengan crate Rust
-(`[native]`). D305 melarang contoh yang tidak di-build. Run (D343) hanya
+(`[native]`). D305 melarang contoh yang tidak di-build. Run (D352) hanya
 menerima `.hex`, `.toml` dan `.sql`, dan tidak pantas menjalankan cargo
 dari halaman web (lama, dan `build.rs` serta proc macro menjalankan kode
 apa saja saat build).

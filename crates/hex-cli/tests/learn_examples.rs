@@ -6,10 +6,10 @@
 //! reader's reason); a `hex file=...` fence is a piece of the project
 //! (D305 (c)) and is checked by `learn_project`. A `hex run=<id> file=<path>`
 //! fence (or `toml run=<id> file=<path>`) is one file of a package the reader
-//! runs as a whole (D343): the files of one id are built together, and the
+//! runs as a whole (D352): the files of one id are built together, and the
 //! next `text` fence is what that build or run prints. `check=<id>` in the
 //! place of `run=<id>` is the same package for this test, which the page
-//! shows without Run (D347): it may have `rust` fences, the crate of
+//! shows without Run (D356): it may have `rust` fences, the crate of
 //! `[native]`, which Run does not build. Any other fence
 //! that starts with `hex` is refused, so that a misspelt label does not make
 //! an example that nothing checks.
@@ -110,7 +110,7 @@ enum Kind {
     Ignored,
     /// A piece of the guided project (D305 (c)).
     ProjectFile,
-    /// One file of a package the page runs together (D343).
+    /// One file of a package the page runs together (D352).
     RunGroup,
     /// Not Hex.
     Other,

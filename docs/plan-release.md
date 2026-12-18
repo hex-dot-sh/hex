@@ -114,7 +114,7 @@ Sudah diputuskan:
 | D251 | Situs di `hex.sh`, di-host saat rilis; deploy satu skrip dari mesin ini |
 | D113 | Windows ditunda |
 | D88, D127 | Program ditaut `cc`; target lain lewat `zig cc` dan `runtimes/` |
-| D344 | Nama tetap Hex; domain `hex.sh` dimiliki. Pemasangan: `curl -fsSL https://hex.sh/install.sh \| sh` |
+| D353 | Nama tetap Hex; domain `hex.sh` dimiliki. Pemasangan: `curl -fsSL https://hex.sh/install.sh \| sh` |
 
 Belum diputuskan; ditulis ke `docs/decisions.md` (pertanyaan, opsi,
 usulan) di tugas yang disebut, dan ditanyakan sebelum tugas itu jalan:
@@ -261,7 +261,7 @@ dirinya; tidak ada jalur pencarian baru.
   tertukar. Test (Docker dan macOS, dengan server statis lokal sebagai
   host rilis): pasang baru, pasang ulang, checksum salah, arsitektur
   asing, unduhan terputus, tanpa `curl` (dengan `wget`); `shellcheck`.
-  Skripnya sudah ada di `site/web/public/install.sh` (D344), dilayani
+  Skripnya sudah ada di `site/web/public/install.sh` (D353), dilayani
   sebagai `https://hex.sh/install.sh`. Daftar rilis adalah teks di
   `$HEX_RELEASES_URL/latest` (bawaan `https://hex.sh/releases/latest`):
   baris `version <versi>`, lalu `<target> <sha256> <url>` per target;
