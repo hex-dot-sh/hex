@@ -323,6 +323,14 @@ semua halaman. Yang dikerjakan dari temuannya (Damaera: "lanjut nomor 1 dan
   lengkapnya. Pengulangan di dalam tur (`let mut` di 2 dan 17, `->` di 5
   dan 8, panic di 13 dan 32) juga tetap: yang pertama perkenalan, yang
   kedua isinya.
+- Sisa review (Damaera: "lanjut sisa review: langkah 3 proyek dan
+  panduan", 2026-12-18): langkah 3 proyek dipecah dua. "A database"
+  berhenti di `main` yang membuka database dan menghitung catatan;
+  langkah baru "Notes on the page" (`04-list.md`) membawa `appError`,
+  `~onError`, `Log` dan halamannya. Proyek sekarang 8 langkah; alamat
+  langkah lain tidak berubah. Panduan: mengubah, menghapus dan paginasi
+  dengan `Query`, dan migrasi kedua (data); "Signing in" (security);
+  "Logs" (system); "On a server" (web).
 - Belum dikerjakan: pertentangan di dalam reference (§7 lawan §8, status
   derive); itu spec.
 

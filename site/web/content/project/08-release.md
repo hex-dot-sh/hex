@@ -85,6 +85,6 @@ src/tables.hex
 
 ## Where to go from here
 
-The app has no sign-in. Anyone who can reach it can add and delete. A real app also needs forms that carry a token against forged requests, a signed cookie for a session, and a login. `Http.Middleware.csrf` and `Http.Cookie.setSigned` are the parts for that. The `Store` functions take any `Sql.t`, so the same app can run on Postgres by connecting with `Postgres.connect` and a schema made with `Postgres.schema`.
+The app has no sign-in. Anyone who can reach it can add and delete. A real app also needs forms that carry a token against forged requests, a signed cookie for a session, and a login. `Http.Middleware.csrf` and `Http.Cookie.setSigned` are the parts for that, and the [security guide](/guides/security#signing-in) puts them together. The [web guide](/guides/web#on-a-server) says what a server needs. The `Store` functions take any `Sql.t`, so the same app can run on Postgres by connecting with `Postgres.connect` and a schema made with `Postgres.schema`.
 
 This is the end of the project.

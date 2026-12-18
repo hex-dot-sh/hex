@@ -129,6 +129,110 @@ The cookie is `HttpOnly`, so a script on the page cannot read it, and `SameSite=
 
 A real server reads its key with `Http.Cookie.keyFromEnv()`, from the variable `HEX_COOKIE_KEY`. A key is 32 bytes or more. To change it, put the new key first and the old one after a comma: cookies signed with the old key still open until they expire.
 
+## Signing in
+
+The two parts above make a sign-in: check the password, then set the signed cookie. Signing out deletes the cookie.
+
+```hex
+type account = {name: string, salt: bytes, hash: bytes}
+
+let hash = (password: string, salt: bytes): bytes =>
+  Crypto.pbkdf2Sha256(Bytes.fromString(password), salt, ~iterations=100000, ~length=32)
+
+let account = (name: string, password: string): account => {
+  let salt = Crypto.randomBytes(16)
+  {name, salt, hash: hash(password, salt)}
+}
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.post("/login") Login
+  | @Http.Route.post("/logout") Logout
+  | @Http.Route.get("/me") Me
+
+type failure = Form(Http.httpError) | Refused
+
+let refuse = (e: failure): Http.response =>
+  switch e {
+  | Form(e) => Http.text(`${e}`, ~status=Http.errorStatus(e))
+  | Refused => Http.text("wrong name or password", ~status=401)
+  }
+
+let goTo = (path: string): Http.response => {
+  ...Http.text("", ~status=303),
+  headers: Http.Headers.fromArray([("location", path)]),
+}
+
+let login = (accounts: array<account>, k: Http.Cookie.key, req: Http.request) => {
+  let form = req->Http.Request.formData->Result.mapError(e => Form(e))?
+  let name = form->Form.get("name")->Option.getOr("")
+  let password = form->Form.get("password")->Option.getOr("")
+  let found = accounts->Array.find(a => a.name == name)->Option.okOr(Refused)?
+  if !Crypto.equal(hash(password, found.salt), found.hash) {
+    return Error(Refused)
+  }
+  Ok(goTo("/me")->Http.Cookie.setSigned(k, "user", found.name, ~maxAge=Duration.seconds(8 * 3600)))
+}
+
+let app = (accounts: array<account>, k: Http.Cookie.key) => {
+  let handle = (req: Http.request, r: route): result<Http.response, failure> =>
+    switch r {
+    | Login => login(accounts, k, req)
+    | Logout => Ok(goTo("/")->Http.Cookie.delete("user"))
+    | Me =>
+      switch req->Http.Cookie.getSigned(k, "user") {
+      | Some(user) => Ok(Http.text(`you are ${user}`))
+      | None => Ok(Http.text("sign in first", ~status=401))
+      }
+    }
+  Http.router(~onError=refuse)->Http.routes(handle)
+}
+
+let cookieOf = (res: Http.response): string => {
+  let header = Http.Headers.get(res.headers, "set-cookie")->Option.getOr("")
+  String.split(header, ";")[0]->Option.getOr("")
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
+  let k = Http.Cookie.key(secret)->Result.mapError(Http.Cookie.message)?
+  let site = app([account("ada", "correct horse")], k)
+  let signIn = (name: string, password: string) => {
+    let form = Form.fromEntries([("name", name), ("password", password)])
+    Http.test(site, Http.Request.post("/login", ~form))
+  }
+
+  let wrong = signIn("ada", "battery staple")
+  Console.log(`${wrong.status} ${Http.Response.text(wrong)}`)
+  let nobody = signIn("bob", "correct horse")
+  Console.log(`${nobody.status} ${Http.Response.text(nobody)}`)
+
+  let good = signIn("ada", "correct horse")
+  Console.log(`${good.status} ${Http.Headers.get(good.headers, "location")}`)
+  let me = Http.test(site, Http.Request.get("/me", ~headers=[("cookie", cookieOf(good))]))
+  Console.log(`${me.status} ${Http.Response.text(me)}`)
+
+  let out = Http.test(site, Http.Request.post("/logout"))
+  Console.log(Http.Headers.get(out.headers, "set-cookie"))
+  Ok()
+}
+```
+
+```text
+401 wrong name or password
+401 wrong name or password
+303 Some("/me")
+200 you are ada
+Some("user=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax")
+```
+
+- A wrong password and a name that is not there get the same answer, so the answer does not say which names exist. The time still can: this example does not hash for a name it does not know, so that answer comes sooner.
+- A good sign-in answers with a redirect, status 303, and the cookie. The browser sends the cookie with each request after it, and `getSigned` says who it is.
+- `Http.Cookie.delete` sends a cookie that is empty and already expired, so the browser drops it.
+- The accounts are an array here. A real app keeps `name`, `salt` and `hash` in a table.
+
+Signing in and out are `POST`s that change who the visitor is. Put them behind the token of the next section.
+
 ## Forged requests
 
 A page on another site can make a visitor's browser send a `POST` to yours, with the visitor's cookies. `Http.Middleware.csrf` refuses it: a `POST` must carry a token that only your own pages were given.

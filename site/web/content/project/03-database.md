@@ -75,69 +75,13 @@ pub let add = (
 }
 ```
 
-`db` has the type `Sql.t<'d>`, with a type variable for the kind of database. Nothing in `Store` is only for SQLite. `Query.insert` gives the saved row, with the `id` the database chose.
+`db` has the type `Sql.t<'d>`, with a type variable for the kind of database. Nothing in `Store` is only for SQLite.
 
-## The page shows them
+`Query.insert` takes the fields that you choose, `title` and `body`. The database fills in `id` and `added`, and the insert gives the saved row back.
 
-The server needs the database, and an error type for what can go wrong with it.
+## Opening it
 
-```hex file=src/app.hex
-pub type appError = Database(Sql.sqlError)
-
-// What the visitor sees when something fails inside. The cause goes to the
-// log, not to the page.
-let toResponse = (e: appError): Http.response =>
-  switch e {
-  | Database(e) => {
-    Log.error("database", ~fields=[("error", Sql.message(e))])
-    Http.html(Html.text("internal server error"), ~status=500)
-  }
-  }
-
-let home = (db: Sql.t<'d>): result<Http.response, appError> => {
-  let notes = Store.all(db)->Result.mapError(e => Database(e))?
-  Ok(Http.html(Pages.home(notes)))
-}
-
-/** The router of the app, over any database. */
-pub let routes = (db: Sql.t<'d>): Http.router<appError> => {
-  let handle = (_req: Http.request, route: Routes.t) =>
-    switch route {
-    | Routes.Home => home(db)
-    }
-  Http.router(~onError=toResponse)->Http.routes(handle)
-}
-```
-
-`Database` wraps the error of the database. What it says is for the log. The visitor gets a plain 500, because the text of a database error is not for them. `Http.router(~onError=toResponse)` says how to answer an error.
-
-The page takes the notes.
-
-```hex file=src/pages.hex
-open Html
-
-/** One note. */
-let note = (n: Tables.note) =>
-  li([], [strong([], [text(n.title)]), p([], [text(n.body)])])
-
-/** The page of the app, with the notes it shows. */
-pub let home = (notes: array<Tables.note>) =>
-  html(
-    [lang("en")],
-    [
-      head([], [meta([charset("utf-8")]), title([], [text("Notes")])]),
-      body(
-        [],
-        [
-          h1([], [a([href(Http.href(Routes.Home))], [text("Notes")])]),
-          ul([id("notes")], notes->Array.map(note)),
-        ],
-      ),
-    ],
-  )
-```
-
-`main` opens the file, runs the migrations, and starts the server. A new database has no notes, so it writes a first one.
+`main` opens the file, runs the migrations, and counts the notes. A new database has none, so it writes a first one.
 
 ```hex file=src/main.hex
 // A first note, so a new database has something to show.
@@ -155,12 +99,25 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   let db = Sqlite.connect("notes.db")->Error.context("opening notes.db")?
   db->Query.migrate(Schemas.notes)->Error.context("migrating")?
   welcome(db)?
+  let notes = Store.all(db)->Error.context("reading the notes")?
+  Console.log(`notes in notes.db: ${Array.length(notes)}`)
   Console.log("listening on http://localhost:8080")
-  Http.serve(App.routes(db), ~port=8080)?
+  Http.serve(App.routes(), ~port=8080)?
   Ok()
 }
 ```
 
-`Query.migrate` runs the migration files that the database has not run yet, so running it each time is safe. Start the server again. The page lists the note, and the file `notes.db` is next to the program.
+`Sqlite.connect` gives a `Sqlite.t`, which is a `Sql.t` for SQLite, so `Store` takes it. `Error.context` adds a few words to an error, so that a failure says what the program was doing.
 
-Next: a form for new notes.
+`Query.migrate` runs the migration files that the database has not run yet, so running it each time is safe. `let _ =` says that the note `Store.add` gives back is not used here.
+
+Start the server again.
+
+```text
+notes in notes.db: 1
+listening on http://localhost:8080
+```
+
+The file `notes.db` is next to the program. Stop the server and start it again: the note is still there, and no second one is written. The page does not show it yet.
+
+Next: the notes on the page.

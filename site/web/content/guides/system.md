@@ -1,6 +1,6 @@
 # System
 
-This guide is about the machine a program runs on: files with `Fs` and `Path`, other programs with `Process`, settings with `Env` and `Flag`, and the clock with `Time` and `Date`. Each example on this page runs.
+This guide is about the machine a program runs on: files with `Fs` and `Path`, other programs with `Process`, settings with `Env` and `Flag`, lines for the log with `Log`, and the clock with `Time` and `Date`. Each example on this page runs.
 
 The lesson [Files and flags](/learn/files-and-flags) comes first.
 
@@ -133,6 +133,48 @@ true
 
 `Flag.parse` reads the command line into a record with `@deriving(Flag)`. The lesson [Files and flags](/learn/files-and-flags#flags) shows it whole, with the usage text of `--help`.
 
+## Logs
+
+`Log.info`, `Log.warn` and `Log.error` write one line each to standard error: the time, the level, the message, and the fields you give. Standard output stays free for what the program is asked to print.
+
+```hex
+let work = (jobs: int): int => {
+  Log.info("start", ~fields=[("jobs", Int.toString(jobs))])
+  if jobs > 2 {
+    Log.warn("many jobs", ~fields=[("jobs", Int.toString(jobs)), ("most", "2")])
+  }
+  Log.error("could not save", ~fields=[("file", "my notes.txt")])
+  jobs * 2
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let (answer, entries) = Log.collect(() => work(3))
+  Console.log(answer)
+  for e in entries {
+    Console.log(`${e.level} ${e.msg} ${e.fields}`)
+  }
+  Ok()
+}
+```
+
+```text
+6
+INFO start [("jobs", "3")]
+WARN many jobs [("jobs", "3"), ("most", "2")]
+ERROR could not save [("file", "my notes.txt")]
+```
+
+`Log.collect` runs a function and keeps its entries in place of writing them. The example uses it so that it prints the same thing each time, and a test uses it to check what was logged.
+
+Without `Log.collect`, the lines look like this:
+
+```text
+time=2026-12-18T07:56:08.428Z level=INFO msg=start jobs=3
+time=2026-12-18T07:56:08.428Z level=ERROR msg="could not save" file="my notes.txt"
+```
+
+A value with a space is quoted, so an entry is always one line of `key=value` pairs. A field is text: turn a number into text with `Int.toString`. Put what changes in the fields and keep the message fixed, so that the lines of one kind can be found by their message.
+
 ## The clock
 
 `Time` measures. `Time.now` is a moment and `Time.since` is how long ago it was, a `Duration`. It uses a clock that never goes back, so the answer is right when the machine's date is changed.
@@ -169,7 +211,6 @@ Ok("12/17/2026, 4:30:00 PM")
 
 ## Where to go next
 
-- `Log`, for lines with a time, a level and fields.
 - `Compress`, for gzip and brotli.
 - `Net`, `Dns` and `Dgram`, for sockets below HTTP.
 - The [testing guide](/guides/testing), for more on `withMemory`, `withMock` and `withFixed`.

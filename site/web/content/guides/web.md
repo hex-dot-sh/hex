@@ -224,6 +224,22 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 `hex dev` rebuilds and restarts the server on each save.
 
+## On a server
+
+To put the app on a server, build it for that machine and copy one file.
+
+```text
+$ hex build --release --target x86_64-linux
+```
+
+- **The binary.** A Linux build is one static binary that runs on any distribution. It needs no Hex on the server. The migrations of a database are inside it.
+- **Files.** `Http.static` reads its folder when a request comes, so the folder goes to the server beside the binary.
+- **Settings.** The port, the address of the database and the keys come from the environment, so the same binary runs everywhere. The step [One binary](/learn/project/release) reads two of them, and `Env.load` in the [system guide](/guides/system) reads many.
+- **TLS.** Give `Http.serve` a certificate with `~tls`, or serve plain HTTP on a local port behind a proxy that holds the certificate. The [security guide](/guides/security#tls) shows the first.
+- **Stopping.** `Http.serve` listens on every address of the machine, and runs until the program gets SIGTERM or SIGINT. That is what a service manager sends to stop it.
+- **Logs.** `Log` writes to standard error, one line an entry. The service manager keeps what the program writes there.
+- **Smaller answers.** `Http.serve(app, ~port, ~compress=true)` sends text of 1 KB or more as brotli or gzip when the browser takes it.
+
 ## Where to go next
 
 - `Http.Cookie` for cookies, and the [security guide](/guides/security) for signed ones.
