@@ -129,4 +129,6 @@ Flags:
   -h, --help           Show this help
 ```
 
+Every function is in the library: [Fs](/std/Fs), [Path](/std/Path), [Env](/std/Env) and [Flag](/std/Flag). The [system guide](/guides/system) goes on from here.
+
 Next: a web server.

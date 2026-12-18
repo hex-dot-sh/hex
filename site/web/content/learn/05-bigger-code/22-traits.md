@@ -117,4 +117,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 The compiler decides which `impl` to use while building, so a call costs the same as one to a plain function.
 
+The exact rules are in the reference: [Traits](/reference/8-traits).
+
 Next: built-in traits.

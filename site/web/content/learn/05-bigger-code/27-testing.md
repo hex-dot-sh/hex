@@ -128,4 +128,6 @@ The example is checked on every `hex test`, so the documentation cannot go out o
 
 Code that reads files, calls a server or tells the time is hard to test. Every such module has a version for tests that replaces it for the length of one call, so a test needs no mocking tool. For example `Fs.withMemory` gives a call an in-memory file system, `Http.test` calls a router with no socket, and `Time.withFixed` freezes the clock. Tests run at the same time, and each one sees only its own fakes.
 
+Every function is in the library: [Test](/std/Test). The [testing guide](/guides/testing) goes on from here.
+
 Next: code in Rust.

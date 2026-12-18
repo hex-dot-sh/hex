@@ -1,6 +1,6 @@
 # Routes and links
 
-The page should come from a server. The server needs to know its addresses, and in Hex an address is a case of a type. This is the same idea as in the lesson on web servers.
+The page should come from a server. The server needs to know its addresses, and in Hex an address is a case of a type. The lesson [A web server](/learn/web-server) explains the idea.
 
 ```hex file=src/routes.hex
 /** The routes of the app. */

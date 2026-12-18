@@ -85,4 +85,6 @@ The order does not matter: `@deriving(Validate, Json)` is the same. A derive nev
 
 You can write a derive of your own, in Hex. That lesson comes after JSON.
 
+The exact rules are in the reference: [Deriving](/reference/8-traits#deriving).
+
 Next: JSON.

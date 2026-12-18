@@ -89,4 +89,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 `addTo(_, 10)` is a new function that takes the missing argument. The `...` of the lesson on functions leaves out the last arguments, as in `add(10, ...)`. The `_` leaves out one argument in any place.
 
+The exact rules are in the reference: [Operators](/reference/3-operators) and [Functions](/reference/5-functions).
+
 Next: tuples.

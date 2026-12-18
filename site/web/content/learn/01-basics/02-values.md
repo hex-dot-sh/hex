@@ -157,4 +157,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 Records get a second rule, `mut` fields, in the lesson on changing data.
 
+The exact rules are in the reference: [Bindings and blocks](/reference/4-bindings-and-blocks).
+
 Next: types.

@@ -216,4 +216,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 15
 ```
 
+The exact rules are in the reference: [Functions](/reference/5-functions).
+
 Next: the pipe.

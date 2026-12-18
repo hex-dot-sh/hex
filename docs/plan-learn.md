@@ -312,9 +312,19 @@ semua halaman. Yang dikerjakan dari temuannya (Damaera: "lanjut nomor 1 dan
   `hx-request` yang tidak dipakai, `x := 1`, `mpsc::channel()` dan kalimat
   panic di halaman "Coming from", kalimat `Hash`, dan kalimat yang
   bertentangan antar halaman (`sqlite:`, `Env.load`, teks error di halaman).
-- Belum dikerjakan: satu rumah per fakta (tabel yang disalin dari
-  reference, pengulangan pelajaran dan panduan), tautan Learn ke reference,
-  dan pertentangan di dalam reference (§7 lawan §8, status derive).
+- Satu rumah per fakta (Damaera: "Ya, lanjut", 2026-12-18): tiap pelajaran
+  berakhir dengan tautan ke bab reference-nya, modul pustakanya, dan
+  panduan yang melanjutkannya; `/learn` menaut reference dan `/reference`
+  menaut Learn (`Pages.toLearn`). Yang dobel dibuang dari panduan: tabel
+  kasus dan tabel perintah di panduan testing, contoh `Flag` di panduan
+  system; panduan web menyebut apa yang ditambahkannya pada pelajaran.
+  Tabel pendek di pelajaran (tipe angka, pola, tanda `pub`, tipe Rust)
+  tetap: pelajaran tidak terbaca tanpa itu, dan sekarang menaut bab
+  lengkapnya. Pengulangan di dalam tur (`let mut` di 2 dan 17, `->` di 5
+  dan 8, panic di 13 dan 32) juga tetap: yang pertama perkenalan, yang
+  kedua isinya.
+- Belum dikerjakan: pertentangan di dalam reference (§7 lawan §8, status
+  derive); itu spec.
 
 ### F6. Playground (D352), sesudah F1
 

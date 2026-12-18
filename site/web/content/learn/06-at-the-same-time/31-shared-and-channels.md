@@ -144,4 +144,6 @@ Some(2)
 
 The third value did not fit in a channel of two, so it was refused, and it did not wait.
 
+The exact rules are in the reference: [Concurrency](/reference/12-concurrency). Every function is in the library: [Shared](/std/Shared) and [Channel](/std/Channel). The [concurrency guide](/guides/concurrency) goes on from here.
+
 Next: panics.

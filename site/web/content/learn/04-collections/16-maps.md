@@ -113,4 +113,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 `Set.difference` and `Set.isSubsetOf` are there too.
 
+Every function is in the library: [Map](/std/Map) and [Set](/std/Set).
+
 Next: changing data.

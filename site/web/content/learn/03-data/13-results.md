@@ -235,4 +235,6 @@ Reading with `xs[10]` gives an `option` instead, so a missing index is not a bug
 
 A later lesson covers panics in programs with several tasks.
 
+The exact rules are in the reference: [Errors](/reference/11-errors). Every function is in the library: [Result](/std/Result) and [Error](/std/Error).
+
 Next: pattern matching.

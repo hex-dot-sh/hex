@@ -202,4 +202,6 @@ None
 
 `firstEven` gives an `option`: `Some(6)` when there is an even number, and `None` when there is none. A later lesson is about `option`.
 
+The exact rules are in the reference: [Control flow](/reference/6-control-flow) and [Early return](/reference/4-bindings-and-blocks#early-return).
+
 Next: functions.

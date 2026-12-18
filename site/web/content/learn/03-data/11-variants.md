@@ -86,4 +86,6 @@ A string can say "red" or "reed" and nothing stops the typo. A variant has a fix
 
 You have already seen variants: `option` is `Some(x)` or `None`, and `result` is `Ok(x)` or `Error(e)`.
 
+The exact rules are in the reference: [Data types](/reference/7-data-types).
+
 Next: option.

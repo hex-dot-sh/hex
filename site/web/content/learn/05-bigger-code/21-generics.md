@@ -88,4 +88,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 There is no cost for this at run time. Hex makes a copy of the function for each type it is used with, so a generic call is as fast as one written for that type.
 
+The exact rules are in the reference: [Functions](/reference/5-functions) and [Traits](/reference/8-traits).
+
 Next: traits.

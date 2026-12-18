@@ -6,7 +6,7 @@ The last lesson of the tour, [A web server](/learn/web-server), is the place to 
 
 ## Routes and answers
 
-The addresses of a server are a type with `@deriving(Http.Route)`. One function answers them with a `switch`, and `Http.routes` turns it into a router. `Http.test` calls the router with no network.
+The lesson shows routes as a type, the `switch` that answers them, and `Http.test`. This example adds two things: a method that is not `GET`, and a handler that fails with an error of its own.
 
 ```hex
 @deriving(Http.Route)

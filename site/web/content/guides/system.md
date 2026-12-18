@@ -131,33 +131,7 @@ true
 
 ## Flags
 
-`Flag.parse` reads the command line into a record with `@deriving(Flag)`. Each field is a flag.
-
-```hex
-@deriving(Flag)
-type options = {
-  @Flag.short("p") @Flag.help("port to listen on") port: int,
-  @Flag.help("print more") verbose: bool,
-  @Flag.rest files: array<string>,
-}
-
-let defaults = {port: 8080, verbose: false, files: []}
-
-pub let main = (_args: array<string>): result<unit, Error.t> => {
-  let opts: options = Flag.parse(["-p", "9000", "--verbose", "a.md", "b.md"], ~defaults=defaults)?
-  Console.log(opts)
-  let none: options = Flag.parse([], ~defaults=defaults)?
-  Console.log(none)
-  Ok()
-}
-```
-
-```text
-{port: 9000, verbose: true, files: ["a.md", "b.md"]}
-{port: 8080, verbose: false, files: []}
-```
-
-A real program gives the arguments of `main` to `Flag.parse`. `-h` and `--help` print a usage text made from the fields.
+`Flag.parse` reads the command line into a record with `@deriving(Flag)`. The lesson [Files and flags](/learn/files-and-flags#flags) shows it whole, with the usage text of `--help`.
 
 ## The clock
 

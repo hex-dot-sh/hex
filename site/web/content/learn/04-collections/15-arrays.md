@@ -107,4 +107,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 An array never changes unless it is held by a `let mut` name. Adding and changing items is in the lesson on changing data.
 
+Every function is in the library: [Array](/std/Array).
+
 Next: maps and sets.

@@ -463,6 +463,34 @@ let testLearnPointsToTheGuidesForOtherLanguages = () => {
   Ok()
 }
 
+// Learn and the reference say where the other is: a lesson teaches, and
+// its chapter has the exact rules.
+let testLearnAndTheReferencePointAtEachOther = () => {
+  let (learn, reference, overview) = withFiles(
+    app => (
+      get(app, "/learn")->Http.Response.text,
+      get(app, "/reference")->Http.Response.text,
+      get(app, "/overview")->Http.Response.text,
+    ),
+  )
+  Test.equal(
+    learn
+    ->String.includes(
+      `the exact rules in <a href="/reference">the language reference</a>.`,
+    ),
+    true,
+  )
+  Test.equal(
+    reference
+    ->String.includes(
+      `To learn Hex, start with <a href="/learn">the lessons</a>`,
+    ),
+    true,
+  )
+  Test.equal(overview->String.includes("To learn Hex, start with"), false)
+  Ok()
+}
+
 // Everything under Learn has one side column: the guides for readers of
 // another language, the lessons, and the steps of the project. Such a guide
 // is under Learn in the header too.

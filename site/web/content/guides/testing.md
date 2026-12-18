@@ -4,41 +4,9 @@ This guide shows how to test a program: checks with `Test`, the fakes that stand
 
 The lesson [Testing](/learn/testing) comes first.
 
-## A table of cases
+## More checks
 
-A test is a function whose name starts with `test`, in a file named after its module: `Slug.test.hex` tests `Slug.hex`. `Test.run` gives each case of a table a name of its own, so a failure says which case it was.
-
-```hex run=slug file=src/Slug.hex
-/** `of(title)` is `title` as part of an address: lower case, with `-` for each space. */
-pub let of = (title: string): string =>
-  title->String.trim->String.toLowerCase->String.replaceAll(" ", "-")
-```
-
-```toml run=slug file=hex.toml
-[package]
-name = "slug"
-version = "0.1.0"
-hex = "0.1"
-```
-
-```hex run=slug file=src/Slug.test.hex
-let testCases = () => {
-  let cases = [("Hello World", "hello-world"), ("  Tea  ", "tea"), ("", "")]
-  for (title, want) in cases {
-    Test.run(`of "${title}"`, () => Test.equal(of(title), want))
-  }
-}
-```
-
-`hex test -v` prints every test and every case:
-
-```text
---- PASS: testCases
---- PASS: testCases/of "Hello World"
---- PASS: testCases/of "  Tea  "
---- PASS: testCases/of ""
-ok    slug  1 test (3 subtests)  0.00s
-```
+The lesson shows a test file, `Test.equal`, and `Test.run` for a table of cases. This guide goes on from there.
 
 `Test.equal` stops the test when two values differ, and prints both. `Test.error` records a failure and goes on. `Test.golden` compares a long text with a file in `testdata`, and `hex test -update` writes that file.
 
@@ -218,18 +186,7 @@ An input that fails is made as small as it can be, and saved under `testdata/fuz
 
 ## Commands
 
-| Command | What it does |
-| --- | --- |
-| `hex test` | Runs every test, and prints the failures |
-| `hex test -v` | Prints every test |
-| `hex test -run Split` | Runs the tests whose name matches |
-| `hex test -bench .` | Runs the benchmarks |
-| `hex test -fuzz fuzzName` | Fuzzes one target until stopped |
-| `hex test -update` | Writes the files of `Test.golden` |
-| `hex test -cover` | Says which statements the tests ran |
-| `hex prof` | Says where a program spends its time |
-
-The lesson [Tools](/learn/tools) shows `hex prof`.
+The lesson [Tools](/learn/tools) lists the flags of `hex test`, and shows `hex prof`, which says where a program spends its time.
 
 ## Where to go next
 

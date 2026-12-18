@@ -188,4 +188,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 Modules cannot use each other in a circle. If two files need the same thing, it goes in a third.
 
+The exact rules are in the reference: [Modules and visibility](/reference/9-modules-and-visibility).
+
 Next: packages.
