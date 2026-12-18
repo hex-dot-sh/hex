@@ -13551,6 +13551,7 @@ impl Origin {
                     header("x-a"),
                     String::from_utf8_lossy(&body)
                 )),
+                "/connection" => ok(&header("connection")),
                 "/count" => ok(&connections
                     .load(std::sync::atomic::Ordering::SeqCst)
                     .to_string()),
@@ -13858,6 +13859,39 @@ Http.fetch: 'GET /x' is not a valid HTTP method
     );
     assert_eq!(run.status, 0, "{}", run.stderr);
     assert!(origin.connections() >= 6);
+}
+
+#[test]
+fn fetch_with_connection_close_opens_a_new_connection() {
+    // `connection: close` on a request is sent, and its connection is not
+    // kept, as Node's `fetch` does: the next request opens a new one, even
+    // to a server that keeps it open (as a proxy that carries TCP may).
+    let origin = Origin::start();
+    let run = run(
+        "fetchclose",
+        r#"let text = (r: result<Http.response, Http.httpError>): string =>
+  switch r {
+  | Ok(res) => res->Http.Response.text
+  | Error(e) => `error ${e}`
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let base = `http://127.0.0.1:${args[0]}`
+  let close = [("Connection", "close")]
+  Console.log(text(Http.fetch(`${base}/connection`, ~headers=close)))
+  Console.log(text(Http.fetch(`${base}/count`, ~headers=close)))
+  Console.log(text(Http.fetch(`${base}/count`, ~method="POST", ~body=Http.Text("x"), ~headers=close)))
+  Console.log(text(Http.fetch(`${base}/count`)))
+  Console.log(text(Http.fetch(`${base}/count`)))
+  Console.log(text(Http.fetch(`${base}/connection`, ~headers=[("connection", "keep-alive")])))
+  Console.log(text(Http.fetch(`${base}/count`)))
+  Ok()
+}
+"#,
+        &[&origin.port.to_string()],
+    );
+    assert_eq!(run.stdout, "close\n2\n3\n4\n4\n-\n4\n", "{}", run.stderr);
+    assert_eq!(run.status, 0, "{}", run.stderr);
 }
 
 #[test]

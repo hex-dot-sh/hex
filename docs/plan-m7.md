@@ -2444,6 +2444,17 @@ Damaera 2026-12-05).
     untuk itu, tetapi belum dicek ulang di gVisor (VM platform dimatikan
     sesi lain). Verifikasi: `cargo test` penuh lolos, fmt dan clippy
     bersih, `--stats-only` tanpa regresi; Linux arm64 `--quick` belum.
+  - **`Http.fetch` dengan `connection: close` (2026-12-18):** ditemukan
+    oleh demo `examples/turso-app` (writer dan replica sebagai app
+    platform, `verify.sh` 40 cek lolos, juga diulang di sesi ini). Klien
+    membuang header `connection` dari request dan tetap menyimpan
+    koneksinya, jadi lewat proxy yang meneruskan TCP mentah (Edge
+    platform) koneksi lama terpaku ke proses yang sudah di-checkpoint.
+    Sekarang request dengan `connection: close` mengirimnya dan
+    koneksinya tidak disimpan, seperti `fetch` Node. Test
+    `fetch_with_connection_close_opens_a_new_connection` (gagal tanpa
+    perbaikannya: satu koneksi untuk semuanya) dan unit test
+    `a_request_that_says_close_is_sent_with_it`.
 
 ### F7b. Dukungan editor diterbitkan (D314)
 
