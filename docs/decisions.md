@@ -13788,3 +13788,32 @@ kalau murah dan (b) kalau tidak, 4 (a).
 reasons for it"). 1 selesai (reference §7, 2026-12-18). 2 dan 3 belum
 dikerjakan: 2 untuk sesi M7, 3 (a) tugas lexer, 3 (b) satu kalimat di
 reference §2.
+
+## [2026-12-18] D361. Deploy hex.sh: dilayani binary Hex, dari GitHub (mengubah D251; REL17, DOC15)
+
+**Konteks.** D251: situs terbit bersama rilis publik, dengan satu skrip
+dari mesin ini; vendor belum dipilih. Usulan REL0/REL17: GitHub Pages
+dengan `dist/`. Damaera (2026-12-18) meminta rencana deploy sekarang,
+dari GitHub, dan menolak hosting statis: situsnya program Hex, jadi
+program itu yang melayani. Rinciannya di `docs/plan-deploy.md`.
+
+**Pertanyaan dan opsi.**
+- (a) Yang melayani: binary `web`, atau `dist/` statis.
+- (b) Host: Fly.io (TLS di proxy, satu image untuk dua aplikasi), atau
+  VPS sendiri (`Http.serve(~tls)` atau proxy di depan).
+- (c) Organisasi dan nama repo di GitHub, dan publik atau privat saat
+  pertama didorong. Publik butuh REL6 (lisensi) dan REL7 (pemeriksaan
+  riwayat git) lebih dulu.
+- (d) `POST /run` menjalankan kode pengunjung, dan batasnya sekarang
+  bukan sandbox. Ikut di peluncuran pertama, atau menyusul sesudah
+  aplikasi Run yang terisolasi ada.
+- (e) Terbit sekarang, sebelum v0.1, atau tetap bersama rilis (D251).
+  Kalau sekarang, `/install` masih berkata belum dirilis.
+
+**Usulan.** (b) Fly.io. (c) organisasi, privat dulu sampai REL6 dan
+REL7 selesai. (d) menyusul. (e) sekarang, dengan `/install` apa adanya.
+
+**Keputusan.** (a): binary `web` (Damaera, 2026-12-18).
+
+**Status.** (a) diputuskan; (b) sampai (e) terbuka (DEP0). Nomor D bisa
+berubah saat merge.
