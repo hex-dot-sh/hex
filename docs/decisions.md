@@ -13739,3 +13739,46 @@ apa saja saat build).
 
 **Status.** Diputuskan (Damaera, 2026-12-17); dikerjakan di LRN26. Nomor D
 bisa berubah saat merge.
+
+## [2026-12-18] D360. Tiga kalimat reference yang tidak cocok dengan compiler, dan overview (review Learn)
+
+**Konteks.** Tiap pelajaran Learn sekarang menaut bab reference-nya, jadi
+pembaca sampai ke kalimat yang bertentangan dengan yang baru ia jalankan.
+Yang dilakukan compiler dicek dengan program (`hex` dari `main`,
+`f4b569d`).
+
+**Pertanyaan.**
+1. *Field `option` di JSON.* Reference §7 (baris 265): "a plain `option`
+   field is sent as `null`". §8 (baris 372, D335): "a field of an `option`
+   type is like an optional field: its key is left out when `None`".
+   Compiler: `{a: 1, c: None}` dengan `c: option<string>` menjadi
+   `{"a":1}`; `{"a":1}` dan `{"a":1,"c":null}` keduanya terbaca sebagai
+   `c: None`; `None` yang bukan field tetap `null` (`[1,null]`).
+2. *Derive buatan pengguna.* Reference §8 "Custom deriving" (baris 467),
+   dan baris `Fields`, `Constructors` dan `Type` di stdlib.md (49–50),
+   masih bertanda "not built yet". Pelajaran 26 menjalankan `derive Trait
+   for record` dan `for variant`, dan `learn_examples` mem-build-nya.
+3. *Template string lebih dari satu baris.* Reference §2 (baris 53): "a
+   template string may span lines". Compiler menolaknya ("expected a new
+   line after this statement").
+4. *Overview.* `/docs` menyebut overview "the short version", tetapi
+   isinya naskah desain dengan nomor keputusan dan catatan "not built
+   yet".
+
+**Opsi.**
+- 1: (a) §7 mengikuti §8 dan compiler: kunci dihilangkan. (b) compiler
+  mengikuti §7.
+- 2: (a) buang "not built yet" dari yang sudah jalan; sesi M7 yang tahu
+  bagian mana yang benar-benar belum. (b) biarkan sampai M7 diterima.
+- 3: (a) compiler dibuat menerima template banyak baris (tugas lexer).
+  (b) §2 dikoreksi: template satu baris, baris baru ditulis `\n`.
+- 4: (a) kalimat di `/docs` diganti ("the design, with its reasons").
+  (b) overview ditulis ulang sebagai ringkasan. (c) dibiarkan.
+
+**Usulan.** 1 (a): D335 lebih baru dan compiler sudah begitu; satu
+kalimat di §7. 2 (a), dikerjakan sesi M7. 3 (a) kalau murah, karena
+spec dan JavaScript sama-sama membolehkannya; kalau tidak, (b) sampai
+dikerjakan. 4 (a): satu kalimat di `site/web/src/pages.hex`, bisa
+dikerjakan sesi Learn.
+
+**Status.** Terbuka. Nomor D bisa berubah saat merge.
