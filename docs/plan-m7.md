@@ -2461,6 +2461,17 @@ Damaera 2026-12-05).
     T434, D351, D352 dan perbaikan `Http.fetch` di atas. Cek Linux penuh
     (arm64 dan x86-64) tetap di akhir fase.
 
+Cek akhir fase F7 (2026-12-18, pada `399fb90`): `bench/check.sh` penuh
+di macOS, Linux arm64 penuh (1399 lolos) dan x86-64 penuh (1704 lolos;
+3 gagal dari emulator), tanpa regresi dari kode. Baris yang lebih lambat
+di macOS adalah derau, dibuktikan dengan A/B langsung terhadap compiler
+sebelum T432. `--stats-only` yang dicatat di T432 sampai perbaikan
+`fetch` ternyata mengukur arsip runtime dari sebelum T432; cek ini
+mengulangnya dengan runtime yang benar, tanpa regresi. Penulis Turso
+2 sampai 4% lebih lambat untuk `insert`, `update` dalam derau. Cross
+build x86-64 tidak selesai di emulator (`zig cc` di bawah Rosetta).
+Rinciannya di `docs/bench/m7.md`, "Cek akhir fase F7".
+
 ### F7b. Dukungan editor diterbitkan (D314)
 
 Ditambahkan 2026-12-02 atas permintaan Damaera. Hanya menyentuh
