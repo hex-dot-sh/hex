@@ -13484,7 +13484,9 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
 - **Status:** diputuskan, Damaera 2026-12-13 ("Kerjakan itu"): (a1),
   (b1), (c1). `Http.serve` di-build dan tidak dijalankan; langkah proyek
   yang memuatnya tetap menjalankan `hex test` bila ada test. Batas:
-  sumber 64 KB, 16 file, keluaran 32 KB, build 20 detik, jalan 3 detik.
+  sumber 64 KB, 16 file, keluaran 32 KB, build 20 detik, jalan 3 detik
+  (jalan dinaikkan ke 10 detik, Damaera 2026-12-18: jalan pertama binary
+  baru di macOS bisa 4,7 detik saat mesin sibuk).
   Sandbox publik menyusul host (D251). D304 dan D306 (a) berubah: Play
   kembali ke header, dan `/play` adalah halaman program. Nomor ini
   mungkin diganti saat merge, karena cabang M7 dan Formal juga mengambil

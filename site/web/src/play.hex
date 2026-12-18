@@ -136,7 +136,7 @@ pub let page = (): Html.t =>
         [],
         [
           text(
-            "Write a program and run it. Run builds it with the Hex compiler on this machine and runs the binary. A program is stopped after 3 seconds. The source can be 64 KB, and the page keeps the first 32 KB of output.",
+            "Write a program and run it. Run builds it with the Hex compiler on this machine and runs the binary. A program is stopped after 10 seconds. The source can be 64 KB, and the page keeps the first 32 KB of output.",
           ),
         ],
       ),

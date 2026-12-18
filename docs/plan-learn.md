@@ -292,7 +292,8 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   - Penjaga stdlib: `doc_guard.missing` tinggal `module Formal`.
   - Yang tersisa di luar rencana ini: dokumen modul `Formal` (sesi
     `formal-verify`); contoh fungsi trait tidak dijalankan test (temuan
-    LRN15); batas Run 3 detik saat mesin sibuk (temuan LRN18). Bagian
+    LRN15); batas Run 3 detik saat mesin sibuk (temuan LRN18; dinaikkan
+    ke 10 detik, Damaera 2026-12-18). Bagian
     "Kapan selesai" masih menulis "tidak ada `/play`" menurut D313;
     D343 kemudian menghidupkan Play (LRN18-LRN21).
 
@@ -300,7 +301,7 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
 
 - [x] **LRN18: Layanan Run.** `POST /run` memanggil `hex build` lalu
   binary-nya, di folder sementara. Batas: sumber 64 KB, 16 file, keluaran
-  32 KB, build 20 detik, jalan 3 detik. `Http.serve` di-build dan tidak
+  32 KB, build 20 detik, jalan 10 detik (3 detik sampai 2026-12-18). `Http.serve` di-build dan tidak
   dijalankan; paket yang punya test menjalankan `hex test` (dan `-v`
   kalau ada `Test.run`). Compiler dari `HEX`, atau `target/debug/hex`
   dan `target/release/hex` di atas direktori kerja, dan baru `hex` di
@@ -407,5 +408,5 @@ yang tidak bentrok dengan sesi `lib/` lain.
 | LRN26 | Spec bagian 8 masih menulis "not built yet" untuk derive buatan sendiri, padahal sudah jalan (`lib/hex/Validate.hex` ditulis dengan itu) | T435 (dokumentasi M7) |
 | LRN27 | Spec 13 menyebut `[registry]` sebagai "a registry other than the default", tetapi `hex add slugify` tanpa `[registry]` berhenti: "this package has no `[registry]`; add `path` or `url`". Belum ada registry bawaan; pelajaran menulis registry sebagai folder atau URL yang disebut di `hex.toml` | Sesi release / spec |
 | LRN27 | Argumen opsional `~port: option<int>=?` tidak bisa diberi `option` yang sudah ada: `dial(~port=?maybe)` ditolak ("expected an expression, found `?`"), padahal field opsional punya `age: ?maybe`. Pelajaran tidak menunjukkannya | Sesi M7 / spec 5 |
-| LRN18 | Test `runner.test.hex` kena timeout 3 detik kalau mesin sibuk: jalan pertama binary baru di macOS menunggu pemeriksa sistem (`syspolicyd`, XProtect). Lolos kalau mesin tenang | batas waktu Run; belum diputuskan |
+| LRN18 | Test `runner.test.hex` kena timeout 3 detik kalau mesin sibuk: jalan pertama binary baru di macOS menunggu pemeriksa sistem (`syspolicyd`, XProtect). Lolos kalau mesin tenang | batas waktu Run; dinaikkan ke 10 detik (Damaera, 2026-12-18) |
 | LRN15 | Contoh di dokumen fungsi sebuah trait tidak dijalankan: `hex test` dan `the_examples_of_the_standard_library_run` menjalankan contoh item, constructor dan modul (`hex-types/src/examples.rs`), tetapi pagar `hex` di atas `let` dalam `pub trait` dilewati. Contoh yang salah di sana tetap lolos | sesi compiler (`hex-types`); 12 contoh LRN15 dibuktikan dengan program terpisah |

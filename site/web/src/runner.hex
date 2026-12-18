@@ -30,7 +30,7 @@ pub let maxOutput = 32768
 pub let buildMs = 20000
 
 /** How long the program may run. */
-pub let runMs = 3000
+pub let runMs = 10000
 
 let cut = (text: string): string =>
   if String.length(text) <= maxOutput {
