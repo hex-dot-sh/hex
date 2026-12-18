@@ -117,12 +117,12 @@ pub opaque type report<'s, 'a, 'e> = {
   givenStatus: option<'s => string>,
   givenTitle: option<string>,
   givenViews: array<(string, 's => string)>,
-  // The screen of a state, for the map the player opens on (D343 (c)).
+  // The screen of a state, for the map the player opens on (D358 (c)).
   givenScreen: option<'s => string>,
-  // The action constructors `~neverAccepted` lists (D342 (b)).
+  // The action constructors `~neverAccepted` lists (D357 (b)).
   givenNeverAccepted: array<string>,
   // The column `~column` gave each action, in the order of `~actions`
-  // (D342 (c)): `None` without it, and for an action it panicked on, which
+  // (D357 (c)): `None` without it, and for an action it panicked on, which
   // keeps the column it has without it.
   givenColumns: array<option<string>>,
   // The doc functions of statuses, actions and errors (D267 (aq)), read
@@ -139,7 +139,7 @@ pub opaque type report<'s, 'a, 'e> = {
   foundAt: array<(int, int)>,
   // Every problem the run found, `~expect` or not, with where each was
   // found, for the results of rules and witnesses; and the problems
-  // `~expect` matched (D342 (a)), with their messages saying so.
+  // `~expect` matched (D357 (a)), with their messages saying so.
   actual: array<problem>,
   metProblems: array<problem>,
   metAt: array<(int, int)>,
@@ -187,7 +187,7 @@ type todo = {
 let trueAt = (flags: array<bool>): array<int> => {
   let mut out = []
   for k in 0 to flags->Array.length - 1 {
-    if flags[k] { out->Array.push(k) }
+    if flags->Array.unsafeGet(k) { out->Array.push(k) }
   }
   out
 }
@@ -288,7 +288,7 @@ let check = (
   let mut witnessed = []
   let mut panics = []
   for k in p.always {
-    let (_, rule) = m.always[k]
+    let (_, rule) = m.always->Array.unsafeGet(k)
     if safe {
       switch isolated(() => rule(state)) {
       | Ok(true) => ()
@@ -300,7 +300,7 @@ let check = (
     }
   }
   for k in p.reach {
-    let (_, want) = m.reach[k]
+    let (_, want) = m.reach->Array.unsafeGet(k)
     if safe {
       switch isolated(() => want(state)) {
       | Ok(true) => reached->Array.push(k)
@@ -326,7 +326,7 @@ let check = (
   let expanded = expand && inside
   if expanded {
     for ai in 0 to m.actions->Array.length - 1 {
-      let a = m.actions[ai]
+      let a = m.actions->Array.unsafeGet(ai)
       let tried = if safe {
         switch isolated(() => m.step(state, a)) {
         | Ok(r) => Some(r)
@@ -340,7 +340,7 @@ let check = (
       }
       let Some(r) = tried else { continue }
       for k in p.moves {
-        let (_, rule) = m.moves[k]
+        let (_, rule) = m.moves->Array.unsafeGet(k)
         if safe {
           switch isolated(() => rule(state, a, r)) {
           | Ok(true) => ()
@@ -352,7 +352,7 @@ let check = (
         }
       }
       for k in p.reachMove {
-        let (_, want) = m.reachMove[k]
+        let (_, want) = m.reachMove->Array.unsafeGet(k)
         if safe {
           switch isolated(() => want(state, a, r)) {
           | Ok(true) => witnessed->Array.push(k)
@@ -415,19 +415,19 @@ let check = (
 let sourceName = (m: model<'s, 'a, 'e>, from: source, k: int): string =>
   switch from {
   | InAlways => {
-    let (name, _) = m.always[k]
+    let (name, _) = m.always->Array.unsafeGet(k)
     name
   }
   | InMoves => {
-    let (name, _) = m.moves[k]
+    let (name, _) = m.moves->Array.unsafeGet(k)
     name
   }
   | InReach => {
-    let (name, _) = m.reach[k]
+    let (name, _) = m.reach->Array.unsafeGet(k)
     name
   }
   | InReachMove => {
-    let (name, _) = m.reachMove[k]
+    let (name, _) = m.reachMove->Array.unsafeGet(k)
     name
   }
   | InStep => "step"
@@ -442,14 +442,14 @@ let ruleCount = (m: model<'s, 'a, 'e>, p: pending): (int, int) => {
   let mut names = []
   let mut broken: Set.t<string> = Set.make()
   for k in 0 to m.always->Array.length - 1 {
-    let (name, _) = m.always[k]
+    let (name, _) = m.always->Array.unsafeGet(k)
     if !names->Array.includes(name) { names->Array.push(name) }
-    if !p.always[k] { broken->Set.add(name) }
+    if !p.always->Array.unsafeGet(k) { broken->Set.add(name) }
   }
   for k in 0 to m.moves->Array.length - 1 {
-    let (name, _) = m.moves[k]
+    let (name, _) = m.moves->Array.unsafeGet(k)
     if !names->Array.includes(name) { names->Array.push(name) }
-    if !p.moves[k] { broken->Set.add(name) }
+    if !p.moves->Array.unsafeGet(k) { broken->Set.add(name) }
   }
   let rules = names->Array.length
   (rules, rules - broken->Set.size)
@@ -499,7 +499,7 @@ let apart = (
   safe: bool,
 ): option<string> => {
   for k in p.always {
-    let (name, rule) = m.always[k]
+    let (name, rule) = m.always->Array.unsafeGet(k)
     let here = guarded(rule, merged, safe)
     if here != Ok(true) && guarded(rule, stored, safe) == Ok(true) {
       let said = switch here {
@@ -719,7 +719,7 @@ let explore = (
       levelEnd = visits->Array.length
     }
     if stopped >= 0 && cut < 0 { cut = i }
-    let here: visit<'s> = visits[i]
+    let here: visit<'s> = visits->Array.unsafeGet(i)
     let state = here.state
     let depth = here.depth
     let deep = switch maxDepth {
@@ -742,7 +742,7 @@ let explore = (
       }
     }
     let o = if i - readyFrom < ready->Array.length {
-      ready[i - readyFrom]
+      ready->Array.unsafeGet(i - readyFrom)
     } else if safe {
       switch isolated(() => check(m, pending, state, expand, false)) {
       | Ok(o) => o
@@ -759,15 +759,15 @@ let explore = (
     if o.inside && deep { complete = false }
     if expanded { steps = steps + m.actions->Array.length }
     for k in o.broken {
-      let (rule, _) = m.always[k]
-      if p.always[k] {
+      let (rule, _) = m.always->Array.unsafeGet(k)
+      if p.always->Array.unsafeGet(k) {
         p.always[k] = false
         changed = true
         found->Array.push(finding(rule, Always, i, -1, ""))
       }
     }
     for k in o.reached {
-      if p.reach[k] {
+      if p.reach->Array.unsafeGet(k) {
         p.reach[k] = false
         changed = true
         witnessedCount = witnessedCount + 1
@@ -775,8 +775,8 @@ let explore = (
     }
     let brokenMoves = if expanded { o.brokenMoves } else { [] }
     for (k, ai, detail) in brokenMoves {
-      let (rule, _) = m.moves[k]
-      if p.moves[k] {
+      let (rule, _) = m.moves->Array.unsafeGet(k)
+      if p.moves->Array.unsafeGet(k) {
         p.moves[k] = false
         changed = true
         found->Array.push(finding(rule, Move, i, ai, detail))
@@ -784,7 +784,7 @@ let explore = (
     }
     let witnessed = if expanded { o.witnessed } else { [] }
     for k in witnessed {
-      if p.reachMove[k] {
+      if p.reachMove->Array.unsafeGet(k) {
         p.reachMove[k] = false
         changed = true
         witnessedCount = witnessedCount + 1
@@ -793,10 +793,10 @@ let explore = (
     for (from, k, ai, detail) in o.panics {
       let rule = sourceName(m, from, k)
       let stillOpen = switch from {
-      | InAlways => p.always[k]
-      | InMoves => p.moves[k]
-      | InReach => p.reach[k]
-      | InReachMove => p.reachMove[k]
+      | InAlways => p.always->Array.unsafeGet(k)
+      | InMoves => p.moves->Array.unsafeGet(k)
+      | InReach => p.reach->Array.unsafeGet(k)
+      | InReachMove => p.reachMove->Array.unsafeGet(k)
       | _ => !found->Array.some(f => f.kind == Panic && f.rule == rule)
       }
       if stillOpen {
@@ -815,14 +815,14 @@ let explore = (
     let movedCount = if expanded { o.moved->Array.length } else { 0 }
     if symmetric {
       for j in 0 to movedCount - 1 {
-        let ai = o.movedBy[j]
-        let next = o.moved[j]
+        let ai = o.movedBy->Array.unsafeGet(j)
+        let next = o.moved->Array.unsafeGet(j)
         accepted[ai] = true
         if stopped < 0 {
-          switch index->Map.get(o.keys[j]) {
+          switch index->Map.get(o.keys->Array.unsafeGet(j)) {
           | None =>
             if visits->Array.length < maxStates {
-              index->Map.set(o.keys[j], visits->Array.length)
+              index->Map.set(o.keys->Array.unsafeGet(j), visits->Array.length)
               let v: visit<'s> = {
                 state: next,
                 parent: i,
@@ -831,16 +831,16 @@ let explore = (
               }
               visits->Array.push(v)
               if levels->Array.length <= depth + 1 { levels->Array.push(0) }
-              levels[depth + 1] = levels[depth + 1] + 1
+              levels[depth + 1] = levels->Array.unsafeGet(depth + 1) + 1
             } else {
               stopped = depth
               complete = false
             }
           | Some(at) =>
-            if watching && next != visits[at].state {
+            if watching && next != visits->Array.unsafeGet(at).state {
               merges = merges + 1
               let whole = merges <= sampledFirst || merges % sampledEvery == 0
-              let stored = visits[at].state
+              let stored = visits->Array.unsafeGet(at).state
               let still = todo
               switch apart(m, still, next, stored, whole, status, views, safe) {
               | Some(what) => {
@@ -858,8 +858,8 @@ let explore = (
       }
     } else {
       for j in 0 to movedCount - 1 {
-        let ai = o.movedBy[j]
-        let next = o.moved[j]
+        let ai = o.movedBy->Array.unsafeGet(j)
+        let next = o.moved->Array.unsafeGet(j)
         accepted[ai] = true
         if stopped < 0 && !seen->Set.has(next) {
           if visits->Array.length < maxStates {
@@ -872,7 +872,7 @@ let explore = (
             }
             visits->Array.push(v)
             if levels->Array.length <= depth + 1 { levels->Array.push(0) }
-            levels[depth + 1] = levels[depth + 1] + 1
+            levels[depth + 1] = levels->Array.unsafeGet(depth + 1) + 1
           } else {
             stopped = depth
             complete = false
@@ -909,11 +909,11 @@ let traceTo = (
   at: int,
   via: int,
 ): array<string> where 'a: Show => {
-  let mut lines = if via >= 0 { [`${actions[via]}`] } else { [] }
+  let mut lines = if via >= 0 { [`${actions->Array.unsafeGet(via)}`] } else { [] }
   let mut i = at
   while i > 0 {
-    lines->Array.unshift(`${actions[visits[i].via]}`)
-    i = visits[i].parent
+    lines->Array.unshift(`${actions->Array.unsafeGet(visits->Array.unsafeGet(i).via)}`)
+    i = visits->Array.unsafeGet(i).parent
   }
   lines
 }
@@ -923,8 +923,8 @@ let positionsTo = (visits: array<visit<'s>>, at: int): array<int> => {
   let mut out = []
   let mut i = at
   while i > 0 {
-    out->Array.unshift(visits[i].via)
-    i = visits[i].parent
+    out->Array.unshift(visits->Array.unsafeGet(i).via)
+    i = visits->Array.unsafeGet(i).parent
   }
   out
 }
@@ -935,7 +935,7 @@ let stepsText = (n: int): string => if n == 1 { "1 step" } else { `${n} steps` }
 // The constructor of an action as `Show` writes it: up to the first `(`.
 let constructor = (text: string): string =>
   switch text->String.indexOf("(") {
-  | Some(at) => text->String.slice(0, at)
+  | Some(at) => text->String.unsafeSlice(0, at)
   | None => text
   }
 
@@ -988,7 +988,7 @@ let listed = (names: array<string>): string => {
     names->Array.join("")
   } else {
     let first = names->Array.slice(0, n - 1)->Array.join(", ")
-    `${first} and ${names[n - 1]}`
+    `${first} and ${names->Array.unsafeGet(n - 1)}`
   }
 }
 
@@ -1023,9 +1023,9 @@ let expectOf = (
 // first line says so, before the colon that opens its trace.
 let markedExpected = (message: string): string => {
   let mut lines = message->String.split("\n")
-  let first = lines[0]
+  let first = lines->Array.unsafeGet(0)
   lines[0] = if first->String.endsWith(":") {
-    `${first->String.slice(0, String.length(first) - 1)}, as expected:`
+    `${first->String.unsafeSlice(0, String.length(first) - 1)}, as expected:`
   } else {
     `${first}, as expected`
   }
@@ -1034,7 +1034,7 @@ let markedExpected = (message: string): string => {
 
 // The warning `sample` prints for the action constructors never accepted
 // that `~neverAccepted` does not list; `verify` makes each a problem
-// instead (D342 (b3)).
+// instead (D357 (b3)).
 let warnings = (b: bounds, allowed: array<string>): array<string> => {
   let names = b.neverAccepted->Array.filter(n => !allowed->Array.includes(n))
   if b.runs->Option.isSome && names->Array.length > 0 {
@@ -1069,7 +1069,7 @@ let allowedOf = (
   allowed
 }
 
-// The column `~column` gives each action (D342 (c)), all on one task, and
+// The column `~column` gives each action (D357 (c)), all on one task, and
 // each call on its own only when that panics, as `explore` checks a state:
 // `None` for every action without `~column`, and for one it panics on,
 // which keeps its column; with the first such action and the panic's
@@ -1100,7 +1100,7 @@ let columnsGiven = (
 }
 
 // What follows a count of rules broken or witnesses not reached when
-// `~expect` matched `met` of those `failed` (D342 (a2)): ", as expected"
+// `~expect` matched `met` of those `failed` (D357 (a2)): ", as expected"
 // when it matched all of them, " (1 as expected)" when only some.
 let asExpected = (failed: int, met: int): string =>
   if met == 0 {
@@ -1255,14 +1255,14 @@ let tryAgain = (
   switch keyed {
   | Some(f) =>
     for i in 0 to n - 1 {
-      switch guarded(f, w.visits[i].state, safe) {
+      switch guarded(f, w.visits->Array.unsafeGet(i).state, safe) {
       | Ok(key) => index->Map.set(key, i)
       | Error(_) => ()
       }
     }
   | None =>
     if links {
-      for i in 0 to n - 1 { index->Map.set(w.visits[i].state, i) }
+      for i in 0 to n - 1 { index->Map.set(w.visits->Array.unsafeGet(i).state, i) }
     }
   }
   let texts = status->Option.isSome
@@ -1275,7 +1275,7 @@ let tryAgain = (
   let mut meant: Map.t<string, string> = Map.make()
   for i in 0 to n - 1 {
     first->Array.push(action->Array.length)
-    let here: visit<'s> = w.visits[i]
+    let here: visit<'s> = w.visits->Array.unsafeGet(i)
     let deep = switch w.maxDepth {
     | Some(d) => here.depth >= d
     | None => false
@@ -1296,7 +1296,7 @@ let tryAgain = (
     if inside {
       expanded[i] = true
       for ai in 0 to w.actions->Array.length - 1 {
-        let a = w.actions[ai]
+        let a = w.actions->Array.unsafeGet(ai)
         let tried = if safe {
           switch isolated(() => attempt(w, here.state, a)) {
           | Ok(r) => Some(r)
@@ -1314,7 +1314,7 @@ let tryAgain = (
             switch guarded(f, next, safe) {
             | Ok(key) => {
               j = index->Map.get(key)->Option.getOr(-2)
-              merged->Array.push(j >= 0 && next != w.visits[j].state)
+              merged->Array.push(j >= 0 && next != w.visits->Array.unsafeGet(j).state)
             }
             | Error(_) => {
               j = -3
@@ -1371,7 +1371,7 @@ let tryAgain = (
 // Whether the step `e` of `g` reached a state other than the visit it is
 // linked to, which then only has its key (see `graph`).
 let mergedAt = (g: graph, e: int): bool =>
-  g.merged->Array.length > 0 && g.merged[e]
+  g.merged->Array.length > 0 && g.merged->Array.unsafeGet(e)
 
 // The steps of `w`, tried again as `tryAgain` says: first all on one task,
 // and only when that panics, each call on its own.
@@ -1394,18 +1394,18 @@ let backOf = (g: graph): back => {
   let n = g.expanded->Array.length
   let mut start = Array.make(n + 1, 0)
   for e in 0 to g.dest->Array.length - 1 {
-    let j = g.dest[e]
-    if j >= 0 { start[j + 1] = start[j + 1] + 1 }
+    let j = g.dest->Array.unsafeGet(e)
+    if j >= 0 { start[j + 1] = start->Array.unsafeGet(j + 1) + 1 }
   }
-  for j in 0 to n - 1 { start[j + 1] = start[j + 1] + start[j] }
+  for j in 0 to n - 1 { start[j + 1] = start->Array.unsafeGet(j + 1) + start->Array.unsafeGet(j) }
   let mut fill = start->Array.slice(0, n)
-  let mut from = Array.make(start[n], 0)
+  let mut from = Array.make(start->Array.unsafeGet(n), 0)
   for i in 0 to n - 1 {
-    for e in g.first[i] to g.first[i + 1] - 1 {
-      let j = g.dest[e]
+    for e in g.first->Array.unsafeGet(i) to g.first->Array.unsafeGet(i + 1) - 1 {
+      let j = g.dest->Array.unsafeGet(e)
       if j >= 0 {
-        from[fill[j]] = i
-        fill[j] = fill[j] + 1
+        from[fill->Array.unsafeGet(j)] = i
+        fill[j] = fill->Array.unsafeGet(j) + 1
       }
     }
   }
@@ -1422,10 +1422,10 @@ let stuck = (g: graph, b: back, goal: array<bool>): int => {
   let mut good = Array.make(n, false)
   let mut queue = []
   for i in 0 to n - 1 {
-    let mut able = goal[i] || !g.expanded[i]
+    let mut able = goal->Array.unsafeGet(i) || !g.expanded->Array.unsafeGet(i)
     if !able {
-      for e in g.first[i] to g.first[i + 1] - 1 {
-        if g.dest[e] == -2 { able = true }
+      for e in g.first->Array.unsafeGet(i) to g.first->Array.unsafeGet(i + 1) - 1 {
+        if g.dest->Array.unsafeGet(e) == -2 { able = true }
       }
     }
     if able {
@@ -1435,10 +1435,10 @@ let stuck = (g: graph, b: back, goal: array<bool>): int => {
   }
   let mut k = 0
   while k < queue->Array.length {
-    let j = queue[k]
-    for x in b.start[j] to b.start[j + 1] - 1 {
-      let i = b.from[x]
-      if !good[i] {
+    let j = queue->Array.unsafeGet(k)
+    for x in b.start->Array.unsafeGet(j) to b.start->Array.unsafeGet(j + 1) - 1 {
+      let i = b.from->Array.unsafeGet(x)
+      if !good->Array.unsafeGet(i) {
         good[i] = true
         queue->Array.push(i)
       }
@@ -1460,7 +1460,7 @@ let goals = (
   let n = visits->Array.length
   let all = (): array<bool> => {
     let mut out = Array.make(n, false)
-    for i in 0 to n - 1 { out[i] = want(visits[i].state) }
+    for i in 0 to n - 1 { out[i] = want(visits->Array.unsafeGet(i).state) }
     out
   }
   switch isolated(all) {
@@ -1468,7 +1468,7 @@ let goals = (
   | Error(_) => {
     let mut out = Array.make(n, false)
     for i in 0 to n - 1 {
-      switch isolated(() => want(visits[i].state)) {
+      switch isolated(() => want(visits->Array.unsafeGet(i).state)) {
       | Ok(v) => out[i] = v
       | Error(e) => return Error((i, e))
       }
@@ -1530,7 +1530,7 @@ let shownOf = (text: string): shown => {
 
 // The characters of `s` from `start` up to `stop`, not included.
 let part = (s: shown, start: int, stop: int): string =>
-  s.text->String.slice(s.bytes[start], s.bytes[stop])
+  s.text->String.unsafeSlice(s.bytes->Array.unsafeGet(start), s.bytes->Array.unsafeGet(stop))
 
 let isNameChar = (c: char): bool =>
   c >= 'a' && c <= 'z'
@@ -1543,7 +1543,7 @@ let looking = (s: shown, at: int, want: string): bool => {
   let cs = want->String.chars
   if at + cs->Array.length > s.chars->Array.length { return false }
   for k in 0 to cs->Array.length - 1 {
-    if s.chars[at + k] != cs[k] { return false }
+    if s.chars->Array.unsafeGet(at + k) != cs->Array.unsafeGet(k) { return false }
   }
   true
 }
@@ -1551,11 +1551,11 @@ let looking = (s: shown, at: int, want: string): bool => {
 // Past the closing quote of the string or character whose opening quote
 // is at `at`.
 let quotedEnd = (s: shown, at: int): option<int> => {
-  let quote = s.chars[at]
+  let quote = s.chars->Array.unsafeGet(at)
   let n = s.chars->Array.length
   let mut i = at + 1
   while i < n {
-    let c = s.chars[i]
+    let c = s.chars->Array.unsafeGet(i)
     if c == '\\' {
       i = i + 2
     } else if c == quote {
@@ -1581,16 +1581,16 @@ let constructorPath = (text: string): string => {
   let mut names = []
   let mut i = 0
   while i < n {
-    let c = s.chars[i]
+    let c = s.chars->Array.unsafeGet(i)
     if c == '"' || Char.codePoint(c) == 39 {
       i = quotedEnd(s, i)->Option.getOr(n)
     } else if isNameChar(c) {
       let start = i
       let mut dotted = false
       while i < n
-        && (isNameChar(s.chars[i])
-          || s.chars[i] == '.' && i + 1 < n && isNameChar(s.chars[i + 1])) {
-        if s.chars[i] == '.' { dotted = true }
+        && (isNameChar(s.chars->Array.unsafeGet(i))
+          || s.chars->Array.unsafeGet(i) == '.' && i + 1 < n && isNameChar(s.chars->Array.unsafeGet(i + 1))) {
+        if s.chars->Array.unsafeGet(i) == '.' { dotted = true }
         i = i + 1
       }
       let name = part(s, start, i)
@@ -1613,17 +1613,17 @@ let constructorPath = (text: string): string => {
 }
 
 // The last constructor of an action's constructor path, what the screen
-// map names a move by (D343 (c)): `Browser("s1", OnSession(Login(7)))` is
+// map names a move by (D358 (c)): `Browser("s1", OnSession(Login(7)))` is
 // `Login`.
 pub(package) let lastConstructor = (text: string): string => {
   let path = constructorPath(text)->String.split(" ")
-  path[path->Array.length - 1]
+  path->Array.unsafeGet(path->Array.length - 1)
 }
 
 // What a constructor applied to `args` is: `Map.fromEntries` and
 // `Set.fromArray` are how `Show` writes a `Map` and a `Set`.
 let applied = (name: string, text: string, args: array<shape>): shape => {
-  let one = if args->Array.length == 1 { Some(args[0]) } else { None }
+  let one = if args->Array.length == 1 { Some(args->Array.unsafeGet(0)) } else { None }
   switch one {
   | Some(ShowArray(_, items)) if name == "Set.fromArray" => ShowSet(text, items)
   | Some(ShowArray(_, items)) if name == "Map.fromEntries" => {
@@ -1631,7 +1631,7 @@ let applied = (name: string, text: string, args: array<shape>): shape => {
     for item in items {
       switch item {
       | ShowTuple(_, kv) if kv->Array.length == 2 =>
-        entries->Array.push((kv[0], kv[1]))
+        entries->Array.push((kv->Array.unsafeGet(0), kv->Array.unsafeGet(1)))
       | _ => return ShowVariant(text, name, args)
       }
     }
@@ -1646,11 +1646,11 @@ let applied = (name: string, text: string, args: array<shape>): shape => {
 let rec readShape = (s: shown, at: int, depth: int): option<(shape, int)> => {
   let n = s.chars->Array.length
   if at >= n || depth > 100 { return None }
-  let c = s.chars[at]
+  let c = s.chars->Array.unsafeGet(at)
   if c == '{' {
     readRecord(s, at, depth + 1)
   } else if c == '(' {
-    if at + 1 < n && s.chars[at + 1] == ')' {
+    if at + 1 < n && s.chars->Array.unsafeGet(at + 1) == ')' {
       return Some((ShowAtom("()"), at + 2))
     }
     let Some((items, after)) = readList(s, at + 1, ')', depth + 1) else {
@@ -1667,16 +1667,16 @@ let rec readShape = (s: shown, at: int, depth: int): option<(shape, int)> => {
     Some((ShowAtom(part(s, at, after)), after))
   } else if c == '<' {
     let mut i = at + 1
-    while i < n && isNameChar(s.chars[i]) { i = i + 1 }
-    if i == at + 1 || i >= n || s.chars[i] != '>' { return None }
+    while i < n && isNameChar(s.chars->Array.unsafeGet(i)) { i = i + 1 }
+    if i == at + 1 || i >= n || s.chars->Array.unsafeGet(i) != '>' { return None }
     Some((ShowAtom(part(s, at, i + 1)), i + 1))
   } else if c == '-' || c >= '0' && c <= '9' {
     let mut i = at + 1
     while i < n {
-      let d = s.chars[i]
+      let d = s.chars->Array.unsafeGet(i)
       let exponent =
         (d == '-' || d == '+')
-          && (s.chars[i - 1] == 'e' || s.chars[i - 1] == 'E')
+          && (s.chars->Array.unsafeGet(i - 1) == 'e' || s.chars->Array.unsafeGet(i - 1) == 'E')
       if !(isNameChar(d) || d == '.' || exponent) { break }
       i = i + 1
     }
@@ -1684,12 +1684,12 @@ let rec readShape = (s: shown, at: int, depth: int): option<(shape, int)> => {
   } else if isNameChar(c) {
     let mut i = at + 1
     while i < n
-      && (isNameChar(s.chars[i])
-        || s.chars[i] == '.' && i + 1 < n && isNameChar(s.chars[i + 1])) {
+      && (isNameChar(s.chars->Array.unsafeGet(i))
+        || s.chars->Array.unsafeGet(i) == '.' && i + 1 < n && isNameChar(s.chars->Array.unsafeGet(i + 1))) {
       i = i + 1
     }
     let name = part(s, at, i)
-    if i < n && s.chars[i] == '(' {
+    if i < n && s.chars->Array.unsafeGet(i) == '(' {
       if c < 'A' || c > 'Z' { return None }
       let Some((args, after)) = readList(s, i + 1, ')', depth + 1) else {
         return None
@@ -1711,12 +1711,12 @@ and readList = (
   // The values from `at` up to `close`, apart by `, `.
   let n = s.chars->Array.length
   let mut items = []
-  if at < n && s.chars[at] == close { return Some((items, at + 1)) }
+  if at < n && s.chars->Array.unsafeGet(at) == close { return Some((items, at + 1)) }
   let mut i = at
   while true {
     let Some((item, after)) = readShape(s, i, depth) else { return None }
     items->Array.push(item)
-    if after < n && s.chars[after] == close { return Some((items, after + 1)) }
+    if after < n && s.chars->Array.unsafeGet(after) == close { return Some((items, after + 1)) }
     if !looking(s, after, ", ") { return None }
     i = after + 2
   }
@@ -1729,12 +1729,12 @@ and readRecord = (s: shown, at: int, depth: int): option<(shape, int)> => {
   let mut i = at + 1
   while true {
     let start = i
-    while i < n && isNameChar(s.chars[i]) { i = i + 1 }
+    while i < n && isNameChar(s.chars->Array.unsafeGet(i)) { i = i + 1 }
     if i == start || !looking(s, i, ": ") { return None }
     let name = part(s, start, i)
     let Some((value, after)) = readShape(s, i + 2, depth) else { return None }
     fields->Array.push((name, value))
-    if after < n && s.chars[after] == '}' {
+    if after < n && s.chars->Array.unsafeGet(after) == '}' {
       return Some((ShowRecord(part(s, at, after + 1), fields), after + 1))
     }
     if !looking(s, after, ", ") { return None }
@@ -1764,8 +1764,8 @@ let cut = (text: string, most: int): string => {
   let cs = flat->String.chars
   if cs->Array.length <= most { return flat }
   let mut bytes = 0
-  for k in 0 to most - 4 { bytes = bytes + utf8Length(cs[k]) }
-  `${flat->String.slice(0, bytes)}...`
+  for k in 0 to most - 4 { bytes = bytes + utf8Length(cs->Array.unsafeGet(k)) }
+  `${flat->String.unsafeSlice(0, bytes)}...`
 }
 
 // `text` from its `k`-th character, with `...` for what was left out.
@@ -1775,8 +1775,8 @@ let fromChar = (text: string, k: int): string =>
   } else {
     let cs = text->String.chars
     let mut bytes = 0
-    for i in 0 to k - 1 { bytes = bytes + utf8Length(cs[i]) }
-    `...${text->String.slice(bytes, String.length(text))}`
+    for i in 0 to k - 1 { bytes = bytes + utf8Length(cs->Array.unsafeGet(i)) }
+    `...${text->String.unsafeSlice(bytes, String.length(text))}`
   }
 
 // `old → new`, each cut; two long texts that differ only past where they
@@ -1789,7 +1789,7 @@ let changedText = (old: string, new: string): string => {
     return `${old} → ${new}`
   }
   let mut d = 0
-  while d < a->Array.length && d < b->Array.length && a[d] == b[d] { d = d + 1 }
+  while d < a->Array.length && d < b->Array.length && a->Array.unsafeGet(d) == b->Array.unsafeGet(d) { d = d + 1 }
   let skip = if d > longestValue - 15 { d - 20 } else { 0 }
   let shownOld = cut(fromChar(old, skip), longestValue)
   `${shownOld} → ${cut(fromChar(new, skip), longestValue)}`
@@ -1814,8 +1814,8 @@ let sameNames = (
 ): bool => {
   if a->Array.length != b->Array.length { return false }
   for k in 0 to a->Array.length - 1 {
-    let (x, _) = a[k]
-    let (y, _) = b[k]
+    let (x, _) = a->Array.unsafeGet(k)
+    let (y, _) = b->Array.unsafeGet(k)
     if x != y { return false }
   }
   true
@@ -1854,15 +1854,15 @@ let rec diffShape = (
   switch (a, b) {
   | (ShowRecord(_, fa), ShowRecord(_, fb)) if sameNames(fa, fb) => {
     for k in 0 to fa->Array.length - 1 {
-      let (name, va) = fa[k]
-      let (_, vb) = fb[k]
+      let (name, va) = fa->Array.unsafeGet(k)
+      let (_, vb) = fb->Array.unsafeGet(k)
       out = diffShape(inside(path, name), va, vb, out)
     }
     out
   }
   | (ShowTuple(_, xa), ShowTuple(_, xb)) if sameLength(xa, xb) => {
     for k in 0 to xa->Array.length - 1 {
-      out = diffShape(`${path}.${k}`, xa[k], xb[k], out)
+      out = diffShape(`${path}.${k}`, xa->Array.unsafeGet(k), xb->Array.unsafeGet(k), out)
     }
     out
   }
@@ -1880,10 +1880,10 @@ let rec diffShape = (
     && charCount(ta) + charCount(tb) > longestValue => {
     let here = inside(path, na)
     if xa->Array.length == 1 {
-      diffShape(here, xa[0], xb[0], out)
+      diffShape(here, xa->Array.unsafeGet(0), xb->Array.unsafeGet(0), out)
     } else {
       for k in 0 to xa->Array.length - 1 {
-        out = diffShape(`${here}.${k}`, xa[k], xb[k], out)
+        out = diffShape(`${here}.${k}`, xa->Array.unsafeGet(k), xb->Array.unsafeGet(k), out)
       }
       out
     }
@@ -1909,9 +1909,9 @@ and diffArray = (
   let n = ta->Array.length
   let m = tb->Array.length
   let mut p = 0
-  while p < n && p < m && ta[p] == tb[p] { p = p + 1 }
+  while p < n && p < m && ta->Array.unsafeGet(p) == tb->Array.unsafeGet(p) { p = p + 1 }
   let mut q = 0
-  while q < n - p && q < m - p && ta[n - 1 - q] == tb[m - 1 - q] { q = q + 1 }
+  while q < n - p && q < m - p && ta->Array.unsafeGet(n - 1 - q) == tb->Array.unsafeGet(m - 1 - q) { q = q + 1 }
   // The elements kept in the middle, by a longest common subsequence when
   // it is small enough to work out.
   let an = n - p - q
@@ -1924,12 +1924,12 @@ and diffArray = (
     while i >= 0 {
       let mut j = bm - 1
       while j >= 0 {
-        longest[i * w + j] = if ta[p + i] == tb[p + j] {
-          longest[(i + 1) * w + j + 1] + 1
-        } else if longest[(i + 1) * w + j] >= longest[i * w + j + 1] {
-          longest[(i + 1) * w + j]
+        longest[i * w + j] = if ta->Array.unsafeGet(p + i) == tb->Array.unsafeGet(p + j) {
+          longest->Array.unsafeGet((i + 1) * w + j + 1) + 1
+        } else if longest->Array.unsafeGet((i + 1) * w + j) >= longest->Array.unsafeGet(i * w + j + 1) {
+          longest->Array.unsafeGet((i + 1) * w + j)
         } else {
-          longest[i * w + j + 1]
+          longest->Array.unsafeGet(i * w + j + 1)
         }
         j = j - 1
       }
@@ -1938,11 +1938,11 @@ and diffArray = (
     let mut i = 0
     let mut j = 0
     while i < an && j < bm {
-      if ta[p + i] == tb[p + j] {
+      if ta->Array.unsafeGet(p + i) == tb->Array.unsafeGet(p + j) {
         kept->Array.push((p + i, p + j))
         i = i + 1
         j = j + 1
-      } else if longest[(i + 1) * w + j] >= longest[i * w + j + 1] {
+      } else if longest->Array.unsafeGet((i + 1) * w + j) >= longest->Array.unsafeGet(i * w + j + 1) {
         i = i + 1
       } else {
         j = j + 1
@@ -1957,11 +1957,11 @@ and diffArray = (
   for (ki, kj) in kept {
     if ki - i == kj - j {
       for k in 0 to ki - i - 1 {
-        out = diffShape(`${path}[${j + k}]`, xa[i + k], xb[j + k], out)
+        out = diffShape(`${path}[${j + k}]`, xa->Array.unsafeGet(i + k), xb->Array.unsafeGet(j + k), out)
       }
     } else {
-      for k in i to ki - 1 { lost->Array.push(ta[k]) }
-      for k in j to kj - 1 { gained->Array.push(tb[k]) }
+      for k in i to ki - 1 { lost->Array.push(ta->Array.unsafeGet(k)) }
+      for k in j to kj - 1 { gained->Array.push(tb->Array.unsafeGet(k)) }
     }
     i = ki + 1
     j = kj + 1
@@ -1978,7 +1978,7 @@ and diffMap = (
   let mut out = before
   let mut after: Map.t<string, int> = Map.make()
   for k in 0 to eb->Array.length - 1 {
-    let (key, _) = eb[k]
+    let (key, _) = eb->Array.unsafeGet(k)
     after->Map.set(shapeText(key), k)
   }
   let mut had: Set.t<string> = Set.make()
@@ -1988,7 +1988,7 @@ and diffMap = (
     let at = `${path}[${cut(kt, longestKey)}]`
     switch after->Map.get(kt) {
     | Some(k) => {
-      let (_, vb) = eb[k]
+      let (_, vb) = eb->Array.unsafeGet(k)
       out = diffShape(at, va, vb, out)
     }
     | None =>
@@ -2048,21 +2048,21 @@ let stepLines = (
   )
   let mut column = 0
   for i in 0 to n - 1 {
-    let width = charCount(heads[i])
-    if charCount(actions[i]) <= longestAction && width > column {
+    let width = charCount(heads->Array.unsafeGet(i))
+    if charCount(actions->Array.unsafeGet(i)) <= longestAction && width > column {
       column = width
     }
   }
   let hang = String.repeat(" ", 4 + digits + 2)
   let mut lines = []
   for i in 0 to n - 1 {
-    let line = `    ${heads[i]->String.padEnd(column, " ")}   ${changes[i]->Array.join(", ")}`
-    if charCount(actions[i]) <= longestAction
+    let line = `    ${heads->Array.unsafeGet(i)->String.padEnd(column, " ")}   ${changes->Array.unsafeGet(i)->Array.join(", ")}`
+    if charCount(actions->Array.unsafeGet(i)) <= longestAction
       && charCount(line) <= longestLine {
       lines->Array.push(line)
     } else {
-      lines->Array.push(`    ${heads[i]}`)
-      for c in changes[i] { lines->Array.push(`${hang}${c}`) }
+      lines->Array.push(`    ${heads->Array.unsafeGet(i)}`)
+      for c in changes->Array.unsafeGet(i) { lines->Array.push(`${hang}${c}`) }
     }
   }
   lines
@@ -2140,17 +2140,17 @@ let changesTo = (
   let mut i = at
   while i > 0 {
     chain->Array.unshift(i)
-    i = w.visits[i].parent
+    i = w.visits->Array.unsafeGet(i).parent
   }
   chain->Array.unshift(0)
   let mut out = []
   for j in 1 to chain->Array.length - 1 {
-    let before = w.visits[chain[j - 1]].state
-    out->Array.push(changesOf(before, w.visits[chain[j]].state))
+    let before = w.visits->Array.unsafeGet(chain->Array.unsafeGet(j - 1)).state
+    out->Array.push(changesOf(before, w.visits->Array.unsafeGet(chain->Array.unsafeGet(j)).state))
   }
   if via >= 0 {
-    let before = w.visits[at].state
-    let a = w.actions[via]
+    let before = w.visits->Array.unsafeGet(at).state
+    let a = w.actions->Array.unsafeGet(via)
     out->Array.push(switch isolated(() => attempt(w, before, a)) {
     | Ok(Ok(after)) => changesOf(before, after)
     | Ok(Error(e)) => [`rejected: ${e}`]
@@ -2169,19 +2169,19 @@ let mergedOf = (
   trace: array<string>,
 ): (string, string) where 's: Show, 's: Eq, 'e: Show => {
   let parts = f.detail->String.split("\n")
-  let stored = switch Int.parse(parts[0]) {
-  | Some(at) => `${w.visits[at].state}`
+  let stored = switch Int.parse(parts->Array.unsafeGet(0)) {
+  | Some(at) => `${w.visits->Array.unsafeGet(at).state}`
   | None => ""
   }
-  let a = w.actions[f.via]
-  let state = switch isolated(() => attempt(w, w.visits[f.at].state, a)) {
+  let a = w.actions->Array.unsafeGet(f.via)
+  let state = switch isolated(() => attempt(w, w.visits->Array.unsafeGet(f.at).state, a)) {
   | Ok(Ok(after)) => `${after}`
   | _ => ""
   }
   let n = trace->Array.length
-  let who = parts[1]
-  let here = parts[2]
-  let there = parts[3]
+  let who = parts->Array.unsafeGet(1)
+  let here = parts->Array.unsafeGet(2)
+  let there = parts->Array.unsafeGet(3)
   let head = `~symmetry gives one key to states that ${who} tells apart: ${who} ${here} in the state after ${stepsText(n)}, and ${there} in the state stored for its key, found first. Give such states different keys: a key may only rename ids that step, the rules, ~within, ~status and ~actions treat alike, and must keep the rest of the state:`
   let mut lines = [head]
   for line in stepLines(trace, changesTo(w, f.at, f.via)) {
@@ -2240,7 +2240,7 @@ let finish = (
   for (ai, a) in actions->Array.entries {
     let name = constructor(`${a}`)
     if !names->Array.includes(name) { names->Array.push(name) }
-    if run.accepted[ai] { taken->Set.add(name) }
+    if run.accepted->Array.unsafeGet(ai) { taken->Set.add(name) }
   }
   let bounds: bounds = {
     states: run.visits->Array.length,
@@ -2274,7 +2274,7 @@ let finish = (
     let b = backOf(g)
     reachRules = m.alwaysReach->Array.length
     for k in 0 to m.alwaysReach->Array.length - 1 {
-      let (name, want) = m.alwaysReach[k]
+      let (name, want) = m.alwaysReach->Array.unsafeGet(k)
       switch goals(run.visits, want) {
       | Ok(goal) => {
         let at = stuck(g, b, goal)
@@ -2321,7 +2321,7 @@ let finish = (
     let (state, merged) = if f.kind == Symmetry {
       mergedOf(w, f, trace)
     } else if f.at >= 0 {
-      (`${run.visits[f.at].state}`, "")
+      (`${run.visits->Array.unsafeGet(f.at).state}`, "")
     } else {
       ("", "")
     }
@@ -2365,7 +2365,7 @@ let finish = (
     }
     switch same {
     | Some(at) =>
-      if n < problems[at].steps {
+      if n < problems->Array.unsafeGet(at).steps {
         problems[at] = q
         foundAt[at] = (f.at, f.via)
       }
@@ -2382,7 +2382,7 @@ let finish = (
   for (k, (name, _)) in m.reach->Array.entries {
     witnessNames->Array.push(name)
     witnessKinds->Array.push("reach")
-    if run.pending.reach[k] {
+    if run.pending.reach->Array.unsafeGet(k) {
       let message = `witness "${name}" is never reached: it is false in ${covered}`
       problems->Array.push(noState(name, Reach, message))
       foundAt->Array.push((-1, -1))
@@ -2391,7 +2391,7 @@ let finish = (
   for (k, (name, _)) in m.reachMove->Array.entries {
     witnessNames->Array.push(name)
     witnessKinds->Array.push("reachMove")
-    if run.pending.reachMove[k] {
+    if run.pending.reachMove->Array.unsafeGet(k) {
       let message = `witness "${name}" never happens: it is false for every step from ${covered}`
       problems->Array.push(noState(name, ReachMove, message))
       foundAt->Array.push((-1, -1))
@@ -2399,7 +2399,7 @@ let finish = (
   }
   // A run that expects problems is one with a planted bug, often cut
   // short at its deepest problem, and reaching every action is the fixed
-  // design's check (D344 (C)). An empty `~expect` expects none.
+  // design's check (D359 (C)). An empty `~expect` expects none.
   let planted = expect->Option.getOr([])->Array.length > 0
   if sampled->Option.isNone && !planted {
     for name in bounds.neverAccepted {
@@ -2434,7 +2434,7 @@ let finish = (
     ruleNames->Array.push(name)
     ruleKinds->Array.push("alwaysReach")
   }
-  // `~expect` (D342 (a)): a problem a pair matches by name and steps is
+  // `~expect` (D357 (a)): a problem a pair matches by name and steps is
   // left out of `problems`, and a pair that matches none is a problem of
   // its own, which takes the place of a problem of its name, if any.
   let pairs = expect->Option.getOr([])
@@ -2457,40 +2457,40 @@ let finish = (
       pairs
       ->Array.entries
       ->Array.findIndex(
-        ((j, (name, n))) => !used[j] && name == p.rule && n == p.steps,
+        ((j, (name, n))) => !used->Array.unsafeGet(j) && name == p.rule && n == p.steps,
       )
     let named =
       pairs
       ->Array.entries
-      ->Array.findIndex(((j, (name, _))) => !used[j] && name == p.rule)
+      ->Array.findIndex(((j, (name, _))) => !used->Array.unsafeGet(j) && name == p.rule)
     switch (exact, named) {
     | (Some(j), _) => {
       used[j] = true
       let q = {...p, message: markedExpected(p.message)}
       met->Array.push(q)
-      metAt->Array.push(foundAt[k])
+      metAt->Array.push(foundAt->Array.unsafeGet(k))
       printed->Array.push(q.message)
     }
     | (None, Some(j)) => {
       used[j] = true
-      let (name, n) = pairs[j]
+      let (name, n) = pairs->Array.unsafeGet(j)
       let message = `${wanted(name, n)}, but ${p.message}`
       kept
       ->Array.push(
         problemOf(name, Expected, p.steps, p.trace, p.state, message),
       )
-      keptAt->Array.push(foundAt[k])
+      keptAt->Array.push(foundAt->Array.unsafeGet(k))
       printed->Array.push(message)
     }
     | (None, None) => {
       kept->Array.push(p)
-      keptAt->Array.push(foundAt[k])
+      keptAt->Array.push(foundAt->Array.unsafeGet(k))
       printed->Array.push(p.message)
     }
     }
   }
   for (j, (name, n)) in pairs->Array.entries {
-    if !used[j] {
+    if !used->Array.unsafeGet(j) {
       let but = if name == "step" {
         "did not"
       } else if witnessNames->Array.includes(name) {
@@ -2718,17 +2718,17 @@ let absorb = (
   let mut out = found
   let mut from = sources
   for k in o.broken {
-    if q.always[k] {
+    if q.always->Array.unsafeGet(k) {
       q.always[k] = false
-      let (rule, _) = m.always[k]
+      let (rule, _) = m.always->Array.unsafeGet(k)
       out->Array.push(finding(rule, Always, i, -1, ""))
       from->Array.push((InAlways, k))
     }
   }
   for (k, ai, detail) in o.brokenMoves {
-    if q.moves[k] {
+    if q.moves->Array.unsafeGet(k) {
       q.moves[k] = false
-      let (rule, _) = m.moves[k]
+      let (rule, _) = m.moves->Array.unsafeGet(k)
       out->Array.push(finding(rule, Move, i, ai, detail))
       from->Array.push((InMoves, k))
     }
@@ -2736,8 +2736,8 @@ let absorb = (
   for (src, k, ai, detail) in o.panics {
     let rule = sourceName(m, src, k)
     let stillOpen = switch src {
-    | InAlways => q.always[k]
-    | InMoves => q.moves[k]
+    | InAlways => q.always->Array.unsafeGet(k)
+    | InMoves => q.moves->Array.unsafeGet(k)
     | _ => !out->Array.some(f => f.kind == Panic && f.rule == rule)
     }
     if stillOpen {
@@ -2759,7 +2759,7 @@ let chainLength = (visits: array<visit<'s>>, i: int): int => {
   let mut at = i
   while at > 0 {
     n = n + 1
-    at = visits[at].parent
+    at = visits->Array.unsafeGet(at).parent
   }
   n
 }
@@ -2794,7 +2794,7 @@ let hits = (
   let mut state = canonical(m, m.init)
   for x in 0 to seq->Array.length - 1 {
     if !inWorld(m, state) { return None }
-    switch m.step(state, m.actions[seq[x]]) {
+    switch m.step(state, m.actions->Array.unsafeGet(seq->Array.unsafeGet(x))) {
     | Ok(next) => state = canonical(m, next)
     | Error(_) => return None
     }
@@ -2803,34 +2803,34 @@ let hits = (
   if f.via >= 0 && !inWorld(m, last) { return None }
   switch f.kind {
   | Always => {
-    let (_, rule) = m.always[k]
+    let (_, rule) = m.always->Array.unsafeGet(k)
     if rule(last) { None } else { Some("") }
   }
   | Move => {
-    let a = m.actions[f.via]
+    let a = m.actions->Array.unsafeGet(f.via)
     let r = m.step(last, a)
-    let (_, rule) = m.moves[k]
+    let (_, rule) = m.moves->Array.unsafeGet(k)
     if rule(last, a, r) { None } else { Some(outcomeText(r)) }
   }
   | Panic => {
     let caught = switch src {
     | InAlways => {
-      let (_, rule) = m.always[k]
+      let (_, rule) = m.always->Array.unsafeGet(k)
       panicOf(() => rule(last))
     }
     | InWithin => panicOf(() => inWorld(m, last))
     | InStep => {
-      let a = m.actions[f.via]
+      let a = m.actions->Array.unsafeGet(f.via)
       panicOf(() => m.step(last, a))
     }
     | InMoves => {
-      let a = m.actions[f.via]
+      let a = m.actions->Array.unsafeGet(f.via)
       let r = m.step(last, a)
-      let (_, rule) = m.moves[k]
+      let (_, rule) = m.moves->Array.unsafeGet(k)
       panicOf(() => rule(last, a, r))
     }
     | InCanon =>
-      switch m.step(last, m.actions[f.via]) {
+      switch m.step(last, m.actions->Array.unsafeGet(f.via)) {
       | Ok(next) => panicOf(() => canonical(m, next))
       | Error(_) => None
       }
@@ -2861,7 +2861,7 @@ let withoutLoops = (
     at->Map.set(state, 0)
     let mut x = 0
     while !again && x < out->Array.length {
-      switch m.step(state, m.actions[out[x]]) {
+      switch m.step(state, m.actions->Array.unsafeGet(out->Array.unsafeGet(x))) {
       | Ok(next) => {
         state = canonical(m, next)
         switch at->Map.get(state) {
@@ -3032,9 +3032,9 @@ let wander = (
     let mut forced: option<array<int>> = None
     let mut target = -1
     while r >= runs && forced->Option.isNone && fi < found->Array.length {
-      let f = found[fi]
+      let f = found->Array.unsafeGet(fi)
       if f.at >= 0 {
-        let (src, k) = sources[fi]
+        let (src, k) = sources->Array.unsafeGet(fi)
         let (seq, detail) = shrunk(m, positionsTo(visits, f.at), f, src, k)
         found[fi] = finding(f.rule, f.kind, f.at, f.via, detail)
         forced = Some(seq)
@@ -3052,12 +3052,12 @@ let wander = (
     let mut j = 0
     let mut going = true
     while going {
-      if !inside[cur] || forced->Option.isNone && j >= most {
+      if !inside->Array.unsafeGet(cur) || forced->Option.isNone && j >= most {
         going = false
         continue
       }
-      if !expanded[cur] {
-        let here = visits[cur].state
+      if !expanded->Array.unsafeGet(cur) {
+        let here = visits->Array.unsafeGet(cur).state
         let quiet: todo = {
           always: [],
           moves: todo.moves,
@@ -3076,15 +3076,15 @@ let wander = (
         let mut by = []
         let mut at = []
         for x in 0 to o.moved->Array.length - 1 {
-          let ai = o.movedBy[x]
-          let next = o.moved[x]
+          let ai = o.movedBy->Array.unsafeGet(x)
+          let next = o.moved->Array.unsafeGet(x)
           accepted[ai] = true
           let v = switch index->Map.get(next) {
           | Some(v) => v
           | None => {
             let v = visits->Array.length
             index->Map.set(next, v)
-            let depth = visits[cur].depth + 1
+            let depth = visits->Array.unsafeGet(cur).depth + 1
             let seen: visit<'s> = {state: next, parent: cur, via: ai, depth}
             visits->Array.push(seen)
             inside->Array.push(true)
@@ -3111,16 +3111,16 @@ let wander = (
           continue
         }
       }
-      let choices = nextAt[cur]->Array.length
+      let choices = nextAt->Array.unsafeGet(cur)->Array.length
       if forced->Option.isSome {
         let next = if j < walk->Array.length {
-          nextBy[cur]->Array.indexOf(walk[j])
+          nextBy->Array.unsafeGet(cur)->Array.indexOf(walk->Array.unsafeGet(j))
         } else {
           None
         }
         switch next {
         | Some(x) => {
-          cur = nextAt[cur][x]
+          cur = nextAt->Array.unsafeGet(cur)->Array.unsafeGet(x)
           path->Array.push(cur)
           j = j + 1
         }
@@ -3130,7 +3130,7 @@ let wander = (
         going = false
       } else {
         random = nextRandom(random)
-        cur = nextAt[cur][randomBelow(random, choices)]
+        cur = nextAt->Array.unsafeGet(cur)->Array.unsafeGet(randomBelow(random, choices))
         j = j + 1
       }
     }
@@ -3138,22 +3138,22 @@ let wander = (
     // reaches in fewer steps than before, so that traces only get shorter.
     if target >= 0 {
       for x in 1 to path->Array.length - 1 {
-        let v = path[x]
-        let u = path[x - 1]
+        let v = path->Array.unsafeGet(x)
+        let u = path->Array.unsafeGet(x - 1)
         if chainLength(visits, u) + 1 < chainLength(visits, v) {
-          let was = visits[v]
+          let was = visits->Array.unsafeGet(v)
           let now: visit<'s> = {
             state: was.state,
             parent: u,
-            via: walk[x - 1],
+            via: walk->Array.unsafeGet(x - 1),
             depth: was.depth,
           }
           visits[v] = now
         }
       }
       if path->Array.length == walk->Array.length + 1 {
-        let f = found[target]
-        let last = path[path->Array.length - 1]
+        let f = found->Array.unsafeGet(target)
+        let last = path->Array.unsafeGet(path->Array.length - 1)
         found[target] = finding(f.rule, f.kind, last, f.via, f.detail)
       }
     }
@@ -3163,27 +3163,27 @@ let wander = (
   let total = visits->Array.length
   let mut order = []
   for i in 0 to total - 1 {
-    if expanded[i] { order->Array.push(i) }
+    if expanded->Array.unsafeGet(i) { order->Array.push(i) }
   }
   let cut = order->Array.length
   for i in 0 to total - 1 {
-    if !expanded[i] { order->Array.push(i) }
+    if !expanded->Array.unsafeGet(i) { order->Array.push(i) }
   }
   let mut moved = Array.make(total, 0)
-  for i in 0 to total - 1 { moved[order[i]] = i }
+  for i in 0 to total - 1 { moved[order->Array.unsafeGet(i)] = i }
   let mut out = []
   let mut levels = []
   for i in 0 to total - 1 {
-    let was = visits[order[i]]
-    let depth = chainLength(visits, order[i])
-    let parent = if was.parent < 0 { -1 } else { moved[was.parent] }
+    let was = visits->Array.unsafeGet(order->Array.unsafeGet(i))
+    let depth = chainLength(visits, order->Array.unsafeGet(i))
+    let parent = if was.parent < 0 { -1 } else { moved->Array.unsafeGet(was.parent) }
     let v: visit<'s> = {state: was.state, parent, via: was.via, depth}
     out->Array.push(v)
     while levels->Array.length <= depth { levels->Array.push(0) }
-    levels[depth] = levels[depth] + 1
+    levels[depth] = levels->Array.unsafeGet(depth) + 1
   }
   let placed = found->Array.map(f => {
-    let at = if f.at < 0 { -1 } else { moved[f.at] }
+    let at = if f.at < 0 { -1 } else { moved->Array.unsafeGet(f.at) }
     finding(f.rule, f.kind, at, f.via, f.detail)
   })
   let (rules, held) = ruleCount(m, p)
@@ -3352,7 +3352,7 @@ pub let replay = (
 ): result<'s, rejection<'s, 'a, 'e>> => {
   let mut state = init
   for i in 0 to actions->Array.length - 1 {
-    let a = actions[i]
+    let a = actions->Array.unsafeGet(i)
     switch step(state, a) {
     | Ok(next) => state = next
     | Error(error) => {
@@ -3419,9 +3419,9 @@ let rowsOf = (g: graph, each: array<string>): array<string> => {
     }
   }
   for e in 0 to g.dest->Array.length - 1 {
-    if g.dest[e] == -2 && !known->Set.has(g.text[e]) {
-      known->Set.add(g.text[e])
-      order->Array.push(g.text[e])
+    if g.dest->Array.unsafeGet(e) == -2 && !known->Set.has(g.text->Array.unsafeGet(e)) {
+      known->Set.add(g.text->Array.unsafeGet(e))
+      order->Array.push(g.text->Array.unsafeGet(e))
     }
   }
   order
@@ -3437,7 +3437,7 @@ let statusesOf = (
 ): (array<string>, array<string>) => {
   let mut each = []
   for i in 0 to w.visits->Array.length - 1 {
-    each->Array.push(status(w.visits[i].state))
+    each->Array.push(status(w.visits->Array.unsafeGet(i).state))
   }
   (each, rowsOf(g, each))
 }
@@ -3492,16 +3492,16 @@ let drawingFrom = (
   let w = r.world
   let n = w.visits->Array.length
   let mut each = []
-  for i in 0 to n - 1 { each->Array.push(status(w.visits[i].state)) }
+  for i in 0 to n - 1 { each->Array.push(status(w.visits->Array.unsafeGet(i).state)) }
   let mut text = steps.text
   for i in 0 to n - 1 {
-    for e in steps.first[i] to steps.first[i + 1] - 1 {
-      let d = steps.dest[e]
+    for e in steps.first->Array.unsafeGet(i) to steps.first->Array.unsafeGet(i + 1) - 1 {
+      let d = steps.dest->Array.unsafeGet(e)
       if d >= 0 && !mergedAt(steps, e) {
-        text[e] = each[d]
+        text[e] = each->Array.unsafeGet(d)
       } else if d >= 0 || d == -2 {
-        let a = w.actions[steps.action[e]]
-        switch attempt(w, w.visits[i].state, a) {
+        let a = w.actions->Array.unsafeGet(steps.action->Array.unsafeGet(e))
+        switch attempt(w, w.visits->Array.unsafeGet(i).state, a) {
         | Ok(next) => text[e] = status(next)
         | Error(_) => ()
         }
@@ -3545,12 +3545,12 @@ let drawingsOf = (
 let constructors = (actions: array<'a>): array<string> where 'a: Show => {
   let mut out = []
   for i in 0 to actions->Array.length - 1 {
-    out->Array.push(constructor(`${actions[i]}`))
+    out->Array.push(constructor(`${actions->Array.unsafeGet(i)}`))
   }
   out
 }
 
-// The group of each action: the column `~column` gave it (D342 (c)), else
+// The group of each action: the column `~column` gave it (D357 (c)), else
 // its constructor. The table of a status names its columns by it, and the
 // page's `## Actions` and the player's actions group by it.
 pub(package) let groupNames = (
@@ -3558,7 +3558,9 @@ pub(package) let groupNames = (
 ): array<string> where 'a: Show =>
   r.world.actions
   ->Array.entries
-  ->Array.map(((i, a)) => r.givenColumns[i]->Option.getOr(constructor(`${a}`)))
+  ->Array.map(((i, a)) =>
+    r.givenColumns->Array.unsafeGet(i)->Option.getOr(constructor(`${a}`))
+  )
 
 // Whether `~column` named an action's group.
 pub(package) let columned = (r: report<'s, 'a, 'e>): bool =>
@@ -3566,7 +3568,7 @@ pub(package) let columned = (r: report<'s, 'a, 'e>): bool =>
 
 // The name of each action's column in `by`: its group, or in a view the
 // column `~column` gave it, else its constructor path. A screen's are the
-// last constructor, whatever `~column` gives (D343 (c)).
+// last constructor, whatever `~column` gives (D358 (c)).
 let columnNames = (
   r: report<'s, 'a, 'e>,
   by: drawing,
@@ -3578,7 +3580,8 @@ let columnNames = (
     actions
     ->Array.entries
     ->Array.map(
-      ((i, a)) => r.givenColumns[i]->Option.getOr(constructorPath(`${a}`)),
+      ((i, a)) =>
+        r.givenColumns->Array.unsafeGet(i)->Option.getOr(constructorPath(`${a}`)),
     )
   } else {
     groupNames(r)
@@ -3614,7 +3617,7 @@ let meaningsOf = (
   | Some(by) => Some(by)
   | None =>
     if views->Array.length > 0 {
-      let (_, by) = views[0]
+      let (_, by) = views->Array.unsafeGet(0)
       Some(by)
     } else {
       None
@@ -3631,12 +3634,12 @@ let meaningsOf = (
       let mut firstAt: Map.t<string, int> = Map.make()
       let mut i = 0
       while i < each->Array.length && firstAt->Map.size < rows->Array.length {
-        if !firstAt->Map.has(each[i]) { firstAt->Map.set(each[i], i) }
+        if !firstAt->Map.has(each->Array.unsafeGet(i)) { firstAt->Map.set(each->Array.unsafeGet(i), i) }
         i = i + 1
       }
       for row in rows {
         let meaning = switch firstAt->Map.get(row) {
-        | Some(at) => meaningOf(f(w.visits[at].state))
+        | Some(at) => meaningOf(f(w.visits->Array.unsafeGet(at).state))
         | None => None
         }
         out->Array.push((row, meaning))
@@ -3657,7 +3660,7 @@ let meaningsOf = (
     for (i, name) in names->Array.entries {
       if !order->Array.includes(name) { order->Array.push(name) }
       if !meant->Map.has(name) {
-        switch meaningOf(f(w.actions[i])) {
+        switch meaningOf(f(w.actions->Array.unsafeGet(i))) {
         | Some(meaning) => meant->Map.set(name, meaning)
         | None => ()
         }
@@ -3674,9 +3677,9 @@ let meaningsOf = (
     let mut texts = []
     let mut seen: Set.t<string> = Set.make()
     for e in 0 to g.dest->Array.length - 1 {
-      if g.dest[e] == -1 && !seen->Set.has(g.text[e]) {
-        seen->Set.add(g.text[e])
-        texts->Array.push(g.text[e])
+      if g.dest->Array.unsafeGet(e) == -1 && !seen->Set.has(g.text->Array.unsafeGet(e)) {
+        seen->Set.add(g.text->Array.unsafeGet(e))
+        texts->Array.push(g.text->Array.unsafeGet(e))
       }
     }
     let sorted = texts->Array.toSorted(compare)
@@ -3796,53 +3799,53 @@ let cellsOf = (
   // The column of each action, or -1 for one `only` leaves out.
   let mut columnOf = []
   for i in 0 to names->Array.length - 1 {
-    if !kept(only, w.actions[i]) {
+    if !kept(only, w.actions->Array.unsafeGet(i)) {
       columnOf->Array.push(-1)
     } else {
-      switch columns->Array.indexOf(names[i]) {
+      switch columns->Array.indexOf(names->Array.unsafeGet(i)) {
       | Some(c) => columnOf->Array.push(c)
       | None => {
         columnOf->Array.push(columns->Array.length)
-        columns->Array.push(names[i])
+        columns->Array.push(names->Array.unsafeGet(i))
       }
       }
     }
   }
   let width = columns->Array.length
   let mut rowOf: Map.t<string, int> = Map.make()
-  for k in 0 to rows->Array.length - 1 { rowOf->Map.set(rows[k], k) }
+  for k in 0 to rows->Array.length - 1 { rowOf->Map.set(rows->Array.unsafeGet(k), k) }
   let none: array<string> = []
   let mut accepted = Array.make(rows->Array.length * width, none)
   let mut rejected = Array.make(rows->Array.length * width, none)
   let mut panicked = Array.make(rows->Array.length * width, false)
   for i in 0 to each->Array.length - 1 {
-    if g.expanded[i] {
-      let row = rowOf->Map.get(each[i])->Option.getOr(0)
-      for e in g.first[i] to g.first[i + 1] - 1 {
-        let c = columnOf[g.action[e]]
+    if g.expanded->Array.unsafeGet(i) {
+      let row = rowOf->Map.get(each->Array.unsafeGet(i))->Option.getOr(0)
+      for e in g.first->Array.unsafeGet(i) to g.first->Array.unsafeGet(i + 1) - 1 {
+        let c = columnOf->Array.unsafeGet(g.action->Array.unsafeGet(e))
         if c >= 0 {
           let k = row * width + c
-          let d = g.dest[e]
+          let d = g.dest->Array.unsafeGet(e)
           if view {
-            if (d >= 0 || d == -2) && g.text[e] != each[i] {
-              let mut here = accepted[k]
-              if !here->Array.includes(g.text[e]) {
-                here->Array.push(g.text[e])
+            if (d >= 0 || d == -2) && g.text->Array.unsafeGet(e) != each->Array.unsafeGet(i) {
+              let mut here = accepted->Array.unsafeGet(k)
+              if !here->Array.includes(g.text->Array.unsafeGet(e)) {
+                here->Array.push(g.text->Array.unsafeGet(e))
                 accepted[k] = here
               }
             }
           } else if d == -1 {
-            let mut here = rejected[k]
-            if !here->Array.includes(g.text[e]) {
-              here->Array.push(g.text[e])
+            let mut here = rejected->Array.unsafeGet(k)
+            if !here->Array.includes(g.text->Array.unsafeGet(e)) {
+              here->Array.push(g.text->Array.unsafeGet(e))
               rejected[k] = here
             }
           } else if d == -3 {
             panicked[k] = true
           } else {
-            let mut here = accepted[k]
-            if !here->Array.includes(g.text[e]) {
-              here->Array.push(g.text[e])
+            let mut here = accepted->Array.unsafeGet(k)
+            if !here->Array.includes(g.text->Array.unsafeGet(e)) {
+              here->Array.push(g.text->Array.unsafeGet(e))
               accepted[k] = here
             }
           }
@@ -3857,7 +3860,7 @@ let cellsOf = (
   for c in 0 to width - 1 {
     let mut moves = !view
     for k in 0 to height - 1 {
-      if accepted[k * width + c]->Array.length > 0 { moves = true }
+      if accepted->Array.unsafeGet(k * width + c)->Array.length > 0 { moves = true }
     }
     if moves { keep->Array.push(c) }
   }
@@ -3866,14 +3869,14 @@ let cellsOf = (
   let mut panics = []
   for k in 0 to height - 1 {
     for c in keep {
-      went->Array.push(accepted[k * width + c])
-      no->Array.push(rejected[k * width + c])
-      panics->Array.push(panicked[k * width + c])
+      went->Array.push(accepted->Array.unsafeGet(k * width + c))
+      no->Array.push(rejected->Array.unsafeGet(k * width + c))
+      panics->Array.push(panicked->Array.unsafeGet(k * width + c))
     }
   }
   let out: cells = {
     cellRows: rows,
-    cellColumns: keep->Array.map(c => columns[c]),
+    cellColumns: keep->Array.map(c => columns->Array.unsafeGet(c)),
     cellNames: names,
     cellTo: went,
     cellRejected: no,
@@ -3901,10 +3904,10 @@ let tableLines = (
     let mut texts = []
     for c in 0 to width - 1 {
       let at = k * width + c
-      let text = cellText(t.cellTo[at], t.cellRejected[at], t.cellPanicked[at])
+      let text = cellText(t.cellTo->Array.unsafeGet(at), t.cellRejected->Array.unsafeGet(at), t.cellPanicked->Array.unsafeGet(at))
       texts->Array.push(` ${text} |`)
     }
-    lines->Array.push(`| ${cell(rows[k])} |${texts->Array.join("")}`)
+    lines->Array.push(`| ${cell(rows->Array.unsafeGet(k))} |${texts->Array.join("")}`)
   }
   switch t.cellNote {
   | Some(note) => {
@@ -3963,18 +3966,18 @@ let diagramLines = (
   let mut expanded: Set.t<string> = Set.make()
   let mut unexpanded: Set.t<string> = Set.make()
   for i in 0 to each->Array.length - 1 {
-    let from = each[i]
-    if !g.expanded[i] {
+    let from = each->Array.unsafeGet(i)
+    if !g.expanded->Array.unsafeGet(i) {
       unexpanded->Set.add(from)
     } else {
       expanded->Set.add(from)
-      for e in g.first[i] to g.first[i + 1] - 1 {
-        let d = g.dest[e]
+      for e in g.first->Array.unsafeGet(i) to g.first->Array.unsafeGet(i + 1) - 1 {
+        let d = g.dest->Array.unsafeGet(e)
         if d >= 0 || d == -2 {
-          let after = g.text[e]
+          let after = g.text->Array.unsafeGet(e)
           if after != from { leaves->Set.add(from) }
           // A view draws no step that leaves it as it was (D267 (z)).
-          if kept(only, w.actions[g.action[e]]) && !(view && after == from) {
+          if kept(only, w.actions->Array.unsafeGet(g.action->Array.unsafeGet(e))) && !(view && after == from) {
             let key = `${from}\n${after}`
             let p = switch pairOf->Map.get(key) {
             | Some(p) => p
@@ -3986,8 +3989,8 @@ let diagramLines = (
               p
             }
             }
-            let name = names[g.action[e]]
-            let mut here = texts[p]
+            let name = names->Array.unsafeGet(g.action->Array.unsafeGet(e))
+            let mut here = texts->Array.unsafeGet(p)
             if !here->Array.includes(name) {
               here->Array.push(name)
               texts[p] = here
@@ -4002,14 +4005,14 @@ let diagramLines = (
   // The statuses drawn: the first, and each an arrow goes from or to.
   let mut drawn: Set.t<string> = Set.make()
   if rows->Array.length > 0 {
-    lines->Array.push(`  [*] --> ${rows[0]}`)
-    drawn->Set.add(rows[0])
+    lines->Array.push(`  [*] --> ${rows->Array.unsafeGet(0)}`)
+    drawn->Set.add(rows->Array.unsafeGet(0))
   }
   for p in 0 to pairs->Array.length - 1 {
-    let (from, into) = pairs[p]
+    let (from, into) = pairs->Array.unsafeGet(p)
     drawn->Set.add(from)
     drawn->Set.add(into)
-    lines->Array.push(`  ${from} --> ${into}: ${texts[p]->Array.join(", ")}`)
+    lines->Array.push(`  ${from} --> ${into}: ${texts->Array.unsafeGet(p)->Array.join(", ")}`)
   }
   for s in rows {
     let ends = expanded->Set.has(s) && !unexpanded->Set.has(s)
@@ -4049,11 +4052,11 @@ let uncovered = (
   i: int,
 ): int => {
   let mut found = -1
-  if i >= 0 && g.expanded[i] {
-    let mut e = g.first[i]
-    while found < 0 && e < g.first[i + 1] {
-      let d = g.dest[e]
-      let move = `${each[i]}\n${names[g.action[e]]}\n${g.text[e]}`
+  if i >= 0 && g.expanded->Array.unsafeGet(i) {
+    let mut e = g.first->Array.unsafeGet(i)
+    while found < 0 && e < g.first->Array.unsafeGet(i + 1) {
+      let d = g.dest->Array.unsafeGet(e)
+      let move = `${each->Array.unsafeGet(i)}\n${names->Array.unsafeGet(g.action->Array.unsafeGet(e))}\n${g.text->Array.unsafeGet(e)}`
       if (d >= 0 || d == -2) && left->Set.has(move) { found = e }
       e = e + 1
     }
@@ -4074,11 +4077,11 @@ let sequencesOf = (
   let n = each->Array.length
   let mut left: Set.t<string> = Set.make()
   for i in 0 to n - 1 {
-    if g.expanded[i] {
-      for e in g.first[i] to g.first[i + 1] - 1 {
-        let d = g.dest[e]
+    if g.expanded->Array.unsafeGet(i) {
+      for e in g.first->Array.unsafeGet(i) to g.first->Array.unsafeGet(i + 1) - 1 {
+        let d = g.dest->Array.unsafeGet(e)
         if d >= 0 || d == -2 {
-          left->Set.add(`${each[i]}\n${names[g.action[e]]}\n${g.text[e]}`)
+          left->Set.add(`${each->Array.unsafeGet(i)}\n${names->Array.unsafeGet(g.action->Array.unsafeGet(e))}\n${g.text->Array.unsafeGet(e)}`)
         }
       }
     }
@@ -4095,21 +4098,21 @@ let sequencesOf = (
     let mut taken = []
     let mut v = scan
     while v > 0 {
-      let here: visit<'s> = w.visits[v]
+      let here: visit<'s> = w.visits->Array.unsafeGet(v)
       taken->Array.unshift(here.via)
-      let move = `${each[here.parent]}\n${names[here.via]}\n${each[v]}`
+      let move = `${each->Array.unsafeGet(here.parent)}\n${names->Array.unsafeGet(here.via)}\n${each->Array.unsafeGet(v)}`
       let _ = left->Set.delete(move)
       v = here.parent
     }
     let mut at = scan
     let mut e = uncovered(g, each, names, left, at)
     while e >= 0 {
-      taken->Array.push(g.action[e])
+      taken->Array.push(g.action->Array.unsafeGet(e))
       let _ = left
-      ->Set.delete(`${each[at]}\n${names[g.action[e]]}\n${g.text[e]}`)
+      ->Set.delete(`${each->Array.unsafeGet(at)}\n${names->Array.unsafeGet(g.action->Array.unsafeGet(e))}\n${g.text->Array.unsafeGet(e)}`)
       // A step into the key of a visit that is another state ends the
       // sequence, so that it stays a run of `step` (`~symmetry`).
-      at = if mergedAt(g, e) { -1 } else { g.dest[e] }
+      at = if mergedAt(g, e) { -1 } else { g.dest->Array.unsafeGet(e) }
       e = uncovered(g, each, names, left, at)
     }
     out->Array.push(taken)
@@ -4135,7 +4138,7 @@ pub let paths = (
   ~status: option<'s => string>=?,
 ): array<array<'a>> where 's: Hash, 's: Eq, 'a: Show, 'e: Show => {
   let (_, sequences) = sequencesOf(r, statusFor(r, status, "paths"))
-  sequences->Array.map(taken => taken->Array.map(ai => r.world.actions[ai]))
+  sequences->Array.map(taken => taken->Array.map(ai => r.world.actions->Array.unsafeGet(ai)))
 }
 
 /**
@@ -4185,7 +4188,7 @@ let differenceOf = (
 ): difference where 's: Show, 's: Eq, 'a: Show, 'o: Show => {
   let n = taken->Array.length
   let mut changes = []
-  for k in 1 to n { changes->Array.push(changesOf(states[k - 1], states[k])) }
+  for k in 1 to n { changes->Array.push(changesOf(states->Array.unsafeGet(k - 1), states->Array.unsafeGet(k))) }
   let head = if !probe {
     `sequence ${sequence} differs at step ${n + 1}:`
   } else if n == 0 {
@@ -4211,7 +4214,7 @@ let differenceOf = (
     if found->Array.length == 0 && wantText == text {
       lines->Array.push("    they differ where Show writes nothing")
     } else if found->Array.length == 1 {
-      lines->Array.push(`    model → system: ${found[0]}`)
+      lines->Array.push(`    model → system: ${found->Array.unsafeGet(0)}`)
     } else if found->Array.length > 1 {
       lines->Array.push("    model → system:")
       for c in found { lines->Array.push(`      ${c}`) }
@@ -4223,7 +4226,7 @@ let differenceOf = (
   {
     steps: n,
     trace: taken,
-    state: `${states[n]}`,
+    state: `${states->Array.unsafeGet(n)}`,
     probe,
     action: `${a}`,
     model: wantText,
@@ -4322,20 +4325,20 @@ pub let follow = (
     let system = start()
     // The visit the model is in, or -2 for a state not stored.
     let mut v = 0
-    let mut state = w.visits[0].state
+    let mut state = w.visits->Array.unsafeGet(0).state
     let mut states = [state]
     let mut done = []
     let mut first: option<difference> = None
     let n = taken->Array.length
     let mut i = 0
     while first->Option.isNone && i <= n {
-      if v >= 0 && !probed[v] && g.expanded[v] {
+      if v >= 0 && !probed->Array.unsafeGet(v) && g.expanded->Array.unsafeGet(v) {
         probed[v] = true
         statesProbed = statesProbed + 1
-        let mut e = g.first[v]
-        while first->Option.isNone && e < g.first[v + 1] {
-          if g.dest[e] == -1 {
-            let a = w.actions[g.action[e]]
+        let mut e = g.first->Array.unsafeGet(v)
+        while first->Option.isNone && e < g.first->Array.unsafeGet(v + 1) {
+          if g.dest->Array.unsafeGet(e) == -1 {
+            let a = w.actions->Array.unsafeGet(g.action->Array.unsafeGet(e))
             rejected = rejected + 1
             switch send(system, a) {
             | None => ()
@@ -4353,8 +4356,8 @@ pub let follow = (
         }
       }
       if first->Option.isNone && i < n {
-        let ai = taken[i]
-        let a = w.actions[ai]
+        let ai = taken->Array.unsafeGet(i)
+        let a = w.actions->Array.unsafeGet(ai)
         let after = w.step(state, a)
         let want = expect(state, a, after)
         steps = steps + 1
@@ -4368,14 +4371,14 @@ pub let follow = (
         } else {
           // A step to a state only the key of a visit stands for
           // (`~symmetry`) is followed as one to a state not stored.
-          let next = if v >= 0 && g.expanded[v] {
-            let e = g.first[v] + ai
-            if mergedAt(g, e) { -2 } else { g.dest[e] }
+          let next = if v >= 0 && g.expanded->Array.unsafeGet(v) {
+            let e = g.first->Array.unsafeGet(v) + ai
+            if mergedAt(g, e) { -2 } else { g.dest->Array.unsafeGet(e) }
           } else {
             -2
           }
           if next >= 0 {
-            state = w.visits[next].state
+            state = w.visits->Array.unsafeGet(next).state
             v = next
           } else {
             switch after {
@@ -4633,16 +4636,16 @@ let problemName = (p: problem): string =>
 // is `Order`), as the compiler names it: the file's name, with its first
 // letter in upper case (D145).
 pub(package) let moduleAt = (at: string): string => {
-  let file = at->String.split(":")[0]
+  let file = at->String.split(":")->Array.unsafeGet(0)
   let parts = file->String.split("/")
-  let name = parts[parts->Array.length - 1]
+  let name = parts->Array.unsafeGet(parts->Array.length - 1)
   let stem = if name->String.endsWith(".test.hex") {
-    name->String.slice(0, String.length(name) - 9)
+    name->String.unsafeSlice(0, String.length(name) - 9)
   } else {
     name
   }
   let n = String.length(stem)
-  `${stem->String.slice(0, 1)->String.toUpperCase}${stem->String.slice(1, n)}`
+  `${stem->String.unsafeSlice(0, 1)->String.toUpperCase}${stem->String.unsafeSlice(1, n)}`
 }
 
 // A move: a status, an action constructor and a status, for a step
@@ -4662,13 +4665,13 @@ let movesOf = (
   let mut seen: Set.t<string> = Set.make()
   let mut out = []
   for i in 0 to each->Array.length - 1 {
-    if g.expanded[i] {
-      for e in g.first[i] to g.first[i + 1] - 1 {
-        let d = g.dest[e]
-        let moves = !by.drawingView || g.text[e] != each[i]
+    if g.expanded->Array.unsafeGet(i) {
+      for e in g.first->Array.unsafeGet(i) to g.first->Array.unsafeGet(i + 1) - 1 {
+        let d = g.dest->Array.unsafeGet(e)
+        let moves = !by.drawingView || g.text->Array.unsafeGet(e) != each->Array.unsafeGet(i)
         if (d >= 0 || d == -2) && moves {
-          let move = (each[i], names[g.action[e]], g.text[e])
-          let key = `${each[i]}\n${names[g.action[e]]}\n${g.text[e]}`
+          let move = (each->Array.unsafeGet(i), names->Array.unsafeGet(g.action->Array.unsafeGet(e)), g.text->Array.unsafeGet(e))
+          let key = `${each->Array.unsafeGet(i)}\n${names->Array.unsafeGet(g.action->Array.unsafeGet(e))}\n${g.text->Array.unsafeGet(e)}`
           if !seen->Set.has(key) {
             seen->Set.add(key)
             out->Array.push(move)
@@ -4698,8 +4701,8 @@ let jsonText = (text: string): string => {
     } else if c == '\t' {
       out = `${out}\\t`
     } else if code < 32 {
-      let high = hexDigits->String.slice(code / 16, code / 16 + 1)
-      let low = hexDigits->String.slice(code % 16, code % 16 + 1)
+      let high = hexDigits->String.unsafeSlice(code / 16, code / 16 + 1)
+      let low = hexDigits->String.unsafeSlice(code % 16, code % 16 + 1)
       out = `${out}\\u00${high}${low}`
     } else {
       out = `${out}${c}`
@@ -4800,7 +4803,7 @@ let checkJson = (
       jsonObject(
         [
           ("name", jsonText(rule)),
-          ("kind", jsonText(r.ruleKinds[k])),
+          ("kind", jsonText(r.ruleKinds->Array.unsafeGet(k))),
           ("holds", `${result == "holds"}`),
           ("result", jsonText(result)),
         ],
@@ -4815,7 +4818,7 @@ let checkJson = (
       jsonObject(
         [
           ("name", jsonText(witness)),
-          ("kind", jsonText(r.witnessKinds[k])),
+          ("kind", jsonText(r.witnessKinds->Array.unsafeGet(k))),
           ("reached", `${result == "reached"}`),
           ("result", jsonText(result)),
         ],
@@ -4903,10 +4906,10 @@ pub(package) let resultsOf = (
 ): array<(string, string, string)> => {
   let mut out = []
   for (k, name) in r.rules->Array.entries {
-    out->Array.push((name, r.ruleKinds[k], ruleResult(r, name)))
+    out->Array.push((name, r.ruleKinds->Array.unsafeGet(k), ruleResult(r, name)))
   }
   for (k, name) in r.witnesses->Array.entries {
-    out->Array.push((name, r.witnessKinds[k], witnessResult(r, name)))
+    out->Array.push((name, r.witnessKinds->Array.unsafeGet(k), witnessResult(r, name)))
   }
   out
 }
@@ -4929,7 +4932,7 @@ pub(package) let actionTexts = (
 // error when it rejects it, 2 and the message when it panics. `playNext`
 // has, for each action, the status after it when `step` accepts it and the
 // report has a status. `playViews` has the name and the status of each view
-// of `~views`, `playScreen` the screen `~screen` gives (D343 (c)), and
+// of `~views`, `playScreen` the screen `~screen` gives (D358 (c)), and
 // `playViewNext` for each view what `playNext` has for the
 // status (D267 (y)). `playStatusDoc` has the meaning `~statusDoc` gives the
 // state, `playActionDocs` the one `~actionDoc` gives each action, and
@@ -5054,11 +5057,11 @@ pub(package) let explored = (
     let mut nodes = []
     let mut edges = []
     for i in 0 to n - 1 {
-      let v = w.visits[i]
+      let v = w.visits->Array.unsafeGet(i)
       let via = if v.via < 0 {
         ""
       } else {
-        `${w.actions[v.via]}`
+        `${w.actions->Array.unsafeGet(v.via)}`
       }
       let status = switch r.givenStatus {
       | Some(f) => statusNow(f, v.state)
@@ -5070,22 +5073,22 @@ pub(package) let explored = (
         staticDepth: v.depth,
         staticParent: v.parent,
         staticVia: via,
-        staticExpanded: g.expanded[i],
+        staticExpanded: g.expanded->Array.unsafeGet(i),
       }
       nodes->Array.push(node)
-      if g.expanded[i] {
-        let mut e = g.first[i]
-        let upto = g.first[i + 1]
+      if g.expanded->Array.unsafeGet(i) {
+        let mut e = g.first->Array.unsafeGet(i)
+        let upto = g.first->Array.unsafeGet(i + 1)
         while e < upto {
           let detail = if e < g.text->Array.length {
-            g.text[e]
+            g.text->Array.unsafeGet(e)
           } else {
             ""
           }
           let edge: staticEdge = {
             staticFrom: i,
-            staticAction: `${w.actions[g.action[e]]}`,
-            staticDest: g.dest[e],
+            staticAction: `${w.actions->Array.unsafeGet(g.action->Array.unsafeGet(e))}`,
+            staticDest: g.dest->Array.unsafeGet(e),
             staticDetail: detail,
           }
           edges->Array.push(edge)
@@ -5112,12 +5115,12 @@ pub(package) let playAt = (
   let mut last: option<(int, 's, 's)> = None
   for i in 0 to trace->Array.length - 1 {
     if stop == None {
-      let ai = trace[i]
+      let ai = trace->Array.unsafeGet(i)
       if ai < 0 || ai >= n {
         let message = `there is no action ${ai}: ~actions has ${n}, numbered from 0`
         stop = Some((i + 1, message))
       } else {
-        let a = m.actions[ai]
+        let a = m.actions->Array.unsafeGet(ai)
         let before = state
         switch isolated(() => m.step(before, a)) {
         | Ok(Ok(after)) => {
@@ -5162,7 +5165,7 @@ pub(package) let playAt = (
   ->Array.map(((name, rule)) => (name, verdict(isolated(() => rule(now)))))
   let moves = switch last {
   | Some((ai, before, after)) => {
-    let a = m.actions[ai]
+    let a = m.actions->Array.unsafeGet(ai)
     m.moves
     ->Array.map(
       ((name, rule)) => (
@@ -5193,7 +5196,7 @@ pub(package) let playAt = (
       | None => None
       })
       for (k, (_, f)) in r.givenViews->Array.entries {
-        let mut here = viewNext[k]
+        let mut here = viewNext->Array.unsafeGet(k)
         here->Array.push(statusAfter(f, after))
         viewNext[k] = here
       }
@@ -5202,7 +5205,7 @@ pub(package) let playAt = (
       actions->Array.push((shown, 1, `${e}`))
       next->Array.push(None)
       for k in 0 to viewNext->Array.length - 1 {
-        let mut here = viewNext[k]
+        let mut here = viewNext->Array.unsafeGet(k)
         here->Array.push(None)
         viewNext[k] = here
       }
@@ -5211,7 +5214,7 @@ pub(package) let playAt = (
       actions->Array.push((shown, 2, e))
       next->Array.push(None)
       for k in 0 to viewNext->Array.length - 1 {
-        let mut here = viewNext[k]
+        let mut here = viewNext->Array.unsafeGet(k)
         here->Array.push(None)
         viewNext[k] = here
       }
@@ -5284,8 +5287,8 @@ let traceWith = (
   if via < 0 {
     (Some(before), None)
   } else {
-    let state = w.visits[at].state
-    let a = w.actions[via]
+    let state = w.visits->Array.unsafeGet(at).state
+    let a = w.actions->Array.unsafeGet(via)
     switch isolated(() => w.step(state, a)) {
     | Ok(Ok(_)) => (Some(before->Array.concat([via])), None)
     | _ => (Some(before), Some(`${a}`))
@@ -5310,9 +5313,9 @@ let kindText = (k: kind): string =>
 // The first line of a problem's message, without the colon before its
 // trace.
 let headline = (message: string): string => {
-  let first = message->String.split("\n")[0]
+  let first = message->String.split("\n")->Array.unsafeGet(0)
   if first->String.endsWith(":") {
-    first->String.slice(0, String.length(first) - 1)
+    first->String.unsafeSlice(0, String.length(first) - 1)
   } else {
     first
   }
@@ -5320,7 +5323,7 @@ let headline = (message: string): string => {
 
 // Whether the visit `i` was expanded, as `tryAgain` decides it.
 let expandedAt = (w: world<'s, 'a, 'e>, i: int): bool => {
-  let here = w.visits[i]
+  let here = w.visits->Array.unsafeGet(i)
   let deep = switch w.maxDepth {
   | Some(d) => here.depth >= d
   | None => false
@@ -5341,7 +5344,7 @@ let firstVisit = (w: world<'s, 'a, 'e>, want: 's => bool): int => {
   let mut found = -1
   let mut i = 0
   while found < 0 && i < w.visits->Array.length {
-    if want(w.visits[i].state) { found = i }
+    if want(w.visits->Array.unsafeGet(i).state) { found = i }
     i = i + 1
   }
   found
@@ -5357,10 +5360,10 @@ let firstStep = (
   let mut i = 0
   while found == (-1, -1) && i < w.visits->Array.length {
     if expandedAt(w, i) {
-      let state = w.visits[i].state
+      let state = w.visits->Array.unsafeGet(i).state
       let mut ai = 0
       while found == (-1, -1) && ai < w.actions->Array.length {
-        let a = w.actions[ai]
+        let a = w.actions->Array.unsafeGet(ai)
         if want(state, a, w.step(state, a)) { found = (i, ai) }
         ai = ai + 1
       }
@@ -5381,7 +5384,7 @@ pub(package) let tracesOf = (
   let m = r.givenModel
   let mut out = []
   for (k, p) in r.problems->Array.entries {
-    let (at, via) = r.foundAt[k]
+    let (at, via) = r.foundAt->Array.unsafeGet(k)
     let (trace, failing) = if at >= 0 {
       traceWith(w, at, via)
     } else {
@@ -5400,9 +5403,9 @@ pub(package) let tracesOf = (
       ),
     )
   }
-  // A problem `~expect` matched is shown, but not as a problem (D342 (a2)).
+  // A problem `~expect` matched is shown, but not as a problem (D357 (a2)).
   for (k, p) in r.metProblems->Array.entries {
-    let (at, via) = r.metAt[k]
+    let (at, via) = r.metAt->Array.unsafeGet(k)
     let (trace, failing) = if at >= 0 {
       traceWith(w, at, via)
     } else {
@@ -5447,7 +5450,7 @@ pub(package) let tracesOf = (
       }
       let (trace, failing, text) = if at >= 0 {
         let (trace, failing) = traceWith(w, at, via)
-        let n = w.visits[at].depth + 1
+        let n = w.visits->Array.unsafeGet(at).depth + 1
         (trace, failing, `happens at step ${n}`)
       } else {
         (None, None, "happens")
@@ -5507,7 +5510,7 @@ pub(package) let drawnOf = (
   }
   let drawnViews = views->Array.map(((name, by)) => drawnFrom(r, name, by))
   // The screen is drawn as a view, with its moves named by their last
-  // constructor (D343 (c)); its steps are tried again on their own.
+  // constructor (D358 (c)); its steps are tried again on their own.
   let screen = switch r.givenScreen {
   | Some(f) => {
     let by = drawingFrom(r, stepsOf(r), f, true)

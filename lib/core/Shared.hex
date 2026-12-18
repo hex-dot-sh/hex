@@ -3,6 +3,20 @@
 // runs exactly once on the latest value. A panic in `f` leaves the old
 // value. See `hex-runtime/src/shared.rs`.
 
+/***
+One value that many tasks read and change. `get` never waits; updates run one
+at a time, each on the latest value. Use it for a counter or a cache that
+tasks share. For a map with many keys, tasks wait less with `SharedMap`.
+
+## Examples
+
+```hex
+let s = Shared.make(1)
+Shared.update(s, n => n + 1) == 2
+Shared.get(s) == 2
+```
+*/
+
 // The runtime's cell, never built or read in Hex. It holds a function only
 // so that Eq, Ord and Hash reject it, as they reject functions (D56).
 type cell<'a> = Cell(() => 'a)

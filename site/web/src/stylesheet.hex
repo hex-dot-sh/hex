@@ -4,19 +4,21 @@
 
 /** The colors of the classes `Highlight` writes, as Aurelle's code tokens. */
 let tokenColors = (): array<Html.Css.rule> =>
-  Aurelle.Code.tokens([
-    ("tok-keyword", Aurelle.Code.Keyword),
-    ("tok-string", Aurelle.Code.String),
-    ("tok-template", Aurelle.Code.String),
-    ("tok-char", Aurelle.Code.String),
-    ("tok-interp", Aurelle.Code.Property),
-    ("tok-number", Aurelle.Code.Number),
-    ("tok-upper", Aurelle.Code.Function),
-    ("tok-typevar", Aurelle.Code.Tag),
-    ("tok-attr", Aurelle.Code.Property),
-    ("tok-comment", Aurelle.Code.Comment),
-    ("tok-doc", Aurelle.Code.Comment),
-  ])
+  Aurelle.Code.tokens(
+    [
+      ("tok-keyword", Aurelle.Code.Keyword),
+      ("tok-string", Aurelle.Code.String),
+      ("tok-template", Aurelle.Code.String),
+      ("tok-char", Aurelle.Code.String),
+      ("tok-interp", Aurelle.Code.Property),
+      ("tok-number", Aurelle.Code.Number),
+      ("tok-upper", Aurelle.Code.Function),
+      ("tok-typevar", Aurelle.Code.Tag),
+      ("tok-attr", Aurelle.Code.Property),
+      ("tok-comment", Aurelle.Code.Comment),
+      ("tok-doc", Aurelle.Code.Comment),
+    ],
+  )
 
 open Html.Css.Selector
 open Html.Css
@@ -48,11 +50,21 @@ let docs = (): array<Html.Css.rule> => [
   ),
   rule(
     Class("page")->child(Aside),
-    {fontSize: Aurelle.Tokens.bodyS, paddingBottom: Aurelle.Tokens.space3, borderBottom: "0.5px solid var(--stroke-hair)"},
+    {
+      fontSize: Aurelle.Tokens.bodyS,
+      paddingBottom: Aurelle.Tokens.space3,
+      borderBottom: "0.5px solid var(--stroke-hair)",
+    },
   ),
   rule(
     Class("page")->child(Aside)->descendant(Ul),
-    {listStyleType: ListStyleType.None, margin: Zero, padding: Zero, maxHeight: Raw("14rem"), overflowY: Overflow.Auto},
+    {
+      listStyleType: ListStyleType.None,
+      margin: Zero,
+      padding: Zero,
+      maxHeight: Raw("14rem"),
+      overflowY: Overflow.Auto,
+    },
   ),
   rule(Class("page")->child(Aside)->descendant(Li), {margin: Raw("2px 0")}),
   rule(
@@ -66,11 +78,56 @@ let docs = (): array<Html.Css.rule> => [
       transition: Aurelle.Tokens.transition(["background-color", "color"]),
     },
   ),
-  rule(Class("page")->child(Aside)->descendant(A)->with(Hover), {color: Var("ink"), backgroundColor: Var("fill")}),
+  rule(
+    Class("page")->child(Aside)->descendant(A)->with(Hover),
+    {color: Var("ink"), backgroundColor: Var("fill")},
+  ),
   rule(
     Class("page")->child(Aside)->descendant(A)->attrIs("aria-current", "page"),
-    {color: Var("ink"), backgroundColor: Var("fill"), fontWeight: FontWeight.Weight(500)},
+    {
+      color: Var("ink"),
+      backgroundColor: Var("fill"),
+      fontWeight: FontWeight.Weight(500),
+    },
   ),
+  // On a phone the side column is one row, the name of the page, that
+  // opens the list; the contents of the page are left to the wide screen.
+  rule(
+    Class("side-toggle"),
+    {position: Position.Absolute, width: Px(1), height: Px(1), opacity: 0.0},
+  ),
+  rule(
+    Class("side-label"),
+    {
+      display: Display.Flex,
+      alignItems: Align.Center,
+      justifyContent: Content.SpaceBetween,
+      padding: Raw("10px 14px"),
+      border: "0.5px solid var(--stroke-hair)",
+      borderRadius: Aurelle.Tokens.radiusM,
+      color: Var("ink"),
+      fontWeight: FontWeight.Weight(500),
+      cursor: Cursor.Pointer,
+    },
+  ),
+  rule(
+    Class("side-label")->with(After),
+    {...muted, content: "Pages", fontWeight: FontWeight.Weight(400)},
+  ),
+  rule(
+    side
+    ->with(Has(Class("side-toggle")->with(FocusVisible)))
+    ->descendant(Class("side-label")),
+    {borderColor: Var("accent")},
+  ),
+  rule(side, {borderBottom: "0", paddingBottom: Zero}),
+  rule(side->descendant(Nav), {display: Display.None, marginTop: Px(8)}),
+  rule(
+    side->with(Has(Class("side-toggle")->with(Checked)))->descendant(Nav),
+    {display: Display.Block},
+  ),
+  rule(side->descendant(Ul), {maxHeight: Vh(60.0)}),
+  rule(contents, {display: Display.None}),
   rule(
     contents->with(Before),
     {
@@ -84,13 +141,56 @@ let docs = (): array<Html.Css.rule> => [
       color: Var("ink-tertiary"),
     },
   ),
-  rule(docsMain, {minWidth: Zero, maxWidth: Ch(78.0), overflowWrap: OverflowWrap.Anywhere}),
-  rule(docsMain->descendant(Pre->or(Table)), {maxWidth: Percent(100.0), overflowWrap: OverflowWrap.Normal}),
-  rule(docsMain->descendant(Td->with(FirstChild)->or(Th->with(FirstChild))), {whiteSpace: WhiteSpace.NoWrap}),
-  rule(docsMain->descendant(Th->attrIs("align", "center")->or(Td->attrIs("align", "center"))), {textAlign: TextAlign.Center}),
-  rule(docsMain->descendant(Th->attrIs("align", "right")->or(Td->attrIs("align", "right"))), {textAlign: TextAlign.Right}),
+  rule(
+    docsMain,
+    {minWidth: Zero, maxWidth: Ch(78.0), overflowWrap: OverflowWrap.Anywhere},
+  ),
+  rule(
+    docsMain->descendant(Pre->or(Table)),
+    {maxWidth: Percent(100.0), overflowWrap: OverflowWrap.Normal},
+  ),
+  rule(
+    docsMain->descendant(Td->with(FirstChild)->or(Th->with(FirstChild))),
+    {whiteSpace: WhiteSpace.NoWrap},
+  ),
+  rule(
+    docsMain
+    ->descendant(
+      Th->attrIs("align", "center")->or(Td->attrIs("align", "center")),
+    ),
+    {textAlign: TextAlign.Center},
+  ),
+  rule(
+    docsMain
+    ->descendant(
+      Th->attrIs("align", "right")->or(Td->attrIs("align", "right")),
+    ),
+    {textAlign: TextAlign.Right},
+  ),
   rule(Attribute("id"), empty->unsafe("scroll-margin-top", "88px")),
-  rule(Ul->dot("chapters"), {listStyleType: ListStyleType.None, paddingLeft: Zero}),
+  rule(
+    Ul->dot("chapters"),
+    {listStyleType: ListStyleType.None, paddingLeft: Zero},
+  ),
+  rule(
+    Class("page")->child(Aside)->descendant(Li->dot("part")),
+    {
+      margin: Raw("20px 0 6px 10px"),
+      fontFamily: Aurelle.Tokens.mono,
+      fontSize: Aurelle.Tokens.caption,
+      textTransform: TextTransform.Uppercase,
+      letterSpacing: Aurelle.Tokens.overlineTrack,
+      color: Var("ink-tertiary"),
+    },
+  ),
+  // A program that the test of the examples builds and runs, with its label.
+  rule(Class("example"), {margin: Raw("1.25em 0")}),
+  rule(Class("example")->child(Pre), {margin: Zero}),
+  rule(Class("checked"), {...muted, margin: Raw("6px 2px 0")}),
+  // The file of the project a block is written to.
+  rule(Class("file"), {...muted, margin: Raw("0 2px 6px")}),
+  // What a step of the project changed in the file below (D355).
+  rule(Class("run-note"), {...muted, margin: Raw("0 2px 6px")}),
   rule(
     Class("pager"),
     {
@@ -102,7 +202,10 @@ let docs = (): array<Html.Css.rule> => [
       borderTop: "0.5px solid var(--stroke-hair)",
     },
   ),
-  rule(Class("pager")->descendant(A), {display: Display.Block, textDecorationLine: TextDecorationLine.None}),
+  rule(
+    Class("pager")->descendant(A),
+    {display: Display.Block, textDecorationLine: TextDecorationLine.None},
+  ),
   rule(
     Class("pager")->descendant(A)->child(Span),
     {
@@ -114,33 +217,74 @@ let docs = (): array<Html.Css.rule> => [
       color: Var("ink-tertiary"),
     },
   ),
-  rule(Class("pager")->descendant(Class("next")), {marginLeft: Auto, textAlign: TextAlign.Right}),
-  rule(Class("modules")->descendant(Ul)->or(Class("all-items")->descendant(Ul)), {paddingLeft: Raw("1.25rem")}),
-  rule(Class("modules")->descendant(Li)->or(Class("all-items")->descendant(Li)), {margin: Raw("4px 0")}),
   rule(
-    Class("modules")->descendant(Class("path")->or(Class("count")))->or(Class("all-items")->descendant(Class("count"))),
+    Class("pager")->descendant(Class("next")),
+    {marginLeft: Auto, textAlign: TextAlign.Right},
+  ),
+  rule(
+    Class("modules")->descendant(Ul)->or(Class("all-items")->descendant(Ul)),
+    {paddingLeft: Raw("1.25rem")},
+  ),
+  rule(
+    Class("modules")->descendant(Li)->or(Class("all-items")->descendant(Li)),
+    {margin: Raw("4px 0")},
+  ),
+  rule(
+    Class("modules")
+    ->descendant(Class("path")->or(Class("count")))
+    ->or(Class("all-items")->descendant(Class("count"))),
     {...muted, marginLeft: Px(6)},
   ),
   rule(
-    Class("modules")->descendant(Class("summary"))->or(Class("all-items")->descendant(Class("summary"))),
+    Class("modules")
+    ->descendant(Class("summary"))
+    ->or(Class("all-items")->descendant(Class("summary"))),
     {...muted, display: Display.Block},
   ),
   rule(
     Section->dot("item"),
-    {marginTop: Aurelle.Tokens.space8, paddingTop: Aurelle.Tokens.space2, borderTop: "0.5px solid var(--stroke-hair)"},
+    {
+      marginTop: Aurelle.Tokens.space8,
+      paddingTop: Aurelle.Tokens.space2,
+      borderTop: "0.5px solid var(--stroke-hair)",
+    },
   ),
-  rule(Section->dot("item")->descendant(H2), {margin: Raw("8px 0"), fontSize: Px(20)}),
-  rule(Section->dot("item")->descendant(H3), {fontSize: Px(17), margin: Raw("16px 0 4px")}),
-  rule(Pre->dot("signature"), {margin: Raw("8px 0"), whiteSpace: WhiteSpace.Pre, maxHeight: Raw("28rem")}),
+  rule(
+    Section->dot("item")->descendant(H2),
+    {margin: Raw("8px 0"), fontSize: Px(20)},
+  ),
+  rule(
+    Section->dot("item")->descendant(H3),
+    {fontSize: Px(17), margin: Raw("16px 0 4px")},
+  ),
+  rule(
+    Pre->dot("signature"),
+    {margin: Raw("8px 0"), whiteSpace: WhiteSpace.Pre, maxHeight: Raw("28rem")},
+  ),
   rule(Class("origin"), {color: Var("ink-tertiary")}),
-  // The search box, in the header.
-  rule(Form->dot("search"), {position: Position.Relative, display: Display.Flex, gap: Px(6)}),
+  // The search box, in the header. The pill of Aurelle scrolls sideways
+  // when its links do not fit, and a box that scrolls cuts what hangs
+  // below it: the results. The links of this site fit, so it does not scroll.
+  rule(Class(Aurelle.Nav.navClass), {overflowX: Overflow.Visible}),
+  rule(
+    Form->dot("search"),
+    {position: Position.Relative, display: Display.Flex, gap: Px(6)},
+  ),
   rule(
     Form->dot("search")->descendant(Label),
-    {position: Position.Absolute, width: Px(1), height: Px(1), overflow: Overflow.Hidden, whiteSpace: WhiteSpace.NoWrap}
-      ->unsafe("clip", "rect(0 0 0 0)"),
+    {
+      position: Position.Absolute,
+      width: Px(1),
+      height: Px(1),
+      overflow: Overflow.Hidden,
+      whiteSpace: WhiteSpace.NoWrap,
+    }
+    ->unsafe("clip", "rect(0 0 0 0)"),
   ),
-  rule(Form->dot("search")->descendant(Input), {width: Rem(14.0), maxWidth: Percent(100.0)}),
+  rule(
+    Form->dot("search")->descendant(Input),
+    {width: Rem(14.0), maxWidth: Percent(100.0)},
+  ),
   rule(Class("search-go"), {display: Display.None}),
   rule(
     results,
@@ -160,39 +304,86 @@ let docs = (): array<Html.Css.rule> => [
       fontSize: Aurelle.Tokens.bodyS,
     },
   ),
-  rule(results->descendant(Ul), {listStyleType: ListStyleType.None, margin: Zero, padding: Px(4)}),
+  rule(
+    results->descendant(Ul),
+    {listStyleType: ListStyleType.None, margin: Zero, padding: Px(4)},
+  ),
   rule(
     results->descendant(A),
-    {display: Display.Block, padding: Raw("8px 12px"), borderRadius: Aurelle.Tokens.radiusS, color: Var("ink"), textDecorationLine: TextDecorationLine.None},
+    {
+      display: Display.Block,
+      padding: Raw("8px 12px"),
+      borderRadius: Aurelle.Tokens.radiusS,
+      color: Var("ink"),
+      textDecorationLine: TextDecorationLine.None,
+    },
   ),
-  rule(results->descendant(A->with(Hover)->or(A->with(Focus))), {backgroundColor: Var("fill"), outlineStyle: LineStyle.None}),
-  rule(results->descendant(Class("name")), {fontWeight: FontWeight.Weight(500)}),
+  rule(
+    results->descendant(A->with(Hover)->or(A->with(Focus))),
+    {backgroundColor: Var("fill"), outlineStyle: LineStyle.None},
+  ),
+  rule(
+    results->descendant(Class("name")),
+    {fontWeight: FontWeight.Weight(500)},
+  ),
   rule(results->descendant(Class("kind")), {...muted, marginLeft: Px(8)}),
   rule(
     results->descendant(Class("sig")->or(Class("summary"))),
-    {...muted, display: Display.Block, overflow: Overflow.Hidden, textOverflow: TextOverflow.Ellipsis, whiteSpace: WhiteSpace.NoWrap},
+    {
+      ...muted,
+      display: Display.Block,
+      overflow: Overflow.Hidden,
+      textOverflow: TextOverflow.Ellipsis,
+      whiteSpace: WhiteSpace.NoWrap,
+    },
   ),
-  rule(results->descendant(Class("note")), {margin: Zero, padding: Raw("8px 12px"), color: Var("ink-tertiary")}),
+  rule(
+    results->descendant(Class("note")),
+    {margin: Zero, padding: Raw("8px 12px"), color: Var("ink-tertiary")},
+  ),
   // On a phone the box has a row of the pill to itself (`Aurelle.Nav`), and
   // the results are as wide as it.
-  media(
-    Media.MaxWidth(Aurelle.Tokens.narrow),
-    [
-      rule(Form->dot("search")->descendant(Input), {flexGrow: 1.0, width: Auto, minWidth: Zero}),
-      rule(results, {left: Zero, right: Zero, width: Auto}),
-    ],
-  ),
+  media(Media.MaxWidth(Aurelle.Tokens.narrow), [
+    rule(
+      Form->dot("search")->descendant(Input),
+      {flexGrow: 1.0, width: Auto, minWidth: Zero},
+    ),
+    rule(results, {left: Zero, right: Zero, width: Auto}),
+    // Install keeps its own width beside the box.
+    rule(
+      Class(Aurelle.Nav.endClass)->child(Class(Aurelle.Button.baseClass)),
+      {flexGrow: 0.0},
+    ),
+    // Two rows of header are too much of a phone to stay on the screen.
+    rule(Class(Aurelle.Nav.headerClass), {position: Position.Static}),
+  ]),
   media(
     Media.MinWidth(Px(768)),
     [
-      rule(Class("page"), {gridTemplateColumns: "15rem minmax(0, 1fr)", columnGap: Aurelle.Tokens.space8, rowGap: Zero}),
+      rule(
+        Class("page"),
+        {
+          gridTemplateColumns: "15rem minmax(0, 1fr)",
+          columnGap: Aurelle.Tokens.space8,
+          rowGap: Zero,
+        },
+      ),
       rule(
         side,
-        {gridColumn: "1", gridRow: "1 / span 2", borderBottom: "0", position: Position.Sticky, top: Px(88), alignSelf: Align.Start},
+        {
+          gridColumn: "1",
+          gridRow: "1",
+          borderBottom: "0",
+          position: Position.Sticky,
+          top: Px(88),
+          alignSelf: Align.Start,
+        },
       ),
       rule(side->descendant(Ul), {maxHeight: Raw("calc(100vh - 7rem)")}),
-      rule(contents, {gridColumn: "2", gridRow: "1"}),
-      rule(docsMain, {gridColumn: "2", gridRow: "2"}),
+      rule(Class("side-label"), {display: Display.None}),
+      rule(Class("side-toggle"), {display: Display.None}),
+      rule(side->descendant(Nav), {display: Display.Block, marginTop: Zero}),
+      rule(docsMain, {gridColumn: "2", gridRow: "1"}),
     ],
   ),
   media(
@@ -201,11 +392,18 @@ let docs = (): array<Html.Css.rule> => [
       rule(Class("page"), {gridTemplateColumns: "15rem minmax(0, 1fr) 13rem"}),
       rule(
         contents,
-        {gridColumn: "3", gridRow: "1 / span 2", borderBottom: "0", position: Position.Sticky, top: Px(88), alignSelf: Align.Start},
+        {
+          display: Display.Block,
+          gridColumn: "3",
+          gridRow: "1",
+          borderBottom: "0",
+          position: Position.Sticky,
+          top: Px(88),
+          alignSelf: Align.Start,
+        },
       ),
       rule(contents->descendant(Ul), {maxHeight: Raw("calc(100vh - 7rem)")}),
       rule(docsMain, {gridColumn: "2", gridRow: "1"}),
-      rule(side, {gridRow: "1"}),
     ],
   ),
 ]
@@ -216,8 +414,15 @@ let landing = (): array<Html.Css.rule> => {
   let ideas = Id("ideas")->descendant(Class(Aurelle.Page.gridClass))
   [
     rule(Class("landing-start"), {padding: Raw("40px 44px")}),
+    rule(
+      Class(Aurelle.Page.heroClass)->descendant(Class(Aurelle.Code.blockClass)),
+      {margin: Zero},
+    ),
     rule(ideas, {gridTemplateColumns: "repeat(3, minmax(0, 1fr))"}),
-    media(Media.MaxWidth(Aurelle.Tokens.medium), [rule(ideas, {gridTemplateColumns: "repeat(2, minmax(0, 1fr))"})]),
+    media(
+      Media.MaxWidth(Aurelle.Tokens.medium),
+      [rule(ideas, {gridTemplateColumns: "repeat(2, minmax(0, 1fr))"})],
+    ),
     media(
       Media.MaxWidth(Aurelle.Tokens.narrow),
       [
@@ -228,9 +433,142 @@ let landing = (): array<Html.Css.rule> => {
   ]
 }
 
+// An editor with Run (D352): the text, the button, and the output under it.
+let play = (): array<Html.Css.rule> => [
+  rule(
+    Class("run-bar"),
+    {
+      display: Display.Flex,
+      alignItems: Align.Center,
+      justifyContent: Content.SpaceBetween,
+      gap: Aurelle.Tokens.space3,
+      marginBottom: Px(8),
+    },
+  ),
+  rule(
+    Class("run-bar")->child(Class("file")),
+    {
+      fontFamily: Aurelle.Tokens.mono,
+      fontSize: Aurelle.Tokens.bodyS,
+      color: Var("ink-secondary"),
+    },
+  ),
+  // The editor: coloured code, and over it a `textarea` of the same
+  // size and type whose text is not drawn. The layer is as wide as the
+  // longest line, so the two never scroll apart.
+  rule(
+    Class("run-edit"),
+    {
+      display: Display.Flex,
+      borderRadius: Aurelle.Tokens.radiusS,
+      backgroundColor: Var("fill"),
+      overflow: Overflow.Auto,
+      maxHeight: Rem(40.0),
+    },
+  ),
+  // The line numbers stay at the left when a long line is scrolled. The
+  // fill is see-through, so they have the page under it: the code does
+  // not show behind them.
+  rule(
+    Class("run-lines"),
+    {
+      position: Position.Sticky,
+      left: Zero,
+      flexShrink: 0.0,
+      minWidth: Raw("2ch"),
+      padding: Raw("12px 8px 12px 12px"),
+      zIndex: 1,
+      color: Var("ink-tertiary"),
+      fontFamily: Aurelle.Tokens.mono,
+      fontSize: Aurelle.Tokens.bodyS,
+      lineHeight: 1.5,
+      textAlign: TextAlign.Right,
+      whiteSpace: WhiteSpace.Pre,
+    }
+    ->unsafe("letter-spacing", "0")
+    ->unsafe("user-select", "none")
+    ->unsafe("-webkit-user-select", "none")
+    ->unsafe(
+      "background",
+      "linear-gradient(var(--fill), var(--fill)), var(--bg)",
+    ),
+  ),
+  rule(
+    Class("run-layer"),
+    {position: Position.Relative, flexGrow: 1.0, flexShrink: 0.0},
+  ),
+  rule(
+    Class("run-edit")->descendant(Pre->dot("run-view")),
+    {
+      display: Display.Block,
+      margin: Zero,
+      padding: Raw("12px 12px 12px 4px"),
+      borderWidth: Zero,
+      borderRadius: Zero,
+      backgroundColor: Transparent,
+      boxShadow: "none",
+      color: Var("ink"),
+      fontFamily: Aurelle.Tokens.mono,
+      fontSize: Aurelle.Tokens.bodyS,
+      lineHeight: 1.5,
+      whiteSpace: WhiteSpace.Pre,
+      overflow: Overflow.Visible,
+    }
+    ->unsafe("letter-spacing", "0")
+    ->unsafe("tab-size", "2"),
+  ),
+  rule(
+    Class("run-edit")->descendant(Pre->dot("run-view"))->descendant(Code),
+    {padding: Zero, backgroundColor: Transparent, borderWidth: Zero}
+    ->unsafe("font", "inherit")
+    ->unsafe("letter-spacing", "0"),
+  ),
+  rule(
+    Class("run-code"),
+    {
+      display: Display.None,
+      position: Position.Absolute,
+      top: Zero,
+      left: Zero,
+      width: Percent(100.0),
+      height: Percent(100.0),
+      margin: Zero,
+      padding: Raw("12px 12px 12px 4px"),
+      borderWidth: Zero,
+      backgroundColor: Transparent,
+      color: Transparent,
+      fontFamily: Aurelle.Tokens.mono,
+      fontSize: Aurelle.Tokens.bodyS,
+      lineHeight: 1.5,
+      whiteSpace: WhiteSpace.Pre,
+      overflow: Overflow.Hidden,
+    }
+    ->unsafe("box-sizing", "border-box")
+    ->unsafe("caret-color", "var(--ink)")
+    ->unsafe("resize", "none")
+    ->unsafe("outline", "none")
+    ->unsafe("letter-spacing", "0")
+    ->unsafe("tab-size", "2"),
+  ),
+  rule(
+    Figure->dot("run")->dot("live")->descendant(Class("run-code")),
+    {display: Display.Block},
+  ),
+  rule(
+    Pre->dot("run-out"),
+    {
+      margin: Raw("8px 0 0"),
+      whiteSpace: WhiteSpace.Pre,
+      overflow: Overflow.Auto,
+    },
+  ),
+  rule(Figure->dot("run"), {margin: Raw("0 0 1.25rem")}),
+]
+
 /** Every rule of the site's style sheet. */
 pub let rules = (): array<Html.Css.rule> =>
-  [Aurelle.Sheet.rules(), tokenColors(), docs(), landing()]->Array.flatMap(r => r)
+  [Aurelle.Sheet.rules(), tokenColors(), docs(), landing(), play()]
+  ->Array.flatMap(r => r)
 
 /** The text of `/aurelle.css`. */
 pub let text = (): string => Html.Css.sheet(rules())
@@ -238,5 +576,7 @@ pub let text = (): string => Html.Css.sheet(rules())
 /** The answer of `/aurelle.css`. */
 pub let response = (): Http.response => {
   ...Http.text(text()),
-  headers: Http.Headers.fromArray([("content-type", "text/css; charset=utf-8")]),
+  headers: Http.Headers.fromArray(
+    [("content-type", "text/css; charset=utf-8")],
+  ),
 }

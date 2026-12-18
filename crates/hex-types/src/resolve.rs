@@ -490,6 +490,26 @@ pub struct Resolution {
     /// through, as this file names it, which may not be the name its file
     /// has: a dependency, or a built-in module that `[modules]` renames.
     pub module_at: Option<DefId>,
+    /// The constructors a bare constructor name could be, by the span of
+    /// the name, when more than one is visible with the same rank (own
+    /// definitions, else those of the last `open`): two types of one
+    /// module, or of one opened module, may each have a `Center` (D331
+    /// (2)). The checker picks one from the expected type, or reports the
+    /// candidates; it writes its pick into [`Resolution::uses`].
+    pub ctor_candidates: HashMap<Span, Vec<DefId>>,
+    /// The bare constructor names that are not visible, by span, with the
+    /// index of their "cannot find" or "defined later" error in
+    /// [`Resolution::diagnostics`]: the checker takes back the error when
+    /// the expected type has a constructor of that name (D331 (2) (i)).
+    pub ctor_unresolved: HashMap<Span, usize>,
+    /// The constructor names that more than one visible constructor has in
+    /// each file, by file: a missing case of a `switch` names its type
+    /// beside it (D331 (2)).
+    pub shared_ctor_names: HashMap<u32, HashSet<String>>,
+    /// For completion: the offset in the main file that
+    /// [`resolve_program_at`] probes, where the checker notes the expected
+    /// type ([`crate::check::Checked::expected_at`]).
+    pub probe: Option<u32>,
 }
 
 /// A derive the compiler writes (reference §8, D151). Each is named by
@@ -959,6 +979,7 @@ pub fn resolve_program_at(
     let base = root.full_span().end + 1;
     let mut resolver = Resolver::new(loader, root.name().to_string(), base);
     resolver.probe = probe;
+    resolver.res.probe = probe;
     let name = module_name(root.name());
     // `lib/core/Bytes.hex` and the other embedded sources are the standard
     // library, including when an editor opens them. `lib/core/prelude.hex`
@@ -1184,8 +1205,11 @@ struct Scope {
     modules: Vec<(String, DefId)>,
     later: Vec<Later>,
     /// The names brought in by `open`, which are not members of the module
-    /// this scope belongs to.
-    opened_names: HashSet<DefId>,
+    /// this scope belongs to, each with the number of its `open` in the
+    /// scope: a later `open` wins over an earlier one (D331 (2) (ii)).
+    opened_names: HashMap<DefId, u32>,
+    /// How many `open`s this scope has seen.
+    opens: u32,
     /// An `open` of a stdlib module here brings in names that are not known
     /// until T33.
     opened: bool,
@@ -1215,7 +1239,7 @@ impl Scope {
         let own = |names: &Vec<(String, DefId)>| {
             names
                 .iter()
-                .filter(|(_, id)| !self.opened_names.contains(id))
+                .filter(|(_, id)| !self.opened_names.contains_key(id))
                 .cloned()
                 .collect()
         };
@@ -1486,9 +1510,10 @@ impl<'a> Resolver<'a> {
         id
     }
 
-    /// Defines a type or constructor, which unlike a value cannot be
-    /// defined twice in one scope (D27): a later definition would hide the
-    /// earlier one from code that still uses it.
+    /// Defines a type, which unlike a value cannot be defined twice in one
+    /// scope (D27): a later definition would hide the earlier one from code
+    /// that still uses it. Constructors are unique per type instead (D331
+    /// (2)), which [`Resolver::type_item`] checks.
     fn define_unique(&mut self, ns: Ns, name: &Name, kind: DefKind) -> DefId {
         let earlier = self
             .scope()
@@ -1513,18 +1538,11 @@ impl<'a> Resolver<'a> {
         let earlier = earlier.and_then(|id| self.res.defs[id.0 as usize].span);
         if let Some(first) = earlier {
             let text = &name.text;
-            let (what, help) = match ns {
-                Ns::Constructor => (
-                    format!("constructor `{text}`"),
-                    "rename one of them; constructors in one module need different names",
-                ),
-                _ => (format!("type `{text}`"), "rename one of them"),
-            };
             self.report(
-                Diagnostic::error(format!("{what} is defined twice"), name.span)
+                Diagnostic::error(format!("type `{text}` is defined twice"), name.span)
                     .with_label("defined again here")
                     .with_secondary(first, "first defined here")
-                    .with_help(help),
+                    .with_help("rename one of them"),
             );
         }
         self.define(ns, name, kind)
@@ -1562,8 +1580,62 @@ impl<'a> Resolver<'a> {
         })
     }
 
+    /// The constructors a bare `name` could be (D331 (2)): in the innermost
+    /// scope that has one, the scope's own definitions, else those of its
+    /// last `open`. More than one when two types share the name.
+    fn ctor_candidates(&self, name: &str) -> Vec<DefId> {
+        for scope in self.scopes.iter().rev() {
+            let mut found: Vec<DefId> = Vec::new();
+            for (n, id) in &scope.constructors {
+                if n == name && !found.contains(id) {
+                    found.push(*id);
+                }
+            }
+            if found.is_empty() {
+                continue;
+            }
+            let own: Vec<DefId> = (found.iter().copied())
+                .filter(|id| !scope.opened_names.contains_key(id))
+                .collect();
+            if !own.is_empty() {
+                return own;
+            }
+            let last = found.iter().map(|id| scope.opened_names[id]).max();
+            return found
+                .into_iter()
+                .filter(|id| Some(scope.opened_names[id]) == last)
+                .collect();
+        }
+        Vec::new()
+    }
+
     /// Resolves a use of `name`, or reports why it cannot be found.
     fn use_name(&mut self, ns: Ns, name: &str, span: Span) {
+        if ns == Ns::Constructor {
+            let candidates = self.ctor_candidates(name);
+            match candidates.as_slice() {
+                [] => {
+                    // Not visible here, or defined further down: an error
+                    // the checker takes back when the expected type has a
+                    // constructor of the name (D331 (2) rule 1).
+                    let before = self.res.diagnostics.len();
+                    self.unresolved(ns, name, span);
+                    if self.res.diagnostics.len() == before + 1 {
+                        self.res.ctor_unresolved.insert(span, before);
+                    }
+                }
+                [id] => {
+                    if let Some(diagnostic) = self.test_item(*id, ns, name, span) {
+                        return self.report(diagnostic);
+                    }
+                    self.res.uses.insert(span, *id);
+                }
+                _ => {
+                    self.res.ctor_candidates.insert(span, candidates);
+                }
+            }
+            return;
+        }
         match self.find(ns, name) {
             Some(id) => {
                 if let Some(diagnostic) = self.test_item(id, ns, name, span) {
@@ -2578,6 +2650,24 @@ impl<'a> Resolver<'a> {
         if self.tests && runs && crate::examples::any(&file, &parsed.module) {
             self.with_examples.push(self.res.files.len());
         }
+        // `hex test -std -bench` measures `Bench.loop`. A `bench...` in that
+        // module is a benchmark only for the library's own run (T239): a
+        // package's `hex test -bench` does not load it.
+        if self.tests && runs && path == ["Bench"] {
+            for item in &parsed.module.items {
+                let ItemKind::Let(binding) = &item.kind else {
+                    continue;
+                };
+                let PatternKind::Var(name) = &binding.pattern.kind else {
+                    continue;
+                };
+                if is_function(binding) && is_bench_name(&name.text) {
+                    if let Some(&id) = self.res.bindings.get(&name.span) {
+                        self.res.benches.push(id);
+                    }
+                }
+            }
+        }
         self.res.files.push(LoadedFile {
             id,
             path: path.to_vec(),
@@ -2996,7 +3086,34 @@ impl<'a> Resolver<'a> {
                 self.res.attr_derive_uses.insert(name.span, id);
             }
         }
+        self.note_shared_ctor_names();
         self.scopes.pop().expect("pushed above").members()
+    }
+
+    /// Records the constructor names that more than one visible
+    /// constructor has here (D331 (2)).
+    fn note_shared_ctor_names(&mut self) {
+        let mut seen: HashMap<&str, DefId> = HashMap::new();
+        let mut shared: Vec<String> = Vec::new();
+        for scope in &self.scopes {
+            for (name, id) in &scope.constructors {
+                match seen.get(name.as_str()) {
+                    Some(other) if other != id => shared.push(name.clone()),
+                    Some(_) => {}
+                    None => {
+                        seen.insert(name, *id);
+                    }
+                }
+            }
+        }
+        if !shared.is_empty() {
+            let file = self.file;
+            self.res
+                .shared_ctor_names
+                .entry(file)
+                .or_default()
+                .extend(shared);
+        }
     }
 
     /// Records the names `item` defines, so that a use above it can say
@@ -3926,6 +4043,11 @@ impl<'a> Resolver<'a> {
             return;
         };
         let members = self.res.modules.get(&module).cloned().unwrap_or_default();
+        let seq = {
+            let scope = self.scope();
+            scope.opens += 1;
+            scope.opens
+        };
         for ns in [Ns::Value, Ns::Type, Ns::Constructor, Ns::Module] {
             let names: Vec<(String, DefId)> = match ns {
                 Ns::Value => members.values.clone(),
@@ -3940,7 +4062,7 @@ impl<'a> Resolver<'a> {
                 let scope = self.scope();
                 scope.names(ns).push((name, id));
                 if !include {
-                    scope.opened_names.insert(id);
+                    scope.opened_names.insert(id, seq);
                 }
             }
         }
@@ -4033,12 +4155,27 @@ impl<'a> Resolver<'a> {
                 if type_item.opaque {
                     self.visibility = Visibility::Private;
                 }
-                for constructor in constructors {
-                    let id = self.define_unique(
-                        Ns::Constructor,
-                        &constructor.name,
-                        DefKind::Constructor,
-                    );
+                for (i, constructor) in constructors.iter().enumerate() {
+                    // Unique per type, not per module (D331 (2)).
+                    let earlier = constructors[..i]
+                        .iter()
+                        .find(|c| c.name.text == constructor.name.text);
+                    if let Some(first) = earlier {
+                        let text = &constructor.name.text;
+                        self.report(
+                            Diagnostic::error(
+                                format!("constructor `{text}` is defined twice"),
+                                constructor.name.span,
+                            )
+                            .with_label("defined again here")
+                            .with_secondary(first.name.span, "first defined here")
+                            .with_help(
+                                "rename one of them; the constructors of one type need \
+                                 different names",
+                            ),
+                        );
+                    }
+                    let id = self.define(Ns::Constructor, &constructor.name, DefKind::Constructor);
                     self.note_doc(id, constructor.doc);
                     if type_item.opaque {
                         self.opaque_constructors.insert(id);

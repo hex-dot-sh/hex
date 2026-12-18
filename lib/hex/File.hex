@@ -2,6 +2,23 @@
 // The handle and the calls to the runtime are in `Fs`, since `Fs` and
 // `File` cannot use each other: here they are named and documented.
 
+/***
+An open file, from `Fs.openFile`: read and write it in parts, and move in it
+with `seek`. To read or write a whole file at once, `Fs.readText` and
+`Fs.writeText` are simpler.
+
+## Examples
+
+```hex
+let (_, files) = Fs.withMemory(Map.make(), () => {
+  let log = Fs.openFile("app.log", ~mode=Fs.Append)?
+  log->File.write("one\n")?
+  log->File.write("two\n")
+})
+Map.get(files, "app.log") == Some("one\ntwo\n")
+```
+*/
+
 /**
 An open file, from `Fs.openFile`: the same type as `Fs.file`. A copy uses
 the same open file, and tasks may share it. The file is closed when the

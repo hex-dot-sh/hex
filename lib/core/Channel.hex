@@ -5,6 +5,21 @@
 // dropped (D49), and `trySend` tells so (T193, D98, D99). See
 // `hex-runtime/src/channel.rs`.
 
+/***
+A queue between tasks, with room for a fixed number of values. One task sends
+and another receives; each value goes to one receiver, in the order sent. Use
+it to hand work from one task to another. For one value that many tasks
+change, use `Shared`.
+
+## Examples
+
+```hex
+let (tx, rx) = Channel.bounded(2)
+tx->Channel.send("ping")
+rx->Channel.receive == Some("ping")
+```
+*/
+
 // The runtime's end of a channel, never built or read in Hex. It holds a
 // function only so that Eq, Ord and Hash reject it, as they reject
 // functions.

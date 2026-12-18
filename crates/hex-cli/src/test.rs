@@ -581,7 +581,7 @@ pub(crate) fn build_tests(
         resolve_tests_with(&root, &mut loader, modules, library)
     };
     let mut res = res;
-    let mut checked = check(&parsed.module, &res);
+    let mut checked = check(&parsed.module, &mut res);
     let files: Vec<&SourceFile> = std::iter::once(&root)
         .chain(res.files.iter().map(|f| &f.file))
         .collect();

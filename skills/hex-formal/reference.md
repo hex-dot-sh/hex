@@ -371,13 +371,13 @@ names a state of the Mermaid diagram.
   move. ``~column=a => `${a}`->String.split("(")[0]`` names each by its
   constructor; any text will do, and actions given one name share a
   column, in the tables, the diagrams, the page's `## Actions` and the
-  player's groups (D342 (c)). `~neverAccepted`, `paths` and `follow`
+  player's groups (D357 (c)). `~neverAccepted`, `paths` and `follow`
   stay by constructor.
 
 - **`~screen`** is the high-level map of an app of several models, on
   the root reducer only: where one user is, named by the module that
   handles it, so that the player opens on `Session -> [Login] -> Trail`
-  and each screen links to that module's own model check (D343 (c)).
+  and each screen links to that module's own model check (D358 (c)).
   Name a screen exactly as the module (`"Session"`, not `"login page"`)
   when it has one; a screen with no module is plain text. Only the
   player draws it; the page, goldens and `--json` do not change. From

@@ -10,27 +10,32 @@
 <link rel="stylesheet" href="/aurelle.css">
 <script src="/search.js" defer>
 </script>
+<script src="/play.js" defer>
+</script>
 </head>
 <body>
 <header class="au-header">
 <nav class="au-nav" aria-label="Site">
 <a class="au-nav__brand" href="/">Hex</a>
-<a class="au-nav__link" href="/docs">Docs</a>
+<a class="au-nav__link" href="/learn">Learn</a>
 <a class="au-nav__link" href="/reference" aria-current="page">Language</a>
 <a class="au-nav__link" href="/std">Library</a>
-<a class="au-nav__link" href="/design">Design</a>
+<a class="au-nav__link" href="/play">Play</a>
 <div class="au-nav__end">
 <form class="search" role="search" action="/std/all" method="get">
 <label for="search-q">Search</label>
 <input id="search-q" type="search" name="q" placeholder="Search the docs" autocomplete="off" class="au-input">
 <button type="submit" class="search-go">Search</button>
 </form>
+<a class="au-btn au-btn--outline au-btn--s" href="/install">Install</a>
 </div>
 </nav>
 </header>
 <main class="docs">
 <div class="page">
 <aside aria-label="In this section">
+<input id="side-toggle" class="side-toggle" type="checkbox" aria-label="Show the pages of this section">
+<label for="side-toggle" class="side-label">2. Types</label>
 <nav>
 <ul>
 <li>

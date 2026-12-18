@@ -19,7 +19,7 @@ pub let takesGzip = (accept: string): bool =>
   ->String.split(",")
   ->Array.some(part => {
     let fields = part->String.split(";")->Array.map(String.trim)
-    let name = fields[0]->String.toLowerCase
+    let name = fields->Array.unsafeGet(0)->String.toLowerCase
     let refused =
       fields
       ->Array.slice(1, Array.length(fields))

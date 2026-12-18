@@ -1321,6 +1321,12 @@ impl<'a, 'b> Builder<'a, 'b> {
             } => self.binary(expr, *op, *op_span, lhs, rhs),
             ExprKind::Char(c) => self.let_(Ty::Char, Value::Const(Const::Char(*c))),
             ExprKind::Unit => self.unit(),
+            // `{}` where a record whose fields are all optional is expected
+            // (D331 (1)).
+            ExprKind::Block(stmts) if self.cx.checked.empty_records.contains(&expr.span) => {
+                debug_assert!(stmts.is_empty());
+                self.record(expr, None, &[])
+            }
             ExprKind::Block(stmts) => self.block(stmts),
             ExprKind::Var(path) => match self.cx.res.uses.get(&path.last().span) {
                 Some(&id) => self.value_of(expr, id),
@@ -2727,9 +2733,9 @@ impl Builder<'_, '_> {
 impl Builder<'_, '_> {
     /// Whether `e` calls no function, Hex's or the stdlib's, and does not
     /// use the variable `param`: literals, variables, fields, indexes of
-    /// arrays, operators on numbers, `bool` and `char`, and `if`. Such an
-    /// `e` does the same wherever it runs, so an atomic `update` may work
-    /// it out before the addition (D321 (e3)).
+    /// arrays, `Array.unsafeGet`, operators on numbers, `bool` and `char`,
+    /// and `if`. Such an `e` does the same wherever it runs, so an atomic
+    /// `update` may work it out before the addition (D321 (e3)).
     fn call_free(&self, e: &Expr, param: &str) -> bool {
         let plain = |e: &Expr| {
             matches!(
@@ -2766,6 +2772,15 @@ impl Builder<'_, '_> {
                     && self.call_free(value, param)
                     && self.call_free(index, param)
             }
+            ExprKind::Call { callee, args } if self.is_unsafe_get(callee) => {
+                self.args_call_free(args, param)
+            }
+            ExprKind::Pipe { value, func, args } if self.is_unsafe_get(func) => {
+                self.call_free(value, param)
+                    && args
+                        .as_deref()
+                        .is_none_or(|args| self.args_call_free(args, param))
+            }
             ExprKind::Unary { operand, .. } => plain(operand) && self.call_free(operand, param),
             ExprKind::Binary { lhs, rhs, .. } => {
                 plain(lhs) && plain(rhs) && self.call_free(lhs, param) && self.call_free(rhs, param)
@@ -2788,6 +2803,24 @@ impl Builder<'_, '_> {
             },
             _ => false,
         }
+    }
+
+    /// `Array.unsafeGet` reads an element and calls nothing (D343). It is
+    /// lowered at the call, so `n + xs->Array.unsafeGet(i)` stays an atomic
+    /// add, as `n + xs[i]` was.
+    fn is_unsafe_get(&self, func: &Expr) -> bool {
+        let ExprKind::Var(path) = &func.kind else {
+            return false;
+        };
+        let names: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();
+        matches!(names.as_slice(), ["Array", "unsafeGet"])
+    }
+
+    fn args_call_free(&self, args: &[Arg], param: &str) -> bool {
+        args.iter().all(|arg| match &arg.kind {
+            ArgKind::Positional(value) => self.call_free(value, param),
+            _ => false,
+        })
     }
 }
 

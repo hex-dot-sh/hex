@@ -55,7 +55,7 @@ from the module's `.test.hex` (`exampleSplit` belongs to `split`).
     with a constructor that has a doc comment, constructors
   constructor: name, signature (`Paid(int)`), doc (Markdown)
   link: start and end (byte offsets into `signature`, as `String.slice`
-    counts them), group, module, item: the item the name points to
+    counts them; `None` when a bound falls inside a character), group, module, item: the item the name points to
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -117,13 +117,13 @@ fn write(pkg: &Package, json: bool) -> Result<String, u8> {
 
     let root = SourceFile::new("<doc>", "");
     let mut loader = PackageLoader::new(src, &pkg.mounts);
-    let res = resolve_modules(&root, &mut loader, &modules);
+    let mut res = resolve_modules(&root, &mut loader, &modules);
     let checked = check(
         &hex_syntax::ast::SourceModule {
             doc: None,
             items: Vec::new(),
         },
-        &res,
+        &mut res,
     );
     let files: Vec<&SourceFile> = std::iter::once(&root)
         .chain(res.files.iter().map(|file| &file.file))
@@ -873,8 +873,8 @@ fn linkify(text: &str, group: &str, file: &str, links: &HashMap<String, Link>) -
 }
 
 /// The names in `text` that `links` knows, as byte ranges (`String.slice`
-/// counts bytes) with the key of each, in order and not overlapping. The
-/// longest key wins where two start at one place.
+/// counts bytes and returns `option`) with the key of each, in order and
+/// not overlapping. The longest key wins where two start at one place.
 fn link_spans<'a>(text: &str, links: &'a HashMap<String, Link>) -> Vec<(usize, usize, &'a str)> {
     let mut keys: Vec<&str> = links.keys().map(String::as_str).collect();
     keys.sort_by_key(|key| std::cmp::Reverse(key.len()));

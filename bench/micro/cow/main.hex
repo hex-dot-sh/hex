@@ -25,9 +25,9 @@ let arrRec = (n: int): int => {
   let mut ps = Array.fromInitializer(1000, i => {x: i, y: 0, label: "p"})
   for i in 0 to n - 1 {
     let k = i % 1000
-    ps[k].y = ps[k].y + 1
+    ps[k].y = ps->Array.unsafeGet(k).y + 1
   }
-  ps[7].y + ps[999].y
+  ps->Array.unsafeGet(7).y + ps->Array.unsafeGet(999).y
 }
 
 // the same with a whole-element replace
@@ -35,9 +35,9 @@ let arrRecSpread = (n: int): int => {
   let mut ps = Array.fromInitializer(1000, i => {x: i, y: 0, label: "p"})
   for i in 0 to n - 1 {
     let k = i % 1000
-    ps[k] = {...ps[k], y: ps[k].y + 1}
+    ps[k] = {...ps->Array.unsafeGet(k), y: ps->Array.unsafeGet(k).y + 1}
   }
-  ps[7].y + ps[999].y
+  ps->Array.unsafeGet(7).y + ps->Array.unsafeGet(999).y
 }
 
 // nested: st.items[i].count = ...
@@ -49,10 +49,10 @@ let nested = (n: int): int => {
   }
   for i in 0 to n - 1 {
     let k = i % 1000
-    st.items[k].count = st.items[k].count + 1
+    st.items[k].count = st.items->Array.unsafeGet(k).count + 1
     st.total = st.total + 1
   }
-  st.items[7].count + st.total
+  st.items->Array.unsafeGet(7).count + st.total
 }
 
 // nested push: st.items[i].tags->Array.push
@@ -66,23 +66,23 @@ let nestedPush = (n: int): int => {
     let k = i % 100
     st.items[k].tags->Array.push("t")
   }
-  Array.length(st.items[7].tags)
+  Array.length(st.items->Array.unsafeGet(7).tags)
 }
 
 // passing and returning a large array: the callee changes it
 let bump = (mut xs: array<int>, i: int): array<int> => {
-  xs[i] = xs[i] + 1
+  xs[i] = xs->Array.unsafeGet(i) + 1
   xs
 }
 
 let passReturn = (n: int): int => {
   let mut xs = Array.make(100000, 0)
   for i in 0 to n - 1 { xs = bump(xs, i % 100000) }
-  xs[5] + xs[99999]
+  xs->Array.unsafeGet(5) + xs->Array.unsafeGet(99999)
 }
 
 // the callee only reads
-let peek = (xs: array<int>, i: int): int => xs[i]
+let peek = (xs: array<int>, i: int): int => xs->Array.unsafeGet(i)
 
 let passRead = (n: int): int => {
   let xs = Array.fromInitializer(100000, i => i)
@@ -96,9 +96,9 @@ let closure = (n: int): int => {
   let mut counts = Array.make(16, 0)
   let idx = Array.fromInitializer(1000, i => i % 16)
   for _ in 0 to n / 1000 - 1 {
-    idx->Array.forEach(k => counts[k] = counts[k] + 1)
+    idx->Array.forEach(k => counts[k] = counts->Array.unsafeGet(k) + 1)
   }
-  counts[3] + counts[15]
+  counts->Array.unsafeGet(3) + counts->Array.unsafeGet(15)
 }
 
 // a snapshot kept while the original changes: one copy is called for
@@ -108,9 +108,9 @@ let snapshot = (n: int): int => {
   for i in 0 to n - 1 {
     let before = xs
     xs[i % 10000] = i
-    total = total + before[i % 10000] % 2
+    total = total + before->Array.unsafeGet(i % 10000) % 2
   }
-  total + xs[0]
+  total + xs->Array.unsafeGet(0)
 }
 
 // map values updated in place: m[k] = m[k] + 1 with an array value

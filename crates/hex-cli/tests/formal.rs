@@ -195,8 +195,8 @@ let testEachBrokenRuleOnceWithItsShortestTrace = () => {
     ],
   )
   let problems = Formal.problems(report)
-  Test.equal(problems[0].state, "{shut: true, locked: true, opens: 0}")
-  Test.equal(problems[1].state, "{shut: false, locked: true, opens: 1}")
+  Test.equal(problems->Array.unsafeGet(0).state, "{shut: true, locked: true, opens: 0}")
+  Test.equal(problems->Array.unsafeGet(1).state, "{shut: false, locked: true, opens: 1}")
 }
 
 let testARuleInBothListsReportsItsShorterTrace = () => {
@@ -230,7 +230,7 @@ let testAStepRuleSeesRejectedSteps = () => {
   )
   Test.equal(found(report), [("a kick is accepted", Formal.Move, 1, ["Kick(1)"])])
   Test.equal(
-    Formal.problems(report)[0].message,
+    Formal.problems(report)->Array.unsafeGet(0).message,
     "rule \"a kick is accepted\" is broken by step 1, which was rejected with Never:\n    1. Kick(1)   rejected: Never\n    state before it: {shut: true, locked: false, opens: 0}\n    replay: Formal.replay(~init, ~step, ~actions=[Kick(1)])",
   )
 }
@@ -246,7 +246,7 @@ let testAWitnessNeverReached = () => {
   )
   Test.equal(found(report), [("opened three times", Formal.Reach, 0, [])])
   Test.equal(
-    Formal.problems(report)[0].message,
+    Formal.problems(report)->Array.unsafeGet(0).message,
     "witness \"opened three times\" is never reached: it is false in every reachable state within ~within",
   )
 }
@@ -265,7 +265,7 @@ let testAStepWitnessNeverReached = () => {
   )
   Test.equal(found(report), [("a kick is accepted", Formal.ReachMove, 0, [])])
   Test.equal(
-    Formal.problems(report)[0].message,
+    Formal.problems(report)->Array.unsafeGet(0).message,
     "witness \"a kick is accepted\" never happens: it is false for every step from every state up to 3 steps",
   )
 }
@@ -281,7 +281,7 @@ let testAnActionNeverAcceptedIsAProblem = () => {
     ],
   )
   Test.equal(
-    Formal.problems(report)[2].message,
+    Formal.problems(report)->Array.unsafeGet(2).message,
     "action Kick is never accepted: step rejected it in every state up to 1 step. List it in ~neverAccepted if no state should accept it; otherwise the world may be too small, or a guard wrong",
   )
   Test.equal(Formal.bounds(report).neverAccepted, ["Close", "Unlock", "Kick"])
@@ -351,7 +351,7 @@ let testAnExpectationNotMetIsAProblem = () => {
     [("a locked door is shut", Formal.Expected, 2, ["Open", "Lock"]), ("opened three times", Formal.Reach, 0, [])],
   )
   Test.equal(
-    Formal.problems(report)[0].message->String.startsWith(
+    Formal.problems(report)->Array.unsafeGet(0).message->String.startsWith(
       "rule \"a locked door is shut\" was expected broken after 3 steps, but rule \"a locked door is shut\" is broken after 2 steps:\n",
     ),
     true,
@@ -465,7 +465,7 @@ let testMaxStatesFailsAndSaysHowDeep = () => {
   )
   Test.equal(found(report), [("~maxStates", Formal.TooManyStates, 0, [])])
   Test.equal(
-    Formal.problems(report)[0].message,
+    Formal.problems(report)->Array.unsafeGet(0).message,
     "stopped at ~maxStates=4 states: every state up to 2 steps was checked, but not every reachable state. Shrink the world (fewer actions or values, or a tighter ~within), raise ~maxStates, or pass ~maxDepth=2 to check every state up to 2 steps",
   )
   let b = Formal.bounds(report)
@@ -501,7 +501,7 @@ let testAlwaysReachFindsADeadEnd = () => {
   )
   Test.equal(found(report), [("can be opened", Formal.AlwaysReach, 1, ["Lock"])])
   Test.equal(
-    Formal.problems(report)[0].message,
+    Formal.problems(report)->Array.unsafeGet(0).message,
     "rule \"can be opened\" is broken after 1 step: from this state no state where it is true can be reached:\n    1. Lock   locked: false → true\n    state: {shut: true, locked: true, opens: 0}\n    replay: Formal.replay(~init, ~step, ~actions=[Lock])",
   )
 }
@@ -577,7 +577,7 @@ let testReplayToTheEndAndToARejection = () => {
   }
 }
 
-let constructorOf = (a: action) => `${a}`->String.split("(")[0]
+let constructorOf = (a: action) => `${a}`->String.split("(")->Array.unsafeGet(0)
 
 let testPathsTakeEveryMoveOfTheTable = () => {
   let report = Formal.verify(~init=make(), ~actions, ~step, ~within=fewOpens)
@@ -599,12 +599,12 @@ let testPathsTakeEveryMoveOfTheTable = () => {
   let mut moves = []
   for line in Formal.table(report, ~status)->String.split("\n") {
     if line->String.startsWith("| ") && !line->String.startsWith("| |") {
-      let cells = line->String.slice(2, String.length(line) - 2)->String.split(" | ")
+      let cells = line->String.unsafeSlice(2, String.length(line) - 2)->String.split(" | ")
       for c in 1 to cells->Array.length - 1 {
-        for group in cells[c]->String.split("; ") {
+        for group in cells->Array.unsafeGet(c)->String.split("; ") {
           if group->String.startsWith("to ") {
-            for after in group->String.slice(3, String.length(group))->String.split(", ") {
-              moves->Array.push(`${cells[0]} ${columns[c - 1]} ${after}`)
+            for after in group->String.unsafeSlice(3, String.length(group))->String.split(", ") {
+              moves->Array.push(`${cells->Array.unsafeGet(0)} ${columns->Array.unsafeGet(c - 1)} ${after}`)
             }
           }
         }
@@ -847,7 +847,7 @@ fn formal_verify_functions_are_model_checks() {
          ok    formal-checks  1 test  <t>\n",
     );
     // With `-v` only the line of the test is added: a kick listed in
-    // `~neverAccepted` is no warning (FV33, FV36, D342 (b)).
+    // `~neverAccepted` is no warning (FV33, FV36, D357 (b)).
     let verbose = hex_test_with(&dir, &["-v", "-run", "verifyDoor"]);
     assert!(
         verbose.stdout.contains("--- PASS: verifyDoor") && !verbose.stdout.contains("warning"),
@@ -1003,7 +1003,7 @@ pub let step = (s: t, a: action): result<t, error> =>
     stock->Map.set(sku, left - 1)
     let mut items = s.items
     switch items->Array.findIndex(i => i.sku == sku) {
-    | Some(k) => items[k] = {...items[k], qty: items[k].qty + 1}
+    | Some(k) => items[k] = {...items->Array.unsafeGet(k), qty: items->Array.unsafeGet(k).qty + 1}
     | None => items->Array.push({sku, qty: 1})
     }
     Ok({...s, items, stock})
@@ -1107,7 +1107,7 @@ const TRACES: &str = r#"let testTraces = () => {
         s =>
           !(s.owner.address.city == "Bergen"
             && s.items->Array.length == 2
-            && s.items[0].qty == 2),
+            && s.items->Array.unsafeGet(0).qty == 2),
       ),
     ],
   )
@@ -1867,7 +1867,7 @@ let verifyBuggyDoorAsExpected = () =>
 
 #[test]
 fn hex_verify_shows_what_was_expected() {
-    // FV35, D342 (a), D344 (C): a model check whose problems are all
+    // FV35, D357 (a), D359 (C): a model check whose problems are all
     // expected passes, and every reader says "as expected".
     let tests = format!("{WORLD}{VERIFY_EXPECTED}");
     let dir = package(
@@ -2116,7 +2116,7 @@ fn hex_verify_play_serves_a_player_of_each_model_check() {
     assert_eq!(status, 200);
     let text = page_text(&start);
     for want in [
-        // D343: the head is the title and its chips; the rest is folded.
+        // D358: the head is the title and its chips; the rest is folded.
         "Door no problems every reachable state About this check Door · verifyDoor Formal.verify checked every reachable state within ~within",
         "0 start 2 choices",
         "status Shut",
@@ -3075,7 +3075,7 @@ let testASampleHasColumns = () => {
 
 #[test]
 fn formal_column_names_the_columns_of_actions() {
-    // FV37, D342 (c): `~column` names each action's column in the table of
+    // FV37, D357 (c): `~column` names each action's column in the table of
     // `~status` and in each view, the arrows of the diagrams, the page's
     // `## Actions` with the first meaning of each column, the JSON, and
     // the groups and links of the player. A panic in it is a problem.
@@ -3229,7 +3229,7 @@ fn hex_verify_play_on_the_examples() {
             let actions = section(&map, "actions").replace("><", ">\n<");
             insta::assert_snapshot!("play_order_actions", actions);
         }
-        // D343 (c): `order` has no `~screen`, so `/` is the list of models;
+        // D358 (c): `order` has no `~screen`, so `/` is the list of models;
         // `jsonstore`'s `App` has one, so `/` opens on its screens, each a
         // link to the model of its module, and its page has the map with
         // the screen it stands on.
@@ -3790,7 +3790,7 @@ let signature = (s: t, i: id): (int, int) =>
 let renamed = (s: t, order: array<id>): t => {
   let rename = (x: id): id =>
     switch order->Array.indexOf(x) {
-    | Some(k) => ids[k]
+    | Some(k) => ids->Array.unsafeGet(k)
     | None => x
     }
   let entries = s.held->Map.entries->Array.map(((k, v)) => (rename(k), v))

@@ -20,20 +20,20 @@ let whileLoop = (n: int): int => {
 let read = (n: int): int => {
   let xs = Array.make(1000, 1)
   let mut total = 0
-  for i in 0 to n - 1 { total = total + xs[i % 1000] }
+  for i in 0 to n - 1 { total = total + xs->Array.unsafeGet(i % 1000) }
   total
 }
 
 let write = (n: int): int => {
   let mut xs = Array.make(1000, 1)
   for i in 0 to n - 1 { xs[i % 1000] = i }
-  xs[7]
+  xs->Array.unsafeGet(7)
 }
 
 let readWrite = (n: int): int => {
   let mut xs = Array.make(1000, 1)
-  for i in 0 to n - 1 { xs[i % 1000] = xs[i % 1000] + 1 }
-  xs[7]
+  for i in 0 to n - 1 { xs[i % 1000] = xs->Array.unsafeGet(i % 1000) + 1 }
+  xs->Array.unsafeGet(7)
 }
 
 let push = (n: int): int => {
@@ -51,7 +51,7 @@ let fieldWrite = (n: int): int => {
 let recRead = (n: int): int => {
   let ps = Array.fromInitializer(1000, i => {x: i, y: 0, label: "p"})
   let mut total = 0
-  for i in 0 to n - 1 { total = total + ps[i % 1000].x }
+  for i in 0 to n - 1 { total = total + ps->Array.unsafeGet(i % 1000).x }
   total
 }
 
@@ -67,19 +67,19 @@ let recForIn = (n: int): int => {
 let recWrite = (n: int): int => {
   let mut ps = Array.fromInitializer(1000, i => {x: i, y: 0, label: "p"})
   for i in 0 to n - 1 { ps[i % 1000].y = i }
-  ps[7].y
+  ps->Array.unsafeGet(7).y
 }
 
 let grid = (n: int): int => {
   let mut g = Array.fromInitializer(100, _ => Array.make(100, 0))
   for i in 0 to n - 1 { g[i % 100][(i / 100) % 100] = i }
-  g[7][7]
+  g->Array.unsafeGet(7)->Array.unsafeGet(7)
 }
 
 let gridRead = (n: int): int => {
   let g = Array.fromInitializer(100, _ => Array.make(100, 1))
   let mut total = 0
-  for i in 0 to n - 1 { total = total + g[i % 100][(i / 100) % 100] }
+  for i in 0 to n - 1 { total = total + g->Array.unsafeGet(i % 100)->Array.unsafeGet((i / 100) % 100) }
   total
 }
 
@@ -98,7 +98,7 @@ let optionInt = (n: int): int => {
   let xs = Array.fromInitializer(1000, i => someInt(i))
   let mut total = 0
   for i in 0 to n - 1 {
-    switch xs[i % 1000] {
+    switch xs->Array.unsafeGet(i % 1000) {
     | Some(v) => total = total + v % 5
     | None => ()
     }

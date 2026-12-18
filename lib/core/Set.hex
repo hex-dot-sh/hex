@@ -3,6 +3,21 @@
 // the compiler calls `included`, `excluded` and `cleared` and writes the
 // set back (D9). Show follows the collection form in D48.
 
+/***
+A set, as JavaScript's `Set`: each value once, in the order added. `add`,
+`delete` and `clear` change a `let mut` set. A value needs `Hash` and `Eq`.
+
+## Examples
+
+```hex
+let mut s = Set.make()
+s->Set.add(1)
+s->Set.add(1)
+Set.size(s) == 1
+Set.fromArray([1, 2, 1])->Set.values == [1, 2]
+```
+*/
+
 /** A set of distinct values in insertion order, as JavaScript's `Set`. It is changed in place through `let mut`. */
 pub opaque type t<'a> = Map.t<'a, unit>
 
@@ -135,6 +150,10 @@ pub let forEach = (set: t<'a>, f: 'a => unit): unit =>
 
 ```hex
 Set.fromArray([1, 2, 1])->Set.values == [1, 2]
+`${Set.fromArray([1, 2])}` == "Set.fromArray([1, 2])"
+let mut n = 0
+for value in Set.fromArray([1, 2]) { n = n + value }
+n == 3
 ```
 */
 pub let fromArray = (values: array<'a>): t<'a> where 'a: Hash, 'a: Eq => {

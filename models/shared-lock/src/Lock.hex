@@ -1,0 +1,297 @@
+/***
+The lock of a `Shared` cell (T70, D321), as `hex_shared_lock`, `acquire`,
+`take_free` and `release` in `crates/hex-runtime/src/shared.rs` take and
+release it: a model of its design, not of its code (D342). A change to one
+of those functions changes this model first (D342 (c)).
+
+Each action is one atomic operation on the lock word, or one block that
+holds the queue's mutex, and each atomic operation is taken as
+sequentially consistent. What depends on timing is left open, so that
+every choice is tried: whether a task spins first (`others_run`), and
+whether the first waiter has waited `FAIR` when the lock is released. A
+cancellation (T69) may come to a task at any point.
+
+Left out: the readers' epochs and the additions (`UPDATING`), which are
+another model's (MD5 in `docs/plan-model.md`); an update inside its own
+(R21) and `holder`, which only that reads; and the spurious failures of
+`compare_exchange_weak`, which only make a loop go round again.
+
+`passOn` is the fix of MD3: as `shared.rs` is written today, a task woken
+with the lock freed just as it was cancelled wakes no one in its place.
+*/
+
+/** What a waiter's `turn` says. */
+pub type turn =
+  /** Still waiting. */
+  | Waiting
+  /** The lock was handed to it. */
+  | Handed
+  /** The lock was freed, and it tries again. */
+  | Freed
+
+/** Where a task is in `hex_shared_lock`, its `f` and the guard's release. */
+pub type pc =
+  /** It has not asked for the lock yet. */
+  | Idle
+  /** It looks at the lock again for a moment (`take_free`). */
+  | Spinning
+  /** It goes to the queue: it wants the queue's mutex. */
+  | Queueing
+  /** It holds the queue's mutex, and the word is marked `QUEUED`. */
+  | Marked
+  /** It waits in the queue, parked. */
+  | Parked
+  /** `park_until` gave `ready`; it wants the queue's mutex to read its turn. */
+  | Woken(bool)
+  /** `acquire` gave `true`; `hex_shared_lock` looks at the cancellation. */
+  | Holding
+  /** Its `f` runs. */
+  | Updating
+  /** It releases the lock: the fast path. */
+  | Releasing
+  /** Tasks wait: it wants the queue's mutex to release the lock. */
+  | ReleasingSlow
+  /** It is done, with its `f` run or not. */
+  | Ended
+
+pub type task = {
+  pc: pc,
+  turn: turn,
+  // Woken once already with the lock freed: it keeps its place.
+  again: bool,
+  cancelled: bool,
+  // Whether its `f` ran.
+  ran: bool,
+}
+
+/** A cell's lock and the tasks that each run one `update` on it. */
+pub opaque type t = {
+  // The lock word: `LOCKED` and `QUEUED`.
+  locked: bool,
+  queued: bool,
+  // Who holds the queue's mutex.
+  mutex: option<int>,
+  // The tasks waiting, first in line first.
+  queue: array<int>,
+  tasks: array<task>,
+  // How many cancellations the world still has.
+  cancels: int,
+  // The candidate fix: a task woken with the lock freed, but cancelled,
+  // wakes the next waiter in its place, as one handed the lock passes it
+  // on. As written today it does not.
+  passOn: bool,
+}
+
+pub type action =
+  /** `acquire` starts: compare-and-swap of the word from 0 to `LOCKED`. */
+  | Start(int)
+  /** One look of `take_free`: it takes the lock if it is free. */
+  | TakeFree(int)
+  /** The spin ends without the lock, or there was none (one worker). */
+  | StopSpinning(int)
+  /** It takes the queue's mutex and marks the word `QUEUED`. */
+  | Mark(int)
+  /** The compare-and-swap loop: it takes a free lock, or waits in the queue and lets the mutex go. */
+  | Decide(int)
+  /** `park_until` returns: its turn changed, or it was cancelled. */
+  | Wake(int)
+  /** With the queue's mutex, it reads its turn and acts on it. */
+  | ReadTurn(int)
+  /** `hex_shared_lock` after `acquire`: cancelled, it releases; else its `f` runs. */
+  | Enter(int)
+  /** Its `f` ends, and the guard releases the lock. */
+  | Finish(int)
+  /** `release`, fast path: compare-and-swap of the word from `LOCKED` to 0. */
+  | Release(int)
+  /** `release`, slow path, the first waiter waited `FAIR`: it is handed the lock. */
+  | HandOver(int)
+  /** `release`, slow path, the first waiter did not wait `FAIR`: the lock is freed and it is woken. */
+  | FreeFor(int)
+  /** The task's scope is cancelled (T69). */
+  | Cancel(int)
+
+pub type error =
+  /** The task is not at that point. */
+  | NotNow
+  /** `take_free` found the lock held. */
+  | LockHeld
+  /** Another task holds the queue's mutex. */
+  | MutexHeld
+  /** The task is still parked: its turn did not change and it is not cancelled. */
+  | StillParked
+  /** No cancellation is left in the world, or the task cannot be cancelled. */
+  | NoCancel
+
+pub let make = (~tasks: int, ~cancels: int, ~passOn: bool): t => {
+  passOn,
+  locked: false,
+  queued: false,
+  mutex: None,
+  queue: [],
+  tasks: Array.make(
+    tasks,
+    {pc: Idle, turn: Waiting, again: false, cancelled: false, ran: false},
+  ),
+  cancels,
+}
+
+/** The task that does action `a`. */
+pub let who = (a: action): int =>
+  switch a {
+  | Start(i) | TakeFree(i) | StopSpinning(i) | Mark(i) | Decide(i) | Wake(
+    i,
+  ) | ReadTurn(i) | Enter(i) | Finish(i) | Release(i) | HandOver(i) | FreeFor(
+    i,
+  ) | Cancel(i) => i
+  }
+
+let set = (s: t, i: int, x: task): t => {...s, tasks: s.tasks->Array.unsafeWith(i, x)}
+
+let move = (s: t, i: int, pc: pc): t => set(s, i, {...s.tasks->Array.unsafeGet(i), pc})
+
+let at = (x: task, pc: pc): result<unit, error> =>
+  if x.pc == pc { Ok(()) } else { Error(NotNow) }
+
+let mutexFree = (s: t): result<unit, error> =>
+  if s.mutex == None { Ok(()) } else { Error(MutexHeld) }
+
+/** One atomic step of the task that does `a`. */
+pub let step = (s: t, a: action): result<t, error> => {
+  let i = who(a)
+  let me = s.tasks->Array.unsafeGet(i)
+  switch a {
+  | Cancel(_) =>
+    if me.pc == Ended || me.cancelled || s.cancels == 0 {
+      Error(NoCancel)
+    } else {
+      Ok({...set(s, i, {...me, cancelled: true}), cancels: s.cancels - 1})
+    }
+  | Start(_) => {
+    at(me, Idle)?
+    if !s.locked && !s.queued {
+      Ok({...move(s, i, Holding), locked: true})
+    } else {
+      Ok(move(s, i, Spinning))
+    }
+  }
+  | TakeFree(_) => {
+    at(me, Spinning)?
+    if s.locked {
+      Error(LockHeld)
+    } else {
+      Ok({...move(s, i, Holding), locked: true})
+    }
+  }
+  | StopSpinning(_) => {
+    at(me, Spinning)?
+    Ok(move(s, i, Queueing))
+  }
+  | Mark(_) => {
+    at(me, Queueing)?
+    mutexFree(s)?
+    Ok({...move(s, i, Marked), mutex: Some(i), queued: true})
+  }
+  | Decide(_) => {
+    at(me, Marked)?
+    if !s.locked {
+      let more = s.queue->Array.length > 0
+      Ok({...move(s, i, Holding), locked: true, queued: more, mutex: None})
+    } else {
+      let queue = if me.again {
+        [i]->Array.concat(s.queue)
+      } else {
+        s.queue->Array.concat([i])
+      }
+      Ok({...set(s, i, {...me, pc: Parked, turn: Waiting}), queue, mutex: None})
+    }
+  }
+  | Wake(_) => {
+    at(me, Parked)?
+    if me.turn != Waiting {
+      Ok(move(s, i, Woken(true)))
+    } else if me.cancelled {
+      Ok(move(s, i, Woken(false)))
+    } else {
+      Error(StillParked)
+    }
+  }
+  | ReadTurn(_) => {
+    let Woken(ready) = me.pc else { return Error(NotNow) }
+    mutexFree(s)?
+    switch (me.turn, ready) {
+    | (Handed, true) => Ok(move(s, i, Holding))
+    // Handed over just as the cancellation came: it passes it on.
+    | (Handed, false) => Ok(move(s, i, Releasing))
+    | (Freed, true) => Ok(set(s, i, {...me, pc: Spinning, again: true}))
+    | (Freed, false) => {
+      let ended = move(s, i, Ended)
+      switch (s.passOn, s.queue->Array.at(0)) {
+      | (true, Some(next)) => {
+        let queue = s.queue->Array.slice(1, s.queue->Array.length)
+        let queued = if queue->Array.length == 0 { false } else { s.queued }
+        Ok(
+          {
+            ...set(ended, next, {...ended.tasks->Array.unsafeGet(next), turn: Freed}),
+            queue,
+            queued,
+          },
+        )
+      }
+      | _ => Ok(ended)
+      }
+    }
+    // Cancelled while it waited.
+    | (Waiting, _) => {
+      let queue = s.queue->Array.filter(j => j != i)
+      let queued = if queue->Array.length == 0 { false } else { s.queued }
+      Ok({...move(s, i, Ended), queue, queued})
+    }
+    }
+  }
+  | Enter(_) => {
+    at(me, Holding)?
+    if me.cancelled {
+      Ok(move(s, i, Releasing))
+    } else {
+      Ok(move(s, i, Updating))
+    }
+  }
+  | Finish(_) => {
+    at(me, Updating)?
+    Ok(set(s, i, {...me, pc: Releasing, ran: true}))
+  }
+  | Release(_) => {
+    at(me, Releasing)?
+    if s.locked && !s.queued {
+      Ok({...move(s, i, Ended), locked: false})
+    } else {
+      Ok(move(s, i, ReleasingSlow))
+    }
+  }
+  | HandOver(_) | FreeFor(_) => {
+    at(me, ReleasingSlow)?
+    mutexFree(s)?
+    let done = move(s, i, Ended)
+    switch s.queue->Array.at(0) {
+    | None => Ok({...done, locked: false, queued: false})
+    | Some(next) => {
+      let queue = s.queue->Array.slice(1, s.queue->Array.length)
+      let more = queue->Array.length > 0
+      let hand = switch a {
+      | HandOver(_) => true
+      | _ => false
+      }
+      let turn = if hand { Handed } else { Freed }
+      Ok(
+        {
+          ...set(done, next, {...done.tasks->Array.unsafeGet(next), turn}),
+          queue,
+          locked: hand,
+          queued: more,
+        },
+      )
+    }
+    }
+  }
+  }
+}

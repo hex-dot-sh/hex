@@ -421,3 +421,12 @@ let f = (): report<'s, 'a, 'e>
     assert_eq!(fmt(many), each, "{}", fmt(many));
     idempotent("where bounds", each);
 }
+
+#[test]
+fn an_empty_record_keeps_its_form() {
+    // T429 (D331 (1)): `{}` that builds a record whose fields are all
+    // optional is written as it was, not as `{q: ?None}` or `()`.
+    let text =
+        "let link = Http.href(Search({}))\nlet o: opts = {}\nlet n = render({})\nlet u = {}\n";
+    assert_eq!(fmt(text), text);
+}

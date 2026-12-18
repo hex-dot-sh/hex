@@ -1,0 +1,15 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(r#\"let title = (route: Routes.t) =>\n  switch route {\n  | Home => \"home\"\n  | Post({id}) => `post ${id}`\n  | About => \"about\"\n  }\nlet home: Routes.t = Home\nlet link = Routes.href(Post({id: 3}))\nlet lost = About\n\"#,\n&[(\"routes.hex\",\nr#\"pub type t = Home | Post({id: int}) | About\npub let href = (r: t) =>\n  switch r {\n  | Home => \"/\"\n  | Post({id}) => `/posts/${id}`\n  | About => \"/about\"\n  }\n\"#,)],)"
+---
+loaded: [core/prelude.hex, routes.hex]
+title: Routes.t => string
+home: Routes.t
+link: string
+lost: _
+
+error: cannot find constructor `About`
+ --> main.hex:9:12
+  |
+9 | let lost = About
+  |            ^^^^^ not found in this scope

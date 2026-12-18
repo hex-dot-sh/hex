@@ -1,0 +1,182 @@
+// The playground (D352): an editor on a program, the page `/play`, and the
+// answer of `POST /run`. The script `public/play.js` sends the editor to
+// `/run`. Without the script the program is still there to read.
+
+open Html
+
+let rowsOf = (code: string): int => {
+  let n = Array.length(String.split(code, "\n"))
+  if n < 6 { 6 } else if n > 28 { 28 } else { n }
+}
+
+/**
+The numbers `1` to the last line of `code`, one a line. The empty line
+after a last line break is not a line.
+*/
+pub let lineNumbers = (code: string): string => {
+  let parts = Array.length(String.split(code, "\n"))
+  let last = if parts > 1 && String.endsWith(code, "\n") {
+    parts - 1
+  } else {
+    parts
+  }
+  let mut out = []
+  for i in 1 to last { out->Array.push(Int.toString(i)) }
+  Array.join(out, "\n")
+}
+
+let runButton = () =>
+  button(
+    [class("au-btn au-btn--outline au-btn--s run"), type_("button")],
+    [text("Run")],
+  )
+
+/**
+An editor for `code`, labelled with `path`. `mode` is `run` or `expr`.
+`group` ties several editors into one program; empty means this editor is
+the whole program. `caption` is the line under it, or none. `note` is the
+line above the code that says what a step changed (D355), or none. The
+lines are numbered at the left, so that line can be found.
+*/
+pub let editor = (
+  ~mode: string,
+  ~group: string="",
+  ~path: string,
+  ~code: string,
+  ~caption: string="",
+  ~note: string="",
+): Html.t => {
+  let mut area = [
+    class("run-code"),
+    spellcheck(false),
+    data("path", path),
+    rows(rowsOf(code)),
+  ]
+  if group != "" { area->Array.push(data("group", group)) }
+  let mut box = [class("example run"), data("mode", mode)]
+  if group != "" { box->Array.push(data("group", group)) }
+  figure(box, [
+    div([class("run-bar")], [span([class("file")], [text(path)]), runButton()]),
+    if note == "" {
+      fragment([])
+    } else {
+      p([class("run-note")], [text(note)])
+    },
+    // The coloured code is under the editor, whose own text is not
+    // drawn. `play.js` colours it again on every change; without the
+    // script only the coloured code is shown.
+    div(
+      [class("run-edit")],
+      [
+        div(
+          [class("run-lines"), aria("hidden", "true")],
+          [text(lineNumbers(code))],
+        ),
+        div(
+          [class("run-layer")],
+          [
+            pre(
+              [class("run-view"), aria("hidden", "true")],
+              [
+                Html.code(
+                  [],
+                  [
+                    if String.endsWith(path, ".hex") {
+                      Highlight.toHtml(code)
+                    } else {
+                      text(code)
+                    },
+                    text("\n"),
+                  ],
+                ),
+              ],
+            ),
+            textarea(area, [text(code)]),
+          ],
+        ),
+      ],
+    ),
+    pre(
+      [class("run-out"), hidden(true), aria("live", "polite")],
+      [Html.code([], [])],
+    ),
+    if caption == "" {
+      fragment([])
+    } else {
+      figcaption([class("checked")], [text(caption)])
+    },
+  ])
+}
+
+/** A file of a package that an earlier step wrote, sent with Run and not shown. */
+pub let hiddenFile = (~group: string, ~path: string, ~code: string): Html.t =>
+  textarea(
+    [
+      class("run-base"),
+      hidden(true),
+      spellcheck(false),
+      data("group", group),
+      data("path", path),
+    ],
+    [text(code)],
+  )
+
+/** The program `/play` opens with. */
+pub let starter = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  Console.log(\"Hello, Hex!\")\n  Ok()\n}\n"
+
+/** `/play`: an empty program, and what Run will and will not do. */
+pub let page = (): Html.t =>
+  Layout.page(
+    ~title="Playground",
+    ~side=[],
+    ~here=Http.href(Routes.Play),
+    [
+      h1([], [text("Playground")]),
+      p(
+        [],
+        [
+          text(
+            "Write a program and run it. Run builds it with the Hex compiler on this machine and runs the binary. A program is stopped after 10 seconds. The source can be 64 KB, and the page keeps the first 32 KB of output.",
+          ),
+        ],
+      ),
+      p(
+        [],
+        [
+          text(
+            "A program that serves with Http.serve is built and not started: it would run until it was stopped. The same Run button is on the code in the lessons, the project, the guides, the language reference, the library, Install, and the home page.",
+          ),
+        ],
+      ),
+      editor(~mode="run", ~path="program.hex", ~code=starter),
+    ],
+  )
+
+@deriving(Json)
+type body = {mode: string, files: array<Runner.file>}
+
+/** The answer of `POST /run`: the output of the program, or why it was refused. */
+pub let answer = (req: Http.request): result<Http.response, string> => {
+  let read: result<body, Http.httpError> = Http.Request.jsonAs(req)
+  switch read {
+  | Error(_) =>
+    Ok(
+      Http.json(
+        {
+          ok: false,
+          status: "rejected",
+          stdout: "",
+          stderr: "The request is not a program.",
+        },
+        ~status=400,
+      ),
+    )
+  | Ok(asked) => {
+    let mode = switch asked.mode {
+    | "expr" => Runner.Expr
+    | _ => Runner.Run
+    }
+    Ok(Http.json(Runner.execute(mode, asked.files)))
+  }
+  }
+}

@@ -405,13 +405,13 @@ fn load(dir: &Path) -> Result<Loaded, u8> {
     let modules: Vec<Vec<String>> = listed.names().map(|m| vec![m.to_string()]).collect();
     let root = SourceFile::new("<db>", "");
     let mut loader = PackageLoader::new(src.clone(), &mounts);
-    let res = resolve_modules(&root, &mut loader, &modules);
+    let mut res = resolve_modules(&root, &mut loader, &modules);
     let checked = check(
         &hex_syntax::ast::SourceModule {
             doc: None,
             items: Vec::new(),
         },
-        &res,
+        &mut res,
     );
     let files: Vec<SourceFile> = std::iter::once(root)
         .chain(res.files.iter().map(|f| f.file.clone()))

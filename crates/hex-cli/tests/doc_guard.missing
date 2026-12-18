@@ -1,0 +1,6 @@
+# What the standard library lacked when the guard was written (LRN12,
+# 2026-12-17). See doc_guard.rs. Lines are only removed.
+
+# Modules with no module doc (LRN13). `Formal` waits for the session that
+# is rewriting it.
+module Formal

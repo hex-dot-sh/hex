@@ -1,10 +1,11 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(\"let a = 5[0]\\nlet xs = [1, 2]\\nlet b = xs[\\\"0\\\"]\\n\")"
+expression: "dump(\"let a = 5[0]\\nlet xs = [1, 2]\\nlet b = xs[\\\"0\\\"]\\nlet n: int = xs[0]\\n\")"
 ---
 a: _
 xs: array<int>
-b: int
+b: option<int>
+n: int
 
 error: mismatched types
  --> test.hex:1:9
@@ -19,3 +20,12 @@ error: mismatched types
 3 | let b = xs["0"]
   |         -- array indexes are `int`
   |            ^^^ expected `int`, found `string`
+
+error: mismatched types
+ --> test.hex:4:14
+  |
+4 | let n: int = xs[0]
+  |        --- expected because of this annotation
+  |              ^^^^^ expected `int`, found `option<int>`
+  |
+  = help: `xs[i]` is an `option`, `None` when `i` is outside the array; use `xs->Array.unsafeGet(i)` when `i` is an index of it

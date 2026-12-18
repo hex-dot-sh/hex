@@ -10,7 +10,7 @@ pub type origin = {kind: string, path: option<string>}
 
 /**
 A name in a signature that is a link: the bytes `start` to `stop` of the
-signature (what `String.slice` cuts) name the item `item` of the module
+signature (what `String.slice` reads, in bytes; `None` inside a character) name the item `item` of the module
 `moduleName`, in the group `group`.
 */
 @deriving(Json)

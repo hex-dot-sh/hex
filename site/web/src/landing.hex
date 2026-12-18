@@ -10,105 +10,140 @@ open Html
 let lines = (all: array<string>): string => `${Array.join(all, "\n")}\n`
 
 /** `samples/hello.hex`: a web server in one file. */
-pub let hello = lines([
-  "// A web server in one file: `hex build hello.hex`, then `./hello`.",
-  "let app = Http.router()",
-  "  ->Http.get(\"/\", _ => Ok(Http.text(\"Hello from Hex\")))",
-  "  ->Http.get(\"/hi/:name\", req => Ok(Http.text(`Hi, ${Http.param(req, \"name\")}!`)))",
-  "",
-  "pub let main = (_args: array<string>): result<unit, Error.t> => {",
-  "  Console.log(\"listening on :8080\")",
-  "  Http.serve(app, ~port=8080)->Error.context(\"serving\")?",
-  "  Ok()",
-  "}",
-])
+pub let hello = lines(
+  [
+    "// A web server in one file: `hex build hello.hex`, then `./hello`.",
+    "let app = Http.router()",
+    "  ->Http.get(\"/\", _ => Ok(Http.text(\"Hello from Hex\")))",
+    "  ->Http.get(\"/hi/:name\", req => Ok(Http.text(`Hi, ${Http.param(req, \"name\")}!`)))",
+    "",
+    "pub let main = (_args: array<string>): result<unit, Error.t> => {",
+    "  Console.log(\"listening on :8080\")",
+    "  Http.serve(app, ~port=8080)->Error.context(\"serving\")?",
+    "  Ok()",
+    "}",
+  ],
+)
 
 /** `samples/errors.hex`: failure as a value, and `?`. */
-pub let errors = lines([
-  "@deriving(From)",
-  "type loadError = ReadFailed(Fs.fsError) | NotANumber(string)",
-  "",
-  "// `?` returns the error early, made a loadError by `From`.",
-  "let readPort = (path: string): result<int, loadError> => {",
-  "  let text = Fs.readText(path)?",
-  "  switch Int.parse(String.trim(text)) {",
-  "  | Some(port) => Ok(port)",
-  "  | None => Error(NotANumber(text))",
-  "  }",
-  "}",
-  "",
-  "pub let main = (_args: array<string>): result<unit, Error.t> => {",
-  "  switch readPort(\"port.txt\") {",
-  "  | Ok(port) => Console.log(`port ${port}`)",
-  "  | Error(ReadFailed(_)) => Console.log(\"no port.txt\")",
-  "  | Error(NotANumber(text)) => Console.log(`not a port: ${text}`)",
-  "  }",
-  "  Ok()",
-  "}",
-])
-
-let code = (~title: string, source: string) =>
-  Aurelle.Code.block(~title, ~lang="hex", [Highlight.forLanguage("hex", source)])
+pub let errors = lines(
+  [
+    "@deriving(From)",
+    "type loadError = ReadFailed(Fs.fsError) | NotANumber(string)",
+    "",
+    "// `?` returns the error early, made a loadError by `From`.",
+    "let readPort = (path: string): result<int, loadError> => {",
+    "  let text = Fs.readText(path)?",
+    "  switch Int.parse(String.trim(text)) {",
+    "  | Some(port) => Ok(port)",
+    "  | None => Error(NotANumber(text))",
+    "  }",
+    "}",
+    "",
+    "pub let main = (_args: array<string>): result<unit, Error.t> => {",
+    "  switch readPort(\"port.txt\") {",
+    "  | Ok(port) => Console.log(`port ${port}`)",
+    "  | Error(ReadFailed(_)) => Console.log(\"no port.txt\")",
+    "  | Error(NotANumber(text)) => Console.log(`not a port: ${text}`)",
+    "  }",
+    "  Ok()",
+    "}",
+  ],
+)
 
 // A point of the language: a title and a sentence or two.
 let point = (title: string, body: string) =>
   Aurelle.Card.card(~title, [Aurelle.Card.body([text(body)])])
 
 let hero = () =>
-  Aurelle.Page.hero([
-    Aurelle.Page.split([
-      Aurelle.Page.stack([
-        Aurelle.Tag.tag(~tone=Aurelle.Tag.Gold, "Hex 0.1, not released yet"),
-        Aurelle.Text.displayLTitle([
-          text("A small, strict language for "),
-          Aurelle.Text.gold([text("whole apps")]),
-          text("."),
-        ]),
-        Aurelle.Text.lead([
-          text("Fast like native code, safe without a GC, complete without packages."),
-        ]),
-        Aurelle.Page.row([
-          Aurelle.Button.link(~href=Http.href(Routes.Install), [text("Install")]),
-          Aurelle.Button.link(
-            ~kind=Aurelle.Button.Outline,
-            ~href=Http.href(Routes.Docs),
-            [text("Read the docs")],
+  Aurelle.Page.hero(
+    [
+      Aurelle.Page.split(
+        [
+          Aurelle.Page.stack(
+            [
+              Aurelle.Tag.tag(
+                ~tone=Aurelle.Tag.Gold,
+                "Hex 0.1, not released yet",
+              ),
+              Aurelle.Text.displayLTitle(
+                [
+                  text("A small, strict language for "),
+                  Aurelle.Text.gold([text("whole apps")]),
+                  text("."),
+                ],
+              ),
+              Aurelle.Text.lead(
+                [
+                  text(
+                    "Fast like native code, safe without a GC, complete without packages.",
+                  ),
+                ],
+              ),
+              Aurelle.Code.block(
+                ~lang="sh",
+                [text("curl -fsSL https://hex.sh/install.sh | sh")],
+              ),
+              Aurelle.Page.row(
+                [
+                  Aurelle.Button.link(
+                    ~href=Http.href(Routes.Install),
+                    [text("Install")],
+                  ),
+                  Aurelle.Button.link(
+                    ~kind=Aurelle.Button.Outline,
+                    ~href=Http.href(Routes.Docs),
+                    [text("Read the docs")],
+                  ),
+                ],
+              ),
+            ],
           ),
-        ]),
-      ]),
-      code(~title="hello.hex", hello),
-    ]),
-  ])
+          Play.editor(~mode="run", ~path="hello.hex", ~code=hello),
+        ],
+      ),
+    ],
+  )
 
 // The six ideas of Hex, one per side.
 let goals = () =>
   Aurelle.Page.section(
     ~id="ideas",
     [
-      Aurelle.Page.stack([
-        Aurelle.Text.overline([text("Six ideas")]),
-        Aurelle.Text.h2([text("What Hex is")]),
-        Aurelle.Page.grid([
-          point(
-            "Simple",
-            "One way to write each thing: no null, no exceptions, no async, no inheritance.",
+      Aurelle.Page.stack(
+        [
+          Aurelle.Text.overline([text("Six ideas")]),
+          Aurelle.Text.h2([text("What Hex is")]),
+          Aurelle.Page.grid(
+            [
+              point(
+                "Simple",
+                "One way to write each thing: no null, no exceptions, no async, no inheritance.",
+              ),
+              point(
+                "Fast",
+                "One native binary, with no garbage collector and no pauses.",
+              ),
+              point(
+                "Safe",
+                "Memory safe and free of data races, with nothing to annotate.",
+              ),
+              point(
+                "Honest types",
+                "Absence is option, failure is result, every case is handled, and data is immutable by default.",
+              ),
+              point(
+                "Batteries included",
+                "HTTP, typed HTML and htmx, SQL, JSON, crypto and tests come in the standard library. Most apps install nothing.",
+              ),
+              point(
+                "Easy to check",
+                "Pure functions and plain data, built for verifying your product's rules by machine.",
+              ),
+            ],
           ),
-          point("Fast", "One native binary, with no garbage collector and no pauses."),
-          point("Safe", "Memory safe and free of data races, with nothing to annotate."),
-          point(
-            "Honest types",
-            "Absence is option, failure is result, every case is handled, and data is immutable by default.",
-          ),
-          point(
-            "Batteries included",
-            "HTTP, typed HTML and htmx, SQL, JSON, crypto and tests come in the standard library. Most apps install nothing.",
-          ),
-          point(
-            "Easy to check",
-            "Pure functions and plain data, built for verifying your product's rules by machine.",
-          ),
-        ]),
-      ]),
+        ],
+      ),
     ],
   )
 
@@ -116,29 +151,37 @@ let errorsPart = () =>
   Aurelle.Page.section(
     ~id="errors",
     [
-      Aurelle.Page.split([
-        Aurelle.Page.stack([
-          Aurelle.Text.overline([text("Errors")]),
-          Aurelle.Text.h2([text("Failure is a value")]),
-          Aurelle.Text.lead([
-            text("There is no null and no exception: absence is "),
-            Aurelle.Text.code("option"),
-            text(" and failure is "),
-            Aurelle.Text.code("result"),
-            text(". "),
-            Aurelle.Text.code("?"),
-            text(" returns an error early, converted through "),
-            Aurelle.Text.code("From"),
-            text("."),
-          ]),
-          Aurelle.Text.small([
-            text(
-              "panic is for bugs only: it stops its own task. In a server, that one request fails with a 500 and the rest keep running.",
-            ),
-          ]),
-        ]),
-        code(~title="errors.hex", errors),
-      ]),
+      Aurelle.Page.split(
+        [
+          Aurelle.Page.stack(
+            [
+              Aurelle.Text.overline([text("Errors")]),
+              Aurelle.Text.h2([text("Failure is a value")]),
+              Aurelle.Text.lead(
+                [
+                  text("There is no null and no exception: absence is "),
+                  Aurelle.Text.code("option"),
+                  text(" and failure is "),
+                  Aurelle.Text.code("result"),
+                  text(". "),
+                  Aurelle.Text.code("?"),
+                  text(" returns an error early, converted through "),
+                  Aurelle.Text.code("From"),
+                  text("."),
+                ],
+              ),
+              Aurelle.Text.small(
+                [
+                  text(
+                    "panic is for bugs only: it stops its own task. In a server, that one request fails with a 500 and the rest keep running.",
+                  ),
+                ],
+              ),
+            ],
+          ),
+          Play.editor(~mode="run", ~path="errors.hex", ~code=errors),
+        ],
+      ),
     ],
   )
 
@@ -146,24 +189,28 @@ let runtime = () =>
   Aurelle.Page.section(
     ~id="runtime",
     [
-      Aurelle.Page.stack([
-        Aurelle.Text.overline([text("Memory and concurrency")]),
-        Aurelle.Text.h2([text("No pauses, no colors")]),
-        Aurelle.Page.grid([
-          point(
-            "Reference counting at compile time",
-            "Memory is reclaimed as Koka and Lean 4 do (Perceus): precise counts, and a value nothing else holds is reused in place, so pure updates compile to mutation.",
+      Aurelle.Page.stack(
+        [
+          Aurelle.Text.overline([text("Memory and concurrency")]),
+          Aurelle.Text.h2([text("No pauses, no colors")]),
+          Aurelle.Page.grid(
+            [
+              point(
+                "Reference counting at compile time",
+                "Memory is reclaimed as Koka and Lean 4 do (Perceus): precise counts, and a value nothing else holds is reused in place, so pure updates compile to mutation.",
+              ),
+              point(
+                "let mut, copy on write",
+                "Data is immutable; a let mut variable changes in place, and is copied on its first write when it is held elsewhere, so a change is never visible through another name.",
+              ),
+              point(
+                "Green threads, no async",
+                "Code is written in direct style and the runtime suspends a task while it waits on io. Task, Shared and Channel, with no locks in sight, and no data races.",
+              ),
+            ],
           ),
-          point(
-            "let mut, copy on write",
-            "Data is immutable; a let mut variable changes in place, and is copied on its first write when it is held elsewhere, so a change is never visible through another name.",
-          ),
-          point(
-            "Green threads, no async",
-            "Code is written in direct style and the runtime suspends a task while it waits on io. Task, Shared and Channel, with no locks in sight, and no data races.",
-          ),
-        ]),
-      ]),
+        ],
+      ),
     ],
   )
 
@@ -173,22 +220,49 @@ let compare = () =>
   Aurelle.Page.section(
     ~id="compare",
     [
-      Aurelle.Page.stack([
-        Aurelle.Text.overline([text("Beside Go and Rust")]),
-        Aurelle.Text.h2([text("Where Hex stands")]),
-        Aurelle.Table.table(
-          ~head=["", "Go", "Rust", "Hex"],
-          [
-            row(["Memory safety", "Tracing GC", "Borrow checker", "Compile-time reference counting"]),
-            row(["Data races", "Possible", "Compile error", "Compile error"]),
-            row(["Null values", "nil allowed", "None; uses Option", "None; uses option"]),
-            row(["ADTs and exhaustive match", "No", "Yes", "Yes"]),
-            row(["Async model", "Goroutines, uncolored", "async/await, colored", "Green threads, uncolored"]),
-            row(["Lifetime annotations", "None", "Sometimes required", "None"]),
-            row(["Build speed", "Fast", "Slow", "Fast debug, slower release"]),
-          ],
-        ),
-      ]),
+      Aurelle.Page.stack(
+        [
+          Aurelle.Text.overline([text("Beside Go and Rust")]),
+          Aurelle.Text.h2([text("Where Hex stands")]),
+          Aurelle.Table.table(
+            ~head=["", "Go", "Rust", "Hex"],
+            [
+              row(
+                [
+                  "Memory safety",
+                  "Tracing GC",
+                  "Borrow checker",
+                  "Compile-time reference counting",
+                ],
+              ),
+              row(["Data races", "Possible", "Compile error", "Compile error"]),
+              row(
+                [
+                  "Null values",
+                  "nil allowed",
+                  "None; uses Option",
+                  "None; uses option",
+                ],
+              ),
+              row(["ADTs and exhaustive match", "No", "Yes", "Yes"]),
+              row(
+                [
+                  "Async model",
+                  "Goroutines, uncolored",
+                  "async/await, colored",
+                  "Green threads, uncolored",
+                ],
+              ),
+              row(
+                ["Lifetime annotations", "None", "Sometimes required", "None"],
+              ),
+              row(
+                ["Build speed", "Fast", "Slow", "Fast debug, slower release"],
+              ),
+            ],
+          ),
+        ],
+      ),
     ],
   )
 
@@ -196,32 +270,50 @@ let start = () =>
   Aurelle.Page.section(
     ~id="start",
     [
-      Aurelle.Card.panel([
-        div(
-          [class("landing-start")],
-          [
-            Aurelle.Page.stack([
-              Aurelle.Text.h2([text("Try it")]),
-              Aurelle.Text.lead([
-                text("Hex is built from its repository for now. The install page has the steps; the docs have the rest."),
-              ]),
-              Aurelle.Page.row([
-                Aurelle.Button.link(~href=Http.href(Routes.Install), [text("Install Hex")]),
-                Aurelle.Button.link(
-                  ~kind=Aurelle.Button.Ghost,
-                  ~href=Http.href(Routes.Reference),
-                  [text("Language reference")],
-                ),
-                Aurelle.Button.link(
-                  ~kind=Aurelle.Button.Ghost,
-                  ~href=Http.href(Routes.StdIndex),
-                  [text("Standard library")],
-                ),
-              ]),
-            ]),
-          ],
-        ),
-      ]),
+      Aurelle.Card.panel(
+        [
+          div(
+            [class("landing-start")],
+            [
+              Aurelle.Page.stack(
+                [
+                  Aurelle.Text.h2([text("Try it")]),
+                  Aurelle.Text.lead(
+                    [
+                      text(
+                        "Until the first release, the install command has nothing to fetch. The install page has the build from the repository.",
+                      ),
+                    ],
+                  ),
+                  Aurelle.Page.row(
+                    [
+                      Aurelle.Button.link(
+                        ~href=Http.href(Routes.Play),
+                        [text("Playground")],
+                      ),
+                      Aurelle.Button.link(
+                        ~kind=Aurelle.Button.Outline,
+                        ~href=Http.href(Routes.Install),
+                        [text("Install Hex")],
+                      ),
+                      Aurelle.Button.link(
+                        ~kind=Aurelle.Button.Ghost,
+                        ~href=Http.href(Routes.Reference),
+                        [text("Language reference")],
+                      ),
+                      Aurelle.Button.link(
+                        ~kind=Aurelle.Button.Ghost,
+                        ~href=Http.href(Routes.StdIndex),
+                        [text("Standard library")],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
     ],
   )
 

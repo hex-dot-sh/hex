@@ -339,7 +339,9 @@ sumber .hex
   compiler. Sisanya lewat tabel runtime. `String.slice` adalah intrinsic
   supaya panic-nya menunjuk ke pemanggil, seperti `a[i]`; pesannya
   `slice 2..9 out of bounds for string of length 6`, `slice 3..1 starts
-  after it ends`, `slice 0..2 cuts the character at byte 2`. `split`
+  after it ends`, `slice 0..2 cuts the character at byte 2`. D344: `slice`
+  mengembalikan `option` (`None` di tengah karakter); pesan potongan
+  karakter tetap, dari `String.unsafeSlice`, di baris pemanggil. `split`
   menyimpan bagian kosong (split lalu join mengembalikan teks asal, stdlib
   §8) dan memecah per karakter kalau pemisahnya kosong. `Float.parse`
   menerima angka desimal dan `NaN`/`Infinity`/`-Infinity` seperti Show

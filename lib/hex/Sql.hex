@@ -11,6 +11,27 @@
 // placeholders their values, which `toSql` of `@deriving(Sql)` writes
 // (T132). Rows come back as values, which `Sql.rows` turns into records.
 
+/***
+One interface for every database. A driver gives a `Sql.t`: `Sqlite.connect`,
+`Postgres.connect`. `execute` runs one statement with its arguments.
+`transaction` and `batch` run several on one connection, and roll back on an
+error. For queries that are checked against the tables, use `Query`.
+
+## Examples
+
+```hex
+switch Sqlite.connect("sqlite::memory:") {
+| Ok(db) => {
+  let _ = Sql.executeMultiple(db, "create table t (id integer, name text)")
+  let insert = "insert into t values (?, ?)"
+  let done = Sql.execute(db, insert, [Sql.Int(1), Sql.Text("a")])
+  done->Result.map(rs => rs.rowsAffected) == Ok(1)
+}
+| Error(_) => false
+}
+```
+*/
+
 /** A value of a column, or of an argument, as Turso's `Value`. */
 pub type value =
   | Null
@@ -38,6 +59,8 @@ pub type sqlError =
 Sql.message(Sql.Connection("refused")) == "refused"
 let e = Sql.Database({code: "23505", message: "duplicate"})
 Sql.message(e) == "duplicate (23505)"
+Sql.message(Sql.Decode("bad")) == "bad"
+`${Sql.Connection("refused")}` == "refused"
 ```
 */
 pub let message = (e: sqlError): string =>
@@ -191,6 +214,8 @@ let lost = Sql.Database({code: "SQLITE_BUSY_SNAPSHOT", message: "Write-write con
 Sql.isConflict(lost) == true
 Sql.isConflict(Sql.Database({code: "40001", message: "could not serialize"})) == true
 Sql.isConflict(Sql.Database({code: "23505", message: "duplicate"})) == false
+Sql.isConflict(Sql.Database({code: "40P01", message: "deadlock"})) == true
+Sql.isConflict(Sql.Connection("no")) == false
 ```
 */
 pub let isConflict = (e: sqlError): bool =>
@@ -224,6 +249,13 @@ switch Sqlite.connect("sqlite::memory:") {
     Ok(7)
   })
   kept == Ok(Ok(7))
+  let rolled = Sql.transaction(db, tx => {
+    let _ = Sql.execute(tx, "insert into t values (2, 'b')", [])
+    Error("no")
+  })
+  rolled == Ok(Error("no"))
+  let left = Sql.execute(db, "select count(*) as n from t", [])
+  left->Result.map(rs => Sql.get(rs, 0, "n")) == Ok(Some(Sql.Int(1)))
 }
 | Error(_) => false
 }
@@ -297,9 +329,14 @@ pub let batch = (
 
 ## Examples
 
-```hex ignore
-let Ok(db) = Sqlite.connect("sqlite::memory:") else { return }
-Sql.close(db)
+```hex
+switch Sqlite.connect("sqlite::memory:") {
+| Ok(db) => {
+  Sql.close(db)
+  true
+}
+| Error(_) => false
+}
 ```
 */
 pub let close = (db: t<'d>): unit => db.close()
@@ -344,8 +381,12 @@ pub module Pool = {
   ## Examples
 
   ```hex
-  let pool = Sql.Pool.make(~max=2, () => Ok(1))
-  Sql.Pool.connect(pool) == Ok(1)
+let pool = Sql.Pool.make(~max=2, () => Ok(1))
+Sql.Pool.connect(pool) == Ok(1)
+switch Task.isolate(() => Sql.Pool.make(~max=0, () => Ok(1))) {
+| Error(p) => p.message == "Sql.Pool.make: ~max is 0; a pool needs at least 1"
+| Ok(_) => false
+}
   ```
   */
   @stores(0)
@@ -364,8 +405,10 @@ pub module Pool = {
   ## Examples
 
   ```hex
-  let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
-  Sql.Pool.connect(pool) == Ok("conn")
+let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
+Sql.Pool.connect(pool) == Ok("conn")
+let down = Sql.Pool.make(~max=1, () => Error(Sql.Connection("down")))
+Sql.Pool.connect(down) == Error(Sql.Connection("down"))
   ```
   */
   pub let connect = (p: pool<'c>): result<'c, sqlError> => {
@@ -393,10 +436,14 @@ pub module Pool = {
   ## Examples
 
   ```hex
-  let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
-  let c = Sql.Pool.connect(pool)->Result.getOr("")
-  Sql.Pool.release(pool, c)
-  Sql.Pool.connect(pool) == Ok("conn")
+let pool = Sql.Pool.make(~max=1, () => Ok("conn"))
+let c = Sql.Pool.connect(pool)->Result.getOr("")
+Sql.Pool.release(pool, c)
+Sql.Pool.connect(pool) == Ok("conn")
+let fresh = Sql.Pool.make(~max=1, () => Ok("again"))
+let held = Sql.Pool.connect(fresh)->Result.getOr("")
+Sql.Pool.release(fresh, held, ~broken=true)
+Sql.Pool.connect(fresh) == Ok("again")
   ```
   */
   pub let release = (p: pool<'c>, c: 'c, ~broken: option<bool>=?): unit =>
@@ -412,9 +459,11 @@ pub module Pool = {
   ## Examples
 
   ```hex
-  let pool = Sql.Pool.make(~max=1, () => Ok(10))
-  Sql.Pool.use(pool, c => Ok(c + 1)) == Ok(11)
-  Sql.Pool.use(pool, c => Ok(c + 2)) == Ok(12)
+let pool = Sql.Pool.make(~max=1, () => Ok(10))
+Sql.Pool.use(pool, c => Ok(c + 1)) == Ok(11)
+Sql.Pool.use(pool, c => Ok(c + 2)) == Ok(12)
+Sql.Pool.use(pool, _ => Error(Sql.Connection("lost"))) == Error(Sql.Connection("lost"))
+Task.isolate(() => Sql.Pool.use(pool, _ => panic("boom"))) == Error({message: "boom"})
   ```
   */
   pub let use = (
@@ -444,10 +493,95 @@ pub module Pool = {
 
 ## Examples
 
-```hex ignore
+```hex
+type hue = Red | Blue
 @deriving(Sql)
-type todo = {id: int, title: string}
-let todos: result<array<todo>, Sql.sqlError> = Sql.rows(resultSet)
+type todo = {
+  id: int,
+  title: string,
+  done: bool,
+  score: float,
+  note: option<string>,
+  hue: hue,
+  raw: bytes,
+}
+@deriving(Sql)
+type num = {n: int}
+@deriving(Sql)
+type measure = {score: float}
+@deriving(Sql)
+type flag = {done: bool}
+@deriving(Sql)
+type paint = {hue: hue}
+switch Sqlite.connect("sqlite::memory:") {
+| Ok(db) => {
+  let _ = Sql.executeMultiple(
+    db,
+    "create table t (id integer, title text, done integer, score real, note text, hue text, raw blob)",
+  )
+  let first = {
+    id: 1,
+    title: "a",
+    done: true,
+    score: 1.5,
+    note: None,
+    hue: Red,
+    raw: Bytes.fromArray([1u8, 2u8]),
+  }
+  let second = {...first, id: 2, done: false, note: Some("n"), hue: Blue}
+  let insert =
+    "insert into t (id, title, done, score, note, hue, raw) values (:id, :title, :done, :score, :note, :hue, :raw)"
+  let _ = Sql.execute(db, insert, [], ~named=todoToSql(first))
+  let _ = Sql.execute(db, insert, [], ~named=todoToSql(second))
+  let listed = switch Sql.execute(db, "select id, title, done, score, note, hue, raw from t order by id", []) {
+  | Ok(rs) => {
+    let read: result<array<todo>, Sql.sqlError> = Sql.rows(rs)
+    read == Ok([first, second])
+  }
+  | Error(_) => false
+  }
+  let nested = Sql.transaction(db, tx => Sql.transaction(tx, _ => Ok(1)))
+  let badSql = Sql.execute(db, "nope", [])->Result.isError
+  let badMany = Sql.executeMultiple(db, "nope")->Result.isError
+  let moved = switch db.beginMigration {
+  | Some(start) =>
+    switch start() {
+    | Ok((_, finish)) => finish(true) == Ok()
+    | Error(_) => false
+    }
+  | None => false
+  }
+  listed && nested->Result.isOk && badSql && badMany && moved
+}
+| Error(_) => false
+}
+let refuses = (v: Sql.value): bool => {
+  let rs = {columns: ["n"], rows: [[v]], rowsAffected: 0, lastInsertRowid: None}
+  let read: result<array<num>, Sql.sqlError> = Sql.rows(rs)
+  read->Result.isError
+}
+refuses(Sql.Null) && refuses(Sql.Float(1.0)) && refuses(Sql.Text("x")) && refuses(Sql.Blob(Bytes.fromArray([1u8]))) && refuses(Sql.Bool(true))
+let absent = {columns: ["other"], rows: [[Sql.Int(1)]], rowsAffected: 0, lastInsertRowid: None}
+let noCol: result<array<num>, Sql.sqlError> = Sql.rows(absent)
+noCol->Result.isError == true
+let empty = {columns: ["n"], rows: [[]], rowsAffected: 0, lastInsertRowid: None}
+let noVal: result<array<num>, Sql.sqlError> = Sql.rows(empty)
+noVal->Result.isError == true
+let whole = {columns: ["score"], rows: [[Sql.Int(2)]], rowsAffected: 0, lastInsertRowid: None}
+let asFloat: result<array<measure>, Sql.sqlError> = Sql.rows(whole)
+asFloat == Ok([{score: 2.0}])
+let marked = {columns: ["done"], rows: [[Sql.Bool(false)]], rowsAffected: 0, lastInsertRowid: None}
+let asBool: result<array<flag>, Sql.sqlError> = Sql.rows(marked)
+asBool == Ok([{done: false}])
+let zero = {columns: ["done"], rows: [[Sql.Int(0)]], rowsAffected: 0, lastInsertRowid: None}
+let asZero: result<array<flag>, Sql.sqlError> = Sql.rows(zero)
+asZero == Ok([{done: false}])
+let odd = {columns: ["hue"], rows: [[Sql.Text("Green")]], rowsAffected: 0, lastInsertRowid: None}
+let named: result<array<paint>, Sql.sqlError> = Sql.rows(odd)
+switch named {
+| Error(e) => `${e}`->String.includes("Green")
+| Ok(_) => false
+}
 ```
 */
 pub let rows: resultSet => result<array<'a>, sqlError>

@@ -135,7 +135,7 @@ fn Channel.bounded<float> (parts)(v0: i64) -> i32, obj, obj {
     v9: obj = runtime hex_string_append(v8, v5)
     dec v5
     on panic dec v9
-    panic v9 at 56:5
+    panic v9 at 71:5
   } else {
     v11: unit = ()
     v3 = v11

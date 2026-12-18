@@ -384,7 +384,7 @@ let titled = (tip: option<string>): array<Attr.t> =>
   }
 
 // The name of the package played, which `hex verify --play` passes in
-// `HEX_VERIFY_PLAY_NAME` (FV42, D343 (b)), or `None` when it is not given.
+// `HEX_VERIFY_PLAY_NAME` (FV42, D358 (b)), or `None` when it is not given.
 let appName = (): option<string> =>
   switch Env.get("HEX_VERIFY_PLAY_NAME") {
   | Some(name) if name != "" => Some(name)
@@ -712,7 +712,7 @@ let stateSection = (v: Formal.played, rulesHref: string): Html.t => {
   }
   let n = v.playSteps->Array.length
   if n > 0 {
-    let (_, action, changes) = v.playSteps[n - 1]
+    let (_, action, changes) = v.playSteps->Array.unsafeGet(n - 1)
     parts
     ->Array.push(
       Html.p(
@@ -857,10 +857,12 @@ let actionsSection = (
     // on the page.
     let mut meant = None
     for (k, group) in v.playGroups->Array.entries {
-      if group == name && meant == None { meant = v.playActionDocs[k] }
+      if group == name && meant == None {
+        meant = v.playActionDocs->Array.unsafeGet(k)
+      }
     }
     for (k, (shown, kind, detail)) in v.playActions->Array.entries {
-      if v.playGroups[k] == name {
+      if v.playGroups->Array.unsafeGet(k) == name {
         total = total + 1
         if kind == 0 {
           accepted = accepted + 1
@@ -884,7 +886,7 @@ let actionsSection = (
           if !errorsHere->Array.includes(detail) {
             errorsHere->Array.push(detail)
           }
-          let error = switch v.playErrorDocs[k] {
+          let error = switch v.playErrorDocs->Array.unsafeGet(k) {
           | Some(meaning) => [
             spanOf("dim", " rejected: "),
             Html.span([Html.class("dim"), Attr.title(meaning)], [text(detail)]),
@@ -966,7 +968,7 @@ let actionsSection = (
   let mut errors = []
   let mut seen = []
   for (k, (_, kind, detail)) in v.playActions->Array.entries {
-    switch v.playErrorDocs[k] {
+    switch v.playErrorDocs->Array.unsafeGet(k) {
     | Some(meaning) if kind == 1 && !seen->Array.includes(detail) => {
       seen->Array.push(detail)
       errors->Array.push((detail, meaning))
@@ -1058,12 +1060,12 @@ let traceStrip = (
   ]
   for (k, ai) in trace->Array.entries {
     let label = if ai < r.readyActions->Array.length {
-      r.readyActions[ai]
+      r.readyActions->Array.unsafeGet(ai)
     } else {
       `${ai}`
     }
     let tip = if k < m {
-      let (_, _, changes) = replayed.playSteps[k]
+      let (_, _, changes) = replayed.playSteps->Array.unsafeGet(k)
       changes->Array.join("; ")
     } else {
       ""
@@ -1148,7 +1150,7 @@ let problemsSection = (slug: string, r: ready): Html.t => {
 let moveLink = (on: bool, href: string, t: string): Html.t =>
   if on { link(href, t) } else { spanOf("dim", t) }
 
-// The branches of one state of the tree (FV43, D343 (a)): the actions
+// The branches of one state of the tree (FV43, D358 (a)): the actions
 // `step` accepts there, by group in the order of `~actions`, each a
 // link to the trace `before` and that action, the one the trace takes next
 // (`taken`) marked and leading along the trace instead; an action that
@@ -1164,17 +1166,19 @@ let branchesOf = (
 ): array<Html.t> => {
   let mut names = []
   for (i, (_, kind, _)) in v.playActions->Array.entries {
-    let name = v.playGroups[i]
+    let name = v.playGroups->Array.unsafeGet(i)
     if kind != 1 && !names->Array.includes(name) { names->Array.push(name) }
   }
   names->Array.map(name => {
     let mut meant = None
     for (i, group) in v.playGroups->Array.entries {
-      if group == name && meant == None { meant = v.playActionDocs[i] }
+      if group == name && meant == None {
+        meant = v.playActionDocs->Array.unsafeGet(i)
+      }
     }
     let mut chips = []
     for (i, (shown, kind, detail)) in v.playActions->Array.entries {
-      if v.playGroups[i] == name {
+      if v.playGroups->Array.unsafeGet(i) == name {
         let tip = switch meant {
         | Some(meaning) if detail == "" => meaning
         | Some(meaning) => `${detail}\n${meaning}`
@@ -1235,7 +1239,7 @@ let branchesOf = (
 let acceptedIn = (v: Formal.played): int =>
   v.playActions->Array.filter(((_, kind, _)) => kind == 0)->Array.length
 
-// The tree of the Play tab (FV43, D343 (a)): `start` and each step of the
+// The tree of the Play tab (FV43, D358 (a)): `start` and each step of the
 // trace that replays, one node each, a link to the page after it with what
 // it changed as its tooltip; under each node its branches, the actions
 // `step` accepts in that state, the one the trace takes marked. The node
@@ -1256,7 +1260,7 @@ let treeOf = (
     let (label, tip) = if k == 0 {
       (text("start"), "")
     } else {
-      let (_, action, changes) = full.playSteps[k - 1]
+      let (_, action, changes) = full.playSteps->Array.unsafeGet(k - 1)
       (Html.code([], [text(action)]), changes->Array.join("; "))
     }
     let cls = if k == at {
@@ -1266,7 +1270,7 @@ let treeOf = (
     } else {
       "node"
     }
-    let taken = if k < n { Some(trace[k]) } else { None }
+    let taken = if k < n { Some(trace->Array.unsafeGet(k)) } else { None }
     let branches = branchesOf(slug, trace, before, k, taken, here)
     let count = acceptedIn(here)
     let choices = if count == 1 { "1 choice" } else { `${count} choices` }
@@ -1306,7 +1310,7 @@ let treeOf = (
 }
 
 // The trace on the Play tab: the moves along it, then the tree of its
-// steps that replay with the branches of each (FV43, D343 (a)). Then why
+// steps that replay with the branches of each (FV43, D358 (a)). Then why
 // the rest could not be replayed.
 let traceSection = (
   slug: string,
@@ -1410,8 +1414,8 @@ let actionInto = (
   for (k, (_, kind, _)) in v.playActions->Array.entries {
     if found == None
       && kind == 0
-      && names[k] == column
-      && next[k] == Some(into) {
+      && names->Array.unsafeGet(k) == column
+      && next->Array.unsafeGet(k) == Some(into) {
       found = Some(k)
     }
   }
@@ -1440,7 +1444,7 @@ let cellOf = (
   docs: option<Formal.meanings>,
 ): Html.t => {
   let mut parts = []
-  for (j, target) in t.cellTo[at]->Array.entries {
+  for (j, target) in t.cellTo->Array.unsafeGet(at)->Array.entries {
     if j > 0 { parts->Array.push(text(", ")) }
     let found = if here {
       actionInto(v, next, t.cellNames, column, target)
@@ -1456,12 +1460,12 @@ let cellOf = (
     | None => parts->Array.push(text(target))
     }
   }
-  if t.cellPanicked[at] {
+  if t.cellPanicked->Array.unsafeGet(at) {
     let lead = if parts->Array.length > 0 { ", panicked" } else { "panicked" }
     parts->Array.push(spanOf("bad", lead))
   }
   if parts->Array.length == 0 { parts->Array.push(spanOf("dim", "·")) }
-  let rejected = t.cellRejected[at]->Array.toSorted(compare)
+  let rejected = t.cellRejected->Array.unsafeGet(at)->Array.toSorted(compare)
   let attrs = if rejected->Array.length > 0 {
     let mut tip = `rejected: ${rejected->Array.join(", ")}`
     for error in rejected {
@@ -1769,14 +1773,14 @@ let panelsOf = (
   | None => ()
   }
   for (k, d) in views->Array.entries {
-    let (_, current) = v.playViews[k]
+    let (_, current) = v.playViews->Array.unsafeGet(k)
     all
     ->Array.push(
       {
         panelId: `view-${k}`,
         panelDrawn: d,
         panelCurrent: current,
-        panelNext: v.playViewNext[k],
+        panelNext: v.playViewNext->Array.unsafeGet(k),
         panelView: true,
       },
     )
@@ -1870,7 +1874,7 @@ let viewsPlaySection = (
 
 // The head of a model's page: its title, its problems and how far the run
 // went; its module and function and the line `verify` printed are folded
-// under "About this check" (D343).
+// under "About this check" (D358).
 let headOf = (l: listed, r: ready): Html.t =>
   Html.header(
     [],
@@ -1896,14 +1900,14 @@ let headOf = (l: listed, r: ready): Html.t =>
 
 // A screen of the map: a link to the page of the first model check of the
 // module of that name, or the name as plain text when there is none
-// (D343 (c)).
+// (D358 (c)).
 let screenName = (all: array<listed>, name: string): Html.t =>
   switch all->Array.find((l: listed) => l.listedModule == name) {
   | Some(l) => link(`/${l.listedSlug}`, name)
   | None => text(name)
   }
 
-// The map of the screens `~screen` names (D343 (c)): a box per screen,
+// The map of the screens `~screen` names (D358 (c)): a box per screen,
 // `current` marked with `mark`, each with its moves, `[Login] → Trail`,
 // the actions by their last constructor and the screens they lead to;
 // then the diagram, with the Mermaid script unless the page has it from
@@ -1923,13 +1927,13 @@ let screenMap = (
     ->Array.map(((k, row)) => {
       let mut moves = []
       for c in 0 to width - 1 {
-        for into in t.cellTo[k * width + c] {
+        for into in t.cellTo->Array.unsafeGet(k * width + c) {
           moves
           ->Array.push(
             Html.li(
               [],
               [
-                Html.code([], [text(`[${t.cellColumns[c]}]`)]),
+                Html.code([], [text(`[${t.cellColumns->Array.unsafeGet(c)}]`)]),
                 spanOf("dim", " → "),
                 screenName(all, into),
               ],
@@ -2005,14 +2009,14 @@ let appOf = (all: array<listed>): option<(listed, ready, Formal.drawn)> => {
   None
 }
 
-// `/` (D343 (c)): the screens of the app, the first model check with
+// `/` (D358 (c)): the screens of the app, the first model check with
 // `~screen`, each a link to the model of its module, with the numbers and
 // the cards of every model folded under them; without one, the list.
 let homePage = (all: array<listed>): Html.t =>
   switch appOf(all) {
   | Some((l, r, d)) => {
     let (stats, cards) = dashboardOf(all)
-    let first = d.drawnTable.cellRows[0]
+    let first = d.drawnTable.cellRows->Array.unsafeGet(0)
     // The package's name heads the page, else the check's title.
     let named = appName()->Option.getOr(r.readyTitle)
     page(
@@ -2284,7 +2288,7 @@ pub(package) let serve = (all: array<check>): unit =>
       }
       }
       let one: listed = {
-        listedSlug: names[k],
+        listedSlug: names->Array.unsafeGet(k),
         listedName: c.checkName,
         listedModule: Formal.moduleAt(c.checkAt),
         listedReady: got,

@@ -4,6 +4,19 @@
 // panics with it. A cancelled task stops at its next suspension point and
 // unwinds like a panic without a message (see `hex-runtime/src/scope.rs`).
 
+/***
+Work that runs at the same time. `both` and `map` run functions side by side
+and give their results. `scope` starts tasks with `spawn` and returns when all
+of them are done. A panic in one task cancels the others and reaches the
+caller.
+
+## Examples
+
+```hex
+Task.both(() => 1 + 1, () => "a") == (2, "a")
+```
+*/
+
 /** What `Task.scope` gives its closure, to start tasks in it with `spawn`. */
 pub opaque type scope = int
 

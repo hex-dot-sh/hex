@@ -2410,7 +2410,7 @@ terdalam tiap bug.
   sebagai pemeriksaan model yang hijau kalau dan hanya kalau aturan dan
   jejak terpendeknya sesuai; muncul di `hex verify` dan `--json`.
 
-  Catatan hasil FV35 (2026-12-11; D342 (a) dan D344 (C) seperti
+  Catatan hasil FV35 (2026-12-11; D357 (a) dan D359 (C) seperti
   diputuskan): `~expect: array<(string, int)>=?` di `verify` saja.
   Pasangan cocok dengan masalah lewat nama (aturan, saksi, atau
   `"step"`) dan `steps`. Laporan menyimpan semua masalah (`actual`);
@@ -2431,7 +2431,7 @@ terdalam tiap bug.
     tanpa lencana.
   - **Tambahan di luar teks keputusan:** nama di `~expect` yang bukan
     aturan, saksi, atau `"step"` panik sebelum run ("check its
-    spelling"), seperti `~neverAccepted`. D344 (C) berlaku untuk
+    spelling"), seperti `~neverAccepted`. D359 (C) berlaku untuk
     `~expect` yang **berisi** pasangan: `~expect=[]` sama dengan tidak
     diberi. Alasannya D340 (g): `option` tidak bisa diteruskan ke `=?`,
     jadi pembungkus seperti `check` di contoh-mail menulis
@@ -2463,7 +2463,7 @@ terdalam tiap bug.
   contoh-mail tanpa saksi `never_*` menangkap mutan yang sama (116 dari
   137, sama per mutan) dan run hijaunya tanpa peringatan.
 
-  Catatan hasil FV36 (2026-12-11; D342 (b) seperti diputuskan):
+  Catatan hasil FV36 (2026-12-11; D357 (b) seperti diputuskan):
   `~neverAccepted: array<string>=?` di `verify` dan `sample`. Di
   `verify`, setiap konstruktor yang tidak pernah diterima dan tidak
   didaftar menjadi masalah jenis baru `NeverAccepted` (`rule` nama
@@ -2501,16 +2501,16 @@ terdalam tiap bug.
     accepted` sebagai saksi `never_x` yang hilang): 116 dari 137, sama
     per mutan termasuk daftar saksi yang hilang (1.346 detik pada load
     sekitar 20, lawan 554). `name` tetap dipakai saksi bernama.
-  - **Temuan, D344 (terbuka):** matriks bug memeriksa tiap bug sampai
+  - **Temuan, D359 (terbuka):** matriks bug memeriksa tiap bug sampai
     pelanggaran terdalamnya, dan di kedalaman itu banyak aksi belum
     diterima (B21, 6 langkah: lima). Salinan contoh-mail menyaring
-    `NeverAccepted` di `testEachBugAlone`; FV35 menunggu D344.
+    `NeverAccepted` di `testEachBugAlone`; FV35 menunggu D359.
 - [x] **FV37: Kolom tampilan** (D340 (e), mengubah D267 (z)). Bukti:
   tampilan `sending` contoh-mail 11 kolom, 8 di antaranya
   `BounceSpike`/`ComplaintSpike` per mailbox. Cek: tampilan itu 5 kolom;
   golden contoh tidak berubah kecuali yang disebut keputusannya.
 
-  Catatan hasil FV37 (2026-12-12; D342 (c1), (c2) seperti diputuskan):
+  Catatan hasil FV37 (2026-12-12; D357 (c1), (c2) seperti diputuskan):
   `~column: 'a => string=?` di `verify` dan `sample`. `verify` memanggilnya
   sekali per aksi sebelum run (semua dalam satu task, satu per satu hanya
   kalau panik) dan laporan menyimpan namanya (`givenColumns`), jadi
@@ -2529,8 +2529,8 @@ terdalam tiap bug.
     `constructorPath` tidak lagi `pub(package)`. Kalimat bagian Actions
     menjadi "grouped by ~column." hanya kalau `~column` memberi nama.
   - **Yang tidak:** `bounds.neverAccepted`, `~neverAccepted` dan
-    peringatannya, `paths` dan `follow` (D342 (c1)); peta `~screen` tetap
-    konstruktor terakhir (D343 (c) datang sesudah D342 dan tidak
+    peringatannya, `paths` dan `follow` (D357 (c1)); peta `~screen` tetap
+    konstruktor terakhir (D358 (c) datang sesudah D357 dan tidak
     menyebut `~column`; ditulis di spec).
   - **Spec:** signature `verify` dan `sample` juga mendapat `~screen`, yang
     terlewat di FV44.
@@ -2647,7 +2647,7 @@ terdalam tiap bug.
     `every_test_passes_with_release_builds` yang menyertakannya): di bawah
     beban `connect` memberi `EINVAL`, bukan `ECONNREFUSED`. Diulang
     sendiri, lolos. Format tidak menyentuh tes itu.
-- [x] **FV42: Judul app di pemain** (D343 (b)). Bukti: bilah samping
+- [x] **FV42: Judul app di pemain** (D358 (b)). Bukti: bilah samping
   hanya `hex verify --play`, tanpa nama paket. Cek: snapshot halaman
   dengan nama paket di bilah samping dan `<title>`.
 
@@ -2661,7 +2661,7 @@ terdalam tiap bug.
     memeriksa `<title>Models - formal-play</title>` dan bilah sampingnya;
     empat snapshot `play_*` hanya berubah di baris itu.
   - **Cek:** `cargo test` penuh di macOS, `cargo fmt`, `cargo clippy`.
-- [x] **FV43: Pohon langkah di Play** (D343 (a)). Bukti: Play
+- [x] **FV43: Pohon langkah di Play** (D358 (a)). Bukti: Play
   menampilkan semua aksi, juga yang ditolak (164 kelompok di
   contoh-mail sebelum FV38). Cek: snapshot Play contoh `order` dengan
   pohon; cabang di simpul yang sudah lewat menuju jejak bercabang; aksi
@@ -2698,7 +2698,7 @@ terdalam tiap bug.
   - **Cek:** `cargo test` penuh di macOS (1.330 lolos; test arti yang
     masih membaca `#actions` dari Play diperbaiki lalu dijalankan ulang),
     `cargo fmt`, `cargo clippy`.
-- [x] **FV44: Peta `~screen`** (D343 (c)). Bukti: model akar gabungan
+- [x] **FV44: Peta `~screen`** (D358 (c)). Bukti: model akar gabungan
   hanya bisa digambar lengkap (semua `~views`). Cek: contoh `jsonstore`
   `App` memberi `~screen`; `/` pemain dibuka dengan peta layar itu,
   simpulnya tautan ke halaman model modul yang sama namanya, label panah

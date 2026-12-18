@@ -11,8 +11,8 @@ use hex_types::{check, resolve};
 fn ddl(text: &str, dialect: &dyn Dialect) -> String {
     let file = SourceFile::new("test.hex", text);
     let parsed = parse(&file);
-    let res = resolve(&parsed.module);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve(&parsed.module);
+    let checked = check(&parsed.module, &mut res);
     let errors: Vec<String> = (parsed.diagnostics.iter())
         .chain(&res.diagnostics)
         .chain(&checked.diagnostics)
@@ -173,8 +173,8 @@ fn shown_holes(text: &str) -> String {
 fn queries_with(text: &str, inner: bool) -> String {
     let file = SourceFile::new("test.hex", text);
     let parsed = parse(&file);
-    let res = resolve(&parsed.module);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve(&parsed.module);
+    let checked = check(&parsed.module, &mut res);
     let errors: Vec<String> = (parsed.diagnostics.iter())
         .chain(&res.diagnostics)
         .chain(&checked.diagnostics)
@@ -228,8 +228,8 @@ fn queries_with(text: &str, inner: bool) -> String {
 fn errors(text: &str) -> String {
     let file = SourceFile::new("test.hex", text);
     let parsed = parse(&file);
-    let res = resolve(&parsed.module);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve(&parsed.module);
+    let checked = check(&parsed.module, &mut res);
     (parsed.diagnostics.iter())
         .chain(&res.diagnostics)
         .chain(&checked.diagnostics)
@@ -303,8 +303,8 @@ fn first_has_one_row() {
     );
     let file = SourceFile::new("test.hex", &program);
     let parsed = parse(&file);
-    let res = resolve(&parsed.module);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve(&parsed.module);
+    let checked = check(&parsed.module, &mut res);
     let used = checked.query_uses.values().next().expect("one query");
     let first = &checked.queries[used.query].compiled.first;
     insta::assert_snapshot!(format!(
@@ -383,8 +383,8 @@ fn an_error_of_one_dialect_names_it() {
     );
     let file = SourceFile::new("test.hex", &program);
     let parsed = parse(&file);
-    let res = resolve(&parsed.module);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve(&parsed.module);
+    let checked = check(&parsed.module, &mut res);
     let used = checked.query_uses.values().next().expect("one query");
     let info = &checked.queries[used.query];
     assert!(write(&Postgres, &info.compiled.rows).is_ok());

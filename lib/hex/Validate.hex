@@ -6,6 +6,21 @@
 // trait of the field. Nothing is changed or converted: a value is only
 // checked.
 
+/***
+Rules on the fields of a record, written as attributes: `@minLength(1)`,
+`@min(0)`, `@max(5)`. A type with `@deriving(Validate)` has `Validate.check`,
+which returns the value, or every rule it breaks with the path of the field. A
+value is only checked, never changed.
+
+## Examples
+
+```hex ignore
+@deriving(Json, Validate)
+type create = {@minLength(1) title: string, @min(0) @max(5) priority: int}
+let input: create = req->Http.Request.jsonAs?->Validate.check?
+```
+*/
+
 /** One rule a value breaks: where, as `$.tags[2].name`, the name of the
 rule (`"min"`, `"with"`), and its message. */
 @deriving(Json)
@@ -37,7 +52,19 @@ Validate.Rules.rules({name: ""}, "$")
 ```
 */
 pub trait Rules = {
-  /** `rules(value, path)` returns the rules `value` breaks. */
+  /**
+  `rules(value, path)` returns the rules `value` breaks.
+
+  ## Examples
+
+  ```hex ignore
+  @deriving(Validate)
+  type tag = {@minLength(1) name: string}
+
+  Validate.Rules.rules({name: "a"}, "$") == []
+  Validate.Rules.rules({name: ""}, "$")->Array.map(e => e.path) == ["$.name"]
+  ```
+  */
   let rules: (self, string) => array<error>
 }
 
@@ -54,10 +81,28 @@ Validate.Length.length([1, 2]) == 2
 ```
 */
 pub trait Length = {
-  /** `length(value)` returns how long `value` is. */
+  /**
+  `length(value)` returns how long `value` is.
+
+  ## Examples
+
+  ```hex
+  Validate.Length.length("héllo") == 5
+  Validate.Length.length([1, 2]) == 2
+  ```
+  */
   let length: self => int
-  /** `unit(value)` names what `length` counts, for messages:
-  `"character"`, `"item"`. */
+  /**
+  `unit(value)` names what `length` counts, for messages: `"character"`,
+  `"item"`.
+
+  ## Examples
+
+  ```hex
+  Validate.Length.unit("héllo") == "character"
+  Validate.Length.unit([1, 2]) == "item"
+  ```
+  */
   let unit: self => string
 }
 
@@ -86,7 +131,15 @@ Validate.Text.text("a") == "a"
 ```
 */
 pub trait Text = {
-  /** `text(value)` returns the text that is checked. */
+  /**
+  `text(value)` returns the text that is checked.
+
+  ## Examples
+
+  ```hex
+  Validate.Text.text("ana@example.com") == "ana@example.com"
+  ```
+  */
   let text: self => string
 }
 
@@ -98,7 +151,7 @@ impl Rules for array<'a> where 'a: Rules = {
   let rules = (items, path) => {
     let mut out = []
     for i in 0 to Array.length(items) - 1 {
-      let found = Rules.rules(items[i], `${path}[${Int.toString(i)}]`)
+      let found = Rules.rules(items->Array.unsafeGet(i), `${path}[${Int.toString(i)}]`)
       if Array.length(found) > 0 { out = Array.concat(out, found) }
     }
     out
@@ -159,7 +212,7 @@ let isLocal = (c: char): bool =>
 let isLabel = (label: string): bool => {
   let cs = String.chars(label)
   let n = Array.length(cs)
-  if n == 0 || n > 63 || cs[0] == '-' || cs[n - 1] == '-' { return false }
+  if n == 0 || n > 63 || cs->Array.unsafeGet(0) == '-' || cs->Array.unsafeGet(n - 1) == '-' { return false }
   Array.every(cs, c => isLetterOrDigit(c) || c == '-')
 }
 
@@ -180,9 +233,9 @@ Validate.isEmail("ana@-example.com") == false
 pub let isEmail = (text: string): bool => {
   let parts = String.split(text, "@")
   if Array.length(parts) != 2 { return false }
-  let local = String.chars(parts[0])
+  let local = String.chars(parts->Array.unsafeGet(0))
   if Array.length(local) == 0 || !Array.every(local, isLocal) { return false }
-  Array.every(String.split(parts[1], "."), isLabel)
+  Array.every(String.split(parts->Array.unsafeGet(1), "."), isLabel)
 }
 
 /**
@@ -209,7 +262,7 @@ pub let isUrl = (text: string): bool =>
 // A list of values for a message: `"a", "b"`.
 let listed = (values: array<'a>): string where 'a: Show => {
   let shown = `${values}`
-  String.slice(shown, 1, String.length(shown) - 1)
+  String.unsafeSlice(shown, 1, String.length(shown) - 1)
 }
 
 /**

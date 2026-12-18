@@ -7,6 +7,19 @@
 // Names and behaviour follow JavaScript's `Number` (D92). The functions of
 // `Math.floor`, `Math.sqrt` and the like are in `Math`, as in JS.
 
+/***
+Functions on `{t}`, a number with a fraction: reading one from text, writing
+it, and the checks for `nan` and infinity. Rounding, roots and the like are in
+`Math`.
+
+## Examples
+
+```hex
+{M}.parse("1.5") == Some(1.5{s})
+{M}.toString(1.5{s}) == "1.5"
+```
+*/
+
 /**
 `nan` is not a number, as `0.0 / 0.0` gives. Unlike in JS, `==` finds it equal to itself, and it sorts after every other number.
 
@@ -167,6 +180,9 @@ pub let toString = (x: {t}): string => `${x}`
 #float {M}.toFixed(3.14159{s}, 2) == "3.14"
 #float {M}.toFixed(2.5{s}, 0) == "3"
 #float #float Float.toFixed(1.005, 2) == "1.00"
+#float Task.isolate(() => {M}.toFixed(1.0{s}, 101)) == Error({
+#float   message: "toFixed takes 0 to 100 digits, not 101",
+#float })
 #float ```
 #float */
 #float pub let toFixed = (x: float, digits: int): string => {
@@ -196,6 +212,9 @@ pub let toString = (x: {t}): string => `${x}`
 #float ```hex
 #float {M}.toPrecision(3.14159{s}, 3) == "3.14"
 #float {M}.toPrecision(123456.0{s}, 2) == "1.2e+5"
+#float Task.isolate(() => {M}.toPrecision(1.0{s}, 0)) == Error({
+#float   message: "toPrecision takes 1 to 100 digits, not 0",
+#float })
 #float ```
 #float */
 #float pub let toPrecision = (x: float, digits: int): string => {
@@ -224,6 +243,9 @@ pub let toString = (x: {t}): string => `${x}`
 #float ```hex
 #float {M}.toExponential(1500.0{s}, ~digits=2) == "1.50e+3"
 #float {M}.toExponential(1500.0{s}) == "1.5e+3"
+#float Task.isolate(() => {M}.toExponential(1.0{s}, ~digits=101)) == Error({
+#float   message: "toExponential takes 0 to 100 digits, not 101",
+#float })
 #float ```
 #float */
 #float pub let toExponential = (x: float, ~digits: option<int>=?): string =>

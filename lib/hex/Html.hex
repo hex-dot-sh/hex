@@ -13,6 +13,21 @@
 // values. In `script` and `style`, whose text is not HTML, `text` is
 // written as it is, but `</` becomes `<\/`, so it cannot end the element.
 
+/***
+HTML pages as values. An element is a function of its attributes and its
+children, such as `div([id("k")], [text("x")])`; one with no content, such as
+`br` or `img`, takes only attributes. `text` always escapes, and `Html.raw`
+inserts trusted HTML as it is. `open Html` brings the elements and the
+attributes. `Html.Css` writes a style sheet with types.
+
+## Examples
+
+```hex
+Html.div([Attr.id("k")], [Html.text("x")])->Html.toString == "<div id=\"k\">x</div>"
+Html.text("a < b")->Html.toString == "a &lt; b"
+```
+*/
+
 include Attr.Standard
 
 /** HTML: an element, text, or several of them. */
@@ -1707,16 +1722,16 @@ pub module Css = {
       let mut out = ""
       let mut i = 0
       while i < count {
-        let n = codes[i]
+        let n = codes->Array.unsafeGet(i)
         let digit = n >= 48 && n <= 57
-        let leading = name && digit && (i == 0 || i == 1 && codes[0] == 45)
+        let leading = name && digit && (i == 0 || i == 1 && codes->Array.unsafeGet(0) == 45)
         let lone = name && count == 1 && n == 45
         if plainChar(n) && !leading && !lone {
           out = `${out}${Option.getOr(String.fromCodePoint(n), "")}`
         } else {
           out = `${out}\\${Int.toString(n, ~radix=16)}`
           let last = i == count - 1
-          if last && name || !last && isHexDigit(codes[i + 1]) {
+          if last && name || !last && isHexDigit(codes->Array.unsafeGet(i + 1)) {
             out = `${out} `
           }
         }
@@ -1750,7 +1765,7 @@ pub module Css = {
     // then lowercase letters, digits and `-`, with a `-` in it.
     let customName = (text: string): bool => {
       let codes = text->String.chars->Array.map(Char.codePoint)
-      if Array.length(codes) == 0 || codes[0] < 97 || codes[0] > 122 {
+      if Array.length(codes) == 0 || codes->Array.unsafeGet(0) < 97 || codes->Array.unsafeGet(0) > 122 {
         return false
       }
       let mut ok = text->String.includes("-")
@@ -2987,7 +3002,7 @@ pub module Css = {
     }
     let text = `${x}`
     if text->String.endsWith(".0") {
-      text->String.slice(0, String.length(text) - 2)
+      text->String.unsafeSlice(0, String.length(text) - 2)
     } else {
       text
     }
@@ -3615,7 +3630,7 @@ pub module Css = {
   // not starting with a digit.
   let animationName = (name: string): bool => {
     let codes = name->String.chars->Array.map(Char.codePoint)
-    let mut ok = Array.length(codes) > 0 && !(codes[0] >= 48 && codes[0] <= 57)
+    let mut ok = Array.length(codes) > 0 && !(codes->Array.unsafeGet(0) >= 48 && codes->Array.unsafeGet(0) <= 57)
     for n in codes {
       let letter = n >= 97 && n <= 122 || n >= 65 && n <= 90
       if !(letter || n >= 48 && n <= 57 || n == 45 || n == 95) {

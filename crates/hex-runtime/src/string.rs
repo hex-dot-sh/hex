@@ -589,7 +589,7 @@ pub unsafe extern "C" fn hex_string_chars(object: *const Header) -> *mut Header 
     array
 }
 
-/// An index of `String.slice` as JS reads it: from the end when
+/// An index of `String.slice`, as JS reads it: from the end when
 /// negative, and clamped to `0..=len` (D92).
 fn index_in(index: i64, len: i64) -> i64 {
     if index < 0 {
@@ -636,11 +636,12 @@ pub unsafe extern "C" fn hex_string_slice_message(
     string(&slice_problem(object, start, end).unwrap_or_default())
 }
 
-/// The bytes from `start` to `end` of `object` (`String.slice`), or, when
-/// a bound cuts a character, [`BARE_NONE`]: a value that no string is and
-/// that counting ignores, as the `None` of an `option<string>`. The check
-/// and the copy are one call (T254); the compiled code panics with
-/// [`hex_string_slice_message`] for the value that is not a string.
+/// The bytes from `start` to `end` of `object` (`String.slice` and
+/// `String.unsafeSlice`), or, when a bound cuts a character,
+/// [`BARE_NONE`]: a value that no string is and that counting ignores, as
+/// the `None` of an `option<string>`. The check and the copy are one call
+/// (T254). `String.slice` returns that value; `String.unsafeSlice` panics
+/// with [`hex_string_slice_message`] for the value that is not a string.
 ///
 /// # Safety
 ///
@@ -901,7 +902,7 @@ mod tests {
     use super::*;
     use crate::object::{hex_dec, hex_inc, hex_share, live_objects, test_lock};
 
-    /// `String.slice` as it was before T254, a check and then a copy, on
+    /// `String.unsafeSlice` as it was before T254, a check and then a copy, on
     /// `&str`.
     fn slice_reference(text: &str, start: i64, end: i64) -> Option<String> {
         let len = text.len() as i64;

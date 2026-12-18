@@ -46,7 +46,7 @@ let cookies = (res: Http.response): array<string> =>
   res.headers
   ->Http.Headers.entries
   ->Array.filter(((name, _)) => name == "set-cookie")
-  ->Array.map(((_, value)) => value->String.split(";")[0])
+  ->Array.map(((_, value)) => value->String.split(";")->Array.unsafeGet(0))
 
 // The token in the hidden field of a page's form.
 let tokenOf = (page: string): string => {
@@ -54,8 +54,8 @@ let tokenOf = (page: string): string => {
   switch page->String.indexOf(marker) {
   | Some(at) => {
     let rest = page
-    ->String.slice(at + String.length(marker), String.length(page))
-    rest->String.slice(0, rest->String.indexOf("\"")->Option.getOr(0))
+    ->String.unsafeSlice(at + String.length(marker), String.length(page))
+    rest->String.unsafeSlice(0, rest->String.indexOf("\"")->Option.getOr(0))
   }
   | None => ""
   }
@@ -69,14 +69,14 @@ type visitor = {cookie: string, token: string}
 // A visitor who opened the login page and signed in as `name`.
 let signIn = (app: Http.router<appError>, name: string): visitor => {
   let page = ask(app, Http.Request.get("/"))
-  let csrf = cookies(page)[0]
+  let csrf = cookies(page)->Array.unsafeGet(0)
   let token = tokenOf(page->Http.Response.text)
   let form = Form.fromEntries([("_csrf", token), ("name", name)])
   let res = ask(
     app,
     Http.Request.post("/login", ~form, ~headers=[("cookie", csrf)]),
   )
-  {cookie: `${csrf}; ${cookies(res)[0]}`, token}
+  {cookie: `${csrf}; ${cookies(res)->Array.unsafeGet(0)}`, token}
 }
 
 // What a page's htmx sends: the cookies, and the token in a header.
@@ -95,7 +95,7 @@ let testLoginWithASignedCookieAndCsrf = () => {
   // page the token for its form.
   let csrf = cookies(page)
   Test.equal(csrf->Array.length, 1)
-  Test.equal(csrf[0]->String.startsWith("csrf="), true)
+  Test.equal(csrf->Array.unsafeGet(0)->String.startsWith("csrf="), true)
   let token = tokenOf(page->Http.Response.text)
   Test.equal(String.length(token), 86)
   // htmx and its extensions come from the CDN, with their hashes.
@@ -110,7 +110,7 @@ let testLoginWithASignedCookieAndCsrf = () => {
   // Without the token, or with the token of another visitor, the form is
   // refused.
   let ann = Form.fromEntries([("name", "ann")])
-  let headers = [("cookie", csrf[0])]
+  let headers = [("cookie", csrf->Array.unsafeGet(0))]
   Test.equal(
     ask(app, Http.Request.post("/login", ~form=ann, ~headers)).status,
     403,
@@ -142,7 +142,7 @@ let testLoginWithASignedCookieAndCsrf = () => {
   let session = res.headers->Http.Headers.get("set-cookie")->Option.getOr("")
   Test.equal(session->String.startsWith("session="), true)
   Test.equal(session->String.includes("; HttpOnly; SameSite=Lax"), true)
-  let cookie = `${csrf[0]}; ${cookies(res)[0]}`
+  let cookie = `${csrf->Array.unsafeGet(0)}; ${cookies(res)->Array.unsafeGet(0)}`
   let room = ask(app, Http.Request.get("/", ~headers=[("cookie", cookie)]))
   Test.equal(room->has("Signed in as ann "), true)
   // Every htmx request of the page sends the token.
@@ -194,7 +194,7 @@ let testStaticFilesAndAPageForAnyOtherPath = () => {
   Test.equal(missing.status, 404)
   Test.equal(missing->has("<h1>No such page</h1>"), true)
   // The page of `Http.notFound` goes through the middleware too.
-  Test.equal(cookies(missing)[0]->String.startsWith("csrf="), true)
+  Test.equal(cookies(missing)->Array.unsafeGet(0)->String.startsWith("csrf="), true)
 }
 
 let testSearchWithNotesLoadedAhead = () => {
@@ -240,7 +240,7 @@ let uploadsWithTheirProgress = () => {
   )
   let stranger = signIn(app, "x")
   let noSession = [
-    ("cookie", stranger.cookie->String.split("; ")[0]),
+    ("cookie", stranger.cookie->String.split("; ")->Array.unsafeGet(0)),
     ("x-csrf-token", stranger.token),
   ]
   let refused = ask(
@@ -287,9 +287,9 @@ let uploadsWithTheirProgress = () => {
       [None, None],
     ),
   )
-  Test.equal(events[0].data, "<progress max=\"10\" value=\"1\">10%</progress>")
-  Test.equal(events[10].data, "<small>3 lines</small>")
-  Test.equal((events[11].event, events[11].data), (Some("done"), ""))
+  Test.equal(events->Array.unsafeGet(0).data, "<progress max=\"10\" value=\"1\">10%</progress>")
+  Test.equal(events->Array.unsafeGet(10).data, "<small>3 lines</small>")
+  Test.equal((events->Array.unsafeGet(11).event, events->Array.unsafeGet(11).data), (Some("done"), ""))
 
   // A browser that reconnects goes on after the last event it got.
   let resumed = Http.Request.get(
@@ -298,7 +298,7 @@ let uploadsWithTheirProgress = () => {
   )
   let rest = Http.Sse.events(ask(app, resumed), ~count=20)
   Test.equal(rest->Array.map(e => e.id), [Some("9"), Some("10"), None, None])
-  Test.equal(rest[2].data, "<small>3 lines</small>")
+  Test.equal(rest->Array.unsafeGet(2).data, "<small>3 lines</small>")
 
   Test.equal(
     ask(
@@ -398,7 +398,7 @@ let testEachRequestIsLoggedWithItsId = () => {
   )
   Test.equal(res.status, 200)
   Test.equal(log->Array.map(e => (e.level, e.msg)), [("INFO", "request")])
-  let fields = log[0].fields->Array.map(((name, _)) => name)
+  let fields = log->Array.unsafeGet(0).fields->Array.map(((name, _)) => name)
   Test.equal(fields, ["method", "path", "id", "status", "duration"])
   // The id is in the answer too.
   Test.equal(res.headers->Http.Headers.has("x-request-id"), true)
@@ -415,7 +415,7 @@ let models = (page: string): array<string> => {
   parts
   ->Array.slice(1, Array.length(parts))
   ->Array.map(
-    rest => rest->String.split("\"")[0]->String.replaceAll("&quot;", "\""),
+    rest => rest->String.split("\"")->Array.unsafeGet(0)->String.replaceAll("&quot;", "\""),
   )
 }
 
@@ -423,12 +423,12 @@ let models = (page: string): array<string> => {
 // the page.
 let pollPage = (app: Http.router<appError>): (visitor, string) => {
   let page = ask(app, Http.Request.get("/poll"))
-  let csrf = cookies(page)[0]
+  let csrf = cookies(page)->Array.unsafeGet(0)
   let text = page->Http.Response.text
   // The token is in the header every htmx request of the page sends.
   let marker = "x-csrf-token&quot;:&quot;"
-  let after = text->String.split(marker)[1]
-  ({cookie: csrf, token: after->String.split("&quot;")[0]}, text)
+  let after = text->String.split(marker)->Array.unsafeGet(1)
+  ({cookie: csrf, token: after->String.split("&quot;")->Array.unsafeGet(0)}, text)
 }
 
 // What a click on `on(msg)` sends: `msg` in the path, and the model the
@@ -456,7 +456,7 @@ let testAComponentAnswersAMsgWithItsNextModel = () => {
     true,
   )
   Test.equal(page->String.includes(Htmx.Live.script()->Html.toString), true)
-  let poll = models(page)[0]
+  let poll = models(page)->Array.unsafeGet(0)
   Test.equal(
     poll->String.startsWith("{\"question\":0,\"yes\":0,\"no\":0}."),
     true,
@@ -466,7 +466,7 @@ let testAComponentAnswersAMsgWithItsNextModel = () => {
   let answer = res->Http.Response.text
   Test.equal(answer->String.includes("yes 1"), true)
   Test.equal(
-    models(answer)[0]
+    models(answer)->Array.unsafeGet(0)
     ->String.startsWith("{\"question\":0,\"yes\":1,\"no\":0}."),
     true,
   )
@@ -481,7 +481,7 @@ let testAComponentAnswersAMsgWithItsNextModel = () => {
 let testAChangedModelIsRefused = () => {
   let app = app()
   let (v, page) = pollPage(app)
-  let poll = models(page)[0]
+  let poll = models(page)->Array.unsafeGet(0)
   let stale = "This page is out of date: reload it."
   // A vote written into the model by hand.
   let forged = poll->String.replace("\"yes\":0", "\"yes\":99")
@@ -489,7 +489,7 @@ let testAChangedModelIsRefused = () => {
   Test.equal(res.status, 400)
   Test.equal(res->has(stale), true)
   // The counter's model is not the poll's, though both are signed.
-  let counterModel = models(page)[1]
+  let counterModel = models(page)->Array.unsafeGet(1)
   Test.equal(click(app, v, "poll", "\"Yes\"", counterModel).status, 400)
   // A model with no signature, and a `msg` the poll does not have.
   Test.equal(
@@ -517,12 +517,12 @@ let testTwoMsgsInARowEachStartFromTheLastModel = () => {
   let (v, page) = pollPage(app)
   // The page sends the model it has when the request leaves (D272), so
   // the second click carries what the first answer gave.
-  let first = click(app, v, "poll", "\"Yes\"", models(page)[0])
+  let first = click(app, v, "poll", "\"Yes\"", models(page)->Array.unsafeGet(0))
   ->Http.Response.text
-  let second = click(app, v, "poll", "\"Yes\"", models(first)[0])
+  let second = click(app, v, "poll", "\"Yes\"", models(first)->Array.unsafeGet(0))
   ->Http.Response.text
   Test.equal(second->String.includes("yes 2"), true)
-  let third = click(app, v, "poll", "\"Next\"", models(second)[0])
+  let third = click(app, v, "poll", "\"Next\"", models(second)->Array.unsafeGet(0))
   ->Http.Response.text
   Test.equal(third->String.includes("<h2>Vim or Emacs?</h2>"), true)
   Test.equal(third->String.includes("yes 0"), true)
@@ -533,16 +533,16 @@ let testAComponentInsideAnotherKeepsItsOwnModel = () => {
   let (v, page) = pollPage(app)
   let ms = models(page)
   Test.equal(ms->Array.length, 2)
-  Test.equal(ms[1]->String.startsWith("{\"n\":0}."), true)
+  Test.equal(ms->Array.unsafeGet(1)->String.startsWith("{\"n\":0}."), true)
   // The counter answers its own clicks, with the model of its own root.
-  let up = click(app, v, "counter", "\"Up\"", ms[1])->Http.Response.text
+  let up = click(app, v, "counter", "\"Up\"", ms->Array.unsafeGet(1))->Http.Response.text
   Test.equal(up->String.includes("<output>1</output>"), true)
-  let again = click(app, v, "counter", "\"Up\"", models(up)[0])
+  let again = click(app, v, "counter", "\"Up\"", models(up)->Array.unsafeGet(0))
   ->Http.Response.text
   Test.equal(again->String.includes("<output>2</output>"), true)
   // The poll's answer draws the counter afresh, but its root is skipped by
   // htmx's morph, so the page keeps the 2 (D273).
-  let vote = click(app, v, "poll", "\"No\"", ms[0])->Http.Response.text
+  let vote = click(app, v, "poll", "\"No\"", ms->Array.unsafeGet(0))->Http.Response.text
   Test.equal(vote->String.includes("no 1"), true)
   Test.equal(vote->String.includes("<div data-component=\"counter\""), true)
   Test.equal(vote->String.includes("hx-morph-skip"), true)
@@ -592,7 +592,7 @@ let testNotesAddedByVisitors = () => {
   Test.equal(untitled->Http.Response.text, "give a title of 1 to 80 characters")
   let stranger = signIn(app, "x")
   let noSession = [
-    ("cookie", stranger.cookie->String.split("; ")[0]),
+    ("cookie", stranger.cookie->String.split("; ")->Array.unsafeGet(0)),
     ("x-csrf-token", stranger.token),
   ]
   Test.equal(

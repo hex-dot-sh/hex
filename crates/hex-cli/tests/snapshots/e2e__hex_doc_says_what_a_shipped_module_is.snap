@@ -1,6 +1,5 @@
 ---
 source: crates/hex-cli/tests/e2e.rs
-assertion_line: 10719
 expression: "page(\"std/Env.html\")"
 ---
 <!DOCTYPE html>
@@ -26,6 +25,16 @@ a { color: #0645ad; }
 <p><a href="../index.html">shop</a> / std</p>
 <h1>Env</h1>
 <p class="origin">Built-in module <code>hex/env</code></p>
+<div class="doc">
+<p>Environment variables and the working directory. <code>get</code> reads one variable, and
+<code>load</code> reads all the settings of a program into a record and checks them. A
+test sets variables for one call with <code>withVars</code>.</p>
+<h4>Examples</h4>
+<pre><code class="language-hex">let vars = [(&quot;HEX_MODE&quot;, &quot;test&quot;)]
+Env.withVars(vars, () =&gt; Env.get(&quot;HEX_MODE&quot;)) == Some(&quot;test&quot;)
+Env.get(&quot;HEX_MODE&quot;) == None
+</code></pre>
+</div>
 <h2 id="cwd">let cwd: () =&gt; string</h2>
 <div class="doc">
 <p><code>cwd()</code> returns the working directory of the process, as Node's <code>process.cwd()</code> does: an absolute path with no trailing <code>/</code> (except the root itself). When the directory was removed and cannot be read, it returns <code>/</code>.</p>
@@ -75,6 +84,17 @@ is missing or cannot be read as its field's type, the first one found; or
 every rule of <code>Validate</code> that the values break, each with the name of its
 variable as its <code>path</code>. Shown one per line after <code>environment:</code>, as <code>?</code>
 in <code>main</code> prints it.</p>
+<h4>Examples</h4>
+<pre><code class="language-hex">let missing = Env.Unreadable({variable: &quot;PORT&quot;, message: &quot;missing&quot;})
+`${missing}` == &quot;environment: PORT: missing&quot;
+let bare = Env.Unreadable({variable: &quot;&quot;, message: &quot;not JSON&quot;})
+`${bare}` == &quot;environment: not JSON&quot;
+let invalid = Env.Invalid([
+  {path: &quot;PORT&quot;, rule: &quot;min&quot;, message: &quot;must be at least 1&quot;},
+  {path: &quot;NAME&quot;, rule: &quot;minLength&quot;, message: &quot;must have at least 1 character&quot;},
+])
+`${invalid}` == &quot;environment: PORT: must be at least 1; NAME: must have at least 1 character&quot;
+</code></pre>
 </div>
 <h2 id="load">let load: () =&gt; result&lt;'a, <a href="#loadError">Env.loadError</a>&gt; where 'a: <a href="../std/Json.html#Codec">Json.Codec</a>, 'a: <a href="../std/Validate.html#Rules">Validate.Rules</a></h2>
 <div class="doc">
@@ -100,6 +120,103 @@ type config = {
 pub let main = _ =&gt; {
   let config: config = Env.load()?   // PORT, DATABASE_URL and DEBUG
   Server.run(config)
+}
+</code></pre>
+<p>A call names the type. A name that is not upper snake case is not a
+field, and an empty value is unset. <code>note</code> is a codec of the caller's,
+so a <code>Json</code> error it returns is reported with the others:</p>
+<pre><code class="language-hex">type note = {raw: string}
+
+impl Json.Codec for note = {
+  let toJson = (value: note): Json.t =&gt; Json.string(value.raw)
+  let fromJson = (json: Json.t): result&lt;note, Json.decodeError&gt; =&gt; {
+    let text: result&lt;string, Json.decodeError&gt; = Json.Codec.fromJson(json)
+    switch text {
+    | Ok(&quot;variant&quot;) =&gt; Error(Json.UnknownVariant({path: &quot;&quot;, tag: &quot;nope&quot;}))
+    | Ok(&quot;syntax&quot;) =&gt; Error(Json.Syntax({line: 1, column: 2, message: &quot;bad&quot;}))
+    | Ok(raw) =&gt; Ok({raw: raw})
+    | Error(e) =&gt; Error(e)
+    }
+  }
+}
+
+impl Validate.Rules for note = {
+  let rules = (_value: note, _path: string): array&lt;Validate.error&gt; =&gt; []
+}
+
+@deriving(Json, Validate)
+type config = {
+  @min(1) @max(65535) port: int,
+  @url databaseUrl: string,
+  @minLength(2) http2Name?: string,
+  debug?: bool,
+  mark?: note,
+}
+
+let shown = (vars: array&lt;(string, string)&gt;): string =&gt; {
+  let read: result&lt;config, Env.loadError&gt; = Env.withVars(vars, () =&gt; Env.load())
+  switch read {
+  | Ok(_) =&gt; &quot;ok&quot;
+  | Error(e) =&gt; `${e}`
+  }
+}
+
+let good: array&lt;(string, string)&gt; = [
+  (&quot;PORT&quot;, &quot;8080&quot;),
+  (&quot;DATABASE_URL&quot;, &quot;https://db&quot;),
+  (&quot;HTTP2_NAME&quot;, &quot;ab&quot;),
+  (&quot;DEBUG&quot;, &quot;true&quot;),
+  (&quot;port&quot;, &quot;9&quot;),
+  (&quot;A_&quot;, &quot;x&quot;),
+  (&quot;A__B&quot;, &quot;x&quot;),
+  (&quot;NOT-SNAKE&quot;, &quot;x&quot;),
+  (&quot;QUIET&quot;, &quot;&quot;),
+]
+let read: result&lt;config, Env.loadError&gt; = Env.withVars(good, () =&gt; Env.load())
+switch read {
+| Ok(c) =&gt; {
+  c.port == 8080 &amp;&amp;
+    c.databaseUrl == &quot;https://db&quot; &amp;&amp;
+    c.http2Name == Some(&quot;ab&quot;) &amp;&amp;
+    c.debug == Some(true) &amp;&amp;
+    c.mark == None
+}
+| Error(_) =&gt; false
+}
+
+let unset: result&lt;config, Env.loadError&gt; = Env.withVars(
+  [(&quot;PORT&quot;, &quot;8080&quot;), (&quot;DATABASE_URL&quot;, &quot;https://db&quot;), (&quot;DEBUG&quot;, &quot;&quot;), (&quot;HTTP2_NAME&quot;, &quot;&quot;)],
+  () =&gt; Env.load(),
+)
+switch unset {
+| Ok(c) =&gt; c.http2Name == None &amp;&amp; c.debug == None &amp;&amp; c.mark == None
+| Error(_) =&gt; false
+}
+
+shown([(&quot;PORT&quot;, &quot;8080&quot;)]) == &quot;environment: DATABASE_URL: missing&quot;
+shown([(&quot;PORT&quot;, &quot;x&quot;), (&quot;DATABASE_URL&quot;, &quot;https://db&quot;)]) == &quot;environment: PORT: expected int, found \&quot;x\&quot;&quot;
+shown([
+  (&quot;PORT&quot;, &quot;0&quot;),
+  (&quot;DATABASE_URL&quot;, &quot;db&quot;),
+  (&quot;HTTP2_NAME&quot;, &quot;a&quot;),
+]) == &quot;environment: PORT: must be at least 1; DATABASE_URL: must be an http or https URL; HTTP2_NAME: must have at least 2 characters&quot;
+shown([
+  (&quot;PORT&quot;, &quot;8080&quot;),
+  (&quot;DATABASE_URL&quot;, &quot;https://db&quot;),
+  (&quot;MARK&quot;, &quot;variant&quot;),
+]) == &quot;environment: MARK: unknown variant \&quot;nope\&quot;&quot;
+shown([
+  (&quot;PORT&quot;, &quot;8080&quot;),
+  (&quot;DATABASE_URL&quot;, &quot;https://db&quot;),
+  (&quot;MARK&quot;, &quot;syntax&quot;),
+]) == &quot;environment: invalid JSON at line 1, column 2: bad&quot;
+
+let rows: result&lt;array&lt;config&gt;, Env.loadError&gt; = Env.withVars([], () =&gt;
+  Env.load()
+)
+switch rows {
+| Error(e) =&gt; `${e}` == &quot;environment: expected array, found object&quot;
+| Ok(_) =&gt; false
 }
 </code></pre>
 </div>

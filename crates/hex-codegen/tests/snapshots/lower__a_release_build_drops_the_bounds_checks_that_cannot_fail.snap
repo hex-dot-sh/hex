@@ -24,7 +24,7 @@ fn Main.both(v0: borrowed obj, v1: borrowed obj) -> i64 {
       } else {
         v19: obj = runtime hex_index_message(v8, v16)
         on panic dec v19
-        panic v19 at 4:43
+        panic v19 at 4:60
       }
       v21: i64 = element v1[v8]
       v22: i64 = wrappingmul v15, v21

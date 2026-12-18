@@ -14,6 +14,21 @@
 // derived Eq, Ord, Hash and Show (D48, D49): equality ignores insertion
 // order, Show does not.
 
+/***
+A hash map, as JavaScript's `Map`: values by key, in the order the keys were
+added. `set`, `update`, `delete` and `clear` change a `let mut` map. A key
+needs `Hash` and `Eq`.
+
+## Examples
+
+```hex
+let mut m = Map.make()
+m->Map.set("a", 1)
+m->Map.get("a") == Some(1)
+m->Map.get("b") == None
+```
+*/
+
 /** A hash table in insertion order, as JavaScript's `Map`. It is changed in place through `let mut`. */
 pub opaque type t<'k, 'v> = {
   mut slots: array<int>,
@@ -64,14 +79,14 @@ let find = (map: t<'k, 'v>, key: 'k): int where 'k: Hash, 'k: Eq => {
   let code = hash(key)
   let tag = tagOf(code)
   let mut i = Int.bitAnd(code, mask)
-  let mut at = map.slots[i]
+  let mut at = map.slots->Array.unsafeGet(i)
   while at != -1 {
     if tagOf(at) == tag {
       let index = indexOf(at)
-      if map.keys[index] == key { return index }
+      if map.keys->Array.unsafeGet(index) == key { return index }
     }
     i = Int.bitAnd(i + 1, mask)
-    at = map.slots[i]
+    at = map.slots->Array.unsafeGet(i)
   }
   at
 }
@@ -89,16 +104,16 @@ let locate = (
   let tag = tagOf(code)
   let mut i = Int.bitAnd(code, mask)
   let mut tomb = -1
-  let mut at = map.slots[i]
+  let mut at = map.slots->Array.unsafeGet(i)
   while at != -1 {
     if at == -2 {
       if tomb < 0 { tomb = i }
     } else if tagOf(at) == tag {
       let index = indexOf(at)
-      if map.keys[index] == key { return (i, index, code) }
+      if map.keys->Array.unsafeGet(index) == key { return (i, index, code) }
     }
     i = Int.bitAnd(i + 1, mask)
-    at = map.slots[i]
+    at = map.slots->Array.unsafeGet(i)
   }
   if tomb >= 0 { (tomb, -1, code) } else { (i, -1, code) }
 }
@@ -115,10 +130,10 @@ let rehash = (mut map: t<'k, 'v>, cap: int): t<'k, 'v> => {
     let mut values = []
     let mut codes = []
     for i in 0 to n - 1 {
-      let code = map.codes[i]
+      let code = map.codes->Array.unsafeGet(i)
       if code < 0 { continue }
-      keys->Array.push(map.keys[i])
-      values->Array.push(map.values[i])
+      keys->Array.push(map.keys->Array.unsafeGet(i))
+      values->Array.push(map.values->Array.unsafeGet(i))
       codes->Array.push(code)
     }
     map.keys = keys
@@ -132,7 +147,7 @@ let rehash = (mut map: t<'k, 'v>, cap: int): t<'k, 'v> => {
   let mut at = 0
   for code in map.codes {
     let mut slot = Int.bitAnd(code, mask)
-    while slots[slot] != -1 { slot = Int.bitAnd(slot + 1, mask) }
+    while slots->Array.unsafeGet(slot) != -1 { slot = Int.bitAnd(slot + 1, mask) }
     slots[slot] = Int.bitOr(tagOf(code), at)
     at = at + 1
   }
@@ -173,7 +188,7 @@ let put = (
   map.keys->Array.push(key)
   map.values->Array.push(value)
   map.codes->Array.push(code)
-  let previous = map.slots[slot]
+  let previous = map.slots->Array.unsafeGet(slot)
   map.slots[slot] = Int.bitOr(tagOf(code), at)
   map.count = map.count + 1
   if previous == -1 { map.used = map.used + 1 }
@@ -195,7 +210,7 @@ let updated = (
   map = ensure(map)
   let (slot, index, code) = locate(map, key)
   if index >= 0 {
-    let old = map.values[index]
+    let old = map.values->Array.unsafeGet(index)
     map.values[index] = blank()
     let value = f(old)
     map.values[index] = value
@@ -206,7 +221,7 @@ let updated = (
   map.keys->Array.push(key)
   map.values->Array.push(value)
   map.codes->Array.push(code)
-  let previous = map.slots[slot]
+  let previous = map.slots->Array.unsafeGet(slot)
   map.slots[slot] = Int.bitOr(tagOf(code), at)
   map.count = map.count + 1
   if previous == -1 { map.used = map.used + 1 }
@@ -251,7 +266,7 @@ m->Map.get("b") == None
 */
 pub let get = (map: t<'k, 'v>, key: 'k): option<'v> where 'k: Hash, 'k: Eq => {
   let index = find(map, key)
-  if index < 0 { None } else { Some(map.values[index]) }
+  if index < 0 { None } else { Some(map.values->Array.unsafeGet(index)) }
 }
 
 /**
@@ -265,6 +280,19 @@ m->Map.set("a", 1)
 m->Map.set("a", 2)
 m->Map.get("a") == Some(2)
 Map.size(m) == 1
+```
+
+The table grows as entries are added, and a later `set` of the same key still replaces its value.
+
+```hex
+let mut grown = Map.make()
+// Enough entries that the table grows several times.
+for i in 0 to 180 { grown->Map.set(i, i) }
+Map.size(grown) == 181
+grown->Map.get(0) == Some(0)
+grown->Map.get(180) == Some(180)
+grown->Map.set(0, 7)
+grown->Map.get(0) == Some(7)
 ```
 */
 @inout(0)
@@ -306,6 +334,27 @@ m->Map.delete("a") == true
 m->Map.delete("a") == false
 Map.size(m) == 0
 ```
+
+Removed entries leave the others in place. Once the removed ones outnumber the entries left, the table is compacted.
+
+```hex
+let mut crowded = Map.make()
+for i in 0 to 11 { crowded->Map.set(i, i) }
+for i in 0 to 4 { crowded->Map.delete(i) }
+crowded->Map.set(100, 1)
+Map.size(crowded) == 8
+crowded->Map.get(100) == Some(1)
+crowded->Map.get(11) == Some(11)
+crowded->Map.get(0) == None
+
+let mut packed = Map.make()
+for i in 0 to 17 { packed->Map.set(i, i) }
+for i in 0 to 9 { packed->Map.delete(i) }
+Map.size(packed) == 8
+packed->Map.keys == [10, 11, 12, 13, 14, 15, 16, 17]
+packed->Map.get(9) == None
+packed->Map.get(10) == Some(10)
+```
 */
 @inout(0)
 pub let delete: (t<'k, 'v>, 'k) => bool where 'k: Hash, 'k: Eq
@@ -346,6 +395,9 @@ pub let has = (map: t<'k, 'v>, key: 'k): bool where 'k: Hash, 'k: Eq => {
 
 ```hex
 Map.fromEntries([("b", 1), ("a", 2)])->Map.keys == ["b", "a"]
+let mut m = Map.fromEntries([("a", 1), ("b", 2), ("c", 3)])
+m->Map.delete("b")
+m->Map.keys == ["a", "c"]
 ```
 */
 pub let keys = (map: t<'k, 'v>): array<'k> => {
@@ -354,7 +406,7 @@ pub let keys = (map: t<'k, 'v>): array<'k> => {
   let mut out = []
   let mut i = 0
   for key in map.keys {
-    if map.codes[i] >= 0 { out->Array.push(key) }
+    if map.codes->Array.unsafeGet(i) >= 0 { out->Array.push(key) }
     i = i + 1
   }
   out
@@ -367,6 +419,9 @@ pub let keys = (map: t<'k, 'v>): array<'k> => {
 
 ```hex
 Map.fromEntries([("b", 1), ("a", 2)])->Map.values == [1, 2]
+let mut m = Map.fromEntries([("a", 1), ("b", 2), ("c", 3)])
+m->Map.delete("b")
+m->Map.values == [1, 3]
 ```
 */
 pub let values = (map: t<'k, 'v>): array<'v> => {
@@ -374,7 +429,7 @@ pub let values = (map: t<'k, 'v>): array<'v> => {
   let mut out = []
   let mut i = 0
   for value in map.values {
-    if map.codes[i] >= 0 { out->Array.push(value) }
+    if map.codes->Array.unsafeGet(i) >= 0 { out->Array.push(value) }
     i = i + 1
   }
   out
@@ -393,7 +448,7 @@ pub let entries = (map: t<'k, 'v>): array<('k, 'v)> => {
   let mut out = []
   let n = Array.length(map.codes)
   for i in 0 to n - 1 {
-    if map.codes[i] >= 0 { out->Array.push((map.keys[i], map.values[i])) }
+    if map.codes->Array.unsafeGet(i) >= 0 { out->Array.push((map.keys->Array.unsafeGet(i), map.values->Array.unsafeGet(i))) }
   }
   out
 }
@@ -413,7 +468,7 @@ total == 3
 pub let forEach = (map: t<'k, 'v>, f: ('v, 'k) => unit): unit => {
   let n = Array.length(map.codes)
   for i in 0 to n - 1 {
-    if map.codes[i] >= 0 { f(map.values[i], map.keys[i]) }
+    if map.codes->Array.unsafeGet(i) >= 0 { f(map.values->Array.unsafeGet(i), map.keys->Array.unsafeGet(i)) }
   }
 }
 
@@ -429,7 +484,7 @@ Map.size(Map.fromEntries([("a", 1), ("b", 2)])) == 2
 pub let size = (map: t<'k, 'v>): int => map.count
 
 /**
-`fromEntries(pairs)` returns a map of the `(key, value)` pairs. A later pair with the same key replaces the value and keeps the first one's place (`new Map(pairs)` in JS).
+`fromEntries(pairs)` returns a map of the `(key, value)` pairs. A later pair with the same key replaces the value and keeps the first one's place (`new Map(pairs)` in JS). Two maps are equal when they hold the same keys and values, whatever the insertion order; shown, they keep that order.
 
 ## Examples
 
@@ -437,6 +492,27 @@ pub let size = (map: t<'k, 'v>): int => map.count
 let m = Map.fromEntries([("a", 1), ("b", 2), ("a", 3)])
 Map.keys(m) == ["a", "b"]
 Map.get(m, "a") == Some(3)
+
+let left = Map.fromEntries([("a", 1), ("b", 2)])
+let right = Map.fromEntries([("b", 2), ("a", 1)])
+left == right
+let mut holed = Map.fromEntries([("b", 2), ("c", 9), ("a", 1)])
+holed->Map.delete("c")
+holed == left
+let mismatch = Map.fromEntries([("a", 1)]) == Map.fromEntries([("a", 2)])
+mismatch == false
+let shorter = Map.fromEntries([("a", 1)]) == Map.fromEntries([("a", 1), ("b", 2)])
+shorter == false
+Map.fromEntries([("b", 1), ("a", 0)]) < Map.fromEntries([("c", 1), ("a", 0)])
+let backwards = Map.fromEntries([("c", 1), ("a", 0)]) < Map.fromEntries([("b", 1), ("a", 0)])
+backwards == false
+
+let mut found = Map.make()
+found->Map.set(left, "same")
+found->Map.get(right) == Some("same")
+found->Map.get(holed) == Some("same")
+
+`${Map.fromEntries([(1, "a")])}` == "Map.fromEntries([(1, \"a\")])"
 ```
 */
 pub let fromEntries = (
@@ -456,9 +532,9 @@ let same = (
   if a.count != b.count { return false }
   let n = Array.length(a.codes)
   for i in 0 to n - 1 {
-    if a.codes[i] < 0 { continue }
-    switch get(b, a.keys[i]) {
-    | Some(value) if value == a.values[i] => ()
+    if a.codes->Array.unsafeGet(i) < 0 { continue }
+    switch get(b, a.keys->Array.unsafeGet(i)) {
+    | Some(value) if value == a.values->Array.unsafeGet(i) => ()
     | _ => return false
     }
   }
@@ -482,8 +558,8 @@ let hashOf = (map: t<'k, 'v>): int where 'k: Hash, 'v: Hash => {
   let mut acc = 0
   let n = Array.length(map.codes)
   for i in 0 to n - 1 {
-    let code = map.codes[i]
-    if code >= 0 { acc = acc +% hash((code, map.values[i])) }
+    let code = map.codes->Array.unsafeGet(i)
+    if code >= 0 { acc = acc +% hash((code, map.values->Array.unsafeGet(i))) }
   }
   acc +% map.count
 }

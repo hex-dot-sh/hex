@@ -12,8 +12,8 @@ fn dump(text: &str) -> String {
     if let Some(d) = parsed.diagnostics.first() {
         panic!("parse error:\n{}", d.render(&file));
     }
-    let res = resolve(&parsed.module);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve(&parsed.module);
+    let checked = check(&parsed.module, &mut res);
     // A type from a stdlib module is shown with it: `Error.t`.
     let type_name = |id| res.type_path(id, 0);
     let mut out = String::new();
@@ -161,7 +161,9 @@ fn type_argument_counts() {
 
 #[test]
 fn indexing_errors() {
-    insta::assert_snapshot!(dump("let a = 5[0]\nlet xs = [1, 2]\nlet b = xs[\"0\"]\n"));
+    insta::assert_snapshot!(dump(
+        "let a = 5[0]\nlet xs = [1, 2]\nlet b = xs[\"0\"]\nlet n: int = xs[0]\n"
+    ));
 }
 
 #[test]
@@ -187,8 +189,8 @@ fn m1_examples_check() {
             let module = parse(&file).module;
             // Each file is a main file, loading the modules it uses (D14).
             let mut loader = DirLoader::beside(path.parent().unwrap().to_path_buf());
-            let res = resolve_program(&file, &module, &mut loader);
-            let checked = check(&module, &res);
+            let mut res = resolve_program(&file, &module, &mut loader);
+            let checked = check(&module, &mut res);
             let files: Vec<&SourceFile> = std::iter::once(&file)
                 .chain(res.files.iter().map(|f| &f.file))
                 .collect();
@@ -665,8 +667,8 @@ fn keeps(text: &str) -> String {
     if let Some(d) = parsed.diagnostics.first() {
         panic!("parse error:\n{}", d.render(&file));
     }
-    let res = resolve(&parsed.module);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve(&parsed.module);
+    let checked = check(&parsed.module, &mut res);
     let mut out = String::new();
     for item in &parsed.module.items {
         let bindings: Vec<_> = match &item.kind {
@@ -838,7 +840,7 @@ let allowed = () => {
   xs->Array.forEach(x => total = total + x)
   xs->Array.sort((a, b) => {
     calls = calls + 1
-    compare(a + xs[0], b + xs[0])
+    compare(a + xs->Array.unsafeGet(0), b + xs->Array.unsafeGet(0))
   })
   xs->Array.forEach(x => xs->Array.push(x))
   let mut fs = []
@@ -993,8 +995,8 @@ fn type_spread_copies_field_details() {
          type admin = {...user, perms: array<string>}\n",
     );
     let parsed = parse(&file);
-    let res = resolve(&parsed.module);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve(&parsed.module);
+    let checked = check(&parsed.module, &mut res);
     // Without `@deriving(Json)` the attribute is an error, but it is still
     // copied.
     assert!(checked
@@ -1967,8 +1969,8 @@ fn no_wildcard_follows_the_type_but_not_into_test_files() {
     let root = SourceFile::new("<tests>", "");
     let parsed = parse(&root);
     let modules = [vec!["Door".to_string()], vec!["House".to_string()]];
-    let res = hex_types::resolve_tests(&root, &mut loader, &modules);
-    let checked = check(&parsed.module, &res);
+    let mut res = hex_types::resolve_tests(&root, &mut loader, &modules);
+    let checked = check(&parsed.module, &mut res);
     let files: Vec<&SourceFile> = std::iter::once(&root)
         .chain(res.files.iter().map(|f| &f.file))
         .collect();
@@ -2036,21 +2038,36 @@ let attr = Htmx.request(Search({q: "a"}))
 }
 
 #[test]
-fn an_empty_block_is_no_record() {
-    // D260 (T218): `{}` is an empty block, `unit`, also where a record is
-    // expected. A record whose fields are all optional is written with one
-    // of them as `?None`, which the message suggests; for another record it
-    // names the fields it needs. `{q: ?None}` itself checks.
+fn an_empty_block_is_a_record_where_one_is_expected() {
+    // D331 (1), T429: where a record whose fields are all optional is
+    // expected, `{}` is that record, every field `None`: as a constructor's
+    // payload, under an annotation, as an argument, as a field and as a
+    // function's result, and inside `Some` where an `option` of it is
+    // expected (T430). Anywhere else it is an empty block, `unit`, also
+    // inside `Some` with no expected type. A record with a required field
+    // still gets the message of D260, which names its fields; a `{}` that
+    // is `unit` by the time it meets a record gets no help.
     insta::assert_snapshot!(dump(
         r#"@deriving(Http.Route)
 type route =
   | @Http.Route.get("/") Home
   | @Http.Route.get("/search") Search({q?: string, page?: int})
+type opts = {limit?: int, verbose?: bool}
 type user = {name: string, age?: int, email: string}
+type outer = {inner: opts, label: string}
+let render = (o: opts) => o.limit->Option.getOr(10)
+let defaults = (): opts => {}
 let link = Http.href(Search({}))
 let fine = Http.href(Search({q: ?None}))
+let o: opts = {}
+let n = render({})
+let nested: outer = {inner: {}, label: "x"}
+let some: option<opts> = Some({})
+let u = {}
+let s = Some({})
 let ann: user = {}
 let unit_given: user = ()
+let later: opts = u
 "#
     ));
 }
@@ -2565,8 +2582,8 @@ fn derived_function_names_clash() {
 fn main_errors(text: &str) -> String {
     let file = SourceFile::new("main.hex", text);
     let parsed = parse(&file);
-    let res = resolve(&parsed.module);
-    let checked = check(&parsed.module, &res);
+    let mut res = resolve(&parsed.module);
+    let checked = check(&parsed.module, &mut res);
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
     check_main(&parsed.module, &res, &checked)
         .iter()
@@ -2715,9 +2732,17 @@ fn error_types_that_moved_to_their_modules() {
     // their constructors; they are in `Fs`, `Flag` and `Http` now. The old
     // bare names say where they went, for a type, a constructor in a
     // pattern and one in an expression; the qualified names and `open`
-    // work.
+    // work. A bare constructor in a pattern over a value of a known type
+    // is found from that type (D331 (2) (i) (a), T430): `NotFound` under
+    // `Fs.fsError` needs no `Fs.`; with no type, `NotFound` still says
+    // where it went.
     insta::assert_snapshot!(dump(
         r#"let read = (path: string): result<string, fsError> => Fs.readText(path)
+let untyped = e =>
+  switch e {
+  | NotFound(_) => 1
+  | _ => 0
+  }
 let kind = (r: result<string, Fs.fsError>) =>
   switch r {
   | Ok(_) => "ok"
@@ -2778,8 +2803,8 @@ fn test_files_see_private_items_and_default_to_error_t() {
     );
     let root = SourceFile::new("<tests>", "");
     let parsed = parse(&root);
-    let res = hex_types::resolve_tests(&root, &mut loader, &[vec!["Calc".to_string()]]);
-    let checked = check(&parsed.module, &res);
+    let mut res = hex_types::resolve_tests(&root, &mut loader, &[vec!["Calc".to_string()]]);
+    let checked = check(&parsed.module, &mut res);
     let files: Vec<&SourceFile> = std::iter::once(&root)
         .chain(res.files.iter().map(|f| &f.file))
         .collect();
@@ -3528,6 +3553,99 @@ pub derive Other for variant = {
   let x = ()
   let other = _ => 0
 }
+"#
+    ));
+}
+
+#[test]
+fn constructors_are_found_from_the_expected_type() {
+    // D331 (2), T430: two types of one module may each have a `Center`;
+    // where the expected type is known, its constructor is taken: an
+    // annotation, a parameter, a field, a function's result, the other
+    // side of a comparison, an array, the payload of a generic constructor
+    // and the patterns of a `switch` over each type. The constructors of
+    // `Html.Css` need no `open` where a field's type is known. A
+    // constructor passed as a function takes the result of the expected
+    // function type.
+    insta::assert_snapshot!(dump(
+        r#"type align = Start | Center | End
+type textAlign = Left | Center | Right
+type box = {align: align, text: textAlign}
+let a: align = Center
+let t: textAlign = Center
+let takes = (x: textAlign) => x
+let passed = takes(Center)
+let b: box = {align: Center, text: Center}
+let gives = (): align => Center
+let same = (x: textAlign) => x == Center
+let flipped = (x: align) => Center == x
+let both: array<textAlign> = [Left, Center]
+let later = (x: textAlign) => [x, Center]
+let some: option<align> = Some(Center)
+let ok: result<textAlign, string> = Ok(Center)
+let name = (x: align) =>
+  switch x {
+  | Start => "start"
+  | Center => "center"
+  | End => "end"
+  }
+let side = (x: textAlign) =>
+  switch x {
+  | Left => "left"
+  | Center => "center"
+  | Right => "right"
+  }
+let pair = (x: (align, textAlign)) =>
+  switch x {
+  | (Center, Center) => true
+  | _ => false
+  }
+let style = Html.css({display: Flex, alignItems: Center, padding: Px(8)})
+type length = Px(int) | Auto
+type gap = Px(int) | Wide
+let toLength: int => length = Px
+let gaps: array<gap> = [Wide, Px(2)]
+"#
+    ));
+}
+
+#[test]
+fn a_shared_constructor_without_an_expected_type_names_its_types() {
+    // D331 (2) rule 3: with no expected type, a name that two visible
+    // types have is an error that names them and suggests an annotation;
+    // `let x = Center` and a parameter without one that is matched at once
+    // give no type. One type's name alone is still chosen (rule 2).
+    insta::assert_snapshot!(dump(
+        r#"type align = Start | Center | End
+type textAlign = Left | Center | Right
+let x = Center
+let f = v =>
+  switch v {
+  | Center => 1
+  | _ => 0
+  }
+let g = Center == Center
+let fine = Start
+"#
+    ));
+}
+
+#[test]
+fn a_missing_shared_constructor_names_its_type() {
+    // D331 (2): a `switch` that misses a case names the type beside a
+    // constructor whose name another visible type has too, and only then.
+    insta::assert_snapshot!(dump(
+        r#"type align = Start | Center | End
+type textAlign = Left | Center | Right
+let name = (x: align) =>
+  switch x {
+  | Start => "start"
+  }
+let side = (x: textAlign) =>
+  switch x {
+  | Left => "left"
+  | Right => "right"
+  }
 "#
     ));
 }

@@ -2038,8 +2038,10 @@ mod tests {
         );
         let renamed = "```hex\nmodule HexHttp\n```\n\n\
                        built-in module `hex/http`, usually named `Http`";
-        assert_eq!(hover("HexHttp.Response", 1), renamed);
-        assert_eq!(hover("HexHttp.text", 1), renamed);
+        // The module's own doc follows (LRN13).
+        let after = "\n\nThe HTTP server and client.";
+        assert!(hover("HexHttp.Response", 1).starts_with(&format!("{renamed}{after}")));
+        assert!(hover("HexHttp.text", 1).starts_with(&format!("{renamed}{after}")));
         assert_eq!(
             hover("Response.t", 1),
             "```hex\nmodule Response\n```\n\nReading an answer: `ok`, `text`, `json` and `bytes`."
@@ -2053,14 +2055,12 @@ mod tests {
             "```hex\nmodule Greet\n```\n\nmodule of the dependency `left`\n\n\
              Greetings, loud or not."
         );
-        assert_eq!(
-            hover("Array.length", 1),
-            "```hex\nmodule Array\n```\n\ncore module"
-        );
-        assert_eq!(
-            hover("Env.get", 1),
-            "```hex\nmodule Env\n```\n\nbuilt-in module `hex/env`"
-        );
+        assert!(hover("Array.length", 1).starts_with(
+            "```hex\nmodule Array\n```\n\ncore module\n\nArrays, as JavaScript's `Array`"
+        ));
+        assert!(hover("Env.get", 1).starts_with(
+            "```hex\nmodule Env\n```\n\nbuilt-in module `hex/env`\n\nEnvironment variables"
+        ));
         // A value next to a module name is still its type.
         assert_eq!(hover("port\n", 1), "```hex\nint\n```");
 

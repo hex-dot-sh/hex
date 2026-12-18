@@ -1,0 +1,84 @@
+open Html
+
+/** Where the notes are. */
+pub let notes = Htmx.Id("notes")
+
+/** Where the form says why a note was not saved. */
+pub let problem = Htmx.Id("problem")
+
+/** Where the fields of the form are. */
+pub let fields = Htmx.Id("fields")
+
+let layout = (~title: string, children: array<Html.t>) =>
+  html(
+    [lang("en")],
+    [
+      head(
+        [],
+        [
+          meta([charset("utf-8")]),
+          Html.title([], [text(title)]),
+          Htmx.script(),
+        ],
+      ),
+      body(
+        [],
+        Array.concat(
+          [h1([], [a([href(Http.href(Routes.Home))], [text("Notes")])])],
+          children,
+        ),
+      ),
+    ],
+  )
+
+/** One note, with a button that deletes it. */
+let note = (n: Tables.note) =>
+  li(
+    [],
+    [
+      strong([], [text(n.title)]),
+      p([], [text(n.body)]),
+      button(
+        [
+          Htmx.request(Routes.DeleteNote({id: n.id})),
+          Htmx.target(Htmx.Closest(Htmx.Css.Li)),
+          Htmx.swap(Htmx.OuterHTML),
+        ],
+        [text("Delete")],
+      ),
+    ],
+  )
+
+// The two fields of the form, empty.
+let blank = () => [
+  input([name("title"), placeholder("Title"), required(true)]),
+  textarea([name("body"), placeholder("What it says")], []),
+]
+
+/**
+The answer to a note added: the note, an empty `problem`, and new empty
+fields, so that the form is ready for the next note.
+*/
+pub let added = (n: Tables.note) =>
+  fragment([note(n), Htmx.partial(problem, []), Htmx.partial(fields, blank())])
+
+// htmx posts the form and puts the answer at the top of the notes. An
+// answer that is an error goes to `problem` instead.
+let addNote = () =>
+  form(
+    [
+      Htmx.request(Routes.AddNote),
+      Htmx.target(notes),
+      Htmx.swap(Htmx.AfterBegin),
+      Htmx.status("4xx", ~target=problem, ~swap=Htmx.InnerHTML),
+    ],
+    [
+      div([id("fields")], blank()),
+      button([], [text("Add a note")]),
+      p([id("problem"), role("alert")], []),
+    ],
+  )
+
+/** The page of the app, with the notes it shows. */
+pub let home = (notes: array<Tables.note>) =>
+  layout(~title="Notes", [addNote(), ul([id("notes")], notes->Array.map(note))])

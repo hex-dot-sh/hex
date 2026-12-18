@@ -8,7 +8,7 @@ let locateTuple = (xs: array<int>, key: int): (int, int) => {
   let mut i = key % n
   let mut steps = 0
   while steps < n {
-    let at = xs[i]
+    let at = xs->Array.unsafeGet(i)
     if at == -1 { return (i, -1) }
     if at == key { return (i, at) }
     i = i + 1
@@ -24,7 +24,7 @@ let locateRecord = (xs: array<int>, key: int): hit => {
   let mut i = key % n
   let mut steps = 0
   while steps < n {
-    let at = xs[i]
+    let at = xs->Array.unsafeGet(i)
     if at == -1 { return {slot: i, index: -1} }
     if at == key { return {slot: i, index: at} }
     i = i + 1
@@ -40,7 +40,7 @@ let locateInt = (xs: array<int>, key: int): int => {
   let mut i = key % n
   let mut steps = 0
   while steps < n {
-    let at = xs[i]
+    let at = xs->Array.unsafeGet(i)
     if at == -1 { return -1 }
     if at == key { return at }
     i = i + 1
@@ -56,7 +56,7 @@ let locateOption = (xs: array<int>, key: int): option<int> => {
   let mut i = key % n
   let mut steps = 0
   while steps < n {
-    let at = xs[i]
+    let at = xs->Array.unsafeGet(i)
     if at == -1 { return None }
     if at == key { return Some(at) }
     i = i + 1
@@ -72,7 +72,7 @@ let locateResult = (xs: array<int>, key: int): result<int, string> => {
   let mut i = key % n
   let mut steps = 0
   while steps < n {
-    let at = xs[i]
+    let at = xs->Array.unsafeGet(i)
     if at == -1 { return Error("absent") }
     if at == key { return Ok(at) }
     i = i + 1

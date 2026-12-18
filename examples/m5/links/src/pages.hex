@@ -30,7 +30,7 @@ pub let item = (link: Store.link) =>
     [id(`link-${link.id}`)],
     [
       a([href(link.url)], [text(link.title)]),
-      small([], [text(` added ${link.added->String.slice(0, 10)}`)]),
+      small([], [text(` added ${link.added->String.unsafeSlice(0, 10)}`)]),
     ],
   )
 

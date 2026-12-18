@@ -62,8 +62,8 @@ let splitCells = (line: string): array<string> => {
   let mut i = if line->String.startsWith("|") { 1 } else { 0 }
   let n = String.length(line)
   while i < n {
-    let c = line->String.slice(i, i + 1)
-    let escaped = c == "\\" && line->String.slice(i + 1, i + 2) == "|"
+    let c = line->String.unsafeSlice(i, i + 1)
+    let escaped = c == "\\" && line->String.unsafeSlice(i + 1, i + 2) == "|"
     if escaped {
       buf->Array.push("|")
       i = i + 2
@@ -92,7 +92,7 @@ let separator = (cells: array<string>): bool => {
       let n = String.length(cell)
       if n == 0 { dashes = false }
       for k in 0 to n - 1 {
-        let c = cell->String.slice(k, k + 1)
+        let c = cell->String.unsafeSlice(k, k + 1)
         if c != "-" && c != ":" && c != " " { dashes = false }
       }
     }
@@ -123,13 +123,17 @@ let tableOf = (rows: array<array<string>>): Html.t => {
   } else {
     let head = Html.tr(
       [],
-      rows[0]->Array.map(cell => Html.th([], [Html.text(cell)])),
+      rows
+      ->Array.unsafeGet(0)
+      ->Array.map(cell => Html.th([], [Html.text(cell)])),
     )
     let mut body = []
     for i in 1 to rows->Array.length - 1 {
       let row = Html.tr(
         [],
-        rows[i]->Array.map(cell => Html.td([], [Html.text(cell)])),
+        rows
+        ->Array.unsafeGet(i)
+        ->Array.map(cell => Html.td([], [Html.text(cell)])),
       )
       body->Array.push(row)
     }
@@ -146,13 +150,13 @@ let render = (markdown: string): (array<Html.t>, bool) => {
   let mut i = 0
   let n = lines->Array.length
   while i < n {
-    let line = lines[i]
+    let line = lines->Array.unsafeGet(i)
     if line->String.startsWith("```") {
-      let kind = line->String.slice(3, String.length(line))
+      let kind = line->String.unsafeSlice(3, String.length(line))
       i = i + 1
       let mut body = []
-      while i < n && lines[i] != "```" {
-        body->Array.push(lines[i])
+      while i < n && lines->Array.unsafeGet(i) != "```" {
+        body->Array.push(lines->Array.unsafeGet(i))
         i = i + 1
       }
       if i < n { i = i + 1 }
@@ -166,28 +170,29 @@ let render = (markdown: string): (array<Html.t>, bool) => {
       out->Array.push(Html.pre(cls, [Html.text(text)]))
     } else if line->String.startsWith("|") {
       let mut rows = []
-      while i < n && lines[i]->String.startsWith("|") {
-        let cells = splitCells(lines[i])
+      while i < n && lines->Array.unsafeGet(i)->String.startsWith("|") {
+        let cells = splitCells(lines->Array.unsafeGet(i))
         if !separator(cells) { rows->Array.push(cells) }
         i = i + 1
       }
       out->Array.push(tableOf(rows))
     } else if line->String.startsWith("### ") {
-      let text = line->String.slice(4, String.length(line))
+      let text = line->String.unsafeSlice(4, String.length(line))
       out->Array.push(Html.h3([], [Html.text(text)]))
       i = i + 1
     } else if line->String.startsWith("## ") {
-      let text = line->String.slice(3, String.length(line))
+      let text = line->String.unsafeSlice(3, String.length(line))
       out->Array.push(Html.h2([], [Html.text(text)]))
       i = i + 1
     } else if line->String.startsWith("# ") {
-      let text = line->String.slice(2, String.length(line))
+      let text = line->String.unsafeSlice(2, String.length(line))
       out->Array.push(Html.h1([], [Html.text(text)]))
       i = i + 1
     } else if line->String.startsWith("- ") {
       let mut items = []
-      while i < n && lines[i]->String.startsWith("- ") {
-        let text = lines[i]->String.slice(2, String.length(lines[i]))
+      while i < n && lines->Array.unsafeGet(i)->String.startsWith("- ") {
+        let row = lines->Array.unsafeGet(i)
+        let text = row->String.unsafeSlice(2, String.length(row))
         items->Array.push(Html.li([], [Html.text(text)]))
         i = i + 1
       }
@@ -396,8 +401,8 @@ let graphOf = (g: Formal.staticGraph): Html.t => {
     let total = edges->Array.length
     for (i, node) in g.staticNodes->Array.entries {
       let mut mine = []
-      while at < total && edges[at].staticFrom == i {
-        mine->Array.push(edges[at])
+      while at < total && edges->Array.unsafeGet(at).staticFrom == i {
+        mine->Array.push(edges->Array.unsafeGet(at))
         at = at + 1
       }
       body->Array.push(stateOf(node, i, mine))
@@ -543,7 +548,7 @@ let writeAll = (dir: string, all: array<check>): unit => {
       Error(why)
     }
     }
-    let slug = names[k]
+    let slug = names->Array.unsafeGet(k)
     let text = switch got {
     | Ok(r) => {
       if r.readyProblems > 0 { problems = problems + 1 }

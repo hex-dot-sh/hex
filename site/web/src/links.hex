@@ -61,3 +61,19 @@ pub let named = (api: Api.t, text: string): option<string> =>
       )
     }
   }
+
+/** The route of the page at the address `slug` of a group of `content/`. */
+pub let page = (group: Content.group, slug: string): Routes.t =>
+  switch group {
+  | Content.Learn => Routes.Lesson({lesson: slug})
+  | Content.Project => Routes.ProjectStep({step: slug})
+  | Content.Guides => Routes.Guide({area: slug})
+  }
+
+/** The route of the page that opens a group: `/learn`, `/learn/project` or `/guides`. */
+pub let groupIndex = (group: Content.group): option<Routes.t> =>
+  switch group {
+  | Content.Learn => Some(Routes.Learn)
+  | Content.Project => Some(Routes.Project)
+  | Content.Guides => Some(Routes.Guides)
+  }

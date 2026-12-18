@@ -52,9 +52,9 @@ Hex has fixed-size numeric types, `bool`, `char`, immutable UTF-8 `string` and `
 - **Escapes:** `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}` work in char and string literals.
 - **Lines:** a template string may span lines, and its text is kept as written, line breaks and indentation included, as in JavaScript; a `"..."` string, and the code inside `${ }`, stay on one line. A backtick that is never closed is reported at the line that opens it, and `hex fmt` leaves the text inside unchanged (D325, not built yet).
 - **Conversions:** widening is a total function (`Int.toFloat(n)`); narrowing returns `option` (`I32.fromInt(n)`).
-- **Overflow:** integer overflow panics in every build. `+%`, `-%` and `*%` wrap on purpose, and `Int.checkedAdd` returns `option`.
+- **Overflow:** integer overflow panics in every build. `+%`, `-%` and `*%` wrap on purpose. `Int.checkedAdd` and the other `checked` operations (`checkedSub`, `checkedMul`, `checkedDiv`, `checkedPow`, `checkedAbs`, `checkedShiftLeft`, `checkedShiftRight`) return `option`.
 - **Division:** integer `/` truncates toward zero, and dividing by zero panics. Floats follow IEEE 754, so `0.0 / 0.0` is NaN; for `==`, ordering and hashing, every NaN equals every other NaN, `0.0` equals `-0.0`, and NaN sorts after infinity (section 8).
-- **Strings:** there is no integer indexing; use `String.chars` to iterate and `String.slice` for byte ranges.
+- **Strings:** there is no integer indexing; use `String.chars` to iterate and `String.slice` for byte ranges. `String.slice` returns `option`, `None` when a bound falls inside a character; `String.unsafeSlice` returns the text and panics there.
 
 ## 3. Operators
 
@@ -135,7 +135,7 @@ let mut total = 0
 for x in scores { total = total + x }
 
 let mut items = loadItems()
-items[0] = {...items[0], done: true}
+items[0] = {...items->Array.unsafeGet(0), done: true}
 items->Array.push(newItem)
 
 let mut u = ada
@@ -215,7 +215,7 @@ let route = (req: request) =>
 | Or | `A \| B` | Either side; both must bind the same names |
 | Alias | `Some(x) as whole` | The pattern, and binds the whole value |
 
-- **Constructors** in a pattern are found from the type of the value matched (section 7), so `| Home =>` over a `Routes.t` needs no `open Routes` and no `Routes.` (D331, not built yet).
+- **Constructors** in a pattern are found from the type of the value matched (section 7), so `| Home =>` over a `Routes.t` needs no `open Routes` and no `Routes.` (D331).
 - **Guards** (`if cond` after a pattern) do not count toward exhaustiveness.
 - **Missing cases** are a compile error that names an uncovered value; unreachable cases are warnings.
 - **`@noWildcard`** on a variant type (D267 (v)) makes a `switch` name its constructors: outside `.test.hex` files, no `_` in an arm may stand for a value of the type, alone or inside a tuple (`| _ =>` over `(s.status, a)` is an error, as is `Some(_)` over an `option<status>`), and the error lists the constructors that `_` would take; an `opaque` one is held to this only where its constructors can be named. A name the case uses still matches anything (`| (Paid, a) => handle(a)`); one it does not use, in its guard or body, counts as `_`. A `_` over another type is fine (`Checkout(_)`). It is meant for the states and actions of a model, so a constructor added later makes every `switch` over them be read again. On a record or an alias it is an error, and a `let ... else` is not checked.
@@ -255,13 +255,13 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 ```
 
 - **Changing a field** needs a `let mut` variable and a `mut` field. Spread always works, because it builds a new record rather than changing one.
-- **Optional fields** (`age?: int`) can be left out when building a record and are read as `option<int>`. Writing `age: 54` stores `Some(54)`, and `age: ?maybeAge` passes an existing `option`. Where a record whose fields are all optional is expected, `{}` is that record, every field `None`: `Search({})` is `Search({q: ?None})`, and so are `let o: opts = {}` and `render({})` (D331, not built yet). Anywhere else `{}` is an empty block, of type `unit` (`let u = {}`, `Some({})`). In a pattern, `Search({})` matches any payload, as a record pattern may name only some fields; `Search` alone is the constructor as a function in an expression, and an error in a pattern.
-- **Constructor names** are unique per type, not per module: two types of one module may each have a `Center` (D331, not built yet). A constructor written without its module is chosen in three steps, in an expression and in a pattern alike:
+- **Optional fields** (`age?: int`) can be left out when building a record and are read as `option<int>`. Writing `age: 54` stores `Some(54)`, and `age: ?maybeAge` passes an existing `option`. Where a record whose fields are all optional is expected, `{}` is that record, every field `None`: `Search({})` is `Search({q: ?None})`, and so are `let o: opts = {}` and `render({})` (D331). Anywhere else `{}` is an empty block, of type `unit` (`let u = {}`, `Some({})`). In a pattern, `Search({})` matches any payload, as a record pattern may name only some fields; `Search` alone is the constructor as a function in an expression, and an error in a pattern.
+- **Constructor names** are unique per type, not per module: two types of one module may each have a `Center` (D331). A constructor written without its module is chosen in three steps, in an expression and in a pattern alike:
   1. where the expected type is known and is a variant, that type's constructor, whether it is in scope or not: `let r: Routes.t = Home` needs no `open Routes`;
   2. otherwise the one constructor of that name in scope;
   3. when more than one is in scope, an error that names them (`` `Center` is a constructor of `align` and of `textAlign` ``) and suggests an annotation (`let x: align = Center`).
 
-  The expected type is known from an annotation, a parameter of the function called, a record field whose type is known, the function's return type, the other side of a comparison, and a `switch` over a value whose type is known, read from top to bottom. `let x = Center`, and a parameter without an annotation that is switched on at once, give none, so steps 2 and 3 decide. A module name chooses as always (`Display.None`). A `switch` that misses a constructor names its type beside it when the name belongs to more than one type in scope.
+  The expected type is known from an annotation, a parameter of the function called, a record field whose type is known, the function's return type, the other side of a comparison, the elements before it in an array (or the array's expected type), the payload of a constructor whose own type is expected (`Some(Center)` where an `option<align>` is expected), and a `switch` over a value whose type is known, read from top to bottom. `let x = Center`, and a parameter without an annotation that is switched on at once, give none, so steps 2 and 3 decide. A module name chooses as always (`Display.None`). A `switch` that misses a constructor names its type beside it when the name belongs to more than one type in scope.
 - **In JSON,** an optional field that is `None` is left out entirely, while a plain `option` field is sent as `null`.
 - **Field shorthand:** a field whose value is the variable of the same name is written once, in a record as in a pattern: `{email, name: form.name}` is `{email: email, name: form.name}`, and `let {name, id} = user` binds both fields. One name alone in braces is a block, as in ReScript: `{name}` is the value of `name`, so a record with one field is written `{name: name}`. In a pattern, `{name}` is that one field, as in `Circle({radius})`.
 
@@ -276,7 +276,7 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 - **Records** are nominal. The type is inferred from the fields used; annotate when two types share field names.
 - **Type spread:** `{...user, perms: array<string>}` copies the fields of another record type, with their `mut`, `?` and field attributes, into a new type. The new type is still nominal: an `admin` is not a `user`, and converting one into the other is an ordinary function. A field may appear only once, and an `opaque` type from another module cannot be spread.
 - **Variants** are nominal and closed; v0.1 has no polymorphic variants.
-- **Indexing:** `a[i]` panics when out of bounds, while `a->Array.get(i)` returns `option`, and `a->Array.at(-1)` counts from the end as in JavaScript.
+- **Indexing:** `a[i]` returns `option`, `None` when `i` is outside the array, and a negative `i` is outside it. `a->Array.get(i)` is the same, and `a->Array.at(-1)` counts from the end as in JavaScript. `a->Array.unsafeGet(i)` returns the element and panics when `i` is outside. `a[i] = v` writes that element and panics the same way: a write names a slot that is there.
 - **Layout:** small records and variants are stored unboxed, and `type rec` is required for recursive types.
 
 ## 8. Traits
@@ -587,7 +587,7 @@ A derive that builds values opens an `opaque` type all the same (D267 (ae)): `@d
 - A file built on its own, with no `hex.toml` (`hex build hello.hex`), sees only the `.hex` files beside it, not those in folders below.
 - **There is no `import`.** A module is used by its name, and the name is looked for in four places, in this order: the package's own modules; the names of its `hex.toml`, which are its dependencies, each named by the last part of its name or by `as`, and the names `[modules]` gives (section 13); the modules built into the compiler, such as `Http` and `Fs` (Standard library, section 2); and the core modules (`Array`, `Json` and the others of the Standard library, section 3). An earlier place hides a later one, with no error, so a module added to a later compiler never breaks a program: `src/array.hex` is `Array` in its package. When a name is not found in such a module, the error says which file the module is and what it hides. A module of a dependency stays under the dependency's name, as in `Slugify.Text`, in whatever folder of that package its file is. A dependency may not have the name of a core module: that is an error that suggests `as`.
 - A package sees its own dependencies only, not those of the packages it depends on.
-- `open` brings `pub` items into scope; inside a block it lasts only for that block. A name it brings is no definition of the module, so a module that opens `Html.Css.Selector` may define a constructor `Small` of its own. Where no type is expected, the module's own definition wins over one from `open`, and a later `open` over an earlier one, as for other names; where a type is expected, that type's constructor is taken (section 7; D331, not built yet).
+- `open` brings `pub` items into scope; inside a block it lasts only for that block. A name it brings is no definition of the module, so a module that opens `Html.Css.Selector` may define a constructor `Small` of its own. Where no type is expected, the module's own definition wins over one from `open`, and a later `open` over an earlier one, as for other names; where a type is expected, that type's constructor is taken (section 7; D331).
 - `include` copies another module's items into the current one.
 
 ## 10. Ownership and memory
@@ -600,7 +600,7 @@ let sum = (xs: array<int>) => xs->Array.reduce(0, (a, b) => a + b)
 
 let normalize = (mut v: array<float>) => {
   let len = v->Array.reduce(0.0, (acc, x) => acc + x * x)->Math.sqrt
-  for i in 0 to v->Array.length - 1 { v[i] = v[i] / len }
+  for i in 0 to v->Array.length - 1 { v[i] = v->Array.unsafeGet(i) / len }
   v
 }
 
@@ -880,7 +880,9 @@ Choices made for v0.1, with the main alternative to each.
 | Decision | Chosen here | Main alternative |
 | --- | --- | --- |
 | Integer overflow | Panics in every build | Wrap in release builds, as Rust does |
-| `a[i]` out of bounds | Panics | Returns `option`, as in ReScript 11 |
+| `a[i]` out of bounds | Returns `option`; `Array.unsafeGet` and `a[i] = v` panic | Panics on a read, as Rust's `[]` does |
+| `String.slice` inside a character | Returns `option`; `String.unsafeSlice` panics | Panics, as a byte offset that is not a boundary |
+| `Array.with` out of bounds | Returns `option`; `Array.unsafeWith` panics | Panics, as JavaScript throws `RangeError` |
 | Early exit | `return`, `?`, `let ... else`, `break` | No `return`; early errors written as `Error(e)?` |
 | Ad-hoc polymorphism | Small traits, without dyn or associated types | Built-in capabilities only |
 | Custom operators | None | User-defined operators |

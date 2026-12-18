@@ -374,7 +374,7 @@ fn compile(
     } else {
         root
     };
-    let res = if name.is_none() && alone(path) {
+    let mut res = if name.is_none() && alone(path) {
         let mut loader = DirLoader::beside(root);
         resolve_program(&file, &parsed.module, &mut loader)
     } else if mounts.is_empty() {
@@ -384,7 +384,7 @@ fn compile(
         let mut loader = PackageLoader::new(root, mounts);
         resolve_program(&file, &parsed.module, &mut loader)
     };
-    let mut checked = check(&parsed.module, &res);
+    let mut checked = check(&parsed.module, &mut res);
     let main = check_main(&parsed.module, &res, &checked);
     let files: Vec<&SourceFile> = std::iter::once(&file)
         .chain(res.files.iter().map(|f| &f.file))

@@ -6,6 +6,19 @@
 // then `End`; a leaf is one step. `parse` folds them into `t` with a
 // stack of open containers, so a deep document needs no deep recursion.
 
+/***
+Markdown: CommonMark with GitHub's tables, strikethrough, task lists and
+footnotes. `parse` gives the document as a value, and `toHtml` turns it into
+an `Html.t`.
+
+## Examples
+
+```hex
+let page = Markdown.toHtml(Markdown.parse("# Hi\n\nSome *text*.\n"))
+Html.toString(page) == "<h1 id=\"hi\">Hi</h1>\n<p>Some <em>text</em>.</p>\n"
+```
+*/
+
 /**
 The alignment of a table's column, from the colons of its delimiter row:
 `:--` is `Left`, `:-:` is `Center` and `--:` is `Right`. A column without
@@ -34,14 +47,13 @@ pub type rec block =
   | List({start: option<int>, tight: bool, items: array<item>})
   | CodeBlock({lang: option<string>, info: string, text: string})
   | Table({
-      align: array<option<align>>,
-      head: array<cell>,
-      rows: array<array<cell>>,
-    })
+    align: array<option<align>>,
+    head: array<cell>,
+    rows: array<array<cell>>,
+  })
   | FootnoteDefinition({label: string, children: array<block>})
   | HtmlBlock(string)
   | Rule
-
 and inline =
   | Text(string)
   | Code(string)
@@ -54,9 +66,7 @@ and inline =
   | InlineHtml(string)
   | SoftBreak
   | HardBreak
-
 and item = {checked: option<bool>, children: array<block>}
-
 and cell = array<inline>
 
 /**
@@ -107,8 +117,14 @@ type frame = {
   mut rows: array<array<cell>>,
 }
 
-let opened = (s: step): frame =>
-  {opener: s, blocks: [], inlines: [], items: [], cells: [], rows: []}
+let opened = (s: step): frame => {
+  opener: s,
+  blocks: [],
+  inlines: [],
+  items: [],
+  cells: [],
+  rows: [],
+}
 
 // `""` stands for no title or no language.
 let given = (s: string): option<string> => if s == "" { None } else { Some(s) }
@@ -149,6 +165,36 @@ let ids = Markdown.parse("# A\n## A\n")->Array.filterMap(b =>
   })
 ids == ["a", "a-1"]
 ```
+
+```hex
+let table = Markdown.parse("| L | C | R | N |\n| :-- | :-: | --: | --- |\n| a | b |\n")
+switch table->Array.unsafeGet(0) {
+| Markdown.Table({align, rows}) =>
+  align == [
+    Some(Markdown.Left),
+    Some(Markdown.Center),
+    Some(Markdown.Right),
+    None,
+  ]
+    && Array.length(rows) == 1
+| _ => false
+}
+let fenced = Markdown.parse("```hex ignore\nlet a = 1\n```\n")
+switch fenced->Array.unsafeGet(0) {
+| Markdown.CodeBlock({lang, info}) => lang == Some("hex") && info == "hex ignore"
+| _ => false
+}
+let indented = Markdown.parse("    code\n")
+switch indented->Array.unsafeGet(0) {
+| Markdown.CodeBlock({lang: None}) => true
+| _ => false
+}
+let numbered = Markdown.parse("3. three\n")
+switch numbered->Array.unsafeGet(0) {
+| Markdown.List({start: Some(3)}) => true
+| _ => false
+}
+```
 */
 pub let parse = (text: string): t => {
   let mut frames = [opened(End(0))]
@@ -156,16 +202,16 @@ pub let parse = (text: string): t => {
     let top = Array.length(frames) - 1
     switch s {
     | Fence(lang, info, code) =>
-      frames[top].blocks->Array.push(
-        CodeBlock({lang: given(lang), info, text: code}),
-      )
+      frames[top].blocks
+      ->Array.push(CodeBlock({lang: given(lang), info, text: code}))
     | Raw(html) => frames[top].blocks->Array.push(HtmlBlock(html))
     | Line(_) => frames[top].blocks->Array.push(Rule)
     | Plain(x) => frames[top].inlines->Array.push(Text(x))
     | Span(x) => frames[top].inlines->Array.push(Code(x))
     | Picture(url, title, alt) =>
       frames[top].inlines->Array.push(Image({url, title: given(title), alt}))
-    | NoteRef(label) => frames[top].inlines->Array.push(FootnoteReference(label))
+    | NoteRef(label) =>
+      frames[top].inlines->Array.push(FootnoteReference(label))
     | Tag(html) => frames[top].inlines->Array.push(InlineHtml(html))
     | Soft(_) => frames[top].inlines->Array.push(SoftBreak)
     | Hard(_) => frames[top].inlines->Array.push(HardBreak)
@@ -174,56 +220,57 @@ pub let parse = (text: string): t => {
         switch frames->Array.pop {
         | None => ()
         | Some(f) => {
-            let up = top - 1
-            switch f.opener {
-            | Para(_) => frames[up].blocks->Array.push(Paragraph(f.inlines))
-            | Head(level, id) =>
-              frames[up].blocks->Array.push(
-                Heading({level, id, children: f.inlines}),
-              )
-            | Quote(_) => frames[up].blocks->Array.push(BlockQuote(f.blocks))
-            | Items(start, tight) => {
-                let first = if start < 0 { None } else { Some(start) }
-                frames[up].blocks->Array.push(
-                  List({start: first, tight: tight == 1, items: f.items}),
-                )
-              }
-            | Entry(task) => {
-                let checked = if task < 0 { None } else { Some(task == 1) }
-                frames[up].items->Array.push({checked, children: f.blocks})
-              }
-            | Grid(columns) =>
-              frames[up].blocks->Array.push(
-                Table({
+          let up = top - 1
+          switch f.opener {
+          | Para(_) => frames[up].blocks->Array.push(Paragraph(f.inlines))
+          | Head(level, id) =>
+            frames[up].blocks
+            ->Array.push(Heading({level, id, children: f.inlines}))
+          | Quote(_) => frames[up].blocks->Array.push(BlockQuote(f.blocks))
+          | Items(start, tight) => {
+            let first = if start < 0 { None } else { Some(start) }
+            frames[up].blocks
+            ->Array.push(
+              List({start: first, tight: tight == 1, items: f.items}),
+            )
+          }
+          | Entry(task) => {
+            let checked = if task < 0 { None } else { Some(task == 1) }
+            frames[up].items->Array.push({checked, children: f.blocks})
+          }
+          | Grid(columns) =>
+            frames[up].blocks
+            ->Array.push(
+              Table(
+                {
                   align: columns->Array.map(aligned),
                   head: f.cells,
                   rows: f.rows,
-                }),
-              )
-            | TableRow(1) => frames[up].cells = f.cells
-            | TableRow(_) => frames[up].rows->Array.push(f.cells)
-            | TableCell(_) => frames[up].cells->Array.push(f.inlines)
-            | Note(label) =>
-              frames[up].blocks->Array.push(
-                FootnoteDefinition({label, children: f.blocks}),
-              )
-            | Em(_) => frames[up].inlines->Array.push(Emphasis(f.inlines))
-            | Bold(_) => frames[up].inlines->Array.push(Strong(f.inlines))
-            | Strike(_) =>
-              frames[up].inlines->Array.push(Strikethrough(f.inlines))
-            | Anchor(url, title) =>
-              frames[up].inlines->Array.push(
-                Link({url, title: given(title), children: f.inlines}),
-              )
-            | _ => ()
-            }
+                },
+              ),
+            )
+          | TableRow(1) => frames[up].cells = f.cells
+          | TableRow(_) => frames[up].rows->Array.push(f.cells)
+          | TableCell(_) => frames[up].cells->Array.push(f.inlines)
+          | Note(label) =>
+            frames[up].blocks
+            ->Array.push(FootnoteDefinition({label, children: f.blocks}))
+          | Em(_) => frames[up].inlines->Array.push(Emphasis(f.inlines))
+          | Bold(_) => frames[up].inlines->Array.push(Strong(f.inlines))
+          | Strike(_) =>
+            frames[up].inlines->Array.push(Strikethrough(f.inlines))
+          | Anchor(url, title) =>
+            frames[up].inlines
+            ->Array.push(Link({url, title: given(title), children: f.inlines}))
+          | _ => ()
           }
+        }
         }
       }
     | _ => frames->Array.push(opened(s))
     }
   }
-  frames[0].blocks
+  frames->Array.unsafeGet(0).blocks
 }
 
 /**
@@ -254,10 +301,10 @@ let hexDigit = (n: int): int => if n < 10 { 48 + n } else { 55 + n }
 // The bytes the reference renderers keep in an `href`: letters, digits and
 // ``!#$%&'()*+,-./:;=?@_~``. Html escapes `&` and `'` when it writes them.
 let hrefSafe = (c: int): bool =>
-  (c >= 48 && c <= 57)
-    || (c >= 65 && c <= 90)
-    || (c >= 97 && c <= 122)
-    || (c >= 33 && c <= 47 && c != 34)
+  c >= 48 && c <= 57
+    || c >= 65 && c <= 90
+    || c >= 97 && c <= 122
+    || c >= 33 && c <= 47 && c != 34
     || c == 58
     || c == 59
     || c == 61
@@ -293,13 +340,13 @@ let blocked = (url: string): bool => {
   let s = squeezed(url)
   let image =
     s->String.startsWith("data:image/png")
-    || s->String.startsWith("data:image/gif")
-    || s->String.startsWith("data:image/jpeg")
-    || s->String.startsWith("data:image/webp")
+      || s->String.startsWith("data:image/gif")
+      || s->String.startsWith("data:image/jpeg")
+      || s->String.startsWith("data:image/webp")
   s->String.startsWith("javascript:")
     || s->String.startsWith("vbscript:")
     || s->String.startsWith("file:")
-    || (s->String.startsWith("data:") && !image)
+    || s->String.startsWith("data:") && !image
 }
 
 let destination = (url: string, allowHtml: bool): string =>
@@ -341,7 +388,10 @@ let rec inlineNode = (
   | Image({url, title, alt}) =>
     Html.img(
       Array.concat(
-        [Attr.custom("src", destination(url, allowHtml)), Attr.custom("alt", alt)],
+        [
+          Attr.custom("src", destination(url, allowHtml)),
+          Attr.custom("alt", alt),
+        ],
         titled(title),
       ),
     )
@@ -350,46 +400,42 @@ let rec inlineNode = (
   | SoftBreak => nl
   | HardBreak => Html.fragment([Html.br([]), nl])
   }
-
 and inlineList = (
   xs: array<inline>,
   allowHtml: bool,
   note: string => Html.t,
 ): array<Html.t> => xs->Array.map(x => inlineNode(x, allowHtml, note))
-
-and blockNode = (
-  b: block,
-  allowHtml: bool,
-  note: string => Html.t,
-): Html.t =>
+and blockNode = (b: block, allowHtml: bool, note: string => Html.t): Html.t =>
   switch b {
   | Paragraph(xs) =>
     Html.fragment([Html.p([], inlineList(xs, allowHtml, note)), nl])
   | Heading({level, id, children}) => {
     let n = if level < 1 { 1 } else if level > 6 { 6 } else { level }
     let attrs = if id == "" { [] } else { [Attr.id(id)] }
-    Html.fragment([
-      Html.node(`h${n}`, attrs, inlineList(children, allowHtml, note)),
-      nl,
-    ])
+    Html.fragment(
+      [Html.node(`h${n}`, attrs, inlineList(children, allowHtml, note)), nl],
+    )
   }
   | BlockQuote(children) =>
-    Html.fragment([
-      Html.blockquote([], Array.concat([nl], blockList(children, allowHtml, note))),
-      nl,
-    ])
+    Html.fragment(
+      [
+        Html.blockquote(
+          [],
+          Array.concat([nl], blockList(children, allowHtml, note)),
+        ),
+        nl,
+      ],
+    )
   | List({start, tight, items}) => {
     let mut lis = [nl]
     for it in items {
       let marker = switch it.checked {
       | Some(on) => [
-          Html.input([
-            Attr.type_("checkbox"),
-            Attr.disabled(true),
-            Attr.checked(on),
-          ]),
-          Html.text(" "),
-        ]
+        Html.input(
+          [Attr.type_("checkbox"), Attr.disabled(true), Attr.checked(on)],
+        ),
+        Html.text(" "),
+      ]
       | None => []
       }
       let mut parts = []
@@ -407,7 +453,8 @@ and blockNode = (
         | Paragraph(xs) => {
           if !ended { parts->Array.push(nl) }
           let text = inlineList(xs, allowHtml, note)
-          parts->Array.push(
+          parts
+          ->Array.push(
             Html.fragment([Html.p([], Array.concat(lead, text)), nl]),
           )
           ended = true
@@ -441,9 +488,8 @@ and blockNode = (
   | Table({align, head, rows}) => {
     let mut headRow = [nl]
     for (i, c) in head->Array.entries {
-      headRow->Array.push(
-        Html.th(alignAttr(align, i), inlineList(c, allowHtml, note)),
-      )
+      headRow
+      ->Array.push(Html.th(alignAttr(align, i), inlineList(c, allowHtml, note)))
       headRow->Array.push(nl)
     }
     let mut parts = [nl, Html.thead([], [nl, Html.tr([], headRow), nl]), nl]
@@ -452,7 +498,8 @@ and blockNode = (
       for r in rows {
         let mut cells = [nl]
         for (i, c) in r->Array.entries {
-          cells->Array.push(
+          cells
+          ->Array.push(
             Html.td(alignAttr(align, i), inlineList(c, allowHtml, note)),
           )
           cells->Array.push(nl)
@@ -474,7 +521,6 @@ and blockNode = (
     }
   | Rule => Html.fragment([Html.hr([]), nl])
   }
-
 and blockList = (
   blocks: array<block>,
   allowHtml: bool,
@@ -538,7 +584,12 @@ let referenceNode = (label: string, number: int, k: int): Html.t => {
   )
 }
 
-let backref = (id: string, suffix: string, index: string, more: array<Html.t>): Html.t =>
+let backref = (
+  id: string,
+  suffix: string,
+  index: string,
+  more: array<Html.t>,
+): Html.t =>
   Html.a(
     [
       Attr.custom("href", `#fnref-${id}${suffix}`),
@@ -599,19 +650,13 @@ let renderAll = (
   if Array.length(order) == 0 { return main }
   let mut items = [nl]
   for (i, label) in order->Array.entries {
-    let links = backrefs(label, i + 1, counts[i])
-    let body = noteBody(bodies[i], links, allowHtml, note)
-    items->Array.push(
-      Html.li([Attr.id(`fn-${hrefOf(label)}`)], [nl, body]),
-    )
+    let links = backrefs(label, i + 1, counts->Array.unsafeGet(i))
+    let body = noteBody(bodies->Array.unsafeGet(i), links, allowHtml, note)
+    items->Array.push(Html.li([Attr.id(`fn-${hrefOf(label)}`)], [nl, body]))
     items->Array.push(nl)
   }
   let attrs = [Attr.class("footnotes"), Attr.flag("data-footnotes", true)]
-  Html.fragment([
-    main,
-    Html.section(attrs, [nl, Html.ol([], items), nl]),
-    nl,
-  ])
+  Html.fragment([main, Html.section(attrs, [nl, Html.ol([], items), nl]), nl])
 }
 
 /**
@@ -658,6 +703,139 @@ let doc = Markdown.parse("- [x] done\n- todo\n")
 let html = Html.toString(Markdown.toHtml(doc))
 html->String.includes("<input type=\"checkbox\" disabled checked> done")
 ```
+
+```hex
+let page = text => Html.toString(Markdown.toHtml(Markdown.parse(text)))
+page("```hex ignore\nlet a = 1\n```\n")->String.includes("class=\"language-hex\"")
+page("    code\n")->String.includes("<pre><code>code\n</code></pre>")
+page("> hi\n")->String.includes("<blockquote>")
+page("---\n")->String.includes("<hr>")
+page("1. one\n")->String.includes("<ol>\n<li>one</li>")
+page("3. three\n")->String.includes("<ol start=\"3\">")
+page("- a\n\n- b\n")->String.includes("<p>a</p>")
+page("- item\n\n  > quoted\n")->String.includes("<blockquote>")
+page("~~gone~~\n")->String.includes("<del>gone</del>")
+page("a `b` c\n")->String.includes("<code>b</code>")
+page("a\nb\n")->String.includes("<p>a\nb</p>")
+page("a  \nb\n")->String.includes("<br>")
+page("[x](https://hex.sh \"t\")\n")->String.includes("title=\"t\"")
+page("![alt](https://hex.sh/a.png \"pic\")\n")->String.includes("title=\"pic\"")
+page("[x](https://hex.sh/a^b)\n")->String.includes("a%5Eb")
+page("[p](data:image/png;base64,QQ==)\n")->String.includes("data:image/png;base64,QQ==")
+page("[t](data:text/html,hi)\n")->String.includes("about:invalid")
+page("| L | C | R | N |\n| :-- | :-: | --: | --- |\n| a | b | c | d |\n")
+  ->String.includes("align=\"left\"")
+page("| L | C | R | N |\n| :-- | :-: | --: | --- |\n| a | b | c | d |\n")
+  ->String.includes("<tbody>")
+page("| H |\n| --- |\n")->String.includes("<tbody>") == false
+let raw = Markdown.parse("<div>\nx\n</div>\n")
+Html.toString(Markdown.toHtml(raw))->String.includes("&lt;div&gt;")
+Html.toString(Markdown.toHtml(raw, ~allowHtml=true))->String.includes("<div>\nx\n</div>")
+```
+
+```hex
+let notes = "See [^one] and [^one] and [^two].\n\n[^one]: First note.\n\n[^two]: Second.\n\n[^ghost]: Nobody.\n"
+let html = Html.toString(Markdown.toHtml(Markdown.parse(notes)))
+html->String.includes("id=\"fnref-one-2\"")
+html->String.includes("Back to reference 1-2")
+html->String.includes("Nobody") == false
+let again = Html.toString(
+  Markdown.toHtml(Markdown.parse("See [^one].\n\n[^one]: First.\n\n[^one]: Again.\n")),
+)
+again->String.includes("First.")
+again->String.includes("Again.") == false
+let chain = Html.toString(
+  Markdown.toHtml(Markdown.parse("See [^a].\n\n[^a]: Go [^b].\n\n[^b]: There.\n")),
+)
+chain->String.includes("id=\"fn-b\"")
+let placed = "## Title [^h]\n\n> [^q]\n\n- [^l]\n\n| A |\n| --- |\n| [^c] |\n\n*[^e]* **[^s]** ~~[^k]~~\n\n[^h]: H.\n\n[^q]: Q.\n\n[^l]: L.\n\n[^c]: C.\n\n[^e]: E.\n\n[^s]: S.\n\n[^k]: K.\n"
+let spots = Html.toString(Markdown.toHtml(Markdown.parse(placed)))
+spots->String.includes("<h2")
+spots->String.includes("<blockquote>")
+spots->String.includes("<td>")
+spots->String.includes("<em>")
+spots->String.includes("<strong>")
+spots->String.includes("<del>")
+```
+
+```hex
+let hand = [
+  Markdown.Heading({level: 0, id: "", children: [Markdown.Text("Lo")]}),
+  Markdown.Heading({level: 9, id: "hi", children: [Markdown.Text("Hi")]}),
+  Markdown.List({
+    start: None,
+    tight: true,
+    items: [{checked: None, children: []}],
+  }),
+  Markdown.List({
+    start: Some(1),
+    tight: true,
+    items: [{
+      checked: None,
+      children: [
+        Markdown.Paragraph([Markdown.Text("a")]),
+        Markdown.Paragraph([Markdown.Text("b")]),
+      ],
+    }],
+  }),
+  Markdown.List({
+    start: None,
+    tight: false,
+    items: [{
+      checked: Some(false),
+      children: [Markdown.BlockQuote([Markdown.Paragraph([Markdown.Text("q")])])],
+    }],
+  }),
+  Markdown.List({
+    start: None,
+    tight: true,
+    items: [{
+      checked: None,
+      children: [
+        Markdown.FootnoteDefinition({
+          label: "item",
+          children: [Markdown.Paragraph([Markdown.Text("it")])],
+        }),
+      ],
+    }],
+  }),
+  Markdown.Paragraph([
+    Markdown.Link({
+      url: "https://hex.sh/a^b",
+      title: Some("Hex"),
+      children: [Markdown.Text("x "), Markdown.FootnoteReference("bare")],
+    }),
+    Markdown.FootnoteReference("missing"),
+  ]),
+  Markdown.FootnoteDefinition({label: "bare", children: [Markdown.Rule]}),
+  Markdown.BlockQuote([
+    Markdown.FootnoteDefinition({
+      label: "quoted",
+      children: [Markdown.Paragraph([Markdown.Text("q")])],
+    }),
+  ]),
+  Markdown.FootnoteDefinition({
+    label: "outer",
+    children: [
+      Markdown.Paragraph([Markdown.Text("out")]),
+      Markdown.FootnoteDefinition({
+        label: "nested",
+        children: [Markdown.Paragraph([Markdown.Text("nest")])],
+      }),
+    ],
+  }),
+]
+let html = Html.toString(Markdown.toHtml(hand))
+html->String.includes("<h1>Lo</h1>")
+html->String.includes("<h6 id=\"hi\">Hi</h6>")
+html->String.includes("<li></li>")
+html->String.includes("<li>a\nb</li>")
+html->String.includes("type=\"checkbox\" disabled>")
+html->String.includes("title=\"Hex\"")
+html->String.includes("a%5Eb")
+html->String.includes("[^missing]")
+html->String.includes("<hr>")
+```
 */
 pub let toHtml = (doc: t, ~allowHtml: bool=false): Html.t => {
   let mut labels = []
@@ -676,16 +854,16 @@ pub let toHtml = (doc: t, ~allowHtml: bool=false): Html.t => {
   let mut counts = []
   let mut k = 0
   while k < Array.length(pending) {
-    let label = pending[k]
+    let label = pending->Array.unsafeGet(k)
     switch labels->Array.indexOf(label) {
     | None => ()
     | Some(d) =>
       switch order->Array.indexOf(label) {
-      | Some(i) => counts[i] = counts[i] + 1
+      | Some(i) => counts[i] = counts->Array.unsafeGet(i) + 1
       | None => {
         order->Array.push(label)
         counts->Array.push(1)
-        pending = Array.concat(pending, blockRefs(found[d]))
+        pending = Array.concat(pending, blockRefs(found->Array.unsafeGet(d)))
       }
       }
     }
@@ -693,7 +871,7 @@ pub let toHtml = (doc: t, ~allowHtml: bool=false): Html.t => {
   }
   let bodies = order->Array.map(label =>
     switch labels->Array.indexOf(label) {
-    | Some(d) => found[d]
+    | Some(d) => found->Array.unsafeGet(d)
     | None => []
     })
   let mut seen = Array.make(Array.length(order), 0)
@@ -701,8 +879,8 @@ pub let toHtml = (doc: t, ~allowHtml: bool=false): Html.t => {
     switch order->Array.indexOf(label) {
     | None => Html.text(`[^${label}]`)
     | Some(i) => {
-      seen[i] = seen[i] + 1
-      referenceNode(label, i + 1, seen[i])
+      seen[i] = seen->Array.unsafeGet(i) + 1
+      referenceNode(label, i + 1, seen->Array.unsafeGet(i))
     }
     })
 }

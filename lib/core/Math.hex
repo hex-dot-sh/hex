@@ -2,6 +2,19 @@
 // take any type with Ord, so they serve integers too. There is no
 // `Math.random`: random numbers come from `Crypto`.
 
+/***
+JavaScript's `Math`, on `float`: rounding, roots, powers, logarithms and
+trigonometry. `min`, `max` and `clamp` take any type with `Ord`, so they work
+on integers too. There is no `Math.random`: random numbers are in `Crypto`.
+
+## Examples
+
+```hex
+Math.floor(2.7) == 2.0
+Math.max(3, 2) == 3
+```
+*/
+
 /**
 `pi` is the ratio of a circle's circumference to its diameter (`Math.PI` in JS).
 
@@ -258,7 +271,8 @@ Math.min(1.5, 2.5) == 1.5
 Math.min("b", "a") == "a"
 ```
 */
-pub let min = (a: 'a, b: 'a): 'a where 'a: Ord => if compare(b, a) < 0 { b } else { a }
+pub let min = (a: 'a, b: 'a): 'a where 'a: Ord =>
+  if compare(b, a) < 0 { b } else { a }
 /**
 `max(a, b)` returns the larger of the two, by Ord; `a` when they are equal.
 
@@ -269,7 +283,8 @@ Math.max(3, 2) == 3
 Math.max(1.5, 2.5) == 2.5
 ```
 */
-pub let max = (a: 'a, b: 'a): 'a where 'a: Ord => if compare(b, a) > 0 { b } else { a }
+pub let max = (a: 'a, b: 'a): 'a where 'a: Ord =>
+  if compare(b, a) > 0 { b } else { a }
 /**
 `clamp(x, low, high)` returns `x` within `low` to `high`; panics when `low` is above `high`.
 
@@ -279,6 +294,9 @@ pub let max = (a: 'a, b: 'a): 'a where 'a: Ord => if compare(b, a) > 0 { b } els
 Math.clamp(15, 0, 10) == 10
 Math.clamp(-5, 0, 10) == 0
 Math.clamp(5, 0, 10) == 5
+Task.isolate(() => Math.clamp(1, 2, 0)) == Error({
+  message: "Math.clamp: the low bound is above the high one",
+})
 ```
 */
 pub let clamp = (x: 'a, low: 'a, high: 'a): 'a where 'a: Ord => {
