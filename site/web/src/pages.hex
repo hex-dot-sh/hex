@@ -44,7 +44,7 @@ pub let home = () =>
             "The reference for the language: types, traits, modules, errors, concurrency and packages. ",
           ),
           Layout.routeLink("The overview", Routes.Overview),
-          text(" is the short version."),
+          text(" has the design, and the reasons for it."),
         ],
       ),
       h2([], [Layout.routeLink("Library", Routes.StdIndex)]),

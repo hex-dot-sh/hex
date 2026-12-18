@@ -691,6 +691,11 @@ let testTheDocsPageLeadsToTheThreeWaysIn = () => {
     for place in ["/overview", "/stdlib", "/std/all"] {
       Test.equal(html->String.includes(`href="${place}"`), true)
     }
+    // The overview is the design, not a short reference (D360).
+    Test.equal(
+      html->String.includes("has the design, and the reasons for it."),
+      true,
+    )
   })
   Ok()
 }

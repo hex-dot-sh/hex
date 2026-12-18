@@ -13781,4 +13781,9 @@ spec dan JavaScript sama-sama membolehkannya; kalau tidak, (b) sampai
 dikerjakan. 4 (a): satu kalimat di `site/web/src/pages.hex`, bisa
 dikerjakan sesi Learn.
 
-**Status.** Terbuka. Nomor D bisa berubah saat merge.
+**Keputusan.** Semua usulan (Damaera, 2026-12-18): 1 (a), 2 (a), 3 (a)
+kalau murah dan (b) kalau tidak, 4 (a).
+
+**Status.** Diputuskan. 4 selesai (`Pages.docs`: "has the design, and the
+reasons for it"). 1 sampai 3 belum dikerjakan: 1 dan 3 (b) adalah satu
+kalimat di reference, 2 untuk sesi M7, 3 (a) tugas lexer.
