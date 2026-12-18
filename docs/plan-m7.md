@@ -2454,7 +2454,12 @@ Damaera 2026-12-05).
     koneksinya tidak disimpan, seperti `fetch` Node. Test
     `fetch_with_connection_close_opens_a_new_connection` (gagal tanpa
     perbaikannya: satu koneksi untuk semuanya) dan unit test
-    `a_request_that_says_close_is_sent_with_it`.
+    `a_request_that_says_close_is_sent_with_it`. Verifikasi: `cargo test`
+    penuh lolos, fmt dan clippy bersih, `--stats-only` tanpa regresi.
+  - **Linux arm64 `--quick` (2026-12-18, di `37f4005`):** lolos, 1395
+    test, 0 gagal. Ini menutup cek Linux yang tertunda untuk T432, T433,
+    T434, D351, D352 dan perbaikan `Http.fetch` di atas. Cek Linux penuh
+    (arm64 dan x86-64) tetap di akhir fase.
 
 ### F7b. Dukungan editor diterbitkan (D314)
 
