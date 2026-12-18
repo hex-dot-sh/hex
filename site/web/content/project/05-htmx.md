@@ -108,6 +108,8 @@ pub let routes = (db: Sql.t<'d>): Http.router<appError> => {
 
 `addNote` gives the new note and nothing around it. `deleteNote` gives an empty answer. An error is only a sentence now, because htmx puts it in the page, and a whole page would be in the wrong place.
 
+The form of this step needs htmx: with JavaScript off it does not post. To serve both, give the form the `action` and `method` of the last step as well, and let the handler ask `Htmx.Request.isHtmx(req)` to choose between a whole page and a part.
+
 ## The attributes
 
 ```hex file=src/pages.hex
@@ -206,12 +208,12 @@ The button of each note is `hx-delete="/notes/2"`. Its target is the closest `li
 The head of the page loads htmx with `Htmx.script()`. Start the server, add a note, and delete one. The page does not reload.
 
 ```sh
-curl -H "hx-request: true" -d "title=Milk&body=two+litres" localhost:8080/notes
+curl -d "title=Milk&body=two+litres" localhost:8080/notes
 curl -i -X DELETE localhost:8080/notes/2
 ```
 
 ```text
-<li><strong>Milk</strong><p>two litres</p><button hx-delete="/notes/2" hx-target="closest li" hx-swap="outerHTML">Delete</button></li><hx-partial hx-target="#problem"></hx-partial>
+<li><strong>Milk</strong><p>two litres</p><button hx-delete="/notes/2" hx-target="closest li" hx-swap="outerHTML">Delete</button></li><hx-partial hx-target="#problem"></hx-partial><hx-partial hx-target="#fields"><input name="title" placeholder="Title" required><textarea name="body" placeholder="What it says"></textarea></hx-partial>
 HTTP/1.1 200 OK
 ```
 

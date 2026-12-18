@@ -87,6 +87,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 15
 ```
 
-`addTo(_, 10)` is a new function that takes the missing argument.
+`addTo(_, 10)` is a new function that takes the missing argument. The `...` of the lesson on functions leaves out the last arguments, as in `add(10, ...)`. The `_` leaves out one argument in any place.
 
-Next: choices and loops.
+Next: tuples.

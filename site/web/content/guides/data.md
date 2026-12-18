@@ -104,7 +104,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 [{id: 2, title: "Write", done: true}]
 ```
 
-`sqlite::memory:` is a database in memory, which is what a test wants. `sqlite:notes.db` is a file. `Postgres.connect` gives a `Sql.t` too, and the code after it stays the same, except that Postgres writes its placeholders `$1`, `$2`.
+`sqlite::memory:` is a database in memory, which is what a test wants. `sqlite:notes.db` is a file, and so is a plain path such as `notes.db`. `Postgres.connect` gives a `Sql.t` too, and the code after it stays the same, except that Postgres writes its placeholders `$1`, `$2`.
 
 `Sql.transaction` runs a function inside a transaction: an `Error` or a panic rolls everything back.
 

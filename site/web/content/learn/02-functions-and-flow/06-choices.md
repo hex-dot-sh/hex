@@ -2,6 +2,8 @@
 
 `if` and `switch` choose between values. Both are expressions: they have a value, so you can bind it with `let` or return it. Loops, at the end of the lesson, repeat code.
 
+The examples put each choice in a small function, such as `let sign = (n: int): string => ...`: it takes an `int` called `n` and gives a `string`. The next lesson is about functions.
+
 ## if
 
 Every branch must give the same type.
@@ -31,7 +33,7 @@ An `if` with no `else` has type `unit`. It is for actions, not for values.
 
 ## switch
 
-`switch` compares a value with patterns, from the top. The first pattern that matches wins.
+`switch` compares a value with patterns, from the top. The first pattern that matches wins. The `for` in `main` runs its body once for each number of the array; loops come below.
 
 ```hex
 let describe = (n: int): string =>
@@ -68,7 +70,7 @@ These patterns are used above:
 
 ## Matching two values at once
 
-Put the values in a tuple and match the tuple. Tuples are the next lesson.
+Put the values in a tuple and match the tuple. Tuples have their own lesson soon.
 
 ```hex
 let fizz = (n: int): string =>
@@ -200,4 +202,4 @@ None
 
 `firstEven` gives an `option`: `Some(6)` when there is an even number, and `None` when there is none. A later lesson is about `option`.
 
-Next: tuples.
+Next: functions.

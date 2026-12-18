@@ -2,7 +2,7 @@
 
 `hex build` makes a program that is quick to build. `hex build --release` makes one that is quick to run. It takes longer, and it is the one to put on a server.
 
-The settings of a server change from place to place: the database file and the port. They come from the environment, not from the code, so the same binary runs everywhere. `Env.get` gives an `option`, and the code says what the default is.
+The settings of a server change from place to place: the database file and the port. They come from the environment, not from the code, so the same binary runs everywhere. `Env.get` gives an `option`, and the code says what the default is. A program with more settings reads them all at once with `Env.load`; the [system guide](/guides/system) shows it.
 
 ```hex file=src/main.hex
 // A first note, so a new database has something to show.

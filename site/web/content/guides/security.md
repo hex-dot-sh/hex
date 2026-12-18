@@ -221,5 +221,5 @@ Many servers run behind a proxy that holds the certificate. Then the program ser
 
 - Who may do what. The library knows who a visitor is, from the cookie. Whether that visitor may delete this note is a check in your handler.
 - What a value may be. `Validate` checks a form or a JSON body: the [web guide](/guides/web).
-- Errors. A handler's error becomes a plain 500 and a line in the log. Do not put the error's text in a page.
+- Errors. A handler's error becomes a plain 500 and a line in the log. Do not put the text of such an error in a page: it can name a table or a file. An error about what the visitor sent, such as a form that is not valid, is for the visitor to read.
 - Secrets. Read them with `Env.load`, and keep them out of the code and out of the log.

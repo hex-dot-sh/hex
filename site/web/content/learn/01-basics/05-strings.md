@@ -83,6 +83,55 @@ Ada Lovelace has 11 letters
 
 A template can show a number, a bool or any other value that can be shown. You do not convert it first.
 
+## Text and numbers
+
+A template turns a number into text. To go the other way, use `parse`. The text may not be a number, so the answer is an `option`.
+
+```hex
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(Int.parse("42"))
+  Console.log(Int.parse("4x"))
+  Console.log(Float.parse("2.5"))
+  Console.log(Int.toString(255))
+  Console.log(Int.toString(255, ~radix=16))
+  Console.log(Float.toFixed(3.14159, 2))
+  Ok()
+}
+```
+
+```text
+Some(42)
+None
+Some(2.5)
+255
+ff
+3.14
+```
+
+`Int.toString` gives the text of a number, in another base with `~radix`. `Float.toFixed` keeps a number of digits after the point.
+
+## Quotes and new lines
+
+A backslash starts a special character: `\n` is a new line, `\t` a tab, `\"` a quote and `\\` a backslash. `\u{...}` is a character by its number, as in `\u{e9}` for `é`.
+
+```hex
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log("one\ntwo")
+  Console.log("a \"quoted\" word and a back\\slash")
+  Console.log(`it costs $${5}`)
+  Ok()
+}
+```
+
+```text
+one
+two
+a "quoted" word and a back\slash
+it costs $5
+```
+
+In a template, only `${` starts an expression. A `$` alone is a `$`.
+
 ## Length is in bytes
 
 `String.length` counts bytes. For English letters a byte is a letter. For other text it is not.
@@ -102,4 +151,4 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 `é` takes two bytes in UTF-8. For this reason a string has no `s[0]`. To go over the characters, use `String.chars`. `String.slice` takes byte positions. A position inside a character has no text to give, so the answer is `None`.
 
-Next: functions.
+Next: choices and loops.

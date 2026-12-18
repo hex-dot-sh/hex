@@ -1,6 +1,6 @@
 # Traits
 
-A trait names something a type can do. `Eq`, `Ord`, `Hash` and `Show` are traits, and every type has them without you writing anything.
+A trait names something a type can do. `Eq`, `Ord`, `Hash` and `Show` are traits, and every type but a function has them without you writing anything.
 
 ```hex
 type point = {x: int, y: int}

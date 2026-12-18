@@ -127,7 +127,7 @@ true
 true
 ```
 
-`Env.withVars` runs a function with only the variables you give it. A program calls `Env.load()` once, at the start of `main`, and passes the record on. Nothing else reads the environment.
+`Env.withVars` runs a function with only the variables you give it. A program with many settings calls `Env.load()` once, at the start of `main`, and passes the record on. The rest of the code takes the record and does not read the environment itself.
 
 ## Flags
 

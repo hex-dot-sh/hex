@@ -52,7 +52,7 @@ tea x3
 
 `add` has no types, and it works on `int` and on `float`. The `+` in its body asks only that both values are numbers of one type. Hex keeps `add` general, and each call gets the type it needs. A later lesson on generics explains how.
 
-`describe` shows the other direction. The default `1` tells Hex that `~times` is an `int`.
+`describe` shows the other direction. Its second parameter starts with `~` and has a default, `1`; the next part explains both. The default tells Hex that `~times` is an `int`.
 
 Write the types when they help a reader: on a function other files use, or when you want the compiler to check your intent. Leave them out for short helpers.
 
@@ -100,7 +100,7 @@ hex.sh:443
 hex.sh:8080
 ```
 
-The caller writes `~port=8080`, not `Some(8080)`. A later lesson explains `option`.
+The caller writes `~port=8080`, not `Some(8080)`. The `switch` has one case for each of the two shapes, and `Some(p)` gives the name `p` to the value inside. A later lesson explains `option`.
 
 ## Too few arguments
 

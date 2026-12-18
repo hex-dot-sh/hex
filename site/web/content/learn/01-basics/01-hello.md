@@ -19,7 +19,7 @@ Hello, Hex!
 
 ## What main is
 
-`main` takes the command line arguments, an `array<string>`. This program does not use them, so the name starts with `_`.
+`main` takes the command line arguments, an `array<string>`. This program does not use them, so the name starts with `_`. The lesson on files and flags reads them.
 
 `main` returns a `result`. `Ok()` means it worked. A program that has nothing to report returns `Ok()` at the end.
 

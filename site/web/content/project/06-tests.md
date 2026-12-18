@@ -4,7 +4,7 @@ The router is a value, and `Http.test` calls it with no socket. A test of the ap
 
 ```hex file=src/app.test.hex
 // A database in memory, migrated, so each test starts with no notes.
-let database = (): Sqlite.t => {
+let emptyDb = (): Sqlite.t => {
   let made = Sqlite.connect("sqlite::memory:")->Result.flatMap(db => {
     db->Query.migrate(Schemas.notes)?
     Ok(db)
@@ -28,13 +28,13 @@ let post = (title: string, body: string): Http.request =>
   )
 
 let testNoNotesAtFirst = () => {
-  let res = ask(routes(database()), Http.Request.get("/"))
+  let res = ask(routes(emptyDb()), Http.Request.get("/"))
   Test.equal(res.status, 200)
   Test.equal(res->Http.Response.text->String.includes("<li>"), false)
 }
 
 let testAddANote = () => {
-  let db = database()
+  let db = emptyDb()
   let res = ask(routes(db), post("Milk", "two litres"))
   Test.equal(res.status, 200)
   Test.equal(res->Http.Response.text->String.includes("Milk"), true)
@@ -46,7 +46,7 @@ let testAddANote = () => {
 }
 
 let testATitleIsRequired = () => {
-  let db = database()
+  let db = emptyDb()
   let res = ask(routes(db), post("  ", "no title"))
   Test.equal(res.status, 400)
   Test.equal(res->Http.Response.text, "a title has 1 to 80 characters")
@@ -54,7 +54,7 @@ let testATitleIsRequired = () => {
 }
 
 let testDeleteANote = () => {
-  let db = database()
+  let db = emptyDb()
   let _ = Store.add(db, "Milk", "two litres")
   let res = ask(routes(db), Http.Request.delete("/notes/1"))
   Test.equal(res.status, 200)

@@ -47,9 +47,37 @@ main.hex
 .hex
 ```
 
+## Arguments and the environment
+
+The words after the program's name reach `main` as an `array<string>`. `Env.get` reads a variable of the environment, and gives `None` when it is not set.
+
+```hex
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  Console.log(args)
+  Console.log(Env.get("APP_MODE"))
+  let port = Env.get("APP_PORT")->Option.flatMap(Int.parse(_))->Option.getOr(8080)
+  Console.log(port)
+  Ok()
+}
+```
+
+```text
+[]
+None
+8080
+```
+
+This is the output with no arguments and no variables. Run as `APP_MODE=test APP_PORT=9000 ./tool notes.txt --fast`, the program prints:
+
+```text
+["notes.txt", "--fast"]
+Some("test")
+9000
+```
+
 ## Flags
 
-The command line arguments reach `main` as an `array<string>`. Reading `--port 9000` by hand is tedious. Hex reads them into a record: put `@deriving(Flag)` above the type, and each field is a flag.
+Reading `--port 9000` from the arguments by hand is tedious. Hex reads them into a record: put `@deriving(Flag)` above the type, and each field is a flag.
 
 ```hex
 @deriving(Flag)

@@ -22,6 +22,8 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 `items[0] = 10` changes the first place. `Array.push` adds to the end. Both need `items` to be `let mut`.
 
+`Array.push` is one of the functions of the library that change the collection they are given: `Array.push`, `Array.sort`, `Map.set`, `Set.add` and others like them. They work only on a `let mut` name, so the line that changes `items` always names `items`.
+
 ## Fields marked mut
 
 A record field changes only when two things are true: the name is `let mut`, and the field is marked `mut` in the type.
@@ -100,7 +102,7 @@ error: cannot change `u`, which is not mutable
   = help: declare it with `let mut u = ...`
 ```
 
-## A function cannot change your data
+## A function you write cannot change your data
 
 A function that receives a record gets a value, not the name. To change it, it makes its own `let mut` copy, and gives the result back. The caller's value stays as it was.
 
@@ -127,7 +129,30 @@ Ada
 Grace
 ```
 
-You never have to ask whether a function you call changed your data. It cannot.
+A parameter marked `mut` saves the line with the copy. The function may change the parameter, and the caller's value still stays as it was.
+
+```hex
+let withZero = (mut xs: array<int>): array<int> => {
+  xs->Array.push(0)
+  xs
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let mut a = [1, 2, 3]
+  let b = withZero(a)
+  a->Array.push(4)
+  Console.log(a)
+  Console.log(b)
+  Ok()
+}
+```
+
+```text
+[1, 2, 3, 4]
+[1, 2, 3, 0]
+```
+
+`withZero` added `0` to its own `xs`, and `a` did not get it. So a call changes a name of yours in one case only: a library function such as `Array.push`, called on a `let mut` name. A function you write gives its result back.
 
 ## Changing from inside a function you pass
 
