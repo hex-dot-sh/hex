@@ -2215,7 +2215,7 @@ Damaera 2026-12-05).
     `--target aarch64-linux` belum diukur: diukur bersama penulis.
 
   Catatan hasil (2026-12-17), penulis:
-  - **Bentuk** (D348, usulan dipakai, menunggu konfirmasi):
+  - **Bentuk** (D348, diputuskan sesuai usulan, 2026-12-19):
     `Turso.Writer({listen, token, tls?, keep?})` dengan `tls` sebuah
     `Tls.context` (seperti `Tls.serve(~context)`) dan `keep` dalam byte;
     `Turso.connect(url, ~replication=...)`. `Turso.replication` berisi
@@ -2313,7 +2313,7 @@ Damaera 2026-12-05).
   baca lokal berjalan selama menerap.
   - **Catatan hasil (2026-12-17):** `Turso.Replica({writer, token,
     tls?})`, dengan `tls?: Turso.trust` (`{ca?, servername?}`) dan rincian
-    lain di D349 (terbuka, usulannya dipakai). Kode di
+    lain di D349 (diputuskan sesuai usulan, 2026-12-19). Kode di
     `crates/hex-runtime/src/turso/replica.rs`: tempat replica di tabel
     `hex_replication` filenya, ditulis lewat koneksi replay session
     sebelum `COMMIT`-nya; salinan diterima ke `app.db.copy` lalu

@@ -191,10 +191,10 @@ Masih di sini (2026-11-14):
 | D345 | diputuskan | (a), Damaera 2026-12-12; `` \` `` dan `\$` sebagai escape di template string saja (T446) |
 | D346 | diputuskan | Damaera 2026-12-12, sesuai usulan; `Fs.embedText` dan `Fs.embedBytes`, 16 MiB per file (D326, T447) |
 | D347 | diputuskan | Damaera 2026-12-16, sesuai usulan; atribut `Validate` memberi `{check, bound}`, `self.moduleName` untuk nama komponen, `jsonschema` sebagai dev-dependency test (D330, T427) |
-| D348 | terbuka | rincian `Turso.Writer` yang tidak dijawab spec (T432, D334): `tls?: Tls.context` dan `keep?: int` sebagai field opsional; error `connect` sebagai `Sql.Connection`; file `app.db-replication/`; usulan sudah dipakai di T432, menunggu konfirmasi |
-| D349 | terbuka | rincian `Turso.Replica` yang tidak dijawab spec (T433, D334): `tls?: Turso.trust` (`{ca?, servername?}`, seperti `Tls.connect`); tempat replica di tabel `hex_replication` filenya; replica tanpa file dan tanpa penulis adalah `Error`, dengan file ia buka dan menyusul nanti; field opsional `migrated` di `Sql.t` untuk `Query.migrate`; usulan sudah dipakai di T433, menunggu konfirmasi |
-| D350 | terbuka | rincian posisi dan status replikasi Turso (T434, D334 (g), (h)): posisi adalah id penulis, generasi dan offset log, bukan `commit_ts`; teksnya `<id>.<generasi>.<offset>`; `waitFor` gagal sebagai `Sql.Connection`; `Turso.status` dengan peran `Writing` atau `Following`; fungsi `Turso` sampai ke runtime lewat pernyataan `PRAGMA hex_...` yang dicegat; usulan sudah dipakai di T434, menunggu konfirmasi |
-| D351 | terbuka | replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai, menunggu konfirmasi |
+| D348 | diputuskan | Damaera 2026-12-19, sesuai usulan; rincian `Turso.Writer` yang tidak dijawab spec (T432, D334): `tls?: Tls.context` dan `keep?: int` sebagai field opsional; error `connect` sebagai `Sql.Connection`; file `app.db-replication/`; usulan sudah dipakai di T432 |
+| D349 | diputuskan | Damaera 2026-12-19, sesuai usulan; rincian `Turso.Replica` yang tidak dijawab spec (T433, D334): `tls?: Turso.trust` (`{ca?, servername?}`, seperti `Tls.connect`); tempat replica di tabel `hex_replication` filenya; replica tanpa file dan tanpa penulis adalah `Error`, dengan file ia buka dan menyusul nanti; field opsional `migrated` di `Sql.t` untuk `Query.migrate`; usulan sudah dipakai di T433 |
+| D350 | diputuskan | Damaera 2026-12-19, sesuai usulan; rincian posisi dan status replikasi Turso (T434, D334 (g), (h)): posisi adalah id penulis, generasi dan offset log, bukan `commit_ts`; teksnya `<id>.<generasi>.<offset>`; `waitFor` gagal sebagai `Sql.Connection`; `Turso.status` dengan peran `Writing` atau `Following`; fungsi `Turso` sampai ke runtime lewat pernyataan `PRAGMA hex_...` yang dicegat; usulan sudah dipakai di T434 |
+| D351 | diputuskan | Damaera 2026-12-19, sesuai usulan; replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai |
 | D352 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D351); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 
 ---
@@ -13534,8 +13534,8 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   lain) tidak membawa nama tabel; penulis men-checkpoint-nya ke
   `app.db` saat `connect`, sebelum melayani, jadi salinan replica
   memuatnya. Usulan: begitu.
-- **Status:** terbuka. Usulan (1) dan (b)–(d) sudah dipakai di T432
-  (menunggu konfirmasi Damaera)
+- **Status:** diputuskan (Damaera, 2026-12-19), sesuai usulan. Usulan
+  (1) dan (b)–(d) sudah dipakai di T432.
 
 ## [2026-12-17] D349. Rincian `Turso.Replica` yang tidak dijawab spec (T433, D334)
 - **Konteks:** stdlib §6 menulis `Turso.Replica({writer: "10.0.0.1:7000",
@@ -13579,8 +13579,8 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
 - **(e) Salinan.** Diterima ke `app.db.copy` dan `app.db-wal.copy`, di-
   `fsync`, lalu file lama (termasuk `app.db-log`) dihapus dan salinan
   di-rename, sebelum Turso membuka filenya. Usulan: begitu.
-- **Status:** terbuka. Usulan (1) dan (b)–(e) sudah dipakai di T433
-  (menunggu konfirmasi Damaera).
+- **Status:** diputuskan (Damaera, 2026-12-19), sesuai usulan. Usulan
+  (1) dan (b)–(e) sudah dipakai di T433.
 
 ## [2026-12-17] D350. Posisi dan status replikasi Turso (T434, D334 (g), (h))
 - **Konteks:** D334 (g) menulis posisi sebagai "id penulis dan
@@ -13626,8 +13626,8 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   lain: field opsional baru di `Sql.t` (seperti `migrated`, D349) untuk
   tiap fungsi, yang membuat `Sql.t` tahu tentang replikasi. Usulan:
   pernyataan yang dicegat; tidak terlihat di API.
-- **Status:** terbuka. Usulan (1) dan (b)–(e) sudah dipakai di T434
-  (menunggu konfirmasi Damaera).
+- **Status:** diputuskan (Damaera, 2026-12-19), sesuai usulan. Usulan
+  (1) dan (b)–(e) sudah dipakai di T434.
 
 ## [2026-12-18] D351. Replica Turso di mesin yang tidur dan bangun (D349 (c), D350)
 - **Konteks:** simulasi autoscale min 0, max 2 di VM platform (dua sandbox
@@ -13666,10 +13666,10 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   min 1, atau alamat replikasinya lewat proxy yang bisa membangunkannya.
   Database writer harus di volume yang tetap ada: rootfs yang dibuang
   saat stop membuang semua datanya. Dicatat di sini, tidak di spec.
-- **Status:** terbuka. Usulan (a) (1) dan (b) sudah dipakai (test
+- **Status:** diputuskan (Damaera, 2026-12-19), sesuai usulan. Usulan
+  (a) (1) dan (b) sudah dipakai (test
   `a_replica_with_no_copy_waits_for_its_writer_to_start` dan
-  `a_replica_with_a_stalled_connection_gets_a_new_one`), menunggu
-  konfirmasi Damaera.
+  `a_replica_with_a_stalled_connection_gets_a_new_one`).
 
 ## [2026-12-18] D352. Replica Turso yang belum siap (D351)
 - **Konteks:** sesudah D351, replica tanpa file tertahan di `connect` sampai
