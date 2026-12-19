@@ -115,7 +115,7 @@ pub(crate) struct FollowState {
     pub(crate) writer_at: Option<(u64, u64)>,
     pub(crate) heard: Option<Instant>,
     /// Connected, and told by the writer that it has been sent everything:
-    /// the replica is as far as its writer (D352). False again as soon as
+    /// the replica is as far as its writer (D363). False again as soon as
     /// the connection is lost.
     pub(crate) ready: bool,
     /// Why the replica stopped following, when it did.
@@ -286,7 +286,7 @@ impl Follow {
     /// Whether the replica is ready now: told it has everything, on a
     /// connection the writer spoke on within [`SILENT`]. A replica woken
     /// from a suspended machine has its old state, connection and all; the
-    /// time since it heard its writer says it is not ready (D352).
+    /// time since it heard its writer says it is not ready (D363).
     pub(crate) fn ready(state: &FollowState) -> bool {
         state.ready && state.heard.is_some_and(|t| t.elapsed() < SILENT)
     }

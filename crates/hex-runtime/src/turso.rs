@@ -1037,8 +1037,8 @@ fn open_replica(path: &str, follow: Box<Follow>) -> Result<Database, Failure> {
     let mut copied = None;
     let mut first = None;
     // A replica waits for its writer a while: the writer may be starting,
-    // or waking from a suspended machine (D351). Then it waits to be as far
-    // as the writer, in the same time (D352), so that the program serves
+    // or waking from a suspended machine (D362). Then it waits to be as far
+    // as the writer, in the same time (D363), so that the program serves
     // nothing before the replica is ready.
     let start = std::time::Instant::now();
     let until = start + replica::FIRST_REACH;
@@ -1090,7 +1090,7 @@ fn open_replica(path: &str, follow: Box<Follow>) -> Result<Database, Failure> {
         }
         Err(e) if at.is_some() => {
             // Reads are answered from what it has meanwhile (D334 (h)); it
-            // is not ready until it reaches its writer (D352).
+            // is not ready until it reaches its writer (D363).
             eprintln!(
                 "hex: the replica cannot reach its writer at {writer}: {e}; it serves what it \
                  has, and is not ready until it reaches the writer"

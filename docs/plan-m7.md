@@ -2401,7 +2401,7 @@ Damaera 2026-12-05).
     clippy --all-targets` bersih; `bench/check.sh --stats-only` tanpa
     regresi. Linux arm64 `--quick` belum (Docker masih rusak); cek Linux
     penuh F7 di akhir fase.
-  - **Perbaikan sesudah simulasi autoscale (2026-12-18, D351):** dua
+  - **Perbaikan sesudah simulasi autoscale (2026-12-18, D362):** dua
     sandbox gVisor di VM platform (writer dan replica, masing-masing
     dengan volume), min 0 max 2, tidur lewat `runsc checkpoint`, SIGTERM
     atau SIGKILL. Tidak ada tulisan yang dijawab 200 yang hilang, tetapi
@@ -2424,9 +2424,9 @@ Damaera 2026-12-05).
     Verifikasi: `cargo test` penuh lolos (`HEX_REQUIRE_TEXTMATE=1`), fmt
     dan clippy bersih, `bench/check.sh --stats-only` tanpa regresi; Linux
     arm64 `--quick` belum (Docker).
-  - **Replica yang belum siap (2026-12-18, D352, diputuskan Damaera):**
+  - **Replica yang belum siap (2026-12-18, D363, diputuskan Damaera):**
     `connect` di replica kembali setelah replica menyusul writer, dalam
-    batas 30 s D351, jadi program tidak melayani apa-apa sebelum siap;
+    batas 30 s D362, jadi program tidak melayani apa-apa sebelum siap;
     replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan
     datanya, tidak siap. `Turso.status` mendapat `ready` (tersambung,
     writer sudah mengatakan semuanya terkirim, dan terdengar dalam 3 s),
@@ -2458,7 +2458,7 @@ Damaera 2026-12-05).
     penuh lolos, fmt dan clippy bersih, `--stats-only` tanpa regresi.
   - **Linux arm64 `--quick` (2026-12-18, di `37f4005`):** lolos, 1395
     test, 0 gagal. Ini menutup cek Linux yang tertunda untuk T432, T433,
-    T434, D351, D352 dan perbaikan `Http.fetch` di atas. Cek Linux penuh
+    T434, D362, D363 dan perbaikan `Http.fetch` di atas. Cek Linux penuh
     (arm64 dan x86-64) tetap di akhir fase.
 
 Cek akhir fase F7 (2026-12-18, pada `399fb90`): `bench/check.sh` penuh

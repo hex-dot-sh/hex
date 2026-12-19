@@ -499,7 +499,7 @@ fn a_replica_with_a_stalled_connection_gets_a_new_one() {
         replica_of(&dir.join("replica.db"), &relay.at).unwrap_or_else(|f| panic!("{}", f.message));
     caught_up(&r, &w);
     // Woken from a suspend: the connection is there and says nothing.
-    // `waitFor` does not wait for it to time out (D351).
+    // `waitFor` does not wait for it to time out (D362).
     relay.freeze();
     ok(&w, "insert into t values (1)");
     let start = Instant::now();
@@ -564,7 +564,7 @@ fn a_replica_is_ready_once_it_is_as_far_as_its_writer() {
     assert_eq!(status(&r, "ready"), "1");
     close(r);
     // Behind by many transactions: `connect` returns once it has them all,
-    // with no `waitFor` (D352).
+    // with no `waitFor` (D363).
     // Some 3 MB: several messages of frames, not one.
     for i in 0..300 {
         ok(

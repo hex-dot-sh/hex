@@ -194,8 +194,8 @@ Masih di sini (2026-11-14):
 | D348 | diputuskan | Damaera 2026-12-19, sesuai usulan; rincian `Turso.Writer` yang tidak dijawab spec (T432, D334): `tls?: Tls.context` dan `keep?: int` sebagai field opsional; error `connect` sebagai `Sql.Connection`; file `app.db-replication/`; usulan sudah dipakai di T432 |
 | D349 | diputuskan | Damaera 2026-12-19, sesuai usulan; rincian `Turso.Replica` yang tidak dijawab spec (T433, D334): `tls?: Turso.trust` (`{ca?, servername?}`, seperti `Tls.connect`); tempat replica di tabel `hex_replication` filenya; replica tanpa file dan tanpa penulis adalah `Error`, dengan file ia buka dan menyusul nanti; field opsional `migrated` di `Sql.t` untuk `Query.migrate`; usulan sudah dipakai di T433 |
 | D350 | diputuskan | Damaera 2026-12-19, sesuai usulan; rincian posisi dan status replikasi Turso (T434, D334 (g), (h)): posisi adalah id penulis, generasi dan offset log, bukan `commit_ts`; teksnya `<id>.<generasi>.<offset>`; `waitFor` gagal sebagai `Sql.Connection`; `Turso.status` dengan peran `Writing` atau `Following`; fungsi `Turso` sampai ke runtime lewat pernyataan `PRAGMA hex_...` yang dicegat; usulan sudah dipakai di T434 |
-| D351 | diputuskan | Damaera 2026-12-19, sesuai usulan; replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai |
-| D352 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D351); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
+| D362 | diputuskan | Damaera 2026-12-19, sesuai usulan; replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai |
+| D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 
 ---
 
@@ -13629,7 +13629,10 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
 - **Status:** diputuskan (Damaera, 2026-12-19), sesuai usulan. Usulan
   (1) dan (b)–(e) sudah dipakai di T434.
 
-## [2026-12-18] D351. Replica Turso di mesin yang tidur dan bangun (D349 (c), D350)
+## [2026-12-18] D362. Replica Turso di mesin yang tidur dan bangun (D349 (c), D350)
+- **Nomor:** ditulis sebagai D351 di branch `m7-f3`; diganti D362 saat
+  merge ke `main` (2026-12-19), karena D351 di sana milik Learn. Commit
+  F7 sebelum merge menyebutnya D351.
 - **Konteks:** simulasi autoscale min 0, max 2 di VM platform (dua sandbox
   gVisor, satu writer dan satu replica, masing-masing dengan volume;
   proxy yang menyalakan, men-suspend dengan `runsc checkpoint`, dan
@@ -13671,8 +13674,11 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   `a_replica_with_no_copy_waits_for_its_writer_to_start` dan
   `a_replica_with_a_stalled_connection_gets_a_new_one`).
 
-## [2026-12-18] D352. Replica Turso yang belum siap (D351)
-- **Konteks:** sesudah D351, replica tanpa file tertahan di `connect` sampai
+## [2026-12-18] D363. Replica Turso yang belum siap (D362)
+- **Nomor:** ditulis sebagai D352 di branch `m7-f3`; diganti D363 saat
+  merge ke `main` (2026-12-19), karena D352 di sana milik playground.
+  Commit F7 sebelum merge menyebutnya D352.
+- **Konteks:** sesudah D362, replica tanpa file tertahan di `connect` sampai
   salinannya datang, jadi program belum melayani apa-apa. Replica yang
   punya file tetapi tertinggal (misalnya bangun dari tidur panjang)
   langsung dibuka dan melayani data basi. Damaera: "Harus nya ada status
@@ -13691,12 +13697,12 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
 - **Arti `ready`:** tersambung, dan writer sudah mengatakan (`At`) bahwa
   semua lognya sampai di situ sudah dikirim; karena replica menerapkan
   pesan berurutan, ia sudah sejauh itu. `false` lagi begitu koneksi
-  putus (termasuk writer yang diam 3 s, D351) atau replica berhenti
+  putus (termasuk writer yang diam 3 s, D362) atau replica berhenti
   mengikuti. Writer selalu `ready`. Writer sekarang mengirim `At` begitu
   replica menyusul ujung lognya, tidak menunggu detak 1 s, supaya
   replica juga siap saat writer terus menulis. Menunggu di `connect`
-  memakai batas 30 s yang sama dengan mencoba menjangkau writer (D351);
+  memakai batas 30 s yang sama dengan mencoba menjangkau writer (D362);
   replica yang belum menyusul saat itu tetap dibuka, tidak siap.
 - **Keputusan:** (a) (1) dan (b) (1) (Damaera, 2026-12-18).
-- **Status:** diputuskan; dikerjakan bersama perbaikan D351 (test
+- **Status:** diputuskan; dikerjakan bersama perbaikan D362 (test
   `a_replica_is_ready_once_it_is_as_far_as_its_writer`).

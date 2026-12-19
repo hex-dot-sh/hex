@@ -1250,7 +1250,7 @@ fn serve_one(tcp: TcpStream, serving: &Serving) -> io::Result<()> {
             Piece::Wait => {
                 following = true;
                 // Caught up: said at once, not at the next beat, so that a
-                // replica is ready even while the writer is busy (D352).
+                // replica is ready even while the writer is busy (D363).
                 let here = (generation, settled(offset));
                 if told != Some(here) {
                     send(
