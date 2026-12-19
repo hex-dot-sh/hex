@@ -3,10 +3,10 @@ source: crates/hex-cli/tests/e2e.rs
 expression: shifts
 ---
 panic: cannot shift an int by 64 places; use 0 to 63
-  at core/integer.hex:289:5
+  at core/integer.hex:374:5
 panic: cannot shift an i8 by -1 places; use 0 to 7
-  at core/integer.hex:289:5
+  at core/integer.hex:374:5
 panic: cannot shift a u8 by 8 places; use 0 to 7
-  at core/integer.hex:289:5
+  at core/integer.hex:374:5
 panic: cannot shift a u128 by 200 places; use 0 to 127
-  at core/integer.hex:289:5
+  at core/integer.hex:374:5

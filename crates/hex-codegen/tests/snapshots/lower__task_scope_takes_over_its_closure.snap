@@ -49,7 +49,7 @@ export fn hex_release_globals() -> unit {
 }
 
 fn Task.scope<unit>(v0: obj) -> unit {
-  v1: u64 = addr Task.scope<unit>.closure@66:56
+  v1: u64 = addr Task.scope<unit>.closure@79:56
   v2: obj = construct #0(v1, v0) drop drop(u64, obj)
   v3: u64 = addr scope caller
   v4: obj = runtime hex_task_scope(v2, v3)
@@ -74,7 +74,7 @@ fn Main.main.closure@3:14(v0: obj, v2: i64) -> unit {
 }
 
 fn Task.spawn(v0: i64, v1: obj) -> unit {
-  v2: u64 = addr Task.spawn.closure@83:18
+  v2: u64 = addr Task.spawn.closure@96:18
   v3: obj = construct #0(v2, v1) drop drop(u64, obj)
   v4: u64 = addr task caller
   v5: i64 = runtime hex_task_spawn(v0, v3, v4)
@@ -83,7 +83,7 @@ fn Task.spawn(v0: i64, v1: obj) -> unit {
   if v7 {
     v8: obj = str2
     on panic dec v8
-    panic v8 at 84:5
+    panic v8 at 97:5
   } else {
     v11: unit = ()
     return v11
@@ -142,7 +142,7 @@ fn Task.value<unit>(v0: obj) -> unit {
   unwind
 }
 
-fn Task.scope<unit>.closure@66:56(v0: obj, v2: i64) -> obj {
+fn Task.scope<unit>.closure@79:56(v0: obj, v2: i64) -> obj {
   v1: obj = peek v0.1
   v6: bool = runtime hex_is_unique(v0)
   if v6 {
@@ -161,7 +161,7 @@ extern fn scope caller(v0: obj, v1: u64) -> obj {
   return v2
 }
 
-fn Task.spawn.closure@83:18(v0: obj) -> obj {
+fn Task.spawn.closure@96:18(v0: obj) -> obj {
   v1: obj = peek v0.1
   v5: bool = runtime hex_is_unique(v0)
   if v5 {

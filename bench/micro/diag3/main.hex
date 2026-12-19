@@ -93,17 +93,17 @@ let names = (n: int): int => {
 let counts = (n: int): int => {
   let mut counts = Array.make(16, 0)
   let idx = Array.fromInitializer(1000, i => i % 16)
-  for _ in 0 to n - 1 { idx->Array.forEach(k => counts[k] = counts[k] + 1) }
-  counts[3]
+  for _ in 0 to n - 1 { idx->Array.forEach(k => counts[k] = counts->Array.unsafeGet(k) + 1) }
+  counts->Array.unsafeGet(3)
 }
 
 let countsLoop = (n: int): int => {
   let mut counts = Array.make(16, 0)
   let idx = Array.fromInitializer(1000, i => i % 16)
   for _ in 0 to n - 1 {
-    for k in idx { counts[k] = counts[k] + 1 }
+    for k in idx { counts[k] = counts->Array.unsafeGet(k) + 1 }
   }
-  counts[3]
+  counts->Array.unsafeGet(3)
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {

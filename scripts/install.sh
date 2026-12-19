@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Install `hex` on this machine, from a clean checkout (DOC0).
 #
+# This is the build for people working in the repository. The installer
+# published at https://hex.sh/install.sh is site/web/public/install.sh,
+# which downloads a release instead of compiling one.
+#
 #   scripts/install.sh
 #
 # Builds `hex` and its runtime with `cargo build --release`, then copies

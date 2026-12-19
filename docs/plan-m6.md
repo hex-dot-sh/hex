@@ -5742,7 +5742,8 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
   - **Pertanyaan yang spec belum jawab** (tidak dihitung bug):
     `Some(None)` dan NaN di JSON, cara meneruskan `option` ke argumen
     `=?`, tipe fungsi berlabel, backtick dan `${` literal di dalam
-    template, `String.slice(3, 3)` di tengah karakter, kunci yang
+    template, `String.slice` di tengah karakter (D344: `None`;
+    `unsafeSlice` panic), kunci yang
     diganti `Map.set`, `Task.timeout` dengan `~ms=0`, dan deadlock
     channel yang macet diam-diam.
 

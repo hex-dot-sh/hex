@@ -704,13 +704,27 @@ impl Builder<'_, '_> {
             // reads it back.
             (("Map", "blank"), []) => self.let_(stored, Value::Const(empty_of(stored))),
             (("Array", "length"), [array]) => self.let_(stored, Value::Length(*array)),
+            // The element, panicking when `index` is outside (D343). Lowered
+            // here, at the call, so a bounds check that cannot fail is
+            // removed like `xs[i]` used to be (T203).
+            (("Array", "unsafeGet"), [array, index]) => {
+                self.check_bounds(*array, *index, span);
+                self.let_(stored, Value::Element(*array, *index))
+            }
             (("Bytes", "length"), [bytes]) => self.let_(stored, Value::Length(*bytes)),
             // Any error as an `Error.t` (D16), for `Error.context`.
             (("Error", "from"), [error]) => self.as_error_value(*error, &types[0], span),
-            // The bytes from `start` to `end`, read as JS does (D92);
-            // panics here, at the call, when a bound cuts a character
-            // (D13).
-            (("String", "slice"), [text, start, end]) => {
+            // The bytes from `start` to `end`, read as JS does (D92).
+            // A bound that cuts a character is the `None` of
+            // `option<string>` (D344): the runtime value already is that
+            // `option`, since `Some` of a string is the string (D132).
+            (("String", "slice"), [text, start, end]) => self.let_(
+                stored,
+                Value::Runtime("hex_string_slice", vec![*text, *start, *end]),
+            ),
+            // The same bytes. Panics here, at the call, when a bound cuts
+            // a character (D13, D344).
+            (("String", "unsafeSlice"), [text, start, end]) => {
                 // One call (T254): a slice that cuts a character comes
                 // back as the `None` of an `option<string>`, which no
                 // string is, and the message comes from a second call.

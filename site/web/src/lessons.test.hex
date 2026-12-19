@@ -1,0 +1,775 @@
+// The lessons, the steps of the project and the guides (LRN1): how the files
+// of `content/` become pages, their order and addresses, what a mistake in a
+// name or a title says, and the routes that show them. The files are written
+// to memory with `Fs.withMemory`; the real ones are read by `testTheRealContent`.
+
+let fence = "```"
+
+let files = (extra: array<(string, string)>): Map.t<string, string> =>
+  Map.fromEntries(
+    Array.concat(
+      [
+        ("content/install.md", "# Install\n\nText.\n"),
+        (
+          "content/learn/10-last.md",
+          "# The last one\n\nThe end, see `Option`.\n",
+        ),
+        (
+          "content/learn/02-second.md",
+          `# Second\n\nText.\n\n## First part\n\nA.\n\n${fence}hex\nlet x = 1\n${fence}\n\n## Second part\n\nB.\n`,
+        ),
+        ("content/learn/01-first.md", "# First\n\nText.\n"),
+        ("content/learn/notes.txt", "not a page"),
+        ("content/project/01-start.md", "# Start `it`\n\nStep one.\n"),
+        ("content/project/02-more.md", "# More\n\nStep two.\n"),
+        ("content/guides/web.md", "# Web\n\nA guide.\n\n## Routes\n\nText.\n"),
+        ("content/guides/data.md", "# Data\n\nAnother guide.\n"),
+      ],
+      extra,
+    ),
+  )
+
+let sources: Sources.t = {specDir: "spec", docJson: "target/doc/doc.json"}
+
+let docSmall = (): string =>
+  switch Fs.readText("src/testdata/doc-small.json") {
+  | Ok(text) => text
+  | Error(_) => {
+    Test.fatal(
+      "cannot read src/testdata/doc-small.json: run the tests from site/web/",
+    )
+    ""
+  }
+  }
+
+// What a site needs besides `content/`: three spec files, `doc.json` and `public/`.
+let siteFiles = (extra: array<(string, string)>): Map.t<string, string> =>
+  Map.fromEntries(
+    Array.concat(
+      [
+        ("spec/overview.md", "# Overview\n\n## One\n\nText.\n"),
+        ("spec/reference.md", "# Reference\n\n## One\n\nText.\n"),
+        ("spec/stdlib.md", "# Library\n\n## One\n\nText.\n"),
+        ("target/doc/doc.json", docSmall()),
+        ("public/search.js", "run()"),
+        ("public/play.js", "run()"),
+        ("public/favicon.svg", "<svg/>"),
+      ],
+      Map.entries(files(extra)),
+    ),
+  )
+
+let slugs = (pages: result<array<Content.page>, string>): array<string> =>
+  switch pages {
+  | Ok(found) => found->Array.map(p => p.slug)
+  | Error(message) => [message]
+  }
+
+// ---- Reading the files ------------------------------------------------------
+
+let testTheNumberOrdersTheTourAndTheNameTheGuides = () => {
+  let (learn, _) = Fs.withMemory(
+    files([]),
+    () => Content.load("content", Content.Learn),
+  )
+  // 10 is after 2, as a number and not as text; `notes.txt` is not a page.
+  Test.equal(slugs(learn), ["first", "second", "last"])
+  let (guides, _) = Fs.withMemory(
+    files([]),
+    () => Content.load("content", Content.Guides),
+  )
+  Test.equal(slugs(guides), ["data", "web"])
+  let (project, _) = Fs.withMemory(
+    files([]),
+    () => Content.load("content", Content.Project),
+  )
+  Test.equal(slugs(project), ["start", "more"])
+  Ok()
+}
+
+let testATitleIsTheHeadingAndTheContentsAreTheTwos = () => {
+  let (learn, _) = Fs.withMemory(
+    files([]),
+    () => Content.load("content", Content.Learn),
+  )
+  let pages = learn->Result.getOr([])
+  let second = Content.find(pages, "second")
+  Test.equal(second->Option.map(p => p.title), Some("Second"))
+  Test.equal(
+    second->Option.map(p => p.entries->Array.map(e => e.title)),
+    Some(["First part", "Second part"]),
+  )
+  Test.equal(
+    second->Option.map(p => p.entries->Array.map(e => e.id)),
+    Some(["first-part", "second-part"]),
+  )
+  // The title is not among the blocks of the page.
+  Test.equal(second->Option.map(p => Array.length(p.blocks)), Some(6))
+  let (project, _) = Fs.withMemory(
+    files([]),
+    () => Content.load("content", Content.Project),
+  )
+  // Code in a heading is text in the title.
+  Test.equal(
+    project->Result.getOr([])->Array.get(0)->Option.map(p => p.title),
+    Some("Start it"),
+  )
+  Ok()
+}
+
+let readError = (
+  extra: array<(string, string)>,
+  group: Content.group,
+): string => {
+  let (read, _) = Fs.withMemory(
+    files(extra),
+    () => Content.load("content", group),
+  )
+  switch read {
+  | Ok(_) => ""
+  | Error(message) => message
+  }
+}
+
+let testTwoFilesWithOneSlugStopTheBuildAndAreNamed = () => {
+  Test.equal(
+    readError([("content/learn/03-first.md", "# Again\n")], Content.Learn),
+    "content/learn: the files \"01-first.md\" and \"03-first.md\" both give the address \"first\"; rename one of them",
+  )
+  Ok()
+}
+
+let testAMistakeInANameSaysHowToWriteIt = () => {
+  Test.equal(
+    readError([("content/learn/intro.md", "# Intro\n")], Content.Learn),
+    "content/learn/intro.md: the name must start with the number that orders it; write NN-slug.md",
+  )
+  Test.equal(
+    readError([("content/learn/03-.md", "# Intro\n")], Content.Learn),
+    "content/learn/03-.md: the name has nothing after the number; write NN-slug.md",
+  )
+  Test.equal(
+    readError([("content/learn/03-Big Ideas.md", "# Intro\n")], Content.Learn),
+    "content/learn/03-Big Ideas.md: \"Big Ideas\" is not an address; use lower case letters, digits and \"-\" (big-ideas)",
+  )
+  Test.equal(
+    readError([("content/learn/03-project.md", "# Intro\n")], Content.Learn),
+    "content/learn/03-project.md: \"project\" is the address of the project (/learn/project); name the lesson otherwise",
+  )
+  // A step may be called `project`: it lives under /learn/project/.
+  Test.equal(
+    readError(
+      [("content/project/03-project.md", "# The project\n")],
+      Content.Project,
+    ),
+    "",
+  )
+  Ok()
+}
+
+let testAFileWithoutATitleIsNamed = () => {
+  Test.equal(
+    readError([("content/guides/empty.md", "Just text.\n")], Content.Guides),
+    "content/guides/empty.md: the file has no \"# title\" line; its title is the first # heading",
+  )
+  Ok()
+}
+
+let testAMissingFolderSaysWhichAndWhatItHolds = () => {
+  let (read, _) = Fs.withMemory(
+    Map.make(),
+    () => Content.load("content", Content.Project),
+  )
+  Test.equal(read->Result.isError
+    && switch read {
+    | Error(message) => message
+    | Ok(_) => ""
+    }
+      == "cannot read content/project/ (no such folder); it holds the Markdown files of \"Project\"", true)
+  Ok()
+}
+
+// ---- The pages ----------------------------------------------------------------
+
+let withFiles = (f: Http.router<string> => 'a): 'a => {
+  let (got, _) = Fs.withMemory(siteFiles([]), () => f(Site.router(sources)))
+  got
+}
+
+let get = (app: Http.router<string>, path: string) =>
+  Http.test(app, Http.Request.get(path))
+
+let testTheRoutesAnswerAndTheProjectIsNotALesson = () => {
+  withFiles(app => {
+    let learn = get(app, "/learn")->Http.Response.text
+    Test.equal(learn->String.includes("<h1>Learn</h1>"), true)
+    Test.equal(learn->String.includes(`<a href="/learn/first">First</a>`), true)
+    Test.equal(
+      learn->String.includes(`<a href="/learn/project">the project</a>`),
+      true,
+    )
+    // `/learn/project` is the project, and a lesson of another name is a lesson.
+    let project = get(app, "/learn/project")
+    Test.equal(project.status, 200)
+    Test.equal(
+      project->Http.Response.text->String.includes("<h1>Project</h1>"),
+      true,
+    )
+    Test.equal(get(app, "/learn/second").status, 200)
+    Test.equal(get(app, "/learn/project/more").status, 200)
+    Test.equal(get(app, "/guides/web").status, 200)
+    // An address with no file is a page that is not there.
+    Test.equal(get(app, "/learn/nothing").status, 404)
+    Test.equal(get(app, "/learn/project/nothing").status, 404)
+    Test.equal(get(app, "/guides/nothing").status, 404)
+    // The slug is the address, not the title.
+    Test.equal(get(app, "/learn/the-last-one").status, 404)
+  })
+  Ok()
+}
+
+let testALessonHasItsSideContentsAndNeighbours = () => {
+  withFiles(app => {
+    let html = get(app, "/learn/second")->Http.Response.text
+    Test.equal(
+      html->String.includes("<title>Second (Learn) | Hex</title>"),
+      true,
+    )
+    Test.equal(html->String.includes("<h1 id=\"second\">Second</h1>"), true)
+    // The side column: the tour, then its lessons; this one is the page.
+    Test.equal(
+      html->String.includes(`<li><a href="/learn">Learn</a></li>`),
+      true,
+    )
+    Test.equal(
+      html
+      ->String.includes(
+        `<a href="/learn/second" aria-current="page">Second</a>`,
+      ),
+      true,
+    )
+    // The contents of the page are its `##`.
+    Test.equal(
+      html->String.includes(`<a href="#first-part">First part</a>`),
+      true,
+    )
+    Test.equal(
+      html->String.includes(`<h2 id="second-part">Second part</h2>`),
+      true,
+    )
+    // A snippet with no `main` is an editor that wraps it (D352). It is
+    // labelled as checked when the build runs that fence.
+    Test.equal(
+      html->String.includes(`<figure class="example run" data-mode="expr">`),
+      true,
+    )
+    Test.equal(
+      html
+      ->String.includes(
+        `<figcaption class="checked">Checked when the site is built</figcaption></figure>`,
+      ),
+      true,
+    )
+    Test.equal(html->String.includes(`<textarea class="run-code"`), true)
+    Test.equal(html->String.includes(">let x = 1\n</textarea>"), true)
+    // Its one line is numbered; the empty line after it is not.
+    Test.equal(
+      html
+      ->String.includes(`<div class="run-lines" aria-hidden="true">1</div>`),
+      true,
+    )
+    // Before and after.
+    Test.equal(
+      html
+      ->String.includes(
+        `<a class="prev" rel="prev" href="/learn/first"><span>Previous</span>First</a>`,
+      ),
+      true,
+    )
+    Test.equal(
+      html
+      ->String.includes(
+        `<a class="next" rel="next" href="/learn/last"><span>Next</span>The last one</a>`,
+      ),
+      true,
+    )
+    // The first one goes back to the tour, the last has nothing after it.
+    let first = get(app, "/learn/first")->Http.Response.text
+    Test.equal(
+      first
+      ->String.includes(
+        `<a class="prev" rel="prev" href="/learn"><span>Previous</span>Learn</a>`,
+      ),
+      true,
+    )
+    let last = get(app, "/learn/last")->Http.Response.text
+    Test.equal(last->String.includes(`rel="next"`), false)
+    // A name in backticks that the library has is a link, as in a chapter.
+    Test.equal(
+      last->String.includes(`<a href="/std/Option"><code>Option</code></a>`),
+      true,
+    )
+    // The page is under "Learn" in the header... of the pages of the tour.
+    Test.equal(html->String.includes(`<main class="docs">`), true)
+  })
+  Ok()
+}
+
+let testTheGuidesHaveAPageThatOpensThem = () => {
+  withFiles(app => {
+    // The first guide has `/guides` before it, the last nothing after it.
+    let first = get(app, "/guides/data")->Http.Response.text
+    Test.equal(
+      first->String.includes(`<a class="prev" rel="prev" href="/guides">`),
+      true,
+    )
+    Test.equal(first->String.includes("rel=\"next\""), true)
+    let index = get(app, "/guides")->Http.Response.text
+    Test.equal(index->String.includes("<h1>Guides</h1>"), true)
+    Test.equal(index->String.includes(`<a href="/guides/data">Data</a>`), true)
+    Test.equal(index->String.includes(`<a href="/guides/web">Web</a>`), true)
+    let html = get(app, "/guides/web")->Http.Response.text
+    Test.equal(html->String.includes("rel=\"prev\""), true)
+    Test.equal(html->String.includes("rel=\"next\""), false)
+    // The side column opens with the page of the guides, then lists them by their file names: data, then web.
+    Test.equal(
+      html
+      ->String.includes(
+        `<li><a href="/guides">Guides</a></li><li><a href="/guides/data">Data</a></li><li><a href="/guides/web" aria-current="page">Web</a></li>`,
+      ),
+      true,
+    )
+  })
+  Ok()
+}
+
+// ---- The tour in parts (D351) ------------------------------------------------
+
+let partFiles = (): array<(string, string)> => [
+  ("content/learn/01-basics/index.md", "# Basics\n\nIgnored text.\n"),
+  ("content/learn/01-basics/01-hello.md", "# Hello\n\nA lesson.\n"),
+  ("content/learn/01-basics/02-values.md", "# Values\n\nAnother.\n"),
+  ("content/learn/02-bigger/index.md", "# Bigger code\n"),
+  ("content/learn/02-bigger/01-modules.md", "# Modules\n\nA third.\n"),
+]
+
+// A site whose tour is in parts: the flat lessons of `files` are left out.
+let partsSite = (): Map.t<string, string> =>
+  Map.fromEntries(
+    Array.concat(
+      Map.entries(siteFiles([]))
+      ->Array.filter(((name, _)) => !String.startsWith(name, "content/learn/")),
+      partFiles(),
+    ),
+  )
+
+let testAPartHasANameAndItsNumberOrdersTheTour = () => {
+  let (learn, _) = Fs.withMemory(
+    Map.fromEntries(partFiles()),
+    () => Content.load("content", Content.Learn),
+  )
+  let pages = learn->Result.getOr([])
+  Test.equal(slugs(learn), ["hello", "values", "modules"])
+  Test.equal(pages->Array.map(p => p.part), ["Basics", "Basics", "Bigger code"])
+  Ok()
+}
+
+let learnError = (entries: array<(string, string)>): string => {
+  let (read, _) = Fs.withMemory(
+    Map.fromEntries(entries),
+    () => Content.load("content", Content.Learn),
+  )
+  switch read {
+  | Ok(_) => ""
+  | Error(message) => message
+  }
+}
+
+let testAPartWithoutAnIndexAndALessonOutsideAPartAreNamed = () => {
+  Test.equal(
+    learnError([("content/learn/03-empty/01-x.md", "# X\n")]),
+    "content/learn/03-empty: a part needs an index.md whose \"# title\" is its name",
+  )
+  Test.equal(
+    learnError(
+      Array.concat(partFiles(), [("content/learn/03-loose.md", "# Loose\n")]),
+    ),
+    "content/learn/03-loose.md: the tour is in parts (folders), so every lesson goes in a part; move this file into one",
+  )
+  Test.equal(
+    learnError([("content/learn/x-part/index.md", "# P\n")]),
+    "content/learn/x-part: the name must start with the number that orders it; write NN-slug.md",
+  )
+  Ok()
+}
+
+let testThePartsAreHeadingsInTheSideColumnAndTheList = () => {
+  let (got, _) = Fs.withMemory(
+    partsSite(),
+    () => (
+      Http.test(Site.router(sources), Http.Request.get("/learn/values"))
+      ->Http.Response.text,
+      Http.test(Site.router(sources), Http.Request.get("/learn"))
+      ->Http.Response.text,
+    ),
+  )
+  let (lesson, learn) = got
+  Test.equal(
+    lesson
+    ->String.includes(
+      `<li class="part">Basics</li><li><a href="/learn/hello">Hello</a></li>`,
+    ),
+    true,
+  )
+  Test.equal(
+    lesson
+    ->String.includes(
+      `<li class="part">Bigger code</li><li><a href="/learn/modules">Modules</a></li>`,
+    ),
+    true,
+  )
+  // The list on `/learn` has a heading and a list for each part, numbered on.
+  Test.equal(
+    learn->String.includes(`<h2>Basics</h2><ol class="chapters" start="1">`),
+    true,
+  )
+  Test.equal(
+    learn
+    ->String.includes(`<h2>Bigger code</h2><ol class="chapters" start="3">`),
+    true,
+  )
+  Ok()
+}
+
+// `/learn` sends a reader of another language to the guide `from-<language>`,
+// and says nothing when there is none.
+let testLearnPointsToTheGuidesForOtherLanguages = () => {
+  let (with, _) = Fs.withMemory(
+    siteFiles([("content/guides/from-go.md", "# Coming from Go\n\nText.\n")]),
+    () =>
+      Http.test(Site.router(sources), Http.Request.get("/learn"))
+      ->Http.Response.text,
+  )
+  Test.equal(
+    with
+    ->String.includes(
+      `Start with the page for yours: <a href="/guides/from-go">Coming from Go</a>`,
+    ),
+    true,
+  )
+  // The other guides are not offered there.
+  Test.equal(with->String.includes(`<a href="/guides/web">Web</a>. `), false)
+  let without = withFiles(app => get(app, "/learn")->Http.Response.text)
+  Test.equal(without->String.includes("Start with the page for yours"), false)
+  Ok()
+}
+
+// Learn and the reference say where the other is: a lesson teaches, and
+// its chapter has the exact rules.
+let testLearnAndTheReferencePointAtEachOther = () => {
+  let (learn, reference, overview) = withFiles(
+    app => (
+      get(app, "/learn")->Http.Response.text,
+      get(app, "/reference")->Http.Response.text,
+      get(app, "/overview")->Http.Response.text,
+    ),
+  )
+  Test.equal(
+    learn
+    ->String.includes(
+      `the exact rules in <a href="/reference">the language reference</a>.`,
+    ),
+    true,
+  )
+  Test.equal(
+    reference
+    ->String.includes(
+      `To learn Hex, start with <a href="/learn">the lessons</a>`,
+    ),
+    true,
+  )
+  Test.equal(overview->String.includes("To learn Hex, start with"), false)
+  Ok()
+}
+
+// Everything under Learn has one side column: the guides for readers of
+// another language, the lessons, and the steps of the project. Such a guide
+// is under Learn in the header too.
+let testLearnHasOneSideColumn = () => {
+  let files = siteFiles(
+    [("content/guides/from-go.md", "# Coming from Go\n\nText.\n")],
+  )
+  let column = (address: string): string => {
+    let (page, _) = Fs.withMemory(
+      files,
+      () =>
+        Http.test(Site.router(sources), Http.Request.get(address))
+        ->Http.Response.text,
+    )
+    let from = String.indexOf(page, "<aside")->Option.getOr(0)
+    let stop = String.indexOf(page, "</aside>")->Option.getOr(0)
+    String.unsafeSlice(page, from, stop)
+  }
+  let learn = column("/learn")
+  Test.equal(
+    learn
+    ->String.includes(
+      `<li class="part">Start here</li><li><a href="/guides/from-go">Coming from Go</a></li>`,
+    ),
+    true,
+  )
+  Test.equal(
+    learn
+    ->String.includes(
+      `<li class="part">Project</li><li><a href="/learn/project">About the project</a></li>`,
+    ),
+    true,
+  )
+  // The same links on the guide, where the guide is the page that is open.
+  let guide = column("/guides/from-go")
+  Test.equal(
+    guide
+    ->String.includes(
+      `<a href="/guides/from-go" aria-current="page">Coming from Go</a>`,
+    ),
+    true,
+  )
+  Test.equal(guide->String.includes(`<a href="/learn/project">`), true)
+  let (whole, _) = Fs.withMemory(
+    files,
+    () =>
+      Http.test(Site.router(sources), Http.Request.get("/guides/from-go"))
+      ->Http.Response.text,
+  )
+  Test.equal(whole->String.includes(`href="/learn" aria-current="page"`), true)
+  // A guide about an area of the library keeps the column of the guides.
+  let web = column("/guides/web")
+  Test.equal(web->String.includes(`<a href="/learn/project">`), false)
+  // The guides for readers of another language are under Learn: they are
+  // not beside an area guide, and not in the list of the guides.
+  Test.equal(web->String.includes(`href="/guides/from-go"`), false)
+  let (list, _) = Fs.withMemory(
+    files,
+    () =>
+      Http.test(Site.router(sources), Http.Request.get("/guides"))
+      ->Http.Response.text,
+  )
+  Test.equal(list->String.includes(`href="/guides/web"`), true)
+  Test.equal(list->String.includes(`href="/guides/from-go"`), false)
+  Ok()
+}
+
+// A `check=` package is built by the tests and shown without Run (D356):
+// Run does not build the Rust of a `[native]` crate.
+let testACheckedPackageIsShownWithoutRun = () => {
+  let text = `# T\n\nText.\n\n${fence}rust check=w file=native/src/lib.rs\npub fn a() {}\n${fence}\n\n${fence}hex check=w file=src/main.hex\nlet b = 2\n${fence}\n`
+  let (got, _) = Fs.withMemory(
+    siteFiles([("content/guides/t.md", text)]),
+    () => Http.test(Site.router(sources), Http.Request.get("/guides/t")),
+  )
+  let html = got->Http.Response.text
+  Test.equal(html->String.includes("<textarea"), false)
+  Test.equal(
+    html->String.includes(`class="au-btn au-btn--outline au-btn--s run"`),
+    false,
+  )
+  Test.equal(
+    html->String.includes(`<div class="file">native/src/lib.rs</div>`),
+    true,
+  )
+  Test.equal(
+    html->String.includes(`<div class="file">src/main.hex</div>`),
+    true,
+  )
+  // The Hex of the package is in colour, and both files say they are checked.
+  Test.equal(
+    html->String.includes(`<span class="tok-keyword">let</span>`),
+    true,
+  )
+  Test.equal(
+    Array.length(String.split(html, "Checked when the site is built")),
+    3,
+  )
+  Ok()
+}
+
+let testOnlyAProgramIsLabelledChecked = () => {
+  let text = `# T\n\nText.\n\n${fence}hex ignore\nlet a = 1\n${fence}\n\n${fence}text\nout\n${fence}\n\n${fence}hex\nlet b = 2\n${fence}\n`
+  let (got, _) = Fs.withMemory(
+    siteFiles([("content/guides/t.md", text)]),
+    () => Http.test(Site.router(sources), Http.Request.get("/guides/t")),
+  )
+  let html = got->Http.Response.text
+  // One label, for the one fence that is just `hex`. `hex ignore` runs too,
+  // without that label. Neither snippet has `main`, so both are wrapped.
+  Test.equal(
+    Array.length(String.split(html, "Checked when the site is built")),
+    2,
+  )
+  Test.equal(html->String.includes(`data-mode="expr"`), true)
+  Test.equal(html->String.includes(">let a = 1\n</textarea>"), true)
+  Test.equal(html->String.includes(">let b = 2\n</textarea>"), true)
+  // A chapter with no program the build checks has no such label.
+  let (spec, _) = Fs.withMemory(
+    siteFiles([]),
+    () => Http.test(Site.router(sources), Http.Request.get("/reference/one")),
+  )
+  Test.equal(spec->Http.Response.text->String.includes("Checked when"), false)
+  Ok()
+}
+
+// A fence of the project says the file it is written to (D305 (c)); the test
+// of the project builds it, so it is labelled checked, and Hex in it is coloured.
+let testAProjectFileSaysItsPathAndIsChecked = () => {
+  let text = `# T\n\nText.\n\n${fence}hex file=src/a.hex\nlet a = 1\n${fence}\n\n${fence}toml file=hex.toml\nx = 1\n${fence}\n\n${fence}sh\nhex build\n${fence}\n`
+  let (got, _) = Fs.withMemory(
+    siteFiles([("content/guides/t.md", text)]),
+    () => Http.test(Site.router(sources), Http.Request.get("/guides/t")),
+  )
+  let html = got->Http.Response.text
+  Test.equal(html->String.includes(`data-path="src/a.hex"`), true)
+  Test.equal(html->String.includes(">let a = 1\n</textarea>"), true)
+  Test.equal(html->String.includes(`data-path="hex.toml"`), true)
+  Test.equal(html->String.includes(">x = 1\n</textarea>"), true)
+  // One label for each of the two files, none for the shell.
+  Test.equal(
+    Array.length(String.split(html, "Checked when the site is built")),
+    3,
+  )
+  Ok()
+}
+
+// A step of the project says what it changed in each file (D355): nothing in
+// the first step, then `New file` or the lines.
+let testAStepSaysWhatItChanged = () => {
+  let one = `# One\n\nText.\n\n${fence}hex file=src/a.hex\nlet a = 1\nlet b = 2\n${fence}\n`
+  let two = `# Two\n\nText.\n\n${fence}hex file=src/a.hex\nlet a = 1\nlet c = 3\nlet b = 2\n${fence}\n\n${fence}hex file=src/n.hex\nlet n = 0\n${fence}\n`
+  let (pages, _) = Fs.withMemory(
+    siteFiles(
+      [
+        ("content/project/01-start.md", one),
+        ("content/project/02-more.md", two),
+      ],
+    ),
+    () => {
+      let router = Site.router(sources)
+      (
+        Http.test(router, Http.Request.get("/learn/project/start")),
+        Http.test(router, Http.Request.get("/learn/project/more")),
+      )
+    },
+  )
+  let (first, second) = pages
+  Test.equal(
+    first->Http.Response.text->String.includes(`<p class="run-note">`),
+    false,
+  )
+  let html = second->Http.Response.text
+  Test.equal(
+    html->String.includes(`<p class="run-note">Changed: line 2</p>`),
+    true,
+  )
+  Test.equal(html->String.includes(`<p class="run-note">New file</p>`), true)
+  Ok()
+}
+
+// ---- The header and /docs (LRN3) ---------------------------------------------
+
+let testTheDocsPageLeadsToTheThreeWaysIn = () => {
+  withFiles(app => {
+    let html = get(app, "/docs")->Http.Response.text
+    Test.equal(html->String.includes("<h1>Documentation</h1>"), true)
+    // One heading for each way, the same ones as the header.
+    for way in [
+      "/learn\">Learn",
+      "/reference\">Language",
+      "/std\">Library",
+      "/play\">Play",
+    ] {
+      Test.equal(html->String.includes(`<h2><a href="${way}</a></h2>`), true)
+    }
+    // And the books that sit under them.
+    for place in ["/overview", "/stdlib", "/std/all"] {
+      Test.equal(html->String.includes(`href="${place}"`), true)
+    }
+    // The overview is the design, not a short reference (D360).
+    Test.equal(
+      html->String.includes("has the design, and the reasons for it."),
+      true,
+    )
+  })
+  Ok()
+}
+
+let testThePageOfAWayIsMarkedInTheHeader = () => {
+  withFiles(app => {
+    let marked = (path: string, label: string) =>
+      get(app, path)
+      ->Http.Response.text
+      ->String.includes(
+        `aria-current="page">${label}</a><a class="au-nav__link"`,
+      )
+        || get(app, path)
+        ->Http.Response.text
+        ->String.includes(
+          `aria-current="page">${label}</a><div class="au-nav__end">`,
+        )
+    Test.equal(marked("/learn/first", "Learn"), true)
+    Test.equal(marked("/learn/project/start", "Learn"), true)
+    Test.equal(marked("/reference", "Language"), true)
+    Test.equal(marked("/overview", "Language"), true)
+    Test.equal(marked("/std/Array", "Library"), true)
+    Test.equal(marked("/stdlib", "Library"), true)
+    Test.equal(marked("/guides/web", "Library"), true)
+    Test.equal(marked("/play", "Play"), true)
+  })
+  Ok()
+}
+
+// ---- Search and build ------------------------------------------------------------
+
+let testTheSearchFindsLessonsStepsAndGuides = () => {
+  let found = Search.ofContent(Learnfiles.groups())
+  Test.equal(
+    found->Array.map(e => (e.kind, e.name, e.parent, e.url)),
+    [
+      ("lesson", "Hello", Some("Learn"), "/learn/hello"),
+      ("section", "Part", Some("Hello"), "/learn/hello#part"),
+      ("lesson", "Start", Some("Project"), "/learn/project/start"),
+      ("guide", "Web", Some("Guides"), "/guides/web"),
+    ],
+  )
+  Ok()
+}
+
+let testABrokenLinkInALessonStopsTheBuild = () => {
+  let (built, written) = Fs.withMemory(
+    siteFiles(
+      [
+        (
+          "content/learn/01-first.md",
+          "# First\n\nSee [the guide](/guides/nothing).\n",
+        ),
+      ],
+    ),
+    () => Site.build(sources, "dist"),
+  )
+  Test.equal(built->Result.isError, true)
+  Test.equal(
+    written->Map.keys->Array.some(name => String.startsWith(name, "dist/")),
+    false,
+  )
+  Ok()
+}
+
+let testTheRealContentIsRead = () => {
+  switch Content.loadAll(Content.root) {
+  | Ok(all) => {
+    Test.equal(Array.length(all.learn) > 0, true)
+    Test.equal(Array.length(all.project) > 0, true)
+    Test.equal(Array.length(all.guides) > 0, true)
+  }
+  | Error(message) => Test.fatal(message)
+  }
+  Ok()
+}

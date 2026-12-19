@@ -7,7 +7,7 @@ open Html
 // The letter a name is listed under: its first letter in capitals, or `#`
 // for a name that does not begin with one.
 let letterOf = (name: string): string => {
-  let first = String.toUpperCase(String.slice(name, 0, 1))
+  let first = String.toUpperCase(String.unsafeSlice(name, 0, 1))
   if first >= "A" && first <= "Z" { first } else { "#" }
 }
 

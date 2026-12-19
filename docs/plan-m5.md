@@ -408,7 +408,9 @@ diambil saat mesin lebih tenang dan perlu diambil ulang.
       ada di runtime, jadi panic untuk batas di tengah karakter tetap
       menunjuk baris pemanggil, dengan offset yang sudah diresolusi
       (`slice 0..2 cuts the character at byte 2` untuk `slice(0, -4)`).
-      Panic "out of bounds" dan "starts after it ends" hilang.
+      Panic "out of bounds" dan "starts after it ends" hilang. D344
+      memindahkan panic itu ke `String.unsafeSlice`; `String.slice`
+      mengembalikan `option`, `None` di tengah karakter.
     - **Test:** unit test runtime (offset byte non-ASCII, pad dengan
       karakter dua byte, pola kosong) dan e2e untuk semuanya.
     - **Penjaga (T81):** sama dengan T150: hanya `compile.hex.ms`
@@ -498,8 +500,8 @@ callback dan event.
       ditambahkan ke hitungan `bytes` di `HEX_STATS`, supaya tes bisa
       melihat bahwa slice tidak menyalin.
     - **Modul:** `length`, `get` (`option<int>`, 0–255 atau `None` di
-      luar rentang), `slice` (panik kalau di luar buffer atau mundur,
-      pesannya seperti `String.slice`), `concat`, `fromString`,
+      luar rentang), `unsafeGet` (panic di luar rentang, D344), `slice`
+      (berbagi buffer; di luar rentang dijepit), `concat`, `fromString`,
       `toString` (`result<string, string>`, pesan
       `invalid UTF-8 at byte N`), `fromArray`, dan `toArray`.
     - **Builder:** `Bytes.Builder.withCapacity`, `push`, dan `append`

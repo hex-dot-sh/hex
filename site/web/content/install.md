@@ -1,17 +1,47 @@
 # Install Hex
 
-Hex is not released yet. For now it is built from a checkout of its
-repository, on macOS or Linux; Windows comes later.
+```bash
+curl -fsSL https://hex.sh/install.sh | sh
+```
 
-## What you need
+That is [install.sh](/install.sh). It recognises macOS and Linux, on arm64
+and x86-64, downloads the build for that machine, checks its SHA-256, and
+copies `hex` and its runtime to `~/.hex/bin`. It changes nothing in your
+shell. It prints the line to add to `~/.zshrc`, which puts `~/.hex/bin` in
+front of `PATH`:
+
+```bash
+export PATH="$HOME/.hex/bin:$PATH"
+hex --version
+```
+
+A C compiler (`cc`) is what `hex build` uses to link programs. On macOS,
+`xcode-select --install`. On Linux, install `gcc` (Debian and Ubuntu:
+`build-essential`). `zig` is only for `hex build --target`.
+
+A particular version:
+
+```bash
+curl -fsSL https://hex.sh/install.sh | sh -s -- --version 0.1.0
+```
+
+Run the same command again to put a newer release in place of the old one.
+Remove Hex with `rm -rf ~/.hex`.
+
+Hex is not released yet, so that download has nothing to fetch. Until a
+release is published, build Hex from a checkout of its repository.
+
+## Build from a checkout
+
+On macOS or Linux. Windows comes later.
+
+### What you need
 
 - **Rust**, from [rustup](https://rustup.rs): the repository names its
   toolchain, so `cargo` picks the right one.
 - **A C compiler** (`cc`): `hex build` uses it to link programs.
 - **LLVM 19**, for release builds: `brew install llvm@19` on macOS. Debug
   builds use Cranelift and need no LLVM.
-
-## Build and install
 
 From the root of the checkout:
 
@@ -21,13 +51,8 @@ scripts/install.sh
 
 It builds `hex` and its runtime with `cargo build --release` and copies
 both to `~/.hex/bin`, with the commit it was built from in
-`~/.hex/bin/VERSION`. It changes nothing in your shell: it prints the line
-to add to `~/.zshrc`, which puts `~/.hex/bin` in front of `PATH`.
-
-```bash
-export PATH="$HOME/.hex/bin:$PATH"
-hex --version
-```
+`~/.hex/bin/VERSION`. It changes nothing in your shell: it prints the same
+`PATH` line as the release installer.
 
 ## Your first program
 

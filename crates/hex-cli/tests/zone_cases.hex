@@ -11,13 +11,13 @@ let shown = (d: Date.t, z: Date.zone): string => {
 }
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
-  let text = Fs.readText(args[0])->Result.mapError(e => Error.make(`${e}`))?
+  let text = Fs.readText(args->Array.unsafeGet(0))->Result.mapError(e => Error.make(`${e}`))?
   let mut checked = 0
   for line in text->String.split("\n") {
     if line != "" && !(line->String.startsWith("#")) {
       let fields = line->String.split("\t")
-      let name = fields[0]
-      let ms = fields[1]->Int.parse->Option.getOr(0)
+      let name = fields->Array.unsafeGet(0)
+      let ms = fields->Array.unsafeGet(1)->Int.parse->Option.getOr(0)
       let d = Date.fromTime(ms)
       let text = switch Date.toLocaleString(d, ~timeZone=name) {
       | Ok(s) => s
@@ -27,11 +27,11 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
       | Ok(z) => shown(d, z)
       | Error(e) => `${e}`
       }
-      if text == fields[2] && parts == fields[3] {
+      if text == fields->Array.unsafeGet(2) && parts == fields->Array.unsafeGet(3) {
         Console.log(`ok ${name} ${ms}`)
       } else {
         Console.log(
-          `differs ${name} ${ms}: node ${fields[2]} | ${fields[3]}, hex ${text} | ${parts}`,
+          `differs ${name} ${ms}: node ${fields->Array.unsafeGet(2)} | ${fields->Array.unsafeGet(3)}, hex ${text} | ${parts}`,
         )
       }
       checked = checked + 1

@@ -1,6 +1,19 @@
 // Test (stdlib §7, D42, D48, D49, T76): the checks of `hex test`. See
 // `hex-runtime/src/test.rs` for the runner and its report.
 
+/***
+The checks of `hex test`. A test is a function named `test...` in a
+`.test.hex` file. `equal` compares two values and stops the test when they
+differ, `error` records a failure and goes on, and `golden` compares a text
+with a file in `testdata`.
+
+## Examples
+
+```hex ignore
+let testAdds = () => Test.equal(1 + 1, 2)
+```
+*/
+
 /**
 `equal(got, want)` checks that `got` equals `want`. If not, it prints both with the place of the call, and stops the test.
 

@@ -1,0 +1,9 @@
+/** A note. */
+@deriving(Query.Table)
+@name("notes")
+pub type note = {
+  @primary @autoIncrement id: int,
+  @maxLength(80) title: string,
+  body: string,
+  @defaultNow added: Date.t,
+}

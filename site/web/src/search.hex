@@ -36,7 +36,7 @@ let shortened = (text: string): string =>
   if String.length(text) <= limit {
     text
   } else {
-    let cut = String.slice(text, 0, limit)
+    let cut = String.unsafeSlice(text, 0, limit)
     let words = String.split(cut, " ")
     let kept = if Array.length(words) > 1 {
       words->Array.slice(0, Array.length(words) - 1)
@@ -123,6 +123,57 @@ pub let ofBooks = (books: array<Spec.book>): array<entry> => {
   }
   found
 }
+
+/**
+An entry for each page of `content/` and each `##` under it: `lesson` for a
+page of the tour or of the project (its `parent` says which), `guide` for a
+guide, and `section` for a heading.
+*/
+pub let ofContent = (
+  groups: array<(Content.group, array<Content.page>)>,
+): array<entry> => {
+  let mut found = []
+  for (group, pages) in groups {
+    for p in pages {
+      let address = Http.href(Links.page(group, p.slug))
+      found
+      ->Array.push(
+        {
+          kind: if group == Content.Guides { "guide" } else { "lesson" },
+          name: p.title,
+          parent: Some(Content.label(group)),
+          itemKind: None,
+          signature: None,
+          summary: None,
+          url: address,
+        },
+      )
+      for section in p.entries {
+        found
+        ->Array.push(
+          {
+            kind: "section",
+            name: section.title,
+            parent: Some(p.title),
+            itemKind: None,
+            signature: None,
+            summary: None,
+            url: `${address}#${section.id}`,
+          },
+        )
+      }
+    }
+  }
+  found
+}
+
+/** All of the entries of the spec, the lessons and guides, and the library. */
+pub let all = (
+  books: array<Spec.book>,
+  groups: array<(Content.group, array<Content.page>)>,
+  api: Api.t,
+): array<entry> =>
+  Array.concat(ofBooks(books), Array.concat(ofContent(groups), ofLibrary(api)))
 
 /** All of the entries: the spec first, then the library. */
 pub let entries = (books: array<Spec.book>, api: Api.t): array<entry> =>

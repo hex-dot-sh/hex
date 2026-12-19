@@ -2,6 +2,18 @@
 // the names follow its `String` methods on a one-character string, and the
 // categories are Unicode's, as Rust's `char` reads them.
 
+/***
+Functions on `char`, one Unicode character: its code point, its case, and what
+kind of character it is.
+
+## Examples
+
+```hex
+Char.isDigit('7') == true
+Char.toUpperCase('a') == 'A'
+```
+*/
+
 /**
 `codePoint(c)` returns the code point of `c` (`codePointAt(0)` in JS).
 

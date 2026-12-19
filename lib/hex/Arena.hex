@@ -2,6 +2,18 @@
 // request-shaped work, freed in one step. Each request `Http.serve`
 // answers runs in one already. See `hex-runtime/src/arena.rs`.
 
+/***
+Memory that is freed in one step. `scope` runs a function whose values live in
+one arena, and releases the arena when the function returns. `Http.serve`
+already runs each request in one, so a server seldom calls this.
+
+## Examples
+
+```hex
+Arena.scope(() => [1, 2, 3]->Array.length) == 3
+```
+*/
+
 // What `scope` holds while `f` runs. Releasing it ends the arena, also
 // when `f` panics and the guard is released as it unwinds.
 type guard = Guard(() => unit)

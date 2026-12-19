@@ -201,7 +201,7 @@ fn Shared.again() -> unit {
   if v0 {
     v1: obj = str1
     on panic dec v1
-    panic v1 at 56:5
+    panic v1 at 70:5
   } else {
     v4: unit = ()
     return v4

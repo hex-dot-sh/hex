@@ -168,9 +168,9 @@ Masih di sini (2026-11-14):
 | D310 | diputuskan | cache compile workspace menyimpan entri lama (T262, D291 (b)): batas ukuran, siapa yang membuang, dan apakah paket tunggal ikut; sesuai usulan (Damaera, 2026-12-02), dibuat di T262 |
 | D311 | diputuskan | cakupan M7 (`docs/plan-m7.md`, draf): deriving tingkat 1, `Validate` dan `Env.load`, kontrak route, pustaka test halaman, perubahan bahasa kecil (D260 (C), D276 (C)) dan replikasi Turso; deriving dulu; M7 sebelum v0.1; `examples/m7/` (Damaera, 2026-12-02); belum: rencananya disetujui |
 | D312 | diputuskan | replikasi di atas Turso: fase di M7, bukan M8 (Damaera, 2026-12-02); bentuknya diputuskan di fase itu |
-| D313 | diputuskan | WASM untuk playground: tidak ada playground dulu, tanpa tugas (Damaera, 2026-12-02); bentuk, cakupan dan letak tidak dijawab; parser dan type checker di wasm terukur 0,45 MB brotli, tetapi belum ada yang menjalankan program; `/play` dan tautan Play ikut dibuang (LRN4 batal, LRN3 tanpa Play; D304 dan D306 (a) diubah) |
+| D313 | diputuskan | WASM untuk playground: tidak ada playground dulu, tanpa tugas (Damaera, 2026-12-02); bentuk, cakupan dan letak tidak dijawab; parser dan type checker di wasm terukur 0,45 MB brotli, tetapi belum ada yang menjalankan program; `/play` dan tautan Play ikut dibuang (LRN4 batal, LRN3 tanpa Play; D304 dan D306 (a) diubah). Dibuka lagi D352 (2026-12-13): playground ada |
 | D314 | diputuskan | dukungan editor diterbitkan: fase di M7 (F7b, T437–T442); Marketplace VS Code, Open VSX, tree-sitter (Zed, Neovim, Helix) dan Linguist; terbit begitu siap, tidak menunggu rilis publik (Damaera, 2026-12-02); `hex lsp` tetap bagian `hex` |
-| D315 | diputuskan | rilis publik (`docs/plan-release.md`, draf): hanya v0.1, sesudah M7, tanpa pratinjau; repo dibuka di GitHub, binary dari CI di GitHub Releases; skrip install, Homebrew tap dan `hex upgrade`; registry statis di hex.sh yang hanya diisi dari repo ini (Damaera, 2026-12-02); belum: nama dan domain, pemilik dan waktu repo dibuka, host situs, notarisasi, libc Linux |
+| D315 | diputuskan | rilis publik (`docs/plan-release.md`, draf): hanya v0.1, sesudah M7, tanpa pratinjau; repo dibuka di GitHub, binary dari CI di GitHub Releases; skrip install, Homebrew tap dan `hex upgrade`; registry statis di hex.sh yang hanya diisi dari repo ini (Damaera, 2026-12-02); nama dan domain dijawab D353; belum: pemilik dan waktu repo dibuka, host situs, notarisasi, libc Linux |
 | D322 | diputuskan | tambahan pada draf M7 sebelum dimulai: tujuh usulan dari temuan dogfooding dan penerimaan M6 masuk draf sebagai keputusan terbuka, dengan tiga perbaikan cara kerja (Damaera, 2026-12-04); bentuknya di D323–D327, dijawab 2026-12-04 (T443) |
 | D324 | diputuskan | (a), Damaera 2026-12-04; membaca `Html.t` dari luar stdlib: pandangan baca publik, pertanyaan sempit, penjalan pohon, atau tetap tertutup (M7, T420 dan T445) |
 | D325 | diputuskan | (a), Damaera 2026-12-04; string beberapa baris: template string boleh melintasi baris, mengubah D23 (M7, T446) |
@@ -188,12 +188,21 @@ Masih di sini (2026-11-14):
 | D339 | diputuskan | Damaera 2026-12-11, sesuai usulan; tipe error `Env.load` (T418): `Unreadable` atau `Invalid` dengan nama variabel, `Show` satu baris per error |
 | D340 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; `Formal` sesudah pemakai nyata pertama (F7 `docs/plan-formal.md`): perubahan nyata di contoh `order`, run hijau tanpa keluaran test, `~expect`, `~neverAccepted`, `~column`, aturan langkah diterima sebagai pola di skill; `~x=?v` dan run setiap keadaan ditunda |
 | D341 | diputuskan | Damaera 2026-12-11; `Http.Request.formAs` (T419): teks kosong berarti tidak ada, seperti `Env.load`; nama berulang memakai yang pertama |
+| D342 | diputuskan | Damaera 2026-12-12, semua sesuai usulan; model desain Hex yang diperiksa `Formal` (`docs/plan-model.md`): `models/<nama>/`, gerbang e2e di `cargo test`, kepala file runtime menyebut modelnya, bug dari model menjadi tugas `MD`, model replikasi (MD4) sebelum T432 |
+| D343 | diputuskan | Damaera 2026-12-12; `a[i]` mengembalikan `option`; `Array.unsafeGet` dan `a[i] = v` panic |
+| D344 | diputuskan | Damaera 2026-12-12; `String.slice` dan `Array.with` mengembalikan `option`, yang panic adalah `unsafeSlice` dan `unsafeWith`; `Bytes.unsafeGet` panic; `checkedPow`, `checkedAbs`, `checkedShiftLeft`, `checkedShiftRight` |
 | D345 | diputuskan | (a), Damaera 2026-12-12; `` \` `` dan `\$` sebagai escape di template string saja (T446) |
 | D346 | diputuskan | Damaera 2026-12-12, sesuai usulan; `Fs.embedText` dan `Fs.embedBytes`, 16 MiB per file (D326, T447) |
 | D347 | diputuskan | Damaera 2026-12-16, sesuai usulan; atribut `Validate` memberi `{check, bound}`, `self.moduleName` untuk nama komponen, `jsonschema` sebagai dev-dependency test (D330, T427) |
 | D348 | diputuskan | Damaera 2026-12-19, sesuai usulan; rincian `Turso.Writer` yang tidak dijawab spec (T432, D334): `tls?: Tls.context` dan `keep?: int` sebagai field opsional; error `connect` sebagai `Sql.Connection`; file `app.db-replication/`; usulan sudah dipakai di T432 |
 | D349 | diputuskan | Damaera 2026-12-19, sesuai usulan; rincian `Turso.Replica` yang tidak dijawab spec (T433, D334): `tls?: Turso.trust` (`{ca?, servername?}`, seperti `Tls.connect`); tempat replica di tabel `hex_replication` filenya; replica tanpa file dan tanpa penulis adalah `Error`, dengan file ia buka dan menyusul nanti; field opsional `migrated` di `Sql.t` untuk `Query.migrate`; usulan sudah dipakai di T433 |
 | D350 | diputuskan | Damaera 2026-12-19, sesuai usulan; rincian posisi dan status replikasi Turso (T434, D334 (g), (h)): posisi adalah id penulis, generasi dan offset log, bukan `commit_ts`; teksnya `<id>.<generasi>.<offset>`; `waitFor` gagal sebagai `Sql.Connection`; `Turso.status` dengan peran `Writing` atau `Following`; fungsi `Turso` sampai ke runtime lewat pernyataan `PRAGMA hex_...` yang dicegat; usulan sudah dipakai di T434 |
+| D351 | diputuskan | Damaera 2026-12-12, sesuai usulan; Learn (LRN1): bagian tour = subfolder `NN-bagian/` dengan `index.md` (nama dari `#`), halaman `/guides` membuka panduan, `/guides` di bawah Library di header |
+| D352 | diputuskan | playground ada (Damaera, 2026-12-13; mengubah D313): (a1) layanan Run memanggil `hex`, (b1) program, error compile, paket, dan ekspresi doc, (c1) tugas di rencana Learn; `Http.serve` di-build dan tidak dijalankan |
+| D353 | diputuskan | nama tetap Hex, domain `hex.sh` dimiliki; pemasangan `curl -fsSL https://hex.sh/install.sh \| sh` (Damaera, 2026-12-13). Menutup pertanyaan nama di overview dan sisa "apakah domain dimiliki" di D251 dan D315 |
+| D354 | diputuskan | Damaera 2026-12-16, sesuai usulan; Learn: pembaca dianggap sudah bisa satu bahasa (tanpa jalur dari nol); urutan tour mengikuti tour Gleam (dasar, fungsi dan alur, data, koleksi), bukan lagi manual ReScript; halaman `from-<bahasa>` di `content/guides/` (JS/TS dulu, Rust dan Go menyusul) ditaut dari `/learn` |
+| D355 | diputuskan | LRN25: langkah proyek menandai baris yang berubah, padahal sejak D352 file langkah adalah editor Run (`textarea`), yang barisnya tidak bisa disorot. Usulan: (a) satu baris keterangan di atas editor ("New file" atau "New: lines 12-18"), dihitung renderer dari versi langkah sebelumnya |
+| D356 | diputuskan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
 | D362 | diputuskan | Damaera 2026-12-19, sesuai usulan; replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai |
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 
@@ -388,7 +397,9 @@ Masih di sini (2026-11-14):
     dari belakang), dan `slice` memotong rentang yang keluar batas tanpa
     panic. `String.slice` tetap panic kalau batasnya jatuh di tengah
     karakter (offset byte, D13). Ini mengubah D12, yang memutuskan panic
-    di luar batas.
+    di luar batas. D344 mengubah yang ini: `String.slice` mengembalikan
+    `option` (`None` di tengah karakter) dan `String.unsafeSlice` yang
+    panic.
   - (b) Tetap panic di luar batas, tanpa indeks negatif.
   - **Usulan:** (a).
 
@@ -580,7 +591,7 @@ Masih di sini (2026-11-14):
       `unshift`, `sort(xs, cmp)`, `reverse`, `fill`.
     - Mengembalikan baru:
       - `toSorted(xs, cmp)` (pengganti `sort` ✓ dan `sortBy` ✓),
-        `toReversed`, `with(xs, i, v)`.
+        `toReversed`, `with(xs, i, v)` (D344: `option`; `unsafeWith` panic).
       - `concat` ✓, `slice`, `flat`, `flatMap`, `join` ✓.
     - Menelusuri: `map` ✓, `filter` ✓, `forEach` ✓,
       `reduce(xs, init, f)` ✓, `reduceRight`, `mapWithIndex`,
@@ -11199,6 +11210,8 @@ Masih di sini (2026-11-14):
   (c) (Damaera, 2026-12-02). Dibuat di LRN1, LRN3. **Diubah D313
   (2026-12-02):** tanpa Play di header dan tanpa alamat `/play`; header
   menjadi Learn, Language, Library, dan `/docs` menaut ketiganya.
+  **Diubah lagi D352 (2026-12-13):** Play kembali ke header, dan `/play`
+  adalah halaman program.
 
 ## [2026-12-02] D305. Pelajaran dan panduan sebagai Markdown yang contohnya dijalankan (LRN0, D288 (d1))
 - **Konteks:** D288 (d1) menaruh prosa di `site/web/content/` sebagai
@@ -11257,6 +11270,8 @@ Masih di sini (2026-11-14):
   sekarang (LRN4); (b) dan (c) saat T311 dimulai. D215 ikut diputuskan.
   **Diubah D313 (2026-12-02):** (a) dibatalkan, tidak ada halaman
   `/play` dan LRN4 batal; tanda pada contoh yang dicek (D305 (d)) tetap.
+  **Diubah lagi D352 (2026-12-13):** playground ada, lewat `hex` di
+  server, bukan WASM; `/play` adalah program yang dijalankan.
 
 ## [2026-12-02] D307. Dokumentasi stdlib lengkap dan panduan per area (LRN0, DOC20)
 - **Konteks:** `doc.json` (2026-12-02): 63 modul `std`, hanya 2 dengan
@@ -11548,7 +11563,9 @@ Masih di sini (2026-11-14):
   dibuang. LRN4 batal, LRN3 membuat header tanpa Play, dan D304 serta
   D306 (a) diubah menurut itu (`docs/plan-learn.md`). Belum ada kode
   untuk keduanya, jadi tidak ada yang dihapus dari `site/web`.
-- **Status:** diputuskan (Damaera, 2026-12-02): ditunda, tanpa tugas
+- **Status:** diputuskan (Damaera, 2026-12-02): ditunda, tanpa tugas.
+  **Dibuka lagi D352 (2026-12-13):** playground ada, dan contoh di setiap
+  halaman bisa dijalankan pembaca. Bentuk mesin tetap ditanya di sana.
 
 ## [2026-12-02] D314. Menerbitkan dukungan editor: ekstensi VS Code, sintaks dan `hex lsp`
 - **Konteks:** Damaera (2026-12-02): tambah penerbitan `hex lsp`,
@@ -13372,6 +13389,121 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   sesuai usulan.
 - **Status:** diputuskan (Damaera, 2026-12-11). Dibangun di T419
 
+## [2026-12-11] D342. Model desain Hex yang diperiksa `Formal` (`docs/plan-model.md`)
+- **Konteks:** Damaera (2026-12-11): Hex perlu formal verification, dan
+  yang diperiksa adalah desainnya, dengan `Formal` dan `hex` yang sudah
+  terpasang. Sketsa `sketch/shared-lock/` (belum di-commit) memodelkan
+  kunci sel `Shared` (D321) dan menemukan wakeup yang hilang saat waiter
+  yang dibangunkan dengan `FREED` dibatalkan bersamaan (angka dan jejak di
+  `docs/plan-model.md`, "Titik awal"). Spec dan `docs/plan-formal.md` tidak
+  menyebut model desain Hex sendiri; `docs/plan-formal.md` hanya untuk
+  aturan produk program Hex. Daftar model dan tugasnya ada di
+  `docs/plan-model.md` (draf); yang di bawah adalah yang perlu diputuskan.
+- **(a) Letak model.**
+  - (1) `models/<nama>/` di akar repo, satu paket Hex per model,
+    seperti `examples/formal/`.
+  - (2) Di samping kodenya: `crates/hex-runtime/models/<nama>/`. Model
+    komponen (D149) dan migration tidak masuk runtime, jadi letaknya
+    terbelah.
+  - (3) `docs/models/`, sebagai dokumen.
+  - **Usulan:** (1): satu tempat untuk semua desain, dan gerbangnya satu.
+- **(b) Gerbang.**
+  - (1) Test e2e `crates/hex-cli/tests/models.rs` menjalankan `hex test`
+    di setiap model dengan `hex` hasil build, bagian `cargo test`, seperti
+    `formal.rs` untuk `examples/formal/`. Sketsa: 2 detik untuk tiga run.
+  - (2) Skrip sendiri (seperti `bench/check.sh`), dijalankan di akhir fase.
+  - **Usulan:** (1). Model yang ternyata lambat diberi `~maxDepth` di
+    gerbang dan run penuhnya di skrip, dengan persetujuan (aturan keras 2
+    skill `hex-formal`).
+- **(c) Menjaga model tetap sama dengan kode.**
+  - (1) Kepala file runtime yang dimodelkan menyebut modelnya, dan aturan
+    kerja: tugas yang mengubah fungsi yang dimodelkan mengubah modelnya
+    dulu.
+  - (2) (1), ditambah test yang gagal kalau file yang dimodelkan berubah
+    sesudah commit terakhir modelnya. Gagal juga untuk perubahan yang
+    tidak menyentuh desainnya.
+  - **Usulan:** (1).
+- **(d) Bug yang ditemukan model.**
+  - (1) Menjadi tugas di `docs/plan-model.md`, di fase modelnya, dengan
+    jejaknya. Model "seperti ditulis" tetap ada dengan `~expect` (D340
+    (c), FV35; sebelum FV35 ada, lewat `Formal.problems` di fungsi
+    `test...`) sampai perbaikannya masuk, lalu dibuang.
+  - (2) Menjadi butir R di rencana milestone yang sedang berjalan.
+    `docs/plan-m7.md` tidak punya bagian "Perbaikan di luar fase".
+  - **Usulan:** (1).
+- **(e) Awalan tugas.** `MD` (model desain); `FV`, `DOC`, `LRN`, `WEB`, `R`
+  dan `B` sudah dipakai.
+- **(f) Urutan, dan replikasi.** T432–T434 (`docs/plan-m7.md` F7, D334)
+  belum dimulai.
+  - (1) F1 (kunci `Shared` dan perbaikannya), lalu F2 (model replikasi)
+    sebelum T432, lalu F3; T432 menunggu MD4.
+  - (2) F2 tidak menahan T432; modelnya ditulis bersamaan.
+  - **Usulan:** (1): mengubah desain replikasi sebelum kodenya paling
+    murah, dan D334 penuh dengan aturan yang bisa dipatahkan urutan
+    (posisi dalam transaksi yang sama, checkpoint ditahan selama
+    menyalin, frame penulis lain).
+- **Yang harus diubah kalau diputuskan:** `docs/plan-model.md` (status);
+  `docs/plan-m7.md` F7 (catatan bahwa T432 menunggu MD4, kalau (f) (1));
+  `docs/roadmap.md` (rencana ini disebut, seperti `docs/plan-formal.md`).
+- **Keputusan (Damaera, 2026-12-12):** semua sesuai usulan: (a) (1),
+  `models/<nama>/` di akar repo; (b) (1), test e2e `models.rs` di `cargo
+  test`; (c) (1), kepala file runtime menyebut modelnya, dan tugas yang
+  mengubah desain mengubah modelnya dulu; (d) (1), bug dari model menjadi
+  tugas di `docs/plan-model.md`; (e) awalan `MD`; (f) (1), F1, lalu F2
+  sebelum T432, lalu F3.
+- **Status:** diputuskan (Damaera, 2026-12-12). Dibangun di
+  `docs/plan-model.md` (MD2 dan seterusnya).
+
+## [2026-12-12] D343. `a[i]` mengembalikan `option`; baca yang panic adalah `unsafeGet`
+- **Konteks:** reference §7 dan §14: `a[i]` panic di luar batas, `Array.get`
+  dan `Array.at` mengembalikan `option`. Pemakai ingin bentuk yang sering
+  ditulis tidak panic. Panic tetap untuk bug, yaitu indeks yang diklaim ada.
+- **Opsi:**
+  - (a) **`a[i]` adalah `option`.** Negatif dan di luar panjang adalah
+    `None`, sama dengan `Array.get` (bukan `at`: negatif tidak dihitung dari
+    belakang). `Array.unsafeGet(xs, i)` mengembalikan elemen dan panic kalau
+    `i` bukan indeks, yaitu perilaku `a[i]` yang lama. `a[i] = v` tetap
+    panic: penulisan menamai slot yang harus ada, dan tidak ada `option`
+    yang bisa dikembalikan; panic terjadi sebelum nilai dikeluarkan dari
+    tempatnya (R6).
+  - (b) `a[i]` dan `a[i] = v` sama-sama `option` atau tidak panic. Penulisan
+    yang di luar batas tidak punya hasil yang jujur selain diam-diam tidak
+    menulis.
+  - (c) Tetap panic, dan pemakai memakai `Array.get`.
+- **Usulan:** (a).
+- **Keputusan:** (a). `a[i]` mengembalikan `option`. `Array.unsafeGet` dan
+  `a[i] = v` panic di luar batas. Indeks yang menjadi tempat (kiri `=`, atau
+  argumen `@inout`) tetap bertipe elemen. `unsafeGet` diturunkan di tempat
+  pemanggilan, jadi penghapusan pemeriksaan batas (T203) dan penjumlahan
+  atomik `Shared.update` tetap berlaku.
+- **Status:** diputuskan (Damaera, 2026-12-12).
+
+## [2026-12-12] D344. `slice` dan `with` mengembalikan `option`; yang panic bernama `unsafe`
+- **Konteks:** D343 membuat baca `a[i]` menjadi `option` dan menyisakan panic
+  pada `Array.unsafeGet`. Beberapa operasi lain masih panic pada data yang
+  sah untuk tidak ada: `String.slice` di tengah karakter, `Array.with` di
+  luar array, dan `Bytes` yang byte-nya diambil tanpa `option`. `pow`,
+  `abs` pada `minValue`, dan shift di luar lebar sudah punya pola
+  `checkedAdd`: hasilnya `option`, dan operator atau fungsi yang lama
+  tetap panic.
+- **Opsi:**
+  - (a) **Pasangan `unsafe` untuk yang bentuknya ambil bagian, `checked`
+    untuk bilangan.** `String.slice` mengembalikan `option<string>`,
+    `None` kalau batas memotong karakter; `String.unsafeSlice` panic di
+    sana (perilaku `slice` yang lama). `Array.with` mengembalikan
+    `option<array<'a>>`, `None` di luar array; `Array.unsafeWith` panic.
+    `Bytes.get` tetap `option`; `Bytes.unsafeGet` panic di luar. `pow`,
+    `abs`, `shiftLeft` dan `shiftRight` tetap panic; `checkedPow`,
+    `checkedAbs`, `checkedShiftLeft` dan `checkedShiftRight` mengembalikan
+    `option`. Kontrak yang salah (ukuran `chunk`, radix, rute HTTP) tetap
+    panic: tidak ada nilai yang jujur untuk dikembalikan.
+  - (b) Semua fungsi yang panic diganti namanya menjadi `unsafe`, termasuk
+    kontrak yang salah.
+  - (c) `slice` dan `with` tetap panic.
+- **Usulan:** (a).
+- **Keputusan:** (a).
+- **Status:** diputuskan (Damaera, 2026-12-12).
+
 ## [2026-12-12] D345. Backtick dan `${` sebagai teks di template string (T446, D325)
 - **Konteks:** D325 (a) membolehkan template string melintasi baris,
   "seperti ReScript dan JS". Spec (reference §2) hanya punya escape `\n`,
@@ -13628,6 +13760,337 @@ dengan pemeriksa tulisan tangan; yang di bawah adalah yang kurang.
   pernyataan yang dicegat; tidak terlihat di API.
 - **Status:** diputuskan (Damaera, 2026-12-19), sesuai usulan. Usulan
   (1) dan (b)–(e) sudah dipakai di T434.
+
+## [2026-12-11] D351. Bagian di kolom samping Learn dan halaman pembuka panduan (LRN1, D304, D305)
+- **Konteks:** `docs/plan-learn.md` mengelompokkan 24 pelajaran menjadi tiga
+  bagian ("Kelompok menjadi bagian di kolom samping"), tetapi D305 (a) hanya
+  menamai file `content/learn/NN-slug.md`: tidak ada tempat untuk nama
+  bagian. D304 (b) juga tidak menyebut halaman yang membuka panduan
+  (`/guides` tanpa `:area`), sedangkan `/learn` dan `/learn/project` ada.
+  LRN1 dibangun tanpa keduanya: kolom samping tour datar (judul tiap
+  pelajaran) dan panduan hanya punya `/guides/:area`, dengan kolom samping
+  daftar panduan.
+- **Pertanyaan dan opsi:**
+  - (a) **Nama bagian:** (a1) subfolder: `content/learn/01-basics/01-hello.md`;
+    nomor folder mengurutkan bagian, nomor file mengurutkan pelajaran di
+    dalamnya, nama bagian dari nama folder (`basics` jadi "Basics") atau
+    dari file `content/learn/01-basics/index.md`; alamat tetap
+    `/learn/hello`; (a2) satu file `content/learn/parts.md` berisi daftar
+    `## Nama bagian` dan di bawahnya slug pelajarannya; (a3) tetap datar,
+    bagian hanya ada di halaman `/learn` sebagai judul `##` di sekitar
+    daftar (ditulis tangan di kode).
+  - (b) **Panduan:** (b1) `/guides` membuka panduan dengan daftar enam
+    area, kalimat pembuka dari kode; (b2) tidak ada halaman itu: panduan
+    ditaut dari `/docs` (LRN3) dan dari halaman modul yang bersangkutan;
+    kolom samping tiap panduan sudah mendaftar yang lain.
+- **Usulan:** (a1) dengan nama bagian dari judul `#` file `index.md` di
+  folder itu, karena memakai aturan penomoran yang sama dan tanpa sintaks
+  baru; (b1), karena `/docs` (LRN3) perlu satu tautan ke panduan dan
+  `/learn` serta `/learn/project` sudah punya halaman pembuka.
+- **Status:** diputuskan, Damaera 2026-12-12 ("Setuju"): (a1) dengan nama
+  dari `index.md`, (b1), dan `/guides` di bawah Library di header. Nomor ini
+  mungkin diganti saat merge, karena cabang M7 dan Formal juga mengambil
+  nomor.
+
+## [2026-12-13] D352. Playground ada, dan contoh di setiap halaman bisa dijalankan (mengubah D313)
+- **Konteks:** D313 (2026-12-02) menunda playground. Tidak ada `/play`,
+  tidak ada tautan Play, dan bentuk mesin tidak dijawab: compile di
+  server lalu wasm di browser, interpreter di browser, atau gabungan.
+  Keduanya masih butuh mesin eksekusi yang belum ada. Pengukuran hari
+  itu: parser dan type checker di wasm 0,45 MB brotli, tetapi
+  `Console.log` tidak mencetak apa-apa, dan `hex-runtime` tidak
+  di-build untuk wasm32 (`ring`, SQLite, stack task lewat `mmap`).
+  D305 menandai contoh yang lolos test dengan "Checked when the site
+  is built". Pembaca tidak menjalankannya.
+  Damaera (2026-12-13): berubah pikiran. Harus ada playground bahasa.
+  Setiap contoh di Learn dan di halaman lain harus bisa dijalankan
+  pembaca.
+  Yang ada di situs sekarang:
+  - Pelajaran (`content/learn/`): pagar `hex` adalah program utuh.
+    `learn_examples` mem-build dan menjalankannya; keluarannya pagar
+    `text` berikutnya. Pagar `hex ignore` tidak dijalankan. Ada yang
+    memang gagal compile (pelajaran Types), ada yang satu file dari
+    paket dua file (Modules), ada yang `Http.serve` dan tidak selesai
+    (A web server).
+  - Proyek (`content/project/`): pagar `hex file=...` merakit paket.
+    `learn_project` mem-build, mengetes, dan menjalankannya.
+  - Panduan, beranda (`samples/`), dan contoh di doc comment stdlib
+    (`/std`): contoh doc comment berupa ekspresi (`compare(1, 2) == -1`),
+    dijalankan `hex test`, dan bukan program `main`.
+  - Situs di-prerender (`Http.prerender`) dan belum di-host (D251).
+- **Yang sudah diputuskan (2026-12-13):** ada playground. Contoh di
+  Learn, proyek, panduan, beranda, buku bahasa, dan referensi modul
+  bisa dijalankan dari halamannya.
+- **Pertanyaan dan opsi:**
+  - (a) **Mesin.**
+    - (a1) Layanan Run memanggil `hex` yang sama dengan yang
+      di-install: `hex build`, lalu binary-nya, dan mengembalikan
+      keluaran serta pesan error. Halaman tetap hasil prerender; satu
+      layanan menerima kode. Sandbox (waktu, memori, tanpa jaringan)
+      wajib sebelum situs dibuka ke internet. Selama situs hanya jalan
+      di mesin ini, batas waktu dan memori cukup. `Task`, `Fs`,
+      `Http`, `Sqlite`, dan paket beberapa file jalan dengan semantik
+      yang sama dengan binary native.
+    - (a2) Semuanya di browser, seperti D313 (a2): parser, type
+      checker, dan interpreter IR sebagai wasm. Situs tetap statis.
+      Mesin eksekusinya belum ada. `Task`, `Fs`, `Http`, dan `Sqlite`
+      tidak jalan.
+    - (a3) Type checker di browser untuk error saat mengetik, dan Run
+      lewat (a1).
+  - (b) **Apa yang tombol Run kerjakan.**
+    - (b1) Program satu file (pagar `hex`), contoh yang gagal compile
+      (pagar `hex ignore` yang errornya adalah isi pelajaran), paket
+      beberapa file (pagar `file=` dan pelajaran modul), dan ekspresi
+      di doc comment (dibungkus program yang mencetak hasilnya). Blok
+      boleh diedit sebelum Run. Halaman `/play` untuk program kosong,
+      dan Play kembali ke header. `Http.serve` yang tidak selesai
+      tidak di-Run; halaman tetap menunjukkan transkripnya, dan bagian
+      yang selesai tetap lewat `Http.test`.
+    - (b2) Seperti (b1), dan `Http.serve` juga jalan: layanan memberi
+      URL sementara yang hidup beberapa puluh detik.
+    - (b3) Hanya program satu file yang lolos build. Sisanya tetap
+      label "Checked when the site is built".
+  - (c) **Letak pekerjaan.**
+    - (c1) Tugas baru di `docs/plan-learn.md`, dikerjakan sekarang.
+      Menyentuh `site/web` dan satu layanan Run. Tidak menunggu M8
+      atau T311.
+    - (c2) Rencana terpisah sesudah M7, seperti usulan D313 (c1).
+- **Usulan:** (a1), (b1), (c1). (a1) karena contoh yang harus jalan
+  meliputi `Task`, `Fs`, `Http`, dan `Sqlite`, dan `hex` yang ada
+  sudah menjalankannya di `learn_examples`. (b1) karena `Http.serve`
+  tidak mengembalikan keluaran; pelajaran itu sudah memakai
+  `Http.test` untuk bagian yang selesai. (c1) karena tombolnya ada di
+  situs yang sedang dikerjakan, dan sandbox publik mengikuti host
+  (D251).
+- **Yang harus diubah kalau diputuskan:** `docs/plan-learn.md` (LRN4
+  hidup lagi, header Play, tombol Run di setiap contoh). D304, D306,
+  dan D313 dicatat diubah oleh keputusan ini. Bagian "dijalankan
+  pembaca" di D215 ikut.
+- **Status:** diputuskan, Damaera 2026-12-13 ("Kerjakan itu"): (a1),
+  (b1), (c1). `Http.serve` di-build dan tidak dijalankan; langkah proyek
+  yang memuatnya tetap menjalankan `hex test` bila ada test. Batas:
+  sumber 64 KB, 16 file, keluaran 32 KB, build 20 detik, jalan 3 detik
+  (jalan dinaikkan ke 10 detik, Damaera 2026-12-18: jalan pertama binary
+  baru di macOS bisa 4,7 detik saat mesin sibuk).
+  Sandbox publik menyusul host (D251). D304 dan D306 (a) berubah: Play
+  kembali ke header, dan `/play` adalah halaman program. Nomor ini
+  mungkin diganti saat merge, karena cabang M7 dan Formal juga mengambil
+  nomor.
+  Diperjelas Damaera 2026-12-13 ("Tiap halaman ada code nya, harus bisa
+  di run"): pagar `rescript` di buku bahasa, program di `/install`, dan
+  program di beranda ikut tombol Run. `hex ignore` juga, termasuk yang
+  tanpa `main` dan yang memanggil `Http.serve` (tetap di-build dan tidak
+  dijalankan). Cuplikan tanpa `pub let main` dibungkus seperti ekspresi
+  doc; `type` dan item modul lain ditaruh di luar `main`.
+
+## [2026-12-13] D353. Nama Hex, domain hex.sh, dan URL pemasangan
+- **Konteks:** Overview masih menanyakan apakah nama Hex dan domain
+  hex.sh dipertahankan (bentrok dengan hex.pm milik Elixir, dan `.hex`
+  untuk berkas Intel HEX). D251 dan D315 mencatat bahwa belum diketahui
+  apakah domain itu dimiliki. REL0 di `docs/plan-release.md` menahan
+  alamat pemasangan pada jawaban itu. Damaera (2026-12-13): "kita ada
+  domain hex.sh", dan minta URL pemasangan.
+- **Opsi:**
+  - (a) Nama tetap Hex, domain hex.sh. URL
+    `curl -fsSL https://hex.sh/install.sh | sh`, skripnya
+    `site/web/public/install.sh`.
+  - (b) Nama atau domain lain.
+- **Usulan:** (a). Nama sudah dipakai di seluruh spec dan situs; domain
+  yang dimiliki menghapus pertanyaan yang menahan REL0.
+- **Keputusan (Damaera, 2026-12-13):** (a). Nama tetap Hex. Domain
+  hex.sh dimiliki. Pemasangan publik adalah
+  `curl -fsSL https://hex.sh/install.sh | sh`. Skripnya mengenali macOS
+  dan Linux (arm64 dan x86-64), membaca daftar rilis teks di
+  `https://hex.sh/releases/latest` (baris `version`, lalu
+  `<target> <sha256> <url>`), memeriksa SHA-256, dan menyalin `hex`
+  serta runtime ke `~/.hex/bin`. Tidak mengubah file shell. Belum ada
+  rilis, jadi perintah itu belum mengunduh apa pun; `/install` tetap
+  menjelaskan build dari checkout. `scripts/install.sh` tetap untuk
+  yang bekerja di repo ini.
+- **Yang berubah:** pertanyaan nama di overview dihapus. D251 (domain
+  dimiliki) dan D315 (nama dan domain) tertutup untuk bagian itu.
+  Pemilik repo, vendor host, dan pertanyaan REL0 yang lain tetap
+  terbuka.
+- **Status:** diputuskan (Damaera, 2026-12-13). Skrip dan halamannya
+  dibuat; uji Docker dan arsip sungguhan tetap di REL11.
+
+## [2026-12-16] D354. Learn untuk pembaca yang sudah bisa satu bahasa: urutan dan halaman "Coming from" (LRN5, LRN6, D304)
+- **Konteks:** Tour (pelajaran 1–28) ditulis dalam urutan manual ReScript
+  (LRN5, LRN6; permintaan Damaera 2026-12-12). Review 2026-12-16
+  menemukan bahwa fungsi dan `switch` baru diajarkan di pelajaran 12 dan
+  13, padahal dipakai sejak Types (3), Variants (8) dan Option (9);
+  `option` dipakai sebelum pelajarannya; 23 kalimat "a later lesson"
+  menambal urutan itu. Manual ReScript adalah referensi untuk orang yang
+  sudah bisa JS, bukan tutorial. Damaera (2026-12-16): pembaca Hex
+  hampir pasti bukan pemula; usul pilihan jalur menurut bahasa asal.
+- **Opsi:**
+  - (a) Tour terpisah per bahasa asal (JS, Rust, Go, dari nol).
+  - (b) Satu tour untuk orang yang sudah bisa memprogram, ditambah satu
+    halaman pendek per bahasa asal: tabel padanan, yang berbeda, dan
+    pelajaran mana yang dibaca atau dilewati.
+  - Urutan tour: (u1) tetap manual ReScript, (u2) tour Gleam, (u3) Tour
+    of Go, (u4) Rust Book.
+- **Usulan:** (b) dan (u2). (a) melipatgandakan isi yang harus tetap
+  benar, dan sebagian besar isinya sama. Gleam paling mirip bentuk
+  bahasanya (data tidak berubah, variant, pattern matching, `result`,
+  pipe), dan turnya untuk orang yang sudah bisa memprogram. Rust Book
+  dibangun di sekitar ownership; Tour of Go di sekitar pointer, method
+  dan interface.
+- **Keputusan (Damaera, 2026-12-16):** (b) dan (u2), "setuju semuanya".
+  - Tidak ada jalur dari nol. `/learn` bilang tour untuk orang yang
+    sudah bisa bahasa lain.
+  - Bagian tour: Basics (Hello, Values, Types, Numbers and booleans,
+    Strings), Functions and flow (Functions, The pipe, Choices and
+    loops), Data (Tuples, Records, Variants, Option, Results and errors,
+    Pattern matching), Collections (Arrays, Maps and sets, Changing
+    data), Bigger code dan At the same time tetap. Dua simpangan dari
+    Gleam: Pattern matching sesudah Variants dan Records, dan Arrays
+    sesudah Functions.
+  - Halaman bahasa asal adalah panduan `content/guides/from-<bahasa>.md`
+    (`/guides/from-javascript`). `/learn` menaut setiap panduan yang
+    slug-nya berawalan `from-`. JS/TS dulu; Rust dan Go sesudah
+    bentuknya dibaca Damaera.
+  - Alamat pelajaran tidak berubah (`/learn/<slug>`); hanya nomor file
+    dan folder bagian.
+- **Status:** diputuskan (Damaera, 2026-12-16). Tugasnya LRN22 dan
+  LRN23 di `docs/plan-learn.md`; LRN24 (Rust, Go) menunggu.
+
+## [2026-12-16] D355. Langkah proyek menandai baris yang berubah, sesudah file langkah menjadi editor (LRN25, D305, D352)
+
+**Pertanyaan.** LRN25 ditulis sebagai "renderer menyorot baris baru" di
+pagar `file=` langkah proyek. Sejak D352 pagar itu adalah editor Run,
+sebuah `textarea`: barisnya tidak bisa diberi warna, dan isinya boleh
+diubah pembaca. Bagaimana pembaca tahu bagian mana yang baru?
+
+**Opsi.**
+- (a) Satu baris keterangan di atas editor, dihitung renderer dari versi
+  file itu di langkah sebelumnya: "New file", atau "New: lines 12-18".
+  Tanpa skrip dan tanpa CSS baru; sumber tetap salinan persis (D305).
+- (b) Tanda di tepi kiri editor untuk baris baru. Perlu lapisan di atas
+  `textarea` dan skrip; tandanya salah begitu pembaca mengetik.
+- (c) Di langkah proyek, file yang berubah ditampilkan sebagai kode
+  berwarna dengan baris baru disorot, dan tombol Run membuka editornya.
+  Paling jelas dibaca, tetapi mengubah bentuk Run di halaman proyek.
+- (d) Tidak dikerjakan; LRN25 dicoret.
+
+**Usulan.** (a): murah, benar selama sumbernya benar, dan tidak
+menyentuh Run. (c) kalau sorotan baris dianggap perlu.
+
+**Keputusan.** (a): satu baris keterangan di atas editor, "New file" atau
+"Changed: lines 9-15, 20"; langkah pertama tanpa keterangan.
+
+**Status.** Diputuskan (Damaera, 2026-12-17); dikerjakan di LRN25. Nomor D
+bisa berubah saat merge.
+
+## [2026-12-16] D356. Paket contoh yang dicek tetapi tidak bisa di-Run: pagar `check=<id>` (LRN26, D305, D352)
+
+**Pertanyaan.** Pelajaran "Code in Rust" butuh paket dengan crate Rust
+(`[native]`). D305 melarang contoh yang tidak di-build. Run (D352) hanya
+menerima `.hex`, `.toml` dan `.sql`, dan tidak pantas menjalankan cargo
+dari halaman web (lama, dan `build.rs` serta proc macro menjalankan kode
+apa saja saat build).
+
+**Opsi.**
+- (a) Pagar `check=<id> file=<path>` di tempat `run=<id>`: `learn_examples`
+  mem-build paketnya dan mencocokkan keluarannya persis seperti `run=`,
+  halaman menampilkannya sebagai kode berwarna dengan nama file dan
+  "Checked when the site is built", tanpa editor dan tanpa Run. Pagar
+  `rust` hanya boleh dengan `check=`.
+- (b) Run diajari mem-build Rust. Ditolak: alasan di atas.
+- (c) Paketnya di `examples/` dengan test sendiri, dan pelajaran menyalin
+  filenya (seperti proyek). Lebih banyak mesin untuk satu pelajaran.
+
+**Keputusan.** (a).
+
+**Status.** Diputuskan (Damaera, 2026-12-17); dikerjakan di LRN26. Nomor D
+bisa berubah saat merge.
+
+## [2026-12-18] D360. Tiga kalimat reference yang tidak cocok dengan compiler, dan overview (review Learn)
+
+**Konteks.** Tiap pelajaran Learn sekarang menaut bab reference-nya, jadi
+pembaca sampai ke kalimat yang bertentangan dengan yang baru ia jalankan.
+Yang dilakukan compiler dicek dengan program (`hex` dari `main`,
+`f4b569d`).
+
+**Pertanyaan.**
+1. *Field `option` di JSON.* Reference §7 (baris 265): "a plain `option`
+   field is sent as `null`". §8 (baris 372, D335): "a field of an `option`
+   type is like an optional field: its key is left out when `None`".
+   Compiler: `{a: 1, c: None}` dengan `c: option<string>` menjadi
+   `{"a":1}`; `{"a":1}` dan `{"a":1,"c":null}` keduanya terbaca sebagai
+   `c: None`; `None` yang bukan field tetap `null` (`[1,null]`).
+2. *Derive buatan pengguna.* Reference §8 "Custom deriving" (baris 467),
+   dan baris `Fields`, `Constructors` dan `Type` di stdlib.md (49–50),
+   masih bertanda "not built yet". Pelajaran 26 menjalankan `derive Trait
+   for record` dan `for variant`, dan `learn_examples` mem-build-nya.
+3. *Template string lebih dari satu baris.* Reference §2 (baris 53): "a
+   template string may span lines". Compiler menolaknya ("expected a new
+   line after this statement").
+4. *Overview.* `/docs` menyebut overview "the short version", tetapi
+   isinya naskah desain dengan nomor keputusan dan catatan "not built
+   yet".
+
+**Opsi.**
+- 1: (a) §7 mengikuti §8 dan compiler: kunci dihilangkan. (b) compiler
+  mengikuti §7.
+- 2: (a) buang "not built yet" dari yang sudah jalan; sesi M7 yang tahu
+  bagian mana yang benar-benar belum. (b) biarkan sampai M7 diterima.
+- 3: (a) compiler dibuat menerima template banyak baris (tugas lexer).
+  (b) §2 dikoreksi: template satu baris, baris baru ditulis `\n`.
+- 4: (a) kalimat di `/docs` diganti ("the design, with its reasons").
+  (b) overview ditulis ulang sebagai ringkasan. (c) dibiarkan.
+
+**Usulan.** 1 (a): D335 lebih baru dan compiler sudah begitu; satu
+kalimat di §7. 2 (a), dikerjakan sesi M7. 3 (a) kalau murah, karena
+spec dan JavaScript sama-sama membolehkannya; kalau tidak, (b) sampai
+dikerjakan. 4 (a): satu kalimat di `site/web/src/pages.hex`, bisa
+dikerjakan sesi Learn.
+
+**Keputusan.** Semua usulan (Damaera, 2026-12-18): 1 (a), 2 (a), 3 (a)
+kalau murah dan (b) kalau tidak, 4 (a).
+
+**Status.** Diputuskan. 4 selesai (`Pages.docs`: "has the design, and the
+reasons for it"). 1 selesai (reference §7, 2026-12-18). 2 dan 3 belum
+dikerjakan: 2 untuk sesi M7, 3 (a) tugas lexer, 3 (b) satu kalimat di
+reference §2.
+
+## [2026-12-18] D361. Deploy hex.sh: dilayani binary Hex, dari GitHub (mengubah D251; REL17, DOC15)
+
+**Konteks.** D251: situs terbit bersama rilis publik, dengan satu skrip
+dari mesin ini; vendor belum dipilih. Usulan REL0/REL17: GitHub Pages
+dengan `dist/`. Damaera (2026-12-18) meminta rencana deploy sekarang,
+dari GitHub, dan menolak hosting statis: situsnya program Hex, jadi
+program itu yang melayani. Rinciannya di `docs/plan-deploy.md`.
+
+**Pertanyaan dan opsi.**
+- (a) Yang melayani: binary `web`, atau `dist/` statis.
+- (b) Host: Fly.io (TLS di proxy, satu image untuk dua aplikasi), atau
+  VPS sendiri (`Http.serve(~tls)` atau proxy di depan).
+- (c) Organisasi dan nama repo di GitHub, dan publik atau privat saat
+  pertama didorong. Publik butuh REL6 (lisensi) dan REL7 (pemeriksaan
+  riwayat git) lebih dulu.
+- (d) `POST /run` menjalankan kode pengunjung, dan batasnya sekarang
+  bukan sandbox. Ikut di peluncuran pertama, atau menyusul sesudah
+  aplikasi Run yang terisolasi ada.
+- (e) Terbit sekarang, sebelum v0.1, atau tetap bersama rilis (D251).
+  Kalau sekarang, `/install` masih berkata belum dirilis.
+
+**Usulan.** (b) Fly.io. (c) organisasi, privat dulu sampai REL6 dan
+REL7 selesai. (d) menyusul. (e) sekarang, dengan `/install` apa adanya.
+
+- (f) Pemasangan: `install.sh` bekerja saat situs terbit, atau
+  `/install` tetap berkata belum dirilis sampai v0.1. Yang pertama
+  berarti binary pratinjau sebelum M7 diterima, dan mengubah D315 (a)
+  ("hanya v0.1, sesudah M7; tanpa pratinjau").
+- (g) Kalau (f) ya: nama versinya dan apa yang dijanjikan. Usulan:
+  `0.1.0-pre.N`, ditandai pratinjau, "belum stabil".
+
+**Keputusan.** (a): binary `web`. (f): pemasangan ikut ("Installnya
+juga"). Keduanya Damaera, 2026-12-18. Dengan (f), (e) terjawab
+sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
+
+**Status.** (a) dan (f) diputuskan; (b), (c), (d), (e) dan (g) terbuka
+(DEP0). Nomor D bisa berubah saat merge.
 
 ## [2026-12-18] D362. Replica Turso di mesin yang tidur dan bangun (D349 (c), D350)
 - **Nomor:** ditulis sebagai D351 di branch `m7-f3`; diganti D362 saat

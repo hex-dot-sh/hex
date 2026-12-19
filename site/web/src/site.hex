@@ -78,7 +78,7 @@ let renderNotFound = (
 
 /**
 Writes the pages into `outDir`, then `public/` beside them. Each spec file
-and `doc.json` are read once, and a file that cannot be read, a `doc.json` of
+and `doc.json` are read once, as are the Markdown files of `content/`, and a file that cannot be read, a `doc.json` of
 another version, two chapters with one address, a link between the spec files
 that goes nowhere, a link in a page to an address or an `#id` that no page
 has, and an id that a page has twice, all stop the build before anything is
@@ -94,12 +94,21 @@ pub let build = (
   | Ok(books) => books
   | Error(message) => return Error(Error.make(message))
   }
+  let content = switch Content.loadAll(Content.root) {
+  | Ok(content) => content
+  | Error(message) => return Error(Error.make(message))
+  }
   let api = switch Api.load(sources.docJson) {
   | Ok(api) => api
   | Error(message) => return Error(Error.make(message))
   }
-  let app = App.routes(sources, Spec.loaded(books), Api.loaded(api))
-  let paths = App.paths(books, api)
+  let app = App.routes(
+    sources,
+    Spec.loaded(books),
+    Api.loaded(api),
+    ~content=Content.loaded(content),
+  )
+  let paths = App.paths(books, api, ~content=content)
   let pages = switch render(app, paths) {
   | Ok(pages) => pages
   | Error(message) => return Error(Error.make(message))
@@ -114,8 +123,9 @@ pub let build = (
   }
   // The index of the search is written with the pages, and each address in
   // it is checked as a link is.
-  let found = Search.entries(
+  let found = Search.all(
     [books.overview, books.reference, books.stdlib],
+    Content.grouped(content),
     api,
   )
   let addresses = found->Array.map(e => {

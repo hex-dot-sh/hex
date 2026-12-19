@@ -210,7 +210,7 @@ let testSpecPage = () => {
   }
   Test.golden("Order.spec", page)
   let label = (a: action) => {
-    let name = `${a}`->String.split("(")[0]
+    let name = `${a}`->String.split("(")->Array.unsafeGet(0)
     `${name} (${Actor.kind(actor(a))})`
   }
   Test.golden("Order.diagram", Formal.diagram(report, ~label))

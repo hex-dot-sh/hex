@@ -4,6 +4,19 @@
 // functions (`get`, `getAll`, `entries`, `keys`, `values`) see only text
 // fields; `getFile`, `getAllFiles` and `files` see the files.
 
+/***
+The fields of a form, as JavaScript's `FormData`: text fields and uploaded
+files. `Http.Request.formData` reads one from a request.
+
+## Examples
+
+```hex
+let f = Form.fromEntries([("a", "1"), ("b", "2"), ("a", "3")])
+Form.get(f, "a") == Some("1")
+Form.get(f, "c") == None
+```
+*/
+
 /**
 Where a file's contents are: in memory, or in a temporary file that the
 server removes once the request's answer is written (D205). `formData`
@@ -247,6 +260,9 @@ pub let getAll = (f: t, name: string): array<string> =>
 let f = Form.fromEntries([("a", "1"), ("b", "2"), ("a", "3")])
 Form.has(f, "b") == true
 Form.has(f, "c") == false
+let file = Form.makeFile("doc", Bytes.fromString("hi"), ~filename="a.txt")
+let uploaded = Form.fromEntries([])->Form.appendFile(file)
+Form.has(uploaded, "doc") == true
 ```
 */
 pub let has = (f: t, name: string): bool => {

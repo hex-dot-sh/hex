@@ -161,7 +161,9 @@ fn type_argument_counts() {
 
 #[test]
 fn indexing_errors() {
-    insta::assert_snapshot!(dump("let a = 5[0]\nlet xs = [1, 2]\nlet b = xs[\"0\"]\n"));
+    insta::assert_snapshot!(dump(
+        "let a = 5[0]\nlet xs = [1, 2]\nlet b = xs[\"0\"]\nlet n: int = xs[0]\n"
+    ));
 }
 
 #[test]
@@ -838,7 +840,7 @@ let allowed = () => {
   xs->Array.forEach(x => total = total + x)
   xs->Array.sort((a, b) => {
     calls = calls + 1
-    compare(a + xs[0], b + xs[0])
+    compare(a + xs->Array.unsafeGet(0), b + xs->Array.unsafeGet(0))
   })
   xs->Array.forEach(x => xs->Array.push(x))
   let mut fs = []

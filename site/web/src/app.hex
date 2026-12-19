@@ -34,22 +34,70 @@ let chapterPage = (
   }
 }
 
+// The page of a lesson, a step or a guide: its text links the names of the
+// library, as a chapter does.
+let contentPage = (
+  loadContent: Content.loader,
+  loadApi: Api.loader,
+  group: Content.group,
+  slug: string,
+) => {
+  let api = loadApi()?
+  let pages = loadContent(group)?
+  // Everything under Learn has one side column: the lessons, the steps, and
+  // the guides for readers of another language.
+  let around = if group != Content.Guides || String.startsWith(slug, "from-") {
+    Some(
+      Pages.learnSide(
+        loadContent(Content.Learn)?,
+        loadContent(Content.Project)?,
+        loadContent(Content.Guides)?,
+      ),
+    )
+  } else {
+    None
+  }
+  // A guide stands among the guides of its kind: an area of the library, or
+  // a language the reader comes from.
+  let beside = if group != Content.Guides {
+    pages
+  } else if String.startsWith(slug, "from-") {
+    Pages.fromGuides(pages)
+  } else {
+    Pages.areaGuides(pages)
+  }
+  switch Content.find(pages, slug) {
+  | Some(found) => page(Pages.contentPage(api, group, beside, found, ~around))
+  | None => notFound()
+  }
+}
+
+/**
+The routes. `content` is where the lessons, the steps and the guides come
+from: the files of `content/` on every call unless a build gives pages it
+has read.
+*/
 pub let routes = (
   _sources: Sources.t,
   load: Spec.loader,
   loadApi: Api.loader,
+  ~content: Content.loader=Content.reader(Content.root),
 ): Http.router<string> => {
-  let handle = (_req: Http.request, route: Routes.t) =>
+  let handle = (req: Http.request, route: Routes.t) =>
     switch route {
     | Routes.Home => page(Landing.page())
     | Routes.Install =>
       switch Fs.readText(Pages.installFile) {
       | Ok(markdown) => page(Pages.install(markdown))
       | Error(why) =>
-        Error(`cannot read ${Pages.installFile} (${why}); it is the text of /install`)
+        Error(
+          `cannot read ${Pages.installFile} (${why}); it is the text of /install`,
+        )
       }
     | Routes.Docs => page(Pages.home())
     | Routes.Design => page(Design.page())
+    | Routes.Play => page(Play.page())
+    | Routes.Run => Play.answer(req)
     | Routes.Stylesheet => Ok(Stylesheet.response())
     | Routes.Overview => bookPage(load, loadApi, Spec.Overview)
     | Routes.OverviewChapter({chapter: slug}) =>
@@ -68,11 +116,39 @@ pub let routes = (
       let api = loadApi()?
       page(Listing.page(api))
     }
+    | Routes.Learn => {
+      let lessons = content(Content.Learn)?
+      let steps = content(Content.Project)?
+      let guides = content(Content.Guides)?
+      page(Pages.learn(lessons, steps, guides))
+    }
+    | Routes.Lesson({lesson: slug}) =>
+      contentPage(content, loadApi, Content.Learn, slug)
+    | Routes.Project => {
+      let lessons = content(Content.Learn)?
+      let steps = content(Content.Project)?
+      let guides = content(Content.Guides)?
+      page(
+        Pages.project(
+          steps,
+          ~around=Some(Pages.learnSide(lessons, steps, guides)),
+        ),
+      )
+    }
+    | Routes.ProjectStep({step: slug}) =>
+      contentPage(content, loadApi, Content.Project, slug)
+    | Routes.Guides => page(Pages.guides(content(Content.Guides)?))
+    | Routes.Guide({area: slug}) =>
+      contentPage(content, loadApi, Content.Guides, slug)
     | Routes.SearchJson => {
       let api = loadApi()?
       let mut books = []
       for kind in Spec.kinds() { books->Array.push(load(kind)?) }
-      Ok(Http.json(Search.json(Search.entries(books, api))))
+      let mut pages = []
+      for group in Content.groups() {
+        pages->Array.push((group, content(group)?))
+      }
+      Ok(Http.json(Search.json(Search.all(books, pages, api))))
     }
     | Routes.Std({name: name}) => {
       let api = loadApi()?
@@ -96,11 +172,32 @@ let bookRoutes = (book: Spec.book): array<Routes.t> =>
     book.chapters->Array.map(c => Links.chapter(book.kind, c.slug)),
   )
 
+// The routes of the pages of `content/`: those that open the tour and the
+// project, then each page.
+let contentRoutes = (all: Content.all): array<Routes.t> =>
+  Array.concat(
+    [Routes.Learn, Routes.Project, Routes.Guides],
+    Array.concat(
+      Array.concat(
+        all.learn->Array.map(p => Links.page(Content.Learn, p.slug)),
+        all.project->Array.map(p => Links.page(Content.Project, p.slug)),
+      ),
+      all.guides->Array.map(p => Links.page(Content.Guides, p.slug)),
+    ),
+  )
+
 /** Every page the build writes, as the address of its route. `search.json` is not one: it is a file of data. */
-pub let paths = (books: Spec.books, api: Api.t): array<string> => {
+pub let paths = (
+  books: Spec.books,
+  api: Api.t,
+  ~content: Content.all=Content.none(),
+): array<string> => {
   let routes: array<Routes.t> = Array.concat(
     Array.concat(
-      [Routes.Home, Routes.Docs, Routes.Install, Routes.Design],
+      Array.concat(
+        [Routes.Home, Routes.Docs, Routes.Install, Routes.Design, Routes.Play],
+        contentRoutes(content),
+      ),
       Array.concat(
         bookRoutes(books.overview),
         Array.concat(bookRoutes(books.reference), bookRoutes(books.stdlib)),

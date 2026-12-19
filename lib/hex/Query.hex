@@ -13,6 +13,20 @@
 // migrations of `migrations/<name>/` in its value, which `migrate` runs
 // (T228).
 
+/***
+Queries with types. A table is a record with `@deriving(Query.Table)`.
+`filter`, `sortBy` and `map` take functions on its rows, which the compiler
+turns into SQL when the program is built, so a wrong column or type does not
+build. `all`, `first` and `run` run a query on a `Sql.t`, and `migrate` runs
+the migrations of a schema.
+
+## Examples
+
+```hex ignore
+let adults = users->Query.filter(u => u.age >= 18 && u.name != None)
+```
+*/
+
 // A query a query value was built on (T181), from the one just inside to
 // the innermost: its number and its parameters. Its text goes where the
 // text of the query around it has `\u{1}`.
@@ -82,7 +96,20 @@ let row: userInsert = {email: "ana@example.com"}
 ```
 */
 pub trait Table = {
-  /** `table()` returns the table of the type. */
+  /**
+  `table()` returns the table of the type. The type comes from an
+  annotation.
+
+  ## Examples
+
+  ```hex ignore
+  @deriving(Query.Table)
+  @name("users")
+  type user = {@primary @uuid id: string, @unique email: string}
+
+  let everyone: Query.query<user> = Query.Table.table()
+  ```
+  */
   let table: () => query<self>
 }
 
@@ -109,12 +136,12 @@ let framesOn = (
 // counted after `offset` others.
 let numbered = (text: string, offset: int): string => {
   let parts = text->String.split("\u{2}")
-  let mut out = parts[0]
+  let mut out = parts->Array.unsafeGet(0)
   let mut i = 1
   while i < Array.length(parts) {
-    let piece = parts[i]->String.split("\u{3}")
-    let n = Int.parse(piece[0])->Option.getOr(0) + offset
-    out = `${out}${Int.toString(n)}${piece[1]}`
+    let piece = parts->Array.unsafeGet(i)->String.split("\u{3}")
+    let n = Int.parse(piece->Array.unsafeGet(0))->Option.getOr(0) + offset
+    out = `${out}${Int.toString(n)}${piece->Array.unsafeGet(1)}`
     i = i + 1
   }
   out
@@ -147,7 +174,7 @@ let textOf = (
   let mut inner = ""
   let mut i = Array.length(texts) - 1
   while i >= 0 {
-    inner = texts[i]->String.replace("\u{1}", inner)
+    inner = texts->Array.unsafeGet(i)->String.replace("\u{1}", inner)
     i = i - 1
   }
   Ok((text->String.replace("\u{1}", inner), args))

@@ -2,6 +2,17 @@
 // system's resolver, as a blocking call, so `/etc/hosts` and the
 // system's settings apply.
 
+/***
+Name lookup, as Node's `dns.lookup`, through the system's resolver, so
+`/etc/hosts` and the system's settings apply.
+
+## Examples
+
+```hex ignore
+Dns.lookup("localhost")->Result.isOk == true
+```
+*/
+
 /** An address `Dns.lookup` found; `family` is 4 or 6. */
 pub type lookupAddress = {address: string, family: int}
 
@@ -17,17 +28,28 @@ resolver gives them, as Node's `dns.lookup(host, {all: true})`.
 
 ## Examples
 
-```hex ignore
-Dns.lookupAll("localhost")->Result.isOk == true
+```hex
+switch Dns.lookupAll("127.0.0.1") {
+| Ok(all) =>
+  switch all[0] {
+  | Some(a) => a.address == "127.0.0.1" && a.family == 4
+  | None => false
+  }
+| Error(_) => false
+}
+switch Dns.lookupAll("no such host") {
+| Error(e) => Net.code(e) == "ENOTFOUND"
+| Ok(_) => false
+}
 ```
 */
-pub let lookupAll = (host: string): result<array<lookupAddress>, Net.netError> => {
+pub let lookupAll = (
+  host: string,
+): result<array<lookupAddress>, Net.netError> => {
   let found = lookupRaw(host)
   let code = status()
   if cancelled() { stop() }
-  if code != 0 {
-    return Error(Net.failure(code, problem()))
-  }
+  if code != 0 { return Error(Net.failure(code, problem())) }
   Ok(found->Array.map(a => {address: a, family: Net.addressOf(a, 0).family}))
 }
 
@@ -37,8 +59,19 @@ pub let lookupAll = (host: string): result<array<lookupAddress>, Net.netError> =
 
 ## Examples
 
-```hex ignore
-Dns.lookup("localhost")->Result.isOk == true
+```hex
+switch Dns.lookup("localhost") {
+| Ok(a) => a.family == 4 || a.family == 6
+| Error(_) => false
+}
+switch Dns.lookup("127.0.0.1") {
+| Ok(a) => a.address == "127.0.0.1"
+| Error(_) => false
+}
+switch Dns.lookup("no such host") {
+| Error(e) => Net.code(e) == "ENOTFOUND"
+| Ok(_) => false
+}
 ```
 */
 pub let lookup = (host: string): result<lookupAddress, Net.netError> => {

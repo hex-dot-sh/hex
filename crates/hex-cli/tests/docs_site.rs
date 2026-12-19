@@ -207,6 +207,9 @@ fn assert_server_matches(dir: &Path, files: &[(String, String)]) {
             Some("json") => "application/json",
             Some("css") => "text/css",
             Some("js") => "javascript",
+            Some("svg") => "image/svg+xml",
+            // `Http.static` has no shell type, so `install.sh` is octets.
+            Some("sh") => "application/octet-stream",
             other => panic!("{name}: a file of a kind this test does not know: {other:?}"),
         };
         assert!(kind.contains(expected), "{path}: content-type {kind}");
@@ -423,6 +426,9 @@ fn docs_site_builds() {
         .find(|(name, _)| name == "reference/8-traits/index.html")
         .map(|(_, body)| body)
         .expect("a page for `## 8. Traits`");
+    // An example that can be run is an editor of Run (D352), over the same
+    // code in colour.
+    assert!(traits.contains("<textarea class=\"run-code\""), "{traits}");
     assert!(traits.contains("<span class=\"tok-keyword\">"), "{traits}");
     // The style sheet is written by the program, with `Html.Css` (WEB10):
     // Aurelle, and the colors of the classes of the highlighter.
@@ -585,8 +591,11 @@ fn docs_site_builds() {
     // The package's own tests pass. Some read `target/doc/doc.json`, written
     // above, and the others read the spec files copied beside the package:
     // the highlighter must keep whole every code block of both.
+    // The tests of Run (D352) build programs: `HEX` names the compiler,
+    // as no `target/` is above the copy.
     let tested = Command::new(env!("CARGO_BIN_EXE_hex"))
         .arg("test")
+        .env("HEX", env!("CARGO_BIN_EXE_hex"))
         .current_dir(&dir)
         .output()
         .unwrap();

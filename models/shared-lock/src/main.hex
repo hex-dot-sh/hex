@@ -1,0 +1,2 @@
+// This package is a model and its checks; `hex test` runs them.
+pub let main = () => ()

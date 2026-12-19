@@ -188,14 +188,38 @@ impl Builder<'_, '_> {
         array
     }
 
-    /// `value[index]`, which panics when the index is outside the array
-    /// (§7, D7).
+    /// `value[index]` returns `option`: `None` when `index` is outside the
+    /// array, including a negative one (D343). `Array.unsafeGet` and an
+    /// assignment `a[i] = v` panic there.
     pub(super) fn index(&mut self, expr: &Expr, value: &Expr, index: &Expr) -> VarId {
         let array = self.expr(value);
         let index = self.expr(index);
-        self.check_bounds(array, index, expr.span);
-        let ty = self.ty_at(expr.span);
-        self.let_(ty, Value::Element(array, index))
+        let option = self.type_at(expr.span);
+        let stored = self.ty_at(expr.span);
+        let array_ty = self.type_at(value.span);
+        let element_ty = self.cx.element_type(&array_ty).unwrap_or(Type::Error);
+        let element_stored = self.cx.ty(&element_ty, expr.span);
+        let len = self.let_(U64, Value::Length(array));
+        // A negative index is a large unsigned one, so one test covers both
+        // ends. Outside, the result is `None` and the element is not read.
+        let unsigned = self.let_(U64, Value::IntToInt(index));
+        let inside = self.let_(Ty::Bool, Value::Compare(CmpOp::Lt, unsigned, len));
+        let result = self.var(stored);
+        let (then, _) = self.nested(|s| {
+            let element = s.let_(element_stored, Value::Element(array, index));
+            let some = s.some_of(&option, element, expr.span);
+            s.push(Stmt::Assign(result, some));
+        });
+        let (else_, _) = self.nested(|s| {
+            let none = s.none_of(&option, expr.span);
+            s.push(Stmt::Assign(result, none));
+        });
+        self.push(Stmt::If {
+            cond: inside,
+            then,
+            else_,
+        });
+        result
     }
 
     /// Panics at `span` unless `index`, an `int`, is an index of `array`.

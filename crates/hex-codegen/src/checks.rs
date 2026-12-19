@@ -1,10 +1,10 @@
 //! Bounds checks that cannot fail (T203), for a `--release` build.
 //!
-//! `xs[i]` panics when `i` is no index of `xs` (§7, D7), so lowering tests
-//! it each time: it reads the length, and compares. In
+//! `Array.unsafeGet(xs, i)` panics when `i` is no index of `xs` (§7, D7),
+//! so lowering tests it each time: it reads the length, and compares. In
 //!
 //! ```text
-//! for i in 0 to Array.length(xs) - 1 { total = total + xs[i] }
+//! for i in 0 to Array.length(xs) - 1 { total = total + xs->Array.unsafeGet(i) }
 //! ```
 //!
 //! the test never fails, but LLVM cannot tell: it does not know that the

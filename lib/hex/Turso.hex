@@ -6,6 +6,18 @@
 // `Sql`'s, as `Sqlite` does. A program that does not name `Turso` carries
 // none of Turso's code.
 
+/***
+Turso, SQLite written again in Rust, for transactions that write at the same
+time. It is experimental, as Turso is in beta. `connect` gives a `Sql.t`, as
+`Sqlite.connect` does.
+
+## Examples
+
+```hex
+Turso.connect("sqlite::memory:")->Result.isOk == true
+```
+*/
+
 /** The mark of Turso's dialect in a database's type. */
 pub opaque type dialect = Dialect
 

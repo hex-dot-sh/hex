@@ -52,9 +52,9 @@ Hex has fixed-size numeric types, `bool`, `char`, immutable UTF-8 `string` and `
 - **Escapes:** `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}` work in char and string literals. In a template string, ``\` `` is a backtick and `\$` a dollar sign, so `` `a \` b \${c}` `` is the text ``a ` b ${c}`` (D345).
 - **Lines:** a template string may span lines, and its text is kept as written, line breaks and indentation included, as in JavaScript; a `"..."` string, and the code inside `${ }`, stay on one line. A backtick that is never closed is reported at the line that opens it, and `hex fmt` leaves the text inside unchanged (D325).
 - **Conversions:** widening is a total function (`Int.toFloat(n)`); narrowing returns `option` (`I32.fromInt(n)`).
-- **Overflow:** integer overflow panics in every build. `+%`, `-%` and `*%` wrap on purpose, and `Int.checkedAdd` returns `option`.
+- **Overflow:** integer overflow panics in every build. `+%`, `-%` and `*%` wrap on purpose. `Int.checkedAdd` and the other `checked` operations (`checkedSub`, `checkedMul`, `checkedDiv`, `checkedPow`, `checkedAbs`, `checkedShiftLeft`, `checkedShiftRight`) return `option`.
 - **Division:** integer `/` truncates toward zero, and dividing by zero panics. Floats follow IEEE 754, so `0.0 / 0.0` is NaN; for `==`, ordering and hashing, every NaN equals every other NaN, `0.0` equals `-0.0`, and NaN sorts after infinity (section 8).
-- **Strings:** there is no integer indexing; use `String.chars` to iterate and `String.slice` for byte ranges.
+- **Strings:** there is no integer indexing; use `String.chars` to iterate and `String.slice` for byte ranges. `String.slice` returns `option`, `None` when a bound falls inside a character; `String.unsafeSlice` returns the text and panics there.
 
 ## 3. Operators
 
@@ -135,7 +135,7 @@ let mut total = 0
 for x in scores { total = total + x }
 
 let mut items = loadItems()
-items[0] = {...items[0], done: true}
+items[0] = {...items->Array.unsafeGet(0), done: true}
 items->Array.push(newItem)
 
 let mut u = ada
@@ -262,7 +262,7 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
   3. when more than one is in scope, an error that names them (`` `Center` is a constructor of `align` and of `textAlign` ``) and suggests an annotation (`let x: align = Center`).
 
   The expected type is known from an annotation, a parameter of the function called, a record field whose type is known, the function's return type, the other side of a comparison, the elements before it in an array (or the array's expected type), the payload of a constructor whose own type is expected (`Some(Center)` where an `option<align>` is expected), and a `switch` over a value whose type is known, read from top to bottom. `let x = Center`, and a parameter without an annotation that is switched on at once, give none, so steps 2 and 3 decide. A module name chooses as always (`Display.None`). A `switch` that misses a constructor names its type beside it when the name belongs to more than one type in scope.
-- **In JSON,** an optional field that is `None` is left out entirely, while a plain `option` field is sent as `null`.
+- **In JSON,** an optional field that is `None` is left out entirely, and so is a field of an `option` type (D335). A `None` that is not a field, such as an item of an array, is sent as `null`.
 - **Field shorthand:** a field whose value is the variable of the same name is written once, in a record as in a pattern: `{email, name: form.name}` is `{email: email, name: form.name}`, and `let {name, id} = user` binds both fields. One name alone in braces is a block, as in ReScript: `{name}` is the value of `name`, so a record with one field is written `{name: name}`. In a pattern, `{name}` is that one field, as in `Circle({radius})`.
 
 | Type | Literal | Notes |
@@ -276,7 +276,7 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 - **Records** are nominal. The type is inferred from the fields used; annotate when two types share field names.
 - **Type spread:** `{...user, perms: array<string>}` copies the fields of another record type, with their `mut`, `?` and field attributes, into a new type. The new type is still nominal: an `admin` is not a `user`, and converting one into the other is an ordinary function. A field may appear only once, and an `opaque` type from another module cannot be spread.
 - **Variants** are nominal and closed; v0.1 has no polymorphic variants.
-- **Indexing:** `a[i]` panics when out of bounds, while `a->Array.get(i)` returns `option`, and `a->Array.at(-1)` counts from the end as in JavaScript.
+- **Indexing:** `a[i]` returns `option`, `None` when `i` is outside the array, and a negative `i` is outside it. `a->Array.get(i)` is the same, and `a->Array.at(-1)` counts from the end as in JavaScript. `a->Array.unsafeGet(i)` returns the element and panics when `i` is outside. `a[i] = v` writes that element and panics the same way: a write names a slot that is there.
 - **Layout:** small records and variants are stored unboxed, and `type rec` is required for recursive types.
 
 ## 8. Traits
@@ -600,7 +600,7 @@ let sum = (xs: array<int>) => xs->Array.reduce(0, (a, b) => a + b)
 
 let normalize = (mut v: array<float>) => {
   let len = v->Array.reduce(0.0, (acc, x) => acc + x * x)->Math.sqrt
-  for i in 0 to v->Array.length - 1 { v[i] = v[i] / len }
+  for i in 0 to v->Array.length - 1 { v[i] = v->Array.unsafeGet(i) / len }
   v
 }
 
@@ -880,7 +880,9 @@ Choices made for v0.1, with the main alternative to each.
 | Decision | Chosen here | Main alternative |
 | --- | --- | --- |
 | Integer overflow | Panics in every build | Wrap in release builds, as Rust does |
-| `a[i]` out of bounds | Panics | Returns `option`, as in ReScript 11 |
+| `a[i]` out of bounds | Returns `option`; `Array.unsafeGet` and `a[i] = v` panic | Panics on a read, as Rust's `[]` does |
+| `String.slice` inside a character | Returns `option`; `String.unsafeSlice` panics | Panics, as a byte offset that is not a boundary |
+| `Array.with` out of bounds | Returns `option`; `Array.unsafeWith` panics | Panics, as JavaScript throws `RangeError` |
 | Early exit | `return`, `?`, `let ... else`, `break` | No `return`; early errors written as `Error(e)?` |
 | Ad-hoc polymorphism | Small traits, without dyn or associated types | Built-in capabilities only |
 | Custom operators | None | User-defined operators |

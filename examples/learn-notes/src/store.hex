@@ -1,0 +1,20 @@
+/** Every note, the newest first. */
+pub let all = (db: Sql.t<'d>): result<array<Tables.note>, Sql.sqlError> =>
+  db->Query.all(Tables.notes->Query.sortBy(n => n.id, Query.Desc))
+
+/** Saves a note and gives it back, with its id. */
+pub let add = (
+  db: Sql.t<'d>,
+  title: string,
+  body: string,
+): result<Tables.note, Sql.sqlError> => {
+  let saved = db->Query.first(Query.insert(Tables.notes, {title, body}))?
+  saved->Option.okOr(Sql.Decode(`${title} was not saved`))
+}
+
+/** Removes the note with `id`; nothing happens when there is none. */
+pub let remove = (db: Sql.t<'d>, id: int): result<unit, Sql.sqlError> => {
+  let doomed = Tables.notes->Query.filter(n => n.id == id)->Query.delete
+  let _ = db->Query.run(doomed)?
+  Ok()
+}

@@ -114,13 +114,13 @@ Sudah diputuskan:
 | D251 | Situs di `hex.sh`, di-host saat rilis; deploy satu skrip dari mesin ini |
 | D113 | Windows ditunda |
 | D88, D127 | Program ditaut `cc`; target lain lewat `zig cc` dan `runtimes/` |
+| D353 | Nama tetap Hex; domain `hex.sh` dimiliki. Pemasangan: `curl -fsSL https://hex.sh/install.sh \| sh` |
 
 Belum diputuskan; ditulis ke `docs/decisions.md` (pertanyaan, opsi,
 usulan) di tugas yang disebut, dan ditanyakan sebelum tugas itu jalan:
 
 | Pertanyaan | Usulan awal | Tugas |
 | --- | --- | --- |
-| Nama dan domain: overview masih bertanya "Name: Hex, at hex.sh ... Keep both, or adjust?" (hex.pm milik Elixir, `.hex` dipakai Intel HEX); apakah `hex.sh` sudah dimiliki | Dijawab paling dulu: semua alamat, nama tap dan nama repo bergantung padanya | REL0 |
 | Pemilik repo di GitHub (akun pribadi atau organisasi), nama repo, dan kapan dibuka: begitu F2 siap, atau baru saat v0.1 | Organisasi; dibuka begitu F2 siap, supaya CI dan ekstensi (field `repository`) punya alamat, tanpa binary sampai v0.1 | REL0 |
 | Apakah `docs/` (rencana dan `decisions`, bahasa Indonesia) ikut terbuka apa adanya | Ikut, apa adanya; README berkata bahasanya | REL0 |
 | Vendor host situs, dan `hex.sh` atau subdomain (DOC15); deploy tetap dari mesin ini (D251) atau dari CI | GitHub Pages dengan domain sendiri, sesudah `dist/` dicoba di sana; deploy dari CI saat tag | REL0, REL17 |
@@ -261,6 +261,14 @@ dirinya; tidak ada jalur pencarian baru.
   tertukar. Test (Docker dan macOS, dengan server statis lokal sebagai
   host rilis): pasang baru, pasang ulang, checksum salah, arsitektur
   asing, unduhan terputus, tanpa `curl` (dengan `wget`); `shellcheck`.
+  Skripnya sudah ada di `site/web/public/install.sh` (D353), dilayani
+  sebagai `https://hex.sh/install.sh`. Daftar rilis adalah teks di
+  `$HEX_RELEASES_URL/latest` (bawaan `https://hex.sh/releases/latest`):
+  baris `version <versi>`, lalu `<target> <sha256> <url>` per target;
+  URL arsipnya nanti menunjuk GitHub Releases. Test macOS:
+  `cargo test -p hex-cli --test release_install`. Belum: uji Docker,
+  arsip sungguhan, dan nama `scripts/install.sh` yang tidak tertukar
+  dengan skrip unduhan.
 - [ ] **REL12: `hex upgrade`.** Spec dulu (overview, daftar perintah).
   `hex upgrade` (terbaru), `hex upgrade <versi>`, `hex upgrade --check`
   (hanya berkata ada versi baru; `hex` tidak pernah memeriksa sendiri

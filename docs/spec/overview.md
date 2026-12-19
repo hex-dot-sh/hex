@@ -206,8 +206,7 @@ The suite is run before every commit and blocks changes that slow any benchmark 
 
 ## Open questions
 
-Three design questions remain.
+Two design questions remain.
 
 - Traits: add associated types and trait objects (dyn) after v0.1?
 - Test fakes: should user modules get the same task-local override mechanism that stdlib io uses?
-- Name: Hex, at hex.sh. It overlaps with Elixir's Hex package manager (hex.pm); .hex files are otherwise used for Intel HEX firmware dumps. Keep both, or adjust?

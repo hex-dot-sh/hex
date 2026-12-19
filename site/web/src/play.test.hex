@@ -1,0 +1,12 @@
+let testEachLineHasANumber = () =>
+  Test.equal(Play.lineNumbers("a\nb\nc"), "1\n2\n3")
+
+let testTheEmptyLineAfterTheLastBreakHasNone = () => {
+  Test.equal(Play.lineNumbers("a\nb\n"), "1\n2")
+  Test.equal(Play.lineNumbers("a\n\n"), "1\n2")
+}
+
+let testAnEmptyProgramHasLineOne = () => {
+  Test.equal(Play.lineNumbers(""), "1")
+  Test.equal(Play.lineNumbers("\n"), "1")
+}

@@ -26,7 +26,7 @@ let build = (n: int, rounds: int): int => {
   let mut total = 0
   for _ in 1 to rounds {
     let xs = points(n)
-    total = total + Array.length(xs) + xs[n - 1].x
+    total = total + Array.length(xs) + xs->Array.unsafeGet(n - 1).x
   }
   total
 }
@@ -35,7 +35,7 @@ let read = (n: int, rounds: int): int => {
   let xs = points(n)
   let mut total = 0
   for _ in 1 to rounds {
-    for i in 0 to n - 1 { total = total + xs[i].x }
+    for i in 0 to n - 1 { total = total + xs->Array.unsafeGet(i).x }
   }
   total
 }
@@ -43,10 +43,10 @@ let read = (n: int, rounds: int): int => {
 let update = (n: int, rounds: int): int => {
   let mut xs = points(n)
   for _ in 1 to rounds {
-    for i in 0 to n - 1 { xs[i].y = (xs[i].y + xs[i].x) % 1000 }
+    for i in 0 to n - 1 { xs[i].y = (xs->Array.unsafeGet(i).y + xs->Array.unsafeGet(i).x) % 1000 }
   }
   let mut total = 0
-  for i in 0 to n - 1 { total = total + xs[i].y }
+  for i in 0 to n - 1 { total = total + xs->Array.unsafeGet(i).y }
   total
 }
 
@@ -57,7 +57,7 @@ let mapfilter = (n: int, rounds: int): int => {
     let ys = xs
       ->Array.map(p => {...p, x: p.x + round})
       ->Array.filter(p => p.x % 2 == 0)
-    total = total + Array.length(ys) + ys[0].x
+    total = total + Array.length(ys) + ys->Array.unsafeGet(0).x
   }
   total
 }
@@ -67,7 +67,7 @@ let sort = (n: int, rounds: int): int => {
   let mut total = 0
   for _ in 1 to rounds {
     let ys = xs->Array.toSorted((a, b) => compare(a.key, b.key))
-    total = total + ys[0].id + ys[n / 2].id + ys[n - 1].id
+    total = total + ys->Array.unsafeGet(0).id + ys->Array.unsafeGet(n / 2).id + ys->Array.unsafeGet(n - 1).id
   }
   total
 }
@@ -78,7 +78,7 @@ let strings = (n: int, rounds: int): int => {
   let mut total = 0
   for round in 1 to rounds {
     let ys = xs->Array.map(u => {...u, score: u.score + round})
-    for i in 0 to n - 1 { total = total + String.length(ys[i].name) + ys[i].score % 7 }
+    for i in 0 to n - 1 { total = total + String.length(ys->Array.unsafeGet(i).name) + ys->Array.unsafeGet(i).score % 7 }
   }
   total
 }

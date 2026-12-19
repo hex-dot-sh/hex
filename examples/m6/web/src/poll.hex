@@ -77,7 +77,7 @@ pub let poll = (key: Http.Cookie.key): Htmx.Component.t<poll, pollMsg, 'e> => {
     section(
       [class("poll")],
       [
-        h2([], [text(questions[m.question])]),
+        h2([], [text(questions->Array.unsafeGet(m.question))]),
         p(
           [],
           [

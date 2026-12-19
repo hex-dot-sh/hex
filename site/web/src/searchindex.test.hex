@@ -64,7 +64,12 @@ let smallFiles = (): Map.t<string, string> =>
     [
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
+      ("public/play.js", "run()"),
+      ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
+      ("content/learn/01-hello.md", Learnfiles.lesson),
+      ("content/project/01-start.md", Learnfiles.step),
+      ("content/guides/web.md", Learnfiles.guide),
       ("spec/overview.md", smallOverview),
       ("spec/reference.md", smallReference),
       ("spec/stdlib.md", smallStdlib),
@@ -208,7 +213,9 @@ let testTheBuildWritesTheIndexItChecked = () => {
     () => Site.build(sources, "dist"),
   )
   Test.equal(Result.isOk(built), true)
-  let expected = Search.text(Search.entries(smallBooks(), apiOf(docSmall())))
+  let expected = Search.text(
+    Search.all(smallBooks(), Learnfiles.groups(), apiOf(docSmall())),
+  )
   Test.equal(Map.get(files, "dist/search.json"), Some(expected))
   // The script is copied beside the pages, as `public/` is.
   Test.equal(Map.get(files, "dist/search.js"), Some("run()"))
@@ -227,7 +234,9 @@ let testTheServerAnswersTheIndex = () => {
   )
   Test.equal(
     answer->Http.Response.text,
-    Search.text(Search.entries(smallBooks(), apiOf(docSmall()))),
+    Search.text(
+      Search.all(smallBooks(), Learnfiles.groups(), apiOf(docSmall())),
+    ),
   )
   Ok()
 }
@@ -349,9 +358,7 @@ let rawModules = (): array<rawModule> => {
   let path = Options.defaults().docJson
   switch Fs.readText(path) {
   | Error(_) => {
-    Test.fatal(
-      `cannot read ${path}: run \"hex doc --json\" in site/web/ first`,
-    )
+    Test.fatal(`cannot read ${path}: run \"hex doc --json\" in site/web/ first`)
     []
   }
   | Ok(text) =>
@@ -386,6 +393,15 @@ let realApi = (): Api.t =>
 let realBooks = (): Spec.books =>
   switch Speclinks.loadAll("../../docs/spec") {
   | Ok(books) => books
+  | Error(message) => {
+    Test.fatal(message)
+    panic(message)
+  }
+  }
+
+let realContent = (): Content.all =>
+  switch Content.loadAll(Content.root) {
+  | Ok(content) => content
   | Error(message) => {
     Test.fatal(message)
     panic(message)
@@ -471,11 +487,13 @@ let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
   let books = realBooks()
   let api = realApi()
   let app = App.routes(sources, Spec.loaded(books), Api.loaded(api))
-  let pages = App.paths(books, api)->Array.map(path => {
+  let content = realContent()
+  let pages = App.paths(books, api, ~content=content)->Array.map(path => {
     let page: Linkcheck.page = {path: path, html: treeOf(app, path)}
     page
   })
-  let extra = Search.entries(realList(books), api)->Array.map(e => {
+  let extra = Search.all(realList(books), Content.grouped(content), api)
+  ->Array.map(e => {
     let found: Linkcheck.extra = {
       source: "/search.json",
       text: `${e.kind} ${e.name}`,
@@ -483,11 +501,18 @@ let testEveryAddressOfTheRealIndexIsAPlaceInTheSite = () => {
     }
     found
   })
-  let report = Linkcheck.checkAll(pages, ["/search.js", "/aurelle.css"], extra)
+  let report = Linkcheck.checkAll(
+    pages,
+    ["/search.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
+    extra,
+  )
   Test.equal(report.problems, [])
   Test.equal(report.repeated, [])
   // The addresses were counted among the links of the pages.
-  let withoutIndex = Linkcheck.check(pages, ["/search.js", "/aurelle.css"])
+  let withoutIndex = Linkcheck.check(
+    pages,
+    ["/search.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
+  )
   Test.equal(
     report.summary.inside,
     withoutIndex.summary.inside + Array.length(extra),
@@ -556,7 +581,7 @@ let testEveryPageHasTheSearchBox = () => {
       html->String.includes("<script src=\"/search.js\" defer></script>"),
       true,
     )
-    Test.equal(Array.length(String.split(html, "<script")), 2)
+    Test.equal(Array.length(String.split(html, "<script")), 3)
     for handler in [
       " onclick=",
       " onsubmit=",

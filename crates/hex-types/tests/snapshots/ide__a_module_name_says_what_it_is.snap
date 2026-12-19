@@ -42,16 +42,52 @@ nestedInFile
 core
   hover: module Array
   is: core module
+  doc: Arrays, as JavaScript's `Array`: values of one type, in order. `push`, `pop`,
+  doc: `shift`, `unshift`, `sort`, `reverse` and `fill` change a `let mut` array;
+  doc: every other function returns a new one.
+  doc: 
+  doc: ## Examples
+  doc: 
+  doc: ```hex
+  doc: [1, 2, 3]->Array.map(x => x * 2) == [2, 4, 6]
+  doc: let mut xs = [1, 2]
+  doc: xs->Array.push(3)
+  doc: xs == [1, 2, 3]
+  doc: ```
   def: core/Array.hex, at its start
   refs: 0
 builtIn
   hover: module Env
   is: built-in module `hex/env`
+  doc: Environment variables and the working directory. `get` reads one variable, and
+  doc: `load` reads all the settings of a program into a record and checks them. A
+  doc: test sets variables for one call with `withVars`.
+  doc: 
+  doc: ## Examples
+  doc: 
+  doc: ```hex
+  doc: let vars = [("HEX_MODE", "test")]
+  doc: Env.withVars(vars, () => Env.get("HEX_MODE")) == Some("test")
+  doc: Env.get("HEX_MODE") == None
+  doc: ```
   def: hex/Env.hex, at its start
   refs: 0
 first
   hover: module Http
   is: built-in module `hex/http`
+  doc: The HTTP server and client. A router maps a method and a path to a handler,
+  doc: which returns a `response` or an error. `Http.serve` runs a router, and
+  doc: `Http.test` calls one with no network, for tests. Routes can also be a type
+  doc: with `@deriving(Http.Route)`, which gives links that are checked
+  doc: (`Http.routes`, `Http.href`). `Http.fetch` sends a request to another server.
+  doc: 
+  doc: ## Examples
+  doc: 
+  doc: ```hex
+  doc: let app = Http.router()->Http.get("/hi", _ => Ok(Http.text("hello")))
+  doc: Http.test(app, Http.Request.get("/hi"))->Http.Response.text == "hello"
+  doc: Http.test(app, Http.Request.get("/none")).status == 404
+  doc: ```
   def: hex/Http.hex, at its start
   refs: 0
 second
@@ -62,6 +98,16 @@ second
 fromTemplate
   hover: module I32
   is: core module
+  doc: Functions on `i32`, a whole number from `I32.minValue` to `I32.maxValue`:
+  doc: reading one from text, writing it, arithmetic that says when a result does not
+  doc: fit, and the bits.
+  doc: 
+  doc: ## Examples
+  doc: 
+  doc: ```hex
+  doc: I32.parse("7") == Some(7i32)
+  doc: I32.toString(7i32) == "7"
+  doc: ```
   def: core/integer.hex, at its start
   refs: 0
 nestedHere

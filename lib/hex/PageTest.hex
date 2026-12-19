@@ -17,6 +17,22 @@
 // CSS, `hx-sync`, `hx-indicator`, `hx-preload`, history, `delay` and
 // `throttle`, and the swap `download`.
 
+/***
+Tests of whole pages, with no browser. A session is one visitor: `visit` opens
+a page of a router, `click`, `fill` and `submit` do what the visitor would,
+also through htmx, and `expect` checks what the page shows.
+
+## Examples
+
+```hex
+let page = Html.h1([], [Html.text("Hi")])
+let app = Http.router()->Http.get("/", _ => Ok(Http.html(page)))
+let s = PageTest.visit(app, "/")
+PageTest.path(s) == "/"
+s->PageTest.expect(PageTest.Role(PageTest.Heading, "Hi"))
+```
+*/
+
 /**
 The role of an element, by the names of ARIA. An element's role is its
 `role` attribute, else what its tag and attributes give: an `a` with `href`
@@ -855,7 +871,7 @@ let outside = (address: string): bool =>
 
 let quoted = (text: string): string => {
   let short = if String.length(text) > 60 {
-    `${String.slice(text, 0, 57)}...`
+    `${String.unsafeSlice(text, 0, 57)}...`
   } else {
     text
   }
@@ -1009,7 +1025,7 @@ let notFound = (s: t, v: view, l: locator, at: string): unit => {
     let text = textHere(s)
     if text == "" { "no text here" } else {
       let short = if String.length(text) > 200 {
-        `${String.slice(text, 0, 197)}...`
+        `${String.unsafeSlice(text, 0, 197)}...`
       } else {
         text
       }
@@ -1110,7 +1126,7 @@ let httpDate = (text: string): option<int> => {
 let folderOf = (path: string): string => {
   let bare = path->String.split("?")->Array.get(0)->Option.getOr(path)
   switch bare->String.lastIndexOf("/") {
-  | Some(i) if i > 0 => bare->String.slice(0, i)
+  | Some(i) if i > 0 => bare->String.unsafeSlice(0, i)
   | _ => "/"
   }
 }
@@ -1122,7 +1138,7 @@ let onPath = (path: string, target: string): bool => {
     || bare->String.startsWith(path)
     && (
       path->String.endsWith("/")
-        || bare->String.slice(String.length(path), String.length(path) + 1)
+        || bare->String.unsafeSlice(String.length(path), String.length(path) + 1)
         == "/"
     )
 }
@@ -1133,8 +1149,8 @@ let setFrom = (jar: array<cookie>, header: string, target: string): array<cookie
   let parts = header->String.split(";")->Array.map(String.trim)
   let Some(first) = parts->Array.get(0) else { return jar }
   let Some(eq) = first->String.indexOf("=") else { return jar }
-  let name = first->String.slice(0, eq)->String.trim
-  let value = first->String.slice(eq + 1, String.length(first))->String.trim
+  let name = first->String.unsafeSlice(0, eq)->String.trim
+  let value = first->String.unsafeSlice(eq + 1, String.length(first))->String.trim
   if name == "" { return jar }
   let mut path = folderOf(target)
   let mut maxAge: option<int> = None
@@ -1142,8 +1158,8 @@ let setFrom = (jar: array<cookie>, header: string, target: string): array<cookie
   for part in parts->Array.slice(1, Array.length(parts)) {
     let (key, rest) = switch part->String.indexOf("=") {
     | Some(i) => (
-      part->String.slice(0, i)->String.trim->String.toLowerCase,
-      part->String.slice(i + 1, String.length(part))->String.trim,
+      part->String.unsafeSlice(0, i)->String.trim->String.toLowerCase,
+      part->String.unsafeSlice(i + 1, String.length(part))->String.trim,
     )
     | None => (part->String.toLowerCase, "")
     }
@@ -1634,17 +1650,17 @@ let readStep = (text: string): option<(int, int)> => {
   switch t->String.indexOf("n") {
   | None => Int.parse(t)->Option.map(b => (0, b))
   | Some(i) => {
-    let head = t->String.slice(0, i)
+    let head = t->String.unsafeSlice(0, i)
     let a = switch head {
     | "" | "+" => Some(1)
     | "-" => Some(-1)
     | _ => Int.parse(head)
     }
-    let tail = t->String.slice(i + 1, String.length(t))
+    let tail = t->String.unsafeSlice(i + 1, String.length(t))
     let b = if tail == "" {
       Some(0)
     } else if tail->String.startsWith("+") {
-      Int.parse(tail->String.slice(1, String.length(tail)))
+      Int.parse(tail->String.unsafeSlice(1, String.length(tail)))
     } else {
       Int.parse(tail)
     }
@@ -1674,7 +1690,7 @@ let pseudo = (name: string): option<Html.Css.Selector.t> =>
 
 // One of `parts`, or all of them on one element.
 let together = (parts: array<Html.Css.Selector.t>): Html.Css.Selector.t =>
-  if Array.length(parts) == 1 { parts[0] } else { Html.Css.Selector.And(parts) }
+  if Array.length(parts) == 1 { parts->Array.unsafeGet(0) } else { Html.Css.Selector.And(parts) }
 
 // A list (`a, b`), a selector of combinators (`a > b c`), and a compound
 // (`li.done[data-id="1"]:first-child`).
@@ -2119,7 +2135,7 @@ let targetsOf = (
   let t = String.trim(text)
   let word = (w: string): option<string> =>
     if t->String.startsWith(`${w} `) {
-      Some(String.trim(t->String.slice(String.length(w) + 1, String.length(t))))
+      Some(String.trim(t->String.unsafeSlice(String.length(w) + 1, String.length(t))))
     } else {
       None
     }
@@ -2249,9 +2265,9 @@ let statusScore = (pattern: string, status: int): int => {
   let mut score = 0
   let mut ok = true
   for k in 0 to 2 {
-    if p[k] == d[k] {
+    if p->Array.unsafeGet(k) == d->Array.unsafeGet(k) {
       score = score + 1
-    } else if p[k] != "x" {
+    } else if p->Array.unsafeGet(k) != "x" {
       ok = false
     }
   }
@@ -2267,9 +2283,9 @@ let statusRule = (e: el, status: int): option<(array<(string, string)>, array<in
   for (k, u) in line->Array.entries {
     for (name, value) in u.attributes {
       if name->String.startsWith("hx-status:") {
-        let rest = name->String.slice(10, String.length(name))
+        let rest = name->String.unsafeSlice(10, String.length(name))
         let inherited = rest->String.endsWith(":inherited")
-        let pattern = if inherited { rest->String.slice(0, String.length(rest) - 10) } else { rest }
+        let pattern = if inherited { rest->String.unsafeSlice(0, String.length(rest) - 10) } else { rest }
         let score = statusScore(pattern, status)
         let applies = inherited || k == last
         let better = switch best {
@@ -2350,7 +2366,7 @@ let edit = (
 ): array<Html.Node.t> => {
   let n = Array.length(at)
   if n == 0 { return nodes }
-  let last = at[n - 1]
+  let last = at->Array.unsafeGet(n - 1)
   if n == 1 {
     f(nodes, last)
   } else {
@@ -2704,7 +2720,7 @@ let answerHtmx = (
       } else {
         let value = attr(attributes, "hx-swap-oob")->Option.getOr("true")
         let words = value->String.split(":")
-        let style = if value == "true" || value == "" { "outerHTML" } else { styleOf(words[0]) }
+        let style = if value == "true" || value == "" { "outerHTML" } else { styleOf(words->Array.unsafeGet(0)) }
         let rest = words->Array.slice(1, Array.length(words))->Array.join(":")
         let found = if rest != "" {
           targetsOf(here, e, e.at, rest, false)

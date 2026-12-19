@@ -16,9 +16,9 @@ error: `int` does not implement `Length`
     |
   4 |   @maxLength(1) count: int,
     |   ^^^^^^^^^^^^^ expected a type that implements `Length`, found `int`
-   ::: hex/Validate.hex:288:7
+   ::: hex/Validate.hex:341:7
     |
-288 |   let maxLength = (n: int, ~message: option<string>=?): rule<'field>
+341 |   let maxLength = (n: int, ~message: option<string>=?): rule<'field>
     |       --------- the attribute's `'field` is the type of the field it is on
     |
     = help: `Length` and `int` are both of the standard library, so no `impl` can be written here; use a type that has `Length`
@@ -28,9 +28,9 @@ error: `plain` does not implement `Validate.Rules`
     |
   5 |   @nested inner: plain,
     |   ^^^^^^^ expected a type that implements `Validate.Rules`, found `plain`
-   ::: hex/Validate.hex:373:7
+   ::: hex/Validate.hex:426:7
     |
-373 |   let nested = (): nest<'field> where 'field: Rules =>
+426 |   let nested = (): nest<'field> where 'field: Rules =>
     |       ------ the attribute's `'field` is the type of the field it is on
     |
     = help: add `@deriving(Validate)` above `type plain`
@@ -40,9 +40,9 @@ error: mismatched types
     |
   6 |   @min("x") n: int,
     |        ^^^ expected `int`, found `string`
-   ::: hex/Validate.hex:301:7
+   ::: hex/Validate.hex:354:7
     |
-301 |   let min = (n: 'field, ~message: string=`must be at least ${n}`): rule<'field>
+354 |   let min = (n: 'field, ~message: string=`must be at least ${n}`): rule<'field>
     |       --- the attribute's parameter
 
 error: `int` does not implement `Text`
@@ -50,9 +50,9 @@ error: `int` does not implement `Text`
     |
   7 |   @email age: int,
     |   ^^^^^^ expected a type that implements `Text`, found `int`
-   ::: hex/Validate.hex:334:7
+   ::: hex/Validate.hex:387:7
     |
-334 |   let email = (~message: string="must be an email address"): rule<'field>
+387 |   let email = (~message: string="must be an email address"): rule<'field>
     |       ----- the attribute's `'field` is the type of the field it is on
     |
     = help: `Text` and `int` are both of the standard library, so no `impl` can be written here; use a type that has `Text`
@@ -62,9 +62,9 @@ error: `plain` does not implement `Validate.Rules`
     |
   8 |   @nested items: array<plain>,
     |   ^^^^^^^ this needs `plain` to implement `Validate.Rules`
-   ::: hex/Validate.hex:373:7
+   ::: hex/Validate.hex:426:7
     |
-373 |   let nested = (): nest<'field> where 'field: Rules =>
+426 |   let nested = (): nest<'field> where 'field: Rules =>
     |       ------ the attribute's `'field` is the type of the field it is on
     |
     = help: add `@deriving(Validate)` above `type plain`

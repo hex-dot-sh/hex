@@ -7,35 +7,54 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..800,0..100,0..1;1,9..144,300..800,0..100,0..1&amp;family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&amp;family=Geist:wght@200..600&amp;family=Geist+Mono:wght@300..600&amp;display=swap">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/aurelle.css">
 <script src="/search.js" defer>
+</script>
+<script src="/play.js" defer>
 </script>
 </head>
 <body>
 <header class="au-header">
 <nav class="au-nav" aria-label="Site">
-<a class="au-nav__brand" href="/">Hex</a>
-<a class="au-nav__link" href="/docs">Docs</a>
+<a class="au-nav__brand" href="/">
+<svg class="mark" viewBox="0 0 64 64" width="20" height="20" fill="currentColor" aria-hidden="true">
+<path transform="rotate(0 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/>
+<path transform="rotate(60 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/>
+<path transform="rotate(120 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/>
+<path transform="rotate(180 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/>
+<path transform="rotate(240 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/>
+<path transform="rotate(300 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/>
+<circle cx="32" cy="32" r="2.6"/>
+</svg>hex</a>
+<a class="au-nav__link" href="/learn">Learn</a>
 <a class="au-nav__link" href="/reference">Language</a>
 <a class="au-nav__link" href="/std" aria-current="page">Library</a>
-<a class="au-nav__link" href="/design">Design</a>
+<a class="au-nav__link" href="/play">Play</a>
 <div class="au-nav__end">
 <form class="search" role="search" action="/std/all" method="get">
 <label for="search-q">Search</label>
 <input id="search-q" type="search" name="q" placeholder="Search the docs" autocomplete="off" class="au-input">
 <button type="submit" class="search-go">Search</button>
 </form>
+<a class="au-btn au-btn--outline au-btn--s" href="/install">Install</a>
 </div>
 </nav>
 </header>
 <main class="docs">
 <div class="page">
 <aside aria-label="In this section">
+<input id="side-toggle" class="side-toggle" type="checkbox" aria-label="Show the pages of this section">
+<label for="side-toggle" class="side-label">Http</label>
 <nav>
 <ul>
 <li>
 <a href="/std">All modules</a>
 </li>
+<li>
+<a href="/guides">Guides</a>
+</li>
+<li class="part">Core</li>
 <li>
 <a href="/std/Array">Array</a>
 </li>
@@ -43,11 +62,13 @@
 <a href="/std/Error">Error</a>
 </li>
 <li>
-<a href="/std/Http" aria-current="page">Http</a>
-</li>
-<li>
 <a href="/std/Option">Option</a>
 </li>
+<li class="part">Built-in</li>
+<li>
+<a href="/std/Http" aria-current="page">Http</a>
+</li>
+<li class="part">Test files</li>
 <li>
 <a href="/std/Test">Test</a>
 </li>

@@ -33,7 +33,7 @@ let slice = (n: int): int => {
   let mut total = 0
   for i in 0 to n - 1 {
     let a = i % 20
-    let s = text->String.slice(a, a + 5 + i % 30)
+    let s = text->String.unsafeSlice(a, a + 5 + i % 30)
     total = total + String.length(s)
   }
   total
@@ -53,8 +53,8 @@ let cmp = (n: int): int => {
   let xs = pieces(1000)
   let mut total = 0
   for i in 0 to n - 1 {
-    let a = xs[i % 1000]
-    let b = xs[(i * 7 + 1) % 1000]
+    let a = xs->Array.unsafeGet(i % 1000)
+    let b = xs->Array.unsafeGet((i * 7 + 1) % 1000)
     if a == b { total = total + 1 }
     if a < b { total = total + 2 }
   }
@@ -107,7 +107,7 @@ let toStr = (n: int): int => {
 let parse = (n: int): int => {
   let xs = Array.fromInitializer(1000, i => Int.toString(i * 7919))
   let mut total = 0
-  for i in 0 to n - 1 { total = total + Int.parse(xs[i % 1000])->Option.getOr(0) }
+  for i in 0 to n - 1 { total = total + Int.parse(xs->Array.unsafeGet(i % 1000))->Option.getOr(0) }
   total
 }
 

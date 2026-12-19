@@ -1,0 +1,6 @@
+/** The routes of the app. */
+@deriving(Http.Route)
+pub type t =
+  | @Http.Route.get("/") Home
+  | @Http.Route.post("/notes") AddNote
+  | @Http.Route.delete("/notes/:id") DeleteNote({id: int})

@@ -70,11 +70,45 @@ Symmetry.Rename.fromTree(witness, tree) == Some(1)
 ```
 */
 pub trait Rename = {
-  /** `toTree(value)` returns the value as a `tree`. */
+  /**
+  `toTree(value)` returns the value as a `tree`.
+
+  ## Examples
+
+  ```hex
+  Symmetry.Rename.toTree(1) == Symmetry.Rename.toTree(1)
+  Symmetry.Rename.toTree(1) != Symmetry.Rename.toTree(2)
+  ```
+  */
   let toTree: self => tree
-  /** `fromTree(witness, tree)` returns the value `toTree` gave as `tree`. */
+  /**
+  `fromTree(witness, tree)` returns the value `toTree` gave as `tree`.
+
+  ## Examples
+
+  ```hex
+  let tree = Symmetry.Rename.toTree([1, 2])
+  let witness: Type.t<array<int>> = Type.make()
+  Symmetry.Rename.fromTree(witness, tree) == [1, 2]
+  ```
+  */
   let fromTree: (Type.t<self>, tree) => self
-  /** `types(witness, walk)` adds the type and each type inside it. */
+  /**
+  `types(witness, walk)` adds the type and each type inside it. The derive
+  calls it for each field; a program has no `walk` to give it.
+
+  ## Examples
+
+  ```hex ignore
+  type id = Id(int)
+
+  impl Symmetry.Rename for id = {
+    let toTree = (Id(n)) => Symmetry.Rename.toTree(n)
+    let fromTree = (_, tree) => Id(Symmetry.Rename.fromTree(Type.make(), tree))
+    let types = (_, walk) => walk
+  }
+  ```
+  */
   let types: (Type.t<self>, walk) => walk
 }
 
@@ -317,7 +351,7 @@ pub derive Rename for record where 'field: Rename = {
     Node(self.name, 0, Fields.map(value, f => Rename.toTree(f.value)))
   let fromTree = (_, x) =>
     switch x {
-    | Node(_, _, fs) => Fields.build(f => Rename.fromTree(f.type, fs[f.index]))
+    | Node(_, _, fs) => Fields.build(f => Rename.fromTree(f.type, fs->Array.unsafeGet(f.index)))
     | _ => bad(self.name, x)
     }
   let types = (_, w) => {
@@ -360,7 +394,7 @@ pub derive Rename for variant where 'field: Rename = {
     let _ = Constructors.list(
       c =>
         if c.index == k {
-          out = Some(Fields.build(c, f => Rename.fromTree(f.type, fs[f.index])))
+          out = Some(Fields.build(c, f => Rename.fromTree(f.type, fs->Array.unsafeGet(f.index))))
         },
     )
     switch out {
@@ -403,7 +437,7 @@ let mix = (a: int, b: int): int => a *% 1000003 +% b
 // it is an id of a group.
 let idOf = (gs: array<group>, name: string, x: tree): option<(int, int)> => {
   for gi in 0 to gs->Array.length - 1 {
-    let g = gs[gi]
+    let g = gs->Array.unsafeGet(gi)
     if g.name == name {
       switch g.values->Array.indexOf(x) {
       | Some(vi) => return Some((gi, vi))
@@ -478,7 +512,7 @@ let rec placesOf = (
       let mut out = acc
       let base = mix(at, 7 + k)
       for i in 0 to fs->Array.length - 1 {
-        out = placesOf(fs[i], gs, mix(base, i), out)
+        out = placesOf(fs->Array.unsafeGet(i), gs, mix(base, i), out)
       }
       out
     }
@@ -487,14 +521,14 @@ let rec placesOf = (
     let mut out = acc
     let base = mix(at, 1000 + k)
     for i in 0 to fs->Array.length - 1 {
-      out = placesOf(fs[i], gs, mix(base, i), out)
+      out = placesOf(fs->Array.unsafeGet(i), gs, mix(base, i), out)
     }
     out
   }
   | Items(xs) => {
     let mut out = acc
     for i in 0 to xs->Array.length - 1 {
-      out = placesOf(xs[i], gs, mix(mix(at, 11), i), out)
+      out = placesOf(xs->Array.unsafeGet(i), gs, mix(mix(at, 11), i), out)
     }
     out
   }
@@ -520,12 +554,12 @@ let rec renamed = (x: tree, gs: array<group>, onto: array<array<int>>): tree =>
   switch x {
   | Atom(name, _) =>
     switch idOf(gs, name, x) {
-    | Some((gi, vi)) => gs[gi].values[onto[gi][vi]]
+    | Some((gi, vi)) => gs->Array.unsafeGet(gi).values->Array.unsafeGet(onto->Array.unsafeGet(gi)->Array.unsafeGet(vi))
     | None => x
     }
   | Node(name, k, fs) =>
     switch idOf(gs, name, x) {
-    | Some((gi, vi)) => gs[gi].values[onto[gi][vi]]
+    | Some((gi, vi)) => gs->Array.unsafeGet(gi).values->Array.unsafeGet(onto->Array.unsafeGet(gi)->Array.unsafeGet(vi))
     | None => Node(name, k, fs->Array.map(f => renamed(f, gs, onto)))
     }
   | Tag(k, fs) => Tag(k, fs->Array.map(f => renamed(f, gs, onto)))
@@ -594,13 +628,13 @@ pub let canonical = (state: 's, groups: array<group>): 's where 's: Rename => {
   let mut ties: array<(int, array<int>)> = []
   let mut moved = false
   for gi in 0 to groups->Array.length - 1 {
-    let n = groups[gi].values->Array.length
+    let n = groups->Array.unsafeGet(gi).values->Array.length
     let mut sorted: array<array<int>> = []
     for vi in 0 to n - 1 {
       let mut each: array<int> = []
       let mut more = true
       while more && at < byId->Array.length {
-        let (g, v, code) = byId[at]
+        let (g, v, code) = byId->Array.unsafeGet(at)
         if g == gi && v == vi {
           each->Array.push(code)
           at = at + 1
@@ -611,20 +645,20 @@ pub let canonical = (state: 's, groups: array<group>): 's where 's: Rename => {
       sorted->Array.push(each)
     }
     let order = Array.fromInitializer(n, i => i)
-    ->Array.toSorted((i, j) => byPlaces(sorted[i], sorted[j]))
+    ->Array.toSorted((i, j) => byPlaces(sorted->Array.unsafeGet(i), sorted->Array.unsafeGet(j)))
     // The id `order[p]` gets the place `p`; ids the state does not hold
     // come last, and renaming them changes nothing.
     let mut into = Array.fromInitializer(n, i => i)
     for p in 0 to n - 1 {
-      into[order[p]] = p
-      if order[p] != p && sorted[order[p]]->Array.length > 0 { moved = true }
+      into[order->Array.unsafeGet(p)] = p
+      if order->Array.unsafeGet(p) != p && sorted->Array.unsafeGet(order->Array.unsafeGet(p))->Array.length > 0 { moved = true }
     }
     onto->Array.push(into)
     let mut p = 0
     while p < n {
       let mut q = p + 1
-      while q < n && sorted[order[q]] == sorted[order[p]] { q = q + 1 }
-      if q - p > 1 && sorted[order[p]]->Array.length > 0 {
+      while q < n && sorted->Array.unsafeGet(order->Array.unsafeGet(q)) == sorted->Array.unsafeGet(order->Array.unsafeGet(p)) { q = q + 1 }
+      if q - p > 1 && sorted->Array.unsafeGet(order->Array.unsafeGet(p))->Array.length > 0 {
         ties->Array.push((gi, Array.fromInitializer(q - p, i => p + i)))
       }
       p = q
@@ -645,8 +679,8 @@ pub let canonical = (state: 's, groups: array<group>): 's where 's: Rename => {
     (acc, (gi, run)) =>
       acc->Array.flatMap(into => orders(run)->Array.map(order => {
         let mut next = into
-        let mut row = next[gi]
-        for i in 0 to run->Array.length - 1 { row[run[i]] = order[i] }
+        let mut row = next->Array.unsafeGet(gi)
+        for i in 0 to run->Array.length - 1 { row[run->Array.unsafeGet(i)] = order->Array.unsafeGet(i) }
         next[gi] = row
         next
       })),
@@ -682,25 +716,25 @@ pub let ids = (values: array<'i>): group where 'i: Rename, 'i: Show => {
     )
   }
   let trees = values->Array.map(v => Rename.toTree(v))
-  let name = switch trees[0] {
+  let name = switch trees->Array.unsafeGet(0) {
   | Atom(n, _) => n
   | Node(n, _, _) => n
   | _ =>
     panic(
       [
         "`Symmetry.ids` was given `",
-        `${values[0]}`,
+        `${values->Array.unsafeGet(0)}`,
         "`, a value of a built-in type, which could not be told from the same value elsewhere in the state (a count, a name): an id needs a type of its own with `@deriving(Symmetry)`, such as `type order = Order(int)`",
       ]
       ->Array.join(""),
     )
   }
   for i in 0 to trees->Array.length - 1 {
-    if trees->Array.indexOf(trees[i]) != Some(i) {
+    if trees->Array.indexOf(trees->Array.unsafeGet(i)) != Some(i) {
       panic(
         [
           "`Symmetry.ids` was given `",
-          `${values[i]}`,
+          `${values->Array.unsafeGet(i)}`,
           "` twice: list each id once",
         ]
         ->Array.join(""),
@@ -731,16 +765,16 @@ let problemOf = (
 ): option<string> where 's: Rename => {
   let inside = Rename.types(w, start).found
   for gi in 0 to groups->Array.length - 1 {
-    let g = groups[gi]
+    let g = groups->Array.unsafeGet(gi)
     for hi in gi + 1 to groups->Array.length - 1 {
-      let h = groups[hi]
+      let h = groups->Array.unsafeGet(hi)
       if h.name == g.name {
         for vi in 0 to g.values->Array.length - 1 {
-          if h.values->Array.includes(g.values[vi]) {
+          if h.values->Array.includes(g.values->Array.unsafeGet(vi)) {
             return Some(
               [
                 "`",
-                g.shown[vi],
+                g.shown->Array.unsafeGet(vi),
                 "` is in two groups of `Symmetry.ids`: give each id one group",
               ]
               ->Array.join(""),
@@ -756,7 +790,7 @@ let problemOf = (
           "the state holds no `",
           g.name,
           "`, so the group of `",
-          g.shown[0],
+          g.shown->Array.unsafeGet(0),
           "` renames nothing: give `Symmetry.ids` the ids the state holds",
         ]
         ->Array.join(""),

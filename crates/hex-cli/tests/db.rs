@@ -405,7 +405,7 @@ let titles = (db: Turso.t): result<array<string>, Sql.sqlError> => {
 }
 
 pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
-  let dir = args[0]
+  let dir = args->Array.unsafeGet(0)
   let (writer, port) = writerAt(`file:${dir}/app.db`)?
   let role = Turso.Replica({writer: `127.0.0.1:${port}`, token: "secret"})
   let replica = Turso.connect(`file:${dir}/replica.db`, ~replication=role)?

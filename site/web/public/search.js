@@ -34,7 +34,8 @@
 
   // What is searched in an entry: the name alone (a chapter without its
   // number), the name with its module (`array.map`), and the rest, which
-  // is the signature, the summary and what the entry is in.
+  // is the signature, the summary, what the entry is in, and the address,
+  // so `from-rust` finds the page at `/guides/from-rust`.
   function prepare(entry) {
     var name = lower(entry.name).replace(/^\d+\.\s+/, "");
     var full =
@@ -46,7 +47,13 @@
       name: name,
       full: full,
       rest: lower(
-        [entry.signature, entry.summary, entry.parent, entry.itemKind].join(" ")
+        [
+          entry.signature,
+          entry.summary,
+          entry.parent,
+          entry.itemKind,
+          entry.url,
+        ].join(" ")
       ),
     };
   }
@@ -69,7 +76,7 @@
     return loading;
   }
 
-  var KIND_ORDER = { module: 0, item: 1, chapter: 2, section: 3 };
+  var KIND_ORDER = { module: 0, item: 1, chapter: 2, lesson: 2, guide: 2, section: 3 };
 
   // How well an entry fits the query `q` (lower case, one space between the
   // words `terms`): 0 is the best, -1 is no match.
