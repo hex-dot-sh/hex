@@ -31,3 +31,6 @@ editors/vscode/dist
 /site/web/web
 /site/web/dist
 editors/tree-sitter-hex/node_modules
+# Snapshots insta writes while a test runs.
+*.pending-snap
+*.snap.new
