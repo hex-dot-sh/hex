@@ -23,7 +23,7 @@
 //! never changes while anything else can read it.
 
 use crate::object::{
-    count_word, hex_alloc, hex_dec, size_of_object, Header, BARE_NONE, HEADER_SIZE, SHARED,
+    count_word, hex_alloc_fields, hex_dec, size_of_object, Header, BARE_NONE, HEADER_SIZE, SHARED,
 };
 use std::sync::atomic::Ordering;
 
@@ -94,7 +94,7 @@ pub unsafe extern "C" fn hex_string_new(bytes: *const u8, len: u64) -> *mut Head
     if len as usize <= INLINE_MAX {
         return inline(std::slice::from_raw_parts(bytes, len as usize));
     }
-    let object = hex_alloc((STRING_DATA as u64) + len, None);
+    let object = hex_alloc_fields((STRING_DATA as u64) + len, None);
     let base = object as *mut u8;
     (base.add(HEADER_SIZE) as *mut u64).write(len);
     std::ptr::copy_nonoverlapping(bytes, base.add(STRING_DATA), len as usize);
@@ -131,7 +131,7 @@ unsafe fn new_uninit(len: usize) -> (*mut Header, *mut u8) {
         crate::panic::panic_message("out of memory", None)
     };
     crate::alloc::refuse_past_memory(size);
-    let object = hex_alloc(size as u64, None);
+    let object = hex_alloc_fields(size as u64, None);
     let base = object as *mut u8;
     (base.add(HEADER_SIZE) as *mut u64).write(len as u64);
     (object, base.add(STRING_DATA))
@@ -199,7 +199,7 @@ unsafe fn with_room(a: *mut Header, extra: usize) -> *mut Header {
         // A short string has no memory to grow in: an object with its
         // text, and room as for a first append.
         let size = need.saturating_add((need / 8).max(16));
-        let object = hex_alloc(size as u64, None);
+        let object = hex_alloc_fields(size as u64, None);
         let base = object as *mut u8;
         (base.add(HEADER_SIZE) as *mut u64).write(len as u64);
         std::ptr::copy_nonoverlapping(text.as_ptr(), base.add(STRING_DATA), len);
@@ -226,7 +226,7 @@ unsafe fn with_room(a: *mut Header, extra: usize) -> *mut Header {
     } else {
         need.saturating_add((need / 8).max(16))
     };
-    let object = hex_alloc(size as u64, None);
+    let object = hex_alloc_fields(size as u64, None);
     let base = object as *mut u8;
     (base.add(HEADER_SIZE) as *mut u64).write(len as u64);
     std::ptr::copy_nonoverlapping(
@@ -340,8 +340,12 @@ pub extern "C" fn hex_string_with(room: u64) -> *mut Header {
     let Some(size) = (STRING_DATA as u64).checked_add(room) else {
         crate::panic::panic_message("out of memory", None)
     };
-    // SAFETY: a size beyond the header; the length is zero, as allocated.
-    unsafe { hex_alloc(size, None) }
+    // SAFETY: a size beyond the header, and the length written: zero.
+    unsafe {
+        let object = hex_alloc_fields(size, None);
+        ((object as *mut u8).add(HEADER_SIZE) as *mut u64).write(0);
+        object
+    }
 }
 
 /// A new string with the text of `a`, which is borrowed, and room for
@@ -357,7 +361,7 @@ pub unsafe extern "C" fn hex_string_start(a: *const Header, room: u64) -> *mut H
     let Some(size) = ((STRING_DATA + text.len()) as u64).checked_add(room) else {
         crate::panic::panic_message("out of memory", None)
     };
-    let object = hex_alloc(size, None);
+    let object = hex_alloc_fields(size, None);
     let base = object as *mut u8;
     (base.add(HEADER_SIZE) as *mut u64).write(text.len() as u64);
     std::ptr::copy_nonoverlapping(text.as_ptr(), base.add(STRING_DATA), text.len());

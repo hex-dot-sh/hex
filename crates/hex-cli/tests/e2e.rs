@@ -11975,6 +11975,81 @@ fn top_level_values_are_never_counted() {
 }
 
 #[test]
+fn new_objects_are_right_in_memory_used_before() {
+    // T452: the memory of a new object or string is not zeroed, as the
+    // code that makes it writes every byte it reads: a constructor's tag
+    // and fields, the zero after a field narrower than its slot, and a
+    // string's length. Memory full of set bits, freed by records whose tag
+    // is not zero and by strings of many lengths, is used again on the
+    // heap, in an arena's chunks, and in a `Shared` cell.
+    let source = r#"type wide = Nope | Wide(int, int, int, int, int)
+@deriving(Json)
+type narrow = {flag: bool, small: i32, byte: u8, half: f32, n: int}
+type empty = {flag: bool, nothing: unit, small: i8, byte: u8, n: int}
+type shape = Dot | Pair(bool, i32) | Box({on: bool, b: u8})
+
+let dirty = (n: int): int => {
+  let mut all = []
+  let mut texts = []
+  for i in 1 to n {
+    all->Array.push(Wide(-1, -1, -1, -1, -1 - i))
+    texts->Array.push("ab"->String.repeat(4 + i % 90))
+  }
+  Array.length(all) + Array.length(texts)
+}
+
+let made = (n: int): string => {
+  let _ = dirty(n)
+  let mut seen = Set.make()
+  let mut empties = Set.make()
+  let mut shapes = []
+  let mut ok = true
+  let mut last = {flag: false, small: 0i32, byte: 0u8, half: 0.0f32, n: 0}
+  for i in 1 to n {
+    let x = {flag: i % 2 == 0, small: 7i32, byte: 9u8, half: 0.5f32, n: i % 3}
+    if x != ({flag: i % 2 == 0, small: 7i32, byte: 9u8, half: 0.5f32, n: i % 3}) {
+      ok = false
+    }
+    seen->Set.add(x)
+    empties->Set.add({flag: true, nothing: (), small: -2i8, byte: 1u8, n: i % 2})
+    shapes->Array.push(if i % 2 == 0 { Pair(true, 3i32) } else { Box({on: false, b: 4u8}) })
+    last = x
+  }
+  let _ = dirty(n)
+  let mut text = ""
+  for i in 1 to 300 { text = `${i % 7}:${text->String.slice(0, 12)->Option.getOr("")}` }
+  `${ok} ${Set.size(seen)} ${Set.size(empties)} ${Json.print(Json.toJson(last))} ${last} ${shapes->Array.unsafeGet(0)} ${shapes->Array.unsafeGet(1)} ${text}`
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(made(2000))
+  let _ = Arena.scope(() => dirty(2000))
+  Console.log(Arena.scope(() => made(2000)))
+  let cell = Shared.make({flag: false, small: 1i32, byte: 2u8, half: 1.5f32, n: 0})
+  for i in 1 to 100 {
+    let _ = dirty(20)
+    let _ = cell->Shared.update(c => {...c, flag: !c.flag, n: c.n + i})
+  }
+  Console.log(`${cell->Shared.get}`)
+  Ok()
+}
+"#;
+    let run = run("fresh_memory", source, &[]);
+    let line = "true 6 2 {\"flag\":true,\"small\":7,\"byte\":9,\"half\":0.5,\"n\":2} \
+                {flag: true, small: 7, byte: 9, half: 0.5, n: 2} Box({on: false, b: 4}) \
+                Pair(true, 3) 6:5:4:3:2:1:0:\n";
+    assert_eq!(
+        (run.status, run.stdout.as_str(), run.stderr.as_str()),
+        (
+            0,
+            format!("{line}{line}{{flag: false, small: 1, byte: 2, half: 1.5, n: 5050}}\n")
+                .as_str(),
+            ""
+        )
+    );
+}
+
+#[test]
 fn arena_scope_frees_in_one_step() {
     // T87 (D65): what `Arena.scope` allocates goes in an arena, freed in
     // one step; its result is copied out, as are a value put in a `Shared`

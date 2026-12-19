@@ -55,6 +55,8 @@ macro_rules! own_section {
 
 own_section!("__hex_alloc", ".text.hex_alloc");
 own_section!("__hex_allocheap", ".text.hex_alloc_heap");
+own_section!("__hex_allocf", ".text.hex_alloc_fields");
+own_section!("__hex_allocfh", ".text.hex_alloc_heap_fields");
 own_section!("__hex_inc", ".text.hex_inc");
 own_section!("__hex_dec", ".text.hex_dec");
 own_section!("__hex_free", ".text.hex_free");
@@ -271,7 +273,54 @@ pub unsafe extern "C" fn hex_alloc_heap(size: u64, drop: Option<DropFn>) -> *mut
 /// As [`hex_alloc`].
 #[inline(always)]
 pub unsafe fn alloc_heap(size: u64, drop: Option<DropFn>) -> *mut Header {
-    let object = crate::alloc::object(size as usize) as *mut Header;
+    on_heap(crate::alloc::object(size as usize), size, drop)
+}
+
+/// [`hex_alloc`] without zeroing the bytes after the header (T452): for
+/// compiled code, which writes a constructor's tag and every slot of its
+/// fields, the part of a slot a narrow field leaves included, before the
+/// object is used; and for strings, whose length and text the runtime
+/// writes. A call, not inlined in each string function: inlined, JSON
+/// took 0.5% more instructions.
+///
+/// # Safety
+///
+/// As [`hex_alloc`], and the caller must write every byte after the
+/// header before anything reads it.
+#[no_mangle]
+#[cfg_attr(
+    target_os = "macos",
+    link_section = "__TEXT,__hex_allocf,regular,pure_instructions"
+)]
+#[cfg_attr(target_os = "linux", link_section = ".text.hex_alloc_fields")]
+pub unsafe extern "C" fn hex_alloc_fields(size: u64, drop: Option<DropFn>) -> *mut Header {
+    if let Some(arena) = crate::arena::current() {
+        return (*arena).alloc_unzeroed(size, drop);
+    }
+    on_heap(crate::alloc::object_unzeroed(size as usize), size, drop)
+}
+
+/// [`hex_alloc_fields`], for compiled code that has seen that the task
+/// has no arena (T87).
+///
+/// # Safety
+///
+/// As [`hex_alloc_fields`].
+#[no_mangle]
+#[cfg_attr(
+    target_os = "macos",
+    link_section = "__TEXT,__hex_allocfh,regular,pure_instructions"
+)]
+#[cfg_attr(target_os = "linux", link_section = ".text.hex_alloc_heap_fields")]
+pub unsafe extern "C" fn hex_alloc_heap_fields(size: u64, drop: Option<DropFn>) -> *mut Header {
+    on_heap(crate::alloc::object_unzeroed(size as usize), size, drop)
+}
+
+/// The object at `memory`, just allocated on the heap: its header, and
+/// the count for whoever is watching.
+#[inline(always)]
+unsafe fn on_heap(memory: *mut u8, size: u64, drop: Option<DropFn>) -> *mut Header {
+    let object = memory as *mut Header;
     object.write(Header { rc: 1, size, drop });
     if WATCHED.load(Ordering::Relaxed) {
         made(size);

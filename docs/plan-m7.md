@@ -2839,7 +2839,7 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     naik sekitar 100 MB. Build ulang hampir tidak berubah karena isinya
     bagian satu thread tadi. Suite benchmark penuh menunggu akhir fase
     di mesin yang tenang.
-- [ ] **T452: Jalur cepat alokasi.**
+- [x] **T452: Jalur cepat alokasi.**
   - **Terukur:** di bagian `map` + `filter` sekitar 30% sampel ada di
     alokasi: `mi_zalloc`, `hex_alloc_heap`, `bzero`, dan
     `_tlv_get_addr` (thread-local dicari di setiap alokasi);
@@ -2851,6 +2851,34 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     A/B juga pada binary trees, JSON dan HTTP.
   - **Test:** `HEX_STATS` sama persis, leak check pada contoh M1 dan test
     e2e yang ada, objek di arena dan `Shared` tetap benar.
+  - **Catatan hasil (2026-12-19):** dari tiga usulan, hanya yang pertama
+    terbukti di A/B kecil; angkanya di `docs/bench/m7.md` ("T452").
+    - **Tanpa pengosongan:** compiled code memanggil `hex_alloc_fields`
+      dan `hex_alloc_heap_fields`, yang tidak mengosongkan memori (heap
+      lewat `mi_malloc`, arena tanpa `write_bytes`). Codegen sudah
+      menulis tag dan setiap slot; sekarang `zero_narrow` juga berlaku
+      untuk objek baru, jadi isi objek sama seperti sebelumnya. String
+      dari runtime juga lewat `hex_alloc_fields` (panjang dan teksnya
+      ditulis runtime; `hex_string_with` menulis panjang 0). Sebagai
+      panggilan, bukan di-inline: di-inline ke tiap fungsi string, JSON
+      naik 0,5% instruksi. `hex_alloc` dan `hex_alloc_heap` tetap
+      mengosongkan untuk runtime dan `hex-ffi`.
+    - **Thread-local per alokasi: tidak ada.** mimalloc v3 di macOS
+      membaca heap thread dari slot TLS tetap. `_tlv_get_addr` di profil
+      datang dari `hex_dec` (`DROPPING` dan `PENDING`), jadi masuk T453.
+    - **`madvise` mimalloc:** `MIMALLOC_PURGE_DELAY=-1` hanya −0,3%
+      instruksi, dan waktu `user` dan `sys` sama. Tidak diubah.
+    - **mimalloc v2** (feature `v2`) dicoba: +5% instruksi. Tetap v3.
+    - **Test:** `new_objects_are_right_in_memory_used_before` (e2e,
+      debug dan `--release`, leak check): memori berisi bit 1 dari
+      konstruktor ber-tag bukan 0 dan string berbagai panjang dipakai
+      lagi oleh record dengan field sempit dan `unit`, varian dan
+      template string, di heap, di chunk arena dan di `Shared`. Test ini
+      menangkap `hex_string_with` yang lupa menulis panjang (dicoba).
+      `HEX_STATS` sama persis di keenam bagian records dan di
+      `bench/check.sh --stats-only`. Test penuh macOS 1422 lolos; Linux
+      arm64 `--quick` 1420 lolos, sesudah test skrip install dari `main`
+      diperbaiki (`PATH`-nya tanpa `gzip`, yang dipanggil `tar` GNU).
 - [ ] **T453: Membuang array record lebih murah.**
   - **Terukur:** `hex_dec` dan `hex_drop_object_array` sekitar 35%
     sampel `map` + `filter` dan sekitar sepertiga sampel build. Setiap

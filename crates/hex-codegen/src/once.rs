@@ -84,8 +84,8 @@ fn pure_runtime(symbol: &str) -> bool {
         "hex_json_",
     ];
     const NAMES: &[&str] = &[
-        "hex_alloc",
-        "hex_alloc_heap",
+        "hex_alloc_fields",
+        "hex_alloc_heap_fields",
         "hex_inc",
         "hex_dec",
         "hex_free",
@@ -107,7 +107,7 @@ fn changes(symbol: &str) -> bool {
     .any(|part| symbol.contains(part))
         || matches!(
             symbol,
-            "hex_alloc" | "hex_alloc_heap" | "hex_inc" | "hex_dec" | "hex_free"
+            "hex_alloc_fields" | "hex_alloc_heap_fields" | "hex_inc" | "hex_dec" | "hex_free"
         )
 }
 
