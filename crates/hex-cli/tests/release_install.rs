@@ -610,8 +610,10 @@ fn release_install_uses_wget_when_curl_is_absent_and_warns_without_cc() {
     });
     let bin = host.dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
+    // GNU tar runs `gzip` for `-z`; bsdtar reads gzip itself.
     for tool in [
         "tar",
+        "gzip",
         "mktemp",
         "cp",
         "chmod",
