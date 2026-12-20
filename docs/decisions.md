@@ -205,6 +205,7 @@ Masih di sini (2026-11-14):
 | D356 | diputuskan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
 | D362 | diputuskan | Damaera 2026-12-19, sesuai usulan; replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai |
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
+| D364 | diputuskan | Damaera 2026-12-20, sesuai usulan; array record datar ditinjau ulang sesudah T452 dan T453 (T454, D280): `map` + `filter` masih 3,9× instruksi Go; datar terbatas (record yang hanya berisi skalar, paling banyak 4 word) sesudah v0.1, v0.1 keluar dengan D280 |
 
 ---
 
@@ -14169,3 +14170,80 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
 - **Keputusan:** (a) (1) dan (b) (1) (Damaera, 2026-12-18).
 - **Status:** diputuskan; dikerjakan bersama perbaikan D362 (test
   `a_replica_is_ready_once_it_is_as_far_as_its_writer`).
+
+## [2026-12-20] D364. Array record datar ditinjau ulang sesudah T452 dan T453 (T454, D280)
+- **Konteks:** D280 (B) berhenti di keputusan: array menyimpan record
+  sebagai pointer. T454 meninjaunya lagi dengan angka sesudah T452
+  (alokasi tanpa pengosongan) dan T453 (array membuang elemennya dalam
+  satu loop): kalau `map` + `filter` masih di atas 2× instruksi Go,
+  ditulis keputusan baru tentang array datar untuk record yang hanya
+  berisi skalar.
+- **Angka** (`bench/records/run.sh`, macOS arm64, `--release`, 100.000
+  record, 2026-12-20; instruksi per record per putaran, dalam kurung
+  angka T229 di D280; waktu median tiga run):
+
+  | Bagian | Hex | Rust | Go | Hex / Go | Hex ms | Rust ms | Go ms |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | build | 178 (360) | 31 | 145 | 1,2× | 86 | 26 | 105 |
+  | read | 10 (11) | 2,6 | 6,3 | 1,6× | 82 | 28 | 38 |
+  | update | 31 (148) | 8,5 | 22 | 1,5× | 42 | 11 | 17 |
+  | `map` + `filter` | 196 (479) | 16 | 51 | 3,9× | 103 | 12 | 39 |
+  | sort | 1.176 (4.390) | 287 | 721 | 1,6× | 140 | 37 | 159 |
+  | record dengan string | 225 (447) | 47 | 176 | 1,3× | 121 | 37 | 40 |
+
+- **Yang dibaca dari angka:**
+  - Hanya `map` + `filter` yang di atas 2× instruksi Go, jadi menurut
+    T454 keputusan ini ditulis. Waktunya 2,6× Go. Build dan sort sudah
+    lebih cepat dari Go dalam waktu.
+  - **Profil** (`sample`): alokasi, `mi_free` dan `dec_all` sekitar 60%
+    sampel `map` + `filter`, sekitar 70% build, dan sekitar 50% record
+    dengan string (ditambah drop function record-nya). Itu yang hilang
+    dengan record datar, kecuali di bagian string: record di sana punya
+    string, jadi tidak termasuk "hanya skalar".
+  - **Perkiraan** dari profil itu: `map` + `filter` sekitar 80 instruksi
+    per record (1,6× Go), build sekitar 60; memori 32 byte per record,
+    bukan 64. Read, update dan sort hampir tidak berubah. Tiruan dengan
+    satu `array<int>` (empat angka per record, seperti D280) tidak
+    berguna sebagai batas kali ini: −17% instruksi tetapi +60% waktu,
+    karena setiap angka ditulis lewat cek copy-on-write dan `push`,
+    bukan disalin 32 byte sekaligus.
+- **Opsi:**
+  - (A) **Datar terbatas** (D280 (C)): record yang semua field-nya tidak
+    dihitung (`int` dan bilangan bulat lain, `float`, `bool`, `char`,
+    `unit`), paling banyak 4 word, disimpan datar. Tanpa deskriptor
+    per tipe: flag `objects` array tetap `false` untuk elemen itu, jadi
+    arena, `Shared` dan pembuangan tidak berubah. Yang berubah:
+    - `xs[i].f` membaca buffer langsung; `xs[i]` sebagai nilai utuh
+      menjadi objek (di stack kalau tidak lolos, T86; di heap kalau
+      lolos); `push`, `xs[i] = r` dan `xs[i].f = v` (field `mut`)
+      menyalin ke buffer sesudah cek array unik.
+    - `map`, `filter` dan `sort` tanpa alokasi hanya kalau closure-nya
+      di-inline (T200, `--release`); build debug membuat satu objek per
+      panggilan.
+    - Kedua backend (representasi elemen dan jalan baca dan tulis),
+      `hex-ffi` (`#[record]` di dalam `Vec`), dan kalimat overview yang
+      D280 ganti ("Arrays store records as pointers to them") menjadi
+      "records whose fields are all scalars are stored flat".
+  - (B) **D280 tetap.** Angka di atas dicatat, T454 selesai. Sisa
+    `map` + `filter` dikejar lewat biaya alokasi dan pembebasan yang
+    umum, yang juga menolong record dengan string.
+  - (C) **Datar penuh** (D280 (A)): juga record dengan field yang
+    dihitung, lewat deskriptor bitmask per tipe elemen. Menolong bagian
+    string juga, tetapi menyentuh semua fungsi array di runtime, salinan
+    keluar arena, `Shared`, `hex-ffi`, dan codec JSON dan SQL.
+- **Kapan, kalau (A) atau (C):**
+  - (1) Tugas baru T458 di akhir F7c, sesudah T455–T457, sebelum sapuan
+    kebenaran F8 (T450), supaya sapuan itu juga memeriksanya.
+  - (2) Sesudah v0.1 (M8): v0.1 keluar dengan D280.
+- **Usulan:** (A) dengan (2). Hasilnya nyata tetapi sempit: hanya
+  record tanpa string, dan hanya di `--release` untuk `map`/`filter`;
+  record di program web hampir selalu punya string, yang tidak
+  tertolong. Perubahannya menyentuh representasi nilai di kedua backend,
+  dan jalan lambat baru (elemen sebagai objek di build debug) lebih
+  aman dikerjakan sesudah v0.1 daripada tepat sebelum sapuannya. Kalau
+  `map` + `filter` dianggap harus di bawah 2× Go untuk v0.1, (A) dengan
+  (1).
+- **Keputusan:** (A) dengan (2) (Damaera, 2026-12-20), sesuai usulan.
+  v0.1 keluar dengan D280; array datar untuk record skalar menjadi tugas
+  sesudah v0.1, di rencana milestone sesudah M7.
+- **Status:** diputuskan; belum dikerjakan.

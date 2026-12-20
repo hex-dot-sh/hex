@@ -2915,7 +2915,7 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
       Test penuh macOS 1423 lolos; Linux arm64 `--quick` 1421 lolos.
     - Sesudah T453 `map` + `filter` masih 3,9× instruksi Go, jadi T454
       menulis keputusan baru.
-- [ ] **T454: Record datar ditinjau ulang** (D280), sesudah T452 dan
+- [x] **T454: Record datar ditinjau ulang** (D280), sesudah T452 dan
   T453. Hanya keputusan, dengan angka baru:
   - D280 berhenti karena read dan sort tidak terbantu. Tetapi alokasi
     dan pembuangan per record adalah sekitar 65% dari `map` + `filter`
@@ -2927,6 +2927,13 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   - Kalau sudah di bawahnya, D280 tetap, dan angkanya dicatat.
 
   Keputusannya ditanyakan sebelum kode, seperti T230.
+  - **Catatan hasil (2026-12-20):** D364. Sesudah T452 dan T453 per
+    record: build 178 instruksi (Go 145), `map` + `filter` 196 (Go 51,
+    3,9×), record dengan string 225 (Go 176); dalam waktu build dan sort
+    sudah lebih cepat dari Go. Profil: alokasi dan pembebasan sekitar
+    60% `map` + `filter`. Diputuskan (Damaera, 2026-12-20): datar
+    terbatas, hanya record yang semua field-nya skalar (paling banyak 4
+    word), sesudah v0.1; v0.1 keluar dengan D280. Tidak ada kode di M7.
 - [ ] **T455: `String.length` tanpa memindai string.**
   - **Terukur:** `hex_string_length` sekitar 10% sampel bagian string;
     panjang menurut JS (unit UTF-16) dihitung ulang di setiap panggilan.
@@ -3084,6 +3091,9 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   lapisan database, mode sinkron (commit menunggu satu replica),
   `Turso.promote` pada replica yang sedang jalan, dan middleware `Http`
   yang membawa posisi di cookie.
+- **Array record datar** (D364): record yang semua field-nya skalar,
+  paling banyak 4 word, disimpan datar di array. Sesudah v0.1; v0.1
+  keluar dengan D280 (record di array sebagai pointer).
 - **Platform:** Windows (D113).
 - **Tidak diusulkan masuk di D322:** sisa `Html.Css` (variabel CSS
   bertipe, properti yang masih lewat `unsafe`, elemen `svg` di selector,
