@@ -2879,7 +2879,7 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
       `bench/check.sh --stats-only`. Test penuh macOS 1422 lolos; Linux
       arm64 `--quick` 1420 lolos, sesudah test skrip install dari `main`
       diperbaiki (`PATH`-nya tanpa `gzip`, yang dipanggil `tar` GNU).
-- [ ] **T453: Membuang array record lebih murah.**
+- [x] **T453: Membuang array record lebih murah.**
   - **Terukur:** `hex_dec` dan `hex_drop_object_array` sekitar 35%
     sampel `map` + `filter` dan sekitar sepertiga sampel build. Setiap
     elemen dibuang lewat panggilan `hex_dec` yang tidak di-inline.
@@ -2890,6 +2890,31 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   - **Test:** test array dan copy-on-write yang ada lolos tanpa diubah;
     test baru untuk elemen yang masih dipegang variabel lain saat array
     dibuang (debug dan `--release`, leak check).
+  - **Catatan hasil (2026-12-20):** angkanya di `docs/bench/m7.md`
+    ("T453"): build −31,6%, `map` + `filter` −32,4%, string −25,7%,
+    binary trees −10,4%, JSON −4,4% instruksi; `HEX_STATS` sama persis.
+    - **Satu loop di runtime, bukan per tipe di codegen:**
+      `hex_drop_object_array` memanggil `dec_all`, yang mengurangi
+      hitungan tiap elemen di tempat (bagian `hex_dec` yang sama, di-inline)
+      dan membebaskan elemen yang hitungannya jatuh ke nol langsung,
+      tanpa antrean thread-local. Drop function elemen itu melepas
+      field-nya lewat `hex_dec`, yang mengantre, jadi stack tetap datar.
+      Hanya elemen yang sendiri array berisi objek masuk antrean, supaya
+      array di dalam array tidak bersarang. Pemeriksaan `drop` per elemen
+      cukup murah, jadi tidak perlu fungsi buang per tipe elemen.
+    - **Thread-local `hex_dec`:** `DROPPING` dan `PENDING` digabung jadi
+      satu `DROPS`, dicari sekali per pembebasan. Ini yang menurunkan
+      binary trees.
+    - Elemen yang masih dipegang di tempat lain, array di arena, slice
+      dan array di `Shared` atau dibagi dengan task tetap lewat aturan
+      yang sama: hitungan (atomik kalau dibagi) diperiksa dulu, dan
+      `free` menangani objek arena dan stack seperti sebelumnya.
+    - **Test:** `array_elements_held_elsewhere_outlive_the_array` (e2e,
+      debug dan `--release`, leak check). Membebaskan elemen yang masih
+      dipegang ditangkap (dicoba: status 139).
+      Test penuh macOS 1423 lolos; Linux arm64 `--quick` 1421 lolos.
+    - Sesudah T453 `map` + `filter` masih 3,9× instruksi Go, jadi T454
+      menulis keputusan baru.
 - [ ] **T454: Record datar ditinjau ulang** (D280), sesudah T452 dan
   T453. Hanya keputusan, dengan angka baru:
   - D280 berhenti karena read dan sort tidak terbantu. Tetapi alokasi

@@ -11975,6 +11975,83 @@ fn top_level_values_are_never_counted() {
 }
 
 #[test]
+fn array_elements_held_elsewhere_outlive_the_array() {
+    // T453: an array that goes releases its elements in one loop, and
+    // frees those that have no drop function, or one but are not arrays of
+    // objects, there and then. An element still held elsewhere stays:
+    // a record read out of it, one in it three times, a record with a
+    // string, a string, a row of an array of arrays, a slice, one made in
+    // an arena, one out of a `Shared` cell, and one the array shares
+    // with two tasks. A list a million long in an array needs no stack.
+    let source = r#"type point = {id: int, x: int}
+type user = {id: int, name: string}
+type rec list = Nil | Cons(int, list)
+
+let rec build = (n: int, acc: list) => switch n {
+| 0 => acc
+| _ => build(n - 1, Cons(n, acc))
+}
+
+let rec length = (l: list, acc: int): int => switch l {
+| Nil => acc
+| Cons(_, rest) => length(rest, acc + 1)
+}
+
+let points = (n: int): array<point> => {
+  let mut xs = []
+  for i in 0 to n - 1 { xs->Array.push({id: i, x: i * 3}) }
+  xs
+}
+
+let users = (n: int): array<user> => {
+  let mut xs = []
+  for i in 0 to n - 1 { xs->Array.push({id: i, name: `user number ${i}`}) }
+  xs
+}
+
+let pointOf = (n: int, at: int): point => points(n)->Array.unsafeGet(at)
+let userOf = (n: int, at: int): user => users(n)->Array.unsafeGet(at)
+let nameOf = (n: int, at: int): string => users(n)->Array.unsafeGet(at).name
+let textOf = (n: int, at: int): string => users(n)->Array.map(u => u.name)->Array.unsafeGet(at)
+let twice = (p: point): int => Array.length([p, p, p])
+let rowOf = (at: int): array<point> =>
+  [points(3), points(4), users(2)->Array.map(u => {id: u.id, x: 0})]->Array.unsafeGet(at)
+let lists = (): int => length([build(1000000, Nil), build(10, Nil)]->Array.unsafeGet(1), 0)
+let middle = (): array<user> => users(20)->Array.slice(5, 8)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let p = {id: 7, x: 8}
+  Console.log(`${pointOf(1000, 500)} ${twice(p)} ${p}`)
+  Console.log(`${userOf(1000, 999)} ${nameOf(10, 3)} ${textOf(10, 9)}`)
+  Console.log(`${rowOf(1)} ${rowOf(2)} ${lists()} ${middle()}`)
+  let fromArena = Arena.scope(() => users(100)->Array.unsafeGet(42))
+  Console.log(fromArena)
+  let cell = Shared.make(users(50))
+  let first = cell->Shared.get->Array.unsafeGet(0)
+  for i in 1 to 20 { let _ = cell->Shared.update(_ => users(i)) }
+  Console.log(`${first} ${cell->Shared.get->Array.length}`)
+  let all = users(100)
+  let (a, b) = Task.both(() => all->Array.unsafeGet(10), () => all->Array.unsafeGet(90).name)
+  Console.log(`${a} ${b}`)
+  Ok()
+}
+"#;
+    let run = run("held_elements", source, &[]);
+    let expected = "{id: 500, x: 1500} 3 {id: 7, x: 8}\n\
+                    {id: 999, name: \"user number 999\"} user number 3 user number 9\n\
+                    [{id: 0, x: 0}, {id: 1, x: 3}, {id: 2, x: 6}, {id: 3, x: 9}] \
+                    [{id: 0, x: 0}, {id: 1, x: 0}] 10 [{id: 5, name: \"user number 5\"}, \
+                    {id: 6, name: \"user number 6\"}, {id: 7, name: \"user number 7\"}]\n\
+                    {id: 42, name: \"user number 42\"}\n\
+                    {id: 0, name: \"user number 0\"} 20\n\
+                    {id: 10, name: \"user number 10\"} user number 90\n";
+    assert_eq!(
+        (run.status, run.stdout.as_str(), run.stderr.as_str()),
+        (0, expected, "")
+    );
+}
+
+#[test]
 fn new_objects_are_right_in_memory_used_before() {
     // T452: the memory of a new object or string is not zeroed, as the
     // code that makes it writes every byte it reads: a constructor's tag

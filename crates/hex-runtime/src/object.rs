@@ -397,10 +397,23 @@ pub unsafe extern "C" fn hex_dec(object: *mut Header) {
     if object.is_null() || is_inline(object) {
         return;
     }
+    if last_reference(object) {
+        release_last(object);
+    }
+}
+
+/// Removes a reference to `object`, a live object that is not inline, and
+/// tells whether it was the last: then the caller frees it.
+///
+/// # Safety
+///
+/// As [`hex_dec`], with `object` neither null nor inline.
+#[inline(always)]
+unsafe fn last_reference(object: *mut Header) -> bool {
     let count = count_word(object);
     let rc = count.load(Ordering::Relaxed);
     if rc == STATIC_RC {
-        return;
+        return false;
     }
     crate::stats::count(|c| {
         crate::stats::bump(&c.dec, 1);
@@ -412,34 +425,92 @@ pub unsafe extern "C" fn hex_dec(object: *mut Header) {
         // As in `Arc::drop`: whoever releases the last reference sees
         // every other thread's use of the object.
         if count.fetch_sub(1, Ordering::Release) != SHARED + 1 {
-            return;
+            return false;
         }
         fence(Ordering::Acquire);
     } else if rc > 1 {
         count.store(rc - 1, Ordering::Relaxed);
-        return;
+        return false;
     }
+    true
+}
+
+/// Frees `object`, whose last reference was just removed.
+///
+/// # Safety
+///
+/// `object` must be a live object no one else refers to.
+#[inline(always)]
+unsafe fn release_last(object: *mut Header) {
     // A drop function releases the fields, which may release theirs: a
     // long list would nest as deep as it is long. So an object released
-    // while another one is being dropped waits in `PENDING`, and the
-    // outermost call frees them one by one.
-    if DROPPING.with(|dropping| dropping.replace(true)) {
-        PENDING.with(|pending| pending.borrow_mut().push(object));
+    // while another one is being dropped waits in `pending`, and the
+    // outermost call frees them one by one. One thread-local for both, as
+    // finding it is most of the cost of a release (T453).
+    let drops = DROPS.with(|drops| drops as *const Drops);
+    let pending = (*drops).pending.get();
+    if (*drops).dropping.replace(true) {
+        (*pending).push(object);
         return;
     }
     let mut next = Some(object);
     while let Some(object) = next {
+        // `free` may push to `pending` again: no reference to it is held
+        // across the call.
         free(object);
-        next = PENDING.with(|pending| pending.borrow_mut().pop());
+        next = (*pending).pop();
     }
-    DROPPING.with(|dropping| dropping.set(false));
+    (*drops).dropping.set(false);
+}
+
+/// What [`release_last`] keeps per thread.
+struct Drops {
+    /// Whether this thread is in its loop.
+    dropping: Cell<bool>,
+    /// Objects whose count reached zero, still to be freed.
+    pending: std::cell::UnsafeCell<Vec<*mut Header>>,
+}
+
+/// Whether `drop` is that of an array of objects, whose elements may be
+/// arrays of objects again.
+#[inline(always)]
+fn is_object_array(drop: DropFn) -> bool {
+    std::ptr::fn_addr_eq(drop, crate::array::hex_drop_object_array as DropFn)
+}
+
+/// Removes a reference to each of `elements`, as [`hex_dec`] does one by
+/// one (T453). Most elements of an array are freed with it, so each one
+/// whose count reaches zero is freed here, without [`hex_dec`]'s
+/// thread-local queue. The stack stays flat: a freed element's drop
+/// function releases its fields through [`hex_dec`], which queues them
+/// while a drop is under way. Only an element that is an array of objects
+/// takes the queue, as it would free its own elements here again, as deep
+/// as arrays are nested.
+///
+/// # Safety
+///
+/// Each element must be as [`hex_dec`] takes it.
+pub unsafe fn dec_all(elements: &[*mut Header]) {
+    for &object in elements {
+        if object.is_null() || is_inline(object) || !last_reference(object) {
+            continue;
+        }
+        match (*object).drop {
+            None => free(object),
+            Some(drop) if is_object_array(drop) => release_last(object),
+            Some(_) => free(object),
+        }
+    }
 }
 
 thread_local! {
-    /// Whether this thread is in [`hex_dec`]'s loop.
-    static DROPPING: Cell<bool> = const { Cell::new(false) };
-    /// Objects whose count reached zero, still to be freed.
-    static PENDING: RefCell<Vec<*mut Header>> = const { RefCell::new(Vec::new()) };
+    /// What [`release_last`] keeps.
+    static DROPS: Drops = const {
+        Drops {
+            dropping: Cell::new(false),
+            pending: std::cell::UnsafeCell::new(Vec::new()),
+        }
+    };
     /// Whether this thread is in [`hex_share`]'s loop.
     static SHARING: Cell<bool> = const { Cell::new(false) };
     /// Objects still to mark as shared.
