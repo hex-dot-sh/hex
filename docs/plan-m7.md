@@ -2934,7 +2934,7 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     60% `map` + `filter`. Diputuskan (Damaera, 2026-12-20): datar
     terbatas, hanya record yang semua field-nya skalar (paling banyak 4
     word), sesudah v0.1; v0.1 keluar dengan D280. Tidak ada kode di M7.
-- [ ] **T455: `String.length` tanpa memindai string.**
+- [x] **T455: `String.length` tanpa memindai string.**
   - **Terukur:** `hex_string_length` sekitar 10% sampel bagian string;
     panjang menurut JS (unit UTF-16) dihitung ulang di setiap panggilan.
   - **Usulan:** satu tanda "hanya ASCII" di string, diisi saat string
@@ -2944,6 +2944,16 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   - **Test:** panjang string ASCII, non-ASCII, emoji (pasangan surrogate)
     dan string pendek, hasil `slice` dan `concat`, dan string dari
     `hex-ffi`; A/B pada bagian string dan pada JSON.
+  - **Catatan hasil (2026-12-20): ditutup tanpa kode** (Damaera,
+    2026-12-20). Premisnya salah: `String.length` menghitung byte (D13),
+    bukan unit UTF-16, dan `hex_string_length` hanya membaca satu word
+    (panjang di header, atau bit string pendek T201), tanpa memindai.
+    Tanda "hanya ASCII" tidak menghemat apa pun. Sampel di profil adalah
+    panggilan dan cache miss saat string pertama kali disentuh. Batas
+    atas: `String.length` dihapus dari bagian string records (diganti
+    membaca field `int`) −2,8% instruksi (2.306 → 2.241 juta) dan −4,5%
+    waktu (125,8 → 120,2 ms); meng-inline-nya di kedua backend memberi
+    kurang dari itu, jadi tidak dikerjakan.
 - [ ] **T456: CPU per request HTTP.**
   - **Terukur:** 30,5 µs CPU per request, Go 26,7–27,7 (+13%), dengan
     satu server baru per run dan 5 s beban. Di 256 koneksi Hex memakai
