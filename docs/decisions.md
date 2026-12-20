@@ -206,6 +206,7 @@ Masih di sini (2026-11-14):
 | D362 | diputuskan | Damaera 2026-12-19, sesuai usulan; replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai |
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 | D364 | diputuskan | Damaera 2026-12-20, sesuai usulan; array record datar ditinjau ulang sesudah T452 dan T453 (T454, D280): `map` + `filter` masih 3,9× instruksi Go; datar terbatas (record yang hanya berisi skalar, paling banyak 4 word) sesudah v0.1, v0.1 keluar dengan D280 |
+| D365 | diputuskan | Damaera 2026-12-20, sesuai usulan; alokasi Rust di runtime lewat mimalloc (T456): −22% instruksi per request HTTP, `sys` naik; allocator hanya di arsip program (crate staticlib pembungkus), T459 sesudah T457 |
 
 ---
 
@@ -14232,7 +14233,7 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
     string juga, tetapi menyentuh semua fungsi array di runtime, salinan
     keluar arena, `Shared`, `hex-ffi`, dan codec JSON dan SQL.
 - **Kapan, kalau (A) atau (C):**
-  - (1) Tugas baru T458 di akhir F7c, sesudah T455–T457, sebelum sapuan
+  - (1) Tugas baru di akhir F7c, sesudah T455–T457, sebelum sapuan
     kebenaran F8 (T450), supaya sapuan itu juga memeriksanya.
   - (2) Sesudah v0.1 (M8): v0.1 keluar dengan D280.
 - **Usulan:** (A) dengan (2). Hasilnya nyata tetapi sempit: hanya
@@ -14247,3 +14248,42 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
   v0.1 keluar dengan D280; array datar untuk record skalar menjadi tugas
   sesudah v0.1, di rencana milestone sesudah M7.
 - **Status:** diputuskan; belum dikerjakan.
+
+## [2026-12-20] D365. Alokasi Rust di runtime lewat mimalloc (T456)
+- **Konteks:** overview, langkah build 6: "Link statically with the
+  runtime: the scheduler plus an allocator such as mimalloc". Objek Hex
+  sudah lewat mimalloc (`alloc.rs`), tetapi alokasi Rust di runtime
+  (`Vec`, `String`, `Box`, `Arc`, `format!`: header HTTP, buffer, timer,
+  scope) memakai malloc sistem. Di profil server HTTP sesudah T456,
+  malloc sistem (`_xzm_*`) sekitar 3.000 sampel, lebih besar dari
+  bagian runtime Hex mana pun.
+- **Percobaan** (`#[global_allocator]` ke `mi_malloc_aligned`, 256
+  koneksi, plaintext, dua run): instruksi per request 78.800 → 61.900
+  (−22%), `user` 9,5 → 5,8 µs, `sys` 14,3 → 16,2 µs; CPU 23,8 → 22,0 µs
+  (−8%), throughput 188–195k → 195–196k per detik. `sys` yang naik belum
+  ditelusuri (dugaan: mimalloc mengembalikan halaman ke sistem lebih
+  sering, `madvise`).
+- **Yang terikat:** `#[global_allocator]` berlaku untuk seluruh program
+  yang me-link crate-nya. `hex-runtime` dipakai sebagai rlib oleh
+  `hex-codegen` (compiler `hex`) dan oleh `hex-ffi`, jadi ikut ke
+  compiler dan ke staticlib setiap crate `[native]` (D74). Crate
+  `[native]` yang memasang allocator sendiri lalu gagal di-compile.
+- **Opsi:**
+  - (a) Tidak dipakai. Angkanya dicatat; target T456 sudah tercapai.
+  - (b) `#[global_allocator]` di `hex-runtime`: program, compiler dan
+    crate `[native]` semua lewat mimalloc. Paling kecil, tetapi crate
+    `[native]` kehilangan pilihan allocator-nya.
+  - (c) Hanya di arsip program: crate kecil baru (staticlib) yang
+    membungkus `hex-runtime` dan memasang allocator, dan
+    `libhex_runtime.a` dibuat dari crate itu. Compiler dan crate
+    `[native]` tidak berubah. Perlu dicek dulu bahwa dua staticlib Rust
+    (program dan `[native]`) tetap ter-link dengan allocator yang
+    berbeda, dan `sys` yang naik ditelusuri; kalau tidak bisa turun,
+    tidak dipakai.
+- **Usulan:** (c), sebagai tugas sendiri sesudah T457 di F7c, dengan
+  A/B HTTP, JSON dan Postgres (T457 juga banyak alokasi Rust di driver).
+  Hasilnya kecil di benchmark lain: records dan binary trees hampir tidak
+  memakai alokasi Rust.
+- **Keputusan:** (c) (Damaera, 2026-12-20), sesuai usulan: tugas T459
+  sesudah T457. Tidak dipakai kalau `sys` yang naik tidak bisa turun.
+- **Status:** diputuskan; belum dikerjakan (T459).

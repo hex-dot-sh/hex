@@ -2954,7 +2954,7 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     membaca field `int`) −2,8% instruksi (2.306 → 2.241 juta) dan −4,5%
     waktu (125,8 → 120,2 ms); meng-inline-nya di kedua backend memberi
     kurang dari itu, jadi tidak dikerjakan.
-- [ ] **T456: CPU per request HTTP.**
+- [x] **T456: CPU per request HTTP.**
   - **Terukur:** 30,5 µs CPU per request, Go 26,7–27,7 (+13%), dengan
     satu server baru per run dan 5 s beban. Di 256 koneksi Hex memakai
     sekitar 5 core penuh, dan throughput-nya 0,94–0,95× Go.
@@ -2962,6 +2962,36 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     tulis), lalu tugas per temuan yang dicatat di sini.
   - **Target:** throughput di 256 koneksi paling tidak setara Go
     (overview).
+  - **Catatan hasil (2026-12-20):** target tercapai. Angkanya di
+    `docs/bench/m7.md` ("T456"). Di 256 koneksi CPU per request 30,1 →
+    24,3 µs (Go 24,8–26,1) dan throughput 175k → 196k per detik (Go
+    187k–192k); di 64 koneksi juga setara Go.
+    - **Temuan dari profil:** dua lock global yang diperebutkan setiap
+      koneksi, bukan parse atau handler. Ketiganya diperbaiki di sini:
+      - reactor dibangunkan hanya untuk timer yang jatuh tempo sebelum
+        poll-nya berakhir; dulu setiap tunggu baca membangunkannya;
+      - timer dalam 16 shard, masing-masing dengan lock-nya; reactor
+        menerbitkan waktu bangunnya (`next`), dan `add_timer`
+        membangunkannya kalau timer baru lebih awal, atau kalau reactor
+        sedang membaca shard;
+      - setiap koneksi menjalankan request-nya di scope-nya sendiri di
+        dalam scope kerja server, jadi scope per request (`with_stream`)
+        tidak lagi mengunci scope server. Membatalkan scope server tetap
+        membatalkan semuanya.
+    - **Test:** `timers_fire_in_time_whether_or_not_they_wake_the_reactor`
+      (timer yang membangunkan reactor dan yang tidak, di semua shard;
+      menangkap reactor yang tidak pernah dibangunkan dan yang hanya
+      dibangunkan saat membaca). Test server yang ada (shutdown, batas
+      waktu, koneksi idle) lolos tanpa diubah. `HEX_STATS` tanpa regresi.
+      Test penuh macOS 1424 lolos; Linux arm64 `--quick` 1422 lolos.
+    - **Temuan berikutnya: D365, T459.** Alokasi Rust di runtime
+      (header, buffer, `format!`) memakai malloc sistem. Lewat mimalloc:
+      −22% instruksi per request, tetapi `sys` naik; dan
+      `#[global_allocator]` di `hex-runtime` juga mengikat compiler dan
+      crate `[native]`.
+    - Sisa di profil sesudahnya, kecil-kecil: `memset` buffer baca,
+      `format!` untuk header jawaban, SipHash di `HashMap` scope, dan
+      `Instant::now` per tunggu.
 - [ ] **T457: CPU driver Postgres.**
   - **Terukur:** 55 µs CPU per query, Go 38 dan Rust 19 (satu query dan
     20 query, 8 worker). Throughput 0,93–0,99× Go, karena yang membatasi
@@ -2969,6 +2999,21 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   - **Usulan:** profil driver (ditulis dalam Hex di atas `Net`), lalu
     perbaikan per temuan, termasuk lewat `Query`.
   - **Target:** CPU per query dalam 1,2× Go.
+- [ ] **T459: Alokasi Rust di runtime lewat mimalloc** (D365), sesudah
+  T457.
+  - **Terukur (T456):** malloc sistem sekitar 3.000 sampel di profil
+    server HTTP; lewat mimalloc −22% instruksi per request, `user` 9,5 →
+    5,8 µs, tetapi `sys` 14,3 → 16,2 µs (CPU −8%).
+  - **Usulan:** crate staticlib kecil yang membungkus `hex-runtime` dan
+    memasang `#[global_allocator]`; `libhex_runtime.a` dibuat dari crate
+    itu. Compiler dan crate `[native]` tidak berubah.
+  - **Dicek dulu:** program dengan crate `[native]` (yang memakai
+    allocator bawaan, dan yang memasang allocator sendiri) tetap ter-link
+    dan jalan; `sys` yang naik ditelusuri (pengembalian halaman
+    mimalloc). Kalau `sys` tidak turun, tidak dipakai, dan angkanya
+    dicatat.
+  - **Test dan A/B:** test `[native]` dan `hex-ffi` yang ada, leak check;
+    HTTP, JSON dan Postgres (T457).
 
 ### F8. Penutup
 
@@ -3058,7 +3103,8 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   dan angka `Json`, jadi T452–T455 tidak sejajar dengan F1 dan F2, dan
   angka sebelumnya diambil sesudah F2. Urutan di dalam fase: T452 dan
   T453, lalu T454
-  (keputusan dengan angka keduanya), lalu T455, T456 dan T457. T456 dan
+  (keputusan dengan angka keduanya), lalu T455, T456 dan T457, lalu
+  T459 (temuan T456, D365). T456 dan
   T457 dimulai dengan profil, yang boleh sejajar dengan tugas lain
   karena tidak mengubah kode. Satu tugas runtime per kali, juga terhadap
   F7.

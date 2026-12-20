@@ -53,7 +53,29 @@ struct Reactor {
     /// By token; `None` once dropped, until the token is used again.
     sources: Mutex<Vec<Option<Arc<Mutex<Ready>>>>>,
     free: Mutex<Vec<usize>>,
-    timers: Mutex<Timers>,
+    /// The timers, in shards by number: every wait of every connection
+    /// adds one and stops it, so one lock for all of them is fought over
+    /// (T456).
+    timers: [Mutex<Timers>; SHARDS],
+    /// When the reactor's poll ends at the latest, in nanoseconds since
+    /// `epoch`; [`u64::MAX`] when no timer is due, 0 while it looks.
+    next: AtomicU64,
+    epoch: Instant,
+}
+
+/// How many shards the timers are in.
+const SHARDS: usize = 16;
+
+impl Reactor {
+    /// The shard of timer `id`.
+    fn shard(&self, id: u64) -> &Mutex<Timers> {
+        &self.timers[id as usize % SHARDS]
+    }
+
+    /// `at` in nanoseconds since `epoch`.
+    fn nanos(&self, at: Instant) -> u64 {
+        at.saturating_duration_since(self.epoch).as_nanos() as u64
+    }
 }
 
 #[derive(Default)]
@@ -81,7 +103,9 @@ fn reactor() -> &'static Reactor {
             wake,
             sources: Mutex::new(Vec::new()),
             free: Mutex::new(Vec::new()),
-            timers: Mutex::new(Timers::default()),
+            timers: std::array::from_fn(|_| Mutex::new(Timers::default())),
+            next: AtomicU64::new(0),
+            epoch: Instant::now(),
         }
     })
 }
@@ -95,13 +119,20 @@ fn run(mut poll: Poll) {
     let mut events = Events::with_capacity(256);
     loop {
         let reactor = reactor();
-        let timeout = {
-            let timers = lock(&reactor.timers);
-            timers
-                .due
-                .peek()
-                .map(|Reverse((at, _))| at.saturating_duration_since(Instant::now()))
-        };
+        // While it looks, `next` is 0, so a timer added meanwhile wakes
+        // it: either it is seen here, or it was added after its shard was
+        // looked at, and then sees `next` as 0 or as what is stored below.
+        reactor.next.store(0, Ordering::SeqCst);
+        let first = reactor
+            .timers
+            .iter()
+            .filter_map(|timers| lock(timers).due.peek().map(|Reverse((at, _))| *at))
+            .min();
+        reactor.next.store(
+            first.map_or(u64::MAX, |at| reactor.nanos(at).max(1)),
+            Ordering::SeqCst,
+        );
+        let timeout = first.map(|at| at.saturating_duration_since(Instant::now()));
         if let Err(error) = poll.poll(&mut events, timeout) {
             if error.kind() != io::ErrorKind::Interrupted {
                 crate::panic::panic_message(&format!("the io poll failed: {error}"), None);
@@ -142,8 +173,8 @@ fn run(mut poll: Poll) {
 fn fire_due(reactor: &Reactor) {
     let now = Instant::now();
     let mut fired = Vec::new();
-    {
-        let mut timers = lock(&reactor.timers);
+    for timers in &reactor.timers {
+        let mut timers = lock(timers);
         while let Some(Reverse((at, id))) = timers.due.peek().copied() {
             if at > now {
                 break;
@@ -172,17 +203,24 @@ fn fire_due(reactor: &Reactor) {
     }
 }
 
-/// Adds a timer that fires after `duration`, and wakes the reactor, whose
-/// poll may be waiting for a later one.
+/// Adds a timer that fires after `duration`, and wakes the reactor when
+/// its poll may be waiting for a later one.
 fn add_timer(duration: Duration, timer: Arc<Timer>) -> u64 {
     let reactor = reactor();
     let id = NEXT_TIMER.fetch_add(1, Ordering::Relaxed);
+    let at = Instant::now() + duration;
     {
-        let mut timers = lock(&reactor.timers);
-        timers.due.push(Reverse((Instant::now() + duration, id)));
+        let mut timers = lock(reactor.shard(id));
+        timers.due.push(Reverse((at, id)));
         timers.pending.insert(id, timer);
     }
-    let _ = reactor.wake.wake();
+    // The reactor sleeps until `next` at the latest, so only a timer before
+    // it needs a wake: a server's waits, each one many seconds away, would
+    // otherwise wake it once a request (T456).
+    let next = reactor.next.load(Ordering::SeqCst);
+    if next == 0 || reactor.nanos(at) < next {
+        let _ = reactor.wake.wake();
+    }
     id
 }
 
@@ -191,7 +229,7 @@ fn add_timer(duration: Duration, timer: Arc<Timer>) -> u64 {
 /// the heap, they are dropped (R13): a server's waits each add an entry
 /// an hour away, which would otherwise grow with every connection.
 fn remove_timer(id: u64) -> Option<Arc<Timer>> {
-    let mut timers = lock(&reactor().timers);
+    let mut timers = lock(reactor().shard(id));
     let timer = timers.pending.remove(&id);
     let Timers { due, pending } = &mut *timers;
     if due.len() > 2 * pending.len() + 64 {
@@ -503,6 +541,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn timers_fire_in_time_whether_or_not_they_wake_the_reactor() {
+        // T456: a timer wakes the reactor only when it is before the time
+        // its poll ends. One an hour away keeps it asleep; one before that
+        // must wake it, and one after a sooner timer must still fire once
+        // the reactor wakes for the sooner one, in whichever shard.
+        let far = after(Duration::from_secs(3600), || {});
+        let start = Instant::now();
+        let fired: Vec<Arc<AtomicBool>> =
+            (0..40).map(|_| Arc::new(AtomicBool::new(false))).collect();
+        for (i, flag) in fired.iter().enumerate() {
+            let flag = flag.clone();
+            // Later ones first, then sooner ones: some wake the reactor and
+            // some do not.
+            let ms = if i % 2 == 0 {
+                120 - i as u64
+            } else {
+                20 + i as u64
+            };
+            // Left running: an alarm that is dropped still fires.
+            let _alarm = after(Duration::from_millis(ms), move || {
+                flag.store(true, Ordering::Release)
+            });
+        }
+        while !fired.iter().all(|f| f.load(Ordering::Acquire)) {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{} of 40 timers fired",
+                fired.iter().filter(|f| f.load(Ordering::Acquire)).count()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        far.stop();
+    }
+
+    #[test]
     fn stopped_timers_do_not_pile_up() {
         // R13: each wait of a server adds a timer an hour away and stops it
         // when the socket is ready. Their entries leave the heap before
@@ -510,12 +583,14 @@ mod tests {
         for _ in 0..10_000 {
             after(Duration::from_secs(3600), || {}).stop();
         }
-        let timers = lock(&reactor().timers);
-        assert!(
-            timers.due.len() <= 2 * timers.pending.len() + 128,
-            "{} entries for {} timers",
-            timers.due.len(),
-            timers.pending.len()
-        );
+        for timers in &reactor().timers {
+            let timers = lock(timers);
+            assert!(
+                timers.due.len() <= 2 * timers.pending.len() + 128,
+                "{} entries for {} timers",
+                timers.due.len(),
+                timers.pending.len()
+            );
+        }
     }
 }
