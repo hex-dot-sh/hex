@@ -2992,13 +2992,37 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     - Sisa di profil sesudahnya, kecil-kecil: `memset` buffer baca,
       `format!` untuk header jawaban, SipHash di `HashMap` scope, dan
       `Instant::now` per tunggu.
-- [ ] **T457: CPU driver Postgres.**
+- [x] **T457: CPU driver Postgres.**
   - **Terukur:** 55 µs CPU per query, Go 38 dan Rust 19 (satu query dan
     20 query, 8 worker). Throughput 0,93–0,99× Go, karena yang membatasi
     adalah server Postgres; selisih CPU-nya tetap dibayar setiap layanan.
   - **Usulan:** profil driver (ditulis dalam Hex di atas `Net`), lalu
     perbaikan per temuan, termasuk lewat `Query`.
   - **Target:** CPU per query dalam 1,2× Go.
+  - **Catatan hasil (2026-12-21):** target tercapai, lebih cepat dari Go.
+    Angkanya di `docs/bench/m7.md` ("T457"): CPU per query 50 → 29–30 µs
+    (Go 31–33), throughput 139 → 150–156 ribu query/s (Go 148–153 ribu),
+    satu query dan 20 query sama.
+    - **Temuan dari profil:** bukan driver-nya. `Sql.Pool.use` menjalankan
+      setiap query di `Task.isolate`, yang men-spawn task dan menunggunya:
+      kunci antrean scheduler, membangunkan worker lain, lalu
+      membangunkan pemanggil lagi. Tanpa isolate sama sekali: 30,7 µs.
+    - **Perbaikan (D366):** `Task.isolate` menjalankan `f` di task
+      pemanggil (`hex_task_isolate`, batas unwind yang sama dengan
+      `Task.timeout`); `f` memakai sisa stack pemanggil. Spec
+      (`reference.md` §12, `stdlib.md`) dan doc `Task.isolate`
+      diubah; `@onTask(0)` tetap.
+    - **Test:** `isolate_runs_on_the_calling_task` (cell yang di-update di
+      dalam update-nya sendiri lewat isolate dulu menunggu selamanya,
+      sekarang panic R21 yang ditangkap; isolate bersarang dan stack
+      overflow di dalamnya; panic paling dalam; pembatalan diteruskan);
+      gagal dengan isolate lama. Test isolate yang ada (stack overflow,
+      pembatalan, override, `formal`, panic `[native]`) lolos tanpa
+      diubah. Snapshot `lower__task_scope_takes_over_its_closure` hanya
+      bergeser nomor baris `Task.hex`. Test penuh macOS 1424 lolos dan satu
+      gagal tidak tetap (`release_install_refuses_an_archive_that_is_not_a_build`,
+      404 dari server file lokal saat mesin sibuk; lolos tiga kali saat
+      dijalankan sendiri). Linux arm64 `--quick` 1423 lolos.
 - [ ] **T459: Alokasi Rust di runtime lewat mimalloc** (D365), sesudah
   T457.
   - **Terukur (T456):** malloc sistem sekitar 3.000 sampel di profil

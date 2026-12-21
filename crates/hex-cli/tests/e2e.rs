@@ -1533,6 +1533,57 @@ fn tail_calls_never_grow_the_stack() {
 }
 
 #[test]
+fn isolate_runs_on_the_calling_task() {
+    // D366 (T457): `Task.isolate` runs `f` on the calling task, not on a
+    // new one. An update of a cell that isolates an update of the same
+    // cell waited for itself for good (the new task waited for the
+    // caller's lock); now it is the panic of R21, which isolate takes.
+    // Nested isolates need no task each, but share the caller's stack:
+    // 300 deep fit, and 100,000 deep overflow it, which an isolate on the
+    // way up takes. A panic deep inside ends only the innermost, and a
+    // cancellation still passes through.
+    let run = run(
+        "isolate-same-task",
+        "let rec nested = (n: int): int =>\n  \
+         if n == 0 { 0 } else {\n    \
+         switch Task.isolate(() => nested(n - 1)) {\n    \
+         | Ok(v) => v + 1\n    \
+         | Error(_) => 0\n    \
+         }\n  \
+         }\n\
+         let rec failing = (n: int): int =>\n  \
+         if n == 0 { panic(\"at the bottom\") } else {\n    \
+         switch Task.isolate(() => failing(n - 1)) {\n    \
+         | Ok(v) => v\n    \
+         | Error(f) => if n == 1 { 1000 + f.message->String.length } else { 0 - 1 }\n    \
+         }\n  \
+         }\n\
+         pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+         let cell = Shared.make(1)\n  \
+         let after = Task.timeout(~ms=5000, () => cell->Shared.update(a =>\n    \
+         switch Task.isolate(() => cell->Shared.update(b => b + 10)) {\n    \
+         | Ok(_) => a + 100\n    \
+         | Error(f) => if f.message->String.startsWith(\"Shared.update is already running\") { a + 1 } else { a + 1000 }\n    \
+         }))\n  \
+         Console.log(after)\n  \
+         Console.log(cell->Shared.update(a => a + 1))\n  \
+         Console.log(nested(300))\n  \
+         Console.log(nested(100000) < 100000)\n  \
+         Console.log(failing(50))\n  \
+         let timed = Task.timeout(~ms=20, () => Task.isolate(() => Task.sleep(~ms=5000)))\n  \
+         Console.log(timed == Error(Timeout))\n  \
+         Ok()\n}\n",
+        &[],
+    );
+    assert_eq!(
+        run.stdout, "Ok(2)\n3\n300\ntrue\n1013\ntrue\n",
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn shared_update_inside_its_own_update_panics() {
     // R21: an `update` or `modify` of a cell inside one of the same cell
     // waited for itself for good. It panics now, a panic `Task.isolate`
@@ -23107,7 +23158,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 #[test]
 fn middleware_over_the_wire() {
     // T217 (D235–D239): the middleware of `Http.Middleware` in a real
-    // server: `recover` runs the rest on a task of its own, so a large
+    // server: `recover` runs the rest inside `Task.isolate`, so a large
     // multipart upload read as it arrives, through `csrf`, still works
     // there; a panic is a 500 with the headers of the middleware outside
     // `recover`, and the server goes on; the keys `rateLimit` keeps come

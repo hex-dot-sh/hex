@@ -685,7 +685,7 @@ Task.scope(s => {
 | `Task.map(xs, f)` | Runs `f` on every item at once and returns the results in order |
 | `Task.timeout(~ms, f)` | Runs `f`, returning `Error(Timeout)` if it takes longer than `ms` |
 | `Task.sleep(~ms)` | Pauses the current task |
-| `Task.isolate(f)` | Runs f in its own task and returns Error(panic) if it panics, so one buggy job cannot stop the others |
+| `Task.isolate(f)` | Runs f and returns Error(panic) if it panics, so one buggy job cannot stop the others; f runs on the calling task, with the rest of its stack |
 | `Task.scope(f)`, `s->Task.spawn(f)` | Advanced: start tasks by hand; all finish before the scope returns |
 | `Shared.make(v)` | Wraps a value for sharing between tasks |
 | `Shared.get(s)` | Returns the current value; never waits |

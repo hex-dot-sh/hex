@@ -207,6 +207,7 @@ Masih di sini (2026-11-14):
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 | D364 | diputuskan | Damaera 2026-12-20, sesuai usulan; array record datar ditinjau ulang sesudah T452 dan T453 (T454, D280): `map` + `filter` masih 3,9× instruksi Go; datar terbatas (record yang hanya berisi skalar, paling banyak 4 word) sesudah v0.1, v0.1 keluar dengan D280 |
 | D365 | diputuskan | Damaera 2026-12-20, sesuai usulan; alokasi Rust di runtime lewat mimalloc (T456): −22% instruksi per request HTTP, `sys` naik; allocator hanya di arsip program (crate staticlib pembungkus), T459 sesudah T457 |
+| D366 | diputuskan | Damaera 2026-12-21, sesuai usulan; `Task.isolate` menjalankan `f` di task pemanggil, bukan task baru (T457): Postgres 50 → 30 µs CPU per query (Go 32); spec dan doc tidak lagi menulis "in its own task"; `@onTask` tetap |
 
 ---
 
@@ -14287,3 +14288,59 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
 - **Keputusan:** (c) (Damaera, 2026-12-20), sesuai usulan: tugas T459
   sesudah T457. Tidak dipakai kalau `sys` yang naik tidak bisa turun.
 - **Status:** diputuskan; belum dikerjakan (T459).
+
+## [2026-12-21] D366. `Task.isolate` di task pemanggil (T457)
+- **Konteks:** setiap `Sql.execute` di driver `Postgres` meminjam koneksi
+  lewat `Sql.Pool.use`, yang menjalankan query di `Task.isolate` supaya
+  panic di tengah query membuang koneksinya, tidak mengembalikannya ke
+  pool. `Task.isolate` sekarang membuka scope, men-spawn task, lalu
+  menunggunya: spawn mengunci antrean scheduler dan membangunkan worker
+  lain, lalu task baru membangunkan pemanggilnya lagi. Di profil, kunci
+  antrean, `cond_signal` dan scope global ada di urutan atas sesudah
+  `kevent`. `reference.md` (tabel §12) menulis "Runs f in its own task",
+  dan doc `Task.isolate` "runs `f` on a task of its own".
+- **Terukur** (`bench/db`, Postgres, satu query, 8 worker, tiga run):
+
+  | | CPU/query | query/s | instruksi/query |
+  | --- | ---: | ---: | ---: |
+  | Hex sekarang | 50,0 µs | 139 ribu | 161 ribu |
+  | `isolate` di task pemanggil | 30,3 µs | 152 ribu | 118 ribu |
+  | tanpa `isolate` sama sekali | 30,7 µs | 153 ribu | 117 ribu |
+  | Go, pgx | 32,2 µs | 149 ribu | 102 ribu |
+
+  20 query: 50,7 → 31,2 µs (Go 33,0). Jadi hampir seluruh selisih
+  dengan Go adalah task per query, dan target T457 (1,2× Go) tercapai
+  dengan isolate di task pemanggil.
+- **Isolate di task pemanggil:** `f` dijalankan seperti `Task.timeout`
+  menjalankan closure-nya: di task ini, lewat batas unwind yang sama
+  (`enter`), di scope yang sedang berjalan. Panic di `f` menjadi
+  `Error`, pembatalan diteruskan, override (`Time.withFixed` dan
+  lainnya) tetap terlihat. Yang berbeda: `f` memakai sisa stack task
+  pemanggil (1 MB per task), bukan stack baru. Stack overflow di `f`
+  tetap panic yang ditangkap isolate, hanya terjadi lebih cepat kalau
+  pemanggilnya sudah dalam. Selain itu, `Shared.update` sebuah cell
+  yang memanggil `Task.isolate` yang meng-update cell yang sama dulu
+  menunggu selamanya, dan sekarang panic "already running" yang
+  ditangkap isolate (R21).
+- **Opsi:**
+  - (a) `Task.isolate` selalu di task pemanggil. Spec dan doc diubah:
+    "Runs f and returns Error(panic) if it panics" tanpa "in its own
+    task", ditambah satu kalimat bahwa `f` memakai stack task yang sama;
+    `stdlib.md` (Markdown, `toHtml`, dan pemeriksa model) disesuaikan.
+  - (b) `Task.isolate` tetap task baru, dan `Sql.Pool.use` memakai
+    fungsi internal stdlib yang menangkap panic di task yang sama.
+    Program pengguna yang memakai `Task.isolate` per request tetap
+    membayar sekitar 20 µs per panggilan.
+  - (c) Tetap task baru, tetapi spawn yang langsung ditunggu dibuat
+    murah di scheduler (task baru langsung dijalankan worker ini, tanpa
+    antrean dan tanpa membangunkan worker lain). Paling sulit; masih
+    ada pergantian stack dan alokasi task, jadi untungnya belum pasti.
+- **Usulan:** (a). Prototipenya sudah lolos semua test e2e yang memakai
+  `Task.isolate` (termasuk stack overflow, pembatalan, override dan
+  R21), `formal`, dan test panic `[native]`. Isolate dipakai untuk
+  menahan bug, dan stack 1 MB yang tersisa cukup untuk itu; yang butuh
+  stack baru bisa men-spawn task di dalam `Task.isolate`.
+- **Keputusan:** (a) (Damaera, 2026-12-21), sesuai usulan. `@onTask(0)`
+  tetap di `Task.isolate`, jadi closure-nya tetap tidak boleh mengubah
+  `let mut` pemanggil (§5), seperti sebelumnya.
+- **Status:** diputuskan; dikerjakan di T457.

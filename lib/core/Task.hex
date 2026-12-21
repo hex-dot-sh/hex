@@ -40,6 +40,9 @@ let spawnRaw: (scope, () => outcome<'a>) => int
 let awaitRaw: (scope, int) => outcome<'a>
 // Runs the closure on this task, cancelled after the milliseconds.
 let runTimed: (() => outcome<'a>, int) => outcome<'a>
+// Runs the closure on this task; `Failed` when it panicked or was
+// cancelled.
+let runCaught: (() => outcome<'a>) => outcome<'a>
 // Sleeps for the milliseconds; gives whether the task was cancelled.
 let sleepRaw: int => bool
 // Unwinds with the panic the runtime gave with `Failed`, or for the
@@ -159,8 +162,10 @@ Task.sleep(~ms=0) == ()
 */
 pub let sleep = (~ms: int): unit => if sleepRaw(ms) { rethrow() }
 
+// `f` runs on this task (D366), but stays marked as on a task of its own,
+// so it changes no `let mut` of the caller, as before.
 /**
-`isolate(f)` runs `f` on a task of its own and returns `Error` with the message if it panics, so one buggy job cannot stop the others.
+`isolate(f)` runs `f` and returns `Error` with the message if it panics, so one buggy job cannot stop the others. `f` runs on the calling task, with the rest of its stack.
 
 ## Examples
 
@@ -171,11 +176,7 @@ Task.isolate(() => panic("boom")) == Error({message: "boom"})
 */
 @onTask(0)
 pub let isolate = (f: () => 'a): result<'a, panic> => {
-  let outcome = runScope(s => {
-    let task = spawnRaw(s, () => Done(f()))
-    Done(value(awaitRaw(s, task)))
-  })
-  switch outcome {
+  switch runCaught(() => Done(f())) {
   | Done(v) => Ok(v)
   | _ => if panicked() { Error({message: panicMessage()}) } else { rethrow() }
   }
