@@ -3072,13 +3072,50 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
 
 ### F8. Penutup
 
-- [ ] **T435: Dokumentasi.** Bagian deriving buatan pengguna,
+- [x] **T435: Dokumentasi.** Bagian deriving buatan pengguna,
   `Validate` dan `Env.load`, kontrak dan `hex api`, test tingkat halaman
   dan replikasi di `README.md`; bagian editor di `README.md` dan di
   `/install` (`site/web/content/install.md`) menurut F7b; `hex doc`
   untuk semua modul baru terbaca utuh, dengan dokumen modul dan contoh di setiap item `pub` (D307).
   Pelajaran dan panduan yang terkena di `docs/plan-learn.md` disebut di
   sana sebagai tugas rencana itu.
+
+  Catatan hasil (2026-12-21), hanya dokumen:
+  - **`README.md`:** tujuh butir M7 di "Yang ada sekarang" (deriving
+    buatan pengguna, validasi dan konfigurasi, kontrak dan `hex api`,
+    `PageTest`, replikasi, bahasa dan alat kecil, performa F7c), dan
+    "Yang belum ada" tidak lagi menyebut deriving buatan pengguna.
+    Bagian baru "Editor": `.vsix` dari `scripts/vscode-package.sh`
+    untuk VS Code dan turunannya, grammar tree-sitter untuk Zed, Neovim
+    dan Helix sampai T441. Paragraf status di atas dan angka akhir tetap
+    milik T436.
+  - **`/install`:** bagian "Editors" berbahasa Inggris dengan isi yang
+    sama; ia tidak menjanjikan Marketplace (T439) atau konfigurasi
+    editor tree-sitter (T441).
+  - **`hex doc`:** penjaga D307 (`doc_guard`) lolos; satu-satunya baris
+    `doc_guard.missing` adalah `module Formal`, milik rencana formal.
+    Modul baru M7 (`Validate`, `Env`, `PageTest`, `Fields`,
+    `Constructors`, `Type`, `Values`, `Doc`, `Turso`, `Symmetry`) punya
+    dokumen modul, dan setiap fungsinya punya contoh; yang tanpa contoh
+    hanya tipe, `impl` dan derive. HTML-nya dibaca: tanpa pagar atau
+    `**` mentah.
+  - **Spec:** "not built yet" dihapus di tempat yang sudah dibangun:
+    derive buatan sendiri (reference §8, temuan LRN26), `Fields`,
+    `Constructors` dan `Type` (stdlib §3), dan `hex new --lib`
+    (overview). Empat sisanya bukan M7 dan belum dibangun.
+  - **`docs/plan-learn.md`:** fase baru F8 dengan LRN28 (kontrak dan
+    `hex api` di panduan web), LRN29 (replikasi di panduan data), LRN30
+    (template beberapa baris, `{}`, konstruktor dari tipe yang
+    diharapkan, `Fs.embedText`) dan LRN31 (langkah 7 proyek dengan
+    `PageTest`). `Task.isolate` di pelajaran 32 dan panduan konkurensi
+    tetap benar sesudah T457.
+  - **Test:** `doc_guard`, `docs_site` dan `learn_examples` lolos;
+    `cargo test` penuh di macOS 1425 lolos, satu gagal:
+    `release_install_refuses_an_archive_that_is_not_a_build` (checksum
+    unduhan dari server file lokal test tidak cocok; di T457 404 dari
+    server yang sama). Lolos 3/3 sendirian; tidak menyentuh dokumen.
+    Calon temuan T450: test itu berbagi sesuatu dengan test lain di
+    binary yang sama.
 - [ ] **T450: Sapuan kebenaran sebelum v0.1** (D322). Seperti sapuan
   2026-11-28 yang menemukan R18 dengan sekitar 330 program kecil: kali
   ini atas yang baru di M7 dan yang paling sering dipakai orang baru:

@@ -414,6 +414,36 @@ semua halaman. Yang dikerjakan dari temuannya (Damaera: "lanjut nomor 1 dan
   `hex.lock` dan keluaran `hex prof`/`hex doc` adalah teks, bukan
   contoh yang di-build; keluarannya disalin dari `hex` yang jalan.
 
+### F8. Yang baru di M7 (dicatat T435, 2026-12-21)
+
+Fitur M7 yang belum diajarkan di `site/web/content/`. Deriving buatan
+sendiri (LRN26), `Validate`, `Env.load` dan `PageTest` di panduan sudah
+ada; `Task.isolate` di pelajaran 32 dan panduan konkurensi tetap benar
+sesudah T457 (tidak ada yang menyebut "its own task").
+
+- [ ] **LRN28: Kontrak, klien bertipe dan `hex api`.** Di panduan web
+  (`guides/web.md`, bagian baru sesudah "Routes and answers"): record
+  `@deriving(Http.Contract)` di samping route, `Http.contract` dengan
+  `handlers`, `Http.client` di layanan lain, `Validate.errors` sebagai
+  422, dan `hex api openapi` / `hex api ts` (stdlib §5, D330).
+  Kandidat langkah proyek: `examples/learn-notes/` memakai kontrak untuk
+  route JSON-nya.
+- [ ] **LRN29: Replikasi Turso.** Di panduan data (`guides/data.md`):
+  `Turso.connect` dengan `~replication`, penulis dan replica,
+  `Turso.position` dan `Turso.waitFor` untuk membaca tulisan sendiri,
+  dan `Query.migrate` di replica (stdlib §6, D334). Ditandai
+  eksperimental, seperti di spec.
+- [ ] **LRN30: Tambalan bahasa dari M7.** Template string beberapa baris
+  (`learn/01-basics/05-strings.md`, D325); `{}` sebagai record yang
+  semua field-nya opsional, dan konstruktor bernama sama di dua tipe
+  yang dipilih dari tipe yang diharapkan (`learn/03-data/10-records.md`
+  dan `11-variants.md`, D331, D276 (C)); `Fs.embedText` dan
+  `Fs.embedBytes` (`guides/system.md`, bagian Files, D326).
+- [ ] **LRN31: Proyek memakai `PageTest`.** Langkah 7 ("Tests",
+  `project/07-tests.md`) masih memeriksa teks HTML jawaban dengan
+  `String.includes`; `PageTest.visit`, `fill`, `click` dan `expect`
+  menguji alur yang sama seperti pengunjung (D188).
+
 ### Nanti, bukan bagian rencana ini
 
 - **Sandbox publik** (D251): batas waktu dan ukuran di LRN18 cukup
@@ -442,7 +472,7 @@ yang tidak bentrok dengan sesi `lib/` lain.
 | --- | --- | --- |
 | LRN26 | Trait dengan `let blank: unit => self` menolak `impl` yang menulis `let blank = () => 0`: "expected `unit => int`, found `() => int`". Pemanggilan `Blank.blank()` juga ditolak ("takes 1 argument, but 0 were given"). Fungsi trait tanpa argumen tidak bisa ditulis dengan cara yang wajar | tanya Damaera; calon tugas M7 (T450) |
 | LRN26 | `hex-ffi`: `i64` Rust menjadi `i64` di Hex, bukan `int`, padahal `int` juga 64 bit bertanda; pemanggil harus menulis `10i64` atau `I64.fromInt`. `bool`, `char`, `isize` dan `usize` ditolak `#[export]` | tanya Damaera; spec bagian 13 belum menyebut `bool` |
-| LRN26 | Spec bagian 8 masih menulis "not built yet" untuk derive buatan sendiri, padahal sudah jalan (`lib/hex/Validate.hex` ditulis dengan itu) | T435 (dokumentasi M7) |
+| LRN26 | Spec bagian 8 masih menulis "not built yet" untuk derive buatan sendiri, padahal sudah jalan (`lib/hex/Validate.hex` ditulis dengan itu) | T435 (dokumentasi M7): dihapus 2026-12-21, juga di stdlib §1 (`Fields`, `Constructors`, `Type`) dan `hex new --lib` di overview |
 | LRN27 | Spec 13 menyebut `[registry]` sebagai "a registry other than the default", tetapi `hex add slugify` tanpa `[registry]` berhenti: "this package has no `[registry]`; add `path` or `url`". Belum ada registry bawaan; pelajaran menulis registry sebagai folder atau URL yang disebut di `hex.toml` | Sesi release / spec |
 | LRN27 | Argumen opsional `~port: option<int>=?` tidak bisa diberi `option` yang sudah ada: `dial(~port=?maybe)` ditolak ("expected an expression, found `?`"), padahal field opsional punya `age: ?maybe`. Pelajaran tidak menunjukkannya | Sesi M7 / spec 5 |
 | LRN18 | Test `runner.test.hex` kena timeout 3 detik kalau mesin sibuk: jalan pertama binary baru di macOS menunggu pemeriksa sistem (`syspolicyd`, XProtect). Lolos kalau mesin tenang | batas waktu Run; dinaikkan ke 10 detik (Damaera, 2026-12-18) |

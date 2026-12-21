@@ -97,6 +97,34 @@ the `.test.hex` files, and `hex fmt` formats them. `hex new --lib` makes a
 library for other packages, without a `main`. `hex lsp` is the language
 server for an editor, and `hex help` lists every command.
 
+## Editors
+
+Every editor talks to Hex through `hex lsp`, the language server that
+comes with `hex`: errors as you type, hover, go to definition, rename,
+completion and formatting. What differs from one editor to another is the
+highlighting.
+
+**VS Code, Cursor, VSCodium and Windsurf.** The Hex extension highlights
+`.hex` files and starts `hex lsp`. It is not on the Marketplace or Open VSX
+yet, so build it from a checkout of the repository, with Node installed,
+and install the file it writes:
+
+```bash
+scripts/vscode-package.sh
+code --install-extension target/vscode/hex-0.1.0.vsix
+```
+
+For Cursor, the second command is `cursor --install-extension`. The
+extension looks for `hex` in the setting `hex.serverPath`, then in
+`~/.hex/bin`, then on `PATH`. Without `hex`, highlighting still works, and
+a message links back to this page.
+
+**Zed, Neovim and Helix.** A tree-sitter grammar for Hex, with its
+highlighting queries, is in `editors/tree-sitter-hex` of the repository;
+the setup for each of these editors comes later. Until then, register
+`hex lsp` as the language server for `.hex` files in the editor's own
+settings.
+
 ## Next
 
 The [overview](/overview) is the language in a few pages, the

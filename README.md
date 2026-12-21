@@ -155,8 +155,57 @@ Yang ada sekarang:
   `hex test -cover` (dan `-std -cover` untuk stdlib), dan modul bawaan
   `hex/...` yang dipakai dengan namanya.
 
-Yang belum ada: Windows (ditunda), deriving buatan pengguna (M7) dan `Ui`
-lintas-target (M8). Island WASM dibatalkan (D133): halaman adalah HTML
+- **Deriving buatan pengguna (M7):** `derive Trait for record` dan
+  `derive Trait for variant` ditulis dalam Hex di modul trait-nya, lalu
+  `@deriving(Trait)` pada tipe memintanya. Isinya dicek sekali dengan
+  tipe field abstrak (`'field` hanya memakai trait yang disebut
+  `where`), lalu diurai per field saat tipe konkret dipakai, jadi
+  secepat kode tulisan tangan dan tidak ada refleksi saat program jalan.
+  Intrinsiknya ada di `Fields` dan `Constructors` (`Fields.map`,
+  `Fields.fold`, `Fields.build`, `Constructors.match`), dan atribut field
+  (`@Validate.min(1)`, juga dengan argumen berlabel) dibaca oleh derive.
+  `Json`, `Validate` dan `Http.Schema` di stdlib adalah derive yang
+  ditulis dengan cara yang sama di `lib/`; `Json.Codec` juga ada untuk
+  `string`, angka, `bool`, `array`, `option` dan `Map.t<string, 'a>`.
+- **Validasi dan konfigurasi (M7):** `@deriving(Validate)` menulis aturan
+  dari atribut field (`min`, `max`, `minLength`, `maxLength`, `nonEmpty`,
+  `pattern`, `email`, `url`, `oneOf`, dan `@nested` untuk nilai
+  bersarang), dan `Validate.check(value)`
+  memberi nilainya atau semua aturan yang dilanggar, bukan hanya yang
+  pertama; `Validate.errors` bisa dijawab sebagai 422. `Env.load()` membaca
+  variabel environment ke record bertipe (`DATABASE_URL` menjadi
+  `databaseUrl`), lalu menjalankan `Validate.check`; `Env.withVars`
+  mengaturnya di test.
+- **Kontrak route (M7):** record dengan `@deriving(Http.Contract)` menulis
+  jawaban setiap route sebagai tipe. Server memasang handler-nya lewat
+  `Http.contract(router, handlers)` (handler yang hilang atau salah tipe
+  tidak compile), dan layanan lain memanggilnya lewat
+  `Http.client(baseUrl)` dengan fungsi bertipe per route. `hex api openapi`
+  menulis dokumen OpenAPI 3.1, dan `hex api ts` klien TypeScript, dari
+  kontrak yang sama (`Http.Schema`).
+- **Test tingkat halaman (M7):** `PageTest` menguji halaman utuh tanpa
+  browser, seperti test Phoenix: `PageTest.visit`, `fill`, `click`, `expect`
+  dan `within` dengan pemilih berdasarkan peran, label dan teks, dan
+  permintaan htmx (`hx-get`, `hx-post`, target, swap) ikut dijalankan.
+  Sesi adalah nilai biasa, jadi satu langkah bisa dilanjutkan dua kali.
+- **Replikasi (M7, eksperimental):** `Turso.connect(url,
+  ~replication=Turso.Writer({...}))` membuat penulis, dan
+  `Turso.Replica({writer, token})` replica yang mengikuti transaksinya dan
+  menjawab baca dari file sendiri. `Turso.position` dan
+  `Turso.waitFor` untuk membaca tulisan sendiri di replica,
+  `Turso.replication` untuk statusnya, dan `Query.migrate` di replica
+  menunggu migration dari penulis.
+- **Bahasa dan alat kecil (M7):** `{}` adalah record yang semua field-nya
+  opsional di tempat yang mengharapkannya (`Search({})`); dua tipe di satu
+  modul boleh punya konstruktor bernama sama, dipilih dari tipe yang
+  diharapkan; template string boleh lebih dari satu baris;
+  `Fs.embedText` dan `Fs.embedBytes` memuat isi file saat build; `hex new`
+  dan `hex init` membuat paket yang langsung lolos `hex build` dan `hex
+  test`.
+- **Performa (M7):** build debug paralel; `Task.isolate` jalan di task
+  pemanggil; alokasi Rust di runtime lewat mimalloc.
+
+Yang belum ada: Windows (ditunda) dan `Ui` lintas-target (M8). Island WASM dibatalkan (D133): halaman adalah HTML
 lewat kabel.
 
 ## Mulai
@@ -225,6 +274,30 @@ cd examples/todo-api
 
 Dengan `HEX_LEAK_CHECK=1`, program melaporkan objek yang tidak pernah
 dilepas dan keluar dengan status 1.
+
+## Editor
+
+Semua editor memakai `hex lsp` sebagai language server: diagnostik,
+hover, definisi, format, completion, rename dan quick fix. Yang berbeda
+hanya pewarnaannya.
+
+- **VS Code, Cursor, VSCodium dan Windsurf:** ekstensi di `editors/vscode`
+  (grammar TextMate dan klien `hex lsp`). Belum ada di Marketplace dan
+  Open VSX (T439), jadi pasang dari `.vsix`:
+
+  ```bash
+  scripts/vscode-package.sh                                  # menulis target/vscode/hex-0.1.0.vsix
+  code --install-extension target/vscode/hex-0.1.0.vsix      # atau: cursor --install-extension ...
+  ```
+
+  Ekstensi mencari `hex` di setting `hex.serverPath`, lalu
+  `~/.hex/bin/hex`, lalu `PATH`. Tanpa `hex`, pewarnaan tetap jalan.
+- **Zed, Neovim dan Helix:** grammar tree-sitter dan query-nya ada di
+  `editors/tree-sitter-hex`; konfigurasi tiap editor menyusul (T441).
+  Sampai itu, daftarkan `hex lsp` sebagai language server untuk file
+  `.hex` di editornya.
+
+Cara mengerjakan dukungan editor ada di `editors/README.md`.
 
 ## Dokumen
 - `docs/spec/`        spec bahasa (sumber kebenaran)

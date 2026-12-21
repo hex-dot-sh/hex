@@ -464,7 +464,7 @@ type t =
 
 ### Custom deriving
 
-A derive written in Hex implements a trait from the shape of a type (D150, D329; not built yet). It is an item, `derive Trait for record` or `derive Trait for variant`, written in the module of its trait, one block per shape, and `@deriving(Trait)` on a type asks for it.
+A derive written in Hex implements a trait from the shape of a type (D150, D329). It is an item, `derive Trait for record` or `derive Trait for variant`, written in the module of its trait, one block per shape, and `@deriving(Trait)` on a type asks for it.
 
 ```rescript
 pub trait Encode = { let encode: self => Json.t }
