@@ -2,7 +2,7 @@
 # Run a command on Linux in Docker (D47). Later runtime tasks use this too.
 #
 #   scripts/linux.sh                         # the full check on aarch64
-#   scripts/linux.sh cargo test -p hex-runtime
+#   scripts/linux.sh cargo test -p hex-runtime-core
 #   scripts/linux.sh --platform linux/amd64  # x86-64, emulated on Apple Silicon
 #   scripts/linux.sh --quick                 # the check without its slow parts
 #   scripts/linux.sh --all [--quick]         # aarch64 and x86-64 at once

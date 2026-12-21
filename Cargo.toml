@@ -5,6 +5,7 @@ members = [
     "crates/hex-types",
     "crates/hex-codegen",
     "crates/hex-runtime",
+    "crates/hex-runtime/archive",
     "crates/hex-cli",
     "crates/hex-lsp",
     "crates/hex-ffi",
@@ -22,5 +23,5 @@ insta = "1"
 # The runtime in one codegen unit (T83): with several, adding any function
 # can move others into another unit, where they are no longer inlined, and
 # the HTTP benchmark then moved by 10% for no change of its own.
-[profile.release.package.hex-runtime]
+[profile.release.package.hex-runtime-core]
 codegen-units = 1

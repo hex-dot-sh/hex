@@ -206,7 +206,7 @@ Masih di sini (2026-11-14):
 | D362 | diputuskan | Damaera 2026-12-19, sesuai usulan; replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai |
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 | D364 | diputuskan | Damaera 2026-12-20, sesuai usulan; array record datar ditinjau ulang sesudah T452 dan T453 (T454, D280): `map` + `filter` masih 3,9× instruksi Go; datar terbatas (record yang hanya berisi skalar, paling banyak 4 word) sesudah v0.1, v0.1 keluar dengan D280 |
-| D365 | diputuskan | Damaera 2026-12-20, sesuai usulan; alokasi Rust di runtime lewat mimalloc (T456): −22% instruksi per request HTTP, `sys` naik; allocator hanya di arsip program (crate staticlib pembungkus), T459 sesudah T457 |
+| D365 | diputuskan | Damaera 2026-12-20, sesuai usulan; alokasi Rust di runtime lewat mimalloc (T456): −22% instruksi per request HTTP, `sys` naik; allocator hanya di arsip program (crate staticlib pembungkus); dikerjakan di T459: HTTP −13 sampai −19% CPU, memori +2 sampai +4 MB |
 | D366 | diputuskan | Damaera 2026-12-21, sesuai usulan; `Task.isolate` menjalankan `f` di task pemanggil, bukan task baru (T457): Postgres 50 → 30 µs CPU per query (Go 32); spec dan doc tidak lagi menulis "in its own task"; `@onTask` tetap |
 
 ---
@@ -14287,7 +14287,12 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
   memakai alokasi Rust.
 - **Keputusan:** (c) (Damaera, 2026-12-20), sesuai usulan: tugas T459
   sesudah T457. Tidak dipakai kalau `sys` yang naik tidak bisa turun.
-- **Status:** diputuskan; belum dikerjakan (T459).
+- **Ralat (T459):** `hex-ffi` memakai `hex-runtime` hanya sebagai
+  dev-dependency, jadi crate `[native]` tidak terikat oleh opsi (b);
+  yang terikat hanya compiler. (c) tetap dipakai.
+- **Status:** diputuskan; dikerjakan di T459 (2026-12-21). `sys` tidak
+  lagi naik sesudah T456 dan T457, jadi dipakai; angkanya di
+  `docs/bench/m7.md` ("T459").
 
 ## [2026-12-21] D366. `Task.isolate` di task pemanggil (T457)
 - **Konteks:** setiap `Sql.execute` di driver `Postgres` meminjam koneksi

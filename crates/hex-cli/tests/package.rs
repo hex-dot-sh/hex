@@ -2606,6 +2606,111 @@ pub fn finished() -> i64 {
 }
 
 #[test]
+fn a_native_crate_with_an_allocator_of_its_own_links() {
+    // T459 (D365): `libhex_runtime.a` gives the runtime's Rust code
+    // mimalloc. A `[native]` crate built on its own may bring a
+    // `#[global_allocator]` of its own; the program still links, and the
+    // runtime's Rust code (`Regex`, `Json`, a `Map`) and the crate's run
+    // side by side, with no leak, built with Cranelift and LLVM.
+    runtime();
+    let root = TempDir::new("native-alloc");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        r#"
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use hex_ffi::export;
+
+struct Counting;
+
+static ALLOCATED: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATED.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: Counting = Counting;
+
+#[export]
+pub fn joined(n: i64) -> String {
+    (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(",")
+}
+
+#[export]
+pub fn allocated() -> i64 {
+    ALLOCATED.load(Ordering::Relaxed) as i64
+}
+"#,
+    );
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("hex.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n[native]\ncrate = \"native\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("src/main.hex"),
+        r#"pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let Ok(comma) = Regex.make(",") else { return Ok() }
+  let mut total = 0
+  for i in 1 to 2000 {
+    let text = Native.joined(I64.fromInt(i % 50))
+    total = total + text->Regex.split(comma)->Array.length
+  }
+  Console.log(total)
+  Console.log(Native.joined(5i64))
+  Console.log(Native.allocated() > 0i64)
+  Ok()
+}
+"#,
+    )
+    .unwrap();
+    let build = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(&app)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap()
+    };
+    let run = || {
+        let ran = Command::new(app.join("app"))
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "status {:?}\nstdout:\n{}\nstderr:\n{}",
+            ran.status.code(),
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "49040\n0,1,2,3,4\ntrue\n"
+        );
+    };
+    for args in [&["build"][..], &["build", "--release"][..]] {
+        let built = build(args);
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        run();
+    }
+}
+
+#[test]
 fn a_third_party_driver_has_its_own_dialect() {
     // T226 (D140, D116): a driver from a package is called by its module,
     // `Fake.Driver.connect`, and gives a `Sql.t` with its own dialect,

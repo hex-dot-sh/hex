@@ -1115,7 +1115,7 @@ dependencies = [
  "cranelift-module",
  "cranelift-native",
  "cranelift-object",
- "hex-runtime",
+ "hex-runtime-core",
  "hex-syntax",
  "hex-types",
  "inkwell",
@@ -1127,7 +1127,7 @@ name = "hex-ffi"
 version = "0.0.1"
 dependencies = [
  "hex-ffi-macros",
- "hex-runtime",
+ "hex-runtime-core",
  "insta",
 ]
 
@@ -1156,6 +1156,14 @@ dependencies = [
 
 [[package]]
 name = "hex-runtime"
+version = "0.0.1"
+dependencies = [
+ "hex-runtime-core",
+ "libmimalloc-sys",
+]
+
+[[package]]
+name = "hex-runtime-core"
 version = "0.0.1"
 dependencies = [
  "brotli",

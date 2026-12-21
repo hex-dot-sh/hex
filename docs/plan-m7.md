@@ -3023,7 +3023,7 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
       gagal tidak tetap (`release_install_refuses_an_archive_that_is_not_a_build`,
       404 dari server file lokal saat mesin sibuk; lolos tiga kali saat
       dijalankan sendiri). Linux arm64 `--quick` 1423 lolos.
-- [ ] **T459: Alokasi Rust di runtime lewat mimalloc** (D365), sesudah
+- [x] **T459: Alokasi Rust di runtime lewat mimalloc** (D365), sesudah
   T457.
   - **Terukur (T456):** malloc sistem sekitar 3.000 sampel di profil
     server HTTP; lewat mimalloc −22% instruksi per request, `user` 9,5 →
@@ -3038,6 +3038,37 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     dicatat.
   - **Test dan A/B:** test `[native]` dan `hex-ffi` yang ada, leak check;
     HTTP, JSON dan Postgres (T457).
+  - **Catatan hasil (2026-12-21):** dipakai. Angkanya di
+    `docs/bench/m7.md` ("T459"). `sys` yang naik di T456 tidak muncul lagi
+    sesudah T456 dan T457 (datar dalam noise). HTTP: instruksi per
+    request −22%, CPU per request −13 sampai −19%, throughput +3 sampai
+    +8%. JSON: instruksi −13%. Postgres: CPU per query −4 sampai −7%.
+    Harganya memori: RSS server HTTP +1,6–2,1 MB (Go 22–29 MB), JSON
+    puncak 14 → 18 MB, Postgres 4,3 → 8,8 MB.
+    - **Bentuknya:** kode runtime tetap di `crates/hex-runtime`, sebagai
+      package `hex-runtime-core` (rlib, nama lib tetap `hex_runtime`,
+      dipakai compiler dan test `hex-ffi`). Package `hex-runtime` sekarang
+      `crates/hex-runtime/archive`: staticlib `libhex_runtime.a` yang
+      membungkusnya dan memasang `#[global_allocator]` ke mimalloc. Jadi
+      `cargo build -p hex-runtime` tetap membuat arsipnya, dan script
+      serta test tidak berubah; test unit runtime sekarang
+      `cargo test -p hex-runtime-core`. Macro `#[export]` memakai nama
+      `hex-runtime` untuk package `hex-runtime-core`, karena compiler
+      memanggil export runtime dengan nama itu.
+    - **Ralat D365:** `hex-ffi` hanya memakai `hex-runtime` sebagai
+      dev-dependency, jadi crate `[native]` tidak pernah membawa runtime.
+    - **Crate `[native]`:** di-link sebelum arsip runtime, jadi shim
+      allocator-nya yang dipakai seluruh kode Rust program: allocator
+      pilihannya kalau ia memasang `#[global_allocator]`, malloc sistem
+      kalau tidak (seperti sebelum T459). Satu allocator untuk semua,
+      jadi benar; program dengan crate `[native]` saja yang tidak
+      mendapat untungnya. Urutan link tidak diubah, supaya pilihan crate
+      `[native]` tetap berlaku.
+    - **Test:** `a_native_crate_with_an_allocator_of_its_own_links`
+      (crate `[native]` dengan `#[global_allocator]` sendiri, bersama
+      `Regex` runtime, leak check, Cranelift dan LLVM). Test `[native]`
+      yang ada lolos tanpa diubah. `HEX_STATS` tanpa regresi. Test penuh
+      macOS 1426 lolos; Linux arm64 `--quick` 1424 lolos.
 
 ### F8. Penutup
 

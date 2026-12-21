@@ -9,5 +9,5 @@ description = "The Rust bridge for Hex: #[export] and value conversion"
 hex-ffi-macros = { path = "../hex-ffi-macros" }
 
 [dev-dependencies]
-hex-runtime = { path = "../hex-runtime" }
+hex-runtime = { package = "hex-runtime-core", path = "../hex-runtime" }
 insta.workspace = true
