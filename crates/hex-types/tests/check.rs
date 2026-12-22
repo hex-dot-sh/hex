@@ -3610,6 +3610,47 @@ let gaps: array<gap> = [Wide, Px(2)]
 }
 
 #[test]
+fn the_expected_type_reaches_pipes_generic_arguments_and_tuples() {
+    // D367, R from the T450 sweep: a bare constructor or `{}` also takes
+    // the type of the first parameter when piped, the type a generic
+    // parameter has from the arguments before it, and the type of its
+    // place in a tuple (also inside an array, and as a function's result).
+    insta::assert_snapshot!(dump(
+        r#"type align = Start | Center | End
+type textAlign = Left | Center | Right
+type opts = {a?: int, b?: string}
+let rank = (x: align) => x == Start
+let piped = Center->rank
+let fromOpts = (o: opts) => o.a
+let emptyPiped = {}->fromOpts
+let push = (xs: array<align>) => {
+  let mut ys = xs
+  ys->Array.push(Center)
+  ys
+}
+let pushEmpty = (xs: array<opts>) => {
+  let mut ys = xs
+  ys->Array.push({})
+  ys
+}
+let set = (m: Map.t<string, textAlign>) => {
+  let mut n = m
+  n->Map.set("k", Center)
+  n
+}
+let has = (xs: array<align>) => xs->Array.includes(Center)
+let orElse = (o: option<textAlign>) => o->Option.getOr(Center)
+let pick = (a: 'a, b: 'a): 'a => b
+let picked = (x: align) => pick(x, Center)
+let pair: (align, textAlign) = (Center, Center)
+let rows: array<(int, align)> = [(1, Center), (2, End)]
+let gives = (): (textAlign, int) => (Center, 1)
+let nested: array<array<align>> = [[Center]]
+"#
+    ));
+}
+
+#[test]
 fn a_shared_constructor_without_an_expected_type_names_its_types() {
     // D331 (2) rule 3: with no expected type, a name that two visible
     // types have is an error that names them and suggests an annotation;
@@ -3696,8 +3737,10 @@ let title = (t: string): string => title(t)
 fn errors_around_open_name_the_constructor_it_brings() {
     // T449 (WEB7, D331 (2) (ii)): Aurelle's button opens
     // `Html.Css.Selector` and has its own `Small`, which wins where no type
-    // is expected; a mismatch that expected the selector names the `open`
-    // and the way to write the other one.
+    // is expected. Piped into `rule`, the selector's is expected and taken
+    // (D367); a value made from the file's own `Small` is then a plain
+    // mismatch at the value. (Before D367 the pipe expected nothing, and
+    // the mismatch at `Small` named the `open` and `Html.Css.Selector.Small`.)
     insta::assert_snapshot!(dump(
         r#"open Html.Css.Selector
 open Html.Css
@@ -3712,6 +3755,8 @@ let sized = (s: size): string =>
   }
 
 let smallRule = (): rule => Small->rule({fontSize: Px(14)})
+let small = Small
+let ownRule = (): rule => small->rule({fontSize: Px(14)})
 "#
     ));
 }

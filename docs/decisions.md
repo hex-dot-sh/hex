@@ -208,6 +208,7 @@ Masih di sini (2026-11-14):
 | D364 | diputuskan | Damaera 2026-12-20, sesuai usulan; array record datar ditinjau ulang sesudah T452 dan T453 (T454, D280): `map` + `filter` masih 3,9× instruksi Go; datar terbatas (record yang hanya berisi skalar, paling banyak 4 word) sesudah v0.1, v0.1 keluar dengan D280 |
 | D365 | diputuskan | Damaera 2026-12-20, sesuai usulan; alokasi Rust di runtime lewat mimalloc (T456): −22% instruksi per request HTTP, `sys` naik; allocator hanya di arsip program (crate staticlib pembungkus); dikerjakan di T459: HTTP −13 sampai −19% CPU, memori +2 sampai +4 MB |
 | D366 | diputuskan | Damaera 2026-12-21, sesuai usulan; `Task.isolate` menjalankan `f` di task pemanggil, bukan task baru (T457): Postgres 50 → 30 µs CPU per query (Go 32); spec dan doc tidak lagi menulis "in its own task"; `@onTask` tetap |
+| D367 | diputuskan | Damaera 2026-12-22, sesuai usulan (a); tipe yang diharapkan untuk konstruktor dan `{}` di sisi kiri pipa, di parameter generik yang ditentukan argumen sebelumnya, dan di elemen tuple (T450) |
 
 ---
 
@@ -14349,3 +14350,48 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
   tetap di `Task.isolate`, jadi closure-nya tetap tidak boleh mengubah
   `let mut` pemanggil (§5), seperti sebelumnya.
 - **Status:** diputuskan; dikerjakan di T457.
+
+## [2026-12-22] D367. Tipe yang diharapkan untuk konstruktor dan `{}`: pipa, parameter generik dan tuple (T450, D331)
+- **Konteks:** sapuan T450 (193 program kecil) menemukan tiga tempat di
+  mana tipe yang diharapkan sudah bisa diketahui, tetapi konstruktor yang
+  namanya dipakai dua tipe (`Center` milik `align` dan `textAlign`), atau
+  `{}` untuk record yang semua field-nya opsional, tidak memakainya:
+  1. **sisi kiri pipa:** `Center->f` dengan `f: align => int`, dan
+     `{}->f` dengan `f: opts => ...`. `x->f` adalah `f(x)`, dan D331
+     menyebut "parameter fungsi yang dipanggil", tetapi sisi kiri
+     diperiksa sebelum fungsinya diketahui;
+  2. **parameter generik yang tipenya ditentukan argumen sebelumnya:**
+     `xs->Array.push(Center)` dengan `xs: array<align>`,
+     `m->Map.set("k", Center)`, `xs->Array.includes(Center)`,
+     `o->Option.getOr(Center)`, `pick(x, Center)` dengan `pick: ('a,
+     'a) => 'a`, dan `xs->Array.push({})` dengan `xs: array<opts>`. Pesan
+     error yang terakhir bahkan berbunyi ``expected `opts`, found
+     `unit` ``: checker sudah tahu tipenya, tetapi `{}` sudah dibaca
+     sebagai blok;
+  3. **elemen tuple:** `let t: (align, textAlign) = (Center, Center)`,
+     `let xs: array<(int, align)> = [(1, Center)]`, dan tipe hasil
+     `(): (align, int) => (Center, 1)`. D331 menyebut anotasi, elemen
+     array dan payload konstruktor, tetapi tidak tuple.
+
+  Semuanya ditolak dengan error yang menyarankan anotasi, jadi tidak ada
+  program salah yang lolos; yang kurang adalah program benar yang
+  ditolak.
+- **Opsi:**
+  - (a) Ketiganya dianggap bug terhadap D331 dan diperbaiki sebagai `R`
+    di T450: sisi kiri pipa mendapat tipe parameter pertama fungsinya
+    kalau fungsinya diketahui; argumen dibaca dari kiri ke kanan, dan
+    parameter generik yang sudah ditentukan argumen sebelumnya menjadi
+    tipe yang diharapkan untuk argumen berikutnya; tuple meneruskan tipe
+    tiap elemen seperti array. Reference §7 menambah pipa, parameter
+    generik dan tuple ke daftar "the expected type is known from".
+  - (b) Hanya pipa (1), yang paling jelas tertulis di D331; 2 dan 3
+    dicatat di reference sebagai tempat yang perlu anotasi.
+  - (c) Tidak diubah; ketiganya ditulis di reference §7 sebagai tempat
+    tanpa tipe yang diharapkan.
+- **Usulan:** (a). Ketiganya cara biasa menulis kode (pipa adalah gaya
+  utama Hex, `Array.push` dan `Map.set` paling sering dipakai), dan
+  pesan untuk (2) sekarang menyesatkan.
+- **Yang harus diubah kalau diputuskan:** `hex-types` (pemeriksaan
+  argumen dan pipa), reference §7, test regresi dari program sapuan.
+- **Keputusan (Damaera, 2026-12-22):** (a), ketiganya diperbaiki.
+- **Status:** diputuskan; dikerjakan di T450.

@@ -3116,7 +3116,7 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     server yang sama). Lolos 3/3 sendirian; tidak menyentuh dokumen.
     Calon temuan T450: test itu berbagi sesuatu dengan test lain di
     binary yang sama.
-- [ ] **T450: Sapuan kebenaran sebelum v0.1** (D322). Seperti sapuan
+- [x] **T450: Sapuan kebenaran sebelum v0.1** (D322). Seperti sapuan
   2026-11-28 yang menemukan R18 dengan sekitar 330 program kecil: kali
   ini atas yang baru di M7 dan yang paling sering dipakai orang baru:
   derive buatan pengguna (tipe field di luar trait-nya, izin field
@@ -3126,6 +3126,64 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   seharusnya ditolak tetapi lolos, atau sebaliknya, menjadi perbaikan
   bernomor `R` di rencana ini dengan test regresinya. Selesai kalau
   jumlah program, yang ditemukan dan yang diperbaiki tercatat di sini.
+  - **Hasil (2026-12-22):** 193 program kecil, masing-masing satu folder
+    dengan hasil yang diharapkan (jalan dengan keluaran tertentu, error
+    build dengan pesan tertentu, atau panic), dibangun dengan `hex build`
+    debug: 60 derive buatan pengguna (tipe field di luar trait-nya, field
+    `option` tanpa dan dengan `~optional`, `opaque` dan tipe modul lain,
+    derive privat dan `pub(package)`, dua derive untuk satu trait, derive
+    di luar modul trait-nya, atribut: salah tempat, dua kali, tidak
+    dikenal, `where` yang tidak dipenuhi, label dan nilai bawaan, atribut
+    derive lain; tipe rekursif, `return` dan closure yang keluar dari
+    lambda intrinsik, `let mut` di lambda, panic, 30 field), 56 aturan
+    konstruktor (D331: tiga langkah, `{}`, konstruktor yang tidak
+    terlihat, `opaque`, pipa, tuple), 19 `impl` bersyarat untuk tipe bawaan
+    (`array`, `option`, `result`, `Map.t`, tuple; modul yang salah, dua
+    impl yang bertumpuk, syarat kedua yang tidak dipenuhi), 31 closure
+    dan `let mut` lewat API baru (`Env.withVars`, `Env.load`,
+    `Validate.check`, `Http.get`, `Task.spawn`, `Task.both`,
+    `Task.isolate`, `Channel.send`, `Shared.update` dan `modify`, fungsi
+    pengguna yang meneruskan atau menyimpan closure), 22 template
+    string beberapa baris (indentasi, tab, baris kosong, CRLF menjadi
+    `\n` seperti JS, escape, interpolasi, teks tak tertutup, 2000 baris;
+    `hex fmt` tidak mengubah isinya), 4 nilai copy-on-write dari derive
+    dan jalur `Validate` dalam array, dan satu `${}` generik tanpa `where`. Setiap error diperiksa berbunyi
+    sesuai alasan yang dimaksud, bukan error lain.
+  - **Ditemukan:** tidak ada program salah yang lolos. 11 program benar
+    ditolak, semuanya satu hal: konstruktor yang namanya dipakai dua tipe,
+    atau `{}`, tidak memakai tipe yang diharapkan di sisi kiri pipa, di
+    parameter generik yang ditentukan argumen sebelumnya
+    (`xs->Array.push(Center)`, `m->Map.set("k", Center)`, `pick(x,
+    Center)`; untuk `{}` pesannya bahkan ``expected `opts`, found
+    `unit` ``), dan di elemen tuple. Dicatat sebagai D367, diputuskan
+    (a): diperbaiki sebagai R24.
+  - **R24 (D367):** `hex-types`: argumen yang berupa konstruktor tanpa
+    modul atau `{}` (juga di dalam tuple atau array) memakai tipe hasil
+    yang diharapkan, atau kalau itu tidak menentukan, tipe parameternya
+    sesudah argumen sebelumnya diterapkan (`hint_after`, seperti closure
+    dan record sejak T75 dan T80); pipa membaca fungsinya dulu kalau
+    nilainya konstruktor atau `{}`, lalu memakai parameter posisional
+    pertama; tuple meneruskan tipe tiap elemennya. Reference §7
+    menambahkan ketiganya ke daftar. Test regresi
+    `check::the_expected_type_reaches_pipes_generic_arguments_and_tuples`.
+    Sesudahnya ke-193 program sesuai harapan.
+  - **Juga dicatat, bukan bug:** derive di modul yang tidak dipakai
+    program tidak diperiksa (modul hanya dibaca kalau disebut); tipe
+    rekursif bersama (`type rec a ... type rec b`) tidak didukung
+    (`and` hanya untuk `let rec`), di luar T450. Program sapuan tidak
+    di-commit (folder `target/sweep/` di worktree ini); yang menjadi test
+    hanya regresi R24.
+  - **Test lain yang berubah:** `check::errors_around_open_name_the_
+    constructor_it_brings` (T449): `Small->rule(...)` kini memilih
+    `Small` milik selektor karena pipa meneruskan tipe yang diharapkan;
+    test menambah nilai dari `Small` milik file, yang tetap mismatch.
+    Bantuan "also brings a ... of ..." di `opens.rs` kini jarang muncul
+    (hanya kalau mismatch jatuh di konstruktornya), dan dibiarkan.
+  - `cargo test` penuh (73 binary, 1426 lolos) dengan satu kegagalan,
+    snapshot T449 di atas, yang diperbarui lalu `check` lolos (159).
+    Clippy dan fmt bersih. Tidak menyentuh codegen atau runtime, jadi
+    tanpa `--stats-only` dan Linux.
+
 - [ ] **T436: Penerimaan M7.** `examples/m7/` jalan persis seperti
   ditulis, dengan kedua backend, di macOS dan Linux. Satu workspace:
   - paket bersama dengan tipe, route, kontrak, dan satu derive buatan

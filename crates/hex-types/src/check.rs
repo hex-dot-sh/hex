@@ -5633,7 +5633,19 @@ impl Checker<'_> {
                 self.block(stmts, hint)
             }
             ExprKind::Tuple(elements) => {
-                Type::Tuple(elements.iter().map(|e| self.expr(e)).collect())
+                // A bare constructor or `{}` takes the expected type of its
+                // place, as in an array (D367).
+                let expected = match hint.as_ref().map(|h| self.subst.shallow(h)) {
+                    Some(Type::Tuple(types)) if types.len() == elements.len() => Some(types),
+                    _ => None,
+                };
+                let types = elements.iter().enumerate().map(|(i, e)| {
+                    match expected.as_ref().map(|types| &types[i]) {
+                        Some(t) if Self::wants_hint(e) => self.expr_hinted(e, t),
+                        _ => self.expr(e),
+                    }
+                });
+                Type::Tuple(types.collect())
             }
             ExprKind::Array(elements) => {
                 let element = self.subst.fresh();
@@ -5681,13 +5693,21 @@ impl Checker<'_> {
                     return self.derive_call(expr.span, func, intrinsic, Some(value), args);
                 }
                 // `xs[i]->Array.push(v)`: the piped value is the place (D9).
+                // A bare constructor or `{}` piped in takes the type of the
+                // function's first parameter, so the function is read
+                // first: `Center->f` (D367).
+                let early = Self::wants_hint(value).then(|| self.expr(func));
+                let first = early.as_ref().and_then(|ty| self.first_positional(ty));
                 let saved = self.in_place;
                 if self.inout_arg(func, 0) {
                     self.in_place = true;
                 }
-                let value_ty = self.expr(value);
+                let value_ty = self.maybe_hinted(value, first.as_ref());
                 self.in_place = saved;
-                let func_ty = self.expr(func);
+                let func_ty = match early {
+                    Some(ty) => ty,
+                    None => self.expr(func),
+                };
                 let args = args.as_deref().unwrap_or_default();
                 self.call(expr.span, func, func_ty, Some((value, value_ty)), args)
             }
@@ -6427,10 +6447,19 @@ impl Checker<'_> {
                             if matches!(value.kind, ExprKind::Function(_) | ExprKind::Record { .. })
                             {
                                 self.hint_after(&slots, &positional_params, &p.ty)
-                            } else if let (Some((ret, hint)), true) =
-                                (&result_hint, Self::wants_hint(value))
-                            {
-                                self.arg_hint(&p.ty, ret, hint)
+                            } else if Self::wants_hint(value) {
+                                // A bare constructor or `{}` takes the
+                                // expected result's type, else what the
+                                // arguments before it tell: `xs->Array.push(
+                                // Center)` with `xs: array<align>` (D367).
+                                let from_result = result_hint
+                                    .as_ref()
+                                    .map(|(ret, hint)| self.arg_hint(&p.ty, ret, hint))
+                                    .filter(|h| !matches!(self.subst.shallow(h), Type::Var(_)));
+                                match from_result {
+                                    Some(h) => h,
+                                    None => self.hint_after(&slots, &positional_params, &p.ty),
+                                }
                             } else {
                                 p.ty.clone()
                             }

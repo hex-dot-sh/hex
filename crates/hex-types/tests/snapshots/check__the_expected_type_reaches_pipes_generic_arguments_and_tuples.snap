@@ -1,0 +1,19 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"type align = Start | Center | End\ntype textAlign = Left | Center | Right\ntype opts = {a?: int, b?: string}\nlet rank = (x: align) => x == Start\nlet piped = Center->rank\nlet fromOpts = (o: opts) => o.a\nlet emptyPiped = {}->fromOpts\nlet push = (xs: array<align>) => {\n  let mut ys = xs\n  ys->Array.push(Center)\n  ys\n}\nlet pushEmpty = (xs: array<opts>) => {\n  let mut ys = xs\n  ys->Array.push({})\n  ys\n}\nlet set = (m: Map.t<string, textAlign>) => {\n  let mut n = m\n  n->Map.set(\"k\", Center)\n  n\n}\nlet has = (xs: array<align>) => xs->Array.includes(Center)\nlet orElse = (o: option<textAlign>) => o->Option.getOr(Center)\nlet pick = (a: 'a, b: 'a): 'a => b\nlet picked = (x: align) => pick(x, Center)\nlet pair: (align, textAlign) = (Center, Center)\nlet rows: array<(int, align)> = [(1, Center), (2, End)]\nlet gives = (): (textAlign, int) => (Center, 1)\nlet nested: array<array<align>> = [[Center]]\n\"#)"
+---
+rank: align => bool
+piped: bool
+fromOpts: opts => option<int>
+emptyPiped: option<int>
+push: array<align> => array<align>
+pushEmpty: array<opts> => array<opts>
+set: Map.t<string, textAlign> => Map.t<string, textAlign>
+has: array<align> => bool
+orElse: option<textAlign> => textAlign
+pick: ('a, 'a) => 'a
+picked: align => align
+pair: (align, textAlign)
+rows: array<(int, align)>
+gives: () => (textAlign, int)
+nested: array<array<align>>
