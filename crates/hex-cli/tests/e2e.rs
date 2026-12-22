@@ -26431,3 +26431,196 @@ fn a_client_calls_a_service_of_its_workspace() {
     assert_eq!(ended.stderr, "");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Starts the server of `examples/m7` in `api` with the settings `env`,
+/// once it listens on `port`.
+fn m7_serve(api: &Path, port: u16, env: &[(&str, String)]) -> Served {
+    let child = Command::new(api.join("api"))
+        .current_dir(api)
+        .env("HEX_LEAK_CHECK", "1")
+        .env("PORT", port.to_string())
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // `stop` removes the folder it is given.
+    Served::wait(child, port, workdir("m7served"))
+}
+
+/// What `./client` prints in `examples/m7/README.md`.
+const M7_CLIENT: &str = "added #1 Bus to Bandung: 9000 by citra (Travel)
+refused: $.title must not be empty; $.amount must be at least 1
+#1 Bus to Bandung: 9000 by citra (Travel)
+";
+
+#[test]
+fn m7_acceptance() {
+    // T436: the acceptance of M7, as `docs/plan-m7.md` writes it, in a
+    // copy of `examples/m7`, a workspace of `contract`, `api` and `client`.
+    // `hex build` from the root builds both programs (Cranelift here, LLVM
+    // in the release run). The server stops on a missing setting of
+    // `Env.load`; a writer and its replica of one Turso database run on
+    // settings of the environment; the client, through the typed client
+    // of the contract, adds two expenses to the writer, one of which
+    // `Validate` refuses, and prints what the README says; the writer
+    // exports the book as CSV, from a derive written in Hex, and the
+    // totals as an array; the replica answers the page that reads, with
+    // the writer's expense, and refuses a write. `hex test` runs the page
+    // tests of every member, and `hex api` writes the `openapi.json` and
+    // `client.ts` of the folder, whose document `Test.golden` keeps.
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m7");
+    let dir = workdir("m7accept");
+    copy_tree(&source, &dir);
+    let api = dir.join("api");
+    let client = dir.join("client");
+    let _ = std::fs::remove_file(api.join("api"));
+    let _ = std::fs::remove_file(client.join("client"));
+    let hex = |args: &[&str], at: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(args)
+            .current_dir(at)
+            .env("HEX_CACHE", dir.join("cache"))
+            .output()
+            .unwrap()
+    };
+
+    // The workspace: three members made by `hex new`.
+    let root = std::fs::read_to_string(dir.join("hex.toml")).unwrap();
+    assert!(
+        root.contains("members = [\"contract\", \"api\", \"client\"]"),
+        "{root}"
+    );
+
+    // Built from the root: the two programs of the workspace.
+    let built = build_command().current_dir(&dir).output().unwrap();
+    assert!(built.status.success(), "{}", text(&built).1);
+    assert!(api.join("api").is_file());
+    assert!(client.join("client").is_file());
+
+    // A setting `Env.load` cannot find stops the server before it serves.
+    let missing = Command::new(api.join("api"))
+        .current_dir(&api)
+        .env("PORT", free_port().to_string())
+        .env_remove("BOOK_DB")
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&missing);
+    assert_eq!(missing.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stderr.contains("environment: BOOK_DB: missing"), "{stderr}");
+
+    // A writer, and a replica that follows it, each with a file of its
+    // own.
+    let peer = format!("127.0.0.1:{}", free_port());
+    let book = |file: &str, role: &str| {
+        vec![
+            ("BOOK_DB", format!("file:{}", api.join(file).display())),
+            ("BOOK_ROLE", role.to_string()),
+            ("BOOK_PEER", peer.clone()),
+            ("BOOK_TOKEN", "a-shared-secret".to_string()),
+        ]
+    };
+    let writer_port = free_port();
+    let writer = m7_serve(&api, writer_port, &book("writer.db", "writer"));
+    let replica_port = free_port();
+    let replica = m7_serve(&api, replica_port, &book("replica.db", "replica"));
+
+    // The client, against the writer, prints what the README says.
+    let ran = Command::new(client.join("client"))
+        .arg(format!("http://127.0.0.1:{writer_port}"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&ran);
+    assert_eq!(stderr, "");
+    assert_eq!(stdout, M7_CLIENT);
+    assert!(ran.status.success());
+    let readme = std::fs::read_to_string(source.join("README.md")).unwrap();
+    assert!(readme.contains(&stdout), "the README shows what it prints");
+
+    // The writer's export, as CSV with a header from `@column`, and its
+    // totals, an array as the JSON of the answer.
+    let get = |port: u16, path: &str| {
+        m6_exchange(
+            port,
+            &format!("GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n"),
+        )
+    };
+    let (head, csv) = get(writer_port, "/export.csv");
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(head.contains("content-type: text/csv"), "{head}");
+    assert_eq!(
+        csv,
+        "id,title,amount (cents),payer,kind\n1,Bus to Bandung,9000,citra,Travel"
+    );
+    let (_, totals) = get(writer_port, "/api/totals");
+    assert_eq!(totals, "[{\"payer\":\"citra\",\"amount\":9000}]");
+    let (head, page) = get(writer_port, "/about");
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    let about = std::fs::read_to_string(source.join("api/about.txt")).unwrap();
+    assert!(page.contains(about.lines().next().unwrap()), "{page}");
+
+    // The replica: the page that reads, with the writer's expense once it
+    // has come, and no form; a write is refused.
+    let start = Instant::now();
+    let page = loop {
+        let (head, page) = get(replica_port, "/");
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        if page.contains("Bus to Bandung") || start.elapsed() > Duration::from_secs(10) {
+            break page;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        page.contains("<td>Bus to Bandung</td><td>citra</td><td>Travel</td><td>90.00</td>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("This copy only reads; add expenses at the writer."),
+        "{page}"
+    );
+    assert!(!page.contains("<form"), "{page}");
+    let body = "{\"title\":\"Tea\",\"amount\":100,\"payer\":\"ana\"}";
+    let (head, _) = m6_exchange(
+        replica_port,
+        &format!(
+            "POST /api/expenses HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\
+             content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    assert!(head.starts_with("HTTP/1.1 503"), "{head}");
+    for (name, server, port) in [
+        ("replica", replica, replica_port),
+        ("writer", writer, writer_port),
+    ] {
+        let ended = server.stop();
+        assert_eq!(ended.stdout, format!("serving on {port}\n"), "{name}");
+        assert_eq!(ended.stderr, "", "{name}");
+    }
+
+    // The tests of every member, the page tests of `api` among them.
+    let tested = hex(&["test"], &dir);
+    let (stdout, stderr) = text(&tested);
+    assert!(tested.status.success(), "{stdout}{stderr}");
+    for line in ["ok    contract  2 tests", "ok    api  5 tests"] {
+        assert!(stdout.contains(line), "{stdout}");
+    }
+
+    // `hex api` writes the files of the folder again, and the golden
+    // document is the same JSON.
+    for (kind, file) in [("openapi", "openapi.json"), ("ts", "client.ts")] {
+        let written = hex(&["api", kind, "-p", "api"], &dir);
+        let (stdout, stderr) = text(&written);
+        assert!(written.status.success(), "{stderr}");
+        let kept = std::fs::read_to_string(source.join("api").join(file)).unwrap();
+        assert_eq!(stdout, kept, "{file}");
+    }
+    let golden = std::fs::read_to_string(api.join("src/testdata/openapi.golden")).unwrap();
+    let kept = std::fs::read_to_string(api.join("openapi.json")).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&golden).unwrap(),
+        serde_json::from_str::<serde_json::Value>(&kept).unwrap()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1,0 +1,157 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "api",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/expenses": {
+      "get": {
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Expense"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/create"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Expense"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The route's error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Expense": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "payer": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/kind"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "amount",
+          "payer",
+          "kind"
+        ]
+      },
+      "create": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "payer": {
+            "type": "string",
+            "minLength": 2,
+            "pattern": "^[a-z]+$"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/kind"
+          }
+        },
+        "required": [
+          "title",
+          "amount",
+          "payer"
+        ]
+      },
+      "error": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "rule",
+          "message"
+        ]
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "Food",
+          "Travel",
+          "Home",
+          "Other"
+        ]
+      }
+    }
+  }
+}

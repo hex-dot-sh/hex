@@ -1,0 +1,29 @@
+// One expense of the shared book, as the API writes it and its client
+// reads it, and what a new one must be (`Validate`, D154).
+
+/** What an expense was for. */
+@deriving(Json, Http.Schema, Csv.Cell)
+pub type kind = Food | Travel | Home | Other
+
+/** An expense in the book. */
+@deriving(Json, Http.Schema, Csv.Row)
+pub type t = {
+  id: int,
+  title: string,
+  @column("amount (cents)") amount: int,
+  payer: string,
+  kind: kind,
+}
+
+/** A new expense, from a JSON body or a form. */
+@deriving(Json, Validate, Http.Schema)
+pub type create = {
+  @nonEmpty @maxLength(40) title: string,
+  @min(1) @max(10000000) amount: int,
+  @minLength(2) @pattern("^[a-z]+$") payer: string,
+  kind?: kind,
+}
+
+/** What one payer paid in all. */
+@deriving(Json, Http.Schema)
+pub type total = {payer: string, amount: int}

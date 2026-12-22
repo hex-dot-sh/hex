@@ -1,0 +1,51 @@
+// CSV rows for the export, as a derive written in Hex (D329): a record's
+// fields in order, each through `Cell`, and a header of the field names,
+// or of `@column` where one is given.
+
+/** A value as one cell of a CSV row. */
+pub trait Cell = {
+  let cell: self => string
+}
+
+impl Cell for int = {
+  let cell = n => Int.toString(n)
+}
+
+impl Cell for string = {
+  // Quoted when it holds a comma, a quote or a line break (RFC 4180).
+  let cell = s =>
+    if s->String.includes(",")
+      || s->String.includes("\"")
+      || s->String.includes("\n") {
+      `"${s->String.replaceAll("\"", "\"\"")}"`
+    } else {
+      s
+    }
+}
+
+/** A variant whose constructors carry nothing is its constructor's name. */
+pub derive Cell for variant = {
+  let cell = value => Constructors.match(value, c => c.name)
+}
+
+/** A record as a row of cells, and its header. */
+pub trait Row = {
+  let row: self => array<string>
+  let header: Type.t<self> => array<string>
+}
+
+pub derive Row for record where 'field: Cell = {
+  /** The header of a field: its name, or the text given. */
+  @attribute(Field)
+  let column = (name: string) => name
+
+  let row = value => Fields.map(value, f => Cell.cell(f.value))
+  let header = _ => Fields.list(f => f.attrs.column->Option.getOr(f.name))
+}
+
+/** The CSV text of `rows`: a header, then one line per row. */
+pub let text = (rows: array<'a>): string where 'a: Row => {
+  let witness: Type.t<'a> = Type.make()
+  let lines = rows->Array.map(r => Row.row(r)->Array.join(","))
+  Array.concat([Row.header(witness)->Array.join(",")], lines)->Array.join("\n")
+}

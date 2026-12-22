@@ -1,0 +1,3 @@
+Patungan keeps the expenses a household shares: who paid, how much, and
+what for. Add one with the form, read them as JSON at /api/expenses, or
+take them all as CSV at /export.csv.

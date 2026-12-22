@@ -3207,6 +3207,37 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   `README.md` dan bagian milestone di `CLAUDE.md` diperbarui, dan
   keputusan M7 yang selesai dipindah ke arsipnya.
 
+  Catatan sementara (2026-12-22): contoh dan test e2e-nya selesai; cek
+  akhir dan dokumen penutup belum.
+  - **`examples/m7/`:** Patungan, buku pengeluaran bersama. `contract`
+    (tipe dengan aturan `Validate` dan `Http.Schema`, route, kontrak,
+    derive `Csv.Row`/`Csv.Cell` buatan sendiri dengan atribut
+    `@column`), `api` (`Env.load`, Turso penulis atau replica dari
+    `BOOK_ROLE`, form lewat `formAs` dan `Validate`, `Export` dan
+    `Home({})` sebagai dua aturan D331, `/api/totals` array lewat
+    `Http.json`, `Fs.embedText`, skema sebagai template beberapa baris,
+    lima test `PageTest` dan `Test.golden` untuk OpenAPI) dan `client`
+    (klien bertipe). Ketiganya dari `hex new`.
+  - **Test e2e `m7_acceptance`:** build dari root, setting yang hilang,
+    penulis dan replica di port bebas, keluaran `./client` sama dengan
+    README, CSV dan totals dari penulis, halaman baca replica (dengan
+    menunggu replikasinya) dan 503 untuk tulisan, `hex test`, dan `hex
+    api openapi`/`ts` sama dengan file yang di-commit. Lolos dengan
+    Cranelift dan LLVM di macOS dan Linux arm64 (Docker, hanya test
+    ini).
+  - **`cargo test` penuh (macOS):** 74 binary, 1741 lolos, 3 gagal di
+    bawah beban suite (`test_std_cover_measures_the_standard_library` di
+    kedua backend, `a_version_is_fetched_from_the_local_registry`, dan
+    sekali `release_install_installs_checks_and_replaces`); ketiganya
+    lolos berulang kali kalau dijalankan sendiri, dan tidak menyentuh
+    yang diubah di sini.
+  - **Temuan:** form tidak bisa mengirim `kind` (variant tidak dibaca
+    dari teks di mode teks, D341), jadi form halaman tanpa field jenis;
+    JSON dan klien bisa.
+  - **Belum:** `bench/check.sh` penuh dan Linux penuh di arm64 dan
+    x86-64 di mesin yang tenang; `docs/roadmap.md`, `README.md`,
+    `CLAUDE.md`, dan pemindahan keputusan M7 ke arsipnya.
+
 ## Urutan dan ketergantungan
 
 - **Mulai setelah M6** (T186, selesai 2026-12-04). T420 dan T431 tidak
