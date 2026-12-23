@@ -209,6 +209,7 @@ Masih di sini (2026-11-14):
 | D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
 | D372 | diputuskan, 2026-12-23 | setiap tombol Run harus jalan: contoh yang memakai nama dari luar mendapatkannya dari modul `Setup`, potongan program di pustaka tampil tanpa Run, program server dijalankan, ditanya `/`, lalu dihentikan; test `docs_run` menekan semua tombol (mengubah D352) |
 | D374 | diputuskan, 2026-12-23 | `web --preload` menyiapkan `search.json` dan `aurelle.css` sekali saat mulai, terkompresi (brotli, gzip), dengan `etag`; dulu dibuat di setiap permintaan, dan sepuluh sekaligus menghabiskan memori 256 MB |
+| D375 | menunggu konfirmasi di sesi `learn` | hex.sh: halaman statis (`dist/`) di Cloudflare, Run di Fly.io, arsip pemasangan di Cloudflare R2, halaman terbit sebelum `install.sh` bekerja; mengubah D361 (a), (b), (e), (f) |
 
 ---
 
@@ -14317,3 +14318,23 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
 - **Di luar ini:** halaman HTML masih dirender di setiap permintaan dan
   dikirim tanpa kompresi.
 - **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D375. hex.sh: halaman di Cloudflare, Run di Fly.io (mengubah D361)
+- **Asal:** disampaikan sesi `m7-f3`; Damaera menjawab di sana "setuju,
+  halaman di Cloudflare, runner di Fly.io", lalu "setuju, arsip di R2,
+  halaman terbit duluan". Di sesi `learn`, hari yang sama, ia meminta
+  "buat hex-site di Fly.io dan tambahkan install.sh nya".
+- **Isi:**
+  - (a) Halaman dilayani dari `dist/` hasil `web --build`, bukan oleh
+    binary `web`.
+  - (b) Cloudflare untuk halaman; Fly.io hanya untuk Run
+    (`web --only-run`, `run.hex.sh`), yang tetap menyusul.
+  - (e) Halaman terbit sekarang. `/install` berkata Hex belum dirilis.
+  - (f) Pemasangan menyusul; arsipnya di R2 selama repo masih privat.
+- **Masih terbuka:** nama versi pratinjau (D361 (g)); nasib aplikasi
+  kosong `hex-site`, `scripts/site-image*.sh` dan `Prepared` (D374).
+- **Harus dicek:** 404 dan tipe isi `/install.sh` di Cloudflare. Run di
+  Fly.io butuh build release x86-64, yang sekarang gagal: LLVM menolak
+  `musttail` di `Runner.fromRun`; arm64 berhasil.
+- **Status:** menunggu konfirmasi Damaera di sesi `learn`; rencana belum
+  disusun ulang, belum ada yang diterbitkan.

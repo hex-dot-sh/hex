@@ -72,6 +72,11 @@ GitHub (push ke main)
   dan batas laju per alamat IP. Mesinnya dibuang dan dibuat lagi secara
   berkala.
 
+> **Akan berubah (D375, menunggu konfirmasi):** halaman statis di
+> Cloudflare, Run di Fly.io, arsip pemasangan di R2, dan halaman terbit
+> sebelum pemasangan bekerja. Kena: bagian "Bentuk", biaya, DEP6 sampai
+> DEP9, DEP11, DEP14, DEP15 dan "Urutan".
+
 ## Biaya dan batas Fly.io (dibaca dari dokumentasinya, 2026-12-23)
 
 - **Paket Free:** pemakaian sampai $5 per bulan gratis dengan kartu
