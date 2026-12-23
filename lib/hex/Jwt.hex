@@ -118,7 +118,7 @@ let keys = Jwt.keySet([("k1", Jwt.VerifyEs256(pair.publicKey))])
 ```
 */
 pub let keySet = (keys: array<(string, verifyingKey)>): keySet =>
-  KeySet(keys->Array.map(pair => {
+  KeySet(keys->Array.map((pair): entry => {
     let (kid, key) = pair
     {kid: Some(kid), key}
   }))
@@ -445,7 +445,7 @@ pub let parseKeySet = (text: string): result<keySet, jwtError> => {
   let Ok(jwks) = items else {
     return Error(Malformed("the keys of the key set are not an array"))
   }
-  let mut entries = []
+  let mut entries: array<entry> = []
   for item in jwks {
     let one: result<members, Json.decodeError> = Json.fromJson(item)
     switch one {

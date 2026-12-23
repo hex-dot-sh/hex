@@ -21017,6 +21017,49 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn jwt_next_to_records_with_its_fields() {
+    // D370: records in another file of the program, with the fields of a
+    // private record of `Jwt`, or of a key pair or an RSA key, do not make
+    // the module ambiguous (§7).
+    let dir = test_package(
+        "jwtfields",
+        &[
+            (
+                "src/Store.hex",
+                r#"type named = {kid: string, key: string}
+type maybe = {kid: option<string>, key: int}
+type pair = {publicKey: string, privateKey: string}
+type parts = {n: bytes, e: bytes}
+
+pub let kid = (): string => {
+  let mine: named = {kid: "a", key: "b"}
+  let other: maybe = {kid: Some(mine.kid), key: 1}
+  let texts: pair = {publicKey: mine.key, privateKey: "q"}
+  let rsa: parts = {n: Bytes.alloc(1), e: Bytes.alloc(other.key)}
+  `${mine.kid}${texts.publicKey}${Bytes.length(rsa.n)}`
+}
+"#,
+            ),
+            (
+                "src/main.hex",
+                r#"pub let main = (_args: array<string>): result<unit, string> => {
+  let kid = Store.kid()
+  let made = Crypto.P256.keyPair()
+  let keys = Jwt.keySet([(kid, Jwt.VerifyEs256(made.publicKey))])
+  let text = Json.print(Jwt.keySetToJson(keys))
+  Console.log(`${kid} ${Jwt.parseKeySet(text)->Result.isOk}`)
+  Ok()
+}
+"#,
+            ),
+        ],
+    );
+    let run = run_file(&dir, &dir.join("src/main.hex"), &[]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "ab1 true\n");
+}
+
+#[test]
 fn jwt_like_node() {
     // D370 (stdlib §6): `Jwt` reads the keys and the tokens Node's `crypto`
     // made (`tests/jwt_cases.gen.js` wrote `tests/jwt_cases.node`), and
