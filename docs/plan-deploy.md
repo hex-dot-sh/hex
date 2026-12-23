@@ -72,10 +72,12 @@ GitHub (push ke main)
   dan batas laju per alamat IP. Mesinnya dibuang dan dibuat lagi secara
   berkala.
 
-> **Akan berubah (D375, menunggu konfirmasi):** halaman statis di
-> Cloudflare, Run di Fly.io, arsip pemasangan di R2, dan halaman terbit
-> sebelum pemasangan bekerja. Kena: bagian "Bentuk", biaya, DEP6 sampai
-> DEP9, DEP11, DEP14, DEP15 dan "Urutan".
+> **Diubah D375 (2026-12-23):** halaman adalah berkas statis di
+> Cloudflare (`scripts/site-deploy.sh`), Run di Fly.io, arsip pemasangan di
+> R2, dan halaman terbit sebelum pemasangan bekerja. Di atas, aplikasi
+> halaman di Fly.io tidak dipakai lagi. DEP7 menjadi Worker aset statis
+> `hex-site` dan domainnya, DEP9 menjadi `site/cloudflare/_headers`, DEP14
+> menunjuk R2. Urutan: F2, lalu F4 dan F3.
 
 ## Biaya dan batas Fly.io (dibaca dari dokumentasinya, 2026-12-23)
 
@@ -194,7 +196,7 @@ GitHub (push ke main)
   modul `/std`, `/search.json`, `/install.sh` (tipe isinya), alamat
   yang tidak ada (404), dan `/favicon.svg`. Dijalankan workflow sesudah
   deploy.
-- [ ] **DEP9: Header keamanan dan cache.** `strict-transport-security`,
+- [x] **DEP9: Header keamanan dan cache** (`site/cloudflare/_headers`, D375)**.** `strict-transport-security`,
   `content-security-policy` yang hanya mengizinkan asal situs sendiri
   (halaman tidak memuat apa pun dari luar, D369) dan alamat Run, dan
   `cache-control` untuk `public/`. Test di `site.test.hex`.

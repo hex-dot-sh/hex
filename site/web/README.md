@@ -332,6 +332,16 @@ scripts/site-image.sh                             # image hex-site
 scripts/site-image-check.sh hex-site              # dibandingkan dengan ./web
 ```
 
+## Menerbitkan (D375)
+
+hex.sh adalah berkas statis di Cloudflare: hasil `web --build` dengan
+`RUN_URL=off`, ditambah `site/cloudflare/_headers`.
+
+```bash
+scripts/site-deploy.sh --serve     # emulator Cloudflare di port 8787
+scripts/site-deploy.sh --publish   # terbit; butuh `npx wrangler login`
+```
+
 ## Isi `dist/`
 
 Satu folder statis, 107 file, sekitar 2,9 MB (2,4 MB-nya HTML). Yang ke luar

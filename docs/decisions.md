@@ -209,7 +209,8 @@ Masih di sini (2026-11-14):
 | D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
 | D372 | diputuskan, 2026-12-23 | setiap tombol Run harus jalan: contoh yang memakai nama dari luar mendapatkannya dari modul `Setup`, potongan program di pustaka tampil tanpa Run, program server dijalankan, ditanya `/`, lalu dihentikan; test `docs_run` menekan semua tombol (mengubah D352) |
 | D374 | diputuskan, 2026-12-23 | `web --preload` menyiapkan `search.json` dan `aurelle.css` sekali saat mulai, terkompresi (brotli, gzip), dengan `etag`; dulu dibuat di setiap permintaan, dan sepuluh sekaligus menghabiskan memori 256 MB |
-| D375 | menunggu konfirmasi di sesi `learn` | hex.sh: halaman statis (`dist/`) di Cloudflare, Run di Fly.io, arsip pemasangan di Cloudflare R2, halaman terbit sebelum `install.sh` bekerja; mengubah D361 (a), (b), (e), (f) |
+| D375 | diputuskan, 2026-12-23 | hex.sh: halaman statis (`dist/`) di Cloudflare, Run di Fly.io, arsip pemasangan di Cloudflare R2, halaman terbit sebelum `install.sh` bekerja; mengubah D361 (a), (b), (e), (f) |
+| D376 | diputuskan, 2026-12-23 | LLVM di x86-64: hasil fungsi yang tidak muat di tiga register bilangan bulat dibawa register XMM, supaya `musttail` tetap sah (perbaikan D309) |
 
 ---
 
@@ -14334,7 +14335,28 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
 - **Masih terbuka:** nama versi pratinjau (D361 (g)); nasib aplikasi
   kosong `hex-site`, `scripts/site-image*.sh` dan `Prepared` (D374).
 - **Harus dicek:** 404 dan tipe isi `/install.sh` di Cloudflare. Run di
-  Fly.io butuh build release x86-64, yang sekarang gagal: LLVM menolak
-  `musttail` di `Runner.fromRun`; arm64 berhasil.
-- **Status:** menunggu konfirmasi Damaera di sesi `learn`; rencana belum
-  disusun ulang, belum ada yang diterbitkan.
+  Fly.io butuh build release x86-64, yang gagal sampai D376.
+- **Keputusan:** dikonfirmasi Damaera di sesi `learn` (2026-12-23: "Ya,
+  pakai rencana itu").
+- **Dibuat:** `scripts/site-deploy.sh` dan `site/cloudflare/`
+  (`wrangler.jsonc`, `_headers`), tanpa skrip Worker. Dicoba di emulator
+  `wrangler dev`: alamat tanpa garis miring, 404, dan tipe isi benar.
+- **Status:** diputuskan; belum diterbitkan.
+
+## [2026-12-23] D376. Hasil banyak nilai di x86-64 (perbaikan D309)
+- **Konteks:** `hex build --release --target x86_64-linux` atas `site/web`
+  berhenti: "LLVM ERROR: failed to perform tail call elimination on a call
+  site marked musttail". D309 mengembalikan tag dan sampai empat slot field
+  sebagai beberapa nilai. `tailcc` di x86-64 mengembalikan paling banyak
+  tiga bilangan bulat atau alamat di register (arm64 delapan). Lebih dari
+  itu LLVM memakai memori, dan `musttail` tidak bisa dibuat. Kena semua
+  program x86-64 (Linux dan macOS) dengan panggilan ekor yang hasilnya tag
+  dan tiga field bulat, `Some`/`Ok` besar, atau dua `i128`.
+- **Opsi:** (a) yang tidak muat dibawa register XMM (ada empat, sama dengan
+  batas slot D309); (b) pointer keluaran sebagai argumen; (c) batas slot
+  lebih kecil di x86-64, jadi kembali ke objek.
+- **Keputusan:** (a) (Damaera: "perbaiki bug compilernya di sini"; bentuknya
+  pilihan pelaksana): tanpa memori dan tanpa objek, arm64 tidak berubah,
+  dan hanya di `llvm.rs` (`Gen::carried`). `musttail` tetap (§5).
+- **Status:** dibuat. Test: `tail_calls_return_many_parts` dan
+  `a_tail_call_that_returns_many_parts_compiles_for_every_target`.
