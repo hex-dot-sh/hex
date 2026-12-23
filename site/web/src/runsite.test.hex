@@ -1,0 +1,116 @@
+// A site with Run here, on another server, and without it (D352, DEP1).
+
+let install = "# Install\n\nBuild it.\n"
+
+let files = (): Map.t<string, string> =>
+  Map.fromEntries(
+    [("public/play.js", "run()"), ("content/install.md", install)],
+  )
+
+let sources: Sources.t = {specDir: "spec", docJson: "target/doc/doc.json"}
+
+// What the site answers `path` with, when `vars` are its variables.
+let pageWith = (vars: array<(string, string)>, path: string): string => {
+  let (got, _) = Fs.withMemory(
+    files(),
+    () =>
+      Env.withVars(
+        vars,
+        () =>
+          Http.Response.text(
+            Http.test(Site.router(sources), Http.Request.get(path)),
+          ),
+      ),
+  )
+  got
+}
+
+let post = (
+  app: Http.router<string>,
+  vars: array<(string, string)>,
+  origin: string,
+): Http.response =>
+  Env.withVars(
+    vars,
+    () =>
+      Http.test(
+        app,
+        Http.Request.post(
+          "/run",
+          ~body="{}",
+          ~headers=[("content-type", "application/json"), ("origin", origin)],
+        ),
+      ),
+  )
+
+let off = [("RUN_URL", "off")]
+let away = [("RUN_URL", "https://run.example.com/run")]
+
+let testRunIsHereUnlessToldOtherwise = () => {
+  let page = pageWith([], "/play")
+  Test.equal(String.includes(page, ">Run</button>"), true)
+  Test.equal(String.includes(page, `src="/play.js"`), true)
+  Test.equal(String.includes(page, "data-run="), false)
+  Test.equal(String.includes(page, `href="/play"`), true)
+}
+
+let testAnotherServerIsNamedToTheScript = () => {
+  let page = pageWith(away, "/play")
+  Test.equal(String.includes(page, ">Run</button>"), true)
+  Test.equal(
+    String.includes(page, `data-run="https://run.example.com/run"`),
+    true,
+  )
+  Test.equal(post(Site.router(sources), away, "https://hex.sh").status, 404)
+}
+
+let testASiteWithoutRunHasNoButtonNoScriptAndNoLinkToPlay = () => {
+  for path in ["/", "/docs", "/play"] {
+    let page = pageWith(off, path)
+    Test.equal(String.includes(page, "</html>"), true)
+    Test.equal(String.includes(page, ">Run</button>"), false)
+    Test.equal(String.includes(page, "/play.js"), false)
+    Test.equal(String.includes(page, `href="/play"`), false)
+  }
+  let play = pageWith(off, "/play")
+  Test.equal(
+    String.includes(play, "Programs cannot run on this page yet."),
+    true,
+  )
+  Test.equal(post(Site.router(sources), off, "https://hex.sh").status, 404)
+}
+
+let testAWrongAddressIsRefused = () => {
+  let read = Env.withVars([("RUN_URL", "run.hex.sh")], () => Service.read())
+  switch read {
+  | Ok(_) => Test.equal("accepted", "refused")
+  | Error(message) =>
+    Test.equal(String.includes(message, "https://run.hex.sh/run"), true)
+  }
+}
+
+let testTheRunServerAnswersRunAndNothingElse = () => {
+  let app = Site.runRouter()
+  // `{}` is not a program, so this is refused before a build.
+  Test.equal(post(app, [], "https://hex.sh").status, 400)
+  Test.equal(Http.test(app, Http.Request.get("/health")).status, 200)
+  Test.equal(Http.test(app, Http.Request.get("/")).status, 404)
+  Test.equal(Http.test(app, Http.Request.get("/play")).status, 404)
+}
+
+let testTheRunServerIsForThePagesOfOneSite = () => {
+  let app = Env.withVars(
+    [("RUN_ORIGIN", "https://docs.example.com")],
+    () => Site.runRouter(),
+  )
+  let allowed = (origin: string): option<string> =>
+    post(app, [], origin).headers
+    ->Http.Headers.get("access-control-allow-origin")
+  Test.equal(
+    allowed("https://docs.example.com"),
+    Some("https://docs.example.com"),
+  )
+  Test.equal(allowed("https://hex.sh"), None)
+}
+
+let testTheSiteSaysItIsUp = () => Test.equal(pageWith([], "/health"), "ok\n")

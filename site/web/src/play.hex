@@ -56,7 +56,13 @@ pub let editor = (
   let mut box = [class("example run"), data("mode", mode)]
   if group != "" { box->Array.push(data("group", group)) }
   figure(box, [
-    div([class("run-bar")], [span([class("file")], [text(path)]), runButton()]),
+    div(
+      [class("run-bar")],
+      [
+        span([class("file")], [text(path)]),
+        if Service.isOn() { runButton() } else { fragment([]) },
+      ],
+    ),
     if note == "" {
       fragment([])
     } else {
@@ -124,19 +130,14 @@ pub let hiddenFile = (~group: string, ~path: string, ~code: string): Html.t =>
 /** The program `/play` opens with. */
 pub let starter = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  Console.log(\"Hello, Hex!\")\n  Ok()\n}\n"
 
-/** `/play`: an empty program, and what Run will and will not do. */
-pub let page = (): Html.t =>
-  Layout.page(
-    ~title="Playground",
-    ~side=[],
-    ~here=Http.href(Routes.Play),
+let whatRunDoes = () =>
+  fragment(
     [
-      h1([], [text("Playground")]),
       p(
         [],
         [
           text(
-            "Write a program and run it. Run builds it with the Hex compiler on this machine and runs the binary. A program is stopped after 10 seconds. The source can be 64 KB, and the page keeps the first 32 KB of output.",
+            "Write a program and run it. Run builds it with the Hex compiler on the server and runs the binary. A program is stopped after 10 seconds. The source can be 64 KB, and the page keeps the first 32 KB of output.",
           ),
         ],
       ),
@@ -148,6 +149,30 @@ pub let page = (): Html.t =>
           ),
         ],
       ),
+    ],
+  )
+
+// What `/play` says on a site without Run (`Service`). The page stays, so
+// that a link to it is not broken.
+let noRun = () =>
+  p(
+    [],
+    [
+      text("Programs cannot run on this page yet. "),
+      Layout.routeLink("Install Hex", Routes.Install),
+      text(" to run this one on your machine."),
+    ],
+  )
+
+/** `/play`: an empty program, and what Run will and will not do. */
+pub let page = (): Html.t =>
+  Layout.page(
+    ~title="Playground",
+    ~side=[],
+    ~here=Http.href(Routes.Play),
+    [
+      h1([], [text("Playground")]),
+      if Service.isOn() { whatRunDoes() } else { noRun() },
       editor(~mode="run", ~path="program.hex", ~code=starter),
     ],
   )

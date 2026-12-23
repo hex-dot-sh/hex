@@ -22,6 +22,7 @@ referensi bahasa dari `docs/spec/*.md` (DOC8) dan referensi stdlib dari
 | `/design` | `Routes.Design` (semua komponen design system Aurelle, `src/design.hex`; WEB9; tautannya di footer) |
 | `/play` | `Routes.Play` (program kosong yang bisa dijalankan; D352) |
 | `POST /run` | `Routes.Run` (membangun dan menjalankan program yang dikirim editor; hanya saat situs dilayani, bukan di hasil prerender; D352) |
+| `/health` | "ok", untuk cek hidup dari host; tidak membaca file (`Site.healthPath`) |
 | `/aurelle.css` | `Routes.Stylesheet` (stylesheet Aurelle dan warna pewarna situs, ditulis `Html.Css`, `src/stylesheet.hex`; file seperti `search.json`, bukan halaman) |
 | `/learn` | `Routes.Learn` (tour: daftar pelajaran dan tautan ke proyek; LRN1) |
 | `/learn/:lesson` | `Routes.Lesson({lesson})` (satu file `content/learn/NN-slug.md`) |
@@ -286,6 +287,34 @@ Bawaannya benar kalau dijalankan dari `site/web/`. File spec yang hilang
 memberi error yang menyebut path-nya dan `--spec-dir`. Server membaca spec
 dan `doc.json` di setiap request, jadi sebuah perubahan terlihat dengan
 memuat ulang halaman, tanpa build.
+
+## Di server: tanpa Run, atau Run di mesin lain
+
+`src/service.hex` membaca variabel `RUN_URL` (D352, DEP1):
+
+| `RUN_URL` | Artinya |
+| --- | --- |
+| tidak diatur | server ini menjawab `POST /run` sendiri |
+| `off` | tidak ada Run: tanpa tombol, tanpa `play.js`, tanpa tautan ke Play; `/run` menjawab 404 dan `/play` berkata belum bisa |
+| `https://run.hex.sh/run` | tombolnya ada, dan `play.js` mengirim ke alamat itu (`data-run` di tag-nya); `/run` di sini 404 |
+
+Nilai lain ditolak saat mulai. `web --only-run` adalah server Run itu: hanya
+`POST /run` dan `/health`, dan browser hanya mengizinkan halaman dari
+`RUN_ORIGIN` (bawaan `https://hex.sh`; CORS). Isolasi dan batas lajunya belum
+ada (DEP3, DEP10), jadi jangan dibuka ke umum.
+
+`web --preload` membaca spec, `doc.json` dan `content/` sekali saat mulai.
+Dipakai di server: tanpa itu, dua puluh permintaan sekaligus menghabiskan
+memori mesin 256 MB.
+
+Image container halamannya (statis, `FROM scratch`, sekitar 3 MB
+terkompresi, tanpa compiler) dibuat dan dicek dengan:
+
+```bash
+scripts/runtimes.sh target/release x86_64-linux   # sekali; butuh zig
+scripts/site-image.sh                             # image hex-site
+scripts/site-image-check.sh hex-site              # dibandingkan dengan ./web
+```
 
 ## Isi `dist/`
 

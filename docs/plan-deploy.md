@@ -56,12 +56,14 @@ dan Linux, arm64 dan x86-64.
 ```
 GitHub (push ke main)
   └─ Actions: build hex → hex doc --json → hex build --release site/web
-       └─ image container: web, content/, public/, spec/, doc.json, hex, cc
-            ├─ aplikasi "halaman"  hex.sh       web --port 8080 --no-run
-            └─ aplikasi "run"      run.hex.sh   web --port 8080 --only-run
+       ├─ image halaman: web, content/, public/, spec/, doc.json
+       │    └─ hex.sh       web --port 8080 --preload, RUN_URL
+       └─ image run: web, hex, runtime, cc
+            └─ run.hex.sh   web --port 8080 --only-run
 ```
 
-- **Satu image, dua aplikasi.** Keduanya binary yang sama. Aplikasi
+- **Satu binary, dua aplikasi.** Image halaman hanya berisi binary dan
+  isinya; image Run ditambah compiler (DEP4). Aplikasi
   halaman tidak menjawab `/run`; aplikasi Run hanya menjawab `/run`.
   Kalau mesin Run dirusak atau dibanjiri, halaman tetap hidup.
 - **TLS di proxy Fly.io.** `web` melayani HTTP biasa di port lokal.
@@ -86,8 +88,9 @@ GitHub (push ke main)
 - **Pembagian:** aplikasi halaman satu mesin yang menyala terus
   (`fly deploy --ha=false`, karena bawaannya dua); aplikasi Run satu
   mesin yang berhenti sendiri saat tidak dipakai.
-- **Belum diukur:** memori yang dipakai `web` dan satu build Run (DEP4),
-  dan cara menutup jaringan keluar dari mesin Run (DEP10).
+- **Memori:** `web` cukup dengan 256 MB (diukur, DEP4).
+- **Belum diukur:** memori satu build Run, dan cara menutup jaringan
+  keluar dari mesin Run (DEP10).
 
 ## Keputusan
 
@@ -107,25 +110,37 @@ GitHub (push ke main)
 ### F0. Keputusan
 
 - [ ] **DEP0: Sisa D361 dijawab.** (b), (c) dan (d) sudah. Terbuka:
-  (e), (g), wilayah mesinnya, dan tempat arsip pemasangan (DEP14).
+  (e), (g), dan tempat arsip pemasangan (DEP14). Wilayahnya
+  Ashburn, `iad` (Damaera, 2026-12-23: yang termurah, pembacanya
+  kebanyakan di luar Indonesia).
   Repo privat, jadi REL6 dan REL7 dikerjakan sebelum ia dibuka, dan
   deploy tidak menunggunya.
 
 ### F1. Binary dan image (tidak menunggu DEP0)
 
-- [ ] **DEP1: Flag `--no-run` dan `--only-run`.** `Options` dan
+- [x] **DEP1: Flag `--no-run` dan `--only-run`.** `Options` dan
   `App`: aplikasi halaman menjawab `/run` dengan 404 dan halamannya
   tidak menampilkan tombol Run kalau alamat Run tidak diatur;
   `--only-run` hanya menjawab `/run` (dan satu alamat cek hidup). Test
   di `site.test.hex` dan `runner.test.hex`.
-- [ ] **DEP2: Alamat Run bisa diatur.** `--run-url` (bawaan `/run`):
+  - **Catatan hasil (2026-12-23):** bukan `--no-run` tetapi variabel
+    `RUN_URL` (`off`, atau alamat server Run), karena halaman dan
+    konfigurasi host membacanya di satu tempat (`src/service.hex`).
+    Tanpa Run: tidak ada tombol, `play.js` atau tautan ke Play, `/run`
+    404, dan `/play` berkata belum bisa. `--only-run` seperti rencana.
+    `/health` ada di keduanya. Test di `runsite.test.hex`.
+- [x] **DEP2: Alamat Run bisa diatur.** `--run-url` (bawaan `/run`):
   `play.js` mengirim ke sana; layanan Run menjawab `OPTIONS` dan
   mengizinkan asal situs saja (CORS). Test: asal lain ditolak.
+  - **Catatan hasil (2026-12-23):** lewat `RUN_URL` dan `RUN_ORIGIN`
+    (DEP1) dan `Http.Middleware.cors`. Asal lain tidak mendapat header,
+    jadi browser-nya menolak; programnya tetap dijalankan, jadi DEP3 dan
+    DEP10 tetap perlu.
 - [ ] **DEP3: Batas laju `/run`.** Per alamat IP (dari header proxy
   yang dipercaya), dengan jawaban 429. Kalau stdlib belum punya
   middleware untuk itu: dicatat sebagai temuan dogfooding dan
   ditanyakan dulu.
-- [ ] **DEP4: `Dockerfile`.** Dua tahap: build (`cargo build` compiler,
+- [x] **DEP4: `Dockerfile`.** Dua tahap: build (`cargo build` compiler,
   `hex doc --json`, `hex build --release` di `site/web`) dan jalan
   (binary, folder isi, `hex`, runtime, `cc`). Percobaan dulu: apakah
   `web` bisa `--target x86_64-linux` statis, dan berapa besar image-nya.
@@ -133,9 +148,27 @@ GitHub (push ke main)
   atau tidak) dan memori satu build Run.
   Test: skrip yang menjalankan image di Docker lokal dan membandingkan
   sepuluh alamat dengan `./web` di mesin ini.
-- [ ] **DEP5: Cek hidup dan berhenti.** Satu alamat ringan untuk host;
+  - **Catatan hasil (2026-12-23), untuk image halaman:** `web` bisa
+    dibangun statis (`--target x86_64-linux`, juga `aarch64-linux`), jadi
+    image-nya `FROM scratch` tanpa compiler: 2,9 MB terkompresi, 10,6 MB
+    di disk. `scripts/site-image.sh` membangunnya dan
+    `scripts/site-image-check.sh` mengeceknya: 168 alamat sama dengan
+    server lokal (status, tipe, isi), dengan sistem file hanya-baca.
+  - **Memori:** dengan 256 MB dan 20 permintaan sekaligus, server mati
+    kehabisan memori, karena `doc.json` (1,2 MB) dibaca di tiap
+    permintaan. Dengan `--preload` (dibaca sekali saat mulai): 17 MB saat
+    mulai, 100 sampai 127 MB sesudah beban sampai 60 permintaan
+    sekaligus. Mesin 256 MB cukup.
+  - **Akibatnya untuk "Bentuk":** bukan satu image untuk dua aplikasi.
+    Image Run, dengan `hex`, runtime dan `cc`, dibuat di DEP10, dan
+    memori satu build Run diukur di sana.
+- [x] **DEP5: Cek hidup dan berhenti.** Satu alamat ringan untuk host;
   dicoba bahwa SIGTERM mengakhiri server tanpa memutus request yang
   sedang jalan. Kalau tidak: temuan dogfooding.
+  - **Catatan hasil (2026-12-23):** `/health`. Server di container
+    berhenti dengan status 0 sesudah SIGTERM. Bahwa request yang sedang
+    jalan diselesaikan adalah janji `Http.serve` (stdlib) dan tidak
+    diuji ulang di sini.
 
 ### F2. Halaman terbit (sesudah DEP0, DEP1, DEP4)
 
@@ -144,7 +177,7 @@ GitHub (push ke main)
   deploy aplikasi halaman. Token host sebagai rahasia repo, dipasang
   Damaera. Menolak deploy kalau test gagal.
 - [ ] **DEP7: Konfigurasi host dan DNS.** `fly.toml` aplikasi halaman
-  (satu mesin kecil, satu wilayah, tidak berhenti sendiri), sertifikat
+  (satu mesin kecil di `iad`, tidak berhenti sendiri), sertifikat
   untuk `hex.sh` dan `www`, HTTP ke HTTPS. Catatan DNS dipasang Damaera.
 - [ ] **DEP8: Cek sesudah deploy.** Skrip yang membandingkan beberapa
   alamat dari `hex.sh` dengan server lokal: `/`, satu pelajaran, satu

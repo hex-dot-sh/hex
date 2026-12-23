@@ -1784,3 +1784,25 @@ let testTheInstallPageIsTheMarkdownOfItsFile = () => {
   Test.equal(missing.status, 500)
   Ok()
 }
+
+let testAPreloadedServerAnswersWhatTheOtherAnswers = () => {
+  let (got, _) = Fs.withMemory(smallFiles(), () => {
+    let app = Site.preloaded(sources)?
+    let paths = ["/", "/reference", "/std/Http", "/learn", "/search.json"]
+    Ok(paths->Array.filter(path => {
+      let ask = Http.Request.get(path)
+      let a = Http.test(app, ask)
+      let b = Http.test(Site.router(sources), ask)
+      a.status != 200 || Http.Response.text(a) != Http.Response.text(b)
+    }))
+  })
+  Test.equal(got, Ok([]))
+}
+
+let testAPreloadedServerNeedsItsFiles = () => {
+  let (got, _) = Fs.withMemory(
+    Map.make(),
+    () => Site.preloaded(sources)->Result.isError,
+  )
+  Test.equal(got, true)
+}

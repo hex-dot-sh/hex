@@ -23,6 +23,21 @@ let sections: array<(string, Routes.t)> = [
   ("Play", Routes.Play),
 ]
 
+// The links of the header: Play is there when the site has Run.
+let shownSections = () =>
+  sections->Array.filter(((_, route)) => route != Routes.Play || Service.isOn())
+
+// The script of Run, which reads the address to send a program to from its
+// own tag. A page of a site without Run has no script, and shows the
+// programs in colour, as it does in a browser without JavaScript.
+let playTag = () =>
+  switch Service.current() {
+  | Service.Here => script([src(playScript), defer(true)], [])
+  | Service.At(url) =>
+    script([src(playScript), defer(true), data("run", url)], [])
+  | Service.Off => fragment([])
+  }
+
 // The search box. `search-q` and the class `search` are what `search.js`
 // looks for; without the script, the form opens the list of all items.
 let searchBox = () =>
@@ -88,7 +103,7 @@ pub let page = (
             link([rel("icon"), type_("image/svg+xml"), href(favicon)]),
             link([rel("stylesheet"), href(Http.href(Routes.Stylesheet))]),
             script([src(searchScript), defer(true)], []),
-            script([src(playScript), defer(true)], []),
+            playTag(),
           ],
         ),
       ),
@@ -100,7 +115,7 @@ pub let page = (
               [class(Aurelle.Nav.brandClass), href(Http.href(Routes.Home))],
               [Html.raw(mark), text("hex")],
             ),
-            ~links=sections
+            ~links=shownSections()
             ->Array.map(((label, route)) => (label, Http.href(route))),
             ~here=switch section {
             | Some(route) => Http.href(route)
