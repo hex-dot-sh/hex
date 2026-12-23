@@ -264,12 +264,22 @@ fn tree_sitter() -> PathBuf {
     repo().join("editors/tree-sitter-hex/node_modules/.bin/tree-sitter")
 }
 
+/// Whether the tree-sitter CLI runs: it is a script for `node`, which a
+/// machine that sees the folder (such as the Linux check's container) may
+/// not have.
+fn tree_sitter_runs() -> bool {
+    Command::new(tree_sitter())
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
 #[test]
 fn helix_and_zed_queries_compile() {
-    if !tree_sitter().exists() {
+    if !tree_sitter_runs() {
         skip(
             "HEX_REQUIRE_TREESITTER",
-            "no tree-sitter CLI (`npm ci` in editors/tree-sitter-hex)",
+            "no tree-sitter CLI that runs (`npm ci` in editors/tree-sitter-hex, and `node`)",
         );
         return;
     }

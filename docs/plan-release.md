@@ -111,6 +111,7 @@ Sudah diputuskan:
 | D315 (d) | Registry statis di hex.sh, hanya diisi dari repo ini |
 | D311 | M7 sebelum v0.1 |
 | D314 | Ekstensi editor terbit begitu siap, tidak menunggu rilis ini |
+| D369 | M7 diterima sebelum ekstensi terbit; nama publisher VS Code (T439) dan pengajuan Zed, Neovim dan Helix (sisa T441) pindah ke sini, REL21 |
 | D251 | Situs di `hex.sh`, di-host saat rilis; deploy satu skrip dari mesin ini |
 | D113 | Windows ditunda |
 | D88, D127 | Program ditaut `cc`; target lain lewat `zig cc` dan `runtimes/` |
@@ -232,6 +233,23 @@ dirinya; tidak ada jalur pencarian baru.
   terbuka diperiksa di tugas ini, bukan diandaikan. Dicoba dulu di repo
   privat. Selesai kalau satu run hijau di ketiga runner dan waktunya
   dicatat. Sesudahnya Damaera membuat repo dan mendorong `main`.
+
+### F2b. Ekstensi editor terbit (sesudah repo dibuka; D369)
+
+- [ ] **REL21: Ekstensi editor terbit.** Sisa F7b M7 yang menunggu
+  nama dan repo publik (D369), dikerjakan menurut tugas aslinya di
+  `docs/plan-m7.md`:
+  - T439: nama publisher VS Code dicatat sebagai keputusan, lalu
+    `.vsix` yang sama terbit di Marketplace dan Open VSX (ditanyakan
+    dulu); tidak harus menunggu repo dibuka kalau namanya sudah ada.
+  - T441: `rev` di `editors/zed/extension.toml` diganti commit publik,
+    lalu pengajuan ke daftar ekstensi Zed, nvim-lspconfig,
+    nvim-treesitter dan Helix (`languages.toml` dan query di
+    `editors/helix/`), dan daftar periksa manual di `editors/README.md`
+    dijalankan Damaera pada `examples/m1/`.
+
+  Selesai kalau ekstensi VS Code terpasang dari kedua tempat, dan
+  keempat pengajuan terkirim dengan alamatnya dicatat di sini.
 
 ### F3. Rilis dari CI (sesudah F1 dan REL8)
 
@@ -364,7 +382,8 @@ F1 bisa mulai sekarang dan tidak bergantung pada jawaban apa pun; F1
 menyentuh build `hex-cli` dan `hex-codegen`, jadi tidak sejajar dengan
 tugas M6 yang mengubah file yang sama. F5 menyentuh `add.rs` dan spec.
 F2 dan F6 hanya menyentuh berkas baru, `scripts/` dan `site/web`.
-REL19 dan REL20 menunggu M7.
+REL19 dan REL20 menunggu M7. REL21 menunggu repo dibuka, kecuali
+terbit di Marketplace dan Open VSX, yang hanya menunggu nama publisher.
 
 ## Belum di rencana ini
 

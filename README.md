@@ -3,11 +3,14 @@
 Bahasa pemrograman dengan sintaks ReScript, di-compile ke binary native,
 tanpa garbage collector. Situs: hex.sh
 
-Status: **M6 (bertipe dari SQL sampai HTML) selesai di macOS dan Linux**
-(aarch64 dan x86-64; T186 dan cek akhir fase, 2026-12-04), seperti
-M1–M5. `examples/m1/`, `examples/todo-api/`, `examples/m4/`,
-`examples/m5/` dan `examples/m6/` jalan persis seperti ditulis dengan
+Status: **M7 (deriving buatan pengguna) selesai di macOS dan Linux**
+(aarch64 dan x86-64; T436 dan cek akhir fase, 2026-12-23), seperti
+M1–M6. `examples/m1/`, `examples/todo-api/`, `examples/m4/`,
+`examples/m5/`, `examples/m6/` dan `examples/m7/` jalan persis seperti ditulis dengan
 kedua backend: Cranelift untuk build biasa, LLVM 19 untuk `--release`.
+`examples/m7/` adalah buku pengeluaran bersama: tipe, route, kontrak dan
+derive CSV buatan sendiri di satu paket, server dengan penulis dan
+replica Turso, dan klien bertipe.
 `examples/m6/` adalah workspace dengan tiga member (`contract`, `api`
 dan `web`): halaman htmx 4 dengan pencarian yang memuat lebih dulu,
 progres upload lewat SSE, obrolan lewat WebSocket, upload multipart dan
@@ -31,8 +34,10 @@ Angka akhir M6 (`docs/bench/m6.md`, Apple M3 Pro):
 - **Database:** PostgreSQL 0,92–0,94× Go, SQLite 0,91–0,92×, juga lewat
   `Query`.
 
-Angka akhir M5 ada di `docs/bench/m5.md`. Berikutnya M7 (deriving buatan pengguna), yang rencananya
-masih draf (`docs/plan-m7.md`).
+Angka akhir M5 ada di `docs/bench/m5.md`. Angka M7 baru diukur per tugas
+(`docs/bench/m7.md`); tabel akhirnya menunggu mesin yang tenang.
+Berikutnya rilis publik v0.1 (`docs/plan-release.md`) dan M8
+(`docs/plan-m8.md`), keduanya masih draf.
 
 Yang ada sekarang:
 - **Bahasa (M1):** sintaks reference §1–9, type checker dengan inferensi,
@@ -310,11 +315,14 @@ Cara mengerjakan dukungan editor ada di `editors/README.md`.
 - `docs/plan-m4.md`   daftar tugas M4
 - `docs/plan-m5.md`   daftar tugas M5
 - `docs/plan-m6.md`   daftar tugas M6
+- `docs/plan-m7.md`   daftar tugas M7
+- `docs/plan-release.md` rencana rilis publik v0.1 (draf)
 - `docs/bench/m2.md`  benchmark pertama, Hex lawan Go
 - `docs/bench/m3.md`  suite benchmark M3, angka akhir dan usulan target
 - `docs/bench/m4.md`  perubahan angka selama M4
 - `docs/bench/m5.md`  angka selama M5 dan F12, dan angka akhir M5
 - `docs/bench/m6.md`  angka selama M6
+- `docs/bench/m7.md`  angka selama M7
 - `docs/decisions.md` keputusan dan pertanyaan yang muncul saat membangun
   yang masih terbuka atau belum selesai dibuat; yang sudah dibuat
   diarsipkan per milestone di `docs/decisions/`

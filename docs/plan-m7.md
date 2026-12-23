@@ -169,7 +169,9 @@ M7 selesai kalau:
 - **dukungan editor (D314):** ekstensi VS Code terbit di Marketplace dan
   Open VSX dengan grammar yang dijaga test; grammar tree-sitter dengan
   `hex lsp` terpasang di Zed, Neovim dan Helix; dan pengajuan ke
-  Linguist disiapkan, dengan syaratnya tercatat;
+  Linguist disiapkan, dengan syaratnya tercatat. Penerbitan dan
+  pengajuannya tidak lagi menahan M7 (D369): REL21 di
+  `docs/plan-release.md`;
 - **tambahan D322,** masing-masing menurut jawaban keputusannya:
   `Http.json` menerima array dan tipe bawaan lain (D323), `Html.t` bisa
   dibaca dari luar stdlib (D324), template string boleh beberapa baris
@@ -1093,15 +1095,15 @@ ia tinggal di Rust dan sebabnya dicatat sebagai keputusan.
   saat jalan, dengan harga SQL bukan konstanta build dan error dialek
   saat jalan (mengubah D102), demi dialek ketiga yang belum direncanakan.
 
-Cek akhir fase F2: masih terutang. Damaera memilih "Nanti, sesudah
+Cek akhir fase F2: selesai bersama cek akhir M7 (T436, 2026-12-23).
+Semula ditunda; Damaera memilih "Nanti, sesudah
 disk dan mesin lega (Recommended)" (2026-12-11): saat F2 selesai disk
 hanya sekitar 7,6 GB bebas dan load mesin sekitar 7, terlalu sesak
 untuk `bench/check.sh` penuh yang tenang dan untuk build Linux arm64
 dan x86-64 penuh di Docker. Per tugas sudah lolos: `cargo test`
 penuh, `bench/check.sh --stats-only` tanpa regresi, dan A/B
 `bench/micro/json` (`docs/bench/m7.md`, T413 dan T444); runtime tidak
-tersentuh, jadi tidak ada Linux `--quick`. Cek penuhnya dijalankan
-kalau Damaera memintanya.
+tersentuh, jadi tidak ada Linux `--quick`.
 
 ### F3. `Validate` dan `Env`
 
@@ -2601,7 +2603,8 @@ menyiapkan paket, skrip dan isinya.
     penuh di akhir fase sebaiknya memasang Node dan mengaturnya.
   - **Snapshot** memakai fixture, bukan salah satu file di `examples/`,
     supaya perubahan contoh tidak memecahkannya.
-- [ ] **T439: Terbit ke Marketplace VS Code dan Open VSX.** Nama
+- [ ] **T439: Terbit ke Marketplace VS Code dan Open VSX.** (Pindah ke
+  REL21 di `docs/plan-release.md`; D369.) Nama
   penerbit dicatat sebagai keputusan (`hex` di `package.json` belum
   tentu tersedia). `scripts/vscode-publish.sh` menerbitkan `.vsix` yang
   sama ke keduanya, dengan token dari environment dan tidak pernah di
@@ -2669,7 +2672,8 @@ menyiapkan paket, skrip dan isinya.
     tulisan `hex fmt`).
   - **Belum:** tidak ada editor yang diuji dengan grammar ini (T441);
     `hex fmt` dan grammar tidak dibandingkan untuk indentasi.
-- [ ] **T441: Zed, Neovim dan Helix.** Untuk tiap editor: bahasa `hex`
+- [ ] **T441: Zed, Neovim dan Helix.** (Pengajuan dan cek manual pindah
+  ke REL21 di `docs/plan-release.md`; D369.) Untuk tiap editor: bahasa `hex`
   dengan grammar T440 dan `hex lsp` sebagai language server.
   - Zed: ekstensi (`extension.toml`, konfigurasi bahasa, query),
     diajukan ke daftar ekstensi Zed.
@@ -3294,8 +3298,9 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   `README.md` dan bagian milestone di `CLAUDE.md` diperbarui, dan
   keputusan M7 yang selesai dipindah ke arsipnya.
 
-  Catatan sementara (2026-12-22): contoh dan test e2e-nya selesai; cek
-  akhir dan dokumen penutup belum.
+  Catatan hasil (2026-12-23): contoh, test e2e, cek akhir dan dokumen
+  penutup selesai. Tugas ini terbuka hanya untuk angka akhir di mesin
+  tenang (butir terakhir).
   - **`examples/m7/`:** Patungan, buku pengeluaran bersama. `contract`
     (tipe dengan aturan `Validate` dan `Http.Schema`, route, kontrak,
     derive `Csv.Row`/`Csv.Cell` buatan sendiri dengan atribut
@@ -3321,9 +3326,21 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   - **Temuan:** form tidak bisa mengirim `kind` (variant tidak dibaca
     dari teks di mode teks, D341), jadi form halaman tanpa field jenis;
     JSON dan klien bisa.
-  - **Belum:** `bench/check.sh` penuh dan Linux penuh di arm64 dan
-    x86-64 di mesin yang tenang; `docs/roadmap.md`, `README.md`,
-    `CLAUDE.md`, dan pemindahan keputusan M7 ke arsipnya.
+  - **Cek akhir (2026-12-23):** satu cek untuk seluruh M7, termasuk F2
+    yang terutang. `cargo test` penuh di macOS, Postgres, dan Linux penuh
+    di arm64 dan x86-64 tanpa kegagalan baru; `bench/check.sh` penuh
+    menandai tiga baris yang di A/B langsung sama dengan akhir M6.
+    Rinciannya di `docs/bench/m7.md`, "Cek akhir fase M7".
+  - **Ditemukan di cek ini:** `helix_and_zed_queries_compile` gagal di
+    container Linux tanpa `node`; sekarang dilewati di sana.
+    `scripts/postgres.sh` dan `bench/db/run.sh` menerima port lain
+    (`HEX_POSTGRES_PORT`, `HEX_BENCH_POSTGRES_PORT`).
+  - **Penerbitan editor** tidak menahan M7 (D369); lihat REL21.
+  - **Keputusan M7** yang selesai pindah ke `docs/decisions/m7.md` (D311
+    dan seterusnya); D112, D150, D154 dan D156 ke `docs/decisions/m5.md`,
+    menurut nomornya.
+  - **Belum:** angka akhir M7 terhadap Go dan Rust. Run penuh hari itu
+    di mesin sibuk (load median 27), jadi waktunya tidak dipakai.
 
 ## Urutan dan ketergantungan
 
