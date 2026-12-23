@@ -1,0 +1,20 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(uses, &[(\"Aa.hex\", inner)])"
+---
+loaded: [core/prelude.hex, Aa.hex]
+used: int
+hidden: () => _
+seen: () => Aa.b
+
+error: type `a` is private to `Aa.hex`
+ --> main.hex:2:21
+  |
+2 | let hidden = () => {zip: "1", zap: "2"}
+  |                     ^^^ a field of `a`
+ ::: Aa.hex:2:12
+  |
+2 |   pub type a = {zip: string, zap: string}
+  |            - its module is not `pub`
+  |
+  = help: to use it from other files, mark the module it is in `pub module`, or declare a type with these fields here

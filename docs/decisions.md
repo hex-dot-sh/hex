@@ -207,6 +207,7 @@ Masih di sini (2026-11-14):
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 | D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
 | D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
+| D373 | diputuskan | Damaera 2026-12-23, sesuai usulan, dibuat; tipe record yang ditebak dari nama field: hanya tipe yang bisa ditulis di file itu yang menjadi calon, dan tipe file itu sendiri didahulukan |
 
 ---
 
@@ -14277,3 +14278,74 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
   - Titik P-256 di luar kurva tidak ditolak `publicKey`, tetapi tidak ada
     tanda tangan yang benar untuknya.
 - **Status:** diputuskan; dan dibuat.
+
+## [2026-12-23] D373. Calon tipe untuk record yang ditebak dari nama field
+- **Nomor:** D371 (Turso) dan D372 (tombol Run) dipakai pekerjaan lain
+  yang belum ada di `main`.
+- **Konteks:** spec §7 hanya menulis "The type is inferred from the fields
+  used; annotate when two types share field names". Tipe mana yang boleh
+  menjadi calon tidak disebut. Checker memakai semua record yang sudah
+  dibaca di seluruh program (`fields` di `check.rs`), tanpa melihat `pub`,
+  `opaque`, atau paketnya. Ini berlaku untuk literal, pola `let {a, b} = v`,
+  dan `x.a` ketika tipe `x` belum diketahui. Akibatnya, dicoba 2026-12-23:
+  - Record `{kid, key}` di file lain sebuah program, walau privat, membuat
+    `Jwt.hex` di stdlib gagal dikompilasi. `Jwt` sudah diberi anotasi
+    (D370), tetapi modul dan paket lain masih bisa kena.
+  - Dua file dengan record privat yang field-nya sama: literal di file
+    kedua disebut ambigu, dan anotasi yang disarankan bisa memakai tipe
+    yang privat di file lain. Sudah pernah dicatat, belum ditangani
+    ("Di luar `Formal`", FV16).
+  - `{zip: "1", zap: "2"}` di `Bb.hex` diam-diam menjadi tipe privat milik
+    `Aa.hex`, padahal menulis `Aa.a` di sana adalah error. `x => x.zap`
+    juga begitu.
+  - `{kid: Some("a"), key: "z"}` di program dianggap tipe privat `Jwt`,
+    dengan error yang menunjuk ke `hex/Jwt.hex`.
+  - Hasilnya bergantung pada urutan file dibaca: record yang sama di file
+    utama tidak mengganggu `Jwt`.
+- **Pertanyaan 1: tipe mana yang menjadi calon.**
+  - (a) Hanya tipe yang bisa ditulis sebagai anotasi di file itu, dan yang
+    field-nya boleh dibaca di sana: tipe file itu sendiri; tipe `pub`;
+    tipe `pub(package)` di paket yang sama. Tidak termasuk tipe `opaque`
+    dari modul lain, dan tidak termasuk tipe program di dalam stdlib.
+    File test tetap melihat tipe privat modulnya (D268).
+  - (b) Hanya tipe yang ada di scope, seperti konstruktor (D331): tipe
+    `pub` modul lain butuh `open` atau anotasi. Paling konsisten, tetapi
+    program yang sekarang memakai literal untuk tipe `pub` modul lain
+    menjadi error.
+  - (c) Tetap seperti sekarang; stdlib dan paket menulis anotasi sendiri.
+  - **Usulan:** (a).
+- **Pertanyaan 2: kalau masih ada beberapa calon.** Contohnya record di
+  file sendiri dan record `pub` di modul lain dengan field yang sama.
+  - (a) Kalau tepat satu calon berasal dari file itu sendiri, itu yang
+    dipilih. Selain itu tetap error yang meminta anotasi.
+  - (b) Selalu error, seperti sekarang.
+  - **Usulan:** (a). Dengan (b), record `pub` di program masih bisa
+    merusak paket yang tidak menulis anotasi. Aturan ini dipakai terakhir,
+    sesudah "semua field ada" dan "tidak ada field yang kurang", jadi
+    hanya mengubah kode yang sekarang error.
+- **Pertanyaan 3: pesan kalau satu-satunya tipe yang cocok tidak boleh
+  dipakai.**
+  - (a) Sebut tipenya: "type `a` is private to `Aa.hex`", dengan saran
+    `pub type` atau membuat tipe sendiri. Untuk tipe `opaque`, pesan yang
+    sekarang dipertahankan. Tipe privat paket lain dan stdlib tidak
+    disebut.
+  - (b) "no type has a field `zip`" saja.
+  - **Usulan:** (a).
+- **Akibat:** kode yang tanpa sadar memakai tipe privat modul lain menjadi
+  error, dan harus menandainya `pub` atau membuat tipe sendiri. Program lain
+  yang sekarang jalan tidak berubah artinya.
+- **Yang tersisa:** dua tipe `pub` dari dua modul lain tetap ambigu, dan
+  tetap meminta anotasi.
+- **Percobaan (2026-12-23, usulan 1 dan 2, tidak di-commit):** kecil, hanya
+  di `check.rs`. Test `hex-types` lolos semua. Semua paket di `examples`,
+  `site` dan `bench`, dan signin, tetap jalan tanpa diubah. Kasus di atas
+  menjadi benar, atau error di file yang tepat. Test `hex-cli` belum
+  dijalankan.
+- **Keputusan:** (a) untuk ketiganya (Damaera, 2026-12-23).
+- **Rincian saat dibuat (2026-12-23):**
+  - Tipe `pub` di dalam `module` yang tidak `pub` juga bukan calon, karena
+    tidak bisa ditulis dari file lain.
+  - Tipe privat hanya disebut di pesan kalau ia punya semua field yang
+    dipakai.
+  - Saran salah ketik hanya memakai field dari tipe yang boleh dipilih.
+- **Status:** diputuskan dan dibuat.
