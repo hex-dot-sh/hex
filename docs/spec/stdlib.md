@@ -668,7 +668,7 @@ let allUsers = (db: Sql.t<'d>): result<array<user>, Sql.sqlError> =>   // any da
   - **Another writer** is made by hand: the writer is stopped, which sends what is left of its log, a replica is started again as `Turso.Writer`, and the others are started again with its address, and take a copy from it. A replica knows its writer and takes nothing from another without a new copy. That two writers do not run at once is the operator's to see to.
   - **Migrations** run on the writer, and reach replicas as its other changes do. `Query.migrate` on a replica runs nothing: it waits until the migrations its binary has are in the replica's file, and after 5 seconds is an `Error` with the code `HEX_MIGRATION` that names the writer.
   - **Versions.** The writer and its replicas are programs built with the same version of Hex: what crosses between them is Turso's own log. One program opens each file, as without replication (D202).
-- **Other drivers** are packages, opened as `Mysql.Driver.connect(url)`: a package has no module of its own name (section 9).
+- **Other drivers** are packages, opened as `Mysql.connect(url)`: a package's main module, the one named like it, is the package itself (Language reference, section 13, D373).
 
 **Tables and queries (D102).** A record with `@deriving(Query.Table)` is a table, and a query is written with the functions of `Query` over it. The lambdas are type checked like any other, then translated to SQL, never run.
 
@@ -1179,5 +1179,4 @@ Everything under `hex/` ships with the compiler (section 2), so what used to be 
 ## 9. Open questions
 
 - Logs are written as text now, and JSON comes later (section 4). Once it does, which is the default: text in development and JSON in production, or one format everywhere?
-- Should a package have a module of its own name, so that a driver from a package is `Mysql.connect` and not `Mysql.Driver.connect`?
 - When does `Query` take a dialect from a package, so that a database without a built-in driver can use it? This waits for compile-time reflection (Language reference, section 8).

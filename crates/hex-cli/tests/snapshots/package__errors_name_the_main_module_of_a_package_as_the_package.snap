@@ -1,0 +1,24 @@
+---
+source: crates/hex-cli/tests/package.rs
+expression: stderr
+---
+error: `Words` has no value `missing`
+ --> ./src/main.hex:3:9
+  |
+3 |   Words.missing()
+  |         ^^^^^^^ not found in `Words`
+
+error: `Words` has no module `Nope`
+ --> ./src/main.hex:4:21
+  |
+4 |   Console.log(Words.Nope.x)
+  |                     ^^^^ not found in `Words`
+
+error: mismatched types
+ --> ./src/main.hex:2:16
+  |
+2 |   let n: int = Words.make("a")
+  |          --- expected because of this annotation
+  |                ^^^^^^^^^^^^^^^ expected `int`, found `Words.t`
+
+hex: could not build `./src/main.hex` (3 errors)

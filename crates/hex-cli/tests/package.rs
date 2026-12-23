@@ -5149,6 +5149,109 @@ fn a_dependency_stays_under_its_packages_name() {
     insta::assert_snapshot!(stderr);
 }
 
+/// The package `words`, whose main module is `src/words.hex`: it uses
+/// another module of the package, and another uses it (D373).
+fn words_pkg(dir: &std::path::Path) {
+    write_pkg(
+        dir,
+        "words",
+        "",
+        &[
+            (
+                "src/words.hex",
+                "pub type t = {text: string}\n\
+                 pub type size = Small | Large\n\
+                 pub trait Label = {\n  let label: self => string\n}\n\
+                 pub derive Label for record = {\n  \
+                 let label = _ => `${self.moduleName}.${self.name}`\n}\n\
+                 @deriving(Label)\npub type mark = {at: int}\n\
+                 pub module Inner = {\n  pub let deep = 7\n  \
+                 pub let same = () => \"nested\"\n}\n\
+                 pub let make = (text: string): t => {text: Dash.join(text)}\n\
+                 pub let size = (w: t): size => if String.length(w.text) > 3 { Large } else { Small }\n",
+            ),
+            (
+                "src/text/Dash.hex",
+                "pub let join = (s: string): string => s->String.replaceAll(\" \", \"-\")\n",
+            ),
+            (
+                "src/Twice.hex",
+                "pub let make = (s: string): Words.t => Words.make(`${s} ${s}`)\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_module_named_like_its_package_is_the_package() {
+    // D373: `Words.make` is `make` of `src/words.hex` in `words`: a value,
+    // a type, a constructor, a nested module, a derive and `open`. The
+    // package's other modules stay beside it, and one of them uses
+    // `Words` as the package itself does. `as` renames all of it, but not
+    // `self.moduleName`, which is the package's own.
+    runtime();
+    let root = TempDir::new("dep-main");
+    let app = root.path().join("app");
+    words_pkg(&root.path().join("words"));
+    let main = |name: &str| {
+        format!(
+            "@deriving({name}.Label)\ntype user = {{id: int}}\n\
+             let shown = (w: {name}.t): string => switch {name}.size(w) {{\n\
+             | {name}.Small => `${{w.text}} small`\n\
+             | {name}.Large => `${{w.text}} large`\n}}\n\
+             pub let main = (_: array<string>): result<unit, Error.t> => {{\n  \
+             Console.log(shown({name}.make(\"a b\")))\n  \
+             Console.log(shown({name}.Twice.make(\"c\")))\n  \
+             Console.log(shown({name}.Words.make(\"d e f\")))\n  \
+             Console.log(Int.toString({name}.Inner.deep))\n  \
+             Console.log({name}.Dash.join(\"x y\"))\n  \
+             Console.log({name}.Label.label({{id: 1}}))\n  \
+             let mark: {name}.mark = {{at: 1}}\n  \
+             Console.log({name}.Label.label(mark))\n  Ok()\n}}\n"
+        )
+    };
+    for (key, name) in [
+        ("words = { path = \"../words\" }", "Words"),
+        ("words = { path = \"../words\", as = \"Say\" }", "Say"),
+    ] {
+        let toml = format!("\n[dependencies]\n{key}\n");
+        write_pkg(&app, "app", &toml, &[("src/main.hex", &main(name))]);
+        let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+        assert_eq!(
+            (status, stdout.as_str()),
+            (
+                Some(0),
+                "a-b small\nc-c small\nd-e-f large\n7\nx-y\nMain.user\nWords.mark\n"
+            ),
+            "{name}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn errors_name_the_main_module_of_a_package_as_the_package() {
+    // D373: its types are `Words.t`, not `Words.Words.t`, and a name that
+    // is neither in it nor a file of the package is looked for in it.
+    let root = TempDir::new("dep-main-errors");
+    let app = root.path().join("app");
+    words_pkg(&root.path().join("words"));
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nwords = { path = \"../words\" }\n",
+        &[(
+            "src/main.hex",
+            &program(
+                "  let n: int = Words.make(\"a\")\n  Words.missing()\n  \
+                 Console.log(Words.Nope.x)\n",
+            ),
+        )],
+    );
+    let (status, stderr) = build_in(&app);
+    assert_eq!(status, Some(1), "{stderr}");
+    insta::assert_snapshot!(stderr);
+}
+
 #[test]
 fn a_modules_name_cannot_be_a_module_of_the_package() {
     // D138: a module of the package would hide the name, so `[modules]`

@@ -912,6 +912,16 @@ impl Resolution {
         parts.join(".")
     }
 
+    /// The module of `file` as its own package names it: `Pool` for the
+    /// `Postgres.Pool` of a dependency, and `Turso` for the main module of
+    /// `turso`, whatever `as` calls it. Empty for the main file.
+    pub fn own_module(&self, file: u32) -> &str {
+        let loaded = self.files.iter().find(|loaded| loaded.id == file);
+        (loaded.and_then(|loaded| loaded.path.last()))
+            .or_else(|| self.file_modules.get(file as usize))
+            .map_or("", |module| module.rsplit('.').next().unwrap_or_default())
+    }
+
     pub fn def(&self, id: DefId) -> &Def {
         &self.defs[id.0 as usize]
     }
@@ -1942,14 +1952,14 @@ impl<'a> Resolver<'a> {
         }
         let prefix = self.package_prefix();
         if let Some(prefix) = &prefix {
-            if first != prefix {
-                let mut nested = Vec::with_capacity(path.len() + 1);
-                nested.push(prefix.clone());
-                nested.extend(path.iter().cloned());
-                let state = self.file_module(&nested, at);
-                if !matches!(state, FileState::Missing) {
-                    return state;
-                }
+            // A module of the package named like the package is found here
+            // too: `Turso` in the other files of `turso` (D373).
+            let mut nested = Vec::with_capacity(path.len() + 1);
+            nested.push(prefix.clone());
+            nested.extend(path.iter().cloned());
+            let state = self.file_module(&nested, at);
+            if !matches!(state, FileState::Missing) {
+                return state;
             }
         }
         // What is left is the stdlib, by its usual name: neither the name
@@ -1967,9 +1977,34 @@ impl<'a> Resolver<'a> {
         self.file_module(path, at)
     }
 
+    /// The main module of the dependency that `name` names here: the one
+    /// named like its package, whose items are the package's own (D373).
+    fn main_module(&mut self, name: &Name) -> Option<DefId> {
+        let importer = self.package_of(self.file);
+        let mounted =
+            (self.loader.dependency(importer, &name.text)).unwrap_or_else(|| name.text.clone());
+        let main = self.loader.main_module(&mounted)?;
+        match self.file_module(&[mounted, main], name.span) {
+            FileState::Done(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The module at `path` as code names it. The main module of a
+    /// dependency is the package: `Turso.t`, not `Turso.Turso.t` (D373).
+    fn shown_path(&mut self, path: &[String]) -> String {
+        match path {
+            [mounted, name] if self.loader.main_module(mounted).as_ref() == Some(name) => {
+                mounted.clone()
+            }
+            _ => path.join("."),
+        }
+    }
+
     /// The file module that `segments` starts with, and how many segments
-    /// name it: one for a module of the package, two for a module of a
-    /// dependency, which is under the dependency's name.
+    /// name it: one for a module of the package or the main module of a
+    /// dependency, two for another module of a dependency, which is under
+    /// the dependency's name.
     fn root_module(&mut self, segments: &[Name]) -> Option<(DefId, usize)> {
         let (first, mut rest) = segments.split_first()?;
         let mut path = vec![first.text.clone()];
@@ -1983,6 +2018,9 @@ impl<'a> Resolver<'a> {
                         self.note_package(first);
                     }
                     let Some((next, more)) = rest.split_first() else {
+                        if let Some(id) = self.main_module(first) {
+                            return Some((id, 1));
+                        }
                         let text = path.join(".");
                         self.report(
                             Diagnostic::error(format!("`{text}` is a package of modules"), at)
@@ -2021,6 +2059,10 @@ impl<'a> Resolver<'a> {
                     if let Some(diagnostic) = found {
                         self.report(diagnostic);
                         return None;
+                    }
+                    // Not a file of the package: a module in its main one.
+                    if let Some(id) = self.main_module(first) {
+                        return Some((id, 1));
                     }
                     let text = path.join(".");
                     let name = &path[path.len() - 1];
@@ -2609,7 +2651,8 @@ impl<'a> Resolver<'a> {
         let file = SourceFile::with_base(file_name.clone(), text, self.next_base);
         self.next_base = file.full_span().end + 1;
         self.res.file_names.push(file_name);
-        self.res.file_modules.push(path.join("."));
+        let shown = self.shown_path(path);
+        self.res.file_modules.push(shown.clone());
         let package = if stdlib {
             STDLIB_PACKAGE
         } else {
@@ -2652,7 +2695,7 @@ impl<'a> Resolver<'a> {
             let test_file = SourceFile::with_base(name.clone(), text, self.next_base);
             self.next_base = test_file.full_span().end + 1;
             self.res.file_names.push(name);
-            self.res.file_modules.push(path.join("."));
+            self.res.file_modules.push(shown.clone());
             // Its module's package: every file id has one.
             self.res.file_packages.push(package);
             self.test_files.push((test_file.full_span(), test_id));
@@ -2865,13 +2908,13 @@ impl<'a> Resolver<'a> {
         let Some(start) = self.stack.iter().position(|(p, _)| p == path) else {
             return;
         };
-        let chain: Vec<(String, Option<Span>)> = self.stack[start..]
-            .iter()
-            .map(|(p, span)| (p.join("."), *span))
+        let chain: Vec<(Vec<String>, Option<Span>)> = self.stack[start..].to_vec();
+        let chain: Vec<(String, Option<Span>)> = (chain.iter())
+            .map(|(p, span)| (self.shown_path(p), *span))
             .collect();
         let names: Vec<String> = chain.iter().map(|(n, _)| format!("`{n}`")).collect();
         let current = &chain.last().expect("the current file").0;
-        let target = path.join(".");
+        let target = self.shown_path(path);
         if chain.len() == 1 {
             let file = &self.res.file_names[self.file as usize];
             self.report(
@@ -3774,6 +3817,7 @@ impl<'a> Resolver<'a> {
             Some(id) => id,
             None => match self.rooted(std::slice::from_ref(&name.text), name.span) {
                 FileState::Done(id) | FileState::Loading(id) => id,
+                FileState::Dir if self.main_module(name).is_some() => self.main_module(name)?,
                 FileState::Dir => {
                     let text = &name.text;
                     self.report(

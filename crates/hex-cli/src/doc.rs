@@ -259,7 +259,7 @@ fn pages(
         let module = if loaded.path.is_empty() {
             continue;
         } else {
-            loaded.path.join(".")
+            res.file_modules[loaded.id as usize].clone()
         };
         let Some(members) = res.modules.get(&loaded.def) else {
             continue;

@@ -87,6 +87,14 @@ pub trait Loader {
     fn package_name(&mut self, _package: u32) -> Option<String> {
         None
     }
+    /// The main module of the dependency loaded under `mounted`: the one
+    /// named like the package itself, `Turso` for `acme/turso`, whatever
+    /// `as` calls the package (D373). What is in it is the package's own,
+    /// as `Turso.connect`. The package may have no file of that name.
+    fn main_module(&mut self, mounted: &str) -> Option<String> {
+        let package = self.package(&[mounted.to_string()]);
+        crate::manifest::module_from_key(&self.package_name(package)?)
+    }
     /// The file of the module at `path` as its package names it, from the
     /// package's own folder: `src/web/Http.hex`, for an editor.
     fn shown_file(&mut self, _path: &[String]) -> Option<String> {
