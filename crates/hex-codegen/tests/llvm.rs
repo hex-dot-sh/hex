@@ -249,3 +249,27 @@ fn objects_lengths_and_the_runtime_are_described_to_llvm() {
     }
     insta::assert_snapshot!("llvm_described", lines.concat());
 }
+
+#[test]
+fn a_tail_call_that_returns_many_parts_compiles_for_every_target() {
+    // D376: x86-64 returns values in three registers for integers and
+    // addresses. A `musttail` call that returns more of them was an error of
+    // LLVM there, and not on arm64, so the host's own object is not enough.
+    let text = include_str!("../../hex-cli/tests/many_parts.hex");
+    let file = SourceFile::new("main.hex", text);
+    let parsed = parse(&file);
+    let mut res = resolve_program(&file, &parsed.module, &mut NoFiles);
+    let checked = check(&parsed.module, &mut res);
+    let program =
+        hex_codegen::lower_release(&file, &parsed.module, &res, &checked).expect("lowers");
+    for target in [
+        "x86_64-linux",
+        "x86_64-macos",
+        "aarch64-linux",
+        "aarch64-macos",
+    ] {
+        let goal = hex_codegen::target::Target::parse(target).expect(target);
+        hex_codegen::llvm::object_for(&program, "main", goal)
+            .unwrap_or_else(|e| panic!("{target}: {e}"));
+    }
+}

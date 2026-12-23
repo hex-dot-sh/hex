@@ -19291,6 +19291,38 @@ fn cross_builds_for_every_target() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn tail_calls_return_many_parts() {
+    // D376: records and variants of up to four fields of each kind come back
+    // through deep tail calls as they were made. On x86-64 some of the
+    // fields travel in XMM registers.
+    let dir = workdir("manyparts");
+    let source = include_str!("many_parts.hex");
+    let want = include_str!("many_parts.out");
+    std::fs::write(dir.join("main.hex"), source).unwrap();
+    let built = hex_build_with(&dir, Path::new("main.hex"), &[]);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let ran = Command::new(dir.join("main"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert_eq!(text(&ran), (want.to_string(), String::new()));
+    if std::env::var_os("HEX_TEST_CROSS").is_some() {
+        for target in ["x86_64-linux", "x86_64-macos"] {
+            let cross = Command::new(env!("CARGO_BIN_EXE_hex"))
+                .args(["build", "--release", "--target", target, "main.hex"])
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(cross.status.success(), "{target}: {}", text(&cross).1);
+            if let Some(ran) = run_cross(&dir, "main", target, &[]) {
+                assert_eq!(text(&ran).0, want, "{target}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The sections of debug info in the program at `path`: `.debug_info` and
 /// the like in ELF, `__debug_info` in Mach-O.
 fn debug_sections(path: &Path) -> Vec<String> {
