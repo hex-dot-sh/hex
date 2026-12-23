@@ -1,12 +1,14 @@
 # Rencana deploy hex.sh: situs dilayani binary Hex
 
-**Status: draf, belum disetujui.** Diminta Damaera 2026-12-18: domain
+**Status: host dan urutan disetujui (Damaera, 2026-12-23); yang masih
+terbuka ada di DEP0.** Diminta Damaera 2026-12-18: domain
 `hex.sh` sudah ada, deploy dari GitHub, organisasinya belum ada.
 Diputuskan hari itu (D361 (a)): situs dilayani programnya sendiri,
 binary `web` dari `site/web`, bukan salinan statis `dist/` ("kita kan
 dah buat sitenya pake hex juga"), dan (f): pemasangan ikut ("Installnya
 juga"), jadi `curl -fsSL https://hex.sh/install.sh | sh` harus bekerja
-saat situs terbit. Yang lain di D361 masih terbuka dan dijawab di DEP0.
+saat situs terbit. Diputuskan 2026-12-23: host-nya Fly.io, dan tombol
+Run menyusul. Sisanya di D361 dijawab di DEP0.
 
 Rencana ini mengisi REL17 di `docs/plan-release.md` (host dan deploy,
 DOC15) dan mengubah tiga hal di sana: usulan vendor (dulu GitHub Pages
@@ -32,7 +34,8 @@ workflow dan perubahan kode, dan mencobanya di mesin ini lebih dulu.
   runtime-nya dan `cc` di mesin itu. **Batas itu bukan sandbox:**
   program pengunjung bisa membaca file, membuka jaringan dan
   menjalankan proses lain.
-- Repo belum punya remote dan belum punya `.github/`.
+- Repo belum punya `.github/`. (Sejak 2026-12-18 remote-nya ada:
+  `hex-dot-sh/hex`, privat.)
 - `install.sh` membaca `https://hex.sh/releases/latest`; belum ada
   rilis, jadi ia berhenti dengan "Hex may not be released yet".
 - Yang sudah ada di rencana rilis dan dipakai di sini: REL6 (lisensi),
@@ -61,21 +64,39 @@ GitHub (push ke main)
 - **Satu image, dua aplikasi.** Keduanya binary yang sama. Aplikasi
   halaman tidak menjawab `/run`; aplikasi Run hanya menjawab `/run`.
   Kalau mesin Run dirusak atau dibanjiri, halaman tetap hidup.
-- **TLS di proxy host.** `web` melayani HTTP biasa di port lokal. (Di
-  VPS sendiri: `Http.serve(~tls)` atau proxy di depannya.)
+- **TLS di proxy Fly.io.** `web` melayani HTTP biasa di port lokal.
 - **Isolasi Run:** tanpa jaringan keluar, sistem file hanya-baca
   kecuali folder sementara, bukan root, batas memori dan jumlah proses,
   dan batas laju per alamat IP. Mesinnya dibuang dan dibuat lagi secara
   berkala.
+
+## Biaya dan batas Fly.io (dibaca dari dokumentasinya, 2026-12-23)
+
+- **Paket Free:** pemakaian sampai $5 per bulan gratis dengan kartu
+  kredit terdaftar. Hanya organisasi pribadi, satu anggota, paling
+  banyak 3 mesin. Tanpa kartu: $1 sekali, 7 hari.
+- **Lewat $5:** akun pindah ke paket berbayar dan seluruh bulan itu
+  ditagih dari sen pertama. Jadi Run butuh batas laju (DEP3) dan batas
+  jumlah mesin sebelum dinyalakan.
+- **Harga mesin yang menyala terus** (wilayah termurah, `iad`/`ewr`):
+  256 MB $2,19, 512 MB $3,69, 1 GB $6,70 per bulan; Singapura 1 GB
+  $8,50. Mesin yang berhenti hanya membayar disknya ($0,15 per GB per
+  bulan). Data keluar $0,02 per GB di Amerika Utara dan Eropa, $0,04 di
+  Asia.
+- **Pembagian:** aplikasi halaman satu mesin yang menyala terus
+  (`fly deploy --ha=false`, karena bawaannya dua); aplikasi Run satu
+  mesin yang berhenti sendiri saat tidak dipakai.
+- **Belum diukur:** memori yang dipakai `web` dan satu build Run (DEP4),
+  dan cara menutup jaringan keluar dari mesin Run (DEP10).
 
 ## Keputusan
 
 | Keputusan | Isi | Status |
 | --- | --- | --- |
 | D361 (a) | Situs dilayani binary `web`, bukan `dist/` statis | diputuskan (Damaera, 2026-12-18) |
-| D361 (b) | Host: Fly.io (usulan) atau VPS sendiri | terbuka, DEP0 |
-| D361 (c) | Organisasi dan nama repo di GitHub; publik atau privat saat pertama didorong | terbuka, DEP0 (sama dengan pertanyaan REL0) |
-| D361 (d) | Run ikut di peluncuran pertama, atau menyusul | terbuka, DEP0; usulan: menyusul (F3) |
+| D361 (b) | Host: Fly.io, paket Free, untuk halaman dan Run | diputuskan (Damaera, 2026-12-23) |
+| D361 (c) | `hex-dot-sh/hex`, privat | diputuskan dan dibuat (Damaera, 2026-12-18) |
+| D361 (d) | Run ikut di peluncuran pertama, atau menyusul | diputuskan: menyusul, F3 (Damaera, 2026-12-23) |
 | D361 (e) | Situs terbit sekarang, sebelum v0.1 (mengubah D251: "terbit bersama rilis") | terbuka, DEP0 |
 | D361 (f) | Pemasangan ikut: `install.sh` bekerja saat situs terbit, dengan binary pratinjau (mengubah D315 (a)) | diputuskan (Damaera, 2026-12-18) |
 | D361 (g) | Nama versi binary pratinjau, dan apa yang dijanjikannya | terbuka, DEP0; usulan: `0.1.0-pre.N`, "belum stabil, bisa berubah tanpa pemberitahuan" |
@@ -85,9 +106,10 @@ GitHub (push ke main)
 
 ### F0. Keputusan
 
-- [ ] **DEP0: D361 (b) sampai (e) dijawab.** Juga dua akibatnya:
-  kalau repo dibuka sebelum v0.1, REL6 dan REL7 dikerjakan dulu; kalau
-  privat, deploy tetap bisa jalan dan repo dibuka nanti.
+- [ ] **DEP0: Sisa D361 dijawab.** (b), (c) dan (d) sudah. Terbuka:
+  (e), (g), wilayah mesinnya, dan tempat arsip pemasangan (DEP14).
+  Repo privat, jadi REL6 dan REL7 dikerjakan sebelum ia dibuka, dan
+  deploy tidak menunggunya.
 
 ### F1. Binary dan image (tidak menunggu DEP0)
 
@@ -107,6 +129,8 @@ GitHub (push ke main)
   `hex doc --json`, `hex build --release` di `site/web`) dan jalan
   (binary, folder isi, `hex`, runtime, `cc`). Percobaan dulu: apakah
   `web` bisa `--target x86_64-linux` statis, dan berapa besar image-nya.
+  Diukur juga: memori `web` saat melayani semua halaman (cukup 256 MB
+  atau tidak) dan memori satu build Run.
   Test: skrip yang menjalankan image di Docker lokal dan membandingkan
   sepuluh alamat dengan `./web` di mesin ini.
 - [ ] **DEP5: Cek hidup dan berhenti.** Satu alamat ringan untuk host;
@@ -119,18 +143,18 @@ GitHub (push ke main)
   test situs (`hex test`, `docs_site`, `learn_examples`), build image,
   deploy aplikasi halaman. Token host sebagai rahasia repo, dipasang
   Damaera. Menolak deploy kalau test gagal.
-- [ ] **DEP7: Konfigurasi host dan DNS.** Berkas konfigurasi aplikasi
-  halaman (satu mesin kecil, satu wilayah), sertifikat untuk `hex.sh`
-  dan `www`, HTTP ke HTTPS. Catatan DNS dipasang Damaera.
+- [ ] **DEP7: Konfigurasi host dan DNS.** `fly.toml` aplikasi halaman
+  (satu mesin kecil, satu wilayah, tidak berhenti sendiri), sertifikat
+  untuk `hex.sh` dan `www`, HTTP ke HTTPS. Catatan DNS dipasang Damaera.
 - [ ] **DEP8: Cek sesudah deploy.** Skrip yang membandingkan beberapa
   alamat dari `hex.sh` dengan server lokal: `/`, satu pelajaran, satu
   modul `/std`, `/search.json`, `/install.sh` (tipe isinya), alamat
   yang tidak ada (404), dan `/favicon.svg`. Dijalankan workflow sesudah
   deploy.
 - [ ] **DEP9: Header keamanan dan cache.** `strict-transport-security`,
-  `content-security-policy` yang cocok dengan font Google dan
-  `play.js`, dan `cache-control` untuk `public/`. Test di
-  `site.test.hex`.
+  `content-security-policy` yang hanya mengizinkan asal situs sendiri
+  (halaman tidak memuat apa pun dari luar, D369) dan alamat Run, dan
+  `cache-control` untuk `public/`. Test di `site.test.hex`.
 
 ### F3. Run terbit (sesudah F2, DEP2, DEP3)
 
@@ -159,10 +183,12 @@ ternyata terkena Gatekeeper).
   REL5 (uji asap di mesin bersih).
 - [ ] **DEP14: Rilis pratinjau dari CI.** REL9 dengan satu perbedaan:
   tag `v0.1.0-pre.N` (D361 (g)) menerbitkan rilis yang ditandai
-  pratinjau, bukan draf. Sebelum itu REL8 (CI test). Kalau repo masih
-  privat, arsipnya tidak bisa diunduh `curl` dari GitHub Releases:
-  maka arsip dilayani dari host situs, atau repo dibuka dulu (REL6,
-  REL7). Ini dijawab bersama D361 (c).
+  pratinjau, bukan draf. Sebelum itu REL8 (CI test). Repo privat,
+  jadi arsipnya tidak bisa diunduh `curl` dari GitHub Releases.
+  Pilihannya: dilayani dari Fly.io (satu vendor; data keluarnya ikut
+  dihitung ke $5), dari Cloudflare R2 (10 GB gratis, unduhan tidak
+  dibayar, tetapi akun kedua), atau repo dibuka dulu (REL6, REL7).
+  Dijawab di DEP0, sesudah ukuran arsipnya diketahui (DEP13).
 - [ ] **DEP15: `releases/latest` dilayani `web`.** Workflow rilis
   menulis berkas daftar (baris `version`, lalu `<target> <sha256>
   <url>`) ke tempat yang dibaca aplikasi halaman, tanpa build ulang
@@ -182,7 +208,7 @@ ternyata terkena Gatekeeper).
 ## Urutan
 
 F1 bisa mulai sekarang dan seluruhnya dicoba di mesin ini. F2 butuh
-jawaban DEP0 dan akun dari Damaera. F3 adalah yang paling berisiko;
+sisa jawaban DEP0 dan akun Fly.io dari Damaera. F3 adalah yang paling berisiko;
 situs bisa diumumkan tanpa itu. F4 adalah yang paling besar: DEP13
 bisa mulai sekarang, dan situs terbit (F2) sesudah F4 selesai, supaya
 baris `curl` di `/install` tidak menuju ke pesan gagal.

@@ -14089,8 +14089,12 @@ REL7 selesai. (d) menyusul. (e) sekarang, dengan `/install` apa adanya.
 **Keputusan.** (a): binary `web`. (f): pemasangan ikut ("Installnya
 juga"). Keduanya Damaera, 2026-12-18. Dengan (f), (e) terjawab
 sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
+(c): `hex-dot-sh/hex`, privat (Damaera, 2026-12-18). (b): Fly.io, paket
+Free, untuk halaman dan nanti Run, dan (d): Run menyusul (Damaera,
+2026-12-23, sesudah dibandingkan dengan Cloudflare Containers, Cloud
+Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
 
-**Status.** (a) dan (f) diputuskan; (b), (c), (d), (e) dan (g) terbuka
+**Status.** (a), (b), (c), (d) dan (f) diputuskan; (e) dan (g) terbuka
 (DEP0). Nomor D bisa berubah saat merge.
 
 ## [2026-12-18] D362. Replica Turso di mesin yang tidur dan bangun (D349 (c), D350)
