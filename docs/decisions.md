@@ -206,6 +206,7 @@ Masih di sini (2026-11-14):
 | D362 | diputuskan | Damaera 2026-12-19, sesuai usulan; replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai |
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 | D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
+| D371 | diputuskan, 2026-12-23 | setiap tombol Run harus jalan: contoh yang memakai nama dari luar mendapatkannya dari modul `Setup`, potongan program di pustaka tampil tanpa Run, program server dijalankan, ditanya `/`, lalu dihentikan; test `docs_run` menekan semua tombol (mengubah D352) |
 
 ---
 
@@ -14191,4 +14192,27 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
   dihapus, `Button.Glass` menjadi `Button.Soft`. Nama paket `aurelle` dan
   prefix `au-` tetap.
 - **Nomor:** D364–D368 sudah dipakai branch `m7-f3`.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D371. Setiap tombol Run harus jalan (mengubah D352)
+- **Konteks:** Damaera: "ada beberapa yang ga runnable, coba cek semua
+  nya". Semua tombol Run di 160 halaman ditekan: dari 1.652 program,
+  184 gagal. 15 memang contoh error, 35 benar tetapi layanan Run salah
+  membungkusnya, 134 potongan program yang memakai nama dari luar.
+- **Keputusan (Damaera, 2026-12-23: "Setuju semua usulan, kerjakan"):**
+  - Layanan Run menjalankan juga contoh yang berupa test, benchmark,
+    fuzz, dua fungsi `and`, `return` lepas, dan beberapa file.
+  - Potongan di pelajaran, panduan dan buku bahasa dilengkapi. Nama yang
+    kurang datang dari modul `Setup`, yang ikut dikirim dan disebut di
+    bawah editornya. Di `reference.md` hanya kode contoh yang berubah.
+  - Potongan di pustaka tampil sebagai kode biasa, tanpa Run.
+  - Program server dijalankan di port kosong, ditanya `GET /`, jawabannya
+    ditampilkan sebagai teks, lalu dihentikan (dulu hanya di-build).
+    Panel browser tidak dibuat ("ga jadi, g usah kasih browser").
+  - Test `docs_run` menekan semua tombol.
+- **Tempat daftarnya:** `site/web/content/run.txt`, bukan label pagar di
+  `lib/`: label ketiga (`hex ignore ...`) tidak dikenal compiler.
+- **Yang tetap tanpa Run:** contoh `Native.slugify` di bab 13 reference,
+  karena butuh crate Rust.
+- **Nomor:** D370 dipakai branch `crypto-jwt`.
 - **Status:** diputuskan dan dibuat.

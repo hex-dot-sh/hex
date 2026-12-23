@@ -1,0 +1,259 @@
+// Every Run of the site works (D371). The pages are drawn, each program in
+// them is run as the button would, and it has to build and to end well. A
+// program that fails on purpose has its message on its page.
+//
+// This builds hundreds of programs, so it runs only when `HEX_RUN_PAGES` is
+// set (`cargo test -p hex-cli --test docs_run` sets it):
+//
+//   HEX_RUN_PAGES=some   every page but the library, and the examples of the
+//                        library that `hex test` does not run (`hex ignore`)
+//   HEX_RUN_PAGES=all    every page; some minutes
+
+open Html.Node
+
+type program = {page: string, mode: string, files: array<Runner.file>}
+
+type area = {path: string, group: string, text: string}
+
+let attribute = (attributes: array<(string, string)>, name: string): string =>
+  attributes
+  ->Array.find(((key, _)) => key == name)
+  ->Option.map(((_, value)) => value)
+  ->Option.getOr("")
+
+let hasClass = (attributes: array<(string, string)>, name: string): bool =>
+  attribute(attributes, "class")->String.split(" ")->Array.includes(name)
+
+let rec textOf = (node: t): string =>
+  switch node {
+  | Text(text) => text
+  | Element({children}) => children->Array.map(textOf)->Array.join("")
+  | _ => ""
+  }
+
+// The elements under `nodes`, themselves too, that `test` takes.
+let rec all = (nodes: array<t>, test: t => bool): array<t> =>
+  nodes->Array.flatMap(node => {
+    let below = switch node {
+    | Element({children}) => all(children, test)
+    | _ => []
+    }
+    if test(node) { Array.concat([node], below) } else { below }
+  })
+
+let areas = (nodes: array<t>): array<area> => all(nodes, node =>
+  switch node {
+  | Element({tag: "textarea"}) => true
+  | _ => false
+  })->Array.filterMap(node =>
+  switch node {
+  | Element({attributes}) =>
+    Some(
+      {
+        path: attribute(attributes, "data-path"),
+        group: attribute(attributes, "data-group"),
+        text: textOf(node),
+      },
+    )
+  | _ => None
+  })
+
+// What each button of a page sends, as `play.js` gathers it: the editors of
+// its group, or its own. One program for the buttons of one group.
+let programs = (page: string, nodes: array<t>): array<program> => {
+  let everywhere = areas(nodes)
+  let mut groups = []
+  let mut out = []
+  let figures = all(nodes, node =>
+    switch node {
+    | Element({tag: "figure", attributes}) => hasClass(attributes, "run")
+    | _ => false
+    })
+  for figure in figures {
+    switch figure {
+    | Element({attributes, children}) => {
+      let group = attribute(attributes, "data-group")
+      if group == "" || !Array.includes(groups, group) {
+        groups->Array.push(group)
+        let mine = if group == "" {
+          areas(children)
+        } else {
+          everywhere->Array.filter(area => area.group == group)
+        }
+        // The last text of a file is the one sent.
+        let mut files = Map.make()
+        for area in mine { files->Map.set(area.path, area.text) }
+        out
+        ->Array.push(
+          {
+            page,
+            mode: attribute(attributes, "data-mode"),
+            files: files->Map.entries->Array.map(((path, text)) => {
+              path,
+              text,
+            }),
+          },
+        )
+      }
+    }
+    | _ => ()
+    }
+  }
+  out
+}
+
+// The examples of the library that its own tests do not run.
+let ignored = (api: Api.t): Set.t<string> => {
+  let mut out = Set.make()
+  let read = (doc: option<string>) => {
+    let blocks = Markdown.parse(doc->Option.getOr(""))
+    blocks->Array.filterMap(block =>
+      switch block {
+      | Markdown.CodeBlock({info: "hex ignore", text}) =>
+        Some(String.trim(text))
+      | _ => None
+      })
+  }
+  for m in api.modules {
+    for code in read(m.doc) { out->Set.add(code) }
+    for item in m.items {
+      for code in read(item.doc) { out->Set.add(code) }
+    }
+  }
+  out
+}
+
+let firstLine = (text: string): string =>
+  String.split(text, "\n")->Array.get(0)->Option.getOr("")
+
+let testEveryRunOfTheSite = () => {
+  let which = Env.get("HEX_RUN_PAGES")->Option.getOr("")
+  if which == "" { return }
+  let opts = Options.defaults()
+  let Ok(books) = Speclinks.loadAll(opts.specDir) else {
+    return Test.fatal("cannot read the spec")
+  }
+  let Ok(api) = Api.load(opts.docJson) else {
+    return Test.fatal("cannot read doc.json: run `hex doc --json`")
+  }
+  let Ok(content) = Content.loadAll(Content.root) else {
+    return Test.fatal("cannot read content/")
+  }
+  let sources: Sources.t = {specDir: opts.specDir, docJson: opts.docJson}
+  let app = App.routes(
+    sources,
+    Spec.loaded(books),
+    Api.loaded(api),
+    ~content=Content.loaded(content),
+  )
+  let untested = ignored(api)
+  let mut found = []
+  let mut texts = Map.make()
+  for path in App.paths(books, api, ~content) {
+    let answer = Http.test(app, Http.Request.get(path))
+    let nodes = switch answer.body {
+    | Http.Body.Html(page) => Html.nodes(page)
+    | _ => []
+    }
+    texts->Map.set(path, nodes->Array.map(textOf)->Array.join("\n"))
+    for p in programs(path, nodes) {
+      let library = String.startsWith(path, "/std/")
+      let code =
+        p.files->Array.get(0)->Option.map(f => f.text)->Option.getOr("")
+      if which == "all" || !library || untested->Set.has(String.trim(code)) {
+        found->Array.push(p)
+      }
+    }
+  }
+  Test.equal(Array.length(found) > 200, true)
+
+  let next = Shared.make(0)
+  let programs = found
+  // Mostly waiting: macOS checks each new binary for a second or more.
+  let failures = [1, 2, 3, 4, 5, 6, 7, 8]->Task.map(_ => {
+    let mut mine = []
+    let mut going = true
+    while going {
+      let i = next->Shared.update(n => n + 1) - 1
+      switch programs->Array.get(i) {
+      | None => going = false
+      | Some(p) => {
+        let mode = if p.mode == "expr" { Runner.Expr } else { Runner.Run }
+        // The limits are for a reader who waits; a busy machine is slower.
+        let answer = Runner.execute(
+          mode,
+          p.files,
+          ~buildMs=120000,
+          ~runMs=60000,
+        )
+        if !answer.ok {
+          let message = firstLine(answer.stderr)
+          let told = texts->Map.get(p.page)->Option.getOr("")
+          if message == "" || !String.includes(told, message) {
+            let code = p.files->Array.get(0)->Option.map(f => f.text)
+            mine
+            ->Array.push(
+              `${p.page}: ${answer.status}: ${answer.stderr}\n${code->Option.getOr("")}`,
+            )
+          }
+        }
+      }
+      }
+    }
+    mine
+  })
+  let failed = failures->Array.flatMap(list => list)
+  for failure in failed {
+    Test.error(
+      `${failure}\nComplete it, or name it in content/run.txt: as a piece of a program, or with the names it needs.`,
+    )
+  }
+  Console.log(
+    `ran ${Array.length(found)} programs of the pages, ${Array.length(failed)} failed`,
+  )
+}
+
+// An entry of `content/run.txt` whose block is gone is to be removed.
+let testTheListHasNoOldEntries = () => {
+  let opts = Options.defaults()
+  let Ok(books) = Speclinks.loadAll(opts.specDir) else {
+    return Test.fatal("cannot read the spec")
+  }
+  let Ok(api) = Api.load(opts.docJson) else {
+    return Test.fatal("cannot read doc.json: run `hex doc --json`")
+  }
+  let Ok(content) = Content.loadAll(Content.root) else {
+    return Test.fatal("cannot read content/")
+  }
+  let mut blocks = []
+  let codeOf = (parsed: Markdown.t): array<string> =>
+    parsed->Array.filterMap(block =>
+      switch block {
+      | Markdown.CodeBlock({text}) => Some(text)
+      | _ => None
+      })
+  for (place, book) in [
+    ("overview", books.overview),
+    ("reference", books.reference),
+    ("stdlib", books.stdlib),
+  ] {
+    for c in book.chapters {
+      for code in codeOf(c.blocks) { blocks->Array.push((place, code)) }
+    }
+  }
+  for (group, pages) in Content.grouped(content) {
+    let place = if group == Content.Guides { "guides" } else { "learn" }
+    for p in pages {
+      for code in codeOf(p.blocks) { blocks->Array.push((place, code)) }
+    }
+  }
+  for m in api.modules {
+    let docs = Array.concat([m.doc], m.items->Array.map(item => item.doc))
+    for doc in docs {
+      for code in codeOf(Markdown.parse(doc->Option.getOr(""))) {
+        blocks->Array.push((m.name, code))
+      }
+    }
+  }
+  Test.equal(Examples.unused(blocks), [])
+}

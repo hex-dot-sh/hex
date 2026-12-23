@@ -563,7 +563,7 @@ let play = (): array<Html.Css.rule> => [
     Pre->dot("run-out"),
     {
       margin: Raw("8px 0 0"),
-      whiteSpace: WhiteSpace.Pre,
+      whiteSpace: WhiteSpace.PreWrap,
       overflow: Overflow.Auto,
     },
   ),

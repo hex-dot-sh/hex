@@ -172,10 +172,22 @@ beda, kedua teksnya. Di halaman, program itu adalah editor dengan tombol Run
 (`Play.editor`, `public/play.js`, `POST /run`). Keterangan "Checked when the site is built"
 (`Pages.checkedLabel`) tetap pada yang test ini build. Bab spec memakai
 `rescript` dan tidak dijalankan. Ekspresi di dokumen modul dibungkus program
-saat Run. Test dijalankan dengan
+saat Run. Contoh yang butuh lebih dari itu ada di `content/run.txt` (di
+bawah). Test dijalankan dengan
 `cargo test -p hex-cli --test learn_examples` (Cranelift). Dengan
 `HEX_LEARN_RELEASE=1` di depannya, setiap build memakai `--release` dan
 setiap `hex test` memakai `-release` (LLVM; LRN17).
+
+**Setiap Run harus jalan** (D371). Contoh yang bukan program utuh ditulis di
+`content/run.txt` (`src/examples.hex` membacanya; bentuknya dijelaskan di
+atas file itu): sebagai potongan, yang tampil tanpa Run, atau dengan nama
+yang kurang, yang dikirim sebagai `setup.hex` (`open Setup`) dan disebut di
+bawah editornya. `src/runall.test.hex` menekan semua tombol: program yang
+gagal hanya boleh kalau pesannya ada di halaman itu. Ia jalan lewat
+`cargo test -p hex-cli --test docs_run`, atau di `site/web` dengan
+`HEX_RUN_PAGES=some` (semua halaman selain pustaka, ditambah contoh pustaka
+yang tidak dijalankan `hex test`) atau `all`, dan `HEX=<path ke hex>`.
+Entri yang bloknya sudah tidak ada menggagalkan `hex test`.
 
 **Proyek** (LRN9, D305 (c)): `content/project/NN-slug.md` menulis paket
 `examples/learn-notes/` dengan pagar `<bahasa> file=<path>`; satu file yang
@@ -229,6 +241,8 @@ menjawabnya di `/search.json`.
   (hasil pertama), Esc, dan `/` untuk ke kotak.
 - `public/play.js`: tombol Run. Mengirim textarea di kelompok yang sama ke
   `POST /run` dan menulis stdout serta stderr dengan `textContent`.
+  Program server (yang memanggil `Http.serve`) dijalankan di port kosong,
+  ditanya `GET /`, dan dihentikan; yang tampil adalah jawabannya (D371).
 - Tanpa JavaScript, form kotak itu (`GET /std/all?q=...`) membuka
   `/std/all`, daftar semua item menurut abjad (`src/listing.hex`), yang juga
   ditaut dari `/std`. Dengan skrip, `?q=` di alamat itu diisikan kembali ke

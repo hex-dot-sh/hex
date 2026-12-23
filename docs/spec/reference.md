@@ -117,7 +117,7 @@ let register = (form: form): result<user, signupError> => {
 
 let firstAdmin = (users: array<user>): option<user> => {
   for u in users {
-    if u.role == Admin { return Some(u) }
+    if u.role == Some(Admin) { return Some(u) }
   }
   None
 }
@@ -178,10 +178,10 @@ let read = (path: string): result<string, Fs.fsError> => Fs.readText(path)
 let mut total = 0
 items->Array.forEach(item => total = total + item.price)     // allowed: forEach runs it on the spot
 
-router->Http.get("/hit", _ => {
-  total = total + 1
-  Ok(Http.text("ok"))
-})
+// router->Http.get("/hit", _ => {
+//   total = total + 1
+//   Ok(Http.text("ok"))
+// })
 // error: Http.get stores this closure and may call it after this function returns;
 // keep data that many requests change in Shared
 ```
@@ -250,7 +250,7 @@ let linus = {id: 2, name: "Linus", tags: [], age: 54}  // stored as Some(54)
 let mut u = ada
 u.name = "Ada L."              // allowed: u is let mut and name is mut
 u.tags->Array.push("admin")    // allowed: tags is mut
-u.id = 99                      // error: id is not mut
+// u.id = 99                   // error: id is not mut
 let copy = {...u, id: 99}      // allowed: spread builds a new record
 ```
 
@@ -284,9 +284,12 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 A trait names operations a type supports. Implementations are resolved at compile time, so a trait call costs the same as a direct call. `Eq`, `Ord`, `Hash` and `Show` are derived automatically and structurally, so most types never need an `impl`.
 
 ```rescript
-trait Show = {
-  let show: self => string
-}
+// Built in:
+// trait Show = {
+//   let show: self => string
+// }
+
+type point = {x: float, y: float}
 
 impl Show for point = {
   let show = p => `(${p.x}, ${p.y})`
@@ -300,7 +303,7 @@ let largest = (xs: array<'a>): option<'a> where 'a: Ord =>
     })
 
 @deriving(From, Json)
-type appError = Database(dbError) | Network(Http.httpError)
+type appError = Database(dbError) | Network(netError)
 ```
 
 | Trait | Provides | Implemented |
@@ -468,6 +471,9 @@ A derive written in Hex implements a trait from the shape of a type (D150, D329;
 
 ```rescript
 pub trait Encode = { let encode: self => Json.t }
+
+impl Encode for int = { let encode = n => Json.int(n) }
+impl Encode for string = { let encode = s => Json.string(s) }
 
 pub derive Encode for record where 'field: Encode = {
   let encode = value =>
