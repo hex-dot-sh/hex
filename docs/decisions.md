@@ -209,7 +209,7 @@ Masih di sini (2026-11-14):
 | D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
 | D371 | diputuskan, dibuat di branch `turso-package` | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
 | D373 | diputuskan | Damaera 2026-12-23, sesuai usulan; modul yang bernama sama dengan paketnya adalah paket itu sendiri: `Turso.connect`, bukan `Turso.Turso.connect`; menjawab pertanyaan terbuka stdlib §9 (nomor D372 dipakai branch `learn`) |
-| D374 | terbuka | Di Linux paket `[native]` tidak bisa di-link kalau Rust pengguna berbeda versi dari Rust yang membuild runtime Hex; usulan: `rust_eh_personality` di crate dijadikan lokal, atau `--allow-multiple-definition` |
+| D376 | terbuka | Di Linux paket `[native]` tidak bisa di-link kalau Rust pengguna berbeda versi dari Rust yang membuild runtime Hex; usulan: `rust_eh_personality` di crate dijadikan lokal, atau `--allow-multiple-definition` |
 
 ---
 
@@ -14371,7 +14371,7 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
 - **Keputusan:** (a) (Damaera, 2026-12-23).
 - **Status:** diputuskan dan dibuat.
 
-## [2026-12-23] D374. Paket `[native]` dan versi Rust yang berbeda di Linux
+## [2026-12-23] D376. Paket `[native]` dan versi Rust yang berbeda di Linux
 - **Konteks:** `libhex_runtime.a` dan arsip crate `[native]` masing-masing
   memuat `std` Rust. Kalau versinya sama, linker memakai satu. Kalau
   berbeda, nama simbolnya berbeda, keduanya ikut, dan
