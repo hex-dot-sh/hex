@@ -1,0 +1,20 @@
+id = "hex"
+name = "Hex"
+version = "0.1.0"
+schema_version = 1
+authors = ["The Hex authors"]
+description = "Hex: highlighting from the tree-sitter grammar, and `hex lsp` for errors, hover, go to definition, rename and formatting."
+repository = "https://github.com/hex-dot-sh/hex"
+
+# The grammar lives in the Hex repository (editors/tree-sitter-hex). To try
+# the extension from a checkout before the repository is public, point
+# `repository` at it (`file:///path/to/hex`) and `rev` at a commit of it
+# (`git rev-parse HEAD`), then "zed: install dev extension" on this folder.
+[grammars.hex]
+repository = "https://github.com/hex-dot-sh/hex"
+rev = "eabfaae9afdc0940ccdd84e9cea488d839225083"
+path = "editors/tree-sitter-hex"
+
+[language_servers.hex-lsp]
+name = "hex lsp"
+languages = ["Hex"]

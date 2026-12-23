@@ -11,6 +11,8 @@ members = [
     "crates/hex-ffi",
     "crates/hex-ffi-macros",
 ]
+# The Zed extension is built by Zed, to WASM, with its own lock file (T441).
+exclude = ["editors/zed"]
 
 [workspace.package]
 version = "0.0.1"

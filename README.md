@@ -292,10 +292,12 @@ hanya pewarnaannya.
 
   Ekstensi mencari `hex` di setting `hex.serverPath`, lalu
   `~/.hex/bin/hex`, lalu `PATH`. Tanpa `hex`, pewarnaan tetap jalan.
-- **Zed, Neovim dan Helix:** grammar tree-sitter dan query-nya ada di
-  `editors/tree-sitter-hex`; konfigurasi tiap editor menyusul (T441).
-  Sampai itu, daftarkan `hex lsp` sebagai language server untuk file
-  `.hex` di editornya.
+- **Zed, Neovim dan Helix:** pewarnaan dari grammar tree-sitter
+  (`editors/tree-sitter-hex`) dan `hex lsp`. Belum ada di daftar ekstensi
+  editornya, jadi dipasang dari checkout: ekstensi dev Zed di
+  `editors/zed`, folder runtimepath Neovim di `editors/neovim` (sesudah
+  `editors/neovim/build.sh`), dan tabel `languages.toml` serta query
+  Helix di `editors/helix`. Caranya di README masing-masing.
 
 Cara mengerjakan dukungan editor ada di `editors/README.md`.
 

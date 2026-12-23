@@ -2681,6 +2681,62 @@ menyiapkan paket, skrip dan isinya.
   Test: potongan konfigurasi di dokumen dicek test (nama perintah dan
   jalur query ada); tiap editor dicoba sekali pada `examples/m1/` dengan
   daftar periksa (pewarnaan, diagnostik, hover, definisi, format).
+
+  Catatan hasil (2026-12-23), sebagian: semuanya siap dan diuji, kecuali
+  pengajuan dan pemeriksaan tangan.
+  - **Keputusan (Damaera, 2026-12-23):** disiapkan sekarang dan diajukan
+    nanti: `github.com/hex-dot-sh/hex` belum publik, padahal Zed,
+    nvim-treesitter dan Helix mengambil grammar dari repo git publik
+    dengan revisi. Helix dipasang (`brew install helix`, 25.07.1) untuk
+    mencobanya. `zed_extension_api` 0.7 disetujui sebagai dependency
+    ekstensi Zed saja (di luar workspace: `exclude = ["editors/zed"]`).
+  - **Zed** (`editors/zed/`): `extension.toml` dengan grammar dari repo
+    ini (`path = "editors/tree-sitter-hex"`, `rev` sebuah commit yang
+    memuatnya), `languages/hex/` (konfigurasi, highlights, brackets,
+    indents, outline tanpa `let` lokal, injections), dan `src/lib.rs`
+    yang menjalankan `hex lsp` (setting `lsp.hex-lsp.binary`, `PATH`,
+    lalu `~/.hex/bin/hex`). Ter-compile ke `wasm32-wasip2` (300 KB),
+    seperti yang dilakukan Zed. Belum dipasang di Zed: tidak ada layar.
+  - **Neovim** (`editors/neovim/`): folder runtimepath tanpa plugin untuk
+    0.11+: `plugin/hex.lua` (filetype, `vim.lsp.config` dan
+    `vim.lsp.enable`, `vim.treesitter.start`), `build.sh` yang
+    meng-compile `parser/hex.so`, dan `queries/hex` sebagai link ke query
+    grammar. Entri nvim-lspconfig dan nvim-treesitter menunggu repo
+    publik.
+  - **Helix** (`editors/helix/`): tabel `languages.toml` (grammar dari
+    `path` sampai repo publik; bentuk `git` dengan `subpath` tertulis di
+    komentarnya) dan `queries/hex`. Helix 25.07 membaca pola seperti
+    nvim-treesitter (yang belakang menang; query Rust-nya sendiri dimulai
+    dengan `(identifier) @variable`), jadi highlights dan locals Helix
+    dan Zed adalah query T440 dengan nama capture editornya, urutan sama.
+    `indents.scm` dan `textobjects.scm` milik Helix sendiri.
+  - **Dokumen:** README per editor, `editors/README.md` (daftar periksa
+    tangan untuk ketiganya), bagian editor di `README.md` dan `/install`.
+  - **Test** `crates/hex-cli/tests/editors.rs`, tujuh: query Helix dan
+    Zed sama dengan query grammar sesudah nama capture diganti (uji
+    mutasi: satu capture diubah, test gagal dengan baris pertamanya);
+    query Neovim adalah link; konfigurasi menyebut yang ada (perintah
+    `hex lsp`, grammar, `rev` sebuah commit yang memuat grammar);
+    jalur `editors/...` di keenam dokumen ada; semua query Helix dan
+    Zed terkompilasi dengan CLI tree-sitter; Neovim headless pada
+    `examples/m1/hello.hex` (pohon tanpa error, capture `pub` dan
+    `Console`, `hex lsp` terhubung, hover, format, 0 diagnostik) dan
+    pada file dengan error tipe (1 diagnostik); dan `hx --health hex`
+    dengan konfigurasi sementara menemukan parser, tiga query dan
+    `hex lsp`. Tanpa `nvim`/`hx`/Node, bagian itu dilewati kecuali
+    `HEX_REQUIRE_EDITORS=1` atau `HEX_REQUIRE_TREESITTER=1`.
+    `cargo test` penuh dengan `HEX_REQUIRE_EDITORS=1`,
+    `HEX_REQUIRE_TREESITTER=1` dan `HEX_REQUIRE_TEXTMATE=1`: 1435 lolos,
+    5 gagal karena disk penuh (`No space left on device` saat build crate
+    native; 4446 folder `hex-*` sisa test lama di `$TMPDIR`, 10 GB,
+    dihapus); kelimanya lolos saat diulang. Tidak menyentuh codegen atau
+    runtime.
+  - **Terbuka:** (1) pengajuan ke daftar ekstensi Zed, nvim-lspconfig,
+    nvim-treesitter dan Helix begitu repo publik (`rev` di
+    `extension.toml` diganti commit terakhir grammar saat itu);
+    (2) daftar periksa tangan di Zed, Neovim dan Helix pada
+    `examples/m1` (`editors/README.md`), milik Damaera: tanpa layar saya
+    hanya bisa memeriksa Neovim dan `hx --health` tanpa tampilan.
 - [x] **T442: Linguist.** Pewarnaan `.hex` di GitHub. Linguist menerima
   bahasa baru hanya kalau sudah dipakai di banyak repo, jadi tugas ini
   mencatat syaratnya saat itu, menyiapkan yang diminta (grammar T438 di
