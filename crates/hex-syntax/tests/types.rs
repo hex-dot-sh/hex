@@ -56,6 +56,17 @@ fn multi_line_declarations() {
 }
 
 #[test]
+fn decorators_after_and() {
+    // R25 (D368): each type of a `type rec` after the first has the
+    // decorators written after its `and`.
+    insta::assert_snapshot!(dump(
+        "@deriving(Json)\ntype rec a = {n: int, bs: array<b>}\n\
+         and @deriving(Json) @noShow b = {xs: array<a>}\n\
+         and c = Leaf | Node(a)\n"
+    ));
+}
+
+#[test]
 fn function_types_in_annotations() {
     insta::assert_snapshot!(dump(
         "let update = (store: t, id: int, f: Todo.t => Todo.t): option<Todo.t> => None\n\

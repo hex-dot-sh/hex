@@ -1,0 +1,6 @@
+---
+source: crates/hex-syntax/tests/types.rs
+expression: "dump(\"@deriving(Json)\\ntype rec a = {n: int, bs: array<b>}\\n\\\n         and @deriving(Json) @noShow b = {xs: array<a>}\\n\\\n         and c = Leaf | Node(a)\\n\")"
+---
+@deriving(Json)
+(type rec a = {n: int, bs: array<b>} and @deriving(Json) @noShow b = {xs: array<a>} and c = (| Leaf Node(a)))

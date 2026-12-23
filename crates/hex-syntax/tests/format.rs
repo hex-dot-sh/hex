@@ -142,6 +142,20 @@ fn routes_keep_a_line_each() {
 }
 
 #[test]
+fn decorators_after_and_stay_on_its_line() {
+    // R25 (D368): `and @deriving(Json) b = ...`.
+    let messy = "@deriving(Json)\ntype rec a = {n: int, bs: array<b>}\n\
+                 and   @deriving(Json)    @noShow b = {xs: array<a>}\n";
+    let once = fmt(messy);
+    assert_eq!(
+        once,
+        "@deriving(Json)\ntype rec a = {n: int, bs: array<b>}\n\
+         and @deriving(Json) @noShow b = {xs: array<a>}\n"
+    );
+    assert_eq!(fmt(&once), once);
+}
+
+#[test]
 fn doc_comments_stay_above_their_item() {
     let once = fmt(
         "/**\nAdds two numbers.\nThe second line.\n*/\nlet add = (a: int, b: int): int => a + b\n",

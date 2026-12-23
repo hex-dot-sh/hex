@@ -169,6 +169,7 @@ let read = (path: string): result<string, Fs.fsError> => Fs.readText(path)
 - **Labeled arguments** (`~name`) can be passed in any order, after the positional ones.
 - **Optional arguments** take a default (`~greeting="Hello"`) or arrive as `option` when declared with `=?`.
 - **Signature order:** parameters, then return type, then trait bounds after `where`.
+- **No arguments:** a function without arguments is `() => body`, and its type is `() => t`, as in `let make: () => t` or a trait's `let zero: () => self`. `unit => t` is a function of one argument of type `unit`, called `f(())`; unlike ReScript, the two are different types, and the error for one in place of the other says so (D368).
 - **Type variables** such as `'a` stand for any type the caller chooses, and mean the same type throughout the definition that names them first. A local function can be generic too: in `let id = (x: 'b): 'b => x` inside another function, `'b` is `id`'s own, unless an enclosing annotation already names `'b`.
 - **Closures** capture values by reference count. A closure may change a `let mut` variable when the function it is passed to neither stores it nor runs it on another task, as with `Array.forEach`, `Array.sort` or `Shared.modify`. The compiler infers this for every function parameter, with no annotation, and `hex doc` shows it (not built yet). Other closures capture the variable's value at the moment they are created. A closure handed over as a value is kept: `Array.push`, `Map.set`, `Channel.send` and `Shared.make` take what they are given, so a closure passed to one cannot change a `let mut` variable. And while a function changes a variable in place, as `xs->Array.sort(...)` does, the closure it runs may read that variable but not change it.
 - **Tuple parameters:** a parameter can be a tuple pattern, so pairs read as in JavaScript's `([k, v]) => ...`: ``m->Map.entries->Array.map(((k, v)) => `${k}=${v}`)``.
@@ -278,6 +279,7 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 - **Variants** are nominal and closed; v0.1 has no polymorphic variants.
 - **Indexing:** `a[i]` returns `option`, `None` when `i` is outside the array, and a negative `i` is outside it. `a->Array.get(i)` is the same, and `a->Array.at(-1)` counts from the end as in JavaScript. `a->Array.unsafeGet(i)` returns the element and panics when `i` is outside. `a[i] = v` writes that element and panics the same way: a write names a slot that is there.
 - **Layout:** small records and variants are stored unboxed, and `type rec` is required for recursive types.
+- **Mutually recursive types** are written together, `type rec a = ... and b = ...`. The decorators above `type` belong to the first type; each later type has its own, written after its `and`: `and @deriving(Json) b = {items: array<a>}` (D368).
 
 ## 8. Traits
 

@@ -800,7 +800,8 @@ impl Checker<'_> {
                         .or_else(|| self.index_help(span, found))
                         .or_else(|| self.schema_help(expected, found))
                         .or_else(|| self.selector_help(span, expected, found))
-                        .or_else(|| self.empty_record_help(span, expected)),
+                        .or_else(|| self.empty_record_help(span, expected))
+                        .or_else(|| self.unit_param_help(expected, found)),
                 };
                 let [expected, found] = self.show(&[expected, found]).try_into().expect("two");
                 let mut diagnostic = Diagnostic::error("mismatched types", span)
@@ -1475,6 +1476,12 @@ impl Checker<'_> {
             if !stdlib {
                 let on_type = matches!(item.kind, ItemKind::Type(_));
                 self.decorators(&item.decorators, on_type);
+                // Those written after `and` (R25, D368).
+                if let ItemKind::Type(type_item) = &item.kind {
+                    for def in type_item.defs.iter().skip(1) {
+                        self.decorators(&def.decorators, true);
+                    }
+                }
             }
             match &item.kind {
                 ItemKind::Let(binding) => {
@@ -1531,37 +1538,19 @@ impl Checker<'_> {
                         self.field_decorators(type_item, &item.decorators);
                     }
                     self.type_item(type_item, &item.decorators);
-                    for def in &type_item.defs {
+                    for (def, decorators) in type_item.each(&item.decorators) {
                         if let Some(&id) = self.res.bindings.get(&def.name.span) {
-                            let entry = (def.clone(), item.decorators.clone());
+                            let entry = (def.clone(), decorators.to_vec());
                             self.type_items.insert(id, entry);
                         }
                     }
-                    // Each derive on its own, in no order, and only those
-                    // written (D152): one that fails leaves the others.
-                    let mut done = Vec::new();
-                    for (derive_id, derive, span) in self.res.derives(&item.decorators) {
-                        if done.contains(&derive) {
+                    // Each type of a `type rec` with its own derives (R25,
+                    // D368).
+                    for view in item.type_views() {
+                        let ItemKind::Type(type_item) = &view.kind else {
                             continue;
-                        }
-                        done.push(derive);
-                        match derive {
-                            Derive::Sql => self.derive_sql(item, type_item),
-                            Derive::From => self.derive_from(type_item, span),
-                            Derive::Flag => self.check_flags(type_item),
-                            Derive::Route | Derive::Table => {
-                                self.derive_reflected(item, type_item, derive, span)
-                            }
-                            Derive::Contract => {
-                                self.derive_contract(item, type_item, derive_id, span)
-                            }
-                            // Its `impl` came with the heads; `Json`
-                            // has its keys read too (T413).
-                            Derive::User(t) if self.res.is_json_codec(t) => {
-                                self.json_keys(item, type_item)
-                            }
-                            Derive::User(_) => {}
-                        }
+                        };
+                        self.type_derives(&view, type_item);
                     }
                 }
                 ItemKind::Trait { .. } => {}
@@ -1575,6 +1564,31 @@ impl Checker<'_> {
         }
         if !stdlib {
             self.reference_cycles(items);
+        }
+    }
+
+    /// The derives a type asks for, each on its own, in no order, and only
+    /// those written (D152): one that fails leaves the others.
+    fn type_derives(&mut self, item: &Item, type_item: &TypeItem) {
+        let mut done = Vec::new();
+        for (derive_id, derive, span) in self.res.derives(&item.decorators) {
+            if done.contains(&derive) {
+                continue;
+            }
+            done.push(derive);
+            match derive {
+                Derive::Sql => self.derive_sql(item, type_item),
+                Derive::From => self.derive_from(type_item, span),
+                Derive::Flag => self.check_flags(type_item),
+                Derive::Route | Derive::Table => {
+                    self.derive_reflected(item, type_item, derive, span)
+                }
+                Derive::Contract => self.derive_contract(item, type_item, derive_id, span),
+                // Its `impl` came with the heads; `Json`
+                // has its keys read too (T413).
+                Derive::User(t) if self.res.is_json_codec(t) => self.json_keys(item, type_item),
+                Derive::User(_) => {}
+            }
         }
     }
 
@@ -2543,9 +2557,16 @@ impl Checker<'_> {
 
     /// The attributes of record fields, such as `@Json.key("id")`: each
     /// belongs to a derive the type has (D152), which reads it.
-    fn field_decorators(&mut self, type_item: &TypeItem, decorators: &[Decorator]) {
+    fn field_decorators(&mut self, type_item: &TypeItem, item_decorators: &[Decorator]) {
+        for (def, decorators) in type_item.each(item_decorators) {
+            self.def_field_decorators(def, decorators);
+        }
+    }
+
+    /// [`Self::field_decorators`] for one type, with its own decorators.
+    fn def_field_decorators(&mut self, def: &TypeDef, decorators: &[Decorator]) {
         let mut entries = Vec::new();
-        for def in &type_item.defs {
+        {
             match &def.body {
                 TypeBody::Record(fields) => entries.extend(fields),
                 TypeBody::Variant(constructors) => {
@@ -3564,11 +3585,12 @@ impl Checker<'_> {
     /// definitions can use each other, so all of them are registered before
     /// any body is read; aliases are expanded in dependency order, and an
     /// alias that expands into itself is an error.
-    fn type_item(&mut self, type_item: &TypeItem, decorators: &[Decorator]) {
-        let (no_show, no_eq) = type_opt_outs(decorators);
-        let no_wildcard = has_bare(decorators, "noWildcard");
+    fn type_item(&mut self, type_item: &TypeItem, item_decorators: &[Decorator]) {
         let mut ids = Vec::new();
-        for def in &type_item.defs {
+        // Each type of a `type rec` has its own decorators (R25, D368).
+        for (def, decorators) in type_item.each(item_decorators) {
+            let (no_show, no_eq) = type_opt_outs(decorators);
+            let no_wildcard = has_bare(decorators, "noWildcard");
             let Some(id) = self.res.bindings.get(&def.name.span).copied() else {
                 continue;
             };
@@ -5879,6 +5901,26 @@ impl Checker<'_> {
     /// How to write a record where `{}` was given (D260, D331 (1)): `{}` is
     /// a record only where one whose fields are all optional is expected,
     /// so a record with required fields names them.
+    /// `unit => t` against `() => t` (R26, D368): the first takes one
+    /// argument, `()`, as ReScript writes a function without arguments;
+    /// in Hex that function is `() => t`.
+    fn unit_param_help(&mut self, expected: &Type, found: &Type) -> Option<String> {
+        let (Type::Fun(a, _), Type::Fun(b, _)) =
+            (self.subst.resolve(expected), self.subst.resolve(found))
+        else {
+            return None;
+        };
+        let unit_param = |ps: &[Param]| matches!(ps, [p] if p.label.is_none() && matches!(p.ty, Type::Con(TyCon::Unit, _)));
+        if !(unit_param(&a) && b.is_empty() || unit_param(&b) && a.is_empty()) {
+            return None;
+        }
+        Some(
+            "`unit => t` is a function of one argument, `()`; a function with no arguments \
+             is written `() => t`, as in `let make: () => t`"
+                .to_string(),
+        )
+    }
+
     fn empty_record_help(&mut self, span: Span, expected: &Type) -> Option<String> {
         if !self.empty_blocks.contains(&span) {
             return None;
@@ -7131,6 +7173,8 @@ impl Checker<'_> {
             .filter_map(|p| p.label.as_ref().map(|l| format!("`~{l}=...`")))
             .collect();
         let plural = |n: usize| if n == 1 { "argument" } else { "arguments" };
+        let unit_only = matches!(params, [p] if p.label.is_none()
+            && matches!(self.subst.resolve(&p.ty), Type::Con(TyCon::Unit, _)));
         self.report(
             Diagnostic::error(
                 format!(
@@ -7149,6 +7193,12 @@ impl Checker<'_> {
                 "`Array.sort` takes a comparator and sorts a `let mut` array in place, as in \
                  JavaScript: `xs->Array.sort(compare)`, or `xs->Array.toSorted(compare)` for a \
                  new array"
+                    .to_string()
+            } else if found == 0 && unit_only {
+                // R26 (D368): declared `unit => t`, as ReScript writes a
+                // function without arguments.
+                "its type is `unit => t`, a function of one argument: declare it \
+                 `() => t` to call it with none"
                     .to_string()
             } else if found < expected {
                 "pass the missing arguments, or write `...` last for partial application"

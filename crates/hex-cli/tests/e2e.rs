@@ -6704,6 +6704,35 @@ Error(expected bool at $[1].done, found number)
 }
 
 #[test]
+fn types_of_a_type_rec_derive_json_each() {
+    // R25 (D368): `and @deriving(Json) b` gives the second type of a
+    // `type rec` its own derive, so mutually recursive types go to JSON
+    // and back; `@key` on each is read.
+    let run = run(
+        "typerecjson",
+        r#"@deriving(Json)
+type rec a = {@key("N") n: int, bs: array<b>}
+and @deriving(Json) b = {xs: array<a>}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let v: a = {n: 1, bs: [{xs: [{n: 2, bs: []}]}]}
+  let json = Json.toJson(v)
+  Console.log(Json.print(json))
+  let back: result<a, Json.decodeError> = Json.fromJson(json)
+  Console.log(`${back == Ok(v)}`)
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(
+        run.stdout,
+        "{\"N\":1,\"bs\":[{\"xs\":[{\"N\":2,\"bs\":[]}]}]}\ntrue\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
 fn json_decode_errors_name_the_same_paths() {
     // T255: a read that succeeds builds no path, and an error gets its path
     // from the readers it passes through. Fields are found in one pass

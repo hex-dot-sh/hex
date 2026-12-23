@@ -942,6 +942,13 @@
                 "value": "and"
               },
               {
+                "type": "REPEAT",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "decorator"
+                }
+              },
+              {
                 "type": "SYMBOL",
                 "name": "type_definition"
               }

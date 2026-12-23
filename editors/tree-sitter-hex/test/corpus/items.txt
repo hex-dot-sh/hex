@@ -380,6 +380,58 @@ and stmt = Assign(string, expr)
               (type_identifier))))))))
 
 ========================================
+type rec and with decorators
+========================================
+
+@deriving(Json)
+type rec a = {n: int, bs: array<b>}
+and @deriving(Json) @noShow b = {xs: array<a>}
+
+----------------------------------------
+
+(source_file
+  (type_declaration
+    (decorator
+      (decorator_name
+        (identifier))
+      (arguments
+        (upper_identifier)))
+    (type_definition
+      (type_identifier)
+      (record_type
+        (field_declaration
+          (identifier)
+          (type_path
+            (type_identifier)))
+        (field_declaration
+          (identifier)
+          (generic_type
+            (type_path
+              (type_identifier))
+            (type_arguments
+              (type_path
+                (type_identifier)))))))
+    (decorator
+      (decorator_name
+        (identifier))
+      (arguments
+        (upper_identifier)))
+    (decorator
+      (decorator_name
+        (identifier)))
+    (type_definition
+      (type_identifier)
+      (record_type
+        (field_declaration
+          (identifier)
+          (generic_type
+            (type_path
+              (type_identifier))
+            (type_arguments
+              (type_path
+                (type_identifier)))))))))
+
+========================================
 decorators
 ========================================
 

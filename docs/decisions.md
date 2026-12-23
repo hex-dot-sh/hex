@@ -209,6 +209,7 @@ Masih di sini (2026-11-14):
 | D365 | diputuskan | Damaera 2026-12-20, sesuai usulan; alokasi Rust di runtime lewat mimalloc (T456): −22% instruksi per request HTTP, `sys` naik; allocator hanya di arsip program (crate staticlib pembungkus); dikerjakan di T459: HTTP −13 sampai −19% CPU, memori +2 sampai +4 MB |
 | D366 | diputuskan | Damaera 2026-12-21, sesuai usulan; `Task.isolate` menjalankan `f` di task pemanggil, bukan task baru (T457): Postgres 50 → 30 µs CPU per query (Go 32); spec dan doc tidak lagi menulis "in its own task"; `@onTask` tetap |
 | D367 | diputuskan | Damaera 2026-12-22, sesuai usulan (a); tipe yang diharapkan untuk konstruktor dan `{}` di sisi kiri pipa, di parameter generik yang ditentukan argumen sebelumnya, dan di elemen tuple (T450) |
+| D368 | diputuskan | Damaera 2026-12-23; dua temuan sapuan sesudah T450: dekorator sesudah `and` di `type rec` (R25; dekorator di atas grup hanya milik tipe pertama), dan bantuan di pesan error untuk `unit => t` yang dipakai sebagai fungsi tanpa argumen (R26, LRN26) |
 
 ---
 
@@ -14395,3 +14396,39 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
   argumen dan pipa), reference §7, test regresi dari program sapuan.
 - **Keputusan (Damaera, 2026-12-22):** (a), ketiganya diperbaiki.
 - **Status:** diputuskan; dikerjakan di T450.
+
+## [2026-12-23] D368. Dekorator di `type rec ... and ...`, dan `unit => t` (T450, LRN26)
+- **Konteks:** sapuan kedua sesudah T450 (50 program derive buatan
+  pengguna, di `/tmp`, tidak di-commit) menemukan dua hal yang tidak ada
+  di catatan T450:
+  1. **`type rec a = ... and b = ...`:** `b` tidak bisa diberi derive
+     apa pun. `and @deriving(Json) b` adalah error parse ("expected a
+     type name, found `@`"), dan error field `a` menyarankan "add
+     `@deriving(Json)` to `b`", yang tidak bisa ditulis. `@deriving` di
+     atas grup dimaksudkan kode untuk semua tipe (`derived_impl_heads`
+     memanggil `user_derive_head` per tipe), tetapi impl kedua dianggap
+     sudah ada karena span `@deriving`-nya sama, jadi tipe saling
+     rekursif tidak pernah bisa jadi JSON. Catatan T450 menulis `and`
+     hanya untuk `let rec`; sebenarnya `type rec ... and` didukung dan
+     diuji (`check::type_declarations`).
+  2. **`unit => t`** (temuan LRN26 yang dititipkan ke T450): trait
+     `let zero: unit => self` menolak `let zero = () => 0` ("expected
+     `unit => int`, found `() => int`"), dan `Zero.zero()` ditolak
+     ("takes 1 argument"). `() => self` jalan. Orang dari ReScript
+     menulis `unit => t` untuk fungsi tanpa argumen.
+- **Opsi untuk 1:** (a) dekorator sesudah `and`, seperti ReScript (`and
+  @unboxed b`), dan dekorator di atas grup hanya milik tipe pertama;
+  (b) dekorator di atas grup berlaku untuk semua tipe (perbaikan satu
+  baris, sesuai maksud kode); (c) hanya pesan error.
+- **Opsi untuk 2:** (a) bantuan di pesan error, `unit => t` tetap fungsi
+  satu argumen; (b) `unit => t` sama dengan `() => t`, seperti ReScript;
+  (c) dibiarkan.
+- **Keputusan (Damaera, 2026-12-23):** 1 (a), juga sesudah ditanya
+  ulang dengan opsi (b) yang satu baris; 2 (a).
+- **Yang berubah:** `hex-syntax` (`TypeDef.decorators`,
+  `TypeItem::each`, `Item::type_views`, parser, `hex fmt`), `hex-types`
+  (setiap tipe grup dengan dekoratornya sendiri: derive, `@noShow`,
+  `@noEq`, `@noWildcard`, atribut field), dua bantuan di `hex-types`,
+  grammar tree-sitter, reference §5 dan §7. Dikerjakan sebagai R25 dan
+  R26 di `docs/plan-m7.md`.
+- **Status:** diputuskan; dikerjakan.

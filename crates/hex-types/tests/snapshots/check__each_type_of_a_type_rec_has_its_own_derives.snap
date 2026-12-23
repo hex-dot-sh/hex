@@ -1,0 +1,16 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"pub trait Encode = {\\n  let encode: self => Json.t\\n}\\n\\\n         impl Encode for int = {\\n  let encode = n => Json.int(n)\\n}\\n\\\n         impl Encode for array<'a> where 'a: Encode = {\\n  let encode = xs => Json.array(xs, Encode.encode)\\n}\\n\\\n         pub derive Encode for record where 'field: Encode = {\\n\\\n         \\x20 let encode = value =>\\n\\\n         \\x20   Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))\\n\\\n         }\\n\\\n         @deriving(Encode, Json)\\ntype rec a = {n: int, bs: array<b>}\\n\\\n         and @deriving(Encode, Json) b = {xs: array<a>}\\n\\\n         @deriving(Encode)\\ntype rec x = {n: int, cs: array<c>}\\n\\\n         and @noShow c = {xs: array<x>}\\n\\\n         let ok = (v: a, w: b) => (Encode.encode(v), Json.toJson(v), Encode.encode(w))\\n\\\n         let shown = (v: c) => Show.show(v)\\n\")"
+---
+ok: (a, b) => (Json.t, Json.t, Json.t)
+shown: c => string
+
+error: field `cs` of `x` is an `array<c>`, which has no `Encode`
+  --> test.hex:18:23
+   |
+17 | @deriving(Encode)
+   |           ------ `@deriving(Encode)` asks it of every field
+18 | type rec x = {n: int, cs: array<c>}
+   |                       ^^ `c` does not implement `Encode`
+   |
+   = help: add `@deriving(Encode)` to `c`, the type inside `array<c>`

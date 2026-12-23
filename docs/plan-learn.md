@@ -470,7 +470,7 @@ yang tidak bentrok dengan sesi `lib/` lain.
 
 | Tugas | Temuan | Ke mana |
 | --- | --- | --- |
-| LRN26 | Trait dengan `let blank: unit => self` menolak `impl` yang menulis `let blank = () => 0`: "expected `unit => int`, found `() => int`". Pemanggilan `Blank.blank()` juga ditolak ("takes 1 argument, but 0 were given"). Fungsi trait tanpa argumen tidak bisa ditulis dengan cara yang wajar | tanya Damaera; calon tugas M7 (T450) |
+| LRN26 | Trait dengan `let blank: unit => self` menolak `impl` yang menulis `let blank = () => 0`: "expected `unit => int`, found `() => int`". Pemanggilan `Blank.blank()` juga ditolak ("takes 1 argument, but 0 were given"). Fungsi trait tanpa argumen tidak bisa ditulis dengan cara yang wajar | D368 (2 (a)): `() => self` adalah cara menulisnya; kedua pesan sekarang menyebutnya (R26, 2026-12-23) |
 | LRN26 | `hex-ffi`: `i64` Rust menjadi `i64` di Hex, bukan `int`, padahal `int` juga 64 bit bertanda; pemanggil harus menulis `10i64` atau `I64.fromInt`. `bool`, `char`, `isize` dan `usize` ditolak `#[export]` | tanya Damaera; spec bagian 13 belum menyebut `bool` |
 | LRN26 | Spec bagian 8 masih menulis "not built yet" untuk derive buatan sendiri, padahal sudah jalan (`lib/hex/Validate.hex` ditulis dengan itu) | T435 (dokumentasi M7): dihapus 2026-12-21, juga di stdlib §1 (`Fields`, `Constructors`, `Type`) dan `hex new --lib` di overview |
 | LRN27 | Spec 13 menyebut `[registry]` sebagai "a registry other than the default", tetapi `hex add slugify` tanpa `[registry]` berhenti: "this package has no `[registry]`; add `path` or `url`". Belum ada registry bawaan; pelajaran menulis registry sebagai folder atau URL yang disebut di `hex.toml` | Sesi release / spec |

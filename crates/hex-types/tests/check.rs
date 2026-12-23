@@ -3389,6 +3389,43 @@ fn symmetry_needs_the_derive_on_every_type_inside() {
 }
 
 #[test]
+fn each_type_of_a_type_rec_has_its_own_derives() {
+    // R25 (D368): the decorators above `type rec` are the first type's,
+    // and those after `and` the next one's, for a derive written in Hex
+    // and one of the compiler alike. `c` asks for nothing, so `a`, whose
+    // field holds a `c`, has no `Encode`.
+    insta::assert_snapshot!(dump(
+        "pub trait Encode = {\n  let encode: self => Json.t\n}\n\
+         impl Encode for int = {\n  let encode = n => Json.int(n)\n}\n\
+         impl Encode for array<'a> where 'a: Encode = {\n  let encode = xs => Json.array(xs, Encode.encode)\n}\n\
+         pub derive Encode for record where 'field: Encode = {\n\
+         \x20 let encode = value =>\n\
+         \x20   Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))\n\
+         }\n\
+         @deriving(Encode, Json)\ntype rec a = {n: int, bs: array<b>}\n\
+         and @deriving(Encode, Json) b = {xs: array<a>}\n\
+         @deriving(Encode)\ntype rec x = {n: int, cs: array<c>}\n\
+         and @noShow c = {xs: array<x>}\n\
+         let ok = (v: a, w: b) => (Encode.encode(v), Json.toJson(v), Encode.encode(w))\n\
+         let shown = (v: c) => Show.show(v)\n"
+    ));
+}
+
+#[test]
+fn unit_arrow_is_a_function_of_one_argument() {
+    // R26 (D368): `unit => t`, as ReScript writes a function without
+    // arguments, is one of one argument in Hex; the mismatch with `() =>
+    // t` and the call without arguments say how to write it.
+    insta::assert_snapshot!(dump(
+        "pub trait Zero = {\n  let zero: unit => self\n}\n\
+         impl Zero for int = {\n  let zero = () => 0\n}\n\
+         let make: unit => int = () => 1\n\
+         let z = (): int => Zero.zero()\n\
+         let fine: () => int = () => 2\n"
+    ));
+}
+
+#[test]
 fn types_that_ask_for_a_derive_are_checked_at_their_fields() {
     // T407 (D329): each field of a type that asks for a derive written in
     // Hex has what the derive's `where` asks, and the error points at the

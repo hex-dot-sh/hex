@@ -3183,6 +3183,37 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     snapshot T449 di atas, yang diperbarui lalu `check` lolos (159).
     Clippy dan fmt bersih. Tidak menyentuh codegen atau runtime, jadi
     tanpa `--stats-only` dan Linux.
+  - **Sapuan kedua (2026-12-23, D368):** 50 program derive buatan
+    pengguna lagi, dari sesi lain yang belum melihat hasil di atas, dan
+    9 untuk perbaikannya. Dua temuan yang tidak ada di atas: tipe dalam
+    `type rec ... and ...` (yang didukung, bertentangan dengan catatan
+    "`and` hanya untuk `let rec`") tidak bisa diberi derive, dan
+    `unit => t` dari LRN26. Sisanya sesuai harapan sesudah kesalahan
+    program sendiri (`?:`, `;`, `++`, anotasi `(x: t)`) dibetulkan.
+  - **R25 (D368 1 (a)): dekorator sesudah `and`.** `and @deriving(Json)
+    @noShow b = ...`; dekorator di atas `type` hanya milik tipe pertama.
+    `hex-syntax`: `TypeDef.decorators`, `TypeItem::each` (tiap tipe
+    dengan dekoratornya) dan `Item::type_views` (tiap tipe grup sebagai
+    item sendiri, untuk fungsi derive yang membaca satu item), parser,
+    `hex fmt` dan cetakan AST. `hex-types`: `type_item`,
+    `field_decorators`, derive per tipe (`type_derives`), kepala impl
+    derive, `labeled_args`, `note_later_types`, dan dekorator sesudah
+    `and` dicek seperti yang lain. Grammar tree-sitter menerima
+    dekorator sesudah `and` (korpus baru; `parser.c` dibangkitkan
+    ulang); TextMate sudah mewarnai `@nama` di mana saja. Test:
+    `types::decorators_after_and`, `format::decorators_after_and_stay_
+    on_its_line`, `check::each_type_of_a_type_rec_has_its_own_derives`
+    dan e2e `types_of_a_type_rec_derive_json_each` (JSON bolak-balik,
+    `@key` di kedua tipe, kedua backend).
+  - **R26 (D368 2 (a)): bantuan untuk `unit => t`.** Mismatch antara
+    `unit => t` dan `() => t` (dua arah) dan panggilan tanpa argumen ke
+    fungsi `unit => t` menjelaskan bahwa fungsi tanpa argumen ditulis
+    `() => t`. Reference §5 menulisnya. Test:
+    `check::unit_arrow_is_a_function_of_one_argument`.
+  - R25 dan R26: `cargo test` penuh (`HEX_REQUIRE_TEXTMATE=1`,
+    `HEX_REQUIRE_TREESITTER=1`) 1433 lolos, 0 gagal; fmt dan clippy
+    bersih. Hanya `hex-syntax`, `hex-types` dan grammar, jadi tanpa
+    `--stats-only` dan Linux.
 
 - [ ] **T436: Penerimaan M7.** `examples/m7/` jalan persis seperti
   ditulis, dengan kedua backend, di macOS dan Linux. Satu workspace:
