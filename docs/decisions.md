@@ -208,6 +208,7 @@ Masih di sini (2026-11-14):
 | D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
 | D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
 | D372 | diputuskan, 2026-12-23 | setiap tombol Run harus jalan: contoh yang memakai nama dari luar mendapatkannya dari modul `Setup`, potongan program di pustaka tampil tanpa Run, program server dijalankan, ditanya `/`, lalu dihentikan; test `docs_run` menekan semua tombol (mengubah D352) |
+| D374 | diputuskan, 2026-12-23 | `web --preload` menyiapkan `search.json` dan `aurelle.css` sekali saat mulai, terkompresi (brotli, gzip), dengan `etag`; dulu dibuat di setiap permintaan, dan sepuluh sekaligus menghabiskan memori 256 MB |
 
 ---
 
@@ -14301,4 +14302,18 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
   karena butuh crate Rust.
 - **Nomor:** D370 milik `Jwt`, D371 milik paket Turso; commit pertamanya
   menyebut D371.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D374. Data pencarian dan CSS disiapkan sekali (DEP4)
+- **Konteks:** diukur di container 256 MB dengan satu core: `search.json`
+  (509 KB) disusun dari semua halaman di setiap permintaan, 41 per detik,
+  dan sepuluh sekaligus menghabiskan memori, jadi server mati. Cek DEP4
+  tidak menemukannya karena meminta file itu hanya tiga kali.
+- **Keputusan (Damaera, 2026-12-23: "Ya, kerjakan perbaikan data
+  pencariannya, lalu ukur ulang"):** `Prepared.keep` membuat kedua jawaban
+  itu sekali, polos dan terkompresi. `cache-control: no-cache` dengan
+  `etag`: browser menyimpannya dan bertanya apakah masih sama (304 tanpa
+  isi), jadi versi baru langsung terlihat.
+- **Di luar ini:** halaman HTML masih dirender di setiap permintaan dan
+  dikirim tanpa kompresi.
 - **Status:** diputuskan dan dibuat.

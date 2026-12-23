@@ -72,6 +72,10 @@ echo "$count addresses answer the same"
 sed "s|^|url = $there|; s|\$|\noutput = /dev/null|" "$work/paths" >"$work/urls"
 for _ in 1 2 3; do cat "$work/urls"; done >"$work/load"
 curl -s --parallel --parallel-max 20 --config "$work/load"
+# The index of the search, fifty readers at once: made for each of them, it
+# took all the memory (D374).
+for _ in $(seq 500); do printf 'url = %s/search.json\noutput = /dev/null\n' "$there"; done >"$work/search-load"
+curl -s --compressed --parallel --parallel-max 50 --config "$work/search-load"
 if [[ $(docker inspect -f '{{.State.Running}} {{.State.OOMKilled}}' "$name") != "true false" ]]; then
     echo "site-image-check: the image did not live through the load with $memory MB" >&2
     exit 1

@@ -319,7 +319,9 @@ ada (DEP3, DEP10), jadi jangan dibuka ke umum.
 
 `web --preload` membaca spec, `doc.json` dan `content/` sekali saat mulai.
 Dipakai di server: tanpa itu, dua puluh permintaan sekaligus menghabiskan
-memori mesin 256 MB.
+memori mesin 256 MB. `/search.json` dan `/aurelle.css` juga dibuat sekali
+saat itu (`src/prepared.hex`, D374): dikirim dalam brotli atau gzip, dengan
+`etag`, dan browser yang sudah punya mendapat 304.
 
 Image container halamannya (statis, `FROM scratch`, sekitar 3 MB
 terkompresi, tanpa compiler) dibuat dan dicek dengan:

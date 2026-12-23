@@ -159,6 +159,11 @@ GitHub (push ke main)
     permintaan. Dengan `--preload` (dibaca sekali saat mulai): 17 MB saat
     mulai, 100 sampai 127 MB sesudah beban sampai 60 permintaan
     sekaligus. Mesin 256 MB cukup.
+  - **Kapasitas (2026-12-23, Docker arm64 di laptop, 256 MB):** dengan
+    jatah dasar `shared-cpu-1x` (6,25% core) 50 halaman Learn, 11 halaman
+    `/std/Array`, 270 `search.json` dan 420 `aurelle.css` per detik; dengan
+    satu core 2.150, 470, 2.900 dan 11.000. `search.json` dulu 0,7 dan 41,
+    dan sepuluh sekaligus mematikan server (D374). Belum diukur di Fly.io.
   - **Akibatnya untuk "Bentuk":** bukan satu image untuk dua aplikasi.
     Image Run, dengan `hex`, runtime dan `cc`, dibuat di DEP10, dan
     memori satu build Run diukur di sana.
