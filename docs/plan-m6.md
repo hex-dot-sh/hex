@@ -5814,7 +5814,7 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
     dan `src`/`action`) dan contoh doc `Attr.href`;
     `html_attribute_checks_read_bytes` (T260) tetap lolos.
 
-- [x] **P-256, verifikasi RSA dan modul `Jwt`** (stdlib §6, D369).
+- [x] **P-256, verifikasi RSA dan modul `Jwt`** (stdlib §6, D370).
   Fitur, bukan bug; dikerjakan di luar fase atas keputusan Damaera
   (2026-12-23), untuk port signin. `Crypto.P256`, `Crypto.Rsa` dan
   `lib/hex/Jwt.hex`, tanpa crate baru. Test: e2e `jwt_like_node` (token

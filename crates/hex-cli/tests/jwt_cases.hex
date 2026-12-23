@@ -1,4 +1,4 @@
-// D369: `Jwt`, `Crypto.P256` and `Crypto.Rsa` next to Node's `crypto`, and
+// D370: `Jwt`, `Crypto.P256` and `Crypto.Rsa` next to Node's `crypto`, and
 // the tokens `Jwt.verify` must refuse. Reads `jwt_cases.node`, named in the
 // arguments; prints one line per case.
 

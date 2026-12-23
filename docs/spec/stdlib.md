@@ -456,8 +456,8 @@ The remaining modules handle formats, cryptography, databases and the pieces eve
 | `Regex` | `hex/regex` | Like JS `RegExp`, with RE2 semantics: linear time, and a pattern with a backreference or lookaround is an `Error` that says why. `Regex.make(pattern, ~ignoreCase=?, ~multiline=?, ~dotAll=?)`, then `test` and `exec` (with named groups) on the regex, and `match`, `matchAll`, `replace`, `replaceAll` and `split` on the text. One match or all is chosen by the function, not a `g` flag, and matching is always by character, as JS's `u` (D158) |
 | `Markdown` | `hex/markdown` | CommonMark with GitHub's tables, strikethrough, task lists and footnotes, read by pulldown-cmark: `Markdown.parse` gives a `Markdown.t`, an array of blocks to `switch` on, and `Markdown.toHtml` an `Html.t`, with raw HTML escaped unless `~allowHtml=true` and GitHub's ids on headings, also given by `Markdown.slug` (D192; see Markdown below) |
 | `Compress` | `hex/compress` | Like Node `zlib`: `gzip`, `gunzip`, `deflate`, `inflate`, `deflateRaw`, `inflateRaw`, `brotliCompress` and `brotliDecompress` on `bytes`, with `~level`, `~quality` and `~maxOutputLength`; `createGzip` and the others give a stream for a body sent as it is made (`Compressor.write`, `flush` and `end`; `Decompressor.write` and `end`). Errors are `InvalidData`, `UnexpectedEnd` and `TooLarge` (D160) |
-| `Crypto` | `hex/crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `unseal`, Ed25519 `sign` and `verify`, constant-time `equal` (D95, D97). `Crypto.P256` is ECDSA P-256 with SHA-256, and `Crypto.Rsa` checks RSA signatures, each with key types of its own (D369; see Signed tokens below) |
-| `Jwt` | `hex/jwt` | Signed JSON Web Tokens: `Jwt.sign` with ES256 or EdDSA, `Jwt.verify` with those and RS256, and key sets as JWKS (`Jwt.keySet`, `Jwt.parseKeySet`, `Jwt.keySetToJson`) (D369; see Signed tokens below) |
+| `Crypto` | `hex/crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `unseal`, Ed25519 `sign` and `verify`, constant-time `equal` (D95, D97). `Crypto.P256` is ECDSA P-256 with SHA-256, and `Crypto.Rsa` checks RSA signatures, each with key types of its own (D370; see Signed tokens below) |
+| `Jwt` | `hex/jwt` | Signed JSON Web Tokens: `Jwt.sign` with ES256 or EdDSA, `Jwt.verify` with those and RS256, and key sets as JWKS (`Jwt.keySet`, `Jwt.parseKeySet`, `Jwt.keySetToJson`) (D370; see Signed tokens below) |
 | `Flag` | `hex/flag` | Command-line parsing into a record via `@deriving(Flag)` |
 | `Test`, `Bench`, `Fuzz` | test files only | Assertions with diffs, subtests, benchmarks, fuzzing and checked examples (section 7) |
 | `Formal` | test files only | Models checked in every state they can reach in a small world: `Formal.verify` tries every action in every reachable state and reports each rule broken with a shortest trace, and `Formal.sample` checks a model too big for that with random runs (section 7, Formal models) |
@@ -600,7 +600,7 @@ let page = doc->Array.map(b =>
 
 ### Signed tokens
 
-`Jwt` makes and checks signed JSON Web Tokens (RFC 7519), over `Json` and `Crypto` (D369).
+`Jwt` makes and checks signed JSON Web Tokens (RFC 7519), over `Json` and `Crypto` (D370).
 
 ```rescript
 @deriving(Json)
@@ -822,7 +822,7 @@ Every io module also ships test overrides that replace the real implementation f
 | `Time.withFixed(t, f)` | Clock and sleeps | Frozen time that tests advance by hand with `Time.advance`; a sleep lets its time pass at once, and `Task.timeout` keeps to that clock (D165) |
 | `Env.withVars(vars, f)` | Environment | A fixed set of variables, in place of the real ones |
 | `Log.collect(f)` | Log output | The result plus every log entry, as `Log.entry` (level, message, fields) |
-| `Crypto.withSeed(n, f)` | Secure random | Repeatable random values, but for the keys and signatures of `Crypto.P256`, which always come from the system (D369) |
+| `Crypto.withSeed(n, f)` | Secure random | Repeatable random values, but for the keys and signatures of `Crypto.P256`, which always come from the system (D370) |
 
 ```rescript
 // Cleanup.test.hex

@@ -21018,7 +21018,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 #[test]
 fn jwt_like_node() {
-    // D369 (stdlib §6): `Jwt` reads the keys and the tokens Node's `crypto`
+    // D370 (stdlib §6): `Jwt` reads the keys and the tokens Node's `crypto`
     // made (`tests/jwt_cases.gen.js` wrote `tests/jwt_cases.node`), and
     // refuses tokens with another algorithm, key, time, issuer, audience
     // or form.

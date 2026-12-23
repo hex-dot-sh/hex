@@ -1,6 +1,6 @@
 // Crypto (stdlib §6, D85, D95): hashes, HMAC, PBKDF2, secure random,
 // AES-256-GCM and Ed25519, with short names, and P-256 and RSA in modules
-// of their own (D369). The runtime does the work through `ring`; this file checks the arguments first. Random values
+// of their own (D370). The runtime does the work through `ring`; this file checks the arguments first. Random values
 // come from the system, or from `Crypto.withSeed` in tests (stdlib §7).
 
 /***

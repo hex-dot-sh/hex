@@ -1,5 +1,5 @@
 //! `Crypto` (stdlib §6, T121, D85, D95): hashes, HMAC, PBKDF2, AES-256-GCM,
-//! Ed25519, ECDSA P-256, RSA verification (D369) and secure random, all
+//! Ed25519, ECDSA P-256, RSA verification (D370) and secure random, all
 //! through `ring`. The stdlib checks the
 //! arguments first (lengths, ranges), so these functions take them as
 //! valid.
@@ -650,7 +650,7 @@ mod tests {
 
     #[test]
     fn p256_and_rsa_verify_what_openssl_signed() {
-        // D369: keys and signatures of "hello" from Node's OpenSSL.
+        // D370: keys and signatures of "hello" from Node's OpenSSL.
         let _lock = test_lock();
         let live = live_objects();
         unsafe {

@@ -1,5 +1,5 @@
 // Makes `jwt_cases.node`: a key set and tokens from Node's `crypto`, with
-// new keys each time, for `jwt_cases.hex` (D369).
+// new keys each time, for `jwt_cases.hex` (D370).
 //
 //   node jwt_cases.gen.js > jwt_cases.node
 const crypto = require("crypto");

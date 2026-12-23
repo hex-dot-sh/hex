@@ -1,4 +1,4 @@
-// Jwt (stdlib §6, D369): signed JSON Web Tokens (RFC 7519) and key sets
+// Jwt (stdlib §6, D370): signed JSON Web Tokens (RFC 7519) and key sets
 // (JWKS, RFC 7517), over `Json`, base64url and `Crypto`.
 //
 // The key decides the algorithm, never the token: `alg` in the header must

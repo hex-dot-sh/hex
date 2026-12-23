@@ -2865,7 +2865,7 @@ let wrong = Crypto.sign(pair.publicKey, Bytes.alloc(1))
 
 #[test]
 fn jwt_and_p256_signatures() {
-    // D369: a P-256 key is another type than an Ed25519 key, so neither
+    // D370: a P-256 key is another type than an Ed25519 key, so neither
     // goes where the other is asked for.
     insta::assert_snapshot!(dump(
         r#"let pair = Crypto.P256.keyPair()
