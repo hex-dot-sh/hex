@@ -265,6 +265,5 @@ HTML inside the Markdown is escaped unless you pass `~allowHtml=true`. Do that o
 ## Where to go next
 
 - `Sql.Pool` and the `max` of a Postgres URL, for many requests at once.
-- `Turso`, for transactions that write at the same time. It is experimental.
 - `Validate`, to check what a form or a JSON body holds: the [web guide](/guides/web).
 - `Compress` and `Bytes`, for data that is not text.

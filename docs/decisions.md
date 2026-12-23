@@ -207,8 +207,9 @@ Masih di sini (2026-11-14):
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 | D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
 | D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
-| D371 | diputuskan, belum dibuat | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
+| D371 | diputuskan, dibuat di branch `turso-package` | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
 | D373 | diputuskan | Damaera 2026-12-23, sesuai usulan; modul yang bernama sama dengan paketnya adalah paket itu sendiri: `Turso.connect`, bukan `Turso.Turso.connect`; menjawab pertanyaan terbuka stdlib §9 (nomor D372 dipakai branch `learn`) |
+| D374 | terbuka | Di Linux paket `[native]` tidak bisa di-link kalau Rust pengguna berbeda versi dari Rust yang membuild runtime Hex; usulan: `rust_eh_personality` di crate dijadikan lokal, atau `--allow-multiple-definition` |
 
 ---
 
@@ -14338,7 +14339,17 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
   Linux: Turso dilepas dari Hex dulu di branch `turso-package`, lalu repo
   GitHub dan `hex add` dites dengan compiler dari branch itu; branch
   digabung ke `main` sesudah tes GitHub lolos.
-- **Status:** diputuskan; percobaan lokal selesai.
+- **Dibuat (2026-12-23):** Turso dilepas dari stdlib, compiler, `hex db`
+  dan runtime (paket di `Cargo.lock`: 385 menjadi 241). Program tes dan
+  benchmark tulisnya pindah ke repo paket (`tests/run.sh`,
+  `bench/write.sh`); `examples/turso-app` tetap di sini dan memakai
+  paketnya. Repo: `github.com/hex-dot-sh/turso`, publik (Damaera).
+  Dua kesalahan `hex` yang ditemukan paket ini diperbaiki: `hex db` dan
+  `hex doc` menulis jembatan `[native]` sendiri, jadi jalan sebelum build
+  pertama; dan pemindai `#[export]` mengenal literal karakter `'"'`.
+- **Masih terbuka:** `SQLITE_CORRUPT` sesudah penulis dimatikan paksa, dan
+  cara paket membaca `Duration.t`.
+- **Status:** diputuskan dan dibuat; belum digabung ke `main`.
 
 ## [2026-12-23] D373. Modul bernama sama dengan paketnya adalah paket itu
 - **Konteks:** modul sebuah dependency ada di bawah nama paketnya, jadi
@@ -14359,3 +14370,27 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
   completion menulis `Turso.t`. Paket tanpa modul utama tidak berubah.
 - **Keputusan:** (a) (Damaera, 2026-12-23).
 - **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D374. Paket `[native]` dan versi Rust yang berbeda di Linux
+- **Konteks:** `libhex_runtime.a` dan arsip crate `[native]` masing-masing
+  memuat `std` Rust. Kalau versinya sama, linker memakai satu. Kalau
+  berbeda, nama simbolnya berbeda, keduanya ikut, dan
+  `rust_eh_personality` (satu-satunya nama yang tidak dibedakan) bentrok:
+  `multiple definition`. Ketahuan dengan runtime dari Rust 1.100.1 dan
+  paket `turso` dari 1.99.1. Pengguna Hex hasil unduhan hampir pasti
+  punya versi lain. macOS tidak terkena.
+- **Opsi:**
+  - (a) `-Wl,--allow-multiple-definition` di Linux kalau program punya
+    crate `[native]`. Yang dipakai definisi pertama. Akibatnya bentrokan C
+    yang sungguhan (dua salinan satu pustaka dengan versi berbeda) juga
+    tidak lagi menjadi error.
+  - (b) `rust_eh_personality` di arsip crate dijadikan lokal dengan
+    `objcopy` sebelum linking: bentrokan lain tetap error, tetapi butuh
+    `objcopy`, juga saat cross-compile.
+  - (c) Paket wajib dibuild dengan versi Rust yang sama dengan runtime
+    (`rustup` mengunduhnya).
+  - **Usulan:** (b) kalau `objcopy` bisa diandalkan di semua target, kalau
+    tidak (a).
+- **Percobaan:** dengan (a) semua tes paket `turso` lolos di Linux arm64
+  dengan kedua versi itu (debug).
+- **Status:** terbuka.

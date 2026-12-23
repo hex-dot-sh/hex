@@ -76,6 +76,11 @@ const RENAMED_MODULES: &[(&str, Option<&str>, &str)] = &[
         None,
         "there is no `List`; use an array, whose `[first, ...rest]` pattern shares memory",
     ),
+    (
+        "Turso",
+        None,
+        "`Turso` is a package now: add it with `hex add github.com/hex-dot-sh/turso`",
+    ),
 ];
 
 /// Members of standard modules that D92 renamed: module, old name, and the
@@ -2350,7 +2355,7 @@ impl<'a> Resolver<'a> {
                 self.report(diagnostic);
                 return None;
             }
-            if matches!(built_in, Some("Postgres" | "Sqlite" | "Turso")) && text == "Driver" {
+            if matches!(built_in, Some("Postgres" | "Sqlite")) && text == "Driver" {
                 // The fix drops `.Driver`.
                 let start = path.last().map_or(name.span.start, |m| m.span.end);
                 let diagnostic = diagnostic

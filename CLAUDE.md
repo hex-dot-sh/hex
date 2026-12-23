@@ -77,7 +77,7 @@ Cargo workspace di `crates/`:
 - `hex-codegen`  Cranelift, dan LLVM 19 untuk `--release` (feature `llvm`)
 - `hex-runtime`  reference counting, panic, scheduler, io, Task/Shared/
   Channel, server HTTP, runner `hex test`, SQLite untuk `hex/sqlite`
-  (D147) dan Turso untuk `hex/turso` (D198)
+  (D147); Turso adalah paket sendiri di luar repo ini (D371)
 - `hex-cli`      perintah `hex`
 - `hex-lsp`      language server untuk `hex lsp` (D53)
 - `hex-ffi`      jembatan Rust untuk pengguna: `#[export]`, `#[record]`,

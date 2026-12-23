@@ -1,8 +1,8 @@
 //! `hex db`: the migrations of a package's schemas (T183; D102, D140
 //! points 6, 7 and 11).
 //!
-//! A schema is `Postgres.schema("name", [tables])`, `Sqlite.schema` or
-//! `Turso.schema` at the top of a module of the package. Its migrations are numbered SQL
+//! A schema is `Postgres.schema("name", [tables])` or `Sqlite.schema` at
+//! the top of a module of the package. Its migrations are numbered SQL
 //! files in `migrations/<name>/`, beside `snapshot.json`, the tables they
 //! add up to.
 //!
@@ -63,8 +63,8 @@ Usage:
   hex db migrate [<schema>] [--url <url>]
   hex db push [<schema>] [--url <url>] [--rename <old>=<new>] [--allow-loss <item>]
 
-A schema is `Postgres.schema(\"name\", [tables])`, `Sqlite.schema` or
-`Turso.schema` at the top of a module of the package. Its migrations are numbered SQL files in
+A schema is `Postgres.schema(\"name\", [tables])` or `Sqlite.schema` at the
+top of a module of the package. Its migrations are numbered SQL files in
 `migrations/<name>/`, beside `snapshot.json`, the tables they add up to;
 commit them all. A file may be edited by hand, for instance to fill a
 table.
@@ -307,8 +307,7 @@ impl Loaded {
     fn dialect(schema: &SchemaInfo) -> &'static dyn Dialect {
         match schema.dialect {
             SchemaDialect::Postgres => &Postgres,
-            // Turso's SQL is SQLite's (D198 P7).
-            SchemaDialect::Sqlite | SchemaDialect::Turso => &Sqlite,
+            SchemaDialect::Sqlite => &Sqlite,
         }
     }
 
@@ -391,6 +390,10 @@ fn load(dir: &Path) -> Result<Loaded, u8> {
         eprintln!("hex db: run it in a package, a directory with `hex.toml`");
         return Err(cli::USAGE);
     };
+    crate::native::write_bindings(dir, &mounts.deps).map_err(|message| {
+        eprintln!("hex db: {message}");
+        FAILED
+    })?;
     let src = dir.join("src");
     let listed = Modules::read(&src);
     let shown = src.strip_prefix(".").unwrap_or(&src);
@@ -489,13 +492,12 @@ fn read_snapshot(dir: &Path, schema: &SchemaInfo) -> Result<Snapshot, Failure> {
     })
 }
 
-/// The dialect as `snapshot.json` names it: a schema of Turso has
-/// SQLite's, so it keeps its migrations when it moves from `Sqlite.schema`
-/// to `Turso.schema` (D201).
+/// The dialect as `snapshot.json` names it: a stable name, apart
+/// from the one messages use.
 fn dialect_key(dialect: SchemaDialect) -> &'static str {
     match dialect {
         SchemaDialect::Postgres => "postgres",
-        SchemaDialect::Sqlite | SchemaDialect::Turso => "sqlite",
+        SchemaDialect::Sqlite => "sqlite",
     }
 }
 
@@ -998,11 +1000,10 @@ fn url_for(schema: &SchemaInfo, options: &Options) -> Result<String, Failure> {
             )))
         }
     };
-    // Turso's URLs are SQLite's.
-    if found.is_sqlite() != schema.dialect.is_sqlite() {
+    if found != schema.dialect {
         let want = match schema.dialect {
             SchemaDialect::Postgres => "`postgres://user:password@host/database`",
-            SchemaDialect::Sqlite | SchemaDialect::Turso => "`sqlite:app.db` or `file:app.db`",
+            SchemaDialect::Sqlite => "`sqlite:app.db` or `file:app.db`",
         };
         return Err(failed(format!(
             "the schema `{}` is for {}, and the URL (`{scheme}:...`) is a {} one; give the URL \
@@ -1036,7 +1037,7 @@ fn history_table(dialect: SchemaDialect) -> &'static str {
              \"name\" text not null,\n  \"applied_at\" timestamptz not null default now(),\n  \
              primary key (\"schema\", \"name\")\n);\n"
         }
-        SchemaDialect::Sqlite | SchemaDialect::Turso => {
+        SchemaDialect::Sqlite => {
             "create table if not exists \"hex_migrations\" (\n  \"schema\" text not null,\n  \
              \"name\" text not null,\n  \"applied_at\" text not null default \
              (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),\n  primary key (\"schema\", \"name\")\n);\n"
@@ -1239,7 +1240,7 @@ const RUNNER: &str = r#"// The runner of `hex db` (T183), written and built by h
 
 let lite = LITE
 
-let connect = (url: string): result<DRIVER.t, Sql.sqlError> => CONNECT
+let connect = (url: string): result<DRIVER.t, Sql.sqlError> => DRIVER.connect(url)
 
 let text = (v: Sql.value): string =>
   switch v {
@@ -1384,26 +1385,12 @@ impl Runner {
         let (lite, driver) = match dialect {
             SchemaDialect::Postgres => ("false", "Postgres"),
             SchemaDialect::Sqlite => ("true", "Sqlite"),
-            SchemaDialect::Turso => ("true", "Turso"),
-        };
-        // Turso opens a file in the mode it has (D201), which `run_all`
-        // reads from its header.
-        let connect = match dialect {
-            SchemaDialect::Turso => {
-                "Turso.connect(url, ~mvcc=Env.get(\"HEX_DB_MVCC\") != Some(\"0\"))"
-            }
-            _ => "DRIVER.connect(url)",
         };
         let source = RUNNER
-            .replace("CONNECT", connect)
             .replace("LITE", lite)
             .replace("DRIVER", driver)
             .replace("LOCK", MIGRATION_LOCK);
-        let folder = match dialect {
-            SchemaDialect::Turso => "turso",
-            _ => dialect_key(dialect),
-        };
-        let dir = Path::new("target").join("db").join(folder);
+        let dir = Path::new("target").join("db").join(dialect_key(dialect));
         let path = dir.join("hexdb.hex");
         let binary = dir.join("hexdb");
         let stamp_path = dir.join("hexdb.stamp");
@@ -1491,9 +1478,6 @@ impl Runner {
         command
             .env("HEX_DB_URL", &self.url)
             .env("HEX_DB_JOB", &job_path);
-        if self.dialect == SchemaDialect::Turso {
-            command.env("HEX_DB_MVCC", if wal_file(&self.url) { "0" } else { "1" });
-        }
         let output = command.output();
         let output = match output {
             Ok(output) => output,
@@ -1542,29 +1526,6 @@ impl Runner {
         ran.rows.pop();
         ran
     }
-}
-
-/// Whether the SQLite or Turso database at `url` is a file in a mode other
-/// than Turso's MVCC: one in MVCC mode has its log beside it
-/// (`app.db-log`), and byte 18 of its header, the version that writes it,
-/// is 255; otherwise it is 1 or 2. A file that is not there yet, or has no
-/// header yet, is opened in MVCC mode, as `Turso.connect` does (D201).
-fn wal_file(url: &str) -> bool {
-    let rest = url.split_once(':').map_or(url, |(_, rest)| rest);
-    let rest = match rest.strip_prefix("//") {
-        Some(after) => after.strip_prefix("localhost").unwrap_or(after),
-        None => rest,
-    };
-    let path = rest.split(['?', '#']).next().unwrap_or_default();
-    if Path::new(&format!("{path}-log")).exists() {
-        return false;
-    }
-    let mut header = [0u8; 19];
-    let read = std::fs::File::open(path).and_then(|mut f| {
-        use std::io::Read;
-        f.read_exact(&mut header)
-    });
-    read.is_ok() && header[18] != 255
 }
 
 /// A number that changes with `text`, to tell a runner built from it.

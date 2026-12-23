@@ -93,6 +93,11 @@ fn write(pkg: &Package, json: bool) -> Result<String, u8> {
     // file is in `src/`.
     // A file named `x_test.hex`, as test files were, has no examples to
     // show until it is renamed.
+    crate::native::write_bindings(src.parent().unwrap_or(Path::new(".")), &pkg.mounts.deps)
+        .map_err(|message| {
+            eprintln!("hex: {message}");
+            FAILED
+        })?;
     let listed = Modules::read(&src);
     let shown = src.strip_prefix(".").unwrap_or(&src);
     let mut misnamed = listed.old_test_errors(shown);

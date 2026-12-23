@@ -129,9 +129,9 @@ SQLite's turns foreign keys off on its connection and checks them all
 before it commits, as SQLite's documentation for changing a table says.
 `Query.migrate` and `hex db` use it, and `begin` when it is left out
 (T228). `migrated`, given by a database that runs no migration of its own,
-as a Turso replica, waits until the database has the migrations named of
-the schema whose key is given, and `Query.migrate` calls it instead of
-running them (D334 (j)).
+as a replica that follows another, waits until the database has the
+migrations named of the schema whose key is given, and `Query.migrate`
+calls it instead of running them (D334 (j)).
 */
 pub type rec t<'d> = {
   dialect: string,
@@ -209,7 +209,7 @@ pub(package) let transactionWith = (
 }
 
 /**
-`isConflict(e)` tells whether `e` is a conflict between transactions that run at once, which the transaction that got it may run again: `SQLITE_BUSY_SNAPSHOT` in Turso (D198), and a serialization failure (`40001`) or a deadlock (`40P01`) in Postgres. `Sql.transaction(~retries)` runs again on it.
+`isConflict(e)` tells whether `e` is a conflict between transactions that run at once, which the transaction that got it may run again: `SQLITE_BUSY_SNAPSHOT` in the package `turso` (D198), and a serialization failure (`40001`) or a deadlock (`40P01`) in Postgres. `Sql.transaction(~retries)` runs again on it.
 
 ## Examples
 
@@ -239,7 +239,7 @@ let conflicted = (r: result<'a, sqlError>): bool =>
 /**
 `transaction(db, f, ~retries=0)` runs `f` with a database inside a transaction on one connection: committed when `f` gives `Ok`, rolled back when it gives `Error` or panics (the panic goes on).
 
-A transaction that ends in a conflict with another (`Sql.isConflict`), as two in Turso that change one row, gives `Error` with it, whatever `f` gave. With `~retries`, `f` then runs again in a new transaction, up to `retries` times, after a short sleep that grows each time. So `f` may run more than once: what it does outside the database, such as sending a mail, is not undone, and is done again.
+A transaction that ends in a conflict with another (`Sql.isConflict`), as two in Postgres in `repeatable read` that change one row, gives `Error` with it, whatever `f` gave. With `~retries`, `f` then runs again in a new transaction, up to `retries` times, after a short sleep that grows each time. So `f` may run more than once: what it does outside the database, such as sending a mail, is not undone, and is done again.
 
 ## Examples
 
@@ -266,7 +266,7 @@ switch Sqlite.connect("sqlite::memory:") {
 ```
 
 ```hex
-switch Turso.connect("sqlite::memory:") {
+switch Sqlite.connect("sqlite::memory:") {
 | Ok(db) => {
   let _ = Sql.executeMultiple(db, "create table hits (n integer)")
   let _ = Sql.execute(db, "insert into hits values (0)", [])
