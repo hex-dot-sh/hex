@@ -96,7 +96,7 @@ Yang ada sekarang:
   dan web.
 - **Data dan keamanan (M5):** `Sql` seperti klien Turso, dengan driver
   bawaan `Sqlite` dan `Postgres` (`Sqlite.connect`, `Postgres.connect`); `Crypto` (hash, HMAC,
-  PBKDF2, AES-GCM, Ed25519); stdlib primitif dengan nama JS, `Map`,
+  PBKDF2, AES-GCM, Ed25519, P-256, verifikasi RSA) dan `Jwt`; stdlib primitif dengan nama JS, `Map`,
   `Set` dan `Date`; `Flag` lengkap.
 - **Tooling (M5):** `hex test -bench` dan `-fuzz`, `hex prof`,
   `hex build --target` antar macOS dan Linux, dan binary jadi per target

@@ -21017,6 +21017,22 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
+fn jwt_like_node() {
+    // D369 (stdlib §6): `Jwt` reads the keys and the tokens Node's `crypto`
+    // made (`tests/jwt_cases.gen.js` wrote `tests/jwt_cases.node`), and
+    // refuses tokens with another algorithm, key, time, issuer, audience
+    // or form.
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/jwt_cases.node");
+    let run = run(
+        "jwtnode",
+        include_str!("jwt_cases.hex"),
+        &[cases.to_str().unwrap()],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
 fn compress_like_node() {
     // T159 (stdlib §6, D107, D160): `Compress` reads what Node's `zlib`
     // writes, in every format and level, whole and in chunks of 7 bytes,

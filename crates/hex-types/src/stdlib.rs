@@ -246,6 +246,11 @@ const BUILT_IN: &[(&str, &str, &str)] = &[
         include_str!("../../../lib/hex/Crypto.hex"),
     ),
     (
+        "Jwt",
+        "hex/Jwt.hex",
+        include_str!("../../../lib/hex/Jwt.hex"),
+    ),
+    (
         "Tls",
         "hex/Tls.hex",
         include_str!("../../../lib/hex/Tls.hex"),

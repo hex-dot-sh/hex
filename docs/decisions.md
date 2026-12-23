@@ -205,6 +205,7 @@ Masih di sini (2026-11-14):
 | D356 | diputuskan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
 | D362 | diputuskan | Damaera 2026-12-19, sesuai usulan; replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai |
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
+| D369 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat di branch `crypto-jwt`; dibutuhkan port signin (contoh-auth D37) |
 
 ---
 
@@ -14169,3 +14170,86 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
 - **Keputusan:** (a) (1) dan (b) (1) (Damaera, 2026-12-18).
 - **Status:** diputuskan; dikerjakan bersama perbaikan D362 (test
   `a_replica_is_ready_once_it_is_as_far_as_its_writer`).
+
+## [2026-12-23] D369. P-256, verifikasi RSA, dan modul `Jwt`
+- **Nomor:** D364–D368 sudah dipakai branch `m7-f3`.
+- **Konteks:** contoh-auth akan di-port penuh ke Hex sebagai paket
+  `signin` (contoh-auth D37). Damaera, 2026-12-21: "harusnya di hex kita
+  perlu nambahin ini, biar tinggal pake jwt, masukin stdlib?". Stdlib §6
+  hanya punya Ed25519, sedangkan:
+  - passkey memakai ES256 (P-256, tanda tangan DER), dan RS256 di
+    sebagian perangkat, misalnya Windows Hello;
+  - JWT sesi signin memakai ES256 (tanda tangan mentah 64 byte, `r||s`);
+  - ID token dari banyak penyedia OAuth memakai RS256.
+- **Yang sudah dicoba (2026-12-23, `ring` 0.17.14 dari `Cargo.lock`):**
+  tidak perlu crate baru.
+  - `ring` membuat kunci P-256 (PKCS#8, 138 byte), menandatangani dan
+    memverifikasi bentuk mentah maupun DER, dan membangun kunci dari
+    skalar dan titik publik (bentuk JWK). Pasangan yang tidak cocok
+    ditolak.
+  - `ring` memverifikasi RSA PKCS#1 SHA-256 langsung dari `n` dan `e`,
+    2048 sampai 8192 bit.
+  - **Batas:** `ring` menutup trait `SecureRandom`, jadi kunci dan tanda
+    tangan P-256 selalu memakai acak sistem dan **tidak berulang di
+    `Crypto.withSeed`**. Test memakai kunci tetap.
+- **Pertanyaan 1: bentuk di `Crypto`.**
+  - (a) Submodul dengan tipe kunci sendiri; fungsi Ed25519 yang ada tidak
+    berubah:
+    - `Crypto.P256`: `keyPair()`, `sign(k, data)` (64 byte),
+      `verify(k, data, signature)`, `verifyDer(k, data, signature)`,
+      `publicKey(raw)` dan `publicKeyBytes` (65 byte, `04||x||y`),
+      `privateKey(der)` dan `privateKeyBytes` (PKCS#8);
+    - `Crypto.Rsa`: `publicKey(~n, ~e)` dan `verify` (PKCS#1 SHA-256).
+      Tanpa membuat kunci dan tanpa menandatangani.
+  - (b) `Crypto.publicKey` dan `privateKey` menjadi satu tipe untuk semua
+    algoritma, dengan satu `sign` dan `verify`. Lebih ringkas, tetapi
+    mengubah arti `publicKeyBytes` yang ada, dan bentuk DER tetap butuh
+    fungsi sendiri.
+  - **Usulan:** (a). Kunci dari algoritma lain menjadi type error.
+- **Pertanyaan 2: letak JWT.**
+  - (a) Modul stdlib `Jwt` (`hex/jwt`), dengan JWK dan JWKS.
+  - (b) Paket terpisah; stdlib hanya menambah `Crypto`.
+  - **Usulan:** (a), sesuai permintaan. Bagian Hex-nya kecil (`Json`,
+    base64url, `Crypto`), dan salah memverifikasi JWT adalah lubang
+    keamanan yang umum.
+- **Pertanyaan 3: algoritma `Jwt`.**
+  - (a) ES256 dan EdDSA untuk membuat dan memeriksa; RS256 hanya
+    memeriksa.
+  - (b) (a) ditambah HS256 (rahasia bersama, `hmacSha256`).
+  - **Usulan:** (a). HS256 bisa ditambah kalau ada yang butuh.
+- **Pertanyaan 4: kapan.** M7 tidak memuat ini.
+  - (a) Sekarang, sebagai perbaikan di luar fase, di branch sendiri dari
+    `main`. Menyentuh `Crypto.hex`, `crypto.rs`, satu modul baru dan
+    stdlib §6, bukan compiler yang sedang diubah `m7-f3`.
+  - (b) Sesudah M7. Port signin menunggu sampai saat itu.
+  - **Usulan:** (a).
+- **Aturan `Jwt.verify` (bagian dari usulan 2):**
+  - Algoritma ditentukan oleh kunci. `alg` di header harus sama dengan
+    itu; `none` selalu ditolak.
+  - Di JWKS, kunci dipilih dengan `kid`. Token dengan `kid` yang tidak
+    dikenal ditolak.
+  - `exp` wajib. `nbf` diperiksa kalau ada. `~issuer` dan `~audience`
+    adalah argumen wajib, supaya tidak terlupa.
+  - Header `crit` ditolak. `jku`, `jwk` dan `x5u` tidak pernah dipakai.
+  - Mengambil JWKS lewat jaringan bukan urusan `Jwt`: program memakai
+    `Http.fetch` dan memberi teksnya.
+  - Hasilnya `result` dengan sebab bertipe (kedaluwarsa, tanda tangan
+    salah, dan seterusnya), dan klaim dibaca sebagai `Json.t` atau tipe
+    dengan `@deriving(Json)`.
+- **Di luar ini:** CBOR dan COSE untuk passkey ditulis di paket `signin`.
+- **Keputusan:** (a) untuk keempat pertanyaan (Damaera, 2026-12-23).
+- **Rincian saat dibuat (2026-12-23):**
+  - Kunci membawa algoritmanya: `Jwt.SignEs256` dan `SignEdDsa` untuk
+    membuat, `VerifyEs256`, `VerifyEdDsa` dan `VerifyRs256` untuk
+    memeriksa.
+  - `Jwt.sign` selalu menulis `kid`, dan menulis `iss`, `aud`, `iat` dan
+    `exp` di atas klaim bernama sama. `~expiresAt` adalah `Date.t`.
+  - Token tanpa `kid` diterima hanya kalau set berisi tepat satu kunci.
+  - `Crypto.Rsa.publicKeyParts` ditambahkan, supaya `Jwt.keySetToJson`
+    bisa menulis kunci RSA. Tidak ada di usulan.
+  - Bagian token harus base64url tanpa padding dan tanpa spasi, jadi satu
+    token hanya punya satu bentuk.
+  - Kunci JWKS yang tidak dikenal atau rusak dilewati (RFC 7517 §5).
+  - Titik P-256 di luar kurva tidak ditolak `publicKey`, tetapi tidak ada
+    tanda tangan yang benar untuknya.
+- **Status:** diputuskan; dibuat di branch `crypto-jwt`.

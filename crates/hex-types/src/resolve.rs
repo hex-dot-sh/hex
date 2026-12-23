@@ -37,7 +37,7 @@ pub const STDLIB_MODULES: &[&str] = &[
     "Fs", "File", "Path", "Env", "Process", "Time", "Duration", "Console", "Log", "Net", "Dns",
     "Dgram", "Http", "Tls", "Url", "Html", "Attr", "Htmx", "Form", "Json", "Toml", "Mime", "Regex",
     "Compress", "Crypto", "Flag", "Test", "Bench", "Sql", "Task", "Shared", "Channel", "Arena",
-    "SharedMap", "Type", "Fields", "Constructors", "Values", "Symmetry", "Doc",
+    "SharedMap", "Type", "Fields", "Constructors", "Values", "Symmetry", "Doc", "Jwt",
 ];
 
 /// The modules of the standard library that only a test file may name:

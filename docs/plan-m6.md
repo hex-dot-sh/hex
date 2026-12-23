@@ -5814,6 +5814,14 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
     dan `src`/`action`) dan contoh doc `Attr.href`;
     `html_attribute_checks_read_bytes` (T260) tetap lolos.
 
+- [x] **P-256, verifikasi RSA dan modul `Jwt`** (stdlib §6, D369).
+  Fitur, bukan bug; dikerjakan di luar fase atas keputusan Damaera
+  (2026-12-23), untuk port signin. `Crypto.P256`, `Crypto.Rsa` dan
+  `lib/hex/Jwt.hex`, tanpa crate baru. Test: e2e `jwt_like_node` (token
+  dan kunci dari Node, dan token yang harus ditolak), unit
+  `p256_and_rsa_verify_what_openssl_signed`, snapshot
+  `jwt_and_p256_signatures`.
+
 ## Urutan dan ketergantungan
 
 - **Mulai setelah M5.** F6 butuh `Sql`, driver, dan `Date` (T131–T135,

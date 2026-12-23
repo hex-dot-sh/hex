@@ -1,12 +1,14 @@
 //! `Crypto` (stdlib §6, T121, D85, D95): hashes, HMAC, PBKDF2, AES-256-GCM,
-//! Ed25519 and secure random, all through `ring`. The stdlib checks the
+//! Ed25519, ECDSA P-256, RSA verification (D369) and secure random, all
+//! through `ring`. The stdlib checks the
 //! arguments first (lengths, ranges), so these functions take them as
 //! valid.
 //!
 //! Random bytes come from the system, unless the running code is inside
 //! `Crypto.withSeed`: its scope then carries a [`Seeded`] generator, which
 //! the tasks it starts share, and which gives the same bytes for the same
-//! seed.
+//! seed. P-256 keys and signatures are the exception: `ring` takes only its
+//! own system generator for them.
 
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
@@ -350,6 +352,114 @@ pub unsafe extern "C" fn hex_crypto_verify(
     unsafe { public.verify(content(data), content(sig)).is_ok() }
 }
 
+/// The P-256 key in `pkcs8`, or `None` when it holds none.
+fn p256_pair(pkcs8: &[u8]) -> Option<signature::EcdsaKeyPair> {
+    signature::EcdsaKeyPair::from_pkcs8(
+        &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+        pkcs8,
+        &ring::rand::SystemRandom::new(),
+    )
+    .ok()
+}
+
+/// A new P-256 private key, as PKCS#8.
+#[no_mangle]
+pub extern "C" fn hex_crypto_p256_generate() -> *mut Header {
+    let made = signature::EcdsaKeyPair::generate_pkcs8(
+        &signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+        &ring::rand::SystemRandom::new(),
+    );
+    match made {
+        Ok(key) => unsafe { give(key.as_ref()) },
+        Err(_) => crate::panic::panic_message("the system gave no random bytes", None),
+    }
+}
+
+/// The public key of the P-256 private key `pkcs8`, as an uncompressed
+/// point (65 bytes); empty bytes when it is not such a key.
+///
+/// # Safety
+///
+/// `pkcs8` must be live `bytes`.
+#[no_mangle]
+pub unsafe extern "C" fn hex_crypto_p256_public(pkcs8: *const Header) -> *mut Header {
+    use signature::KeyPair;
+    match p256_pair(unsafe { content(pkcs8) }) {
+        Some(pair) => unsafe { give(pair.public_key().as_ref()) },
+        None => unsafe { give(&[]) },
+    }
+}
+
+/// The ECDSA P-256 SHA-256 signature of `data` under the private key
+/// `pkcs8`: `r` and `s`, 32 bytes each.
+///
+/// # Safety
+///
+/// Both must be live `bytes`.
+#[no_mangle]
+pub unsafe extern "C" fn hex_crypto_p256_sign(
+    pkcs8: *const Header,
+    data: *const Header,
+) -> *mut Header {
+    let Some(pair) = p256_pair(unsafe { content(pkcs8) }) else {
+        crate::panic::panic_message("a P-256 private key must be PKCS#8", None)
+    };
+    match pair.sign(&ring::rand::SystemRandom::new(), unsafe { content(data) }) {
+        Ok(sig) => unsafe { give(sig.as_ref()) },
+        Err(_) => crate::panic::panic_message("the system gave no random bytes", None),
+    }
+}
+
+/// Whether `sig` is the P-256 signature of `data` under the point
+/// `public`: `r` and `s` when `form` is 0, DER when it is 1. A point that
+/// is not on the curve verifies nothing.
+///
+/// # Safety
+///
+/// `public`, `data` and `sig` must be live `bytes`.
+#[no_mangle]
+pub unsafe extern "C" fn hex_crypto_p256_verify(
+    public: *const Header,
+    data: *const Header,
+    sig: *const Header,
+    form: i64,
+) -> bool {
+    let algorithm = if form == 0 {
+        &signature::ECDSA_P256_SHA256_FIXED
+    } else {
+        &signature::ECDSA_P256_SHA256_ASN1
+    };
+    let public = signature::UnparsedPublicKey::new(algorithm, unsafe { content(public) });
+    unsafe { public.verify(content(data), content(sig)).is_ok() }
+}
+
+/// Whether `sig` is the RSA PKCS#1 v1.5 SHA-256 signature of `data` under
+/// the modulus `n` and exponent `e`, big-endian without leading zeros.
+///
+/// # Safety
+///
+/// All four must be live `bytes`.
+#[no_mangle]
+pub unsafe extern "C" fn hex_crypto_rsa_verify(
+    n: *const Header,
+    e: *const Header,
+    data: *const Header,
+    sig: *const Header,
+) -> bool {
+    let key = signature::RsaPublicKeyComponents {
+        n: unsafe { content(n) },
+        e: unsafe { content(e) },
+    };
+    unsafe {
+        key.verify(
+            &signature::RSA_PKCS1_2048_8192_SHA256,
+            content(data),
+            content(sig),
+        )
+        .is_ok()
+    }
+}
+
 /// A seeded generator, as a Hex object.
 #[repr(C)]
 struct SeededObject {
@@ -532,6 +642,96 @@ mod tests {
             let sig = hex_crypto_sign(seed, other);
             assert!(!hex_crypto_verify(public, empty, sig));
             for object in [seed, public, empty, other, sig] {
+                hex_dec(object);
+            }
+        }
+        assert_eq!(live_objects(), live);
+    }
+
+    #[test]
+    fn p256_and_rsa_verify_what_openssl_signed() {
+        // D369: keys and signatures of "hello" from Node's OpenSSL.
+        let _lock = test_lock();
+        let live = live_objects();
+        unsafe {
+            let hello = of(b"hello");
+            let other = of(b"hallo");
+            let secret = of(&unhex(
+                "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b02\
+                 01010420f0e4f891383f20b7ce3244398ac7f51bbd59e16777ed86ebf38c6b6b\
+                 c99f122ca1440342000420afcb8c8fa485634397b685c429dfa96af9ec52a17a\
+                 d6ca0587100f6ad97aca43a3d58f42e9d88e57c1a4e4fceab0cb95882a906592\
+                 2cbadf0e09ad5317c2fc",
+            ));
+            let public = hex_crypto_p256_public(secret);
+            assert_eq!(
+                content(public),
+                unhex(
+                    "0420afcb8c8fa485634397b685c429dfa96af9ec52a17ad6ca0587100f6ad97a\
+                 ca43a3d58f42e9d88e57c1a4e4fceab0cb95882a9065922cbadf0e09ad5317c2\
+                 fc",
+                )
+            );
+            let der = of(&unhex(
+                "30460221009b6500982f64fe3000ecda627a85bd5a2854241de4f437775f06c7\
+                 c9295aa0e1022100a8b41558b53b238f4c3a1bdb911dd0a0f2ef14d7ae4a4232\
+                 a4cc0e68b0985cfd",
+            ));
+            assert!(hex_crypto_p256_verify(public, hello, der, 1));
+            assert!(!hex_crypto_p256_verify(public, other, der, 1));
+            assert!(!hex_crypto_p256_verify(public, hello, der, 0));
+            let mine = hex_crypto_p256_sign(secret, hello);
+            assert_eq!(content(mine).len(), 64);
+            assert!(hex_crypto_p256_verify(public, hello, mine, 0));
+            assert!(!hex_crypto_p256_verify(public, hello, mine, 1));
+
+            let made = hex_crypto_p256_generate();
+            let made_public = hex_crypto_p256_public(made);
+            assert_eq!(content(made_public).len(), 65);
+            assert!(!hex_crypto_p256_verify(made_public, hello, mine, 0));
+            let broken = of(b"no key");
+            let none = hex_crypto_p256_public(broken);
+            assert!(content(none).is_empty());
+
+            let n = of(&unhex(
+                "9db581f5f3af6aa0a2a65eaeea41a2043948c84376e9d52eb1aa882552c60232\
+                 2fc29f2172ff48d44bbfd2c1abc3b2091d49411915789ec3cb4819c77a1b7ecb\
+                 cf3f1843ee1fe59236d725df40870a6ea008faa3e4a65459c2ae1fbeddbfa3d5\
+                 025c8620301aa49a4cac205f61a0ff1a7ce85b697c6c00372eed00c095b802a3\
+                 83061cb2d0ba009420974f7ddaa7fa2619e3396aeb1019b3539f4136e76dda61\
+                 152da8459aa8d68cf6d6161ffce4b58479eea47768a65a7582cf80a34435f17d\
+                 324dfa6927dc534c4b650a6765445de3484e625619bdab5ce8f30ccaf5a7479d\
+                 ae9a6db2608056af018f56bfd3a6a741d9ab6f9c684de876db9411807aca9835",
+            ));
+            let e = of(&[1, 0, 1]);
+            let sig = of(&unhex(
+                "7f3ea50db1264496f565db005a678e62bf054133298c3c96edc05884c7082707\
+                 6a11c9a13e6196b5e72c79acfa88067b1d63f4cb6577875d496e510569622ac2\
+                 4602d2c3c0f5e8d1a189fc83a9b48f64d93918da2f5f7660c09ee3b0209ec7c6\
+                 c21224f48fbf7f17d4105ce1be4983b375d21f95d40c57ca9ed012aeb8d449a9\
+                 c69a7d29775bf9d19b7bc3ee87d7881b65bae13d1d266fff92ecbdb31cf86456\
+                 12e844276fa494d284f0ed97420c97efca5c0b88c0b332f5b5a4d076f242f0a4\
+                 e1b72907eab34d6ace19fea4c7aeaf6bed425d2659da29c8d776ca2e047a2f11\
+                 11f17c50eceb0d6543e968d74eafc7726a4142b855d548b5b52b64429bb26ff0",
+            ));
+            assert!(hex_crypto_rsa_verify(n, e, hello, sig));
+            assert!(!hex_crypto_rsa_verify(n, e, other, sig));
+            assert!(!hex_crypto_rsa_verify(n, e, hello, mine));
+            for object in [
+                hello,
+                other,
+                secret,
+                public,
+                der,
+                mine,
+                made,
+                made_public,
+                broken,
+                none,
+                n,
+                e,
+                sig,
+            ] {
                 hex_dec(object);
             }
         }

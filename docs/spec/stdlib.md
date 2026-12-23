@@ -456,7 +456,8 @@ The remaining modules handle formats, cryptography, databases and the pieces eve
 | `Regex` | `hex/regex` | Like JS `RegExp`, with RE2 semantics: linear time, and a pattern with a backreference or lookaround is an `Error` that says why. `Regex.make(pattern, ~ignoreCase=?, ~multiline=?, ~dotAll=?)`, then `test` and `exec` (with named groups) on the regex, and `match`, `matchAll`, `replace`, `replaceAll` and `split` on the text. One match or all is chosen by the function, not a `g` flag, and matching is always by character, as JS's `u` (D158) |
 | `Markdown` | `hex/markdown` | CommonMark with GitHub's tables, strikethrough, task lists and footnotes, read by pulldown-cmark: `Markdown.parse` gives a `Markdown.t`, an array of blocks to `switch` on, and `Markdown.toHtml` an `Html.t`, with raw HTML escaped unless `~allowHtml=true` and GitHub's ids on headings, also given by `Markdown.slug` (D192; see Markdown below) |
 | `Compress` | `hex/compress` | Like Node `zlib`: `gzip`, `gunzip`, `deflate`, `inflate`, `deflateRaw`, `inflateRaw`, `brotliCompress` and `brotliDecompress` on `bytes`, with `~level`, `~quality` and `~maxOutputLength`; `createGzip` and the others give a stream for a body sent as it is made (`Compressor.write`, `flush` and `end`; `Decompressor.write` and `end`). Errors are `InvalidData`, `UnexpectedEnd` and `TooLarge` (D160) |
-| `Crypto` | `hex/crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `unseal`, Ed25519 `sign` and `verify`, constant-time `equal` (D95, D97) |
+| `Crypto` | `hex/crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `unseal`, Ed25519 `sign` and `verify`, constant-time `equal` (D95, D97). `Crypto.P256` is ECDSA P-256 with SHA-256, and `Crypto.Rsa` checks RSA signatures, each with key types of its own (D369; see Signed tokens below) |
+| `Jwt` | `hex/jwt` | Signed JSON Web Tokens: `Jwt.sign` with ES256 or EdDSA, `Jwt.verify` with those and RS256, and key sets as JWKS (`Jwt.keySet`, `Jwt.parseKeySet`, `Jwt.keySetToJson`) (D369; see Signed tokens below) |
 | `Flag` | `hex/flag` | Command-line parsing into a record via `@deriving(Flag)` |
 | `Test`, `Bench`, `Fuzz` | test files only | Assertions with diffs, subtests, benchmarks, fuzzing and checked examples (section 7) |
 | `Formal` | test files only | Models checked in every state they can reach in a small world: `Formal.verify` tries every action in every reachable state and reports each rule broken with a shortest trace, and `Formal.sample` checks a model too big for that with random runs (section 7, Formal models) |
@@ -596,6 +597,37 @@ let page = doc->Array.map(b =>
 - **Depth:** `parse` reads any nesting, but `toHtml` goes one call deeper on the task's stack for each block inside another: about 1,800 levels of quotes or lists render, and 2,000 overflow the stack, which panics the task that renders. Text from users is best rendered in a task of its own, with `Task.isolate`.
 - **Heading ids (D192 (c)):** `Markdown.slug(text)` gives the id GitHub would, as its `github-slugger` does: lower case, every character that is not a letter, a digit, a space, `-` or `_` dropped, and each space a `-`, so `Markdown.slug("6. Data, security and tooling")` is `"6-data-security-and-tooling"`. A heading's id is the slug of its text without the markup (the text of its `Text` and `Code`, and the `alt` of an image). Ids are unique within the text given to `parse`: a later heading with the same slug gets `-1`, the next `-2`, skipping an id already taken, so a part cut from a document keeps the ids it has in the whole.
 - **Not here:** writing a `Markdown.t` back as Markdown text, and the place in the source of each block. Places can come later as an optional field, which code that builds a block need not write.
+
+### Signed tokens
+
+`Jwt` makes and checks signed JSON Web Tokens (RFC 7519), over `Json` and `Crypto` (D369).
+
+```rescript
+@deriving(Json)
+type session = {sub: string, role: string}
+
+let keys = Jwt.keySet([("2026-12", Jwt.VerifyEs256(pair.publicKey))])
+let token = Jwt.sign(
+  {sub: "user_1", role: "admin"},
+  ~key=Jwt.SignEs256(pair.privateKey),
+  ~kid="2026-12",
+  ~issuer="https://example.com",
+  ~audience="api",
+  ~expiresAt=Date.fromTime(Date.now() + 900000),
+)
+let read: result<session, Jwt.jwtError> =
+  Jwt.verify(token, ~keys, ~issuer="https://example.com", ~audience="api")
+```
+
+- **The key decides the algorithm.** A signing key is `SignEs256` or `SignEdDsa`, and a verifying key `VerifyEs256`, `VerifyEdDsa` or `VerifyRs256`. The `alg` of a token must be the one of its key, so `none` and a swap of algorithms are `WrongAlgorithm`. There is no HS256, and no signing with RSA.
+- **The key is found by `kid`.** `sign` always writes one. A token with a `kid` that is not in the set is `UnknownKey`; one without a `kid` is taken only by a set of exactly one key. `jwk`, `jku` and `x5u` in a header are never read, and a header with `crit` is refused.
+- **What is checked:** the signature first; then `iss` is `~issuer`, `aud` is or holds `~audience`, `exp` is there and has not passed, and `nbf`, when there, has. There is no leeway. The issuer and the audience are required arguments, so neither can be forgotten.
+- **The claims** are the type the result is used as: a `Json.t`, a `Map.t<string, Json.t>` or a type with `@deriving(Json)`. `sign` writes `iss`, `aud`, `iat` and `exp` over claims of the same name.
+- **One form:** the parts of a token are base64url with no padding or whitespace, and nothing else is read.
+- **Key sets:** `Jwt.parseKeySet(text)` reads a JWKS, leaving out the keys it cannot use, as RFC 7517 asks, and `Jwt.keySetToJson(keys)` writes one. `Jwt` fetches nothing: a program gets the text with `Http.fetch` and decides how long to keep it.
+- **Errors** are `Malformed`, `UnknownKey`, `WrongAlgorithm`, `BadSignature`, `Expired`, `NotYetValid`, `WrongIssuer`, `WrongAudience` and `InvalidClaims`.
+
+Below it, `Crypto.P256` has `keyPair`, `sign` (r and s, 64 bytes), `verify`, `verifyDer` (the DER form, as passkeys send it), and `publicKey` and `privateKey` with their `Bytes` (an uncompressed point of 65 bytes, and PKCS#8). `Crypto.Rsa` has `publicKey(~n, ~e)`, for 2048 to 8192 bits, `publicKeyParts` and `verify`, PKCS#1 v1.5 with SHA-256; it makes no keys and no signatures.
 
 ### Databases
 
@@ -790,7 +822,7 @@ Every io module also ships test overrides that replace the real implementation f
 | `Time.withFixed(t, f)` | Clock and sleeps | Frozen time that tests advance by hand with `Time.advance`; a sleep lets its time pass at once, and `Task.timeout` keeps to that clock (D165) |
 | `Env.withVars(vars, f)` | Environment | A fixed set of variables, in place of the real ones |
 | `Log.collect(f)` | Log output | The result plus every log entry, as `Log.entry` (level, message, fields) |
-| `Crypto.withSeed(n, f)` | Secure random | Repeatable random values |
+| `Crypto.withSeed(n, f)` | Secure random | Repeatable random values, but for the keys and signatures of `Crypto.P256`, which always come from the system (D369) |
 
 ```rescript
 // Cleanup.test.hex

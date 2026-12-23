@@ -1,0 +1,509 @@
+// Jwt (stdlib §6, D369): signed JSON Web Tokens (RFC 7519) and key sets
+// (JWKS, RFC 7517), over `Json`, base64url and `Crypto`.
+//
+// The key decides the algorithm, never the token: `alg` in the header must
+// be the one of the key found, so `none`, or RS256 where an ES256 key is
+// kept, is refused. A key or an address in the header (`jwk`, `jku`,
+// `x5u`) is not read.
+
+/***
+Signed JSON Web Tokens: `Jwt.sign` makes one with ES256 or EdDSA, and
+`Jwt.verify` checks one with ES256, EdDSA or RS256 against a set of public
+keys, its issuer, its audience and its times. A key set is read from a
+JWKS, the text many sign-in providers publish, and written as one.
+
+## Examples
+
+```hex
+let pair = Crypto.P256.keyPair()
+let token = Jwt.sign(
+  Json.object([("sub", Json.string("user_1"))]),
+  ~key=Jwt.SignEs256(pair.privateKey),
+  ~kid="k1",
+  ~issuer="https://example.com",
+  ~audience="api",
+  ~expiresAt=Date.fromTime(Date.now() + 900000),
+)
+let keys = Jwt.keySet([("k1", Jwt.VerifyEs256(pair.publicKey))])
+let claims: result<Map.t<string, Json.t>, Jwt.jwtError> =
+  Jwt.verify(token, ~keys, ~issuer="https://example.com", ~audience="api")
+claims->Result.map(c => c->Map.get("sub")) == Ok(Some(Json.string("user_1")))
+```
+*/
+
+/**
+Why `verify` refused a token, or `parseKeySet` a text. `Malformed` is a text of the wrong form, `UnknownKey` a `kid` that is not in the set (`None` when the token has none and the set does not hold exactly one key), and `WrongAlgorithm` an `alg` that is not the one of the key. `InvalidClaims` is a good token whose claims are not of the type asked for.
+*/
+pub type jwtError =
+  | Malformed(string)
+  | UnknownKey(option<string>)
+  | WrongAlgorithm(string)
+  | BadSignature
+  | Expired
+  | NotYetValid
+  | WrongIssuer
+  | WrongAudience
+  | InvalidClaims(Json.decodeError)
+
+/**
+`message(e)` returns the message for the error.
+
+## Examples
+
+```hex
+Jwt.message(Jwt.Expired) == "the token has expired"
+Jwt.message(Jwt.UnknownKey(Some("k9"))) == "no key has the id \"k9\""
+`${Jwt.BadSignature}` == "the signature of the token is wrong"
+```
+*/
+pub let message = (e: jwtError): string =>
+  switch e {
+  | Malformed(m) => m
+  | UnknownKey(Some(kid)) => `no key has the id ${Json.print(Json.string(kid))}`
+  | UnknownKey(None) =>
+    "the token names no key, and the set does not hold exactly one"
+  | WrongAlgorithm(alg) =>
+    `the algorithm ${Json.print(Json.string(alg))} is not the one of the key`
+  | BadSignature => "the signature of the token is wrong"
+  | Expired => "the token has expired"
+  | NotYetValid => "the token is not valid yet"
+  | WrongIssuer => "the token is from another issuer"
+  | WrongAudience => "the token is for another audience"
+  | InvalidClaims(e) => `the claims of the token: ${e}`
+  }
+
+impl Show for jwtError = {
+  let show = e => message(e)
+}
+
+/**
+A private key that signs tokens, and with it the algorithm: ES256 or EdDSA.
+*/
+pub type signingKey =
+  | SignEs256(Crypto.P256.privateKey)
+  | SignEdDsa(Crypto.privateKey)
+
+/**
+A public key that checks tokens, and with it the algorithm: ES256, EdDSA or
+RS256.
+*/
+pub type verifyingKey =
+  | VerifyEs256(Crypto.P256.publicKey)
+  | VerifyEdDsa(Crypto.publicKey)
+  | VerifyRs256(Crypto.Rsa.publicKey)
+
+type entry = {kid: option<string>, key: verifyingKey}
+
+/**
+The public keys a token may be signed with, each with its id (`keySet`, `parseKeySet`).
+*/
+pub opaque type keySet = KeySet(array<entry>)
+
+impl Show for keySet = {
+  let show = set =>
+    switch set {
+    | KeySet(entries) => `<${Array.length(entries)} JWT keys>`
+    }
+}
+
+/**
+`keySet(keys)` returns the set of `keys`, each a pair of its id (`kid`) and the key. While a key is replaced, the set holds the old and the new one.
+
+## Examples
+
+```hex
+let pair = Crypto.P256.keyPair()
+let keys = Jwt.keySet([("k1", Jwt.VerifyEs256(pair.publicKey))])
+`${keys}` == "<1 JWT keys>"
+```
+*/
+pub let keySet = (keys: array<(string, verifyingKey)>): keySet =>
+  KeySet(keys->Array.map(pair => {
+    let (kid, key) = pair
+    {kid: Some(kid), key}
+  }))
+
+type members = Map.t<string, Json.t>
+
+let encode = (b: bytes): string =>
+  Bytes.toBase64(b, ~alphabet=Bytes.Base64Url, ~omitPadding=true)
+
+// The bytes of base64url without padding. `Bytes.fromBase64` also takes
+// padding and whitespace; a JWT has neither (RFC 7515 §2), so that a token
+// has one form only.
+let decode = (text: string): option<bytes> =>
+  switch Bytes.fromBase64(text, ~alphabet=Bytes.Base64Url) {
+  | Ok(b) => if encode(b) == text { Some(b) } else { None }
+  | Error(_) => None
+  }
+
+let textOf = (json: Json.t): option<string> => {
+  let read: result<string, Json.decodeError> = Json.fromJson(json)
+  switch read {
+  | Ok(text) => Some(text)
+  | Error(_) => None
+  }
+}
+
+let textIn = (object: members, name: string): option<string> =>
+  object->Map.get(name)->Option.flatMap(textOf)
+
+let bytesIn = (object: members, name: string): option<bytes> =>
+  textIn(object, name)->Option.flatMap(decode)
+
+// The JSON of one part of a token.
+let partJson = (part: string, name: string): result<Json.t, jwtError> => {
+  let Some(raw) = decode(part) else {
+    return Error(Malformed(`the ${name} of the token is not base64url`))
+  }
+  let Ok(text) = Bytes.toString(raw) else {
+    return Error(Malformed(`the ${name} of the token is not UTF-8`))
+  }
+  switch Json.parse(text) {
+  | Ok(json) => Ok(json)
+  | Error(_) => Error(Malformed(`the ${name} of the token is not JSON`))
+  }
+}
+
+let objectOf = (json: Json.t, name: string): result<members, jwtError> => {
+  let read: result<members, Json.decodeError> = Json.fromJson(json)
+  switch read {
+  | Ok(object) => Ok(object)
+  | Error(_) => Error(Malformed(`the ${name} of the token is not an object`))
+  }
+}
+
+let algorithmOf = (key: verifyingKey): string =>
+  switch key {
+  | VerifyEs256(_) => "ES256"
+  | VerifyEdDsa(_) => "EdDSA"
+  | VerifyRs256(_) => "RS256"
+  }
+
+let isSigned = (key: verifyingKey, data: bytes, signature: bytes): bool =>
+  switch key {
+  | VerifyEs256(k) => Crypto.P256.verify(k, data, signature)
+  | VerifyEdDsa(k) => Crypto.verify(k, data, signature)
+  | VerifyRs256(k) => Crypto.Rsa.verify(k, data, signature)
+  }
+
+/**
+`sign(claims, ~key, ~kid, ~issuer, ~audience, ~expiresAt)` returns a token with `claims`, signed with `key`. `kid` is the id of the key in the set of whoever verifies. `iss`, `aud`, `exp` and `iat` (now) are written from the arguments and the clock, over claims of the same name. Panics when `claims` is not a JSON object.
+
+## Examples
+
+```hex
+let pair = Crypto.ed25519KeyPair()
+let sign = (claims: Json.t) =>
+  Jwt.sign(
+    claims,
+    ~key=Jwt.SignEdDsa(pair.privateKey),
+    ~kid="k1",
+    ~issuer="me",
+    ~audience="you",
+    ~expiresAt=Date.fromTime(Date.now() + 60000),
+  )
+sign(Json.object([]))->String.split(".")->Array.length == 3
+Task.isolate(() => sign(Json.int(1))) == Error({
+  message: "the claims of a token must be a JSON object",
+})
+```
+*/
+pub let sign = (
+  claims: 'a,
+  ~key: signingKey,
+  ~kid: string,
+  ~issuer: string,
+  ~audience: string,
+  ~expiresAt: Date.t,
+): string where 'a: Json.Codec => {
+  let read: result<members, Json.decodeError> = Json.fromJson(
+    Json.toJson(claims),
+  )
+  let mut payload = switch read {
+  | Ok(object) => object
+  | Error(_) => panic("the claims of a token must be a JSON object")
+  }
+  payload->Map.set("iss", Json.string(issuer))
+  payload->Map.set("aud", Json.string(audience))
+  payload->Map.set("iat", Json.int(Date.now() / 1000))
+  payload->Map.set("exp", Json.int(Date.getTime(expiresAt) / 1000))
+  let alg = switch key {
+  | SignEs256(_) => "ES256"
+  | SignEdDsa(_) => "EdDSA"
+  }
+  let header = Json.object(
+    [
+      ("alg", Json.string(alg)),
+      ("typ", Json.string("JWT")),
+      ("kid", Json.string(kid)),
+    ],
+  )
+  let part = (json: Json.t): string =>
+    encode(Bytes.fromString(Json.print(json)))
+  let signed = `${part(header)}.${part(Json.toJson(payload))}`
+  let data = Bytes.fromString(signed)
+  let signature = switch key {
+  | SignEs256(k) => Crypto.P256.sign(k, data)
+  | SignEdDsa(k) => Crypto.sign(k, data)
+  }
+  `${signed}.${encode(signature)}`
+}
+
+// The key for a token whose header has `kid` and `alg`. An id may belong
+// to several keys of different algorithms (RFC 7517 §4.5).
+let keyFor = (
+  entries: array<entry>,
+  kid: option<string>,
+  alg: string,
+): result<verifyingKey, jwtError> => {
+  let named = switch kid {
+  | Some(_) => entries->Array.filter(e => e.kid == kid)
+  | None => if Array.length(entries) == 1 { entries } else { [] }
+  }
+  if Array.length(named) == 0 { return Error(UnknownKey(kid)) }
+  switch named->Array.find(e => algorithmOf(e.key) == alg) {
+  | Some(e) => Ok(e.key)
+  | None => Error(WrongAlgorithm(alg))
+  }
+}
+
+// A time claim, in seconds; a fraction is allowed (RFC 7519 §2).
+let timeIn = (claims: members, name: string): result<option<float>, jwtError> =>
+  switch claims->Map.get(name) {
+  | None => Ok(None)
+  | Some(json) => {
+    let read: result<float, Json.decodeError> = Json.fromJson(json)
+    switch read {
+    | Ok(seconds) => Ok(Some(seconds))
+    | Error(_) => Error(Malformed(`the claim ${name} is not a number`))
+    }
+  }
+  }
+
+// Whether `aud`, one text or an array of them, names `audience`.
+let isFor = (claims: members, audience: string): bool =>
+  switch claims->Map.get("aud") {
+  | None => false
+  | Some(json) => {
+    let many: result<array<string>, Json.decodeError> = Json.fromJson(json)
+    switch many {
+    | Ok(names) => names->Array.includes(audience)
+    | Error(_) => textOf(json) == Some(audience)
+    }
+  }
+  }
+
+/**
+`verify(token, ~keys, ~issuer, ~audience)` returns the claims of `token` as the type the result is used as: a `Json.t`, or one with `@deriving(Json)`. The signature must be right for the key of the set that the token names, `iss` must be `issuer`, `aud` must be or hold `audience`, `exp` must be there and not have passed, and `nbf`, when it is there, must have. Nothing in a token is to be believed before this.
+
+## Examples
+
+```hex
+@deriving(Json)
+type session = {sub: string}
+let pair = Crypto.P256.keyPair()
+let keys = Jwt.keySet([("k1", Jwt.VerifyEs256(pair.publicKey))])
+let token = Jwt.sign(
+  {sub: "user_1"},
+  ~key=Jwt.SignEs256(pair.privateKey),
+  ~kid="k1",
+  ~issuer="me",
+  ~audience="api",
+  ~expiresAt=Date.fromTime(Date.now() + 60000),
+)
+let read: result<session, Jwt.jwtError> =
+  Jwt.verify(token, ~keys, ~issuer="me", ~audience="api")
+read == Ok({sub: "user_1"})
+let other: result<session, Jwt.jwtError> =
+  Jwt.verify(token, ~keys, ~issuer="me", ~audience="web")
+other == Error(Jwt.WrongAudience)
+```
+*/
+pub let verify = (
+  token: string,
+  ~keys: keySet,
+  ~issuer: string,
+  ~audience: string,
+): result<'a, jwtError> where 'a: Json.Codec => {
+  let KeySet(entries) = keys
+  let parts = token->String.split(".")
+  let [first, second, third] = parts else {
+    return Error(Malformed("a token is three parts with a dot between them"))
+  }
+  let header = objectOf(partJson(first, "header")?, "header")?
+  if header->Map.get("crit") != None {
+    return Error(
+      Malformed("the token has critical headers, which are not known"),
+    )
+  }
+  let Some(alg) = textIn(header, "alg") else {
+    return Error(Malformed("the header of the token has no algorithm"))
+  }
+  let kid = switch header->Map.get("kid") {
+  | None => None
+  | Some(json) =>
+    switch textOf(json) {
+    | Some(kid) => Some(kid)
+    | None => return Error(Malformed("the key id of the token is not a text"))
+    }
+  }
+  let key = keyFor(entries, kid, alg)?
+  let Some(signature) = decode(third) else {
+    return Error(Malformed("the signature of the token is not base64url"))
+  }
+  if !isSigned(key, Bytes.fromString(`${first}.${second}`), signature) {
+    return Error(BadSignature)
+  }
+
+  let payload = partJson(second, "payload")?
+  let claims = objectOf(payload, "payload")?
+  if textIn(claims, "iss") != Some(issuer) { return Error(WrongIssuer) }
+  if !isFor(claims, audience) { return Error(WrongAudience) }
+  let now = Int.toFloat(Date.now()) / 1000.0
+  let Some(exp) = timeIn(claims, "exp")? else {
+    return Error(Malformed("the token has no expiry"))
+  }
+  if now >= exp { return Error(Expired) }
+  switch timeIn(claims, "nbf")? {
+  | Some(nbf) if now < nbf => return Error(NotYetValid)
+  | _ => ()
+  }
+  let read: result<'a, Json.decodeError> = Json.fromJson(payload)
+  read->Result.mapError(e => InvalidClaims(e))
+}
+
+// The key in one JWK, or `None` for one that is not for checking tokens
+// with an algorithm of this module, or that is broken.
+let keyOf = (jwk: members): option<verifyingKey> => {
+  let isAlgorithm = (name: string): bool =>
+    switch jwk->Map.get("alg") {
+    | None => true
+    | Some(json) => textOf(json) == Some(name)
+    }
+  let forSigning = switch jwk->Map.get("use") {
+  | None => true
+  | Some(json) => textOf(json) == Some("sig")
+  }
+  if !forSigning { return None }
+  switch (textIn(jwk, "kty"), textIn(jwk, "crv")) {
+  | (Some("EC"), Some("P-256")) if isAlgorithm("ES256") => {
+    let Some(x) = bytesIn(jwk, "x") else { return None }
+    let Some(y) = bytesIn(jwk, "y") else { return None }
+    if Bytes.length(x) != 32 || Bytes.length(y) != 32 { return None }
+    let mut point = Bytes.alloc(0)
+    point->Bytes.push(4)
+    point->Bytes.append(x)
+    point->Bytes.append(y)
+    switch Crypto.P256.publicKey(point) {
+    | Ok(k) => Some(VerifyEs256(k))
+    | Error(_) => None
+    }
+  }
+  | (Some("OKP"), Some("Ed25519")) if isAlgorithm("EdDSA") => {
+    let Some(x) = bytesIn(jwk, "x") else { return None }
+    switch Crypto.ed25519PublicKey(x) {
+    | Ok(k) => Some(VerifyEdDsa(k))
+    | Error(_) => None
+    }
+  }
+  | (Some("RSA"), _) if isAlgorithm("RS256") => {
+    let Some(n) = bytesIn(jwk, "n") else { return None }
+    let Some(e) = bytesIn(jwk, "e") else { return None }
+    switch Crypto.Rsa.publicKey(~n, ~e) {
+    | Ok(k) => Some(VerifyRs256(k))
+    | Error(_) => None
+    }
+  }
+  | _ => None
+  }
+}
+
+/**
+`parseKeySet(text)` returns the keys of a JWKS, such as the one a sign-in provider publishes, or `Malformed`. A key of another kind or algorithm, for encryption, or broken is left out, as RFC 7517 asks, so a provider may add one. Fetching the text, and again when a `kid` is unknown, is up to the program.
+
+## Examples
+
+```hex
+let text = "{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"a\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"},{\"kty\":\"oct\",\"k\":\"AA\"}]}"
+Jwt.parseKeySet(text)->Result.map(keys => `${keys}`) == Ok("<1 JWT keys>")
+Jwt.parseKeySet("[]")->Result.isError == true
+```
+*/
+pub let parseKeySet = (text: string): result<keySet, jwtError> => {
+  let Ok(json) = Json.parse(text) else {
+    return Error(Malformed("the key set is not JSON"))
+  }
+  let read: result<members, Json.decodeError> = Json.fromJson(json)
+  let Ok(object) = read else {
+    return Error(Malformed("the key set is not an object"))
+  }
+  let Some(list) = object->Map.get("keys") else {
+    return Error(Malformed("the key set has no keys"))
+  }
+  let items: result<array<Json.t>, Json.decodeError> = Json.fromJson(list)
+  let Ok(jwks) = items else {
+    return Error(Malformed("the keys of the key set are not an array"))
+  }
+  let mut entries = []
+  for item in jwks {
+    let one: result<members, Json.decodeError> = Json.fromJson(item)
+    switch one {
+    | Ok(jwk) =>
+      switch keyOf(jwk) {
+      | Some(key) => entries->Array.push({kid: textIn(jwk, "kid"), key})
+      | None => ()
+      }
+    | Error(_) => ()
+    }
+  }
+  Ok(KeySet(entries))
+}
+
+/**
+`keySetToJson(keys)` returns the set as a JWKS, to publish for whoever verifies. It holds public keys only.
+
+## Examples
+
+```hex
+let pair = Crypto.P256.keyPair()
+let keys = Jwt.keySet([("k1", Jwt.VerifyEs256(pair.publicKey))])
+let text = Json.print(Jwt.keySetToJson(keys))
+text->String.includes("\"kid\":\"k1\"") == true
+Jwt.parseKeySet(text)->Result.map(keys => `${keys}`) == Ok("<1 JWT keys>")
+```
+*/
+pub let keySetToJson = (keys: keySet): Json.t => {
+  let KeySet(entries) = keys
+  let jwk = (e: entry): Json.t => {
+    let text = (b: bytes): Json.t => Json.string(encode(b))
+    let mut fields = switch e.key {
+    | VerifyEs256(k) => {
+      let point = Crypto.P256.publicKeyBytes(k)
+      [
+        ("kty", Json.string("EC")),
+        ("crv", Json.string("P-256")),
+        ("x", text(Bytes.slice(point, 1, 33))),
+        ("y", text(Bytes.slice(point, 33, 65))),
+      ]
+    }
+    | VerifyEdDsa(k) => [
+      ("kty", Json.string("OKP")),
+      ("crv", Json.string("Ed25519")),
+      ("x", text(Crypto.publicKeyBytes(k))),
+    ]
+    | VerifyRs256(k) => {
+      let (n, e) = Crypto.Rsa.publicKeyParts(k)
+      [("kty", Json.string("RSA")), ("n", text(n)), ("e", text(e))]
+    }
+    }
+    switch e.kid {
+    | Some(kid) => fields->Array.push(("kid", Json.string(kid)))
+    | None => ()
+    }
+    fields->Array.push(("alg", Json.string(algorithmOf(e.key))))
+    fields->Array.push(("use", Json.string("sig")))
+    Json.object(fields)
+  }
+  Json.object([("keys", Json.array(entries, jwk))])
+}
