@@ -32,7 +32,7 @@ tanpa async/await. Compiler, runtime dan tooling ditulis di Rust.
 - Database dipilih di kode, bukan di `hex.toml`: `Postgres.connect` dan
   `Sqlite.connect`, `Sql.t<'d>`, skema dan `Query.migrate` (D140).
 
-## Milestone: M1–M7 selesai; berikutnya belum dimulai
+## Milestone: M1–M7 selesai; rilis v0.1 berjalan
 M1 (bahasa inti), M2 (server), M3 (cepat), M4 (ekosistem), M5 (web
 lengkap) dan M6 (bertipe dari SQL sampai HTML) selesai di macOS dan
 Linux (T56a, T79, T96, T116, T146, T186).
@@ -62,8 +62,9 @@ keputusannya di `docs/decisions/m7.md`. Cek akhir fase tanpa regresi
 dan Rust di mesin tenang (T436), dan penerbitan ekstensi editor (T439 dan
 pengajuan T441), yang pindah ke REL21 di rencana rilis (D369).
 
-Berikutnya, keduanya masih draf dan belum disetujui: rilis publik v0.1
-(`docs/plan-release.md`) dan M8, UI lintas-target (`docs/plan-m8.md`).
+Berikutnya: rilis publik v0.1 (`docs/plan-release.md`, disetujui
+2026-12-23, tugas berawalan `REL`). M8, UI lintas-target
+(`docs/plan-m8.md`), masih draf dan belum disetujui.
 Sisa M6 (B12, B13, sisa B6, dua kegagalan yang belum ditelusuri) tetap di
 "Perbaikan di luar fase" `docs/plan-m6.md`. Windows (T142–T144) ditunda
 di semua milestone (D113).

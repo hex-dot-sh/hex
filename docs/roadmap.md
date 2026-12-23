@@ -112,7 +112,7 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
 - Test tingkat pohon untuk `Ui` tanpa jendela (`App.test`, D188)
 
 ## Setelahnya
-- Rilis publik v0.1 (`docs/plan-release.md`, draf, belum disetujui;
+- Rilis publik v0.1 (`docs/plan-release.md`, disetujui 2026-12-23;
   D315): rilis pertama, sesudah M7 dan tanpa binary pratinjau (yang
   ditulis di M2 di atas tidak pernah terjadi). Repo dibuka di GitHub,
   binary macOS dan Linux dibangun CI di sana; dipasang dengan skrip

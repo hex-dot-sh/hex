@@ -37,7 +37,7 @@ Angka akhir M6 (`docs/bench/m6.md`, Apple M3 Pro):
 Angka akhir M5 ada di `docs/bench/m5.md`. Angka M7 baru diukur per tugas
 (`docs/bench/m7.md`); tabel akhirnya menunggu mesin yang tenang.
 Berikutnya rilis publik v0.1 (`docs/plan-release.md`) dan M8
-(`docs/plan-m8.md`), keduanya masih draf.
+(`docs/plan-m8.md`, masih draf).
 
 Yang ada sekarang:
 - **Bahasa (M1):** sintaks reference §1–9, type checker dengan inferensi,
@@ -316,7 +316,7 @@ Cara mengerjakan dukungan editor ada di `editors/README.md`.
 - `docs/plan-m5.md`   daftar tugas M5
 - `docs/plan-m6.md`   daftar tugas M6
 - `docs/plan-m7.md`   daftar tugas M7
-- `docs/plan-release.md` rencana rilis publik v0.1 (draf)
+- `docs/plan-release.md` rencana rilis publik v0.1
 - `docs/bench/m2.md`  benchmark pertama, Hex lawan Go
 - `docs/bench/m3.md`  suite benchmark M3, angka akhir dan usulan target
 - `docs/bench/m4.md`  perubahan angka selama M4
