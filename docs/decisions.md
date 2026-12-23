@@ -207,6 +207,7 @@ Masih di sini (2026-11-14):
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 | D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
 | D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
+| D371 | diputuskan, belum dibuat | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
 | D373 | diputuskan | Damaera 2026-12-23, sesuai usulan, dibuat; tipe record yang ditebak dari nama field: hanya tipe yang bisa ditulis di file itu yang menjadi calon, dan tipe file itu sendiri didahulukan |
 
 ---
@@ -14279,9 +14280,64 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
     tanda tangan yang benar untuknya.
 - **Status:** diputuskan; dan dibuat.
 
+## [2026-12-23] D371. Turso menjadi paket GitHub, bukan modul bawaan
+- **Konteks:** `hex/turso` (D198, D201, D334) ada di runtime setiap
+  instalasi, padahal Turso masih beta. Tanpa `turso_core` dan
+  `turso_sync_engine`, pohon dependency `hex-runtime` turun dari 223 ke
+  sekitar 99 crate. Paket native dari git baru dites dengan repo lokal dan
+  crate satu fungsi; belum ada paket besar yang dipasang dari GitHub.
+- **Pertanyaan 1: letak Turso.**
+  - (a) Paket sendiri di repo GitHub, dipasang dengan `hex add`.
+  - (b) Tetap modul bawaan.
+  - **Usulan:** (a).
+- **Pertanyaan 2: dialek.** `Query` dan `schema` di compiler hanya mengenal
+  dialek modul bawaan.
+  - (a) Paket memakai dialek `Sqlite` (`Turso.t` = `Sqlite.t`), dan skema
+    ditulis dengan `Sqlite.schema`. Compiler tidak berubah, tetapi tipe
+    database Turso dan SQLite tidak lagi dibedakan.
+  - (b) Cara bagi paket untuk menyatakan dialeknya sendiri: fitur bahasa
+    baru, di luar spec.
+  - **Usulan:** (a).
+- **Pertanyaan 3: `hex db`.** Ia membuka file Turso lewat `Turso.connect`.
+  - (a) Dilepas dulu; migrasi lewat `Query.migrate` saat program mulai.
+    `hex db generate` tetap jalan, karena SQL-nya SQL SQLite.
+  - (b) `hex db` memuat driver dari paket.
+  - **Usulan:** (a).
+- **Akibat:** `Tls.context` tidak bisa diterima crate native di luar
+  runtime, jadi `Turso.Writer` menerima sertifikat dan kunci sebagai PEM.
+  Paket dari git dibuild dari sumber, jadi pemakainya butuh Rust.
+  Penerimaan M7 (T436) memakai paket ini.
+- **Urutan:** (1) paket lokal: linking (`ring` dan `rustls` ada di runtime
+  dan di paket), `Query` dan replikasi, dengan kedua backend, di macOS dan
+  Linux; (2) repo GitHub bertag `v0.1.0` dan `hex add` dari cache kosong;
+  (3) baru Turso dihapus dari stdlib, compiler, `hex db` dan runtime, dan
+  spec diperbarui. Kalau (1) gagal, stdlib tidak berubah.
+- **Keputusan:** (a) untuk ketiganya (Damaera, 2026-12-23).
+- **Hasil percobaan lokal (2026-12-23, `~/Code/hex-turso`):**
+  - macOS arm64 dan Linux arm64, Cranelift dan LLVM: program driver,
+    transaksi serentak, `Query`, penulis dengan TLS dan replica dari
+    `package.rs` dan `db.rs` jalan lewat paket. x86-64 belum diuji.
+  - Di Linux paket baru bisa di-link sesudah Turso dilepas dari runtime
+    (diuji di salinan): `turso_core` mengekspor simbol C yang bentrok kalau
+    ada dua. `ring` dan `rustls` tidak bentrok. Jadi langkah (3) harus
+    terjadi sebelum paket bisa dipakai di Linux.
+  - Di Linux, dalam container yang sibuk, `a_writer_that_stops_sends_what_
+    is_left` dan `reads_go_on_while_the_replica_applies` melewati batas
+    waktunya: versi bawaan 3 dari 3 kali, paket 2 dari 3. Satu
+    `SQLITE_BUSY` di program driver (LLVM) tidak terulang: 0 dari 40 kali di
+    kedua versi. Versi bawaan sekali gagal di `a_writer_killed_goes_on`
+    dengan `SQLITE_CORRUPT` ("WAL has committed frames but logical log
+    header is missing"); belum ditelusuri.
+  - Pemindai `#[export]` di `native.rs` membaca literal `b'"'` sebagai awal
+    string dan melewatkan export sesudahnya tanpa error. Paket memakai
+    `b'\x22'`.
+  - Paket tidak bisa membaca `Duration.t`, jadi `waitFor` menerima `~ms`.
+  - Modul paket ada di bawah nama paketnya: `Turso.Turso.connect`. Bentuk
+    akhirnya masih terbuka.
+- **Status:** diputuskan; langkah (1) selesai, (2) dan (3) belum.
+
 ## [2026-12-23] D373. Calon tipe untuk record yang ditebak dari nama field
-- **Nomor:** D371 (Turso) dan D372 (tombol Run) dipakai pekerjaan lain
-  yang belum ada di `main`.
+- **Nomor:** D372 (tombol Run) dipakai branch `learn`.
 - **Konteks:** spec §7 hanya menulis "The type is inferred from the fields
   used; annotate when two types share field names". Tipe mana yang boleh
   menjadi calon tidak disebut. Checker memakai semua record yang sudah
