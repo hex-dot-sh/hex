@@ -194,6 +194,21 @@ dirinya; tidak ada jalur pencarian baru.
   `scripts/release-check.sh` membaca `otool -L` dan menolak jalur di
   luar `/usr/lib` dan `/System`; dijalankan untuk arm64 dan x86-64.
   `bench/check.sh --stats-only` tidak berubah.
+  - **Catatan hasil (2026-12-24), arm64 selesai:** hanya zstd yang di
+    luar sistem, dari LLVM Homebrew; `llvm-sys` selalu menautnya dinamis.
+    `build.rs` di `hex-cli` memasukkan `libzstd.a` dari paket Homebrew
+    yang sama (`HEX_ZSTD_STATIC` menunjuk yang lain) dan membuang pustaka
+    dinamis yang tidak terpakai, jadi `libxml2` dan `libiconv` juga
+    hilang dari daftar. Test di `tests/cli.rs`: `hex` lolos
+    `scripts/release-check.sh`, dan program dengan pustaka lain ditolak.
+  - **Belum, sebab itu belum dicentang:** x86-64. Mesin ini tidak punya
+    LLVM 19 untuk x86-64; skrip yang sama dijalankan di runner macOS
+    x86-64 (REL9).
+  - **Untuk REL5:** LLVM dan zstd Homebrew dibangun untuk macOS mesin ini
+    (26 dan 15), sedangkan `hex` menyebut macOS 11 sebagai yang tertua.
+    Tidak ditemukan simbol yang hanya ada di macOS baru, tetapi `hex`
+    belum dijalankan di macOS lama. Versi tertua yang didukung ditulis
+    sesudah dicoba di sana.
 - [ ] **REL3: `hex` Linux yang bisa dipindah.** Percobaan dulu: glibc
   dengan dasar lama (build di image distro lama) lawan musl statis,
   dengan LLVM 19; hasilnya menjadi keputusan. Test:
@@ -340,6 +355,12 @@ dirinya; tidak ada jalur pencarian baru.
   aurelle`, satu halaman yang memakai satu komponennya di-build dan
   dijalankan; menerbitkan ulang versi yang sama dengan isi lain gagal
   dengan pesan yang jelas.
+  - **Perhatian (2026-12-24):** arsip memuat waktu ubah dan pemilik tiap
+    file. Di satu checkout, menerbitkan ulang sekarang memberi checksum
+    yang sama (dulu tidak, kalau detiknya berbeda), tetapi checkout baru
+    memberi waktu baru, jadi isi yang sama tetap ditolak sebagai isi
+    berbeda. Kalau skrip ini jalan di CI, arsipnya harus dibuat tanpa
+    waktu dan pemilik lebih dulu.
 
 ### F6. Situs (sesudah REL0, REL11 dan REL16)
 
