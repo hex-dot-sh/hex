@@ -172,6 +172,16 @@ pub fn publish(
         let _ = std::fs::remove_dir_all(&toml_stage);
         std::fs::create_dir_all(&toml_stage)
             .and_then(|()| std::fs::write(toml_stage.join("hex.toml"), written))
+            .and_then(|()| {
+                // The archive holds the time of each file, so one of its
+                // own would give the same package another checksum a
+                // second later.
+                let source = std::fs::metadata(dir.join("hex.toml"))?.modified()?;
+                let staged = std::fs::File::options()
+                    .write(true)
+                    .open(toml_stage.join("hex.toml"))?;
+                staged.set_modified(source)
+            })
             .map_err(|e| format!("cannot write `{}`: {e}", toml_stage.display()))?;
         files.retain(|rel| rel != "hex.toml");
         stages.push((toml_stage.as_path(), toml_added.as_slice()));
@@ -2058,13 +2068,23 @@ fn tar_create(
         .status()
         .map_err(|e| format!("cannot run `tar`: {e}"))?;
     if status.success() {
-        Ok(())
+        clear_gzip_time(archive).map_err(|e| format!("cannot write `{}`: {e}", archive.display()))
     } else {
         Err(format!(
             "cannot archive `{}`: tar exited with {status}",
             package.display()
         ))
     }
+}
+
+/// Zeroes the time in the header of a gzip file, bytes 4 to 7 (RFC 1952),
+/// where 0 says there is none. The `tar` of macOS writes when it ran, so the
+/// same files would have another checksum a second later.
+fn clear_gzip_time(archive: &Path) -> std::io::Result<()> {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut file = std::fs::File::options().write(true).open(archive)?;
+    file.seek(SeekFrom::Start(4))?;
+    file.write_all(&[0; 4])
 }
 
 pub(crate) fn tar_extract(archive: &Path, dest: &Path) -> Result<(), String> {
