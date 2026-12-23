@@ -5,6 +5,8 @@
 //! archive, takes `HEX_COMMIT` and `HEX_COMMIT_DATE` from the environment,
 //! or writes `unknown`; it never fails for want of them. Changes that are
 //! not committed do not show: `scripts/install.sh` refuses to build them.
+//!
+//! On macOS it also links zstd, which LLVM uses, into `hex` (REL2).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -26,6 +28,37 @@ fn main() {
     let or_unknown = |v: String| if v.is_empty() { "unknown".into() } else { v };
     println!("cargo::rustc-env=HEX_BUILD_COMMIT={}", or_unknown(commit));
     println!("cargo::rustc-env=HEX_BUILD_DATE={}", or_unknown(date));
+    link_zstd();
+}
+
+/// Homebrew's LLVM needs zstd, and `llvm-sys` links Homebrew's dynamic one,
+/// so `hex` would not start on a Mac without Homebrew (REL2). This puts the
+/// static one, of the same package, into the binary whole; the linker then
+/// finds nothing left to take from the dynamic one and drops it, and drops
+/// what of the static one no code reaches. `HEX_ZSTD_STATIC` names another
+/// `libzstd.a`. Without any, `hex` is linked as before, which is enough on
+/// this machine; `scripts/release-check.sh` refuses such a binary.
+fn link_zstd() {
+    println!("cargo::rerun-if-env-changed=HEX_ZSTD_STATIC");
+    let var = |name| std::env::var(name).unwrap_or_default();
+    if var("CARGO_CFG_TARGET_OS") != "macos" || std::env::var_os("CARGO_FEATURE_LLVM").is_none() {
+        return;
+    }
+    let library = match std::env::var("HEX_ZSTD_STATIC") {
+        Ok(path) if !path.is_empty() => path,
+        _ if var("CARGO_CFG_TARGET_ARCH") == "x86_64" => "/usr/local/opt/zstd/lib/libzstd.a".into(),
+        _ => "/opt/homebrew/opt/zstd/lib/libzstd.a".into(),
+    };
+    if !Path::new(&library).is_file() {
+        println!(
+            "cargo::warning=no {library}: this `hex` needs the zstd of this machine \
+             (`brew install zstd`, or set HEX_ZSTD_STATIC)"
+        );
+        return;
+    }
+    println!("cargo::rerun-if-changed={library}");
+    println!("cargo::rustc-link-arg-bins=-Wl,-force_load,{library}");
+    println!("cargo::rustc-link-arg-bins=-Wl,-dead_strip_dylibs");
 }
 
 /// The commit checked out at `root` and its date, in UTC.
