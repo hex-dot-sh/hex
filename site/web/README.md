@@ -4,7 +4,7 @@ Paket Hex yang menjadi situs hex.sh (`docs/plan-web.md`, D288): landing
 page, `/install`, halaman design system (`/design`), dan situs dokumentasi
 Hex (`docs/plan-docs.md`, D210; dulu `docs/site`, pindah ke sini di WEB5).
 Semua halaman memakai design system Aurelle dari paket `site/aurelle`
-(D290), dependency `path`.
+(D290, D369), dependency `path`.
 
 Selain `src/` dan `public/`, paket ini punya `content/` (prosa sebagai
 Markdown: `install.md`, dan folder `learn/`, `project/` dan `guides/`) dan `samples/` (program yang tampil di landing page;
@@ -290,8 +290,7 @@ memuat ulang halaman, tanpa build.
 ## Isi `dist/`
 
 Satu folder statis, 107 file, sekitar 2,9 MB (2,4 MB-nya HTML). Yang ke luar
-hanya tautan font Google di setiap halaman (D290 (d1)) dan rustup di
-`/install`:
+hanya rustup di `/install`; hurufnya huruf sistem (D369):
 
 | File | Isi |
 | --- | --- |
@@ -362,12 +361,12 @@ memberi `<span class="tok-...">` untuk pagar `hex`, `hex ignore` dan
 ## Tampilan
 
 Semua halaman memakai design system Aurelle (`site/aurelle`, D290):
-`src/frame.hex` adalah bingkai setiap halaman (`head` dengan font dan
-`/aurelle.css`, header dengan pill (Learn, Language, Library, Play; D304 (a), D352) dan kotak cari, `main`, footer; Docs serta Design ada di footer), dan
+`src/frame.hex` adalah bingkai setiap halaman (`head` dengan
+`/aurelle.css`, header dengan tautan (Learn, Language, Library, Play; D304 (a), D352) dan kotak cari, `main`, footer; Docs serta Design ada di footer), dan
 `src/layout.hex` adalah grid dokumentasi di dalamnya (kolom samping, "On
 this page", isi sebagai `Aurelle.Prose`). Aturan khusus dokumentasi (grid,
 kotak cari dan hasilnya, pager, daftar modul, item) ada di
 `src/stylesheet.hex`, ditulis dengan `Html.Css`; tidak ada file CSS yang
-ditulis tangan (`public/style.css` dihapus di WEB10). `Layout.sectionOf` menandai satu tautan header menurut alamat halaman: `/learn` Learn; `/overview` dan `/reference` Language; `/std`, `/stdlib` dan `/guides` Library; `/play` Play; halaman lain (`/docs`, `/install`, `/design`) tidak menandai apa pun. Di layar ponsel pill
+ditulis tangan (`public/style.css` dihapus di WEB10). `Layout.sectionOf` menandai satu tautan header menurut alamat halaman: `/learn` Learn; `/overview` dan `/reference` Language; `/std`, `/stdlib` dan `/guides` Library; `/play` Play; halaman lain (`/docs`, `/install`, `/design`) tidak menandai apa pun. Di layar ponsel
 header membungkus dan kotak cari mendapat barisnya sendiri.
 Halaman bab memakainya sejak DOC8.

@@ -27,16 +27,9 @@ let hero = () =>
         [
           Aurelle.Page.stack(
             [
-              Aurelle.Tag.tag(
-                ~tone=Aurelle.Tag.Gold,
-                "Hex 0.1, not released yet",
-              ),
+              Aurelle.Tag.tag("Hex 0.1, not released yet"),
               Aurelle.Text.displayLTitle(
-                [
-                  text("A small, strict language for "),
-                  Aurelle.Text.gold([text("whole apps")]),
-                  text("."),
-                ],
+                [text("A small, strict language for whole apps.")],
               ),
               Aurelle.Text.lead(
                 [
@@ -46,7 +39,6 @@ let hero = () =>
                 ],
               ),
               Aurelle.Code.block(
-                ~lang="sh",
                 [text("curl -fsSL https://hex.sh/install.sh | sh")],
               ),
               Aurelle.Page.row(

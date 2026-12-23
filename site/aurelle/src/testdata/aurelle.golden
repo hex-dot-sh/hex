@@ -1,160 +1,139 @@
 :root {
   color-scheme: light;
-  --bg: #fbfaf6;
-  --bg-sunken: #f5f2ea;
+  --bg: #ffffff;
+  --bg-sunken: #fafafa;
   --surface: #ffffff;
-  --surface-frost: rgba(248, 248, 246, 0.72);
-  --surface-inverse: #0b0a08;
-  --ink: rgba(12, 10, 6, 0.86);
-  --ink-secondary: rgba(12, 10, 6, 0.7);
-  --ink-tertiary: rgba(12, 10, 6, 0.58);
-  --ink-quaternary: rgba(12, 10, 6, 0.2);
-  --ink-inverse: #f8f7f3;
-  --fill-strong: rgba(12, 10, 6, 0.92);
-  --fill: rgba(12, 10, 6, 0.06);
-  --fill-hover: rgba(12, 10, 6, 0.1);
-  --fill-subtle: rgba(12, 10, 6, 0.035);
-  --fill-glass: rgba(235, 233, 228, 0.7);
-  --stroke-hair: rgba(12, 10, 6, 0.28);
-  --stroke-light: rgba(12, 10, 6, 0.06);
-  --stroke: rgba(12, 10, 6, 0.1);
-  --stroke-strong: rgba(12, 10, 6, 0.18);
-  --accent: #b8914a;
-  --accent-ink: #6e5428;
-  --accent-soft: rgba(184, 145, 74, 0.12);
-  --success: #3f6b4e;
-  --success-soft: rgba(63, 107, 78, 0.09);
-  --success-stroke: rgba(63, 107, 78, 0.28);
-  --info: #35618f;
-  --info-soft: rgba(53, 97, 143, 0.09);
-  --info-stroke: rgba(53, 97, 143, 0.28);
-  --warning: #8e5e14;
-  --warning-soft: rgba(142, 94, 20, 0.09);
-  --warning-stroke: rgba(142, 94, 20, 0.28);
-  --error: #a3392a;
-  --error-soft: rgba(163, 57, 42, 0.09);
-  --error-stroke: rgba(163, 57, 42, 0.28);
-  --code-bg: #f3f1ea;
-  --code-chrome: #ece9e1;
-  --code-ink: rgba(12, 10, 6, 0.86);
-  --code-selection: rgba(184, 145, 74, 0.24);
-  --code-keyword: #7b3f8c;
-  --code-string: #3f6b4e;
-  --code-number: #855810;
-  --code-function: #35618f;
-  --code-property: #9a4529;
-  --code-tag: #2f6a74;
-  --code-comment: rgba(12, 10, 6, 0.62);
-  --code-punct: rgba(12, 10, 6, 0.7);
-  --shadow-pill: 0 2px 8px rgba(12, 10, 6, 0.06), 0 0 2px rgba(12, 10, 6, 0.04);
-  --shadow-float: 0 1px 2px rgba(12, 10, 6, 0.04), 0 12px 28px -12px rgba(12, 10, 6, 0.1), 0 28px 56px -28px rgba(12, 10, 6, 0.12);
-  --focus-ring: 0 0 0 3px rgba(184, 145, 74, 0.35);
+  --ink: #0a0a0a;
+  --ink-secondary: #4d4d4d;
+  --ink-tertiary: #6b6b6b;
+  --ink-quaternary: #bdbdbd;
+  --ink-inverse: #ffffff;
+  --fill-strong: #0a0a0a;
+  --fill-strong-hover: #333333;
+  --fill: rgba(0, 0, 0, 0.05);
+  --fill-hover: rgba(0, 0, 0, 0.08);
+  --fill-subtle: rgba(0, 0, 0, 0.025);
+  --stroke-hair: #e0e0e0;
+  --stroke-light: #ededed;
+  --stroke: #e0e0e0;
+  --stroke-strong: #c7c7c7;
+  --selection: rgba(0, 0, 0, 0.14);
+  --success: #256b3c;
+  --success-soft: rgba(37, 107, 60, 0.07);
+  --success-stroke: rgba(37, 107, 60, 0.28);
+  --info: #0a0a0a;
+  --info-soft: #f7f7f7;
+  --info-stroke: #e0e0e0;
+  --warning: #85560a;
+  --warning-soft: rgba(133, 86, 10, 0.07);
+  --warning-stroke: rgba(133, 86, 10, 0.28);
+  --error: #b3261e;
+  --error-soft: rgba(179, 38, 30, 0.07);
+  --error-stroke: rgba(179, 38, 30, 0.28);
+  --code-bg: #f7f7f7;
+  --code-ink: #0a0a0a;
+  --code-keyword: #8b2fa8;
+  --code-string: #1a6b3c;
+  --code-number: #8f4d00;
+  --code-function: #1d5fb8;
+  --code-property: #ab3718;
+  --code-tag: #0f6a78;
+  --code-comment: #666666;
+  --code-punct: #4d4d4d;
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.1);
+  --focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px #0a0a0a;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #1b1b19;
-    --bg-sunken: #121211;
-    --surface: #242422;
-    --surface-frost: rgba(36, 36, 34, 0.72);
-    --surface-inverse: #f8f7f3;
-    --ink: rgba(238, 238, 231, 0.9);
-    --ink-secondary: rgba(238, 238, 231, 0.7);
-    --ink-tertiary: rgba(238, 238, 231, 0.55);
-    --ink-quaternary: rgba(238, 238, 231, 0.2);
-    --ink-inverse: #1b1b19;
-    --fill-strong: rgba(238, 238, 231, 0.94);
-    --fill: rgba(238, 238, 231, 0.07);
-    --fill-hover: rgba(238, 238, 231, 0.12);
-    --fill-subtle: rgba(238, 238, 231, 0.04);
-    --fill-glass: rgba(60, 56, 50, 0.55);
-    --stroke-hair: rgba(238, 238, 231, 0.24);
-    --stroke-light: rgba(238, 238, 231, 0.06);
-    --stroke: rgba(238, 238, 231, 0.1);
-    --stroke-strong: rgba(238, 238, 231, 0.18);
-    --accent: #d9b871;
-    --accent-ink: #e9d6a7;
-    --accent-soft: rgba(217, 184, 113, 0.14);
-    --success: #86b897;
-    --success-soft: rgba(134, 184, 151, 0.14);
-    --success-stroke: rgba(134, 184, 151, 0.32);
-    --info: #8db6e2;
-    --info-soft: rgba(141, 182, 226, 0.14);
-    --info-stroke: rgba(141, 182, 226, 0.32);
+    --bg: #0a0a0a;
+    --bg-sunken: #000000;
+    --surface: #141414;
+    --ink: #f5f5f5;
+    --ink-secondary: #b0b0b0;
+    --ink-tertiary: #8f8f8f;
+    --ink-quaternary: #525252;
+    --ink-inverse: #0a0a0a;
+    --fill-strong: #f5f5f5;
+    --fill-strong-hover: #cfcfcf;
+    --fill: rgba(255, 255, 255, 0.08);
+    --fill-hover: rgba(255, 255, 255, 0.13);
+    --fill-subtle: rgba(255, 255, 255, 0.04);
+    --stroke-hair: #2e2e2e;
+    --stroke-light: #212121;
+    --stroke: #2e2e2e;
+    --stroke-strong: #474747;
+    --selection: rgba(255, 255, 255, 0.24);
+    --success: #86c79b;
+    --success-soft: rgba(134, 199, 155, 0.12);
+    --success-stroke: rgba(134, 199, 155, 0.32);
+    --info: #f5f5f5;
+    --info-soft: #161616;
+    --info-stroke: #2e2e2e;
     --warning: #e2ae5c;
-    --warning-soft: rgba(226, 174, 92, 0.14);
+    --warning-soft: rgba(226, 174, 92, 0.12);
     --warning-stroke: rgba(226, 174, 92, 0.32);
-    --error: #ea8573;
-    --error-soft: rgba(234, 133, 115, 0.14);
-    --error-stroke: rgba(234, 133, 115, 0.32);
-    --code-bg: #141413;
-    --code-chrome: #1f1f1d;
-    --code-ink: rgba(238, 238, 231, 0.9);
-    --code-selection: rgba(217, 184, 113, 0.26);
-    --code-keyword: #cba6dd;
-    --code-string: #9cc9a8;
-    --code-number: #e5b567;
-    --code-function: #8db6e2;
-    --code-property: #ec9f80;
-    --code-tag: #86c5cc;
-    --code-comment: rgba(238, 238, 231, 0.6);
-    --code-punct: rgba(238, 238, 231, 0.7);
-    --shadow-pill: 0 2px 8px rgba(0, 0, 0, 0.4), 0 0 2px rgba(0, 0, 0, 0.3);
-    --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 28px -12px rgba(0, 0, 0, 0.55), 0 28px 56px -28px rgba(0, 0, 0, 0.6);
-    --focus-ring: 0 0 0 3px rgba(217, 184, 113, 0.4);
+    --error: #f08a80;
+    --error-soft: rgba(240, 138, 128, 0.12);
+    --error-stroke: rgba(240, 138, 128, 0.32);
+    --code-bg: #141414;
+    --code-ink: #f5f5f5;
+    --code-keyword: #cf9ff2;
+    --code-string: #8fce9f;
+    --code-number: #e8b365;
+    --code-function: #82b4f5;
+    --code-property: #f29b80;
+    --code-tag: #7fcbd4;
+    --code-comment: #929292;
+    --code-punct: #b0b0b0;
+    --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.6);
+    --focus-ring: 0 0 0 2px #0a0a0a, 0 0 0 4px #f5f5f5;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #1b1b19;
-  --bg-sunken: #121211;
-  --surface: #242422;
-  --surface-frost: rgba(36, 36, 34, 0.72);
-  --surface-inverse: #f8f7f3;
-  --ink: rgba(238, 238, 231, 0.9);
-  --ink-secondary: rgba(238, 238, 231, 0.7);
-  --ink-tertiary: rgba(238, 238, 231, 0.55);
-  --ink-quaternary: rgba(238, 238, 231, 0.2);
-  --ink-inverse: #1b1b19;
-  --fill-strong: rgba(238, 238, 231, 0.94);
-  --fill: rgba(238, 238, 231, 0.07);
-  --fill-hover: rgba(238, 238, 231, 0.12);
-  --fill-subtle: rgba(238, 238, 231, 0.04);
-  --fill-glass: rgba(60, 56, 50, 0.55);
-  --stroke-hair: rgba(238, 238, 231, 0.24);
-  --stroke-light: rgba(238, 238, 231, 0.06);
-  --stroke: rgba(238, 238, 231, 0.1);
-  --stroke-strong: rgba(238, 238, 231, 0.18);
-  --accent: #d9b871;
-  --accent-ink: #e9d6a7;
-  --accent-soft: rgba(217, 184, 113, 0.14);
-  --success: #86b897;
-  --success-soft: rgba(134, 184, 151, 0.14);
-  --success-stroke: rgba(134, 184, 151, 0.32);
-  --info: #8db6e2;
-  --info-soft: rgba(141, 182, 226, 0.14);
-  --info-stroke: rgba(141, 182, 226, 0.32);
+  --bg: #0a0a0a;
+  --bg-sunken: #000000;
+  --surface: #141414;
+  --ink: #f5f5f5;
+  --ink-secondary: #b0b0b0;
+  --ink-tertiary: #8f8f8f;
+  --ink-quaternary: #525252;
+  --ink-inverse: #0a0a0a;
+  --fill-strong: #f5f5f5;
+  --fill-strong-hover: #cfcfcf;
+  --fill: rgba(255, 255, 255, 0.08);
+  --fill-hover: rgba(255, 255, 255, 0.13);
+  --fill-subtle: rgba(255, 255, 255, 0.04);
+  --stroke-hair: #2e2e2e;
+  --stroke-light: #212121;
+  --stroke: #2e2e2e;
+  --stroke-strong: #474747;
+  --selection: rgba(255, 255, 255, 0.24);
+  --success: #86c79b;
+  --success-soft: rgba(134, 199, 155, 0.12);
+  --success-stroke: rgba(134, 199, 155, 0.32);
+  --info: #f5f5f5;
+  --info-soft: #161616;
+  --info-stroke: #2e2e2e;
   --warning: #e2ae5c;
-  --warning-soft: rgba(226, 174, 92, 0.14);
+  --warning-soft: rgba(226, 174, 92, 0.12);
   --warning-stroke: rgba(226, 174, 92, 0.32);
-  --error: #ea8573;
-  --error-soft: rgba(234, 133, 115, 0.14);
-  --error-stroke: rgba(234, 133, 115, 0.32);
-  --code-bg: #141413;
-  --code-chrome: #1f1f1d;
-  --code-ink: rgba(238, 238, 231, 0.9);
-  --code-selection: rgba(217, 184, 113, 0.26);
-  --code-keyword: #cba6dd;
-  --code-string: #9cc9a8;
-  --code-number: #e5b567;
-  --code-function: #8db6e2;
-  --code-property: #ec9f80;
-  --code-tag: #86c5cc;
-  --code-comment: rgba(238, 238, 231, 0.6);
-  --code-punct: rgba(238, 238, 231, 0.7);
-  --shadow-pill: 0 2px 8px rgba(0, 0, 0, 0.4), 0 0 2px rgba(0, 0, 0, 0.3);
-  --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 28px -12px rgba(0, 0, 0, 0.55), 0 28px 56px -28px rgba(0, 0, 0, 0.6);
-  --focus-ring: 0 0 0 3px rgba(217, 184, 113, 0.4);
+  --error: #f08a80;
+  --error-soft: rgba(240, 138, 128, 0.12);
+  --error-stroke: rgba(240, 138, 128, 0.32);
+  --code-bg: #141414;
+  --code-ink: #f5f5f5;
+  --code-keyword: #cf9ff2;
+  --code-string: #8fce9f;
+  --code-number: #e8b365;
+  --code-function: #82b4f5;
+  --code-property: #f29b80;
+  --code-tag: #7fcbd4;
+  --code-comment: #929292;
+  --code-punct: #b0b0b0;
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.6);
+  --focus-ring: 0 0 0 2px #0a0a0a, 0 0 0 4px #f5f5f5;
 }
 *, *::before, *::after {
   box-sizing: border-box;
@@ -163,20 +142,18 @@ body {
   margin: 0;
   color: var(--ink);
   background-color: var(--bg);
-  font-family: "Geist", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   font-size: 16px;
   line-height: 1.5;
-  letter-spacing: -0.005em;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 ::selection {
-  color: var(--ink);
-  background-color: var(--accent-soft);
+  background-color: var(--selection);
 }
 :focus-visible {
-  border-radius: 8px;
+  border-radius: 6px;
   outline-style: none;
   box-shadow: var(--focus-ring);
 }
@@ -196,66 +173,59 @@ img, video {
 .au-display-xl {
   margin: 0;
   color: var(--ink);
-  font-family: "Fraunces", "Iowan Old Style", "Times New Roman", serif;
-  font-size: clamp(56px, 9vw, 112px);
-  font-weight: 450;
-  line-height: 1;
-  letter-spacing: -0.045em;
+  font-family: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+  font-size: clamp(44px, 7vw, 80px);
+  font-weight: 400;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
   text-wrap: balance;
-  font-variation-settings: "SOFT" 0, "WONK" 0;
 }
 .au-display-l {
   margin: 0;
   color: var(--ink);
-  font-family: "Fraunces", "Iowan Old Style", "Times New Roman", serif;
-  font-size: clamp(44px, 6.5vw, 72px);
-  font-weight: 550;
-  line-height: 1.08;
-  letter-spacing: -0.04em;
+  font-family: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+  font-size: clamp(38px, 5vw, 56px);
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
   text-wrap: balance;
-  font-variation-settings: "SOFT" 0, "WONK" 0;
 }
 .au-h1 {
   margin: 0;
   color: var(--ink);
-  font-family: "Fraunces", "Iowan Old Style", "Times New Roman", serif;
-  font-size: clamp(36px, 4.6vw, 48px);
-  font-weight: 550;
-  line-height: 1.16;
-  letter-spacing: -0.045em;
+  font-family: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+  font-size: clamp(32px, 4vw, 40px);
+  font-weight: 400;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
   text-wrap: balance;
-  font-variation-settings: "SOFT" 0, "WONK" 0;
 }
 .au-h2 {
   margin: 0;
   color: var(--ink);
-  font-family: "Fraunces", "Iowan Old Style", "Times New Roman", serif;
+  font-family: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
   font-size: 28px;
-  font-weight: 550;
-  line-height: 1.12;
-  letter-spacing: -0.035em;
+  font-weight: 400;
+  line-height: 1.22;
+  letter-spacing: -0.015em;
   text-wrap: balance;
-  font-variation-settings: "SOFT" 0, "WONK" 0;
 }
 .au-h3 {
   margin: 0;
   color: var(--ink);
-  font-family: "Fraunces", "Iowan Old Style", "Times New Roman", serif;
-  font-size: 24px;
-  font-weight: 550;
-  line-height: 1.25;
-  letter-spacing: -0.035em;
+  font-family: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
   text-wrap: balance;
-  font-variation-settings: "SOFT" 0, "WONK" 0;
 }
 .au-lead {
   max-width: 62ch;
   margin: 0;
   color: var(--ink-secondary);
-  font-size: 20px;
-  font-weight: 350;
+  font-size: 19px;
   line-height: 1.5;
-  letter-spacing: -0.02em;
   text-wrap: pretty;
 }
 .au-small {
@@ -267,37 +237,31 @@ img, video {
 .au-kicker {
   color: var(--ink);
   font-size: 14px;
-  font-weight: 650;
-  line-height: 1;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-weight: 600;
+  line-height: 1.33;
 }
 .au-eyebrow {
   color: var(--ink-tertiary);
-  font-family: "Geist", "Helvetica Neue", Helvetica, Arial, sans-serif;
-  font-size: 12px;
-  line-height: 1;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.33;
 }
 .au-overline {
   color: var(--ink-secondary);
-  font-family: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 12px;
-  line-height: 1;
-  letter-spacing: 0.15em;
-  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.33;
 }
 a.au-overline {
   text-decoration-line: none;
-  transition: color 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 a.au-overline:hover {
   color: var(--ink);
 }
 .au-mono {
   color: var(--ink-tertiary);
-  font-family: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   font-size: 12px;
   line-height: 1.33;
 }
@@ -306,12 +270,11 @@ a.au-overline:hover {
   text-decoration-line: underline;
   text-decoration-color: var(--ink-quaternary);
   text-underline-offset: 0.18em;
-  transition: text-decoration-color 240ms cubic-bezier(0.22, 1, 0.36, 1), color 240ms cubic-bezier(0.22, 1, 0.36, 1);
-  text-decoration-thickness: 0.5px;
+  transition: text-decoration-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  text-decoration-thickness: 1px;
 }
 .au-link:hover {
-  color: var(--accent-ink);
-  text-decoration-color: var(--accent);
+  text-decoration-color: currentColor;
 }
 .au-kbd {
   display: inline-grid;
@@ -320,26 +283,19 @@ a.au-overline:hover {
   padding: 0 5px;
   color: var(--ink-tertiary);
   background-color: var(--fill-subtle);
-  font-family: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   font-size: 11px;
   border-radius: 5px;
-  box-shadow: inset 0 0 0 0.5px var(--stroke-strong);
+  box-shadow: inset 0 0 0 1px var(--stroke-strong);
   place-items: center;
 }
 .au-code-inline {
   padding: 0.12em 0.4em;
   color: var(--ink);
   background-color: var(--fill);
-  font-family: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   font-size: 0.86em;
   border-radius: 5px;
-  box-shadow: inset 0 0 0 0.5px var(--stroke);
-}
-.au-gold-text {
-  color: transparent;
-  background: linear-gradient(100deg, #6e5428 0%, #b8914a 35%, #e9d6a7 50%, #b8914a 65%, #6e5428 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
 }
 .au-container {
   width: 100%;
@@ -386,7 +342,7 @@ a.au-overline:hover {
   padding: 40px 0 56px;
   color: var(--ink-tertiary);
   font-size: 14px;
-  border-top: 0.5px solid var(--stroke-hair);
+  border-top: 1px solid var(--stroke-hair);
 }
 @media (max-width: 900px) {
   .au-split {
@@ -409,29 +365,25 @@ a.au-overline:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  height: 48px;
-  padding: 0 24px;
+  gap: 8px;
+  height: 42px;
+  padding: 0 18px;
   font-family: inherit;
-  font-size: 16px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
+  font-size: 15px;
+  font-weight: 500;
   text-decoration-line: none;
   white-space: nowrap;
   border-width: 0;
-  border-radius: 9999px;
+  border-radius: 6px;
   cursor: pointer;
-  transition: background-color 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1), transform 240ms cubic-bezier(0.22, 1, 0.36, 1), color 240ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.au-btn:active {
-  transform: scale(0.98);
+  transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .au-btn--primary {
   color: var(--ink-inverse);
   background-color: var(--fill-strong);
 }
 .au-btn--primary:hover {
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 2px 4px rgba(12, 10, 6, 0.1), 0 18px 40px -10px rgba(12, 10, 6, 0.28);
+  background-color: var(--fill-strong-hover);
 }
 .au-btn--outline {
   color: var(--ink);
@@ -441,12 +393,11 @@ a.au-overline:hover {
 .au-btn--outline:hover {
   background-color: var(--fill-subtle);
 }
-.au-btn--glass {
+.au-btn--soft {
   color: var(--ink);
-  background-color: var(--fill-glass);
-  backdrop-filter: blur(12px);
+  background-color: var(--fill);
 }
-.au-btn--glass:hover {
+.au-btn--soft:hover {
   background-color: var(--fill-hover);
 }
 .au-btn--ghost {
@@ -460,14 +411,13 @@ a.au-overline:hover {
 }
 .au-btn--s {
   height: 36px;
-  padding: 0 16px;
+  padding: 0 14px;
   font-size: 14px;
 }
 .au-btn--l {
-  height: 56px;
-  padding: 0 30px;
-  font-size: 18px;
-  font-weight: 350;
+  height: 50px;
+  padding: 0 24px;
+  font-size: 17px;
 }
 .au-header {
   display: flex;
@@ -475,7 +425,9 @@ a.au-overline:hover {
   top: 0;
   z-index: 10;
   justify-content: center;
-  padding: 12px 16px;
+  padding: 0 24px;
+  background-color: var(--bg);
+  border-bottom: 1px solid var(--stroke-hair);
 }
 .au-nav {
   display: flex;
@@ -483,46 +435,32 @@ a.au-overline:hover {
   align-items: center;
   gap: 24px;
   width: 100%;
-  min-height: 52px;
-  max-width: 1200px;
-  padding: 6px 8px 6px 18px;
-  background-color: var(--surface-frost);
-  border: 1px solid var(--stroke-light);
-  border-radius: 16px;
-  box-shadow: var(--shadow-pill);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  min-height: 60px;
+  max-width: 1152px;
   scrollbar-width: none;
 }
 .au-nav__brand {
   margin-right: 8px;
   color: var(--ink);
-  font-family: "Fraunces", "Iowan Old Style", "Times New Roman", serif;
+  font-family: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
   font-size: 22px;
-  font-weight: 550;
-  letter-spacing: -0.04em;
+  font-weight: 400;
+  letter-spacing: -0.02em;
   text-decoration-line: none;
-  font-variation-settings: "SOFT" 0, "WONK" 0;
 }
 .au-nav__link {
-  color: var(--ink);
+  color: var(--ink-secondary);
   font-size: 14px;
-  letter-spacing: -0.01em;
   text-decoration-line: none;
   white-space: nowrap;
-  transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: color 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.au-nav:hover .au-nav__link {
-  opacity: 0.45;
-}
-.au-nav .au-nav__link:hover {
-  opacity: 1;
+.au-nav__link:hover {
+  color: var(--ink);
 }
 .au-nav__link[aria-current="page"] {
-  text-decoration-line: underline;
-  text-decoration-color: var(--accent);
-  text-underline-offset: 6px;
-  text-decoration-thickness: 1px;
+  color: var(--ink);
+  font-weight: 600;
 }
 .au-nav__end {
   display: flex;
@@ -531,12 +469,15 @@ a.au-overline:hover {
   margin-left: auto;
 }
 @media (max-width: 560px) {
+  .au-header {
+    padding: 0 16px;
+  }
   .au-nav {
     overflow-x: visible;
     flex-wrap: wrap;
     row-gap: 8px;
     column-gap: 16px;
-    padding: 8px 10px 8px 14px;
+    padding: 10px 0;
   }
   .au-nav__end {
     width: 100%;
@@ -555,26 +496,22 @@ a.au-overline:hover {
   color: var(--ink);
   background-color: transparent;
   text-decoration-line: none;
-  border: 0.5px solid var(--stroke-hair);
-  border-radius: 12px;
-  transition: background-color 240ms cubic-bezier(0.22, 1, 0.36, 1), border-color 240ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.au-card:hover {
-  background-color: var(--fill-subtle);
+  border: 1px solid var(--stroke-hair);
+  border-radius: 8px;
+  transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 a.au-card:hover {
-  border-color: var(--accent);
+  border-color: var(--ink);
 }
 .au-card__title {
   margin: 0;
   color: var(--ink);
-  font-family: "Fraunces", "Iowan Old Style", "Times New Roman", serif;
-  font-size: 22px;
-  font-weight: 550;
-  line-height: 1.25;
-  letter-spacing: -0.035em;
+  font-family: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
   text-wrap: balance;
-  font-variation-settings: "SOFT" 0, "WONK" 0;
 }
 .au-card__body {
   margin: 0;
@@ -584,31 +521,25 @@ a.au-card:hover {
 }
 .au-panel {
   overflow: hidden;
-  background-color: var(--surface);
-  border-radius: 20px;
-  box-shadow: var(--shadow-float);
+  background-color: var(--bg-sunken);
+  border: 1px solid var(--stroke-hair);
+  border-radius: 8px;
 }
 .au-tag {
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
   gap: 6px;
-  height: 26px;
-  padding: 0 12px;
+  height: 24px;
+  padding: 0 8px;
   color: var(--ink-secondary);
   background-color: var(--surface);
   font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-weight: 500;
   white-space: nowrap;
-  border-radius: 9999px;
-  box-shadow: 0 0 0 0.5px var(--stroke);
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--stroke);
   width: fit-content;
-}
-.au-tag--gold {
-  color: var(--accent-ink);
-  background-color: var(--accent-soft);
-  box-shadow: none;
 }
 .au-tag--ink {
   color: var(--ink-inverse);
@@ -642,8 +573,8 @@ a.au-card:hover {
   padding: 14px 16px;
   color: var(--ink);
   background-color: var(--tone-soft);
-  border-radius: 12px;
-  box-shadow: inset 0 0 0 0.5px var(--tone-stroke);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--tone-stroke);
 }
 .au-callout--info {
   --tone: var(--info);
@@ -685,8 +616,8 @@ a.au-card:hover {
   margin: 1.25rem 0;
   color: var(--code-ink);
   background-color: var(--code-bg);
-  border-radius: 12px;
-  box-shadow: inset 0 0 0 0.5px var(--stroke-hair);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--stroke-hair);
 }
 .au-code__head {
   display: flex;
@@ -695,10 +626,9 @@ a.au-card:hover {
   min-height: 38px;
   padding: 0 14px;
   color: var(--ink-secondary);
-  background-color: var(--code-chrome);
-  font-family: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 11px;
-  box-shadow: inset 0 -0.5px 0 var(--stroke-hair);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  box-shadow: inset 0 -1px 0 var(--stroke-hair);
 }
 .au-code__title {
   overflow: hidden;
@@ -706,17 +636,15 @@ a.au-card:hover {
   text-overflow: ellipsis;
 }
 .au-code__lang {
-  opacity: 0.7;
   margin-left: auto;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  color: var(--ink-tertiary);
 }
 .au-code pre {
   overflow: auto;
   margin: 0;
   padding: 16px 18px;
   color: var(--code-ink);
-  font-family: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   font-size: 13px;
   line-height: 1.7;
   tab-size: 2;
@@ -727,7 +655,7 @@ a.au-card:hover {
   font-size: 1em;
 }
 .au-code ::selection {
-  background-color: var(--code-selection);
+  background-color: var(--selection);
 }
 .tok-k {
   color: var(--code-keyword);
@@ -757,8 +685,8 @@ a.au-card:hover {
 .au-table-wrap {
   overflow-x: auto;
   margin: 1.25rem 0;
-  border: 0.5px solid var(--stroke-hair);
-  border-radius: 12px;
+  border: 1px solid var(--stroke-hair);
+  border-radius: 8px;
 }
 .au-table {
   width: 100%;
@@ -768,20 +696,17 @@ a.au-card:hover {
 }
 .au-table th {
   padding: 10px 14px;
-  color: var(--ink-tertiary);
-  font-size: 12px;
-  font-weight: 400;
-  letter-spacing: 0.08em;
+  color: var(--ink);
+  font-weight: 600;
   text-align: left;
-  text-transform: uppercase;
   white-space: nowrap;
-  border-bottom: 0.5px solid var(--stroke-hair);
+  border-bottom: 1px solid var(--stroke-hair);
 }
 .au-table td {
   padding: 12px 14px;
   color: var(--ink-secondary);
   vertical-align: top;
-  border-bottom: 0.5px solid var(--stroke-light);
+  border-bottom: 1px solid var(--stroke-light);
 }
 .au-table tr:last-child > td {
   border-bottom: 0;
@@ -793,22 +718,21 @@ a.au-card:hover {
   height: 36px;
   padding: 0 12px;
   color: var(--ink);
-  background-color: var(--fill);
+  background-color: var(--bg);
   font-family: inherit;
   font-size: 14px;
   border: 0;
-  border-radius: 8px;
-  box-shadow: inset 0 0 0 0.5px var(--stroke);
-  transition: background-color 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--stroke-strong);
+  transition: box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .au-input::placeholder {
   color: var(--ink-tertiary);
 }
 .au-input:hover {
-  background-color: var(--fill-hover);
+  box-shadow: inset 0 0 0 1px var(--ink-tertiary);
 }
 .au-input:focus {
-  background-color: var(--surface);
   outline-style: none;
   box-shadow: var(--focus-ring);
 }
@@ -820,46 +744,42 @@ a.au-card:hover {
 .au-prose h1 {
   margin: 0 0 1.25rem;
   color: var(--ink);
-  font-family: "Fraunces", "Iowan Old Style", "Times New Roman", serif;
-  font-size: clamp(36px, 4.6vw, 48px);
-  font-weight: 550;
-  line-height: 1.16;
-  letter-spacing: -0.045em;
+  font-family: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+  font-size: clamp(32px, 4vw, 40px);
+  font-weight: 400;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
   text-wrap: balance;
-  font-variation-settings: "SOFT" 0, "WONK" 0;
 }
 .au-prose h2 {
   margin: 2.5rem 0 0.75rem;
   color: var(--ink);
-  font-family: "Fraunces", "Iowan Old Style", "Times New Roman", serif;
+  font-family: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
   font-size: 28px;
-  font-weight: 550;
-  line-height: 1.12;
-  letter-spacing: -0.035em;
+  font-weight: 400;
+  line-height: 1.22;
+  letter-spacing: -0.015em;
   text-wrap: balance;
-  font-variation-settings: "SOFT" 0, "WONK" 0;
 }
 .au-prose h3 {
   margin: 2rem 0 0.5rem;
   color: var(--ink);
-  font-family: "Fraunces", "Iowan Old Style", "Times New Roman", serif;
+  font-family: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
   font-size: 20px;
-  font-weight: 550;
-  line-height: 1.25;
-  letter-spacing: -0.035em;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
   text-wrap: balance;
-  font-variation-settings: "SOFT" 0, "WONK" 0;
 }
 .au-prose h4 {
   margin: 1.5rem 0 0.5rem;
   color: var(--ink);
-  font-family: "Fraunces", "Iowan Old Style", "Times New Roman", serif;
+  font-family: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
   font-size: 17px;
-  font-weight: 550;
-  line-height: 1.25;
-  letter-spacing: -0.035em;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
   text-wrap: balance;
-  font-variation-settings: "SOFT" 0, "WONK" 0;
 }
 .au-prose :is(p, ul, ol, dl) {
   margin: 0 0 1rem;
@@ -878,20 +798,18 @@ a.au-card:hover {
   text-decoration-line: underline;
   text-decoration-color: var(--ink-quaternary);
   text-underline-offset: 0.18em;
-  transition: text-decoration-color 240ms cubic-bezier(0.22, 1, 0.36, 1), color 240ms cubic-bezier(0.22, 1, 0.36, 1);
-  text-decoration-thickness: 0.5px;
+  transition: text-decoration-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  text-decoration-thickness: 1px;
 }
 .au-prose a:hover {
-  color: var(--accent-ink);
-  text-decoration-color: var(--accent);
+  text-decoration-color: currentColor;
 }
 .au-prose :not(pre) > code {
   padding: 0.1em 0.35em;
   background-color: var(--fill);
-  font-family: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   font-size: 0.86em;
   border-radius: 5px;
-  box-shadow: inset 0 0 0 0.5px var(--stroke);
 }
 .au-prose a code {
   color: var(--ink);
@@ -902,11 +820,11 @@ a.au-card:hover {
   padding: 16px 18px;
   color: var(--code-ink);
   background-color: var(--code-bg);
-  font-family: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   font-size: 13px;
   line-height: 1.7;
-  border-radius: 12px;
-  box-shadow: inset 0 0 0 0.5px var(--stroke-hair);
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--stroke-hair);
   tab-size: 2;
   scrollbar-width: thin;
 }
@@ -918,7 +836,7 @@ a.au-card:hover {
   margin: 1.25rem 0;
   padding: 0.25rem 0 0.25rem 1rem;
   color: var(--ink-secondary);
-  border-left: 2px solid var(--accent);
+  border-left: 2px solid var(--ink);
 }
 .au-prose table {
   display: block;
@@ -931,26 +849,23 @@ a.au-card:hover {
 }
 .au-prose th {
   padding: 10px 14px;
-  color: var(--ink-tertiary);
-  font-size: 12px;
-  font-weight: 400;
-  letter-spacing: 0.08em;
+  color: var(--ink);
+  font-weight: 600;
   text-align: left;
-  text-transform: uppercase;
   white-space: nowrap;
-  border-bottom: 0.5px solid var(--stroke-hair);
+  border-bottom: 1px solid var(--stroke-hair);
 }
 .au-prose td {
   padding: 12px 14px;
   color: var(--ink-secondary);
   vertical-align: top;
-  border-bottom: 0.5px solid var(--stroke-light);
+  border-bottom: 1px solid var(--stroke-light);
 }
 .au-prose hr {
   margin: 2rem 0;
-  border-top: 0.5px solid var(--stroke-hair);
+  border-top: 1px solid var(--stroke-hair);
   border-width: 0;
 }
 .au-prose img {
-  border-radius: 12px;
+  border-radius: 8px;
 }

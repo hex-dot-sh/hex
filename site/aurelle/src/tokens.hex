@@ -6,33 +6,23 @@
 
 open Html.Css
 
-// Families. A title is serif, text sans, metadata mono.
-pub let serifDisplay = "\"Fraunces\", \"Iowan Old Style\", \"Times New Roman\", serif"
-pub let serifText = "\"Newsreader\", \"Iowan Old Style\", Georgia, serif"
-pub let sans = "\"Geist\", \"Helvetica Neue\", Helvetica, Arial, sans-serif"
-pub let mono = "\"Geist Mono\", ui-monospace, \"SF Mono\", Menlo, monospace"
-
-/** The Google Fonts stylesheet with the four families (D290 (d1)). */
-pub let fontsUrl = "https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..800,0..100,0..1;1,9..144,300..800,0..100,0..1&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&family=Geist:wght@200..600&family=Geist+Mono:wght@300..600&display=swap"
-
-/** What Fraunces is set to: sharp, not soft or wonky. */
-pub let titleVariation = "\"SOFT\" 0, \"WONK\" 0"
+// Families: a title is serif, text sans, code mono. All three are the fonts
+// of the reader's system, so a page loads no font (D369).
+pub let serif = "ui-serif, Georgia, Cambria, \"Times New Roman\", Times, serif"
+pub let sans = "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif"
+pub let mono = "ui-monospace, \"SF Mono\", Menlo, Consolas, \"Liberation Mono\", monospace"
 
 // The type scale: size, line height and tracking of each step.
-pub let displayXl = Clamp(Px(56), Vw(9.0), Px(112))
-pub let displayL = Clamp(Px(44), Vw(6.5), Px(72))
-pub let heading1 = Clamp(Px(36), Vw(4.6), Px(48))
+pub let displayXl = Clamp(Px(44), Vw(7.0), Px(80))
+pub let displayL = Clamp(Px(38), Vw(5.0), Px(56))
+pub let heading1 = Clamp(Px(32), Vw(4.0), Px(40))
 pub let heading2 = Px(28)
-pub let heading3 = Px(24)
-pub let bodyL = Px(20)
+pub let heading3 = Px(22)
+pub let bodyL = Px(19)
 pub let body = Px(16)
 pub let bodyS = Px(14)
 pub let caption = Px(12)
 pub let micro = Px(11)
-
-// Wide tracking, for eyebrows and the mono overline.
-pub let eyebrowTrack = Raw("0.08em")
-pub let overlineTrack = Raw("0.15em")
 
 // Spaces, on a 4px grid.
 pub let space1 = Px(4)
@@ -48,22 +38,19 @@ pub let space16 = Px(64)
 pub let space20 = Px(80)
 pub let space24 = Px(96)
 
-// Radii: cards are `radiusM`, the nav pill `radiusL`, buttons are round.
+// Radii: small ones. Buttons and fields are `radiusS`, cards `radiusM`.
 pub let radiusXs = Px(4)
-pub let radiusS = Px(8)
-pub let radiusM = Px(12)
-pub let radiusL = Px(16)
-pub let radiusXl = Px(20)
-pub let radiusFull = Px(9999)
+pub let radiusS = Px(6)
+pub let radiusM = Px(8)
+pub let radiusL = Px(10)
+pub let radiusXl = Px(12)
 
 /** The width of a hairline: a card's outline. */
-pub let hair = Raw("0.5px")
+pub let hair = Px(1)
 
 // Motion.
 pub let easeOut = "cubic-bezier(0.22, 1, 0.36, 1)"
-pub let durFast = "160ms"
-pub let dur = "240ms"
-pub let durSlow = "480ms"
+pub let dur = "160ms"
 
 /** `transition` of `properties`, each with the usual duration and easing. */
 pub let transition = (properties: array<string>): string =>

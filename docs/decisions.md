@@ -205,6 +205,7 @@ Masih di sini (2026-11-14):
 | D356 | diputuskan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
 | D362 | diputuskan | Damaera 2026-12-19, sesuai usulan; replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai |
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
+| D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
 
 ---
 
@@ -14169,3 +14170,21 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
 - **Keputusan:** (a) (1) dan (b) (1) (Damaera, 2026-12-18).
 - **Status:** diputuskan; dikerjakan bersama perbaikan D362 (test
   `a_replica_is_ready_once_it_is_as_far_as_its_writer`).
+
+## [2026-12-23] D369. Tampilan situs: hitam putih, huruf sistem (D290)
+- **Konteks:** Damaera: "design systemnya hex diganti dong, lebih ke hitam
+  putih saja, fontnya biasa aja", lalu "pake semua system font saja ya"
+  dan "sans, serif, mono".
+- **Keputusan (Damaera, 2026-12-23):** hitam putih, dan ketiga keluarga
+  huruf dari sistem. Ini mengganti D290 (d): tidak ada Google Fonts.
+  Sintaks kode tetap berwarna ("syntax nya hitam putih, jangan dong,
+  harus berwarna").
+- **Cara dikerjakan (pilihan pelaksana, bisa diubah di `Theme` dan
+  `Tokens`):** judul dan nama "hex" serif, teks sans, kode mono; aksen
+  emas, kaca, dan label huruf kapital hilang, bayangan hanya di hasil
+  pencarian; garis 1px dan sudut kecil. Warna tinggal di sintaks kode
+  dan status sukses, peringatan dan error. `Text.gold`, `Tag.Gold`, `Theme.fonts` dan `Tokens.fontsUrl`
+  dihapus, `Button.Glass` menjadi `Button.Soft`. Nama paket `aurelle` dan
+  prefix `au-` tetap.
+- **Nomor:** D364–D368 sudah dipakai branch `m7-f3`.
+- **Status:** diputuskan dan dibuat.
