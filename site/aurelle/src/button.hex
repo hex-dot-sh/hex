@@ -1,10 +1,10 @@
-// Buttons, as links or as buttons: round, the strong fill for the one
-// action of a section, an outline or glass for the next, ghost for the rest.
+// Buttons, as links or as buttons: black for the one action of a section, an
+// outline or a soft grey for the next, ghost for the rest.
 
 open Html.Css.Selector
 open Html.Css
 
-pub type kind = Primary | Outline | Glass | Ghost
+pub type kind = Primary | Outline | Soft | Ghost
 pub type size = Compact | Regular | Roomy
 
 pub let baseClass = "au-btn"
@@ -13,7 +13,7 @@ let kindClass = (k: kind): string =>
   switch k {
   | Primary => "au-btn--primary"
   | Outline => "au-btn--outline"
-  | Glass => "au-btn--glass"
+  | Soft => "au-btn--soft"
   | Ghost => "au-btn--ghost"
   }
 
@@ -45,26 +45,24 @@ pub let rules = (): array<rule> => [
       display: Display.InlineFlex,
       alignItems: Align.Center,
       justifyContent: Content.Center,
-      gap: Px(10),
-      height: Px(48),
-      padding: Raw("0 24px"),
+      gap: Px(8),
+      height: Px(42),
+      padding: Raw("0 18px"),
       borderWidth: Zero,
-      borderRadius: Tokens.radiusFull,
+      borderRadius: Tokens.radiusS,
       fontFamily: "inherit",
-      fontSize: Tokens.body,
-      fontWeight: FontWeight.Weight(400),
-      letterSpacing: Raw("-0.01em"),
+      fontSize: Px(15),
+      fontWeight: FontWeight.Weight(500),
       cursor: Cursor.Pointer,
       textDecorationLine: TextDecorationLine.None,
       whiteSpace: WhiteSpace.NoWrap,
-      transition: Tokens.transition(["background-color", "box-shadow", "transform", "color"]),
+      transition: Tokens.transition(["background-color", "color"]),
     },
   ),
-  rule(Class(baseClass)->with(Active), {transform: "scale(0.98)"}),
   rule(Class("au-btn--primary"), {backgroundColor: Var("fill-strong"), color: Var("ink-inverse")}),
   rule(
     Class("au-btn--primary")->with(Hover),
-    {boxShadow: "0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 2px 4px rgba(12, 10, 6, 0.1), 0 18px 40px -10px rgba(12, 10, 6, 0.28)"},
+    {backgroundColor: Var("fill-strong-hover")},
   ),
   rule(
     Class("au-btn--outline"),
@@ -72,18 +70,18 @@ pub let rules = (): array<rule> => [
   ),
   rule(Class("au-btn--outline")->with(Hover), {backgroundColor: Var("fill-subtle")}),
   rule(
-    Class("au-btn--glass"),
-    {backgroundColor: Var("fill-glass"), color: Var("ink"), backdropFilter: "blur(12px)"},
+    Class("au-btn--soft"),
+    {backgroundColor: Var("fill"), color: Var("ink")},
   ),
-  rule(Class("au-btn--glass")->with(Hover), {backgroundColor: Var("fill-hover")}),
+  rule(Class("au-btn--soft")->with(Hover), {backgroundColor: Var("fill-hover")}),
   rule(
     Class("au-btn--ghost"),
     {backgroundColor: Transparent, color: Var("ink-secondary"), padding: Raw("0 12px")},
   ),
   rule(Class("au-btn--ghost")->with(Hover), {color: Var("ink"), backgroundColor: Var("fill")}),
-  rule(Class("au-btn--s"), {height: Px(36), padding: Raw("0 16px"), fontSize: Tokens.bodyS}),
+  rule(Class("au-btn--s"), {height: Px(36), padding: Raw("0 14px"), fontSize: Tokens.bodyS}),
   rule(
     Class("au-btn--l"),
-    {height: Px(56), padding: Raw("0 30px"), fontSize: Px(18), fontWeight: FontWeight.Weight(350)},
+    {height: Px(50), padding: Raw("0 24px"), fontSize: Px(17)},
   ),
 ]

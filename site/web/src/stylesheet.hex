@@ -43,7 +43,7 @@ let docs = (): array<Html.Css.rule> => [
       display: Display.Grid,
       gridTemplateColumns: "minmax(0, 1fr)",
       gap: Aurelle.Tokens.space6,
-      maxWidth: Px(1240),
+      maxWidth: Aurelle.Tokens.container,
       margin: Raw("0 auto"),
       padding: Raw("16px 24px"),
     },
@@ -53,7 +53,7 @@ let docs = (): array<Html.Css.rule> => [
     {
       fontSize: Aurelle.Tokens.bodyS,
       paddingBottom: Aurelle.Tokens.space3,
-      borderBottom: "0.5px solid var(--stroke-hair)",
+      borderBottom: "1px solid var(--stroke-hair)",
     },
   ),
   rule(
@@ -103,7 +103,7 @@ let docs = (): array<Html.Css.rule> => [
       alignItems: Align.Center,
       justifyContent: Content.SpaceBetween,
       padding: Raw("10px 14px"),
-      border: "0.5px solid var(--stroke-hair)",
+      border: "1px solid var(--stroke-hair)",
       borderRadius: Aurelle.Tokens.radiusM,
       color: Var("ink"),
       fontWeight: FontWeight.Weight(500),
@@ -118,7 +118,7 @@ let docs = (): array<Html.Css.rule> => [
     side
     ->with(Has(Class("side-toggle")->with(FocusVisible)))
     ->descendant(Class("side-label")),
-    {borderColor: Var("accent")},
+    {borderColor: Var("ink")},
   ),
   rule(side, {borderBottom: "0", paddingBottom: Zero}),
   rule(side->descendant(Nav), {display: Display.None, marginTop: Px(8)}),
@@ -134,11 +134,9 @@ let docs = (): array<Html.Css.rule> => [
       content: "On this page",
       display: Display.Block,
       margin: Raw("0 0 8px 10px"),
-      fontFamily: Aurelle.Tokens.mono,
-      fontSize: Aurelle.Tokens.caption,
-      textTransform: TextTransform.Uppercase,
-      letterSpacing: Aurelle.Tokens.overlineTrack,
-      color: Var("ink-tertiary"),
+      fontSize: Px(13),
+      fontWeight: FontWeight.Weight(600),
+      color: Var("ink"),
     },
   ),
   rule(
@@ -176,11 +174,9 @@ let docs = (): array<Html.Css.rule> => [
     Class("page")->child(Aside)->descendant(Li->dot("part")),
     {
       margin: Raw("20px 0 6px 10px"),
-      fontFamily: Aurelle.Tokens.mono,
-      fontSize: Aurelle.Tokens.caption,
-      textTransform: TextTransform.Uppercase,
-      letterSpacing: Aurelle.Tokens.overlineTrack,
-      color: Var("ink-tertiary"),
+      fontSize: Px(13),
+      fontWeight: FontWeight.Weight(600),
+      color: Var("ink"),
     },
   ),
   // A program that the test of the examples builds and runs, with its label.
@@ -199,7 +195,7 @@ let docs = (): array<Html.Css.rule> => [
       gap: Aurelle.Tokens.space4,
       marginTop: Aurelle.Tokens.space10,
       paddingTop: Aurelle.Tokens.space4,
-      borderTop: "0.5px solid var(--stroke-hair)",
+      borderTop: "1px solid var(--stroke-hair)",
     },
   ),
   rule(
@@ -210,11 +206,9 @@ let docs = (): array<Html.Css.rule> => [
     Class("pager")->descendant(A)->child(Span),
     {
       display: Display.Block,
-      fontFamily: Aurelle.Tokens.mono,
-      fontSize: Aurelle.Tokens.caption,
-      textTransform: TextTransform.Uppercase,
-      letterSpacing: Aurelle.Tokens.overlineTrack,
-      color: Var("ink-tertiary"),
+      fontSize: Px(13),
+      fontWeight: FontWeight.Weight(600),
+      color: Var("ink"),
     },
   ),
   rule(
@@ -246,7 +240,7 @@ let docs = (): array<Html.Css.rule> => [
     {
       marginTop: Aurelle.Tokens.space8,
       paddingTop: Aurelle.Tokens.space2,
-      borderTop: "0.5px solid var(--stroke-hair)",
+      borderTop: "1px solid var(--stroke-hair)",
     },
   ),
   rule(
@@ -262,7 +256,7 @@ let docs = (): array<Html.Css.rule> => [
     {margin: Raw("8px 0"), whiteSpace: WhiteSpace.Pre, maxHeight: Raw("28rem")},
   ),
   rule(Class("origin"), {color: Var("ink-tertiary")}),
-  // The search box, in the header. The pill of Aurelle scrolls sideways
+  // The search box, in the header. The bar of Aurelle scrolls sideways
   // when its links do not fit, and a box that scrolls cuts what hangs
   // below it: the results. The links of this site fit, so it does not scroll.
   rule(Class(Aurelle.Nav.navClass), {overflowX: Overflow.Visible}),
@@ -309,7 +303,7 @@ let docs = (): array<Html.Css.rule> => [
       overflowY: Overflow.Auto,
       marginTop: Px(8),
       backgroundColor: Var("surface"),
-      border: "0.5px solid var(--stroke-hair)",
+      border: "1px solid var(--stroke-hair)",
       borderRadius: Aurelle.Tokens.radiusM,
       boxShadow: "var(--shadow-float)",
       fontSize: Aurelle.Tokens.bodyS,
@@ -352,7 +346,7 @@ let docs = (): array<Html.Css.rule> => [
     results->descendant(Class("note")),
     {margin: Zero, padding: Raw("8px 12px"), color: Var("ink-tertiary")},
   ),
-  // On a phone the box has a row of the pill to itself (`Aurelle.Nav`), and
+  // On a phone the box has a row of the bar to itself (`Aurelle.Nav`), and
   // the results are as wide as it.
   media(Media.MaxWidth(Aurelle.Tokens.narrow), [
     rule(

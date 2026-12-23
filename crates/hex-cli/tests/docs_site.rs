@@ -300,9 +300,8 @@ fn docs_site_builds() {
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     // The build says how many pages and links it checked: a page for each
     // `.html` it wrote, and thousands of links (the pages link to each other
-    // and to the library from every name in backticks); outside are the three
-    // links of the fonts on every page (D290 (d1), WEB10), and rustup on
-    // `/install` (WEB12).
+    // and to the library from every name in backticks); outside is only rustup
+    // on `/install` (WEB12): no page loads a font (D369).
     let html_files = names.iter().filter(|name| name.ends_with(".html")).count();
     let (pages, rest) = summary.split_once(" pages; ").expect(&summary);
     assert_eq!(pages.parse::<usize>().unwrap(), html_files, "{summary}");
@@ -310,7 +309,7 @@ fn docs_site_builds() {
         .split_once(" links inside the site checked, ")
         .expect(&summary);
     assert!(inside.parse::<usize>().unwrap() > 5000, "{summary}");
-    assert_eq!(rest, format!("{} outside", 3 * html_files + 1), "{summary}");
+    assert_eq!(rest, "1 outside", "{summary}");
     insta::assert_snapshot!(names.join("\n"));
     // WEB11: the programs the landing page shows are the files of
     // `samples/` (a test of the site compares them), and each builds, alone

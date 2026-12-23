@@ -1,4 +1,4 @@
-// Tables: quiet lines, a label row in small capitals, and a frame that
+// Tables: quiet lines, a label row, and a frame that
 // scrolls sideways when the table is wider than the page.
 
 open Html.Css.Selector
@@ -33,19 +33,16 @@ pub let frame: Html.Css.t = {
 
 pub let headCell: Html.Css.t = {
   textAlign: TextAlign.Left,
-  fontWeight: FontWeight.Weight(400),
-  fontSize: Tokens.caption,
-  textTransform: TextTransform.Uppercase,
-  letterSpacing: Tokens.eyebrowTrack,
-  color: Var("ink-tertiary"),
+  fontWeight: FontWeight.Weight(600),
+  color: Var("ink"),
   padding: Raw("10px 14px"),
-  borderBottom: "0.5px solid var(--stroke-hair)",
+  borderBottom: "1px solid var(--stroke-hair)",
   whiteSpace: WhiteSpace.NoWrap,
 }
 
 pub let cell: Html.Css.t = {
   padding: Raw("12px 14px"),
-  borderBottom: "0.5px solid var(--stroke-light)",
+  borderBottom: "1px solid var(--stroke-light)",
   color: Var("ink-secondary"),
   verticalAlign: VerticalAlign.Top,
 }
@@ -56,7 +53,7 @@ pub let rules = (): array<rule> => [
     {
       overflowX: Overflow.Auto,
       margin: Raw("1.25rem 0"),
-      border: "0.5px solid var(--stroke-hair)",
+      border: "1px solid var(--stroke-hair)",
       borderRadius: Tokens.radiusM,
     },
   ),

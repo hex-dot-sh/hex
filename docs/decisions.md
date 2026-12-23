@@ -205,7 +205,8 @@ Masih di sini (2026-11-14):
 | D356 | diputuskan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
 | D362 | diputuskan | Damaera 2026-12-19, sesuai usulan; replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai |
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
-| D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat di branch `crypto-jwt`; dibutuhkan port signin (contoh-auth D37) |
+| D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
+| D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
 
 ---
 
@@ -14089,8 +14090,12 @@ REL7 selesai. (d) menyusul. (e) sekarang, dengan `/install` apa adanya.
 **Keputusan.** (a): binary `web`. (f): pemasangan ikut ("Installnya
 juga"). Keduanya Damaera, 2026-12-18. Dengan (f), (e) terjawab
 sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
+(c): `hex-dot-sh/hex`, privat (Damaera, 2026-12-18). (b): Fly.io, paket
+Free, untuk halaman dan nanti Run, dan (d): Run menyusul (Damaera,
+2026-12-23, sesudah dibandingkan dengan Cloudflare Containers, Cloud
+Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
 
-**Status.** (a) dan (f) diputuskan; (b), (c), (d), (e) dan (g) terbuka
+**Status.** (a), (b), (c), (d) dan (f) diputuskan; (e) dan (g) terbuka
 (DEP0). Nomor D bisa berubah saat merge.
 
 ## [2026-12-18] D362. Replica Turso di mesin yang tidur dan bangun (D349 (c), D350)
@@ -14171,8 +14176,27 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
 - **Status:** diputuskan; dikerjakan bersama perbaikan D362 (test
   `a_replica_is_ready_once_it_is_as_far_as_its_writer`).
 
-## [2026-12-23] D370. P-256, verifikasi RSA, dan modul `Jwt`
+## [2026-12-23] D369. Tampilan situs: hitam putih, huruf sistem (D290)
+- **Konteks:** Damaera: "design systemnya hex diganti dong, lebih ke hitam
+  putih saja, fontnya biasa aja", lalu "pake semua system font saja ya"
+  dan "sans, serif, mono".
+- **Keputusan (Damaera, 2026-12-23):** hitam putih, dan ketiga keluarga
+  huruf dari sistem. Ini mengganti D290 (d): tidak ada Google Fonts.
+  Sintaks kode tetap berwarna ("syntax nya hitam putih, jangan dong,
+  harus berwarna").
+- **Cara dikerjakan (pilihan pelaksana, bisa diubah di `Theme` dan
+  `Tokens`):** judul dan nama "hex" serif, teks sans, kode mono; aksen
+  emas, kaca, dan label huruf kapital hilang, bayangan hanya di hasil
+  pencarian; garis 1px dan sudut kecil. Warna tinggal di sintaks kode
+  dan status sukses, peringatan dan error. `Text.gold`, `Tag.Gold`, `Theme.fonts` dan `Tokens.fontsUrl`
+  dihapus, `Button.Glass` menjadi `Button.Soft`. Nama paket `aurelle` dan
+  prefix `au-` tetap.
 - **Nomor:** D364–D368 sudah dipakai branch `m7-f3`.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D370. P-256, verifikasi RSA, dan modul `Jwt`
+- **Nomor:** D364–D368 sudah dipakai branch `m7-f3`; entri ini semula
+  D369, yang di `main` sudah dipakai tampilan situs.
 - **Konteks:** contoh-auth akan di-port penuh ke Hex sebagai paket
   `signin` (contoh-auth D37). Damaera, 2026-12-21: "harusnya di hex kita
   perlu nambahin ini, biar tinggal pake jwt, masukin stdlib?". Stdlib §6
@@ -14252,4 +14276,4 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
   - Kunci JWKS yang tidak dikenal atau rusak dilewati (RFC 7517 §5).
   - Titik P-256 di luar kurva tidak ditolak `publicKey`, tetapi tidak ada
     tanda tangan yang benar untuknya.
-- **Status:** diputuskan; dibuat di branch `crypto-jwt`.
+- **Status:** diputuskan; dan dibuat.

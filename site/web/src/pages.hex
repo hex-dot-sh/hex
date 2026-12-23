@@ -17,14 +17,21 @@ pub let home = () =>
     ~side=[],
     [
       h1([], [text("Documentation")]),
-      p(
-        [],
-        [
-          text("Learn Hex, look up the language, look up the library, or "),
-          Layout.routeLink("try a program", Routes.Play),
-          text("."),
-        ],
-      ),
+      if Service.isOn() {
+        p(
+          [],
+          [
+            text("Learn Hex, look up the language, look up the library, or "),
+            Layout.routeLink("try a program", Routes.Play),
+            text("."),
+          ],
+        )
+      } else {
+        p(
+          [],
+          [text("Learn Hex, look up the language, or look up the library.")],
+        )
+      },
       h2([], [Layout.routeLink("Learn", Routes.Learn)]),
       p(
         [],
@@ -62,15 +69,23 @@ pub let home = () =>
           text(" show how to use one area of it."),
         ],
       ),
-      h2([], [Layout.routeLink("Play", Routes.Play)]),
-      p(
-        [],
-        [
-          text(
-            "A program you can edit and run, and the same Run button on the examples.",
-          ),
-        ],
-      ),
+      if Service.isOn() {
+        fragment(
+          [
+            h2([], [Layout.routeLink("Play", Routes.Play)]),
+            p(
+              [],
+              [
+                text(
+                  "A program you can edit and run, and the same Run button on the examples.",
+                ),
+              ],
+            ),
+          ],
+        )
+      } else {
+        fragment([])
+      },
     ],
   )
 

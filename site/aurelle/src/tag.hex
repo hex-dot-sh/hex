@@ -1,16 +1,15 @@
-// Small round labels: neutral, gold, ink, and one per status.
+// Small labels: neutral, ink, and one per status.
 
 open Html.Css.Selector
 open Html.Css
 
-pub type tone = Neutral | Gold | Ink | Success | Info | Warning | Error
+pub type tone = Neutral | Ink | Success | Info | Warning | Error
 
 pub let tagClass = "au-tag"
 
 let toneName = (t: tone): string =>
   switch t {
   | Neutral => "neutral"
-  | Gold => "gold"
   | Ink => "ink"
   | Success => "success"
   | Info => "info"
@@ -38,21 +37,16 @@ pub let rules = (): array<rule> => [
       alignItems: Align.Center,
       alignSelf: Align.FlexStart,
       gap: Px(6),
-      height: Px(26),
-      padding: Raw("0 12px"),
-      borderRadius: Tokens.radiusFull,
+      height: Px(24),
+      padding: Raw("0 8px"),
+      borderRadius: Tokens.radiusXs,
       backgroundColor: Var("surface"),
       color: Var("ink-secondary"),
       fontSize: Tokens.caption,
-      textTransform: TextTransform.Uppercase,
-      letterSpacing: Tokens.eyebrowTrack,
+      fontWeight: FontWeight.Weight(500),
       whiteSpace: WhiteSpace.NoWrap,
-      boxShadow: "0 0 0 0.5px var(--stroke)",
+      boxShadow: "inset 0 0 0 1px var(--stroke)",
     }->unsafe("width", "fit-content"),
-  ),
-  rule(
-    Class("au-tag--gold"),
-    {backgroundColor: Var("accent-soft"), color: Var("accent-ink"), boxShadow: "none"},
   ),
   rule(
     Class("au-tag--ink"),

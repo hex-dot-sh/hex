@@ -1,7 +1,6 @@
-// Typography: display and heading titles in the title face (Fraunces), text
-// in the text face (Geist), and the small labels: kicker, eyebrow, mono
-// overline. Big titles are light and small ones heavier, so the hierarchy
-// reads at every size.
+// Typography: display and heading titles in the serif, text in the sans, and
+// the small labels: kicker, eyebrow, overline. Big titles are regular and
+// small ones heavier, so the hierarchy reads at every size.
 
 open Html.Css.Selector
 open Html.Css
@@ -20,12 +19,10 @@ pub let monoClass = "au-mono"
 pub let linkClass = "au-link"
 pub let kbdClass = "au-kbd"
 pub let codeClass = "au-code-inline"
-pub let goldClass = "au-gold-text"
 
-/** What every title shares: the title face, sharp, balanced lines. */
+/** What every title shares: the serif, and balanced lines. */
 pub let title: Html.Css.t = {
-  fontFamily: Tokens.serifDisplay,
-  fontVariationSettings: Tokens.titleVariation,
+  fontFamily: Tokens.serif,
   color: Var("ink"),
   margin: Zero,
   textWrap: TextWrap.Balance,
@@ -40,16 +37,16 @@ let step = (size: Html.Css.length, line: float, track: string, weight: int) => {
 }
 
 /** The declarations of each title step, for rules elsewhere (`Prose`). */
-pub let displayXl = step(Tokens.displayXl, 1.0, "-0.045em", 450)
-pub let displayL = step(Tokens.displayL, 1.08, "-0.04em", 550)
-pub let heading1 = step(Tokens.heading1, 1.16, "-0.045em", 550)
-pub let heading2 = step(Tokens.heading2, 1.12, "-0.035em", 550)
-pub let heading3 = step(Tokens.heading3, 1.25, "-0.035em", 550)
+pub let displayXl = step(Tokens.displayXl, 1.05, "-0.03em", 400)
+pub let displayL = step(Tokens.displayL, 1.1, "-0.025em", 400)
+pub let heading1 = step(Tokens.heading1, 1.18, "-0.02em", 400)
+pub let heading2 = step(Tokens.heading2, 1.22, "-0.015em", 400)
+pub let heading3 = step(Tokens.heading3, 1.3, "-0.01em", 600)
 
 let label: Html.Css.t = {
-  fontSize: Tokens.caption,
-  lineHeight: 1.0,
-  textTransform: TextTransform.Uppercase,
+  fontSize: Px(13),
+  lineHeight: 1.33,
+  fontWeight: FontWeight.Weight(500),
 }
 
 pub let rules = (): array<rule> => [
@@ -64,8 +61,6 @@ pub let rules = (): array<rule> => [
       margin: Zero,
       fontSize: Tokens.bodyL,
       lineHeight: 1.5,
-      letterSpacing: Raw("-0.02em"),
-      fontWeight: FontWeight.Weight(350),
       color: Var("ink-secondary"),
       maxWidth: Tokens.measure,
       textWrap: TextWrap.Pretty,
@@ -79,20 +74,18 @@ pub let rules = (): array<rule> => [
     Class(kickerClass),
     {
       fontSize: Px(14),
-      lineHeight: 1.0,
-      fontWeight: FontWeight.Weight(650),
-      textTransform: TextTransform.Uppercase,
-      letterSpacing: Raw("0.04em"),
+      lineHeight: 1.33,
+      fontWeight: FontWeight.Weight(600),
       color: Var("ink"),
     },
   ),
   rule(
     Class(eyebrowClass),
-    {...label, fontFamily: Tokens.sans, letterSpacing: Tokens.eyebrowTrack, color: Var("ink-tertiary")},
+    {...label, color: Var("ink-tertiary")},
   ),
   rule(
     Class(overlineClass),
-    {...label, fontFamily: Tokens.mono, letterSpacing: Tokens.overlineTrack, color: Var("ink-secondary")},
+    {...label, color: Var("ink-secondary")},
   ),
   rule(A->dot(overlineClass), {textDecorationLine: TextDecorationLine.None, transition: Tokens.transition(["color"])}),
   rule(A->dot(overlineClass)->with(Hover), {color: Var("ink")}),
@@ -108,9 +101,9 @@ pub let rules = (): array<rule> => [
       textDecorationColor: Var("ink-quaternary"),
       textUnderlineOffset: Em(0.18),
       transition: Tokens.transition(["text-decoration-color", "color"]),
-    }->unsafe("text-decoration-thickness", "0.5px"),
+    }->unsafe("text-decoration-thickness", "1px"),
   ),
-  rule(Class(linkClass)->with(Hover), {textDecorationColor: Var("accent"), color: Var("accent-ink")}),
+  rule(Class(linkClass)->with(Hover), {textDecorationColor: CurrentColor}),
   rule(
     Class(kbdClass),
     {
@@ -122,7 +115,7 @@ pub let rules = (): array<rule> => [
       fontSize: Tokens.micro,
       color: Var("ink-tertiary"),
       borderRadius: Px(5),
-      boxShadow: "inset 0 0 0 0.5px var(--stroke-strong)",
+      boxShadow: "inset 0 0 0 1px var(--stroke-strong)",
       backgroundColor: Var("fill-subtle"),
     }->unsafe("place-items", "center"),
   ),
@@ -135,17 +128,7 @@ pub let rules = (): array<rule> => [
       borderRadius: Px(5),
       backgroundColor: Var("fill"),
       color: Var("ink"),
-      boxShadow: "inset 0 0 0 0.5px var(--stroke)",
     },
-  ),
-  rule(
-    Class(goldClass),
-    {
-      background: "linear-gradient(100deg, #6e5428 0%, #b8914a 35%, #e9d6a7 50%, #b8914a 65%, #6e5428 100%)",
-      color: Transparent,
-    }
-      ->unsafe("-webkit-background-clip", "text")
-      ->unsafe("background-clip", "text"),
   ),
 ]
 
@@ -164,9 +147,8 @@ pub let kicker = el(Html.p, kickerClass)
 pub let eyebrow = el(Html.p, eyebrowClass)
 pub let overline = el(Html.span, overlineClass)
 pub let mono = el(Html.span, monoClass)
-pub let gold = el(Html.span, goldClass)
 
-/** An inline link with a thin underline that turns gold. */
+/** An inline link with a thin underline that turns dark. */
 pub let link = (~href: string, children: array<Html.t>) =>
   Html.a([Html.class(linkClass), Html.href(href)], children)
 

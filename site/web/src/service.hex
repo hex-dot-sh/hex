@@ -1,0 +1,44 @@
+// Where Run sends a program (D352, DEP1). The pages and the service that
+// builds programs can be two servers: a reader's program must not run beside
+// the pages. The variable `RUN_URL` says which it is:
+//
+//   (not set)                    this server answers `POST /run` itself
+//   RUN_URL=off                  there is no Run: no button, and no `/run`
+//   RUN_URL=https://host/run     another server answers
+//
+// `RUN_ORIGIN` is read by `web --only-run`, the server that only answers
+// `/run`: the site whose pages may ask it.
+
+/** Where Run sends a program. */
+pub type t = Here | At(string) | Off
+
+/** The site whose pages may use `web --only-run`, when `RUN_ORIGIN` is not set. */
+pub let defaultOrigin = "https://hex.sh"
+
+let isAddress = (value: string): bool =>
+  String.startsWith(value, "https://") || String.startsWith(value, "http://")
+
+/** What `RUN_URL` says, or what is wrong with it. */
+pub let read = (): result<t, string> =>
+  switch Env.get("RUN_URL") {
+  | None => Ok(Here)
+  | Some("off") => Ok(Off)
+  | Some(value) =>
+    if isAddress(value) {
+      Ok(At(value))
+    } else {
+      Error(
+        `RUN_URL is "${value}"; give the whole address, as https://run.hex.sh/run, or "off" for a site without Run`,
+      )
+    }
+  }
+
+/** `read`, with no Run when `RUN_URL` is wrong: `main` has already refused to start then. */
+pub let current = (): t => read()->Result.getOr(Off)
+
+/** Whether the pages have Run. */
+pub let isOn = (): bool => current() != Off
+
+/** The site whose pages may use `web --only-run`. */
+pub let origin = (): string =>
+  Env.get("RUN_ORIGIN")->Option.getOr(defaultOrigin)

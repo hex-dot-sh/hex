@@ -86,7 +86,7 @@ pub let rules = (): array<rule> => [
     {
       padding: Raw("40px 0 56px"),
       marginTop: Tokens.space16,
-      borderTop: "0.5px solid var(--stroke-hair)",
+      borderTop: "1px solid var(--stroke-hair)",
       color: Var("ink-tertiary"),
       fontSize: Tokens.bodyS,
     },

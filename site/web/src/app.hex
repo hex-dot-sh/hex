@@ -97,7 +97,13 @@ pub let routes = (
     | Routes.Docs => page(Pages.home())
     | Routes.Design => page(Design.page())
     | Routes.Play => page(Play.page())
-    | Routes.Run => Play.answer(req)
+    // Without Run, or with Run on another server, `/run` is not here.
+    | Routes.Run =>
+      if Service.current() == Service.Here {
+        Play.answer(req)
+      } else {
+        notFound()
+      }
     | Routes.Stylesheet => Ok(Stylesheet.response())
     | Routes.Overview => bookPage(load, loadApi, Spec.Overview)
     | Routes.OverviewChapter({chapter: slug}) =>

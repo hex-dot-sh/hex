@@ -1,4 +1,4 @@
-// Cards with a hairline outline, and a panel that floats.
+// Cards with a thin outline, and a panel.
 
 open Html.Css.Selector
 open Html.Css
@@ -25,7 +25,7 @@ pub let linkCard = (~href: string, ~title: string, children: array<Html.t>) =>
 /** The text of a card. */
 pub let body = (children: array<Html.t>) => Html.p([Html.class(bodyClass)], children)
 
-/** A raised surface with a shadow. */
+/** A surface with an outline, for what closes a page. */
 pub let panel = (children: array<Html.t>) => Html.div([Html.class(panelClass)], children)
 
 pub let rules = (): array<rule> => [
@@ -36,7 +36,7 @@ pub let rules = (): array<rule> => [
       flexDirection: FlexDirection.Column,
       gap: Tokens.space3,
       padding: Tokens.space6,
-      border: "0.5px solid var(--stroke-hair)",
+      border: "1px solid var(--stroke-hair)",
       borderRadius: Tokens.radiusM,
       backgroundColor: Transparent,
       color: Var("ink"),
@@ -45,9 +45,8 @@ pub let rules = (): array<rule> => [
       transition: Tokens.transition(["background-color", "border-color"]),
     },
   ),
-  rule(Class(cardClass)->with(Hover), {backgroundColor: Var("fill-subtle")}),
-  rule(A->dot(cardClass)->with(Hover), {borderColor: Var("accent")}),
-  rule(Class(titleClass), {...Text.heading3, fontSize: Px(22)}),
+  rule(A->dot(cardClass)->with(Hover), {borderColor: Var("ink")}),
+  rule(Class(titleClass), {...Text.heading3, fontSize: Px(19)}),
   rule(
     Class(bodyClass),
     {margin: Zero, color: Var("ink-secondary"), lineHeight: 1.5, textWrap: TextWrap.Pretty},
@@ -55,9 +54,9 @@ pub let rules = (): array<rule> => [
   rule(
     Class(panelClass),
     {
-      backgroundColor: Var("surface"),
-      borderRadius: Tokens.radiusXl,
-      boxShadow: "var(--shadow-float)",
+      backgroundColor: Var("bg-sunken"),
+      border: "1px solid var(--stroke-hair)",
+      borderRadius: Tokens.radiusM,
       overflow: Overflow.Hidden,
     },
   ),

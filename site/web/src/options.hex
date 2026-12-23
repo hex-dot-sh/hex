@@ -2,6 +2,8 @@
 //
 //   web                         serves the site on :8080
 //   web --port 3000
+//   web --preload              reads the text of the pages once, at the start
+//   web --only-run             answers POST /run and nothing else (`Service`)
 //   web --build                writes it to dist/
 //   web --build --out-dir www
 //   web --spec-dir ../../docs/spec --doc-json target/doc/doc.json
@@ -10,6 +12,8 @@
 @deriving(Flag)
 pub type options = {
   build: bool,
+  onlyRun: bool,
+  preload: bool,
   port: int,
   outDir: string,
   specDir: string,
@@ -20,6 +24,8 @@ pub type options = {
 // run from the repository's root or from here.
 pub let defaults = (): options => {
   build: false,
+  onlyRun: false,
+  preload: false,
   port: 8080,
   outDir: "dist",
   specDir: "../../docs/spec",
