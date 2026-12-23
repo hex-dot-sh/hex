@@ -303,7 +303,42 @@ true
 false
 ```
 
-The algorithms are AES-256-GCM and Ed25519. There are no others to choose from, and none to choose wrongly.
+The algorithms here are AES-256-GCM and Ed25519. `Crypto.P256` and `Crypto.Rsa` are for talking to others that ask for them, such as passkeys and sign-in providers.
+
+## Signed tokens
+
+`Jwt.sign` makes a JSON Web Token, and `Jwt.verify` checks one: the signature, who made it, who it is for, and whether it has expired. The key decides the algorithm, so a token cannot pick a weaker one.
+
+```hex
+@deriving(Json)
+type session = {sub: string}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let pair = Crypto.P256.keyPair()
+  let token = Jwt.sign(
+    {sub: "user_1"},
+    ~key=Jwt.SignEs256(pair.privateKey),
+    ~kid="2026-12",
+    ~issuer="https://example.com",
+    ~audience="api",
+    ~expiresAt=Date.fromTime(Date.now() + 900000),
+  )
+
+  let keys = Jwt.keySet([("2026-12", Jwt.VerifyEs256(pair.publicKey))])
+  let read = (audience: string): result<session, Jwt.jwtError> =>
+    Jwt.verify(token, ~keys, ~issuer="https://example.com", ~audience)
+  Console.log(read("api")->Result.map(s => s.sub))
+  Console.log(read("web")->Result.map(s => s.sub))
+  Ok()
+}
+```
+
+```text
+Ok("user_1")
+Error(the token is for another audience)
+```
+
+`Jwt.parseKeySet` reads the public keys a sign-in provider publishes, and `Jwt.keySetToJson` writes yours.
 
 ## TLS
 

@@ -49,7 +49,7 @@ An editor for `code`, labelled with `path`. `mode` is `run` or `expr`.
 `group` ties several editors into one program; empty means this editor is
 the whole program. `caption` is the line under it, or none. `note` is the
 line above the code that says what a step changed (D355), or none. `setup`
-is the module Run adds, with the names `code` does not define (D371). The
+is the module Run adds, with the names `code` does not define (D372). The
 lines are numbered at the left, so that line can be found.
 */
 pub let editor = (

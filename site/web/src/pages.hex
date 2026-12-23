@@ -154,7 +154,7 @@ let shownBlock = (language: string, code: string): Html.t =>
   )
 
 // Hex source with Run, unless `content/run.txt` says that it is a piece of a
-// program (D371); the names it does not define go with it.
+// program (D372); the names it does not define go with it.
 let snippet = (
   ~place: string,
   ~caption: string,

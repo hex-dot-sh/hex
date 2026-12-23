@@ -1,4 +1,4 @@
-//! Every Run of the site works (D371): the test of the site that presses the
+//! Every Run of the site works (D372): the test of the site that presses the
 //! buttons (`testEveryRunOfTheSite` in `site/web/src/runall.test.hex`) runs
 //! with the `hex` of this tree. It takes each program of the lessons, the
 //! guides, the language books and the landing page, and of the library the

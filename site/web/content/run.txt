@@ -1,4 +1,4 @@
-What Run needs to know about the code of a page (D352, D371).
+What Run needs to know about the code of a page (D352, D372).
 
 A page is a module of the library, `stdlib`, `reference`, `overview`, `learn`
 or `guides`. A block of code is named by one of its lines, written here as
@@ -203,11 +203,19 @@ it is there.
 - let ofName = name => Constructors.find(name, c => Fields.build(c, _ => Empty.empty()))
 - let names = () => Constructors.list(c => c.name)
 
+# Crypto
+
+- let (n, e) = Crypto.Rsa.publicKeyParts(key)
+- let good = Crypto.Rsa.verify(key, data, signature)
+
 # Env
 
 - pub let main = _ => {
 
 # stdlib
+
++ let keys = Jwt.keySet([("2026-12", Jwt.VerifyEs256(pair.publicKey))])
+    pub let pair = Crypto.P256.keyPair()
 
 - type config = {
 - let loadConfig = (path: string): result<config, Error.t> => {

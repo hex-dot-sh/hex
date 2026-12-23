@@ -1,5 +1,5 @@
 // What Run needs to know about a block of code that is not a program of its
-// own (D371): `content/run.txt`, which says how it is written.
+// own (D372): `content/run.txt`, which says how it is written.
 
 /** How a block of code is shown. */
 pub type t =

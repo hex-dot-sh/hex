@@ -850,7 +850,7 @@ let testEveryChapterPageHasItsContents = () => {
 let testChaptersWithCodeOfHexCanBeRun = () => {
   let mut runnable = 0
   forEachChapter((kind, chapter, page) => {
-    // The chapters of the library show pieces of programs too (D371).
+    // The chapters of the library show pieces of programs too (D372).
     if kind != Spec.Stdlib
       && chapter.langs->Array.some(info => info == "rescript") {
       Test.equal(page->String.includes(`<figure class="example run"`), true)

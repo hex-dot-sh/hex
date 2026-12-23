@@ -2864,6 +2864,27 @@ let wrong = Crypto.sign(pair.publicKey, Bytes.alloc(1))
 }
 
 #[test]
+fn jwt_and_p256_signatures() {
+    // D370: a P-256 key is another type than an Ed25519 key, so neither
+    // goes where the other is asked for.
+    insta::assert_snapshot!(dump(
+        r#"let pair = Crypto.P256.keyPair()
+let signature = Crypto.P256.sign(pair.privateKey, Bytes.alloc(1))
+let ok = Crypto.P256.verify(pair.publicKey, Bytes.alloc(1), signature)
+let der = Crypto.P256.verifyDer
+let rsa = Crypto.Rsa.publicKey(~n=Bytes.alloc(256), ~e=Bytes.alloc(3))
+let keys = Jwt.keySet([("k", Jwt.VerifyEs256(pair.publicKey))])
+let parse = Jwt.parseKeySet
+let publish = Jwt.keySetToJson
+let read = (t: string): result<Json.t, Jwt.jwtError> => Jwt.verify(t, ~keys, ~issuer="i", ~audience="a")
+let wrong = Crypto.sign(pair.privateKey, Bytes.alloc(1))
+let swapped = Jwt.SignEdDsa(pair.privateKey)
+let forgotten = (t: string): result<Json.t, Jwt.jwtError> => Jwt.verify(t, ~keys, ~issuer="i")
+"#
+    ));
+}
+
+#[test]
 fn tls_signatures_like_node() {
     // T122 (D95): `Tls` like Node's `tls`, with labeled options; a
     // `Tls.socket` has the reads and writes of `Net.Socket`, with

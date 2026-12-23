@@ -414,7 +414,7 @@ semua halaman. Yang dikerjakan dari temuannya (Damaera: "lanjut nomor 1 dan
   `hex.lock` dan keluaran `hex prof`/`hex doc` adalah teks, bukan
   contoh yang di-build; keluarannya disalin dari `hex` yang jalan.
 
-### Sesudah rencana: setiap Run jalan (D371, 2026-12-23)
+### Sesudah rencana: setiap Run jalan (D372, 2026-12-23)
 
 - [x] Semua tombol Run dicek; layanan Run diperbaiki, contoh yang kurang
   dilengkapi lewat `Setup` (`site/web/content/run.txt`), potongan di pustaka

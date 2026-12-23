@@ -1,0 +1,38 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let pair = Crypto.P256.keyPair()\nlet signature = Crypto.P256.sign(pair.privateKey, Bytes.alloc(1))\nlet ok = Crypto.P256.verify(pair.publicKey, Bytes.alloc(1), signature)\nlet der = Crypto.P256.verifyDer\nlet rsa = Crypto.Rsa.publicKey(~n=Bytes.alloc(256), ~e=Bytes.alloc(3))\nlet keys = Jwt.keySet([(\"k\", Jwt.VerifyEs256(pair.publicKey))])\nlet parse = Jwt.parseKeySet\nlet publish = Jwt.keySetToJson\nlet read = (t: string): result<Json.t, Jwt.jwtError> => Jwt.verify(t, ~keys, ~issuer=\"i\", ~audience=\"a\")\nlet wrong = Crypto.sign(pair.privateKey, Bytes.alloc(1))\nlet swapped = Jwt.SignEdDsa(pair.privateKey)\nlet forgotten = (t: string): result<Json.t, Jwt.jwtError> => Jwt.verify(t, ~keys, ~issuer=\"i\")\n\"#)"
+---
+pair: Crypto.P256.keyPair
+signature: bytes
+ok: bool
+der: (Crypto.P256.publicKey, bytes, bytes) => bool
+rsa: result<Crypto.Rsa.publicKey, Crypto.cryptoError>
+keys: Jwt.keySet
+parse: string => result<Jwt.keySet, Jwt.jwtError>
+publish: Jwt.keySet => Json.t
+read: string => result<Json.t, Jwt.jwtError>
+wrong: bytes
+swapped: Jwt.signingKey
+forgotten: string => result<Json.t, Jwt.jwtError>
+
+error: mismatched types
+  --> test.hex:10:25
+   |
+10 | let wrong = Crypto.sign(pair.privateKey, Bytes.alloc(1))
+   |             ----------- the parameter's type comes from here
+   |                         ^^^^^^^^^^^^^^^ expected `Crypto.privateKey`, found `Crypto.P256.privateKey`
+
+error: mismatched types
+  --> test.hex:11:29
+   |
+11 | let swapped = Jwt.SignEdDsa(pair.privateKey)
+   |               ------------- the parameter's type comes from here
+   |                             ^^^^^^^^^^^^^^^ expected `Crypto.privateKey`, found `Crypto.P256.privateKey`
+
+error: missing the labeled argument `~audience`
+  --> test.hex:12:62
+   |
+12 | let forgotten = (t: string): result<Json.t, Jwt.jwtError> => Jwt.verify(t, ~keys, ~issuer="i")
+   |                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `~audience` is not given
+   |
+   = help: pass `~audience=...`, or write `...` last for partial application

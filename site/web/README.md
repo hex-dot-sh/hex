@@ -178,7 +178,7 @@ bawah). Test dijalankan dengan
 `HEX_LEARN_RELEASE=1` di depannya, setiap build memakai `--release` dan
 setiap `hex test` memakai `-release` (LLVM; LRN17).
 
-**Setiap Run harus jalan** (D371). Contoh yang bukan program utuh ditulis di
+**Setiap Run harus jalan** (D372). Contoh yang bukan program utuh ditulis di
 `content/run.txt` (`src/examples.hex` membacanya; bentuknya dijelaskan di
 atas file itu): sebagai potongan, yang tampil tanpa Run, atau dengan nama
 yang kurang, yang dikirim sebagai `setup.hex` (`open Setup`) dan disebut di
@@ -242,7 +242,7 @@ menjawabnya di `/search.json`.
 - `public/play.js`: tombol Run. Mengirim textarea di kelompok yang sama ke
   `POST /run` dan menulis stdout serta stderr dengan `textContent`.
   Program server (yang memanggil `Http.serve`) dijalankan di port kosong,
-  ditanya `GET /`, dan dihentikan; yang tampil adalah jawabannya (D371).
+  ditanya `GET /`, dan dihentikan; yang tampil adalah jawabannya (D372).
 - Tanpa JavaScript, form kotak itu (`GET /std/all?q=...`) membuka
   `/std/all`, daftar semua item menurut abjad (`src/listing.hex`), yang juga
   ditaut dari `/std`. Dengan skrip, `?q=` di alamat itu diisikan kembali ke
