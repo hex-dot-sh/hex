@@ -30,6 +30,7 @@ mod prof;
 mod publish;
 mod test;
 mod verify;
+mod version;
 mod workspace;
 
 const USAGE: &str = "\
@@ -99,7 +100,7 @@ fn main() -> ExitCode {
 fn run(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
         Some("--version") | Some("-V") => {
-            println!("hex {}", env!("CARGO_PKG_VERSION"));
+            println!("{}", version::line());
             ExitCode::SUCCESS
         }
         Some("new") => new::run_new(&args[1..]),

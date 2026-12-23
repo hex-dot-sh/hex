@@ -14,9 +14,8 @@
 # this again after a change to crates/ or lib/ that you need.
 #
 # It refuses when crates/, lib/, Cargo.toml or Cargo.lock have changes that
-# are not committed, and names the files: the commit written to
-# ~/.hex/bin/VERSION (`hex --version` only says `hex 0.0.1`) has to be the
-# one that was built. It does not touch your shell config; it prints the
+# are not committed, and names the files: the commit that `hex --version`
+# and ~/.hex/bin/VERSION name has to be the one that was built. It does not touch your shell config; it prints the
 # line to add to ~/.zshrc.
 #
 # HEX_INSTALL_DIR overrides ~/.hex/bin (for trying the script out).

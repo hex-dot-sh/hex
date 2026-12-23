@@ -1,6 +1,8 @@
 # Rencana rilis publik: `hex` v0.1 untuk diunduh
 
-**Status: draf, belum disetujui.** Diminta Damaera 2026-12-02, sesudah
+**Status: disetujui (Damaera, 2026-12-23: "lanjut rilis"); F1 berjalan.
+Pertanyaan di tabel "Keputusan" tetap dijawab per tugas.** Diminta
+Damaera 2026-12-02, sesudah
 D314 menunjukkan bahwa ekstensi editor baru berguna penuh kalau `hex`
 bisa di-install. Cakupannya dijawab hari itu (D315): hanya v0.1, sesudah
 M7, tanpa binary pratinjau; repo dibuka di GitHub dan binary dibangun CI
@@ -171,12 +173,21 @@ dirinya; tidak ada jalur pencarian baru.
 
 ### F1. Binary yang bisa dipindah (tidak menunggu REL0)
 
-- [ ] **REL1: `hex --version` yang lengkap.** `hex 0.1.0 (abc1234
+- [x] **REL1: `hex --version` yang lengkap.** `hex 0.1.0 (abc1234
   2026-12-02, aarch64-macos)`: commit dan tanggal dari build
   (`build.rs`, dengan nilai pengganti kalau di-build di luar git, mis.
   dari arsip sumber), target dari `hex-codegen`. File `VERSION` buatan
   skrip install tidak lagi satu-satunya sumber. Test: snapshot bentuk
   barisnya; build tanpa `.git` tetap jalan dan menulis `unknown`.
+  - **Catatan hasil (2026-12-23):** `hex 0.0.1 (4018384 2026-12-23,
+    aarch64-macos)`; nomor versinya sendiri naik di REL19. Tanggalnya
+    tanggal commit (UTC), bukan tanggal build, supaya dua build dari
+    commit yang sama menulis baris yang sama. Tanpa repo git, `build.rs`
+    membaca `HEX_COMMIT` dan `HEX_COMMIT_DATE` (untuk container dan CI),
+    lalu `unknown`; arsip yang dibuka di dalam repo lain juga `unknown`.
+    Perubahan yang belum di-commit tidak terlihat di baris itu;
+    `scripts/install.sh` tetap menolaknya. `hex-cli` dikompilasi ulang
+    sesudah tiap commit.
 - [ ] **REL2: `hex` macOS tanpa pustaka Homebrew.** zstd (dan apa pun
   lain yang ditemukan) ditaut statis ke `hex`; LLVM tetap statis. Test:
   `scripts/release-check.sh` membaca `otool -L` dan menolak jalur di
