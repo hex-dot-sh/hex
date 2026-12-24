@@ -267,8 +267,8 @@ fn build_and_run(dir: &Path, file: &str) -> String {
 
 #[test]
 fn rebuilds_use_the_build_cache() {
-    // T95, D69: `target/cache/<binary>` at the program's root, for
-    // Cranelift builds only.
+    // T95, D69: `target/cache/<binary>` at the program's root; a
+    // `--release` build keeps its object in `<binary>-release` (FV34).
     let dir = workdir("cache");
     let greeting =
         |word: &str| format!("pub let say = (s: string) => Console.log(`{word} ${{s}}`)\n");
@@ -279,19 +279,26 @@ fn rebuilds_use_the_build_cache() {
          Greeting.say(\"cache\")\n  Ok()\n}\n",
     )
     .unwrap();
-    let cache = dir.join("target/cache/app");
+    let cache = match release() {
+        true => dir.join("target/cache/app-release"),
+        false => dir.join("target/cache/app"),
+    };
     assert_eq!(build_and_run(&dir, "app.hex"), "hello cache\n");
-    if release() {
-        assert!(!dir.join("target").exists(), "`--release` keeps no cache");
-        let _ = std::fs::remove_dir_all(&dir);
-        return;
-    }
     assert!(cache.is_file(), "the first build writes the cache");
     let first = std::fs::read(dir.join("app")).unwrap();
 
     // From the cache, the same binary.
     assert_eq!(build_and_run(&dir, "app.hex"), "hello cache\n");
     assert_eq!(std::fs::read(dir.join("app")).unwrap(), first);
+    if release() {
+        let built = build_command()
+            .arg("app.hex")
+            .env("HEX_BUILD_STATS", "1")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(text(&built).1, "hex: app: taken from the release cache\n");
+    }
 
     // A changed module is compiled again.
     std::fs::write(dir.join("greeting.hex"), greeting("goodbye")).unwrap();
@@ -319,7 +326,11 @@ fn rebuilds_use_the_build_cache() {
     .unwrap();
     let built = build_command().current_dir(&dir).output().unwrap();
     assert!(built.status.success(), "{}", text(&built).1);
-    assert!(dir.join("target/cache/cached").is_file());
+    let cache = match release() {
+        true => "target/cache/cached-release",
+        false => "target/cache/cached",
+    };
+    assert!(dir.join(cache).is_file());
     assert!(!dir.join("src/target").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1112,6 +1123,19 @@ fn command_line_errors() {
         (vec!["prof", "-o"], "`-o` needs a file"),
         (vec!["prof", "a.hex", "b.hex"], "give one file"),
         (vec!["verify", "--fast"], "unknown argument `--fast`"),
+        (vec!["verify", "--html"], "`--html` needs a folder"),
+        (
+            vec!["verify", "--html", "--json"],
+            "`--html` needs a folder",
+        ),
+        (
+            vec!["verify", "--html", "out", "--json"],
+            "`--html` writes a folder: give it without `--json` or `--play`",
+        ),
+        (
+            vec!["verify", "--play", "--html", "out"],
+            "`--html` writes a folder: give it without `--json` or `--play`",
+        ),
         (
             vec!["verify", "--play", "--json"],
             "`--play` serves pages and `--json` writes a document",
@@ -9584,6 +9608,64 @@ let testTable = () => {
     );
     assert_eq!(empty.stdout, "?     calcempty  no test files\n");
     assert_eq!(empty.status, 0);
+}
+
+#[test]
+fn hex_test_prints_what_a_test_wrote_only_when_it_fails() {
+    // FV33, D340 (b), stdlib §7: what a test prints is held, and printed
+    // above its failure, or with `-v` above its pass; a subtest's goes with
+    // its own result.
+    let tests = r#"let testQuiet = () => {
+  Console.log("quiet 1")
+  Console.log("quiet 2")
+}
+
+let testLoud = () => {
+  Console.log("loud before")
+  Test.equal(1 + 1, 3)
+}
+
+let testParts = () => {
+  Console.log("parts")
+  Test.run("good", () => Console.log("good part"))
+  Test.run("bad", () => {
+    Console.log("bad part")
+    Test.equal("a", "b")
+  })
+}
+"#;
+    let files = [
+        ("src/main.hex", CALC_MAIN),
+        ("src/calc.hex", CALC),
+        ("src/calc.test.hex", tests),
+    ];
+    let run = hex_test("calcquiet", &files, &[]);
+    assert_eq!(run.stderr, "");
+    assert!(!run.stdout.contains("quiet 1"), "{}", run.stdout);
+    assert!(!run.stdout.contains("good part"), "{}", run.stdout);
+    assert!(
+        run.stdout.contains("loud before\n--- FAIL: testLoud\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .contains("parts\nbad part\n--- FAIL: testParts/bad\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .ends_with("FAIL  calcquiet  2 of 3 tests failed (2 subtests)  <t>\n"),
+        "{}",
+        run.stdout
+    );
+    // `-v` prints it for every test, passed or not.
+    let verbose = hex_test("calcquiet-v", &files, &["-v", "-run", "testQuiet"]);
+    assert_eq!(
+        verbose.stdout,
+        "quiet 1\nquiet 2\n--- PASS: testQuiet\nok    calcquiet-v  1 test  <t>\n"
+    );
 }
 
 #[test]
@@ -19523,6 +19605,38 @@ fn cross_builds_for_every_target() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn tail_calls_return_many_parts() {
+    // D376: records and variants of up to four fields of each kind come back
+    // through deep tail calls as they were made. On x86-64 some of the
+    // fields travel in XMM registers.
+    let dir = workdir("manyparts");
+    let source = include_str!("many_parts.hex");
+    let want = include_str!("many_parts.out");
+    std::fs::write(dir.join("main.hex"), source).unwrap();
+    let built = hex_build_with(&dir, Path::new("main.hex"), &[]);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let ran = Command::new(dir.join("main"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert_eq!(text(&ran), (want.to_string(), String::new()));
+    if std::env::var_os("HEX_TEST_CROSS").is_some() {
+        for target in ["x86_64-linux", "x86_64-macos"] {
+            let cross = Command::new(env!("CARGO_BIN_EXE_hex"))
+                .args(["build", "--release", "--target", target, "main.hex"])
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(cross.status.success(), "{target}: {}", text(&cross).1);
+            if let Some(ran) = run_cross(&dir, "main", target, &[]) {
+                assert_eq!(text(&ran).0, want, "{target}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The sections of debug info in the program at `path`: `.debug_info` and
 /// the like in ELF, `__debug_info` in Mach-O.
 fn debug_sections(path: &Path) -> Vec<String> {
@@ -21243,6 +21357,142 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 "#,
         &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+/// The first line of `out` with `text`, read as it comes, or a panic when
+/// it has not come in time.
+fn line_with(out: impl std::io::Read + Send + 'static, text: &'static str) {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            if line == text {
+                let _ = sender.send(());
+            }
+        }
+    });
+    receiver
+        .recv_timeout(Duration::from_secs(20))
+        .unwrap_or_else(|_| panic!("`{text}` was not written while the program ran"));
+}
+
+#[test]
+fn console_log_to_a_pipe_shows_while_the_program_runs() {
+    // D380: a worker without a server, and the handler of a server, print
+    // less than the buffer holds and go on running.
+    let dir = workdir("logworker");
+    let file = dir.join("logworker.hex");
+    let source = "pub let main = (_args: array<string>): result<unit, string> => {\n  \
+         Console.log(\"first\")\n  Task.sleep(~ms=500)\n  Console.log(\"job\")\n  \
+         Task.sleep(~ms=60000)\n  Ok()\n}\n";
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut child = Command::new(dir.join("logworker"))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = child.stdout.take().unwrap();
+    let seen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| line_with(out, "job")));
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    seen.unwrap();
+
+    let dir = workdir("logserver");
+    let file = dir.join("logserver.hex");
+    let port = free_port();
+    let source = "pub let main = (_args: array<string>): result<unit, Http.httpError> => {\n  \
+         let app: Http.router<string> = Http.router()->Http.get(\"/\", _ => {\n    \
+         Console.log(\"asked\")\n    Ok(Http.text(\"ok\"))\n  })\n  \
+         Http.serve(app, ~port=PORT)\n}\n"
+        .replace("PORT", &port.to_string());
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut child = Command::new(dir.join("logserver"))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = child.stdout.take().unwrap();
+    let seen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let start = Instant::now();
+        let mut stream = loop {
+            match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(stream) => break stream,
+                Err(e) => assert!(start.elapsed() < Duration::from_secs(30), "{e}"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        use std::io::Write;
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nhost: a\r\n\r\n")
+            .unwrap();
+        line_with(out, "asked");
+    }));
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    seen.unwrap();
+}
+
+#[test]
+fn jwt_next_to_records_with_its_fields() {
+    // D370: records in another file of the program, with the fields of a
+    // private record of `Jwt`, or of a key pair or an RSA key, do not make
+    // the module ambiguous (§7).
+    let dir = test_package(
+        "jwtfields",
+        &[
+            (
+                "src/Store.hex",
+                r#"type named = {kid: string, key: string}
+type maybe = {kid: option<string>, key: int}
+type pair = {publicKey: string, privateKey: string}
+type parts = {n: bytes, e: bytes}
+
+pub let kid = (): string => {
+  let mine: named = {kid: "a", key: "b"}
+  let other: maybe = {kid: Some(mine.kid), key: 1}
+  let texts: pair = {publicKey: mine.key, privateKey: "q"}
+  let rsa: parts = {n: Bytes.alloc(1), e: Bytes.alloc(other.key)}
+  `${mine.kid}${texts.publicKey}${Bytes.length(rsa.n)}`
+}
+"#,
+            ),
+            (
+                "src/main.hex",
+                r#"pub let main = (_args: array<string>): result<unit, string> => {
+  let kid = Store.kid()
+  let made = Crypto.P256.keyPair()
+  let keys = Jwt.keySet([(kid, Jwt.VerifyEs256(made.publicKey))])
+  let text = Json.print(Jwt.keySetToJson(keys))
+  Console.log(`${kid} ${Jwt.parseKeySet(text)->Result.isOk}`)
+  Ok()
+}
+"#,
+            ),
+        ],
+    );
+    let run = run_file(&dir, &dir.join("src/main.hex"), &[]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "ab1 true\n");
+}
+
+#[test]
+fn jwt_like_node() {
+    // D370 (stdlib §6): `Jwt` reads the keys and the tokens Node's `crypto`
+    // made (`tests/jwt_cases.gen.js` wrote `tests/jwt_cases.node`), and
+    // refuses tokens with another algorithm, key, time, issuer, audience
+    // or form.
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/jwt_cases.node");
+    let run = run(
+        "jwtnode",
+        include_str!("jwt_cases.hex"),
+        &[cases.to_str().unwrap()],
     );
     assert_eq!(run.status, 0, "{}", run.stderr);
     insta::assert_snapshot!(run.stdout);
@@ -25004,7 +25254,8 @@ fn symmetry_mistakes_panic_with_what_to_change() {
             ("src/Right.hex", SYMMETRY_RIGHT),
             ("src/Errors.test.hex", SYMMETRY_ERRORS),
         ],
-        &["-run", "testMistakes"],
+        // The test passes and prints each panic: `-v` shows them (FV33).
+        &["-v", "-run", "testMistakes"],
     );
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 0, "{}", run.stdout);
@@ -26501,6 +26752,9 @@ fn m7_acceptance() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/m7");
     let dir = workdir("m7accept");
     copy_tree(&source, &dir);
+    // `turso` comes from GitHub and is built from source, once: the cache
+    // stays between runs, in target/tmp.
+    let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("m7-cache");
     let api = dir.join("api");
     let client = dir.join("client");
     let _ = std::fs::remove_file(api.join("api"));
@@ -26509,7 +26763,7 @@ fn m7_acceptance() {
         Command::new(env!("CARGO_BIN_EXE_hex"))
             .args(args)
             .current_dir(at)
-            .env("HEX_CACHE", dir.join("cache"))
+            .env("HEX_CACHE", &cache)
             .output()
             .unwrap()
     };
@@ -26522,7 +26776,11 @@ fn m7_acceptance() {
     );
 
     // Built from the root: the two programs of the workspace.
-    let built = build_command().current_dir(&dir).output().unwrap();
+    let built = build_command()
+        .current_dir(&dir)
+        .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
     assert!(built.status.success(), "{}", text(&built).1);
     assert!(api.join("api").is_file());
     assert!(client.join("client").is_file());

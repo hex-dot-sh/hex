@@ -4,7 +4,8 @@
 //! two spaces, lines within 80 columns, `|` cases in line with their
 //! `switch`, a trailing comma in a list split over lines, spaces around
 //! binary operators, and no `return` on the last line of a function, where
-//! it adds nothing (§4). What the tree does not hold is taken from the
+//! it adds nothing (§4). A `where` clause that would pass 80 columns breaks
+//! before `where`, and between its bounds when those still would not fit. What the tree does not hold is taken from the
 //! source: the digits and escapes of literals, the comments, and single
 //! blank lines between items, statements and cases.
 //!
@@ -563,12 +564,15 @@ impl Formatter<'_> {
                 name,
                 annotation,
                 bounds,
-            } => text(format!(
-                "{vis}let {}: {}{}",
-                name.text,
-                self.type_expr(annotation, true),
-                bounds_text(bounds)
-            )),
+            } => with_where(
+                format!(
+                    "{vis}let {}: {}",
+                    name.text,
+                    self.type_expr(annotation, true)
+                ),
+                bounds,
+                "",
+            ),
             ItemKind::Type(item) => self.type_item(item, vis),
             ItemKind::Module { name, items } => concat(vec![
                 text(format!("{vis}module {} = ", name.text)),
@@ -603,12 +607,15 @@ impl Formatter<'_> {
                     format!("<{}>", args.join(", "))
                 };
                 concat(vec![
-                    text(format!(
-                        "{vis}impl {}{args} for {}{} = ",
-                        path_text(&trait_ref.path),
-                        self.type_expr(for_type, true),
-                        bounds_text(bounds)
-                    )),
+                    with_where(
+                        format!(
+                            "{vis}impl {}{args} for {}",
+                            path_text(&trait_ref.path),
+                            self.type_expr(for_type, true),
+                        ),
+                        bounds,
+                        " = ",
+                    ),
                     self.item_block(items, item.span.end),
                 ])
             }
@@ -622,12 +629,15 @@ impl Formatter<'_> {
                     format!("<{}>", args.join(", "))
                 };
                 concat(vec![
-                    text(format!(
-                        "{vis}derive {}{args} for {}{} = ",
-                        path_text(&derive.trait_ref.path),
-                        derive.shape.word(),
-                        bounds_text(&derive.bounds)
-                    )),
+                    with_where(
+                        format!(
+                            "{vis}derive {}{args} for {}",
+                            path_text(&derive.trait_ref.path),
+                            derive.shape.word(),
+                        ),
+                        &derive.bounds,
+                        " = ",
+                    ),
                     self.item_block(&derive.items, item.span.end),
                 ])
             }
@@ -1302,7 +1312,9 @@ impl Formatter<'_> {
             if let Some(t) = &function.return_type {
                 parts.push(text(format!(": {}", self.type_expr(t, false))));
             }
-            parts.push(text(bounds_text(&function.bounds)));
+            if !function.bounds.is_empty() {
+                parts.push(where_doc(&function.bounds));
+            }
         }
         parts.push(text(" =>"));
         parts.push(self.after_arrow(&function.body, true));
@@ -1477,15 +1489,40 @@ fn type_params(params: &[Name]) -> String {
     format!("<{}>", names.join(", "))
 }
 
-fn bounds_text(bounds: &[Bound]) -> String {
-    if bounds.is_empty() {
-        return String::new();
+/// `head`, then ` where 'a: Ord, 'b: Show` when there are bounds, then
+/// `tail`. The clause breaks before `where` when the line would pass 80
+/// columns, and each bound breaks onto its own line when those still
+/// would not (FV41).
+fn with_where(head: String, bounds: &[Bound], tail: &str) -> Doc {
+    let mut parts = vec![text(head)];
+    if !bounds.is_empty() {
+        parts.push(where_doc(bounds));
     }
-    let bounds: Vec<String> = bounds
-        .iter()
-        .map(|b| format!("{}: {}", b.var.text, path_text(&b.trait_name)))
-        .collect();
-    format!(" where {}", bounds.join(", "))
+    if !tail.is_empty() {
+        parts.push(text(tail));
+    }
+    concat(parts)
+}
+
+/// ` where 'a: Ord, 'b: Show`, from the current column.
+fn where_doc(bounds: &[Bound]) -> Doc {
+    let mut listed = Vec::new();
+    for (i, bound) in bounds.iter().enumerate() {
+        if i > 0 {
+            listed.push(text(","));
+            listed.push(line());
+        }
+        listed.push(text(format!(
+            "{}: {}",
+            bound.var.text,
+            path_text(&bound.trait_name)
+        )));
+    }
+    group(nest(concat(vec![
+        line(),
+        text("where "),
+        group(concat(listed)),
+    ])))
 }
 
 /// Removes `return` from the last statement of every function body, where

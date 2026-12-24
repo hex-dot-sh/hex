@@ -1,0 +1,193 @@
+// The sync of one todo, in a small world: the phone adds and renames it, the
+// laptop finishes and deletes it. Any message may be lost, sent again, or
+// arrive late. A fifth edit makes the world too large for `hex test`
+// (README, "Worlds and numbers").
+
+let devices: array<device> = [Phone, Laptop]
+
+let edits: array<edit> = [
+  {by: Phone, change: Add},
+  {by: Phone, change: Rename("phone")},
+  {by: Laptop, change: Finish},
+  {by: Laptop, change: Delete},
+]
+
+let actions: array<action> = edits->Array.flatMap(e => [
+    Edit(e.by, e.change),
+    ServerGets(e.by, e.change),
+  ])->Array.concat(devices->Array.flatMap(d => [
+    Send(d),
+    ReplyArrives(d),
+    Refresh(d),
+    RequestsLost(d),
+    ReplyLost(d),
+  ]))
+
+// The rules.
+
+/** Adding a todo once makes one todo, however often it is sent. */
+let oneAddMakesOneTodo = (s: t): bool => s.rows <= 1
+
+/** An edit is waiting, on its way, or taken by the server: never gone. */
+let noEditIsLost = (s: t): bool => devices->Array.every(d => {
+  let l = local(s, d)
+  l.made
+  ->Array.every(
+    e =>
+      l.outbox->Array.includes(e)
+        || s.taken->Array.includes(e)
+        || s.requests->Array.some(r => r.edit == e),
+  )
+})
+
+/**
+Every edit the server took still counts: the todo is finished when anyone
+finished it, and has the name given last.
+*/
+let everyEditTakenCounts = (s: t): bool =>
+  switch live(s.server.todo) {
+  | None => true
+  | Some(todo) => {
+    let mut title = "new"
+    let mut finished = false
+    for e in s.taken {
+      switch e.change {
+      | Rename(name) => title = name
+      | Finish => finished = true
+      | Add | Delete => ()
+      }
+    }
+    todo.title == title && todo.finished == finished
+  }
+  }
+
+/** A todo deleted on the server never comes back. */
+let deletedStaysDeleted = (s: t): bool =>
+  !s.taken->Array.some(e => e.change == Delete) || live(s.server.todo) == None
+
+/** What someone did on a device stays on its screen. */
+let ownEditsStayOnScreen = (design: design) =>
+  (s: t): bool => devices->Array.every(d => {
+    let l = local(s, d)
+    let shown = screen(design, l)
+    l.made->Array.every(e =>
+      switch (e.change, shown) {
+      | (Delete, _) => shown == None
+      | (Finish, Some(todo)) => todo.finished
+      // Once the server took it, another device may rename the todo again.
+      | (Rename(name), Some(todo)) =>
+        todo.title == name || !l.outbox->Array.includes(e)
+      // Another device may delete the todo.
+      | (Add | Rename(_) | Finish, _) => true
+      })
+  })
+
+/** What a device knows of the server never goes back to an older copy. */
+let neverBackInTime = (s: t, _: action, r: result<t, error>): bool =>
+  switch r {
+  | Ok(next) =>
+    devices
+    ->Array.every(d => local(s, d).copy.version <= local(next, d).copy.version)
+  | Error(_) => true
+  }
+
+/** Nothing is waiting or on its way, and both devices have the server's copy. */
+let allAgree = (s: t): bool =>
+  s.requests == []
+    && devices->Array.every(d => {
+      let l = local(s, d)
+      l.outbox == [] && l.copy == s.server
+    })
+
+// What must be possible, or the rules above would say little.
+
+let bothEditsCount = (s: t): bool =>
+  s.taken->Array.includes({by: Phone, change: Rename("phone")})
+    && s.taken->Array.includes({by: Laptop, change: Finish})
+    && live(s.server.todo)
+      == Some({title: "phone", finished: true, deleted: false})
+
+let editAfterDelete = (s: t, a: action, r: result<t, error>): bool =>
+  switch (a, r) {
+  | (ServerGets(Phone, _), Ok(_)) =>
+    s.taken->Array.includes({by: Laptop, change: Delete})
+  | _ => false
+  }
+
+let repeatedWrite = (s: t, a: action, r: result<t, error>): bool =>
+  switch (a, r) {
+  | (ServerGets(by, change), Ok(_)) => s.taken->Array.includes({by, change})
+  | _ => false
+  }
+
+let always = (design: design): array<(string, t => bool)> => [
+  ("one add makes one todo", oneAddMakesOneTodo),
+  ("no edit is lost", noEditIsLost),
+  ("every edit taken counts", everyEditTakenCounts),
+  ("a deleted todo stays deleted", deletedStaysDeleted),
+  ("own edits stay on screen", ownEditsStayOnScreen(design)),
+]
+
+let moves = [("a device never goes back in time", neverBackInTime)]
+
+let server = (s: t): string =>
+  switch (s.server.todo, live(s.server.todo)) {
+  | (None, _) => "No todo"
+  | (Some(_), None) => "Deleted"
+  | (Some(_), Some(todo)) => if todo.finished { "Finished" } else { "Open" }
+  }
+
+let verifyTheChosenDesign = () =>
+  Formal.verify(
+    ~init=start,
+    ~actions,
+    ~step=(s, a) => step(chosen, s, a),
+    ~always=always(chosen),
+    ~moves,
+    ~alwaysReach=[("all devices agree again", allAgree)],
+    ~reach=[("edits of both devices count", bothEditsCount)],
+    ~reachMove=[
+      ("an edit arrives after the delete", editAfterDelete),
+      ("a write arrives twice", repeatedWrite),
+    ],
+    ~status=server,
+    ~title="Todo sync",
+    ~actionDoc=Doc.of,
+    ~errorDoc=Doc.of,
+  )
+
+// Each shortcut alone: the rule it breaks, and in how few steps.
+let testEachShortcutBreaksARule = () => {
+  let shortcuts: array<(string, design, string, int)> = [
+    ("send once", {...chosen, outbox: false}, "no edit is lost", 3),
+    ("no overlay", {...chosen, overlay: false}, "own edits stay on screen", 5),
+    ("no edit ids", {...chosen, editIds: false}, "one add makes one todo", 5),
+    ("whole todo", {...chosen, patches: false}, "every edit taken counts", 11),
+    (
+      "remove the row",
+      {...chosen, tombstones: false},
+      "a deleted todo stays deleted",
+      11,
+    ),
+    (
+      "last copy wins",
+      {...chosen, versions: false},
+      "a device never goes back in time",
+      9,
+    ),
+  ]
+  for (name, design, rule, steps) in shortcuts {
+    Test.run(name, () => {
+      let report = Formal.verify(
+        ~init=start,
+        ~actions,
+        ~step=(s, a) => step(design, s, a),
+        ~always=always(design)->Array.filter(((n, _)) => n == rule),
+        ~moves=moves->Array.filter(((n, _)) => n == rule),
+        ~maxDepth=steps,
+        ~expect=[(rule, steps)],
+      )
+      Test.equal(Formal.problems(report), [])
+    })
+  }
+}

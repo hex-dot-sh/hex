@@ -91,7 +91,7 @@ M7 jatuh sebelum v0.1, jadi deriving buatan pengguna masuk spec v0.1.
   dan Open VSX, grammar tree-sitter dengan `hex lsp` untuk Zed, Neovim
   dan Helix, dan Linguist; terbit begitu siap. Yang menunggu nama
   publisher dan repo publik (T439, pengajuan T441) pindah ke rilis v0.1
-  (D369, REL21)
+  (D385, REL21)
 - Tambahan sebelum dimulai (D322, 2026-12-04), masing-masing menurut
   keputusannya: JSON langsung untuk array dan tipe bawaan (D323),
   `Html.t` yang bisa dibaca (D324), template string beberapa baris

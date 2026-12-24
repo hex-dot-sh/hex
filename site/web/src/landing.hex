@@ -14,7 +14,11 @@ pub let hello = Fs.embedText("samples/hello.hex")
 pub let errors = Fs.embedText("samples/errors.hex")
 
 let code = (~title: string, source: string) =>
-  Aurelle.Code.block(~title, ~lang="hex", [Highlight.forLanguage("hex", source)])
+  Aurelle.Code.block(
+    ~title,
+    ~lang="hex",
+    [Highlight.forLanguage("hex", source)],
+  )
 
 // A point of the language: a title and a sentence or two.
 let point = (title: string, body: string) =>
@@ -27,16 +31,9 @@ let hero = () =>
         [
           Aurelle.Page.stack(
             [
-              Aurelle.Tag.tag(
-                ~tone=Aurelle.Tag.Gold,
-                "Hex 0.1, not released yet",
-              ),
+              Aurelle.Tag.tag("Hex 0.1, preview"),
               Aurelle.Text.displayLTitle(
-                [
-                  text("A small, strict language for "),
-                  Aurelle.Text.gold([text("whole apps")]),
-                  text("."),
-                ],
+                [text("A small, strict language for whole apps.")],
               ),
               Aurelle.Text.lead(
                 [
@@ -46,8 +43,10 @@ let hero = () =>
                 ],
               ),
               Aurelle.Code.block(
-                ~lang="sh",
                 [text("curl -fsSL https://hex.sh/install.sh | sh")],
+              ),
+              Aurelle.Text.small(
+                [text("A preview, for Linux and for Macs with Apple silicon.")],
               ),
               Aurelle.Page.row(
                 [
@@ -252,12 +251,20 @@ let start = () =>
                   ),
                   Aurelle.Page.row(
                     [
+                      if Service.isOn() {
+                        Aurelle.Button.link(
+                          ~href=Http.href(Routes.Play),
+                          [text("Playground")],
+                        )
+                      } else {
+                        fragment([])
+                      },
                       Aurelle.Button.link(
-                        ~href=Http.href(Routes.Play),
-                        [text("Playground")],
-                      ),
-                      Aurelle.Button.link(
-                        ~kind=Aurelle.Button.Outline,
+                        ~kind=if Service.isOn() {
+                          Aurelle.Button.Outline
+                        } else {
+                          Aurelle.Button.Primary
+                        },
                         ~href=Http.href(Routes.Install),
                         [text("Install Hex")],
                       ),

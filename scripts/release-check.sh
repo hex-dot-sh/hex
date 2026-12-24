@@ -6,7 +6,7 @@
 # Every library a macOS binary needs has to come with the system, under
 # /usr/lib or /System: one of Homebrew's, or of this checkout, would keep it
 # from starting on a machine without it. A Linux binary may need only glibc
-# and libgcc_s, and no glibc newer than 2.31, that of Debian 11 (D380).
+# and libgcc_s, and no glibc newer than 2.31, that of Debian 11 (D384).
 #
 # It reads the binary and does not run it, so a Mac can check one for Linux,
 # and either architecture. It needs `otool` for a macOS binary, and `objdump`
@@ -44,7 +44,7 @@ linux() {
     local read libraries outside newest
     read=$(objdump -p "$hex")
     libraries=$(printf '%s\n' "$read" | awk '$1 == "NEEDED" { print $2 }')
-    [[ -n $libraries ]] || unknown "objdump lists no library for $hex, which should need glibc (D380)."
+    [[ -n $libraries ]] || unknown "objdump lists no library for $hex, which should need glibc (D384)."
     outside=$(printf '%s\n' "$libraries" |
         grep -vE '^(lib(c|m|dl|pthread|rt)\.so\.[0-9]+|libgcc_s\.so\.1|ld-linux.*\.so\.[0-9]+)$' || true)
     [[ -z $outside ]] || refuse "needs libraries that not every Linux has" "$outside" \

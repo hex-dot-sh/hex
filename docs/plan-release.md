@@ -108,14 +108,14 @@ Sudah diputuskan:
 | Keputusan | Isi |
 | --- | --- |
 | D315 (a) | Hanya v0.1, sesudah M7; tanpa pratinjau. Latihan memakai rilis draf |
-| D380 | `hex` di Linux dibangun dengan glibc 2.31 (Debian 11), satu arsip per arsitektur; Alpine belum didukung |
+| D384 | `hex` di Linux dibangun dengan glibc 2.31 (Debian 11), satu arsip per arsitektur; Alpine belum didukung |
 | D377 | Pratinjau pertama bernama `0.1.0-pre.1` (mengubah "tanpa pratinjau" di D315 (a), menurut D361 (f)); hak cipta "The Hex Authors" |
 | D315 (b) | Repo terbuka di GitHub, `MIT OR Apache-2.0`; binary dari CI, di GitHub Releases |
 | D315 (c) | Skrip install, Homebrew tap, `hex upgrade`; tanpa `.deb` dan `.rpm` |
 | D315 (d) | Registry statis di hex.sh, hanya diisi dari repo ini |
 | D311 | M7 sebelum v0.1 |
 | D314 | Ekstensi editor terbit begitu siap, tidak menunggu rilis ini |
-| D369 | M7 diterima sebelum ekstensi terbit; nama publisher VS Code (T439) dan pengajuan Zed, Neovim dan Helix (sisa T441) pindah ke sini, REL21 |
+| D385 | M7 diterima sebelum ekstensi terbit; nama publisher VS Code (T439) dan pengajuan Zed, Neovim dan Helix (sisa T441) pindah ke sini, REL21 |
 | D251 | Situs di `hex.sh`, di-host saat rilis; deploy satu skrip dari mesin ini |
 | D113 | Windows ditunda |
 | D88, D127 | Program ditaut `cc`; target lain lewat `zig cc` dan `runtimes/` |
@@ -181,7 +181,7 @@ dirinya; tidak ada jalur pencarian baru.
   dari arsip sumber), target dari `hex-codegen`. File `VERSION` buatan
   skrip install tidak lagi satu-satunya sumber. Test: snapshot bentuk
   barisnya; build tanpa `.git` tetap jalan dan menulis `unknown`.
-  - **Catatan hasil (2026-12-23):** `hex 0.0.1 (4018384 2026-12-23,
+  - **Catatan hasil (2026-12-23):** `hex 0.0.1 (b2d1bbb 2026-12-23,
     aarch64-macos)`; nomor versinya sendiri naik di REL19. Tanggalnya
     tanggal commit (UTC), bukan tanggal build, supaya dua build dari
     commit yang sama menulis baris yang sama. Tanpa repo git, `build.rs`
@@ -217,9 +217,9 @@ dirinya; tidak ada jalur pencarian baru.
   tertinggi; binary yang sama menjalankan `examples/m1` di image
   Debian dan Ubuntu LTS tertua yang masih didukung, satu image berbasis
   musl, arm64 dan x86-64 (Docker, D47).
-  - **Diputuskan (D380, 2026-12-24):** glibc 2.31, dibangun di Debian 11;
+  - **Diputuskan (D384, 2026-12-24):** glibc 2.31, dibangun di Debian 11;
     musl tidak dipakai, jadi image berbasis musl tidak ikut dicek.
-    Perbandingannya di D380.
+    Perbandingannya di D384.
   - **Dibuat:** `scripts/release-linux.sh <target>` membangun `hex` dan
     runtime-nya di Docker (`scripts/release-linux.Dockerfile`, dengan
     `libstdc++`, zstd, zlib dan `libffi` statis) ke
@@ -249,6 +249,13 @@ dirinya; tidak ada jalur pencarian baru.
   checkout kotor. Ukuran tiap arsip dicatat di sini, gzip lawan zstd.
   Test: arsip dibuka di folder kosong, isinya persis daftar yang
   diharapkan, dan `hex --version` dari sana cocok dengan tag.
+  - **Ditambah (D386, 2026-12-25):** `bin/hex-ffi/` dan
+    `bin/hex-ffi-macros/`, supaya paket dengan kode Rust, seperti `turso`,
+    bisa di-build oleh `hex` dari arsip. `0.1.0-pre.1` belum membawanya.
+  - **Catatan hasil (2026-12-24, sebagian):** `scripts/release.sh`
+    membuat arsip macOS arm64, dan mengemas `hex` dari tempat lain dengan
+    `--from`. Menolak checkout kotor, versi yang tidak cocok, dan binary
+    yang memuat `$HOME`. gzip: 52,4 MB; zstd belum dibandingkan.
 - [ ] **REL5: Uji asap arsip di mesin bersih.** Skrip
   `scripts/release-smoke.sh <arsip>`: di container yang hanya punya
   `cc` (dan di runner macOS), buka arsip, lalu untuk satu paket kecil
@@ -258,6 +265,9 @@ dirinya; tidak ada jalur pencarian baru.
   `hex lsp` yang menjawab `initialize`. Pesan kalau `cc` tidak ada
   menyebut cara memasangnya per OS, dan kalau `zig` tidak ada untuk
   `--target`; keduanya snapshot. Cek Linux penuh di akhir fase.
+  - **Catatan hasil (2026-12-24, sebagian):** `scripts/release-smoke.sh`
+    lolos untuk arsip macOS arm64. Belum: Linux, dan snapshot pesan
+    `cc` dan `zig`.
 
 ### F2. Repo siap dibuka (sesudah REL0)
 
@@ -269,6 +279,10 @@ dirinya; tidak ada jalur pencarian baru.
   di CI gagal kalau ada lisensi di luar daftar yang diizinkan; lisensi
   yang tidak cocok dengan `MIT OR Apache-2.0` dilaporkan, bukan
   didiamkan.
+  - **Catatan hasil (2026-12-24, sebagian):** `LICENSE-MIT`,
+    `LICENSE-APACHE`, dan `scripts/licenses.py`, yang berhenti kalau ada
+    lisensi di luar daftar. 257 crate, semuanya permisif. Damaera
+    menegaskan `MIT OR Apache-2.0` (2026-12-24). Belum: cek di CI.
 - [ ] **REL7: Pemeriksaan sebelum dibuka.** Seluruh riwayat git
   diperiksa: rahasia (kunci, token), data pribadi dan nama mesin di
   hasil benchmark, file besar, dan `.claude/`; temuan dilaporkan ke
@@ -286,10 +300,10 @@ dirinya; tidak ada jalur pencarian baru.
   privat. Selesai kalau satu run hijau di ketiga runner dan waktunya
   dicatat. Sesudahnya Damaera membuat repo dan mendorong `main`.
 
-### F2b. Ekstensi editor terbit (sesudah repo dibuka; D369)
+### F2b. Ekstensi editor terbit (sesudah repo dibuka; D385)
 
 - [ ] **REL21: Ekstensi editor terbit.** Sisa F7b M7 yang menunggu
-  nama dan repo publik (D369), dikerjakan menurut tugas aslinya di
+  nama dan repo publik (D385), dikerjakan menurut tugas aslinya di
   `docs/plan-m7.md`:
   - T439: nama publisher VS Code dicatat sebagai keputusan, lalu
     `.vsix` yang sama terbit di Marketplace dan Open VSX (ditanyakan

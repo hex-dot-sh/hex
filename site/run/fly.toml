@@ -1,0 +1,27 @@
+# run.hex.sh: builds and runs the programs of the Run buttons (DEP10).
+app = "hex-run"
+primary_region = "iad"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # It stops when nobody presses Run, and starts with the next request.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 3
+    hard_limit = 4
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

@@ -1,6 +1,6 @@
-// The header: a frosted pill that stays at the top, with the mark of the
-// site and its links; the link of the page that is open is marked with
-// `aria-current`, and the others fade while the pointer is on the pill.
+// The header: a plain bar that stays at the top, with a line under it, the
+// mark of the site and its links; the link of the page that is open is
+// marked with `aria-current` and is black, the others grey.
 
 open Html.Css.Selector
 open Html.Css
@@ -12,7 +12,7 @@ pub let linkClass = "au-nav__link"
 pub let endClass = "au-nav__end"
 
 /**
-The header with the pill: `brand` (the name or mark of the site), a link for
+The header: `brand` (the name or mark of the site), a link for
 each `(label, address)` of `links`, the one at `here` marked, and `trailing`
 after them (a search box).
 */
@@ -61,7 +61,9 @@ pub let rules = (): array<rule> => [
       zIndex: 10,
       display: Display.Flex,
       justifyContent: Content.Center,
-      padding: Raw("12px 16px"),
+      padding: Raw("0 24px"),
+      backgroundColor: Var("bg"),
+      borderBottom: "1px solid var(--stroke-hair)",
     },
   ),
   rule(
@@ -71,25 +73,19 @@ pub let rules = (): array<rule> => [
       alignItems: Align.Center,
       gap: Tokens.space6,
       width: Percent(100.0),
-      maxWidth: Tokens.container,
-      minHeight: Px(52),
-      padding: Raw("6px 8px 6px 18px"),
-      backgroundColor: Var("surface-frost"),
-      border: "1px solid var(--stroke-light)",
-      borderRadius: Tokens.radiusL,
-      boxShadow: "var(--shadow-pill)",
-      backdropFilter: "blur(12px)",
+      // As wide as what is inside the container of a page.
+      maxWidth: Px(1152),
+      minHeight: Px(60),
       overflowX: Overflow.Auto,
-    }->unsafe("-webkit-backdrop-filter", "blur(12px)")->unsafe("scrollbar-width", "none"),
+    }->unsafe("scrollbar-width", "none"),
   ),
   rule(
     Class(brandClass),
     {
-      fontFamily: Tokens.serifDisplay,
-      fontVariationSettings: Tokens.titleVariation,
+      fontFamily: Tokens.serif,
       fontSize: Px(22),
-      fontWeight: FontWeight.Weight(550),
-      letterSpacing: Raw("-0.04em"),
+      fontWeight: FontWeight.Weight(400),
+      letterSpacing: Raw("-0.02em"),
       color: Var("ink"),
       textDecorationLine: TextDecorationLine.None,
       marginRight: Tokens.space2,
@@ -98,37 +94,35 @@ pub let rules = (): array<rule> => [
   rule(
     Class(linkClass),
     {
-      color: Var("ink"),
+      color: Var("ink-secondary"),
       textDecorationLine: TextDecorationLine.None,
       fontSize: Tokens.bodyS,
-      letterSpacing: Raw("-0.01em"),
       whiteSpace: WhiteSpace.NoWrap,
-      transition: Tokens.transition(["opacity"]),
+      transition: Tokens.transition(["color"]),
     },
   ),
-  rule(Class(navClass)->with(Hover)->descendant(Class(linkClass)), {opacity: 0.45}),
-  rule(Class(navClass)->descendant(Class(linkClass))->with(Hover), {opacity: 1.0}),
+  rule(Class(linkClass)->with(Hover), {color: Var("ink")}),
   rule(
     Class(linkClass)->attrIs("aria-current", "page"),
-    {textDecorationLine: TextDecorationLine.Underline, textUnderlineOffset: Px(6), textDecorationColor: Var("accent")}
-      ->unsafe("text-decoration-thickness", "1px"),
+    {color: Var("ink"), fontWeight: FontWeight.Weight(600)},
   ),
   rule(
     Class(endClass),
     {marginLeft: Auto, display: Display.Flex, alignItems: Align.Center, gap: Tokens.space2},
   ),
-  // On a phone the pill wraps, and what is at its end (a search box) has a
+  // On a phone the bar wraps, and what is at its end (a search box) has a
   // row of its own.
   media(
     Media.MaxWidth(Tokens.narrow),
     [
+      rule(Class(headerClass), {padding: Raw("0 16px")}),
       rule(
         Class(navClass),
         {
           flexWrap: FlexWrap.Wrap,
           rowGap: Tokens.space2,
           columnGap: Tokens.space4,
-          padding: Raw("8px 10px 8px 14px"),
+          padding: Raw("10px 0"),
           overflowX: Overflow.Visible,
         },
       ),

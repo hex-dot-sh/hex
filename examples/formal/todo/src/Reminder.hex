@@ -1,0 +1,188 @@
+/***
+How a reminder becomes one email: the API and its database, a queue that
+delivers at least once, two workers that may die at any moment, and an
+email provider.
+
+As in `Sync`, the architecture is data. The world holds one todo whose
+reminder is set, and then moved to another time: reminders 1 and 2.
+*/
+
+/** The decisions of the architecture. `false` is the shortcut. */
+pub type design = {
+  // The job is saved in the same transaction as the reminder, and
+  // published from there. Shortcut: save, then publish from memory.
+  outboxTable: bool,
+  // A job leaves the queue when the worker is done. Shortcut: when the
+  // worker takes it.
+  ackLast: bool,
+  // The worker reads the todo again before it mails. Shortcut: it trusts
+  // the job.
+  checksAgain: bool,
+  // The provider gets the reminder's id, and mails each id once.
+  // Shortcut: every call is an email.
+  mailIds: bool,
+}
+
+/** The architecture chosen. */
+pub let chosen: design = {
+  outboxTable: true,
+  ackLast: true,
+  checksAgain: true,
+  mailIds: true,
+}
+
+@noWildcard
+pub type worker = W1 | W2
+
+@noWildcard
+pub type job = Idle | Took(int) | Checked(int) | Mailed(int)
+
+pub type t = {
+  // The reminder the todo has now; 0 is none.
+  current: int,
+  finished: bool,
+  // Jobs saved or remembered, and not published yet.
+  unpublished: array<int>,
+  queue: array<int>,
+  w1: job,
+  w2: job,
+  // The emails that went out, by reminder.
+  mails: array<int>,
+}
+
+@noWildcard
+@deriving(Doc)
+pub type action =
+  /** The user sets the reminder, or moves it to another time. */
+  | SetReminder
+  /** The user finishes the todo. */
+  | FinishTodo
+  /** The API restarts, and forgets what was only in memory. */
+  | ApiRestarts
+  /** The oldest unpublished job goes to the queue. */
+  | Publish
+  /** A worker takes the oldest job. */
+  | Take(worker)
+  /** The worker looks whether the reminder still counts. */
+  | Check(worker)
+  /** The worker calls the email provider. */
+  | Mail(worker)
+  /** The worker tells the queue that the job is done. */
+  | Done(worker)
+  /** The worker dies, whatever it was doing. */
+  | Dies(worker)
+  /** The worker is slow: the queue takes it for dead, but it goes on. */
+  | TimesOut(worker)
+
+@deriving(Doc)
+pub type error =
+  /** The todo is finished, or its reminder was already moved. */
+  | NoMoreReminders
+  /** There is no job to publish or to take. */
+  | NoJob
+  /** The worker is not at this point of its job. */
+  | NotNow
+
+pub let start: t = {
+  current: 0,
+  finished: false,
+  unpublished: [],
+  queue: [],
+  w1: Idle,
+  w2: Idle,
+  mails: [],
+}
+
+pub let job = (s: t, w: worker): job =>
+  switch w {
+  | W1 => s.w1
+  | W2 => s.w2
+  }
+
+let withJob = (s: t, w: worker, job: job): t =>
+  switch w {
+  | W1 => {...s, w1: job}
+  | W2 => {...s, w2: job}
+  }
+
+/** The reminder a worker is busy with. */
+pub let reminderOf = (job: job): option<int> =>
+  switch job {
+  | Idle => None
+  | Took(n) | Checked(n) | Mailed(n) => Some(n)
+  }
+
+/** Whether reminder `n` still counts: not moved, and the todo not finished. */
+pub let counts = (s: t, n: int): bool => s.current == n && !s.finished
+
+// The job of a worker given up on goes back to the queue, when it is
+// still there to go back.
+let requeued = (design: design, s: t, n: int): t =>
+  if design.ackLast && !s.queue->Array.includes(n) {
+    {...s, queue: s.queue->Array.concat([n])}
+  } else {
+    s
+  }
+
+/** One step of the whole system. */
+pub let step = (design: design, s: t, a: action): result<t, error> =>
+  switch a {
+  | SetReminder =>
+    if s.finished || s.current == 2 {
+      Error(NoMoreReminders)
+    } else {
+      let n = s.current + 1
+      Ok({...s, current: n, unpublished: s.unpublished->Array.concat([n])})
+    }
+  | FinishTodo =>
+    if s.finished { Error(NoMoreReminders) } else { Ok({...s, finished: true}) }
+  | ApiRestarts =>
+    Ok(if design.outboxTable { s } else { {...s, unpublished: []} })
+  | Publish => {
+    let Some(n) = s.unpublished->Array.at(0) else { return Error(NoJob) }
+    Ok(
+      {
+        ...s,
+        unpublished: s.unpublished->Array.filter(m => m != n),
+        queue: s.queue->Array.concat([n]),
+      },
+    )
+  }
+  | Take(w) => {
+    if job(s, w) != Idle { return Error(NotNow) }
+    let Some(n) = s.queue->Array.at(0) else { return Error(NoJob) }
+    let taken = {...s, queue: s.queue->Array.filter(m => m != n)}
+    Ok(withJob(taken, w, Took(n)))
+  }
+  | Check(w) =>
+    switch job(s, w) {
+    | Took(n) if counts(s, n) || !design.checksAgain =>
+      Ok(withJob(s, w, Checked(n)))
+    | Took(_) => Ok(withJob(s, w, Idle))
+    | Idle | Checked(_) | Mailed(_) => Error(NotNow)
+    }
+  | Mail(w) =>
+    switch job(s, w) {
+    | Checked(n) => {
+      let known = design.mailIds && s.mails->Array.includes(n)
+      let mails = if known { s.mails } else { s.mails->Array.concat([n]) }
+      Ok(withJob({...s, mails}, w, Mailed(n)))
+    }
+    | Idle | Took(_) | Mailed(_) => Error(NotNow)
+    }
+  | Done(w) =>
+    switch job(s, w) {
+    | Mailed(_) => Ok(withJob(s, w, Idle))
+    | Idle | Took(_) | Checked(_) => Error(NotNow)
+    }
+  | Dies(w) =>
+    switch reminderOf(job(s, w)) {
+    | Some(n) => Ok(withJob(requeued(design, s, n), w, Idle))
+    | None => Error(NotNow)
+    }
+  | TimesOut(w) =>
+    switch reminderOf(job(s, w)) {
+    | Some(n) if design.ackLast => Ok(requeued(design, s, n))
+    | Some(_) | None => Error(NotNow)
+    }
+  }

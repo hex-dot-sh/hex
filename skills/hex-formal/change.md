@@ -21,7 +21,7 @@ section 5 (the questions file) before writing.
    summary line, the rules with their exact sentences, the witnesses, and
    the table cell of every status and action the request names: each
    Change item quotes what that cell does today ("was: rejected
-   `AlreadyPaid`"), so that product and `apply` read the same before.
+   `AlreadyShipped`"), so that product and `apply` read the same before.
 4. Read `spec/questions.md` and every file in `spec/changes/`. If an
    open question already covers the request, point to it instead of
    asking again. If a change in flight touches the same rules or cells,

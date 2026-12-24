@@ -11,6 +11,11 @@
 
   if (!window.fetch) return;
 
+  // Where a program is sent: `data-run` of this script's tag, when another
+  // server than the one of the page answers.
+  var tag = document.currentScript;
+  var runUrl = (tag && tag.getAttribute("data-run")) || "/run";
+
   // The colours of the editor. This is `Highlight.tokens` of the site
   // (src/highlight.hex) again, for the text as it is typed: the same
   // kinds, the same classes. What it does not know is plain text.
@@ -338,12 +343,20 @@
     button.disabled = true;
     button.textContent = "Running…";
     var mode = figure.getAttribute("data-mode") || "run";
-    fetch("/run", {
+    fetch(runUrl, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ mode: mode, files: filesOf(figure) }),
     })
       .then(function (response) {
+        if (response.status === 429) {
+          return {
+            body: {
+              stderr:
+                "You ran many programs in a short time. Wait a minute, then press Run again.",
+            },
+          };
+        }
         return response.json().then(function (body) {
           return { ok: response.ok, body: body };
         });
@@ -356,14 +369,19 @@
           if (text && text.charAt(text.length - 1) !== "\n") text += "\n";
           text += body.stderr;
         }
-        if (!text) text = body.status || "no output";
+        if (!text) {
+          text =
+            body.status === "ran"
+              ? "The program ran. It prints nothing."
+              : body.status || "no output";
+        }
         show(figure, text);
         finish(button);
       })
       .catch(function () {
         show(
           figure,
-          "Could not run the program. The site has to be served for Run to answer.",
+          "Run does not answer now. Try again later, or build the program on your machine.",
         );
         finish(button);
       });

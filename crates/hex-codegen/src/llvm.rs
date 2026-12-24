@@ -60,7 +60,7 @@ use crate::backend::{element_size, table_bytes};
 use crate::ir::{
     Alloc, ArithOp, Charge, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId,
 };
-use crate::target::{Os, Target as HexTarget};
+use crate::target::{Arch, Os, Target as HexTarget};
 
 /// Where the tag and the fields of a variant object are.
 const TAG_OFFSET: u64 = HEADER_SIZE as u64;
@@ -191,6 +191,7 @@ fn module<'ctx>(
         cover: None,
         tables: Vec::new(),
         section: section(goal.os),
+        arch: goal.arch,
     };
     gen.declare(program);
     for (index, function) in program.functions.iter().enumerate() {
@@ -237,6 +238,7 @@ struct Gen<'ctx> {
     tables: Vec<GlobalValue<'ctx>>,
     /// The section of the Hex code and its ends, for the target's OS.
     section: (&'static str, &'static str, &'static str),
+    arch: Arch,
 }
 
 impl<'ctx> Gen<'ctx> {
@@ -289,6 +291,36 @@ impl<'ctx> Gen<'ctx> {
         })
     }
 
+    /// The types that carry the `types` a function returns together. On
+    /// x86-64 only three registers for integers and addresses return
+    /// values; with more, LLVM returns all of them in memory, and then
+    /// refuses a `musttail` call (D376). What the three do not hold goes in
+    /// XMM registers, of which there are four, as many as there are slots
+    /// ([`crate::parts::SLOTS`]).
+    fn carried(&self, types: &[BasicTypeEnum<'ctx>]) -> Vec<BasicTypeEnum<'ctx>> {
+        if self.arch != Arch::X86_64 {
+            return types.to_vec();
+        }
+        let mut free = 3;
+        let mut carry = |t: &BasicTypeEnum<'ctx>| {
+            let wide = match t {
+                BasicTypeEnum::IntType(int) => int.get_bit_width() > 64,
+                BasicTypeEnum::PointerType(_) => false,
+                _ => return *t,
+            };
+            let registers = if wide { 2 } else { 1 };
+            if registers <= free {
+                free -= registers;
+                *t
+            } else if wide {
+                self.context.i64_type().vec_type(2).into()
+            } else {
+                self.context.f64_type().into()
+            }
+        };
+        types.iter().map(&mut carry).collect()
+    }
+
     fn fn_type(&self, params: &[Ty], ret: Ty) -> FunctionType<'ctx> {
         self.fn_type_parts(params, ret, &[])
     }
@@ -305,6 +337,7 @@ impl<'ctx> Gen<'ctx> {
             let fields: Vec<BasicTypeEnum> = (std::iter::once(&ret).chain(parts))
                 .filter_map(|t| self.ty(*t))
                 .collect();
+            let fields = self.carried(&fields);
             return self
                 .context
                 .struct_type(&fields, false)
@@ -1246,6 +1279,38 @@ impl<'ctx> Emit<'_, 'ctx> {
             .into())
     }
 
+    /// The bits of `value` as a `to`, into or out of the register that
+    /// carries it ([`Gen::carried`]).
+    fn carry(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        to: BasicTypeEnum<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>> {
+        if value.get_type() == to {
+            return Ok(value);
+        }
+        let (b, i64) = (&self.builder, self.gen.i64());
+        let bits = match value {
+            BasicValueEnum::PointerValue(p) => b.build_ptr_to_int(p, i64, "").map_err(err)?.into(),
+            BasicValueEnum::IntValue(n) if n.get_type().get_bit_width() < 64 => {
+                b.build_int_z_extend(n, i64, "").map_err(err)?.into()
+            }
+            other => other,
+        };
+        let cast = |t: BasicTypeEnum<'ctx>| b.build_bit_cast(bits, t, "").map_err(err);
+        Ok(match to {
+            BasicTypeEnum::PointerType(t) => b
+                .build_int_to_ptr(cast(i64.into())?.into_int_value(), t, "")
+                .map_err(err)?
+                .into(),
+            BasicTypeEnum::IntType(t) if t.get_bit_width() < 64 => b
+                .build_int_truncate(cast(i64.into())?.into_int_value(), t, "")
+                .map_err(err)?
+                .into(),
+            _ => cast(to)?,
+        })
+    }
+
     fn block(&mut self, stmts: &[Stmt]) -> Result<()> {
         let mut index = 0;
         while index < stmts.len() && !self.done {
@@ -1487,8 +1552,10 @@ impl<'ctx> Emit<'_, 'ctx> {
                 let mut values: Vec<BasicValueEnum> = self.get(*var)?.into_iter().collect();
                 values.append(&mut self.results);
                 let types: Vec<BasicTypeEnum> = values.iter().map(|v| v.get_type()).collect();
+                let types = self.gen.carried(&types);
                 let mut aggregate = self.gen.context.struct_type(&types, false).get_undef();
                 for (i, value) in values.into_iter().enumerate() {
+                    let value = self.carry(value, types[i])?;
                     aggregate = self
                         .builder
                         .build_insert_value(aggregate, value, i as u32, "")
@@ -1939,14 +2006,17 @@ impl<'ctx> Emit<'_, 'ctx> {
                 }
                 // A struct of the first value and the parts (D309).
                 let whole = result.expect("a struct").into_struct_value();
-                let count = whole.get_type().count_fields();
+                let callee = &self.program.functions[callee.0 as usize];
+                let types: Vec<BasicTypeEnum> = (std::iter::once(&callee.ret).chain(&callee.parts))
+                    .filter_map(|t| self.gen.ty(*t))
+                    .collect();
                 let mut values = Vec::new();
-                for i in 0..count {
+                for (i, t) in types.into_iter().enumerate() {
                     let value = self
                         .builder
-                        .build_extract_value(whole, i, "")
+                        .build_extract_value(whole, i as u32, "")
                         .map_err(err)?;
-                    values.push(value);
+                    values.push(self.carry(value, t)?);
                 }
                 let first = values.remove(0);
                 self.last_parts = values;

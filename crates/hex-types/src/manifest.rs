@@ -3589,7 +3589,7 @@ impl<'a> Parser<'a> {
 }
 
 /// `hex/postgres` is `Postgres`, and `todo-api` is `TodoApi` (D73).
-fn module_from_key(key: &str) -> Option<String> {
+pub(crate) fn module_from_key(key: &str) -> Option<String> {
     let segment = key.rsplit('/').next().unwrap_or(key);
     let name: String = segment
         .split(['-', '_'])

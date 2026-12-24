@@ -29,8 +29,11 @@ never edits a rule, a witness, an Example, a bound or a golden**;
 4. To stand at a step: `hex verify --play <Module>`, open the model's
    Problems tab (`/<function>?tab=problems`); each problem links to its
    trace and to each step of it (`?t=49.2.9&at=2`: positions in
-   `~actions` from 0, and how many steps were taken). Stop the server when
-   done (Ctrl-C, or kill the process listening on its port).
+   `~actions` from 0, and how many steps were taken). The Play tab shows
+   the trace as a tree of steps, each with the actions `step` accepts
+   there, to branch off; the Map tab lists every action of that state
+   with the error of each one rejected. Stop the server when done
+   (Ctrl-C, or kill the process listening on its port).
 5. A report names the rule that is false, not the part of it that is.
    To see the part, paste the `replay:` call into a test of the same
    test file and compare the two sides of the rule with `Test.equal`,
@@ -64,9 +67,11 @@ What a report can carry (stdlib section 7, `Formal.kind`):
 | `Panic` | `step`, a rule, `~within`, `~canon` or `~symmetry` panicked (the problem's rule says which), with the trace to it |
 | `Symmetry` | `~symmetry` gave one key to two states that a rule, `step`, `~within`, `~status` or a view tells apart; it shows the state merged, with its trace, and the state stored for its key |
 | `TooManyStates` | the run needed more than `~maxStates` states; it says to which depth every state was checked |
+| `Expected` | a pair of `~expect` (a bug matrix) did not match: the rule holds, or broke at another length; the message gives the expectation, then what was found |
+| `NeverAccepted` | `step` accepted this action constructor in no state: a guard too strict, a world too small, or an action no state should accept, which then goes in `~neverAccepted` (an action only a planted bug accepts, say) |
 
-Not problems, but read them: the warning of actions `step` accepted in no
-state (`neverAccepted`); a run that is not complete ("every state up to
+Not problems, but read them: the warning of a sample for actions it never
+saw accepted; a run that is not complete ("every state up to
 n steps", or a sample); a world cut by `~within`, under which
 `~alwaysReach` passes too easily (`reference.md` section 2, Bounds).
 A `TooManyStates` after a change is often a bug that makes equal states

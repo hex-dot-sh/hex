@@ -241,12 +241,40 @@ let isCommentLine = (line: string): bool => {
     || t == "*/"
 }
 
-let firstCodeLine = (text: string): string => {
-  let mut found = ""
+// The lines of `text` with code: not the blank ones, nor those of a comment,
+// of one line or of several.
+let codeLines = (text: string): array<string> => {
+  let mut out = []
+  let mut inside = false
   for line in String.split(text, "\n") {
-    if found == "" && !isCommentLine(line) { found = String.trim(line) }
+    let t = String.trim(line)
+    if inside {
+      if String.endsWith(t, "*/") { inside = false }
+    } else if String.startsWith(t, "/*") && !String.endsWith(t, "*/") {
+      inside = true
+    } else if !isCommentLine(line) {
+      out->Array.push(t)
+    }
   }
-  found
+  out
+}
+
+let firstCodeLine = (text: string): string =>
+  codeLines(text)->Array.get(0)->Option.getOr("")
+
+// Whether the line `i` starts a comment of several lines.
+let opensComment = (line: string): bool => {
+  let t = String.trim(line)
+  String.startsWith(t, "/*") && !String.endsWith(t, "*/")
+}
+
+// Whether the statement that ended before line `from` goes on after blank
+// lines and comments: a variant with a comment on each arm, or the `and` of
+// a recursive type.
+let continuesLater = (lines: array<string>, from: int): bool => {
+  let rest = lines->Array.slice(from, Array.length(lines))
+  let next = firstCodeLine(Array.join(rest, "\n"))
+  String.startsWith(next, "| ") || String.startsWith(next, "and ")
 }
 
 // A module item cannot sit inside `main`: a type, a `pub` binding, a
@@ -263,22 +291,8 @@ let isModuleItem = (line: string): bool =>
     || String.startsWith(line, "@")
 
 // A comment or a decorator belongs to the next statement.
-let sticksToNext = (text: string): bool => {
-  let mut only = true
-  let mut code = false
-  let mut decorator = false
-  for line in String.split(text, "\n") {
-    if !isCommentLine(line) {
-      code = true
-      if String.startsWith(String.trim(line), "@") {
-        decorator = true
-      } else {
-        only = false
-      }
-    }
-  }
-  !code || decorator && only
-}
+let sticksToNext = (text: string): bool =>
+  codeLines(text)->Array.every(line => String.startsWith(line, "@"))
 
 let statementStart = (line: string): bool => {
   let t = String.trim(line)
@@ -305,69 +319,202 @@ let indentBody = (body: array<string>): string => {
   Array.join(inside, "\n")
 }
 
-/**
-`wrapExpr(source)` is `source` inside `main`, and each expression statement
-printed with `Console.log`. A `let`, a loop, and the other statements stay
-as they are. A type and the other module items stay above `main`, because
-they cannot be written inside it. A source that already has `pub let main`
-is returned as it is.
-*/
-pub let wrapExpr = (source: string): string => {
-  if String.includes(source, "pub let main") {
-    source
-  } else {
-    let lines = String.split(source, "\n")
-    let mut i = 0
-    let mut raw = []
-    let n = Array.length(lines)
+// The statements of `source`, each with its lines.
+let statements = (source: string): array<string> => {
+  let lines = String.split(source, "\n")
+  let n = Array.length(lines)
+  let mut raw = []
+  let mut i = 0
+  while i < n {
+    let mut depth = 0
+    let mut stmt = []
+    let mut comment = opensComment(lines->Array.get(i)->Option.getOr(""))
     while i < n {
-      let mut depth = 0
-      let mut stmt = []
-      while i < n {
-        let line = lines->Array.get(i)->Option.getOr("")
-        stmt->Array.push(line)
+      let line = lines->Array.get(i)->Option.getOr("")
+      stmt->Array.push(line)
+      i = i + 1
+      if comment {
+        if String.endsWith(String.trim(line), "*/") { break }
+      } else {
         depth = depth + delta(line)
-        i = i + 1
         let next = if i < n {
           continuesNext(lines->Array.get(i)->Option.getOr(""))
+            || depth <= 0 && continuesLater(lines, i)
         } else {
           false
         }
         if depth <= 0 && !endsOpen(line) && !next { break }
       }
-      raw->Array.push(Array.join(stmt, "\n"))
     }
-    let mut preamble = []
-    let mut body = []
-    let mut pending = ""
-    let join = (left: string, right: string): string =>
-      if String.trim(left) == "" { right } else { `${left}\n${right}` }
-    for text in raw {
-      if sticksToNext(text) {
-        pending = join(pending, text)
+    raw->Array.push(Array.join(stmt, "\n"))
+  }
+  raw
+}
+
+// A pattern written here, so one that is not valid is a bug.
+let pattern = (text: string, ~multiline: bool=false): Regex.t =>
+  switch Regex.make(text, ~multiline) {
+  | Ok(re) => re
+  | Error(why) => panic(`${why}`)
+  }
+
+let testModule = pattern(
+  "(^|[^A-Za-z0-9_.])(Test|PageTest|Bench|Fuzz|Formal)\\.[a-zA-Z]",
+)
+let testFunction = pattern("^let (test|bench|fuzz|verify|example)[A-Z]")
+
+// The text without comments and strings, for a search in the code alone.
+let bareCode = (source: string): string =>
+  codeLines(source)->Array.map(stripLineComment)->Array.join("\n")
+
+/** Whether `source` uses a module that only a `.test.hex` file has, such as `Test` or `PageTest`. */
+pub let isTest = (source: string): bool =>
+  !String.includes(source, "pub let main")
+    && testModule->Regex.test(bareCode(source))
+
+// A `return` with no value, which `main` cannot have: it gives a `result`.
+let bareReturn = pattern("(^|[ \\{])return *(\\}|$)", ~multiline=true)
+
+// Functions that call each other, `let rec ... and ...`, cannot be inside
+// another function.
+let isRecursivePair = (text: string): bool => {
+  let lines = codeLines(text)
+  String.startsWith(firstCodeLine(text), "let rec ")
+    && lines->Array.some(line => String.startsWith(line, "and "))
+}
+
+// A `let ... else` of the snippet itself that returns an error, which may be
+// of any type, where `main` gives an `Error.t`.
+let errorReturn = pattern("^let [^=]*=[^>]* else \\{ return Error\\(")
+
+// `source` as the items that stay at the top, and the statements that go
+// into a function, where an expression is printed.
+let parts = (source: string): (array<string>, array<string>) => {
+  let test = isTest(source)
+  let mut top = []
+  let mut body = []
+  let mut pending = ""
+  let join = (left: string, right: string): string =>
+    if String.trim(left) == "" { right } else { `${left}\n${right}` }
+  for text in statements(source) {
+    if sticksToNext(text) {
+      pending = join(pending, text)
+    } else {
+      let whole = join(pending, text)
+      pending = ""
+      let first = firstCodeLine(whole)
+      if isModuleItem(first)
+        || test && testFunction->Regex.test(first)
+        || isRecursivePair(whole) {
+        top->Array.push(whole)
+      } else if statementStart(first) {
+        body->Array.push(`Console.log(\n${whole}\n)`)
       } else {
-        let whole = join(pending, text)
-        pending = ""
-        let first = firstCodeLine(whole)
-        if first == "" {
-          ()
-        } else if isModuleItem(first) {
-          preamble->Array.push(whole)
-        } else if statementStart(first) {
-          body->Array.push(`Console.log(\n${whole}\n)`)
-        } else {
-          body->Array.push(whole)
-        }
+        body->Array.push(whole)
       }
     }
-    if String.trim(pending) != "" { preamble->Array.push(pending) }
-    let head = if Array.length(preamble) == 0 {
+  }
+  if String.trim(pending) != "" { top->Array.push(pending) }
+  (top, body)
+}
+
+/**
+`wrapExpr(source)` is `source` inside `main`, and each expression statement
+printed with `Console.log`. A `let`, a loop, and the other statements stay
+as they are. A type and the other module items stay above `main`, because
+they cannot be written inside it. A source that already has `pub let main`
+is returned as it is. Source that uses `Test` or another module of the tests
+(`isTest`) is wrapped into a test in the place of `main`, and its own tests,
+benchmarks and fuzz targets stay at the top.
+*/
+pub let wrapExpr = (source: string): string =>
+  if String.includes(source, "pub let main") {
+    source
+  } else {
+    let (top, body) = parts(source)
+    let head = if Array.length(top) == 0 {
       ""
     } else {
-      `${Array.join(preamble, "\n")}\n`
+      `${Array.join(top, "\n")}\n`
     }
-    `${head}pub let main = (_args: array<string>): result<unit, Error.t> => {\n${indentBody(body)}\n  Ok()\n}\n`
+    let named = if isTest(source) {
+      "let testExample = (): result<unit, Error.t> =>"
+    } else {
+      "pub let main = (_args: array<string>): result<unit, Error.t> =>"
+    }
+    let inside = indentBody(body)
+    if isTest(source) && Array.length(body) == 0 {
+      head
+    } else if bareReturn->Regex.test(bareCode(Array.join(body, "\n"))) {
+      // `return` leaves this function, and gives nothing.
+      `${head}let shown = () => {\n${inside}\n}\n${named} {\n  shown()\n  Ok()\n}\n`
+    } else if body
+    ->Array.some(text => errorReturn->Regex.test(firstCodeLine(text))) {
+      `${head}let shown = () => {\n${inside}\n  Ok()\n}\n${named} {\n  switch shown() {\n  | Ok(_) => Ok()\n  | Error(why) => Error(Error.make(\`\${why}\`))\n  }\n}\n`
+    } else {
+      `${head}${named} {\n${inside}\n  Ok()\n}\n`
+    }
   }
+
+/** The file of the names that a snippet uses and does not define (`Examples`): the page sends it with the snippet, which opens it. */
+pub let setupPath = "setup.hex"
+
+let fileMarker = pattern("^// ([A-Za-z]+)\\.hex *$")
+
+// A snippet that shows several files, each under a comment with its name
+// (`// Geometry.hex`), as those files. The last is the program.
+let splitFiles = (f: file): array<file> => {
+  let mut out = []
+  for line in String.split(f.text, "\n") {
+    switch Regex.exec(fileMarker, line) {
+    | Some(found) => {
+      let name = found.captures->Array.get(0)->Option.flatMap(x => x)
+      out->Array.push({path: `${name->Option.getOr("")}.hex`, text: ""})
+    }
+    | None => {
+      let last = Array.length(out) - 1
+      if last >= 0 {
+        let before = out->Array.unsafeGet(last)
+        out[last] = {...before, text: `${before.text}${line}\n`}
+      }
+    }
+    }
+  }
+  if Array.length(out) < 2 { return [f] }
+  let last = Array.length(out) - 1
+  let program = out->Array.unsafeGet(last)
+  out[last] = {path: f.path, text: wrapExpr(program.text)}
+  out
+}
+
+// The files of an `Expr`: the snippet as a program, or as a test in a
+// package, with the setup beside it.
+let wrapFiles = (files: array<file>): array<file> => {
+  if Array.length(files) == 1 {
+    let split = splitFiles(files->Array.unsafeGet(0))
+    if Array.length(split) > 1 { return split }
+  }
+  let setup = files->Array.some(f => f.path == setupPath)
+  files
+  ->Array.map(f => {
+    if f.path == setupPath || !String.endsWith(f.path, ".hex") { return f }
+    let opened = if setup { "open Setup\n" } else { "" }
+    let text = `${opened}${wrapExpr(f.text)}`
+    if isTest(f.text) {
+      {path: "src/example.test.hex", text}
+    } else {
+      {path: f.path, text}
+    }
+  })
+  ->Array.map(f =>
+    if f.path == setupPath
+      && files
+      // A test is in a package, and so is what it opens.
+      ->Array.some(g => isTest(g.text)) {
+      {path: `src/${setupPath}`, text: f.text}
+    } else {
+      f
+    })
 }
 
 let packageName = (toml: string): string => {
@@ -389,6 +536,10 @@ let serves = (files: array<file>): bool => {
   found
 }
 
+// A server that reads a certificate from files, which Run does not have.
+let needsCertificate = (files: array<file>): bool =>
+  files->Array.some(f => String.includes(f.text, "Tls.fromFiles("))
+
 let hasTests = (files: array<file>): bool => {
   let mut found = false
   for f in files {
@@ -403,6 +554,29 @@ let verboseTests = (files: array<file>): bool => {
     if String.includes(f.text, "Test.run(") { found = true }
   }
   found
+}
+
+// How the tests are run: a benchmark is measured, and a fuzz target is fuzzed,
+// for a short time.
+let testArgs = (files: array<file>): array<string> => {
+  let has = (word: string): bool =>
+    files
+    ->Array.some(
+      f =>
+        String.endsWith(f.path, ".test.hex")
+          && String.split(f.text, "\n")
+          ->Array.some(line => String.startsWith(line, `let ${word}`)),
+    )
+  let isExample = files->Array.some(f => f.path == "src/example.test.hex")
+  if isExample && has("bench") {
+    ["test", "-v", "-bench", ".", "-benchtime", "200ms"]
+  } else if isExample && has("fuzz") {
+    ["test", "-v", "-fuzz", ".", "-fuzztime", "1s"]
+  } else if isExample || verboseTests(files) {
+    ["test", "-v"]
+  } else {
+    ["test"]
+  }
 }
 
 let isPackage = (files: array<file>): bool => {
@@ -463,7 +637,8 @@ let binaryName = (files: array<file>): string => {
     let mut stem = "program"
     for f in files {
       if String.endsWith(f.path, ".hex")
-        && !String.endsWith(f.path, ".test.hex") {
+        && !String.endsWith(f.path, ".test.hex")
+        && f.path != setupPath {
         stem = Path.basename(f.path, ~suffix=".hex")
       }
     }
@@ -518,7 +693,33 @@ let ranOf = (result: result<Process.output, Process.processError>): ran =>
   }
   }
 
-let runCmd = (cmd: string, args: array<string>, cwd: string, ms: int): ran =>
+/** The network a program gets in the sandbox: `Offline` is none, and `Serve` the loopback, where Run asks it for `/`. */
+pub type network = Offline | Serve
+
+/**
+The command that runs `cmd` in `dir`. On the server of Run, `RUN_SANDBOX` names
+a program that shuts in what it starts (`site/run/sandbox.sh`): the build too,
+as a build runs the derivers of the reader. Without it, `cmd` runs as it is.
+*/
+pub let shutIn = (
+  cmd: string,
+  args: array<string>,
+  dir: string,
+  network: network,
+): (string, array<string>) =>
+  switch Env.get("RUN_SANDBOX") {
+  | None | Some("") => (cmd, args)
+  | Some(sandbox) => {
+    let way = switch network {
+    | Offline => "offline"
+    | Serve => "serve"
+    }
+    (sandbox, Array.concat([dir, way, cmd], args))
+  }
+  }
+
+let runCmd = (cmd: string, args: array<string>, cwd: string, ms: int): ran => {
+  let (cmd, args) = shutIn(cmd, args, cwd, Offline)
   switch Task.timeout(~ms, () => Process.run(cmd, args, ~cwd=cwd)) {
   | Error(Timeout) => {
     ok: false,
@@ -529,6 +730,7 @@ let runCmd = (cmd: string, args: array<string>, cwd: string, ms: int): ran =>
   }
   | Ok(result) => ranOf(result)
   }
+}
 
 let writeFiles = (dir: string, files: array<file>): result<unit, string> => {
   for f in files {
@@ -570,13 +772,140 @@ let fromRun = (done: ran, status: string): answer =>
     reply(~ok=done.ok, ~status, ~stdout=done.stdout, ~stderr=done.stderr)
   }
 
+// What a test that `wrapExpr` made printed, without the lines about the test
+// itself: the reader wrote an expression, not a test.
+let ofExample = (done: ran, files: array<file>): ran =>
+  if done.ok
+    && files
+    ->Array.some(
+      f =>
+        f.path == "src/example.test.hex"
+          && String.includes(f.text, "let testExample = "),
+    ) {
+    let kept = String.split(done.stdout, "\n")
+    ->Array.filter(
+      line =>
+        line != "--- PASS: testExample"
+          && !String.startsWith(line, "ok    play"),
+    )
+    {...done, stdout: Array.join(kept, "\n")}
+  } else {
+    done
+  }
+
+let writtenPort = pattern("~port=[0-9]+")
+
+// A port that nothing uses now.
+let freePort = (): int => {
+  let Ok(server) = Net.listen(~port=0, ~host="127.0.0.1") else { return 0 }
+  let port = Net.Server.address(server).port
+  port
+}
+
+/** How much of the body of a page Run shows. */
+pub let maxPage = 1500
+
+let answered = (res: Http.response): string => {
+  let kind = Http.Headers.get(res.headers, "content-type")->Option.getOr("")
+  let body = Http.Response.text(res)
+  let shown = if String.length(body) > maxPage {
+    `${head(body, maxPage)}\n…`
+  } else {
+    body
+  }
+  `GET / answered ${res.status} ${kind}\n\n${shown}\n`
+}
+
+// Starts a program that serves, on `port`, asks it for `/` as a browser would,
+// and stops it. What it printed comes first, then the answer.
+let serveOnce = (binary: string, dir: string, port: int, ms: int): answer => {
+  let mut env = Env.all()
+  env->Map.set("PORT", Int.toString(port))
+  let (cmd, args) = shutIn(binary, [], dir, Serve)
+  let started = Process.spawn(cmd, args, ~cwd=dir, ~env)
+  let Ok(server) = started else { return rejected("cannot run the program") }
+  let url = `http://127.0.0.1:${port}/`
+  let until = Date.now() + ms
+  let mut got = None
+  // A signal that arrives says that the program has not ended by itself.
+  while got == None
+    && Date.now() < until
+    && Process.kill(server, ~signal=Process.SIGCONT) {
+    switch Http.fetch(
+      url,
+      ~redirect=Http.Redirect.Manual,
+      ~timeout=Duration.seconds(5),
+    ) {
+    | Ok(res) => got = Some(answered(res))
+    | Error(_) => Task.sleep(~ms=50)
+    }
+  }
+  let _ = Process.kill(server)
+  let done = switch Task.timeout(~ms=2000, () => Process.wait(server)) {
+  | Ok(result) => ranOf(result)
+  | Error(_) => {
+    let _ = Process.kill(server, ~signal=Process.SIGKILL)
+    ranOf(Process.wait(server))
+  }
+  }
+  switch got {
+  | Some(text) =>
+    reply(
+      ~ok=true,
+      ~status="ran",
+      ~stdout=`${done.stdout}${text}`,
+      ~stderr=`${done.stderr}The program serves until it is stopped, so Run asked it for / and stopped it.\n`,
+    )
+  | None =>
+    reply(
+      ~ok=false,
+      ~status="ran",
+      ~stdout=done.stdout,
+      ~stderr=if done.stderr == "" {
+        "The program did not answer on its port.\n"
+      } else {
+        done.stderr
+      },
+    )
+  }
+}
+
+// A message about the program as the reader wrote it: with the port it
+// names, and without the name of the module of the setup.
+let asWritten = (text: string, sent: array<file>, port: int): string => {
+  let mut written = ""
+  for f in sent {
+    switch Regex.exec(writtenPort, f.text) {
+    | Some(found) => if written == "" { written = found.text }
+    | None => ()
+    }
+  }
+  let ported = if port == 0 || written == "" {
+    text
+  } else {
+    String.replaceAll(text, `~port=${port}`, written)
+  }
+  if sent->Array.some(f => Path.basename(f.path) == setupPath) {
+    String.replaceAll(ported, "Setup.", "")
+  } else {
+    ported
+  }
+}
+
 let go = (
   hex: string,
-  files: array<file>,
+  sent: array<file>,
   buildLimit: int,
   runLimit: int,
 ): answer => {
   let dir = workDir()
+  // A server of the reader listens on a port of its own, not on the one it
+  // names, which another reader's may have.
+  let port = if serves(sent) { freePort() } else { 0 }
+  let files = if port == 0 { sent } else { sent->Array.map(f => {
+      ...f,
+      text: f.text->Regex.replaceAll(writtenPort, `~port=${port}`),
+    }) }
   let written = switch Fs.mkdir(dir) {
   | Error(_) => Error("could not make a work folder")
   | Ok(_) => writeFiles(dir, files)
@@ -584,16 +913,22 @@ let go = (
   let answer = switch written {
   | Error(message) => rejected(message)
   | Ok(_) => {
-    let runTests = (limit: int): answer => {
-      let args = if verboseTests(files) { ["test", "-v"] } else { ["test"] }
-      let tested = runCmd(hex, args, dir, limit)
-      if serves(files) {
+    let binary = Path.join([dir, binaryName(files)])
+    let serving = (limit: int): answer =>
+      if needsCertificate(files) {
         reply(
-          ~ok=tested.ok,
-          ~status="ran",
-          ~stdout=tested.stdout,
-          ~stderr=`${tested.stderr}The program also serves until it is stopped, so Run does not start it.\n`,
+          ~ok=true,
+          ~status="built",
+          ~stderr="Built. It needs a certificate and its key to serve, so Run does not start it.\n",
         )
+      } else {
+        serveOnce(binary, dir, port, limit)
+      }
+    let runTests = (limit: int): answer => {
+      let tested = runCmd(hex, testArgs(files), dir, limit)->ofExample(files)
+      if tested.ok && serves(files) && hasProgram(files) {
+        let served = serving(limit)
+        {...served, stdout: cut(`${tested.stdout}\n${served.stdout}`)}
       } else {
         fromRun(tested, "ran")
       }
@@ -621,28 +956,21 @@ let go = (
       } else if hasTests(files) {
         runTests(runLimit)
       } else if serves(files) {
-        reply(
-          ~ok=true,
-          ~status="built",
-          ~stderr="Built. This program serves until it is stopped, so Run does not start it.\n",
-        )
+        serving(runLimit)
       } else {
-        fromRun(
-          runCmd(Path.join([dir, binaryName(files)]), [], dir, runLimit),
-          "ran",
-        )
+        fromRun(runCmd(binary, [], dir, runLimit), "ran")
       }
     }
   }
   }
   let _ = Fs.remove(dir, ~recursive=true)
-  answer
+  {...answer, stderr: asWritten(answer.stderr, sent, port)}
 }
 
 /**
 `execute(mode, files)` builds `files` with Hex and runs the program.
 `~buildMs` and `~runMs` are the time limits. A program that calls
-`Http.serve` is built and not started. A package with tests runs `hex test`
+`Http.serve` is started, asked for `/` and stopped. A package with tests runs `hex test`
 instead of the binary.
 */
 pub let execute = (
@@ -666,18 +994,13 @@ pub let execute = (
       rejected(`"${bad}" is not a file this page can write.`)
     } else {
       let prepared = switch mode {
-      | Expr =>
-        files
-        ->Array.map(
-          f =>
-            if String.endsWith(f.path, ".hex")
-              && !String.endsWith(f.path, ".test.hex") {
-              {path: f.path, text: wrapExpr(f.text)}
-            } else {
-              f
-            },
-        )
-      | Run => files
+      | Expr => wrapFiles(files)
+      | Run =>
+        if files->Array.some(f => f.path == setupPath) {
+          wrapFiles(files)
+        } else {
+          files
+        }
       }
       switch compiler() {
       | None =>

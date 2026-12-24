@@ -117,7 +117,7 @@ Masih di sini (2026-11-14):
 | D210 | diputuskan | situs dokumentasi Hex dibuat dengan Hex (`docs/plan-docs.md`): referensi bahasa dan stdlib, Markdown lewat modul `Markdown` (D192), `hex doc --json` (D211), berbahasa Inggris; paket di `docs/site/`, pewarna sintaks ditulis di Hex, `search.json` dengan skrip kecil, bagian spec yang sementara tampil apa adanya; host (e) ditunda; DOC1 selesai, DOC2–DOC15 belum |
 | D211 | diputuskan | `hex doc --json`: `target/doc/doc.json` saja, signature sebagai teks dengan rentang tautan, `version: 1` dan boleh berubah sebelum v0.1, modul yang sama dengan HTML; HTML `hex doc` ikut merender Markdown (DOC6); DOC5 dan DOC6 belum dikerjakan |
 | D212 | diputuskan | bentuk `Markdown.t` (DOC2 selesai, DOC3 dan DOC4 belum): dua variant `block`/`inline` dan `t = array<block>`, `tight` di list, tanpa posisi, footnote di tempatnya dan dikumpulkan `toHtml`, definisi tautan tidak disimpan, `SoftBreak`, id judul saat `parse`, autolink GFM tidak dibaca, URL berbahaya dikosongkan tanpa `~allowHtml`; spec ditulis sesuai usulan |
-| D213 | diputuskan | halaman 404 sendiri (temuan DOC7): situs docs menulis `404.html` lewat `Http.notFound` dan `~notFound`, bukan `Fs` (DOC14, 021a9d6, selesai); `Http.notFound(r, handler)` dan `~notFound` di `Http.prerender` selesai di T217 (D239), stdlib §5 ditulis |
+| D213 | diputuskan | halaman 404 sendiri (temuan DOC7): situs docs menulis `404.html` lewat `Http.notFound` dan `~notFound`, bukan `Fs` (DOC14, 4fa8926, selesai); `Http.notFound(r, handler)` dan `~notFound` di `Http.prerender` selesai di T217 (D239), stdlib §5 ditulis |
 | D214 | diputuskan | kehabisan memori mengakhiri program (`panic: out of memory`, status 101), seperti Go; fungsi stdlib menolak panjang mustahil dengan panic yang bisa ditangkap (B6 selesai); sesuai usulan (A) |
 | D215 | terbuka | contoh di situs dokumentasi yang bisa dijalankan pembaca (playground): server ber-sandbox, WASM di browser, atau hanya tanda "dijalankan saat build"; diputuskan bersama host (D210 (e)), tidak menahan DOC mana pun |
 | D220 | diputuskan | variabel tipe yang pertama disebut di anotasi `let` lokal milik `let` itu dan generik bersamanya; yang sudah disebut anotasi luar tetap milik luar (B11 selesai); sesuai usulan (A) |
@@ -178,9 +178,27 @@ Masih di sini (2026-11-14):
 | D354 | diputuskan | Damaera 2026-12-16, sesuai usulan; Learn: pembaca dianggap sudah bisa satu bahasa (tanpa jalur dari nol); urutan tour mengikuti tour Gleam (dasar, fungsi dan alur, data, koleksi), bukan lagi manual ReScript; halaman `from-<bahasa>` di `content/guides/` (JS/TS dulu, Rust dan Go menyusul) ditaut dari `/learn` |
 | D355 | diputuskan | LRN25: langkah proyek menandai baris yang berubah, padahal sejak D352 file langkah adalah editor Run (`textarea`), yang barisnya tidak bisa disorot. Usulan: (a) satu baris keterangan di atas editor ("New file" atau "New: lines 12-18"), dihitung renderer dari versi langkah sebelumnya |
 | D356 | diputuskan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
+| D357 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; rincian `~expect`, `~neverAccepted`, `~column` (FV35–FV37, D340) |
+| D358 | diputuskan | Damaera 2026-12-11; pemain: pohon langkah yang bisa diklik, judul app dari nama paket, peta tingkat tinggi lewat `~screen` (FV42–FV44) |
+| D359 | diputuskan | Damaera 2026-12-11, (C); run yang diberi `~expect` tidak memeriksa aksi yang tidak pernah diterima (FV35, FV36, D357 (b1)) |
+| D362 | diputuskan | Damaera 2026-12-19, sesuai usulan; replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai |
+| D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 | D364 | diputuskan | Damaera 2026-12-20, sesuai usulan; array record datar ditinjau ulang sesudah T452 dan T453 (T454, D280): `map` + `filter` masih 3,9× instruksi Go; datar terbatas (record yang hanya berisi skalar, paling banyak 4 word) sesudah v0.1, v0.1 keluar dengan D280 |
+| D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
+| D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
+| D371 | diputuskan dan dibuat | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso-replica`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
+| D372 | diputuskan, 2026-12-23 | setiap tombol Run harus jalan: contoh yang memakai nama dari luar mendapatkannya dari modul `Setup`, potongan program di pustaka tampil tanpa Run, program server dijalankan, ditanya `/`, lalu dihentikan; test `docs_run` menekan semua tombol (mengubah D352) |
+| D373 | diputuskan | Damaera 2026-12-23, sesuai usulan, dibuat; tipe record yang ditebak dari nama field: hanya tipe yang bisa ditulis di file itu yang menjadi calon, dan tipe file itu sendiri didahulukan |
+| D374 | diputuskan, 2026-12-23 | `web --preload` menyiapkan `search.json` dan `aurelle.css` sekali saat mulai, terkompresi (brotli, gzip), dengan `etag`; dulu dibuat di setiap permintaan, dan sepuluh sekaligus menghabiskan memori 256 MB |
+| D375 | diputuskan, 2026-12-23 | hex.sh: halaman statis (`dist/`) di Cloudflare, Run di Fly.io, arsip pemasangan di Cloudflare R2, halaman terbit sebelum `install.sh` bekerja; mengubah D361 (a), (b), (e), (f) |
+| D376 | diputuskan, 2026-12-23 | LLVM di x86-64: hasil fungsi yang tidak muat di tiga register bilangan bulat dibawa register XMM, supaya `musttail` tetap sah (perbaikan D309) |
 | D377 | diputuskan, 2026-12-24 | pemegang hak cipta di berkas lisensi "The Hex Authors"; pratinjau pertama bernama `0.1.0-pre.1` (REL6, D361 (g)) |
-| D380 | diputuskan, 2026-12-24 | `hex` di Linux dibangun dengan glibc 2.31 (Debian 11), satu arsip per arsitektur; Alpine belum didukung (REL3) |
+| D379 | diputuskan dan dibuat | Damaera 2026-12-24: simbol yang bentrok disembunyikan; di Linux `hex` menjadikan `rust_eh_personality` di arsip crate `[native]` simbol lemah (`weak`) sebelum linking, dengan crate `object`, tanpa `objcopy`; paket yang dibuild dengan versi Rust lain dari runtime bisa di-link |
+| D380 | diputuskan | Damaera 2026-12-23, sesuai usulan, dibuat; stdout yang bukan terminal ditulis paling lama 100 ms sesudah `Console.log`, supaya log server terlihat dan tidak hilang saat program dihentikan |
+| D381 | diputuskan, 2026-12-24 | replica Turso di mesin yang di-suspend: replica yang tertinggal melewati simpanan writer mengambil salinan baru sendiri, tanpa restart (mengubah D334 (e)); `ready` ditanyakan ke writer setiap kali, karena jam replica ikut berhenti saat suspend (mengubah D363) |
+| D382 | diputuskan | Damaera 2026-12-23, sesuai usulan; modul yang bernama sama dengan paketnya adalah paket itu sendiri: `Turso.connect`, bukan `Turso.Turso.connect`; menjawab pertanyaan terbuka stdlib §9 (nomor D372 dipakai branch `learn`) |
+| D384 | diputuskan, 2026-12-24 | `hex` di Linux dibangun dengan glibc 2.31 (Debian 11), satu arsip per arsitektur; Alpine belum didukung (REL3) |
+| D386 | dibuat, 2026-12-25 | `hex-ffi` punya versi sendiri (`0.0.1`), bukan versi Hex, supaya paket native yang sudah terbit tetap bisa di-build; arsip rilis dan `install.sh` membawanya (perbaikan D117) |
 
 ---
 
@@ -2197,10 +2215,10 @@ Masih di sini (2026-11-14):
   never stalls". `hex/sqlite` memakainya untuk setiap query, dan query
   sqlite lokal hanya beberapa mikrodetik: tiap query pindah ke pool dan
   kembali. Di `docs/bench/m5.md` sqlite Hex 0,28× Go.
-  - Commit 271d0f2 membawa prototipe yang belum diuji waktu itu: antrean
+  - Commit 3f25563 membawa prototipe yang belum diuji waktu itu: antrean
     pool tanpa kunci, dan worker serta thread pool yang berputar mencari
     kerja 50 µs sebelum tidur (`blocking.rs`, `sched.rs`). Overflow
-    penghitungnya diperbaiki di 6ec3130, dan cek penuh lolos.
+    penghitungnya diperbaiki di c09c3e7, dan cek penuh lolos.
   - Angka (macOS arm64, 11 inti, 8 worker, 3 detik, mesin sedang sibuk
     oleh container lain, jadi kasar; tiap pasangan diukur bergantian):
 
@@ -8098,7 +8116,7 @@ Masih di sini (2026-11-14):
   stdlib §5 ditulis di tugas itu; catatannya ada di bawah T217.
 - **Status:** diputuskan (Damaera, 2026-11-29); (a) menunggu DOC14, (b)
   dikerjakan di T217 (rinciannya D239); (a) selesai di DOC14
-  (021a9d6, 2026-12-01): karena (b) sudah ada saat itu, `404.html`
+  (4fa8926, 2026-12-01): karena (b) sudah ada saat itu, `404.html`
   ditulis lewat `Http.notFound` dan `Http.prerender(~notFound=...)`,
   bukan dengan `Fs` sendiri
 
@@ -8385,7 +8403,7 @@ Masih di sini (2026-11-14):
   0.13.6 tidak memberi tanda rapat (`Tag::List(Option<u64>)`, dengan TODO
   di sumbernya); yang terlihat hanya bahwa paragraf item daftar rapat
   dibuang. Jadi DOC3 (`crates/hex-runtime/src/markdown.rs`, commit
-  `6143ea5`) menghitung `tight` sebagai "tidak ada item yang memegang
+  `35001dd`) menghitung `tight` sebagai "tidak ada item yang memegang
   `Paragraph` langsung". Itu sama dengan CommonMark untuk setiap daftar
   yang itemnya punya teks. Bedanya hanya pada daftar yang semua itemnya
   berisi quote, blok kode, daftar lain atau kosong, dan dipisah baris
@@ -8672,7 +8690,7 @@ Masih di sini (2026-11-14):
 - **Konteks:** stdlib §6 ("Markdown") berkata `toHtml` menulis apa yang
   ditulis renderer rujukan CommonMark dan GFM, ditambah beberapa hal (id
   judul, kelas bahasa, footnote cara GitHub, HTML mentah dan tujuan
-  berbahaya). DOC4 (`lib/hex/Markdown.hex`, commit `e89dbb4`) menemukan
+  berbahaya). DOC4 (`lib/hex/Markdown.hex`, commit `eda6d3e`) menemukan
   tujuh hal yang tidak dijawab kalimat itu, memilih yang terdekat dengan
   renderer rujukan, dan menanyakannya. HTML-nya cocok dengan 691 dari 692
   contoh suite pulldown-cmark, termasuk semua 652 contoh CommonMark.
@@ -8721,7 +8739,7 @@ Masih di sini (2026-11-14):
   `Attr.href`, yang menggantikan "`href` kosong" di D212 (i); (g)(A).
 - **Status:** diputuskan (Damaera, 2026-11-30); (f) dibuat di DOC18
   (`toHtml` dan penulis HTML `hex doc`), kalimat di stdlib §6 di DOC17;
-  (f) selesai di c37c2e5, dan daftar skemanya yang masih berbeda dari
+  (f) selesai di 67bfe10, dan daftar skemanya yang masih berbeda dari
   `Attr.safeUrl` ditanyakan di D250
 
 ## [2026-11-30] D244. Kalimat spec yang tidak benar tentang keadaan sekarang (DOC13)
@@ -8800,7 +8818,7 @@ Masih di sini (2026-11-14):
   dan cara Go yang diikuti stdlib §7, dengan tugas runtime kecil.
 - **Keputusan (Damaera, 2026-11-30):** (a)(A) dan (b)(A), sesuai usulan.
 - **Dikoreksi (2026-11-30):** premis (a) keliru. DOC17 menemukan, dan
-  sesi perencana mencobanya dengan `hex` dari `e89dbb4`: di file test,
+  sesi perencana mencobanya dengan `hex` dari `eda6d3e`: di file test,
   `Cleanup.run("logs")`, `run("logs")`, item privat, `Cleanup.Keyword` dan
   `Cleanup.kind` semuanya diterima (sengaja, T77: "as a test in Go's
   `_test` package names the package it tests", `resolve.rs`); hanya
@@ -8971,7 +8989,7 @@ Masih di sini (2026-11-14):
 - **Status:** diputuskan (Damaera, 2026-11-30); spec di DOC17
 
 ## [2026-12-01] D251. Host dan deploy situs dokumentasi (D210 (e), DOC15)
-- **Konteks:** D210 poin 5 menunda host. Sejak DOC14 (021a9d6)
+- **Konteks:** D210 poin 5 menunda host. Sejak DOC14 (4fa8926)
   `scripts/docs.sh` menulis `docs/site/dist/`: 104 file statis, 2,5 MB,
   dengan `404.html`. Yang diketahui hari ini:
   - Repo ini tidak punya remote git dan tidak punya CI, jadi tidak ada
@@ -11785,13 +11803,165 @@ apa saja saat build).
 
 **Status.** Diputuskan (Damaera, 2026-12-17); dikerjakan di LRN26. Nomor D
 bisa berubah saat merge.
+## [2026-12-11] D357. Rincian `~expect`, `~neverAccepted` dan `~column` (FV35–FV37, D340 (c), (d), (e))
+- **Nomor:** di cabang `formal-verify` ini D342. Saat digabung ke `main` menjadi D357, karena D342–D344 di `main` sudah keputusan lain (model desain, `a[i]`, `slice`).
+- **Konteks:** D340 memutuskan arahnya; spec stdlib §7 belum menulis
+  rinciannya, dan beberapa pilihan mengubah apa yang dilihat pemakai
+  (`problems`, halaman, JSON, test yang sudah ada). Usulan di tiap butir;
+  yang bertanda * mengubah test atau golden yang ada.
+- **(a) `~expect` (FV35).** `~expect: array<(string, int)>=?` di
+  `verify` saja (bukan `sample`, yang jejaknya diperpendek, bukan
+  terpendek). Satu pasangan cocok dengan satu masalah lewat `rule`
+  (nama aturan, saksi, atau `"step"` untuk panik `step`) dan `steps`.
+  - (a1) Apa isi `Formal.problems(report)`? (A) Hanya masalah yang tidak
+    diharapkan, ditambah satu masalah jenis baru `Expected` per harapan
+    yang tidak terpenuhi ("rule "x" was expected broken after 3 steps,
+    but holds" / "...is broken after 4"); yang terpenuhi tidak di sana,
+    jadi `Test.equal(Formal.problems(r), [])` dan model check `verify...`
+    hijau kalau dan hanya kalau matriksnya benar. (B) Semua masalah,
+    dengan field baru `expected: bool` di `problem` (mengubah tipe
+    publik dan setiap `Test.equal` atas `problem`). Usul: (A); yang
+    terpenuhi tetap ada di laporan untuk halaman, JSON dan pemain.
+  - (a2) Keluaran dan halaman. Baris ringkasan: `1 of 27 rules broken,
+    as expected` (atau `6 of 27 ... (6 as expected)` kalau ada yang tidak
+    diharapkan); jejak yang diharapkan tetap dicetak (ditahan kalau
+    lolos, FV33) dengan judul `rule "x" is broken after 3 steps, as
+    expected:`. Halaman: aturannya "broken after 3 steps, as expected".
+    JSON: `rules[].result` sama dengan halaman, dan `holds` laporan
+    `true` kalau `problems` kosong. Pemain: masalah yang diharapkan di
+    tab Problems dengan tanda "as expected", tanpa lencana merah.
+- **(b) `~neverAccepted` (FV36, mengubah D267 (m)).**
+  `~neverAccepted: array<string>=?` di `verify` dan `sample`.
+  - (b1) Masalahnya: jenis baru `NeverAccepted`, `rule` nama
+    konstruktornya, `steps` 0, pesan "step accepted Kick in no state up
+    to 5 steps: list it in ~neverAccepted if no state should accept it,
+    or the world is too small or a guard wrong". Juga pada run yang tidak
+    lengkap (seperti saksi yang tidak tercapai). (Alternatif D340: `ReachMove`
+    dengan nama konstruktor.) Usul: jenis baru.
+  - (b2) Nama di `~neverAccepted` yang ternyata diterima (aksi bug
+    saat bug-nya dipasang): (A) tidak apa-apa, "boleh" tidak pernah
+    diterima; (B) masalah. Usul: (A), supaya matriks bug tidak perlu
+    `~expect` tambahan.
+  - (b3) `sample`: (A) sama dengan `verify` (masalah); (B) tetap
+    peringatan, karena sampel tidak mencoba setiap keadaan. Usul: (B).
+  - (b4)* Test yang ada: contoh `order` dan `jsonstore` dan test `formal`
+    yang sekarang mencetak peringatan (pintu: `Kick`, `Close` dan
+    `Unlock`) mendapat `~neverAccepted` atau aksinya diperbaiki. Nama di
+    `~neverAccepted` yang bukan konstruktor aksi mana pun di `~actions`
+    membuat `verify` panik dengan pesan (salah ketik).
+- **(c) `~column` (FV37, mengubah D267 (z)).** `~column: 'a => string=?`
+  di `verify` dan `sample`, disimpan di laporan.
+  - (c1) Dipakai di mana: kolom `table` dan tampilan (`~views`), label
+    `diagram` (`~label` milik `diagram` menang kalau diberikan), bagian
+    `## Actions` halaman dan `actionDocs` JSON (arti per kolom: aksi
+    pertama kolom itu yang punya arti), dan kelompok aksi pemain. Tidak
+    dipakai untuk `neverAccepted` dan `~neverAccepted`, yang tetap per
+    konstruktor. Usul: begitu.
+  - (c2) Panik di `~column` adalah masalah `Panic` dengan `rule`
+    `"~column"`, seperti `~canon`. Usul: begitu.
+- **Usulan:** (a1) (A), (a2) seperti tertulis, (b1) jenis baru, (b2)
+  (A), (b3) (B), (b4) seperti tertulis, (c1) dan (c2) seperti tertulis.
+- **Status:** diputuskan sesuai usulan oleh Damaera 2026-12-11: (a1)
+  (A), (a2) seperti tertulis, (b1) jenis baru `NeverAccepted`, (b2) (A),
+  (b3) (B), (b4) seperti tertulis, (c1) dan (c2) seperti tertulis.
+  Dibangun: (b) di FV36, (a) di FV35 (dengan D359 (C)), (c) di FV37; peta
+  `~screen` (D358 (c), sesudahnya) tetap memakai konstruktor terakhir,
+  karena (c1) tidak menyebutnya.
+
+## [2026-12-11] D358. Pemain: judul app, pohon langkah, peta `~screen` (FV42–FV44)
+- **Nomor:** di cabang `formal-verify` ini D343. Saat digabung ke `main` menjadi D358, karena D343 di `main` adalah `a[i]` yang mengembalikan `option`.
+- **Konteks:** Damaera (2026-12-11), sesudah memakai pemain: "untuk next
+  step, hanya nampilin yang bisa dipilih saja atau jadi sebuah click
+  able tree, start -> click A -> [opsi 1] [opsi 2] [opsi 3]"; "harus ada
+  judul app nya"; dan untuk model akar gabungan (`App` dari `Session`,
+  `Billing`, `Dashboard`) "ga perlu di tampilin semua nya, cukup high
+  level view, misal Session -> [sign in] -> Dashboard". Ditanya balik,
+  dijawab: (a) pohon penuh, (b) di pemain saja, (c) lewat fungsi
+  `~screen` baru.
+- **(a) Pohon langkah (FV43).** Tab Play memakai pohon menggantikan
+  strip jejak dan bagian aksi: `start` lalu tiap langkah jejak, dan di
+  bawah setiap simpul aksi yang diterima `step` di keadaan itu sebagai
+  cabang; yang diambil jejak ditandai, yang lain tautan ke cabang baru
+  (langkah sebelumnya ditambah aksi itu). Simpul yang sudah lewat
+  dilipat (`<details>`, dibuka untuk melihat cabangnya), simpul tempat
+  halaman berdiri terbuka dengan pilihannya. Cabang dikelompokkan per
+  konstruktor seperti FV38. Usul sesi: aksi yang ditolak dan yang panik
+  tidak di pohon; bagian aksi lengkap (FV38, dengan galat dan artinya)
+  pindah ke tab Map untuk keadaan halaman, dan aksi yang panik tetap
+  disebut di pohon (itu masalah). Navigasi awal/mundur/maju/akhir dan
+  "step 2 of 3" tetap.
+- **(b) Judul app (FV42).** `hex verify --play` memberi tahu pemain nama
+  paket (`name` di `hex.toml`, juga untuk anggota workspace lewat `-p`);
+  bilah samping memakainya sebagai judul di atas `hex verify --play`,
+  dan `<title>` setiap halaman `judul model · nama paket`. Mengubah
+  kalimat spec "The player is not told the package's name".
+- **(c) `~screen` (FV44).** `~screen: 's => string=?` di `verify` dan
+  `sample`: nama "layar" sebuah keadaan, peta tingkat tinggi untuk model
+  akar gabungan. Hanya pemain yang menggambarnya (`hex verify`, golden
+  `.spec` dan `--json` tidak berubah). Usul sesi: digambar seperti view
+  (D267 (z): hanya langkah yang mengganti layarnya, tanpa panah ke diri
+  sendiri), tapi labelnya konstruktor terakhir aksi (`Login`, bukan
+  `Browser OnSession Login`), dengan jalur lengkap dan artinya sebagai
+  tooltip. Kalau ada `~screen`: tab Play kanan menampilkan peta layar
+  dengan layar sekarang ditandai, dan diagram `~status`/`~views` dilipat
+  di bawahnya; keadaan menyebut layar paling atas; tab Map menaruh panel
+  layar pertama. Tanpa `~screen` semua seperti sekarang.
+  Diperjelas Damaera (2026-12-11): "harusnya awalnya kita dikasih view
+  highlevelnya, App.hex? terus kita bisa ngeklik session/dashboard,
+  dimana nanti pindah ke session/dashboard model page sendiri". Jadi
+  halaman awal `/` pemain dibuka dengan peta layar model yang memberi
+  `~screen` (yang pertama, kalau ada beberapa), kartu model di bawahnya
+  terlipat; simpul peta yang namanya sama dengan modul sebuah model check
+  adalah tautan ke halaman model itu (yang pertama di modul itu), simpul
+  lain teks biasa.
+- **Status:** diputuskan (a), (b), (c) oleh Damaera 2026-12-11; rincian
+  "usul sesi" di atas belum dibantah.
+
+## [2026-12-11] D359. `NeverAccepted` pada run matriks bug yang dangkal (FV36, FV35, D357 (b1))
+- **Nomor:** di cabang `formal-verify` ini D344. Saat digabung ke `main` menjadi D359, karena D344 di `main` adalah `slice` dan `with` yang mengembalikan `option`.
+- **Konteks:** D357 (b1) menjadikan aksi yang tidak pernah diterima
+  masalah `NeverAccepted`, juga pada run yang tidak lengkap. Dicoba pada
+  contoh-mail (salinan 2026-12-11, FV36): run desain yang benar (10
+  langkah) hijau tanpa saksi `never_*`, tetapi matriks bug memeriksa tiap
+  bug hanya sampai pelanggaran terdalamnya (`~maxDepth=bugDepth`, 2 sampai
+  10 langkah, dan `witnesses=false` karena alasan yang sama). Di
+  kedalaman itu banyak aksi belum pernah diterima: B21 (6 langkah)
+  mendapat lima masalah `NeverAccepted` (`LockPerson`, `UnlockPerson`,
+  `RemovePerson`, `PauseMemberSending`, `ResumeMemberSending`) di samping
+  aturan yang memang patah, jadi perbandingan matriksnya gagal. Dengan
+  FV35 (`~expect`, (a1) (A)) masalah itu juga tidak diharapkan, sehingga
+  matriks sebagai model check tidak bisa hijau.
+- **Opsi:**
+  - (A) Tetap seperti sekarang; matriks menyaring sendiri
+    (`->Array.filter(p => p.kind != Formal.NeverAccepted)`), dan untuk
+    FV35 menulis setiap aksi yang belum diterima di `~neverAccepted` per
+    bug. Panjang dan rapuh: daftarnya berubah dengan kedalaman.
+  - (B) Argumen baru untuk mematikannya, misalnya
+    `~checkAccepted=false`. Jelas, tapi satu argumen lagi.
+  - (C) Run yang diberi `~expect` (FV35) tidak memeriksa aksi yang tidak
+    pernah diterima: run dengan masalah yang diharapkan adalah run bug
+    yang ditanam, dan menjangkau setiap aksi adalah urusan run desain
+    yang benar. `bounds.neverAccepted` tetap terisi. Sampai FV35 ada,
+    matriks menyaring seperti (A).
+  - (D) `NeverAccepted` hanya untuk run tanpa `~maxDepth`. Mengubah
+    D357 (b1), dan run desain contoh-mail (`~maxDepth=10`) kehilangan
+    pemeriksaannya, padahal di situ ia menggantikan 39 saksi.
+- **Usulan:** (C): tidak ada argumen baru, run desain tetap diperiksa,
+  dan matriks FV35 hijau kalau dan hanya kalau aturan dan panjangnya
+  sesuai. Spec stdlib §7 dan doc comment `verify` menyebutnya di FV35.
+- **Status:** diputuskan (C) oleh Damaera 2026-12-11. FV36 selesai tanpa
+  ini (salinan contoh-mail menyaring seperti (A)); dibuat di FV35.
+  Di FV35 (C) berlaku untuk `~expect` yang berisi pasangan; `~expect=[]`
+  sama dengan tidak diberi, karena `option` tidak bisa diteruskan ke
+  `=?` (D340 (g)) dan pembungkus seperti `check` contoh-mail menulis
+  `~expect=expect->Option.getOr([])` juga untuk run desainnya.
 
 ## [2026-12-18] D360. Tiga kalimat reference yang tidak cocok dengan compiler, dan overview (review Learn)
 
 **Konteks.** Tiap pelajaran Learn sekarang menaut bab reference-nya, jadi
 pembaca sampai ke kalimat yang bertentangan dengan yang baru ia jalankan.
 Yang dilakukan compiler dicek dengan program (`hex` dari `main`,
-`f4b569d`).
+`bdc849c`).
 
 **Pertanyaan.**
 1. *Field `option` di JSON.* Reference §7 (baris 265): "a plain `option`
@@ -11869,9 +12039,13 @@ REL7 selesai. (d) menyusul. (e) sekarang, dengan `/install` apa adanya.
 **Keputusan.** (a): binary `web`. (f): pemasangan ikut ("Installnya
 juga"). Keduanya Damaera, 2026-12-18. Dengan (f), (e) terjawab
 sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
+(c): `hex-dot-sh/hex`, privat (Damaera, 2026-12-18). (b): Fly.io, paket
+Free, untuk halaman dan nanti Run, dan (d): Run menyusul (Damaera,
+2026-12-23, sesudah dibandingkan dengan Cloudflare Containers, Cloud
+Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
 
-**Status.** (a) dan (f) diputuskan; (b), (c), (d), (e) dan (g) terbuka
-(DEP0). Nomor D bisa berubah saat merge.
+**Status.** (a), (b), (c), (d) dan (f) diputuskan; (e) dijawab D375, (g)
+dijawab D377 (`0.1.0-pre.1`).
 
 ## [2026-12-20] D364. Array record datar ditinjau ulang sesudah T452 dan T453 (T454, D280)
 - **Konteks:** D280 (B) berhenti di keputusan: array menyimpan record
@@ -11950,6 +12124,333 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
   sesudah v0.1, di rencana milestone sesudah M7.
 - **Status:** diputuskan; belum dikerjakan.
 
+## [2026-12-23] D369. Tampilan situs: hitam putih, huruf sistem (D290)
+- **Konteks:** Damaera: "design systemnya hex diganti dong, lebih ke hitam
+  putih saja, fontnya biasa aja", lalu "pake semua system font saja ya"
+  dan "sans, serif, mono".
+- **Keputusan (Damaera, 2026-12-23):** hitam putih, dan ketiga keluarga
+  huruf dari sistem. Ini mengganti D290 (d): tidak ada Google Fonts.
+  Sintaks kode tetap berwarna ("syntax nya hitam putih, jangan dong,
+  harus berwarna").
+- **Cara dikerjakan (pilihan pelaksana, bisa diubah di `Theme` dan
+  `Tokens`):** judul dan nama "hex" serif, teks sans, kode mono; aksen
+  emas, kaca, dan label huruf kapital hilang, bayangan hanya di hasil
+  pencarian; garis 1px dan sudut kecil. Warna tinggal di sintaks kode
+  dan status sukses, peringatan dan error. `Text.gold`, `Tag.Gold`, `Theme.fonts` dan `Tokens.fontsUrl`
+  dihapus, `Button.Glass` menjadi `Button.Soft`. Nama paket `aurelle` dan
+  prefix `au-` tetap.
+- **Nomor:** D364–D368 sudah dipakai branch `m7-f3`.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D370. P-256, verifikasi RSA, dan modul `Jwt`
+- **Nomor:** D364–D368 sudah dipakai branch `m7-f3`; entri ini semula
+  D369, yang di `main` sudah dipakai tampilan situs.
+- **Konteks:** contoh-auth akan di-port penuh ke Hex sebagai paket
+  `signin` (contoh-auth D37). Damaera, 2026-12-21: "harusnya di hex kita
+  perlu nambahin ini, biar tinggal pake jwt, masukin stdlib?". Stdlib §6
+  hanya punya Ed25519, sedangkan:
+  - passkey memakai ES256 (P-256, tanda tangan DER), dan RS256 di
+    sebagian perangkat, misalnya Windows Hello;
+  - JWT sesi signin memakai ES256 (tanda tangan mentah 64 byte, `r||s`);
+  - ID token dari banyak penyedia OAuth memakai RS256.
+- **Yang sudah dicoba (2026-12-23, `ring` 0.17.14 dari `Cargo.lock`):**
+  tidak perlu crate baru.
+  - `ring` membuat kunci P-256 (PKCS#8, 138 byte), menandatangani dan
+    memverifikasi bentuk mentah maupun DER, dan membangun kunci dari
+    skalar dan titik publik (bentuk JWK). Pasangan yang tidak cocok
+    ditolak.
+  - `ring` memverifikasi RSA PKCS#1 SHA-256 langsung dari `n` dan `e`,
+    2048 sampai 8192 bit.
+  - **Batas:** `ring` menutup trait `SecureRandom`, jadi kunci dan tanda
+    tangan P-256 selalu memakai acak sistem dan **tidak berulang di
+    `Crypto.withSeed`**. Test memakai kunci tetap.
+- **Pertanyaan 1: bentuk di `Crypto`.**
+  - (a) Submodul dengan tipe kunci sendiri; fungsi Ed25519 yang ada tidak
+    berubah:
+    - `Crypto.P256`: `keyPair()`, `sign(k, data)` (64 byte),
+      `verify(k, data, signature)`, `verifyDer(k, data, signature)`,
+      `publicKey(raw)` dan `publicKeyBytes` (65 byte, `04||x||y`),
+      `privateKey(der)` dan `privateKeyBytes` (PKCS#8);
+    - `Crypto.Rsa`: `publicKey(~n, ~e)` dan `verify` (PKCS#1 SHA-256).
+      Tanpa membuat kunci dan tanpa menandatangani.
+  - (b) `Crypto.publicKey` dan `privateKey` menjadi satu tipe untuk semua
+    algoritma, dengan satu `sign` dan `verify`. Lebih ringkas, tetapi
+    mengubah arti `publicKeyBytes` yang ada, dan bentuk DER tetap butuh
+    fungsi sendiri.
+  - **Usulan:** (a). Kunci dari algoritma lain menjadi type error.
+- **Pertanyaan 2: letak JWT.**
+  - (a) Modul stdlib `Jwt` (`hex/jwt`), dengan JWK dan JWKS.
+  - (b) Paket terpisah; stdlib hanya menambah `Crypto`.
+  - **Usulan:** (a), sesuai permintaan. Bagian Hex-nya kecil (`Json`,
+    base64url, `Crypto`), dan salah memverifikasi JWT adalah lubang
+    keamanan yang umum.
+- **Pertanyaan 3: algoritma `Jwt`.**
+  - (a) ES256 dan EdDSA untuk membuat dan memeriksa; RS256 hanya
+    memeriksa.
+  - (b) (a) ditambah HS256 (rahasia bersama, `hmacSha256`).
+  - **Usulan:** (a). HS256 bisa ditambah kalau ada yang butuh.
+- **Pertanyaan 4: kapan.** M7 tidak memuat ini.
+  - (a) Sekarang, sebagai perbaikan di luar fase, di branch sendiri dari
+    `main`. Menyentuh `Crypto.hex`, `crypto.rs`, satu modul baru dan
+    stdlib §6, bukan compiler yang sedang diubah `m7-f3`.
+  - (b) Sesudah M7. Port signin menunggu sampai saat itu.
+  - **Usulan:** (a).
+- **Aturan `Jwt.verify` (bagian dari usulan 2):**
+  - Algoritma ditentukan oleh kunci. `alg` di header harus sama dengan
+    itu; `none` selalu ditolak.
+  - Di JWKS, kunci dipilih dengan `kid`. Token dengan `kid` yang tidak
+    dikenal ditolak.
+  - `exp` wajib. `nbf` diperiksa kalau ada. `~issuer` dan `~audience`
+    adalah argumen wajib, supaya tidak terlupa.
+  - Header `crit` ditolak. `jku`, `jwk` dan `x5u` tidak pernah dipakai.
+  - Mengambil JWKS lewat jaringan bukan urusan `Jwt`: program memakai
+    `Http.fetch` dan memberi teksnya.
+  - Hasilnya `result` dengan sebab bertipe (kedaluwarsa, tanda tangan
+    salah, dan seterusnya), dan klaim dibaca sebagai `Json.t` atau tipe
+    dengan `@deriving(Json)`.
+- **Di luar ini:** CBOR dan COSE untuk passkey ditulis di paket `signin`.
+- **Keputusan:** (a) untuk keempat pertanyaan (Damaera, 2026-12-23).
+- **Rincian saat dibuat (2026-12-23):**
+  - Kunci membawa algoritmanya: `Jwt.SignEs256` dan `SignEdDsa` untuk
+    membuat, `VerifyEs256`, `VerifyEdDsa` dan `VerifyRs256` untuk
+    memeriksa.
+  - `Jwt.sign` selalu menulis `kid`, dan menulis `iss`, `aud`, `iat` dan
+    `exp` di atas klaim bernama sama. `~expiresAt` adalah `Date.t`.
+  - Token tanpa `kid` diterima hanya kalau set berisi tepat satu kunci.
+  - `Crypto.Rsa.publicKeyParts` ditambahkan, supaya `Jwt.keySetToJson`
+    bisa menulis kunci RSA. Tidak ada di usulan.
+  - Bagian token harus base64url tanpa padding dan tanpa spasi, jadi satu
+    token hanya punya satu bentuk.
+  - Kunci JWKS yang tidak dikenal atau rusak dilewati (RFC 7517 §5).
+  - Titik P-256 di luar kurva tidak ditolak `publicKey`, tetapi tidak ada
+    tanda tangan yang benar untuknya.
+- **Status:** diputuskan; dan dibuat.
+
+## [2026-12-23] D371. Turso menjadi paket GitHub, bukan modul bawaan
+- **Konteks:** `hex/turso` (D198, D201, D334) ada di runtime setiap
+  instalasi, padahal Turso masih beta. Tanpa `turso_core` dan
+  `turso_sync_engine`, pohon dependency `hex-runtime` turun dari 223 ke
+  sekitar 99 crate. Paket native dari git baru dites dengan repo lokal dan
+  crate satu fungsi; belum ada paket besar yang dipasang dari GitHub.
+- **Pertanyaan 1: letak Turso.**
+  - (a) Paket sendiri di repo GitHub, dipasang dengan `hex add`.
+  - (b) Tetap modul bawaan.
+  - **Usulan:** (a).
+- **Pertanyaan 2: dialek.** `Query` dan `schema` di compiler hanya mengenal
+  dialek modul bawaan.
+  - (a) Paket memakai dialek `Sqlite` (`Turso.t` = `Sqlite.t`), dan skema
+    ditulis dengan `Sqlite.schema`. Compiler tidak berubah, tetapi tipe
+    database Turso dan SQLite tidak lagi dibedakan.
+  - (b) Cara bagi paket untuk menyatakan dialeknya sendiri: fitur bahasa
+    baru, di luar spec.
+  - **Usulan:** (a).
+- **Pertanyaan 3: `hex db`.** Ia membuka file Turso lewat `Turso.connect`.
+  - (a) Dilepas dulu; migrasi lewat `Query.migrate` saat program mulai.
+    `hex db generate` tetap jalan, karena SQL-nya SQL SQLite.
+  - (b) `hex db` memuat driver dari paket.
+  - **Usulan:** (a).
+- **Akibat:** `Tls.context` tidak bisa diterima crate native di luar
+  runtime, jadi `Turso.Writer` menerima sertifikat dan kunci sebagai PEM.
+  Paket dari git dibuild dari sumber, jadi pemakainya butuh Rust.
+  Penerimaan M7 (T436) memakai paket ini.
+- **Urutan:** (1) paket lokal: linking (`ring` dan `rustls` ada di runtime
+  dan di paket), `Query` dan replikasi, dengan kedua backend, di macOS dan
+  Linux; (2) repo GitHub bertag `v0.1.0` dan `hex add` dari cache kosong;
+  (3) baru Turso dihapus dari stdlib, compiler, `hex db` dan runtime, dan
+  spec diperbarui. Kalau (1) gagal, stdlib tidak berubah.
+- **Keputusan:** (a) untuk ketiganya (Damaera, 2026-12-23).
+- **Hasil percobaan lokal (2026-12-23, `~/Code/hex-turso`):**
+  - macOS arm64 dan Linux arm64, Cranelift dan LLVM: program driver,
+    transaksi serentak, `Query`, penulis dengan TLS dan replica dari
+    `package.rs` dan `db.rs` jalan lewat paket. x86-64 belum diuji.
+  - Di Linux paket baru bisa di-link sesudah Turso dilepas dari runtime
+    (diuji di salinan): `turso_core` mengekspor simbol C yang bentrok kalau
+    ada dua. `ring` dan `rustls` tidak bentrok. Jadi langkah (3) harus
+    terjadi sebelum paket bisa dipakai di Linux.
+  - Di Linux, dalam container yang sibuk, `a_writer_that_stops_sends_what_
+    is_left` dan `reads_go_on_while_the_replica_applies` melewati batas
+    waktunya: versi bawaan 3 dari 3 kali, paket 2 dari 3. Satu
+    `SQLITE_BUSY` di program driver (LLVM) tidak terulang: 0 dari 40 kali di
+    kedua versi. Versi bawaan sekali gagal di `a_writer_killed_goes_on`
+    dengan `SQLITE_CORRUPT` ("WAL has committed frames but logical log
+    header is missing"); belum ditelusuri.
+  - Pemindai `#[export]` di `native.rs` membaca literal `b'"'` sebagai awal
+    string dan melewatkan export sesudahnya tanpa error. Paket memakai
+    `b'\x22'`.
+  - Paket tidak bisa membaca `Duration.t`, jadi `waitFor` menerima `~ms`.
+  - Modul paket ada di bawah nama paketnya: `Turso.Turso.connect`;
+    diselesaikan D382.
+- **Urutan dibalik (Damaera, 2026-12-23),** karena bentrokan simbol di
+  Linux: Turso dilepas dari Hex dulu di branch `turso-package`, lalu repo
+  GitHub dan `hex add` dites dengan compiler dari branch itu; branch
+  digabung ke `main` sesudah tes GitHub lolos.
+- **Dibuat (2026-12-23):** Turso dilepas dari stdlib, compiler, `hex db`
+  dan runtime (paket di `Cargo.lock`: 385 menjadi 241). Program tes dan
+  benchmark tulisnya pindah ke repo paket (`tests/run.sh`,
+  `bench/write.sh`); contoh writer dan replica-nya tidak ikut di repo
+  ini. Repo: `github.com/hex-dot-sh/turso-replica`, publik (Damaera).
+  Nama repo diganti dari `turso` (Damaera, 2026-12-24); nama paketnya
+  tetap `turso`, jadi modulnya tetap `Turso`.
+  Dua kesalahan `hex` yang ditemukan paket ini diperbaiki: `hex db` dan
+  `hex doc` menulis jembatan `[native]` sendiri, jadi jalan sebelum build
+  pertama; dan pemindai `#[export]` mengenal literal karakter `'"'`.
+- **Masih terbuka:** `SQLITE_CORRUPT` sesudah penulis dimatikan paksa, dan
+  cara paket membaca `Duration.t`.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D372. Setiap tombol Run harus jalan (mengubah D352)
+- **Konteks:** Damaera: "ada beberapa yang ga runnable, coba cek semua
+  nya". Semua tombol Run di 160 halaman ditekan: dari 1.652 program,
+  184 gagal. 15 memang contoh error, 35 benar tetapi layanan Run salah
+  membungkusnya, 134 potongan program yang memakai nama dari luar.
+- **Keputusan (Damaera, 2026-12-23: "Setuju semua usulan, kerjakan"):**
+  - Layanan Run menjalankan juga contoh yang berupa test, benchmark,
+    fuzz, dua fungsi `and`, `return` lepas, dan beberapa file.
+  - Potongan di pelajaran, panduan dan buku bahasa dilengkapi. Nama yang
+    kurang datang dari modul `Setup`, yang ikut dikirim dan disebut di
+    bawah editornya. Di `reference.md` hanya kode contoh yang berubah.
+  - Potongan di pustaka tampil sebagai kode biasa, tanpa Run.
+  - Program server dijalankan di port kosong, ditanya `GET /`, jawabannya
+    ditampilkan sebagai teks, lalu dihentikan (dulu hanya di-build).
+    Panel browser tidak dibuat ("ga jadi, g usah kasih browser").
+  - Test `docs_run` menekan semua tombol.
+- **Tempat daftarnya:** `site/web/content/run.txt`, bukan label pagar di
+  `lib/`: label ketiga (`hex ignore ...`) tidak dikenal compiler.
+- **Yang tetap tanpa Run:** contoh `Native.slugify` di bab 13 reference,
+  karena butuh crate Rust.
+- **Nomor:** D370 milik `Jwt`, D371 milik paket Turso; commit pertamanya
+  menyebut D371.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D373. Calon tipe untuk record yang ditebak dari nama field
+- **Nomor:** D372 (tombol Run) dipakai branch `learn`.
+- **Konteks:** spec §7 hanya menulis "The type is inferred from the fields
+  used; annotate when two types share field names". Tipe mana yang boleh
+  menjadi calon tidak disebut. Checker memakai semua record yang sudah
+  dibaca di seluruh program (`fields` di `check.rs`), tanpa melihat `pub`,
+  `opaque`, atau paketnya. Ini berlaku untuk literal, pola `let {a, b} = v`,
+  dan `x.a` ketika tipe `x` belum diketahui. Akibatnya, dicoba 2026-12-23:
+  - Record `{kid, key}` di file lain sebuah program, walau privat, membuat
+    `Jwt.hex` di stdlib gagal dikompilasi. `Jwt` sudah diberi anotasi
+    (D370), tetapi modul dan paket lain masih bisa kena.
+  - Dua file dengan record privat yang field-nya sama: literal di file
+    kedua disebut ambigu, dan anotasi yang disarankan bisa memakai tipe
+    yang privat di file lain. Sudah pernah dicatat, belum ditangani
+    ("Di luar `Formal`", FV16).
+  - `{zip: "1", zap: "2"}` di `Bb.hex` diam-diam menjadi tipe privat milik
+    `Aa.hex`, padahal menulis `Aa.a` di sana adalah error. `x => x.zap`
+    juga begitu.
+  - `{kid: Some("a"), key: "z"}` di program dianggap tipe privat `Jwt`,
+    dengan error yang menunjuk ke `hex/Jwt.hex`.
+  - Hasilnya bergantung pada urutan file dibaca: record yang sama di file
+    utama tidak mengganggu `Jwt`.
+- **Pertanyaan 1: tipe mana yang menjadi calon.**
+  - (a) Hanya tipe yang bisa ditulis sebagai anotasi di file itu, dan yang
+    field-nya boleh dibaca di sana: tipe file itu sendiri; tipe `pub`;
+    tipe `pub(package)` di paket yang sama. Tidak termasuk tipe `opaque`
+    dari modul lain, dan tidak termasuk tipe program di dalam stdlib.
+    File test tetap melihat tipe privat modulnya (D268).
+  - (b) Hanya tipe yang ada di scope, seperti konstruktor (D331): tipe
+    `pub` modul lain butuh `open` atau anotasi. Paling konsisten, tetapi
+    program yang sekarang memakai literal untuk tipe `pub` modul lain
+    menjadi error.
+  - (c) Tetap seperti sekarang; stdlib dan paket menulis anotasi sendiri.
+  - **Usulan:** (a).
+- **Pertanyaan 2: kalau masih ada beberapa calon.** Contohnya record di
+  file sendiri dan record `pub` di modul lain dengan field yang sama.
+  - (a) Kalau tepat satu calon berasal dari file itu sendiri, itu yang
+    dipilih. Selain itu tetap error yang meminta anotasi.
+  - (b) Selalu error, seperti sekarang.
+  - **Usulan:** (a). Dengan (b), record `pub` di program masih bisa
+    merusak paket yang tidak menulis anotasi. Aturan ini dipakai terakhir,
+    sesudah "semua field ada" dan "tidak ada field yang kurang", jadi
+    hanya mengubah kode yang sekarang error.
+- **Pertanyaan 3: pesan kalau satu-satunya tipe yang cocok tidak boleh
+  dipakai.**
+  - (a) Sebut tipenya: "type `a` is private to `Aa.hex`", dengan saran
+    `pub type` atau membuat tipe sendiri. Untuk tipe `opaque`, pesan yang
+    sekarang dipertahankan. Tipe privat paket lain dan stdlib tidak
+    disebut.
+  - (b) "no type has a field `zip`" saja.
+  - **Usulan:** (a).
+- **Akibat:** kode yang tanpa sadar memakai tipe privat modul lain menjadi
+  error, dan harus menandainya `pub` atau membuat tipe sendiri. Program lain
+  yang sekarang jalan tidak berubah artinya.
+- **Yang tersisa:** dua tipe `pub` dari dua modul lain tetap ambigu, dan
+  tetap meminta anotasi.
+- **Percobaan (2026-12-23, usulan 1 dan 2, tidak di-commit):** kecil, hanya
+  di `check.rs`. Test `hex-types` lolos semua. Semua paket di `examples`,
+  `site` dan `bench`, dan signin, tetap jalan tanpa diubah. Kasus di atas
+  menjadi benar, atau error di file yang tepat. Test `hex-cli` belum
+  dijalankan.
+- **Keputusan:** (a) untuk ketiganya (Damaera, 2026-12-23).
+- **Rincian saat dibuat (2026-12-23):**
+  - Tipe `pub` di dalam `module` yang tidak `pub` juga bukan calon, karena
+    tidak bisa ditulis dari file lain.
+  - Tipe privat hanya disebut di pesan kalau ia punya semua field yang
+    dipakai.
+  - Saran salah ketik hanya memakai field dari tipe yang boleh dipilih.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D374. Data pencarian dan CSS disiapkan sekali (DEP4)
+- **Konteks:** diukur di container 256 MB dengan satu core: `search.json`
+  (509 KB) disusun dari semua halaman di setiap permintaan, 41 per detik,
+  dan sepuluh sekaligus menghabiskan memori, jadi server mati. Cek DEP4
+  tidak menemukannya karena meminta file itu hanya tiga kali.
+- **Keputusan (Damaera, 2026-12-23: "Ya, kerjakan perbaikan data
+  pencariannya, lalu ukur ulang"):** `Prepared.keep` membuat kedua jawaban
+  itu sekali, polos dan terkompresi. `cache-control: no-cache` dengan
+  `etag`: browser menyimpannya dan bertanya apakah masih sama (304 tanpa
+  isi), jadi versi baru langsung terlihat.
+- **Di luar ini:** halaman HTML masih dirender di setiap permintaan dan
+  dikirim tanpa kompresi.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D375. hex.sh: halaman di Cloudflare, Run di Fly.io (mengubah D361)
+- **Asal:** disampaikan sesi `m7-f3`; Damaera menjawab di sana "setuju,
+  halaman di Cloudflare, runner di Fly.io", lalu "setuju, arsip di R2,
+  halaman terbit duluan". Di sesi `learn`, hari yang sama, ia meminta
+  "buat hex-site di Fly.io dan tambahkan install.sh nya".
+- **Isi:**
+  - (a) Halaman dilayani dari `dist/` hasil `web --build`, bukan oleh
+    binary `web`.
+  - (b) Cloudflare untuk halaman; Fly.io hanya untuk Run
+    (`web --only-run`, `run.hex.sh`), yang tetap menyusul.
+  - (e) Halaman terbit sekarang. `/install` berkata Hex belum dirilis.
+  - (f) Pemasangan menyusul; arsipnya di R2 selama repo masih privat.
+- **Masih terbuka:** nasib `scripts/site-image*.sh` dan `Prepared`
+  (D374). Aplikasi kosong `hex-site` dihapus (Damaera, 2026-12-24); nama
+  versi pratinjau dijawab D377.
+- **Harus dicek:** 404 dan tipe isi `/install.sh` di Cloudflare. Run di
+  Fly.io butuh build release x86-64, yang gagal sampai D376.
+- **Keputusan:** dikonfirmasi Damaera di sesi `learn` (2026-12-23: "Ya,
+  pakai rencana itu").
+- **Dibuat:** `scripts/site-deploy.sh` dan `site/cloudflare/`
+  (`wrangler.jsonc`, `_headers`), tanpa skrip Worker. Dicoba di emulator
+  `wrangler dev`: alamat tanpa garis miring, 404, dan tipe isi benar.
+- **Diterbitkan:** 2026-12-24, atas permintaan Damaera, di akun
+  Cloudflare contoh-mail: `https://hex.sh`. `scripts/site-check.py`
+  mendapati 175 alamat sama dengan build.
+- **Status:** diputuskan dan terbit; "masih terbuka" di atas tetap.
+
+## [2026-12-23] D376. Hasil banyak nilai di x86-64 (perbaikan D309)
+- **Konteks:** `hex build --release --target x86_64-linux` atas `site/web`
+  berhenti: "LLVM ERROR: failed to perform tail call elimination on a call
+  site marked musttail". D309 mengembalikan tag dan sampai empat slot field
+  sebagai beberapa nilai. `tailcc` di x86-64 mengembalikan paling banyak
+  tiga bilangan bulat atau alamat di register (arm64 delapan). Lebih dari
+  itu LLVM memakai memori, dan `musttail` tidak bisa dibuat. Kena semua
+  program x86-64 (Linux dan macOS) dengan panggilan ekor yang hasilnya tag
+  dan tiga field bulat, `Some`/`Ok` besar, atau dua `i128`.
+- **Opsi:** (a) yang tidak muat dibawa register XMM (ada empat, sama dengan
+  batas slot D309); (b) pointer keluaran sebagai argumen; (c) batas slot
+  lebih kecil di x86-64, jadi kembali ke objek.
+- **Keputusan:** (a) (Damaera: "perbaiki bug compilernya di sini"; bentuknya
+  pilihan pelaksana): tanpa memori dan tanpa objek, arm64 tidak berubah,
+  dan hanya di `llvm.rs` (`Gen::carried`). `musttail` tetap (§5).
+- **Status:** dibuat. Test: `tail_calls_return_many_parts` dan
+  `a_tail_call_that_returns_many_parts_compiles_for_every_target`.
+
 ## [2026-12-24] D377. Pemegang hak cipta dan nama versi pratinjau (REL6, D361 (g))
 - **Konteks:** `Cargo.toml` menulis `MIT OR Apache-2.0` (D315 (b)), tetapi
   tidak ada berkas lisensi, dan pemegang hak ciptanya belum disebut.
@@ -11962,9 +12463,141 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
   2026-12-24).
 - **Nomor:** D365–D376 dipakai branch lain atau arsip M7. (b) juga
   ditulis di D361 (g), di branch `learn`.
-- **Status:** diputuskan; dikerjakan di REL6 dan REL4.
+- **Sesudahnya (Damaera di sesi `learn`, 2026-12-24):** lisensinya tetap
+  `MIT OR Apache-2.0`, ditanyakan dua kali karena sesi lain mencatat "MIT
+  saja". `0.1.0-pre.1` untuk macOS arm64 tetap terbit; Linux ikut di
+  `0.1.0-pre.2`, yang dibangun sesudah riwayat git dibersihkan.
+- **Status:** diputuskan; `0.1.0-pre.1` terbit untuk macOS arm64.
 
-## [2026-12-24] D380. Dasar libc untuk `hex` di Linux (REL3)
+## [2026-12-23] D379. Paket `[native]` dan versi Rust yang berbeda di Linux
+- **Konteks:** `libhex_runtime.a` dan arsip crate `[native]` masing-masing
+  memuat `std` Rust. Kalau versinya sama, linker memakai satu. Kalau
+  berbeda, nama simbolnya berbeda, keduanya ikut, dan
+  `rust_eh_personality` (satu-satunya nama yang tidak dibedakan) bentrok:
+  `multiple definition`. Ketahuan dengan runtime dari Rust 1.100.1 dan
+  paket `turso` dari 1.99.1. Pengguna Hex hasil unduhan hampir pasti
+  punya versi lain. macOS tidak terkena.
+- **Opsi:**
+  - (a) `-Wl,--allow-multiple-definition` di Linux kalau program punya
+    crate `[native]`. Yang dipakai definisi pertama. Akibatnya bentrokan C
+    yang sungguhan (dua salinan satu pustaka dengan versi berbeda) juga
+    tidak lagi menjadi error.
+  - (b) `rust_eh_personality` di arsip crate dijadikan lokal dengan
+    `objcopy` sebelum linking: bentrokan lain tetap error, tetapi butuh
+    `objcopy`, juga saat cross-compile.
+  - (c) Paket wajib dibuild dengan versi Rust yang sama dengan runtime
+    (`rustup` mengunduhnya).
+  - **Usulan:** (b) kalau `objcopy` bisa diandalkan di semua target, kalau
+    tidak (a).
+- **Percobaan:** dengan (a) semua tes paket `turso` lolos di Linux arm64
+  dengan kedua versi itu (debug).
+- **Keputusan:** Damaera 2026-12-24: simbolnya disembunyikan (b).
+- **Yang dibuat:** `objcopy` tidak dipakai. `hex` sendiri menyalin arsip
+  crate ke folder sementara dan mengubah `rust_eh_personality` di sana dari
+  `GLOBAL` menjadi `WEAK`, dengan crate `object` yang sudah dipakai
+  (`crates/hex-cli/src/link.rs`). Definisi milik runtime yang dipakai;
+  bentrokan nama lain tetap error. Hanya di Linux.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D380. `Console.log` yang tertahan saat stdout bukan terminal
+- **Nomor:** semula D376, yang dipakai `main` untuk LLVM di x86-64; D377
+  sampai D379 dipakai branch lain.
+- **Konteks:** D36 memilih buffer 8 KB kalau stdout pipe atau file, seperti
+  stdio C. Buffer itu ditulis saat penuh, saat program selesai atau panic,
+  sebelum tulisan ke stderr, dan sekali ketika server mulai (T79).
+  Ditemukan di contoh signin: kode login dari `Console.log` di sebuah
+  handler tidak pernah muncul di keluaran server. Dicoba 2026-12-23,
+  macOS, stdout ke file:
+
+  | Program | Dihentikan dengan | Tulisan yang tertahan |
+  | --- | --- | --- |
+  | `Http.serve` | masih berjalan | belum terlihat sampai 8 KB |
+  | `Http.serve` | SIGTERM, SIGINT | ditulis semua |
+  | `Http.serve` | SIGKILL | hilang |
+  | tanpa server (`Task.sleep`, worker) | masih berjalan | belum terlihat sampai 8 KB |
+  | tanpa server | SIGTERM, SIGINT | hilang semua |
+  | apa pun | selesai, `Error` dari `main`, panic | ditulis semua |
+
+  Program tanpa server tidak menangani sinyal, jadi langsung dimatikan
+  sistem. Ini mengenai program di Docker atau systemd, yang stdout-nya
+  selalu pipe. Spec tidak menyebut kapan stdout ditulis.
+- **Pertanyaan 1: kapan stdout yang bukan terminal ditulis.**
+  - (a) Seperti sekarang, dan juga paling lama 100 ms sesudah tulisan
+    pertama yang tertahan. Program yang mencetak banyak tetap menulis per
+    8 KB. Yang bisa hilang saat dimatikan hanya 100 ms terakhir.
+  - (b) Selalu per baris. Tidak ada yang hilang, tetapi mencetak banyak
+    baris lebih lambat: 2 juta baris 0,34 s dengan buffer, dan 1,45 s
+    sampai 1,81 s per baris (diukur dengan `Console.error`, yang menulis
+    per baris, `--release`, ke `/dev/null`).
+  - (c) Per baris sesudah server mulai, selain itu tetap seperti sekarang.
+    Worker tanpa server tetap kena.
+  - (d) Tetap; dokumentasi menyarankan `Console.error` atau `Log`.
+  - **Usulan:** (a).
+- **Pertanyaan 2: SIGTERM dan SIGINT di program tanpa server.**
+  - (a) Tidak ditangani, seperti sekarang. Dengan 1 (a), yang hilang paling
+    banyak 100 ms terakhir.
+  - (b) Runtime menulis buffer dulu, lalu berhenti dengan sinyal yang sama.
+    Tidak ada yang hilang, tetapi semua program mendapat penangan sinyal.
+  - **Usulan:** (a). (b) bisa ditambah kalau ternyata masih mengganggu.
+- **Keputusan:** (a) untuk keduanya (Damaera, 2026-12-23).
+- **Hasil (2026-12-24):** mencetak 5 juta baris, `--release`, median 31 kali:
+  119,3 ms sebelum dan 119,2 ms sesudah ke `/dev/null`; 136,7 ms dan
+  134,7 ms ke file. Statistik `bench/check.sh --stats-only` tidak berubah.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-24] D381. Replica Turso yang bangun dari suspend (mengubah D334 (e), D363)
+- **Nomor:** D377 sampai D380 dipakai branch lain.
+- **Konteks:** replikasi dicoba di Fly.io (satu writer dengan volume,
+  empat replica, Singapura). Tidak ada tulisan yang dijawab 200 yang
+  hilang saat scale up, scale ke 0, stop, suspend dan SIGKILL. Dua celah:
+  - (1) Replica yang bangun dari suspend menjawab data lama dengan
+    `ready: true` dalam 11 dari 12 kali bangun. `ready` memakai umur kabar
+    terakhir dari writer, dan jam mesin ikut berhenti saat suspend, juga
+    jam dinding sampai NTP menyamakannya.
+  - (2) Replica yang tidur sampai tempatnya tidak disimpan writer lagi
+    berhenti mengikuti selamanya (D334 (e)). Mesin yang di-suspend tidak
+    pernah start ulang, jadi ia tidak pernah mengambil salinan baru.
+- **(a) `ready`.**
+  - (1) Ditanyakan ke writer setiap kali, lewat koneksi sendiri: siap
+    kalau replica sudah sejauh posisi writer saat ditanya, atau sampai di
+    sana dalam 1 s.
+  - (2) Batas umur kabar diperpendek: jam yang berhenti tetap tidak
+    terlihat.
+  - **Dipilih:** (1). Harganya satu koneksi pendek ke writer per
+    `Turso.replication` di replica; `waitFor` dan `position` tidak berubah.
+- **(b) Replica yang tertinggal.**
+  - (1) Writer mengirim salinan di koneksi yang sama; replica membukanya
+    di samping database lama, lalu panggilan berikutnya memakai yang baru.
+  - (2) Tetap berhenti, dan program yang me-restart dirinya.
+  - **Dipilih:** (1). Baca tidak berhenti, transaksi yang terbuka selesai
+    di database lama, dan disk memuat keduanya selama itu. Writer lain di
+    alamat yang sama tetap membuat replica berhenti.
+- **Akibat:** versi kawat menjadi 2. Writer dan replica memang harus dari
+  versi Hex yang sama.
+- **Keputusan:** memperbaiki keduanya, dan (b) (1) (Damaera, 2026-12-24:
+  "setuju, perbaiki dua-duanya"). Bentuk (a) pilihan pelaksana.
+- **Status:** diputuskan dan dibuat di paket `turso` (D371), v0.2.0.
+
+## [2026-12-23] D382. Modul bernama sama dengan paketnya adalah paket itu
+- **Konteks:** modul sebuah dependency ada di bawah nama paketnya, jadi
+  `src/turso.hex` di paket `turso` adalah `Turso.Turso`. Spec stdlib §9
+  menyimpan ini sebagai pertanyaan terbuka (`Mysql.connect` atau
+  `Mysql.Driver.connect`), dan contoh `Slugify` di reference §13 sudah
+  terbaca seperti bentuk pendek.
+- **Opsi:**
+  - (a) Modul yang bernama sama dengan paketnya adalah isi utama paket:
+    `Turso.connect`, `Turso.t`.
+  - (b) Aturan tetap; paket memilih nama lain (`Turso.Db.connect`).
+  - **Usulan:** (a).
+- **Aturan:** nama diambil dari nama paket, bukan dari `as`; `as` hanya
+  mengganti nama di pemakainya. Modul lain paket tetap di sampingnya
+  (`Turso.Replica`), dan file menang atas modul bersarang yang bernama
+  sama. `Turso.Turso` tetap jalan. File lain di paket itu memakai `Turso`
+  seperti saat paketnya dibuild sendiri. Pesan error, dokumentasi dan
+  completion menulis `Turso.t`. Paket tanpa modul utama tidak berubah.
+- **Keputusan:** (a) (Damaera, 2026-12-23).
+
+## [2026-12-24] D384. Dasar libc untuk `hex` di Linux (REL3)
 - **Pertanyaan:** binary `hex` di arsip Linux memakai glibc lama atau musl
   statis. Program yang dibuat `hex build` ditaut `cc` di mesin pengguna
   (D88), jadi `libhex_runtime.a` di arsip harus cocok dengan libc mesin
@@ -11995,6 +12628,25 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
 - **Usulan:** (a) untuk pratinjau dan v0.1. (c) bisa menyusul kalau ada
   yang memintanya, tanpa mengubah susunan arsip bagi pengguna glibc.
 - **Keputusan:** (a) (Damaera, 2026-12-24), sesuai usulan.
-- **Nomor:** semula D378 di commit pertamanya; D378 dan D379 dipakai
-  branch lain.
+- **Nomor:** semula D378, lalu D380 di branch `m7-f3`; diganti D384 saat
+  merge ke `main` (2026-12-25), karena D380 di sana milik `Console.log`.
 - **Status:** diputuskan; dikerjakan di REL3.
+
+## [2026-12-25] D386. Versi `hex-ffi` dan letaknya di arsip rilis (D117, REL4)
+- **Yang ditemukan** (saat `examples/m7` memakai paket `turso`, D371):
+  - `hex-ffi` ikut versi workspace, jadi commit versi `0.1.0-pre.1`
+    membuat setiap paket native yang sudah terbit gagal di-build: paket
+    meminta `hex-ffi = "0.0.1"`, dan `[patch]` (D117) memberi versi lain.
+    Mengganti permintaan di paket tidak cukup: `Cargo.lock` paket mencatat
+    versi itu, dan `hex` mem-build dengan `--locked`, jadi setiap rilis
+    Hex berikutnya merusaknya lagi.
+  - Arsip rilis tidak membawa `hex-ffi`. `hex` yang dipasang dari arsip
+    hanya bisa mem-build paket native di mesin yang punya sumber Hex.
+- **Dibuat:**
+  - `hex-ffi` dan `hex-ffi-macros` punya versi sendiri, tetap `0.0.1`,
+    dan hanya naik kalau yang dilihat paket berubah. Paket yang sudah
+    terbit jalan tanpa diubah.
+  - Arsip berisi `bin/hex-ffi/` dan `bin/hex-ffi-macros/`, letak yang sudah
+    dicari `hex` menurut D117, dan `install.sh` memasangnya.
+- **Status:** dibuat (2026-12-25), sebagai perbaikan supaya D117 dan D371
+  berlaku di `hex` yang dirilis; dilaporkan ke Damaera.

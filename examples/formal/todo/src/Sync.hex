@@ -1,0 +1,279 @@
+/***
+How a todo reaches every device: two devices that work offline, a network
+that loses, delays and repeats messages, and one server.
+
+The architecture is data (`design`), so that `Sync.test.hex` can check the
+one chosen and, one at a time, the shortcuts not taken. The world holds one
+todo; each device makes each edit at most once.
+*/
+
+/** The decisions of the architecture. `false` is the shortcut. */
+pub type design = {
+  // An edit stays in the device's outbox until the server answers, and is
+  // sent again when no answer comes. Shortcut: send once and forget.
+  outbox: bool,
+  // The screen is the server's copy with the outbox drawn over it.
+  // Shortcut: the screen is the last copy that came in.
+  overlay: bool,
+  // The server remembers the ids of the edits it took, and takes each
+  // once. Shortcut: it runs every request that arrives.
+  editIds: bool,
+  // A request says what changed. Shortcut: it carries the whole todo.
+  patches: bool,
+  // A deleted todo leaves a mark. Shortcut: its row is removed, and a
+  // write to a missing row inserts it.
+  tombstones: bool,
+  // Copies have a version, and a device keeps the newest. Shortcut: it
+  // keeps the one that came last.
+  versions: bool,
+}
+
+/** The architecture chosen. */
+pub let chosen: design = {
+  outbox: true,
+  overlay: true,
+  editIds: true,
+  patches: true,
+  tombstones: true,
+  versions: true,
+}
+
+@noWildcard
+pub type device = Phone | Laptop
+
+@noWildcard
+pub type change = Add | Rename(string) | Finish | Delete
+
+/** An edit. Who made it and what it changes is its id in this world. */
+pub type edit = {by: device, change: change}
+
+pub type todo = {title: string, finished: bool, deleted: bool}
+
+/** The todo as the server had it at `version`; `None` is no row. */
+pub type copy = {version: int, todo: option<todo>}
+
+/** A write on its way to the server; `whole` only without `patches`. */
+pub type request = {edit: edit, whole: option<todo>}
+
+/** One device, and the answer that may be on its way to it. */
+pub type local = {
+  copy: copy,
+  outbox: array<edit>,
+  // Every edit made here: what the rules compare with.
+  made: array<edit>,
+  // The answer to a write, with the server's copy just after it. It may
+  // arrive long after, when the device has read a newer copy.
+  reply: option<(edit, copy)>,
+}
+
+pub type t = {
+  phone: local,
+  laptop: local,
+  requests: array<request>,
+  server: copy,
+  // How many rows `Add` inserted.
+  rows: int,
+  // The edits the server took, each once, in the order it took them.
+  taken: array<edit>,
+}
+
+@noWildcard
+@deriving(Doc)
+pub type action =
+  /** Someone edits the todo on a device, online or not. */
+  | Edit(device, change)
+  /** The device sends the oldest edit of its outbox, again if need be. */
+  | Send(device)
+  /** The server gets a write and answers it. */
+  | ServerGets(device, change)
+  /** The answer to a write reaches the device. */
+  | ReplyArrives(device)
+  /** The device reads the todo from the server. */
+  | Refresh(device)
+  /** The connection drops, and the device's writes on their way are lost. */
+  | RequestsLost(device)
+  /** The connection drops, and the answer to the device is lost. */
+  | ReplyLost(device)
+
+@deriving(Doc)
+pub type error =
+  /** The todo is not on this screen, or this edit was already made. */
+  | NotOnScreen
+  /** The outbox is empty, or its oldest edit is still on its way. */
+  | NothingToSend
+  /** No such message is on its way. */
+  | NoMessage
+  /** The device already has the server's copy. */
+  | NothingNew
+
+let nothing: copy = {version: 0, todo: None}
+
+let fresh: local = {copy: nothing, outbox: [], made: [], reply: None}
+
+pub let start: t = {
+  phone: fresh,
+  laptop: fresh,
+  requests: [],
+  server: nothing,
+  rows: 0,
+  taken: [],
+}
+
+pub let local = (s: t, d: device): local =>
+  switch d {
+  | Phone => s.phone
+  | Laptop => s.laptop
+  }
+
+let withLocal = (s: t, d: device, l: local): t =>
+  switch d {
+  | Phone => {...s, phone: l}
+  | Laptop => {...s, laptop: l}
+  }
+
+/** The todo, unless there is none or it was deleted. */
+pub let live = (todo: option<todo>): option<todo> =>
+  switch todo {
+  | Some(todo) if !todo.deleted => Some(todo)
+  | Some(_) | None => None
+  }
+
+// `todo` with one change made: the same on a screen and on the server.
+// Nothing changes a deleted todo.
+let changed = (todo: option<todo>, change: change): option<todo> => {
+  let before = todo
+  ->Option.getOr({title: "new", finished: false, deleted: false})
+  if before.deleted {
+    todo
+  } else {
+    switch change {
+    | Add => Some(before)
+    | Rename(title) => Some({...before, title})
+    | Finish => Some({...before, finished: true})
+    | Delete => Some({...before, deleted: true})
+    }
+  }
+}
+
+/** What the device shows. */
+pub let screen = (design: design, l: local): option<todo> => {
+  let mut todo = l.copy.todo
+  if design.overlay {
+    for edit in l.outbox { todo = changed(todo, edit.change) }
+  }
+  live(todo)
+}
+
+// The server takes a write.
+let write = (design: design, s: t, r: request): t => {
+  let known = s.taken->Array.includes(r.edit)
+  if known && design.editIds {
+    s
+  } else {
+    let isDeleted = switch s.server.todo {
+    | Some(todo) => todo.deleted
+    | None => false
+    }
+    let written = switch r.whole {
+    | Some(whole) if !isDeleted => Some(whole)
+    | Some(_) | None => changed(s.server.todo, r.edit.change)
+    }
+    let todo = if design.tombstones { written } else { live(written) }
+    {
+      ...s,
+      server: {version: s.server.version + 1, todo},
+      rows: if r.edit.change == Add { s.rows + 1 } else { s.rows },
+      taken: if known { s.taken } else { s.taken->Array.concat([r.edit]) },
+    }
+  }
+}
+
+// The device gets a copy: the newest one stays.
+let received = (design: design, l: local, copy: copy): local =>
+  if design.versions && copy.version < l.copy.version {
+    l
+  } else {
+    {...l, copy}
+  }
+
+/** One step of the whole system. Pure: the network is part of the state. */
+pub let step = (design: design, s: t, a: action): result<t, error> =>
+  switch a {
+  | Edit(d, change) => {
+    let l = local(s, d)
+    let edit = {by: d, change}
+    let onScreen = screen(design, l)->Option.isSome
+    // Only a device that never saw the todo adds it.
+    let possible = if change == Add { l.copy.todo == None } else { onScreen }
+    if !possible || l.made->Array.includes(edit) {
+      Error(NotOnScreen)
+    } else {
+      Ok(
+        withLocal(
+          s,
+          d,
+          {
+            ...l,
+            outbox: l.outbox->Array.concat([edit]),
+            made: l.made->Array.concat([edit]),
+          },
+        ),
+      )
+    }
+  }
+  | Send(d) => {
+    let l = local(s, d)
+    let Some(edit) = l.outbox->Array.at(0) else { return Error(NothingToSend) }
+    if s.requests->Array.some(r => r.edit == edit) {
+      return Error(NothingToSend)
+    }
+    // The whole todo, as this device knows it, with the edit made.
+    let whole = if design.patches {
+      None
+    } else {
+      changed(l.copy.todo, edit.change)
+    }
+    let kept = if design.outbox {
+      l
+    } else {
+      {...l, outbox: l.outbox->Array.filter(e => e != edit)}
+    }
+    let sent = withLocal(s, d, kept)
+    Ok({...sent, requests: s.requests->Array.concat([{edit, whole}])})
+  }
+  | ServerGets(d, change) => {
+    let edit = {by: d, change}
+    let Some(r) = s.requests->Array.find(r => r.edit == edit) else {
+      return Error(NoMessage)
+    }
+    let after = write(design, s, r)
+    let answered = withLocal(
+      after,
+      d,
+      {...local(after, d), reply: Some((edit, after.server))},
+    )
+    Ok({...answered, requests: s.requests->Array.filter(r => r.edit != edit)})
+  }
+  | ReplyArrives(d) => {
+    let l = local(s, d)
+    let Some((edit, copy)) = l.reply else { return Error(NoMessage) }
+    let outbox = l.outbox->Array.filter(e => e != edit)
+    Ok(withLocal(s, d, received(design, {...l, outbox, reply: None}, copy)))
+  }
+  | Refresh(d) => {
+    let l = local(s, d)
+    if l.copy == s.server { return Error(NothingNew) }
+    Ok(withLocal(s, d, received(design, l, s.server)))
+  }
+  | RequestsLost(d) =>
+    if s.requests->Array.some(r => r.edit.by == d) {
+      Ok({...s, requests: s.requests->Array.filter(r => r.edit.by != d)})
+    } else {
+      Error(NoMessage)
+    }
+  | ReplyLost(d) => {
+    let l = local(s, d)
+    if l.reply == None { return Error(NoMessage) }
+    Ok(withLocal(s, d, {...l, reply: None}))
+  }
+  }

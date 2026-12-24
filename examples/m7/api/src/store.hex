@@ -1,4 +1,4 @@
-// The book in Turso (D198): one table, read and written with SQL.
+// The book in Turso (the package `turso`, D371): one table, read and written with SQL.
 
 let schema = `CREATE TABLE IF NOT EXISTS expenses (
   id INTEGER PRIMARY KEY,

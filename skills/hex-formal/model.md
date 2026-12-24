@@ -110,6 +110,44 @@ Keep no mutation in the code. List each as rule and mutation in the
 report. A rule no mutation breaks stays in the list, and the report says
 so: deleting it would be hard rule 2.
 
+**A tagged `step`, checked by the script.** Once the rules pass, tag
+the line of `step` each one is meant to catch, so the same check can
+be run again without editing by hand:
+
+```hex
+if !isAdmin(actor) { return Error(NotAdmin) } // @m onlyAdminShips
+let refunded = s.refunded + amount // @m dropRefund := let refunded = s.refunded
+```
+
+`// @m id` drops that line. `// @m id := replacement` writes
+`replacement` in its place. Two tags that must change together, because
+one guard backs the other up, go in `mutants.json` beside the file:
+`{"pairs": [["onlyAdminShips", "alsoThisGuard"]]}`.
+
+From the package, with `CHECK` a part of the green function's name,
+the one without `~expect`. The script is `mutants.mjs` beside this
+file, not a file of the package:
+
+```sh
+CHECK=verifyRulesHoldInEveryReachableOrder \
+  node mutants.mjs src/domain/Order.hex
+```
+
+The script copies the package,
+applies one mutant at a time, and runs `hex verify <Module> --json`.
+It reads that document. A mutant is killed when that check's
+`problems` is not empty, or a witness the unmutated run reached is no
+longer reached. One that still holds every rule and reaches every such
+witness survives, and the report says so. The unmutated model must
+hold and reach them first, or the script stops. `ONLY=onlyAdminShips`
+runs one mutant. `DEPTH` and `SYMMETRY` are passed through, for a check
+that reads them (`reference.md` section 2, Bounds).
+
+`hex verify` still runs every `verify...` function of the module. The
+script judges only the check `CHECK` names. Name the green check, not
+`verify`, or a bug-matrix function is what gets judged. `Formal.sample`
+is not this check.
+
 ## 4. What wiring will need
 
 `wire` (`wire.md`) reads the model from outside the domain; the formats
@@ -118,7 +156,7 @@ are in `reference.md` section 2:
 - an effect carries everything its client needs, its target included
   (`Charge(order, amount)`, not `Charge(amount)`);
 - the world (`~init`, `~actions`, the wrapped `step`, `~canon`,
-  `~views`) is `pub let` in the test file;
+  `~views`, `~screen`) is `pub let` in the test file;
 - actions are plain data, with no functions inside;
 - a machine made while the program runs is made by an action that
   carries its id (`wire.md` section 2, item 6);
@@ -129,9 +167,14 @@ are in `reference.md` section 2:
 
 A project with one model module has no `App`: that module is its own
 root. `App` is written when a second machine arrives, or before `wire`
-(`wire.md`, "Before starting"). From then on, a new module joins `App`:
-its state in `App.t`, its actions in `App.action`, a view in `App`'s
-`~views`, and the new machine in `App`'s world. `App` passes actions on
+(`wire.md`, "Before starting"). From then on the project is one app made
+of several models: `App` is the root, each module keeps its own model
+check, and `App`'s `~screen` gives the map a reader starts from
+(`reference.md` section 2, "Status and views"). A new module joins
+`App`: its state in `App.t`, its actions in `App.action`, a view in
+`App`'s `~views`, the new machine in `App`'s world, and, when a user
+can be said to be in it, a screen in `App`'s `~screen` named exactly as
+the module, so that the map links to its model. `App` passes actions on
 and holds only what concerns two machines at once (`reference.md`
 section 2, Modules). In (1) the change file has an `## App` section for
 this; if it has none and `App` must change, stop: the change file has a
@@ -145,7 +188,9 @@ gap, back to `change`.
 - Shrink another module's world to keep a run small (hard rule 2). When
   `App`'s state count explodes, report the count; `Formal.sample` and the
   bounds (`reference.md` section 2, Bounds) hide states, so choosing them
-  is the user's call.
+  is the user's call. A green sample is not a pass: one missed a bug
+  whose shortest trace `verify` found at 10 steps (`reference.md`, "A
+  sample does not stand in for verify").
 
 ## 7. Report
 

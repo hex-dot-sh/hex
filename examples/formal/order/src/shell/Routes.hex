@@ -46,7 +46,7 @@ pub let status = (e: App.error): int =>
   | App.OrderError(Order.NotAllowed) => 403
   | App.OrderError(Order.LoginRequired) => 401
   | App.OrderError(
-    Order.AlreadyCheckedOut | Order.NotAwaitingPayment | Order.NoChargeRunning | Order.NoRefundRunning | Order.NotPaid | Order.AlreadyPaid | Order.AlreadyShipped | Order.Closed,
+    Order.AlreadyCheckedOut | Order.NotAwaitingPayment | Order.NoChargeRunning | Order.NoRefundRunning | Order.NotPaid | Order.AlreadyShipped | Order.Closed,
   ) => 409
   }
 

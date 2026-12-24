@@ -21,7 +21,14 @@ rule "every task can still end" is broken after 15 steps: from this state no sta
         queue: - 1
         tasks[0].pc: ReleasingSlow → Ended
         tasks[1].turn: Waiting → Freed
-    state: {locked: false, queued: true, mutex: None, queue: [2], tasks: [{pc: Ended, turn: Waiting, again: false, cancelled: false, ran: true}, {pc: Woken(false), turn: Freed, again: false, cancelled: true, ran: false}, {pc: Parked, turn: Waiting, again: false, cancelled: false, ran: false}], cancels: 0, passOn: false}
+    state:
+      locked: false
+      queued: true
+      mutex: None
+      queue: [2]
+      tasks: [{pc: Ended, turn: Waiting, again: false, cancelled: false, ran: true}, {pc: Woken(false), turn: Freed, again: false, cancelled: true, ran: false}, {pc: Parked, turn: Waiting, again: false, cancelled: false, ran: false}]
+      cancels: 0
+      passOn: false
     replay: Formal.replay(
       ~init,
       ~step,

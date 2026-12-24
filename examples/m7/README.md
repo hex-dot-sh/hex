@@ -30,7 +30,9 @@ dengan tiga member:
     `Config.t` yang diperiksa `Validate` (`src/config.hex`). Pengaturan
     yang hilang atau salah menghentikan program sebelum ia melayani
     apa pun.
-  - Database Turso (`src/store.hex`): skemanya satu template string
+  - Database Turso (`src/store.hex`), lewat paket
+    `github.com/hex-dot-sh/turso-replica`, yang di-build dari sumber dan
+    butuh Rust; build pertamanya beberapa menit. Skemanya satu template string
     beberapa baris. Satu server bisa menjadi penulis, dan server lain
     menjadi replica-nya. Replica menjawab halaman baca dan menolak
     tulisan dengan 503.

@@ -729,18 +729,6 @@ fn fingerprint(der: &[u8]) -> String {
 /// What a server answers with: its certificate chain and key.
 pub struct Context(pub(crate) Arc<ServerConfig>);
 
-// A context lent to a function of `hex-ffi`'s, as `&Context`: the writer of
-// a Turso replication (T432). The handle holds the `Context` where an
-// `#[opaque]` value holds its own.
-impl hex_ffi::HexOpaque for Context {
-    unsafe fn borrow<'a>(object: *mut hex_ffi::Header) -> &'a Self {
-        // As `crate::net::inner_of` reads it, without a count of its own:
-        // the caller keeps the context for the call.
-        let at = object.cast::<u8>().add(std::mem::size_of::<Header>());
-        unsafe { &*at.cast::<*const Context>().read() }
-    }
-}
-
 unsafe extern "C" fn drop_context(object: *mut Header, mode: u64) {
     release::<Context>(object, mode);
 }

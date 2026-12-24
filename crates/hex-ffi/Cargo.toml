@@ -1,8 +1,13 @@
 [package]
 name = "hex-ffi"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+# Its own version, not that of `hex`: a published package asks for this
+# version and its Cargo.lock names it, so a new one makes every such package
+# publish again (D117, D386). Change it only when what a package sees does.
+# Written out rather than taken from the workspace, as an archive of `hex`
+# holds this crate alone (scripts/release.sh).
+version = "0.0.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
 description = "The Rust bridge for Hex: #[export] and value conversion"
 
 [dependencies]

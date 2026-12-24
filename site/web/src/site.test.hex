@@ -849,8 +849,10 @@ let testEveryChapterPageHasItsContents = () => {
 
 let testChaptersWithCodeOfHexCanBeRun = () => {
   let mut runnable = 0
-  forEachChapter((_, chapter, page) => {
-    if chapter.langs->Array.some(info => info == "rescript") {
+  forEachChapter((kind, chapter, page) => {
+    // The chapters of the library show pieces of programs too (D372).
+    if kind != Spec.Stdlib
+      && chapter.langs->Array.some(info => info == "rescript") {
       Test.equal(page->String.includes(`<figure class="example run"`), true)
       Test.equal(page->String.includes(`>Run</button>`), true)
       runnable = runnable + 1
@@ -1758,6 +1760,8 @@ let testTheStyleSheetIsServedAsCss = () => {
       ->String.includes(".tok-keyword {\n  color: var(--code-keyword);\n}"),
       true,
     )
+    // The fonts are those of the reader's system (D369).
+    Test.equal(Stylesheet.text()->String.includes("@font-face"), false)
   })
   Ok()
 }
@@ -1781,4 +1785,26 @@ let testTheInstallPageIsTheMarkdownOfItsFile = () => {
   )
   Test.equal(missing.status, 500)
   Ok()
+}
+
+let testAPreloadedServerAnswersWhatTheOtherAnswers = () => {
+  let (got, _) = Fs.withMemory(smallFiles(), () => {
+    let app = Site.preloaded(sources)?
+    let paths = ["/", "/reference", "/std/Http", "/learn", "/search.json"]
+    Ok(paths->Array.filter(path => {
+      let ask = Http.Request.get(path)
+      let a = Http.test(app, ask)
+      let b = Http.test(Site.router(sources), ask)
+      a.status != 200 || Http.Response.text(a) != Http.Response.text(b)
+    }))
+  })
+  Test.equal(got, Ok([]))
+}
+
+let testAPreloadedServerNeedsItsFiles = () => {
+  let (got, _) = Fs.withMemory(
+    Map.make(),
+    () => Site.preloaded(sources)->Result.isError,
+  )
+  Test.equal(got, true)
 }

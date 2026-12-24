@@ -157,7 +157,7 @@ The test names what a visitor sees: a heading, a field called "Your name", a but
 
 ## Benchmarks
 
-A function whose name starts with `bench` calls `Bench.loop` with the code to measure. `hex test -bench .` runs the benchmarks. This page does not run them.
+A function whose name starts with `bench` calls `Bench.loop` with the code to measure. `hex test -bench .` runs the benchmarks. Run measures this one for a moment; the numbers are those of the server it runs on.
 
 ```hex ignore
 let benchOf = () => Bench.loop(() => of("The Quick Brown Fox"))
@@ -171,7 +171,7 @@ The line gives the runs, and for one run the time, the bytes and the allocations
 
 ## Fuzzing
 
-A function whose name starts with `fuzz` takes parameters. `hex test -fuzz` calls it with values it makes up from their types, and looks for one that fails. This page does not run it.
+A function whose name starts with `fuzz` takes parameters. `hex test -fuzz` calls it with values it makes up from their types, and looks for one that fails. Run tries it for a second.
 
 ```hex ignore
 let fuzzNoSpaces = (title: string) => Test.equal(of(title)->String.includes(" "), false)

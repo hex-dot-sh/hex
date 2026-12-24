@@ -1,4 +1,4 @@
-# Where `hex` for Linux is built for a release (REL3, D380): Debian 11, whose
+# Where `hex` for Linux is built for a release (REL3, D384): Debian 11, whose
 # glibc 2.31 is older than that of the distributions Hex supports, with LLVM
 # 19 from apt.llvm.org and the Rust of scripts/linux.Dockerfile.
 # scripts/release-linux.sh uses it.

@@ -1464,9 +1464,7 @@ impl<'a, 'b> Builder<'a, 'b> {
                             // module, then those it is nested in.
                             let res = &self.cx.res;
                             let file = res.def(id).file;
-                            let own = (res.file_modules.get(file as usize))
-                                .and_then(|m| m.rsplit('.').next())
-                                .unwrap_or("");
+                            let own = res.own_module(file);
                             let nested = res.type_path(id, file);
                             let nested = nested.rsplit_once('.').map(|(m, _)| m);
                             match (own, nested) {

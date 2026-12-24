@@ -137,18 +137,93 @@ let testALibraryRunsItsTests = () => {
   Ok()
 }
 
-let testAServerIsBuiltAndNotStarted = () => {
+let testAServerIsAskedForItsPageAndStopped = () => {
   let answer = Runner.execute(
     Runner.Run,
     [
       file(
         "program.hex",
-        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  let app = Http.router()\n  Http.serve(app, ~port=9)?\n  Ok()\n}\n",
+        "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  let app = Http.router()->Http.get(\"/\", _ => Ok(Http.text(\"the front page\")))\n  Http.serve(app, ~port=9)?\n  Ok()\n}\n",
+      ),
+    ],
+  )
+  Test.equal(answer.status, "ran")
+  Test.equal(answer.ok, true)
+  Test.equal(String.includes(answer.stdout, "GET / answered 200"), true)
+  Test.equal(String.includes(answer.stdout, "the front page"), true)
+  Ok()
+}
+
+let testAServerWithACertificateIsBuiltAndNotStarted = () => {
+  let answer = Runner.execute(
+    Runner.Run,
+    [
+      file(
+        "program.hex",
+        program(
+          "  let context = Tls.fromFiles(\"cert.pem\", \"key.pem\")?\n  Http.serve(Http.router(), ~port=443, ~tls=context)?",
+        ),
       ),
     ],
   )
   Test.equal(answer.status, "built")
+  Test.equal(String.includes(answer.stderr, "certificate"), true)
+}
+
+let shown = (source: string): Runner.answer =>
+  Runner.execute(Runner.Expr, [file("example.hex", source)])
+
+let testAnExampleOfTheTestModulesRunsAsATest = () => {
+  let answer = shown("let link = PageTest.Link\nlink == PageTest.Link\n")
   Test.equal(answer.ok, true)
-  Test.equal(String.includes(answer.stderr, "does not start"), true)
-  Ok()
+  Test.equal(answer.stdout, "true\n")
+}
+
+let testABenchmarkIsMeasured = () => {
+  let answer = shown("let benchOne = () => Bench.loop(() => 1)\n")
+  Test.equal(answer.ok, true)
+  Test.equal(String.includes(answer.stdout, "ns/op"), true)
+}
+
+let testAnExampleThatReturnsNothingRuns = () => {
+  let answer = shown("let Some(n) = Int.parse(\"7\") else { return }\nn + 1\n")
+  Test.equal(answer.ok, true)
+  Test.equal(answer.stdout, "8\n")
+}
+
+let testACommentDoesNotEndAVariant = () => {
+  let wrapped = Runner.wrapExpr(
+    "type status =\n  /** Not paid. */\n  | Cart\n  /**\n  Paid.\n  */\n  | Paid\nPaid\n",
+  )
+  let mainAt = String.indexOf(wrapped, "pub let main")->Option.getOr(-1)
+  let paidAt = String.indexOf(wrapped, "| Paid")->Option.getOr(9999)
+  Test.equal(paidAt < mainAt, true)
+}
+
+// The arm after a comment of three lines is still the type's.
+let testALongCommentDoesNotEndAVariant = () => {
+  let source = "type kind =\n  | A  // one\n       // two\n       // three\n  | B  // four\n\nlet n = 1"
+  let wrapped = Runner.wrapExpr(source)
+  Test.equal(wrapped->String.startsWith("type kind =\n  | A"), true)
+  Test.equal(wrapped->String.includes("// three\n  | B"), true)
+}
+
+let testTheSetupGivesTheNamesASnippetUses = () => {
+  let answer = Runner.execute(
+    Runner.Expr,
+    [
+      file("example.hex", "users->Array.length\n"),
+      file(Runner.setupPath, "pub let users = [\"Ada\", \"Linus\"]\n"),
+    ],
+  )
+  Test.equal(answer.ok, true)
+  Test.equal(answer.stdout, "2\n")
+}
+
+let testASnippetOfTwoFilesIsTwoModules = () => {
+  let answer = shown(
+    "// Sums.hex\npub let two = 2\n\n// main.hex\nopen Sums\ntwo + 1\n",
+  )
+  Test.equal(answer.ok, true)
+  Test.equal(answer.stdout, "3\n")
 }

@@ -48,7 +48,7 @@ pub let rules = (): array<rule> => [
       margin: Raw("1.25rem 0"),
       borderRadius: Tokens.radiusM,
       backgroundColor: Var("tone-soft"),
-      boxShadow: "inset 0 0 0 0.5px var(--tone-stroke)",
+      boxShadow: "inset 0 0 0 1px var(--tone-stroke)",
       color: Var("ink"),
     },
   ),

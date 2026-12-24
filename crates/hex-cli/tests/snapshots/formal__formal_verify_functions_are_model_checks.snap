@@ -3,7 +3,6 @@ source: crates/hex-cli/tests/formal.rs
 expression: failing.stdout
 ---
 Formal.verify checked every state up to 2 steps, 5 states and 18 steps: 2 of 2 rules broken, 1 of 1 witness not reached
-  warning: step rejected Kick in every state; the world may be too small, or a guard wrong
 
 rule "only an unlocked door opens" is broken by step 2, which was accepted:
     1. Lock   locked: false → true
@@ -18,6 +17,8 @@ rule "a locked door is shut" is broken after 2 steps:
     replay: Formal.replay(~init, ~step, ~actions=[Open, Lock])
 
 witness "opened three times" is never reached: it is false in every state up to 2 steps
+
+action Kick is never accepted: step rejected it in every state up to 2 steps. List it in ~neverAccepted if no state should accept it; otherwise the world may be too small, or a guard wrong
 --- FAIL: verifyBuggyDoor
-    src/door.test.hex:34:5: the report has 3 problems, printed above: rule "only an unlocked door opens", rule "a locked door is shut" and witness "opened three times"
+    src/door.test.hex:35:5: the report has 4 problems, printed above: rule "only an unlocked door opens", rule "a locked door is shut", witness "opened three times" and action Kick
 FAIL  formal-checks  1 of 1 test failed  <t>

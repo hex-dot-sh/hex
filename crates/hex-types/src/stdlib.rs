@@ -225,6 +225,13 @@ const BUILT_IN: &[(&str, &str, &str)] = &[
         "hex/FormalPlay.hex",
         include_str!("../../../lib/hex/FormalPlay.hex"),
     ),
+    // The static pages of `hex verify --html` (stdlib §7, FV28): only
+    // the program that command builds loads it.
+    (
+        "FormalHtml",
+        "hex/FormalHtml.hex",
+        include_str!("../../../lib/hex/FormalHtml.hex"),
+    ),
     (
         "Net",
         "hex/Net.hex",
@@ -244,6 +251,11 @@ const BUILT_IN: &[(&str, &str, &str)] = &[
         "Crypto",
         "hex/Crypto.hex",
         include_str!("../../../lib/hex/Crypto.hex"),
+    ),
+    (
+        "Jwt",
+        "hex/Jwt.hex",
+        include_str!("../../../lib/hex/Jwt.hex"),
     ),
     (
         "Tls",
@@ -324,11 +336,6 @@ const BUILT_IN: &[(&str, &str, &str)] = &[
         "Sqlite",
         "hex/Sqlite.hex",
         include_str!("../../../lib/hex/Sqlite.hex"),
-    ),
-    (
-        "Turso",
-        "hex/Turso.hex",
-        include_str!("../../../lib/hex/Turso.hex"),
     ),
     (
         "Query",

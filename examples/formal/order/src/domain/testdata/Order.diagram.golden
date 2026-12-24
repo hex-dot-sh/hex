@@ -12,6 +12,7 @@ stateDiagram-v2
   Cancelled --> RefundDue: PaymentConfirmed (Provider)
   Expired --> RefundDue: PaymentConfirmed (Provider)
   Expired --> Expired: PaymentFailed (Provider)
+  Paid --> RefundDue: Cancel (Member), Cancel (Admin)
   Paid --> Shipped: Ship (Admin)
   RefundDue --> Refunded: RefundDone (Provider)
   Shipped --> [*]

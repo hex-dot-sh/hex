@@ -13,4 +13,5 @@ sequence 1 differs at a probe after 1 step, an action the model rejects there:
       saved.locked: false → true
     model: {answer: "NotShut", saved: {shut: false, locked: false}}
     system: {answer: "ok", saved: {shut: false, locked: true}}
+--- PASS: testEveryViewAtOnce
 ok    formal-follow  1 test  <t>

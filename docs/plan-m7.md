@@ -170,7 +170,7 @@ M7 selesai kalau:
   Open VSX dengan grammar yang dijaga test; grammar tree-sitter dengan
   `hex lsp` terpasang di Zed, Neovim dan Helix; dan pengajuan ke
   Linguist disiapkan, dengan syaratnya tercatat. Penerbitan dan
-  pengajuannya tidak lagi menahan M7 (D369): REL21 di
+  pengajuannya tidak lagi menahan M7 (D385): REL21 di
   `docs/plan-release.md`;
 - **tambahan D322,** masing-masing menurut jawaban keputusannya:
   `Http.json` menerima array dan tipe bawaan lain (D323), `Html.t` bisa
@@ -2462,12 +2462,12 @@ pertanyaan yang ditemukan model dijawab sebelum kodenya.
     perbaikannya: satu koneksi untuk semuanya) dan unit test
     `a_request_that_says_close_is_sent_with_it`. Verifikasi: `cargo test`
     penuh lolos, fmt dan clippy bersih, `--stats-only` tanpa regresi.
-  - **Linux arm64 `--quick` (2026-12-18, di `37f4005`):** lolos, 1395
+  - **Linux arm64 `--quick` (2026-12-18, di `d928262`):** lolos, 1395
     test, 0 gagal. Ini menutup cek Linux yang tertunda untuk T432, T433,
     T434, D362, D363 dan perbaikan `Http.fetch` di atas. Cek Linux penuh
     (arm64 dan x86-64) tetap di akhir fase.
 
-Cek akhir fase F7 (2026-12-18, pada `399fb90`): `bench/check.sh` penuh
+Cek akhir fase F7 (2026-12-18, pada `4dc7fb0`): `bench/check.sh` penuh
 di macOS, Linux arm64 penuh (1399 lolos) dan x86-64 penuh (1704 lolos;
 3 gagal dari emulator), tanpa regresi dari kode. Baris yang lebih lambat
 di macOS adalah derau, dibuktikan dengan A/B langsung terhadap compiler
@@ -2604,7 +2604,7 @@ menyiapkan paket, skrip dan isinya.
   - **Snapshot** memakai fixture, bukan salah satu file di `examples/`,
     supaya perubahan contoh tidak memecahkannya.
 - [ ] **T439: Terbit ke Marketplace VS Code dan Open VSX.** (Pindah ke
-  REL21 di `docs/plan-release.md`; D369.) Nama
+  REL21 di `docs/plan-release.md`; D385.) Nama
   penerbit dicatat sebagai keputusan (`hex` di `package.json` belum
   tentu tersedia). `scripts/vscode-publish.sh` menerbitkan `.vsix` yang
   sama ke keduanya, dengan token dari environment dan tidak pernah di
@@ -2673,7 +2673,7 @@ menyiapkan paket, skrip dan isinya.
   - **Belum:** tidak ada editor yang diuji dengan grammar ini (T441);
     `hex fmt` dan grammar tidak dibandingkan untuk indentasi.
 - [ ] **T441: Zed, Neovim dan Helix.** (Pengajuan dan cek manual pindah
-  ke REL21 di `docs/plan-release.md`; D369.) Untuk tiap editor: bahasa `hex`
+  ke REL21 di `docs/plan-release.md`; D385.) Untuk tiap editor: bahasa `hex`
   dengan grammar T440 dan `hex lsp` sebagai language server.
   - Zed: ekstensi (`extension.toml`, konfigurasi bahasa, query),
     diajukan ke daftar ekstensi Zed.
@@ -2786,7 +2786,7 @@ menyiapkan paket, skrip dan isinya.
 
 Ditambahkan 2026-12-04 atas permintaan Damaera, sesudah cek akhir M6
 (`docs/bench/m6.md`, "Cek akhir fase M6" dan "Angka akhir M6"). Sumber
-tugasnya adalah pengukuran hari itu pada `70b6bcc`, `--release`, macOS
+tugasnya adalah pengukuran hari itu pada `110e9f3`, `--release`, macOS
 arm64, di mesin yang sedang dipakai proses lain:
 
 - **Memori sudah baik:** memori puncak Hex sekitar separuh Go di HTTP
@@ -2847,7 +2847,7 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   Catatan hasil (2026-12-04), dijawab Damaera; angkanya di
   `docs/bench/m7.md`:
   - **Angka** (`bench/suite.sh`, proyek 100.000 baris, `hex` release,
-    mesin dipakai sesi lain): build debug 5355,7 ms di `main` (`57cfebc`,
+    mesin dipakai sesi lain): build debug 5355,7 ms di `main` (`a7a223b`,
     Go 3166,2, 1,69×) menjadi 2159,4 ms (0,68×), dan 2545,1 ms lawan Go
     3565,2 untuk binary akhir (0,71×). Target 1,5× tercapai. Build ulang
     2388,8 → 2016,6–2141,6 ms (0,60–0,65× Go). Waktu nyata 5,2–5,35 s →
@@ -3335,7 +3335,7 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
     container Linux tanpa `node`; sekarang dilewati di sana.
     `scripts/postgres.sh` dan `bench/db/run.sh` menerima port lain
     (`HEX_POSTGRES_PORT`, `HEX_BENCH_POSTGRES_PORT`).
-  - **Penerbitan editor** tidak menahan M7 (D369); lihat REL21.
+  - **Penerbitan editor** tidak menahan M7 (D385); lihat REL21.
   - **Keputusan M7** yang selesai pindah ke `docs/decisions/m7.md` (D311
     dan seterusnya); D112, D150, D154 dan D156 ke `docs/decisions/m5.md`,
     menurut nomornya.

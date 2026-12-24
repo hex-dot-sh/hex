@@ -11,17 +11,17 @@ pub let input: Html.Css.t = {
   padding: Raw("0 12px"),
   border: "0",
   borderRadius: Tokens.radiusS,
-  backgroundColor: Var("fill"),
+  backgroundColor: Var("bg"),
   color: Var("ink"),
   fontFamily: "inherit",
   fontSize: Tokens.bodyS,
-  boxShadow: "inset 0 0 0 0.5px var(--stroke)",
-  transition: Tokens.transition(["background-color", "box-shadow"]),
+  boxShadow: "inset 0 0 0 1px var(--stroke-strong)",
+  transition: Tokens.transition(["box-shadow"]),
 }
 
 pub let rules = (): array<rule> => [
   rule(Class(inputClass), input),
   rule(Class(inputClass)->with(Placeholder), {color: Var("ink-tertiary")}),
-  rule(Class(inputClass)->with(Hover), {backgroundColor: Var("fill-hover")}),
-  rule(Class(inputClass)->with(Focus), {outlineStyle: LineStyle.None, boxShadow: "var(--focus-ring)", backgroundColor: Var("surface")}),
+  rule(Class(inputClass)->with(Hover), {boxShadow: "inset 0 0 0 1px var(--ink-tertiary)"}),
+  rule(Class(inputClass)->with(Focus), {outlineStyle: LineStyle.None, boxShadow: "var(--focus-ring)"}),
 ]

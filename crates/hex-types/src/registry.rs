@@ -2057,6 +2057,9 @@ fn tar_create(
     // `com.apple.provenance`, which GNU tar warns about as it extracts.
     if cfg!(target_os = "macos") {
         tar.arg("--no-xattrs");
+        // Nor the time of day in the gzip header, which GNU tar leaves out:
+        // the same files are the same archive, whenever it is made.
+        tar.args(["--options", "gzip:!timestamp"]);
     }
     tar.arg("-C").arg(package).args(files);
     for (dir, added) in extras {

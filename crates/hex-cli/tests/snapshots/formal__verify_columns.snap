@@ -1,0 +1,72 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: page
+---
+# Columns
+
+Formal.verify checked every reachable state, 8 states and 48 steps, at most 3 deep: no rules, no witnesses
+
+## Actions
+
+| Name | Meaning |
+|---|---|
+| Open |  |
+| Close | Closes a ticket |
+| Say |  |
+
+## Table
+
+| | Open | Close | Say |
+|---|---|---|---|
+| None | to None, One; rejected: AlreadyOpen | rejected: AlreadyShut | to None |
+| One | to One; rejected: AlreadyOpen | to None | to One |
+
+## Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> None
+  None --> None: Open, Say
+  None --> One: Open
+  One --> One: Open, Say
+  One --> None: Close
+```
+
+## View: ticket 1
+
+### Table
+
+| | Open | Close |
+|---|---|---|
+| Shut | to Open |  |
+| Open |  | to Shut |
+
+### Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Shut
+  Shut --> Open: Open
+  Open --> Shut: Close
+```
+
+## View: chat
+
+### Table
+
+| | Say |
+|---|---|
+| Quiet | to Said |
+| Said |  |
+
+### Diagram
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Quiet
+  Quiet --> Said: Say
+  Said --> [*]
+```

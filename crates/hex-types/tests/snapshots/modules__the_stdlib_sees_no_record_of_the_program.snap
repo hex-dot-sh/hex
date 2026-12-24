@@ -1,0 +1,13 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(alone, &[])"
+---
+loaded: [core/prelude.hex, core/Array.hex, core/Char.hex, core/Option.hex, core/String.hex, core/integer.hex, core/integer.hex, core/Math.hex, core/float.hex, core/Map.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/integer.hex, core/float.hex, core/integer.hex, core/integer.hex, core/Bytes.hex, core/Result.hex, core/Fields.hex, core/Constructors.hex, core/Json.hex, hex/Crypto.hex, hex/Date.hex, hex/Jwt.hex]
+keys: result<Jwt.keySet, Jwt.jwtError>
+mine: () => _
+
+error: no type has a field `kid`
+ --> main.hex:2:19
+  |
+2 | let mine = () => {kid: Some("a"), key: "b"}
+  |                   ^^^ unknown field

@@ -22,10 +22,6 @@ Formal.verify checked every state up to 2 steps, 5 states and 18 steps: 2 of 3 r
 |---|---|
 | opened three times | not reached |
 
-## Warnings
-
-- step rejected Kick in every state; the world may be too small, or a guard wrong
-
 ## Problems
 
 ```text
@@ -46,6 +42,10 @@ rule "a locked door is shut" is broken after 2 steps:
 
 ```text
 witness "opened three times" is never reached: it is false in every state up to 2 steps
+```
+
+```text
+action Kick is never accepted: step rejected it in every state up to 2 steps. List it in ~neverAccepted if no state should accept it; otherwise the world may be too small, or a guard wrong
 ```
 
 ## Table

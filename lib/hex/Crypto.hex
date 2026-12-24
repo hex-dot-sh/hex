@@ -1,11 +1,12 @@
 // Crypto (stdlib §6, D85, D95): hashes, HMAC, PBKDF2, secure random,
-// AES-256-GCM and Ed25519, with short names. The runtime does the work
-// through `ring`; this file checks the arguments first. Random values
+// AES-256-GCM and Ed25519, with short names, and P-256 and RSA in modules
+// of their own (D370). The runtime does the work through `ring`; this file checks the arguments first. Random values
 // come from the system, or from `Crypto.withSeed` in tests (stdlib §7).
 
 /***
-Hashes, HMAC, PBKDF2, random values, AES-256-GCM and Ed25519. Random values
-come from the system; a test makes them the same on every run with
+Hashes, HMAC, PBKDF2, random values, AES-256-GCM and Ed25519; ECDSA P-256 in
+`Crypto.P256`, and the checking of RSA signatures in `Crypto.Rsa`. Random
+values come from the system; a test makes them the same on every run with
 `Crypto.withSeed`.
 
 ## Examples
@@ -79,6 +80,11 @@ let openRaw: (bytes, bytes, bytes) => bytes
 let ed25519Public: bytes => bytes
 let signRaw: (bytes, bytes) => bytes
 let verifyRaw: (bytes, bytes, bytes) => bool
+let p256Generate: () => bytes
+let p256Public: bytes => bytes
+let p256Sign: (bytes, bytes) => bytes
+let p256Verify: (bytes, bytes, bytes, int) => bool
+let rsaVerify: (bytes, bytes, bytes, bytes) => bool
 
 /**
 `sha256(data)` returns the SHA-256 digest of `data`: 32 bytes.
@@ -430,6 +436,249 @@ Crypto.verify(pair.publicKey, Bytes.fromString("ho"), signature) == false
 pub let verify = (k: publicKey, data: bytes, signature: bytes): bool =>
   verifyRaw(publicKeyBytes(k), data, signature)
 
+/**
+ECDSA on the curve P-256 with SHA-256: `ES256` in a JWT, and what most
+passkeys sign with. Its keys are types of their own, so an Ed25519 key is
+refused by the compiler.
+*/
+pub module P256 = {
+  /** A P-256 public key, for `verify` and `verifyDer`. */
+  pub opaque type publicKey = PublicKey(bytes)
+
+  /** A P-256 private key, for `sign`. */
+  pub opaque type privateKey = PrivateKey(bytes)
+
+  /** The two halves of a P-256 key (`keyPair`). */
+  pub type keyPair = {publicKey: publicKey, privateKey: privateKey}
+
+  impl Show for publicKey = {
+    let show = _ => "<P-256 public key>"
+  }
+
+  impl Show for privateKey = {
+    let show = _ => "<P-256 private key>"
+  }
+
+  /**
+  `keyPair()` returns a new random P-256 key pair. The values come from the system, inside `Crypto.withSeed` too.
+
+  ## Examples
+
+  ```hex
+  let pair = Crypto.P256.keyPair()
+  Crypto.P256.publicKeyBytes(pair.publicKey)->Bytes.length == 65
+  `${pair.publicKey}` == "<P-256 public key>"
+  `${pair.privateKey}` == "<P-256 private key>"
+  ```
+  */
+  pub let keyPair = (): keyPair => {
+    let raw = p256Generate()
+    {publicKey: PublicKey(p256Public(raw)), privateKey: PrivateKey(raw)}
+  }
+
+  /**
+  `publicKey(raw)` returns the public key in `raw`: 65 bytes, a 4 and then the coordinates x and y, 32 bytes each. A point that is not on the curve is not refused here, but no signature is right for it.
+
+  ## Examples
+
+  ```hex
+  let pair = Crypto.P256.keyPair()
+  let raw = Crypto.P256.publicKeyBytes(pair.publicKey)
+  Crypto.P256.publicKey(raw) == Ok(pair.publicKey)
+  Crypto.P256.publicKey(Bytes.alloc(65))->Result.isError == true
+  Crypto.P256.publicKey(Bytes.alloc(3))->Result.isError == true
+  ```
+  */
+  pub let publicKey = (raw: bytes): result<publicKey, cryptoError> =>
+    if Bytes.length(raw) != 65 {
+      Error(
+        InvalidKey(`a P-256 public key is 65 bytes, not ${Bytes.length(raw)}`),
+      )
+    } else if Bytes.unsafeGet(raw, 0) != 4 {
+      Error(InvalidKey("a P-256 public key starts with the byte 4"))
+    } else {
+      Ok(PublicKey(raw))
+    }
+
+  /**
+  `publicKeyBytes(k)` returns the 65 bytes of a public key, to send it to whoever verifies.
+
+  ## Examples
+
+  ```hex
+  let raw = Crypto.P256.publicKeyBytes(Crypto.P256.keyPair().publicKey)
+  Bytes.get(raw, 0) == Some(4)
+  ```
+  */
+  pub let publicKeyBytes = (k: publicKey): bytes =>
+    switch k {
+    | PublicKey(raw) => raw
+    }
+
+  /**
+  `privateKey(der)` returns the private key in `der`: PKCS#8 with the public key in it, as `privateKeyBytes` and `openssl genpkey` give it.
+
+  ## Examples
+
+  ```hex
+  let pair = Crypto.P256.keyPair()
+  let der = Crypto.P256.privateKeyBytes(pair.privateKey)
+  Crypto.P256.privateKey(der)->Result.isOk == true
+  Crypto.P256.privateKey(Bytes.alloc(32))->Result.isError == true
+  ```
+  */
+  pub let privateKey = (der: bytes): result<privateKey, cryptoError> =>
+    if Bytes.length(p256Public(der)) == 65 {
+      Ok(PrivateKey(der))
+    } else {
+      Error(
+        InvalidKey("a P-256 private key is PKCS#8 with its public key in it"),
+      )
+    }
+
+  /**
+  `privateKeyBytes(k)` returns a private key as PKCS#8, to store it.
+
+  ## Examples
+
+  ```hex
+  let pair = Crypto.P256.keyPair()
+  Crypto.P256.privateKeyBytes(pair.privateKey)->Bytes.length == 138
+  ```
+  */
+  pub let privateKeyBytes = (k: privateKey): bytes =>
+    switch k {
+    | PrivateKey(der) => der
+    }
+
+  /**
+  `sign(k, data)` returns the signature of `data`: the numbers r and s, 32 bytes each. Two signatures of the same data differ.
+
+  ## Examples
+
+  ```hex
+  let pair = Crypto.P256.keyPair()
+  let msg = Bytes.fromString("hi")
+  Crypto.P256.sign(pair.privateKey, msg)->Bytes.length == 64
+  ```
+  */
+  pub let sign = (k: privateKey, data: bytes): bytes =>
+    p256Sign(privateKeyBytes(k), data)
+
+  /**
+  `verify(k, data, signature)` returns whether `signature`, 64 bytes as `sign` gives them, is the signature of `data` under `k`.
+
+  ## Examples
+
+  ```hex
+  let pair = Crypto.P256.keyPair()
+  let msg = Bytes.fromString("hi")
+  let signature = Crypto.P256.sign(pair.privateKey, msg)
+  Crypto.P256.verify(pair.publicKey, msg, signature) == true
+  Crypto.P256.verify(pair.publicKey, Bytes.fromString("ho"), signature) == false
+  ```
+  */
+  pub let verify = (k: publicKey, data: bytes, signature: bytes): bool =>
+    p256Verify(publicKeyBytes(k), data, signature, 0)
+
+  /**
+  `verifyDer(k, data, signature)` is `verify` for a signature in DER, the form of passkeys, X.509 and OpenSSL.
+
+  ## Examples
+
+  ```hex
+  let pair = Crypto.P256.keyPair()
+  let msg = Bytes.fromString("hi")
+  let signature = Crypto.P256.sign(pair.privateKey, msg)
+  Crypto.P256.verifyDer(pair.publicKey, msg, signature) == false
+  ```
+  */
+  pub let verifyDer = (k: publicKey, data: bytes, signature: bytes): bool =>
+    p256Verify(publicKeyBytes(k), data, signature, 1)
+}
+
+/**
+The checking of RSA signatures, PKCS#1 v1.5 with SHA-256: `RS256` in a JWT.
+There is no signing and there are no new RSA keys; `Crypto.P256` and Ed25519
+are for those.
+*/
+pub module Rsa = {
+  /** An RSA public key, for `verify`. */
+  pub opaque type publicKey = PublicKey({n: bytes, e: bytes})
+
+  impl Show for publicKey = {
+    let show = _ => "<RSA public key>"
+  }
+
+  // The number in `raw` without zeros in front, which a JWK or DER may have.
+  let trimmed = (raw: bytes): bytes => {
+    let length = Bytes.length(raw)
+    let mut at = 0
+    while at < length && Bytes.unsafeGet(raw, at) == 0 { at = at + 1 }
+    Bytes.slice(raw, at, length)
+  }
+
+  // Whether the big-endian number `raw`, with no zeros in front, is odd.
+  let isOdd = (raw: bytes): bool => Bytes.at(raw, -1)->Option.getOr(0) % 2 == 1
+
+  /**
+  `publicKey(~n, ~e)` returns the RSA public key with the modulus `n`, of 2048 to 8192 bits, and the exponent `e`, from 3 up to 32 bits, both big-endian, as a JWK holds them.
+
+  ## Examples
+
+  ```hex
+  let e = Bytes.fromHex("010001")->Result.getOr(Bytes.alloc(0))
+  Crypto.Rsa.publicKey(~n=Bytes.alloc(256), ~e)->Result.isError == true
+  ```
+  */
+  pub let publicKey = (
+    ~n: bytes,
+    ~e: bytes,
+  ): result<publicKey, cryptoError> => {
+    let n = trimmed(n)
+    let e = trimmed(e)
+    let length = Bytes.length(n)
+    let small = length < 256 || length == 256 && Bytes.unsafeGet(n, 0) < 128
+    if small || length > 1024 {
+      Error(InvalidKey("an RSA modulus is from 2048 to 8192 bits"))
+    } else if !isOdd(n) {
+      Error(InvalidKey("an RSA modulus is odd"))
+    } else if Bytes.length(e) > 4 || !isOdd(e) || Bytes.toHex(e) == "01" {
+      Error(InvalidKey("an RSA exponent is odd, from 3 up to 32 bits"))
+    } else {
+      Ok(PublicKey({n, e}))
+    }
+  }
+
+  /**
+  `publicKeyParts(k)` returns the modulus and the exponent of `k`, big-endian with no zeros in front, to publish it.
+
+  ## Examples
+
+  ```hex ignore
+  let (n, e) = Crypto.Rsa.publicKeyParts(key)
+  ```
+  */
+  pub let publicKeyParts = (k: publicKey): (bytes, bytes) =>
+    switch k {
+    | PublicKey({n, e}) => (n, e)
+    }
+
+  /**
+  `verify(k, data, signature)` returns whether `signature` is the RSA signature of `data` under `k`, PKCS#1 v1.5 with SHA-256.
+
+  ## Examples
+
+  ```hex ignore
+  let good = Crypto.Rsa.verify(key, data, signature)
+  ```
+  */
+  pub let verify = (k: publicKey, data: bytes, signature: bytes): bool =>
+    switch k {
+    | PublicKey({n, e}) => rsaVerify(n, e, data, signature)
+    }
+}
+
 // The repeatable generator of `withSeed`, never built or read in Hex. It
 // holds a function only so that Eq, Ord and Hash reject it.
 type seeded = Seeded(() => unit)
@@ -443,7 +692,7 @@ let seededRun: (seeded, () => ran<'a>) => ran<'a>
 let unwind: () => 'a
 
 /**
-`withSeed(seed, f)` runs `f` with random values that repeat for the same `seed`: in `f` and the tasks it starts, `randomBytes`, `randomInt`, `uuid`, `generateKey`, `ed25519KeyPair` and the IVs of `seal` come from it. For tests only: these values are not secret.
+`withSeed(seed, f)` runs `f` with random values that repeat for the same `seed`: in `f` and the tasks it starts, `randomBytes`, `randomInt`, `uuid`, `generateKey`, `ed25519KeyPair` and the IVs of `seal` come from it. `Crypto.P256` does not: its keys and signatures always come from the system, so a test that needs the same ones uses a fixed key. For tests only: these values are not secret.
 
 ## Examples
 

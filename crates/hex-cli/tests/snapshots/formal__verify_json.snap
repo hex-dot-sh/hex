@@ -85,9 +85,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       "table": "| | Open | Close | Lock | Unlock | Kick |\n|---|---|---|---|---|---|\n| Shut | to Open; rejected: Locked | rejected: AlreadyShut | to Shut | to Shut; rejected: NotLocked | rejected: Never |\n| Open | rejected: AlreadyOpen | to Shut | rejected: NotShut | rejected: NotLocked | rejected: Never |\n",
       "title": "Door",
       "views": [],
-      "warnings": [
-        "step rejected Kick in every state; the world may be too small, or a guard wrong"
-      ],
+      "warnings": [],
       "witnesses": [
         {
           "kind": "reach",
@@ -99,7 +97,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
     },
     {
       "actionDocs": null,
-      "at": "src/door.test.hex:37:5",
+      "at": "src/door.test.hex:38:5",
       "bounds": {
         "complete": false,
         "depth": 2,
@@ -139,9 +137,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       "table": null,
       "title": "Door: verifyDoorWithoutAStatus",
       "views": [],
-      "warnings": [
-        "step rejected Kick in every state; the world may be too small, or a guard wrong"
-      ],
+      "warnings": [],
       "witnesses": []
     },
     {

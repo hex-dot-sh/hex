@@ -444,6 +444,12 @@ sesudah T457 (tidak ada yang menyebut "its own task").
   `String.includes`; `PageTest.visit`, `fill`, `click` dan `expect`
   menguji alur yang sama seperti pengunjung (D188).
 
+### Sesudah rencana: setiap Run jalan (D372, 2026-12-23)
+
+- [x] Semua tombol Run dicek; layanan Run diperbaiki, contoh yang kurang
+  dilengkapi lewat `Setup` (`site/web/content/run.txt`), potongan di pustaka
+  tanpa Run, program server ditanya `/`. Penjaganya test `docs_run`.
+
 ### Nanti, bukan bagian rencana ini
 
 - **Sandbox publik** (D251): batas waktu dan ukuran di LRN18 cukup

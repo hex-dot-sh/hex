@@ -5170,6 +5170,99 @@ impl Checker<'_> {
         tests && own(self.file).is_some_and(|tested| own(file) == Some(tested))
     }
 
+    /// Whether `id` is a type of the current file, or of the module whose
+    /// test file this is.
+    fn is_own(&self, id: DefId) -> bool {
+        self.sees_inside(self.res.def(id).file)
+    }
+
+    /// The type of `ids` that is this file's own, when only one is.
+    fn only_own(&self, ids: &[DefId]) -> Option<DefId> {
+        let mut own = ids.iter().copied().filter(|id| self.is_own(*id));
+        own.next().filter(|_| own.next().is_none())
+    }
+
+    /// Whether the current file may write the name of the type `id`: it and
+    /// the modules around it are visible here, and the stdlib sees no type
+    /// of the program.
+    fn can_name(&self, id: DefId) -> bool {
+        if self.is_own(id) {
+            return true;
+        }
+        let file = self.res.def(id).file;
+        let package = |file: u32| self.res.file_packages.get(file as usize);
+        let stdlib = |file: u32| file == PRELUDE_FILE || self.res.stdlib_files.contains(&file);
+        if stdlib(self.file) && !stdlib(file) {
+            return false;
+        }
+        let around = |id: &DefId| self.res.enclosing.get(id).copied().flatten();
+        std::iter::successors(Some(id), around).all(|id| match self.res.def(id).visibility {
+            Visibility::Private => false,
+            Visibility::Public => true,
+            Visibility::Package => package(file) == package(self.file),
+        })
+    }
+
+    /// Whether fields alone may choose the record type `id` in the current
+    /// file: it can be named and its fields read here (§7, D373).
+    fn can_infer(&self, id: DefId) -> bool {
+        let opaque = self.out.types.get(&id).is_some_and(|d| d.opaque);
+        self.can_name(id) && (!opaque || self.is_own(id))
+    }
+
+    /// The fields of the types that may be chosen here, for a suggestion.
+    fn known_fields(&self) -> Vec<&str> {
+        (self.fields.iter())
+            .filter(|(_, ids)| ids.iter().any(|id| self.can_infer(*id)))
+            .map(|(name, _)| name.as_str())
+            .collect()
+    }
+
+    /// A type with every field of `given` that the current file may not
+    /// use, to say so: an `opaque` one, or a private one of this package.
+    fn hidden_owner(&self, given: &[&Name]) -> Option<DefId> {
+        let package = |file: u32| self.res.file_packages.get(file as usize);
+        let has = |id: &DefId, name: &Name| {
+            (self.fields.get(&name.text)).is_some_and(|owners| owners.contains(id))
+        };
+        let owners = self.fields.get(&given.first()?.text)?;
+        owners.iter().copied().find(|id| {
+            !self.inline_records.contains(id)
+                && given.iter().all(|name| has(id, name))
+                && (self.can_name(*id) || package(self.res.def(*id).file) == package(self.file))
+        })
+    }
+
+    /// Reports, at the field `name`, that only the private type `id` has
+    /// it. `false` for a type that can be named here.
+    fn private_type(&mut self, id: DefId, name: &Name) -> bool {
+        if self.can_name(id) {
+            return false;
+        }
+        let def = self.res.def(id);
+        let file = &self.res.file_names[def.file as usize];
+        // A type that is `pub` is in a module that is not.
+        let (note, help) = match def.visibility {
+            Visibility::Private => ("defined here without `pub`", "mark it `pub type`"),
+            _ => (
+                "its module is not `pub`",
+                "mark the module it is in `pub module`",
+            ),
+        };
+        let mut diagnostic = Diagnostic::error(
+            format!("type `{}` is private to `{file}`", def.name),
+            name.span,
+        )
+        .with_label(format!("a field of `{}`", def.name));
+        if let Some(span) = def.span {
+            diagnostic = diagnostic.with_secondary(span, note);
+        }
+        self.report(diagnostic.with_help(format!(
+            "to use it from other files, {help}, or declare a type with these fields here"
+        )));
+        true
+    }
+
     /// Reports a use at `span` of the fields of `id` when it is an
     /// `opaque` record of another file, and this is not the test file of
     /// its module (§9, D268); returns whether it did.
@@ -5234,8 +5327,9 @@ impl Checker<'_> {
     }
 
     /// The record type a literal without context builds: the one that has
-    /// all its fields, preferring one that needs no other field. With
-    /// several, the literal needs an annotation (§7).
+    /// all its fields, preferring one that needs no other field, then the
+    /// one of this file. With several, the literal needs an annotation
+    /// (§7, D373).
     fn record_from_fields(
         &mut self,
         span: Span,
@@ -5250,10 +5344,14 @@ impl Checker<'_> {
             .into_iter()
             .flatten()
             .copied()
-            .filter(|id| !self.inline_records.contains(id))
+            .filter(|id| !self.inline_records.contains(id) && self.can_infer(*id))
             .collect();
         if owners.is_empty() {
-            let known: Vec<&str> = self.fields.keys().map(String::as_str).collect();
+            if let Some(id) = self.hidden_owner(given) {
+                // The caller reports the fields of an `opaque` type.
+                return (!self.private_type(id, first)).then_some(id);
+            }
+            let known = self.known_fields();
             let mut diagnostic =
                 Diagnostic::error(format!("no type has a field `{text}`"), first.span)
                     .with_label("unknown field");
@@ -5307,7 +5405,7 @@ impl Checker<'_> {
                 };
                 let best = owners
                     .iter()
-                    .min_by_key(|id| std::cmp::Reverse(count(id)))
+                    .min_by_key(|id| (std::cmp::Reverse(count(id)), !self.is_own(**id)))
                     .copied();
                 return best;
             }
@@ -5327,6 +5425,9 @@ impl Checker<'_> {
         } else {
             &complete
         };
+        if let Some(one) = self.only_own(shown) {
+            return Some(one);
+        }
         let names: Vec<String> = shown
             .iter()
             .map(|id| format!("`{}`", self.out.types[id].name))
@@ -5344,7 +5445,7 @@ impl Checker<'_> {
 
     /// The type of `value.name`, where `value` has type `ty`. When `ty` is
     /// not known yet, the record type is the one that declares `name`, which
-    /// must be unique (§7).
+    /// must be unique, or the only one of this file (§7, D373).
     fn field(&mut self, ty: &Type, name: &Name) -> Type {
         if let Some(found) = self.derive_field(ty, name) {
             return found;
@@ -5361,10 +5462,24 @@ impl Checker<'_> {
                 (id, args)
             }
             Type::Var(var) if !self.subst.is_rigid(var) => {
-                let owners = self.fields.get(text).cloned().unwrap_or_default();
+                let mut owners = self.fields.get(text).cloned().unwrap_or_default();
+                owners.retain(|id| self.can_infer(*id));
+                if let Some(one) = self.only_own(&owners) {
+                    owners = vec![one];
+                }
+                if owners.is_empty() {
+                    if let Some(id) = self.hidden_owner(&[name]) {
+                        if self.private_type(id, name) {
+                            self.subst.poison(ty);
+                            return Type::Error;
+                        }
+                        // An `opaque` type, which is reported below.
+                        owners.push(id);
+                    }
+                }
                 match owners.as_slice() {
                     [] => {
-                        let known: Vec<&str> = self.fields.keys().map(String::as_str).collect();
+                        let known = self.known_fields();
                         let help = closest(text, known).map(|s| format!("did you mean `{s}`?"));
                         let mut diagnostic =
                             Diagnostic::error(format!("no type has a field `{text}`"), name.span)

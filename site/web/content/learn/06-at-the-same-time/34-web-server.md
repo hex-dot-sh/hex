@@ -64,7 +64,7 @@ A handler answers with `Http.html`, `Http.text` or `Http.json`. `Http.json` uses
 
 ## Starting it
 
-To serve for real, give the router and a port to `Http.serve`. It runs until the program is stopped, so this page does not run it.
+To serve for real, give the router and a port to `Http.serve`. It runs until the program is stopped. Run starts it, asks it for `/`, and stops it.
 
 ```hex ignore
 pub let main = (_args: array<string>): result<unit, Error.t> => {

@@ -61,6 +61,21 @@ both are rejected with `NotABrowser`.
 Other answers: the system logs an idle session out (a timeout), which
 needs the clock in the model; or an admin ends a member's sessions.
 
+## 4. May an admin cancel a paid order?
+
+Found by a choice the model had to make, in change 005 ("a paid order may
+be cancelled until it ships, money back"). Before it, an admin could
+cancel any order that was not paid yet; the request does not say who may
+cancel a paid one, and for an admin that now sets off a pay-back.
+
+**Provisional answer** (`Order.allowed`, `testAnAdminCancelsAPaidOrder`):
+yes, as before payment: an admin's `Cancel` on `Paid` goes to `RefundDue`
+with `PayBack`.
+
+Other answers: only the member who owns the order cancels a paid one (an
+admin's is rejected `NotAllowed`); an admin may, but only with a reason
+that the model would have to carry.
+
 ## Not modelled yet
 
 - **No admin in `App`:** no browser can become an admin, so shipping is

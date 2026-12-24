@@ -6,10 +6,6 @@ expression: pages.stdout
 
 Formal.verify checked every reachable state, 3 states and 12 steps, at most 1 deep: no rules, no witnesses
 
-## Warnings
-
-- step rejected Wait in every state; the world may be too small, or a guard wrong
-
 ## Statuses
 
 | Name | Meaning |
@@ -58,10 +54,6 @@ stateDiagram-v2
 
 Formal.verify checked every reachable state, 3 states and 12 steps, at most 1 deep: no rules, no witnesses
 
-## Warnings
-
-- step rejected Wait in every state; the world may be too small, or a guard wrong
-
 ## Actions
 
 | Name | Meaning |
@@ -93,10 +85,6 @@ stateDiagram-v2
 # Views only
 
 Formal.verify checked every reachable state, 3 states and 12 steps, at most 1 deep: no rules, no witnesses
-
-## Warnings
-
-- step rejected Wait in every state; the world may be too small, or a guard wrong
 
 ## Actions
 

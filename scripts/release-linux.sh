@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds `hex` and its runtime for Linux, for a release (REL3, D380).
+# Builds `hex` and its runtime for Linux, for a release (REL3, D384).
 #
 #   scripts/release-linux.sh aarch64-linux            # or x86_64-linux
 #   scripts/release-linux.sh x86_64-linux <commit>    # not the one checked out

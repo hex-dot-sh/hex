@@ -64,9 +64,14 @@ pub struct Case {
     lines: Mutex<Vec<String>>,
     failed: AtomicBool,
     subtests: Mutex<Vec<Arc<Case>>>,
-    /// `Some` while an example is running: `Console.log` appends here
-    /// instead of standard output (T112).
+    /// `Some` while the case runs: `Console.log` appends here instead of
+    /// standard output (T112), and the runner prints it with the case's
+    /// result when it fails or with `-v` (FV33, D340 (b)). An example
+    /// compares it with its `// Output:` instead.
     capture: Mutex<Option<Vec<u8>>>,
+    /// The lines printed with `Test.logAlways`, also in `capture`: shown
+    /// when the case passes too (D267 (p)).
+    kept: Mutex<Vec<u8>>,
     /// Whether the test holds the serial lock (`Test.serial`, D166). A
     /// subtest shares the flag of the test it is in, which releases it.
     serial: Arc<AtomicBool>,
@@ -93,6 +98,7 @@ impl Case {
             failed: AtomicBool::new(false),
             subtests: Mutex::new(Vec::new()),
             capture: Mutex::new(None),
+            kept: Mutex::new(Vec::new()),
             serial,
             place: Mutex::new(None),
             document: Mutex::new(None),
@@ -210,9 +216,8 @@ pub unsafe extern "C" fn hex_test_add_fuzz(
 fn run_input(case: &Arc<Case>, target: &FuzzTarget, input: &str, quiet: bool) {
     let scope = Cancel::with_context(case.clone());
     scope.run(|| {
-        if quiet {
-            *case.capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
-        }
+        // What it prints is kept for its result (FV33), or dropped.
+        *case.capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
         // SAFETY: the call takes over a reference to the closure, which
         // stays registered, and the new string.
         let finished = unsafe {
@@ -370,7 +375,7 @@ pub unsafe extern "C" fn hex_test_add_bench(name: *const Header, closure: *mut H
         });
 }
 
-/// Appends `bytes` and a newline to the running example's output.
+/// Appends `bytes` and a newline to what the running test printed.
 /// `false` when this task is not capturing.
 pub fn capture_stdout(bytes: &[u8]) -> bool {
     let Some(case) = current() else {
@@ -401,15 +406,19 @@ struct Options {
     /// `-coverprofile`: where a program built with `-cover` writes its
     /// counters (T164).
     coverprofile: Option<String>,
-    /// `-verify page` or `-verify json`: the program runs for `hex
-    /// verify`, as [`VERIFY_PAGE`] or [`VERIFY_JSON`].
+    /// `-verify page`, `-verify json` or `-verify html`: the program runs
+    /// for `hex verify`, as [`VERIFY_PAGE`], [`VERIFY_JSON`] or
+    /// [`VERIFY_HTML`].
     verify: i64,
 }
 
-/// What `-verify` asks for: the page of each model check, or one JSON
-/// document. Model checks read it with `Test.verifyMode`; 0 is `hex test`.
+/// What `-verify` asks for: the page of each model check, one JSON
+/// document, or static HTML written by the program itself. Model checks
+/// read it with `Test.verifyMode`; 0 is `hex test`. `html` is not a mode
+/// they read: the pages are files, and a failure is a test failure.
 const VERIFY_PAGE: i64 = 1;
 const VERIFY_JSON: i64 = 2;
+const VERIFY_HTML: i64 = 3;
 
 static VERIFY: AtomicI64 = AtomicI64::new(0);
 
@@ -436,6 +445,7 @@ fn options() -> Options {
             "-verify" => {
                 options.verify = match args.next().as_deref() {
                     Some("json") => VERIFY_JSON,
+                    Some("html") => VERIFY_HTML,
                     _ => VERIFY_PAGE,
                 }
             }
@@ -537,6 +547,14 @@ pub extern "C" fn hex_test_main() -> i32 {
     }
     crate::scope::park_until(|| left.load(Ordering::Acquire) == 0);
     drop(waiter.lock().unwrap_or_else(|e| e.into_inner()));
+    if options.verify == VERIFY_HTML {
+        release_fuzzes(fuzzes);
+        // The pages are files. A report with a problem, or a check that
+        // failed, is a failure of the one test that wrote them.
+        let (text, failed, _) = failures(&cases, false);
+        crate::io::write_stderr(text.as_bytes());
+        return i32::from(failed > 0);
+    }
     if options.verify != 0 {
         release_fuzzes(fuzzes);
         return documents(&options, &cases);
@@ -603,6 +621,14 @@ fn documents(options: &Options, cases: &[Arc<Case>]) -> i32 {
             case.fail(["the model check gave no report".to_string()]);
         }
         let place = case.place.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // What it printed goes under the failure, indented, not above it
+        // as under `hex test`.
+        let printed = case
+            .capture
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .unwrap_or_default();
         let mut out = String::new();
         write_case(&mut out, case, false);
         if let Some(place) = place {
@@ -613,12 +639,6 @@ fn documents(options: &Options, cases: &[Arc<Case>]) -> i32 {
             );
         }
         report.push_str(&out);
-        let printed = case
-            .capture
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-            .unwrap_or_default();
         if !printed.is_empty() {
             report.push_str("    printed:\n");
             for line in String::from_utf8_lossy(&printed).lines() {
@@ -715,6 +735,30 @@ pub unsafe extern "C" fn hex_test_document(document: *const Header, problem: boo
         let text = unsafe { text(document) };
         *case.document.lock().unwrap_or_else(|e| e.into_inner()) = Some((text, problem));
     }
+}
+
+/// `Test.logAlways(text)`: `Console.log`, but a test that passes shows it
+/// too (D267 (p), FV33): the line with the bounds of `Formal.verify`.
+/// Outside a test it is `Console.log`.
+///
+/// # Safety
+///
+/// `text` must be a live string.
+#[no_mangle]
+pub unsafe extern "C" fn hex_test_log_always(text: *const Header) {
+    let bytes = crate::string::bytes(&text);
+    if let Some(case) = current() {
+        let mut capture = case.capture.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(buf) = capture.as_mut() {
+            buf.extend_from_slice(bytes);
+            buf.push(b'\n');
+            let mut kept = case.kept.lock().unwrap_or_else(|e| e.into_inner());
+            kept.extend_from_slice(bytes);
+            kept.push(b'\n');
+            return;
+        }
+    }
+    unsafe { crate::io::hex_console_log_string(text) }
 }
 
 /// `Test.subtestFailure(name)`: what the last subtest `name` of the running
@@ -966,11 +1010,10 @@ fn run_benches(options: &Options) -> (usize, usize) {
 
 /// Runs the closure of `case` on this task, in its scope.
 fn run_case(case: &Case, test: &Registered) {
-    // What a model check prints under `hex verify` is kept, not written:
-    // its document has it.
-    if test.example.is_some() || VERIFY.load(Ordering::Acquire) != 0 {
-        *case.capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
-    }
+    // What a test prints is kept and printed with its result (FV33, D340
+    // (b)); an example compares it with its output, and a model check
+    // under `hex verify` has it in its document.
+    *case.capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
     // SAFETY: the call takes over the closure's reference.
     let finished = unsafe { enter(test.call, test.closure as usize, 0) };
     if finished.is_some() {
@@ -1064,9 +1107,20 @@ fn count(case: &Case) -> usize {
     case.subtests().iter().map(|s| 1 + count(s)).sum()
 }
 
-/// The report of `case` and its subtests: each failure under its name, and
-/// with `verbose` each pass too.
+/// The report of `case` and its subtests: each failure under its name,
+/// after what the case printed, and with `verbose` each pass too. A case
+/// that passed shows only what it printed with `Test.logAlways` (FV33).
 fn write_case(out: &mut String, case: &Case, verbose: bool) {
+    let printed = match verbose || failed_deep(case) {
+        true => case
+            .capture
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .unwrap_or_default(),
+        false => std::mem::take(&mut *case.kept.lock().unwrap_or_else(|e| e.into_inner())),
+    };
+    out.push_str(&String::from_utf8_lossy(&printed));
     let own = case.lines.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if !own.is_empty() {
         out.push_str(&format!("--- FAIL: {}\n", case.name));

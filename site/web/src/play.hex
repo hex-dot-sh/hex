@@ -31,11 +31,25 @@ let runButton = () =>
     [text("Run")],
   )
 
+/** A file of a package that an earlier step wrote, sent with Run and not shown. */
+pub let hiddenFile = (~group: string, ~path: string, ~code: string): Html.t =>
+  textarea(
+    [
+      class("run-base"),
+      hidden(true),
+      spellcheck(false),
+      data("group", group),
+      data("path", path),
+    ],
+    [text(code)],
+  )
+
 /**
 An editor for `code`, labelled with `path`. `mode` is `run` or `expr`.
 `group` ties several editors into one program; empty means this editor is
 the whole program. `caption` is the line under it, or none. `note` is the
-line above the code that says what a step changed (D355), or none. The
+line above the code that says what a step changed (D355), or none. `setup`
+is the module Run adds, with the names `code` does not define (D372). The
 lines are numbered at the left, so that line can be found.
 */
 pub let editor = (
@@ -45,6 +59,7 @@ pub let editor = (
   ~code: string,
   ~caption: string="",
   ~note: string="",
+  ~setup: string="",
 ): Html.t => {
   let mut area = [
     class("run-code"),
@@ -56,7 +71,13 @@ pub let editor = (
   let mut box = [class("example run"), data("mode", mode)]
   if group != "" { box->Array.push(data("group", group)) }
   figure(box, [
-    div([class("run-bar")], [span([class("file")], [text(path)]), runButton()]),
+    div(
+      [class("run-bar")],
+      [
+        span([class("file")], [text(path)]),
+        if Service.isOn() { runButton() } else { fragment([]) },
+      ],
+    ),
     if note == "" {
       fragment([])
     } else {
@@ -100,6 +121,19 @@ pub let editor = (
       [class("run-out"), hidden(true), aria("live", "polite")],
       [Html.code([], [])],
     ),
+    if setup == "" {
+      fragment([])
+    } else {
+      fragment(
+        [
+          hiddenFile(~group="", ~path=Runner.setupPath, ~code=setup),
+          figcaption(
+            [class("checked")],
+            [text("Run adds the names that this code does not define")],
+          ),
+        ],
+      )
+    },
     if caption == "" {
       fragment([])
     } else {
@@ -108,21 +142,42 @@ pub let editor = (
   ])
 }
 
-/** A file of a package that an earlier step wrote, sent with Run and not shown. */
-pub let hiddenFile = (~group: string, ~path: string, ~code: string): Html.t =>
-  textarea(
-    [
-      class("run-base"),
-      hidden(true),
-      spellcheck(false),
-      data("group", group),
-      data("path", path),
-    ],
-    [text(code)],
-  )
-
 /** The program `/play` opens with. */
 pub let starter = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  Console.log(\"Hello, Hex!\")\n  Ok()\n}\n"
+
+let whatRunDoes = () =>
+  fragment(
+    [
+      p(
+        [],
+        [
+          text(
+            "Write a program and run it. Run builds it with the Hex compiler on the server and runs the binary. A program is stopped after 10 seconds. The source can be 64 KB, and the page keeps the first 32 KB of output.",
+          ),
+        ],
+      ),
+      p(
+        [],
+        [
+          text(
+            "A program that serves with Http.serve is started, asked for /, and stopped. The same Run button is on the code in the lessons, the project, the guides, the language reference, the library, Install, and the home page.",
+          ),
+        ],
+      ),
+    ],
+  )
+
+// What `/play` says on a site without Run (`Service`). The page stays, so
+// that a link to it is not broken.
+let noRun = () =>
+  p(
+    [],
+    [
+      text("Programs cannot run on this page yet. "),
+      Layout.routeLink("Install Hex", Routes.Install),
+      text(" to run this one on your machine."),
+    ],
+  )
 
 /** `/play`: an empty program, and what Run will and will not do. */
 pub let page = (): Html.t =>
@@ -132,22 +187,7 @@ pub let page = (): Html.t =>
     ~here=Http.href(Routes.Play),
     [
       h1([], [text("Playground")]),
-      p(
-        [],
-        [
-          text(
-            "Write a program and run it. Run builds it with the Hex compiler on this machine and runs the binary. A program is stopped after 10 seconds. The source can be 64 KB, and the page keeps the first 32 KB of output.",
-          ),
-        ],
-      ),
-      p(
-        [],
-        [
-          text(
-            "A program that serves with Http.serve is built and not started: it would run until it was stopped. The same Run button is on the code in the lessons, the project, the guides, the language reference, the library, Install, and the home page.",
-          ),
-        ],
-      ),
+      if Service.isOn() { whatRunDoes() } else { noRun() },
       editor(~mode="run", ~path="program.hex", ~code=starter),
     ],
   )

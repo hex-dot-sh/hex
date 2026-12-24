@@ -20,10 +20,6 @@ Formal.verify checked every reachable state within ~within, 9 states and 48 step
 |---|---|
 | the door can be locked | reached |
 
-## Warnings
-
-- step rejected Kick in every state; the world may be too small, or a guard wrong
-
 ## Table
 
 | | Open | Close | Lock | Unlock | Kick |
@@ -53,7 +49,3 @@ Formal.verify checked every state up to 2 steps, 4 states and 18 steps: 1 rule h
 | Rule | Result |
 |---|---|
 | a locked door is shut | holds |
-
-## Warnings
-
-- step rejected Kick in every state; the world may be too small, or a guard wrong

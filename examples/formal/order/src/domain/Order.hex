@@ -25,7 +25,11 @@ pub type status =
   | Cancelled
   /** The system closed the order while it was still waiting for payment. */
   | Expired
-  /** A payment came in after the order was closed; the money goes back. */
+  // (spec/archive/005).
+  /**
+  The order was closed with money taken (a payment came in after it was
+  closed, or a paid order was cancelled); the money goes back.
+  */
   | RefundDue
   /** The money taken for the closed order was paid back in full. */
   | Refunded
@@ -51,7 +55,11 @@ pub opaque type t = {
 pub type action =
   /** The member who owns it checks out; the provider is asked to charge it. */
   | Checkout(Actor.t)
-  /** The owner or an admin cancels the order before it is paid. */
+  // (spec/archive/005).
+  /**
+  The owner or an admin cancels the order before it ships; money already
+  taken goes back.
+  */
   | Cancel(Actor.t)
   /** The system closes an order that is still waiting for payment. */
   | Expire(Actor.t)
@@ -82,8 +90,6 @@ pub type error =
   | NoRefundRunning
   /** The order is not paid, so it cannot be shipped. */
   | NotPaid
-  /** The order is paid, so it can no longer be cancelled. */
-  | AlreadyPaid
   /** The order was already shipped. */
   | AlreadyShipped
   /** The order is closed, so it cannot be checked out, cancelled or shipped. */
@@ -228,7 +234,9 @@ pub let step = (s: t, a: action): outcome => {
   | (AwaitingPayment, RefundDone(_)) => Error(NoRefundRunning)
 
   | (Paid, Checkout(_)) => Error(AlreadyCheckedOut)
-  | (Paid, Cancel(_)) => Error(AlreadyPaid)
+  // (spec/archive/005).
+  | (Paid, Cancel(_)) =>
+    Ok(({...s, status: RefundDue}, [PayBack(s.id, s.captured)]))
   | (Paid, Expire(_)) => Error(NotAwaitingPayment)
   | (Paid, Ship(_)) => Ok(({...s, status: Shipped}, []))
   | (Paid, PaymentConfirmed(_) | PaymentFailed(_)) => Error(NoChargeRunning)
