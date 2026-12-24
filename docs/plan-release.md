@@ -231,7 +231,7 @@ dirinya; tidak ada jalur pencarian baru.
     2026-08-24, karena paketnya mulai hilang dari server utama.
   - **Diuji (2026-12-24):** kelima `examples/m1`, debug dan `--release`,
     lolos di Ubuntu 22.04 dan Debian 12 bersih (hanya `gcc` dan
-    `libc6-dev`), arm64 (`3a3c04d`) dan x86-64 (dari `main`, dengan
+    `libc6-dev`), arm64 (`a72c0a6`) dan x86-64 (dari `main`, dengan
     D376; teremulasi, dibangun sebelum skripnya ada). Keduanya butuh
     glibc 2.30.
   - **Selesai (2026-12-25):** arsip percobaan kedua arsitektur, dibangun
