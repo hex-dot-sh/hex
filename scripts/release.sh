@@ -60,7 +60,7 @@ if [[ -z $from ]]; then
     mkdir -p "$source"
     git archive HEAD Cargo.toml Cargo.lock .cargo rust-toolchain.toml crates lib scripts docs/spec | tar -xf - -C "$source"
     flags="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$source=/hex"
-    flags+=" --remap-path-prefix=$(rustc --print sysroot)=/rust"
+    flags+=" --remap-path-prefix=$(rustc --print sysroot)=/rust --remap-path-prefix=$dist/build=/build"
     [[ $target != x86_64-linux ]] || flags+=" -C force-frame-pointers=yes"
     (
         cd "$source"
@@ -82,6 +82,8 @@ cp "$from/hex" "$from/libhex_runtime.a" "$work/bin/"
 chmod 755 "$work/bin/hex"
 chmod 644 "$work/bin/libhex_runtime.a"
 if [[ $target == *-macos ]]; then
+    # The assembly of `ring` has debug information, with the paths it came from.
+    strip -S "$work/bin/libhex_runtime.a"
     scripts/release-check.sh "$work/bin/hex"
     # Apple silicon does not start a binary whose signature is broken.
     codesign --verify --strict "$work/bin/hex" || fail "the signature of hex is broken"
