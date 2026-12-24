@@ -4802,7 +4802,7 @@ fn a_dependency_stays_under_its_packages_name() {
 }
 
 /// The package `words`, whose main module is `src/words.hex`: it uses
-/// another module of the package, and another uses it (D378).
+/// another module of the package, and another uses it (D382).
 fn words_pkg(dir: &std::path::Path) {
     write_pkg(
         dir,
@@ -4836,7 +4836,7 @@ fn words_pkg(dir: &std::path::Path) {
 
 #[test]
 fn a_module_named_like_its_package_is_the_package() {
-    // D378: `Words.make` is `make` of `src/words.hex` in `words`: a value,
+    // D382: `Words.make` is `make` of `src/words.hex` in `words`: a value,
     // a type, a constructor, a nested module, a derive and `open`. The
     // package's other modules stay beside it, and one of them uses
     // `Words` as the package itself does. `as` renames all of it, but not
@@ -4882,7 +4882,7 @@ fn a_module_named_like_its_package_is_the_package() {
 
 #[test]
 fn errors_name_the_main_module_of_a_package_as_the_package() {
-    // D378: its types are `Words.t`, not `Words.Words.t`, and a name that
+    // D382: its types are `Words.t`, not `Words.Words.t`, and a name that
     // is neither in it nor a file of the package is looked for in it.
     let root = TempDir::new("dep-main-errors");
     let app = root.path().join("app");

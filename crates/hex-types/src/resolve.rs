@@ -1958,7 +1958,7 @@ impl<'a> Resolver<'a> {
         let prefix = self.package_prefix();
         if let Some(prefix) = &prefix {
             // A module of the package named like the package is found here
-            // too: `Turso` in the other files of `turso` (D378).
+            // too: `Turso` in the other files of `turso` (D382).
             let mut nested = Vec::with_capacity(path.len() + 1);
             nested.push(prefix.clone());
             nested.extend(path.iter().cloned());
@@ -1983,7 +1983,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// The main module of the dependency that `name` names here: the one
-    /// named like its package, whose items are the package's own (D378).
+    /// named like its package, whose items are the package's own (D382).
     fn main_module(&mut self, name: &Name) -> Option<DefId> {
         let importer = self.package_of(self.file);
         let mounted =
@@ -1996,7 +1996,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// The module at `path` as code names it. The main module of a
-    /// dependency is the package: `Turso.t`, not `Turso.Turso.t` (D378).
+    /// dependency is the package: `Turso.t`, not `Turso.Turso.t` (D382).
     fn shown_path(&mut self, path: &[String]) -> String {
         match path {
             [mounted, name] if self.loader.main_module(mounted).as_ref() == Some(name) => {

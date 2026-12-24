@@ -213,8 +213,8 @@ Masih di sini (2026-11-14):
 | D374 | diputuskan, 2026-12-23 | `web --preload` menyiapkan `search.json` dan `aurelle.css` sekali saat mulai, terkompresi (brotli, gzip), dengan `etag`; dulu dibuat di setiap permintaan, dan sepuluh sekaligus menghabiskan memori 256 MB |
 | D375 | diputuskan, 2026-12-23 | hex.sh: halaman statis (`dist/`) di Cloudflare, Run di Fly.io, arsip pemasangan di Cloudflare R2, halaman terbit sebelum `install.sh` bekerja; mengubah D361 (a), (b), (e), (f) |
 | D376 | diputuskan, 2026-12-23 | LLVM di x86-64: hasil fungsi yang tidak muat di tiga register bilangan bulat dibawa register XMM, supaya `musttail` tetap sah (perbaikan D309) |
-| D378 | diputuskan | Damaera 2026-12-23, sesuai usulan; modul yang bernama sama dengan paketnya adalah paket itu sendiri: `Turso.connect`, bukan `Turso.Turso.connect`; menjawab pertanyaan terbuka stdlib §9 (nomor D372 dipakai branch `learn`) |
 | D379 | dibuat di branch `turso-package` | Damaera 2026-12-24: simbol yang bentrok disembunyikan; di Linux `hex` menjadikan `rust_eh_personality` di arsip crate `[native]` simbol lemah (`weak`) sebelum linking, dengan crate `object`, tanpa `objcopy`; paket yang dibuild dengan versi Rust lain dari runtime bisa di-link |
+| D382 | diputuskan | Damaera 2026-12-23, sesuai usulan; modul yang bernama sama dengan paketnya adalah paket itu sendiri: `Turso.connect`, bukan `Turso.Turso.connect`; menjawab pertanyaan terbuka stdlib §9 (nomor D372 dipakai branch `learn`) |
 
 ---
 
@@ -14339,7 +14339,7 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
     `b'\x22'`.
   - Paket tidak bisa membaca `Duration.t`, jadi `waitFor` menerima `~ms`.
   - Modul paket ada di bawah nama paketnya: `Turso.Turso.connect`;
-    diselesaikan D378.
+    diselesaikan D382.
 - **Urutan dibalik (Damaera, 2026-12-23),** karena bentrokan simbol di
   Linux: Turso dilepas dari Hex dulu di branch `turso-package`, lalu repo
   GitHub dan `hex add` dites dengan compiler dari branch itu; branch
@@ -14510,26 +14510,6 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
 - **Status:** dibuat. Test: `tail_calls_return_many_parts` dan
   `a_tail_call_that_returns_many_parts_compiles_for_every_target`.
 
-## [2026-12-23] D378. Modul bernama sama dengan paketnya adalah paket itu
-- **Konteks:** modul sebuah dependency ada di bawah nama paketnya, jadi
-  `src/turso.hex` di paket `turso` adalah `Turso.Turso`. Spec stdlib §9
-  menyimpan ini sebagai pertanyaan terbuka (`Mysql.connect` atau
-  `Mysql.Driver.connect`), dan contoh `Slugify` di reference §13 sudah
-  terbaca seperti bentuk pendek.
-- **Opsi:**
-  - (a) Modul yang bernama sama dengan paketnya adalah isi utama paket:
-    `Turso.connect`, `Turso.t`.
-  - (b) Aturan tetap; paket memilih nama lain (`Turso.Db.connect`).
-  - **Usulan:** (a).
-- **Aturan:** nama diambil dari nama paket, bukan dari `as`; `as` hanya
-  mengganti nama di pemakainya. Modul lain paket tetap di sampingnya
-  (`Turso.Replica`), dan file menang atas modul bersarang yang bernama
-  sama. `Turso.Turso` tetap jalan. File lain di paket itu memakai `Turso`
-  seperti saat paketnya dibuild sendiri. Pesan error, dokumentasi dan
-  completion menulis `Turso.t`. Paket tanpa modul utama tidak berubah.
-- **Keputusan:** (a) (Damaera, 2026-12-23).
-- **Status:** diputuskan dan dibuat.
-
 ## [2026-12-23] D379. Paket `[native]` dan versi Rust yang berbeda di Linux
 - **Konteks:** `libhex_runtime.a` dan arsip crate `[native]` masing-masing
   memuat `std` Rust. Kalau versinya sama, linker memakai satu. Kalau
@@ -14559,3 +14539,23 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
   (`crates/hex-cli/src/link.rs`). Definisi milik runtime yang dipakai;
   bentrokan nama lain tetap error. Hanya di Linux.
 - **Status:** dibuat di branch `turso-package`.
+
+## [2026-12-23] D382. Modul bernama sama dengan paketnya adalah paket itu
+- **Konteks:** modul sebuah dependency ada di bawah nama paketnya, jadi
+  `src/turso.hex` di paket `turso` adalah `Turso.Turso`. Spec stdlib §9
+  menyimpan ini sebagai pertanyaan terbuka (`Mysql.connect` atau
+  `Mysql.Driver.connect`), dan contoh `Slugify` di reference §13 sudah
+  terbaca seperti bentuk pendek.
+- **Opsi:**
+  - (a) Modul yang bernama sama dengan paketnya adalah isi utama paket:
+    `Turso.connect`, `Turso.t`.
+  - (b) Aturan tetap; paket memilih nama lain (`Turso.Db.connect`).
+  - **Usulan:** (a).
+- **Aturan:** nama diambil dari nama paket, bukan dari `as`; `as` hanya
+  mengganti nama di pemakainya. Modul lain paket tetap di sampingnya
+  (`Turso.Replica`), dan file menang atas modul bersarang yang bernama
+  sama. `Turso.Turso` tetap jalan. File lain di paket itu memakai `Turso`
+  seperti saat paketnya dibuild sendiri. Pesan error, dokumentasi dan
+  completion menulis `Turso.t`. Paket tanpa modul utama tidak berubah.
+- **Keputusan:** (a) (Damaera, 2026-12-23).
+- **Status:** diputuskan dan dibuat.
