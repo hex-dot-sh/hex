@@ -103,7 +103,7 @@ diberi model menurut cara kerja di bawah.
 
 | Tugas | Model | Desain | Kenapa diperiksa | Fase |
 | --- | --- | --- | --- | --- |
-| MD2, MD3 | Kunci `Shared` | D321, T70 | sudah ditemukan wakeup yang hilang | F1 |
+| MD2, MD3 | Kunci `Shared` | D321, T70 | wakeup yang hilang, sudah diperbaiki | F1 |
 | MD4 | Replikasi Turso | D334, sebelum T432–T434 | protokol antar-proses, belum ada kodenya | F2 |
 | MD5 | Baca dan penjumlahan `Shared` | T70, T85, D56, D321 (e3) | epoch pembaca, ubah di tempat, `UPDATING` | F3 |
 | MD6 | `Channel` | T71, D31, D49, D99, D199 | park dan bangun, tutup saat sender terakhir lepas, pembatalan | F3 |
@@ -226,12 +226,25 @@ D342 (diputuskan Damaera 2026-12-12, semua sesuai usulan; rinciannya di
   waiters" (8), "the word knows the holder" (12) dan "every task can
   still end" (11). "every task can still end" juga patah oleh desain
   seperti ditulis, yaitu bug MD3.
-- [ ] **MD3: Perbaikan runtime.** Cabang `FREED` yang dibatalkan di
+- [x] **MD3: Perbaikan runtime.** Cabang `FREED` yang dibatalkan di
   `acquire` membangunkan waiter berikutnya, seperti di model. Test:
   test Rust yang memutar jejak 15 langkah, deterministik seperti
   `the_lock_goes_to_a_task_that_waited_long` kalau bisa; stres
   `share.rs` dengan pembatalan. Sesudahnya model "seperti ditulis"
   dibuang dan `step` model mengikuti kode baru.
+  Catatan (2026-12-25): akhir tunggu task yang dibatalkan pindah ke
+  `give_up` di `shared.rs`; cabang `FREED`-nya membangunkan waiter
+  berikutnya. Test deterministik
+  `a_cancelled_task_gives_its_turn_to_the_next` memutar akhir jejak
+  model (tiga waiter menyerah berturut-turut, dengan kunci dibebaskan
+  dan diserahkan), dan gagal tanpa perbaikan. Stres
+  `a_cancelled_task_leaves_the_lock_to_the_next` di `tests/shared.rs`
+  (40.000 putaran, pemegang kunci membatalkan waiter pertama tepat
+  sebelum melepas): dengan 20.000 putaran dan tanpa perbaikan 3 dari 8
+  jalan macet; dengan perbaikan 16 dari 16 lolos. `passOn` dan
+  `Lock.lostWakeup.golden` dibuang dari model; 3 task 7.460 keadaan
+  dengan 5 saksi, 4 task 150.828 keadaan dengan 6 saksi, 6 aturan
+  terpenuhi. Saksi barunya "a cancelled task wakes the next waiter".
 
 ### F2. Replikasi, sebelum kode (D334)
 

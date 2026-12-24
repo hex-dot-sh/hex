@@ -1,6 +1,6 @@
 /***
 The lock of a `Shared` cell (T70, D321), as `hex_shared_lock`, `acquire`,
-`take_free` and `release` in `crates/hex-runtime/src/shared.rs` take and
+`give_up`, `take_free` and `release` in `crates/hex-runtime/src/shared.rs` take and
 release it: a model of its design, not of its code (D342). A change to one
 of those functions changes this model first (D342 (c)).
 
@@ -16,8 +16,9 @@ another model's (MD5 in `docs/plan-model.md`); an update inside its own
 (R21) and `holder`, which only that reads; and the spurious failures of
 `compare_exchange_weak`, which only make a loop go round again.
 
-`passOn` is the fix of MD3: as `shared.rs` is written today, a task woken
-with the lock freed just as it was cancelled wakes no one in its place.
+The model found a lost wakeup (MD3): a task woken with the lock freed just
+as it was cancelled woke no one in its place, so the next in line could wait
+for good. Now it wakes the next.
 */
 
 /** What a waiter's `turn` says. */
@@ -76,10 +77,6 @@ pub opaque type t = {
   tasks: array<task>,
   // How many cancellations the world still has.
   cancels: int,
-  // The candidate fix: a task woken with the lock freed, but cancelled,
-  // wakes the next waiter in its place, as one handed the lock passes it
-  // on. As written today it does not.
-  passOn: bool,
 }
 
 pub type action =
@@ -122,8 +119,7 @@ pub type error =
   /** No cancellation is left in the world, or the task cannot be cancelled. */
   | NoCancel
 
-pub let make = (~tasks: int, ~cancels: int, ~passOn: bool): t => {
-  passOn,
+pub let make = (~tasks: int, ~cancels: int): t => {
   locked: false,
   queued: false,
   mutex: None,
@@ -145,9 +141,13 @@ pub let who = (a: action): int =>
   ) | Cancel(i) => i
   }
 
-let set = (s: t, i: int, x: task): t => {...s, tasks: s.tasks->Array.unsafeWith(i, x)}
+let set = (s: t, i: int, x: task): t => {
+  ...s,
+  tasks: s.tasks->Array.unsafeWith(i, x),
+}
 
-let move = (s: t, i: int, pc: pc): t => set(s, i, {...s.tasks->Array.unsafeGet(i), pc})
+let move = (s: t, i: int, pc: pc): t =>
+  set(s, i, {...s.tasks->Array.unsafeGet(i), pc})
 
 let at = (x: task, pc: pc): result<unit, error> =>
   if x.pc == pc { Ok(()) } else { Error(NotNow) }
@@ -223,21 +223,27 @@ pub let step = (s: t, a: action): result<t, error> => {
     // Handed over just as the cancellation came: it passes it on.
     | (Handed, false) => Ok(move(s, i, Releasing))
     | (Freed, true) => Ok(set(s, i, {...me, pc: Spinning, again: true}))
+    // Freed for it just as the cancellation came: it wakes the next waiter
+    // in its place.
     | (Freed, false) => {
       let ended = move(s, i, Ended)
-      switch (s.passOn, s.queue->Array.at(0)) {
-      | (true, Some(next)) => {
+      switch s.queue->Array.at(0) {
+      | Some(next) => {
         let queue = s.queue->Array.slice(1, s.queue->Array.length)
         let queued = if queue->Array.length == 0 { false } else { s.queued }
         Ok(
           {
-            ...set(ended, next, {...ended.tasks->Array.unsafeGet(next), turn: Freed}),
+            ...set(
+              ended,
+              next,
+              {...ended.tasks->Array.unsafeGet(next), turn: Freed},
+            ),
             queue,
             queued,
           },
         )
       }
-      | _ => Ok(ended)
+      | None => Ok(ended)
       }
     }
     // Cancelled while it waited.
