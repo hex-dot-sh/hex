@@ -14507,3 +14507,26 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Nomor:** D365–D376 dipakai branch lain atau arsip M7. (b) juga
   ditulis di D361 (g), di branch `learn`.
 - **Status:** diputuskan; dikerjakan di REL6 dan REL4.
+
+## [2026-12-24] D383. Build `--release` di-cache dan paralel (FV34, mengubah D69)
+- **Konteks:** `--release` mengompilasi seluruh program sebagai satu modul
+  LLVM, di satu thread, dan tanpa cache (D69). Situs hex.sh butuh 47,6 s
+  CPU, lawan 2,0 s untuk build debug, juga saat tidak ada yang berubah.
+- **Opsi:** (a) cache seluruh objek saja; (b) program dibagi menjadi unit
+  yang dikompilasi bersamaan dan di-cache satu per satu; (c) seperti (b)
+  dengan ThinLTO dari LLVM.
+- **Keputusan:** (b). Damaera menyetujui cache lalu paralel (2026-12-24);
+  rinciannya dari hasil ukur:
+  - Program di bawah 12.000 pernyataan IR tetap satu unit. Yang lebih
+    besar dipotong per modul Hex, dan batasnya tidak bergantung pada
+    jumlah thread, jadi binary-nya sama di setiap mesin.
+  - Tiap unit membawa salinan fungsi kecil (sampai 12 pernyataan) dari
+    unit lain untuk di-inline LLVM. Salinan sampai 40 pernyataan menambah
+    kerja LLVM 13% tanpa membuat program lebih cepat.
+  - Kunci cache adalah SHA-256 dari bitcode sebelum optimasi, prosesor
+    dan versi LLVM. File-nya `target/cache/<nama>.release`, terpisah dari
+    cache debug.
+  - Simbol fungsi memakai nomor urut di antara nama yang sama, bukan
+    indeks di program, supaya satu fungsi baru tidak mengubah semua unit.
+- **Nomor:** D378–D382 dipakai branch lain.
+- **Status:** diputuskan; dikerjakan di branch `release-units`.

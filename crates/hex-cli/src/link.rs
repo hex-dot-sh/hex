@@ -138,11 +138,11 @@ fn sdk(target: Target) -> Result<PathBuf, String> {
     }
 }
 
-/// Links the program's object with the runtime into `output` for
+/// Links the program's objects with the runtime into `output` for
 /// `target`. `natives` are static libraries from `[native]` crates (T108).
 pub(crate) fn link(
     target: Target,
-    object: &Path,
+    objects: &[PathBuf],
     runtime: &Path,
     natives: &[PathBuf],
     output: &Path,
@@ -172,7 +172,7 @@ pub(crate) fn link(
         ));
         cc.arg(format!("-L{}", sdk.join("usr/lib").display()));
     }
-    cc.arg(object);
+    cc.args(objects);
     for native in natives {
         cc.arg(native);
     }

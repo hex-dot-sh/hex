@@ -12,6 +12,7 @@
 //! or the file's, and a rebuild compiles only the functions that changed
 //! (T95, D69).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -254,14 +255,14 @@ pub(crate) fn build_named(
 }
 
 /// [`build_named`], also giving the name of each compiled function by its
-/// index, for `hex prof` (T139).
+/// symbol, for `hex prof` (T139).
 pub(crate) fn build_listed(
     path: &Path,
     opt: Opt,
     dir: &Path,
     name: &str,
     mounts: &Mounts,
-) -> Result<(PathBuf, Vec<String>), u8> {
+) -> Result<(PathBuf, HashMap<String, String>), u8> {
     named(path, opt, Target::host(), dir, name, mounts, true)
 }
 
@@ -274,7 +275,7 @@ fn named(
     name: &str,
     mounts: &Mounts,
     listed: bool,
-) -> Result<(PathBuf, Vec<String>), u8> {
+) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let package_dir = path
         .parent()
         .and_then(Path::parent)
@@ -293,7 +294,7 @@ pub(crate) fn build_into_listed(
     path: &Path,
     opt: Opt,
     dir: &Path,
-) -> Result<(PathBuf, Vec<String>), u8> {
+) -> Result<(PathBuf, HashMap<String, String>), u8> {
     compile(
         path,
         opt,
@@ -326,7 +327,7 @@ fn compile(
     mounts: &Mounts,
     natives: &[PathBuf],
     listed: bool,
-) -> Result<(PathBuf, Vec<String>), u8> {
+) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let fail = |message: String| {
         eprintln!("hex: {message}");
         FAILED
@@ -417,7 +418,7 @@ fn compile_file(
     mounts: &Mounts,
     natives: &[PathBuf],
     listed: bool,
-) -> Result<(PathBuf, Vec<String>), u8> {
+) -> Result<(PathBuf, HashMap<String, String>), u8> {
     let fail = |message: String| {
         eprintln!("hex: {message}");
         FAILED
@@ -502,10 +503,20 @@ fn compile_file(
     };
     emit_for(&program, stem, opt, target, output, root, natives).map_err(fail)?;
     let names = match listed {
-        true => program.functions.iter().map(|f| f.name.clone()).collect(),
-        false => Vec::new(),
+        true => symbols(&program, opt),
+        false => HashMap::new(),
     };
     Ok((output.to_path_buf(), names))
+}
+
+/// The name of each compiled function by its symbol, for `hex prof`.
+fn symbols(program: &hex_codegen::ir::Program, opt: Opt) -> HashMap<String, String> {
+    let symbols = match opt {
+        Opt::None => backend::symbols(program),
+        Opt::Speed => hex_codegen::units::symbols(program),
+    };
+    let names = program.functions.iter().map(|f| f.name.clone());
+    symbols.into_iter().zip(names).collect()
 }
 
 /// The compile cache that the members of a workspace share (T188, D69):
@@ -568,20 +579,34 @@ fn save_cache(cache: &Cache, path: &Path, keep_unused: bool) {
     }
 }
 
-/// The object of `program` through the cache that the workspace at `root`
-/// shares.
-fn shared_object(
-    program: &hex_codegen::ir::Program,
+/// Runs `build` with the cache of the binary `stem`, for `opt` and
+/// `target`, and keeps what it left there: a file of its own, or the one
+/// that the workspace at `root` shares.
+fn with_cache<T>(
     stem: &str,
+    opt: Opt,
     root: &Path,
     target: Target,
-) -> Result<Vec<u8>, String> {
-    let name = if target.native {
-        "workspace".to_string()
-    } else {
-        format!("workspace-{}", target.name())
-    };
+    build: impl FnOnce(&mut Cache) -> Result<T, String>,
+) -> Result<T, String> {
+    let shared = shared_root().as_deref() == Some(root);
+    let mut name = if shared { "workspace" } else { stem }.to_string();
+    if !target.native {
+        name = format!("{name}-{}", target.name());
+    }
+    // Apart from the functions of the Cranelift builds, so that neither
+    // build pushes out what the other left (D383).
+    if opt == Opt::Speed {
+        name.push_str(".release");
+    }
     let path = cache_path(root, &name);
+    if !shared {
+        let mut cache = Cache::load(&path);
+        let built = build(&mut cache)?;
+        stats(stem, opt, &cache, 0);
+        save_cache(&cache, &path, false);
+        return Ok(built);
+    }
     SHARED.with(|shared| {
         let mut shared = shared.borrow_mut();
         let shared = shared.as_mut().expect("the caller found it set");
@@ -594,13 +619,13 @@ fn shared_object(
         };
         let cache = &mut shared.caches[at].1;
         let before = cache.misses();
-        let object = backend::object_cached_on(program, stem, cache, target, threads())?;
-        stats(stem, cache, before);
-        Ok(object)
+        let built = build(cache)?;
+        stats(stem, opt, cache, before);
+        Ok(built)
     })
 }
 
-/// How many threads a debug build compiles functions on (T451): as many
+/// How many threads a build compiles on (T451, D383): as many
 /// as the machine has, or `HEX_BUILD_THREADS` when it is a number above 0.
 /// Not documented for users; the tests compare builds on one thread and
 /// on many, and a Linux machine with little memory can use fewer.
@@ -612,13 +637,14 @@ fn threads() -> usize {
 }
 
 /// With `HEX_BUILD_STATS` set, says how many functions a build compiled,
-/// which the tests of the shared cache read.
-fn stats(stem: &str, cache: &Cache, before: usize) {
+/// or how many units with `--release`, which the tests of the cache read.
+fn stats(stem: &str, opt: Opt, cache: &Cache, before: usize) {
     if std::env::var_os("HEX_BUILD_STATS").is_some() {
-        eprintln!(
-            "hex: {stem}: {} functions compiled",
-            cache.misses() - before
-        );
+        let what = match opt {
+            Opt::None => "functions",
+            Opt::Speed => "units",
+        };
+        eprintln!("hex: {stem}: {} {what} compiled", cache.misses() - before);
     }
 }
 
@@ -628,8 +654,8 @@ pub(crate) fn cache_path(root: &Path, stem: &str) -> PathBuf {
     root.join("target").join("cache").join(stem)
 }
 
-/// Compiles `program` and links it with the runtime into `output`; a
-/// Cranelift build uses the cache at the program's root, `root`.
+/// Compiles `program` and links it with the runtime into `output`, using
+/// the cache at the program's root, `root`.
 pub(crate) fn emit(
     program: &hex_codegen::ir::Program,
     stem: &str,
@@ -654,38 +680,25 @@ pub(crate) fn emit_for(
     // Find the tools and the runtime first, before compiling.
     let runtime = crate::link::runtime_lib(target)?;
     crate::link::check_linker(target)?;
-    let object = match opt {
-        Opt::None => {
-            let path = if target.native {
-                cache_path(root, stem)
-            } else {
-                cache_path(root, &format!("{stem}-{}", target.name()))
-            };
-            let object = if shared_root().as_deref() == Some(root) {
-                shared_object(program, stem, root, target)?
-            } else {
-                let mut cache = Cache::load(&path);
-                let object =
-                    backend::object_cached_on(program, stem, &mut cache, target, threads())?;
-                stats(stem, &cache, 0);
-                save_cache(&cache, &path, false);
-                object
-            };
-            object
-        }
-        Opt::Speed => release_object(program, stem, target)?,
+    let objects = match opt {
+        Opt::None => vec![with_cache(stem, opt, root, target, |cache| {
+            backend::object_cached_on(program, stem, cache, target, threads())
+        })?],
+        Opt::Speed => release_objects(program, stem, root, target)?,
     };
     let temp = cli::TempDir::new("hex-build")
         .map_err(|e| format!("cannot create a temporary directory: {}", cli::io_text(&e)))?;
-    let object_path = temp.path().join(format!("{stem}.o"));
-    std::fs::write(&object_path, object).map_err(|e| {
-        format!(
-            "cannot write `{}`: {}",
-            object_path.display(),
-            cli::io_text(&e)
-        )
-    })?;
-    crate::link::link(target, &object_path, &runtime, natives, output)
+    let mut paths = Vec::with_capacity(objects.len());
+    for (index, object) in objects.into_iter().enumerate() {
+        let path = temp.path().join(match index {
+            0 => format!("{stem}.o"),
+            _ => format!("{stem}.{index}.o"),
+        });
+        std::fs::write(&path, object)
+            .map_err(|e| format!("cannot write `{}`: {}", path.display(), cli::io_text(&e)))?;
+        paths.push(path);
+    }
+    crate::link::link(target, &paths, &runtime, natives, output)
 }
 
 /// Why `--release` fails in a `hex` built without LLVM (D60).
@@ -693,18 +706,41 @@ const NO_LLVM: &str = "`--release` builds with LLVM 19, which this `hex` was bui
      build `hex` with LLVM (`cargo build -p hex-cli --features llvm`), \
      or leave out `--release` to build with Cranelift";
 
-/// The object file for `--release`, through LLVM (T92).
+/// The object files for `--release`, through LLVM (T92, D383).
 #[cfg(feature = "llvm")]
-fn release_object(
+fn release_objects(
     program: &hex_codegen::ir::Program,
     stem: &str,
+    root: &Path,
     target: Target,
-) -> Result<Vec<u8>, String> {
-    hex_codegen::llvm::object_for(program, stem, target)
+) -> Result<Vec<Vec<u8>>, String> {
+    with_cache(stem, Opt::Speed, root, target, |cache| {
+        hex_codegen::llvm::objects_for(program, stem, target, cache, threads(), limits())
+    })
+}
+
+/// How large the units of `--release` are: the default, or from
+/// `HEX_RELEASE_UNIT` statements on. Not documented for users; the tests
+/// cut small programs with it.
+#[cfg(feature = "llvm")]
+fn limits() -> hex_codegen::units::Limits {
+    let mut limits = hex_codegen::units::Limits::default();
+    if let Some(least) = std::env::var("HEX_RELEASE_UNIT")
+        .ok()
+        .and_then(|n| n.trim().parse().ok())
+    {
+        limits.least = least;
+    }
+    limits
 }
 
 #[cfg(not(feature = "llvm"))]
-fn release_object(_: &hex_codegen::ir::Program, _: &str, _: Target) -> Result<Vec<u8>, String> {
+fn release_objects(
+    _: &hex_codegen::ir::Program,
+    _: &str,
+    _: &Path,
+    _: Target,
+) -> Result<Vec<Vec<u8>>, String> {
     Err(NO_LLVM.to_string())
 }
 

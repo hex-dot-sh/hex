@@ -267,8 +267,9 @@ fn build_and_run(dir: &Path, file: &str) -> String {
 
 #[test]
 fn rebuilds_use_the_build_cache() {
-    // T95, D69: `target/cache/<binary>` at the program's root, for
-    // Cranelift builds only.
+    // T95, D69: `target/cache/<binary>` at the program's root, and
+    // `<binary>.release` for `--release` (D383).
+    let suffix = if release() { ".release" } else { "" };
     let dir = workdir("cache");
     let greeting =
         |word: &str| format!("pub let say = (s: string) => Console.log(`{word} ${{s}}`)\n");
@@ -279,13 +280,8 @@ fn rebuilds_use_the_build_cache() {
          Greeting.say(\"cache\")\n  Ok()\n}\n",
     )
     .unwrap();
-    let cache = dir.join("target/cache/app");
+    let cache = dir.join(format!("target/cache/app{suffix}"));
     assert_eq!(build_and_run(&dir, "app.hex"), "hello cache\n");
-    if release() {
-        assert!(!dir.join("target").exists(), "`--release` keeps no cache");
-        let _ = std::fs::remove_dir_all(&dir);
-        return;
-    }
     assert!(cache.is_file(), "the first build writes the cache");
     let first = std::fs::read(dir.join("app")).unwrap();
 
@@ -319,7 +315,7 @@ fn rebuilds_use_the_build_cache() {
     .unwrap();
     let built = build_command().current_dir(&dir).output().unwrap();
     assert!(built.status.success(), "{}", text(&built).1);
-    assert!(dir.join("target/cache/cached").is_file());
+    assert!(dir.join(format!("target/cache/cached{suffix}")).is_file());
     assert!(!dir.join("src/target").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -23822,6 +23818,97 @@ fn m6_acceptance() {
     let (stdout, stderr) = text(&tested);
     assert!(tested.status.success(), "{stdout}{stderr}");
     assert!(stdout.contains("ok    web  26 tests"), "{stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_release_build_compiles_only_the_units_that_changed() {
+    // D383: `HEX_RELEASE_UNIT` cuts a small program into units. The binary
+    // is the same on one thread and on eight, and does what the program in
+    // one unit does; a build with nothing changed compiles no unit, and
+    // one with a changed module only a few.
+    if !cfg!(feature = "llvm") {
+        return;
+    }
+    runtime();
+    let dir = workdir("release-units");
+    let module = |n: usize, word: &str| {
+        format!(
+            "let words: array<string> = [\"{word} module\", \"number {n} of all\"]\n\
+             type shape = Circle(int) | Named({{label: string, sides: int}})\n\
+             let small = (x: int): int => x * {n} + 1\n\
+             let rec down = (x: int, acc: int): int => if x == 0 {{ acc }} else {{ down(x - 1, acc + small(x)) }}\n\
+             let show = (s: shape): string => switch s {{\n  \
+             | Circle(r) => `circle ${{r}}`\n  | Named({{label, sides}}) => `${{label}} ${{sides}}`\n}}\n\
+             pub let run = (x: int): string => {{\n  \
+             let shapes = [Circle(x), Named({{label: \"a long label {n}\", sides: down(x, 0)}})]\n  \
+             shapes->Array.map(show)->Array.concat(words)->Array.join(\", \")\n}}\n"
+        )
+    };
+    for n in 0..8 {
+        std::fs::write(dir.join(format!("part{n}.hex")), module(n, "first")).unwrap();
+    }
+    let calls: String = (0..8)
+        .map(|n| format!("  Console.log(Part{n}.run({n} + 3))\n"))
+        .collect();
+    std::fs::write(
+        dir.join("app.hex"),
+        format!("pub let main = (_args: array<string>): result<unit, Error.t> => {{\n{calls}  Ok()\n}}\n"),
+    )
+    .unwrap();
+    let build = |least: &str, threads: &str| -> (usize, Vec<u8>, String) {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .args(["build", "--release", "app.hex"])
+            .current_dir(&dir)
+            .env("HEX_RELEASE_UNIT", least)
+            .env("HEX_BUILD_THREADS", threads)
+            .env("HEX_BUILD_STATS", "1")
+            .output()
+            .unwrap();
+        let (_, stderr) = text(&built);
+        assert!(built.status.success(), "{stderr}");
+        let compiled = (stderr.lines())
+            .find_map(|line| {
+                line.strip_prefix("hex: app: ")?
+                    .strip_suffix(" units compiled")
+            })
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("no statistics:\n{stderr}"));
+        let ran = Command::new(dir.join("app"))
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{}", text(&ran).1);
+        (
+            compiled,
+            std::fs::read(dir.join("app")).unwrap(),
+            text(&ran).0,
+        )
+    };
+    let (one, _, expected) = build("1000000", "0");
+    assert_eq!(one, 1);
+    assert!(expected.contains("a long label 7"), "{expected}");
+
+    let _ = std::fs::remove_dir_all(dir.join("target"));
+    let (all, alone, printed) = build("40", "1");
+    assert!(all > 8, "{all} units");
+    assert_eq!(printed, expected);
+    let _ = std::fs::remove_dir_all(dir.join("target"));
+    let (again, many, _) = build("40", "8");
+    assert_eq!(again, all);
+    assert!(alone == many, "the binary depends on the number of threads");
+
+    let (none, cached, _) = build("40", "0");
+    assert_eq!(none, 0);
+    assert!(cached == many, "the binary from the cache is another one");
+
+    std::fs::write(dir.join("part3.hex"), module(3, "changed")).unwrap();
+    let (few, _, printed) = build("40", "0");
+    assert!(few > 0 && few <= 4, "{few} of {all} units");
+    assert!(
+        printed.contains("changed module, number 3 of all"),
+        "{printed}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

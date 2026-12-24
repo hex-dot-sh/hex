@@ -26,9 +26,11 @@
 //! registers; a `bool` is an `i8`, as in the Cranelift backend.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hex_runtime::object::{HEADER_SIZE, SHARED, STATIC_RC};
 use hex_runtime::task;
+use sha2::{Digest, Sha256};
 
 /// The alignment of every compiled function: a cache line of 64 bytes
 /// (T201). With the default of 4, where a function's loops fall in a
@@ -53,14 +55,20 @@ use inkwell::values::{
     PointerValue, ValueKind,
 };
 use inkwell::{
-    AddressSpace, AtomicOrdering, AtomicRMWBinOp, FloatPredicate, IntPredicate, OptimizationLevel,
+    AddressSpace, AtomicOrdering, AtomicRMWBinOp, FloatPredicate, GlobalVisibility, IntPredicate,
+    OptimizationLevel,
 };
 
+use cranelift_codegen::incremental_cache::CacheKvStore;
+
 use crate::backend::{element_size, table_bytes};
+use crate::cache::{Cache, Lookup, Taken};
 use crate::ir::{
-    Alloc, ArithOp, Charge, CmpOp, Const, Conv, GlobalId, Location, Program, Stmt, Ty, Value, VarId,
+    Alloc, ArithOp, Charge, CmpOp, Const, Conv, FuncId, GlobalId, Location, Program, Stmt, StrId,
+    TableId, Ty, Value, VarId,
 };
 use crate::target::{Arch, Os, Target as HexTarget};
+use crate::units::{plain_name, Limits, Units};
 
 /// Where the tag and the fields of a variant object are.
 const TAG_OFFSET: u64 = HEADER_SIZE as u64;
@@ -106,8 +114,137 @@ pub fn object(program: &Program, name: &str) -> Result<Vec<u8>> {
 /// or the baseline of another (T141).
 pub fn object_for(program: &Program, name: &str, goal: HexTarget) -> Result<Vec<u8>> {
     let context = Context::create();
-    let (gen, machine) = module(&context, program, name, goal)?;
-    optimize(&gen, &machine)?;
+    let cpu = Cpu::of(goal);
+    let (gen, machine) = module(&context, program, name, &cpu, &Units::whole(program), 0)?;
+    compile(&gen, &machine)
+}
+
+/// The object files that `program` is compiled in, one for each of its
+/// [`crate::units`] (D383), on as many as `threads` threads, or as the
+/// machine has when that is 0. A unit whose module is as it was in the
+/// last build comes from `cache`. The objects do not depend on the number
+/// of threads, and are in the order of the units.
+pub fn objects_for(
+    program: &Program,
+    name: &str,
+    goal: HexTarget,
+    cache: &mut Cache,
+    threads: usize,
+    limits: Limits,
+) -> Result<Vec<Vec<u8>>> {
+    let units = Units::of(program, limits);
+    // Here, before the threads: LLVM's list of targets has no lock.
+    let cpu = Cpu::of(goal);
+    let count = units.units.len();
+    let threads = match threads {
+        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        n => n,
+    };
+    let next = AtomicUsize::new(0);
+    let old = cache.old();
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let unit = next.fetch_add(1, Ordering::Relaxed);
+            if unit >= count {
+                return done;
+            }
+            done.push((unit, unit_object(program, name, &cpu, &units, unit, old)));
+        }
+    };
+    let mut results: Vec<Option<_>> = Vec::new();
+    results.resize_with(count, || None);
+    std::thread::scope(|scope| -> Result<()> {
+        if threads.min(count) == 1 {
+            // This thread has the stack that `hex` gave it.
+            for (unit, result) in work() {
+                results[unit] = Some(result);
+            }
+            return Ok(());
+        }
+        let start = |stack: usize| {
+            std::thread::Builder::new()
+                .name("hex-release".to_string())
+                .stack_size(stack)
+                .spawn_scoped(scope, work)
+        };
+        let workers: Vec<_> = (0..threads.min(count))
+            .map(|_| {
+                start(WORKER_STACK)
+                    .or_else(|_| start(WORKER_STACK / 4))
+                    .or_else(|_| start(WORKER_STACK / 16))
+                    .map_err(|e| format!("cannot start a thread to compile on: {e}"))
+            })
+            .collect::<Result<_>>()?;
+        for worker in workers {
+            match worker.join() {
+                Ok(done) => {
+                    for (unit, result) in done {
+                        results[unit] = Some(result);
+                    }
+                }
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        Ok(())
+    })?;
+    let mut objects = Vec::with_capacity(count);
+    for result in results {
+        let (object, taken) = result.expect("a thread took every unit")?;
+        cache.record(taken);
+        objects.push(object);
+    }
+    Ok(objects)
+}
+
+/// The stack of a thread that compiles units: as much as `hex` itself
+/// runs on, since this backend and LLVM's passes recurse as deep as the
+/// code they work on, and a chain of 10,000 `else if` is that deep (B4,
+/// D240). Only what is used is ever real memory.
+const WORKER_STACK: usize = 1 << 30;
+
+/// What the key of a unit in the cache starts with. A change to how a
+/// module is compiled, which its text does not show, needs a new number.
+const COMPILED_AS: &str = "release 1 default<O2>";
+
+/// The object of one unit, from the cache when it has it. The key is the
+/// hash of all that the object is made from: the module as this backend
+/// writes it, before LLVM optimizes it, the processor, and LLVM's version.
+fn unit_object(
+    program: &Program,
+    name: &str,
+    cpu: &Cpu,
+    units: &Units,
+    unit: usize,
+    old: &HashMap<[u8; 32], Vec<u8>>,
+) -> Result<(Vec<u8>, Taken)> {
+    let context = Context::create();
+    let (gen, machine) = module(&context, program, name, cpu, units, unit)?;
+    let mut hash = Sha256::new();
+    let llvm = format!("{:?}", inkwell::support::get_llvm_version());
+    for part in [COMPILED_AS, &llvm, &cpu.name, &cpu.features] {
+        hash.update((part.len() as u64).to_le_bytes());
+        hash.update(part);
+    }
+    // The target's triple is in the module.
+    hash.update(gen.module.write_bitcode_to_memory().as_slice());
+    let key: [u8; 32] = hash.finalize().into();
+    let mut lookup = Lookup::new(old);
+    let found = lookup.get(&key).map(|object| object.into_owned());
+    let object = match found {
+        Some(object) => object,
+        None => {
+            let object = compile(&gen, &machine)?;
+            lookup.insert(&key, object.clone());
+            object
+        }
+    };
+    Ok((object, lookup.taken()))
+}
+
+/// Optimizes the module and compiles it to an object file.
+fn compile(gen: &Gen, machine: &TargetMachine) -> Result<Vec<u8>> {
+    optimize(gen, machine)?;
     let buffer = machine
         .write_to_memory_buffer(&gen.module, FileType::Object)
         .map_err(|e| e.to_string())?;
@@ -118,7 +255,14 @@ pub fn object_for(program: &Program, name: &str, goal: HexTarget) -> Result<Vec<
 /// before LLVM optimizes it: for tests of what is written.
 pub fn ir(program: &Program, name: &str) -> Result<String> {
     let context = Context::create();
-    let (gen, _) = module(&context, program, name, HexTarget::host())?;
+    let (gen, _) = module(
+        &context,
+        program,
+        name,
+        &Cpu::of(HexTarget::host()),
+        &Units::whole(program),
+        0,
+    )?;
     Ok(gen.module.print_to_string().to_string())
 }
 
@@ -126,7 +270,14 @@ pub fn ir(program: &Program, name: &str) -> Result<String> {
 /// `--release` does: for tests of what LLVM makes of what is written.
 pub fn optimized_ir(program: &Program, name: &str) -> Result<String> {
     let context = Context::create();
-    let (gen, machine) = module(&context, program, name, HexTarget::host())?;
+    let (gen, machine) = module(
+        &context,
+        program,
+        name,
+        &Cpu::of(HexTarget::host()),
+        &Units::whole(program),
+        0,
+    )?;
     optimize(&gen, &machine)?;
     Ok(gen.module.print_to_string().to_string())
 }
@@ -138,37 +289,57 @@ fn optimize(gen: &Gen, machine: &TargetMachine) -> Result<()> {
         .map_err(|e| e.to_string())
 }
 
-/// The module of `program` for `goal`, verified, and the machine to
-/// compile it for.
+/// The processor a program is compiled for, as LLVM names it.
+struct Cpu {
+    goal: HexTarget,
+    triple: String,
+    name: String,
+    features: String,
+}
+
+impl Cpu {
+    fn of(goal: HexTarget) -> Cpu {
+        if goal.native {
+            // It fails only in an LLVM without this machine's processor,
+            // which `Target::from_triple` then says.
+            let _ = Target::initialize_native(&InitializationConfig::default());
+            let text = |s: &std::ffi::CStr, or: &str| s.to_str().unwrap_or(or).to_string();
+            Cpu {
+                goal,
+                triple: text(TargetMachine::get_default_triple().as_str(), ""),
+                name: text(&TargetMachine::get_host_cpu_name(), "generic"),
+                features: text(&TargetMachine::get_host_cpu_features(), ""),
+            }
+        } else {
+            Target::initialize_all(&InitializationConfig::default());
+            Cpu {
+                goal,
+                triple: goal.llvm_triple().to_string(),
+                name: "generic".to_string(),
+                features: String::new(),
+            }
+        }
+    }
+}
+
+/// The module of unit `unit` of `program` for `cpu`, verified, and the
+/// machine to compile it for.
 fn module<'ctx>(
     context: &'ctx Context,
     program: &Program,
     name: &str,
-    goal: HexTarget,
+    cpu: &Cpu,
+    units: &Units,
+    unit: usize,
 ) -> Result<(Gen<'ctx>, TargetMachine)> {
-    let (triple, cpu, features) = if goal.native {
-        Target::initialize_native(&InitializationConfig::default())?;
-        let cpu = TargetMachine::get_host_cpu_name();
-        let features = TargetMachine::get_host_cpu_features();
-        (
-            TargetMachine::get_default_triple(),
-            cpu.to_str().unwrap_or("generic").to_string(),
-            features.to_str().unwrap_or("").to_string(),
-        )
-    } else {
-        Target::initialize_all(&InitializationConfig::default());
-        (
-            TargetTriple::create(goal.llvm_triple()),
-            "generic".to_string(),
-            String::new(),
-        )
-    };
+    let goal = cpu.goal;
+    let triple = TargetTriple::create(&cpu.triple);
     let target = Target::from_triple(&triple).map_err(|e| e.to_string())?;
     let machine = target
         .create_target_machine(
             &triple,
-            &cpu,
-            &features,
+            &cpu.name,
+            &cpu.features,
             OptimizationLevel::Aggressive,
             RelocMode::PIC,
             CodeModel::Default,
@@ -180,8 +351,8 @@ fn module<'ctx>(
     let mut gen = Gen {
         context,
         module,
-        functions: Vec::new(),
-        strings: Vec::new(),
+        functions: vec![None; program.functions.len()],
+        strings: HashMap::new(),
         globals: Vec::new(),
         runtime: HashMap::new(),
         bytes: HashMap::new(),
@@ -189,26 +360,35 @@ fn module<'ctx>(
         personality: None,
         stats: None,
         cover: None,
-        tables: Vec::new(),
+        tables: HashMap::new(),
         section: section(goal.os),
         arch: goal.arch,
     };
-    gen.declare(program);
-    for (index, function) in program.functions.iter().enumerate() {
-        gen.define(program, index)
-            .map_err(|e| format!("cannot compile `{}`: {e}", function.name))?;
+    gen.declare(program, units, unit);
+    let part = &units.units[unit];
+    // In the order of the program, whichever are copies.
+    let mut defined: Vec<usize> = part.owned.iter().chain(&part.copies).copied().collect();
+    defined.sort_unstable();
+    for index in defined {
+        gen.define(program, units, index)
+            .map_err(|e| format!("cannot compile `{}`: {e}", program.functions[index].name))?;
     }
-    let table = gen.code_table();
-    let exported = |symbol| {
-        program
-            .functions
-            .iter()
-            .position(|f| f.export == Some(symbol))
-    };
-    if let (Some(entry), Some(release)) = (exported("hex_main"), exported("hex_release_globals")) {
-        gen.c_main(entry, release, table)?;
+    if unit == units.main {
+        let table = gen.code_table();
+        let exported = |symbol| {
+            (program.functions.iter())
+                .position(|f| f.export == Some(symbol))
+                .map(|index| FuncId(index as u32))
+        };
+        if let (Some(entry), Some(release)) =
+            (exported("hex_main"), exported("hex_release_globals"))
+        {
+            let entry = gen.function(program, units, entry);
+            let release = gen.function(program, units, release);
+            gen.c_main(entry, release, table)?;
+        }
     }
-    gen.keep_tail_returns(program);
+    gen.keep_tail_returns(program, units, unit);
     gen.module.verify().map_err(|e| e.to_string())?;
     Ok((gen, machine))
 }
@@ -216,10 +396,10 @@ fn module<'ctx>(
 struct Gen<'ctx> {
     context: &'ctx Context,
     module: Module<'ctx>,
-    /// The LLVM function of each IR function.
-    functions: Vec<FunctionValue<'ctx>>,
-    /// The static object of each string literal.
-    strings: Vec<GlobalValue<'ctx>>,
+    /// The LLVM function of each IR function the unit has or refers to.
+    functions: Vec<Option<FunctionValue<'ctx>>>,
+    /// The static object of each string literal used so far.
+    strings: HashMap<StrId, GlobalValue<'ctx>>,
     /// The storage of each top-level value; `None` for a `unit`.
     globals: Vec<Option<GlobalValue<'ctx>>>,
     /// The runtime functions declared so far, by symbol.
@@ -234,8 +414,8 @@ struct Gen<'ctx> {
     stats: Option<GlobalValue<'ctx>>,
     /// The coverage counters of `hex test -cover` (T164), if any.
     cover: Option<GlobalValue<'ctx>>,
-    /// The read-only data of each table of constants (T256).
-    tables: Vec<GlobalValue<'ctx>>,
+    /// The read-only data of each table of constants (T256) used so far.
+    tables: HashMap<TableId, GlobalValue<'ctx>>,
     /// The section of the Hex code and its ends, for the target's OS.
     section: (&'static str, &'static str, &'static str),
     arch: Arch,
@@ -248,11 +428,17 @@ impl<'ctx> Gen<'ctx> {
     /// call then no longer matches (D309). A function with parts and a
     /// tail call is listed in `llvm.compiler.used`, a use that is not a
     /// call, so the pass leaves it as it is; it stays internal.
-    fn keep_tail_returns(&mut self, program: &Program) {
+    /// One that other units call keeps its type anyway.
+    fn keep_tail_returns(&mut self, program: &Program, units: &Units, unit: usize) {
         let ptr = self.context.ptr_type(AddressSpace::default());
-        let kept: Vec<_> = (program.functions.iter().enumerate())
-            .filter(|(_, f)| f.conv == Conv::Hex && !f.parts.is_empty() && tail_calls(&f.body))
-            .map(|(i, _)| self.functions[i].as_global_value().as_pointer_value())
+        let kept: Vec<_> = (units.units[unit].owned.iter())
+            .filter(|&&i| {
+                let f = &program.functions[i];
+                let split = f.conv == Conv::Hex && !f.parts.is_empty();
+                split && !units.shared[i] && tail_calls(&f.body)
+            })
+            .filter_map(|&i| self.functions[i])
+            .map(|f| f.as_global_value().as_pointer_value())
             .collect();
         if kept.is_empty() {
             return;
@@ -372,79 +558,127 @@ impl<'ctx> Gen<'ctx> {
         f.add_attribute(at, self.enum_attribute("noundef"));
     }
 
-    /// Declares every function, string literal and top-level value, so any
-    /// of them can be referred to.
-    fn declare(&mut self, program: &Program) {
-        for (index, function) in program.functions.iter().enumerate() {
-            let params: Vec<Ty> = function
-                .params
-                .iter()
-                .map(|p| function.vars[p.0 as usize])
-                .collect();
-            let fn_type = self.fn_type_parts(&params, function.ret, &function.parts);
-            let (name, linkage) = match function.export {
-                Some(symbol) => (symbol.to_string(), Linkage::External),
-                None => (symbol_name(index, &function.name), Linkage::Internal),
+    /// Declares the functions that unit `unit` has, in their order, and the
+    /// top-level values. What else it refers to is declared where it is
+    /// first used, so that the module holds nothing of the rest.
+    fn declare(&mut self, program: &Program, units: &Units, unit: usize) {
+        for &index in &units.units[unit].owned {
+            let linkage = match program.functions[index].export {
+                Some(_) => Linkage::External,
+                None if units.shared[index] => Linkage::External,
+                None => Linkage::Internal,
             };
-            let value = self.module.add_function(&name, fn_type, Some(linkage));
-            value.as_global_value().set_alignment(FUNCTION_ALIGN);
-            if function.conv == Conv::Hex {
-                value.set_call_conventions(TAILCC);
-                // Only these: what the runtime calls takes what the
-                // runtime gives it.
-                let objects = (params.iter())
-                    .filter(|ty| self.ty(**ty).is_some())
-                    .enumerate()
-                    .filter(|(_, ty)| **ty == Ty::Obj);
-                for (index, _) in objects {
-                    self.object_attributes(value, AttributeLoc::Param(index as u32));
-                }
-                if function.ret == Ty::Obj {
-                    self.object_attributes(value, AttributeLoc::Return);
-                }
-            }
-            value.add_attribute(
-                AttributeLoc::Function,
-                self.string_attribute("frame-pointer", "all"),
-            );
-            // Unwind tables, which the system's unwinder reads (D68).
-            let uwtable = Attribute::get_named_enum_kind_id("uwtable");
-            value.add_attribute(
-                AttributeLoc::Function,
-                self.context.create_enum_attribute(uwtable, 2),
-            );
-            // Through LLVM itself: inkwell, on a macOS host, would write an
-            // ELF section name as a Mach-O one (`,hex_code`; T141).
-            let name = std::ffi::CString::new(self.section.0).expect("no NUL");
-            // SAFETY: a function of this module, and a C string that lives
-            // through the call, which LLVM copies.
-            unsafe {
-                inkwell::llvm_sys::core::LLVMSetSection(
-                    inkwell::values::AsValueRef::as_value_ref(&value),
-                    name.as_ptr(),
-                )
-            };
-            self.functions.push(value);
+            self.declare_function(program, units, index, linkage);
         }
-        for (index, text) in program.strings.iter().enumerate() {
-            let mut bytes = Vec::with_capacity(HEADER_SIZE + 8 + text.len());
-            bytes.extend_from_slice(&STATIC_RC.to_le_bytes());
-            // A static object is never freed, so its size and drop function
-            // are never read.
-            bytes.extend_from_slice(&0u64.to_le_bytes());
-            bytes.extend_from_slice(&0u64.to_le_bytes());
-            bytes.extend_from_slice(&(text.len() as u64).to_le_bytes());
-            bytes.extend_from_slice(text);
-            let global = self.constant_bytes(&format!("hx_str{index}"), &bytes, 8);
-            self.strings.push(global);
+        for &index in &units.units[unit].copies {
+            self.declare_function(program, units, index, Linkage::AvailableExternally);
         }
-        for (index, table) in program.tables.iter().enumerate() {
-            let name = format!("hx_table{index}");
-            let (bytes, strings) = table_bytes(program, table);
-            if strings.is_empty() {
-                self.tables.push(self.constant_bytes(&name, &bytes, 8));
-                continue;
+        self.declare_globals(program, units, unit);
+    }
+
+    /// The LLVM function of `id`, declared the first time when another
+    /// unit has it.
+    fn function(&mut self, program: &Program, units: &Units, id: FuncId) -> FunctionValue<'ctx> {
+        let index = id.0 as usize;
+        match self.functions[index] {
+            Some(f) => f,
+            None => self.declare_function(program, units, index, Linkage::External),
+        }
+    }
+
+    fn declare_function(
+        &mut self,
+        program: &Program,
+        units: &Units,
+        index: usize,
+        linkage: Linkage,
+    ) -> FunctionValue<'ctx> {
+        let function = &program.functions[index];
+        let params: Vec<Ty> = function
+            .params
+            .iter()
+            .map(|p| function.vars[p.0 as usize])
+            .collect();
+        let fn_type = self.fn_type_parts(&params, function.ret, &function.parts);
+        let name = &units.symbols[index];
+        let value = self.module.add_function(name, fn_type, Some(linkage));
+        value.as_global_value().set_alignment(FUNCTION_ALIGN);
+        if function.export.is_none() && linkage != Linkage::Internal {
+            // Only the program's own units see it.
+            value
+                .as_global_value()
+                .set_visibility(GlobalVisibility::Hidden);
+        }
+        if function.conv == Conv::Hex {
+            value.set_call_conventions(TAILCC);
+            // Only these: what the runtime calls takes what the
+            // runtime gives it.
+            let objects = (params.iter())
+                .filter(|ty| self.ty(**ty).is_some())
+                .enumerate()
+                .filter(|(_, ty)| **ty == Ty::Obj);
+            for (index, _) in objects {
+                self.object_attributes(value, AttributeLoc::Param(index as u32));
             }
+            if function.ret == Ty::Obj {
+                self.object_attributes(value, AttributeLoc::Return);
+            }
+        }
+        value.add_attribute(
+            AttributeLoc::Function,
+            self.string_attribute("frame-pointer", "all"),
+        );
+        // Unwind tables, which the system's unwinder reads (D68).
+        let uwtable = Attribute::get_named_enum_kind_id("uwtable");
+        value.add_attribute(
+            AttributeLoc::Function,
+            self.context.create_enum_attribute(uwtable, 2),
+        );
+        // Through LLVM itself: inkwell, on a macOS host, would write an
+        // ELF section name as a Mach-O one (`,hex_code`; T141).
+        let name = std::ffi::CString::new(self.section.0).expect("no NUL");
+        // SAFETY: a function of this module, and a C string that lives
+        // through the call, which LLVM copies.
+        unsafe {
+            inkwell::llvm_sys::core::LLVMSetSection(
+                inkwell::values::AsValueRef::as_value_ref(&value),
+                name.as_ptr(),
+            )
+        };
+        self.functions[index] = Some(value);
+        value
+    }
+
+    /// The static object of string literal `id`, defined the first time.
+    fn string(&mut self, program: &Program, id: StrId) -> PointerValue<'ctx> {
+        if let Some(global) = self.strings.get(&id) {
+            return global.as_pointer_value();
+        }
+        let text = &program.strings[id.0 as usize];
+        let mut bytes = Vec::with_capacity(HEADER_SIZE + 8 + text.len());
+        bytes.extend_from_slice(&STATIC_RC.to_le_bytes());
+        // A static object is never freed, so its size and drop function
+        // are never read.
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&(text.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(text);
+        let name = format!("hx_str{}", self.strings.len());
+        let global = self.constant_bytes(&name, &bytes, 8);
+        self.strings.insert(id, global);
+        global.as_pointer_value()
+    }
+
+    /// The read-only data of table `id`, defined the first time.
+    fn table(&mut self, program: &Program, id: TableId) -> PointerValue<'ctx> {
+        if let Some(global) = self.tables.get(&id) {
+            return global.as_pointer_value();
+        }
+        let name = format!("hx_table{}", self.tables.len());
+        let (bytes, strings) = table_bytes(program, &program.tables[id.0 as usize]);
+        let global = if strings.is_empty() {
+            self.constant_bytes(&name, &bytes, 8)
+        } else {
             // Objects, some of them strings of their own: an array of
             // pointers, the other ones values (D131, D132).
             let ptr = self.context.ptr_type(AddressSpace::default());
@@ -452,7 +686,7 @@ impl<'ctx> Gen<'ctx> {
             let words: Vec<_> = (bytes.as_chunks::<8>().0.iter())
                 .enumerate()
                 .map(|(i, word)| match strings.next_if(|(at, _)| *at == 8 * i) {
-                    Some((_, id)) => self.strings[id.0 as usize].as_pointer_value(),
+                    Some((_, id)) => self.string(program, id),
                     None => {
                         let word = u64::from_le_bytes(*word);
                         self.i64().const_int(word, false).const_to_pointer(ptr)
@@ -465,31 +699,48 @@ impl<'ctx> Gen<'ctx> {
             global.set_constant(true);
             global.set_linkage(Linkage::Private);
             global.set_alignment(8);
-            self.tables.push(global);
-        }
-        for (index, (name, ty)) in program.globals.iter().enumerate() {
+            global
+        };
+        self.tables.insert(id, global);
+        global.as_pointer_value()
+    }
+
+    /// Declares the storage of the top-level values and of the coverage
+    /// counters: the main unit has it, and the others refer to it.
+    fn declare_globals(&mut self, program: &Program, units: &Units, unit: usize) {
+        let alone = units.units.len() == 1;
+        let place = |global: GlobalValue<'ctx>, zero: inkwell::values::ArrayValue<'ctx>| {
+            if unit == units.main {
+                global.set_initializer(&zero);
+            }
+            if alone {
+                global.set_linkage(Linkage::Internal);
+            } else {
+                global.set_linkage(Linkage::External);
+                global.set_visibility(GlobalVisibility::Hidden);
+            }
+        };
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        for (name, ty) in &program.globals {
             if *ty == Ty::Unit {
                 self.globals.push(None);
                 continue;
             }
-            let clean: String = name
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                .collect();
+            // Numbered among those of its name, as a function's symbol is.
+            let clean = plain_name(name);
+            let n = seen.entry(clean.clone()).or_default();
+            let symbol = format!("hg{n}_{clean}");
+            *n += 1;
             let storage = self.context.i8_type().array_type(16);
-            let global = self
-                .module
-                .add_global(storage, None, &format!("hg{index}_{clean}"));
-            global.set_initializer(&storage.const_zero());
-            global.set_linkage(Linkage::Internal);
+            let global = self.module.add_global(storage, None, &symbol);
+            place(global, storage.const_zero());
             global.set_alignment(16);
             self.globals.push(Some(global));
         }
         if let Some(cover) = program.cover {
             let storage = self.context.i32_type().array_type(cover.counters.max(1));
             let global = self.module.add_global(storage, None, "hx_cover");
-            global.set_initializer(&storage.const_zero());
-            global.set_linkage(Linkage::Internal);
+            place(global, storage.const_zero());
             global.set_alignment(8);
             self.cover = Some(global);
         }
@@ -640,7 +891,12 @@ impl<'ctx> Gen<'ctx> {
 
     /// The C `main`: `hex_start(argc, argv, hex_main, hex_release_globals,
     /// hex_code_table)`, which runs the program (see `hex-runtime`).
-    fn c_main(&mut self, entry: usize, release: usize, table: GlobalValue<'ctx>) -> Result<()> {
+    fn c_main(
+        &mut self,
+        entry: FunctionValue<'ctx>,
+        release: FunctionValue<'ctx>,
+        table: GlobalValue<'ctx>,
+    ) -> Result<()> {
         let i32_ = self.context.i32_type();
         let ptr = self.ptr();
         let main = self.module.add_function(
@@ -660,8 +916,8 @@ impl<'ctx> Gen<'ctx> {
         builder.position_at_end(self.context.append_basic_block(main, "entry"));
         let argc = main.get_nth_param(0).expect("argc");
         let argv = main.get_nth_param(1).expect("argv");
-        let hex_main = self.functions[entry].as_global_value().as_pointer_value();
-        let release = self.functions[release].as_global_value().as_pointer_value();
+        let hex_main = entry.as_global_value().as_pointer_value();
+        let release = release.as_global_value().as_pointer_value();
         let status = builder
             .build_call(
                 start,
@@ -682,11 +938,11 @@ impl<'ctx> Gen<'ctx> {
         Ok(())
     }
 
-    fn define(&mut self, program: &Program, index: usize) -> Result<()> {
+    fn define(&mut self, program: &Program, units: &Units, index: usize) -> Result<()> {
         // Each `for` loop as its two loops (T197).
         let split = crate::chunks::split(&program.functions[index]);
         let function = split.as_ref().unwrap_or(&program.functions[index]);
-        let value = self.functions[index];
+        let value = self.functions[index].expect("a function of the unit");
         let builder = self.context.create_builder();
         let entry = self.context.append_basic_block(value, "entry");
         builder.position_at_end(entry);
@@ -712,6 +968,7 @@ impl<'ctx> Gen<'ctx> {
             gen: self,
             builder,
             program,
+            units,
             function,
             value,
             vars,
@@ -766,6 +1023,7 @@ struct Emit<'a, 'ctx> {
     gen: &'a mut Gen<'ctx>,
     builder: Builder<'ctx>,
     program: &'a Program,
+    units: &'a Units,
     function: &'a crate::ir::Function,
     value: FunctionValue<'ctx>,
     /// The slot of each IR variable, with its type; `None` for `unit`.
@@ -1360,7 +1618,7 @@ impl<'ctx> Emit<'_, 'ctx> {
         callee: crate::ir::FuncId,
         args: &[VarId],
     ) -> Result<CallSiteValue<'ctx>> {
-        let f = self.gen.functions[callee.0 as usize];
+        let f = self.gen.function(self.program, self.units, callee);
         let mut values = Vec::new();
         for a in args {
             if let Some(v) = self.get(*a)? {
@@ -1954,7 +2212,7 @@ impl<'ctx> Emit<'_, 'ctx> {
                             let word = self.gen.i64().const_int(word, false);
                             Some(word.const_to_pointer(t.into_pointer_type()).into())
                         }
-                        None => Some(self.gen.strings[id.0 as usize].as_pointer_value().into()),
+                        None => Some(self.gen.string(self.program, *id).into()),
                     }
                 }
             },
@@ -1962,16 +2220,15 @@ impl<'ctx> Emit<'_, 'ctx> {
                 let call = self.closure_call(*closure, args, ty)?;
                 basic(call.try_as_basic_value())
             }
-            Value::Table(id) => Some(
-                self.builder
-                    .build_ptr_to_int(
-                        self.gen.tables[id.0 as usize].as_pointer_value(),
-                        self.gen.i64(),
-                        "",
-                    )
-                    .map_err(err)?
-                    .into(),
-            ),
+            Value::Table(id) => {
+                let table = self.gen.table(self.program, *id);
+                Some(
+                    self.builder
+                        .build_ptr_to_int(table, self.gen.i64(), "")
+                        .map_err(err)?
+                        .into(),
+                )
+            }
             Value::CoverCounters => Some(
                 self.builder
                     .build_ptr_to_int(self.cover_counters(), self.gen.i64(), "")
@@ -1986,7 +2243,9 @@ impl<'ctx> Emit<'_, 'ctx> {
                 Some(self.builder.build_load(t, at, "").map_err(err)?)
             }
             Value::FuncAddr(id) => {
-                let f = self.gen.functions[id.0 as usize]
+                let f = self
+                    .gen
+                    .function(self.program, self.units, *id)
                     .as_global_value()
                     .as_pointer_value();
                 Some(
@@ -2390,7 +2649,9 @@ impl<'ctx> Emit<'_, 'ctx> {
         let bytes = FIELDS_OFFSET + tys.iter().map(|t| slot(*t)).sum::<u64>();
         let size = self.i64(bytes);
         let drop = match drop {
-            Some(id) => self.gen.functions[id.0 as usize]
+            Some(id) => self
+                .gen
+                .function(self.program, self.units, id)
                 .as_global_value()
                 .as_pointer_value(),
             None => self.gen.ptr().const_null(),
@@ -2576,15 +2837,6 @@ impl<'ctx> Emit<'_, 'ctx> {
 fn min_words(bits: u32) -> [u64; 2] {
     let min = i128::MIN >> (128 - bits);
     [min as u64, (min >> 64) as u64]
-}
-
-/// A local symbol for the IR function `index`: letters, digits and `_`.
-fn symbol_name(index: usize, name: &str) -> String {
-    let clean: String = name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    format!("hx{index}_{clean}")
 }
 
 /// Whether `stmts` hold a call that [`crate::ir::tail_return`] makes a

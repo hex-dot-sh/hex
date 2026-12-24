@@ -2131,9 +2131,15 @@ fn float_compare(b: &mut FunctionBuilder, op: CmpOp, x: ClifValue, y: ClifValue)
 
 /// A local symbol for the IR function `index`: letters, digits and `_`.
 fn symbol_name(index: usize, name: &str) -> String {
-    let clean: String = name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    format!("hx{index}_{clean}")
+    format!("hx{index}_{}", crate::units::plain_name(name))
+}
+
+/// The symbol of each function of `program` in a Cranelift build.
+pub fn symbols(program: &Program) -> Vec<String> {
+    (program.functions.iter().enumerate())
+        .map(|(index, function)| match function.export {
+            Some(symbol) => symbol.to_string(),
+            None => symbol_name(index, &function.name),
+        })
+        .collect()
 }
