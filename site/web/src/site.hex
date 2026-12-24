@@ -223,15 +223,31 @@ pub let preloaded = (
   )
 }
 
+/** How many programs one address may run in a minute (DEP3). */
+pub let runsAMinute = 20
+
+// The address of the reader. Fly.io's proxy writes this header itself, over
+// one that the reader sends. The host's own check of /health has none.
+let visitor = (req: Http.request): string =>
+  Http.Request.headers(req)->Http.Headers.get("fly-client-ip")->Option.getOr("")
+
 /**
 The router of `web --only-run`: `POST /run`, for the pages of
 `Service.origin()`, and `/health`. It has no pages, so what a program does to
-this server does not reach them.
+this server does not reach them. An address may run `runsAMinute` programs a
+minute.
 */
 pub let runRouter = (): Http.router<string> =>
   Http.router()
   ->Http.use(
     Http.Middleware.cors(~origins=[Service.origin()], ~methods=["POST"]),
+  )
+  ->Http.use(
+    Http.Middleware.rateLimit(
+      ~limit=runsAMinute,
+      ~window=Duration.seconds(60),
+      ~key=visitor,
+    ),
   )
   ->Http.post(Http.href(Routes.Run), Play.answer)
   ->Http.get(healthPath, health)

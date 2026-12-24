@@ -349,6 +349,14 @@
       body: JSON.stringify({ mode: mode, files: filesOf(figure) }),
     })
       .then(function (response) {
+        if (response.status === 429) {
+          return {
+            body: {
+              stderr:
+                "You ran many programs in a short time. Wait a minute, then press Run again.",
+            },
+          };
+        }
         return response.json().then(function (body) {
           return { ok: response.ok, body: body };
         });

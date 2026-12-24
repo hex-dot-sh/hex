@@ -114,3 +114,40 @@ let testTheRunServerIsForThePagesOfOneSite = () => {
 }
 
 let testTheSiteSaysItIsUp = () => Test.equal(pageWith([], "/health"), "ok\n")
+
+let testAnAddressRunsOnlySoManyProgramsAMinute = () => {
+  let app = Site.runRouter()
+  let ask = (address: string): int =>
+    Http.test(
+      app,
+      Http.Request.post(
+        "/run",
+        ~body="{}",
+        ~headers=[
+          ("content-type", "application/json"),
+          ("fly-client-ip", address),
+        ],
+      ),
+    ).status
+  for _ in 1 to Site.runsAMinute { Test.equal(ask("192.0.2.1"), 400) }
+  // The log line of the limit, kept from the output.
+  let (status, _) = Log.collect(() => ask("192.0.2.1"))
+  Test.equal(status, 429)
+  Test.equal(ask("192.0.2.2"), 400)
+}
+
+let testAProgramIsShutInWhereThereIsASandbox = () => {
+  let shut = (network: Runner.network): (string, array<string>) =>
+    Runner.shutIn("/work/a/program", ["-v"], "/work/a", network)
+  Test.equal(shut(Offline), ("/work/a/program", ["-v"]))
+  Env.withVars([("RUN_SANDBOX", "/bin/sandbox")], () => {
+    Test.equal(
+      shut(Offline),
+      ("/bin/sandbox", ["/work/a", "offline", "/work/a/program", "-v"]),
+    )
+    Test.equal(
+      shut(Serve),
+      ("/bin/sandbox", ["/work/a", "serve", "/work/a/program", "-v"]),
+    )
+  })
+}

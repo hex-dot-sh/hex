@@ -693,7 +693,33 @@ let ranOf = (result: result<Process.output, Process.processError>): ran =>
   }
   }
 
-let runCmd = (cmd: string, args: array<string>, cwd: string, ms: int): ran =>
+/** The network a program gets in the sandbox: `Offline` is none, and `Serve` the loopback, where Run asks it for `/`. */
+pub type network = Offline | Serve
+
+/**
+The command that runs `cmd` in `dir`. On the server of Run, `RUN_SANDBOX` names
+a program that shuts in what it starts (`site/run/sandbox.sh`): the build too,
+as a build runs the derivers of the reader. Without it, `cmd` runs as it is.
+*/
+pub let shutIn = (
+  cmd: string,
+  args: array<string>,
+  dir: string,
+  network: network,
+): (string, array<string>) =>
+  switch Env.get("RUN_SANDBOX") {
+  | None | Some("") => (cmd, args)
+  | Some(sandbox) => {
+    let way = switch network {
+    | Offline => "offline"
+    | Serve => "serve"
+    }
+    (sandbox, Array.concat([dir, way, cmd], args))
+  }
+  }
+
+let runCmd = (cmd: string, args: array<string>, cwd: string, ms: int): ran => {
+  let (cmd, args) = shutIn(cmd, args, cwd, Offline)
   switch Task.timeout(~ms, () => Process.run(cmd, args, ~cwd=cwd)) {
   | Error(Timeout) => {
     ok: false,
@@ -704,6 +730,7 @@ let runCmd = (cmd: string, args: array<string>, cwd: string, ms: int): ran =>
   }
   | Ok(result) => ranOf(result)
   }
+}
 
 let writeFiles = (dir: string, files: array<file>): result<unit, string> => {
   for f in files {
@@ -794,7 +821,8 @@ let answered = (res: Http.response): string => {
 let serveOnce = (binary: string, dir: string, port: int, ms: int): answer => {
   let mut env = Env.all()
   env->Map.set("PORT", Int.toString(port))
-  let started = Process.spawn(binary, [], ~cwd=dir, ~env)
+  let (cmd, args) = shutIn(binary, [], dir, Serve)
+  let started = Process.spawn(cmd, args, ~cwd=dir, ~env)
   let Ok(server) = started else { return rejected("cannot run the program") }
   let url = `http://127.0.0.1:${port}/`
   let until = Date.now() + ms
