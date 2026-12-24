@@ -31,3 +31,6 @@ editors/vscode/dist
 /site/web/web
 /site/web/dist
 editors/tree-sitter-hex/node_modules
+# Written by scripts/site-deploy.sh.
+/site/cloudflare/dist
+/site/cloudflare/.wrangler

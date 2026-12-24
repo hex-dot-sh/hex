@@ -31,11 +31,25 @@ let runButton = () =>
     [text("Run")],
   )
 
+/** A file of a package that an earlier step wrote, sent with Run and not shown. */
+pub let hiddenFile = (~group: string, ~path: string, ~code: string): Html.t =>
+  textarea(
+    [
+      class("run-base"),
+      hidden(true),
+      spellcheck(false),
+      data("group", group),
+      data("path", path),
+    ],
+    [text(code)],
+  )
+
 /**
 An editor for `code`, labelled with `path`. `mode` is `run` or `expr`.
 `group` ties several editors into one program; empty means this editor is
 the whole program. `caption` is the line under it, or none. `note` is the
-line above the code that says what a step changed (D355), or none. The
+line above the code that says what a step changed (D355), or none. `setup`
+is the module Run adds, with the names `code` does not define (D372). The
 lines are numbered at the left, so that line can be found.
 */
 pub let editor = (
@@ -45,6 +59,7 @@ pub let editor = (
   ~code: string,
   ~caption: string="",
   ~note: string="",
+  ~setup: string="",
 ): Html.t => {
   let mut area = [
     class("run-code"),
@@ -106,6 +121,19 @@ pub let editor = (
       [class("run-out"), hidden(true), aria("live", "polite")],
       [Html.code([], [])],
     ),
+    if setup == "" {
+      fragment([])
+    } else {
+      fragment(
+        [
+          hiddenFile(~group="", ~path=Runner.setupPath, ~code=setup),
+          figcaption(
+            [class("checked")],
+            [text("Run adds the names that this code does not define")],
+          ),
+        ],
+      )
+    },
     if caption == "" {
       fragment([])
     } else {
@@ -113,19 +141,6 @@ pub let editor = (
     },
   ])
 }
-
-/** A file of a package that an earlier step wrote, sent with Run and not shown. */
-pub let hiddenFile = (~group: string, ~path: string, ~code: string): Html.t =>
-  textarea(
-    [
-      class("run-base"),
-      hidden(true),
-      spellcheck(false),
-      data("group", group),
-      data("path", path),
-    ],
-    [text(code)],
-  )
 
 /** The program `/play` opens with. */
 pub let starter = "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  Console.log(\"Hello, Hex!\")\n  Ok()\n}\n"
@@ -145,7 +160,7 @@ let whatRunDoes = () =>
         [],
         [
           text(
-            "A program that serves with Http.serve is built and not started: it would run until it was stopped. The same Run button is on the code in the lessons, the project, the guides, the language reference, the library, Install, and the home page.",
+            "A program that serves with Http.serve is started, asked for /, and stopped. The same Run button is on the code in the lessons, the project, the guides, the language reference, the library, Install, and the home page.",
           ),
         ],
       ),

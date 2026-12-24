@@ -72,6 +72,13 @@ GitHub (push ke main)
   dan batas laju per alamat IP. Mesinnya dibuang dan dibuat lagi secara
   berkala.
 
+> **Diubah D375 (2026-12-23):** halaman adalah berkas statis di
+> Cloudflare (`scripts/site-deploy.sh`), Run di Fly.io, arsip pemasangan di
+> R2, dan halaman terbit sebelum pemasangan bekerja. Di atas, aplikasi
+> halaman di Fly.io tidak dipakai lagi. DEP7 menjadi Worker aset statis
+> `hex-site` dan domainnya, DEP9 menjadi `site/cloudflare/_headers`, DEP14
+> menunjuk R2. Urutan: F2, lalu F4 dan F3.
+
 ## Biaya dan batas Fly.io (dibaca dari dokumentasinya, 2026-12-23)
 
 - **Paket Free:** pemakaian sampai $5 per bulan gratis dengan kartu
@@ -159,6 +166,11 @@ GitHub (push ke main)
     permintaan. Dengan `--preload` (dibaca sekali saat mulai): 17 MB saat
     mulai, 100 sampai 127 MB sesudah beban sampai 60 permintaan
     sekaligus. Mesin 256 MB cukup.
+  - **Kapasitas (2026-12-23, Docker arm64 di laptop, 256 MB):** dengan
+    jatah dasar `shared-cpu-1x` (6,25% core) 50 halaman Learn, 11 halaman
+    `/std/Array`, 270 `search.json` dan 420 `aurelle.css` per detik; dengan
+    satu core 2.150, 470, 2.900 dan 11.000. `search.json` dulu 0,7 dan 41,
+    dan sepuluh sekaligus mematikan server (D374). Belum diukur di Fly.io.
   - **Akibatnya untuk "Bentuk":** bukan satu image untuk dua aplikasi.
     Image Run, dengan `hex`, runtime dan `cc`, dibuat di DEP10, dan
     memori satu build Run diukur di sana.
@@ -179,12 +191,23 @@ GitHub (push ke main)
 - [ ] **DEP7: Konfigurasi host dan DNS.** `fly.toml` aplikasi halaman
   (satu mesin kecil di `iad`, tidak berhenti sendiri), sertifikat
   untuk `hex.sh` dan `www`, HTTP ke HTTPS. Catatan DNS dipasang Damaera.
-- [ ] **DEP8: Cek sesudah deploy.** Skrip yang membandingkan beberapa
+  - **Catatan hasil (2026-12-24):** `hex.sh` terbit sebagai Worker aset
+    statis `hex-site` (`site/cloudflare/wrangler.jsonc`), dengan DNS dan
+    sertifikat dari Cloudflare. Catatan email domain tidak diubah.
+    Alamat `workers.dev` diblokir DNS XL Axiata; `hex.sh` tidak.
+  - **Sisa:** `http://hex.sh` masih menjawab 200, belum dialihkan ke
+    HTTPS ("Always Use HTTPS" di zona Cloudflare), dan `www.hex.sh`
+    belum ada.
+- [x] **DEP8: Cek sesudah deploy.** Skrip yang membandingkan beberapa
   alamat dari `hex.sh` dengan server lokal: `/`, satu pelajaran, satu
   modul `/std`, `/search.json`, `/install.sh` (tipe isinya), alamat
   yang tidak ada (404), dan `/favicon.svg`. Dijalankan workflow sesudah
   deploy.
-- [ ] **DEP9: Header keamanan dan cache.** `strict-transport-security`,
+  - **Catatan hasil (2026-12-24):** `scripts/site-check.py` membandingkan
+    semua berkas dengan `site/cloudflare/dist`, juga 404 dan header
+    keamanan: 175 alamat `https://hex.sh` sama. Dijalankan dengan tangan
+    sampai DEP6 ada.
+- [x] **DEP9: Header keamanan dan cache** (`site/cloudflare/_headers`, D375)**.** `strict-transport-security`,
   `content-security-policy` yang hanya mengizinkan asal situs sendiri
   (halaman tidak memuat apa pun dari luar, D369) dan alamat Run, dan
   `cache-control` untuk `public/`. Test di `site.test.hex`.

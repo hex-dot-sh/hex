@@ -1,0 +1,72 @@
+let app = (made: Shared.t<int>): Http.router<string> =>
+  Http.router()->Http.get("/data.json", _ => {
+    made->Shared.update(n => n + 1)
+    Ok(Http.json(Json.string(String.repeat("hex ", 500))))
+  })
+
+let others = (): Http.router<string> =>
+  Http.router()->Http.get("/other", _ => Ok(Http.text("other")))
+
+let ask = (headers: array<(string, string)>): Http.request =>
+  Http.Request.get("/data.json", ~headers)
+
+let header = (res: Http.response, name: string): string =>
+  res.headers->Http.Headers.get(name)->Option.getOr("")
+
+let testAnAnswerIsMadeOnce = () => {
+  let made = Shared.make(0)
+  let kept = keep(others(), ~from=app(made), ["/data.json"])?
+  let whole = Http.Response.bytes(Http.test(app(Shared.make(0)), ask([])))
+  for _ in 1 to 5 {
+    let res = Http.test(kept, ask([]))
+    Test.equal(Http.Response.bytes(res) == whole, true)
+    Test.equal(header(res, "content-type"), "application/json")
+    Test.equal(header(res, "content-encoding"), "")
+  }
+  Test.equal(made->Shared.get, 1)
+  Test.equal(
+    Http.test(kept, Http.Request.get("/other"))->Http.Response.text,
+    "other",
+  )
+  Ok()
+}
+
+let testItIsSentAsTheClientTakesIt = () => {
+  let kept = keep(others(), ~from=app(Shared.make(0)), ["/data.json"])?
+  let whole = Http.test(kept, ask([]))->Http.Response.bytes
+  let br = Http.test(kept, ask([("accept-encoding", "gzip, deflate, br")]))
+  Test.equal(header(br, "content-encoding"), "br")
+  Test.equal(header(br, "vary"), "Accept-Encoding")
+  Test.equal(
+    Compress.brotliDecompress(Http.Response.bytes(br)) == Ok(whole),
+    true,
+  )
+  let gz = Http.test(kept, ask([("accept-encoding", "gzip, br;q=0")]))
+  Test.equal(header(gz, "content-encoding"), "gzip")
+  Test.equal(Compress.gunzip(Http.Response.bytes(gz)) == Ok(whole), true)
+  Ok()
+}
+
+let testABrowserThatHasItGetsNoBody = () => {
+  let kept = keep(others(), ~from=app(Shared.make(0)), ["/data.json"])?
+  let takes = ("accept-encoding", "br")
+  let first = Http.test(kept, ask([takes]))
+  let tag = header(first, "etag")
+  Test.equal(header(first, "cache-control"), "no-cache")
+  for known in [tag, `W/${tag}`, `"old", ${tag}`] {
+    let again = Http.test(kept, ask([takes, ("if-none-match", known)]))
+    Test.equal(again.status, 304)
+    Test.equal(Bytes.length(Http.Response.bytes(again)), 0)
+    Test.equal(header(again, "etag"), tag)
+  }
+  let other = Http.test(kept, ask([takes, ("if-none-match", "\"old\"")]))
+  Test.equal(other.status, 200)
+  Ok()
+}
+
+let testAnAnswerThatFailsIsAnError = () => {
+  Test.equal(
+    keep(others(), ~from=app(Shared.make(0)), ["/none"])->Result.isError,
+    true,
+  )
+}

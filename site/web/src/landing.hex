@@ -45,6 +45,9 @@ let hero = () =>
               Aurelle.Code.block(
                 [text("curl -fsSL https://hex.sh/install.sh | sh")],
               ),
+              Aurelle.Text.small(
+                [text("This command works once Hex 0.1 is released.")],
+              ),
               Aurelle.Page.row(
                 [
                   Aurelle.Button.link(

@@ -211,7 +211,7 @@ Some("hex")
 
 ## Serving
 
-`Http.serve` runs the router until the program stops. `Http.static` serves the files of a folder. This page does not run a server.
+`Http.serve` runs the router until the program stops. `Http.static` serves the files of a folder. Run starts the server, asks it for `/`, and stops it.
 
 ```hex ignore
 pub let main = (_args: array<string>): result<unit, Error.t> => {

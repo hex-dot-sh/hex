@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Builds the pages of hex.sh and publishes them on Cloudflare (D375, DEP6).
+#
+#   scripts/site-deploy.sh             # build site/cloudflare/dist only
+#   scripts/site-deploy.sh --serve     # and serve it here, on port 8787
+#   scripts/site-deploy.sh --publish   # and publish it
+#
+# Publishing needs `npx wrangler login` once, or CLOUDFLARE_API_TOKEN. The
+# pages have no Run unless RUN_URL names its server. HEX names the `hex` to
+# use (target/debug/hex).
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+hex=${HEX:-$root/target/debug/hex}
+wrangler=wrangler@4.177.0
+action=${1:-}
+case $action in
+    "" | --serve | --publish) ;;
+    *) echo "usage: scripts/site-deploy.sh [--serve | --publish]" >&2; exit 2 ;;
+esac
+if [[ $action == --publish && -n $(git -C "$root" status --porcelain -- site docs/spec lib crates) ]]; then
+    echo "site-deploy.sh: commit the changes in site/, docs/spec/, lib/ and crates/ first" >&2
+    exit 1
+fi
+
+dist=$root/site/cloudflare/dist
+rm -rf "$dist"
+cd "$root/site/web"
+"$hex" doc --json
+"$hex" build
+RUN_URL=${RUN_URL:-off} ./web --build --out-dir "$dist"
+cp "$root/site/cloudflare/_headers" "$dist/_headers"
+
+cd "$root/site/cloudflare"
+case $action in
+    --serve) exec npx --yes "$wrangler" dev --port 8787 ;;
+    --publish) exec npx --yes "$wrangler" deploy ;;
+esac
