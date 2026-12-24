@@ -1,0 +1,62 @@
+type words = {ok: bool, a: string, b: string, c: string}
+type small = {n: int, flag: bool, letter: char, byte: i8}
+type wide = {n: int, big: i128, last: int}
+type two = {big: i128, huge: i128}
+type floats = {n: int, x: float, y: f32, z: float}
+type mixed = Numbers(int, int, int, int) | Text(string, float, bool, char) | Big(i128, string) | Empty
+
+let words = (n: int): words => {ok: n % 2 == 0, a: `a${n}`, b: `b${n}`, c: `c${n}`}
+let rec moreWords = (n: int, k: int): words =>
+  if k == 0 { words(n) } else if n > 1000000 { words(k) } else { moreWords(n + 1, k - 1) }
+
+let small = (n: int): small => {n: -n, flag: n % 3 == 0, letter: if n % 2 == 0 { 'é' } else { '😀' }, byte: -7i8}
+let rec moreSmall = (n: int, k: int): small =>
+  if k == 0 { small(n) } else if n > 1000000 { small(k) } else { moreSmall(n + 1, k - 1) }
+
+let wide = (n: int): wide => {n, big: -170141183460469231731687303715884105727i128, last: n * 3}
+let rec moreWide = (n: int, k: int): wide =>
+  if k == 0 { wide(n) } else if n > 1000000 { wide(k) } else { moreWide(n + 1, k - 1) }
+
+let two = (n: int): two => {big: 36893488147419103232i128, huge: if n > 5 { -1i128 } else { 18446744073709551617i128 }}
+let rec moreTwo = (n: int, k: int): two =>
+  if k == 0 { two(n) } else if n > 1000000 { two(k) } else { moreTwo(n + 1, k - 1) }
+
+let floats = (n: int): floats => {n, x: 1.5, y: 0.25f32, z: if n > 5 { 0.0 / 0.0 } else { -0.0 }}
+let rec moreFloats = (n: int, k: int): floats =>
+  if k == 0 { floats(n) } else if n > 1000000 { floats(k) } else { moreFloats(n + 1, k - 1) }
+
+let mixed = (n: int): mixed =>
+  switch n % 4 {
+  | 0 => Numbers(n, -1, 9223372036854775807, n + 3)
+  | 1 => Text(`t${n}`, 2.5, true, 'z')
+  | 2 => Big(-5i128, `big${n}`)
+  | _ => Empty
+  }
+let rec moreMixed = (n: int, k: int): mixed =>
+  if k == 0 { mixed(n) } else if n > 1000000 { mixed(k) } else { moreMixed(n + 1, k - 1) }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let s = Array.length(args)
+  // Deep enough to end the stack if a call were not a tail call.
+  let far = 900000
+  for i in 0 to 7 {
+    let w = moreWords(s + i, far)
+    Console.log(`${w.ok} ${w.a} ${w.b} ${w.c}`)
+    let m = moreSmall(s + i, 3)
+    Console.log(`${m.n} ${m.flag} ${m.letter} ${m.byte}`)
+    let d = moreWide(s + i, 3)
+    Console.log(`${d.n} ${d.big} ${d.last}`)
+    let t = moreTwo(s + i, 3)
+    Console.log(`${t.big} ${t.huge}`)
+    let f = moreFloats(s + i, 3)
+    Console.log(`${f.n} ${f.x} ${f.y} ${f.z}`)
+    let text = switch moreMixed(s + i, 3) {
+    | Numbers(a, b, c, e) => `${a} ${b} ${c} ${e}`
+    | Text(a, b, c, e) => `${a} ${b} ${c} ${e}`
+    | Big(a, b) => `${a} ${b}`
+    | Empty => "empty"
+    }
+    Console.log(text)
+  }
+  Ok()
+}

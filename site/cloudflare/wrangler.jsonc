@@ -1,0 +1,15 @@
+{
+  // The pages of hex.sh as static assets on Cloudflare (D375). There is no
+  // Worker script. scripts/site-deploy.sh builds dist/ and publishes it.
+  "name": "hex-site",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  // Its DNS record and certificate are made by Cloudflare.
+  "routes": [{ "pattern": "hex.sh", "custom_domain": true }],
+  "assets": {
+    "directory": "./dist",
+    // The build writes learn/index.html, and the pages link to /learn.
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

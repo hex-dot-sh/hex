@@ -1,0 +1,93 @@
+// What Run needs to know about a block of code that is not a program of its
+// own (D372): `content/run.txt`, which says how it is written.
+
+/** How a block of code is shown. */
+pub type t =
+  /** Run has all it needs. */
+  | Whole
+  /** Run adds this module, `Setup`, with the names the block does not define. */
+  | With(string)
+  /** A piece of a program: the page shows it without Run. */
+  | Piece
+
+pub type entry = {
+  place: string,
+  line: string,
+  piece: bool,
+  alone: bool,
+  setup: string,
+}
+
+let marks = ["- ", "= ", "+ "]
+
+/** The entries of a text like `content/run.txt`. */
+pub let parse = (source: string): array<entry> => {
+  let mut out = []
+  let mut place = ""
+  for line in String.split(source, "\n") {
+    if String.startsWith(line, "# ") {
+      place = String.unsafeSlice(line, 2, String.length(line))
+    } else if place == "" {
+      // The text at the top, for the people who edit the file.
+      ()
+    } else if marks->Array.some(mark => String.startsWith(line, mark)) {
+      out
+      ->Array.push(
+        {
+          place,
+          line: String.trim(String.unsafeSlice(line, 2, String.length(line))),
+          piece: !String.startsWith(line, "+ "),
+          alone: String.startsWith(line, "= "),
+          setup: "",
+        },
+      )
+    } else if Array.length(out) > 0 {
+      let last = Array.length(out) - 1
+      let text = if String.startsWith(line, "    ") {
+        String.unsafeSlice(line, 4, String.length(line))
+      } else {
+        line
+      }
+      let entry = out->Array.unsafeGet(last)
+      out[last] = {...entry, setup: `${entry.setup}${text}\n`}
+    }
+  }
+  out
+}
+
+let entries = parse(Fs.embedText("content/run.txt"))
+
+let matches = (entry: entry, place: string, lines: array<string>): bool =>
+  entry.place == place
+    && if entry.alone {
+      lines->Array.filter(line => line != "") == [entry.line]
+    } else {
+      lines->Array.includes(entry.line)
+    }
+
+/** How the block `code` of the page `place` is shown. */
+pub let find = (place: string, code: string): t => {
+  let lines = String.split(code, "\n")->Array.map(String.trim)
+  switch entries->Array.find(entry => matches(entry, place, lines)) {
+  | None => Whole
+  | Some(entry) =>
+    if entry.piece { Piece } else { With(`${String.trim(entry.setup)}\n`) }
+  }
+}
+
+/** The entries that no block of `blocks`, each with its page, has the line of: they are to be removed. */
+pub let unused = (blocks: array<(string, string)>): array<string> => {
+  let read = blocks
+  ->Array.map(
+    ((place, code)) => (
+      place,
+      String.split(code, "\n")->Array.map(String.trim),
+    ),
+  )
+  entries
+  ->Array.filter(
+    entry =>
+      !read->Array.some(((place, lines)) => matches(entry, place, lines)),
+  )
+  ->Array.map(entry => `${entry.place}: ${entry.line}`)
+}

@@ -344,7 +344,7 @@ Error(the token is for another audience)
 
 `Http.fetch` checks the certificate of the server it calls against the authorities of the system. Nothing turns that off.
 
-A server takes a certificate with `~tls`. This page does not run one.
+A server takes a certificate with `~tls`. Run builds this one and does not start it, because it needs a certificate.
 
 ```hex ignore
 pub let main = (_args: array<string>): result<unit, Error.t> => {

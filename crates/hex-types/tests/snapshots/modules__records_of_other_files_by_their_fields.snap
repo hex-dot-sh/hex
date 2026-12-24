@@ -1,0 +1,53 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "[program(uses, &[(\"Aa.hex\", &public)]),\nprogram(&both, &[(\"Aa.hex\", &public), (\"Bb.hex\", &public)]),\nprogram(uses, &[(\"Aa.hex\", &opaque)]),].join(\"\\n---\\n\")"
+---
+loaded: [core/prelude.hex, Aa.hex]
+used: string
+literal: () => Aa.a
+field: Aa.a => string
+
+---
+loaded: [core/prelude.hex, Aa.hex, Bb.hex]
+used: string
+literal: () => _
+field: _ => _
+other: string
+
+error: cannot tell which record type this is
+ --> main.hex:2:21
+  |
+2 | let literal = () => {zip: "1", zap: "2"}
+  |                     ^^^^^^^^^^^^^^^^^^^^ this could be `a` or `a`
+  |
+  = help: annotate it, as in `let x: a = {...}`
+
+error: cannot tell which type has this field `zap`
+ --> main.hex:3:20
+  |
+3 | let field = x => x.zap
+  |                    ^^^ `zap` is a field of `a` or `a`
+  |
+  = help: annotate the value's type, as in `(x: a)`
+
+---
+loaded: [core/prelude.hex, Aa.hex]
+used: string
+literal: () => Aa.a
+field: Aa.a => _
+
+error: the fields of `Aa.a` are private to `Aa.hex`
+ --> main.hex:2:21
+  |
+2 | let literal = () => {zip: "1", zap: "2"}
+  |                     ^^^^^^^^^^^^^^^^^^^^ `Aa.a` is an opaque type
+  |
+  = help: use the functions of `Aa` instead
+
+error: the fields of `Aa.a` are private to `Aa.hex`
+ --> main.hex:3:20
+  |
+3 | let field = x => x.zap
+  |                    ^^^ `Aa.a` is an opaque type
+  |
+  = help: use the functions of `Aa` instead

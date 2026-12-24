@@ -172,10 +172,22 @@ beda, kedua teksnya. Di halaman, program itu adalah editor dengan tombol Run
 (`Play.editor`, `public/play.js`, `POST /run`). Keterangan "Checked when the site is built"
 (`Pages.checkedLabel`) tetap pada yang test ini build. Bab spec memakai
 `rescript` dan tidak dijalankan. Ekspresi di dokumen modul dibungkus program
-saat Run. Test dijalankan dengan
+saat Run. Contoh yang butuh lebih dari itu ada di `content/run.txt` (di
+bawah). Test dijalankan dengan
 `cargo test -p hex-cli --test learn_examples` (Cranelift). Dengan
 `HEX_LEARN_RELEASE=1` di depannya, setiap build memakai `--release` dan
 setiap `hex test` memakai `-release` (LLVM; LRN17).
+
+**Setiap Run harus jalan** (D372). Contoh yang bukan program utuh ditulis di
+`content/run.txt` (`src/examples.hex` membacanya; bentuknya dijelaskan di
+atas file itu): sebagai potongan, yang tampil tanpa Run, atau dengan nama
+yang kurang, yang dikirim sebagai `setup.hex` (`open Setup`) dan disebut di
+bawah editornya. `src/runall.test.hex` menekan semua tombol: program yang
+gagal hanya boleh kalau pesannya ada di halaman itu. Ia jalan lewat
+`cargo test -p hex-cli --test docs_run`, atau di `site/web` dengan
+`HEX_RUN_PAGES=some` (semua halaman selain pustaka, ditambah contoh pustaka
+yang tidak dijalankan `hex test`) atau `all`, dan `HEX=<path ke hex>`.
+Entri yang bloknya sudah tidak ada menggagalkan `hex test`.
 
 **Proyek** (LRN9, D305 (c)): `content/project/NN-slug.md` menulis paket
 `examples/learn-notes/` dengan pagar `<bahasa> file=<path>`; satu file yang
@@ -229,6 +241,8 @@ menjawabnya di `/search.json`.
   (hasil pertama), Esc, dan `/` untuk ke kotak.
 - `public/play.js`: tombol Run. Mengirim textarea di kelompok yang sama ke
   `POST /run` dan menulis stdout serta stderr dengan `textContent`.
+  Program server (yang memanggil `Http.serve`) dijalankan di port kosong,
+  ditanya `GET /`, dan dihentikan; yang tampil adalah jawabannya (D372).
 - Tanpa JavaScript, form kotak itu (`GET /std/all?q=...`) membuka
   `/std/all`, daftar semua item menurut abjad (`src/listing.hex`), yang juga
   ditaut dari `/std`. Dengan skrip, `?q=` di alamat itu diisikan kembali ke
@@ -305,7 +319,9 @@ ada (DEP3, DEP10), jadi jangan dibuka ke umum.
 
 `web --preload` membaca spec, `doc.json` dan `content/` sekali saat mulai.
 Dipakai di server: tanpa itu, dua puluh permintaan sekaligus menghabiskan
-memori mesin 256 MB.
+memori mesin 256 MB. `/search.json` dan `/aurelle.css` juga dibuat sekali
+saat itu (`src/prepared.hex`, D374): dikirim dalam brotli atau gzip, dengan
+`etag`, dan browser yang sudah punya mendapat 304.
 
 Image container halamannya (statis, `FROM scratch`, sekitar 3 MB
 terkompresi, tanpa compiler) dibuat dan dicek dengan:
@@ -314,6 +330,17 @@ terkompresi, tanpa compiler) dibuat dan dicek dengan:
 scripts/runtimes.sh target/release x86_64-linux   # sekali; butuh zig
 scripts/site-image.sh                             # image hex-site
 scripts/site-image-check.sh hex-site              # dibandingkan dengan ./web
+```
+
+## Menerbitkan (D375)
+
+hex.sh adalah berkas statis di Cloudflare: hasil `web --build` dengan
+`RUN_URL=off`, ditambah `site/cloudflare/_headers`.
+
+```bash
+scripts/site-deploy.sh --serve     # emulator Cloudflare di port 8787
+scripts/site-deploy.sh --publish   # terbit; butuh `npx wrangler login`
+scripts/site-check.py https://hex.sh   # yang terbit sama dengan build
 ```
 
 ## Isi `dist/`

@@ -1,0 +1,102 @@
+// Answers made once, when the server starts (D374). `search.json` is 0.5 MB
+// made from every page: making it for ten readers at once took more memory
+// than a machine of 256 MB has, and that stopped the server.
+
+type ready = {
+  plain: bytes,
+  brotli: bytes,
+  gzip: bytes,
+  kind: string,
+  tag: string,
+}
+
+// The names an `accept-encoding` or `if-none-match` header lists, without
+// those the client refuses (`br;q=0`).
+let listed = (req: Http.request, header: string): array<string> =>
+  Http.Request.headers(req)
+  ->Http.Headers.get(header)
+  ->Option.getOr("")
+  ->String.split(",")
+  ->Array.filterMap(item => {
+    let parts = item->String.split(";")->Array.map(String.trim)
+    let refused = parts
+    ->Array.some(
+      p => p == "q=0" || p == "q=0.0" || p == "q=0.00" || p == "q=0.000",
+    )
+    if refused { None } else { parts->Array.get(0) }
+  })
+
+let readyOf = (res: Http.response): ready => {
+  let plain = Http.Response.bytes(res)
+  {
+    plain,
+    // Quality 5: the best one takes seconds on a small machine.
+    brotli: Compress.brotliCompress(plain, ~quality=5),
+    gzip: Compress.gzip(plain),
+    kind: res.headers->Http.Headers.get("content-type")->Option.getOr(""),
+    tag: Crypto.sha256(plain)->Bytes.toHex->String.unsafeSlice(0, 16),
+  }
+}
+
+// Each form has a tag of its own, as RFC 9110 asks. `no-cache` lets a browser
+// keep the file and has it ask whether the file is still the same, so a new
+// version of the site shows at once.
+let answer = (it: ready, req: Http.request): Http.response => {
+  let takes = listed(req, "accept-encoding")
+  let (body, encoding) = if takes->Array.includes("br") {
+    (it.brotli, "br")
+  } else if takes->Array.includes("gzip") {
+    (it.gzip, "gzip")
+  } else {
+    (it.plain, "")
+  }
+  let tag = if encoding == "" {
+    `"${it.tag}"`
+  } else {
+    `"${it.tag}-${encoding}"`
+  }
+  let mut headers = [
+    ("cache-control", "no-cache"),
+    ("etag", tag),
+    ("vary", "Accept-Encoding"),
+  ]
+  let known = listed(req, "if-none-match")
+  // A proxy that compresses or unpacks makes a tag weak.
+  if known->Array.some(t => t == tag || t == `W/${tag}` || t == "*") {
+    return {
+      ...Http.noContent(),
+      status: 304,
+      headers: Http.Headers.fromArray(headers),
+    }
+  }
+  headers->Array.push(("content-type", it.kind))
+  if encoding != "" { headers->Array.push(("content-encoding", encoding)) }
+  {
+    ...Http.text(""),
+    headers: Http.Headers.fromArray(headers),
+    body: Http.Body.Full(body),
+  }
+}
+
+/**
+`app`, with the answers of `from` at `paths`, made now and kept, plain and
+compressed. Each is sent with an `etag`, and a browser that has it gets a 304.
+A path is a route of its own, and it goes before the typed routes of `app`.
+An answer that is not a 200 is an error.
+*/
+pub let keep = (
+  app: Http.router<string>,
+  ~from: Http.router<string>,
+  paths: array<string>,
+): result<Http.router<string>, string> => {
+  let mut out = app
+  for path in paths {
+    let res = Http.test(from, Http.Request.get(path))
+    if res.status != 200 {
+      return Error(`cannot prepare ${path}: ${Http.Response.text(res)}`)
+    }
+    let ready = readyOf(res)
+    out = out->Http.get(path, req => Ok(answer(ready, req)))
+  }
+  Ok(out)
+}

@@ -208,6 +208,11 @@ Masih di sini (2026-11-14):
 | D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
 | D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
 | D371 | diputuskan, dibuat di branch `turso-package` | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso-replica`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
+| D372 | diputuskan, 2026-12-23 | setiap tombol Run harus jalan: contoh yang memakai nama dari luar mendapatkannya dari modul `Setup`, potongan program di pustaka tampil tanpa Run, program server dijalankan, ditanya `/`, lalu dihentikan; test `docs_run` menekan semua tombol (mengubah D352) |
+| D373 | diputuskan | Damaera 2026-12-23, sesuai usulan, dibuat; tipe record yang ditebak dari nama field: hanya tipe yang bisa ditulis di file itu yang menjadi calon, dan tipe file itu sendiri didahulukan |
+| D374 | diputuskan, 2026-12-23 | `web --preload` menyiapkan `search.json` dan `aurelle.css` sekali saat mulai, terkompresi (brotli, gzip), dengan `etag`; dulu dibuat di setiap permintaan, dan sepuluh sekaligus menghabiskan memori 256 MB |
+| D375 | diputuskan, 2026-12-23 | hex.sh: halaman statis (`dist/`) di Cloudflare, Run di Fly.io, arsip pemasangan di Cloudflare R2, halaman terbit sebelum `install.sh` bekerja; mengubah D361 (a), (b), (e), (f) |
+| D376 | diputuskan, 2026-12-23 | LLVM di x86-64: hasil fungsi yang tidak muat di tiga register bilangan bulat dibawa register XMM, supaya `musttail` tetap sah (perbaikan D309) |
 | D378 | diputuskan | Damaera 2026-12-23, sesuai usulan; modul yang bernama sama dengan paketnya adalah paket itu sendiri: `Turso.connect`, bukan `Turso.Turso.connect`; menjawab pertanyaan terbuka stdlib §9 (nomor D372 dipakai branch `learn`) |
 | D379 | dibuat di branch `turso-package` | Damaera 2026-12-24: simbol yang bentrok disembunyikan; di Linux `hex` menjadikan `rust_eh_personality` di arsip crate `[native]` simbol lemah (`weak`) sebelum linking, dengan crate `object`, tanpa `objcopy`; paket yang dibuild dengan versi Rust lain dari runtime bisa di-link |
 
@@ -14352,6 +14357,158 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
 - **Masih terbuka:** `SQLITE_CORRUPT` sesudah penulis dimatikan paksa, dan
   cara paket membaca `Duration.t`.
 - **Status:** diputuskan dan dibuat; belum digabung ke `main`.
+
+## [2026-12-23] D372. Setiap tombol Run harus jalan (mengubah D352)
+- **Konteks:** Damaera: "ada beberapa yang ga runnable, coba cek semua
+  nya". Semua tombol Run di 160 halaman ditekan: dari 1.652 program,
+  184 gagal. 15 memang contoh error, 35 benar tetapi layanan Run salah
+  membungkusnya, 134 potongan program yang memakai nama dari luar.
+- **Keputusan (Damaera, 2026-12-23: "Setuju semua usulan, kerjakan"):**
+  - Layanan Run menjalankan juga contoh yang berupa test, benchmark,
+    fuzz, dua fungsi `and`, `return` lepas, dan beberapa file.
+  - Potongan di pelajaran, panduan dan buku bahasa dilengkapi. Nama yang
+    kurang datang dari modul `Setup`, yang ikut dikirim dan disebut di
+    bawah editornya. Di `reference.md` hanya kode contoh yang berubah.
+  - Potongan di pustaka tampil sebagai kode biasa, tanpa Run.
+  - Program server dijalankan di port kosong, ditanya `GET /`, jawabannya
+    ditampilkan sebagai teks, lalu dihentikan (dulu hanya di-build).
+    Panel browser tidak dibuat ("ga jadi, g usah kasih browser").
+  - Test `docs_run` menekan semua tombol.
+- **Tempat daftarnya:** `site/web/content/run.txt`, bukan label pagar di
+  `lib/`: label ketiga (`hex ignore ...`) tidak dikenal compiler.
+- **Yang tetap tanpa Run:** contoh `Native.slugify` di bab 13 reference,
+  karena butuh crate Rust.
+- **Nomor:** D370 milik `Jwt`, D371 milik paket Turso; commit pertamanya
+  menyebut D371.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D373. Calon tipe untuk record yang ditebak dari nama field
+- **Nomor:** D372 (tombol Run) dipakai branch `learn`.
+- **Konteks:** spec §7 hanya menulis "The type is inferred from the fields
+  used; annotate when two types share field names". Tipe mana yang boleh
+  menjadi calon tidak disebut. Checker memakai semua record yang sudah
+  dibaca di seluruh program (`fields` di `check.rs`), tanpa melihat `pub`,
+  `opaque`, atau paketnya. Ini berlaku untuk literal, pola `let {a, b} = v`,
+  dan `x.a` ketika tipe `x` belum diketahui. Akibatnya, dicoba 2026-12-23:
+  - Record `{kid, key}` di file lain sebuah program, walau privat, membuat
+    `Jwt.hex` di stdlib gagal dikompilasi. `Jwt` sudah diberi anotasi
+    (D370), tetapi modul dan paket lain masih bisa kena.
+  - Dua file dengan record privat yang field-nya sama: literal di file
+    kedua disebut ambigu, dan anotasi yang disarankan bisa memakai tipe
+    yang privat di file lain. Sudah pernah dicatat, belum ditangani
+    ("Di luar `Formal`", FV16).
+  - `{zip: "1", zap: "2"}` di `Bb.hex` diam-diam menjadi tipe privat milik
+    `Aa.hex`, padahal menulis `Aa.a` di sana adalah error. `x => x.zap`
+    juga begitu.
+  - `{kid: Some("a"), key: "z"}` di program dianggap tipe privat `Jwt`,
+    dengan error yang menunjuk ke `hex/Jwt.hex`.
+  - Hasilnya bergantung pada urutan file dibaca: record yang sama di file
+    utama tidak mengganggu `Jwt`.
+- **Pertanyaan 1: tipe mana yang menjadi calon.**
+  - (a) Hanya tipe yang bisa ditulis sebagai anotasi di file itu, dan yang
+    field-nya boleh dibaca di sana: tipe file itu sendiri; tipe `pub`;
+    tipe `pub(package)` di paket yang sama. Tidak termasuk tipe `opaque`
+    dari modul lain, dan tidak termasuk tipe program di dalam stdlib.
+    File test tetap melihat tipe privat modulnya (D268).
+  - (b) Hanya tipe yang ada di scope, seperti konstruktor (D331): tipe
+    `pub` modul lain butuh `open` atau anotasi. Paling konsisten, tetapi
+    program yang sekarang memakai literal untuk tipe `pub` modul lain
+    menjadi error.
+  - (c) Tetap seperti sekarang; stdlib dan paket menulis anotasi sendiri.
+  - **Usulan:** (a).
+- **Pertanyaan 2: kalau masih ada beberapa calon.** Contohnya record di
+  file sendiri dan record `pub` di modul lain dengan field yang sama.
+  - (a) Kalau tepat satu calon berasal dari file itu sendiri, itu yang
+    dipilih. Selain itu tetap error yang meminta anotasi.
+  - (b) Selalu error, seperti sekarang.
+  - **Usulan:** (a). Dengan (b), record `pub` di program masih bisa
+    merusak paket yang tidak menulis anotasi. Aturan ini dipakai terakhir,
+    sesudah "semua field ada" dan "tidak ada field yang kurang", jadi
+    hanya mengubah kode yang sekarang error.
+- **Pertanyaan 3: pesan kalau satu-satunya tipe yang cocok tidak boleh
+  dipakai.**
+  - (a) Sebut tipenya: "type `a` is private to `Aa.hex`", dengan saran
+    `pub type` atau membuat tipe sendiri. Untuk tipe `opaque`, pesan yang
+    sekarang dipertahankan. Tipe privat paket lain dan stdlib tidak
+    disebut.
+  - (b) "no type has a field `zip`" saja.
+  - **Usulan:** (a).
+- **Akibat:** kode yang tanpa sadar memakai tipe privat modul lain menjadi
+  error, dan harus menandainya `pub` atau membuat tipe sendiri. Program lain
+  yang sekarang jalan tidak berubah artinya.
+- **Yang tersisa:** dua tipe `pub` dari dua modul lain tetap ambigu, dan
+  tetap meminta anotasi.
+- **Percobaan (2026-12-23, usulan 1 dan 2, tidak di-commit):** kecil, hanya
+  di `check.rs`. Test `hex-types` lolos semua. Semua paket di `examples`,
+  `site` dan `bench`, dan signin, tetap jalan tanpa diubah. Kasus di atas
+  menjadi benar, atau error di file yang tepat. Test `hex-cli` belum
+  dijalankan.
+- **Keputusan:** (a) untuk ketiganya (Damaera, 2026-12-23).
+- **Rincian saat dibuat (2026-12-23):**
+  - Tipe `pub` di dalam `module` yang tidak `pub` juga bukan calon, karena
+    tidak bisa ditulis dari file lain.
+  - Tipe privat hanya disebut di pesan kalau ia punya semua field yang
+    dipakai.
+  - Saran salah ketik hanya memakai field dari tipe yang boleh dipilih.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D374. Data pencarian dan CSS disiapkan sekali (DEP4)
+- **Konteks:** diukur di container 256 MB dengan satu core: `search.json`
+  (509 KB) disusun dari semua halaman di setiap permintaan, 41 per detik,
+  dan sepuluh sekaligus menghabiskan memori, jadi server mati. Cek DEP4
+  tidak menemukannya karena meminta file itu hanya tiga kali.
+- **Keputusan (Damaera, 2026-12-23: "Ya, kerjakan perbaikan data
+  pencariannya, lalu ukur ulang"):** `Prepared.keep` membuat kedua jawaban
+  itu sekali, polos dan terkompresi. `cache-control: no-cache` dengan
+  `etag`: browser menyimpannya dan bertanya apakah masih sama (304 tanpa
+  isi), jadi versi baru langsung terlihat.
+- **Di luar ini:** halaman HTML masih dirender di setiap permintaan dan
+  dikirim tanpa kompresi.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D375. hex.sh: halaman di Cloudflare, Run di Fly.io (mengubah D361)
+- **Asal:** disampaikan sesi `m7-f3`; Damaera menjawab di sana "setuju,
+  halaman di Cloudflare, runner di Fly.io", lalu "setuju, arsip di R2,
+  halaman terbit duluan". Di sesi `learn`, hari yang sama, ia meminta
+  "buat hex-site di Fly.io dan tambahkan install.sh nya".
+- **Isi:**
+  - (a) Halaman dilayani dari `dist/` hasil `web --build`, bukan oleh
+    binary `web`.
+  - (b) Cloudflare untuk halaman; Fly.io hanya untuk Run
+    (`web --only-run`, `run.hex.sh`), yang tetap menyusul.
+  - (e) Halaman terbit sekarang. `/install` berkata Hex belum dirilis.
+  - (f) Pemasangan menyusul; arsipnya di R2 selama repo masih privat.
+- **Masih terbuka:** nama versi pratinjau (D361 (g)); nasib aplikasi
+  kosong `hex-site`, `scripts/site-image*.sh` dan `Prepared` (D374).
+- **Harus dicek:** 404 dan tipe isi `/install.sh` di Cloudflare. Run di
+  Fly.io butuh build release x86-64, yang gagal sampai D376.
+- **Keputusan:** dikonfirmasi Damaera di sesi `learn` (2026-12-23: "Ya,
+  pakai rencana itu").
+- **Dibuat:** `scripts/site-deploy.sh` dan `site/cloudflare/`
+  (`wrangler.jsonc`, `_headers`), tanpa skrip Worker. Dicoba di emulator
+  `wrangler dev`: alamat tanpa garis miring, 404, dan tipe isi benar.
+- **Diterbitkan:** 2026-12-24, atas permintaan Damaera, di akun
+  Cloudflare contoh-mail: `https://hex.sh`. `scripts/site-check.py`
+  mendapati 175 alamat sama dengan build.
+- **Status:** diputuskan dan terbit; "masih terbuka" di atas tetap.
+
+## [2026-12-23] D376. Hasil banyak nilai di x86-64 (perbaikan D309)
+- **Konteks:** `hex build --release --target x86_64-linux` atas `site/web`
+  berhenti: "LLVM ERROR: failed to perform tail call elimination on a call
+  site marked musttail". D309 mengembalikan tag dan sampai empat slot field
+  sebagai beberapa nilai. `tailcc` di x86-64 mengembalikan paling banyak
+  tiga bilangan bulat atau alamat di register (arm64 delapan). Lebih dari
+  itu LLVM memakai memori, dan `musttail` tidak bisa dibuat. Kena semua
+  program x86-64 (Linux dan macOS) dengan panggilan ekor yang hasilnya tag
+  dan tiga field bulat, `Some`/`Ok` besar, atau dua `i128`.
+- **Opsi:** (a) yang tidak muat dibawa register XMM (ada empat, sama dengan
+  batas slot D309); (b) pointer keluaran sebagai argumen; (c) batas slot
+  lebih kecil di x86-64, jadi kembali ke objek.
+- **Keputusan:** (a) (Damaera: "perbaiki bug compilernya di sini"; bentuknya
+  pilihan pelaksana): tanpa memori dan tanpa objek, arm64 tidak berubah,
+  dan hanya di `llvm.rs` (`Gen::carried`). `musttail` tetap (§5).
+- **Status:** dibuat. Test: `tail_calls_return_many_parts` dan
+  `a_tail_call_that_returns_many_parts_compiles_for_every_target`.
 
 ## [2026-12-23] D378. Modul bernama sama dengan paketnya adalah paket itu
 - **Konteks:** modul sebuah dependency ada di bawah nama paketnya, jadi

@@ -1,0 +1,29 @@
+// The list of `content/run.txt` (D372).
+
+let testEntriesAreRead = () => {
+  let read = parse(
+    "About the file.\n\n# Query\n\n- let a = users\n= key\n\n# guides\n\n+ Http.serve(app)\n    pub let app = 1\n\n    pub let b = 2\n",
+  )
+  Test.equal(Array.length(read), 3)
+  Test.equal(
+    read->Array.map(e => (e.place, e.line, e.piece, e.alone)),
+    [
+      ("Query", "let a = users", true, false),
+      ("Query", "key", true, true),
+      ("guides", "Http.serve(app)", false, false),
+    ],
+  )
+  Test.equal(
+    String.trim(read->Array.unsafeGet(2).setup),
+    "pub let app = 1\n\npub let b = 2",
+  )
+}
+
+let testABlockThatIsNotListedIsWhole = () =>
+  Test.equal(find("learn", "Console.log(1)\n"), Whole)
+
+let testAPieceIsNamedByOneOfItsLines = () => {
+  let code = "// a comment\nNet.Socket.end(socket)\n"
+  Test.equal(find("Net", code), Piece)
+  Test.equal(find("Http", code), Whole)
+}

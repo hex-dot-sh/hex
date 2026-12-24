@@ -117,7 +117,7 @@ let register = (form: form): result<user, signupError> => {
 
 let firstAdmin = (users: array<user>): option<user> => {
   for u in users {
-    if u.role == Admin { return Some(u) }
+    if u.role == Some(Admin) { return Some(u) }
   }
   None
 }
@@ -178,10 +178,10 @@ let read = (path: string): result<string, Fs.fsError> => Fs.readText(path)
 let mut total = 0
 items->Array.forEach(item => total = total + item.price)     // allowed: forEach runs it on the spot
 
-router->Http.get("/hit", _ => {
-  total = total + 1
-  Ok(Http.text("ok"))
-})
+// router->Http.get("/hit", _ => {
+//   total = total + 1
+//   Ok(Http.text("ok"))
+// })
 // error: Http.get stores this closure and may call it after this function returns;
 // keep data that many requests change in Shared
 ```
@@ -250,7 +250,7 @@ let linus = {id: 2, name: "Linus", tags: [], age: 54}  // stored as Some(54)
 let mut u = ada
 u.name = "Ada L."              // allowed: u is let mut and name is mut
 u.tags->Array.push("admin")    // allowed: tags is mut
-u.id = 99                      // error: id is not mut
+// u.id = 99                   // error: id is not mut
 let copy = {...u, id: 99}      // allowed: spread builds a new record
 ```
 
@@ -273,7 +273,10 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 | `array<'a>` | `[1, 2, 3]` | Contiguous; grows and changes through `let mut` |
 | `Map.t<'k, 'v>`, `Set.t<'a>` | `Map.make()`, `Map.fromEntries(...)` | Hash tables in insertion order, like JavaScript's `Map` and `Set`; change through `let mut`; keys need `Hash` |
 
-- **Records** are nominal. The type is inferred from the fields used; annotate when two types share field names.
+- **Records** are nominal. The type is inferred from the fields used, in a literal, in a pattern and in `x.name` where the type of `x` is not known yet (D373):
+  1. only a type that the file could write in an annotation, and whose fields it may read, is a candidate: its own types, and the `pub` types of other modules (`pub(package)` in the same package), but not an `opaque` one. The standard library never finds a type of the program;
+  2. of those with every field used, one that needs no other field comes first, and then the only one declared in the file itself;
+  3. when more than one is left, an error names them and suggests an annotation (`let x: user = {...}`). When only a private type of the package has the fields, the error names it.
 - **Type spread:** `{...user, perms: array<string>}` copies the fields of another record type, with their `mut`, `?` and field attributes, into a new type. The new type is still nominal: an `admin` is not a `user`, and converting one into the other is an ordinary function. A field may appear only once, and an `opaque` type from another module cannot be spread.
 - **Variants** are nominal and closed; v0.1 has no polymorphic variants.
 - **Indexing:** `a[i]` returns `option`, `None` when `i` is outside the array, and a negative `i` is outside it. `a->Array.get(i)` is the same, and `a->Array.at(-1)` counts from the end as in JavaScript. `a->Array.unsafeGet(i)` returns the element and panics when `i` is outside. `a[i] = v` writes that element and panics the same way: a write names a slot that is there.
@@ -284,9 +287,12 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 A trait names operations a type supports. Implementations are resolved at compile time, so a trait call costs the same as a direct call. `Eq`, `Ord`, `Hash` and `Show` are derived automatically and structurally, so most types never need an `impl`.
 
 ```rescript
-trait Show = {
-  let show: self => string
-}
+// Built in:
+// trait Show = {
+//   let show: self => string
+// }
+
+type point = {x: float, y: float}
 
 impl Show for point = {
   let show = p => `(${p.x}, ${p.y})`
@@ -300,7 +306,7 @@ let largest = (xs: array<'a>): option<'a> where 'a: Ord =>
     })
 
 @deriving(From, Json)
-type appError = Database(dbError) | Network(Http.httpError)
+type appError = Database(dbError) | Network(netError)
 ```
 
 | Trait | Provides | Implemented |
@@ -468,6 +474,9 @@ A derive written in Hex implements a trait from the shape of a type (D150, D329;
 
 ```rescript
 pub trait Encode = { let encode: self => Json.t }
+
+impl Encode for int = { let encode = n => Json.int(n) }
+impl Encode for string = { let encode = s => Json.string(s) }
 
 pub derive Encode for record where 'field: Encode = {
   let encode = value =>

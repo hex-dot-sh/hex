@@ -201,6 +201,7 @@ pub let router = (sources: Sources.t): Http.router<string> =>
 change to them shows after a restart. `doc.json` is over 1 MB, and reading it
 for each of many requests at once takes more memory than a small machine has
 (DEP4). A file that cannot be read is an error here.
+The index of the search and the style sheet are made here too (`Prepared`).
 */
 pub let preloaded = (
   sources: Sources.t,
@@ -208,14 +209,17 @@ pub let preloaded = (
   let books = Speclinks.loadAll(sources.specDir)?
   let api = Api.load(sources.docJson)?
   let content = Content.loadAll(Content.root)?
-  Ok(
-    App.routes(
-      sources,
-      Spec.loaded(books),
-      Api.loaded(api),
-      ~content=Content.loaded(content),
-    )
-    ->served,
+  let app = App.routes(
+    sources,
+    Spec.loaded(books),
+    Api.loaded(api),
+    ~content=Content.loaded(content),
+  )
+  app
+  ->served
+  ->Prepared.keep(
+    ~from=app,
+    [Http.href(Routes.SearchJson), Http.href(Routes.Stylesheet)],
   )
 }
 

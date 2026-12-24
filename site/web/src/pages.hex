@@ -136,10 +136,10 @@ let hexSource = (language: string): bool =>
 let runMode = (code: string): string =>
   if String.includes(code, "pub let main") { "run" } else { "expr" }
 
-let editable = (~caption: string, code: string): Html.t => {
+let editable = (~caption: string, ~setup: string="", code: string): Html.t => {
   let mode = runMode(code)
   let path = if mode == "expr" { "example.hex" } else { "program.hex" }
-  Play.editor(~mode, ~path, ~code, ~caption)
+  Play.editor(~mode, ~path, ~code, ~caption, ~setup)
 }
 
 let shownBlock = (language: string, code: string): Html.t =>
@@ -153,6 +153,20 @@ let shownBlock = (language: string, code: string): Html.t =>
     ],
   )
 
+// Hex source with Run, unless `content/run.txt` says that it is a piece of a
+// program (D372); the names it does not define go with it.
+let snippet = (
+  ~place: string,
+  ~caption: string,
+  language: string,
+  code: string,
+): Html.t =>
+  switch Examples.find(place, code) {
+  | Examples.Whole => editable(~caption, code)
+  | Examples.With(setup) => editable(~caption, ~setup, code)
+  | Examples.Piece => shownBlock(language, code)
+  }
+
 // A block of code in colour for `hex`, `hex ignore` and `rescript` (what
 // `Highlight` knows), as it is for any other language and for none. On a
 // page of `content/` (`checked`), a program the tests build says so under
@@ -160,6 +174,7 @@ let shownBlock = (language: string, code: string): Html.t =>
 // run, and a snippet is wrapped. `hex ignore` is the same editor without
 // the checked label. With `expr`, a doc example is that editor too.
 let codeBlock = (
+  ~place: string,
   ~play: bool,
   ~expr: bool,
   ~note: string,
@@ -182,13 +197,13 @@ let codeBlock = (
       | _ =>
         if hexSource(parsed.language) {
           let label = if parsed.ignore { "" } else { caption }
-          editable(~caption=label, code)
+          snippet(~place, ~caption=label, language, code)
         } else {
           shownBlock(language, code)
         }
       }
     } else if expr && hexSource(parsed.language) {
-      editable(~caption="", code)
+      snippet(~place, ~caption="", language, code)
     } else {
       let block = shownBlock(parsed.language, code)
       let label = figcaption([class("checked")], [text(checkedLabel)])
@@ -234,6 +249,7 @@ let lowered = (shift: int, ids: bool, block: Markdown.block): Markdown.block =>
 // `Markdown.toHtml` together, so that a footnote is numbered with the others
 // of its run.
 let content = (
+  ~place: string,
   ~shift: int=-1,
   ~ids: bool=true,
   ~checked: bool=false,
@@ -263,7 +279,10 @@ let content = (
       }
       | _ => ""
       }
-      out->Array.push(codeBlock(~play, ~expr, ~note, checked, lang, info, code))
+      out
+      ->Array.push(
+        codeBlock(~place, ~play, ~expr, ~note, checked, lang, info, code),
+      )
     }
     | other => run->Array.push(lowered(shift, ids, other))
     }
@@ -304,6 +323,14 @@ let toLearn = (kind: Spec.kind): Html.t =>
   | Spec.Overview | Spec.Stdlib => fragment([])
   }
 
+// The name of a book in `content/run.txt`.
+let placeOf = (kind: Spec.kind): string =>
+  switch kind {
+  | Spec.Overview => "overview"
+  | Spec.Reference => "reference"
+  | Spec.Stdlib => "stdlib"
+  }
+
 /** The page of a book: its introduction, and the list of its chapters. */
 pub let book = (api: Api.t, book: Spec.book): Html.t =>
   Layout.page(
@@ -313,7 +340,11 @@ pub let book = (api: Api.t, book: Spec.book): Html.t =>
     Array.concat(
       Array.concat(
         [title(1, "", book.heading)],
-        content(~play=true, Autolink.blocks(api, book.intro)),
+        content(
+          ~place=placeOf(book.kind),
+          ~play=true,
+          Autolink.blocks(api, book.intro),
+        ),
       ),
       [
         toLearn(book.kind),
@@ -376,7 +407,11 @@ pub let chapter = (api: Api.t, book: Spec.book, c: Spec.chapter): Html.t => {
     Array.concat(
       Array.concat(
         [title(1, c.id, c.heading)],
-        content(~play=true, Autolink.blocks(api, c.blocks)),
+        content(
+          ~place=placeOf(book.kind),
+          ~play=true,
+          Autolink.blocks(api, c.blocks),
+        ),
       ),
       [pager(book, i)],
     ),
@@ -745,17 +780,10 @@ pub let contentPage = (
     Array.concat(
       Array.concat(
         Array.concat([title(1, p.id, p.heading)], earlier),
-        content(
-          ~shift=0,
-          ~checked=true,
-          ~play=true,
-          ~earlier=if group == Content.Project {
-            filesBefore(pages, i)
-          } else {
-            None
-          },
-          Autolink.blocks(api, p.blocks),
-        ),
+        content(~place=switch group {
+        | Content.Guides => "guides"
+        | Content.Learn | Content.Project => "learn"
+        }, ~shift=0, ~checked=true, ~play=true, ~earlier=if group == Content.Project { filesBefore(pages, i) } else { None }, Autolink.blocks(api, p.blocks)),
       ),
       [contentPager(group, pages, i)],
     ),
@@ -1004,13 +1032,19 @@ let signature = (api: Api.t, item: Api.item): Html.t => {
 }
 
 // The doc of an item or of a module as HTML; its headings go `shift` levels.
-let docOf = (api: Api.t, shift: int, doc: option<string>): array<Html.t> =>
+let docOf = (
+  api: Api.t,
+  place: string,
+  shift: int,
+  doc: option<string>,
+): array<Html.t> =>
   switch doc {
   | None => []
   | Some(source) => [
     div(
       [class("doc")],
       content(
+        ~place,
         ~shift=shift,
         ~ids=false,
         ~expr=true,
@@ -1020,7 +1054,12 @@ let docOf = (api: Api.t, shift: int, doc: option<string>): array<Html.t> =>
   ]
   }
 
-let itemView = (api: Api.t, item: Api.item, id: string): Html.t =>
+let itemView = (
+  api: Api.t,
+  place: string,
+  item: Api.item,
+  id: string,
+): Html.t =>
   section(
     [class("item")],
     Array.concat(
@@ -1028,7 +1067,7 @@ let itemView = (api: Api.t, item: Api.item, id: string): Html.t =>
         h2([Html.id(id)], [Html.code([], [text(item.name)])]),
         signature(api, item),
       ],
-      docOf(api, 1, item.doc),
+      docOf(api, place, 1, item.doc),
     ),
   )
 
@@ -1062,12 +1101,17 @@ pub let std = (api: Api.t, m: Api.docModule): Html.t => {
     Array.concat(
       Array.concat(
         [h1([], [text(m.name)]), p([class("origin")], originLine(m.origin))],
-        docOf(api, 1, m.doc),
+        docOf(api, m.name, 1, m.doc),
       ),
       m.items
       ->Array.mapWithIndex(
         (item, i) =>
-          itemView(api, item, Array.get(ids, i)->Option.getOr(item.name)),
+          itemView(
+            api,
+            m.name,
+            item,
+            Array.get(ids, i)->Option.getOr(item.name),
+          ),
       ),
     ),
   )
@@ -1113,7 +1157,12 @@ pub let install = (markdown: string) =>
       Aurelle.Page.section(
         [
           Aurelle.Prose.prose(
-            content(~shift=0, ~play=true, Markdown.parse(markdown)),
+            content(
+              ~place="install",
+              ~shift=0,
+              ~play=true,
+              Markdown.parse(markdown),
+            ),
           ),
         ],
       ),

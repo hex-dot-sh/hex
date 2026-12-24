@@ -361,7 +361,12 @@
           if (text && text.charAt(text.length - 1) !== "\n") text += "\n";
           text += body.stderr;
         }
-        if (!text) text = body.status || "no output";
+        if (!text) {
+          text =
+            body.status === "ran"
+              ? "The program ran. It prints nothing."
+              : body.status || "no output";
+        }
         show(figure, text);
         finish(button);
       })
