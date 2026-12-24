@@ -9,4 +9,5 @@ option: `Symmetry.ids` was given `Some(M1)`, a value of a built-in type, which c
 two groups: `M2` is in two groups of `Symmetry.ids`: give each id one group
 not held: the state holds no `order`, so the group of `Order(1)` renames nothing: give `Symmetry.ids` the ids the state holds
 one name: the state holds two types named `id` (`X | Y` and `P | Q`), which `Symmetry` tells apart only by name: rename one of them
+--- PASS: testMistakes
 ok    symmetry-mistakes  1 test  <t>

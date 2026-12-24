@@ -11,13 +11,14 @@
 //! is a test of the same program (D114, see `hex_types::examples`), so a
 //! module with such a comment is built too.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use hex_codegen::backend::Opt;
 use hex_syntax::{parse, Diagnostic, SourceFile};
 use hex_types::loader::Mounts;
-use hex_types::{check, resolve_tests_with, DirLoader, Modules, PackageLoader};
+use hex_types::{check, resolve_program, resolve_tests_with, DirLoader, Modules, PackageLoader};
 
 use crate::build;
 use crate::cli::{self, FAILED};
@@ -50,7 +51,9 @@ it is written as code in another file would be, and every line that is a
 `bool` must be `true`. A block fenced with ```hex ignore is not run.
 Tests run at the same time, but for those that call `Test.serial()`, which
 wait for each other. Only failures are printed, then one line for the
-package; the exit status is 1 when a test failed.
+package; the exit status is 1 when a test failed. What a test prints with
+`Console.log` is shown above its failure, or with `-v`; a test that passes
+shows only the line with the bounds of each `Formal.verify`.
 `Test.golden(name, output)` compares `output` with the file
 `testdata/<name>.golden` in the folder of the test file; it fails when the
 file differs or is missing. `-update` writes those files instead.
@@ -75,7 +78,7 @@ line for each function and file gives its share, and the package line
 the share in all, as `go test -cover` does.
 
 Options:
-  -v               Print every test, passed or not
+  -v               Print every test, passed or not, with what it printed
   -update          Write the golden files of `Test.golden`, new and
                    changed, and print each one written
   -release         Build the tests with LLVM, as `hex build --release`
@@ -493,6 +496,53 @@ pub(crate) struct Sources<'a> {
     pub(crate) library: &'a [String],
 }
 
+/// `./src/Store.hex` and `src/Store.hex` are one file.
+fn file_key(name: &str) -> String {
+    name.strip_prefix("./").unwrap_or(name).to_string()
+}
+
+/// The program's uses of a test-only module that the test resolution did
+/// not already see (FV32). `None` when there is no `src/main.hex`, or no
+/// such use outside `seen`. The message is the one `hex build` prints.
+fn ordinary_test_modules(
+    src: &Path,
+    mounts: &Mounts,
+    seen: &HashSet<String>,
+) -> Option<(Vec<Diagnostic>, Vec<SourceFile>)> {
+    let main_path = src.join("main.hex");
+    let text = std::fs::read_to_string(&main_path).ok()?;
+    let main = SourceFile::new(main_path.display().to_string(), text);
+    let parsed = parse(&main);
+    let res = if mounts.is_empty() {
+        let mut loader = DirLoader::new(src.to_path_buf());
+        resolve_program(&main, &parsed.module, &mut loader)
+    } else {
+        let mut loader = PackageLoader::new(src.to_path_buf(), mounts);
+        resolve_program(&main, &parsed.module, &mut loader)
+    };
+    let mut files = vec![main];
+    files.extend(res.files.into_iter().map(|loaded| loaded.file));
+    let found: Vec<Diagnostic> = parsed
+        .diagnostics
+        .into_iter()
+        .chain(res.diagnostics)
+        .filter(|diagnostic| {
+            diagnostic
+                .message
+                .contains("only available in `.test.hex` files")
+                && files
+                    .iter()
+                    .find(|file| file.contains(diagnostic.primary.span.start))
+                    .is_some_and(|file| !seen.contains(&file_key(file.name())))
+        })
+        .collect();
+    if found.is_empty() {
+        None
+    } else {
+        Some((found, files))
+    }
+}
+
 /// How the test program is built: measured with `-cover` in a mode, and
 /// with LLVM (`-release`, for the compiler's own tests). `purpose` names
 /// the cache of the build: `test`, or `verify` for `hex verify`, whose
@@ -538,9 +588,22 @@ pub(crate) fn build_tests(
     let diagnostics: Vec<&Diagnostic> =
         res.diagnostics.iter().chain(&checked.diagnostics).collect();
     let errors = build::report(&diagnostics, &files);
+    // A module the tests never reach is still part of the program. `hex
+    // build` rejects `Test`, `Bench`, `Fuzz`, `Formal` and `PageTest`
+    // there; `hex test` does too (FV32).
+    let seen: HashSet<String> = res.files.iter().map(|f| file_key(f.file.name())).collect();
+    let ordinary = ordinary_test_modules(src, mounts, &seen);
+    let more = match &ordinary {
+        Some((found, files)) => {
+            let found: Vec<&Diagnostic> = found.iter().collect();
+            let files: Vec<&SourceFile> = files.iter().collect();
+            build::report(&found, &files)
+        }
+        None => 0,
+    };
     let label = Path::new(name);
-    if errors > 0 {
-        return Err(build::failed(label, errors));
+    if errors + more > 0 {
+        return Err(build::failed(label, errors + more));
     }
     if !adjust(&mut res) {
         return Ok(false);

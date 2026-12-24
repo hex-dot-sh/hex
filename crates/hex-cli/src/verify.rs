@@ -15,6 +15,10 @@
 //! `FormalPlay` too, which the compiler then hands every model check to:
 //! the program computes each report once and serves a player of each on
 //! 127.0.0.1 until it is interrupted (`lib/hex/FormalPlay.hex`).
+//!
+//! With `--html <folder>` (FV28) it is built with `FormalHtml` instead,
+//! which writes one HTML file per model check into that folder, plus
+//! `index.html` (`lib/hex/FormalHtml.hex`).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -28,8 +32,8 @@ use crate::package;
 use crate::test::{build_tests, Build, Sources};
 use crate::workspace::{self, Plan};
 
-const USAGE: &str =
-    "hex verify [-p <member>] [--json | --play [--port <n>]] [--release] [<Module>...]";
+const USAGE: &str = "\
+hex verify [-p <member>] [--json | --html <folder> | --play [--port <n>]] [--release] [<Module>...]";
 
 /// The port `--play` listens on without `--port`.
 const PLAY_PORT: u16 = 4173;
@@ -38,6 +42,7 @@ pub const HELP: &str = "\
 hex verify - write the spec pages of the package's model checks
 
 Usage: hex verify [-p <member>] [--json] [--release] [<Module>...]
+       hex verify --html <folder> [-p <member>] [--release] [<Module>...]
        hex verify --play [--port <n>] [-p <member>] [--release] [<Module>...]
 
 Runs every model check of the package, as `hex test` does: a function
@@ -57,6 +62,17 @@ The exit status is 1 when a report has a problem or a check failed, and
 0 when every rule holds. In the root of a workspace it runs for every
 member, or for one with `-p <member>`.
 
+With `--html <folder>`, it writes that folder instead of Markdown. Each
+model check is one self-contained HTML file, and `index.html` lists
+them. A file is the spec page as HTML, and the graph the run stored:
+an accepted action is a link to the stored state it reached, in the
+same file, and a rejected one shows its error. Opening the file needs
+no server and does not call `step`. A world of more than 35,000 stored
+states gets the page without the graph. A check that fails or panics
+is listed as unavailable and the others are still written. The exit
+status is 1 when a report has a problem or a check failed, as without
+`--html`.
+
 With `--play`, it computes each report once and then serves a page for
 each model check on 127.0.0.1, until it is interrupted (Ctrl-C): the
 address is printed on standard error once it listens. A page shows the
@@ -66,11 +82,15 @@ itself. The trace is in the URL, `/verifyDoor?t=0.2`, each number a
 position in `~actions`, so a link can be shared. A check that fails or
 panics is listed as unavailable and the others still play. At the root
 of a workspace of several members, name the one to play with `-p`.
+`--html` is the same: one member at a time.
 
 Options:
   --json           Write one JSON document instead of the pages, for
                    programs to read; its shape is in the spec (stdlib,
                    section 7, Formal models), with `version: 1`
+  --html <folder>  Write each spec page as HTML into the folder, with
+                   the explored graph when the run stored at most
+                   35,000 states
   --play           Serve a player of each model check on 127.0.0.1
   --port <n>       The port --play listens on: 4173 when left out; 0 asks
                    the system for a free one
@@ -87,9 +107,13 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok(Plan::Here { args, .. }) => run_here(&args, true).status,
         Ok(Plan::Members { folders, args, .. }) => {
             let several = folders.len() > 1;
-            // A player runs until it is interrupted: one member at a time.
+            // A player runs until it is interrupted, and `--html` writes
+            // one folder: one member at a time.
             if several && args.iter().any(|arg| arg == "--play" || arg == "-play") {
                 return usage("`--play` serves one package: name a member with `-p <member>`");
+            }
+            if several && args.iter().any(|arg| arg == "--html" || arg == "-html") {
+                return usage("`--html` writes one package: name a member with `-p <member>`");
             }
             let mut found = Found::default();
             let status = workspace::each(&folders, |name| {
@@ -142,7 +166,7 @@ fn names(args: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
-        if arg == "--port" || arg == "-port" {
+        if arg == "--port" || arg == "-port" || arg == "--html" || arg == "-html" {
             rest.next();
         } else if !arg.starts_with('-') {
             out.push(arg.clone());
@@ -189,6 +213,7 @@ fn run_here(args: &[String], strict: bool) -> Run {
     let mut json = false;
     let mut release = false;
     let mut play = false;
+    let mut html: Option<String> = None;
     let mut port: Option<u16> = None;
     let mut wanted: Vec<String> = Vec::new();
     let mut rest = args.iter();
@@ -196,6 +221,15 @@ fn run_here(args: &[String], strict: bool) -> Run {
         match arg.as_str() {
             "--json" | "-json" => json = true,
             "--play" | "-play" => play = true,
+            "--html" | "-html" => {
+                let Some(dir) = rest.next() else {
+                    return Run::status(usage("`--html` needs a folder"));
+                };
+                if dir.starts_with('-') {
+                    return Run::status(usage("`--html` needs a folder"));
+                }
+                html = Some(dir.clone());
+            }
             "--port" | "-port" => {
                 let Some(text) = rest.next() else {
                     return Run::status(usage("`--port` needs a port number"));
@@ -222,6 +256,11 @@ fn run_here(args: &[String], strict: bool) -> Run {
     if play && json {
         return Run::status(usage(
             "`--play` serves pages and `--json` writes a document: give one",
+        ));
+    }
+    if html.is_some() && (play || json) {
+        return Run::status(usage(
+            "`--html` writes a folder: give it without `--json` or `--play`",
         ));
     }
     if port.is_some() && !play {
@@ -282,15 +321,29 @@ fn run_here(args: &[String], strict: bool) -> Run {
         // build loads; the compiler hands it the model checks when it is
         // there.
         let player = ["FormalPlay".to_string()];
+        let pages = ["FormalHtml".to_string()];
+        let library: &[String] = if play.is_some() {
+            &player
+        } else if html.is_some() {
+            &pages
+        } else {
+            &[]
+        };
         let sources = Sources {
             src: &src,
             modules: &modules,
-            library: if play.is_some() { &player } else { &[] },
+            library,
         };
         let build = Build {
             cover: None,
             release,
-            purpose: if play.is_some() { "play" } else { "verify" },
+            purpose: if play.is_some() {
+                "play"
+            } else if html.is_some() {
+                "html"
+            } else {
+                "verify"
+            },
         };
         let mut refused = None;
         let built = build_tests(
@@ -317,7 +370,10 @@ fn run_here(args: &[String], strict: bool) -> Run {
             Ok(true) => {
                 let status = match play {
                     Some(port) => run_player(&binary, name, port),
-                    None => run_checks(&binary, name, json),
+                    None => match html {
+                        Some(dir) => run_html(&binary, name, &dir),
+                        None => run_checks(&binary, name, json),
+                    },
                 };
                 let _ = std::fs::remove_file(&binary);
                 return Run { status, found };
@@ -414,12 +470,33 @@ fn run_checks(binary: &Path, name: &str, json: bool) -> ExitCode {
     }
 }
 
+/// Runs the program `binary` so it writes HTML pages into `dir`.
+fn run_html(binary: &Path, name: &str, dir: &str) -> ExitCode {
+    let status = Command::new(binary)
+        .args(["-package", name, "-verify", "html"])
+        .env("HEX_VERIFY_HTML", dir)
+        .env("HEX_VERIFY_HTML_NAME", name)
+        .status();
+    match status {
+        Ok(status) => match status.code() {
+            Some(0) => ExitCode::SUCCESS,
+            Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(FAILED)),
+            None => ExitCode::from(FAILED),
+        },
+        Err(e) => {
+            eprintln!("hex: cannot write the pages: {}", cli::io_text(&e));
+            ExitCode::from(FAILED)
+        }
+    }
+}
+
 /// Runs the player of the program `binary` on `port` until it is
 /// interrupted; it prints its address on standard error.
 fn run_player(binary: &Path, name: &str, port: u16) -> ExitCode {
     let status = Command::new(binary)
         .args(["-package", name, "-verify", "play"])
         .env("HEX_VERIFY_PLAY_PORT", port.to_string())
+        .env("HEX_VERIFY_PLAY_NAME", name)
         .status();
     match status {
         Ok(status) => match status.code() {

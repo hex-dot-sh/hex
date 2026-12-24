@@ -129,6 +129,26 @@ let onlyAdminShips = (_: t, a: action, r: outcome): bool =>
   | _ => true
   }
 
+// (spec/archive/005).
+/** A shipped order is never cancelled, by anyone. */
+let shippedNeverCancelled = (s: t, a: action, r: outcome): bool =>
+  switch (status(s), a, r) {
+  | (Shipped, Cancel(_), Ok(_)) => false
+  | _ => true
+  }
+
+// (spec/archive/005).
+/** A paid order can be cancelled, and its money is paid back. */
+let paidCancelledAndPaidBack = ((s, _): checked, a: action, r: outcome): bool =>
+  switch (status(s), a, r) {
+  | (Paid, Cancel(_), Ok((_, effects))) => effects->Array.some(e =>
+    switch e {
+    | PayBack(_, _) => true
+    | Charge(_, _) => false
+    })
+  | _ => false
+  }
+
 /** An order can be shipped. */
 let isShipped = (s: t): bool => s.status == Shipped
 
@@ -177,13 +197,17 @@ let verifyRulesHoldInEveryReachableOrder = () =>
       ("a guest never checks out", move(guestsNeverCheckOut)),
       ("a member touches only their own order", move(membersTouchOnlyTheirOwn)),
       ("only an admin ships", move(onlyAdminShips)),
+      ("a shipped order is never cancelled", move(shippedNeverCancelled)),
     ],
     ~reach=[
       ("an order can be shipped", order(isShipped)),
       ("an order can be cancelled", order(isCancelled)),
       ("money taken by mistake can come back", order(moneyCameBack)),
     ],
-    ~reachMove=[("a late confirmation is paid back", lateConfirmation)],
+    ~reachMove=[
+      ("a late confirmation is paid back", lateConfirmation),
+      ("a paid order can be cancelled and paid back", paidCancelledAndPaidBack),
+    ],
     ~alwaysReach=[
       ("an order can still end", order(hasEnded)),
       ("money can still settle", order(moneyIsSettled)),
@@ -268,4 +292,50 @@ let testAnOrderKnowsItsId = () => {
     return Test.fatal("checkout rejected")
   }
   Test.equal(id(order), 5)
+}
+
+// A member's order of 100, checked out and paid.
+let paidOrder = (): t => {
+  let order = make(~id=1, ~owner=ByMember(1), ~total=100)
+  let Ok((order, _)) = step(order, Checkout(Actor.Member(1))) else {
+    panic("checkout rejected")
+  }
+  let Ok((order, _)) = step(order, PaymentConfirmed(Actor.Provider)) else {
+    panic("the payment was rejected")
+  }
+  order
+}
+
+// The example of spec/archive/005-cancel-a-paid-order.md, as written there.
+let testAPaidOrderIsCancelledAndPaidBack = () => {
+  let Ok((order, effects)) = step(paidOrder(), Cancel(Actor.Member(1))) else {
+    return Test.fatal("cancel rejected")
+  }
+  Test.equal(status(order), RefundDue)
+  Test.equal(effects, [PayBack(1, 100)])
+  let Ok((order, _)) = step(order, RefundDone(Actor.Provider)) else {
+    return Test.fatal("the refund's news was rejected")
+  }
+  Test.equal(status(order), Refunded)
+}
+
+// The example of spec/archive/005-cancel-a-paid-order.md, as written there.
+let testAShippedOrderIsNotCancelled = () => {
+  let Ok((order, _)) = step(paidOrder(), Ship(Actor.Admin)) else {
+    return Test.fatal("ship rejected")
+  }
+  switch step(order, Cancel(Actor.Member(1))) {
+  | Ok(_) => Test.fatal("a shipped order was cancelled")
+  | Error(e) => Test.equal(e, AlreadyShipped)
+  }
+}
+
+// The example of spec/archive/005-cancel-a-paid-order.md, as written there.
+// PROVISIONAL (question 4 of spec/questions.md): an admin may cancel a paid order.
+let testAnAdminCancelsAPaidOrder = () => {
+  let Ok((order, effects)) = step(paidOrder(), Cancel(Actor.Admin)) else {
+    return Test.fatal("cancel rejected")
+  }
+  Test.equal(status(order), RefundDue)
+  Test.equal(effects, [PayBack(1, 100)])
 }

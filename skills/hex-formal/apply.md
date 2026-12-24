@@ -150,7 +150,7 @@ Taking "only an admin ships" out of `Order`'s list shows as:
 ```
 
 Rejections are read from the check's table (views draw none): a cell
-that refuses `Cancel` on `Paid` is `... reject Paid -[Cancel]-> AlreadyPaid`. Match both
+that refuses `Cancel` on `Shipped` is `... reject Shipped -[Cancel]-> AlreadyShipped`. Match both
 ways and list every line that does not match:
 
 - each `<` or `>` line is named by the change file: an Add, Change or

@@ -1,0 +1,365 @@
+---
+source: crates/hex-cli/tests/formal.rs
+expression: actions
+---
+<section id="actions">
+<h2>Actions</h2>
+<p class="dim">Each action of ~actions, tried with step on this state, grouped by constructor.</p>
+<div class="group">
+<span class="name" title="The owner or an admin cancels the order before it ships; money already taken goes back.">Cancel<span class="dim"> 2/7</span>
+</span>
+<a class="action mono" href="/verifyRulesHoldInEveryReachableOrder?t=49.2.34.9" title=".0.status: Paid → RefundDue; .1: + PayBack(1, 100)
+The owner or an admin cancels the order before it ships; money already taken goes back.">Cancel(Member(1))</a>
+<a class="action mono" href="/verifyRulesHoldInEveryReachableOrder?t=49.2.34.11" title=".0.status: Paid → RefundDue; .1: + PayBack(1, 100)
+The owner or an admin cancels the order before it ships; money already taken goes back.">Cancel(Admin)</a>
+<details class="rest">
+<summary class="dim">5 rejected: NotAllowed</summary>
+<span class="action rejected" title="The owner or an admin cancels the order before it ships; money already taken goes back.">
+<code>Cancel(Guest("s1"))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The owner or an admin cancels the order before it ships; money already taken goes back.">
+<code>Cancel(Guest("s2"))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The owner or an admin cancels the order before it ships; money already taken goes back.">
+<code>Cancel(Member(2))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The owner or an admin cancels the order before it ships; money already taken goes back.">
+<code>Cancel(System)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The owner or an admin cancels the order before it ships; money already taken goes back.">
+<code>Cancel(Provider)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+</details>
+<span class="meaning dim">The owner or an admin cancels the order before it ships; money already taken goes back.</span>
+</div>
+<div class="group">
+<span class="name" title="An admin ships a paid order.">Ship<span class="dim"> 1/7</span>
+</span>
+<a class="action mono" href="/verifyRulesHoldInEveryReachableOrder?t=49.2.34.25" title=".0.status: Paid → Shipped
+An admin ships a paid order.">Ship(Admin)</a>
+<details class="rest">
+<summary class="dim">6 rejected: NotAllowed</summary>
+<span class="action rejected" title="An admin ships a paid order.">
+<code>Ship(Guest("s1"))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="An admin ships a paid order.">
+<code>Ship(Guest("s2"))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="An admin ships a paid order.">
+<code>Ship(Member(1))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="An admin ships a paid order.">
+<code>Ship(Member(2))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="An admin ships a paid order.">
+<code>Ship(System)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="An admin ships a paid order.">
+<code>Ship(Provider)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+</details>
+<span class="meaning dim">An admin ships a paid order.</span>
+</div>
+<details class="group">
+<summary>
+<span class="name" title="The member who owns it checks out; the provider is asked to charge it.">Checkout<span class="dim"> 0/7</span>
+</span>
+<span class="dim"> rejected: NotAllowed, AlreadyCheckedOut</span>
+</summary>
+<span class="action rejected" title="The member who owns it checks out; the provider is asked to charge it.">
+<code>Checkout(Guest("s1"))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The member who owns it checks out; the provider is asked to charge it.">
+<code>Checkout(Guest("s2"))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The member who owns it checks out; the provider is asked to charge it.">
+<code>Checkout(Member(1))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The order was already checked out.">AlreadyCheckedOut</span>
+</span>
+<span class="action rejected" title="The member who owns it checks out; the provider is asked to charge it.">
+<code>Checkout(Member(2))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The member who owns it checks out; the provider is asked to charge it.">
+<code>Checkout(Admin)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The member who owns it checks out; the provider is asked to charge it.">
+<code>Checkout(System)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The member who owns it checks out; the provider is asked to charge it.">
+<code>Checkout(Provider)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="meaning dim">The member who owns it checks out; the provider is asked to charge it.</span>
+</details>
+<details class="group">
+<summary>
+<span class="name" title="The system closes an order that is still waiting for payment.">Expire<span class="dim"> 0/7</span>
+</span>
+<span class="dim"> rejected: NotAllowed, NotAwaitingPayment</span>
+</summary>
+<span class="action rejected" title="The system closes an order that is still waiting for payment.">
+<code>Expire(Guest("s1"))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The system closes an order that is still waiting for payment.">
+<code>Expire(Guest("s2"))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The system closes an order that is still waiting for payment.">
+<code>Expire(Member(1))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The system closes an order that is still waiting for payment.">
+<code>Expire(Member(2))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The system closes an order that is still waiting for payment.">
+<code>Expire(Admin)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The system closes an order that is still waiting for payment.">
+<code>Expire(System)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The order is not waiting for payment, so it cannot expire.">NotAwaitingPayment</span>
+</span>
+<span class="action rejected" title="The system closes an order that is still waiting for payment.">
+<code>Expire(Provider)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="meaning dim">The system closes an order that is still waiting for payment.</span>
+</details>
+<details class="group">
+<summary>
+<span class="name" title="The payment provider says the charge went through.">PaymentConfirmed<span class="dim"> 0/7</span>
+</span>
+<span class="dim"> rejected: NotAllowed, NoChargeRunning</span>
+</summary>
+<span class="action rejected" title="The payment provider says the charge went through.">
+<code>PaymentConfirmed(Guest("s1"))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the charge went through.">
+<code>PaymentConfirmed(Guest("s2"))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the charge went through.">
+<code>PaymentConfirmed(Member(1))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the charge went through.">
+<code>PaymentConfirmed(Member(2))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the charge went through.">
+<code>PaymentConfirmed(Admin)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the charge went through.">
+<code>PaymentConfirmed(System)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the charge went through.">
+<code>PaymentConfirmed(Provider)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="No charge is running for the order, so no payment news is taken.">NoChargeRunning</span>
+</span>
+<span class="meaning dim">The payment provider says the charge went through.</span>
+</details>
+<details class="group">
+<summary>
+<span class="name" title="The payment provider says the charge failed.">PaymentFailed<span class="dim"> 0/7</span>
+</span>
+<span class="dim"> rejected: NotAllowed, NoChargeRunning</span>
+</summary>
+<span class="action rejected" title="The payment provider says the charge failed.">
+<code>PaymentFailed(Guest("s1"))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the charge failed.">
+<code>PaymentFailed(Guest("s2"))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the charge failed.">
+<code>PaymentFailed(Member(1))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the charge failed.">
+<code>PaymentFailed(Member(2))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the charge failed.">
+<code>PaymentFailed(Admin)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the charge failed.">
+<code>PaymentFailed(System)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the charge failed.">
+<code>PaymentFailed(Provider)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="No charge is running for the order, so no payment news is taken.">NoChargeRunning</span>
+</span>
+<span class="meaning dim">The payment provider says the charge failed.</span>
+</details>
+<details class="group">
+<summary>
+<span class="name" title="The payment provider says the money was paid back.">RefundDone<span class="dim"> 0/7</span>
+</span>
+<span class="dim"> rejected: NotAllowed, NoRefundRunning</span>
+</summary>
+<span class="action rejected" title="The payment provider says the money was paid back.">
+<code>RefundDone(Guest("s1"))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the money was paid back.">
+<code>RefundDone(Guest("s2"))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the money was paid back.">
+<code>RefundDone(Member(1))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the money was paid back.">
+<code>RefundDone(Member(2))</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the money was paid back.">
+<code>RefundDone(Admin)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the money was paid back.">
+<code>RefundDone(System)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="The payment provider says the money was paid back.">
+<code>RefundDone(Provider)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="No refund is running for the order, so no refund news is taken.">NoRefundRunning</span>
+</span>
+<span class="meaning dim">The payment provider says the money was paid back.</span>
+</details>
+<details class="group">
+<summary>
+<span class="name" title="A guest&#39;s session hands its order to the member who just logged in.">Claim<span class="dim"> 0/7</span>
+</span>
+<span class="dim"> rejected: NotAllowed</span>
+</summary>
+<span class="action rejected" title="A guest&#39;s session hands its order to the member who just logged in.">
+<code>Claim(Guest("s1"), 1)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="A guest&#39;s session hands its order to the member who just logged in.">
+<code>Claim(Guest("s2"), 1)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="A guest&#39;s session hands its order to the member who just logged in.">
+<code>Claim(Member(1), 1)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="A guest&#39;s session hands its order to the member who just logged in.">
+<code>Claim(Member(2), 1)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="A guest&#39;s session hands its order to the member who just logged in.">
+<code>Claim(Admin, 1)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="A guest&#39;s session hands its order to the member who just logged in.">
+<code>Claim(System, 1)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="action rejected" title="A guest&#39;s session hands its order to the member who just logged in.">
+<code>Claim(Provider, 1)</code>
+<span class="dim"> rejected: </span>
+<span class="dim" title="The one who asked may not do this to this order.">NotAllowed</span>
+</span>
+<span class="meaning dim">A guest's session hands its order to the member who just logged in.</span>
+</details>
+<p class="dim">The errors here, and what they mean:</p>
+<dl class="fields">
+<dt>
+<code>AlreadyCheckedOut</code>
+</dt>
+<dd>The order was already checked out.</dd>
+<dt>
+<code>NoChargeRunning</code>
+</dt>
+<dd>No charge is running for the order, so no payment news is taken.</dd>
+<dt>
+<code>NoRefundRunning</code>
+</dt>
+<dd>No refund is running for the order, so no refund news is taken.</dd>
+<dt>
+<code>NotAllowed</code>
+</dt>
+<dd>The one who asked may not do this to this order.</dd>
+<dt>
+<code>NotAwaitingPayment</code>
+</dt>
+<dd>The order is not waiting for payment, so it cannot expire.</dd>
+</dl>

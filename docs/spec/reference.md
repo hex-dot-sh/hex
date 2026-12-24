@@ -126,7 +126,7 @@ let firstAdmin = (users: array<user>): option<user> => {
 - **`return` leaves the nearest function.** Inside a closure, it leaves that closure only, as in a JavaScript arrow function.
 - **`return`, `panic`, `break` and `continue` fit wherever a value is expected,** because the code after them never runs; that is why they work in `let ... else` blocks and in any branch of an `if` or `switch`.
 - **The returned value must match the function's return type,** like any other result.
-- **`hex fmt`** removes a `return` on the last line, where it adds nothing.
+- **`hex fmt`** removes a `return` on the last line, where it adds nothing. A `where` clause that would pass 80 columns breaks before `where`, and between its bounds when one line of them still would not.
 
 ### Mutable variables
 

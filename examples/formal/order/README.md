@@ -64,7 +64,7 @@ steps, which see what `step` returned.
 | Where | World | Size | Rules |
 | --- | --- | --- | --- |
 | `Session` | one browser, members 1 and 2 | 3 states, 9 steps | 1 always, 1 per step, 1 witness, 1 can-still-reach |
-| `Order` | one order of 100 in guest session `s1`'s cart; each action by `Guest("s1")`, `Guest("s2")`, `Member(1)`, `Member(2)`, `Admin`, `System`, `Provider`; `Claim` to member 1 | 12 states, 672 steps, 5 deep | 2 always, 6 per step, 4 witnesses, 2 can-still-reach |
+| `Order` | one order of 100 in guest session `s1`'s cart; each action by `Guest("s1")`, `Guest("s2")`, `Member(1)`, `Member(2)`, `Admin`, `System`, `Provider`; `Claim` to member 1 | 12 states, 672 steps, 5 deep | 2 always, 7 per step, 5 witnesses, 2 can-still-reach |
 | `App` | browsers `s1` and `s2`, each with a guest cart of 100; members 7 and 8 may log in from either; every request from each browser, the system and the provider | 3,064 states, 208,352 steps, 14 deep | 2 always, 1 per step, 1 witness, 1 can-still-reach |
 
 Every world is finite, so each run checks every reachable state; none needs
@@ -165,7 +165,7 @@ hex test -update         # write the golden files again after a change
 Each `Formal.verify` prints one line, for instance:
 
 ```text
-Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 deep: 10 rules hold, 4 witnesses reached
+Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 deep: 11 rules hold, 5 witnesses reached
 Formal.verify checked every reachable state, 3064 states and 208352 steps, at most 14 deep: 4 rules hold, 1 witness reached
 ```
 

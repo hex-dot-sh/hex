@@ -4,7 +4,7 @@ expression: stdout
 ---
 # Order
 
-Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 deep: 10 rules hold, 4 witnesses reached
+Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 deep: 11 rules hold, 5 witnesses reached
 
 ## Rules
 
@@ -18,6 +18,7 @@ Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 
 | a guest never checks out | holds |
 | a member touches only their own order | holds |
 | only an admin ships | holds |
+| a shipped order is never cancelled | holds |
 | an order can still end | holds |
 | money can still settle | holds |
 
@@ -29,6 +30,7 @@ Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 
 | an order can be cancelled | reached |
 | money taken by mistake can come back | reached |
 | a late confirmation is paid back | reached |
+| a paid order can be cancelled and paid back | reached |
 
 ## Statuses
 
@@ -39,7 +41,7 @@ Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 
 | AwaitingPayment | The order is checked out and the provider was asked to charge it. |
 | Expired | The system closed the order while it was still waiting for payment. |
 | Paid | The provider confirmed the payment, and the order waits to be shipped. |
-| RefundDue | A payment came in after the order was closed; the money goes back. |
+| RefundDue | The order was closed with money taken (a payment came in after it was closed, or a paid order was cancelled); the money goes back. |
 | Shipped | The order was shipped. |
 | Refunded | The money taken for the closed order was paid back in full. |
 
@@ -48,7 +50,7 @@ Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 
 | Name | Meaning |
 |---|---|
 | Checkout | The member who owns it checks out; the provider is asked to charge it. |
-| Cancel | The owner or an admin cancels the order before it is paid. |
+| Cancel | The owner or an admin cancels the order before it ships; money already taken goes back. |
 | Expire | The system closes an order that is still waiting for payment. |
 | Ship | An admin ships a paid order. |
 | PaymentConfirmed | The payment provider says the charge went through. |
@@ -61,7 +63,6 @@ Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 
 | Name | Meaning |
 |---|---|
 | AlreadyCheckedOut | The order was already checked out. |
-| AlreadyPaid | The order is paid, so it can no longer be cancelled. |
 | AlreadyShipped | The order was already shipped. |
 | Closed | The order is closed, so it cannot be checked out, cancelled or shipped. |
 | LoginRequired | A guest must log in before checking out. |
@@ -79,7 +80,7 @@ Formal.verify checked every reachable state, 12 states and 672 steps, at most 5 
 | Cancelled | rejected: Closed, LoginRequired, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | to RefundDue; rejected: NoChargeRunning, NotAllowed | to Cancelled; rejected: NoChargeRunning, NotAllowed | rejected: NoRefundRunning, NotAllowed | to Cancelled; rejected: NotAllowed |
 | AwaitingPayment | rejected: AlreadyCheckedOut, NotAllowed | to Cancelled; rejected: NotAllowed | to Expired; rejected: NotAllowed | rejected: NotAllowed, NotPaid | to Paid; rejected: NotAllowed | to Cart; rejected: NotAllowed | rejected: NoRefundRunning, NotAllowed | rejected: NotAllowed |
 | Expired | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | to RefundDue; rejected: NoChargeRunning, NotAllowed | to Expired; rejected: NoChargeRunning, NotAllowed | rejected: NoRefundRunning, NotAllowed | rejected: NotAllowed |
-| Paid | rejected: AlreadyCheckedOut, NotAllowed | rejected: AlreadyPaid, NotAllowed | rejected: NotAllowed, NotAwaitingPayment | to Shipped; rejected: NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoRefundRunning, NotAllowed | rejected: NotAllowed |
+| Paid | rejected: AlreadyCheckedOut, NotAllowed | to RefundDue; rejected: NotAllowed | rejected: NotAllowed, NotAwaitingPayment | to Shipped; rejected: NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoRefundRunning, NotAllowed | rejected: NotAllowed |
 | RefundDue | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoChargeRunning, NotAllowed | to Refunded; rejected: NotAllowed | rejected: NotAllowed |
 | Shipped | rejected: AlreadyCheckedOut, NotAllowed | rejected: AlreadyShipped, NotAllowed | rejected: NotAllowed, NotAwaitingPayment | rejected: AlreadyShipped, NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoRefundRunning, NotAllowed | rejected: NotAllowed |
 | Refunded | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: Closed, NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoChargeRunning, NotAllowed | rejected: NoRefundRunning, NotAllowed | rejected: NotAllowed |
@@ -101,6 +102,7 @@ stateDiagram-v2
   Cancelled --> RefundDue: PaymentConfirmed
   Expired --> RefundDue: PaymentConfirmed
   Expired --> Expired: PaymentFailed
+  Paid --> RefundDue: Cancel
   Paid --> Shipped: Ship
   RefundDue --> Refunded: RefundDone
   Shipped --> [*]

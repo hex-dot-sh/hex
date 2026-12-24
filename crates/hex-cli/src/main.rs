@@ -47,7 +47,8 @@ Usage:
   hex dev [<file.hex>] [-- args...]   Run, and rebuild and restart on every save
   hex test [-p <member>] [-v] [-run <pattern>]
                                      Run the package's tests
-  hex verify [--json] [<Module>...]  Write the spec pages of the model checks
+  hex verify [--json | --html <dir>] [<Module>...]
+                                     Write the spec pages of the model checks
   hex db generate|migrate|push       Write and run the migrations of schemas
   hex api openapi [-o <file>]        Write the OpenAPI document of a route contract
   hex api ts [-o <file>]             Write a TypeScript client of a route contract

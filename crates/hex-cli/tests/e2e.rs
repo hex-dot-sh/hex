@@ -267,8 +267,8 @@ fn build_and_run(dir: &Path, file: &str) -> String {
 
 #[test]
 fn rebuilds_use_the_build_cache() {
-    // T95, D69: `target/cache/<binary>` at the program's root, for
-    // Cranelift builds only.
+    // T95, D69: `target/cache/<binary>` at the program's root; a
+    // `--release` build keeps its object in `<binary>-release` (FV34).
     let dir = workdir("cache");
     let greeting =
         |word: &str| format!("pub let say = (s: string) => Console.log(`{word} ${{s}}`)\n");
@@ -279,19 +279,26 @@ fn rebuilds_use_the_build_cache() {
          Greeting.say(\"cache\")\n  Ok()\n}\n",
     )
     .unwrap();
-    let cache = dir.join("target/cache/app");
+    let cache = match release() {
+        true => dir.join("target/cache/app-release"),
+        false => dir.join("target/cache/app"),
+    };
     assert_eq!(build_and_run(&dir, "app.hex"), "hello cache\n");
-    if release() {
-        assert!(!dir.join("target").exists(), "`--release` keeps no cache");
-        let _ = std::fs::remove_dir_all(&dir);
-        return;
-    }
     assert!(cache.is_file(), "the first build writes the cache");
     let first = std::fs::read(dir.join("app")).unwrap();
 
     // From the cache, the same binary.
     assert_eq!(build_and_run(&dir, "app.hex"), "hello cache\n");
     assert_eq!(std::fs::read(dir.join("app")).unwrap(), first);
+    if release() {
+        let built = build_command()
+            .arg("app.hex")
+            .env("HEX_BUILD_STATS", "1")
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(text(&built).1, "hex: app: taken from the release cache\n");
+    }
 
     // A changed module is compiled again.
     std::fs::write(dir.join("greeting.hex"), greeting("goodbye")).unwrap();
@@ -319,7 +326,11 @@ fn rebuilds_use_the_build_cache() {
     .unwrap();
     let built = build_command().current_dir(&dir).output().unwrap();
     assert!(built.status.success(), "{}", text(&built).1);
-    assert!(dir.join("target/cache/cached").is_file());
+    let cache = match release() {
+        true => "target/cache/cached-release",
+        false => "target/cache/cached",
+    };
+    assert!(dir.join(cache).is_file());
     assert!(!dir.join("src/target").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1112,6 +1123,19 @@ fn command_line_errors() {
         (vec!["prof", "-o"], "`-o` needs a file"),
         (vec!["prof", "a.hex", "b.hex"], "give one file"),
         (vec!["verify", "--fast"], "unknown argument `--fast`"),
+        (vec!["verify", "--html"], "`--html` needs a folder"),
+        (
+            vec!["verify", "--html", "--json"],
+            "`--html` needs a folder",
+        ),
+        (
+            vec!["verify", "--html", "out", "--json"],
+            "`--html` writes a folder: give it without `--json` or `--play`",
+        ),
+        (
+            vec!["verify", "--play", "--html", "out"],
+            "`--html` writes a folder: give it without `--json` or `--play`",
+        ),
         (
             vec!["verify", "--play", "--json"],
             "`--play` serves pages and `--json` writes a document",
@@ -9504,6 +9528,64 @@ let testTable = () => {
     );
     assert_eq!(empty.stdout, "?     calcempty  no test files\n");
     assert_eq!(empty.status, 0);
+}
+
+#[test]
+fn hex_test_prints_what_a_test_wrote_only_when_it_fails() {
+    // FV33, D340 (b), stdlib §7: what a test prints is held, and printed
+    // above its failure, or with `-v` above its pass; a subtest's goes with
+    // its own result.
+    let tests = r#"let testQuiet = () => {
+  Console.log("quiet 1")
+  Console.log("quiet 2")
+}
+
+let testLoud = () => {
+  Console.log("loud before")
+  Test.equal(1 + 1, 3)
+}
+
+let testParts = () => {
+  Console.log("parts")
+  Test.run("good", () => Console.log("good part"))
+  Test.run("bad", () => {
+    Console.log("bad part")
+    Test.equal("a", "b")
+  })
+}
+"#;
+    let files = [
+        ("src/main.hex", CALC_MAIN),
+        ("src/calc.hex", CALC),
+        ("src/calc.test.hex", tests),
+    ];
+    let run = hex_test("calcquiet", &files, &[]);
+    assert_eq!(run.stderr, "");
+    assert!(!run.stdout.contains("quiet 1"), "{}", run.stdout);
+    assert!(!run.stdout.contains("good part"), "{}", run.stdout);
+    assert!(
+        run.stdout.contains("loud before\n--- FAIL: testLoud\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .contains("parts\nbad part\n--- FAIL: testParts/bad\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .ends_with("FAIL  calcquiet  2 of 3 tests failed (2 subtests)  <t>\n"),
+        "{}",
+        run.stdout
+    );
+    // `-v` prints it for every test, passed or not.
+    let verbose = hex_test("calcquiet-v", &files, &["-v", "-run", "testQuiet"]);
+    assert_eq!(
+        verbose.stdout,
+        "quiet 1\nquiet 2\n--- PASS: testQuiet\nok    calcquiet-v  1 test  <t>\n"
+    );
 }
 
 #[test]
@@ -24940,7 +25022,8 @@ fn symmetry_mistakes_panic_with_what_to_change() {
             ("src/Right.hex", SYMMETRY_RIGHT),
             ("src/Errors.test.hex", SYMMETRY_ERRORS),
         ],
-        &["-run", "testMistakes"],
+        // The test passes and prints each panic: `-v` shows them (FV33).
+        &["-v", "-run", "testMistakes"],
     );
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 0, "{}", run.stdout);

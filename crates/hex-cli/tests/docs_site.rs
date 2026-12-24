@@ -590,10 +590,11 @@ fn docs_site_builds() {
     // The package's own tests pass. Some read `target/doc/doc.json`, written
     // above, and the others read the spec files copied beside the package:
     // the highlighter must keep whole every code block of both.
+    // `-v`: the counts below are printed by tests that pass (FV33).
     // The tests of Run (D352) build programs: `HEX` names the compiler,
     // as no `target/` is above the copy.
     let tested = Command::new(env!("CARGO_BIN_EXE_hex"))
-        .arg("test")
+        .args(["test", "-v"])
         .env("HEX", env!("CARGO_BIN_EXE_hex"))
         .current_dir(&dir)
         .output()

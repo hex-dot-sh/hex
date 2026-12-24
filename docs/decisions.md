@@ -203,6 +203,9 @@ Masih di sini (2026-11-14):
 | D354 | diputuskan | Damaera 2026-12-16, sesuai usulan; Learn: pembaca dianggap sudah bisa satu bahasa (tanpa jalur dari nol); urutan tour mengikuti tour Gleam (dasar, fungsi dan alur, data, koleksi), bukan lagi manual ReScript; halaman `from-<bahasa>` di `content/guides/` (JS/TS dulu, Rust dan Go menyusul) ditaut dari `/learn` |
 | D355 | diputuskan | LRN25: langkah proyek menandai baris yang berubah, padahal sejak D352 file langkah adalah editor Run (`textarea`), yang barisnya tidak bisa disorot. Usulan: (a) satu baris keterangan di atas editor ("New file" atau "New: lines 12-18"), dihitung renderer dari versi langkah sebelumnya |
 | D356 | diputuskan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
+| D357 | diputuskan | Damaera 2026-12-11, semua sesuai usulan; rincian `~expect`, `~neverAccepted`, `~column` (FV35–FV37, D340) |
+| D358 | diputuskan | Damaera 2026-12-11; pemain: pohon langkah yang bisa diklik, judul app dari nama paket, peta tingkat tinggi lewat `~screen` (FV42–FV44) |
+| D359 | diputuskan | Damaera 2026-12-11, (C); run yang diberi `~expect` tidak memeriksa aksi yang tidak pernah diterima (FV35, FV36, D357 (b1)) |
 | D362 | diputuskan | Damaera 2026-12-19, sesuai usulan; replica Turso di mesin yang autosuspend (simulasi platform, D349 (c), D350): replica tanpa file mencoba writer 30 s sebelum `Error`; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor` yang tertinggal dengan writer diam 2 s langsung menyambung ulang; usulan sudah dipakai |
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 | D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
@@ -14017,6 +14020,158 @@ apa saja saat build).
 
 **Status.** Diputuskan (Damaera, 2026-12-17); dikerjakan di LRN26. Nomor D
 bisa berubah saat merge.
+## [2026-12-11] D357. Rincian `~expect`, `~neverAccepted` dan `~column` (FV35–FV37, D340 (c), (d), (e))
+- **Nomor:** di cabang `formal-verify` ini D342. Saat digabung ke `main` menjadi D357, karena D342–D344 di `main` sudah keputusan lain (model desain, `a[i]`, `slice`).
+- **Konteks:** D340 memutuskan arahnya; spec stdlib §7 belum menulis
+  rinciannya, dan beberapa pilihan mengubah apa yang dilihat pemakai
+  (`problems`, halaman, JSON, test yang sudah ada). Usulan di tiap butir;
+  yang bertanda * mengubah test atau golden yang ada.
+- **(a) `~expect` (FV35).** `~expect: array<(string, int)>=?` di
+  `verify` saja (bukan `sample`, yang jejaknya diperpendek, bukan
+  terpendek). Satu pasangan cocok dengan satu masalah lewat `rule`
+  (nama aturan, saksi, atau `"step"` untuk panik `step`) dan `steps`.
+  - (a1) Apa isi `Formal.problems(report)`? (A) Hanya masalah yang tidak
+    diharapkan, ditambah satu masalah jenis baru `Expected` per harapan
+    yang tidak terpenuhi ("rule "x" was expected broken after 3 steps,
+    but holds" / "...is broken after 4"); yang terpenuhi tidak di sana,
+    jadi `Test.equal(Formal.problems(r), [])` dan model check `verify...`
+    hijau kalau dan hanya kalau matriksnya benar. (B) Semua masalah,
+    dengan field baru `expected: bool` di `problem` (mengubah tipe
+    publik dan setiap `Test.equal` atas `problem`). Usul: (A); yang
+    terpenuhi tetap ada di laporan untuk halaman, JSON dan pemain.
+  - (a2) Keluaran dan halaman. Baris ringkasan: `1 of 27 rules broken,
+    as expected` (atau `6 of 27 ... (6 as expected)` kalau ada yang tidak
+    diharapkan); jejak yang diharapkan tetap dicetak (ditahan kalau
+    lolos, FV33) dengan judul `rule "x" is broken after 3 steps, as
+    expected:`. Halaman: aturannya "broken after 3 steps, as expected".
+    JSON: `rules[].result` sama dengan halaman, dan `holds` laporan
+    `true` kalau `problems` kosong. Pemain: masalah yang diharapkan di
+    tab Problems dengan tanda "as expected", tanpa lencana merah.
+- **(b) `~neverAccepted` (FV36, mengubah D267 (m)).**
+  `~neverAccepted: array<string>=?` di `verify` dan `sample`.
+  - (b1) Masalahnya: jenis baru `NeverAccepted`, `rule` nama
+    konstruktornya, `steps` 0, pesan "step accepted Kick in no state up
+    to 5 steps: list it in ~neverAccepted if no state should accept it,
+    or the world is too small or a guard wrong". Juga pada run yang tidak
+    lengkap (seperti saksi yang tidak tercapai). (Alternatif D340: `ReachMove`
+    dengan nama konstruktor.) Usul: jenis baru.
+  - (b2) Nama di `~neverAccepted` yang ternyata diterima (aksi bug
+    saat bug-nya dipasang): (A) tidak apa-apa, "boleh" tidak pernah
+    diterima; (B) masalah. Usul: (A), supaya matriks bug tidak perlu
+    `~expect` tambahan.
+  - (b3) `sample`: (A) sama dengan `verify` (masalah); (B) tetap
+    peringatan, karena sampel tidak mencoba setiap keadaan. Usul: (B).
+  - (b4)* Test yang ada: contoh `order` dan `jsonstore` dan test `formal`
+    yang sekarang mencetak peringatan (pintu: `Kick`, `Close` dan
+    `Unlock`) mendapat `~neverAccepted` atau aksinya diperbaiki. Nama di
+    `~neverAccepted` yang bukan konstruktor aksi mana pun di `~actions`
+    membuat `verify` panik dengan pesan (salah ketik).
+- **(c) `~column` (FV37, mengubah D267 (z)).** `~column: 'a => string=?`
+  di `verify` dan `sample`, disimpan di laporan.
+  - (c1) Dipakai di mana: kolom `table` dan tampilan (`~views`), label
+    `diagram` (`~label` milik `diagram` menang kalau diberikan), bagian
+    `## Actions` halaman dan `actionDocs` JSON (arti per kolom: aksi
+    pertama kolom itu yang punya arti), dan kelompok aksi pemain. Tidak
+    dipakai untuk `neverAccepted` dan `~neverAccepted`, yang tetap per
+    konstruktor. Usul: begitu.
+  - (c2) Panik di `~column` adalah masalah `Panic` dengan `rule`
+    `"~column"`, seperti `~canon`. Usul: begitu.
+- **Usulan:** (a1) (A), (a2) seperti tertulis, (b1) jenis baru, (b2)
+  (A), (b3) (B), (b4) seperti tertulis, (c1) dan (c2) seperti tertulis.
+- **Status:** diputuskan sesuai usulan oleh Damaera 2026-12-11: (a1)
+  (A), (a2) seperti tertulis, (b1) jenis baru `NeverAccepted`, (b2) (A),
+  (b3) (B), (b4) seperti tertulis, (c1) dan (c2) seperti tertulis.
+  Dibangun: (b) di FV36, (a) di FV35 (dengan D359 (C)), (c) di FV37; peta
+  `~screen` (D358 (c), sesudahnya) tetap memakai konstruktor terakhir,
+  karena (c1) tidak menyebutnya.
+
+## [2026-12-11] D358. Pemain: judul app, pohon langkah, peta `~screen` (FV42–FV44)
+- **Nomor:** di cabang `formal-verify` ini D343. Saat digabung ke `main` menjadi D358, karena D343 di `main` adalah `a[i]` yang mengembalikan `option`.
+- **Konteks:** Damaera (2026-12-11), sesudah memakai pemain: "untuk next
+  step, hanya nampilin yang bisa dipilih saja atau jadi sebuah click
+  able tree, start -> click A -> [opsi 1] [opsi 2] [opsi 3]"; "harus ada
+  judul app nya"; dan untuk model akar gabungan (`App` dari `Session`,
+  `Billing`, `Dashboard`) "ga perlu di tampilin semua nya, cukup high
+  level view, misal Session -> [sign in] -> Dashboard". Ditanya balik,
+  dijawab: (a) pohon penuh, (b) di pemain saja, (c) lewat fungsi
+  `~screen` baru.
+- **(a) Pohon langkah (FV43).** Tab Play memakai pohon menggantikan
+  strip jejak dan bagian aksi: `start` lalu tiap langkah jejak, dan di
+  bawah setiap simpul aksi yang diterima `step` di keadaan itu sebagai
+  cabang; yang diambil jejak ditandai, yang lain tautan ke cabang baru
+  (langkah sebelumnya ditambah aksi itu). Simpul yang sudah lewat
+  dilipat (`<details>`, dibuka untuk melihat cabangnya), simpul tempat
+  halaman berdiri terbuka dengan pilihannya. Cabang dikelompokkan per
+  konstruktor seperti FV38. Usul sesi: aksi yang ditolak dan yang panik
+  tidak di pohon; bagian aksi lengkap (FV38, dengan galat dan artinya)
+  pindah ke tab Map untuk keadaan halaman, dan aksi yang panik tetap
+  disebut di pohon (itu masalah). Navigasi awal/mundur/maju/akhir dan
+  "step 2 of 3" tetap.
+- **(b) Judul app (FV42).** `hex verify --play` memberi tahu pemain nama
+  paket (`name` di `hex.toml`, juga untuk anggota workspace lewat `-p`);
+  bilah samping memakainya sebagai judul di atas `hex verify --play`,
+  dan `<title>` setiap halaman `judul model · nama paket`. Mengubah
+  kalimat spec "The player is not told the package's name".
+- **(c) `~screen` (FV44).** `~screen: 's => string=?` di `verify` dan
+  `sample`: nama "layar" sebuah keadaan, peta tingkat tinggi untuk model
+  akar gabungan. Hanya pemain yang menggambarnya (`hex verify`, golden
+  `.spec` dan `--json` tidak berubah). Usul sesi: digambar seperti view
+  (D267 (z): hanya langkah yang mengganti layarnya, tanpa panah ke diri
+  sendiri), tapi labelnya konstruktor terakhir aksi (`Login`, bukan
+  `Browser OnSession Login`), dengan jalur lengkap dan artinya sebagai
+  tooltip. Kalau ada `~screen`: tab Play kanan menampilkan peta layar
+  dengan layar sekarang ditandai, dan diagram `~status`/`~views` dilipat
+  di bawahnya; keadaan menyebut layar paling atas; tab Map menaruh panel
+  layar pertama. Tanpa `~screen` semua seperti sekarang.
+  Diperjelas Damaera (2026-12-11): "harusnya awalnya kita dikasih view
+  highlevelnya, App.hex? terus kita bisa ngeklik session/dashboard,
+  dimana nanti pindah ke session/dashboard model page sendiri". Jadi
+  halaman awal `/` pemain dibuka dengan peta layar model yang memberi
+  `~screen` (yang pertama, kalau ada beberapa), kartu model di bawahnya
+  terlipat; simpul peta yang namanya sama dengan modul sebuah model check
+  adalah tautan ke halaman model itu (yang pertama di modul itu), simpul
+  lain teks biasa.
+- **Status:** diputuskan (a), (b), (c) oleh Damaera 2026-12-11; rincian
+  "usul sesi" di atas belum dibantah.
+
+## [2026-12-11] D359. `NeverAccepted` pada run matriks bug yang dangkal (FV36, FV35, D357 (b1))
+- **Nomor:** di cabang `formal-verify` ini D344. Saat digabung ke `main` menjadi D359, karena D344 di `main` adalah `slice` dan `with` yang mengembalikan `option`.
+- **Konteks:** D357 (b1) menjadikan aksi yang tidak pernah diterima
+  masalah `NeverAccepted`, juga pada run yang tidak lengkap. Dicoba pada
+  contoh-mail (salinan 2026-12-11, FV36): run desain yang benar (10
+  langkah) hijau tanpa saksi `never_*`, tetapi matriks bug memeriksa tiap
+  bug hanya sampai pelanggaran terdalamnya (`~maxDepth=bugDepth`, 2 sampai
+  10 langkah, dan `witnesses=false` karena alasan yang sama). Di
+  kedalaman itu banyak aksi belum pernah diterima: B21 (6 langkah)
+  mendapat lima masalah `NeverAccepted` (`LockPerson`, `UnlockPerson`,
+  `RemovePerson`, `PauseMemberSending`, `ResumeMemberSending`) di samping
+  aturan yang memang patah, jadi perbandingan matriksnya gagal. Dengan
+  FV35 (`~expect`, (a1) (A)) masalah itu juga tidak diharapkan, sehingga
+  matriks sebagai model check tidak bisa hijau.
+- **Opsi:**
+  - (A) Tetap seperti sekarang; matriks menyaring sendiri
+    (`->Array.filter(p => p.kind != Formal.NeverAccepted)`), dan untuk
+    FV35 menulis setiap aksi yang belum diterima di `~neverAccepted` per
+    bug. Panjang dan rapuh: daftarnya berubah dengan kedalaman.
+  - (B) Argumen baru untuk mematikannya, misalnya
+    `~checkAccepted=false`. Jelas, tapi satu argumen lagi.
+  - (C) Run yang diberi `~expect` (FV35) tidak memeriksa aksi yang tidak
+    pernah diterima: run dengan masalah yang diharapkan adalah run bug
+    yang ditanam, dan menjangkau setiap aksi adalah urusan run desain
+    yang benar. `bounds.neverAccepted` tetap terisi. Sampai FV35 ada,
+    matriks menyaring seperti (A).
+  - (D) `NeverAccepted` hanya untuk run tanpa `~maxDepth`. Mengubah
+    D357 (b1), dan run desain contoh-mail (`~maxDepth=10`) kehilangan
+    pemeriksaannya, padahal di situ ia menggantikan 39 saksi.
+- **Usulan:** (C): tidak ada argumen baru, run desain tetap diperiksa,
+  dan matriks FV35 hijau kalau dan hanya kalau aturan dan panjangnya
+  sesuai. Spec stdlib §7 dan doc comment `verify` menyebutnya di FV35.
+- **Status:** diputuskan (C) oleh Damaera 2026-12-11. FV36 selesai tanpa
+  ini (salinan contoh-mail menyaring seperti (A)); dibuat di FV35.
+  Di FV35 (C) berlaku untuk `~expect` yang berisi pasangan; `~expect=[]`
+  sama dengan tidak diberi, karena `option` tidak bisa diteruskan ke
+  `=?` (D340 (g)) dan pembungkus seperti `check` contoh-mail menulis
+  `~expect=expect->Option.getOr([])` juga untuk run desainnya.
 
 ## [2026-12-18] D360. Tiga kalimat reference yang tidak cocok dengan compiler, dan overview (review Learn)
 

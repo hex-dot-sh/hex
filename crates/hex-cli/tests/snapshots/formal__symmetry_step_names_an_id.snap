@@ -9,4 +9,5 @@ Formal.verify checked every reachable state within ~within up to ~symmetry, 64 s
     state: {held: Map.fromEntries([(B, 1)]), token: None, next: 2}
     stored for its key: {held: Map.fromEntries([(A, 1)]), token: None, next: 2}
     replay: Formal.replay(~init, ~step, ~actions=[Open(B)])
+--- PASS: testAStepThatNamesAnIdIsAProblem
 ok    formal-symmetry  1 test  <t>
