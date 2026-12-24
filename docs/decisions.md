@@ -14341,7 +14341,10 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
 - **Dibuat:** `scripts/site-deploy.sh` dan `site/cloudflare/`
   (`wrangler.jsonc`, `_headers`), tanpa skrip Worker. Dicoba di emulator
   `wrangler dev`: alamat tanpa garis miring, 404, dan tipe isi benar.
-- **Status:** diputuskan; belum diterbitkan.
+- **Diterbitkan:** 2026-12-24, atas permintaan Damaera, di akun
+  Cloudflare contoh-mail: `https://hex.sh`. `scripts/site-check.py`
+  mendapati 175 alamat sama dengan build.
+- **Status:** diputuskan dan terbit; "masih terbuka" di atas tetap.
 
 ## [2026-12-23] D376. Hasil banyak nilai di x86-64 (perbaikan D309)
 - **Konteks:** `hex build --release --target x86_64-linux` atas `site/web`

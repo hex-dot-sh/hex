@@ -191,11 +191,22 @@ GitHub (push ke main)
 - [ ] **DEP7: Konfigurasi host dan DNS.** `fly.toml` aplikasi halaman
   (satu mesin kecil di `iad`, tidak berhenti sendiri), sertifikat
   untuk `hex.sh` dan `www`, HTTP ke HTTPS. Catatan DNS dipasang Damaera.
-- [ ] **DEP8: Cek sesudah deploy.** Skrip yang membandingkan beberapa
+  - **Catatan hasil (2026-12-24):** `hex.sh` terbit sebagai Worker aset
+    statis `hex-site` (`site/cloudflare/wrangler.jsonc`), dengan DNS dan
+    sertifikat dari Cloudflare. Catatan email domain tidak diubah.
+    Alamat `workers.dev` diblokir DNS XL Axiata; `hex.sh` tidak.
+  - **Sisa:** `http://hex.sh` masih menjawab 200, belum dialihkan ke
+    HTTPS ("Always Use HTTPS" di zona Cloudflare), dan `www.hex.sh`
+    belum ada.
+- [x] **DEP8: Cek sesudah deploy.** Skrip yang membandingkan beberapa
   alamat dari `hex.sh` dengan server lokal: `/`, satu pelajaran, satu
   modul `/std`, `/search.json`, `/install.sh` (tipe isinya), alamat
   yang tidak ada (404), dan `/favicon.svg`. Dijalankan workflow sesudah
   deploy.
+  - **Catatan hasil (2026-12-24):** `scripts/site-check.py` membandingkan
+    semua berkas dengan `site/cloudflare/dist`, juga 404 dan header
+    keamanan: 175 alamat `https://hex.sh` sama. Dijalankan dengan tangan
+    sampai DEP6 ada.
 - [x] **DEP9: Header keamanan dan cache** (`site/cloudflare/_headers`, D375)**.** `strict-transport-security`,
   `content-security-policy` yang hanya mengizinkan asal situs sendiri
   (halaman tidak memuat apa pun dari luar, D369) dan alamat Run, dan

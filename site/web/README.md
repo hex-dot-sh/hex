@@ -340,6 +340,7 @@ hex.sh adalah berkas statis di Cloudflare: hasil `web --build` dengan
 ```bash
 scripts/site-deploy.sh --serve     # emulator Cloudflare di port 8787
 scripts/site-deploy.sh --publish   # terbit; butuh `npx wrangler login`
+scripts/site-check.py https://hex.sh   # yang terbit sama dengan build
 ```
 
 ## Isi `dist/`

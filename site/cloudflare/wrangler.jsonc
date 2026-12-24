@@ -4,6 +4,8 @@
   "name": "hex-site",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
+  // Its DNS record and certificate are made by Cloudflare.
+  "routes": [{ "pattern": "hex.sh", "custom_domain": true }],
   "assets": {
     "directory": "./dist",
     // The build writes learn/index.html, and the pages link to /learn.
