@@ -339,7 +339,7 @@ let statements = (source: string): array<string> => {
         depth = depth + delta(line)
         let next = if i < n {
           continuesNext(lines->Array.get(i)->Option.getOr(""))
-            || depth <= 0 && !isCommentLine(line) && continuesLater(lines, i)
+            || depth <= 0 && continuesLater(lines, i)
         } else {
           false
         }
