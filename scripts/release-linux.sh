@@ -7,7 +7,9 @@
 # Docker builds the commit, in Debian 11
 # (scripts/release-linux.Dockerfile), and leaves `hex` and
 # `libhex_runtime.a` in target/dist/linux/<target>/, checked by
-# scripts/release-check.sh. `scripts/release.sh --from <that folder>
+# scripts/release-check.sh, and beside them LICENSES: those of the libraries
+# of Debian that are inside this `hex` and not in one for macOS, which
+# belong at the end of THIRD-PARTY-LICENSES. `scripts/release.sh --from <that folder>
 # --target <target>` makes the archive of them.
 #
 # A target that is not this machine's architecture is emulated, which takes
@@ -56,5 +58,17 @@ docker run --rm --platform "$platform" \
         cp /build/release/hex /build/release/libhex_runtime.a /out/
         strip --strip-debug /out/libhex_runtime.a
         /out/hex --version'
+docker run --rm --platform "$platform" "$image" sh -euc '
+    part() {
+        printf "%s\n" "==============================================================================" "$1" "Licence: $2" ""
+        cat "/usr/share/doc/$3/copyright"
+        echo
+    }
+    part "libffi (in hex for Linux, through LLVM)" "MIT" libffi-dev
+    part "zlib (in hex for Linux, through LLVM)" "Zlib" zlib1g-dev
+    part "libstdc++ of GCC 10 (in hex for Linux)" "GPL-3.0-or-later WITH GCC-exception-3.1" gcc-10-base
+    echo "The GNU General Public License, version 3, which the text above names:"
+    echo
+    cat /usr/share/common-licenses/GPL-3' >"$out/LICENSES"
 scripts/release-check.sh "$out/hex"
 echo "in $out"
