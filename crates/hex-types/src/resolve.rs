@@ -79,7 +79,7 @@ const RENAMED_MODULES: &[(&str, Option<&str>, &str)] = &[
     (
         "Turso",
         None,
-        "`Turso` is a package now: add it with `hex add github.com/hex-dot-sh/turso`",
+        "`Turso` is a package now: add it with `hex add github.com/hex-dot-sh/turso-hex`",
     ),
 ];
 

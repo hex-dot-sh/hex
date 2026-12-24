@@ -207,7 +207,7 @@ Masih di sini (2026-11-14):
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 | D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
 | D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
-| D371 | diputuskan, dibuat di branch `turso-package` | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
+| D371 | diputuskan, dibuat di branch `turso-package` | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso-hex`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
 | D373 | diputuskan | Damaera 2026-12-23, sesuai usulan; modul yang bernama sama dengan paketnya adalah paket itu sendiri: `Turso.connect`, bukan `Turso.Turso.connect`; menjawab pertanyaan terbuka stdlib §9 (nomor D372 dipakai branch `learn`) |
 | D376 | terbuka | Di Linux paket `[native]` tidak bisa di-link kalau Rust pengguna berbeda versi dari Rust yang membuild runtime Hex; usulan: `rust_eh_personality` di crate dijadikan lokal, atau `--allow-multiple-definition` |
 
@@ -14343,7 +14343,9 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
   dan runtime (paket di `Cargo.lock`: 385 menjadi 241). Program tes dan
   benchmark tulisnya pindah ke repo paket (`tests/run.sh`,
   `bench/write.sh`); `examples/turso-app` tetap di sini dan memakai
-  paketnya. Repo: `github.com/hex-dot-sh/turso`, publik (Damaera).
+  paketnya. Repo: `github.com/hex-dot-sh/turso-hex`, publik (Damaera).
+  Nama repo diganti dari `turso` (Damaera, 2026-12-24); nama paketnya
+  tetap `turso`, jadi modulnya tetap `Turso`.
   Dua kesalahan `hex` yang ditemukan paket ini diperbaiki: `hex db` dan
   `hex doc` menulis jembatan `[native]` sendiri, jadi jalan sebelum build
   pertama; dan pemindai `#[export]` mengenal literal karakter `'"'`.

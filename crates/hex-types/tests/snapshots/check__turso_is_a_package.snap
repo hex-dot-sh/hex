@@ -10,4 +10,4 @@ error: cannot find module `Turso`
 1 | let db = Turso.connect("file:app.db")
   |          ^^^^^ removed
   |
-  = help: `Turso` is a package now: add it with `hex add github.com/hex-dot-sh/turso`
+  = help: `Turso` is a package now: add it with `hex add github.com/hex-dot-sh/turso-hex`
