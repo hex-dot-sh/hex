@@ -1,0 +1,52 @@
+---
+source: crates/hex-types/tests/modules.rs
+expression: "program(uses, &[(\"Aa.hex\", &zips)])"
+---
+loaded: [core/prelude.hex, Aa.hex]
+used: string
+literal: () => _
+field: _ => _
+pattern: 'a => _
+typo: () => _
+
+error: type `a` is private to `Aa.hex`
+ --> main.hex:2:22
+  |
+2 | let literal = () => {zip: "1", zap: "2"}
+  |                      ^^^ a field of `a`
+ ::: Aa.hex:1:6
+  |
+1 | type a = {zip: string, zap: string}
+  |      - defined here without `pub`
+  |
+  = help: to use it from other files, mark it `pub type`, or declare a type with these fields here
+
+error: type `a` is private to `Aa.hex`
+ --> main.hex:3:20
+  |
+3 | let field = x => x.zap
+  |                    ^^^ a field of `a`
+ ::: Aa.hex:1:6
+  |
+1 | type a = {zip: string, zap: string}
+  |      - defined here without `pub`
+  |
+  = help: to use it from other files, mark it `pub type`, or declare a type with these fields here
+
+error: type `a` is private to `Aa.hex`
+ --> main.hex:5:8
+  |
+5 |   let {zip, zap: _} = v
+  |        ^^^ a field of `a`
+ ::: Aa.hex:1:6
+  |
+1 | type a = {zip: string, zap: string}
+  |      - defined here without `pub`
+  |
+  = help: to use it from other files, mark it `pub type`, or declare a type with these fields here
+
+error: no type has a field `zipp`
+ --> main.hex:8:19
+  |
+8 | let typo = () => {zipp: "1"}
+  |                   ^^^^ unknown field

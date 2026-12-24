@@ -207,7 +207,9 @@ Masih di sini (2026-11-14):
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 | D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
 | D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
+| D371 | diputuskan, belum dibuat | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
 | D372 | diputuskan, 2026-12-23 | setiap tombol Run harus jalan: contoh yang memakai nama dari luar mendapatkannya dari modul `Setup`, potongan program di pustaka tampil tanpa Run, program server dijalankan, ditanya `/`, lalu dihentikan; test `docs_run` menekan semua tombol (mengubah D352) |
+| D373 | diputuskan | Damaera 2026-12-23, sesuai usulan, dibuat; tipe record yang ditebak dari nama field: hanya tipe yang bisa ditulis di file itu yang menjadi calon, dan tipe file itu sendiri didahulukan |
 | D374 | diputuskan, 2026-12-23 | `web --preload` menyiapkan `search.json` dan `aurelle.css` sekali saat mulai, terkompresi (brotli, gzip), dengan `etag`; dulu dibuat di setiap permintaan, dan sepuluh sekaligus menghabiskan memori 256 MB |
 | D375 | diputuskan, 2026-12-23 | hex.sh: halaman statis (`dist/`) di Cloudflare, Run di Fly.io, arsip pemasangan di Cloudflare R2, halaman terbit sebelum `install.sh` bekerja; mengubah D361 (a), (b), (e), (f) |
 | D376 | diputuskan, 2026-12-23 | LLVM di x86-64: hasil fungsi yang tidak muat di tiga register bilangan bulat dibawa register XMM, supaya `musttail` tetap sah (perbaikan D309) |
@@ -14282,6 +14284,62 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
     tanda tangan yang benar untuknya.
 - **Status:** diputuskan; dan dibuat.
 
+## [2026-12-23] D371. Turso menjadi paket GitHub, bukan modul bawaan
+- **Konteks:** `hex/turso` (D198, D201, D334) ada di runtime setiap
+  instalasi, padahal Turso masih beta. Tanpa `turso_core` dan
+  `turso_sync_engine`, pohon dependency `hex-runtime` turun dari 223 ke
+  sekitar 99 crate. Paket native dari git baru dites dengan repo lokal dan
+  crate satu fungsi; belum ada paket besar yang dipasang dari GitHub.
+- **Pertanyaan 1: letak Turso.**
+  - (a) Paket sendiri di repo GitHub, dipasang dengan `hex add`.
+  - (b) Tetap modul bawaan.
+  - **Usulan:** (a).
+- **Pertanyaan 2: dialek.** `Query` dan `schema` di compiler hanya mengenal
+  dialek modul bawaan.
+  - (a) Paket memakai dialek `Sqlite` (`Turso.t` = `Sqlite.t`), dan skema
+    ditulis dengan `Sqlite.schema`. Compiler tidak berubah, tetapi tipe
+    database Turso dan SQLite tidak lagi dibedakan.
+  - (b) Cara bagi paket untuk menyatakan dialeknya sendiri: fitur bahasa
+    baru, di luar spec.
+  - **Usulan:** (a).
+- **Pertanyaan 3: `hex db`.** Ia membuka file Turso lewat `Turso.connect`.
+  - (a) Dilepas dulu; migrasi lewat `Query.migrate` saat program mulai.
+    `hex db generate` tetap jalan, karena SQL-nya SQL SQLite.
+  - (b) `hex db` memuat driver dari paket.
+  - **Usulan:** (a).
+- **Akibat:** `Tls.context` tidak bisa diterima crate native di luar
+  runtime, jadi `Turso.Writer` menerima sertifikat dan kunci sebagai PEM.
+  Paket dari git dibuild dari sumber, jadi pemakainya butuh Rust.
+  Penerimaan M7 (T436) memakai paket ini.
+- **Urutan:** (1) paket lokal: linking (`ring` dan `rustls` ada di runtime
+  dan di paket), `Query` dan replikasi, dengan kedua backend, di macOS dan
+  Linux; (2) repo GitHub bertag `v0.1.0` dan `hex add` dari cache kosong;
+  (3) baru Turso dihapus dari stdlib, compiler, `hex db` dan runtime, dan
+  spec diperbarui. Kalau (1) gagal, stdlib tidak berubah.
+- **Keputusan:** (a) untuk ketiganya (Damaera, 2026-12-23).
+- **Hasil percobaan lokal (2026-12-23, `~/Code/hex-turso`):**
+  - macOS arm64 dan Linux arm64, Cranelift dan LLVM: program driver,
+    transaksi serentak, `Query`, penulis dengan TLS dan replica dari
+    `package.rs` dan `db.rs` jalan lewat paket. x86-64 belum diuji.
+  - Di Linux paket baru bisa di-link sesudah Turso dilepas dari runtime
+    (diuji di salinan): `turso_core` mengekspor simbol C yang bentrok kalau
+    ada dua. `ring` dan `rustls` tidak bentrok. Jadi langkah (3) harus
+    terjadi sebelum paket bisa dipakai di Linux.
+  - Di Linux, dalam container yang sibuk, `a_writer_that_stops_sends_what_
+    is_left` dan `reads_go_on_while_the_replica_applies` melewati batas
+    waktunya: versi bawaan 3 dari 3 kali, paket 2 dari 3. Satu
+    `SQLITE_BUSY` di program driver (LLVM) tidak terulang: 0 dari 40 kali di
+    kedua versi. Versi bawaan sekali gagal di `a_writer_killed_goes_on`
+    dengan `SQLITE_CORRUPT` ("WAL has committed frames but logical log
+    header is missing"); belum ditelusuri.
+  - Pemindai `#[export]` di `native.rs` membaca literal `b'"'` sebagai awal
+    string dan melewatkan export sesudahnya tanpa error. Paket memakai
+    `b'\x22'`.
+  - Paket tidak bisa membaca `Duration.t`, jadi `waitFor` menerima `~ms`.
+  - Modul paket ada di bawah nama paketnya: `Turso.Turso.connect`. Bentuk
+    akhirnya masih terbuka.
+- **Status:** diputuskan; langkah (1) selesai, (2) dan (3) belum.
+
 ## [2026-12-23] D372. Setiap tombol Run harus jalan (mengubah D352)
 - **Konteks:** Damaera: "ada beberapa yang ga runnable, coba cek semua
   nya". Semua tombol Run di 160 halaman ditekan: dari 1.652 program,
@@ -14304,6 +14362,76 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
   karena butuh crate Rust.
 - **Nomor:** D370 milik `Jwt`, D371 milik paket Turso; commit pertamanya
   menyebut D371.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D373. Calon tipe untuk record yang ditebak dari nama field
+- **Nomor:** D372 (tombol Run) dipakai branch `learn`.
+- **Konteks:** spec §7 hanya menulis "The type is inferred from the fields
+  used; annotate when two types share field names". Tipe mana yang boleh
+  menjadi calon tidak disebut. Checker memakai semua record yang sudah
+  dibaca di seluruh program (`fields` di `check.rs`), tanpa melihat `pub`,
+  `opaque`, atau paketnya. Ini berlaku untuk literal, pola `let {a, b} = v`,
+  dan `x.a` ketika tipe `x` belum diketahui. Akibatnya, dicoba 2026-12-23:
+  - Record `{kid, key}` di file lain sebuah program, walau privat, membuat
+    `Jwt.hex` di stdlib gagal dikompilasi. `Jwt` sudah diberi anotasi
+    (D370), tetapi modul dan paket lain masih bisa kena.
+  - Dua file dengan record privat yang field-nya sama: literal di file
+    kedua disebut ambigu, dan anotasi yang disarankan bisa memakai tipe
+    yang privat di file lain. Sudah pernah dicatat, belum ditangani
+    ("Di luar `Formal`", FV16).
+  - `{zip: "1", zap: "2"}` di `Bb.hex` diam-diam menjadi tipe privat milik
+    `Aa.hex`, padahal menulis `Aa.a` di sana adalah error. `x => x.zap`
+    juga begitu.
+  - `{kid: Some("a"), key: "z"}` di program dianggap tipe privat `Jwt`,
+    dengan error yang menunjuk ke `hex/Jwt.hex`.
+  - Hasilnya bergantung pada urutan file dibaca: record yang sama di file
+    utama tidak mengganggu `Jwt`.
+- **Pertanyaan 1: tipe mana yang menjadi calon.**
+  - (a) Hanya tipe yang bisa ditulis sebagai anotasi di file itu, dan yang
+    field-nya boleh dibaca di sana: tipe file itu sendiri; tipe `pub`;
+    tipe `pub(package)` di paket yang sama. Tidak termasuk tipe `opaque`
+    dari modul lain, dan tidak termasuk tipe program di dalam stdlib.
+    File test tetap melihat tipe privat modulnya (D268).
+  - (b) Hanya tipe yang ada di scope, seperti konstruktor (D331): tipe
+    `pub` modul lain butuh `open` atau anotasi. Paling konsisten, tetapi
+    program yang sekarang memakai literal untuk tipe `pub` modul lain
+    menjadi error.
+  - (c) Tetap seperti sekarang; stdlib dan paket menulis anotasi sendiri.
+  - **Usulan:** (a).
+- **Pertanyaan 2: kalau masih ada beberapa calon.** Contohnya record di
+  file sendiri dan record `pub` di modul lain dengan field yang sama.
+  - (a) Kalau tepat satu calon berasal dari file itu sendiri, itu yang
+    dipilih. Selain itu tetap error yang meminta anotasi.
+  - (b) Selalu error, seperti sekarang.
+  - **Usulan:** (a). Dengan (b), record `pub` di program masih bisa
+    merusak paket yang tidak menulis anotasi. Aturan ini dipakai terakhir,
+    sesudah "semua field ada" dan "tidak ada field yang kurang", jadi
+    hanya mengubah kode yang sekarang error.
+- **Pertanyaan 3: pesan kalau satu-satunya tipe yang cocok tidak boleh
+  dipakai.**
+  - (a) Sebut tipenya: "type `a` is private to `Aa.hex`", dengan saran
+    `pub type` atau membuat tipe sendiri. Untuk tipe `opaque`, pesan yang
+    sekarang dipertahankan. Tipe privat paket lain dan stdlib tidak
+    disebut.
+  - (b) "no type has a field `zip`" saja.
+  - **Usulan:** (a).
+- **Akibat:** kode yang tanpa sadar memakai tipe privat modul lain menjadi
+  error, dan harus menandainya `pub` atau membuat tipe sendiri. Program lain
+  yang sekarang jalan tidak berubah artinya.
+- **Yang tersisa:** dua tipe `pub` dari dua modul lain tetap ambigu, dan
+  tetap meminta anotasi.
+- **Percobaan (2026-12-23, usulan 1 dan 2, tidak di-commit):** kecil, hanya
+  di `check.rs`. Test `hex-types` lolos semua. Semua paket di `examples`,
+  `site` dan `bench`, dan signin, tetap jalan tanpa diubah. Kasus di atas
+  menjadi benar, atau error di file yang tepat. Test `hex-cli` belum
+  dijalankan.
+- **Keputusan:** (a) untuk ketiganya (Damaera, 2026-12-23).
+- **Rincian saat dibuat (2026-12-23):**
+  - Tipe `pub` di dalam `module` yang tidak `pub` juga bukan calon, karena
+    tidak bisa ditulis dari file lain.
+  - Tipe privat hanya disebut di pesan kalau ia punya semua field yang
+    dipakai.
+  - Saran salah ketik hanya memakai field dari tipe yang boleh dipilih.
 - **Status:** diputuskan dan dibuat.
 
 ## [2026-12-23] D374. Data pencarian dan CSS disiapkan sekali (DEP4)

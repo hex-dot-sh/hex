@@ -273,7 +273,10 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 | `array<'a>` | `[1, 2, 3]` | Contiguous; grows and changes through `let mut` |
 | `Map.t<'k, 'v>`, `Set.t<'a>` | `Map.make()`, `Map.fromEntries(...)` | Hash tables in insertion order, like JavaScript's `Map` and `Set`; change through `let mut`; keys need `Hash` |
 
-- **Records** are nominal. The type is inferred from the fields used; annotate when two types share field names.
+- **Records** are nominal. The type is inferred from the fields used, in a literal, in a pattern and in `x.name` where the type of `x` is not known yet (D373):
+  1. only a type that the file could write in an annotation, and whose fields it may read, is a candidate: its own types, and the `pub` types of other modules (`pub(package)` in the same package), but not an `opaque` one. The standard library never finds a type of the program;
+  2. of those with every field used, one that needs no other field comes first, and then the only one declared in the file itself;
+  3. when more than one is left, an error names them and suggests an annotation (`let x: user = {...}`). When only a private type of the package has the fields, the error names it.
 - **Type spread:** `{...user, perms: array<string>}` copies the fields of another record type, with their `mut`, `?` and field attributes, into a new type. The new type is still nominal: an `admin` is not a `user`, and converting one into the other is an ordinary function. A field may appear only once, and an `opaque` type from another module cannot be spread.
 - **Variants** are nominal and closed; v0.1 has no polymorphic variants.
 - **Indexing:** `a[i]` returns `option`, `None` when `i` is outside the array, and a negative `i` is outside it. `a->Array.get(i)` is the same, and `a->Array.at(-1)` counts from the end as in JavaScript. `a->Array.unsafeGet(i)` returns the element and panics when `i` is outside. `a[i] = v` writes that element and panics the same way: a write names a slot that is there.

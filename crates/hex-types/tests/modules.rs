@@ -878,3 +878,110 @@ let picked = Form
         &[],
     ));
 }
+
+/// A module with a record of the fields `zip` and `zap`, `declared` as
+/// written, and a function that uses it.
+fn with_zips(declared: &str) -> String {
+    format!(
+        "{declared} = {{zip: string, zap: string}}\n\
+         pub let make = (): string => {{\n  let x: a = {{zip: \"1\", zap: \"2\"}}\n  x.zip\n}}\n"
+    )
+}
+
+#[test]
+fn a_record_is_never_a_private_type_of_another_file() {
+    // D373: a literal, a pattern and a field do not choose a type that
+    // cannot be written here; the message names it.
+    let zips = with_zips("type a");
+    let uses = "let used = Aa.make()\n\
+         let literal = () => {zip: \"1\", zap: \"2\"}\n\
+         let field = x => x.zap\n\
+         let pattern = v => {\n  let {zip, zap: _} = v\n  zip\n}\n\
+         let typo = () => {zipp: \"1\"}\n";
+    insta::assert_snapshot!(program(uses, &[("Aa.hex", &zips)]));
+}
+
+#[test]
+fn a_record_of_a_private_module_is_private() {
+    // D373: `pub` in a module that is not `pub` cannot be written either.
+    let inner = "module In = {\n  pub type a = {zip: string, zap: string}\n}\n\
+         pub module Out = {\n  pub type b = {tip: string, tap: string}\n}\n\
+         pub let one = 1\n";
+    let uses = "let used = Aa.one\n\
+         let hidden = () => {zip: \"1\", zap: \"2\"}\n\
+         let seen = () => {tip: \"1\", tap: \"2\"}\n";
+    insta::assert_snapshot!(program(uses, &[("Aa.hex", inner)]));
+}
+
+#[test]
+fn a_record_of_this_file_comes_before_one_of_another() {
+    // D373: whatever the other type is, `b` is chosen, in a literal, in a
+    // pattern and for a field.
+    let uses = "type b = {zip: string, zap: string}\n\
+         let used = Aa.make()\n\
+         let literal = () => {zip: \"1\", zap: \"2\"}\n\
+         let spread = v => {...v, zip: \"3\"}\n\
+         let field = x => x.zap\n\
+         let pattern = v => {\n  let {zip, zap: _} = v\n  zip\n}\n";
+    for declared in ["type a", "pub type a", "pub opaque type a"] {
+        let zips = with_zips(declared);
+        let shown = program(uses, &[("Aa.hex", &zips)]);
+        assert!(!shown.contains("error"), "{declared}: {shown}");
+        for line in [
+            "literal: () => b",
+            "field: b => string",
+            "pattern: b => string",
+        ] {
+            assert!(shown.contains(line), "{declared}: {shown}");
+        }
+    }
+}
+
+#[test]
+fn records_of_other_files_by_their_fields() {
+    // D373: a `pub` type of another file is still found by its fields, two
+    // of them are ambiguous, and an `opaque` one says that it is.
+    let public = with_zips("pub type a");
+    let opaque = with_zips("pub opaque type a");
+    let uses = "let used = Aa.make()\n\
+         let literal = () => {zip: \"1\", zap: \"2\"}\n\
+         let field = x => x.zap\n";
+    let both = format!("{uses}let other = Bb.make()\n");
+    insta::assert_snapshot!([
+        program(uses, &[("Aa.hex", &public)]),
+        program(&both, &[("Aa.hex", &public), ("Bb.hex", &public)]),
+        program(uses, &[("Aa.hex", &opaque)]),
+    ]
+    .join("\n---\n"));
+}
+
+#[test]
+fn records_of_a_module_and_its_test_file() {
+    // D373: the test file finds the private records of its module, and the
+    // module is not made ambiguous by a record of its test file.
+    let module = "type a = {zip: string, zap: string}\n\
+         let make = () => {zip: \"1\", zap: \"2\"}\n\
+         pub let zip = (): string => make().zip\n";
+    let test = "let testZip = () => {\n  let mine = {zip: \"1\", zap: \"2\"}\n  Test.equal(mine == make(), true)\n}\n";
+    let same = "type b = {zip: string, zap: string}\n\
+         let testZip = () => {\n  let mine: b = {zip: \"1\", zap: \"2\"}\n  Test.equal(mine.zip, zip())\n}\n";
+    for test in [test, same] {
+        let shown = tests(&[("Aa.hex", module), ("Aa.test.hex", test)], &["Aa"]);
+        assert!(!shown.contains("error"), "{shown}");
+    }
+}
+
+#[test]
+fn the_stdlib_sees_no_record_of_the_program() {
+    // D373: `Jwt` has a private record `{kid, key}`; neither side finds the
+    // other's.
+    let store = "pub type e = {kid: string, key: string}\npub let one = 1\n";
+    let uses = "let used = Store.one\n\
+         let keys = Jwt.parseKeySet(\"{}\")\n\
+         let mine = () => {kid: \"a\", key: \"b\"}\n";
+    let shown = program(uses, &[("Store.hex", store)]);
+    assert!(!shown.contains("error"), "{shown}");
+    let alone = "let keys = Jwt.parseKeySet(\"{}\")\n\
+         let mine = () => {kid: Some(\"a\"), key: \"b\"}\n";
+    insta::assert_snapshot!(program(alone, &[]));
+}
