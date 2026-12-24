@@ -70,9 +70,6 @@ impl Lowerer<'_> {
             Some(Dialects::Postgres)
         } else if self.in_stdlib_module(id, "Sqlite") {
             Some(Dialects::Sqlite)
-        } else if self.in_stdlib_module(id, "Turso") {
-            // SQLite's SQL (D198 P7).
-            Some(Dialects::Sqlite)
         } else {
             None
         }

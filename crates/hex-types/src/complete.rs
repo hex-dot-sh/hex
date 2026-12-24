@@ -594,7 +594,7 @@ fn pipe_items(analysis: &Analysis, end: u32) -> Vec<Completion> {
         let Some(members) = res.modules.get(&file.def) else {
             continue;
         };
-        let module = file.path.join(".");
+        let module = &res.file_modules[file.id as usize];
         if module.is_empty() {
             continue;
         }

@@ -331,11 +331,6 @@ const BUILT_IN: &[(&str, &str, &str)] = &[
         include_str!("../../../lib/hex/Sqlite.hex"),
     ),
     (
-        "Turso",
-        "hex/Turso.hex",
-        include_str!("../../../lib/hex/Turso.hex"),
-    ),
-    (
         "Query",
         "hex/Query.hex",
         include_str!("../../../lib/hex/Query.hex"),

@@ -2,19 +2,26 @@
 //! ends, when it panics, and before anything goes to standard error, so the
 //! two keep their order in a terminal (D7). To a terminal it is also
 //! written at the end of every line, so the output of a program that runs
-//! for long, as under `hex dev`, shows as it comes (D36).
+//! for long, as under `hex dev`, shows as it comes (D36). To a pipe or a
+//! file, what is buffered waits for [`DELAY`] at most, so the log of a
+//! server or a worker shows as it runs, and one that is killed loses no
+//! more than that (D380).
 //!
 //! Like every runtime function, these borrow their object arguments: the
 //! caller keeps its reference.
 
 use std::io::{IsTerminal, Write};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex, MutexGuard, Once};
+use std::time::Duration;
 
 use crate::object::Header;
 use crate::string;
 
 /// Standard output is written once this much is buffered.
 const BUFFER: usize = 8 * 1024;
+
+/// How long output to a pipe or a file is buffered at most.
+const DELAY: Duration = Duration::from_millis(100);
 
 /// Bytes collected for a writer, written in large pieces.
 struct Buffered<W: Write> {
@@ -64,13 +71,50 @@ static STDOUT: Mutex<Buffered<Stdout>> = Mutex::new(Buffered {
     lines: None,
 });
 
-fn stdout() -> std::sync::MutexGuard<'static, Buffered<Stdout>> {
+/// Told when [`STDOUT`] holds bytes again after it was empty.
+static HOLDS: Condvar = Condvar::new();
+
+fn stdout() -> MutexGuard<'static, Buffered<Stdout>> {
     STDOUT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Ends a write to `out`, which was empty before it or not: what it holds
+/// now is written later. While it holds bytes, the thread is on its way
+/// already.
+#[inline]
+fn wrote(out: MutexGuard<'static, Buffered<Stdout>>, was_empty: bool) {
+    if was_empty && !out.bytes.is_empty() && out.lines == Some(false) {
+        drop(out);
+        flush_later();
+    }
+}
+
+/// Has a thread, started the first time, write what is buffered after
+/// [`DELAY`]. Without the thread, output waits as it would for `flush`.
+#[cold]
+fn flush_later() {
+    static START: Once = Once::new();
+    START.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("hex-stdout".to_string())
+            .spawn(|| loop {
+                let held = HOLDS
+                    .wait_while(stdout(), |out| out.bytes.is_empty())
+                    .unwrap_or_else(|e| e.into_inner());
+                drop(held);
+                std::thread::sleep(DELAY);
+                flush_stdout();
+            });
+    });
+    HOLDS.notify_one();
 }
 
 /// Adds `bytes` to standard output.
 pub fn write_stdout(bytes: &[u8]) {
-    stdout().write(bytes);
+    let mut out = stdout();
+    let was_empty = out.bytes.is_empty();
+    out.write(bytes);
+    wrote(out, was_empty);
 }
 
 /// Writes what standard output has buffered.
@@ -98,8 +142,10 @@ pub unsafe extern "C" fn hex_console_log_string(text: *const Header) {
         return;
     }
     let mut out = stdout();
+    let was_empty = out.bytes.is_empty();
     out.write(bytes);
     out.write(b"\n");
+    wrote(out, was_empty);
 }
 
 /// `Console.error` for a string, to standard error.

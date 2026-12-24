@@ -338,10 +338,6 @@ it is there.
 - let mine = Tls.Socket.localAddress(socket)
 - Tls.Socket.setTimeout(socket, Duration.seconds(5))
 
-# Turso
-
-- let at = Turso.Position.fromString(cookie)
-
 # Type
 
 - pub trait Describe = { let describe: Type.t<self> => string }

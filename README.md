@@ -136,7 +136,7 @@ Yang ada sekarang:
   `hex db push` menjalankannya, dan `Query.migrate(db, schema)` melakukan
   hal yang sama dari program. Database dipilih di kode, bukan di
   `hex.toml`: `Postgres.connect` atau `Sqlite.connect` (`Sql.t<'d>` untuk
-  fungsi yang menerima keduanya), dan `Turso.connect` (eksperimental).
+  fungsi yang menerima keduanya). Turso adalah paket sendiri (D371).
 - **Workspace dan paket (M6):** `[workspace] members` di `hex.toml` root
   memuat beberapa paket dalam satu repositori, dengan satu `hex.lock` dan
   satu `target/` bersama di root; `{ workspace = true }` mengambil anggota
