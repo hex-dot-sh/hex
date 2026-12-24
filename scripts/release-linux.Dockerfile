@@ -2,8 +2,14 @@
 # glibc 2.31 is older than that of the distributions Hex supports, with LLVM
 # 19 from apt.llvm.org and the Rust of scripts/linux.Dockerfile.
 # scripts/release-linux.sh uses it.
-FROM debian:bullseye
-RUN apt-get update \
+#
+# Debian 11 is out of support, and its packages leave the mirrors one by
+# one, so both the image and the packages are those of one day, from the
+# archive Debian keeps (the image names it, in lines that are comments).
+FROM debian:bullseye-20260824
+RUN sed -i -e '/^deb /d' -e 's/^# deb /deb /' /etc/apt/sources.list \
+    && echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' >/etc/apt/apt.conf.d/snapshot \
+    && apt-get update \
     && apt-get install -y --no-install-recommends build-essential ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
