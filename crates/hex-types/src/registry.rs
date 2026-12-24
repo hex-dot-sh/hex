@@ -172,6 +172,16 @@ pub fn publish(
         let _ = std::fs::remove_dir_all(&toml_stage);
         std::fs::create_dir_all(&toml_stage)
             .and_then(|()| std::fs::write(toml_stage.join("hex.toml"), written))
+            .and_then(|()| {
+                // The archive holds the time of each file, so one of its
+                // own would give the same package another checksum a
+                // second later.
+                let source = std::fs::metadata(dir.join("hex.toml"))?.modified()?;
+                let staged = std::fs::File::options()
+                    .write(true)
+                    .open(toml_stage.join("hex.toml"))?;
+                staged.set_modified(source)
+            })
             .map_err(|e| format!("cannot write `{}`: {e}", toml_stage.display()))?;
         files.retain(|rel| rel != "hex.toml");
         stages.push((toml_stage.as_path(), toml_added.as_slice()));
