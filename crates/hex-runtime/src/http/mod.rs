@@ -733,6 +733,12 @@ thread_local! {
 /// Runs `read` with this thread's read buffer. `read` must not wait (no
 /// other task may run on this thread meanwhile): it reads what is there
 /// and appends it before it returns.
+///
+/// Not inlined: its callers read, wait and read again in a loop, and may
+/// be on another thread after a wait. Inlined, they kept the address of the
+/// first thread's buffer, so two threads read into one buffer and requests
+/// got each other's bytes (R27).
+#[inline(never)]
 pub(crate) fn with_read_buffer<R>(read: impl FnOnce(&mut [u8]) -> R) -> R {
     let mut read = Some(read);
     let done = READ_BUFFER.with(|buffer| match buffer.try_borrow_mut() {

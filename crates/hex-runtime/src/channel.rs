@@ -382,6 +382,13 @@ fn try_send(channel: &Channel, word: u64) -> i64 {
     outcome
 }
 
+/// Sets the status for this thread. Not inlined: a caller that waited may
+/// be on another thread than before the wait (R27).
+#[inline(never)]
+fn set_status(status: i64) {
+    STATUS.with(|s| s.set(status));
+}
+
 /// The next value, or `None` when the channel is closed and empty or the
 /// task was cancelled, which [`STATUS`] tells.
 fn take(channel: &Channel) -> Option<u64> {
@@ -390,11 +397,11 @@ fn take(channel: &Channel) -> Option<u64> {
             let mut state = channel.lock();
             if let Some(word) = state.items.pop_front() {
                 wake_one(&mut state.givers);
-                STATUS.with(|s| s.set(GOT));
+                set_status(GOT);
                 return Some(word);
             }
             if state.senders == 0 {
-                STATUS.with(|s| s.set(CLOSED));
+                set_status(CLOSED);
                 return None;
             }
             let waiting = Waiting::new();
@@ -402,8 +409,7 @@ fn take(channel: &Channel) -> Option<u64> {
             waiting
         };
         if !wait(channel, &waiting, |state| &mut state.takers) {
-            // The task may run on another thread now: set it here.
-            STATUS.with(|s| s.set(CANCELLED));
+            set_status(CANCELLED);
             return None;
         }
     }
