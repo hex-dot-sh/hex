@@ -616,6 +616,8 @@ fn release_install_uses_wget_when_curl_is_absent_and_warns_without_cc() {
     std::fs::create_dir_all(&bin).unwrap();
     for tool in [
         "tar",
+        // GNU tar runs it for `-z`.
+        "gzip",
         "mktemp",
         "cp",
         "chmod",
