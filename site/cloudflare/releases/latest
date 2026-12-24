@@ -1,4 +1,2 @@
 version 0.1.0-pre.1
 aarch64-macos a8f5620237880413639dda7e3503115923c04fb67829c5f088b71e35fb2a66fb https://dl.hex.sh/hex-0.1.0-pre.1-aarch64-macos.tar.gz
-aarch64-linux 758a418f5dfed077db443778fa6aef7e7442cf8a3449f6e05cea1cc90cd9ff46 https://dl.hex.sh/hex-0.1.0-pre.1-aarch64-linux.tar.gz
-x86_64-linux 06adf3dc7cd5477836dca2d7be41352b4bc2a70c90a9889fc954eb2c616b65ea https://dl.hex.sh/hex-0.1.0-pre.1-x86_64-linux.tar.gz

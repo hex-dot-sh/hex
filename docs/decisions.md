@@ -14506,4 +14506,8 @@ dijawab D377 (`0.1.0-pre.1`).
   2026-12-24).
 - **Nomor:** D365–D376 dipakai branch lain atau arsip M7. (b) juga
   ditulis di D361 (g), di branch `learn`.
-- **Status:** diputuskan; dikerjakan di REL6 dan REL4.
+- **Sesudahnya (Damaera di sesi `learn`, 2026-12-24):** lisensinya tetap
+  `MIT OR Apache-2.0`, ditanyakan dua kali karena sesi lain mencatat "MIT
+  saja". `0.1.0-pre.1` untuk macOS arm64 tetap terbit; Linux ikut di
+  `0.1.0-pre.2`, yang dibangun sesudah riwayat git dibersihkan.
+- **Status:** diputuskan; `0.1.0-pre.1` terbit untuk macOS arm64.
