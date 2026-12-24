@@ -1,7 +1,12 @@
 # Install Hex
 
 **This is a preview, `0.1.0-pre.1`.** It is not stable, and can change
-without notice. It is built for Macs with Apple silicon. Linux comes next.
+without notice. It is built for:
+
+- **macOS** on Apple silicon.
+- **Linux** on arm64 and x86-64, with glibc 2.31 or newer: Debian 11,
+  Ubuntu 20.04, or later. Alpine does not work yet.
+
 On another machine the command says so, and installs nothing.
 
 ```bash

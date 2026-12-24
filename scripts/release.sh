@@ -98,9 +98,15 @@ fi
 printf 'version %s\ncommit %s\ndate %s\n' "$version" "$commit" "$date" >"$work/VERSION"
 cp LICENSE-MIT LICENSE-APACHE "$work/"
 scripts/licenses.py "$work/THIRD-PARTY-LICENSES"
+# What only this build has inside, as libstdc++ on Linux.
+if [[ -f $from/LICENSES ]]; then
+    printf '\n' >>"$work/THIRD-PARTY-LICENSES"
+    cat "$from/LICENSES" >>"$work/THIRD-PARTY-LICENSES"
+fi
 
 name=hex-$version-$target.tar.gz
-COPYFILE_DISABLE=1 tar -C "$work" --uid 0 --gid 0 --uname root --gname root -cf - \
+# GNU tar warns about the attributes that macOS keeps.
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$work" --uid 0 --gid 0 --uname root --gname root -cf - \
     bin/hex bin/libhex_runtime.a VERSION LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES |
     gzip -9n >"$dist/$name"
 cd "$dist"

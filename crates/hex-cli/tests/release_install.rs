@@ -297,6 +297,7 @@ fn command(
     command.env("HEX_RELEASES_URL", releases);
     command.env("HEX_INSTALL_OS", os);
     command.env("HEX_INSTALL_ARCH", arch);
+    command.env("HEX_INSTALL_LIBC", "glibc 2.36");
     if let Some(path) = path {
         command.env("PATH", path);
     }
@@ -657,6 +658,45 @@ fn release_install_uses_wget_when_curl_is_absent_and_warns_without_cc() {
         stdout.contains("export PATH=\"$HOME/.hex/bin:$PATH\""),
         "{stdout}"
     );
+}
+
+#[test]
+fn release_install_refuses_a_linux_that_hex_does_not_run_on() {
+    let dir = workdir("libc");
+    for (libc, installs) in [
+        ("musl", false),
+        ("glibc 2.17", false),
+        ("glibc 2.30", false),
+        ("glibc 2.31", true),
+        ("glibc 2.41", true),
+    ] {
+        let home = home_of(&dir, &libc.replace(' ', "-"));
+        // Past the check it looks for the list, which is not there.
+        let output = Command::new("/bin/sh")
+            .arg(script())
+            .env("HOME", &home)
+            .env("HEX_HOME", home.join(".hex"))
+            .env("HEX_RELEASES_URL", "http://127.0.0.1:1")
+            .env("HEX_INSTALL_OS", "Linux")
+            .env("HEX_INSTALL_ARCH", "x86_64")
+            .env("HEX_INSTALL_LIBC", libc)
+            .output()
+            .unwrap();
+        let (_, stderr) = text(&output);
+        assert!(!output.status.success(), "{libc}");
+        assert_eq!(
+            !stderr.contains("needs glibc 2.31 or newer"),
+            installs,
+            "{libc}: {stderr}"
+        );
+        assert_eq!(
+            stderr.contains("Alpine"),
+            libc == "musl",
+            "{libc}: {stderr}"
+        );
+        assert!(stderr.contains("Nothing was installed"), "{libc}: {stderr}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
