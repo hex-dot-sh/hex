@@ -22,7 +22,7 @@ if [ "$network" != serve ]; then
   set -- --unshare-net "$@"
 fi
 
-exec choom -n 1000 -- prlimit --nproc=256 --nofile=512 --core=0 --fsize=67108864 -- \
+exec choom -n 1000 -- prlimit --nproc=600 --nofile=512 --core=0 --fsize=67108864 -- \
   bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts \
   --die-with-parent --new-session --cap-drop ALL \
   --ro-bind /usr /usr --ro-bind /opt/hex /opt/hex \
@@ -30,7 +30,7 @@ exec choom -n 1000 -- prlimit --nproc=256 --nofile=512 --core=0 --fsize=67108864
   --ro-bind /etc/ld.so.cache /etc/ld.so.cache --ro-bind /etc/alternatives /etc/alternatives \
   --ro-bind /etc/ssl /etc/ssl --ro-bind /etc/hosts /etc/hosts \
   --proc /proc --dev /dev --size 134217728 --tmpfs /tmp \
-  --bind "$folder" "$folder" \
+  --bind "$folder" "$folder" --remount-ro / \
   --clearenv --setenv PATH /opt/hex/bin:/usr/bin --setenv HOME /tmp \
   --setenv TMPDIR /tmp --setenv LANG C.UTF-8 --setenv PORT "${PORT:-0}" \
   "$@" \
