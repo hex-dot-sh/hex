@@ -180,7 +180,7 @@ Masih di sini (2026-11-14):
 | D356 | diputuskan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
 | D364 | diputuskan | Damaera 2026-12-20, sesuai usulan; array record datar ditinjau ulang sesudah T452 dan T453 (T454, D280): `map` + `filter` masih 3,9× instruksi Go; datar terbatas (record yang hanya berisi skalar, paling banyak 4 word) sesudah v0.1, v0.1 keluar dengan D280 |
 | D377 | diputuskan, 2026-12-24 | pemegang hak cipta di berkas lisensi "The Hex Authors"; pratinjau pertama bernama `0.1.0-pre.1` (REL6, D361 (g)) |
-| D378 | terbuka | dasar libc untuk `hex` di Linux: glibc 2.31 atau musl statis (REL3) |
+| D380 | diputuskan, 2026-12-24 | `hex` di Linux dibangun dengan glibc 2.31 (Debian 11), satu arsip per arsitektur; Alpine belum didukung (REL3) |
 
 ---
 
@@ -11964,7 +11964,7 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
   ditulis di D361 (g), di branch `learn`.
 - **Status:** diputuskan; dikerjakan di REL6 dan REL4.
 
-## [2026-12-24] D378. Dasar libc untuk `hex` di Linux (REL3)
+## [2026-12-24] D380. Dasar libc untuk `hex` di Linux (REL3)
 - **Pertanyaan:** binary `hex` di arsip Linux memakai glibc lama atau musl
   statis. Program yang dibuat `hex build` ditaut `cc` di mesin pengguna
   (D88), jadi `libhex_runtime.a` di arsip harus cocok dengan libc mesin
@@ -11994,4 +11994,7 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
     runtime harus dibuat.
 - **Usulan:** (a) untuk pratinjau dan v0.1. (c) bisa menyusul kalau ada
   yang memintanya, tanpa mengubah susunan arsip bagi pengguna glibc.
-- **Status:** terbuka.
+- **Keputusan:** (a) (Damaera, 2026-12-24), sesuai usulan.
+- **Nomor:** semula D378 di commit pertamanya; D378 dan D379 dipakai
+  branch lain.
+- **Status:** diputuskan; dikerjakan di REL3.

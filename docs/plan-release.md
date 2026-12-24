@@ -108,6 +108,7 @@ Sudah diputuskan:
 | Keputusan | Isi |
 | --- | --- |
 | D315 (a) | Hanya v0.1, sesudah M7; tanpa pratinjau. Latihan memakai rilis draf |
+| D380 | `hex` di Linux dibangun dengan glibc 2.31 (Debian 11), satu arsip per arsitektur; Alpine belum didukung |
 | D377 | Pratinjau pertama bernama `0.1.0-pre.1` (mengubah "tanpa pratinjau" di D315 (a), menurut D361 (f)); hak cipta "The Hex Authors" |
 | D315 (b) | Repo terbuka di GitHub, `MIT OR Apache-2.0`; binary dari CI, di GitHub Releases |
 | D315 (c) | Skrip install, Homebrew tap, `hex upgrade`; tanpa `.deb` dan `.rpm` |
@@ -128,7 +129,6 @@ usulan) di tugas yang disebut, dan ditanyakan sebelum tugas itu jalan:
 | Pemilik repo di GitHub (akun pribadi atau organisasi), nama repo, dan kapan dibuka: begitu F2 siap, atau baru saat v0.1 | Organisasi; dibuka begitu F2 siap, supaya CI dan ekstensi (field `repository`) punya alamat, tanpa binary sampai v0.1 | REL0 |
 | Apakah `docs/` (rencana dan `decisions`, bahasa Indonesia) ikut terbuka apa adanya | Ikut, apa adanya; README berkata bahasanya | REL0 |
 | Vendor host situs, dan `hex.sh` atau subdomain (DOC15); deploy tetap dari mesin ini (D251) atau dari CI | GitHub Pages dengan domain sendiri, sesudah `dist/` dicoba di sana; deploy dari CI saat tag | REL0, REL17 |
-| Dasar libc untuk `hex` di Linux: glibc lama atau musl statis | Diputuskan dari percobaan REL3 | REL3 |
 | Runtime target lain: keempatnya di setiap arsip, atau arsip sendiri yang diunduh saat `--target` pertama kali | Arsip sendiri, diunduh dengan bertanya dulu; arsip utama tetap sekitar 41 MB | REL4 |
 | Tanda tangan dan notarisasi macOS (butuh akun Apple Developer berbayar) | Tidak di v0.1 kalau REL10 menunjukkan `curl` dan Homebrew tidak terkena Gatekeeper | REL10 |
 | Selain SHA-256: tanda tangan arsip (attestation GitHub, minisign) | SHA-256 dan attestation GitHub; tanpa kunci sendiri | REL9 |
@@ -217,6 +217,17 @@ dirinya; tidak ada jalur pencarian baru.
   tertinggi; binary yang sama menjalankan `examples/m1` di image
   Debian dan Ubuntu LTS tertua yang masih didukung, satu image berbasis
   musl, arm64 dan x86-64 (Docker, D47).
+  - **Diputuskan (D380, 2026-12-24):** glibc 2.31, dibangun di Debian 11;
+    musl tidak dipakai, jadi image berbasis musl tidak ikut dicek.
+    Perbandingannya di D380.
+  - **Dibuat:** `scripts/release-linux.sh <target>` membangun `hex` dan
+    runtime-nya di Docker (`scripts/release-linux.Dockerfile`, dengan
+    `libstdc++`, zstd, zlib dan `libffi` statis) ke
+    `target/dist/linux/<target>/`, untuk `scripts/release.sh --from`.
+    `scripts/release-check.sh` juga membaca binary Linux, dari Mac pun:
+    hanya glibc sampai 2.31 dan `libgcc_s`. Ia memakai `objdump -p`, bukan
+    `ldd`, supaya tidak menjalankan binary-nya dan bisa untuk kedua
+    arsitektur.
 - [ ] **REL4: Susunan arsip dan `scripts/release.sh`.** Satu perintah
   membuat `hex-<versi>-<target>.tar.gz` (`bin/hex` dan
   `bin/libhex_runtime.a` di-strip, file lisensi, `VERSION`) dan

@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Builds `hex` and its runtime for Linux, for a release (REL3, D380).
+#
+#   scripts/release-linux.sh aarch64-linux    # or x86_64-linux
+#
+# Docker builds the commit that is checked out, in Debian 11
+# (scripts/release-linux.Dockerfile), and leaves `hex` and
+# `libhex_runtime.a` in target/dist/linux/<target>/, checked by
+# scripts/release-check.sh. `scripts/release.sh --from <that folder>
+# --target <target>` makes the archive of them.
+#
+# A target that is not this machine's architecture is emulated, which takes
+# an hour or more. What it compiled stays in the Docker volume
+# hex-release-<target> (some 2 GB); `docker volume rm` it when done.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+cd "$root"
+fail() { echo "release-linux.sh: $*" >&2; exit 1; }
+
+target=${1:-}
+case $target in
+    aarch64-linux) platform=linux/arm64 flags='' ;;
+    # `hex prof` walks frame pointers; see .cargo/config.toml, which
+    # RUSTFLAGS replaces.
+    x86_64-linux) platform=linux/amd64 flags='-C force-frame-pointers=yes' ;;
+    *) fail "give a target: aarch64-linux or x86_64-linux" ;;
+esac
+changes=$(git status --porcelain -- crates lib Cargo.toml Cargo.lock scripts)
+[[ -z $changes ]] || fail "commit these first:"$'\n'"$changes"
+commit=$(git rev-parse --short=7 HEAD)
+date=$(TZ=UTC0 git log -1 --date=format-local:%Y-%m-%d --format=%cd)
+
+out=$root/target/dist/linux/$target
+source=$(mktemp -d)
+trap 'rm -rf "$source"' EXIT
+git archive HEAD Cargo.toml Cargo.lock .cargo rust-toolchain.toml crates lib scripts docs/spec | tar -xf - -C "$source"
+mkdir -p "$out"
+
+image=hex-release:$target
+docker build --platform "$platform" -t "$image" - <scripts/release-linux.Dockerfile
+docker run --rm --platform "$platform" \
+    -v "$source:/hex:ro" -v "$out:/out" -v "hex-release-$target:/build" \
+    -e HEX_COMMIT="$commit" -e HEX_COMMIT_DATE="$date" \
+    -e CARGO_TARGET_DIR=/build -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-3}" \
+    -e CARGO_PROFILE_RELEASE_STRIP=symbols \
+    -e RUSTFLAGS="-L native=/opt/static $flags" \
+    -w /hex "$image" sh -euc '
+        cargo build --locked --release -p hex-cli -p hex-runtime
+        cp /build/release/hex /build/release/libhex_runtime.a /out/
+        strip --strip-debug /out/libhex_runtime.a
+        /out/hex --version'
+scripts/release-check.sh "$out/hex"
+echo "in $out"
