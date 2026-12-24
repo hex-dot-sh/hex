@@ -154,7 +154,7 @@ if [ -n "$version" ] && [ "$version" != "$found_version" ]; then
   fail "the release list $list_name says version $found_version, not $version. Nothing was installed."
 fi
 if [ -z "$found_sha" ] || [ -z "$found_url" ]; then
-  fail "Hex has no build for $target. It is built for macOS and Linux, on arm64 and x86-64."
+  fail "Hex $found_version has no build for $target. See https://hex.sh/install. Nothing was installed."
 fi
 
 case "$found_sha" in
