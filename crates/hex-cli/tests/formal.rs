@@ -1236,12 +1236,18 @@ fn copy_package(from: &Path, to: &Path) {
 
 #[test]
 fn formal_examples_pass_with_both_backends() {
-    // FV6: the two examples of `examples/formal/`, each a model split into
-    // modules with one root reducer, pass `hex test` as they are written,
-    // golden spec pages included, with Cranelift and with LLVM. The two
+    // FV6: the examples of `examples/formal/` (`order` and `jsonstore`, each
+    // a model split into modules with one root reducer, and `todo`, the
+    // architecture around an app) pass `hex test` as they are written,
+    // golden spec pages included, with Cranelift and with LLVM. The
     // packages run at the same time.
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/formal");
-    let runs: Vec<_> = [("order", 15), ("jsonstore", 11)]
+    let packages = [
+        ("order", "15 tests"),
+        ("jsonstore", "11 tests"),
+        ("todo", "5 tests (10 subtests)"),
+    ];
+    let runs: Vec<_> = packages
         .into_iter()
         .map(|(name, tests)| {
             let source = examples.join(name);
@@ -1258,7 +1264,7 @@ fn formal_examples_pass_with_both_backends() {
                     let run = hex_test_with(&dir, args);
                     assert_eq!(run.stderr, "", "{name} {args:?}");
                     assert_eq!(run.status, 0, "{name} {args:?}: {}", run.stdout);
-                    let last = format!("ok    {name}  {tests} tests  <t>\n");
+                    let last = format!("ok    {name}  {tests}  <t>\n");
                     assert!(
                         run.stdout.ends_with(&last),
                         "{name} {args:?}: {}",

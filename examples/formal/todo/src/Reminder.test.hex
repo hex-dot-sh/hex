@@ -1,0 +1,158 @@
+// The reminders of one todo, in a small world: a reminder that is set and
+// moved once, two workers, and a todo that may be finished at any moment.
+
+let workers: array<worker> = [W1, W2]
+
+let actions: array<action> = [SetReminder, FinishTodo, ApiRestarts, Publish]
+->Array.concat(workers->Array.flatMap(w => [
+  Take(w),
+  Check(w),
+  Mail(w),
+  Done(w),
+  Dies(w),
+  TimesOut(w),
+]))
+
+// The rules.
+
+/** A reminder is mailed at most once. */
+let mailedOnce = (s: t): bool =>
+  [1, 2]
+  ->Array.every(n => s.mails->Array.filter(m => m == n)->Array.length <= 1)
+
+/**
+The reminder of an open todo was mailed, or something still holds its job:
+the database, the queue or a worker.
+*/
+let neverForgotten = (s: t): bool =>
+  s.current == 0
+    || s.finished
+    || s.mails->Array.includes(s.current)
+    || s.unpublished->Array.includes(s.current)
+    || s.queue->Array.includes(s.current)
+    || workers->Array.some(w => reminderOf(job(s, w)) == Some(s.current))
+
+/**
+A worker goes on to mail only a reminder that counts when it looks: not one
+that was moved, nor one of a finished todo.
+*/
+let onlyWhatCounts = (s: t, a: action, r: result<t, error>): bool =>
+  switch (a, r) {
+  | (Check(w), Ok(next)) =>
+    switch job(next, w) {
+    | Checked(n) => counts(s, n)
+    | Idle | Took(_) | Mailed(_) => true
+    }
+  | _ => true
+  }
+
+/** No job is left anywhere. */
+let atRest = (s: t): bool =>
+  s.unpublished == [] && s.queue == [] && s.w1 == Idle && s.w2 == Idle
+
+// What must be possible, or the rules above would say little.
+
+let bothMailed = (s: t): bool => s.mails == [1, 2]
+
+let sameJobTwice = (s: t): bool =>
+  switch (s.w1, s.w2) {
+  | (Checked(a), Checked(b)) => a == b
+  | _ => false
+  }
+
+let always = [
+  ("a reminder is mailed at most once", mailedOnce),
+  ("a reminder is never forgotten", neverForgotten),
+]
+
+let moves = [("only a reminder that counts is mailed", onlyWhatCounts)]
+
+let status = (s: t): string =>
+  switch (s.finished, s.mails->Array.includes(s.current)) {
+  | (true, _) => "Finished"
+  | (false, true) => "Mailed"
+  | (false, false) => if s.current == 0 { "No reminder" } else { "Waiting" }
+  }
+
+let verifyTheChosenDesign = () =>
+  Formal.verify(
+    ~init=start,
+    ~actions,
+    ~step=(s, a) => step(chosen, s, a),
+    ~always,
+    ~moves,
+    ~alwaysReach=[("no job is left", atRest)],
+    ~reach=[
+      ("both reminders are mailed", bothMailed),
+      ("two workers have the same job", sameJobTwice),
+    ],
+    ~status,
+    ~title="Todo reminders",
+    ~actionDoc=Doc.of,
+    ~errorDoc=Doc.of,
+  )
+
+// Each shortcut alone: the rule it breaks, and in how few steps.
+let testEachShortcutBreaksARule = () => {
+  let shortcuts: array<(string, design, string, int)> = [
+    (
+      "publish from memory",
+      {...chosen, outboxTable: false},
+      "a reminder is never forgotten",
+      2,
+    ),
+    (
+      "ack first",
+      {...chosen, ackLast: false},
+      "a reminder is never forgotten",
+      4,
+    ),
+    (
+      "trust the job",
+      {...chosen, checksAgain: false},
+      "only a reminder that counts is mailed",
+      5,
+    ),
+    (
+      "no mail ids",
+      {...chosen, mailIds: false},
+      "a reminder is mailed at most once",
+      9,
+    ),
+  ]
+  for (name, design, rule, steps) in shortcuts {
+    Test.run(name, () => {
+      let report = Formal.verify(
+        ~init=start,
+        ~actions,
+        ~step=(s, a) => step(design, s, a),
+        ~always=always->Array.filter(((n, _)) => n == rule),
+        ~moves=moves->Array.filter(((n, _)) => n == rule),
+        ~maxDepth=steps,
+        ~expect=[(rule, steps)],
+      )
+      Test.equal(Formal.problems(report), [])
+    })
+  }
+}
+
+// What the chosen design does not promise: between the worker's look at
+// the todo and its call of the provider, the user can still finish it. No
+// order of those two steps closes the gap; only the wording of the promise
+// can (README, "What the check taught").
+let testAMailCanCrossTheFinish = () => {
+  let rule = "no email after the todo is finished"
+  let report = Formal.verify(
+    ~init=start,
+    ~actions,
+    ~step=(s, a) => step(chosen, s, a),
+    ~moves=[(rule, (s, _, r) =>
+      switch r {
+      | Ok(next) => !s.finished || next.mails == s.mails
+      | Error(_) => true
+      })],
+    ~maxDepth=6,
+    ~expect=[(rule, 6)],
+  )
+  Test.equal(Formal.problems(report), [])
+}
