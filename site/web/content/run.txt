@@ -287,6 +287,7 @@ it is there.
 
 # Net
 
+- let served = Net.serve(echo, ~port=7000)
 - let where = Net.Server.address(server)
 - let connection = Net.Server.accept(server)
 - let data = Net.Socket.read(socket)
