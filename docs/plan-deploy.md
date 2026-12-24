@@ -237,6 +237,11 @@ ternyata terkena Gatekeeper).
   dengan commit), REL2 (macOS tanpa pustaka Homebrew), REL3 (Linux:
   glibc lama atau musl), REL4 (`scripts/release.sh`, susunan arsip),
   REL5 (uji asap di mesin bersih).
+  - **Catatan hasil (2026-12-24), macOS arm64:** `scripts/release.sh`
+    membangun dari salinan commit, dengan Rust 1.99.1, tanpa jalur mesin
+    ini. Arsipnya 52,4 MB. `scripts/release-smoke.sh` lolos tanpa akses
+    ke Homebrew, Rust dan checkout. Belum dicoba di macOS lain. Linux
+    dikerjakan di `m7-f3`; macOS x86-64 butuh runner.
 - [ ] **DEP14: Rilis pratinjau dari CI.** REL9 dengan satu perbedaan:
   tag `v0.1.0-pre.N` (D361 (g)) menerbitkan rilis yang ditandai
   pratinjau, bukan draf. Sebelum itu REL8 (CI test). Repo privat,
@@ -245,11 +250,20 @@ ternyata terkena Gatekeeper).
   dihitung ke $5), dari Cloudflare R2 (10 GB gratis, unduhan tidak
   dibayar, tetapi akun kedua), atau repo dibuka dulu (REL6, REL7).
   Dijawab di DEP0, sesudah ukuran arsipnya diketahui (DEP13).
+  - **Catatan hasil (2026-12-24):** `0.1.0-pre.1` (commit 37031c1) untuk
+    macOS arm64 diunggah dari mesin ini dengan
+    `scripts/release-publish.sh` ke bucket R2 `hex-releases`, dilayani
+    `https://dl.hex.sh`. Workflow CI belum ada.
 - [ ] **DEP15: `releases/latest` dilayani `web`.** Workflow rilis
   menulis berkas daftar (baris `version`, lalu `<target> <sha256>
   <url>`) ke tempat yang dibaca aplikasi halaman, tanpa build ulang
   image kalau bisa. Sisa REL11: uji Docker dengan arsip sungguhan.
-- [ ] **DEP16: Halaman `/install`.** REL18, dengan kalimat pratinjau:
+  - **Catatan hasil (2026-12-24):** daftarnya berkas statis,
+    `site/cloudflare/releases/`, terbit bersama situs. Perintah `curl` di
+    `/install` dijalankan dari alamat aslinya di HOME kosong: `hex new`,
+    `build`, `build --release` dan `test` jalan. Sisa: uji Docker,
+    sesudah arsip Linux ada.
+- [x] **DEP16: Halaman `/install`.** REL18, dengan kalimat pratinjau:
   apa yang belum stabil, yang dibutuhkan (`cc`), cara menghapus. Label
   "HEX 0.1, NOT RELEASED YET" di beranda diganti. Cek sesudah deploy
   (DEP8) ditambah: unduh `install.sh` dari `hex.sh`, pasang ke folder

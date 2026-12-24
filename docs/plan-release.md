@@ -223,6 +223,10 @@ dirinya; tidak ada jalur pencarian baru.
   checkout kotor. Ukuran tiap arsip dicatat di sini, gzip lawan zstd.
   Test: arsip dibuka di folder kosong, isinya persis daftar yang
   diharapkan, dan `hex --version` dari sana cocok dengan tag.
+  - **Catatan hasil (2026-12-24, sebagian):** `scripts/release.sh`
+    membuat arsip macOS arm64, dan mengemas `hex` dari tempat lain dengan
+    `--from`. Menolak checkout kotor, versi yang tidak cocok, dan binary
+    yang memuat `$HOME`. gzip: 52,4 MB; zstd belum dibandingkan.
 - [ ] **REL5: Uji asap arsip di mesin bersih.** Skrip
   `scripts/release-smoke.sh <arsip>`: di container yang hanya punya
   `cc` (dan di runner macOS), buka arsip, lalu untuk satu paket kecil
@@ -232,6 +236,9 @@ dirinya; tidak ada jalur pencarian baru.
   `hex lsp` yang menjawab `initialize`. Pesan kalau `cc` tidak ada
   menyebut cara memasangnya per OS, dan kalau `zig` tidak ada untuk
   `--target`; keduanya snapshot. Cek Linux penuh di akhir fase.
+  - **Catatan hasil (2026-12-24, sebagian):** `scripts/release-smoke.sh`
+    lolos untuk arsip macOS arm64. Belum: Linux, dan snapshot pesan
+    `cc` dan `zig`.
 
 ### F2. Repo siap dibuka (sesudah REL0)
 
@@ -243,6 +250,10 @@ dirinya; tidak ada jalur pencarian baru.
   di CI gagal kalau ada lisensi di luar daftar yang diizinkan; lisensi
   yang tidak cocok dengan `MIT OR Apache-2.0` dilaporkan, bukan
   didiamkan.
+  - **Catatan hasil (2026-12-24, sebagian):** `LICENSE-MIT`,
+    `LICENSE-APACHE`, dan `scripts/licenses.py`, yang berhenti kalau ada
+    lisensi di luar daftar. 257 crate, semuanya permisif. Damaera
+    menegaskan `MIT OR Apache-2.0` (2026-12-24). Belum: cek di CI.
 - [ ] **REL7: Pemeriksaan sebelum dibuka.** Seluruh riwayat git
   diperiksa: rahasia (kunci, token), data pribadi dan nama mesin di
   hasil benchmark, file besar, dan `.claude/`; temuan dilaporkan ke
