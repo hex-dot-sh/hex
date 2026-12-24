@@ -15,6 +15,9 @@
 //! in the pages `Http.html` sends. Each time a program is started, every
 //! page connected to the stream is told to reload, and the page waits
 //! until its own address answers again. No other program has the endpoint.
+//!
+//! **The end:** however `hex dev` ends, the program ends with it, and the
+//! temporary directory is removed (see [`guard`]).
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -28,6 +31,8 @@ use hex_codegen::backend::Opt;
 
 use crate::cli;
 use crate::package;
+
+pub mod guard;
 
 const USAGE: &str = "hex dev [<file.hex>] [-- program arguments...]";
 
@@ -338,6 +343,7 @@ pub fn run(args: &[String]) -> ExitCode {
             None
         }
     };
+    let guard = guard::Guard::start(&out);
     let mut dev = Dev {
         path,
         name,
@@ -346,6 +352,7 @@ pub fn run(args: &[String]) -> ExitCode {
         args: program_args.to_vec(),
         child: None,
         reload,
+        guard,
     };
     dev.restart();
     // After the first build, so a generated `src/native.hex` is already
@@ -396,6 +403,8 @@ struct Dev {
     args: Vec<String>,
     child: Option<Child>,
     reload: Option<Reload>,
+    /// Stops the program should `hex dev` be killed.
+    guard: Option<guard::Guard>,
 }
 
 impl Dev {
@@ -426,6 +435,9 @@ impl Dev {
         });
         match command.spawn() {
             Ok(child) => {
+                if let Some(guard) = &mut self.guard {
+                    guard.watch(Some(child.id()));
+                }
                 self.child = Some(child);
                 if let (Some(reload), Some(build)) = (&self.reload, build) {
                     reload.started(build);
@@ -443,6 +455,14 @@ impl Dev {
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
+            self.ended();
+        }
+    }
+
+    /// The program is no more, and its number may become another's.
+    fn ended(&mut self) {
+        if let Some(guard) = &mut self.guard {
+            guard.watch(None);
         }
     }
 
@@ -457,6 +477,7 @@ impl Dev {
                 .map_or("a signal".to_string(), |c| format!("status {c}"));
             eprintln!("hex dev: the program exited with {code}; waiting for a change");
             self.child = None;
+            self.ended();
         }
     }
 }

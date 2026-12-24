@@ -111,6 +111,9 @@ fn run(args: &[String]) -> ExitCode {
         Some("fmt") => fmt::run(&args[1..]),
         Some("html-to-hex") => html_to_hex::run(&args[1..]),
         Some("dev") => dev::run(&args[1..]),
+        Some(dev::guard::COMMAND) => {
+            dev::guard::run().unwrap_or_else(|| unknown(dev::guard::COMMAND))
+        }
         Some("test") => test::run(&args[1..]),
         Some("verify") => verify::run(&args[1..]),
         Some("prof") => prof::run(&args[1..]),

@@ -11754,11 +11754,20 @@ fn m2_acceptance_todo_api() {
             );
         }
     }
-    // SIGTERM to the program, which `hex dev` runs as its child.
+    // SIGTERM to the program, which `hex dev` runs as its child, beside the
+    // guard that ends the program should `hex dev` be killed.
     let program = if release() {
         vec![dev.id()]
     } else {
-        children(dev.id())
+        let mut found = children(dev.id());
+        found.retain(|pid| {
+            let command = Command::new("ps")
+                .args(["-o", "args=", "-p", &pid.to_string()])
+                .output()
+                .unwrap();
+            !String::from_utf8_lossy(&command.stdout).contains("dev-guard")
+        });
+        found
     };
     assert_eq!(program.len(), 1, "{program:?}");
     let killed = Command::new("kill")
