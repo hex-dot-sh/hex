@@ -227,7 +227,13 @@ dirinya; tidak ada jalur pencarian baru.
     `scripts/release-check.sh` juga membaca binary Linux, dari Mac pun:
     hanya glibc sampai 2.31 dan `libgcc_s`. Ia memakai `objdump -p`, bukan
     `ldd`, supaya tidak menjalankan binary-nya dan bisa untuk kedua
-    arsitektur.
+    arsitektur. Image dan paket Debian 11 dikunci ke arsipnya per
+    2026-08-24, karena paketnya mulai hilang dari server utama.
+  - **Diuji (2026-12-24):** kelima `examples/m1`, debug dan `--release`,
+    lolos di Ubuntu 22.04 dan Debian 12 bersih (hanya `gcc` dan
+    `libc6-dev`), arm64 (`3a3c04d`) dan x86-64 (dari `main`, dengan
+    D376; teremulasi, dibangun sebelum skripnya ada). Keduanya butuh
+    glibc 2.30.
 - [ ] **REL4: Susunan arsip dan `scripts/release.sh`.** Satu perintah
   membuat `hex-<versi>-<target>.tar.gz` (`bin/hex` dan
   `bin/libhex_runtime.a` di-strip, file lisensi, `VERSION`) dan
