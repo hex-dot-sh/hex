@@ -21016,6 +21016,83 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     insta::assert_snapshot!(run.stdout);
 }
 
+/// The first line of `out` with `text`, read as it comes, or a panic when
+/// it has not come in time.
+fn line_with(out: impl std::io::Read + Send + 'static, text: &'static str) {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            if line == text {
+                let _ = sender.send(());
+            }
+        }
+    });
+    receiver
+        .recv_timeout(Duration::from_secs(20))
+        .unwrap_or_else(|_| panic!("`{text}` was not written while the program ran"));
+}
+
+#[test]
+fn console_log_to_a_pipe_shows_while_the_program_runs() {
+    // D380: a worker without a server, and the handler of a server, print
+    // less than the buffer holds and go on running.
+    let dir = workdir("logworker");
+    let file = dir.join("logworker.hex");
+    let source = "pub let main = (_args: array<string>): result<unit, string> => {\n  \
+         Console.log(\"first\")\n  Task.sleep(~ms=500)\n  Console.log(\"job\")\n  \
+         Task.sleep(~ms=60000)\n  Ok()\n}\n";
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut child = Command::new(dir.join("logworker"))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = child.stdout.take().unwrap();
+    let seen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| line_with(out, "job")));
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    seen.unwrap();
+
+    let dir = workdir("logserver");
+    let file = dir.join("logserver.hex");
+    let port = free_port();
+    let source = "pub let main = (_args: array<string>): result<unit, Http.httpError> => {\n  \
+         let app: Http.router<string> = Http.router()->Http.get(\"/\", _ => {\n    \
+         Console.log(\"asked\")\n    Ok(Http.text(\"ok\"))\n  })\n  \
+         Http.serve(app, ~port=PORT)\n}\n"
+        .replace("PORT", &port.to_string());
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut child = Command::new(dir.join("logserver"))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = child.stdout.take().unwrap();
+    let seen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let start = Instant::now();
+        let mut stream = loop {
+            match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(stream) => break stream,
+                Err(e) => assert!(start.elapsed() < Duration::from_secs(30), "{e}"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        use std::io::Write;
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nhost: a\r\n\r\n")
+            .unwrap();
+        line_with(out, "asked");
+    }));
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    seen.unwrap();
+}
+
 #[test]
 fn jwt_next_to_records_with_its_fields() {
     // D370: records in another file of the program, with the fields of a

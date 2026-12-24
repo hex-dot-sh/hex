@@ -209,6 +209,7 @@ Masih di sini (2026-11-14):
 | D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
 | D371 | diputuskan, belum dibuat | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
 | D373 | diputuskan | Damaera 2026-12-23, sesuai usulan, dibuat; tipe record yang ditebak dari nama field: hanya tipe yang bisa ditulis di file itu yang menjadi calon, dan tipe file itu sendiri didahulukan |
+| D380 | diputuskan | Damaera 2026-12-23, sesuai usulan, dibuat; stdout yang bukan terminal ditulis paling lama 100 ms sesudah `Console.log`, supaya log server terlihat dan tidak hilang saat program dihentikan |
 
 ---
 
@@ -14404,4 +14405,50 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
   - Tipe privat hanya disebut di pesan kalau ia punya semua field yang
     dipakai.
   - Saran salah ketik hanya memakai field dari tipe yang boleh dipilih.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-23] D380. `Console.log` yang tertahan saat stdout bukan terminal
+- **Nomor:** semula D376, yang dipakai `main` untuk LLVM di x86-64; D377
+  sampai D379 dipakai branch lain.
+- **Konteks:** D36 memilih buffer 8 KB kalau stdout pipe atau file, seperti
+  stdio C. Buffer itu ditulis saat penuh, saat program selesai atau panic,
+  sebelum tulisan ke stderr, dan sekali ketika server mulai (T79).
+  Ditemukan di contoh signin: kode login dari `Console.log` di sebuah
+  handler tidak pernah muncul di keluaran server. Dicoba 2026-12-23,
+  macOS, stdout ke file:
+
+  | Program | Dihentikan dengan | Tulisan yang tertahan |
+  | --- | --- | --- |
+  | `Http.serve` | masih berjalan | belum terlihat sampai 8 KB |
+  | `Http.serve` | SIGTERM, SIGINT | ditulis semua |
+  | `Http.serve` | SIGKILL | hilang |
+  | tanpa server (`Task.sleep`, worker) | masih berjalan | belum terlihat sampai 8 KB |
+  | tanpa server | SIGTERM, SIGINT | hilang semua |
+  | apa pun | selesai, `Error` dari `main`, panic | ditulis semua |
+
+  Program tanpa server tidak menangani sinyal, jadi langsung dimatikan
+  sistem. Ini mengenai program di Docker atau systemd, yang stdout-nya
+  selalu pipe. Spec tidak menyebut kapan stdout ditulis.
+- **Pertanyaan 1: kapan stdout yang bukan terminal ditulis.**
+  - (a) Seperti sekarang, dan juga paling lama 100 ms sesudah tulisan
+    pertama yang tertahan. Program yang mencetak banyak tetap menulis per
+    8 KB. Yang bisa hilang saat dimatikan hanya 100 ms terakhir.
+  - (b) Selalu per baris. Tidak ada yang hilang, tetapi mencetak banyak
+    baris lebih lambat: 2 juta baris 0,34 s dengan buffer, dan 1,45 s
+    sampai 1,81 s per baris (diukur dengan `Console.error`, yang menulis
+    per baris, `--release`, ke `/dev/null`).
+  - (c) Per baris sesudah server mulai, selain itu tetap seperti sekarang.
+    Worker tanpa server tetap kena.
+  - (d) Tetap; dokumentasi menyarankan `Console.error` atau `Log`.
+  - **Usulan:** (a).
+- **Pertanyaan 2: SIGTERM dan SIGINT di program tanpa server.**
+  - (a) Tidak ditangani, seperti sekarang. Dengan 1 (a), yang hilang paling
+    banyak 100 ms terakhir.
+  - (b) Runtime menulis buffer dulu, lalu berhenti dengan sinyal yang sama.
+    Tidak ada yang hilang, tetapi semua program mendapat penangan sinyal.
+  - **Usulan:** (a). (b) bisa ditambah kalau ternyata masih mengganggu.
+- **Keputusan:** (a) untuk keduanya (Damaera, 2026-12-23).
+- **Hasil (2026-12-24):** mencetak 5 juta baris, `--release`, median 31 kali:
+  119,3 ms sebelum dan 119,2 ms sesudah ke `/dev/null`; 136,7 ms dan
+  134,7 ms ke file. Statistik `bench/check.sh --stats-only` tidak berubah.
 - **Status:** diputuskan dan dibuat.

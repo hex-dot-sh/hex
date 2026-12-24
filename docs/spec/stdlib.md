@@ -120,6 +120,8 @@ The system modules cover what Go's `os`, `path`, `os/exec` and `time` packages a
 | `Console` | core | stdout, stderr, reading stdin lines | Nothing |
 | `Log` | `hex/log` | Structured logging: levels, fields, text output, and JSON output (not built yet) | Nothing |
 
+- **When `Console.log` is written:** to a terminal, at the end of every line. To a pipe or a file, in larger pieces, but no later than 100 ms after it was printed (D380), so the log of a server shows as it runs. It is always written before the program ends by itself, also with an error or a panic, and before anything goes to standard error. A signal that ends the program at once, as `SIGKILL` always does and `SIGTERM` does when no server runs, may lose the last 100 ms. `Console.error` is written at once.
+
 ```rescript
 let config = Fs.readText("config.toml")?
 Fs.writeText("report.txt", report)?
