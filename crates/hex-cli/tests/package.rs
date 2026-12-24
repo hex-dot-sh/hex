@@ -4091,8 +4091,12 @@ fn a_prebuilt_native_package_needs_no_cargo() {
         std::fs::create_dir_all(greet.join("native/src")).unwrap();
         std::fs::write(
             greet.join("native/Cargo.toml"),
-            "[package]\nname = \"greet_native\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
-             [workspace]\n\n[dependencies]\nhex-ffi = \"0.0.1\"\n",
+            concat!(
+                "[package]\nname = \"greet_native\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n",
+                "[workspace]\n\n[dependencies]\nhex-ffi = \"",
+                env!("CARGO_PKG_VERSION"),
+                "\"\n"
+            ),
         )
         .unwrap();
         std::fs::write(
@@ -4217,7 +4221,8 @@ fn write_native_package(dir: &Path, name: &str, version: &str, crate_dir: &str, 
         native.join("Cargo.toml"),
         format!(
             "[package]\nname = \"{name}_native\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
-             [workspace]\n\n[dependencies]\nhex-ffi = \"0.0.1\"\n"
+             [workspace]\n\n[dependencies]\nhex-ffi = \"{}\"\n",
+            env!("CARGO_PKG_VERSION")
         ),
     )
     .unwrap();

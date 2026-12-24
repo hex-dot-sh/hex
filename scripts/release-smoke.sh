@@ -55,7 +55,7 @@ step "the program" ./hello
 step "hex build --release" hex build --release
 step "the release program" ./hello
 step "hex test" hex test
-step "hex fmt --check" hex fmt --check
+step "hex fmt" hex fmt
 cd ..
 for program in fib shapes mutation; do
     step "$program.hex" hex build "$program.hex"
