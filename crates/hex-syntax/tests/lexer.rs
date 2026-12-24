@@ -246,14 +246,34 @@ fn nested_templates() {
 
 #[test]
 fn template_escapes() {
-    insta::assert_snapshot!(dump(r#"`tab\t \"q\" \' \\ \u{e9}` `bad \` `"#));
+    insta::assert_snapshot!(dump(r#"`tab\t \"q\" \' \\ \u{e9}` `bad \q`"#));
 }
 
 #[test]
 fn unclosed_templates() {
+    // D325 (T446): a template string may span lines, so one never closed
+    // runs to the end of the file and is reported at its backtick; the
+    // code in `${ }` stays on one line, and after its error the template
+    // goes on from the line break, with no second error for it.
+    insta::assert_snapshot!(dump("let c = 1\nlet d = `open ${ f(x)\nlet e = 2\n"));
+    insta::assert_snapshot!(
+        "unclosed_templates_to_the_end",
+        dump("let a = `no end\nlet b = 1\n")
+    );
+}
+
+#[test]
+fn templates_span_lines() {
+    // D325 (T446): the text of a template string is kept as written, line
+    // breaks and indentation included, around `${ }` too; `\r\n` reads as
+    // `\n`, and a `"..."` string still ends at its line (D23).
     insta::assert_snapshot!(dump(
-        "let a = `no end\nlet b = `x ${y} still no end\nlet c = 1\nlet d = `open ${ f(x)\nlet e = 2\n"
+        "let page = `<ul>\n  <li>${a}</li>\n</ul>`\nlet s = \"one\nlet t = 2\n"
     ));
+    use hex_syntax::{lex, unquote, SourceFile};
+    let file = SourceFile::new("t.hex", "`a\r\n  b`");
+    let token = &lex(&file).tokens[0];
+    assert_eq!(unquote(file.slice(token.span)), "a\n  b");
 }
 
 #[test]
@@ -279,4 +299,17 @@ fn unquote_templates() {
 #[test]
 fn nested_unclosed_interpolation_reports_outermost() {
     insta::assert_snapshot!(dump("`a ${ `b ${ c\nlet d = {}\n"));
+}
+
+#[test]
+fn template_backtick_and_dollar_escapes() {
+    // D345 (T446): a template string writes a backtick as `` \` `` and a
+    // `${` as `\${`, as in JavaScript; they stay unknown escapes in a
+    // `"..."` string and a char, whose help does not offer them.
+    use hex_syntax::{lex, unquote, SourceFile};
+    let file = SourceFile::new("t.hex", r"`a \` b \${c} d`");
+    let lexed = lex(&file);
+    assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
+    assert_eq!(unquote(file.slice(lexed.tokens[0].span)), "a ` b ${c} d");
+    insta::assert_snapshot!(dump("let a = \"\\`\"\nlet b = '\\$'\nlet c = `\\q`\n"));
 }

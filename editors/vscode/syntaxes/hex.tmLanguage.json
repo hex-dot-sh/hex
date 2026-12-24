@@ -67,10 +67,15 @@
       "patterns": [{ "include": "#escape" }]
     },
     "template": {
+      "comment": "A template string may span lines (D325); \\` and \\$ are escapes in it (D345).",
       "name": "string.quoted.other.hex",
       "begin": "`",
-      "end": "`|$",
-      "patterns": [{ "include": "#escape" }, { "include": "#interpolation" }]
+      "end": "`",
+      "patterns": [
+        { "name": "constant.character.escape.hex", "match": "\\\\[`$]" },
+        { "include": "#escape" },
+        { "include": "#interpolation" }
+      ]
     },
     "interpolation": {
       "name": "meta.interpolation.hex",

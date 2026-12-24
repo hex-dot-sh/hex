@@ -45,6 +45,10 @@ let plain = `no interpolation, and a $ alone`
 let greeting = `${a}, ${b}!`
 let nested = `outer ${`inner ${x + 1} end`} tail ${ {name: "ada"}.name } done`
 let escapes = `a\nb\u{41}\"\'\\`
+let page = `<ul>
+  <li>${a}</li>
+</ul>`
+let ticks = `a \` b \${c} d`
 
 let max = (a: 'a, b: 'a): 'a where 'a: Ord => if a > b { a } else { b }
 let greet = (~name, ~greeting="Hello", ~port: option<int>=?) => `${greeting}, ${name}`

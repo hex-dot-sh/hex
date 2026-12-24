@@ -1,5 +1,8 @@
 # Install Hex
 
+**Hex is not released yet.** This command works from the first release on.
+Until then it says so, and installs nothing.
+
 ```bash
 curl -fsSL https://hex.sh/install.sh | sh
 ```
@@ -27,9 +30,6 @@ curl -fsSL https://hex.sh/install.sh | sh -s -- --version 0.1.0
 
 Run the same command again to put a newer release in place of the old one.
 Remove Hex with `rm -rf ~/.hex`.
-
-Hex is not released yet, so that download has nothing to fetch. Until a
-release is published, build Hex from a checkout of its repository.
 
 ## Build from a checkout
 

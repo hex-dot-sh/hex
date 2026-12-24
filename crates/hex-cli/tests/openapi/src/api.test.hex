@@ -1,0 +1,6 @@
+// The document `Http.Contract.openapi` writes, as `hex api openapi`
+// prints it before indenting it.
+let testOpenapi = () => {
+  let witness: Type.t<Api.t> = Type.make()
+  Test.golden("openapi", Http.Contract.openapi(witness, ~title="todo", ~version="1.2.0"))
+}

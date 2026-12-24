@@ -1,6 +1,6 @@
 // The frame of every page, drawn with Aurelle (D290, WEB10): the `head`
-// with the fonts, `/aurelle.css` and the script of the search box; the header
-// with the nav pill and the search box; `main`; and the footer. Every link to
+// with `/aurelle.css` and the script of the search box; the header
+// with the nav bar and the search box; `main`; and the footer. Every link to
 // a page goes through `Http.href`.
 
 open Html
@@ -22,6 +22,21 @@ let sections: array<(string, Routes.t)> = [
   ("Library", Routes.StdIndex),
   ("Play", Routes.Play),
 ]
+
+// The links of the header: Play is there when the site has Run.
+let shownSections = () =>
+  sections->Array.filter(((_, route)) => route != Routes.Play || Service.isOn())
+
+// The script of Run, which reads the address to send a program to from its
+// own tag. A page of a site without Run has no script, and shows the
+// programs in colour, as it does in a browser without JavaScript.
+let playTag = () =>
+  switch Service.current() {
+  | Service.Here => script([src(playScript), defer(true)], [])
+  | Service.At(url) =>
+    script([src(playScript), defer(true), data("run", url)], [])
+  | Service.Off => fragment([])
+  }
 
 // The search box. `search-q` and the class `search` are what `search.js`
 // looks for; without the script, the form opens the list of all items.
@@ -48,6 +63,14 @@ let searchBox = () =>
       button([type_("submit"), class("search-go")], [text("Search")]),
     ],
   )
+
+// The mark of Hex: an asterisk with six arms, with arms like the
+// drops of a serif asterisk. It takes the colour of the text
+// beside it, so it is dark on a light page and light on a dark one.
+// `public/favicon.svg` is the same shape.
+let mark = `<svg class="mark" viewBox="0 0 64 64" width="20" height="20" fill="currentColor" aria-hidden="true"><path transform="rotate(0 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/><path transform="rotate(60 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/><path transform="rotate(120 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/><path transform="rotate(180 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/><path transform="rotate(240 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/><path transform="rotate(300 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/><circle cx="32" cy="32" r="2.6"/></svg>`
+
+let favicon = "/favicon.svg"
 
 /**
 A page: `title` in the tab, `section` the link of the header that is marked
@@ -76,22 +99,23 @@ pub let page = (
             ),
             Html.title([], [text(`${title} | Hex`)]),
           ],
-          Array.concat(
-            Aurelle.Theme.fonts(),
-            [
-              link([rel("stylesheet"), href(Http.href(Routes.Stylesheet))]),
-              script([src(searchScript), defer(true)], []),
-              script([src(playScript), defer(true)], []),
-            ],
-          ),
+          [
+            link([rel("icon"), type_("image/svg+xml"), href(favicon)]),
+            link([rel("stylesheet"), href(Http.href(Routes.Stylesheet))]),
+            script([src(searchScript), defer(true)], []),
+            playTag(),
+          ],
         ),
       ),
       body(
         [],
         [
           Aurelle.Nav.header(
-            ~brand=Aurelle.Nav.brand(~href=Http.href(Routes.Home), "Hex"),
-            ~links=sections
+            ~brand=a(
+              [class(Aurelle.Nav.brandClass), href(Http.href(Routes.Home))],
+              [Html.raw(mark), text("hex")],
+            ),
+            ~links=shownSections()
             ->Array.map(((label, route)) => (label, Http.href(route))),
             ~here=switch section {
             | Some(route) => Http.href(route)

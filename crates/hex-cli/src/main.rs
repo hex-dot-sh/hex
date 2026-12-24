@@ -10,11 +10,13 @@
 use std::process::ExitCode;
 
 mod add;
+mod api;
 mod build;
 mod cli;
 mod db;
 mod dev;
 mod doc;
+mod embeds;
 mod fetch;
 mod fmt;
 mod html_to_hex;
@@ -47,6 +49,8 @@ Usage:
   hex verify [--json | --html <dir>] [<Module>...]
                                      Write the spec pages of the model checks
   hex db generate|migrate|push       Write and run the migrations of schemas
+  hex api openapi [-o <file>]        Write the OpenAPI document of a route contract
+  hex api ts [-o <file>]             Write a TypeScript client of a route contract
   hex prof [<file.hex>] [-- args...]  Profile a program: time, allocations, copies
   hex doc                            Write HTML docs to target/doc/
   hex publish --registry <dir>       Write this package to a local registry
@@ -111,6 +115,7 @@ fn run(args: &[String]) -> ExitCode {
         Some("prof") => prof::run(&args[1..]),
         Some("doc") => doc::run(&args[1..]),
         Some("db") => db::run(&args[1..]),
+        Some("api") => api::run(&args[1..]),
         Some("publish") => publish::run(&args[1..]),
         Some("fetch") => fetch::run_fetch(&args[1..]),
         Some("update") => fetch::run_update(&args[1..]),
@@ -128,6 +133,7 @@ fn run(args: &[String]) -> ExitCode {
             Some("prof") => cli::help(prof::HELP),
             Some("doc") => cli::help(doc::HELP),
             Some("db") => cli::help(db::HELP),
+            Some("api") => cli::help(api::HELP),
             Some("publish") => cli::help(publish::HELP),
             Some("fetch") => cli::help(fetch::FETCH_HELP),
             Some("update") => cli::help(fetch::UPDATE_HELP),

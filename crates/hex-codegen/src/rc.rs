@@ -1737,7 +1737,7 @@ mod tests {
     fn counted(functions: Vec<Function>) -> String {
         let mut program = Program {
             functions,
-            strings: vec!["s".to_string()],
+            strings: vec![b"s".to_vec()],
             ..Program::default()
         };
         insert_all(&mut program, &HashSet::new());
@@ -2229,7 +2229,7 @@ mod tests {
         insert(&mut f, &Modes::default());
         let program = Program {
             functions: vec![f],
-            strings: vec!["s".to_string()],
+            strings: vec![b"s".to_vec()],
             ..Program::default()
         };
         insta::assert_snapshot!(program.to_string(), @r#"

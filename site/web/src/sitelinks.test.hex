@@ -80,6 +80,7 @@ let site = (
       ("public/style.css", "body {}"),
       ("public/search.js", "run()"),
       ("public/play.js", "run()"),
+      ("public/favicon.svg", "<svg/>"),
       ("content/install.md", "# Install\n\nSee [the docs](/docs).\n"),
       ("content/learn/01-hello.md", Learnfiles.lesson),
       ("content/project/01-start.md", Learnfiles.step),
@@ -131,8 +132,8 @@ let testTheMendedSiteBuilds = () => {
   Test.equal(failure(built), "")
   let summary = built->Result.getOr({pages: 0, inside: 0, outside: 0})
   Test.equal(summary.pages, 27)
-  // Two in the spec, and the three links of the fonts on every page.
-  Test.equal(summary.outside, 2 + 3 * summary.pages)
+  // Two in the spec, and none on the pages themselves: no font is loaded.
+  Test.equal(summary.outside, 2)
   Test.equal(summary.inside > 100, true)
   Test.equal(Map.get(written, "dist/style.css"), Some("body {}"))
   Test.equal(Map.has(written, "dist/overview/first/index.html"), true)
@@ -201,7 +202,7 @@ let testTheRealSitePassesTheCheck = () => {
   let pages = realPages()
   let report = Linkcheck.check(
     pages,
-    ["/search.js", "/play.js", "/install.sh", "/aurelle.css"],
+    ["/search.js", "/play.js", "/favicon.svg", "/install.sh", "/aurelle.css"],
   )
   Console.log(
     `real site: ${Linkcheck.line(report.summary)}, ${Array.length(report.problems)} broken, ${Array.length(report.repeated)} repeated ids`,

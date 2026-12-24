@@ -1,0 +1,219 @@
+// D370: `Jwt`, `Crypto.P256` and `Crypto.Rsa` next to Node's `crypto`, and
+// the tokens `Jwt.verify` must refuse. Reads `jwt_cases.node`, named in the
+// arguments; prints one line per case.
+
+@deriving(Json)
+type cases = {
+  jwks: string,
+  rs256: string,
+  es256: string,
+  eddsa: string,
+  privateKey: string,
+  publicKey: string,
+  der: string,
+}
+
+@deriving(Json)
+type session = {sub: string}
+
+@deriving(Json)
+type other = {email: string}
+
+let issuer = "https://issuer.example"
+
+let text = (s: string): bytes => Bytes.fromString(s)
+let part = (s: string): string =>
+  Bytes.toBase64(text(s), ~alphabet=Bytes.Base64Url, ~omitPadding=true)
+
+let check = (name: string, token: string, keys: Jwt.keySet): unit => {
+  let read: result<session, Jwt.jwtError> = Jwt.verify(
+    token,
+    ~keys,
+    ~issuer,
+    ~audience="api",
+  )
+  Console.log(`${name}: ${read->Result.map(s => s.sub)}`)
+}
+
+let at = (seconds: int, f: () => unit): unit =>
+  Time.withFixed(Time.fromDate(Date.fromTime(seconds * 1000)), f)
+
+let run = (c: cases): result<unit, Error.t> => {
+  let keys = Jwt.parseKeySet(c.jwks)?
+  Console.log(`${keys}`)
+  check("rs256", c.rs256, keys)
+  check("es256", c.es256, keys)
+  check("eddsa", c.eddsa, keys)
+  let again = Jwt.parseKeySet(Json.print(Jwt.keySetToJson(keys)))?
+  check("published again", c.rs256, again)
+
+  let secret =
+    Crypto.P256.privateKey(
+      Bytes.fromHex(c.privateKey)->Result.getOr(Bytes.alloc(0)),
+    )?
+  let public =
+    Crypto.P256.publicKey(
+      Bytes.fromHex(c.publicKey)->Result.getOr(Bytes.alloc(0)),
+    )?
+  let der = Bytes.fromHex(c.der)->Result.getOr(Bytes.alloc(0))
+  Console.log(
+    `der: ${Crypto.P256.verifyDer(public, text("hello"), der)} ${Crypto.P256.verifyDer(public, text("hallo"), der)} ${Crypto.P256.verify(public, text("hello"), der)}`,
+  )
+  let mut off = Crypto.P256.publicKeyBytes(public)
+  off
+  ->Bytes.writeUInt8(64, (off->Bytes.readUInt8(64)->Option.getOr(0) + 1) % 256)
+  let mine = Crypto.P256.sign(secret, text("hello"))
+  Console.log(
+    `off the curve: ${Crypto.P256.verify(Crypto.P256.publicKey(off)?, text("hello"), mine)}`,
+  )
+  Console.log(
+    `own signature: ${Crypto.P256.verify(public, text("hello"), mine)}`,
+  )
+
+  // The times: from `nbf` on, and before `exp`.
+  at(1700000000, () => check("before nbf", c.es256, keys))
+  at(1700000001, () => check("after nbf", c.es256, keys))
+  at(1999999999, () => check("before exp", c.es256, keys))
+  at(2000000000, () => check("at exp", c.es256, keys))
+
+  // What the program asks for.
+  let wrong: result<session, Jwt.jwtError> = Jwt.verify(
+    c.es256,
+    ~keys,
+    ~issuer="https://evil.example",
+    ~audience="api",
+  )
+  Console.log(`issuer: ${wrong->Result.map(s => s.sub)}`)
+  let wrong: result<session, Jwt.jwtError> = Jwt.verify(
+    c.es256,
+    ~keys,
+    ~issuer,
+    ~audience="ap",
+  )
+  Console.log(`audience: ${wrong->Result.map(s => s.sub)}`)
+  let wrong: result<other, Jwt.jwtError> = Jwt.verify(
+    c.es256,
+    ~keys,
+    ~issuer,
+    ~audience="api",
+  )
+  Console.log(`claims: ${wrong->Result.map(s => s.email)}`)
+
+  // Tokens made by hand, signed with the right key where it says so.
+  let good = "{\"iss\":\"https://issuer.example\",\"aud\":\"api\",\"sub\":\"eve\",\"exp\":2000000000}"
+  let made = (header: string, payload: string): string => {
+    let signed = `${part(header)}.${part(payload)}`
+    let signature = Crypto.P256.sign(secret, text(signed))
+    `${signed}.${Bytes.toBase64(signature, ~alphabet=Bytes.Base64Url, ~omitPadding=true)}`
+  }
+  let es = "{\"alg\":\"ES256\",\"kid\":\"e\"}"
+  check("by hand", made(es, good), keys)
+  check(
+    "none",
+    `${part("{\"alg\":\"none\",\"kid\":\"e\"}")}.${part(good)}.`,
+    keys,
+  )
+  check("none, no kid", `${part("{\"alg\":\"none\"}")}.${part(good)}.`, keys)
+  let hs = `${part("{\"alg\":\"HS256\",\"kid\":\"e\"}")}.${part(good)}`
+  let mac = Crypto.hmacSha256(Crypto.P256.publicKeyBytes(public), text(hs))
+  check(
+    "hs256 with the public key",
+    `${hs}.${Bytes.toBase64(mac, ~alphabet=Bytes.Base64Url, ~omitPadding=true)}`,
+    keys,
+  )
+  check(
+    "rs256 for es256",
+    made("{\"alg\":\"RS256\",\"kid\":\"e\"}", good),
+    keys,
+  )
+  check("unknown kid", made("{\"alg\":\"ES256\",\"kid\":\"x\"}", good), keys)
+  check("left out kid", made("{\"alg\":\"ES256\",\"kid\":\"enc\"}", good), keys)
+  check("no kid, many keys", made("{\"alg\":\"ES256\"}", good), keys)
+  let one = Jwt.keySet([("e", Jwt.VerifyEs256(public))])
+  check("no kid, one key", made("{\"alg\":\"ES256\"}", good), one)
+  check("kid of a number", made("{\"alg\":\"ES256\",\"kid\":1}", good), keys)
+  check(
+    "crit",
+    made("{\"alg\":\"ES256\",\"kid\":\"e\",\"crit\":[\"b64\"]}", good),
+    keys,
+  )
+  check("no alg", made("{\"kid\":\"e\"}", good), keys)
+  let [first, second, third] = made(es, good)->String.split(".") else {
+    return Ok()
+  }
+  let [_, changed, _] = made(es, good->String.replace("eve", "root"))
+  ->String.split(".") else { return Ok() }
+  check("changed payload", `${first}.${changed}.${third}`, keys)
+  check("no signature", `${first}.${second}.`, keys)
+  check("padded signature", `${first}.${second}.${third}==`, keys)
+  check("spaced signature", `${first}.${second}. ${third}`, keys)
+  check("two parts", `${first}.${second}`, keys)
+  check("four parts", `${first}.${second}.${third}.x`, keys)
+  check("empty", "", keys)
+  check("not base64url", `*.${second}.${third}`, keys)
+  check("not json", `${part("x")}.${second}.${third}`, keys)
+  check("payload not an object", made(es, "[]"), keys)
+  check(
+    "no exp",
+    made(
+      es,
+      "{\"iss\":\"https://issuer.example\",\"aud\":\"api\",\"sub\":\"eve\"}",
+    ),
+    keys,
+  )
+  check(
+    "exp of a text",
+    made(
+      es,
+      "{\"iss\":\"https://issuer.example\",\"aud\":\"api\",\"sub\":\"eve\",\"exp\":\"2000000000\"}",
+    ),
+    keys,
+  )
+  check(
+    "no iss",
+    made(es, "{\"aud\":\"api\",\"sub\":\"eve\",\"exp\":2000000000}"),
+    keys,
+  )
+  check(
+    "no aud",
+    made(
+      es,
+      "{\"iss\":\"https://issuer.example\",\"sub\":\"eve\",\"exp\":2000000000}",
+    ),
+    keys,
+  )
+
+  // `sign` writes the registered claims over those of the caller.
+  let pair = Crypto.ed25519KeyPair()
+  let token = Jwt.sign(
+    Map.fromEntries([("sub", "ada"), ("iss", "evil"), ("exp", "never")]),
+    ~key=Jwt.SignEdDsa(pair.privateKey),
+    ~kid="k",
+    ~issuer,
+    ~audience="api",
+    ~expiresAt=Date.fromTime(1800000000000),
+  )
+  let keys = Jwt.keySet([("k", Jwt.VerifyEdDsa(pair.publicKey))])
+  at(1799999999, () => check("signed here", token, keys))
+  at(1800000000, () => check("signed here, late", token, keys))
+  Console.log(`${Jwt.SignEdDsa(pair.privateKey)}`)
+  for (n, e) in [
+    (255, "010001"),
+    (1025, "010001"),
+    (256, "01"),
+    (256, "02"),
+    (256, "0100000001"),
+  ] {
+    let modulus = Bytes.fromHex("ff"->String.repeat(n))
+    ->Result.getOr(Bytes.alloc(0))
+    let exponent = Bytes.fromHex(e)->Result.getOr(Bytes.alloc(0))
+    Console.log(`${Crypto.Rsa.publicKey(~n=modulus, ~e=exponent)}`)
+  }
+  Ok()
+}
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let source = Fs.readText(args->Array.at(-1)->Option.getOr(""))?
+  let read: result<cases, Json.decodeError> = Json.fromJson(Json.parse(source)?)
+  run(read?)
+}

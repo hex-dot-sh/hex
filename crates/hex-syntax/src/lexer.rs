@@ -5,9 +5,11 @@ use crate::source::{SourceFile, Span};
 use crate::token::{Comment, CommentKind, FloatSuffix, IntSuffix, Token, TokenKind};
 
 const ESCAPES_HELP: &str = r#"the escapes are `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}`"#;
+const TEMPLATE_ESCAPES_HELP: &str = r#"the escapes are `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}`, and in a template string `` \` `` and `\$`"#;
 
 /// The value of a char, string or template token: the text between its
-/// delimiters (quotes, backticks, `}` and `${`), with escapes replaced.
+/// delimiters (quotes, backticks, `}` and `${`), with escapes replaced and
+/// `\r\n` read as `\n`.
 /// Tokens with errors still give some value, so this never panics.
 pub fn unquote(literal: &str) -> String {
     let inner = literal.get(1..).unwrap_or_default();
@@ -18,6 +20,11 @@ pub fn unquote(literal: &str) -> String {
     let mut out = String::with_capacity(inner.len());
     let mut chars = inner.chars();
     while let Some(c) = chars.next() {
+        // A line break in a template string is `\n`, also in a file
+        // written with `\r\n`, as in JavaScript (D325).
+        if c == '\r' && chars.clone().next() == Some('\n') {
+            continue;
+        }
         if c != '\\' {
             out.push(c);
             continue;
@@ -47,6 +54,10 @@ pub struct Lexed {
     pub tokens: Vec<Token>,
     pub comments: Vec<Comment>,
     pub diagnostics: Vec<Diagnostic>,
+    /// The template strings that span lines, as the spans of their opening
+    /// and closing backticks: the parser names one when an error follows
+    /// its end on that line, as a missing backtick does (D325).
+    pub multiline: Vec<(Span, Span)>,
 }
 
 pub fn lex(file: &SourceFile) -> Lexed {
@@ -58,12 +69,17 @@ pub fn lex(file: &SourceFile) -> Lexed {
         comments: Vec::new(),
         diagnostics: Vec::new(),
         interpolations: Vec::new(),
+        reported: Vec::new(),
+        first_multiline: None,
+        spanning: Vec::new(),
+        multiline: Vec::new(),
     };
     lexer.run();
     let mut lexed = Lexed {
         tokens: lexer.tokens,
         comments: lexer.comments,
         diagnostics: lexer.diagnostics,
+        multiline: lexer.multiline,
     };
     let base = file.base();
     if base != 0 {
@@ -71,6 +87,10 @@ pub fn lex(file: &SourceFile) -> Lexed {
         lexed.tokens.iter_mut().for_each(|t| shift(&mut t.span));
         lexed.comments.iter_mut().for_each(|c| shift(&mut c.span));
         lexed.diagnostics.iter_mut().for_each(|d| d.shift(base));
+        for (open, close) in lexed.multiline.iter_mut() {
+            shift(open);
+            shift(close);
+        }
     }
     lexed
 }
@@ -85,6 +105,16 @@ struct Lexer<'a> {
     /// The `${` interpolations that are open, innermost last. While one is
     /// open the lexer reads code; its closing `}` switches back to text.
     interpolations: Vec<Interpolation>,
+    /// The opening backticks of the template strings whose `${` was
+    /// reported unclosed, so their end of file is not reported again.
+    reported: Vec<usize>,
+    /// Where the first template string that spans lines opens: when a
+    /// backtick is never closed, the one missing may be its (D325).
+    first_multiline: Option<usize>,
+    /// The opening backticks of the template strings read so far that span
+    /// lines.
+    spanning: Vec<usize>,
+    multiline: Vec<(Span, Span)>,
 }
 
 struct Interpolation {
@@ -101,9 +131,16 @@ impl Lexer<'_> {
         while let Some(c) = self.peek() {
             let start = self.pos;
             match c {
-                '\n' => {
-                    // A template string stays on one line, `${ }` included (D23).
+                '\n' if !self.interpolations.is_empty() => {
+                    // The code inside `${ }` stays on one line (D325): the
+                    // `${` is reported, and the template string goes on
+                    // from the line break.
+                    let template = self.interpolations[0].template_start;
                     self.close_interpolations();
+                    self.reported.push(template);
+                    self.template_part(start, template);
+                }
+                '\n' => {
                     self.pos += 1;
                     self.newline_before = true;
                 }
@@ -153,7 +190,7 @@ impl Lexer<'_> {
                 .with_label("this `${` is never closed")
                 .with_secondary(Span::new(template, template + 1), "in this template string")
                 .with_help(
-                    "close it with `}` and end the template string with a backtick, on the same line",
+                    "close it with `}` on the same line: the code in `${ }` stays on one line",
                 ),
         );
         self.interpolations.clear();
@@ -318,7 +355,7 @@ impl Lexer<'_> {
             }
             None | Some('\n') => {}
             Some('\\') => {
-                self.escape();
+                self.escape(false);
             }
             Some(c) => self.pos += c.len_utf8(),
         }
@@ -367,7 +404,7 @@ impl Lexer<'_> {
                     break;
                 }
                 Some('\\') => {
-                    self.escape();
+                    self.escape(false);
                 }
                 None | Some('\n') => {
                     self.unclosed("string literal", "`\"`", start);
@@ -379,8 +416,30 @@ impl Lexer<'_> {
         self.push(TokenKind::String, start);
     }
 
-    /// Reports a string or template that reaches the end of its line (D23)
-    /// or file. `opening` is where its opening quote or backtick is.
+    /// Reports a template string that reaches the end of the file, at its
+    /// opening backtick (D325). An earlier template string that spans
+    /// lines is named too: if its closing backtick is the one missing, the
+    /// backticks after it pair up wrongly and the last one is left open.
+    fn unclosed_template(&mut self, opening: usize) {
+        if self.reported.contains(&opening) {
+            return;
+        }
+        let at = Span::new(opening as u32, opening as u32 + 1);
+        let mut diagnostic = Diagnostic::error("unclosed template string", at)
+            .with_label("this template string is never closed")
+            .with_help("close it with a backtick; a template string may span lines, so it ends at the next backtick");
+        if let Some(first) = self.first_multiline.filter(|first| *first < opening) {
+            let first = first as u32;
+            diagnostic = diagnostic.with_secondary(
+                Span::new(first, first + 1),
+                "or this one, which spans lines, is the one missing its backtick",
+            );
+        }
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// Reports a string that reaches the end of its line (D23) or file.
+    /// `opening` is where its opening quote is.
     fn unclosed(&mut self, what: &str, quote: &str, opening: usize) {
         if self.text[..self.pos].ends_with('\r') {
             self.pos -= 1;
@@ -402,10 +461,19 @@ impl Lexer<'_> {
     /// next `${`. `template_start` is where the opening backtick is.
     fn template_part(&mut self, start: usize, template_start: usize) {
         let head = self.text[start..].starts_with('`');
+        // After an unclosed `${`, the part goes on from the line break.
+        if self.text[start..].starts_with('\n') {
+            self.first_multiline.get_or_insert(template_start);
+        }
         self.pos += 1;
         let kind = loop {
             match self.peek() {
                 Some('`') => {
+                    if self.spanning.contains(&template_start) {
+                        let open = Span::new(template_start as u32, template_start as u32 + 1);
+                        let close = Span::new(self.pos as u32, self.pos as u32 + 1);
+                        self.multiline.push((open, close));
+                    }
                     self.pos += 1;
                     break if head {
                         TokenKind::Template
@@ -427,10 +495,18 @@ impl Lexer<'_> {
                     };
                 }
                 Some('\\') => {
-                    self.escape();
+                    self.escape(true);
                 }
-                None | Some('\n') => {
-                    self.unclosed("template string", "a backtick", template_start);
+                Some('\n') => {
+                    // A template string may span lines, as written (D325).
+                    self.first_multiline.get_or_insert(template_start);
+                    if !self.spanning.contains(&template_start) {
+                        self.spanning.push(template_start);
+                    }
+                    self.pos += 1;
+                }
+                None => {
+                    self.unclosed_template(template_start);
                     break if head {
                         TokenKind::Template
                     } else {
@@ -444,8 +520,9 @@ impl Lexer<'_> {
     }
 
     /// Eats one escape sequence starting at its `\` (reference §2) and
-    /// returns its value, or reports it and returns `None`.
-    fn escape(&mut self) -> Option<char> {
+    /// returns its value, or reports it and returns `None`. A template
+    /// string also has `` \` `` and `\$` (D345).
+    fn escape(&mut self, in_template: bool) -> Option<char> {
         let start = self.pos;
         self.pos += 1;
         let c = match self.peek() {
@@ -465,15 +542,21 @@ impl Lexer<'_> {
             '\\' => Some('\\'),
             '"' => Some('"'),
             '\'' => Some('\''),
+            '`' | '$' if in_template => Some(c),
             'u' => self.unicode_escape(start),
             _ => {
+                let help = if in_template {
+                    TEMPLATE_ESCAPES_HELP
+                } else {
+                    ESCAPES_HELP
+                };
                 self.diagnostics.push(
                     Diagnostic::error(
                         format!(r"unknown escape `\{}`", c.escape_debug()),
                         self.span(start),
                     )
                     .with_label("not a valid escape")
-                    .with_help(ESCAPES_HELP),
+                    .with_help(help),
                 );
                 None
             }

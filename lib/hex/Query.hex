@@ -475,7 +475,7 @@ let nextMigration = (
 }
 
 /**
-`migrate(db, schema)` runs the migrations of `schema` that `db` has not run, in order, each in a transaction with its row in the table `hex_migrations`, as `hex db migrate` does, so either may run first. `hex build` puts them in the program from `migrations/<name>/` of the package that writes the schema. Running it again runs nothing, and programs or tasks that run it at once run each migration once. It gives an `Error` for a database that ran a migration the program does not have, which is newer than the program, and for a migration that failed, of which nothing is kept.
+`migrate(db, schema)` runs the migrations of `schema` that `db` has not run, in order, each in a transaction with its row in the table `hex_migrations`, as `hex db migrate` does, so either may run first. `hex build` puts them in the program from `migrations/<name>/` of the package that writes the schema. Running it again runs nothing, and programs or tasks that run it at once run each migration once. It gives an `Error` for a database that ran a migration the program does not have, which is newer than the program, and for a migration that failed, of which nothing is kept. On a Turso replica it runs nothing: it waits up to 5 s until the writer's migrations reach the replica, and is then an `Error` with the code `HEX_MIGRATION`.
 
 ## Examples
 
@@ -492,6 +492,14 @@ pub let migrate = (db: Sql.t<'d>, schema: schema<'d>): result<unit, Sql.sqlError
     let name = schema.schemaName
     let hint = `write the first with ${quoted(`hex db generate ${name}`)}, and build again`
     return Error(migrationError(`the schema ${quoted(name)} has no migrations in this program; ${hint}`))
+  }
+  // A replica runs none: it waits for its writer's (D334 (j)).
+  switch db.migrated {
+  | Some(wait) => {
+    let names = schema.schemaMigrations->Array.map(((name, _)) => name)
+    return wait(schema.schemaKey, names)
+  }
+  | None => ()
   }
   let begin = switch db.beginMigration {
   | Some(begin) => begin

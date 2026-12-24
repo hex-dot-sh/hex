@@ -1,17 +1,25 @@
 // The documentation site of Hex, served or built from one router:
 //
 //   docs                        serves it on :8080
+//   docs --only-run             only builds and runs programs, for Run
 //   docs --build                writes it to dist/
 
 pub let main = (args: array<string>): result<unit, Error.t> => {
   let opts = Options.parse(args)->Error.context("reading the arguments")?
   let sources: Sources.t = {specDir: opts.specDir, docJson: opts.docJson}
-  if opts.build {
+  // A wrong RUN_URL stops here, not at the first page.
+  switch Service.read() {
+  | Ok(_) => ()
+  | Error(message) => return Error(Error.make(message))
+  }
+  if opts.onlyRun {
+    Site.serveRun(opts.port)
+  } else if opts.build {
     let checked = Site.build(sources, opts.outDir)?
     Console.log(`wrote ${opts.outDir}/`)
     Console.log(Linkcheck.line(checked))
     Ok()
   } else {
-    Site.serve(sources, opts.port)
+    Site.serve(sources, opts.port, ~preload=opts.preload)
   }
 }

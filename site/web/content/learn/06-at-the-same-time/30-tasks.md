@@ -93,4 +93,6 @@ Ok(2)
 
 A web server runs every request in its own task, so most programs never start one by hand.
 
+The exact rules are in the reference: [Concurrency](/reference/12-concurrency). Every function is in the library: [Task](/std/Task).
+
 Next: shared data and channels.

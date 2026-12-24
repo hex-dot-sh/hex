@@ -1,0 +1,10 @@
+// The contract; `Home` has none, so it is not in the document.
+@deriving(Http.Contract)
+@routes(Routes.t)
+pub type t = {
+  user: Note.t,
+  todos: array<Todo.t>,
+  addTodo: Todo.create => result<Todo.t, Todo.rejected>,
+  rename: Todo.create => Todo.t,
+  remove: bool,
+}

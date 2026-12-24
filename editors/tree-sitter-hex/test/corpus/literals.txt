@@ -148,6 +148,7 @@ templates
 let a = `total: ${n}`
 let b = `${a}${b}`
 let c = `\${ not an interpolation`
+let d = `a \` b`
 
 ----------------------------------------
 
@@ -168,6 +169,12 @@ let c = `\${ not an interpolation`
   (let_declaration
     (identifier)
     (template_string
+      (escape_sequence)
+      (template_content)))
+  (let_declaration
+    (identifier)
+    (template_string
+      (template_content)
       (escape_sequence)
       (template_content))))
 

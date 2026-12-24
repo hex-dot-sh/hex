@@ -6,7 +6,7 @@ The last lesson of the tour, [A web server](/learn/web-server), is the place to 
 
 ## Routes and answers
 
-The addresses of a server are a type with `@deriving(Http.Route)`. One function answers them with a `switch`, and `Http.routes` turns it into a router. `Http.test` calls the router with no network.
+The lesson shows routes as a type, the `switch` that answers them, and `Http.test`. This example adds two things: a method that is not `GET`, and a handler that fails with an error of its own.
 
 ```hex
 @deriving(Http.Route)
@@ -211,7 +211,7 @@ Some("hex")
 
 ## Serving
 
-`Http.serve` runs the router until the program stops. `Http.static` serves the files of a folder. This page does not run a server.
+`Http.serve` runs the router until the program stops. `Http.static` serves the files of a folder. Run starts the server, asks it for `/`, and stops it.
 
 ```hex ignore
 pub let main = (_args: array<string>): result<unit, Error.t> => {
@@ -223,6 +223,22 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 ```
 
 `hex dev` rebuilds and restarts the server on each save.
+
+## On a server
+
+To put the app on a server, build it for that machine and copy one file.
+
+```text
+$ hex build --release --target x86_64-linux
+```
+
+- **The binary.** A Linux build is one static binary that runs on any distribution. It needs no Hex on the server. The migrations of a database are inside it.
+- **Files.** `Http.static` reads its folder when a request comes, so the folder goes to the server beside the binary.
+- **Settings.** The port, the address of the database and the keys come from the environment, so the same binary runs everywhere. The step [One binary](/learn/project/release) reads two of them, and `Env.load` in the [system guide](/guides/system) reads many.
+- **TLS.** Give `Http.serve` a certificate with `~tls`, or serve plain HTTP on a local port behind a proxy that holds the certificate. The [security guide](/guides/security#tls) shows the first.
+- **Stopping.** `Http.serve` listens on every address of the machine, and runs until the program gets SIGTERM or SIGINT. That is what a service manager sends to stop it.
+- **Logs.** `Log` writes to standard error, one line an entry. The service manager keeps what the program writes there.
+- **Smaller answers.** `Http.serve(app, ~port, ~compress=true)` sends text of 1 KB or more as brotli or gzip when the browser takes it.
 
 ## Where to go next
 

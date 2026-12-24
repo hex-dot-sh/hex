@@ -70,16 +70,22 @@ use std::collections::{HashMap, HashSet};
 use hex_syntax::ast::*;
 use hex_syntax::{Diagnostic, FloatSuffix, IntSuffix, Span};
 
+mod contract;
 mod ctors;
 pub mod derives;
+mod embed;
 mod flags;
 mod fuzz;
 pub mod lambdas;
+mod opens;
 mod reflect;
 mod schema;
 mod sql;
 mod wildcard;
 
+pub use contract::{Contract, ContractEntry};
+pub use embed::{Embed, EMBED_LIMIT};
+use opens::callee_name;
 pub use schema::{SchemaDialect, SchemaInfo};
 
 use crate::escape;
@@ -172,6 +178,11 @@ pub struct Checked {
     /// The tables of `@deriving(Query.Table)` (T179), by their type, for
     /// the `Query` translator and the dialects (D137).
     pub tables: HashMap<DefId, crate::query::Table>,
+    /// The contracts of `@deriving(Http.Contract)` (T425), by the type of
+    /// their handlers, for the code generator.
+    pub contracts: HashMap<DefId, Contract>,
+    /// The same contracts by their `client` type (T426).
+    pub clients: HashMap<DefId, Contract>,
     /// The types a derive of the reflection layer adds (D150 tier 3), by
     /// the type it ran on and their role: `(user, "insert")` is
     /// `userInsert`.
@@ -214,6 +225,9 @@ pub struct Checked {
     /// `resolve_program_at`, where the name being typed is, if known; the
     /// constructors offered there are that type's (D331 (2)).
     pub expected_at: Option<Type>,
+    /// The calls of `Fs.embedText` and `Fs.embedBytes`, whose files `hex
+    /// build` reads into them (D326, D346, T447).
+    pub embeds: Vec<Embed>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -297,11 +311,15 @@ fn check_with(module: &SourceModule, res: &Resolution) -> Checked {
         new_form: None,
         from_types: HashSet::new(),
         flag_calls: Vec::new(),
+        client_calls: Vec::new(),
         flag_refs: Vec::new(),
         flag_callees: HashSet::new(),
         rows_calls: Vec::new(),
         rows_refs: Vec::new(),
         rows_callees: HashSet::new(),
+        embed_refs: Vec::new(),
+        embed_callees: HashSet::new(),
+        open_uses: Vec::new(),
         pending: HashMap::new(),
         visiting: Vec::new(),
         frames: vec![Frame {
@@ -505,6 +523,9 @@ struct Checker<'a> {
     from_types: HashSet<DefId>,
     /// Calls of `Flag.parse`, checked once their record type is known.
     flag_calls: Vec<Span>,
+    /// The calls of `Http.client`, whose type is checked at the end, once
+    /// the annotation that gives it is known (T426).
+    client_calls: Vec<Span>,
     /// Every mention of `Flag.parse`, and the ones that are called
     /// directly with all their arguments: only those can be compiled.
     flag_refs: Vec<Span>,
@@ -514,6 +535,14 @@ struct Checker<'a> {
     rows_calls: Vec<Span>,
     rows_refs: Vec<Span>,
     rows_callees: HashSet<Span>,
+    /// Every mention of `Fs.embedText` and `Fs.embedBytes` (with whether
+    /// it is `embedBytes`), and the callees of their calls (T447).
+    embed_refs: Vec<(Span, bool)>,
+    embed_callees: HashSet<Span>,
+    /// The uses of a value from `open` that the file defines itself below
+    /// them, each with the code an error about it may be in: the name, or
+    /// the call it is the callee of (T449).
+    open_uses: Vec<(Span, Span)>,
     /// The records and variants of the `type` item being declared whose
     /// bodies are not read yet; a type spread reads its source first.
     pending: HashMap<DefId, TypeDef>,
@@ -669,7 +698,10 @@ impl Checker<'_> {
     fn finish(mut self) -> Checked {
         self.check_wildcards();
         self.check_flag_calls();
+        self.check_client_calls();
         self.check_rows_calls();
+        self.check_embed_refs();
+        self.explain_opens();
         self.default_leftovers();
         if let Some(ty) = self.out.expected_at.take() {
             self.out.expected_at = Some(self.subst.resolve(&ty));
@@ -1508,7 +1540,7 @@ impl Checker<'_> {
                     // Each derive on its own, in no order, and only those
                     // written (D152): one that fails leaves the others.
                     let mut done = Vec::new();
-                    for (_, derive, span) in self.res.derives(&item.decorators) {
+                    for (derive_id, derive, span) in self.res.derives(&item.decorators) {
                         if done.contains(&derive) {
                             continue;
                         }
@@ -1519,6 +1551,9 @@ impl Checker<'_> {
                             Derive::Flag => self.check_flags(type_item),
                             Derive::Route | Derive::Table => {
                                 self.derive_reflected(item, type_item, derive, span)
+                            }
+                            Derive::Contract => {
+                                self.derive_contract(item, type_item, derive_id, span)
                             }
                             // Its `impl` came with the heads; `Json`
                             // has its keys read too (T413).
@@ -2134,7 +2169,7 @@ impl Checker<'_> {
                         .with_help(
                             "a derive is named by its trait or module, as in \
                              `@deriving(Json)`; Hex derives `From`, `Json`, `Sql`, `Flag`, \
-                             `Http.Route` and `Query.Table` (§8)",
+                             `Http.Route`, `Query.Table` and `Http.Contract` (§8)",
                         )
                 };
                 self.report(diagnostic);
@@ -2201,8 +2236,8 @@ impl Checker<'_> {
                 Diagnostic::error(format!("`{text}` is not a derive"), arg.span)
                     .with_label("a module that declares no derive")
                     .with_help(
-                        "Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route` and \
-                         `Query.Table` (§8)",
+                        "Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route`, \
+                         `Query.Table` and `Http.Contract` (§8)",
                     )
             };
             self.report(diagnostic);
@@ -2319,7 +2354,10 @@ impl Checker<'_> {
             self.report(
                 Diagnostic::error(format!("unknown attribute `@{written}`"), span)
                     .with_label(format!("`{namespace}` is not a derive"))
-                    .with_help("Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route` and `Query.Table` (§8)"),
+                    .with_help(
+                        "Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route`, `Query.Table` \
+                         and `Http.Contract` (§8)",
+                    ),
             );
             return;
         };
@@ -5110,6 +5148,99 @@ impl Checker<'_> {
         tests && own(self.file).is_some_and(|tested| own(file) == Some(tested))
     }
 
+    /// Whether `id` is a type of the current file, or of the module whose
+    /// test file this is.
+    fn is_own(&self, id: DefId) -> bool {
+        self.sees_inside(self.res.def(id).file)
+    }
+
+    /// The type of `ids` that is this file's own, when only one is.
+    fn only_own(&self, ids: &[DefId]) -> Option<DefId> {
+        let mut own = ids.iter().copied().filter(|id| self.is_own(*id));
+        own.next().filter(|_| own.next().is_none())
+    }
+
+    /// Whether the current file may write the name of the type `id`: it and
+    /// the modules around it are visible here, and the stdlib sees no type
+    /// of the program.
+    fn can_name(&self, id: DefId) -> bool {
+        if self.is_own(id) {
+            return true;
+        }
+        let file = self.res.def(id).file;
+        let package = |file: u32| self.res.file_packages.get(file as usize);
+        let stdlib = |file: u32| file == PRELUDE_FILE || self.res.stdlib_files.contains(&file);
+        if stdlib(self.file) && !stdlib(file) {
+            return false;
+        }
+        let around = |id: &DefId| self.res.enclosing.get(id).copied().flatten();
+        std::iter::successors(Some(id), around).all(|id| match self.res.def(id).visibility {
+            Visibility::Private => false,
+            Visibility::Public => true,
+            Visibility::Package => package(file) == package(self.file),
+        })
+    }
+
+    /// Whether fields alone may choose the record type `id` in the current
+    /// file: it can be named and its fields read here (§7, D373).
+    fn can_infer(&self, id: DefId) -> bool {
+        let opaque = self.out.types.get(&id).is_some_and(|d| d.opaque);
+        self.can_name(id) && (!opaque || self.is_own(id))
+    }
+
+    /// The fields of the types that may be chosen here, for a suggestion.
+    fn known_fields(&self) -> Vec<&str> {
+        (self.fields.iter())
+            .filter(|(_, ids)| ids.iter().any(|id| self.can_infer(*id)))
+            .map(|(name, _)| name.as_str())
+            .collect()
+    }
+
+    /// A type with every field of `given` that the current file may not
+    /// use, to say so: an `opaque` one, or a private one of this package.
+    fn hidden_owner(&self, given: &[&Name]) -> Option<DefId> {
+        let package = |file: u32| self.res.file_packages.get(file as usize);
+        let has = |id: &DefId, name: &Name| {
+            (self.fields.get(&name.text)).is_some_and(|owners| owners.contains(id))
+        };
+        let owners = self.fields.get(&given.first()?.text)?;
+        owners.iter().copied().find(|id| {
+            !self.inline_records.contains(id)
+                && given.iter().all(|name| has(id, name))
+                && (self.can_name(*id) || package(self.res.def(*id).file) == package(self.file))
+        })
+    }
+
+    /// Reports, at the field `name`, that only the private type `id` has
+    /// it. `false` for a type that can be named here.
+    fn private_type(&mut self, id: DefId, name: &Name) -> bool {
+        if self.can_name(id) {
+            return false;
+        }
+        let def = self.res.def(id);
+        let file = &self.res.file_names[def.file as usize];
+        // A type that is `pub` is in a module that is not.
+        let (note, help) = match def.visibility {
+            Visibility::Private => ("defined here without `pub`", "mark it `pub type`"),
+            _ => (
+                "its module is not `pub`",
+                "mark the module it is in `pub module`",
+            ),
+        };
+        let mut diagnostic = Diagnostic::error(
+            format!("type `{}` is private to `{file}`", def.name),
+            name.span,
+        )
+        .with_label(format!("a field of `{}`", def.name));
+        if let Some(span) = def.span {
+            diagnostic = diagnostic.with_secondary(span, note);
+        }
+        self.report(diagnostic.with_help(format!(
+            "to use it from other files, {help}, or declare a type with these fields here"
+        )));
+        true
+    }
+
     /// Reports a use at `span` of the fields of `id` when it is an
     /// `opaque` record of another file, and this is not the test file of
     /// its module (§9, D268); returns whether it did.
@@ -5174,8 +5305,9 @@ impl Checker<'_> {
     }
 
     /// The record type a literal without context builds: the one that has
-    /// all its fields, preferring one that needs no other field. With
-    /// several, the literal needs an annotation (§7).
+    /// all its fields, preferring one that needs no other field, then the
+    /// one of this file. With several, the literal needs an annotation
+    /// (§7, D373).
     fn record_from_fields(
         &mut self,
         span: Span,
@@ -5190,10 +5322,14 @@ impl Checker<'_> {
             .into_iter()
             .flatten()
             .copied()
-            .filter(|id| !self.inline_records.contains(id))
+            .filter(|id| !self.inline_records.contains(id) && self.can_infer(*id))
             .collect();
         if owners.is_empty() {
-            let known: Vec<&str> = self.fields.keys().map(String::as_str).collect();
+            if let Some(id) = self.hidden_owner(given) {
+                // The caller reports the fields of an `opaque` type.
+                return (!self.private_type(id, first)).then_some(id);
+            }
+            let known = self.known_fields();
             let mut diagnostic =
                 Diagnostic::error(format!("no type has a field `{text}`"), first.span)
                     .with_label("unknown field");
@@ -5247,7 +5383,7 @@ impl Checker<'_> {
                 };
                 let best = owners
                     .iter()
-                    .min_by_key(|id| std::cmp::Reverse(count(id)))
+                    .min_by_key(|id| (std::cmp::Reverse(count(id)), !self.is_own(**id)))
                     .copied();
                 return best;
             }
@@ -5267,6 +5403,9 @@ impl Checker<'_> {
         } else {
             &complete
         };
+        if let Some(one) = self.only_own(shown) {
+            return Some(one);
+        }
         let names: Vec<String> = shown
             .iter()
             .map(|id| format!("`{}`", self.out.types[id].name))
@@ -5284,7 +5423,7 @@ impl Checker<'_> {
 
     /// The type of `value.name`, where `value` has type `ty`. When `ty` is
     /// not known yet, the record type is the one that declares `name`, which
-    /// must be unique (§7).
+    /// must be unique, or the only one of this file (§7, D373).
     fn field(&mut self, ty: &Type, name: &Name) -> Type {
         if let Some(found) = self.derive_field(ty, name) {
             return found;
@@ -5301,10 +5440,24 @@ impl Checker<'_> {
                 (id, args)
             }
             Type::Var(var) if !self.subst.is_rigid(var) => {
-                let owners = self.fields.get(text).cloned().unwrap_or_default();
+                let mut owners = self.fields.get(text).cloned().unwrap_or_default();
+                owners.retain(|id| self.can_infer(*id));
+                if let Some(one) = self.only_own(&owners) {
+                    owners = vec![one];
+                }
+                if owners.is_empty() {
+                    if let Some(id) = self.hidden_owner(&[name]) {
+                        if self.private_type(id, name) {
+                            self.subst.poison(ty);
+                            return Type::Error;
+                        }
+                        // An `opaque` type, which is reported below.
+                        owners.push(id);
+                    }
+                }
                 match owners.as_slice() {
                     [] => {
-                        let known: Vec<&str> = self.fields.keys().map(String::as_str).collect();
+                        let known = self.known_fields();
                         let help = closest(text, known).map(|s| format!("did you mean `{s}`?"));
                         let mut diagnostic =
                             Diagnostic::error(format!("no type has a field `{text}`"), name.span)
@@ -5577,6 +5730,10 @@ impl Checker<'_> {
                 if self.is_stdlib(expr, "Sql", "rows") {
                     self.rows_refs.push(expr.span);
                 }
+                if let Some(bytes) = self.embed_function(expr) {
+                    self.embed_refs.push((expr.span, bytes));
+                }
+                self.note_open_use(callee_name(expr), expr.span);
                 self.name(path)
             }
             ExprKind::Constructor(path) => self.constructor(path, hint.as_ref()),
@@ -6321,6 +6478,7 @@ impl Checker<'_> {
             .map(|a| a.span)
             .collect();
         let call_hint = self.call_hint.take();
+        self.note_open_use(callee_name(callee), span);
         let fun = self.subst.represent(&callee_ty);
         let params = match &fun {
             Type::Fun(params, _) => Some(params.clone()),
@@ -6354,6 +6512,7 @@ impl Checker<'_> {
             }));
             self.schema_call(span, dialect, &given);
         }
+        let first_value = first.as_ref().map(|(value, _)| *value);
         let mut piped = first;
         if !piped_into_hole {
             if let Some((value, ty)) = piped.take() {
@@ -6647,6 +6806,25 @@ impl Checker<'_> {
                 if self.is_stdlib(callee, "Sql", "rows") {
                     self.rows_calls.push(span);
                     self.rows_callees.insert(callee.span);
+                }
+                if let Some(which) = self.serving(callee) {
+                    let values: Vec<&Expr> = (first_value.into_iter())
+                        .chain(args.iter().filter_map(|arg| match &arg.kind {
+                            ArgKind::Positional(value) => Some(value),
+                            _ => None,
+                        }))
+                        .collect();
+                    self.serving_call(which, &values, &ret, span);
+                }
+                if let Some(bytes) = self.embed_function(callee) {
+                    self.embed_callees.insert(callee.span);
+                    let path = first_value.or_else(|| {
+                        args.iter().find_map(|arg| match &arg.kind {
+                            ArgKind::Positional(value) => Some(value),
+                            _ => None,
+                        })
+                    });
+                    self.embed_call(span, bytes, path);
                 }
                 ret
             }

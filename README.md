@@ -96,7 +96,7 @@ Yang ada sekarang:
   dan web.
 - **Data dan keamanan (M5):** `Sql` seperti klien Turso, dengan driver
   bawaan `Sqlite` dan `Postgres` (`Sqlite.connect`, `Postgres.connect`); `Crypto` (hash, HMAC,
-  PBKDF2, AES-GCM, Ed25519); stdlib primitif dengan nama JS, `Map`,
+  PBKDF2, AES-GCM, Ed25519, P-256, verifikasi RSA) dan `Jwt`; stdlib primitif dengan nama JS, `Map`,
   `Set` dan `Date`; `Flag` lengkap.
 - **Tooling (M5):** `hex test -bench` dan `-fuzz`, `hex prof`,
   `hex build --target` antar macOS dan Linux, dan binary jadi per target
@@ -136,7 +136,7 @@ Yang ada sekarang:
   `hex db push` menjalankannya, dan `Query.migrate(db, schema)` melakukan
   hal yang sama dari program. Database dipilih di kode, bukan di
   `hex.toml`: `Postgres.connect` atau `Sqlite.connect` (`Sql.t<'d>` untuk
-  fungsi yang menerima keduanya), dan `Turso.connect` (eksperimental).
+  fungsi yang menerima keduanya). Turso adalah paket sendiri (D371).
 - **Workspace dan paket (M6):** `[workspace] members` di `hex.toml` root
   memuat beberapa paket dalam satu repositori, dengan satu `hex.lock` dan
   satu `target/` bersama di root; `{ workspace = true }` mengambil anggota

@@ -1,0 +1,13 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(\"let db = Turso.connect(\\\"file:app.db\\\")\\n\")"
+---
+db: _
+
+error: cannot find module `Turso`
+ --> test.hex:1:10
+  |
+1 | let db = Turso.connect("file:app.db")
+  |          ^^^^^ removed
+  |
+  = help: `Turso` is a package now: add it with `hex add github.com/hex-dot-sh/turso-replica`

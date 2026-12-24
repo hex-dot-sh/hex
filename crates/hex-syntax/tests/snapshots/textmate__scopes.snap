@@ -1,5 +1,6 @@
 ---
 source: crates/hex-syntax/tests/textmate.rs
+assertion_line: 356
 expression: out
 ---
 1:1     "// Every kind of token of reference section 1, for the TextMate grammar of the" comment.line.double-slash.hex
@@ -240,156 +241,176 @@ expression: out
 47:28   "\\'"                                        string.quoted.other.hex constant.character.escape.hex
 47:30   "\\\\"                                       string.quoted.other.hex constant.character.escape.hex
 47:32   "`"                                          string.quoted.other.hex
-49:1    "let"                                        keyword.other.hex
-49:9    "="                                          keyword.operator.hex
-49:15   "'a"                                         variable.other.type.hex
-49:22   "'a"                                         variable.other.type.hex
-49:27   "'a"                                         variable.other.type.hex
-49:30   "where"                                      keyword.other.hex
-49:36   "'a"                                         variable.other.type.hex
-49:40   "Ord"                                        entity.name.type.hex
-49:44   "=>"                                         keyword.operator.hex
-49:47   "if"                                         keyword.control.hex
-49:52   ">"                                          keyword.operator.hex
-49:62   "else"                                       keyword.control.hex
-50:1    "let"                                        keyword.other.hex
-50:11   "="                                          keyword.operator.hex
-50:14   "~"                                          keyword.operator.hex
-50:15   "name"                                       variable.parameter.label.hex
-50:21   "~"                                          keyword.operator.hex
-50:22   "greeting"                                   variable.parameter.label.hex
-50:30   "="                                          keyword.operator.hex
-50:31   "\""                                         string.quoted.double.hex
-50:32   "Hello"                                      string.quoted.double.hex
-50:37   "\""                                         string.quoted.double.hex
-50:40   "~"                                          keyword.operator.hex
-50:41   "port"                                       variable.parameter.label.hex
-50:47   "option"                                     support.type.hex
-50:53   "<"                                          keyword.operator.hex
-50:54   "int"                                        support.type.hex
-50:57   ">="                                         keyword.operator.hex
-50:59   "?"                                          keyword.operator.hex
-50:62   "=>"                                         keyword.operator.hex
-50:65   "`"                                          string.quoted.other.hex
-50:66   "${"                                         string.quoted.other.hex meta.interpolation.hex punctuation.section.interpolation.begin.hex
-50:68   "greeting"                                   string.quoted.other.hex meta.interpolation.hex
-50:76   "}"                                          string.quoted.other.hex meta.interpolation.hex punctuation.section.interpolation.end.hex
-50:77   ", "                                         string.quoted.other.hex
-50:79   "${"                                         string.quoted.other.hex meta.interpolation.hex punctuation.section.interpolation.begin.hex
-50:81   "name"                                       string.quoted.other.hex meta.interpolation.hex
-50:85   "}"                                          string.quoted.other.hex meta.interpolation.hex punctuation.section.interpolation.end.hex
-50:86   "`"                                          string.quoted.other.hex
+48:1    "let"                                        keyword.other.hex
+48:10   "="                                          keyword.operator.hex
+48:12   "`"                                          string.quoted.other.hex
+48:13   "<ul>"                                       string.quoted.other.hex
+49:1    "  <li>"                                     string.quoted.other.hex
+49:7    "${"                                         string.quoted.other.hex meta.interpolation.hex punctuation.section.interpolation.begin.hex
+49:9    "a"                                          string.quoted.other.hex meta.interpolation.hex
+49:10   "}"                                          string.quoted.other.hex meta.interpolation.hex punctuation.section.interpolation.end.hex
+49:11   "</li>"                                      string.quoted.other.hex
+50:1    "</ul>"                                      string.quoted.other.hex
+50:6    "`"                                          string.quoted.other.hex
 51:1    "let"                                        keyword.other.hex
-51:12   "="                                          keyword.operator.hex
-51:19   "->"                                         keyword.operator.hex
-51:21   "Array"                                      entity.name.namespace.hex
-51:27   "map"                                        entity.name.function.call.hex
-51:31   "Tag"                                        entity.name.namespace.hex
-51:35   "apply"                                      entity.name.function.call.hex
-51:44   "New"                                        entity.name.type.hex
-51:49   "->"                                         keyword.operator.hex
-51:51   "Array"                                      entity.name.namespace.hex
-52:1    "let"                                        keyword.other.hex
-52:11   "="                                          keyword.operator.hex
-52:13   "add"                                        entity.name.function.call.hex
-52:17   "10"                                         constant.numeric.integer.hex
-52:21   "..."                                        keyword.operator.hex
+51:11   "="                                          keyword.operator.hex
+51:13   "`"                                          string.quoted.other.hex
+51:14   "a "                                         string.quoted.other.hex
+51:16   "\\`"                                        string.quoted.other.hex constant.character.escape.hex
+51:18   " b "                                        string.quoted.other.hex
+51:21   "\\$"                                        string.quoted.other.hex constant.character.escape.hex
+51:23   "{c} d"                                      string.quoted.other.hex
+51:28   "`"                                          string.quoted.other.hex
+53:1    "let"                                        keyword.other.hex
+53:9    "="                                          keyword.operator.hex
+53:15   "'a"                                         variable.other.type.hex
+53:22   "'a"                                         variable.other.type.hex
+53:27   "'a"                                         variable.other.type.hex
+53:30   "where"                                      keyword.other.hex
+53:36   "'a"                                         variable.other.type.hex
+53:40   "Ord"                                        entity.name.type.hex
+53:44   "=>"                                         keyword.operator.hex
+53:47   "if"                                         keyword.control.hex
+53:52   ">"                                          keyword.operator.hex
+53:62   "else"                                       keyword.control.hex
 54:1    "let"                                        keyword.other.hex
-54:5    "mut"                                        keyword.other.hex
-54:15   "="                                          keyword.operator.hex
-54:17   "0"                                          constant.numeric.integer.hex
-55:1    "for"                                        keyword.control.hex
-55:7    "in"                                         keyword.other.hex
-55:10   "0"                                          constant.numeric.integer.hex
-55:12   "to"                                         keyword.other.hex
-55:15   "10"                                         constant.numeric.integer.hex
-55:26   "="                                          keyword.operator.hex
-55:34   "+"                                          keyword.operator.hex
-56:1    "for"                                        keyword.control.hex
-56:7    "in"                                         keyword.other.hex
-56:10   "10"                                         constant.numeric.integer.hex
-56:13   "downto"                                     keyword.other.hex
-56:20   "0"                                          constant.numeric.integer.hex
-56:24   "continue"                                   keyword.control.hex
-57:1    "while"                                      keyword.control.hex
-57:13   ">"                                          keyword.operator.hex
-57:15   "0"                                          constant.numeric.integer.hex
-57:17   "&&"                                         keyword.operator.hex
-57:26   "!="                                         keyword.operator.hex
-57:29   "3"                                          constant.numeric.integer.hex
-57:31   "||"                                         keyword.operator.hex
-57:34   "!"                                          keyword.operator.hex
-57:42   "break"                                      keyword.control.hex
+54:11   "="                                          keyword.operator.hex
+54:14   "~"                                          keyword.operator.hex
+54:15   "name"                                       variable.parameter.label.hex
+54:21   "~"                                          keyword.operator.hex
+54:22   "greeting"                                   variable.parameter.label.hex
+54:30   "="                                          keyword.operator.hex
+54:31   "\""                                         string.quoted.double.hex
+54:32   "Hello"                                      string.quoted.double.hex
+54:37   "\""                                         string.quoted.double.hex
+54:40   "~"                                          keyword.operator.hex
+54:41   "port"                                       variable.parameter.label.hex
+54:47   "option"                                     support.type.hex
+54:53   "<"                                          keyword.operator.hex
+54:54   "int"                                        support.type.hex
+54:57   ">="                                         keyword.operator.hex
+54:59   "?"                                          keyword.operator.hex
+54:62   "=>"                                         keyword.operator.hex
+54:65   "`"                                          string.quoted.other.hex
+54:66   "${"                                         string.quoted.other.hex meta.interpolation.hex punctuation.section.interpolation.begin.hex
+54:68   "greeting"                                   string.quoted.other.hex meta.interpolation.hex
+54:76   "}"                                          string.quoted.other.hex meta.interpolation.hex punctuation.section.interpolation.end.hex
+54:77   ", "                                         string.quoted.other.hex
+54:79   "${"                                         string.quoted.other.hex meta.interpolation.hex punctuation.section.interpolation.begin.hex
+54:81   "name"                                       string.quoted.other.hex meta.interpolation.hex
+54:85   "}"                                          string.quoted.other.hex meta.interpolation.hex punctuation.section.interpolation.end.hex
+54:86   "`"                                          string.quoted.other.hex
+55:1    "let"                                        keyword.other.hex
+55:12   "="                                          keyword.operator.hex
+55:19   "->"                                         keyword.operator.hex
+55:21   "Array"                                      entity.name.namespace.hex
+55:27   "map"                                        entity.name.function.call.hex
+55:31   "Tag"                                        entity.name.namespace.hex
+55:35   "apply"                                      entity.name.function.call.hex
+55:44   "New"                                        entity.name.type.hex
+55:49   "->"                                         keyword.operator.hex
+55:51   "Array"                                      entity.name.namespace.hex
+56:1    "let"                                        keyword.other.hex
+56:11   "="                                          keyword.operator.hex
+56:13   "add"                                        entity.name.function.call.hex
+56:17   "10"                                         constant.numeric.integer.hex
+56:21   "..."                                        keyword.operator.hex
 58:1    "let"                                        keyword.other.hex
-58:7    "="                                          keyword.operator.hex
-58:9    "switch"                                     keyword.control.hex
-59:3    "|"                                          keyword.operator.hex
-59:5    "Some"                                       entity.name.type.hex
-59:13   "if"                                         keyword.control.hex
-59:18   ">="                                         keyword.operator.hex
-59:21   "1"                                          constant.numeric.integer.hex
-59:23   "=>"                                         keyword.operator.hex
-60:3    "|"                                          keyword.operator.hex
-60:5    "Ok"                                         entity.name.type.hex
-60:11   "|"                                          keyword.operator.hex
-60:13   "Error"                                      entity.name.type.hex
-60:22   "=>"                                         keyword.operator.hex
-60:25   "0"                                          constant.numeric.integer.hex
-61:3    "|"                                          keyword.operator.hex
-61:7    "=>"                                         keyword.operator.hex
-61:10   "return"                                     keyword.control.hex
-61:17   "None"                                       entity.name.type.hex
-63:1    "let"                                        keyword.other.hex
-63:16   "="                                          keyword.operator.hex
-63:18   "self"                                       variable.language.hex
-64:1    "let"                                        keyword.other.hex
-64:7    "="                                          keyword.operator.hex
-64:10   "?"                                          keyword.operator.hex
-64:12   "=="                                         keyword.operator.hex
-64:15   "true"                                       constant.language.hex
-64:23   "false"                                      constant.language.hex
-64:29   "and"                                        keyword.other.hex
-64:35   "<="                                         keyword.operator.hex
-64:40   "%"                                          keyword.operator.hex
-64:44   "/"                                          keyword.operator.hex
-65:1    "let"                                        keyword.other.hex
-65:5    "Some"                                       entity.name.type.hex
-65:13   "="                                          keyword.operator.hex
-65:21   "else"                                       keyword.control.hex
-65:28   "return"                                     keyword.control.hex
-65:35   "Error"                                      entity.name.type.hex
-65:41   "Failed"                                     entity.name.type.hex
-65:48   "\""                                         string.quoted.double.hex
-65:49   "no"                                         string.quoted.double.hex
-65:51   "\""                                         string.quoted.double.hex
-66:1    "impl"                                       keyword.other.hex
-66:6    "Show"                                       entity.name.type.hex
-66:11   "for"                                        keyword.control.hex
+58:5    "mut"                                        keyword.other.hex
+58:15   "="                                          keyword.operator.hex
+58:17   "0"                                          constant.numeric.integer.hex
+59:1    "for"                                        keyword.control.hex
+59:7    "in"                                         keyword.other.hex
+59:10   "0"                                          constant.numeric.integer.hex
+59:12   "to"                                         keyword.other.hex
+59:15   "10"                                         constant.numeric.integer.hex
+59:26   "="                                          keyword.operator.hex
+59:34   "+"                                          keyword.operator.hex
+60:1    "for"                                        keyword.control.hex
+60:7    "in"                                         keyword.other.hex
+60:10   "10"                                         constant.numeric.integer.hex
+60:13   "downto"                                     keyword.other.hex
+60:20   "0"                                          constant.numeric.integer.hex
+60:24   "continue"                                   keyword.control.hex
+61:1    "while"                                      keyword.control.hex
+61:13   ">"                                          keyword.operator.hex
+61:15   "0"                                          constant.numeric.integer.hex
+61:17   "&&"                                         keyword.operator.hex
+61:26   "!="                                         keyword.operator.hex
+61:29   "3"                                          constant.numeric.integer.hex
+61:31   "||"                                         keyword.operator.hex
+61:34   "!"                                          keyword.operator.hex
+61:42   "break"                                      keyword.control.hex
+62:1    "let"                                        keyword.other.hex
+62:7    "="                                          keyword.operator.hex
+62:9    "switch"                                     keyword.control.hex
+63:3    "|"                                          keyword.operator.hex
+63:5    "Some"                                       entity.name.type.hex
+63:13   "if"                                         keyword.control.hex
+63:18   ">="                                         keyword.operator.hex
+63:21   "1"                                          constant.numeric.integer.hex
+63:23   "=>"                                         keyword.operator.hex
+64:3    "|"                                          keyword.operator.hex
+64:5    "Ok"                                         entity.name.type.hex
+64:11   "|"                                          keyword.operator.hex
+64:13   "Error"                                      entity.name.type.hex
+64:22   "=>"                                         keyword.operator.hex
+64:25   "0"                                          constant.numeric.integer.hex
+65:3    "|"                                          keyword.operator.hex
+65:7    "=>"                                         keyword.operator.hex
+65:10   "return"                                     keyword.control.hex
+65:17   "None"                                       entity.name.type.hex
 67:1    "let"                                        keyword.other.hex
-67:7    "="                                          keyword.operator.hex
-67:10   "1"                                          constant.numeric.integer.hex
-67:13   "\""                                         string.quoted.double.hex
-67:14   "a"                                          string.quoted.double.hex
-67:15   "\""                                         string.quoted.double.hex
-67:18   "0"                                          constant.numeric.integer.hex
-68:1    "type"                                       keyword.other.hex
-68:6    "status"                                     entity.name.type.hex
-68:13   "="                                          keyword.operator.hex
-69:3    "/**"                                        comment.block.documentation.hex
-69:6    " Nothing is paid yet. "                     comment.block.documentation.hex
-69:28   "*/"                                         comment.block.documentation.hex
-70:3    "|"                                          keyword.operator.hex
-70:5    "Cart"                                       entity.name.type.hex
-71:3    "/**"                                        comment.block.documentation.hex
-71:6    ""                                           comment.block.documentation.hex
-72:1    "   * Asked to charge."                      comment.block.documentation.hex
-73:1    "   "                                        comment.block.documentation.hex
-73:4    "*/"                                         comment.block.documentation.hex
+67:16   "="                                          keyword.operator.hex
+67:18   "self"                                       variable.language.hex
+68:1    "let"                                        keyword.other.hex
+68:7    "="                                          keyword.operator.hex
+68:10   "?"                                          keyword.operator.hex
+68:12   "=="                                         keyword.operator.hex
+68:15   "true"                                       constant.language.hex
+68:23   "false"                                      constant.language.hex
+68:29   "and"                                        keyword.other.hex
+68:35   "<="                                         keyword.operator.hex
+68:40   "%"                                          keyword.operator.hex
+68:44   "/"                                          keyword.operator.hex
+69:1    "let"                                        keyword.other.hex
+69:5    "Some"                                       entity.name.type.hex
+69:13   "="                                          keyword.operator.hex
+69:21   "else"                                       keyword.control.hex
+69:28   "return"                                     keyword.control.hex
+69:35   "Error"                                      entity.name.type.hex
+69:41   "Failed"                                     entity.name.type.hex
+69:48   "\""                                         string.quoted.double.hex
+69:49   "no"                                         string.quoted.double.hex
+69:51   "\""                                         string.quoted.double.hex
+70:1    "impl"                                       keyword.other.hex
+70:6    "Show"                                       entity.name.type.hex
+70:11   "for"                                        keyword.control.hex
+71:1    "let"                                        keyword.other.hex
+71:7    "="                                          keyword.operator.hex
+71:10   "1"                                          constant.numeric.integer.hex
+71:13   "\""                                         string.quoted.double.hex
+71:14   "a"                                          string.quoted.double.hex
+71:15   "\""                                         string.quoted.double.hex
+71:18   "0"                                          constant.numeric.integer.hex
+72:1    "type"                                       keyword.other.hex
+72:6    "status"                                     entity.name.type.hex
+72:13   "="                                          keyword.operator.hex
+73:3    "/**"                                        comment.block.documentation.hex
+73:6    " Nothing is paid yet. "                     comment.block.documentation.hex
+73:28   "*/"                                         comment.block.documentation.hex
 74:3    "|"                                          keyword.operator.hex
-74:5    "@"                                          punctuation.definition.decorator.hex
-74:6    "Http.Route.get"                             entity.name.function.decorator.hex
-74:21   "\""                                         string.quoted.double.hex
-74:22   "/"                                          string.quoted.double.hex
-74:23   "\""                                         string.quoted.double.hex
-74:26   "Paying"                                     entity.name.type.hex
-74:33   "int"                                        support.type.hex
+74:5    "Cart"                                       entity.name.type.hex
+75:3    "/**"                                        comment.block.documentation.hex
+75:6    ""                                           comment.block.documentation.hex
+76:1    "   * Asked to charge."                      comment.block.documentation.hex
+77:1    "   "                                        comment.block.documentation.hex
+77:4    "*/"                                         comment.block.documentation.hex
+78:3    "|"                                          keyword.operator.hex
+78:5    "@"                                          punctuation.definition.decorator.hex
+78:6    "Http.Route.get"                             entity.name.function.decorator.hex
+78:21   "\""                                         string.quoted.double.hex
+78:22   "/"                                          string.quoted.double.hex
+78:23   "\""                                         string.quoted.double.hex
+78:26   "Paying"                                     entity.name.type.hex
+78:33   "int"                                        support.type.hex

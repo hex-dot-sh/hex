@@ -271,4 +271,6 @@ Write `| Paid | Shipped => "ordered"` and it builds.
 - A program has one `impl` of a trait for a type.
 - The `impl` is in the module of the type, or in the module of the trait.
 
+The exact rules are in the reference: [Traits](/reference/8-traits).
+
 Next: deriving.

@@ -64,7 +64,7 @@ A handler answers with `Http.html`, `Http.text` or `Http.json`. `Http.json` uses
 
 ## Starting it
 
-To serve for real, give the router and a port to `Http.serve`. It runs until the program is stopped, so this page does not run it.
+To serve for real, give the router and a port to `Http.serve`. It runs until the program is stopped. Run starts it, asks it for `/`, and stops it.
 
 ```hex ignore
 pub let main = (_args: array<string>): result<unit, Error.t> => {
@@ -84,6 +84,8 @@ $ curl -s -o /dev/null -w "%{http_code}" localhost:8080/nope
 ```
 
 `hex dev` rebuilds and restarts the server on each save. That is the way to work on one.
+
+Every function is in the library: [Http](/std/Http). The [web guide](/guides/web) goes on from here.
 
 This is the end of the tour. The project builds a whole web app with a database, a form and a page that updates.
 

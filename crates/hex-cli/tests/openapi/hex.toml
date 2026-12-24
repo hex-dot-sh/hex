@@ -1,0 +1,7 @@
+# The package of the test of `hex api openapi` (T427): a contract whose
+# document is `openapi.json`, and a `Test.golden` of the same in
+# `src/api.test.hex`.
+[package]
+name = "todo"
+version = "1.2.0"
+hex = "0.1"

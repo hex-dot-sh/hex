@@ -2704,6 +2704,750 @@ pub module Request = {
   ): request => madeWith("QUERY", "query", target, body, form, headers)
 }
 
+/**
+The schema of a type's JSON, as `Http.Schema` gives it (D330, D347): the members of its JSON Schema object, and the named schemas it refers to with `$ref`, each made only when a document asks for it, so that a type that holds itself does not loop. `hex api openapi` puts the named ones in `components`. A `schemaRef` is one of those: the type's name (`user`, `t`), its module (`Note`), and its schema, made when it is asked for.
+*/
+pub type rec schema = {members: array<(string, Json.t)>, refs: array<schemaRef>}
+and schemaRef = {name: string, moduleName: string, made: () => schema}
+
+/**
+The schema of a type's JSON (D330), for `hex api openapi`. `@deriving(Http.Schema)` writes it from the shape of a record or a variant, with the keys `@deriving(Json)` writes (`@key`, `@case`, `@skip`, `@string`, `@default`) and the rules of `@deriving(Validate)` that a schema can say (`min`, `max`, `minLength`, `maxLength`, `nonEmpty`, `pattern`, `email`, `url`, `oneOf`); the built-in types have it as they have `Json.Codec`. A type of a contract asks for both: `@deriving(Json, Http.Schema)`.
+
+## Examples
+
+```hex ignore
+@deriving(Json, Validate, Http.Schema)
+type user = {id: int, @Validate.minLength(1) name: string}
+
+let witness: Type.t<user> = Type.make()
+Array.length(Http.Schema.schema(witness).refs) == 1
+```
+*/
+pub trait Schema = {
+  /**
+  `schema(witness)` returns the schema of the type `witness` names.
+
+  ## Examples
+
+  ```hex
+  let witness: Type.t<string> = Type.make()
+  Json.print(Json.object(Http.Schema.schema(witness).members))
+    == "{\"type\":\"string\"}"
+  ```
+  */
+  let schema: Type.t<self> => schema
+}
+
+// The schema of a built-in type, which refers to no other.
+let schemaOf = (members: array<(string, Json.t)>): schema => {members, refs: []}
+let schemaTyped = (name: string): schema => schemaOf([("type", Json.string(name))])
+
+impl Schema for Json.t = {
+  let schema = (_: Type.t<Json.t>): schema => schemaOf([])
+}
+impl Schema for int = {
+  let schema = (_: Type.t<int>): schema =>
+    schemaOf([("type", Json.string("integer")), ("format", Json.string("int64"))])
+}
+impl Schema for i8 = {
+  let schema = (_: Type.t<i8>): schema =>
+    schemaOf([("type", Json.string("integer")), ("minimum", Json.int(-128)), ("maximum", Json.int(127))])
+}
+impl Schema for i16 = {
+  let schema = (_: Type.t<i16>): schema =>
+    schemaOf([("type", Json.string("integer")), ("minimum", Json.int(-32768)), ("maximum", Json.int(32767))])
+}
+impl Schema for i32 = {
+  let schema = (_: Type.t<i32>): schema =>
+    schemaOf([("type", Json.string("integer")), ("format", Json.string("int32"))])
+}
+impl Schema for i64 = {
+  let schema = (_: Type.t<i64>): schema =>
+    schemaOf([("type", Json.string("integer")), ("format", Json.string("int64"))])
+}
+impl Schema for u8 = {
+  let schema = (_: Type.t<u8>): schema =>
+    schemaOf([("type", Json.string("integer")), ("minimum", Json.int(0)), ("maximum", Json.int(255))])
+}
+impl Schema for u16 = {
+  let schema = (_: Type.t<u16>): schema =>
+    schemaOf([("type", Json.string("integer")), ("minimum", Json.int(0)), ("maximum", Json.int(65535))])
+}
+impl Schema for u32 = {
+  let schema = (_: Type.t<u32>): schema =>
+    schemaOf([("type", Json.string("integer")), ("minimum", Json.int(0)), ("maximum", Json.int(4294967295))])
+}
+impl Schema for u64 = {
+  let schema = (_: Type.t<u64>): schema =>
+    schemaOf([("type", Json.string("integer")), ("minimum", Json.int(0))])
+}
+// `i128` and `u128` are digits in a string, as `Json` writes them.
+impl Schema for i128 = {
+  let schema = (_: Type.t<i128>): schema =>
+    schemaOf([("type", Json.string("string")), ("pattern", Json.string("^-?[0-9]+$"))])
+}
+impl Schema for u128 = {
+  let schema = (_: Type.t<u128>): schema =>
+    schemaOf([("type", Json.string("string")), ("pattern", Json.string("^[0-9]+$"))])
+}
+impl Schema for float = {
+  let schema = (_: Type.t<float>): schema =>
+    schemaOf([("type", Json.string("number")), ("format", Json.string("double"))])
+}
+impl Schema for f32 = {
+  let schema = (_: Type.t<f32>): schema =>
+    schemaOf([("type", Json.string("number")), ("format", Json.string("float"))])
+}
+impl Schema for bool = {
+  let schema = (_: Type.t<bool>): schema => schemaTyped("boolean")
+}
+impl Schema for string = {
+  let schema = (_: Type.t<string>): schema => schemaTyped("string")
+}
+impl Schema for array<'a> where 'a: Schema = {
+  let schema = (_: Type.t<array<'a>>): schema => {
+    let witness: Type.t<'a> = Type.make()
+    let inner = Schema.schema(witness)
+    {members: [("type", Json.string("array")), ("items", Json.object(inner.members))], refs: inner.refs}
+  }
+}
+// An `option` that is not a field, as in `array<option<int>>`: the value
+// or `null`. An optional field is left out of `required` instead.
+impl Schema for option<'a> where 'a: Schema = {
+  let schema = (_: Type.t<option<'a>>): schema => {
+    let witness: Type.t<'a> = Type.make()
+    let inner = Schema.schema(witness)
+    {
+      members: [("anyOf", Json.array([Json.object(inner.members), Json.object([("type", Json.string("null"))])], x => x))],
+      refs: inner.refs,
+    }
+  }
+}
+impl Schema for Map.t<string, 'a> where 'a: Schema = {
+  let schema = (_: Type.t<Map.t<string, 'a>>): schema => {
+    let witness: Type.t<'a> = Type.make()
+    let inner = Schema.schema(witness)
+    {
+      members: [("type", Json.string("object")), ("additionalProperties", Json.object(inner.members))],
+      refs: inner.refs,
+    }
+  }
+}
+
+// The name of a named schema before `hex api openapi` chooses its key in
+// `components`: its module and its name.
+let schemaName = (moduleName: string, name: string): string =>
+  if moduleName == "" { name } else { `${moduleName}.${name}` }
+
+// A reference to the named schema of a type, made by `made`.
+let schemaNamed = (moduleName: string, name: string, made: () => schema): schema => {
+  members: [("$ref", Json.string(`#/components/schemas/${schemaName(moduleName, name)}`))],
+  refs: [{name, moduleName, made}],
+}
+
+// `members` with `key` added.
+let schemaWith = (members: array<(string, Json.t)>, key: string, value: Json.t): array<(string, Json.t)> =>
+  Array.concat(members, [(key, value)])
+
+// The key of a length: of items for an array, of characters otherwise.
+let schemaLength = (members: array<(string, Json.t)>, least: bool): string => {
+  let items = Array.some(members, ((k, v)) => k == "type" && v == Json.string("array"))
+  switch (items, least) {
+  | (true, true) => "minItems"
+  | (true, false) => "maxItems"
+  | (false, true) => "minLength"
+  | (false, false) => "maxLength"
+  }
+}
+
+// `members` with what the rule `rule` of `Validate` bounds, if the field
+// has it.
+let schemaBound = (
+  members: array<(string, Json.t)>,
+  rule: string,
+  given: option<Validate.rule<'a>>,
+): array<(string, Json.t)> where 'a: Json.Codec =>
+  switch given {
+  | None => members
+  | Some(r) =>
+    switch (rule, r.bound) {
+    | ("min", Validate.Value(n)) => schemaWith(members, "minimum", Json.toJson(n))
+    | ("max", Validate.Value(n)) => schemaWith(members, "maximum", Json.toJson(n))
+    | ("oneOf", Validate.Values(values)) =>
+      schemaWith(members, "enum", Json.array(values, Json.toJson))
+    | ("minLength", Validate.Count(n)) | ("nonEmpty", Validate.Count(n)) =>
+      schemaWith(members, schemaLength(members, true), Json.int(n))
+    | ("maxLength", Validate.Count(n)) => schemaWith(members, schemaLength(members, false), Json.int(n))
+    | ("pattern", Validate.Text(source)) => schemaWith(members, "pattern", Json.string(source))
+    | ("email", _) => schemaWith(members, "format", Json.string("email"))
+    | ("url", _) => schemaWith(members, "format", Json.string("uri"))
+    | _ => members
+    }
+  }
+
+// `name` in the case `@case` names, as `Json` renames keys (`renamed` in
+// `core/Json.hex`): field names are camelCase.
+let schemaRenamed = (name: string, case: string): string => {
+  let separator = switch case {
+  | "snake_case" => "_"
+  | "kebab-case" => "-"
+  | _ => ""
+  }
+  if separator == "" { return name }
+  let mut out = ""
+  let mut first = true
+  for c in String.chars(name) {
+    if !first && c >= 'A' && c <= 'Z' { out = `${out}${separator}` }
+    out = `${out}${c}`
+    first = false
+  }
+  String.toLowerCase(out)
+}
+
+// The key of a field, as `Json` writes it.
+let schemaKey = (name: string, key: option<string>, case: option<string>): string =>
+  switch key {
+  | Some(k) => k
+  | None =>
+    switch case {
+    | Some(c) => schemaRenamed(name, c)
+    | None => name
+    }
+  }
+
+// A field of an object's schema: its key and schema, whether it is
+// required, and whether `@skip` leaves it out.
+type schemaField = {key: string, members: array<(string, Json.t)>, required: bool, refs: array<schemaRef>, skip: bool}
+
+// The schema of an object with `fields`.
+let schemaObject = (fields: array<schemaField>): schema => {
+  let kept = Array.filter(fields, f => !f.skip)
+  let properties = Json.object(Array.map(kept, f => (f.key, Json.object(f.members))))
+  let required = Array.filterMap(kept, f => if f.required { Some(Json.string(f.key)) } else { None })
+  let mut members = [("type", Json.string("object")), ("properties", properties)]
+  if Array.length(required) > 0 {
+    members = schemaWith(members, "required", Json.array(required, x => x))
+  }
+  {members, refs: Array.flatMap(kept, f => f.refs)}
+}
+
+// The schema of a constructor as `Json` writes it: a string for one
+// without a payload, `{"tag": name, "value": payload}` for the others.
+let schemaTagged = (name: string, payload: option<schema>): schema =>
+  switch payload {
+  | None => schemaOf([("type", Json.string("string")), ("const", Json.string(name))])
+  | Some(value) => {
+    members: [
+      ("type", Json.string("object")),
+      (
+        "properties",
+        Json.object([
+          ("tag", Json.object([("const", Json.string(name))])),
+          ("value", Json.object(value.members)),
+        ]),
+      ),
+      ("required", Json.array([Json.string("tag"), Json.string("value")], x => x)),
+    ],
+    refs: value.refs,
+  }
+  }
+
+// The schema of a variant from those of its constructors, and their names
+// when none has a payload.
+let schemaVariant = (cases: array<(string, option<schema>)>): schema => {
+  if Array.every(cases, ((_, payload)) => Option.isNone(payload)) {
+    let names = Array.map(cases, ((name, _)) => Json.string(name))
+    return schemaOf([("type", Json.string("string")), ("enum", Json.array(names, x => x))])
+  }
+  let parts = Array.map(cases, ((name, payload)) => schemaTagged(name, payload))
+  {
+    members: [("oneOf", Json.array(Array.map(parts, p => Json.object(p.members)), x => x))],
+    refs: Array.flatMap(parts, p => p.refs),
+  }
+}
+
+// The schema of a tuple payload: its one value, or an array of them.
+let schemaTuple = (items: array<schema>): schema =>
+  if Array.length(items) == 1 {
+    items->Array.unsafeGet(0)
+  } else {
+    {
+      members: [
+        ("type", Json.string("array")),
+        ("prefixItems", Json.array(Array.map(items, i => Json.object(i.members)), x => x)),
+        ("minItems", Json.int(Array.length(items))),
+        ("maxItems", Json.int(Array.length(items))),
+      ],
+      refs: Array.flatMap(items, i => i.refs),
+    }
+  }
+
+// `Validate.errors`, the body of a 422 (stdlib §6): written here, as
+// `Validate` cannot use `Http`, which uses it.
+impl Schema for Validate.error = {
+  let schema = (_: Type.t<Validate.error>): schema =>
+    schemaNamed("Validate", "error", () =>
+      schemaObject([
+        {key: "path", members: [("type", Json.string("string"))], required: true, refs: [], skip: false},
+        {key: "rule", members: [("type", Json.string("string"))], required: true, refs: [], skip: false},
+        {key: "message", members: [("type", Json.string("string"))], required: true, refs: [], skip: false},
+      ]))
+}
+
+/**
+`@deriving(Http.Schema)` on a record: an object schema with a property for
+each field, under the key `@deriving(Json)` gives it (`@key`, `@case`). A
+field that is not optional and has no `@default` is required; `@skip` leaves
+it out, and `@string` makes it a string. The rules of `@deriving(Validate)`
+that a schema can say become bounds (`minimum`, `maxLength`, `pattern`,
+`format`, `enum`). The record is a named schema, in `components`.
+
+## Examples
+
+```hex ignore
+@deriving(Json, Validate, Http.Schema)
+type user = {id: int, @Validate.minLength(1) name: string}
+```
+*/
+pub derive Schema for record where 'field: Schema, 'field: Json.Codec = {
+  let schema = _ =>
+    schemaNamed(self.moduleName, self.name, () =>
+      schemaObject(
+        Fields.list(
+          f => {
+            let inner = Schema.schema(f.type)
+            let mut members = switch f.attrs.Json.string {
+            | Some(_) => [("type", Json.string("string"))]
+            | None => inner.members
+            }
+            members = schemaBound(members, "min", f.attrs.Validate.min)
+            members = schemaBound(members, "max", f.attrs.Validate.max)
+            members = schemaBound(members, "minLength", f.attrs.Validate.minLength)
+            members = schemaBound(members, "maxLength", f.attrs.Validate.maxLength)
+            members = schemaBound(members, "nonEmpty", f.attrs.Validate.nonEmpty)
+            members = schemaBound(members, "pattern", f.attrs.Validate.pattern)
+            members = schemaBound(members, "email", f.attrs.Validate.email)
+            members = schemaBound(members, "url", f.attrs.Validate.url)
+            members = schemaBound(members, "oneOf", f.attrs.Validate.oneOf)
+            {
+              key: schemaKey(f.name, f.attrs.Json.key, self.attrs.Json.case),
+              members,
+              required: Option.isNone(f.attrs.Json.default),
+              refs: inner.refs,
+              skip: false,
+            }
+          },
+          ~optional=f => {
+            let inner = Schema.schema(f.type)
+            let mut members = switch f.attrs.Json.string {
+            | Some(_) => [("type", Json.string("string"))]
+            | None => inner.members
+            }
+            members = schemaBound(members, "min", f.attrs.Validate.min)
+            members = schemaBound(members, "max", f.attrs.Validate.max)
+            members = schemaBound(members, "minLength", f.attrs.Validate.minLength)
+            members = schemaBound(members, "maxLength", f.attrs.Validate.maxLength)
+            members = schemaBound(members, "nonEmpty", f.attrs.Validate.nonEmpty)
+            members = schemaBound(members, "pattern", f.attrs.Validate.pattern)
+            members = schemaBound(members, "email", f.attrs.Validate.email)
+            members = schemaBound(members, "url", f.attrs.Validate.url)
+            members = schemaBound(members, "oneOf", f.attrs.Validate.oneOf)
+            {
+              key: schemaKey(f.name, f.attrs.Json.key, self.attrs.Json.case),
+              members,
+              required: false,
+              refs: inner.refs,
+              skip: Option.isSome(f.attrs.Json.skip),
+            }
+          },
+        ),
+      ))
+}
+
+/**
+`@deriving(Http.Schema)` on a variant: a string with `enum` when no
+constructor has a payload; otherwise `oneOf`, one object for each
+constructor with its name in `tag` and its payload in `value`, as
+`@deriving(Json)` writes it. The variant is a named schema, in `components`.
+
+## Examples
+
+```hex ignore
+@deriving(Json, Http.Schema)
+type status = Open | Closed
+
+@deriving(Json, Http.Schema)
+type shape = Circle(float) | Box({width: float, height: float})
+```
+*/
+pub derive Schema for variant where 'field: Schema, 'field: Json.Codec = {
+  let schema = _ =>
+    schemaNamed(self.moduleName, self.name, () =>
+      schemaVariant(
+        Constructors.list(c =>
+          switch c.payload {
+          | Constructors.None => (c.name, None)
+          | Constructors.Tuple => (c.name, Some(schemaTuple(Fields.list(c, f => Schema.schema(f.type)))))
+          | Constructors.Record =>
+            (
+              c.name,
+              Some(
+                schemaObject(
+                  Fields.list(
+                    c,
+                    f => {
+                      let inner = Schema.schema(f.type)
+                      {
+                        key: schemaKey(f.name, f.attrs.Json.key, self.attrs.Json.case),
+                        members: switch f.attrs.Json.string {
+                        | Some(_) => [("type", Json.string("string"))]
+                        | None => inner.members
+                        },
+                        required: Option.isNone(f.attrs.Json.default),
+                        refs: inner.refs,
+                        skip: false,
+                      }
+                    },
+                    ~optional=f => {
+                      let inner = Schema.schema(f.type)
+                      {
+                        key: schemaKey(f.name, f.attrs.Json.key, self.attrs.Json.case),
+                        members: switch f.attrs.Json.string {
+                        | Some(_) => [("type", Json.string("string"))]
+                        | None => inner.members
+                        },
+                        required: false,
+                        refs: inner.refs,
+                        skip: Option.isSome(f.attrs.Json.skip),
+                      }
+                    },
+                  ),
+                ),
+              ),
+            )
+          }),
+      ))
+}
+
+// Written by the compiler for the handlers of a contract (T425; see
+// `hex-codegen/src/lower/contract.rs`), which knows their routes: the
+// answer of a route's handler, or `None` for a route without a contract;
+// the same for the route a request asks for, or `None` when it asks for
+// none of the contract; and whether it asks for one.
+let contractCall: ('h, request, 'r) => option<result<response, 'e>>
+let contractServe: ('h, request) => option<result<response, 'e>>
+let contractReads: ('h, request) => bool
+
+// What `contractCall` calls for a route: the body, read as `jsonAs` reads
+// it, or the answer to a body that does not read; and the handler's
+// answer as JSON, 200, or for a `result`, 200 or 422.
+let contractBody = (req: request): result<'b, response> where 'b: Json.Codec =>
+  switch Request.jsonAs(req) {
+  | Ok(body) => Ok(body)
+  | Error(e) => Error(text(`${e}`, ~status=errorStatus(e)))
+  }
+
+let contractReply = (answer: result<'a, 'e>): result<response, 'e> where 'a: Json.Codec =>
+  switch answer {
+  | Ok(value) => Ok(json(value))
+  | Error(e) => Error(e)
+  }
+
+let contractResultReply = (
+  answer: result<result<'a, 'x>, 'e>,
+): result<response, 'e> where 'a: Json.Codec, 'x: Json.Codec =>
+  switch answer {
+  | Ok(Ok(value)) => Ok(json(value))
+  | Ok(Error(rejected)) => Ok(json(rejected, ~status=422))
+  | Error(e) => Error(e)
+  }
+
+// What the document of a contract reads of it (T427), which the code
+// generator writes for the contract type `'c`: the table of its routes;
+// its field `i`, with the constructor of its route and the schemas of its
+// body, its answer, and the error of an answer that is a `result`; and
+// the field `k` of the parameters of that route. `None` past the last.
+type docEntry = {
+  name: string,
+  constructor: int,
+  body: option<schema>,
+  answer: schema,
+  error: option<schema>,
+}
+type docField = {name: string, schema: schema, optional: bool}
+let contractTable: Type.t<'c> => routeTable<unit>
+let contractEntry: (Type.t<'c>, int) => option<docEntry>
+let contractField: (Type.t<'c>, int, int) => option<docField>
+
+// The schema of `'a`, which the code generator calls for each type of a
+// contract.
+let docSchema = (_: option<'a>): schema where 'a: Schema => {
+  let witness: Type.t<'a> = Type.make()
+  Schema.schema(witness)
+}
+
+let docJson = (s: schema): Json.t => Json.object(s.members)
+
+let docContent = (s: schema): Json.t =>
+  Json.object([("application/json", Json.object([("schema", docJson(s))]))])
+
+let docParameter = (name: string, place: string, required: bool, s: schema): Json.t =>
+  Json.object([
+    ("name", Json.string(name)),
+    ("in", Json.string(place)),
+    ("required", Json.bool(required)),
+    ("schema", docJson(s)),
+  ])
+
+// One operation of the document: its path, its method in lower case, its
+// JSON, and the named schemas it refers to.
+type docOperation = {path: string, method: string, json: Json.t, refs: array<schemaRef>}
+
+let docOperationOf = (
+  contract: Type.t<'c>,
+  table: routeTable<unit>,
+  entry: docEntry,
+  i: int,
+): docOperation => {
+  let at = table.entries->Array.unsafeGet(table.byConstructor->Array.unsafeGet(entry.constructor))
+  let mut fields = []
+  let mut k = 0
+  let mut more = true
+  while more {
+    switch contractField(contract, i, k) {
+    | Some(f) => {
+      fields->Array.push(f)
+      k = k + 1
+    }
+    | None => more = false
+    }
+  }
+  let mut parts = []
+  let mut parameters = []
+  let mut refs = []
+  for s in 0 to Array.length(at.segments) - 1 {
+    let field = at.params->Array.unsafeGet(s)
+    if field < 0 {
+      parts->Array.push(at.segments->Array.unsafeGet(s))
+    } else {
+      let f = fields->Array.unsafeGet(field)
+      parts->Array.push(`{${f.name}}`)
+      parameters->Array.push(docParameter(f.name, "path", true, f.schema))
+      refs = Array.concat(refs, f.schema.refs)
+    }
+  }
+  for (name, field) in at.query {
+    let f = fields->Array.unsafeGet(field)
+    parameters->Array.push(docParameter(name, "query", !f.optional, f.schema))
+    refs = Array.concat(refs, f.schema.refs)
+  }
+  let mut members = [("operationId", Json.string(entry.name))]
+  if Array.length(parameters) > 0 {
+    members->Array.push(("parameters", Json.array(parameters, x => x)))
+  }
+  switch entry.body {
+  | Some(body) => {
+    members->Array.push(
+      ("requestBody", Json.object([("required", Json.bool(true)), ("content", docContent(body))])),
+    )
+    refs = Array.concat(refs, body.refs)
+  }
+  | None => ()
+  }
+  let mut responses = [
+    ("200", Json.object([("description", Json.string("OK")), ("content", docContent(entry.answer))])),
+  ]
+  refs = Array.concat(refs, entry.answer.refs)
+  switch entry.error {
+  | Some(error) => {
+    responses->Array.push(
+      (
+        "422",
+        Json.object([("description", Json.string("The route's error")), ("content", docContent(error))]),
+      ),
+    )
+    refs = Array.concat(refs, error.refs)
+  }
+  | None => ()
+  }
+  members->Array.push(("responses", Json.object(responses)))
+  {
+    path: `/${parts->Array.join("/")}`,
+    method: String.toLowerCase(at.method),
+    json: Json.object(members),
+    refs,
+  }
+}
+
+// The key in `components` of a named schema: the module of a type `t`,
+// the name of another, and the name with its module when two types would
+// have the same key (D347).
+let docKey = (name: string, moduleName: string): string =>
+  if name == "t" && moduleName != "" { moduleName } else { name }
+
+// The named schemas `start` refers to, and those they refer to, each made
+// once: the members of `components.schemas`, by key, and the keys of
+// those whose key is not the name they are referred to by.
+let docComponents = (start: array<schemaRef>): (array<(string, Json.t)>, array<(string, string)>) => {
+  let mut seen = []
+  let mut found = []
+  let mut queue = start
+  let mut i = 0
+  while i < Array.length(queue) {
+    let r = queue->Array.unsafeGet(i)
+    i = i + 1
+    let full = schemaName(r.moduleName, r.name)
+    if !Array.includes(seen, full) {
+      seen->Array.push(full)
+      let made = r.made()
+      queue = Array.concat(queue, made.refs)
+      found->Array.push((full, docKey(r.name, r.moduleName), docJson(made)))
+    }
+  }
+  let keyed = Array.map(found, ((full, key, json)) => {
+    let clash = Array.some(found, ((other, otherKey, _)) => other != full && otherKey == key)
+    (full, if clash { full } else { key }, json)
+  })
+  let sorted = Array.toSorted(keyed, ((_, a, _), (_, b, _)) =>
+    if a < b { -1 } else if a > b { 1 } else { 0 })
+  (
+    Array.map(sorted, ((_, key, json)) => (key, json)),
+    Array.filterMap(sorted, ((full, key, _)) => if full != key { Some((full, key)) } else { None }),
+  )
+}
+
+/**
+The contract of routes (D143, D330): `@deriving(Http.Contract)` on a record type whose fields are routes of a variant with `@deriving(Http.Route)`, named with `@routes`, gives each route its answer, and a function type its body and then its answer. Beside the type, the derive writes `handlers<'e>`, with one function per field.
+
+## Examples
+
+```hex ignore
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.get("/") Home
+
+@deriving(Http.Contract)
+@routes(route)
+type api = {
+  user: user,
+  addTodo: todoInput => result<todo, rejected>,
+}
+
+let handlers: apiHandlers<appError> = {
+  user: (_req, {id}) => Ok({id, name: "Ana"}),
+  addTodo: (_req, input) => Ok(if input.title == "" { Error(TitleEmpty) } else { Ok({title: input.title}) }),
+}
+let pages = (req: Http.request, r: route) =>
+  switch r {
+  | Home => Ok(Http.text("home"))
+  | User(_) | AddTodo => Http.Contract.handle(handlers, req, r)
+  }
+let app = Http.router()->Http.contract(handlers)->Http.routes(pages)
+```
+*/
+pub module Contract = {
+  /**
+  `handle(handlers, req, route)` answers `route`, a route of the contract `handlers` belongs to, with its handler: for a `switch` over routes that has some with a contract, which `Http.contract` answers before `Http.routes` does. A route without a contract panics.
+
+  ## Examples
+
+  ```hex ignore
+  // with `handlers` of `Http.Contract` above
+  let pages = (req: Http.request, r: route) =>
+    switch r {
+    | Home => Ok(Http.text("home"))
+    | User(_) | AddTodo => Http.Contract.handle(handlers, req, r)
+    }
+  ```
+  */
+  pub let handle = (
+    handlers: 'h,
+    req: request,
+    route: 'r,
+  ): result<response, 'e> =>
+    switch contractCall(handlers, req, route) {
+    | Some(answer) => answer
+    | None => panic("Http.Contract.handle: this route has no contract")
+    }
+
+  /**
+  `openapi(contract, ~title, ~version)` returns the OpenAPI 3.1 document of the contract type `contract` names, as JSON text: what `hex api openapi` prints. Paths and parameters come from the routes, the `requestBody` and the answer with 200 from the contract, and an answer that is a `result` adds its 422 with the schema of its error; the schemas of the types, from `Http.Schema`, are in `components`, named after their types (D330, D347).
+
+  ## Examples
+
+  ```hex ignore
+  // with the contract `api` of `Http.Contract` above
+  let witness: Type.t<api> = Type.make()
+  Console.log(Http.Contract.openapi(witness, ~title="todo", ~version="0.1.0"))
+  ```
+  */
+  pub let openapi = (contract: Type.t<'c>, ~title: string, ~version: string): string => {
+    let table = contractTable(contract)
+    let mut operations = []
+    let mut i = 0
+    let mut more = true
+    while more {
+      switch contractEntry(contract, i) {
+      | Some(entry) => {
+        operations->Array.push(docOperationOf(contract, table, entry, i))
+        i = i + 1
+      }
+      | None => more = false
+      }
+    }
+    let mut paths = []
+    for op in operations {
+      if !Array.includes(paths, op.path) {
+        paths->Array.push(op.path)
+      }
+    }
+    let items = Array.map(paths, path =>
+      (
+        path,
+        Json.object(
+          Array.filterMap(operations, op => if op.path == path { Some((op.method, op.json)) } else { None }),
+        ),
+      ))
+    let (schemas, renamed) = docComponents(Array.flatMap(operations, op => op.refs))
+    let mut members = [
+      ("openapi", Json.string("3.1.0")),
+      ("info", Json.object([("title", Json.string(title)), ("version", Json.string(version))])),
+      ("paths", Json.object(items)),
+    ]
+    if Array.length(schemas) > 0 {
+      members->Array.push(("components", Json.object([("schemas", Json.object(schemas))])))
+    }
+    let mut text = Json.print(Json.object(members))
+    for (full, key) in renamed {
+      text = String.replaceAll(text, `"#/components/schemas/${full}"`, `"#/components/schemas/${key}"`)
+    }
+    text
+  }
+}
+
+/**
+`contract(r, handlers)` answers the routes of a contract with its handlers (D330): the body is read as `Http.Request.jsonAs` reads it, so one that does not read is answered with 400, or 415 for another media type, and the answer is JSON with 200; an answer that is a `result` is sent with 200 for `Ok` and 422 for `Error`. A handler's own `Error` goes to the router's `~onError`. Add it before `Http.routes`, which then answers the other routes.
+
+## Examples
+
+```hex ignore
+// with `handlers` and `pages` of `Http.Contract` above
+let app = Http.router()->Http.contract(handlers)->Http.routes(pages)
+Http.test(app, Http.Request.get("/users/7"))->Http.Response.text == "{\"id\":7,\"name\":\"Ana\"}"
+```
+*/
+@stores(1)
+pub let contract = (
+  r: router<'e>,
+  handlers: 'h,
+): router<'e> => {
+  let answer = (req: request) => contractServe(handlers, req)
+  let reads = (req: request) => contractReads(handlers, req)
+  {...r, typed: Array.concat(r.typed, [{answer, reads}])}
+}
+
 /** Reading an answer: `ok`, `text`, `json` and `bytes`. */
 pub module Response = {
   /** An answer, as `Http.response`. */
@@ -2786,6 +3530,98 @@ pub module Response = {
       }
     }
 }
+
+/**
+Why a call of a contract's client failed (D330): `Transport` when `Http.fetch` fails, `Status` for an answer outside 2xx, or a 422 whose body does not read as the route's error type, with its status and body, and `Decode` for a body that does not read as the route's answer.
+*/
+pub type callError =
+  | Transport(httpError)
+  | Status({status: int, body: string})
+  | Decode(Json.decodeError)
+
+// `Http.client`, which the code generator writes for the client type of a
+// contract (T426): one function per route, over the functions below.
+let contractClient: string => 'c
+
+// The request of a client for `route`, without a body or with the JSON
+// `body`.
+let clientUrl = (base: string, route: 'r): string => {
+  let root = if base->String.endsWith("/") {
+    base->String.unsafeSlice(0, String.length(base) - 1)
+  } else {
+    base
+  }
+  `${root}${routeHref(route)}`
+}
+let clientSent = (sent: result<response, httpError>): result<response, callError> =>
+  switch sent {
+  | Ok(res) => Ok(res)
+  | Error(e) => Error(Transport(e))
+  }
+let clientFetch = (base: string, route: 'r): result<response, callError> => {
+  let method = routeMethod(route)
+  let headers = [("accept", "application/json")]
+  clientSent(fetch(clientUrl(base, route), ~method, ~headers))
+}
+let clientFetchWith = (base: string, route: 'r, body: Json.t): result<response, callError> => {
+  let method = routeMethod(route)
+  let headers = [("accept", "application/json")]
+  clientSent(fetch(clientUrl(base, route), ~method, ~headers, ~body=Json(body)))
+}
+let clientBody = (body: 'b): Json.t where 'b: Json.Codec => Json.toJson(body)
+
+// The answer of a client's request: the JSON of a 2xx; and for an answer
+// that is a `result`, the error of a 422 as well.
+let clientDecode = (res: response): result<'a, callError> where 'a: Json.Codec =>
+  switch Json.parse(Response.text(res)) {
+  | Ok(json) =>
+    switch Json.fromJson(json) {
+    | Ok(value) => Ok(value)
+    | Error(e) => Error(Decode(e))
+    }
+  | Error(e) => Error(Decode(e))
+  }
+let clientRefused = (res: response): callError =>
+  Status({status: res.status, body: Response.text(res)})
+let clientAnswer = (sent: result<response, callError>): result<'a, callError> where 'a: Json.Codec => {
+  let res = sent?
+  if res.status < 200 || res.status > 299 {
+    return Error(clientRefused(res))
+  }
+  clientDecode(res)
+}
+let clientResultAnswer = (
+  sent: result<response, callError>,
+): result<result<'a, 'x>, callError> where 'a: Json.Codec, 'x: Json.Codec => {
+  let res = sent?
+  if res.status == 422 {
+    return switch clientDecode(res) {
+    | Ok(error) => Ok(Error(error))
+    | Error(_) => Error(clientRefused(res))
+    }
+  }
+  if res.status < 200 || res.status > 299 {
+    return Error(clientRefused(res))
+  }
+  switch clientDecode(res) {
+  | Ok(value) => Ok(Ok(value))
+  | Error(e) => Error(e)
+  }
+}
+
+/**
+`client(baseUrl)` gives the client of a contract, whose type says which (D330): a record with one function per route of the contract, over `Http.fetch`, which takes the route's parameters, then its body, as JSON, and returns `result<answer, Http.callError>`. An answer that is a `result` comes back whole inside `Ok`: `Ok(Error(...))` from a 422.
+
+## Examples
+
+```hex ignore
+// with the contract `api` of `Http.Contract` above
+let api: apiClient = Http.client("http://localhost:8080")
+api.user({id: 7}) == Ok({id: 7, name: "Ana"})
+api.addTodo({title: ""}) == Ok(Error(TitleEmpty))
+```
+*/
+pub let client = (baseUrl: string): 'c => contractClient(baseUrl)
 
 /** HTTP headers, as JS's `Headers`: `fromArray`, `get`, `has`, `entries`, `append`, `set` and `delete`. */
 pub module Headers = {

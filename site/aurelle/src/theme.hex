@@ -1,4 +1,4 @@
-// The theme: the colors of Aurelle as CSS variables, light by default and
+// The theme: the colors of Aurelle, black, white and greys (D369), as CSS variables, light by default and
 // dark when the reader's system is dark (or `data-theme="dark"` is on
 // `html`), and the base rules every page has.
 //
@@ -13,61 +13,54 @@ open Html.Css
 /** Each color: its name, its value in light, and in dark. */
 pub let colors: array<(string, string, string)> = [
   // Surfaces.
-  ("bg", "#fbfaf6", "#1b1b19"),
-  ("bg-sunken", "#f5f2ea", "#121211"),
-  ("surface", "#ffffff", "#242422"),
-  ("surface-frost", "rgba(248, 248, 246, 0.72)", "rgba(36, 36, 34, 0.72)"),
-  ("surface-inverse", "#0b0a08", "#f8f7f3"),
-  // Ink, in layers of opacity, never a flat grey.
-  ("ink", "rgba(12, 10, 6, 0.86)", "rgba(238, 238, 231, 0.9)"),
-  ("ink-secondary", "rgba(12, 10, 6, 0.7)", "rgba(238, 238, 231, 0.7)"),
-  ("ink-tertiary", "rgba(12, 10, 6, 0.58)", "rgba(238, 238, 231, 0.55)"),
-  ("ink-quaternary", "rgba(12, 10, 6, 0.2)", "rgba(238, 238, 231, 0.2)"),
-  ("ink-inverse", "#f8f7f3", "#1b1b19"),
+  ("bg", "#ffffff", "#0a0a0a"),
+  ("bg-sunken", "#fafafa", "#000000"),
+  ("surface", "#ffffff", "#141414"),
+  // Ink: black on white, and white on black.
+  ("ink", "#0a0a0a", "#f5f5f5"),
+  ("ink-secondary", "#4d4d4d", "#b0b0b0"),
+  ("ink-tertiary", "#6b6b6b", "#8f8f8f"),
+  ("ink-quaternary", "#bdbdbd", "#525252"),
+  ("ink-inverse", "#ffffff", "#0a0a0a"),
   // Fills and strokes.
-  ("fill-strong", "rgba(12, 10, 6, 0.92)", "rgba(238, 238, 231, 0.94)"),
-  ("fill", "rgba(12, 10, 6, 0.06)", "rgba(238, 238, 231, 0.07)"),
-  ("fill-hover", "rgba(12, 10, 6, 0.1)", "rgba(238, 238, 231, 0.12)"),
-  ("fill-subtle", "rgba(12, 10, 6, 0.035)", "rgba(238, 238, 231, 0.04)"),
-  ("fill-glass", "rgba(235, 233, 228, 0.7)", "rgba(60, 56, 50, 0.55)"),
-  ("stroke-hair", "rgba(12, 10, 6, 0.28)", "rgba(238, 238, 231, 0.24)"),
-  ("stroke-light", "rgba(12, 10, 6, 0.06)", "rgba(238, 238, 231, 0.06)"),
-  ("stroke", "rgba(12, 10, 6, 0.1)", "rgba(238, 238, 231, 0.1)"),
-  ("stroke-strong", "rgba(12, 10, 6, 0.18)", "rgba(238, 238, 231, 0.18)"),
-  // The one accent: champagne gold.
-  ("accent", "#b8914a", "#d9b871"),
-  ("accent-ink", "#6e5428", "#e9d6a7"),
-  ("accent-soft", "rgba(184, 145, 74, 0.12)", "rgba(217, 184, 113, 0.14)"),
-  // Status, apart from the accent.
-  ("success", "#3f6b4e", "#86b897"),
-  ("success-soft", "rgba(63, 107, 78, 0.09)", "rgba(134, 184, 151, 0.14)"),
-  ("success-stroke", "rgba(63, 107, 78, 0.28)", "rgba(134, 184, 151, 0.32)"),
-  ("info", "#35618f", "#8db6e2"),
-  ("info-soft", "rgba(53, 97, 143, 0.09)", "rgba(141, 182, 226, 0.14)"),
-  ("info-stroke", "rgba(53, 97, 143, 0.28)", "rgba(141, 182, 226, 0.32)"),
-  ("warning", "#8e5e14", "#e2ae5c"),
-  ("warning-soft", "rgba(142, 94, 20, 0.09)", "rgba(226, 174, 92, 0.14)"),
-  ("warning-stroke", "rgba(142, 94, 20, 0.28)", "rgba(226, 174, 92, 0.32)"),
-  ("error", "#a3392a", "#ea8573"),
-  ("error-soft", "rgba(163, 57, 42, 0.09)", "rgba(234, 133, 115, 0.14)"),
-  ("error-stroke", "rgba(163, 57, 42, 0.28)", "rgba(234, 133, 115, 0.32)"),
-  // Code: every syntax color passes 4.5:1 on `code-bg`.
-  ("code-bg", "#f3f1ea", "#141413"),
-  ("code-chrome", "#ece9e1", "#1f1f1d"),
-  ("code-ink", "rgba(12, 10, 6, 0.86)", "rgba(238, 238, 231, 0.9)"),
-  ("code-selection", "rgba(184, 145, 74, 0.24)", "rgba(217, 184, 113, 0.26)"),
-  ("code-keyword", "#7b3f8c", "#cba6dd"),
-  ("code-string", "#3f6b4e", "#9cc9a8"),
-  ("code-number", "#855810", "#e5b567"),
-  ("code-function", "#35618f", "#8db6e2"),
-  ("code-property", "#9a4529", "#ec9f80"),
-  ("code-tag", "#2f6a74", "#86c5cc"),
-  ("code-comment", "rgba(12, 10, 6, 0.62)", "rgba(238, 238, 231, 0.6)"),
-  ("code-punct", "rgba(12, 10, 6, 0.7)", "rgba(238, 238, 231, 0.7)"),
-  // Shadows, which are darker on a dark page.
-  ("shadow-pill", "0 2px 8px rgba(12, 10, 6, 0.06), 0 0 2px rgba(12, 10, 6, 0.04)", "0 2px 8px rgba(0, 0, 0, 0.4), 0 0 2px rgba(0, 0, 0, 0.3)"),
-  ("shadow-float", "0 1px 2px rgba(12, 10, 6, 0.04), 0 12px 28px -12px rgba(12, 10, 6, 0.1), 0 28px 56px -28px rgba(12, 10, 6, 0.12)", "0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 28px -12px rgba(0, 0, 0, 0.55), 0 28px 56px -28px rgba(0, 0, 0, 0.6)"),
-  ("focus-ring", "0 0 0 3px rgba(184, 145, 74, 0.35)", "0 0 0 3px rgba(217, 184, 113, 0.4)"),
+  ("fill-strong", "#0a0a0a", "#f5f5f5"),
+  ("fill-strong-hover", "#333333", "#cfcfcf"),
+  ("fill", "rgba(0, 0, 0, 0.05)", "rgba(255, 255, 255, 0.08)"),
+  ("fill-hover", "rgba(0, 0, 0, 0.08)", "rgba(255, 255, 255, 0.13)"),
+  ("fill-subtle", "rgba(0, 0, 0, 0.025)", "rgba(255, 255, 255, 0.04)"),
+  ("stroke-hair", "#e0e0e0", "#2e2e2e"),
+  ("stroke-light", "#ededed", "#212121"),
+  ("stroke", "#e0e0e0", "#2e2e2e"),
+  ("stroke-strong", "#c7c7c7", "#474747"),
+  ("selection", "rgba(0, 0, 0, 0.14)", "rgba(255, 255, 255, 0.24)"),
+  // Status: colors only for what must be told apart.
+  ("success", "#256b3c", "#86c79b"),
+  ("success-soft", "rgba(37, 107, 60, 0.07)", "rgba(134, 199, 155, 0.12)"),
+  ("success-stroke", "rgba(37, 107, 60, 0.28)", "rgba(134, 199, 155, 0.32)"),
+  ("info", "#0a0a0a", "#f5f5f5"),
+  ("info-soft", "#f7f7f7", "#161616"),
+  ("info-stroke", "#e0e0e0", "#2e2e2e"),
+  ("warning", "#85560a", "#e2ae5c"),
+  ("warning-soft", "rgba(133, 86, 10, 0.07)", "rgba(226, 174, 92, 0.12)"),
+  ("warning-stroke", "rgba(133, 86, 10, 0.28)", "rgba(226, 174, 92, 0.32)"),
+  ("error", "#b3261e", "#f08a80"),
+  ("error-soft", "rgba(179, 38, 30, 0.07)", "rgba(240, 138, 128, 0.12)"),
+  ("error-stroke", "rgba(179, 38, 30, 0.28)", "rgba(240, 138, 128, 0.32)"),
+  // Code: the one place with many colors. Every color passes 4.5:1 on
+  // `code-bg` and on the fill of the editor.
+  ("code-bg", "#f7f7f7", "#141414"),
+  ("code-ink", "#0a0a0a", "#f5f5f5"),
+  ("code-keyword", "#8b2fa8", "#cf9ff2"),
+  ("code-string", "#1a6b3c", "#8fce9f"),
+  ("code-number", "#8f4d00", "#e8b365"),
+  ("code-function", "#1d5fb8", "#82b4f5"),
+  ("code-property", "#ab3718", "#f29b80"),
+  ("code-tag", "#0f6a78", "#7fcbd4"),
+  ("code-comment", "#666666", "#929292"),
+  ("code-punct", "#4d4d4d", "#b0b0b0"),
+  // The one shadow, under what floats over the page.
+  ("shadow-float", "0 8px 24px rgba(0, 0, 0, 0.1)", "0 8px 24px rgba(0, 0, 0, 0.6)"),
+  ("focus-ring", "0 0 0 2px #ffffff, 0 0 0 4px #0a0a0a", "0 0 0 2px #0a0a0a, 0 0 0 4px #f5f5f5"),
 ]
 
 // The variables of one scheme, as declarations.
@@ -98,13 +91,12 @@ pub let rules = (): array<rule> => [
       fontFamily: Tokens.sans,
       fontSize: Tokens.body,
       lineHeight: 1.5,
-      letterSpacing: Raw("-0.005em"),
     }
       ->unsafe("-webkit-font-smoothing", "antialiased")
       ->unsafe("-moz-osx-font-smoothing", "grayscale")
       ->unsafe("text-rendering", "optimizeLegibility"),
   ),
-  rule(Selection, {backgroundColor: Var("accent-soft"), color: Var("ink")}),
+  rule(Selection, {backgroundColor: Var("selection")}),
   rule(
     FocusVisible,
     {outlineStyle: LineStyle.None, boxShadow: "var(--focus-ring)", borderRadius: Tokens.radiusS},
@@ -122,17 +114,4 @@ pub let rules = (): array<rule> => [
       ),
     ],
   ),
-]
-
-/** The links of the fonts, for the `head` of a page. */
-pub let fonts = (): array<Html.t> => [
-  Html.link([Html.rel("preconnect"), Html.href("https://fonts.googleapis.com")]),
-  Html.link(
-    [
-      Html.rel("preconnect"),
-      Html.href("https://fonts.gstatic.com"),
-      Attr.custom("crossorigin", ""),
-    ],
-  ),
-  Html.link([Html.rel("stylesheet"), Html.href(Tokens.fontsUrl)]),
 ]

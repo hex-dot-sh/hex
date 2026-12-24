@@ -1,0 +1,71 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"let text: string = Fs.embedText(\"samples/hello.hex\")\nlet logo: bytes = Fs.embedBytes(`assets/./logo.png`)\nlet piped = \"notes/../readme.md\"->Fs.embedText\nlet name = \"a.txt\"\nlet fromValue = Fs.embedText(name)\nlet fromTemplate = Fs.embedText(`${name}`)\nlet absolute = Fs.embedBytes(\"/etc/hosts\")\nlet above = Fs.embedText(\"assets/../../secret.txt\")\nlet folder = Fs.embedText(\"assets/..\")\nlet asValue = Fs.embedText\nlet partly = Fs.embedBytes(...)\n\"#)"
+---
+text: string
+logo: bytes
+piped: string
+name: string
+fromValue: string
+fromTemplate: string
+absolute: bytes
+above: string
+folder: string
+asValue: string => string
+partly: string => bytes
+
+error: the path of `Fs.embedText` is written in the call
+ --> test.hex:5:30
+  |
+5 | let fromValue = Fs.embedText(name)
+  |                              ^^^^ not a string written here
+  |
+  = help: write the path as a string, as in `Fs.embedText("assets/logo.svg")`: the file is read when the program is built, so its path must be known then; to read a file named only when the program runs, use `Fs.readText` or `Fs.readBytes`
+
+error: the path of `Fs.embedText` is written in the call
+ --> test.hex:6:33
+  |
+6 | let fromTemplate = Fs.embedText(`${name}`)
+  |                                 ^^^^^^^^^ not a string written here
+  |
+  = help: write the path as a string, as in `Fs.embedText("assets/logo.svg")`: the file is read when the program is built, so its path must be known then; to read a file named only when the program runs, use `Fs.readText` or `Fs.readBytes`
+
+error: `/etc/hosts` is an absolute path
+ --> test.hex:7:30
+  |
+7 | let absolute = Fs.embedBytes("/etc/hosts")
+  |                              ^^^^^^^^^^^^ a path from the package's folder is expected
+  |
+  = help: write the path from the folder of the package's `hex.toml`, as in `"assets/logo.svg"`; a file read when building is in the package, so `hex publish` takes it along
+
+error: `assets/../../secret.txt` leaves the package's folder
+ --> test.hex:8:26
+  |
+8 | let above = Fs.embedText("assets/../../secret.txt")
+  |                          ^^^^^^^^^^^^^^^^^^^^^^^^^ this `..` goes above the package's folder
+  |
+  = help: write the path from the folder of the package's `hex.toml`, as in `"assets/logo.svg"`; a file read when building is in the package, so `hex publish` takes it along
+
+error: `assets/..` is a folder, not a file
+ --> test.hex:9:27
+  |
+9 | let folder = Fs.embedText("assets/..")
+  |                           ^^^^^^^^^^^ one file is read, not a folder
+  |
+  = help: write the path from the folder of the package's `hex.toml`, as in `"assets/logo.svg"`; a file read when building is in the package, so `hex publish` takes it along
+
+error: `Fs.embedText` must be called directly
+  --> test.hex:10:15
+   |
+10 | let asValue = Fs.embedText
+   |               ^^^^^^^^^^^^ used here as a value
+   |
+   = help: call it with the path of the file, as in `Fs.embedText("notes.md")`: the file is read when the program is built
+
+error: `Fs.embedBytes` must be called directly
+  --> test.hex:11:14
+   |
+11 | let partly = Fs.embedBytes(...)
+   |              ^^^^^^^^^^^^^ used here as a value
+   |
+   = help: call it with the path of the file, as in `Fs.embedBytes("notes.md")`: the file is read when the program is built

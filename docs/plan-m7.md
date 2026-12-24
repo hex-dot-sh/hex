@@ -1620,7 +1620,7 @@ tugasnya, bukan ditebak.
 
 ### F5. Kontrak route (D143)
 
-- [ ] **T425: Kontrak.** Menurut T403 (D330): tipe record sebagai tabel
+- [x] **T425: Kontrak.** Menurut T403 (D330): tipe record sebagai tabel
   dengan `@deriving(Http.Contract)` dan `@routes`, yang memberi
   `handlers<'e>` di samping tipe; `Http.contract` dan
   `Http.Contract.handle`; jawaban bertipe `result` dikirim 200 atau 422.
@@ -1629,12 +1629,64 @@ tugasnya, bukan ditebak.
   terhadapnya. Route tanpa kontrak tetap seperti di M6. Test: snapshot
   error (jawaban bertipe lain, kontrak untuk route yang tidak ada, route
   berkontrak tanpa handler), dan e2e lewat `Http.test`.
-- [ ] **T426: Klien bertipe.** Layanan Hex memanggil layanan Hex lain
+
+  Catatan hasil (2026-12-16), `hex-types` (`reflect/contract.rs`,
+  `check/contract.rs`), `hex-codegen` (`lower/contract.rs`) dan
+  `lib/hex/Http.hex`:
+  - **Derive:** `Http.Contract` adalah modul stdlib, seperti derive `Sql`
+    dan `Flag`, dan berjalan di lapisan refleksi seperti `Query.Table`:
+    ia hanya menambah tipe `handlers` (untuk tipe `t`) atau
+    `{tipe}Handlers`, generik di `'e`. Checker mengecek: tipe record
+    tanpa parameter, `@routes(R)` dengan `R` variant ber-`Http.Route`,
+    tiap field punya konstruktor (``no route `Usr` in `route` ``, dengan
+    nama terdekat), tanpa field opsional, fungsi satu parameter untuk
+    body, `GET` tanpa body, payload route berupa record, dan `Json.Codec`
+    untuk tiap tipe yang dikirim (kedua sisi jawaban `result`).
+  - **Tanpa trait:** batas `'h: Handlers<'r, 'e>` tidak bisa ditulis
+    (bound tidak punya argumen tipe), jadi hubungan `handlers<'e>` dengan
+    router dan routes-nya dicek checker di panggilan `Http.contract` dan
+    `Http.Contract.handle` ("`Http.contract` takes the handlers of a
+    contract"), dan codegen membuat fungsinya per tipe handlers lewat
+    intrinsic `contractCall`, `contractServe` dan `contractReads` di
+    `Http.hex`, yang memanggil `routeParse`, `contractBody` dan
+    `contractReply` dalam Hex.
+  - **Jawaban:** body dibaca seperti `Http.Request.jsonAs`; yang gagal
+    dijawab dengan status dari `errorStatus` (400, 413, 415) dan teks
+    error-nya. `Contract.handle` untuk route tanpa kontrak panic.
+  - **Belum:** cek `Http.Schema` menunggu trait-nya di T427, `client` di
+    T426; spec menandainya begitu.
+  - **Test:** dua snapshot checker (tipe `handlers` dan sepuluh error),
+    dan e2e `contracts_answer_their_routes` dengan kedua backend.
+- [x] **T426: Klien bertipe.** Layanan Hex memanggil layanan Hex lain
   dengan route dan kontrak dari paket bersama: body dan jawaban lewat
   `Json.Codec`, error menurut T403, di atas `Http.fetch`. Test:
   `Http.withMock`; dua program di satu workspace yang saling memanggil;
   snapshot error untuk body bertipe salah.
-- [ ] **T427: `hex api openapi`.** Ditulis dalam Hex (D329, D330): trait
+
+  Catatan hasil (2026-12-16), di atas T425:
+  - **Tipe:** derive `Http.Contract` juga menambah `client` (untuk tipe
+    `t`) atau `{tipe}Client`: satu fungsi per field, dari parameter route
+    (kalau ada), lalu body (kalau ada), ke `result<jawaban,
+    Http.callError>`. Route yang punya keduanya mengambil parameter dulu
+    (`api.rename({id: 3}, {title: "Eggs"})`), seperti handler; spec hanya
+    menyebut salah satunya, jadi kalimatnya ditambah.
+  - **`Http.client(baseUrl)`:** tipenya harus diketahui di tempat ia
+    dipanggil; aturan checker dicek di akhir (sesudah anotasi `let`
+    menyatukannya): "the type of `Http.client(...)` is not known" atau
+    "`Http.client` gives the client of a contract". Codegen membuat
+    record closure yang menangkap `baseUrl`, lewat intrinsic
+    `contractClient`; isinya ditulis dalam Hex (`clientFetch`,
+    `clientFetchWith`, `clientBody`, `clientAnswer`,
+    `clientResultAnswer`). `/` di akhir `baseUrl` dibuang.
+  - **Error:** `Http.callError` sesuai D330: `Transport` dari `fetch`,
+    `Status` untuk status di luar 2xx dan 422 yang tidak terbaca sebagai
+    tipe errornya, `Decode` untuk body 2xx yang tidak terbaca.
+  - **Test:** snapshot checker (tipe `client` dan lima error), e2e
+    `clients_read_the_answers_of_their_contract` (`Http.withMock`) dan
+    `a_client_calls_a_service_of_its_workspace` (workspace `contract`,
+    `api`, `web`; server yang tidak ada adalah `Transport`), dengan kedua
+    backend.
+- [x] **T427: `hex api openapi`.** Ditulis dalam Hex (D329, D330): trait
   `Http.Schema` dengan derive tingkat 1 di `lib/hex/Http.hex`, dan
   perintah yang mem-build paket dengan `main` buatan lalu
   menjalankannya. Dokumen OpenAPI 3.1 dari route dan
@@ -1642,10 +1694,90 @@ tugasnya, bukan ditebak.
   `@deriving(Json)` (termasuk `@key` dan field opsional), dan batasan
   dari aturan `Validate`. Test: `Test.golden` untuk dokumen contoh, dan
   cek bentuk terhadap skema OpenAPI yang disimpan di `testdata/`.
-- [ ] **T428: `hex api ts`.** Tipe TypeScript dan klien `fetch` kecil
+
+  Catatan hasil (2026-12-16); keputusan D347 (batas `Validate`, nama
+  komponen, cek bentuk; susulannya `self.moduleName` dan `Http.schema`):
+  - **`self.moduleName`** di blok derive: modul tipe seperti paketnya
+    sendiri menamainya (`Note`, `Note.Inner`), literal seperti
+    `self.name` (checker `derive_self_field`, codegen di samping
+    `self.name`).
+  - **`Validate`:** atribut aturan memberi `Validate.rule<'field> =
+    {check, bound}` dengan `Validate.bound<'a> = Value | Values | Count
+    | Text | Nothing`; perilaku `Validate` tidak berubah (`@with` tetap
+    memberi check saja).
+  - **`Http.Schema`** di `lib/hex/Http.hex`: trait `let schema:
+    Type.t<self> => Http.schema`; `Http.schema = {members, refs}` (anggota
+    objek JSON Schema, karena `Json.t` opaque dari luar `Json`) dan
+    `schemaRef = {name, moduleName, made}` yang dibuat malas, jadi tipe
+    rekursif tidak berputar. `impl` untuk tipe bawaan (`int` dan
+    teman-temannya, `i128`/`u128` sebagai digit, `array`, `option`
+    sebagai `anyOf` dengan `null`, `Map.t<string, 'a>`, `Json.t`) dan
+    `Validate.error` (ditulis di `Http.hex`, karena `Validate` tidak
+    boleh memakai `Http`, yang memakainya). Derive record dan varian
+    tingkat 1 membaca `f.attrs.Json.key`/`skip`/`string`/`default`,
+    `self.attrs.Json.case` (fungsi nama kunci disalin dari `Json`, yang
+    privat di `lib/core`) dan sembilan aturan `Validate`. Tanpa
+    `additionalProperties: false`, karena pembaca JSON Hex mengabaikan
+    kunci yang tidak dikenalnya.
+  - **Kontrak:** tipe yang dikirim tanpa `Http.Schema` adalah error di
+    field tabelnya (sekali per tipe; yang tanpa `Json.Codec` sudah punya
+    errornya sendiri). Test T425 dan T426 kini memakai `@deriving(Json,
+    Http.Schema)`.
+  - **Dokumen:** `Http.Contract.openapi(witness, ~title, ~version)`
+    ditulis dalam Hex di atas intrinsic `contractTable`, `contractEntry`
+    dan `contractField` (codegen `lower/contract.rs`); kunci
+    `components` dipilih di akhir dan `$ref` sementara (`Modul.nama`)
+    diganti di teksnya. Fungsi itu `pub`, karena `main` buatan perintah
+    dikompilasi di paket pengguna.
+  - **Perintah:** `crates/hex-cli/src/api.rs`: cek paket dengan semua
+    modul `src/` untuk mencari kontrak (juga dari dependency, seperti
+    member `contract` workspace), pilih dengan `--contract`, build `main`
+    buatan lewat `build::build_source` (bagian kedua `compile` yang
+    dipisah), jalankan, lalu indentasi JSON-nya di Rust (tanpa
+    `preserve_order` serde_json, supaya urutan JSON perintah lain tidak
+    berubah).
+  - **Test:** paket contoh `crates/hex-cli/tests/openapi` dengan
+    `Test.golden` dokumennya (`hex test`), `tests/api.rs` (dokumen sama
+    dengan `openapi.json`, sah menurut skema resmi OpenAPI 3.1
+    `schema-base` di `tests/testdata/openapi-3.1/` lewat `jsonschema`
+    sebagai dev-dependency, salinan rusak yang ditolak, dan pesan untuk
+    paket tanpa kontrak atau dengan dua), snapshot error checker. Debug
+    dan release memberi dokumen yang sama.
+- [x] **T428: `hex api ts`.** Tipe TypeScript dan klien `fetch` kecil
   untuk route berkontrak, dari skema yang sama dengan T427. Test: `Test.golden`; keluaran dicek dengan
   `tsc --noEmit` di mesin yang punya `tsc`, dan dilewati dengan pesan
   di mesin yang tidak.
+  - **Hasil (2026-12-16):** `hex api ts [-p] [-o] [--contract]` memakai
+    langkah yang sama dengan `openapi` (build `main` buatan, jalankan),
+    lalu menerjemahkan dokumen OpenAPI-nya ke TypeScript di Rust
+    (`crates/hex-cli/src/api/typescript.rs`, dengan pembaca JSON kecil
+    yang menjaga urutan kunci). Jadi aturan JSON dan skema tetap satu
+    tempat, di `Http.Schema` dalam Hex; yang di Rust hanya pemetaan skema
+    ke tipe (`$ref` ke nama komponen dalam Pascal case, `const`/`enum` ke
+    literal, `oneOf`/`anyOf` ke union, `prefixItems` ke tuple,
+    `additionalProperties` ke `Record`, `{}` ke `unknown`). Tanpa `-o`
+    ke stdout, seperti `openapi` (pertanyaan D330 yang tersisa).
+  - **Klien:** `Result<T, E>`, `CallError` (`transport`, `status`,
+    `decode`, seperti `Http.callError`), tipe `Client` dan
+    `createClient(baseUrl, fetchFn = globalThis.fetch)`: satu fungsi per
+    operasi, parameter sebagai satu objek (opsional kalau semua
+    parameternya opsional) lalu body; jawaban `result` kembali utuh di
+    dalam `ok: true`, error-nya body 422; 422 yang bukan JSON adalah
+    `status`. Path dengan `encodeURIComponent`, query dengan
+    `URLSearchParams` (`+` dibaca sebagai spasi oleh
+    `Url.SearchParams`). Nama yang dipakai file itu sendiri (`Result`,
+    `Client`, `Array`, ...) tidak diambil komponen; bentrok diberi angka.
+  - **Test:** bukan `Test.golden`, karena generatornya di Rust:
+    `tests/api.rs` mencocokkan keluaran dengan
+    `tests/openapi/client.ts` (juga lewat `-o`), menjalankan `tsc
+    --noEmit --strict --exactOptionalPropertyTypes` atas klien dan
+    program yang memakainya, dan atas salinan yang salah yang harus
+    ditolak; `tsc` dicari di PATH lalu di `editors/vscode/node_modules`,
+    dan test-nya dilewati dengan pesan kalau tidak ada. Satu paket lagi
+    dengan `option`, `Map.t`, `Json.t`, `i128`, variant dengan tuple dan
+    record, kunci yang bukan identifier dan `oneOf` angka (snapshot).
+    Percobaan sekali dengan node dan `fetch` tiruan: 200, 422 sebagai
+    error route, 422 bukan JSON, 404, JSON rusak, dan transport.
 
 ### F6. Konstruktor (D260 (C), D276 (C))
 
@@ -1779,20 +1911,83 @@ Ditambahkan 2026-12-04. Setiap tugas hanya jalan kalau keputusannya
 dijawab ya di T443, dan specnya sudah masuk T405. T446 menyentuh lexer,
 T447 checker dan build, T448 hanya `hex-cli`, T449 pesan checker.
 
-- [ ] **T446: Template string beberapa baris** (D325). Lexer, parser
+- [x] **T446: Template string beberapa baris** (D325). Lexer, parser
   dan `hex fmt` (isi tidak disentuh); pesan D23 untuk `"..."` tetap, dan
   backtick yang lupa ditutup dilaporkan di baris pembukanya. Kedua
   grammar editor ikut (T438, T440), juga pewarnaan `hex doc`. Test:
   snapshot lexer dan formatter; snapshot error (backtick tidak ditutup,
   `${` tidak ditutup); contoh kode di `site/web` yang sekarang berupa
   array baris ditulis ulang dan halamannya tidak berubah satu byte pun.
-- [ ] **T447: Isi file saat compile** (D326). Menurut keputusannya:
+
+  Catatan hasil (2026-12-12), lexer, parser, kedua grammar editor dan
+  `site/web`:
+  - **Lexer:** baris baru di teks template string menjadi bagian
+    teksnya (`\r\n` dibaca sebagai `\n`). Baris baru di dalam `${ }`
+    tetap error, dan pesannya sekarang menyarankan menutup `}` di
+    baris yang sama; lexer lalu melanjutkan template dari baris baru
+    itu, jadi backtick yang sama tidak dilaporkan dua kali. Pesan D23
+    untuk `"..."` tidak berubah.
+  - **Backtick yang lupa ditutup:** kalau template berjalan sampai akhir
+    file, errornya di baris pembukanya, dengan help "a template string
+    may span lines, so it ends at the next backtick". Ada catatan kedua
+    kalau template sebelumnya juga berbeda baris, karena mungkin
+    template itu yang kehilangan backtick-nya. Kalau backtick yang
+    hilang membuat template berikutnya tertukar (template ditutup oleh
+    pembuka template berikutnya), error pertama parser diberi catatan
+    "this template string runs to the backtick on line N; if it ends on
+    line M, its closing backtick is missing".
+  - **D345 (diputuskan (a) oleh Damaera, 2026-12-12):** ``\` `` dan `\$`
+    adalah escape di template string, seperti di JavaScript; di `"..."`
+    keduanya tetap escape yang tidak dikenal, dan pesan escape di
+    template menyebut keduanya. Spec reference §2 ikut.
+  - **`hex fmt`:** tidak perlu diubah; teks template disalin apa adanya,
+    termasuk spasi di akhir baris (test baru).
+  - **Editor:** TextMate tidak lagi menutup template di akhir baris dan
+    mewarnai ``\` `` dan `\$` sebagai escape (fixture dan snapshot
+    scope ikut). Tree-sitter sudah membaca template beberapa baris;
+    corpus ditambah ``\` ``. Test tree-sitter atas semua file sumber
+    juga menemukan celah lama yang tidak terlihat karena test itu
+    terlewati tanpa `node_modules`: `return []` dan `return (x)` dibaca
+    sebagai `return` yang di-index atau dipanggil (`PageTest.hex`, dari
+    T422–T424). Scanner sekarang memulai nilai `return` pada `(` dan
+    `[` di baris yang sama; corpus ditambah.
+  - **Pewarnaan:** highlighter situs (yang juga dipakai halaman `hex
+    doc` di situs) sudah menerima baris baru dan escape; test pasangan
+    token untuk template beberapa baris ditambah.
+  - **`site/web`:** `sample` dan `prose` di `design.hex` sekarang
+    template beberapa baris (dengan ``\` `` dan `\${`) dan fungsi
+    `lines` dihapus; golden `design` tidak berubah. `hello` dan
+    `errors` di landing page dipindah ke `samples/` oleh T447.
+- [x] **T447: Isi file saat compile** (D326). Menurut keputusannya:
   jalur literal dari folder paket, dibaca saat build. Test: e2e dengan
   kedua backend untuk teks dan byte; snapshot error (file tidak ada,
   jalur bukan literal, jalur keluar dari paket), semuanya menunjuk
   panggilannya; mengubah file meng-compile ulang pemakainya
   (`HEX_BUILD_STATS`); `hex publish` membawa filenya; program di landing
   page dibaca dari `samples/` dan test pembandingnya dihapus.
+
+  Catatan hasil (2026-12-12), keputusan D346:
+  - **Bahasa:** `Fs.embedText(path)` dan `Fs.embedBytes(path)` di
+    `lib/hex/Fs.hex`, juga dalam bentuk `"x"->Fs.embedText`. Checker
+    (`check/embed.rs`) mencatat setiap panggilan; jalur harus string
+    atau template tanpa `${ }`, tidak absolut dan tidak keluar lewat
+    `..`. Menyebut fungsinya tanpa memanggil juga error.
+  - **Build:** `hex build` dan `hex test` (`hex-cli/src/embeds.rs`)
+    membaca file dari folder `hex.toml` paket file pemanggilnya (atau
+    folder file itu sendiri tanpa paket) dan melaporkan di panggilannya:
+    file tidak ada, folder, bukan UTF-8 untuk `embedText`, lebih dari
+    16 MiB (dengan ukurannya), dan symlink yang keluar dari paket.
+    Isinya menjadi objek statis berbentuk string (`Program.strings`
+    sekarang byte, jadi `embedBytes` boleh berisi apa saja); kode yang
+    memakainya menyebut objek itu, bukan isinya, jadi file yang berubah
+    tidak meng-compile ulang fungsi apa pun (cache D69 tetap kena).
+  - **`hex dev`** ikut mengawasi file yang dibaca build terakhir, juga
+    yang belum ada. **`hex publish`** memasukkan file yang disebut di
+    token sumber `src/` (bukan di komentar) ke arsip; paket dependency
+    membaca dari foldernya sendiri.
+  - **`site/web`:** `Landing.hello` dan `Landing.errors` sekarang
+    `Fs.embedText("samples/...")`; fungsi `lines` dan test
+    pembandingnya dihapus; golden situs tidak berubah.
 - [x] **T448: `hex new` dan `hex init`** (D327). Menurut keputusannya.
   Test: e2e yang membuat paket lalu menjalankan `hex build`, `hex test`
   dan `hex fmt --check` di dalamnya, untuk program dan `--lib`; snapshot
@@ -1855,7 +2050,7 @@ T447 checker dan build, T448 hanya `hex-cli`, T449 pesan checker.
     `cargo test --no-fail-fast` penuh lolos semua, termasuk
     `docs_site_builds`; tanpa codegen atau runtime, jadi tanpa guard
     benchmark dan tanpa cek Linux. Satu build debug, tanpa `--release`.
-- [ ] **T449: Pesan error di sekitar `open`** (D322 butir 7; WEB7,
+- [x] **T449: Pesan error di sekitar `open`** (D322 butir 7; WEB7,
   WEB12). Tanpa aturan baru: kalau sebuah nama yang dipakai datang dari
   `open` dan modul itu sendiri mendefinisikan nama yang sama lebih bawah
   di file, pesan errornya menyebut keduanya dengan barisnya (sekarang:
@@ -1864,6 +2059,26 @@ T447 checker dan build, T448 hanya `hex-cli`, T449 pesan checker.
   menyebut `open` yang membawanya. Kalau T404 mengubah aturannya,
   pesannya mengikuti. Test: snapshot untuk kedua kasus, diambil dari
   kode `site/web` yang menemukannya.
+
+  Catatan hasil (2026-12-12), hanya `hex-types` (`resolve.rs`,
+  `check/opens.rs`), tanpa aturan baru:
+  - **Nilai dari `open`:** resolver mencatat pemakaian nilai yang dibawa
+    `open` kalau scope yang sama mendefinisikan nama itu sendiri lebih
+    bawah, atau sedang mendefinisikannya di sekitar pemakaian (`let title
+    = ... title(t)` tanpa `rec`). Error pertama di panggilan itu (atau di
+    nama itu) diberi label di path `open` dan di nama milik file, dan
+    help-nya diganti: pindahkan definisinya ke atas atau beri nama lain,
+    atau `let rec` untuk kasus kedua. Error berikutnya di panggilan yang
+    sama tidak diubah.
+  - **Konstruktor:** sesudah T430 konstruktor milik file menang atas yang
+    dari `open` (D331 (2) (ii)), jadi tabrakannya tidak lagi error. Yang
+    tersisa adalah tempat tanpa tipe yang diharapkan (`Small->rule(...)`,
+    `id(Small)`): "mismatched types" yang mengharapkan tipe konstruktor
+    dari `open` sekarang menunjuk `open` itu dan menyarankan
+    `Html.Css.Selector.Small`.
+  - **Test:** dua snapshot checker dengan kode dari `site/web`
+    (`content(~shift=...)` di halaman) dan Aurelle (`Small` di
+    `button.hex`).
 
 ### F7. Replikasi di atas Turso (D312)
 
@@ -1937,7 +2152,7 @@ pertanyaan yang ditemukan model dijawab sebelum kodenya.
   - **Tidak dicoba, pindah ke tugas berikutnya:** penulis dimatikan di
     tengah (T434), Linux (T432), TLS dan token (T432), log lama sebagai
     file (T432), `commit_ts` sebagai posisi yang naik terus (T434).
-- [ ] **T432: Driver ke `turso_core`, dan penulis** (D334 (a), (b),
+- [x] **T432: Driver ke `turso_core`, dan penulis** (D334 (a), (b),
   (c), (d), (e), (k)).
   - Dulu, sendiri: `turso.rs` pindah dari crate `turso` ke
     `turso_core` (`prepare`, `bind_at`, `step`) untuk semua database
@@ -1962,7 +2177,131 @@ pertanyaan yang ditemukan model dijawab sebelum kodenya.
     di sana; dua proses di satu mesin dengan file masing-masing; token
     salah ditolak; biaya tulis dengan dan tanpa `Writer` sama (A/B);
     Linux arm64 `--quick`.
-- [ ] **T433: Replica** (D334 (a), (e), (f), (j)).
+
+  Catatan langkah pertama (2026-12-17), driver ke `turso_core`:
+  - `crates/hex-runtime/src/turso.rs` memakai `turso_core` langsung:
+    database dibuka seperti `turso_sdk_kit` membukanya (`PlatformIO`
+    atau `MemoryIO` untuk `:memory:`, `DatabaseFile`, `open_async`,
+    `DatabaseOpts::new()`), statement lewat `prepare`/`consume_stmt`,
+    `bind_at` dan `step_with_waker`. Cache statement per koneksi sendiri
+    (64, di-`reset` sesudah dipakai supaya `COMMIT` tidak melihat
+    statement yang masih berjalan; yang gagal tidak disimpan). Kode
+    error SQLite dipetakan langsung dari `LimboError` dengan teks yang
+    sama dengan `turso` dulu; konflik sekarang dikenali dari variant
+    `WriteWriteConflict`, bukan teksnya (test
+    `a_conflict_has_its_own_error` menggantikan
+    `a_conflict_is_told_by_its_text`).
+  - **Menunggu:** io dijalankan di dalam `step`; seperti `block_on`
+    lama, 64 kali pertama per statement memberi giliran thread, lalu
+    park 200 µs, dan waker thread itu mengakhiri park begitu
+    `turso_core` membangunkannya. Tanpa waker MVCC turun sekitar 15%;
+    tanpa jeda sama sekali CPU tiga kali lipat (berputar).
+  - **Dependency:** `turso` diganti `turso_core = "=0.8.4"` dengan fitur
+    bawaan dan `pure-rust-crypto` (yang dulu dinyalakan `turso_sdk_kit`;
+    tanpa fts dan io_uring). `turso_sdk_kit` dan `turso_sync_sdk_kit`
+    hilang dari build; `turso_sync_engine` ditambahkan saat dipakai.
+  - **Ukuran** (macOS arm64, program dibangun dengan `hex build`):
+    hello debug 2.412.728 → 2.408.904 byte, release 870.488 → 870.440;
+    program `Sqlite` debug 5.633.384 → 5.616.680, release 2.905.624 →
+    2.905.432; program `Turso` debug 62.499.368 → 60.675.336, release
+    19.397.240 → 18.563.352 (−0,8 MB); `libhex_runtime.a` release 75,0
+    → 71,7 MB, debug 441 → 417 MB. Tidak ada yang naik.
+  - **A/B tulis** (`bench/db/write.sh`, 8 worker, 5 putaran × 3 s,
+    median, mesin dipakai sesi lain): Turso MVCC insert 70.651 dan
+    70.525 lawan 64.161 txn/s, update 69.066 dan 69.855 lawan 61.293,
+    CPU setara; Turso WAL dan `Sqlite` dalam derau.
+  - Test T247 (`turso_*` di `tests/package.rs`, dua test migration di
+    `tests/db.rs`) lolos tanpa diubah.
+  - Verifikasi: `cargo test` penuh di macOS lolos; `bench/check.sh
+    --stats-only` tanpa regresi; Linux arm64 `--quick` lolos (1359 test,
+    68 binary; image dan volume dibangun ulang dari nol, dengan
+    `CARGO_BUILD_JOBS=2` karena linker kehabisan memori). Ukuran di
+    `--target aarch64-linux` belum diukur: diukur bersama penulis.
+
+  Catatan hasil (2026-12-17), penulis:
+  - **Bentuk** (D348, diputuskan sesuai usulan, 2026-12-19):
+    `Turso.Writer({listen, token, tls?, keep?})` dengan `tls` sebuah
+    `Tls.context` (seperti `Tls.serve(~context)`) dan `keep` dalam byte;
+    `Turso.connect(url, ~replication=...)`. `Turso.replication` berisi
+    `Writer` saja; `Replica` datang di T433. Replikasi dengan
+    `~mvcc=false`, di memori, dengan token kosong, atau di alamat yang
+    tidak bisa didengar adalah `Sql.Connection` dari `connect`.
+  - **Log** (`crates/hex-runtime/src/turso/replication.rs`): io pembungkus
+    (`WriterIo`) hanya untuk `app.db-log`; tulis yang selesai dan sync
+    dicatat, dan yang dikirim hanya sampai sync terakhir. Byte dibaca lagi
+    dari file, tidak disalin saat ditulis. Turso membuka file lewat path
+    yang di-canonicalize (`/private/var/...` di macOS), jadi penulis
+    membandingkan path yang sama.
+  - **Generasi:** header dengan salt baru, atau potongan sampai ≤ 56 byte,
+    mengakhiri generasi; frame yang sudah di-sync disalin ke
+    `app.db-replication/<nomor>.log` sebelum Turso memotong, sampai
+    `keep`. File `writer` di sana menyimpan id penulis, generasi dan salt
+    header-nya, jadi penulis yang dinyalakan lagi melanjutkan generasinya.
+    Log yang bukan miliknya (ditulis tanpa replikasi) di-checkpoint saat
+    `connect`: dekoder melewati frame tanpa nama tabel tanpa error, jadi
+    frame itu harus masuk `app.db` dulu.
+  - **Salinan:** transaksi MVCC memegang kunci checkpoint sepanjang
+    umurnya, dan checkpoint otomatis yang tidak mendapat kunci dilewati
+    tanpa error. Salinan `app.db` (dan `app.db-wal`, kosong di luar
+    checkpoint) dikirim langsung dari file di dalam satu transaksi baca,
+    dan replica mulai dari awal generasi yang berjalan.
+  - **Kawat:** salam `HEXTURSO`, versi 1 dan nonce dari kedua sisi; HMAC
+    SHA-256 (`ring`) atas kedua nonce, dua arah; lalu pesan bertanda dan
+    berpanjang. Frame dikirim utuh, sampai 1 MB per pesan, dengan benih
+    CRC frame sebelumnya; kalau diam, posisi penulis tiap 1 s. TLS lewat
+    rustls; `Tls.context` dipinjam fungsi `#[export]` lewat `HexOpaque`
+    baru di `tls.rs`.
+  - **Dependency:** `turso_sync_engine = "=0.8.4"` (juga menyalakan
+    `conn_raw_api` di `turso_core`, yang dibutuhkan tanda portabel) dan
+    `genawaiter` (sekarang hanya test; penerap T433). Keduanya sudah
+    terunduh sejak D334; `Cargo.lock` +78 baris.
+  - **Test** (runtime `turso::replication`, 11 test): pesan dan HMAC;
+    frame utuh; log urut, posisi naik di tiap commit, generasi disimpan
+    saat checkpoint, dan penulis yang dinyalakan lagi melanjutkannya;
+    `keep` 0 membuang generasi; transaksi menahan checkpoint; replica test
+    yang menerapkan lewat `decode_raw_mvcc_logical_log_to_file` dan replay
+    session (DDL, index, `alter`, transaksi beberapa baris, `update`,
+    `delete`, blob, checkpoint, sambung lagi dari posisinya, salinan baru
+    sesudah checkpoint), yang sekaligus mengunci format "lml3" (header
+    versi 3); token salah; TLS; error `connect`; log tanpa replikasi; dua
+    proses (binary test dijalankan lagi sebagai penulis yang menulis dan
+    checkpoint, replica menyambung ulang di tengah; jumlah dan jumlah id
+    sama). hex-cli `turso_writer_from_hex`: API Hex, polos dan TLS.
+  - **Ditemukan:** `apply_logical_transactions_file_..._excluding_client_txns`
+    dengan id client `""` membuang semua transaksi penulis (origin-nya
+    kosong); T433 memakai id lain.
+  - **Biaya tulis** (mesin dipakai sesi lain, load average 15 sampai 24,
+    jadi angkanya kasar): `bench/db/write.sh` dengan `ENGINES="turso
+    turso-writer"` (mesin baru `turso-writer`: penulis tanpa replica),
+    empat kali berselang-seling, 8 worker: `insert` 56,2/54,6/60,8/63,8
+    ribu lawan 51,3/50,8/55,2/55,1 ribu txn/s (penulis 7 sampai 14% lebih
+    lambat di keempatnya), `update` 50,3/55,8/64,9/47,1 lawan
+    54,4/48,3/65,6/50,0 (dalam derau). Satu thread, 3.000 `insert` per
+    jalan, 12 jalan berselang-seling dalam satu proses: median 37,0 µs
+    biasa, 38,5 µs penulis, 38,9 µs koneksi portabel tanpa io pembungkus.
+    Jadi io pembungkus tidak terukur; selisihnya dari log portabel (+42
+    byte per transaksi, jadi checkpoint sekitar sepertiga lebih sering),
+    seperti D334 (87 lawan 90 µs di 4 thread). Diulang di mesin tenang
+    bersama cek akhir F7.
+  - **Ukuran** (`hex build`, macOS arm64; langkah pertama → sekarang):
+    hello debug 2.408.904 → 2.405.560, release 870.440 → 871.112; program
+    `Sqlite` debug 5.616.680 → 5.612.200, release 2.905.432 → 2.906.136;
+    program `Turso` debug 60.675.336 → 63.963.992, release 18.563.352 →
+    19.388.792 (+0,83 MB, kembali ke angka sebelum langkah pertama:
+    `conn_raw_api` dan jalur penulis ikut setiap program `Turso`);
+    program dengan `Writer` 19.406.056. `libhex_runtime.a` release 71,7 →
+    72,1 MB. `--target aarch64-linux` (runtime release, `hex build` tanpa
+    `--release`; sebelum T432 → sekarang): hello 1.485.264 → 1.432.336,
+    `Sqlite` 3.274.720 → 3.221.856, `Turso` 15.585.872 → 15.542.416,
+    `Writer` 15.542.992; arsip runtime 106,0 → 100,8 MB.
+  - **Verifikasi:** `cargo test` penuh di macOS lolos
+    (`HEX_REQUIRE_TEXTMATE=1`; tiga kegagalan run pertama diperbaiki dan
+    diulang); `cargo fmt`, `cargo clippy --all-targets` bersih;
+    `bench/check.sh --stats-only` tanpa regresi. Linux arm64 `--quick`
+    belum: run pertama gagal di linker karena disk Mac penuh, lalu
+    penyimpanan Docker rusak (I/O error di image `hex-linux:arm64`);
+    diulang sesudah Docker dinyalakan ulang, bersama T433 dan T434.
+- [x] **T433: Replica** (D334 (a), (e), (f), (j)).
   `Turso.Replica({writer, token, tls})`: salinan awal di dalam
   `connect`; frame diterapkan lewat dekoder dan replay session
   `turso_sync_engine`, beberapa frame per transaksi kalau menumpuk,
@@ -1976,7 +2315,42 @@ pertanyaan yang ditemukan model dijawab sebelum kodenya.
   replica; DDL dan migration yang datang lewat log; tulis di replica;
   replica baru pada penulis yang sudah berisi dan sudah checkpoint;
   baca lokal berjalan selama menerap.
-- [ ] **T434: Posisi, status dan gagal** (D334 (g), (h), (i)).
+  - **Catatan hasil (2026-12-17):** `Turso.Replica({writer, token,
+    tls?})`, dengan `tls?: Turso.trust` (`{ca?, servername?}`) dan rincian
+    lain di D349 (diputuskan sesuai usulan, 2026-12-19). Kode di
+    `crates/hex-runtime/src/turso/replica.rs`: tempat replica di tabel
+    `hex_replication` filenya, ditulis lewat koneksi replay session
+    sebelum `COMMIT`-nya; salinan diterima ke `app.db.copy` lalu
+    di-rename sebelum Turso membuka file; satu thread `hex-turso-follow`
+    menerima pesan dan menerapkan tiap pesan frame (sampai 1 MB, berapa
+    pun transaksinya) sebagai satu transaksi; transaksi hasil dekode di
+    file memori, bukan di disk. Koneksi program memakai
+    `set_query_only(true)`, dan pesan Turso "in query_only mode" diubah
+    menjadi `SQLITE_READONLY` "this database is a replica: writes go to
+    its writer, at ...". Sesudah mengikuti, pesan `Copy` dari penulis
+    (tempatnya sudah tidak disimpan) atau id penulis lain menghentikan
+    replica dengan alasannya; baca tetap jalan. Penulis yang tidak
+    terjangkau: dicoba lagi tiap 0,1 s sampai 5 s, berlipat dua.
+    `Query.migrate` di replica memanggil field opsional baru
+    `Sql.t.migrated`, yang di runtime menunggu baris `hex_migrations`
+    sampai 5 s (bangun saat replica menerapkan), lalu `HEX_MIGRATION`
+    yang menyebut alamat penulis.
+  - **Test:** `turso/replica/follows.rs` (8: baris, DDL dan checkpoint
+    lewat log; tulis ditolak di luar dan di dalam transaksi; replica
+    lanjut dari tempatnya melewati checkpoint, dan terbuka tanpa
+    penulis; salinan penulis 4.000 baris sesudah checkpoint; empat
+    pembaca selama 2.000 tulis tanpa satu baca gagal dan hitungan tidak
+    pernah mundur; migration lewat log dan batas 5 s; token salah, tanpa
+    file dan tanpa penulis, memori; TLS dengan `ca` dan `servername`, dan
+    nama atau otoritas yang salah), dan `a_replica_waits_for_the_writers_migrations`
+    di `hex-cli/tests/db.rs` (program Hex: penulis dan replica,
+    `Query.migrate` keduanya lewat `Task.both`, baca di replica, tulis
+    ditolak, `~mvcc=false`).
+  - **Verifikasi:** `cargo test` penuh di macOS lolos
+    (`HEX_REQUIRE_TEXTMATE=1`); `cargo fmt`, `cargo clippy --all-targets`
+    bersih; `bench/check.sh --stats-only` tanpa regresi. Linux arm64
+    `--quick` belum (Docker masih rusak, lihat T432).
+- [x] **T434: Posisi, status dan gagal** (D334 (g), (h), (i)).
   `Turso.position`, `Turso.Position.toString` dan `fromString`,
   `Turso.waitFor(db, position, ~timeout)`; isinya id penulis dan
   `commit_ts` frame, sesudah diperiksa bahwa `commit_ts` naik terus
@@ -1993,6 +2367,114 @@ pertanyaan yang ditemukan model dijawab sebelum kodenya.
   sungguhan; tidak ada baris yang hilang atau ganda sesudah menyambung
   lagi; `waitFor` sesudah tulis di penulis. Cek Linux penuh di akhir
   fase (D47).
+  - **Catatan hasil (2026-12-17):** rinciannya di D350 (terbuka,
+    usulannya dipakai). Posisi adalah id penulis, generasi dan offset,
+    bukan `commit_ts`: generasi sudah disimpan penulis dan naik di setiap
+    checkpoint, jadi ini "penghitung sendiri" D334 (g), dan posisi
+    penulis dan replica langsung bisa dibandingkan. Teksnya
+    `<id>.<generasi>.<offset>`. Pesan `At` penulis sekarang berarti
+    "semua log sampai sini sudah dikirim" (sebelumnya posisi penulis saat
+    itu, yang bisa di depan apa yang dikirim), dan dikirim segera saat
+    generasi berganti, jadi `waitFor` posisi penulis sesudah checkpoint
+    tidak menunggu detak 1 s. `Turso.position`, `waitFor` dan
+    `replication` sampai ke runtime lewat `PRAGMA hex_position`,
+    `hex_wait_for`, `hex_replication` dan `hex_replicas`, yang dicegat
+    `turso_execute` sebelum Turso. Penulis mencatat replica yang
+    tersambung dan sejauh mana dikirimi. Penulis yang ditutup
+    (`Sql.close`) mengirim sisa lognya ke tiap replica dulu, dan `close`
+    menunggunya sampai 5 s (`turso_close` jadi `blocking`); fungsi yang
+    menahan checkpoint memegang database lewat `Weak`, jadi thread
+    replica tidak menahan file sesudah `close`.
+  - **Test:** `turso/replica/fails.rs` (8): `waitFor` sesudah tiap tulis
+    dan sesudah checkpoint (di bawah 500 ms), waktu habis, posisi penulis
+    lain di kedua sisi, status kedua sisi dan daftar replica; penulis
+    ditutup lalu dibuka lagi di alamat yang sama, replica membaca selama
+    itu dan menyambung lagi; replica yang tertinggal melewati `keep` (0)
+    berhenti dengan alasannya dan mengambil salinan saat dinyalakan
+    lagi; penulis lain di alamat yang sama tidak diikuti, dan diikuti
+    dari salinan sesudah nyala ulang; frame yang checksum-nya salah atau
+    terpotong ditolak tanpa mengubah baris atau tempat; penulis di
+    proses sendiri dibunuh `kill -9` dua kali sambil menulis dan
+    dinyalakan lagi, dan replica berakhir dengan semua barisnya, tidak
+    ada yang ganda (`count`, `sum`); penulis yang ditutup mengirim
+    sisanya. Program Hex di `db.rs` memakai `position`,
+    `Position.toString`/`fromString`, `waitFor` dan `replication`.
+  - **Verifikasi:** `cargo test` penuh di macOS lolos
+    (`HEX_REQUIRE_TEXTMATE=1`; satu kegagalan, `pub module Position`
+    tanpa doc, diperbaiki dan test-nya diulang); `cargo fmt`, `cargo
+    clippy --all-targets` bersih; `bench/check.sh --stats-only` tanpa
+    regresi. Linux arm64 `--quick` belum (Docker masih rusak); cek Linux
+    penuh F7 di akhir fase.
+  - **Perbaikan sesudah simulasi autoscale (2026-12-18, D362):** dua
+    sandbox gVisor di VM platform (writer dan replica, masing-masing
+    dengan volume), min 0 max 2, tidur lewat `runsc checkpoint`, SIGTERM
+    atau SIGKILL. Tidak ada tulisan yang dijawab 200 yang hilang, tetapi
+    replica tanpa file yang menyala saat writer tidur langsung `Error`,
+    dan replica yang tidur 40 s baru menyusul sekitar 7 s sesudah
+    bangun (`waitFor` habis). Sekarang replica tanpa file mencoba writer
+    sampai 30 s; writer diam 3 s dianggap pergi (dulu 10 s); `waitFor`
+    yang tertinggal dengan writer diam 2 s langsung menyambung ulang.
+    Test baru di `fails.rs`: koneksi yang dibekukan relay (seperti mesin
+    yang di-suspend) diganti dalam batas `waitFor`, juga tanpa
+    `waitFor`; writer yang baru start 300 ms sesudah replica tanpa file.
+    Di simulasi, tunggu 40 s turun dari habis-waktu menjadi 117 ms, dan
+    replica baru saat writer tidur (alamat replikasi lewat proxy yang
+    membangunkan) siap dalam 2 s. 11 putaran sesudahnya (sekitar 47.500
+    tulisan, ketiga mode) tanpa tulisan hilang dan dengan isi replica
+    sama dengan writer. Satu putaran mode kill, yang berjalan bersama
+    `cargo test` penuh (load average sekitar 90), punya 7 baca
+    `x-position` yang gagal 500 di tengah burst; isi errornya tidak
+    tercatat, dan 5 ulangan dengan isi error dicatat bersih.
+    Verifikasi: `cargo test` penuh lolos (`HEX_REQUIRE_TEXTMATE=1`), fmt
+    dan clippy bersih, `bench/check.sh --stats-only` tanpa regresi; Linux
+    arm64 `--quick` belum (Docker).
+  - **Replica yang belum siap (2026-12-18, D363, diputuskan Damaera):**
+    `connect` di replica kembali setelah replica menyusul writer, dalam
+    batas 30 s D362, jadi program tidak melayani apa-apa sebelum siap;
+    replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan
+    datanya, tidak siap. `Turso.status` mendapat `ready` (tersambung,
+    writer sudah mengatakan semuanya terkirim, dan terdengar dalam 3 s),
+    untuk health check. Writer mengirim `At` begitu replica menyusul ujung
+    lognya, tidak menunggu detak. Test
+    `a_replica_is_ready_once_it_is_as_far_as_its_writer` (sekitar 3 MB
+    tertinggal: siap dan lengkap saat `connect` kembali, gagal kalau
+    penantiannya dimatikan; tidak siap saat writer pergi; dibuka tanpa
+    writer sesudah batasnya, tidak siap; siap lagi saat writer kembali),
+    dan program Hex di `db.rs` membaca `ready`. Di VM platform (demo
+    dengan `/healthz`): replica yang start ulang saat writer tidur
+    menunggu 30 s lalu melayani data lama dengan 503, dan 200 begitu
+    writer bangun. Replica yang di-restore dari suspend sempat melapor
+    siap dari keadaan lamanya; syarat "terdengar dalam 3 s" ditambahkan
+    untuk itu, tetapi belum dicek ulang di gVisor (VM platform dimatikan
+    sesi lain). Verifikasi: `cargo test` penuh lolos, fmt dan clippy
+    bersih, `--stats-only` tanpa regresi; Linux arm64 `--quick` belum.
+  - **`Http.fetch` dengan `connection: close` (2026-12-18):** ditemukan
+    oleh demo `examples/turso-app` (writer dan replica sebagai app
+    platform, `verify.sh` 40 cek lolos, juga diulang di sesi ini). Klien
+    membuang header `connection` dari request dan tetap menyimpan
+    koneksinya, jadi lewat proxy yang meneruskan TCP mentah (Edge
+    platform) koneksi lama terpaku ke proses yang sudah di-checkpoint.
+    Sekarang request dengan `connection: close` mengirimnya dan
+    koneksinya tidak disimpan, seperti `fetch` Node. Test
+    `fetch_with_connection_close_opens_a_new_connection` (gagal tanpa
+    perbaikannya: satu koneksi untuk semuanya) dan unit test
+    `a_request_that_says_close_is_sent_with_it`. Verifikasi: `cargo test`
+    penuh lolos, fmt dan clippy bersih, `--stats-only` tanpa regresi.
+  - **Linux arm64 `--quick` (2026-12-18, di `37f4005`):** lolos, 1395
+    test, 0 gagal. Ini menutup cek Linux yang tertunda untuk T432, T433,
+    T434, D362, D363 dan perbaikan `Http.fetch` di atas. Cek Linux penuh
+    (arm64 dan x86-64) tetap di akhir fase.
+
+Cek akhir fase F7 (2026-12-18, pada `399fb90`): `bench/check.sh` penuh
+di macOS, Linux arm64 penuh (1399 lolos) dan x86-64 penuh (1704 lolos;
+3 gagal dari emulator), tanpa regresi dari kode. Baris yang lebih lambat
+di macOS adalah derau, dibuktikan dengan A/B langsung terhadap compiler
+sebelum T432. `--stats-only` yang dicatat di T432 sampai perbaikan
+`fetch` ternyata mengukur arsip runtime dari sebelum T432; cek ini
+mengulangnya dengan runtime yang benar, tanpa regresi. Penulis Turso
+2 sampai 4% lebih lambat untuk `insert`, `update` dalam derau. Cross
+build x86-64 tidak selesai di emulator (`zig cc` di bawah Rosetta).
+Rinciannya di `docs/bench/m7.md`, "Cek akhir fase F7".
 
 ### F7b. Dukungan editor diterbitkan (D314)
 

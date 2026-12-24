@@ -173,6 +173,16 @@ pub let build = (
   Ok(report.summary)
 }
 
+/** The address a host asks to see that the server is up: it reads no file. */
+pub let healthPath = "/health"
+
+let health = (_: Http.request): result<Http.response, string> =>
+  Ok(Http.text("ok\n"))
+
+// What a server answers beside the routes.
+let served = (app: Http.router<string>): Http.router<string> =>
+  app->Http.get(healthPath, health)->Http.static("public")
+
 /**
 The router of the server: the files of `public/` first, as `Http.static`
 gives them (a path with no file goes on to the routes), and the spec files
@@ -184,11 +194,69 @@ pub let router = (sources: Sources.t): Http.router<string> =>
     Speclinks.reader(sources.specDir),
     Api.reader(sources.docJson),
   )
-  ->Http.static("public")
+  ->served
 
-/** Serves the pages, and the files of `public/`, on `port`. */
-pub let serve = (sources: Sources.t, port: int): result<unit, Error.t> => {
+/**
+`router`, with the spec files, `doc.json` and `content/` read once, now: a
+change to them shows after a restart. `doc.json` is over 1 MB, and reading it
+for each of many requests at once takes more memory than a small machine has
+(DEP4). A file that cannot be read is an error here.
+The index of the search and the style sheet are made here too (`Prepared`).
+*/
+pub let preloaded = (
+  sources: Sources.t,
+): result<Http.router<string>, string> => {
+  let books = Speclinks.loadAll(sources.specDir)?
+  let api = Api.load(sources.docJson)?
+  let content = Content.loadAll(Content.root)?
+  let app = App.routes(
+    sources,
+    Spec.loaded(books),
+    Api.loaded(api),
+    ~content=Content.loaded(content),
+  )
+  app
+  ->served
+  ->Prepared.keep(
+    ~from=app,
+    [Http.href(Routes.SearchJson), Http.href(Routes.Stylesheet)],
+  )
+}
+
+/**
+The router of `web --only-run`: `POST /run`, for the pages of
+`Service.origin()`, and `/health`. It has no pages, so what a program does to
+this server does not reach them.
+*/
+pub let runRouter = (): Http.router<string> =>
+  Http.router()
+  ->Http.use(
+    Http.Middleware.cors(~origins=[Service.origin()], ~methods=["POST"]),
+  )
+  ->Http.post(Http.href(Routes.Run), Play.answer)
+  ->Http.get(healthPath, health)
+
+let listen = (app: Http.router<string>, port: int): result<unit, Error.t> => {
   Console.log(`listening on :${port}`)
-  Http.serve(router(sources), ~port)->Error.context("serving")?
+  Http.serve(app, ~port)->Error.context("serving")?
   Ok()
 }
+
+/** Serves the pages, and the files of `public/`, on `port`: `preloaded` with `preload`, else `router`. */
+pub let serve = (
+  sources: Sources.t,
+  port: int,
+  ~preload: bool=false,
+): result<unit, Error.t> =>
+  if preload {
+    switch preloaded(sources) {
+    | Ok(app) => listen(app, port)
+    | Error(message) => Error(Error.make(message))
+    }
+  } else {
+    listen(router(sources), port)
+  }
+
+/** Serves `runRouter` on `port`. */
+pub let serveRun = (port: int): result<unit, Error.t> =>
+  listen(runRouter(), port)

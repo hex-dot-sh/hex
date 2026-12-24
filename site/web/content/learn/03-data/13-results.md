@@ -153,7 +153,46 @@ Error(Range(TooYoung(9)))
 
 ## When you only want to report
 
-A program that has no use for its own error types can use `Error.t`. Any error converts into it with `?`, and `Error.context` says what the program was doing.
+A program that has no use for its own error types can use `Error.t`. It is the error type of the library: a message, and the errors that caused it. `main` returns it.
+
+- `?` turns any other error into an `Error.t`. The message is the error as `Console.log` would print it.
+- `Error.fail(message)` is an `Error` with your own message.
+
+```hex
+type parseError = Empty | NotNumber(string)
+
+let parseAge = (text: string): result<int, parseError> =>
+  if text == "" {
+    Error(Empty)
+  } else {
+    Int.parse(text)->Option.okOr(NotNumber(text))
+  }
+
+let check = (text: string): result<int, Error.t> => {
+  let age = parseAge(text)?
+  if age > 150 {
+    return Error.fail(`${age} is too old`)
+  }
+  Ok(age)
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  Console.log(check("36"))
+  Console.log(check("abc"))
+  Console.log(check("200"))
+  Ok()
+}
+```
+
+```text
+Ok(36)
+Error(NotNumber("abc"))
+Error(200 is too old)
+```
+
+`parseAge` fails with a `parseError`, and `check` returns an `Error.t`. The `?` in `check` converts one into the other.
+
+`Error.context` adds what the program was doing. The error it is given becomes the cause. `Fs.readText` reads a file; a later lesson is about files.
 
 ```hex ignore
 let readConfig = (path: string): result<string, Error.t> => {
@@ -195,5 +234,7 @@ panic: index 10 out of bounds for array of length 3
 Reading with `xs[10]` gives an `option` instead, so a missing index is not a bug.
 
 A later lesson covers panics in programs with several tasks.
+
+The exact rules are in the reference: [Errors](/reference/11-errors). Every function is in the library: [Result](/std/Result) and [Error](/std/Error).
 
 Next: pattern matching.

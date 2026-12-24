@@ -1,56 +1,28 @@
 ---
 source: crates/hex-syntax/tests/lexer.rs
-expression: "dump(\"let a = `no end\\nlet b = `x ${y} still no end\\nlet c = 1\\nlet d = `open ${ f(x)\\nlet e = 2\\n\")"
+expression: "dump(\"let c = 1\\nlet d = `open ${ f(x)\\nlet e = 2\\n\")"
 ---
 1:1       Let              let
-1:5       LowerIdent       a
+1:5       LowerIdent       c
 1:7       Eq               =
-1:9       Template         `no end
+1:9       Int(None)        1
 2:1    nl Let              let
-2:5       LowerIdent       b
+2:5       LowerIdent       d
 2:7       Eq               =
-2:9       TemplateHead     `x ${
-2:14      LowerIdent       y
-2:15      TemplateTail     } still no end
-3:1    nl Let              let
-3:5       LowerIdent       c
-3:7       Eq               =
-3:9       Int(None)        1
-4:1    nl Let              let
-4:5       LowerIdent       d
-4:7       Eq               =
-4:9       TemplateHead     `open ${
-4:18      LowerIdent       f
-4:19      LParen           (
-4:20      LowerIdent       x
-4:21      RParen           )
-5:1    nl Let              let
-5:5       LowerIdent       e
-5:7       Eq               =
-5:9       Int(None)        2
-6:1    nl Eof
-
-error: unclosed template string
- --> test.hex:1:9
-  |
-1 | let a = `no end
-  |         ^ this template string is never closed
-  |
-  = help: close it with a backtick on the same line; for a line break, write `\n`
-
-error: unclosed template string
- --> test.hex:2:9
-  |
-2 | let b = `x ${y} still no end
-  |         ^ this template string is never closed
-  |
-  = help: close it with a backtick on the same line; for a line break, write `\n`
+2:9       TemplateHead     `open ${
+2:18      LowerIdent       f
+2:19      LParen           (
+2:20      LowerIdent       x
+2:21      RParen           )
+2:22      TemplateTail     
+let e = 2
+4:1       Eof
 
 error: unclosed interpolation
- --> test.hex:4:15
+ --> test.hex:2:15
   |
-4 | let d = `open ${ f(x)
+2 | let d = `open ${ f(x)
   |         - in this template string
   |               ^^ this `${` is never closed
   |
-  = help: close it with `}` and end the template string with a backtick, on the same line
+  = help: close it with `}` on the same line: the code in `${ }` stays on one line

@@ -50,32 +50,6 @@ const RUNTIME: &[(&str, &str, &str)] = &[
         "hex_export_hex_runtime_sqliteTxExecuteMultiple",
     ),
     ("Sqlite", "close", "hex_export_hex_runtime_sqliteClose"),
-    // `Turso.Native` (T247): `turso.rs` of the runtime, the same shape.
-    ("Turso", "openAt", "hex_export_hex_runtime_tursoOpen"),
-    ("Turso", "execute", "hex_export_hex_runtime_tursoExecute"),
-    (
-        "Turso",
-        "executeMultiple",
-        "hex_export_hex_runtime_tursoExecuteMultiple",
-    ),
-    ("Turso", "begin", "hex_export_hex_runtime_tursoBegin"),
-    (
-        "Turso",
-        "beginMigration",
-        "hex_export_hex_runtime_tursoBeginMigration",
-    ),
-    ("Turso", "finish", "hex_export_hex_runtime_tursoFinish"),
-    (
-        "Turso",
-        "txExecute",
-        "hex_export_hex_runtime_tursoTxExecute",
-    ),
-    (
-        "Turso",
-        "txExecuteMultiple",
-        "hex_export_hex_runtime_tursoTxExecuteMultiple",
-    ),
-    ("Turso", "close", "hex_export_hex_runtime_tursoClose"),
     // `Regex` (T157): `regex.rs` of the runtime, also with `hex-ffi`.
     ("Regex", "compileRaw", "hex_export_hex_runtime_regexCompile"),
     ("Regex", "namesRaw", "hex_export_hex_runtime_regexNames"),
@@ -372,6 +346,11 @@ const RUNTIME: &[(&str, &str, &str)] = &[
     ("Crypto", "ed25519Public", "hex_crypto_ed25519_public"),
     ("Crypto", "signRaw", "hex_crypto_sign"),
     ("Crypto", "verifyRaw", "hex_crypto_verify"),
+    ("Crypto", "p256Generate", "hex_crypto_p256_generate"),
+    ("Crypto", "p256Public", "hex_crypto_p256_public"),
+    ("Crypto", "p256Sign", "hex_crypto_p256_sign"),
+    ("Crypto", "p256Verify", "hex_crypto_p256_verify"),
+    ("Crypto", "rsaVerify", "hex_crypto_rsa_verify"),
     ("Crypto", "seededNew", "hex_crypto_seeded"),
     ("Tls", "status", "hex_net_status"),
     ("Tls", "problem", "hex_net_problem"),
@@ -603,6 +582,15 @@ impl Builder<'_, '_> {
             // type, and its values read and written by field as text.
             (("Http", "routeTable"), _) => self.computed_value("routeTable", ret, span),
             (("Query", "tableOf"), _) => self.computed_value("tableOf", ret, span),
+            // `@deriving(Http.Contract)` (T425): the handlers of a contract
+            // called by route.
+            (("Http", "contractClient"), _) => self.client_intrinsic(args, ret, span),
+            (("Http", "contractTable" | "contractEntry" | "contractField"), _) => {
+                self.doc_intrinsic(name, args, types, ret, span)
+            }
+            (("Http", "contractCall" | "contractServe" | "contractReads"), _) => {
+                self.contract_intrinsic(name, args, types, ret, span)
+            }
             // `Query` (T180): the SQL of a query in the dialect of the
             // database, and its rows read by position.
             (("Query", "sqlOf"), [_, _, _]) => self.query_sql(&types[0], args, span),

@@ -73,4 +73,6 @@ A web server reads a request body with `Http.Request.jsonAs` and answers with `H
 
 Numbers go in a JSON number and are checked against their type: `300` does not decode to a `u8`.
 
+The exact rules are in the reference: [Deriving](/reference/8-traits#deriving). Every function is in the library: [Json](/std/Json).
+
 Next: your own derive.

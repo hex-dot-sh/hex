@@ -56,4 +56,6 @@ true
 false
 ```
 
+The exact rules are in the reference: [Data types](/reference/7-data-types).
+
 Next: records.

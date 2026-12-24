@@ -2864,6 +2864,27 @@ let wrong = Crypto.sign(pair.publicKey, Bytes.alloc(1))
 }
 
 #[test]
+fn jwt_and_p256_signatures() {
+    // D370: a P-256 key is another type than an Ed25519 key, so neither
+    // goes where the other is asked for.
+    insta::assert_snapshot!(dump(
+        r#"let pair = Crypto.P256.keyPair()
+let signature = Crypto.P256.sign(pair.privateKey, Bytes.alloc(1))
+let ok = Crypto.P256.verify(pair.publicKey, Bytes.alloc(1), signature)
+let der = Crypto.P256.verifyDer
+let rsa = Crypto.Rsa.publicKey(~n=Bytes.alloc(256), ~e=Bytes.alloc(3))
+let keys = Jwt.keySet([("k", Jwt.VerifyEs256(pair.publicKey))])
+let parse = Jwt.parseKeySet
+let publish = Jwt.keySetToJson
+let read = (t: string): result<Json.t, Jwt.jwtError> => Jwt.verify(t, ~keys, ~issuer="i", ~audience="a")
+let wrong = Crypto.sign(pair.privateKey, Bytes.alloc(1))
+let swapped = Jwt.SignEdDsa(pair.privateKey)
+let forgotten = (t: string): result<Json.t, Jwt.jwtError> => Jwt.verify(t, ~keys, ~issuer="i")
+"#
+    ));
+}
+
+#[test]
 fn tls_signatures_like_node() {
     // T122 (D95): `Tls` like Node's `tls`, with labeled options; a
     // `Tls.socket` has the reads and writes of `Net.Socket`, with
@@ -3152,28 +3173,9 @@ let any = (db: Sql.t<'d>) => db->Query.migrate(schema)
 }
 
 #[test]
-fn turso_is_a_driver_of_its_own() {
-    // T247 (D198 P5–P7): `Turso.t` has a dialect of its own, so it is no
-    // `Sqlite.t`, and its schema migrates only a `Turso.t`; `~mvcc` and
-    // `~retries` are labelled; `Turso.Driver` is the module itself.
-    insta::assert_snapshot!(dump(
-        r#"@deriving(Query.Table)
-@name("projects")
-type project = {@primary id: int, title: string}
-let schema = Turso.schema("tenant", [projects])
-
-let opened = (): result<unit, Sql.sqlError> => {
-  let db = Turso.connect("sqlite:app.db")?
-  let wal = Turso.connect("sqlite:wal.db", ~mvcc=false)?
-  let n = Sql.transaction(db, tx => Sql.execute(tx, "select 1", []), ~retries=3)?
-  let lost = Sql.isConflict(Sql.Connection("refused"))
-  db->Query.migrate(schema)
-}
-let lite = (db: Sqlite.t) => db->Query.migrate(schema)
-let same = (db: Turso.t): Sqlite.t => db
-let old = Turso.Driver.connect("sqlite:app.db")
-"#
-    ));
+fn turso_is_a_package() {
+    // D371: a program written when it was built in is told how to add it.
+    insta::assert_snapshot!(dump("let db = Turso.connect(\"file:app.db\")\n"));
 }
 
 #[test]
@@ -3646,6 +3648,228 @@ let side = (x: textAlign) =>
   | Left => "left"
   | Right => "right"
   }
+"#
+    ));
+}
+
+#[test]
+fn files_read_when_building() {
+    // D326, D346, T447: `Fs.embedText` and `Fs.embedBytes` take a path
+    // written in the call, as a string or a template with no `${ }`, also
+    // through `->`. A path held in a value, an absolute one, one whose `..`
+    // leaves the package's folder, one with no file name, and the function
+    // named as a value are errors at the call.
+    insta::assert_snapshot!(dump(
+        r#"let text: string = Fs.embedText("samples/hello.hex")
+let logo: bytes = Fs.embedBytes(`assets/./logo.png`)
+let piped = "notes/../readme.md"->Fs.embedText
+let name = "a.txt"
+let fromValue = Fs.embedText(name)
+let fromTemplate = Fs.embedText(`${name}`)
+let absolute = Fs.embedBytes("/etc/hosts")
+let above = Fs.embedText("assets/../../secret.txt")
+let folder = Fs.embedText("assets/..")
+let asValue = Fs.embedText
+let partly = Fs.embedBytes(...)
+"#
+    ));
+}
+
+#[test]
+fn errors_around_open_name_both() {
+    // T449 (D322 item 7, WEB12): `open Html` brings `content`, and the
+    // file's own `content`, further down as in `site/web`'s pages, is not
+    // visible yet; the first error at the use names both. A `let` that
+    // calls its own name without `rec` gets the `open`'s too.
+    insta::assert_snapshot!(dump(
+        r#"open Html
+
+let page = (blocks: array<string>): array<Html.t> => content(~shift=0, blocks)
+
+let content = (~shift: int=-1, blocks: array<string>): array<Html.t> =>
+  blocks->Array.map(b => text(`${shift} ${b}`))
+
+let title = (t: string): string => title(t)
+"#
+    ));
+}
+
+#[test]
+fn errors_around_open_name_the_constructor_it_brings() {
+    // T449 (WEB7, D331 (2) (ii)): Aurelle's button opens
+    // `Html.Css.Selector` and has its own `Small`, which wins where no type
+    // is expected; a mismatch that expected the selector names the `open`
+    // and the way to write the other one.
+    insta::assert_snapshot!(dump(
+        r#"open Html.Css.Selector
+open Html.Css
+
+type size = Small | Regular | Roomy
+
+let sized = (s: size): string =>
+  switch s {
+  | Small => "au-btn--s"
+  | Regular => ""
+  | Roomy => "au-btn--l"
+  }
+
+let smallRule = (): rule => Small->rule({fontSize: Px(14)})
+"#
+    ));
+}
+
+#[test]
+fn contracts_give_their_handlers_types() {
+    // D330, T425: `@deriving(Http.Contract)` writes `handlers<'e>` beside
+    // a contract `t` (`apiHandlers` beside `api`): per route, the request,
+    // the route's record when it carries one and the body when it takes
+    // one, to `result<answer, 'e>`. `Http.contract` and
+    // `Http.Contract.handle` take the error and the routes of the handlers.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Json, Http.Schema)
+type user = {id: int, name: string}
+@deriving(Json, Http.Schema)
+type todo = {title: string}
+@deriving(Json, Http.Schema)
+type rejected = TitleEmpty
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.get("/") Home
+
+@deriving(Http.Contract)
+@routes(route)
+type api = {
+  user: user,
+  addTodo: todo => result<todo, rejected>,
+}
+
+let handlers: apiHandlers<string> = {
+  user: (_req, {id}) => Ok({id, name: "Ana"}),
+  addTodo: (_req, t) => Ok(Ok(t)),
+}
+let userOf = handlers.user
+let app = Http.router()->Http.contract(handlers)
+let pages = (req: Http.request, r: route) =>
+  switch r {
+  | Home => Ok(Http.text("home"))
+  | User(_) | AddTodo => Http.Contract.handle(handlers, req, r)
+  }
+"#
+    ));
+}
+
+#[test]
+fn clients_call_the_routes_of_their_contract() {
+    // D330, T426: `@deriving(Http.Contract)` writes `client` beside a
+    // contract (`apiClient` beside `api`): per route, its record when it
+    // carries one and its body when it takes one, to `result<answer,
+    // Http.callError>`. `Http.client` gives one when its type is known to be
+    // one; a body of another type is a type error at the call.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Json, Http.Schema)
+type user = {id: int, name: string}
+@deriving(Json, Http.Schema)
+type todo = {title: string}
+@deriving(Json, Http.Schema)
+type rejected = TitleEmpty
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.put("/todos/:id") Rename({id: int})
+  | @Http.Route.get("/") Home
+
+@deriving(Http.Contract)
+@routes(route)
+type api = {
+  user: user,
+  addTodo: todo => result<todo, rejected>,
+  rename: todo => todo,
+}
+
+let api: apiClient = Http.client("http://localhost:8080")
+let userCall = api.user
+let addCall = api.addTodo
+let renameCall = api.rename
+let added = api.addTodo({title: "Milk"})
+let wrongBody = api.addTodo(5)
+let wrongParams = api.user({id: "7"})
+let noParams = api.user()
+let unknown = Http.client("http://localhost:8080")
+let notOne: int = Http.client("http://localhost:8080")
+"#
+    ));
+}
+
+#[test]
+fn contracts_check_their_routes_and_handlers() {
+    // T425: a field with no route of its name, a body on a `GET`, a type
+    // with no `Json.Codec`, one with no `Http.Schema` (T427), routes that
+    // are not a type with
+    // `@deriving(Http.Route)`, no `@routes` at all; then a handler left
+    // out, one answering another type, and handlers of another type given
+    // to `Http.contract` or for a route of another type to `handle`.
+    insta::assert_snapshot!(dump(
+        r#"@deriving(Json, Http.Schema)
+type user = {id: int, name: string}
+type secret = {key: string}
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.get("/") Home
+
+@deriving(Http.Route)
+type other = | @Http.Route.get("/x") X
+
+@deriving(Http.Contract)
+@routes(route)
+type api = {
+  usr: user,
+  home: user => user,
+  addTodo: secret,
+}
+
+type plain = {name: string}
+
+@deriving(Http.Contract)
+@routes(plain)
+type notRoutes = {name: string}
+
+@deriving(Http.Contract)
+type bare = {home: string}
+
+@deriving(Json)
+type unschemed = {id: int}
+
+@deriving(Http.Contract)
+@routes(route)
+type noSchema = {user: unschemed}
+
+@deriving(Http.Contract)
+@routes(route)
+type good = {user: user, addTodo: user => user}
+
+let missing: goodHandlers<string> = {
+  user: (_req, {id}) => Ok({id, name: "x"}),
+}
+let wrongAnswer: goodHandlers<string> = {
+  user: (_req, {id}) => Ok("no"),
+  addTodo: (_req, u) => Ok(u),
+}
+let given: plain = {name: "x"}
+let notHandlers = Http.router()->Http.contract(given)
+let handlers: goodHandlers<string> = {
+  user: (_req, {id}) => Ok({id, name: "x"}),
+  addTodo: (_req, u) => Ok(u),
+}
+let otherError: Http.router<int> = Http.router()->Http.contract(handlers)
+let otherRoute = (req: Http.request) => Http.Contract.handle(handlers, req, X)
 "#
     ));
 }

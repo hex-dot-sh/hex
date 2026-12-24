@@ -157,4 +157,6 @@ The compiler writes the code for each type while building, field by field, as if
 
 A derive reads and builds values. It cannot make new types or run code while building. Hex has no macros that rewrite source code.
 
+The exact rules are in the reference: [Custom deriving](/reference/8-traits#custom-deriving).
+
 Next: testing.

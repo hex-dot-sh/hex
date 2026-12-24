@@ -1,0 +1,8 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Json)\ntype user = {id: int, name: string}\n@deriving(Json)\ntype todo = {title: string}\n@deriving(Json)\ntype rejected = TitleEmpty\n\n@deriving(Http.Route)\ntype route =\n  | @Http.Route.get(\"/users/:id\") User({id: int})\n  | @Http.Route.post(\"/todos\") AddTodo\n  | @Http.Route.get(\"/\") Home\n\n@deriving(Http.Contract)\n@routes(route)\ntype api = {\n  user: user,\n  addTodo: todo => result<todo, rejected>,\n}\n\nlet handlers: apiHandlers<string> = {\n  user: (_req, {id}) => Ok({id, name: \"Ana\"}),\n  addTodo: (_req, t) => Ok(Ok(t)),\n}\nlet userOf = handlers.user\nlet app = Http.router()->Http.contract(handlers)\nlet pages = (req: Http.request, r: route) =>\n  switch r {\n  | Home => Ok(Http.text(\"home\"))\n  | User(_) | AddTodo => Http.Contract.handle(handlers, req, r)\n  }\n\"#)"
+---
+handlers: apiHandlers<string>
+userOf: (Http.request, User) => result<user, string>
+app: Http.router<string>
+pages: (Http.request, route) => result<Http.response, string>

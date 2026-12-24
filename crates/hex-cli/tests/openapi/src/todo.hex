@@ -1,0 +1,16 @@
+@deriving(Json, Http.Schema)
+pub type tag = Urgent | Later | Custom(string)
+
+@deriving(Json, Validate, Http.Schema)
+pub type create = {
+  @Validate.minLength(1) @Validate.maxLength(80) title: string,
+  @Validate.min(0) @Validate.max(5) priority: int,
+  @Validate.oneOf(["work", "home"]) list: string,
+  @Validate.pattern("^#[0-9a-f]{6}$") color?: string,
+}
+
+@deriving(Json, Http.Schema)
+pub type t = {id: int, title: string, @Json.key("done_at") doneAt: option<string>, tag: tag, owner: Note.t}
+
+@deriving(Json, Http.Schema)
+pub type rejected = TitleEmpty | TitleTooLong({max: int})

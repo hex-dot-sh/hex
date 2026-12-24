@@ -1299,6 +1299,8 @@ fn a_version_is_fetched_from_the_local_registry() {
         "{}",
         String::from_utf8_lossy(&published.stderr)
     );
+    // In another second: the archive holds no time of its own.
+    std::thread::sleep(Duration::from_millis(1100));
     let again = Command::new(env!("CARGO_BIN_EXE_hex"))
         .args(["publish", "--registry"])
         .arg(&reg)
@@ -2478,6 +2480,75 @@ pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as 
     assert!(stderr.contains("which Hex keeps"), "{stderr}");
 }
 
+/// A toolchain that `rustup` has here and that is not the one of this test.
+fn another_rust() -> Option<String> {
+    let version = |toolchain: Option<&str>| {
+        let mut rustc = Command::new("rustc");
+        if let Some(toolchain) = toolchain {
+            rustc.env("RUSTUP_TOOLCHAIN", toolchain);
+        }
+        let out = rustc.arg("-V").output().ok()?;
+        (out.status.success()).then_some(out.stdout)
+    };
+    let list = Command::new("rustup").args(["toolchain", "list"]).output();
+    let list = String::from_utf8(list.ok()?.stdout).ok()?;
+    let ours = version(None)?;
+    (list
+        .lines()
+        .filter_map(|line| line.split_whitespace().next()))
+    .find(|name| version(Some(name)).is_some_and(|theirs| theirs != ours))
+    .map(str::to_string)
+}
+
+#[test]
+fn a_native_crate_of_another_rust_links() {
+    // D379: the runtime is built by one Rust and the crate by another, as
+    // for whoever installs `hex`. `ld` refused their two
+    // `rust_eh_personality`. A panic of the crate is still caught.
+    let Some(other) = another_rust() else {
+        eprintln!("skipped: `rustup` has no second version of Rust");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("native-rust");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        "use hex_ffi::export;\n\n\
+         #[export]\npub fn boom() -> i64 { panic!(\"boom\") }\n\n\
+         #[export]\npub fn ping() -> String { format!(\"po{}\", \"ng\") }\n",
+    );
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            &program(
+                "  Console.log(Native.ping())\n  \
+                 Console.log(Task.isolate(() => Native.boom())->Result.isError)",
+            ),
+        )],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .env("RUSTUP_TOOLCHAIN", other)
+        // Cargo sets these for its tests, and they name its own compiler.
+        .env_remove("RUSTC")
+        .env_remove("CARGO")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "pong\ntrue\n");
+}
+
 #[test]
 fn native_panic_is_isolated_and_blocking_calls_park() {
     // T110: a Rust panic becomes a Hex panic that `Task.isolate` catches.
@@ -3012,9 +3083,7 @@ fn only_a_program_that_names_sqlite_holds_it() {
             String::from_utf8_lossy(&built.stderr)
         );
         let binary = std::fs::read(app.join(name)).unwrap();
-        // A message of SQLite's query planner, which Turso has not: its
-        // code has "SQLite format 3" too, and a debug build on Linux keeps
-        // some of Turso's data in every program (D198 P8).
+        // A message of SQLite's query planner.
         let needle = b"automatic index on";
         binary.windows(needle.len()).any(|w| w == needle)
     };
@@ -3059,319 +3128,6 @@ fn run_app_with(root: &Path, main: &str, files: &[(&str, &str)], args: &[String]
         String::from_utf8_lossy(&ran.stderr)
     );
     String::from_utf8_lossy(&ran.stdout).into_owned()
-}
-
-#[test]
-fn turso_driver_runs_statements() {
-    // T247 (D198): the program of `sqlite_driver_runs_statements` on
-    // Turso, in MVCC mode and in WAL mode, gives what it gives on SQLite:
-    // the same values, errors and codes (a missing argument is still
-    // SQLITE_RANGE, and a file that cannot be made SQLITE_CANTOPEN), and
-    // eight tasks writing one file with statements outside a transaction,
-    // each waiting for the others.
-    runtime();
-    for mvcc in [true, false] {
-        let root = TempDir::new(&format!("turso-{mvcc}"));
-        let open = format!(
-            "module Lite = {{\n  pub let connect = (url: string): result<Turso.t, Sql.sqlError> =>\n    \
-             Turso.connect(url, ~mvcc={mvcc})\n}}\n\n"
-        );
-        let main = format!(
-            "{open}{}",
-            SQLITE_APP.replace("Sqlite.connect(", "Lite.connect(")
-        );
-        let app = root.path().join("app");
-        write_pkg(&app, "app", "", &[("src/main.hex", &main)]);
-        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
-            .arg("build")
-            .current_dir(&app)
-            .output()
-            .unwrap();
-        assert!(
-            built.status.success(),
-            "{}",
-            String::from_utf8_lossy(&built.stderr)
-        );
-        let file = root.path().join("hits.db");
-        let ran = Command::new(app.join("app"))
-            .env("HEX_LEAK_CHECK", "1")
-            .env("TEST_DB", format!("file:{}", file.display()))
-            .output()
-            .unwrap();
-        assert!(
-            ran.status.success(),
-            "{}",
-            String::from_utf8_lossy(&ran.stderr)
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&ran.stdout),
-            SQLITE_OUT,
-            "mvcc {mvcc}"
-        );
-        // The file keeps its mode: byte 18 of the header is 255 in MVCC
-        // mode, and 2 in WAL mode, which `sqlite3` reads.
-        let header = std::fs::read(&file).unwrap();
-        assert_eq!(header[18], if mvcc { 255 } else { 2 });
-    }
-}
-
-const TURSO_TASKS: &str = r#"// Tasks that each run `times` transactions, each of which inserts a row
-// and waits a moment before it commits: how many transactions were open
-// at once at most, and how many rows there are.
-let together = (db: Sql.t<'d>, tasks: int, times: int): result<(int, int), Sql.sqlError> => {
-  db->Sql.executeMultiple("drop table if exists rows; create table rows (task integer, n integer)")?
-  let inside = Shared.make(0)
-  let most = Shared.make(0)
-  let errors = Shared.make(0)
-  Task.scope(s => {
-    for t in 1 to tasks {
-      s->Task.spawn(() => {
-        for n in 1 to times {
-          let done = db->Sql.transaction(tx => {
-            let now = inside->Shared.update(k => k + 1)
-            let _ = most->Shared.update(m => Math.max(m, now))
-            let _ = tx->Sql.execute("insert into rows values (?, ?)", [Sql.Int(t), Sql.Int(n)])?
-            Task.sleep(~ms=2)
-            let _ = inside->Shared.update(k => k - 1)
-            Ok()
-          })
-          switch done {
-          | Ok(Ok()) => ()
-          | other => {
-            Console.log(other)
-            let _ = errors->Shared.update(k => k + 1)
-          }
-          }
-        }
-      })
-    }
-  })
-  let rs = db->Sql.execute("select count(*) as n from rows", [])?
-  let rows = switch rs->Sql.get(0, "n") {
-  | Some(Sql.Int(n)) => n
-  | _ => -1
-  }
-  Console.log(`${tasks} tasks: ${rows} rows, ${errors->Shared.get} errors, together ${most->Shared.get > 1}`)
-  Ok((rows, most->Shared.get))
-}
-
-// `tasks` tasks that add 1 to one row `times` times each, each time in a
-// transaction that reads the row and writes it: with `retries`, those
-// that conflict run again.
-let counter = (db: Sql.t<'d>, tasks: int, times: int, retries: int): result<unit, Sql.sqlError> => {
-  db->Sql.executeMultiple("drop table if exists c; create table c (id integer primary key, n integer not null)")?
-  let _ = db->Sql.execute("insert into c values (1, 0)", [])?
-  let lost = Shared.make(0)
-  Task.scope(s => {
-    for _ in 1 to tasks {
-      s->Task.spawn(() => {
-        for _ in 1 to times {
-          let done = db->Sql.transaction(tx => {
-            let rs = tx->Sql.execute("select n from c where id = 1", [])?
-            let n = switch rs->Sql.get(0, "n") {
-            | Some(Sql.Int(n)) => n
-            | _ => -1
-            }
-            let _ = tx->Sql.execute("update c set n = ? where id = 1", [Sql.Int(n + 1)])?
-            Ok()
-          }, ~retries)
-          switch done {
-          | Ok(Ok()) => ()
-          | Error(e) if Sql.isConflict(e) => { let _ = lost->Shared.update(k => k + 1) }
-          | other => Console.log(other)
-          }
-        }
-      })
-    }
-  })
-  let rs = db->Sql.execute("select n from c", [])?
-  let n = switch rs->Sql.get(0, "n") {
-  | Some(Sql.Int(n)) => n
-  | _ => -1
-  }
-  // Each transaction either added 1 or was lost to a conflict.
-  let all = tasks * times
-  Console.log(
-    if retries > 0 { `counter: ${n}` } else { `adds up: ${n + lost->Shared.get == all}` },
-  )
-  Ok()
-}
-
-let code = (r: result<'a, Sql.sqlError>): string =>
-  switch r {
-  | Ok(_) => "ok"
-  | Error(Sql.Database({code})) => code
-  | Error(e) => `${e}`
-  }
-
-pub let main = (args: array<string>): result<unit, Sql.sqlError> => {
-  let db = Turso.connect(`file:${args->Array.unsafeGet(0)}/mvcc.db`)?
-  let _ = together(db, 8, 10)?
-  let _ = together(db, 32, 5)?
-  // Two transactions that change one row: the second to write it
-  // conflicts, and so is refused its next statements; its function gives
-  // `Error`, and `transaction` gives the conflict.
-  db->Sql.executeMultiple("create table one (id integer primary key, n integer)")?
-  let _ = db->Sql.execute("insert into one values (1, 0)", [])?
-  let (first, finishFirst) = db.begin()?
-  let _ = first->Sql.execute("update one set n = 1 where id = 1", [])?
-  let second = db->Sql.transaction(tx => {
-    let wrote = tx->Sql.execute("update one set n = 2 where id = 1", [])
-    Console.log(`second: ${code(wrote)}, conflict ${wrote->Result.mapError(Sql.isConflict) == Error(true)}`)
-    Console.log(`then: ${code(tx->Sql.execute("select 1", []))}`)
-    Error("gave up")
-  })
-  Console.log(`transaction: ${code(second)}`)
-  Console.log(`first: ${code(finishFirst(true))}`)
-  Console.log(db->Sql.execute("select n from one", [])?.rows)
-  // Without `~retries` the transactions that conflict are lost; with
-  // them, every one counts.
-  counter(db, 8, 100, 0)?
-  counter(db, 8, 100, 1000)?
-  Sql.close(db)
-  // In WAL mode a transaction waits for the one that writes: none is
-  // open at once, and none conflicts.
-  let wal = Turso.connect(`file:${args->Array.unsafeGet(0)}/wal.db`, ~mvcc=false)?
-  let _ = together(wal, 8, 10)?
-  counter(wal, 8, 100, 0)?
-  counter(wal, 4, 50, 1)?
-  Sql.close(wal)
-  Console.log(Turso.connect("file:x.db?cache=shared"))
-  Ok()
-}
-"#;
-
-#[test]
-fn turso_transactions_write_at_once() {
-    // T247 (D198 P4–P6): in MVCC mode tasks keep transactions open at once
-    // and write without errors (8 and 32 tasks, `BEGIN CONCURRENT`); two
-    // that change one row conflict with SQLITE_BUSY_SNAPSHOT, which
-    // `Sql.isConflict` tells, and the transaction that got it gives it;
-    // a counter that 8 tasks add to 100 times each loses updates to
-    // conflicts without `~retries`, and reaches 800 with them. In WAL mode
-    // transactions take turns, and the counter reaches 800 without
-    // retries.
-    runtime();
-    let root = TempDir::new("turso-tasks");
-    let ran = run_app_with(
-        root.path(),
-        TURSO_TASKS,
-        &[],
-        &[root.path().display().to_string()],
-    );
-    assert_eq!(
-        ran,
-        "8 tasks: 80 rows, 0 errors, together true
-32 tasks: 160 rows, 0 errors, together true
-second: SQLITE_BUSY_SNAPSHOT, conflict true
-then: SQLITE_BUSY_SNAPSHOT
-transaction: SQLITE_BUSY_SNAPSHOT
-first: ok
-[[Int(1)]]
-adds up: true
-counter: 800
-8 tasks: 80 rows, 0 errors, together false
-adds up: true
-counter: 200
-Error(\"file:x.db?cache=shared\" asks for `cache=shared`, which Turso does not take; its URL \
-takes `?mode=ro` alone)
-"
-    );
-}
-
-#[test]
-fn turso_and_sqlite_write_the_same_rows() {
-    // T247 (D198 P7): `Query` on a `Turso.t` writes SQLite's SQL. The
-    // cases of `query_cases/` run on Turso and on SQLite in one program,
-    // and give the same lines as on SQLite alone.
-    runtime();
-    let root = TempDir::new("turso-query");
-    let main = "let both = (
-  name: string,
-  case: (Turso.t) => result<array<string>, Sql.sqlError>,
-  lite: (Sqlite.t) => result<array<string>, Sql.sqlError>,
-): result<unit, Sql.sqlError> => {
-  let a = case(Turso.connect(\"sqlite::memory:\")?)?
-  let b = lite(Sqlite.connect(\"sqlite::memory:\")?)?
-  if a != b {
-    Console.log(`${name} on SQLite: ${b}`)
-  }
-  for line in a { Console.log(line) }
-  Ok()
-}
-
-pub let main = (_args: array<string>): result<unit, Sql.sqlError> => {
-  both(\"crud\", Crud.crud, Crud.crud)?
-  both(\"limited\", Limited.limited, Limited.limited)?
-  both(\"keys\", Keys.keys, Keys.keys)?
-  both(\"joins\", Joins.joins, Joins.joins)
-}
-";
-    let ran = run_app_with(
-        root.path(),
-        main,
-        &[
-            ("src/crud.hex", include_str!("query_cases/crud.hex")),
-            ("src/limited.hex", include_str!("query_cases/limited.hex")),
-            ("src/keys.hex", include_str!("query_cases/keys.hex")),
-            ("src/joins.hex", include_str!("query_cases/joins.hex")),
-        ],
-        &[],
-    );
-    let expected = [
-        include_str!("query_cases/crud.expected"),
-        include_str!("query_cases/limited.expected"),
-        include_str!("query_cases/keys.expected"),
-        include_str!("query_cases/joins.expected"),
-    ]
-    .concat();
-    assert_eq!(ran, expected);
-}
-
-#[test]
-fn only_a_program_that_names_turso_holds_it() {
-    // T247 (D198 P8): Turso is in the runtime, and the linker leaves its
-    // code out of a program that does not call it, as SQLite's. The text
-    // by which the driver tells a conflict stands for that code.
-    runtime();
-    let root = TempDir::new("turso-linked");
-    let holds_turso = |name: &str, body: &str| {
-        let app = root.path().join(name);
-        write_pkg(
-            &app,
-            name,
-            "",
-            &[(
-                "src/main.hex",
-                &format!(
-                    "pub let main = (_args: array<string>): result<unit, Error.t> => {{\n  \
-                     {body}\n  Ok()\n}}\n"
-                ),
-            )],
-        );
-        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
-            .arg("build")
-            .current_dir(&app)
-            .output()
-            .unwrap();
-        assert!(
-            built.status.success(),
-            "{}",
-            String::from_utf8_lossy(&built.stderr)
-        );
-        let binary = std::fs::read(app.join(name)).unwrap();
-        let needle = b"Write-write conflict";
-        binary.windows(needle.len()).any(|w| w == needle)
-    };
-    assert!(!holds_turso("plain", "Console.log(\"hello\")"));
-    assert!(!holds_turso(
-        "lite",
-        "Console.log(Sqlite.connect(\"sqlite::memory:\")->Result.isOk)"
-    ));
-    assert!(holds_turso(
-        "turso",
-        "Console.log(Turso.connect(\"sqlite::memory:\")->Result.isOk)"
-    ));
 }
 
 #[test]
@@ -5062,6 +4818,109 @@ fn a_dependency_stays_under_its_packages_name() {
     insta::assert_snapshot!(stderr);
 }
 
+/// The package `words`, whose main module is `src/words.hex`: it uses
+/// another module of the package, and another uses it (D382).
+fn words_pkg(dir: &std::path::Path) {
+    write_pkg(
+        dir,
+        "words",
+        "",
+        &[
+            (
+                "src/words.hex",
+                "pub type t = {text: string}\n\
+                 pub type size = Small | Large\n\
+                 pub trait Label = {\n  let label: self => string\n}\n\
+                 pub derive Label for record = {\n  \
+                 let label = _ => `${self.moduleName}.${self.name}`\n}\n\
+                 @deriving(Label)\npub type mark = {at: int}\n\
+                 pub module Inner = {\n  pub let deep = 7\n  \
+                 pub let same = () => \"nested\"\n}\n\
+                 pub let make = (text: string): t => {text: Dash.join(text)}\n\
+                 pub let size = (w: t): size => if String.length(w.text) > 3 { Large } else { Small }\n",
+            ),
+            (
+                "src/text/Dash.hex",
+                "pub let join = (s: string): string => s->String.replaceAll(\" \", \"-\")\n",
+            ),
+            (
+                "src/Twice.hex",
+                "pub let make = (s: string): Words.t => Words.make(`${s} ${s}`)\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_module_named_like_its_package_is_the_package() {
+    // D382: `Words.make` is `make` of `src/words.hex` in `words`: a value,
+    // a type, a constructor, a nested module, a derive and `open`. The
+    // package's other modules stay beside it, and one of them uses
+    // `Words` as the package itself does. `as` renames all of it, but not
+    // `self.moduleName`, which is the package's own.
+    runtime();
+    let root = TempDir::new("dep-main");
+    let app = root.path().join("app");
+    words_pkg(&root.path().join("words"));
+    let main = |name: &str| {
+        format!(
+            "@deriving({name}.Label)\ntype user = {{id: int}}\n\
+             let shown = (w: {name}.t): string => switch {name}.size(w) {{\n\
+             | {name}.Small => `${{w.text}} small`\n\
+             | {name}.Large => `${{w.text}} large`\n}}\n\
+             pub let main = (_: array<string>): result<unit, Error.t> => {{\n  \
+             Console.log(shown({name}.make(\"a b\")))\n  \
+             Console.log(shown({name}.Twice.make(\"c\")))\n  \
+             Console.log(shown({name}.Words.make(\"d e f\")))\n  \
+             Console.log(Int.toString({name}.Inner.deep))\n  \
+             Console.log({name}.Dash.join(\"x y\"))\n  \
+             Console.log({name}.Label.label({{id: 1}}))\n  \
+             let mark: {name}.mark = {{at: 1}}\n  \
+             Console.log({name}.Label.label(mark))\n  Ok()\n}}\n"
+        )
+    };
+    for (key, name) in [
+        ("words = { path = \"../words\" }", "Words"),
+        ("words = { path = \"../words\", as = \"Say\" }", "Say"),
+    ] {
+        let toml = format!("\n[dependencies]\n{key}\n");
+        write_pkg(&app, "app", &toml, &[("src/main.hex", &main(name))]);
+        let (status, stdout, stderr) = build_and_run(&app, "app", &[]);
+        assert_eq!(
+            (status, stdout.as_str()),
+            (
+                Some(0),
+                "a-b small\nc-c small\nd-e-f large\n7\nx-y\nMain.user\nWords.mark\n"
+            ),
+            "{name}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn errors_name_the_main_module_of_a_package_as_the_package() {
+    // D382: its types are `Words.t`, not `Words.Words.t`, and a name that
+    // is neither in it nor a file of the package is looked for in it.
+    let root = TempDir::new("dep-main-errors");
+    let app = root.path().join("app");
+    words_pkg(&root.path().join("words"));
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\nwords = { path = \"../words\" }\n",
+        &[(
+            "src/main.hex",
+            &program(
+                "  let n: int = Words.make(\"a\")\n  Words.missing()\n  \
+                 Console.log(Words.Nope.x)\n",
+            ),
+        )],
+    );
+    let (status, stderr) = build_in(&app);
+    assert_eq!(status, Some(1), "{stderr}");
+    insta::assert_snapshot!(stderr);
+}
+
 #[test]
 fn a_modules_name_cannot_be_a_module_of_the_package() {
     // D138: a module of the package would hide the name, so `[modules]`
@@ -5475,5 +5334,91 @@ fn error_types_of_built_in_modules_under_other_names() {
         stderr.contains("cannot find constructor `PermissionDenied`")
             && stderr.contains("write `HexFs.PermissionDenied`, or put `open HexFs` above"),
         "{stderr}"
+    );
+}
+
+#[test]
+fn files_read_when_building_go_with_the_package() {
+    // D326, T447: `hex publish` puts the files a package's sources read
+    // with `Fs.embedText` and `Fs.embedBytes` in the archive, and a program
+    // that uses the package reads them from the package's folder, not its
+    // own. A call in a comment, and a path that is no file, add nothing.
+    runtime();
+    let root = TempDir::new("embed-publish");
+    let (greet, reg, cache) = (
+        root.path().join("greet"),
+        root.path().join("reg"),
+        root.path().join("cache"),
+    );
+    write_pkg(
+        &greet,
+        "greet",
+        "",
+        &[(
+            "src/hi.hex",
+            "// Fs.embedText(\"src/old.txt\")\n\
+             pub let hi = (): string => Fs.embedText(\"text/hi.txt\")\n\
+             pub let size = (): int => Bytes.length(\"./bin/../bin/b.bin\"->Fs.embedBytes)\n",
+        )],
+    );
+    std::fs::write(
+        greet.join("hex.toml"),
+        "[package]\nname = \"greet\"\nversion = \"1.0.0\"\nhex = \"0.1\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(greet.join("text")).unwrap();
+    std::fs::create_dir_all(greet.join("bin")).unwrap();
+    std::fs::write(greet.join("text/hi.txt"), "hi from a file of greet").unwrap();
+    std::fs::write(greet.join("bin/b.bin"), [0u8, 255, 7]).unwrap();
+    std::fs::write(greet.join("unused.txt"), "not read").unwrap();
+    publish(&greet, &reg);
+    let archive = reg.join("greet/1.0.0.tar.gz");
+    let listed = Command::new("tar")
+        .arg("tzf")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    let mut names: Vec<&str> = listed.lines().collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["bin/b.bin", "hex.toml", "src/hi.hex", "text/hi.txt"],
+        "{listed}"
+    );
+
+    // The program's own folder has a `text/hi.txt` too: the package's is
+    // the one read.
+    let app = root.path().join("app");
+    write_pkg(
+        &app,
+        "app",
+        "\n[dependencies]\ngreet = \"1.0\"\n\n[registry]\npath = \"../reg\"\n",
+        &[(
+            "src/main.hex",
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(`${Greet.Hi.hi()} ${Greet.Hi.size()}`)\n  Ok()\n}\n",
+        )],
+    );
+    std::fs::create_dir_all(app.join("text")).unwrap();
+    std::fs::write(app.join("text/hi.txt"), "the app's own").unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .current_dir(&app)
+        .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "hi from a file of greet 3\n"
     );
 }

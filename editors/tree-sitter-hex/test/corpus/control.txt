@@ -309,3 +309,29 @@ let f = xs => {
                     (arguments
                       (identifier))))))))
         (upper_identifier)))))
+
+========================================
+return with a value in brackets
+========================================
+
+let f = () => {
+  if a { return [] }
+  return (1)
+}
+
+----------------------------------------
+
+(source_file
+  (let_declaration
+    (identifier)
+    (function_expression
+      (parameters)
+      (block
+        (if_expression
+          (identifier)
+          (block
+            (return_expression
+              (array_expression))))
+        (return_expression
+          (parenthesized_expression
+            (integer)))))))

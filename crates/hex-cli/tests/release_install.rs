@@ -10,6 +10,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -72,6 +73,9 @@ impl Drop for Server {
 }
 
 fn answer(mut sock: TcpStream, files: &[(String, Vec<u8>)], cut: &HashSet<String>) {
+    // On macOS the socket takes nonblocking from the listener, and a request
+    // that came a moment later was read as empty and answered 404.
+    let _ = sock.set_nonblocking(false);
     let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
     let mut got = Vec::new();
     let mut buf = [0; 1024];
@@ -205,13 +209,12 @@ fn put_octal(dst: &mut [u8], value: u64) {
 }
 
 fn sha256(bytes: &[u8]) -> String {
+    // The tests run side by side, and two of them can read the same time.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let file = std::env::temp_dir().join(format!(
         "hex-release-install-sum-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::write(&file, bytes).unwrap();
     let output = Command::new("shasum")

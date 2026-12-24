@@ -49,8 +49,8 @@ Hex has fixed-size numeric types, `bool`, `char`, immutable UTF-8 `string` and `
 | `char` | 32-bit Unicode scalar | `'a'`, `'\n'`, `'\u{1F600}'` |  |
 | `string` | Pointer + byte length, UTF-8 | `"hi"`, `` `total: ${n}` `` | Backtick strings interpolate any `Show` value |
 
-- **Escapes:** `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}` work in char and string literals.
-- **Lines:** a template string may span lines, and its text is kept as written, line breaks and indentation included, as in JavaScript; a `"..."` string, and the code inside `${ }`, stay on one line. A backtick that is never closed is reported at the line that opens it, and `hex fmt` leaves the text inside unchanged (D325, not built yet).
+- **Escapes:** `\n`, `\t`, `\\`, `\"`, `\'` and `\u{...}` work in char and string literals. In a template string, ``\` `` is a backtick and `\$` a dollar sign, so `` `a \` b \${c}` `` is the text ``a ` b ${c}`` (D345).
+- **Lines:** a template string may span lines, and its text is kept as written, line breaks and indentation included, as in JavaScript; a `"..."` string, and the code inside `${ }`, stay on one line. A backtick that is never closed is reported at the line that opens it, and `hex fmt` leaves the text inside unchanged (D325).
 - **Conversions:** widening is a total function (`Int.toFloat(n)`); narrowing returns `option` (`I32.fromInt(n)`).
 - **Overflow:** integer overflow panics in every build. `+%`, `-%` and `*%` wrap on purpose. `Int.checkedAdd` and the other `checked` operations (`checkedSub`, `checkedMul`, `checkedDiv`, `checkedPow`, `checkedAbs`, `checkedShiftLeft`, `checkedShiftRight`) return `option`.
 - **Division:** integer `/` truncates toward zero, and dividing by zero panics. Floats follow IEEE 754, so `0.0 / 0.0` is NaN; for `==`, ordering and hashing, every NaN equals every other NaN, `0.0` equals `-0.0`, and NaN sorts after infinity (section 8).
@@ -117,7 +117,7 @@ let register = (form: form): result<user, signupError> => {
 
 let firstAdmin = (users: array<user>): option<user> => {
   for u in users {
-    if u.role == Admin { return Some(u) }
+    if u.role == Some(Admin) { return Some(u) }
   }
   None
 }
@@ -178,10 +178,10 @@ let read = (path: string): result<string, Fs.fsError> => Fs.readText(path)
 let mut total = 0
 items->Array.forEach(item => total = total + item.price)     // allowed: forEach runs it on the spot
 
-router->Http.get("/hit", _ => {
-  total = total + 1
-  Ok(Http.text("ok"))
-})
+// router->Http.get("/hit", _ => {
+//   total = total + 1
+//   Ok(Http.text("ok"))
+// })
 // error: Http.get stores this closure and may call it after this function returns;
 // keep data that many requests change in Shared
 ```
@@ -250,7 +250,7 @@ let linus = {id: 2, name: "Linus", tags: [], age: 54}  // stored as Some(54)
 let mut u = ada
 u.name = "Ada L."              // allowed: u is let mut and name is mut
 u.tags->Array.push("admin")    // allowed: tags is mut
-u.id = 99                      // error: id is not mut
+// u.id = 99                   // error: id is not mut
 let copy = {...u, id: 99}      // allowed: spread builds a new record
 ```
 
@@ -262,7 +262,7 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
   3. when more than one is in scope, an error that names them (`` `Center` is a constructor of `align` and of `textAlign` ``) and suggests an annotation (`let x: align = Center`).
 
   The expected type is known from an annotation, a parameter of the function called, a record field whose type is known, the function's return type, the other side of a comparison, the elements before it in an array (or the array's expected type), the payload of a constructor whose own type is expected (`Some(Center)` where an `option<align>` is expected), and a `switch` over a value whose type is known, read from top to bottom. `let x = Center`, and a parameter without an annotation that is switched on at once, give none, so steps 2 and 3 decide. A module name chooses as always (`Display.None`). A `switch` that misses a constructor names its type beside it when the name belongs to more than one type in scope.
-- **In JSON,** an optional field that is `None` is left out entirely, while a plain `option` field is sent as `null`.
+- **In JSON,** an optional field that is `None` is left out entirely, and so is a field of an `option` type (D335). A `None` that is not a field, such as an item of an array, is sent as `null`.
 - **Field shorthand:** a field whose value is the variable of the same name is written once, in a record as in a pattern: `{email, name: form.name}` is `{email: email, name: form.name}`, and `let {name, id} = user` binds both fields. One name alone in braces is a block, as in ReScript: `{name}` is the value of `name`, so a record with one field is written `{name: name}`. In a pattern, `{name}` is that one field, as in `Circle({radius})`.
 
 | Type | Literal | Notes |
@@ -273,7 +273,10 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 | `array<'a>` | `[1, 2, 3]` | Contiguous; grows and changes through `let mut` |
 | `Map.t<'k, 'v>`, `Set.t<'a>` | `Map.make()`, `Map.fromEntries(...)` | Hash tables in insertion order, like JavaScript's `Map` and `Set`; change through `let mut`; keys need `Hash` |
 
-- **Records** are nominal. The type is inferred from the fields used; annotate when two types share field names.
+- **Records** are nominal. The type is inferred from the fields used, in a literal, in a pattern and in `x.name` where the type of `x` is not known yet (D373):
+  1. only a type that the file could write in an annotation, and whose fields it may read, is a candidate: its own types, and the `pub` types of other modules (`pub(package)` in the same package), but not an `opaque` one. The standard library never finds a type of the program;
+  2. of those with every field used, one that needs no other field comes first, and then the only one declared in the file itself;
+  3. when more than one is left, an error names them and suggests an annotation (`let x: user = {...}`). When only a private type of the package has the fields, the error names it.
 - **Type spread:** `{...user, perms: array<string>}` copies the fields of another record type, with their `mut`, `?` and field attributes, into a new type. The new type is still nominal: an `admin` is not a `user`, and converting one into the other is an ordinary function. A field may appear only once, and an `opaque` type from another module cannot be spread.
 - **Variants** are nominal and closed; v0.1 has no polymorphic variants.
 - **Indexing:** `a[i]` returns `option`, `None` when `i` is outside the array, and a negative `i` is outside it. `a->Array.get(i)` is the same, and `a->Array.at(-1)` counts from the end as in JavaScript. `a->Array.unsafeGet(i)` returns the element and panics when `i` is outside. `a[i] = v` writes that element and panics the same way: a write names a slot that is there.
@@ -284,9 +287,12 @@ let copy = {...u, id: 99}      // allowed: spread builds a new record
 A trait names operations a type supports. Implementations are resolved at compile time, so a trait call costs the same as a direct call. `Eq`, `Ord`, `Hash` and `Show` are derived automatically and structurally, so most types never need an `impl`.
 
 ```rescript
-trait Show = {
-  let show: self => string
-}
+// Built in:
+// trait Show = {
+//   let show: self => string
+// }
+
+type point = {x: float, y: float}
 
 impl Show for point = {
   let show = p => `(${p.x}, ${p.y})`
@@ -300,7 +306,7 @@ let largest = (xs: array<'a>): option<'a> where 'a: Ord =>
     })
 
 @deriving(From, Json)
-type appError = Database(dbError) | Network(Http.httpError)
+type appError = Database(dbError) | Network(netError)
 ```
 
 | Trait | Provides | Implemented |
@@ -316,8 +322,8 @@ type appError = Database(dbError) | Network(Http.httpError)
 | `Json.Codec` | A value's JSON form, both ways | `@deriving(Json)`; `Json.t` itself, `string`, `bool`, the numbers, and `array`, `option` and `Map.t<string, 'a>` of such types (D323) |
 | `Query.Table` | A record as a table that `Query` reads and writes | `@deriving(Query.Table)` |
 | `Validate.Rules` | Checks of a value's contents, run by `Validate.check` | `@deriving(Validate)` |
-| `Http.Schema` | The schema of a type's JSON, for `hex api` (not built yet) | `@deriving(Http.Schema)`; the built-in types beside the trait, as for `Json.Codec` |
-| `Http.Contract` | A record as the contract of routes: the body and the answer of each (not built yet) | `@deriving(Http.Contract)` |
+| `Http.Schema` | The schema of a type's JSON, for `hex api` | `@deriving(Http.Schema)`; the built-in types beside the trait, as for `Json.Codec` |
+| `Http.Contract` | A record as the contract of routes: the body and the answer of each | `@deriving(Http.Contract)` |
 
 - **Overriding:** an `impl` of an automatic trait replaces the structural one, for example to compare users by id only. A type with its own `Eq` needs its own `Ord` and `Hash` too before it is ordered or used as a key. A type with only its own `Ord`, to sort by name for example, keeps the structural `==`: two values may then be neither less nor greater than each other and still not be equal.
 - **Opting out:** `@noShow` prints a type as `<hidden>`, useful for secrets; `@noEq` removes equality, ordering and hashing. (`@noWildcard`, the third bare attribute of a type, is about `switch`; see section 6.)
@@ -347,8 +353,8 @@ Float.ieeeEqual(Float.nan, Float.nan)    // false
 | `@deriving(Sql)` | Conversion between database rows and a record |
 | `@deriving(Query.Table)` | A table for typed queries, its value, and the type of a row to insert |
 | `@deriving(Http.Route)` | Routing and links for a variant of HTTP routes |
-| `@deriving(Http.Contract)` | For a record of routes: the body and answer of each, the type of their handlers and a typed client (Standard library, section 5; not built yet) |
-| `@deriving(Http.Schema)` | The trait `Http.Schema`: the schema of the type's JSON, for `hex api` (not built yet) |
+| `@deriving(Http.Contract)` | For a record of routes: the body and answer of each, the type of their handlers and a typed client (Standard library, section 5) |
+| `@deriving(Http.Schema)` | The trait `Http.Schema`: the schema of the type's JSON, for `hex api` |
 | `@deriving(Validate)` | The trait `Validate.Rules`: checks of a value's contents, from rules written as attributes (Standard library, section 6) |
 | `@deriving(Values)` | The trait `Values.Values`: every small value of the type, listed by `Values.all` and `Formal.values` (Standard library, sections 3 and 7; D267 (ah)) |
 | `@deriving(Symmetry)` | The trait `Symmetry.Rename`: the value as a tree and back, so that `Symmetry.canonical` and `Formal.symmetric` rename the interchangeable ids inside it, found by value (Standard library, sections 3 and 7; D267 (am)) |
@@ -469,6 +475,9 @@ A derive written in Hex implements a trait from the shape of a type (D150, D329;
 ```rescript
 pub trait Encode = { let encode: self => Json.t }
 
+impl Encode for int = { let encode = n => Json.int(n) }
+impl Encode for string = { let encode = s => Json.string(s) }
+
 pub derive Encode for record where 'field: Encode = {
   let encode = value =>
     Json.object(Fields.map(value, f => (f.name, Encode.encode(f.value))))
@@ -504,7 +513,7 @@ The intrinsics are in the core modules `Fields` and `Constructors`:
 | `Constructors.find(name, c => x)` | An `option`: the constructor of that name, whose value `Fields.build(c, ...)` and `Fields.tryBuild(c, ...)` build inside it |
 | `Constructors.list(c => x)` | The constructors walked without a value: an array of one result per constructor |
 
-- **A field** `f` has `f.name`, `f.index`, `f.optional`, `f.value` (not in `build` and `list`), `f.attrs` (below) and `f.type`, a witness of its type (`Type.t<'field>`), so a trait function that takes no value, such as `let schema: Type.t<self> => Http.Schema.t`, can be called for a field's type. The core module `Type` has the type `Type.t<'a>`, which holds nothing when the program runs, and `Type.make()`, whose type comes from an annotation, for code outside a derive: `let w: Type.t<user> = Type.make()` (D335). **A constructor** `c` has `c.name`, `c.index`, `c.payload` (`None`, `Tuple` or `Record`), `c.doc` (an `option<string>`: `Some` of its doc comment without the markers, as a hover shows it, or `None` when it has none or the comment is empty) and `c.attrs`; `self.name` is the type's name as its module writes it (`user`, `t`), and `self.attrs` holds the attributes of the type. All of them are literals once unrolled, and a branch over them that cannot be taken is dropped.
+- **A field** `f` has `f.name`, `f.index`, `f.optional`, `f.value` (not in `build` and `list`), `f.attrs` (below) and `f.type`, a witness of its type (`Type.t<'field>`), so a trait function that takes no value, such as `let schema: Type.t<self> => Http.Schema.t`, can be called for a field's type. The core module `Type` has the type `Type.t<'a>`, which holds nothing when the program runs, and `Type.make()`, whose type comes from an annotation, for code outside a derive: `let w: Type.t<user> = Type.make()` (D335). **A constructor** `c` has `c.name`, `c.index`, `c.payload` (`None`, `Tuple` or `Record`), `c.doc` (an `option<string>`: `Some` of its doc comment without the markers, as a hover shows it, or `None` when it has none or the comment is empty) and `c.attrs`; `self.name` is the type's name as its module writes it (`user`, `t`), `self.moduleName` the module it is in, as its own package names it (`Note`, `Html.Css`, D347), and `self.attrs` holds the attributes of the type. All of them are literals once unrolled, and a branch over them that cannot be taken is dropped.
 - **Payloads** are read as fields: by name for a record payload, and as `"0"`, `"1"` and so on for one by position.
 - **Optional fields:** a field written `age?: int` and one of type `age: option<int>` are the same to a derive (D335): `f.optional` is `true` for both. `Fields.map`, `fold`, `build`, `tryBuild` and `list` take `~optional=`, a second lambda for them, in which `f.value` is an `option<'field>` and `'field` is the type inside the option (`int`); in `build` it gives an `option<'field>`, and in `list` `f.type` is a `Type.t<int>`. Without `~optional`, such a field goes to the first lambda as an `option<int>`.
 
@@ -585,7 +594,7 @@ A derive that builds values opens an `opaque` type all the same (D267 (ae)): `@d
 - Modules that use each other, two of them or a cycle of more, are an error that names them: a module is checked after the modules it uses, so what they share goes into another module.
 - A file does not name its own module: in `Geometry.hex`, `Geometry.epsilon` is an error that says `Geometry` is this file's own module, and its items are written without `Geometry.`. Its test file may, as a test in Go names the package it tests: `Geometry.test.hex` writes them with or without the name. `open Geometry` is an error in both.
 - A file built on its own, with no `hex.toml` (`hex build hello.hex`), sees only the `.hex` files beside it, not those in folders below.
-- **There is no `import`.** A module is used by its name, and the name is looked for in four places, in this order: the package's own modules; the names of its `hex.toml`, which are its dependencies, each named by the last part of its name or by `as`, and the names `[modules]` gives (section 13); the modules built into the compiler, such as `Http` and `Fs` (Standard library, section 2); and the core modules (`Array`, `Json` and the others of the Standard library, section 3). An earlier place hides a later one, with no error, so a module added to a later compiler never breaks a program: `src/array.hex` is `Array` in its package. When a name is not found in such a module, the error says which file the module is and what it hides. A module of a dependency stays under the dependency's name, as in `Slugify.Text`, in whatever folder of that package its file is. A dependency may not have the name of a core module: that is an error that suggests `as`.
+- **There is no `import`.** A module is used by its name, and the name is looked for in four places, in this order: the package's own modules; the names of its `hex.toml`, which are its dependencies, each named by the last part of its name or by `as`, and the names `[modules]` gives (section 13); the modules built into the compiler, such as `Http` and `Fs` (Standard library, section 2); and the core modules (`Array`, `Json` and the others of the Standard library, section 3). An earlier place hides a later one, with no error, so a module added to a later compiler never breaks a program: `src/array.hex` is `Array` in its package. When a name is not found in such a module, the error says which file the module is and what it hides. A module of a dependency stays under the dependency's name, as in `Slugify.Text`, in whatever folder of that package its file is; the one named like the package, `src/slugify.hex` in `slugify`, is the package itself, so its `make` is `Slugify.make` (section 13, D382). A dependency may not have the name of a core module: that is an error that suggests `as`.
 - A package sees its own dependencies only, not those of the packages it depends on.
 - `open` brings `pub` items into scope; inside a block it lasts only for that block. A name it brings is no definition of the module, so a module that opens `Html.Css.Selector` may define a constructor `Small` of its own. Where no type is expected, the module's own definition wins over one from `open`, and a later `open` over an earlier one, as for other names; where a type is expected, that type's constructor is taken (section 7; D331).
 - `include` copies another module's items into the current one.
@@ -765,7 +774,7 @@ pub let main = (args: array<string>): result<unit, appError> => {
 - If `main` returns an `Error`, Hex prints it through `Show` and exits with status 1; if `main` itself panics, the program exits with status 101.
 - Tests live in `.test.hex` files beside the code they test and run with `hex test`; the Standard library, section 7, gives the conventions.
 - `hex.toml` pins the language version, so new editions never silently change old code.
-- **Files read when building** (D326, not built yet): a program can hold the contents of a file, read when it is built, through a function of the standard library that takes a literal path and gives one file, as a `string` or as `Bytes`. The path starts at the package's folder, and one outside it is refused; a file that is not there is a compile error at the call. A change to the file rebuilds what uses it, and `hex publish` puts the file in the archive.
+- **Files read when building** (D326): a program can hold the contents of a file, read when it is built, through a function of the standard library that takes a literal path and gives one file, as a `string` or as `Bytes`. The path starts at the package's folder, and one outside it is refused; a file that is not there is a compile error at the call. A change to the file rebuilds what uses it, and `hex publish` puts the file in the archive.
 
 ### hex.toml
 
@@ -796,6 +805,7 @@ HexHttp = "hex/http"       # when a package of your own is named Http
 ```
 
 - **Names.** The key is the package's name: its name in the registry, or for a folder or a git repository the `name` in its own `hex.toml`; another key is an error that says the right one. In code the package is the module named by the last part of the key with a capital (`acme/slugify` is `Slugify`), or by `as`.
+- **The main module** (D382). The module of a package that is named like the package, `src/slugify.hex` in `acme/slugify`, is the package itself: a program writes `Slugify.make` and `Slugify.t` for what is in it, `@deriving(Slugify)` and `open Slugify` name it, and errors show its types as `Slugify.t`. The package's other modules stay beside it, as `Slugify.Text`; a file comes before a nested module of the main module with the same name. `as` renames all of it: with `as = "Slug"` it is `Slug.make`. A package needs no main module; without one, its name alone is not a module.
 - **`path`** reads a folder as it is now, with the changes that are not committed.
 - **`git`** (D111, D139, D317) reads one commit, of a URL or of a folder on this machine. One of `tag`, `rev` (the full sha of a commit) or `branch` is required. `dir` names the package's folder in the repository, for a repository that holds several; its `path` dependencies stay inside the repository, and its `git` dependencies are URLs. `hex.lock` records the commit and a checksum of its contents (the files, not an archive), so a tag that was moved is an error when the commit has to be downloaded, and a `branch` moves only with `hex update`. A commit is downloaded once into `~/.hex/cache/git`, from the archive of GitHub, GitLab or Codeberg, or with the `git` command for any other host, a private repository or a folder; `hex` keeps no credentials. A package with a git dependency cannot be published to a registry.
 - **Workspaces** (D110, D139). The root `hex.toml` lists the member folders, and is a member too when it has `[package]`. There is one `hex.lock` and one `target/`, in the root, and one version of each package for all members: building one member chooses versions for all of them, and a registry is named in the root only. `hex build`, `hex test` and `hex fmt` run for every member from the root, or for one with `-p <member>` (the binary of a member is written in its folder; the members share the compile cache in the root's `target/`). `{ workspace = true }` takes the member of that name (its `[package].name`), or the line of that name in `[workspace.dependencies]`, and may add `as`; a name that is both is an error in the root. `hex add` in a member writes that member's `hex.toml` and the lock in the root. Members that depend on each other in a circle are an error; types that two members share go in a member of their own.
@@ -892,7 +902,7 @@ Choices made for v0.1, with the main alternative to each.
 | Test discovery | Name prefixes such as test and bench, as in Go | @test decorators |
 | Imports | None; a module is found by its name, in the package, in hex.toml, among the built-in modules, then among the core modules | An import in every file, as in Go and Node |
 | Database choice | In code: the driver opens the database, and its type carries the dialect | A list of drivers or dialects in hex.toml |
-| SQLite engines | SQLite itself in `Sqlite`, and Turso (SQLite written again in Rust, in beta) as `Turso` beside it, for transactions that write at once | Turso under `Sqlite`, or Turso as a package |
+| SQLite engines | SQLite itself in `Sqlite`; Turso (SQLite written again in Rust, in beta) is the package `turso`, for transactions that write at once (D371) | Turso under `Sqlite`, or Turso as a built-in module |
 | Functors | Left out of v0.1 | OCaml-style functors |
 | Polymorphic variants | Left out of v0.1 | ReScript-style #tags |
 | Record extension | Type spread copies fields into a new nominal type; no subtyping | Structural subtyping, as in TypeScript extends |

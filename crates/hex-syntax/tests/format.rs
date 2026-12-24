@@ -430,3 +430,15 @@ fn an_empty_record_keeps_its_form() {
         "let link = Http.href(Search({}))\nlet o: opts = {}\nlet n = render({})\nlet u = {}\n";
     assert_eq!(fmt(text), text);
 }
+
+#[test]
+fn a_template_across_lines_keeps_its_text() {
+    // D325 (T446): `hex fmt` leaves the text of a template string as
+    // written, line breaks, indentation and trailing spaces included, and
+    // a call that takes one stays on its line; the code in `${ }` is
+    // formatted as before.
+    let text = "let page = (name: string) => {\n  let body = `<main>\n  <h1>${String.length(name)   + 1}</h1>  \n</main>`\n  Console.log(`a\n    b`)\n  body\n}\n";
+    let once = fmt(text);
+    insta::assert_snapshot!(once);
+    idempotent("template across lines", &once);
+}

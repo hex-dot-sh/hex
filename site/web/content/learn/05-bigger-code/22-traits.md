@@ -1,6 +1,6 @@
 # Traits
 
-A trait names something a type can do. `Eq`, `Ord`, `Hash` and `Show` are traits, and every type has them without you writing anything.
+A trait names something a type can do. `Eq`, `Ord`, `Hash` and `Show` are traits, and every type but a function has them without you writing anything.
 
 ```hex
 type point = {x: int, y: int}
@@ -116,5 +116,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 `show` is written once and works for a `point` and a `level`. It does not work for a type with no `Describe`, and the error is found when you build.
 
 The compiler decides which `impl` to use while building, so a call costs the same as one to a plain function.
+
+The exact rules are in the reference: [Traits](/reference/8-traits).
 
 Next: built-in traits.

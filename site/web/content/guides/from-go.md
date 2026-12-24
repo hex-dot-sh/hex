@@ -8,7 +8,7 @@ Hex builds one binary. An error is a value that a function returns. A function t
 
 | Go | Hex |
 | --- | --- |
-| `x := 1` | `let mut x = 1` |
+| `x := 1` | `let x = 1`, or `let mut x = 1` when it will change |
 | `const x = 1` | `let x = 1` |
 | `func area(w, h int) int` | `let area = (w: int, h: int): int =>` |
 | `type User struct {Name string}` | `type user = {name: string}` |
@@ -200,7 +200,7 @@ A task cannot change a `let mut` name of the code around it. Without `Shared` th
 
 - No methods and no struct embedding. Functions live in modules, and `->` chains them.
 - No interface values. A trait is chosen while building: see [Traits](/learn/traits).
-- No `recover`. A panic stops its task, and `Task.isolate` turns one into an `Error`.
+- No `defer` and no `recover`. A panic stops its task. `Task.isolate` runs a function and gives a panic inside it back as an `Error`.
 - No `import`. A file is a module, used by its name.
 
 ## What to read

@@ -236,4 +236,6 @@ A root without `[package]` is only the list. `[workspace.dependencies]` in the r
 | `hex fetch --locked` | the same, and fail when `hex.lock` would change |
 | `hex publish --registry <dir>` | write this package to a registry |
 
+The exact rules are in the reference: [hex.toml](/reference/13-programs-and-packages#hextoml).
+
 Next: generics.

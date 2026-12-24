@@ -37,7 +37,7 @@ pub const STDLIB_MODULES: &[&str] = &[
     "Fs", "File", "Path", "Env", "Process", "Time", "Duration", "Console", "Log", "Net", "Dns",
     "Dgram", "Http", "Tls", "Url", "Html", "Attr", "Htmx", "Form", "Json", "Toml", "Mime", "Regex",
     "Compress", "Crypto", "Flag", "Test", "Bench", "Sql", "Task", "Shared", "Channel", "Arena",
-    "SharedMap", "Type", "Fields", "Constructors", "Values", "Symmetry", "Doc",
+    "SharedMap", "Type", "Fields", "Constructors", "Values", "Symmetry", "Doc", "Jwt",
 ];
 
 /// The modules of the standard library that only a test file may name:
@@ -83,6 +83,11 @@ const RENAMED_MODULES: &[(&str, Option<&str>, &str)] = &[
         "List",
         None,
         "there is no `List`; use an array, whose `[first, ...rest]` pattern shares memory",
+    ),
+    (
+        "Turso",
+        None,
+        "`Turso` is a package now: add it with `hex add github.com/hex-dot-sh/turso-replica`",
     ),
 ];
 
@@ -506,6 +511,16 @@ pub struct Resolution {
     /// each file, by file: a missing case of a `switch` names its type
     /// beside it (D331 (2)).
     pub shared_ctor_names: HashMap<u32, HashSet<String>>,
+    /// The uses of a value that an `open` brought, by span, where the
+    /// scope defines its own value of that name further down (or the use
+    /// is inside that definition): the `open`'s path, and the span of the
+    /// own name. An error at such a use names both (T449, WEB12).
+    pub open_before_own: HashMap<Span, (OpenPath, Span)>,
+    /// The bare constructors that are the scope's own where an `open` also
+    /// brings constructors of the name, by span: those, and the path of
+    /// the last such `open`. A type error at such a use names the `open`
+    /// (T449, WEB7, D331 (2) (ii)).
+    pub ctor_shadowed: HashMap<Span, (Vec<DefId>, OpenPath)>,
     /// For completion: the offset in the main file that
     /// [`resolve_program_at`] probes, where the checker notes the expected
     /// type ([`crate::check::Checked::expected_at`]).
@@ -526,6 +541,9 @@ pub enum Derive {
     /// `@deriving(Query.Table)` (T179), on the reflection layer too: the
     /// trait `Table` of `hex/query` (D151, D179).
     Table,
+    /// `@deriving(Http.Contract)` (T425, D330): the trait `Contract` of
+    /// `hex/http`, a record as the contract of routes.
+    Contract,
     /// A derive written in Hex (D329, T406), by the trait it implements:
     /// the blocks of [`Resolution::user_derives`] for that trait.
     User(DefId),
@@ -554,8 +572,15 @@ pub enum Place {
 impl Derive {
     /// The names of the derives that come with Hex, as `@deriving(...)`
     /// writes them: those below, and `Json`, written in Hex (T413).
-    pub const NAMES: [&'static str; 6] =
-        ["From", "Json", "Sql", "Flag", "Http.Route", "Query.Table"];
+    pub const NAMES: [&'static str; 7] = [
+        "From",
+        "Json",
+        "Sql",
+        "Flag",
+        "Http.Route",
+        "Query.Table",
+        "Http.Contract",
+    ];
 
     /// The derive that was written `old` before D151 (`json`), by its name
     /// now.
@@ -579,12 +604,13 @@ impl Derive {
         }
     }
 
-    pub const ALL: [Derive; 5] = [
+    pub const ALL: [Derive; 6] = [
         Derive::From,
         Derive::Sql,
         Derive::Flag,
         Derive::Route,
         Derive::Table,
+        Derive::Contract,
     ];
 
     /// The name it is declared with, and written with in `@deriving(...)`.
@@ -595,6 +621,7 @@ impl Derive {
             Derive::Flag => "Flag",
             Derive::Route => "Http.Route",
             Derive::Table => "Query.Table",
+            Derive::Contract => "Http.Contract",
             // Named by where it is declared and from where it is named:
             // `Resolution::derive_name`, never here.
             Derive::User(_) => "",
@@ -609,6 +636,8 @@ impl Derive {
             Derive::Flag => "flags",
             Derive::Route => "route",
             Derive::Table => "table",
+            // Came after D151: no older spelling.
+            Derive::Contract => "",
             Derive::User(_) => "",
         }
     }
@@ -631,6 +660,7 @@ impl Derive {
             Derive::Flag => FLAG_ATTRIBUTES,
             Derive::Route => crate::reflect::route::ATTRIBUTES,
             Derive::Table => crate::query::table::ATTRIBUTES,
+            Derive::Contract => crate::reflect::contract::ATTRIBUTES,
             // Its attributes are functions of its block (T409).
             Derive::User(_) => &[],
         }
@@ -662,6 +692,7 @@ const _: () = {
     assert!(language_name_in(FLAG_ATTRIBUTES).is_none());
     assert!(language_name_in(crate::reflect::route::ATTRIBUTES).is_none());
     assert!(language_name_in(crate::query::table::ATTRIBUTES).is_none());
+    assert!(language_name_in(crate::reflect::contract::ATTRIBUTES).is_none());
 };
 
 impl Resolution {
@@ -690,6 +721,11 @@ impl Resolution {
                     == Some("Query") =>
             {
                 Some(Derive::Table)
+            }
+            (DefKind::Module, "Contract")
+                if self.file_modules.get(def.file as usize).map(String::as_str) == Some("Http") =>
+            {
+                Some(Derive::Contract)
             }
             _ => self.user_derive_of(id),
         }
@@ -887,6 +923,16 @@ impl Resolution {
         parts.extend(nested.into_iter().rev());
         parts.push(&def.name);
         parts.join(".")
+    }
+
+    /// The module of `file` as its own package names it: `Pool` for the
+    /// `Postgres.Pool` of a dependency, and `Turso` for the main module of
+    /// `turso`, whatever `as` calls it. Empty for the main file.
+    pub fn own_module(&self, file: u32) -> &str {
+        let loaded = self.files.iter().find(|loaded| loaded.id == file);
+        (loaded.and_then(|loaded| loaded.path.last()))
+            .or_else(|| self.file_modules.get(file as usize))
+            .map_or("", |module| module.rsplit('.').next().unwrap_or_default())
     }
 
     pub fn def(&self, id: DefId) -> &Def {
@@ -1182,6 +1228,13 @@ enum FileState {
     Missing,
 }
 
+/// The path of an `open`, as written: `Html.Css.Selector`.
+#[derive(Clone, Debug)]
+pub struct OpenPath {
+    pub span: Span,
+    pub text: String,
+}
+
 /// A name defined further down a file or block, for "defined later" errors.
 struct Later {
     ns: Ns,
@@ -1210,6 +1263,9 @@ struct Scope {
     opened_names: HashMap<DefId, u32>,
     /// How many `open`s this scope has seen.
     opens: u32,
+    /// The path of each `open` here, in order: that of number `n` is at
+    /// `n - 1`.
+    open_paths: Vec<OpenPath>,
     /// An `open` of a stdlib module here brings in names that are not known
     /// until T33.
     opened: bool,
@@ -1583,7 +1639,9 @@ impl<'a> Resolver<'a> {
     /// The constructors a bare `name` could be (D331 (2)): in the innermost
     /// scope that has one, the scope's own definitions, else those of its
     /// last `open`. More than one when two types share the name.
-    fn ctor_candidates(&self, name: &str) -> Vec<DefId> {
+    /// With them, the constructors of the name that an `open` brought and
+    /// the scope's own hide, and the path of the last such `open`.
+    fn ctor_candidates(&self, name: &str) -> (Vec<DefId>, Option<(Vec<DefId>, OpenPath)>) {
         for scope in self.scopes.iter().rev() {
             let mut found: Vec<DefId> = Vec::new();
             for (n, id) in &scope.constructors {
@@ -1598,21 +1656,41 @@ impl<'a> Resolver<'a> {
                 .filter(|id| !scope.opened_names.contains_key(id))
                 .collect();
             if !own.is_empty() {
-                return own;
+                return (own, shadowed_by(scope, &found));
             }
             let last = found.iter().map(|id| scope.opened_names[id]).max();
-            return found
+            let last = found
                 .into_iter()
                 .filter(|id| Some(scope.opened_names[id]) == last)
                 .collect();
+            return (last, None);
         }
-        Vec::new()
+        (Vec::new(), None)
+    }
+
+    /// Where the value `id`, found for a use of `name` at `span`, came from
+    /// an `open` while its scope defines its own `name` below the use, or
+    /// is defining it around the use: the span of the `open`'s path and of
+    /// the own name (T449).
+    fn open_before_own(&self, name: &str, id: DefId, span: Span) -> Option<(OpenPath, Span)> {
+        let scope = (self.scopes.iter().rev())
+            .find(|scope| scope.values.iter().any(|(n, i)| n == name && *i == id))?;
+        let seq = *scope.opened_names.get(&id)?;
+        let open = scope.open_paths.get(seq as usize - 1)?.clone();
+        let own = scope.later.iter().find(|l| {
+            let inside = l.item.start <= span.start && span.end <= l.item.end;
+            l.ns == Ns::Value && l.name == name && (l.span.start > span.start || inside)
+        })?;
+        Some((open, own.span))
     }
 
     /// Resolves a use of `name`, or reports why it cannot be found.
     fn use_name(&mut self, ns: Ns, name: &str, span: Span) {
         if ns == Ns::Constructor {
-            let candidates = self.ctor_candidates(name);
+            let (candidates, shadowed) = self.ctor_candidates(name);
+            if let Some(shadowed) = shadowed {
+                self.res.ctor_shadowed.insert(span, shadowed);
+            }
             match candidates.as_slice() {
                 [] => {
                     // Not visible here, or defined further down: an error
@@ -1640,6 +1718,11 @@ impl<'a> Resolver<'a> {
             Some(id) => {
                 if let Some(diagnostic) = self.test_item(id, ns, name, span) {
                     return self.report(diagnostic);
+                }
+                if ns == Ns::Value {
+                    if let Some(found) = self.open_before_own(name, id, span) {
+                        self.res.open_before_own.insert(span, found);
+                    }
                 }
                 self.res.uses.insert(span, id);
             }
@@ -1882,14 +1965,14 @@ impl<'a> Resolver<'a> {
         }
         let prefix = self.package_prefix();
         if let Some(prefix) = &prefix {
-            if first != prefix {
-                let mut nested = Vec::with_capacity(path.len() + 1);
-                nested.push(prefix.clone());
-                nested.extend(path.iter().cloned());
-                let state = self.file_module(&nested, at);
-                if !matches!(state, FileState::Missing) {
-                    return state;
-                }
+            // A module of the package named like the package is found here
+            // too: `Turso` in the other files of `turso` (D382).
+            let mut nested = Vec::with_capacity(path.len() + 1);
+            nested.push(prefix.clone());
+            nested.extend(path.iter().cloned());
+            let state = self.file_module(&nested, at);
+            if !matches!(state, FileState::Missing) {
+                return state;
             }
         }
         // What is left is the stdlib, by its usual name: neither the name
@@ -1907,9 +1990,34 @@ impl<'a> Resolver<'a> {
         self.file_module(path, at)
     }
 
+    /// The main module of the dependency that `name` names here: the one
+    /// named like its package, whose items are the package's own (D382).
+    fn main_module(&mut self, name: &Name) -> Option<DefId> {
+        let importer = self.package_of(self.file);
+        let mounted =
+            (self.loader.dependency(importer, &name.text)).unwrap_or_else(|| name.text.clone());
+        let main = self.loader.main_module(&mounted)?;
+        match self.file_module(&[mounted, main], name.span) {
+            FileState::Done(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The module at `path` as code names it. The main module of a
+    /// dependency is the package: `Turso.t`, not `Turso.Turso.t` (D382).
+    fn shown_path(&mut self, path: &[String]) -> String {
+        match path {
+            [mounted, name] if self.loader.main_module(mounted).as_ref() == Some(name) => {
+                mounted.clone()
+            }
+            _ => path.join("."),
+        }
+    }
+
     /// The file module that `segments` starts with, and how many segments
-    /// name it: one for a module of the package, two for a module of a
-    /// dependency, which is under the dependency's name.
+    /// name it: one for a module of the package or the main module of a
+    /// dependency, two for another module of a dependency, which is under
+    /// the dependency's name.
     fn root_module(&mut self, segments: &[Name]) -> Option<(DefId, usize)> {
         let (first, mut rest) = segments.split_first()?;
         let mut path = vec![first.text.clone()];
@@ -1923,6 +2031,9 @@ impl<'a> Resolver<'a> {
                         self.note_package(first);
                     }
                     let Some((next, more)) = rest.split_first() else {
+                        if let Some(id) = self.main_module(first) {
+                            return Some((id, 1));
+                        }
                         let text = path.join(".");
                         self.report(
                             Diagnostic::error(format!("`{text}` is a package of modules"), at)
@@ -1961,6 +2072,10 @@ impl<'a> Resolver<'a> {
                     if let Some(diagnostic) = found {
                         self.report(diagnostic);
                         return None;
+                    }
+                    // Not a file of the package: a module in its main one.
+                    if let Some(id) = self.main_module(first) {
+                        return Some((id, 1));
                     }
                     let text = path.join(".");
                     let name = &path[path.len() - 1];
@@ -2248,7 +2363,7 @@ impl<'a> Resolver<'a> {
                 self.report(diagnostic);
                 return None;
             }
-            if matches!(built_in, Some("Postgres" | "Sqlite" | "Turso")) && text == "Driver" {
+            if matches!(built_in, Some("Postgres" | "Sqlite")) && text == "Driver" {
                 // The fix drops `.Driver`.
                 let start = path.last().map_or(name.span.start, |m| m.span.end);
                 let diagnostic = diagnostic
@@ -2549,7 +2664,8 @@ impl<'a> Resolver<'a> {
         let file = SourceFile::with_base(file_name.clone(), text, self.next_base);
         self.next_base = file.full_span().end + 1;
         self.res.file_names.push(file_name);
-        self.res.file_modules.push(path.join("."));
+        let shown = self.shown_path(path);
+        self.res.file_modules.push(shown.clone());
         let package = if stdlib {
             STDLIB_PACKAGE
         } else {
@@ -2592,7 +2708,7 @@ impl<'a> Resolver<'a> {
             let test_file = SourceFile::with_base(name.clone(), text, self.next_base);
             self.next_base = test_file.full_span().end + 1;
             self.res.file_names.push(name);
-            self.res.file_modules.push(path.join("."));
+            self.res.file_modules.push(shown.clone());
             // Its module's package: every file id has one.
             self.res.file_packages.push(package);
             self.test_files.push((test_file.full_span(), test_id));
@@ -2805,13 +2921,13 @@ impl<'a> Resolver<'a> {
         let Some(start) = self.stack.iter().position(|(p, _)| p == path) else {
             return;
         };
-        let chain: Vec<(String, Option<Span>)> = self.stack[start..]
-            .iter()
-            .map(|(p, span)| (p.join("."), *span))
+        let chain: Vec<(Vec<String>, Option<Span>)> = self.stack[start..].to_vec();
+        let chain: Vec<(String, Option<Span>)> = (chain.iter())
+            .map(|(p, span)| (self.shown_path(p), *span))
             .collect();
         let names: Vec<String> = chain.iter().map(|(n, _)| format!("`{n}`")).collect();
         let current = &chain.last().expect("the current file").0;
-        let target = path.join(".");
+        let target = self.shown_path(path);
         if chain.len() == 1 {
             let file = &self.res.file_names[self.file as usize];
             self.report(
@@ -3714,6 +3830,7 @@ impl<'a> Resolver<'a> {
             Some(id) => id,
             None => match self.rooted(std::slice::from_ref(&name.text), name.span) {
                 FileState::Done(id) | FileState::Loading(id) => id,
+                FileState::Dir if self.main_module(name).is_some() => self.main_module(name)?,
                 FileState::Dir => {
                     let text = &name.text;
                     self.report(
@@ -3738,8 +3855,8 @@ impl<'a> Resolver<'a> {
                     );
                     let help = match closest(text, candidates) {
                         Some(c) => format!("did you mean `{c}`?"),
-                        None => "the derives are `From`, `Json`, `Sql`, `Flag`, `Http.Route` and \
-                             `Query.Table` (§8)"
+                        None => "the derives are `From`, `Json`, `Sql`, `Flag`, `Http.Route`, \
+                             `Query.Table` and `Http.Contract` (§8)"
                             .to_string(),
                     };
                     self.report(
@@ -3891,7 +4008,7 @@ impl<'a> Resolver<'a> {
         for (id, derive, at) in self.res.derives(&item.decorators) {
             let (to, from) = match derive {
                 Derive::Sql => ("ToSql", "FromSql"),
-                Derive::Table => {
+                Derive::Table | Derive::Contract => {
                     self.layer_names(item, type_item, derive, id, at);
                     continue;
                 }
@@ -4046,6 +4163,13 @@ impl<'a> Resolver<'a> {
         let seq = {
             let scope = self.scope();
             scope.opens += 1;
+            scope.open_paths.push(OpenPath {
+                span: path.span,
+                text: (path.segments.iter())
+                    .map(|s| s.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("."),
+            });
             scope.opens
         };
         for ns in [Ns::Value, Ns::Type, Ns::Constructor, Ns::Module] {
@@ -5001,6 +5125,17 @@ fn closes_function(file: &SourceFile, from: u32, to: u32) -> bool {
 }
 
 /// Whether `binding` binds a function, as in `let f = x => ...`.
+/// The constructors among `found` that an `open` of `scope` brought, and
+/// the path of the last such `open`, when there are any (T449).
+fn shadowed_by(scope: &Scope, found: &[DefId]) -> Option<(Vec<DefId>, OpenPath)> {
+    let opened: Vec<DefId> = (found.iter().copied())
+        .filter(|id| scope.opened_names.contains_key(id))
+        .collect();
+    let last = opened.iter().map(|id| scope.opened_names[id]).max()?;
+    let path = scope.open_paths.get(last as usize - 1)?.clone();
+    Some((opened, path))
+}
+
 fn is_function(binding: &Let) -> bool {
     matches!(binding.value.kind, ExprKind::Function(_))
 }

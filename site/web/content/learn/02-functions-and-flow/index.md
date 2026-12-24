@@ -1,3 +1,3 @@
 # Functions and flow
 
-Functions, the pipe, choices and loops.
+Choices and loops, functions, and the pipe.

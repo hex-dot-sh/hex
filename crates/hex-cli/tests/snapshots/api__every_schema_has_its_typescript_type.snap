@@ -1,0 +1,23 @@
+---
+source: crates/hex-cli/tests/api.rs
+expression: types
+---
+// The client of the route contract `Shapes.api` of `p` 0.1.0,
+// written by `hex api ts`. Run the command again rather than edit it.
+
+export type Shapes = {
+  maybe?: number;
+  counts: Record<string, number>;
+  raw: unknown;
+  kinds: Kind[];
+  nested: Array<Kind | null>;
+  "two words": boolean;
+  big: string;
+  small: 1 | 2;
+};
+
+export type Kind =
+  | { tag: "Circle"; value: number }
+  | { tag: "Pair"; value: [number, string] }
+  | { tag: "Box"; value: { w: number; h: number } }
+  | "Empty";

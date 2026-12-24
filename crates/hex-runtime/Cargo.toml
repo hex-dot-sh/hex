@@ -46,11 +46,6 @@ jiff-tzdb = "1"
 # `Sqlite` (T226, D136 point 7, D147): SQLite itself, built with the
 # runtime. A program that does not call it does not hold it.
 rusqlite = { version = "0.42", features = ["bundled"] }
-# `Turso` (T247, D198): Turso, SQLite written again in Rust, for writes
-# that run at once (MVCC, `BEGIN CONCURRENT`). Without its default
-# features (mimalloc, fts); like SQLite, a program that does not name
-# `Turso` calls none of it.
-turso = { version = "=0.8.4", default-features = false }
 # `Regex` (T157, D107): JS patterns, translated and run in linear time.
 regex = "1.13"
 # One-byte `String.indexOf` and `includes` (T260): already here through

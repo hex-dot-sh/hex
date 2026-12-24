@@ -115,4 +115,6 @@ A panic in Rust becomes a panic in Hex: it stops the task, as the lesson on pani
 
 Async Rust is not called directly. Wrap it in a `blocking` export.
 
+The exact rules are in the reference: [Native code from Rust](/reference/13-programs-and-packages#native-code-from-rust).
+
 Next: tools.

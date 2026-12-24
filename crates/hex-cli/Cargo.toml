@@ -15,7 +15,7 @@ hex-codegen = { path = "../hex-codegen" }
 hex-lsp = { path = "../hex-lsp" }
 # Reads the symbols of a profiled binary (T139); already in the tree
 # through Cranelift.
-object = { version = "0.40", default-features = false, features = ["read_core", "elf", "macho", "std"] }
+object = { version = "0.40", default-features = false, features = ["read_core", "archive", "elf", "macho", "std"] }
 # Lets `hex prof` outlive a Ctrl-C meant for the program it profiles.
 libc = "0.2.191"
 # `snapshot.json` of `hex db` (T183); already in the tree through
@@ -38,6 +38,10 @@ insta.workspace = true
 # data only: none of it goes into `hex`.
 toml-test-data = "2.14"
 serde_json = "1"
+# Checking the document of `hex api openapi` against the official OpenAPI
+# 3.1 schema in `tests/testdata/openapi-3.1/` (T427, D347 (3)); no
+# resolver of its own, as the schemas it needs are given to it.
+jsonschema = { version = "0.66", default-features = false }
 # Reading what `Http.serve(app, ~compress=true)` sends (T159): the crates
 # the runtime compresses with.
 flate2 = "1.1"

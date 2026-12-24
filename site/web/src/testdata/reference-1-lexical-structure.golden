@@ -4,9 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>1. Lexical structure (Language reference) | Hex</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..800,0..100,0..1;1,9..144,300..800,0..100,0..1&amp;family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&amp;family=Geist:wght@200..600&amp;family=Geist+Mono:wght@300..600&amp;display=swap">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/aurelle.css">
 <script src="/search.js" defer>
 </script>
@@ -16,7 +14,16 @@
 <body>
 <header class="au-header">
 <nav class="au-nav" aria-label="Site">
-<a class="au-nav__brand" href="/">Hex</a>
+<a class="au-nav__brand" href="/">
+<svg class="mark" viewBox="0 0 64 64" width="20" height="20" fill="currentColor" aria-hidden="true">
+<path transform="rotate(0 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/>
+<path transform="rotate(60 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/>
+<path transform="rotate(120 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/>
+<path transform="rotate(180 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/>
+<path transform="rotate(240 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/>
+<path transform="rotate(300 32 32)" d="M30.8 31.2C30.4 24.5 26.6 17.5 26.6 12.2A5.4 5.4 0 0 1 37.4 12.2C37.4 17.5 33.6 24.5 33.2 31.2Z"/>
+<circle cx="32" cy="32" r="2.6"/>
+</svg>hex</a>
 <a class="au-nav__link" href="/learn">Learn</a>
 <a class="au-nav__link" href="/reference" aria-current="page">Language</a>
 <a class="au-nav__link" href="/std">Library</a>

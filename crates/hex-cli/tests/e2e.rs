@@ -13701,6 +13701,7 @@ impl Origin {
                     header("x-a"),
                     String::from_utf8_lossy(&body)
                 )),
+                "/connection" => ok(&header("connection")),
                 "/count" => ok(&connections
                     .load(std::sync::atomic::Ordering::SeqCst)
                     .to_string()),
@@ -14008,6 +14009,39 @@ Http.fetch: 'GET /x' is not a valid HTTP method
     );
     assert_eq!(run.status, 0, "{}", run.stderr);
     assert!(origin.connections() >= 6);
+}
+
+#[test]
+fn fetch_with_connection_close_opens_a_new_connection() {
+    // `connection: close` on a request is sent, and its connection is not
+    // kept, as Node's `fetch` does: the next request opens a new one, even
+    // to a server that keeps it open (as a proxy that carries TCP may).
+    let origin = Origin::start();
+    let run = run(
+        "fetchclose",
+        r#"let text = (r: result<Http.response, Http.httpError>): string =>
+  switch r {
+  | Ok(res) => res->Http.Response.text
+  | Error(e) => `error ${e}`
+  }
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let base = `http://127.0.0.1:${args->Array.unsafeGet(0)}`
+  let close = [("Connection", "close")]
+  Console.log(text(Http.fetch(`${base}/connection`, ~headers=close)))
+  Console.log(text(Http.fetch(`${base}/count`, ~headers=close)))
+  Console.log(text(Http.fetch(`${base}/count`, ~method="POST", ~body=Http.Text("x"), ~headers=close)))
+  Console.log(text(Http.fetch(`${base}/count`)))
+  Console.log(text(Http.fetch(`${base}/count`)))
+  Console.log(text(Http.fetch(`${base}/connection`, ~headers=[("connection", "keep-alive")])))
+  Console.log(text(Http.fetch(`${base}/count`)))
+  Ok()
+}
+"#,
+        &[&origin.port.to_string()],
+    );
+    assert_eq!(run.stdout, "close\n2\n3\n4\n4\n-\n4\n", "{}", run.stderr);
+    assert_eq!(run.status, 0, "{}", run.stderr);
 }
 
 #[test]
@@ -19339,6 +19373,38 @@ fn cross_builds_for_every_target() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn tail_calls_return_many_parts() {
+    // D376: records and variants of up to four fields of each kind come back
+    // through deep tail calls as they were made. On x86-64 some of the
+    // fields travel in XMM registers.
+    let dir = workdir("manyparts");
+    let source = include_str!("many_parts.hex");
+    let want = include_str!("many_parts.out");
+    std::fs::write(dir.join("main.hex"), source).unwrap();
+    let built = hex_build_with(&dir, Path::new("main.hex"), &[]);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let ran = Command::new(dir.join("main"))
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert_eq!(text(&ran), (want.to_string(), String::new()));
+    if std::env::var_os("HEX_TEST_CROSS").is_some() {
+        for target in ["x86_64-linux", "x86_64-macos"] {
+            let cross = Command::new(env!("CARGO_BIN_EXE_hex"))
+                .args(["build", "--release", "--target", target, "main.hex"])
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(cross.status.success(), "{target}: {}", text(&cross).1);
+            if let Some(ran) = run_cross(&dir, "main", target, &[]) {
+                assert_eq!(text(&ran).0, want, "{target}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The sections of debug info in the program at `path`: `.debug_info` and
 /// the like in ELF, `__debug_info` in Mach-O.
 fn debug_sections(path: &Path) -> Vec<String> {
@@ -21059,6 +21125,142 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 "#,
         &[],
+    );
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+/// The first line of `out` with `text`, read as it comes, or a panic when
+/// it has not come in time.
+fn line_with(out: impl std::io::Read + Send + 'static, text: &'static str) {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            if line == text {
+                let _ = sender.send(());
+            }
+        }
+    });
+    receiver
+        .recv_timeout(Duration::from_secs(20))
+        .unwrap_or_else(|_| panic!("`{text}` was not written while the program ran"));
+}
+
+#[test]
+fn console_log_to_a_pipe_shows_while_the_program_runs() {
+    // D380: a worker without a server, and the handler of a server, print
+    // less than the buffer holds and go on running.
+    let dir = workdir("logworker");
+    let file = dir.join("logworker.hex");
+    let source = "pub let main = (_args: array<string>): result<unit, string> => {\n  \
+         Console.log(\"first\")\n  Task.sleep(~ms=500)\n  Console.log(\"job\")\n  \
+         Task.sleep(~ms=60000)\n  Ok()\n}\n";
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut child = Command::new(dir.join("logworker"))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = child.stdout.take().unwrap();
+    let seen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| line_with(out, "job")));
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    seen.unwrap();
+
+    let dir = workdir("logserver");
+    let file = dir.join("logserver.hex");
+    let port = free_port();
+    let source = "pub let main = (_args: array<string>): result<unit, Http.httpError> => {\n  \
+         let app: Http.router<string> = Http.router()->Http.get(\"/\", _ => {\n    \
+         Console.log(\"asked\")\n    Ok(Http.text(\"ok\"))\n  })\n  \
+         Http.serve(app, ~port=PORT)\n}\n"
+        .replace("PORT", &port.to_string());
+    std::fs::write(&file, source).unwrap();
+    let built = hex_build(&dir, &file);
+    assert!(built.status.success(), "{}", text(&built).1);
+    let mut child = Command::new(dir.join("logserver"))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = child.stdout.take().unwrap();
+    let seen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let start = Instant::now();
+        let mut stream = loop {
+            match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(stream) => break stream,
+                Err(e) => assert!(start.elapsed() < Duration::from_secs(30), "{e}"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        use std::io::Write;
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nhost: a\r\n\r\n")
+            .unwrap();
+        line_with(out, "asked");
+    }));
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    seen.unwrap();
+}
+
+#[test]
+fn jwt_next_to_records_with_its_fields() {
+    // D370: records in another file of the program, with the fields of a
+    // private record of `Jwt`, or of a key pair or an RSA key, do not make
+    // the module ambiguous (§7).
+    let dir = test_package(
+        "jwtfields",
+        &[
+            (
+                "src/Store.hex",
+                r#"type named = {kid: string, key: string}
+type maybe = {kid: option<string>, key: int}
+type pair = {publicKey: string, privateKey: string}
+type parts = {n: bytes, e: bytes}
+
+pub let kid = (): string => {
+  let mine: named = {kid: "a", key: "b"}
+  let other: maybe = {kid: Some(mine.kid), key: 1}
+  let texts: pair = {publicKey: mine.key, privateKey: "q"}
+  let rsa: parts = {n: Bytes.alloc(1), e: Bytes.alloc(other.key)}
+  `${mine.kid}${texts.publicKey}${Bytes.length(rsa.n)}`
+}
+"#,
+            ),
+            (
+                "src/main.hex",
+                r#"pub let main = (_args: array<string>): result<unit, string> => {
+  let kid = Store.kid()
+  let made = Crypto.P256.keyPair()
+  let keys = Jwt.keySet([(kid, Jwt.VerifyEs256(made.publicKey))])
+  let text = Json.print(Jwt.keySetToJson(keys))
+  Console.log(`${kid} ${Jwt.parseKeySet(text)->Result.isOk}`)
+  Ok()
+}
+"#,
+            ),
+        ],
+    );
+    let run = run_file(&dir, &dir.join("src/main.hex"), &[]);
+    assert_eq!(run.status, 0, "{}", run.stderr);
+    assert_eq!(run.stdout, "ab1 true\n");
+}
+
+#[test]
+fn jwt_like_node() {
+    // D370 (stdlib §6): `Jwt` reads the keys and the tokens Node's `crypto`
+    // made (`tests/jwt_cases.gen.js` wrote `tests/jwt_cases.node`), and
+    // refuses tokens with another algorithm, key, time, issuer, audience
+    // or form.
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/jwt_cases.node");
+    let run = run(
+        "jwtnode",
+        include_str!("jwt_cases.hex"),
+        &[cases.to_str().unwrap()],
     );
     assert_eq!(run.status, 0, "{}", run.stderr);
     insta::assert_snapshot!(run.stdout);
@@ -25834,4 +26036,446 @@ let testTheFormMarksEachWrongField = () => {
     );
     assert_eq!(run.stderr, "");
     assert_eq!(run.status, 0, "{}", run.stdout);
+}
+
+#[test]
+fn files_read_when_building() {
+    // D326, D346, T447: `Fs.embedText` and `Fs.embedBytes` put a file of
+    // the package in the program, as a string and as bytes (any bytes),
+    // from the folder of `hex.toml` whatever folder the call is in; a file
+    // built alone reads from its own folder. A changed file is in the next
+    // build, which compiles no function again (D69); `hex test` reads them
+    // too.
+    let dir = test_package(
+        "embed",
+        &[
+            (
+                "src/main.hex",
+                "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+                 Console.log(Pages.home)\n  \
+                 let logo = Fs.embedBytes(\"assets/logo.bin\")\n  \
+                 Console.log(`${Bytes.length(logo)} ${Bytes.toHex(logo)}`)\n  \
+                 Ok()\n}\n",
+            ),
+            (
+                "src/web/pages.hex",
+                "pub let home = Fs.embedText(`content/home.md`)\n",
+            ),
+            (
+                "src/pages.test.hex",
+                "let testHome = () => {\n  \
+                 Test.equal(Pages.home, \"# Home\\n\\nlines kept\\n\")\n  Ok()\n}\n",
+            ),
+            ("content/home.md", "# Home\n\nlines kept\n"),
+        ],
+    );
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("assets/logo.bin"), [0x89u8, 0, 0xff, b'P']).unwrap();
+    let build = || {
+        let built = build_command()
+            .current_dir(&dir)
+            .env("HEX_BUILD_STATS", "1")
+            .output()
+            .unwrap();
+        let (stdout, stderr) = text(&built);
+        assert!(built.status.success(), "{stdout}{stderr}");
+        let ran = Command::new(dir.join("embed"))
+            .env("HEX_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        let (stdout, ran_err) = text(&ran);
+        assert!(ran.status.success(), "{stdout}{ran_err}");
+        (stdout, stderr)
+    };
+    let (first, _) = build();
+    assert_eq!(first, "# Home\n\nlines kept\n\n4 8900ff50\n");
+    std::fs::write(dir.join("content/home.md"), "# Changed\n").unwrap();
+    let (second, stats) = build();
+    assert_eq!(second, "# Changed\n\n4 8900ff50\n");
+    if !release() {
+        assert!(stats.contains("embed: 0 functions compiled"), "{stats}");
+    }
+    std::fs::write(dir.join("content/home.md"), "# Home\n\nlines kept\n").unwrap();
+    let tested = hex_test_dir(&dir, &[]);
+    assert_eq!(tested.status, 0, "{}{}", tested.stdout, tested.stderr);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // A file in no package reads beside itself.
+    let run = {
+        let dir = workdir("embed-alone");
+        std::fs::write(dir.join("note.txt"), "beside").unwrap();
+        let file = dir.join("alone.hex");
+        std::fs::write(
+            &file,
+            "pub let main = (_args: array<string>): result<unit, Error.t> => {\n  \
+             Console.log(Fs.embedText(\"note.txt\"))\n  Ok()\n}\n",
+        )
+        .unwrap();
+        run_file(&dir, &file, &[])
+    };
+    assert_eq!(run.stdout, "beside\n");
+}
+
+#[test]
+fn files_read_when_building_that_cannot_be() {
+    // T447: a file that is not there, a folder, text that is not UTF-8, a
+    // file over 16 MiB and a symlink out of the package are errors at the
+    // call, with what to do.
+    let dir = test_package(
+        "embed-errors",
+        &[(
+            "src/main.hex",
+            "let missing = Fs.embedText(\"content/nope.md\")\n\
+             let folder = Fs.embedBytes(\"content\")\n\
+             let binary = Fs.embedText(\"content/b.bin\")\n\
+             let big = Fs.embedBytes(\"content/big.bin\")\n\
+             let outside = Fs.embedText(\"content/link.txt\")\n\
+             pub let main = (_args: array<string>): result<unit, Error.t> => Ok()\n",
+        )],
+    );
+    std::fs::create_dir_all(dir.join("content")).unwrap();
+    std::fs::write(dir.join("content/b.bin"), [0xffu8, 0xfe]).unwrap();
+    let big = std::fs::File::create(dir.join("content/big.bin")).unwrap();
+    big.set_len((16 << 20) + 1).unwrap();
+    let elsewhere = workdir("embed-elsewhere");
+    std::fs::write(elsewhere.join("secret.txt"), "secret").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(elsewhere.join("secret.txt"), dir.join("content/link.txt")).unwrap();
+    let built = build_command().current_dir(&dir).output().unwrap();
+    assert_eq!(built.status.code(), Some(1));
+    let (_, stderr) = text(&built);
+    let folder = dir.canonicalize().unwrap();
+    let stderr = stderr.replace(&folder.display().to_string(), "<package>");
+    insta::assert_snapshot!(stderr);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&elsewhere);
+}
+
+#[test]
+fn contracts_answer_their_routes() {
+    // D330, T425: `Http.contract(handlers)` answers the routes of a
+    // contract with JSON: 200, or for an answer that is a `result`, 422 for
+    // `Error`; a handler's own `Error` goes to `~onError`; a body that does
+    // not read is 400, or 415 for another media type; another method is
+    // still 405, and the other routes go on to `Http.routes`. Without it,
+    // the `switch` of `Http.routes` hands them to `Http.Contract.handle`.
+    let run = run(
+        "contracts",
+        r#"@deriving(Json, Http.Schema)
+type user = {id: int, name: string}
+@deriving(Json, Http.Schema)
+type todoInput = {title: string}
+@deriving(Json, Http.Schema)
+type todo = {title: string}
+@deriving(Json, Http.Schema)
+type rejected = TitleEmpty
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.get("/") Home
+
+@deriving(Http.Contract)
+@routes(route)
+type api = {
+  user: user,
+  addTodo: todoInput => result<todo, rejected>,
+}
+
+let handlers: apiHandlers<string> = {
+  user: (_req, {id}) => if id == 0 { Error("no user 0") } else { Ok({id, name: "Ana"}) },
+  addTodo: (_req, input) => Ok(if input.title == "" { Error(TitleEmpty) } else { { let t: todo = {title: input.title}
+    Ok(t) } }),
+}
+
+let pages = (req: Http.request, r: route) =>
+  switch r {
+  | Home => Ok(Http.text("home"))
+  | User(_) | AddTodo => Http.Contract.handle(handlers, req, r)
+  }
+
+let app = Http.router(~onError=(e: string) => Http.text(e, ~status=500))->Http.contract(handlers)->Http.routes(pages)
+
+// Without `Http.contract`, the `switch` passes the routes with a contract
+// on to `Http.Contract.handle`.
+let handled = Http.router(~onError=(e: string) => Http.text(e, ~status=500))->Http.routes(pages)
+
+let show = (label: string, res: Http.response) =>
+  Console.log(`${label}: ${res.status} ${res->Http.Response.text}`)
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let json = [("content-type", "application/json")]
+  show("home", Http.test(app, Http.Request.get("/")))
+  show("user", Http.test(app, Http.Request.get("/users/7")))
+  show("user0", Http.test(app, Http.Request.get("/users/0")))
+  show("add", Http.test(app, Http.Request.post("/todos", ~body="{\"title\":\"Milk\"}", ~headers=json)))
+  show("empty", Http.test(app, Http.Request.post("/todos", ~body="{\"title\":\"\"}", ~headers=json)))
+  show("bad", Http.test(app, Http.Request.post("/todos", ~body="{\"title\":1}", ~headers=json)))
+  show("type", Http.test(app, Http.Request.post("/todos", ~body="x")))
+  show("405", Http.test(app, Http.Request.post("/users/7")))
+  show("handled", Http.test(handled, Http.Request.get("/users/3")))
+  show("handled", Http.test(handled, Http.Request.post("/todos", ~body="{\"title\":\"\"}", ~headers=json)))
+  show("handled", Http.test(handled, Http.Request.get("/")))
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "home: 200 home\n\
+         user: 200 {\"id\":7,\"name\":\"Ana\"}\n\
+         user0: 500 no user 0\n\
+         add: 200 {\"title\":\"Milk\"}\n\
+         empty: 422 \"TitleEmpty\"\n\
+         bad: 400 JsonBody(expected string at $.title, found number)\n\
+         type: 415 UnsupportedMediaType(\"\")\n\
+         405: 405 method not allowed\n\
+         handled: 200 {\"id\":3,\"name\":\"Ana\"}\n\
+         handled: 422 \"TitleEmpty\"\n\
+         handled: 200 home\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+#[test]
+fn clients_read_the_answers_of_their_contract() {
+    // D330, T426: `Http.client` gives the `client` of a contract: each
+    // route is a function over `Http.fetch`, from its parameters, then its
+    // body as JSON, to the answer: `Decode` for a body that does not read,
+    // `Status` for another status, and for an answer that is a `result`, a
+    // 422 is `Ok(Error(...))`.
+    let run = run(
+        "clients",
+        r#"@deriving(Json, Http.Schema)
+type user = {id: int, name: string}
+@deriving(Json, Http.Schema)
+type todoInput = {title: string}
+@deriving(Json, Http.Schema)
+type todo = {title: string}
+@deriving(Json, Http.Schema)
+type rejected = TitleEmpty
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.get("/") Home
+
+@deriving(Http.Contract)
+@routes(route)
+type api = {
+  user: user,
+  addTodo: todoInput => result<todo, rejected>,
+}
+
+let api: apiClient = Http.client("http://api.test/")
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let routes = [
+    ("http://api.test/users/7", Http.text("{\"id\":7,\"name\":\"Ana\"}")),
+    ("http://api.test/users/8", Http.text("{\"id\":\"x\"}")),
+    ("http://api.test/users/9", Http.text("gone", ~status=404)),
+    ("http://api.test/todos", Http.text("\"TitleEmpty\"", ~status=422)),
+  ]
+  let (got, sent) = Http.withMock(routes, () => {
+    Console.log(`${api.user({id: 7})}`)
+    Console.log(`${api.user({id: 8})}`)
+    Console.log(`${api.user({id: 9})}`)
+    Console.log(`${api.addTodo({title: ""})}`)
+    1
+  })
+  Console.log(`${got}`)
+  for s in sent {
+    Console.log(`${s.method} ${s.url} ${Bytes.toString(s.body)}`)
+  }
+  Ok()
+}
+"#,
+        &[],
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        "Ok({id: 7, name: \"Ana\"})\n\
+         Error(Decode(expected int at $.id, found string))\n\
+         Error(Status({status: 404, body: \"gone\"}))\n\
+         Ok(Error(TitleEmpty))\n\
+         1\n\
+         GET http://api.test/users/7 Ok(\"\")\n\
+         GET http://api.test/users/8 Ok(\"\")\n\
+         GET http://api.test/users/9 Ok(\"\")\n\
+         POST http://api.test/todos Ok(\"{\\\"title\\\":\\\"\\\"}\")\n"
+    );
+    assert_eq!(run.status, 0);
+}
+
+/// The files of a workspace with a contract shared by a server and its
+/// client (T426).
+const CONTRACT_WORKSPACE: &[(&str, &str)] = &[
+    (
+        "hex.toml",
+        "[workspace]\nmembers = [\"contract\", \"api\", \"web\"]\n",
+    ),
+    (
+        "contract/hex.toml",
+        "[package]\nname = \"contract\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n",
+    ),
+    (
+        "api/hex.toml",
+        "[package]\nname = \"api\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+         [dependencies]\ncontract = { workspace = true }\n",
+    ),
+    (
+        "web/hex.toml",
+        "[package]\nname = \"web\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n\n\
+         [dependencies]\ncontract = { workspace = true }\n",
+    ),
+    (
+        "contract/src/note.hex",
+        r#"@deriving(Json, Http.Schema)
+pub type user = {id: int, name: string}
+@deriving(Json, Http.Schema)
+pub type create = {title: string}
+@deriving(Json, Http.Schema)
+pub type todo = {id: int, title: string}
+@deriving(Json, Http.Schema)
+pub type rejected = TitleEmpty | TitleTooLong(int)
+"#,
+    ),
+    (
+        "contract/src/routes.hex",
+        r#"@deriving(Http.Route)
+pub type t =
+  | @Http.Route.get("/users/:id") User({id: int})
+  | @Http.Route.post("/todos") AddTodo
+  | @Http.Route.put("/todos/:id") Rename({id: int})
+  | @Http.Route.get("/health") Health
+  | @Http.Route.get("/") Home
+"#,
+    ),
+    (
+        "contract/src/api.hex",
+        r#"@deriving(Http.Contract)
+@routes(Routes.t)
+pub type t = {
+  user: Note.user,
+  addTodo: Note.create => result<Note.todo, Note.rejected>,
+  rename: Note.create => Note.todo,
+  health: string,
+}
+"#,
+    ),
+    (
+        "api/src/main.hex",
+        r#"let handlers: Contract.Api.handlers<string> = {
+  user: (_req, {id}) => if id == 0 { Error("no user 0") } else { Ok({id, name: "Ana"}) },
+  addTodo: (_req, input) =>
+    Ok(
+      if input.title == "" {
+        Error(Contract.Note.TitleEmpty)
+      } else if String.length(input.title) > 10 {
+        Error(Contract.Note.TitleTooLong(10))
+      } else {
+        Ok({id: 1, title: input.title})
+      },
+    ),
+  rename: (_req, {id}, input) => Ok({id, title: input.title}),
+  health: _req => Ok("ok"),
+}
+
+let pages = (req: Http.request, r: Contract.Routes.t) =>
+  switch r {
+  | Home => Ok(Http.text("home"))
+  | User(_) | AddTodo | Rename(_) | Health => Http.Contract.handle(handlers, req, r)
+  }
+
+let app =
+  Http.router(~onError=(e: string) => Http.text(e, ~status=500))
+  ->Http.contract(handlers)
+  ->Http.routes(pages)
+
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  let port = args->Array.unsafeGet(0)->Int.parse->Option.getOr(0)
+  Http.serve(app, ~port)->Error.context("serving")?
+  Ok()
+}
+"#,
+    ),
+    (
+        "web/src/main.hex",
+        r#"pub let main = (args: array<string>): result<unit, Error.t> => {
+  let api: Contract.Api.client = Http.client(`http://127.0.0.1:${args->Array.unsafeGet(0)}`)
+  Console.log(`${api.health()}`)
+  Console.log(`${api.user({id: 7})}`)
+  Console.log(`${api.user({id: 0})}`)
+  Console.log(`${api.addTodo({title: "Milk"})}`)
+  Console.log(`${api.addTodo({title: ""})}`)
+  Console.log(`${api.addTodo({title: "a very long title"})}`)
+  Console.log(`${api.rename({id: 3}, {title: "Eggs"})}`)
+  // No one listens on the second port.
+  let away: Contract.Api.client = Http.client(`http://127.0.0.1:${args->Array.unsafeGet(1)}`)
+  switch away.health() {
+  | Error(Http.Transport(_)) => Console.log("transport")
+  | other => Console.log(`${other}`)
+  }
+  Ok()
+}
+"#,
+    ),
+];
+
+#[test]
+fn a_client_calls_a_service_of_its_workspace() {
+    // D330, T426: two programs of one workspace, a server that answers the
+    // routes of a contract with `Http.contract` and a client of it, with
+    // the types of the member `contract`; a server that is not there is
+    // `Transport`.
+    let dir = workdir("contractws");
+    for (name, text) in CONTRACT_WORKSPACE {
+        let file = dir.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    for member in ["api", "web"] {
+        let built = build_command()
+            .current_dir(dir.join(member))
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{member}: {}", text(&built).1);
+    }
+    let port = free_port();
+    let child = Command::new(dir.join("api/api"))
+        .arg(port.to_string())
+        .env("HEX_LEAK_CHECK", "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let server = Served::wait(child, port, dir.join("api"));
+    let away = free_port();
+    let client = Command::new(dir.join("web/web"))
+        .args([port.to_string(), away.to_string()])
+        .env("HEX_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    let (stdout, stderr) = text(&client);
+    let ended = server.stop();
+    assert_eq!(stderr, "");
+    assert_eq!(
+        stdout,
+        "Ok(\"ok\")\n\
+         Ok({id: 7, name: \"Ana\"})\n\
+         Error(Status({status: 500, body: \"no user 0\"}))\n\
+         Ok(Ok({id: 1, title: \"Milk\"}))\n\
+         Ok(Error(TitleEmpty))\n\
+         Ok(Error(TitleTooLong(10)))\n\
+         Ok({id: 3, title: \"Eggs\"})\n\
+         transport\n"
+    );
+    assert_eq!(client.status.code(), Some(0));
+    assert_eq!(ended.stderr, "");
+    let _ = std::fs::remove_dir_all(&dir);
 }

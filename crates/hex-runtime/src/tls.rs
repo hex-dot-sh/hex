@@ -727,7 +727,7 @@ fn fingerprint(der: &[u8]) -> String {
 }
 
 /// What a server answers with: its certificate chain and key.
-pub(crate) struct Context(pub(crate) Arc<ServerConfig>);
+pub struct Context(pub(crate) Arc<ServerConfig>);
 
 unsafe extern "C" fn drop_context(object: *mut Header, mode: u64) {
     release::<Context>(object, mode);

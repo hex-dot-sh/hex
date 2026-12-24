@@ -1,0 +1,45 @@
+---
+source: crates/hex-cli/tests/e2e.rs
+expression: stderr
+---
+error: there is no file `content/nope.md` to read
+ --> ./src/main.hex:1:28
+  |
+1 | let missing = Fs.embedText("content/nope.md")
+  |                            ^^^^^^^^^^^^^^^^^ not found
+  |
+  = help: the path starts at `<package>`, the folder of the package's `hex.toml`; add the file there or correct the path
+
+error: `content` is a folder, not a file
+ --> ./src/main.hex:2:28
+  |
+2 | let folder = Fs.embedBytes("content")
+  |                            ^^^^^^^^^ one file is read, not a folder
+  |
+  = help: name one file in it, as in `Fs.embedBytes("content/index.html")`
+
+error: `content/b.bin` is not UTF-8 text
+ --> ./src/main.hex:3:27
+  |
+3 | let binary = Fs.embedText("content/b.bin")
+  |                           ^^^^^^^^^^^^^^^ `Fs.embedText` reads text
+  |
+  = help: use `Fs.embedBytes("content/b.bin")`, which gives the bytes as they are
+
+error: `content/big.bin` is 17 MiB, over the 16 MiB a file read when building may be
+ --> ./src/main.hex:4:25
+  |
+4 | let big = Fs.embedBytes("content/big.bin")
+  |                         ^^^^^^^^^^^^^^^^^ too big to keep in the program
+  |
+  = help: read it when the program runs instead, with `Fs.readBytes`
+
+error: `content/link.txt` leaves the package's folder
+ --> ./src/main.hex:5:28
+  |
+5 | let outside = Fs.embedText("content/link.txt")
+  |                            ^^^^^^^^^^^^^^^^^^ a symlink on this path goes outside it
+  |
+  = help: a file read when building is in `<package>`, so `hex publish` takes it along; copy the file into the package
+
+hex: could not build `./src/main.hex` (5 errors)

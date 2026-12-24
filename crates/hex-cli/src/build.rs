@@ -367,6 +367,65 @@ fn compile(
     }
 
     let file = SourceFile::new(path.display().to_string(), text);
+    compile_file(
+        path, file, opt, target, &output, &stem, name, mounts, natives, listed,
+    )
+}
+
+/// Builds the program `text`, of a package `name` whose source folder is
+/// `src`, into `dir`, as `hex build` builds `src/main.hex`: for a program
+/// written by a command, such as the one `hex api openapi` runs (T427).
+/// `file_name` names it in messages.
+pub(crate) fn build_source(
+    src: &Path,
+    file_name: &str,
+    text: String,
+    dir: &Path,
+    name: &str,
+    mounts: &Mounts,
+) -> Result<PathBuf, u8> {
+    let path = src.join(file_name);
+    let package_dir = src.parent().unwrap_or(Path::new("."));
+    let natives = crate::native::prepare(package_dir, &mounts.deps, false, Target::host())
+        .map_err(|message| {
+            eprintln!("hex: {message}");
+            FAILED
+        })?;
+    let file = SourceFile::new(path.display().to_string(), text);
+    let output = dir.join(name);
+    compile_file(
+        &path,
+        file,
+        Opt::None,
+        Target::host(),
+        &output,
+        name,
+        Some(name),
+        mounts,
+        &natives,
+        false,
+    )
+    .map(|(binary, _)| binary)
+}
+
+/// The rest of [`compile`], from the text of `path` in `file`.
+#[allow(clippy::too_many_arguments)]
+fn compile_file(
+    path: &Path,
+    file: SourceFile,
+    opt: Opt,
+    target: Target,
+    output: &Path,
+    stem: &str,
+    name: Option<&str>,
+    mounts: &Mounts,
+    natives: &[PathBuf],
+    listed: bool,
+) -> Result<(PathBuf, Vec<String>), u8> {
+    let fail = |message: String| {
+        eprintln!("hex: {message}");
+        FAILED
+    };
     let parsed = parse(&file);
     let root = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let root = if root.as_os_str().is_empty() {
@@ -414,6 +473,12 @@ fn compile(
         .as_ref()
         .map(|(dir, name)| (dir.as_path(), name.as_str()));
     crate::migrations::embed(&mut checked, own, mounts).map_err(fail)?;
+    // The files of `Fs.embedText` and `Fs.embedBytes` (T447).
+    let embedded = crate::embeds::read(&mut checked, &file, &res);
+    if !embedded.is_empty() {
+        let errors = report(&embedded.iter().collect::<Vec<_>>(), &files);
+        return Err(failed(path, errors));
+    }
 
     let lower = match opt {
         Opt::None => hex_codegen::lower,
@@ -439,12 +504,12 @@ fn compile(
         (Some(shared), Some(_)) => shared.as_path(),
         _ => root.unwrap_or(Path::new("")),
     };
-    emit_for(&program, &stem, opt, target, &output, root, natives).map_err(fail)?;
+    emit_for(&program, stem, opt, target, output, root, natives).map_err(fail)?;
     let names = match listed {
         true => program.functions.iter().map(|f| f.name.clone()).collect(),
         false => Vec::new(),
     };
-    Ok((output, names))
+    Ok((output.to_path_buf(), names))
 }
 
 /// The compile cache that the members of a workspace share (T188, D69):

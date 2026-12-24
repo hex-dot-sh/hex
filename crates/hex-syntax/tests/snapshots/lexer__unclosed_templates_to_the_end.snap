@@ -1,0 +1,18 @@
+---
+source: crates/hex-syntax/tests/lexer.rs
+expression: "dump(\"let a = `no end\\nlet b = 1\\n\")"
+---
+1:1       Let              let
+1:5       LowerIdent       a
+1:7       Eq               =
+1:9       Template         `no end
+let b = 1
+3:1       Eof
+
+error: unclosed template string
+ --> test.hex:1:9
+  |
+1 | let a = `no end
+  |         ^ this template string is never closed
+  |
+  = help: close it with a backtick; a template string may span lines, so it ends at the next backtick

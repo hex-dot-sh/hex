@@ -144,4 +144,6 @@ type vector = {x: float, y: float}
 let origin: point = {x: 0.0, y: 0.0}
 ```
 
+The exact rules are in the reference: [Data types](/reference/7-data-types).
+
 Next: variants.

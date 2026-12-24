@@ -98,4 +98,8 @@ Only failures are printed, then one line for the package. The next lessons come 
 | `hex test` | run the tests |
 | `hex fmt` | format the code |
 
+The lesson [Tools](/learn/tools) has all the commands.
+
+The exact rules are in the reference: [Programs and packages](/reference/13-programs-and-packages).
+
 Next: dependencies.

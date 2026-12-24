@@ -69,7 +69,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 Some(4.0)
 ```
 
-A key needs the `Hash` trait. Strings and numbers have it, and so does a type made only of them.
+A key can be of any type but a function: a string, a number, a tuple, a record of your own.
 
 ## Set
 
@@ -112,5 +112,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 ```
 
 `Set.difference` and `Set.isSubsetOf` are there too.
+
+Every function is in the library: [Map](/std/Map) and [Set](/std/Set).
 
 Next: changing data.

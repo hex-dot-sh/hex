@@ -29,14 +29,6 @@ error: `Describe` is not a derive
   |
   = help: write one beside the trait, as `derive Describe for record = { ... }`, or implement it for this type with `impl Describe for ... = { ... }` (§8)
 
-error: `Http` is not a derive
- --> test.hex:6:21
-  |
-6 | @deriving(Describe, Http, Eq, "Json")
-  |                     ^^^^ a module that declares no derive
-  |
-  = help: Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route` and `Query.Table` (§8)
-
 error: `Eq` needs no deriving
  --> test.hex:6:27
   |
@@ -69,13 +61,13 @@ error: `@deriving` needs a derive
    |
    = help: name one, as in `@deriving(Json)`
 
-error: unknown attribute `@Http.get`
+error: `@Http.get` belongs to no derive here
   --> test.hex:12:33
    |
 12 | type e = {@Jsn.key("y") x: int, @Http.get w: int}
-   |                                 ^^^^^^^^^ `Http` is not a derive
+   |                                 ^^^^^^^^^ this type does not derive `Http`
    |
-   = help: Hex derives `From`, `Json`, `Sql`, `Flag`, `Http.Route` and `Query.Table` (§8)
+   = help: add `@deriving(Http)` above the type, or remove the attribute
 
 error: unknown attribute `@Json.key`
   --> test.hex:13:1

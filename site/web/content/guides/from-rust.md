@@ -4,7 +4,7 @@ This page is for people who write Rust. It says what Hex keeps, what it leaves o
 
 ## What you already know
 
-Hex has `let` and `let mut`, `option` and `result`, `?`, enums with data, a `match` that must cover every case, traits, and generics that the compiler copies out for each type. A panic ends the program with status 101.
+Hex has `let` and `let mut`, `option` and `result`, `?`, enums with data, a `match` that must cover every case, traits, and generics that the compiler copies out for each type. A panic stops the task it happens in. In `main`, it ends the program with status 101.
 
 | Rust | Hex |
 | --- | --- |
@@ -25,7 +25,7 @@ Hex has `let` and `let mut`, `option` and `result`, `?`, enums with data, a `mat
 | `async fn`, `.await` | a plain function, a plain call |
 | `tokio::join!(a(), b())` | `Task.both(a, b)` |
 | `Arc<Mutex<T>>` | `Shared` |
-| `mpsc::channel()` | `Channel.bounded(n)` |
+| `mpsc::sync_channel(n)` | `Channel.bounded(n)` |
 | `cargo build`, `cargo test` | `hex build`, `hex test` |
 
 ## No borrowing

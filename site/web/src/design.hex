@@ -11,8 +11,8 @@ let swatches = [
   "ink",
   "ink-secondary",
   "ink-tertiary",
-  "accent",
-  "accent-ink",
+  "ink-quaternary",
+  "stroke-hair",
   "success",
   "info",
   "warning",
@@ -32,7 +32,7 @@ let swatch = (name: string) =>
               height: Html.Css.Px(64),
               borderRadius: Aurelle.Tokens.radiusS,
               backgroundColor: Html.Css.Var(name),
-              boxShadow: "inset 0 0 0 0.5px var(--stroke-hair)",
+              boxShadow: "inset 0 0 0 1px var(--stroke-hair)",
             },
           ),
         ],
@@ -64,38 +64,30 @@ let part = (
     ],
   )
 
-let lines = (all: array<string>): string => `${Array.join(all, "\n")}\n`
+let sample = `// Greets each name it is given, one per line.
+pub let main = (args: array<string>): result<unit, Error.t> => {
+  for name in args {
+    Console.log(\`Hello, \${name}!\`)
+  }
+  Ok()
+}
+`
 
-let sample = lines(
-  [
-    "// Greets each name it is given, one per line.",
-    "pub let main = (args: array<string>): result<unit, Error.t> => {",
-    "  for name in args {",
-    "    Console.log(`Hello, ${name}!`)",
-    "  }",
-    "  Ok()",
-    "}",
-  ],
-)
+let prose = `## Long text
 
-let prose = lines(
-  [
-    "## Long text",
-    "",
-    "Text from **Markdown** keeps its look without classes: a [link](/docs),",
-    "`inline code`, and lists.",
-    "",
-    "- One thing",
-    "- Another",
-    "",
-    "> A quote, set apart with a gold rule.",
-    "",
-    "| Name | Kind |",
-    "| --- | --- |",
-    "| `Array.map` | let |",
-    "| `option` | type |",
-  ],
-)
+Text from **Markdown** keeps its look without classes: a [link](/docs),
+\`inline code\`, and lists.
+
+- One thing
+- Another
+
+> A quote, set apart with a black rule.
+
+| Name | Kind |
+| --- | --- |
+| \`Array.map\` | let |
+| \`option\` | type |
+`
 
 pub let page = () =>
   Frame.page(
@@ -109,7 +101,7 @@ pub let page = () =>
           Aurelle.Text.lead(
             [
               text(
-                "Ivory canvas, layered ink and one champagne accent. Every rule of its style sheet is written with Html.Css, and every class is a constant shared by the markup and the rule.",
+                "Black, white and greys, in the fonts of your system. Every rule of its style sheet is written with Html.Css, and every class is a constant shared by the markup and the rule.",
               ),
             ],
           ),
@@ -118,13 +110,13 @@ pub let page = () =>
       part(
         ~id="color",
         ~label="Color",
-        ~title="Surfaces, ink and the accent",
+        ~title="Black, white and greys",
         [Aurelle.Page.grid(swatches->Array.map(swatch))],
       ),
       part(
         ~id="type",
         ~label="Type",
-        ~title="Titles in Fraunces, text in Geist",
+        ~title="Serif titles, sans text, mono code",
         [
           Aurelle.Text.displayXlTitle([text("Display XL")]),
           Aurelle.Text.displayLTitle([text("Display L")]),
@@ -161,7 +153,6 @@ pub let page = () =>
               Aurelle.Text.mono([text("mono 0.1.0")]),
             ],
           ),
-          Aurelle.Text.h2([Aurelle.Text.gold([text("Gold text")])]),
         ],
       ),
       part(
@@ -178,9 +169,9 @@ pub let page = () =>
                 [text("Outline")],
               ),
               Aurelle.Button.link(
-                ~kind=Aurelle.Button.Glass,
+                ~kind=Aurelle.Button.Soft,
                 ~href="/docs",
-                [text("Glass")],
+                [text("Soft")],
               ),
               Aurelle.Button.link(
                 ~kind=Aurelle.Button.Ghost,
@@ -212,7 +203,6 @@ pub let page = () =>
           Aurelle.Page.row(
             [
               Aurelle.Tag.tag("Neutral"),
-              Aurelle.Tag.tag(~tone=Aurelle.Tag.Gold, "Gold"),
               Aurelle.Tag.tag(~tone=Aurelle.Tag.Ink, "Ink"),
               Aurelle.Tag.tag(~tone=Aurelle.Tag.Success, "Success"),
               Aurelle.Tag.tag(~tone=Aurelle.Tag.Info, "Info"),
@@ -225,7 +215,7 @@ pub let page = () =>
       part(
         ~id="cards",
         ~label="Cards",
-        ~title="Hairline cards",
+        ~title="Cards with a thin outline",
         [
           Aurelle.Page.grid(
             [

@@ -1,0 +1,348 @@
+What Run needs to know about the code of a page (D352, D372).
+
+A page is a module of the library, `stdlib`, `reference`, `overview`, `learn`
+or `guides`. A block of code is named by one of its lines, written here as
+it is there.
+
+  - line    the block is a piece of a program: it is shown without Run
+  = line    the same, for a block that is only this line
+  + line    the block uses names it does not define; the lines under it,
+            four spaces in, are the module `Setup` that Run opens for it
+
+# learn
+
++ Http.serve(app, ~port=8080)?
+    pub let app = Http.router()
+      ->Http.get("/", _ => Ok(Http.text("Hello from Hex")))
+      ->Http.get("/hello/:name", req => Ok(Http.text(`Hello, ${Http.param(req, "name")}!`)))
+
++ type reading = {sensor: string, value: float}
+    pub trait Describe = {
+      let describe: self => string
+    }
+
+    impl Describe for string = {
+      let describe = s => `"${s}"`
+    }
+
+    pub derive Describe for record where 'field: Describe = {
+      let describe = value =>
+        Fields.map(value, f => `${f.name} is ${Describe.describe(f.value)}`)
+        ->Array.join(", ")
+    }
+
++ Geometry.distance(a, b) == 10.0
+    pub type point = {x: float, y: float}
+
+    pub let squared = (n: float): float => n * n
+
+# guides
+
++ let site = app->Http.static("public")
+    pub let app = Http.router()
+      ->Http.get("/", _ => Ok(Http.text("The front page")))
+
++ Http.serve(app, ~port=443, ~tls=context)?
+    pub let app = Http.router()
+      ->Http.get("/", _ => Ok(Http.text("The front page")))
+
++ let benchOf = () => Bench.loop(() => of("The Quick Brown Fox"))
+    pub let of = (title: string): string =>
+      title->String.toLowerCase->String.split(" ")->Array.join("-")
+
++ let fuzzNoSpaces = (title: string) => Test.equal(of(title)->String.includes(" "), false)
+    pub let of = (title: string): string =>
+      title->String.toLowerCase->String.split(" ")->Array.join("-")
+
+# overview
+
++ type loadError = ReadFailed(Fs.fsError) | ParseFailed(configError)
+    pub type config = {port: int}
+    pub type configError = NotANumber(string)
+
+    pub module Config = {
+      pub let parse = (text: string): result<config, configError> =>
+        switch Int.parse(String.trim(text)) {
+        | Some(port) => Ok({port: port})
+        | None => Error(NotANumber(text))
+        }
+    }
+
+    pub let files = Map.fromEntries([("app.toml", "8080")])
+
++ pub let find = (id: int): option<user> => Db.lookup(id)
+    pub module Db = {
+      pub let lookup = (_id: int): option<'a> => None
+    }
+
+# reference
+
++ let {name, id} = user                   // record destructuring
+    pub type user = {id: int, name: string}
+    pub let user: user = {id: 7, name: "Ada"}
+
+    pub type repo = {id: int, owner: option<string>}
+    pub let repo: repo = {id: 1, owner: Some("ada")}
+
+    pub type repoError = NoOwner(int)
+
++ let register = (form: form): result<user, signupError> => {
+    pub type role = Admin | Member
+    pub type form = {email: string, password: string, name: string}
+    pub type user = {email: string, name: string, role?: role}
+    pub type signupError = PasswordTooShort | InvalidEmail
+
+    pub module Email = {
+      pub let parse = (text: string): option<string> =>
+        if String.includes(text, "@") { Some(text) } else { None }
+    }
+
++ for x in scores { total = total + x }
+    pub let scores = [3, 4, 5]
+
+    pub type item = {title: string, done: bool}
+    pub let loadItems = (): array<item> => [{title: "Write", done: false}]
+    pub let newItem = {title: "Read", done: false}
+
+    pub type person = {name: string, mut age: int}
+    pub let ada = {name: "Ada", age: 36}
+
++ let tagged = items->Array.map(Tag.apply(_, New))  // pipe placeholder
+    pub module Net = {
+      pub let dial = (host: string, port: int): string => `${host}:${port}`
+    }
+
+    pub type tag = New | Old
+    pub let items = ["tea", "milk"]
+
+    pub module Tag = {
+      pub let apply = (item: string, tag: tag): (string, tag) => (item, tag)
+    }
+
++ items->Array.forEach(item => total = total + item.price)     // allowed: forEach runs it on the spot
+    pub type item = {price: int}
+    pub let items = [{price: 3}, {price: 4}]
+
++ let sign = if n < 0 { "negative" } else if n == 0 { "zero" } else { "positive" }
+    pub let n = -3
+
+    pub type method = Get | Post | Put | Delete
+    pub type request = {method: method, path: string}
+    pub type page = Home | UserPage(string) | Write | NotFound
+
++ while Time.now() < deadline { poll() }
+    pub type user = {name: string}
+    pub let users = [{name: "Ada"}, {name: "Linus"}]
+    pub let counts = Map.fromEntries([("tea", 2), ("milk", 1)])
+    pub let deadline = Time.now()
+    pub let poll = () => Console.log("still waiting")
+
++ impl Show for point = {
+    @deriving(Json)
+    pub type dbError = NotFound(int) | Timeout
+    @deriving(Json)
+    pub type netError = Refused(string)
+
++ let loadUser = (id: int): result<user, dbError> => {
+    pub type user = {id: int, name: string}
+    pub type config = {adminId: int}
+    pub type configError = Missing(string)
+
+    pub module Db = {
+      pub let queryOne = (_sql: string, ids: array<int>): result<array<int>, 'e> =>
+        Ok(ids)
+    }
+
+    pub module User = {
+      pub let fromRow = (row: array<int>): option<user> =>
+        row->Array.get(0)->Option.map(id => {id, name: "Ada"})
+    }
+
+    pub module Config = {
+      pub let load = (_path: string): result<config, configError> =>
+        Ok({adminId: 7})
+    }
+
++ switch Task.isolate(() => runJob(job)) {
+    pub type job = {id: int}
+    pub let job = {id: 7}
+    pub let runJob = (job: job): string => `job ${job.id} is done`
+    pub let save = (output: string) => Console.log(output)
+
++ let (user, orders) = Task.both(() => Db.findUser(id), () => Db.findOrders(id))
+    pub let id = 7
+    pub let url = "http://127.0.0.1:9/"
+    pub let urls = [url]
+
+    pub module Db = {
+      pub let findUser = (id: int): string => `user ${id}`
+      pub let findOrders = (_id: int): array<string> => ["tea", "milk"]
+    }
+
++ let config = Config.load(args)?
+    pub type appError = BadArgument(string)
+    pub type config = {port: int}
+
+    pub module Config = {
+      pub let load = (_args: array<string>): result<config, appError> =>
+        Ok({port: 8080})
+    }
+
+    pub module Server = {
+      pub let run = (config: config): result<unit, appError> => {
+        Console.log(`a server on port ${config.port}`)
+        Ok()
+      }
+    }
+
+- let slug = Native.slugify("Halo Dunia")      // "halo-dunia"
+
+# Constructors
+
+- let tag = value => Constructors.match(value, c => c.name)
+- let ofName = name => Constructors.find(name, c => Fields.build(c, _ => Empty.empty()))
+- let names = () => Constructors.list(c => c.name)
+
+# Crypto
+
+- let (n, e) = Crypto.Rsa.publicKeyParts(key)
+- let good = Crypto.Rsa.verify(key, data, signature)
+
+# Env
+
+- pub let main = _ => {
+
+# stdlib
+
++ let keys = Jwt.keySet([("2026-12", Jwt.VerifyEs256(pair.publicKey))])
+    pub let pair = Crypto.P256.keyPair()
+
+- type config = {
+- let loadConfig = (path: string): result<config, Error.t> => {
+- let config = Fs.readText("config.toml")?
+- Http.router(~onError=AppError.toResponse)
+- let handle = (req: Http.request, route: Routes.t) =>
+- @deriving(Http.Contract)
+- let handlers: Api.handlers<appError> = {
+- open Html
+- @deriving(Flag)
+- @with((c: create) => if c.priority < 4 || Option.isSome(c.contact) { Ok() } else { Error("an urgent todo needs a contact") })
+- open Markdown
+- let db = Postgres.connect(url)?                  // Postgres.t
+- pub let schema = Postgres.schema("tenant", [projects, tasks])
+- let testRemovesCompressedLogs = () => {
+- let signIn = (app: Http.router<appError>, name: string): PageTest.t =>
+- let actions = [Open, Close, Lock, Unlock]
+
+# Fields
+
+- let names = value => Fields.map(value, f => f.name)
+- let count = value => Fields.fold(value, 0, (n, _) => n + 1)
+- let empty = () => Fields.build(_ => Empty.empty())
+- let decode = json =>
+- let names = () => Fields.list(f => f.name)
+
+# Formal
+
+- let verifyCounter = () => {
+- let verifyAppSample = () =>
+- Test.equal(Formal.problems(report), [])
+- let b = Formal.bounds(report)
+- let late = [Checkout, Expire, PaymentConfirmed]
+- let actions: array<Door.action> = Formal.values()
+- Formal.verify(
+- Test.golden("Door.table", Formal.table(report, ~status))
+- Test.golden("Door.diagram", Formal.diagram(report, ~status))
+- for actions in Formal.paths(report, ~status) {
+- let testTheShopDoesWhatTheModelSays = () => {
+- let report = Formal.verify(~init, ~actions, ~step, ~title="Door", ~status)
+
+# Fs
+
+- let hello = Fs.embedText("samples/hello.hex")
+- let logo = Fs.embedBytes("assets/logo.png")
+
+# Htmx
+
+- Htmx.request(AddTodo) == Attr.custom("hx-post", "/todos")
+- Htmx.action(AddTodo) == Attr.custom("hx-action", "/todos")
+- Htmx.method(AddTodo) == Attr.custom("hx-method", "post")
+- Htmx.Sse.connect(Events) == Attr.custom("hx-sse:connect", "/events")
+- Htmx.Multipart.connect(Feed) == Attr.custom("hx-multipart:connect", "/feed")
+- Htmx.Ws.connect(Chat) == Attr.custom("hx-ws:connect", "/chat")
+- let res = Http.html(Html.text("Your report is coming"))
+- @deriving(Json)
+
+# Http
+
+- Http.Route.parse(Http.Request.get("/none")) == None
+- let handle = (_req: Http.request, route: t) =>
+- Http.href(User({id: 7})) == "/users/7"
+- let app = Http.router()->Http.post("/todos", req => {
+- type route =
+- let pages = (req: Http.request, r: route) =>
+- let witness: Type.t<api> = Type.make()
+- Http.test(app, Http.Request.get("/users/7"))->Http.Response.text == "{\"id\":7,\"name\":\"Ana\"}"
+- let api: apiClient = Http.client("http://localhost:8080")
+
+# Net
+
+- let where = Net.Server.address(server)
+- let connection = Net.Server.accept(server)
+- let data = Net.Socket.read(socket)
+- let sent = Net.Socket.write(socket, Bytes.fromString("hello"))
+- Net.Socket.end(socket)
+- let peer = Net.Socket.remoteAddress(socket)
+- let mine = Net.Socket.localAddress(socket)
+- Net.Socket.setTimeout(socket, Duration.seconds(5))
+- Net.Socket.setNoDelay(socket, true)
+- Net.Socket.setKeepAlive(socket, true, ~initialDelay=Duration.seconds(30))
+
+# Query
+
+- let adults = users->Query.filter(u => u.age >= 18 && u.name != None)
+- pub let schema: Query.schema<Postgres.dialect> =
+- let newest = orders->Query.sortBy(o => o.createdAt, Desc)
+- let firstTen = users->Query.sortBy(u => u.name, Asc)->Query.take(10)
+- let secondPage = users->Query.sortBy(u => u.name, Asc)->Query.skip(10)
+- let names = users->Query.map(u => {id: u.id, name: u.name})
+- let withUsers = orders->Query.map(o => {
+- let adults = users->Query.filter(u => u.age >= 18)->Query.count
+- let taken = users->Query.filter(u => u.email == email)->Query.exists
+- let ana = db->Query.first(Query.insert(users, {email: "ana@example.com"}))?
+- let renamed =
+- let gone = db->Query.all(
+- let list = db->Query.all(users->Query.filter(u => u.age >= 18))?
+- let user = db->Query.first(users->Query.filter(u => u.id == id))?
+- let removed = db->Query.run(
+- let onboard = (url: string): result<unit, Sql.sqlError> => {
+
+# Symmetry
+
+= let key: t => t = Symmetry.key([Symmetry.ids([M1, M2, M3])])
+
+# Test
+
+- let testSummary = () => Test.golden("summary", Report.summary(items))
+
+# Tls
+
+- let context = Tls.createSecureContext(~key=keyPem, ~cert=certPem)
+- let served = Tls.serve(handler, ~port=8443, ~context=context)
+- let data = Tls.Socket.read(socket)
+- let sent = Tls.Socket.write(socket, Bytes.fromString("hello"))
+- Tls.Socket.end(socket)
+- let chosen = Tls.Socket.alpnProtocol(socket)
+- let certificate = Tls.Socket.getPeerCertificate(socket)
+- let peer = Tls.Socket.remoteAddress(socket)
+- let mine = Tls.Socket.localAddress(socket)
+- Tls.Socket.setTimeout(socket, Duration.seconds(5))
+
+# Type
+
+- pub trait Describe = { let describe: Type.t<self> => string }
+
+# Validate
+
+- let input: create = req->Http.Request.jsonAs?->Validate.check?
+- @with((s: signup) =>

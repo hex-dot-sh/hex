@@ -13,9 +13,10 @@
 //!
 //! Connections are kept per scheme, host and port once an answer is read
 //! to its end (Node's keep-alive agent): at most [`MAX_IDLE`] of them, for
-//! [`IDLE_TIME`] each. A kept connection the server closed meanwhile is
-//! noticed before it is used; one that fails before any byte of the answer
-//! is replaced once, for a method that may be sent twice.
+//! [`IDLE_TIME`] each, unless the request says `connection: close`. A
+//! kept connection the server closed meanwhile is noticed before it is
+//! used; one that fails before any byte of the answer is replaced once,
+//! for a method that may be sent twice.
 //!
 //! HTTPS offers ALPN `h2` and `http/1.1` (T127, D84). A host that chose
 //! `h2` gets one HTTP/2 connection ([`super::h2::Client`]) for all its
@@ -433,8 +434,20 @@ pub(super) fn authority(ask: &Ask<'_>) -> String {
 /// opens.
 pub(super) const ACCEPT_ENCODING: &str = "gzip, deflate, br";
 
+/// Whether `ask` has `connection: close`: the request is sent with it and
+/// its connection is not kept, as Node's `fetch` does.
+fn closes(ask: &Ask<'_>) -> bool {
+    ask.headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("connection")
+            && value
+                .split(',')
+                .any(|token| token.trim().eq_ignore_ascii_case("close"))
+    })
+}
+
 /// The bytes of `ask`'s request: `host`, `accept`, `user-agent` and
-/// `accept-encoding` unless it has its own, as Node's `fetch` sends them.
+/// `accept-encoding` unless it has its own, as Node's `fetch` sends them,
+/// and `connection: close` when it asks for that.
 fn request_bytes(ask: &Ask<'_>) -> Vec<u8> {
     let has = |wanted: &str| {
         ask.headers
@@ -461,6 +474,9 @@ fn request_bytes(ask: &Ask<'_>) -> Vec<u8> {
     }
     if !ask.body.is_empty() || matches!(ask.method, "POST" | "PUT" | "PATCH") {
         out.push_str(&format!("content-length: {}\r\n", ask.body.len()));
+    }
+    if closes(ask) {
+        out.push_str("connection: close\r\n");
     }
     out.push_str("\r\n");
     let mut bytes = out.into_bytes();
@@ -587,10 +603,11 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
     };
     let request = request_bytes(ask);
     let head_only = ask.method == "HEAD";
+    let closes = closes(ask);
     if let Some(mut transport) = kept(&key) {
         match send(&mut transport, &request, head_only, ask.deadline) {
             Ok((answer, reusable)) => {
-                if reusable {
+                if reusable && !closes {
                     keep(key, transport);
                 }
                 return Some(answer);
@@ -624,7 +641,7 @@ pub(crate) fn exchange(ask: &Ask<'_>) -> Option<Answer> {
     }
     match send(&mut transport, &request, head_only, ask.deadline) {
         Ok((answer, reusable)) => {
-            if reusable {
+            if reusable && !closes {
                 keep(key, transport);
             }
             Some(answer)
@@ -1315,5 +1332,31 @@ mod tests {
             String::from_utf8(request_bytes(&get)).unwrap(),
             "GET /a?b=1 HTTP/1.1\r\nhost: [::1]:8080\r\naccept: */*\r\nuser-agent: hex\r\naccept-encoding: gzip, deflate, br\r\n\r\n"
         );
+    }
+
+    #[test]
+    fn a_request_that_says_close_is_sent_with_it() {
+        let ask = Ask {
+            secure: false,
+            host: "example.com",
+            port: 80,
+            method: "GET",
+            target: "/",
+            headers: vec![("Connection".into(), "Keep-Alive, CLOSE".into())],
+            body: b"",
+            deadline: None,
+        };
+        assert!(closes(&ask));
+        assert!(String::from_utf8(request_bytes(&ask))
+            .unwrap()
+            .ends_with("accept-encoding: gzip, deflate, br\r\nconnection: close\r\n\r\n"));
+        let kept = Ask {
+            headers: vec![("connection".into(), "keep-alive".into())],
+            ..ask
+        };
+        assert!(!closes(&kept));
+        assert!(!String::from_utf8(request_bytes(&kept))
+            .unwrap()
+            .contains("connection"));
     }
 }

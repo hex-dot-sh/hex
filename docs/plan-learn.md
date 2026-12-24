@@ -297,6 +297,43 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
     "Kapan selesai" masih menulis "tidak ada `/play`" menurut D313;
     D352 kemudian menghidupkan Play (LRN18-LRN21).
 
+### Review sesudah selesai (2026-12-18)
+
+Tiga pembaca baru (tur; proyek dan panduan; Language lawan Learn) membaca
+semua halaman. Yang dikerjakan dari temuannya (Damaera: "lanjut nomor 1 dan
+2"):
+
+- Urutan bagian 2 menjadi pilihan dan loop, fungsi, pipe: pelajaran fungsi
+  memakai `if` dan `switch`. Ini menggeser urutan D354 di dalam satu bagian.
+- Tur: `Error.t` dan `Error.fail` (results), parameter `mut` dan fungsi
+  pustaka yang mengubah nama `let mut` (changing data), teks ke angka dan
+  sebaliknya, escape (strings), argumen dan `Env.get` (files and flags).
+- Yang salah: keluaran langkah 5 proyek (partial `fields` hilang), header
+  `hx-request` yang tidak dipakai, `x := 1`, `mpsc::channel()` dan kalimat
+  panic di halaman "Coming from", kalimat `Hash`, dan kalimat yang
+  bertentangan antar halaman (`sqlite:`, `Env.load`, teks error di halaman).
+- Satu rumah per fakta (Damaera: "Ya, lanjut", 2026-12-18): tiap pelajaran
+  berakhir dengan tautan ke bab reference-nya, modul pustakanya, dan
+  panduan yang melanjutkannya; `/learn` menaut reference dan `/reference`
+  menaut Learn (`Pages.toLearn`). Yang dobel dibuang dari panduan: tabel
+  kasus dan tabel perintah di panduan testing, contoh `Flag` di panduan
+  system; panduan web menyebut apa yang ditambahkannya pada pelajaran.
+  Tabel pendek di pelajaran (tipe angka, pola, tanda `pub`, tipe Rust)
+  tetap: pelajaran tidak terbaca tanpa itu, dan sekarang menaut bab
+  lengkapnya. Pengulangan di dalam tur (`let mut` di 2 dan 17, `->` di 5
+  dan 8, panic di 13 dan 32) juga tetap: yang pertama perkenalan, yang
+  kedua isinya.
+- Sisa review (Damaera: "lanjut sisa review: langkah 3 proyek dan
+  panduan", 2026-12-18): langkah 3 proyek dipecah dua. "A database"
+  berhenti di `main` yang membuka database dan menghitung catatan;
+  langkah baru "Notes on the page" (`04-list.md`) membawa `appError`,
+  `~onError`, `Log` dan halamannya. Proyek sekarang 8 langkah; alamat
+  langkah lain tidak berubah. Panduan: mengubah, menghapus dan paginasi
+  dengan `Query`, dan migrasi kedua (data); "Signing in" (security);
+  "Logs" (system); "On a server" (web).
+- Belum dikerjakan: pertentangan di dalam reference (§7 lawan §8, status
+  derive); itu spec.
+
 ### F6. Playground (D352), sesudah F1
 
 - [x] **LRN18: Layanan Run.** `POST /run` memanggil `hex build` lalu
@@ -377,6 +414,12 @@ Proyek terpandu, "Notes" (aplikasi web satu binary):
   `hex.lock` dan keluaran `hex prof`/`hex doc` adalah teks, bukan
   contoh yang di-build; keluarannya disalin dari `hex` yang jalan.
 
+### Sesudah rencana: setiap Run jalan (D372, 2026-12-23)
+
+- [x] Semua tombol Run dicek; layanan Run diperbaiki, contoh yang kurang
+  dilengkapi lewat `Setup` (`site/web/content/run.txt`), potongan di pustaka
+  tanpa Run, program server ditanya `/`. Penjaganya test `docs_run`.
+
 ### Nanti, bukan bagian rencana ini
 
 - **Sandbox publik** (D251): batas waktu dan ukuran di LRN18 cukup
@@ -410,3 +453,5 @@ yang tidak bentrok dengan sesi `lib/` lain.
 | LRN27 | Argumen opsional `~port: option<int>=?` tidak bisa diberi `option` yang sudah ada: `dial(~port=?maybe)` ditolak ("expected an expression, found `?`"), padahal field opsional punya `age: ?maybe`. Pelajaran tidak menunjukkannya | Sesi M7 / spec 5 |
 | LRN18 | Test `runner.test.hex` kena timeout 3 detik kalau mesin sibuk: jalan pertama binary baru di macOS menunggu pemeriksa sistem (`syspolicyd`, XProtect). Lolos kalau mesin tenang | batas waktu Run; dinaikkan ke 10 detik (Damaera, 2026-12-18) |
 | LRN15 | Contoh di dokumen fungsi sebuah trait tidak dijalankan: `hex test` dan `the_examples_of_the_standard_library_run` menjalankan contoh item, constructor dan modul (`hex-types/src/examples.rs`), tetapi pagar `hex` di atas `let` dalam `pub trait` dilewati. Contoh yang salah di sana tetap lolos | sesi compiler (`hex-types`); 12 contoh LRN15 dibuktikan dengan program terpisah |
+| Review 2026-12-18 | Pustaka tidak punya cara membaca masukan standar (stdin): tidak ada `Console.read` atau sejenisnya di `lib/core` dan `lib/hex`. Tur hanya bisa mengajarkan argumen `main`, `Env.get` dan file | pustaka; belum diputuskan |
+| Review 2026-12-18 | Reference §2 menulis template string boleh lebih dari satu baris, tetapi compiler menolaknya ("unclosed template string ... close it with a backtick on the same line") | spec atau compiler; belum diputuskan |

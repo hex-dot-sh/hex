@@ -151,8 +151,12 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 [1, 2, 3]
 ```
 
-`a->Array.push(4)` adds `4` to the array that `a` holds. `b` still holds `[1, 2, 3]`. You never have to ask whether some other part of the program changed your value.
+`[1, 2, 3]` is an array, and `Array.push` is a function of the library that adds to the end of one. `a->Array.push(4)` is the call `Array.push(a, 4)`. It changes the array that `a` holds, and it is allowed only because `a` is a `let mut` name.
+
+`b` still holds `[1, 2, 3]`. You never have to ask whether some other part of the program changed your value.
 
 Records get a second rule, `mut` fields, in the lesson on changing data.
+
+The exact rules are in the reference: [Bindings and blocks](/reference/4-bindings-and-blocks).
 
 Next: types.

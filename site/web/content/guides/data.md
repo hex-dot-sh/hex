@@ -104,7 +104,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 [{id: 2, title: "Write", done: true}]
 ```
 
-`sqlite::memory:` is a database in memory, which is what a test wants. `sqlite:notes.db` is a file. `Postgres.connect` gives a `Sql.t` too, and the code after it stays the same, except that Postgres writes its placeholders `$1`, `$2`.
+`sqlite::memory:` is a database in memory, which is what a test wants. `sqlite:notes.db` is a file, and so is a plain path such as `notes.db`. `Postgres.connect` gives a `Sql.t` too, and the code after it stays the same, except that Postgres writes its placeholders `$1`, `$2`.
 
 `Sql.transaction` runs a function inside a transaction: an `Error` or a panic rolls everything back.
 
@@ -149,6 +149,95 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 
 This example makes the table by hand, to stay in one file. A real program does not. It lists its tables in a schema, `hex db generate` writes the migrations, and `Query.migrate` runs them when the program starts. The step [A database](/learn/project/database) does all of that.
 
+## Changing rows, and a page of them
+
+`Query.update` and `Query.delete` take a query that says which rows. `Query.take` and `Query.skip` cut a sorted query into pages.
+
+```hex
+@deriving(Query.Table)
+@name("notes")
+type note = {
+  @primary @autoIncrement id: int,
+  title: string,
+  done: bool,
+}
+
+let titles = (rows: array<note>): array<string> => rows->Array.map(n => n.title)
+
+let run = (): result<unit, Sql.sqlError> => {
+  let db = Sqlite.connect("sqlite::memory:")?
+  db->Sql.executeMultiple("create table notes (id integer primary key autoincrement, title text not null, done integer not null)")?
+  for title in ["Buy milk", "Write", "Call Ada", "Walk", "Read"] {
+    let _ = db->Query.first(Query.insert(notes, {title, done: false}))?
+  }
+
+  let changed = notes->Query.filter(n => n.id == 2)->Query.update(n => {...n, done: true})
+  Console.log(db->Query.all(changed)?)
+  Console.log(db->Query.run(notes->Query.filter(n => n.done)->Query.delete)?)
+
+  let byTitle = notes->Query.sortBy(n => n.title, Query.Asc)
+  Console.log(db->Query.first(Query.count(notes))?)
+  Console.log(titles(db->Query.all(byTitle->Query.take(2))?))
+  Console.log(titles(db->Query.all(byTitle->Query.skip(2)->Query.take(2))?))
+  Console.log(titles(db->Query.all(byTitle->Query.skip(4)->Query.take(2))?))
+  Ok()
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  switch run() {
+  | Ok() => ()
+  | Error(e) => Console.log(Sql.message(e))
+  }
+  Ok()
+}
+```
+
+```text
+[{id: 2, title: "Write", done: true}]
+1
+Some(4)
+["Buy milk", "Call Ada"]
+["Read", "Walk"]
+[]
+```
+
+- `Query.update` takes a function from the row to the new row. `{...n, done: true}` keeps the other fields. Like the function of `filter`, it is turned into SQL and never run. The query before `update` or `delete` is written in the same expression, from the table: a query kept in a name first does not build.
+- `Query.all` gives the rows that were changed or deleted. `Query.run` gives only how many, here `1`.
+- `Query.count` is a query of one row, so `Query.first` gives `Some(4)`.
+- A page is `skip` and then `take`, on a query that is sorted. Without `sortBy` a database may give the rows in any order, and two pages may share a row. A page past the end is empty.
+
+## A second migration
+
+When a table changes, change the type and run `hex db generate` again. Here the `note` of the [project](/learn/project/database) gets a new field:
+
+```hex ignore
+@deriving(Query.Table)
+@name("notes")
+pub type note = {
+  @primary @autoIncrement id: int,
+  @maxLength(80) title: string,
+  body: string,
+  @default(false) pinned: bool,
+  @defaultNow added: Date.t,
+}
+```
+
+```text
+$ hex db generate
+wrote migrations/notes/0002_add_notes_pinned.sql
+```
+
+```sql
+-- Migration 0002_add_notes_pinned of the schema "notes" (SQLite), written by `hex db generate`.
+-- It may be edited, for instance to fill a table.
+
+alter table "notes" add column "pinned" integer not null default 0;
+```
+
+The rows that are there get the default. A new field with no default is not optional for `Query.insert`, so each insert in the program must give it, or the program does not build.
+
+`Query.migrate` runs `0002` on a database that has only run `0001`, when the program starts. `hex db generate --check` writes nothing. It fails when a type changed and no migration says so, which is a check for CI.
+
 ## Markdown
 
 `Markdown.parse` reads CommonMark, with the tables and task lists of GitHub. `Markdown.toHtml` gives an `Html.t`, which goes into a page like any other element. This site is written that way.
@@ -176,6 +265,5 @@ HTML inside the Markdown is escaped unless you pass `~allowHtml=true`. Do that o
 ## Where to go next
 
 - `Sql.Pool` and the `max` of a Postgres URL, for many requests at once.
-- `Turso`, for transactions that write at the same time. It is experimental.
 - `Validate`, to check what a form or a JSON body holds: the [web guide](/guides/web).
 - `Compress` and `Bytes`, for data that is not text.

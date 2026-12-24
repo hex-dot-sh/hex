@@ -79,7 +79,7 @@ pub let rules = (): array<rule> => [
       borderRadius: Tokens.radiusM,
       backgroundColor: Var("code-bg"),
       color: Var("code-ink"),
-      boxShadow: "inset 0 0 0 0.5px var(--stroke-hair)",
+      boxShadow: "inset 0 0 0 1px var(--stroke-hair)",
     },
   ),
   rule(
@@ -90,21 +90,20 @@ pub let rules = (): array<rule> => [
       gap: Tokens.space3,
       minHeight: Px(38),
       padding: Raw("0 14px"),
-      backgroundColor: Var("code-chrome"),
-      boxShadow: "inset 0 -0.5px 0 var(--stroke-hair)",
+      boxShadow: "inset 0 -1px 0 var(--stroke-hair)",
       fontFamily: Tokens.mono,
-      fontSize: Tokens.micro,
+      fontSize: Tokens.caption,
       color: Var("ink-secondary"),
     },
   ),
   rule(Class(titleClass), {whiteSpace: WhiteSpace.NoWrap, overflow: Overflow.Hidden, textOverflow: TextOverflow.Ellipsis}),
   rule(
     Class(langClass),
-    {marginLeft: Auto, letterSpacing: Raw("0.04em"), textTransform: TextTransform.Uppercase, opacity: 0.7},
+    {marginLeft: Auto, color: Var("ink-tertiary")},
   ),
   rule(Class(blockClass)->descendant(Pre), pre),
   rule(Class(blockClass)->descendant(Pre)->child(Code), {fontFamily: "inherit", fontSize: Em(1.0)}),
-  rule(Class(blockClass)->descendant(Selection), {backgroundColor: Var("code-selection")}),
+  rule(Class(blockClass)->descendant(Selection), {backgroundColor: Var("selection")}),
 ]
 
 /** The colors of Aurelle's own token classes, `tok-k` and the rest. */

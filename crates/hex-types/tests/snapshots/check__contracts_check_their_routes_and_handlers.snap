@@ -1,0 +1,100 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Json, Http.Schema)\ntype user = {id: int, name: string}\ntype secret = {key: string}\n\n@deriving(Http.Route)\ntype route =\n  | @Http.Route.get(\"/users/:id\") User({id: int})\n  | @Http.Route.post(\"/todos\") AddTodo\n  | @Http.Route.get(\"/\") Home\n\n@deriving(Http.Route)\ntype other = | @Http.Route.get(\"/x\") X\n\n@deriving(Http.Contract)\n@routes(route)\ntype api = {\n  usr: user,\n  home: user => user,\n  addTodo: secret,\n}\n\ntype plain = {name: string}\n\n@deriving(Http.Contract)\n@routes(plain)\ntype notRoutes = {name: string}\n\n@deriving(Http.Contract)\ntype bare = {home: string}\n\n@deriving(Json)\ntype unschemed = {id: int}\n\n@deriving(Http.Contract)\n@routes(route)\ntype noSchema = {user: unschemed}\n\n@deriving(Http.Contract)\n@routes(route)\ntype good = {user: user, addTodo: user => user}\n\nlet missing: goodHandlers<string> = {\n  user: (_req, {id}) => Ok({id, name: \"x\"}),\n}\nlet wrongAnswer: goodHandlers<string> = {\n  user: (_req, {id}) => Ok(\"no\"),\n  addTodo: (_req, u) => Ok(u),\n}\nlet given: plain = {name: \"x\"}\nlet notHandlers = Http.router()->Http.contract(given)\nlet handlers: goodHandlers<string> = {\n  user: (_req, {id}) => Ok({id, name: \"x\"}),\n  addTodo: (_req, u) => Ok(u),\n}\nlet otherError: Http.router<int> = Http.router()->Http.contract(handlers)\nlet otherRoute = (req: Http.request) => Http.Contract.handle(handlers, req, X)\n\"#)"
+---
+missing: goodHandlers<string>
+wrongAnswer: goodHandlers<string>
+given: plain
+notHandlers: Http.router<unit>
+handlers: goodHandlers<string>
+otherError: Http.router<int>
+otherRoute: Http.request => result<Http.response, string>
+
+error: no route `Usr` in `route`
+  --> test.hex:17:3
+   |
+17 |   usr: user,
+   |   ^^^ `route` has no constructor `Usr`
+   |
+   = help: did you mean `user`?
+
+error: the route `Home` is a `GET`, which takes no body
+  --> test.hex:18:3
+   |
+18 |   home: user => user,
+   |   ^^^^ a body, then the answer
+   |
+   = help: write the answer alone, as in `home: ...`, or give `Home` a method that takes a body, as `@Http.Route.post`
+
+error: the answer of `addTodo` is `secret`, which has no `Json.Codec`
+  --> test.hex:19:3
+   |
+14 | @deriving(Http.Contract)
+   |           ------------- `@deriving(Http.Contract)` sends it as JSON
+...
+19 |   addTodo: secret,
+   |   ^^^^^^^ `secret` does not implement `Json.Codec`
+   |
+   = help: add `@deriving(Json)` to `secret`, or implement `Json.Codec` for it
+
+error: `plain` is not a type of routes
+  --> test.hex:25:9
+   |
+25 | @routes(plain)
+   |         ^^^^^ no `@deriving(Http.Route)`
+   |
+   = help: a contract names a variant with `@deriving(Http.Route)`; add it to `plain`
+
+error: the contract `bare` names no routes
+  --> test.hex:28:11
+   |
+28 | @deriving(Http.Contract)
+   |           ^^^^^^^^^^^^^ needs `@routes(...)`
+   |
+   = help: name the variant of the routes on the type, as in `@routes(Routes.t)`, one with `@deriving(Http.Route)`
+
+error: the answer of `user` is `unschemed`, which has no `Http.Schema`
+  --> test.hex:36:18
+   |
+34 | @deriving(Http.Contract)
+   |           ------------- `@deriving(Http.Contract)` describes it in `hex api openapi`
+...
+36 | type noSchema = {user: unschemed}
+   |                  ^^^^ `unschemed` does not implement `Http.Schema`
+   |
+   = help: add `Http.Schema` to the derives of `unschemed`, as in `@deriving(Json, Http.Schema)`
+
+error: missing field `addTodo` in `goodHandlers`
+  --> test.hex:42:37
+   |
+42 | let missing: goodHandlers<string> = {
+   |                                     ^ `addTodo` not given
+   |
+   = help: add `addTodo` with a value, as in `addTodo: ...`
+
+error: mismatched types
+  --> test.hex:46:25
+   |
+46 |   user: (_req, {id}) => Ok("no"),
+   |                         ^^^^^^^^ expected `result<user, string>`, found `result<string, 'a>`
+
+error: `Http.contract` takes the handlers of a contract
+  --> test.hex:50:48
+   |
+50 | let notHandlers = Http.router()->Http.contract(given)
+   |                                                ^^^^^ this is `plain`
+   |
+   = help: give it a record of the type `@deriving(Http.Contract)` writes beside a contract, as `let handlers: Api.handlers<appError> = {...}`
+
+error: mismatched types
+  --> test.hex:55:36
+   |
+55 | let otherError: Http.router<int> = Http.router()->Http.contract(handlers)
+   |                 ---------------- expected because of this annotation
+   |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Http.router<int>`, found `Http.router<string>`
+
+error: mismatched types
+  --> test.hex:56:77
+   |
+56 | let otherRoute = (req: Http.request) => Http.Contract.handle(handlers, req, X)
+   |                                                                             ^ expected `route`, found `other`

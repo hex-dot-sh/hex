@@ -120,6 +120,8 @@ The system modules cover what Go's `os`, `path`, `os/exec` and `time` packages a
 | `Console` | core | stdout, stderr, reading stdin lines | Nothing |
 | `Log` | `hex/log` | Structured logging: levels, fields, text output, and JSON output (not built yet) | Nothing |
 
+- **When `Console.log` is written:** to a terminal, at the end of every line. To a pipe or a file, in larger pieces, but no later than 100 ms after it was printed (D380), so the log of a server shows as it runs. It is always written before the program ends by itself, also with an error or a panic, and before anything goes to standard error. A signal that ends the program at once, as `SIGKILL` always does and `SIGTERM` does when no server runs, may lose the last 100 ms. `Console.error` is written at once.
+
 ```rescript
 let config = Fs.readText("config.toml")?
 Fs.writeText("report.txt", report)?
@@ -176,7 +178,7 @@ pub let main = _ => {
 | `Net` | `hex/net` | Like Node `net`: TCP servers (`Net.listen`, `Net.serve`) and sockets (`Net.connect`, `read`, `write`, `end`) | `Net.netError` |
 | `Dns` | `hex/dns` | Like Node `dns`: `Dns.lookup` through the system resolver | `Net.netError` |
 | `Dgram` | `hex/dgram` | Like Node `dgram`: UDP sockets with `bind`, `send` and `receive` | `Net.netError` |
-| `Http` | `hex/http` | Client shaped like WHATWG `fetch` (`Http.fetch`, `Http.Response`, `Http.Headers`) with pooling and redirects; server with router, typed routes, route contracts with a typed client, middleware, cookies (`Http.Cookie`), streaming bodies and server-sent events, WebSockets (`Http.WebSocket`), static files and form parsing (`Form`, `hex/form`); HTTP/1.1 and HTTP/2 | `Http.httpError` |
+| `Http` | `hex/http` | Client shaped like WHATWG `fetch` (`Http.fetch`, `Http.Response`, `Http.Headers`) with pooling (a request with `connection: close` sends it and gets a connection of its own, as in Node) and redirects; server with router, typed routes, route contracts with a typed client, middleware, cookies (`Http.Cookie`), streaming bodies and server-sent events, WebSockets (`Http.WebSocket`), static files and form parsing (`Form`, `hex/form`); HTTP/1.1 and HTTP/2 | `Http.httpError` |
 | `Tls` | `hex/tls` | Like Node `tls`: TLS 1.2 and 1.3 for clients (`Tls.connect`) and servers (`Tls.createSecureContext`, `Tls.serve`), certificate loading | `Tls.tlsError` |
 | `Url` | `hex/url` | Like WHATWG `URL` and `URLSearchParams`: `Url.parse`, getters and in-place setters, `Url.SearchParams`, `encodeURIComponent`; pure | `Url.urlError` |
 | `Mime` | `hex/mime` | Content types by file name: `Mime.fromPath(path)` gives `option<string>` by the last extension (`text/html`, no parameters; `None` when the small built-in table, about 40 web, image, font, archive, audio and video types, lacks it), `Mime.extension(mime)` the first extension without its dot; pure (D224) | Nothing |
@@ -295,7 +297,7 @@ let add = Html.form([Htmx.request(Routes.AddTodo)], [])
 
 ### Route contracts
 
-A contract is a record type with `@deriving(Http.Contract)` that names the routes of a variant with `@routes` and gives each of them its answer: a table of types, beside the routes and apart from them (D143, D330; not built yet). Below, it is a member `contract` of a workspace, which the server `api` and the client `web` both depend on.
+A contract is a record type with `@deriving(Http.Contract)` that names the routes of a variant with `@routes` and gives each of them its answer: a table of types, beside the routes and apart from them (D143, D330). Below, it is a member `contract` of a workspace, which the server `api` and the client `web` both depend on.
 
 ```rescript
 // contract/src/Api.hex
@@ -326,8 +328,8 @@ let added = api.addTodo({title: "Milk"})? // result<Todo.t, Todo.rejected>
 - **The table.** A field is named after a constructor of the routes, with its first letter in lower case, and its type is what the route answers; a function type means the route takes a body, and gives the body's type, then the answer's. A constructor without a field is a route without a contract, answered as any typed route is. The derive checks that every field has its constructor (``no route `Usr` in `Routes.t` ``, with the nearest name), that a `GET` takes no body, and that every type of the table has `Json.Codec` and `Http.Schema`; a type without `Http.Schema` is an error at its field, which suggests adding it, as a derive turns on no other. The variant of the routes is not touched.
 - **Beside the type** the derive adds `handlers<'e>` and `client`. `handlers<'e>` is a record with one function per field, which takes the request, the route's parameters when it carries them, and the body when it has one, and returns `result<answer, 'e>`.
 - **Serving.** `Http.contract(r, handlers)` answers the routes of the contract, before `Http.routes`, so their requests never reach its `switch`. That `switch` must still be complete over its type: routes with a contract go in a variant of their own, which the contract names, or the `switch` passes them on, `| Routes.User(_) | Routes.AddTodo as route => Http.Contract.handle(handlers, req, route)`. A body is read as `Http.Request.jsonAs` reads it, so one that does not read is a 400 or a 415 (D207). The answer is JSON with 200. An answer of type `result<'a, 'r>` is sent as JSON either way, `Ok` with 200 and `Error` with 422, so a handler returns `Ok(Error(TitleEmpty))`; the handler's own `Error`, its `'e`, goes to the router's `~onError`, as for any handler. No status is chosen per error type.
-- **The client.** `Http.client(baseUrl)` gives a `client`: one function per field, over `Http.fetch`, which takes the route's parameters (`api.user({id: 3})`) or its body (`api.addTodo({title: "Milk"})`) and returns `result<answer, Http.callError>`; an answer that is a `result` comes back whole inside `Ok`. `Http.callError` is `Transport(Http.httpError) | Status({status: int, body: string}) | Decode(Json.decodeError)`, the same for every route: a status outside 2xx is `Status`, as is a 422 whose body does not read as the route's error type.
-- **Schemas.** `Http.Schema` is a trait with one function and no value, `let schema: Type.t<self> => Http.Schema.t`. `@deriving(Http.Schema)` writes it for a type from its shape, with the keys `@deriving(Json)` writes and the rules of `@deriving(Validate)` that a schema can say (`min`, `max`, `minLength`, `maxLength`, `pattern`, `email`, `url`, `oneOf`), and the built-in types have it as they have `Json.Codec`. A type of a contract asks for both: `@deriving(Json, Http.Schema)`.
+- **The client.** `Http.client(baseUrl)` gives a `client`, whose type must be known where it is called (`let api: Api.client = ...`): one function per field, over `Http.fetch`, which takes the route's parameters (`api.user({id: 3})`), its body (`api.addTodo({title: "Milk"})`), or both, parameters first (`api.rename({id: 3}, {title: "Eggs"})`), and returns `result<answer, Http.callError>`; an answer that is a `result` comes back whole inside `Ok`. `Http.callError` is `Transport(Http.httpError) | Status({status: int, body: string}) | Decode(Json.decodeError)`, the same for every route: a status outside 2xx is `Status`, as is a 422 whose body does not read as the route's error type.
+- **Schemas.** `Http.Schema` is a trait with one function and no value, `let schema: Type.t<self> => Http.schema` (D347: a trait and a module of one module cannot share a name, so the type is `Http.schema`, as `Http.request`). `@deriving(Http.Schema)` writes it for a type from its shape, with the keys `@deriving(Json)` writes and the rules of `@deriving(Validate)` that a schema can say (`min`, `max`, `minLength`, `maxLength`, `nonEmpty`, `pattern`, `email`, `url`, `oneOf`), which it reads as each rule's bound (`Validate.rule`, D347), and the built-in types have it as they have `Json.Codec`, as has `Validate.error`. A record or a variant is a named schema, made once even when it holds itself. A type of a contract asks for both: `@deriving(Json, Http.Schema)`.
 
 ```
 hex api openapi                     # the contract's OpenAPI 3.1 document, on standard output
@@ -336,8 +338,8 @@ hex api ts -o client.ts             # a TypeScript client
 hex api openapi --contract Api      # in a package with more than one contract
 ```
 
-- **`hex api openapi [-p <member>] [-o <file>]`** builds the package with a `main` of its own that prints the document, and runs it: OpenAPI 3.1 as JSON, on standard output unless `-o` names a file. Paths and parameters come from the routes, the `requestBody` and the answer with 200 from the contract, and an answer that is a `result` adds its 422 with its error's schema; the schemas are in `components`, named after their types. A route without a contract is not in the document.
-- **`hex api ts [-p <member>] [-o <file>]`** writes one `.ts` file from the same schemas: their types, and `createClient(baseUrl, fetch?)` with one function per field of the contract.
+- **`hex api openapi [-p <member>] [-o <file>]`** builds the package with a `main` of its own that prints the document, and runs it: OpenAPI 3.1 as JSON, on standard output unless `-o` names a file. Paths and parameters come from the routes, the `requestBody` and the answer with 200 from the contract, and an answer that is a `result` adds its 422 with its error's schema; the schemas are in `components`, named after their types: a type `t` after its module (`Note`), and two types of one name with their modules (`Note.tag`, `Todo.tag`; `self.moduleName`, D347). A route without a contract is not in the document. The title and version are the package's; the document is what `Http.Contract.openapi(witness, ~title, ~version)` writes, indented.
+- **`hex api ts [-p <member>] [-o <file>]`** writes one TypeScript file from the same document, on standard output unless `-o` names a file: a type for each schema of `components`, named after it in Pascal case (`Note.tag` is `NoteTag`), and `createClient(baseUrl, fetch?)` with one function per field of the contract. A function takes the route's parameters as one object, then its body, as `Http.client` does, and gives a promise of `Result<answer, CallError>`, where `Result<T, E>` is `{ok: true, value: T} | {ok: false, error: E}` and `CallError` is `Http.callError` (`kind` `"transport"`, `"status"` or `"decode"`); an answer that is a `result` comes back whole inside `ok: true`, its error being the body of a 422.
 - **`--contract <Module>`** chooses the contract in a package that has more than one.
 
 ### HTML pages
@@ -456,13 +458,13 @@ The remaining modules handle formats, cryptography, databases and the pieces eve
 | `Regex` | `hex/regex` | Like JS `RegExp`, with RE2 semantics: linear time, and a pattern with a backreference or lookaround is an `Error` that says why. `Regex.make(pattern, ~ignoreCase=?, ~multiline=?, ~dotAll=?)`, then `test` and `exec` (with named groups) on the regex, and `match`, `matchAll`, `replace`, `replaceAll` and `split` on the text. One match or all is chosen by the function, not a `g` flag, and matching is always by character, as JS's `u` (D158) |
 | `Markdown` | `hex/markdown` | CommonMark with GitHub's tables, strikethrough, task lists and footnotes, read by pulldown-cmark: `Markdown.parse` gives a `Markdown.t`, an array of blocks to `switch` on, and `Markdown.toHtml` an `Html.t`, with raw HTML escaped unless `~allowHtml=true` and GitHub's ids on headings, also given by `Markdown.slug` (D192; see Markdown below) |
 | `Compress` | `hex/compress` | Like Node `zlib`: `gzip`, `gunzip`, `deflate`, `inflate`, `deflateRaw`, `inflateRaw`, `brotliCompress` and `brotliDecompress` on `bytes`, with `~level`, `~quality` and `~maxOutputLength`; `createGzip` and the others give a stream for a body sent as it is made (`Compressor.write`, `flush` and `end`; `Decompressor.write` and `end`). Errors are `InvalidData`, `UnexpectedEnd` and `TooLarge` (D160) |
-| `Crypto` | `hex/crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `unseal`, Ed25519 `sign` and `verify`, constant-time `equal` (D95, D97) |
+| `Crypto` | `hex/crypto` | Short names: `sha256`, `sha512`, `hmacSha256`, `pbkdf2Sha256`, `randomBytes`, `uuid`, AES-GCM through `seal` and `unseal`, Ed25519 `sign` and `verify`, constant-time `equal` (D95, D97). `Crypto.P256` is ECDSA P-256 with SHA-256, and `Crypto.Rsa` checks RSA signatures, each with key types of its own (D370; see Signed tokens below) |
+| `Jwt` | `hex/jwt` | Signed JSON Web Tokens: `Jwt.sign` with ES256 or EdDSA, `Jwt.verify` with those and RS256, and key sets as JWKS (`Jwt.keySet`, `Jwt.parseKeySet`, `Jwt.keySetToJson`) (D370; see Signed tokens below) |
 | `Flag` | `hex/flag` | Command-line parsing into a record via `@deriving(Flag)` |
 | `Test`, `Bench`, `Fuzz` | test files only | Assertions with diffs, subtests, benchmarks, fuzzing and checked examples (section 7) |
 | `Formal` | test files only | Models checked in every state they can reach in a small world: `Formal.verify` tries every action in every reachable state and reports each rule broken with a shortest trace, and `Formal.sample` checks a model too big for that with random runs (section 7, Formal models) |
 | `Sql` | `hex/sql` | One interface for all drivers, shaped like Turso's client: `execute` gives a result set, `batch`, `transaction`, connection pools, row decoding via `@deriving(Sql)` (D95). A database is a `Sql.t<'d>`, where `'d` says which driver opened it |
 | `Postgres`, `Sqlite` | `hex/postgres`, `hex/sqlite` | The drivers: `Postgres.connect(url)` and `Sqlite.connect(url)` open a database; SQLite itself is bundled, and each connection turns on its foreign keys (D181) |
-| `Turso` | `hex/turso` | Experimental: Turso, SQLite written again in Rust and in beta, as a second engine beside `Sqlite`, for transactions that write at once. `Turso.connect(url, ~mvcc=true)` takes `Sqlite`'s URLs and values; SQL and `Query` are SQLite's (D198). With `~replication` it is the writer or a replica of a replicated database (D334) |
 | `Query` | `hex/query` | Typed queries over records with `@deriving(Query.Table)`, turned into SQL when the program is built; schemas and migrations (see Databases below) |
 | `Task`, `Shared`, `SharedMap`, `Channel` | core | Concurrency (Language reference, section 12) |
 | `Arena` | `hex/arena` | Request-shaped memory regions: Arena.scope(f) frees everything allocated inside f in one step (Overview, Performance plan) |
@@ -518,7 +520,7 @@ let add = (req: Http.request) => {
 - **Rules:** `min`, `max` (by the field's `Ord`), `minLength`, `maxLength`, `nonEmpty` (a `string` in characters, code points as Postgres counts `varchar`, and an `array` in items, through the trait `Validate.Length`), `pattern` (a regular expression written as text, matched through `Regex` somewhere in the value, so `^` and `$` match all of it; one that is not a regular expression panics when a value is checked), `email` (as HTML's `input type=email`, `Validate.isEmail`), `url` (an `http` or `https` URL that `Url.parse` reads, `Validate.isUrl`) and `oneOf` (by `Eq`), the last four on a `string` or another type with `Validate.Text`. Each has a message of its own, as `must have at least 2 characters` or `must be one of "a", "b"`, that `~message=` replaces: `@min(13, ~message="too young")`. A rule is checked as a call where it is written: `@min` requires `Ord` of its field and `@maxLength` a length, so `@maxLength(1)` on an `int` is a compile error at the attribute. On an optional field a rule checks the value when there is one. Rules are written short, as above, or in full, as `@Validate.min(0)`.
 - **Rules of your own:** `@with(f)` on a field, with `f: 'field => result<unit, string>`, and on the type, with `f` taking the whole record, for a rule across fields (`password` equal to `confirm`). A function that takes the record is declared after it, so on the type `f` is a lambda, as above, or a function of another module (D338).
 - **Nested values** are checked where `@nested` says so: the field's type, or what its `array` or `option` holds, must have `Validate.Rules`. A field without `@nested` is not entered.
-- **Checking only.** `Validate` changes nothing, and trims or converts nothing; a value that must be parsed is a type of its own, as an `opaque` `Email.t` made only by `Email.parse`. Its attributes are its own: `@Validate.maxLength` and `@Query.Table.maxLength` are written each for its derive.
+- **Checking only.** `Validate` changes nothing, and trims or converts nothing; a value that must be parsed is a type of its own, as an `opaque` `Email.t` made only by `Email.parse`. Its attributes are its own: `@Validate.maxLength` and `@Query.Table.maxLength` are written each for its derive. A rule attribute gives a `Validate.rule<'field>`, its check and what it bounds (`Validate.bound`: the value of `@min`, the count of `@maxLength`, the source of `@pattern`), which another derive reads, as `Http.Schema` does (D347).
 - **Answering 422:** `Validate.errors` has `Json.Codec` and `Http.Schema`, so a router's `~onError` answers it with `Http.json(errors, ~status=422)`, or a route contract takes it as the error type of a route's answer, sent with 422 (section 5). A form read with `Http.Request.formAs` is checked the same way.
 
 ### Markdown
@@ -597,6 +599,37 @@ let page = doc->Array.map(b =>
 - **Heading ids (D192 (c)):** `Markdown.slug(text)` gives the id GitHub would, as its `github-slugger` does: lower case, every character that is not a letter, a digit, a space, `-` or `_` dropped, and each space a `-`, so `Markdown.slug("6. Data, security and tooling")` is `"6-data-security-and-tooling"`. A heading's id is the slug of its text without the markup (the text of its `Text` and `Code`, and the `alt` of an image). Ids are unique within the text given to `parse`: a later heading with the same slug gets `-1`, the next `-2`, skipping an id already taken, so a part cut from a document keeps the ids it has in the whole.
 - **Not here:** writing a `Markdown.t` back as Markdown text, and the place in the source of each block. Places can come later as an optional field, which code that builds a block need not write.
 
+### Signed tokens
+
+`Jwt` makes and checks signed JSON Web Tokens (RFC 7519), over `Json` and `Crypto` (D370).
+
+```rescript
+@deriving(Json)
+type session = {sub: string, role: string}
+
+let keys = Jwt.keySet([("2026-12", Jwt.VerifyEs256(pair.publicKey))])
+let token = Jwt.sign(
+  {sub: "user_1", role: "admin"},
+  ~key=Jwt.SignEs256(pair.privateKey),
+  ~kid="2026-12",
+  ~issuer="https://example.com",
+  ~audience="api",
+  ~expiresAt=Date.fromTime(Date.now() + 900000),
+)
+let read: result<session, Jwt.jwtError> =
+  Jwt.verify(token, ~keys, ~issuer="https://example.com", ~audience="api")
+```
+
+- **The key decides the algorithm.** A signing key is `SignEs256` or `SignEdDsa`, and a verifying key `VerifyEs256`, `VerifyEdDsa` or `VerifyRs256`. The `alg` of a token must be the one of its key, so `none` and a swap of algorithms are `WrongAlgorithm`. There is no HS256, and no signing with RSA.
+- **The key is found by `kid`.** `sign` always writes one. A token with a `kid` that is not in the set is `UnknownKey`; one without a `kid` is taken only by a set of exactly one key. `jwk`, `jku` and `x5u` in a header are never read, and a header with `crit` is refused.
+- **What is checked:** the signature first; then `iss` is `~issuer`, `aud` is or holds `~audience`, `exp` is there and has not passed, and `nbf`, when there, has. There is no leeway. The issuer and the audience are required arguments, so neither can be forgotten.
+- **The claims** are the type the result is used as: a `Json.t`, a `Map.t<string, Json.t>` or a type with `@deriving(Json)`. `sign` writes `iss`, `aud`, `iat` and `exp` over claims of the same name.
+- **One form:** the parts of a token are base64url with no padding or whitespace, and nothing else is read.
+- **Key sets:** `Jwt.parseKeySet(text)` reads a JWKS, leaving out the keys it cannot use, as RFC 7517 asks, and `Jwt.keySetToJson(keys)` writes one. `Jwt` fetches nothing: a program gets the text with `Http.fetch` and decides how long to keep it.
+- **Errors** are `Malformed`, `UnknownKey`, `WrongAlgorithm`, `BadSignature`, `Expired`, `NotYetValid`, `WrongIssuer`, `WrongAudience` and `InvalidClaims`.
+
+Below it, `Crypto.P256` has `keyPair`, `sign` (r and s, 64 bytes), `verify`, `verifyDer` (the DER form, as passkeys send it), and `publicKey` and `privateKey` with their `Bytes` (an uncompressed point of 65 bytes, and PKCS#8). `Crypto.Rsa` has `publicKey(~n, ~e)`, for 2048 to 8192 bits, `publicKeyParts` and `verify`, PKCS#1 v1.5 with SHA-256; it makes no keys and no signatures.
+
 ### Databases
 
 A database is opened by its driver, and its type says which driver that was (D140). Nothing about it is written in `hex.toml`.
@@ -611,32 +644,9 @@ let allUsers = (db: Sql.t<'d>): result<array<user>, Sql.sqlError> =>   // any da
 
 - **`Sql.t<'d>`** is one type for every database, with the driver's dialect as `'d`: `Postgres.t` is `Sql.t<Postgres.dialect>`, and `Sqlite.t` is `Sql.t<Sqlite.dialect>`. `Sql` and `Query` take any of them; a function that belongs to one driver takes only its own.
 - **There is no `Sql.connect`.** A program that picks its database while it runs calls one generic function from two branches, or holds a variant such as `Pg(Postgres.t) | Lite(Sqlite.t)`.
-- **A driver is linked when the program names it.** A program that only names `Postgres` carries no SQLite, and one that does not name `Turso` carries none of Turso's code. On Linux every binary still carries about 0.6 MB of Turso's exception tables, data that never runs (D198).
-- **Turso** (`hex/turso`, experimental, D198) is SQLite written again in Rust, beside SQLite itself in `Sqlite`. `Turso.connect(url)` opens a database in MVCC mode: transactions run at once (`BEGIN CONCURRENT`), and two that change the same row conflict: the one that finds it fails with `Sql.Database` of code `SQLITE_BUSY_SNAPSHOT`, at that statement or at its commit, and the engine rolls it back. A statement outside a transaction waits for the others. The file keeps its mode, and the `sqlite3` tool cannot read a file in MVCC mode. `Turso.connect(url, ~mvcc=false)` opens it in WAL mode instead, as SQLite's: one transaction writes at a time, the others wait, and `sqlite3` reads the file; opening a file in the other mode changes it, keeping its rows. One program at a time opens a file, in either mode: another program, or `hex db` while the program runs, is refused it with `Sql.Connection` (D202). `Turso.t` is `Sql.t<Turso.dialect>`, its `db.dialect` is `"sqlite"`, and `Query` writes SQLite's SQL for it; `Turso.schema` is a schema of SQLite's SQL, whose migrations and snapshot a `Sqlite.schema` of the same tables shares, and `hex db` opens its file in the mode the file has (D201).
-- **Conflicts.** `Sql.isConflict(e)` is `true` for a conflict between transactions that run at once: `SQLITE_BUSY_SNAPSHOT` in Turso, a serialization failure (`40001`) or a deadlock (`40P01`) in Postgres. A transaction that ends in one gives it from `Sql.transaction` as its outer `Error`, whatever its function gave, and `Sql.transaction(db, f, ~retries=n)` then runs `f` again in a new transaction, up to `n` times, after a short sleep that grows each time; `f` may so run more than once, and what it does outside the database is not undone. Without `~retries` (0) nothing runs again.
-- **Replication** (experimental, D334) is one Turso database that a writer changes and replicas follow. Each program has its own file and the library in it, so a replica answers a read from its file, with no network between the query and the rows. The role is chosen where the database is opened:
-
-  ```rescript
-  let role =
-    if Env.get("PRIMARY") == Some("1") {
-      Turso.Writer({listen: "0.0.0.0:7000", token})
-    } else {
-      Turso.Replica({writer: "10.0.0.1:7000", token})
-    }
-  let db = Turso.connect("file:app.db", ~replication=role)?
-  ```
-
-  Without `~replication` a database is neither. Both roles are MVCC mode: with `~mvcc=false` either is an `Error` from `connect`. `Sql` and `Query` take the database as any other.
-  - **The writer** sends each transaction it commits to the replicas that are connected, after the transaction is safe in its own file and without waiting for them: a commit costs what it costs without replicas, and one that no replica has yet is lost if the writer's file is. It listens at `listen`. It keeps the log it has sent, up to `keep` bytes beside the file (64 MB unless given), for replicas that come back.
-  - **A replica** connects to `writer`, applies what the writer committed, in the writer's order and a whole transaction at a time, and keeps its place in its own file in the same transaction, so one that stops at any moment goes on from there with no row lost or applied twice. A replica with no file, or one whose place the writer no longer keeps, is first given a copy of the writer's database, inside `connect`. While the writer is away a replica answers reads from what it has and tries the writer again, a little later each time.
-  - **A write on a replica** is refused: `Sql.Database` with the code `SQLITE_READONLY` and a message that names the writer's address. Sending a request that writes on to the writer is the program's to do, in its HTTP layer.
-  - **Between programs** the connection proves `token`, a secret both sides are given, without sending it, and a connection without it is refused. With `tls: Some(config)` in either role the connection is TLS; without it the rows cross the network as they are, which is for a private network.
-  - **Reading one's own write.** `Turso.position(db)` is how far the database is: on the writer what it has committed, on a replica what it has applied. `Turso.Position.toString` and `fromString` carry it in a cookie or a header, and `Turso.waitFor(db, position, ~timeout=Duration.seconds(5))` on a replica returns when the replica is that far, or an `Error` when the time is up or the position is another writer's. On the writer it returns at once.
-  - **`Turso.replication(db)`** is `None` for a database opened without `~replication`, and otherwise the role, the position, the writer's address, whether the connection is up, the writer's last known position and how long ago that was, and on the writer the replicas connected with the position of each. A replica that fell further behind than the writer keeps stops following and says so here; it takes a new copy the next time the program starts.
-  - **Another writer** is made by hand: the writer is stopped, which sends what is left of its log, a replica is started again as `Turso.Writer`, and the others are started again with its address, and take a copy from it. A replica knows its writer and takes nothing from another without a new copy. That two writers do not run at once is the operator's to see to.
-  - **Migrations** run on the writer, and reach replicas as its other changes do. `Query.migrate` on a replica runs nothing: it waits until the migrations its binary has are in the replica's file, and after 5 seconds is an `Error` with the code `HEX_MIGRATION` that names the writer.
-  - **Versions.** The writer and its replicas are programs built with the same version of Hex: what crosses between them is Turso's own log. One program opens each file, as without replication (D202).
-- **Other drivers** are packages, opened as `Mysql.Driver.connect(url)`: a package has no module of its own name (section 9).
+- **A driver is linked when the program names it.** A program that only names `Postgres` carries no SQLite.
+- **Conflicts.** `Sql.isConflict(e)` is `true` for a conflict between transactions that run at once: `SQLITE_BUSY_SNAPSHOT` in the package `turso`, a serialization failure (`40001`) or a deadlock (`40P01`) in Postgres. A transaction that ends in one gives it from `Sql.transaction` as its outer `Error`, whatever its function gave, and `Sql.transaction(db, f, ~retries=n)` then runs `f` again in a new transaction, up to `n` times, after a short sleep that grows each time; `f` may so run more than once, and what it does outside the database is not undone. Without `~retries` (0) nothing runs again.
+- **Other drivers** are packages, opened as `Mysql.connect(url)`: a package's main module, the one named like it, is the package itself (Language reference, section 13, D382). A driver for a database that speaks SQLite's SQL gives a `Sqlite.t`, so `Sql`, `Query` and `Sqlite.schema` take it as they are: so does `turso`, for Turso (SQLite written again in Rust), with transactions that write at once and replication (D371). `hex db migrate` and `push` open the built-in databases only; `Query.migrate` runs on any.
 
 **Tables and queries (D102).** A record with `@deriving(Query.Table)` is a table, and a query is written with the functions of `Query` over it. The lambdas are type checked like any other, then translated to SQL, never run.
 
@@ -790,7 +800,7 @@ Every io module also ships test overrides that replace the real implementation f
 | `Time.withFixed(t, f)` | Clock and sleeps | Frozen time that tests advance by hand with `Time.advance`; a sleep lets its time pass at once, and `Task.timeout` keeps to that clock (D165) |
 | `Env.withVars(vars, f)` | Environment | A fixed set of variables, in place of the real ones |
 | `Log.collect(f)` | Log output | The result plus every log entry, as `Log.entry` (level, message, fields) |
-| `Crypto.withSeed(n, f)` | Secure random | Repeatable random values |
+| `Crypto.withSeed(n, f)` | Secure random | Repeatable random values, but for the keys and signatures of `Crypto.P256`, which always come from the system (D370) |
 
 ```rescript
 // Cleanup.test.hex
@@ -1164,5 +1174,4 @@ Everything under `hex/` ships with the compiler (section 2), so what used to be 
 ## 9. Open questions
 
 - Logs are written as text now, and JSON comes later (section 4). Once it does, which is the default: text in development and JSON in production, or one format everywhere?
-- Should a package have a module of its own name, so that a driver from a package is `Mysql.connect` and not `Mysql.Driver.connect`?
 - When does `Query` take a dialect from a package, so that a database without a built-in driver can use it? This waits for compile-time reflection (Language reference, section 8).

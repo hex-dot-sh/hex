@@ -1,0 +1,55 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r#\"@deriving(Json)\ntype user = {id: int, name: string}\n@deriving(Json)\ntype todo = {title: string}\n@deriving(Json)\ntype rejected = TitleEmpty\n\n@deriving(Http.Route)\ntype route =\n  | @Http.Route.get(\"/users/:id\") User({id: int})\n  | @Http.Route.post(\"/todos\") AddTodo\n  | @Http.Route.put(\"/todos/:id\") Rename({id: int})\n  | @Http.Route.get(\"/\") Home\n\n@deriving(Http.Contract)\n@routes(route)\ntype api = {\n  user: user,\n  addTodo: todo => result<todo, rejected>,\n  rename: todo => todo,\n}\n\nlet api: apiClient = Http.client(\"http://localhost:8080\")\nlet userCall = api.user\nlet addCall = api.addTodo\nlet renameCall = api.rename\nlet added = api.addTodo({title: \"Milk\"})\nlet wrongBody = api.addTodo(5)\nlet wrongParams = api.user({id: \"7\"})\nlet noParams = api.user()\nlet unknown = Http.client(\"http://localhost:8080\")\nlet notOne: int = Http.client(\"http://localhost:8080\")\n\"#)"
+---
+api: apiClient
+userCall: User => result<user, Http.callError>
+addCall: todo => result<result<todo, rejected>, Http.callError>
+renameCall: (Rename, todo) => result<todo, Http.callError>
+added: result<result<todo, rejected>, Http.callError>
+wrongBody: result<result<todo, rejected>, Http.callError>
+wrongParams: result<user, Http.callError>
+noParams: result<user, Http.callError>
+unknown: unit
+notOne: int
+
+error: mismatched types
+  --> test.hex:28:29
+   |
+28 | let wrongBody = api.addTodo(5)
+   |                 ----------- the parameter's type comes from here
+   |                             ^ expected `todo`, found `int`
+
+error: mismatched types
+  --> test.hex:29:33
+   |
+10 |   | @Http.Route.get("/users/:id") User({id: int})
+   |                                         -- the field's type is declared here
+...
+29 | let wrongParams = api.user({id: "7"})
+   |                                 ^^^ expected `int`, found `string`
+
+error: this function takes 1 argument, but 0 were given
+  --> test.hex:30:16
+   |
+30 | let noParams = api.user()
+   |                ^^^^^^^^^^ 0 arguments
+   |                -------- takes 1 argument
+   |
+   = help: pass the missing arguments, or write `...` last for partial application
+
+error: the type of `Http.client(...)` is not known
+  --> test.hex:31:15
+   |
+31 | let unknown = Http.client("http://localhost:8080")
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ a client of which contract?
+   |
+   = help: write the client type of a contract, which `@deriving(Http.Contract)` writes beside it: `let api: Api.client = Http.client(url)`
+
+error: `Http.client` gives the client of a contract
+  --> test.hex:32:19
+   |
+32 | let notOne: int = Http.client("http://localhost:8080")
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `int` is not one
+   |
+   = help: write the client type of a contract, which `@deriving(Http.Contract)` writes beside it: `let api: Api.client = Http.client(url)`

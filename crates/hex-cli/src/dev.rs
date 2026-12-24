@@ -45,7 +45,8 @@ in memory starts fresh. When the build fails, its errors are shown and
 With no file, in a directory that has `hex.toml`, the program is
 `src/main.hex`, and `src/` is watched with the folders in it. A `[native]`
 crate is watched too, so a change to its Rust sources rebuilds the
-program.
+program, and so are the files it reads with `Fs.embedText` and
+`Fs.embedBytes`.
 
 The pages a program sends with `Http.html` reload by themselves after each
 rebuild: `hex dev` gives the program the address of a small event stream
@@ -68,15 +69,29 @@ pub fn snapshot(root: &Path) -> Snapshot {
 /// The `.hex` files under every directory in `roots`.
 #[cfg(test)]
 pub fn snapshot_all(roots: &[PathBuf]) -> Snapshot {
-    snapshot_dev(roots, &[], true)
+    snapshot_dev(roots, &[], &[], true)
 }
 
-/// `.hex` files under `roots`, plus Rust sources under `native_dirs`.
-/// Without `below`, the roots are the folder of a file that is in no
-/// package: only the files in it are its modules, and no folder below is
-/// read, as that folder may be any.
-fn snapshot_dev(roots: &[PathBuf], native_dirs: &[PathBuf], below: bool) -> Snapshot {
+/// `.hex` files under `roots`, plus Rust sources under `native_dirs`, and
+/// the files of `embedded`, which the last build read with `Fs.embedText`
+/// and `Fs.embedBytes` (T447): one that is not there yet is a change when
+/// it comes. Without `below`, the roots are the folder of a file that is
+/// in no package: only the files in it are its modules, and no folder
+/// below is read, as that folder may be any.
+fn snapshot_dev(
+    roots: &[PathBuf],
+    native_dirs: &[PathBuf],
+    embedded: &[PathBuf],
+    below: bool,
+) -> Snapshot {
     let mut files = Snapshot::new();
+    for path in embedded {
+        let seen = match std::fs::metadata(path) {
+            Ok(meta) => (meta.modified().ok(), meta.len()),
+            Err(_) => (None, u64::MAX),
+        };
+        files.insert(path.clone(), seen);
+    }
     for root in roots {
         walk(root, &mut files, false, below);
         // The migrations a build puts in the program (T228), in
@@ -335,11 +350,12 @@ pub fn run(args: &[String]) -> ExitCode {
     dev.restart();
     // After the first build, so a generated `src/native.hex` is already
     // part of what we compare (T108).
-    let mut seen = snapshot_dev(&watch, &native_dirs, below);
+    let mut embedded = crate::embeds::wanted();
+    let mut seen = snapshot_dev(&watch, &native_dirs, &embedded, below);
     loop {
         std::thread::sleep(POLL);
         dev.check_exit();
-        let now = snapshot_dev(&watch, &native_dirs, below);
+        let now = snapshot_dev(&watch, &native_dirs, &embedded, below);
         if now == seen {
             continue;
         }
@@ -348,7 +364,7 @@ pub fn run(args: &[String]) -> ExitCode {
         seen = now;
         loop {
             std::thread::sleep(POLL);
-            let now = snapshot_dev(&watch, &native_dirs, below);
+            let now = snapshot_dev(&watch, &native_dirs, &embedded, below);
             if now == seen {
                 break;
             }
@@ -356,6 +372,12 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         eprintln!("hex dev: change detected; rebuilding");
         dev.restart();
+        // The rebuilt program may read other files.
+        let wanted = crate::embeds::wanted();
+        if wanted != embedded {
+            embedded = wanted;
+            seen = snapshot_dev(&watch, &native_dirs, &embedded, below);
+        }
     }
 }
 
@@ -481,14 +503,17 @@ mod tests {
         assert_eq!(snapshot(&dir), changed);
 
         // For a file in no package, only the files beside it are watched.
-        let beside = snapshot_dev(std::slice::from_ref(&dir), &[], false);
+        let beside = snapshot_dev(std::slice::from_ref(&dir), &[], &[], false);
         assert_eq!(
             beside.keys().collect::<Vec<_>>(),
             [&dir.join("main.hex")],
             "{beside:?}"
         );
         std::fs::write(dir.join("net/http.hex"), "let b = 333\n").unwrap();
-        assert_eq!(snapshot_dev(std::slice::from_ref(&dir), &[], false), beside);
+        assert_eq!(
+            snapshot_dev(std::slice::from_ref(&dir), &[], &[], false),
+            beside
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

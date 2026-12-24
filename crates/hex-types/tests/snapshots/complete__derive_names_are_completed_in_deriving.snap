@@ -5,6 +5,7 @@ expression: "completions(&format!(\"{CHECK}@deriving(Json, $0)\\ntype t = {{a: i
 Check (trait): derive Check for record
 Flag (trait): built-in derive
 From (trait): built-in derive
+Http.Contract (trait): built-in derive
 Http.Route (trait): built-in derive
 Json (trait): built-in derive
 Query.Table (trait): built-in derive

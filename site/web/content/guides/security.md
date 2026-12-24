@@ -129,6 +129,110 @@ The cookie is `HttpOnly`, so a script on the page cannot read it, and `SameSite=
 
 A real server reads its key with `Http.Cookie.keyFromEnv()`, from the variable `HEX_COOKIE_KEY`. A key is 32 bytes or more. To change it, put the new key first and the old one after a comma: cookies signed with the old key still open until they expire.
 
+## Signing in
+
+The two parts above make a sign-in: check the password, then set the signed cookie. Signing out deletes the cookie.
+
+```hex
+type account = {name: string, salt: bytes, hash: bytes}
+
+let hash = (password: string, salt: bytes): bytes =>
+  Crypto.pbkdf2Sha256(Bytes.fromString(password), salt, ~iterations=100000, ~length=32)
+
+let account = (name: string, password: string): account => {
+  let salt = Crypto.randomBytes(16)
+  {name, salt, hash: hash(password, salt)}
+}
+
+@deriving(Http.Route)
+type route =
+  | @Http.Route.post("/login") Login
+  | @Http.Route.post("/logout") Logout
+  | @Http.Route.get("/me") Me
+
+type failure = Form(Http.httpError) | Refused
+
+let refuse = (e: failure): Http.response =>
+  switch e {
+  | Form(e) => Http.text(`${e}`, ~status=Http.errorStatus(e))
+  | Refused => Http.text("wrong name or password", ~status=401)
+  }
+
+let goTo = (path: string): Http.response => {
+  ...Http.text("", ~status=303),
+  headers: Http.Headers.fromArray([("location", path)]),
+}
+
+let login = (accounts: array<account>, k: Http.Cookie.key, req: Http.request) => {
+  let form = req->Http.Request.formData->Result.mapError(e => Form(e))?
+  let name = form->Form.get("name")->Option.getOr("")
+  let password = form->Form.get("password")->Option.getOr("")
+  let found = accounts->Array.find(a => a.name == name)->Option.okOr(Refused)?
+  if !Crypto.equal(hash(password, found.salt), found.hash) {
+    return Error(Refused)
+  }
+  Ok(goTo("/me")->Http.Cookie.setSigned(k, "user", found.name, ~maxAge=Duration.seconds(8 * 3600)))
+}
+
+let app = (accounts: array<account>, k: Http.Cookie.key) => {
+  let handle = (req: Http.request, r: route): result<Http.response, failure> =>
+    switch r {
+    | Login => login(accounts, k, req)
+    | Logout => Ok(goTo("/")->Http.Cookie.delete("user"))
+    | Me =>
+      switch req->Http.Cookie.getSigned(k, "user") {
+      | Some(user) => Ok(Http.text(`you are ${user}`))
+      | None => Ok(Http.text("sign in first", ~status=401))
+      }
+    }
+  Http.router(~onError=refuse)->Http.routes(handle)
+}
+
+let cookieOf = (res: Http.response): string => {
+  let header = Http.Headers.get(res.headers, "set-cookie")->Option.getOr("")
+  String.split(header, ";")[0]->Option.getOr("")
+}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let secret = Bytes.fromString("0123456789abcdef0123456789abcdef")
+  let k = Http.Cookie.key(secret)->Result.mapError(Http.Cookie.message)?
+  let site = app([account("ada", "correct horse")], k)
+  let signIn = (name: string, password: string) => {
+    let form = Form.fromEntries([("name", name), ("password", password)])
+    Http.test(site, Http.Request.post("/login", ~form))
+  }
+
+  let wrong = signIn("ada", "battery staple")
+  Console.log(`${wrong.status} ${Http.Response.text(wrong)}`)
+  let nobody = signIn("bob", "correct horse")
+  Console.log(`${nobody.status} ${Http.Response.text(nobody)}`)
+
+  let good = signIn("ada", "correct horse")
+  Console.log(`${good.status} ${Http.Headers.get(good.headers, "location")}`)
+  let me = Http.test(site, Http.Request.get("/me", ~headers=[("cookie", cookieOf(good))]))
+  Console.log(`${me.status} ${Http.Response.text(me)}`)
+
+  let out = Http.test(site, Http.Request.post("/logout"))
+  Console.log(Http.Headers.get(out.headers, "set-cookie"))
+  Ok()
+}
+```
+
+```text
+401 wrong name or password
+401 wrong name or password
+303 Some("/me")
+200 you are ada
+Some("user=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax")
+```
+
+- A wrong password and a name that is not there get the same answer, so the answer does not say which names exist. The time still can: this example does not hash for a name it does not know, so that answer comes sooner.
+- A good sign-in answers with a redirect, status 303, and the cookie. The browser sends the cookie with each request after it, and `getSigned` says who it is.
+- `Http.Cookie.delete` sends a cookie that is empty and already expired, so the browser drops it.
+- The accounts are an array here. A real app keeps `name`, `salt` and `hash` in a table.
+
+Signing in and out are `POST`s that change who the visitor is. Put them behind the token of the next section.
+
 ## Forged requests
 
 A page on another site can make a visitor's browser send a `POST` to yours, with the visitor's cookies. `Http.Middleware.csrf` refuses it: a `POST` must carry a token that only your own pages were given.
@@ -199,13 +303,48 @@ true
 false
 ```
 
-The algorithms are AES-256-GCM and Ed25519. There are no others to choose from, and none to choose wrongly.
+The algorithms here are AES-256-GCM and Ed25519. `Crypto.P256` and `Crypto.Rsa` are for talking to others that ask for them, such as passkeys and sign-in providers.
+
+## Signed tokens
+
+`Jwt.sign` makes a JSON Web Token, and `Jwt.verify` checks one: the signature, who made it, who it is for, and whether it has expired. The key decides the algorithm, so a token cannot pick a weaker one.
+
+```hex
+@deriving(Json)
+type session = {sub: string}
+
+pub let main = (_args: array<string>): result<unit, Error.t> => {
+  let pair = Crypto.P256.keyPair()
+  let token = Jwt.sign(
+    {sub: "user_1"},
+    ~key=Jwt.SignEs256(pair.privateKey),
+    ~kid="2026-12",
+    ~issuer="https://example.com",
+    ~audience="api",
+    ~expiresAt=Date.fromTime(Date.now() + 900000),
+  )
+
+  let keys = Jwt.keySet([("2026-12", Jwt.VerifyEs256(pair.publicKey))])
+  let read = (audience: string): result<session, Jwt.jwtError> =>
+    Jwt.verify(token, ~keys, ~issuer="https://example.com", ~audience)
+  Console.log(read("api")->Result.map(s => s.sub))
+  Console.log(read("web")->Result.map(s => s.sub))
+  Ok()
+}
+```
+
+```text
+Ok("user_1")
+Error(the token is for another audience)
+```
+
+`Jwt.parseKeySet` reads the public keys a sign-in provider publishes, and `Jwt.keySetToJson` writes yours.
 
 ## TLS
 
 `Http.fetch` checks the certificate of the server it calls against the authorities of the system. Nothing turns that off.
 
-A server takes a certificate with `~tls`. This page does not run one.
+A server takes a certificate with `~tls`. Run builds this one and does not start it, because it needs a certificate.
 
 ```hex ignore
 pub let main = (_args: array<string>): result<unit, Error.t> => {
@@ -221,5 +360,5 @@ Many servers run behind a proxy that holds the certificate. Then the program ser
 
 - Who may do what. The library knows who a visitor is, from the cookie. Whether that visitor may delete this note is a check in your handler.
 - What a value may be. `Validate` checks a form or a JSON body: the [web guide](/guides/web).
-- Errors. A handler's error becomes a plain 500 and a line in the log. Do not put the error's text in a page.
+- Errors. A handler's error becomes a plain 500 and a line in the log. Do not put the text of such an error in a page: it can name a table or a file. An error about what the visitor sent, such as a form that is not valid, is for the visitor to read.
 - Secrets. Read them with `Env.load`, and keep them out of the code and out of the log.
