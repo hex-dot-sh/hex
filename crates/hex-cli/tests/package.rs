@@ -1299,6 +1299,8 @@ fn a_version_is_fetched_from_the_local_registry() {
         "{}",
         String::from_utf8_lossy(&published.stderr)
     );
+    // In another second: the archive holds no time of its own.
+    std::thread::sleep(Duration::from_millis(1100));
     let again = Command::new(env!("CARGO_BIN_EXE_hex"))
         .args(["publish", "--registry"])
         .arg(&reg)
@@ -2476,6 +2478,75 @@ pub fn label_slowly(t: &Ticket, times: u32) -> String { t.label.repeat(times as 
     let stderr = String::from_utf8_lossy(&by_value.stderr);
     assert!(!by_value.status.success(), "{stderr}");
     assert!(stderr.contains("which Hex keeps"), "{stderr}");
+}
+
+/// A toolchain that `rustup` has here and that is not the one of this test.
+fn another_rust() -> Option<String> {
+    let version = |toolchain: Option<&str>| {
+        let mut rustc = Command::new("rustc");
+        if let Some(toolchain) = toolchain {
+            rustc.env("RUSTUP_TOOLCHAIN", toolchain);
+        }
+        let out = rustc.arg("-V").output().ok()?;
+        (out.status.success()).then_some(out.stdout)
+    };
+    let list = Command::new("rustup").args(["toolchain", "list"]).output();
+    let list = String::from_utf8(list.ok()?.stdout).ok()?;
+    let ours = version(None)?;
+    (list
+        .lines()
+        .filter_map(|line| line.split_whitespace().next()))
+    .find(|name| version(Some(name)).is_some_and(|theirs| theirs != ours))
+    .map(str::to_string)
+}
+
+#[test]
+fn a_native_crate_of_another_rust_links() {
+    // D379: the runtime is built by one Rust and the crate by another, as
+    // for whoever installs `hex`. `ld` refused their two
+    // `rust_eh_personality`. A panic of the crate is still caught.
+    let Some(other) = another_rust() else {
+        eprintln!("skipped: `rustup` has no second version of Rust");
+        return;
+    };
+    runtime();
+    let root = TempDir::new("native-rust");
+    let app = root.path().join("app");
+    write_native_crate(
+        &app.join("native"),
+        "native",
+        "use hex_ffi::export;\n\n\
+         #[export]\npub fn boom() -> i64 { panic!(\"boom\") }\n\n\
+         #[export]\npub fn ping() -> String { format!(\"po{}\", \"ng\") }\n",
+    );
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[(
+            "src/main.hex",
+            &program(
+                "  Console.log(Native.ping())\n  \
+                 Console.log(Task.isolate(() => Native.boom())->Result.isError)",
+            ),
+        )],
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+        .arg("build")
+        .env("RUSTUP_TOOLCHAIN", other)
+        // Cargo sets these for its tests, and they name its own compiler.
+        .env_remove("RUSTC")
+        .env_remove("CARGO")
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(app.join("app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "pong\ntrue\n");
 }
 
 #[test]
@@ -4731,7 +4802,7 @@ fn a_dependency_stays_under_its_packages_name() {
 }
 
 /// The package `words`, whose main module is `src/words.hex`: it uses
-/// another module of the package, and another uses it (D373).
+/// another module of the package, and another uses it (D378).
 fn words_pkg(dir: &std::path::Path) {
     write_pkg(
         dir,
@@ -4765,7 +4836,7 @@ fn words_pkg(dir: &std::path::Path) {
 
 #[test]
 fn a_module_named_like_its_package_is_the_package() {
-    // D373: `Words.make` is `make` of `src/words.hex` in `words`: a value,
+    // D378: `Words.make` is `make` of `src/words.hex` in `words`: a value,
     // a type, a constructor, a nested module, a derive and `open`. The
     // package's other modules stay beside it, and one of them uses
     // `Words` as the package itself does. `as` renames all of it, but not
@@ -4811,7 +4882,7 @@ fn a_module_named_like_its_package_is_the_package() {
 
 #[test]
 fn errors_name_the_main_module_of_a_package_as_the_package() {
-    // D373: its types are `Words.t`, not `Words.Words.t`, and a name that
+    // D378: its types are `Words.t`, not `Words.Words.t`, and a name that
     // is neither in it nor a file of the package is looked for in it.
     let root = TempDir::new("dep-main-errors");
     let app = root.path().join("app");

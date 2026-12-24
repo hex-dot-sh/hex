@@ -89,7 +89,7 @@ pub trait Loader {
     }
     /// The main module of the dependency loaded under `mounted`: the one
     /// named like the package itself, `Turso` for `acme/turso`, whatever
-    /// `as` calls the package (D373). What is in it is the package's own,
+    /// `as` calls the package (D378). What is in it is the package's own,
     /// as `Turso.connect`. The package may have no file of that name.
     fn main_module(&mut self, mounted: &str) -> Option<String> {
         let package = self.package(&[mounted.to_string()]);

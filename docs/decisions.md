@@ -207,9 +207,9 @@ Masih di sini (2026-11-14):
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 | D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
 | D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
-| D371 | diputuskan, dibuat di branch `turso-package` | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso-hex`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
-| D373 | diputuskan | Damaera 2026-12-23, sesuai usulan; modul yang bernama sama dengan paketnya adalah paket itu sendiri: `Turso.connect`, bukan `Turso.Turso.connect`; menjawab pertanyaan terbuka stdlib §9 (nomor D372 dipakai branch `learn`) |
-| D376 | terbuka | Di Linux paket `[native]` tidak bisa di-link kalau Rust pengguna berbeda versi dari Rust yang membuild runtime Hex; usulan: `rust_eh_personality` di crate dijadikan lokal, atau `--allow-multiple-definition` |
+| D371 | diputuskan, dibuat di branch `turso-package` | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso-replica`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
+| D378 | diputuskan | Damaera 2026-12-23, sesuai usulan; modul yang bernama sama dengan paketnya adalah paket itu sendiri: `Turso.connect`, bukan `Turso.Turso.connect`; menjawab pertanyaan terbuka stdlib §9 (nomor D372 dipakai branch `learn`) |
+| D379 | dibuat di branch `turso-package` | Damaera 2026-12-24: simbol yang bentrok disembunyikan; di Linux `hex` menjadikan `rust_eh_personality` di arsip crate `[native]` simbol lemah (`weak`) sebelum linking, dengan crate `object`, tanpa `objcopy`; paket yang dibuild dengan versi Rust lain dari runtime bisa di-link |
 
 ---
 
@@ -14334,7 +14334,7 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
     `b'\x22'`.
   - Paket tidak bisa membaca `Duration.t`, jadi `waitFor` menerima `~ms`.
   - Modul paket ada di bawah nama paketnya: `Turso.Turso.connect`;
-    diselesaikan D373.
+    diselesaikan D378.
 - **Urutan dibalik (Damaera, 2026-12-23),** karena bentrokan simbol di
   Linux: Turso dilepas dari Hex dulu di branch `turso-package`, lalu repo
   GitHub dan `hex add` dites dengan compiler dari branch itu; branch
@@ -14343,7 +14343,7 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
   dan runtime (paket di `Cargo.lock`: 385 menjadi 241). Program tes dan
   benchmark tulisnya pindah ke repo paket (`tests/run.sh`,
   `bench/write.sh`); `examples/turso-app` tetap di sini dan memakai
-  paketnya. Repo: `github.com/hex-dot-sh/turso-hex`, publik (Damaera).
+  paketnya. Repo: `github.com/hex-dot-sh/turso-replica`, publik (Damaera).
   Nama repo diganti dari `turso` (Damaera, 2026-12-24); nama paketnya
   tetap `turso`, jadi modulnya tetap `Turso`.
   Dua kesalahan `hex` yang ditemukan paket ini diperbaiki: `hex db` dan
@@ -14353,7 +14353,7 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
   cara paket membaca `Duration.t`.
 - **Status:** diputuskan dan dibuat; belum digabung ke `main`.
 
-## [2026-12-23] D373. Modul bernama sama dengan paketnya adalah paket itu
+## [2026-12-23] D378. Modul bernama sama dengan paketnya adalah paket itu
 - **Konteks:** modul sebuah dependency ada di bawah nama paketnya, jadi
   `src/turso.hex` di paket `turso` adalah `Turso.Turso`. Spec stdlib §9
   menyimpan ini sebagai pertanyaan terbuka (`Mysql.connect` atau
@@ -14373,7 +14373,7 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
 - **Keputusan:** (a) (Damaera, 2026-12-23).
 - **Status:** diputuskan dan dibuat.
 
-## [2026-12-23] D376. Paket `[native]` dan versi Rust yang berbeda di Linux
+## [2026-12-23] D379. Paket `[native]` dan versi Rust yang berbeda di Linux
 - **Konteks:** `libhex_runtime.a` dan arsip crate `[native]` masing-masing
   memuat `std` Rust. Kalau versinya sama, linker memakai satu. Kalau
   berbeda, nama simbolnya berbeda, keduanya ikut, dan
@@ -14395,4 +14395,10 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
     tidak (a).
 - **Percobaan:** dengan (a) semua tes paket `turso` lolos di Linux arm64
   dengan kedua versi itu (debug).
-- **Status:** terbuka.
+- **Keputusan:** Damaera 2026-12-24: simbolnya disembunyikan (b).
+- **Yang dibuat:** `objcopy` tidak dipakai. `hex` sendiri menyalin arsip
+  crate ke folder sementara dan mengubah `rust_eh_personality` di sana dari
+  `GLOBAL` menjadi `WEAK`, dengan crate `object` yang sudah dipakai
+  (`crates/hex-cli/src/link.rs`). Definisi milik runtime yang dipakai;
+  bentrokan nama lain tetap error. Hanya di Linux.
+- **Status:** dibuat di branch `turso-package`.
