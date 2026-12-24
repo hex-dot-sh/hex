@@ -207,12 +207,15 @@ Masih di sini (2026-11-14):
 | D363 | diputuskan, 2026-12-18 | replica Turso yang belum siap: `connect` menunggu sampai replica menyusul writer (dalam batas 30 s D362); replica berfile yang writer-nya tidak terjangkau tetap dibuka dengan datanya, tidak siap; `Turso.status` mendapat `ready` untuk health check; writer mengirim `At` begitu replica menyusul |
 | D369 | diputuskan, 2026-12-23 | tampilan situs: hitam, putih dan abu-abu tanpa aksen emas, sintaks kode tetap berwarna, huruf sistem (serif untuk judul, sans untuk teks, mono untuk kode), komponen datar; mengganti (d) dan tampilan D290 |
 | D370 | diputuskan | Damaera 2026-12-23, sesuai usulan; `Crypto.P256`, `Crypto.Rsa` dan modul `Jwt` dibuat; dibutuhkan port signin (contoh-auth D37) |
-| D371 | diputuskan, belum dibuat | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
+| D371 | diputuskan dan dibuat | Damaera 2026-12-23, sesuai usulan; Turso keluar dari stdlib menjadi paket GitHub `turso` (usulan nama repo `hex-dot-sh/turso-replica`), dibuktikan dulu sebagai paket lokal; tipenya memakai dialek `Sqlite`, `hex db` untuk Turso dilepas, TLS penulis menerima PEM; mengubah letak di D198, D201 dan D334 |
 | D372 | diputuskan, 2026-12-23 | setiap tombol Run harus jalan: contoh yang memakai nama dari luar mendapatkannya dari modul `Setup`, potongan program di pustaka tampil tanpa Run, program server dijalankan, ditanya `/`, lalu dihentikan; test `docs_run` menekan semua tombol (mengubah D352) |
 | D373 | diputuskan | Damaera 2026-12-23, sesuai usulan, dibuat; tipe record yang ditebak dari nama field: hanya tipe yang bisa ditulis di file itu yang menjadi calon, dan tipe file itu sendiri didahulukan |
 | D374 | diputuskan, 2026-12-23 | `web --preload` menyiapkan `search.json` dan `aurelle.css` sekali saat mulai, terkompresi (brotli, gzip), dengan `etag`; dulu dibuat di setiap permintaan, dan sepuluh sekaligus menghabiskan memori 256 MB |
 | D375 | diputuskan, 2026-12-23 | hex.sh: halaman statis (`dist/`) di Cloudflare, Run di Fly.io, arsip pemasangan di Cloudflare R2, halaman terbit sebelum `install.sh` bekerja; mengubah D361 (a), (b), (e), (f) |
 | D376 | diputuskan, 2026-12-23 | LLVM di x86-64: hasil fungsi yang tidak muat di tiga register bilangan bulat dibawa register XMM, supaya `musttail` tetap sah (perbaikan D309) |
+| D379 | diputuskan dan dibuat | Damaera 2026-12-24: simbol yang bentrok disembunyikan; di Linux `hex` menjadikan `rust_eh_personality` di arsip crate `[native]` simbol lemah (`weak`) sebelum linking, dengan crate `object`, tanpa `objcopy`; paket yang dibuild dengan versi Rust lain dari runtime bisa di-link |
+| D381 | diputuskan, 2026-12-24 | replica Turso di mesin yang di-suspend: replica yang tertinggal melewati simpanan writer mengambil salinan baru sendiri, tanpa restart (mengubah D334 (e)); `ready` ditanyakan ke writer setiap kali, karena jam replica ikut berhenti saat suspend (mengubah D363) |
+| D382 | diputuskan | Damaera 2026-12-23, sesuai usulan; modul yang bernama sama dengan paketnya adalah paket itu sendiri: `Turso.connect`, bukan `Turso.Turso.connect`; menjawab pertanyaan terbuka stdlib §9 (nomor D372 dipakai branch `learn`) |
 | D380 | diputuskan | Damaera 2026-12-23, sesuai usulan, dibuat; stdout yang bukan terminal ditulis paling lama 100 ms sesudah `Console.log`, supaya log server terlihat dan tidak hilang saat program dihentikan |
 
 ---
@@ -14337,9 +14340,25 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
     string dan melewatkan export sesudahnya tanpa error. Paket memakai
     `b'\x22'`.
   - Paket tidak bisa membaca `Duration.t`, jadi `waitFor` menerima `~ms`.
-  - Modul paket ada di bawah nama paketnya: `Turso.Turso.connect`. Bentuk
-    akhirnya masih terbuka.
-- **Status:** diputuskan; langkah (1) selesai, (2) dan (3) belum.
+  - Modul paket ada di bawah nama paketnya: `Turso.Turso.connect`;
+    diselesaikan D382.
+- **Urutan dibalik (Damaera, 2026-12-23),** karena bentrokan simbol di
+  Linux: Turso dilepas dari Hex dulu di branch `turso-package`, lalu repo
+  GitHub dan `hex add` dites dengan compiler dari branch itu; branch
+  digabung ke `main` sesudah tes GitHub lolos.
+- **Dibuat (2026-12-23):** Turso dilepas dari stdlib, compiler, `hex db`
+  dan runtime (paket di `Cargo.lock`: 385 menjadi 241). Program tes dan
+  benchmark tulisnya pindah ke repo paket (`tests/run.sh`,
+  `bench/write.sh`); `examples/turso-app` tetap di sini dan memakai
+  paketnya. Repo: `github.com/hex-dot-sh/turso-replica`, publik (Damaera).
+  Nama repo diganti dari `turso` (Damaera, 2026-12-24); nama paketnya
+  tetap `turso`, jadi modulnya tetap `Turso`.
+  Dua kesalahan `hex` yang ditemukan paket ini diperbaiki: `hex db` dan
+  `hex doc` menulis jembatan `[native]` sendiri, jadi jalan sebelum build
+  pertama; dan pemindai `#[export]` mengenal literal karakter `'"'`.
+- **Masih terbuka:** `SQLITE_CORRUPT` sesudah penulis dimatikan paksa, dan
+  cara paket membaca `Duration.t`.
+- **Status:** diputuskan dan dibuat.
 
 ## [2026-12-23] D372. Setiap tombol Run harus jalan (mengubah D352)
 - **Konteks:** Damaera: "ada beberapa yang ga runnable, coba cek semua
@@ -14492,6 +14511,88 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
   dan hanya di `llvm.rs` (`Gen::carried`). `musttail` tetap (§5).
 - **Status:** dibuat. Test: `tail_calls_return_many_parts` dan
   `a_tail_call_that_returns_many_parts_compiles_for_every_target`.
+
+## [2026-12-23] D379. Paket `[native]` dan versi Rust yang berbeda di Linux
+- **Konteks:** `libhex_runtime.a` dan arsip crate `[native]` masing-masing
+  memuat `std` Rust. Kalau versinya sama, linker memakai satu. Kalau
+  berbeda, nama simbolnya berbeda, keduanya ikut, dan
+  `rust_eh_personality` (satu-satunya nama yang tidak dibedakan) bentrok:
+  `multiple definition`. Ketahuan dengan runtime dari Rust 1.100.1 dan
+  paket `turso` dari 1.99.1. Pengguna Hex hasil unduhan hampir pasti
+  punya versi lain. macOS tidak terkena.
+- **Opsi:**
+  - (a) `-Wl,--allow-multiple-definition` di Linux kalau program punya
+    crate `[native]`. Yang dipakai definisi pertama. Akibatnya bentrokan C
+    yang sungguhan (dua salinan satu pustaka dengan versi berbeda) juga
+    tidak lagi menjadi error.
+  - (b) `rust_eh_personality` di arsip crate dijadikan lokal dengan
+    `objcopy` sebelum linking: bentrokan lain tetap error, tetapi butuh
+    `objcopy`, juga saat cross-compile.
+  - (c) Paket wajib dibuild dengan versi Rust yang sama dengan runtime
+    (`rustup` mengunduhnya).
+  - **Usulan:** (b) kalau `objcopy` bisa diandalkan di semua target, kalau
+    tidak (a).
+- **Percobaan:** dengan (a) semua tes paket `turso` lolos di Linux arm64
+  dengan kedua versi itu (debug).
+- **Keputusan:** Damaera 2026-12-24: simbolnya disembunyikan (b).
+- **Yang dibuat:** `objcopy` tidak dipakai. `hex` sendiri menyalin arsip
+  crate ke folder sementara dan mengubah `rust_eh_personality` di sana dari
+  `GLOBAL` menjadi `WEAK`, dengan crate `object` yang sudah dipakai
+  (`crates/hex-cli/src/link.rs`). Definisi milik runtime yang dipakai;
+  bentrokan nama lain tetap error. Hanya di Linux.
+- **Status:** diputuskan dan dibuat.
+
+## [2026-12-24] D381. Replica Turso yang bangun dari suspend (mengubah D334 (e), D363)
+- **Nomor:** D377 sampai D380 dipakai branch lain.
+- **Konteks:** replikasi dicoba di Fly.io (satu writer dengan volume,
+  empat replica, Singapura). Tidak ada tulisan yang dijawab 200 yang
+  hilang saat scale up, scale ke 0, stop, suspend dan SIGKILL. Dua celah:
+  - (1) Replica yang bangun dari suspend menjawab data lama dengan
+    `ready: true` dalam 11 dari 12 kali bangun. `ready` memakai umur kabar
+    terakhir dari writer, dan jam mesin ikut berhenti saat suspend, juga
+    jam dinding sampai NTP menyamakannya.
+  - (2) Replica yang tidur sampai tempatnya tidak disimpan writer lagi
+    berhenti mengikuti selamanya (D334 (e)). Mesin yang di-suspend tidak
+    pernah start ulang, jadi ia tidak pernah mengambil salinan baru.
+- **(a) `ready`.**
+  - (1) Ditanyakan ke writer setiap kali, lewat koneksi sendiri: siap
+    kalau replica sudah sejauh posisi writer saat ditanya, atau sampai di
+    sana dalam 1 s.
+  - (2) Batas umur kabar diperpendek: jam yang berhenti tetap tidak
+    terlihat.
+  - **Dipilih:** (1). Harganya satu koneksi pendek ke writer per
+    `Turso.replication` di replica; `waitFor` dan `position` tidak berubah.
+- **(b) Replica yang tertinggal.**
+  - (1) Writer mengirim salinan di koneksi yang sama; replica membukanya
+    di samping database lama, lalu panggilan berikutnya memakai yang baru.
+  - (2) Tetap berhenti, dan program yang me-restart dirinya.
+  - **Dipilih:** (1). Baca tidak berhenti, transaksi yang terbuka selesai
+    di database lama, dan disk memuat keduanya selama itu. Writer lain di
+    alamat yang sama tetap membuat replica berhenti.
+- **Akibat:** versi kawat menjadi 2. Writer dan replica memang harus dari
+  versi Hex yang sama.
+- **Keputusan:** memperbaiki keduanya, dan (b) (1) (Damaera, 2026-12-24:
+  "setuju, perbaiki dua-duanya"). Bentuk (a) pilihan pelaksana.
+- **Status:** diputuskan dan dibuat di paket `turso` (D371), v0.2.0.
+
+## [2026-12-23] D382. Modul bernama sama dengan paketnya adalah paket itu
+- **Konteks:** modul sebuah dependency ada di bawah nama paketnya, jadi
+  `src/turso.hex` di paket `turso` adalah `Turso.Turso`. Spec stdlib §9
+  menyimpan ini sebagai pertanyaan terbuka (`Mysql.connect` atau
+  `Mysql.Driver.connect`), dan contoh `Slugify` di reference §13 sudah
+  terbaca seperti bentuk pendek.
+- **Opsi:**
+  - (a) Modul yang bernama sama dengan paketnya adalah isi utama paket:
+    `Turso.connect`, `Turso.t`.
+  - (b) Aturan tetap; paket memilih nama lain (`Turso.Db.connect`).
+  - **Usulan:** (a).
+- **Aturan:** nama diambil dari nama paket, bukan dari `as`; `as` hanya
+  mengganti nama di pemakainya. Modul lain paket tetap di sampingnya
+  (`Turso.Replica`), dan file menang atas modul bersarang yang bernama
+  sama. `Turso.Turso` tetap jalan. File lain di paket itu memakai `Turso`
+  seperti saat paketnya dibuild sendiri. Pesan error, dokumentasi dan
+  completion menulis `Turso.t`. Paket tanpa modul utama tidak berubah.
+- **Keputusan:** (a) (Damaera, 2026-12-23).
 
 ## [2026-12-23] D380. `Console.log` yang tertahan saat stdout bukan terminal
 - **Nomor:** semula D376, yang dipakai `main` untuk LLVM di x86-64; D377

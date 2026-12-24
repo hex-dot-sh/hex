@@ -407,10 +407,7 @@ impl Checker<'_> {
         // The innermost module: a nested one, or the file's.
         let module = match self.res.enclosing.get(&id).copied().flatten() {
             Some(module) => self.res.def(module).name.clone(),
-            None => (self.res.file_modules.get(self.res.def(id).file as usize))
-                .and_then(|m| m.rsplit('.').next())
-                .unwrap_or_default()
-                .to_string(),
+            None => (self.res.own_module(self.res.def(id).file)).to_string(),
         };
         Some(Shape {
             name: decl.name.clone(),
