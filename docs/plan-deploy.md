@@ -241,12 +241,19 @@ GitHub (push ke main)
     program pertama sesudahnya 3,3 detik, dan 16-18 detik sesudah mati
     total (deploy).
   - Alamatnya `hex-run.fly.dev`. `run.hex.sh` menunggu catatan DNS.
-- [ ] **DEP11: Tombol Run dinyalakan.** Aplikasi halaman diberi
+- [x] **DEP11: Tombol Run dinyalakan.** Aplikasi halaman diberi
   `--run-url https://run.hex.sh/run`. Cek sesudah deploy menjalankan
   satu program dan satu yang melewati batas waktu.
-- [ ] **DEP12: Yang terjadi saat Run mati.** Halaman tetap terbaca;
+  - **Catatan hasil (2026-12-25):** `scripts/site-deploy.sh` memakai
+    `https://hex-run.fly.dev/run` sebagai bawaan. Dicek di Chrome di
+    `hex.sh`: beranda, `/play`, `/learn/values` (375 px, gelap) dan
+    `/std/Array`.
+- [x] **DEP12: Yang terjadi saat Run mati.** Halaman tetap terbaca;
   tombol Run berkata layanannya sedang tidak ada. Test di `play.js`
   lewat `PageTest` kalau bisa, kalau tidak dicek di browser.
+  - **Catatan hasil (2026-12-25):** dicek di Chrome dengan alamat Run
+    yang tidak menjawab: "Run does not answer now. Try again later, or
+    build the program on your machine." Halamannya tetap utuh.
 
 ### F4. Pemasangan bekerja (D361 (f); F1 rencana rilis tidak menunggu DEP0)
 
