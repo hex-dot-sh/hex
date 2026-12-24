@@ -5503,6 +5503,28 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
   `.git`): 1220 lolos, 0 gagal. Dari worktree, `hex-types`
   `a_remote_repository_is_read_with_git` gagal di container karena
   `.git` worktree menunjuk ke path macOS; bukan perubahan ini.
+- [x] **R28: `hex build` menautkan pustaka crate lain** (`[native]`, D74).
+  Ditemukan 2026-12-24. (R24 sampai R26 dipakai di `docs/plan-m7.md`;
+  R27 ada di branch yang belum digabung.)
+  - **Bug:** kalau crate native sebuah paket bergantung pada crate yang
+    juga menghasilkan `staticlib`, misalnya crate native paket lain,
+    semua fungsi paket itu hilang saat linking ("Undefined symbols").
+  - **Sebab:** `staticlib_path` mengambil `.a` pertama dari keluaran cargo.
+    Cargo melaporkan crate menurut urutan selesai, jadi dependensi lebih
+    dulu, dan crate yang diminta selalu terakhir.
+  - **Perbaikan:** ambil `.a` yang terakhir.
+  - **Test:** unit `staticlib_path_is_of_the_crate_not_of_a_dependency`, dan
+    `a_native_crate_links_itself_not_the_native_crate_it_depends_on`
+    (`crates/hex-cli/tests/package.rs`), yang membangun dua kali supaya
+    pustaka yang sudah jadi ikut dicoba. Keduanya gagal tanpa perbaikan.
+
+  Verifikasi: `cargo fmt --check` dan `cargo clippy --workspace
+  --all-targets` bersih. `cargo test --workspace --no-fail-fast` di Mac
+  yang sangat sibuk (load 60 sampai 110): 1405 lolos, 3 gagal.
+  `processes_killed_and_missing` dan
+  `test_std_cover_measures_the_standard_library` lolos sendirian, debug dan
+  release; yang ketiga, `every_test_passes_with_release_builds`, hanya
+  gagal karena yang pertama itu. Linux belum dijalankan.
 - [x] **Ditinjau dan tidak diubah, dari pencarian yang sama:**
   - **`impl Ord` sendiri tanpa `impl Eq`** (`a <= b` dan `a >= b` benar,
     `a == b` salah): itu D78, yang sengaja mengizinkan `impl Ord` saja

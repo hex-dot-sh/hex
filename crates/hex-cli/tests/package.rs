@@ -2501,6 +2501,56 @@ fn another_rust() -> Option<String> {
 }
 
 #[test]
+fn a_native_crate_links_itself_not_the_native_crate_it_depends_on() {
+    // R28: a crate that is itself the native crate of a package, used as a
+    // Cargo dependency, makes a staticlib too, and cargo reports it first.
+    runtime();
+    let root = TempDir::new("native-on-native");
+    let app = root.path().join("app");
+    let crate_dir = app.join("native");
+    write_native_crate(
+        &root.path().join("side"),
+        "side",
+        "use hex_ffi::export;\n\n\
+         #[export]\npub fn word() -> String { String::from(\"from side\") }\n",
+    );
+    let side = root.path().join("side/Cargo.toml");
+    let manifest = std::fs::read_to_string(&side).unwrap();
+    let kinds = "\n[lib]\ncrate-type = [\"staticlib\", \"rlib\"]\n";
+    std::fs::write(&side, manifest + kinds).unwrap();
+    write_native_crate(
+        &crate_dir,
+        "native",
+        "use hex_ffi::export;\n\n\
+         #[export]\npub fn ping() -> String { format!(\"pong {}\", side::word()) }\n",
+    );
+    let manifest = std::fs::read_to_string(crate_dir.join("Cargo.toml")).unwrap();
+    let depends = "side = { path = \"../../side\" }\n";
+    std::fs::write(crate_dir.join("Cargo.toml"), manifest + depends).unwrap();
+    write_pkg(
+        &app,
+        "app",
+        "\n[native]\ncrate = \"native\"\n",
+        &[("src/main.hex", &program("  Console.log(Native.ping())"))],
+    );
+    // The second build finds both libraries made already.
+    for _ in 0..2 {
+        let built = Command::new(env!("CARGO_BIN_EXE_hex"))
+            .arg("build")
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let ran = Command::new(app.join("app")).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "pong from side\n");
+    }
+}
+
+#[test]
 fn a_native_crate_of_another_rust_links() {
     // D379: the runtime is built by one Rust and the crate by another, as
     // for whoever installs `hex`. `ld` refused their two
