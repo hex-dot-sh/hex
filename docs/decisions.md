@@ -14505,8 +14505,8 @@ dijawab D377 (`0.1.0-pre.1`).
 - **Dibuat (2026-12-23):** Turso dilepas dari stdlib, compiler, `hex db`
   dan runtime (paket di `Cargo.lock`: 385 menjadi 241). Program tes dan
   benchmark tulisnya pindah ke repo paket (`tests/run.sh`,
-  `bench/write.sh`); `examples/turso-app` tetap di sini dan memakai
-  paketnya. Repo: `github.com/hex-dot-sh/turso-replica`, publik (Damaera).
+  `bench/write.sh`); contoh writer dan replica-nya tidak ikut di repo
+  ini. Repo: `github.com/hex-dot-sh/turso-replica`, publik (Damaera).
   Nama repo diganti dari `turso` (Damaera, 2026-12-24); nama paketnya
   tetap `turso`, jadi modulnya tetap `Turso`.
   Dua kesalahan `hex` yang ditemukan paket ini diperbaiki: `hex db` dan
