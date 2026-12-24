@@ -210,7 +210,7 @@ dirinya; tidak ada jalur pencarian baru.
     Tidak ditemukan simbol yang hanya ada di macOS baru, tetapi `hex`
     belum dijalankan di macOS lama. Versi tertua yang didukung ditulis
     sesudah dicoba di sana.
-- [ ] **REL3: `hex` Linux yang bisa dipindah.** Percobaan dulu: glibc
+- [x] **REL3: `hex` Linux yang bisa dipindah.** Percobaan dulu: glibc
   dengan dasar lama (build di image distro lama) lawan musl statis,
   dengan LLVM 19; hasilnya menjadi keputusan. Test:
   `scripts/release-check.sh` membaca `ldd` dan versi simbol glibc
@@ -234,6 +234,14 @@ dirinya; tidak ada jalur pencarian baru.
     `libc6-dev`), arm64 (`3a3c04d`) dan x86-64 (dari `main`, dengan
     D376; teremulasi, dibangun sebelum skripnya ada). Keduanya butuh
     glibc 2.30.
+  - **Selesai (2026-12-25):** arsip percobaan kedua arsitektur, dibangun
+    skripnya dari commit `0.1.0-pre.1`, lolos 17 langkah uji asap di
+    kedua distro (x86-64 teremulasi). `cargo test` penuh: empat test e2e
+    gagal, bukan karena kodenya: dua bagian suite yang jalan bersamaan
+    memakai pilihan paket yang berbeda, sehingga cargo mengganti
+    `libhex_runtime.a` di tengah test, dan mesinnya sedang penuh. Diulang
+    sendiri, test-test itu lolos, juga dengan `HEX_E2E_RELEASE=1`.
+    Linux arm64 `--quick` lolos.
 - [ ] **REL4: Susunan arsip dan `scripts/release.sh`.** Satu perintah
   membuat `hex-<versi>-<target>.tar.gz` (`bin/hex` dan
   `bin/libhex_runtime.a` di-strip, file lisensi, `VERSION`) dan
