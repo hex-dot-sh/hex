@@ -30,6 +30,8 @@ cd "$root/site/web"
 "$hex" build
 RUN_URL=${RUN_URL:-off} ./web --build --out-dir "$dist"
 cp "$root/site/cloudflare/_headers" "$dist/_headers"
+# The lists install.sh reads (scripts/release-publish.sh).
+cp -R "$root/site/cloudflare/releases" "$dist/releases"
 
 cd "$root/site/cloudflare"
 case $action in

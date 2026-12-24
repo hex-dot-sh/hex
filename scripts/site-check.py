@@ -17,6 +17,7 @@ base = sys.argv[1].rstrip("/")
 dist = pathlib.Path(__file__).resolve().parent.parent / "site/cloudflare/dist"
 TYPES = {".html": "text/html", ".css": "text/css", ".json": "application/json",
          ".svg": "image/svg+xml", ".js": "javascript", ".sh": "text/plain"}
+# The lists of the releases have no suffix, or that of a version.
 
 
 def get(path):
@@ -37,7 +38,7 @@ def check(file):
     kind = headers.get("content-type", "")
     if status != 200 or url != base + path:
         return f"{path}: {status} at {url}"
-    if TYPES[file.suffix] not in kind:
+    if TYPES.get(file.suffix, "text/plain") not in kind:
         return f"{path}: is {kind}"
     if body != file.read_bytes():
         return f"{path}: differs from the build"
