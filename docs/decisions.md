@@ -213,6 +213,7 @@ Masih di sini (2026-11-14):
 | D374 | diputuskan, 2026-12-23 | `web --preload` menyiapkan `search.json` dan `aurelle.css` sekali saat mulai, terkompresi (brotli, gzip), dengan `etag`; dulu dibuat di setiap permintaan, dan sepuluh sekaligus menghabiskan memori 256 MB |
 | D375 | diputuskan, 2026-12-23 | hex.sh: halaman statis (`dist/`) di Cloudflare, Run di Fly.io, arsip pemasangan di Cloudflare R2, halaman terbit sebelum `install.sh` bekerja; mengubah D361 (a), (b), (e), (f) |
 | D376 | diputuskan, 2026-12-23 | LLVM di x86-64: hasil fungsi yang tidak muat di tiga register bilangan bulat dibawa register XMM, supaya `musttail` tetap sah (perbaikan D309) |
+| D377 | diputuskan, 2026-12-24 | pemegang hak cipta di berkas lisensi "The Hex Authors"; pratinjau pertama bernama `0.1.0-pre.1` (REL6, D361 (g)) |
 
 ---
 
@@ -14101,8 +14102,8 @@ Free, untuk halaman dan nanti Run, dan (d): Run menyusul (Damaera,
 2026-12-23, sesudah dibandingkan dengan Cloudflare Containers, Cloud
 Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
 
-**Status.** (a), (b), (c), (d) dan (f) diputuskan; (e) dan (g) terbuka
-(DEP0). Nomor D bisa berubah saat merge.
+**Status.** (a), (b), (c), (d) dan (f) diputuskan; (e) dijawab D375, (g)
+dijawab D377 (`0.1.0-pre.1`).
 
 ## [2026-12-18] D362. Replica Turso di mesin yang tidur dan bangun (D349 (c), D350)
 - **Nomor:** ditulis sebagai D351 di branch `m7-f3`; diganti D362 saat
@@ -14460,8 +14461,9 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
     (`web --only-run`, `run.hex.sh`), yang tetap menyusul.
   - (e) Halaman terbit sekarang. `/install` berkata Hex belum dirilis.
   - (f) Pemasangan menyusul; arsipnya di R2 selama repo masih privat.
-- **Masih terbuka:** nama versi pratinjau (D361 (g)); nasib aplikasi
-  kosong `hex-site`, `scripts/site-image*.sh` dan `Prepared` (D374).
+- **Masih terbuka:** nasib `scripts/site-image*.sh` dan `Prepared`
+  (D374). Aplikasi kosong `hex-site` dihapus (Damaera, 2026-12-24); nama
+  versi pratinjau dijawab D377.
 - **Harus dicek:** 404 dan tipe isi `/install.sh` di Cloudflare. Run di
   Fly.io butuh build release x86-64, yang gagal sampai D376.
 - **Keputusan:** dikonfirmasi Damaera di sesi `learn` (2026-12-23: "Ya,
@@ -14491,3 +14493,17 @@ Run, Render dan Oracle). Biaya dan batasnya di `docs/plan-deploy.md`.
   dan hanya di `llvm.rs` (`Gen::carried`). `musttail` tetap (§5).
 - **Status:** dibuat. Test: `tail_calls_return_many_parts` dan
   `a_tail_call_that_returns_many_parts_compiles_for_every_target`.
+
+## [2026-12-24] D377. Pemegang hak cipta dan nama versi pratinjau (REL6, D361 (g))
+- **Konteks:** `Cargo.toml` menulis `MIT OR Apache-2.0` (D315 (b)), tetapi
+  tidak ada berkas lisensi, dan pemegang hak ciptanya belum disebut.
+  Pemasangan dari hex.sh butuh nama versi untuk binary pratinjau.
+- **(a) Pemegang hak cipta.** Nama pribadi, atau "The Hex Authors".
+  Usulan: yang kedua, tetap cocok kalau ada kontributor.
+- **(b) Nama versi.** Usulan: `0.1.0-pre.1` dan seterusnya, "belum
+  stabil, bisa berubah tanpa pemberitahuan".
+- **Keputusan:** (a) "The Hex Authors", (b) `0.1.0-pre.1` (Damaera,
+  2026-12-24).
+- **Nomor:** D365–D376 dipakai branch lain atau arsip M7. (b) juga
+  ditulis di D361 (g), di branch `learn`.
+- **Status:** diputuskan; dikerjakan di REL6 dan REL4.
