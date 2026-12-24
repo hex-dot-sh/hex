@@ -1089,7 +1089,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hex-cli"
-version = "0.0.1"
+version = "0.1.0-pre.1"
 dependencies = [
  "brotli",
  "flate2",
@@ -1108,7 +1108,7 @@ dependencies = [
 
 [[package]]
 name = "hex-codegen"
-version = "0.0.1"
+version = "0.1.0-pre.1"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -1124,7 +1124,7 @@ dependencies = [
 
 [[package]]
 name = "hex-ffi"
-version = "0.0.1"
+version = "0.1.0-pre.1"
 dependencies = [
  "hex-ffi-macros",
  "hex-runtime",
@@ -1133,7 +1133,7 @@ dependencies = [
 
 [[package]]
 name = "hex-ffi-macros"
-version = "0.0.1"
+version = "0.1.0-pre.1"
 dependencies = [
  "insta",
  "proc-macro2",
@@ -1143,7 +1143,7 @@ dependencies = [
 
 [[package]]
 name = "hex-lsp"
-version = "0.0.1"
+version = "0.1.0-pre.1"
 dependencies = [
  "crossbeam-channel",
  "hex-syntax",
@@ -1156,7 +1156,7 @@ dependencies = [
 
 [[package]]
 name = "hex-runtime"
-version = "0.0.1"
+version = "0.1.0-pre.1"
 dependencies = [
  "brotli",
  "bytes",
@@ -1189,14 +1189,14 @@ dependencies = [
 
 [[package]]
 name = "hex-syntax"
-version = "0.0.1"
+version = "0.1.0-pre.1"
 dependencies = [
  "insta",
 ]
 
 [[package]]
 name = "hex-types"
-version = "0.0.1"
+version = "0.1.0-pre.1"
 dependencies = [
  "hex-syntax",
  "insta",
