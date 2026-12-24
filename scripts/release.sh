@@ -18,6 +18,10 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
+
+# The Rust of scripts/linux.Dockerfile, not whatever `stable` is today:
+# `rustup toolchain install 1.99.1 --profile minimal`.
+export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-1.99.1}
 fail() { echo "release.sh: $*" >&2; exit 1; }
 
 from='' target=''
