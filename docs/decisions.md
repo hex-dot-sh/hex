@@ -179,6 +179,7 @@ Masih di sini (2026-11-14):
 | D355 | diputuskan | LRN25: langkah proyek menandai baris yang berubah, padahal sejak D352 file langkah adalah editor Run (`textarea`), yang barisnya tidak bisa disorot. Usulan: (a) satu baris keterangan di atas editor ("New file" atau "New: lines 12-18"), dihitung renderer dari versi langkah sebelumnya |
 | D356 | diputuskan | pagar `check=<id>` (LRN26): paket yang di-build `learn_examples` seperti `run=<id>`, tetapi ditampilkan tanpa tombol Run, dan boleh berisi pagar `rust`. Untuk pelajaran kode Rust: Run tidak mem-build crate Rust (menjalankan cargo dari halaman web). Menunggu konfirmasi Damaera |
 | D364 | diputuskan | Damaera 2026-12-20, sesuai usulan; array record datar ditinjau ulang sesudah T452 dan T453 (T454, D280): `map` + `filter` masih 3,9× instruksi Go; datar terbatas (record yang hanya berisi skalar, paling banyak 4 word) sesudah v0.1, v0.1 keluar dengan D280 |
+| D377 | diputuskan, 2026-12-24 | pemegang hak cipta di berkas lisensi "The Hex Authors"; pratinjau pertama bernama `0.1.0-pre.1` (REL6, D361 (g)) |
 
 ---
 
@@ -11947,3 +11948,17 @@ sebagian: situs terbit sesudah pemasangan bekerja, bukan sekarang juga.
   v0.1 keluar dengan D280; array datar untuk record skalar menjadi tugas
   sesudah v0.1, di rencana milestone sesudah M7.
 - **Status:** diputuskan; belum dikerjakan.
+
+## [2026-12-24] D377. Pemegang hak cipta dan nama versi pratinjau (REL6, D361 (g))
+- **Konteks:** `Cargo.toml` menulis `MIT OR Apache-2.0` (D315 (b)), tetapi
+  tidak ada berkas lisensi, dan pemegang hak ciptanya belum disebut.
+  Pemasangan dari hex.sh butuh nama versi untuk binary pratinjau.
+- **(a) Pemegang hak cipta.** Nama pribadi, atau "The Hex Authors".
+  Usulan: yang kedua, tetap cocok kalau ada kontributor.
+- **(b) Nama versi.** Usulan: `0.1.0-pre.1` dan seterusnya, "belum
+  stabil, bisa berubah tanpa pemberitahuan".
+- **Keputusan:** (a) "The Hex Authors", (b) `0.1.0-pre.1` (Damaera,
+  2026-12-24).
+- **Nomor:** D365–D376 dipakai branch lain atau arsip M7. (b) juga
+  ditulis di D361 (g), di branch `learn`.
+- **Status:** diputuskan; dikerjakan di REL6 dan REL4.

@@ -108,6 +108,7 @@ Sudah diputuskan:
 | Keputusan | Isi |
 | --- | --- |
 | D315 (a) | Hanya v0.1, sesudah M7; tanpa pratinjau. Latihan memakai rilis draf |
+| D377 | Pratinjau pertama bernama `0.1.0-pre.1` (mengubah "tanpa pratinjau" di D315 (a), menurut D361 (f)); hak cipta "The Hex Authors" |
 | D315 (b) | Repo terbuka di GitHub, `MIT OR Apache-2.0`; binary dari CI, di GitHub Releases |
 | D315 (c) | Skrip install, Homebrew tap, `hex upgrade`; tanpa `.deb` dan `.rpm` |
 | D315 (d) | Registry statis di hex.sh, hanya diisi dari repo ini |
@@ -236,7 +237,7 @@ dirinya; tidak ada jalur pencarian baru.
 ### F2. Repo siap dibuka (sesudah REL0)
 
 - [ ] **REL6: Lisensi.** `LICENSE-MIT` dan `LICENSE-APACHE` dengan
-  pemegang hak cipta yang Damaera sebutkan; daftar lisensi pihak ketiga
+  pemegang hak cipta "The Hex Authors" (D377); daftar lisensi pihak ketiga
   untuk yang ikut di `hex` (LLVM, Cranelift) dan di program pemakai
   lewat runtime (SQLite, Turso, `ring`, tzdata, dan lainnya), ditulis
   alat ke `THIRD-PARTY-LICENSES` dan ikut di arsip. Test: cek lisensi
