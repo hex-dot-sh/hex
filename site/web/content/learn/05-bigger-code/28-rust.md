@@ -27,7 +27,7 @@ edition = "2021"
 [workspace]
 
 [dependencies]
-hex-ffi = "0.1.0-pre.1"
+hex-ffi = "0.0.1"
 ```
 
 `hex-ffi` is the crate that joins the two languages. `hex build` gives cargo the copy that goes with the compiler. The empty `[workspace]` keeps the crate out of any workspace around it.
