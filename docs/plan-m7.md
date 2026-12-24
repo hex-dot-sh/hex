@@ -2460,12 +2460,12 @@ pertanyaan yang ditemukan model dijawab sebelum kodenya.
     perbaikannya: satu koneksi untuk semuanya) dan unit test
     `a_request_that_says_close_is_sent_with_it`. Verifikasi: `cargo test`
     penuh lolos, fmt dan clippy bersih, `--stats-only` tanpa regresi.
-  - **Linux arm64 `--quick` (2026-12-18, di `37f4005`):** lolos, 1395
+  - **Linux arm64 `--quick` (2026-12-18, di `d928262`):** lolos, 1395
     test, 0 gagal. Ini menutup cek Linux yang tertunda untuk T432, T433,
     T434, D362, D363 dan perbaikan `Http.fetch` di atas. Cek Linux penuh
     (arm64 dan x86-64) tetap di akhir fase.
 
-Cek akhir fase F7 (2026-12-18, pada `399fb90`): `bench/check.sh` penuh
+Cek akhir fase F7 (2026-12-18, pada `4dc7fb0`): `bench/check.sh` penuh
 di macOS, Linux arm64 penuh (1399 lolos) dan x86-64 penuh (1704 lolos;
 3 gagal dari emulator), tanpa regresi dari kode. Baris yang lebih lambat
 di macOS adalah derau, dibuktikan dengan A/B langsung terhadap compiler
@@ -2726,7 +2726,7 @@ menyiapkan paket, skrip dan isinya.
 
 Ditambahkan 2026-12-04 atas permintaan Damaera, sesudah cek akhir M6
 (`docs/bench/m6.md`, "Cek akhir fase M6" dan "Angka akhir M6"). Sumber
-tugasnya adalah pengukuran hari itu pada `70b6bcc`, `--release`, macOS
+tugasnya adalah pengukuran hari itu pada `110e9f3`, `--release`, macOS
 arm64, di mesin yang sedang dipakai proses lain:
 
 - **Memori sudah baik:** memori puncak Hex sekitar separuh Go di HTTP
@@ -2787,7 +2787,7 @@ arm64 dan x86-64. Angka sebelum dan sesudah dicatat di `docs/bench/m7.md`.
   Catatan hasil (2026-12-04), dijawab Damaera; angkanya di
   `docs/bench/m7.md`:
   - **Angka** (`bench/suite.sh`, proyek 100.000 baris, `hex` release,
-    mesin dipakai sesi lain): build debug 5355,7 ms di `main` (`57cfebc`,
+    mesin dipakai sesi lain): build debug 5355,7 ms di `main` (`a7a223b`,
     Go 3166,2, 1,69×) menjadi 2159,4 ms (0,68×), dan 2545,1 ms lawan Go
     3565,2 untuk binary akhir (0,71×). Target 1,5× tercapai. Build ulang
     2388,8 → 2016,6–2141,6 ms (0,60–0,65× Go). Waktu nyata 5,2–5,35 s →

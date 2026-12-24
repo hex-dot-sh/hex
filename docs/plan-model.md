@@ -3,7 +3,7 @@
 **Status: disetujui Damaera pada 2026-12-12, dimulai dari MD2;
 keputusannya D342, semua sesuai usulan.** Ditulis 2026-12-11 atas
 permintaan Damaera, dari percakapan hari itu dan satu sketsa yang jalan
-dengan `hex` terpasang (`~/.hex/bin/hex`, commit `51e8927`):
+dengan `hex` terpasang (`~/.hex/bin/hex`, commit `b3901e7`):
 `sketch/shared-lock/`, yang di MD2 menjadi `models/shared-lock/`.
 Rencana ini terpisah dari
 milestone, seperti `docs/plan-formal.md`: ia tidak menambah syarat selesai

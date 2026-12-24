@@ -6,7 +6,7 @@ keputusannya dijawab 2026-12-01 (FV1) dan 2026-12-04 (D267 (k) sampai
 Damaera, dari percakapan 2026-11-25 sampai 2026-12-01 dan dua sketsa yang
 jalan dengan `hex` waktu itu (`sketch/order/` dan `sketch/jsonstore/`;
 FV6 memindahkannya ke `examples/formal/` pada 2026-12-04, jadi folder
-`sketch/` yang disebut di bawah ada di riwayat git sampai `55c6470`).
+`sketch/` yang disebut di bawah ada di riwayat git sampai `98aec0b`).
 Percobaan ketiga, 2026-12-03, memindahkan spec Quint sebuah proyek nyata
 (contoh-mail) ke Hex; hasilnya di "Temuan dari contoh-mail", dan lima
 pertanyaan yang dibawanya dijawab 2026-12-04.
@@ -720,7 +720,7 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
   - **Waktu** (menurut subagent, build dominan): order 3,9 detik dengan
     cache hangat, jsonstore 6,3 detik; `--release` sekitar 22 dan 36
     detik.
-  - **Cek sebelum dan sesudah commit `43cf6d0`:** macOS `cargo test`
+  - **Cek sebelum dan sesudah commit `d998152`:** macOS `cargo test`
     penuh 1225 lolos dan `bench/check.sh --stats-only` tanpa regresi
     (sebelum commit); Linux arm64 1227 lolos (selesai sesudah commit).
     Run Linux pertama berhenti di test waktu yang tidak terkait,
@@ -827,9 +827,9 @@ Yang dipakai kedua sketsa, dan yang akan ditulis FV2 sebagai konvensi:
       Snapshot pesan kesalahannya memuat pesan compiler yang sudah
       diketahui salah (nama trait kosong, "add `@deriving()`");
       perbaikannya ada di branch `claude/relaxed-sanderson-afbda9`
-      (6c2c6b8), belum di-merge, dan snapshot itu akan berubah saat
+      (6df194d), belum di-merge, dan snapshot itu akan berubah saat
       merge.
-    - **Sesudah merge (2026-12-11, 1f06807, atas kata Damaera).** T444
+    - **Sesudah merge (2026-12-11, 47d5e2e, atas kata Damaera).** T444
       di `main` sudah memperbaiki pesan yang sama dengan cara lain
       (`trait_label`, `deriving_label`, khusus `Json`), jadi merge-nya
       konflik di `check.rs`, `check/derives.rs`, `tests/check.rs` dan
@@ -2250,7 +2250,7 @@ Pembanding tiap tugas yang menyebut contoh-mail: salinan model
 contoh-mail memakai `Formal` sejak 2026-12-11 (commit `fa90ed8` di
 sana, disetujui Damaera): `Check.hex` dan `main.hex` dihapus,
 `pnpm spec:check` memakai `hex test` dan lolos dalam 6 menit dengan
-Hex `51e8927` di `~/.hex/bin` (hasil mutasi sama per mutan). Matriks
+Hex `b3901e7` di `~/.hex/bin` (hasil mutasi sama per mutan). Matriks
 bug tidak lagi diperiksa sampai 12 langkah, tetapi sampai pelanggaran
 terdalam tiap bug.
 
@@ -2371,7 +2371,7 @@ terdalam tiap bug.
     modul termuat (`hex/Test.hex` kini dimuat sebelum `core/Console.hex`).
   - **Cek:** `cargo test` penuh di macOS (dengan perbaikan test di atas
     dijalankan ulang satu per satu), `bench/check.sh --stats-only` tanpa
-    regresi. Linux arm64 `--quick` (Docker, klon commit 1442e4c): 350
+    regresi. Linux arm64 `--quick` (Docker, klon commit 743e71e): 350
     lolos, 2 gagal karena waktu pada load sekitar 58–75
     (`router_routes_errors_and_middleware` connection reset,
     `timeout_sleep_and_isolate` urutan `fast`/`slow`); keduanya lolos
@@ -2876,7 +2876,7 @@ semuanya sesuai usulan (D267 (k) sampai (o), tabel di "Keputusan"):
 
 ## Cek "Kapan selesai" dan contoh-mail di atas `Formal` (2026-12-11)
 
-Dijalankan di cabang `formal-verify` (51e8927) dengan `hex` debug yang
+Dijalankan di cabang `formal-verify` (b3901e7) dengan `hex` debug yang
 dibangun di sana; angka release memakai runtime release yang dibangun
 2026-12-10 22:14 di checkout utama (sumber runtime tidak berubah sejak
 2026-12-04). Mesin dipakai sesi lain (load 10 sampai 70); angka waktu

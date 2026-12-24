@@ -847,7 +847,7 @@ cek Linux hanya diperlukan di T226.
   - **README:** satu paragraf tentang modul, satu kalimat tentang
     database, nama tiga tipe error, dan status plan M6.
   - `cargo test` penuh: 814 lolos. `bench/check.sh --stats-only` tanpa
-    regresi. Linux arm64 `--quick` pada commit `c923b6f`: lolos, 813
+    regresi. Linux arm64 `--quick` pada commit `c2d6bbf`: lolos, 813
     test, jadi path `lib/` sama persis hurufnya di sistem file yang
     membedakannya.
 
@@ -3039,7 +3039,7 @@ program ukur kecil terhadap Go dan Node (sebagian Rust). Sumber dan
 hasil mentahnya ada di `bench/micro/` (lihat README di sana).
 
 - **Cara ukur:** instruksi (`/usr/bin/time -l`, terkecil dari dua run)
-  dan hitungan `HEX_STATS`, compiler 5cb4cd9, `--release`, macOS arm64,
+  dan hitungan `HEX_STATS`, compiler a995cab, `--release`, macOS arm64,
   di mesin yang sibuk; rasio sudah dikurangi biaya hello world tiap
   bahasa. Linux, HTTP ujung ke ujung dan database tidak diukur.
 - **Kepastian:** biaya per operasi terukur. Sebabnya dibaca dari kode
@@ -3228,7 +3228,7 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
     dengan Rust langsung (T247, tambahan 2026-11-29).
   - **Usulan:** daftar stack bebas per worker.
   - **Catatan hasil (2026-11-29, macOS arm64, Apple M3 Pro; keputusan
-    D208; di atas tata letak stack 345ce03, header di akhir region):**
+    D208; di atas tata letak stack 44308d2, header di akhir region):**
     `Stack::new` (`task.rs`) mengambil region stack task yang sudah
     selesai sebelum memetakan yang baru, dan `Drop` menyimpannya: setiap
     thread sampai 8 stack (`KEPT_HERE`) apa adanya, tanpa syscall dan
@@ -3255,7 +3255,7 @@ hasil mentahnya ada di `bench/micro/` (lihat README di sana).
 
     Dengan 8 worker hitungannya bergantung pada beban mesin, karena
     worker lain dibangunkan dan tidur lagi: pada mesin yang lebih tenang,
-    sebelum tata letak 345ce03, spawn+join 97.458 → 26.119, `Task.both`
+    sebelum tata letak 44308d2, spawn+join 97.458 → 26.119, `Task.both`
     193.973 → 32.659, `Task.isolate` 95.471 → 37.837, `Task.map` 82.257 →
     30.700; binary yang sama memberi 26 ribu lalu 61 ribu pada dua waktu
     berbeda. Sisa itu adalah membangunkan worker lewat antrian global dan
@@ -5321,11 +5321,11 @@ baca) bukan bagian fase ini; lihat "Belum di M6".
     atas Postgres melayani pencarian dan `/api/notes` dengan seed sekali.
     Tidak ada bug compiler, runtime atau stdlib yang ditemukan; codegen
     dan runtime tidak tersentuh.
-  - **Cek akhir fase (2026-12-04, commit `498f3fa`):** lolos; lihat di
+  - **Cek akhir fase (2026-12-04, commit `e5b5ffa`):** lolos; lihat di
     bawah dan "Cek akhir fase M6" di `docs/bench/m6.md`.
 
 **Selesai; cek penuh akhir fase lolos (2026-12-04):** satu cek untuk F4b,
-F5, F5b, F6b, F7 dan F8, pada commit `498f3fa` dari klon bersih.
+F5, F5b, F6b, F7 dan F8, pada commit `e5b5ffa` dari klon bersih.
 `cargo test` penuh di macOS (1213 lolos) dan Postgres (21, termasuk
 `m6_acceptance`); Linux penuh di arm64; Linux x86-64 (diemulasi) dengan
 sifat emulator yang sama dengan F1–F4, dan `a_thousand_event_streams`
@@ -5455,7 +5455,7 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
   kali sendirian pada `main`, di baris "the feed stopped".
 - [x] **R23: alokasi raksasa di sistem yang overcommit (sisa B6, D332
   menunggu konfirmasi).** Dicek ulang 2026-12-04 dengan `hex` dari
-  78a0f2f, debug dan `--release`: B1–B3 sudah tidak terjadi (perbaikan
+  5689dad, debug dan `--release`: B1–B3 sudah tidak terjadi (perbaikan
   2026-11-28, D203 dan D204; program laporan dan bentuk tambahannya
   memberi hasil yang benar), dan B6 berakhir di D214 (A), bukan di
   `Task.isolate`. Yang masih terjadi:
@@ -5534,7 +5534,7 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
 
 - [x] **Ditemukan di putaran kedua (2026-11-28); semuanya sudah
   diperbaiki** (B1–B11, 2026-11-28 dan 2026-11-29; sisa B6 di R23).
-  Sekitar 620 program uji pada build 5cb4cd9, debug dan `--release`,
+  Sekitar 620 program uji pada build a995cab, debug dan `--release`,
   di area yang belum tersentuh putaran pertama. Tidak ada segfault,
   kebocoran atau bug keamanan memori. Tujuh yang pertama dijalankan
   ulang dan terbukti; B4 dan B5 dari laporan saja.
@@ -5749,7 +5749,7 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
 
 - [ ] **Ditemukan saat membuat situs dokumentasi (DOC7 di
   `docs/plan-docs.md`, 2026-11-29), belum diperbaiki.** Dicoba ulang
-  dengan `hex` dari commit 55f0f0c.
+  dengan `hex` dari commit b00764a.
   - **B12: record satu field tidak bisa ditulis singkat.** `{name, age}`
     dibaca sebagai record dengan field singkat, tetapi `{name}` dibaca
     sebagai blok berisi `name`. Jadi `let a: r = {name}` gagal dengan
@@ -5790,7 +5790,7 @@ Bug yang ditemukan di luar tugas rencana; nomornya melanjutkan R17 dari M5.
     kontrol C0 dan spasi di depan alamat (parser URL WHATWG), dan
     `String.trim` tidak membuang karakter kontrol. Jadi
     `Attr.href("\u{1}javascript:alert(1)")` ditulis apa adanya (dicoba
-    dengan `hex` c37c2e5), dan browser menjalankannya sebagai
+    dengan `hex` 67bfe10), dan browser menjalankannya sebagai
     `javascript:` (`new URL` di Node memberi `javascript:`). Yang
     diperlukan: sebelum membandingkan, buang karakter sampai spasi di
     depan, seperti `blocked` di `lib/hex/Markdown.hex`, dengan test

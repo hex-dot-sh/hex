@@ -120,7 +120,7 @@ Masih di sini (2026-11-14):
 | D210 | diputuskan | situs dokumentasi Hex dibuat dengan Hex (`docs/plan-docs.md`): referensi bahasa dan stdlib, Markdown lewat modul `Markdown` (D192), `hex doc --json` (D211), berbahasa Inggris; paket di `docs/site/`, pewarna sintaks ditulis di Hex, `search.json` dengan skrip kecil, bagian spec yang sementara tampil apa adanya; host (e) ditunda; DOC1 selesai, DOC2–DOC15 belum |
 | D211 | diputuskan | `hex doc --json`: `target/doc/doc.json` saja, signature sebagai teks dengan rentang tautan, `version: 1` dan boleh berubah sebelum v0.1, modul yang sama dengan HTML; HTML `hex doc` ikut merender Markdown (DOC6); DOC5 dan DOC6 belum dikerjakan |
 | D212 | diputuskan | bentuk `Markdown.t` (DOC2 selesai, DOC3 dan DOC4 belum): dua variant `block`/`inline` dan `t = array<block>`, `tight` di list, tanpa posisi, footnote di tempatnya dan dikumpulkan `toHtml`, definisi tautan tidak disimpan, `SoftBreak`, id judul saat `parse`, autolink GFM tidak dibaca, URL berbahaya dikosongkan tanpa `~allowHtml`; spec ditulis sesuai usulan |
-| D213 | diputuskan | halaman 404 sendiri (temuan DOC7): situs docs menulis `404.html` lewat `Http.notFound` dan `~notFound`, bukan `Fs` (DOC14, 021a9d6, selesai); `Http.notFound(r, handler)` dan `~notFound` di `Http.prerender` selesai di T217 (D239), stdlib §5 ditulis |
+| D213 | diputuskan | halaman 404 sendiri (temuan DOC7): situs docs menulis `404.html` lewat `Http.notFound` dan `~notFound`, bukan `Fs` (DOC14, 4fa8926, selesai); `Http.notFound(r, handler)` dan `~notFound` di `Http.prerender` selesai di T217 (D239), stdlib §5 ditulis |
 | D214 | diputuskan | kehabisan memori mengakhiri program (`panic: out of memory`, status 101), seperti Go; fungsi stdlib menolak panjang mustahil dengan panic yang bisa ditangkap (B6 selesai); sesuai usulan (A) |
 | D215 | terbuka | contoh di situs dokumentasi yang bisa dijalankan pembaca (playground): server ber-sandbox, WASM di browser, atau hanya tanda "dijalankan saat build"; diputuskan bersama host (D210 (e)), tidak menahan DOC mana pun |
 | D220 | diputuskan | variabel tipe yang pertama disebut di anotasi `let` lokal milik `let` itu dan generik bersamanya; yang sudah disebut anotasi luar tetap milik luar (B11 selesai); sesuai usulan (A) |
@@ -2278,10 +2278,10 @@ Masih di sini (2026-11-14):
   never stalls". `hex/sqlite` memakainya untuk setiap query, dan query
   sqlite lokal hanya beberapa mikrodetik: tiap query pindah ke pool dan
   kembali. Di `docs/bench/m5.md` sqlite Hex 0,28× Go.
-  - Commit 271d0f2 membawa prototipe yang belum diuji waktu itu: antrean
+  - Commit 3f25563 membawa prototipe yang belum diuji waktu itu: antrean
     pool tanpa kunci, dan worker serta thread pool yang berputar mencari
     kerja 50 µs sebelum tidur (`blocking.rs`, `sched.rs`). Overflow
-    penghitungnya diperbaiki di 6ec3130, dan cek penuh lolos.
+    penghitungnya diperbaiki di c09c3e7, dan cek penuh lolos.
   - Angka (macOS arm64, 11 inti, 8 worker, 3 detik, mesin sedang sibuk
     oleh container lain, jadi kasar; tiap pasangan diukur bergantian):
 
@@ -8478,7 +8478,7 @@ Masih di sini (2026-11-14):
   stdlib §5 ditulis di tugas itu; catatannya ada di bawah T217.
 - **Status:** diputuskan (Damaera, 2026-11-29); (a) menunggu DOC14, (b)
   dikerjakan di T217 (rinciannya D239); (a) selesai di DOC14
-  (021a9d6, 2026-12-01): karena (b) sudah ada saat itu, `404.html`
+  (4fa8926, 2026-12-01): karena (b) sudah ada saat itu, `404.html`
   ditulis lewat `Http.notFound` dan `Http.prerender(~notFound=...)`,
   bukan dengan `Fs` sendiri
 
@@ -8765,7 +8765,7 @@ Masih di sini (2026-11-14):
   0.13.6 tidak memberi tanda rapat (`Tag::List(Option<u64>)`, dengan TODO
   di sumbernya); yang terlihat hanya bahwa paragraf item daftar rapat
   dibuang. Jadi DOC3 (`crates/hex-runtime/src/markdown.rs`, commit
-  `6143ea5`) menghitung `tight` sebagai "tidak ada item yang memegang
+  `35001dd`) menghitung `tight` sebagai "tidak ada item yang memegang
   `Paragraph` langsung". Itu sama dengan CommonMark untuk setiap daftar
   yang itemnya punya teks. Bedanya hanya pada daftar yang semua itemnya
   berisi quote, blok kode, daftar lain atau kosong, dan dipisah baris
@@ -9052,7 +9052,7 @@ Masih di sini (2026-11-14):
 - **Konteks:** stdlib §6 ("Markdown") berkata `toHtml` menulis apa yang
   ditulis renderer rujukan CommonMark dan GFM, ditambah beberapa hal (id
   judul, kelas bahasa, footnote cara GitHub, HTML mentah dan tujuan
-  berbahaya). DOC4 (`lib/hex/Markdown.hex`, commit `e89dbb4`) menemukan
+  berbahaya). DOC4 (`lib/hex/Markdown.hex`, commit `eda6d3e`) menemukan
   tujuh hal yang tidak dijawab kalimat itu, memilih yang terdekat dengan
   renderer rujukan, dan menanyakannya. HTML-nya cocok dengan 691 dari 692
   contoh suite pulldown-cmark, termasuk semua 652 contoh CommonMark.
@@ -9101,7 +9101,7 @@ Masih di sini (2026-11-14):
   `Attr.href`, yang menggantikan "`href` kosong" di D212 (i); (g)(A).
 - **Status:** diputuskan (Damaera, 2026-11-30); (f) dibuat di DOC18
   (`toHtml` dan penulis HTML `hex doc`), kalimat di stdlib §6 di DOC17;
-  (f) selesai di c37c2e5, dan daftar skemanya yang masih berbeda dari
+  (f) selesai di 67bfe10, dan daftar skemanya yang masih berbeda dari
   `Attr.safeUrl` ditanyakan di D250
 
 ## [2026-11-30] D244. Kalimat spec yang tidak benar tentang keadaan sekarang (DOC13)
@@ -9180,7 +9180,7 @@ Masih di sini (2026-11-14):
   dan cara Go yang diikuti stdlib §7, dengan tugas runtime kecil.
 - **Keputusan (Damaera, 2026-11-30):** (a)(A) dan (b)(A), sesuai usulan.
 - **Dikoreksi (2026-11-30):** premis (a) keliru. DOC17 menemukan, dan
-  sesi perencana mencobanya dengan `hex` dari `e89dbb4`: di file test,
+  sesi perencana mencobanya dengan `hex` dari `eda6d3e`: di file test,
   `Cleanup.run("logs")`, `run("logs")`, item privat, `Cleanup.Keyword` dan
   `Cleanup.kind` semuanya diterima (sengaja, T77: "as a test in Go's
   `_test` package names the package it tests", `resolve.rs`); hanya
@@ -9351,7 +9351,7 @@ Masih di sini (2026-11-14):
 - **Status:** diputuskan (Damaera, 2026-11-30); spec di DOC17
 
 ## [2026-12-01] D251. Host dan deploy situs dokumentasi (D210 (e), DOC15)
-- **Konteks:** D210 poin 5 menunda host. Sejak DOC14 (021a9d6)
+- **Konteks:** D210 poin 5 menunda host. Sejak DOC14 (4fa8926)
   `scripts/docs.sh` menulis `docs/site/dist/`: 104 file statis, 2,5 MB,
   dengan `404.html`. Yang diketahui hari ini:
   - Repo ini tidak punya remote git dan tidak punya CI, jadi tidak ada
@@ -14178,7 +14178,7 @@ bisa berubah saat merge.
 **Konteks.** Tiap pelajaran Learn sekarang menaut bab reference-nya, jadi
 pembaca sampai ke kalimat yang bertentangan dengan yang baru ia jalankan.
 Yang dilakukan compiler dicek dengan program (`hex` dari `main`,
-`f4b569d`).
+`bdc849c`).
 
 **Pertanyaan.**
 1. *Field `option` di JSON.* Reference §7 (baris 265): "a plain `option`

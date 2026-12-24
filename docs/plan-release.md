@@ -180,7 +180,7 @@ dirinya; tidak ada jalur pencarian baru.
   dari arsip sumber), target dari `hex-codegen`. File `VERSION` buatan
   skrip install tidak lagi satu-satunya sumber. Test: snapshot bentuk
   barisnya; build tanpa `.git` tetap jalan dan menulis `unknown`.
-  - **Catatan hasil (2026-12-23):** `hex 0.0.1 (4018384 2026-12-23,
+  - **Catatan hasil (2026-12-23):** `hex 0.0.1 (b2d1bbb 2026-12-23,
     aarch64-macos)`; nomor versinya sendiri naik di REL19. Tanggalnya
     tanggal commit (UTC), bukan tanggal build, supaya dua build dari
     commit yang sama menulis baris yang sama. Tanpa repo git, `build.rs`
