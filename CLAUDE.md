@@ -70,8 +70,10 @@ Sisa M6 (B12, B13, sisa B6, dua kegagalan yang belum ditelusuri) tetap di
 di semua milestone (D113).
 
 Yang tetap berlaku (cara verifikasi diputuskan Damaera, 2026-11-19):
-- Selama mengerjakan tugas, hanya test yang tersentuh yang dijalankan;
-  `cargo test` penuh sekali per tugas, sebelum commit.
+- Per tugas, hanya test yang tersentuh perubahan yang dijalankan, juga
+  sebelum commit; `cargo test` penuh hanya di akhir fase dan sebelum rilis
+  (diubah Damaera, 2026-12-25). Perubahan yang hanya di `site/`: `hex test`
+  di `site/web` dan `cargo test -p hex-cli --test docs_site`.
 - Tugas yang menyentuh codegen atau runtime: `bench/check.sh
   --stats-only` sebelum commit, dan A/B langsung pada benchmark yang
   relevan kalau tugasnya bisa mengubah kecepatan. Suite benchmark penuh
@@ -115,7 +117,8 @@ Program contoh untuk test ada di `examples/m1/` (target M1),
 ## Aturan kerja
 - Kerjakan satu tugas kecil per kali, sesuai rencana milestone yang
   sedang berjalan (`docs/plan-mN.md`).
-- Setiap fitur wajib punya test; `cargo test` harus lolos sebelum selesai.
+- Setiap fitur wajib punya test; test yang tersentuh harus lolos sebelum
+  selesai.
 - Test parser dan pesan error memakai snapshot test (crate `insta`).
 - Pesan error untuk pengguna harus jelas, menunjuk baris, dan menyarankan
   perbaikan.

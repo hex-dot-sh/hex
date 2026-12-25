@@ -89,8 +89,8 @@ Yang tidak termasuk ada di "Belum di rencana ini".
 
 ## Cara kerja
 
-Seperti rencana lain: satu tugas kecil per kali, test yang tersentuh
-selama bekerja, `cargo test` penuh sekali sebelum commit. Tugas yang
+Seperti rencana lain: satu tugas kecil per kali, hanya test yang
+tersentuh yang dijalankan; `cargo test` penuh di akhir fase. Tugas yang
 menyentuh cara `hex` ditaut (REL2, REL3) memeriksa `bench/check.sh
 --stats-only` dan Linux arm64 `--quick`; cek Linux penuh di akhir F1.
 Perintah baru (`hex upgrade`) dan registry bawaan masuk spec dulu
