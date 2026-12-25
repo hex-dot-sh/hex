@@ -1,7 +1,7 @@
 # Rencana paket `Ui`: UI lintas-target dengan primitif bergaya React Native
 
-**Status: draf, belum disetujui, dan bukan lagi milestone Hex (D389,
-2026-12-25).** `Ui` menjadi paket di repo sendiri, seperti `turso` dan
+**Status: bagian web dimulai 2026-12-25 (D392); desktop dan mobile masih
+draf. Bukan lagi milestone Hex (D389, 2026-12-25).** `Ui` menjadi paket di repo sendiri, seperti `turso` dan
 `htmx`. Kalau berbeda, bagian "Perubahan 2026-12-25" menang atas teks di
 bawahnya, yang masih memakai nama M8. Ditulis 2026-11-24 atas permintaan
 Damaera, saat M6 masih berjalan dan M7 belum punya rencana. Rencana ini
@@ -56,7 +56,24 @@ Sumber:
 - **Belum dijawab:** T317 meminta `hex run` dan `hex dev` mengenal `App`;
   T305a meminta tipe `role` yang sama dengan `PageTest`; dan T319 butuh
   target iOS atau Android di compiler, yang tidak bisa ditulis paket.
-- **Waktu:** paling cepat sesudah v0.1, dan sesudah rencana ini disetujui.
+- **Waktu:** bagian yang tidak menyentuh compiler dimulai 2026-12-25
+  (D392); sisanya sesudah v0.1.
+
+### Yang sudah dibuat (D392, 2026-12-25)
+
+Di folder paket, di luar repo ini. Web dikerjakan dulu, lalu desktop, lalu
+mobile, masing-masing dengan penerimaan sendiri.
+
+| Tugas | Keadaan |
+| --- | --- |
+| T301 spec, T302 bentuk | versi pertama sebagai komentar dokumen dan README paket; belum ditinjau |
+| T303 pohon dan style | ada, tanpa daftar tervirtualisasi, breakpoint, modal, dan elemen form selain teks |
+| T304 `App` | ada, dengan `Cmd`, tanpa `Sub` |
+| T305 perbandingan pohon | ada, dengan `key` dan JSON; tanpa `lazy` |
+| T305a test pengguna | ada (`Ui.AppTest`), dengan tipe `role` sendiri |
+| T309 halaman statis | ada (`Ui.Web.page`) |
+| T310, T311 web interaktif | jalan dengan compiler prototipe di Chrome 159 dan WebKit: contoh todos 87 KB gzip. Menunggu WA3–WA9 di `docs/plan-wasm.md` |
+| Lainnya | belum |
 
 ## Titik awal (perkiraan, saat M6 selesai)
 
@@ -133,7 +150,7 @@ Sama dengan M6, ditambah:
 
 | Keputusan | Status | Yang menunggu |
 | --- | --- | --- |
-| D172 | sebagian diputuskan | diputuskan: elemen bergaya RN, modul terpisah dari `Html`, bukan WebView, desktop digambar sendiri, style cara RN dengan tema sebagai record, transisi sebagai properti style, bentuk program dibiarkan berbeda dari D149 (butir 5 (b), 2026-12-01). Terbuka: web interaktif (3), HTML semantik (4), urutan target (6) |
+| D172 | diputuskan, kecuali mobile | diputuskan: elemen bergaya RN, modul terpisah dari `Html`, bukan WebView, desktop digambar sendiri, style cara RN dengan tema sebagai record, transisi sebagai properti style, bentuk program dibiarkan berbeda dari D149 (butir 5 (b), 2026-12-01). Web interaktif lewat WASM (3), `role` menentukan tag (4), web lalu desktop lalu mobile (6): D392 |
 | D173 | belum ditulis | rincian web interaktif menurut D172 butir 3 (T310) |
 | D174 | belum ditulis | tumpukan gambar desktop: layout, gambar dan mesin teks (T306, T312) |
 | D175 | belum ditulis | mobile: iOS dulu atau Android dulu, gambar sendiri atau campuran dengan widget platform (D172 butir 1(d)), dan cangkang tanpa FFI ke C (T318) |

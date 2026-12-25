@@ -202,6 +202,7 @@ Masih di sini (2026-11-14):
 | D387 | diputuskan dan dibuat | Damaera 2026-12-24 dan 2026-12-25: `Htmx` keluar dari stdlib menjadi paket GitHub `hex-dot-sh/htmx`, sebelum `0.1.0-pre.2`; `Duration.toMilliseconds`, `Attr.toPair` dan `Html.Css.Selector.toString` menjadi publik; `PageTest.trigger` memakai `PageTest.event` |
 | D388 | diputuskan dan dibuat | Damaera 2026-12-25: `hex html-to-hex` dihapus |
 | D390 | diputuskan; belum dibuat (sesudah v0.1) | target WASM untuk paket `Ui`, sesudah v0.1 (mengubah bagian WASM di D389); event browser lewat closure di `#[export]`; rencana dan draf spec di `docs/plan-wasm.md` |
+| D392 | diputuskan; sisanya terbuka | paket `Ui` dimulai: web interaktif lewat WASM, `role` menentukan tag, web dulu lalu desktop lalu mobile (menutup D172 butir 3, 4 dan 6); yang terbuka: `role` bersama `PageTest`, `lazy`, breakpoint, keadaan terpilih |
 
 ---
 
@@ -4825,7 +4826,8 @@ Masih di sini (2026-11-14):
   RN, modul terpisah dari `Html`, bukan WebView, desktop digambar
   sendiri, style cara RN dengan tema sebagai record, transisi masuk M8);
   butir 5 diputuskan (b) (Damaera, 2026-12-01); butir 3, 4 dan 6
-  terbuka, dan bagian mobile dari butir 1 pindah ke D175.
+  diputuskan (a) di D392 (2026-12-25), dan bagian mobile dari butir 1
+  pindah ke D175.
 
 ## [2026-11-24] D176. Rincian route bertipe dan lapisan refleksi (T172)
 - **Konteks:** T172 membuat `@deriving(Http.Route)` (D109, D143, ejaan
@@ -12832,3 +12834,44 @@ dijawab D377 (`0.1.0-pre.1`).
   2026-12-25: "Lanjut"), lalu butir 4 (b) sesudah mencoba demo WA1. Draf
   spec di `docs/plan-wasm.md` (WA2) dan empat pilihannya disetujui hari itu
   juga. Belum dibuat; menunggu v0.1.0 (REL20).
+
+## [2026-12-25] D392. Paket `Ui` dimulai (menutup D172 butir 3, 4 dan 6)
+- **Konteks:** sesudah prototipe WASM (D390), Damaera meminta `Ui`
+  dikerjakan sekarang, bukan menunggu v0.1, atas tiga usulan di bawah
+  ("sekalian kerjain aja sekarang"). Kodenya di folder paket sendiri, di
+  luar repo ini (D389). Compiler, runtime dan stdlib tidak berubah.
+- **Diputuskan:**
+  - **Web interaktif:** WASM di browser (D172 butir 3 (a)). Sampai target
+    itu ada (D390, sesudah v0.1), web hanya halaman statis dari server;
+    yang interaktif jalan dengan compiler prototipe.
+  - **HTML semantik:** `role` bertipe menentukan tag (butir 4 (a)).
+  - **Urutan:** web, desktop, lalu mobile (butir 6 (a)), dan rencananya
+    dipecah tiga dengan penerimaan sendiri-sendiri.
+- **Bentuk API versi pertama** (usulan yang sudah dibuat, masih boleh
+  berubah; rinciannya di komentar dokumen paketnya):
+  - `Ui.view(style, children, ~role)`: style lebih dulu, seperti atribut di
+    `Html`; style adalah varian (`Padding(16)`), angka dalam poin.
+  - `Hover`, `Focus`, `Pressed` dan `Disabled` memuat daftar style.
+  - `Ui.Scene` adalah pohon tanpa pesan dan tanpa fungsi. Perbandingan
+    pohon, renderer dan test bekerja di atasnya, dan ia serta patch-nya
+    punya bentuk JSON bernomor versi (syarat D328).
+  - Teks di `textInput` milik `model`: teks yang ditolak `update`
+    dikembalikan di layar. Selama komposisi IME tidak ada event.
+  - `App.make` dengan `Cmd`, dan `App.sandbox` tanpa `Cmd`. `Sub` belum ada.
+- **Yang terbuka:**
+  - **`role` bersama `PageTest`** (T305a, D333 (j)). `Test` dan `PageTest`
+    hanya boleh disebut di file test, jadi modul test milik paket tidak
+    bisa memakai tipenya. `Ui.AppTest` sekarang punya tipe sendiri dengan
+    nama yang sama, dan gagal lewat `panic`. (a) Biarkan. (b) Izinkan
+    paket punya modul khusus test. **Usulan:** (a) dulu.
+  - **`Ui.lazy`.** Tiap pesan menghitung ulang seluruh `view`: sekitar 10
+    ms di Chrome untuk 1.000 baris. `Ui.lazy(f, x)` harus menyimpan `x`
+    dengan tipe yang hilang dari `Ui.t<'msg>`, dan Hex tidak punya cara
+    untuk itu, juga tidak punya perbandingan "nilai yang sama" yang murah.
+  - **Breakpoint** (style menurut lebar layar), dan **keadaan terpilih**
+    untuk pembaca layar (`aria-pressed`, `aria-current`).
+  - Elemen form lain, daftar tervirtualisasi, dan modal.
+- **Nomor:** D391 dipakai di `main`; D392 belum dipakai di branch mana pun
+  (diperiksa 2026-12-25).
+- **Status:** tiga butir pertama diputuskan (Damaera, 2026-12-25); sisanya
+  terbuka.
