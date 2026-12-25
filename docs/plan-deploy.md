@@ -240,12 +240,13 @@ GitHub (push ke main)
   - Program biasa 0,6 detik. Mesin tidur (`suspend`) saat tidak dipakai;
     program pertama sesudahnya 3,3 detik, dan 16-18 detik sesudah mati
     total (deploy).
-  - Alamatnya `hex-run.fly.dev`. `run.hex.sh` menunggu catatan DNS.
+  - Alamatnya `run.hex.sh`: CNAME ke `hex-run.fly.dev`, tanpa proxy
+    Cloudflare, supaya batas laju melihat alamat pengunjung.
 - [x] **DEP11: Tombol Run dinyalakan.** Aplikasi halaman diberi
   `--run-url https://run.hex.sh/run`. Cek sesudah deploy menjalankan
   satu program dan satu yang melewati batas waktu.
   - **Catatan hasil (2026-12-25):** `scripts/site-deploy.sh` memakai
-    `https://hex-run.fly.dev/run` sebagai bawaan. Dicek di Chrome di
+    `https://run.hex.sh/run` sebagai bawaan. Dicek di Chrome di
     `hex.sh`: beranda, `/play`, `/learn/values` (375 px, gelap) dan
     `/std/Array`.
 - [x] **DEP12: Yang terjadi saat Run mati.** Halaman tetap terbaca;
