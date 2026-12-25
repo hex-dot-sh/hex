@@ -2,3 +2,6 @@
 name = "links"
 version = "0.1.0"
 hex = "0.1"
+
+[dependencies]
+htmx = { git = "https://github.com/hex-dot-sh/htmx", tag = "v0.0.1" }

@@ -37,7 +37,7 @@ li::marker, ::selection {
 details:focus-within, a:visited, input:focus, ul:first-child {
 }
 
-<div hx-select="li:hover:not(.done)"></div>
+li:hover:not(.done)
 -- values
 p::before {
   width: calc(100% - 2rem);
@@ -97,7 +97,7 @@ p::before {
 Html.Css.sheet: ::before is a pseudo-element, which is the last part of its selector; move it to the end, as P->with(Before) is p::before
 Html.Css.sheet: ::before is a pseudo-element, which is the last part of its selector; move it to the end, as P->with(Before) is p::before
 Html.Css.sheet: ::before is a pseudo-element, which is the last part of its selector; move it to the end, as P->with(Before) is p::before
-Htmx.select: ::after is a pseudo-element, which matches no element htmx can find; it belongs in a style sheet (Html.Css.rule)
+Html.Css.Selector.toString: ::after is a pseudo-element, which matches no element of a page; it belongs in a style sheet (Html.Css.rule)
 Html.Css.sheet: Raw(";{}") is not a length; write one, as Raw("0.5px")
 Html.Css.sheet: Media.Either is the whole query, not a part of Media.Both; write Either([Both([a, c]), Both([b, c])])
 Html.Css.sheet: Media.Either([]) is no query

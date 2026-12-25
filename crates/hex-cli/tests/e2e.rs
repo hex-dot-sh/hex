@@ -11,6 +11,9 @@ use std::process::{Command, Output};
 use std::sync::Once;
 use std::time::{Duration, Instant};
 
+#[path = "common/htmx.rs"]
+mod htmx;
+
 /// Builds `libhex_runtime.a` next to the `hex` binary, where `hex build`
 /// looks for it, once for all tests.
 fn runtime() {
@@ -30,6 +33,11 @@ fn workdir(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+/// Gives the programs in `dir` the module `Htmx` of the package htmx (D387).
+fn htmx_beside(dir: &Path) {
+    std::fs::write(dir.join("htmx.hex"), htmx::source()).unwrap();
 }
 
 /// What happened to a program.
@@ -113,6 +121,9 @@ fn runs(name: &str, source: &str, args: &[&str]) -> Vec<(&'static str, Run)> {
 /// Builds the program `source` and runs it with `args`.
 fn run(name: &str, source: &str, args: &[&str]) -> Run {
     let dir = workdir(name);
+    if source.contains("Htmx.") {
+        htmx_beside(&dir);
+    }
     let file = dir.join(format!("{name}.hex"));
     std::fs::write(&file, source).unwrap();
     run_file(&dir, &file, args)
@@ -8253,6 +8264,9 @@ impl Served {
         let dir = workdir(name);
         let file = dir.join(format!("{name}.hex"));
         std::fs::write(&file, source).unwrap();
+        if source.contains("Htmx.") {
+            htmx_beside(&dir);
+        }
         let built = hex_build(&dir, &file);
         assert!(built.status.success(), "{}", text(&built).1);
         let port = free_port();
@@ -8751,11 +8765,17 @@ fn hex_test_raw(name: &str, files: &[(&str, &str)], args: &[&str]) -> Run {
 /// A new package `name` in a fresh directory, with `files`.
 fn test_package(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = workdir(name);
-    std::fs::write(
-        dir.join("hex.toml"),
-        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n"),
-    )
-    .unwrap();
+    let mut manifest =
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nhex = \"0.1\"\n");
+    if files.iter().any(|(_, text)| text.contains("Htmx.")) {
+        // The package htmx (D387), as a dependency: its tests do not run.
+        let package = "[package]\nname = \"htmx\"\nversion = \"0.0.1\"\nhex = \"0.1\"\n";
+        std::fs::create_dir_all(dir.join("htmx/src")).unwrap();
+        std::fs::write(dir.join("htmx/hex.toml"), package).unwrap();
+        htmx_beside(&dir.join("htmx/src"));
+        manifest.push_str("\n[dependencies]\nhtmx = { path = \"htmx\" }\n");
+    }
+    std::fs::write(dir.join("hex.toml"), manifest).unwrap();
     for (path, text) in files {
         let path = dir.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -11464,8 +11484,8 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 #[test]
 fn m5_acceptance_links() {
     // T146: the acceptance of M5, as `docs/plan-m5.md` writes it, in a
-    // copy of `examples/m5`. Its drivers are built in since T226, so it
-    // has no `[dependencies]` and no `hex.lock`; the program
+    // copy of `examples/m5`. Its drivers are built in since T226, so its
+    // only dependency is the package htmx (D387), locked; the program
     // (Cranelift here, LLVM in the release run) prints what the README
     // says, with no leak; it serves its page over TLS with HTTP/2, takes
     // the form with the page's session, and asks the linked page for its
@@ -11478,21 +11498,26 @@ fn m5_acceptance_links() {
     for written in ["links", "links.db", "hex.pprof"] {
         let _ = std::fs::remove_file(links.join(written));
     }
-    // The drivers are built in (T226): the example has no dependencies,
-    // and so no lock.
+    // The drivers are built in (T226): the one dependency is htmx.
     let toml = std::fs::read_to_string(links.join("hex.toml")).unwrap();
-    assert!(!toml.contains("[dependencies]"), "{toml}");
-    assert!(!links.join("hex.lock").exists());
+    let (_, dependencies) = toml.split_once("[dependencies]\n").unwrap();
+    assert_eq!(dependencies.lines().count(), 1, "{toml}");
+    let cache = dir.join("cache");
     let hex = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_hex"))
             .args(args)
+            .env("HEX_CACHE", &cache)
             .current_dir(&links)
             .output()
             .unwrap()
     };
     runtime();
 
-    let built = build_command().current_dir(&links).output().unwrap();
+    let built = build_command()
+        .current_dir(&links)
+        .env("HEX_CACHE", &cache)
+        .output()
+        .unwrap();
     assert!(built.status.success(), "{}", text(&built).1);
     let ran = Command::new(links.join("links"))
         .arg("report")
@@ -14590,6 +14615,46 @@ parallel: true
 }
 
 #[test]
+fn strings_where_htmx_takes_a_value() {
+    // T245 (D194, D195), D387: the package htmx takes no CSS selector and
+    // no target as a string. The help writes the typed form of the literal
+    // when it can read it, and says how to build one when it cannot.
+    let dir = workdir("htmxtyped");
+    htmx_beside(&dir);
+    let file = dir.join("htmxtyped.hex");
+    let program = r##"let closest = Htmx.target(Htmx.Closest("form"))
+let select = Htmx.select(".row")
+let status = Htmx.status("4xx", ~select="#errors")
+let reselect = Http.text("x")->Htmx.Response.reselect("form.search")
+let all = Htmx.Targets.all(".alert")
+let among = Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("on"), ~among="nav > a, .tab")
+let pseudo = Htmx.include_(Htmx.Find("input:checked"))
+let words = Htmx.target("closest li")
+let unread = Htmx.target("window")
+let wrongRoute = Htmx.request("/todos")
+let wrongPartial = Htmx.partial("count", [])
+let wrongSync = Htmx.sync(Htmx.Closest(Htmx.Css.Form), "abort")
+let typed = Htmx.select(Htmx.Css.Any([Htmx.Css.Class("a"), Htmx.Css.Child(Htmx.Css.Ul, Htmx.Css.Li)]))
+pub let main = (_args: array<string>): result<unit, Error.t> => Ok()
+"##;
+    std::fs::write(&file, program).unwrap();
+    let built = hex_build(&dir, Path::new("htmxtyped.hex"));
+    assert_eq!(built.status.code(), Some(1));
+    let (_, stderr) = text(&built);
+    insta::assert_snapshot!("htmx_takes_no_strings", stderr);
+
+    // Without the package, the error says how to add it.
+    std::fs::remove_file(dir.join("htmx.hex")).unwrap();
+    std::fs::write(&file, "let page = Htmx.script()\n").unwrap();
+    let (_, stderr) = text(&hex_build(&dir, Path::new("htmxtyped.hex")));
+    assert!(
+        stderr.contains("add it with `hex add github.com/hex-dot-sh/htmx`"),
+        "{stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn html_pages_render_and_escape() {
     // T128 (stdlib §5, D101, D104): pages built from `Html`, with the
     // attributes of `Attr` brought by `open Html`, typed `Htmx` (routes of
@@ -14673,129 +14738,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
-fn htmx_4_attributes_and_headers() {
-    // T210 (stdlib §5, D133, D134, D191): `Htmx` for htmx 4. Every
-    // attribute renders as htmx 4 reads it: requests from routes
-    // (`hx-get` and the others, or `hx-action` with `hx-method`), the new
-    // swaps, `hx-include`, `hx-sync`, `hx-validate`, `hx-config` and
-    // `hx-status:<code>` in HCON with quotes where a value needs them,
-    // `:inherited` and `:append`, and `<hx-partial>`. A handler reads
-    // `HX-Request`, `HX-Request-Type`, `HX-Source` and `HX-Target`, and
-    // answers with `HX-Trigger` (events add up, with details as JSON),
-    // `HX-Retarget`, `HX-Reswap` and `HX-Reselect`. Values htmx cannot
-    // read panic.
-    let run = run(
-        "htmx4",
-        r##"open Html
-
-@deriving(Http.Route)
-type route =
-  | @Http.Route.get("/todos") Todos
-  | @Http.Route.post("/todos") AddTodo
-  | @Http.Route.patch("/todos/:id") SaveTodo({id: int})
-  | @Http.Route.delete("/todos/:id") DropTodo({id: int})
-
-let show = (a: Attr.t) => Console.log(div([a], [])->Html.toString)
-
-let panics = (f: () => Attr.t) =>
-  switch Task.isolate(f) {
-  | Ok(_) => Console.log("no panic")
-  | Error(p) => Console.log(p.message)
-  }
-
-let handle = (req: Http.request, route: route) =>
-  switch route {
-  | Todos => {
-      let kind = switch Htmx.Request.kind(req) {
-      | Some(Htmx.Request.Partial) => "partial"
-      | Some(Htmx.Request.Full) => "full"
-      | None => "none"
-      }
-      let source = Htmx.Request.source(req)->Option.map(e => `${e.tag} ${e.id}`)->Option.getOr("-")
-      let target = Htmx.Request.target(req)->Option.map(e => `${e.tag} ${e.id}`)->Option.getOr("-")
-      Ok(Http.text(`htmx=${Htmx.Request.isHtmx(req)} kind=${kind} source=${source} target=${target} boosted=${Htmx.Request.boosted(req)}`))
-    }
-  | AddTodo =>
-    Ok(
-      Http.html(Htmx.partial(Htmx.Id("count"), [text("1")]), ~status=422)
-      ->Htmx.Response.retarget(Htmx.Id("errors"))
-      ->Htmx.Response.reswap(Htmx.InnerMorph)
-      ->Htmx.Response.reselect(Htmx.Css.Class("error"))
-      ->Htmx.Response.trigger("invalid")
-      ->Htmx.Response.trigger("toast", ~detail=Json.object([("message", Json.string("No title"))]))
-      ->Htmx.Response.trigger("counted"),
-    )
-  | SaveTodo(_) => Ok(Http.text("saved")->Htmx.Response.trigger("saved")->Htmx.Response.trigger("closed"))
-  | DropTodo(_) => Ok(Http.noContent())
-  }
-
-pub let main = (_args: array<string>): result<unit, Error.t> => {
-  Console.log(Htmx.version)
-  show(Htmx.request(Todos))
-  show(Htmx.request(SaveTodo({id: 3})))
-  show(Htmx.request(AddTodo))
-  show(Htmx.request(DropTodo({id: 3})))
-  show(Htmx.action(AddTodo))
-  show(Htmx.method(AddTodo))
-  for s in [Htmx.InnerHTML, Htmx.OuterHTML, Htmx.BeforeBegin, Htmx.AfterBegin, Htmx.BeforeEnd, Htmx.AfterEnd, Htmx.TextContent, Htmx.InnerMorph, Htmx.OuterMorph, Htmx.OuterSync, Htmx.Delete, Htmx.NoSwap] {
-    show(Htmx.swap(s))
-  }
-  show(Htmx.include_(Htmx.Closest(Htmx.Css.Form)))
-  show(Htmx.include_(Htmx.Find(Htmx.Css.Input)))
-  for s in [Htmx.Drop, Htmx.Abort, Htmx.Replace, Htmx.QueueFirst, Htmx.QueueLast, Htmx.QueueAll] {
-    show(Htmx.sync(Htmx.Closest(Htmx.Css.Form), s))
-  }
-  show(Htmx.validate(true))
-  show(Htmx.config(~timeout=Duration.seconds(5), ~credentials=Htmx.SameOrigin, ~cache=Htmx.NoStore, ~redirect=Http.Redirect.Manual, ~referrer="no-referrer", ~integrity="sha384-abc", ~validate=false))
-  show(Htmx.config())
-  show(Htmx.status("422", ~swap=Htmx.InnerHTML, ~target=Htmx.Id("errors"), ~select=Htmx.Css.Id("validation-errors")))
-  show(Htmx.status("50x", ~target=Htmx.Closest(Htmx.Css.Tr), ~transition=true))
-  show(Htmx.status("5xx", ~swap=Htmx.NoSwap))
-  show(Htmx.status("4xx", ~select=Htmx.Css.AttributeIs("name", "x")))
-  show(Htmx.status("4xx", ~select=Htmx.Css.AttributeIs("title", "' \" x")))
-  show(Htmx.inherited(Htmx.confirm("Sure?")))
-  show(Htmx.inherited(Htmx.boost(true)))
-  show(Htmx.append(Htmx.vals(Json.object([("draft", Json.bool(true))]))))
-  show(Htmx.inherited(Htmx.append(Htmx.indicator(Htmx.Id("spinner")))))
-  show(Htmx.inherited(Htmx.swap(Htmx.OuterMorph)))
-  Console.log(Htmx.partial(Htmx.Id("messages"), ~swap=Htmx.BeforeEnd, [div([class("message")], [text("New <message>")])])->Html.toString)
-  Console.log(Htmx.partial(Htmx.Closest(Htmx.Css.Li), [])->Html.toString)
-  panics(() => Htmx.status("422 ", ~swap=Htmx.NoSwap))
-  panics(() => Htmx.status("6xx", ~swap=Htmx.NoSwap))
-  panics(() => Htmx.status("4x2", ~swap=Htmx.NoSwap))
-  panics(() => Htmx.inherited(Attr.id("x")))
-  panics(() => Htmx.inherited(Htmx.inherited(Htmx.confirm("?"))))
-  panics(() => Htmx.append(Htmx.append(Htmx.confirm("?"))))
-  panics(() => Htmx.inherited(Attr.none))
-  panics(() => Htmx.sync(Htmx.Id("1st"), Htmx.Drop))
-
-  let app = Http.router()->Http.routes(handle)
-  let ask = (label: string, req: Http.request) => {
-    let res = Http.test(app, req)
-    let hx = res.headers->Http.Headers.entries->Array.filter(((n, _)) => n->String.startsWith("hx-"))
-    Console.log(`${label}: ${res.status} ${Http.Response.text(res)} ${hx}`)
-  }
-  ask("plain", Http.Request.get("/todos"))
-  ask("htmx", Http.Request.get("/todos", ~headers=[("HX-Request", "true"), ("HX-Request-Type", "partial"), ("HX-Source", "button#load%20more"), ("HX-Target", "ul"), ("HX-Boosted", "true")]))
-  ask("full", Http.Request.get("/todos", ~headers=[("HX-Request", "true"), ("HX-Request-Type", "full"), ("HX-Source", "a")]))
-  ask("add", Http.Request.post("/todos"))
-  ask("save", Http.Request.patch("/todos/3"))
-  ask("drop", Http.Request.delete("/todos/3"))
-  let saved = Http.text("x")->Htmx.Response.trigger("saved")
-  switch Task.isolate(() => saved->Htmx.Response.trigger("a,b")) {
-  | Ok(_) => Console.log("no panic")
-  | Error(p) => Console.log(p.message)
-  }
-  Ok()
-}
-"##,
-        &[],
-    );
-    assert_eq!(run.status, 0, "{}", run.stderr);
-    insta::assert_snapshot!(run.stdout);
-}
-
-#[test]
 fn query_routes_and_htmx_script() {
     // T243 (D191): `QUERY` is a method like the others. A route written as
     // a string (`Http.query`) and a typed one (`@Http.Route.query`) answer
@@ -14847,237 +14789,6 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   show("people query", Http.Request.query("/people"))
   show("nowhere", Http.Request.query("/nowhere"))
   Console.log(Htmx.script()->Html.toString)
-  Ok()
-}
-"##,
-        &[],
-    );
-    assert_eq!(run.status, 0, "{}", run.stderr);
-    insta::assert_snapshot!(run.stdout);
-}
-
-#[test]
-fn htmx_4_extensions() {
-    // T211 (stdlib §5, D134, D191, D193): each extension of htmx 4 is a
-    // module of `Htmx` with the `script` tag of its file on jsDelivr
-    // (`integrity`, `crossorigin`, `defer`), and its attributes render as
-    // the extension reads them: `hx-sse:connect` and `hx-multipart:connect`
-    // from a `GET` route, `hx-preload` with htmx's own events or one with a
-    // timeout, `hx-history`, `hx-head`, `hx-targets`, `hx-pending` and
-    // `hx-live`. `Upsert` and `Download` are swaps like the others, also in
-    // `<hx-partial>`, `hx-status` and `HX-Reswap`, and `HX-Download` names
-    // a route. A route that is not a `GET`, an id or an event name htmx
-    // cannot read panic.
-    let run = run(
-        "htmxext",
-        r##"open Html
-
-@deriving(Http.Route)
-type route =
-  | @Http.Route.get("/events") Events
-  | @Http.Route.get("/feed") Feed
-  | @Http.Route.post("/save") Save
-  | @Http.Route.get("/reports/:id") Report({id: int})
-
-let show = (a: Attr.t) => Console.log(div([a], [])->Html.toString)
-
-let panics = (f: () => 'a) =>
-  switch Task.isolate(f) {
-  | Ok(_) => Console.log("no panic")
-  | Error(p) => Console.log(p.message)
-  }
-
-let handle = (_req: Http.request, route: route) =>
-  switch route {
-  | Save =>
-    Ok(
-      Http.html(text("Your report is coming"))
-      ->Htmx.Download.file(Report({id: 7}))
-      ->Htmx.Response.reswap(Htmx.Upsert),
-    )
-  | _ => Ok(Http.html(text("other")))
-  }
-
-pub let main = (_args: array<string>): result<unit, Error.t> => {
-  let page = head(
-    [],
-    [
-      Htmx.script(),
-      Htmx.Sse.script(),
-      Htmx.Multipart.script(),
-      Htmx.Preload.script(),
-      Htmx.HistoryCache.script(),
-      Htmx.Head.script(),
-      Htmx.Targets.script(),
-      Htmx.Download.script(),
-      Htmx.Pending.script(),
-      Htmx.Upsert.script(),
-      Htmx.Live.script(),
-    ],
-  )
-  Console.log(page->Html.toString->String.replaceAll("><", ">\n<"))
-  show(Htmx.Sse.connect(Events))
-  show(Htmx.Sse.close("done"))
-  show(Htmx.Multipart.connect(Feed))
-  show(Htmx.Multipart.close("done"))
-  show(Htmx.Preload.on())
-  show(Htmx.Preload.on(~event=Htmx.Preload.Mousedown))
-  show(Htmx.Preload.on(~event=Htmx.Preload.Mouseover, ~timeout=Duration.seconds(2)))
-  show(Htmx.Preload.on(~event=Htmx.Preload.Focus))
-  show(Htmx.Preload.on(~event=Htmx.Preload.Event("touchend")))
-  show(Htmx.Preload.on(~timeout=Duration.milliseconds(1500)))
-  show(Htmx.inherited(Htmx.Preload.on()))
-  show(Htmx.HistoryCache.exclude())
-  show(Htmx.Head.merge())
-  show(Htmx.Head.append())
-  show(Htmx.Head.reEval())
-  show(Htmx.Targets.all(Htmx.Find(Htmx.Css.Class("status"))))
-  show(Htmx.inherited(Htmx.Targets.all(Htmx.Closest(Htmx.Css.Section))))
-  show(Htmx.Pending.show("sending"))
-  show(Htmx.Live.unchecked("this.textContent = `${data.count} left`"))
-  show(Htmx.swap(Htmx.Upsert))
-  show(Htmx.swap(Htmx.Download))
-  show(Htmx.status("2xx", ~swap=Htmx.Download))
-  Console.log(Htmx.partial(Htmx.Id("items"), ~swap=Htmx.Upsert, [li([Attr.id("item-2")], [text("2")])])->Html.toString)
-  let res = Http.test(Http.router()->Http.routes(handle), Http.Request.post("/save"))
-  let hx = res.headers->Http.Headers.entries->Array.filter(((n, _)) => n->String.startsWith("hx-"))
-  Console.log(`save: ${res.status} ${Http.Response.text(res)} ${hx}`)
-  panics(() => Htmx.Sse.connect(Save))
-  panics(() => Htmx.Multipart.connect(Save))
-  panics(() => Http.text("x")->Htmx.Download.file(Save))
-  panics(() => Htmx.Sse.close("a b"))
-  panics(() => Htmx.Multipart.close(""))
-  panics(() => Htmx.Preload.on(~event=Htmx.Preload.Event("a,b")))
-  panics(() => Htmx.Pending.show("1st"))
-  panics(() => Htmx.Targets.all(Htmx.Id("no id")))
-  Ok()
-}
-"##,
-        &[],
-    );
-    assert_eq!(run.status, 0, "{}", run.stderr);
-    insta::assert_snapshot!(run.stdout);
-}
-
-#[test]
-fn htmx_live_and_selectors() {
-    // T244 (stdlib §5, D134, D193): `Htmx.Live` writes the expressions of
-    // hx-live from types: bindings (`class`, `hidden`, `text`) over a
-    // `state` (`Class`, `Aria`, `Data`, and `at` another element) and a
-    // `cond` (`Is`, `Not`, `Equals`), and the actions `toggle` and `take`
-    // as `hx-on:<event>`. Every text in an expression is a JavaScript
-    // string written by `Json.print`, so a quote, a backslash or
-    // `</script>` stays inside it. A target of `at` is any `Htmx.target`,
-    // `Find` as `q("... in this")` (T245, D194). What hx-live cannot read
-    // and a name HTML would change panic when rendered.
-    let run = run(
-        "htmxlive",
-        r##"open Html
-
-let show = (a: Attr.t) => Console.log(div([a], [])->Html.toString)
-
-let panics = (f: () => 'a) =>
-  switch Task.isolate(f) {
-  | Ok(_) => Console.log("no panic")
-  | Error(p) => Console.log(p.message)
-  }
-
-pub let main = (_args: array<string>): result<unit, Error.t> => {
-  let count = Htmx.Live.Data("count")
-  let on = Htmx.Live.Is(Htmx.Live.Data("open"))
-  let busy = Htmx.Live.Equals(Htmx.Live.Data("state"), Json.string("busy"))
-  Console.log("-- bindings")
-  show(Htmx.Live.text(count))
-  show(Htmx.Live.text(Htmx.Live.Data("first-name")))
-  show(Htmx.Live.text(Htmx.Live.Aria("valuenow")))
-  show(Htmx.Live.text(Htmx.Live.Class("done")))
-  show(Htmx.Live.hidden(Htmx.Live.Not(on)))
-  show(Htmx.Live.hidden(on))
-  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.Aria("expanded"))))
-  show(Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Is(Htmx.Live.Aria("expanded")))))
-  show(Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Is(Htmx.Live.Class("loaded")))))
-  show(Htmx.Live.hidden(Htmx.Live.Equals(count, Json.int(0))))
-  show(Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Equals(count, Json.int(0)))))
-  show(Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Not(Htmx.Live.Is(Htmx.Live.Class("a"))))))
-  show(Htmx.Live.class("active", Htmx.Live.Is(Htmx.Live.Aria("selected"))))
-  show(Htmx.Live.class("is-busy", busy))
-  show(Htmx.Live.class("empty", Htmx.Live.Equals(count, Json.null)))
-  Console.log("-- at")
-  show(Htmx.Live.text(Htmx.Live.at(Htmx.Id("cart"), count)))
-  show(Htmx.Live.text(Htmx.Live.at(Htmx.This, count)))
-  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.at(Htmx.Closest(Htmx.Css.Li), Htmx.Live.Class("done")))))
-  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.at(Htmx.Next(Htmx.Css.Class("panel")), Htmx.Live.Data("open")))))
-  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.at(Htmx.Previous(Htmx.Css.H2), Htmx.Live.Aria("expanded")))))
-  show(Htmx.Live.text(Htmx.Live.at(Htmx.Matches(Htmx.Css.Attribute("data-cart")), count)))
-  show(Htmx.Live.text(Htmx.Live.at(Htmx.Find(Htmx.Css.Class("count")), count)))
-  show(Htmx.Live.text(Htmx.Live.at(Htmx.Find(Htmx.Css.Any([Htmx.Css.Output, Htmx.Css.Class("n")])), count)))
-  show(Htmx.Live.hidden(Htmx.Live.Not(Htmx.Live.Is(Htmx.Live.At(Htmx.Id("menu"), Htmx.Live.Aria("expanded"))))))
-  Console.log("-- actions")
-  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Class("open")))
-  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Aria("expanded")))
-  show(Htmx.Live.toggle(~on=Htmx.Change, Htmx.Live.Data("open")))
-  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Data("view"), ~values=["grid", "list", "table"]))
-  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Data("open"), ~values=["on", ""]))
-  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Class("size"), ~values=["sm", "md", "lg"]))
-  show(Htmx.Live.toggle(~on=Htmx.Event("toolbar:open"), Htmx.Live.at(Htmx.Id("menu"), Htmx.Live.Aria("expanded"))))
-  show(Htmx.Live.toggle(~on=Htmx.Event("htmx:after:swap"), Htmx.Live.Class("fresh")))
-  show(Htmx.Live.toggle(~on=Htmx.Load, Htmx.Live.Class("loaded")))
-  show(Htmx.Live.toggle(~on=Htmx.Revealed, Htmx.Live.Class("seen")))
-  show(Htmx.Live.toggle(~on=Htmx.Submit, Htmx.Live.Class("sent")))
-  show(Htmx.Live.toggle(~on=Htmx.Input, Htmx.Live.at(Htmx.Closest(Htmx.Css.Form), Htmx.Live.Data("dirty"))))
-  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.at(Htmx.Find(Htmx.Css.Details), Htmx.Live.Data("open"))))
-  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("active")))
-  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Aria("selected")))
-  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Data("current"), ~among=Htmx.Css.Descendant(Htmx.Css.Nav, Htmx.Css.A)))
-  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("active"), ~among=Htmx.Css.Class("tab")))
-  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.at(Htmx.Id("first"), Htmx.Live.Class("active")), ~among=Htmx.Css.Class("tab")))
-  show(Htmx.Live.unchecked("this.textContent = `${data.count} left`"))
-  Console.log("-- text stays in its string")
-  let hostile = "a\"b\\c'd</script><b>`${x}"
-  show(Htmx.Live.hidden(Htmx.Live.Equals(Htmx.Live.Data("name"), Json.string(hostile))))
-  show(Htmx.Live.hidden(Htmx.Live.Equals(Htmx.Live.Data("name"), Json.array([hostile, "ok"], Json.string))))
-  show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.Class(hostile))))
-  show(Htmx.Live.text(Htmx.Live.at(Htmx.Matches(Htmx.Css.Class(hostile)), count)))
-  show(Htmx.Live.text(Htmx.Live.at(Htmx.Matches(Htmx.Css.AttributeIs("title", hostile)), count)))
-  show(Htmx.Live.text(Htmx.Live.at(Htmx.Matches(Htmx.Css.Child(Htmx.Css.And([Htmx.Css.A, Htmx.Css.AttributeIs("title", "x")]), Htmx.Css.B)), count)))
-  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Class(hostile)))
-  show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Data("view"), ~values=[hostile, "list"]))
-  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("active"), ~among=Htmx.Css.Class(hostile)))
-  Console.log("-- matches")
-  show(Htmx.target(Htmx.Matches(Htmx.Css.Child(Htmx.Css.Class("alert"), Htmx.Css.P))))
-  show(Htmx.indicator(Htmx.Matches(Htmx.Css.Class("spinner"))))
-  show(Htmx.include_(Htmx.Matches(Htmx.Css.Any([Htmx.Css.AttributeIs("name", "csrf"), Htmx.Css.Id("token")]))))
-  show(Htmx.sync(Htmx.Matches(Htmx.Css.And([Htmx.Css.Form, Htmx.Css.Class("search")])), Htmx.Abort))
-  show(Htmx.status("4xx", ~target=Htmx.Matches(Htmx.Css.Class("errors")), ~select=Htmx.Css.Class("msg")))
-  show(Htmx.status("5xx", ~target=Htmx.Matches(Htmx.Css.Descendant(Htmx.Css.Ul, Htmx.Css.Li))))
-  show(Htmx.Targets.all(Htmx.Matches(Htmx.Css.Class("alert-box"))))
-  show(Htmx.Targets.all(Htmx.Matches(Htmx.Css.Body)))
-  Console.log(Htmx.partial(Htmx.Matches(Htmx.Css.Class("counter")), [text("5")])->Html.toString)
-  let res = Http.html(text("x"))->Htmx.Response.retarget(Htmx.Matches(Htmx.Css.Class("alert")))
-  Console.log(res.headers->Http.Headers.get("hx-retarget"))
-  Console.log("-- panics")
-  panics(() => show(Htmx.Live.text(Htmx.Live.at(Htmx.Id("a"), Htmx.Live.At(Htmx.Id("b"), count)))))
-  panics(() => show(Htmx.Live.text(Htmx.Live.at(Htmx.Id("no id"), count))))
-  panics(() => show(Htmx.Live.text(Htmx.Live.Class(""))))
-  panics(() => show(Htmx.Live.text(Htmx.Live.Data("Count"))))
-  panics(() => show(Htmx.Live.text(Htmx.Live.Aria("a b"))))
-  panics(() => show(Htmx.Live.hidden(Htmx.Live.Is(Htmx.Live.Class("a b")))))
-  panics(() => show(Htmx.Live.class("Active", on)))
-  panics(() => show(Htmx.Live.class("a b", on)))
-  panics(() => show(Htmx.Live.class("", on)))
-  panics(() => show(Htmx.Live.toggle(~on=Htmx.Event("Click"), Htmx.Live.Class("a"))))
-  panics(() => show(Htmx.Live.toggle(~on=Htmx.Event("a b"), Htmx.Live.Class("a"))))
-  panics(() => show(Htmx.Live.toggle(~on=Htmx.Event(""), Htmx.Live.Class("a"))))
-  panics(() => show(Htmx.Live.toggle(~on=Htmx.Every(Duration.seconds(1)), Htmx.Live.Class("a"))))
-  panics(() => show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Class(".a"))))
-  panics(() => show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Data("view"), ~values=["a"])))
-  panics(() => show(Htmx.Live.toggle(~on=Htmx.Click, Htmx.Live.Data("view"), ~values=[])))
-  panics(() => show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("a"), ~among=Htmx.Css.Class(""))))
-  panics(() => show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("a"), ~among=Htmx.Css.Any([]))))
-  panics(() => show(Htmx.Live.text(Htmx.Live.at(Htmx.Find(Htmx.Css.And([])), count))))
-  panics(() => show(Htmx.target(Htmx.Matches(Htmx.Css.Class("a b")))))
-  panics(() => show(Htmx.target(Htmx.Closest(Htmx.Css.Id("a\nb")))))
-  panics(() => Htmx.Response.retarget(Http.text("x"), Htmx.Matches(Htmx.Css.Any([]))))
   Ok()
 }
 "##,
@@ -16544,113 +16255,6 @@ pub let main = (args: array<string>): result<unit, Error.t> => {
 }
 
 #[test]
-fn htmx_css_selectors() {
-    // T245 (stdlib §5, D194, D195): `Htmx` takes no CSS selector as a
-    // string. `Htmx.Css` is the typed selector: elements as constructors,
-    // classes, ids and attributes as checked names, and `And`,
-    // `Descendant`, `Child` and `Any`. Names are escaped with hex escapes,
-    // so no comma, colon, quote or " in " that htmx or hx-live's `q()`
-    // would cut at comes from a name; a list is `:is(...)` where htmx
-    // would cut it.
-    let run = run(
-        "htmxcss",
-        r##"open Html
-
-let css = (s: Htmx.Css.t) => {
-  let res = Http.text("")->Htmx.Response.reselect(s)
-  Console.log(res.headers->Http.Headers.get("hx-reselect")->Option.getOr("-"))
-}
-
-let show = (a: Attr.t) => Console.log(div([a], [])->Html.toString)
-
-let panics = (f: () => 'a) =>
-  switch Task.isolate(f) {
-  | Ok(_) => Console.log("no panic")
-  | Error(p) => Console.log(p.message)
-  }
-
-pub let main = (_args: array<string>): result<unit, Error.t> => {
-  Console.log("-- elements")
-  css(Htmx.Css.Form)
-  css(Htmx.Css.Li)
-  css(Htmx.Css.H1)
-  css(Htmx.Css.Option)
-  css(Htmx.Css.Html)
-  css(Htmx.Css.Custom("my-card"))
-  css(Htmx.Css.Custom("x-2"))
-  Console.log("-- names")
-  css(Htmx.Css.Class("alert"))
-  css(Htmx.Css.Id("main"))
-  css(Htmx.Css.Attribute("disabled"))
-  css(Htmx.Css.AttributeIs("name", "csrf"))
-  css(Htmx.Css.AttributeIs("data-open", ""))
-  Console.log("-- escapes")
-  css(Htmx.Css.Class("md:flex"))
-  css(Htmx.Css.Class("w-1/2"))
-  css(Htmx.Css.Class("2xl"))
-  css(Htmx.Css.Class("-2x"))
-  css(Htmx.Css.Class("-"))
-  css(Htmx.Css.Class("--x"))
-  css(Htmx.Css.Class("a,b"))
-  css(Htmx.Css.Class("a:"))
-  css(Htmx.Css.Class("élan-ü"))
-  css(Htmx.Css.Class("a\"b'c"))
-  css(Htmx.Css.Class("a\\b"))
-  css(Htmx.Css.Id("x.y"))
-  css(Htmx.Css.Attribute("hx-on:click"))
-  css(Htmx.Css.AttributeIs("title", "a in b, c:d"))
-  css(Htmx.Css.AttributeIs("href", "/a?b=\"c\""))
-  css(Htmx.Css.AttributeIs("x", "\\"))
-  css(Htmx.Css.AttributeIs("x", "1a"))
-  Console.log("-- combinations")
-  css(Htmx.Css.And([Htmx.Css.Form, Htmx.Css.Class("search")]))
-  css(Htmx.Css.And([Htmx.Css.Class("a"), Htmx.Css.Li]))
-  css(Htmx.Css.And([Htmx.Css.And([Htmx.Css.Li, Htmx.Css.Class("a")]), Htmx.Css.Id("x")]))
-  css(Htmx.Css.And([Htmx.Css.Li, Htmx.Css.Div]))
-  css(Htmx.Css.And([Htmx.Css.Class("a"), Htmx.Css.Descendant(Htmx.Css.Nav, Htmx.Css.A)]))
-  css(Htmx.Css.And([Htmx.Css.Class("a"), Htmx.Css.Any([Htmx.Css.Li, Htmx.Css.Dt])]))
-  css(Htmx.Css.Descendant(Htmx.Css.Nav, Htmx.Css.A))
-  css(Htmx.Css.Child(Htmx.Css.Ul, Htmx.Css.Li))
-  css(Htmx.Css.Child(Htmx.Css.Descendant(Htmx.Css.Nav, Htmx.Css.Ul), Htmx.Css.Li))
-  css(Htmx.Css.Descendant(Htmx.Css.Any([Htmx.Css.Nav, Htmx.Css.Aside]), Htmx.Css.A))
-  css(Htmx.Css.Any([Htmx.Css.Class("a"), Htmx.Css.Id("b")]))
-  css(Htmx.Css.Any([Htmx.Css.Any([Htmx.Css.P]), Htmx.Css.Descendant(Htmx.Css.Ul, Htmx.Css.Li)]))
-  Console.log("-- in htmx")
-  let list = Htmx.Css.Any([Htmx.Css.Form, Htmx.Css.Dialog])
-  show(Htmx.target(Htmx.Closest(list)))
-  show(Htmx.target(Htmx.Find(list)))
-  show(Htmx.target(Htmx.Next(list)))
-  show(Htmx.target(Htmx.Previous(list)))
-  show(Htmx.target(Htmx.Matches(list)))
-  show(Htmx.select(list))
-  show(Htmx.sync(Htmx.Closest(Htmx.Css.Class("md:x")), Htmx.Abort))
-  show(Htmx.status("4xx", ~select=Htmx.Css.AttributeIs("title", "a b")))
-  show(Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("on"), ~among=list))
-  show(Htmx.Live.text(Htmx.Live.at(Htmx.Matches(Htmx.Css.AttributeIs("title", "a in b")), Htmx.Live.Data("n"))))
-  show(Htmx.Live.text(Htmx.Live.at(Htmx.Closest(Htmx.Css.Class("w-1/2")), Htmx.Live.Data("n"))))
-  show(Htmx.Live.text(Htmx.Live.at(Htmx.Find(list), Htmx.Live.Data("n"))))
-  Console.log("-- panics")
-  panics(() => css(Htmx.Css.Class("")))
-  panics(() => css(Htmx.Css.Class("a b")))
-  panics(() => css(Htmx.Css.Id("a\tb")))
-  panics(() => css(Htmx.Css.Attribute("")))
-  panics(() => css(Htmx.Css.AttributeIs("a b", "x")))
-  panics(() => css(Htmx.Css.Custom("card")))
-  panics(() => css(Htmx.Css.Custom("My-card")))
-  panics(() => css(Htmx.Css.Custom("1-x")))
-  panics(() => css(Htmx.Css.And([])))
-  panics(() => css(Htmx.Css.Any([])))
-  panics(() => show(Htmx.target(Htmx.Closest(Htmx.Css.Child(Htmx.Css.Ul, Htmx.Css.Any([]))))))
-  Ok()
-}
-"##,
-        &[],
-    );
-    assert_eq!(run.status, 0, "{}", run.stderr);
-    insta::assert_snapshot!(run.stdout);
-}
-
-#[test]
 fn constant_values_are_computed_once_in_a_release_build() {
     // T261 (D295): with `--release`, a pure call with constant arguments
     // (`style()`, `framed()`, `Html.css` of a literal) is computed the
@@ -16916,10 +16520,10 @@ fn html_css_inline_and_sheets() {
     // `Html.Css.sheet`, in the order of its fields. Values are typed and
     // checked when written; `unsafe` and free text lose what could end a
     // declaration or a rule. The selectors are `Html.Css.Selector`, which
-    // `Htmx.Css` is too, and its short functions join them with `->`.
+    // and its short functions join them with `->`.
     let run = run(
         "htmlcss",
-        r##"open Htmx.Css
+        r##"open Html.Css.Selector
 open Html.Css
 
 let show = (css: Html.Css.t) => Console.log(Html.div([Html.css(css)], [])->Html.toString)
@@ -16959,7 +16563,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   ]))
   Console.log(sheet([]))
   Console.log(Html.style([], [Html.text(sheet([rule(P, {fontFamily: "</style>"})]))])->Html.toString)
-  Console.log(`${Html.Css.Selector.Li == Htmx.Css.Li}`)
+  Console.log(`${Html.Css.Selector.Li == Li}`)
   Console.log("-- panics")
   panics(() => show({color: Hex("blue")}))
   panics(() => show({color: Hex("#fff")}))
@@ -16994,7 +16598,7 @@ fn html_css_pseudo_classes_media_and_keyframes() {
     // new properties, with `content` quoted.
     let run = run(
         "htmlcsspseudo",
-        r##"open Htmx.Css
+        r##"open Html.Css.Selector
 open Html.Css
 
 let panics = (f: () => 'a) =>
@@ -17019,7 +16623,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
     rule(Li->with(Marker)->or(Selection), {color: CurrentColor}),
     rule(Details->with(FocusWithin)->or(A->with(Visited))->or(Input->with(Focus))->or(Ul->with(FirstChild)), empty),
   ]))
-  Console.log(Html.div([Htmx.select(Li->with(Hover)->with(Not(Class("done"))))], [])->Html.toString)
+  Console.log(Html.Css.Selector.toString(Li->with(Hover)->with(Not(Class("done")))))
   Console.log("-- values")
   let p = {
     content: "\"<\\\n",
@@ -17058,7 +16662,7 @@ pub let main = (_args: array<string>): result<unit, Error.t> => {
   panics(() => sheet([rule(P->with(Before)->with(Hover), empty)]))
   panics(() => sheet([rule(P->with(Before)->descendant(Span), empty)]))
   panics(() => sheet([rule(P->with(Not(Before)), empty)]))
-  panics(() => Html.div([Htmx.select(P->with(After))], [])->Html.toString)
+  panics(() => Html.Css.Selector.toString(P->with(After)))
   panics(() => sheet([rule(P, {width: Raw(";{}")})]))
   panics(() => sheet([media(Media.Both([Media.Either([Media.Dark])]), [])]))
   panics(() => sheet([media(Media.Either([]), [])]))
@@ -18163,7 +17767,7 @@ let testSearchAsYouTypeAndSelect = () => {
   let found = picked->PageTest.within(Css(Html.Css.Selector.Id("found")))
   found->PageTest.expect(Text("Loaded"))
   found->PageTest.expectNone(Text("Not picked"))
-  let more = picked->PageTest.trigger(Css(Html.Css.Selector.Id("more")), Htmx.Revealed)
+  let more = picked->PageTest.trigger(Css(Html.Css.Selector.Id("more")), PageTest.Revealed)
   Test.equal(more->PageTest.count(Text("Not picked")), 2)
 }
 
@@ -18196,7 +17800,7 @@ let testATargetThatDoesNotRead = () => {
 }
 
 let testATriggerNothingWaitsFor = () => {
-  let _ = PageTest.visit(app(), "/")->PageTest.trigger(Role(Button, "Pick"), Htmx.Revealed)
+  let _ = PageTest.visit(app(), "/")->PageTest.trigger(Role(Button, "Pick"), PageTest.Revealed)
 }
 "##,
             ),
@@ -23750,14 +23354,15 @@ fn m6_acceptance() {
             .unwrap()
     };
 
-    // The workspace: three members, and no lock while nothing outside it
-    // is a dependency; the migrations of both schemas match the tables.
+    // The workspace: three members, and one lock, of the root, for the
+    // package htmx that `web` uses (D387); the migrations of both schemas match the tables.
     let root = std::fs::read_to_string(dir.join("hex.toml")).unwrap();
     assert!(
         root.contains("members = [\"contract\", \"api\", \"web\"]"),
         "{root}"
     );
-    for member in [".", "contract", "api", "web"] {
+    assert!(dir.join("hex.lock").exists());
+    for member in ["contract", "api", "web"] {
         assert!(!dir.join(member).join("hex.lock").exists(), "{member}");
     }
     for schema in ["notes", "notes-pg"] {

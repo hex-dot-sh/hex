@@ -61,8 +61,9 @@ hex html-to-hex - turn HTML into Hex code
 Usage: hex html-to-hex [file.html]
 
 Reads HTML from the file, or from standard input, and prints Hex code that
-builds it with `Html`, `Attr` and `Htmx`, to use after `open Html`. Elements left open are closed and stray end tags dropped, each
-with a warning on standard error.
+builds it with `Html`, `Attr` and `Htmx`, to use after `open Html`. `Htmx`
+is a package: `hex add github.com/hex-dot-sh/htmx`. Elements left open are
+closed and stray end tags dropped, each with a warning on standard error.
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -97,8 +98,24 @@ pub fn run(args: &[String]) -> ExitCode {
     for warning in &converted.warnings {
         eprintln!("warning: {warning}");
     }
+    if converted.code.contains("Htmx.") && !has_htmx() {
+        eprintln!("note: `Htmx` is a package: add it with `hex add github.com/hex-dot-sh/htmx`");
+    }
     print!("{}", converted.code);
     ExitCode::SUCCESS
+}
+
+/// Whether a `hex.toml` of this folder or one above it names the package
+/// htmx (D387).
+fn has_htmx() -> bool {
+    std::env::current_dir().is_ok_and(|dir| {
+        dir.ancestors().any(|d| {
+            std::fs::read_to_string(d.join("hex.toml")).is_ok_and(|text| {
+                text.lines()
+                    .any(|l| l.split('=').next().is_some_and(|key| key.trim() == "htmx"))
+            })
+        })
+    })
 }
 
 /// Hex code for an HTML snippet, and what was fixed on the way.
@@ -1060,12 +1077,16 @@ fn duration(text: &str) -> Option<String> {
 }
 
 #[cfg(test)]
+#[path = "../tests/common/htmx.rs"]
+mod htmx;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use hex_syntax::ast::{ItemKind, PatternKind, TypeBody, Visibility};
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// The `pub` items of a file of `lib/hex`: values by their path in the
+    /// The `pub` items of a file of `lib/hex`, or of the package htmx: values by their path in the
     /// module (`Standard.id`), and the constructors of each variant type.
     struct Items {
         values: BTreeSet<String>,
@@ -1074,7 +1095,11 @@ mod tests {
 
     fn pub_items(module: &str) -> Items {
         let path = format!("{}/../../lib/hex/{module}.hex", env!("CARGO_MANIFEST_DIR"));
-        let text = std::fs::read_to_string(&path).expect("the library file");
+        let text = match module {
+            // The package (D387).
+            "Htmx" => htmx::source().to_string(),
+            _ => std::fs::read_to_string(&path).expect("the library file"),
+        };
         let parsed = hex_syntax::parse(&SourceFile::new(&path, text));
         assert!(parsed.diagnostics.is_empty(), "{module}.hex does not parse");
         let mut items = Items {

@@ -4,6 +4,7 @@ expression: "format!(\"{warnings}\\n{code}\")"
 ---
 warning: <li> on line 8 was not closed; it ends before </ul>
 warning: </span> on line 20 closes nothing; it is left out
+note: `Htmx` is a package: add it with `hex add github.com/hex-dot-sh/htmx`
 
 let view = div(
   [

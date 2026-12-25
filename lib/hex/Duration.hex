@@ -43,7 +43,20 @@ Duration.milliseconds(1500) < Duration.seconds(2)
 */
 pub let milliseconds = (n: int): t => n * 1000000
 
-// The length in nanoseconds, for other stdlib modules (`Htmx`).
+/**
+`toMilliseconds(d)` returns the length of `d` in whole milliseconds; what is
+left of a millisecond is dropped (D387).
+
+## Examples
+
+```hex
+Duration.toMilliseconds(Duration.seconds(2)) == 2000
+Duration.toMilliseconds(Duration.milliseconds(-5)) == -5
+```
+*/
+pub let toMilliseconds = (d: t): int => d / 1000000
+
+// The length in nanoseconds, for other stdlib modules (`Http`).
 pub(package) let nanoseconds = (d: t): int => d
 
 // The text of a length in nanoseconds.

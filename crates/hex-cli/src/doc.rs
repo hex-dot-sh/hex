@@ -370,7 +370,7 @@ fn render_members(
             hex_types::DefKind::Constructor | hex_types::DefKind::TypeVar => "let",
         };
         // An item brought in by `include` (the attributes of `Html`, the
-        // selectors of `Htmx.Css`) is declared in another file: its comment
+        // styles of `Html.Css`) is declared in another file: its comment
         // is read from that file, not from the page's.
         let declared = res.files.iter().find(|f| f.id == def.file).unwrap();
         let item = def

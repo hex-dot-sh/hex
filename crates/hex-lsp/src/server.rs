@@ -2105,7 +2105,6 @@ mod tests {
             offered,
             [
                 pair("Html", "built-in module `hex/html`"),
-                pair("Htmx", "built-in module `hex/htmx`"),
                 pair("Http", "module of this package, `src/web/Http.hex`"),
             ]
         );

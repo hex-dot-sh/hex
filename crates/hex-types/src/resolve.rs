@@ -35,7 +35,7 @@ pub const STDLIB_MODULES: &[&str] = &[
     "Int", "Float", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "F32",
     "Char", "String", "Bytes", "Math", "Option", "Result", "Array", "Map", "Set", "Iter", "Error",
     "Fs", "File", "Path", "Env", "Process", "Time", "Duration", "Console", "Log", "Net", "Dns",
-    "Dgram", "Http", "Tls", "Url", "Html", "Attr", "Htmx", "Form", "Json", "Toml", "Mime", "Regex",
+    "Dgram", "Http", "Tls", "Url", "Html", "Attr", "Form", "Json", "Toml", "Mime", "Regex",
     "Compress", "Crypto", "Flag", "Test", "Bench", "Sql", "Task", "Shared", "Channel", "Arena",
     "SharedMap", "Type", "Fields", "Constructors", "Values", "Symmetry", "Doc", "Jwt",
 ];
@@ -83,6 +83,11 @@ const RENAMED_MODULES: &[(&str, Option<&str>, &str)] = &[
         "List",
         None,
         "there is no `List`; use an array, whose `[first, ...rest]` pattern shares memory",
+    ),
+    (
+        "Htmx",
+        None,
+        "`Htmx` is a package now: add it with `hex add github.com/hex-dot-sh/htmx`",
     ),
     (
         "Turso",

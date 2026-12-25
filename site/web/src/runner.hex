@@ -892,6 +892,19 @@ let asWritten = (text: string, sent: array<file>, port: int): string => {
   }
 }
 
+// What a program names from a package, as Run fetches none: the module of
+// htmx, from the file `RUN_HTMX` names, beside a program that says `Htmx`.
+let packageFiles = (files: array<file>): array<file> =>
+  if isPackage(files)
+    || !files->Array.some(f => f.text->String.includes("Htmx.")) {
+    []
+  } else {
+    switch Env.get("RUN_HTMX")->Option.map(path => Fs.readText(path)) {
+    | Some(Ok(text)) => [{path: "htmx.hex", text}]
+    | _ => []
+    }
+  }
+
 let go = (
   hex: string,
   sent: array<file>,
@@ -908,7 +921,7 @@ let go = (
     }) }
   let written = switch Fs.mkdir(dir) {
   | Error(_) => Error("could not make a work folder")
-  | Ok(_) => writeFiles(dir, files)
+  | Ok(_) => writeFiles(dir, files->Array.concat(packageFiles(files)))
   }
   let answer = switch written {
   | Error(message) => rejected(message)

@@ -2009,8 +2009,8 @@ fn derive_spellings_before_d151() {
 fn typed_routes_have_their_types() {
     // T172 (D109, D143): `@deriving(Http.Route)` implements the trait for
     // a variant whose constructors carry a method and a path, so the
-    // router, `Http.href` and `Htmx.request` take its constructors, and
-    // one `switch` answers them.
+    // router and `Http.href` take its constructors, and one
+    // `switch` answers them.
     insta::assert_snapshot!(dump(
         r#"type state = Open | Done
 @deriving(Http.Route)
@@ -2032,7 +2032,6 @@ let app: Http.router<string> = Http.router()->Http.routes(handle)
 let link = Http.href(User({id: 3}))
 let parsed: option<route> = Http.Route.parse(Http.Request.get("/"))
 let method = Http.Route.method(Clear)
-let attr = Htmx.request(Search({q: "a"}))
 "#
     ));
 }
@@ -2106,7 +2105,7 @@ let path = "/v"
 fn query_routes_are_routes() {
     // T243 (D191): `@Http.Route.query` is a route like the others, with a
     // path and a record of parameters; the same path with the same method
-    // twice is an error, with another method it is not, and `Htmx.request`
+    // twice is an error, with another method it is not, and `Http.href`
     // takes a value of that type but not a string.
     insta::assert_snapshot!(dump(
         r#"@deriving(Http.Route)
@@ -2115,8 +2114,8 @@ type route =
   | @Http.Route.query("/people") Again({q: string})
   | @Http.Route.get("/people") People
   | @Http.Route.quary("/oops") Typo
-let link = Htmx.request(Find({q: "a"}))
-let wrong = Htmx.request("/people")
+let link = Http.href(Find({q: "a"}))
+let wrong = Http.href("/people")
 "#
     ));
 }
@@ -2905,61 +2904,18 @@ let wrong = Tls.connect(~host="localhost", ~port=443, ~socket="x")
 }
 
 #[test]
-fn html_and_htmx_are_typed() {
+fn html_is_typed() {
     // T128 (stdlib §5, D101, D104): elements take attributes and children,
-    // or only attributes; `open Html` brings the attributes; routes and
-    // targets are values for `Htmx`, so a string is not a target. T210
-    // (htmx 4): nor is a string a route, nor a type without
-    // `@deriving(Http.Route)`, for `request`, `action` and `method`; and
-    // `partial`, `status`, `sync` and `Htmx.Response` take targets too.
+    // or only attributes; `open Html` brings the attributes.
     insta::assert_snapshot!(dump(
         r##"open Html
 let page = div([class("x"), id("y")], [text("hi"), br([]), raw("<b>")])
 let field = input([name("q"), type_("search"), required(true)])
 let heading = Html.title([Attr.title("t")], [])
-@deriving(Http.Route)
-type route = | @Http.Route.get("/todos/:id") Todo({id: int})
-let link = a([Htmx.request(Todo({id: 1})), Htmx.target(Htmx.Id("list"))], [])
 let menu = div([Attr.custom("x-data", "{ open: false }"), Attr.flag("x-cloak", true)], [])
 let rendered = Html.toString(page)
 let same = page == div([], [])
-let wrongTarget = Htmx.target("list")
 let wrongChild = div([], [class("x")])
-type plain = | Plain
-let wrongRoute = Htmx.request("/todos")
-let notARoute = Htmx.action(Plain)
-let wrongMethod = Htmx.method(Todo)
-let wrongPartial = Htmx.partial("count", [])
-let wrongStatus = Htmx.status("422", ~target="#errors")
-let wrongSync = Htmx.sync(Htmx.Closest(Htmx.Css.Form), "abort")
-let wrongRetarget = Http.text("no")->Htmx.Response.retarget("#errors")
-let inheritedPage = Htmx.inherited(div([], []))
-let typed = div([Htmx.inherited(Htmx.boost(true)), Htmx.sync(Htmx.This, Htmx.Replace)], [Htmx.partial(Htmx.Id("count"), ~swap=Htmx.OuterMorph, [])])
-let kind = (req: Http.request) => Htmx.Request.kind(req) == Some(Htmx.Request.Partial)
-"##
-    ));
-}
-
-#[test]
-fn htmx_selectors_are_typed() {
-    // T245 (stdlib §5, D194, D195): `Htmx` takes no CSS selector as a
-    // string. A string where `Htmx.Css.t` or `Htmx.target` is expected is
-    // an error whose help writes the typed form of the literal when it can
-    // read it, and says how to build one when it cannot; `Selector` is
-    // gone.
-    insta::assert_snapshot!(dump(
-        r##"let closest = Htmx.target(Htmx.Closest("form"))
-let select = Htmx.select(".row")
-let status = Htmx.status("4xx", ~select="#errors")
-let reselect = Http.text("x")->Htmx.Response.reselect("form.search")
-let all = Htmx.Targets.all(".alert")
-let among = Htmx.Live.take(~on=Htmx.Click, Htmx.Live.Class("on"), ~among="nav > a, .tab")
-let pseudo = Htmx.include_(Htmx.Find("input:checked"))
-let words = Htmx.target("closest li")
-let unread = Htmx.target("window")
-let gone = Htmx.target(Htmx.Selector(".alert"))
-let typed = Htmx.select(Htmx.Css.Any([Htmx.Css.Class("a"), Htmx.Css.Child(Htmx.Css.Ul, Htmx.Css.Li)]))
-let found = Htmx.Live.at(Htmx.Find(Htmx.Css.Class("count")), Htmx.Live.Data("n"))
 "##
     ));
 }
@@ -2971,7 +2927,7 @@ fn html_css_is_typed() {
     // names the one meant; a value of another property's type, or a
     // string where a typed value goes, is a mismatch that names the
     // types, nested modules included. A selector given as a string still
-    // gets the typed form, now that `Htmx.Css` is `Html.Css.Selector`.
+    // gets the typed form.
     insta::assert_snapshot!(dump(
         r##"let a = Html.css({dispaly: Html.Css.Display.Flex})
 let b = Html.css({backgroundColour: Html.Css.Hex("fff")})
@@ -2979,7 +2935,7 @@ let c = Html.css({padding: Html.Css.Display.Flex})
 let d = Html.css({color: "red"})
 let e = Html.css({justifyContent: Html.Css.Align.Center})
 let f = Html.Css.rule(".done", Html.Css.empty)
-let g = Html.Css.rule(Htmx.Css.Li->Htmx.Css.dot("done"), {display: Html.Css.Display.None})
+let g = Html.Css.rule(Html.Css.Selector.Li->Html.Css.Selector.dot("done"), {display: Html.Css.Display.None})
 "##
     ));
 }

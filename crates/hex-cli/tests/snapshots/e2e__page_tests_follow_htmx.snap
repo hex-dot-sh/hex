@@ -8,7 +8,7 @@ expression: run.stdout
       GET /later answered 200
 --- FAIL: testATargetThatDoesNotRead
     src/app.test.hex:72:11: the hx-target of button "Broken" has "#found ~ p", a selector PageTest cannot read
-      PageTest reads a selector as Html.Css.Selector writes one: give it typed, as Htmx.target and Htmx.select take it
+      PageTest reads a selector as Html.Css.Selector writes one: give it typed, with Html.Css.Selector.toString
       steps: visit / > load div
       GET /later answered 200
 --- FAIL: testATriggerNothingWaitsFor

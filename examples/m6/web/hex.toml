@@ -6,3 +6,4 @@ hex = "0.1"
 [dependencies]
 api = { workspace = true }
 contract = { workspace = true }
+htmx = { git = "https://github.com/hex-dot-sh/htmx", tag = "v0.0.1" }

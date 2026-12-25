@@ -1,0 +1,18 @@
+---
+source: crates/hex-types/tests/check.rs
+expression: "dump(r##\"open Html\nlet page = div([class(\"x\"), id(\"y\")], [text(\"hi\"), br([]), raw(\"<b>\")])\nlet field = input([name(\"q\"), type_(\"search\"), required(true)])\nlet heading = Html.title([Attr.title(\"t\")], [])\nlet menu = div([Attr.custom(\"x-data\", \"{ open: false }\"), Attr.flag(\"x-cloak\", true)], [])\nlet rendered = Html.toString(page)\nlet same = page == div([], [])\nlet wrongChild = div([], [class(\"x\")])\n\"##)"
+---
+page: Html.t
+field: Html.t
+heading: Html.t
+menu: Html.t
+rendered: string
+same: bool
+wrongChild: Html.t
+
+error: mismatched types
+ --> test.hex:8:26
+  |
+8 | let wrongChild = div([], [class("x")])
+  |                  --- the parameter's type comes from here
+  |                          ^^^^^^^^^^^^ expected `array<Html.t>`, found `array<Attr.t>`

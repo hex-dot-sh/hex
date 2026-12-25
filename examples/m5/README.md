@@ -3,7 +3,8 @@
 Aplikasi penerimaan M5 (T146): satu halaman berisi tautan yang disimpan,
 dengan form untuk menambah tautan. Ia memakai:
 
-- halaman `Html` dengan `Htmx` bertipe untuk htmx 4 (route dan target
+- halaman `Html` dengan `Htmx` bertipe untuk htmx 4, dari paket
+  `hex-dot-sh/htmx` yang terkunci di `hex.lock` (route dan target
   ditulis sekali, untuk halaman dan router), dengan form yang terlipat
   lewat `details` HTML tanpa skrip, dirender lewat `Http.html`, dengan
   form yang dibaca `Http.Request.formData`. htmx 4 juga men-swap jawaban

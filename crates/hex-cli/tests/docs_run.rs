@@ -8,6 +8,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "common/htmx.rs"]
+mod htmx;
+
 /// Builds `libhex_runtime.a` next to the `hex` binary, where `hex build`
 /// looks for it.
 fn runtime() {
@@ -63,7 +66,11 @@ fn every_run_of_the_site_works() {
         "{}",
         String::from_utf8_lossy(&doc.stderr)
     );
+    // As the image of Run has it (D387).
+    let package = root.join("htmx.hex");
+    std::fs::write(&package, htmx::source()).unwrap();
     let ran = Command::new(hex)
+        .env("RUN_HTMX", &package)
         .args(["test", "-v", "-run", "testEveryRunOfTheSite"])
         .env("HEX", hex)
         .env("HEX_RUN_PAGES", "some")

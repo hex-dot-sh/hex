@@ -1,6 +1,6 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(r##\"let a = Html.css({dispaly: Html.Css.Display.Flex})\nlet b = Html.css({backgroundColour: Html.Css.Hex(\"fff\")})\nlet c = Html.css({padding: Html.Css.Display.Flex})\nlet d = Html.css({color: \"red\"})\nlet e = Html.css({justifyContent: Html.Css.Align.Center})\nlet f = Html.Css.rule(\".done\", Html.Css.empty)\nlet g = Html.Css.rule(Htmx.Css.Li->Htmx.Css.dot(\"done\"), {display: Html.Css.Display.None})\n\"##)"
+expression: "dump(r##\"let a = Html.css({dispaly: Html.Css.Display.Flex})\nlet b = Html.css({backgroundColour: Html.Css.Hex(\"fff\")})\nlet c = Html.css({padding: Html.Css.Display.Flex})\nlet d = Html.css({color: \"red\"})\nlet e = Html.css({justifyContent: Html.Css.Align.Center})\nlet f = Html.Css.rule(\".done\", Html.Css.empty)\nlet g = Html.Css.rule(Html.Css.Selector.Li->Html.Css.Selector.dot(\"done\"), {display: Html.Css.Display.None})\n\"##)"
 ---
 a: Attr.t
 b: Attr.t
@@ -31,9 +31,9 @@ error: mismatched types
      |
    3 | let c = Html.css({padding: Html.Css.Display.Flex})
      |                            ^^^^^^^^^^^^^^^^^^^^^ expected `Html.Css.length`, found `Html.Css.Display.t`
-    ::: hex/Html.hex:2825:5
+    ::: hex/Html.hex:2840:5
      |
-2825 |     padding?: length,
+2840 |     padding?: length,
      |     ------- the field's type is declared here
 
 error: mismatched types
@@ -41,9 +41,9 @@ error: mismatched types
      |
    4 | let d = Html.css({color: "red"})
      |                          ^^^^^ expected `Html.Css.color`, found `string`
-    ::: hex/Html.hex:2830:5
+    ::: hex/Html.hex:2845:5
      |
-2830 |     color?: color,
+2845 |     color?: color,
      |     ----- the field's type is declared here
 
 error: mismatched types
@@ -51,9 +51,9 @@ error: mismatched types
      |
    5 | let e = Html.css({justifyContent: Html.Css.Align.Center})
      |                                   ^^^^^^^^^^^^^^^^^^^^^ expected `Html.Css.Content.t`, found `Html.Css.Align.t`
-    ::: hex/Html.hex:2802:5
+    ::: hex/Html.hex:2817:5
      |
-2802 |     justifyContent?: Content.t,
+2817 |     justifyContent?: Content.t,
      |     -------------- the field's type is declared here
 
 error: mismatched types
@@ -63,4 +63,4 @@ error: mismatched types
   |         ------------- the parameter's type comes from here
   |                       ^^^^^^^ expected `Html.Css.Selector.t`, found `string`
   |
-  = help: `Htmx` takes no CSS selector as a string: write `Htmx.Css.Class("done")`
+  = help: a CSS selector is not a string: write `Html.Css.Selector.Class("done")`

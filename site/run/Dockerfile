@@ -1,5 +1,6 @@
 # The machine of Run, run.hex.sh (DEP10). scripts/run-image.sh fills the
-# context: hex/ is the archive of a release, site/ the sources of the site.
+# context: hex/ is the archive of a release, site/ the sources of the site,
+# htmx/ the package.
 #
 # The linker is lld: GNU ld takes 213 MB of its own for a program with HTTP,
 # and four at once ran out of memory. lld takes 66 MB and is twice as fast.
@@ -19,6 +20,8 @@ FROM machine
 COPY --from=build /site/web/web /srv/web
 COPY start.sh /usr/local/bin/start
 COPY sandbox.sh /usr/local/bin/sandbox
+# The package htmx, for the programs of the pages that use it (D387).
+COPY htmx/ /opt/htmx/
 RUN useradd --uid 1000 --no-create-home --shell /usr/sbin/nologin run \
     && chmod 755 /usr/local/bin/start /usr/local/bin/sandbox
 EXPOSE 8080
