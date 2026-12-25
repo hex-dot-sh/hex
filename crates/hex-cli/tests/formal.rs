@@ -1685,10 +1685,11 @@ struct Player {
 impl Drop for Player {
     fn drop(&mut self) {
         // The server is a child of `hex verify`: the whole process group
-        // goes, as with Ctrl-C.
-        let _ = Command::new("kill")
-            .args(["-KILL", &format!("-{}", self.child.id())])
-            .status();
+        // goes, as with Ctrl-C. Not with the program `kill`: Debian's reads
+        // only the first digit of `-1234`, and `-1` is every process.
+        // SAFETY: a signal to the group that `play` made, whose leader is
+        // not waited for yet.
+        unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
