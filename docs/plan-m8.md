@@ -46,8 +46,10 @@ Sumber:
 - **Yang dibutuhkan dari Hex lebih dulu** (`docs/roadmap.md`, "Sesudah
   v0.1"): task yang tetap di main thread, library sistem yang ikut
   di-link, dan `bool` di jembatan Rust.
-- **WASM tidak dikerjakan:** jalan wasm di T310 dan T311 batal. Untuk web
-  tinggal `update` di server atau web statis (D172 butir 3 (b) dan (c)),
+- **WASM kembali ke rencana (D390, 2026-12-25), sesudah v0.1:** target
+  compiler-nya di `docs/plan-wasm.md`, jadi jalan wasm di T310 dan T311
+  terbuka lagi; vdom dan jembatan DOM tetap milik paket. Sebelumnya, untuk
+  web tinggal `update` di server atau web statis (D172 butir 3 (b) dan (c)),
   yang masih terbuka.
 - **Harga sebagai paket:** paket native dari git dibangun dari sumber,
   jadi pemakainya butuh Rust, sampai ada binary jadi untuk paket (D89).

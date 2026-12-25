@@ -113,7 +113,8 @@ seperti `turso` dan `htmx`. M8 bukan lagi milestone Hex.
   mengenalnya
 - Situs hex.sh pindah ke repo sendiri; spec, `install.sh` dan materi Learn
   tetap di sini
-- WASM tidak ada di rencana
+- Target WASM untuk paket seperti `Ui` (`docs/plan-wasm.md`; D390), tanpa
+  island dan tanpa playground
 
 ## Setelahnya
 - Rilis publik v0.1 (`docs/plan-release.md`, disetujui 2026-12-23;
