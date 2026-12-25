@@ -4,7 +4,7 @@
 
 pub mod check;
 pub mod complete;
-pub mod css;
+mod css;
 mod escape;
 pub mod examples;
 mod exhaustive;

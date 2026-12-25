@@ -6,6 +6,5 @@ Hash (trait): trait Hash
 Helpers (module): dependency `acme/helpers`
 HexHttp (module): built-in module `hex/http`, usually named `Http`
 Html (module): built-in module `hex/html`
-Htmx (module): built-in module `hex/htmx`
 Http (module): module of this package, `src/web/Http.hex`
 hash (function): 'a => int where 'a: Hash

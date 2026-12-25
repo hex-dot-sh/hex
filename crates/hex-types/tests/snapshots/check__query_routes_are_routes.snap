@@ -1,9 +1,9 @@
 ---
 source: crates/hex-types/tests/check.rs
-expression: "dump(r#\"@deriving(Http.Route)\ntype route =\n  | @Http.Route.query(\"/people\") Find({q: string})\n  | @Http.Route.query(\"/people\") Again({q: string})\n  | @Http.Route.get(\"/people\") People\n  | @Http.Route.quary(\"/oops\") Typo\nlet link = Htmx.request(Find({q: \"a\"}))\nlet wrong = Htmx.request(\"/people\")\n\"#)"
+expression: "dump(r#\"@deriving(Http.Route)\ntype route =\n  | @Http.Route.query(\"/people\") Find({q: string})\n  | @Http.Route.query(\"/people\") Again({q: string})\n  | @Http.Route.get(\"/people\") People\n  | @Http.Route.quary(\"/oops\") Typo\nlet link = Http.href(Find({q: \"a\"}))\nlet wrong = Http.href(\"/people\")\n\"#)"
 ---
-link: Attr.t
-wrong: Attr.t
+link: string
+wrong: string
 
 error: unknown attribute `@Http.Route.quary`
  --> test.hex:6:5
@@ -24,10 +24,10 @@ error: `Again` and `Find` match the same requests
   = help: change one of the paths; a static segment such as `/users/me` can stand beside `/users/:id`, and is taken first
 
 error: `string` does not implement `Http.Route`
- --> test.hex:8:26
+ --> test.hex:8:23
   |
-8 | let wrong = Htmx.request("/people")
-  |             ------------ the parameter's type comes from here
-  |                          ^^^^^^^^^ expected a type that implements `Http.Route`, found `string`
+8 | let wrong = Http.href("/people")
+  |             --------- the parameter's type comes from here
+  |                       ^^^^^^^^^ expected a type that implements `Http.Route`, found `string`
   |
   = help: `@deriving(Http.Route)` goes above a type of your own; give a value of one

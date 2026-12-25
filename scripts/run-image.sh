@@ -22,4 +22,7 @@ mkdir "$context/hex"
 tar -xzf "$archive" -C "$context/hex"
 git -C "$root" archive HEAD site/web site/aurelle | tar -xf - -C "$context"
 cp "$root"/site/run/{start,sandbox}.sh "$context/"
+git -c advice.detachedHead=false clone --quiet --depth 1 --branch v0.0.1 \
+    https://github.com/hex-dot-sh/htmx "$context/htmx"
+rm -rf "$context/htmx/.git"
 docker build --platform "$platform" --tag "$tag" --file "$root/site/run/Dockerfile" "$context"

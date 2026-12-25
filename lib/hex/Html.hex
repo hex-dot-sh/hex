@@ -1405,8 +1405,7 @@ impl Show for t = {
 Typed CSS (stdlib §5, D274 to D277): the declarations of an element or a
 rule as one record, `t`, whose fields are optional (`{display: Display.Flex,
 padding: Px(8)}`), written inline with `Html.css` or as rules of a style
-sheet with `rule` and `sheet`, whose selectors are those of `Selector`,
-which `Htmx.Css` is too.
+sheet with `rule` and `sheet`, whose selectors are those of `Selector`.
 
 A value is typed: a property whose values are a closed set has a module of
 them (`Display.Flex`, `Align.Center`), a length is `Px(8)` or `Rem(1.5)`, a
@@ -1416,14 +1415,14 @@ takes free text (`fontFamily`, `transition`) is a `string`, filtered as
 finite, a channel past 255) panics when it is written.
 
 With `open Html.Css`, the modules of values are short to write. A style
-sheet that uses the short selectors of `Selector` too opens `Htmx.Css` first
+sheet that uses the short selectors of `Selector` too opens that one first
 and `Html.Css` after it: both have an `Em`, an element in one and a length
 in the other, and the one opened last is the one a name finds.
 */
 pub module Css = {
   /**
-  A CSS selector, typed (D194, D195): `Htmx` takes no selector as a string,
-  so a selector is checked by the compiler and escaped when it is written.
+  A CSS selector, typed (D194, D195): no function takes one as a string, so a
+  selector is checked by the compiler and escaped when it is written.
   An element is its constructor (`Form`, `Li`, the elements `Html` has a
   function for) or `Custom("my-card")`, a class `Class("alert")`, an id
   `Id("main")`, an attribute `Attribute("disabled")`, or one with a value
@@ -1444,7 +1443,7 @@ pub module Css = {
   joined with `with`: `A->with(Hover)` is `a:hover`. The pseudo-elements
   (`Before`, `After`, `Placeholder`, `Selection`, `Marker`, `Backdrop`)
   are for rules of a style sheet, as the last part of a selector;
-  anywhere else, and in any selector `Htmx` takes, they panic.
+  anywhere else, and in `toString`, they panic.
 
   A selector is long to write as constructors alone; the short functions
   below join them with `->`, in the order CSS reads:
@@ -1920,7 +1919,7 @@ pub module Css = {
             )
           } else {
             panic(
-              `${caller}: ${css} is a pseudo-element, which matches no element htmx can find; it belongs in a style sheet (Html.Css.rule)`,
+              `${caller}: ${css} is a pseudo-element, which matches no element of a page; it belongs in a style sheet (Html.Css.rule)`,
             )
           }
         }
@@ -1953,6 +1952,22 @@ pub module Css = {
       placed(s, false, false, caller)
       text(s, Alone, caller)
     }
+
+    /**
+    `toString(s)` returns `s` as CSS writes it, to find elements with
+    (`querySelectorAll`): a list has commas, and a name is escaped (D387).
+    Panics on a name CSS cannot have, and on a pseudo-element, which no
+    selector finds.
+
+    ## Examples
+
+    ```hex
+    open Html.Css.Selector
+    toString(Class("todo")->descendant(Li)) == ".todo li"
+    toString(Any([H1, Id("main")])) == "h1, #main"
+    ```
+    */
+    pub let toString = (s: t): string => alone(s, "Html.Css.Selector.toString")
 
     // The selector as one, after htmx's words.
     pub(package) let one = (s: t, caller: string): string => {
@@ -3683,7 +3698,7 @@ pub module Css = {
   ## Examples
 
   ```hex
-  open Htmx.Css
+  open Html.Css.Selector
   open Html.Css
   let done = Class("show-active")->descendant(Li)->dot("done")
   let rules = [

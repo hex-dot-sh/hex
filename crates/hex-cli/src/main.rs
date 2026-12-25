@@ -1,4 +1,4 @@
-//! The `hex` command: new, init, build, dev, test, verify, prof, db, fmt, `html-to-hex`, and
+//! The `hex` command: new, init, build, dev, test, verify, prof, db, fmt, and
 //! `lsp`
 //! for editors. `build`
 //! and `dev` also run in a package directory (D45), `test` only there.
@@ -19,7 +19,6 @@ mod doc;
 mod embeds;
 mod fetch;
 mod fmt;
-mod html_to_hex;
 mod link;
 mod lsp;
 mod migrations;
@@ -60,7 +59,6 @@ Usage:
   hex cache clean                    Remove the cache of downloaded packages
   hex fmt [-p <member>] [files or directories...]
                                      Format source files in place
-  hex html-to-hex [file.html]        Turn HTML into Hex code
   hex lsp                            Language server for editors
   hex help [command]                 Show this help, or a command's
   hex --version                      Print the version
@@ -109,7 +107,6 @@ fn run(args: &[String]) -> ExitCode {
         Some("add") => add::run(&args[1..]),
         Some("build") => build::run(&args[1..]),
         Some("fmt") => fmt::run(&args[1..]),
-        Some("html-to-hex") => html_to_hex::run(&args[1..]),
         Some("dev") => dev::run(&args[1..]),
         Some(dev::guard::COMMAND) => {
             dev::guard::run().unwrap_or_else(|| unknown(dev::guard::COMMAND))
@@ -143,7 +140,6 @@ fn run(args: &[String]) -> ExitCode {
             Some("update") => cli::help(fetch::UPDATE_HELP),
             Some("cache") => cli::help(fetch::CACHE_HELP),
             Some("fmt") => cli::help(fmt::HELP),
-            Some("html-to-hex") => cli::help(html_to_hex::HELP),
             Some("lsp") => cli::help(lsp::HELP),
             _ => unknown(&args[1]),
         },

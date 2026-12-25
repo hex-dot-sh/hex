@@ -1,6 +1,6 @@
 # Web
 
-This guide shows how the web modules fit together: `Http` answers requests, `Html` writes pages, `Htmx` updates a page without a reload. Each example on this page runs.
+This guide shows how the web modules fit together: `Http` answers requests, `Html` writes pages, `Htmx`, a package, updates a page without a reload. Each example on this page runs.
 
 The last lesson of the tour, [A web server](/learn/web-server), is the place to start. The [project](/learn/project) builds a whole app.
 
@@ -131,7 +131,7 @@ The first form is good. The second breaks two rules, and the answer names both. 
 
 ## Without a reload
 
-`Htmx` writes the attributes of htmx. A request names a route, so its method and its path come from the type. The answer is a piece of HTML that htmx puts into the page.
+`Htmx` writes the attributes of htmx. It is a package, which `hex add github.com/hex-dot-sh/htmx` puts in your `hex.toml`. A request names a route, so its method and its path come from the type. The answer is a piece of HTML that htmx puts into the page.
 
 ```hex
 open Html

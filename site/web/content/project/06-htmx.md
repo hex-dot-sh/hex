@@ -2,7 +2,25 @@
 
 A form that reloads the page works, and it is slow for a note. htmx is a small JavaScript library that sends a request from an attribute and puts the answer into the page. The server still builds the HTML. There is no JavaScript to write.
 
-The `Htmx` module makes the attributes from the routes you have, so a path is not written twice. Two things change on the server. The answer to `AddNote` is only the new note, and there is a route to delete one.
+The package `htmx` makes the attributes from the routes you have, so a path is not written twice. Add it:
+
+```sh
+hex add github.com/hex-dot-sh/htmx
+```
+
+That writes one line in `hex.toml`, and the exact version in `hex.lock`. Commit both.
+
+```toml file=hex.toml
+[package]
+name = "notes"
+version = "0.1.0"
+hex = "0.1"
+
+[dependencies]
+htmx = { git = "https://github.com/hex-dot-sh/htmx", tag = "v0.0.1" }
+```
+
+The module of the package is `Htmx`. Two things change on the server. The answer to `AddNote` is only the new note, and there is a route to delete one.
 
 ```hex file=src/routes.hex
 /** The routes of the app. */

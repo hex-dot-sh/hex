@@ -154,7 +154,12 @@ struct Options {
 
 /// Reads `--lib`, and `--name` when `allow_name`; `Err` is the status of a
 /// wrong command line, already reported.
-fn options(command: &str, usage: &str, args: &[String], allow_name: bool) -> Result<Options, u8> {
+fn options(
+    command: &str,
+    usage: &str,
+    args: &[String],
+    allow_name: bool,
+) -> Result<Options, ExitCode> {
     let mut options = Options {
         lib: false,
         name: None,
@@ -167,14 +172,16 @@ fn options(command: &str, usage: &str, args: &[String], allow_name: bool) -> Res
             "--name" if allow_name => match args.next() {
                 Some(name) => options.name = Some(name.clone()),
                 None => {
-                    cli::usage_error(command, "`--name` needs a package name", usage);
-                    return Err(cli::USAGE);
+                    return Err(cli::usage_error(
+                        command,
+                        "`--name` needs a package name",
+                        usage,
+                    ));
                 }
             },
             _ if arg.starts_with('-') => {
                 let message = format!("unknown option `{arg}`");
-                cli::usage_error(command, &message, usage);
-                return Err(cli::USAGE);
+                return Err(cli::usage_error(command, &message, usage));
             }
             _ => options.rest.push(arg.clone()),
         }
@@ -188,7 +195,7 @@ pub fn run_new(args: &[String]) -> ExitCode {
     }
     let options = match options("new", NEW_USAGE, args, false) {
         Ok(options) => options,
-        Err(status) => return ExitCode::from(status),
+        Err(status) => return status,
     };
     let name = match options.rest.as_slice() {
         [name] => name,
@@ -235,7 +242,7 @@ pub fn run_init(args: &[String]) -> ExitCode {
     }
     let options = match options("init", INIT_USAGE, args, true) {
         Ok(options) => options,
-        Err(status) => return ExitCode::from(status),
+        Err(status) => return status,
     };
     if let Some(extra) = options.rest.first() {
         return cli::usage_error(

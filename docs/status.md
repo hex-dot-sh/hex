@@ -93,7 +93,7 @@ Yang ada sekarang:
   di hover.
 
 - **Web (M5):** halaman `Html` dengan `Attr` dan `Htmx` bertipe (untuk
-  htmx 4 sejak T210; `Alpine` dihapus di M6, D133), `Http.html` yang
+  htmx 4 sejak T210, paket sendiri sejak D387; `Alpine` dihapus di M6, D133), `Http.html` yang
   streaming, form; klien
   `Http.fetch` seperti
   `fetch` web, dengan `Http.withMock`; TLS (`Tls`) dan HTTP/2 untuk
@@ -107,7 +107,8 @@ Yang ada sekarang:
   `hex build --target` antar macOS dan Linux, dan binary jadi per target
   untuk paket native.
 
-- **Web (M6):** `Htmx` untuk htmx 4 dengan route dan target sebagai nilai
+- **Web (M6):** `Htmx` (paket `hex-dot-sh/htmx` sejak D387, bukan modul
+  bawaan lagi) untuk htmx 4 dengan route dan target sebagai nilai
   (`Htmx.request(Routes.AddTodo)`, `Htmx.target(Htmx.Id("list"))`), selector
   CSS bertipe (`Htmx.Css`), dan ekstensinya sebagai modul kecil: `Sse`,
   `Multipart`, `Ws`, `Preload`, `HistoryCache`, `Head`, `Targets`,
@@ -117,8 +118,7 @@ Yang ada sekarang:
   bertanda tangan, body streaming dan SSE (`Http.sse`), WebSocket
   (`Http.WebSocket.upgrade`), form multipart dengan file, `Http.static`
   dengan `Mime`, `Http.prerender`, dan middleware dasar (`recover`,
-  `csrf`). `hex dev` me-reload browser, dan `hex html-to-hex` mengubah
-  potongan HTML jadi kode Hex. `Alpine` dihapus (D133).
+  `csrf`). `hex dev` me-reload browser. `Alpine` dihapus (D133).
 - **Route bertipe (M6):** route ditulis sekali sebagai konstruktor variant
   dengan `@deriving(Http.Route)` (`@Http.Route.get("/users/:id")
   User({id: int})`). Router (`Http.routes`) memakai `switch` yang

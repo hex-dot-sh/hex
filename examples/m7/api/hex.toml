@@ -5,4 +5,5 @@ hex = "0.1"
 
 [dependencies]
 contract = { workspace = true }
+htmx = { git = "https://github.com/hex-dot-sh/htmx", tag = "v0.0.1" }
 turso = { git = "https://github.com/hex-dot-sh/turso-replica", tag = "v0.0.1" }

@@ -6069,14 +6069,32 @@ impl Checker<'_> {
             return None;
         }
         let literal = self.strings.get(&span);
+        // The package htmx (D387) has the selectors as `Htmx.Css` too.
+        let htmx = self.res.file_modules.iter().any(|m| m == "Htmx");
+        let css = if htmx {
+            "Htmx.Css"
+        } else {
+            "Html.Css.Selector"
+        };
         match expected.as_str() {
             "Html.Css.Selector.t" => Some(match literal.and_then(|t| crate::css::selector(t)) {
-                Some(hex) => format!("`Htmx` takes no CSS selector as a string: write `{hex}`"),
-                None => "`Htmx` takes no CSS selector as a string: build it with `Htmx.Css`, \
-                         as `Htmx.Css.Class(\"alert\")` for `.alert` or \
-                         `Htmx.Css.And([Htmx.Css.Form, Htmx.Css.Class(\"search\")])` for \
-                         `form.search`; a selector `Htmx.Css` cannot say goes in `Attr.custom`"
-                    .to_string(),
+                Some(hex) => {
+                    let hex = hex.replace("Htmx.Css.", &format!("{css}."));
+                    format!("a CSS selector is not a string: write `{hex}`")
+                }
+                None => {
+                    let rest = if htmx {
+                        "; a selector it cannot say goes in `Attr.custom`"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "a CSS selector is not a string: build it with `{css}`, as \
+                         `{css}.Class(\"alert\")` for `.alert` or \
+                         `{css}.And([{css}.Form, {css}.Class(\"search\")])` for \
+                         `form.search`{rest}"
+                    )
+                }
             }),
             "Htmx.target" => Some(match literal.and_then(|t| crate::css::target(t)) {
                 Some(hex) => format!("a target is a value of `Htmx.target`: write `{hex}`"),

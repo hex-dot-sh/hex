@@ -313,11 +313,6 @@ const BUILT_IN: &[(&str, &str, &str)] = &[
         include_str!("../../../lib/hex/Html.hex"),
     ),
     (
-        "Htmx",
-        "hex/Htmx.hex",
-        include_str!("../../../lib/hex/Htmx.hex"),
-    ),
-    (
         "Form",
         "hex/Form.hex",
         include_str!("../../../lib/hex/Form.hex"),

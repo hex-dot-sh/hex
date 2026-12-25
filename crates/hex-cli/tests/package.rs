@@ -5104,9 +5104,9 @@ fn a_module_of_the_package_takes_the_name_of_a_built_in_module() {
     // D138: the package's `src/http.hex` is `Http` in it, with no error,
     // and `[modules]` gives the built-in `Http` another name: for a value,
     // a type, a nested module and `open`. The built-in modules that are
-    // not hidden keep their names, and their own `Http` is the built-in
-    // one: `Htmx.request` takes a route of `@deriving(HexHttp.Route)`. So
-    // is the `Http` of a dependency, which never sees the program's files.
+    // not hidden keep their names. The `Http` of a dependency is the
+    // built-in one, as it never sees the program's files: its function
+    // for a route takes one of `@deriving(HexHttp.Route)`.
     runtime();
     let root = TempDir::new("mod-http");
     let app = root.path().join("app");
@@ -5116,7 +5116,9 @@ fn a_module_of_the_package_takes_the_name_of_a_built_in_module() {
         "",
         &[(
             "src/probe.hex",
-            "pub let status = (): int => Http.text(\"x\", ~status=203).status\n",
+            "pub let status = (): int => Http.text(\"x\", ~status=203).status\n\
+             pub let get = (route: 'r): Attr.t where 'r: Http.Route =>\n  \
+             Attr.custom(\"hx-get\", Http.href(route))\n",
         )],
     );
     write_pkg(
@@ -5147,7 +5149,7 @@ fn a_module_of_the_package_takes_the_name_of_a_built_in_module() {
                  let headers = HexHttp.Headers.fromArray([(\"x-a\", \"1\")])\n  \
                  Console.log(HexHttp.Headers.get(headers, \"X-A\"))\n  \
                  Console.log(opened())\n  \
-                 let get = Htmx.request(Todos)\n  \
+                 let get = Tools.Probe.get(Todos)\n  \
                  Console.log(Html.toString(Html.button([get], [Html.text(\"load\")])))\n  \
                  Console.log(Tools.Probe.status())\n  \
                  Ok()\n}\n",
@@ -5197,7 +5199,9 @@ fn a_dependency_takes_the_name_of_a_built_in_module() {
                 "src/client.hex",
                 "pub let name = (): string => Wrap.wrap(\"client\")\n\
                  pub let status = (): int => Http.text(\"x\", ~status=204).status\n\
-                 pub let body = (): string => Web.Response.text(Web.text(\"web\"))\n",
+                 pub let body = (): string => Web.Response.text(Web.text(\"web\"))\n\
+                 pub let get = (route: 'r): Attr.t where 'r: Web.Route =>\n  \
+                 Attr.custom(\"hx-get\", Web.href(route))\n",
             ),
             (
                 "src/wrap.hex",
@@ -5214,7 +5218,7 @@ fn a_dependency_takes_the_name_of_a_built_in_module() {
              Console.log(Http.Client.status())\n  \
              Console.log(Http.Client.body())\n  \
              Console.log(HexHttp.Response.text(HexHttp.text(\"built in\")))\n  \
-             let get = Htmx.request(Todos)\n  \
+             let get = Http.Client.get(Todos)\n  \
              Console.log(Html.toString(Html.button([get], [])))\n  \
              {last}\n  Ok()\n}}\n"
         )
