@@ -199,6 +199,8 @@ Masih di sini (2026-11-14):
 | D382 | diputuskan | Damaera 2026-12-23, sesuai usulan; modul yang bernama sama dengan paketnya adalah paket itu sendiri: `Turso.connect`, bukan `Turso.Turso.connect`; menjawab pertanyaan terbuka stdlib §9 (nomor D372 dipakai branch `learn`) |
 | D384 | diputuskan, 2026-12-24 | `hex` di Linux dibangun dengan glibc 2.31 (Debian 11), satu arsip per arsitektur; Alpine belum didukung (REL3) |
 | D386 | dibuat, 2026-12-25 | `hex-ffi` punya versi sendiri (`0.0.1`), bukan versi Hex, supaya paket native yang sudah terbit tetap bisa di-build; arsip rilis dan `install.sh` membawanya (perbaikan D117) |
+| D387 | diputuskan dan dibuat | Damaera 2026-12-24 dan 2026-12-25: `Htmx` keluar dari stdlib menjadi paket GitHub `hex-dot-sh/htmx`, sebelum `0.1.0-pre.2`; `Duration.toMilliseconds`, `Attr.toPair` dan `Html.Css.Selector.toString` menjadi publik; `PageTest.trigger` memakai `PageTest.event` |
+| D388 | diputuskan dan dibuat | Damaera 2026-12-25: `hex html-to-hex` dihapus |
 
 ---
 
@@ -12650,3 +12652,59 @@ dijawab D377 (`0.1.0-pre.1`).
     dicari `hex` menurut D117, dan `install.sh` memasangnya.
 - **Status:** dibuat (2026-12-25), sebagai perbaikan supaya D117 dan D371
   berlaku di `hex` yang dirilis; dilaporkan ke Damaera.
+
+## [2026-12-25] D387. `Htmx` menjadi paket GitHub, bukan modul bawaan
+- **Konteks:** Hex sebaiknya hanya memuat dasar HTML dan HTTP, dan
+  mengeluarkannya sebelum v0.1 tidak merusak program siapa pun. Contohnya
+  D371 (Turso).
+- **Keputusan** (Damaera, 2026-12-24; urutannya 2026-12-25):
+  - Paket `htmx` di repo publik `hex-dot-sh/htmx`, lisensi MIT OR
+    Apache-2.0. Kode pemakai tetap `Htmx.target(...)` (D382), dengan satu
+    baris di `hex.toml`.
+  - `PageTest` tetap di Hex dan tetap mengikuti `hx-*`; `PageTest.trigger`
+    memakai tipenya sendiri, bukan `Htmx.trigger`.
+  - `hex html-to-hex` dan saran di pesan error tetap menulis `Htmx...`,
+    dengan petunjuk `hex add` kalau paketnya belum ada.
+  - `examples/m5`, `m6`, `m7` dan `examples/learn-notes` memakai paket
+    dari GitHub dengan versi terkunci; server Run situs sudah membawanya.
+  - Dikerjakan sebelum `0.1.0-pre.2`, bukan sesudahnya.
+- **Percobaan lokal (2026-12-25, `~/Code/hex-htmx`):** `Htmx.hex` jalan
+  sebagai paket tanpa perubahan lain begitu empat fungsi `pub(package)`
+  dibuka: `Duration.nanoseconds`, `Attr.parts`, serta `one` dan `alone` di
+  `Html.Css.Selector`. Baru satu program kecil, build debug di macOS.
+- **Pertanyaan: bagaimana paket mendapat yang diberikan keempat
+  fungsi itu?**
+  - (a) Tiga fungsi publik baru di stdlib, untuk paket siapa pun:
+    `Duration.toMilliseconds(d)`, `Attr.toPair(a)` (nama dan nilainya), dan
+    `Html.Css.Selector.toString(s)`. `one` ditulis paket di atas
+    `toString`.
+  - (b) Paket menyalin bagian yang ia butuhkan: penulis selector dengan
+    escape-nya ada di dua tempat, dan panjang `Duration` serta isi
+    `Attr.t` tidak bisa dibaca dari luar tanpa mengurai teksnya.
+  - (c) Compiler memberi paket `htmx` akses khusus: aturan bahasa untuk
+    satu paket, dan pustaka lain tidak bisa dibuat setara.
+  - **Usulan:** (a).
+- **Keputusan:** (a) (Damaera, 2026-12-25).
+- **Dibuat (2026-12-25):** paket `htmx` v0.0.1, dipasang dengan
+  `hex add github.com/hex-dot-sh/htmx`.
+  - Empat test htmx pindah dari repo ini ke paketnya. Hasilnya sama persis,
+    kecuali awalan 17 pesan panic: teks selector kini ditulis
+    `Html.Css.Selector.toString`.
+  - Test yang memakai `Htmx` mengambil paketnya dari GitHub sekali, ke
+    `target/tmp` (`crates/hex-cli/tests/common/htmx.rs`).
+  - Run di situs tidak mengambil paket. Program satu file yang menyebut
+    `Htmx` mendapat modulnya dari image (`RUN_HTMX`).
+  - Bagian htmx di stdlib §5 pindah ke `docs/guide.md` di paketnya.
+- **Status:** diputuskan dan dibuat di branch `htmx-package`.
+
+## [2026-12-25] D388. `hex html-to-hex` dihapus
+- **Konteks:** perintah ini mengubah potongan HTML menjadi kode Hex (T130,
+  D101). Tidak ada contoh, situs atau bagian compiler yang memakainya.
+  Kodenya sekitar 2.000 baris, sebagian besar kosakata htmx yang harus
+  mengikuti paket `htmx`, padahal paket itu di luar repo ini (D387).
+- **Keputusan** (Damaera, 2026-12-25): dihapus, sebelum `0.1.0-pre.2`.
+  Bagian D387 tentang perintah ini tidak berlaku lagi.
+- **Yang tetap:** saran di pesan error untuk selector dan target yang
+  ditulis sebagai string (`crates/hex-types/src/css.rs`), dengan test yang
+  mencocokkan daftar elemennya dengan `Html.hex`.
+- **Status:** dibuat di branch `drop-html-to-hex`.

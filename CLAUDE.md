@@ -86,7 +86,8 @@ Cargo workspace di `crates/`:
 - `hex-codegen`  Cranelift, dan LLVM 19 untuk `--release` (feature `llvm`)
 - `hex-runtime`  reference counting, panic, scheduler, io, Task/Shared/
   Channel, server HTTP, runner `hex test`, SQLite untuk `hex/sqlite`
-  (D147); Turso adalah paket sendiri di luar repo ini (D371). Package
+  (D147); Turso dan htmx adalah paket sendiri di luar repo ini (D371,
+  D387). Package
   kodenya `hex-runtime-core` (rlib, dipakai compiler); package
   `hex-runtime` di `crates/hex-runtime/archive` membungkusnya menjadi
   `libhex_runtime.a` dengan mimalloc untuk alokasi Rust (T459, D365)

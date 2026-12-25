@@ -25,6 +25,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Once;
 use std::time::{Duration, Instant};
 
+#[path = "common/htmx.rs"]
+mod htmx;
+
 /// Builds `libhex_runtime.a` next to the `hex` binary, where `hex build`
 /// looks for it, once for all tests.
 fn runtime() {
@@ -260,6 +263,10 @@ fn the_release_switch_adds_the_flag_of_each_command() {
 fn run_program(dir: &Path, source: &str) -> Result<String, String> {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join("example.hex"), source).unwrap();
+    if source.contains("Htmx.") {
+        // The page says to add the package (D387).
+        std::fs::write(dir.join("htmx.hex"), htmx::source()).unwrap();
+    }
     let built = Command::new(env!("CARGO_BIN_EXE_hex"))
         .args(with_backend(&["build", "example.hex"]))
         .current_dir(dir)
@@ -484,8 +491,9 @@ fn project_files(dir: &Path, skip: &[&str]) -> std::collections::BTreeMap<String
 }
 
 /// What `examples/learn-notes/` has that no step shows (it is written by
-/// `hex db generate`, and the test below runs that with `--check`).
-const NOT_SHOWN: &[&str] = &["README.md", "migrations/notes/snapshot.json"];
+/// `hex db generate`, and the test below runs that with `--check`), or by
+/// `hex add`).
+const NOT_SHOWN: &[&str] = &["README.md", "migrations/notes/snapshot.json", "hex.lock"];
 
 /// Builds the package of each step from the fences of the steps up to it (a
 /// later fence of a path replaces an earlier one), runs `hex test` where the

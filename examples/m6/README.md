@@ -50,13 +50,15 @@ untuk program lain. Halaman htmx-nya berasal dari contoh T218.
   - Satu perintah admin: `web backup` memasukkan file upload ke arsip
     dengan `tar` sistem lewat `Process.run` (`src/admin.hex`).
 
-htmx dan ekstensinya dimuat dari jsDelivr dengan hash-nya
+`Htmx` adalah paket `hex-dot-sh/htmx` (`hex add
+github.com/hex-dot-sh/htmx` di `web`). htmx.js dan ekstensinya dimuat
+dari jsDelivr dengan hash-nya
 (`Htmx.script`, `Htmx.Preload.script`, `Htmx.Sse.script`,
 `Htmx.Ws.script`, `Htmx.Live.script`).
 
-Workspace ini tidak punya dependency di luar member-nya, jadi tidak ada
-`hex.lock`. Dependency dari registry atau git (`hex add` di member)
-menulis satu `hex.lock` di root, untuk semua member.
+Paket htmx adalah satu-satunya dependency di luar member-nya. Dependency
+dari registry atau git (`hex add` di member) menulis satu `hex.lock` di
+root, untuk semua member.
 
 ## Menjalankan
 

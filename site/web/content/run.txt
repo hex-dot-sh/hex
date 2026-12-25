@@ -262,17 +262,6 @@ it is there.
 - let hello = Fs.embedText("samples/hello.hex")
 - let logo = Fs.embedBytes("assets/logo.png")
 
-# Htmx
-
-- Htmx.request(AddTodo) == Attr.custom("hx-post", "/todos")
-- Htmx.action(AddTodo) == Attr.custom("hx-action", "/todos")
-- Htmx.method(AddTodo) == Attr.custom("hx-method", "post")
-- Htmx.Sse.connect(Events) == Attr.custom("hx-sse:connect", "/events")
-- Htmx.Multipart.connect(Feed) == Attr.custom("hx-multipart:connect", "/feed")
-- Htmx.Ws.connect(Chat) == Attr.custom("hx-ws:connect", "/chat")
-- let res = Http.html(Html.text("Your report is coming"))
-- @deriving(Json)
-
 # Http
 
 - Http.Route.parse(Http.Request.get("/none")) == None

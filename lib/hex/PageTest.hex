@@ -2178,7 +2178,7 @@ let targetsOf = (
 // ---- Requests of htmx ------------------------------------------------------
 
 // The `HX-Source` and `HX-Target` of an element: its tag, then `#` and its
-// id, as `Htmx.Request` reads them.
+// id, as htmx sends them.
 let elementText = (x: el): string =>
   switch attr(x.me.attributes, "id") {
   | Some(id) => `${x.me.tag}#${Url.encodeURIComponent(id)}`
@@ -2196,7 +2196,7 @@ let shown = (s: t, e: el): string =>
 // `name` of `e`, that does not read.
 let unread = (s: t, e: el, name: string, bad: string): array<string> => [
   `the ${name} of ${shown(s, e)} has "${bad}", a selector PageTest cannot read`,
-  "PageTest reads a selector as Html.Css.Selector writes one: give it typed, as Htmx.target and Htmx.select take it",
+  "PageTest reads a selector as Html.Css.Selector writes one: give it typed, with Html.Css.Selector.toString",
 ]
 
 let fieldTags = ["input", "select", "textarea", "button"]
@@ -3711,6 +3711,21 @@ let submitAt = (s: t, l: locator, at: string): t => {
 }
 
 /**
+What starts a request of htmx in a page (`hx-trigger`), for `trigger`; `Event`
+names any other event (D387).
+*/
+pub type event =
+  | Click
+  | Submit
+  | Change
+  | Input
+  | Load
+  | Revealed
+  | Intersect
+  | Every
+  | Event(string)
+
+/**
 `trigger(s, locator, t)` returns the session after the event `t` came to
 the one element `locator` finds, which then sends its request as htmx 4
 does. It is for what no action makes: `Every`, `Revealed`, `Intersect`,
@@ -3719,29 +3734,29 @@ an `Event(...)` of the page, and a trigger with `from:`.
 ## Examples
 
 ```hex
-let more = Html.div([Attr.custom("hx-get", "/more"), Htmx.trigger(Htmx.Revealed)], [])
+let more = Html.div([Attr.custom("hx-get", "/more"), Attr.custom("hx-trigger", "revealed")], [])
 let app =
   Http.router()
   ->Http.get("/", _ => Ok(Http.html(more)))
   ->Http.get("/more", _ => Ok(Http.html(Html.p([], [Html.text("More")]))))
 let div = PageTest.Css(Html.Css.Selector.Div)
-let shown = PageTest.visit(app, "/")->PageTest.trigger(div, Htmx.Revealed)
+let shown = PageTest.visit(app, "/")->PageTest.trigger(div, PageTest.Revealed)
 shown->PageTest.expect(PageTest.Text("More"))
 ```
 */
-pub let trigger: (t, locator, Htmx.trigger) => t
+pub let trigger: (t, locator, event) => t
 
-let triggerAt = (s: t, l: locator, t: Htmx.trigger, at: string): t => {
+let triggerAt = (s: t, l: locator, t: event, at: string): t => {
   let event = switch t {
-  | Htmx.Click => "click"
-  | Htmx.Submit => "submit"
-  | Htmx.Change => "change"
-  | Htmx.Input => "input"
-  | Htmx.Load => "load"
-  | Htmx.Revealed => "revealed"
-  | Htmx.Intersect => "intersect"
-  | Htmx.Every(_) => "every"
-  | Htmx.Event(name) => name
+  | Click => "click"
+  | Submit => "submit"
+  | Change => "change"
+  | Input => "input"
+  | Load => "load"
+  | Revealed => "revealed"
+  | Intersect => "intersect"
+  | Every => "every"
+  | Event(name) => name
   }
   let step = `trigger ${l} ${event}`
   let Some((v, e)) = one(s, l, at) else { return s }

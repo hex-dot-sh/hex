@@ -132,13 +132,27 @@ Attr.none == Attr.flag("x", false)
 */
 pub let none = Absent
 
-/** The name and value of `a`, `None` for a boolean one, or nothing. */
+// The name and value of `a`, `None` for a boolean one, or nothing.
 pub(package) let parts = (a: t): option<(string, option<string>)> =>
   switch a {
   | Value(n, v) => Some((n, Some(v)))
   | Flag(n) => Some((n, None))
   | Absent => None
   }
+
+/**
+`toPair(a)` returns the name of `a` and its value: `None` for the value of a
+boolean attribute, and `None` for `Attr.none`, which is no attribute (D387).
+
+## Examples
+
+```hex
+Attr.toPair(Attr.id("list")) == Some(("id", Some("list")))
+Attr.toPair(Attr.disabled(true)) == Some(("disabled", None))
+Attr.toPair(Attr.none) == None
+```
+*/
+pub let toPair = (a: t): option<(string, option<string>)> => parts(a)
 
 /** The attributes with a function of their own, which `Attr` and `Html` include. */
 pub module Standard = {

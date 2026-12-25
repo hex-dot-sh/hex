@@ -22,6 +22,6 @@ mount -t tmpfs -o size=256m,mode=0700,uid=1000,gid=1000,nosuid,nodev tmpfs /work
 cd /srv
 exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
   env -i PATH=/opt/hex/bin:/usr/bin:/bin HOME=/work TMPDIR=/work LANG=C.UTF-8 \
-  HEX=/opt/hex/bin/hex RUN_SANDBOX=/usr/local/bin/sandbox \
+  HEX=/opt/hex/bin/hex RUN_HTMX=/opt/htmx/src/htmx.hex RUN_SANDBOX=/usr/local/bin/sandbox \
   RUN_ORIGIN="${RUN_ORIGIN:-https://hex.sh}" \
   /srv/web --only-run --port 8080

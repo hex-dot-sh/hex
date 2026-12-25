@@ -2,20 +2,18 @@
 //! builds a selector written as a string, and a target of htmx as
 //! `Htmx.target`. `Htmx` takes no selector as a string, so the checker
 //! suggests this form when a string is given where `Htmx.Css.t` or
-//! `Htmx.target` is expected, and `hex html-to-hex` writes it for the
-//! selectors of htmx's attributes.
+//! `Htmx.target` is expected.
 //!
 //! Only what `Htmx.Css` can say is read: elements `Html` has a function for
 //! and custom elements, classes, ids, attributes with or without `=`, and
 //! the descendant and child combinators and lists. A name may have CSS
 //! escapes (`.md\3a flex`, as `Htmx.Css` writes it). Pseudo-classes, `*`,
-//! `+`, `~` and other attribute operators give `None`, and the caller keeps
-//! the string where it can (`Attr.custom`).
+//! `+`, `~` and other attribute operators give `None`.
 
 /// The elements of `Html`, in its order: each is the constructor of
 /// `Htmx.Css.t` with its first letter in capitals (a test compares both
 /// lists with `lib/hex`).
-pub const ELEMENTS: &[&str] = &[
+const ELEMENTS: &[&str] = &[
     "html",
     "head",
     "body",
@@ -120,7 +118,8 @@ pub const ELEMENTS: &[&str] = &[
 /// The constructors of `Htmx.Css.t` that are not elements. The
 /// pseudo-classes and pseudo-elements (D289 (a)) are not read by
 /// `selector` yet: a selector with one still gives `None`.
-pub const SELECTOR_CONSTRUCTORS: &[&str] = &[
+#[cfg(test)]
+const SELECTOR_CONSTRUCTORS: &[&str] = &[
     "Class",
     "Id",
     "Attribute",
@@ -156,7 +155,7 @@ pub const SELECTOR_CONSTRUCTORS: &[&str] = &[
 /// The words of htmx's extended selectors with a constructor of
 /// `Htmx.target` that takes a selector; `this` is `This`, `#id` is `Id`,
 /// and any other selector is `Matches`.
-pub const TARGET_WORDS: &[(&str, &str)] = &[
+const TARGET_WORDS: &[(&str, &str)] = &[
     ("closest", "Closest"),
     ("find", "Find"),
     ("next", "Next"),
@@ -164,7 +163,7 @@ pub const TARGET_WORDS: &[(&str, &str)] = &[
 ];
 
 /// The constructor of `Htmx.Css.t` for an element: `li` is `Li`.
-pub fn element_constructor(name: &str) -> String {
+fn element_constructor(name: &str) -> String {
     let mut chars = name.chars();
     match chars.next() {
         Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
@@ -223,7 +222,7 @@ pub fn target(text: &str) -> Option<String> {
 
 /// Whether `#id` is an id that `Htmx.Id` takes: a letter, then letters,
 /// digits, `-` and `_`.
-pub fn valid_id(id: &str) -> bool {
+fn valid_id(id: &str) -> bool {
     id.starts_with(|c: char| c.is_ascii_alphabetic())
         && id
             .chars()
@@ -486,6 +485,67 @@ fn custom_element(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hex_syntax::ast::{Item, ItemKind, PatternKind, TypeBody, Visibility};
+    use hex_syntax::SourceFile;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn tables_follow_the_library() {
+        // T210, T245: the elements and the constructors of a selector are
+        // written here a second time, in Rust; they are those of
+        // `lib/hex/Html.hex`.
+        let path = format!("{}/../../lib/hex/Html.hex", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).expect("the library file");
+        let parsed = hex_syntax::parse(&SourceFile::new(&path, text));
+        assert!(parsed.diagnostics.is_empty(), "Html.hex does not parse");
+        let items = &parsed.module.items;
+
+        let not_elements = [
+            "text", "raw", "fragment", "node", "nodes", "toString", "render", "renderTo", "css",
+        ];
+        let elements: BTreeSet<&str> = items
+            .iter()
+            .filter(|item| item.visibility == Visibility::Public)
+            .filter_map(|item| match &item.kind {
+                ItemKind::Let(binding) => match &binding.pattern.kind {
+                    PatternKind::Var(name) => Some(name.text.as_str()),
+                    _ => None,
+                },
+                ItemKind::LetDecl { name, .. } => Some(name.text.as_str()),
+                _ => None,
+            })
+            .filter(|name| !not_elements.contains(name))
+            .collect();
+        assert_eq!(elements, ELEMENTS.iter().copied().collect());
+
+        fn module<'a>(items: &'a [Item], wanted: &str) -> &'a [Item] {
+            items
+                .iter()
+                .find_map(|item| match &item.kind {
+                    ItemKind::Module { name, items } if name.text == wanted => Some(&items[..]),
+                    _ => None,
+                })
+                .expect("the module")
+        }
+        let constructors: BTreeSet<String> = module(module(items, "Css"), "Selector")
+            .iter()
+            .find_map(|item| match &item.kind {
+                ItemKind::Type(types) => types.defs.iter().find_map(|def| match &def.body {
+                    TypeBody::Variant(all) if def.name.text == "t" => {
+                        Some(all.iter().map(|c| c.name.text.clone()).collect())
+                    }
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("the type `Html.Css.Selector.t`");
+        let written: BTreeSet<String> = ELEMENTS
+            .iter()
+            .map(|e| element_constructor(e))
+            .chain(SELECTOR_CONSTRUCTORS.iter().map(|c| c.to_string()))
+            .collect();
+        assert_eq!(constructors, written);
+    }
 
     #[test]
     fn selectors_read_as_htmx_css() {
